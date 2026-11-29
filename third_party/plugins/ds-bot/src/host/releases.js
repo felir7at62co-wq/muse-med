@@ -6,6 +6,12 @@
 // recorded, and with `off` (the default) nothing is checked. The Host config `transcribeRelease` sets the starting mode;
 // with it `off` the `transcribe_release` tool is not offered at all. The person typing in Muse may always release; so may the
 // Bots on the owner's list, which starts as the Main Bots and the Bots that signed the team's own release slips.
+//
+// Where the record lives is a store with two operations, `list()` (every row, in the order appended) and
+// `append(row)` (keeps one row and answers the row as kept, which may carry the store's own `id` and `at`). The Host
+// config `transcribeReleaseStore` chooses it: `file` (the default) keeps the rows in the file above; `service` uses the
+// store the Host provides as `museReleaseStore`, such as one kept by the console where a Bot's shell cannot reach it.
+// With `service` and no such store, every release call fails with that reason instead of writing somewhere else.
 import { randomUUID } from 'node:crypto'
 import { appendFile, readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { basename, isAbsolute, join, resolve } from 'node:path'
@@ -15,6 +21,7 @@ import { output } from './tools.js'
 
 export const RELEASE_TOOL = 'transcribe_release'
 export const RELEASE_MODES = Object.freeze(['off', 'warn', 'enforce'])
+export const RELEASE_STORES = Object.freeze(['file', 'service'])
 const RECORD_FILE = 'transcribe-releases.jsonl'
 // The team's own slips: `放行条-….md`, `放行表-….md`. Signers are named after 签发 or 照发.
 const SLIP = /^放行.*\.md$/u
@@ -93,6 +100,36 @@ const covers = (episodes, number) => episodes === 'all' || (number !== undefined
 const workKey = value => String(value ?? '').trim().replace(/^hongguo:/u, '')
 const beijing = ms => `${new Date(ms + 8 * 3_600_000).toISOString().slice(0, 19)}+08:00`
 
+/**
+ * The release record kept as JSON lines in one file, appended to and never rewritten.
+ * @param {string} file The file's path.
+ * @param {(format: string, ...args: unknown[]) => void} [warn] Told about a line that is not JSON, which is skipped.
+ * @returns {{list: () => Promise<object[]>, append: (row: object) => Promise<object>}} The store.
+ */
+export function fileReleaseStore(file, warn) {
+  return {
+    async list() {
+      let text
+      try { text = await readFile(file, 'utf8') }
+      catch (error) {
+        if (error?.code === 'ENOENT') return []
+        throw error
+      }
+      const rows = []
+      for (const line of text.split('\n')) {
+        if (!line.trim()) continue
+        try { rows.push(JSON.parse(line)) }
+        catch (error) { warn?.('ds-bot: a line of %s is not JSON and is skipped: %s', file, error?.message ?? error) }
+      }
+      return rows
+    },
+    async append(row) {
+      await appendFile(file, JSON.stringify(row) + '\n', { mode: 0o600 })
+      return row
+    },
+  }
+}
+
 export function install(rt) {
   const { ctx } = rt
   const mode0 = rt.config?.transcribeRelease ?? 'off'
@@ -103,25 +140,20 @@ export function install(rt) {
   const mode = () => (RELEASE_MODES.includes(prefs().mode) ? prefs().mode : mode0)
   const botName = botId => rt.botOf(botId)?.name ?? botId
 
-  async function records() {
-    let text
-    try { text = await readFile(file(), 'utf8') }
-    catch (error) {
-      if (error?.code === 'ENOENT') return []
-      throw error
+  const storeKind = rt.config?.transcribeReleaseStore ?? 'file'
+  if (!RELEASE_STORES.includes(storeKind)) throw new Error(`ds-bot: transcribeReleaseStore must be one of ${RELEASE_STORES.join(', ')}, not ${storeKind}`)
+  const fileStore = fileReleaseStore(file(), (...args) => rt.warn?.(...args))
+  // The store in use, looked up per call: a provided store may come and go with its plugin.
+  const store = () => {
+    if (storeKind === 'file') return fileStore
+    const provided = ctx.get?.('museReleaseStore')
+    if (typeof provided?.list !== 'function' || typeof provided?.append !== 'function') {
+      throw Object.assign(new Error('放行记录存在管理台，但这里没有连上管理台的放行记录服务（museReleaseStore），这次没有读写放行。请联系管理员。'), { code: 'bot/release-store-missing' })
     }
-    const rows = []
-    for (const line of text.split('\n')) {
-      if (!line.trim()) continue
-      try { rows.push(JSON.parse(line)) }
-      catch (error) { rt.warn?.('ds-bot: a line of %s is not JSON and is skipped: %s', RECORD_FILE, error?.message ?? error) }
-    }
-    return rows
+    return provided
   }
-  async function append(row) {
-    await appendFile(file(), JSON.stringify(row) + '\n', { mode: 0o600 })
-    return row
-  }
+  const records = async () => await store().list()
+  const append = async row => await store().append(row)
 
   // The Bot a call speaks for; a subagent speaks for the Bot at the root of its parent chain.
   async function callerOf(exec) {
@@ -278,7 +310,9 @@ export function install(rt) {
     const decision = await next()
     if (decision.kind !== 'allow' || typeof exec.name !== 'string' || !exec.name.endsWith(PUBLISH_SUFFIX)) return decision
     await rt.load()
-    const reason = await checkPublish(exec)
+    let reason
+    try { reason = await checkPublish(exec) }
+    catch (error) { reason = error?.message ?? String(error) }
     return reason === undefined ? decision : { kind: 'deny', reason }
   })
 

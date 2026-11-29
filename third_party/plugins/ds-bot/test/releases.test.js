@@ -12,7 +12,7 @@ const UUID = '5b6f2a4e-8c3d-4e1a-9f70-2d6c1b0a7e11'
 const TYPED = [{ role: 'user', source: { kind: 'user', rpcId: UUID }, content: [] }]
 const SCHEDULED = [{ role: 'user', source: { kind: 'schedule' }, content: [] }]
 
-async function start({ mode, prefs = {}, slip = '签发：主编1（主理人授权）｜收件：**转写7**\n照发：主编1\n' } = {}) {
+async function start({ mode, store, service, prefs = {}, slip = '签发：主编1（主理人授权）｜收件：**转写7**\n照发：主编1\n' } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'ds-bot-releases-'))
   const team = join(home, 'team')
   const drama = join(team, '转写生产', '迷雾迷饺')
@@ -33,7 +33,9 @@ async function start({ mode, prefs = {}, slip = '签发：主编1（主理人授
     sessionTitle: { rename: async () => {} }, sessions: { flush: async () => {} },
     provide: (name, value) => { provided[name] = value; return () => { delete provided[name] } },
   })
-  const rt = createRuntime(ctx, { home, ...(mode === undefined ? {} : { transcribeRelease: mode }) })
+  const get = ctx.get
+  ctx.get = name => (name === 'museReleaseStore' ? service : get?.call(ctx, name))
+  const rt = createRuntime(ctx, { home, ...(mode === undefined ? {} : { transcribeRelease: mode }), ...(store === undefined ? {} : { transcribeReleaseStore: store }) })
   await rt.load()
   let now = Date.parse('2026-11-30T02:00:00Z')
   rt.releaseNow = () => now
@@ -153,4 +155,30 @@ test('without slips, the list starts as the Main Bots', async (t) => {
 
 test('an unknown mode in the Host config fails at load', async () => {
   await assert.rejects(start({ mode: 'sometimes' }), /transcribeRelease must be one of off, warn, enforce/)
+})
+
+test('with the store set to service, the Host\'s store keeps the record and its own id and time are what the tool reports', async (t) => {
+  const rows = []
+  const service = {
+    list: async () => rows.map(row => ({ ...row })),
+    append: async row => { const kept = { ...row, id: `console-${rows.length + 1}`, at: '2026-11-30T10:00:05+08:00' }; rows.push(kept); return kept },
+  }
+  const { run, check, stop } = await start({ mode: 'enforce', store: 'service', service })
+  t.after(stop)
+  const granted = await run({ action: 'grant', project: '.', episodes: '1-3' }, 'c')
+  assert.deepEqual([granted.granted.id, granted.granted.at], ['console-1', '2026-11-30T10:00:05+08:00'])
+  assert.deepEqual(Object.values((await check('b', [2])).releases), ['console-1'])
+  assert.equal(rows.length, 1)
+})
+
+test('with the store set to service and none provided, release calls fail with that reason and nothing is written elsewhere', async (t) => {
+  const { rt, check, exec, stop } = await start({ mode: 'enforce', store: 'service' })
+  t.after(stop)
+  await assert.rejects(check('b', [2]), /没有连上管理台的放行记录服务/)
+  const publish = exec('b', SCHEDULED, { name: 'mcp__desk__drama_publish', arguments: { work_id: 'hongguo:1' } })
+  await assert.rejects(rt.transcribeRelease.checkPublish(publish), /museReleaseStore/)
+})
+
+test('an unknown store in the Host config fails at load', async () => {
+  await assert.rejects(start({ mode: 'enforce', store: 'database' }), /transcribeReleaseStore must be one of file, service/)
 })
