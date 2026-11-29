@@ -22,6 +22,7 @@ const list: MuseConsoleAbilities = {
   version: 2, at: 1, me: { id: 'u1', name: '甲', role: 'admin' },
   abilities: [
     ability({ name: 'tasks.list', kind: 'read' }),
+    ability({ name: 'records.save', kind: 'read' }),
     ability({ name: 'usage.overview', kind: 'read', asker: 'owner' }),
     ability({ name: 'feedback.handle', kind: 'change', asker: 'owner', confirm: 'card' }),
     ability({ name: 'feedback.submit', kind: 'read', available: false, reason: '由桌面现有的 muse_feedback_* 工具提供。' }),
@@ -34,8 +35,12 @@ interface Setup {
   who?: ConsoleAsker
   role?: Role
   answer?: { go: true } | { go: false; reason: string }
+  /** A workspace the export may write into; without one the save has no place to put a file. */
+  cwd?: string
+  /** The CSV body the export streams, already as the console writes it. */
+  csv?: string
 }
-async function setup({ who, role = 'admin', answer = { go: true } }: Setup = {}) {
+async function setup({ who, role = 'admin', answer = { go: true }, csv = '' }: Setup = {}) {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(SystemPrompt)
@@ -46,6 +51,11 @@ async function setup({ who, role = 'admin', answer = { go: true } }: Setup = {})
     prepare: vi.fn(async (name: string) => ({ state: 'prepared' as const, token: 'plan-1', ability: name,
       card: '处理意见：导出太慢\n状态：new → resolved', expiresInMs: 600_000 })),
     commit: vi.fn(async () => ({ state: 'done' as const, at: 2, ability: 'feedback.handle', result: { id: 'a'.repeat(32) } })),
+    recordsCsv: vi.fn(async () => ({
+      body: new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(new TextEncoder().encode(csv)); controller.close() },
+      }),
+    })),
     dispose: () => {},
   }
   type AskRequest = { exec: unknown; tool: string; reason: string; nothing: string }
@@ -59,8 +69,9 @@ async function setup({ who, role = 'admin', answer = { go: true } }: Setup = {})
   return { ctx, client, ask, fiber }
 }
 
-const run = (ctx: Context, name: string, args: Record<string, unknown>) =>
-  executeToolFixture(ctx, { name, callId: ToolCallId(name), signal: new AbortController().signal, arguments: args })
+const run = (ctx: Context, name: string, args: Record<string, unknown>, cwd?: string) =>
+  executeToolFixture(ctx, { name, callId: ToolCallId(name), signal: new AbortController().signal, arguments: args,
+    ...cwd === undefined ? {} : { agent: { session: { header: { cwd } } } } as never })
 const text = (value: unknown) => JSON.stringify(value)
 
 it('registers both tools and removes them on unload', async () => {
@@ -203,4 +214,55 @@ it('words the console\'s failures for the person and never retries', async () =>
   expect(outcome).toContain('"code":"conflict"')
   expect(outcome).toContain('已经被别人改过')
   expect(client.commit).toHaveBeenCalledTimes(1)
+})
+
+it('streams the records export into the workspace and answers with the file, not the table', async () => {
+  const { mkdtemp, readFile, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const cwd = await mkdtemp(join(tmpdir(), 'muse-console-export-'))
+  try {
+    const csv = '时间,人,部门\r\n2026-11-29T01:00:00.000Z,丙,一组\r\n2026-11-29T02:00:00.000Z,丁,二组\r\n'
+    const { ctx, client } = await setup({ cwd, csv })
+    const outcome = text(await run(ctx, 'muse_console_read', { do: 'records.save', args: { range: 'today' } }, cwd))
+    expect(outcome).toContain('"state":"done"')
+    expect(outcome).toContain('muse-records.csv')
+    expect(outcome).toContain('2 行')
+    expect(outcome).toContain('表格内容没有经过模型的上下文')
+    // The table itself never reaches the answer, only the file the person can open.
+    expect(outcome).not.toContain('2026-11-29T01:00')
+    expect(await readFile(join(cwd, 'muse-records.csv'), 'utf8')).toBe(csv)
+    expect(client.recordsCsv).toHaveBeenCalledWith({ range: 'today' })
+    // A second export never replaces the first: it gets a number.
+    await run(ctx, 'muse_console_read', { do: 'records.save', args: {} }, cwd)
+    expect(await readFile(join(cwd, 'muse-records-2.csv'), 'utf8')).toBe(csv)
+    expect(await readFile(join(cwd, 'muse-records.csv'), 'utf8')).toBe(csv)
+  } finally { await rm(cwd, { recursive: true, force: true }) }
+})
+
+it('refuses a save with no workspace, and leaves nothing behind when the transfer fails', async () => {
+  const { mkdtemp, readdir, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { ctx, client } = await setup()
+  const nowhere = text(await run(ctx, 'muse_console_read', { do: 'records.save', args: {} }))
+  expect(nowhere).toContain('workspace-required')
+  expect(client.recordsCsv).not.toHaveBeenCalled()
+  const cwd = await mkdtemp(join(tmpdir(), 'muse-console-export-'))
+  try {
+    // A body that breaks mid-stream: what was written is removed, so no half file looks complete.
+    const broken = await setup({ cwd })
+    ;(broken.client.recordsCsv as unknown as { mockResolvedValueOnce: (value: unknown) => void }).mockResolvedValueOnce({
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('时间,人\n甲'))
+          controller.error(new Error('connection reset'))
+        },
+      }),
+    })
+    const outcome = text(await run(broken.ctx, 'muse_console_read', { do: 'records.save', args: {} }, cwd))
+    expect(outcome).toContain('write-failed')
+    expect(outcome).toContain('半截文件已经删掉')
+    expect(await readdir(cwd)).toEqual([])
+  } finally { await rm(cwd, { recursive: true, force: true }) }
 })

@@ -65,6 +65,21 @@ it('sends one read ability with its arguments in the query, numbers and booleans
   expect(urlOf(url)).toContain('mine=true')
 })
 
+it('streams the records export as CSV bytes, and refuses an answer that is not one', async () => {
+  const { client, fetcher } = await fixture(url => url.includes('/records/csv')
+    ? new Response('时间,人\n甲\n', { headers: { 'content-type': 'text/csv; charset=utf-8' } })
+    : new Response(JSON.stringify({ state: 'done' }), { headers: { 'content-type': 'application/json' } }))
+  const file = await client.recordsCsv({ range: 'today', limit: undefined })
+  expect(await new Response(file.body).text()).toBe('时间,人\n甲\n')
+  const [url, init] = fetcher.mock.calls[0] ?? []
+  // The whole file is taken as a body, never read into the answer, and the token still travels only in the header.
+  expect(urlOf(url)).toBe(`${origin}/console/api/records/csv?range=today`)
+  expect((init?.headers as Record<string, string>).accept).toBe('text/csv')
+  expect((init?.headers as Record<string, string>)['x-muse-account-token']).toBe(token)
+  const wrong = await fixture(() => new Response('{}', { headers: { 'content-type': 'application/json' } }))
+  await expect(wrong.client.recordsCsv({})).rejects.toMatchObject({ code: 'invalid-response' })
+})
+
 it('prepares a change, keeps the card text, then performs exactly that plan', async () => {
   const { client, fetcher } = await fixture((url) => {
     if (url.endsWith('/muse/prepare')) return json({ state: 'prepared', token: 'plan-1', ability: 'feedback.handle',

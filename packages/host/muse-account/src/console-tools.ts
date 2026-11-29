@@ -14,9 +14,13 @@
  * token preparation returned. The card is the spending rule's card, which is asked in every permission mode and refused
  * where nobody can answer, so a chat-app turn or a schedule cannot change anything by that route.
  */
+import { lstat, open, realpath, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import type {} from '@deepseek-ai/dsh-working-directory'
 import { MuseConsoleError } from './console.ts'
 import type { MuseConsoleAbilities, MuseConsoleClient, MuseConsoleFailure } from './console.ts'
 
@@ -25,7 +29,12 @@ export const CONSOLE_READ_TOOL = 'muse_console_read'
 /** Change tool name, also named to the approval service as a tool whose question is asked under every permission mode. */
 export const CONSOLE_CHANGE_TOOL = 'muse_console_change'
 
-/** Who a turn belongs to: the person's own typing, this account's Bots and schedules, a chat app, or someone else. */
+/** The largest export one save streams, so a wrong filter cannot fill the disk. */
+const RECORDS_MAX_BYTES = 64 * 1024 * 1024
+/** Most files one save may try before giving up on finding a free name. */
+const RECORDS_MAX_NAMES = 50
+
+/** Who a turn belongs to: the person's own typing, this account's schedule, a chat app, or someone else. */
 export type ConsoleAsker = 'owner' | 'account' | 'chat' | 'elsewhere'
 
 /** How a prepared change was answered on the card. */
@@ -58,6 +67,61 @@ const NOTHING_CHANGED = '什么都没改。'
  */
 export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): void {
   const ask = (): OwnerAsk | undefined => ctx.get('museSpend') as OwnerAsk | undefined
+
+  /**
+   * Stream the records export into the workspace as one new file. The target is resolved and checked against the
+   * workspace before anything is written, a symbolic link or a path that leaves it is refused, an existing file is
+   * never replaced (the name gets a number instead), and a failed or oversized transfer removes what it wrote.
+   * @param exec - The running tool call, which owns the workspace and the cancellation signal.
+   * @param args - The export's filters.
+   * @returns Only the file's name, row count and size.
+   */
+  async function saveRecords(exec: ToolRunContext, args: Record<string, unknown>): Promise<JsonValue> {
+    const agent: Agent | undefined = exec.agent
+    const cwd = agent?.session.header.cwd
+    if (agent === undefined || cwd === undefined) {
+      return { state: 'failed', code: 'workspace-required', guidance: '需要在一个有工作目录的对话里导出生成记录。' }
+    }
+    let root: string
+    try { root = await realpath(cwd) } catch (_error) {
+      return { state: 'failed', code: 'workspace-required', guidance: '当前对话的工作目录找不到了。' }
+    }
+    let file
+    try { file = await client.recordsCsv(args) } catch (error) { return failure(error) }
+    const reader = file.body.getReader()
+    let written: string | undefined
+    try {
+      const name = await freeName(root)
+      written = name
+      const handle = await open(join(root, name), 'wx')
+      let bytes = 0, newlines = 0
+      try {
+        for (;;) {
+          const chunk = await reader.read()
+          if (chunk.done) break
+          bytes += chunk.value.byteLength
+          if (bytes > RECORDS_MAX_BYTES) throw new MuseConsoleError('unavailable')
+          await handle.write(chunk.value)
+          // The row count is what the export itself wrote: one line break per line, the header included.
+          for (const byte of chunk.value) if (byte === 0x0a) newlines += 1
+        }
+      } catch (error) {
+        await handle.close().catch(() => {})
+        await rm(join(root, name), { force: true })
+        written = undefined
+        throw error
+      }
+      await handle.close()
+      return { state: 'done', do: 'records.save', file: name, rows: newlines - 1, bytes,
+        guidance: `生成记录已存进当前工作区：${name}，${newlines - 1} 行，${bytes} 字节。表格内容没有经过模型的上下文；要读它用读文件的工具。` }
+    } catch (error) {
+      if (written !== undefined) await rm(join(root, written), { force: true }).catch(() => {})
+      if (error instanceof MuseConsoleError) return failure(error)
+      return { state: 'failed', code: 'write-failed', guidance: '导出写到工作区时失败了，半截文件已经删掉，工作区里没有留下它。' }
+    } finally {
+      await reader.cancel().catch(() => {})
+    }
+  }
 
   // Who is asking: DS Bot's answer; without it only the person's own card can settle a change, so reads stay to what
   // every signed-in person may see and changes are still asked on the card.
@@ -104,6 +168,8 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       if (who === 'elsewhere') {
         return { state: 'refused', guidance: '这一轮不是这个账号本人在用这台 Muse，管理台的数据不外答。' }
       }
+      // The export is a file, not an answer: it streams into the workspace and only its facts come back.
+      if (doName === 'records.save') return await saveRecords(exec, argsOf(args.args))
       try { return json({ state: 'done', do: doName, result: await client.ability(doName, argsOf(args.args)) }) }
       catch (error) { return failure(error) }
     },
@@ -175,6 +241,19 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
     if (approval === undefined) return
     scope.effect(() => approval.allowMoneyAsks(CONSOLE_CHANGE_TOOL), `muse-account: ${CONSOLE_CHANGE_TOOL} asks under every policy`)
   })
+}
+
+/**
+ * A free file name in the workspace: `muse-records.csv`, then `muse-records-2.csv` and so on. Nothing is replaced.
+ * @param root - The workspace root, already resolved.
+ * @returns A name no file at the root holds.
+ */
+async function freeName(root: string): Promise<string> {
+  for (let index = 1; index <= RECORDS_MAX_NAMES; index += 1) {
+    const name = index === 1 ? 'muse-records.csv' : `muse-records-${index}.csv`
+    try { await lstat(join(root, name)) } catch (_error) { return name }
+  }
+  throw new MuseConsoleError('unavailable')
 }
 
 /** One JSON answer, as the tool result type, for a call's own data. */

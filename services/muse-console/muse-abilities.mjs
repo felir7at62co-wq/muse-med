@@ -263,11 +263,17 @@ export function abilitiesFor(reach){
     .filter(project=>project.counts.images>0||project.counts.videos>0)
     .map(project=>({name:project.name,counts:project.counts,episodes:project.episodes,lastAt:project.lastAt,fen:project.fen,unpriced:project.unpriced}))};
   }});
- // The export itself is a file, not an answer: Muse has no workspace to write it into, so the person is pointed at the
- // page's own CSV button rather than being handed ten thousand rows through the model.
- add({name:'records.save',kind:'read',title:'生成记录：导出',asker:'account',available:false,
-  summary:'把生成记录导成 CSV。',
-  reason:'导出是一份文件，不是一段回答：请在网页「生成记录」页点「导出 CSV」。Muse 手上的结果只给模型看，不适合放一万行表格。'});
+ // The export is a file: the tool streams it into the person's workspace, and only its name, row count and size reach
+ // the model. This answer carries the facts a card or a sentence needs, never the rows.
+ add({name:'records.save',kind:'read',title:'生成记录：导出',asker:'account',
+  summary:'把生成记录导成 CSV 存进当前工作区：文件落在工作区里，模型只拿到文件名、行数和大小，不拿表格内容。'
+   +'筛选用和 records.list 一样的参数；一次最多一万行。',
+  args:{range:'today、7d、30d，默认 today',person:'人的名字，写全名',account:'账号 id，和 person 二选一',
+   department:'部门 id 或部门名',provider:'线路',model:'模型 id',status:'failed、completed、active、interrupted'},
+  run:async(ctx,args)=>{
+   const account=typeof args.person==='string'?personOf(ctx,args.person):args.account;
+   return await answers['records/csv']({...ctx,params:paramsOf({...args,account,department:departmentOf(ctx,args.department)})});
+  }});
  add({name:'assets.project',kind:'read',title:'资产：一个项目',asker:'account',
   summary:'一个项目做出来的资产图：每张是谁出的、什么时候、哪个模型、花了多少分、第几集、提示词，以及资产、镜头、海报各几张。'
    +'名字要和资产页上的写法一字不差；只能看这个账号在资产页上打开得到的项目。图片只给编号，链接由网关签。金额单位是分。',
