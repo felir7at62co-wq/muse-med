@@ -807,8 +807,8 @@ test('账号 arranges everyone 部门 → 组 → 人 with role, 职位 and 上�
   const order=[...page.matchAll(/<div class="dh"><b>([^<]+)<\/b>/g)].map(match=>match[1]);
   assert.deepEqual(order,['一组','二组','未分部门'],'bigger departments first, the unplaced last');
   assert.doesNotMatch(page,/制作部 \/ 一组/);
-  assert.match(page,/<div class="gh"><b>[^<]+<\/b>[^]*?组长乙[^]*?&lt;丙&gt;/,'the lead\'s group lists its members');
-  assert.doesNotMatch(page,/<div class="gh"><b>未分组<\/b>/,'a department with nobody in a group names no group');
+  assert.match(page,/<div class="gh"[^>]*><b>[^<]+<\/b>[^]*?组长乙[^]*?&lt;丙&gt;/,'the lead\'s group lists its members');
+  assert.doesNotMatch(page,/<div class="gh"[^>]*><b>未分组<\/b>/,'a department with nobody in a group names no group');
   const admin=await app.get('adm','/console/admin');assert.equal(admin.status,200,'an administrator sees it too');
   assert.equal((await app.get('lead','/console/admin')).status,403);
   assert.equal((await app.get('c','/console/admin')).status,403);

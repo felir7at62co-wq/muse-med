@@ -69,7 +69,7 @@ export function summary(db,prices,range){
  * One page of requests, newest first.
  * @param {DatabaseSync} db Export database.
  * @param {object} prices Price lookup.
- * @param {{from:number,to:number,accountIds?:string[]|null,provider?:string,model?:string,status?:string,before?:{startedAt:number,id:string}|null,limit?:number}} filters Filters and keyset cursor.
+ * @param {{from:number,to:number,accountIds?:string[]|null,provider?:string,model?:string,status?:string,before?:{startedAt:number,id:string}|null,after?:{startedAt:number,id:string}|null,ids?:string[]|null,limit?:number}} filters Filters, keyset cursors (`before` older, `after` newer than a row) and `ids` to read only those rows.
  * @returns {{rows:object[],next:{startedAt:number,id:string}|null}} Rows with an estimated cost each, and the cursor for the next page.
  */
 export function list(db,prices,filters){
@@ -77,6 +77,8 @@ export function list(db,prices,filters){
  const {sql,params}=where(filters);
  let cursor='';
  if(filters.before){cursor=' AND (started_at<? OR (started_at=? AND id<?))';params.push(filters.before.startedAt,filters.before.startedAt,filters.before.id);}
+ if(filters.after){cursor+=' AND (started_at>? OR (started_at=? AND id>?))';params.push(filters.after.startedAt,filters.after.startedAt,filters.after.id);}
+ if(filters.ids){if(!filters.ids.length)return {rows:[],next:null};cursor+=` AND id IN (${filters.ids.map(()=>'?').join(',')})`;params.push(...filters.ids);}
  const rows=db.prepare(`SELECT * FROM requests WHERE ${sql}${cursor} ORDER BY started_at DESC,id DESC LIMIT ${limit+1}`).all(...params);
  const page=rows.slice(0,limit).map(row=>({...row,failed:row.outcome==='failed'||Number(row.http_status)>=400,cost:prices.cost({...row})}));
  const last=page.at(-1);

@@ -4,7 +4,7 @@
  * Everyone signed in to Muse may open it; what they see follows their role (see access.mjs): the owner and the full
  * administrators named in the roles file see everything and manage quotas, leads and feedback; a lead sees their
  * members; everyone else sees their own usage plus the shared pages (scripts, data, skills, feedback).
- * Pages carry no script. Forms post back with a session-bound token from the site's own origin (forms.mjs).
+ * Pages run only this site's own scripts: live updates (live.mjs, `assets/live.js`) and the script page's reader. Forms post back with a session-bound token from the site's own origin (forms.mjs).
  * The same data answers JSON under `/console/api/` for a person's Muse or other agents (api.mjs).
  */
 import {createServer} from 'node:http';
@@ -21,7 +21,7 @@ import {answerApi} from './api.mjs';
 import {recordsCsv,jobsCsv} from './answers.mjs';
 import {openState,formSecret,recordChange,transaction} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
-import {scopeOf,manages,setLeadDepartment,sharesDepartment} from './access.mjs';
+import {scopeOf,manages,canSee,setLeadDepartment,sharesDepartment} from './access.mjs';
 import {formToken,readForm,MAX_EDIT_FORM_BYTES} from './forms.mjs';
 import {quotaSchema,setQuota,setDepartmentQuota,setGroupQuota,groupQuotas,quotasOf} from './quota.mjs';
 import {currentLeads,writeViewers,quotaTick,fileAge,syncFolders,monthQuotas} from './cycle.mjs';
@@ -50,8 +50,9 @@ import {tasksSchema,TAG_SETS,saveTask,getTask,logEntries,todayOf,refreshStages} 
 import {projectOpener,groupsOf,rightsOf,factsReader,visibleRows,visibleLog,quotasForPeople,tagsOf} from './taskdata.mjs';
 import {tasksBody} from './pages/tasks.mjs';
 import {createDownloadSource} from './download.mjs';
+import {createLiveBus,createWatcher,openStream,regionsOf,createFragmentCache,TOPICS} from './live.mjs';
 
-const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
 const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS;
 // Read once at load: the formal Muse spider, used as it is (never redrawn or recoloured).
@@ -59,6 +60,8 @@ const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
 // The script page's reader: the episode list follows the text (no other page needs a script).
 const READER_EPISODES=400,READER_CHARS=3_000_000;
 const READER=readFileSync(new URL('./assets/reader.js',import.meta.url));
+// Live updates (live.mjs): the page script, addressed by its content hash so a release never runs an old copy.
+const LIVE=readFileSync(new URL('./assets/live.js',import.meta.url)),LIVE_VERSION=createHash('sha256').update(LIVE).digest('hex').slice(0,10);
 // The download page is its own document: it runs the page's scripts, still from this site only, and stays out of search.
 const DOWNLOAD_HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-robots-tag':'noindex, nofollow','cache-control':'no-store'};
@@ -132,11 +135,11 @@ function navOf(ctx){
 
 /**
  * Create the request handler.
- * @param {{config:object,prices:object,gateway:{viewer:Function},records:()=>import('node:sqlite').DatabaseSync,state:import('node:sqlite').DatabaseSync,org:object,secret:Buffer,sources?:object,library?:object|null,door?:object|null,now?:()=>number}} deps Configuration, stores and data sources.
+ * @param {{config:object,prices:object,gateway:{viewer:Function},records:()=>import('node:sqlite').DatabaseSync,state:import('node:sqlite').DatabaseSync,org:object,secret:Buffer,sources?:object,library?:object|null,door?:object|null,now?:()=>number,live?:ReturnType<typeof createLiveBus>,stream?:object}} deps Configuration, stores and data sources; `live` is the bus the push streams listen to (main() feeds it from `createWatcher`), `stream` passes heartbeat, lifetime and timer seams to `openStream`.
  * @returns {(req:import('node:http').IncomingMessage,res:import('node:http').ServerResponse)=>Promise<void>} Handler.
  */
-export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,now=Date.now,download=createDownloadSource()}){
- const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download};
+export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,now=Date.now,download=createDownloadSource(),live=createLiveBus(),stream={}}){
+ const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live};
  const base=config.basePath;
  // The line at the top when something stops work: the viewer's broken connectors, and unpaid model lines for managers.
  const alerts=createAlerts({connectors:sources.connectors??null,records,now});
@@ -144,7 +147,21 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  let overview={at:0,value:null},station={at:0,value:null};
  const send=(res,code,body,type='text/html; charset=utf-8',extra={})=>{res.writeHead(code,{...HEADERS,'content-type':type,...extra});res.end(body);};
  const redirect=(res,location)=>{res.writeHead(303,{...HEADERS,location});res.end();};
- const page=(res,ctx,{active,title,body})=>send(res,200,layout({banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png'}));
+ const page=(res,ctx,{active,title,body})=>send(res,200,layout({banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION}));
+ // A page's live regions alone (`part=a,b`), cut from the body its own renderer makes, so page and fragment never differ.
+ // Viewers of one scope asking the same address within a few seconds share one rendering.
+ const fragments=createFragmentCache({now});
+ const PART=/^[a-z]{1,20}$/;
+ function answerParts(res,ctx,url,render){
+  const names=[...new Set((url.searchParams.get('part')??'').split(','))].filter(name=>PART.test(name)).slice(0,6);
+  if(!names.length)throw status('invalid_part',400);
+  const key=(manages(ctx.scope)?'all':ctx.me.id)+'\n'+url.pathname+'?'+[...url.searchParams].sort(([a],[b])=>a<b?-1:a>b?1:0).map(pair=>pair.join('=')).join('&');
+  const html=fragments.get(key,()=>regionsOf(render(names),names));
+  if(!html){send(res,404,'','text/html; charset=utf-8');return;}
+  send(res,200,html);
+ }
+ // Who a stream subscriber is, for the bus to decide what it may hear.
+ const listener=ctx=>({account:ctx.me.id,manager:manages(ctx.scope),sees:account=>canSee(ctx.scope,account)});
  /** Serve the public download page, its files and the manifests the page reads. */
  async function downloadPage(req,res,requested){
   if(requested==='/download/data.json'){
@@ -215,7 +232,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const shiftDate=(date,days)=>new Date(Date.parse(date+'T00:00:00Z')+days*86_400_000).toISOString().slice(0,10);
 
  // 账号 (用户管理): everyone the organization copy knows, 部门 → 组 → 人 with their role, 职位, 上级, this month's quota and spend.
- function accountsPage(res,ctx,params){
+ function accountsBodyOf(ctx,params){
   const owner=ctx.config.roles.owner,month=monthQuotas({org:ctx.org,state:ctx.state,records:ctx.records(),now:ctx.now,owner});
   const placement=placementOf(ctx);
   const q=(params.get('q')??'').trim().slice(0,60),dept=(params.get('dept')??'').slice(0,100),group=(params.get('group')??'').slice(0,100);
@@ -239,8 +256,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   // Bigger departments and groups first; the unplaced last.
   const bySize=list=>list.map(item=>item.groups?{...item,groups:bySize(item.groups)}:item).sort((a,b)=>(a.id===null)-(b.id===null)||b.total-a.total||a.name.localeCompare(b.name,'zh-CN'));
   const spent=[...month.spend.values()];
-  page(res,ctx,{active:'accounts',title:'账号',body:accountsBody({base,tree:bySize(tree(shown,person=>person.account,placement,{zero:()=>0,add:sum=>sum+1})),departments,groups,q,dept,group,role,state,counts,
-   monthFen:spent.reduce((sum,item)=>sum+item.totalFen,0),unpriced:spent.reduce((sum,item)=>sum+item.unpriced,0),notice:null})});
+  return accountsBody({base,tree:bySize(tree(shown,person=>person.account,placement,{zero:()=>0,add:sum=>sum+1})),departments,groups,q,dept,group,role,state,counts,
+   monthFen:spent.reduce((sum,item)=>sum+item.totalFen,0),unpriced:spent.reduce((sum,item)=>sum+item.unpriced,0),notice:null});
  }
 
  async function dataBoardPage(ctx,params){
@@ -626,6 +643,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    // The formal Muse spider, a byte copy of apps/web/public/muse-med-logo.png; public, so the sign-in page can show it too.
    if(url.pathname===base+'/assets/muse-logo.png'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'image/png','cache-control':'public, max-age=86400'});res.end(LOGO);return;}
    if(url.pathname===base+'/assets/reader.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(READER);return;}
+   if(url.pathname===base+'/assets/live.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===LIVE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(LIVE);return;}
    if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:''}));return;}
    if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,deps,headers:HEADERS});return;}
    const path=url.pathname.slice(base.length)||'/';
@@ -636,13 +654,28 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(viewer.state==='anonymous'){send(res,401,messagePage({title:'请先登录',text:'用飞书登录主站后再打开管理台。',href:config.loginPath,label:'去登录'}));return;}
    const ctx=contextOf(viewer,deps),params=url.searchParams;
    if(req.method==='POST'){await handlePost(req,res,ctx,path);return;}
+   // The push stream (an EventSource asks for text/event-stream) or, for a page that cannot hold one, what changed since `since`.
+   if(path==='/live'){
+    const topics=new Set((params.get('topics')??'').split(',').filter(topic=>Object.hasOwn(TOPICS,topic)));
+    // A stream the browser reopens names its last event; a new one names the time it last heard of.
+    const since=/^\d{1,15}$/.test(req.headers['last-event-id']??'')?Number(req.headers['last-event-id']):/^\d{1,15}$/.test(params.get('since')??'')?Number(params.get('since')):null;
+    if(!topics.size||req.method!=='GET')throw status('invalid_topics',400);
+    if(!String(req.headers.accept??'').includes('text/event-stream')){
+     if(since===null)throw status('invalid_since',400);
+     send(res,200,JSON.stringify({at:live.now(),topics:live.changedSince(since,listener(ctx),topics)}),'application/json; charset=utf-8');return;
+    }
+    // Streams end after about ten minutes (spread so they do not all reconnect at once) and the browser opens a new one.
+    openStream(req,res,{bus:live,viewer:listener(ctx),topics,since,headers:HEADERS,lifetimeMs:(8+4*Math.random())*60_000,now:live.now,...stream});return;
+   }
    const csrf=formToken(secret,viewer.session);
    await alerts.warm(viewer);
    if(path==='/'||path==='/spend'){res.writeHead(302,{...HEADERS,location:base+(ctx.scope.role==='member'?'/usage/person':'/usage')});res.end();return;}
    if(path==='/services'){res.writeHead(302,{...HEADERS,location:base+'/server'});res.end();return;}
    if(path==='/usage'){
     if(ctx.scope.role==='member'){res.writeHead(302,{...HEADERS,location:base+'/usage/person'});res.end();return;}
-    page(res,ctx,{active:'usage',title:'用量',body:usageBody({base,...usageData(ctx,params),personHref})});return;
+    const body=()=>usageBody({base,...usageData(ctx,params),personHref});
+    if(params.has('part')){answerParts(res,ctx,url,body);return;}
+    page(res,ctx,{active:'usage',title:'用量',body:body()});return;
    }
    if(path==='/usage/person'){
     const data=personData(ctx,params);
@@ -654,12 +687,16 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      const jobs=data.filters.kind!=='language',csv=jobs?jobsCsv(ctx,data.rows):recordsCsv(ctx,data.rows);
      send(res,200,'﻿'+csv.lines.join('\n'),'text/csv; charset=utf-8',{'content-disposition':`attachment; filename="muse-records${jobs?'-'+data.filters.kind:''}.csv"`});return;
     }
-    const data=recordsData(ctx,params,{limit:100}),filters=data.filters;
-    const query=changes=>{const out=new URLSearchParams();const merged={...filters,before:filters.before?filters.before.startedAt+'.'+filters.before.id:null,...changes};
-     for(const key of ['kind','range','department','account','provider','model','status','before'])if(merged[key])out.set(key,merged[key]);return out.toString();};
-    page(res,ctx,{active:'records',title:'生成记录',body:recordsBody({base,range:filters.range,ranges:RANGES,totals:data.totals,filters,
-     options:{departments:data.departments,accounts:data.accounts,providers:data.seen.providers,models:data.seen.models},rows:data.rows,next:data.next,nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,
-     exportedAt:data.exportedAt,priceVersion:data.priceVersion,query})});return;
+    const body=parts=>{
+     const data=recordsData(ctx,params,{limit:100,parts}),filters=data.filters;
+     const query=changes=>{const out=new URLSearchParams();const merged={...filters,before:filters.before?filters.before.startedAt+'.'+filters.before.id:null,...changes};
+      for(const key of ['kind','range','department','account','provider','model','status','before'])if(merged[key])out.set(key,merged[key]);return out.toString();};
+     return recordsBody({base,range:filters.range,ranges:RANGES,totals:data.totals,filters,
+      options:{departments:data.departments,accounts:data.accounts,providers:data.seen.providers,models:data.seen.models},rows:data.rows,next:data.next,nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,
+      exportedAt:data.exportedAt,priceVersion:data.priceVersion,query});
+    };
+    if(params.has('part')){answerParts(res,ctx,url,body);return;}
+    page(res,ctx,{active:'records',title:'生成记录',body:body(null)});return;
    }
    if(path==='/quota'){quotaPage(res,ctx,{open:params.get('open')});return;}
    if(path==='/server'){page(res,ctx,{active:'server',title:'服务器状态',body:serverBody(await serverPage(ctx))});return;}
@@ -702,7 +739,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    }
    if(path==='/admin'){
     if(!manages(ctx.scope))throw status('administrator_required',403);
-    accountsPage(res,ctx,params);return;
+    if(params.has('part')){answerParts(res,ctx,url,()=>accountsBodyOf(ctx,params));return;}
+    page(res,ctx,{active:'accounts',title:'账号',body:accountsBodyOf(ctx,params)});return;
    }
    if(path==='/computers'&&sources.computers){page(res,ctx,{active:'computers',title:'我的电脑',body:computersBody({computers:await sources.computers.list(viewer.session)})});return;}
    if(path==='/connectors/calls'&&sources.connectors){
@@ -799,7 +837,9 @@ async function main(){
  const shellLibrary=config.shellImportRoot?createFolderLibrary({root:config.shellImportRoot,shell:true}):null;
  const door=config.patrolSocket?createDoorClient({socketPath:config.patrolSocket}):null;
  const collector=door?createCollector({door,db:state}):null;
- const server=createServer(createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,door}));
+ // One bus for the process; the watcher looks for changes every 5 seconds, once for every open page together.
+ const live=createLiveBus(),watcher=createWatcher({records,state,org,bus:live});
+ const server=createServer(createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,door,live}));
  let skippedLogged='';
  const tick=()=>{try{
   const {skipped}=quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:Date.now()});
@@ -819,10 +859,10 @@ async function main(){
   // Spend of each script's original drama, from the copy of the gateway's per-drama table.
   try{refreshDramaSpend(state,records(),Date.now());}catch(error){console.error(JSON.stringify({level:'error',code:'spend_refresh_failed',reason:String(error?.message??'').slice(0,60)}));}
  };
- const timers=[setInterval(tick,60_000),setInterval(viewers,600_000),setInterval(sync,600_000)];
- viewers();tick();sync();collector?.start();
+ const timers=[setInterval(tick,60_000),setInterval(viewers,600_000),setInterval(sync,600_000),setInterval(watcher.check,5_000)];
+ viewers();tick();sync();watcher.check();collector?.start();
  server.listen(config.port,'127.0.0.1',()=>console.log(JSON.stringify({level:'info',listening:config.port,base:config.basePath,prices:prices.version,exportedAt:db?exportedAt(db):null})));
- const stop=()=>{for(const timer of timers)clearInterval(timer);collector?.stop();server.close();server.closeAllConnections();db?.close();state.close();setTimeout(()=>process.exit(0),2000).unref();};
+ const stop=()=>{for(const timer of timers)clearInterval(timer);live.close();collector?.stop();server.close();server.closeAllConnections();db?.close();state.close();setTimeout(()=>process.exit(0),2000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }
 

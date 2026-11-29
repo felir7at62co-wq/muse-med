@@ -53,7 +53,7 @@ function stackedChart(series,{kinds,key=kind=>kind.id,format}){
   const total=kinds.reduce((sum,kind)=>sum+value(item,kind),0);
   const label=day(item.dayStart)+' '+format(total)+(kinds.length>1?' · '+kinds.map(kind=>kind.label+' '+format(value(item,kind))).join(' · '):'');
   const parts=kinds.filter(kind=>value(item,kind)>0).map(kind=>`<i style="background:${kind.color};flex:${value(item,kind)} 1 0"></i>`).join('');
-  return `<span class="col" title="${escape(label)}" role="img" aria-label="${escape(label)}"><span class="stk" style="height:${(total/top*100).toFixed(1)}%">${parts}</span></span>`;
+  return `<span class="col" data-key="${item.dayStart}" title="${escape(label)}" role="img" aria-label="${escape(label)}"><span class="stk" style="height:${(total/top*100).toFixed(1)}%">${parts}</span></span>`;
  }).join('');
  const xs=series.map((item,index)=>`<span>${index%7===0||index===n-1?escape(day(item.dayStart)):''}</span>`).join('');
  return `<div class="plot"><div class="yax" aria-hidden="true"><span style="bottom:0%">${escape(format(0).replace(/\.00$/,''))}</span><span style="bottom:50%">${escape(format(top/2).replace(/\.00$/,''))}</span><span style="bottom:100%">${escape(format(top).replace(/\.00$/,''))}</span></div>
@@ -84,7 +84,7 @@ export function usageBody({base,range,ranges,kind,totals,series,people,tree=[],m
  const media=value=>mediaConnected?value:'还没接上';
  const stat=(item,value,sub)=>`<div class="stat"><span class="sl"><span class="sw" style="background:${item.color}"></span>${item.label}</span><span class="sv">${value}</span><span class="sl">${sub}</span></div>`;
  const byTokens=kind==='language',lead=byTokens?people[0]?.tokens||0:people[0]?.totalFen||0;
- const personLine=item=>`<a class="line" href="${escape(personHref(item.account))}"><span class="av" style="background:${tint(item.account)}" aria-hidden="true">${escape(initial(item.name))}</span>
+ const personLine=item=>`<a class="line" data-key="p:${escape(item.account)}" href="${escape(personHref(item.account))}"><span class="av" style="background:${tint(item.account)}" aria-hidden="true">${escape(initial(item.name))}</span>
 <span class="rbody"><span class="rline"><b>${escape(item.name)}</b></span>${byTokens?tokenBar(item.tokens,lead):splitBar(item.split,lead)}</span>
 <span class="rnum"><b>${byTokens?escape(tokenText(item.tokens)):atLeast(item.totalFen,item.unpriced)}</b><span>${byTokens?number(item.calls)+' 次':escape(tokenText(item.tokens))+' tokens'}</span></span></a>`;
  // 部门 → 组 → 人: a department opens to its groups, a group lists its people; bars share one scale per level.
@@ -95,21 +95,22 @@ export function usageBody({base,range,ranges,kind,totals,series,people,tree=[],m
  const deptScale=levelLead(tree);
  const placeLines=tree.map(department=>{
   const groupScale=levelLead(department.groups);
-  return `<details class="pl"${tree.length===1?' open':''}><summary class="line">${sumLine(department.name,department.total,deptScale,number(department.groups.length)+' 组')}</summary>
-${department.groups.map(group=>`<details class="pl g" open><summary class="line">${sumLine(group.name,group.total,groupScale,'')}</summary>${group.people.map(id=>byAccount.get(id)).filter(Boolean).map(personLine).join('')}</details>`).join('')}</details>`;
+  return `<details class="pl" data-key="d:${escape(department.id??department.name)}"${tree.length===1?' open':''}><summary class="line">${sumLine(department.name,department.total,deptScale,number(department.groups.length)+' 组')}</summary>
+${department.groups.map(group=>`<details class="pl g" data-key="g:${escape(group.id??group.name)}" open><summary class="line">${sumLine(group.name,group.total,groupScale,'')}</summary>${group.people.map(id=>byAccount.get(id)).filter(Boolean).map(personLine).join('')}</details>`).join('')}</details>`;
  });
  const fenLead=Math.max(0,...models.map(item=>item.fen??0)),tokenLead=Math.max(0,...models.map(item=>item.tokens??0));
- const modelLines=models.slice(0,30).map(item=>{const k=KINDS.find(entry=>entry.id===item.kind)??CHAT,chat=item.kind==='language';return `<div class="line"><span class="leg" style="width:52px"><span class="sw" style="background:${k.color}"></span>${k.label}</span>
+ const modelLines=models.slice(0,30).map(item=>{const k=KINDS.find(entry=>entry.id===item.kind)??CHAT,chat=item.kind==='language';return `<div class="line" data-key="m:${escape(item.kind+'/'+item.provider+'/'+item.model)}"><span class="leg" style="width:52px"><span class="sw" style="background:${k.color}"></span>${k.label}</span>
 <span class="rbody"><span class="rline"><b class="mono" style="color:var(--ink)">${escape(item.model)}</b><span>${escape(item.provider)}${item.unpriced?' · 未定价':''}</span></span><span class="kbar"><i style="background:${k.color};width:${chat?(tokenLead?(100*item.tokens/tokenLead).toFixed(1):0):(fenLead?(100*item.fen/fenLead).toFixed(1):0)}%"></i></span></span>
 <span class="rnum"><b>${chat?escape(tokenText(item.tokens)):item.unpriced&&!item.fen?'—':fen(item.fen)}</b><span>${number(item.count)} ${escape(item.unit)}</span></span></div>`;});
  return `<div class="head"><h1>用量</h1><span class="sp"></span>${seg(ranges.map(item=>({label:item.label,on:item.id===range,href:link({range:item.id})})),'时间')}
 ${seg([{id:'all',label:'全部'},...KINDS].map(item=>({label:item.label,on:item.id===kind,href:link({kind:item.id})})),'模型种类')}</div>
+<div class="lvc" data-live-part="figures" data-live="requests,generations" data-live-every="20">
 <div class="stats"><div class="stat"><span class="sl">生成花费</span><span class="sv big">${media(atLeast(totals.totalFen,totals.unpriced))}</span>${coverage?`<span class="sl">${escape(coverage)}</span>`:''}</div>
 ${stat(CHAT,escape(tokenText(totals.tokens.input+totals.tokens.output))+' <small class="sl">tokens</small>',number(totals.chatCalls)+' 次'+cacheShare(totals.tokens))}${stat(KINDS[1],media(fen(totals.imageFen)),mediaConnected?number(totals.images)+' 张':'')}${stat(KINDS[2],media(fen(totals.videoFen)),mediaConnected?number(totals.videos)+' 条':'')}</div>
 ${dayCharts(series,showKinds,{title:'每天'})}
 <div class="two-col"><div class="card"><div class="bh"><b>按部门</b></div><div class="rows">${placeLines.length?placeLines.join(''):'<p class="note" style="padding:10px 8px">没有记录</p>'}</div></div>
 <div class="card"><div class="bh"><b>按模型</b></div><div class="rows">${modelLines.length?modelLines.join(''):'<p class="note" style="padding:10px 8px">没有记录</p>'}</div></div></div>
-<p class="note">${escape(time(exportedAt))}</p>`;
+<p class="note">${escape(time(exportedAt))}</p></div>`;
 }
 
 // A quota status as a word and a pill state; while the console does not enforce quotas nothing is stopped.
