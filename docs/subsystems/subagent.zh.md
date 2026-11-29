@@ -45,6 +45,13 @@ interface SubagentActivationSpec extends Omit<SubagentStartRequest, 'label' | 's
   readonly signal: AbortSignal
   /** Parent delivery notifies the model; caller delivery only returns the result. Local children always enter the parent catalog. */
   readonly delivery: 'parent' | 'caller'
+  /**
+   * Tool names hidden from this child, applied to the child's own scope before
+   * its first request and recorded in the continuable descriptor so a cold
+   * resume restores the same surface. Only a local backend can enforce it: an
+   * out-of-process backend runs its own runtime and rejects the request.
+   */
+  readonly toolFilter?: SubagentToolRestriction
 }
 ```
 
