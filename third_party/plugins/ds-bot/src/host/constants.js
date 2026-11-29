@@ -70,8 +70,6 @@ export const AGENT_NAME = 'Muse 会话'
 export const AGENT_SESSION_TITLE_MAX = 80
 // Every tool this plugin defines for Bot Sessions; tools.js registers them in
 // each Bot session's own scope. `read_browser` only exists in the Desktop
-// profile, and `read_document` only while DeepSeek OCR is on, so the list
-// served to one session can be shorter.
 // profile, so the list served to one session can be shorter.
 // Muse: tools only the owner may confirm, on DSH's own card in the Bot's chat in Muse. Approvals of these
 // never reach the team's own answers, which chat apps and the phone use (approvals.js). A request that
@@ -81,17 +79,16 @@ export const TEAM_TOOLS = [
   'list_bots', 'message_bot', 'stop_bot', 'im_send', 'im_history', 'im_idle_bots', 'create_bot', 'update_bot', 'list_bot_models',
   'create_group', 'update_group', 'delete_group', 'group_todo', 'post_to_group', 'ask_user', 'show_view',
   'request_secret', 'list_secrets', 'group_relay', 'read_own_chat',
-  'read_group_chat', 'bot_remember', 'bot_forget', 'bot_recall', 'read_browser', 'read_document',
+  'read_group_chat', 'remember', 'forget', 'recall', 'read_browser',
   'list_capabilities', 'save_capability', 'delete_capability',
-  'attach_capability', 'detach_capability', 'use_pack', 'drop_pack', 'group_goal', 'group_task', 'list_connectors', 'request_connector',
-  'task_start', 'task_send', 'task_stop', 'task_list', 'task_read',
+  'attach_capability', 'detach_capability', 'group_goal', 'group_task', 'list_connectors', 'request_connector',
 ]
 // Team-meta, memory, and status-inspection tools do not count as external work progress
 // when checking Bot-to-Bot or group ping-pong loops.
 export const NON_WORK_TOOLS = new Set([
-  'delegate_work', 'ask_back', 'answer_work', 'cancel_work', 'note_bot', 'message_bot', 'stop_bot',
+  'message_bot', 'stop_bot',
   'list_bots', 'list_bot_models', 'post_to_group', 'group_relay',
-  'bot_remember', 'bot_forget', 'bot_recall', 'remember', 'forget', 'recall',
+  'remember', 'forget', 'recall',
   'read_own_chat', 'read_group_chat', 'task_list', 'task_read',
   'list_secrets', 'list_capabilities', 'list_connectors',
 ])

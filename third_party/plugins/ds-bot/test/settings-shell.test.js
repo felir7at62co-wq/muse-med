@@ -277,7 +277,8 @@ test('one Settings: DS Bot\'s pages, then DSH\'s, then Feedback and About; no Ha
   assert.ok(!labels.includes('Harness settings'))
   assert.ok(labels.includes('Usage'))
   assert.ok(!labels.includes('Balance and costs'))
-  assert.deepEqual(labels.slice(-3), ['Account', 'Feedback', 'About Muse'])
+  // 0.4.2's shell ends with the account and About; Feedback sits inside About's page, not the rail.
+  assert.deepEqual(labels.slice(-2), ['Account', 'About Muse'])
   for (const gone of ['Plugins', 'Agent presets', 'Agent Notes']) assert.ok(!labels.includes(gone), gone)
   assert.equal(labels.filter(label => label === 'General').length, 1)
   assert.equal(labels.filter(label => label === 'Models').length, 1)
