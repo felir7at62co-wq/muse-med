@@ -153,6 +153,7 @@ Host 消费者可通过 `registerContextReviewer`，将纯同步建议追加到�
 | `nameSeparator` | `｜` | 由 `episode` 参数组合出来的名字里，各段之间的分隔符 |
 | `seriesLabel` | `全剧` | 服务全剧的资产的集号 token；调用方把它当作 `episode` 原样传入 |
 | `assetIndexPath` | `_probe/asset-index.md` | `jubian_organize` 写索引的位置，相对于项目目录 |
+| `assetNameMaxChars` | 未设置 | `jubian_asset` 的 `register`、`image_generate`、`rename` 与 `create_folder` 接受的最长资产名或文件夹名，范围 1..200，按 UTF-16 字符计。未设置则不设上限 |
 
 `nameSeparator` 或 `seriesLabel` 为空白会让挂载失败：用它们组合出来的名字无法再切回各段。
 
@@ -354,7 +355,7 @@ EP05-P3-sb12-去字幕
 
 两种拒绝在本地、在任何请求发出之前就定下来：同级已有同名文件夹会返回 `folder_exists` 与那个文件夹的 ID；`target_folder_id` 不在该库的文件夹树里会返回 `target_folder_missing`。至于提供方自己对改名或移动的拒绝，会以下面某个稳定失败码到达——传输层刻意不让提供方的文本进入结果。其中 `PERMISSION_DENIED` 按「资产属于别人」解释，而不是当成临时故障：资产读取与材质读取都不提供创建者字段，所以说明里点名试过的是哪个 `material_id`，说明该资产很可能是另一个账号创建的、只有创建它的账号能改，并交代账本保留它已经记下的结论。
 
-这三个方法都不动图片、不动 ID、不换类别。改名改的是人读到的字；它不会把资产在控制台的角色/场景/道具页签之间搬——只有按正确 `assetType` 重新生成才能做到。
+这三个方法都不动图片、不动 ID、不换类别。改名改的是人读到的字；它不会把资产在控制台的角色/场景/道具页签之间搬——只有按正确 `assetType` 重新生成才能做到。配了 `assetNameMaxChars` 时，`register`、`image_generate`、`rename` 与 `create_folder` 会在任何请求发出前拒绝超长名字，失败信息给出计得的字符数、上限，以及本次没有创建任何东西。默认不设上限：提供方自己的长度限制从这里观察不到，凭空定一个反而会拒掉现在能用的名字。
 
 ### 组织视图
 

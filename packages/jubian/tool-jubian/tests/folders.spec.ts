@@ -171,6 +171,32 @@ describe('moveMethod', () => {
   })
 })
 
+describe('the deployment asset-name ceiling', () => {
+  it('refuses an over-long folder name before any request leaves', async () => {
+    const { calls, client } = folderProvider()
+    const failure = await createFolderMethod(client, ledger, { folder_name: 'E'.repeat(12), asset_scope_type: 2,
+      root_category_type: 1, idempotency_key: 'ceiling-folder' }, { assetNameLimit: { maxChars: 10 } })
+      .catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'INVALID_ARGUMENT' })
+    expect(String((failure as { detail?: string }).detail)).toContain('folder_name')
+    expect(calls).toHaveLength(0)
+  })
+
+  it('refuses an over-long rename before the provider sees it, and composes the length it counts', async () => {
+    const { calls, client } = folderProvider()
+    // The composed name 'EP05｜道具｜红包' is 10 characters.
+    const failure = await renameMethod(client, ledger, { material_id: 900, asset_name: '红包', episode: '5',
+      asset_category: '道具', idempotency_key: 'ceiling-rename' }, { assetNameLimit: { maxChars: 9 } })
+      .catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'INVALID_ARGUMENT' })
+    expect(String((failure as { detail?: string }).detail)).toContain('10')
+    const accepted = await renameMethod(client, ledger, { material_id: 901, asset_name: '红包', episode: '5',
+      asset_category: '道具', idempotency_key: 'ceiling-rename-ok' }, { assetNameLimit: { maxChars: 10 } })
+    expect(accepted).toMatchObject({ status: 'renamed', asset_name: 'EP05｜道具｜红包' })
+    expect(calls.map(call => call.path.includes('/aigc/material/reName'))).toEqual([true])
+  })
+})
+
 describe('renameMethod', () => {
   it('sends the name verbatim when the caller names no episode', async () => {
     const { calls, client } = folderProvider()

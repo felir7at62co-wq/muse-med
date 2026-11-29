@@ -16,8 +16,8 @@ import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 import { findFolder, findFolderById, readFolderTree } from '@deepseek-ai/dsh-jubian-api'
 import type { FolderNode } from '@deepseek-ai/dsh-jubian-api'
-import { composedAssetName, resolveNaming } from './naming.ts'
-import type { AssetCategory, Naming } from './naming.ts'
+import { composedAssetName, requireAssetNameLength, resolveNaming } from './naming.ts'
+import type { AssetCategory, AssetNameLimit, Naming } from './naming.ts'
 import { need, requireKey, writeUnderLedger } from './write.ts'
 
 /** The two asset scopes the console offers, as the provider numbers them. */
@@ -42,6 +42,8 @@ export interface FolderMethodArgs {
 export interface FolderMethodDeps {
   /** Naming choices; defaults to the convention's own defaults when omitted. */
   naming?: Naming
+  /** The deployment's asset-name ceiling; absent enforces none. */
+  assetNameLimit?: AssetNameLimit | undefined
 }
 
 /** Read one library's folder tree. */
@@ -111,12 +113,13 @@ function requireLibrary(scope: number, categoryType: number): void {
  * @throws {JubianError} `INVALID_ARGUMENT` for a missing or unusable argument.
  */
 export async function createFolderMethod(client: JubianClient, ledger: JubianLedger,
-  args: FolderMethodArgs): Promise<Record<string, unknown>> {
+  args: FolderMethodArgs, deps: FolderMethodDeps = {}): Promise<Record<string, unknown>> {
   const key = requireKey(args.idempotency_key)
   const recorded = await replayed(ledger, key)
   if (recorded !== null) return recorded
   const name = need(args.folder_name, 'folder_name').trim()
   if (!name) throw new JubianError('INVALID_ARGUMENT', 'folder_name')
+  requireAssetNameLength(name, deps.assetNameLimit, 'folder_name')
   const scope = need(args.asset_scope_type, 'asset_scope_type')
   const categoryType = need(args.root_category_type, 'root_category_type')
   requireLibrary(scope, categoryType)
@@ -218,6 +221,7 @@ export async function renameMethod(client: JubianClient, ledger: JubianLedger,
     : composedAssetName(args.episode, need(args.asset_category, 'asset_category'),
       need(args.asset_name, 'asset_name'), deps.naming ?? resolveNaming())
   if (!name) throw new JubianError('INVALID_ARGUMENT', 'asset_name')
+  requireAssetNameLength(name, deps.assetNameLimit, 'asset_name')
   let result: Awaited<ReturnType<typeof writeUnderLedger>>
   try {
     result = await writeUnderLedger(ledger, key, 'asset_rename',

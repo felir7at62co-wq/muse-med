@@ -153,6 +153,7 @@ If a package exceeds a known model limit, the model uses `jubian_video_model dur
 | `nameSeparator` | `｜` | Separator between the segments of a name this row composes from an `episode` argument |
 | `seriesLabel` | `全剧` | Episode token of an asset that serves the whole series; a caller passes exactly this value as `episode` |
 | `assetIndexPath` | `_probe/asset-index.md` | Where `jubian_organize` writes its index, relative to the project directory |
+| `assetNameMaxChars` | unset | Longest asset or folder name `jubian_asset` `register`, `image_generate`, `rename` and `create_folder` accept, within 1..200, counted in UTF-16 characters. Unset enforces no ceiling |
 
 A blank `nameSeparator` or `seriesLabel` fails the mount: a name composed with either could not be split back into its segments.
 
@@ -352,7 +353,7 @@ Three writes reorganize what a person sees in the console. Each takes a caller-s
 
 Two refusals are decided locally, before anything is sent: a sibling folder that already carries the name reports `folder_exists` with that folder's id, and a `target_folder_id` the library does not hold reports `target_folder_missing`. The provider's own refusal of a rename or a move arrives as one of the stable failure codes below, because the transport deliberately never echoes provider text into a result. `PERMISSION_DENIED` is explained as ownership rather than a transient failure: neither the asset nor the material read exposes a creator, so the detail names the `material_id` it tried, says the asset was most likely created by another account and that only that account can change it, and reports that the ledger keeps whatever outcome it recorded.
 
-None of the three touches an image, an id or a category. A rename changes what a person reads; it does not move an asset between the console's role, scene and prop tabs — only regenerating under the right `assetType` does that.
+None of the three touches an image, an id or a category. A rename changes what a person reads; it does not move an asset between the console's role, scene and prop tabs — only regenerating under the right `assetType` does that. When `assetNameMaxChars` is configured, `register`, `image_generate`, `rename` and `create_folder` refuse a longer name before any request leaves, and the failure states the counted length, the ceiling and that nothing was created. No ceiling is set by default: the provider's own limit is not observable from here, and an invented one would reject names that work today. When `assetNameMaxChars` is configured, `register`, `image_generate`, `rename` and `create_folder` refuse a longer name before any request leaves, and the failure states the counted length, the ceiling and that nothing was created. No ceiling is set by default: the provider's own limit is not observable from here, and an invented one would reject names that work today.
 
 ### The organization index
 

@@ -225,3 +225,48 @@ export function carriedEpisode(name: string, naming: Naming): string | null {
   }
   return null
 }
+
+/** Longest asset name this deployment accepts, within 1..200 characters; absent enforces nothing. */
+export interface AssetNameLimit {
+  /** Maximum UTF-16 characters of a composed or supplied asset name. */
+  readonly maxChars: number
+}
+
+/**
+ * Resolve the deployment's asset-name ceiling.
+ *
+ * The provider truncates an over-long name inside its own database and the tool
+ * cannot observe the cut, so the ceiling is a deployment value rather than an
+ * invented default: a Host that needs the check configures it, and every other
+ * deployment keeps composing names exactly as before.
+ * @param config - The `assetNameMaxChars` configuration field.
+ * @returns The resolved ceiling, or undefined when the deployment sets none.
+ * @throws {TypeError} When the value is not an integer within 1..200.
+ */
+export function resolveAssetNameLimit(config: { assetNameMaxChars?: number }): AssetNameLimit | undefined {
+  const maxChars = config.assetNameMaxChars
+  if (maxChars === undefined) return undefined
+  if (!Number.isSafeInteger(maxChars) || maxChars < 1 || maxChars > 200) {
+    throw new TypeError('assetNameMaxChars must be an integer within 1..200')
+  }
+  return { maxChars }
+}
+
+/**
+ * Refuse one asset name the deployment ceiling rejects, before any request leaves.
+ *
+ * The failure states the counted length and the ceiling and says nothing was
+ * sent, because the caller must not have to read the remote list afterwards to
+ * find out whether an asset was created.
+ * @param name - The name about to be sent.
+ * @param limit - The resolved ceiling, or undefined when the deployment sets none.
+ * @param source - Where the name came from, so the caller knows which input to shorten.
+ * @throws {JubianError} `INVALID_ARGUMENT` naming the length, the ceiling and the input.
+ */
+export function requireAssetNameLength(name: string, limit: AssetNameLimit | undefined,
+  source: 'asset_name' | 'task_name' | 'folder_name'): void {
+  if (limit === undefined || name.length <= limit.maxChars) return
+  throw new JubianError('INVALID_ARGUMENT',
+    `${source} 有 ${String(name.length)} 个字符，超过部署配置的上限 ${String(limit.maxChars)} 个字符（assetNameMaxChars）。`
+    + '本次没有发出任何请求，也没有创建资产或文件夹；把名字缩短到上限内再试，不需要事后查重。')
+}

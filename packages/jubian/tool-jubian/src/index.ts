@@ -50,7 +50,7 @@ import { seriesBudgetLimit } from './budget-settings.ts'
 import { JubianImageRoutes, pinnedImageSelection } from './image.ts'
 import { resolveImageReferenceScanOptions } from './image-continuity.ts'
 import type { ImageRouteConfig } from './image.ts'
-import { ASSET_CATEGORIES, resolveNaming } from './naming.ts'
+import { ASSET_CATEGORIES, resolveAssetNameLimit, resolveNaming } from './naming.ts'
 import type { Naming } from './naming.ts'
 import { organizeMethod } from './organize.ts'
 import { modelMethod } from './model-settings.ts'
@@ -238,6 +238,15 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
    * defaults to `_probe/asset-index.md`.
    */
   assetIndexPath?: string
+  /**
+   * Longest asset or folder name this deployment accepts, counted in UTF-16
+   * characters, within 1..200. Absent enforces no ceiling: the provider truncates
+   * an over-long name inside its own database without telling the tool, and no
+   * measured provider limit exists here, so a Host that needs the check sets it.
+   * The checked writes are `jubian_asset` `register` and `image_generate`, and
+   * `jubian_asset` `rename` and `create_folder`.
+   */
+  assetNameMaxChars?: number
 }
 
 /** The one sentence every write method's description carries. */
@@ -725,6 +734,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const promptRiskReview = resolvePromptRiskReview(config.promptRiskReview)
   const audioReferenceScan = resolveAudioReferenceScanOptions(config)
   const assetRegistrationScan = resolveAssetRegistrationScanOptions(config)
+  const assetNameLimit = resolveAssetNameLimit(config)
   const videoSources = resolveVideoSourceOptions(config)
   ctx.plugin(JubianToken)
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
@@ -1182,7 +1192,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         const bridge = await characterReferenceBridge(exec.agent)
         return await bridge.upload(exec.agent.session, characterReferenceUploadRequest(input), exec.signal)
       }
-      return await assetMethod(client, ledger, input, { naming, audioReferenceScan, assetRegistrationScan, voiceCoordinator })
+      return await assetMethod(client, ledger, input, { naming, audioReferenceScan, assetRegistrationScan, voiceCoordinator,
+        ...(assetNameLimit === undefined ? {} : { assetNameLimit }) })
     })(args),
   }))
 

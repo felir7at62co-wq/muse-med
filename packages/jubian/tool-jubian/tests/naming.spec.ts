@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ASSET_CATEGORIES, ASSET_CATEGORY_TYPES, auditAssetName, carriedEpisode, categoryOfType,
-  composedAssetName, declaredCategory, episodePrefix, normalizedEpisode, resolveNaming, taskPrefix }
+  composedAssetName, declaredCategory, episodePrefix, normalizedEpisode, requireAssetNameLength,
+  resolveAssetNameLimit, resolveNaming, taskPrefix }
   from '../src/naming.ts'
 
 const NAMING = resolveNaming()
@@ -147,5 +148,33 @@ describe('carriedEpisode', () => {
   it('reports null when the name carries no token', () => {
     expect(carriedEpisode('sb12-去字幕', NAMING)).toBeNull()
     expect(carriedEpisode('EP5-x', NAMING)).toBeNull()
+  })
+})
+
+describe('resolveAssetNameLimit', () => {
+  it('enforces nothing until a deployment states a ceiling', () => {
+    expect(resolveAssetNameLimit({})).toBeUndefined()
+    expect(() => requireAssetNameLength('任意长度'.repeat(40), undefined, 'asset_name')).not.toThrow()
+  })
+
+  it('rejects a ceiling outside 1..200 rather than silently clamping it', () => {
+    expect(resolveAssetNameLimit({ assetNameMaxChars: 200 })).toEqual({ maxChars: 200 })
+    for (const value of [0, 201, 1.5]) {
+      expect(() => resolveAssetNameLimit({ assetNameMaxChars: value })).toThrow(/assetNameMaxChars/)
+    }
+  })
+
+  it('names the counted length, the ceiling and the untouched remote state', () => {
+    const limit = resolveAssetNameLimit({ assetNameMaxChars: 10 })
+    const name = 'EP05｜角色｜陆沉舟（第1–40集）西装'
+    const failure = (() => {
+      try { requireAssetNameLength(name, limit, 'asset_name') } catch (error: unknown) { return error }
+      return undefined
+    })()
+    expect(failure).toMatchObject({ name: 'JubianError', code: 'INVALID_ARGUMENT' })
+    const detail = (failure as { detail?: string }).detail ?? ''
+    expect(detail).toContain(String(name.length))
+    expect(detail).toContain('10')
+    expect(detail).toContain('没有创建资产或文件夹')
   })
 })
