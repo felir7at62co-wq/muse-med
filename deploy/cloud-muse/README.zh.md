@@ -60,12 +60,13 @@
 
 ## 常驻设置
 
-发布 drop-in 旁边有两个 drop-in，放的是主人给这台主机定的设置。发布从不写它们，所以重建的主机要在第一次发布前重新装上；缺了第一个时，准备和检查都会停下。
+发布 drop-in 旁边有三个 drop-in，放的是主人给这台主机定的设置。发布从不写它们，所以重建的主机要在第一次发布前重新装上；缺了第一个时，准备和检查都会停下。
 
 | Drop-in | 设置 | 原因 |
 |---|---|---|
 | `machine-ssh.conf` | `Environment=MUSE_MACHINE_SSH_HOSTS=1` | 机器探测列出这台主机的 SSH 主机别名，Bot 靠它们连到主人的 Mac（主人，2026-11-28）。 |
 | `video-slots.conf` | `Environment=MUSE_VIDEO_SLOTS=8` | 转写 Bot 可以同时检查 8 个视频；不设时按主机的 CPU 线程数算。 |
+| `video-prep.conf` | `Environment=MUSE_VIDEO_PREP_DIR=/opt/muse/cloud/state/video-prep` | 短剧预设存放视频预处理的地方：在转写 Bot 看到之前提前识别后面几集的字幕，最多 8 GiB（`prepMaxBytes`），剩余空间不到 10 GiB 时暂停（`prepMinFreeBytes`）（主人定的）。装这个 drop-in 的那次发布之前，先为 `muse-cloud` 建好这个目录。不设时预设把它放在产品主目录下；设成空值就关掉预处理。演练改用一次性的目录。 |
 
 ## 发布之间保持服务在线
 
