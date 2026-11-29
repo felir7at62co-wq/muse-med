@@ -293,9 +293,12 @@ test('Bot Sessions filter the hidden tools and their guidance out of the prompt 
   // Bot Sessions get the hidden-tools filter and the computer-use filter. The room's own
   // Session and a plain Agent get neither while DS Bot has mounted no provider.
   assert.deepEqual(filters.map(record => record.sessionId), ['chief', 'chief', 'room-writer', 'room-writer'])
+  // Each Bot Session also gets the shell steer's tools/execute wrapper; the plain one does not.
+  assert.deepEqual(scopedListeners.filter(record => record.event === 'tools/execute').map(record => record.sessionId), ['chief', 'room-writer'])
   // Resolving the same Agent again adds no listener.
+  const before = scopedListeners.length
   await rt.resolveAgent('chief')
-  assert.equal(scopedListeners.length, 4)
+  assert.equal(scopedListeners.length, before)
   const filtered = await filters[0].listener({}, {}, async () => ({
     sections: [{ name: 'bot-identity' }, { name: 'tool:goal' }, { name: 'tool:workflow' }, { name: 'tool:subagent' }, { name: 'tool:bash' }],
     contexts: [{ name: 'x' }],

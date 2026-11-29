@@ -131,10 +131,13 @@ test('queued calls finish later streams', async (t) => {
   t.after(() => adapter.dispose())
   const first = await collect(adapter.stream(options('s1', [user('m1', 'two-calls')])))
   assert.equal(first.finish.kind, 'tool-calls')
-  assert.equal(first.calls.length, 1)
-  const seen = [user('m1', 'two-calls'), toolResult('m2', first.calls[0].id, 'one back')]
+  assert.ok(first.calls.length === 1 || first.calls.length === 2, JSON.stringify(first.calls))
+  const seen = [
+    user('m1', 'two-calls'),
+    ...first.calls.map((call, index) => toolResult(`m${index + 2}`, call.id, index === 0 ? 'one back' : 'two back')),
+  ]
   const second = await collect(adapter.stream(options('s1', seen)))
-  // The second queued call is emitted (or the agent already got both answered).
+  // Either both parallel calls were batched in one step and finished here, or the second queued call is emitted now.
   assert.ok(second.finish.kind === 'tool-calls' || /tool said/.test(second.text), JSON.stringify(second))
 })
 
@@ -275,11 +278,12 @@ test('devin: a call to the dsbot server is allowed once without asking; other se
   assert.equal(other.calls[0]?.name, 'approve_agent_action')
 })
 
-test('acp: a dsbot call with no one-time allow still asks', async (t) => {
+test('acp: a request with no one-time allow is refused without a misleading approval card', async (t) => {
   const adapter = makeAdapter()
   t.after(() => adapter.dispose())
-  const asked = await collect(adapter.stream(options('s1', [user('m1', 'team-permission always-only')])))
-  assert.equal(asked.calls[0]?.name, 'approve_agent_action')
+  const denied = await collect(adapter.stream(options('s1', [user('m1', 'team-permission always-only')])))
+  assert.equal(denied.calls.length, 0)
+  assert.match(denied.text, /denied/)
 })
 
 test('acp: the preset picks among the modes the session lists', async (t) => {
@@ -1130,23 +1134,33 @@ test('acp tries HTTP MCP when mcpCapabilities is omitted (#1073), bridges stdio 
   const stdioOnly = makeAdapter({ acpArgs: ['--no-http-mcp'] })
   t.after(() => stdioOnly.dispose())
   const stdio1 = await collect(stdioOnly.stream(options('s-stdio', [user('m1', 'two-calls')])))
-  assert.equal(stdio1.calls.length, 1)
+  assert.ok(stdio1.calls.length === 1 || stdio1.calls.length === 2, JSON.stringify(stdio1.calls))
   assert.equal(stdio1.calls[0]?.name, 'message_bot')
-  const msg1 = JSON.parse(stdio1.calls[0].arguments).message
-  const reply1 = msg1 === 'hi 0' ? 'zero' : 'one'
-  const stdio2 = await collect(stdioOnly.stream(options('s-stdio', [
-    user('m1', 'two-calls'),
-    toolResult('m2', stdio1.calls[0].id, reply1),
-  ])))
-  assert.equal(stdio2.calls.length, 1)
-  const msg2 = JSON.parse(stdio2.calls[0].arguments).message
-  assert.notEqual(msg1, msg2)
-  const reply2 = msg2 === 'hi 0' ? 'zero' : 'one'
-  const stdioDone = await collect(stdioOnly.stream(options('s-stdio', [
-    user('m1', 'two-calls'),
-    toolResult('m2', stdio1.calls[0].id, reply1),
-    toolResult('m3', stdio2.calls[0].id, reply2),
-  ])))
+  const replyFor = (call) => (JSON.parse(call.arguments).message === 'hi 0' ? 'zero' : 'one')
+  let stdioDone
+  if (stdio1.calls.length === 2) {
+    assert.notEqual(JSON.parse(stdio1.calls[0].arguments).message, JSON.parse(stdio1.calls[1].arguments).message)
+    stdioDone = await collect(stdioOnly.stream(options('s-stdio', [
+      user('m1', 'two-calls'),
+      toolResult('m2', stdio1.calls[0].id, replyFor(stdio1.calls[0])),
+      toolResult('m3', stdio1.calls[1].id, replyFor(stdio1.calls[1])),
+    ])))
+  } else {
+    const msg1 = JSON.parse(stdio1.calls[0].arguments).message
+    const reply1 = replyFor(stdio1.calls[0])
+    const stdio2 = await collect(stdioOnly.stream(options('s-stdio', [
+      user('m1', 'two-calls'),
+      toolResult('m2', stdio1.calls[0].id, reply1),
+    ])))
+    assert.equal(stdio2.calls.length, 1)
+    const msg2 = JSON.parse(stdio2.calls[0].arguments).message
+    assert.notEqual(msg1, msg2)
+    stdioDone = await collect(stdioOnly.stream(options('s-stdio', [
+      user('m1', 'two-calls'),
+      toolResult('m2', stdio1.calls[0].id, reply1),
+      toolResult('m3', stdio2.calls[0].id, replyFor(stdio2.calls[0])),
+    ])))
+  }
   assert.match(stdioDone.text, /tool said: zero \| one/)
 
   const records = {}

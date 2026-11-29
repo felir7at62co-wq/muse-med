@@ -661,7 +661,15 @@ export function install(rt) {
     if (typeof agent.ctx?.on !== 'function') return []
     if (ownedDisposers.has(agent)) return []
     const id = agent.session?.id ?? agent.id
-    const offExecute = agent.ctx.on('tools/execute', steerShellExecute)
+    let offExecute
+    try {
+      offExecute = agent.ctx.on('tools/execute', steerShellExecute)
+    } catch (error) {
+      // An Agent whose scope is already closing takes no listener; its calls run
+      // unsteered, and whatever waits on it (a reply, the tool masks) still goes on.
+      rt.warn('ds-bot: shell steer not mounted for %s: %s', id, error?.message ?? error)
+      return []
+    }
     ownedDisposers.add(agent)
     return [() => {
       ownedDisposers.delete(agent)

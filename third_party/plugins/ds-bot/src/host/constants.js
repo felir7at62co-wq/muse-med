@@ -172,9 +172,11 @@ export const TASK_HIDDEN_TEAM_TOOLS = [
 // A member still at work this long after its first tool call lets the round go on; it
 // posts its reply when the work is done.
 export const ROOM_WORK_GRACE_MS = 15_000
-// Consecutive Bot-to-Bot relays with no work tool and only repetitive or ack text
+// Consecutive Bot-to-Bot relays with no tool call and only repetitive or ack text
 // before the round parks the remaining calls and asks the user before continuing.
-export const ROOM_IDLE_RELAY_LIMIT = 2
+// Muse keeps its own groups.js, whose rounds count to 6; upstream's 2 comes with the
+// Call & Return rework that is not mounted.
+export const ROOM_IDLE_RELAY_LIMIT = 6
 // Consecutive Bot-to-Bot relays with no work tool at all before pausing even when
 // each turn rephrases its chatter.
 export const ROOM_ZERO_WORK_RELAY_LIMIT = 4

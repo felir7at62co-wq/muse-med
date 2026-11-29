@@ -143,6 +143,10 @@ export function install(rt) {
   // from state.bots; while it is on its way out, no group or Bot change treats it as
   // alive, and a second deleteBot does not start.
   const deleting = new Set()
+  // Modules taken from upstream 0.4.2 (side chats, cards, browser, computer use, thinking,
+  // time context, learning) clear what they keep for a Bot through rt.onBotDelete; the
+  // hooks run, newest first, before the Bot leaves the state.
+  const botDeleteHooks = []
   const liveBot = id => (deleting.has(id) ? undefined : rt.botOf(id))
   const isHeld = (kind, name) => held[kind].has(normalize(name))
   async function holdName(kind, name, work) {
@@ -986,6 +990,7 @@ export function install(rt) {
     if (rt.isMain(id)) throw new Error('A Main Bot cannot be deleted; remove its Main Bot role first')
     deleting.add(id)
     try {
+      for (const hook of botDeleteHooks) await hook(id)
       // Before the Bot and its group Sessions leave the state, which the archive reads.
       const archived = rt.archiveBotMemory(id)
       const current = rt.chatOf(id)
@@ -1075,5 +1080,12 @@ export function install(rt) {
     roomBusy, autoRoomName, retitleRoom, createRoom, updateRoom, deleteRoom,
     addRoomTodo, setRoomTodoDone, removeRoomTodo, clearDoneRoomTodos,
     setMain, deleteBot, bootstrap, releaseKickoff, greetingOut, holdKickoffAgain, userWrote, userAnswered,
+    onBotDelete: (hook) => {
+      botDeleteHooks.unshift(hook)
+      return () => {
+        const index = botDeleteHooks.indexOf(hook)
+        if (index !== -1) botDeleteHooks.splice(index, 1)
+      }
+    },
   })
 }
