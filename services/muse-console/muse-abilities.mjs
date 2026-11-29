@@ -60,6 +60,7 @@ export const ROUTES={
  '/project':{ability:'projects.detail'},
  '/assets':{abilities:['assets.list','assets.project','assets.characters']},
  '/computers':{ability:'computers.list'},
+ '/download':{never:'下载页是给人点的网页：安装包本来就公开，Muse 要指路时直接给网址。'},
  '/feedback':{ability:'feedback.list'},
  '/feedback/update':{ability:'feedback.handle'},
  '/data':{ability:'data.boards'},

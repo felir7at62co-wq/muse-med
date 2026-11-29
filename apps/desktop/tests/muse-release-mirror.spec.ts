@@ -107,7 +107,7 @@ describe('Muse release mirror validation', () => {
       'muse-med-1.0.2-win-x64.exe', 'muse-med-1.0.2-win-x64.exe.blockmap',
     ])
     expect(plan.metadata.map(file => file.key)).toEqual([
-      'releases/feeds/win-x64/latest.yml', 'releases/feeds/win-x64/rc.yml',
+      'releases/feeds/win-x64/latest.yml', 'releases/feeds/win-x64/rc.yml', 'releases/feeds/win-x64/download.json',
     ])
     expect(plan.githubMetadata.map(file => file.filename)).toEqual(['latest.yml', 'rc.yml'])
     await expect(createMuseMirrorPlan({ ...f, artifactDirectories: { 'win-x64': f.artifactDirectories['win-x64']! } }))
@@ -132,7 +132,7 @@ describe('Muse release mirror validation', () => {
       .toThrow('exactly one architecture-matched Muse disk image')
     const plan = await createMuseMirrorPlan(f)
     expect(plan.artifacts).toHaveLength(5)
-    expect(plan.metadata).toHaveLength(4)
+    expect(plan.metadata).toHaveLength(6)
     expect(plan.githubMetadata.map(file => file.filename)).toEqual(['latest-mac.yml', 'rc-mac.yml', 'latest.yml', 'rc.yml'])
     expect(plan.version).toBe(f.version)
     expect(plan.sourceCommit).toBe(sourceCommit)
@@ -166,6 +166,25 @@ describe('Muse release mirror validation', () => {
     }
     expect(plan.artifacts.every(file => file.key.startsWith(`releases/${f.version}/`))).toBe(true)
     for (const [path, bytes] of originalBytes) expect(await readFile(path)).toEqual(bytes)
+  })
+
+  it('names the installer each platform offers on the download page, with the verified digest', async () => {
+    const f = await fixture()
+    const plan = await createMuseMirrorPlan(f)
+    const read = (target: string): Record<string, unknown> =>
+      JSON.parse(plan.metadata.find(file => file.key === `releases/feeds/${target}/download.json`)!.contents) as Record<string, unknown>
+    const mac = read('mac-arm64'), win = read('win-x64')
+    expect(mac).toMatchObject({ schemaVersion: 1, target: 'mac-arm64', version: f.version,
+      name: 'muse-med-1.0.2-mac-arm64.dmg', url: 'https://muse.tos-cn-beijing.volces.com/releases/1.0.2/mac-arm64/muse-med-1.0.2-mac-arm64.dmg' })
+    expect(win).toMatchObject({ schemaVersion: 1, target: 'win-x64', version: f.version,
+      name: 'muse-med-1.0.2-win-x64.exe', url: 'https://muse.tos-cn-beijing.volces.com/releases/1.0.2/win-x64/muse-med-1.0.2-win-x64.exe' })
+    for (const [target, entry] of [['mac-arm64', mac], ['win-x64', win]] as const) {
+      const artifact = plan.artifacts.find(file => file.filename === entry.name)!
+      expect(entry.size).toBe(artifact.size)
+      expect(entry.sha256).toBe(artifact.sha256)
+      expect(entry.sha256).toMatch(/^[0-9a-f]{64}$/u)
+      expect(plan.metadata.find(file => file.key === `releases/feeds/${target}/download.json`)!.contentType).toBe('application/json; charset=utf-8')
+    }
   })
 
   it('rejects wrong-architecture, duplicate and incomplete disk images in the published consumer metadata', async () => {
@@ -205,6 +224,7 @@ describe('Muse release mirror validation', () => {
     const f = await fixture('1.0.3-beta.1')
     const plan = await createMuseMirrorPlan(f)
     expect(plan.metadata).toHaveLength(6)
+    expect(plan.metadata.map(file => file.filename)).not.toContain('download.json')
     expect(plan.metadata.every(file => (load(file.contents) as UpdateInfo).version === f.version)).toBe(true)
     expect(plan.githubMetadata.map(file => file.filename)).toEqual(['beta-mac.yml', 'rc-mac.yml', 'latest-mac.yml', 'beta.yml', 'rc.yml', 'latest.yml'])
   })

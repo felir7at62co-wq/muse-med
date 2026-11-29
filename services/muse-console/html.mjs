@@ -174,11 +174,11 @@ export const ICONS={
 
 /**
  * Wrap a page body in the console shell: role-dependent navigation, the viewer and the page.
- * @param {{active:string,viewer:{id?:string,name:string,role:string},nav:Array<Array<{id:string,href:string,label:string,count?:number}>>,title:string,body:string,css?:string,logo?:string}} page Page parts; `nav` is a list of groups separated by rules; `logo` is the address of the Muse spider image.
+ * @param {{active:string,viewer:{id?:string,name:string,role:string},nav:Array<Array<{id:string,href:string,label:string,count?:number,newTab?:boolean}>>,title:string,body:string,css?:string,logo?:string}} page Page parts; `nav` is a list of groups separated by rules, and an item with `newTab` opens in a new tab; `logo` is the address of the Muse spider image.
  * @returns {string} Complete HTML document.
  */
 export function layout({active,viewer,nav,title,body,css='',logo='/console/assets/muse-logo.png'}){
- const link=item=>`<a href="${escape(item.href)}"${active===item.id?' aria-current="page"':''}>${icon(ICONS[item.id]??ICONS.records)}${escape(item.label)}${item.count?`<span class="cnt">${number(item.count)}</span>`:''}</a>`;
+ const link=item=>`<a href="${escape(item.href)}"${item.newTab?' target="_blank" rel="noopener"':''}${active===item.id?' aria-current="page"':''}>${icon(ICONS[item.id]??ICONS.records)}${escape(item.label)}${item.count?`<span class="cnt">${number(item.count)}</span>`:''}</a>`;
  const groups=nav.filter(group=>group.length).map(group=>group.map(link).join('')).join('<hr>');
  const roleLabel={owner:'主人',admin:'管理员',lead:'组长',member:''}[viewer.role]??'';
  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(title)} · Muse 管理台</title><style>${STYLE}${css}</style></head>

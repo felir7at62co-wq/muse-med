@@ -135,6 +135,7 @@ export function loadConfig(env=process.env){
   patrolSocket:optionalPath(env,'MUSE_CONSOLE_PATROL_SOCKET'),
   scriptsRoot:optionalPath(env,'MUSE_CONSOLE_SCRIPTS_ROOT'),
   shellImportRoot:optionalPath(env,'MUSE_CONSOLE_SHELL_IMPORT_ROOT'),
+  downloadRoot:optionalPath(env,'MUSE_CONSOLE_DOWNLOAD_ROOT'),
   dataOrigin:dataOrigin(env),
   marketOrigin:optionalOrigin(env,'MUSE_CONSOLE_MARKET_ORIGIN'),
   quotaEnforced:flag(env,'MUSE_CONSOLE_QUOTA_ENFORCED'),

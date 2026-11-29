@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync,readFileSync,writeFileSync,existsSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,rmSync,readFileSync,writeFileSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
@@ -35,7 +35,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,jobs=[]}={}){
+async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,jobs=[],downloadRoot=null,download=null}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -59,7 +59,7 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
  const org=createOrganizationStore({path:join(dir,'org.json')});org.update(answer,now);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
  const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},quotaEnforced:false,scriptsDepartments,
-  stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse'};
+  stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse',...(downloadRoot?{downloadRoot}:{})};
  const gateway={viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous'};}};
  const secret=formSecret(state);
  const feedbackItem={id:'f'.repeat(32),status:'new',category:'bug',title:'<坏了>',body:'x',createdAt:new Date(now).toISOString(),revision:1,username:'c',
@@ -68,7 +68,7 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
    {at:new Date(now).toISOString(),by:'<管理员>',status:'planned',reply:'先记着',via:'muse'},
    {at:new Date(now).toISOString(),by:'管理员',status:'planned',reply:'',action:'archive'}]};
  const feedback={list:async()=>({total:1,items:[feedbackItem]}),get:async()=>null,update:async()=>({ok:true})};
- const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,sources:{feedback,...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{}}}));
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,...download?{download}:{},sources:{feedback,...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const get=(who,path,init={})=>fetch(origin+path,{...init,redirect:'manual',headers:{...init.headers,...who?{cookie:'__Host-muse='+who}:{}}});
@@ -331,6 +331,9 @@ test('the data station is only read through the site itself or loopback, since r
   const env={MUSE_CONSOLE_PORT:'19460',MUSE_CONSOLE_GATEWAY_ORIGIN:'http://127.0.0.1:19389',MUSE_CONSOLE_PUBLIC_ORIGIN:'https://muse.test',MUSE_CONSOLE_EXPORT_DB:'/x/e',MUSE_CONSOLE_STATE_DB:'/x/s',
    MUSE_CONSOLE_ORGANIZATION_FILE:'/x/o',MUSE_CONSOLE_PRICES_FILE:'/x/p',MUSE_CONSOLE_SERVICES_FILE:join(dir,'services.json'),MUSE_CONSOLE_ROLES_FILE:join(dir,'roles.json')};
   assert.equal(loadConfig(env).dataOrigin,null);
+  assert.equal(loadConfig(env).downloadRoot,null,'no download page unless a release carries one');
+  assert.equal(loadConfig({...env,MUSE_CONSOLE_DOWNLOAD_ROOT:'/opt/muse/console/current/download-web'}).downloadRoot,'/opt/muse/console/current/download-web');
+  assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_DOWNLOAD_ROOT:'download-web'}),/MUSE_CONSOLE_DOWNLOAD_ROOT must be an absolute path/);
   assert.equal(loadConfig({...env,MUSE_CONSOLE_DATA_ORIGIN:'https://muse.test'}).dataOrigin,'https://muse.test');
   assert.equal(loadConfig({...env,MUSE_CONSOLE_DATA_ORIGIN:'http://127.0.0.1:19617'}).dataOrigin,'http://127.0.0.1:19617');
   for(const bad of ['https://evil.test','https://muse.test/data','http://muse.test'])assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_DATA_ORIGIN:bad}),/MUSE_CONSOLE_DATA_ORIGIN/);
@@ -1021,5 +1024,64 @@ test('tags on the web: whoever may change the script sets all three kinds in one
   assert.equal((await app.post('c','/console/scripts/1/tags/undo',{entry:String(entry)})).status,303);
   assert.equal((await app.post('c','/console/scripts/1/tags/undo',{entry:String(entry)})).status,409,'an undone change is not undone twice');
   assert.match(await (await app.get('c','/console/scripts?tag=甜宠')).text(),/<option value="甜宠" selected>/);
+ }finally{await app.close();}
+});
+
+test('the download page is public, runs only its own scripts and stays out of search',async()=>{
+ const outer=mkdtempSync(join(tmpdir(),'muse-download-page-')),root=join(outer,'build');
+ mkdirSync(root);
+ writeFileSync(join(root,'index.html'),'<!doctype html><html><body><div id="root"></div></body></html>');
+ mkdirSync(join(root,'assets'));
+ writeFileSync(join(root,'assets','app-1234.js'),'console.log(1)');
+ const entry={schemaVersion:1,target:'win-x64',version:'1.3.3',releasedAt:'2026-11-25T10:03:26.746Z',name:'muse-med-1.3.3-win-x64.exe',
+  size:695243081,sha256:'a'.repeat(64),url:'https://muse.tos-cn-beijing.volces.com/releases/1.3.3/win-x64/muse-med-1.3.3-win-x64.exe'};
+ const download={read:async()=>({releases:{'win-x64':entry},stale:false,readAt:'2026-11-29T00:00:00.000Z'})};
+ const app=await serve({downloadRoot:root,download});
+ try{
+  const page=await app.get(null,'/console/download');
+  assert.equal(page.status,200,'the page opens without signing in');
+  assert.match(page.headers.get('content-security-policy'),/script-src 'self'/);
+  assert.doesNotMatch(page.headers.get('content-security-policy'),/unsafe-eval|https:/);
+  assert.match(page.headers.get('x-robots-tag'),/noindex/);
+  assert.match(await page.text(),/id="root"/);
+  const data=await app.get(null,'/console/download/data.json');
+  assert.equal(data.status,200);
+  assert.match(data.headers.get('x-robots-tag'),/noindex/);
+  assert.equal((await data.json()).releases['win-x64'].version,'1.3.3');
+  const asset=await app.get(null,'/console/download/assets/app-1234.js');
+  assert.equal(asset.status,200);
+  assert.match(asset.headers.get('content-type'),/javascript/);
+  assert.equal((await app.get(null,'/console/download/assets/missing.js')).status,404);
+  writeFileSync(join(root,'..','secret.txt'),'outside');
+  for(const escape of ['/console/download/../secret.txt','/console/download/%2e%2e/secret.txt','/console/download/assets/..%2f..%2fsecret.js','/console/download/.env.json','/console/download/assets/app-1234.exe'])
+   assert.notEqual((await app.get(null,escape)).status,200,escape+' stays inside the built page');
+  assert.equal(asset.headers.get('cache-control'),'public, max-age=31536000, immutable');
+  assert.equal(page.headers.get('cache-control'),'no-store');
+  assert.equal((await app.get(null,'/console/download/data.json',{method:'POST'})).status,405);
+ }finally{await app.close();rmSync(outer,{recursive:true,force:true});}
+});
+
+test('every role finds 下载 Muse in the sidebar, opening the page in a new tab',async()=>{
+ const app=await serve();
+ try{
+  for(const who of Object.keys(accounts)){
+   const html=await (await app.get(who,'/console/records')).text();
+   const links=[...html.matchAll(/<a href="\/console\/download"([^>]*)>/g)];
+   assert.equal(links.length,1,who);
+   assert.match(links[0][1],/target="_blank" rel="noopener"/,who);
+   assert.match(html,/<a href="\/console\/download"[^>]*>.*?下载 Muse<\/a>/,who);
+  }
+  // Only that entry leaves the window: the console's own pages open where they are.
+  assert.equal([...(await (await app.get('own','/console/records')).text()).matchAll(/target="_blank"/g)].length,1);
+ }finally{await app.close();}
+});
+
+test('without a built page the download address says so instead of failing, and other pages still need sign-in',async()=>{
+ const app=await serve();
+ try{
+  const page=await app.get(null,'/console/download');
+  assert.equal(page.status,503);
+  assert.match(await page.text(),/下载页还没装到这个版本里/);
+  assert.equal((await app.get(null,'/console/usage')).status,401,'only the download page is public');
  }finally{await app.close();}
 });

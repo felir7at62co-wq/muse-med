@@ -47,12 +47,30 @@ import {scriptsBody,scriptBody,SCRIPTS_CSS} from './pages/scripts.mjs';
 import {tasksSchema,TAG_SETS,saveTask,getTask,logEntries,todayOf,refreshStages} from './tasks.mjs';
 import {projectOpener,groupsOf,rightsOf,factsReader,visibleRows,visibleLog,quotasForPeople,tagsOf} from './taskdata.mjs';
 import {tasksBody} from './pages/tasks.mjs';
+import {createDownloadSource} from './download.mjs';
 
 const HEADERS={'content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
 const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS;
 // Read once at load: the formal Muse spider, used as it is (never redrawn or recoloured).
 const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
+// The download page is its own document: it runs the page's scripts, still from this site only, and stays out of search.
+const DOWNLOAD_HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+ 'x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-robots-tag':'noindex, nofollow','cache-control':'no-store'};
+const DOWNLOAD_TYPES={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.woff2':'font/woff2','.json':'application/json; charset=utf-8'};
+/**
+ * Resolve one file of the built download page inside its release directory.
+ * @param {string} root Absolute directory holding the built page.
+ * @param {string} requested Path below the page's own address.
+ * @returns {{path:string, type:string}|null} File to serve, or null for a malformed or escaping path.
+ */
+const downloadFile=(root,requested)=>{
+ const name=requested===''||requested==='/'?'index.html':requested.replace(/^\/+/,'');
+ if(!/^[A-Za-z0-9._/-]{1,200}$/.test(name)||name.split('/').some(segment=>segment==='..'||segment===''||segment.startsWith('.')))return null;
+ const type=DOWNLOAD_TYPES[name.slice(name.lastIndexOf('.'))];
+ if(!type)return null;
+ return {name,type,page:name==='index.html'};
+};
 const status=(code,http)=>Object.assign(Error(code),{status:http});
 /** Schemas of the state database. */
 export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema];
@@ -100,6 +118,8 @@ function navOf(ctx){
   [item('tasks','/tasks','任务表'),item('projects','/projects','项目'),...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库'),item('mine','/scripts?claimed=me','我的剧本')]:[],item('assets','/assets','资产库'),...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[]],
   // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely.
   [ctx.sources.computers?item('computers','/computers','我的电脑'):{id:'computers',href:'/computers',label:'我的电脑'},...admin?[item('server','/server','服务器状态'),item('accounts','/admin','账号')]:[]],
+  // The installer download page is a page of its own, full screen in a new tab, for everyone (owner 11-29).
+  [{...item('download','/download','下载 Muse'),newTab:true}],
  ];
 }
 
@@ -108,13 +128,31 @@ function navOf(ctx){
  * @param {{config:object,prices:object,gateway:{viewer:Function},records:()=>import('node:sqlite').DatabaseSync,state:import('node:sqlite').DatabaseSync,org:object,secret:Buffer,sources?:object,library?:object|null,door?:object|null,now?:()=>number}} deps Configuration, stores and data sources.
  * @returns {(req:import('node:http').IncomingMessage,res:import('node:http').ServerResponse)=>Promise<void>} Handler.
  */
-export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,now=Date.now}){
- const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now};
+export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,now=Date.now,download=createDownloadSource()}){
+ const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download};
  const base=config.basePath;
  let overview={at:0,value:null};
  const send=(res,code,body,type='text/html; charset=utf-8',extra={})=>{res.writeHead(code,{...HEADERS,'content-type':type,...extra});res.end(body);};
  const redirect=(res,location)=>{res.writeHead(303,{...HEADERS,location});res.end();};
  const page=(res,ctx,{active,title,body})=>send(res,200,layout({active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png'}));
+ /** Serve the public download page, its files and the manifests the page reads. */
+ async function downloadPage(req,res,requested){
+  if(requested==='/download/data.json'){
+   const answer=await download.read();
+   send(res,200,JSON.stringify(answer),'application/json; charset=utf-8',{'x-robots-tag':'noindex, nofollow','cache-control':'no-store'});
+   return;
+  }
+  if(!config.downloadRoot){send(res,503,messagePage({title:'下载页还没装到这个版本里',text:'管理台这一版没有带上构建好的下载页。'}),'text/html; charset=utf-8',{'x-robots-tag':'noindex, nofollow'});return;}
+  const file=downloadFile(config.downloadRoot,requested.slice('/download'.length));
+  if(!file){send(res,404,messagePage({title:'找不到页面',text:''}));return;}
+  let body;
+  try{body=readFileSync(config.downloadRoot+'/'+file.name);}
+  catch{send(res,404,messagePage({title:'找不到页面',text:''}));return;}
+  // Hashed build assets never change; the page itself and the unhashed images are revalidated.
+  const cache=file.page?'no-store':file.name.startsWith('assets/')?'public, max-age=31536000, immutable':'public, max-age=3600';
+  res.writeHead(200,{...DOWNLOAD_HEADERS,'content-type':file.type,'cache-control':cache});
+  res.end(req.method==='HEAD'?'':body);
+ }
  const personHref=id=>base+'/usage/person?id='+encodeURIComponent(id);
 
  async function serverPage(ctx){
@@ -544,10 +582,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/assets/muse-logo.png'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'image/png','cache-control':'public, max-age=86400'});res.end(LOGO);return;}
    if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:''}));return;}
    if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,deps,headers:HEADERS});return;}
+   const path=url.pathname.slice(base.length)||'/';
+   // The installer download page is public: the installers themselves are public, and links travel through Feishu.
+   if(path==='/download'||path.startsWith('/download/')){if(!['GET','HEAD'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD'});return;}await downloadPage(req,res,path);return;}
    if(!['GET','HEAD','POST'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD, POST'});return;}
    const viewer=await gateway.viewer(req.headers.cookie);
    if(viewer.state==='anonymous'){send(res,401,messagePage({title:'请先登录',text:'用飞书登录主站后再打开管理台。',href:config.loginPath,label:'去登录'}));return;}
-   const ctx=contextOf(viewer,deps),path=url.pathname.slice(base.length)||'/',params=url.searchParams;
+   const ctx=contextOf(viewer,deps),params=url.searchParams;
    if(req.method==='POST'){await handlePost(req,res,ctx,path);return;}
    const csrf=formToken(secret,viewer.session);
    if(path==='/'||path==='/spend'){res.writeHead(302,{...HEADERS,location:base+(ctx.scope.role==='member'?'/usage/person':'/usage')});res.end();return;}

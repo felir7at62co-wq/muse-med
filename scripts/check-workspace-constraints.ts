@@ -67,12 +67,14 @@ const experimentalPackageDirectory = /^packages\/experimental\/[^/]+$/
 const pluginMarketGeneratorDirectory = 'apps/plugin-market-generator'
 /** Private static website deployed to the Muse gateway rather than npm. */
 const marketWebApplicationDirectory = 'apps/market-web'
+/** Public installer page served by the Muse console; it publishes no files. */
+const downloadWebApplicationDirectory = 'apps/muse-download-web'
 /**
  * Ordinary directories whose packages this repository publishes: one release member each. The reference plugin
  * market generator and deployed Skill website are private applications.
  */
 const standardReleaseMemberDirectory = new RegExp(
-  `^(?:packages/(?!experimental/)[^/]+/[^/]+|apps/(?!desktop(?:-host)?$|${pluginMarketGeneratorDirectory.slice('apps/'.length)}$|${marketWebApplicationDirectory.slice('apps/'.length)}$)[^/]+|vendor/[^/]+)$`,
+  `^(?:packages/(?!experimental/)[^/]+/[^/]+|apps/(?!desktop(?:-host)?$|${pluginMarketGeneratorDirectory.slice('apps/'.length)}$|${marketWebApplicationDirectory.slice('apps/'.length)}$|${downloadWebApplicationDirectory.slice('apps/'.length)}$)[^/]+|vendor/[^/]+)$`,
   'u',
 )
 /** Installable application assembled by electron-builder rather than published to npm. */
@@ -80,6 +82,7 @@ const desktopApplicationDirectory = 'apps/desktop'
 const localArtifactDirs = new Set(['node_modules'])
 const appPackageFiles: Readonly<Record<string, readonly string[]>> = {
   '@deepseek-ai/dsh-market-web': [],
+  '@deepseek-ai/dsh-muse-download-web': [],
   // Only `prepack` stages `docs`; every other reader of this directory sees
   // whatever the checkout holds.
   '@deepseek-ai/dsh': ['lib/*.js', 'lib/*.js.map', 'lib/types/*.d.ts', 'lib/types/*.d.ts.map', 'docs', 'src'],
@@ -589,6 +592,9 @@ export function checkWorkspaceManifest({ dir, manifest }: WorkspaceManifest): st
   } else if (dir === marketWebApplicationDirectory && manifest.name === '@deepseek-ai/dsh-market-web') {
     if (manifest.private !== true) errors.push(`${label}: Skill website must set "private": true`)
     if (manifest.publishConfig !== undefined) errors.push(`${label}: Skill website must omit publishConfig`)
+  } else if (dir === downloadWebApplicationDirectory && manifest.name === '@deepseek-ai/dsh-muse-download-web') {
+    if (manifest.private !== true) errors.push(`${label}: download page must set "private": true`)
+    if (manifest.publishConfig !== undefined) errors.push(`${label}: download page must omit publishConfig`)
   } else if (isPrivateMusicAnalysisPackage(dir, manifest.name)) {
     if (manifest.private !== true) errors.push(`${label}: noncommercial music analysis package must set "private": true`)
     if (manifest.publishConfig !== undefined) errors.push(`${label}: noncommercial music analysis package must omit publishConfig`)

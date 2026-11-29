@@ -5,6 +5,7 @@ import { readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { dump, load } from 'js-yaml'
 import { desktopUpdateChannel, desktopUpdateMetadataFilename, resolveDesktopMuseUpdateSources } from './desktop-auto-update-environment.mjs'
+import { downloadManifest } from './muse-download-manifest.mjs'
 
 const TARGETS = {
   'mac-arm64': { platform: 'darwin', arch: 'arm64', os: 'mac' },
@@ -119,6 +120,12 @@ export async function createMuseMirrorPlan({ version, sourceCommit, artifactDire
       const contents = dump(mirrored, { lineWidth: -1, noRefs: true })
       metadata.push({ filename, key: `${prefix}${filename}`, contents, contentType: 'application/yaml', sha256: createHash('sha256').update(contents).digest('hex') })
       githubMetadata.push({ filename, contents: dump(publication, { lineWidth: -1, noRefs: true }) })
+    }
+    // The public download page offers stable releases only, and only after the installed apps' feeds name them.
+    if (channel === 'latest') {
+      const downloadContents = `${JSON.stringify(downloadManifest(target, version, mirrored, artifacts), null, 2)}\n`
+      metadata.push({ filename: 'download.json', key: `${prefix}download.json`, contents: downloadContents,
+        contentType: 'application/json; charset=utf-8', sha256: createHash('sha256').update(downloadContents).digest('hex') })
     }
   }
   return { version, sourceCommit, artifacts, metadata, githubMetadata }
