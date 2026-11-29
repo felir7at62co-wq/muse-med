@@ -44,7 +44,7 @@ Muse 管理台是单独部署的网页服务，挂在 Muse 主站的 `/console` 
 
 ### Muse 的能力
 
-`/console/api/muse/abilities` 回答这个账号能做什么，一项一行。管理台的每个页面、表单和 JSON 接口在 `muse-abilities.mjs` 的表里都有一行：Muse 用哪个能力名调它，或者为什么 Muse 不能有。`muse-abilities.test.mjs` 从 `server.mjs` 读路由字面量、从 `answers.mjs` 读接口名，缺一行就红，所以新页面不能不说清 Muse 拿它做什么就上线。读走 `/console/api/muse/abilities/<能力名>?<参数>`，答的是页面同一份 JSON 孪生，页面和能力不会各说各的。金额一律是分，清单在 `moneyUnit` 里说一次。改分两步：`POST /console/api/muse/prepare {ability, …参数}` 先读那一项、检查参数，回卡片上的几行、一个只能用一次的 `token`，以及只有本人能做的 `ownerOnly: true`；`POST /console/api/muse/commit {token}` 照那份计划执行，这期间别人改过就回 `409 conflict`，不会覆盖。预演在内存里放十分钟，每个账号最多 40 份。意见箱的改动用看的人自己的 cookie 转给网关，并带上 `x-muse-via: muse`，只在处理历史里留「经 Muse」，不给任何权限。
+`/console/api/muse/abilities` 回答这个账号能做什么，一项一行。管理台的每个页面、表单和 JSON 接口在 `muse-abilities.mjs` 的表里都有一行：Muse 用哪个能力名调它，或者为什么 Muse 不能有。`muse-abilities.test.mjs` 从 `server.mjs` 读路由字面量、从 `answers.mjs` 读接口名，缺一行就红，所以新页面不能不说清 Muse 拿它做什么就上线。读走 `/console/api/muse/abilities/<能力名>?<参数>`，答的是页面同一份 JSON 孪生，页面和能力不会各说各的。金额一律是分，清单在 `moneyUnit` 里说一次。改动都经 `actions.mjs`——网页表单和 Muse 调用同一个函数，谁有权改、改完记什么只有一处；Muse 只负责「预演」一段卡片文字和版本比对，不自己判断权限。剧本的认领、放弃、改派、归档恢复、定稿、撤回定稿、改一集，任务表的建行、改行、删行、同一部再做一版、撤回、恢复、标签，都已经接上。改分两步：`POST /console/api/muse/prepare {ability, …参数}` 先读那一项、检查参数，回卡片上的几行、一个只能用一次的 `token`，以及只有本人能做的 `ownerOnly: true`；`POST /console/api/muse/commit {token}` 照那份计划执行，这期间别人改过就回 `409 conflict`，不会覆盖。预演在内存里放十分钟，每个账号最多 40 份。意见箱的改动用看的人自己的 cookie 转给网关，并带上 `x-muse-via: muse`，只在处理历史里留「经 Muse」，不给任何权限。
 
 `generations` 照和生成卡片对好的约定：`state`、`kind`、`from`、`to`、`cursor`、`q`、`who`、`project`、`limit`（1–50）。`who` 不传就是本人，按角色判断能不能看。超过 31 天的时间段截成 31 天，回包里的 `window` 写实际查的那段。带筛选时一次最多扫 2,000 行，所以一页没满但有 `next` 表示后面可能还有。换了筛选再用旧的 `cursor` 回 400 `cursor_mismatch`。钱没对过账之前都是 `estimated`；没定价的 `fen` 是 null。产出只给编号，链接由网关签。
 

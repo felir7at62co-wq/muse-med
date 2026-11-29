@@ -19,6 +19,10 @@ import {SourceError} from './sources.mjs';
 import {answers} from './answers.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
 import {projectOpener} from './taskdata.mjs';
+import * as scriptActions from './actions.mjs';
+import * as taskActions from './actions.mjs';
+import {getScript,getEpisodes,scriptStats} from './scripts.mjs';
+import {getTask,FIELDS,TAG_SETS,TAG_COLORS} from './tasks.mjs';
 
 /**
  * Every console page, form and JSON route, with the abilities Muse calls it by or why Muse cannot have one.
@@ -101,9 +105,8 @@ export const ROUTE_PATTERNS=Object.freeze([
  */
 export const PLANNED_ABILITIES=Object.freeze([
  'assets.project','computers.sign_out','connectors.delete','data.collect','data.reserve','data.settings',
- 'quota.set_department','quota.set_group','quota.set_lead','quota.set_person','records.save','scripts.assign',
- 'scripts.claim','scripts.download','scripts.finalize','scripts.hand_in','scripts.release','scripts.save','scripts.shelve',
- 'scripts.unfinal','tasks.again','tasks.create','tasks.delete','tasks.edit','tasks.restore','tasks.tags','tasks.undo',
+ 'quota.set_department','quota.set_group','quota.set_lead','quota.set_person','records.save','scripts.download',
+ 'scripts.hand_in',
 ]);
 
 /** HTTP status of each failure. */
@@ -186,7 +189,8 @@ export function abilitiesFor(reach){
    +'剧本、项目、交付、现在做到哪个阶段、第几版；还有组和成员、标签。',
   args:{}}));
  add(twinRead('tasks/history',{name:'tasks.history',title:'任务表：改动记录',
-  summary:'任务表的改动流水：谁在什么时候改了什么、改前改后是什么、有没有撤回；可以只看某一行或只看标签。',
+  summary:'任务表的改动流水：谁在什么时候改了什么、改前改后是什么、有没有撤回、能不能撤回；每条带 `batches`，'
+   +'`tasks.undo` 和 `tasks.restore` 就用它。可以只看某一行或只看标签。',
   args:{task:'任务编号；不填是全部',tags:'true 只看标签的改动'}}));
  if(reach.readsScripts===true){
   add({name:'scripts.list',kind:'read',title:'剧本库',asker:'account',
@@ -269,6 +273,215 @@ export function abilitiesFor(reach){
    const answer=await sources.data.boards(ctx.viewer.session,{platform,period,date,board});
    return {...answer,platform,period,items:answer.view?answer.view.items.slice(0,100):null};
   }});
+
+// ---- 剧本库：read the drama once, then say exactly what the card will change ----
+
+/** A drama's claim, its archived state and the version a change is planned against. */
+const dramaOf=(ctx,id)=>{
+ if(!Number.isSafeInteger(Number(id))||Number(id)<1)throw fail('invalid');
+ const found=getScript(ctx.state,Number(id));
+ if(found===null)throw fail('not_found');
+ return found;
+};
+
+add({name:'scripts.claim',kind:'change',title:'剧本：认领',asker:'owner',card:true,
+ summary:'认领一部剧：从这一版起，这部的正版、转写、换梗、改编、精修都归认领人，风格由认领人定，'
+  +'其他人（包括原来的作者）都不能再改；认领人所在的组，任务表自动多一行。',
+ args:{id:'剧集里任意一份剧本的编号'},
+ plan:async(ctx,args)=>{
+  const found=dramaOf(ctx,args.id),claim=found.script.claim;
+  if(claim)throw fail('conflict');
+  return {do:'scripts.claim',id:found.script.id,card:[`认领剧本：${found.script.title}`,
+   `现在没人认领，认领以后归你，风格也由你定。第 ${found.script.current_version} 版，${found.script.episodes} 集。`,
+   '要换人，只有组长或管理员能改。'].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...scriptActions.claimDrama(ctx,{id:plan.id})})});
+
+add({name:'scripts.release',kind:'change',title:'剧本：放弃认领',asker:'owner',card:true,
+ summary:'放弃自己认领的剧；别人的只能由组长、管理员或主人收回。放弃以后 30 天没人认领会归档。',
+ args:{id:'剧集里任意一份剧本的编号'},
+ plan:async(ctx,args)=>{
+  const found=dramaOf(ctx,args.id),claim=found.script.claim;
+  if(!claim)throw fail('not_found');
+  const own=claim.account===ctx.me.id;
+  if(!own&&!(manages(ctx.scope)||ctx.leads.get(ctx.me.id)?.has(claim.account)))throw fail('forbidden');
+  return {do:'scripts.release',id:found.script.id,card:[`${own?'放弃认领':'收回' }剧本：${found.script.title}`,
+   `现在是 ${ctx.names.nameOf(claim.account)} 在做。放弃以后没人认领，30 天后归档。`].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...scriptActions.releaseDrama(ctx,{id:plan.id})})});
+
+add({name:'scripts.assign',kind:'change',title:'剧本：改派给谁',asker:'owner',card:true,
+ summary:'把一部剧改派给别人，或者收回成没人认领。组长只能在自己的组员里改派；管理员和主人可以给任何人。',
+ args:{id:'剧本编号',to:'接手人的账号 id；不填或空表示收回成没人认领',person:'接手人的名字，写全名；和 to 二选一'},
+ plan:async(ctx,args)=>{
+  const found=dramaOf(ctx,args.id);
+  if(!scriptActions.mayAssignClaims(ctx))throw fail('forbidden');
+  const to=typeof args.person==='string'?personOf(ctx,args.person):typeof args.to==='string'&&args.to?args.to:null;
+  const allowed=scriptActions.claimAssignees(ctx).map(([id])=>id);
+  if(to!==null&&!allowed.includes(to))throw fail('forbidden');
+  return {do:'scripts.assign',id:found.script.id,to,card:[`改派剧本：${found.script.title}`,
+   `现在是 ${found.script.claim?ctx.names.nameOf(found.script.claim.account):'没人认领'} → ${to===null?'没人认领':ctx.names.nameOf(to)}`,
+   ...(to===null?['收回以后 30 天内没人认领会归档。']:[])].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...scriptActions.assignDrama(ctx,{id:plan.id,to:plan.to})})});
+
+add({name:'scripts.shelve',kind:'change',title:'剧本：归档或恢复',asker:'owner',card:true,
+ summary:'归档一部没人认领的剧（默认不显示，能搜、能恢复），或者把归档的恢复出来、30 天重新算。组长、管理员和主人能做。',
+ args:{id:'剧本编号',archive:'true 归档，false 恢复'},
+ plan:async(ctx,args)=>{
+  if(typeof args.archive!=='boolean')throw fail('invalid');
+  const found=dramaOf(ctx,args.id);
+  if(!scriptActions.mayShelve(ctx))throw fail('forbidden');
+  // A claimed drama is not archived until it is given up: say that before saying it is already so.
+  if(args.archive&&found.script.claim)throw fail('conflict');
+  const archived=found.script.archived;
+  if(args.archive===!!archived)throw fail('invalid');
+  return {do:'scripts.shelve',id:found.script.id,archive:args.archive,
+   card:[`${args.archive?'归档':'恢复'}剧本：${found.script.title}`,`现在是${archived?'已归档':'在库里'}。`].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...scriptActions.shelveDrama(ctx,{id:plan.id,archive:plan.archive})})});
+
+add({name:'scripts.finalize',kind:'change',title:'剧本：定稿',asker:'owner',card:true,
+ summary:'把当前这一版定稿。定稿以后谁都不能直接改，要改得先由组长、管理员或主人撤回定稿。',
+ args:{id:'剧本编号',version:'定下来的那一版；不填是当前版本'},
+ plan:async(ctx,args)=>{
+  const found=dramaOf(ctx,args.id);
+  if(!scriptActions.canEditScript(ctx,found))throw fail('forbidden');
+  const version=Number.isSafeInteger(Number(args.version))?Number(args.version):found.script.current_version;
+  if(version!==found.script.current_version)throw fail('conflict');
+  if(found.script.status==='final')throw fail('invalid');
+  return {do:'scripts.finalize',id:found.script.id,version,
+   card:[`定稿：${found.script.title}`,`第 ${version} 版，${found.script.episodes} 集。定稿以后谁都不能直接改，要改先撤回。`].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...scriptActions.finalize(ctx,{id:plan.id,version:plan.version})})});
+
+add({name:'scripts.unfinal',kind:'change',title:'剧本：撤回定稿',asker:'owner',card:true,
+ summary:'把定稿撤回，剧本回到待查，可以继续改。组长、管理员和主人能做。',
+ args:{id:'剧本编号'},
+ plan:async(ctx,args)=>{
+  const found=dramaOf(ctx,args.id);
+  if(!scriptActions.mayWithdrawFinal(ctx))throw fail('forbidden');
+  if(found.script.status!=='final')throw fail('invalid');
+  return {do:'scripts.unfinal',id:found.script.id,card:[`撤回定稿：${found.script.title}`,
+   '撤回以后回到待查，可以继续改。'].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...scriptActions.withdrawFinal(ctx,{id:plan.id})})});
+
+add({name:'scripts.save',kind:'change',title:'剧本：改一集',asker:'owner',card:true,
+ summary:'改一集的正文，存成新的一版。版本要填你读到的那个 `version`；这期间别人存过就回 conflict，不覆盖。',
+ args:{id:'剧本编号',order:'第几集，从 1 开始',content:'这一集的全文，最多 200 万字',version:'读到的那一版'},
+ plan:async(ctx,args)=>{
+  const found=dramaOf(ctx,args.id);
+  if(!scriptActions.canEditScript(ctx,found))throw fail('forbidden');
+  const order=Number(args.order),version=Number(args.version);
+  if(!Number.isSafeInteger(order)||order<1||typeof args.content!=='string'||!args.content.trim())throw fail('invalid');
+  if(args.content.length>2_000_000)throw fail('invalid');
+  if(!Number.isSafeInteger(version)||version<1)throw fail('invalid');
+  if(version!==found.script.current_version)throw fail('conflict');
+  if(found.script.status==='final')throw fail('conflict');
+  const first=args.content.trim().split('\n')[0].slice(0,60);
+  return {do:'scripts.save',id:found.script.id,order,version,content:args.content,
+   card:[`改剧本：${found.script.title} 第 ${order} 集`,`在第 ${version} 版上改，存成新的一版。`,
+    `开头：${first}${args.content.trim().length>60?'…':''}`,'定稿的剧本不能直接改，要改先撤回定稿。'].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...scriptActions.editScriptEpisode(ctx,{id:plan.id,order:plan.order,content:plan.content,version:plan.version})})});
+
+// ---- 任务表 ----
+
+/** A row the viewer may change, as the page shows it, plus its version. */
+const rowOf=(ctx,id)=>{
+ if(!Number.isSafeInteger(Number(id))||Number(id)<1)throw fail('invalid');
+ const task=getTask(ctx.state,Number(id));
+ if(task===undefined||task===null||task.deletedAt)throw fail('not_found');
+ return task;
+};
+const fieldName=field=>FIELDS[field]??field;
+
+add({name:'tasks.create',kind:'change',title:'任务表：新建一行',asker:'owner',card:true,
+ summary:'新建一行任务。字段同页面的表单：剧名、原小说、集数、编辑、生成、资产师、组、制作周、开工、交付日、风格、版权、分表、剧本、项目。',
+ args:{fields:'要填的字段，键是字段名（title、novel、episodes、editor、gens、asset、group、week、start、due、style、rights、sheet、script、project），值是写的字'},
+ plan:async(ctx,args)=>{
+  const fields=typeof args.fields==='object'&&args.fields!==null?args.fields:{};
+  if(typeof fields.title!=='string'||!fields.title.trim())throw fail('invalid');
+  if(!ctx.rights?.create&&!(manages(ctx.scope)||ctx.leads.has(ctx.me.id)))throw fail('forbidden');
+  const shown=Object.entries(fields).filter(([,value])=>value!==undefined&&value!=='').map(([key,value])=>`${fieldName(key)}：${String(value)}`);
+  return {do:'tasks.create',fields,card:[`新建任务：${fields.title}`,...shown.slice(0,12)].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...taskActions.createTaskRow(ctx,{fields:plan.fields})})});
+
+add({name:'tasks.edit',kind:'change',title:'任务表：改一行',asker:'owner',card:true,
+ summary:'改一行的字段（改交付日、改备注这类小改动不另问），带 version；这期间别人改过就回 conflict。'
+  +'新建标签写在 newTags 里，格式 {风格:{name,color}}。',
+ args:{id:'任务编号',version:'读到的那一版',fields:'要改的字段',newTags:'顺手新建的标签，键是 sheet、style、rights'},
+ plan:async(ctx,args)=>{
+  const task=rowOf(ctx,args.id);
+  const version=Number(args.version),fields=typeof args.fields==='object'&&args.fields!==null?args.fields:{};
+  if(!Number.isSafeInteger(version)||version<1)throw fail('invalid');
+  if(version!==task.version)throw fail('conflict');
+  if(!Object.keys(fields).length&&!(args.newTags&&Object.keys(args.newTags).length))throw fail('invalid');
+  const lines=Object.entries(fields).slice(0,12).map(([key,value])=>`${fieldName(key)}：${String(value)}`);
+  return {do:'tasks.edit',id:task.id,version,fields,newTags:args.newTags??{},
+   card:[`改任务：${task.title}（第 ${version} 版）`,...lines].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...taskActions.saveTaskRow(ctx,{id:plan.id,version:plan.version,fields:plan.fields,newTags:plan.newTags})})});
+
+add({name:'tasks.delete',kind:'change',title:'任务表：删一行',asker:'owner',card:true,
+ summary:'删掉一行（撤回能从改动记录里恢复）。',
+ args:{id:'任务编号'},
+ plan:async(ctx,args)=>{
+  const task=rowOf(ctx,args.id);
+  return {do:'tasks.delete',id:task.id,card:[`删除任务：${task.title}`,`第 ${task.version} 版。删了能从改动记录里撤回。`].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...taskActions.deleteTaskRow(ctx,{id:plan.id})})});
+
+add({name:'tasks.again',kind:'change',title:'任务表：同一部再做一版',asker:'owner',card:true,
+ summary:'照这一行再建一行，换一个风格。',
+ args:{id:'任务编号',style:'新那一行的风格标签 id'},
+ plan:async(ctx,args)=>{
+  const task=rowOf(ctx,args.id);
+  if(typeof args.style!=='string'||!args.style)throw fail('invalid');
+  return {do:'tasks.again',id:task.id,style:args.style,card:[`再做一版：${task.title}`,`风格换成标签 ${args.style}。`].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...taskActions.againTaskRow(ctx,{id:plan.id,style:plan.style})})});
+
+add({name:'tasks.undo',kind:'change',title:'任务表：撤回一次改动',asker:'owner',card:true,
+ summary:'把改动记录里的几批改回原样。批次号从 tasks.history 的 entries[].batches 里拿。',
+ args:{batches:'批次号数组，最多 50 个'},
+ plan:async(ctx,args)=>{
+  const batches=Array.isArray(args.batches)?args.batches.map(Number):[];
+  if(!batches.length||batches.length>50||!batches.every(Number.isSafeInteger))throw fail('invalid');
+  return {do:'tasks.undo',batches,card:[`撤回任务表的改动：${batches.length} 批`,`批次：${batches.join('、')}`].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...taskActions.undoTaskEntries(ctx,{batches:plan.batches})})});
+
+add({name:'tasks.restore',kind:'change',title:'任务表：恢复到一个改动之前',asker:'owner',card:true,
+ summary:'把一行、或者一整套标签，恢复成某一次改动之前的样子。',
+ args:{batch:'批次号',task:'某一行的编号',set:'或者一整套标签：sheet、style、rights'},
+ plan:async(ctx,args)=>{
+  const batch=Number(args.batch),set=typeof args.set==='string'&&args.set?args.set:null;
+  if(!Number.isSafeInteger(batch))throw fail('invalid');
+  if(set!==null&&!Object.hasOwn(TAG_SETS,set))throw fail('invalid');
+  if(set===null&&!Number.isSafeInteger(Number(args.task)))throw fail('invalid');
+  return {do:'tasks.restore',batch,set,task:set===null?Number(args.task):null,
+   card:[`恢复任务表：${set===null?`任务 ${args.task}`:`标签「${TAG_SETS[set]}」`}`,`回到批次 ${batch} 之前。`].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...taskActions.restoreTaskEntry(ctx,{batch:plan.batch,set:plan.set,task:plan.task})})});
+
+add({name:'tasks.tags',kind:'change',title:'任务表：改标签',asker:'owner',card:true,
+ summary:'新建、改名、改色、挪位置或者删掉一个标签。颜色从 gray、blue、teal、green、olive、orange、red、rose 里挑。',
+ args:{action:'new、rename、color、move、drop',id:'标签编号；new 不用',set:'在哪一套：sheet、style、rights；new 时要',
+  name:'名字，1–20 个字',color:'颜色',to:'挪到哪、删掉时换到哪个标签'},
+ plan:async(ctx,args)=>{
+  const action=String(args.action??'');
+  if(!['new','rename','color','move','drop'].includes(action))throw fail('invalid');
+  if(action==='new'&&!Object.hasOwn(TAG_SETS,args.set??''))throw fail('invalid');
+  if(args.color!==undefined&&!TAG_COLORS.includes(args.color))throw fail('invalid');
+  if(action!=='new'&&!Number.isSafeInteger(Number(args.id)))throw fail('invalid');
+  const what={new:'新建标签',rename:'标签改名',color:'标签改色',move:'标签换位置',drop:'删掉标签'}[action];
+  return {do:'tasks.tags',action,id:args.id,set:args.set,name:args.name,color:args.color,to:args.to,
+   card:[`${what}：${args.name??args.id??''}`,...(args.set?[`在「${TAG_SETS[args.set]??args.set}」这一套里`]:[])].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...taskActions.changeTag(ctx,{action:plan.action,id:plan.id,set:plan.set,name:plan.name,color:plan.color,to:plan.to})})});
 
  add({name:'feedback.list',kind:'read',title:'意见箱：列表',asker:'account',
   summary:'意见列表，管理员看全部，其他人只看自己的；只读。',
