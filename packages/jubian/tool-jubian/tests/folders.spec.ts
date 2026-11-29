@@ -181,6 +181,23 @@ describe('renameMethod', () => {
     expect(calls[0]!.path).toContain('/aigc/material/reName')
   })
 
+  it('explains a provider permission refusal as another account owning the material', async () => {
+    const calls: string[] = []
+    const client = new JubianClient({ credential: async () => 'token',
+      fetch: async (url: string | URL | Request) => {
+        calls.push((url as URL).toString())
+        return new Response(JSON.stringify({ code: 403, msg: 'no permission' }))
+      } })
+    const failure = await renameMethod(client, ledger, { material_id: 900, asset_name: '陆沉舟',
+      idempotency_key: 'r-forbidden' }).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ name: 'JubianError', code: 'PERMISSION_DENIED' })
+    const detail = (failure as { detail?: string }).detail ?? ''
+    expect(detail).toContain('material_id=900')
+    expect(detail).toContain('另一个账号创建')
+    expect(detail).toContain('不换 key 重试')
+    expect(calls).toHaveLength(1)
+  })
+
   it('composes the conventional name when the caller names an episode and a category', async () => {
     const { calls, client } = folderProvider()
     const result = await renameMethod(client, ledger, { material_id: 900, asset_name: '红包', episode: '5',
