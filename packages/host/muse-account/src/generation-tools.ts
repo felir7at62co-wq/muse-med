@@ -860,6 +860,48 @@ export function mountMuseGenerationTools(ctx: Context,
   const model = { type: 'string', description: 'Exact model ID. generation_job models lists the models with prices and status. Omission uses the default for this operation.' } as const
   const ratio = { type: 'string', enum: [...GENERATION_RATIOS], description: 'Aspect ratio; a model may support only some ratios.' } as const
   const outputSpec = { schema: { type: 'json' }, render: (_args: unknown, value: JsonValue) => [{ type: 'text' as const, text: JSON.stringify(value) }] } as const
+  // The two video jobs name their source and tag the job the same way.
+  const videoSource = {
+    source: { type: 'string', description: 'Result ref of the video.' },
+    file: { type: 'string', description: 'Video file in the working folder.' },
+  } as const
+  const videoJobTags = {
+    purpose: { type: 'string', enum: ['asset', 'shot', 'poster', 'other'], description: 'What the video is for, recorded with the job.' },
+    episode: { type: 'integer', description: 'Episode number 1–10000, recorded with the job.' },
+  } as const
+
+  /**
+   * The purpose, episode and project a job is recorded with, as its request carries them.
+   * @param args - the tool arguments naming them.
+   * @returns the fields that are present.
+   */
+  function jobTags(args: {
+    readonly purpose?: 'asset' | 'shot' | 'poster' | 'other' | undefined
+    readonly episode?: number | undefined
+    readonly project?: string | undefined
+  }) {
+    return {
+      ...(args.purpose === undefined ? {} : { purpose: args.purpose }), ...episodeTag(args.episode), ...generationProject(args.project),
+    }
+  }
+  const videoCall = (args: { readonly source?: string | undefined; readonly file?: string | undefined }) =>
+    ({ card: 'generic', title: args.source ?? args.file ?? 'video', kind: 'execute' }) as const
+
+  /**
+   * Submit one paid tool call: a stop or cancellation propagates, any other failure becomes the tool's failure result.
+   * @param signal - the call's cancellation.
+   * @param submit - the submission.
+   * @returns the submission's result or the failure result.
+   */
+  async function submitOrFail(signal: AbortSignal, submit: () => Promise<JsonValue>): Promise<JsonValue> {
+    try {
+      return await submit()
+    } catch (error) {
+      if (error instanceof GenerationStopped) throw error
+      signal.throwIfAborted()
+      return generationResult(generationFailure(error))
+    }
+  }
 
   ctx.tools.register(defineTool({
     name: 'image_generate', deferLoading: true,
@@ -879,7 +921,7 @@ export function mountMuseGenerationTools(ctx: Context,
     output: outputSpec,
     presentCall: args => ({ card: 'generic', title: `${args.items.length} image prompt(s)`, kind: 'execute' }),
     async execute(args, exec) {
-      try {
+      return submitOrFail(exec.signal, async () => {
         const planned = args.items.map((item) => {
           if (item.count !== undefined && (!Number.isInteger(item.count) || item.count < 1 || item.count > 4)) throw new MuseGenerationError('invalid-input', 'count 只能是 1–4。')
           return { body: { prompt: item.prompt, ...(item.refs === undefined ? {} : { refs: refs(item.refs) }),
@@ -889,12 +931,8 @@ export function mountMuseGenerationTools(ctx: Context,
             model: args.model ?? options.imageModel, ...generationProject(args.project) },
           files: (item.files ?? []).map(path => ({ path, field: 'refs' as const, kind: 'image' as const })) }
         })
-        return await run(exec, 'image', '生图', args.request_id, planned, args.quote === true)
-      } catch (error) {
-        if (error instanceof GenerationStopped) throw error
-        exec.signal.throwIfAborted()
-        return generationResult(generationFailure(error))
-      }
+        return run(exec, 'image', '生图', args.request_id, planned, args.quote === true)
+      })
     },
   }))
 
@@ -911,58 +949,39 @@ export function mountMuseGenerationTools(ctx: Context,
   ctx.tools.register(defineTool({
     name: 'video_upscale', deferLoading: true,
     description: 'Upscale one video through the company gateway, charged to the signed-in person. The source is a result ref or a video file in the working folder. The upscaled file has no sound; generation_job save with audio_from puts the original sound back. quote:true prices it without spending.',
-    parameters: { request_id: requestId, quote, project,
-      source: { type: 'string', description: 'Result ref of the video.' },
-      file: { type: 'string', description: 'Video file in the working folder.' },
-      resolution: { type: 'string', description: 'Target resolution, for example 1080p.' },
-      purpose: { type: 'string', enum: ['asset', 'shot', 'poster', 'other'], description: 'What the video is for, recorded with the job.' },
-      episode: { type: 'integer', description: 'Episode number 1–10000, recorded with the job.' } },
+    parameters: { request_id: requestId, quote, project, ...videoSource,
+      resolution: { type: 'string', description: 'Target resolution, for example 1080p.' }, ...videoJobTags },
     output: outputSpec,
-    presentCall: args => ({ card: 'generic', title: args.source ?? args.file ?? 'video', kind: 'execute' }),
+    presentCall: videoCall,
     async execute(args, exec) {
-      try {
+      return submitOrFail(exec.signal, async () => {
         const input = source(args)
-        return await run(exec, 'upscale', '画质提升', args.request_id, [{ files: input.files, body: { source: input.ref ?? placeholder,
-          ...(args.resolution === undefined ? {} : { resolution: args.resolution }),
-          ...(args.purpose === undefined ? {} : { purpose: args.purpose }), ...episodeTag(args.episode),
-          ...generationProject(args.project) } }], args.quote === true)
-      } catch (error) {
-        if (error instanceof GenerationStopped) throw error
-        exec.signal.throwIfAborted()
-        return generationResult(generationFailure(error))
-      }
+        return run(exec, 'upscale', '画质提升', args.request_id, [{ files: input.files, body: { source: input.ref ?? placeholder,
+          ...(args.resolution === undefined ? {} : { resolution: args.resolution }), ...jobTags(args) } }], args.quote === true)
+      })
     },
   }))
 
   ctx.tools.register(defineTool({
     name: 'subtitle_erase', deferLoading: true,
     description: 'Remove burned-in subtitles from one video through the company gateway, charged to the signed-in person. The source is a result ref or a video file in the working folder. region (x, y, w, h from 0 to 1, top-left origin) limits erasing to the subtitle area; without it the supplier finds the text. quote:true prices it without spending.',
-    parameters: { request_id: requestId, quote, project,
-      source: { type: 'string', description: 'Result ref of the video.' },
-      file: { type: 'string', description: 'Video file in the working folder.' },
+    parameters: { request_id: requestId, quote, project, ...videoSource,
       region: { type: 'object', additionalProperties: false, properties: {
         x: { type: 'number', required: true }, y: { type: 'number', required: true }, w: { type: 'number', required: true }, h: { type: 'number', required: true },
-      } },
-      purpose: { type: 'string', enum: ['asset', 'shot', 'poster', 'other'], description: 'What the video is for, recorded with the job.' },
-      episode: { type: 'integer', description: 'Episode number 1–10000, recorded with the job.' } },
+      } }, ...videoJobTags },
     output: outputSpec,
-    presentCall: args => ({ card: 'generic', title: args.source ?? args.file ?? 'video', kind: 'execute' }),
+    presentCall: videoCall,
     async execute(args, exec) {
-      try {
+      return submitOrFail(exec.signal, async () => {
         const input = source(args)
         const region = args.region
         if (region !== undefined && ![region.x, region.y, region.w, region.h].every(value => value >= 0 && value <= 1)
           || region !== undefined && (region.w === 0 || region.h === 0 || region.x + region.w > 1 || region.y + region.h > 1)) {
           throw new MuseGenerationError('invalid-input', 'region 要在画面以内，数值 0–1。')
         }
-        return await run(exec, 'erase', '字幕擦除', args.request_id, [{ files: input.files, body: { source: input.ref ?? placeholder,
-          ...(region === undefined ? {} : { region }), ...(args.purpose === undefined ? {} : { purpose: args.purpose }),
-          ...episodeTag(args.episode), ...generationProject(args.project) } }], args.quote === true)
-      } catch (error) {
-        if (error instanceof GenerationStopped) throw error
-        exec.signal.throwIfAborted()
-        return generationResult(generationFailure(error))
-      }
+        return run(exec, 'erase', '字幕擦除', args.request_id, [{ files: input.files, body: { source: input.ref ?? placeholder,
+          ...(region === undefined ? {} : { region }), ...jobTags(args) } }], args.quote === true)
+      })
     },
   }))
 

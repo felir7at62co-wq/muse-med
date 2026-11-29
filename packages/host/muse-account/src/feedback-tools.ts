@@ -57,6 +57,17 @@ const downloadGuidance = {
   unconfirmed: 'The save was interrupted. Check the returned workspace path before retrying; the file may already be there.',
 } satisfies Record<MuseFeedbackDownloadFailure, string>
 
+/** The receipt id parameter shared by the feedback tools that address one entry. */
+const RECEIPT_ID = { type: 'string', required: true, description: 'The 32-character lowercase hexadecimal feedback receipt ID.' } as const
+
+/** Outcome fields every feedback tool result carries. */
+const OUTCOME_FIELDS = { code: { type: 'string' }, guidance: { type: 'string', required: true } } as const
+
+/** Feedback tool results reach the model as their JSON. */
+function renderJson(_args: unknown, value: unknown) {
+  return [{ type: 'text' as const, text: JSON.stringify(value) }]
+}
+
 function failure(error: unknown) {
   const code = error instanceof MuseFeedbackError ? error.code : 'unavailable'
   return { state: 'failed' as const, code, guidance: guidance[code] }
@@ -212,10 +223,10 @@ export function mountMuseFeedbackTools(ctx: Context, client: Pick<MuseFeedbackCl
         type: 'object', additionalProperties: false, properties: {
           state: { type: 'string', enum: ['submitted', 'failed'], required: true },
           requestId: { type: 'string', required: true }, id: { type: 'string' }, revision: { type: 'number' },
-          deduplication: { type: 'string', enum: ['available', 'unavailable'] }, code: { type: 'string' }, guidance: { type: 'string', required: true },
+          deduplication: { type: 'string', enum: ['available', 'unavailable'] }, ...OUTCOME_FIELDS,
         },
       },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      render: renderJson,
     },
     presentCall: args => ({ card: 'generic', title: args.title, kind: 'edit' }),
     async execute(args, exec) {
@@ -237,17 +248,17 @@ export function mountMuseFeedbackTools(ctx: Context, client: Pick<MuseFeedbackCl
   ctx.tools.register(defineTool({
     name: 'muse_feedback_status',
     description: 'Read the current status and maintainer reply for a Muse feedback receipt owned by the signed-in account. This does not submit feedback, change its state, or access other users\' reports. Resolved describes the inbox status; report the maintainer reply without inventing a released version.',
-    parameters: { id: { type: 'string', required: true, description: 'The 32-character lowercase hexadecimal feedback receipt ID.' } },
+    parameters: { id: RECEIPT_ID },
     output: {
       schema: {
         type: 'object', additionalProperties: false, properties: {
           state: { type: 'string', enum: ['found', 'failed'], required: true },
           id: { type: 'string', required: true }, title: { type: 'string' }, category: { type: 'string' }, status: { type: 'string' },
           reply: { type: 'string' }, revision: { type: 'number' }, createdAt: { type: 'string' }, updatedAt: { type: 'string' },
-          code: { type: 'string' }, guidance: { type: 'string', required: true },
+          ...OUTCOME_FIELDS,
         },
       },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      render: renderJson,
     },
     presentCall: args => ({ card: 'generic', title: args.id, kind: 'read' }),
     async execute(args) {
@@ -261,7 +272,7 @@ export function mountMuseFeedbackTools(ctx: Context, client: Pick<MuseFeedbackCl
     name: 'muse_feedback_download',
     description: "Download one attachment from the Muse feedback inbox into the current workspace when the user asks for it. Uses the signed-in account's inbox access and returns a local path and file metadata.",
     parameters: {
-      id: { type: 'string', required: true, description: 'The 32-character lowercase hexadecimal feedback receipt ID.' },
+      id: RECEIPT_ID,
       index: { type: 'integer', required: true, description: 'Zero-based index of the attachment in the feedback entry, 0–2.' },
     },
     output: {
@@ -270,10 +281,10 @@ export function mountMuseFeedbackTools(ctx: Context, client: Pick<MuseFeedbackCl
           state: { type: 'string', enum: ['downloaded', 'failed'], required: true },
           id: { type: 'string', required: true }, index: { type: 'integer', required: true },
           path: { type: 'string' }, bytes: { type: 'integer' }, mime: { type: 'string' },
-          code: { type: 'string' }, guidance: { type: 'string', required: true },
+          ...OUTCOME_FIELDS,
         },
       },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      render: renderJson,
     },
     presentCall: args => ({ card: 'generic', title: args.id, kind: 'edit' }),
     async execute({ id, index }, exec) {

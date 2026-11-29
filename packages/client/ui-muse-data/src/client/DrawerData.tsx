@@ -195,11 +195,9 @@ function RankRows({ period, platform, t, quote, rush }: Pick<DrawerDataProps, 't
       return <div key={work.id} className={css.row} role="row">
         <span role="cell" className={css.rank}>{position ?? ''}</span>
         <span role="cell" className={css.text}><strong>{title}</strong><small>{work.tags.slice(0, 3).join(' · ')}</small></span>
-        {platform.columns.map(([key]) => <span key={key} role="cell" className={css.num}>{metricOf(work, key, t)}</span>)}
-        <span role="cell" className={css.acts}>
-          <QuoteButton t={t} title={title} onQuote={() => { quote(t('workReference', { platform: t(platform.name), board: period.board, rank: String(position ?? '—'), title })) }} />
-          {platform.id === 'hongguo' && <RushButton t={t} workId={work.id} rush={rush} kind="transcribe" />}
-        </span>
+        <WorkCells work={work} title={title} platform={platform} t={t} rush={rush}
+          reference={t('workReference', { platform: t(platform.name), board: period.board, rank: String(position ?? '—'), title })}
+          quote={quote} />
       </div>
     })}
   </div>
@@ -241,11 +239,8 @@ function CollectedRows({ works, platform, t, quote, rush }: Pick<DrawerDataProps
       const meta = [work.tags.slice(0, 2).join(' · '), work.episodeCount === null ? '' : t('episodeCount', { count: String(work.episodeCount) })].filter(Boolean).join(' · ')
       return <div key={work.id} className={`${css.row} ${css.collectedRow}`} role="row">
         <span role="cell" className={css.text}><strong>{title}</strong>{meta !== '' && <small>{meta}</small>}</span>
-        {platform.columns.map(([key]) => <span key={key} role="cell" className={css.num}>{metricOf(work, key, t)}</span>)}
-        <span role="cell" className={css.acts}>
-          <QuoteButton t={t} title={title} onQuote={() => { quote(t('collectedReference', { platform: t(platform.name), title, id: work.id })) }} />
-          {platform.id === 'hongguo' && <RushButton t={t} workId={work.id} rush={rush} kind="transcribe" />}
-        </span>
+        <WorkCells work={work} title={title} platform={platform} t={t} rush={rush}
+          reference={t('collectedReference', { platform: t(platform.name), title, id: work.id })} quote={quote} />
       </div>
     })}
   </div>
@@ -317,6 +312,22 @@ function StockRow({ item, t, quote, rush }: Pick<DrawerDataProps, 't' | 'quote' 
         : canRush ? <RushButton t={t} workId={work.id} rush={rush} kind="rushNow" /> : null}
     </span>
   </div>
+}
+
+/** A work row's metric cells and its actions: quote the given reference, and for Hongguo queue a transcription. */
+function WorkCells({ work, title, platform, t, rush, reference, quote }: Pick<DrawerDataProps, 't' | 'quote' | 'rush'> & {
+  work: MuseDataWork
+  title: string
+  platform: typeof PLATFORMS[number]
+  reference: string
+}) {
+  return <>
+    {platform.columns.map(([key]) => <span key={key} role="cell" className={css.num}>{metricOf(work, key, t)}</span>)}
+    <span role="cell" className={css.acts}>
+      <QuoteButton t={t} title={title} onQuote={() => { quote(reference) }} />
+      {platform.id === 'hongguo' && <RushButton t={t} workId={work.id} rush={rush} kind="transcribe" />}
+    </span>
+  </>
 }
 
 function QuoteButton({ t, title, onQuote }: { t: Text; title: string; onQuote: () => void }) {
