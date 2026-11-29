@@ -18,6 +18,7 @@ import {taskForClaim} from './taskdata.mjs';
 import {answers,named,RECORDS_CSV_HEADER,recordsCsvLine} from './answers.mjs';
 import {recordsData} from './pagedata.mjs';
 import {answerMuse,storeOf,createMuseFeedback} from './muse-api.mjs';
+import {recordsQuery} from './muse-abilities.mjs';
 
 const VERSION=2;
 const TOKEN=/^[A-Za-z0-9._~+/=-]{1,4096}$/;
@@ -81,6 +82,9 @@ export async function answerApi(req,res,{path,params,deps,headers}){
    }
    send(stored.created?201:200,{version:VERSION,at:ctx.now,script:stored});return;
   }
+  // The export takes what `records.save` takes: a person's full name and a department's name are read as the records
+  // page's own ids, so the file the desktop saves holds the rows the ability counted, never everyone this account sees.
+  if(name==='records/csv')ctx.params=recordsQuery(ctx,Object.fromEntries(params));
   // The records export streams its rows as they are read, so a ten-thousand-row file is never one string in memory. A
   // client that asked for JSON gets the export's facts instead; the rows belong in a file, not in a model's answer.
   if(name==='records/csv'&&req.headers.accept!=='application/json'){await streamRecords(res,ctx,headers);return;}

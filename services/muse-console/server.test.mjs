@@ -94,6 +94,36 @@ test('members see only their own usage and records, and none of the management p
  }finally{await app.close();}
 });
 
+test('Muse\'s records export holds what the page\'s CSV button saves, for every role and filter',async()=>{
+ const app=await serve();
+ try{
+  // The page's CSV with the cookie, and the stream records.save reads with the same person's Muse token.
+  const lines=async response=>{assert.equal(response.status,200);return (await response.text()).replace(/^\ufeff/,'').trim().split('\n');};
+  const page=(who,query)=>app.get(who,'/console/records.csv?range=today'+query).then(lines);
+  const muse=(who,query)=>app.get(null,'/console/api/records/csv?range=today'+query,{headers:{'x-muse-account-token':who}});
+  const cases=[['',''],['&account=u4','&person=丁'],['&account=u3','&person=<丙>'],['&account=u3','&person=c'],['&department=d1','&department=制作部 / 一组'],['&department=d2','&department=d2']];
+  for(const who of Object.keys(accounts)){
+   for(const [byId,byName] of cases){
+    const want=await page(who,byId);
+    assert.deepEqual(await lines(await muse(who,byName)),want,`${who} ${byName}`);
+    assert.deepEqual(await lines(await muse(who,byId)),want,`${who} ${byId}`);
+   }
+  }
+  // The filters narrow: a member's export of someone else is the header alone, and an administrator's of one person
+  // holds that person's rows only.
+  assert.equal((await lines(await muse('c','&person=丁'))).length,1);
+  const one=await lines(await muse('own','&person=丁'));
+  assert.equal(one.length,2);assert.match(one[1],/丁/);
+  assert.ok((await lines(await muse('own',''))).length>2);
+  // A name that fits nobody is refused before anything streams, as the ability refuses it; a part of one name fits it.
+  assert.equal((await muse('own','&person=没有这个人')).status,404);
+  assert.deepEqual(await lines(await muse('own','&person=组长')),await page('own','&account=u2'));
+  // The facts records.save answers count the same rows the file holds.
+  const facts=await (await app.get(null,'/console/api/muse/abilities/records.save?range=today&person='+encodeURIComponent('丁'),{headers:{'x-muse-account-token':'own'}})).json();
+  assert.equal(facts.result.rows,one.length-1);
+ }finally{await app.close();}
+});
+
 test('a lead sees the members of assigned departments; administrators see everyone and manage quotas',async()=>{
  const app=await serve();
  try{

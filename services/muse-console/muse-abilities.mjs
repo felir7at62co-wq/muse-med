@@ -172,10 +172,7 @@ export function abilitiesFor(reach){
   args:{range:'today、7d、30d，默认 today',person:'人的名字，写全名',account:'账号 id，和 person 二选一',
    department:'部门 id 或部门名',provider:'线路，如 jubian',model:'模型 id',status:'failed、completed、active、interrupted',
    before:'上一页的 next',limit:'1–200，默认 50'},
-  run:async(ctx,args)=>{
-   const account=typeof args.person==='string'?personOf(ctx,args.person):args.account;
-   return await answers.records({...ctx,params:paramsOf({...args,account,department:departmentOf(ctx,args.department)})});
-  }});
+  run:async(ctx,args)=>await answers.records({...ctx,params:recordsQuery(ctx,args)})});
  if(!member)add(twinRead('quota',{name:'quota.view',title:'额度：总额',
   summary:'这个月的额度：每个组的月度金额、组长分了给谁用了多少、没进组的人自己的额度、快用完和已经停掉的、'
    +'部门默认额度、提醒和改动记录。管理员看全部，组长只看自己组。金额单位是分。',
@@ -272,10 +269,7 @@ export function abilitiesFor(reach){
    +'筛选用和 records.list 一样的参数；一次最多一万行。',
   args:{range:'today、7d、30d，默认 today',person:'人的名字，写全名',account:'账号 id，和 person 二选一',
    department:'部门 id 或部门名',provider:'线路',model:'模型 id',status:'failed、completed、active、interrupted'},
-  run:async(ctx,args)=>{
-   const account=typeof args.person==='string'?personOf(ctx,args.person):args.account;
-   return await answers['records/csv']({...ctx,params:paramsOf({...args,account,department:departmentOf(ctx,args.department)})});
-  }});
+  run:async(ctx,args)=>await answers['records/csv']({...ctx,params:recordsQuery(ctx,args)})});
  add({name:'assets.project',kind:'read',title:'资产：一个项目',asker:'account',
   summary:'一个项目做出来的资产图：每张是谁出的、什么时候、哪个模型、花了多少分、第几集、提示词，以及资产、镜头、海报各几张。'
    +'名字要和资产页上的写法一字不差；只能看这个账号在资产页上打开得到的项目。图片只给编号，链接由网关签。金额单位是分。',
@@ -640,6 +634,19 @@ function paramsOf(args){
   else if(typeof value==='boolean')query.set(key,value?'1':'0');
  }
  return query;
+}
+
+/**
+ * The records filters as the records page reads them: a person's name becomes their account id and a department's name
+ * its id. `records.list`, `records.save` and the export stream the desktop saves from all read their filters through
+ * this, so a file holds exactly the rows the ability counted and the page would export.
+ * @param {object} ctx Request context with `names`.
+ * @param {Record<string,unknown>} args The ability's arguments, or the export route's query as an object.
+ * @returns {URLSearchParams} The page's query.
+ */
+export function recordsQuery(ctx,args){
+ const account=typeof args.person==='string'?personOf(ctx,args.person):args.account;
+ return paramsOf({...args,person:undefined,account,department:departmentOf(ctx,args.department)});
 }
 
 const same=(value,wanted)=>String(value??'').toLocaleLowerCase()===wanted;
