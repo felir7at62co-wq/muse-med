@@ -40,17 +40,25 @@ export function readMaterialChannelIds(row: Record<string, unknown>): MaterialCh
 
 /**
  * Read the channel registration from the validated current subject and parent asset.
+ *
+ * The subject row is the registration: when it carries a complete pair, the
+ * parent asset only has to agree on the IDs it states. The provider's asset
+ * endpoint returns `extGroupId` without `extAssetId`, so a parent carrying only
+ * the group ID is not malformed. Without a subject pair, the parent must supply
+ * a complete pair or none.
  * @param subject - The selected active subject row.
  * @param parent - The corresponding official parent asset.
- * @returns A complete pair from one source, or undefined if neither supplies one.
- * @throws {JubianError} When a source is malformed or their complete pairs disagree.
+ * @returns The subject's complete pair, else the parent's, or undefined if neither supplies one.
+ * @throws {JubianError} When a source is malformed, or the parent states an ID that differs from the subject's pair.
  */
 export function resolveMaterialChannelIds(subject: Record<string, unknown>,
   parent: Record<string, unknown>): MaterialChannelIds | undefined {
-  const subjectIds = readMaterialChannelIds(subject), parentIds = readMaterialChannelIds(parent)
-  if (subjectIds !== undefined && parentIds !== undefined
-    && (subjectIds.extAssetId !== parentIds.extAssetId || subjectIds.extGroupId !== parentIds.extGroupId)) {
+  const subjectIds = readMaterialChannelIds(subject)
+  if (subjectIds === undefined) return readMaterialChannelIds(parent)
+  const parentValues = materialChannelValues(parent)
+  if ((parentValues.extAssetId !== undefined && parentValues.extAssetId !== subjectIds.extAssetId)
+    || (parentValues.extGroupId !== undefined && parentValues.extGroupId !== subjectIds.extGroupId)) {
     throw new JubianError('CONTRACT_CHANGED', 'Conflicting material channel IDs on the selected subject and its parent')
   }
-  return subjectIds ?? parentIds
+  return subjectIds
 }

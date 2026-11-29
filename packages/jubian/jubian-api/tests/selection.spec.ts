@@ -489,6 +489,7 @@ describe('replacement image channel identity', () => {
     { source: 'active subject', subject: newChannel, parent: {} },
     { source: 'parent asset', subject: {}, parent: newChannel },
     { source: 'both sources', subject: newChannel, parent: newChannel },
+    { source: 'active subject with a group-only parent', subject: newChannel, parent: { extGroupId: newChannel.extGroupId } },
   ])('replaces the pair from $source in both lists under the same material key', ({ subject, parent }) => {
     const input = replacement(subject, parent)
     const plan = buildSubjectSelection(input)
@@ -527,6 +528,8 @@ describe('replacement image channel identity', () => {
     { reason: 'split fields', subject: { extAssetId: newChannel.extAssetId }, parent: { extGroupId: newChannel.extGroupId } },
     { reason: 'partial subject and complete parent', subject: { extAssetId: newChannel.extAssetId }, parent: newChannel },
     { reason: 'conflicting complete pairs', subject: newChannel, parent: oldChannel },
+    { reason: 'a group-only parent naming another group', subject: newChannel, parent: { extGroupId: oldChannel.extGroupId } },
+    { reason: 'a group-only parent without a subject pair', subject: {}, parent: { extGroupId: newChannel.extGroupId } },
     { reason: 'only the previous image has a pair', subject: {}, parent: {} },
   ])('refuses replacement when the new pair is unverified ($reason)', ({ subject, parent }) => {
     expect(() => buildSubjectSelection(replacement(subject, parent)))

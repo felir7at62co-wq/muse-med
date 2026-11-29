@@ -2931,6 +2931,24 @@ it('blocks a channel-aware submission when the same pre-channel payload already 
   expect(await ledger.records()).toEqual(recorded)
 })
 
+it('prepares a channel subject whose parent asset states only the channel group', async () => {
+  const channel = { extAssetId: 'asset-lead-channel', extGroupId: 'group-lead-channel' }
+  const parentWithGroup = (extGroupId: string): FakeProvider => ({ calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {},
+    subjectPage: () => ({ total: SUBJECT_ROWS.length,
+      rows: SUBJECT_ROWS.map(row => row.assetId === 81285 ? { ...row, ...channel } : row) }),
+    assets: { ...ASSETS, '81285': { ...ASSETS['81285'], extGroupId } } })
+  const provider = parentWithGroup(channel.extGroupId)
+  const prepared = await prepareVideoMethod(clientFor(provider), ledger, { storyboard_id: 916953, project_dir: await project() })
+  const preview = JSON.parse(await readFile(String(prepared.preview_path), 'utf8')) as NativeVideoPreview
+  expect(preview.payload.storyboardMaterialList).toMatchObject([
+    { materialKey: 'lead', ...channel }, { materialKey: 'guest' },
+  ])
+  const conflicting = parentWithGroup('group-other-channel')
+  await expect(prepareVideoMethod(clientFor(conflicting), ledger, { storyboard_id: 916953, project_dir: await project() }))
+    .rejects.toMatchObject({ detail: expect.stringContaining('stage=subject_validation') })
+  expect([...putCalls(provider), ...putCalls(conflicting)]).toEqual([])
+})
+
 it.each((['intent', 'unknown', 'accepted'] as const).flatMap(outcome =>
   [false, true].map(grouped => ({ outcome, grouped }))))
 ('blocks both submit paths for a trimmed legacy $outcome, grouped=$grouped, with a missing original preview', async ({ outcome, grouped }) => {
