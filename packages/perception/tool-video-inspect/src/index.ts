@@ -132,11 +132,19 @@ export interface Config {
   /** Free bytes the store's disk must keep; read-ahead pauses below it, while waiting callers are still served. */
   prepMinFreeBytes: number
   /**
-   * Largest total size of the store directory, in bytes; zero means no limit. A write that would pass it is not made:
-   * stored recognition text is never deleted to make room, the source's preparation and the read-ahead pause, and
-   * `video_ocr` recognizes the rest in the call.
+   * Largest total size of the store directory's text results (OCR and scans), in bytes; zero means no limit. A write
+   * that would pass it is not made: stored recognition text is never deleted to make room, the source's preparation and
+   * the read-ahead pause, and `video_ocr` recognizes the rest in the call.
    */
   prepMaxBytes: number
+  /**
+   * Largest combined size of the prepared complete-review frame images, in bytes; zero prepares none. These copies are
+   * deleted as soon as a review holds every one of them; the least recently read set gives way to a new one. They do
+   * not count toward `prepMaxBytes`.
+   */
+  prepFrameMaxBytes: number
+  /** A prepared frame image set nobody read for this many hours is deleted. */
+  prepFrameTtlHours: number
   /** Largest single episode file `drama_prep` accepts, in bytes; zero accepts any size. */
   prepDramaMaxBytes: number
   /** Largest combined size of one `drama_prep` directory's episodes, in bytes; zero accepts any total. */
@@ -259,6 +267,8 @@ export const Config: Schema<Partial<Config>, Config> = Schema.object({
   prepLookaheadEpisodes: Schema.number().step(1).min(0).max(50).default(12),
   prepMinFreeBytes: Schema.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(10 * 1024 * 1024 * 1024),
   prepMaxBytes: Schema.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(8 * 1024 * 1024 * 1024),
+  prepFrameMaxBytes: Schema.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(2 * 1024 * 1024 * 1024),
+  prepFrameTtlHours: Schema.number().step(1).min(1).max(720).default(72),
   prepDramaMaxBytes: Schema.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(4 * 1024 * 1024 * 1024),
   prepDramaTotalBytes: Schema.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(64 * 1024 * 1024 * 1024),
   commandTimeoutMs: Schema.number().step(1).min(1000).max(600_000).default(60_000),

@@ -121,12 +121,13 @@ it('keeps every stored entry and refuses a write that would pass the capacity, e
 
 it('counts files in nested directories, and has room again once an operator freed space after a refusal', async () => {
   const h = await store(4096)
-  await mkdir(join(h.directory, key, 'frames'), { recursive: true })
-  await writeFile(join(h.directory, key, 'frames', 'frame.jpg'), Buffer.alloc(4096))
+  // Frame image sets have their own budget; any other nested file counts.
+  await mkdir(join(h.directory, key, 'notes'), { recursive: true })
+  await writeFile(join(h.directory, key, 'notes', 'note.txt'), Buffer.alloc(4096))
   await expect(h.store.write(entry)).resolves.toMatchObject({ stored: false, usedBytes: 4096 })
-  expect(await readdir(join(h.directory, key))).toEqual(['frames'])
+  expect(await readdir(join(h.directory, key))).toEqual(['notes'])
   await expect(h.store.hasRoom()).resolves.toBe(false)
-  await rm(join(h.directory, key, 'frames'), { recursive: true })
+  await rm(join(h.directory, key, 'notes'), { recursive: true })
   await expect(h.store.hasRoom()).resolves.toBe(true)
   await expect(h.store.write(entry)).resolves.toEqual({ stored: true })
 })
