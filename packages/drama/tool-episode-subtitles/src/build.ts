@@ -51,7 +51,7 @@ export type EpisodeOutcome =
 /** Everything one build call produced. */
 export interface BuildOutcome {
   readonly episodes: readonly EpisodeOutcome[]
-  readonly asr: Pick<AsrOutcome, 'newSeconds' | 'pendingPacks' | 'retryAfter'>
+  readonly asr: Pick<AsrOutcome, 'newSeconds' | 'pendingPacks' | 'retryAfter' | 'released'>
 }
 
 /** A review item placed on the episode clock, as `NN.review.json` stores it. */
@@ -141,6 +141,8 @@ export interface BuildRequest {
   readonly waitMs: number
   /** Whether shots without a transcript may be transcribed in this call. */
   readonly allowAsr: boolean
+  /** Ends the polling budget early, normally when the user sends a message; cloud tasks keep running. */
+  readonly release?: AbortSignal | undefined
 }
 
 function sortedDecisions(decisions: ReadonlyMap<string, DecisionAction>): [string, DecisionAction][] {
@@ -190,7 +192,7 @@ export async function buildEpisodes(deps: BuildDeps, request: BuildRequest, sign
   const misses: AsrRequest[] = [...work.values()].flat().filter(item => item.transcript === undefined)
     .map(item => ({ audio_sha256: item.audioSha, audio: item.shot.audio }))
   const asr: AsrOutcome = misses.length > 0 && request.allowAsr
-    ? await transcribeShots(misses, deps.asr, { allowNew: true, waitMs: request.waitMs }, signal)
+    ? await transcribeShots(misses, deps.asr, { allowNew: true, waitMs: request.waitMs, release: request.release }, signal)
     : { states: new Map(), newSeconds: 0, pendingPacks: 0 }
 
   const rulesSha = await deps.rules.digest()
@@ -272,7 +274,8 @@ export async function buildEpisodes(deps: BuildDeps, request: BuildRequest, sign
     if (outcome === undefined) throw new Error(`EP${String(episode)} 没有构建结果。`)
     return outcome
   }), asr: { newSeconds: asr.newSeconds, pendingPacks: asr.pendingPacks,
-    ...(asr.retryAfter === undefined ? {} : { retryAfter: asr.retryAfter }) } }
+    ...(asr.retryAfter === undefined ? {} : { retryAfter: asr.retryAfter }),
+    ...(asr.released === true ? { released: true as const } : {}) } }
 }
 
 /**

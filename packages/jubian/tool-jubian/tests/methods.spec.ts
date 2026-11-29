@@ -2144,6 +2144,46 @@ describe('jubian_video', () => {
     expect((await ledger.find('k-timeout'))?.outcome).toBe('accepted')
   })
 
+  it('stops waiting for the image when released and leaves the accepted request generating', async () => {
+    const { client, calls } = imageProvider(IMAGE_CATALOGUE, ['Pending'])
+    const release = new AbortController()
+    // The user message arrives during the first delay between readback polls, which never ends on its own.
+    const deps = { ...imageDeps(), release: release.signal }
+    deps.image.sleep = () => { release.abort(); return new Promise<void>(() => {}) }
+    const result = await videoMethod(client, ledger, { method: 'image_generate', idempotency_key: 'k-released',
+      script_id: 2708, asset_name: 'x', asset_type: 1, prompt: 'p' }, deps)
+    expect(result).toMatchObject({ asset_status: 'still_running', generation_status: 'submitted_pending',
+      outcome: 'accepted', idempotency_key: 'k-released', parent_asset_id: 83749, material_id: null, image_url: null,
+      observed_asset_status: 'Pending', readback_error: '用户发来了新消息，回读等待已提前结束。',
+      next: '用户发来了新消息，回读已提前结束；请求已受理并记入本地账本（outcome=accepted），图片仍在生成。'
+        + '先回复用户，之后只读查询新资产 83749 的 jubian_asset get/generated_image 续读；不要换 key 重投。' })
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(1)
+    expect(calls.filter(call => call.method === 'GET' && call.path.endsWith('/aigc/asset/83749'))).toHaveLength(1)
+    expect((await ledger.find('k-released'))?.outcome).toBe('accepted')
+  })
+
+  it('reads each batch image once and reports it still running when released before readback', async () => {
+    const { client, calls } = imageProvider(IMAGE_CATALOGUE, ['Pending'])
+    const release = new AbortController()
+    release.abort()
+    const result = await videoMethod(client, ledger, { method: 'image_generate_batch', script_id: 2708, items: [
+      { asset_name: 'x', asset_type: 1, prompt: 'p', idempotency_key: 'k-batch-released' }] },
+    { ...imageDeps(), release: release.signal })
+    expect((result.results as Record<string, unknown>[])[0]).toMatchObject({ status: 'returned', outcome: 'accepted',
+      asset_status: 'still_running', generation_status: 'submitted_pending', parent_asset_id: 83749 })
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(1)
+    expect(calls.filter(call => call.method === 'GET' && call.path.endsWith('/aigc/asset/83749'))).toHaveLength(1)
+  })
+
+  it('keeps polling to the generated image while the release signal stays quiet', async () => {
+    const { client, calls } = imageProvider(IMAGE_CATALOGUE, ['Pending', 'Active'])
+    const result = await videoMethod(client, ledger, { method: 'image_generate', idempotency_key: 'k-quiet',
+      script_id: 2708, asset_name: 'x', asset_type: 1, prompt: 'p' },
+    { ...imageDeps(), release: new AbortController().signal })
+    expect(result).toMatchObject({ asset_status: 'active', generation_status: 'succeeded', material_id: 900 })
+    expect(calls.filter(call => call.method === 'POST')).toHaveLength(1)
+  })
+
   it('reconciles a delayed image by read-only queries while preserving the original key', async () => {
     const statuses = ['Pending']
     const { client, calls } = imageProvider(IMAGE_CATALOGUE, statuses)

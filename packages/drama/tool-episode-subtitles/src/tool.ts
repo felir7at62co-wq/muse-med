@@ -64,6 +64,8 @@ export interface EpisodeSubtitlesServices {
   readonly rules: SubtitleRules
   /** Session workspace; relative project paths resolve against it. */
   readonly cwd: string | undefined
+  /** Ends `wait_seconds` early, normally when the user sends a message; cloud transcription keeps running. */
+  readonly release?: AbortSignal | undefined
   /** Deterministic media replacements in tests; production uses FFmpeg and ffprobe from the settings. */
   readonly media?: {
     readonly runner?: AudioMediaOperations
@@ -76,6 +78,9 @@ export interface EpisodeSubtitlesServices {
 type NextCall = { readonly tool: 'episode_subtitles' | 'jianying_draft'; readonly args: JsonObject }
 
 const LIST_LIMIT = 10
+
+/** Added to a waiting build whose wait a user message ended early. */
+const USER_MESSAGE_RELEASED_NOTE = '用户发来了新消息，本次等待已提前结束；云转写仍在进行，已提交的音频不会重复提交。先回复用户，之后按 next 原样再调即可续做。'
 
 function capped(shots: readonly number[]): { shots: number[]; more?: number } {
   return { shots: shots.slice(0, LIST_LIMIT), ...(shots.length > LIST_LIMIT ? { more: shots.length - LIST_LIMIT } : {}) }
@@ -126,7 +131,7 @@ export async function runEpisodeSubtitles(args: EpisodeSubtitlesArgs, settings: 
         ...(services.media === undefined ? {} : { media: services.media }) } }
       if ((args.method ?? 'build') === 'build') {
         const waitMs = (args.wait_seconds ?? 0) * 1000
-        const outcome = await buildEpisodes(deps, { episodes: args.episodes, waitMs, allowAsr: true }, signal)
+        const outcome = await buildEpisodes(deps, { episodes: args.episodes, waitMs, allowAsr: true, release: services.release }, signal)
         return buildResult(outcome, args, source.filesPattern)
       }
       return await review(args, settings, deps, signal)
@@ -191,6 +196,7 @@ function overallStatus(outcome: BuildOutcome): 'ready' | 'waiting' | 'needs_revi
 
 /**
  * Shape a build outcome for the model: grouped by status, at most ten shots per list, about 30 bytes per episode.
+ * A waiting build whose wait a user message ended early also carries `wait_ended`.
  * @param outcome - Per-episode outcome and recognition summary.
  * @param args - The call's source and project, repeated in the next call.
  * @param files - SRT path pattern.
@@ -218,5 +224,6 @@ export function buildResult(outcome: BuildOutcome, args: Pick<EpisodeSubtitlesAr
     ...(Object.keys(kept).length === 0 ? {} : { manual_srt_kept: kept }),
     asr: { new_seconds: outcome.asr.newSeconds, pending_packs: outcome.asr.pendingPacks,
       ...(outcome.asr.retryAfter === undefined ? {} : { retry_after: outcome.asr.retryAfter }) },
-    files, ...(next === undefined ? {} : { next }) }
+    files, ...(next === undefined ? {} : { next }),
+    ...(outcome.asr.released === true && waiting.length > 0 ? { wait_ended: USER_MESSAGE_RELEASED_NOTE } : {}) }
 }

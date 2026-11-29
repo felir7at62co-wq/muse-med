@@ -156,3 +156,43 @@ it('records the line, name and decision digests in the receipt so a script edit 
   expect(after.inputs?.names_sha256).toBe(before.inputs?.names_sha256)
   expect(after.source_clock_sha256).toBe(before.source_clock_sha256)
 })
+
+it('ends a build wait when released and resumes the same pack on the next call', async () => {
+  const { f, g, rules } = await setup()
+  const args = { method: 'build', source: 'local', project: f.root, episodes: [1], wait_seconds: 30 } as const
+  await runEpisodeSubtitles({ ...args, wait_seconds: 0 }, settings, services(g.account, rules))
+  const release = new AbortController()
+  // The user message arrives right after the pending pack's first query.
+  const account = { ...g.account, audioStatus: async (...query: Parameters<typeof g.account.audioStatus>) => {
+    const job = await g.account.audioStatus(...query)
+    release.abort()
+    return job
+  } }
+  const started = Date.now()
+  const released = await runEpisodeSubtitles(args, settings, { ...services(account, rules), release: release.signal })
+  expect(Date.now() - started).toBeLessThan(5000)
+  expect(released).toMatchObject({ status: 'waiting', waiting: [1], asr: { new_seconds: 0, pending_packs: 1 },
+    next: { tool: 'episode_subtitles', args: { method: 'build', episodes: [1], wait_seconds: 30 } } })
+  expect(released['wait_ended']).toBe('用户发来了新消息，本次等待已提前结束；云转写仍在进行，已提交的音频不会重复提交。先回复用户，之后按 next 原样再调即可续做。')
+  expect(g.submits).toHaveLength(1)
+  g.complete()
+  const resumed = await runEpisodeSubtitles(args, settings, services(g.account, rules))
+  expect(resumed).toMatchObject({ status: 'ready', ready: [1] })
+  expect(resumed).not.toHaveProperty('wait_ended')
+  expect(g.submits).toHaveLength(1)
+})
+
+it('keeps waiting for a pack to complete while the release signal stays quiet', async () => {
+  const { f, g, rules } = await setup()
+  const args = { method: 'build', source: 'local', project: f.root, episodes: [1], wait_seconds: 30 } as const
+  await runEpisodeSubtitles({ ...args, wait_seconds: 0 }, settings, services(g.account, rules))
+  const account = { ...g.account, audioStatus: async (...query: Parameters<typeof g.account.audioStatus>) => {
+    const job = await g.account.audioStatus(...query)
+    g.complete()
+    return job
+  } }
+  const result = await runEpisodeSubtitles(args, settings, { ...services(account, rules), release: new AbortController().signal })
+  expect(result).toMatchObject({ status: 'ready', ready: [1] })
+  expect(result).not.toHaveProperty('wait_ended')
+  expect(g.submits).toHaveLength(1)
+})

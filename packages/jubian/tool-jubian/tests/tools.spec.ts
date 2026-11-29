@@ -141,7 +141,7 @@ it.each([true, false])('passes managed generation through the exact routing chec
   await video.execute({ method: 'task', task_id: 2 }, {})
   expect(assetMethod).toHaveBeenCalledOnce()
   expect(videoMethod).toHaveBeenCalledOnce()
-  const agent = { ctx: {}, session: { id: 'routing-session' } }
+  const agent = { ctx: {}, session: { id: 'routing-session' }, inbox: { nextStep: [] } }
   await expect(video.execute(managedInput, { agent })).rejects.toThrow('fixture managed identity inspected')
   expect(prepareGeneration).toHaveBeenCalledWith(agent.session, {
     authorizationId: 'routing-authorization', authorizationVersion: 1, scriptId: 1,

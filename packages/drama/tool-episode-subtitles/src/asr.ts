@@ -62,6 +62,8 @@ export interface AsrOutcome {
   readonly newSeconds: number
   readonly pendingPacks: number
   readonly retryAfter?: number
+  /** Whether `release` ended the wait for a pack that is still pending. */
+  readonly released?: true
 }
 
 /** One shot that needs a transcript. */
@@ -134,17 +136,21 @@ function reasonOf(result: AudioRunResult | { readonly error: string }): BlockRea
  * Bring every requested shot to a cached transcript where the gateway allows it.
  * @param requests - Shots that miss the cache, in episode and shot order; duplicates are ignored.
  * @param deps - Runner settings, account and roots.
- * @param options - `allowNew` permits new packs; `waitMs` bounds polling of pending packs in this call.
+ * @param options - `allowNew` permits new packs; `waitMs` bounds polling of pending packs in this call; `release`
+ *   ends that polling early, normally on a user message, leaving every pack's cloud task and receipt unchanged.
  * @param signal - Owning call cancellation.
  * @returns Per-shot state and the pass summary.
  */
 export async function transcribeShots(requests: readonly AsrRequest[], deps: AsrDeps,
-  options: { readonly allowNew: boolean; readonly waitMs: number }, signal?: AbortSignal): Promise<AsrOutcome> {
+  options: { readonly allowNew: boolean; readonly waitMs: number; readonly release?: AbortSignal | undefined },
+  signal?: AbortSignal): Promise<AsrOutcome> {
   const states = new Map<string, ShotAsrState>()
   const wanted = new Map<string, string>()
   for (const request of requests) if (!wanted.has(request.audio_sha256)) wanted.set(request.audio_sha256, request.audio)
   const deadline = Date.now() + options.waitMs
   let newSeconds = 0, retryAfter: number | undefined
+  // Set inside poll(); a holder keeps the flag readable after the closures run.
+  const wait = { released: false }
   const mediaRunner = deps.media?.runner
   const runnerProbe = mediaRunner?.probe !== undefined
     ? (file: string, probeSignal?: AbortSignal) => mediaRunner.probe(file, probeSignal)
@@ -222,12 +228,14 @@ export async function transcribeShots(requests: readonly AsrRequest[], deps: Asr
     let result: AudioRunResult
     try {
       result = await finishAudioTranscription(deps.root, pack.receipt, deps.account, signal, true,
-        { waitMs, pollIntervalMs: deps.pollIntervalMs, probe: runnerProbe }, deps.pacing)
+        { waitMs, pollIntervalMs: deps.pollIntervalMs, probe: runnerProbe, release: options.release }, deps.pacing)
     } catch (error) {
       signal?.throwIfAborted()
       return await finishPack(pack, { error: error instanceof Error ? error.message : String(error) })
     }
-    return await finishPack(pack, result)
+    const next = await finishPack(pack, result)
+    if (waitMs > 0 && options.release?.aborted === true && next.status === 'pending') wait.released = true
+    return next
   }
 
   const known = new Map<string, PackManifest>()
@@ -297,7 +305,7 @@ export async function transcribeShots(requests: readonly AsrRequest[], deps: Asr
       : pack?.status === 'uncertain' ? { kind: 'blocked', reason: 'asr_uncertain' } : { kind: 'pending' })
   }
   return { states, newSeconds: Math.round(newSeconds), pendingPacks,
-    ...(retryAfter === undefined ? {} : { retryAfter }) }
+    ...(retryAfter === undefined ? {} : { retryAfter }), ...(wait.released ? { released: true as const } : {}) }
 }
 
 async function writePackWav(target: string, members: readonly PackMember[], gapSamples: number,

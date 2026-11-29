@@ -129,10 +129,13 @@ The registry holds typed `ToolDefinition`s in scoped layers and projects them on
 - [`src/schema.ts`](src/schema.ts) — Typed tool definitions and model-facing schema projection.
 - [`src/json-schema.ts`](src/json-schema.ts) — Supported JSON Schema validation.
 - [`src/presentation.ts`](src/presentation.ts) — Tool-card render intents.
+- [`src/user-message-release.ts`](src/user-message-release.ts) — `releaseOnUserMessage`, the shared early release of a tool's blocking wait on a user message.
 
 ### Execution and cancellation
 
 Each typed invocation materializes and freezes parsed arguments, assigns an opaque correlation token, and runs policy and dispatch. A pre-execute denial may attach `ToolErrorInfo` beside its model-facing reason; the native and PTC durable projections preserve the structured name, code, and optional user-facing reason without adding that detail to model content. Cancellation is cooperative and quiescent: every tool body receives the caller-owned `exec.signal` and must observe it; cancellation before body invocation is `ABORTED_BEFORE_DISPATCH`, after invocation it replaces only a successful outcome with `ABORTED`, and a thrown signal reason or `Error` named `AbortError` without `HarnessError` identity keeps its message but carries `ABORTED`. Denials, wrapper failures, tool failures, post-policy failures, and timeout-owned `TOOL_TIMEOUT` remain more specific. Unknown and throwing tools become structured errors (`UNKNOWN_TOOL`), so a call fails without ending the turn.
+
+A tool that blocks while provider work runs calls `releaseOnUserMessage(ctx, exec.agent)` and races its wait against the returned signal. The signal aborts once a user-authored message is pending at the calling agent's next step; tool results, completion notices, schedule reminders, Bot messages and injected context do not abort it. The abort ends only the wait: the tool returns a normal result that says the work is still running and names the call that reads it later, so a user can keep chatting during `job_output` waits, Jubian image readback and cloud transcription waits.
 
 `presentationMeta` may return `undefined` to omit metadata for a particular result. A tool declaring `preserveBodyMeta: true` retains its original object-valued metadata under `TOOL_BODY_META_KEY` from `@deepseek-ai/dsh-tools/pipeline` when the same registered body runs once and the final result succeeds. Failed, cancelled, replaced-body or repeated-body calls do not issue that evidence; the reserved key cannot be supplied by the tool. The final presentation metadata remains separate and may reflect post-execute policy replacements. The metadata is durable in native and PTC tool results and relies on trusted same-process tool registration and Session storage.
 

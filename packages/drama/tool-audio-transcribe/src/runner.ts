@@ -74,6 +74,11 @@ export interface AudioQueryOptions {
   readonly pollIntervalMs: number
   /** Probe the unchanged staged audio when a legacy receipt understates its duration. */
   readonly probe: AudioMediaOperations['probe']
+  /**
+   * Ends the wait between queries early, normally when the user sends a message; the task keeps running and the
+   * result still carries the original receipt. A query already in flight completes.
+   */
+  readonly release?: AbortSignal | undefined
 }
 
 /** Waiting allowance for gateway upload refusals that arrive with a retry delay. */
@@ -106,10 +111,14 @@ interface UploadRetryBudget { remainingMs: number }
 interface ReceiptOutcome {
   readonly result: AudioRunResult
   readonly refused: boolean
+  /** Whether `release` ended the wait while the task was still pending. */
+  readonly released?: boolean
 }
 
 const PENDING_NOTE = '本地收据是上次查询的快照，不会自行刷新。继续调用 audio_transcribe 的 resume_status 参数；inspect 可带 wait_seconds 等待并查询云端，完成后发布本地结果。不要用 Bash 循环读取收据代替查询，也不要重新 start。'
 const BATCH_NOTE = '各集收据是上次查询的快照，不会自行刷新。按各集 resume_status 继续调用 audio_transcribe，inspect 可带 wait_seconds；把同一 inputs 原样再次 start 会沿用已有收据，不会重复计费。不要用 Bash 循环读取收据，也不要删除收据。'
+/** Replaces the pending note when a user message ended the wait early. */
+const USER_MESSAGE_RELEASED_NOTE = '用户发来了新消息，本次等待已提前结束；转写仍在云端进行，原收据有效。先回复用户，之后按 resume_status 调用 inspect 查询；不要重新 start。'
 const UNACCEPTED_NOTE = '云端没有这条任务的记录，原收据和 ID 仍有效。按 resume_status 调用 status，用原 ID 补传同一音轨，可能计费；不要删除收据或重新 start。'
 
 /**
@@ -784,9 +793,10 @@ export async function finishAudioTranscription(
 ): Promise<AudioRunResult> {
   if (options && (!Number.isFinite(options.waitMs) || options.waitMs < 0 || options.waitMs > 30_000
     || !Number.isFinite(options.pollIntervalMs) || options.pollIntervalMs <= 0)) throw new Error('Invalid transcription polling budget')
-  const { result } = await settleReceipt(
+  const { result, released } = await settleReceipt(
     projectPath, receiptPath, account, signal, allowResumeUpload, uploadRetryBudget(pacing), options?.probe, options)
-  return portableResult(result)
+  const portable = portableResult(result)
+  return released === true && portable.polling_note === PENDING_NOTE ? { ...portable, polling_note: USER_MESSAGE_RELEASED_NOTE } : portable
 }
 
 /** One receipt's live state from a batch refresh; a failed query is reported without stopping the rest.
@@ -845,7 +855,8 @@ export async function refreshAudioTranscriptions(projectPath: string, receiptPat
 
 async function settleReceipt(
   projectPath: string, receiptPath: string, account: AudioAccount, signal: AbortSignal | undefined, allowResumeUpload: boolean,
-  budget: UploadRetryBudget, probe: AudioMediaOperations['probe'] | undefined, polling?: Pick<AudioQueryOptions, 'waitMs' | 'pollIntervalMs'>,
+  budget: UploadRetryBudget, probe: AudioMediaOperations['probe'] | undefined,
+  polling?: Pick<AudioQueryOptions, 'waitMs' | 'pollIntervalMs' | 'release'>,
 ): Promise<ReceiptOutcome> {
   const waitMs = polling?.waitMs ?? 0
   const deadline = performance.now() + waitMs
@@ -858,19 +869,28 @@ async function settleReceipt(
     try { return await account.audioStatus(id, readSignal) }
     finally { readSignal?.throwIfAborted() }
   }
+  const release = polling?.release
+  const sleepSignal = release === undefined ? signal : signal === undefined ? release : AbortSignal.any([signal, release])
   try {
     let result = await finishReceipt(projectPath, receiptPath, account, budget, query, signal, allowResumeUpload, probe)
+    let released = false
     while (polling && ['preparing', 'processing', 'submitting', 'uncertain'].includes(result.status)
       && result.error_code === undefined && result.recovery?.next_action !== 'inspect_receipt' && result.recovery?.next_action !== 'resume_upload') {
       const intervalMs = Math.max(polling.pollIntervalMs, (result.recovery?.retry_after ?? 0) * 1000)
       if (intervalMs >= deadline - performance.now()) break
-      await delay(intervalMs, undefined, { signal })
+      try { await delay(intervalMs, undefined, { signal: sleepSignal }) }
+      catch (error) {
+        signal?.throwIfAborted()
+        if (release?.aborted !== true) throw error
+        released = true
+        break
+      }
       signal?.throwIfAborted()
       if (performance.now() >= deadline) break
       result = await finishReceipt(projectPath, receiptPath, account, budget, query, signal, false, probe)
     }
     signal?.throwIfAborted()
-    return { result: await withSpeakerSummary(result, signal), refused: false }
+    return { result: await withSpeakerSummary(result, signal), refused: false, released }
   }
   catch (error) {
     signal?.throwIfAborted()

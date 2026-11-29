@@ -3,7 +3,7 @@ import { isAbsolute, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import Schema from '@deepseek-ai/schemastery'
-import { defineTool, ToolArgsError, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { defineTool, releaseOnUserMessage, ToolArgsError, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import { finishAudioTranscription, probeMediaDuration, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioAccount } from './runner.ts'
 
@@ -257,7 +257,9 @@ export function apply(ctx: Context, config: Config): void {
         return { refreshed: refreshed.items.length, items: refreshed.items }
       }
       if (!args.receipt) throw new Error('audio_transcribe inspect/status requires receipt')
-      return await finishAudioTranscription(project, args.receipt, account, exec.signal, args.method === 'status', { waitMs: (args.wait_seconds ?? 0) * 1000, pollIntervalMs: config.pollIntervalMs, probe: (source, signal) => probeMediaDuration(source, config, signal) }, pacing)
+      // A user message ends wait_seconds early; the result keeps the original receipt and its resume_status.
+      using release = releaseOnUserMessage(ctx, exec.agent)
+      return await finishAudioTranscription(project, args.receipt, account, exec.signal, args.method === 'status', { waitMs: (args.wait_seconds ?? 0) * 1000, pollIntervalMs: config.pollIntervalMs, probe: (source, signal) => probeMediaDuration(source, config, signal), release: release.signal }, pacing)
     },
   }))
 }

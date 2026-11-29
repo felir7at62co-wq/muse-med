@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool, releaseOnUserMessage } from '@deepseek-ai/dsh-tools'
 import { resolvePrimaryRuntime } from '@deepseek-ai/dsh-tool-workspace-dependencies'
 import Schema from '@deepseek-ai/schemastery'
 import { bundledRulesDirectory, pythonRules } from './rules.ts'
@@ -109,7 +109,10 @@ export function apply(ctx: Context, input: Config): void {
     },
     output: { schema: { type: 'object', additionalProperties: true },
       render: (_args, result) => [{ type: 'text', text: JSON.stringify(result) }] },
-    execute: async (args, exec) => await runEpisodeSubtitles(args, config, { account, rules,
-      cwd: exec.agent?.session.header.cwd }, exec.signal),
+    execute: async (args, exec) => {
+      using release = releaseOnUserMessage(ctx, exec.agent)
+      return await runEpisodeSubtitles(args, config, { account, rules,
+        cwd: exec.agent?.session.header.cwd, release: release.signal }, exec.signal)
+    },
   })))
 }

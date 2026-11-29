@@ -6,7 +6,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { MuseAccountService, type MuseAccountStatus } from '@deepseek-ai/dsh-muse-account'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, ToolCallId, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { apply, Config, type TranscribeReleaseGate } from '../src/index.ts'
 import { finishAudioTranscription, probeMediaDuration, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioBatchResult, type AudioRunResult, type AudioRefreshResult } from '../src/runner.ts'
@@ -27,7 +27,7 @@ afterEach(async () => {
   for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
 })
 
-async function fixture(gate?: TranscribeReleaseGate) {
+async function fixture(gate?: TranscribeReleaseGate, nextStep: readonly UserMessage[] = []) {
   const ctx = new Context()
   contexts.push(ctx)
   if (gate !== undefined) ctx.provide('museTranscribeRelease', gate)
@@ -49,7 +49,7 @@ async function fixture(gate?: TranscribeReleaseGate) {
   const account: unknown = ctx.get('museAccount')
   if (!(account instanceof MuseAccountService)) throw new Error('Muse account service was not mounted')
   let count = 0
-  const agent = { session: { header: { cwd: workspace } } } as Agent
+  const agent = { session: { header: { cwd: workspace } }, inbox: { nextStep } } as Agent
   return { tool, config, account, call: (args: Record<string, unknown>) => executeModelToolFixture(ctx, {
     callId: ToolCallId(`audio-${++count}`), name: 'audio_transcribe', arguments: args, signal: new AbortController().signal, agent,
   }) }
@@ -280,4 +280,17 @@ it('starts without a release check where the Host has none', async () => {
   const { call } = await fixture()
   expect((await call({ method: 'start', project: 'project', input: 'source.mp4' })).isError).toBe(false)
   expect(vi.mocked(startAudioTranscription).mock.calls.at(-1)?.[9]).toBeUndefined()
+})
+
+it.each([
+  { source: 'user', released: true },
+  { source: 'tool-registry', released: false },
+] as const)('releases an inspect wait only for a pending $source message', async ({ source, released }) => {
+  const message = createUserMessage({ content: [{ type: 'text', text: 'pending input' }],
+    source: source === 'user' ? { kind: 'user' } : { kind: 'tool-registry' } })
+  const { call } = await fixture(undefined, [message])
+  expect((await call({ method: 'inspect', project: 'project', receipt: 'original.json', wait_seconds: 20 })).isError).toBe(false)
+  const options = vi.mocked(finishAudioTranscription).mock.calls[0]?.[5]
+  expect(options?.release).toBeInstanceOf(AbortSignal)
+  expect(options?.release?.aborted).toBe(released)
 })

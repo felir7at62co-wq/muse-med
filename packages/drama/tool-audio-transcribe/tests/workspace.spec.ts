@@ -9,12 +9,14 @@ import { Context } from '@deepseek-ai/cordis'
 import { MuseAccountService, MuseAsrClient, type MuseAccountStatus } from '@deepseek-ai/dsh-muse-account'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import { ToolCallId, type ContentBlock } from '@deepseek-ai/dsh-llm'
+import { ToolCallId, type ContentBlock, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { apply, Config } from '../src/index.ts'
 import type { AudioBatchResult, AudioRunResult } from '../src/runner.ts'
 
 type Agent = NonNullable<Parameters<typeof executeModelToolFixture>[1]['agent']>
+/** The calling agent's next-step inbox; these calls run with no pending input. */
+const noInput: readonly UserMessage[] = []
 type Rendered = Parameters<ContentRenderer>[1]
 type ContentRenderer = NonNullable<Parameters<Context['tools']['register']>[0]['output']>['render']
 
@@ -55,7 +57,8 @@ async function fixture(options: { identity?: MuseAccountStatus; refreshModels?: 
     if (tool.output === undefined) throw new Error('audio_transcribe has no output renderer')
     return tool.output.render({}, value)
   }
-  return { workspace, call, render, account: ctx.museAccount, agent: { session: { header: { cwd: workspace } } } as Agent }
+  return { workspace, call, render, account: ctx.museAccount,
+    agent: { session: { header: { cwd: workspace } }, inbox: { nextStep: noInput } } as Agent }
 }
 
 function text(content: readonly ContentBlock[]): string {

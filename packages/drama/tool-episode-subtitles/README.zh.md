@@ -101,7 +101,7 @@ Desktop 在 Office 组合中挂载本插件，传入随附运行时目录以及�
 
 #### 模型看到的内容
 
-挂载后贡献 `episode_subtitles`；完整参数与描述原文以生成的[工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-episode-subtitles)为准。参数为 `method`、`source`、`project`、`episodes`、`wait_seconds`、`decisions` 和 `offset`。构建结果按状态（`ready`、`waiting`、`needs_review`、`blocked`）归组各集，每项最多列出十个镜头，报告转写进度并给出下一次调用。待核页最多包含 `reviewPageSize` 条，带听到的文字、剧本文字和整集时钟时间。 该行还加入 `tool:episode_subtitles` 系统提示段：`episode_subtitles` build、`episode_subtitles` review 与 `jianying_draft` 三步，以及镜头变化后的重跑。在只保留少量任务技能的预设里，压缩后仍按这个顺序进行。
+挂载后贡献 `episode_subtitles`；完整参数与描述原文以生成的[工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-episode-subtitles)为准。参数为 `method`、`source`、`project`、`episodes`、`wait_seconds`、`decisions` 和 `offset`。构建结果按状态（`ready`、`waiting`、`needs_review`、`blocked`）归组各集，每项最多列出十个镜头，报告转写进度并给出下一次调用。agent 的 next-step inbox 出现用户消息时，`@deepseek-ai/dsh-tools` 共享的 `releaseOnUserMessage` 信号会提前结束 `wait_seconds`；云转写继续进行，等待被提前结束的 `waiting` 结果另加 `wait_ended`：“用户发来了新消息，本次等待已提前结束；云转写仍在进行，已提交的音频不会重复提交。先回复用户，之后按 next 原样再调即可续做。”待核页最多包含 `reviewPageSize` 条，带听到的文字、剧本文字和整集时钟时间。 该行还加入 `tool:episode_subtitles` 系统提示段：`episode_subtitles` build、`episode_subtitles` review 与 `jianying_draft` 三步，以及镜头变化后的重跑。在只保留少量任务技能的预设里，压缩后仍按这个顺序进行。
 
 #### Token 影响
 

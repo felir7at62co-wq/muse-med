@@ -342,6 +342,11 @@ export interface MethodDeps {
   projectInventoryLimits?: { pageSize: number; pageLimit: number }
   /** Foreground cancellation for provider reads and reservation. */
   signal?: AbortSignal
+  /**
+   * Ends image readback polling early, normally when the user sends a message; the accepted paid request keeps
+   * generating and the result reports `still_running` with its asset ID.
+   */
+  release?: AbortSignal
   /** Complete project inventory bounds for omitted character regeneration references. */
   imageReferenceScan?: ImageReferenceScanOptions
   /** Batch-owned resolved references, retained unchanged for the fresh paid request. */
@@ -430,12 +435,13 @@ const IMAGE_ACTIVE_POLL_MS = 3_000
  * What one `image_generate` readback concluded.
  *
  * `generated` identifies one active, unselected image candidate before its parent
- * has been confirmed. The four incomplete states are distinct facts:
+ * has been confirmed. The five incomplete states are distinct facts:
  * `failed` saw a terminal asset status, `timeout` ran out of
- * budget, `replayed` sent nothing at all, and `unverified` could not verify
+ * budget, `still_running` stopped waiting because the user sent a message,
+ * `replayed` sent nothing at all, and `unverified` could not verify
  * this generation even when its requested parent asset is known.
  */
-type ImageAssetStatus = 'active' | 'generated' | 'failed' | 'timeout' | 'replayed' | 'unverified'
+type ImageAssetStatus = 'active' | 'generated' | 'failed' | 'timeout' | 'still_running' | 'replayed' | 'unverified'
 
 /** Separate the paid submission from the later image readback. */
 function imageGenerationStatus(outcome: string, replayed: boolean, status: ImageAssetStatus):
@@ -494,6 +500,9 @@ function imageNext(readback: ImageReadback, assetId: number | null, requestedPar
     case 'timeout':
       return '请求已受理并记入本地账本（outcome=accepted），供应商实际扣费仍待核对；不要换 key 重投。'
         + `只读查询新资产 ${assetId} 的 get/generated_image，核对本次任务和候选图。`
+    case 'still_running':
+      return '用户发来了新消息，回读已提前结束；请求已受理并记入本地账本（outcome=accepted），图片仍在生成。'
+        + `先回复用户，之后只读查询新资产 ${assetId} 的 jubian_asset get/generated_image 续读；不要换 key 重投。`
     case 'replayed':
       if (requestedParentId !== undefined) return `本次是重放，没有发送请求。原请求针对现有资产 ${requestedParentId}；`
         + '只读查询该资产的 generated_image，核对本次新增任务与材质，不能把旧图当作本次结果。'
@@ -531,6 +540,7 @@ function managedCharacterReferenceNext(readback: ImageReadback, assetId: number 
     case 'failed':
       return `提供方已判定失败；本次一次性授权不允许重投或更换幂等键。${restriction}`
     case 'timeout':
+    case 'still_running':
       return `${imageNext(readback, assetId, requestedParentId)}${restriction}`
     case 'replayed':
       return `本次是账本重放，没有发送新请求；${imageNext(readback, assetId, requestedParentId)}${restriction}`
@@ -552,11 +562,12 @@ function managedCharacterReferenceNext(readback: ImageReadback, assetId: number 
  * @param client - Jubian transport.
  * @param assetId - The new parent identity carried by the accepted response.
  * @param options - Readback budget, poll interval, clock and sleep.
- * @returns The readback outcome; a timed-out readback is reported, never thrown, because the
+ * @param release - Ends the wait between polls early; a poll already in flight completes.
+ * @returns The readback outcome; a timed-out or released readback is reported, never thrown, because the
  *   paid write was already accepted and the ledger already records it.
  */
 async function awaitGeneratedImage(client: JubianClient, assetId: number,
-  options: ImageMethodOptions): Promise<ImageReadback> {
+  options: ImageMethodOptions, release?: AbortSignal): Promise<ImageReadback> {
   const now = options.now ?? ((): number => Date.now())
   const sleep = options.sleep
     ?? ((ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms) }))
@@ -633,13 +644,32 @@ async function awaitGeneratedImage(client: JubianClient, assetId: number,
           + `（最后观察到的状态：${observed ?? '未提供'}${lastError === null ? '' : `；生成图读取失败：${lastError}`}）。`
           + '本地已记录受理，供应商实际扣费须另行核对；不要换 key 重投。' }
     }
-    await sleep(interval)
+    if (await releasedDuring(() => sleep(interval), release)) {
+      return { status: 'still_running', material_id: null, image_url: null, observed_status: observed,
+        waited_ms: now() - started, error: '用户发来了新消息，回读等待已提前结束。' }
+    }
   }
+}
+
+/**
+ * Wait for one poll delay unless the release signal fires first.
+ * @param delay - Starts the poll delay; not called when `release` has already fired.
+ * @param release - Signal that ends the wait early.
+ * @returns Whether `release` ended the wait.
+ */
+async function releasedDuring(delay: () => Promise<void>, release: AbortSignal | undefined): Promise<boolean> {
+  if (release === undefined) { await delay(); return false }
+  if (release.aborted) return true
+  let onAbort = (): void => {}
+  const released = new Promise<true>((resolve) => { onAbort = () => { resolve(true) } })
+  release.addEventListener('abort', onAbort, { once: true })
+  try { return await Promise.race([delay().then(() => false), released]) }
+  finally { release.removeEventListener('abort', onAbort) }
 }
 
 /** Preserve the accepted asset ID without mistaking an existing parent's old material for a new image. */
 async function readbackAcceptedImage(client: JubianClient, assetId: number | null,
-  options: ImageMethodOptions, requestedParentId?: number): Promise<ImageReadback> {
+  options: ImageMethodOptions, requestedParentId?: number, release?: AbortSignal): Promise<ImageReadback> {
   if (requestedParentId !== undefined) {
     return unread('unverified', `重生请求针对现有资产 ${requestedParentId}；其旧的 Active 状态和旧材质不能证明本次出图。`
       + '只读查询该资产的 generated_image，核对本次新增任务及材质；不要换 key 重投。')
@@ -649,7 +679,7 @@ async function readbackAcceptedImage(client: JubianClient, assetId: number | nul
       + '不能按 asset_name 将同名历史资产当作本次结果。保留原幂等键与响应摘要，只读核对精确身份；'
       + '无法核实时停止，不要再次提交生图。')
   }
-  try { return await awaitGeneratedImage(client, assetId, options) }
+  try { return await awaitGeneratedImage(client, assetId, options, release) }
   catch (error) {
     return unread('unverified', `计费请求已受理，资产 ID 为 ${assetId}，但回读失败：`
       + `${error instanceof Error ? error.message : String(error)}。不要换 key 重投。`)
@@ -1284,7 +1314,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
             || result['replayed'] !== false) continue
           const assetId = typeof result['parent_asset_id'] === 'number' ? result['parent_asset_id'] : null
           const requestedParentId = (prepared[index] as (typeof prepared)[number]).item.parent_asset_id
-          const readback = await readbackAcceptedImage(client, assetId, deps.image ?? {}, requestedParentId)
+          const readback = await readbackAcceptedImage(client, assetId, deps.image ?? {}, requestedParentId, deps.release)
           results[index] = { ...result, asset_status: readback.status,
             generation_status: imageGenerationStatus('accepted', false, readback.status),
             material_id: readback.material_id,
@@ -1298,7 +1328,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
       return { script_id: args.script_id, total: results.length, returned: results.length - errors,
         errors, results, quote,
         next: errors === 0
-          ? '逐项审核 active/generated 图像并确认出演；failed、timeout、unverified 与 replayed 项先按各项 next 处理。'
+          ? '逐项审核 active/generated 图像并确认出演；failed、timeout、still_running、unverified 与 replayed 项先按各项 next 处理。'
           : '逐项读取 outcome 与 next；unknown 或 accepted 但未拿到图时先对账，不能换 key 重投。' }
     }
     case 'image_generate': {
@@ -1436,7 +1466,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
         : result.outcome === 'accepted'
           ? deps.deferImageReadback
             ? unread('unverified', '批次已受理，正在逐项回读资产状态。')
-            : await readbackAcceptedImage(client, assetId, deps.image ?? {}, args.parent_asset_id)
+            : await readbackAcceptedImage(client, assetId, deps.image ?? {}, args.parent_asset_id, deps.release)
           : unread('unverified', '受理结果不是 accepted，无法确认资产是否真的创建；'
             + '仅凭原请求的精确身份只读对账，不能用同名历史资产认领，也不要换 key 重投。')
       return { replayed: result.replayed, outcome: result.outcome,

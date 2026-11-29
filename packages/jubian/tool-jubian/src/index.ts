@@ -30,7 +30,7 @@ import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool, releaseOnUserMessage } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { JUBIAN_TOKEN_REF, JubianError, configuredJubianClient, JubianLedger, readProjectBudget, updateProjectBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 import { museVoiceCoordinator } from './voice-coordination.ts'
@@ -1603,8 +1603,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           return await bridge.prepareGeneration(exec.agent.session,
             characterReferenceGenerationRequest(input), exec.signal)
         })()
+      // A user message ends only the image readback wait; the accepted paid request keeps generating.
+      using release = releaseOnUserMessage(ctx, exec.agent)
       return await videoMethod(client, ledger, input, { image: image(), imageBatch, imageReferenceScan, videoSources, episodeDownloads,
-        signal: exec.signal, naming,
+        signal: exec.signal, release: release.signal, naming,
         ...(characterReferenceGeneration === undefined ? {} : { characterReferenceGeneration }) })
     })(args),
   }))

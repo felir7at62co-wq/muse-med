@@ -15,7 +15,7 @@ import z from '@deepseek-ai/schemastery'
 import { boundContextSummary, createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed, MessageId } from '@deepseek-ai/dsh-llm'
 import { TextRetainer } from '@deepseek-ai/dsh-output-retention'
-import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
+import { defineTool, releaseOnUserMessage, ToolArgsError } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools'
 import { JobId } from '@deepseek-ai/dsh-jobs'
 import type { JobEvent, JobView, JobRead } from '@deepseek-ai/dsh-jobs'
@@ -478,42 +478,18 @@ export function apply(ctx: Context, config: Config): void {
       let releasedBy: string | undefined
       try {
         if (args.wait === true) {
-          const input = new AbortController()
-          // FIXME: this treats an inbox insertion whose source is `user` as a
-          // user steer, but the source only says who authored the message: hooks,
-          // subagents, and future hosts also deliver current-step input, and a
-          // plugin may label its own context as `user`. The decision to stop
-          // waiting belongs to the operation that delivered the input, not to
-          // this consumer; a shared steer signal (a broadcast or AbortSignal
-          // raised by the user-input entry points) should let waiters subscribe
-          // and decide locally instead. Tracked in #5965.
-          const checkInput = (): void => {
-            // Only a user-authored message releases the wait. Other current-step
-            // inputs — completion notices and injected context — stay queued for
-            // the next step instead of interrupting a wait the user did not.
-            if (agent === undefined || !agent.inbox.nextStep.some(message => message.source.kind === 'user')) return
-            if (endReleasedRead === undefined) {
-              endReleasedRead = beginReleasedRead(id)
-              releasedBy = 'user steered'
-            }
-            input.abort()
-          }
-          // Subscribe before reading pending input; each parallel wait owns its
-          // listener. The notification follows the durable insertion commit.
-          // FIXME: only this wait stops on the signal. Other blocking waits
-          // (`wait_agent`, future subagent waits) keep waiting for the same
-          // input and need the shared steer signal rather than their own copy of
-          // this release logic. Tracked in #5965.
-          const unsubscribe = agent === undefined ? () => {} : ctx.on('agent/inbox/inserted', ({ agent: subject }) => {
-            if (subject === agent) checkInput()
+          // Only a user-authored message releases the wait; each parallel wait
+          // owns its listener. The release claims the read that follows.
+          using input = releaseOnUserMessage(ctx, agent, () => {
+            endReleasedRead = beginReleasedRead(id)
+            releasedBy = 'user steered'
           })
           try {
-            checkInput()
             await jobs.wait(id, Math.min(args.timeout_ms ?? waitDefault, waitCap), agent?.id, AbortSignal.any([exec.signal, input.signal]))
           } catch (error) {
             // The registry reports every abort as a cancellation. A wait this
-            // tool released with its own input controller ends the same way,
-            // so the abort reason is read from the caller's own signal here.
+            // tool released on user input ends the same way, so the abort
+            // reason is read from the caller's own signal here.
             if (!input.signal.aborted) throw error
             // An input released this wait, so the read below carries the
             // current state; a cancellation leaves no consumer for that read,
@@ -523,8 +499,6 @@ export function apply(ctx: Context, config: Config): void {
               aborted.name = 'AbortError'
               throw aborted
             }
-          } finally {
-            unsubscribe()
           }
         }
         const body = readBody(jobs.read(id, exec.agent?.id))

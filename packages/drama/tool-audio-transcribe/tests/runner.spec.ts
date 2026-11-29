@@ -1912,3 +1912,38 @@ it('refuses a receipt whose release is not a plain id', async () => {
   await writeFile(first.receipt, JSON.stringify({ ...stored, release: 'r 1/../x' }))
   await expect(finishAudioTranscription(fixture.project, first.receipt, fixture.account)).rejects.toThrow('Invalid transcription release')
 })
+
+it('ends a wait_seconds delay when released and keeps the original receipt for a later inspect', async () => {
+  const fixture = await setup()
+  const first = await startAudioTranscription(fixture.project, fixture.input, 'zh', fixture.account, config, shortMedia)
+  const release = new AbortController()
+  // The user message arrives while the 10-second delay before the next query is running.
+  const account: AudioAccount = { ...fixture.account, audioStatus: async (id, signal) => {
+    const job = await fixture.account.audioStatus(id, signal)
+    setTimeout(() => { release.abort() }, 5)
+    return job
+  } }
+  const started = performance.now()
+  const result = await finishAudioTranscription(fixture.project, first.receipt, account, undefined, false,
+    { waitMs: 30_000, pollIntervalMs: 10_000, probe: shortMedia.probe, release: release.signal })
+  expect(performance.now() - started).toBeLessThan(5000)
+  expect(result).toMatchObject({ job_id: first.job_id, status: 'processing', receipt: first.receipt.replaceAll('\\', '/'),
+    resume_status: { method: 'inspect', receipt: first.receipt.replaceAll('\\', '/') } })
+  expect(result.polling_note).toBe('用户发来了新消息，本次等待已提前结束；转写仍在云端进行，原收据有效。先回复用户，之后按 resume_status 调用 inspect 查询；不要重新 start。')
+  expect(fixture.counts()).toEqual({ submits: 1, queries: 1 })
+})
+
+it('polls to completion unchanged while the release signal stays quiet', async () => {
+  const fixture = await setup()
+  const first = await startAudioTranscription(fixture.project, fixture.input, 'zh', fixture.account, config, shortMedia)
+  const account: AudioAccount = { ...fixture.account, audioStatus: async (id, signal) => {
+    const job = await fixture.account.audioStatus(id, signal)
+    fixture.setJob({ id: first.job_id, status: 'complete', segments: [{ start: 0, end: 1, text: 'speech' }] })
+    return job
+  } }
+  const result = await finishAudioTranscription(fixture.project, first.receipt, account, undefined, false,
+    { waitMs: 30_000, pollIntervalMs: 1, probe: shortMedia.probe, release: new AbortController().signal })
+  expect(result).toMatchObject({ job_id: first.job_id, status: 'complete' })
+  expect(result).not.toHaveProperty('polling_note')
+  expect(fixture.counts()).toEqual({ submits: 1, queries: 2 })
+})
