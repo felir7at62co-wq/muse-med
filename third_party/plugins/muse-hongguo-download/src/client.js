@@ -298,6 +298,7 @@ export class HongguoDownloadClient {
   async requestSpec(args, workspace, filePolicy) {
     const options = argumentsFor(args, this.config, true);
     const output = await outputDirectory(workspace ?? this.config.outputRoot, options.outputDir, filePolicy);
+    checkFolderSeries(output.path, options.seriesIds);
     const requestConfig = Object.freeze({ ...this.config, quality: options.quality });
     const source = options.mode === 'legacy' ? this.sourceFactory(requestConfig) : this.source;
     const manifestCatalogs = options.mode === 'manifest' ? await this.manifest.load() : null;
@@ -473,6 +474,32 @@ export class HongguoDownloadClient {
       });
     });
   }
+}
+
+/**
+ * The Hongguo series IDs (19-digit numbers) a path's folder names carry, in path order.
+ * @param path - Absolute output directory.
+ * @returns Every distinct ID written in a folder name of the path.
+ */
+export function folderSeriesIds(path) {
+  return [...new Set(path.split(/[\\/]/).flatMap(part => part.match(/(?<!\d)\d{19}(?!\d)/g) ?? []))];
+}
+
+/**
+ * Refuse to write a drama's episodes into a folder named after another drama: Bots name their drama folders with the
+ * Hongguo ID themselves, and a mistyped ID leaves the real drama's folder empty. A path without an ID is not checked.
+ * @param path - Absolute output directory.
+ * @param seriesIds - Requested series IDs.
+ * @throws DownloadError `series_folder_mismatch` naming the IDs in the folder name and the correct ones; no folder is
+ *   created, changed or removed.
+ */
+export function checkFolderSeries(path, seriesIds) {
+  const named = folderSeriesIds(path);
+  const foreign = seriesIds.filter(id => !named.includes(id));
+  if (!named.length || !foreign.length) return;
+  throw new DownloadError('series_folder_mismatch', `输出目录名里的红果编号是 ${named.join('、')}，和这次要下载的剧 ${foreign.join('、')} 对不上，`
+    + `没有下载也没有动任何目录。请确认编号：要下载的剧应放进名字里写 ${foreign.join('、')} 的目录；若是目录名写错了，换用正确编号的目录再下载。`,
+  { retryable: false });
 }
 
 /**
