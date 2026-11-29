@@ -188,9 +188,9 @@ it('does not publish catalog fetched for an account that changed during the requ
 
 it('withdraws Muse routes without deleting the account session when the provider catalog returns 401', async () => {
   await login()
-  let rejectProviders = false
+  let rejectProviders = false, requests = 0
   models = new MuseModels(ctx, { baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 1000,
-    fetcher: async () => rejectProviders ? new Response('', { status: 401 }) : Response.json(catalog) })
+    fetcher: async () => { requests += 1; return rejectProviders ? new Response('', { status: 401 }) : Response.json(catalog) } })
   await models.refresh()
   expect(ctx.llm.listProviders().map(p => p.id)).toContain('muse-cloud-studio')
   rejectProviders = true
@@ -198,7 +198,11 @@ it('withdraws Muse routes without deleting the account session when the provider
   expect(await readMuseSession(sessionFile(), baseUrl)).toMatchObject({ username: 'alice' })
   expect(ctx.llm.listProviders().map(p => p.id)).toEqual(['personal'])
   rejectProviders = false
+  await expect(models.refresh()).rejects.toMatchObject({ code: 'gateway-rejected' })
+  expect(requests).toBe(2)
+  await login()
   await models.refresh()
+  expect(requests).toBe(3)
   expect(ctx.llm.listProviders().map(p => p.id)).toContain('muse-cloud-studio')
 })
 

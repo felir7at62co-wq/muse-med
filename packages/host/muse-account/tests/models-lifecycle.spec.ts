@@ -113,3 +113,20 @@ it.each([1, 2])('does not fetch when disposal interrupts account read %s before 
   expect(f.fetcher).not.toHaveBeenCalled()
   expect(f.ctx.llm.listProviders()).toEqual([])
 })
+
+it('stops asking for the catalog with a login the gateway refused until another login replaces it', async () => {
+  const f = await fixture()
+  f.fetcher.mockImplementation(async () => new Response('', { status: 401 }))
+  await expect(f.models.refresh()).rejects.toMatchObject({ code: 'gateway-rejected' })
+  await expect(f.models.refresh()).rejects.toMatchObject({ code: 'gateway-rejected' })
+  await expect(f.models.refresh()).rejects.toMatchObject({ code: 'gateway-rejected' })
+  expect(f.fetcher).toHaveBeenCalledTimes(1)
+  expect(f.ctx.llm.listProviders()).toEqual([])
+  f.fetcher.mockImplementation(async () => Response.json({ providers: [{ id: 'studio', name: 'Studio', models: [{ id: 'writer',
+    name: 'Writer', contextWindow: 128000, maxTokens: 8192, input: ['text'], reasoningEfforts: false }] }] }))
+  await writeMuseSession(f.sessionFile, { baseUrl: f.baseUrl, username: 'alice', cookie: '__Host-muse=alice-again' })
+  await f.models.refresh()
+  expect(f.fetcher).toHaveBeenCalledTimes(2)
+  expect(new Headers(f.fetcher.mock.calls[1]?.[1]?.headers).get('cookie')).toBe('__Host-muse=alice-again')
+  expect(f.ctx.llm.listProviders().map(provider => provider.id)).toEqual(['muse-cloud-studio'])
+})
