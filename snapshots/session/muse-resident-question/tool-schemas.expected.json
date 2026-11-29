@@ -648,13 +648,17 @@
     },
     {
       "name": "stop_bot",
-      "description": "Main Bot only. Stop another Bot's running turn immediately — when it must not finish a dangerous action and a message_bot warning is not enough. Its queued messages are dropped with the turn. It is then told why in a new turn, whose reply comes back to you.",
+      "description": "Main Bot only. Stop another Bot's running turn immediately — when it must not finish a dangerous action and a message_bot warning is not enough. Give session to stop only that one of its Sessions (list_bots with bot lists them) and leave the others running; without it every Session it is working in stops. Messages it had not read yet are dropped with the turn, and each sender is told so. It is then told why in a new turn, whose reply comes back to you.",
       "parameters": {
         "type": "object",
         "properties": {
           "bot": {
             "type": "string",
             "description": "Exact Bot name from list_bots"
+          },
+          "session": {
+            "type": "string",
+            "description": "Stop only this Session, an id list_bots with bot shows; the Bot's other Sessions go on"
           },
           "reason": {
             "type": "string",

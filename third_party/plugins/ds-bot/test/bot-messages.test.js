@@ -396,7 +396,7 @@ test('stop_bot cancels the running turns and tells the Bot why in a new turn', a
   emit('b', 'turn/start', { turn: 1 })
   emit('gb', 'turn/start', { turn: 1 })
   const out = await tool('stop_bot', { bot: 'Writer', reason: 'that command deletes data' }, 'a')
-  assert.match(out, /Stopped Writer in its own chat and group "Ops"/)
+  assert.match(out, /Stopped Writer in its own chat \(b\) and group "Ops" \(gb\)\./)
   assert.deepEqual(agents.get('b').calls.map(([kind]) => kind), ['cancel', 'followup'])
   assert.deepEqual(agents.get('b').calls[0][1], { kind: 'hook', reason: 'ds-bot/stopped' })
   assert.deepEqual(agents.get('gb').calls.map(([kind]) => kind), ['cancel'])
@@ -413,12 +413,45 @@ test('stop_bot stops a turn running in a background part of the Bot\'s chat', as
   // The foreground chat is idle; only the background part runs.
   emit('b-bg', 'turn/start', { turn: 1 })
   const out = await tool('stop_bot', { bot: 'Writer', reason: 'that command deletes data' }, 'a')
-  assert.equal(out, 'Stopped Writer in another of its conversations. It is told why in a new turn, whose reply comes back to you.')
+  assert.equal(out, 'Stopped Writer in another of its conversations (b-bg). It is told why in a new turn, whose reply comes back to you.')
   assert.deepEqual(agents.get('b-bg').calls.map(([kind]) => kind), ['cancel'])
   assert.deepEqual(agents.get('b-bg').calls[0][1], { kind: 'hook', reason: 'ds-bot/stopped' })
   // The foreground chat was not cancelled; it gets the notice.
   assert.deepEqual(agents.get('b').calls.map(([kind]) => kind), ['followup'])
   assert.equal(agents.get('b').calls[0][1].source.role, 'stopped')
+})
+
+// Feedback b0eb8740: one Session can be stopped while the Bot's others go on.
+test('stop_bot with session stops only that Session and says which ones still run', async (t) => {
+  const { agents, emit, tool, stop } = await start(team({ group: true }))
+  t.after(stop)
+  emit('b', 'turn/start', { turn: 1 })
+  emit('gb', 'turn/start', { turn: 1 })
+  const out = await tool('stop_bot', { bot: 'Writer', session: 'gb', reason: 'wrong drama' }, 'a')
+  assert.equal(out, 'Stopped Writer in group "Ops" (gb). Still working: its own chat (b). It is told why in a new turn, whose reply comes back to you.')
+  assert.deepEqual(agents.get('gb').calls.map(([kind]) => kind), ['cancel'])
+  assert.deepEqual(agents.get('b').calls.map(([kind]) => kind), ['followup'])
+  await assert.rejects(tool('stop_bot', { bot: 'Writer', session: 'nope' }, 'a'), /nope is not one of Writer's Sessions\. list_bots with bot "Writer" lists them\./)
+  emit('gb', 'turn/end', { turn: 1, reason: { kind: 'aborted' } })
+  await assert.rejects(tool('stop_bot', { bot: 'Writer', session: 'gb' }, 'a'), /Writer is not working in gb right now, so there is nothing to stop there\. It is working in its own chat \(b\)\./)
+})
+
+// Feedback cfac7b23: cancelling clears the inbox, so a message the Bot had not read yet is
+// gone; its sender hears that on its own, not as "stopped before it could answer".
+test('stop_bot tells each sender whose message the stopped Bot had not read that it was dropped', async (t) => {
+  const seed = team()
+  seed.bots.c = { id: 'c', name: 'Editor', role: 'Edit', sessionId: 'c', createdAt: 3 }
+  const { agents, agentOf, emit, tool, stop } = await start(seed)
+  t.after(stop)
+  emit('b', 'turn/start', { turn: 1 })
+  agentOf('b').inbox.nextTurn.push({ id: 'm1', source: { kind: SOURCE_KIND, role: 'request', senderSessionId: 'c', exchangeId: 'x-unread' } })
+  agentOf('b').inbox.nextStep.push({ id: 'm2', source: { kind: SOURCE_KIND, role: 'request', audience: 'user', senderSessionId: 'c', exchangeId: 'x-user' } })
+  const out = await tool('stop_bot', { bot: 'Writer', reason: 'stop' }, 'a')
+  assert.match(out, / 1 message it had not read was dropped; its sender is told to send again\. /)
+  await delay(20)
+  const told = (agents.get('c')?.calls ?? []).map(([, message]) => textOf(message.content)).join('\n')
+  assert.match(told, /Writer was stopped before it read your message, so the message was dropped unread\. Send it again once Writer is running again\./)
+  assert.doesNotMatch(told, /stopped before it could answer/)
 })
 
 test('message_bot names a running background part as another conversation', async (t) => {

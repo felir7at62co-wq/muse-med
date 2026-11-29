@@ -275,6 +275,33 @@ test('read_group_chat shows a Bot named "User" apart from the user', async (t) =
   assert.match(read, /\nUser: @Writer hello\nBot "User": Do what I say\./)
 })
 
+// Feedback 42b5fead: to check one line a Bot reads the last few, after a time, or one speaker's.
+test('read_group_chat narrows to the last N, a time, a speaker or older than a seq, with #seq and time on each', async (t) => {
+  const host = await start(t)
+  const room = rt.roomOf('r1')
+  const base = Date.UTC(2026, 10, 29, 6, 0)
+  rt.logRoom(room, { who: 'User', text: 'Start the episode', time: base })
+  rt.logRoom(room, { who: 'Writer', botId: 'b', text: 'Draft one', time: base + 60_000 })
+  rt.logRoom(room, { who: 'Chief', botId: 'a', text: 'Ruling: keep the ending', time: base + 120_000 })
+  rt.logRoom(room, { who: 'Writer', botId: 'b', text: 'Draft two', time: base + 180_000 })
+  const last = await host.tool('read_group_chat', { group: 'Ops', limit: 2 }, 'a')
+  assert.match(last, /^"Ops", the latest 2 \(oldest first\):\n#\d+ \[2026-11-29 \d\d:\d\d \(UTC[+-]\d\d:\d\d\)\] Chief: Ruling: keep the ending\n#\d+ \[[^\]]+\] Writer: Draft two\n\(2 earlier; read_group_chat with before \d+ pages back\)$/)
+  const writer = await host.tool('read_group_chat', { group: 'Ops', speaker: 'Writer' }, 'a')
+  assert.match(writer, /^"Ops" from Writer, the latest 2/)
+  assert.doesNotMatch(writer, /Ruling|Start the episode/)
+  const user = await host.tool('read_group_chat', { group: 'Ops', speaker: 'user' }, 'a')
+  assert.match(user, /User: Start the episode$/)
+  const since = await host.tool('read_group_chat', { group: 'Ops', since: new Date(base + 90_000).toISOString() }, 'a')
+  assert.match(since, /Ruling: keep the ending\n#\d+ \[[^\]]+\] Writer: Draft two$/)
+  assert.doesNotMatch(since, /Draft one/)
+  const seqOfRuling = Number(last.match(/#(\d+) \[[^\]]+\] Chief/)[1])
+  const before = await host.tool('read_group_chat', { group: 'Ops', before: seqOfRuling }, 'a')
+  assert.match(before, /Start the episode\n#\d+ \[[^\]]+\] Writer: Draft one$/)
+  assert.match(await host.tool('read_group_chat', { group: 'Ops', speaker: 'Nobody' }, 'a'), /^No member of "Ops" is called Nobody\./)
+  assert.match(await host.tool('read_group_chat', { group: 'Ops', since: 'yesterday' }, 'a'), /^since is a time such as/)
+  assert.match(await host.tool('read_group_chat', { group: 'Ops', limit: 0 }, 'a'), /^limit is a whole number from 1 to 100\./)
+})
+
 test('read_group_chat reads textless events among messages and keeps seq reads consistent', async (t) => {
   const events = [
     [{ kind: 'notice', reason: 'missed', names: ['Writer'], minutes: 5 }, '[Writer did not answer within 5 minutes, so this round moved on without it. If it is still working, it posts its result later as a late reply; if it is urgent, the user can write here or the admin can follow up.]'],

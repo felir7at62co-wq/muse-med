@@ -15,6 +15,7 @@ import { localTime, unquote } from './text.js'
 import { isOpenPart, ownChatSessions, taskModelOf } from './threads.js'
 import { mentionSpans } from '../shared/mentions.js'
 import { plainToolSchema } from './tool-schema.js'
+import { answerSender } from './turns.js'
 import { checkShownView, showViewDescription, showViewParameters } from 'deep-view/core'
 
 export const output = { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] }
@@ -533,9 +534,10 @@ export function install(rt) {
 
   rt.teamTools.push(defineTool({
     name: 'stop_bot',
-    description: 'Main Bot only. Stop another Bot\'s running turn immediately — when it must not finish a dangerous action and a message_bot warning is not enough. Its queued messages are dropped with the turn. It is then told why in a new turn, whose reply comes back to you.',
+    description: 'Main Bot only. Stop another Bot\'s running turn immediately — when it must not finish a dangerous action and a message_bot warning is not enough. Give session to stop only that one of its Sessions (list_bots with bot lists them) and leave the others running; without it every Session it is working in stops. Messages it had not read yet are dropped with the turn, and each sender is told so. It is then told why in a new turn, whose reply comes back to you.',
     parameters: {
       bot: { type: 'string', required: true, description: 'Exact Bot name from list_bots' },
+      session: { type: 'string', description: 'Stop only this Session, an id list_bots with bot shows; the Bot\'s other Sessions go on' },
       reason: { type: 'string', description: 'Why it was stopped; it reads this afterwards' },
     },
     output,
@@ -547,14 +549,36 @@ export function install(rt) {
       if (target === undefined) refuse(`No Bot named ${args.bot}. Team: ${Object.values(state.bots).map(bot => bot.name).join(', ')}`)
       if (target.id === sender.id) refuse('You cannot stop yourself.')
       const { running } = activeSessions(target.id)
-      if (running.length === 0) refuse(`${target.name} is not running right now, so there is nothing to stop. Use message_bot to reach it.`)
-      for (const sessionId of running) {
+      let stopping = running
+      if (args.session !== undefined && String(args.session).trim() !== '') {
+        const sessionId = String(args.session).trim()
+        const owned = [...ownChatSessions(target), ...rt.groupSessionsOf(target.id)]
+        if (!owned.includes(sessionId)) refuse(`${sessionId} is not one of ${target.name}'s Sessions. list_bots with bot "${target.name}" lists them.`)
+        if (!running.includes(sessionId)) refuse(`${target.name} is not working in ${sessionId} right now, so there is nothing to stop there.${running.length > 0 ? ` It is working in ${running.map(id => `${whereOf(id)} (${id})`).join(' and ')}.` : ''}`)
+        stopping = [sessionId]
+      }
+      if (stopping.length === 0) refuse(`${target.name} is not running right now, so there is nothing to stop. Use message_bot to reach it.`)
+      const dropped = []
+      for (const sessionId of stopping) {
         const agent = await rt.resolveAgent(sessionId)
+        // Cancelling clears the inbox: what was sent and not read yet goes with the turn,
+        // so each Bot that wrote it is told apart from the turn's own stopped answer.
+        const trigger = rt.live.get(sessionId)?.info?.exchangeId
+        for (const message of [...(agent.inbox?.nextStep ?? []), ...(agent.inbox?.nextTurn ?? [])]) {
+          const source = message?.source
+          if (source?.kind === SOURCE_KIND && source.role === 'request' && source.audience !== 'user' && source.exchangeId !== trigger) dropped.push([sessionId, source])
+        }
         agent.cancel({ kind: 'hook', reason: 'ds-bot/stopped' })
+      }
+      for (const [sessionId, source] of dropped) {
+        answerSender(rt, sessionId, source, `${target.name} was stopped before it read your message, so the message was dropped unread. Send it again once ${target.name} is running again.`)
       }
       const why = String(args.reason ?? '').trim() || 'Stop what you are doing; the previous turn was ended on purpose. Acknowledge briefly.'
       await rt.deliver({ fromId: sender.id, toId: target.id, ...callerPart(exec), text: why, role: 'stopped', ...callerRoom(exec) })
-      return `Stopped ${target.name} in ${running.map(whereOf).join(' and ')}. It is told why in a new turn, whose reply comes back to you.`
+      const goingOn = running.filter(id => !stopping.includes(id))
+      const rest = goingOn.length === 0 ? '' : ` Still working: ${goingOn.map(id => `${whereOf(id)} (${id})`).join(' and ')}.`
+      const unread = dropped.length === 0 ? '' : ` ${dropped.length} message${dropped.length === 1 ? '' : 's'} it had not read ${dropped.length === 1 ? 'was' : 'were'} dropped; ${dropped.length === 1 ? 'its sender is' : 'their senders are'} told to send again.`
+      return `Stopped ${target.name} in ${stopping.map(id => `${whereOf(id)} (${id})`).join(' and ')}.${rest}${unread} It is told why in a new turn, whose reply comes back to you.`
     },
   }))
 

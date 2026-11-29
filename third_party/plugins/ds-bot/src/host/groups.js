@@ -25,7 +25,7 @@ import { join } from 'node:path'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { GROUP_LINE_READ, LATE_ANSWER, ROOM_IDLE_RELAY_LIMIT, ROOM_REPLY_TIMEOUT_MS, ROOM_STEP_GAP_MS, ROOM_WORK_GRACE_MS, SOURCE_KIND, TEAM_TOOLS, TEXT_KEPT } from './constants.js'
-import { escapeRegExp, headOf, splitRef, textOf } from './text.js'
+import { escapeRegExp, headOf, localTime, splitRef, textOf } from './text.js'
 import { viaOf } from '../shared/im-platforms.js'
 import { mentionSpans, speakerOf } from '../shared/mentions.js'
 import { GROUP_REF, output } from './tools.js'
@@ -191,6 +191,8 @@ const adminNote = room => [
 const roomKickoff = language => `The user just created this group and has not written yet. Greet the user in one short message and ask what they want this group to work on. Do not call members with @ yet, and do not reply [PASS]. No name prefix. Write in ${language ?? 'the user\'s language if known; otherwise Chinese'}.`
 
 const ROOM_READ_MAX = 30
+// The most a narrowed read_group_chat returns at once.
+const ROOM_READ_LIMIT = 100
 
 // DSH cannot open the Session at all: it is gone, or its stored log is corrupt. DSH
 // reports a corrupt log only in the message of a generic failure.
@@ -1594,13 +1596,50 @@ export function install(rt) {
     },
   }))
 
+  // A narrowed read of the whole group book: the latest `limit` messages after `since`,
+  // older than `before`, from one speaker. Each shows its #seq and time, so a later read
+  // can page back or open one whole.
+  const filteredRead = async (room, args) => {
+    const limit = args.limit ?? ROOM_READ_MAX
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > ROOM_READ_LIMIT) return `limit is a whole number from 1 to ${ROOM_READ_LIMIT}.`
+    const since = args.since === undefined ? undefined : Date.parse(String(args.since))
+    if (args.since !== undefined && !Number.isFinite(since)) return `since is a time such as 2026-11-29T14:00:00+08:00, not "${args.since}".`
+    let from
+    if (args.speaker !== undefined) {
+      const name = String(args.speaker).trim()
+      if (/^(?:user|the user|用户)$/i.test(name)) from = { user: true }
+      else {
+        const bot = rt.findBot(name)
+        if (bot === undefined || !room.members.includes(bot.id)) return `No member of "${room.name}" is called ${name}. Members: ${room.members.map(rt.botOf).filter(Boolean).map(member => member.name).join(', ')}, or "user".`
+        from = { botId: bot.id }
+      }
+    }
+    const records = (await rt.groupLinesAfter(room.id).catch(() => [])).filter(record =>
+      (args.before === undefined || record.seq < Number(args.before))
+      && (since === undefined || (Number.isFinite(record.time) && record.time > since))
+      && (from === undefined || (from.user ? record.botId === undefined && record.kind === undefined : record.botId === from.botId)))
+    const shown = records.slice(-limit)
+    const who = [from?.user ? ' from the user' : from ? ` from ${rt.botOf(from.botId)?.name}` : '', since === undefined ? '' : ` after ${localTime(since)}`, args.before === undefined ? '' : ` before #${args.before}`].join('')
+    if (shown.length === 0) return `Nothing in "${room.name}"${who}.`
+    const text = (record) => {
+      const whole = record.text ?? ''
+      return whole.length <= TEXT_KEPT ? whole : `${headOf(whole, TEXT_KEPT)}… (cut; ${whole.length} characters in all; read_group_chat with seq ${record.seq} reads it whole)`
+    }
+    const earlier = records.length > shown.length ? `\n(${records.length - shown.length} earlier; read_group_chat with before ${shown[0].seq} pages back)` : ''
+    return `"${room.name}"${who}, the latest ${shown.length} (oldest first):\n${shown.map(record => `#${record.seq} ${Number.isFinite(record.time) ? `[${localTime(record.time)}] ` : ''}${lineText(record, text(record))}`).join('\n')}${earlier}`
+  }
+
   rt.teamTools.push(defineTool({
     name: 'read_group_chat',
-    description: 'Read the latest messages of a group chat, including what you said there. You speak in groups from separate conversations, so your own chat does not show them. Main Bots may read any group; others the groups they are in.',
+    description: 'Read the latest messages of a group chat, including what you said there. You speak in groups from separate conversations, so your own chat does not show them. Main Bots may read any group; others the groups they are in. To check one thing, read less: limit for the last few messages, since for what came after a time, speaker for one member or the user, before to page back; those reads give each message its #seq and time.',
     parameters: {
       group: GROUP_REF,
       seq: { type: 'integer', description: 'Read one message whole: the seq that a cut message or a memory source names, however old' },
       query: { type: 'string', description: 'Words to find in everything said in this group, newest first' },
+      limit: { type: 'integer', description: `How many of the latest messages to read, 1 to ${ROOM_READ_LIMIT} (default ${ROOM_READ_MAX})` },
+      since: { type: 'string', description: 'Only messages after this time: ISO 8601 such as 2026-11-29T14:00:00+08:00' },
+      speaker: { type: 'string', description: 'Only messages from this Bot (its exact name) or from the user ("user")' },
+      before: { type: 'integer', description: 'Only messages older than this #seq, to page back from the oldest one a read showed' },
     },
     output,
     async execute(args, exec) {
@@ -1620,6 +1659,8 @@ export function install(rt) {
         const found = await rt.searchGroupLog(room.id, args.query).catch(() => [])
         return found.length === 0 ? `Nothing said in "${room.name}" has "${args.query}".` : `In "${room.name}" (newest first):\n${found.map(line => `#${line.seq} ${lineText(line, headOf(line.text, TEXT_KEPT))}`).join('\n')}`
       }
+      const filtered = args.limit !== undefined || args.since !== undefined || args.speaker !== undefined || args.before !== undefined
+      if (filtered) return filteredRead(room, args)
       // Thirty whole lines could fill the context, so a long one shows its start.
       const short = (line) => {
         if (line.text === undefined) return ''
