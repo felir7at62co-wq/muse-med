@@ -12,6 +12,7 @@ import {monthQuotas} from './cycle.mjs';
 import {mediaByAccount,mediaByModel,mediaDaily,mediaByProject,generationsConnected,generationQuery,listGenerations,listJobs,jobTotals,jobChoices} from './generations.mjs';
 import {SYSTEM_ACTOR,recentNotices,groupQuotas} from './quota.mjs';
 import {groupsOf} from './taskdata.mjs';
+import {LEADLESS} from './people.mjs';
 import {changes} from './state.mjs';
 import {callQuery,listCalls,callsConnected} from './connectors.mjs';
 import {leadAssignments} from './access.mjs';
@@ -108,7 +109,7 @@ export function personData(ctx,params){
  return {person:{id,name:ctx.names.nameOf(id),department:ctx.names.departmentOf(id)},range,ranges:USAGE_RANGES,
   totals:{tokens:chat.tokens,chatCalls:chat.requests,...media},
   quota:own?{quotaFen:own.quotaFen,usedFen:own.usedFen,step:own.step,unpriced:own.unpriced,monthSpendFen:spend.get(id)?.totalFen??0}:null,
-  status:{...status,giver:status.setBy?ctx.names.nameOf(status.setBy):null,lead:status.group?ctx.names.nameOf(status.group):lead?ctx.names.nameOf(lead):null},enforced:ctx.config.quotaEnforced,
+  status:{...status,giver:status.setBy?ctx.names.nameOf(status.setBy):null,lead:status.group?groupsOf(ctx).leadNameOf(status.group):lead?ctx.names.nameOf(lead):null},enforced:ctx.config.quotaEnforced,
   projects:mediaByProject(db,{...span,accountIds}),
   series:dailySeries(db,ctx.prices,{...span,accountIds}).map(item=>({dayStart:item.dayStart,tokens:item.tokens,image:daily.get(item.dayStart)?.image??0,video:daily.get(item.dayStart)?.video??0})),
   models:[...byModel(db,ctx.prices,{...span,accountIds}).map(item=>({kind:'language',provider:item.provider,model:item.model,tokens:totalTokens(item.tokens),count:item.requests,unit:'次'})),...mediaByModel(db,{...span,accountIds})].sort((a,b)=>(b.fen??0)-(a.fen??0)||(b.tokens??0)-(a.tokens??0)),
@@ -169,7 +170,7 @@ function liveRows(params,read){
 export function quotaData(ctx,params=new URLSearchParams(),{filter=filterOf(ctx,params)}={}){
  const shared={filter:filter.state,choices:filter.choices};
  // An administrator who also leads a group shares that group's amount out as its lead does (owner 11-29).
- if(manages(ctx.scope)){const data={...adminQuotaData(ctx,filter),...shared};return groupsOf(ctx).members.has(ctx.me.id)?{...data,ownGroup:leadQuotaData(ctx,filter)}:data;}
+ if(manages(ctx.scope)){const data={...adminQuotaData(ctx,filter),...shared};return groupsOf(ctx).headed?{...data,ownGroup:leadQuotaData(ctx,filter)}:data;}
  if(ctx.scope.role==='lead')return {...leadQuotaData(ctx,filter),...shared};
  throw fail('administrator_required',403);
 }
@@ -194,9 +195,9 @@ function adminQuotaData(ctx,filter){
  const inGroups=new Set([...place.members.values()].flatMap(set=>[...set]));
  // A group stays when it is the chosen group, or holds chosen people; it then lists only them.
  const groups=[...place.groups].filter(([lead])=>!filter.active||filter.group==='lead:'+lead||[...place.members.get(lead)].some(filter.covers)).map(([lead,name])=>{
-  const members=[...place.members.get(lead)].filter(account=>filter.group==='lead:'+lead&&!filter.person||filter.covers(account)).map(account=>personRow(ctx,account,statusOf(account),spend,filter)).sort((a,b)=>(a.account===lead)-(b.account===lead)||b.usedFen-a.usedFen);
+  const members=[...place.members.get(lead)].filter(account=>filter.group==='lead:'+lead&&!filter.person||filter.covers(account)).map(account=>personRow(ctx,account,statusOf(account),spend,filter)).sort((a,b)=>(a.account===place.heads.get(lead))-(b.account===place.heads.get(lead))||b.usedFen-a.usedFen);
   const pool=pools.get(lead);
-  return {lead,name,size:place.members.get(lead).size,leadName:ctx.names.nameOf(lead),poolFen:pool?.fen??null,givenFen:pool?.given??0,usedFen:sumOf(members,'usedFen'),unpriced:sumOf(members,'unpriced'),
+  return {lead,name,size:place.members.get(lead).size,leadName:place.leadNameOf(lead)??LEADLESS,poolFen:pool?.fen??null,givenFen:pool?.given??0,usedFen:sumOf(members,'usedFen'),unpriced:sumOf(members,'unpriced'),
    split:members.reduce((total,row)=>({image:total.image+row.split.image,video:total.video+row.split.video}),{image:0,video:0}),
    counts:{near:members.filter(row=>row.kind==='near').length,stop:members.filter(row=>row.kind==='stop').length,unset:members.filter(row=>row.kind==='unset').length},members};
  });
@@ -227,16 +228,20 @@ function adminQuotaData(ctx,filter){
  * @returns {object} Page data (`view` 'lead').
  */
 function leadQuotaData(ctx,filter){
- const {statusOf,spend}=monthOf(ctx),place=groupsOf(ctx),lead=ctx.me.id,pool=groupQuotas(ctx.state).get(lead);
+ // `lead` is the group the viewer leads, named by the account it started from (after a takeover, someone else's).
+ const {statusOf,spend}=monthOf(ctx),place=groupsOf(ctx),lead=place.headed??ctx.me.id,me=ctx.me.id,pool=groupQuotas(ctx.state).get(lead);
  // The owner and full administrators are not a lead's to allocate, even when the organization puts them in the group.
  const mine=account=>account!==ctx.config.roles.owner&&!ctx.config.roles.admins.includes(account);
- const all=[...(place.members.get(lead)??[lead])].filter(mine);
- const rows=all.filter(filter.covers).map(account=>({...personRow(ctx,account,statusOf(account),spend,filter),editable:true})).sort((a,b)=>(a.account===lead)-(b.account===lead)||b.usedFen-a.usedFen||a.name.localeCompare(b.name,'zh-CN'));
- return {view:'lead',lead,name:place.groups.get(lead)??ctx.names.nameOf(lead)+'组',poolFen:pool?.fen??null,givenFen:pool?.given??0,usedFen:sumOf(rows,'usedFen'),unpriced:sumOf(rows,'unpriced'),rows,enforced:ctx.config.quotaEnforced};
+ const all=[...(place.members.get(lead)??[me])].filter(mine);
+ const rows=all.filter(filter.covers).map(account=>({...personRow(ctx,account,statusOf(account),spend,filter),editable:true})).sort((a,b)=>(a.account===me)-(b.account===me)||b.usedFen-a.usedFen||a.name.localeCompare(b.name,'zh-CN'));
+ return {view:'lead',lead,head:me,name:place.groups.get(lead)??ctx.names.nameOf(lead)+'组',poolFen:pool?.fen??null,givenFen:pool?.given??0,usedFen:sumOf(rows,'usedFen'),unpriced:sumOf(rows,'unpriced'),rows,enforced:ctx.config.quotaEnforced};
 }
 
 function changeText(item,names,departmentName){
  const amount=value=>value?.fen===undefined||value?.fen===null?'不限':'¥'+(value.fen/100).toLocaleString('en-US');
+ const yuanOf=fen=>'¥'+(fen/100).toLocaleString('en-US');
+ // A share given back when a group change was undone (owner 11-30), with what the group's amount could not cover.
+ if(item.kind==='quota'&&item.actor===SYSTEM_ACTOR&&item.after?.restored!==undefined)return `${names.nameOf(item.subject)} 回到原组，${item.after.missing?`额度只恢复了 ${yuanOf(item.after.fen)}，差 ${yuanOf(item.after.missing)}`:`额度恢复 ${yuanOf(item.after.fen)}`}`;
  if(item.kind==='quota'&&item.actor===SYSTEM_ACTOR&&item.before?.group&&!item.after)return `${names.nameOf(item.subject)} 换了组，${names.nameOf(item.before.group)}组分的 ${amount(item.before)} 退回原组`;
  if(item.kind==='quota')return `${names.nameOf(item.subject)} 的本月生成额度：${amount(item.before)} → ${amount(item.after)}${item.after?.group?'（'+names.nameOf(item.after.group)+'组）':''}`;
  if(item.kind==='quota-group')return `${names.nameOf(item.subject)}组的本月额度：${amount(item.before)} → ${amount(item.after)}`;

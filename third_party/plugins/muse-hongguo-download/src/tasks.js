@@ -27,6 +27,8 @@ const envelope = task => ({ id: task.id, taskId: task.id, kind: 'download', runI
   createdAt: task.createdAt, updatedAt: task.updatedAt });
 const wrapped = task => ({ ok: true, taskId: task.id, runId: task.runId, jobId: task.jobId, state: task.state,
   downloadTask: envelope(task), task: envelope(task) });
+/** Whether a failed run ended on a server's rate limit or server error, which a later resume can get past. */
+const rateLimited = result => result.code === 'http_error' && (result.httpStatus === 429 || result.httpStatus >= 500);
 const locked = error => typeof error?.message === 'string' && error.message.startsWith('atomic-write: timed out waiting for the writer lock');
 
 /** One plugin instance owns its active operations; the canonical workspace contains shared durable records. */
@@ -199,7 +201,7 @@ export class HongguoTasks {
       if (run.mode === 'background') run.detach();
       run.controller.signal.throwIfAborted(); run.started.resolve(task);
       polling = this.poll(run).catch(error => { run.pollError = error; run.controller.abort(); });
-      result = await this.client.download(task.request, run.controller.signal, task.cwd, live.policy, {
+      const observer = {
         onProgress: async progress => {
           await store.change(task.id, current => {
             if (current.runId !== run.id || current.state !== 'running') throw taskError('task_stale_run', '下载任务运行代次已变化');
@@ -210,7 +212,22 @@ export class HongguoTasks {
           run.job?.updateProgress(`${progress.retainedEpisodeCount} completed, ${progress.remainingEpisodeCount} remaining`);
           await run.exec.onProgress?.(progress);
         },
-      });
+      };
+      result = await this.client.download(task.request, run.controller.signal, task.cwd, live.policy, observer);
+      // A server that answered 429 or 5xx is asked again from the checkpoint after a growing wait, as resubmitting would.
+      let resumes = 0;
+      while (!result.ok && rateLimited(result) && resumes < this.config.rateLimitResumes && !run.stop && !run.controller.signal.aborted) {
+        const wait = this.config.rateLimitResumeDelayMs * 2 ** resumes++;
+        run.job?.updateProgress(`HTTP ${result.httpStatus}; resuming from the checkpoint in ${Math.round(wait / 1000)} s`);
+        try { await delay(wait, undefined, { signal: run.controller.signal }); }
+        catch (error) {
+          // A pause, cancellation or unload during the wait keeps the last result; the run then records that stop.
+          if (run.controller.signal.aborted) break;
+          throw error;
+        }
+        result = await this.client.download(task.request, run.controller.signal, task.cwd, live.policy, observer);
+      }
+      if (resumes) result = { ...result, rateLimitResumes: resumes };
       if (run.pollError && result.code !== 'cleanup_unconfirmed') throw run.pollError;
       task = await store.change(task.id, current => {
         if (current.runId !== run.id) throw taskError('task_stale_run', '下载任务运行代次已变化');

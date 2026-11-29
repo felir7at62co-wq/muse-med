@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
-import { transferMedia } from '../src/transfer.js';
+import { retryAfterMs, transferMedia } from '../src/transfer.js';
 import { DownloadError } from '../src/errors.js';
 
 const payload = Buffer.from('0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLM');
@@ -450,4 +450,14 @@ test('silent ranged responses join before the one full fallback', async t => {
   const transfer = transferMedia({ ...f, request, idleTimeoutMs: 20 });
   await waiting.promise; t.mock.timers.tick(20);
   assert.equal((await transfer).sha256, hash(payload)); assert.equal(full, 2);
+});
+
+test('reads the wait a refusing server asks for as seconds or as an HTTP date', () => {
+  assert.equal(retryAfterMs('30'), 30000);
+  assert.equal(retryAfterMs(' 0 '), 0);
+  const now = Date.parse('2026-11-30T00:00:00Z');
+  assert.equal(retryAfterMs('Mon, 30 Nov 2026 00:01:00 GMT', now), 60000);
+  assert.equal(retryAfterMs('Sun, 29 Nov 2026 23:00:00 GMT', now), 0);
+  assert.equal(retryAfterMs(undefined), undefined);
+  assert.equal(retryAfterMs('soon'), undefined);
 });

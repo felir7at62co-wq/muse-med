@@ -5,8 +5,25 @@ import { open } from 'node:fs/promises';
 import { finished } from 'node:stream/promises';
 import { DownloadError } from './errors.js';
 
+/**
+ * The wait a refusing server asked for in its Retry-After header, in milliseconds.
+ * @param value - Header value: delay seconds or an HTTP date.
+ * @param now - Current time in milliseconds.
+ * @returns The requested wait, or undefined when the header is absent or invalid.
+ */
+export function retryAfterMs(value, now = Date.now()) {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  if (/^\d+$/.test(value.trim())) return Number(value.trim()) * 1000;
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
+}
+
 function responseLength(response, maxBytes, status = 200) {
-  if (response.statusCode !== status) throw new DownloadError('http_error', `媒体返回 HTTP ${response.statusCode}`, { httpStatus: response.statusCode });
+  if (response.statusCode !== status) {
+    const wait = retryAfterMs(response.headers['retry-after']);
+    throw new DownloadError('http_error', `媒体返回 HTTP ${response.statusCode}`, { httpStatus: response.statusCode,
+      ...(wait === undefined ? {} : { retryAfterMs: wait }) });
+  }
   const encoding = response.headers['content-encoding'];
   if (encoding && encoding.trim().toLowerCase() !== 'identity') throw new DownloadError('encoding', '媒体使用不支持的传输编码');
   if (/text\/|html|json|mpegurl/i.test(response.headers['content-type'] ?? '')) throw new DownloadError('invalid_media', '服务器返回网页、JSON 或 HLS，下载已拒绝');

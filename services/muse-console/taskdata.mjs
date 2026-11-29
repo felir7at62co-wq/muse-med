@@ -10,22 +10,32 @@
  *   entry, a lead the entries of their group's rows and of tags; members only read.
  */
 import {manages,canSee,sharesDepartment} from './access.mjs';
+import {LEADLESS} from './people.mjs';
 import {listProjects} from './projects.mjs';
 import {stateOf,claimKeyOf} from './scripts.mjs';
 import {allTasks,tagsOf,groupNames,stageOf,refreshStages,logEntries,canUndo,planTaskRestore,previewSetRestore,getTask,createTask,saveTask} from './tasks.mjs';
 
 /**
- * The groups and the viewer's place in them.
- * @param {object} ctx Request context (server.mjs `contextOf`).
- * @returns {{groups:Map<string,string>,members:Map<string,Set<string>>,mine:Set<string>,isLead:boolean}} Group names and members by lead (the lead included), and the groups the viewer is in.
+ * The groups and the viewer's place in them. A group is named by the account it started from; its lead may be someone
+ * else, or nobody (people.mjs). A group without a lead carries 「缺组长」 after its name wherever the name shows.
+ * @param {object} ctx Request context (server.mjs `contextOf`: `groups` from `currentPeople`; a context with `leads` alone
+ *  reads each lead's group as named by that lead).
+ * @returns {{groups:Map<string,string>,members:Map<string,Set<string>>,heads:Map<string,string|null>,mine:Set<string>,headed:string|null,isLead:boolean,leadNameOf:(group:string)=>string|null}}
+ *  Group names and everyone in each group (its lead included), each group's lead (null: 缺组长), the groups the viewer is
+ *  in, the group the viewer leads, and the name of a group's lead.
  */
 export function groupsOf(ctx){
- const leads=[...ctx.leads.keys()].filter(lead=>lead!==ctx.config.roles.owner);
- const names=groupNames(ctx.state,leads,ctx.names.nameOf);
- const groups=new Map([...names].sort((a,b)=>a[1].localeCompare(b[1],'zh-CN')));
- const members=new Map(leads.map(lead=>[lead,new Set([lead,...ctx.leads.get(lead).keys()])]));
- const mine=new Set([...members].filter(([,set])=>set.has(ctx.me.id)).map(([lead])=>lead));
- return {groups,members,mine,isLead:members.has(ctx.me.id)};
+ const owner=ctx.config.roles.owner;
+ const all=ctx.groups??new Map([...ctx.leads].map(([lead,members])=>[lead,{head:lead,people:new Map([[lead,'founder'],...members])}]));
+ const ids=[...all.keys()].filter(id=>id!==owner);
+ const heads=new Map(ids.map(id=>[id,all.get(id).head]));
+ // A group nobody named is called after its lead, or after the person it started from while it has none.
+ const names=groupNames(ctx.state,ids,id=>ctx.names.nameOf(heads.get(id)??id));
+ const groups=new Map([...names].map(([id,name])=>[id,heads.get(id)?name:`${name}（${LEADLESS}）`]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN')));
+ const members=new Map(ids.map(id=>[id,new Set(all.get(id).people.keys())]));
+ const mine=new Set([...members].filter(([,set])=>set.has(ctx.me.id)).map(([id])=>id));
+ const headed=ids.find(id=>heads.get(id)===ctx.me.id)??null;
+ return {groups,members,heads,mine,headed,isLead:headed!==null,leadNameOf:id=>heads.get(id)?ctx.names.nameOf(heads.get(id)):null};
 }
 
 const crewOf=task=>[task.editor,...task.gens,task.asset].filter(Boolean);
@@ -33,26 +43,26 @@ const crewOf=task=>[task.editor,...task.gens,task.asset].filter(Boolean);
 /**
  * What the viewer may do in the task table.
  * @param {object} ctx Request context.
- * @param {{members:Map<string,Set<string>>,mine:Set<string>,isLead:boolean}} place From `groupsOf`.
+ * @param {{members:Map<string,Set<string>>,mine:Set<string>,headed:string|null,isLead:boolean}} place From `groupsOf`.
  * @returns {{sees:(task:object)=>boolean,assigns:(task:object)=>boolean,create:boolean,tags:boolean,allGroups:boolean,undoes:(entry:object)=>boolean}} Checks.
  */
 export function rightsOf(ctx,place){
- const all=manages(ctx.scope),me=ctx.me.id;
+ const all=manages(ctx.scope),me=ctx.me.id,own=place.headed??null;
  const sees=task=>all||place.mine.has(task.group)||crewOf(task).includes(me);
- const assigns=task=>all||(place.isLead&&task.group===me);
+ const assigns=task=>all||(own!==null&&task.group===own);
  return {sees,assigns,create:all||place.isLead,tags:all||place.isLead,allGroups:all,
-  undoes:entry=>{if(all)return true;if(!place.isLead)return false;if(entry.set)return true;const task=entry.task?getTask(ctx.state,entry.task):null;return !!task&&task.group===me;}};
+  undoes:entry=>{if(all)return true;if(!place.isLead)return false;if(entry.set)return true;const task=entry.task?getTask(ctx.state,entry.task):null;return !!task&&task.group===own;}};
 }
 
 /**
  * The group a person works in: the group they lead, else the first group listing them.
  * @param {object} ctx Request context.
  * @param {string} account Person.
- * @returns {string|null} The group's lead, or null when the person is in no group.
+ * @returns {string|null} The group (by the account it is named by), or null when the person is in no group.
  */
 export function groupOfPerson(ctx,account){
- const {members}=groupsOf(ctx);
- if(members.has(account))return account;
+ const {members,heads}=groupsOf(ctx);
+ for(const [id,head] of heads)if(head===account)return id;
  return [...members].find(([,set])=>set.has(account))?.[0]??null;
 }
 

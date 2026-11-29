@@ -96,8 +96,8 @@ export const SYSTEM_ACTOR='system';
  * and its amount goes back to the old group; the new lead gives a new one). A person the organization copy does not
  * list is left alone, so a copy that has not loaded yet clears nothing.
  * @param {import('node:sqlite').DatabaseSync} db State database.
- * @param {{groups:Map<string,Set<string>>,listed:Set<string>,now:number}} input Each group by lead (the lead included), the accounts the organization copy lists, and the time.
- * @returns {string[]} The accounts whose quota was cleared.
+ * @param {{groups:Map<string,Set<string>>,listed:Set<string>,now:number}} input Everyone in each group, by the account the group is named by (a group without a lead included), the accounts the organization copy lists, and the time.
+ * @returns {Array<{account:string,group:string,fen:number}>} The shares cleared.
  */
 export function clearMovedQuotas(db,{groups,listed,now}){
  const cleared=[];
@@ -105,9 +105,26 @@ export function clearMovedQuotas(db,{groups,listed,now}){
   if(!listed.has(row.account)||groups.get(row.group_lead)?.has(row.account))continue;
   db.prepare('DELETE FROM quotas WHERE account=? AND group_lead=?').run(row.account,row.group_lead);
   recordChange(db,{at:now,actor:SYSTEM_ACTOR,kind:'quota',subject:row.account,before:{fen:Number(row.monthly_fen),group:row.group_lead},after:null});
-  cleared.push(row.account);
+  cleared.push({account:row.account,group:row.group_lead,fen:Number(row.monthly_fen)});
  }
  return cleared;
+}
+
+/**
+ * Give back a share a group change cleared, when that change is undone (owner 11-30): out of the group's monthly amount,
+ * as much as is still free in it. Recorded as the console's own change, with what could not be given back. A person who
+ * has a quota again by then keeps it and gets nothing back.
+ * @param {import('node:sqlite').DatabaseSync} db State database.
+ * @param {{account:string,group:string,fen:number,now:number}} input The person, the group the share came from, the share and the time.
+ * @returns {{account:string,group:string,fen:number,missing:number}} What was given back (`fen`) and what was not (`missing`).
+ */
+export function restoreShare(db,{account,group,fen,now}){
+ const pool=groupQuotas(db).get(group),free=Math.max(0,(pool?.fen??0)-(pool?.given??0));
+ const has=!!db.prepare('SELECT 1 FROM quotas WHERE account=?').get(account);
+ const given=has?0:Math.min(fen,free),missing=fen-given;
+ if(given>0)db.prepare('INSERT INTO quotas(account,monthly_fen,set_by,set_at,group_lead) VALUES(?,?,?,?,?)').run(account,given,SYSTEM_ACTOR,now,group);
+ recordChange(db,{at:now,actor:SYSTEM_ACTOR,kind:'quota',subject:account,before:null,after:{fen:given,group,restored:fen,missing}});
+ return {account,group,fen:given,missing};
 }
 
 /**

@@ -3,11 +3,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, writeFile, readFile, readdir, rm, mkdir, symlink, realpath } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, readdir, rm, mkdir, stat, symlink, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { Readable } from 'node:stream';
-import { HongguoDownloadClient, resolveConfig } from '../src/client.js';
+import { HongguoDownloadClient, completedRanges, resolveConfig } from '../src/client.js';
 import { apply } from '../src/index.js';
 import { SourceCatalog } from '../src/source.js';
 import { checkedUrl, isPublicAddress } from '../src/network.js';
@@ -791,7 +791,27 @@ test('a complete nested historical receipt is validated and reused without any s
   assert.equal(next.ok, true, JSON.stringify(next)); assert.equal(next.complete, true);
   assert.equal(next.reusedEpisodeCount, 7); assert.equal(next.newlyDownloadedEpisodeCount, 0);
   assert.equal(f.urls.length, previousCalls);
-  assert.deepEqual(next.items[0].episodes, result.items[0].episodes);
+  // The reused files are linked into this request's folder: same bytes and records, the folder holds them all.
+  const strip = episodes => episodes.map(({ path: _path, ...episode }) => episode);
+  assert.deepEqual(strip(next.items[0].episodes), strip(result.items[0].episodes));
+  assert.ok(next.items[0].episodes.every(episode => episode.path.startsWith(`${next.items[0].path}${sep}`)));
+  assert.deepEqual(next.items[0].folder, { path: next.items[0].path, reused: false, episodeFiles: 7 });
+  for (const [index, episode] of next.items[0].episodes.entries()) {
+    assert.equal((await stat(episode.path)).ino, (await stat(result.items[0].episodes[index].path)).ino);
+  }
+});
+
+test('an overlapping later request reuses the episodes an earlier one verified and downloads only the rest', async t => {
+  const f = await fixture(t, { count: 7 });
+  const first = await f.client.download({ seriesIds: ['101'], episodes: [1, 2, 3, 4] });
+  assert.equal(first.ok, true, JSON.stringify(first));
+  const media = () => f.urls.filter(item => item.kind === 'media').length, before = media();
+  const later = await f.client.download({ seriesIds: ['101'], episodes: [3, 4, 5, 6, 7] });
+  assert.equal(later.ok, true, JSON.stringify(later));
+  assert.equal(later.reusedEpisodeCount, 2); assert.equal(later.newlyDownloadedEpisodeCount, 3);
+  assert.equal(media() - before, 3, 'episodes 3 and 4 are not downloaded again');
+  assert.deepEqual(later.items[0].folder, { path: later.items[0].path, reused: false, episodeFiles: 5 });
+  assert.deepEqual(later.items[0].episodes.map(episode => episode.index), [3, 4, 5, 6, 7]);
 });
 
 test('overlapping exact requests refuse the duplicate while the original retains its files and writer lock', async t => {
@@ -923,4 +943,34 @@ test('exclusive publication preserves a destination created while processing was
   assert.equal(result.code, 'output_exists');
   assert.equal(await readFile(existing, 'utf8'), 'user-created video');
   assert.equal(result.retainedEpisodeCount, 0);
+});
+
+test('a partial receipt writes each series\' verified episodes as ranges', () => {
+  const plans = [{ catalog: { seriesId: '1', title: '甲' } }, { catalog: { seriesId: '2', title: '乙' } }];
+  const done = (seriesId, index) => ({ seriesId, episode: { index } });
+  assert.deepEqual(completedRanges(plans, [done('1', 3), done('1', 1), done('1', 2), done('1', 5), done('1', 7), done('1', 6)]), [
+    { seriesId: '1', title: '甲', count: 6, episodes: '1–3、5–7' },
+    { seriesId: '2', title: '乙', count: 0, episodes: '' },
+  ]);
+});
+
+test('a media 429 waits for the server\'s Retry-After within maxRetryAfterMs before the retry', async t => {
+  const f = await fixture(t, { count: 1, config: { retries: 1, retryDelayMs: 0, maxRetryAfterMs: 80 } });
+  let requests = 0;
+  f.setMedia(() => (++requests === 1 ? reply(Buffer.alloc(0), 429, { 'retry-after': '3' })
+    : reply(mp4, 200, { 'content-length': String(mp4.length) })));
+  const started = Date.now();
+  const result = await f.client.download({ seriesIds: ['101'] });
+  assert.equal(result.ok, true); assert.equal(requests, 2);
+  assert.ok(Date.now() - started >= 70, 'the retry waited for the bounded Retry-After');
+});
+
+test('a failed download names the episode that failed and the verified ranges, and is not partial without any', async t => {
+  const f = await fixture(t, { count: 1, config: { retries: 0 } });
+  f.setMedia(() => reply(Buffer.alloc(0), 429));
+  const result = await f.client.download({ seriesIds: ['101'] });
+  assert.equal(result.ok, false); assert.equal(result.code, 'http_error'); assert.equal(result.httpStatus, 429);
+  assert.deepEqual(result.failedEpisodes, [{ seriesId: '101', episode: 1, code: 'http_error' }]);
+  assert.equal(result.partial, false);
+  assert.deepEqual(result.completedEpisodes.map(item => [item.seriesId, item.count, item.episodes]), [['101', 0, '']]);
 });

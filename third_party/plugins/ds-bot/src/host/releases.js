@@ -11,7 +11,9 @@
 // `append(row)` (keeps one row and answers the row as kept, which may carry the store's own `id` and `at`). The Host
 // config `transcribeReleaseStore` chooses it: `file` (the default) keeps the rows in the file above; `service` uses the
 // store the Host provides as `museReleaseStore`, such as one kept by the console where a Bot's shell cannot reach it.
-// With `service` and no such store, every release call fails with that reason instead of writing somewhere else.
+// With `service` and no such store, every release call fails with that reason instead of writing somewhere else; when
+// that store cannot be reached, the call is refused with the reason too, and nothing is kept here to send later. The
+// first use of the provided store moves the rows of the local file into it once, ids unchanged.
 import { randomUUID } from 'node:crypto'
 import { appendFile, readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { basename, isAbsolute, join, resolve } from 'node:path'
@@ -152,8 +154,46 @@ export function install(rt) {
     }
     return provided
   }
-  const records = async () => await store().list()
-  const append = async row => await store().append(row)
+  // A store that cannot be reached refuses the call it was for, saying so: nothing is kept here to send later, so the record
+  // never splits between two places.
+  const FAILED = {
+    'sign-in-required': '这台电脑上的 Muse 登录没有了或过期了',
+    forbidden: '这个账号不能读写放行记录',
+    conflict: '管理台里已有同一编号、内容不同的记录',
+    timeout: '管理台没有及时回答',
+    unavailable: '连不上管理台',
+  }
+  const guarded = async (what, run) => {
+    try { return await run() }
+    catch (error) {
+      if (error?.code === 'bot/release-store-missing') throw error
+      const why = FAILED[error?.code] ?? `管理台出错（${error?.code ?? error?.message ?? error}）`
+      throw Object.assign(new Error(`${what}放行记录失败：${why}。这次没有提交，也没有放行；放行要求不变，管理台恢复后再试。`), { code: 'bot/release-store-failed', cause: error })
+    }
+  }
+  // Rows written to the local file before the record moved to the provided store go there once, ids unchanged (the store
+  // answers a repeated id with the row it already kept), before anything else is read or written.
+  let migrated = storeKind === 'file'
+  async function migrate(target) {
+    if (migrated || prefs().migrated === true) return
+    const rows = await fileStore.list()
+    for (const row of rows) await target.append(row)
+    rt.state.prefs ??= {}
+    rt.state.prefs.transcribeRelease = { ...prefs(), migrated: true }
+    await rt.save()
+    migrated = true
+    if (rows.length > 0) rt.warn?.('ds-bot: moved %d release rows from %s to the provided store; the file is no longer written', rows.length, RECORD_FILE)
+  }
+  const records = async () => await guarded('读取', async () => {
+    const target = store()
+    await migrate(target)
+    return await target.list()
+  })
+  const append = async row => await guarded('写入', async () => {
+    const target = store()
+    await migrate(target)
+    return await target.append(row)
+  })
 
   // The Bot a call speaks for; a subagent speaks for the Bot at the root of its parent chain.
   async function callerOf(exec) {

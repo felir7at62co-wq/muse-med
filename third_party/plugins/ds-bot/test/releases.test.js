@@ -182,3 +182,37 @@ test('with the store set to service and none provided, release calls fail with t
 test('an unknown store in the Host config fails at load', async () => {
   await assert.rejects(start({ mode: 'enforce', store: 'database' }), /transcribeReleaseStore must be one of file, service/)
 })
+
+test('the first use of the provided store moves the local rows there once, ids unchanged, and the file is not written after', async (t) => {
+  const rows = []
+  const service = {
+    list: async () => rows.map(row => ({ ...row })),
+    append: async (row) => {
+      const kept = rows.find(found => found.id === row.id)
+      if (kept !== undefined) return kept
+      rows.push({ ...row, seq: rows.length + 1 })
+      return rows.at(-1)
+    },
+  }
+  const local = await start({ mode: 'enforce' })
+  const granted = await local.run({ action: 'grant', project: '.', episodes: '1-12' }, 'c')
+  const { rt, drama, run, check, records, stop } = await start({ mode: 'enforce', store: 'service', service })
+  t.after(async () => { await stop(); await local.stop() })
+  // The second Host reads the first one's file, as the cloud Host reads its own after the switch.
+  const { writeFileSync: write, realpathSync } = await import('node:fs')
+  write(join(rt.home, 'transcribe-releases.jsonl'), JSON.stringify({ ...local.records()[0], project: realpathSync(drama) }) + '\n')
+  assert.deepEqual(Object.values((await check('b', [4])).releases), [granted.granted.id])
+  assert.deepEqual(rows.map(row => row.id), [granted.granted.id])
+  assert.equal(rt.state.prefs.transcribeRelease.migrated, true)
+  await run({ action: 'grant', project: '.', episodes: '13' }, 'c')
+  assert.equal(rows.length, 2)
+  assert.equal(records().length, 1)
+})
+
+test('when the provided store cannot be reached, the call is refused and says nothing was submitted or released', async (t) => {
+  const service = { list: async () => { throw Object.assign(new Error('Muse console: unavailable'), { code: 'unavailable' }) }, append: async () => { throw Object.assign(new Error('Muse console: timeout'), { code: 'timeout' }) } }
+  const { run, check, stop } = await start({ mode: 'enforce', store: 'service', service })
+  t.after(stop)
+  await assert.rejects(check('b', [2]), /读取放行记录失败：连不上管理台。这次没有提交，也没有放行/)
+  await assert.rejects(run({ action: 'grant', project: '.', episodes: '2' }, 'c'), /写入放行记录失败：管理台没有及时回答/)
+})

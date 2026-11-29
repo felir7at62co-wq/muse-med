@@ -209,7 +209,7 @@ ${defaultRows.length?`<div class="card"><div class="bh"><b>按部门统一的旧
 }
 
 // The small line under a person in the lead's list: the lead, or where a quota the lead did not give came from.
-const noteOf=(row,lead)=>row.account===lead?'组长':row.quotaFen===null?'':row.source!=='person'?'部门统一':row.group===null?(row.giver?row.giver+' 分的':''):row.group!==lead?'别的组分的':'';
+const noteOf=(row,lead,head=lead)=>row.account===head?'组长':row.quotaFen===null?'':row.source!=='person'?'部门统一':row.group===null?(row.giver?row.giver+' 分的':''):row.group!==lead?'别的组分的':'';
 
 /**
  * The quota page of a lead (mockup quota.html, 组长): the group's monthly amount, what is shared out and left, and each
@@ -217,10 +217,10 @@ const noteOf=(row,lead)=>row.account===lead?'组长':row.quotaFen===null?'':row.
  * @param {object} data `leadQuotaData` plus `base`, `csrf`, `personHref`, `notice`, `values` (amounts in fen to show again after a refused save) and `bar` (the shared filter bar).
  * @returns {string} Page body.
  */
-export function leadQuotaBody({base,csrf,lead,name,poolFen,givenFen,usedFen,unpriced,rows,enforced,personHref,notice,values=null,section=false,bar=''}){
+export function leadQuotaBody({base,csrf,lead,head=lead,name,poolFen,givenFen,usedFen,unpriced,rows,enforced,personHref,notice,values=null,section=false,bar=''}){
  const shown=account=>values&&Object.hasOwn(values,account)?values[account]:rows.find(row=>row.account===account)?.quotaFen??null;
  const free=(poolFen??0)-givenFen;
- const lines=rows.map(row=>`<div class="row qt"><a class="who" href="${escape(personHref(row.account))}"><span class="av" style="background:${tint(row.account)}" aria-hidden="true">${escape(initial(row.name))}</span>${nameAndDepartment(row.name,noteOf(row,lead))}</a>
+ const lines=rows.map(row=>`<div class="row qt"><a class="who" href="${escape(personHref(row.account))}"><span class="av" style="background:${tint(row.account)}" aria-hidden="true">${escape(initial(row.name))}</span>${nameAndDepartment(row.name,noteOf(row,lead,head))}</a>
 ${row.editable===false?`<span class="used">${row.quotaFen===null?'':fen(row.quotaFen)}</span>`:money('q_'+row.account,shown(row.account),row.name+' 本月生成额度（元）')}
 <span class="used">${usedBar(row.split,row.quotaFen)}<span>${(row.unpriced?'至少 ':'')+fen(row.usedFen)}</span></span>
 <span class="left"><span class="num${row.kind==='stop'?' bad':row.kind==='near'?' warn':''}">${row.quotaFen===null?'—':fen(Math.max(0,row.quotaFen-row.usedFen))}</span>${statusPill(row,enforced)}</span></div>`).join('');

@@ -54,7 +54,7 @@ export function ocrProcessingVersion(inputs: OcrVersionInputs): string {
 export const PREP_SCAN_FORMAT_VERSION = 1
 
 /** Complete-review scan algorithm whose candidate list a stored scan holds. */
-export const PREP_SCAN_ALGORITHM = 'review-scan-cuts-appearance-v1'
+export const PREP_SCAN_ALGORITHM = 'review-scan-cuts-appearance-diff-v2'
 
 /**
  * Deployment values whose change alters which candidates a complete-review scan finds. Deadlines and byte limits only
@@ -67,6 +67,10 @@ export interface ScanVersionInputs {
   reviewChangeThreshold: number
   /** Longest gap between appearance candidates. */
   reviewCheckpointSeconds: number
+  /** Grayscale jump that can mark a cut the scene score missed. */
+  reviewDiffCutThreshold: number
+  /** Multiple of the surrounding median a jump must reach. */
+  reviewDiffCutRatio: number
   /** Length of one scanned interval. */
   reviewChunkSeconds: number
   /** FFmpeg scene score that records a cut. */
@@ -83,7 +87,7 @@ export interface ScanVersionInputs {
 export function scanProcessingVersion(inputs: ScanVersionInputs): string {
   return createHash('sha256').update(JSON.stringify([PREP_SCAN_FORMAT_VERSION, PREP_SCAN_ALGORITHM, inputs.reviewAnalysisFps,
     inputs.reviewChangeThreshold, inputs.reviewCheckpointSeconds, inputs.reviewChunkSeconds, inputs.sceneThreshold,
-    inputs.scenePaddingSeconds])).digest('hex')
+    inputs.scenePaddingSeconds, inputs.reviewDiffCutThreshold, inputs.reviewDiffCutRatio])).digest('hex')
 }
 
 /** Stored frame set layout version; raising it makes every earlier frame set unusable. */

@@ -9,9 +9,9 @@ import { resolveConfig } from '../src/config.js';
 import { TaskStore } from '../src/task-store.js';
 const defer = () => { let resolve; const promise = new Promise(accept => { resolve = accept; }); return { promise, resolve }; };
 
-async function fixture(run) {
+async function fixture(run, extra = {}) {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'muse-hongguo-tasks-')));
-  const config = resolveConfig({ taskPollIntervalMs: 20, taskControlWaitMs: 1000 });
+  const config = resolveConfig({ taskPollIntervalMs: 20, taskControlWaitMs: 1000, ...extra });
   let calls = 0;
   const client = {
     async resolveTaskRequest(args) { return { request: { ...args, sourceMode: args.sourceMode ?? 'legacy', quality: args.quality ?? '720p', outputDir: args.outputDir ?? join(cwd, 'downloads') }, sourceIdentity: 'fixture:720p', checkpointDirectory: join(cwd, 'checkpoint') }; },
@@ -389,4 +389,32 @@ test('read-only remove preserves all task records and denies before metadata mut
     assert.equal(outside.code, 'file_access_denied');
     assert.deepEqual(await Promise.all(names.map(name => readFile(join(folder, name)))), bytes);
   } finally { await f.cleanup(); }
+});
+
+test('a run that ended on HTTP 429 resumes from the checkpoint after a wait and reports how often it resumed', async () => {
+  let call = 0;
+  const f = await fixture(async () => (++call === 1
+    ? { ok: false, complete: false, code: 'http_error', httpStatus: 429, partial: true, retainedEpisodeCount: 3 }
+    : { ok: true, complete: true, retainedEpisodeCount: 5 }), { rateLimitResumeDelayMs: 10 });
+  try {
+    const result = await f.tasks.download({ seriesIds: ['123'] }, f.caller);
+    assert.equal(result.ok, true); assert.equal(result.state, 'completed'); assert.equal(result.rateLimitResumes, 1);
+    assert.equal(f.calls(), 2);
+  } finally { await f.cleanup(); }
+});
+
+test('resumes after server errors stop at rateLimitResumes, and other refusals are not resumed', async () => {
+  const limited = await fixture(async () => ({ ok: false, complete: false, code: 'http_error', httpStatus: 503 }),
+    { rateLimitResumeDelayMs: 1, rateLimitResumes: 2 });
+  try {
+    const result = await limited.tasks.download({ seriesIds: ['123'] }, limited.caller);
+    assert.equal(result.ok, false); assert.equal(result.state, 'failed'); assert.equal(result.rateLimitResumes, 2);
+    assert.equal(limited.calls(), 3);
+  } finally { await limited.cleanup(); }
+  const refused = await fixture(async () => ({ ok: false, complete: false, code: 'http_error', httpStatus: 403 }),
+    { rateLimitResumeDelayMs: 1 });
+  try {
+    const result = await refused.tasks.download({ seriesIds: ['123'] }, refused.caller);
+    assert.equal(result.ok, false); assert.equal(result.rateLimitResumes, undefined); assert.equal(refused.calls(), 1);
+  } finally { await refused.cleanup(); }
 });

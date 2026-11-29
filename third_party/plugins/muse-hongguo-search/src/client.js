@@ -232,16 +232,27 @@ export class HongguoClient {
     if (/[\u0000-\u001f\u007f]/.test(query)) throw new TypeError('query must not contain control characters');
     const { limit, offset } = pagination({ ...options, limit: options.limit ?? SEARCH_WINDOW_LIMIT });
     if (limit > SEARCH_WINDOW_LIMIT) throw new TypeError('search limit must be 1..10');
-    const fetched = await this.readPage(`/api/search/result?query=${encodeURIComponent(query)}`, options.refresh, signal, 'json');
+    let fetched, parsed;
+    try { ({ fetched, parsed } = await this.searchJson(query, options.refresh, signal)); }
+    catch (error) {
+      // The failure stays explicit; it names the tools that still find a drama's seriesId by title.
+      if (!(error instanceof SearchUnavailableError)) throw error;
+      throw new SearchUnavailableError(`${error.message.replace(/^HONGGUO_SEARCH_UNAVAILABLE: /u, '')} `
+        + 'To find a drama by title now, read hongguo_rankings or hongguo_collections, whose boards list titles with their seriesId, '
+        + 'then use hongguo_detail or hongguo_download with that seriesId; or retry the search later.');
+    }
+    return { scope: 'public_keyword_search_initial_window', query, items: parsed.items.slice(offset, offset + limit), availableInWindow: parsed.items.length, sourceReportedTotal: parsed.sourceReportedTotal, offset, limit, sourceUrl: fetched.sourceUrl, fetchedAt: fetched.fetchedAt, fromCache: fetched.fromCache,
+      complete: false, truncated: parsed.sourceReportedTotal !== null && Number(parsed.sourceReportedTotal) > parsed.items.length, note: '官网关键词搜索首屏结果（当前最多10条），可能含语义推荐，不保证精确标题匹配；offset/limit 只切分已返回窗口，未验证搜索翻页，不保证全量命中。' };
+  }
+
+  async searchJson(query, refresh, signal) {
+    const fetched = await this.readPage(`/api/search/result?query=${encodeURIComponent(query)}`, refresh, signal, 'json');
     signal?.throwIfAborted(); this.lifetime.signal.throwIfAborted();
     let value;
     try { value = JSON.parse(fetched.body); }
     catch (error) { this.cache.delete(fetched.sourceUrl); void error; throw new SearchUnavailableError('The official keyword JSON could not be decoded; retry later instead of treating it as zero matches.'); }
-    let parsed;
-    try { parsed = parseSearchResponse(value, { query, sourceUrl: fetched.sourceUrl, fetchedAt: fetched.fetchedAt }); }
+    try { return { fetched, parsed: parseSearchResponse(value, { query, sourceUrl: fetched.sourceUrl, fetchedAt: fetched.fetchedAt }) }; }
     catch (error) { this.cache.delete(fetched.sourceUrl); throw error; }
-    return { scope: 'public_keyword_search_initial_window', query, items: parsed.items.slice(offset, offset + limit), availableInWindow: parsed.items.length, sourceReportedTotal: parsed.sourceReportedTotal, offset, limit, sourceUrl: fetched.sourceUrl, fetchedAt: fetched.fetchedAt, fromCache: fetched.fromCache,
-      complete: false, truncated: parsed.sourceReportedTotal !== null && Number(parsed.sourceReportedTotal) > parsed.items.length, note: '官网关键词搜索首屏结果（当前最多10条），可能含语义推荐，不保证精确标题匹配；offset/limit 只切分已返回窗口，未验证搜索翻页，不保证全量命中。' };
   }
 
   async detail(options, signal) {

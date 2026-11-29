@@ -1,7 +1,7 @@
 /** Multi-series downloader with validated per-episode progress, durable recovery and owned cancellation. */
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, realpath, link, rm, mkdtemp } from 'node:fs/promises';
+import { lstat, mkdir, readdir, realpath, link, rm, mkdtemp } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { resolveConfig } from './config.js';
@@ -14,7 +14,7 @@ import { ManifestCatalog } from './manifest.js';
 import { validateMp4 } from './media.js';
 import { createMediaProcessor } from './runtime.js';
 import { transferMedia } from './transfer.js';
-import { DownloadCheckpoint, discoverReceipts, reusableSeries, verifiedEpisode } from './checkpoint.js';
+import { DownloadCheckpoint, adoptEpisode, discoverReceipts, reusableSeries, verifiedEpisode } from './checkpoint.js';
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const modes = ['legacy', 'manifest', 'public'];
@@ -214,7 +214,7 @@ export class HongguoDownloadClient {
       const active = AbortSignal.any([signal, AbortSignal.timeout(this.config.downloadTimeoutMs)]);
       const stage = await mkdtemp(join(dirname(path), '.media-stage-'));
       const part = join(stage, 'input.part'), decoded = join(stage, 'output.part');
-      let cleanupProcessed, preserveStage = false;
+      let cleanupProcessed, preserveStage = false, refused;
       try {
         active.throwIfAborted();
         const { bytes, sha256 } = await transferMedia({ request: this.request, url: media.url, signal: active,
@@ -262,12 +262,15 @@ export class HongguoDownloadClient {
           format: 'mp4', validationLevel: 'ffprobe-full-decode-sha256', fullDecodeChecked: true };
       } catch (error) {
         preserveStage = error.code === 'cleanup_unconfirmed';
+        refused = error;
         if (signal.aborted || attempt >= this.config.retries || !['network', 'incomplete_media', 'http_error', ...(refresh ? ['unsafe_redirect'] : [])].includes(error.code)) throw error;
         if (error.code === 'http_error' && error.httpStatus < 500 && error.httpStatus !== 429 && !(refresh && error.httpStatus === 403)) throw error;
       } finally {
         if (!preserveStage) { await cleanupProcessed?.(); await rm(stage, { recursive: true, force: true }); }
       }
-      if (this.config.retryDelayMs) await delay(this.config.retryDelayMs, undefined, { signal });
+      // Each retry waits twice as long as the one before, and at least what a refusing server asked for, within maxRetryAfterMs.
+      const wait = Math.max(this.config.retryDelayMs * 2 ** attempt, Math.min(refused?.retryAfterMs ?? 0, this.config.maxRetryAfterMs));
+      if (wait) await delay(wait, undefined, { signal });
       if (refresh) {
         media = await refresh();
         if (!media) throw new DownloadError('missing_episode_url', '原源未返回可刷新的媒体地址，整批下载尚未完成');
@@ -342,19 +345,35 @@ export class HongguoDownloadClient {
           return pending;
         };
         let reused = 0, downloaded = 0;
+        // This request's folder of each series; the receipt says whether an earlier run of the request had made it.
+        const folders = new Map();
+        for (const { catalog } of plans) {
+          const name = `${slug(catalog.title)}-${slug(catalog.seriesId)}`;
+          const existed = await lstat(join(checkpoint.directory, name)).then(info => info.isDirectory(), error => {
+            if (error.code === 'ENOENT') return false;
+            throw error;
+          });
+          folders.set(catalog.seriesId, { path: await checkpoint.folder(name), existed });
+        }
         for (const { catalog, selected } of plans) {
           for (const episode of selected) {
-            const old = retained.get(catalog.seriesId)?.episodes.find(item => item.index === episode.index)
-              ?? previous?.completed.find(item => item.seriesId === catalog.seriesId && item.vid === episode.vid)?.episode;
-            if (old?.index === episode.index && await verifiedEpisode(output.path, old, this.config, active, options.quality)) {
-              state.completed.push({ seriesId: catalog.seriesId, vid: episode.vid, episode: { ...old,
-                width: old.width ?? null, height: old.height ?? null, quality: old.quality ?? null, videoCodec: old.videoCodec ?? null } }); reused++;
+            // An episode any earlier request of this source and quality verified is reused instead of downloaded again.
+            const candidates = [retained.get(catalog.seriesId)?.episodes.find(item => item.index === episode.index),
+              previous?.completed.find(item => item.seriesId === catalog.seriesId && item.vid === episode.vid)?.episode,
+              ...discovery.pool.filter(item => item.seriesId === catalog.seriesId && item.episode.index === episode.index).map(item => item.episode)];
+            for (const old of candidates) {
+              if (old?.index !== episode.index || !await verifiedEpisode(output.path, old, this.config, active, options.quality)) continue;
+              const adopted = await adoptEpisode(output.path, folders.get(catalog.seriesId).path, old, this.config, active, options.quality);
+              state.completed.push({ seriesId: catalog.seriesId, vid: episode.vid, episode: { ...adopted,
+                width: adopted.width ?? null, height: adopted.height ?? null, quality: adopted.quality ?? null, videoCodec: adopted.videoCodec ?? null } }); reused++;
+              break;
             }
           }
         }
         await checkpoint.clearParts(); await persist();
         const workers = new AbortController(), workerSignal = AbortSignal.any([active, workers.signal]);
         let pendingSource, firstFailure;
+        const failedEpisodes = [];
         const fail = error => { if (!firstFailure || error.code === 'cleanup_unconfirmed') firstFailure = error; workers.abort(); };
         const progress = () => ({ path: checkpoint.directory, checkpoint: checkpoint.file, requestedQuality: options.quality,
           retainedEpisodeCount: state.completed.length, reusedEpisodeCount: reused,
@@ -363,10 +382,9 @@ export class HongguoDownloadClient {
         try {
           await observer.onProgress?.(progress());
           for (const { catalog, selected } of plans) {
-            const folderName = `${slug(catalog.title)}-${slug(catalog.seriesId)}`;
             const missing = selected.filter(episode => !state.completed.some(item => item.seriesId === catalog.seriesId && item.vid === episode.vid));
             if (!missing.length) continue;
-            const folder = await checkpoint.folder(folderName), batchSize = this.config.mediaBatchSize;
+            const folder = folders.get(catalog.seriesId).path, batchSize = this.config.mediaBatchSize;
             // Open-engine episodes with transient lookup failures move to one retry pass after the rest of the series.
             const deferred = options.mode === 'legacy' ? new Map() : null, later = [];
             let deferredAt = 0;
@@ -379,7 +397,12 @@ export class HongguoDownloadClient {
                 const refreshed = (await this.mediaOptions(catalog, [episode], options.mode, workerSignal, source, options.quality)).get(episode.vid);
                 return refreshed ? { ...refreshed, quality: options.quality, requireQualityMetadata: options.mode !== 'legacy' } : null;
               } : null;
-              const saved = await this.saveEpisode(media, path, workerSignal, checkpoint.directory, refresh);
+              let saved;
+              try { saved = await this.saveEpisode(media, path, workerSignal, checkpoint.directory, refresh); }
+              catch (error) {
+                if (!workerSignal.aborted) failedEpisodes.push({ seriesId: catalog.seriesId, episode: episode.index, code: error.code ?? 'operation_failed' });
+                throw error;
+              }
               state.completed.push({ seriesId: catalog.seriesId, vid: episode.vid,
                 episode: { index: episode.index, title: episode.title, path, ...saved } }); downloaded++;
               await persist();
@@ -419,18 +442,21 @@ export class HongguoDownloadClient {
             }
             if (unresolved.length) {
               const { error } = unresolved[0];
+              failedEpisodes.push(...unresolved.map(item => ({ seriesId: catalog.seriesId, episode: item.episode.index, code: item.error.code })));
               throw new DownloadError('source_unavailable', `${error.message}；第 ${unresolved.map(item => item.episode.index).join('、')} 集延后重试仍未取到片源，其余集已下载`, {
                 sourceStage: error.sourceStage, retryable: unresolved.every(item => item.error.retryable === true),
                 upstreamCode: error.upstreamCode, sourceFailures: error.sourceFailures });
             }
           }
           active.throwIfAborted();
-          const items = plans.map(({ catalog }) => {
+          const items = await Promise.all(plans.map(async ({ catalog }) => {
             const episodes = state.completed.filter(item => item.seriesId === catalog.seriesId).map(item => item.episode).sort((a, b) => a.index - b.index);
             const complete = episodes.length === catalog.episodeCount && episodes.every((episode, index) => episode.index === index + 1);
+            const folder = folders.get(catalog.seriesId);
             return { seriesId: catalog.seriesId, title: catalog.title, source: catalog.source, episodeCount: catalog.episodeCount,
-              downloadedEpisodeCount: episodes.length, complete, path: retained.get(catalog.seriesId)?.path ?? join(checkpoint.directory, `${slug(catalog.title)}-${slug(catalog.seriesId)}`), episodes };
-          });
+              downloadedEpisodeCount: episodes.length, complete, path: folder.path,
+              folder: { path: folder.path, reused: folder.existed, episodeFiles: await episodeFiles(folder.path) }, episodes };
+          }));
           const value = { ok: true, sourceMode: options.mode, sourceIdentity, complete: items.every(item => item.complete), items,
             ...progress(), newlyDownloadedEpisodeCount: downloaded,
             validatedBytes: items.reduce((sum, item) => sum + item.episodes.reduce((total, episode) => total + episode.bytes, 0), 0),
@@ -439,12 +465,43 @@ export class HongguoDownloadClient {
         } catch (error) {
           fail(error); await pendingSource; await saveTail;
           return { ok: false, complete: false, ...safeError(firstFailure), ...progress(),
+            partial: state.completed.length > 0, completedEpisodes: completedRanges(plans, state.completed),
+            ...(failedEpisodes.length ? { failedEpisodes } : {}),
             resume: { seriesIds: options.seriesIds, ...(options.episodes ? { episodes: options.episodes } : {}), sourceMode: options.mode, outputDir: output.path, quality: options.quality },
             ...(active.aborted && firstFailure.code !== 'cleanup_unconfirmed' ? { code: 'cancelled', message: '下载已取消或超过时限；已验证集和进度已保留，可按原请求继续' } : {}) };
         } finally { workers.abort(); await pendingSource; await saveTail; await checkpoint.clearParts(); }
       });
     });
   }
+}
+
+/**
+ * Number of episode files (`0001.mp4` and so on) in one series folder.
+ * @param folder - Series folder.
+ * @returns Count of episode-named regular files.
+ */
+async function episodeFiles(folder) {
+  return (await readdir(folder, { withFileTypes: true })).filter(entry => entry.isFile() && /^\d{4,}\.mp4$/.test(entry.name)).length;
+}
+
+/**
+ * The verified episodes of each requested series, written as episode-number ranges.
+ * @param plans - Requested series and their selected episodes.
+ * @param completed - Verified episodes of this request.
+ * @returns For each series, its identity, verified count and ranges such as `1–12、15`.
+ */
+export function completedRanges(plans, completed) {
+  return plans.map(({ catalog }) => {
+    const numbers = completed.filter(item => item.seriesId === catalog.seriesId).map(item => item.episode.index).sort((a, b) => a - b);
+    const ranges = [];
+    for (const number of numbers) {
+      const last = ranges.at(-1);
+      if (last && number === last[1] + 1) last[1] = number;
+      else if (!last || number !== last[1]) ranges.push([number, number]);
+    }
+    return { seriesId: catalog.seriesId, title: catalog.title, count: numbers.length,
+      episodes: ranges.map(([from, to]) => from === to ? String(from) : `${from}–${to}`).join('、') };
+  });
 }
 
 export { resolveConfig } from './config.js';

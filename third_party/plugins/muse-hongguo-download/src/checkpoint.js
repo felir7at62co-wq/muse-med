@@ -1,7 +1,7 @@
 /** Durable verified episodes, source-free catalog checkpoints, and discovery of previous Muse receipts. */
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, readFile, readdir, realpath, rm } from 'node:fs/promises';
+import { link, lstat, mkdir, readFile, readdir, realpath, rm } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write';
 import { DownloadError } from './errors.js';
@@ -90,10 +90,12 @@ export async function verifiedEpisode(root, episode, config, signal, quality = '
  * @param sourceIdentity - Engine identity or manifest digest required for receipt reuse; a pinned-engine receipt of
  *   another engine revision with the same quality also qualifies.
  * @param quality - Frozen request quality; older source-preserving receipts may only satisfy auto.
- * @returns Complete series metadata and whether the search limit was reached.
+ * @returns Complete series metadata, every verified episode any receipt or interrupted checkpoint of the same source
+ *   and quality recorded (`pool`, still to be checked against its file before reuse), and whether the search limit was
+ *   reached.
  */
 export async function discoverReceipts(root, mode, config, signal, sourceIdentity = null, quality = 'auto') {
-  const items = [], queue = [[root, 0]];
+  const items = [], pool = [], queue = [[root, 0]];
   let scanned = 0, truncated = false;
   while (queue.length) {
     signal.throwIfAborted();
@@ -106,6 +108,14 @@ export async function discoverReceipts(root, mode, config, signal, sourceIdentit
       if (entry.isSymbolicLink()) continue;
       const path = join(directory, entry.name);
       if (entry.isDirectory() && depth < config.resumeSearchDepth && !entry.name.startsWith('.')) queue.push([path, depth + 1]);
+      if (entry.isFile() && entry.name === 'resume-state.json') {
+        const state = await privateJson(path, config.maxResponseBytes);
+        if (record(state) && state.version === 1 && record(state.request) && state.request.mode === mode
+          && receiptSourceMatches(state.request.sourceIdentity, sourceIdentity) && Array.isArray(state.completed)) {
+          for (const item of state.completed) if (record(item) && typeof item.seriesId === 'string' && record(item.episode)) pool.push(item);
+        }
+        continue;
+      }
       if (!entry.isFile() || entry.name !== 'download-manifest.json') continue;
       const value = await privateJson(path, config.maxResponseBytes);
       if (!record(value) || value.ok !== true || value.sourceMode !== mode || !receiptSourceMatches(value.sourceIdentity, sourceIdentity)
@@ -115,13 +125,41 @@ export async function discoverReceipts(root, mode, config, signal, sourceIdentit
         && sourceIdentity.startsWith('jackotom:') && sourceIdentity.endsWith(`:${quality}`);
       if (priorQuality !== quality && !(priorQuality === undefined && (pinnedQuality || mode !== 'legacy' && quality === 'auto'))) continue;
       for (const item of value.items) {
+        if (record(item) && typeof item.seriesId === 'string' && Array.isArray(item.episodes)) {
+          for (const episode of item.episodes) if (record(episode)) pool.push({ seriesId: item.seriesId, episode });
+        }
         if (record(item) && typeof item.seriesId === 'string' && typeof item.title === 'string'
           && typeof item.source === 'string' && typeof item.path === 'string' && item.complete === true && completeList(item)) items.push(item);
       }
     }
     if (truncated) break;
   }
-  return { items, truncated };
+  return { items, pool, truncated };
+}
+
+/**
+ * Put a verified episode an earlier request saved into this request's series folder under its episode file name, as a
+ * hard link to the same bytes, so the folder a receipt names holds every episode of the request without a second
+ * download. A different file already there, or a filesystem that cannot link, leaves the episode where it is.
+ * @param root - Canonical output directory.
+ * @param folder - This request's series folder inside `root`.
+ * @param episode - Verified episode metadata.
+ * @param config - Resolved file limits.
+ * @param signal - Cancellation for the check of an existing file.
+ * @param quality - Requested minimum resolution.
+ * @returns The episode with the path it can be read from.
+ */
+export async function adoptEpisode(root, folder, episode, config, signal, quality = 'auto') {
+  const target = join(folder, `${String(episode.index).padStart(4, '0')}.mp4`);
+  if (episode.path === target) return episode;
+  try { await link(episode.path, target); return { ...episode, path: target }; }
+  catch (error) {
+    if (error.code === 'EEXIST') {
+      return await verifiedEpisode(root, { ...episode, path: target }, config, signal, quality) ? { ...episode, path: target } : episode;
+    }
+    if (['EXDEV', 'EPERM', 'ENOTSUP', 'EMLINK'].includes(error.code)) return episode;
+    throw error;
+  }
 }
 
 /**

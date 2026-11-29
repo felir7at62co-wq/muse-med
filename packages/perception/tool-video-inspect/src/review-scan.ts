@@ -9,6 +9,8 @@ export interface ReviewScanConfig {
   reviewAnalysisFps: number
   reviewChangeThreshold: number
   reviewCheckpointSeconds: number
+  reviewDiffCutThreshold: number
+  reviewDiffCutRatio: number
   reviewChunkSeconds: number
   reviewMaxFrames: number
   reviewMaxScanBytes: number
@@ -49,7 +51,49 @@ export function appearanceCandidates(bytes: Uint8Array, config: ReviewScanConfig
 }
 
 /**
- * Scan the entire source using every decoded frame for cuts and a separate cumulative appearance pass.
+ * Find abrupt grayscale jumps between consecutive analysis thumbnails: cuts the scene score can miss when two shots
+ * share colours and light, as generated footage often does. A jump counts when it reaches `reviewDiffCutThreshold` and
+ * `reviewDiffCutRatio` times the median difference of the surrounding second, so steady motion does not.
+ * @param bytes - Complete 48 by 32 RGB thumbnail frames.
+ * @param config - Product sensitivity.
+ * @param start - Source time of the first thumbnail.
+ * @param end - Exclusive source interval end.
+ * @returns Source times of the thumbnails that start a new shot, in time order.
+ */
+export function differenceCuts(bytes: Uint8Array, config: ReviewScanConfig, start: number, end: number): number[] {
+  const size = 48 * 32 * 3, count = bytes.length / size
+  if (config.reviewDiffCutThreshold <= 0 || count < 2) return []
+  const gray = (frame: number, pixel: number) => {
+    const offset = frame * size + pixel * 3
+    return 0.299 * (bytes[offset] as number) + 0.587 * (bytes[offset + 1] as number) + 0.114 * (bytes[offset + 2] as number)
+  }
+  const differences = [0]
+  for (let frame = 1; frame < count; frame += 1) {
+    let total = 0
+    for (let pixel = 0; pixel < 48 * 32; pixel += 1) total += Math.abs(gray(frame, pixel) - gray(frame - 1, pixel))
+    differences.push(total / (48 * 32 * 255))
+  }
+  const window = Math.max(1, Math.round(config.reviewAnalysisFps)), cuts: number[] = []
+  for (let frame = 1; frame < count; frame += 1) {
+    const time = start + frame / config.reviewAnalysisFps, value = differences[frame] as number
+    if (time >= end || value < config.reviewDiffCutThreshold) continue
+    const around: number[] = []
+    for (let other = Math.max(1, frame - window); other <= Math.min(count - 1, frame + window); other += 1) {
+      if (other !== frame) around.push(differences[other] as number)
+    }
+    around.sort((left, right) => left - right)
+    const median = around.length === 0 ? 0 : around[Math.floor(around.length / 2)] as number
+    // Only the largest jump of a run counts, so one cut spread over two thumbnails adds one candidate.
+    const peak = value >= (differences[frame - 1] ?? 0) && value >= (differences[frame + 1] ?? 0)
+    if (peak && value >= config.reviewDiffCutRatio * median) cuts.push(time)
+  }
+  return cuts
+}
+
+/**
+ * Scan the entire source using every decoded frame for cuts, a separate cumulative appearance pass, and grayscale jumps
+ * between its thumbnails for cuts the scene score missed (`cut_frame_diff`, with the thumbnail before it as `before_cut`;
+ * skipped near a scene cut).
  * @param ctx - Same-world subprocess runtime.
  * @param source - Verified process-local video path.
  * @param duration - Full probed video duration.
@@ -91,6 +135,7 @@ export async function scanReviewFrames(ctx: Context, source: string, duration: n
     { ...limits, maxBytes: config.reviewMaxScanBytes })
     const scores = new TextDecoder('utf-8', { fatal: true }).decode(cuts.bytes)
     let seen = false
+    const sceneCuts: number[] = []
     for (const row of scores.matchAll(/frame:\s*(\d+)\s+pts:\s*\S+\s+pts_time:(\S+)[^\n]*\r?\n\s*lavfi\.scene_score=([\d.e+-]+)/g)) {
       const index = Number(row[1]), local = Number(row[2]), score = Number(row[3])
       if (!Number.isSafeInteger(index) || !Number.isFinite(local) || !Number.isFinite(score) || local < 0 || local >= maxLocalTime) throw Error('VIDEO_SCAN_INCOMPLETE: invalid decoded timecode')
@@ -98,6 +143,7 @@ export async function scanReviewFrames(ctx: Context, source: string, duration: n
       if (score > config.sceneThreshold) {
         add(start + local - config.scenePaddingSeconds, 'before_cut')
         add(start + local, 'cut', { start_seconds: start, frame_index: index })
+        sceneCuts.push(start + local)
         add(start + local + config.scenePaddingSeconds, 'after_cut')
       }
     }
@@ -106,6 +152,12 @@ export async function scanReviewFrames(ctx: Context, source: string, duration: n
       `fps=${config.reviewAnalysisFps},select='lt(t,${maxLocalTime})',scale=48:32,format=rgb24`, '-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1'], policy, signal,
     { ...limits, maxBytes: Math.ceil((end - start) * config.reviewAnalysisFps + 2) * 48 * 32 * 3 })
     for (const time of appearanceCandidates(thumbnails.bytes, config, start, end)) add(time, 'appearance_or_continuity')
+    const near = 1 / config.reviewAnalysisFps + config.scenePaddingSeconds
+    for (const time of differenceCuts(thumbnails.bytes, config, start, end)) {
+      if (sceneCuts.some(cut => Math.abs(cut - time) <= near)) continue
+      add(Math.max(start, time - 1 / config.reviewAnalysisFps), 'before_cut')
+      add(time, 'cut_frame_diff')
+    }
     progress(end, frames())
   }
   for (const time of [...candidates.keys()]) if (time > closing) candidates.delete(time)

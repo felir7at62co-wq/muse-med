@@ -25,7 +25,7 @@ import {createOrganizationStore} from './org.mjs';
 import {scopeOf,manages,canSee,setLeadDepartment,sharesDepartment} from './access.mjs';
 import {formToken,readForm,MAX_EDIT_FORM_BYTES} from './forms.mjs';
 import {quotaSchema,setQuota,setDepartmentQuota,setGroupQuota,groupQuotas,quotasOf} from './quota.mjs';
-import {currentLeads,writeViewers,quotaTick,fileAge,syncFolders,monthQuotas} from './cycle.mjs';
+import {currentPeople,writeViewers,quotaTick,fileAge,syncFolders,monthQuotas} from './cycle.mjs';
 import {usageData,personData,recordsData,quotaData,callsData,routeHealth,quotaStatus} from './pagedata.mjs';
 import {usageBody,personBody,adminQuotaBody,leadQuotaBody,USAGE_CSS} from './pages/usage.mjs';
 import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,readCounts,readBreakdowns,readRestarts} from './patrol.mjs';
@@ -96,13 +96,14 @@ export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema
 export function contextOf(viewer,deps){
  // The 上级 set on the 账号 page stands in for Feishu's everywhere a name is shown.
  const copy=withManagers(deps.org.current()??{members:[],organization:{departments:[]}},overridesOf(deps.state).managers);
- const names=directory(copy),leads=currentLeads({org:deps.org,state:deps.state});
+ // Groups (`groups`, by the account each is named by, with its lead or none) and lead links (`leads`) from one reading.
+ const names=directory(copy),{groups,leads}=currentPeople({org:deps.org,state:deps.state});
  const scope=scopeOf(viewer.account.id,{roles:deps.config.roles,leads});
  const listed=copy.members.find(member=>member.id===viewer.account.id);
  // The script library is open to everyone signed in (owner 11-29). `readsScripts` stays on the context for the JSON
  // answers and Muse abilities that still read it.
  const readsScripts=true;
- return {...deps,viewer,names,leads,scope,readsScripts,me:{id:viewer.account.id,name:listed?.name||viewer.account.name,role:scope.role},now:deps.now()};
+ return {...deps,viewer,names,leads,groups,scope,readsScripts,me:{id:viewer.account.id,name:listed?.name||viewer.account.name,role:scope.role},now:deps.now()};
 }
 
 /**
@@ -263,7 +264,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     quotaFen:status.quotaFen,usedFen:status.usedFen,kind:status.kind,disabled:!!member.disabled,fixed:member.id===owner};
   }).sort((a,b)=>ROLE_ORDER.indexOf(a.role)-ROLE_ORDER.indexOf(b.role)||a.name.localeCompare(b.name,'zh-CN'));
   // 未分组 is anyone in no console group (a Feishu department shown in its place is not a group); the owner needs none.
-  const loose={nogroup:person=>!person.fixed&&!person.disabled&&!person.group?.lead,nodept:person=>!person.fixed&&!person.disabled&&!person.department,
+  const loose={nogroup:person=>!person.fixed&&!person.disabled&&!person.group?.key,nodept:person=>!person.fixed&&!person.disabled&&!person.department,
    unset:person=>!person.disabled&&person.kind==='unset',disabled:person=>person.disabled};
   const counts={people:people.filter(person=>!person.disabled).length,leads:people.filter(person=>person.role==='lead').length,
    departments:new Set(people.map(person=>person.department?.id).filter(Boolean)).size,
@@ -299,11 +300,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const back=extra=>{const query=new URLSearchParams([...filters,...Object.entries(extra)]).toString();return base+'/admin'+(query?'?'+query:'');};
   const picks=new Set(form.getAll('pick').slice(0,200));
   const notices={nobody:'先勾选要改的人。',invalid_group:'选一个组。',invalid_manager:'选一个上级。',owner_protected:'主人不进任何组，也不改。',unknown_person:'名单里没有这个人，可能刚同步掉了。',
-   superseded:'这条之后又改过了，不能撤回。',undone:'这条已经撤回过了。',not_found:'没有这条记录。'};
+   superseded:'这条之后又改过了，不能撤回。',one_lead:'一个缺组长的组只能选一个人接手。',undone:'这条已经撤回过了。',not_found:'没有这条记录。'};
   const again=error=>{const notice=notices[error?.message];if(!notice||![400,403,404,409].includes(error?.status))throw error;accountsPage(res,ctx,filters,{notice,picked:picks,code:error.status});};
   if(path==='/admin/people/undo'){
-   try{undoPeopleChange(ctx,{batch:/^\d{1,9}$/.test(form.get('batch')??'')?Number(form.get('batch')):0});}catch(error){again(error);return;}
-   redirect(res,back({})+'#log');return;
+   let undone;
+   try{undone=undoPeopleChange(ctx,{batch:/^\d{1,9}$/.test(form.get('batch')??'')?Number(form.get('batch')):0});}catch(error){again(error);return;}
+   // The page says what came back, quota shares included.
+   redirect(res,back({batch:undone.batch}));return;
   }
   const view=accountsView(ctx,filters),groupsTicked=new Set(form.getAll('all')),departmentsTicked=new Set(form.getAll('alld'));
   for(const person of view.shown)if(!person.fixed&&(groupsTicked.has(groupKey(person))||departmentsTicked.has(person.department?.id??'')))picks.add(person.account);
@@ -395,10 +398,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
  // A lead shares out their group's amount: every changed share is saved, or none when they pass the group's amount.
  async function membersPost(req,res,ctx){
-  // Any group's lead, an administrator who leads one included; the owner leads no group.
-  if(!groupsOf(ctx).members.has(ctx.me.id))throw status('forbidden',403);
+  // Any group's lead, an administrator who leads one included; the owner leads no group. `lead` is the group the viewer
+  // leads, named by the account it started from, which may be someone else's after a takeover.
+  const place=groupsOf(ctx);
+  if(!place.headed)throw status('forbidden',403);
   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
-  const lead=ctx.me.id,group=groupsOf(ctx).members.get(lead)??new Set([lead]);
+  const lead=place.headed,group=place.members.get(lead)??new Set([ctx.me.id]);
   const current=new Map(state.prepare('SELECT account,monthly_fen,group_lead FROM quotas').all().map(row=>[row.account,{fen:Number(row.monthly_fen),group:row.group_lead}]));
   const effective=quotasOf(state,ctx.org.current()?.members??[]);
   const protectedAccount=account=>account===config.roles.owner||config.roles.admins.includes(account);
@@ -419,7 +424,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     // A person on the department's amount is not part of this group's shares until the lead changes it.
     const inherited=before===undefined?effective.get(account):undefined;
     if(inherited?.source.startsWith('department:')&&inherited.fen===fen)continue;
-    setQuota(state,{account,fen,actor:lead,now:ctx.now,group:fen===null?null:lead});
+    setQuota(state,{account,fen,actor:ctx.me.id,now:ctx.now,group:fen===null?null:lead});
    }
    const pool=groupQuotas(state).get(lead);
    if((pool?.given??0)>(pool?.fen??0))throw Object.assign(Error('over_pool'),{status:400,over:(pool?.given??0)-(pool?.fen??0)});

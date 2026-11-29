@@ -64,6 +64,15 @@ export interface Config {
   reviewChangeThreshold: number
   /** Maximum seconds between continuity observations. */
   reviewCheckpointSeconds: number
+  /**
+   * Mean grayscale difference between consecutive analysis thumbnails, from 0 to 1, at or above which a jump can be a
+   * cut that the scene score missed; zero turns the frame-difference cut pass off.
+   */
+  reviewDiffCutThreshold: number
+  /** How many times the median difference of the surrounding second a jump must reach to count as a cut. */
+  reviewDiffCutRatio: number
+  /** Scene cuts per minute below which a scan of at least 30 seconds reports that cut detection found few cuts. */
+  reviewSparseCutsPerMinute: number
   /** Source seconds per bounded scan operation. */
   reviewChunkSeconds: number
   /** Complete-episode candidate limit; overflow fails rather than truncating. */
@@ -238,6 +247,9 @@ export const Config: Schema<Partial<Config>, Config> = Schema.object({
   reviewAnalysisFps: Schema.number().min(1).max(30).default(4),
   reviewChangeThreshold: Schema.number().min(0.01).max(1).default(0.12),
   reviewCheckpointSeconds: Schema.number().min(0.25).max(60).default(5),
+  reviewDiffCutThreshold: Schema.number().min(0).max(1).default(0.06),
+  reviewDiffCutRatio: Schema.number().min(1).max(100).default(3),
+  reviewSparseCutsPerMinute: Schema.number().min(0).max(600).default(2),
   reviewChunkSeconds: Schema.number().min(1).max(120).default(30),
   reviewMaxFrames: Schema.number().step(1).min(2).max(10_000).default(4000),
   reviewMaxScanBytes: Schema.number().step(1).min(1).max(64 * 1024 * 1024).default(4 * 1024 * 1024),
