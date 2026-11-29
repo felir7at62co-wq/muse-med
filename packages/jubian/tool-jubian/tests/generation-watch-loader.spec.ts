@@ -1600,7 +1600,9 @@ it('refuses a concurrent owner and releases the admitted continuation when it be
     const denied = await secondResult
     expect(denied.kind).toBe('rejected')
     if (denied.kind !== 'rejected' || !(denied.error instanceof Error)) throw new Error('The concurrent owner was not rejected with an Error')
-    expect(denied.error.message).toContain('already has an active continuation')
+    expect(denied.error.message).toContain('still finishing an automatic continuation')
+    expect(denied.error.message).toContain('not sent and nothing was charged')
+    expect(denied.error.message).toContain('same idempotency key')
     expect(denied.error).toMatchObject({ name: 'HarnessError', code: 'GENERATION_WATCH_CONTINUATION_BUSY' })
     expect(phases).not.toContain('workspace-returned')
     expect(leases).toHaveLength(1)
@@ -1843,3 +1845,18 @@ it('withholds another authenticated original binding while a continuation is hel
   leave.resolve(undefined); await maintenance; await h.agent.whenIdle()
   expect(h.adapter.requests).toHaveLength(3)
 }, 20_000)
+
+it('tells the caller that a busy workspace sent nothing and how to retry the same key', async () => {
+  const h = await originalVideoFixture([], undefined, true)
+  const failure = vi.spyOn(h.host.generationWorkspaceAuthority, 'acquire').mockRejectedValueOnce(new GenerationWorkspaceBusy())
+  onTestFinished(() => { failure.mockRestore() })
+  const result = await executeToolFixture(h.host, { callId: ToolCallId('busy-workspace-without-record'), name: 'jubian_storyboard',
+    arguments: { method: 'submit_video', preview_path: h.originalRequest.preview_path, idempotency_key: 'busy-workspace-no-record', estimated_cost_cny: '1', estimate_basis: 'test budget' },
+    signal: new AbortController().signal, agent: h.agent })
+  expect(result.isError, JSON.stringify(result.content)).toBe(true)
+  const text = JSON.stringify(result.content)
+  expect(text).toContain('没有产生费用')
+  expect(text).toContain('reconcile_video')
+  expect(text).toContain('同一个 key')
+  expect(h.calls.filter(call => call.method === 'PUT')).toEqual([{ method: 'PUT', path: '/aigc/storyboard' }])
+})

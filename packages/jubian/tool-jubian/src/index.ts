@@ -1418,8 +1418,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           if (error instanceof GenerationWatchOwnershipConflict) {
             return ownershipConflictReceipt(error, packs.map(pack => pack.key))
           }
-          throw new Error(error.message + '。本次未发出生成 PUT。已有意图请用 jubian_storyboard reconcile_video，传项目目录与每项原始 key 只读核对。'
-            + '新任务请等当前续跑结束后重新核对。', { cause: error })
+          throw new Error(error.message + '。本次未发出生成 PUT，也没有产生费用。'
+            + '已有意图请用 jubian_storyboard reconcile_video，传项目目录与每项原始 key 只读核对；'
+            + '新任务请等占用这次工作区的自动续跑结束后，用同一个 key 重新提交。', { cause: error })
         }
         try {
           captured.lease.assertCurrent()
