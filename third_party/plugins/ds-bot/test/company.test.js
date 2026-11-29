@@ -106,8 +106,10 @@ test('who asked is decided from each message\'s own source, not from who runs th
     imOriginOf: id => id === 'answering' ? { connId: 'c1', chatKey: 'k1', at: 1 } : undefined,
   })
   // `ownKind` keeps a source's own `kind` (a Bot message, a schedule); everything else is a person's message here.
-  const ask = (source, { id = 'a', ownKind = false } = {}) => whoAsked(rt, {
-    agent: { id, session: { id, deriveMessages: () => [{ role: 'user', source: ownKind ? source : { kind: 'user', ...source } }] } },
+  // `origin` is the Session's own header: a child session a subagent opened marks itself there.
+  const ask = (source, { id = 'a', ownKind = false, origin } = {}) => whoAsked(rt, {
+    agent: { id, session: { id, header: origin === undefined ? {} : { origin },
+      deriveMessages: () => [{ role: 'user', source: ownKind ? source : { kind: 'user', ...source } }] } },
   })
   const typed = { rpcId: UUID }
   // The owner typing here, in their own chat.
@@ -127,9 +129,16 @@ test('who asked is decided from each message\'s own source, not from who runs th
   assert.equal(ask({ kind: 'bot', senderSessionId: 'answering' }, { ownKind: true }), 'chat')
   assert.equal(ask({ kind: 'bot', senderSessionId: 'reached' }, { ownKind: true }), 'chat')
   assert.equal(ask({ kind: 'bot' }, { ownKind: true }), 'elsewhere')
-  // This account's own Bot and its own schedule.
-  assert.equal(ask({ kind: 'bot', senderSessionId: 'own' }, { ownKind: true }), 'account')
+  // Only the owner's own schedule changes anything without a card. A Bot's turn is asked like the owner's own typing,
+  // because a Bot's chat may be one that a chat app answers into; what a chat app said must never change the console.
   assert.equal(ask({ kind: 'schedule' }, { ownKind: true }), 'account')
+  assert.equal(ask({ kind: 'bot', senderSessionId: 'own' }, { ownKind: true }), 'elsewhere')
+  // A Bot speaking for a group, and a session a subagent opened: neither is the owner's own turn.
+  rt.groupOwners.set('roomy', { botId: 'a', roomId: 'r1' })
+  assert.equal(ask({ kind: 'schedule' }, { ownKind: true, id: 'roomy' }), 'chat')
+  assert.equal(ask(typed, { id: 'roomy' }), 'chat')
+  assert.equal(ask(typed, { origin: 'subagent' }), 'elsewhere')
+  assert.equal(ask({ kind: 'schedule' }, { ownKind: true, origin: 'subagent' }), 'elsewhere')
   // One message from elsewhere decides the whole turn, and answering a card continues the turn that asked.
   const turn = (sources) => whoAsked(rt, { agent: { id: 'a', session: { id: 'a', deriveMessages: () => sources.map(source => ({ role: 'user', source })) } } })
   // The owner's own typing mixed with anything else is not the owner's own turn: a change would take a card nobody asked for.

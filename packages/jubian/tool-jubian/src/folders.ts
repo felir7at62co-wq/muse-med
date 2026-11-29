@@ -16,8 +16,8 @@ import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 import { findFolder, findFolderById, readFolderTree } from '@deepseek-ai/dsh-jubian-api'
 import type { FolderNode } from '@deepseek-ai/dsh-jubian-api'
-import { composedAssetName, resolveNaming } from './naming.ts'
-import type { AssetCategory, Naming } from './naming.ts'
+import { composedAssetName, requireAssetNameLength, resolveNaming } from './naming.ts'
+import type { AssetCategory, AssetNameLimit, Naming } from './naming.ts'
 import { need, requireKey, writeUnderLedger } from './write.ts'
 
 /** The two asset scopes the console offers, as the provider numbers them. */
@@ -42,12 +42,33 @@ export interface FolderMethodArgs {
 export interface FolderMethodDeps {
   /** Naming choices; defaults to the convention's own defaults when omitted. */
   naming?: Naming
+  /** The deployment's asset-name ceiling; absent enforces none. */
+  assetNameLimit?: AssetNameLimit | undefined
 }
 
 /** Read one library's folder tree. */
 async function libraryTree(client: JubianClient, scope: number, categoryType: number): Promise<FolderNode[]> {
   return readFolderTree((await client.request({ method: 'GET',
     path: `/aigc/assetFolder/tree?assetScopeType=${scope}&rootCategoryType=${categoryType}` })).data)
+}
+
+/**
+ * Explain a provider permission refusal as library ownership, not a transient failure.
+ *
+ * The provider answers 403 when the signed-in account did not create the asset, and
+ * neither the asset nor the material read exposes a creator field, so the tool can
+ * only name what it asked for. The write itself already reached the ledger, so the
+ * outcome stays whatever the ledger recorded.
+ * @param error - The refusal raised by the write.
+ * @param action - The operation the caller asked for.
+ * @param subject - What it named: one `material_id` or a list of them.
+ * @returns The refusal, or undefined when the failure was something else.
+ */
+function ownershipRefusal(error: unknown, action: string, subject: string): JubianError | undefined {
+  if (!(error instanceof JubianError) || error.code !== 'PERMISSION_DENIED') return undefined
+  return new JubianError('PERMISSION_DENIED',
+    `${action} ${subject} 被提供方拒绝：这个账号没有权限，通常是该资产由另一个账号创建，只有创建它的账号能改。`
+    + '不改名、不搬家，也不换 key 重试；要用这个资产，请换回创建它的账号，或在那个账号下处理。')
 }
 
 /**
@@ -88,16 +109,18 @@ function requireLibrary(scope: number, categoryType: number): void {
  * @param client - Jubian transport.
  * @param ledger - Write-path ledger.
  * @param args - `folder_name`, `asset_scope_type`, `root_category_type`, optional `parent_id` and key.
+ * @param deps - Optional naming choices and the deployment's asset-name ceiling.
  * @returns The created folder's identifier once the tree shows it, or the existing sibling.
  * @throws {JubianError} `INVALID_ARGUMENT` for a missing or unusable argument.
  */
 export async function createFolderMethod(client: JubianClient, ledger: JubianLedger,
-  args: FolderMethodArgs): Promise<Record<string, unknown>> {
+  args: FolderMethodArgs, deps: FolderMethodDeps = {}): Promise<Record<string, unknown>> {
   const key = requireKey(args.idempotency_key)
   const recorded = await replayed(ledger, key)
   if (recorded !== null) return recorded
   const name = need(args.folder_name, 'folder_name').trim()
   if (!name) throw new JubianError('INVALID_ARGUMENT', 'folder_name')
+  requireAssetNameLength(name, deps.assetNameLimit, 'folder_name')
   const scope = need(args.asset_scope_type, 'asset_scope_type')
   const categoryType = need(args.root_category_type, 'root_category_type')
   requireLibrary(scope, categoryType)
@@ -156,9 +179,14 @@ export async function moveMethod(client: JubianClient, ledger: JubianLedger,
       next: '目标文件夹不在该库的文件夹树里，没有发送任何请求。先重读文件夹树拿到真实 folder_id；'
         + `要把资产放回库根目录，把 target_folder_id 传成 ${categoryType}。` }
   }
-  const result = await writeUnderLedger(ledger, key, 'asset_move',
-    () => ({ ids, targetFolderId: target, assetScopeType: scope }),
-    sent => client.request({ method: 'PUT', path: '/aigc/material/move', body: need(sent) }))
+  let result: Awaited<ReturnType<typeof writeUnderLedger>>
+  try {
+    result = await writeUnderLedger(ledger, key, 'asset_move',
+      () => ({ ids, targetFolderId: target, assetScopeType: scope }),
+      sent => client.request({ method: 'PUT', path: '/aigc/material/move', body: need(sent) }))
+  } catch (error) {
+    throw ownershipRefusal(error, '移动', `material_id=${ids.join(',')}`) ?? error
+  }
   return { ...result, sent: true, status: 'moved', material_ids: ids, target_folder_id: target,
     asset_scope_type: scope, root_category_type: categoryType,
     next: '移动已被提供方受理。用 jubian_organize 重读一次索引即可看到资产所在的新文件夹；'
@@ -194,9 +222,15 @@ export async function renameMethod(client: JubianClient, ledger: JubianLedger,
     : composedAssetName(args.episode, need(args.asset_category, 'asset_category'),
       need(args.asset_name, 'asset_name'), deps.naming ?? resolveNaming())
   if (!name) throw new JubianError('INVALID_ARGUMENT', 'asset_name')
-  const result = await writeUnderLedger(ledger, key, 'asset_rename',
-    () => ({ id: materialId, assetName: name }),
-    sent => client.request({ method: 'PUT', path: '/aigc/material/reName', body: need(sent) }))
+  requireAssetNameLength(name, deps.assetNameLimit, 'asset_name')
+  let result: Awaited<ReturnType<typeof writeUnderLedger>>
+  try {
+    result = await writeUnderLedger(ledger, key, 'asset_rename',
+      () => ({ id: materialId, assetName: name }),
+      sent => client.request({ method: 'PUT', path: '/aigc/material/reName', body: need(sent) }))
+  } catch (error) {
+    throw ownershipRefusal(error, '改名', `material_id=${String(materialId)}`) ?? error
+  }
   return { ...result, sent: true, status: 'renamed', material_id: materialId, asset_name: name,
     next: '改名已被提供方受理。它只改显示名称，不改图片、不改 id，也不会把资产搬到别的类别；'
       + '要换类别需要重新生成资产。用 jubian_organize 重读索引确认。' }

@@ -9,7 +9,7 @@
  * Callers turn those into pages or answers; nothing here renders or reads a request.
  */
 import {manages} from './access.mjs';
-import {recordChange} from './state.mjs';
+import {recordChange,transaction} from './state.mjs';
 import {getScript,claimScript,releaseClaim,assignClaim,archiveDrama,restoreDrama,finalizeScript,unfinalizeScript,editEpisode} from './scripts.mjs';
 import {groupsOf,rightsOf,taskForClaim} from './taskdata.mjs';
 import {TAG_SETS,TAG_COLORS,createTask,saveTask,deleteTask,getTask,addTag,renameTag,colorTag,moveTag,dropTag,undoBatches,restoreTask,restoreSet} from './tasks.mjs';
@@ -19,8 +19,10 @@ const refuse=(code,status)=>Object.assign(Error(code),{status});
 // ---- 剧本库 ----
 
 /**
- * Whether the viewer may change a script (owner 11-29): whoever holds its drama, that person's lead, the owner and full
- * administrators; nobody else, and an unclaimed script is claimed first.
+ * Whether the viewer may change a script (owner 11-29): whoever holds its drama, the owner, full administrators, and
+ * the lead of the holder's own group. Nobody else: the script's maker has no say in it, the maker's lead only counts
+ * when that lead is also the holder's lead (the same group), and another group's lead never does. An unclaimed script
+ * is claimed first.
  * @param {object} ctx Request context.
  * @param {{script:{claim:{account:string}|null}}} found Script from `getScript`.
  * @returns {boolean} Whether the viewer may change it.
@@ -69,9 +71,14 @@ const recordScript=(ctx,id,change)=>recordChange(ctx.state,{at:ctx.now,actor:ctx
  * @returns {{changed:boolean,claim:{account:string,at:number}}} The claim afterwards.
  */
 export function claimDrama(ctx,{id}){
- const found=scriptOf(ctx,id),made=claimScript(ctx.state,{id:found.script.id,account:ctx.me.id,now:ctx.now});
- if(made.changed){recordScript(ctx,found.script.id,{after:{claim:ctx.me.id}});taskForClaim(ctx,{scriptId:found.script.id,title:found.script.title,account:ctx.me.id});}
- return made;
+ const found=scriptOf(ctx,id);
+ // The claim and its task row are one change: a row that cannot move takes the claim back too, so retrying the claim
+ // does the whole thing again.
+ return transaction(ctx.state,()=>{
+  const made=claimScript(ctx.state,{id:found.script.id,account:ctx.me.id,now:ctx.now});
+  if(made.changed){recordScript(ctx,found.script.id,{after:{claim:ctx.me.id}});taskForClaim(ctx,{scriptId:found.script.id,title:found.script.title,account:ctx.me.id});}
+  return made;
+ });
 }
 /**
  * Give a drama up (its claimant) or take it back (the claimant's lead, administrators, the owner).
@@ -99,10 +106,15 @@ export function assignDrama(ctx,{id,to}){
  if(!mayAssignClaims(ctx))throw refuse('forbidden',403);
  const target=to||null,allowed=manages(ctx.scope)?ctx.names.members.map(member=>member.id):[...(ctx.leads.get(ctx.me.id)?.keys()??[])];
  if(target&&!allowed.includes(target))throw refuse('forbidden',403);
- const before=found.script.claim,done=assignClaim(ctx.state,{id:found.script.id,to:target,now:ctx.now});
- if(done.changed&&target)taskForClaim(ctx,{scriptId:found.script.id,title:found.script.title,account:target});
- recordScript(ctx,found.script.id,{before:{claim:before?.account??null},after:{claim:target}});
- return done;
+ // The new claim and the row's move to the new group are one change; handing it to the person who already has it is
+ // no change at all, so nothing is recorded.
+ return transaction(ctx.state,()=>{
+  const before=found.script.claim,done=assignClaim(ctx.state,{id:found.script.id,to:target,now:ctx.now});
+  if(!done.changed)return done;
+  if(target)taskForClaim(ctx,{scriptId:found.script.id,title:found.script.title,account:target});
+  recordScript(ctx,found.script.id,{before:{claim:before?.account??null},after:{claim:target}});
+  return done;
+ });
 }
 /**
  * Archive a drama nobody holds, or restore an archived one.

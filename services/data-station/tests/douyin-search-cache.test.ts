@@ -7,7 +7,7 @@ import { createApp } from '../src/server/app.ts';
 import { resolveConfig } from '../src/server/config.ts';
 import { DataRepository } from '../src/server/repository.ts';
 import { DouyinSearchBudget, DouyinSearchCache, DouyinSearchError, DouyinSearchService } from '../src/server/douyin-search.ts';
-import { DouyinIdentityError, DouyinIdentityStore } from '../src/server/douyin-identities.ts';
+import { DouyinIdentityError, DouyinIdentityStore, managedDouyinSearch } from '../src/server/douyin-identities.ts';
 import { readDtkAdminCredentials } from '../src/server/douyin-identities-credentials.ts';
 import type { DouyinIdentityList } from '../src/shared/douyin-accounts.ts';
 
@@ -72,6 +72,77 @@ describe('Douyin search cache', () => {
       expect(() => new DouyinSearchCache(db, { ttlMs: 1_000 })).toThrow('Invalid');
     } finally { await db.close(); }
   });
+
+  it('does not keep a page it cannot read, so the next search asks Douyin again', async () => {
+    clock = at;
+    const db = await database();
+    try {
+      let reads = 0;
+      let readable = false;
+      const service = new DouyinSearchService({ read: async () => {
+        reads++;
+        return readable ? { items: [], has_more: false } : { nope: true };
+      } }, async () => new Map(), { now: () => clock, cache: new DouyinSearchCache(db, { ttlMs: 24 * HOUR, now: () => clock }) });
+      await expect(service.searchPosts('member', '剧')).rejects.toMatchObject({ status: 502 });
+      readable = true;
+      expect(await service.searchPosts('member', '剧')).toMatchObject({ cached: false });
+      expect(reads).toBe(2);
+      expect(await service.searchPosts('member', '剧')).toMatchObject({ cached: true });
+      expect(reads).toBe(2);
+    } finally { await db.close(); }
+  });
+
+  it('treats a cursor as opaque, so two cursors that differ only in case are different pages', async () => {
+    clock = at;
+    const db = await database();
+    try {
+      const reads: string[] = [];
+      const service = new DouyinSearchService({ read: async (_path, query) => {
+        reads.push(query.cursor ?? 'first');
+        return { items: [], has_more: false };
+      } }, async () => new Map(), { now: () => clock, cache: new DouyinSearchCache(db, { ttlMs: HOUR, now: () => clock }) });
+      await service.searchPosts('member', '剧', 'Aa');
+      await service.searchPosts('member', '剧', 'aa');
+      expect(reads).toEqual(['Aa', 'aa']);
+      expect(await service.searchPosts('member', '剧', 'Aa')).toMatchObject({ cached: true });
+      expect(reads).toEqual(['Aa', 'aa']);
+    } finally { await db.close(); }
+  });
+
+  it('hides a cached page while the account is paused or the administrator stopped searches', async () => {
+    clock = at;
+    const db = await database();
+    try {
+      const store = new DouyinIdentityStore(db, { now: () => clock });
+      await store.initialize();
+      await store.replace('identity-a', '小号 A');
+      let reads = 0;
+      const managed = managedDouyinSearch({ read: async () => {
+        reads++;
+        return { items: [{ content_id: '1' }], has_more: false };
+      } }, store, { pauseMs: 6 * HOUR, budget: { perHour: 6, perDay: 100 }, now: () => clock });
+      // main.ts gives the service the same reader and refusal, so this is the production assembly.
+      const service = new DouyinSearchService(managed.search, async () => new Map(), { now: () => clock,
+        cache: new DouyinSearchCache(db, { ttlMs: 24 * HOUR, now: () => clock }), refuseSearch: managed.refuse });
+      expect(await service.searchPosts('member', '剧')).toMatchObject({ cached: false, items: [{ id: '1' }] });
+      expect(reads).toBe(1);
+      // A pause hides the cached page and says it is paused, rather than answering an empty list.
+      await store.pause(iso(at + HOUR));
+      await expect(service.searchPosts('member', '剧')).rejects.toMatchObject({ status: 503, code: 'SEARCH_PAUSED',
+        message: expect.stringContaining('暂停到') });
+      expect(reads).toBe(1);
+      // The administrator's stop hides it for every search kind.
+      await store.resume();
+      await managed.budget.configure({ stopped: true });
+      await expect(service.searchPosts('member', '剧')).rejects.toMatchObject({ status: 503, code: 'SEARCH_STOPPED' });
+      await expect(service.searchAccounts('member', '剧')).rejects.toMatchObject({ code: 'SEARCH_STOPPED' });
+      expect(reads).toBe(1);
+      // Running out of budget is not a stop: the cached page still answers.
+      await managed.budget.configure({ stopped: false, perHour: 1, perDay: 1 });
+      expect(await service.searchPosts('member', '剧')).toMatchObject({ cached: true, items: [{ id: '1' }] });
+      expect(reads).toBe(1);
+    } finally { await db.close(); }
+  });
 });
 
 describe('Douyin account management routes', () => {
@@ -98,7 +169,7 @@ describe('Douyin account management routes', () => {
       identity: async request => users[request.headers.get('test-user') ?? ''] ?? null });
     const call = (user: string, method = 'GET', path = '', body?: unknown) => app.request(`http://127.0.0.1:4317/api/admin/douyin-identity${path}`,
       { method, headers: { 'test-user': user, 'content-type': 'application/json', origin: 'http://127.0.0.1:4317' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-    return { call, store, imported, close: () => db.close() };
+    return { call, store, imported, database: db, close: () => db.close() };
   }
 
   it('registers, checks, resumes and deletes the one account for administrators without ever returning or logging the cookie', async () => {
@@ -117,8 +188,10 @@ describe('Douyin account management routes', () => {
       expect(JSON.parse(addedText)).toMatchObject({ added: { id: 'identity-1', expiresAt: '2027-01-23T00:00:00.000Z' },
         identity: { id: 'identity-1', label: '小号 A', login: 'unknown', pausedUntil: null } });
       expect(f.imported).toEqual([[cookie, 'Mozilla/5.0 Chrome/157', '小号 A']]);
-      // Registering again replaces the account.
-      expect((await f.call('admin', 'POST', '', { cookie })).status).toBe(201);
+      // Registering again replaces the account, and the identity it replaces is removed from DTK.
+      const replaced = await f.call('admin', 'POST', '', { cookie });
+      expect(replaced.status).toBe(201);
+      expect(await replaced.json()).toMatchObject({ previous: { id: 'identity-1', dtk: 'deleted' } });
       expect(f.imported.at(-1)!.slice(1)).toEqual([null, '抖音搜索小号']);
       expect(((await (await f.call('admin')).json()) as DouyinIdentityList).identity!.id).toBe('identity-2');
       const listedText = await (await f.call('admin')).text();
@@ -142,6 +215,30 @@ describe('Douyin account management routes', () => {
       for (const spy of spies) spy.mockRestore();
       await f.close();
     }
+  });
+
+  it('refuses every change while the saved record is damaged, keeps the page readable, and repairs only on request', async () => {
+    const f = await fixture();
+    try {
+      await f.store.replace('identity-1', '小号 A');
+      await f.database.query("UPDATE data_settings SET value='{\"version\":1,\"identity\":{\"id\":\"x\"},\"rotationPausedUntil\":null}'::jsonb WHERE key='douyin_identity'");
+      // The page shows a repairable state instead of failing.
+      expect(await (await f.call('admin')).json()).toMatchObject({ identity: null, damaged: true });
+      // An add refuses before reaching DTK: importing first would leave a usable login that no search names.
+      const added = await f.call('admin', 'POST', '', { cookie });
+      expect([added.status, await added.json()]).toEqual([409, { error: expect.stringContaining('修复'), code: 'IDENTITY_RECORD_INVALID' }]);
+      expect(f.imported).toEqual([]);
+      for (const [method, path] of [['POST', '/check'], ['POST', '/resume'], ['DELETE', '']] as const) {
+        expect((await f.call('admin', method, path, method === 'DELETE' ? undefined : {})).status, `${method} ${path}`).toBe(409);
+      }
+      // Repair clears the station's record; the DTK identities are untouched.
+      expect(await (await f.call('admin', 'POST', '/reset', {})).json())
+        .toEqual({ identity: null, rotationPausedUntil: null, manageable: true, pauseMinutes: 360, repaired: true });
+      // A readable record is never reset by accident, and adding works again.
+      const again = await f.call('admin', 'POST', '/reset', {});
+      expect([again.status, await again.json()]).toEqual([409, { error: '保存的抖音账号记录可以正常读取，不需要修复' }]);
+      expect((await f.call('admin', 'POST', '', { cookie })).status).toBe(201);
+    } finally { await f.close(); }
   });
 
   it('stays read-only without a DTK administrator and forgets the account even when DTK refuses to delete it', async () => {

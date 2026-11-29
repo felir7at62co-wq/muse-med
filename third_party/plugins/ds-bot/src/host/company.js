@@ -92,20 +92,22 @@ const botChat = (rt, source) => {
   return undefined
 }
 
-// What a message has to be for a change to happen on its own: a schedule, or a Bot of this account whose chat stays in
-// this account.
-const insideAccount = (rt, source) => source?.kind === 'schedule'
-  || (source?.kind === SOURCE_KIND && botChat(rt, source) === undefined)
+// What answers `account`: a schedule and nothing else. A schedule's source does not record who made it, so this says
+// only that the turn came from one — a consumer that lets a schedule go ahead unasked must not, until the record names
+// its maker, because a chat Bot can build one. A Bot's turn answers `elsewhere` instead, because a Bot's chat may be
+// one that a chat app answers into.
+const isSchedule = source => source?.kind === 'schedule'
 
 /**
  * Which turn this is, for tools whose answer depends on who asked.
  *
- * `owner`: the person typed it here in Muse. `account`: this account's own Bots and schedules, which stay inside the
- * account. `chat`: a chat app's turn — DS Bot's own connections, another app's messages in this Session, a data station's
- * notice, or a Bot whose chat a chat app reaches — which may read what the account may read but never change anything,
- * because someone other than the owner is on the other end. `elsewhere`: another person using this Muse, a message from
- * no one this Muse can name, or a turn no message asked for. A turn answering a question card is decided by the message
- * that asked it.
+ * `owner`: the person typed it here in Muse. `account`: this account's own schedule, whose maker the record does not
+ * name, so a consumer that would let it change anything unasked must wait until it does. `chat`: a chat app's turn — DS Bot's own
+ * connections, another app's messages in this Session, a data station's notice, or a Bot whose chat a chat app reaches —
+ * which may read what the account may read but never change anything, because someone other than the owner is on the
+ * other end. `elsewhere`: another person using this Muse (a shared view included), a session a subagent opened, a Bot
+ * whose messages come from a group or whose sender this Muse cannot name, or a turn no message asked for; none of them
+ * reads or changes anything. A turn answering a question card is decided by the message that asked it.
  *
  * Every asking message in the turn decides: one that came from elsewhere makes the whole turn `elsewhere`, one from a
  * chat app makes it `chat`, however the others arrived.
@@ -115,9 +117,14 @@ const insideAccount = (rt, source) => source?.kind === 'schedule'
  */
 export function whoAsked(rt, exec) {
   const sessionId = exec.agent?.id
+  // A subagent's session is not the person's turn: nothing it does is the owner's own.
+  if (exec.agent?.session?.header?.origin === 'subagent') return 'elsewhere'
+  // A Bot speaking for any group is a room's turn, where several people and their Bots write; this account's own chat
+  // is the only one that carries the owner's own.
+  const inGroup = sessionId !== undefined && rt.groupOwners?.has(sessionId) === true
   const shared = sessionId !== undefined && (rt.imSharesChat?.(sessionId) === true || rt.imOriginOf?.(sessionId) !== undefined)
   const messages = exec.agent?.session?.deriveMessages?.() ?? []
-  if (!shared && askedBy(messages, typedInMuse)) return 'owner'
+  if (!inGroup && !shared && askedBy(messages, typedInMuse)) return 'owner'
   const sources = asking(messages)
   // Another person using this Muse, a message from no one this Muse can name, and a Bot message with no sender: none of
   // them may read or change anything, so they are decided first.
@@ -125,10 +132,10 @@ export function whoAsked(rt, exec) {
     return 'elsewhere'
   }
   // A chat app, whatever route it came by: DS Bot's own connection, another app's message, a data station's notice, or a
-  // Bot whose chat it reaches.
-  if (shared || sources.some(source => relayed(source) || otherApp(source) || notice(source)
+  // Bot whose chat it reaches. A group's turn is read-only for the same reason: whoever is in the room decides nothing.
+  if (inGroup || shared || sources.some(source => relayed(source) || otherApp(source) || notice(source)
     || source?.kind === SOURCE_KIND && botChat(rt, source) === 'chat')) return 'chat'
-  return askedBy(messages, source => insideAccount(rt, source)) ? 'account' : 'elsewhere'
+  return askedBy(messages, isSchedule) ? 'account' : 'elsewhere'
 }
 
 // A message another person wrote here, or one nothing names the writer of. A station notice asks nothing, so it is not

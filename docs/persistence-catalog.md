@@ -4001,7 +4001,7 @@ Sources: [`packages/llm/llm/src/types.ts:177`](../packages/llm/llm/src/types.ts)
 
 SHA-256: `f0522fbc3e22c8bb7618a3c930142bf619c35c6503842363bc208d336be962ac`
 
-Sources: [`packages/jubian/tool-jubian/src/generation-watch-store.ts:110`](../packages/jubian/tool-jubian/src/generation-watch-store.ts)
+Sources: [`packages/jubian/tool-jubian/src/generation-watch-store.ts:155`](../packages/jubian/tool-jubian/src/generation-watch-store.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -8458,7 +8458,7 @@ Sources: [`packages/session/session-coordinator/src/types.ts:171`](../packages/s
 
 SHA-256: `496d7e51dccac88144b6f409f1d6aede8096e90ef67738e1b8ffad6252d97ec5`
 
-Sources: [`packages/host/muse-account/src/video-tools.ts:26`](../packages/host/muse-account/src/video-tools.ts)
+Sources: [`packages/host/muse-account/src/video-tools.ts:31`](../packages/host/muse-account/src/video-tools.ts)
 
 | Property | Presence | Type |
 |---|---|---|

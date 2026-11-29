@@ -9467,7 +9467,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MuseAsrJob',
-    declaration: 'export type MuseAsrJob = MuseAsrMetadata & {\n    readonly id: string;\n    readonly status: \'preparing\' | \'processing\' | \'submitting\' | \'uncertain\' | \'complete\' | \'silent\' | \'failed\';\n    readonly purpose?: MuseAsrPurpose;\n    readonly retentionExpired?: boolean;\n    readonly segments?: readonly MuseAsrSegment[];\n};',
+    declaration: 'export type MuseAsrJob = MuseAsrMetadata & {\n    readonly id: string;\n    readonly status: \'preparing\' | \'processing\' | \'submitting\' | \'uncertain\' | \'complete\' | \'silent\' | \'failed\';\n    readonly purpose?: MuseAsrPurpose;\n    readonly retentionExpired?: boolean;\n    readonly segments?: readonly MuseAsrSegment[];\n    readonly account_inflight?: number;\n};',
   },
   {
     name: 'MuseAsrMetadata',
@@ -11627,7 +11627,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentActivationSpec',
-    declaration: 'export interface SubagentActivationSpec extends Omit<SubagentStartRequest, \'label\' | \'signal\'> {\n    readonly provider: string;\n    readonly label: string;\n    readonly name?: string;\n    readonly childId?: SessionId;\n    readonly signal: AbortSignal;\n    readonly delivery: \'parent\' | \'caller\';\n}',
+    declaration: 'export interface SubagentActivationSpec extends Omit<SubagentStartRequest, \'label\' | \'signal\'> {\n    readonly provider: string;\n    readonly label: string;\n    readonly name?: string;\n    readonly childId?: SessionId;\n    readonly signal: AbortSignal;\n    readonly delivery: \'parent\' | \'caller\';\n    readonly toolFilter?: SubagentToolRestriction;\n}',
   },
   {
     name: 'SubagentCapabilities',
@@ -11720,6 +11720,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SubagentStopReasonMap',
     declaration: 'export interface SubagentStopReasonMap {\n    \'structured-output-missing\': \'structured-output-missing\';\n    completed: \'completed\';\n    aborted: \'aborted\';\n    error: \'error\';\n    \'max-tokens\': \'max-tokens\';\n    refusal: \'refusal\';\n}',
+  },
+  {
+    name: 'SubagentToolRestriction',
+    declaration: 'export type SubagentToolRestriction = Pick<ToolRestriction, \'allow\' | \'deny\'>;',
   },
   {
     name: 'SubprocessCollect',

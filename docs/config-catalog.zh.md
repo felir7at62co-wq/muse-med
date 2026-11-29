@@ -5721,6 +5721,13 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   watchPollIntervalMs?: number
   /** Watch deadline in milliseconds; integer 1..86400000, default 1800000. */
   watchTimeoutMs?: number
+  /**
+   * How long a paid submission waits for a workspace lease another holder keeps
+   * before failing, in milliseconds; integer 0..600000, default 60000, `0` disables the wait.
+   */
+  leaseWaitMs?: number
+  /** Delay between lease attempts in milliseconds; integer 100..60000, default 2000. */
+  leasePollMs?: number
   /** Keep native video submissions under Host observation across session idle and Host restart. */
   generationWatch?: boolean
   /** Private directory holding unfinished generation watches and completion notices. */
@@ -5801,6 +5808,15 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
    * defaults to `_probe/asset-index.md`.
    */
   assetIndexPath?: string
+  /**
+   * Longest asset or folder name this deployment accepts, counted in UTF-16
+   * characters, within 1..200. Absent enforces no ceiling: the provider truncates
+   * an over-long name inside its own database without telling the tool, and no
+   * measured provider limit exists here, so a Host that needs the check sets it.
+   * The checked writes are `jubian_asset` `register` and `image_generate`, and
+   * `jubian_asset` `rename` and `create_folder`.
+   */
+  assetNameMaxChars?: number
 }
 
 /** The composition fields the paid image route reads. */

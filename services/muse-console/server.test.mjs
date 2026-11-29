@@ -9,7 +9,7 @@ import {generationsSchema} from './generations.mjs';
 import {openRecords} from './records.mjs';
 import {createPrices} from './prices.mjs';
 import {createConsole,STATE_SCHEMAS,contextOf} from './server.mjs';
-import {claimDrama,releaseDrama,shelveDrama,withdrawFinal,editScriptEpisode,createTaskRow,changeTag} from './actions.mjs';
+import {claimDrama,assignDrama,releaseDrama,shelveDrama,withdrawFinal,editScriptEpisode,createTaskRow,changeTag,canEditScript} from './actions.mjs';
 import {createGatewayReader,cookieValue} from './gateway.mjs';
 import {openState,formSecret,changes} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
@@ -20,7 +20,8 @@ import {setQuota,setDepartmentQuota,setGroupQuota} from './quota.mjs';
 import {loadConfig} from './config.mjs';
 import {callsSchema} from './connectors.mjs';
 import {SourceError} from './sources.mjs';
-import {handIn,addVersion} from './scripts.mjs';
+import {handIn,addVersion,claimOfScript,getScript} from './scripts.mjs';
+import {listProjects,projectDetail} from './projects.mjs';
 import {createTask,saveTask} from './tasks.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[{provider:'deepseek-official',model:'*',inputMissPerMillion:1,inputHitPerMillion:0.02,outputPerMillion:4}]});
@@ -33,7 +34,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,jobs=[]}={}){
+async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,jobs=[]}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -66,7 +67,7 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
    {at:new Date(now).toISOString(),by:'<管理员>',status:'planned',reply:'先记着',via:'muse'},
    {at:new Date(now).toISOString(),by:'管理员',status:'planned',reply:'',action:'archive'}]};
  const feedback={list:async()=>({total:1,items:[feedbackItem]}),get:async()=>null,update:async()=>({ok:true})};
- const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,sources:{feedback,...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...data?{data}:{}}}));
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,sources:{feedback,...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const get=(who,path,init={})=>fetch(origin+path,{...init,redirect:'manual',headers:{...init.headers,...who?{cookie:'__Host-muse='+who}:{}}});
@@ -856,5 +857,117 @@ test('a drama handed to someone in another group takes its task row to that grou
   assert.deepEqual(moved,[{actor:'u0',field:'group',before_json:'"u2"',after_json:'"u1"'}],'the move is in the log, with who made it');
   assert.doesNotMatch(await (await app.get('lead','/console/tasks?view=table')).text(),/盛夏/,'一组 no longer lists it');
   assert.match(await (await app.get('d','/console/tasks?view=table')).text(),/盛夏/,'二组 does');
+  const recorded=changes(app.state,{kinds:['script'],limit:200}).length;
+  assert.equal((await app.post('own','/console/scripts/1/assign',{to:'u4'})).status,303,'handing it to the person who already has it changes nothing');
+  assert.equal(changes(app.state,{kinds:['script'],limit:200}).length,recorded,'and records nothing');
  }finally{await app.close();}
+});
+
+// A database whose first read of the live task rows shows `task` one version behind: a change that landed between the
+// read and the move.
+function staleTaskRows(db,task){
+ let stale=true;
+ return new Proxy(db,{get(target,key){
+  if(key==='prepare')return sql=>{
+   const stmt=target.prepare(sql);
+   if(!stale||sql!=='SELECT * FROM tasks WHERE deleted_at IS NULL ORDER BY id')return stmt;
+   return {all:(...args)=>{stale=false;return stmt.all(...args).map(row=>row.id===task?{...row,version:row.version-1}:row);},get:(...args)=>stmt.get(...args),run:(...args)=>stmt.run(...args)};
+  };
+  const value=Reflect.get(target,key,target);
+  return typeof value==='function'?value.bind(target):value;
+ }});
+}
+const ownerCtx=app=>contextOf({state:'signed-in',account:{id:'u0',name:'own'},gatewayAdmin:true,session:'own'},{config:app.config,state:app.state,org:app.org,now:()=>Date.now()});
+
+test('the claimant\'s own lead may change a script, and the script maker\'s lead may not',async()=>{
+ const app=await serve();
+ try{
+  // 戊 joins 二组 and 丁 leads it; 丙 of 一组 wrote the script, 戊 took it.
+  app.org.update({...answer,members:[...answer.members,{id:'u5',name:'戊',username:'e',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]},Date.now());
+  assert.equal((await app.post('own','/console/leads',{lead:'u4',department:'d2',action:'add'})).status,303);
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedBy:'u3',account:'u3',submittedAt:1,source:'folder'});
+  const viewer=id=>contextOf({state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:id},{config:app.config,state:app.state,org:app.org,now:()=>Date.now()});
+  await claimDrama(viewer('u5'),{id:1});
+  const found=()=>getScript(app.state,1);
+  assert.equal(canEditScript(viewer('u5'),found()),true,'the claimant may');
+  assert.equal(canEditScript(viewer('u4'),found()),true,'the claimant\'s own lead may');
+  assert.equal(canEditScript(viewer('u2'),found()),false,'the maker\'s lead (一组) may not');
+  assert.equal(canEditScript(viewer('u3'),found()),false,'the maker themself has no say');
+  assert.equal((await app.post('lead','/console/scripts/1/episodes/1',{version:'1',content:'一组组长改'})).status,403,'the maker\'s lead is refused on the web');
+  assert.equal((await app.post('d','/console/scripts/1/episodes/1',{version:'1',content:'二组组长改'})).status,303,'the claimant\'s lead saves');
+  assert.equal(getScript(app.state,1).script.current_version,2);
+ }finally{await app.close();}
+});
+
+test('a task row another change touched still follows its drama to the new group',async()=>{
+ const app=await serve();
+ try{
+  assert.equal((await app.post('own','/console/leads',{lead:'u1',department:'d2',action:'add'})).status,303);
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,303);
+  const id=app.state.prepare('SELECT id FROM tasks WHERE script_id=1 AND deleted_at IS NULL').get().id;
+  // 丙's row was read at one version; by the time the move runs, the row has moved on (another group, another edit).
+  await assignDrama({...ownerCtx(app),state:staleTaskRows(app.state,id)},{id:1,to:'u4'});
+  assert.deepEqual(app.state.prepare('SELECT group_lead FROM tasks WHERE id=?').all(id).map(row=>({...row})),[{group_lead:'u1'}],'the move ran again on the row as it was, and the row is in 二组');
+  assert.equal(app.state.prepare("SELECT actor FROM task_log WHERE task_id=? AND kind='set' AND field='group'").get(id).actor,'u0','logged as who handed it on');
+ }finally{await app.close();}
+});
+
+test('a row that cannot follow its drama takes the claim back, and trying again moves it',async()=>{
+ const app=await serve();
+ try{
+  assert.equal((await app.post('own','/console/leads',{lead:'u1',department:'d2',action:'add'})).status,303);
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,303);
+  const id=app.state.prepare('SELECT id FROM tasks WHERE script_id=1 AND deleted_at IS NULL').get().id;
+  const group=()=>app.state.prepare('SELECT group_lead FROM tasks WHERE id=?').all(id).map(row=>row.group_lead);
+  app.state.exec("CREATE TRIGGER block_move BEFORE UPDATE OF group_lead ON tasks BEGIN SELECT RAISE(ABORT,'blocked'); END");
+  assert.throws(()=>assignDrama(ownerCtx(app),{id:1,to:'u4'}),/blocked/,'the failure reaches the caller, it is not a warning');
+  assert.equal(claimOfScript(app.state,1)?.account,'u3','the claim was taken back with the move');
+  assert.deepEqual(group(),['u2'],'and the row stayed where it was');
+  app.state.exec('DROP TRIGGER block_move');
+  await assignDrama(ownerCtx(app),{id:1,to:'u4'});
+  assert.equal(claimOfScript(app.state,1)?.account,'u4');
+  assert.deepEqual(group(),['u1'],'the whole change ran again');
+ }finally{await app.close();}
+});
+
+test('the project list and the page agree on a project\'s first maker when two records start at once',async()=>{
+ const app=await serve({jobs:[
+  {id:'j1',account:'u3',project:'同刻项目',purpose:'asset',prompt:'a',outputs:[{ref:'r1',kind:'image'}],ago:5000},
+  {id:'j2',account:'u4',project:'同刻项目',purpose:'asset',prompt:'b',outputs:[{ref:'r2',kind:'image'}],ago:5000}]});
+ try{
+  const seen=[],scope={all:false,sees:new Set(['u3'])},opens=where=>({name,creator})=>{seen.push([where,name,creator]);return true;};
+  const listed=listProjects(app.records,{scope,state:app.state,opens:opens('list')});
+  const detail=projectDetail(app.records,'同刻项目',{scope,state:app.state,opens:opens('page')});
+  assert.ok(listed.projects.some(item=>item.name==='同刻项目'));
+  assert.ok(detail,'what the list shows, the page opens');
+  const creatorOf=where=>seen.filter(item=>item[0]===where&&item[1]==='同刻项目').at(-1)?.[2];
+  assert.equal(creatorOf('list'),'u3','the lower id of two records that started at once');
+  assert.equal(creatorOf('page'),'u3','the same maker on both');
+ }finally{await app.close();}
+});
+
+test('the asset library shows 人物参考 read-only, one collection at a time, and a store that is down leaves the rest working',async()=>{
+ const item=(id,collection)=>({id,collection,imageKey:'assets/reference/characters/stylized/'+collection+'/'+collection+'/'+id+'/'+id+'.png',style:'写实<风>',category:null,era:['古代'],gender:'女',appearance:['长发'],tags:['侠客']});
+ const asked=[];
+ const characters={page:async(collection,options)=>{asked.push([collection,options.from]);return {items:[item('a1',collection)],total:50,from:options.from,next:options.from+24,truncated:false};}};
+ const app=await serve({characters});
+ try{
+  const projects=await (await app.get('c','/console/assets')).text();
+  assert.match(projects,/href="\/console\/assets\?tab=refs"/);assert.deepEqual(asked,[],'the projects tab does not read the store');
+  const response=await app.get('c','/console/assets?tab=refs&c=urban&from=24');
+  const html=await response.text();
+  assert.deepEqual(asked,[['urban',24]]);
+  assert.match(html,/<details class="ad">/);assert.match(html,/https:\/\/muse\.tos-cn-beijing\.volces\.com\/assets\/reference\/characters\/stylized\/urban\/urban\/a1\/a1\.png/);
+  assert.match(html,/写实&lt;风&gt;/);assert.match(html,/上一页/);assert.match(html,/下一页/);assert.doesNotMatch(html,/<form/);
+  assert.match(response.headers.get('content-security-policy'),/img-src 'self' https:/);
+  await app.get('c','/console/assets?tab=refs&c=nope&from=x');assert.deepEqual(asked.at(-1),['ancient',0],'unknown input falls back');
+ }finally{await app.close();}
+ const down=await serve({characters:{page:async()=>{throw new SourceError('unreachable');}}});
+ try{
+  const html=await (await down.get('c','/console/assets?tab=refs')).text();
+  assert.match(html,/人物库暂时读不到/);assert.match(html,/资产库/);
+  assert.equal((await down.get('c','/console/assets')).status,200);
+ }finally{await down.close();}
 });

@@ -57,9 +57,32 @@ export function groupOfPerson(ctx,account){
 }
 
 /**
+ * Move one row to the group of the person the drama went to, retrying against the row as another change left it; a row
+ * deleted meanwhile has nothing to move.
+ * @param {object} ctx Request context.
+ * @param {{task:object,group:string,checks:object}} input The row, the group and the value checks.
+ * @returns {void}
+ * @throws {Error} `claim_row_not_moved` (409) when the row stays in its old group after retries.
+ */
+function moveTaskRow(ctx,{task,group,checks}){
+ let row=task;
+ for(let attempt=0;attempt<3;attempt++){
+  try{saveTask(ctx.state,{id:row.id,version:row.version,actor:ctx.me.id,changes:{group},now:ctx.now,checks});return;}
+  catch(error){
+   if(error?.message==='task_not_found')return;
+   if(error?.message!=='version_changed')throw error;
+   if(attempt===2)throw Object.assign(Error('claim_row_not_moved'),{status:409,task:row.id});
+   row=error.task;
+  }
+ }
+}
+
+/**
  * When someone takes a drama (claims it, is given it, or starts a script of it), the task table gets a row for it in
- * their group (owner 11-29); when live rows already work on a script of that drama, they move to that group instead.
- * @param {object} ctx Request context; its viewer is recorded as the row's maker.
+ * their group (owner 11-29); live rows that already work on the drama move to that group instead (跟着换到新组), each
+ * move a logged change by whoever handed it on. A row that cannot move is an error, never a warning: the caller runs
+ * this and the claim in one transaction, so the claim is taken back too and the action can be tried again.
+ * @param {object} ctx Request context; its viewer is recorded as the row's maker and as the one who handed it on.
  * @param {{scriptId:number,title:string,account:string}} input A script of the drama, its title and who holds it now.
  * @returns {{id:number}|null} The new row, or null when rows were already there (moved when the group changed).
  */
@@ -69,15 +92,10 @@ export function taskForClaim(ctx,{scriptId,title,account}){
  const checks={isPerson:id=>ctx.names.members.some(member=>member.id===id),isLead:id=>groups.has(id)};
  const rows=allTasks(ctx.state).filter(task=>task.script&&claimKeyOf(ctx.state,task.script)===key);
  if(rows.length){
-  // The drama changed hands: its rows move to the new holder's group (owner 11-29: 跟着换到新组), each move a logged
-  // change by whoever handed it on; progress comes from the records, so nothing of it is lost.
-  if(group&&groups.has(group))for(const task of rows)if(task.group!==group){
-   try{saveTask(ctx.state,{id:task.id,version:task.version,actor:ctx.me.id,changes:{group},now:ctx.now,checks});}
-   catch(error){if(![400,409].includes(error?.status))throw error;console.warn(JSON.stringify({level:'warn',code:'claim_task_move_refused',task:task.id,reason:String(error.message).slice(0,40)}));}
-  }
+  if(group&&groups.has(group))for(const task of rows)if(task.group!==group)moveTaskRow(ctx,{task,group,checks});
   return null;
  }
- // The claim is already made; a row the table refuses (a title it cannot take) is logged and leaves the claim as it is.
+ // A row the table refuses (a title it cannot take) leaves the claim as it is; the caller logs it.
  try{return createTask(ctx.state,{actor:ctx.me.id,fields:{title:String(title).slice(0,200),script:scriptId,...group&&groups.has(group)?{group}:{}},now:ctx.now,checks});}
  catch(error){if(error?.status!==400)throw error;console.warn(JSON.stringify({level:'warn',code:'claim_task_refused',reason:String(error.message).slice(0,40)}));return null;}
 }

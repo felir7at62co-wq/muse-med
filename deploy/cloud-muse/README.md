@@ -60,12 +60,13 @@ Before a release installs the built plugin instead of `--carry-live=muse-hongguo
 
 ## Standing settings
 
-Two drop-ins beside the release drop-in hold settings the owner chose for this host. Releases never write them, so a rebuilt host needs them installed again before its first release; prepare and check stop when the first is missing.
+Three drop-ins beside the release drop-in hold settings the owner chose for this host. Releases never write them, so a rebuilt host needs them installed again before its first release; prepare and check stop when the first is missing.
 
 | Drop-in | Setting | Why |
 |---|---|---|
 | `machine-ssh.conf` | `Environment=MUSE_MACHINE_SSH_HOSTS=1` | The machine probe lists the SSH host aliases of this host, which the Bots use to reach the owner's Mac (owner, 2026-11-28). |
 | `video-slots.conf` | `Environment=MUSE_VIDEO_SLOTS=8` | Eight concurrent video inspections for the transcription Bots; without it the count follows the host's CPU threads. |
+| `video-prep.conf` | `Environment=MUSE_VIDEO_PREP_DIR=/opt/muse/cloud/state/video-prep` | Where the short-drama presets keep video preprocessing: OCR prepared ahead of the episodes a transcription Bot will read, at most 8 GiB (`prepMaxBytes`) and paused below 10 GiB free (`prepMinFreeBytes`) (owner's choice). Create the directory for `muse-cloud` before the release that installs the drop-in. Without it the presets keep it under the product home; an empty value turns preprocessing off. Rehearsals use a throwaway directory instead. |
 
 ## Keep the service up between releases
 

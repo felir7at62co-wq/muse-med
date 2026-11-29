@@ -307,6 +307,7 @@ YML
       MUSE_STATION_EVENTS_SECRET_FILE|MUSE_STATION_EVENTS_BOT|MUSE_CENTRAL_*) ;;
       HOME|MUSE_HOME|DSH_HOME) setenv+=(--setenv="${kv%%=*}=$TH/home");;
       XDG_CACHE_HOME) setenv+=(--setenv="XDG_CACHE_HOME=$TH/cache");;
+      MUSE_VIDEO_PREP_DIR) setenv+=(--setenv="MUSE_VIDEO_PREP_DIR=$TH/video-prep");;
       MUSE_CLOUD_RELEASE) setenv+=(--setenv="MUSE_CLOUD_RELEASE=$RELEASE");;
       *) setenv+=(--setenv="$kv");;
     esac

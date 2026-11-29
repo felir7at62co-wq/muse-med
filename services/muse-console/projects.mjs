@@ -63,8 +63,11 @@ export function scriptOfProject(state,name){
  * @param {{scope:Scope,state?:import('node:sqlite').DatabaseSync|null,opens?:(project:{name:string,creator:string|null})=>boolean}} options Viewer scope, the state database for scripts and who opens which project (required unless the scope sees everything).
  * @returns {{connected:boolean,projects:object[],unassigned:{members:string[],fen:number,unpriced:number,lastAt:number|null}|null}} Projects with members (most jobs first), counts by purpose, video episodes, last activity and visible money in fen.
  */
-// The account of each project's first record: the project belongs to its department.
-const creatorsOf=db=>new Map(db.prepare('SELECT project,account_id,min(started_at) first FROM generations WHERE project IS NOT NULL GROUP BY project').all().map(row=>[row.project,row.account_id]));
+// The account of each project's first record: earliest start, then lowest id. The list and the page read the same
+// subquery, so a project the list shows is one the page opens.
+const FIRST_RECORD=`SELECT project,account_id FROM (SELECT project,account_id,ROW_NUMBER() OVER (PARTITION BY project ORDER BY started_at,id) AS n FROM generations WHERE project IS NOT NULL) WHERE n=1`;
+const creatorsOf=db=>new Map(db.prepare(FIRST_RECORD).all().map(row=>[row.project,row.account_id]));
+const creatorOf=(db,project)=>db.prepare(`${FIRST_RECORD} AND project=?`).get(project)?.account_id??null;
 const opener=(scope,opens)=>{
  if(scope.all)return ()=>true;
  if(typeof opens!=='function')throw new TypeError('opens is required for a viewer who does not see everything');
@@ -110,7 +113,7 @@ export function projectDetail(db,name,{scope,state=null,opens=null}){
  const may=opener(scope,opens);
  const rows=db.prepare('SELECT id,account_id,kind,provider,model,status,purpose,episode,prompt_preview,units_json,cost_fen,cost_state,outputs_json,error_kind,started_at,finished_at FROM generations WHERE project=? ORDER BY started_at DESC LIMIT ?').all(name,SCAN);
  if(!rows.length)return null;
- const creator=db.prepare('SELECT account_id FROM generations WHERE project=? ORDER BY started_at,id LIMIT 1').get(name)?.account_id??null;
+ const creator=creatorOf(db,name);
  if(!may({name,creator}))return null;
  const members=new Map(),images={asset:[],shot:[],poster:[],other:[]},episodes=new Map(),spend=new Map();
  let assets=0,videos=0;

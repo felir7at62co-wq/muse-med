@@ -12,6 +12,7 @@
  * Stages are computed by the system from the script library and the generation records (`refreshStages`) and logged
  * with `via` 'system'; they cannot be undone.
  */
+import {transaction} from './state.mjs';
 
 /** The three tag sets and their names. */
 export const TAG_SETS={sheet:'分表',style:'风格',rights:'小说版权'};
@@ -150,12 +151,6 @@ export function groupNames(db,leads,nameOf){
 const nextBatch=db=>Number(db.prepare('SELECT coalesce(max(batch),0)+1 n FROM task_log').get().n);
 const writeLog=(db,{batch,at,actor,via,task=null,set=null,kind,field=null,before,after,note=null,refs=null})=>db.prepare('INSERT INTO task_log(batch,at,actor,via,task_id,tag_set,kind,field,before_json,after_json,note,refs_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
  .run(batch,at,actor,via,task,set,kind,field,before===undefined?null:JSON.stringify(before),after===undefined?null:JSON.stringify(after),note,refs?JSON.stringify(refs):null);
-function transaction(db,run){
- const own=!db.isTransaction;
- if(own)db.exec('BEGIN IMMEDIATE');
- try{const result=run();if(own)db.exec('COMMIT');return result;}
- catch(error){if(own&&db.isTransaction)db.exec('ROLLBACK');throw error;}
-}
 const setColumn=(db,id,field,value,bump=true)=>db.prepare(`UPDATE tasks SET ${COLUMNS[field]}=?${bump?',version=version+1':''} WHERE id=?`).run(stored(field,value),id);
 
 /**

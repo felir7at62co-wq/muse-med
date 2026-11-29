@@ -196,6 +196,14 @@ export class DouyinSearchBudget {
   }
 
   /**
+   * The stop switch as a refusal, for a path that answers without calling DTK, such as a cached page.
+   * @returns The stop refusal, or null while searches may run.
+   */
+  stopRefusal(): DouyinSearchError | null {
+    return this.#stopped ? new DouyinSearchError('管理员已暂停抖音搜索', 503, 'SEARCH_STOPPED') : null;
+  }
+
+  /**
    * Reads one DTK endpoint; a search is refused before it reaches DTK while over budget or stopped.
    * @param path Path under `/api/v1/douyin/`.
    * @param query Query parameters for that endpoint.
@@ -203,7 +211,8 @@ export class DouyinSearchBudget {
   async read(path: string, query: Record<string, string>): Promise<unknown> {
     if (!path.startsWith('search/')) return this.reader.read(path, query);
     const { lastHour, lastDay } = this.state();
-    if (this.#stopped) throw new DouyinSearchError('管理员已暂停抖音搜索', 503, 'SEARCH_STOPPED');
+    const stopped = this.stopRefusal();
+    if (stopped !== null) throw stopped;
     if (lastHour >= this.#perHour) throw new DouyinSearchError(`抖音搜索已达每小时 ${this.#perHour} 次的上限，请稍后再试`, 429, 'SEARCH_BUDGET');
     if (lastDay >= this.#perDay) throw new DouyinSearchError(`抖音搜索已达每天 ${this.#perDay} 次的上限，请明天再试`, 429, 'SEARCH_BUDGET');
     this.#starts.push(this.#now());
@@ -373,19 +382,23 @@ export class DouyinSearchService {
   readonly #now: () => number;
 
   readonly #cache: DouyinSearchCache | undefined;
+  readonly #refuseSearch: (() => Promise<DouyinSearchError | null>) | undefined;
 
   /**
    * @param reader - Budgeted DTK reads behind the account pause.
    * @param findHongguo - Looks up this station's Hongguo works by title key.
-   * @param options - Per-member and station-wide limits, the clock, and the search-page cache.
+   * @param options - Per-member and station-wide limits, the clock, the search-page cache, and the pause and stop
+   * refusal checked before any cached page is answered.
    */
   constructor(readonly reader: Pick<DtkReader, 'read'>, readonly findHongguo: (keys: readonly string[], key: (title: string) => string) => Promise<ReadonlyMap<string, Work>>, options: {
     perMinute?: number; maxInFlight?: number; now?: () => number; cache?: DouyinSearchCache;
+    refuseSearch?: () => Promise<DouyinSearchError | null>;
   } = {}) {
     this.#perMinute = options.perMinute ?? 20;
     this.#maxInFlight = options.maxInFlight ?? 4;
     this.#now = options.now ?? Date.now;
     this.#cache = options.cache;
+    this.#refuseSearch = options.refuseSearch;
   }
 
   async #admit<T>(member: string, work: () => Promise<T>): Promise<T> {
@@ -431,14 +444,20 @@ export class DouyinSearchService {
    * @param query - Query parameters, without the cursor.
    * @param cursor - Cursor of the requested page, when it is not the first.
    * @returns The page and when it was observed.
+   * @throws DouyinSearchError when the account is paused or the administrator stopped searches, before the cache is
+   * read, so a page the cache still holds is not shown first.
    */
   async #cached(path: string, query: Record<string, string>, cursor: string | undefined): Promise<{ data: unknown; observedAt: string; cached: boolean }> {
+    const refusal = await this.#refuseSearch?.();
+    if (refusal) throw refusal;
     const words = DouyinSearchService.#normalized(query.keyword ?? query.mix_id ?? '');
-    const key = [path, words, DouyinSearchService.#normalized(cursor ?? '')].join('\n');
+    // A cursor is opaque and case-sensitive, so it is kept exactly rather than folded like search words.
+    const key = [path, words, cursor ?? ''].join('\n');
     const hit = await this.#cache?.get(key);
     if (hit) return { data: hit.data, observedAt: hit.observedAt, cached: true };
     const data = await this.reader.read(path, query);
-    // Only a successful page is kept: a refusal may say nothing about the next attempt.
+    // Only a page this service can read is kept: a bad answer must not be served from the cache for a day.
+    DouyinSearchService.#page(data);
     const observedAt = await this.#cache?.put(key, data) ?? new Date(this.#now()).toISOString();
     return { data, observedAt, cached: false };
   }

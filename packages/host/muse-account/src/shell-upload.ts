@@ -163,9 +163,10 @@ const MARKED = [
   /(?<!\d)(\d{1,4})\s*[集话話]/u,
 ]
 // A date a video name carries: 2026-11-28, 2026.11.28, 2026_11_28, 2026年11月28日, 20261128, or the year alone.
-// Matched whole and before anything else, because its parts would otherwise read as an episode.
-const DATE = new RegExp('(?<!\\d)(?:19|20)\\d{2}(?:\\s*[-._年]\\s*(?:0?[1-9]|1[0-2])'
-  + '(?:\\s*[-._月]\\s*(?:0?[1-9]|[12]\\d|3[01])\\s*日?)?|(?:0[1-9]|1[0-2])(?:[01]\\d|3[01])|\\d{4})?(?!\\d)', 'gu')
+// Matched whole, because its parts would otherwise read as an episode. A 19xx or 20xx on either side of a resolution's x
+// (1920 in 1080x1920, 2020 in 1080 x 2020) is half of that resolution, not a year, so it is left for NOT_EPISODE.
+const DATE = new RegExp('(?<!\\d)(?<!\\d\\s*[xX×*]\\s*)(?:19|20)\\d{2}(?:\\s*[-._年]\\s*(?:0?[1-9]|1[0-2])'
+  + '(?:\\s*[-._月]\\s*(?:0?[1-9]|[12]\\d|3[01])\\s*日?)?|(?:0[1-9]|1[0-2])(?:[01]\\d|3[01])|\\d{4})?(?!\\d)(?!\\s*[xX×*]\\s*\\d)', 'gu')
 // Numbers a video name carries that are not its episode: resolution, version, codec and frame rate.
 const NOT_EPISODE = new RegExp('(?<![A-Za-z0-9])(?:\\d{3,4}\\s*[pPiI]|[1-8]\\s*[kK]|\\d{3,4}\\s*[xX×*]\\s*\\d{3,4}'
   // A frame rate is written 60fps, 60 fps, 60帧, 60 帧 or 60帧/秒.
@@ -175,7 +176,8 @@ const NOT_EPISODE = new RegExp('(?<![A-Za-z0-9])(?:\\d{3,4}\\s*[pPiI]|[1-8]\\s*[
 // An episode named outright; with `loose`, also the one number left once resolution, version and date are taken out.
 // A name that names two different episodes (a file of two episodes joined) names none.
 function episodeOf(stem: string, loose: boolean): number | null {
-  // A date is removed first: 「2026-11-28」 would otherwise read as its last number.
+  // The date goes first: a year written straight after a resolution or a frame rate (1080p2026, 60帧2026) would otherwise
+  // keep NOT_EPISODE from seeing where that ends.
   const dated = stem.replace(DATE, ' ').replace(NOT_EPISODE, ' ')
   for (const pattern of MARKED) {
     const named = new Set([...stem.matchAll(new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`))]
@@ -693,6 +695,11 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
           target.notes.push(`剧名以剧壳里的为准：《${target.drama.title}》；title 只在新建时用。`)
         const plan = await planFiles(target, record, items, signal)
         const view = planView(target, plan, skipped, me.name)
+        // A dry run writes nothing, the folder's record included: it only says where the record would move.
+        if (args.dry_run === true && target.kind === 'existing' && plan.send.length === 0) {
+          return { state: 'plan', ...view, notes: ['这个文件夹的文件剧壳里都有了，没有要传的。',
+            ...target.rebind ? [`去掉 dry_run 再调一次，上传记录会改指第 ${target.id} 号剧，不弹卡片，也不传文件。`] : []] }
+        }
         // Nothing to send: the folder's record still moves to this drama, so the next call does not fall back to an older one.
         if (target.kind === 'existing' && plan.send.length === 0) {
           const notes = ['这个文件夹的文件剧壳里都有了。']

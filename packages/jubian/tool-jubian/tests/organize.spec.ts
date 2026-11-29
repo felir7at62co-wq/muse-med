@@ -183,6 +183,21 @@ describe('organizeMethod', () => {
       { naming: NAMING, indexPath: join('..', 'escaped.md') })).rejects.toThrow(/索引路径/)
   })
 
+  it('names the index path, the filesystem code and the recovery when the index cannot be written', async () => {
+    await writeFile(join(project, 'assets_manifest.json'), JSON.stringify(manifest()), 'utf8')
+    // A file where the index directory belongs: every write beneath it fails with a real errno.
+    await writeFile(join(project, 'blocked'), 'not a directory', 'utf8')
+    const { client } = stubClient()
+    const failure = await organizeMethod(client, { script_id: 2708, project_dir: project },
+      { naming: NAMING, indexPath: join('blocked', 'asset-index.md') }).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ name: 'JubianError', code: 'CONTRACT_CHANGED' })
+    const detail = (failure as { detail?: string }).detail ?? ''
+    expect(detail).toContain(join(project, 'blocked', 'asset-index.md'))
+    expect(detail).toMatch(/ENOTDIR|EEXIST|EACCES|EROFS/)
+    expect(detail).toContain('assetIndexPath')
+    expect(detail).toContain('远端资产没有被改动')
+  })
+
   it('renders an empty audit without inventing findings', async () => {
     await writeFile(join(project, 'assets_manifest.json'), JSON.stringify(manifest({ items: [
       { type: 'character', name: '陆沉舟', episodes: ['05'], jubian_asset_id: 125204, official: true },

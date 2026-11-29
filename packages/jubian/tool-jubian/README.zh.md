@@ -153,6 +153,7 @@ Host 消费者可通过 `registerContextReviewer`，将纯同步建议追加到�
 | `nameSeparator` | `｜` | 由 `episode` 参数组合出来的名字里，各段之间的分隔符 |
 | `seriesLabel` | `全剧` | 服务全剧的资产的集号 token；调用方把它当作 `episode` 原样传入 |
 | `assetIndexPath` | `_probe/asset-index.md` | `jubian_organize` 写索引的位置，相对于项目目录 |
+| `assetNameMaxChars` | 未设置 | `jubian_asset` 的 `register`、`image_generate`、`rename` 与 `create_folder` 接受的最长资产名或文件夹名，范围 1..200，按 UTF-16 字符计。未设置则不设上限 |
 
 `nameSeparator` 或 `seriesLabel` 为空白会让挂载失败：用它们组合出来的名字无法再切回各段。
 
@@ -272,7 +273,7 @@ inherited process environment (read-only, highest)
 - `jubian_catalog` 读取某一任务类型的账户模型目录（`task_type` 1 视频、2 图片、10 去字幕）、用 `standard_id` 读取单个计价标准、用 `script_id` 读取剧本身份，以及它的分集分页。
 - `jubian_character_reference_authorize` 仅在普通 Muse 会话中显示。它核对当前项目、角色与待审核图，再直接请已登录用户声明本人委托生成并上传、拥有本项目一次衍生生图权利；不会批准公共库使用或发出付费请求。
 - `jubian_find` 在调用方的画布项目（`mine`，`GET /aigc/script/list`）或可认领池（`pool`，`GET /script/center/pool/list`）中定位剧本。工具统一空白和大小写，再用 `name` 子串匹配剧本名与原稿名，不支持拼音、别名或模糊匹配。省略 `name` 时只列请求的起始页。按名称查询从 `page_num` 连续读取，直到覆盖 `total`、遇到空页或达到 `scan_page_limit`；`page_size` 限制每次请求。`complete: false` 表示扫描未覆盖总数；`truncated: true` 独立表示匹配结果被输出条数上限截断。`scanned_pages` 和 `returned` 分别记录请求页数与返回匹配数。`status` 是仅供 `pool` 使用的提供方状态字符串；`production_type` 与 `share_target_type` 是仅供 `mine` 使用的提供方整数编码，原样转发为 `productionType` 与 `shareTargetType`，无默认值。两者分别为 `0` 和 `1` 时查询漫剧项目。过滤项用于错误的 scope 会被拒绝。查询免费，不改远端状态、不需要幂等键、不写账本、不检查预算、不重试。无法识别的响应抛出 `CONTRACT_CHANGED`，不会当作空结果。
-- `jubian_asset` 读取单个资产、项目资产分页、已确认的主体设定材质，或某个资产的生成图 URL。`confirm_casting` 接受的是生成材质 ID——不是父资产，也不是任务 ID——并让该材质被本次制作采用。`remove` 发出 `DELETE /aigc/asset/removeAsset/{assetId}?scriptId=<id>&isParent=1`：父资产与其媒体版本被移除，引用它的镜头匹配不会因此重建，已生成的视频也不会重新生成。取消一次选用决定是另一个动作；`remove` 不是它。`upload_reference` 接受本地 `image_path`，检查两条边是否都是 16 的倍数（提供方图片流水线要求的那条规则），上传到实时前端 bundle 配置的目的地，并返回资产请求或 `image_generate` 的 `references` 所需的 `materialUrl`/`materialType`/`sortOrder` 条目。它不收费、不创建任务，但确实会向提供方对象存储写入一个对象。三个资产库写方法见下文「组织资产库」。
+- `jubian_asset` 读取单个资产、项目资产分页（并说明这一页是否就是整个项目）、已确认的主体设定材质，或某个资产的生成图 URL。`confirm_casting` 接受的是生成材质 ID——不是父资产，也不是任务 ID——并让该材质被本次制作采用。`remove` 发出 `DELETE /aigc/asset/removeAsset/{assetId}?scriptId=<id>&isParent=1`：父资产与其媒体版本被移除，引用它的镜头匹配不会因此重建，已生成的视频也不会重新生成。取消一次选用决定是另一个动作；`remove` 不是它。`upload_reference` 接受本地 `image_path`，检查两条边是否都是 16 的倍数（提供方图片流水线要求的那条规则），上传到实时前端 bundle 配置的目的地，并返回资产请求或 `image_generate` 的 `references` 所需的 `materialUrl`/`materialType`/`sortOrder` 条目。它不收费、不创建任务，但确实会向提供方对象存储写入一个对象。三个资产库写方法见下文「组织资产库」。
 - `jubian_organize` 为一个项目建立一份只读视图：每一集用到哪些角色、场景与道具，各自远端的标识与状态；命名审计；类别审计；以及个人资产库每个类别的文件夹树。它不改动任何远端，只写一个本地索引文件。详见下文「组织视图」。
 - `jubian_storyboard` 无需模型设置或本地项目文件即可列出项目分镜身份、读取单个分镜、用调用方给出的完整请求体新建分镜、保存而不生成、提交生成，或擦除烧录字幕。`generate` 使用下文的分镜原生预览与提交流程，不再有独立的直接生成路径。`erase_subtitle` 需要任务 ID、视频画面尺寸和一个明确的 `model_id`：`quzimuToB`（区域性——擦除矩形按提供方对画面的默认比例推导，所以 `subtitle_box` 可选且通常省略）或 `ark-erase-video-subtitle-pro`（自动，不接受 `subtitle_box`）。它没有默认模型，所以省略 `model_id` 的调用方会被告知缺哪个参数，而不是被替它挑一个。项目、分集与源身份从任务及其子结果读取，因此不需要 `script_id`。三个分镜原生方法见下文「主体视频的分镜原生通道」一节。
 
@@ -352,9 +353,9 @@ EP05-P3-sb12-去字幕
 
 `asset_scope_type` 是 `1` 团队资产、`2` 个人资产；`root_category_type` 是 `1`/`2`/`3` 对应角色/场景/道具——与 `assetType` 同一套编号。不给 `parent_id` 时文件夹建在库根下；库根自己的 ID 就是类别数字，这也正是控制台传的值。要移出所有文件夹，就把同一个数字当作 `target_folder_id`。
 
-两种拒绝在本地、在任何请求发出之前就定下来：同级已有同名文件夹会返回 `folder_exists` 与那个文件夹的 ID；`target_folder_id` 不在该库的文件夹树里会返回 `target_folder_missing`。至于提供方自己对改名或移动的拒绝，会以下面某个稳定失败码到达——传输层刻意不让提供方的文本进入结果。
+两种拒绝在本地、在任何请求发出之前就定下来：同级已有同名文件夹会返回 `folder_exists` 与那个文件夹的 ID；`target_folder_id` 不在该库的文件夹树里会返回 `target_folder_missing`。至于提供方自己对改名或移动的拒绝，会以下面某个稳定失败码到达——传输层刻意不让提供方的文本进入结果。其中 `PERMISSION_DENIED` 按「资产属于别人」解释，而不是当成临时故障：资产读取与材质读取都不提供创建者字段，所以说明里点名试过的是哪个 `material_id`，说明该资产很可能是另一个账号创建的、只有创建它的账号能改，并交代账本保留它已经记下的结论。
 
-这三个方法都不动图片、不动 ID、不换类别。改名改的是人读到的字；它不会把资产在控制台的角色/场景/道具页签之间搬——只有按正确 `assetType` 重新生成才能做到。
+这三个方法都不动图片、不动 ID、不换类别。改名改的是人读到的字；它不会把资产在控制台的角色/场景/道具页签之间搬——只有按正确 `assetType` 重新生成才能做到。配了 `assetNameMaxChars` 时，`register`、`image_generate`、`rename` 与 `create_folder` 会在任何请求发出前拒绝超长名字，失败信息给出计得的字符数、上限，以及本次没有创建任何东西。默认不设上限：提供方自己的长度限制从这里观察不到，凭空定一个反而会拒掉现在能用的名字。
 
 ### 组织视图
 
@@ -378,6 +379,8 @@ GET /aigc/assetFolder/tree?assetScopeType=2&rootCategoryType=1|2|3
 - `category_mismatches`——提供方 `assetType` 与清单声明或自身名字声明（名字里的 场景/道具 段、`scene_`/`prop_` 前缀、日/夜 场次标记）不一致的资产。那 77 个场景与 21 个道具按 `assetType` 1 建出来的资产就在这张表里。
 
 这里没有任何自动动作。想把任一张表变成行动，用 `rename`、`create_folder` 与 `move`——并且先问用户，因为这些是人正在读的名字与位置。
+
+这个工具唯一自己写的是索引文件。文件系统拒绝写入时——项目目录只读、磁盘写满、路径其实不是目录——调用会以 `CONTRACT_CHANGED` 失败，说明里点名索引路径、errno 错误码和两条恢复办法：把项目目录改成可写，或用 `assetIndexPath` 在项目内换一个可写位置。走到这一步时远端资产已经读完，不会重新读取，远端也没有任何改动。
 
 ### 按范围配置模型
 

@@ -32,7 +32,7 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { JUBIAN_TOKEN_REF, configuredJubianClient, JubianLedger, readProjectBudget, updateProjectBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
+import { JUBIAN_TOKEN_REF, JubianError, configuredJubianClient, JubianLedger, readProjectBudget, updateProjectBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 import { museVoiceCoordinator } from './voice-coordination.ts'
 import { budgetApproval, budgetCents, JubianBudgets } from './budget.ts'
 import { assertNewNativeDispatchAllowed, reconcileRecordedVideo, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
@@ -50,7 +50,7 @@ import { seriesBudgetLimit } from './budget-settings.ts'
 import { JubianImageRoutes, pinnedImageSelection } from './image.ts'
 import { resolveImageReferenceScanOptions } from './image-continuity.ts'
 import type { ImageRouteConfig } from './image.ts'
-import { ASSET_CATEGORIES, resolveNaming } from './naming.ts'
+import { ASSET_CATEGORIES, resolveAssetNameLimit, resolveNaming } from './naming.ts'
 import type { Naming } from './naming.ts'
 import { organizeMethod } from './organize.ts'
 import { modelMethod } from './model-settings.ts'
@@ -238,6 +238,15 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
    * defaults to `_probe/asset-index.md`.
    */
   assetIndexPath?: string
+  /**
+   * Longest asset or folder name this deployment accepts, counted in UTF-16
+   * characters, within 1..200. Absent enforces no ceiling: the provider truncates
+   * an over-long name inside its own database without telling the tool, and no
+   * measured provider limit exists here, so a Host that needs the check sets it.
+   * The checked writes are `jubian_asset` `register` and `image_generate`, and
+   * `jubian_asset` `rename` and `create_folder`.
+   */
+  assetNameMaxChars?: number
 }
 
 /** The one sentence every write method's description carries. */
@@ -725,6 +734,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const promptRiskReview = resolvePromptRiskReview(config.promptRiskReview)
   const audioReferenceScan = resolveAudioReferenceScanOptions(config)
   const assetRegistrationScan = resolveAssetRegistrationScanOptions(config)
+  const assetNameLimit = resolveAssetNameLimit(config)
   const videoSources = resolveVideoSourceOptions(config)
   ctx.plugin(JubianToken)
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
@@ -1182,7 +1192,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         const bridge = await characterReferenceBridge(exec.agent)
         return await bridge.upload(exec.agent.session, characterReferenceUploadRequest(input), exec.signal)
       }
-      return await assetMethod(client, ledger, input, { naming, audioReferenceScan, assetRegistrationScan, voiceCoordinator })
+      return await assetMethod(client, ledger, input, { naming, audioReferenceScan, assetRegistrationScan, voiceCoordinator,
+        ...(assetNameLimit === undefined ? {} : { assetNameLimit }) })
     })(args),
   }))
 
@@ -1437,17 +1448,29 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         } catch (error) {
           if (!(error instanceof GenerationWatchOwnershipConflict) && !(error instanceof GenerationWorkspaceBusy)) throw error
           const original = method === 'submit_video' ? packs[0] : undefined
+          let reconcileFailure: unknown
           if (original !== undefined) {
-            const evidence = await reconcileRecordedVideo(client, ledger,
-              { preview_path: original.previewPath, idempotency_key: original.key }, exec.signal)
-            if (evidence !== undefined) return { ...evidence, put_sent: false }
+            try {
+              const evidence = await reconcileRecordedVideo(client, ledger,
+                { preview_path: original.previewPath, idempotency_key: original.key }, exec.signal)
+              if (evidence !== undefined) return { ...evidence, put_sent: false }
+            } catch (failure) {
+              reconcileFailure = failure
+            }
           }
           if (error instanceof GenerationWatchOwnershipConflict) {
             return ownershipConflictReceipt(error, packs.map(pack => pack.key))
           }
+          // Keep the occupancy that stopped the dispatch as the reported failure and add why the
+          // read-only reconcile could not answer, so a reconcile fault never hides the original cause.
+          // Only the failure category is quoted: provider text and file paths stay out of it.
+          const reconcileNote = reconcileFailure === undefined ? ''
+            : `。只读对账本身也失败了（${reconcileFailure instanceof JubianError ? reconcileFailure.code
+              : reconcileFailure instanceof Error ? reconcileFailure.name : typeof reconcileFailure}），`
+              + '这不代表原任务已提交或未提交，请先用 jubian_storyboard reconcile_video 核对'
           throw new Error(error.message + `。本次未发出生成 PUT，也没有产生费用（已等待 ${String(Math.round(leaseWait.leaseWaitMs / 1000))} 秒，占用方仍未释放）。`
             + '已有意图请用 jubian_storyboard reconcile_video，传项目目录与每项原始 key 只读核对；'
-            + '新任务请等占用这次工作区的自动续跑结束后，用同一个 key 重新提交。', { cause: error })
+            + '新任务请等占用这次工作区的自动续跑结束后，用同一个 key 重新提交。' + reconcileNote, { cause: error })
         }
         if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
         try {

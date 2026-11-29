@@ -524,7 +524,7 @@ test('the reserve board reads what the page reads, and only when the station is 
 
 // Every ability the shipped console offers: all three sources connected, an owner's reach.
 const allAbilities=()=>abilitiesFor({manage:true,readsScripts:true,role:'owner',
- sources:{connectors:{},computers:{},data:{}}});// Every page, form and JSON route server.mjs and answers.mjs answer, from their own source text.
+ sources:{connectors:{},computers:{},data:{},characters:{}}});// Every page, form and JSON route server.mjs and answers.mjs answer, from their own source text.
 function consoleRoutes(){
  const read=name=>readFileSync(new URL('./'+name,import.meta.url),'utf8');
  const routes=new Set();
@@ -553,4 +553,15 @@ test('the table answers through the console context, not through a second permis
   assert.equal(STATUS.conflict,409);
   assert.equal(ctx.scope.role,'admin');
  } finally{await app.close();stub.server.close();}
+});
+
+test('assets.characters reads the reference library only when it is connected, and gives image addresses',async()=>{
+ assert.equal(abilitiesFor({manage:false,readsScripts:false,role:'member',sources:{}}).has('assets.characters'),false);
+ const asked=[];
+ const characters={page:async(collection,options)=>{asked.push([collection,options]);return {items:[{id:'a1',imageKey:'assets/reference/characters/stylized/urban/urban/a1/a1.png',style:'写实',category:null,era:[],gender:null,appearance:['长发'],tags:[]}],total:1,from:0,next:null,truncated:false};}};
+ const list=abilitiesFor({manage:false,readsScripts:false,role:'member',sources:{characters}});
+ const answer=await list.get('assets.characters').run({sources:{characters}},{collection:'urban',from:-3});
+ assert.deepEqual(asked,[['urban',{from:0,limit:24}]]);
+ assert.equal(answer.items[0].image,'https://muse.tos-cn-beijing.volces.com/assets/reference/characters/stylized/urban/urban/a1/a1.png');
+ assert.equal(answer.total,1);
 });

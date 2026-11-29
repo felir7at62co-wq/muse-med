@@ -213,6 +213,11 @@ interface SaveBody {
 }
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+/** What the card is told when the chosen 剪映 draft root is no longer a folder it can write in. */
+const DRAFT_ROOT_GONE = '剪映草稿文件夹找不到了，可能被移动或删除了；请重新选择草稿文件夹'
+/** Whether a failure says the path is not there: a folder that was moved or deleted after it was chosen. */
+const missingPath = (error: unknown): boolean => typeof error === 'object' && error !== null && 'code' in error
+  && (error.code === 'ENOENT' || error.code === 'ENOTDIR')
 const json = (value: unknown, status = 200): Response => Response.json(value, { status, headers: NO_STORE })
 const refuse = (status: number, message: string): Response => json({ error: message }, status)
 
@@ -564,12 +569,19 @@ export function registerCard(scope: CardScope, config: Config): void {
     if (make === undefined) return refuse(404, '这里不能出剪映草稿')
     try {
       const { saved } = await saveInTurn(project, body?.cut, body?.base)
-      const draftsDir = await scope.draftsRoot(request.signal)
+      let draftsDir: string | undefined
+      try {
+        draftsDir = await scope.draftsRoot(request.signal)
+      } catch (error) {
+        // Reading the setting itself stats the folder, so one that was moved or deleted fails there, before the check below.
+        if (!missingPath(error)) throw error
+        return json({ error: DRAFT_ROOT_GONE, needsDraftsRoot: true, revision: saved.revision }, 409)
+      }
       if (draftsDir === undefined) return json({ error: '还没有设置剪映草稿文件夹', needsDraftsRoot: true, revision: saved.revision }, 409)
       // A folder that was moved or deleted after it was chosen is not a place to write into: the builder would fail with a raw path.
       const here = await stat(draftsDir).catch(() => undefined)
       if (here === undefined || !here.isDirectory()) {
-        return json({ error: '剪映草稿文件夹找不到了，可能被移动或删除了；请重新选择草稿文件夹', needsDraftsRoot: true, revision: saved.revision }, 409)
+        return json({ error: DRAFT_ROOT_GONE, needsDraftsRoot: true, revision: saved.revision }, 409)
       }
       const signal = AbortSignal.any([request.signal, stopped.signal])
       return json({ ...await make({ project, cut: saved, draftsDir }, signal), revision: saved.revision })
@@ -585,11 +597,15 @@ export function registerCard(scope: CardScope, config: Config): void {
     const file = await realpath(resolve(project, path)).catch(() => undefined)
     if (file === undefined) return refuse(404, 'not found')
     if (/^ep\d{2,}-cut\.mp4$/u.test(file.split(/[\\/]/u).pop() ?? '') && isInside(join(project, 'exports', 'cut'), file)) return file
-    const drafts = await scope.draftsRoot(signal)
+    // A draft root that was moved or deleted fails where the setting is read; a video of the project still opens without one.
+    const drafts = await scope.draftsRoot(signal).catch((error: unknown) => {
+      if (missingPath(error)) return undefined
+      throw error
+    })
     const root = drafts === undefined ? undefined : await realpath(drafts).catch(() => undefined)
     if (root !== undefined && file !== root && isInside(root, file) && (await stat(file)).isDirectory()) return file
     // A draft cannot be opened once its folder is gone, and the card should say that rather than refuse the file as foreign.
-    if (drafts !== undefined && root === undefined) return refuse(409, '剪映草稿文件夹找不到了，可能被移动或删除了；请重新选择草稿文件夹')
+    if (drafts !== undefined && root === undefined) return refuse(409, DRAFT_ROOT_GONE)
     return refuse(403, '卡片只打开自己导出的视频和剪映草稿')
   }
   route('/api/muse-cut/open', ['POST'], async (request) => {

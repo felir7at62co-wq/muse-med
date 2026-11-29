@@ -108,9 +108,9 @@
 | `GET /api/douyin/search?type=posts\|accounts&q=&cursor=` | 一页作品（`DouyinPost`，含合集 `mix` 与红果匹配 `hongguo`）或账号（`DouyinAccount`）。`q` 为 1–100 字；`cursor` 原样传回上一页的值，`hasMore` 为假时没有下一页。每页带 `cached`（是否来自缓存）和 `observedAt`（这一页从抖音读到的时间）。 |
 | `GET /api/douyin/mix?id=&cursor=` | 一个合集的作品，按作者排的顺序，每页 20 条。 |
 
-作品搜索、账号搜索和合集的成功页按（搜索类型、规范化后的搜索词或合集编号、翻页位置）在数据库表 `douyin_search_cache` 里保留 `MUSE_DATA_DOUYIN_SEARCH_CACHE_HOURS`（默认 24）小时：搜索词按全角半角、大小写和连续空白规范化后比较。命中缓存的请求不发往 DTK、不占整站搜索额度，但仍计入成员每分钟次数。失败的搜索不缓存。
+作品搜索、账号搜索和合集的成功页按（搜索类型、规范化后的搜索词或合集编号、原样的翻页位置）在数据库表 `douyin_search_cache` 里保留 `MUSE_DATA_DOUYIN_SEARCH_CACHE_HOURS`（默认 24）小时：搜索词按全角半角、大小写和连续空白规范化后比较，翻页位置是不透明值，按原样比较。命中缓存的请求不发往 DTK、不占整站搜索额度，但仍计入成员每分钟次数。账号因验证暂停或管理员停止搜索期间，缓存里的页也不返回：数据站先判断暂停和停止、再看缓存，按已暂停回答，不显示旧结果；额度用完但没停止时，缓存照常回答。失败的搜索和数据站解析不了的页不缓存。
 
-搜索词无效返回 400；每个成员每分钟超过 20 次或同时进行的搜索超过 4 个返回 429；超出整站每小时或每天额度返回 429，`code: "SEARCH_BUDGET"`；管理员暂停搜索返回 503，`code: "SEARCH_STOPPED"`；账号因抖音要求验证而暂停返回 503，`code: "SEARCH_PAUSED"` 并带 `resumeAt`（几点恢复），这一次不会换账号重试；DTK 连不上返回 503；排队超过一分钟返回 504；其他上游失败返回 502。错误正文为固定中文提示 `error`，不转发上游内容。
+搜索词无效返回 400；每个成员每分钟超过 20 次或同时进行的搜索超过 4 个返回 429；超出整站每小时或每天额度返回 429，`code: "SEARCH_BUDGET"`；管理员暂停搜索返回 503，`code: "SEARCH_STOPPED"`；账号因抖音要求验证而暂停返回 503，`code: "SEARCH_PAUSED"` 并带 `resumeAt`（几点恢复），这一次不会换账号重试；账号记录损坏、需要管理员修复返回 503，`code: "SEARCH_IDENTITY_INVALID"`；DTK 连不上返回 503；排队超过一分钟返回 504；其他上游失败返回 502。错误正文为固定中文提示 `error`，不转发上游内容。
 
 ### Muse 桌面端
 
@@ -122,8 +122,9 @@
 
 | 方法与路径 | 内容 |
 |---|---|
-| `GET /api/admin/douyin-identity` | 账号状态（`DouyinIdentityList`）：登记了的账号及其状态、没有登记时 DTK 自带轮换的暂停时间、能否管理（`manageable`）和验证后的暂停分钟数 |
-| `POST /api/admin/douyin-identity` | `{ "cookie": "…", "userAgent": "Mozilla/…", "label": "抖音搜索小号" }`，`userAgent` 和 `label` 可省略。数据站请 DTK 先预检、带登录态才保存，保存为保留身份（只服务点名它的请求）；201 返回新状态和 `added: { id, expiresAt }`。再登记一次会替换原来的账号。cookie 和 user-agent 可带 `cookie:` / `user-agent:` 前缀 |
+| `GET /api/admin/douyin-identity` | 账号状态（`DouyinIdentityList`）：登记了的账号及其状态、没有登记时 DTK 自带轮换的暂停时间、能否管理（`manageable`）和验证后的暂停分钟数。保存的记录解析不了时 `damaged: true`，账号和轮换暂停都按 null 显示 |
+| `POST /api/admin/douyin-identity` | `{ "cookie": "…", "userAgent": "Mozilla/…", "label": "抖音搜索小号" }`，`userAgent` 和 `label` 可省略。数据站先读一遍现有记录（损坏时在请 DTK 预检之前就返回 409，不留没人用的身份），再请 DTK 先预检、带登录态才保存，保存为保留身份（只服务点名它的请求）；201 返回新状态和 `added: { id, expiresAt }`，替换原有账号时另带 `previous: { id, dtk }`，旧身份从 DTK 删除没确认时为 `unconfirmed`。cookie 和 user-agent 可带 `cookie:` / `user-agent:` 前缀 |
+| `POST /api/admin/douyin-identity/reset` | 只在保存的记录解析不了时可用：清掉数据站的记录，返回新状态和 `repaired: true`；记录正常时返回 409。DTK 里的身份和 cookie 不受影响，修复后需要重新登记 |
 | `POST /api/admin/douyin-identity/resume` | 提前解除暂停：登记了账号时解除它，否则解除 DTK 自带轮换的暂停 |
 | `POST /api/admin/douyin-identity/check` | 请 DTK 检查这个账号的登录（最多等 90 秒），记下结果 |
 | `DELETE /api/admin/douyin-identity` | 不再用这个账号并请 DTK 删除；返回 `removed: { id, dtk: "deleted" \| "unconfirmed" }`。DTK 没有确认删除时数据站照样不再用它，页面提示运维在 DTK 控制台核对；之后搜索改用 DTK 自带轮换的账号 |

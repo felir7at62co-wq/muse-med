@@ -1,5 +1,5 @@
 /** Reconcile ambiguous free storyboard creation using the original ledger and a complete project listing. */
-import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
+import { JubianError, type JubianClient, type JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { readStoryboard, stableSha256 } from '@deepseek-ai/dsh-jubian-api'
 import { productionRows } from './project-inventory.ts'
 import { bodyHash } from './write.ts'
@@ -58,8 +58,12 @@ export function storyboardCreateReadback(client: JubianClient, ledger: JubianLed
         return unresolved('card_details_differ')
       }
       return { status: 'verified_matching_card', storyboard_id: card.storyboard_id }
-    } catch {
-      return unresolved(signal?.aborted ? 'readback_cancelled' : 'readback_unavailable')
+    } catch (error) {
+      // The reason keeps the failure category so a caller can tell a cancelled read from a
+      // provider or parse failure. Package-authored text only: no provider body reaches here.
+      const detail = error instanceof JubianError ? error.code
+        : error instanceof Error ? error.message.replace(/[\\/][^\s]*/gu, '[path]').slice(0, 80) : typeof error
+      return unresolved(signal?.aborted ? 'readback_cancelled' : `readback_unavailable:${detail}`)
     }
   }
 }

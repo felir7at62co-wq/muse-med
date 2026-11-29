@@ -171,6 +171,32 @@ describe('moveMethod', () => {
   })
 })
 
+describe('the deployment asset-name ceiling', () => {
+  it('refuses an over-long folder name before any request leaves', async () => {
+    const { calls, client } = folderProvider()
+    const failure = await createFolderMethod(client, ledger, { folder_name: 'E'.repeat(12), asset_scope_type: 2,
+      root_category_type: 1, idempotency_key: 'ceiling-folder' }, { assetNameLimit: { maxChars: 10 } })
+      .catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'INVALID_ARGUMENT' })
+    expect(String((failure as { detail?: string }).detail)).toContain('folder_name')
+    expect(calls).toHaveLength(0)
+  })
+
+  it('refuses an over-long rename before the provider sees it, and composes the length it counts', async () => {
+    const { calls, client } = folderProvider()
+    // The composed name 'EP05｜道具｜红包' is 10 characters.
+    const failure = await renameMethod(client, ledger, { material_id: 900, asset_name: '红包', episode: '5',
+      asset_category: '道具', idempotency_key: 'ceiling-rename' }, { assetNameLimit: { maxChars: 9 } })
+      .catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'INVALID_ARGUMENT' })
+    expect(String((failure as { detail?: string }).detail)).toContain('10')
+    const accepted = await renameMethod(client, ledger, { material_id: 901, asset_name: '红包', episode: '5',
+      asset_category: '道具', idempotency_key: 'ceiling-rename-ok' }, { assetNameLimit: { maxChars: 10 } })
+    expect(accepted).toMatchObject({ status: 'renamed', asset_name: 'EP05｜道具｜红包' })
+    expect(calls.map(call => call.path.includes('/aigc/material/reName'))).toEqual([true])
+  })
+})
+
 describe('renameMethod', () => {
   it('sends the name verbatim when the caller names no episode', async () => {
     const { calls, client } = folderProvider()
@@ -179,6 +205,23 @@ describe('renameMethod', () => {
     expect(result).toMatchObject({ sent: true, status: 'renamed', material_id: 900, asset_name: '陆沉舟｜高定西装' })
     expect(calls[0]).toMatchObject({ method: 'PUT', body: { id: 900, assetName: '陆沉舟｜高定西装' } })
     expect(calls[0]!.path).toContain('/aigc/material/reName')
+  })
+
+  it('explains a provider permission refusal as another account owning the material', async () => {
+    const calls: string[] = []
+    const client = new JubianClient({ credential: async () => 'token',
+      fetch: async (url: string | URL | Request) => {
+        calls.push((url as URL).toString())
+        return new Response(JSON.stringify({ code: 403, msg: 'no permission' }))
+      } })
+    const failure = await renameMethod(client, ledger, { material_id: 900, asset_name: '陆沉舟',
+      idempotency_key: 'r-forbidden' }).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ name: 'JubianError', code: 'PERMISSION_DENIED' })
+    const detail = (failure as { detail?: string }).detail ?? ''
+    expect(detail).toContain('material_id=900')
+    expect(detail).toContain('另一个账号创建')
+    expect(detail).toContain('不换 key 重试')
+    expect(calls).toHaveLength(1)
   })
 
   it('composes the conventional name when the caller names an episode and a category', async () => {

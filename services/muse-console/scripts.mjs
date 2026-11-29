@@ -256,8 +256,15 @@ CREATE TABLE IF NOT EXISTS script_versions(script_id INTEGER NOT NULL REFERENCES
  // A drama nobody holds: when it was last given up (its 30 days count from then) and whether it is archived.
  db.exec('CREATE TABLE IF NOT EXISTS script_dramas(drama TEXT PRIMARY KEY,free_since INTEGER,archived_at INTEGER,archived_by TEXT)');
  if(have.has('claim_account')){
+  // Rows of one drama could carry different claims in the earlier build; the drama keeps the first row's claim and every
+  // dropped one is named in the log, so the merge is not silent.
   const move=db.prepare('INSERT OR IGNORE INTO script_claims(drama,account,claimed_at) VALUES(?,?,?)');
-  for(const row of db.prepare('SELECT id,claim_account,claim_at FROM scripts WHERE claim_account IS NOT NULL').all())move.run(claimKeyOf(db,row.id),row.claim_account,row.claim_at??0);
+  const held=db.prepare('SELECT account FROM script_claims WHERE drama=?');
+  for(const row of db.prepare('SELECT id,claim_account,claim_at FROM scripts WHERE claim_account IS NOT NULL').all()){
+   const key=claimKeyOf(db,row.id),kept=held.get(key)?.account;
+   if(kept!==undefined&&kept!==row.claim_account){console.warn(JSON.stringify({level:'warn',code:'claim_merge_dropped',drama:key,kept,dropped:row.claim_account,script:row.id}));continue;}
+   move.run(key,row.claim_account,row.claim_at??0);
+  }
   db.exec('UPDATE scripts SET claim_account=NULL,claim_at=NULL WHERE claim_account IS NOT NULL');
  }
  // Each version: the account that saved it (web edits and Muse hand-ins; folders and imports have none) and the episode
@@ -700,7 +707,8 @@ export function handIn(db,{body,account,accountName,group,canEditAny,now,members
   target=db.prepare('SELECT s.id,s.script_key,s.kind,s.status,o.made_by_account FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id WHERE s.id=?').get(scriptId);
   if(!target)throw Object.assign(Error('script_not_found'),{status:404});
   if(target.status==='final')throw Object.assign(Error('final_locked'),{status:409});
-  // Owner 11-29: its claimant, the claimant's lead, administrators and the owner write; an unclaimed script is claimed first.
+  // Owner 11-29: its claimant, that claimant's own lead, administrators and the owner write; the maker has no say, and
+  // another group's lead never does. An unclaimed script is claimed first.
   const claim=claimOfScript(db,target.id);
   if(!canEditAny&&!claim)throw Object.assign(Error('claim_first'),{status:409});
   if(!canEditAny&&claim.account!==account&&!members.has(claim.account))throw claimFail('claimed_by_other',claim);

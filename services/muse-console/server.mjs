@@ -39,7 +39,8 @@ import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
 import {listProjects,projectDetail,assetPreviews} from './projects.mjs';
-import {projectsBody,projectBody,assetsBody,projectAssetsBody} from './pages/projects.mjs';
+import {projectsBody,projectBody,assetsBody,projectAssetsBody,charactersBody} from './pages/projects.mjs';
+import {createCharacterSource,CHARACTER_PREFIXES} from './characters.mjs';
 import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey} from './scripts.mjs';
 import {scriptsBody,scriptBody,SCRIPTS_CSS} from './pages/scripts.mjs';
 import {tasksSchema,TAG_SETS,saveTask,getTask,logEntries,todayOf,refreshStages} from './tasks.mjs';
@@ -422,7 +423,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     ({claim:()=>claimDrama(ctx,{id}),release:()=>releaseDrama(ctx,{id}),assign:()=>assignDrama(ctx,{id,to:form.get('to')||null}),
      archive:()=>shelveDrama(ctx,{id,archive:true}),restore:()=>shelveDrama(ctx,{id,archive:false})})[claimPath[2]]();
    }catch(error){
-    const notice={claimed_by_other:`这份剧本 ${ctx.names.nameOf(error?.claim?.account)} 在做，没有改。要换人，让组长或管理员改。`,archived:'这部剧已经归档。要做，先请组长、管理员或主人恢复。',claimed:'这部剧有人在做，不能归档。'}[error?.message];
+    const notice={claimed_by_other:`这份剧本 ${ctx.names.nameOf(error?.claim?.account)} 在做，没有改。要换人，让组长或管理员改。`,archived:'这部剧已经归档。要做，先请组长、管理员或主人恢复。',claimed:'这部剧有人在做，不能归档。',
+     claim_row_not_moved:'任务表这一行刚被别人改过，没能跟着换到新组，这次也没有改。请再试一次。'}[error?.message];
     if(error?.status!==409||!notice)throw error;
     scriptPage(res,ctx,getScript(state,id),{notice,code:409});return;
    }
@@ -554,11 +556,17 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const [thumbs,fulls]=await Promise.all([signed(ctx,[...pictures,...strips],'thumb'),signed(ctx,pictures,'full')]);
     picturePage(res,ctx,{active:'projects',title:project.name,body:projectBody({base,project,kind,thumbs,fulls,costWord:costWord(ctx),nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,showAll})});return;
    }
+   if(path==='/assets'&&params.get('tab')==='refs'&&sources.characters){
+    const collection=Object.hasOwn(CHARACTER_PREFIXES,params.get('c')??'')?params.get('c'):'ancient',size=24,from=/^\d{1,6}$/.test(params.get('from')??'')?Number(params.get('from')):0;
+    // A store that cannot be read is one line in the tab; the rest of the page and the other tab keep working.
+    const loaded=await sources.characters.page(collection,{from,limit:size}).catch(error=>{if(error?.name!=='SourceError')throw error;console.error(JSON.stringify({level:'warn',code:'characters_unavailable',reason:error.code}));return null;});
+    picturePage(res,ctx,{active:'assets',title:'人物参考',body:charactersBody({base,collection,page:loaded,size})});return;
+   }
    if(path==='/assets'){
     const data=listProjects(ctx.records(),{scope:ctx.scope,state,opens:projectOpener(ctx)});
     const firsts=assetPreviews(ctx.records(),data.projects.filter(project=>project.counts.assets>0).map(project=>project.name));
     const thumbs=await signed(ctx,[...firsts.values()].flat(),'thumb');
-    picturePage(res,ctx,{active:'assets',title:'资产库',body:assetsBody({base,projects:data.projects,thumbs,firsts,connected:data.connected})});return;
+    picturePage(res,ctx,{active:'assets',title:'资产库',body:assetsBody({base,projects:data.projects,thumbs,firsts,connected:data.connected,withCharacters:!!sources.characters})});return;
    }
    if(path==='/admin'){
     if(!manages(ctx.scope))throw status('administrator_required',403);
@@ -649,6 +657,7 @@ async function main(){
   market:createMarketSource({origin:config.gatewayOrigin,catalogOrigin:config.marketOrigin??config.publicOrigin,cookieName:config.cookieName}),
   computers:createComputersSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   media:createMediaSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
+  characters:createCharacterSource(),
   ...config.connectors?{connectors:createConnectorSource({origin:config.gatewayOrigin,cookieName:config.cookieName})}:{},
  };
  const library=config.scriptsRoot?createFolderLibrary({root:config.scriptsRoot}):null;

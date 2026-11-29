@@ -129,6 +129,47 @@ export class MuseConsoleClient {
   }
 
   /**
+   * The records export as a stream of CSV bytes, read as the page's CSV route writes it.
+   * @param args - The same filters a records read takes.
+   * @returns The response body, already checked to be a CSV answer, and its byte length when it declared one.
+   */
+  async recordsCsv(args: Record<string, unknown>): Promise<{ body: ReadableStream<Uint8Array>; declared?: number }> {
+    const query = new URLSearchParams()
+    for (const [key, value] of Object.entries(args)) {
+      if (value === undefined || value === null) continue
+      query.set(key, typeof value === 'string' ? value : JSON.stringify(value))
+    }
+    const found = query.size === 0 ? '' : `?${query}`
+    let session
+    try { session = await readMuseSession(this.options.sessionFile, this.origin) }
+    catch (_error) { throw new MuseConsoleError('unavailable') }
+    if (session === null) throw new MuseConsoleError('sign-in-required')
+    const token = session.cookie.slice('__Host-muse='.length)
+    const timeout = AbortSignal.timeout(this.options.requestTimeoutMs)
+    let response: Response
+    try {
+      // The route streams rows, so this call takes the body instead of reading it; `accept` asks for the CSV itself.
+      response = await (this.options.fetcher ?? fetch)(new URL(`${this.options.consolePath}/records/csv${found}`, this.origin), {
+        redirect: 'manual', signal: AbortSignal.any([this.stop.signal, timeout]),
+        headers: { 'x-muse-account-token': token, accept: 'text/csv' },
+      })
+    } catch (error) {
+      const timedOut = error instanceof Error && error.name === 'TimeoutError'
+      throw new MuseConsoleError(timedOut ? 'timeout' : 'unavailable')
+    }
+    if (!response.ok || response.body === null) {
+      await response.body?.cancel().catch(() => {})
+      throw new MuseConsoleError(failure(response.status))
+    }
+    if (response.headers.get('content-type')?.split(';')[0]?.trim() !== 'text/csv') {
+      await response.body.cancel().catch(() => {})
+      throw new MuseConsoleError('invalid-response')
+    }
+    const declared = Number(response.headers.get('content-length'))
+    return { body: response.body, ...Number.isSafeInteger(declared) && declared > 0 ? { declared } : {} }
+  }
+
+  /**
    * Perform the plan a preparation returned, after the owner confirmed it on the card.
    * @param token - Token from the preparation.
    * @returns What the console did.

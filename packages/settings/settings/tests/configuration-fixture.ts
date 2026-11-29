@@ -1,5 +1,6 @@
 /** Real profile patches, Loader updates, and consumers of live Config references. */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { onTestFinished } from 'vitest'
@@ -23,7 +24,10 @@ export async function configurationFixture(options: {
 } = {}) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'settings-config-')))
   const dir = join(home, 'profiles', 'test')
-  onTestFinished(() => { rmSync(home, { recursive: true, force: true }) })
+  // A consumer's profile write can outlive the test: ConfigEditor.edit() continues after a dispose that
+  // stopped waiting for it. Removal retries the ENOTEMPTY an entry created mid-walk raises, and stays
+  // asynchronous so that pending write resumes between attempts.
+  onTestFinished(async () => { await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 }) })
   initProfile(dir, ['test-bundle'])
   const bundle = join(dir, 'node_modules', 'test-bundle')
   mkdirSync(bundle, { recursive: true })

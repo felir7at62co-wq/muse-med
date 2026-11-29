@@ -36,6 +36,8 @@ import type { VideoBatchItem, VideoBatchOptions } from './native.ts'
 import { createFolderMethod, moveMethod, renameMethod } from './folders.ts'
 import { composedAssetName, resolveNaming, taskPrefix } from './naming.ts'
 import { ASSET_CATEGORY_TYPES } from './naming.ts'
+import { requireAssetNameLength } from './naming.ts'
+import type { AssetNameLimit } from './naming.ts'
 import type { AssetCategory, Naming } from './naming.ts'
 import { uploadAudioReferenceMethod, uploadReferenceMethod } from './reference.ts'
 import type { ReferenceUploadDeps } from './reference.ts'
@@ -361,6 +363,8 @@ export interface MethodDeps {
   imageCatalogue?: unknown
   /** Naming choices; defaults to the convention's own defaults when omitted. */
   naming?: Naming
+  /** The deployment's asset-name ceiling; absent enforces none. */
+  assetNameLimit?: AssetNameLimit | undefined
   /** Resolved image batch limits. */
   imageBatch?: ImageBatchOptions
   /** Bounded paid storyboard submission after a whole-batch preflight. */
@@ -659,7 +663,7 @@ function stagePrefix(args: MethodArgs, naming: Naming | undefined): string {
 
 /** Resolve the provider's asset category and final name without reading the account catalogue. */
 function imageIdentity(args: Pick<MethodArgs, 'asset_category' | 'asset_type' | 'asset_name' | 'episode'>,
-  naming: Naming): { assetName: string; assetType: number } {
+  naming: Naming, limit?: AssetNameLimit | undefined): { assetName: string; assetType: number } {
   const category = args.asset_category
   const derivedType = category === undefined ? undefined : ASSET_CATEGORY_TYPES[category]
   if (category !== undefined && derivedType === undefined) {
@@ -677,6 +681,7 @@ function imageIdentity(args: Pick<MethodArgs, 'asset_category' | 'asset_type' | 
     ? need(args.asset_name)
     : composedAssetName(args.episode, need(category, 'asset_category'), need(args.asset_name), naming)
   if (!assetName.trim()) throw new JubianError('INVALID_ARGUMENT', 'asset_name')
+  requireAssetNameLength(assetName, limit, 'asset_name')
   return { assetName, assetType }
 }
 
@@ -913,8 +918,14 @@ export async function assetMethod(client: JubianClient, ledger: JubianLedger,
     }
     case 'list': {
       const scriptId = need(args.script_id)
+      const { num, size } = pageSelection(args)
       const result = await client.request({ method: 'GET', path: `/aigc/asset/list?scriptId=${scriptId}&${page(args)}` })
-      return { assets: readAssetList(result.data) }
+      const assets = readAssetList(result.data)
+      const evidence = videoPageEvidence(result.data, assets.total, assets.rows.length, num, size)
+      return { assets: { ...assets, ...evidence },
+        guidance: 'assets.rows 仅是本页。total_verified 与 complete 说明这一页是否读到了提供方报告的全部资产；'
+          + '返回数量少于 total 时先读下一页，不能把本页没有的资产当作不存在。'
+          + '这里只列资产身份与类别，不看图片、也不核对名字是否合规；后者用 jubian_organize。' }
     }
     case 'materials': {
       const scriptId = need(args.script_id)
@@ -1032,6 +1043,7 @@ export async function assetMethod(client: JubianClient, ledger: JubianLedger,
       if (![1, 2, 3, 4].includes(assetType)) {
         throw new JubianError('INVALID_ARGUMENT', 'asset_type 必须是 1（角色）、2（场景）、3（道具）或 4（音频）')
       }
+      requireAssetNameLength(assetName, deps.assetNameLimit, 'asset_name')
       if (assetType === 4) return registerAudioAsset(client, ledger, {
         script_id: positiveInteger(scriptId), asset_name: assetName, asset_url: assetUrl, idempotency_key: args.idempotency_key,
         ...(args.character_id === undefined ? {} : { character_id: args.character_id }),
@@ -1048,7 +1060,7 @@ export async function assetMethod(client: JubianClient, ledger: JubianLedger,
     case 'upload_audio':
       return await uploadAudioReferenceMethod({ audio_path: args.audio_path }, deps.reference)
     case 'create_folder':
-      return await createFolderMethod(client, ledger, args)
+      return await createFolderMethod(client, ledger, args, deps)
     case 'move':
       return await moveMethod(client, ledger, args)
     case 'rename':
@@ -1313,7 +1325,8 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
         delete imageArgs.episode
         imageArgs.asset_name = managedReference.characterName
       }
-      const { assetName: characterAssetName, assetType } = imageIdentity(imageArgs, deps.naming ?? resolveNaming())
+      const { assetName: characterAssetName, assetType } = imageIdentity(imageArgs, deps.naming ?? resolveNaming(),
+        deps.assetNameLimit)
       if (managedReference !== undefined && assetType !== 1) {
         throw new JubianError('INVALID_ARGUMENT', 'Managed character-reference target must be the current project character')
       }

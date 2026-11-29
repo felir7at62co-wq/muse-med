@@ -109,8 +109,12 @@ export const SUBTITLE_FONT_SIZE = 40
 /** Lower subtitle safe area on the fixed short-edge ASS canvas. */
 export const SUBTITLE_MARGIN_V = 140
 
-/** ASS font names must contain visible text and cannot inject fields or lines. */
-export const FONT_FAMILY_PATTERN = /^(?=[^,\r\n]*\S)[^,\r\n]+$/u
+/**
+ * ASS font names must contain visible text and cannot inject fields or lines: an ASS header
+ * is comma-separated and line-based, and a control character (NUL, tab) ends the name where
+ * the header parser does not expect it.
+ */
+export const FONT_FAMILY_PATTERN = /^(?=[^,\p{Cc}]*\S)[^,\p{Cc}]+$/u
 
 /**
  * Resolve project overrides over deployment font and mix defaults.
