@@ -241,8 +241,8 @@ export { workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 
 /** Arguments shared by more than one tool; each tool lists only what it accepts. */
 const VIDEO_ESTIMATE_ARGS = {
-  estimated_cost_cny: { type: 'string', description: '本包预计费用（人民币十进制字符串）。由 Agent 按项目所选模型的实时目录价格、包时长/用量或同规格已结算费用估算；不是让用户填写，也不改变每项目默认4000元额度。' },
-  estimate_basis: { type: 'string', description: '本包估价依据：模型/平台、价格单位、时长/用量假设或同规格实际费用。提供估价时必填；估算不是实际结算金额。' },
+  estimated_cost_cny: { type: 'string', description: '本次/本包预计费用（人民币十进制字符串）。生图仅在目录行没有按张价格时用它预留（有按张价格时忽略）；视频按每包估算。由 Agent 按项目所选模型的实时目录价格、用量或同规格已结算费用估算；不是让用户填写，也不改变每项目默认4000元额度。' },
+  estimate_basis: { type: 'string', description: '本次/本包估价依据：模型/平台、价格单位、用量假设或同规格实际费用。提供估价时必填；估算不是实际结算金额，回执会标明这是估价。' },
 } as const
 
 const ARGS = {
@@ -1483,6 +1483,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '逐项给出 outcome、回读状态和错误。任何一项超时或结果未知都先按原 key 对账，不能换 key 重投。'
       + '返回的 quote 是提交前快照：逐项目录单价与单位、计划数量、可预留金额（目录没有按张价格时为 unknown，不是 0）、'
       + '批次合计，以及项目额度上限与剩余；报价计算不发送付费请求。'
+      + '目录行没有按张价格时，image_generate 与 image_generate_batch 可用 estimated_cost_cny + estimate_basis 作为预留，回执标明这是估价及依据；有按张价格时忽略估价。'
       + '账户目录里 gpt-image-2 可能有多行（不同平台、不同单价）；'
       + '插件不替你挑平台：没有锁定行而目录多于一行时，请求体构造阶段就会报错并列出全部候选行'
       + '（platformId、standardId、单价）。省略本次模型时沿用设置或部署配置；本次模型、通道和规格可显式提供。'
@@ -1524,6 +1525,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       model_id: ARGS.model_id,
       platform_id: { type: 'string', description: 'upscale 可选：task_type=20 实时目录中的精确 platformId。' },
       resolution: { type: 'string', description: 'upscale 可选：所选高清模型目录中的输出分辨率，默认1080p。' },
+      ...VIDEO_ESTIMATE_ARGS,
       idempotency_key: ARGS.idempotency_key,
     },
     output: VIDEO_OUTPUT,

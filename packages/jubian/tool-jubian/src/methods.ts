@@ -774,7 +774,7 @@ interface ImageBatchQuoteEntry {
   readonly unit_price: number | null
   readonly unit: string | null
   readonly amount: string | null
-  readonly pricing_basis: 'catalogue_price' | 'unknown'
+  readonly pricing_basis: 'catalogue_price' | 'caller_estimate' | 'unknown'
 }
 
 /**
@@ -787,10 +787,12 @@ interface ImageBatchQuoteEntry {
  * @param assetName - Target asset name, so the receipt lines up with the item result.
  * @param catalogue - The permitted live catalogue rows this call may buy from.
  * @param selection - Model, channel and specification chosen for this item.
+ * @param estimate - Caller's validated reservation, used only when the row states no usable per-image price.
  * @returns The row's stated unit price and unit, plus the reservation or unknown amount.
  */
 function imageBatchQuoteEntry(index: number, key: string, assetName: string,
-  catalogue: unknown, selection: ImageModelSelection): ImageBatchQuoteEntry {
+  catalogue: unknown, selection: ImageModelSelection,
+  estimate: ReturnType<typeof estimatedCostReservation>): ImageBatchQuoteEntry {
   const display = readImageDisplayPrice(catalogue, selection)
   const unitPrice = display.status === 'available' && typeof display.unit_price === 'number'
     ? display.unit_price : null
@@ -800,7 +802,9 @@ function imageBatchQuoteEntry(index: number, key: string, assetName: string,
     unit_price: unitPrice, unit }
   if (unit === null || !isFixedImagePriceUnit(unit) || cents === null
     || !Number.isSafeInteger(cents) || cents < 1) {
-    return { ...base, amount: null, pricing_basis: 'unknown' }
+    return estimate === undefined
+      ? { ...base, amount: null, pricing_basis: 'unknown' }
+      : { ...base, amount: estimate.amount, pricing_basis: 'caller_estimate' }
   }
   return { ...base, amount: (cents / 100).toFixed(2), pricing_basis: 'catalogue_price' }
 }
@@ -1167,6 +1171,9 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
       deps.signal?.throwIfAborted()
       const limits = deps.imageBatch ?? resolveImageBatchOptions()
       const requests = preparedImageBatch(args, deps.naming ?? resolveNaming(), limits.maxItems)
+      // Validate the batch-wide estimate after local item checks and before any
+      // provider read; every unpriced item reserves this same amount.
+      const estimate = estimatedCostReservation(args)
       const resolveReferences = createImageReferenceResolver(client,
         deps.imageReferenceScan ?? resolveImageReferenceScanOptions(), deps.signal)
       const scriptId = need(args.script_id)
@@ -1186,7 +1193,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
       for (const [index, { item, key, assetName, assetType, style, reference }] of prepared.entries()) {
         const selection = imageSelection(item, image.selection, catalogueRows, image)
         const submissionCatalogue = imageSubmissionCatalogue(catalogueRows, image, selection)
-        quoteEntries.push(imageBatchQuoteEntry(index, key, assetName, submissionCatalogue, selection))
+        quoteEntries.push(imageBatchQuoteEntry(index, key, assetName, submissionCatalogue, selection, estimate))
         const payload = buildImageRequest({ scriptId, assetName,
           assetType, prompt: need(item.prompt), imageStyle: style,
           references: reference.references,
@@ -1215,6 +1222,8 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
           try {
             const result = await videoMethod(client, ledger, {
               ...item, method: 'image_generate', script_id: scriptId, image_style: current.style,
+              ...(args.estimated_cost_cny === undefined ? {} : { estimated_cost_cny: args.estimated_cost_cny }),
+              ...(args.estimate_basis === undefined ? {} : { estimate_basis: args.estimate_basis }),
             }, { ...deps, image, imageCatalogue: catalogueRows, deferImageReadback: true,
               preparedImageReference: current.reference })
             results[index] = { ...identity, status: 'returned', ...result }
@@ -1272,6 +1281,9 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
     case 'image_generate': {
       requireKey(args.idempotency_key)
       deps.signal?.throwIfAborted()
+      // Validate the caller's pricing basis before any read, so a malformed
+      // estimate costs no provider request and no ledger line.
+      const estimate = estimatedCostReservation(args)
       const managedReference = deps.characterReferenceGeneration
       if (args.character_reference !== undefined && managedReference === undefined) {
         throw new JubianError('INVALID_ARGUMENT', 'Managed character-reference authorization is unavailable')
@@ -1346,10 +1358,15 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
           () => {
             const price = readImageDisplayPrice(catalogueRows, selection)
             const observedAt = new Date().toISOString()
-            if (price.status === 'available' && isFixedImagePriceUnit(price.unit)) {
+            const cents = price.status === 'available' && isFixedImagePriceUnit(price.unit)
+              ? centsOf(String(price.unit_price)) : null
+            if (cents !== null && Number.isSafeInteger(cents) && cents >= 1) {
+              // The live per-image price always wins over a caller estimate.
               return { amount: String(price.unit_price), unit: 'CNY', observedAt }
             }
-            return { observedAt }
+            // No per-image price: reserve the caller's stated estimate, exactly as
+            // video submission does, so an unpriced catalogue row is still covered.
+            return estimate === undefined ? { observedAt } : { ...estimate, observedAt }
           }, { scriptId, verifyReplayBody: true,
             beforeReserve: async () => {
               deps.signal?.throwIfAborted()

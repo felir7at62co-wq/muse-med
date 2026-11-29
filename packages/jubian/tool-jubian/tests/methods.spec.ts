@@ -147,6 +147,43 @@ describe('image request pricing', () => {
     expect(await ledger.records()).toEqual(beforeReplay)
   })
 
+  it('ignores a caller estimate when the selected row states a per-image price', async () => {
+    const { client } = imageProvider([IMAGE_CATALOGUE[0]], undefined, project)
+    const result = await videoMethod(client, ledger, { method: 'image_generate', script_id: 2708, ...image,
+      estimated_cost_cny: '9.99', estimate_basis: 'Caller rate that must not override the catalogue' }, imageDeps())
+    expect(await ledger.find(image.idempotency_key)).toMatchObject({ quoted_amount: '0.5', quote_unit: 'CNY' })
+    expect(result.budget).toMatchObject({ this_submission: {
+      reservation: { status: 'recorded', amount: '0.5', unit: 'CNY' } } })
+    expect(result.budget).not.toHaveProperty('this_submission.estimated')
+    expect(result.budget).not.toHaveProperty('this_submission.estimate_basis')
+  })
+
+  it('reserves the caller estimate and marks its basis when the row has no per-image price', async () => {
+    const { client } = imageProvider([tokenRate], undefined, project)
+    await writeFile(join(root, 'authorization.json'), JSON.stringify({ version: 1, projects: {
+      '2708': { limit: '200', unit: 'CNY' },
+    } }))
+    const basis = '目录 135 元/百万 tokens，按本次提示词预计 15k tokens 换算'
+    const result = await videoMethod(client, ledger, { method: 'image_generate', script_id: 2708, ...image,
+      estimated_cost_cny: '2.00', estimate_basis: basis }, imageDeps())
+    expect(await ledger.find(image.idempotency_key)).toMatchObject({ quoted_amount: '2.00', quote_unit: 'CNY' })
+    expect(result.budget).toMatchObject({ this_submission: {
+      estimated: true, estimate_basis: basis,
+      reservation: { status: 'recorded', amount: '2.00', unit: 'CNY' } } })
+  })
+
+  it.each(['image_generate', 'image_generate_batch'] as const)
+  ('refuses an incomplete caller estimate in %s before any provider request', async (method) => {
+    const { client, calls } = imageProvider([tokenRate], undefined, project)
+    const item = { ...image, idempotency_key: `incomplete-${method}` }
+    await expect(videoMethod(client, ledger, method === 'image_generate'
+      ? { method, script_id: 2708, ...item, estimated_cost_cny: '2.00' }
+      : { method, script_id: 2708, items: [item], estimated_cost_cny: '2.00' }, imageDeps()))
+      .rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+    expect(calls).toEqual([])
+    expect(await ledger.records()).toEqual([])
+  })
+
   it('submits only the item with an admissible price in a mixed image batch', async () => {
     const flat = { ...IMAGE_CATALOGUE[0]!, id: 76, standardId: 76, platformId: 'DUO_YUAN_TAN_SUO', unit: ' 元/张 ' }
     const { client, calls } = imageProvider([tokenRate, flat], undefined, project)
@@ -243,6 +280,28 @@ describe('image batch pre-submission quote', () => {
     expect(result.quote).toMatchObject({ total: '1.00', pricing_complete: true,
       items: [{ amount: '0.50' }, { amount: '0.50' }],
       project: { limit_cents: 100000, remaining_cents: 100000 } })
+  })
+
+  it('uses one caller estimate for unpriced items and marks the reservation basis', async () => {
+    const { client } = imageProvider([priced, unpriced], undefined, project)
+    await writeFile(join(root, 'authorization.json'), JSON.stringify({ version: 1, projects: {
+      '2708': { limit: '200', unit: 'CNY' },
+    } }))
+    const basis = '目录 135 元/百万 tokens，按每张预计 8k tokens 换算'
+    const result = await videoMethod(client, ledger, { method: 'image_generate_batch', script_id: 2708, items,
+      estimated_cost_cny: '1.50', estimate_basis: basis }, imageDeps())
+    expect(result.quote).toMatchObject({ total: '2.00', pricing_complete: true, items: [
+      { amount: '0.50', pricing_basis: 'catalogue_price' },
+      { amount: '1.50', pricing_basis: 'caller_estimate', unit_price: null, unit: null },
+    ] })
+    expect(result.results).toMatchObject([
+      { idempotency_key: 'priced-image', budget: { this_submission: {
+        reservation: { amount: '0.5' } } } },
+      { idempotency_key: 'unpriced-image', budget: { this_submission: {
+        estimated: true, estimate_basis: basis, reservation: { amount: '1.50' } } } },
+    ])
+    expect(await ledger.find('priced-image')).toMatchObject({ quoted_amount: '0.5' })
+    expect(await ledger.find('unpriced-image')).toMatchObject({ quoted_amount: '1.50', quote_unit: 'CNY' })
   })
 
   it('quotes and reads the ceiling without a paid write when every item is refused', async () => {

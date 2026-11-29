@@ -174,7 +174,7 @@ Host 消费者可通过 `registerContextReviewer`，将纯同步建议追加到�
 
 `jubian_video image_generate` 可为单次调用设置 `image_platform_id`，优先从实时目录选择该平台的一行，覆盖已保存或部署锁定。Muse 随包部署在用户尚未选定通道时锁定 `KU_AI`；获授权的备用通道可显式指定 `DUO_YUAN_TAN_SUO`。切换前核对实时价格及上一笔收费任务：超时或结果未知不等于扣费失败，必须先对账，才能使用新 key 或新通道。
 
-单张和批量生图都从构造请求所用的同一目录行读取单张人民币金额，用于预算预留。支持的按次单位为 `张`、`条`、`元/张` 和 `元/条`。按用量计价、单位不受支持或价格缺失时，需要已有的人工授权单次估算。两种金额均缺失时，工具在提交前拒绝该项。重放返回原预留金额并保留原账本。历史计价疑点需按对应任务的供应商回执核对。
+单张和批量生图都从构造请求所用的同一目录行读取单张人民币金额，用于预算预留。支持的按次单位为 `张`、`条`、`元/张` 和 `元/条`。按用量计价、单位不受支持或价格缺失时，先采用调用方的 `estimated_cost_cny` 与 `estimate_basis`，再回落到已有的人工授权单次估算；回执用 `estimated: true` 标明金额来自估价，调用方估价另带 `estimate_basis`。目录给出的按张价格始终优先于调用方估价。两种金额均缺失时，工具在提交前拒绝该项。重放返回原预留金额并保留原账本。历史计价疑点需按对应任务的供应商回执核对。
 
 `jubian_asset generated_image` 对可用图片返回 `{image: {url, material_id}}`。多行记录无法根据显式提供的 `task_id` 唯一匹配时，返回 `image: null`、`requires_review: true` 及 `unverified_candidates`，逐行列出可用的身份、状态和 URL（可能为空）。此读取操作不会选择、绑定或确认候选；旧的 Active／已用材质不能证明本次生成成功。后续单独调用的 `confirm_casting` 不受 `requires_review` 硬性拦截，调用方须先人工核对身份。接口提供任务状态时，`generation` 保留原任务与结果 ID，区分生成中、成功、失败和未知状态。失败任务返回 `image: null`、分类后的 `error_code` 和已确认的参考图上限；供应商消息不会直接进入模型输入。KU_AI 最多接受五张参考图，单项与批量生成都会在付费写入前检查；批量会检查完所有项目再提交。生成失败不会抹掉账本中已受理的费用。
 
@@ -514,7 +514,7 @@ pin the gpt-image-2 row (short-drama settings page, else imagePlatformId / image
 
 只有 intent 没有 settle 的那条，就是超时留下的"未知态"，也是回答那次调用到底扣没扣费的唯一依据。只有 HTTP 为 2xx 且信封 `code` 为 `0` 或 `200` 时 `outcome` 才是 `accepted`；其余一律 `unknown`。
 
-受账本保护的写入回执将本次预留与项目累计分开。`budget.this_submission.reservation` 的 `recorded` 状态包含 `amount`、`unit` 和 `quote_or_estimate` 依据；`not_required` 表示非付费方法，`unavailable` 则保留付费历史记录缺少金额或货币的未知状态。`provider_billing: not_observed` 表明本回执不能证明提供方实扣，即使预留为已核实的零价也如此。
+受账本保护的写入回执将本次预留与项目累计分开。`budget.this_submission.reservation` 的 `recorded` 状态包含 `amount`、`unit` 和 `quote_or_estimate` 依据；`not_required` 表示非付费方法，`unavailable` 则保留付费历史记录缺少金额或货币的未知状态。`provider_billing: not_observed` 表明本回执不能证明提供方实扣，即使预留为已核实的零价也如此。`this_submission.estimated: true` 标明该金额来自估价；由调用方估价时，`this_submission.estimate_basis` 保留其声明的依据。
 
 `budget.project_accounting` 用 `accepted_reservations_cents` 和 `pending_reservations_cents` 报告本次提交前项目已接受与待定的本地预留合计，并带 `scope: project_before_submission`、`basis: local_reservations` 和 `unit`。未检查项目额度或重放时，该字段为 null。新写入保留 `budget.status: authorized`；重放报告 `not_rechecked` 和原始预留，不重复授权，也不用当前项目累计替代原提交金额。原生视频提交／恢复与旧生成操作回放均使用这些分组；新批次每项分别报告自己的预留，并使用整批提交前共同的项目累计。
 
