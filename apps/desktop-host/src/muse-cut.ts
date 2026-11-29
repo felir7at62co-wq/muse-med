@@ -21,6 +21,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import { draftDirectory } from '@deepseek-ai/dsh-drama-settings/draft-directory'
 import { dshCachePath } from '@deepseek-ai/dsh-home-paths'
+import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subprocess'
@@ -52,7 +53,8 @@ export interface Config {
   /**
    * Folder of the host where ffmpeg writes before a file is moved into the project; `muse-cut` in the harness cache folder when not
    * given. It must lie outside every folder the Bot may write (the workspace of the session, its extra folders, `/tmp` and the temp
-   * folder): ffmpeg follows a link at the name it writes. A folder inside the workspace is refused when the card or a tool is used.
+   * folder): ffmpeg follows a link at the name it writes. A folder inside the workspace, the deployment's extra writable folders, `/tmp`
+   * or the temp folder is refused when the card or a tool is used; a folder granted to one session while it runs is not checked.
    */
   readonly stagingDirectory?: string
   /** Longest an export may run, in milliseconds; 30 minutes when not given. */
@@ -232,6 +234,11 @@ export interface CardScope {
   openPath(path: string, action: 'open' | 'reveal', signal: AbortSignal): Promise<void>
   /** The 剪映 draft root the person chose, or `undefined` when none is set yet. */
   draftsRoot(signal: AbortSignal): Promise<string | undefined>
+  /**
+   * The extra folders the deployment lets every session write, besides its workspace; none when the deployment names none. A folder
+   * granted to one session while it runs lives on that live session alone and is not among them.
+   */
+  extraWritableRoots(): readonly string[]
   /** Build a 剪映 draft from a saved cut; `undefined` when the deployment builds no drafts. */
   readonly makeDraft: ((input: DraftInput, signal: AbortSignal) => Promise<DraftResult>) | undefined
 }
@@ -268,6 +275,7 @@ export function apply(ctx: Context, config: Config): void {
       })
       return saved?.status === 'ready' ? saved.path : undefined
     },
+    extraWritableRoots: () => ctx.get('sandboxPolicy')?.additionalWritableRoots ?? [],
     makeDraft: draft === undefined ? undefined : async (input, signal) => {
       const subprocess = ctx.get('subprocess')
       if (subprocess === undefined) throw new Error('这里不能出剪映草稿：没有子进程服务')
@@ -330,10 +338,12 @@ export function registerCard(scope: CardScope, config: Config): void {
   const checkedProject = async (workspace: string, project: string | undefined): Promise<string> => {
     const target = await projectIn(workspace, project)
     const staging = await stagingFolder()
+    const extra = await Promise.all(scope.extraWritableRoots().map(async folder => await realpath(folder).catch(() => folder)))
     const reachable: [label: string, folder: string | undefined][] = [
       ['会话的工作区', await realpath(workspace)],
       ['系统临时目录', await realpath(tmpdir()).catch(() => undefined)],
       ['/tmp', process.platform === 'win32' ? undefined : '/tmp'],
+      ...extra.map((folder): [string, string] => ['沙箱额外允许写的文件夹', folder]),
     ]
     const holder = reachable.find(([, folder]) => folder !== undefined && isInside(folder, staging))
     if (holder !== undefined) {

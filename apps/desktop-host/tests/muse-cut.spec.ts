@@ -20,17 +20,18 @@ function runContext(signal = new AbortController().signal): ToolRunContext {
 }
 
 /** What a test may give the plugin's scope besides the workspace: the desktop, the opener, the draft root and the draft builder. */
-type Desk = Partial<Pick<MuseCut.CardScope, 'desktop' | 'openPath' | 'draftsRoot' | 'makeDraft'>>
+type Desk = Partial<Pick<MuseCut.CardScope, 'desktop' | 'openPath' | 'draftsRoot' | 'makeDraft' | 'extraWritableRoots'>>
+
+/** Where the tests stage the host's files: inside the repo's ignored artifacts, outside every temp folder. */
+const stagingRoot = join(import.meta.dirname, '..', '..', '..', '.artifacts', 'muse-cut-staging')
 
 /**
  * The plugin registered in a scope of stand-ins: the routes it serves by path, the tools by name, and how to unload it.
  * @param config - The plugin's settings; the host's folder for ffmpeg is a new folder of the test's own unless given.
  * @param cwd - The workspace of session `S1`, and of the session the tools run in.
- * @param desk - The desktop and the draft builder; by default the desktop opens nothing and no drafts are made.
+ * @param desk - The desktop, the draft builder and the deployment's extra writable folders; by default the desktop opens nothing,
+ *   no drafts are made and there are no extra folders.
  */
-/** Where the tests stage the host's files: inside the repo's ignored artifacts, outside every temp folder. */
-const stagingRoot = join(import.meta.dirname, '..', '..', '..', '.artifacts', 'muse-cut-staging')
-
 async function mounted(config: MuseCut.Config, cwd: string | undefined, desk: Desk = {}) {
   const routes = new Map<string, Handler>()
   const tools = new Map<string, ToolDefinition>()
@@ -47,6 +48,7 @@ async function mounted(config: MuseCut.Config, cwd: string | undefined, desk: De
     desktop: desk.desktop ?? (() => ({ open: false, fileManager: null })),
     openPath: desk.openPath ?? (async () => { throw new Error('no desktop') }),
     draftsRoot: desk.draftsRoot ?? (async () => undefined),
+    extraWritableRoots: desk.extraWritableRoots ?? (() => []),
     makeDraft: desk.makeDraft,
   }
   MuseCut.registerCard(scope, Object.assign({}, config, { stagingDirectory }))
@@ -331,6 +333,19 @@ it('refuses a folder for ffmpeg that lies in the system temp folder, where the B
   const answer = await (routes.get('/api/muse-cut/episodes') as Handler)(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))
   expect(answer.status).toBe(403)
   expect(((await answer.json()) as { error: string }).error).toMatch(/暂存文件夹在.*临时目录.*里/u)
+})
+
+it('refuses a folder for ffmpeg that lies in a folder the deployment lets every session write', async () => {
+  const { root } = await workspace()
+  await mkdir(stagingRoot, { recursive: true })
+  const extra = await mkdtemp(join(stagingRoot, 'extra-root-'))
+  const { routes } = await mounted({ stagingDirectory: join(extra, 'staging') }, root, { extraWritableRoots: () => [extra] })
+  const answer = await (routes.get('/api/muse-cut/episodes') as Handler)(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))
+  expect(answer.status).toBe(403)
+  expect(((await answer.json()) as { error: string }).error).toMatch(/沙箱额外允许写的文件夹/u)
+  // The same folder is accepted when the deployment does not let sessions write there.
+  const { routes: plain } = await mounted({ stagingDirectory: join(extra, 'staging-2') }, root)
+  expect((await (plain.get('/api/muse-cut/episodes') as Handler)(get('/api/muse-cut/episodes?sessionId=S1&project=drama'))).status).toBe(200)
 })
 
 it('makes the host\'s folder for ffmpeg again after a failure, instead of remembering it', async () => {
