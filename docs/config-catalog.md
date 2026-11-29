@@ -5806,6 +5806,15 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
    * defaults to `_probe/asset-index.md`.
    */
   assetIndexPath?: string
+  /**
+   * Longest asset or folder name this deployment accepts, counted in UTF-16
+   * characters, within 1..200. Absent enforces no ceiling: the provider truncates
+   * an over-long name inside its own database without telling the tool, and no
+   * measured provider limit exists here, so a Host that needs the check sets it.
+   * The checked writes are `jubian_asset` `register` and `image_generate`, and
+   * `jubian_asset` `rename` and `create_folder`.
+   */
+  assetNameMaxChars?: number
 }
 
 /** The composition fields the paid image route reads. */
