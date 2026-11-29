@@ -104,6 +104,9 @@ it.each([[undefined, true], ['advisory', true], [undefined, false]] as const)(
       }
       const description = ctx.tools.schemas().find(tool => tool.name === 'screenplay_export_docx')?.description
       expect(description).toContain(reviewMode === 'advisory' ? '导出不要求批准候选' : '严格候选验收')
+      expect(description).toContain('任务要求只导出、不登记交付时（如分集子任务把 Word 交回主控），设 register:false：照常导出并返回路径，不计入待交付文件、不触发交付提醒，也不再为它调用 manuscript_revision delivery 或 present。')
+      expect(ctx.tools.schemas().find(tool => tool.name === 'screenplay_export_docx')?.parameters).toMatchObject({ properties: {
+        register: { type: 'boolean', description: '默认 true：导出的 Word 计入本任务待交付文件，之后登记并 present。false 只导出不登记。' } } })
       const entry = [...ctx.loader.entries()].find(entry => entry.options.name === 'office')
       expect(entry).toBeDefined()
       await entry?.fiber?.dispose()

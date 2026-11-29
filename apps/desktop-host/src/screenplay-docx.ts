@@ -164,12 +164,14 @@ export function apply(ctx: Context, config: Config): void {
     description: '将剧本 Markdown 转为 Word 交付。按 inputs 顺序合并多集，保留场次、人物、▲动作、对白和 OS/VO；转换标题与加粗，其他 Markdown 写法按原文保留。逐段核对导出正文，不覆盖已有文件。'
       + (config.reviewMode === 'advisory' ? '导出不要求批准候选；返稿差异可通过manuscript_revision查看。编写或修改后的剧本交付须核对最终DOCX当前版本，或用manuscript_revision delivery明确登记为草稿，再按返回标签调用present。' : '受管项目沿用其严格候选验收与交付检查。')
       + '格式沿系统提示词，Word 操作使用 office-docx；会话的技能目录有 muse-manuscript-delivery 时，导出前先用 skill 工具加载它（未加载时本调用会被拒绝，读完后原样重发）；生成后检查排版，再用 present 交付实际 DOCX。'
-      + '要调整各集排版，用 episode_layout 参数换新文件名重新导出，不要另写脚本改 DOCX。',
+      + '要调整各集排版，用 episode_layout 参数换新文件名重新导出，不要另写脚本改 DOCX。'
+      + '任务要求只导出、不登记交付时（如分集子任务把 Word 交回主控），设 register:false：照常导出并返回路径，不计入待交付文件、不触发交付提醒，也不再为它调用 manuscript_revision delivery 或 present。',
     parameters: {
       inputs: { type: 'array', required: true, items: { type: 'string' }, description: '绝对路径的 .md 文件，按交付集数顺序排列；使用本次实际正文。' },
       output: { type: 'string', required: true, description: '项目 final/ 下新的绝对 .docx 路径；已有文件请换版本名。' },
       episode_layout: { type: 'string', enum: [...episodeLayouts],
         description: '各集排版：continuous 各集连排（默认，按部署配置），page_per_episode 每集另起一页；只在用户明确要求时改。' },
+      register: { type: 'boolean', description: '默认 true：导出的 Word 计入本任务待交付文件，之后登记并 present。false 只导出不登记。' },
       project: { type: 'string', description: config.reviewMode === 'advisory'
         ? '可选的 screenplay_project 项目路径；不作为内容审校或候选批准前提。'
         : '视频转剧本的 screenplay_project 项目文件；跨目录导出也保留验收绑定。普通文档转换无需填写。' },
@@ -178,7 +180,7 @@ export function apply(ctx: Context, config: Config): void {
       schema: { type: 'object', additionalProperties: false, properties: { output: { type: 'string', required: true } } },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
-    execute: (args, exec) => exportScreenplayDocx(args, config, exec.signal, verify(exec.signal)),
+    execute: ({ register: _register, ...args }, exec) => exportScreenplayDocx(args, config, exec.signal, verify(exec.signal)),
     presentCall: () => ({ card: 'generic', title: 'Export screenplay to Word', kind: 'edit' }),
   }))
 }

@@ -1,5 +1,5 @@
 /** Current-version screenplay declarations, actual dispatch receipts, recovery and owner teardown. */
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -302,7 +302,7 @@ it('replays an older delivery checkpoint instead of retaining its report misclas
     val: { ...z.record(z.string(), z.unknown()).parse(current.val), writing: true, file_request: true } }
   const restored = f.ctx.sessionProjections.restore({ [key]: stale }, f.session.snapshotEvents(),
     SessionLogOffset(0), f.session.header, SessionLogOffset(0))
-  expect(restored.checkpoint[key]).toMatchObject({ ver: 10, val: { writing: false, file_request: false } })
+  expect(restored.checkpoint[key]).toMatchObject({ ver: 11, val: { writing: false, file_request: false } })
 })
 
 it('blocks unreviewed direct present, accepts explicit draft and rejects a stale same-path declaration', async () => {
@@ -417,7 +417,7 @@ it('ordinary affirmative intent refolds stale version-four false flags before th
   const result = await executeModelToolFixture(f.ctx, { callId: ToolCallId(`restored-present-${++serial}`), name: 'present',
     arguments: { files: [{ path: 'final.md' }] }, agent, signal })
   expect(result).toMatchObject({ isError: true, error: { info: { code: 'MANUSCRIPT_DELIVERY_REQUIRED' } } })
-  expect(f.ctx.sessionProjections.checkpoint(restored)[key]).toMatchObject({ ver: 10, val: { writing: true, file_request: true } })
+  expect(f.ctx.sessionProjections.checkpoint(restored)[key]).toMatchObject({ ver: 11, val: { writing: true, file_request: true } })
 })
 
 it('does not infer a new creation when only a continuation remains in restored human context', async () => {
@@ -652,4 +652,115 @@ it('recovers reviewed PTC facts from canonical metadata while preview-only text 
     ...(declarationMeta === null ? {} : { meta: declarationMeta }) })
   const recovered = await runtime({ session: f.session, root: f.root })
   expect((await recovered.present(declaration.files[0]!.label)).isError).toBe(false)
+})
+
+const REMINDER_TAIL = '请核对最终文件并调用 manuscript_revision delivery（视频转写设 source_mode: video 并给出 video_dir），选择 reviewed 或明确标为 draft，再用返回的逐字 label 作为 present.description。标签由程序按实际核对结果生成；局部审校只能注明实际范围，不需逐项请用户批准。不要凭回复文字声称文件已完成交付。'
+const MISSING_RECEIPT = '本轮用户要求实际剧本文件，但当前没有已核实的本机文件交付回执。请先确认已有执行或任务的结果，再实际生成、回读并交付文件；不要重复启动已有任务。代码块、外部执行标签和文本链接不代表 Muse 已在本机执行或生成文件。文件不存在时如实说明，不猜测路径或声称文件已完成；能够继续时完成真实工具调用，核对最终版本或明确登记为草稿，再使用返回标签 present。'
+
+function noticeText(message: UserMessage | undefined): string | undefined {
+  return message?.content.filter(block => block.type === 'text')[0]?.text
+}
+
+/** A delegated child of the runtime's Session, in the same owner, with the parent's working directory. */
+async function subagent(f: Awaited<ReturnType<typeof runtime>>, task = '写第2集短剧剧本，保存为 Markdown 文件。') {
+  const id = SessionId(`delivery-child-${++serial}`)
+  const session = Session.create(id, [], { id, version: SESSION_FORMAT_VERSION, createdAt: 0, cwd: f.root, isSeeded: false,
+    origin: 'subagent', parentSession: f.session.id, delegationDepth: 1 })
+  const injected: UserMessage[] = []
+  let scope!: Scope
+  const agent: Agent = { id: session.id, session, options: {}, model: unsupportedModel(), inbox: createInboxStub(), status: 'idle',
+    get ctx() { return scope.ctx }, send() {}, followup() {}, steer: () => ({ outcome: Promise.resolve({ status: 'rejected' }) }),
+    inject(message) { injected.push(message); session.append('user/message', message, { surfaceOp: 'append' }) },
+    cancel() {}, runMaintenance: work => work(signal), whenIdle: () => Promise.resolve() }
+  await f.ctx.plugin(Object.assign((inner: Context) => { scope = createScope(inner, agent) }, { inject: ['tools'] }))
+  await f.ctx.agents.register(agent)
+  session.append('turn/start', { turn: 1 })
+  human(session, task)
+  return { agent, session, injected }
+}
+
+function trackedOutputs(f: Awaited<ReturnType<typeof runtime>>): string[] {
+  return z.object({ outputs: z.array(z.string()) }).parse(f.ctx.sessionProjections.checkpoint(f.session)['muse.manuscript-delivery']?.val).outputs
+}
+
+it('names only the main Session outputs in the unchanged reminder text when no sub-agent reported files', async () => {
+  const f = await runtime()
+  logResult(f.session, 'write', { file_path: 'final.md' }, {})
+  await f.service.remind(f.agent, signal)
+  expect(f.injected).toHaveLength(1)
+  expect(noticeText(f.injected[0])).toBe(`以下明确输出的剧本文件尚未成功 present：${await realpath(join(f.root, 'final.md'))}。${REMINDER_TAIL}`)
+})
+
+it('gives sub-agents no reminder and lists their undelivered workspace files once in the main Session reminder', async () => {
+  const f = await runtime()
+  await writeFile(join(f.root, 'ep2.md'), body)
+  logResult(f.session, 'write', { file_path: 'final.md' }, {})
+  const first = await subagent(f), second = await subagent(f, '写第2集短剧剧本，另存一份。')
+  logResult(first.session, 'write', { file_path: 'ep2.md' }, {})
+  logResult(first.session, 'write', { file_path: 'final.md' }, {})
+  logResult(second.session, 'write', { file_path: join(f.root, 'ep2.md') }, {})
+  await f.service.remind(first.agent, signal)
+  await f.service.remind(second.agent, signal)
+  expect(first.injected).toHaveLength(0)
+  expect(second.injected).toHaveLength(0)
+  await f.service.remind(f.agent, signal)
+  expect(f.injected).toHaveLength(1)
+  expect(noticeText(f.injected[0])).toBe(`以下明确输出的剧本文件尚未成功 present：${await realpath(join(f.root, 'final.md'))}。`
+    + `子代理在本工作区写出、尚未 present 的剧本文件：${await realpath(join(f.root, 'ep2.md'))}。${REMINDER_TAIL}`)
+})
+
+it('does not list own or sub-agent outputs outside the Session workspace root', async () => {
+  const f = await runtime()
+  const other = await mkdtemp(join(tmpdir(), 'muse-delivery-other-drama-'))
+  cleanups.push(() => rm(other, { recursive: true, force: true }))
+  await writeFile(join(other, 'ep1.md'), body)
+  logResult(f.session, 'write', { file_path: join(other, 'ep1.md') }, {})
+  const child = await subagent(f)
+  logResult(child.session, 'write', { file_path: join(other, 'ep1.md') }, {})
+  await f.service.remind(child.agent, signal)
+  await f.service.remind(f.agent, signal)
+  expect(f.injected.map(noticeText)).toEqual([MISSING_RECEIPT])
+})
+
+it('drops sub-agent reports made for an earlier task of the main Session', async () => {
+  const f = await runtime()
+  await writeFile(join(f.root, 'ep2.md'), body)
+  const child = await subagent(f)
+  logResult(child.session, 'write', { file_path: 'ep2.md' }, {})
+  await f.service.remind(child.agent, signal)
+  human(f.session, '重写另一部短剧剧本，交付最终文件。')
+  await f.service.remind(f.agent, signal)
+  expect(f.injected.map(noticeText)).toEqual([MISSING_RECEIPT])
+})
+
+it('starts a new output list when a continuation names another drama, and keeps it for the same drama or a bare continuation', async () => {
+  const f = await runtime()
+  await mkdir(join(f.root, '剧A'))
+  await writeFile(join(f.root, '剧A', 'ep1.md'), body)
+  const tracked = join(f.root, '剧A', 'ep1.md')
+  logResult(f.session, 'write', { file_path: '剧A/ep1.md' }, {})
+  for (const text of ['继续', '继续，把《剧A》第2集也写完', `继续：${join(f.root, '剧A', 'ep2.md')}`]) {
+    human(f.session, text)
+    expect(trackedOutputs(f)).toEqual([tracked])
+  }
+  human(f.session, '继续，写《剧B》第1集')
+  expect(trackedOutputs(f)).toEqual([])
+  logResult(f.session, 'write', { file_path: '剧A/ep1.md' }, {})
+  human(f.session, '继续：剧B/ep1.md')
+  expect(trackedOutputs(f)).toEqual([])
+  await f.service.remind(f.agent, signal)
+  expect(f.injected.map(noticeText)).toEqual([MISSING_RECEIPT])
+})
+
+it('tracks a Word export by default and leaves an export with register false untracked and unreminded', async () => {
+  const f = await runtime()
+  const output = join(f.root, 'final.docx')
+  logResult(f.session, 'screenplay_export_docx', { inputs: [join(f.root, 'final.md')], output, register: false }, { output })
+  expect(trackedOutputs(f)).toEqual([])
+  logResult(f.session, 'screenplay_export_docx', { inputs: [join(f.root, 'final.md')], output, register: true }, { output })
+  expect(trackedOutputs(f)).toEqual([output])
+  const defaulted = await runtime()
+  const word = join(defaulted.root, 'final.docx')
+  logResult(defaulted.session, 'screenplay_export_docx', { inputs: [join(defaulted.root, 'final.md')], output: word }, { output: word })
+  expect(trackedOutputs(defaulted)).toEqual([word])
 })

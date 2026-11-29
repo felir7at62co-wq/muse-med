@@ -1,10 +1,12 @@
 /** Session-local screenplay delivery declarations, verified file versions and bounded reminders. */
 import { createHash } from 'node:crypto'
-import { resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { FiberState, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-fs'
+import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm'
-import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition, ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import type { PreToolDecision, ToolExecution, ToolDispatchExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-tool-present/types'
@@ -309,7 +311,7 @@ function joinPresented(state: DeliveryState): DeliveryState {
  * @returns Host-only projection definition; no client or Session event vocabulary is added.
  */
 function manuscriptDeliveryProjection(maxDocuments: number): ProjectionDefinition<'muse.manuscript-delivery', DeliveryState> {
-  return { key: 'muse.manuscript-delivery', stateVersion: 10, stateSchema,
+  return { key: 'muse.manuscript-delivery', stateVersion: 11, stateSchema,
     init: header => ({ task_id: '', writing: false, file_request: false, cwd: header.cwd ?? '', turn: 0, corrections: 0,
       source_required: false, fingerprint: '', overflow: false, rows: [], outputs: [], calls: [], packets: [],
       presented: [], coverage: [] }),
@@ -341,6 +343,34 @@ function rememberCoverage(state: DeliveryState, value: z.infer<typeof coverageRe
   }
   return { ...state, coverage: merged.slice(-max * 4) }
 }
+function inside(folder: string, path: string): boolean {
+  const rest = relative(folder, path)
+  return rest === '' || rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest)
+}
+
+/** Whether a continuation names drama titles or paths that no tracked file of the current task belongs to.
+ * A tracked file belongs to the first folder below the Session directory that holds it, or to its own folder outside it.
+ * @param text - Human continuation text.
+ * @param state - Current task with its tracked outputs and rows.
+ * @returns False when the message names nothing, the task tracks no file, or any named title or path matches a tracked file.
+ */
+function namesOtherProject(text: string, state: DeliveryState): boolean {
+  const tracked = [...state.outputs, ...state.rows.map(row => row.path)]
+  if (tracked.length === 0) return false
+  const titles = [...text.matchAll(/《([^《》\n]{1,40})》/gu)].flatMap(match => match[1]?.trim() || [])
+  const paths = text.split(/[\s，,。；;！!？?、："'“”‘’《》()（）【】]+/u)
+    .filter(token => token.length > 0 && !token.includes('://') && (isAbsolute(token) || /[\\/]/u.test(token) || isManuscript(token)))
+    .map(token => resolve(state.cwd, token))
+  if (titles.length === 0 && paths.length === 0) return false
+  const projectOf = (path: string): string => {
+    if (!inside(state.cwd, path)) return dirname(path)
+    const [first, ...rest] = relative(state.cwd, path).split(/[\\/]/u)
+    return first !== undefined && rest.length > 0 ? join(state.cwd, first) : state.cwd
+  }
+  return !titles.some(title => tracked.some(path => path.includes(title)))
+    && !paths.some(named => tracked.some(path => inside(named, path) || inside(projectOf(path), named)))
+}
+
 function foldDelivery(state: DeliveryState, event: SessionEvent, max: number): DeliveryState {
   if ('surfaceOp' in event && event.surfaceOp !== 'append') return state
   if (event.type === 'user/message') {
@@ -350,9 +380,11 @@ function foldDelivery(state: DeliveryState, event: SessionEvent, max: number): D
         ? { ...state, corrections: Math.max(state.corrections, notice.attempt), fingerprint: notice.fingerprint } : state
     }
     if (event.data.source.kind !== 'user') return state
-    const intent = manuscriptDeliveryIntent(textOf(event.data.content))
-    if (intent.continuation && state.writing) return intent.file && !state.file_request ? { ...state, file_request: true } : state
-    return { ...state, task_id: String(event.seq), writing: intent.writing, file_request: intent.writing && intent.file,
+    const text = textOf(event.data.content), intent = manuscriptDeliveryIntent(text)
+    const continued = intent.continuation && state.writing
+    if (continued && !namesOtherProject(text, state)) return intent.file && !state.file_request ? { ...state, file_request: true } : state
+    const writing = intent.writing || continued
+    return { ...state, task_id: String(event.seq), writing, file_request: writing && (intent.file || continued && state.file_request),
       source_required: false, corrections: 0, fingerprint: '', overflow: false, rows: [], outputs: [], calls: [],
       packets: [], presented: [] }
   }
@@ -434,7 +466,9 @@ function foldDelivery(state: DeliveryState, event: SessionEvent, max: number): D
     return joinPresented({ ...next, packets: [...next.packets, { ...packet, turn: call.turn }].slice(-max * 4) })
   }
   if (state.writing) {
-    const args = z.object({ file_path: z.string().optional(), output: z.string().optional() }).safeParse(json(call.args))
+    const args = z.object({ file_path: z.string().optional(), output: z.string().optional(), register: z.boolean().optional() })
+      .safeParse(json(call.args))
+    if (call.name === 'screenplay_export_docx' && args.success && args.data.register === false) return next
     const path = args.success ? args.data.file_path ?? args.data.output : undefined
     if (path !== undefined && isManuscript(path)) {
       const paths = [...new Set([...state.outputs, resolve(state.cwd, path)])]
@@ -563,6 +597,13 @@ function denial(error: Error & { code?: string }): PreToolDecision {
 interface ActiveOperation { controller: AbortController; done: Promise<void>; finish(): void }
 interface PendingCommit { done: Promise<void>; finish(): void }
 
+/** Canonical location key of a path inside the Session's workspace root, or undefined outside it. */
+export type ManuscriptWorkspaceKey = (session: Session, path: string, signal: AbortSignal) => Promise<string | undefined>
+
+/** Undelivered screenplay files a sub-agent Session reported to its parent for the parent's task. */
+interface DelegatedOutputs { task_id: string; children: Map<SessionId, string[]> }
+interface PendingOutput { path: string; sha256: string }
+
 /** Owns asynchronous file checks while all recoverable facts remain in the private Session projection. */
 export class ManuscriptDelivery {
   private accepting = true
@@ -570,6 +611,7 @@ export class ManuscriptDelivery {
   private cleanup: (() => Promise<void>) | undefined
   private disposal: Promise<void> | undefined
   private commits = new Map<Session, Map<string, PendingCommit>>()
+  private delegated = new WeakMap<Session, DelegatedOutputs>()
   private pending = new WeakMap<ToolExecution, {
     files: DeliveryFile[]
     reviewedFiles: string[]
@@ -579,6 +621,7 @@ export class ManuscriptDelivery {
   }>()
   constructor(private readonly config: ManuscriptDeliveryConfig, private readonly handle: ProjectionHandle<DeliveryState>,
     private readonly reportReadFailure: (path: string, error: unknown) => void,
+    private readonly workspaceKey: ManuscriptWorkspaceKey,
     private readonly options: ManuscriptDeliveryOptions = {}) {}
 
   /** Attach the composite effect after all hooks are installed.
@@ -1016,45 +1059,91 @@ export class ManuscriptDelivery {
     pending.lease.finish()
   }
 
+  /** Current undelivered screenplay files of this task inside the Session's workspace root, one entry per location.
+   * Own outputs and declarations count when declared or, in a writing task, when they have screenplay structure;
+   * files reported by sub-agents for this task count when they have screenplay structure or a declaration here.
+   */
+  private async pendingOutputs(session: Session, state: DeliveryState,
+    signal: AbortSignal): Promise<{ own: PendingOutput[]; delegated: PendingOutput[] }> {
+    const ownPaths = [...new Set([...state.outputs, ...state.rows.filter(row => row.declaration !== null).map(row => row.path)])]
+    const reported = this.delegated.get(session)
+    const delegatedPaths = reported?.task_id === state.task_id
+      ? [...new Set([...reported.children.values()].flat())].slice(-this.config.maxDocuments) : []
+    const seen = new Set<string>(), own: PendingOutput[] = [], delegated: PendingOutput[] = []
+    const candidates = [...ownPaths.map(path => [path, false] as const), ...delegatedPaths.map(path => [path, true] as const)]
+    for (const [path, fromChild] of candidates) {
+      try {
+        const current = await readManuscript(path, state.cwd, this.config, signal)
+        const key = await this.workspaceKey(session, current.path, signal)
+        if (key === undefined || seen.has(key)) continue
+        seen.add(key)
+        const row = state.rows.find(item => item.path === current.path)
+        const declared = row?.declaration !== null && row?.declaration !== undefined
+        const delivered = row?.presented === true && row.sha === current.sha256
+        if (!delivered && (declared || (state.writing || fromChild) && hasManuscriptDeliveryStructure(current.text))) {
+          (fromChild ? delegated : own).push({ path: current.path, sha256: current.sha256 })
+        }
+      } catch (error) {
+        signal.throwIfAborted()
+        const code: unknown = error instanceof Error ? Reflect.get(error, 'code') : undefined
+        if (code !== 'ENOENT') this.reportReadFailure(path, error)
+      }
+    }
+    return { own, delegated }
+  }
+
+  /** Replace this sub-agent's report of undelivered files with its parent, keyed to the parent's current task. */
+  private async reportToParent(agent: Agent, signal: AbortSignal): Promise<void> {
+    const parentId = agent.session.header.parentSession
+    const parent = parentId === undefined ? undefined : agent.ctx.get('agents')?.get(parentId)
+    if (parent === undefined) return
+    await this.operate(signal, async (checkSignal) => {
+      await this.awaitCommitted(agent, checkSignal)
+      const { own, delegated } = await this.pendingOutputs(agent.session, this.handle.stateOf(agent.session), checkSignal)
+      const task = this.handle.stateOf(parent.session).task_id
+      let report = this.delegated.get(parent.session)
+      if (report?.task_id !== task) {
+        report = { task_id: task, children: new Map() }
+        this.delegated.set(parent.session, report)
+      }
+      report.children.delete(agent.session.id)
+      const paths = [...own, ...delegated].map(file => file.path)
+      if (paths.length > 0) report.children.set(agent.session.id, paths)
+    })
+  }
+
   /** Continue an explicit screenplay file request within the configured reminder budget.
+   * A sub-agent Session receives no reminder; it reports its undelivered files to its parent, whose reminder lists them
+   * separately. Only files inside the reminded Session's workspace root are listed, each location once.
    * @param agent - Owning Agent, whose inbox gives newer human input priority.
    * @param signal - Stopping-turn cancellation.
    */
   async remind(agent: Agent, signal: AbortSignal): Promise<void> {
     if (!this.accepting || !this.config.continuityDeliveryChecks || agent.session.header.agentPreset === CONTINUITY_REVIEW_PRESET
-      || signal.aborted || agent.inbox.nextStep.length > 0 || agent.inbox.nextTurn.length > 0) return
+      || signal.aborted) return
+    if (agent.session.header.origin === 'subagent') {
+      await this.reportToParent(agent, signal)
+      return
+    }
+    if (agent.inbox.nextStep.length > 0 || agent.inbox.nextTurn.length > 0) return
     await this.operate(signal, async (checkSignal) => {
       await this.awaitCommitted(agent, checkSignal)
       const state = this.handle.stateOf(agent.session)
       if (state.corrections >= this.config.continuityMaxDeliveryCorrections) return
-      const paths = [...new Set([...state.outputs, ...state.rows
-        .filter(row => row.declaration !== null).map(row => row.path)])]
-      const pending: string[] = [], versions: string[] = []
-      for (const path of paths) {
-        try {
-          const current = await readManuscript(path, state.cwd, this.config, checkSignal)
-          const row = state.rows.find(item => item.path === current.path)
-          const declared = row?.declaration !== null && row?.declaration !== undefined
-          const delivered = row?.presented === true && row.sha === current.sha256
-          if (!delivered && (declared || state.writing && hasManuscriptDeliveryStructure(current.text))) {
-            pending.push(current.path)
-            versions.push(JSON.stringify([current.path, current.sha256]))
-          }
-        } catch (error) {
-          checkSignal.throwIfAborted()
-          const code: unknown = error instanceof Error ? Reflect.get(error, 'code') : undefined
-          if (code !== 'ENOENT') this.reportReadFailure(path, error)
-        }
-      }
+      const { own, delegated } = await this.pendingOutputs(agent.session, state, checkSignal)
+      const pending = [...own, ...delegated]
       const missingReceipt = pending.length === 0 && state.writing && state.file_request
         && !state.rows.some(row => row.presented)
       if (pending.length === 0 && !missingReceipt) return
-      const fingerprint = missingReceipt ? 'no_verified_screenplay_delivery' : JSON.stringify(versions.toSorted())
+      const fingerprint = missingReceipt ? 'no_verified_screenplay_delivery'
+        : JSON.stringify(pending.map(file => JSON.stringify([file.path, file.sha256])).toSorted())
       if (fingerprint === state.fingerprint || this.handle.stateOf(agent.session).task_id !== state.task_id
         || agent.inbox.nextStep.length > 0 || agent.inbox.nextTurn.length > 0) return
+      const listed = (own.length > 0 ? `以下明确输出的剧本文件尚未成功 present：${own.map(file => file.path).join('、')}。` : '')
+        + (delegated.length > 0 ? `子代理在本工作区写出、尚未 present 的剧本文件：${delegated.map(file => file.path).join('、')}。` : '')
       const instruction = missingReceipt
         ? '本轮用户要求实际剧本文件，但当前没有已核实的本机文件交付回执。请先确认已有执行或任务的结果，再实际生成、回读并交付文件；不要重复启动已有任务。代码块、外部执行标签和文本链接不代表 Muse 已在本机执行或生成文件。文件不存在时如实说明，不猜测路径或声称文件已完成；能够继续时完成真实工具调用，核对最终版本或明确登记为草稿，再使用返回标签 present。'
-        : `以下明确输出的剧本文件尚未成功 present：${pending.join('、')}。请核对最终文件并调用 manuscript_revision delivery（视频转写设 source_mode: video 并给出 video_dir），选择 reviewed 或明确标为 draft，再用返回的逐字 label 作为 present.description。标签由程序按实际核对结果生成；局部审校只能注明实际范围，不需逐项请用户批准。不要凭回复文字声称文件已完成交付。`
+        : `${listed}请核对最终文件并调用 manuscript_revision delivery（视频转写设 source_mode: video 并给出 video_dir），选择 reviewed 或明确标为 draft，再用返回的逐字 label 作为 present.description。标签由程序按实际核对结果生成；局部审校只能注明实际范围，不需逐项请用户批准。不要凭回复文字声称文件已完成交付。`
       agent.inject(createUserMessage({ source: { kind: 'muse-manuscript', form: 'notice', summary: '剧本文件尚无有效交付回执' },
         content: [{ type: 'text', text: instruction },
           { type: 'text', text: JSON.stringify({ manuscript_delivery_notice: { task_id: state.task_id, fingerprint, attempt: state.corrections + 1 } }) }] }))
@@ -1080,12 +1169,20 @@ export async function createManuscriptDelivery(ctx: Context, config: ManuscriptD
     throw Error('Manuscript delivery owner was disposed during projection registration')
   }
   const logger = ctx.logger('manuscript-delivery')
+  const workspaceKey: ManuscriptWorkspaceKey = async (session, path, signal) => {
+    const fs = ctx.get('fs')
+    if (fs === undefined) throw failure('MANUSCRIPT_DELIVERY_WORKSPACE_UNAVAILABLE', 'File service is unavailable; workspace membership is unknown.')
+    const root = ctx.get('sandboxPolicy')?.resolve({ session }).workspaceRoot ?? session.header.cwd
+    if (root === undefined) return undefined
+    const [workspace, target] = await Promise.all([fs.resolve(root, { signal }), fs.resolve(path, { cwd: root, signal })])
+    return fs.contains(workspace, target) ? String(target.targetKey) : undefined
+  }
   const service = new ManuscriptDelivery(config, handle, (path, error) => {
     const code: unknown = error instanceof Error ? Reflect.get(error, 'code') : undefined
     logger.warn('Manuscript delivery output could not be verified', { path,
       error_type: error instanceof Error ? error.constructor.name : 'NonError',
       error_code: typeof code === 'string' && /^[A-Z_]{1,40}$/u.test(code) ? code : null })
-  }, options)
+  }, workspaceKey, options)
   const pre = ctx.on('tools/pre-execute', async (execution, next) => {
     const decision = await next()
     if (decision.kind !== 'allow') return decision
