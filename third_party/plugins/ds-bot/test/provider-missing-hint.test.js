@@ -46,6 +46,9 @@ const react = {
     if (!(i in slots)) slots[i] = { current }
     return slots[i]
   },
+  // A select inside these forms: its id is fixed and its computed value is not cached.
+  useId: () => 'form-id',
+  useMemo: make => make(),
 }
 const dom = new JSDOM('<!doctype html><body></body>')
 const module = { exports: {} }
@@ -86,16 +89,16 @@ const mount = () => {
 
 test('the Add form names every required field it still needs', () => {
   mount()
-  assert.equal(hintText(), 'Still needed: Provider ID, Endpoint, At least one model')
+  assert.equal(hintText(), 'Please enter: Provider ID, Endpoint, At least one model')
   assert.equal(addButton().props.disabled, true)
 })
 
 test('each filled field leaves the hint one step shorter', () => {
   mount()
   type('Provider ID', 'my-gw')
-  assert.equal(hintText(), 'Still needed: Endpoint, At least one model')
+  assert.equal(hintText(), 'Please enter: Endpoint, At least one model')
   type('Endpoint', 'http://127.0.0.1:9/v1')
-  assert.equal(hintText(), 'Still needed: At least one model')
+  assert.equal(hintText(), 'Please enter: At least one model')
   // A model typed by id counts, not only one picked from the fetched list.
   type('Model ids', 'm1')
   assert.equal(hintText(), null)
@@ -106,6 +109,6 @@ test('blank and padded values still count as missing', () => {
   mount()
   type('Provider ID', '   ')
   type('Endpoint', ' ')
-  assert.equal(hintText(), 'Still needed: Provider ID, Endpoint, At least one model')
+  assert.equal(hintText(), 'Please enter: Provider ID, Endpoint, At least one model')
   assert.equal(addButton().props.disabled, true)
 })

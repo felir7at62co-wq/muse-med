@@ -308,7 +308,7 @@ export const FR = {
   "Change and start a new part": "Modifier et démarrer une nouvelle partie",
   "Local agents": "Agents locaux",
   // Add-provider form
-  "Still needed: {fields}": "Encore nécessaire : {fields}",
+  "Please enter: {fields}": "Saisissez : {fields}",
   "At least one model": "Au moins un modèle",
   "This DSH cannot register local agent routes.": "Ce DSH ne peut pas enregistrer de routes d’agent local.",
   "Detected agents": "Agents détectés",

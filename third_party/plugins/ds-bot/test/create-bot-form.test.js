@@ -44,6 +44,9 @@ const react = {
     if (!(i in slots)) slots[i] = { current }
     return slots[i]
   },
+  // A select inside these forms: its id is fixed and its computed value is not cached.
+  useId: () => 'form-id',
+  useMemo: make => make(),
 }
 const dom = new JSDOM('<!doctype html><body></body>')
 const module = { exports: {} }
@@ -85,9 +88,9 @@ const MODELS = [
   { ref: 'local-codex-cli/default', provider: 'local-codex-cli', id: 'default', name: 'CLI default', providerName: 'Codex CLI' },
 ]
 
-test('the form opens on Muse models and can create at once', () => {
+test('the form opens on the built-in engine and can create at once', () => {
   render({ models: MODELS })
-  assert.equal(button('Muse model').props['aria-pressed'], true)
+  assert.equal(button('Built-in engine').props['aria-pressed'], true)
   assert.equal(button('Local agent').props['aria-pressed'], false)
   assert.equal(button('Create').props.disabled, false)
 })
@@ -116,6 +119,6 @@ test('on Local agent, Create waits for a CLI', () => {
   assert.equal(button('Local agent').props['aria-pressed'], true)
   assert.match(flatten(concrete).join(' '), /Looking for agent CLIs/)
   assert.equal(button('Create').props.disabled, true)
-  button('Muse model').props.onClick()
+  button('Built-in engine').props.onClick()
   assert.equal(button('Create').props.disabled, false)
 })

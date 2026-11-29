@@ -22,7 +22,7 @@ const { outputFiles } = await build({
     resolveDir: fileURLToPath(new URL('..', import.meta.url)),
   },
   bundle: true, format: 'cjs', platform: 'browser', write: false, logLevel: 'silent',
-  external: ['react', '@deepseek-ai/dsh-client-ui-primitives'],
+  external: ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
 })
 let current
 const slot = (make) => {
@@ -62,8 +62,11 @@ const module = { exports: {} }
 runInNewContext(outputFiles[0].text, {
   module, exports: module.exports,
   require: (name) => {
-    assert.ok(name === 'react' || name === '@deepseek-ai/dsh-client-ui-primitives')
-    return name === 'react' ? react : { MarkdownText: ({ text }) => text }
+    assert.ok(name === 'react' || name === 'react-dom' || name === '@deepseek-ai/dsh-client-ui-primitives')
+    if (name === 'react') return react
+    // A portal into the real document is not what these cards test: it draws in place.
+    if (name === 'react-dom') return { createPortal: node => node }
+    return { MarkdownText: ({ text }) => text }
   },
   document: {
     activeElement: null, querySelector: () => null,

@@ -35,7 +35,9 @@ runInNewContext(bundle.outputFiles[0].text, {
     return react
   },
 })
-const { FOLD_AT, FOLD_HUGE, foldPreview, foldView, stripLongNote, useFold } = module.exports
+const { FOLD_AT, FOLD_HUGE, foldView, stripLongNote, useFold } = module.exports
+// What the chat shows of a long text unless it is opened: `foldView` already answers it.
+const foldPreview = (text, limit = FOLD_AT, markdown = true) => foldView(text, limit, markdown)?.head ?? null
 const render = (text, options) => { at = 0; return useFold(text, options) }
 const fresh = () => { slots = [] }
 const buttons = node => (node === null || typeof node !== 'object' ? [] : [...(node.type === 'button' ? [node] : []), ...node.children.flatMap(buttons)])

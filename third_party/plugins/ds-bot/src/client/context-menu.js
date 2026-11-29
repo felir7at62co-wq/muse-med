@@ -55,12 +55,17 @@ export function ContextMenu({ menu, roster, actions, useWork, leaving = false })
     setPlace({ left: Math.max(8, Math.min(menu.x, window.innerWidth - box.width - 8)), top: Math.max(8, Math.min(menu.y, viewBottom() - box.height - 8)) })
   }, [menu.x, menu.y, tick, confirming])
   if (menu.kind === 'section' || menu.kind === 'section-add') return h(SectionMenu, { menu, roster, actions, leaving })
+  const bot = roster.byId[menu.id]
+  const room = roster.roomsById[menu.id]
   const entry = bot ?? room
   if (entry === undefined) return null
   const isMainBot = isMainOf(roster, menu.id)
   // Muse: every Main Bot is a sidebar tile, which is neither pinned nor filed in a section.
   const isTile = isMainBot
   const mainCount = (roster.mainBotIds ?? []).length
+  // What this Bot is waiting on, when the caller reads the work board.
+  const waitsRaw = useWork && bot ? useWork(work => JSON.stringify(work.waiting?.[bot.id] ?? null)) : 'null'
+  const waits = useMemo(() => JSON.parse(waitsRaw), [waitsRaw])
   // Muse: a Bot has no settings page; its menu sets it as Main Bot and deletes it. A Bot is
   // not pinned, copied or hidden from here; a group chat keeps those.
   const groups = [

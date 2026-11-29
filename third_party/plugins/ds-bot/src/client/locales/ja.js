@@ -308,7 +308,7 @@ export const JA = {
   "Change and start a new part": "変更して新しいパートを開始",
   "Local agents": "ローカルエージェント",
   // Add-provider form
-  "Still needed: {fields}": "まだ必要: {fields}",
+  "Please enter: {fields}": "入力してください: {fields}",
   "At least one model": "モデルを1つ以上",
   "This DSH cannot register local agent routes.": "この DSH ではローカルエージェントのルートを登録できません。",
   "Detected agents": "検出されたエージェント",

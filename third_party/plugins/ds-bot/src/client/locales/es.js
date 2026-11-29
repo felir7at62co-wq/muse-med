@@ -314,7 +314,7 @@ export const ES = {
   // Local agents page
   'Local agents': 'Agentes locales',
   // Add-provider form
-  "Still needed: {fields}": "Falta: {fields}",
+  "Please enter: {fields}": "Introduce: {fields}",
   "At least one model": "Al menos un modelo",
   'This DSH cannot register local agent routes.': 'Este DSH no puede registrar rutas de agentes locales.',
   'Detected agents': 'Agentes detectados',

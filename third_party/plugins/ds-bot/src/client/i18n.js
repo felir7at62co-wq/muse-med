@@ -299,7 +299,7 @@ const ZH = {
   // Local agents page
   'Local agents': '本地 Agent',
   // Add-provider form
-  'Still needed: {fields}': '还差：{fields}',
+  'Please enter: {fields}': '请填写：{fields}',
   'At least one model': '至少一个模型',
   'This DSH cannot register local agent routes.': '这个 DSH 不能注册本地 Agent 路由。',
   'Detected agents': '已检测到的 Agent',

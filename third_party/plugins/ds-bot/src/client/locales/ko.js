@@ -314,7 +314,7 @@ export const KO = {
   // Local agents page
   'Local agents': '로컬 Agent',
   // Add-provider form
-  'Still needed: {fields}': '아직 필요: {fields}',
+  'Please enter: {fields}': '입력 필요: {fields}',
   'At least one model': '모델 하나 이상',
   'This DSH cannot register local agent routes.': '이 DSH에서는 로컬 Agent 경로를 등록할 수 없습니다.',
   'Detected agents': '감지된 Agent',
