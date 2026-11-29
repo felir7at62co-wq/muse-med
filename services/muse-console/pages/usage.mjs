@@ -182,7 +182,7 @@ ${row.kind==='free'?'<span class="note">不设上限</span>':money('person_'+row
  const noticeRows=notices.map(item=>`<div class="log"><span class="tm">${escape(time(item.at))}</span><span>${escape(item.text)}</span><span class="tm">${escape(item.recipients.map(nameOf).join('、'))} · ${item.state==='pending'?'待发（飞书出口还没接）':item.state==='sent'?'已发':'没发出去'}</span></div>`);
  const historyRows=history.map(item=>`<div class="log"><span class="tm">${escape(time(item.at))}</span><span>${escape(item.text)}</span><span class="tm">${escape(item.actor?nameOf(item.actor):'系统')}</span></div>`);
  const stale=stopListAgeMs!==null&&stopListAgeMs>600_000,stopped=counts.stop+counts.unset;
- return `<div class="head"><h1>用量管理</h1>${enforced?'':'<span class="tag">只提醒</span>'}<span class="sp"></span></div>
+ return `<div class="head"><h1>额度</h1>${enforced?'':'<span class="tag">只提醒</span>'}<span class="sp"></span></div>
 ${notice?`<p class="notice" role="alert">${escape(notice)}</p>`:''}
 <div class="stats"><div class="stat"><span class="sl">本月生成花费 · 今天 ${fen(today.totalFen)}</span><span class="sv big">${(month.unpriced?'至少 ':'')+fen(month.totalFen)}</span></div>
 <div class="stat"><span class="sl">分给各组</span><span class="sv">${fen(poolsFen)}</span></div>
@@ -220,7 +220,7 @@ export function leadQuotaBody({base,csrf,lead,name,poolFen,givenFen,usedFen,unpr
 ${row.editable===false?`<span class="used">${row.quotaFen===null?'':fen(row.quotaFen)}</span>`:money('q_'+row.account,shown(row.account),row.name+' 本月生成额度（元）')}
 <span class="used">${usedBar(row.split,row.quotaFen)}<span>${(row.unpriced?'至少 ':'')+fen(row.usedFen)}</span></span>
 <span class="left"><span class="num${row.kind==='stop'?' bad':row.kind==='near'?' warn':''}">${row.quotaFen===null?'—':fen(Math.max(0,row.quotaFen-row.usedFen))}</span>${statusPill(row,enforced)}</span></div>`).join('');
- return `${section?`<h2 class="st" id="own-group">我带的组：${escape(name)}</h2>`:`<div class="head"><h1>用量管理</h1><span class="tag">${escape(name)}</span>${enforced?'':'<span class="tag">只提醒</span>'}<span class="sp"></span></div>`}
+ return `${section?`<h2 class="st" id="own-group">我带的组：${escape(name)}</h2>`:`<div class="head"><h1>额度</h1><span class="tag">${escape(name)}</span>${enforced?'':'<span class="tag">只提醒</span>'}<span class="sp"></span></div>`}
 ${notice?`<p class="notice" role="alert">${escape(notice)}</p>`:''}
 <div class="stats"><div class="stat"><span class="sl">本组额度</span><span class="sv big">${poolFen===null?'没分':fen(poolFen)}</span></div><div class="stat"><span class="sl">已分</span><span class="sv">${fen(givenFen)}</span></div>
 <div class="stat"><span class="sl">${free<0?'超出':'未分'}</span><span class="sv${free<0?' bad':''}">${fen(Math.abs(free))}</span></div><div class="stat"><span class="sl">本月已用</span><span class="sv">${(unpriced?'至少 ':'')+fen(usedFen)}</span></div></div>

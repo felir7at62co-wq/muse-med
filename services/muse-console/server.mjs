@@ -117,14 +117,16 @@ export function contextOf(viewer,deps){
 
 function navOf(ctx){
  // Console pages live under the base path; a bare `/usage` would leave the console for the gateway, which asks for a computer.
- const base=ctx.config.basePath,admin=manages(ctx.scope),item=(id,path,label)=>({id,href:base+path,label});
+ // Three blocks (owner 11-29): the work, people and money, and settings.
+ const base=ctx.config.basePath,admin=manages(ctx.scope),member=ctx.scope.role==='member',item=(id,path,label)=>({id,href:base+path,label});
  return [
-  [item('usage',ctx.scope.role==='member'?'/usage/person':'/usage',ctx.scope.role==='member'?'我的用量':'用量'),item('records','/records','生成记录'),...admin||ctx.scope.role==='lead'?[item('quota','/quota','用量管理')]:[]],
-  [item('tasks','/tasks','任务表'),item('projects','/projects','项目'),...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库'),item('mine','/scripts?claimed=me','我的剧本')]:[],item('assets','/assets','资产库'),...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[]],
-  // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely.
-  [ctx.sources.computers?item('computers','/computers','我的电脑'):{id:'computers',href:'/computers',label:'我的电脑'},...admin?[item('server','/server','服务器状态'),item('accounts','/admin','账号')]:[]],
-  // The installer download page is a page of its own, full screen in a new tab, for everyone (owner 11-29).
-  [{...item('download','/download','下载 Muse'),newTab:true}],
+  [...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库'),item('mine','/scripts?claimed=me','我的剧本')]:[],item('tasks','/tasks','任务表'),item('projects','/projects','项目'),item('assets','/assets','资产库'),
+   ...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],...ctx.sources.market?[item('skills','/skills','技能市场')]:[]],
+  [...admin?[item('accounts','/admin','账号')]:[],item('usage',member?'/usage/person':'/usage',member?'我的用量':'用量'),...member?[]:[item('quota','/quota','额度')],item('records','/records','生成记录')],
+  // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely. The installer download
+  // page is a page of its own, full screen in a new tab, for everyone (owner 11-29).
+  [...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[],ctx.sources.computers?item('computers','/computers','我的电脑'):{id:'computers',href:'/computers',label:'我的电脑'},
+   ...admin?[item('server','/server','服务器状态')]:[],{...item('download','/download','下载 Muse'),newTab:true}],
  ];
 }
 
@@ -305,13 +307,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const picturePage=(res,ctx,{active,title,body})=>send(res,200,layout({banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png'}),undefined,
   {'content-security-policy':HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:")});
 
- // ---- 用量管理 ----
+ // ---- 额度 ----
  function quotaPage(res,ctx,{open=null,notice=null,values=null,code=200}={}){
   const data=quotaData(ctx),csrf=formToken(secret,ctx.viewer.session);
   const body=data.view==='lead'?leadQuotaBody({base,csrf,...data,personHref,notice,values})
    :adminQuotaBody({base,csrf,...data,open,stopListAgeMs:fileAge(config.stopListFile,ctx.now)?.ageMs??null,nameOf:ctx.names.nameOf,personHref,notice})
     +(data.ownGroup?leadQuotaBody({base,csrf,...data.ownGroup,personHref,notice:null,values,section:true}):'');
-  send(res,code,layout({banner:bannerOf(ctx),active:'quota',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'用量管理',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
+  send(res,code,layout({banner:bannerOf(ctx),active:'quota',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'额度',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
  }
  // A lead shares out their group's amount: every changed share is saved, or none when they pass the group's amount.
  async function membersPost(req,res,ctx){

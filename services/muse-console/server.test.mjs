@@ -126,7 +126,7 @@ test('members see only their own usage and records, and none of the management p
   assert.equal((await app.get(null,'/console/usage')).status,401);
   const root=await app.get('c','/console');assert.equal(root.status,302);assert.equal(root.headers.get('location'),'/console/usage/person');
   const own=await (await app.get('c','/console/usage/person')).text();
-  assert.match(own,/&lt;丙&gt;/);assert.doesNotMatch(own,/用量管理/);assert.match(own,/我的用量/);
+  assert.match(own,/&lt;丙&gt;/);assert.doesNotMatch(own,/>额度</);assert.match(own,/我的用量/);
   assert.match(own,/<a href="\/computers">[^]*?我的电脑<\/a>/,'without the console page, 我的电脑 is the gateway\'s list');
   assert.equal((await app.get('c','/console/usage/person?id=u4')).status,403);
   for(const path of ['/console/quota','/console/server'])assert.equal((await app.get('c',path)).status,403);
@@ -176,7 +176,7 @@ test('a lead sees the members of assigned departments; administrators see everyo
   assert.equal((await app.get('lead','/console/usage/person?id=u3')).status,200);
   assert.equal((await app.get('lead','/console/usage/person?id=u4')).status,403);
   const admin=await (await app.get('adm','/console/usage?range=today')).text();
-  assert.match(admin,/&lt;丙&gt;/);assert.match(admin,/丁/);assert.match(admin,/用量管理/);assert.match(admin,/服务器状态/);
+  assert.match(admin,/&lt;丙&gt;/);assert.match(admin,/丁/);assert.match(admin,/>额度</);assert.match(admin,/服务器状态/);
   const quota=await (await app.get('own','/console/quota')).text();
   assert.match(quota,/各组本月额度/);assert.match(quota,/不在组里的人/);assert.match(quota,/name="csrf"/);assert.match(quota,/class="tag">只提醒</);
  }finally{await app.close();}
@@ -628,7 +628,7 @@ test('two levels: administrators give a group its amount, the lead shares it out
  const app=await serve();
  try{
   // u2 (组长乙) leads 一组: u2 and u3.
-  assert.match(await (await app.get('lead','/console/usage/person')).text(),/用量管理/,'a lead has the quota page');
+  assert.match(await (await app.get('lead','/console/usage/person')).text(),/>额度</,'a lead has the quota page');
   assert.equal((await app.post('lead','/console/quota/groups',{pool_u2:'1000'})).status,403,'a lead does not set the group\'s amount');
   assert.equal((await app.post('own','/console/quota/groups',{pool_u2:'1.234'})).status,400);
   assert.equal((await app.post('own','/console/quota/groups',{pool_u2:'100'})).status,303);
@@ -1186,5 +1186,20 @@ test('every page carries the top line when the viewer\'s connector expired, and 
  try{
   assert.match(await (await app.get('c','/console/usage/person')).text(),/<main class="main"><div class="alert" role="alert">[^]*?消耗连接器过期了/);
   assert.doesNotMatch(await (await app.get('d','/console/usage/person')).text(),/class="alert"/);
+ }finally{await app.close();}
+});
+
+test('the sidebar has three blocks, the work, people and money, and settings, and no two items share an icon',async()=>{
+ const connectors={list:async()=>[],calls:async()=>({rows:[]})};
+ const app=await serve({connectors,computers:{list:async()=>[]}});
+ try{
+  const html=await (await app.get('own','/console/usage')).text();
+  const nav=/<div class="nav">([^]*?)<\/div>/.exec(html)[1];
+  const blocks=nav.split('<hr>').map(block=>[...block.matchAll(/<svg[^>]*>([^]*?)<\/svg>([^<]+)</g)].map(match=>match[2]));
+  assert.deepEqual(blocks,[['剧本库','我的剧本','任务表','项目','资产库','意见箱'],['账号','用量','额度','生成记录'],['连接器','我的电脑','服务器状态','下载 Muse']]);
+  const icons=[...nav.matchAll(/<svg[^>]*>([^]*?)<\/svg>/g)].map(match=>match[1]);
+  assert.equal(new Set(icons).size,icons.length,'every item has its own icon');
+  const member=await (await app.get('c','/console/usage/person')).text();
+  assert.doesNotMatch(member,/>额度</,'a member has no quota page');assert.match(member,/我的用量/);
  }finally{await app.close();}
 });
