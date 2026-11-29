@@ -95,6 +95,7 @@ export const ROUTE_PATTERNS=Object.freeze([
  {pattern:/^\/tasks\/tags\/(?:(new)|(\d{1,9})\/(rename|color|move|drop))$/,ability:'tasks.tags'},
  {pattern:/^\/tasks\/(\d{1,9})(?:\/(delete|again))?$/,abilities:['tasks.edit','tasks.delete','tasks.again']},
  {pattern:/^\/scripts\/(\d{1,9})\/(claim|release|assign|archive|restore)$/,abilities:['scripts.claim','scripts.release','scripts.assign','scripts.shelve']},
+ {pattern:/^\/scripts\/(\d{1,9})\/tags(?:\/(undo|restore))?$/,ability:'scripts.tags'},
  {pattern:/^\/scripts\/(\d{1,9})\/unfinal$/,ability:'scripts.unfinal'},
  {pattern:/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/,abilities:['scripts.save','scripts.finalize']},
  {pattern:/^\/scripts\/(\d{1,9})(?:\/(download|\d{1,4}))?$/,abilities:['scripts.read','scripts.download']},
@@ -108,7 +109,7 @@ export const ROUTE_PATTERNS=Object.freeze([
 export const PLANNED_ABILITIES=Object.freeze([
  'computers.sign_out','connectors.delete','data.collect','data.settings',
  'quota.set_department','quota.set_group','quota.set_lead','quota.set_person','scripts.download',
- 'scripts.hand_in',
+ 'scripts.hand_in','scripts.tags',
 ]);
 
 /** HTTP status of each failure. */

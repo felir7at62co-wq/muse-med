@@ -11,7 +11,8 @@
  */
 import {usageData,personData,recordsData,quotaData,generationsData,callsData,routeHealth} from './pagedata.mjs';
 import {manages} from './access.mjs';
-import {listScripts,scriptStats,getScript,getEpisodes} from './scripts.mjs';
+import {listScripts,scriptStats,getScript,getEpisodes,libraryFilters} from './scripts.mjs';
+import {tagsOf as scriptTagsOf,tagLog} from './script-origins.mjs';
 import {serviceStates} from './status.mjs';
 import {groupsOf,rightsOf,factsReader,visibleRows,visibleLog,tagsOf} from './taskdata.mjs';
 import {STAGES} from './tasks.mjs';
@@ -86,7 +87,7 @@ export const answers={
  scripts(ctx){
   if(!ctx.readsScripts)throw fail('forbidden',403);
   const status=['final','transcribing','adapting','checking','missing'].includes(ctx.params.get('status'))?ctx.params.get('status'):undefined;
-  const listing=listScripts(ctx.state,{status,mine:ctx.params.get('mine')==='1'?ctx.me.id:undefined,claimed:ctx.params.get('claimed')==='me'?ctx.me.id:undefined,q:ctx.params.get('q')?.slice(0,100)||undefined,sort:ctx.params.get('sort')??'finished',cursor:ctx.params.get('cursor')??undefined});
+  const listing=listScripts(ctx.state,{status,mine:ctx.params.get('mine')==='1'?ctx.me.id:undefined,claimed:ctx.params.get('claimed')==='me'?ctx.me.id:undefined,q:ctx.params.get('q')?.slice(0,100)||undefined,sort:ctx.params.get('sort')??'finished',cursor:ctx.params.get('cursor')??undefined,...libraryFilters(ctx.params)});
   return {stats:scriptStats(ctx.state),rows:listing.rows.map(({script_key,source_ref,origin_json,...row})=>({...row,claim:named(ctx,row.claim)})),next:listing.next};
  },
  tasks(ctx){
@@ -120,6 +121,7 @@ export const answers={
   const episodes=getEpisodes(ctx.state,id,version,Number(ctx.params.get('from')??0)||0,Math.min(Number(ctx.params.get('count')??20)||20,20));
   const {script_key,source_ref,final_by,...script}=found.script;
   const {origin_json,...shown}=script;
-  return {script:{...shown,claim:named(ctx,shown.claim)},versions:found.versions.map(({account,...version})=>version),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes};
+  return {script:{...shown,claim:named(ctx,shown.claim)},versions:found.versions.map(({account,...version})=>version),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes,
+   tags:scriptTagsOf(ctx.state,found.script.id),tagLog:tagLog(ctx.state,found.script.id,{limit:20})};
  },
 };

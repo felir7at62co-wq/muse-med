@@ -21,6 +21,7 @@ import {loadConfig} from './config.mjs';
 import {callsSchema} from './connectors.mjs';
 import {SourceError} from './sources.mjs';
 import {handIn,addVersion,claimOfScript,getScript} from './scripts.mjs';
+import {backfillOrigins,guessAll} from './script-origins.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
 import {createTask,saveTask} from './tasks.mjs';
 
@@ -970,4 +971,25 @@ test('the asset library shows 人物参考 read-only, one collection at a time, 
   assert.match(html,/人物库暂时读不到/);assert.match(html,/资产库/);
   assert.equal((await down.get('c','/console/assets')).status,200);
  }finally{await down.close();}
+});
+
+test('tags on the web: whoever may change the script sets all three kinds in one form, and the record undoes; others only read',async()=>{
+ const app=await serve();
+ try{
+  addVersion(app.state,{scriptKey:'folder:签',meta:{title:'标签剧',platform:'lvpaopao',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  backfillOrigins(app.state,1);guessAll(app.state,1);
+  assert.match(await (await app.get('d','/console/scripts/1')).text(),/下沉熟龄<\/span><span class="sys">系统/,'受众 guessed from the platform');
+  assert.equal((await app.post('c','/console/scripts/1/tags',{values_genre:'甜宠',values_audience:'',values_custom:''})).status,403,'nobody holds it yet');
+  assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,303);
+  assert.equal((await app.post('c','/console/scripts/1/tags',{values_genre:'甜宠、萌宝',values_audience:'下沉熟龄',values_custom:'加急'})).status,303);
+  assert.equal((await app.post('d','/console/scripts/1/tags',{values_custom:'别人的'})).status,403);
+  const bad=await app.post('c','/console/scripts/1/tags',{values_genre:'太长'.repeat(11),values_custom:'加急'});
+  assert.equal(bad.status,400);assert.match(await bad.text(),/最多 20 个字/);
+  const page=await (await app.get('c','/console/scripts/1')).text();
+  assert.match(page,/甜宠[^]*?萌宝/);assert.doesNotMatch(page,/太长太长/,'a refused form changes no kind');
+  const entry=Number(/name="entry" value="(\d+)"><button class="btn ghost sm" type="submit">撤回/.exec(page)[1]);
+  assert.equal((await app.post('c','/console/scripts/1/tags/undo',{entry:String(entry)})).status,303);
+  assert.equal((await app.post('c','/console/scripts/1/tags/undo',{entry:String(entry)})).status,409,'an undone change is not undone twice');
+  assert.match(await (await app.get('c','/console/scripts?tag=甜宠')).text(),/<option value="甜宠" selected>/);
+ }finally{await app.close();}
 });

@@ -19,7 +19,7 @@ import {layout,messagePage,recordsBody} from './html.mjs';
 import {RANGES,directory} from './views.mjs';
 import {answerApi} from './api.mjs';
 import {recordsCsv} from './answers.mjs';
-import {openState,formSecret,recordChange} from './state.mjs';
+import {openState,formSecret,recordChange,transaction} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {scopeOf,manages,setLeadDepartment,sharesDepartment} from './access.mjs';
 import {formToken,readForm,MAX_EDIT_FORM_BYTES} from './forms.mjs';
@@ -34,14 +34,15 @@ import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
 import {dataBoardBody,reserveBody,dataSettingsBody,topicsBody} from './pages/data.mjs';
 import {accountsBody} from './pages/accounts.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
- createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow} from './actions.mjs';
+ createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptTags,undoScriptTag} from './actions.mjs';
+import {originsSchema,tagsOf as scriptTagsOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,TAG_KINDS} from './script-origins.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
 import {listProjects,projectDetail,assetPreviews} from './projects.mjs';
 import {projectsBody,projectBody,assetsBody,projectAssetsBody,charactersBody} from './pages/projects.mjs';
 import {createCharacterSource,CHARACTER_PREFIXES} from './characters.mjs';
-import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey} from './scripts.mjs';
+import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey,libraryFilters} from './scripts.mjs';
 import {scriptsBody,scriptBody,SCRIPTS_CSS} from './pages/scripts.mjs';
 import {tasksSchema,TAG_SETS,saveTask,getTask,logEntries,todayOf,refreshStages} from './tasks.mjs';
 import {projectOpener,groupsOf,rightsOf,factsReader,visibleRows,visibleLog,quotasForPeople,tagsOf} from './taskdata.mjs';
@@ -54,7 +55,7 @@ const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS;
 const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
 const status=(code,http)=>Object.assign(Error(code),{status:http});
 /** Schemas of the state database. */
-export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,tasksSchema];
+export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema];
 
 /**
  * Who is asking and what they may see.
@@ -372,6 +373,29 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const formValues=fields=>({...fields,episodes:fields.episodes===''||fields.episodes===undefined?null:Number(fields.episodes),script:fields.script?Number(fields.script):null,
   style:fields.style?Number(fields.style):null,rights:fields.rights?Number(fields.rights):null,sheet:fields.sheet?Number(fields.sheet):null,editor:fields.editor||null,asset:fields.asset||null,group:fields.group||null,week:fields.week||null,start:fields.start||null,due:fields.due||null});
 
+ // The data station's figures for a script's drama, read with the viewer's sign-in at most once a day per script: its
+ // rank and heat, the platform page and 题材. A slow station does not hold the page: after 3 seconds the page is shown
+ // and the answer is written when it comes. True when the figures were written before the page.
+ const stationReads=new Map();
+ async function stationRefresh(ctx,id){
+  const due=sources.data?stationDue(state,id,Date.now()):null;
+  if(!due||!['hongguo','lvpaopao','douyin','fanqie','qimao'].includes(due.platform))return false;
+  let read=stationReads.get(id);
+  if(!read){
+   read=(async()=>{
+    const {board}=await sources.data.boards(ctx.viewer.session,{platform:due.platform});
+    const found=board?await sources.data.work(ctx.viewer.session,{id:due.workId,board}):null;
+    applyStationWork(state,{id,work:found?.work??null,now:Date.now()});
+   })().catch(error=>{if(!['signin','forbidden'].includes(error?.code))console.warn(JSON.stringify({level:'warn',code:'station_work_failed',script:id,reason:String(error?.code??error?.message??'').slice(0,60)}));})
+    .finally(()=>stationReads.delete(id));
+   stationReads.set(id,read);
+  }
+  let timer;
+  const waited=await Promise.race([read.then(()=>true),new Promise(resolve=>{timer=setTimeout(resolve,3000,false);})]);
+  clearTimeout(timer);
+  return waited;
+ }
+
  // One script page; `edit` opens that episode of the current version as a form showing `draft` and `notice`.
  function scriptPage(res,ctx,found,{version=null,from=0,edit=null,draft=null,notice=null,code=200,confirm=null}={}){
   const part=getEpisodes(state,found.script.id,version,from,20)??{version:found.script.current_version,total:0,episodes:[]};
@@ -382,7 +406,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    body:scriptBody({base,script:found.script,versions:found.versions,related:found.related,children:found.children,lineage:found.lineage,version:part.version,episodes:part.episodes,from,next:more,
     canEdit,csrf:formToken(secret,ctx.viewer.session),edit:canEdit&&part.version===found.script.current_version?edit:null,draft,notice,
     claim:claimShown(ctx,claim),mayClaim:!claim&&!archived,archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
-    mayWithdraw:found.script.status==='final'&&mayWithdrawFinal(ctx),confirm})}));
+    mayWithdraw:found.script.status==='final'&&mayWithdrawFinal(ctx),confirm,
+    origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf})}));
  }
 
  // Saving an episode edited on the web, or 定稿, by someone who may change the script.
@@ -429,6 +454,25 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     scriptPage(res,ctx,getScript(state,id),{notice,code:409});return;
    }
    redirect(res,base+'/scripts/'+id);return;
+  }
+  const tagPath=/^\/scripts\/(\d{1,9})\/tags(?:\/(undo|restore))?$/.exec(path);
+  if(tagPath){
+   const id=Number(tagPath[1]),form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+   try{
+    if(tagPath[2])undoScriptTag(ctx,{id,entry:Number(form.get('entry')),restore:tagPath[2]==='restore'});
+    else{
+     // One form holds the three kinds; each kind whose box was sent is set, and only a changed one is logged.
+     const kinds=TAG_KINDS.filter(kind=>form.has('values_'+kind));
+     if(!kinds.length)throw status('invalid_kind',400);
+     transaction(state,()=>{for(const kind of kinds)setScriptTags(ctx,{id,kind,values:String(form.get('values_'+kind)).split(/[,，、;；\n]/)});});
+    }
+   }catch(error){
+    const notice={superseded:'这条改动之后又改过了，不能撤回；要回到那时，用「恢复」。',invalid_tags:'标签每个最多 20 个字，不能带逗号。',too_many_tags:'一类最多 12 个标签。'}[error?.message];
+    if(!notice||![400,409].includes(error?.status))throw error;
+    const found=getScript(state,id);if(!found)throw status('not_found',404);
+    scriptPage(res,ctx,found,{notice,code:error.status});return;
+   }
+   redirect(res,base+'/scripts/'+id+'#tags');return;
   }
   const unfinal=/^\/scripts\/(\d{1,9})\/unfinal$/.exec(path);
   if(unfinal){
@@ -615,13 +659,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     // 「我的」 is what the viewer made or saved a version of; 待查 was once written `review`.
     const filter={mine:'mine',final:'final',transcribing:'transcribing',adapting:'adapting',checking:'checking',review:'checking',archived:'archived'}[params.get('status')]??'';
     const sort=['heat','finished','chars'].includes(params.get('sort'))?params.get('sort'):'finished',q=(params.get('q')??'').slice(0,100);
-    const claimed=params.get('claimed')==='me';
-    const listing=listScripts(state,{status:filter&&!['mine','archived'].includes(filter)?filter:undefined,mine:filter==='mine'?ctx.me.id:undefined,archived:filter==='archived'?'only':undefined,claimed:claimed?ctx.me.id:undefined,q:q||undefined,sort,cursor:params.get('cursor')??undefined});
-    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,next:listing.next,claimed,nameOf:ctx.names.nameOf,claimOf:claim=>claimShown(ctx,claim),title:claimed?'我的剧本':'剧本库'})});return;
+    const claimed=params.get('claimed')==='me',filters=libraryFilters(params);
+    const listing=listScripts(state,{status:filter&&!['mine','archived'].includes(filter)?filter:undefined,mine:filter==='mine'?ctx.me.id:undefined,archived:filter==='archived'?'only':undefined,claimed:claimed?ctx.me.id:undefined,q:q||undefined,sort,cursor:params.get('cursor')??undefined,...filters});
+    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,next:listing.next,claimed,nameOf:ctx.names.nameOf,claimOf:claim=>claimShown(ctx,claim),title:claimed?'我的剧本':'剧本库',filters,options:libraryOptions(state)})});return;
    }
    const scriptPath=/^\/scripts\/(\d{1,9})(?:\/(download|\d{1,4}))?$/.exec(path);
    if(scriptPath){
-    const found=getScript(state,Number(scriptPath[1]));
+    let found=getScript(state,Number(scriptPath[1]));
     if(!found)throw status('not_found',404);
     const version=/^\d{1,6}$/.test(params.get('version')??'')?Number(params.get('version')):null;
     if(scriptPath[2]==='download'){
@@ -630,6 +674,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      send(res,200,text,'text/markdown; charset=utf-8',{'content-disposition':`attachment; filename="script-${found.script.id}.md"; filename*=UTF-8''${encodeURIComponent(found.script.title)}.md`});return;
     }
     const from=scriptPath[2]?Number(scriptPath[2]):Number(params.get('from')??0)||0;
+    if(await stationRefresh(ctx,found.script.id))found=getScript(state,found.script.id);
     scriptPage(res,ctx,found,{version,from,edit:/^\d{1,5}$/.test(params.get('edit')??'')?Number(params.get('edit')):null});return;
    }
    send(res,404,messagePage({title:'找不到页面',text:''}));
@@ -679,6 +724,8 @@ async function main(){
   }
   // Dramas nobody has held for 30 days leave the list (owner 11-29).
   try{archiveStale(state,{now:Date.now()});}catch(error){console.error(JSON.stringify({level:'error',code:'script_archive_failed',reason:String(error?.message??'').slice(0,60)}));}
+  // Origins and 受众 of scripts the sync added, from their own rows and platform.
+  try{backfillOrigins(state,Date.now());guessAll(state,Date.now());}catch(error){console.error(JSON.stringify({level:'error',code:'tag_guess_failed',reason:String(error?.message??'').slice(0,60)}));}
   // Spend of each script's original drama, from the copy of the gateway's per-drama table.
   try{refreshDramaSpend(state,records(),Date.now());}catch(error){console.error(JSON.stringify({level:'error',code:'spend_refresh_failed',reason:String(error?.message??'').slice(0,60)}));}
  };

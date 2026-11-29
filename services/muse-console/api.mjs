@@ -13,6 +13,7 @@ import {contextOf} from './server.mjs';
 import {manages} from './access.mjs';
 import {transaction} from './state.mjs';
 import {handIn} from './scripts.mjs';
+import {handInTags,systemGuess,guessAudience} from './script-origins.mjs';
 import {taskForClaim} from './taskdata.mjs';
 import {answers,named,RECORDS_CSV_HEADER,recordsCsvLine} from './answers.mjs';
 import {recordsData} from './pagedata.mjs';
@@ -64,6 +65,10 @@ export async function answerApi(req,res,{path,params,deps,headers}){
      const made=handIn(ctx.state,{body,account:ctx.me.id,accountName:ctx.me.name,group:ctx.names.departmentOf(ctx.me.id),canEditAny:manages(ctx.scope),now:ctx.now,members:new Set(ctx.leads.get(ctx.me.id)?.keys()??[])});
      // A new script holds its drama for whoever started it, and that person's group gets a task row.
      if(made.claimed)taskForClaim(ctx,{scriptId:made.id,title:String(body.title),account:ctx.me.id});
+     // Tags Muse brings are the account's; 受众 is guessed from the platform where Muse brought none.
+     handInTags(ctx.state,{id:made.id,tags:body.tags,actor:ctx.me.id,now:ctx.now});
+     const platform=ctx.state.prepare('SELECT COALESCE(o.drama_platform,s.platform) platform FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id WHERE s.id=?').get(made.id)?.platform;
+     systemGuess(ctx.state,{id:made.id,tags:{audience:guessAudience(platform)},now:ctx.now});
      return made;
     });
    }

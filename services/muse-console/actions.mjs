@@ -12,6 +12,7 @@ import {manages} from './access.mjs';
 import {recordChange,transaction} from './state.mjs';
 import {getScript,claimScript,releaseClaim,assignClaim,archiveDrama,restoreDrama,finalizeScript,unfinalizeScript,editEpisode} from './scripts.mjs';
 import {groupsOf,rightsOf,taskForClaim} from './taskdata.mjs';
+import {setTags,undoTagEntry,restoreTagEntry} from './script-origins.mjs';
 import {TAG_SETS,TAG_COLORS,createTask,saveTask,deleteTask,getTask,addTag,renameTag,colorTag,moveTag,dropTag,undoBatches,restoreTask,restoreSet} from './tasks.mjs';
 
 const refuse=(code,status)=>Object.assign(Error(code),{status});
@@ -166,6 +167,38 @@ export function editScriptEpisode(ctx,{id,order,content,version}){
  const saved=editEpisode(ctx.state,{id:found.script.id,order,content,baseVersion:version,account:ctx.me.id,name:ctx.me.name,now:ctx.now,force:true});
  if(saved.created)recordScript(ctx,found.script.id,{after:{episode:order,version:saved.version}});
  return saved;
+}
+
+/**
+ * Set one kind of a script's tags (题材, 受众 or 标签) as a person: whoever may change the script, even once it is final,
+ * since tags are not its text. From then on the system no longer guesses that kind.
+ * @param {object} ctx Request context.
+ * @param {{id:number,kind:string,values:string[]}} input Script, kind and the values it should hold.
+ * @returns {{entry:number|null,values:string[]}} The tag log entry (null when nothing changed) and the values.
+ */
+export function setScriptTags(ctx,{id,kind,values}){
+ const found=scriptOf(ctx,id);
+ if(!canEditScript(ctx,found))throw refuse('forbidden',403);
+ return transaction(ctx.state,()=>{
+  const made=setTags(ctx.state,{id:found.script.id,kind,values,actor:ctx.me.id,now:ctx.now});
+  if(made.entry)recordScript(ctx,found.script.id,{after:{tags:kind,entry:made.entry}});
+  return made;
+ });
+}
+/**
+ * 撤回 a tag change while what it set is still there (409 `superseded` otherwise), or 恢复 what a change set.
+ * @param {object} ctx Request context.
+ * @param {{id:number,entry:number,restore?:boolean}} input Script, the tag log entry, and whether to restore instead.
+ * @returns {{entry:number|null}} The new tag log entry.
+ */
+export function undoScriptTag(ctx,{id,entry,restore=false}){
+ const found=scriptOf(ctx,id);
+ if(!canEditScript(ctx,found))throw refuse('forbidden',403);
+ return transaction(ctx.state,()=>{
+  const made=(restore?restoreTagEntry:undoTagEntry)(ctx.state,{id:found.script.id,entry,actor:ctx.me.id,now:ctx.now});
+  if(made.entry)recordScript(ctx,found.script.id,{after:{tags:restore?'restore':'undo',entry:made.entry,of:entry}});
+  return made;
+ });
 }
 
 // ---- 任务表 ----
