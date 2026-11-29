@@ -9,14 +9,16 @@ import {chmod,lstat,mkdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
 /** Connectors whose tokens the gateway keeps. */
-export const CONNECTORS=['nexus','drama-shell'];
+export const CONNECTORS=['nexus','drama-shell','jubian'];
 /** Endpoints a call record may name. */
 export const CONNECTOR_ENDPOINTS=['token-test','nexus/day','drama-shell/search','drama-shell/scripts','drama-shell/file-url',
  // 剧壳 upload control calls (connectors-shell-write.mjs).
  'drama-shell/me','drama-shell/create','drama-shell/drama','drama-shell/files','drama-shell/presign','drama-shell/register','drama-shell/instant',
  'drama-shell/multipart-init','drama-shell/multipart-complete','drama-shell/multipart-abort',
  // The 剧壳 import job (shell-import.mjs), run as its own command with the owner's tokens.
- 'import/nexus-cumulative','import/shell-search','import/shell-scripts','import/shell-file-url'];
+ 'import/nexus-cumulative','import/shell-search','import/shell-scripts','import/shell-file-url',
+ // 剧变 reads (jubian-reads.mjs), made by the 剧变 sync (jubian-sync.mjs) with each person's own token.
+ 'jubian/me','jubian/balance','jubian/projects','jubian/project-probe','jubian/project-detail','jubian/manuscripts','jubian/manuscript-file'];
 const STATES=new Set(['ready','expired','failed']),RESULTS=new Set(['ok','unauthorized','failed']);
 
 /** Read a 32-byte key from a private regular file: raw bytes, 64 hex characters or base64.
@@ -90,6 +92,8 @@ export async function openConnectorStore({dir,keyFile,now=Date.now}){
    known(connector);if(!STATES.has(state))throw Error('invalid connector state');
    tokens.prepare('UPDATE connector_tokens SET state=?,checked_at=?,reason=?,updated_at=? WHERE account_id=? AND connector=?').run(state,now(),reason,now(),account,connector);
   },
+  /** @returns {Array<{account_id:string,state:string}>} Every account that saved a token for one connector, oldest save first. */
+  holders(connector){known(connector);return tokens.prepare('SELECT account_id,state FROM connector_tokens WHERE connector=? ORDER BY updated_at,account_id').all(connector).map(item=>({account_id:item.account_id,state:item.state}));},
   /** Delete the account's token for one connector. */
   remove(account,connector){known(connector);tokens.prepare('DELETE FROM connector_tokens WHERE account_id=? AND connector=?').run(account,connector);return view(connector,undefined);},
   /** Append one finished call; never updated afterwards. */

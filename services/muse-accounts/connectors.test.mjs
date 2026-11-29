@@ -92,7 +92,7 @@ test('a key file holds 32 bytes as raw, hex or base64',async t=>{
 
 test('a nexus token is sealed, tested, used for paged day reads with a summary check, cached and recorded without the token',async t=>{
  const f=await gateway(t),yesterday=beijing(Date.now()-DAY_MS);
- assert.deepEqual((await f.call('/api/muse/connectors')).body.connectors.map(item=>[item.id,item.state]),[['nexus','none'],['drama-shell','none']]);
+ assert.deepEqual((await f.call('/api/muse/connectors')).body.connectors.map(item=>[item.id,item.state]),[['nexus','none'],['drama-shell','none'],['jubian','none']]);
  assert.equal((await f.call('/api/muse/connectors/nexus/day?date='+yesterday)).body.code,'connector_not_connected');
  const saved=await f.put('nexus','Bearer tok-nexus;');assert.equal(saved.status,200);assert.equal(saved.body.state,'ready');
  for(const file of ['tokens.sqlite','tokens.sqlite-wal']){const sealed=await readFile(join(f.dir,'connectors',file)).catch(()=>Buffer.alloc(0));assert.equal(sealed.includes(Buffer.from('tok-nexus')),false);}
@@ -147,7 +147,9 @@ test('reads are bounded per person, and malformed input is refused before any up
  assert.equal((await f.put('nexus','has space')).status,400);
  assert.equal((await f.call('/api/muse/connectors/drama-shell/search?keyword=a')).status,200);
  assert.equal((await f.call('/api/muse/connectors/drama-shell/search?keyword=b')).status,429);
- assert.equal((await f.call('/api/muse/connectors/jubian/token',{method:'PUT',body:'{}'})).status,405);
+ assert.equal((await f.call('/api/muse/connectors/other/token',{method:'PUT',body:'{}'})).status,405);
+ // 剧变 is a known connector, but without its reader nothing is tested or saved.
+ assert.equal((await f.call('/api/muse/connectors/jubian/token',{method:'PUT',body:JSON.stringify({token:'tok-jubian'})})).status,503);
  assert.equal((await f.call('/api/muse/connectors/unknown')).status,404);
 });
 
@@ -161,7 +163,7 @@ test('a token is never sent to a plain http base unless the owner-approved overr
  assert.equal(resolveConnectorOptions({},'/a').nexusBase,'https://nexus.tjhaozew.top/prod-api');
  assert.equal(resolveConnectorOptions({},'/a').shellBase,'https://drama-web.jubianai.net/api/v1');
  assert.deepEqual(resolveConnectorOptions({MUSE_CONNECTOR_PLAINTEXT_ALLOWED:'nexus, drama-shell,nexus'},'/a').plaintextAllowed,['nexus','drama-shell']);
- assert.throws(()=>resolveConnectorOptions({MUSE_CONNECTOR_PLAINTEXT_ALLOWED:'jubian'},'/a'),/unknown connector/);
+ assert.throws(()=>resolveConnectorOptions({MUSE_CONNECTOR_PLAINTEXT_ALLOWED:'other'},'/a'),/unknown connector/);
  assert.equal(connectorTransportNote({bases:{nexus:'https://n','drama-shell':'https://s'}}),'');
  assert.equal(connectorTransportNote({bases:{nexus:'http://n','drama-shell':'http://s'},plaintextAllowed:['drama-shell']}),'plain http refused for nexus; plain http allowed by MUSE_CONNECTOR_PLAINTEXT_ALLOWED for drama-shell');
 });
