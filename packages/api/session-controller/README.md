@@ -115,6 +115,11 @@ A successful `selectModel` response acknowledges the recorded Session selection 
 |---|---:|---|
 | `nativeOpen` | platform-detected | Whether Session workspace paths can be handed to a native desktop opener |
 | `listWorkSliceMs` | `16` | Positive integral list-work time slice in milliseconds; checks occur between complete rows |
+| `idleAgentTtlMs` | `1800000` | Integral milliseconds an idle Web Agent stays resident after its last use; `0` disposes none for idleness |
+| `idleSweepIntervalMs` | `60000` | Positive integral milliseconds between idle Agent sweeps |
+| `maxResidentAgents` | unbounded | Positive integral count of Web Agents kept resident; idle ones above it are disposed least recently used first |
+
+The service disposes the Agents it created or resumed once they are idle. Use is a resolve through this service, a creation, or an Agent status change. A sweep skips an Agent that is running, has an open turn, holds queued or injected input, has Subagent tree work, or for which a `workspace/session-activity` provider reports a turn, job, subagent, or active schedule. Nothing is disposed without a mounted `sessionPersistence` or for a Session with no events, because a backend may store a Session only at its first append. The next resolve of a disposed Session waits for the disposal and resumes the Session from persistence, as after a Host restart; each resume appends one `session/end-seed` event. The 30-minute default keeps a paused conversation resident: a cloud Host with about 36 always-on Bots kept every Agent it had resumed and reached a 2 GB V8 heap in 17.6 hours. A one-minute sweep reads in-memory state and asks the activity providers only about expired Agents.
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-api-session-controller) is the exhaustive source for accepted fields and their JSDoc.
 
@@ -145,6 +150,9 @@ No direct effect; model requests remain owned by the Agent and LLM packages.
 - File-reference completion uses the shared Agent lookup and can resume a cold Session; the `skills/list` catalog is the non-activating alternative for skill metadata.
 - Accepted/running display memory lives only in Client memory and is lost on page reload.
 - That memory is not shared between tabs: one tab can show a converted row while another still shows `New Session` for the same Session.
+- Idle disposal covers only Agents created or resumed through this service; a plugin that calls `ctx.agents.create()` or `resume()` itself keeps its Agent until it disposes the handle.
+- A Session with an active schedule, or with injected context waiting for its next step, stays resident while that lasts.
+- A caller that keeps an Agent reference past `idleAgentTtlMs` without resolving the Session again may hold a disposed Agent; it must resolve again before sending input.
 
 
 <a id="dev-note"></a>

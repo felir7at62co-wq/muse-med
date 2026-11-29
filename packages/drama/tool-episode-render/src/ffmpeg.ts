@@ -343,7 +343,7 @@ export function frameRateOf(stream: ProbedStream | undefined): number {
 export function filterPathValue(path: string): string {
   const portable = /^(?:[A-Za-z]:[\\/]|\\\\)/u.test(path) ? path.replaceAll('\\', '/') : path
   const escaped = portable.replaceAll(/[\\':=]/gu, character => `\\${character}`)
-    .replace(/^[ \n\t\r]+|[ \n\t\r]+$/gu, ends => [...ends].map(character => `\\${character}`).join(''))
+    .replace(/^[ \n\t\r]+|[ \n\t\r]+$/gu, ends => ends.split('').map(character => `\\${character}`).join(''))
   return `'${escaped.replaceAll("'", String.raw`'\''`)}'`
 }
 

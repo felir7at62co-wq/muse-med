@@ -1,0 +1,2 @@
+# /etc/tmpfiles.d/muse-data.conf: the data station's console socket directory (see console-mode.conf.example).
+d /run/muse-data 2750 muse-data-web muse-console -

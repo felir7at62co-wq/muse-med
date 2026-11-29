@@ -759,7 +759,7 @@ it('classifies total frame extraction failure and gives recovery advice without 
   const result = await h.ocr({ end_seconds: 2, raw_json_path: 'qa/extraction.json', merged_text_path: 'qa/extraction.txt' })
   expect(result.isError).toBe(false)
   expect(result.value).toMatchObject({ scan_status: 'failed', text_status: 'indeterminate',
-    failure_code: 'frame_extraction_failed', next_action: expect.stringContaining('try a shorter range'),
+    failure_code: 'frame_extraction_failed', next_action: expect.stringContaining('try a shorter range') as string,
     coverage: { planned_frame_count: 4, processed_frame_count: 0, failed_frame_count: 4 } })
   expect(JSON.stringify(result.content)).not.toContain('Private frame extraction process detail')
   expect(run.mock.calls.filter(call => call[1].some(value => value.endsWith('ocr_bridge.ps1')))).toHaveLength(0)

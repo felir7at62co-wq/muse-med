@@ -31,12 +31,7 @@ export async function runMedia(ctx: Context, argv: readonly string[], policy: Sa
   try {
     operation.throwIfAborted()
     reportActivity()
-    let command = argv
-    if (policy.mode !== 'danger-full-access') {
-      const sandbox = ctx.get('sandbox')
-      if (!sandbox) throw new SandboxUnavailableError(policy.mode)
-      command = (await sandbox.confine(argv, { ...policy, mode: policy.mode }, operation)).argv
-    }
+    const command = await confinedCommand(ctx, argv, policy, operation)
     child = ctx.subprocess.spawn({ argv: command, cwd: policy.workspaceRoot, graceMs: limits.graceMs, signal: operation,
       stdio: { stdin: limits.stdin === undefined ? 'ignore' : { data: limits.stdin }, stdout: 'pipe',
         stderr: { maxBytes: limits.maxDiagnosticBytes ?? 32_768 } },
@@ -67,6 +62,18 @@ export async function runMedia(ctx: Context, argv: readonly string[], policy: Sa
       await child.waitForExit()
     }
   }
+}
+
+/**
+ * The argv to spawn: the command itself under full access, otherwise the command the sandbox confines.
+ * @throws SandboxUnavailableError when confinement is required and no sandbox is registered.
+ */
+async function confinedCommand(ctx: Context, argv: readonly string[], policy: SandboxExecutionPolicy,
+  signal: AbortSignal): Promise<readonly string[]> {
+  if (policy.mode === 'danger-full-access') return argv
+  const sandbox = ctx.get('sandbox')
+  if (!sandbox) throw new SandboxUnavailableError(policy.mode)
+  return (await sandbox.confine(argv, { ...policy, mode: policy.mode }, signal)).argv
 }
 
 function abortError(signal: AbortSignal): Error {
@@ -100,12 +107,7 @@ export async function openMediaWorker(ctx: Context, argv: readonly string[], pol
   const controller = new AbortController()
   const operation = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal
   operation.throwIfAborted()
-  let command = argv
-  if (policy.mode !== 'danger-full-access') {
-    const sandbox = ctx.get('sandbox')
-    if (!sandbox) throw new SandboxUnavailableError(policy.mode)
-    command = (await sandbox.confine(argv, { ...policy, mode: policy.mode }, operation)).argv
-  }
+  const command = await confinedCommand(ctx, argv, policy, operation)
   const child = ctx.subprocess.spawn({ argv: command, cwd: policy.workspaceRoot, graceMs: limits.graceMs, signal: operation,
     stdio: { stdin: 'pipe', stdout: 'pipe', stderr: { maxBytes: limits.maxDiagnosticBytes ?? 32_768 } } })
   // Attach rejection handling before reading stdout; a spawn failure can settle first.

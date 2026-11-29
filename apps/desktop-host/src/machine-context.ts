@@ -261,6 +261,15 @@ export function machineContextWithin(text: string, note: string, scope: Omit<Pro
   return line === undefined && renderMachineContext(note, facts) === text
 }
 
+/**
+ * Read a signal's state after an await, when it may have aborted since the last check.
+ * @param signal - the signal to read.
+ * @returns whether it has aborted.
+ */
+function isAborted(signal: AbortSignal): boolean {
+  return signal.aborted
+}
+
 function validate(config: Required<Config>): void {
   for (const tool of config.tools) {
     if (!TOOL_NAME.test(tool)) throw new TypeError(`muse-machine-context: tools entry ${JSON.stringify(tool)} is not a plain command name`)
@@ -437,7 +446,7 @@ export async function apply(ctx: Context, input: Config = {}): Promise<void> {
         if (shell === undefined) return
         const spec = shell.resolve({ command, timeoutMs: config.probeTimeoutMs, signal: disposed.signal })
         const result = await (await shell.execute(spec)).result()
-        if (disposed.signal.aborted || result.exitCode !== 0 || result.timedOut || result.aborted || result.stdout.truncated) return
+        if (isAborted(disposed.signal) || result.exitCode !== 0 || result.timedOut || result.aborted || result.stdout.truncated) return
         const next = parseFacts(result.stdout.text, config)
         if (next === undefined) return
         facts = next

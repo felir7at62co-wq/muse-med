@@ -331,7 +331,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-session-controller`
 
 - `inject`: `agentDefaultModel` · `agents` · `attachments` · `fileUploads` · `fs` · `llm` · `remoteAccess` · `sessions` · `sessionProjections` · `sessionQuery` · `typert` · `typertGateway` · `workspaceRegistry`
-- `source`: [`packages/api/session-controller/src/index.ts:112`](../packages/api/session-controller/src/index.ts)
+- `source`: [`packages/api/session-controller/src/index.ts:113`](../packages/api/session-controller/src/index.ts)
 
 ```ts config-catalog
 /** Session Controller deployment policy. */
@@ -342,6 +342,19 @@ export interface Config {
   readonly video?: VideoPlaybackConfig
   /** Positive integral milliseconds of list work before yielding between complete rows. */
   readonly listWorkSliceMs?: number
+  /**
+   * Integral milliseconds an idle Web Agent stays resident after its last use
+   * before the Host disposes it; the next use resumes the Session from
+   * persistence. `0` disposes no Agent for idleness.
+   */
+  readonly idleAgentTtlMs?: number
+  /** Positive integral milliseconds between idle Agent sweeps. */
+  readonly idleSweepIntervalMs?: number
+  /**
+   * Positive integral count of Web Agents kept resident; idle Agents above it
+   * are disposed least recently used first. Unbounded when omitted.
+   */
+  readonly maxResidentAgents?: number
 }
 
 /** Deployment bounds for one file, buffered window, and concurrent streams. */
@@ -5667,7 +5680,7 @@ export type CompletionDelivery = 'quiet' | 'wakeup'
 ## `@deepseek-ai/dsh-tool-jubian`
 
 - `inject`: `tools` · `credentials`
-- `source`: [`packages/jubian/tool-jubian/src/index.ts:100`](../packages/jubian/tool-jubian/src/index.ts)
+- `source`: [`packages/jubian/tool-jubian/src/index.ts:101`](../packages/jubian/tool-jubian/src/index.ts)
 
 ```ts config-catalog
 /** Where the tool row keeps its ledger and which origin it calls. */
@@ -5684,6 +5697,12 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   videoSourceResultLimit?: number
   /** Maximum JSON characters in one source result; integer 2048..1000000, default 12000. */
   videoSourceMaxResultChars?: number
+  /** Maximum cards of one episode reconciled against local downloads; integer 1..500, default 100. */
+  episodeDownloadCardLimit?: number
+  /** Maximum folder entries visited for download receipts; integer 1..100000, default 5000. */
+  episodeDownloadScanEntryLimit?: number
+  /** Maximum folder depth searched for download receipts; integer 0..16, default 4. */
+  episodeDownloadScanDepth?: number
   /** Optional literal-term findings in free edit previews and video preparation; never blocks execution. */
   promptRiskReview?: PromptRiskReviewConfig
   /** Enable conversation-owned video choices; defaults to false outside Muse. */

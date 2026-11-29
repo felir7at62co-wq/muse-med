@@ -151,9 +151,16 @@ export function installVideoEvidence(ctx: Context): Ledger {
     states.clear(); executions.clear()
   })
   ctx.on('session/disposed', (session) => { states.delete(session.id); ledgers.get(session)?.delete(ledger) })
+  // A step owns its tool calls and their results, so call names are kept for the current step only.
   ctx.on('session/event', (session, event) => {
-    const owner = state(session)
-    if (event.type === 'step/start') owner.step = event.seq
+    if (event.type === 'step/start') {
+      const owner = state(session)
+      owner.step = event.seq
+      owner.calls.clear()
+      return
+    }
+    const owner = states.get(session.id)
+    if (owner === undefined) return
     if (event.type === 'tool/call') owner.calls.set(event.data.callId, event.data.name)
     if (event.type === 'tool/result' || event.type === 'tool/ptc-dispatch') {
       const native = event.type === 'tool/result'

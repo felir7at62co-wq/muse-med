@@ -600,12 +600,15 @@ it('keeps a field a person added to a baseline out of the review record', async 
   const f = await fixture()
   await f.revisions.delivered(f.root, f.agent.id, ['baseline.md'], signal)
   const ledgerPath = join(f.root, '.muse', 'manuscript-revisions', 'ledger.json')
-  const saved = JSON.parse(await readFile(ledgerPath, 'utf8'))
+  const saved = JSON.parse(await readFile(ledgerPath, 'utf8')) as { baselines: [{ archived_at?: string }] }
   saved.baselines[0].archived_at = '2026-11-01'
   await writeFile(ledgerPath, JSON.stringify(saved))
   await writeFile(join(f.root, 'baseline.md'), returned)
   expect((await f.revisions.refresh(f.root, f.agent.id, signal))?.text).toContain('修改者尚未确认')
-  const stored = JSON.parse(await readFile(ledgerPath, 'utf8'))
+  const stored = JSON.parse(await readFile(ledgerPath, 'utf8')) as {
+    reviews: Record<string, { baseline: object }>
+    baselines: [{ archived_at?: string }]
+  }
   expect(Object.keys(stored.reviews[f.agent.id].baseline).toSorted()).toEqual(['path', 'sha256', 'text'])
   expect(stored.baselines[0].archived_at).toBe('2026-11-01')
   expect((await f.revisions.refresh(f.root, f.agent.id, signal))?.text).toContain('修改者尚未确认')

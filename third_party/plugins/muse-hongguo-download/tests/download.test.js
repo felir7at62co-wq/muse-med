@@ -7,7 +7,7 @@ import { mkdtemp, writeFile, readFile, readdir, rm, mkdir, stat, symlink, realpa
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { Readable } from 'node:stream';
-import { HongguoDownloadClient, completedRanges, resolveConfig } from '../src/client.js';
+import { HongguoDownloadClient, checkFolderSeries, completedRanges, folderSeriesIds, resolveConfig } from '../src/client.js';
 import { apply } from '../src/index.js';
 import { SourceCatalog } from '../src/source.js';
 import { checkedUrl, isPublicAddress } from '../src/network.js';
@@ -973,4 +973,26 @@ test('a failed download names the episode that failed and the verified ranges, a
   assert.deepEqual(result.failedEpisodes, [{ seriesId: '101', episode: 1, code: 'http_error' }]);
   assert.equal(result.partial, false);
   assert.deepEqual(result.completedEpisodes.map(item => [item.seriesId, item.count, item.episodes]), [['101', 0, '']]);
+});
+
+test('reads the Hongguo IDs a path\'s folder names carry and refuses another drama\'s folder', () => {
+  const right = '7700468605485337662', wrong = '7700468605485337663';
+  assert.deepEqual(folderSeriesIds(`/work/剧名-hongguo-${wrong}/原片`), [wrong]);
+  assert.deepEqual(folderSeriesIds('/work/downloads/hongguo-0123456789abcdef0123456789abcdef'), []);
+  assert.deepEqual(folderSeriesIds(`/work/${right}0/x`), []);
+  assert.doesNotThrow(() => checkFolderSeries('/work/downloads', [right]));
+  assert.doesNotThrow(() => checkFolderSeries(`/work/剧名-${right}/原片`, [right]));
+  assert.throws(() => checkFolderSeries(`/work/剧名-hongguo-${wrong}/原片`, [right]), error => error.code === 'series_folder_mismatch'
+    && error.message.includes(wrong) && error.message.includes(right) && error.retryable === false);
+  assert.throws(() => checkFolderSeries(`/work/剧名-${right}`, [right, wrong]), error => error.code === 'series_folder_mismatch');
+});
+
+test('a download into a folder named after another drama is refused before any request and creates nothing', async t => {
+  const f = await fixture(t, { count: 1 });
+  const folder = 'downloads/错剧-hongguo-7700468605485337663';
+  const result = await f.client.download({ seriesIds: ['101'], outputDir: folder });
+  assert.equal(result.ok, false); assert.equal(result.code, 'series_folder_mismatch');
+  assert.match(result.message, /7700468605485337663/u);
+  assert.equal(f.urls.length, 0);
+  await assert.rejects(() => readdir(join(f.root, folder)), { code: 'ENOENT' });
 });

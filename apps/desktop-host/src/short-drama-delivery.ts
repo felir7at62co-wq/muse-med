@@ -129,7 +129,8 @@ async function checkProductEvidence(source: z.infer<typeof renderRecord>, signal
   const { width, height } = timeline.delivery
   const product = height > width ? productVisual : width > height ? landscapeProductVisual : undefined
   if (visual === undefined && product === undefined) return timeline
-  if (visual === undefined || (product !== undefined && visual.requested_font !== PRODUCT_FONT) || visual.subtitle_sha256 !== render.subtitle_sha256
+  if (visual === undefined || (product !== undefined && visual.requested_font !== PRODUCT_FONT)
+    || visual.subtitle_sha256 !== render.subtitle_sha256
     || visual.delivery === undefined || visual.delivery.width !== timeline.delivery.width
     || visual.delivery.height !== timeline.delivery.height
     || visual.delivery.fps !== timeline.delivery.fps || (product !== undefined && !product.safeParse(visual.visual).success)

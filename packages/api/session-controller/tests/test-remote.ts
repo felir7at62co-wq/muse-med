@@ -107,6 +107,9 @@ export interface TestSessionRemoteDefaults {
   readonly revealPath?: (path: string, signal: AbortSignal) => Promise<void>
   readonly canOpenPath?: () => boolean
   readonly listWorkSliceMs?: number
+  readonly idleAgentTtlMs?: number
+  readonly idleSweepIntervalMs?: number
+  readonly maxResidentAgents?: number
 }
 
 const installed = new WeakMap<Context, SessionController>()
@@ -309,6 +312,9 @@ async function installControllers(
       {
         ...defaults.nativeOpen === undefined ? {} : { nativeOpen: defaults.nativeOpen },
         ...defaults.listWorkSliceMs === undefined ? {} : { listWorkSliceMs: defaults.listWorkSliceMs },
+        ...defaults.idleAgentTtlMs === undefined ? {} : { idleAgentTtlMs: defaults.idleAgentTtlMs },
+        ...defaults.idleSweepIntervalMs === undefined ? {} : { idleSweepIntervalMs: defaults.idleSweepIntervalMs },
+        ...defaults.maxResidentAgents === undefined ? {} : { maxResidentAgents: defaults.maxResidentAgents },
       },
       {
         ...defaults.openPath === undefined ? {} : { openPath: defaults.openPath },

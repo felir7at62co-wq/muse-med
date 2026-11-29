@@ -445,7 +445,9 @@ export class VideoPrep {
       const ffmpeg = await this.ctx.subprocess.resolveExecutable(this.config.ffmpegPath, undefined, signal)
       const output = await runMedia(this.ctx, [ffmpeg, '-hide_banner', '-version'], policy, signal,
         { timeoutMs: this.config.commandTimeoutMs, graceMs: this.config.graceMs, maxBytes: 256 * 1024 })
-      return Buffer.from(output.bytes).toString('utf8').split('\n', 1)[0] as string
+      const text = Buffer.from(output.bytes).toString('utf8')
+      const end = text.indexOf('\n')
+      return end === -1 ? text : text.slice(0, end)
     })()
     // A cancelled or failed read is not remembered, so the next caller reads the version itself.
     return this.ffmpegVersion.catch((error: unknown) => { this.ffmpegVersion = undefined; throw error })

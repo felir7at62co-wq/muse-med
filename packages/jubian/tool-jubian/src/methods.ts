@@ -670,7 +670,7 @@ function stagePrefix(args: MethodArgs, naming: Naming | undefined): string {
 
 /** Resolve the provider's asset category and final name without reading the account catalogue. */
 function imageIdentity(args: Pick<MethodArgs, 'asset_category' | 'asset_type' | 'asset_name' | 'episode'>,
-  naming: Naming, limit?: AssetNameLimit | undefined): { assetName: string; assetType: number } {
+  naming: Naming, limit?: AssetNameLimit): { assetName: string; assetType: number } {
   const category = args.asset_category
   const derivedType = category === undefined ? undefined : ASSET_CATEGORY_TYPES[category]
   if (category !== undefined && derivedType === undefined) {
@@ -827,7 +827,7 @@ Record<string, unknown> {
   let totalCents: number | null = 0
   for (const entry of entries) {
     const cents = centsOf(entry.amount)
-    if (cents === null || !Number.isSafeInteger(cents) || totalCents === null) { totalCents = null; break }
+    if (cents === null || !Number.isSafeInteger(cents)) { totalCents = null; break }
     totalCents += cents
   }
   return { scope: 'before_submission', currency: 'CNY', planned_quantity: entries.length,

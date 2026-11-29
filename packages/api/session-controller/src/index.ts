@@ -20,6 +20,7 @@ import {
   ApiSessionAgentController,
   type ApiSessionAgentResult,
 } from './agent.ts'
+import type { AgentResidencyPolicy } from './agent-residency.ts'
 import { SessionCommandController, hasPromptContent } from './commands.ts'
 import { SessionControlController } from './control.ts'
 import { HistoryController } from './history/controller.ts'
@@ -116,10 +117,27 @@ export interface Config {
   readonly video?: VideoPlaybackConfig
   /** Positive integral milliseconds of list work before yielding between complete rows. */
   readonly listWorkSliceMs?: number
+  /**
+   * Integral milliseconds an idle Web Agent stays resident after its last use
+   * before the Host disposes it; the next use resumes the Session from
+   * persistence. `0` disposes no Agent for idleness.
+   */
+  readonly idleAgentTtlMs?: number
+  /** Positive integral milliseconds between idle Agent sweeps. */
+  readonly idleSweepIntervalMs?: number
+  /**
+   * Positive integral count of Web Agents kept resident; idle Agents above it
+   * are disposed least recently used first. Unbounded when omitted.
+   */
+  readonly maxResidentAgents?: number
 }
 
 /** Deployment policy after schema defaults have been applied. */
-type ResolvedConfig = Config & { readonly listWorkSliceMs: number }
+type ResolvedConfig = Config & {
+  readonly listWorkSliceMs: number
+  readonly idleAgentTtlMs: number
+  readonly idleSweepIntervalMs: number
+}
 
 /** Host integrations replaceable by direct unit tests. */
 export interface SessionControllerInternals {
@@ -157,6 +175,9 @@ export class SessionController extends TypertRemoteService {
     nativeOpen: z.boolean(),
     video: VideoPlaybackConfig,
     listWorkSliceMs: z.natural().min(1).default(16),
+    idleAgentTtlMs: z.natural().default(1_800_000),
+    idleSweepIntervalMs: z.natural().min(1).default(60_000),
+    maxResidentAgents: z.natural().min(1),
   })
 
   private historyController!: HistoryController
@@ -174,6 +195,7 @@ export class SessionController extends TypertRemoteService {
   private readonly canOpenPath: () => boolean
   private readonly videoConfig: Config['video']
   private readonly listWorkSliceMs: number
+  private readonly residency: AgentResidencyPolicy
   private readonly promotions = new Set<Promise<void>>()
   private readonly reuseFilters = new Set<{ readonly accepts: (id: SessionId, preset: string | undefined) => boolean }>()
 
@@ -200,13 +222,18 @@ export class SessionController extends TypertRemoteService {
 
   /**
    * @param ctx - Host context containing the Session capability assembly.
-   * @param config - native-opener, video-stream and list-scheduling deployment policy.
+   * @param config - native-opener, video-stream, list-scheduling and idle Agent eviction deployment policy.
    * @param internals - host integrations replaceable by direct unit tests.
    */
   constructor(ctx: Context, config: Config, internals: SessionControllerInternals = {}) {
     super(ctx, 'sessionController', { namespace: 'session' })
     const resolved = SessionController.Config(config)
     this.listWorkSliceMs = resolved.listWorkSliceMs
+    this.residency = {
+      idleTtlMs: resolved.idleAgentTtlMs,
+      sweepIntervalMs: resolved.idleSweepIntervalMs,
+      ...resolved.maxResidentAgents === undefined ? {} : { maxResident: resolved.maxResidentAgents },
+    }
     this.videoConfig = resolved.video
     this.fileApplications = internals.fileApplications ?? nativeFileApplications
     this.openFileApplication = internals.openFileApplication ?? openNativeFileApplication
@@ -219,7 +246,7 @@ export class SessionController extends TypertRemoteService {
   protected async [Service.init](): Promise<void> {
     const ctx = this.ctx
     ctx.typert.resources.register('session', { resolve: resolveSessionResource })
-    this.agents = new ApiSessionAgentController(ctx)
+    this.agents = new ApiSessionAgentController(ctx, this.residency)
     this.agents.initialize()
     this.commands = new SessionCommandController(ctx, this.agents, process.cwd(),
       (id, preset) => this.canReuseBlank(id, preset))

@@ -1,5 +1,6 @@
 /** Account-authorized generation requests, job receipts and result references relayed by the Muse gateway. */
 import type { Branded } from '@deepseek-ai/dsh-brand'
+import type { MuseVideoModelView, MuseVideoPriceView } from './types.ts'
 
 /** Gateway-owned generation job identity; it is never the supplier's task ID. */
 export type MuseGenerationJobId = Branded<'MuseGenerationJobId'>
@@ -178,24 +179,10 @@ export interface MuseGenerationPage {
 }
 
 /** How a model is priced; `yuan_per_unit` is null while the price is unknown. */
-export interface MuseGenerationPrice {
-  readonly unit?: 'image' | 'second' | 'token' | undefined
-  readonly yuan_per_unit?: number | null | undefined
-  readonly basis?: string | undefined
-}
+export type MuseGenerationPrice = MuseVideoPriceView
 
 /** One exact model the person may name, with its options and its status from the latest real call. */
-export interface MuseGenerationModel {
-  readonly id: string
-  readonly price?: MuseGenerationPrice | undefined
-  readonly status?: 'available' | 'failing' | 'unknown' | undefined
-  readonly last_error_kind?: string | undefined
-  readonly last_at?: string | undefined
-  readonly ratios?: readonly string[] | undefined
-  readonly counts?: readonly number[] | undefined
-  readonly durations?: readonly number[] | undefined
-  readonly resolutions?: readonly string[] | undefined
-  readonly audio?: boolean | undefined
+export interface MuseGenerationModel extends MuseVideoModelView {
   /** Present on a model the gateway lists but never runs, with the reason it gives. */
   readonly unavailable?: { readonly reason: string } | undefined
 }

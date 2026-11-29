@@ -1582,7 +1582,7 @@ it('refuses a batch input whose ended receipt has no source digest instead of pa
   await writeFile(legacy.receipt, JSON.stringify(receipt))
   const before = { encodes: f.calls.encodes.length, submits: f.calls.submits.length }
   const result = await startAudioTranscriptionBatch(f.project, f.inputs, 'zh', f.account, config, f.media)
-  expect(result.items).toEqual([{ input: f.inputs[0], error: expect.stringContaining('without a source digest') }])
+  expect(result.items).toEqual([{ input: f.inputs[0], error: expect.stringContaining('without a source digest') as string }])
   expect(result.not_started).toEqual([f.inputs[1]])
   expect({ encodes: f.calls.encodes.length, submits: f.calls.submits.length }).toEqual(before)
   expect((await startAudioTranscription(f.project, f.inputs[0]!, 'zh', f.account, config, f.media)).receipt).toContain('ep1-v2.json')
@@ -1814,7 +1814,7 @@ it('neither reuses nor silently pays again over a finished legacy receipt that c
   delete receipt.sourceSha256
   await writeFile(first.receipt, JSON.stringify(receipt))
   const next = (await startAudioTranscriptionBatch(f.project, [f.input], 'zh', f.account, config, shortMedia)).items[0]
-  expect(next).toMatchObject({ input: f.input, error: expect.stringContaining(first.receipt) })
+  expect(next).toMatchObject({ input: f.input, error: expect.stringContaining(first.receipt) as string })
   expect(f.counts().submits).toBe(1)
   expect((await startAudioTranscription(f.project, f.input, 'zh', f.account, config, shortMedia)).receipt)
     .toBe(join(f.project, 'transcript', 'jobs', 'clip-v2.json'))

@@ -1482,7 +1482,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             + '已有意图请用 jubian_storyboard reconcile_video，传项目目录与每项原始 key 只读核对；'
             + '新任务请等上面列出的占用方结束后，用同一个 key 重新提交。' + reconcileNote, { cause: error })
         }
-        if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
         try {
           captured.lease.assertCurrent()
           const submit = (beforeSend: (key: string) => Promise<void>) => dispatch(async (key) => {

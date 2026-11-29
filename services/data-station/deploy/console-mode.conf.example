@@ -1,17 +1,15 @@
 # Drop-in for muse-data-web.service in console mode, installed as
 # /etc/systemd/system/muse-data-web.service.d/console-mode.conf. Example only; nothing installs it.
 #
-# The two settings go in /srv/muse-data-web/access/server.env, not here (EnvironmentFile= overrides Environment=):
+# Console mode is set in an env file of its own, read after server.env (a later EnvironmentFile= wins), so server.env
+# stays as it is and rollback only removes this drop-in:
 #   MUSE_DATA_AUTHENTICATION=console
 #   MUSE_DATA_CONSOLE_SOCKET=/run/muse-data/station.sock
 #
-# systemd creates /run/muse-data for the service user before ExecStartPre runs. The two root steps (the "+" prefix)
-# give the directory the group muse-console with the set-group-ID bit, so the socket the station creates there belongs
-# to that group; the station then sets the socket to 0660. Only the service user and the group muse-console (the
-# console's own user) can connect; nobody else can enter the directory (2750). Rollback keeps this drop-in: with
-# MUSE_DATA_AUTHENTICATION=muse-session the station opens no socket and the directory stays empty.
+# The socket directory comes from tmpfiles.d (muse-data.tmpfiles.conf.example): owner muse-data-web, group
+# muse-console with the set-group-ID bit, mode 2750, so the socket the station creates there belongs to the group
+# muse-console and the station's 0660 lets only the console connect. A RuntimeDirectory= cannot do this: systemd
+# re-applies its owner and mode each time it starts a command, which undoes a chgrp made in ExecStartPre.
 [Service]
-RuntimeDirectory=muse-data
-RuntimeDirectoryMode=0750
-ExecStartPre=+/bin/chgrp muse-console /run/muse-data
-ExecStartPre=+/bin/chmod 2750 /run/muse-data
+EnvironmentFile=/srv/muse-data-web/access/console-mode.env
+ReadWritePaths=/run/muse-data
