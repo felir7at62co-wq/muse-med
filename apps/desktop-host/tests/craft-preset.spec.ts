@@ -79,6 +79,21 @@ it('carries every sentence of the resident short-drama prompt into the lean pers
   expect(carried).toContain(compact('以下规则用于将剧本制作为视频，不把视频转写或小说改剧本的来源正文强行改成分镜。'))
 })
 
+// 2026-11-29 owner decision: the full preset also carries the whole-drama order and the quote-based cost line.
+it('keeps the whole-drama order and the quote-based cost line resident in the full preset', async () => {
+  const full = compact(prefix(await rows('short-drama')))
+  const skill = (name: string): string => {
+    const found = Craft.readCraftSkills().find(entry => entry.name === name)
+    if (found === undefined) throw new Error(`The craft skill ${name} is missing`)
+    return found.content
+  }
+  const order = skill('muse-multi-episode-split').split('## 整部剧的制作顺序')[1]
+  const cost = skill('muse-video-production').split('\n').find(line => line.startsWith('费用按工具与网关的实际报价确认'))
+  expect(order).toBeDefined()
+  expect(cost).toBeDefined()
+  expect(sentences(`${order ?? ''}\n${cost ?? ''}`).filter(sentence => !full.includes(sentence))).toEqual([])
+})
+
 // 2026-11-26: a cloud Bot told to read a file in the owner's Mac folder searched only its own disk, never tried ssh,
 // built three Feishu groups on a guessed rule and then said the Mac was out of reach.
 it('leaves the machine to the probed context and keeps the look-first and try-first habits in the lean persona', async () => {
