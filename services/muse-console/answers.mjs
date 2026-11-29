@@ -34,6 +34,29 @@ export const RECORDS_CSV_HEADER=['时间','人','部门','模型','线路','状�
  */
 export const recordsCsvLine=(ctx,row)=>[new Date(row.started_at).toISOString(),ctx.names.nameOf(row.account_id),ctx.names.departmentOf(row.account_id),row.model,row.provider,row.failed?'失败':row.outcome,row.http_status,row.input_tokens,row.cache_read_tokens,row.output_tokens,row.finished_at?((row.finished_at-row.started_at)/1000).toFixed(1):''].map(csvCell).join(',');
 
+/** The header row of the image and video export: one generation job per line. */
+export const JOBS_CSV_HEADER=['时间','人','部门','项目','集','种类','模型','线路','状态','花费（元）','价格'].join(',');
+const JOB_LABEL={queued:'排队',running:'进行中',done:'成功',failed:'失败',canceled:'取消',uncertain:'结果不明'};
+const JOB_KIND={image:'图片',video:'视频',upscale:'画质提升',erase:'字幕擦除'};
+const jobPrice=row=>row.cost_fen===null||row.cost_fen===undefined||row.cost_state==='unpriced'?'未定价':row.cost_state==='exact'?'实价':'估价';
+
+/**
+ * One exported generation job as a CSV line: who, which project, model, state and money; never the prompt.
+ * @param {object} ctx Request context with `names`.
+ * @param {object} row Job row of `listJobs`.
+ * @returns {string} The line.
+ */
+export const jobsCsvLine=(ctx,row)=>[new Date(row.started_at).toISOString(),ctx.names.nameOf(row.account_id),ctx.names.departmentOf(row.account_id),row.project,row.episode,JOB_KIND[row.kind]??row.kind,row.model,row.provider,
+ JOB_LABEL[row.status]??row.status,jobPrice(row)==='未定价'?'':(row.cost_fen/100).toFixed(2),jobPrice(row)].map(csvCell).join(',');
+
+/**
+ * Generation jobs as the records page exports them (image or video tab).
+ * @param {object} ctx Request context with `names`.
+ * @param {object[]} rows Job rows.
+ * @returns {{lines:string[],count:number}} The header and one line per job.
+ */
+export const jobsCsv=(ctx,rows)=>({lines:[JOBS_CSV_HEADER].concat(rows.map(row=>jobsCsvLine(ctx,row))),count:rows.length});
+
 /**
  * Model requests as the records page exports them: one row per request, no conversation content.
  * @param {object} ctx Request context with `names`.
@@ -43,6 +66,13 @@ export const recordsCsvLine=(ctx,row)=>[new Date(row.started_at).toISOString(),c
 export const recordsCsv=(ctx,rows)=>({lines:[RECORDS_CSV_HEADER].concat(rows.map(row=>recordsCsvLine(ctx,row))),count:rows.length});
 // A drama's claim with its claimant's name, so Muse can say who is doing it.
 export const named=(ctx,claim)=>claim?{...claim,name:ctx.names.nameOf(claim.account)}:null;
+
+function job(row,names){
+ const priced=row.cost_fen!==null&&row.cost_fen!==undefined&&row.cost_state!=='unpriced';
+ return {id:row.id,startedAt:row.started_at,account:row.account_id,name:names.nameOf(row.account_id),department:names.departmentOf(row.account_id),kind:row.kind,provider:row.provider,model:row.model,state:row.status,
+  project:row.project??null,episode:row.episode??null,purpose:row.purpose??null,prompt:row.prompt_preview??'',fen:priced?Number(row.cost_fen):null,costState:priced?(row.cost_state==='exact'?'exact':'estimated'):'unpriced',
+  errorKind:row.error_kind??null,durationMs:row.finished_at?Number(row.finished_at)-Number(row.started_at):null};
+}
 
 function record(row,names){
  return {id:row.id,startedAt:row.started_at,account:row.account_id,name:names.nameOf(row.account_id),department:names.departmentOf(row.account_id),provider:row.provider,model:row.model,
@@ -66,7 +96,8 @@ export const answers={
  records(ctx){
   const wanted=Number(ctx.params.get('limit')??50),limit=Number.isInteger(wanted)&&wanted>=1&&wanted<=200?wanted:50;
   const data=recordsData(ctx,ctx.params,{limit});
-  return {range:data.filters.range,rows:data.rows.map(row=>record(row,ctx.names)),next:data.next?data.next.startedAt+'.'+data.next.id:null,priceVersion:data.priceVersion,estimated:true,exportedAt:data.exportedAt};
+  if(data.filters.kind!=='language')return {kind:data.filters.kind,range:data.filters.range,rows:data.rows.map(row=>job(row,ctx.names)),next:data.next?data.next.startedAt+'.'+data.next.id:null,totals:data.totals,exportedAt:data.exportedAt};
+  return {kind:'language',range:data.filters.range,rows:data.rows.map(row=>record(row,ctx.names)),next:data.next?data.next.startedAt+'.'+data.next.id:null,priceVersion:data.priceVersion,estimated:true,exportedAt:data.exportedAt};
  },
  generations:ctx=>generationsData(ctx,ctx.params),
  quota(ctx){
@@ -109,7 +140,8 @@ export const answers={
   // The export's own metadata, for `records.save`: how many rows and what window, never the rows themselves, which
   // reach the file the page's CSV route streams rather than a model.
   const data=recordsData(ctx,ctx.params,{limit:10_000});
-  return {range:data.filters.range,fileName:'muse-records.csv',rows:data.rows.length,columns:RECORDS_CSV_HEADER.split(',').length,
+  const jobs=data.filters.kind!=='language';
+  return {kind:data.filters.kind,range:data.filters.range,fileName:jobs?`muse-records-${data.filters.kind}.csv`:'muse-records.csv',rows:data.rows.length,columns:(jobs?JOBS_CSV_HEADER:RECORDS_CSV_HEADER).split(',').length,
    exportedAt:data.exportedAt,priceVersion:data.priceVersion};
  },
  script(ctx){

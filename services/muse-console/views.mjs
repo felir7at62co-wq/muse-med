@@ -41,11 +41,11 @@ const text=(value,max=200)=>typeof value==='string'&&value.length<=max&&!/[\x00-
 /**
  * Validated generation-record filters from query parameters; invalid values are dropped.
  * @param {URLSearchParams} params Query parameters.
- * @returns {object} Range, department, account, provider, model, status and keyset cursor.
+ * @returns {object} Kind (language, image or video), range, department, account, provider, model, status and keyset cursor.
  */
 export function filtersOf(params){
  const before=/^(\d{1,15})\.(.{1,200})$/.exec(params.get('before')??'');
- return {range:RANGES.some(item=>item.id===params.get('range'))?params.get('range'):'today',department:text(params.get('department')),account:text(params.get('account')),
+ return {kind:['image','video'].includes(params.get('kind'))?params.get('kind'):'language',range:RANGES.some(item=>item.id===params.get('range'))?params.get('range'):'today',department:text(params.get('department')),account:text(params.get('account')),
   provider:text(params.get('provider')),model:text(params.get('model')),status:['failed','completed','active','interrupted'].includes(params.get('status'))?params.get('status'):'',
   before:before?{startedAt:Number(before[1]),id:before[2]}:null};
 }

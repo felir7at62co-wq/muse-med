@@ -18,7 +18,7 @@ import {openRecords,exportedAt} from './records.mjs';
 import {layout,messagePage,recordsBody} from './html.mjs';
 import {RANGES,directory} from './views.mjs';
 import {answerApi} from './api.mjs';
-import {recordsCsv} from './answers.mjs';
+import {recordsCsv,jobsCsv} from './answers.mjs';
 import {openState,formSecret,recordChange,transaction} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {scopeOf,manages,setLeadDepartment,sharesDepartment} from './access.mjs';
@@ -613,12 +613,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/records'||path==='/records.csv'){
     if(path==='/records.csv'){
      const data=recordsData(ctx,params,{limit:10_000});
-     const csv=recordsCsv(ctx,data.rows);
-     send(res,200,'﻿'+csv.lines.join('\n'),'text/csv; charset=utf-8',{'content-disposition':'attachment; filename="muse-records.csv"'});return;
+     const jobs=data.filters.kind!=='language',csv=jobs?jobsCsv(ctx,data.rows):recordsCsv(ctx,data.rows);
+     send(res,200,'﻿'+csv.lines.join('\n'),'text/csv; charset=utf-8',{'content-disposition':`attachment; filename="muse-records${jobs?'-'+data.filters.kind:''}.csv"`});return;
     }
     const data=recordsData(ctx,params,{limit:100}),filters=data.filters;
     const query=changes=>{const out=new URLSearchParams();const merged={...filters,before:filters.before?filters.before.startedAt+'.'+filters.before.id:null,...changes};
-     for(const key of ['range','department','account','provider','model','status','before'])if(merged[key])out.set(key,merged[key]);return out.toString();};
+     for(const key of ['kind','range','department','account','provider','model','status','before'])if(merged[key])out.set(key,merged[key]);return out.toString();};
     page(res,ctx,{active:'records',title:'生成记录',body:recordsBody({base,range:filters.range,ranges:RANGES,totals:data.totals,filters,
      options:{departments:data.departments,accounts:data.accounts,providers:data.seen.providers,models:data.seen.models},rows:data.rows,next:data.next,nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,
      exportedAt:data.exportedAt,priceVersion:data.priceVersion,query})});return;

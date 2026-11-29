@@ -8,7 +8,7 @@ import {summary,byAccount,byModel,dailySeries,byProvider,list,choices,exportedAt
 import {DAY,RANGES,rangeOf,spendRangeOf,filtersOf} from './views.mjs';
 import {canSee,manages,accountFilter} from './access.mjs';
 import {monthQuotas} from './cycle.mjs';
-import {mediaByAccount,mediaByModel,mediaDaily,mediaByProject,generationsConnected,generationQuery,listGenerations} from './generations.mjs';
+import {mediaByAccount,mediaByModel,mediaDaily,mediaByProject,generationsConnected,generationQuery,listGenerations,listJobs,jobTotals,jobChoices} from './generations.mjs';
 import {SYSTEM_ACTOR,recentNotices,groupQuotas} from './quota.mjs';
 import {groupsOf} from './taskdata.mjs';
 import {changes} from './state.mjs';
@@ -115,7 +115,7 @@ export function personData(ctx,params){
 /**
  * Model requests, newest first, limited to visible accounts.
  * @param {object} ctx Request context.
- * @param {URLSearchParams} params Range, department, account, provider, model, status and cursor.
+ * @param {URLSearchParams} params Kind (language, image, video), range, department, account, provider, model, status and cursor.
  * @param {{limit:number}} options Page size.
  * @returns {object} Filters, totals, rows, choices and the next cursor.
  */
@@ -123,12 +123,17 @@ export function recordsData(ctx,params,{limit}){
  const filters=filtersOf(params),range=rangeOf(filters.range,ctx.now),db=ctx.records();
  let accountIds=filters.account?accountFilter(ctx.scope,filters.account):accountFilter(ctx.scope);
  if(filters.department){const members=new Set(ctx.names.membersOf(filters.department));accountIds=(accountIds??[...members]).filter(id=>members.has(id));}
+ const visible=ctx.names.members.filter(member=>canSee(ctx.scope,member.id));
+ const people={accounts:visible.map(member=>[member.id,member.name||member.username]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN')),departments:ctx.scope.all?ctx.names.departmentOptions:[],exportedAt:exportedAt(db),priceVersion:ctx.prices.version};
+ // 图片 and 视频 list the paid generation jobs of the same people; the filters mean the same, the states are the jobs' own.
+ if(filters.kind!=='language'){
+  const jobScope={...range,accountIds,family:filters.kind,provider:filters.provider,model:filters.model,status:filters.status};
+  const page=listJobs(db,{...jobScope,before:filters.before,limit});
+  return {filters,range,totals:jobTotals(db,jobScope),rows:page.rows,next:page.next,seen:jobChoices(db,jobScope),connected:generationsConnected(db),...people};
+ }
  const scope={...range,accountIds,provider:filters.provider,model:filters.model,status:filters.status};
  const page=list(db,ctx.prices,{...scope,before:filters.before,limit});
- const visible=ctx.names.members.filter(member=>canSee(ctx.scope,member.id));
- return {filters,range,totals:summary(db,ctx.prices,{...range,accountIds}),rows:page.rows,next:page.next,seen:choices(db,{...range,accountIds}),
-  accounts:visible.map(member=>[member.id,member.name||member.username]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN')),
-  departments:ctx.scope.all?ctx.names.departmentOptions:[],exportedAt:exportedAt(db),priceVersion:ctx.prices.version};
+ return {filters,range,totals:summary(db,ctx.prices,{...range,accountIds}),rows:page.rows,next:page.next,seen:choices(db,{...range,accountIds}),...people};
 }
 
 /**

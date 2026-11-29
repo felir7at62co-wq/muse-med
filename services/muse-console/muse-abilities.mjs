@@ -169,8 +169,8 @@ export function abilitiesFor(reach){
   }});
  add({name:'records.list',kind:'read',title:'生成记录',
   summary:'一条一条的模型请求：谁、什么模型、成没成、多少字、多久，不含对话内容。按范围、人、部门、线路、模型、结果筛，'
-   +'一页最多 200 条，`next` 是下一页的游标。',
-  args:{range:'today、7d、30d，默认 today',person:'人的名字，写全名',account:'账号 id，和 person 二选一',
+   +'一页最多 200 条，`next` 是下一页的游标。`kind` 填 image 或 video 就改列出图片或视频的生成任务（谁、哪个项目哪一集、模型、状态、花了多少分），视频里含画质提升和字幕擦除。',
+  args:{kind:'language、image、video，默认 language',range:'today、7d、30d，默认 today',person:'人的名字，写全名',account:'账号 id，和 person 二选一',
    department:'部门 id 或部门名',provider:'线路，如 jubian',model:'模型 id',status:'failed、completed、active、interrupted',
    before:'上一页的 next',limit:'1–200，默认 50'},
   run:async(ctx,args)=>await answers.records({...ctx,params:recordsQuery(ctx,args)})});
@@ -267,8 +267,8 @@ export function abilitiesFor(reach){
  // the model. This answer carries the facts a card or a sentence needs, never the rows.
  add({name:'records.save',kind:'read',title:'生成记录：导出',asker:'account',
   summary:'把生成记录导成 CSV 存进当前工作区：文件落在工作区里，模型只拿到文件名、行数和大小，不拿表格内容。'
-   +'筛选用和 records.list 一样的参数；一次最多一万行。',
-  args:{range:'today、7d、30d，默认 today',person:'人的名字，写全名',account:'账号 id，和 person 二选一',
+   +'筛选用和 records.list 一样的参数（含 kind）；一次最多一万行。',
+  args:{kind:'language、image、video，默认 language',range:'today、7d、30d，默认 today',person:'人的名字，写全名',account:'账号 id，和 person 二选一',
    department:'部门 id 或部门名',provider:'线路',model:'模型 id',status:'failed、completed、active、interrupted'},
   run:async(ctx,args)=>await answers['records/csv']({...ctx,params:recordsQuery(ctx,args)})});
  add({name:'assets.project',kind:'read',title:'资产：一个项目',asker:'account',

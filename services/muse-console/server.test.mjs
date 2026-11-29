@@ -76,6 +76,50 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
  return {dir,config,state,org,records,get,post,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
 
+test('生成记录 switches between 语言, 图片 and 视频, each seeing the same people as the language list',async()=>{
+ const jobs=[{id:'i1',account:'u3',project:'<图>',episode:3,purpose:'shot',prompt:'<script>x</script> 近景',fen:40,ago:3000},
+  {id:'i2',account:'u4',project:'丁的剧',prompt:'丁的图',fen:50,ago:2500},
+  {id:'v1',account:'u3',kind:'video',model:'seedance-2.0',project:'<图>',episode:3,prompt:'推镜',fen:600,ago:2000},
+  {id:'v2',account:'u3',kind:'upscale',model:'real-esrgan',status:'failed',prompt:'提画质',fen:0,ago:1500},
+  {id:'v3',account:'u2',kind:'video',model:'seedance-2.0',prompt:'组长的片',fen:700,ago:1000}];
+ const app=await serve({jobs});
+ try{
+  const page=async(who,path)=>(await app.get(who,'/console/records'+path)).text();
+  const language=await page('own','?range=today');
+  assert.match(language,/aria-label="种类"/);assert.match(language,/=cmd/);assert.doesNotMatch(language,/class="row rec job"/,'language is unchanged');
+  const images=await page('own','?kind=image&range=today');
+  assert.match(images,/<a href="[^"]*kind=image[^"]*" aria-current="page">图片<\/a>/);
+  assert.match(images,/gpt-image-2\.6/);assert.match(images,/&lt;图&gt;/);assert.match(images,/第 3 集 · 镜头/);assert.match(images,/&lt;script&gt;x&lt;\/script&gt; 近景/);assert.doesNotMatch(images,/<script>x/);
+  assert.doesNotMatch(images,/seedance|real-esrgan/,'videos are not in the image list');
+  assert.match(images,/¥20\.00/,'the ¥20 image of the base fixture is listed');
+  const videos=await page('own','?kind=video&range=today');
+  assert.match(videos,/seedance-2\.0/);assert.match(videos,/画质提升/);assert.match(videos,/¥7\.00/);assert.doesNotMatch(videos,/gpt-image/);assert.match(videos,/class="pill p-bad"/);
+  // A member sees only their own jobs.
+  const mine=await page('c','?kind=image&range=today');
+  assert.match(mine,/&lt;图&gt;/);assert.doesNotMatch(mine,/丁的剧|丁的图/);
+  assert.doesNotMatch(await page('c','?kind=video&range=today'),/组长的片/);
+  assert.match(await page('d','?kind=image&range=today'),/丁的剧/);
+  // Filters combine: person, status, model and the person who may not be seen.
+  const failed=await page('own','?kind=video&range=today&status=failed');
+  assert.match(failed,/提画质/);assert.doesNotMatch(failed,/推镜/);
+  const one=await page('own','?kind=video&range=today&account=u2');
+  assert.match(one,/组长的片/);assert.doesNotMatch(one,/推镜/);
+  assert.match(await page('own','?kind=image&range=today&department=d2'),/丁的图/);
+  assert.doesNotMatch(await page('own','?kind=image&range=today&department=d2'),/&lt;图&gt;/);
+  assert.doesNotMatch(await page('c','?kind=image&range=today&account=u4'),/丁的图/);
+  assert.doesNotMatch(await page('own','?kind=image&range=today&model=nothing'),/class="row rec job"/);
+  // The switch keeps range and person, drops what belongs to one kind.
+  const switched=await page('own','?kind=image&range=7d&account=u3&model=gpt-image-2.6');
+  assert.match(switched,/href="[^"]*kind=video[^"]*"/);assert.doesNotMatch(switched.match(/<a href="[^"]*">视频<\/a>/)[0],/model=/);
+  assert.match(switched.match(/<a href="[^"]*">视频<\/a>/)[0],/range=7d/);
+  // The export follows the tab and never carries prompts.
+  const csv=await (await app.get('own','/console/records.csv?kind=video&range=today')).text();
+  assert.match(csv,/^时间,人,部门,项目,集,种类,模型/);assert.equal(csv.trim().split('\n').length,4);assert.doesNotMatch(csv,/推镜/);assert.match(csv,/画质提升/);
+  const own=await (await app.get('c','/console/records.csv?kind=image&range=today')).text();
+  assert.equal(own.trim().split('\n').length,3,'header and the member\'s two images');
+ }finally{await app.close();}
+});
+
 test('members see only their own usage and records, and none of the management pages',async()=>{
  const app=await serve();
  try{
