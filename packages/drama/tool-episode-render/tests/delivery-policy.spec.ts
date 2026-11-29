@@ -67,6 +67,9 @@ describe('delivery metadata', () => {
     { subtitle: null }, { subtitle: [] }, { subtitle: 'large' }, { audio: null }, { audio: [] },
     { subtitle: { font_family: null } }, { subtitle: { font_family: ' ' } },
     { subtitle: { font_family: 'font,injected' } }, { subtitle: { font_family: 'font\nStyle: forged' } },
+    // An ASS header is line-based and comma-separated; a control character ends the name
+    // where the parser does not expect it.
+    { subtitle: { font_family: 'font\u0000' } }, { subtitle: { font_family: 'font\tName' } },
     { subtitle: { font_size_px: null } }, { subtitle: { font_size_px: '30' } },
     { subtitle: { font_size_px: 0 } }, { subtitle: { font_size_px: -1 } },
     { subtitle: { font_size_px: Infinity } }, { subtitle: { font_size_px: NaN } },

@@ -738,3 +738,18 @@ it('awaits the managed generator exit when the caller cancels', async () => {
     await f.dispose()
   }
 })
+
+it('hands the batch generator the draft-library check it needs to report different_root', async () => {
+  // Both READMEs promise `different_root` for a batch as well as for one episode. The batch
+  // branch builds runDraftBatch's services itself, so the check has to be listed there:
+  // without it a batch saves beside the editor's library and says nothing. The check is
+  // Windows-only, which is why this reads the branch rather than running it here.
+  const { readFileSync } = await import('node:fs')
+  const source = readFileSync(new URL('../src/jianying-draft.ts', import.meta.url), 'utf8')
+  const branch = source.slice(source.indexOf('return await runDraftBatch('))
+  expect(branch.slice(0, branch.indexOf('exec.signal'))).toContain("{ draftLibrary: jianyingDraftLibraryMismatch }")
+  // And the result shape the check feeds in is the one the READMEs describe.
+  const mismatch = { active_root: 'D:/剪映草稿/草稿箱', saved_root: 'C:/候选' }
+  expect(withDraftLibrary({ created: [], existing: [{ episode: 1, path: 'C:/候选/项目-01' }], refused: [], needs_review: [],
+    music_missing: [], not_started: [] }, mismatch)).toMatchObject({ draft_library: { status: 'different_root', ...mismatch } })
+})
