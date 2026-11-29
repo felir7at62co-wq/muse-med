@@ -188,6 +188,8 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 
 同一片段里，字幕与完整同文短句部分重叠，且相邻首词或尾词落在字幕窗口外时，可用实测词的 ID 归为一条时序疑点。实际重叠匹配保持原样。词已匹配其他字幕、归属有歧义，或漏掉的词与相邻词间隔超过 300 毫秒时，仍分别报告。
 
+同一字幕内若仍有文字差异，当至少两个完整识别词只匹配该条字幕，且实测词时超出显示范围超过帧容差时，另记录时序疑点。保留文字差异和原字幕。
+
 可选 `speech_decisions` 将调用方声明的核听决定绑定到完整证据哈希。源、转写、时间线、字幕或映射变化都会使绑定失效。先核听再补字、调整或明确保留不加字幕的决定，MP4与草稿核查复用同一份完整显示SRT。保留在原画面中的文字也属于该完整SRT，即使仅后加字幕的SRT已省略它。发现仍是建议；`listening_verified: false` 不会变成Host签发的人工验收声明。
 
 ### 带标记交付前置：两份片尾素材
@@ -255,7 +257,7 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 
 短剧项目及明确要求源审查的流程，归档还读取 `_probe/delivery-config/film-reviews.json`。`films` 中对应记录须绑定当前成片路径和 SHA-256，设置 `reviewed: true`，`picture`、`audio`、`subtitle`、`spec` 均为 `ok`，且没有未决 `issues`。技术 `verify` 结果不能提供这项审查。
 
-`content_review.version: 1` 包含按选片顺序排列的 `sources`、最终 `output` 及 `audio`。每项画面记录当前 `source`、`sha256`、原片适用的 `shot`，以及实际完整视频观察工具给出的 `inspection: {path, sha256, session_id, review_id}`。`checks` 须用 `start_seconds`、`end_seconds`、`status: "ok"`、依据剧本的 `expected`、实际观察 `reason` 和至少两个不同的 `frame_ids`，覆盖完整时长的 `physical_logic` 与 `continuity`。每个检测到的观察帧都须在两项判断中被处理，最终分包接缝两侧均须有观察。物理逻辑依据所选剧情和媒介判断，包括有意安排的特效，不套用统一写实规则。Host 核对当前会话的真实工具发行、已展示图片、当前文件及未决观察疑点；这些记录支持判断，不证明语义检测绝对正确。
+`content_review.version: 1` 包含按选片顺序排列的 `sources`、最终 `output` 及 `audio`。每项画面记录当前 `source`、`sha256`、原片适用的 `shot`，以及实际完整视频观察工具给出的 `inspection: {path, sha256, session_id, review_id}`。`checks` 须用 `start_seconds`、`end_seconds`、`status: "ok"`、依据剧本的 `expected`、实际观察 `reason` 和至少两个不同的 `frame_ids`，覆盖完整时长的 `physical_logic` 与 `continuity`。每个检测到的观察帧都须在两项判断中被处理。最终成片的每个分包接缝都须由同一条连续性判断引用切点两侧各一张 0.5 秒内的解码帧。该判断可与相邻判断重叠。对照剧本检查实际看见的服装、道具或动作变化，包括剧情安排的变化。物理逻辑依据所选剧情和媒介判断，包括有意安排的特效，不套用统一写实规则。Host 核对当前会话的真实工具发行、已展示图片、当前文件及未决观察疑点；这些记录支持判断，不证明语义检测绝对正确。
 
 `audio` 包含 `status: "ok"`、`session_id`、`question_call_id`，以及覆盖完整时长、状态为 `ok` 且有非空理由的 `pronunciation` 区间。回答必须来自实际 `ask_user_question` 调用，使用 `contentListeningQuestion` 返回的当前输出专属问题；只有明确选择已完成试听的选项才通过。ASR吻合、模型自写通过、待回答和带未决自定义备注的回答均不能替代。核验只读取已有回答，不自动提问或购买转写。只接受本会话继承前缀之后自行发出的问题和回答；恢复同一会话仍可使用原回答。Host 初始化须等待观察及试听读取器就绪并持有它们，才发布此核验。未绑定的普通编辑保留原行为。既有 `speech_coverage` 继续标出 ASR 与文本差异；声明某项为 `asr_error` 不能替代实际听校。当前短剧声音验收仍需实际听校证据，这项检查不是无人声学审查器，也不能证明已实现无人值守发音修复。
 

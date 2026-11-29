@@ -909,6 +909,16 @@ describe('resolveCall', () => {
 })
 
 describe('runDramaRender', () => {
+  it('reports missing speech evidence when run directly without a Host verifier', async () => {
+    const files = await preparedProject(), speechTranscripts = join(files.project, 'receipts.json')
+    await writeFile(speechTranscripts, '{"shots":[]}')
+    const report = await run({ method: 'speech_coverage', project: files.project, episode: 2,
+      shots: files.shots, timeline: files.timeline, subtitleSrt: files.subtitle, speechTranscripts },
+    settingsWith(callChannel(files.project).channel))
+    expect(report.speech_coverage).toMatchObject({ evidence_complete: false, sources: [], words: [] })
+    expect(report.checks).toContainEqual(expect.objectContaining({ id: 'subtitle_speech_candidates', ok: false }))
+  })
+
   it('resolves animation policy before requiring ending arguments through the tool entry', async () => {
     const files = await preparedProject()
     await writePlaceholder(join(files.project, 'project_config.json'), JSON.stringify({ project_bible: { visual_medium: 'animation_3d' } }))
