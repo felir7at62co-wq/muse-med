@@ -5,9 +5,10 @@
  * same metadata columns only. Rows are re-read for a trailing window because the gateway updates a row when its
  * request finishes. The target uses a rollback journal so a reader without write access can open it.
  *
- * Usage: node export.mjs --source <gateway requests.sqlite> --target <console export.sqlite> [--gen-source <gateway generations.sqlite>] [--calls-source <gateway connectors/calls.sqlite>] [--spend-source <gateway connectors/drama_spend.sqlite>] [--window-minutes 30] [--retention-days 120]
+ * Usage: node export.mjs --source <gateway requests.sqlite> --target <console export.sqlite> [--gen-source <gateway generations.sqlite>] [--calls-source <gateway connectors/calls.sqlite>] [--spend-source <gateway connectors/drama_spend.sqlite>] [--jubian-source <gateway connectors/jubian.sqlite>] [--window-minutes 30] [--retention-days 120]
  * `--gen-source` also copies the gateway's image and video jobs (see generations.mjs), `--calls-source` the calls it made with people's
- * connector tokens and `--spend-source` its per-drama cumulative spend (see connectors.mjs); while such a file or its table does not exist
+ * connector tokens, `--spend-source` its per-drama cumulative spend (see connectors.mjs) and `--jubian-source` what its 剧变 sync read (see
+ * jubian.mjs); while such a file or its table does not exist
  * yet that step is skipped.
  */
 import {DatabaseSync} from 'node:sqlite';
@@ -16,6 +17,7 @@ import {pathToFileURL} from 'node:url';
 import {realpathSync,existsSync} from 'node:fs';
 import {exportGenerations} from './generations.mjs';
 import {exportCalls,exportDramaSpend} from './connectors.mjs';
+import {exportJubian} from './jubian.mjs';
 
 export const COLUMNS=['id','account_id','provider','model','entry','started_at','finished_at','outcome','usage_state','http_status',
  'input_tokens','output_tokens','total_tokens','cache_read_tokens','cache_write_tokens','reasoning_tokens'];
@@ -116,11 +118,12 @@ function parse(argv){
   else if(flag==='--gen-source')options.genSource=value;
   else if(flag==='--calls-source')options.callsSource=value;
   else if(flag==='--spend-source')options.spendSource=value;
+  else if(flag==='--jubian-source')options.jubianSource=value;
   else if(flag==='--window-minutes')options.windowMinutes=Number(value);
   else if(flag==='--retention-days')options.retentionDays=Number(value);
   else throw Error('usage');
  }
- if(!isAbsolute(options.source??'')||!isAbsolute(options.target??'')||(options.genSource!==undefined&&!isAbsolute(options.genSource))||(options.callsSource!==undefined&&!isAbsolute(options.callsSource))||(options.spendSource!==undefined&&!isAbsolute(options.spendSource)))throw Error('usage');
+ if(!isAbsolute(options.source??'')||!isAbsolute(options.target??'')||(options.genSource!==undefined&&!isAbsolute(options.genSource))||(options.callsSource!==undefined&&!isAbsolute(options.callsSource))||(options.spendSource!==undefined&&!isAbsolute(options.spendSource))||(options.jubianSource!==undefined&&!isAbsolute(options.jubianSource)))throw Error('usage');
  if(!Number.isInteger(options.windowMinutes)||options.windowMinutes<1||options.windowMinutes>1440)throw Error('usage');
  if(!Number.isInteger(options.retentionDays)||options.retentionDays<1||options.retentionDays>730)throw Error('usage');
  return options;
@@ -147,7 +150,8 @@ async function main(){
   const generations=optionalCopy(options.genSource,'generations',db=>exportGenerations(db,target,{retentionMs,now}));
   const calls=optionalCopy(options.callsSource,'connector_calls',db=>exportCalls(db,target,{retentionMs,now}));
   const spend=optionalCopy(options.spendSource,'drama_spend',db=>exportDramaSpend(db,target));
-  console.log(JSON.stringify({ok:true,...result,generations,calls,spend}));
+  const jubian=optionalCopy(options.jubianSource,'jubian_people',db=>exportJubian(db,target,{retentionMs,now}));
+  console.log(JSON.stringify({ok:true,...result,generations,calls,spend,jubian}));
  }finally{source.close();target.close();}
 }
 

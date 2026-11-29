@@ -31,7 +31,8 @@ it('bundles one open-engine runtime configuration under the standalone patch con
   expect(patch).toHaveLength(1)
   expect(patch[0]?.insert).toHaveLength(1)
   const row = patch[0]?.insert[0]
-  expect(row?.config?.quality).toBe('1080p')
+  // Fixed 1080p has no anonymous source; auto resolves through the public web source.
+  expect(row?.config?.quality).toBe('auto')
   expect(row?.config).not.toHaveProperty('legacyBackend')
   expect(Object.keys(row ?? {}).sort()).toEqual(['config', 'id', 'name'])
 })
@@ -62,7 +63,7 @@ it('registers local analysis and download tools in creative scopes, leaves Douyi
           expect(fanqie).toBeUndefined()
         } else {
           expect(hongguo?.name, preset).toBe('muse-hongguo-download')
-          expect(hongguo?.config?.quality, preset).toBe('1080p')
+          expect(hongguo?.config?.quality, preset).toBe('auto')
           expect(hongguo?.config).not.toHaveProperty('legacyBackend')
           if (preset === 'creation') expect(reverse, preset).toBeUndefined()
           else expect(reverse?.name, preset).toBe('muse-reverse-tools')

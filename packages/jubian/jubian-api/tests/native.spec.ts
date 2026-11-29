@@ -903,6 +903,22 @@ describe('task claiming', () => {
       .toBe('subject_identity_lost')
   })
 
+  it('claims a channel child that repeats the submitted asset ID without its group ID', () => {
+    const channel = { extAssetId: 'channel-lead-asset', extGroupId: 'channel-lead-group' }
+    const expectedIdentity = EXPECTATION.expectedIdentity.map((item, index) => index === 0 ? { ...item, ...channel } : item)
+    const expectation = { ...EXPECTATION, expectedIdentity }
+    const stating = (stated: Record<string, unknown>) => ({ ...CHILD,
+      imageMaterials: MATERIALS.map((material, index) => index === 0 ? { ...material, ...stated } : material) })
+    for (const stated of [{ extAssetId: channel.extAssetId }, channel]) {
+      expect(readBackIdentity(stating(stated), expectedIdentity).status).toBe('ok')
+      expect(classifyNewNativeCandidates([{ ...related, children: [stating(stated)] }], expectation).status).toBe('matched')
+    }
+    for (const stated of [{ extAssetId: channel.extAssetId, extGroupId: 'channel-other-group' }, { extAssetId: 'channel-other-asset' }]) {
+      expect(readBackIdentity(stating(stated), expectedIdentity).status).toBe('subject_identity_lost')
+      expect(classifyNewNativeCandidates([{ ...related, children: [stating(stated)] }], expectation).status).not.toBe('matched')
+    }
+  })
+
   it('keeps settled reordered identities unresolved when no exact task exists', () => {
     const candidate = { ...related, children: [{ ...CHILD, imageMaterials: [...MATERIALS].reverse() }] }
     expect(classifyNewNativeCandidates([candidate], EXPECTATION).status).toBe('reconcile_conflict')

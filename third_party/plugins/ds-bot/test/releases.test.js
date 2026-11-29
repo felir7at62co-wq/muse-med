@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { createRuntime } from '../index.js'
+import { episodeOf, episodeText, parseEpisodes, slipSigners } from '../src/host/releases.js'
+import { fakeContext } from './fake-ctx.js'
+
+// Muse: transcription releases. Nothing here reaches a real gateway or desk.
+const UUID = '5b6f2a4e-8c3d-4e1a-9f70-2d6c1b0a7e11'
+const TYPED = [{ role: 'user', source: { kind: 'user', rpcId: UUID }, content: [] }]
+const SCHEDULED = [{ role: 'user', source: { kind: 'schedule' }, content: [] }]
+
+async function start({ mode, prefs = {}, slip = '签发：主编1（主理人授权）｜收件：**转写7**\n照发：主编1\n' } = {}) {
+  const home = mkdtempSync(join(tmpdir(), 'ds-bot-releases-'))
+  const team = join(home, 'team')
+  const drama = join(team, '转写生产', '迷雾迷饺')
+  mkdirSync(join(drama, '原片'), { recursive: true })
+  if (slip !== null) writeFileSync(join(team, '转写生产', '放行条-20261130-28-迷雾迷饺-1-12.md'), slip)
+  writeFileSync(join(home, 'state.json'), JSON.stringify({
+    version: 1, workspaceId: 'w1', mainBotIds: ['a'], agents: {}, exchanges: [], exchangeTurns: {}, questions: {}, views: {}, prefs, revision: 0, rooms: {},
+    bots: {
+      a: { id: 'a', name: 'Muse', role: 'Boss', sessionId: 'a', createdAt: 1 },
+      b: { id: 'b', name: '转写7', role: 'Transcriber', sessionId: 'b', createdAt: 2 },
+      c: { id: 'c', name: '主编1', role: 'Editor', sessionId: 'c', createdAt: 3 },
+    },
+  }))
+  const ctx = fakeContext(), provided = {}
+  Object.assign(ctx, {
+    workspaceRegistry: { get: id => (id === 'w1' ? { id, path: team } : undefined), resolveByPath: async () => undefined, create: async path => ({ id: 'w1', path }), archiveSession: async () => {} },
+    sessionController: { create: async () => ({ sessionId: 's1' }), resolveAgent: async sessionId => ({ agent: { session: { id: sessionId }, followup() {} } }), selectModel: async () => {} },
+    sessionTitle: { rename: async () => {} }, sessions: { flush: async () => {} },
+    provide: (name, value) => { provided[name] = value; return () => { delete provided[name] } },
+  })
+  const rt = createRuntime(ctx, { home, ...(mode === undefined ? {} : { transcribeRelease: mode }) })
+  await rt.load()
+  let now = Date.parse('2026-11-30T02:00:00Z')
+  rt.releaseNow = () => now
+  const exec = (id, messages = SCHEDULED, extra = {}) => ({ agent: { id, session: { id, header: { cwd: drama }, deriveMessages: () => messages } }, callId: 'call-1', ...extra })
+  const tool = rt.teamTools.find(def => def.name === 'transcribe_release')
+  const run = async (args, id, messages) => JSON.parse(await tool.execute(args, exec(id, messages)))
+  const check = (id, episodes, messages) => provided.museTranscribeRelease.check({ exec: exec(id, messages), project: drama, inputs: episodes.map(n => join(drama, '原片', `${String(n).padStart(4, '0')}.mp4`)) })
+  const records = () => readFileSync(join(home, 'transcribe-releases.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  return { rt, drama, run, check, exec, records, advance: ms => { now += ms }, stop: async () => { await ctx.dispose(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }) } }
+}
+
+test('episodes parse from ranges and lists, and media files name their episode by the last number', () => {
+  assert.deepEqual(parseEpisodes('1-12,15'), [[1, 12], [15, 15]])
+  assert.deepEqual(parseEpisodes('16–20、21-25'), [[16, 25]])
+  assert.equal(parseEpisodes('全部'), 'all')
+  assert.throws(() => parseEpisodes('第一集'), /numbers or ranges/)
+  assert.throws(() => parseEpisodes('9-3'), /empty/)
+  assert.equal(episodeOf('/x/原片/0007.mp4'), 7)
+  assert.equal(episodeOf('第12集.mp4'), 12)
+  assert.equal(episodeOf('clip.mp4'), undefined)
+  assert.equal(episodeText([1, 2, 3, 7, 9, 10]), '1–3、7、9–10')
+  assert.deepEqual(slipSigners('签发：主编1（主理人）｜照发：**编剧组**\n签发: 主编1'), ['主编1', '编剧组'])
+})
+
+test('with the default mode off, nothing is checked, nothing is recorded, and no Bot is offered the tool', async (t) => {
+  const { rt, check, stop } = await start()
+  t.after(stop)
+  assert.deepEqual(await check('b', [3]), { go: true, releases: {} })
+  assert.equal(rt.teamTools.some(def => def.name === 'transcribe_release'), false)
+})
+
+test('enforced, an unreleased start is refused with who can release; a grant lets it go and names the release; a revocation stops it again', async (t) => {
+  const { run, check, records, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  const refused = await check('b', [3, 4])
+  assert.equal(refused.go, false)
+  assert.match(refused.reason, /《迷雾迷饺》第 3–4 集没有转写放行；请找 Muse、主编1 或主理人，用 transcribe_release 放行/)
+  // The list started as the Main Bot and the slip's signer, and was saved for the owner to change.
+  assert.deepEqual((await run({ action: 'settings' }, 'b')).releasers, ['Muse', '主编1'])
+  // 转写7 is named on the slip as the receiver, not a signer: it may not release.
+  assert.equal((await run({ action: 'grant', project: '.', episodes: '1-12' }, 'b')).state, 'refused')
+  const granted = await run({ action: 'grant', project: '.', episodes: '1-12', note: '#28 照发' }, 'c')
+  assert.equal(granted.state, 'done')
+  assert.equal(granted.granted.by, '主编1')
+  assert.equal(granted.granted.episodes, '1–12')
+  const id = granted.granted.id
+  const allowed = await check('b', [3])
+  assert.equal(allowed.go, true)
+  assert.deepEqual(Object.values(allowed.releases), [id])
+  assert.equal((await check('b', [13])).go, false)
+  const revoked = await run({ action: 'revoke', id }, 'c')
+  assert.equal(revoked.state, 'done')
+  const again = await check('b', [3])
+  assert.equal(again.go, false)
+  assert.match(again.reason, new RegExp(`${id} 已被 主编1 于 2026-11-30T10:00:00\\+08:00 撤回`))
+  assert.equal((await run({ action: 'revoke', id }, 'c')).state, 'refused')
+  const rows = records()
+  assert.deepEqual(rows.map(row => row.action), ['grant', 'revoke'])
+  assert.equal(rows[0].by.botId, 'c')
+  assert.equal(rows[0].at, '2026-11-30T10:00:00+08:00')
+})
+
+test('a subagent speaks for its Bot, and a grant that starts later counts only from then', async (t) => {
+  const { rt, run, check, advance, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  await run({ action: 'grant', project: '.', episodes: 'all', from: '2026-11-30T11:00+08:00' }, 'c')
+  const waiting = await check('b', [1])
+  assert.equal(waiting.go, false)
+  assert.match(waiting.reason, /要到 2026-11-30T11:00:00\+08:00 才生效/)
+  advance(3_600_000)
+  assert.equal((await check('b', [1])).go, true)
+  rt.resolveAgent = async id => ({ session: { header: id === 'child' ? { parentSession: 'b' } : {} } })
+  const decision = await rt.transcribeRelease.checkTranscription({ exec: { agent: { id: 'grandchild', session: { id: 'grandchild', header: { origin: 'subagent', parentSession: 'child' }, deriveMessages: () => [] } } }, project: '/nowhere', inputs: ['/nowhere/0001.mp4'] })
+  assert.equal(decision.go, false)
+})
+
+test('the person typing in Muse always releases: their own turn starts, stamped owner, and only they change the settings', async (t) => {
+  const { run, check, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  const own = await check('b', [5], TYPED)
+  assert.equal(own.go, true)
+  assert.deepEqual(Object.values(own.releases), ['owner'])
+  assert.equal((await run({ action: 'settings', mode: 'warn' }, 'a')).state, 'refused')
+  assert.equal((await run({ action: 'settings', releasers: ['主编9'] }, 'a', TYPED)).state, 'refused')
+  const changed = await run({ action: 'settings', mode: 'warn', releasers: ['主编1'] }, 'a', TYPED)
+  assert.deepEqual([changed.mode, changed.releasers], ['warn', ['主编1']])
+  const granted = await run({ action: 'grant', project: '.', episodes: '7' }, 'b', TYPED)
+  assert.deepEqual([granted.state, granted.granted.by], ['done', '主理人'])
+})
+
+test('warned, an unreleased start goes ahead and is recorded for the list', async (t) => {
+  const { run, check, stop } = await start({ mode: 'warn' })
+  t.after(stop)
+  const decision = await check('b', [9])
+  assert.deepEqual(decision, { go: true, releases: {} })
+  const listed = await run({ action: 'list', project: '.' }, 'b')
+  assert.equal(listed.unreleased.length, 1)
+  assert.equal(listed.unreleased[0].episodes, '9')
+  assert.equal(listed.unreleased[0].by, '转写7')
+})
+
+test('the desk\'s publish needs a publish release for its work id', async (t) => {
+  const { rt, run, exec, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  const publish = exec('b', SCHEDULED, { name: 'mcp__desk__drama_publish', arguments: { work_id: 'hongguo:7653082592249400382' } })
+  assert.match(await rt.transcribeRelease.checkPublish(publish), /作品 hongguo:7653082592249400382 没有上架放行/)
+  assert.equal((await run({ action: 'grant', scope: 'publish' }, 'c')).state, 'refused')
+  assert.equal((await run({ action: 'grant', scope: 'publish', work_id: '7653082592249400382' }, 'c')).state, 'done')
+  assert.equal(await rt.transcribeRelease.checkPublish(publish), undefined)
+})
+
+test('without slips, the list starts as the Main Bots', async (t) => {
+  const { run, stop } = await start({ mode: 'enforce', slip: null })
+  t.after(stop)
+  assert.deepEqual((await run({ action: 'settings' }, 'b')).releasers, ['Muse'])
+})
+
+test('an unknown mode in the Host config fails at load', async () => {
+  await assert.rejects(start({ mode: 'sometimes' }), /transcribeRelease must be one of off, warn, enforce/)
+})

@@ -224,6 +224,44 @@ test('an imported official script comes first and gathers the transcriptions of 
  }finally{db.close();for(const path of [dir,shellRoot,root])rmSync(path,{recursive:true,force:true});}
 });
 
+const JUBIAN={title:'盛夏芬德拉',status:'final',source:'jubian',kind:'official',jubianId:'12',originalTitle:'盛夏芬德拉',episodesTotal:2,episodesSplit:true,importedAt:'2026-11-30T02:00:00Z',
+ projects:[{id:9,name:'盛夏芬德拉-正式'}],files:[{name:'盛夏.txt',sha256:'b'.repeat(64),bytes:20}]};
+
+test('the 剧变 sync 说明.json needs its own id and keeps its projects',()=>{
+ const info=parseShellInfo(JSON.stringify(JUBIAN));
+ assert.equal(info.source,'jubian');assert.equal(info.jubianId,'12');assert.deepEqual(info.projects,[{id:9,name:'盛夏芬德拉-正式'}]);assert.equal(info.shellId,undefined);
+ for(const bad of [{...JUBIAN,jubianId:undefined,shellId:'12'},{...JUBIAN,source:'剧变'},{...JUBIAN,projects:[{id:0,name:'x'}]},{...JUBIAN,projects:'x'}])
+  assert.equal(parseShellInfo(JSON.stringify(bad)),null,JSON.stringify(bad).slice(0,60));
+});
+
+test('a 剧变 script is official, comes after the 剧壳 one of the same drama, and each page lists the other',()=>{
+ const {dir,db}=store(),importRoot=tmp(),root=tmp();
+ try{
+  mkdirSync(join(root,'盛夏芬德拉'));writeFileSync(join(root,'盛夏芬德拉','README.md'),'# 盛夏芬德拉\n');writeFileSync(join(root,'盛夏芬德拉','第1集.md'),'转写的第一集');
+  syncFolders({state:db,library:createFolderLibrary({root}),addVersion});
+  mkdirSync(join(importRoot,'剧变-12'));writeFileSync(join(importRoot,'剧变-12','说明.json'),JSON.stringify(JUBIAN));
+  writeFileSync(join(importRoot,'剧变-12','第001集.md'),'剧变第一集');writeFileSync(join(importRoot,'剧变-12','第002集.md'),'剧变第二集');
+  syncFolders({state:db,library:createFolderLibrary({root:importRoot,shell:true}),addVersion,shell:true});
+  const fromJubian=db.prepare("SELECT * FROM scripts WHERE script_key='jubian:12'").get();
+  assert.equal(fromJubian.kind,'jubian');assert.equal(fromJubian.status,'final');assert.equal(fromJubian.episodes,2);
+  assert.equal(db.prepare("SELECT made_by_bot FROM script_origin WHERE script_id=?").get(fromJubian.id).made_by_bot,'剧变');
+  // Alone, the 剧变 script is the drama's official script and gathers its transcription.
+  assert.deepEqual(listScripts(db,{}).rows.map(row=>row.kind),['jubian']);
+  mkdirSync(join(importRoot,'剧壳-77'));writeFileSync(join(importRoot,'剧壳-77','说明.json'),JSON.stringify(SHELL));writeFileSync(join(importRoot,'剧壳-77','第001集.md'),'正版全文');
+  syncFolders({state:db,library:createFolderLibrary({root:importRoot,shell:true}),addVersion,shell:true});
+  const fromShell=db.prepare("SELECT id FROM scripts WHERE script_key='shell:shell-77'").get();
+  assert.deepEqual(listScripts(db,{}).rows.map(row=>row.kind),['shell','jubian'],'both officials stay, 剧壳 first; the transcription is left out');
+  const jubianPage=getScript(db,fromJubian.id),shellPage=getScript(db,fromShell.id);
+  assert.deepEqual(jubianPage.related.map(item=>item.kind),['shell','transcribe']);
+  assert.deepEqual(shellPage.related.map(item=>item.kind),['jubian','transcribe']);
+  const transcription=listScripts(db,{all:true}).rows.find(row=>row.kind==='transcribe');
+  assert.deepEqual(getScript(db,transcription.id).related.map(item=>item.id),[fromShell.id],'a transcription points at the 剧壳 official script');
+  const page=scriptBody({base:'/console',script:jubianPage.script,versions:jubianPage.versions,version:1,episodes:[],related:jubianPage.related});
+  assert.match(page,/正版/);assert.match(page,/剧变/);assert.match(page,/项目 <b>盛夏芬德拉-正式<\/b>/);assert.match(page,/转写版/);assert.doesNotMatch(page,/剧壳导入/);
+  assert.ok(page.includes('/console/scripts/'+fromShell.id));
+ }finally{db.close();for(const path of [dir,importRoot,root])rmSync(path,{recursive:true,force:true});}
+});
+
 test('an unchanged library is not read again on the next pass',()=>{
  const {dir,db}=store(),root=tmp();
  try{

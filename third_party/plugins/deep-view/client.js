@@ -3,7 +3,6 @@ window.__ModuleLoader__.load({
   id: 'deep-view',
   factory: (require) => {
 const module = { exports: {} }
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;

@@ -75,11 +75,12 @@ const tokenBar=(tokens,lead)=>`<span class="kbar"><i style="background:${CHAT.co
 
 /**
  * The usage overview: totals by kind, spend per day, ranking by person and by model.
- * @param {{base:string,range:string,ranges:object[],kind:string,totals:object,series:object[],people:object[],models:object[],mediaConnected:boolean,coverage:string|null,exportedAt:number|null,personHref:(id:string)=>string}} data Prepared figures: chat in tokens, paid generation in fen.
+ * @param {{base:string,range:string,kind:string,totals:object,series:object[],people:object[],models:object[],mediaConnected:boolean,coverage:string|null,exportedAt:number|null,personHref:(id:string)=>string,href?:(changes:object)=>string,bar?:string}} data Prepared figures: chat in tokens, paid generation in fen;
+ *  `href` a link to this page with the filter or `kind` changed and `bar` the shared filter bar (filters.mjs).
  * @returns {string} Page body.
  */
-export function usageBody({base,range,ranges,kind,totals,series,people,tree=[],models,mediaConnected,coverage,exportedAt,personHref}){
- const link=changes=>base+'/usage?'+new URLSearchParams({range,kind,...changes});
+export function usageBody({base,range,kind,totals,series,people,tree=[],models,mediaConnected,coverage,exportedAt,personHref,href=changes=>base+'/usage?'+new URLSearchParams({range,kind,...changes}),bar=''}){
+ const link=href;
  const showKinds=kind==='all'?KINDS.map(item=>item.id):[kind];
  const media=value=>mediaConnected?value:'还没接上';
  const stat=(item,value,sub)=>`<div class="stat"><span class="sl"><span class="sw" style="background:${item.color}"></span>${item.label}</span><span class="sv">${value}</span><span class="sl">${sub}</span></div>`;
@@ -102,8 +103,8 @@ ${department.groups.map(group=>`<details class="pl g" data-key="g:${escape(group
  const modelLines=models.slice(0,30).map(item=>{const k=KINDS.find(entry=>entry.id===item.kind)??CHAT,chat=item.kind==='language';return `<div class="line" data-key="m:${escape(item.kind+'/'+item.provider+'/'+item.model)}"><span class="leg" style="width:52px"><span class="sw" style="background:${k.color}"></span>${k.label}</span>
 <span class="rbody"><span class="rline"><b class="mono" style="color:var(--ink)">${escape(item.model)}</b><span>${escape(item.provider)}${item.unpriced?' · 未定价':''}</span></span><span class="kbar"><i style="background:${k.color};width:${chat?(tokenLead?(100*item.tokens/tokenLead).toFixed(1):0):(fenLead?(100*item.fen/fenLead).toFixed(1):0)}%"></i></span></span>
 <span class="rnum"><b>${chat?escape(tokenText(item.tokens)):item.unpriced&&!item.fen?'—':fen(item.fen)}</b><span>${number(item.count)} ${escape(item.unit)}</span></span></div>`;});
- return `<div class="head"><h1>用量</h1><span class="sp"></span>${seg(ranges.map(item=>({label:item.label,on:item.id===range,href:link({range:item.id})})),'时间')}
-${seg([{id:'all',label:'全部'},...KINDS].map(item=>({label:item.label,on:item.id===kind,href:link({kind:item.id})})),'模型种类')}</div>
+ return `<div class="head"><h1>用量</h1><span class="sp"></span>${seg([{id:'all',label:'全部'},...KINDS].map(item=>({label:item.label,on:item.id===kind,href:link({kind:item.id})})),'模型种类')}</div>
+${bar?`<div class="bar">${bar}</div>`:''}
 <div class="lvc" data-live-part="figures" data-live="requests,generations" data-live-every="20">
 <div class="stats"><div class="stat"><span class="sl">生成花费</span><span class="sv big">${media(atLeast(totals.totalFen,totals.unpriced))}</span>${coverage?`<span class="sl">${escape(coverage)}</span>`:''}</div>
 ${stat(CHAT,escape(tokenText(totals.tokens.input+totals.tokens.output))+' <small class="sl">tokens</small>',number(totals.chatCalls)+' 次'+cacheShare(totals.tokens))}${stat(KINDS[1],media(fen(totals.imageFen)),mediaConnected?number(totals.images)+' 张':'')}${stat(KINDS[2],media(fen(totals.videoFen)),mediaConnected?number(totals.videos)+' 条':'')}</div>
@@ -160,21 +161,22 @@ const quotaLegend=`<span class="leg"><span class="sw" style="background:var(--k-
 /**
  * The quota page of the owner and full administrators (mockup quota.html): each group's monthly amount in one form,
  * a group opening in place to show how its lead shared it out, the people outside groups, leads, reminders and the record.
- * @param {object} data `adminQuotaData` plus `base`, `csrf`, `open` (the lead whose group is open), `stopListAgeMs`, `nameOf`, `personHref`, `notice`.
+ * @param {object} data `adminQuotaData` plus `base`, `csrf`, `open` (the lead whose group is open), `stopListAgeMs`, `nameOf`, `personHref`, `notice`,
+ *  `bar` (the shared filter bar) and `href` (this page with the filter or `open` changed).
  * @returns {string} Page body.
  */
-export function adminQuotaBody({base,csrf,open,month,poolsFen,groups,others,counts,outside,departments,defaults,leads,people,notices,history,enforced,stopListAgeMs,nameOf,personHref,notice,today}){
+export function adminQuotaBody({base,csrf,open,bar='',href=changes=>base+'/quota'+(changes.open?'?open='+encodeURIComponent(changes.open):''),month,poolsFen,groups,others,counts,outside,departments,defaults,leads,people,notices,history,enforced,stopListAgeMs,nameOf,personHref,notice,today}){
  const options=(list,current)=>list.map(([value,text])=>`<option value="${escape(value)}"${value===current?' selected':''}>${escape(text)}</option>`).join('');
  const flags=group=>[['near','warn','快用完'],['stop','bad',enforced?'已停':'用完'],['unset','bad',enforced?'没分，已停':'没分']].map(([key,state,word])=>group.counts[key]?pill(state,word+' '+group.counts[key]):'').filter(Boolean).join(' ');
  const groupRows=groups.map(group=>{
   const opened=open===group.lead;
   const members=opened?group.members.map(row=>`<div class="row qm"><a class="who" href="${escape(personHref(row.account))}"><span class="av mini" style="background:${tint(row.account)};width:20px;height:20px;font-size:10px" aria-hidden="true">${escape(initial(row.name))}</span>${nameAndDepartment(row.name,'')}</a><span class="num off">${row.kind==='free'?'不设上限':row.quotaFen===null?'没分':fen(row.quotaFen)}</span><span></span><span class="used">${usedBar(row.split,row.quotaFen)}<span>${fen(row.usedFen)} ${statusPill(row,enforced)}</span></span></div>`).join(''):'';
-  return `<div class="row qg"><a class="who" href="${escape(base+'/quota'+(opened?'':'?open='+encodeURIComponent(group.lead)))}" aria-expanded="${opened}"><span class="av" style="background:${tint(group.lead)}" aria-hidden="true">${escape(initial(group.leadName))}</span><span class="two"><b>${escape(group.name)}</b><span>${escape(group.leadName)} · ${number(group.members.length)} 人</span></span></a>
+  return `<div class="row qg"><a class="who" href="${escape(href({open:opened?null:group.lead}))}" aria-expanded="${opened}"><span class="av" style="background:${tint(group.lead)}" aria-hidden="true">${escape(initial(group.leadName))}</span><span class="two"><b>${escape(group.name)}</b><span>${escape(group.leadName)} · ${number(group.size??group.members.length)} 人</span></span></a>
 ${money('pool_'+group.lead,group.poolFen,group.name+' 本月额度（元）')}
 <span class="num${group.poolFen!==null&&group.givenFen>group.poolFen?' bad':' off'}">${fen(group.givenFen)}</span>
 <span class="used">${usedBar(group.split,group.poolFen)}<span>${(group.unpriced?'至少 ':'')+fen(group.usedFen)} ${flags(group)}</span></span></div>${members}`;
  }).join('');
- const otherRows=others.map(row=>`<div class="row qt"><a class="who" href="${escape(personHref(row.account))}"><span class="av" style="background:${tint(row.account)}" aria-hidden="true">${escape(initial(row.name))}</span>${nameAndDepartment(row.name,row.department)}</a>
+ const otherRows=others.map(row=>`<div class="row qt"><a class="who" href="${escape(personHref(row.account))}"><span class="av" style="background:${tint(row.account)}" aria-hidden="true">${escape(initial(row.name))}</span>${nameAndDepartment(row.name,row.place??row.department,'',row.department)}</a>
 ${row.kind==='free'?'<span class="note">不设上限</span>':money('person_'+row.account,row.source==='person'?row.quotaFen:null,row.name+' 本月生成额度（元）')}
 <span class="used">${usedBar(row.split,row.quotaFen)}<span>${(row.unpriced?'至少 ':'')+fen(row.usedFen)}${row.source&&row.source!=='person'?' · 部门统一':''}</span></span>
 <span class="left"><span class="num${row.kind==='stop'?' bad':row.kind==='near'?' warn':''}">${row.quotaFen===null?'—':fen(Math.max(0,row.quotaFen-row.usedFen))}</span>${statusPill(row,enforced)}</span></div>`).join('');
@@ -184,6 +186,7 @@ ${row.kind==='free'?'<span class="note">不设上限</span>':money('person_'+row
  const historyRows=history.map(item=>`<div class="log"><span class="tm">${escape(time(item.at))}</span><span>${escape(item.text)}</span><span class="tm">${escape(item.actor?nameOf(item.actor):'系统')}</span></div>`);
  const stale=stopListAgeMs!==null&&stopListAgeMs>600_000,stopped=counts.stop+counts.unset;
  return `<div class="head"><h1>额度</h1>${enforced?'':'<span class="tag">只提醒</span>'}<span class="sp"></span></div>
+${bar?`<div class="bar">${bar}</div>`:''}
 ${notice?`<p class="notice" role="alert">${escape(notice)}</p>`:''}
 <div class="stats"><div class="stat"><span class="sl">本月生成花费 · 今天 ${fen(today.totalFen)}</span><span class="sv big">${(month.unpriced?'至少 ':'')+fen(month.totalFen)}</span></div>
 <div class="stat"><span class="sl">分给各组</span><span class="sv">${fen(poolsFen)}</span></div>
@@ -211,17 +214,17 @@ const noteOf=(row,lead)=>row.account===lead?'组长':row.quotaFen===null?'':row.
 /**
  * The quota page of a lead (mockup quota.html, 组长): the group's monthly amount, what is shared out and left, and each
  * person's share in one form; shares that pass the group's amount are refused when saved.
- * @param {object} data `leadQuotaData` plus `base`, `csrf`, `personHref`, `notice` and `values` (amounts in fen to show again after a refused save).
+ * @param {object} data `leadQuotaData` plus `base`, `csrf`, `personHref`, `notice`, `values` (amounts in fen to show again after a refused save) and `bar` (the shared filter bar).
  * @returns {string} Page body.
  */
-export function leadQuotaBody({base,csrf,lead,name,poolFen,givenFen,usedFen,unpriced,rows,enforced,personHref,notice,values=null,section=false}){
+export function leadQuotaBody({base,csrf,lead,name,poolFen,givenFen,usedFen,unpriced,rows,enforced,personHref,notice,values=null,section=false,bar=''}){
  const shown=account=>values&&Object.hasOwn(values,account)?values[account]:rows.find(row=>row.account===account)?.quotaFen??null;
  const free=(poolFen??0)-givenFen;
  const lines=rows.map(row=>`<div class="row qt"><a class="who" href="${escape(personHref(row.account))}"><span class="av" style="background:${tint(row.account)}" aria-hidden="true">${escape(initial(row.name))}</span>${nameAndDepartment(row.name,noteOf(row,lead))}</a>
 ${row.editable===false?`<span class="used">${row.quotaFen===null?'':fen(row.quotaFen)}</span>`:money('q_'+row.account,shown(row.account),row.name+' 本月生成额度（元）')}
 <span class="used">${usedBar(row.split,row.quotaFen)}<span>${(row.unpriced?'至少 ':'')+fen(row.usedFen)}</span></span>
 <span class="left"><span class="num${row.kind==='stop'?' bad':row.kind==='near'?' warn':''}">${row.quotaFen===null?'—':fen(Math.max(0,row.quotaFen-row.usedFen))}</span>${statusPill(row,enforced)}</span></div>`).join('');
- return `${section?`<h2 class="st" id="own-group">我带的组：${escape(name)}</h2>`:`<div class="head"><h1>额度</h1><span class="tag">${escape(name)}</span>${enforced?'':'<span class="tag">只提醒</span>'}<span class="sp"></span></div>`}
+ return `${section?`<h2 class="st" id="own-group">我带的组：${escape(name)}</h2>`:`<div class="head"><h1>额度</h1><span class="tag">${escape(name)}</span>${enforced?'':'<span class="tag">只提醒</span>'}<span class="sp"></span></div>${bar?`<div class="bar">${bar}</div>`:''}`}
 ${notice?`<p class="notice" role="alert">${escape(notice)}</p>`:''}
 <div class="stats"><div class="stat"><span class="sl">本组额度</span><span class="sv big">${poolFen===null?'没分':fen(poolFen)}</span></div><div class="stat"><span class="sl">已分</span><span class="sv">${fen(givenFen)}</span></div>
 <div class="stat"><span class="sl">${free<0?'超出':'未分'}</span><span class="sv${free<0?' bad':''}">${fen(Math.abs(free))}</span></div><div class="stat"><span class="sl">本月已用</span><span class="sv">${(unpriced?'至少 ':'')+fen(usedFen)}</span></div></div>

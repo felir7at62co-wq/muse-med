@@ -6,6 +6,7 @@
 import {CONNECTORS} from './connector-store.mjs';
 import {ConnectorUpstreamError,probeHttpsBase} from './connector-upstreams.mjs';
 import {shellWriteRoute} from './connectors-shell-write.mjs';
+import {JUBIAN_DEFAULT_BASE} from './jubian-reads.mjs';
 
 const REASONS={
  connector_not_configured:'连接器服务还没配置好，请联系管理员',
@@ -32,10 +33,14 @@ export function resolveConnectorOptions(env,accountsDir){
  const positive=(name,fallback,max)=>{const value=env[name]===undefined||env[name]===''?fallback:Number(env[name]);
   if(!Number.isSafeInteger(value)||value<1||value>max)throw Error(name+' must be an integer from 1 to '+max);return value;};
  const base=(name,fallback)=>{const value=(env[name]||fallback).replace(/\/+$/,'');if(!/^https?:\/\/[^/?#]+(?:\/[^?#]*)?$/.test(value))throw Error(name+' must be an http(s) address');return value;};
+ const importRoot=value=>{if(value===undefined||value==='')return undefined;if(!value.startsWith('/'))throw Error('MUSE_JUBIAN_IMPORT_ROOT must be an absolute path');return value;};
  const plaintext=(env.MUSE_CONNECTOR_PLAINTEXT_ALLOWED??'').split(',').map(item=>item.trim()).filter(Boolean);
  for(const item of plaintext)if(!CONNECTORS.includes(item))throw Error('MUSE_CONNECTOR_PLAINTEXT_ALLOWED lists an unknown connector: '+item);
  return {dir:env.MUSE_CONNECTORS_DIR||accountsDir+'/connectors',keyFile:env.MUSE_CONNECTOR_KEY_FILE||undefined,
   nexusBase:base('MUSE_NEXUS_BASE','https://nexus.tjhaozew.top/prod-api'),shellBase:base('MUSE_DRAMA_SHELL_BASE','https://drama-web.jubianai.net/api/v1'),
+  jubianBase:base('MUSE_JUBIAN_BASE',JUBIAN_DEFAULT_BASE),
+  // The 剧变 sync (jubian-sync.mjs) is off unless MUSE_JUBIAN_SYNC=on; manuscripts are imported only with MUSE_JUBIAN_IMPORT_ROOT.
+  jubianSync:env.MUSE_JUBIAN_SYNC==='on',jubianImportRoot:importRoot(env.MUSE_JUBIAN_IMPORT_ROOT),jubianIntervalMs:positive('MUSE_JUBIAN_MIN_INTERVAL_MS',1000,60000),
   plaintextAllowed:[...new Set(plaintext)],
   timeoutMs:positive('MUSE_CONNECTOR_TIMEOUT_MS',30000,300000),readsPerMinute:positive('MUSE_CONNECTOR_READS_PER_MINUTE',60,6000),
   writesPerMinute:positive('MUSE_CONNECTOR_WRITES_PER_MINUTE',300,6000),todayCacheMs:positive('MUSE_NEXUS_TODAY_CACHE_MS',600000,86400000),pastCacheMs:positive('MUSE_NEXUS_PAST_CACHE_MS',21600000,604800000)};
@@ -45,23 +50,23 @@ export function resolveConnectorOptions(env,accountsDir){
  * A connector whose base is not `https:` never sends a token unless `plaintextAllowed` names it (the owner-approved
  * `MUSE_CONNECTOR_PLAINTEXT_ALLOWED`); its reads and token saves answer 503 `connector_not_configured` before any upstream call.
  * @param {object} options `store` from openConnectorStore, `upstreams` from createConnectorUpstreams, `bases` per connector,
- *  `plaintextAllowed` connectors, `creates` from openShellCreates (the 剧壳 upload routes answer 503 without it), bounds from
- *  resolveConnectorOptions, optional `now`.
+ *  `plaintextAllowed` connectors, `creates` from openShellCreates (the 剧壳 upload routes answer 503 without it), `jubian`
+ *  (`{reads, sync}`: createJubianReads, and createJubianSync when the sync is on), bounds from resolveConnectorOptions, optional `now`.
  * @returns {object} Service state shared by all requests.
  */
-export function createConnectors({store,upstreams,bases,plaintextAllowed=[],creates,readsPerMinute=60,writesPerMinute=300,todayCacheMs=600000,pastCacheMs=21600000,now=Date.now}){
+export function createConnectors({store,upstreams,bases,plaintextAllowed=[],creates,jubian,readsPerMinute=60,writesPerMinute=300,todayCacheMs=600000,pastCacheMs=21600000,now=Date.now}){
  // Read at every call: a startup https check may switch a base after the service is built.
  const secure=connector=>String(bases?.[connector]??'').startsWith('https://')||plaintextAllowed.includes(connector);
- return {store,upstreams,secure,creates,todayCacheMs,pastCacheMs,now,days:new Map(),pendingDays:new Map(),scriptIds:new Map(),manageable:new Map(),
+ return {store,upstreams,secure,creates,jubian,todayCacheMs,pastCacheMs,now,days:new Map(),pendingDays:new Map(),scriptIds:new Map(),manageable:new Map(),
   rates:{read:{limit:readsPerMinute,accounts:new Map()},write:{limit:writesPerMinute,accounts:new Map()}}};
 }
 
-/** One line for the startup log: which connectors send tokens over plain http (allowed) and which are refused.
+/** One line for the startup log: which connectors send tokens over plain http (allowed) and which are refused; a connector without a base is left out.
  * @param {object} options `bases` per connector and `plaintextAllowed`.
  * @returns {string} Empty when every base is https.
  */
 export function connectorTransportNote({bases,plaintextAllowed=[]}){
- const plain=CONNECTORS.filter(connector=>!String(bases?.[connector]??'').startsWith('https://'));
+ const plain=CONNECTORS.filter(connector=>typeof bases?.[connector]==='string'&&!bases[connector].startsWith('https://'));
  const allowed=plain.filter(connector=>plaintextAllowed.includes(connector)),refused=plain.filter(connector=>!plaintextAllowed.includes(connector));
  return [refused.length?'plain http refused for '+refused.join(', '):'',allowed.length?'plain http allowed by MUSE_CONNECTOR_PLAINTEXT_ALLOWED for '+allowed.join(', '):''].filter(Boolean).join('; ');
 }
@@ -128,9 +133,11 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
    token=typeof token==='string'?token.trim().replace(/^Bearer\s+/i,'').replace(/;+$/,''):'';
    if(!connectors.secure(connector)){send(503,{code:'connector_not_configured',reason:PLAINTEXT_REFUSED});return true;}
    if(!token||token.length>8192||/[\s\x00-\x1f\x7f]/.test(token)){fail(400,'invalid_request');return true;}
+   if(connector==='jubian'&&!connectors.jubian?.reads){fail(503,'connector_not_configured');return true;}
    if(!allow()){fail(429,'rate_limited');return true;}
    const started=now();let state='ready',reason=null,result='ok',bytes=null;
-   try{bytes=(await upstreams[connector==='nexus'?'nexus':'shell'].test(token)).bytes;}
+   const tester=connector==='jubian'?connectors.jubian.reads:upstreams[connector==='nexus'?'nexus':'shell'];
+   try{bytes=(await tester.test(token)).bytes;}
    catch(error){
     if(error instanceof ConnectorUpstreamError&&error.kind==='unauthorized'){state='expired';reason='对方说 token 无效或已过期';result='unauthorized';}
     else{state='failed';reason='测试时连不上对方服务，稍后会再试';result='failed';}
@@ -139,7 +146,25 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
    const view=store.save(account,connector,token,{state,reason});
    forgetManageable();
    record(connector,'token-test',{},started,result,{bytes});
-   send(200,view);return true;
+   send(200,view);
+   // A fresh 剧变 token is read once at once, so the console shows its balance and projects without waiting for the next round.
+   if(connector==='jubian'&&state==='ready')connectors.jubian?.sync?.refresh(account)?.done?.catch(()=>{});
+   return true;
+  }
+  // 剧变: ask for this person's own data to be read again now (at most once per two minutes); the console shows it on its next copy.
+  if(connector==='jubian'&&parts[1]==='refresh'&&parts.length===2){
+   if(req.method!=='POST'){send(405,{code:'invalid_request',reason:REASONS.invalid_request});return true;}
+   if(!connectors.jubian?.sync){fail(503,'connector_not_configured');return true;}
+   let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>1024){fail(400,'invalid_request');return true;}chunks.push(chunk);}
+   let project;
+   if(chunks.length){try{project=JSON.parse(Buffer.concat(chunks).toString('utf8'))?.project;}catch(error){fail(400,'invalid_request');return true;}}
+   if(project!==undefined&&project!==null&&(!Number.isSafeInteger(project)||project<1)){fail(400,'invalid_request');return true;}
+   const state=store.state(account,'jubian').state;
+   if(state==='none'){fail(409,'connector_not_connected');return true;}
+   if(state==='expired'){fail(409,'connector_expired');return true;}
+   const started=connectors.jubian.sync.refresh(account,project?{project}:{});
+   started.done?.catch(()=>{});
+   send(202,{started:started.started,...started.reason?{reason:started.reason}:{}});return true;
   }
   if(req.method!=='GET'){send(405,{code:'invalid_request',reason:REASONS.invalid_request});return true;}
   if(connector==='nexus'&&parts[1]==='day'&&parts.length===2){

@@ -5,7 +5,8 @@
  */
 import {placementOf,tree} from './placement.mjs';
 import {summary,byAccount,byModel,dailySeries,byProvider,list,choices,exportedAt} from './records.mjs';
-import {DAY,RANGES,rangeOf,spendRangeOf,filtersOf} from './views.mjs';
+import {DAY,RANGES,spanOf,filtersOf} from './views.mjs';
+import {filterOf} from './filters.mjs';
 import {canSee,manages,accountFilter} from './access.mjs';
 import {monthQuotas} from './cycle.mjs';
 import {mediaByAccount,mediaByModel,mediaDaily,mediaByProject,generationsConnected,generationQuery,listGenerations,listJobs,jobTotals,jobChoices} from './generations.mjs';
@@ -16,10 +17,9 @@ import {callQuery,listCalls,callsConnected} from './connectors.mjs';
 import {leadAssignments} from './access.mjs';
 import {dayStart} from './export.mjs';
 
-/** Ranges of the usage pages. */
-export const USAGE_RANGES=[{id:'today',label:'今天'},{id:'7d',label:'7 天'},{id:'month',label:'本月'},{id:'last',label:'上月'}];
+/** Ranges of the usage pages: the console's one range switch. */
+export const USAGE_RANGES=RANGES;
 const fail=(code,status)=>Object.assign(Error(code),{status});
-const rangeFor=(id,now)=>id==='today'?rangeOf('today',now):spendRangeOf(id,now);
 const chosen=(value,list,fallback)=>list.some(item=>item.id===value)?value:fallback;
 
 // Chat is not charged (owner 11-28): it is counted in tokens; money is paid generation only.
@@ -48,16 +48,19 @@ function chatPeople(db,prices,range,accountIds){
 /**
  * The usage overview for owners, administrators and leads (a lead sees their members only).
  * @param {object} ctx Request context: records, prices, scope, names, now.
- * @param {URLSearchParams} params `range` today|7d|month|last, `kind` all|language|image|video.
+ * @param {URLSearchParams} params `range` (one of `RANGES`, this month by default), `kind` all|language|image|video, and the
+ *  people filter `dept`, `group`, `person` (filters.mjs): figures, series, people, tree and models cover only the chosen people.
  * @returns {object} Totals, daily series, people, departments, `tree` (部门 → 组 with each level's sums and its people's accounts) and models: chat in tokens (input plus output), paid generation in fen.
- *  `scope` says whom the figures cover: `everyone` for the owner and full administrators, otherwise the lead and their members.
+ *  `scope` says whom the figures cover: `everyone` for the owner and full administrators, otherwise the lead and their members;
+ *  `filter` the chosen 部门, 组 and 人 and `choices` what may be chosen.
+ * @param {{filter?:ReturnType<typeof filterOf>}} [options] The filter already read from `params`, when the caller has it.
  */
-export function usageData(ctx,params){
+export function usageData(ctx,params,{filter=filterOf(ctx,params,{range:'month'})}={}){
  if(ctx.scope.role==='member')throw fail('own_page_only',403);
- const db=ctx.records(),range=chosen(params.get('range'),USAGE_RANGES,'month'),kind=['all','language','image','video'].includes(params.get('kind'))?params.get('kind'):'all';
- const span=rangeFor(range,ctx.now),accountIds=accountFilter(ctx.scope);
+ const db=ctx.records(),range=filter.range,kind=['all','language','image','video'].includes(params.get('kind'))?params.get('kind'):'all';
+ const span=spanOf(range,ctx.now),accountIds=filter.accounts;
  const chat=summary(db,ctx.prices,{...span,accountIds});
- const media=new Map([...mediaByAccount(db,span)].filter(([account])=>canSee(ctx.scope,account)));
+ const media=new Map([...mediaByAccount(db,span)].filter(([account])=>filter.covers(account)));
  const people=chatPeople(db,ctx.prices,span,accountIds);
  for(const [account,item] of media){const entry=people.get(account)??{tokens:{input:0,output:0,cacheRead:0},calls:0};entry.media=item;people.set(account,entry);}
  const wanted=id=>kind==='all'||kind===id;
@@ -82,7 +85,7 @@ export function usageData(ctx,params){
   split:{image:sum.split.image+row.split.image,video:sum.split.video+row.split.video},unpriced:sum.unpriced+row.unpriced});
  const order=kind==='language'?(a,b)=>b.total.tokens-a.total.tokens:(a,b)=>b.total.totalFen-a.total.totalFen||b.total.tokens-a.total.tokens;
  const byPlace=tree(rows,row=>row.account,placementOf(ctx),{zero,add}).map(item=>({...item,groups:item.groups.sort(order).map(({items,...group})=>({...group,people:items.map(row=>row.account)}))})).sort(order);
- return {range,ranges:USAGE_RANGES,kind,scope:{role:ctx.scope.role,everyone:ctx.scope.all},totals,series,people:rows,departments,tree:byPlace,models,mediaConnected:generationsConnected(db),coverage:null,exportedAt:exportedAt(db)};
+ return {range,ranges:USAGE_RANGES,kind,scope:{role:ctx.scope.role,everyone:ctx.scope.all&&!filter.active},filter:filter.state,choices:filter.choices,totals,series,people:rows,departments,tree:byPlace,models,mediaConnected:generationsConnected(db),coverage:null,exportedAt:exportedAt(db)};
 }
 
 /**
@@ -94,7 +97,7 @@ export function usageData(ctx,params){
 export function personData(ctx,params){
  const id=params.get('id')||ctx.me.id;
  if(!canSee(ctx.scope,id))throw fail('not_allowed',403);
- const db=ctx.records(),range=chosen(params.get('range'),USAGE_RANGES,'month'),span=rangeFor(range,ctx.now),accountIds=[id];
+ const db=ctx.records(),range=chosen(params.get('range'),USAGE_RANGES,'month'),span=spanOf(range,ctx.now),accountIds=[id];
  const chat=summary(db,ctx.prices,{...span,accountIds}),media=mediaByAccount(db,span).get(id)??noMedia();
  const {states,spend,quotas}=monthQuotas({org:ctx.org,state:ctx.state,records:db,now:ctx.now,owner:ctx.config.roles.owner});
  const own=states.find(item=>item.account===id)??null;
@@ -115,18 +118,17 @@ export function personData(ctx,params){
 /**
  * Model requests, newest first, limited to visible accounts.
  * @param {object} ctx Request context.
- * @param {URLSearchParams} params Kind (language, image, video), range, department, account, provider, model, status and cursor.
+ * @param {URLSearchParams} params Kind (language, image, video), provider, model, status and cursor, and the shared filter
+ *  (filters.mjs: `range`, today by default, `dept`, `group`, `person`; older `department` and `account` too).
  * @param {{limit:number,parts?:string[]|null}} options Page size, and the live regions asked for (`stats`, `rows`, `at`) when only those are rendered:
  *  `rows` then reads the rows newer than `after` (`<startedAt>.<id>`) and those named in `ids` (up to 50, comma-separated), and
  *  the totals and filter choices are read only for `stats`.
- * @returns {object} Filters, totals, rows, choices and the next cursor.
+ * @returns {object} Filters (the page's own plus `range`), the shared `filter`, totals, rows, choices and the next cursor.
  */
 export function recordsData(ctx,params,{limit,parts=null}){
- const filters=filtersOf(params),range=rangeOf(filters.range,ctx.now),db=ctx.records();
- let accountIds=filters.account?accountFilter(ctx.scope,filters.account):accountFilter(ctx.scope);
- if(filters.department){const members=new Set(ctx.names.membersOf(filters.department));accountIds=(accountIds??[...members]).filter(id=>members.has(id));}
- const visible=ctx.names.members.filter(member=>canSee(ctx.scope,member.id));
- const people={accounts:visible.map(member=>[member.id,member.name||member.username]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN')),departments:ctx.scope.all?ctx.names.departmentOptions:[],exportedAt:exportedAt(db),priceVersion:ctx.prices.version};
+ const filter=filterOf(ctx,params,{range:'today'}),filters={...filtersOf(params),range:filter.range},range=spanOf(filter.range,ctx.now),db=ctx.records();
+ const accountIds=filter.accounts;
+ const people={filter,exportedAt:exportedAt(db),priceVersion:ctx.prices.version};
  // 图片 and 视频 list the paid generation jobs of the same people; the filters mean the same, the states are the jobs' own.
  if(filters.kind!=='language'){
   const jobScope={...range,accountIds,family:filters.kind,provider:filters.provider,model:filters.model,status:filters.status};
@@ -159,12 +161,16 @@ function liveRows(params,read){
 /**
  * The quota page: everyone's quota and month spend, department defaults, leads, reminders and changes.
  * @param {object} ctx Request context.
- * @returns {object} Page data.
+ * @param {URLSearchParams} [params] The people filter `dept`, `group`, `person` (filters.mjs): the group, person and
+ *  outside lists, their counts and the month total cover only the chosen people.
+ * @param {{filter?:ReturnType<typeof filterOf>}} [options] The filter already read from `params`, when the caller has it.
+ * @returns {object} Page data, with `filter` (the chosen values) and `choices`.
  */
-export function quotaData(ctx){
+export function quotaData(ctx,params=new URLSearchParams(),{filter=filterOf(ctx,params)}={}){
+ const shared={filter:filter.state,choices:filter.choices};
  // An administrator who also leads a group shares that group's amount out as its lead does (owner 11-29).
- if(manages(ctx.scope)){const data=adminQuotaData(ctx);return groupsOf(ctx).members.has(ctx.me.id)?{...data,ownGroup:leadQuotaData(ctx)}:data;}
- if(ctx.scope.role==='lead')return leadQuotaData(ctx);
+ if(manages(ctx.scope)){const data={...adminQuotaData(ctx,filter),...shared};return groupsOf(ctx).members.has(ctx.me.id)?{...data,ownGroup:leadQuotaData(ctx,filter)}:data;}
+ if(ctx.scope.role==='lead')return {...leadQuotaData(ctx,filter),...shared};
  throw fail('administrator_required',403);
 }
 
@@ -174,7 +180,7 @@ function monthOf(ctx){
  const statusOf=account=>quotaStatus({account,owner,...month});
  return {db,...month,statusOf};
 }
-const personRow=(ctx,account,status,spend)=>{const item=spend.get(account);return {account,name:ctx.names.nameOf(account),department:ctx.names.departmentOf(account),...status,giver:status.setBy?ctx.names.nameOf(status.setBy):null,split:{image:item?.imageFen??0,video:item?.videoFen??0}};};
+const personRow=(ctx,account,status,spend,filter)=>{const item=spend.get(account);return {account,name:ctx.names.nameOf(account),department:ctx.names.departmentOf(account),place:filter.placeOf(account).text,...status,giver:status.setBy?ctx.names.nameOf(status.setBy):null,split:{image:item?.imageFen??0,video:item?.videoFen??0}};};
 const sumOf=(rows,key)=>rows.reduce((total,row)=>total+(row[key]??0),0);
 
 /**
@@ -183,34 +189,36 @@ const sumOf=(rows,key)=>rows.reduce((total,row)=>total+(row[key]??0),0);
  * @param {object} ctx Request context.
  * @returns {object} Page data (`view` 'admin').
  */
-function adminQuotaData(ctx){
+function adminQuotaData(ctx,filter){
  const {db,spend,statusOf}=monthOf(ctx),place=groupsOf(ctx),pools=groupQuotas(ctx.state);
  const inGroups=new Set([...place.members.values()].flatMap(set=>[...set]));
- const groups=[...place.groups].map(([lead,name])=>{
-  const members=[...place.members.get(lead)].map(account=>personRow(ctx,account,statusOf(account),spend)).sort((a,b)=>(a.account===lead)-(b.account===lead)||b.usedFen-a.usedFen);
+ // A group stays when it is the chosen group, or holds chosen people; it then lists only them.
+ const groups=[...place.groups].filter(([lead])=>!filter.active||filter.group==='lead:'+lead||[...place.members.get(lead)].some(filter.covers)).map(([lead,name])=>{
+  const members=[...place.members.get(lead)].filter(account=>filter.group==='lead:'+lead&&!filter.person||filter.covers(account)).map(account=>personRow(ctx,account,statusOf(account),spend,filter)).sort((a,b)=>(a.account===lead)-(b.account===lead)||b.usedFen-a.usedFen);
   const pool=pools.get(lead);
-  return {lead,name,leadName:ctx.names.nameOf(lead),poolFen:pool?.fen??null,givenFen:pool?.given??0,usedFen:sumOf(members,'usedFen'),unpriced:sumOf(members,'unpriced'),
+  return {lead,name,size:place.members.get(lead).size,leadName:ctx.names.nameOf(lead),poolFen:pool?.fen??null,givenFen:pool?.given??0,usedFen:sumOf(members,'usedFen'),unpriced:sumOf(members,'unpriced'),
    split:members.reduce((total,row)=>({image:total.image+row.split.image,video:total.video+row.split.video}),{image:0,video:0}),
    counts:{near:members.filter(row=>row.kind==='near').length,stop:members.filter(row=>row.kind==='stop').length,unset:members.filter(row=>row.kind==='unset').length},members};
  });
  // People outside every group: listed when they have a quota or spent this month; the rest are offered in the picker.
  const outside=ctx.names.members.filter(member=>!member.disabled&&!inGroups.has(member.id));
- const others=outside.map(member=>personRow(ctx,member.id,statusOf(member.id),spend)).filter(row=>row.quotaFen!==null||row.usedFen||row.kind==='free').sort((a,b)=>b.usedFen-a.usedFen||a.name.localeCompare(b.name,'zh-CN'));
+ const others=outside.filter(member=>filter.covers(member.id)).map(member=>personRow(ctx,member.id,statusOf(member.id),spend,filter)).filter(row=>row.quotaFen!==null||row.usedFen||row.kind==='free').sort((a,b)=>b.usedFen-a.usedFen||a.name.localeCompare(b.name,'zh-CN'));
  const everyone=[...groups.flatMap(group=>group.members),...others];
  const departmentName=new Map(ctx.names.departmentOptions);
  const defaults=ctx.state.prepare('SELECT department,monthly_fen fen,set_by setBy,set_at setAt FROM quota_defaults ORDER BY department').all().map(row=>({...row,fen:Number(row.fen),departmentName:departmentName.get(row.department)??row.department}));
  const assigned=leadAssignments(ctx.state);
  const leads=[...ctx.leads].map(([lead,members])=>({account:lead,name:ctx.names.nameOf(lead),members:members.size,
   departments:[...assigned.filter(item=>item.lead===lead).map(item=>({id:item.department,name:departmentName.get(item.department)??item.department,source:'department'})),
-   ...([...members.values()].includes('manager')?[{id:'manager',name:'飞书下属',source:'manager'}]:[])]})).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
- const month=[...spend.values()];
+   ...([...members.values()].includes('manager')?[{id:'manager',name:'飞书下属',source:'manager'}]:[]),
+   ...([...members.values()].includes('console')?[{id:'console',name:'账号页分进来的人',source:'console'}]:[])]})).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
+ const month=[...spend].filter(([account])=>!filter.active||filter.covers(account)).map(([,item])=>item);
  const history=changes(ctx.state,{kinds:['quota','quota-group','quota-department','lead'],limit:40}).map(item=>({at:item.at,actor:item.actor===SYSTEM_ACTOR?null:item.actor,text:changeText(item,ctx.names,departmentName)}));
  return {view:'admin',month:{totalFen:month.reduce((sum,item)=>sum+item.totalFen,0),unpriced:month.reduce((sum,item)=>sum+item.unpriced,0)},
   poolsFen:groups.reduce((sum,group)=>sum+(group.poolFen??0),0),groups,others,
   counts:{near:everyone.filter(row=>row.kind==='near').length,stop:everyone.filter(row=>row.kind==='stop').length,unset:everyone.filter(row=>row.kind==='unset').length},
   outside:outside.filter(member=>!others.some(row=>row.account===member.id)).map(member=>[member.id,member.name||member.username]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN')),
   departments:ctx.names.departmentOptions,defaults,leads,people:ctx.names.members.filter(member=>!member.disabled).map(member=>[member.id,member.name||member.username]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN')),
-  notices:recentNotices(ctx.state,{limit:30}),history,enforced:ctx.config.quotaEnforced,today:{totalFen:[...mediaByAccount(db,{from:dayStart(ctx.now),to:ctx.now+1}).values()].reduce((sum,item)=>sum+item.imageFen+item.videoFen,0)}};
+  notices:recentNotices(ctx.state,{limit:30}),history,enforced:ctx.config.quotaEnforced,today:{totalFen:[...mediaByAccount(db,{from:dayStart(ctx.now),to:ctx.now+1})].filter(([account])=>!filter.active||filter.covers(account)).map(([,item])=>item).reduce((sum,item)=>sum+item.imageFen+item.videoFen,0)}};
 }
 
 /**
@@ -218,11 +226,12 @@ function adminQuotaData(ctx){
  * @param {object} ctx Request context.
  * @returns {object} Page data (`view` 'lead').
  */
-function leadQuotaData(ctx){
+function leadQuotaData(ctx,filter){
  const {statusOf,spend}=monthOf(ctx),place=groupsOf(ctx),lead=ctx.me.id,pool=groupQuotas(ctx.state).get(lead);
  // The owner and full administrators are not a lead's to allocate, even when the organization puts them in the group.
  const mine=account=>account!==ctx.config.roles.owner&&!ctx.config.roles.admins.includes(account);
- const rows=[...(place.members.get(lead)??[lead])].filter(mine).map(account=>({...personRow(ctx,account,statusOf(account),spend),editable:true})).sort((a,b)=>(a.account===lead)-(b.account===lead)||b.usedFen-a.usedFen||a.name.localeCompare(b.name,'zh-CN'));
+ const all=[...(place.members.get(lead)??[lead])].filter(mine);
+ const rows=all.filter(filter.covers).map(account=>({...personRow(ctx,account,statusOf(account),spend,filter),editable:true})).sort((a,b)=>(a.account===lead)-(b.account===lead)||b.usedFen-a.usedFen||a.name.localeCompare(b.name,'zh-CN'));
  return {view:'lead',lead,name:place.groups.get(lead)??ctx.names.nameOf(lead)+'组',poolFen:pool?.fen??null,givenFen:pool?.given??0,usedFen:sumOf(rows,'usedFen'),unpriced:sumOf(rows,'unpriced'),rows,enforced:ctx.config.quotaEnforced};
 }
 

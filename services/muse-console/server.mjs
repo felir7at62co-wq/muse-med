@@ -15,8 +15,9 @@ import {loadConfig} from './config.mjs';
 import {createGatewayReader} from './gateway.mjs';
 import {loadPrices} from './prices.mjs';
 import {openRecords,exportedAt} from './records.mjs';
-import {layout,messagePage,recordsBody} from './html.mjs';
-import {RANGES,directory} from './views.mjs';
+import {layout,messagePage,recordsBody,escape} from './html.mjs';
+import {directory} from './views.mjs';
+import {filterOf,filterBar,FILTER_CSS} from './filters.mjs';
 import {answerApi} from './api.mjs';
 import {recordsCsv,jobsCsv} from './answers.mjs';
 import {openState,formSecret,recordChange,transaction} from './state.mjs';
@@ -33,16 +34,19 @@ import {createFeedbackSource,createDataSource,createMarketSource,createComputers
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
 import {dataBoardBody,reserveBody,dataSettingsBody,topicsBody,stationDownBody} from './pages/data.mjs';
 import {accountsBody} from './pages/accounts.mjs';
+import {peopleSchema,overridesOf,withManagers,peopleLog} from './people.mjs';
 import {createAlerts,alertBanner,ALERT_CSS} from './alerts.mjs';
 import {placementOf,tree,ROLE_ORDER} from './placement.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
- createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptTags,undoScriptTag} from './actions.mjs';
+ createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptTags,undoScriptTag,mayRegroup,regroupPeople,undoPeopleChange} from './actions.mjs';
 import {originsSchema,tagsOf as scriptTagsOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,TAG_KINDS} from './script-origins.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
 import {listProjects,projectDetail,assetPreviews} from './projects.mjs';
 import {projectsBody,projectBody,assetsBody,projectAssetsBody,charactersBody} from './pages/projects.mjs';
+import {jubianConnected,jubianCopiedAt,jubianPeople,jubianProjects,jubianProject} from './jubian.mjs';
+import {jubianProjectsBody,jubianProjectBody,projectTabs} from './pages/jubian.mjs';
 import {createCharacterSource,CHARACTER_PREFIXES} from './characters.mjs';
 import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey,libraryFilters} from './scripts.mjs';
 import {scriptsBody,scriptBody,SCRIPTS_CSS} from './pages/scripts.mjs';
@@ -54,7 +58,7 @@ import {createLiveBus,createWatcher,openStream,regionsOf,createFragmentCache,TOP
 
 const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
-const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS;
+const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS+FILTER_CSS;
 // Read once at load: the formal Muse spider, used as it is (never redrawn or recoloured).
 const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
 // The script page's reader: the episode list follows the text (no other page needs a script).
@@ -81,7 +85,7 @@ const downloadFile=(root,requested)=>{
 };
 const status=(code,http)=>Object.assign(Error(code),{status:http});
 /** Schemas of the state database. */
-export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema];
+export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema];
 
 /**
  * Who is asking and what they may see.
@@ -90,7 +94,8 @@ export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema
  * @returns {object} Request context shared by pages and JSON answers.
  */
 export function contextOf(viewer,deps){
- const copy=deps.org.current()??{members:[],organization:{departments:[]}};
+ // The 上级 set on the 账号 page stands in for Feishu's everywhere a name is shown.
+ const copy=withManagers(deps.org.current()??{members:[],organization:{departments:[]}},overridesOf(deps.state).managers);
  const names=directory(copy),leads=currentLeads({org:deps.org,state:deps.state});
  const scope=scopeOf(viewer.account.id,{roles:deps.config.roles,leads});
  const listed=copy.members.find(member=>member.id===viewer.account.id);
@@ -147,7 +152,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  let overview={at:0,value:null},station={at:0,value:null};
  const send=(res,code,body,type='text/html; charset=utf-8',extra={})=>{res.writeHead(code,{...HEADERS,'content-type':type,...extra});res.end(body);};
  const redirect=(res,location)=>{res.writeHead(303,{...HEADERS,location});res.end();};
- const page=(res,ctx,{active,title,body})=>send(res,200,layout({banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION}));
+ const page=(res,ctx,{active,title,body,code=200})=>send(res,code,layout({banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION}));
  // A page's live regions alone (`part=a,b`), cut from the body its own renderer makes, so page and fragment never differ.
  // Viewers of one scope asking the same address within a few seconds share one rendering.
  const fragments=createFragmentCache({now});
@@ -159,6 +164,17 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const html=fragments.get(key,()=>regionsOf(render(names),names));
   if(!html){send(res,404,'','text/html; charset=utf-8');return;}
   send(res,200,html);
+ }
+ // Opening a 剧变 page asks the gateway to read the viewer's own 剧变 data again (with a project the viewer sees, that project in
+ // full); the gateway reads with the viewer's own token and allows one ask per two minutes, and the page updates on the next copy.
+ const jubianAsked=new Map();
+ function askJubian(ctx,project){
+  if(!sources.connectors?.refreshJubian)return;
+  const key=ctx.me.id+'|'+(project??''),last=jubianAsked.get(key);
+  if(last!==undefined&&ctx.now-last<120_000)return;
+  jubianAsked.set(key,ctx.now);
+  if(jubianAsked.size>5000)for(const [entry,at] of jubianAsked)if(ctx.now-at>=120_000)jubianAsked.delete(entry);
+  sources.connectors.refreshJubian(ctx.viewer.session,project?{project}:{},{origin:config.publicOrigin}).catch(error=>{if(error?.name!=='SourceError')console.error(JSON.stringify({level:'warn',code:'jubian_refresh_failed',reason:String(error?.message??'').slice(0,60)}));});
  }
  // Who a stream subscriber is, for the bus to decide what it may hear.
  const listener=ctx=>({account:ctx.me.id,manager:manages(ctx.scope),sees:account=>canSee(ctx.scope,account)});
@@ -217,11 +233,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   return {filter,counts,items:shown.slice(0,60),selected,weeks};
  }
 
- // The library's copy of each drama (剧壳 official first, then a transcription; an adaptation made from a drama is
+ // The library's copy of each drama (剧壳 official first, then 剧变's, then a transcription; an adaptation made from a drama is
  // not that drama), by station work id and by the one written form of its title.
  function scriptsForData(){
   const byWork=new Map(),byTitle=new Map();
-  for(const row of state.prepare("SELECT id,title,work_id,drama_key,kind,status,episodes,episodes_total,current_version FROM scripts WHERE kind IS NULL OR kind IN ('shell','transcribe') ORDER BY kind='shell' DESC,updated_at DESC").all()){
+  for(const row of state.prepare("SELECT id,title,work_id,drama_key,kind,status,episodes,episodes_total,current_version FROM scripts WHERE kind IS NULL OR kind IN ('shell','jubian','transcribe') ORDER BY kind='shell' DESC,kind='jubian' DESC,updated_at DESC").all()){
    const script={id:row.id,state:row.status==='final'?'final':'running',episodes:row.episodes,total:row.episodes_total,version:row.current_version};
    if(row.work_id&&!byWork.has(row.work_id))byWork.set(row.work_id,script);
    const key=row.drama_key??dramaKey(row.title);if(key&&!byTitle.has(key))byTitle.set(key,script);
@@ -231,33 +247,76 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const beijingDate=iso=>new Date(Date.parse(iso)+8*3_600_000).toISOString().slice(0,10);
  const shiftDate=(date,days)=>new Date(Date.parse(date+'T00:00:00Z')+days*86_400_000).toISOString().slice(0,10);
 
- // 账号 (用户管理): everyone the organization copy knows, 部门 → 组 → 人 with their role, 职位, 上级, this month's quota and spend.
- function accountsBodyOf(ctx,params){
+ // 账号 (用户管理): everyone the organization copy knows, 部门 → 组 → 人 with their role, 职位, 上级, this month's quota and
+ // spend, the filters, and what the selection bar picks from. The page and its form read people through this one view,
+ // so a group's 全选 picks exactly the people the page showed under it.
+ const ACCOUNT_STATES=['nogroup','nodept','unset','disabled'];
+ function accountsView(ctx,params){
   const owner=ctx.config.roles.owner,month=monthQuotas({org:ctx.org,state:ctx.state,records:ctx.records(),now:ctx.now,owner});
   const placement=placementOf(ctx);
-  const q=(params.get('q')??'').trim().slice(0,60),dept=(params.get('dept')??'').slice(0,100),group=(params.get('group')??'').slice(0,100);
-  const state=['unset','disabled'].includes(params.get('state'))?params.get('state'):'all',role=ROLE_ORDER.includes(params.get('role'))?params.get('role'):'all';
+  // 部门, 组 and 人 come from the console's shared filter, like every page that lists people.
+  const filter=filterOf(ctx,params),q=(params.get('q')??'').trim().slice(0,60);
+  const state=ACCOUNT_STATES.includes(params.get('state'))?params.get('state'):'all',role=ROLE_ORDER.includes(params.get('role'))?params.get('role'):'all';
   const people=ctx.names.members.map(member=>{
    const status=quotaStatus({account:member.id,owner,...month}),name=member.name||member.username||member.id,at=placement.of(member.id);
    return {account:member.id,name,username:member.username??'',role:at.role,jobTitle:at.jobTitle,manager:at.manager,department:at.department,group:at.group,
-    quotaFen:status.quotaFen,usedFen:status.usedFen,kind:status.kind,disabled:!!member.disabled};
+    quotaFen:status.quotaFen,usedFen:status.usedFen,kind:status.kind,disabled:!!member.disabled,fixed:member.id===owner};
   }).sort((a,b)=>ROLE_ORDER.indexOf(a.role)-ROLE_ORDER.indexOf(b.role)||a.name.localeCompare(b.name,'zh-CN'));
+  // 未分组 is anyone in no console group (a Feishu department shown in its place is not a group); the owner needs none.
+  const loose={nogroup:person=>!person.fixed&&!person.disabled&&!person.group?.lead,nodept:person=>!person.fixed&&!person.disabled&&!person.department,
+   unset:person=>!person.disabled&&person.kind==='unset',disabled:person=>person.disabled};
   const counts={people:people.filter(person=>!person.disabled).length,leads:people.filter(person=>person.role==='lead').length,
    departments:new Set(people.map(person=>person.department?.id).filter(Boolean)).size,
-   disabled:people.filter(person=>person.disabled).length,unset:people.filter(person=>!person.disabled&&person.kind==='unset').length};
+   ...Object.fromEntries(ACCOUNT_STATES.map(id=>[id,people.filter(loose[id]).length]))};
   const matches=person=>!q||[person.name,person.username,person.jobTitle??''].some(text=>text.includes(q));
   const shown=people.filter(person=>matches(person)&&(role==='all'||person.role===role)
-   &&(!dept||person.department?.id===dept)&&(!group||person.group?.id===group)
-   &&(state==='all'||state==='unset'&&!person.disabled&&person.kind==='unset'||state==='disabled'&&person.disabled));
-  // The filters offer every department and group that has someone; the group list narrows to the chosen department.
-  const unique=list=>[...new Map(list.filter(Boolean).map(item=>[item.id,{id:item.id,name:item.name}])).values()].sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
-  const departments=unique(people.map(person=>person.department));
-  const groups=unique(people.filter(person=>!dept||person.department?.id===dept).map(person=>person.group));
+   &&filter.covers(person.account)&&(state==='all'||loose[state](person)));
+  return {month,placement,people,shown,counts,filter,filters:{q,dept:filter.dept,group:filter.group,person:filter.person,role,state}};
+ }
+ const groupKey=person=>(person.department?.id??'')+'|'+(person.group?.id??'');
+ function accountsBodyOf(ctx,params,{notice=null,picked=null}={}){
+  const view=accountsView(ctx,params),{people,month}=view;
+  const {q,role,state:shownState}=view.filters,others=Object.fromEntries(Object.entries({q,role,state:shownState}).filter(([,value])=>value&&value!=='all'));
+  const filterHtml=filterBar(view.filter,{action:base+'/admin',href:changes=>base+'/admin?'+new URLSearchParams({...others,...view.filter.query(changes)}),
+   keep:[['role',role==='all'?'':role],['state',shownState==='all'?'':shownState]],
+   extras:`<input type="search" name="q" value="${escape(q)}" placeholder="搜索" aria-label="搜姓名、登录名或职位">`});
   // Bigger departments and groups first; the unplaced last.
   const bySize=list=>list.map(item=>item.groups?{...item,groups:bySize(item.groups)}:item).sort((a,b)=>(a.id===null)-(b.id===null)||b.total-a.total||a.name.localeCompare(b.name,'zh-CN'));
-  const spent=[...month.spend.values()];
-  return accountsBody({base,tree:bySize(tree(shown,person=>person.account,placement,{zero:()=>0,add:sum=>sum+1})),departments,groups,q,dept,group,role,state,counts,
-   monthFen:spent.reduce((sum,item)=>sum+item.totalFen,0),unpriced:spent.reduce((sum,item)=>sum+item.unpriced,0),notice:null});
+  const spent=[...month.spend.values()],place=groupsOf(ctx);
+  const batch=/^\d{1,9}$/.test(params.get('batch')??'')?peopleLog(state,{batch:Number(params.get('batch'))})[0]??null:null;
+  const pick=picked??new Set((params.get('pick')??'').split(',').filter(Boolean).slice(0,200));
+  return accountsBody({base,csrf:formToken(secret,ctx.viewer.session),tree:bySize(tree(view.shown,person=>person.account,view.placement,{zero:()=>0,add:sum=>sum+1})),filterHtml,...view.filters,counts:view.counts,
+   monthFen:spent.reduce((sum,item)=>sum+item.totalFen,0),unpriced:spent.reduce((sum,item)=>sum+item.unpriced,0),notice,picked:pick,done:batch,
+   targets:[...place.groups].map(([id,name])=>({id,name})),people:people.filter(person=>!person.disabled).map(person=>({id:person.account,name:person.name})).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN')),
+   log:peopleLog(state,{limit:30}),nameOf:ctx.names.nameOf});
+ }
+ const accountsPage=(res,ctx,params,options)=>page(res,ctx,{active:'accounts',title:'账号',code:options?.code,body:accountsBodyOf(ctx,params,options)});
+ // The selection bar's form: the people ticked one by one, plus everyone shown under a ticked group or department.
+ async function accountsPost(req,res,ctx,path){
+  if(!mayRegroup(ctx))throw status('administrator_required',403);
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+  const filters=new URLSearchParams([...form].filter(([key])=>['q','dept','group','role','state'].includes(key)&&form.get(key)));
+  const back=extra=>{const query=new URLSearchParams([...filters,...Object.entries(extra)]).toString();return base+'/admin'+(query?'?'+query:'');};
+  const picks=new Set(form.getAll('pick').slice(0,200));
+  const notices={nobody:'先勾选要改的人。',invalid_group:'选一个组。',invalid_manager:'选一个上级。',owner_protected:'主人不进任何组，也不改。',unknown_person:'名单里没有这个人，可能刚同步掉了。',
+   superseded:'这条之后又改过了，不能撤回。',undone:'这条已经撤回过了。',not_found:'没有这条记录。'};
+  const again=error=>{const notice=notices[error?.message];if(!notice||![400,403,404,409].includes(error?.status))throw error;accountsPage(res,ctx,filters,{notice,picked:picks,code:error.status});};
+  if(path==='/admin/people/undo'){
+   try{undoPeopleChange(ctx,{batch:/^\d{1,9}$/.test(form.get('batch')??'')?Number(form.get('batch')):0});}catch(error){again(error);return;}
+   redirect(res,back({})+'#log');return;
+  }
+  const view=accountsView(ctx,filters),groupsTicked=new Set(form.getAll('all')),departmentsTicked=new Set(form.getAll('alld'));
+  for(const person of view.shown)if(!person.fixed&&(groupsTicked.has(groupKey(person))||departmentsTicked.has(person.department?.id??'')))picks.add(person.account);
+  const op=form.get('op'),to=form.get('to'),manager=form.get('manager');
+  const input=op==='group'?{field:'group',value:to==='none'?'':to??null}:op==='lead_on'||op==='lead_off'?{field:'lead',value:op==='lead_on'}
+   :op==='manager'?{field:'manager',value:manager==='none'?'':manager??null}:{field:op??'',value:null};
+  let made;
+  try{
+   if(input.value===null&&['group','manager'].includes(input.field))throw Object.assign(Error(input.field==='group'?'invalid_group':'invalid_manager'),{status:400});
+   made=regroupPeople(ctx,{accounts:[...picks],...input});
+  }catch(error){again(error);return;}
+  if(!made.batch){accountsPage(res,ctx,filters,{notice:'都已经是这样了，没有改。',picked:picks});return;}
+  redirect(res,back({batch:made.batch}));
  }
 
  async function dataBoardPage(ctx,params){
@@ -325,10 +384,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   {'content-security-policy':HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:")});
 
  // ---- 额度 ----
- function quotaPage(res,ctx,{open=null,notice=null,values=null,code=200}={}){
-  const data=quotaData(ctx),csrf=formToken(secret,ctx.viewer.session);
-  const body=data.view==='lead'?leadQuotaBody({base,csrf,...data,personHref,notice,values})
-   :adminQuotaBody({base,csrf,...data,open,stopListAgeMs:fileAge(config.stopListFile,ctx.now)?.ageMs??null,nameOf:ctx.names.nameOf,personHref,notice})
+ function quotaPage(res,ctx,{params=new URLSearchParams(),notice=null,values=null,code=200}={}){
+  const filter=filterOf(ctx,params),data=quotaData(ctx,params,{filter}),csrf=formToken(secret,ctx.viewer.session);
+  const open=params.get('open'),href=changes=>base+'/quota?'+new URLSearchParams({...filter.query(changes),...Object.hasOwn(changes,'open')?(changes.open?{open:changes.open}:{}):open?{open}:{}});
+  const bar=filterBar(filter,{action:base+'/quota',href,keep:[['open',open]]});
+  const body=data.view==='lead'?leadQuotaBody({base,csrf,...data,personHref,notice,values,bar})
+   :adminQuotaBody({base,csrf,...data,open,href,bar,stopListAgeMs:fileAge(config.stopListFile,ctx.now)?.ageMs??null,nameOf:ctx.names.nameOf,personHref,notice})
     +(data.ownGroup?leadQuotaBody({base,csrf,...data.ownGroup,personHref,notice:null,values,section:true}):'');
   send(res,code,layout({banner:bannerOf(ctx),active:'quota',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'额度',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
  }
@@ -375,23 +436,24 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
 
  // ---- 任务表 ----
  // The page state from a query: view, filters, the open row, the record column. Unknown values fall back to none.
- function taskState(params,{tags,groups,allGroups}){
+ function taskState(ctx,params,{tags}){
   const number=key=>/^\d{1,9}$/.test(params.get(key)??'')?Number(params.get(key)):null;
   const view=['table','board','people'].includes(params.get('view'))?params.get('view'):'timeline';
   const sheet=tags.sets.sheet.some(tag=>tag.id===number('sheet'))?number('sheet'):null;
-  const group=allGroups&&groups.has(params.get('group'))?params.get('group'):null;
   const q=(params.get('q')??'').trim().slice(0,50),stage=/^[0-4]$/.test(params.get('stage')??'')?Number(params.get('stage')):null;
   const alert=['late','soon'].includes(params.get('alert'))?params.get('alert'):null,rail=['log','tags'].includes(params.get('rail'))?params.get('rail'):null;
   const rf=params.get('rf')==='tags'?'tags':number('rf')??'',set=Object.hasOwn(TAG_SETS,params.get('set'))?params.get('set'):'sheet';
-  return {view,sheet,group,q,stage,alert,rail,rf,set,open:number('open'),new:params.get('new')==='1',peek:number('peek'),paint:number('paint'),drop:number('drop'),
-   link:{view:view==='timeline'?null:view,sheet,group,q,stage,alert,rail,rf:rail?rf:null,set:rail==='tags'?set:null}};
+  // 部门, 组 and 人 are the shared filter's (filters.mjs); links carry them like the page's own values.
+  const filter=filterOf(ctx,params);
+  return {view,sheet,filter,q,stage,alert,rail,rf,set,open:number('open'),new:params.get('new')==='1',peek:number('peek'),paint:number('paint'),drop:number('drop'),
+   link:{view:view==='timeline'?null:view,sheet,...filter.query(),q,stage,alert,rail,rf:rail?rf:null,set:rail==='tags'?set:null}};
  }
  function tasksPage(res,ctx,params,{form=null,notice=null,code=200}={}){
   const place=groupsOf(ctx),rights=rightsOf(ctx,place),tags=tagsOf(state);
-  const st=taskState(params,{tags,groups:place.groups,allGroups:rights.allGroups});
+  const st=taskState(ctx,params,{tags});
   if(form?.id&&form.id!=='new')st.open=form.id;
   if(form?.id==='new')st.new=true;
-  const facts=factsReader(ctx),rows=visibleRows(ctx,{rights,facts});
+  const facts=factsReader(ctx),rows=visibleRows(ctx,{rights,facts}).filter(row=>st.filter.coversTask(row.task));
   const tagCounts=new Map();
   for(const task of rows.map(row=>row.task))for(const id of [task.style,task.rights,task.sheet])if(id)tagCounts.set(id,(tagCounts.get(id)??0)+1);
   // Script titles are part of the script library: a viewer the department gate keeps out of it gets none here.
@@ -584,6 +646,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const script=/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/.exec(path);
   if(script){await scriptPost(req,res,ctx,script);return;}
   if(path==='/quota/members'){await membersPost(req,res,ctx);return;}
+  if(path==='/admin/people'||path==='/admin/people/undo'){await accountsPost(req,res,ctx,path);return;}
   // Everyone keeps their own connector tokens; every other form is for the owner and full administrators.
   const own=sources.connectors&&(path==='/connectors/token'||path==='/connectors/delete');
   if(!own&&!manages(ctx.scope))throw status('administrator_required',403);
@@ -673,13 +736,17 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(path==='/services'){res.writeHead(302,{...HEADERS,location:base+'/server'});res.end();return;}
    if(path==='/usage'){
     if(ctx.scope.role==='member'){res.writeHead(302,{...HEADERS,location:base+'/usage/person'});res.end();return;}
-    const body=()=>usageBody({base,...usageData(ctx,params),personHref});
+    const body=()=>{
+     const filter=filterOf(ctx,params,{range:'month'}),data=usageData(ctx,params,{filter});
+     const href=changes=>base+'/usage?'+new URLSearchParams({...filter.query(changes),kind:changes.kind??data.kind});
+     return usageBody({base,...data,personHref,href,bar:filterBar(filter,{action:base+'/usage',href,keep:[['kind',data.kind]]})});
+    };
     if(params.has('part')){answerParts(res,ctx,url,body);return;}
     page(res,ctx,{active:'usage',title:'用量',body:body()});return;
    }
    if(path==='/usage/person'){
     const data=personData(ctx,params);
-    page(res,ctx,{active:'usage',title:data.person.name,body:personBody({base,...data,recordsHref:base+'/records?range=30d&account='+encodeURIComponent(data.person.id),backHref:ctx.scope.role==='member'?null:base+'/usage'})});return;
+    page(res,ctx,{active:'usage',title:data.person.name,body:personBody({base,...data,recordsHref:base+'/records?range='+encodeURIComponent(data.range)+'&person='+encodeURIComponent(data.person.id),backHref:ctx.scope.role==='member'?null:base+'/usage'})});return;
    }
    if(path==='/records'||path==='/records.csv'){
     if(path==='/records.csv'){
@@ -688,27 +755,43 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      send(res,200,'﻿'+csv.lines.join('\n'),'text/csv; charset=utf-8',{'content-disposition':`attachment; filename="muse-records${jobs?'-'+data.filters.kind:''}.csv"`});return;
     }
     const body=parts=>{
-     const data=recordsData(ctx,params,{limit:100,parts}),filters=data.filters;
-     const query=changes=>{const out=new URLSearchParams();const merged={...filters,before:filters.before?filters.before.startedAt+'.'+filters.before.id:null,...changes};
-      for(const key of ['kind','range','department','account','provider','model','status','before'])if(merged[key])out.set(key,merged[key]);return out.toString();};
-     return recordsBody({base,range:filters.range,ranges:RANGES,totals:data.totals,filters,
-      options:{departments:data.departments,accounts:data.accounts,providers:data.seen.providers,models:data.seen.models},rows:data.rows,next:data.next,nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,
+     const data=recordsData(ctx,params,{limit:100,parts}),filters=data.filters,filter=data.filter;
+     const query=changes=>{const out=new URLSearchParams();const merged={...filters,...filter.query(),before:filters.before?filters.before.startedAt+'.'+filters.before.id:null,...changes};
+      for(const key of ['kind','range','dept','group','person','department','provider','model','status','before'])if(merged[key])out.set(key,merged[key]);return out.toString();};
+     return recordsBody({base,totals:data.totals,filters,filter,
+      options:{providers:data.seen.providers,models:data.seen.models},rows:data.rows,next:data.next,nameOf:ctx.names.nameOf,placeOf:filter.placeOf,
+      bar:({before,extras})=>filterBar(filter,{action:base+'/records',href:changes=>base+'/records?'+query({before:null,...changes}),keep:[['kind',filters.kind],['status',filters.status]],before,extras}),
       exportedAt:data.exportedAt,priceVersion:data.priceVersion,query});
     };
     if(params.has('part')){answerParts(res,ctx,url,body);return;}
     page(res,ctx,{active:'records',title:'生成记录',body:body(null)});return;
    }
-   if(path==='/quota'){quotaPage(res,ctx,{open:params.get('open')});return;}
+   if(path==='/quota'){quotaPage(res,ctx,{params});return;}
    if(path==='/server'){page(res,ctx,{active:'server',title:'服务器状态',body:serverBody(await serverPage(ctx))});return;}
    if(path==='/connectors'&&sources.connectors){
     const focus=CONNECTORS.some(item=>item.id===params.get('c'))?params.get('c'):null,code=params.get('e');
     page(res,ctx,{active:'connectors',title:'连接器',body:connectorsBody({base,csrf,states:await sources.connectors.list(viewer.session),focus,error:focus&&code&&/^[a-z_]{1,32}$/.test(code)?{id:focus,code}:null})});return;
    }
    if(path==='/tasks'){tasksPage(res,ctx,params);return;}
+   if(path==='/projects'&&params.get('src')==='jubian'){
+    const db=ctx.records(),connected=jubianConnected(db);
+    if(connected&&!params.has('part'))askJubian(ctx);
+    const body=()=>jubianProjectsBody({base,people:jubianPeople(db,ctx.scope),projects:jubianProjects(db,ctx.scope,{now:ctx.now}),connected,copiedAt:connected?jubianCopiedAt(db):null,now:ctx.now,nameOf:ctx.names.nameOf});
+    if(params.has('part')){answerParts(res,ctx,url,body);return;}
+    page(res,ctx,{active:'projects',title:'项目 · 剧变',body:body()});return;
+   }
    if(path==='/projects'){
     const stage=/^[0-4]$/.test(params.get('stage')??'')?params.get('stage'):'';
-    const data=listProjects(ctx.records(),{scope:ctx.scope,state,opens:projectOpener(ctx)});
-    page(res,ctx,{active:'projects',title:'项目',body:projectsBody({base,...data,stage,costWord:costWord(ctx),nameOf:ctx.names.nameOf})});return;
+    const db=ctx.records(),data=listProjects(db,{scope:ctx.scope,state,opens:projectOpener(ctx)});
+    page(res,ctx,{active:'projects',title:'项目',body:projectsBody({base,...data,stage,costWord:costWord(ctx),nameOf:ctx.names.nameOf,tabs:jubianConnected(db)?projectTabs(base,'muse'):''})});return;
+   }
+   if(path==='/jubian/project'){
+    const id=/^\d{1,15}$/.test(params.get('id')??'')?Number(params.get('id')):0,db=ctx.records();
+    const body=()=>{const project=jubianProject(db,ctx.scope,id,{now:ctx.now});if(!project)throw status('not_found',404);return jubianProjectBody({base,project,now:ctx.now,nameOf:ctx.names.nameOf});};
+    if(params.has('part')){answerParts(res,ctx,url,body);return;}
+    const html=body();
+    askJubian(ctx,id);
+    page(res,ctx,{active:'projects',title:'剧变项目',body:html});return;
    }
    if(path==='/project'||path==='/assets'&&params.has('p')){
     const found=projectDetail(ctx.records(),(params.get('p')??'').slice(0,100),{scope:ctx.scope,state,opens:projectOpener(ctx)});

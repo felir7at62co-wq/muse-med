@@ -7,7 +7,8 @@ import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { HarnessError, isAgentLoopRequest, IMAGE_OFFLOAD_REQUIRED_CODE } from '@deepseek-ai/dsh-llm'
 import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools'
-import { probeVideo, runMedia } from './media.ts'
+import { probeVideo } from './media.ts'
+import { extractReviewFrame, type ReviewFrameImage } from './review-frame.ts'
 import { scanReviewFrames } from './review-scan.ts'
 import type { DramaReadAhead } from './drama-prep.ts'
 import { PREP_WAITING_PRIORITY } from './prep-scheduler.ts'
@@ -713,21 +714,19 @@ export async function applyCompleteReview(ctx: Context, config: Config, runtime:
         const updated = new Map<string, (typeof review.frames)[number]>()
         const shown: ReviewGridCell[] = []
         const ffmpeg = await ctx.subprocess.resolveExecutable(config.ffmpegPath, undefined, signal)
+        // Prepared frame images answer frames without a saved image; only frames with neither run FFmpeg here.
+        const prepKey = runtime.prep === undefined ? undefined
+          : await runtime.prep.keyOf(target, info, review.duration, policy, signal)
+        const stored = prepKey === undefined || runtime.prep === undefined ? new Map<string, ReviewFrameImage>()
+          : await runtime.prep.frameImages(prepKey, next.filter(frame => reviewImage(frame) === undefined))
         let current = review
         const extract = async (media: AbortSignal): Promise<void> => {
           for (const frame of next) {
             const cached = reviewImage(frame)
             if (cached !== undefined) { updated.set(frame.id, frame); shown.push({ frame, image: cached }); continue }
-            const output = await runMedia(ctx, [ffmpeg, '-nostdin', '-hide_banner', '-v', 'info', '-protocol_whitelist', 'file,pipe',
-              '-ss', String(frame.decode?.start_seconds ?? frame.time), '-copyts', '-i', source, '-map', '0:v:0', '-an', '-sn', '-dn', '-frames:v', '1',
-              '-vf', `${frame.decode === undefined ? '' : `select='eq(n,${frame.decode.frame_index})',`}scale=w='min(${config.frameMaxDimension},iw)':h='min(${config.frameMaxDimension},ih)':force_original_aspect_ratio=decrease,showinfo`,
-              '-c:v', config.frameFormat === 'png' ? 'png' : 'mjpeg',
-              ...config.frameFormat === 'jpeg' ? ['-q:v', String(config.frameJpegQuality)] : [],
-              '-f', 'image2pipe', 'pipe:1'], policy, media,
-            { timeoutMs: config.commandTimeoutMs, maxBytes: config.maxFrameBytes, graceMs: config.graceMs })
-            const timestamp = /\bpts_time:([\d.e+-]+)/.exec(output.diagnostic)
-            const time = timestamp === null ? NaN : Number(timestamp[1])
-            if (!Number.isFinite(time) || time < 0 || time >= current.duration || !output.bytes.length) throw Error('Frame extraction did not return a source timestamp and image')
+            const output = stored.get(frame.id)
+              ?? await extractReviewFrame(ctx, ffmpeg, source, frame, current.duration, config, policy, media)
+            const time = output.decodedTime
             const image = await ctx.attachments.saveImage({ data: output.bytes, mediaType: config.frameFormat === 'png' ? 'image/png' : 'image/jpeg',
               name: `video-${current.id}-${frame.id}.${config.frameFormat}` })
             const extracted = { ...frame, image, decoded_time: time }
@@ -737,10 +736,10 @@ export async function applyCompleteReview(ctx: Context, config: Config, runtime:
             saveReview(readReviews, session, current)
           }
         }
-        // Only frames without a cached image run FFmpeg, so only they need a slot; an observe continuing into the next
-        // batch takes one only when it is free now, since its observations are already saved.
+        // Only frames without a saved or prepared image run FFmpeg, so only they need a slot; an observe continuing into
+        // the next batch takes one only when it is free now, since its observations are already saved.
         try {
-          await (next.every(frame => reviewImage(frame) !== undefined) ? extract(signal)
+          await (next.every(frame => reviewImage(frame) !== undefined || stored.has(frame.id)) ? extract(signal)
             : runtime.capacity(exec, signal, extract, args.method !== 'observe'))
         } catch (error) {
           // The observations of this call are saved; a busy pool only moves the next batch to a later next.
@@ -756,6 +755,7 @@ export async function applyCompleteReview(ctx: Context, config: Config, runtime:
           return grid === undefined ? current : { ...current, grid }
         }) }
         saveReview(readReviews, session, review)
+        if (prepKey !== undefined) await runtime.prep?.releaseFrames(prepKey, review.frames)
         const result = await describe(review, true)
         return { ...result, frames: result.frames.filter(frame => updated.has(frame.id)),
           ...grids.length > 0 ? { frame_grids: grids } : {} }

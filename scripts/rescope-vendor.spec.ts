@@ -152,16 +152,21 @@ function fixtureTree(): string {
   return directory
 }
 
+/** Budget for one check process: Node, tsx and the TypeScript parser load in each. */
+const CHECK_TIMEOUT_MS = 30_000
+
 function runCheck(directory: string): SpawnSyncReturns<string> {
   const outcome = spawnSync(process.execPath,
     ['--import', pathToFileURL(createRequire(import.meta.url).resolve('tsx/esm')).href, join(directory, 'scripts/rescope-vendor.ts'), '--check'],
-    { cwd: directory, encoding: 'utf8', timeout: 30_000 })
+    { cwd: directory, encoding: 'utf8', timeout: CHECK_TIMEOUT_MS })
   expect(outcome.error).toBeUndefined()
   expect(outcome.signal).toBeNull()
   return outcome
 }
 
-describe('executed rescope check', () => {
+// A test runs at most two check processes; the default 5s test timeout would cut them off on a loaded host
+// before their own budget expires.
+describe('executed rescope check', { timeout: 2 * CHECK_TIMEOUT_MS }, () => {
   it('checks the final source file after a tracked manifest larger than one MiB', () => {
     const directory = fixtureTree()
     const options = { cwd: directory, encoding: 'utf8' as const }

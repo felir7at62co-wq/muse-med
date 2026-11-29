@@ -7,10 +7,12 @@ import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { Config } from './index.ts'
 import { runMedia, type VideoMetadata } from './media.ts'
 import { ocrBridgeHostPath, type RawOcrFrame } from './ocr.ts'
-import { PREP_EDGE_BYTES, contentKey, ocrProcessingVersion, type PrepKey } from './prep-key.ts'
+import { PREP_EDGE_BYTES, contentKey, framesProcessingVersion, ocrProcessingVersion, type PrepKey } from './prep-key.ts'
 import { batchSamples, defaultBatches, prepareOcr, sampleKey, stored } from './prep-ocr.ts'
+import { PrepFrameStore, type PrepFrameInput } from './prep-frame-store.ts'
 import { prepareScan, storedScanFrames } from './prep-scan.ts'
-import { PrepScheduler, type PrepState } from './prep-scheduler.ts'
+import { extractReviewFrame, type ReviewFrameImage } from './review-frame.ts'
+import { PrepScheduler, type PrepRunOutcome, type PrepState } from './prep-scheduler.ts'
 import { PrepStore, type PrepEntry, type PrepWriteResult } from './prep-store.ts'
 import type { ReviewFrame } from './review-state.ts'
 
@@ -76,6 +78,9 @@ export class VideoPrep {
   private readonly keys = new Map<string, PrepKey>()
   /** Keys whose last background scan failed; a waiting `scan` call scans in the call instead of waiting again. */
   private readonly failedScans = new Set<PrepKey>()
+  /** Frame images prepared for `next`; absent without a scan or with a zero `prepFrameMaxBytes`. */
+  private readonly frames: PrepFrameStore | undefined
+  private sweeper: ReturnType<typeof setInterval> | undefined
   private readonly listeners = new Set<() => void>()
   private ffmpegVersion: Promise<string> | undefined
 
@@ -90,13 +95,20 @@ export class VideoPrep {
     private readonly processing: string, private readonly scanProcessing?: string) {
     this.store = new PrepStore(directory, processing, (message) => { ctx.logger.warn(message) },
       { maxBytes: config.prepMaxBytes, lockWaitMs: config.commandTimeoutMs })
+    this.frames = scanProcessing === undefined || config.prepFrameMaxBytes <= 0 ? undefined
+      : new PrepFrameStore(directory, framesProcessingVersion({ scanProcessing, frameMaxDimension: config.frameMaxDimension,
+        frameFormat: config.frameFormat, frameJpegQuality: config.frameJpegQuality }), config.frameFormat,
+      (message) => { ctx.logger.warn(message) },
+      { maxBytes: config.prepFrameMaxBytes, ttlMs: config.prepFrameTtlHours * 3_600_000, lockWaitMs: config.commandTimeoutMs })
     this.scheduler = new PrepScheduler({ poolSize: config.prepPoolSize, assumedSeconds: config.prepAssumedSeconds,
       warn: (message) => { ctx.logger.warn(message) } })
   }
 
   /**
    * Create the store directory and prove that it accepts files, so a directory that cannot hold results fails when the
-   * plugin loads instead of turning every later call into in-call recognition.
+   * plugin loads instead of turning every later call into in-call recognition. Frame image sets nobody read within
+   * `prepFrameTtlHours` are swept now and then every twenty-fourth of that time while the plugin is loaded, so a set
+   * whose review never finished, or that a stopped process left, is deleted by the next process at the latest.
    * @throws Error naming `prepDirectory` and the filesystem cause.
    */
   async prepare(): Promise<void> {
@@ -105,6 +117,14 @@ export class VideoPrep {
     } catch (error) {
       throw new Error(`prepDirectory ${this.directory} cannot hold preprocessing results: ${errorText(error)}`, { cause: error })
     }
+    const frames = this.frames
+    if (frames === undefined) return
+    const sweep = () => frames.sweep().catch((error: unknown) => {
+      this.ctx.logger.warn(`video preprocessing could not sweep frame images: ${errorText(error)}`)
+    })
+    await sweep()
+    this.sweeper = setInterval(() => { void sweep() }, Math.max(60_000, this.config.prepFrameTtlHours * 3_600_000 / 24))
+    this.sweeper.unref()
   }
 
   /**
@@ -116,16 +136,29 @@ export class VideoPrep {
    * @returns Content key shared by every copy of these bytes.
    */
   async key(source: PrepSource, signal: AbortSignal): Promise<PrepKey> {
-    const identity = `${source.target.targetKey}\0${source.info.version}`
+    return await this.keyOf(source.target, source.info, source.metadata.duration_seconds, source.policy, signal)
+  }
+
+  /**
+   * {@link key} for a source whose duration is already known, as a saved review records it.
+   * @param target - Resolved source.
+   * @param info - Current filesystem facts; `size` is required.
+   * @param durationSeconds - Probed duration.
+   * @param policy - Execution policy the source is read under.
+   * @param signal - Cancels the edge reads and the one-time FFmpeg version read.
+   * @returns Content key shared by every copy of these bytes.
+   */
+  async keyOf(target: FsTarget, info: FsInfo, durationSeconds: number, policy: SandboxExecutionPolicy,
+    signal: AbortSignal): Promise<PrepKey> {
+    const identity = `${target.targetKey}\0${info.version}`
     const known = this.keys.get(identity)
     if (known !== undefined) return known
-    const size = source.info.size as number, length = Math.min(size, PREP_EDGE_BYTES)
+    const size = info.size as number, length = Math.min(size, PREP_EDGE_BYTES)
     const reading = AbortSignal.any([signal, AbortSignal.timeout(this.config.commandTimeoutMs)])
-    const head = await this.ctx.fs.readByteRange(source.target, { offset: 0, length }, reading)
-    const tail = await this.ctx.fs.readByteRange(source.target, { offset: size - length, length }, reading)
-    const key = contentKey({ size, headSha256: sha256(head), tailSha256: sha256(tail),
-      durationSeconds: source.metadata.duration_seconds,
-      processing: `${this.processing}:${await this.decoderVersion(source.policy, signal)}` })
+    const head = await this.ctx.fs.readByteRange(target, { offset: 0, length }, reading)
+    const tail = await this.ctx.fs.readByteRange(target, { offset: size - length, length }, reading)
+    const key = contentKey({ size, headSha256: sha256(head), tailSha256: sha256(tail), durationSeconds,
+      processing: `${this.processing}:${await this.decoderVersion(policy, signal)}` })
     this.keys.set(identity, key)
     return key
   }
@@ -204,15 +237,63 @@ export class VideoPrep {
     const label = source.target.displayPath
     this.scheduler.request({ key, priority, label, run: async (signal) => {
       if (await this.prepareScanOf(key, source, label, signal) === 'paused') return 'paused'
-      const outcome = await prepareOcr({ ctx: this.ctx, config: this.config, store: this.store, key, target: source.target,
-        size: source.info.size as number, metadata: source.metadata, policy: source.policy,
-        progress: () => { this.changed() } }, signal)
+      let outcome: PrepRunOutcome = 'complete', failure: { error: unknown } | undefined
+      try {
+        outcome = await prepareOcr({ ctx: this.ctx, config: this.config, store: this.store, key, target: source.target,
+          size: source.info.size as number, metadata: source.metadata, policy: source.policy,
+          progress: () => { this.changed() } }, signal)
+      } catch (error) {
+        // The run still reports this OCR failure once the frame images, which do not depend on it, are prepared.
+        signal.throwIfAborted()
+        failure = { error }
+      }
       if (outcome === 'paused') {
         this.ctx.logger.warn(`video preprocessing of ${label} paused: ${this.directory} reached prepMaxBytes `
           + `(${this.config.prepMaxBytes} bytes); stored recognitions are kept and video_ocr recognizes the rest in the call`)
       }
+      // Frame images have their own budget, so a full text store or a failed OCR does not keep them from being prepared.
+      await this.prepareFramesOf(key, source, label, signal)
+      if (failure !== undefined) throw failure.error
       return outcome
     } })
+  }
+
+  /**
+   * The prepared images of the frames one `next` batch needs, without starting any process. A frame counts only when
+   * its scan identity, time and decode position equal the stored frame's.
+   * @param key - Content key of the source.
+   * @param frames - Frames of the batch that have no saved image.
+   * @returns Images by frame identity; frames without one are decoded in the call.
+   */
+  async frameImages(key: PrepKey, frames: readonly ReviewFrame[]): Promise<Map<string, ReviewFrameImage>> {
+    const images = new Map<string, ReviewFrameImage>()
+    const index = frames.length === 0 ? undefined : await this.frames?.index(key)
+    if (index === undefined || this.frames === undefined) return images
+    const records = new Map(index.frames.map(record => [record.id, record]))
+    for (const frame of frames) {
+      const record = records.get(frame.id)
+      if (record === undefined || record.time !== frame.time || record.decode?.start_seconds !== frame.decode?.start_seconds
+        || record.decode?.frame_index !== frame.decode?.frame_index) continue
+      const bytes = await this.frames.image(key, record)
+      if (bytes !== undefined) images.set(frame.id, { bytes, decodedTime: record.decoded_time })
+    }
+    return images
+  }
+
+  /**
+   * Delete one source's prepared frame images once a review holds a saved image of every one of them: the review's own
+   * copies answer later batches and `revisit`, so the store's copies are no longer needed.
+   * @param key - Content key of the source.
+   * @param frames - Every frame of the review after this batch.
+   * @returns Whether the set was deleted.
+   */
+  async releaseFrames(key: PrepKey, frames: readonly ReviewFrame[]): Promise<boolean> {
+    const index = await this.frames?.index(key)
+    if (index === undefined || this.frames === undefined) return false
+    const delivered = new Set(frames.filter(frame => frame.image !== undefined).map(frame => `${frame.id}\0${frame.time}`))
+    if (!index.frames.every(record => delivered.has(`${record.id}\0${record.time}`))) return false
+    await this.frames.delete(key)
+    return true
   }
 
   /**
@@ -275,11 +356,39 @@ export class VideoPrep {
 
   /** Abort and await every preparation run, then wake every waiting caller. */
   async dispose(): Promise<void> {
+    clearInterval(this.sweeper)
+    this.sweeper = undefined
     await this.scheduler.dispose()
     this.changed()
   }
 
   private changed(): void { for (const wake of [...this.listeners]) wake() }
+
+  /**
+   * Decode and store every frame image of one source's stored scan unless a set is stored already. Nothing is decoded
+   * while the disk has fewer than `prepMinFreeBytes` free; a failure is logged and `next` decodes in the call.
+   */
+  private async prepareFramesOf(key: PrepKey, source: PrepSource, label: string, signal: AbortSignal): Promise<void> {
+    if (this.frames === undefined || await this.frames.index(key) !== undefined) return
+    const scanned = await this.cachedScan(key, source.metadata.duration_seconds)
+    if (scanned === undefined || await this.store.freeBytes() < this.config.prepMinFreeBytes) return
+    try {
+      const ffmpeg = await this.ctx.subprocess.resolveExecutable(this.config.ffmpegPath, undefined, signal)
+      const path = this.ctx.fs.processPath(source.target), images: PrepFrameInput[] = []
+      for (const frame of scanned) {
+        const image = await extractReviewFrame(this.ctx, ffmpeg, path, frame, source.metadata.duration_seconds, this.config,
+          source.policy, signal)
+        images.push({ frame: { id: frame.id, time: frame.time, ...frame.decode === undefined ? {} : { decode: frame.decode } },
+          bytes: image.bytes, decodedTime: image.decodedTime })
+      }
+      if (!await this.frames.write(key, images)) {
+        this.ctx.logger.warn(`video preprocessing kept no frame images of ${label}: they do not fit prepFrameMaxBytes`)
+      }
+    } catch (error) {
+      signal.throwIfAborted()
+      this.ctx.logger.warn(`video preprocessing of the frame images of ${label} failed and is left to next: ${errorText(error)}`)
+    }
+  }
 
   /** Store the complete-review scan of one source unless it is stored already; `paused` when the store has no room. */
   private async prepareScanOf(key: PrepKey, source: PrepSource, label: string, signal: AbortSignal): Promise<'paused' | undefined> {

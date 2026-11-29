@@ -155,7 +155,7 @@ export function clientFacts() {
 }
 
 // Short words for the provider-neutral failure codes of DSH's LLM layer.
-const FAILURES = {
+export const FAILURES = {
   MISSING_CREDENTIAL: 'The model has no API key',
   INVALID_CREDENTIAL: 'The API key is not in the right format',
   AUTH: 'The API key was rejected',
@@ -172,11 +172,18 @@ const FAILURES = {
   INVALID_REQUEST: 'The model service refused the request',
   SERVER: 'The model service failed',
   NO_ADAPTER: 'The model service this Bot is set to no longer exists',
+  EMPTY_RESPONSE: 'The model returned an empty answer',
+  STREAM_CLOSED: 'The model stopped partway through its answer',
+  MALFORMED_RESPONSE: 'The model service sent an answer that could not be read',
+  INVALID_RESPONSE: 'The model service sent an answer that could not be read',
+  UNKNOWN: 'The model request failed',
   TIMEOUT: 'The model took too long to answer',
   TRANSPORT: 'Could not reach the model service',
   MODEL_SWITCH_COMPACTION_FAILED: "The conversation could not be compacted for the model switch",
   TURN_PAUSED_LOOP: 'Paused to prevent a repeating loop',
   TURN_PAUSED_SWITCH_LIMIT: 'Paused after repeated automatic part switches',
+  // Muse: every account route that could take over a failing one has failed too.
+  MUSE_PROVIDERS_EXHAUSTED: 'Every Muse model route is unavailable right now',
   SESSION: 'Its group conversation could not open',
   SESSION_RESET: 'Its group conversation could not open, so it starts a new one next time',
 }

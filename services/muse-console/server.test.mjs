@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
 import {openExport,rebuildDaily,COLUMNS} from './export.mjs';
+import {jubianSchema} from './jubian.mjs';
 import {generationsSchema} from './generations.mjs';
 import {openRecords} from './records.mjs';
 import {createPrices} from './prices.mjs';
@@ -35,7 +36,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,jobs=[],downloadRoot=null,download=null}={}){
+async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,jobs=[],downloadRoot=null,download=null,jubian=false}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -54,6 +55,21 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
  const call=db.prepare('INSERT INTO connector_calls(id,account_id,connector,endpoint,query_json,at,result,rows,bytes,ms,cached) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
  call.run('k1','u3','nexus','nexus/day','{"date":"2026-11-27"}',now-5000,'ok',12,300,40,0);call.run('k2','u4','drama-shell','drama-shell/search','{"keyword":"丁的剧"}',now-4000,'failed',null,null,900,0);
  db.prepare("INSERT INTO meta(key,value) VALUES('calls.exported_at',?)").run(String(now));
+ if(jubian){
+  // 剧变 copy: 丙 (u3) and 丁 (u4) saved tokens; project 9 was made by 丙 and is seen by both, project 10 only by 丁.
+  jubianSchema(db);
+  const person=db.prepare('INSERT INTO jubian_people(account_id,jubian_user_id,nick_name,total,remaining,withheld,available,balance_source,synced_at) VALUES(?,?,?,?,?,?,?,?,?)');
+  person.run('u3',7,'丙在剧变',1000,400,50,350,'listUser',now-120_000);person.run('u4',8,'丁在剧变',null,null,null,12.5,'userAvailable',now-120_000);
+  const project=db.prepare('INSERT INTO jubian_projects(script_id,name,creator_id,storyboard_total,task_total,active_at,last_task_at,updated_at,probed_at,listed_at) VALUES(?,?,?,?,?,?,?,?,?,?)');
+  project.run(9,'<误入婚房>',7,2,3,now-3600_000,now-3600_000,now-3600_000,now-60_000,now);project.run(10,'丁的剧变项目',8,0,0,null,null,now-9*86_400_000,now-60_000,now);
+  const sees=db.prepare('INSERT INTO jubian_project_viewers(script_id,account_id,seen_at) VALUES(?,?,?)');sees.run(9,'u3',now);sees.run(9,'u4',now);sees.run(10,'u4',now);
+  const day=new Date(now+8*3600_000).toISOString().slice(0,10);
+  db.prepare('INSERT INTO jubian_project_days(script_id,day,storyboards,tasks,new_tasks,new_cost) VALUES(9,?,2,3,2,6.5)').run(day);
+  db.prepare("INSERT INTO jubian_episodes(episode_id,script_id,number,name,seen_at) VALUES(31,9,1,'第1集',?)").run(now);
+  db.prepare("INSERT INTO jubian_storyboards(storyboard_id,script_id,episode_id,name,sort,seen_at) VALUES(601,9,31,'EP1-P1',0,?)").run(now);
+  db.prepare("INSERT INTO jubian_tasks(task_id,script_id,name,status,real_cost,created_at,seen_at) VALUES(501,9,'镜头一','succeeded',2.5,?,?)").run(now-3600_000,now);
+  db.prepare("INSERT INTO meta(key,value) VALUES('jubian.copied_at',?)").run(String(now-30_000));
+ }
  db.close();
  const records=openRecords(path),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
  const org=createOrganizationStore({path:join(dir,'org.json')});org.update(answer,now);
@@ -117,6 +133,44 @@ test('生成记录 switches between 语言, 图片 and 视频, each seeing the s
   assert.match(csv,/^时间,人,部门,项目,集,种类,模型/);assert.equal(csv.trim().split('\n').length,4);assert.doesNotMatch(csv,/推镜/);assert.match(csv,/画质提升/);
   const own=await (await app.get('c','/console/records.csv?kind=image&range=today')).text();
   assert.equal(own.trim().split('\n').length,3,'header and the member\'s two images');
+ }finally{await app.close();}
+});
+
+test('剧变 projects follow the scope, mark the active ones, open with storyboards and tasks, and ask the gateway for the viewer\'s own refresh',async()=>{
+ const asked=[];
+ const connectors={list:async()=>[],save:async()=>({}),remove:async()=>{},refreshJubian:async(cookie,options,context)=>{asked.push([cookie,options.project??null,context.origin]);return {started:true};}};
+ const app=await serve({jubian:true,connectors});
+ try{
+  const list=async who=>(await app.get(who,'/console/projects?src=jubian')).text();
+  const own=await list('own'),c=await list('c'),d=await list('d');
+  assert.ok(own.includes('&lt;误入婚房&gt;')&&own.includes('丁的剧变项目'),'the owner sees everyone\'s 剧变 projects');
+  assert.match(own,/可用 <b>¥350\.00<\/b>/);assert.match(own,/可用 <b>¥12\.50<\/b>/);
+  assert.ok(c.includes('&lt;误入婚房&gt;')&&!c.includes('丁的剧变项目'),'a member sees the projects they see on 剧变');
+  assert.ok(!c.includes('¥12.50'),'and only their own balance');
+  assert.ok(d.includes('&lt;误入婚房&gt;')&&d.includes('丁的剧变项目'));
+  assert.match(own,/aria-label="在动"/);assert.match(own,/aria-label="没动"/);
+  assert.match(own,/\+2 · ¥6\.50/);
+  assert.match(own,/data-live="jubian"/);
+  assert.match(await (await app.get('own','/console/projects')).text(),/aria-current="page">Muse<\/a>/,'the Muse tab shows once 剧变 is copied');
+  // Live regions come back alone.
+  const part=await (await app.get('c','/console/projects?src=jubian&part=people')).text();
+  assert.match(part,/^<div class="lvc" data-live-part="people"/);
+  const project=await (await app.get('c','/console/jubian/project?id=9')).text();
+  assert.match(project,/EP1-P1/);assert.match(project,/镜头一/);assert.doesNotMatch(project+own,/NaN/);assert.match(project,/<span class="sv big">2<\/span>/,'the storyboard total, not the list');assert.match(project,/¥2\.50/);assert.match(project,/第1集/);
+  assert.equal((await app.get('c','/console/jubian/project?id=10')).status,404,'a project nobody in scope sees does not open');
+  assert.equal((await app.get('c','/console/jubian/project?id=x')).status,404);
+  // Each open asks the gateway once per two minutes per viewer and project, with the viewer's own sign-in.
+  assert.deepEqual(asked.map(item=>[item[0],item[1]]),[['own',null],['c',null],['d',null],['c',9]]);
+  assert.ok(asked.every(item=>item[2]===PUBLIC));
+  await list('c');assert.equal(asked.length,4);
+ }finally{await app.close();}
+});
+
+test('without a 剧变 copy the projects page has no tabs and the 剧变 tab says it is not connected',async()=>{
+ const app=await serve();
+ try{
+  assert.doesNotMatch(await (await app.get('own','/console/projects')).text(),/>剧变<\/a>/);
+  assert.match(await (await app.get('own','/console/projects?src=jubian')).text(),/剧变还没接上/);
  }finally{await app.close();}
 });
 
@@ -400,7 +454,7 @@ test('the sidebar stays in the window with the person at its foot, and people sh
   // 用量 lists people under their 部门 and 组 (owner 11-29), so the department line under each name is on 生成记录.
   assert.match(html,/<b>按部门<\/b>[^]*?<details class="pl"[^>]*><summary class="line">[^]*?<b>制作部<\/b>[^]*?<b>组长乙组<\/b>[^]*?<b>&lt;丙&gt;<\/b>/,'丙 sits under 制作部, in 组长乙\'s group');
   const records=await (await app.get('own','/console/records?range=today')).text();
-  assert.match(records,/<span class="two"><b class="nm">&lt;丙&gt;<\/b><span title="企业（根部门） \/ 制作部 \/ 一组">制作部 \/ 一组<\/span><\/span>/,'the full name on its own line, the department under it without the root every path starts with');
+  assert.match(records,/<span class="two"><b class="nm">&lt;丙&gt;<\/b><span title="企业（根部门） \/ 制作部 \/ 一组">制作部 · 组长乙组<\/span><\/span>/,'the full name on its own line, the short 部门 · 组 under it, the whole path on hover');
  }finally{await app.close();}
 });
 
@@ -1201,5 +1255,15 @@ test('the sidebar has three blocks, the work, people and money, and settings, an
   assert.equal(new Set(icons).size,icons.length,'every item has its own icon');
   const member=await (await app.get('c','/console/usage/person')).text();
   assert.doesNotMatch(member,/>额度</,'a member has no quota page');assert.match(member,/我的用量/);
+ }finally{await app.close();}
+});
+
+test('账号 uses the shared 部门 → 组 → 人 filter, so one person can be picked out too',async()=>{
+ const app=await serve();
+ try{
+  const page=await (await app.get('own','/console/admin?person=u3')).text();
+  assert.equal((page.match(/class="row acc"/g)??[]).length,1);assert.match(page,/&lt;丙&gt;/);
+  assert.match(page,/<form class="fl" method="get" action="\/console\/admin">[^]*?<select name="dept"[^]*?<input type="search" name="q"/,'the shared bar, with the page\'s own search inside it');
+  assert.equal((await (await app.get('own','/console/admin?dept=d1&person=u4')).text()).match(/class="row acc"/g)?.length??0,2,'a person outside the chosen 部门 is dropped as stale');
  }finally{await app.close();}
 });

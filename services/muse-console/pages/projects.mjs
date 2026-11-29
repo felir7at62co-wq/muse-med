@@ -49,10 +49,10 @@ const picture=(thumbs,ref,label)=>{const link=thumbs.get(ref);return link?`<img 
 
 /**
  * The project list.
- * @param {{base:string,projects:object[],unassigned:object|null,stage:string,costWord:string,nameOf:(id:string)=>string,connected:boolean}} data Projects from `listProjects`, the stage filter ('' or an index), the word for money the viewer sees, and names.
+ * @param {{base:string,projects:object[],unassigned:object|null,stage:string,costWord:string,nameOf:(id:string)=>string,connected:boolean,tabs?:string}} data Projects from `listProjects`, the stage filter ('' or an index), the word for money the viewer sees, names, and the Muse/剧变 tabs when 剧变 is connected.
  * @returns {string} Page body.
  */
-export function projectsBody({base,projects,unassigned,stage,costWord,nameOf,connected}){
+export function projectsBody({base,projects,unassigned,stage,costWord,nameOf,connected,tabs=''}){
  const shown=projects.filter(project=>stage===''||project.stage===Number(stage));
  const lines=shown.map(project=>{
   const script=project.script,total=script?.episodes_total||script?.episodes||0,done=project.episodes.length;
@@ -67,7 +67,7 @@ ${stageBar(project.stage)}
  const videos=projects.reduce((sum,project)=>sum+project.episodes.length,0),images=projects.reduce((sum,project)=>sum+project.counts.images,0);
  const money=projects.reduce((sum,project)=>sum+project.fen,0)+(unassigned?.fen??0);
  const link=value=>base+'/projects'+(value===''?'':'?stage='+value);
- return `<style>${PROJECTS_CSS}</style><div class="head"><h1>项目</h1><span class="sp"></span>${seg([{label:'全部',on:stage==='',href:link('')},...PROJECT_STAGES.map((label,index)=>({label,on:stage===String(index),href:link(String(index))}))],'阶段')}</div>
+ return `<style>${PROJECTS_CSS}</style><div class="head"><h1>项目</h1>${tabs}<span class="sp"></span>${seg([{label:'全部',on:stage==='',href:link('')},...PROJECT_STAGES.map((label,index)=>({label,on:stage===String(index),href:link(String(index))}))],'阶段')}</div>
 <div class="stats"><div class="stat"><span class="sl">项目</span><span class="sv big">${number(projects.length)}</span></div><div class="stat"><span class="sl">已出片</span><span class="sv">${number(videos)} 集</span></div><div class="stat"><span class="sl">出图</span><span class="sv">${number(images)} 张</span></div><div class="stat"><span class="sl">${escape(costWord)}</span><span class="sv">${fen(money)}</span></div></div>
 <div class="card"><div class="tw"><div class="row pj th"><span>剧名</span><span>阶段</span><span>成员</span><span>出片</span><span>最近</span><span style="text-align:right">${escape(costWord)}</span></div>${lines.join('')||`<div class="row" style="grid-template-columns:1fr"><span class="note">${connected?'没有项目':'生成记录还没接上'}</span></div>`}</div></div>`;
 }

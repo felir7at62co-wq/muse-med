@@ -86,6 +86,31 @@ export function scanProcessingVersion(inputs: ScanVersionInputs): string {
     inputs.scenePaddingSeconds])).digest('hex')
 }
 
+/** Stored frame set layout version; raising it makes every earlier frame set unusable. */
+export const PREP_FRAMES_FORMAT_VERSION = 1
+
+/** Deployment values whose change alters a stored review frame image or which frames a set holds. */
+export interface FramesVersionInputs {
+  /** Processing version of the scan whose frames the set holds. */
+  scanProcessing: string
+  /** Largest decoded frame dimension. */
+  frameMaxDimension: number
+  /** Image encoding. */
+  frameFormat: 'png' | 'jpeg'
+  /** FFmpeg JPEG quantizer. */
+  frameJpegQuality: number
+}
+
+/**
+ * Hash every input of a stored frame set into one version string.
+ * @param inputs - Scan version and image encoding settings.
+ * @returns Stable SHA-256 hex digest of the ordered inputs and the stored-layout version.
+ */
+export function framesProcessingVersion(inputs: FramesVersionInputs): string {
+  return createHash('sha256').update(JSON.stringify([PREP_FRAMES_FORMAT_VERSION, inputs.scanProcessing, inputs.frameMaxDimension,
+    inputs.frameFormat, inputs.frameJpegQuality])).digest('hex')
+}
+
 /** Facts that identify one source's content. */
 export interface PrepContentFacts {
   /** Source file size in bytes. */

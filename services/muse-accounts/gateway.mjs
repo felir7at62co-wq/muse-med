@@ -28,6 +28,8 @@ import {feedbackRoute} from './feedback-http.mjs';
 import {openConnectorStore} from './connector-store.mjs';
 import {createConnectorUpstreams} from './connector-upstreams.mjs';
 import {connectorRoute,connectorTransportNote,createConnectors,resolveConnectorOptions,upgradeConnectorBases} from './connectors-http.mjs';
+import {createJubianReads} from './jubian-reads.mjs';
+import {createJubianSync,openJubianDb} from './jubian-sync.mjs';
 import {openShellCreates} from './shell-creates.mjs';
 import {openAdminAccess} from './admin-access.mjs';
 import {openStore,validId} from './store.mjs';
@@ -103,7 +105,7 @@ function loginPage(register=false,desktopLogin,feishuEnabled=false,feishuAppType
  const issuerConsent=consent?.feeIssuer?`<fieldset><legend>费用确认设备</legend><p>${escape(consent.feeIssuer.deviceName)}</p><small>${escape(consent.feeIssuer.fingerprint)}</small><label><input style="width:auto" type="checkbox" name="fee_issuer_consent" value="approve" required>允许此设备逐次请求付费确认；仍须每笔确认，不会立即扣费，也不授予无限额度。</label></fieldset>`:'';
  const feishuAction=consent?`<p>请核对 MUSE 中的设备码：<strong>${escape(consent.code)}</strong>。仅在你本人发起登录时授权。</p><form action="/auth/feishu/start" method="post"><input type="hidden" name="desktop_login" value="${escape(desktopLogin)}"><input type="hidden" name="desktop_intent" value="${escape(consent.intent)}">${issuerConsent}<button class="feishu-login">使用飞书授权并登录此设备</button></form>`:`<p><a class="feishu-login" href="/auth/feishu/start${continuation}">使用飞书登录</a></p>`;
  const legacy=feishuEnabled?'':passwordForm+`<p>${register?`已有账号？<a href="/login${continuation}">登录</a>`:`<a href="/register${continuation}">免费注册个人工作间</a>`}</p>`;
- return page('MUSE',`<img src="/spider.png" alt="MUSE"><h1>MUSE</h1><p>让灵感成形，让故事发生。</p>${feishuEnabled?`${feishuAction}<small>飞书授权后即可使用，无需另设 MUSE 密码。${feishuAppType==='custom'?'仅限本企业应用可用范围内的成员。':''}</small>`:''}${legacy}<small>每个账号拥有独立的文档与会话。</small>`,true);
+ return page('MUSE',`<img src="/assets/muse-logo.png" alt="MUSE" width="56" height="56"><h1>MUSE</h1><p>让灵感成形，让故事发生。</p>${feishuEnabled?`${feishuAction}<small>飞书授权后即可使用，无需另设 MUSE 密码。${feishuAppType==='custom'?'仅限本企业应用可用范围内的成员。':''}</small>`:''}${legacy}<small>每个账号拥有独立的文档与会话。</small>`,true);
 }
 /** Create the account gateway on a new or supplied HTTP carrier.
  * @param {object} options Account, session, service and deployment options.
@@ -431,7 +433,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   }
   if(path==='/logout'){if(req.method!=='POST'){reply(res,405,'',{allow:'POST'});return;}await revoke(s.token);reply(res,303,'',{location:'/login','set-cookie':`${cookieName}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0`});return;}
   if(path==='/api/muse.account'&&req.method==='GET'){reply(res,200,JSON.stringify({username:s.account.username,admin:s.account.admin,environment,workspace:'/workspace',workspaceLabel:context?.target.label||s.account.username,fullAdmin:!!context,targetId:context?.target.id,targetLabel:context?.target.label,accountId:s.account.id,accountUrl:'/account',adminUrl:s.account.admin?'/admin':null}),{'content-type':'application/json; charset=utf-8'});return;}
-  if(path==='/account'&&req.method==='GET'){html(res,200,accountDataPage(false)('我的账户',`<h1>我的账户</h1>${devOnlyAdmin?'<p>开发验证环境</p>':''}<p>${escape(s.account.username)}</p><nav><a href="/">进入工作间</a>${s.account.admin?'<a href="/admin">管理账户</a>':''}<form action="/logout" method="post"><button>退出登录</button></form></nav>${renderAccountDetails({profile:accountProfile(s.account,{organizationSnapshot:feishuOrgSync?.getSnapshot()}),escape})}${renderAccountIdentity({account:s.account,feishuEnabled:feishuLogin.enabled,feishuAppType:feishuLogin.appType,escape})}${s.account.passwordLogin&&!feishuOnlyLogin?`<h2>修改密码</h2><form action="/account/password" method="post"><label>原密码<input name="originalPassword" type="password" autocomplete="current-password" maxlength="128" required></label><label>新密码<input name="password" type="password" autocomplete="new-password" maxlength="128" required></label><button>修改密码</button></form><small>修改后需要重新登录。</small>`:'<p>此账号使用飞书登录，无需 Muse 密码。</p>'}`,false,{active:'account',admin:s.account.admin,username:s.account.username}),{feishuForm:feishuLogin.enabled,accountData:true});return;}
+  if(path==='/account'&&req.method==='GET'){html(res,200,accountDataPage(false)('我的账户',`<h1>我的账户</h1>${devOnlyAdmin?'<p>开发验证环境</p>':''}<p>${escape(s.account.username)}</p><nav><a href="/">进入工作间</a>${s.account.admin?'<a href="/admin">管理账户</a>':''}<form action="/logout" method="post"><button>退出登录</button></form></nav>${renderAccountDetails({profile:accountProfile(s.account,{organizationSnapshot:feishuOrgSync?.getSnapshot()}),escape})}${renderAccountIdentity({account:s.account,feishuEnabled:feishuLogin.enabled,feishuAppType:feishuLogin.appType,escape})}${s.account.passwordLogin&&!feishuOnlyLogin?`<section aria-label="修改密码"><h2>修改密码</h2><form action="/account/password" method="post"><label>原密码<input name="originalPassword" type="password" autocomplete="current-password" maxlength="128" required></label><label>新密码<input name="password" type="password" autocomplete="new-password" maxlength="128" required></label><button>修改密码</button></form><small>修改后需要重新登录。</small></section>`:'<p>此账号使用飞书登录，无需 Muse 密码。</p>'}`,false,{active:'account',admin:s.account.admin,username:s.account.username}),{feishuForm:feishuLogin.enabled,accountData:true});return;}
 
   if(path==='/account/password'){
    if(feishuOnlyLogin){reply(res,409,'当前仅开放飞书登录，账号密码操作已关闭');return;}
@@ -537,7 +539,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
  * @param options Listening gateway, provider service, and owned model resources.
  * @returns An idempotent close operation rejecting only after cleanup completes.
  */
-export function installGatewayShutdown({accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,stopSweep=()=>{},signals=process,onError=()=>console.error('MUSE gateway shutdown failed')}){
+export function installGatewayShutdown({accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,stopSweep=()=>{},signals=process,onError=()=>console.error('MUSE gateway shutdown failed')}){
 
  const sockets=new Set();let completion;
  const connection=socket=>{sockets.add(socket);socket.once('close',()=>sockets.delete(socket));};
@@ -560,7 +562,7 @@ export function installGatewayShutdown({accountServer,asr,market,modelRelay,mode
    const closed=await Promise.allSettled([Promise.resolve().then(()=>studioRuntime?.close()),Promise.resolve().then(async()=>{await accountServer.closeNativeJubian?.();nativeDrained=true;}),closeServer(accountServer),...modelRelay?[closeServer(modelRelay)]:[]]);
    const stored=await Promise.allSettled([usageLedger?.flush(),sessionArchives?.flush(),flashRouting?.flush()]);
    if(nativeDrained){try{await nativeJubianAdmission?.close();}catch(error){failure??=error;}try{await productionFees?.close();}catch(error){failure??=error;}}
-   modelKeyPool?.close();try{await modelUsage?.close();}catch(error){failure??=error;}try{await genRelay?.close();}catch(error){failure??=error;}try{await connectorStore?.close();}catch(error){failure??=error;}try{shellCreates?.close();}catch(error){failure??=error;}accountServer.off('connection',connection);
+   modelKeyPool?.close();try{await modelUsage?.close();}catch(error){failure??=error;}try{await genRelay?.close();}catch(error){failure??=error;}try{await connectorStore?.close();}catch(error){failure??=error;}try{shellCreates?.close();}catch(error){failure??=error;}try{jubianDb?.close();}catch(error){failure??=error;}accountServer.off('connection',connection);
 
    signals.off('SIGTERM',signal);signals.off('SIGINT',signal);
    if(failure)throw failure;for(const result of [...closed,...stored])if(result.status==='rejected')throw result.reason;
@@ -634,12 +636,19 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  const connectorStore=await openConnectorStore({dir:connectorOptions.dir,keyFile:connectorOptions.keyFile});
  // 剧壳 create requests live beside the connector databases, in the private directory a configured store makes.
  const shellCreates=connectorStore.configured?await openShellCreates({dir:connectorOptions.dir}):undefined;
- const connectorBases={nexus:connectorOptions.nexusBase,'drama-shell':connectorOptions.shellBase};
+ const connectorBases={nexus:connectorOptions.nexusBase,'drama-shell':connectorOptions.shellBase,jubian:connectorOptions.jubianBase};
  const transport=connectorTransportNote({bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed});
  console.error(connectorStore.configured?'[muse-connectors] ready'+(transport?'; '+transport:''):'[muse-connectors] not configured: '+connectorStore.reason);
+ // 剧变: one reader (one request at a time for the whole gateway); the sync runs only with MUSE_JUBIAN_SYNC=on.
+ const jubianReads=connectorStore.configured?createJubianReads({base:connectorOptions.jubianBase,timeoutMs:connectorOptions.timeoutMs,minIntervalMs:connectorOptions.jubianIntervalMs}):undefined;
+ const jubianDb=jubianReads&&connectorOptions.jubianSync?await openJubianDb(connectorOptions.dir):undefined;
+ const jubianSync=jubianDb?createJubianSync({store:connectorStore,reads:jubianReads,db:jubianDb,root:connectorOptions.jubianImportRoot,
+  secure:()=>String(connectorBases.jubian).startsWith('https://')||connectorOptions.plaintextAllowed.includes('jubian'),log:line=>console.error('[jubian-sync] '+line)}):undefined;
+ const jubian=jubianReads?{reads:jubianReads,sync:jubianSync}:undefined;
  const connectors=createConnectors({store:connectorStore,upstreams:createConnectorUpstreams({bases:connectorBases,timeoutMs:connectorOptions.timeoutMs}),
-  bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed,creates:shellCreates,readsPerMinute:connectorOptions.readsPerMinute,writesPerMinute:connectorOptions.writesPerMinute,todayCacheMs:connectorOptions.todayCacheMs,pastCacheMs:connectorOptions.pastCacheMs});
+  bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed,creates:shellCreates,jubian,readsPerMinute:connectorOptions.readsPerMinute,writesPerMinute:connectorOptions.writesPerMinute,todayCacheMs:connectorOptions.todayCacheMs,pastCacheMs:connectorOptions.pastCacheMs});
  // A host that gains a valid certificate is used over https from the next start; the probe carries no token.
+ if(jubianSync){jubianSync.start();console.error('[jubian-sync] on'+(connectorOptions.jubianImportRoot?'; manuscripts to '+connectorOptions.jubianImportRoot:'; manuscripts not imported'));}
  if(connectorStore.configured)void upgradeConnectorBases({bases:connectorBases}).catch(error=>console.error('[muse-connectors] https check failed: '+String(error?.message??error).slice(0,120)));
  const modelKeyPoolPolicy=resolveModelKeyPoolPolicy(process.env);
  const modelKeyPool=createModelKeyPool({keys:()=>globalModels?.credentialPool?.('zhipu-official')??[],...modelKeyPoolPolicy});
@@ -693,7 +702,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   const synchronize=()=>void board.sync().catch(()=>console.error('MUSE production source synchronization failed'));
   synchronize();productionTimer=setInterval(synchronize,config.intervalMs);productionTimer.unref();
  }
- installGatewayShutdown({accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,stopSweep:()=>{clearInterval(sweepInterval);clearInterval(orgTimer);clearInterval(productionTimer);}});
+ installGatewayShutdown({accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,stopSweep:()=>{clearInterval(sweepInterval);clearInterval(orgTimer);clearInterval(productionTimer);jubianSync?.stop();}});
  accountServer.listen(Number(process.env.MUSE_PORT||19388),'127.0.0.1',()=>{
   console.log('MUSE accounts gateway listening on loopback:'+accountServer.address().port);
   if(asr)void asr.start().catch(()=>console.error('MUSE ASR startup failed'));

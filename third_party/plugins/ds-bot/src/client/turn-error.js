@@ -28,9 +28,12 @@ const CREDENTIAL_CODES = new Set([...KEY_CODES, ...SIGNED_OUT])
 const PAUSED_CODES = new Set(['TURN_PAUSED_LOOP', 'TURN_PAUSED_SWITCH_LIMIT'])
 
 // The sentence for one failure. `status` is the HTTP status, when the host has it.
-export function failureText(code, { name, provider, status }) {
+// `muse` marks a Muse account route, whose credential is the Muse sign-in rather than a key.
+export function failureText(code, { name, provider, status, muse = false }) {
   switch (code) {
-    case 'MISSING_CREDENTIAL': return t("{name}'s model has no API key yet.", { name })
+    case 'MISSING_CREDENTIAL': return muse
+      ? t('Your Muse sign-in has expired, or you are not signed in. Sign in to Muse again, then retry.')
+      : t("{name}'s model has no API key yet.", { name })
     case 'INVALID_CREDENTIAL': return t('This API key is not in the right format.')
     case 'AUTH': return status === undefined
       ? t('{provider} did not accept the current API key.', { provider })
@@ -64,7 +67,9 @@ export function failureText(code, { name, provider, status }) {
 // The fixes one failure offers, the one to try first leading. Each is offered only
 // where this window can carry it out. A Bot moved onto the account route since a key
 // failure has nothing left to fix there.
-export function fixesFor(code, { canSignIn, official, topUp, onAccount = false }) {
+export function fixesFor(code, { canSignIn, official, topUp, onAccount = false, muse = false }) {
+  // A Muse account route takes no key: only signing in to Muse again fixes it.
+  if (muse && code === 'MISSING_CREDENTIAL') return ['muse-sign-in']
   if (onAccount && KEY_CODES.has(code)) return []
   if (SIGNED_OUT.has(code)) return canSignIn ? ['sign-in-again'] : ['model']
   switch (code) {
@@ -92,6 +97,7 @@ const FIX_LABELS = {
   'sign-in': signedIn => (signedIn ? t('Use the DeepSeek account') : t('Sign in with a DeepSeek account')),
   'use-account': () => t('Use a DeepSeek account instead'),
   'sign-in-again': () => t('Sign in again'),
+  'muse-sign-in': () => t('Sign in to Muse again'),
   'new-part': () => t('Start a new part'),
   model: () => t('Pick another model'),
   'top-up': () => t('Top up ↗'),
@@ -189,7 +195,8 @@ export function FailureCell({ node, sessionId, useRoster, useTurnClock, actions 
   const [joining, setJoining] = useState(null)
   const blocked = bot?.blocked?.code === data.code ? bot.blocked : undefined
   const provider = blocked?.provider ?? host?.provider ?? providerOf(bot, roster)
-  const text = failureText(data.code, { name: bot?.name ?? t('This Bot'), provider: providerName(roster, provider, bot?.model ?? bot?.appliedModel), status: data.status ?? blocked?.status })
+  const muse = isManagedRoute(provider)
+  const text = failureText(data.code, { name: bot?.name ?? t('This Bot'), provider: providerName(roster, provider, bot?.model ?? bot?.appliedModel), status: data.status ?? blocked?.status, muse })
   const facts = failureFacts(data, blocked)
   const current = bot !== undefined && currentPart(bot) === sessionId && !later
   // The key route never takes the account's credential, so a sign-in alone leaves the Bot
@@ -239,11 +246,13 @@ export function FailureCell({ node, sessionId, useRoster, useTurnClock, actions 
     'sign-in': viaAccount,
     'use-account': viaAccount,
     'sign-in-again': () => actions.signIn(),
+    // The same Muse sign-in as the sidebar and the model menu: the Muse account settings page.
+    'muse-sign-in': actions.canOpenAccount?.() && actions.openSettings ? () => actions.openSettings('account') : undefined,
     'new-part': typeof actions.newPart === 'function' ? startNewPart : undefined,
     model: actions.showDetails ? () => actions.showDetails(sessionId) : undefined,
     'model-settings': manageModels(actions),
   }
-  const fixes = fixesFor(data.code, { canSignIn, official, topUp: topUp !== undefined, onAccount: provider === ACCOUNT }).filter(fix => fix === 'top-up' || runs[fix] !== undefined)
+  const fixes = fixesFor(data.code, { canSignIn, official, topUp: topUp !== undefined, onAccount: provider === ACCOUNT, muse }).filter(fix => fix === 'top-up' || runs[fix] !== undefined)
   // A turn another Bot asked for answers that Bot, which was already told it failed.
   // Retry would answer the user's last message instead, so it is not offered.
   const asked = isHiddenTurn(roster, sessionId, data.turn)

@@ -49,11 +49,12 @@ export const departmentText=path=>{const text=String(path??'');return text.start
 /**
  * A person's name in full with their department as small text under it; the whole path shows on hover.
  * @param {string} name Display name.
- * @param {string} department Department path.
+ * @param {string} department Department path, or the short 部门 · 组 (filters.mjs `placeOf`).
  * @param {string} [extra] Plain text appended to the department line.
+ * @param {string} [title] What shows on hover, when it is not `department`.
  * @returns {string} HTML.
  */
-export const nameAndDepartment=(name,department,extra='')=>`<span class="two"><b class="nm">${escape(name)}</b><span title="${escape(department)}">${escape(departmentText(department)+extra)}</span></span>`;
+export const nameAndDepartment=(name,department,extra='',title=department)=>`<span class="two"><b class="nm">${escape(name)}</b><span title="${escape(title)}">${escape(departmentText(department)+extra)}</span></span>`;
 
 const STYLE=`:root{--ink:#141414;--ink2:rgba(20,20,20,.62);--main:#fcfcfc;--side:#f7f7f7;--card:#fff;--line:rgba(20,20,20,.08);--line2:rgba(20,20,20,.15);--hover:rgba(119,119,119,.09);--active:rgba(119,119,119,.17);--accent:#4d6bfe;--soft:rgba(77,107,254,.14);--danger:#d61f33;--green:#00a35a;--amber:#b46d00;--tag:rgba(20,20,20,.06);--rim:rgba(20,20,20,.09);--shadow:0 1px 2px rgba(20,20,20,.03),inset 0 1px 0 rgba(255,255,255,.65);--thumb:#fff;--thumb-shadow:0 1px 2px rgba(20,20,20,.06),inset 0 .5px 0 rgba(255,255,255,.8);--k-video:#4d6bfe;--k-image:#0097a7;--k-language:#8a8a1a;--link:#3355e0;--head:rgba(20,20,20,.035)}
 @media (prefers-color-scheme:dark){:root{--ink:#f2f2f2;--ink2:rgba(242,242,242,.62);--main:#141414;--side:#1b1b1b;--card:#1f1f1f;--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.15);--hover:rgba(160,160,160,.12);--active:rgba(160,160,160,.2);--accent:#6e8bff;--soft:rgba(91,123,255,.2);--danger:#ff6b78;--green:#2fcf86;--amber:#f0b84a;--tag:rgba(255,255,255,.09);--rim:rgba(255,255,255,.11);--shadow:0 1px 3px rgba(0,0,0,.22),inset 0 .5px 0 rgba(255,255,255,.07);--thumb:#2a2a2a;--thumb-shadow:0 1px 3px rgba(0,0,0,.28),inset 0 .5px 0 rgba(255,255,255,.12);--k-video:#6584f5;--k-image:#19a3b0;--k-language:#a6a63a;--link:#8aa2ff;--head:rgba(255,255,255,.045)}}
@@ -225,10 +226,11 @@ const yuanOf=fen=>'¥'+(fen/100).toLocaleString('en-US',{minimumFractionDigits:2
 /**
  * The generation-record page: a 语言 · 图片 · 视频 switch, totals for the chosen range, filters and one row per model
  * request (语言) or per image or video generation job (图片, 视频; 视频 also holds upscale and subtitle-erase jobs).
- * @param {object} data Prepared query results, filter state and link builders.
+ * @param {object} data Prepared query results, the page's own filters, link builders, `placeOf` (a person's short
+ *  部门 · 组 and full path) and `bar` (the shared filter bar given the page's status switch and route and model selects).
  * @returns {string} Page body.
  */
-export function recordsBody({base,range,ranges,totals,filters,options,rows,next,nameOf,departmentOf,exportedAt,priceVersion,query}){
+export function recordsBody({base,totals,filters,options,rows,next,nameOf,placeOf,bar,exportedAt,priceVersion,query}){
  // Live regions: the totals, the rows (new ones come in on top, the shown rows still running are re-read) and the copy time.
  // An older page (`before`) keeps its rows as they are.
  const topic=(filters.kind??'language')==='language'?'requests':'generations';
@@ -236,7 +238,7 @@ export function recordsBody({base,range,ranges,totals,filters,options,rows,next,
  const select=(name,label,values,current)=>`<label><span hidden>${label}</span><select name="${name}" aria-label="${label}"><option value="">${label}</option>${values.map(([value,text])=>`<option value="${escape(value)}"${value===current?' selected':''}>${escape(text)}</option>`).join('')}</select></label>`;
  const kind=filters.kind??'language',jobs=kind!=='language',tab=KIND_TABS.find(item=>item.id===kind)??KIND_TABS[0];
  const link=changes=>base+'/records?'+query({before:null,...changes});
- const who=row=>{const name=nameOf(row.account_id);return `<span class="who"><span class="av" style="background:${tint(row.account_id)}" aria-hidden="true">${escape(initial(name))}</span>${nameAndDepartment(name,departmentOf(row.account_id))}</span>`;};
+ const who=row=>{const name=nameOf(row.account_id),place=placeOf(row.account_id);return `<span class="who"><span class="av" style="background:${tint(row.account_id)}" aria-hidden="true">${escape(initial(name))}</span>${nameAndDepartment(name,place.text,'',place.title)}</span>`;};
  let head,columns,lines;
  if(jobs){
   // Money is paid generation only; 估 marks the gateway's quote not yet settled, — a job nobody priced.
@@ -275,12 +277,11 @@ ${who(row)}
 ${pill(state,label)}</div>`;
   });
  }
- return `<div class="head"><h1>生成记录</h1>${seg(KIND_TABS.map(item=>({label:item.label,on:item.id===kind,href:link({kind:item.id,status:'',provider:'',model:''})})),'种类')}<span class="sp"></span>${seg(ranges.map(item=>({label:item.label,on:item.id===range,href:link({range:item.id})})),'时间')}
+ return `<div class="head"><h1>生成记录</h1>${seg(KIND_TABS.map(item=>({label:item.label,on:item.id===kind,href:link({kind:item.id,status:'',provider:'',model:''})})),'种类')}<span class="sp"></span>
 <a class="btn" href="${escape(base+'/records.csv?'+query({before:null}))}">${icon(ICONS.download)}导出</a></div>
 <div class="stats" data-live-part="stats" data-live="${topic}" data-live-every="10">${head}</div>
-<div class="bar">${seg([['','全部'],['failed','失败'],['active','进行中']].map(([id,label])=>({label,on:filters.status===id,href:link({status:id})})),'状态')}
-<form method="get" action="${escape(base+'/records')}"><input type="hidden" name="kind" value="${escape(kind)}"><input type="hidden" name="range" value="${escape(range)}"><input type="hidden" name="status" value="${escape(filters.status)}">
-${select('department','部门',options.departments,filters.department)}${select('account','人',options.accounts,filters.account)}${select('provider','线路',options.providers.map(value=>[value,value]),filters.provider)}${select('model','模型',options.models.map(value=>[value,value]),filters.model)}<button class="btn" type="submit">筛选</button></form></div>
+<div class="bar">${bar({before:seg([['','全部'],['failed','失败'],['active','进行中']].map(([id,label])=>({label,on:filters.status===id,href:link({status:id})})),'状态'),
+ extras:select('provider','线路',options.providers.map(value=>[value,value]),filters.provider)+select('model','模型',options.models.map(value=>[value,value]),filters.model)})}</div>
 <div class="card"><div class="tw">${columns}
 <div class="lvc" data-live-part="rows"${filters.before?'':` data-live="${topic}" data-live-mode="merge" data-live-max="300"`}>${lines.length?lines.join(''):'<div class="row" style="grid-template-columns:1fr" data-live-empty><span class="note">没有记录</span></div>'}</div></div>
 ${next?`<div class="more"><a class="btn" href="${escape(base+'/records?'+query({before:next.startedAt+'.'+next.id}))}">更早</a></div>`:''}</div>

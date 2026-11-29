@@ -4,6 +4,7 @@ import { mkdir, readFile, readdir, rm, stat, statfs, writeFile } from 'node:fs/p
 import { join } from 'node:path'
 import { z } from 'zod'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { PREP_FRAMES_DIRECTORY, PREP_FRAMES_STAGING_PREFIX } from './prep-frame-store.ts'
 import { PREP_FORMAT_VERSION, PREP_SCAN_FORMAT_VERSION, type PrepKey } from './prep-key.ts'
 
 const boxSchema = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() })
@@ -183,8 +184,8 @@ export class PrepStore {
 const CAPACITY_LOCK = 'capacity'
 
 /**
- * Sum of the sizes of every stored file below one directory; a directory that does not exist holds none, and the
- * capacity lock file is not counted.
+ * Sum of the sizes of every stored text file below one directory; a directory that does not exist holds none. Lock
+ * files and frame image sets, which have their own budget, are not counted.
  */
 async function directoryBytes(path: string): Promise<number> {
   let entries
@@ -194,7 +195,8 @@ async function directoryBytes(path: string): Promise<number> {
   }
   let total = 0
   for (const entry of entries) {
-    if (entry.name === `${CAPACITY_LOCK}.lock`) continue
+    if (entry.name.endsWith('.lock') || entry.name === PREP_FRAMES_DIRECTORY
+      || entry.name.startsWith(PREP_FRAMES_STAGING_PREFIX)) continue
     const child = join(path, entry.name)
     total += entry.isDirectory() ? await directoryBytes(child) : await fileBytes(child)
   }

@@ -99,10 +99,13 @@ export function parseReadme(text,folder){
  return info;
 }
 
-/** How a script was made: 转写, 换梗, 改编, 精修, 剧壳导入 (the official script), 原创. */
-export const SCRIPT_KINDS=['transcribe','swap','adapt','refine','shell','original'];
+/** How a script was made: 转写, 换梗, 改编, 精修, 剧壳导入 and 剧变 (the official scripts), 原创. */
+export const SCRIPT_KINDS=['transcribe','swap','adapt','refine','shell','jubian','original'];
 /** The words shown for each kind. */
-export const KIND_LABELS={transcribe:'转写',swap:'换梗',adapt:'改编',refine:'精修',shell:'剧壳导入',original:'原创'};
+export const KIND_LABELS={transcribe:'转写',swap:'换梗',adapt:'改编',refine:'精修',shell:'剧壳导入',jubian:'剧变',original:'原创'};
+/** Official scripts, in the order they are shown: 剧壳 first, then 剧变 (owner 11-30: both kept). */
+export const OFFICIAL_KINDS=['shell','jubian'];
+const officialRank=kind=>kind==='shell'?2:kind==='jubian'?1:0;
 /** Largest `说明.json` and episode file of the 剧壳 import folder; an unsplit script sits whole in 第001集. */
 export const SHELL_INFO_MAX=64*1024,SHELL_EPISODE_MAX=2*1024*1024;
 
@@ -116,19 +119,24 @@ export const dramaKey=title=>String(title??'').normalize('NFKC').replace(/[\s\p{
 
 const isoDay=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'));
 /**
- * Validate the `说明.json` of a 剧壳 import folder (contract: .artifacts/web-console/剧壳导入-剧本库字段.md).
- * Required: title, status 'final', source 'shell', kind 'official', shellId. Unknown keys are ignored; a known key of the wrong type makes the file invalid.
+ * Validate the `说明.json` of an import folder (contract: .artifacts/web-console/剧壳导入-剧本库字段.md). The 剧壳 import writes
+ * source 'shell' with shellId; the gateway's 剧变 sync writes source 'jubian' with jubianId and the 剧变 projects made from it
+ * (`projects`, at most 20 `{id, name}`). Required: title, status 'final', source, kind 'official' and that source's id. Unknown keys
+ * are ignored; a known key of the wrong type makes the file invalid.
  * @param {string} text File text.
- * @returns {object|null} Checked fields (absent optional ones are null), or null when invalid.
+ * @returns {object|null} Checked fields (absent optional ones are null; `shellId` or `jubianId` by source), or null when invalid.
  */
 export function parseShellInfo(text){
  if(typeof text!=='string'||Buffer.byteLength(text)>SHELL_INFO_MAX)return null;
  let raw;
  try{raw=JSON.parse(text.replace(/^\uFEFF/,''));}catch{return null;}
  if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
- if(!textOk(raw.title,200)||raw.status!=='final'||raw.source!=='shell'||raw.kind!=='official'||!textOk(raw.shellId,100))return null;
+ if(!textOk(raw.title,200)||raw.status!=='final'||!['shell','jubian'].includes(raw.source)||raw.kind!=='official')return null;
+ const idKey=raw.source==='shell'?'shellId':'jubianId';
+ if(!textOk(raw[idKey],100))return null;
  const optional=(value,check)=>value===undefined||value===null?null:check(value)?value:undefined;
- const info={title:raw.title,status:'final',source:'shell',kind:'official',shellId:raw.shellId,
+ const info={title:raw.title,status:'final',source:raw.source,kind:'official',[idKey]:raw[idKey],
+  ...raw.source==='jubian'?{projects:optional(raw.projects,value=>Array.isArray(value)&&value.length<=20&&value.every(item=>item&&Number.isSafeInteger(item.id)&&item.id>0&&(item.name===null||textOk(item.name,300))))}:{},
   originalTitle:optional(raw.originalTitle,value=>textOk(value,200)),onlineTitle:optional(raw.onlineTitle,value=>textOk(value,200)),
   platform:optional(raw.platform,value=>textOk(value,32)),workId:optional(raw.workId,value=>textOk(value,100)),
   episodesTotal:optional(raw.episodesTotal,value=>Number.isInteger(value)&&value>=0&&value<=10000),episodesSplit:optional(raw.episodesSplit,value=>typeof value==='boolean'),
@@ -137,6 +145,7 @@ export function parseShellInfo(text){
   files:optional(raw.files,value=>Array.isArray(value)&&value.length<=50&&value.every(file=>file&&textOk(file.name,200)&&/^[0-9a-f]{64}$/.test(file.sha256??'')&&Number.isSafeInteger(file.bytes)&&file.bytes>=0))};
  if(Object.values(info).includes(undefined))return null;
  if(info.files)info.files=info.files.map(({name,sha256,bytes})=>({name,sha256,bytes}));
+ if(info.projects)info.projects=info.projects.map(({id,name})=>({id,name:name??null}));
  return info;
 }
 
@@ -369,17 +378,17 @@ export const MADE_FROM_KINDS=['swap','adapt','refine'];
  */
 export const stateOf=row=>row.status==='final'?'final':MADE_FROM_KINDS.includes(row.kind)?'adapting':row.status;
 
-// Official scripts by every name they go by (drama key, 剧目, 上线剧名) and by work id.
+// Official scripts by every name they go by (drama key, 剧目, 上线剧名) and by work id; a 剧壳 script wins over a 剧变 one.
 function officials(db){
  const byKey=new Map(),byWork=new Map();
- for(const row of db.prepare("SELECT id,title,work_id,drama_key,origin_json FROM scripts WHERE kind='shell'").all()){
+ for(const row of db.prepare("SELECT id,title,work_id,drama_key,origin_json FROM scripts WHERE kind IN ('shell','jubian') ORDER BY kind='shell' DESC,id").all()){
   let origin={};try{origin=JSON.parse(row.origin_json??'{}')??{};}catch{/* an unreadable origin only loses its extra names */}
   for(const key of [row.drama_key,dramaKey(row.title),dramaKey(origin.originalTitle),dramaKey(origin.onlineTitle)])if(key&&!byKey.has(key))byKey.set(key,row.id);
   if(row.work_id&&!byWork.has(row.work_id))byWork.set(row.work_id,row.id);
  }
  return {byKey,byWork};
 }
-// The official (剧壳) script a transcription belongs to, if any; other kinds belong to none.
+// The official script (剧壳 first, else 剧变) a transcription belongs to, if any; other kinds belong to none.
 const officialOf=(row,links)=>row.kind&&row.kind!=='transcribe'?null:links.byKey.get(row.drama_key)??(row.work_id?links.byWork.get(row.work_id):undefined)??null;
 
 /**
@@ -581,7 +590,7 @@ export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,al
   .filter(row=>(!states.size||states.has(row.state))&&(!claimed||row.claim?.account===claimed)&&(all||mine||claimed||row.officialId===null)
    &&(archived==='only'?row.archived:!row.archived||!!q||all));
  const order=SORTS.includes(sort)?sort:'finished';
- rows.sort((a,b)=>(b.kind==='shell')-(a.kind==='shell')||(order==='heat'?(a.heat??1e9)-(b.heat??1e9)||b.updated_at-a.updated_at||a.id-b.id
+ rows.sort((a,b)=>officialRank(b.kind)-officialRank(a.kind)||(order==='heat'?(a.heat??1e9)-(b.heat??1e9)||b.updated_at-a.updated_at||a.id-b.id
   :order==='chars'?b.chars-a.chars||a.id-b.id:b.updated_at-a.updated_at||b.id-a.id));
  const size=Math.min(Math.max(Math.floor(Number(limit))||50,1),50),offset=/^\d{1,9}$/.test(cursor??'')?Number(cursor):0;
  return {rows:rows.slice(offset,offset+size),next:offset+size<rows.length?String(offset+size):null};
@@ -614,8 +623,11 @@ export function getScript(db,id){
  const children=db.prepare('SELECT id,title,kind,parent_version version,coalesce(parent_inferred,0) inferred FROM scripts WHERE parent_id=? AND id<>? ORDER BY created_at').all(script.id,script.id).map(row=>({...row,inferred:!!row.inferred}));
  let origin=null;try{origin=JSON.parse(script.origin_json??'null');}catch{/* shown without its origin */}
  const links=officials(db),short=row=>({id:row.id,title:row.title,kind:row.kind,status:row.status,episodes:row.episodes});
- const related=script.kind==='shell'
-  ?db.prepare("SELECT id,title,kind,status,episodes,work_id,drama_key FROM scripts WHERE id<>? AND (kind IS NULL OR kind='transcribe') ORDER BY updated_at DESC").all(script.id).filter(row=>officialOf(row,links)===script.id).map(short)
+ // An official script lists its transcriptions and the other source's official script of the same drama.
+ const related=OFFICIAL_KINDS.includes(script.kind)
+  ?[...db.prepare("SELECT id,title,kind,status,episodes,work_id,drama_key FROM scripts WHERE id<>? AND kind IN ('shell','jubian') AND kind<>? AND drama_key=? ORDER BY kind='shell' DESC,updated_at DESC").all(script.id,script.kind,script.drama_key??'').map(short),
+   ...db.prepare("SELECT id,title,kind,status,episodes,work_id,drama_key FROM scripts WHERE id<>? AND (kind IS NULL OR kind='transcribe') ORDER BY updated_at DESC").all(script.id)
+    .filter(row=>{const official=officialOf(row,links);return official===script.id||official!==null&&script.kind==='jubian'&&row.drama_key===script.drama_key;}).map(short)]
   :[officialOf(script,links)].filter(id=>id!==null).map(id=>short(db.prepare('SELECT id,title,kind,status,episodes FROM scripts WHERE id=?').get(id)));
  const {origin:originRecord,lineage}=originRecordOf(db,script.id);
  return {script:{...script,state:stateOf(script),claim:claimOfScript(db,script.id),archived:archiveOfScript(db,script.id),origin,cpm:charsPerMinute({chars:script.chars,durationSeconds:script.duration_seconds})},versions,related,children,originRecord,lineage};
@@ -702,7 +714,7 @@ export function originRecordOf(db,scriptId){
  return {origin,lineage};
 }
 
-const HAND_IN_KINDS=SCRIPT_KINDS.filter(kind=>kind!=='shell');
+const HAND_IN_KINDS=SCRIPT_KINDS.filter(kind=>!OFFICIAL_KINDS.includes(kind));
 const MADE_FROM=new Set(['swap','adapt','refine']);
 const handInFail=code=>Object.assign(Error(code),{status:400});
 
@@ -749,7 +761,7 @@ export function handIn(db,{body,account,accountName,group,canEditAny,now,members
   if(!db.prepare('SELECT 1 FROM script_versions WHERE script_id=? AND number=?').get(parent.scriptId,parent.version))throw Object.assign(Error('parent_not_found'),{status:404});
   from={scriptId:parent.scriptId,version:parent.version,inferred:false};
  }else if(MADE_FROM.has(kind)&&drama?.workId){
-  const guess=db.prepare("SELECT id,current_version FROM scripts WHERE work_id=? AND kind IN ('transcribe','shell') ORDER BY kind='transcribe' DESC,updated_at DESC LIMIT 1").get(drama.workId);
+  const guess=db.prepare("SELECT id,current_version FROM scripts WHERE work_id=? AND kind IN ('transcribe','shell','jubian') ORDER BY kind='transcribe' DESC,kind='shell' DESC,updated_at DESC LIMIT 1").get(drama.workId);
   if(guess)from={scriptId:guess.id,version:guess.current_version,inferred:true};
  }
  // A new script joins the drama of the script it is made from, else the drama of its own title; nobody else starts

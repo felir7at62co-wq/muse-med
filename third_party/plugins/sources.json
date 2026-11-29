@@ -142,11 +142,15 @@
     "commit": "4c8bc4afae5296547ee4f243b82fa2e9258443d1",
     "license": "Apache-2.0",
     "localModifications": {
-      "description": "Use native root-session ownership, atomic pending records and stable answer delivery; retain input and show recoverable client failures.",
+      "description": "Use native root-session ownership, atomic pending records and stable answer delivery; retain input and show recoverable client failures; build client.js independent of an enclosing tsconfig.",
       "files": {
         "client.js": {
           "upstreamSha256": "2e81d2d8e678dd969164fb347daff6cc60a0c3936d02e1d37a4a997aa12d1fce",
-          "sha256": "29f709ebc09aa642fa7035843be1a2b9aa485c148059ce8aa557d279fff1a52f"
+          "sha256": "9f070f54871bfab7690860b4304efd408aba4cd64e031dede3e035280b40d91e"
+        },
+        "scripts/build-client.mjs": {
+          "upstreamSha256": "bcbf9d78ff6674c26b8be00b239dffc88858fe803143aa80a4c85ffc11e1b13c",
+          "sha256": "e015dfde0f1a617912fa4858c9def4333f6b0e9671ced574685f3f33fbc0fe53"
         },
         "index.js": {
           "upstreamSha256": "d21ad135fa09f1815bce82aab3743de9031fd69c04a83f58643c0a847badedab",
