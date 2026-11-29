@@ -15,6 +15,10 @@ Windows 原声草稿按画幅选择片尾：只有 `9:16` 在整集末尾追加�
 
 仅在准备生成剪映草稿时调用 `drama_draft_dir {}`，读取 Settings 的 `jianyingDraftDir`。返回 `ready` 就使用返回的 `path`，不再询问用户；返回 `unconfigured` 或路径失效时，用 `ask_user_question` 询问“请提供本机剪映专业版设置里的草稿保存根目录”。不要猜测其他机器的路径，也不要替用户创建一个假定的编辑器根目录。把用户回答传给 `drama_draft_dir {path: ...}`；工具验证已有绝对目录可读写、保存同一 Settings 字段并回读，成功后才能生成草稿。工具或保存失败时说明原因并修正，不改写其他设置，不用另一份配置文件绕过。这个步骤不阻塞写作、分镜或视频生成。
 
+**单集请求的成片与草稿一起归档**：从第一次生成就写 `audio_mode: "independent"`，将本次 `drama_render prepare` 返回的 `render_preview.audio.master_path` 写入 `audio`。复用同一套选片、时间线、实际使用的字幕和适用的片尾；字幕取 `render_preview.subtitle.path`，有烧录字幕决定时传此次对应的 `resolved_srt` 和 `subtitle_overlay_report`。在项目内创建本集 `02_剪映草稿` 目录，使用它的绝对路径为 `drafts_dir`，保持编辑器设置不变。剪辑或选片变化时重新 `prepare`，同步成片和草稿后再调用 `drama_render stage_delivery`。归档后从交付位置在剪映重开并播放。
+
+单集请求需要草稿默认播放与成片使用同一混音时，先以 `resume=true` 生成正式成片，再把本次实际返回的 MP4 绝对路径填入 `rendered_output`。独立原声、配乐及适用的片尾音仍可编辑，保存时由一条核对过的成片混音负责默认回放。修改内容后重新渲染和成对出稿，并重新审核。
+
 生成剪映草稿统一调用 `jianying_draft`，不用让用户手写 PowerShell 或另装 Python。按集出草稿走 `muse-episode-delivery` 的三步（`episode_subtitles` 生成字幕后批量调用 `jianying_draft`），不手写请求文件；只有人工字幕或旧请求才用 `write` 保存[单集请求文件](references/io-contract.md#desktop-request)，再传其绝对路径为 `request_file`。Windows 原声模式用 aa剪映调用已安装剪映的 CLI；独立音轨请求沿用打包的 `GuanYixuan/pyJianYingDraft`。工具只处理指定一集，返回草稿路径、保留素材目录与实际实现身份。`editor_open_verified=false` 表示尚未在本机剪映打开验证；不能因已有草稿是密文就断言新草稿无法打开，也不能宣称任意版本均兼容。工具失败时按实际错误调查，不静默换引擎。当前实例缺少此工具时，核查 Muse 版本与安装状态。
 
 历史会话续做或 Muse 更新后恢复草稿制作时，重新读取本技能，以当前原生工具为准。历史记录中成功过的 `DraftGenerator`、`sys.path`、`.desktop-build` 和绝对开发目录不是当前生成入口；即使仍能启动，也可能绕过现版音轨处理与保存校验。原生工具报错时核查当前错误和打包资源，不静默改用旧脚本或另装依赖。此为 Agent 操作指导，不新增用户审批；不会自动修改已生成草稿，需要修复时另存唯一名称的候选，保留原稿。

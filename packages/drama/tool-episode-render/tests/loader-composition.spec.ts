@@ -12,7 +12,7 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { DramaRenderReport } from '../src/types.ts'
 import * as Render from '../src/index.ts'
 import * as Media from '../src/ffmpeg.ts'
-import { cleanup, decodeHandler, framemd5Line, placeholderHandler, probeHandler, probeJson, runContext,
+import { cleanup, decodeHandler, framemd5Line, placeholderHandler, probeHandler, probeJson, renderedPictureProbe, runContext,
   seekHandler, shippedEndingAsset, stubChannel, tempProject, writePlaceholder } from './harness.ts'
 
 /** Load the real renderer contribution through a private test-only Cordis config. */
@@ -110,6 +110,7 @@ it('keeps legacy bound-project working renders available but refuses unreviewed 
   const root = await tempProject(), ctx = new Context()
   const output = join(root, 'exports', '01.mp4'), draft = join(root, '02_剪映草稿', 'legacy-draft')
   const channel = stubChannel([
+    renderedPictureProbe(),
     call => call.command === 'ffprobe' && call.args.at(-1)?.includes('.drama-render-')
       ? { stdout: probeJson({ durationSeconds: 3, video: { width: 480, height: 854, fps: 24 }, audio: {} }) } : undefined,
     probeHandler({
@@ -232,6 +233,7 @@ it('reads and writes mixed project-relative and absolute paths through all four 
   const output = join('exports', '成片 空格.mp4')
   const outputPath = join(project, output)
   const stub = stubChannel([
+    renderedPictureProbe(),
     probeHandler({
       [video]: { durationSeconds: 5, video: {}, audio: {} },
       [join(project, 'video', '01', 'shot_001.mp4')]: { durationSeconds: 5, video: {}, audio: {} },
@@ -294,8 +296,9 @@ it('reads and writes mixed project-relative and absolute paths through all four 
     const verified = await invoke(tool, { method: 'verify', project, episode: 1, output,
       timeline: join(project, timeline), subtitle_srt: join('editing', '01.srt') })
     expect(verified).toMatchObject({ ok: true, output: outputPath, written: [] })
-    expect(stub.calls.filter(call => call.command === 'ffprobe').map(call => call.args.at(-1)))
-      .toEqual(expect.arrayContaining([video, endingEffect, outputPath]))
+    const probed = stub.calls.filter(call => call.command === 'ffprobe').map(call => call.args.at(-1))
+    expect(probed).toEqual(expect.arrayContaining([video, endingEffect, outputPath]))
+    expect(probed).toContain(join(project, 'exports', '.render_cache', '01', 'subtitled.mp4'))
     expect(process.cwd()).toBe(cwd)
   } finally {
     mediaFactory.mockRestore()
@@ -311,6 +314,7 @@ it('exposes the selected 480p render inputs through Loader prepare, render and t
   const output = join(root, 'exports', 'candidate.mp4')
   const bgm = join(root, 'approved-bgm.wav')
   const stub = stubChannel([
+    renderedPictureProbe(),
     probeHandler({ [video]: { durationSeconds: 5, video: { width: 480, height: 854, fps: 24 }, audio: {} },
       [join(root, 'video', '23', 'shot_001.mp4')]: { durationSeconds: 5, video: { fps: 24 } },
       [output]: { durationSeconds: 5, video: { width: 480, height: 854, fps: 24 }, audio: {} } }),
@@ -339,7 +343,7 @@ it('exposes the selected 480p render inputs through Loader prepare, render and t
     expect(log).toContain(JSON.stringify(bgm))
     const mux = stub.calls.find(call => call.args.includes('-stream_loop'))
     expect(mux?.args).toContain(bgm)
-    expect(mux?.args.join(' ')).toContain('[2:a]atrim=0:5.000000,volume=0.24[a1]')
+    expect(mux?.args.join(' ')).toContain('[2:a]aresample=48000,asetpts=N/SR/TB,atrim=0:5.000000,volume=0.24[a1]')
     expect(await readFile(output, 'utf8')).toBe('media')
   } finally {
     mediaFactory.mockRestore()
@@ -354,6 +358,7 @@ it('carries project subtitle and gain snapshots through Loader prepare, ASS, mux
   const video = join(root, 'source.mp4')
   const output = join(root, 'exports', 'configured.mp4')
   const stub = stubChannel([
+    renderedPictureProbe(),
     probeHandler({ [video]: { durationSeconds: 5, video: { width: 480, height: 854, fps: 24 }, audio: {} },
       [join(root, 'video', '23', 'shot_001.mp4')]: { durationSeconds: 5, video: { fps: 24 } },
       [output]: { durationSeconds: 5, video: { width: 480, height: 854, fps: 24 }, audio: {} } }),
@@ -392,8 +397,8 @@ it('carries project subtitle and gain snapshots through Loader prepare, ASS, mux
     expect(ass).toContain('Style: Default,Project font,67.518,')
     expect(ass).toContain('0,2,40,40,41,1')
     const mux = stub.calls.find(call => call.args.includes('-stream_loop'))
-    expect(mux?.args.join(' ')).toContain('[1:a]apad,atrim=0:5.000000,volume=1[a0]')
-    expect(mux?.args.join(' ')).toContain('[2:a]atrim=0:5.000000,volume=0[a1]')
+    expect(mux?.args.join(' ')).toContain('[1:a]aresample=48000,asetpts=N/SR/TB,apad,atrim=end_sample=240000,volume=1[a0]')
+    expect(mux?.args.join(' ')).toContain('[2:a]aresample=48000,asetpts=N/SR/TB,atrim=0:5.000000,volume=0[a1]')
     const log = await readFile(join(cache, 'render.log'), 'utf8')
     expect(log).toContain('"font_family":"Project font"')
     expect(log).toContain('"master_gain":1,"bgm_gain":0')

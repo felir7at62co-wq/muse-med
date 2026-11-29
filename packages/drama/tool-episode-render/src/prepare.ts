@@ -463,7 +463,7 @@ export async function prepareStagedEpisodeAudio(
  * @param manifestDocument - Optional parsed manifest from the same captured bytes as the caller.
  */
 export async function verifyPreparedSubtitleClock(srt: string, paths: EpisodePaths, timeline: Timeline,
-  stagedAudio?: (sourceAudio: string) => string, signal?: AbortSignal, manifestDocument?: object): Promise<void> {
+  stagedAudio?: (sourceAudio: string) => string, signal?: AbortSignal, manifestDocument?: unknown): Promise<void> {
   const requireMaster = timeline.delivery?.subtitle?.require_speech_coverage === true
   const readSources = async () => {
     const source = manifestDocument ?? await readJsonDocument(paths.sources, '已准备分包清单')
