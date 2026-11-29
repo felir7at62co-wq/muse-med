@@ -76,7 +76,7 @@ export function groupSpendRows(rows){
 /** Version of the rules that turn nexus rows and 剧壳 files into folders: matching, grouping and episodes. A database written under
  * other rules forgets its matches, file checks and file hashes when it opens, so the next run checks every drama again and rewrites
  * each folder it still imports. */
-export const SHELL_IMPORT_RULES=3;
+export const SHELL_IMPORT_RULES=4;
 
 /** Open the job's own small database next to the connector store.
  * @param {string} dir Connector store directory.

@@ -56,7 +56,7 @@ test('script files become episodes only when no guess is needed',()=>{
  assert.equal(planEpisodes([file('第1集\n甲\n第2集\n乙'),file('第1集\n甲\n第2集\n乙')]).episodes[0].content,'第1集\n甲');
  // An episode's summary heading directly before its script heading (「第1集｜题目」 then 「第1集」) is one episode.
  assert.deepEqual(planEpisodes([file('第1集｜开场\n甲\n第1集\n开场\n乙\n第2集\n丙')]).episodes.map(episode=>episode.content),['第1集｜开场\n甲\n第1集\n开场\n乙','第2集\n丙']);
- // An outline before the script (one line per episode, each with text after 「第N集」, no line between them) stays with the front
+ // An outline before the script (one line per episode, each with text after 「第N集」, only blank lines between them) stays with the front
  // matter in the first episode; every later episode holds only its own script, and the cast list is not appended to the last one.
  const outlined=planEpisodes([file('剧名\n分集大纲\n第1集：女主被退婚\n第2集：男主出手\n第3集：真相大白\n人物\n林夏：女主\n顾言：男主\n第1集\n正文一\n第2集\n正文二\n第3集\n正文三')]);
  assert.deepEqual(outlined.episodes.map(episode=>episode.number),[1,2,3]);
@@ -70,6 +70,11 @@ test('script files become episodes only when no guess is needed',()=>{
  assert.match(spaced.episodes[0].content,/^第1集：甲\n\n第2集：乙\n\n第1集\n正文$/);
  // Text between two such headings means body, not an outline, and the repeat refuses with its reason.
  assert.match(planEpisodes([file('第1集：甲\n说明文字\n第2集：乙\n第1集\n正文\n第2集\n正文')]).skipped,/标题出现了不止一次/);
+ // A bare heading (no text after 「第N集」) with a blank line between headings is not an outline; the run is body, so the repeat refuses.
+ assert.match(planEpisodes([file('第1集\n\n第2集\n第1集\n正文\n第2集\n正文')]).skipped,/第 1 集的标题出现了不止一次/);
+ // A line holding only spaces, a tab or an ideographic space separates outline headings exactly like an empty one.
+ const spacedWide=planEpisodes([file('第1集：甲\u3000\n\t\n第2集：乙\n第1集\n正文\n第2集\n正文')]);
+ assert.deepEqual(spacedWide.episodes.map(episode=>episode.number),[1,2]);
  assert.match(planEpisodes([file('第1集\n甲\n第3集\n丙')]).skipped,/找不到第 2 集的标题/);
  // Two whole scripts are a draft and its revision unless they cover different episodes with no gap.
  assert.match(planEpisodes([file('第1集\n初稿\n第2集\n初稿'),file('第1集\n修改稿\n第2集\n修改稿')]).skipped,/第 1、2 集重复/);

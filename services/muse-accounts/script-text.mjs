@@ -134,7 +134,8 @@ const HEADING_WITH_TEXT=/^[ \t　#*【\[]*第\s*(?:[0-9]{1,4}|[零〇一二两�
 /** The episodes of one whole script, or why they cannot be made without guessing.
  * An outline is the run of headings before the numbering first goes back down, when each of them carries text after 「第N集」 and
  * only blank lines lie between consecutive headings; it stays with the text before the script, which joins the first episode.
- * Text between two such headings means the run is episode body, not an outline, and the repeat then refuses with its reason. After it, a
+ * Text between two such headings means the run is episode body, not an outline: each heading then counts on its own, which either
+ * repeats an episode number (refused) or pairs a summary heading with the heading right after it. After it, a
  * number may appear twice only as two adjacent headings (an episode's summary heading directly before its script heading), which
  * are joined; numbers must rise with no gap (from 1 unless `fromOne` is false, for one of several scripts), since a missing heading
  * would put its text into the episode before it.
