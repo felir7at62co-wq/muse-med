@@ -17,7 +17,8 @@ const receiptSchema = z.object({
   sha256: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
 }).refine(receipt => (receipt.kind === 'video') === (receipt.media_type === 'video/mp4'),
   'Downloaded media kind must match the decoded type')
-type DownloadReceipt = z.infer<typeof receiptSchema>
+/** One saved download receipt: the source URL digest and the identity of the file it produced. */
+export type DownloadReceipt = z.infer<typeof receiptSchema>
 const candidateLimit = 100
 
 /**
@@ -39,7 +40,12 @@ function candidatePath(path: string, source: string, attempt: number): string {
   return `${path.slice(0, path.length - extension.length)}-resume-${source.slice(0, 12)}-${attempt}${extension}`
 }
 
-async function readReceipt(path: string): Promise<DownloadReceipt | undefined> {
+/**
+ * Read one download receipt.
+ * @param path - Receipt file path.
+ * @returns The receipt, or undefined when the file is absent or is not a valid receipt.
+ */
+export async function readDownloadReceipt(path: string): Promise<DownloadReceipt | undefined> {
   let text: string
   try { text = await readFile(path, 'utf8') }
   catch (error) {
@@ -53,7 +59,13 @@ async function readReceipt(path: string): Promise<DownloadReceipt | undefined> {
   return parsed.success ? parsed.data : undefined
 }
 
-async function validSavedMedia(receipt: DownloadReceipt, signal?: AbortSignal): Promise<boolean> {
+/**
+ * Whether the file a receipt names is still the file it recorded: a regular file of the same size and SHA-256.
+ * @param receipt - The saved receipt.
+ * @param signal - Caller cancellation while hashing.
+ * @returns False when the file is gone, is not a regular file, or changed.
+ */
+export async function savedMediaMatches(receipt: DownloadReceipt, signal?: AbortSignal): Promise<boolean> {
   try {
     const info = await lstat(receipt.path)
     if (!info.isFile() || info.size !== receipt.bytes) return false
@@ -88,12 +100,12 @@ export async function resumeMediaDownload(source: string, kind: MediaKind, reque
   await mkdir(dirname(requested), { recursive: true })
   return await withFileLock(receiptPath, async () => {
     signal?.throwIfAborted()
-    const prior = await readReceipt(receiptPath)
+    const prior = await readDownloadReceipt(receiptPath)
     if (prior?.source_sha256 === sourceDigest && prior.kind === kind) {
       const target = downloadedMediaPath(requested, prior.media_type)
       for (let attempt = 0; attempt < candidateLimit; attempt++) {
         if (prior.path !== candidatePath(target, sourceDigest, attempt)) continue
-        if (await validSavedMedia(prior, signal)) return result(prior, receiptPath, true)
+        if (await savedMediaMatches(prior, signal)) return result(prior, receiptPath, true)
         break
       }
     }

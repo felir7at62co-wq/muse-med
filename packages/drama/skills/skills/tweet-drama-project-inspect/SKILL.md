@@ -13,7 +13,7 @@ description: Use when 检查仿真人剧变项目完成状态、产物缺口、�
 
 1. 用 `jubian_catalog method=episodes` 核对显示集号与远端 `episode_id`，再完整分页读取 `jubian_storyboard method=list`，按卡的 `episode_id` 选出原 `storyboard_id`；集号、行序和远端 ID 不互换。分集归属缺失或冲突时保留待核对，不按任务名猜补。
 2. 已知父任务 ID 时按 ID 去重，逐个回读 `jubian_video task/subtasks` 并读完子结果分页，用子结果的 `storyboard_id` 和原卡清单核对归属；项目列表未返回已知任务时仍按原 ID 查询。`[N个分镜]`、未命名或其他命名的父任务也可能包含本卡结果。对未能核实来源的原卡调用 `jubian_video method=sources, script_id=..., storyboard_id=...`，读取已有成功来源和运行状态。
-3. 按原 `task_id` 与 `subtask_id` 的组合去重，保留原卡及可用的 `first_result_id`；同父任务的不同子结果不能合成一条。只为本次采用且已成功、归属一致、`video_url` 非空的结果调用 `jubian_media download resume=true`。沿用本集原下载路径，记录工具实际返回的 `path`、`download_receipt_path` 和 `source_sha256`；本地文件与原卡的关联以这些来源记录核对，不能只靠文件名正则统计。
+3. 按原 `task_id` 与 `subtask_id` 的组合去重，保留原卡及可用的 `first_result_id`；同父任务的不同子结果不能合成一条。只为本次采用且已成功、归属一致、`video_url` 非空的结果调用 `jubian_media download resume=true`。沿用本集原下载路径，记录工具实际返回的 `path`、`download_receipt_path` 和 `source_sha256`；本地文件与原卡的关联以这些来源记录核对，不能只靠文件名正则统计。逐集核对缺片时用 `jubian_video method=episode_downloads, script_id=..., episode_id=..., download_dir=<本集下载目录>`：它按回执和原卡来源逐卡给出已下载、缺下载、本地已变、无来源和待核，并列出未归属回执和名字对不上的文件；`complete=false` 时不能判缺片。
 
 `sources.status=none_found` 且 `complete=true` 只表示本次完整查询未发现该原卡的成功来源，不证明从未生成；`unknown`、`complete=false`、查询失败或达到上限时保留已核实来源并报告缺口，不能判为缺生成。`pending` 继续查原任务；提交超时沿原预览和 key 对账。分别报告远端已成功、本地已下载、已采用及内容已验收，补下载不授权重提生成、去字幕或转高清。
 

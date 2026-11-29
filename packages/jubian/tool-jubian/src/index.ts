@@ -81,6 +81,7 @@ import type { GenerationSessionBinding } from './generation-binding.ts'
 import { registerGenerationWatchDelivery } from './generation-watch-delivery.ts'
 import { createNativeGenerationDelivery } from './generation-watch-native-delivery.ts'
 import { resolveVideoSourceOptions } from './video-sources.ts'
+import { resolveEpisodeDownloadOptions } from './episode-downloads.ts'
 import { mountVideoRecovery, resolveVideoRecovery, type VideoRecoveryConfig } from './video-recovery-config.ts'
 export { JubianVideoRecovery, ApprovedSourceCancelled, ApprovedSourceCancellationError } from './video-recovery-service.ts'
 import { EPISODE_UI_CONFIG_GLOBAL, EpisodeUiConfig } from './episode-ui-config.ts'
@@ -110,6 +111,12 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   videoSourceResultLimit?: number
   /** Maximum JSON characters in one source result; integer 2048..1000000, default 12000. */
   videoSourceMaxResultChars?: number
+  /** Maximum cards of one episode reconciled against local downloads; integer 1..500, default 100. */
+  episodeDownloadCardLimit?: number
+  /** Maximum folder entries visited for download receipts; integer 1..100000, default 5000. */
+  episodeDownloadScanEntryLimit?: number
+  /** Maximum folder depth searched for download receipts; integer 0..16, default 4. */
+  episodeDownloadScanDepth?: number
   /** Optional literal-term findings in free edit previews and video preparation; never blocks execution. */
   promptRiskReview?: PromptRiskReviewConfig
   /** Enable conversation-owned video choices; defaults to false outside Muse. */
@@ -575,7 +582,7 @@ function guarded<A = MethodArgs>(
 
 const QA_READ_METHODS = {
   jubian_asset: new Set(['get', 'list', 'materials', 'generated_image']),
-  jubian_video: new Set(['task', 'tasks', 'subtasks', 'sources', 'unresolved']),
+  jubian_video: new Set(['task', 'tasks', 'subtasks', 'sources', 'episode_downloads', 'unresolved']),
 } as const
 
 function videoOperationArguments(input: MethodArgs): MethodArgs {
@@ -736,6 +743,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const assetRegistrationScan = resolveAssetRegistrationScanOptions(config)
   const assetNameLimit = resolveAssetNameLimit(config)
   const videoSources = resolveVideoSourceOptions(config)
+  const episodeDownloads = resolveEpisodeDownloadOptions(config)
   ctx.plugin(JubianToken)
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
   // Resolved once, here, so a blank separator or series label fails the mount
@@ -1503,7 +1511,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
 
   registerJubianTool(defineTool({
     name: 'jubian_video',
-    description: '剧变（Jubian）视频任务查询与图片生成。task/tasks/subtasks/sources 只读'
+    description: '剧变（Jubian）视频任务查询与图片生成。task/tasks/subtasks/sources/episode_downloads 只读'
       + '。提取或复用已有视频时，先 sources(script_id,storyboard_id) 查询原卡已生成来源；返回原任务、成片、运行状态与查询完整性，不要求与当前模型配置一致。'
       + '任务分页只说明本页状态，complete=false 或 unknown 不能推断没有成片；缺声线不等于授权重新生成。'
       + 'tasks 默认不按任务类型筛选；显式 task_type 只查该类型，total_verified/complete 仅对应返回的 scope，'
@@ -1553,14 +1561,17 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + WRITE_NOTE,
     parameters: {
       method: { type: 'string', required: true,
-        enum: ['task', 'tasks', 'subtasks', 'sources', 'unresolved', 'image_generate', 'image_generate_batch', 'upscale', 'retry'],
+        enum: ['task', 'tasks', 'subtasks', 'sources', 'episode_downloads', 'unresolved', 'image_generate', 'image_generate_batch', 'upscale', 'retry'],
         description: 'task=单个任务（含 cost 观测）；tasks=默认全部类型的项目任务分页（带查询范围、完整性与下一页）；'
           + 'sources=按 script_id 与 storyboard_id 只读查询已有成片来源，供下载、提取和复用；不生成；'
+          + 'episode_downloads=按 script_id、episode_id 与本地 download_dir 只读逐集对账：每张卡的已核实来源对照 jubian_media download resume=true 留下的回执，给出已下载、缺下载、本地已变、无来源与待核，并列出未归属回执和名字对不上的文件；不按文件名计数；'
           + 'subtasks=分页对象 subtasks，按 subtasks.rows 展开合并任务，使用子结果 storyboard_id 归卡；无该字段时按原卡查 sources 核实归属；'
           + 'unresolved=只读本地账本，列出没有确定结果的写入（进程重启后先做这一步，按返回的 next 逐笔对账，不要换 key 重发）；'
           + 'image_generate=生成一张图片（计费）；image_generate_batch=校验后有界并发生成多张图片（逐项计费）；'
           + 'upscale=转高清（计费、异步）；retry=重试终止失败且未计费的任务。' },
       task_id: ARGS.task_id, script_id: ARGS.script_id, storyboard_id: ARGS.storyboard_id,
+      episode_id: { type: 'integer', description: 'episode_downloads 必填：项目内的远端分集 ID；先读 jubian_catalog episodes，不是集号。' },
+      download_dir: { type: 'string', description: 'episode_downloads 必填：本集下载所在的本地绝对路径，读取其中（含子文件夹）的下载回执。' },
       task_type: { type: 'integer', description: '仅 tasks 可选：按提供方正整数任务类型筛选，如 1=生成、10=去字幕、20=转高清；省略查询全部类型。' },
       page_num: ARGS.page_num, page_size: ARGS.page_size,
       delivery_resolution: ARGS.delivery_resolution,
@@ -1591,7 +1602,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           return await bridge.prepareGeneration(exec.agent.session,
             characterReferenceGenerationRequest(input), exec.signal)
         })()
-      return await videoMethod(client, ledger, input, { image: image(), imageBatch, imageReferenceScan, videoSources,
+      return await videoMethod(client, ledger, input, { image: image(), imageBatch, imageReferenceScan, videoSources, episodeDownloads,
         signal: exec.signal, naming,
         ...(characterReferenceGeneration === undefined ? {} : { characterReferenceGeneration }) })
     })(args),

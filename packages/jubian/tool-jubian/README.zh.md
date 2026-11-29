@@ -69,6 +69,8 @@ Muse 自有批量制作通过导出的 `productionRows`、`readProductionLibrary
 
 来源查询使用 `videoSourcePageSize`（100）、`videoSourcePageLimit`（20）、`videoSourceTaskLimit`（50）、`videoSourceResultLimit`（20），四项范围均为 1–100；`videoSourceMaxResultChars` 默认将完整结果限制为 12000 个 JSON 字符，范围 2048–1000000。达到限制时保留能容纳的已核实记录，删除整行而不截断 URL，并明确覆盖不完整。来源查询或缺少声线样本不会发起付费请求。新用户消息不再自动追加提取或复用提示；历史提示仍作为已保存的普通上下文保留。
 
+`jubian_video episode_downloads` 只读地把一集和本地下载对账：读完项目全部分镜卡分页，按给定的远端 `episode_id` 选出本集卡，逐卡按上文查询来源，再扫描绝对路径 `download_dir`（含子文件夹，不跟随链接）里 `jubian_media download resume=true` 留下的回执。只有回执的 `source_sha256` 等于该卡某个已核实来源 URL 的 SHA-256，文件才归这张卡；文件名不参与归属和计数。每张卡标为 `downloaded`、`changed`（只有文件已丢失或被改过的回执）、`not_downloaded`、`no_source`（完整查询未找到来源）或 `unknown`；结果还列出本集没有卡认领的回执，以及名字和所属卡对不上、但仍按回执归属的文件。`episodeDownloadCardLimit`（100，1–500）、`episodeDownloadScanEntryLimit`（5000，1–100000）和 `episodeDownloadScanDepth`（4，0–16）限制工作量；达到限制或来源查询不完整时 `complete: false`，不能据此判定缺片。
+
 正式的托管人物引用 `character_reference` 只用于 `image_generate`。为兼容自动填充可选字段的调用方，`task`、`tasks`、`subtasks`、`sources` 和 `unresolved` 会忽略五项身份字符串均为空、`authorization_version` 为 `0` 或 `1` 的占位对象。上述只读方法收到其他引用时，会在访问剧变前拒绝调用。
 
 ### 会话视频模型选择

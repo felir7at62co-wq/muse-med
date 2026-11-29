@@ -3,7 +3,8 @@
  * wrote was rewritten by another session or program.
  *
  * Every file a file tool reads or writes is copied into one directory per session working directory
- * under `root` (deduplicated, `keepVersions` per file, `maxStoreBytes` per directory), outside the
+ * under `root` (deduplicated, `keepVersions` per file, `maxStoreBytes` per directory and `maxTotalBytes`
+ * for all of them together), outside the
  * workspace so listings, git and change summaries never see it, including the content just before a tool
  * overwrites it. File-tool writes are journaled under the writing session. A change found while one
  * or more shell or code calls (`shellTools`) are running is journaled under those sessions; any other
@@ -22,7 +23,7 @@ import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import type { FsObservation, FsTarget } from '@deepseek-ai/dsh-fs'
 import type { Session, UserMessage } from '@deepseek-ai/dsh-session'
 import type { PostToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
-import { FileHistoryStore, fileSignature } from './file-history-store.ts'
+import { FileHistoryBudget, FileHistoryStore, fileSignature } from './file-history-store.ts'
 import type { FileWriter } from './file-history-store.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -46,6 +47,8 @@ export interface Config {
   keepVersions?: number
   /** Bytes one history directory may use; the oldest copies go first. */
   maxStoreBytes?: number
+  /** Bytes all history directories under `root` may use together; the oldest copies anywhere go first. */
+  maxTotalBytes?: number
   /** Larger files are journaled but not copied. Must not exceed `maxStoreBytes`. */
   maxFileBytes?: number
   /** Tools that run commands or code able to write files without the file tools. */
@@ -59,6 +62,7 @@ export const Config: z<Config> = z.object({
   root: z.string(),
   keepVersions: z.natural().min(1).default(20),
   maxStoreBytes: z.natural().min(1).default(1024 * 1024 * 1024),
+  maxTotalBytes: z.natural().min(1).default(5 * 1024 * 1024 * 1024),
   maxFileBytes: z.natural().min(1).default(16 * 1024 * 1024),
   shellTools: z.array(z.string()).default(['bash', 'pwsh', 'run_code']),
   maxTrackedFiles: z.natural().min(1).default(2000),
@@ -127,11 +131,13 @@ export function noticeLine(file: string, writer: FileWriter, at: number, copy: s
  */
 export function apply(ctx: Context, config: Omit<Required<Config>, 'root'> & Pick<Config, 'root'>): void {
   if (config.maxFileBytes > config.maxStoreBytes) throw new Error('muse-file-history: maxFileBytes must not exceed maxStoreBytes')
+  if (config.maxStoreBytes > config.maxTotalBytes) throw new Error('muse-file-history: maxStoreBytes must not exceed maxTotalBytes')
   if (config.root === undefined) return
   const historyRoot = config.root
   if (!isAbsolute(historyRoot)) throw new Error(`muse-file-history: root must be an absolute path, got ${JSON.stringify(config.root)}`)
   const limits = { keepVersions: config.keepVersions, maxStoreBytes: config.maxStoreBytes, maxFileBytes: config.maxFileBytes }
   const shellTools = new Set(config.shellTools)
+  const budget = new FileHistoryBudget(historyRoot, config.maxTotalBytes)
   const stores = new Map<string, FileHistoryStore>()
   const sessions = new WeakMap<Session, SessionState>()
   const parents = new Map<string, string | undefined>()
@@ -153,7 +159,7 @@ export function apply(ctx: Context, config: Omit<Required<Config>, 'root'> & Pic
     const root = join(historyRoot, `${basename(cwd) || 'root'}-${createHash('sha256').update(cwd).digest('hex').slice(0, 16)}`)
     let store = stores.get(root)
     if (store === undefined) {
-      store = new FileHistoryStore(root, limits)
+      store = new FileHistoryStore(root, limits, budget)
       stores.set(root, store)
     }
     parents.set(session.id, session.header.parentSession)

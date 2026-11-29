@@ -62,6 +62,108 @@ export async function fileSignature(path: string): Promise<string | undefined> {
   }
 }
 
+interface CopyRecord {
+  readonly path: string
+  readonly name: string
+  readonly size: number
+}
+
+/** Every copy directly under `<directory>/files/<file key>/`. */
+async function copiesUnder(directory: string): Promise<CopyRecord[]> {
+  const files = join(directory, 'files')
+  let keys: string[]
+  try {
+    keys = await readdir(files)
+  } catch (error) {
+    if (isMissing(error)) return []
+    throw error
+  }
+  const found: CopyRecord[] = []
+  for (const key of keys) {
+    let names: string[]
+    try {
+      names = (await readdir(join(files, key))).filter(name => name.endsWith(COPY_SUFFIX) && !name.startsWith('.'))
+    } catch (error) {
+      if (isMissing(error)) continue
+      throw error
+    }
+    for (const name of names) {
+      try {
+        found.push({ path: join(files, key, name), name, size: (await stat(join(files, key, name))).size })
+      } catch (error) {
+        if (!isMissing(error)) throw error
+      }
+    }
+  }
+  return found
+}
+
+/**
+ * The bytes all history directories under one root may use together. The first charge scans the
+ * root once; later writes and deletions in this process update the count, and copies another process
+ * writes under the same root count from this process's next start.
+ */
+export class FileHistoryBudget {
+  private copies: CopyRecord[] | undefined
+  private usedBytes = 0
+  private queue: Promise<unknown> = Promise.resolve()
+
+  /**
+   * @param root - absolute directory holding one history directory per working directory.
+   * @param maxTotalBytes - bytes all of them may use; the oldest copies anywhere under the root go first.
+   */
+  constructor(readonly root: string, private readonly maxTotalBytes: number) {}
+
+  /**
+   * Count a new copy and delete the oldest copies under the root, never `keep`, until the total fits.
+   * @param copy - the copy just written.
+   * @returns the copies deleted.
+   */
+  charge(copy: CopyRecord): Promise<readonly string[]> {
+    const result = this.queue.then(async () => {
+      if (this.copies === undefined) {
+        const directories = await readdir(this.root).catch((error: unknown) => {
+          if (isMissing(error)) return []
+          throw error
+        })
+        const found: CopyRecord[] = []
+        for (const directory of directories) found.push(...await copiesUnder(join(this.root, directory)))
+        this.copies = found.sort((a, b) => a.name.localeCompare(b.name))
+        this.usedBytes = found.reduce((total, record) => total + record.size, 0)
+      }
+      if (!this.copies.some(record => record.path === copy.path)) {
+        const at = this.copies.findIndex(record => record.name.localeCompare(copy.name) > 0)
+        this.copies.splice(at === -1 ? this.copies.length : at, 0, copy)
+        this.usedBytes += copy.size
+      }
+      const deleted: string[] = []
+      for (const record of [...this.copies]) {
+        if (this.usedBytes <= this.maxTotalBytes) break
+        if (record.path === copy.path) continue
+        await rm(record.path, { force: true })
+        this.forget(record.path)
+        deleted.push(record.path)
+      }
+      return deleted
+    })
+    this.queue = result.catch(() => undefined)
+    return result
+  }
+
+  /**
+   * Stop counting a copy a history directory deleted itself.
+   * @param path - absolute path of the deleted copy.
+   */
+  forget(path: string): void {
+    if (this.copies === undefined) return
+    const index = this.copies.findIndex(record => record.path === path)
+    const record = this.copies[index]
+    if (record === undefined) return
+    this.usedBytes = Math.max(0, this.usedBytes - record.size)
+    this.copies.splice(index, 1)
+  }
+}
+
 /** One history directory. Operations on it run one at a time through {@link FileHistoryStore.run}. */
 export class FileHistoryStore {
   private usedBytes: number | undefined
@@ -70,8 +172,9 @@ export class FileHistoryStore {
   /**
    * @param root - absolute history directory; created on first write.
    * @param limits - retention limits.
+   * @param budget - the limit this directory shares with the other history directories under the same root.
    */
-  constructor(readonly root: string, private readonly limits: FileHistoryLimits) {}
+  constructor(readonly root: string, private readonly limits: FileHistoryLimits, private readonly budget?: FileHistoryBudget) {}
 
   /**
    * Run one task after every task queued before it.
@@ -122,6 +225,11 @@ export class FileHistoryStore {
     const expired = [...copies, name].slice(0, Math.max(0, copies.length + 1 - this.limits.keepVersions))
     for (const old of expired) await this.remove(join(directory, old))
     if (this.usedBytes > this.limits.maxStoreBytes) await this.trimStore(join(directory, name))
+    if (this.budget !== undefined) {
+      const deleted = await this.budget.charge({ path: join(directory, name), name, size: bytes.length })
+      // The shared limit deleted copies here; count this directory again before its next write.
+      if (deleted.some(path => path.startsWith(`${this.root}/`))) this.usedBytes = undefined
+    }
     return this.relative(directory, name)
   }
 
@@ -206,35 +314,11 @@ export class FileHistoryStore {
     }
     await rm(path, { force: true })
     this.usedBytes = Math.max(0, (this.usedBytes ?? 0) - size)
+    this.budget?.forget(path)
   }
 
-  private async allCopies(): Promise<Array<{ path: string; name: string; size: number }>> {
-    const files = join(this.root, 'files')
-    let directories: string[]
-    try {
-      directories = await readdir(files)
-    } catch (error) {
-      if (isMissing(error)) return []
-      throw error
-    }
-    const found: Array<{ path: string; name: string; size: number }> = []
-    for (const directory of directories) {
-      let names: string[]
-      try {
-        names = await this.copies(join(files, directory))
-      } catch (error) {
-        if (isMissing(error)) continue
-        throw error
-      }
-      for (const name of names) {
-        try {
-          found.push({ path: join(files, directory, name), name, size: (await stat(join(files, directory, name))).size })
-        } catch (error) {
-          if (!isMissing(error)) throw error
-        }
-      }
-    }
-    return found
+  private allCopies(): Promise<CopyRecord[]> {
+    return copiesUnder(this.root)
   }
 
   private async ensureUsage(): Promise<void> {
