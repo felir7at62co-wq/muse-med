@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
@@ -28,6 +28,8 @@ describe('CI workflow', () => {
       expect(check).toBeGreaterThan(build)
       expect(steps[check]).not.toHaveProperty('continue-on-error')
       expect(steps[check]?.run).toBe('node --import tsx/esm --import ./third_party/plugins/ds-bot/test/harness-resolve.mjs --test third_party/plugins/ds-bot/test/browser-channel.test.js third_party/plugins/ds-bot/test/update-drain.test.js')
+      expect(existsSync(join(root, 'third_party/plugins/ds-bot/test/browser-channel.test.js'))).toBe(true)
+      expect(existsSync(join(root, 'third_party/plugins/ds-bot/test/update-drain.test.js'))).toBe(true)
     })
 
   it.each([
@@ -98,6 +100,22 @@ describe('CI workflow', () => {
     const modelCheck = steps.find(step => step.name === 'Check model relay behavior')
     const voiceCheck = steps.find(step => step.name === 'Check shared voice reservation and replacement')
     const packagingCheck = steps.find(step => step.name === 'Check packaging behavior')
+    const botCheck = steps.find(step => step.name === 'Check built-in Bot memory, shutdown and packaging policy')
+    if (typeof botCheck?.run !== 'string') throw new TypeError('Muse packaging requires Bot source checks')
+    expect(botCheck).not.toHaveProperty('continue-on-error')
+    const botTests = botCheck.run.match(/third_party\/plugins\/\S+\.test\.(?:mjs|js)/gu) ?? []
+    expect(botTests).toEqual(
+      expect.arrayContaining([
+        'third_party/plugins/ds-bot/test/agent-preset.test.js',
+        'third_party/plugins/ds-bot/test/browser-handoff.test.js',
+        'third_party/plugins/ds-bot/test/agents.test.js',
+        'third_party/plugins/ds-bot/test/scoped-tools-creation.test.js',
+        'third_party/plugins/ds-bot/test/update-check-default.test.js',
+      ]),
+    )
+    for (const path of botTests) {
+      expect(existsSync(join(root, path)), path).toBe(true)
+    }
     const macPrewarm = steps.find(step => step.name === 'Prewarm locked Mac media sources')
     expect(modelCheck?.run).toBe('node --test services/muse-accounts/desktop-models.test.mjs services/muse-accounts/model-relay.test.mjs services/muse-accounts/global-models.test.mjs services/muse-accounts/selected-models.test.mjs services/muse-accounts/prepare-selected-models.test.mjs')
     expect(packagingCheck?.run).toMatch(/^pnpm exec vitest run /)

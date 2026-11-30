@@ -228,10 +228,19 @@
     },
     {
       "name": "list_bots",
-      "description": "List every Bot on the user's team with its role, what it does and what it is doing right now, and the group chats you can see.",
+      "description": "List every Bot on the user's team with its role, what it does and what it is doing right now, and the group chats you can see. Give bot or group to list only that Bot or that group's members; with both, the Bot must be in the group.",
       "parameters": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "bot": {
+            "type": "string",
+            "description": "Exact name of one Bot to list, with the group chats you can see that it is in"
+          },
+          "group": {
+            "type": "string",
+            "description": "Exact group chat name: list only its members and that group"
+          }
+        }
       }
     },
     {
@@ -294,7 +303,7 @@
           },
           "scope": {
             "type": "string",
-            "description": "Omit for yours, the team's, and in a group chat the group's; \"own\", \"group\", \"team\", or a Bot's name (Main Bots; private Bots may read public Bots)"
+            "description": "Omit for yours, the team's, and in a group chat the group's; \"own\", \"group\", \"team\", or a Bot's name to read that Bot's memory, unless it is private"
           }
         }
       }
@@ -315,7 +324,19 @@
           },
           "topic": {
             "type": "string",
-            "description": "A topic for methods not every conversation needs, such as \"source-checks\" or \"export\"; omit for MEMORY.md, which every conversation reads"
+            "description": "A topic for details not every conversation needs, such as \"travel\" or \"project-x\"; omit for MEMORY.md, which every conversation reads"
+          },
+          "until": {
+            "type": "string",
+            "description": "The day this stops holding, YYYY-MM-DD, for a temporary arrangement or a plan with an end. After it the entry no longer shows"
+          },
+          "pin": {
+            "type": "boolean",
+            "description": "True only when the user says to always keep this. A pinned entry is never moved or changed automatically"
+          },
+          "always": {
+            "type": "boolean",
+            "description": "With scope \"team\": true only when the user says every Bot must always know this, so it goes in what every Bot reads in every conversation. Also required when replacing a team entry that every conversation reads. Other new entries wait where any Bot can find them with recall"
           },
           "scope": {
             "type": "string",

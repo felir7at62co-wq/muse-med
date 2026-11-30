@@ -217,7 +217,7 @@ it('paints the avatar rail and its drawer at narrow widths and releases the Bot 
     for (const platform of ['web', 'darwin', 'windows'] as const) {
       for (const colorScheme of ['light', 'dark'] as const) {
         const page = await browser.newPage({
-          viewport: { width: 1280, height: 800 }, locale: 'en-US', colorScheme, reducedMotion: 'reduce',
+          viewport: { width: 1280, height: 800 }, locale: 'en-US', colorScheme, reducedMotion: 'reduce', hasTouch: true,
         })
         try {
           await markPlatform(page, platform)
@@ -230,6 +230,9 @@ it('paints the avatar rail and its drawer at narrow widths and releases the Bot 
           expect(wide.botHit).toBe(true)
           expect(wide.native?.width ?? 2).toBeLessThanOrEqual(1)
           expect(wide.pageWidth).toBe(wide.viewportWidth)
+          await page.locator('.bt-leftcol [data-bot-id="chief"]').click()
+          expect(await page.locator('html').getAttribute('data-fixture-bot-selected')).toBe('chief')
+          await waitForColumn(page, 'open', 280)
 
           await page.setViewportSize({ width: 390, height: 600 })
           await waitForColumn(page, 'rail', 88)
@@ -242,8 +245,8 @@ it('paints the avatar rail and its drawer at narrow widths and releases the Bot 
           await dragColumn(page, 300)
           await waitForColumn(page, 'drawer', 300, 88)
           const drawer = await geometry(page)
-          await page.locator('.bt-leftcol[data-left="drawer"] [data-bot-id="chief"]').click()
-          expect(await page.locator('html').getAttribute('data-fixture-bot-selected')).toBe('chief')
+          await page.locator('.bt-leftcol[data-left="drawer"] [data-bot-id="writer-23"]').tap()
+          expect(await page.locator('html').getAttribute('data-fixture-bot-selected')).toBe('writer-23')
           await waitForColumn(page, 'rail', 88)
 
           await page.getByRole('button', { name: 'Leave fixture Bot mode', exact: true }).click()

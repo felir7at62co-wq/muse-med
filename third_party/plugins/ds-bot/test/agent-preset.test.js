@@ -98,6 +98,14 @@ test('without a usable standard preset a Bot Session keeps DSH\'s default', asyn
   }
 })
 
+test('a missing product preset refuses to start a Bot on the standard preset', async (t) => {
+  const { rt, created, stop } = start({ presets: [{ id: 'standard' }], config: { agentPreset: 'short-drama' } })
+  t.after(stop)
+  await rt.load()
+  await assert.rejects(rt.createSession('Muse'), /"short-drama" preset is not available/)
+  assert.deepEqual(created, [])
+})
+
 // Muse: every Bot conversation runs on the product preset; a group's relay Session stays on
 // `standard` only where the host still starts Sessions on it.
 test('a group\'s relay Session runs on the product preset where the host keeps standard for existing Sessions', async (t) => {

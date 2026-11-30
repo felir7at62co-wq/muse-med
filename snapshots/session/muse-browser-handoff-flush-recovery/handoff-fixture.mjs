@@ -53,6 +53,7 @@ export function apply(ctx) {
     load: async () => state,
     refresh: async () => {},
     readOnly: () => undefined,
+    phoneServe: () => {},
     botOf: id => state.bots[id],
     chatOf: id => state.bots[id]?.sessionId,
     async ensureCapabilities(sessionId) {

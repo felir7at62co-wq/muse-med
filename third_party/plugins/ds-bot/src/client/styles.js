@@ -1182,9 +1182,18 @@ body[data-ds-dark-theme] .bt-theme-chip i{background:var(--da)}
 .bt-settings-scroll{padding-bottom:calc(24px + env(safe-area-inset-bottom,0px))}
 .bt-voice-bar{padding-bottom:calc(32px + env(safe-area-inset-bottom,0px))}
 .bt-exchange .bt-dialog-foot{padding-bottom:calc(28px + env(safe-area-inset-bottom,0px))}
+body:has(>#muse-desktop-context){padding-top:calc(36px + env(safe-area-inset-top,0px))!important}
+body>#muse-desktop-context{top:env(safe-area-inset-top,0px)}
+body:has(>#muse-desktop-context) :is(.bt-leftcol,.bt-pane,.bt-panel){top:calc(36px + env(safe-area-inset-top,0px))}
+body:has(>#muse-desktop-context) .bt-title-toggle{top:calc(42px + env(safe-area-inset-top,0px))}
 /* iOS zooms the whole page on focused inputs under 16px. */
 @media (max-width:640px) and (pointer:coarse){
   .bt-input,.bt-bs-input,.bt-browser-address input,.bt-folder-input,.bt-secret-input,.bt-q-input,.bt-to input,.bt-palette-head input,.bt-mem-input{font-size:16px}
+  .bt-q-opt,.bt-q-submit,.bt-q-btn,.bt-q-x{min-height:44px}
+  .bt-q-submit,.bt-q-btn,.bt-q-x{min-width:44px}
+  .bt-q-inline .bt-q{max-width:100%}
+  .bt-q-dock{max-height:min(440px,52vh);max-height:min(440px,52dvh);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+  .bt-q-dock>.bt-q{flex-shrink:0}
 }
 @media (prefers-reduced-motion:reduce){:root{--bt-fx-blur-2:none;--bt-fx-blur-3:none;--bt-fx-blur-4:none;--bt-fx-blur-5:none;--bt-fx-blur-6:none}}
 body[data-bt-effects=reduced],body[data-bt-effects=off]{--dsw-menu-backdrop-filter:none;--dsw-mask-blur:none;--dsw-specific-menu:var(--bt-main);--dsw-menu-surface-fill:var(--bt-main);--bt-glass-bg:var(--bt-card);--bt-fx-blur-2:none;--bt-fx-blur-3:none;--bt-fx-blur-4:none;--bt-fx-blur-5:none;--bt-fx-blur-6:none}

@@ -819,7 +819,7 @@ export function install(rt) {
           const clientId = typeof body.clientId === 'string' ? body.clientId.slice(0, 100) : ''
           if (clientId === '') return fail('A browser poll needs a clientId', 'bot/invalid')
           await rt.load()
-          const requests = await rt.browserChannel.wait(clientId, rt.browserOpen(body.open))
+          const requests = await rt.browserChannel.wait(clientId, rt.browserOpen(body.open), signal)
           return ok({ requests, holds: rt.browserChannel.holdSnapshot() })
         }
         case 'browser-result':
@@ -843,26 +843,34 @@ export function install(rt) {
           if (rt.browserChannel === undefined) return fail('Bot browsers are off on this host', 'bot/browser-off')
           await rt.load()
           const botId = String(body.botId ?? '')
-          if (!rt.botOf(botId)) return fail('Unknown Bot', 'bot/not-found')
+          const bot = rt.botOf(botId)
+          if (bot === undefined) return fail('Unknown Bot', 'bot/not-found')
           if (body.outcome !== undefined && !['done', 'skip', 'returned'].includes(body.outcome)) return fail('Nothing to send', 'bot/invalid')
           const hold = rt.browserChannel.holdOf(botId)
           if (hold === null) return fail('This browser is not held', 'bot/forbidden')
           if (body.callId !== undefined && body.callId !== hold.callId) return fail('This handoff is no longer open', 'bot/stale')
-          // Claim the hold before queueing so a second answer is refused.
+          if (hold.callId === undefined) {
+            rt.browserChannel.setHold(botId, null)
+            return ok(true)
+          }
+          // Answer the thread that raised the handoff, even when it now has a new part.
+          const targetSession = owner => threadCurrentOfPart(owner, hold.sessionId) ?? rt.chatOf(botId)
+          const sessionId = targetSession(bot)
+          const reply = handoffReply(hold, body.outcome)
+          await rt.ensureCapabilities(sessionId)
+          const agent = await rt.resolveAgent(sessionId)
+          const currentBot = rt.botOf(botId)
+          if (rt.browserChannel.holdOf(botId) !== hold || currentBot === undefined || targetSession(currentBot) !== sessionId) {
+            return fail('This handoff is no longer open', 'bot/stale')
+          }
+          // Dispatch may throw after inbox admission; this claim must never be restored.
           rt.browserChannel.setHold(botId, null)
-          if (hold.callId === undefined) return ok(true)
           try {
-            // The answer goes back to the thread that raised the handoff: a background
-            // part the user was not reading must not be answered in the foreground chat.
-            const sessionId = threadCurrentOfPart(rt.botOf(botId), hold.sessionId) ?? rt.chatOf(botId)
-            const reply = handoffReply(hold, body.outcome)
-            await rt.ensureCapabilities(sessionId)
-            const agent = await rt.resolveAgent(sessionId)
             agent.followup(createUserMessage({ content: [{ type: 'text', text: reply.text }], source: reply.source }))
             await ctx.sessions.flush(agent.session)
-          } catch (error) {
-            if (rt.browserChannel.holdOf(botId) === null) rt.browserChannel.setHold(botId, hold)
-            throw error
+          } catch (cause) {
+            throw Object.assign(new Error('The browser handoff answer may already be queued; saving is unconfirmed. Check the conversation before sending another request.', { cause }),
+              { code: 'bot/handoff-unconfirmed' })
           }
           return ok(true)
         }
@@ -934,7 +942,10 @@ export function install(rt) {
     } catch (error) {
       const code = errorCode(error)
       const message = error?.message ?? String(error)
-      if (code === 'bot/internal') rt.noteFailure({ source: 'api', text: `${endpoint}: ${message}`, code: error?.code ?? error?.name, stack: error?.stack })
+      if (code === 'bot/internal' || code === 'bot/handoff-unconfirmed') {
+        const detail = code === 'bot/handoff-unconfirmed' ? error.cause : error
+        rt.noteFailure({ source: 'api', text: `${endpoint}: ${detail?.message ?? String(detail)}`, code: detail?.code ?? detail?.name, stack: detail?.stack })
+      }
       return fail(message, code)
     }
   }
