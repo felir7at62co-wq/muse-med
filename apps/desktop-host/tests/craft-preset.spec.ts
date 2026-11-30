@@ -217,6 +217,13 @@ it('gives the lean preset a data-first 换梗 skill and a refine skill that clea
   expect(retrope?.content).toMatch(/`drama_spend_query` 按剧名查原剧和同题材剧.*不当成没人看/su)
   expect(retrope?.content).toMatch(/用 ask_user_question 弹一张卡问一次.*「按这个写」「我要改」/su)
   expect(retrope?.content).toMatch(/台词全部按新人物重写.*不沿用原句换几个词/su)
+  // 2026-11-30 owner decisions: a self-made drama runs 800–1000 characters an episode and may re-split the original's episodes;
+  // long series are outlined first, signature props are replaced, and the finished draft is measured against its base.
+  expect(retrope?.content).toMatch(/时间统一写北京时间，工具给的是世界时.*就加 8 小时/su)
+  expect(retrope?.content).toMatch(/超过 10 集时先按看点表写《分集大纲》.*约 10 集一份分给子代理/su)
+  expect(retrope?.content).toMatch(/做自制剧时每集 800–1000 个汉字，集界可以和原集不同/u)
+  expect(retrope?.content).toMatch(/标志性设定（认亲信物、胎记、标志道具这类）换成新题材里的东西/u)
+  expect(retrope?.content).toMatch(/`episode_check` 把新稿和原文比一遍.*`source_paths` 给原文对应范围.*▲行的重合比例明显高于台词.*写进《换梗说明》/su)
   const refine = skills.get('muse-script-refine')
   expect(refine?.description).toMatch(/换梗、二创用 muse-retrope/u)
   expect(refine?.content).toMatch(/## 转写稿先处理这几样.*只留第一次出场或明显变化时的一句.*泛称.*能从本集或前后集认出是谁就写名字.*衣着、配饰前后集不一致：放过，不问/su)

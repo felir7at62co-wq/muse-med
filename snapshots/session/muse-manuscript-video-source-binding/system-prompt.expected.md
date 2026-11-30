@@ -143,9 +143,9 @@ interface ToolArgsMap {
     /** Max wait in milliseconds with wait: true. Defaults to and is capped by configuration. */
     timeout_ms?: number;
   } & Record<string, JsonValue>;
-  /** 支持Word/Markdown/文本。snapshot保留完整原件，history查历史；不自动选当前稿。notes用source_paths保留Word批注原文、旧稿定位及本轮完整真人要求，后续精修和独立审校可恢复；仅保留，不宣称批注已解决。materials读取显式current、reference和candidate正文。continuity使用当前模型在独立只读会话检查所选正文、所存要求和批注，返回原句及未知项，不自动改稿。cross_episode针对有可靠集标题的合并稿逐对核对完整相邻集的因果、人物知情、道具数值和尾钩承接，要求两边原句，明确未读边界；所选正文在材料上限内可一次提交，集界超出单个审校上限时自动按相邻集分段并行核对并合并为一个结果，合并稿超出材料上限时才按集分批；分散单集须先明确合并，不按文件名猜顺序。repeat_scan只扫描实际当前稿或候选稿内部的字面重复候选，不比较原稿与候选的相同段落；coverage不完整时不能称零重复。transcript_coverage按transcript_sources逐集把稿件与该集ASR的output_json、可选video_ocr原始JSON逐字对齐，统计按序／错序／未写入的ASR段、无来源或仅画面文字的台词、新增措辞、与画面文字不同的字和最后有来源台词之后的行；ASR带speaker_id时按音色分组列出说话人与同组多数不一致的台词（speaker_voice_conflicts，回原片看帧确认），与画面文字不同处同列ASR原文；给characters或共享人物表文件characters_path时列出表外说话人和已知错写。只计量，查不出同音字，不拦截交付。repetitions独立阅读完整选区，逐条判断字面候选并查换词重演，区分回忆、短接续与新信息，不自动删稿。source_fidelity用video_sources明确原片时间、缓存帧和目标正文行，在独立图像会话逐图及逐ASR段核对对应、遗漏、错误归属和事件顺序；返回video_source_review，只限抽样原帧与保存ASR，不称听过原音、身份或同源已验证。delivery按实际核对范围或草稿交付，将files[].label原样用作present描述；视频来源交付设source_mode:video并给video_dir，程序逐集查剧本格式与看帧记录、按事实生成标签，格式问题和看帧缺口写在标签与video_check里，按所列逐条改正；标目标完成时会列出仍缺的整剧Word、看帧或transcript_coverage；声明和呈现前后复验已采用的来源、稿件和所存要求，源疑点不能用普通文字审校清除。文件或所存要求变化需重新核验。compare/status对照返稿，review检查候选是否保留返稿修改，measure只统计同范围文字量，这些动作不作语义审校。 */
+  /** 支持Word/Markdown/文本。snapshot保留完整原件，history查历史；不自动选当前稿。notes用source_paths保留Word批注原文、旧稿定位及本轮完整真人要求，后续精修和独立审校可恢复；仅保留，不宣称批注已解决。materials读取显式current、reference和candidate正文。continuity使用当前模型在独立只读会话检查所选正文、所存要求和批注，返回原句及未知项，不自动改稿。cross_episode针对有可靠集标题的合并稿逐对核对完整相邻集的因果、人物知情、道具数值和尾钩承接，要求两边原句，明确未读边界；所选正文在材料上限内可一次提交，集界超出单个审校上限时自动按相邻集分段并行核对并合并为一个结果，合并稿超出材料上限时才按集分批；分散单集须先明确合并，不按文件名猜顺序。repeat_scan只扫描实际当前稿或候选稿内部的字面重复候选，不比较原稿与候选的相同段落；coverage不完整时不能称零重复。transcript_coverage按transcript_sources逐集把稿件与该集ASR的output_json、可选video_ocr原始JSON逐字对齐，统计按序／错序／未写入的ASR段、无来源或仅画面文字的台词、新增措辞、与画面文字不同的字和最后有来源台词之后的行；ASR带speaker_id时按音色分组列出说话人与同组多数不一致的台词（speaker_voice_conflicts，回原片看帧确认），与画面文字不同处同列ASR原文；给characters或共享人物表文件characters_path时列出表外说话人和已知错写。只计量，查不出同音字，不拦截交付。repetitions独立阅读完整选区，逐条判断字面候选并查换词重演，区分回忆、短接续与新信息，不自动删稿。source_fidelity用video_sources明确原片时间、缓存帧和目标正文行，在独立图像会话逐图及逐ASR段核对对应、遗漏、错误归属和事件顺序；返回video_source_review，只限抽样原帧与保存ASR，不称听过原音、身份或同源已验证。delivery按实际核对范围或草稿交付，将files[].label原样用作present描述；视频来源交付设source_mode:video并给video_dir，程序逐集查剧本格式与看帧记录、按事实生成标签，格式问题和看帧缺口写在标签与video_check里，按所列逐条改正；标目标完成时会列出仍缺的整剧Word、看帧或transcript_coverage；声明和呈现前后复验已采用的来源、稿件和所存要求，源疑点不能用普通文字审校清除。文件或所存要求变化需重新核验。compare/status对照返稿，review检查候选是否保留返稿修改，measure只统计同范围文字量，这些动作不作语义审校。episode_check逐集量candidate_paths：每集汉字数（只数汉字）、台词和▲行各多少字、按每秒固定字数算的台词时长；给target_min_chars、target_max_chars、min_seconds时标出不在口径内的集；给source_paths（底子的对应范围）时再报和底子的连续汉字串重合比例（台词、▲行分开）和一字不差的台词或▲行。只计量，不改稿、不拦交付。 */
   manuscript_revision: {
-    action: "compare" | "status" | "review" | "measure" | "materials" | "continuity" | "cross_episode" | "repeat_scan" | "transcript_coverage" | "repetitions" | "source_fidelity" | "delivery" | "snapshot" | "history" | "notes" | "release";
+    action: "compare" | "status" | "review" | "measure" | "episode_check" | "materials" | "continuity" | "cross_episode" | "repeat_scan" | "transcript_coverage" | "repetitions" | "source_fidelity" | "delivery" | "snapshot" | "history" | "notes" | "release";
     /** delivery必填，同时提供candidate_paths。reviewed只声明实际核对范围；改稿须先continuity对照不同路径的current原稿和candidate最终稿，只审最终稿不能声明改稿已复核。draft明确未核验或仍有问题，不冒称修复完成。 */
     delivery_mode?: "reviewed" | "draft";
     /** 视频转剧本的delivery显式设video；reviewed同时需要有效来源核对和文字审校。已经调用视频入口或source_fidelity的本轮任务仍保留来源要求，不能靠省略字段绕过。draft可如实交付未核实范围。 */
@@ -201,14 +201,20 @@ interface ToolArgsMap {
     baseline_path?: string;
     /** 用户最新返稿的真实本地路径。 */
     revised_path?: string;
-    /** snapshot/history/notes/release必填：明确实际原稿路径，保留完整原件、查询历史、保存对应批注和完整真人要求，或释放不再需要的交付基线。每轮精修先notes，原稿为准，不将局部批注扩展成全剧禁词。measure用于与candidate_paths相同范围的来源。 */
+    /** snapshot/history/notes/release必填：明确实际原稿路径，保留完整原件、查询历史、保存对应批注和完整真人要求，或释放不再需要的交付基线。每轮精修先notes，原稿为准，不将局部批注扩展成全剧禁词。measure用于与candidate_paths相同范围的来源；episode_check可选，给底子的对应范围时报重合。 */
     source_paths?: string[];
     /** release可选：默认只释放本会话交付的基线；要连其他会话的同名基线一起释放时必须显式设true，结果sessions列出释放了哪些会话的基线。 */
     all_sessions?: boolean;
-    /** 完整候选正文，按交付顺序；delivery是实际待交付文件；measure与source_paths覆盖相同范围。 */
+    /** 完整候选正文，按交付顺序；delivery是实际待交付文件；measure与source_paths覆盖相同范围；episode_check是要逐集量的剧本文件，文件里有「第N集」标题时按集分开量。 */
     candidate_paths?: string[];
     /** 仅measure：本轮明确对照的增长百分比上限。参考区间不是修字配额，不为凑数字删必要情节或添复述；以用户篇幅要求和实际统计口径为准。未提供则标明未设置，不推断目标。 */
     max_growth_percent?: number;
+    /** 仅episode_check：每集汉字下限，按本轮口径给（如番茄小说IP剧600、自制剧800）；不给就不判。 */
+    target_min_chars?: number;
+    /** 仅episode_check：每集汉字上限（如番茄小说IP剧800、自制剧1000）；不给就不判。 */
+    target_max_chars?: number;
+    /** 仅episode_check：每集最短秒数（如番茄小说IP剧45）；台词时长不够时标needs_action_time，动作能否补足由你读正文判断。 */
+    min_seconds?: number;
   } & Record<string, JsonValue>;
   /** Declare existing files as final deliverables for the user. Hosts may show presented files only after your turn ends, so call it once the files are final. If the user needs to review files earlier, such as before a tool call that waits for their answer, link them in your message instead. Use it when the user needs a separate file, especially Office documents, spreadsheets, and slide decks; prefer your final response when that suffices. The user opens the current files; their contents are not copied. */
   present: {

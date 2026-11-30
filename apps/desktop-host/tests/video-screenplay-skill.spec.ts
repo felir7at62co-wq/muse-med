@@ -65,6 +65,8 @@ it('keeps whole-series transcription on a goal with subtitle OCR aligned to ASR'
   expect(entry).toMatch(/看帧记录是写稿的依据和核对材料，不照搬进正文，不逐个镜头复述，不为好看加“镜头切到”“近景”这类镜头词；原片里真有的切走.*可以直接写“特写”，只写原片真有的，不捏造/su)
   expect(entry).toMatch(/长相、衣着只在第一次出场或有变化时写一次，之后只写动作和神态/u)
   expect(entry).toMatch(/成稿约每分钟 600 个汉字（含对白和▲行，一个多小时的剧约四万字），这是参照不是硬线.*明显超出时先删重复的外貌、环境和动作描写，保留本集正片台词/su)
+  // 2026-11-30 owner decision: transcripts stay faithful and tight; a self-made drama is re-split at the adaptation step.
+  expect(entry).toMatch(/▲行的汉字远多于台词.*删到只剩推动剧情的动作和反应.*转写稿照原片分集照实写紧，留作底子.*在改编或换梗那一步.*重新分集，不在转写里改/su)
   expect(entry).toMatch(/简报写明原片、ASR、OCR 和人物表的路径、上一段的篇幅和外貌口径、发现稿件被别人改过就停下报主控而不覆盖/u)
   expect(entry).toMatch(/不补写原片没有的台词、动作或钩子/u)
   expect(entry).toMatch(/不用脚本把 ASR 批量套进模板/u)
@@ -116,7 +118,12 @@ it('keeps whole-series transcription on a goal with subtitle OCR aligned to ASR'
 it('gives video transcription its own length figure and keeps one appearance mention per character in the shared writing method', async () => {
   const quality = await readFile(join(productRoot, 'screenplay-format', 'references', 'writing-quality.md'), 'utf8')
   // The shared method still refuses to invent length targets for other work, but video transcription has the owner's figure.
-  expect(quality).toMatch(/视频转写未另行约定时成稿约每分钟 600 个汉字（含对白和▲行，见 `video-to-screenplay`）；其余任务未要求字数或时长时按情节节奏安排，不自行建立长度指标或字数表/u)
+  expect(quality).toMatch(/视频转写未另行约定时成稿约每分钟 600 个汉字（含对白和▲行，见 `video-to-screenplay`）。/u)
+  expect(quality).toMatch(/其余任务未要求字数或时长时按情节节奏安排，不自行建立长度指标或字数表/u)
+  // 2026-11-30 owner standard: a 番茄 IP drama for 红果 runs 600–800 characters and at least 45 seconds an episode, a self-made
+  // drama for every platform 800–1000 characters and about one to one and a half minutes; a transcript keeps its own figure.
+  expect(quality).toMatch(/番茄小说 IP 剧只上红果，每集 600–800 字、不少于 45 秒；自制剧各平台都上，每集 800–1000 字、约 1 分到 1 分半/u)
+  expect(quality).toMatch(/平台口径用于小说转剧本、换梗和改编的成稿，不用于忠实转写：转写稿照原片分集照实写紧/u)
   expect(quality).toMatch(/同一人物的长相、衣着只在首次出场或发生变化时写一次，不随镜头切换重复/u)
 })
 
