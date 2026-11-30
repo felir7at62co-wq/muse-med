@@ -138,7 +138,9 @@ const madeInMuse = (rt, messages) => {
  * `owner`: the person typed it here in Muse. `own-schedule`: a schedule the person made themselves in Muse, as its record
  * says, which on the owner's account may do what a card would have asked, because nobody is watching to answer it.
  * `account`: any other schedule of this account — one a Bot or a chat app made or changed, or one nothing recorded the
- * maker of — which must not change anything unasked, because a chat Bot can build one. `chat`: a chat app's turn — DS Bot's own
+ * maker of — which must not change anything unasked, because a chat Bot can build one. `room`: a member's turn in this account's own
+ * group, whose members are all Bots of this team and which no chat app writes into, called by lines the owner typed in
+ * Muse or by the Bots alone; it may change what spends nothing, because nobody else is in the room. `chat`: a chat app's turn — DS Bot's own
  * connections, another app's messages in this Session, a data station's notice, or a Bot whose chat a chat app reaches —
  * which may read what the account may read but never change anything, because someone other than the owner is on the
  * other end. `elsewhere`: another person using this Muse (a shared view included), a session a subagent opened, a Bot
@@ -149,7 +151,7 @@ const madeInMuse = (rt, messages) => {
  * chat app makes it `chat`, however the others arrived.
  * @param {object} rt The Bot runtime.
  * @param {object} exec The running tool call.
- * @returns {'owner'|'own-schedule'|'account'|'chat'|'elsewhere'} Who this turn belongs to.
+ * @returns {'owner'|'own-schedule'|'account'|'room'|'chat'|'elsewhere'} Who this turn belongs to.
  */
 export function whoAsked(rt, exec) {
   const sessionId = exec.agent?.id
@@ -160,6 +162,7 @@ export function whoAsked(rt, exec) {
   const inGroup = sessionId !== undefined && rt.groupOwners?.has(sessionId) === true
   const shared = sessionId !== undefined && (rt.imSharesChat?.(sessionId) === true || rt.imOriginOf?.(sessionId) !== undefined)
   const messages = exec.agent?.session?.deriveMessages?.() ?? []
+  if (inGroup && ownRoomTurn(rt, rt.groupOwners.get(sessionId)?.roomId, messages)) return 'room'
   if (!inGroup && !shared && askedBy(messages, typedInMuse)) return 'owner'
   const sources = asking(messages)
   // Another person using this Muse, a message from no one this Muse can name, and a Bot message with no sender: none of
@@ -173,6 +176,20 @@ export function whoAsked(rt, exec) {
     || source?.kind === SOURCE_KIND && botChat(rt, source) === 'chat')) return 'chat'
   if (!askedBy(messages, isSchedule)) return 'elsewhere'
   return madeInMuse(rt, messages) ? 'own-schedule' : 'account'
+}
+
+// Whether a member's turn in a group belongs to this account's own room: every member is a Bot of this team, no chat app
+// writes into the group, and every asking message is this group's own relay whose people's lines the owner typed in
+// Muse, or that had none (groups.js `voicesOf`).
+function ownRoomTurn(rt, roomId, messages) {
+  const room = roomId === undefined ? undefined : rt.roomOf?.(roomId)
+  if (room === undefined || !Array.isArray(room.members) || room.members.length === 0) return false
+  if (!room.members.every(id => rt.botOf?.(id) !== undefined) || rt.imSharesRoom?.(room.id) === true) return false
+  const roomSession = rt.sessionOfRoom?.(room)
+  if (roomSession !== undefined && rt.imOriginOf?.(roomSession) !== undefined) return false
+  const sources = asking(messages)
+  return sources.length > 0 && sources.every(source => source?.kind === SOURCE_KIND && source.form === 'relay'
+    && source.role === 'room' && source.roomId === room.id && (source.voices === 'owner' || source.voices === 'bots'))
 }
 
 // A message another person wrote here, or one nothing names the writer of. A station notice asks nothing, so it is not

@@ -149,6 +149,43 @@ test('who asked is decided from each message\'s own source, not from who runs th
   assert.equal(turn([{ kind: 'user-question-reply' }]), 'elsewhere')
 })
 
+test('a member\'s turn in this account\'s own group is the room\'s, called by the owner\'s typing or by the Bots alone', async (t) => {
+  const { rt, stop } = await start()
+  t.after(stop)
+  const rooms = { own: { id: 'own', sessionId: 'own-s', members: ['a', 'b'] }, mixed: { id: 'mixed', members: ['a', 'gone'] }, chatty: { id: 'chatty', members: ['a', 'b'] } }
+  Object.assign(rt, {
+    roomOf: id => rooms[id],
+    botOf: id => (id === 'a' || id === 'b' ? { id } : undefined),
+    sessionOfRoom: room => room.sessionId ?? room.id,
+    imSharesRoom: id => id === 'chatty',
+    imOriginOf: () => undefined,
+  })
+  rt.groupOwners.set('in-own', { botId: 'a', roomId: 'own' })
+  rt.groupOwners.set('in-mixed', { botId: 'a', roomId: 'mixed' })
+  rt.groupOwners.set('in-chatty', { botId: 'a', roomId: 'chatty' })
+  const relay = (roomId, voices) => ({ kind: 'bot', form: 'relay', role: 'room', roomId, senderName: 'You', ...(voices ? { voices } : {}) })
+  const turn = (id, ...sources) => whoAsked(rt, { agent: { id, session: { id, deriveMessages: () => sources.map(source => ({ role: 'user', source })) } } })
+  assert.equal(turn('in-own', relay('own', 'owner')), 'room')
+  assert.equal(turn('in-own', relay('own', 'bots')), 'room')
+  assert.equal(turn('in-own', relay('own', 'owner'), relay('own', 'bots')), 'room')
+  // Someone other than the owner spoke, a relay from before lines were marked, another group's relay, and anything
+  // else in the turn: a group relay names no sender, so it reads nothing, as before.
+  assert.equal(turn('in-own', relay('own', 'others')), 'elsewhere')
+  assert.equal(turn('in-own', relay('own', 'owner'), relay('own', 'others')), 'elsewhere')
+  assert.equal(turn('in-own', relay('own')), 'elsewhere')
+  assert.equal(turn('in-own', relay('mixed', 'owner')), 'elsewhere')
+  assert.equal(turn('in-own', relay('own', 'owner'), { kind: 'schedule' }), 'elsewhere')
+  assert.equal(turn('in-own', relay('own', 'owner'), { kind: 'user', rpcId: 'feishu-1' }), 'elsewhere')
+  // A member that is no Bot of this team, a group a chat app writes into, and one a chat app's turn is answering.
+  assert.equal(turn('in-mixed', relay('mixed', 'owner')), 'elsewhere')
+  assert.equal(turn('in-chatty', relay('chatty', 'owner')), 'elsewhere')
+  rt.imOriginOf = id => (id === 'own-s' ? { connId: 'c1', chatKey: 'k1', at: 1 } : undefined)
+  assert.equal(turn('in-own', relay('own', 'owner')), 'elsewhere')
+  rt.imOriginOf = () => undefined
+  // A subagent of a member is no member's turn.
+  assert.equal(whoAsked(rt, { agent: { id: 'in-own', session: { id: 'in-own', header: { origin: 'subagent' }, deriveMessages: () => [{ role: 'user', source: relay('own', 'owner') }] } } }), 'elsewhere')
+})
+
 test('a schedule is the person\'s own only when every task it delivers is one they made in Muse', async (t) => {
   const { rt, stop } = await start()
   t.after(stop)

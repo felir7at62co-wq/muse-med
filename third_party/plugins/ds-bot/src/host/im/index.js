@@ -915,6 +915,9 @@ export function install(rt) {
   rt.imSharesChat = botId => Object.values(connections()).some(conn => conn.enabled !== false
     && ((conn.botId === botId && conn.chatBots === false)
       || targetsOf(conn).some(({ chat, target }) => target?.botId === botId && !wantsOwnBot(conn, chat) && !ownersChat(conn, chat))))
+  // Muse: whether a chat app writes into this group, so people there are in the room as well.
+  rt.imSharesRoom = roomId => Object.values(connections()).some(conn => conn.enabled !== false
+    && targetsOf(conn).some(({ target }) => target?.roomId === roomId))
   const LOCAL_PLATFORM_NAMES = {
     zh: { feishu: '飞书', weixin: '微信', dingtalk: '钉钉', wecom: '企业微信', 'wecom-app': '企业微信应用', email: '邮件' },
     'zh-TW': { feishu: '飛書', weixin: '微信', dingtalk: '釘釘', wecom: '企業微信', 'wecom-app': '企業微信應用', email: '郵件' },

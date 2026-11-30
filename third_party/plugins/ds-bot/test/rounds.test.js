@@ -327,6 +327,34 @@ test('a message sent between rounds still opens a full round', async (t) => {
   assert.deepEqual(result.replies.map(reply => reply.name ?? 'User'), ['Chief', 'Writer'])
 })
 
+test('a member\'s prompt says whether the people\'s lines in it are all the owner\'s own typing', async (t) => {
+  const { call, emit, userMessage, relay, answer, stop, sent } = start()
+  t.after(stop)
+  const room = await team(call, sent)
+  const typed = text => ({ type: 'user/message', data: { source: { kind: 'user', rpcId: randomUUID() }, content: [{ type: 'text', text }] } })
+
+  await emit(room.id, typed('Hello group'))
+  const running = relay(room.id, 'relay')
+  const first = await turnFor(sent)
+  assert.equal(first.message.source.voices, 'owner')
+  await answer(first.sessionId, first.message.source.exchangeId, 'Hi!', 1)
+  const second = await turnFor(sent, first)
+  assert.equal(second.message.source.voices, 'owner')
+  await answer(second.sessionId, second.message.source.exchangeId, 'Hello!', 2)
+  await running
+
+  // A line nothing marks as the owner's typing in Muse.
+  await emit(room.id, userMessage('From elsewhere'))
+  const next = relay(room.id, 'relay-2')
+  const third = await turnFor(sent, first, second)
+  assert.equal(third.message.source.voices, 'others')
+  await answer(third.sessionId, third.message.source.exchangeId, 'Noted.', 3)
+  const fourth = await turnFor(sent, first, second, third)
+  assert.equal(fourth.message.source.voices, 'others')
+  await answer(fourth.sessionId, fourth.message.source.exchangeId, 'Noted too.', 4)
+  await next
+})
+
 // 公开#163: a member's group Session whose stored log is corrupt could not be resumed;
 // the round counted the member as passed, showed nothing, and tried the same Session
 // again every round.
