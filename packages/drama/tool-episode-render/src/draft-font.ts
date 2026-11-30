@@ -17,7 +17,7 @@ const contentSchema = z.object({ materials: z.object({ texts: z.array(z.object({
     segments: z.array(z.object({ material_id: z.string() })) })) })
 const textSchema = z.object({ styles: z.array(z.object({ font: z.object({ id: z.literal(''), path: z.string() }) })).min(1) })
 const manifestSchema = z.object({ version: z.literal(1), files: z.array(z.object({
-  path: z.string(), bytes: z.number().int().positive(), sha256: digest,
+  path: z.string(), bytes: z.number().int().nonnegative(), sha256: digest,
 })) })
 const families = new Map<string, readonly [string, string]>([
   ['Zhuque Fangsong (technical preview)', ['ZhuqueFangsong-Regular.ttf', 'LICENSE-ZhuqueFangsong.txt']],
@@ -60,7 +60,7 @@ export async function verifyDraftSubtitleFont(input: {
   for (const [retained, sha256, relativeName] of [[proof.path, proof.sha256, `fonts/${fontName}`],
     [proof.license_path, proof.license_sha256, `licenses/${licenseName}`]] as const) {
     const [declared, ...duplicates] = manifest.files.filter(row => row.path === relativeName)
-    if (declared === undefined || duplicates.length > 0 || declared.sha256 !== sha256
+    if (declared === undefined || duplicates.length > 0 || declared.bytes === 0 || declared.sha256 !== sha256
       || !source.materials.some(row => equalPath(row.path, retained) && row.sha256 === sha256)) fail()
     const bundled = await read(resolve(dirname(input.fontsDir), relativeName), sha256)
     if (bundled.length !== declared.bytes) fail()

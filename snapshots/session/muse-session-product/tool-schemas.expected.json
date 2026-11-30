@@ -673,6 +673,10 @@
             "type": "string",
             "description": "本会话已保存的review_id；不按集号或其他来源回退。status和close可仅凭此ID操作保存状态。"
           },
+          "include_source_records": {
+            "type": "boolean",
+            "description": "与status和review_id合用。返回该源片版本在本会话已签发的OCR候选与当前审看报告引用，用于整理选源记录。候选仍须核对覆盖和文字，引用本身不表示通过。"
+          },
           "reason": {
             "type": "string",
             "description": "close或reopen的可选原因；不改变未查看、未记录帧。"
@@ -1962,6 +1966,10 @@
             "review_id": {
               "type": "string",
               "description": "本会话已保存的review_id；不按集号或其他来源回退。status和close可仅凭此ID操作保存状态。"
+            },
+            "include_source_records": {
+              "type": "boolean",
+              "description": "与status和review_id合用。返回该源片版本在本会话已签发的OCR候选与当前审看报告引用，用于整理选源记录。候选仍须核对覆盖和文字，引用本身不表示通过。"
             },
             "reason": {
               "type": "string",
@@ -3538,6 +3546,10 @@
             "review_id": {
               "type": "string",
               "description": "本会话已保存的review_id；不按集号或其他来源回退。status和close可仅凭此ID操作保存状态。"
+            },
+            "include_source_records": {
+              "type": "boolean",
+              "description": "与status和review_id合用。返回该源片版本在本会话已签发的OCR候选与当前审看报告引用，用于整理选源记录。候选仍须核对覆盖和文字，引用本身不表示通过。"
             },
             "reason": {
               "type": "string",

@@ -247,6 +247,8 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 
 启用 `delivery.require_source_review` 后，正式渲染和归档要求每包都有当前 `source_qa` 证据。`source_qa.version: 1` 包含 `selected`，清理片另含 `original` 和 `affected_intervals`。各源绑定 `media_path`、`media_sha256`、`ocr: {path, sha256}`（多次扫描时填写非空的有序引用数组）及 `inspection: {path, sha256, session_id, review_id}`。Host 核实真实成功的 OCR 执行和完整持久审看记录，缺少执行证据须重新检查。完整 OCR 覆盖及已观察帧必须对应当前源片。工具记录必须是 JSON 对象，整集汇总要求每个镜头都有证据。Host 核验作用域随其服务提供方释放，并在服务恢复后重新取得。每个仍存在的 OCR 时段都须有精确的 `text_decisions` 项，包含 `segment_index`（使用数组时还需从 0 开始的 `ocr_index`）、`text`、源片 `start_seconds` 和 `end_seconds`、`kind`（`non_dialogue_text` 或 `disclosure_watermark`）、`reason` 及 `observation_frame_ids`。文字分类仍是模型判断。清理片须在每个处理区间内有真实观察的处理前后帧，并保留原声。缺少时点时，优先用 `video_source_review`，或已启用完整审看模式的 `video_inspect`，附带对应时间补看。渲染指纹和归档回执绑定复验摘要与文件，换片、观察或判定变化后须重新验证。非严格工作预览沿用原行为。
 
+严格项目的 `prepare.clips[]` 返回实际选片路径、SHA-256 和已知的分包号。沿该路径检查，在完整审看工具调用 `status` 时传入 `review_id` 和 `include_source_records: true`，可取得该选片已签发的 OCR 和审看引用。按覆盖选择文件，逐项登记实际可见文字的判定。
+
 缺少证据时，先对完整选源运行 `video_ocr`，使用 `frame_interval_seconds: 0.5`，必要时按 `next_start_seconds` 继续。较长源片将每次签发的文件按顺序放入 `ocr` 数组；相邻区间须无缺口地覆盖同一源片，每份文件均独立核验当前 Session 成功工具记录。文字判定使用从 0 开始的 `ocr_index`。缺少 `evidence_algorithm: decoded-pts-spatial-v2` 的旧 OCR 文件须重新扫描，源文件和 Session 数据不变。读回原始文字行和时段，再优先用完整伴随工具 `video_source_review`，仅在 `video_inspect` 已启用完整审看模式时使用它。执行 `scan`，通过 `timestamps_seconds` 补入相关OCR或处理区间中点。用 `next` 实际展示每张图片，再用 `observe` 记录实际内容。`ocr.path`、`ocr.sha256` 分别取自 `raw_json_path`、`raw_json_sha256`。审看路径、摘要、会话身份和审看身份分别取自 `observation_report`、`observation_report_sha256`、`observation_session_id`、`review_id`。保留工具原路径，包括嵌套项目外的会话缓存路径。将这些值写入 `reviews/ep<集号>-p<包号>.json` 的 `source_qa`；处理过画面时对原片重复执行。只为实际看过的非对白字写精确判定。随后重跑 `prepare`、带 `resume: true` 的正式 `render` 和 `stage_delivery`。这些证据操作沿用既有授权，无须再次确认。
 
 已完成的 native 和 PTC 证据可在同一真实会话重启后恢复。`SOURCE_QA_TOOL_PENDING` 表示成功的子工具结果仍待提交。结束当前 `run_code`，在后续独立工具调用中重试 `render` 或 `stage_delivery`，保留已完成的 OCR 和观察。待处理或未知证据不能标记完成。新会话重新采用来源时需自行完成免费扫描和观察；已归档且字节未变的交付可走 Host 只读回执检查。
@@ -269,7 +271,7 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 
 `audio` 包含 `status: "ok"`、`session_id`、`question_call_id`，以及覆盖完整时长、状态为 `ok` 且有非空理由的 `pronunciation` 区间。回答必须来自实际 `ask_user_question` 调用，使用 `contentListeningQuestion` 返回的当前输出专属问题；只有明确选择已完成试听的选项才通过。ASR吻合、模型自写通过、待回答和带未决自定义备注的回答均不能替代。核验只读取已有回答，不自动提问或购买转写。只接受本会话继承前缀之后自行发出的问题和回答；恢复同一会话仍可使用原回答。Host 初始化须等待观察及试听读取器就绪并持有它们，才发布此核验。未绑定的普通编辑保留原行为。既有 `speech_coverage` 继续标出 ASR 与文本差异；声明某项为 `asr_error` 不能替代实际听校。当前短剧声音验收仍需实际听校证据，这项检查不是无人声学审查器，也不能证明已实现无人值守发音修复。
 
-短剧明确的字幕字体证据还须将 `muse-review.json`、随稿字体与许可证字节、每个非水印原生字幕跨度绑定到请求的受管字族。归档独立核对产品媒体清单和保存后的 `font.path` 引用，顶层 `delivery_ready` 标记不足以放行。候选回执以 `draft_font: {snapshot_path, snapshot_sha256}` 保留 `muse-original-draft-content.json`，它逐字节复制首次通过核验的原生 JSON，创建时不覆盖其他版本，摘要须匹配原始 `draft_content.json` 来源记录。用户后续在剪映编辑或保存当前草稿，不会改写这份原始证据；修改后的草稿需要另行验收，也不会改动已验 MP4。发布前再次核对原片、成片、审查、快照与字体摘要。未绑定短剧的通用工作保留原有字体行为。
+短剧明确的字幕字体证据还须将 `muse-review.json`、随稿字体与许可证字节、每个非水印原生字幕跨度绑定到请求的受管字族。归档依据产品媒体清单核验非空的字体与许可证，检查保存后的 `font.path` 引用，并要求顶层 `delivery_ready` 标记。清单可以记录无关的空文件。候选回执以 `draft_font: {snapshot_path, snapshot_sha256}` 保留 `muse-original-draft-content.json`，它逐字节复制首次通过核验的原生 JSON，创建时不覆盖其他版本，摘要须匹配原始 `draft_content.json` 来源记录。用户后续在剪映编辑或保存当前草稿，不会改写这份原始证据；修改后的草稿需要另行验收，也不会改动已验 MP4。发布前再次核对原片、成片、审查、快照与字体摘要。未绑定短剧的通用工作保留原有字体行为。
 
 归档回执保留审查和观察文件摘要，最终文件展示及附件出口再次核对。替换源片或局部修复会使旧片审查与重新合成的成片审查失效。未验收作品保留工作候选并可继续独立任务，不能进入 `01_可交付视频` 或报告已经交付。
 
@@ -307,7 +309,7 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 
 - **抽尾帧。** `-sseof -0.05` 在部分片子上会不写文件却返回 0，于是定格帧静默取错。本包固定用 `-sseof -0.1`，并且不轻信结果：抽出帧的 `framemd5` 必须等于顺序解码的最后一帧；不相等就按帧号重抽，仍不相等就停止渲染，绝不定格一张没验证过的帧。证据在 `tail_frame` 里返回。
 - **GPU 编码。** 驱动过旧、缺 NVENC 构建、GPU 被占用，三种情况在探测上表现一致。探针编码一帧 256x256 的源（部分 NVIDIA 代次会拒绝更小的帧），失败就按设计回退 `libx264`，探测自身输出写进 `encoder_fallback_reason` 与渲染日志。
-- **烧录之后的帧率。** 字幕滤镜按源帧率锚定时间基准，`fps` 放在 `ass`/`subtitles` 之前不会进入成片：容器照样报交付帧率，实际只解得出少量帧。烧录链因此以快照帧率的 `fps` 结尾（旧版 60 fps），并保留拼接后的时间戳。正文与片尾的颜色属性可能不同并触发滤镜重建；若按滤镜内部帧数改写时间戳，重建会让时间戳归零，编码器因而丢弃片尾。正文编码、特效帧率转换和字幕烧录在 EOF 保持最后一张已解码帧一个帧周期，再以声明的镜头或交付时长截断输出，并明确设置输出帧率；这保留原尾帧，不给 3D 增加片尾。画面被截断时仍不能通过验证，且没有任何检查只看元数据——`decode_probe` 会在首、中、尾各解一帧。
+- **烧录之后的帧率。** 字幕滤镜按源帧率锚定时间基准，`fps` 放在 `ass`/`subtitles` 之前不会进入成片：容器照样报交付帧率，实际只解得出少量帧。烧录链因此以快照帧率的 `fps` 结尾（旧版 60 fps），并保留拼接后的时间戳。正文与片尾的颜色属性可能不同并触发滤镜重建；若按滤镜内部帧数改写时间戳，重建会让时间戳归零，编码器因而丢弃片尾。正文编码在转换帧率后按交付帧率延长末帧一帧，使较低帧率的原片也能到达已准备的切点。特效帧率转换和字幕烧录也会延长末帧。输出以声明的镜头或交付时长为上限，3D 成片保留正文。画面被截断时仍不能通过验证，且没有任何检查只看元数据——`decode_probe` 会在首、中、尾各解一帧。
 
 ### 检查代码
 

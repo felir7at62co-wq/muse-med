@@ -584,6 +584,11 @@ async function prepareReport(call: PrepareCall, prepared: Awaited<ReturnType<typ
     episode: call.episode,
     timeline: prepared.timeline,
     sources,
+    ...(policy.delivery.require_source_review === true ? {
+      sourceReviewInputs: new Map(prepared.selectedSources.map(source => [source.shot, {
+        source_sha256: source.sha256, ...(source.package === undefined ? {} : { package: source.package }),
+      }])),
+    } : {}),
     expectedDurationSeconds: Number(
       (prepared.timeline.bodyEndSeconds + deliveryPolicyFor(prepared.timeline.delivery).endingSeconds).toFixed(6),
     ),
@@ -951,8 +956,10 @@ const RESULT_SCHEMA = {
         properties: {
           shot: { type: 'integer', required: true, description: '镜头号。' },
           source: { type: 'string', required: true,
-            description: '该镜对应的成片路径：prepare 报清单里声明的源文件；render 报 video/<集>/shot_00N.mp4；'
-              + 'verify 不解析素材路径，为空串。' },
+            description: 'prepare 返回选用的源片文件。源片 OCR 与完整审看用此路径。'
+              + 'render 返回编码副本 video/<集>/shot_00N.mp4；verify 的路径为空。' },
+          source_sha256: { type: 'string', description: '严格源复验的 prepare 返回所用选片的 SHA-256，可填入 source_qa.selected.media_sha256。' },
+          package: { type: 'integer', description: '严格源复验的 prepare 返回清单中声明的分包号，用于定位 reviews/ep<集>-p<包>.json。' },
           start_us: { type: 'integer', required: true, description: '相对整集起点的微秒偏移。' },
           duration_us: { type: 'integer', required: true, description: '该镜占用的微秒数。' },
         },
@@ -1087,7 +1094,8 @@ const RESULT_SCHEMA = {
 const DESCRIPTION = '处理一集短剧的字幕、渲染准备、成片与检查，方法见 method。'
   + 'prepare 复制每镜成片到 video/<集>/shot_00N.mp4，按 ffprobe 实测时长写 editing/<集>-timeline.json，'
   + '按镜头起点拼接 48kHz 无损原声 master 到 audio/<集>.wav（不加增益、不逐镜重采样），安装 SRT，不编码画面。'
-  + '它快照 project_bible 的明确 visual_medium 与 delivery 宽高/帧率、subtitle 和 audio section；'
+  + '源片 OCR 和完整审看使用 prepare.clips[].source。严格源复验同时返回 source_sha256 和清单里声明的 package。'
+  + 'prepare 快照 project_bible 的明确 visual_medium 与 delivery 宽高/帧率、subtitle 和 audio section；'
   + 'render/verify 优先使用快照，缺媒介时读项目；明确媒介冲突需重跑 prepare，不从 style 或宽高比猜测。'
   + 'Muse 竖版产品统一使用部署字幕视觉；横版、方形和非产品部署按完整 section 依次取时间线、项目、部署默认，'
   + '统一视觉仍保留 require_speech_coverage、require_no_punctuation、require_source_review 和 require_music_decision 的验收要求。'
