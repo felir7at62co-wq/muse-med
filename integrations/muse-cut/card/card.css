@@ -134,6 +134,11 @@
 
 /* The bar of the selected segment. */
 .ec-segbar{display:flex;align-items:center;gap:6px;padding:6px 10px;border-top:1px solid var(--ec-line);min-height:44px;flex-wrap:wrap}
+.ec-switches{display:inline-flex;gap:2px;margin-right:4px}
+.ec-switch{width:30px;height:28px;border-radius:8px;display:inline-grid;place-items:center;color:var(--ec-ink3)}
+.ec-switch:hover:not(:disabled){background:var(--ec-hover);color:var(--ec-ink)}
+.ec-switch[aria-pressed=true]{color:var(--ec-accent);background:var(--ec-accent-soft)}
+.ec-switch:disabled{opacity:.4;cursor:default}
 .ec-segn{font-weight:700;font-variant-numeric:tabular-nums}
 .ec-segd{color:var(--ec-ink3);font-variant-numeric:tabular-nums}
 .ec-fxc{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 4px 0 8px;border-radius:999px;font-size:12px;background:var(--ec-fx-soft);color:var(--ec-fx)}
@@ -166,12 +171,13 @@
 .ec-tl .cc-muse-lane{display:flex}
 .ec-tl .cc-muse-lane-head{display:grid;place-items:start center;padding-top:2px;background:var(--ec-card);position:sticky;left:0;z-index:3}
 .ec-lane-icon{width:13px;height:13px}
-.ec-blk{position:absolute;top:2px;height:14px;border-radius:5px;font-size:10.5px;line-height:14px;padding:0 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ec-cue-blk{background:var(--ec-sub-soft);color:var(--ec-ink);box-shadow:inset 2px 0 0 var(--ec-sub);cursor:pointer}
+.ec-blk{position:absolute;top:2px;height:14px;border-radius:4px;font-size:10.5px;line-height:14px;padding:0 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Blocks are plain rectangles, told apart by their whole fill; a picked one is outlined all round. */
+.ec-cue-blk{background:color-mix(in srgb,var(--ec-sub) 34%,transparent);color:var(--ec-ink);cursor:pointer}
 /* The watermark rides on the text row's second line, in the same blue, its kind named in front. */
-.ec-tblk{top:19px;height:12px;line-height:12px;font-size:10px;background:transparent;box-shadow:inset 0 0 0 1px var(--ec-sub);color:var(--ec-ink2);cursor:pointer}
-.ec-tblk b{font-weight:600;color:var(--ec-sub);margin-right:4px}
-.ec-voice-blk{display:flex;align-items:center;gap:1px;padding:0 3px;background:var(--ec-voice-soft);box-shadow:inset 2px 0 0 var(--ec-voice)}
+.ec-tblk{top:19px;height:12px;line-height:12px;font-size:10px;background:color-mix(in srgb,var(--ec-ink3) 30%,transparent);color:var(--ec-ink2);cursor:pointer}
+.ec-tblk b{font-weight:600;color:var(--ec-ink);margin-right:4px}
+.ec-voice-blk{display:flex;align-items:center;gap:1px;padding:0 3px;background:var(--ec-voice-soft)}
 .ec-voice-blk i{flex:1;background:var(--ec-voice);opacity:.7;border-radius:1px;min-width:1px}
 /* A gap between picture clips: the export joins the clips, so the gap is hatched and, when there is room, says so. */
 .ec-tl .cc-track-row{position:relative}
@@ -179,7 +185,10 @@
   background:repeating-linear-gradient(135deg,var(--ec-line2) 0 1px,transparent 1px 7px);box-shadow:inset 0 0 0 1px var(--ec-line)}
 .ec-cue-blk,.ec-tblk{cursor:grab;touch-action:none}
 .ec-cue-blk:active,.ec-tblk:active{cursor:grabbing}
-.ec-fx-blk{background:var(--ec-fx-soft);color:var(--ec-fx);box-shadow:inset 2px 0 0 var(--ec-fx);font-weight:600;cursor:pointer}
+.ec-fx-blk{background:color-mix(in srgb,var(--ec-fx) 32%,transparent);color:var(--ec-ink);font-weight:600;cursor:pointer}
+.ec-blk.on{box-shadow:0 0 0 1.5px var(--ec-ink)}
+.ec-tl .cc-timeline-clip{border-radius:4px!important}
+.ec-tl .cc-timeline-clip.is-selected{border-color:var(--ec-ink)!important;box-shadow:inset 0 0 0 1px var(--ec-ink)!important}
 
 .ec-making{display:grid;place-items:center;min-height:300px}
 .ec-bigwrap{position:relative;width:76px;height:76px;display:grid;place-items:center}

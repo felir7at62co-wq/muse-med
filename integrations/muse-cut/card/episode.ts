@@ -12,6 +12,8 @@ import { DEFAULT_WATERMARK } from './cut.ts'
 import type { OnScreenText } from './cut.ts'
 import { isEffectKind } from './effects.ts'
 import { isTransitionKind } from './transitions.ts'
+import { magnetize } from '../../../third_party/openchatcut-card/src/editor/museMagnet'
+import type { MagnetTimeline, MuseMagnet } from '../../../third_party/openchatcut-card/src/editor/museMagnet'
 import type { Direction, TransitionKind } from './transitions.ts'
 
 /** Frames per second of the timeline. */
@@ -150,12 +152,18 @@ export function textsOf(cut: SavedCut | undefined): OnScreenText[] {
 function projectOf(episode: EpisodeData, items: ProjectItem[], assets: ProjectAsset[], transitions: ProjectTransition[], cues: readonly CueLike[]): ProjectDocument {
   return {
     version: 3, assets, mediaFolders: [], activeTimelineId: 'ep', museCues: cues, museTexts: textsOf(episode.cut),
-    timelines: [{
+    timelines: [closedUp({
       id: 'ep', name: `第 ${String(episode.number)} 集`, order: 0, fps: FPS, width: 1080, height: 1920, items, transitions,
-      tracks: { V1: { kind: 'video' }, A2: { kind: 'audio' }, A3: { kind: 'audio' } }, trackOrder: ['V1', 'A2', 'A3'], selectedId: null,
-    }],
+      tracks: { V1: { kind: 'video' }, A2: { kind: 'audio' }, A3: { kind: 'audio' } }, trackOrder: ['V1', 'A2', 'A3'], selectedId: null, museMagnet: MAGNET,
+    })],
   }
 }
+
+/** The picture track is magnetic from the start, and the sound effects ride on its clips; the music stays where it is laid. */
+export const MAGNET: MuseMagnet = { track: 'V1', linked: true, fixed: ['A3'] }
+
+/** A cut saved with gaps opens closed up, as it exports, its sound effects moved with their clips. */
+const closedUp = <T extends MagnetTimeline<ProjectItem>>(timeline: T): T => magnetize(timeline, timeline)
 
 function docFromCut(episode: EpisodeData, saved: SavedCut, cues: readonly CueLike[]): ProjectDocument {
   const sources = [...new Set(saved.segments.map(segment => segment.src))]
@@ -264,7 +272,7 @@ export interface ProjectDocument {
   timelines: {
     id: string; name: string; order: number; fps: number; width: number; height: number
     items: ProjectItem[]; transitions?: ProjectTransition[]
-    tracks: { V1: { kind: 'video' }; A2: { kind: 'audio' }; A3: { kind: 'audio' } }; trackOrder: string[]; selectedId: null
+    tracks: { V1: { kind: 'video' }; A2: { kind: 'audio' }; A3: { kind: 'audio' } }; trackOrder: string[]; selectedId: null; museMagnet?: MuseMagnet
   }[]
 }
 

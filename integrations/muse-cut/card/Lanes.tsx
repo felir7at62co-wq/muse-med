@@ -39,6 +39,8 @@ export interface LaneInput {
    */
   readonly dragText: (id: string, kind: 'cue' | 'text', edge: DragEdge, deltaMs: number, phase: 'begin' | 'move' | 'end') => void
   readonly labels: { readonly watermark: string; readonly gap: string }
+  /** The line or text picked in the list, outlined on its row. */
+  readonly picked?: string | undefined
 }
 
 /** Which part of a block a drag holds. */
@@ -112,13 +114,13 @@ export function museLanes(input: LaneInput): MuseLane[] {
     render: (px) => <>
       {cues.map((cue, index) => {
         const left = frameOf(at(cue.startMs)) * px
-        return <span key={`${cue.cue}:${String(index)}`} className="ec-blk ec-cue-blk" style={{ left, width: Math.max(2, frameOf(cue.endMs - cue.startMs) * px - 2) }}
+        return <span key={`${cue.cue}:${String(index)}`} className={`ec-blk ec-cue-blk${cue.cue === input.picked ? ' on' : ''}`} style={{ left, width: Math.max(2, frameOf(cue.endMs - cue.startMs) * px - 2) }}
           onPointerDown={(event) => { input.pickText(cue.cue); dragFrom(event, px, (edge, deltaMs, phase) => { input.dragText(cue.cue, 'cue', edge, deltaMs, phase) }) }}>{cue.text}</span>
       })}
       {texts.map((text) => {
         const left = frameOf(at(text.startMs)) * px
         const end = Math.min(text.endMs ?? totalMs, totalMs)
-        return <span key={text.id} className="ec-blk ec-tblk" style={{ left, width: Math.max(14, frameOf(end - text.startMs) * px - 2) }}
+        return <span key={text.id} className={`ec-blk ec-tblk${text.id === input.picked ? ' on' : ''}`} style={{ left, width: Math.max(14, frameOf(end - text.startMs) * px - 2) }}
           onPointerDown={(event) => { input.pickText(text.id); dragFrom(event, px, (edge, deltaMs, phase) => { input.dragText(text.id, 'text', edge, deltaMs, phase) }) }}><b>{input.labels.watermark}</b>{text.text}</span>
       })}
     </>,

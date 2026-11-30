@@ -107,6 +107,18 @@ export class SequencePlayer {
     this.#emit('frameupdate')
   }
 
+  /**
+   * Show a frame without moving the place in the episode, for the preview line that follows the pointer over the timeline; while the
+   * preview plays it shows nothing else.
+   * @param frame - The frame to show, at 30 per second; null shows the place in the episode again.
+   */
+  peek(frame: number | null): void {
+    if (this.#playing) return
+    this.#endOver()
+    const ms = frame === null ? this.#ms : Math.max(0, frame * 1000 / FPS)
+    this.#show(this.#segmentAt(ms), ms)
+  }
+
   /** The frame the preview shows. */
   getCurrentFrame(): number {
     return Math.round(this.#ms * FPS / 1000)

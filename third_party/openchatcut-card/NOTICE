@@ -56,6 +56,15 @@ What was changed (2026-11-30)
                   in the marquee, and museRowHeight lets the card set a track's row height.
   src/components/timeline/timelineTypes.ts   copied from upstream (it was not copied before; only its types are used), with
                   the props museLanes and museRowHeight and the type MuseLane added.
+  src/editor/museMagnet.ts   new (2026-12-01): the magnetic main track. With museMagnet set on a timeline, its main track's clips
+                  follow one another from frame 0, linked clips on other tracks move with them, and a drag on that track shows the
+                  other clips making way.
+  src/editor/timelineTypes.ts   the optional field museMagnet on TimelineState.
+  src/editor/reducerTimeline.ts   reduce closes up the magnetic main track after every change, before the overlap guard.
+  src/components/timeline/useTimelinePointer.ts   on the magnetic main track a move is not held back by the other clips and
+                  lands where museMagnetPlan puts it,
+                  and a trimmed clip keeps its start with no limit from the clip before it; the pointer state carries that plan.
+  src/components/timeline/TrackLane.tsx   draws the main clips where that plan puts them while a drag is under way.
   src/shortcuts/catalog.ts, keymap.ts, match.ts, shortcutScope.ts, timelineApi.ts, useShortcutDispatcher.ts,
                   useActionBindings.ts   copied byte for byte from upstream: the card binds OpenChatCut's own shortcuts.
 
