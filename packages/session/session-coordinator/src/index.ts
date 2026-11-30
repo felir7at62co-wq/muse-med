@@ -46,6 +46,9 @@ const slotStatuses: ReadonlySet<AssignmentStatus> = new Set(['reconciling', 'acc
 /** Attribution of `dsh-schedule` reminders, compared as text so the coordinator does not depend on that plugin. */
 const scheduleSource: string = 'schedule'
 /** Latest statuses that the unattended policy resolves without a human. */
+/** Issue prefix of an assignment cancelled by unattended stall recovery. */
+const STALLED_ISSUE = 'Stalled: '
+
 const unresolvedStatuses: ReadonlySet<AssignmentStatus> = new Set(['needs-report', 'interrupted', 'blocked', 'needs-input', 'failed'])
 
 /** Worker input and log position recorded by a reconciliation revision. */
@@ -109,6 +112,12 @@ export interface Config {
   readonly unattended?: boolean
   /** Consecutive automatic re-dispatches of one task before it is marked for attention; 0 marks it at once. Defaults to 1. */
   readonly redispatchLimit?: number
+  /**
+   * Unattended only: milliseconds a running assignment's execution tree may hold an open turn with no Session event
+   * and no live job before its turn is cancelled and the task follows the interrupted re-dispatch path; 0 disables.
+   * Defaults to 3600000 (60 minutes), longer than an ordinary render or generation wait.
+   */
+  readonly stallRecoveryMs?: number
   /** Tools that wait for a human answer, denied when `unattended` is set. Defaults to `ask_user_question` and `exit_plan_mode`. */
   readonly humanTools?: string[]
   /**
@@ -133,6 +142,7 @@ export class SessionCoordinator extends TypertRemoteService {
     noteChars: z.natural().min(1).default(120), summaryChars: z.natural().min(1).default(2000),
     maxWorkers: z.natural().min(1).default(3),
     unattended: z.boolean().default(false), redispatchLimit: z.natural().default(1),
+    stallRecoveryMs: z.natural().default(3_600_000),
     humanTools: z.array(z.string()).default(['ask_user_question', 'exit_plan_mode']),
     taskRoot: z.string(),
   })
@@ -148,6 +158,8 @@ export class SessionCoordinator extends TypertRemoteService {
   private reconciliationInput!: ProjectionHandle<ReconciliationInput>
   /** Activity digests of executing workers, keyed by task; present only while `sessionActivity` is mounted. */
   private readonly activityWatches = new Map<CoordinationTaskId, { readonly worker: SessionId; readonly release: () => void }>()
+  /** Time of each Session's latest event, used only by unattended stall recovery. */
+  private readonly lastActivity = new Map<SessionId, number>()
 
   /**
    * @param ctx - Profile-owner Host services.
@@ -194,6 +206,7 @@ export class SessionCoordinator extends TypertRemoteService {
       if (status === 'idle') this.background(() => this.settleRelated(agent))
     })
     this.ctx.on('session/event', (session, event) => {
+      this.lastActivity.set(session.id, Date.now())
       if (event.type === 'user/message' && event.data.source.kind === 'muse-coordination'
         && event.data.source.purpose === 'assignment') {
         const source = event.data.source
@@ -237,7 +250,55 @@ export class SessionCoordinator extends TypertRemoteService {
       this.activityWatches.clear()
       this.syncActivity()
     })
+    if (this.config.unattended && this.config.stallRecoveryMs > 0) {
+      const every = Math.min(60_000, Math.max(50, Math.floor(this.config.stallRecoveryMs / 4)))
+      this.ctx.effect(() => {
+        const timer = setInterval(() => { this.background(() => this.recoverStalls()) }, every)
+        return () => { clearInterval(timer) }
+      }, 'coordination: unattended stall recovery')
+    }
     this.background(() => this.recover())
+  }
+
+  /**
+   * Unattended only: find running assignments whose execution tree holds an open turn without any Session event or
+   * live job for `stallRecoveryMs`. A live job, such as a generation watch, counts as progress and restarts the quiet period.
+   */
+  private async recoverStalls(): Promise<void> {
+    const now = Date.now()
+    for (const [, task] of this.table.entries()) {
+      const attempt = latest(task)
+      if (attempt.status !== 'running') continue
+      const worker = this.ctx.agents.get(attempt.sessionId)
+      if (worker === undefined) continue
+      // A tree still running after this long with an idle root is recovered too: settlement never resolved it.
+      const members = this.executionTree(worker)
+      let descendants: SessionId[]
+      try { descendants = await this.descendantIds(worker) }
+      catch { continue }
+      if ([...members.map(member => member.id), ...descendants].some(id => this.liveJobs(id).length > 0)) {
+        this.lastActivity.set(worker.id, now)
+        continue
+      }
+      // The assignment message is recorded before the status becomes running, so the worker always has a time.
+      const quietMs = now - Math.max(...members.map(member => this.lastActivity.get(member.id))
+        .filter((at): at is number => at !== undefined))
+      if (quietMs >= this.config.stallRecoveryMs) await this.cancelStalled(task, worker, quietMs)
+    }
+  }
+
+  /**
+   * Cancel one stalled worker turn after recording why; settlement then re-dispatches it like any interrupted task.
+   * Runs inside the serial background queue of `recoverStalls`, so it must not queue another serial operation.
+   */
+  private async cancelStalled(task: CoordinationTask, worker: Agent, quietMs: number): Promise<void> {
+    const attempt = latest(task)
+    // Assignment inputs leave the inbox first, so the cancelled worker cannot resume this task beside its successor.
+    for (const message of [attempt.briefId, ...attempt.forwardedIds]) worker.inbox.remove(message)
+    await this.publish(revise(task, { status: 'interrupted', report: null,
+      issue: `${STALLED_ISSUE}${String(Math.floor(quietMs / 60_000))} min with no Session event or live job; the turn was cancelled for an automatic re-dispatch.` }))
+    worker.cancel({ kind: 'hook', reason: 'Unattended stall recovery' }, { keepInbox: true })
+    this.ctx.get('subagents')?.interruptTree(worker)
   }
 
   /**
@@ -1233,6 +1294,11 @@ export class SessionCoordinator extends TypertRemoteService {
         && event.type === 'user/message' && event.data.source.kind === 'subagent-settled'
         && event.data.source.stopReason !== undefined && event.data.source.stopReason !== 'completed')) {
         await this.publish(revise(task, { status: 'interrupted', issue: 'A delegated execution failed after the worker report; inspect and report again' }))
+        continue
+      }
+      if (attempt.status === 'interrupted' && attempt.issue?.startsWith(STALLED_ISSUE) === true) {
+        // The cancelled turn is now quiescent; the unattended follow-up re-dispatches it or marks it for attention.
+        this.background(() => this.followUp(task.owner, task.id))
         continue
       }
       if (attempt.status === 'stopping') {

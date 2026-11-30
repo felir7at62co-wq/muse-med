@@ -436,3 +436,82 @@ describe('task folders', () => {
     await expect(test.ctx.plugin(Coordinator, { taskRoot: 'relative/tasks' }).await()).rejects.toThrow('absolute')
   })
 })
+
+describe('unattended stall recovery', () => {
+  /** Each worker's first turn calls `hang`, which returns only when the turn is cancelled; later requests answer with text. */
+  function hanging(): Script {
+    const hung = new Set<string>()
+    return Array.from({ length: 60 }, () => (options) => {
+      const assignment = options.messages.findLast(message => message.role === 'user'
+        && message.source?.kind === 'muse-coordination' && message.source.purpose === 'assignment')
+      if (assignment?.source?.kind === 'muse-coordination') {
+        const key = `${assignment.source.taskId}:${assignment.source.revision}`
+        if (!hung.has(key)) {
+          hung.add(key)
+          return toolCallResponse(`hang-${key}`, 'hang', {})
+        }
+      }
+      return textResponse('ack')
+    })
+  }
+
+  function hangTool(test: Awaited<ReturnType<typeof setup>>, started: string[], withJob = false): void {
+    test.ctx.tools.register(defineTool({ name: 'hang', description: 'Wait until cancelled', parameters: {},
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      async execute(_args, exec) {
+        started.push(String(exec.agent?.id))
+        if (withJob && exec.agent !== undefined) {
+          const done = Promise.withResolvers<JobOutcome>()
+          test.ctx.jobs.start({ kind: 'bash', label: 'generation watch', owner: exec.agent.id,
+            run: () => ({ cancel() { done.resolve({ status: 'killed' }) }, done: done.promise }) })
+        }
+        await new Promise((resolve) => { exec.signal.addEventListener('abort', resolve, { once: true }) })
+        return 'cancelled'
+      } }))
+  }
+
+  it('cancels a turn with no activity and re-dispatches it, then marks the task once re-dispatches are used', async () => {
+    const started: string[] = []
+    const test = await fixture({ stallRecoveryMs: 300, redispatchLimit: 1 }, hanging(), (setupTest) => { hangTool(setupTest, started) })
+    const task = await test.service.dispatch(test.main, request)
+    const marked = await waitTask(test, item => item.id === task.id && latest(item).attention !== undefined)
+    expect(marked.attempts.map(attempt => ({ status: attempt.status, redispatch: attempt.redispatch })))
+      .toEqual([
+        { status: 'interrupted', redispatch: undefined },
+        { status: 'interrupted', redispatch: { after: 'interrupted' } },
+      ])
+    expect(marked.attempts[0]?.issue).toMatch(/^Stalled: \d+ min with no Session event or live job; the turn was cancelled/u)
+    expect(latest(marked).attention?.reason).toMatch(/^interrupted: Stalled: /u)
+    expect(new Set(started).size).toBe(2)
+    // Later checks see no running revision and leave the marked task as it is.
+    await new Promise(resolve => setTimeout(resolve, 400))
+    expect(test.ctx.sessionCoordinator.list(test.main.id).find(item => item.id === task.id)?.attempts).toEqual(marked.attempts)
+    for (const attempt of marked.attempts) {
+      const worker = test.ctx.agents.get(attempt.sessionId)
+      if (worker !== undefined) expect(worker.status).toBe('idle')
+    }
+  })
+
+  it.each([
+    ['a live job holds the turn', { stallRecoveryMs: 300 }, true],
+    ['the deployment is attended', { unattended: false, stallRecoveryMs: 300 }, false],
+    ['recovery is disabled', { stallRecoveryMs: 0 }, false],
+    ['the worker is not loaded', { stallRecoveryMs: 300 }, false, 'unloaded'],
+    ['its subagents cannot be listed', { stallRecoveryMs: 300 }, false, 'unlisted'],
+  ] as const)('leaves a quiet running turn alone when %s', async (_label, config, withJob, fault?: 'unloaded' | 'unlisted') => {
+    const started: string[] = []
+    const test = await fixture({ redispatchLimit: 0, ...config }, hanging(), (setupTest) => { hangTool(setupTest, started, withJob) })
+    const task = await test.service.dispatch(test.main, request)
+    await vi.waitFor(() => { expect(started).toHaveLength(1) })
+    if (fault === 'unlisted') vi.spyOn(test.ctx.subagents, 'listDescendants').mockRejectedValue(new Error('catalog unavailable'))
+    if (fault === 'unloaded') {
+      const get = test.ctx.agents.get.bind(test.ctx.agents)
+      vi.spyOn(test.ctx.agents, 'get').mockImplementation(id => id === latest(task).sessionId ? undefined : get(id))
+    }
+    await new Promise(resolve => setTimeout(resolve, 1200))
+    const current = test.ctx.sessionCoordinator.list(test.main.id).find(item => item.id === task.id)
+    expect(current?.attempts.map(attempt => attempt.status)).toEqual(['running'])
+    vi.restoreAllMocks()
+    await test.service.stop(test.main.id, task.id, latest(task).revision)
+  })
+})
