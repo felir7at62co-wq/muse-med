@@ -18,6 +18,8 @@
 
 **抖音话题播放量**（`src/server/hits/douyin-topic.ts`）：抖音搜索结果的播放数全是 0，所以用话题播放量。只对前四个条件都满足的剧查：用红果剧名调 DTK `search/posts?keyword=<剧名>&count=20&include_raw=true`，在 `raw.text_extra[]` 里找名字与剧名规范化后（NFKC、小写、去空格标点符号）**完全相同**的话题，不算「…后续」「…完整版」「…第N季」等变体（各季是红果上的不同作品，有各自的话题）；再调 `hashtag?hashtag_id=` 读 `view_count`（`content_count` 为作品数）。结果按剧保存（`douyin_topics`）：`pass` 超过阈值、`below` 未超过、`not_found` 没有同名话题、`error` DTK 失败（小号登录过期、限流、风控等）。只有 `pass` 入选；`error` 不当作通过或未通过，2 小时后重试；`below` 与 `not_found` 只要前四个条件仍满足，24 小时后复查（已知话题只重读播放量）；`pass` 不再复查。每轮最多查 20 部、间隔 5 秒；搜索和读话题都轮流用登记的抖音号，并受每个号的额度和暂停管（见 overview「抖音账号」）。没有配置 DTK 时无法查话题，看板显示「抖音话题未检查」，没有剧会入选（`douyin.required=false` 可关闭这个条件）。看板在 `not_found`、`error`、`below` 时显示原因、「去抖音找」链接和「指定话题」：成员填入话题编号后立即读取播放量，记为人工指定，此后复查只重读该话题。
 
+**每天读一次话题播放量**（`src/server/hits/topic-daily.ts`）：每个北京日从 `MUSE_DATA_DOUYIN_TOPIC_DAILY_HOUR`（默认 6 点）起读一轮，数据站在那之后重启也会补读当天的。只读已经知道话题编号的剧（选片的话题检查找到的，或人工指定的）；找新话题仍归选片的话题检查。每读一部隔 `MUSE_DATA_DOUYIN_TOPIC_DAILY_INTERVAL_SECONDS`（默认 20）秒，和搜索一样轮流用登记的抖音号，受账号暂停和每个号每天的话题额度管。先后次序：最近 `MUSE_DATA_DOUYIN_TOPIC_RISING_DAYS`（默认 3）天每天都在涨的先读，其余按红果热度从高到低。所有号都暂停、额度用完或管理员停了读取时，这一轮就此停下，没读到的剧那天没有记录，曲线留空，不拿前一天的数或缓存顶上；单部读失败记一次失败，接着读下一部。每轮结束写一行日志（读了几部、失败几部、因什么停下）。
+
 **番茄 IP 判定**（`src/server/hits/ip-match.ts`）：标题去掉标点、空格和「第N季」后比较；主标题取第一个分隔符前、去掉续集序号；人名取详情页演员表的角色（「饰 柳如意」）以及简介中重复出现两次以上的「常见姓氏 + 1–2 字」，在超过 `maxNameDocuments`（默认 20）部番茄作品里都出现的词不算证据。
 
 - 确认：简介用《》引用了库内书名；或共有 ≥2 个人名；或同名且共有 1 个人名或简介相似度 ≥0.35。
@@ -171,11 +173,13 @@ curl -s -H "$H" -F lease=… -F 'checks={"passed":true}' -F 'file=@剧本.docx' 
 | `GET /api/hits/board?filter=all\|script\|active\|queued\|failed\|rejected&q=&page=&limit=` | 成员 | 看板：`summary`（剧本储备、今日新增、平均出稿小时数与统计天数、失败/待处理、复核淘汰、排队、转写中、入选候选数）、`rules`、`items[{work, evaluation, job, script}]`、`selection` |
 | `GET /api/hits/jobs/:workId/events` | 成员 | 任务事件记录 |
 | `POST /api/hits/:workId/douyin-topic` | 成员，JSON `{ "hashtagId": "…" }`，页面同源 | 人工指定抖音话题并立即读取播放量，返回检查结果；未配置 DTK 返回 503 |
+| `GET /api/works/:id/douyin-topic/daily?days=30` | 成员；桌面 Muse 同路由 | 一部剧最近 `days`（1–365）天的话题播放量曲线：`{workId, hashtagId, topicName, points[{day, viewCount, postCount, measuredAt, gain}]}`，按北京日期从旧到新；没读到的那天没有点，`gain` 是比前一天多的播放量，前一天没读数时为 null |
+| `GET /api/douyin-topic/latest` | 成员；桌面 Muse 同路由 | 每部剧最近一次读数：`items[{workId, hashtagId, day, viewCount, gain, rising}]`（`rising`：最近 `MUSE_DATA_DOUYIN_TOPIC_RISING_DAYS` 天每天都在涨），加上最近一轮的 `status`（读了几部、失败几部、因什么提前停） |
 | `POST /api/admin/hits/run` | 管理员，JSON `{}` | 立即跑一轮选片，202；正在跑 409 |
 
 看板列出所有任务、所有入选候选以及已有剧本的红果剧。「有剧本」筛选只看已能下载的；原片链接为 manifest 与每集视频的公开地址（TOS 目录本身不允许匿名列出）。
 
 ## 5. 数据与部署
 
-- 新表：`douyin_topics`（每部剧最近一次抖音话题检查）、`hongguo_details`（详情页读数，失败保留上次成功值）、`hit_candidates`（每部下沉候选的最新评估与首次入选时间）、`transcription_jobs`、`transcription_job_events`。都在现有 PGlite 中，服务启动时自动建立，不改已有表。
+- 新表：`douyin_topics`（每部剧最近一次抖音话题检查）、`douyin_topic_daily`（每部剧每个北京日一行话题播放量）、`hongguo_details`（详情页读数，失败保留上次成功值）、`hit_candidates`（每部下沉候选的最新评估与首次入选时间）、`transcription_jobs`、`transcription_job_events`。都在现有 PGlite 中，服务启动时自动建立，不改已有表。
 - 部署时需要：把令牌文件放到服务器（例如 `/srv/muse-data-web/access/service-token`，属主为数据站服务用户，0600），在 `server.env` 加 `MUSE_DATA_SERVICE_TOKEN_FILE`；可选 `MUSE_DATA_HIT_RULES_FILE`。Nginx 不需要改动。

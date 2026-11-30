@@ -31,6 +31,7 @@ import { publicDataOrigin, type IdentityResult } from './identity.ts';
 import { withMuseSiteBar } from './muse-site-bar.ts';
 import { boardDirectory, buildPageBootstrap, withPageBootstrap, withScripts } from './page-bootstrap.ts';
 import { registerHitRoutes, type HitRouteOptions } from './hits/routes.ts';
+import type { DouyinTopicDaily } from './hits/topic-daily.ts';
 import type { ServiceIdentity } from './hits/service-auth.ts';
 import { registerLvpaopaoRoutes } from './lvpaopao/routes.ts';
 import type { LvpaopaoStore } from './lvpaopao/store.ts';
@@ -71,6 +72,9 @@ const DESKTOP_MEMBER_HEADER = 'x-muse-data-desktop-member';
 const DESKTOP_DATA_ROUTES: readonly { method: 'GET' | 'POST'; path: RegExp }[] = [
   { method: 'GET', path: /^\/api\/(?:boards|boards\/period|boards\/themes|works|facets|hits\/board|lvpaopao\/status)$/ },
   { method: 'GET', path: /^\/api\/works\/[^/]+$/ },
+  // The daily Douyin topic curve of one drama, and every drama's newest reading.
+  { method: 'GET', path: /^\/api\/works\/[^/]+\/douyin-topic\/daily$/ },
+  { method: 'GET', path: /^\/api\/douyin-topic\/latest$/ },
   { method: 'GET', path: /^\/api\/hits\/jobs\/[^/]+\/events$/ },
   { method: 'GET', path: /^\/api\/scripts\/[^/]+\/download$/ },
   // Original novels for Muse's 取原小说: status and versions, a download job and its progress, the verified TXT, and the member's own shelf.
@@ -146,6 +150,8 @@ export function createApp(options: {
   publicOrigin?: string;
   /** Daily hit-transcription loop: selection, jobs and the 储备看板. */
   hits?: Pick<HitRouteOptions, 'store' | 'selector'>;
+  /** The daily Douyin topic readings; absent answers 503. */
+  douyinTopicDaily?: Pick<DouyinTopicDaily, 'curve' | 'latest' | 'status'>;
   /** Service identity of the transcription worker; without it `/api/service/*` answers 404. */
   service?: ServiceIdentity;
   /** Desktop Muse sign-in by the member's own account token (`X-Muse-Account-Token`); without it `/api/muse-client/*` answers 404. */
@@ -349,6 +355,17 @@ export function createApp(options: {
     const result = await options.repository.getWork(c.req.param('id'), board);
     if (result) result.work.script = await options.scripts?.current(result.work.id) ?? null;
     return result ? c.json(result) : c.json({ error: '作品不存在' }, 404);
+  });
+  app.get('/api/works/:id/douyin-topic/daily', async c => {
+    if (!options.douyinTopicDaily) return c.json({ error: '抖音话题每日读数尚未配置' }, 503);
+    const days = z.coerce.number().int().min(1).max(365).default(30).safeParse(c.req.query('days'));
+    if (!days.success) return c.json({ error: 'days 须为 1 到 365 的整数' }, 400);
+    if (!await options.repository.getWork(c.req.param('id'))) return c.json({ error: '作品不存在' }, 404);
+    return c.json(await options.douyinTopicDaily.curve(c.req.param('id'), days.data));
+  });
+  app.get('/api/douyin-topic/latest', async c => {
+    if (!options.douyinTopicDaily) return c.json({ error: '抖音话题每日读数尚未配置' }, 503);
+    return c.json({ status: await options.douyinTopicDaily.status(), items: await options.douyinTopicDaily.latest() });
   });
   app.get('/api/covers/:id', async c => {
     const detail = await options.repository.getWork(c.req.param('id'));

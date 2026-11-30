@@ -20,6 +20,7 @@ import { createHongguoDiscovery } from './discovery/hongguo.ts';
 import { createFanqieDiscovery } from './discovery/fanqie.ts';
 import { createQimaoDiscovery } from './discovery/qimao.ts';
 import { MetricRefresher } from './metrics/refresher.ts';
+import { DouyinTopicDaily } from './hits/topic-daily.ts';
 import { createFanqieMetricSource, createHongguoMetricSource, createQimaoMetricSource } from './metrics/sources.ts';
 import { NovelLibrary } from './novels/library.ts';
 import { NovelDownloadManager } from './novels/manager.ts';
@@ -147,6 +148,9 @@ try {
   await scripts.initialize();
   await novels.initialize();
   await hitStore.initialize();
+  // Once a Beijing day, every known Douyin topic is read through the same accounts, pauses and topic budget as the searches.
+  const topicDaily = dtk ? new DouyinTopicDaily(database, () => hitStore.topics(), dtk, config.douyinTopicDaily) : undefined;
+  await topicDaily?.initialize();
   // 储备 changes wake the cloud Muse main Bot; a missing or unreadable secret leaves the push off instead of stopping the station.
   let stationEvents: StationEventSender | undefined;
   if (config.stationEvents) {
@@ -186,7 +190,7 @@ try {
     douyinIdentity: { store: identityStore, ...(dtkAdmin ? { admin: dtkAdmin } : {}), pauseMs: config.douyinIdentityPauseMs },
     douyinSources: new DouyinSourceStore(database), douyinDownloads, douyinDownloadsUnavailable, directory, mode: config.mode,
     authentication: config.authentication, publicOrigin: config.publicOrigin, novels: { library: novelLibrary, manager: novels },
-    hits: { store: hitStore, selector: hitSelector }, enabledPlatforms: DATA_PLATFORMS, port: config.port };
+    hits: { store: hitStore, selector: hitSelector }, ...(topicDaily ? { douyinTopicDaily: topicDaily } : {}), enabledPlatforms: DATA_PLATFORMS, port: config.port };
   const consoleMode = config.authentication === 'console';
   const { app } = createApp({ ...shared, accountIdentity, identity, service, lvpaopao: { store: lvpaopao, ...(lvpaopaoService ? { service: lvpaopaoService } : {}) },
     ...(consoleMode ? { surface: 'machine' as const } : { staticRoot: config.staticRoot }) });
@@ -225,6 +229,7 @@ try {
     douyinDownloads?.start();
     if (config.autoCollect) { manager.start(); discovery.start(); metricRefresh.start(); }
     if (config.autoCollect && config.hitEnabled) hitSelector.start();
+    if (config.autoCollect && config.hitEnabled) topicDaily?.start();
     stationEvents?.start();
   });
   server.on('error', error => {
@@ -239,6 +244,7 @@ try {
     await discovery.stop();
     await metricRefresh.stop();
     await hitSelector.stop();
+    await topicDaily?.dispose();
     await stationEvents?.stop();
     await novels.stop();
     await directory?.stop();

@@ -208,6 +208,8 @@ export class MetricRefresher {
         status.message = `本轮读取 ${refreshed + failed} 部作品详情：更新指标 ${refreshed} 部${failed ? `，失败 ${failed} 部（${Math.round(this.options.retryMs / 3_600_000)} 小时后重试）` : ''}`
           + `${stoppedEarly ? `；连续 ${this.options.timeoutStreak ?? 3} 次超时，本轮提前结束` : ''}；仍待刷新 ${Math.max(0, due - refreshed)} 部`;
       });
+      // One line per run, so streaks of failures can be lined up against the runs and the time of day.
+      console.log(`[muse-data-web] ${platform} metric refresh: read ${refreshed + failed}, refreshed ${refreshed}, failed ${failed}${stoppedEarly ? ', stopped after consecutive timeouts' : ''}`);
     } catch (error) {
       await this.update(platform, status => {
         status.state = 'failed';

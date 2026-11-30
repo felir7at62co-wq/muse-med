@@ -62,6 +62,10 @@ import {releasesSchema} from './releases.mjs';
 import {releasesBody,RELEASES_CSS} from './pages/releases.mjs';
 import {assetCardsSchema,assetCardsOf} from './asset-cards.mjs';
 import {assetCardsBody} from './pages/asset-cards.mjs';
+import {loadFeishuSchedule,createFeishuSchedule,openFeishuScheduleJournal} from './feishu-schedule.mjs';
+import {renderFeishuTaskPage,saveFeishuTask} from './feishu-task-page.mjs';
+import {resolveFeishuProject,feishuProjectHref,renderFeishuProjectDelivery} from './feishu-v2-projects.mjs';
+import {feishuScheduleHrefForScript,readFeishuScriptDraft} from './feishu-v2-scripts.mjs';
 
 const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
@@ -73,6 +77,8 @@ const READER_EPISODES=400,READER_CHARS=3_000_000;
 const READER=readFileSync(new URL('./assets/reader.js',import.meta.url)),COMPOSER=readFileSync(new URL('./assets/feedback.js',import.meta.url)),FOLDS=readFileSync(new URL('./assets/accounts.js',import.meta.url));
 // Live updates (live.mjs): the page script, addressed by its content hash so a release never runs an old copy.
 const LIVE=readFileSync(new URL('./assets/live.js',import.meta.url)),LIVE_VERSION=createHash('sha256').update(LIVE).digest('hex').slice(0,10);
+const FEISHU_REFRESH=readFileSync(new URL('./feishu-task-refresh.mjs',import.meta.url));
+const FEISHU_TASK_PATH='/tasks/feishu';
 // The download page is its own document: it runs the page's scripts, still from this site only, and stays out of search.
 // The page's promotional videos play from the public object store, the one origin it may load media from.
 const DOWNLOAD_HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src https://muse.tos-cn-beijing.volces.com; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
@@ -139,7 +145,7 @@ function navOf(ctx){
  // Three blocks (owner 11-29): the work, people and money, and settings.
  const base=ctx.config.basePath,admin=manages(ctx.scope),member=ctx.scope.role==='member',item=(id,path,label)=>({id,href:base+path,label});
  return [
-  [...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库'),item('mine','/scripts?claimed=me','我的剧本')]:[],item('tasks','/tasks','任务表'),item('projects','/projects','项目'),item('assets','/assets','资产库'),
+  [...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库'),item('mine','/scripts?claimed=me','我的剧本')]:[],item('tasks',admin&&ctx.feishuSchedule?FEISHU_TASK_PATH:'/tasks','任务表'),item('projects','/projects','项目'),item('assets','/assets','资产库'),
    ...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],item('releases','/releases','放行记录'),...ctx.sources.market?[item('skills','/skills','技能市场')]:[]],
   [...admin?[item('accounts','/admin','账号')]:[],item('usage',member?'/usage/person':'/usage',member?'我的用量':'用量'),...member?[]:[item('quota','/quota','额度')],item('records','/records','生成记录')],
   // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely. The installer download
@@ -151,11 +157,11 @@ function navOf(ctx){
 
 /**
  * Create the request handler.
- * @param {{config:object,prices:object,gateway:{viewer:Function},records:()=>import('node:sqlite').DatabaseSync,state:import('node:sqlite').DatabaseSync,org:object,secret:Buffer,sources?:object,library?:object|null,door?:object|null,now?:()=>number,live?:ReturnType<typeof createLiveBus>,stream?:object,segments?:ReturnType<typeof loadSegments>}} deps Configuration, stores and data sources; `live` is the bus the push streams listen to (main() feeds it from `createWatcher`), `stream` passes heartbeat, lifetime and timer seams to `openStream`, `segments` the 受众分组 (default the configured or bundled file).
+ * @param {{config:object,prices:object,gateway:{viewer:Function},records:()=>import('node:sqlite').DatabaseSync,state:import('node:sqlite').DatabaseSync,org:object,secret:Buffer,sources?:object,library?:object|null,door?:object|null,now?:()=>number,live?:ReturnType<typeof createLiveBus>,stream?:object,segments?:ReturnType<typeof loadSegments>,feishuSchedule?:ReturnType<typeof createFeishuSchedule>}} deps Configuration, stores and data sources; `live` is the bus the push streams listen to (main() feeds it from `createWatcher`), `stream` passes heartbeat, lifetime and timer seams to `openStream`, `segments` the 受众分组 (default the configured or bundled file), and `feishuSchedule` supplies the optional Feishu task table.
  * @returns {(req:import('node:http').IncomingMessage,res:import('node:http').ServerResponse)=>Promise<void>} Handler.
  */
-export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,now=Date.now,download=createDownloadSource(),live=createLiveBus(),stream={},segments=loadSegments(config.segmentsFile??undefined)}){
- const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live,segments};
+export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,now=Date.now,download=createDownloadSource(),live=createLiveBus(),stream={},segments=loadSegments(config.segmentsFile??undefined),feishuSchedule=null}){
+ const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live,segments,feishuSchedule};
  const base=config.basePath;
  // The line at the top when something stops work: the viewer's broken connectors, and unpaid model lines for managers.
  const alerts=createAlerts({connectors:sources.connectors??null,records,now});
@@ -164,6 +170,100 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const send=(res,code,body,type='text/html; charset=utf-8',extra={})=>{res.writeHead(code,{...HEADERS,'content-type':type,...extra});res.end(body);};
  const redirect=(res,location)=>{res.writeHead(303,{...HEADERS,location});res.end();};
  const page=(res,ctx,{active,title,body,code=200})=>send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION}));
+
+ async function freshFeishuManager(req,ctx){
+  const viewer=await gateway.viewer(req.headers.cookie,{fresh:true});
+  if(viewer.state!=='signed-in'||viewer.account.id!==ctx.me.id)throw status('administrator_required',403);
+  const latest=contextOf(viewer,deps);
+  if(!manages(latest.scope))throw status('administrator_required',403);
+  return latest;
+ }
+
+ function singleFeishuParam(params,key){
+  const values=params.getAll(key);
+  if(values.length>1)throw status('飞书排期表单含有重复字段。',400);
+  return values[0];
+ }
+
+ function feishuDraft(ctx,params,idField,versionField){
+  const id=singleFeishuParam(params,idField),version=singleFeishuParam(params,versionField);
+  return id===undefined&&version===undefined?undefined:readFeishuScriptDraft(ctx,{id,version});
+ }
+
+ async function feishuTasks(req,res,ctx,params){
+  if(!manages(ctx.scope))throw status('administrator_required',403);
+  const writing=req.method==='POST';
+  const csrf=formToken(secret,ctx.viewer.session);
+  const form=writing?await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin}):undefined;
+  let draft,project,projectKey,store;
+  const authorize=async()=>{
+   if(res.destroyed)throw status('administrator_required',403);
+   const latest=await freshFeishuManager(req,ctx);
+   if(res.destroyed)throw status('administrator_required',403);
+   if(draft)feishuDraft(latest,form,'workshopScriptId','workshopVersion');
+   if(project&&resolveFeishuProject(latest,project.href).key!==project.key)throw status('项目访问权限已变更。',409);
+  };
+  try{
+   const edit=singleFeishuParam(params,'edit');
+   store=await feishuSchedule.snapshot({actor:ctx.me.id,authorize});
+   if(writing){
+    draft=feishuDraft(ctx,form,'workshopScriptId','workshopVersion');
+    const reference=singleFeishuParam(form,'projectUrl');
+    if(reference!==undefined){
+     project=reference.trim()?resolveFeishuProject(ctx,reference):null;
+     projectKey=project?.key??'';
+    }
+    await saveFeishuTask(store,form,{draft,projectKey});
+    redirect(res,base+FEISHU_TASK_PATH);
+    return;
+   }
+   if(edit!==undefined&&!store.get(edit))throw status('在当前飞书视图中找不到此任务。',404);
+   if(params.get('new')==='1')draft=feishuDraft(ctx,params,'scriptId','version');
+   page(res,ctx,{active:'tasks',title:'飞书任务表',body:renderFeishuTaskPage({base,store,params,csrf,draft,projectHrefForKey:key=>feishuProjectHref(base,key)})});
+  }catch(error){
+   if(res.destroyed)return;
+   if(![400,404,409,502,504].includes(error?.status))throw error;
+   const message=store?error.message:'暂时无法读取飞书排期，请稍后刷新。';
+   const body=store?renderFeishuTaskPage({base,store,params,csrf,draft,form,error:message,projectHrefForKey:key=>feishuProjectHref(base,key)}):
+    '<div class="head"><h1>飞书任务表</h1></div><p role="alert">'+escape(message)+'</p><a href="'+escape(base+'/tasks')+'">打开管理台任务</a>';
+   page(res,ctx,{active:'tasks',title:'飞书任务表',body,code:error.status});
+  }
+ }
+
+ async function feishuDelivery(req,res,ctx){
+  if(!manages(ctx.scope))throw status('administrator_required',403);
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+  const project=resolveFeishuProject(ctx,singleFeishuParam(form,'projectUrl'));
+  const id=singleFeishuParam(form,'taskId'),rawRevision=singleFeishuParam(form,'revision'),revision=Number(rawRevision);
+  const delivered=singleFeishuParam(form,'delivered');
+  if(!/^rec[A-Za-z0-9]{1,128}$/.test(id??'')||!/^[1-9]\d*$/.test(rawRevision??'')||
+   !Number.isSafeInteger(revision)||!['0','1'].includes(delivered))throw status('飞书交付表单无效。',400);
+  const authorize=async()=>{
+   const latest=await freshFeishuManager(req,ctx);
+   if(res.destroyed)throw status('administrator_required',403);
+   if(resolveFeishuProject(latest,project.href).key!==project.key)throw status('项目访问权限已变更。',409);
+  };
+  try{
+   const store=await feishuSchedule.snapshot({actor:ctx.me.id,authorize});
+   await store.setDelivery(project.key,id,revision,delivered==='1');
+   redirect(res,project.href+'#feishu-delivery');
+  }catch(error){
+   if(![400,404,409,502,504].includes(error?.status))throw error;
+   page(res,ctx,{active:'projects',title:'飞书交付',code:error.status,
+    body:'<h1>飞书交付</h1><p role="alert">'+escape(error.message)+'</p><a href="'+escape(project.href)+'">返回项目</a>'});
+  }
+ }
+
+ async function feishuProjectPanel(ctx,key,csrf){
+  if(!feishuSchedule||!manages(ctx.scope))return '';
+  try{
+   const store=await feishuSchedule.snapshot({actor:ctx.me.id,authorize:()=>{}});
+   return renderFeishuProjectDelivery({base,key,tasks:store.projectTasks(key),csrf});
+  }catch(error){
+   if(![404,502,504].includes(error?.status))throw error;
+   return renderFeishuProjectDelivery({base,key,tasks:[],csrf,error:'暂时无法读取飞书排期。'});
+  }
+ }
  // A page's live regions alone (`part=a,b`), cut from the body its own renderer makes, so page and fragment never differ.
  // Viewers of one scope asking the same address within a few seconds share one rendering.
  const fragments=createFragmentCache({now});
@@ -656,6 +756,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     canEdit,csrf:formToken(secret,ctx.viewer.session),edit:canEdit&&part.version===found.script.current_version?edit:null,draft,notice,
     claim:claimShown(ctx,claim),mayClaim:!claim&&!archived,archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
     mayWithdraw:found.script.status==='final'&&mayWithdrawFinal(ctx),confirm,
+    feishuScheduleHref:feishuSchedule&&manages(ctx.scope)&&part.episodes.length&&(version===null||version===part.version)?feishuScheduleHrefForScript(base,found.script,part.version):null,
     origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),choices:choicesOf(state,found.script.id),segment:segmentOf(state,found.script.id),segments,tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf})}));
  }
 
@@ -800,6 +901,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/assets/feedback.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(COMPOSER);return;}
    if(url.pathname===base+'/assets/accounts.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(FOLDS);return;}
    if(url.pathname===base+'/assets/live.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===LIVE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(LIVE);return;}
+   if(feishuSchedule&&url.pathname===base+'/assets/feishu-task-refresh.mjs'&&req.method==='GET'){send(res,200,FEISHU_REFRESH,'text/javascript; charset=utf-8');return;}
    if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:''}));return;}
    if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,deps,headers:HEADERS});return;}
    const path=url.pathname.slice(base.length)||'/';
@@ -815,6 +917,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    const embedAsked=params.get('embed');
    ctx.embed=embedAsked==='card'||embedAsked!=='off'&&cookieValue(req.headers.cookie,EMBED_COOKIE)==='card';
    if(embedAsked==='card'||embedAsked==='off')res.setHeader('set-cookie',`${EMBED_COOKIE}=${embedAsked==='card'?'card':''}; Path=${base}; SameSite=Lax; HttpOnly${config.publicOrigin.startsWith('https:')?'; Secure':''}${embedAsked==='off'?'; Max-Age=0':''}`);
+   if(feishuSchedule&&path===FEISHU_TASK_PATH){await feishuTasks(req,res,ctx,params);return;}
+   if(feishuSchedule&&path===FEISHU_TASK_PATH+'/delivery'&&req.method==='POST'){await feishuDelivery(req,res,ctx);return;}
    if(req.method==='POST'){await handlePost(req,res,ctx,path);return;}
    // The push stream (an EventSource asks for text/event-stream) or, for a page that cannot hold one, what changed since `since`.
    if(path==='/live'){
@@ -895,7 +999,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(params.has('part')){answerParts(res,ctx,url,body);return;}
     const html=body();
     askJubian(ctx,id);
-    page(res,ctx,{active:'projects',title:'剧变项目',body:html});return;
+    page(res,ctx,{active:'projects',title:'剧变项目',body:html+await feishuProjectPanel(ctx,'jubian:'+id,csrf)});return;
    }
    if(path==='/project'||path==='/assets'&&params.has('p')){
     const found=projectDetail(ctx.records(),(params.get('p')??'').slice(0,100),{scope:ctx.scope,state,opens:projectOpener(ctx)});
@@ -910,7 +1014,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const group=project.images[kind].length?kind:['asset','shot','poster'].find(key=>project.images[key].length);
     const pictures=group?project.images[group].map(item=>item.ref):[],strips=(showAll?project.episodes:project.episodes.slice(0,12)).flatMap(entry=>entry.refs);
     const [thumbs,fulls]=await Promise.all([signed(ctx,[...pictures,...strips],'thumb'),signed(ctx,pictures,'full')]);
-    picturePage(res,ctx,{active:'projects',title:project.name,body:projectBody({base,project,kind,thumbs,fulls,costWord:costWord(ctx),nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,showAll})});return;
+    picturePage(res,ctx,{active:'projects',title:project.name,body:projectBody({base,project,kind,thumbs,fulls,costWord:costWord(ctx),nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,showAll})+
+     await feishuProjectPanel(ctx,'muse:'+project.name,csrf)});return;
    }
    if(path==='/asset-card'){
     // Each person's asset card of one drama, as their Muse last sent it; pictures are signed for this viewer.
@@ -1020,6 +1125,15 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
 
 async function main(){
  const config=loadConfig();
+ const feishuConfig=config.feishuScheduleFile?loadFeishuSchedule(config.feishuScheduleFile):null;
+ if(feishuConfig&&Object.hasOwn(feishuConfig.mapping,'jingliuProjectId'))throw Error('V2 飞书排期的项目关联须保存在独立的回执数据库中。');
+ let feishuJournal=null;
+ if(feishuConfig){
+  const mask=process.umask(0o077);
+  try{feishuJournal=openFeishuScheduleJournal(config.stateDb+'.feishu.sqlite');}
+  finally{process.umask(mask);}
+ }
+ const feishuSchedule=feishuConfig?createFeishuSchedule({...feishuConfig,publicOrigin:config.publicOrigin,journal:feishuJournal}):null;
  const prices=loadPrices(config.pricesFile);
  const state=openState(config.stateDb,{schemas:STATE_SCHEMAS});
  const org=createOrganizationStore({path:config.organizationFile});
@@ -1046,7 +1160,7 @@ async function main(){
  const live=createLiveBus(),watcher=createWatcher({records,state,org,bus:live});
  // 受众分组: a broken segments file stops the start, like any other misconfiguration.
  const segments=loadSegments(config.segmentsFile??undefined);
- const app=createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,door,live,segments});
+ const app=createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,door,live,segments,feishuSchedule});
  const server=createServer(app);
  // 选题数据包 at 08:30 Beijing, checked every 10 minutes; a failed build is tried again at the next check.
  const candidates=()=>{if(!candidatesDue(state,Date.now()))return;app.buildCandidates().catch(error=>console.error(JSON.stringify({level:'error',code:'candidates_failed',reason:String(error?.message??'').slice(0,60)})));};
@@ -1072,7 +1186,7 @@ async function main(){
  const timers=[setInterval(tick,60_000),setInterval(viewers,600_000),setInterval(sync,600_000),setInterval(watcher.check,5_000),setInterval(candidates,600_000)];
  viewers();tick();sync();watcher.check();collector?.start();candidates();
  server.listen(config.port,'127.0.0.1',()=>console.log(JSON.stringify({level:'info',listening:config.port,base:config.basePath,prices:prices.version,exportedAt:db?exportedAt(db):null})));
- const stop=()=>{for(const timer of timers)clearInterval(timer);live.close();collector?.stop();server.close();server.closeAllConnections();db?.close();state.close();setTimeout(()=>process.exit(0),2000).unref();};
+ const stop=()=>{for(const timer of timers)clearInterval(timer);live.close();collector?.stop();server.close();server.closeAllConnections();feishuJournal?.close();db?.close();state.close();setTimeout(()=>process.exit(0),2000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }
 
