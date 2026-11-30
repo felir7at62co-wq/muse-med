@@ -121,3 +121,22 @@ export function fromMuse(item){
  return typeof item?.body==='string'&&item.body.startsWith('Source: Muse Desktop\n')&&item.body.includes('\nProduct version: ')
   &&!String(item.requestId??'').startsWith('ds-bot-start-');
 }
+
+/**
+ * Whether Muse filed this entry on its own while idle (自查) rather than for a person: its body carries the line
+ * `Origin: Muse automatic idle review`, which every idle review writes and nothing else does.
+ * @param {{body?:string}} item Gateway entry.
+ * @returns {boolean} True for an idle self-check entry.
+ */
+export function museSelfCheck(item){
+ return /(?:^|\n)Origin: Muse automatic idle review\s*(?:\n|$)/.test(String(item?.body??''));
+}
+
+/**
+ * Whether this entry is the adaptation team's scheduled reflection: its title starts with 「改编团队自省」.
+ * @param {{title?:string}} item Gateway entry.
+ * @returns {boolean} True for the 改编主编's reflection.
+ */
+export function teamReflection(item){
+ return String(item?.title??'').trimStart().startsWith('改编团队自省');
+}

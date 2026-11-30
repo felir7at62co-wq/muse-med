@@ -354,7 +354,10 @@ test('anyone signed in writes an entry from the input box; secrets are masked be
   assert.deepEqual({...change,after:JSON.parse(change.after)},{actor:'u3',subject:id,after:{category:'bug',attachments:2,masked:2}});
   // The list shows the new entry as a person's, with the masking mark.
   const page=await (await app.get('c','/console/feedback?part=list')).text();
-  assert.match(page,/<span class="av"[^>]*>c<\/span><span class="two"><b>导出卡住了<\/b>/);
+  assert.match(page,/<span class="av"[^>]*>&lt;<\/span><span class="two"><b>导出卡住了<\/b>/);
+  // The writer is the directory's name and short 部门 · 组, never the gateway username.
+  assert.match(page,/<span title="[^"]*">&lt;丙&gt; · [^<]+<\/span>/);
+  assert.doesNotMatch(page,/<span>c<\/span>/);
   assert.match(page,/aria-label="已打码"/);
   // A refusal comes back as a code and words for the box; a page without the script is sent back with the code.
   const refused=await app.get('c','/console/feedback/new',{method:'POST',headers:{...json,origin:PUBLIC,'content-type':'application/x-www-form-urlencoded'},
@@ -382,7 +385,15 @@ test('entries Muse wrote itself carry its spider in the list',async()=>{
    createdAt:new Date().toISOString(),revision:1,username:'c',attachments:[],history:[]}});
   const page=await (await app.get('c','/console/feedback?part=list')).text();
   assert.match(page,/<img class="av mu" src="\/console\/assets\/muse-logo\.png" alt="Muse"><span class="two"><b>Muse 报的<\/b>/);
-  assert.equal(page.match(/class="av mu"/g).length,1,page);
+  assert.equal(page.match(/class="av mu"/g).length,1);
+  assert.match(page,/Muse（代&lt;丙&gt;）/,'Muse wrote it for the account it runs under');
+  app.created.push({item:{id:'a'.repeat(32),status:'new',category:'other',title:'改编团队自省 · 11-30',body:'今天的自省',requestId:'r-3',createdAt:new Date().toISOString(),revision:1,username:'c',attachments:[],history:[]}});
+  app.created.push({item:{id:'b'.repeat(32),status:'new',category:'other',title:'转写队列卡了',body:'Source: Muse Desktop\nOrigin: Muse automatic idle review\nTarget: session\n\nCategory: other\nFeedback:\nx',requestId:'r-2',
+   createdAt:new Date().toISOString(),revision:1,username:'nobody-known',attachments:[],history:[]}});
+  const later=await (await app.get('own','/console/feedback?part=list')).text();
+  assert.match(later,/Muse 自查/);
+  assert.match(later,/改编主编 自省/);
+  assert.equal(later.match(/class="av mu"/g).length,3,'all three carry the spider');
  }finally{await app.close();}
 });
 

@@ -37,7 +37,9 @@ const FEEDBACK_CSS=`.fi{flex-direction:row;align-items:center;gap:10px}.fi .two{
 .msk,.fi .l .msk{display:inline-flex;color:var(--amber)}.msk svg{width:13px;height:13px}
 .fa{display:flex;gap:8px;flex-wrap:wrap}.fa a{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:6px 10px;border-radius:10px;background:var(--hover);color:var(--ink);text-decoration:none;font-size:12px}
 .fa a span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fa img{display:block;width:120px;height:80px;object-fit:cover;border-radius:8px}.fa a.pic{padding:4px;flex-direction:column;align-items:stretch}
-.cmp{position:sticky;bottom:16px;z-index:5;margin-top:auto;padding:10px 10px 10px 14px;display:flex;flex-direction:column;gap:8px;border-radius:18px;box-shadow:0 8px 28px rgba(0,0,0,.08),0 0 0 .5px var(--line)}
+.fbx{display:flex;flex-direction:column;gap:16px;height:calc(100dvh - 62px);min-height:560px}.fbx>.split{flex:1;min-height:0;grid-template-rows:minmax(0,1fr);align-items:stretch}
+.fbx .fbl,.fbx .fd{min-height:0;height:100%;overflow:auto;scrollbar-width:thin}.fbx .chart{padding:10px 18px 8px}.fbx .wk{height:64px}
+.cmp{flex:none;padding:10px 10px 10px 14px;display:flex;flex-direction:column;gap:8px;border-radius:18px;box-shadow:0 8px 28px rgba(0,0,0,.08),0 0 0 .5px var(--line)}
 .cmp.drag{box-shadow:0 0 0 2px var(--accent)}
 .cmpr{display:flex;align-items:flex-end;gap:8px}.cmp textarea{flex:1;min-height:36px;max-height:180px;padding:8px 2px;border:0;border-radius:0;background:transparent;resize:none;outline:none;line-height:20px}
 .cmpb{flex:none;width:34px;height:34px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;border:0;background:var(--hover);color:var(--ink2);cursor:pointer}
@@ -49,7 +51,7 @@ const FEEDBACK_CSS=`.fi{flex-direction:row;align-items:center;gap:10px}.fi .two{
 .cmpf span b{font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cmpf span small{color:var(--ink2)}.cmpf button{width:20px;height:20px;border:0;border-radius:50%;background:transparent;color:var(--ink2);cursor:pointer;font:inherit;line-height:1}
 .cmpf span.bad{background:var(--soft-danger,rgba(220,60,60,.12));color:var(--danger)}
 .cmpn{font-size:12px;color:var(--danger)}.cmpn:empty{display:none}
-@media (max-width:760px){.cmp{bottom:8px}.cmpk label{padding:0 8px}}`;
+@media (max-width:900px){.fbx{height:auto;min-height:0}.fbx>.split{grid-template-rows:none}.fbx .fbl{max-height:46vh}.fbx .fd{height:auto;overflow:visible}.cmp{position:sticky;bottom:8px;z-index:5}.cmpk label{padding:0 8px}}`;
 const CLIP='<path d="M10.5 5.5 6.2 9.8a1.4 1.4 0 0 0 2 2l4.6-4.6a2.8 2.8 0 0 0-4-4L4.2 7.8a4.2 4.2 0 0 0 6 6l3.3-3.3"></path>';
 const SEND='<path d="M8 13V3.5M4 7.5l4-4 4 4"></path>';
 const SHIELD='<path d="M8 2 13 4v3.6c0 3-2.1 5.4-5 6.4-2.9-1-5-3.4-5-6.4V4z"></path><path d="M5.8 8h4.4"></path>';
@@ -69,8 +71,10 @@ export function feedbackBody({base,filter,counts,items,selected,weeks,csrf,canMa
  const top=Math.max(1,...weeks.map(week=>Math.max(week.bug,week.suggestion)));
  const bars=weeks.map(week=>{const text=`${week.label} 问题 ${week.bug} · 建议 ${week.suggestion}`;
   return `<div role="img" aria-label="${escape(text)}" title="${escape(text)}"><span class="pair"><i style="height:${(week.bug/top*100).toFixed(1)}%;background:var(--accent)"></i><i style="height:${(week.suggestion/top*100).toFixed(1)}%;background:var(--amber)"></i></span><small>${escape(week.label)}</small></div>`;}).join('');
- const who=item=>item.muse?`<img class="av mu" src="${escape(logo)}" alt="Muse">`:`<span class="av" style="background:${tint(item.username)}" aria-hidden="true">${escape(initial(item.username))}</span>`;
- const rows=items.map(item=>`<a class="fi" href="${escape(link({id:item.id}))}"${selected?.id===item.id?' aria-current="true"':''}>${who(item)}<span class="two"><b>${escape(item.title)}</b><span class="l">${dot(item.status,STATE[item.status]??item.status)}<span>${escape(KIND[item.category]??'其他')}</span><span>${escape(item.username)}</span><span>${escape(stamp(item.createdAt))}</span>${item.masked?MASKED:''}</span></span></a>`).join('');
+ const nameOf=item=>item.who?.name??item.username??'—';
+ const who=item=>item.muse?`<img class="av mu" src="${escape(logo)}" alt="Muse">`:`<span class="av" style="background:${tint(nameOf(item))}" aria-hidden="true">${escape(initial(nameOf(item)))}</span>`;
+ const writer=item=>`<span title="${escape(item.who?.title??'')}">${escape(nameOf(item))}${item.who?.place&&!item.muse?` · ${escape(item.who.place)}`:''}</span>`;
+ const rows=items.map(item=>`<a class="fi" href="${escape(link({id:item.id}))}"${selected?.id===item.id?' aria-current="true"':''}>${who(item)}<span class="two"><b>${escape(item.title)}</b><span class="l">${dot(item.status,STATE[item.status]??item.status)}<span>${escape(KIND[item.category]??'其他')}</span>${writer(item)}<span>${escape(stamp(item.createdAt))}</span>${item.masked?MASKED:''}</span></span></a>`).join('');
  const files=(selected?.attachments??[]).map((file,index)=>{
   const href=escape(attachmentHref(selected.id,index)),name=escape(file?.name??''),size=escape(bytes(file?.size));
   return String(file?.type??'').startsWith('image/')?`<a class="pic" href="${href}" title="${name}"><img src="${href}" alt="${name}" loading="lazy"><span>${name}</span></a>`:`<a href="${href}" title="${name}"><span>${name}</span><small class="note">${size}</small></a>`;}).join('');
@@ -78,11 +82,11 @@ export function feedbackBody({base,filter,counts,items,selected,weeks,csrf,canMa
  // the history can tell it from one typed in a browser; it says nothing about who was allowed to make it.
  const action=entry=>entry.action==='archive'?'归档':entry.action==='restore'?'恢复':STATE[entry.status]??entry.status;
  const handled=(selected?.history??[]).filter(entry=>entry&&typeof entry.at==='string').slice(-20);
- const history=handled.length?`<p class="note">处理记录</p><ul class="fh">${handled.map(entry=>`<li><span class="note">${escape(stamp(entry.at))}</span> ${escape(entry.by??'')} · ${escape(action(entry)??'')}${entry.via==='muse'?' · 经 Muse':''}${entry.reply?`<br><span class="note">${escape(String(entry.reply).split('\n')[0].slice(0,120))}</span>`:''}</li>`).join('')}</ul>`:'';
+ const history=handled.length?`<p class="note">处理记录</p><ul class="fh">${handled.map(entry=>`<li><span class="note">${escape(stamp(entry.at))}</span> ${escape(entry.byName??entry.by??'')} · ${escape(action(entry)??'')}${entry.via==='muse'?' · 经 Muse':''}${entry.reply?`<br><span class="note">${escape(String(entry.reply).split('\n')[0].slice(0,120))}</span>`:''}</li>`).join('')}</ul>`:'';
  const form=selected&&canManage?`<form method="post" action="${escape(page+'/update')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="id" value="${escape(selected.id)}"><input type="hidden" name="revision" value="${escape(selected.revision)}">
 <select name="status" aria-label="状态">${Object.entries(STATE).map(([id,label])=>`<option value="${id}"${id===selected.status?' selected':''}>${label}</option>`).join('')}</select>
 <textarea name="reply" maxlength="2000" aria-label="回复">${escape(selected.reply)}</textarea><button class="btn" type="submit">保存</button></form>`:selected?.reply?`<p class="note">回复</p><p>${escape(selected.reply)}</p>`:'';
- const detail=selected?`<div class="card fd" data-live-part="detail" data-live="feedback"><span class="who">${who({...selected,muse:selected.muse})}<h2>${escape(selected.title)}</h2></span><span class="l1">${dot(selected.status,STATE[selected.status]??selected.status)}<span class="tag">${escape(KIND[selected.category]??'其他')}</span><span class="note">${escape(selected.username)} · ${escape(stamp(selected.createdAt))}</span>${selected.masked?MASKED:''}</span><p>${escape(selected.body)}</p>${files?`<div class="fa">${files}</div>`:''}${history}${form}</div>`:`<div class="card fd" data-live-part="detail" data-live="feedback"><p class="note">选一条查看</p></div>`;
+ const detail=selected?`<div class="card fd" data-live-part="detail" data-live="feedback"><span class="who">${who({...selected,muse:selected.muse})}<h2>${escape(selected.title)}</h2></span><span class="l1">${dot(selected.status,STATE[selected.status]??selected.status)}<span class="tag">${escape(KIND[selected.category]??'其他')}</span><span class="note">${writer(selected)} · ${escape(stamp(selected.createdAt))}</span>${selected.masked?MASKED:''}</span><p>${escape(selected.body)}</p>${files?`<div class="fa">${files}</div>`:''}${history}${form}</div>`:`<div class="card fd" data-live-part="detail" data-live="feedback"><p class="note">选一条查看</p></div>`;
  const kindsIn=[['bug','问题'],['suggestion','建议'],['other','其他']].map(([id,label])=>`<input type="radio" name="category" id="ck-${id}" value="${id}"${id==='suggestion'?' checked':''}><label for="ck-${id}">${label}</label>`).join('');
  const composer=`<form class="card cmp" method="post" action="${escape(page+'/new')}" data-composer><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="rid" value="${escape(draft)}">
 <div class="cmpf" aria-live="polite"></div>
@@ -90,10 +94,10 @@ export function feedbackBody({base,filter,counts,items,selected,weeks,csrf,canMa
 <textarea name="text" rows="1" maxlength="7600" required placeholder="写下问题或建议" aria-label="意见"></textarea>
 <span class="cmpk" role="radiogroup" aria-label="类型">${kindsIn}</span><button class="cmpb cmps" type="submit" aria-label="发送" title="发送">${icon(SEND)}</button></div>
 <span class="cmpn" role="status">${escape(notice??'')}</span></form><script src="${escape(base+'/assets/feedback.js')}" defer></script>`;
- return `<style>${FEEDBACK_CSS}</style><div class="head" data-live-part="head" data-live="feedback"><h1>意见</h1><span class="sp"></span>${seg(statuses,'状态')}${seg(kinds,'类型')}</div>
+ return `<style>${FEEDBACK_CSS}</style><div class="fbx"><div class="head" data-live-part="head" data-live="feedback"><h1>意见</h1><span class="sp"></span>${seg(statuses,'状态')}${seg(kinds,'类型')}</div>
 <div class="card chart" data-live-part="chart" data-live="feedback"><div class="leg"><span><i style="background:var(--accent)"></i>问题</span><span><i style="background:var(--amber)"></i>建议</span></div><div class="wk">${bars}</div></div>
 <div class="split"><div class="card fbl" data-live-part="list" data-live="feedback">${rows||'<p class="note" style="padding:10px 12px">没有意见</p>'}</div>${detail}</div>
-${composer}`;
+${composer}</div>`;
 }
 
 const bytes=size=>!Number.isFinite(size)?'':size>=1048576?(size/1048576).toFixed(1)+' MB':size>=1024?Math.round(size/1024)+' KB':size+' B';

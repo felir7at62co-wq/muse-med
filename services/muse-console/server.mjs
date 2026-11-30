@@ -32,7 +32,7 @@ import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,read
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
 import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource,dataViewer} from './sources.mjs';
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
-import {composeFeedback,fromMuse,maskedNote,FEEDBACK_REFUSALS} from './feedback-intake.mjs';
+import {composeFeedback,fromMuse,museSelfCheck,teamReflection,maskedNote,FEEDBACK_REFUSALS} from './feedback-intake.mjs';
 import {dataBoardBody,reserveBody,dataSettingsBody,topicsBody,stationDownBody} from './pages/data.mjs';
 import {accountsBody} from './pages/accounts.mjs';
 import {peopleSchema,overridesOf,withManagers,peopleLog} from './people.mjs';
@@ -235,7 +235,24 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const weekStart=ms=>{const day=new Date(ms+8*3_600_000);const back=(day.getUTCDay()+6)%7;return Date.UTC(day.getUTCFullYear(),day.getUTCMonth(),day.getUTCDate()-back)-8*3_600_000;};
   const weeks=[];for(let index=5;index>=0;index--){const start=weekStart(ctx.now)-index*7*86_400_000;weeks.push({start,label:new Date(start+8*3_600_000).toISOString().slice(5,10).replace('-','/'),bug:0,suggestion:0});}
   for(const item of items){const at=Date.parse(item.createdAt),week=weeks.find(entry=>at>=entry.start&&at<entry.start+7*86_400_000);if(week&&(item.category==='bug'||item.category==='suggestion'))week[item.category]++;}
-  const mark=item=>item&&{...item,muse:fromMuse(item),masked:maskedNote(item)!==null};
+  // Who wrote an entry, as a person reads it: the account directory's name and short 部门 · 组 for the entry's owner (by
+  // account id, else by the gateway username); the bare username only when the directory does not know the person.
+  const placement=placementOf(ctx),known=new Set(ctx.names.members.map(member=>member.id));
+  const byUsername=new Map(ctx.names.members.filter(member=>member.username).map(member=>[member.username,member.id]));
+  const accountOf=(id,username)=>known.has(id)?id:byUsername.get(username)??null;
+  const personOf=(account,fallback)=>{
+   if(!account)return {name:fallback||'—',place:'',title:''};
+   const at=placement.of(account);
+   return {name:ctx.names.nameOf(account),place:[at.department?.name,at.group?.name].filter(Boolean).join(' · '),title:ctx.names.departmentOf(account)};
+  };
+  const mark=item=>{
+   if(!item)return item;
+   const reflection=teamReflection(item),selfCheck=museSelfCheck(item),muse=reflection||selfCheck||fromMuse(item);
+   const person=personOf(accountOf(item.ownerId,item.username),item.username);
+   const name=reflection?'改编主编 自省':selfCheck?'Muse 自查':muse?`Muse（代${person.name}）`:person.name;
+   return {...item,muse,masked:maskedNote(item)!==null,who:{...person,name},
+    history:(item.history??[]).map(entry=>({...entry,byName:personOf(accountOf(null,entry.by),entry.by).name}))};
+  };
   return {filter,counts,items:shown.slice(0,60).map(mark),selected:mark(selected),weeks,logo:base+'/assets/muse-logo.png',draft:randomBytes(12).toString('hex'),
    attachmentHref:sources.feedback.attachmentPath,notice:FEEDBACK_REFUSALS[params.get('e')]??null};
  }
