@@ -10,7 +10,7 @@
 // reported under `scan_changes`, apart from damaged files and read errors, so one moved file neither fails the scan
 // nor reads as a damaged folder.
 import * as nodeFs from 'node:fs/promises'
-import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { episodeText } from './releases.js'
 import { output } from './tools.js'
@@ -52,7 +52,10 @@ export const BASIS = Object.freeze({
   missing: '缺 = 标准名和其他叫法都没找到这一集。',
   unrecognized: '标准文件夹里属于这一样、但名字里认不出集号的文件，列前 5 个，不算进任何一集；有它说明还有一种叫法没收进来。',
   total: '总集数取本地原片（所有叫法）和 TOS 清单里最大的集号；都没有时取所有文件里最大的集号，并标 total_inferred。',
-  backlog: '积压 = 有 raw、没有正文的集数；team.backlog 是所有列出的剧之和。',
+  locations: '不给 directory 时，除了团队文件夹，还看 DS Bot 自己的工作区和每个 Bot、每个群自己的工作文件夹（other_locations），那里的剧也列出；给了 directory 时，只把别处和这些剧同名或同剧号的文件夹一起列出。每部剧的 folder 是它的完整路径，location 是它所在的工作区。',
+  same_drama: '剧名（去掉剧号和【】注）相同或红果剧号相同的几个文件夹算同一部剧，列在 same_drama，copies 写每个文件夹各有几集；team.dramas 按剧算，team.folders 是文件夹数。',
+  duplicates: '同一集有不止一个原片视频（同一个文件夹里的 原片/ 源片/ 下载文件夹，或同一部剧的几个文件夹之间）就是重复的原片：每集留下计数用的那一个（团队文件夹的优先），其余的列集号、个数和大小。source.duplicates 只看本文件夹，same_drama 的 duplicate_originals 看这部剧的所有文件夹，team.duplicate_originals 是合计。',
+  backlog: '积压 = 有 raw、没有正文的集数；同一部剧的几个文件夹合起来算，一个文件夹有 raw、另一个有正文的集不算积压。team.backlog 是所有列出的剧之和。',
   scan_changes: '列出目录之后、读取之前不见了的文件（被别的进程移走），跳过不计，不算缺也不算损坏。',
 })
 
@@ -134,13 +137,19 @@ export function beijingTime(ms) {
 /**
  * Scan drama folders. Never throws for a file or folder: each failure is put on the scan's lists.
  * @param {string} root Absolute directory: a team folder, a folder of dramas, or one drama folder.
- * @param {{ drama?: string, episodes?: boolean, now: number, fs?: Pick<typeof nodeFs, 'readdir' | 'stat' | 'readFile' | 'open'> }} options
- *   Name filter, per-episode rows, sample time, and the filesystem reads (node:fs/promises by default).
+ * @param {{ drama?: string, episodes?: boolean, others?: string[], allOthers?: boolean, now: number, fs?: Pick<typeof nodeFs, 'readdir' | 'stat' | 'readFile' | 'open'> }} options
+ *   Name filter, per-episode rows, other workspaces where copies of the same dramas may sit (absolute; one inside `root`
+ *   is skipped), whether every drama there is listed (otherwise only other copies of the dramas under
+ *   `root`), sample time, and the filesystem reads (node:fs/promises by default).
  * @returns {Promise<object>} The result `drama_progress` returns.
  */
-export async function scanProgress(root, { drama, episodes = false, now, fs = nodeFs }) {
+export async function scanProgress(root, { drama, episodes = false, others = [], allOthers = false, now, fs = nodeFs }) {
   const scan = { changes: [], unreadable: [], damaged: [] }
-  const shown = path => relative(root, path) || '.'
+  // Paths under `root` are shown relative to it; paths in other workspaces in full.
+  const shown = path => {
+    const rel = relative(root, path)
+    return rel === '' ? '.' : rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) ? path : rel
+  }
   // Run one filesystem read; a vanished entry goes on scan_changes, any other failure on unreadable.
   const attempt = async (path, read) => {
     try {
@@ -153,11 +162,7 @@ export async function scanProgress(root, { drama, episodes = false, now, fs = no
   }
   const list = path => attempt(path, () => fs.readdir(path, { withFileTypes: true }))
   const isDrama = entries => entries.some(entry => DRAMA_MARKS.has(entry.name))
-
-  const top = await list(root)
-  if (top === undefined) return { state: 'refused', reason: `读不了目录 ${root}：${scan.unreadable[0]?.code ?? '已不存在'}。` }
-  const found = []
-  const discover = async (dir, entries, depth) => {
+  const discover = async (dir, entries, depth, found) => {
     if (isDrama(entries)) {
       found.push({ dir, entries })
       return
@@ -166,27 +171,109 @@ export async function scanProgress(root, { drama, episodes = false, now, fs = no
     for (const entry of entries.filter(item => item.isDirectory() && !item.name.startsWith('.')).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
       const path = join(dir, entry.name)
       const children = await list(path)
-      if (children !== undefined) await discover(path, children, depth + 1)
+      if (children !== undefined) await discover(path, children, depth + 1, found)
     }
   }
-  await discover(root, top, 0)
-  const wanted = drama === undefined || !drama.trim() ? found : found.filter(item => basename(item.dir).includes(drama.trim()))
+  const named = items => (drama === undefined || !drama.trim() ? items : items.filter(item => basename(item.dir).includes(drama.trim())))
 
-  const dramas = []
-  for (const { dir, entries } of wanted.slice(0, DRAMAS_MAX)) dramas.push(await scanDrama(dir, entries, { attempt, list, shown, scan, episodes, fs }))
+  const top = await list(root)
+  if (top === undefined) return { state: 'refused', reason: `读不了目录 ${root}：${scan.unreadable[0]?.code ?? '已不存在'}。` }
+  const here = []
+  await discover(root, top, 0, here)
+  const wanted = named(here).map(item => ({ ...item, location: root }))
+  // Other workspaces: a workspace that does not exist is skipped without a report, one inside `root` is already
+  // covered, and a drama folder already found is not listed twice.
+  const within = (inner, outer) => inner === outer || inner.startsWith(`${outer}${sep}`)
+  const locations = [...new Set(others.filter(path => typeof path === 'string' && isAbsolute(path)).map(path => resolve(path)))]
+    .filter(path => !within(path, resolve(root)))
+  const elsewhere = []
+  for (const location of locations) {
+    const entries = await fs.readdir(location, { withFileTypes: true }).catch(() => undefined)
+    if (entries === undefined) continue
+    const found = []
+    await discover(location, entries, 0, found)
+    for (const item of named(found)) if (![...wanted, ...elsewhere].some(other => other.dir === item.dir)) elsewhere.push({ ...item, location })
+  }
+
+  // Without allOthers, a drama elsewhere is scanned only when its folder name matches a drama under `root`.
+  const nameKeys = new Set(wanted.flatMap(item => dramaKeys(basename(item.dir))))
+  const scanned = []
+  for (const { dir, entries, location } of wanted.slice(0, DRAMAS_MAX)) {
+    scanned.push(await scanDrama(dir, entries, { attempt, list, shown, scan, episodes, fs, location }))
+  }
+  let notListed = Math.max(0, wanted.length - DRAMAS_MAX)
+  for (const { dir, entries, location } of elsewhere) {
+    if (!allOthers && !dramaKeys(basename(dir)).some(key => nameKeys.has(key))) continue
+    if (scanned.length >= DRAMAS_MAX) {
+      notListed += 1
+      continue
+    }
+    scanned.push(await scanDrama(dir, entries, { attempt, list, shown, scan, episodes, fs, location }))
+  }
+
+  const groups = sameDrama(scanned)
+  const backlog = groups.reduce((sum, group) => sum + group.backlog.length, 0)
+  const dupBytes = groups.reduce((sum, group) => sum + group.duplicates.bytes, 0)
+  const dupFiles = groups.reduce((sum, group) => sum + group.duplicates.files, 0)
   const result = {
     state: 'done',
     sampled_at: beijingTime(now),
     directory: root,
+    ...(locations.length === 0 ? {} : { other_locations: locations }),
     basis: BASIS,
-    team: { dramas: dramas.length, backlog: dramas.reduce((sum, item) => sum + item.backlog, 0) },
-    dramas,
-    ...(wanted.length > DRAMAS_MAX ? { dramas_not_listed: wanted.length - DRAMAS_MAX } : {}),
+    team: {
+      dramas: groups.length,
+      ...(scanned.length === groups.length ? {} : { folders: scanned.length }),
+      backlog,
+      ...(dupFiles === 0 ? {} : { duplicate_originals: { files: dupFiles, bytes: dupBytes, size: sizeText(dupBytes) } }),
+    },
+    dramas: scanned.map(item => item.row),
+    ...(groups.some(group => group.items.length > 1) ? { same_drama: groups.filter(group => group.items.length > 1).map(sameDramaRow) } : {}),
+    ...(notListed > 0 ? { dramas_not_listed: notListed } : {}),
     ...capped('scan_changes', scan.changes),
     ...capped('damaged', scan.damaged),
     ...capped('unreadable', scan.unreadable),
   }
   return fit(result)
+}
+
+const sizeText = bytes => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : bytes >= 1024 ** 2 ? `${Math.round(bytes / 1024 ** 2)} MB` : `${Math.ceil(bytes / 1024)} KB`)
+
+// Folders holding the same drama: the same title (the folder name without its Hongguo id) or the same Hongguo id.
+// Each group's backlog counts an episode once, when some copy has its raw result and no copy has its script; its
+// duplicate originals are every video of an episode beyond the one the first copy counts (the team folder's first).
+function sameDrama(items) {
+  const groups = []
+  for (const item of items) {
+    const matching = groups.filter(group => group.items.some(other => other.keys.some(key => item.keys.includes(key))))
+    const merged = { items: [...matching.flatMap(group => group.items), item] }
+    for (const group of matching) groups.splice(groups.indexOf(group), 1)
+    groups.push(merged)
+  }
+  groups.sort((a, b) => items.indexOf(a.items[0]) - items.indexOf(b.items[0]))
+  for (const group of groups) {
+    group.items.sort((a, b) => items.indexOf(a) - items.indexOf(b))
+    const numbers = new Set(group.items.flatMap(item => [...item.raw]))
+    group.backlog = [...numbers].filter(n => !group.items.some(item => item.script.has(n)))
+    const kept = new Map()
+    for (const item of group.items) for (const [n, path] of item.kept) if (!kept.has(n)) kept.set(n, path)
+    const extra = []
+    for (const item of group.items) for (const [n, files] of item.videos) for (const file of files) if (kept.get(n) !== file.path) extra.push({ n, ...file })
+    group.duplicates = { episodes: extra.map(file => file.n), files: extra.length, bytes: extra.reduce((sum, file) => sum + file.size, 0), paths: extra.map(file => file.path) }
+  }
+  return groups
+}
+
+function sameDramaRow(group) {
+  const [first] = group.items
+  const { duplicates } = group
+  return {
+    drama: first.title,
+    ...(first.row.hongguo_id === undefined ? {} : { hongguo_id: first.row.hongguo_id }),
+    copies: group.items.map(({ row }) => ({ folder: row.folder, episodes_total: row.episodes_total, source_local: row.source.local, raw: row.raw.count, script: row.script.count, word: row.word.count })),
+    backlog: group.backlog.length,
+    ...(duplicates.files === 0 ? {} : { duplicate_originals: { episodes: episodeText(duplicates.episodes), files: duplicates.files, bytes: duplicates.bytes, size: sizeText(duplicates.bytes) } }),
+  }
 }
 
 const capped = (name, items) => (items.length === 0 ? {} : { [name]: items.slice(0, LIST_MAX), ...(items.length > LIST_MAX ? { [`${name}_not_listed`]: items.length - LIST_MAX } : {}) })
@@ -203,7 +290,12 @@ function fit(result) {
   return lean
 }
 
-async function scanDrama(dir, entries, { attempt, list, shown, scan, episodes, fs }) {
+// The keys that make two drama folders the same drama: the title (the folder name without a trailing Hongguo id or a
+// 【…】 note) and the Hongguo id in the name.
+const titleOf = name => name.replace(/[-_\s]*\d{19}$/u, '').replace(/【[^】]*】/gu, '').trim() || name
+const dramaKeys = (name, id = HONGGUO_ID.exec(name)?.[0]) => [`title:${titleOf(name)}`, ...(id === undefined ? [] : [`id:${id}`])]
+
+async function scanDrama(dir, entries, { attempt, list, shown, scan, episodes, fs, location }) {
   const damaged = (path, reason) => scan.damaged.push({ path: shown(path), reason })
   // Listings of the drama's subfolders by relative path; a subfolder the drama does not have is undefined, not an error.
   const listings = new Map([['', entries]])
@@ -304,10 +396,15 @@ async function scanDrama(dir, entries, { attempt, list, shown, scan, episodes, f
         damaged(path, reason)
       }
     }
-    return { found, unrecognized }
+    return { found, unrecognized, byEpisode }
   }
 
-  const stat = path => attempt(path, () => fs.stat(path))
+  // One stat per file, so a file judged and then measured is read, and reported when it fails, once.
+  const stats = new Map()
+  const stat = path => {
+    if (!stats.has(path)) stats.set(path, attempt(path, () => fs.stat(path)))
+    return stats.get(path)
+  }
   const local = await judge(STEPS.source, async path => {
     const info = await stat(path)
     return info === undefined ? undefined : info.size > 0 ? true : '原片文件是空的'
@@ -367,6 +464,17 @@ async function scanDrama(dir, entries, { attempt, list, shown, scan, episodes, f
   const qa = await judge(STEPS.qa, async path => ((await stat(path)) === undefined ? undefined : true))
 
   const numbers = step => [...step.found.keys()]
+  // Every source video by episode, with its size, and the one counted; the others are duplicate copies.
+  const videos = new Map()
+  for (const [n, candidates] of local.byEpisode) {
+    for (const { path } of candidates) {
+      const info = await stat(path)
+      if (info !== undefined && info.size > 0 && !videos.get(n)?.some(file => file.path === path)) videos.set(n, [...(videos.get(n) ?? []), { path, size: info.size }])
+    }
+  }
+  const kept = new Map([...local.found].map(([n, found]) => [n, found.path]))
+  const extra = [...videos].flatMap(([n, files]) => files.filter(file => file.path !== kept.get(n)).map(file => ({ n, ...file })))
+  const extraBytes = extra.reduce((sum, file) => sum + file.size, 0)
   const sourceTop = Math.max(0, ...numbers(local), ...tos.moved, ...tos.missing)
   const anyTop = Math.max(0, sourceTop, ...numbers(raw), ...numbers(script), ...numbers(word), ...numbers(qa))
   const total = sourceTop > 0 ? sourceTop : anyTop
@@ -390,15 +498,23 @@ async function scanDrama(dir, entries, { attempt, list, shown, scan, episodes, f
     const missing = all.filter(n => !step.found.has(n))
     return { count: step.found.size, ...(missing.length === 0 ? {} : { missing: episodeText(missing) }), ...naming(step) }
   }
-  const row = (step, n) => step.found.get(n)?.label ?? false
+  const label = (step, n) => step.found.get(n)?.label ?? false
   const id = HONGGUO_ID.exec(basename(dir))?.[0] ?? tos.workId
-  return {
+  const row = {
     drama: basename(dir),
     path: shown(dir),
+    folder: dir,
+    location,
     ...(id === undefined ? {} : { hongguo_id: id }),
     episodes_total: total,
     ...(sourceTop === 0 && total > 0 ? { total_inferred: true } : {}),
-    source: { local: local.found.size, in_tos: inTos.length, ...(sourceMissing.length === 0 ? {} : { missing: episodeText(sourceMissing) }), ...naming(local) },
+    source: {
+      local: local.found.size,
+      in_tos: inTos.length,
+      ...(sourceMissing.length === 0 ? {} : { missing: episodeText(sourceMissing) }),
+      ...naming(local),
+      ...(extra.length === 0 ? {} : { duplicates: { episodes: episodeText(extra.map(file => file.n)), files: extra.length, bytes: extraBytes, size: sizeText(extraBytes) } }),
+    },
     raw: counts(raw),
     script: counts(script),
     word: counts(word),
@@ -406,9 +522,10 @@ async function scanDrama(dir, entries, { attempt, list, shown, scan, episodes, f
     backlog: backlog.length,
     ...(backlog.length === 0 ? {} : { backlog_episodes: episodeText(backlog) }),
     ...(episodes
-      ? { episodes: all.map(n => ({ n, source: row(local, n) || (tos.moved.has(n) ? 'tos' : 'missing'), raw: row(raw, n), script: row(script, n), word: row(word, n), qa: row(qa, n) })) }
+      ? { episodes: all.map(n => ({ n, source: label(local, n) || (tos.moved.has(n) ? 'tos' : 'missing'), raw: label(raw, n), script: label(script, n), word: label(word, n), qa: label(qa, n) })) }
       : {}),
   }
+  return { row, title: titleOf(basename(dir)), keys: dramaKeys(basename(dir), id), raw: new Set(raw.found.keys()), script: new Set(script.found.keys()), kept, videos }
 }
 
 async function readCapped(fs, path) {
@@ -437,9 +554,9 @@ export function install(rt) {
   const now = () => rt.progressNow?.() ?? Date.now()
   rt.teamTools.push(defineTool({
     name: PROGRESS_TOOL,
-    description: 'Read-only progress of transcription dramas: for each drama folder under a directory (the team folder by default, or one drama folder), how many episodes have the source video (local in 原片/, or moved to TOS, which is not missing), a raw speech result (transcript/raw/), a script (episodes/第N集.md), a Word file (final/第N集.docx) and a review note (qa/第N集-待核.md), which episode numbers are missing, and the backlog (episodes with a raw result and no script) per drama and for the whole team. Other file names count too (第N集 or 000N, per-episode subfolders, merged files such as 第1-5集.docx or 全82集.docx, download folders): episodes found only under another name are listed as named_differently, apart from missing, each step gives the names it matched (patterns), and per-episode rows give the matched name. The result carries the sample time and the fixed counting rules. Files moved away during the scan are listed under scan_changes, apart from damaged files and read errors. Changes nothing.',
+    description: 'Read-only progress of transcription dramas: for each drama folder under a directory (the team folder by default, or one drama folder), how many episodes have the source video (local in 原片/, or moved to TOS, which is not missing), a raw speech result (transcript/raw/), a script (episodes/第N集.md), a Word file (final/第N集.docx) and a review note (qa/第N集-待核.md), which episode numbers are missing, and the backlog (episodes with a raw result and no script) per drama and for the whole team. Other file names count too (第N集 or 000N, per-episode subfolders, merged files such as 第1-5集.docx or 全82集.docx, download folders): episodes found only under another name are listed as named_differently, apart from missing, each step gives the names it matched (patterns), and per-episode rows give the matched name. The result carries the sample time and the fixed counting rules. Files moved away during the scan are listed under scan_changes, apart from damaged files and read errors. Without a directory it also reads the own workspace of DS Bot and the own folder of each Bot and group, so a drama copied into a second workspace is listed there too; every drama row carries its full folder path, folders holding the same drama are grouped under same_drama with the counts of each copy, and duplicate source videos (the same episode in more than one place) are flagged with their size. Changes nothing.',
     parameters: {
-      directory: { type: 'string', description: 'The team folder, a folder of dramas, or one drama folder; relative paths start at the working folder. Omitted, the team folder' },
+      directory: { type: 'string', description: 'The team folder, a folder of dramas, or one drama folder; relative paths start at the working folder; other copies of its dramas in other workspaces are listed too. Omitted, the team folder plus every drama in the other workspaces' },
       drama: { type: 'string', description: 'Only drama folders whose name contains this text, such as a title or a Hongguo id' },
       episodes: { type: 'boolean', description: 'true: add one row per episode to each drama' },
     },
@@ -452,7 +569,11 @@ export function install(rt) {
       }
       const root = given === undefined ? rt.teamFolder?.() : isAbsolute(given) ? given : resolve(cwd, given)
       if (typeof root !== 'string') return JSON.stringify({ state: 'refused', reason: '没有团队文件夹，请用 directory 给出要看的目录。' })
-      return JSON.stringify(await scanProgress(root, { drama: args.drama, episodes: args.episodes === true, now: now() }))
+      // Where copies of a drama turn up besides the scanned directory: the team folder, DS Bot's own default workspace,
+      // and every Bot's, group's and group member's own working folder.
+      const others = [rt.teamFolder?.(), rt.defaultTeamFolder?.(), ...Object.values(rt.state?.bots ?? {}).map(bot => bot.workDir),
+        ...Object.values(rt.state?.rooms ?? {}).flatMap(room => [room.workDir, ...Object.values(room.memberDirs ?? {})])]
+      return JSON.stringify(await scanProgress(root, { drama: args.drama, episodes: args.episodes === true, others, allOthers: given === undefined, now: now() }))
     },
   }))
 }

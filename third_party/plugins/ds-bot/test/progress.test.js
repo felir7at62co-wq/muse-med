@@ -53,7 +53,7 @@ test('counts each step per drama, takes TOS-moved videos as present, and adds th
     assert.deepEqual(result.dramas.map(item => item.path), [b, a])
     const [second, first] = result.dramas
     assert.deepEqual(first, {
-      drama: '迷雾迷饺-7653082592249400382', path: a, hongguo_id: '7653082592249400382', episodes_total: 6,
+      drama: '迷雾迷饺-7653082592249400382', path: a, folder: join(root, a), location: root, hongguo_id: '7653082592249400382', episodes_total: 6,
       source: { local: 3, in_tos: 3, patterns: { '原片/NNNN.mp4': 3 } },
       raw: { count: 5, missing: '6', patterns: { 'transcript/raw/NNNN-vK.json': 5 } },
       script: { count: 3, missing: '4–6', patterns: { 'episodes/第N集.md': 3 } },
@@ -165,7 +165,7 @@ test('the TOS record gives moved episodes by file name and missing-before-move e
   assert.equal(beijingTime(Date.parse('2026-11-30T16:30:00Z')), '2026-12-01T00:30:00+08:00')
 })
 
-test('every Bot gets drama_progress, which reads the team folder by default', async () => {
+test('every Bot gets drama_progress, which reads the team folder and the Bots\' own folders by default', async () => {
   const { root, put, stop } = team()
   const home = mkdtempSync(join(tmpdir(), 'ds-bot-progress-home-'))
   const ctx = fakeContext()
@@ -173,8 +173,11 @@ test('every Bot gets drama_progress, which reads the team folder by default', as
     episode(put, '转写生产/剧', 1)
     writeFileSync(join(home, 'state.json'), JSON.stringify({
       version: 1, workspaceId: 'w1', mainBotIds: ['a'], agents: {}, exchanges: [], exchangeTurns: {}, questions: {}, views: {}, prefs: {}, revision: 0, rooms: {},
-      bots: { a: { id: 'a', name: 'Muse', role: 'Boss', sessionId: 'a', createdAt: 1 } },
+      bots: { a: { id: 'a', name: 'Muse', role: 'Boss', sessionId: 'a', createdAt: 1, workDir: join(home, 'botwork') } },
     }))
+    // A copy of the same drama in the Bot's own folder.
+    mkdirSync(join(home, 'botwork', '剧', 'episodes'), { recursive: true })
+    writeFileSync(join(home, 'botwork', '剧', 'episodes', '第2集.md'), SCRIPT)
     Object.assign(ctx, {
       workspaceRegistry: { get: id => (id === 'w1' ? { id, path: root } : undefined), resolveByPath: async () => undefined, create: async path => ({ id: 'w1', path }), archiveSession: async () => {} },
       sessionController: { create: async () => ({ sessionId: 's1' }), resolveAgent: async sessionId => ({ agent: { session: { id: sessionId }, followup() {} } }), selectModel: async () => {} },
@@ -187,7 +190,8 @@ test('every Bot gets drama_progress, which reads the team folder by default', as
     assert.ok(tool, 'drama_progress is a team tool with no setting turned on')
     const exec = cwd => ({ agent: { id: 'a', session: { id: 'a', header: cwd === undefined ? {} : { cwd } } } })
     const result = JSON.parse(await tool.execute({}, exec()))
-    assert.deepEqual(result.dramas.map(item => item.path), ['转写生产/剧'])
+    assert.deepEqual(result.dramas.map(item => item.path), ['转写生产/剧', join(home, 'botwork', '剧')])
+    assert.deepEqual(result.same_drama.map(group => group.copies.map(copy => copy.script)), [[1, 1]])
     assert.equal(result.directory, root)
     const relative = JSON.parse(await tool.execute({ directory: '剧' }, exec(join(root, '转写生产'))))
     assert.equal(relative.dramas[0].path, '.')
@@ -288,6 +292,49 @@ test('a broken merged file is damaged once, and a standard file of the same epis
     const result = await scanProgress(root, { now: NOW })
     assert.deepEqual(result.damaged, [{ path: '剧/final/第1-2集.docx', reason: 'Word 文件不是 docx（不以 PK 开头）' }])
     assert.deepEqual(result.dramas[0].word, { count: 1, missing: '2', patterns: { 'final/第N集.docx': 1 } })
+  } finally {
+    stop()
+  }
+})
+
+test('a drama copied into another workspace is listed with its folder, grouped with the team copy, and its duplicate videos are sized', async () => {
+  const { root, put, stop } = team()
+  try {
+    const t = '转写生产/妻子的三个闺蜜都离婚了-7710161887211883545'
+    for (const n of [1, 2, 3]) {
+      put(`${t}/原片/${pad(n)}.mp4`, 'v'.repeat(1000))
+      put(`${t}/源片/hongguo-abc/妻子的三个闺蜜都离婚了-7710161887211883545/${pad(n)}.mp4`, 'v'.repeat(1000))
+    }
+    const bot = 'home/bot/workspace'
+    for (const n of [1, 2]) episode(put, `${bot}/妻子的三个闺蜜都离婚了`, n, { source: false })
+    episode(put, `${bot}/妻子的三个闺蜜都离婚了`, 3, { source: false, script: false })
+    put(`${bot}/妻子的三个闺蜜都离婚了/原片/0001.mp4`, 'v'.repeat(2048))
+    episode(put, `${bot}/国师篇-评审`, 1)
+    const teamRoot = join(root, '转写生产')
+    const others = [join(root, bot), join(root, 'nowhere'), teamRoot]
+    const result = await scanProgress(teamRoot, { now: NOW, others, allOthers: true })
+    assert.deepEqual(result.other_locations, [join(root, bot), join(root, 'nowhere')])
+    assert.deepEqual(result.dramas.map(item => [item.folder, item.location]), [
+      [join(root, t), teamRoot],
+      [join(root, bot, '国师篇-评审'), join(root, bot)],
+      [join(root, bot, '妻子的三个闺蜜都离婚了'), join(root, bot)],
+    ])
+    assert.equal(result.dramas[2].path, join(root, bot, '妻子的三个闺蜜都离婚了'))
+    assert.deepEqual(result.dramas[0].source.duplicates, { episodes: '1–3', files: 3, bytes: 3000, size: '3 KB' })
+    assert.deepEqual(result.same_drama, [{
+      drama: '妻子的三个闺蜜都离婚了', hongguo_id: '7710161887211883545',
+      copies: [
+        { folder: join(root, t), episodes_total: 3, source_local: 3, raw: 0, script: 0, word: 0 },
+        { folder: join(root, bot, '妻子的三个闺蜜都离婚了'), episodes_total: 1, source_local: 1, raw: 3, script: 2, word: 3 },
+      ],
+      backlog: 1,
+      duplicate_originals: { episodes: '1–3', files: 4, bytes: 5048, size: '5 KB' },
+    }])
+    assert.deepEqual(result.team, { dramas: 2, folders: 3, backlog: 1, duplicate_originals: { files: 4, bytes: 5048, size: '5 KB' } })
+    // Given one drama folder, only other copies of that drama come along.
+    const one = await scanProgress(join(root, t), { now: NOW, others })
+    assert.deepEqual(one.dramas.map(item => item.drama), ['妻子的三个闺蜜都离婚了-7710161887211883545', '妻子的三个闺蜜都离婚了'])
+    assert.equal(one.dramas[0].path, '.')
   } finally {
     stop()
   }
