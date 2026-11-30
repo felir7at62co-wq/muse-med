@@ -135,10 +135,11 @@ async function start({ services = {}, workspaces = [], llm, team: saved = TEAM, 
 }
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 20))
+// The deadline only catches a hang: a loaded test host can take seconds for one folder move and part switch.
 const until = async (check) => {
-  const end = Date.now() + 2000
+  const end = Date.now() + 30_000
   while (!check()) {
-    if (Date.now() > end) throw new Error('until: the condition did not hold within 2 s')
+    if (Date.now() > end) throw new Error('until: the condition did not hold within 30 s')
     await settle()
   }
 }
@@ -546,8 +547,9 @@ test('a folder-triggered part switch is flagged in the work view while it runs',
   t.after(env.stop)
   let seen
   const archive = env.ctx.workspaceRegistry.archiveSession
+  // The view as the own chat's earlier part ('b') is archived; the group Session may switch first or later.
   env.ctx.workspaceRegistry.archiveSession = async (...args) => {
-    if (seen === undefined) seen = (await env.call('state', {})).value.work.bots.b ?? null
+    if (seen === undefined && args[0] === 'b') seen = (await env.call('state', {})).value.work.bots.b ?? null
     return archive(...args)
   }
   assert.equal((await env.call('update-bot', { id: 'b', workDir: env.project })).ok, true)

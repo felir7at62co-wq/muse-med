@@ -9,6 +9,7 @@ import { fakeAttachments, fakeContext } from './fake-ctx.js'
 import { LONG_HEAD, MESSAGE_INLINE_MAX, ROOM_STEP_GAP_MS, ROOM_WORK_GRACE_MS } from '../src/host/constants.js'
 import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import { promisesWork } from '../src/host/turns.js'
+import { localTime } from '../src/host/text.js'
 
 let rt
 
@@ -285,7 +286,9 @@ test('read_group_chat narrows to the last N, a time, a speaker or older than a s
   rt.logRoom(room, { who: 'Chief', botId: 'a', text: 'Ruling: keep the ending', time: base + 120_000 })
   rt.logRoom(room, { who: 'Writer', botId: 'b', text: 'Draft two', time: base + 180_000 })
   const last = await host.tool('read_group_chat', { group: 'Ops', limit: 2 }, 'a')
-  assert.match(last, /^"Ops", the latest 2 \(oldest first\):\n#\d+ \[2026-11-29 \d\d:\d\d \(UTC[+-]\d\d:\d\d\)\] Chief: Ruling: keep the ending\n#\d+ \[[^\]]+\] Writer: Draft two\n\(2 earlier; read_group_chat with before \d+ pages back\)$/)
+  assert.match(last, /^"Ops", the latest 2 \(oldest first\):\n#\d+ \[[^\]]+\] Chief: Ruling: keep the ending\n#\d+ \[[^\]]+\] Writer: Draft two\n\(2 earlier; read_group_chat with before \d+ pages back\)$/)
+  // The time is the host's local time, so the date depends on its time zone.
+  assert.ok(last.includes(`[${localTime(base + 120_000)}] Chief: Ruling`))
   const writer = await host.tool('read_group_chat', { group: 'Ops', speaker: 'Writer' }, 'a')
   assert.match(writer, /^"Ops" from Writer, the latest 2/)
   assert.doesNotMatch(writer, /Ruling|Start the episode/)

@@ -6,6 +6,41 @@ import {
 import { matchSideEnter } from '../src/client/side-model.js'
 import { createSource } from '../src/client/sources.js'
 
+// Bundled before the first test: a test registered after a top-level await that follows another test never runs.
+// BtwDock, bundled and rendered with a minimal React stand-in: the dock is the
+// composer slot for cards whose turn is still open or matches nothing closed.
+// Old cards have no Cancel, but their delete action removes the saved aside.
+import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
+import { build } from 'esbuild'
+
+const btwBundle = await build({
+  entryPoints: [fileURLToPath(new URL('../src/client/btw.js', import.meta.url))],
+  bundle: true, format: 'cjs', platform: 'node', write: false,
+  external: ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
+})
+const btwModule = { exports: {} }
+runInNewContext(btwBundle.outputFiles[0].text, {
+  module: btwModule, exports: btwModule.exports, URL, URLSearchParams, setTimeout, clearTimeout,
+  window: { addEventListener() {}, removeEventListener() {}, innerWidth: 1280 },
+  require: (name) => {
+    const platform = {
+      react: { createContext: (initial) => { const ctx = { value: initial }; ctx.Provider = ({ value, children }) => { ctx.value = value; return children }; return ctx }, useContext: ctx => ctx.value, useId: () => 'dv-id',
+        createElement: (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat(Infinity) }),
+        useState: init => [typeof init === 'function' ? init() : init, () => {}],
+        useEffect: () => {}, useRef: () => ({ current: null }),
+        useLayoutEffect: () => {}, useMemo: make => make(), useCallback: fn => fn,
+        useSyncExternalStore: (_subscribe, get) => get(), Fragment: 'fragment',
+      },
+      'react-dom': { createPortal: node => node },
+      '@deepseek-ai/dsh-client-ui-primitives': { MarkdownText: () => null },
+    }
+    if (!(name in platform)) throw new Error(`no platform module ${name}`)
+    return platform[name]
+  },
+})
+const { BtwDock } = btwModule.exports
+
 // DSH sends the line on when matchEnter returns undefined. A claim or a throw
 // must leave session.prompt alone.
 function sessionFor(id) {
@@ -265,40 +300,6 @@ test('a card whose turn is not loaded stays in the trailing block', () => {
     'user:progress', 'bot:working', 'user:next', 'bot:ok', 'user:later', 'bot:more', 'btw:gone',
   ])
 })
-
-// BtwDock, bundled and rendered with a minimal React stand-in: the dock is the
-// composer slot for cards whose turn is still open or matches nothing closed.
-// Old cards have no Cancel, but their delete action removes the saved aside.
-import { fileURLToPath } from 'node:url'
-import { runInNewContext } from 'node:vm'
-import { build } from 'esbuild'
-
-const btwBundle = await build({
-  entryPoints: [fileURLToPath(new URL('../src/client/btw.js', import.meta.url))],
-  bundle: true, format: 'cjs', platform: 'node', write: false,
-  external: ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
-})
-const btwModule = { exports: {} }
-runInNewContext(btwBundle.outputFiles[0].text, {
-  module: btwModule, exports: btwModule.exports, URL, URLSearchParams, setTimeout, clearTimeout,
-  window: { addEventListener() {}, removeEventListener() {}, innerWidth: 1280 },
-  require: (name) => {
-    const platform = {
-      react: { createContext: (initial) => { const ctx = { value: initial }; ctx.Provider = ({ value, children }) => { ctx.value = value; return children }; return ctx }, useContext: ctx => ctx.value, useId: () => 'dv-id',
-        createElement: (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat(Infinity) }),
-        useState: init => [typeof init === 'function' ? init() : init, () => {}],
-        useEffect: () => {}, useRef: () => ({ current: null }),
-        useLayoutEffect: () => {}, useMemo: make => make(), useCallback: fn => fn,
-        useSyncExternalStore: (_subscribe, get) => get(), Fragment: 'fragment',
-      },
-      'react-dom': { createPortal: node => node },
-      '@deepseek-ai/dsh-client-ui-primitives': { MarkdownText: () => null },
-    }
-    if (!(name in platform)) throw new Error(`no platform module ${name}`)
-    return platform[name]
-  },
-})
-const { BtwDock } = btwModule.exports
 
 const findIn = (node, match, out = []) => {
   if (Array.isArray(node)) node.forEach(child => findIn(child, match, out))

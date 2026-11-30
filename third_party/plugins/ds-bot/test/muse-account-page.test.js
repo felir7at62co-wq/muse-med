@@ -8,6 +8,26 @@ import { build } from 'esbuild'
 import { youLook } from '../src/client/characters.js'
 import { lookOf } from '../src/client/characters.js'
 
+// Bundled before the first test: a test registered after a top-level await that follows another test never runs.
+// The Account page's Feishu rows read the Muse account details as the gateway sends them:
+// with a relay sign-in, identities arrive under `profile` and departments under `organization`.
+
+const { outputFiles } = await build({
+  entryPoints: [fileURLToPath(new URL('../src/client/account-page.js', import.meta.url))],
+  bundle: true, format: 'cjs', platform: 'browser', write: false, logLevel: 'silent',
+  external: ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
+})
+const module = { exports: {} }
+// A minimal React stand-in: the page builds its icons when it loads.
+const react = {
+  createContext: initial => ({ value: initial, Provider: ({ children }) => children }), useContext: ctx => ctx.value,
+  createElement: (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat(Infinity) }),
+  useState: init => [typeof init === 'function' ? init() : init, () => {}], useEffect: () => {}, useRef: () => ({ current: null }),
+  useLayoutEffect: () => {}, useMemo: make => make(), useCallback: fn => fn, useId: () => 'id', Fragment: 'fragment',
+}
+runInNewContext(outputFiles[0].text, { module, exports: module.exports, require: name => (name === 'react' ? react : {}) })
+const { feishuOf } = module.exports
+
 test('the avatar is the saved picture, else the saved character, else one picked from the name', () => {
   const picked = lookOf({ id: 'user:ylk' })
   assert.deepEqual(youLook({}, 'ylk'), picked)
@@ -20,18 +40,6 @@ test('a saved character that is no longer known falls back to the picked one', (
   assert.deepEqual(youLook({ you: { shape: 'no-such-shape', color: 'green' } }, 'ylk'), lookOf({ id: 'user:ylk' }))
   assert.equal(youLook({ you: { shape: 'moon', color: 'nope' } }, 'ylk').color, lookOf({ id: 'user:ylk' }).color)
 })
-
-// The Account page's Feishu rows read the Muse account details as the gateway sends them:
-// with a relay sign-in, identities arrive under `profile` and departments under `organization`.
-
-const { outputFiles } = await build({
-  entryPoints: [fileURLToPath(new URL('../src/client/account-page.js', import.meta.url))],
-  bundle: true, format: 'cjs', platform: 'browser', write: false, logLevel: 'silent',
-  external: ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
-})
-const module = { exports: {} }
-runInNewContext(outputFiles[0].text, { module, exports: module.exports, require: () => ({}) })
-const { feishuOf } = module.exports
 
 const department = (id, path, pathIds) => ({ id, name: path.split(' / ').at(-1), path, pathIds })
 
