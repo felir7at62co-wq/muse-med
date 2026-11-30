@@ -549,6 +549,31 @@ export function install(rt) {
     return result
   })
 
+  // A new task whose title a live task of the same chat already has is kept, and the result says which tasks share it
+  // (feedback b355a199: the same reminder was made twice and both fired). Titles match without case or outer spaces;
+  // outside a Bot's chat every Host task counts.
+  ctx.on('tools/post-execute', async function warnSameTitle(exec, result, next) {
+    const decision = await next()
+    if (exec.name !== 'schedule_create' || decision.kind !== 'accept' || decision.content !== undefined || decision.value !== undefined
+      || result.isError || service === null) return decision
+    const value = result.value
+    if (value === null || typeof value !== 'object' || typeof value.id !== 'string' || typeof value.title !== 'string') return decision
+    await rt.load()
+    const caller = exec.agent?.id
+    const own = rt.isBotSession(caller) ? ownerOf(caller) : undefined
+    const wanted = value.title.trim().toLocaleLowerCase()
+    const same = (await service.catalog()).filter((entry) => {
+      if (entry.id === value.id || entry.status === 'ended' || String(entry.title ?? '').trim().toLocaleLowerCase() !== wanted) return false
+      if (own === undefined) return true
+      const target = sessionOf(entry)
+      return target !== undefined && sameOwner(own, ownerOf(target))
+    })
+    if (same.length === 0) return decision
+    const listed = same.map(entry => `${entry.id} (${entry.status})`).join(', ')
+    const text = `Created, but ${same.length === 1 ? 'another task' : `${same.length} other tasks`} here already ${same.length === 1 ? 'has' : 'have'} the title "${value.title}": ${listed}. If this one repeats it, delete the extra one with schedule_edit action "delete"; if both are wanted, rename one so they can be told apart.`
+    return { kind: 'accept', content: [...result.content, { type: 'text', text }], ...(decision.additionalContexts ? { additionalContexts: decision.additionalContexts } : {}) }
+  })
+
   // DSH 0.2.2's task ids are Host-wide, so a Bot's schedule tools reach only the tasks
   // that deliver to its own chat, or to the same group place, in any of its parts.
   ctx.on('tools/pre-execute', async (exec, next) => {

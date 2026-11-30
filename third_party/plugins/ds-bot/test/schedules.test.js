@@ -304,6 +304,36 @@ test('on DSH 0.2.2 a Bot reads and changes only the tasks of its own chat', asyn
   assert.equal((await run('outside', {})).result.value.items.length, 4)
 })
 
+// Feedback b355a199: the same reminder was made twice and both fired.
+test('a new task whose title a live task of the same chat has says which tasks share it', async (t) => {
+  const schedule = hostSchedule()
+  const { ctx, home, rt } = setup({ schedule })
+  t.after(async () => { await ctx.dispose(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }) })
+  await rt.load()
+  const at = (id, title, sessionId, status = 'active') => schedule.tasks.set(id, { record: { id, kind: 'at', title, prompt: 'x', scheduledAt: '2030-01-01T00:00:00.000Z' }, target: { kind: 'session', sessionId }, status })
+  at('first', 'Morning check', 'w1')
+  at('paused', ' morning CHECK ', 'w2', 'paused')
+  at('done', 'Morning check', 'w1', 'ended')
+  at('chief', 'Morning check', 'm1')
+  at('new', 'Morning check', 'w1')
+  const warn = ctx.listeners.get('tools/post-execute').find(listener => listener.name === 'warnSameTitle')
+  const created = (sessionId, title = 'Morning check', id = 'new') => {
+    const value = { id, title }
+    const content = [{ type: 'text', text: JSON.stringify(value) }]
+    return warn({ name: 'schedule_create', arguments: {}, agent: { id: sessionId } }, { isError: false, value, content }, async () => ({ kind: 'accept' }))
+  }
+  const own = await created('w2')
+  assert.equal(own.content[0].text, '{"id":"new","title":"Morning check"}')
+  assert.match(own.content[1].text, /^Created, but 2 other tasks here already have the title "Morning check": first \(active\), paused \(paused\)\. If this one repeats it, delete the extra one with schedule_edit action "delete"/)
+  // Another chat's task with the title is not this chat's, and a title nothing else has needs no note.
+  assert.match((await created('m1', 'Morning check', 'chief2')).content[1].text, /another task here already has the title "Morning check": chief \(active\)/)
+  assert.deepEqual(await created('w2', 'Evening check'), { kind: 'accept' })
+  // Outside the team every Host task counts; another tool and a failed create are left alone.
+  assert.match((await created('outside')).content[1].text, /3 other tasks here already have the title "Morning check": first \(active\), paused \(paused\), chief \(active\)/)
+  assert.deepEqual(await warn({ name: 'schedule_edit', arguments: {}, agent: { id: 'w1' } }, { isError: false, value: { id: 'first', title: 'Morning check' }, content: [] }, async () => ({ kind: 'accept' })), { kind: 'accept' })
+  assert.deepEqual(await warn({ name: 'schedule_create', arguments: {}, agent: { id: 'w1' } }, { isError: true, content: [] }, async () => ({ kind: 'accept' })), { kind: 'accept' })
+})
+
 test('a failed task move can resume without losing identical remaining tasks', async (t) => {
   const schedule = scheduleService()
   const { ctx, home, rt } = setup({ schedule })
