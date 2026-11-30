@@ -918,6 +918,10 @@ export function install(rt) {
   // Muse: whether a chat app writes into this group, so people there are in the room as well.
   rt.imSharesRoom = roomId => Object.values(connections()).some(conn => conn.enabled !== false
     && targetsOf(conn).some(({ target }) => target?.roomId === roomId))
+  // Muse: the chat-app chats bound to this group, with the key each is known by (feedback 0d48af1e).
+  rt.imChatsOfRoom = roomId => Object.values(connections()).flatMap(conn => targetsOf(conn)
+    .filter(({ target }) => target?.roomId === roomId)
+    .map(({ chatKey, chat }) => ({ platform: platformLabel(conn), kind: chat.kind === 'group' ? 'group' : 'private chat', title: chat.title ?? '', chatKey, on: conn.enabled !== false })))
   const LOCAL_PLATFORM_NAMES = {
     zh: { feishu: '飞书', weixin: '微信', dingtalk: '钉钉', wecom: '企业微信', 'wecom-app': '企业微信应用', email: '邮件' },
     'zh-TW': { feishu: '飛書', weixin: '微信', dingtalk: '釘釘', wecom: '企業微信', 'wecom-app': '企業微信應用', email: '郵件' },

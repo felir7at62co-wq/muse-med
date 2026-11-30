@@ -1640,6 +1640,13 @@ export function install(rt) {
     return `"${room.name}"${who}, the latest ${shown.length} (oldest first):\n${shown.map(record => `#${record.seq} ${Number.isFinite(record.time) ? `[${localTime(record.time)}] ` : ''}${lineText(record, text(record))}`).join('\n')}${earlier}`
   }
 
+  // The chat-app chats bound to a group, each with its chat key, as the first line of a read (feedback 0d48af1e).
+  const linkedChats = (room) => {
+    const chats = rt.imChatsOfRoom?.(room.id) ?? []
+    if (chats.length === 0) return ''
+    return `Linked chat-app chats: ${chats.map(chat => `${chat.platform} ${chat.kind}${chat.title ? ` "${chat.title}"` : ''}, chat key ${chat.chatKey}${chat.on ? '' : ' (connection off)'}`).join('; ')}\n`
+  }
+
   rt.teamTools.push(defineTool({
     name: 'read_group_chat',
     description: 'Read the latest messages of a group chat, including what you said there. You speak in groups from separate conversations, so your own chat does not show them. Main Bots may read any group; others the groups they are in. To check one thing, read less: limit for the last few messages, since for what came after a time, speaker for one member or the user, before to page back; those reads give each message its #seq and time.',
@@ -1671,7 +1678,7 @@ export function install(rt) {
         return found.length === 0 ? `Nothing said in "${room.name}" has "${args.query}".` : `In "${room.name}" (newest first):\n${found.map(line => `#${line.seq} ${lineText(line, headOf(line.text, TEXT_KEPT))}`).join('\n')}`
       }
       const filtered = args.limit !== undefined || args.since !== undefined || args.speaker !== undefined || args.before !== undefined
-      if (filtered) return filteredRead(room, args)
+      if (filtered) return `${linkedChats(room)}${await filteredRead(room, args)}`
       // Thirty whole lines could fill the context, so a long one shows its start.
       const short = (line) => {
         if (line.text === undefined) return ''
@@ -1679,7 +1686,7 @@ export function install(rt) {
         return length <= TEXT_KEPT ? line.text : `${headOf(line.text, TEXT_KEPT)}… (cut; ${length} characters in all; read_group_chat with seq ${line.seq} reads it whole)`
       }
       const lines = room.log.slice(-ROOM_READ_MAX)
-      return lines.length === 0 ? `"${room.name}" has no messages yet.` : `Latest in "${room.name}" (oldest first):\n${transcript(lines, short)}`
+      return `${linkedChats(room)}${lines.length === 0 ? `"${room.name}" has no messages yet.` : `Latest in "${room.name}" (oldest first):\n${transcript(lines, short)}`}`
     },
   }))
 

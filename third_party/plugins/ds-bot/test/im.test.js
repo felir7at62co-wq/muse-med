@@ -1226,6 +1226,19 @@ test('reply origin: unbinding or rebinding the chat stops a running group turn f
   assert.equal(s.fake.sent.length, 0, 'a rebound chat gets no lines from the old target')
 })
 
+// Feedback 0d48af1e: a Bot reading a group could not tell which chat-app chat was bound to it.
+test('read_group_chat names the chat-app chats bound to the group, with their chat keys', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const { one } = await pairedConn(s)
+  one.chats.g1 = { kind: 'group', title: 'G', target: { roomId: 'r1' }, at: 1 }
+  await s.rt.save()
+  assert.deepEqual(s.rt.imChatsOfRoom('r1').map(({ kind, title, chatKey, on }) => ({ kind, title, chatKey, on })), [{ kind: 'group', title: 'G', chatKey: 'g1', on: true }])
+  assert.deepEqual(s.rt.imChatsOfRoom('elsewhere'), [])
+  const read = await s.rt.teamTools.find(tool => tool.name === 'read_group_chat').execute({ group: s.rt.roomOf('r1').name }, { agent: { id: 'a' } })
+  assert.match(read, /^Linked chat-app chats: \S+ group "G", chat key g1\n/)
+})
+
 test('reply origin: a member result that wakes the group after its relay turn still reaches the chat', async (t) => {
   const s = await start()
   t.after(s.stop)
