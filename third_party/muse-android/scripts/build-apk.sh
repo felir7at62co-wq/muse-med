@@ -30,11 +30,20 @@ cd "$here/mobile"
 npx expo prebuild -p android --clean --no-install
 cd android
 # Repository connections from China drop now and then (a TLS handshake cut short); Gradle
-# retries each download instead of failing the build.
+# retries each download instead of failing the build. MUSE_GRADLE_PROXY=host:port sends the
+# repositories through that HTTP proxy (the same official sources), except Google's, which
+# answer fast and steadily without one.
+proxy=""
+if [ -n "${MUSE_GRADLE_PROXY:-}" ]; then
+  host=${MUSE_GRADLE_PROXY%:*}; port=${MUSE_GRADLE_PROXY##*:}
+  direct='dl.google.com|*.google.com|*.googleapis.com|localhost|127.0.0.1'
+  proxy="-Dhttps.proxyHost=$host -Dhttps.proxyPort=$port -Dhttp.proxyHost=$host -Dhttp.proxyPort=$port -Dhttp.nonProxyHosts=$direct"
+fi
+# shellcheck disable=SC2086 # $proxy is a list of separate options
 ./gradlew --no-daemon -Dorg.gradle.workers.max=2 \
   -Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=120000 \
   -Dorg.gradle.internal.repository.max.retries=10 -Dorg.gradle.internal.repository.initial.backoff=2000 \
-  assembleRelease
+  $proxy assembleRelease
 
 version=$(node -p "require('$here/mobile/package.json').version")
 kind=test
