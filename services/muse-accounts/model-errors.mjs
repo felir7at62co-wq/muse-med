@@ -7,6 +7,7 @@ const messages={
  output_limit_exceeded:'Upstream invalid_request: output token limit exceeded. 请联系管理员检查输出上限。',
  invalid_request_error:'Upstream invalid_request. 请联系管理员检查模型参数。',
  upstream_error:'Upstream server error. 模型服务暂不可用，请稍后重试。',
+ model_unavailable:'Upstream model unavailable. 供应商暂时没有这个模型的通道，请换一个模型。',
 };
 // Fixed `invalid_request_error` categories, checked in this order; each names what the caller can change.
 const invalidRequestReasons=[
@@ -35,8 +36,10 @@ export function modelFailure(status,body){
  const fields=error&&typeof error==='object'?['code','type','message'].map(key=>typeof error[key]==='string'?error[key]:''):[];
  const detail=fields.join(' '),tags=fields.slice(0,2);
  let code='upstream_error';
+ // 剧变 (new-api) answers a model it has no channel for with 503 `model_not_found` "No available channel for model …"; retrying cannot help.
+ if(status>=400&&(tags.includes('model_not_found')||/\bno available channel\b/i.test(detail)))code='model_unavailable';
  // 剧变 (new-api) answers an exhausted upstream balance with 403 `insufficient_user_quota`; that is a supplier balance, not a credential failure.
- if((status===401||status===403)&&(tags.some(tag=>['insufficient_quota','insufficient_user_quota','insufficient_balance'].includes(tag))||/余额不足|额度不足/.test(detail)))code='insufficient_quota';
+ else if((status===401||status===403)&&(tags.some(tag=>['insufficient_quota','insufficient_user_quota','insufficient_balance'].includes(tag))||/余额不足|额度不足/.test(detail)))code='insufficient_quota';
  else if(status===401||status===403)code='authentication_error';
  else if(status>=400&&status<500){
   // Moonshot (Kimi) behind 剧变 answers an empty supplier account with 429 `exceeded_current_quota_error` and "credit balance is running low".

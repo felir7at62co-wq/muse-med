@@ -65,3 +65,11 @@ test('the server-side refusal detail keeps the provider code, type and at most 1
  const ordinary=Readable.from([Buffer.from('{"error":{"message":"The content field is a required field."}}')]);ordinary.statusCode=400;
  const read=await readModelRefusal(ordinary);assert.equal(read.failure.error.reason,'empty_content');assert.equal(read.detail.message,'The content field is a required field.');
 });
+
+test('a supplier with no channel for the model is model_unavailable, which retrying cannot fix',()=>{
+ const body=JSON.stringify({error:{code:'model_not_found',type:'new_api_error',message:'No available channel for model kimi-k3.1-pro under group default (distributor)'}});
+ assert.equal(modelFailure(503,body).error.code,'model_unavailable');assert.equal(modelFailure(404,body).error.code,'model_unavailable');
+ assert.equal(modelFailure(503,JSON.stringify({error:{message:'no available channel for this model'}})).error.code,'model_unavailable');
+ assert.equal(modelFailure(503,JSON.stringify({error:{code:'upstream_error',message:'busy'}})).error.code,'upstream_error');
+ assert.ok(!modelFailure(503,body).error.message.includes('kimi'),'the provider text is never echoed');
+});
