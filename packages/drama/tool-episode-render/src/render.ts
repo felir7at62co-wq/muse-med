@@ -48,7 +48,8 @@ import {
 } from './ending.ts'
 import { firstStreamOfType, mediaFactsOf, probeMedia, runFfmpeg } from './ffmpeg.ts'
 import { episodePaths, pathExists, shotFileName } from './paths.ts'
-import { planDeliveryPictureClock, requirePictureFrameGrid, requireRenderedPicturePts } from './picture-clock.ts'
+import { deliveryFrameCut, planDeliveryPictureClock, requirePictureFrameGrid, requireRenderedPicturePts } from './picture-clock.ts'
+import type { DeliveryFrameCut } from './picture-clock.ts'
 import { parseShotManifest, readJsonDocument, pictureClockFrames, verifyPreparedSubtitleClock } from './prepare.ts'
 import { verifySelectedSourceReviews } from './approved-sources.ts'
 import { isLocalDialoguePatchOutput, summarizeSourceQa, type SourceQaVerifier, type SourceQaStagedAccess } from './source-qa.ts'
@@ -479,14 +480,15 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   const reusedShots: number[] = []
   const segments: string[] = []
   const consumedHashes: string[] = endingAssets === undefined ? [] : [await fileSha256(endingAssets.effect)]
+  // Unverified renders still cut on absolute frames, so per-shot rounding cannot move later pictures off their sound.
+  const cuts = expectedPictureClock?.clips ?? clips.map(clip => deliveryFrameCut(clip, fps))
   for (const [index, clip] of clips.entries()) {
     const source = resolve(paths.videoDir, shotFileName(clip.shot))
     const target = resolve(cacheDir, shotFileName(clip.shot))
-    const cut = expectedPictureClock?.clips[index]
-    const frames = cut === undefined ? undefined : cut.end_frame - cut.start_frame
+    const cut = cuts[index] as DeliveryFrameCut
+    const frames = cut.end_frame - cut.start_frame
     const args = [
-      '-y', '-v', 'error', '-i', source,
-      ...(frames === undefined ? ['-t', (clip.durationUs / MICROSECONDS_PER_SECOND).toFixed(6)] : ['-frames:v', String(frames)]),
+      '-y', '-v', 'error', '-i', source, '-frames:v', String(frames),
       '-vf', scaleFilter, '-an', '-r', String(policy.delivery.fps), '-c:v', choice.encoder, ...choice.args, target,
     ]
     const sourceHash = await fileSha256(source)
@@ -504,7 +506,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
       await writeFile(sidecar, identity, 'utf8')
       encodedShots.push(clip.shot)
     }
-    if (frames !== undefined) await requirePictureFrameGrid(toolkit, target, fps, frames)
+    if (expectedPictureClock !== undefined) await requirePictureFrameGrid(toolkit, target, fps, frames)
     await assertVideosAllowed(input.project, [target])
     consumedHashes.push(await fileSha256(target))
     segments.push(target)
@@ -534,7 +536,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
 
   const concatFile = resolve(cacheDir, 'concat.txt')
   const concatEntries = segments.flatMap((path, index) => {
-    const cut = expectedPictureClock?.clips[index]
+    const cut = cuts[index]
     // The concat demuxer's default container duration is rounded to milliseconds.
     // Supply successive absolute-frame boundary differences, so that rounding cannot accumulate at cuts.
     return cut === undefined ? [concatLine(path)] : [concatLine(path),
