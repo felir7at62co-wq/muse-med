@@ -1955,6 +1955,10 @@ export const DE = {
   'Disable {name}? Their signed-in sessions will be revoked.': '{name} deaktivieren? Die angemeldeten Sitzungen werden widerrufen.',
   'Enable {name}?': '{name} aktivieren?',
   'Loading members…': 'Mitglieder werden geladen…',
+  // Muse: cards that stand as their own block (bubble-cards.js).
+  "Full screen": "Vollbild",
+  "Exit full screen": "Vollbild beenden",
+  "Card": "Karte",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
   "Asset card": "Asset-Karte",
   "Characters": "Figuren",

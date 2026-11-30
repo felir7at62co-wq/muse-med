@@ -1923,6 +1923,10 @@ export const FR = {
   'Disable {name}? Their signed-in sessions will be revoked.': 'Désactiver {name} ? Ses sessions connectées seront révoquées.',
   'Enable {name}?': 'Activer {name} ?',
   'Loading members…': 'Chargement des membres…',
+  // Muse: cards that stand as their own block (bubble-cards.js).
+  "Full screen": "Plein écran",
+  "Exit full screen": "Quitter le plein écran",
+  "Card": "Carte",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
   "Asset card": "Carte des ressources",
   "Characters": "Personnages",

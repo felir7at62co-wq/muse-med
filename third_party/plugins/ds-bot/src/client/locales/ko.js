@@ -1955,6 +1955,10 @@ export const KO = {
   'Disable {name}? Their signed-in sessions will be revoked.': '{name} 계정을 비활성화할까요? 로그인된 세션이 모두 해제됩니다.',
   'Enable {name}?': '{name} 계정을 활성화할까요?',
   'Loading members…': '구성원을 불러오는 중…',
+  // Muse: cards that stand as their own block (bubble-cards.js).
+  "Full screen": "전체 화면",
+  "Exit full screen": "전체 화면 종료",
+  "Card": "카드",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
   "Asset card": "에셋 카드",
   "Characters": "캐릭터",

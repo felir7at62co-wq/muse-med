@@ -1923,6 +1923,10 @@ export const JA = {
   'Disable {name}? Their signed-in sessions will be revoked.': '{name} を停止しますか？サインイン中のセッションは無効になります。',
   'Enable {name}?': '{name} を有効にしますか？',
   'Loading members…': 'メンバーを読み込み中…',
+  // Muse: cards that stand as their own block (bubble-cards.js).
+  "Full screen": "全画面表示",
+  "Exit full screen": "全画面表示を終了",
+  "Card": "カード",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
   "Asset card": "アセットカード",
   "Characters": "キャラクター",

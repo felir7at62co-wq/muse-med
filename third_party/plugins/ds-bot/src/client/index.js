@@ -33,6 +33,9 @@ import { AssistantCell, TriggerCell, TurnProcessCell, Nothing, CellEmpty, TurnTa
 import { CARD_CSS, CARD_SLOT, EMPTY_CARDS, cardActions } from './bubble-cards.js'
 import { CUT_TOOL, CutCard } from './cut-card.js'
 import { ASSET_CARD_CSS, ASSET_TOOL, AssetCard } from './asset-card.js'
+
+// Cards drawn as their own block across the conversation, with a full-screen button, instead of inside a bubble.
+const BLOCK_CARD_TOOLS = new Set([ASSET_TOOL])
 import { SaveFileAction } from './file-save.js'
 import { fileMentionSource } from './mention-source.js'
 import { FailureCell, TURN_ERROR_CSS } from './turn-error.js'
@@ -791,6 +794,8 @@ export function apply(ctx) {
     })
   }
   actions.drawsCard = tool => (ctx.slots.entries?.(CARD_SLOT) ?? []).some(entry => entry.options.key === tool)
+  // The cards that stand as their own block across the conversation and can fill the window (bubble-cards.js).
+  actions.cardIsBlock = tool => BLOCK_CARD_TOOLS.has(tool)
   actions.hasDrawerSlot = name => (ctx.slots.entries?.(name) ?? []).length > 0
   // Background jobs of a conversation, where the jobs plugin runs.
   actions.backgroundJobs = () => ctx.get('jobs') ?? null
