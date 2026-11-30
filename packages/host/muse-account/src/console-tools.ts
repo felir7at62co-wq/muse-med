@@ -11,7 +11,7 @@
  * unasked, because nobody is watching to answer. A schedule a Bot or a chat app made or changed, or one nothing recorded
  * the maker of, asks the card, so where nobody answers nothing changes. A change the console itself lists without a card
  * (`confirm: "none"`) goes ahead for every turn that may change at all. Someone else using this Muse, a group's turn and a
- * subagent's session read and change nothing.
+ * subagent's session change nothing and read only the selection data the editor Bots choose from (`SELECTION_READS`).
  *
  * A change is prepared by the console first, then confirmed on the card in the person's own chat, then performed with the
  * token preparation returned. The card is the spending rule's card, which is asked in every permission mode and refused
@@ -42,6 +42,13 @@ const RECORDS_MAX_NAMES = 50
  * other schedule of this account (`account`), a chat app (`chat`), or someone else (`elsewhere`).
  */
 export type ConsoleAsker = 'owner' | 'own-schedule' | 'account' | 'chat' | 'elsewhere'
+
+/**
+ * Read-only selection data the editor Bots choose topics from: the candidate list, the data boards, the reserve and the
+ * Douyin daily views. These answer in any turn, a turn another Bot forwarded included (owner decision 2026-11-30 20:22,
+ * feedback afb891fc); every other read keeps the turn rule, and nothing here writes.
+ */
+export const SELECTION_READS: ReadonlySet<string> = new Set(['tasks.candidates', 'data.boards', 'data.reserve', 'data.douyin'])
 
 /** How a prepared change was answered on the card. */
 type Answer = { go: true } | { go: false; reason: string }
@@ -152,7 +159,8 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       + '其它 do 填清单里的一个能力名，args 填它要的参数。它只读，不改任何东西；要改东西用 muse_console_change。'
       + '金额一律是分，100 分 = 1 元。'
       + '聊天软件里发来的也能看，看到的仍只是这个账号本来就能看的，不能外传给别处；借这台 Muse 的别人、群组里的、子代理开的会话什么都拿不到。'
-      + '注意：一轮里只要有一条别人借这台 Muse 发的、或群组里别人发的消息，整轮就不给，读取也一样；数据站的通知不挡读，只让这一轮只看不改。',
+      + '注意：一轮里只要有一条别人借这台 Muse 发的、或群组里别人发的消息，整轮就不给，读取也一样；数据站的通知不挡读，只让这一轮只看不改。'
+      + '例外：选题用的只读数据（tasks.candidates 候选单、data.boards 数据榜、data.reserve 储备、data.douyin 抖音逐日）在别的 Bot 转来的一轮里也能读。',
     parameters: {
       do: { type: 'string', required: true, description: 'abilities，或者能力清单里的一个名字，如 feedback.list、tasks.list、scripts.read。' },
       args: { type: 'object', additionalProperties: true, description: '这一项要的参数；不知道要什么就先问 abilities。' },
@@ -172,7 +180,7 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       // Reading is open to the owner, this account's own Bots and schedules, and a chat app's turn — what a chat app
       // shows is still only what this account may see. Only someone else using this Muse gets nothing.
       const who = whoAsked(exec)
-      if (who === 'elsewhere') {
+      if (who === 'elsewhere' && !SELECTION_READS.has(doName)) {
         return { state: 'refused', guidance: '这一轮不是这个账号本人在用这台 Muse，管理台的数据不外答。' }
       }
       // The export is a file, not an answer: it streams into the workspace and only its facts come back.

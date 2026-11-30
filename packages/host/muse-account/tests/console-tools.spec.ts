@@ -299,3 +299,18 @@ it('makes a change the console lists without a card straight away for every turn
   expect(text(await run(chat.ctx, 'muse_console_change', { do: 'scripts.lineage', args: { id: 42 } }))).toContain('refused')
   expect(chat.client.commit).not.toHaveBeenCalled()
 })
+
+it('reads the selection data in a turn another Bot forwarded, and nothing else there', async () => {
+  const { ctx, client } = await setup({ who: 'elsewhere' })
+  for (const name of ['tasks.candidates', 'data.boards', 'data.reserve', 'data.douyin']) {
+    client.abilities.mockResolvedValueOnce({ ...list, abilities: [...list.abilities, ability({ name, kind: 'read' })] })
+    expect(text(await run(ctx, 'muse_console_read', { do: name })), name).toContain('"state":"done"')
+  }
+  // Everything else, the account's usage and money included, keeps the turn rule.
+  expect(text(await run(ctx, 'muse_console_read', { do: 'usage.overview' }))).toContain('refused')
+  expect(text(await run(ctx, 'muse_console_read', { do: 'tasks.list' }))).toContain('refused')
+  expect(client.ability.mock.calls.map(([name]) => name)).toEqual(['tasks.candidates', 'data.boards', 'data.reserve', 'data.douyin'])
+  // And a forwarded turn still changes nothing.
+  expect(text(await run(ctx, 'muse_console_change', { do: 'feedback.handle', args: { id: 'a'.repeat(32), status: 'resolved' } }))).toContain('refused')
+  expect(client.prepare).not.toHaveBeenCalled()
+})
