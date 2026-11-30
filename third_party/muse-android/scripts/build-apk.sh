@@ -29,7 +29,12 @@ node "$here/scripts/sync-ds-bot.mjs" --check
 cd "$here/mobile"
 npx expo prebuild -p android --clean --no-install
 cd android
-./gradlew --no-daemon -Dorg.gradle.workers.max=2 assembleRelease
+# Repository connections from China drop now and then (a TLS handshake cut short); Gradle
+# retries each download instead of failing the build.
+./gradlew --no-daemon -Dorg.gradle.workers.max=2 \
+  -Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=120000 \
+  -Dorg.gradle.internal.repository.max.retries=10 -Dorg.gradle.internal.repository.initial.backoff=2000 \
+  assembleRelease
 
 version=$(node -p "require('$here/mobile/package.json').version")
 kind=test
