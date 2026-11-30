@@ -174,11 +174,14 @@ export function gapOverlay(state: StateLike, label: string): (trackId: string, p
  * @param label - The words for a placeholder clip: its package's name and status.
  * @returns What the timeline draws over a track's row.
  */
-export function waitingOverlay(state: StateLike, label: (pkg: number) => { readonly name: string; readonly status: string }): (trackId: string, px: number) => React.ReactNode {
+export function waitingOverlay(
+  state: StateLike, label: (pkg: number) => { readonly name: string; readonly status: string; readonly state: string; readonly reason?: string },
+): (trackId: string, px: number) => React.ReactNode {
   const waiting = pictureItems(state).flatMap((item) => { const pkg = waitingPackage(item); return pkg === undefined ? [] : [{ item, pkg }] })
   return (trackId, px) => (trackId !== 'V1' ? null : <>{waiting.map(({ item, pkg }) => {
-    const { name, status } = label(pkg)
-    return <span key={item.id} className="ec-wait-blk" title={`${name} · ${status}`} style={{ left: item.startFrame * px, width: Math.max(2, item.durationInFrames * px - 2) }}>
+    const { name, status, state: where, reason } = label(pkg)
+    return <span key={item.id} className="ec-wait-blk" data-state={where} title={[name, status, reason].filter(Boolean).join(' · ')}
+      style={{ left: item.startFrame * px, width: Math.max(2, item.durationInFrames * px - 2) }}>
       <b>{status}</b><small>{name}</small></span>
   })}</>)
 }

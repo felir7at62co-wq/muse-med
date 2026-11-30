@@ -23,8 +23,19 @@ export interface EpisodeShot {
   readonly package: number
 }
 
-/** Where a video package of an episode stands before the episode is finished. */
-export type PackageStatus = 'waiting' | 'making' | 'ready'
+/**
+ * Where a video package of an episode stands before the episode is finished: `waiting` not started, `queued` submitted without a
+ * 剧变 task yet, `making` generating (or generated and not downloaded), `failed` reported failed by 剧变, `unconfirmed` not verifiable
+ * and to be checked before anything is submitted again, `ready` its video is in the project.
+ */
+export type PackageStatus = 'waiting' | 'queued' | 'making' | 'failed' | 'unconfirmed' | 'ready'
+
+/** What the card reads of a 剧变 generation record (`GenerationPackStatus` of the 剧变 tools). */
+export interface GenerationRecord {
+  readonly storyboardId: number | null
+  readonly state: 'queued' | 'generating' | 'done' | 'failed' | 'unconfirmed'
+  readonly reason?: string
+}
 
 /**
  * One video package of an episode, from its production plan: the card shows its shots as placeholders until the video is in the
@@ -36,8 +47,9 @@ export interface EpisodePackage {
   readonly name: string
   /** The shots it holds, with their planned lengths. */
   readonly shots: readonly EpisodeShot[]
-  /** `ready` once its video is in the project, `making` once it was prepared for generation, `waiting` before. */
   readonly status: PackageStatus
+  /** Why it failed or needs a check, as 剧变's record says. */
+  readonly reason?: string
   /** Absolute path of the video, when ready. */
   readonly video?: string
   /** Length of the video when it could be measured. */
@@ -358,17 +370,19 @@ export async function staleSources(project: string, cut: CutState | undefined): 
  *
  * The plan is `episode_packages/NN/package.json` (`video_tasks`, written by the shot script before any video exists); the planned
  * length of a shot is its `duration_seconds` in `matches/NN.matched.json`, else an even share of the package's requested length. A
- * package is `ready` when its video is in `media/epNN/` as `p<k>-clean.mp4` or `p<k>.mp4` (the number also with two digits), `making`
- * when a prepared generation request for its storyboard is in `video_tasks/`, and `waiting` otherwise.
+ * package is `ready` when its video is in `media/epNN/` as `p<k>-clean.mp4` or `p<k>.mp4` (the number also with two digits); otherwise
+ * 剧变's newest record of its storyboard says where it stands, and without the records it is `making` when a prepared generation
+ * request for its storyboard is in `video_tasks/` and `waiting` when not.
  * @param project - Project root.
  * @param episode - Episode number.
  * @param matched - The parsed `matches/NN.matched.json`, when the project has it.
  * @param measure - Measures a ready video; without it the length is left out.
+ * @param generation - 剧变's generation records of the project, newest first; without them a package is only prepared or not.
  * @returns The packages in order, or `undefined` when the episode has no plan.
  * @throws When the plan cannot be parsed, or a package video is a link out of the project.
  */
 export async function packagesOf(
-  project: string, episode: number, matched: unknown, measure?: MeasureVideo,
+  project: string, episode: number, matched: unknown, measure?: MeasureVideo, generation?: readonly GenerationRecord[],
 ): Promise<EpisodePackage[] | undefined> {
   const plan = await readJson(join(project, 'episode_packages', pad(episode), 'package.json'))
   if (plan === undefined) return undefined
@@ -393,12 +407,37 @@ export async function packagesOf(
       if (video !== undefined) break
     }
     const storyboard = typeof task['storyboard_id'] === 'string' || typeof task['storyboard_id'] === 'number' ? String(task['storyboard_id']) : undefined
-    const making = storyboard !== undefined && prepared.some(file => file.startsWith(`storyboard-${storyboard}-`) && file.endsWith('.storyboard-native.prepared.json'))
     const ms = video === undefined ? undefined : await measure?.(video)
-    packages.push({ package: number, name, shots, status: video !== undefined ? 'ready' : making ? 'making' : 'waiting',
-      ...(video === undefined ? {} : { video }), ...(ms === undefined ? {} : { ms }) })
+    const { status, reason } = video !== undefined ? { status: 'ready' as const, reason: undefined } : packageStatus(storyboard, prepared, generation)
+    packages.push({
+      package: number, name, shots, status,
+      ...(reason === undefined ? {} : { reason }), ...(video === undefined ? {} : { video }), ...(ms === undefined ? {} : { ms }),
+    })
   }
   return packages
+}
+
+/** Where a package without its video stands: from 剧变's newest record of its storyboard when the records are known, else from whether
+ * a generation request was prepared for it. */
+function packageStatus(
+  storyboard: string | undefined, prepared: readonly string[], generation: readonly GenerationRecord[] | undefined,
+): { status: PackageStatus; reason: string | undefined } {
+  if (generation !== undefined) {
+    // The records come newest first, so the first one of a storyboard is its latest attempt.
+    const latest = storyboard === undefined
+      ? undefined
+      : generation.find(record => record.storyboardId !== null && String(record.storyboardId) === storyboard)
+    switch (latest?.state) {
+      case undefined: return { status: 'waiting', reason: undefined }
+      case 'queued': return { status: 'queued', reason: undefined }
+      case 'generating':
+      case 'done': return { status: 'making', reason: undefined }
+      case 'failed':
+      case 'unconfirmed': return { status: latest.state, reason: latest.reason }
+    }
+  }
+  const making = storyboard !== undefined && prepared.some(file => file.startsWith(`storyboard-${storyboard}-`) && file.endsWith('.storyboard-native.prepared.json'))
+  return { status: making ? 'making' : 'waiting', reason: undefined }
 }
 
 /**
@@ -407,12 +446,13 @@ export async function packagesOf(
  * @param maker - What makes the joined picture; without it the picture is not made.
  * @param signal - Stops the listing between two episodes, and the join that runs.
  * @param measure - Measures the videos of ready packages; without it their lengths are left out.
+ * @param generation - 剧变's generation records of the project, newest first; without them a package is only prepared or not.
  * @returns The episodes in order. An episode whose files cannot be read is listed as `make`; one that is not finished but has a
  *   production plan is listed as `make` with its planned shots, its packages and its saved cut.
  * @throws When the signal fires.
  */
 export async function listEpisodes(
-  project: string, maker?: SourceMaker, signal?: AbortSignal, measure?: MeasureVideo,
+  project: string, maker?: SourceMaker, signal?: AbortSignal, measure?: MeasureVideo, generation?: readonly GenerationRecord[],
 ): Promise<EpisodeView[]> {
   const names = await readdir(join(project, 'editing')).catch(() => [] as string[])
   const planned = await readdir(join(project, 'episode_packages')).catch(() => [] as string[])
@@ -429,7 +469,7 @@ export async function listEpisodes(
     const waiting: EpisodeView = { number, state: 'make', shots: [], cues: [], source: undefined, cut: undefined, versions: {} }
     try {
       const matched = await readJson(join(project, 'matches', `${pad(number)}.matched.json`)).catch(() => undefined)
-      const packages = await packagesOf(project, number, matched, measure)
+      const packages = await packagesOf(project, number, matched, measure, generation)
       const cues = parseSrt(await readProjectFile(join(project, 'editing', `${pad(number)}.srt`)).catch(() => undefined) ?? '')
       if (!(await stat(join(project, 'exports', `${pad(number)}.mp4`)).then(() => true, () => false))) {
         // Before the episode is finished, its plan is what the card edits: one placeholder per segment, filled as each package arrives.

@@ -16,7 +16,7 @@ import type { Cue, CutState, ItemLike, OnScreenText, StateLike } from './cut.ts'
 import { EFFECTS, SPEEDS, effectsOf, isEffectKind, previewLook, speedOf } from './effects.ts'
 import type { EffectKind, SpeedKind } from './effects.ts'
 import { FPS, MAGNET, docOf, filledDoc, reopened, segmentsOfEpisode } from './episode.ts'
-import type { EpisodeData, LeftCut, PlanDoc } from './episode.ts'
+import type { EpisodeData, LeftCut, PackageStatus, PlanDoc } from './episode.ts'
 import { Timeline } from '../../../third_party/openchatcut-card/src/components/timeline/Timeline'
 import type { TimelineShortcutApi } from '../../../third_party/openchatcut-card/src/shortcuts/timelineApi'
 import { gapOverlay, museLanes, waitingOverlay } from './Lanes.tsx'
@@ -209,6 +209,11 @@ function Glyph({ name }: { name: keyof typeof ICONS }): React.JSX.Element {
 
 function Ring({ percent, size = 16 }: { percent: number; size?: number }): React.JSX.Element {
   return <i className="ec-ring" style={{ '--p': percent, width: size, height: size } as React.CSSProperties} />
+}
+
+/** The word for where a package stands. */
+const STATUS_WORDS: Readonly<Record<PackageStatus, 'Not started' | 'Queued' | 'Generating' | 'Failed' | 'Needs a check' | 'Arrived'>> = {
+  waiting: 'Not started', queued: 'Queued', making: 'Generating', failed: 'Failed', unconfirmed: 'Needs a check', ready: 'Arrived',
 }
 
 /** Where a watermark can sit: its bottom right corner as fractions of the picture, the delivery standard first. */
@@ -539,9 +544,10 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
     const next = filledDoc(docRef.current, packages, fresh)
     if (next !== undefined) commands.applyDoc(next)
   }, [episode.packages])
-  const packageLabel = (number: number): { name: string; status: string } => {
+  const packageLabel = (number: number): { name: string; status: string; state: PackageStatus; reason?: string } => {
     const found = (episode.packages ?? []).find(item => item.package === number)
-    return { name: found?.name ?? `P${String(number)}`, status: t(found?.status === 'making' ? 'Generating' : found?.status === 'ready' ? 'Arrived' : 'Not started') }
+    const state = found?.status ?? 'waiting'
+    return { name: found?.name ?? `P${String(number)}`, status: t(STATUS_WORDS[state]), state, ...(found?.reason === undefined ? {} : { reason: found.reason }) }
   }
 
   const seek = (ms: number): void => { player.seekTo(framesOf(ms)) }

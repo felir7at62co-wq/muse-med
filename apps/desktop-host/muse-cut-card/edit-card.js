@@ -11247,6 +11247,9 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     "Not started": "Not started",
     Generating: "Generating",
     Arrived: "Arrived",
+    Queued: "Queued",
+    Failed: "Failed",
+    "Needs a check": "Needs a check",
     "{n} segments are not made yet": "{n} segments are not made yet"
   };
   var ZH = {
@@ -11315,6 +11318,9 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     "Not started": "\u672A\u5F00\u59CB",
     Generating: "\u751F\u6210\u4E2D",
     Arrived: "\u5DF2\u751F\u6210",
+    Queued: "\u6392\u961F\u4E2D",
+    Failed: "\u5931\u8D25",
+    "Needs a check": "\u5F85\u6838\u5BF9",
     "{n} segments are not made yet": "\u8FD8\u6709 {n} \u6BB5\u6CA1\u751F\u6210\u597D"
   };
   function copyFor(language) {
@@ -23584,11 +23590,21 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       return pkg === void 0 ? [] : [{ item, pkg }];
     });
     return (trackId, px) => trackId !== "V1" ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(import_jsx_runtime17.Fragment, { children: waiting.map(({ item, pkg }) => {
-      const { name, status } = label(pkg);
-      return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { className: "ec-wait-blk", title: `${name} \xB7 ${status}`, style: { left: item.startFrame * px, width: Math.max(2, item.durationInFrames * px - 2) }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("b", { children: status }),
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("small", { children: name })
-      ] }, item.id);
+      const { name, status, state: where, reason } = label(pkg);
+      return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
+        "span",
+        {
+          className: "ec-wait-blk",
+          "data-state": where,
+          title: [name, status, reason].filter(Boolean).join(" \xB7 "),
+          style: { left: item.startFrame * px, width: Math.max(2, item.durationInFrames * px - 2) },
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("b", { children: status }),
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("small", { children: name })
+          ]
+        },
+        item.id
+      );
     }) });
   }
 
@@ -24373,6 +24389,14 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
   function Ring({ percent: percent2, size = 16 }) {
     return /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("i", { className: "ec-ring", style: { "--p": percent2, width: size, height: size } });
   }
+  var STATUS_WORDS = {
+    waiting: "Not started",
+    queued: "Queued",
+    making: "Generating",
+    failed: "Failed",
+    unconfirmed: "Needs a check",
+    ready: "Arrived"
+  };
   var PLACES = [
     ["Bottom right", 1025 / 1080, 1810 / 1920],
     ["Bottom left", 0.32, 1810 / 1920],
@@ -24877,7 +24901,8 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     }, [episode.packages]);
     const packageLabel = (number) => {
       const found = (episode.packages ?? []).find((item) => item.package === number);
-      return { name: found?.name ?? `P${String(number)}`, status: t2(found?.status === "making" ? "Generating" : found?.status === "ready" ? "Arrived" : "Not started") };
+      const state2 = found?.status ?? "waiting";
+      return { name: found?.name ?? `P${String(number)}`, status: t2(STATUS_WORDS[state2]), state: state2, ...found?.reason === void 0 ? {} : { reason: found.reason } };
     };
     const seek = (ms) => {
       player.seekTo(framesOf(ms));

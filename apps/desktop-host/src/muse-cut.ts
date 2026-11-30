@@ -25,12 +25,16 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subprocess'
+import type {} from '@deepseek-ai/dsh-tool-jubian'
 import { defineTool, ToolArgsError, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import * as jianyingDraft from './jianying-draft.ts'
 import { buildExportPlan, runExport } from './muse-cut-export.ts'
 import { deliveryOf, VIDEO_EXTENSIONS, withProjectSources } from './muse-cut-sources.ts'
-import { addVersion, cutDirectory, cutFilePath, listEpisodes, projectIn, SEGMENT_ID, spawnFfmpeg, type EpisodeView, type MeasureVideo } from './muse-cut-project.ts'
+import {
+  addVersion, cutDirectory, cutFilePath, listEpisodes, projectIn, SEGMENT_ID, spawnFfmpeg,
+  type EpisodeView, type GenerationRecord, type MeasureVideo,
+} from './muse-cut-project.ts'
 import { filmstripOf, probeVideo, waveformOf, type PreviewTools } from './muse-cut-preview.ts'
 import { inPrivateFolder, isInside, moveIntoProject, projectFingerprint } from './muse-cut-files.ts'
 import { runMedia, type RunBounds } from './muse-cut-run.ts'
@@ -267,6 +271,11 @@ export interface CardScope {
   extraWritableRoots(): readonly string[]
   /** Build a 剪映 draft from a saved cut; `undefined` when the deployment builds no drafts. */
   readonly makeDraft: ((input: DraftInput, signal: AbortSignal) => Promise<DraftResult>) | undefined
+  /**
+   * Where 剧变 generation stands for the packages prepared in a project, newest record first, from 剧变's own local records; `undefined`
+   * when this deployment has no 剧变 tools.
+   */
+  readonly generationStatus?: (projectDir: string, signal: AbortSignal) => Promise<readonly GenerationRecord[] | undefined>
 }
 
 /**
@@ -332,6 +341,10 @@ export function apply(ctx: Context, config: Config): void {
       () => ctx.get('sandboxPolicy'),
       (message) => { ctx.logger('muse-cut').warn(message) },
     ),
+    generationStatus: async (projectDir, signal) => {
+      const status = ctx.get('jubianGenerationStatus')
+      return status === undefined ? undefined : (await status.read({ projectDir }, signal)).packages
+    },
     makeDraft: draft === undefined ? undefined : async (input, signal) => {
       const subprocess = ctx.get('subprocess')
       if (subprocess === undefined) throw new Error('这里不能出剪映草稿：没有子进程服务')
@@ -490,7 +503,13 @@ export function registerCard(scope: CardScope, config: Config): void {
   const episodesOf = async (project: string): Promise<EpisodeView[]> => {
     const run = spawnFfmpeg(settings.ffmpeg, { signal: stopped.signal, timeoutMs: settings.joinTimeoutMs })
     const maker = { run, privateBase: await stagingFolder() }
-    const running = reading.get(project) ?? listEpisodes(project, maker, stopped.signal, measure).finally(() => { reading.delete(project) })
+    // 剧变's records say which packages are queued, generating, failed or need a check; without them the card tells only prepared from not.
+    const listing = async (): Promise<EpisodeView[]> => {
+      // An unreadable status store must not hide the episodes: the placeholders then say only prepared or not.
+      const generation = await scope.generationStatus?.(project, stopped.signal).catch((_unreadable: unknown) => undefined)
+      return await listEpisodes(project, maker, stopped.signal, measure, generation)
+    }
+    const running = reading.get(project) ?? listing().finally(() => { reading.delete(project) })
     reading.set(project, running)
     return await running
   }

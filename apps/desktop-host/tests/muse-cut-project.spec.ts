@@ -267,3 +267,21 @@ it('lists an episode that is not made yet from its production plan: each package
     expect(measured).toEqual([join(project, 'media', 'ep02', 'p1-clean.mp4')])
   } finally { await rm(project, { recursive: true, force: true }) }
 })
+
+it('says where each package stands from 剧变\'s newest generation record of its storyboard, when the records are known', async () => {
+  const project = await realpath(await mkdtemp(join(tmpdir(), 'muse-cut-status-')))
+  try {
+    await mkdir(join(project, 'episode_packages', '01'), { recursive: true })
+    await mkdir(join(project, 'video_tasks'), { recursive: true })
+    await writeFile(join(project, 'episode_packages', '01', 'package.json'), JSON.stringify({ video_tasks: [1, 2, 3, 4, 5].map(index => ({ index, shots: [index], requested_duration: 5, storyboard_id: 70 + index })) }))
+    await writeFile(join(project, 'video_tasks', 'storyboard-75-0123456789ab.storyboard-native.prepared.json'), '{}')
+    const generation = [
+      { storyboardId: 71, state: 'queued' as const }, { storyboardId: 72, state: 'failed' as const, reason: 'provider operation failed' },
+      { storyboardId: 72, state: 'done' as const }, { storyboardId: 73, state: 'unconfirmed' as const, reason: 'watch expired' }, { storyboardId: 74, state: 'done' as const },
+    ]
+    const [episode] = await listEpisodes(project, undefined, undefined, undefined, generation)
+    expect(episode?.packages?.map(item => [item.package, item.status, item.reason])).toEqual([
+      [1, 'queued', undefined], [2, 'failed', 'provider operation failed'], [3, 'unconfirmed', 'watch expired'], [4, 'making', undefined], [5, 'waiting', undefined],
+    ])
+  } finally { await rm(project, { recursive: true, force: true }) }
+})

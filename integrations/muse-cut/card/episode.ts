@@ -48,8 +48,11 @@ export interface SavedCut {
   readonly revision?: number
 }
 
-/** Where a video package of an episode stands while the episode is made. */
-export type PackageStatus = 'waiting' | 'making' | 'ready'
+/**
+ * Where a video package of an episode stands while the episode is made: not started, queued at 剧变, generating, failed, to be
+ * checked (it could not be verified; not to be submitted again blindly), or arrived in the project.
+ */
+export type PackageStatus = 'waiting' | 'queued' | 'making' | 'failed' | 'unconfirmed' | 'ready'
 
 /** One video package of an episode's production plan. */
 export interface PackageData {
@@ -59,6 +62,8 @@ export interface PackageData {
   /** Its shots, with their planned lengths. */
   readonly shots: readonly Shot[]
   readonly status: PackageStatus
+  /** Why it failed or needs a check. */
+  readonly reason?: string
   /** The address of its video, once it is made. */
   readonly video?: string
   /** The length of the video, when the host measured it. */

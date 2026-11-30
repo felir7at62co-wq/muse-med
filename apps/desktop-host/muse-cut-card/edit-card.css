@@ -8398,6 +8398,14 @@ select {
   font-size: 10px;
   color: var(--ec-ink3);
 }
+.ec-wait-blk[data-state=failed],
+.ec-wait-blk[data-state=unconfirmed] {
+  background: linear-gradient(var(--ec-danger-soft), var(--ec-danger-soft)), var(--ec-well);
+}
+.ec-wait-blk[data-state=failed] b,
+.ec-wait-blk[data-state=unconfirmed] b {
+  color: var(--ec-danger,#ff7a85);
+}
 .ec-waitpic {
   position: absolute;
   inset: 0;
