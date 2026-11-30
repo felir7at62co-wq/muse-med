@@ -524,7 +524,7 @@ jobs:
             console.error('Muse screenplay DOCX CI requires exactly 16 passed tests, zero failures or skips, and the real DOCX assertion for all three episode layouts.')
             process.exitCode = 1
           } else {
-            console.log('Muse screenplay DOCX CI: 14 passed, 0 failed, 0 skipped; real DOCX assertions passed for all three episode layouts.')
+            console.log('Muse screenplay DOCX CI: 16 passed, 0 failed, 0 skipped; real DOCX assertions passed for all three episode layouts.')
           }
           NODE
 
