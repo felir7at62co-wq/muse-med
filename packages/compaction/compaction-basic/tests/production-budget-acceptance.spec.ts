@@ -215,7 +215,7 @@ function lastReason(agent: Agent) {
   return agent.session.snapshotEvents().findLast(event => event.type === 'turn/end')?.data.reason
 }
 
-describe('published Muse 475K policy through real loop and JSONL', () => {
+describe('published Muse 200K policy through real loop and JSONL', () => {
   it.each([
     { chars: 15_900, admitted: true },
     { chars: 28_000, admitted: false },
@@ -247,7 +247,7 @@ describe('published Muse 475K policy through real loop and JSONL', () => {
   })
 
   it('uses the same policy for the ordinary session, Bot and product defaults', async () => {
-    expect(policy).toEqual({ adaptiveBudget: true, workingTokenLimit: 475_000,
+    expect(policy).toEqual({ adaptiveBudget: true, workingTokenLimit: 200_000,
       thresholdRatio: 0.45, headroomTokens: 16_384, retainTokens: 65_536, maxTokens: 16_384 })
     expect(await readPolicy('apps/desktop-host/presets/standard/agent.cordis.yml')).toEqual(policy)
     expect(await readPolicy('apps/desktop-host/presets/bot-coordinator/agent.cordis.yml')).toEqual(policy)
@@ -332,25 +332,25 @@ describe('published Muse 475K policy through real loop and JSONL', () => {
     expect(h.adapter.ordinary).toHaveLength(2)
   })
 
-  it('admits a recovered request between the soft threshold and hard budget while retaining new input and tool pairs', async () => {
+  it('compacts old history under the 200K limit while retaining a large new input and tool pairs', async () => {
     const h = await harness(routes[0], 20_000)
     const prefix = 'CURRENT_PROTECTED_INPUT: '
-    const input = prefix + '新'.repeat((455_000 - 8) * 4 - prefix.length)
+    const input = prefix + '新'.repeat((190_000 - 8) * 4 - prefix.length)
     const requestPrices: number[] = []
     h.adapter.onOrdinary = () => { requestPrices.push(h.ctx.tokenMeter.measureWorkingContext(h.agent.session).totalTokens) }
     await run(h.agent, input)
     expect(lastReason(h.agent)).toEqual({ kind: 'completed' })
     expect(h.adapter.summaries.length).toBeGreaterThanOrEqual(1)
     expect(h.adapter.ordinary).toHaveLength(2)
-    expect(requestPrices[0]).toBeGreaterThan(450_000)
-    expect(requestPrices[0]).toBeLessThan(475_000)
+    expect(requestPrices[0]).toBeGreaterThan(185_000)
+    expect(requestPrices[0]).toBeLessThan(200_000)
     expect(h.adapter.ordinary[0]?.messages.some(message => message.content.some(block => block.type === 'text' && block.text === input))).toBe(true)
     expect(JSON.stringify(h.adapter.ordinary[0]?.messages)).not.toContain('OLD_CHINESE_HISTORY')
     const resumed = h.adapter.ordinary[1]
     expect(JSON.stringify(resumed?.messages)).toContain('CURRENT_TOOL_RESULT')
     expect(JSON.stringify(resumed?.messages)).toContain('review-once')
     expect(h.executions).toBe(1)
-    process.stdout.write(`${JSON.stringify({ model: routes[0].model, protectedInputTokens: 455_000,
+    process.stdout.write(`${JSON.stringify({ model: routes[0].model, protectedInputTokens: 190_000,
       recoveredRequestTokens: requestPrices[0], finalKind: lastReason(h.agent)?.kind, toolExecutions: h.executions })}\n`)
   })
 
