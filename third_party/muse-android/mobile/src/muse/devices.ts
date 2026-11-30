@@ -2,7 +2,7 @@
 // 「我的电脑」 lists them. A computer the app links to is kept in the app's computer list
 // (store.ts) with `server` = the gateway and `hostDeviceId` = the gateway's installation id;
 // `hostKey` marks it as a gateway computer instead of a paired one.
-import { MUSE_ORIGIN, museFetch } from './session.ts'
+import { MUSE_ORIGIN, museFetch, refusedSession } from './session.ts'
 import type { SavedComputer } from '../store.ts'
 
 /** `hostKey` of a computer reached through the Muse gateway. */
@@ -34,7 +34,7 @@ export async function listMuseComputers(): Promise<MuseComputer[]> {
   } catch {
     throw new DevicesError('unreachable', 'gateway unreachable')
   }
-  if (response.status === 401) throw new DevicesError('signed-out', 'signed out')
+  if (refusedSession(response.status, response.url)) throw new DevicesError('signed-out', 'signed out')
   const body = await response.json().catch(() => null) as { devices?: unknown } | null
   if (!response.ok || !Array.isArray(body?.devices)) throw new DevicesError('failed', `devices ${response.status}`)
   const computers: MuseComputer[] = []

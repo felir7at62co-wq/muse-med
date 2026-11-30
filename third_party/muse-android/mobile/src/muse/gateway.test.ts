@@ -65,6 +65,8 @@ beforeEach(async () => {
 })
 
 const json = (value: unknown, status = 200, headers: Record<string, string> = {}) => () => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json', ...headers } })
+// What fetch hands back after following the gateway's 303 to its sign-in page.
+const signInPage = () => () => Object.defineProperty(new Response('<!doctype html><form action="/login">', { status: 200, headers: { 'content-type': 'text/html' } }), 'url', { value: 'https://gw.test/login' })
 
 test('the gateway is the build default and has no trailing slash', () => {
   assert.equal(session.MUSE_ORIGIN, 'https://muse.aigc-pipeline.cn')
@@ -117,6 +119,18 @@ test('a refused session tells the app to sign in again', async () => {
   const link = new client.GatewayClient('d1', 'https://gw.test')
   await assert.rejects(link.rpc('bot', { endpoint: 'state', payload: {} }), { code: 'AUTH_EXPIRED' })
   assert.equal(signedOut, 1)
+  stop()
+})
+
+test('the gateway sending the phone to its sign-in page counts as a refused session', async () => {
+  let signedOut = 0
+  const stop = session.onSignedOut(() => { signedOut += 1 })
+  answers.push(signInPage())
+  const link = new client.GatewayClient('d1', 'https://gw.test')
+  await assert.rejects(link.rpc('bot', { endpoint: 'state', payload: {} }), { code: 'AUTH_EXPIRED' })
+  assert.equal(signedOut, 1)
+  answers.push(signInPage())
+  await assert.rejects(devices.listMuseComputers(), { code: 'signed-out' })
   stop()
 })
 
@@ -173,6 +187,8 @@ class FakeXhr {
   responseText = ''
   withCredentials = false
   url = ''
+  responseURL = ''
+  contentType = 'text/event-stream; charset=utf-8'
   headers: Record<string, string> = {}
   onreadystatechange: (() => void) | null = null
   onprogress: (() => void) | null = null
@@ -181,7 +197,8 @@ class FakeXhr {
   onabort: (() => void) | null = null
   aborted = false
   constructor() { FakeXhr.made.push(this) }
-  open(_method: string, url: string) { this.url = url }
+  open(_method: string, url: string) { this.url = url; this.responseURL = url }
+  getResponseHeader(name: string) { return name.toLowerCase() === 'content-type' ? this.contentType : null }
   setRequestHeader(name: string, value: string) { this.headers[name] = value }
   send() {}
   abort() { this.aborted = true; this.onabort?.() }
@@ -191,6 +208,9 @@ class FakeXhr {
 }
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
+async function made(count: number): Promise<void> {
+  for (let i = 0; i < 300 && FakeXhr.made.length < count; i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+}
 
 test('the live feed opens, passes events on, reads again and asks for the team after a gap', async () => {
   const realXhr = (globalThis as any).XMLHttpRequest
@@ -210,7 +230,7 @@ test('the live feed opens, passes events on, reads again and asks for the team a
     first.write('event: hello\ndata: {"revision":1}\n\nevent: rev')
     first.write('ision\ndata: {"revision":2}\n\n')
     first.end()
-    await flush()
+    await made(2)
     const second = FakeXhr.made[1]
     assert.ok(second !== undefined)
     second.answer(200)
@@ -220,6 +240,28 @@ test('the live feed opens, passes events on, reads again and asks for the team a
     await link.close()
     assert.equal(second.aborted, true)
     assert.equal(closed, 1)
+  } finally {
+    ;(globalThis as any).XMLHttpRequest = realXhr
+  }
+})
+
+test('a feed sent to the sign-in page fails the connect as signed out', async () => {
+  const realXhr = (globalThis as any).XMLHttpRequest
+  ;(globalThis as any).XMLHttpRequest = FakeXhr
+  FakeXhr.made = []
+  try {
+    const link = new client.GatewayClient('d1', 'https://gw.test')
+    const opened = link.connect()
+    await flush()
+    const feed = FakeXhr.made[0]
+    feed.responseURL = 'https://gw.test/login'
+    feed.contentType = 'text/html'
+    feed.answer(200)
+    feed.write('<!doctype html>')
+    feed.end()
+    await assert.rejects(opened, { code: 'AUTH_EXPIRED' })
+    await flush()
+    assert.equal(FakeXhr.made.length, 1)
   } finally {
     ;(globalThis as any).XMLHttpRequest = realXhr
   }

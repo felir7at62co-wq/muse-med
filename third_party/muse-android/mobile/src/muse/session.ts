@@ -63,6 +63,19 @@ export function notifySignedOut(): void {
   for (const listener of [...signedOutListeners]) listener()
 }
 
+/**
+ * Whether the gateway refused the session. It answers a request without a valid session by
+ * sending the browser to its sign-in page (303 to /login), which fetch and XMLHttpRequest
+ * follow, so a refusal arrives as the sign-in page; some routes answer 401.
+ * @param status - HTTP status of the final answer.
+ * @param url - URL of the final answer, after redirects.
+ * @returns True when the person has to sign in again.
+ */
+export function refusedSession(status: number, url: string | null | undefined): boolean {
+  if (status === 401) return true
+  try { return new URL(url ?? '').pathname === '/login' } catch { return false }
+}
+
 /** Whether this phone has signed in to this build's gateway (the gateway may still have ended the session). */
 export async function hasSession(): Promise<boolean> {
   return (await readSession()) !== null

@@ -2,3 +2,4 @@
 /npm-*.log
 /npm-ok.txt
 /build-*.log
+/.local-gateway-stop

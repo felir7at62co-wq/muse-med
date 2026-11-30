@@ -7,7 +7,7 @@
 // the next, so the client reads it again at once; events published in the short gap between two
 // reads are not replayed, so each later read also asks the app to re-read the team (`live`).
 import type { EventPayload } from '../../../link/src/index.ts'
-import { MUSE_ORIGIN, museHeaders, notifySignedOut } from './session.ts'
+import { MUSE_ORIGIN, museHeaders, notifySignedOut, refusedSession } from './session.ts'
 
 /** What the team link uses of a link to a computer (link/src RpcClient has the same methods). */
 export interface LinkClient {
@@ -24,6 +24,8 @@ const RPC_TIMEOUT_MS = 30_000
 const FEED_STALL_MS = 30_000
 // Reads that fail one after another before the link counts as dropped.
 const FEED_FAILURES = 3
+// The least time between the starts of two feed reads, so a read that ends at once never spins.
+const FEED_MIN_GAP_MS = 1000
 
 export class GatewayError extends Error {
   readonly code: string
@@ -159,10 +161,11 @@ export class GatewayClient implements LinkClient {
       clearTimeout(timer)
       options.signal?.removeEventListener('abort', onAbort)
     }
-    if (!response.ok) {
-      if (response.status === 401) notifySignedOut()
-      throw gatewayFailure(response.status)
+    if (refusedSession(response.status, response.url)) {
+      notifySignedOut()
+      throw gatewayFailure(401)
     }
+    if (!response.ok) throw gatewayFailure(response.status)
     return response.json()
   }
 
@@ -174,6 +177,7 @@ export class GatewayClient implements LinkClient {
     const xhr = new XMLHttpRequest()
     this.feed = xhr
     this.reads += 1
+    const startedAt = Date.now()
     const later = this.reads > 1
     let seen = 0
     let pending = ''
@@ -197,7 +201,7 @@ export class GatewayClient implements LinkClient {
       this.feed = null
       if (error === null) {
         this.failures = 0
-        void this.read()
+        setTimeout(() => { void this.read() }, Math.max(0, FEED_MIN_GAP_MS - (Date.now() - startedAt)))
         return
       }
       if (error.code === 'AUTH_EXPIRED') notifySignedOut()
@@ -209,9 +213,12 @@ export class GatewayClient implements LinkClient {
     xhr.open('GET', `${this.base}/api/bot/feed`)
     xhr.withCredentials = true
     for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value)
+    // A feed answer is an event stream; the gateway's sign-in page (a refused session) is not.
+    const refused = () => refusedSession(xhr.status, xhr.responseURL)
+    const streaming = () => xhr.status === 200 && !refused() && (xhr.getResponseHeader('content-type') ?? '').includes('text/event-stream')
     xhr.onreadystatechange = () => {
       if (xhr.readyState < 2 || started) return
-      if (xhr.status !== 200) return
+      if (!streaming()) return
       started = true
       this.failures = 0
       opened?.()
@@ -220,8 +227,10 @@ export class GatewayClient implements LinkClient {
     }
     xhr.onprogress = () => { armStall(); take() }
     xhr.onload = () => {
+      if (refused()) { settle(gatewayFailure(401)); return }
+      if (!streaming()) { settle(gatewayFailure(xhr.status === 200 ? 502 : xhr.status)); return }
       take()
-      settle(xhr.status === 200 ? null : gatewayFailure(xhr.status))
+      settle(null)
     }
     xhr.onerror = () => settle(gatewayFailure(0))
     xhr.onabort = () => settle(started ? null : gatewayFailure(0))
