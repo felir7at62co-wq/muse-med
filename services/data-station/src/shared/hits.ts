@@ -85,7 +85,35 @@ export interface HitEvaluation {
   ip: IpMatch;
   /** Douyin topic check; null until a drama meets the other conditions and has been checked. */
   douyin: DouyinTopicCheck | null;
+  /** Selection marks for the lead Bots; absent on evaluations saved before marks existed. */
+  marks?: HitMarks;
   evaluatedAt: string;
+}
+
+/**
+ * Readings the lead Bots choose dramas by. They decide nothing: `score` only ranks dramas within one genre, and every
+ * threshold behind them is in the `selection` rules.
+ */
+export interface HitMarks {
+  /** `B` for a confirmed adaptation of a Fanqie novel, which goes to the novel-to-script line instead. */
+  line: 'A' | 'B';
+  /** 真人, 漫剧 or AI, from the board, tags and category; dramas are ranked within their genre. */
+  genre: '真人' | '漫剧' | 'AI';
+  /** First seen on Hongguo within `selection.newWithinDays`. */
+  isNew: boolean;
+  firstSeenAt: string | null;
+  /** Views the exact-name Douyin topic gained on its newest day, or null without two consecutive daily readings. */
+  douyinGain: number | null;
+  /** `douyinGain` reached `selection.douyinGainLine`. */
+  douyinOverLine: boolean;
+  /** The topic gained on each of the last days the daily reading counts as rising. */
+  douyinRising: boolean;
+  /** 收藏 after the genre factor (漫剧 discounted), or null while unknown. */
+  collectionAdjusted: number | null;
+  /** Modern setting (年代 counts as modern); null when the words say neither. */
+  modern: boolean | null;
+  /** Weighted sum of the marks above, for ranking within one genre. */
+  score: number;
 }
 
 /** Progress the worker last reported. */
@@ -222,6 +250,9 @@ export interface HitRuleSummary {
   requireCompleted: boolean;
   excludeConfirmedIp: boolean;
   autoEnqueue: boolean;
+  /** Selection marks: days a drama counts as new, and the daily Douyin gain that counts as over the line. */
+  newWithinDays: number;
+  douyinGainLine: number;
 }
 
 export type HitBoardFilter = 'all' | 'script' | 'active' | 'queued' | 'failed' | 'rejected';

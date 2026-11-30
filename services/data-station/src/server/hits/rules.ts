@@ -131,6 +131,24 @@ const ruleSchema = z.object({
     /** Retry an `error` check after this many hours. */
     errorRetryHours: z.number().int().min(1).max(720),
   }).strict(),
+  /** Selection marks for the lead Bots; they rank and label candidates and never queue or reject one. */
+  selection: z.object({
+    /** A drama first seen on Hongguo within this many days is new. */
+    newWithinDays: z.number().int().min(1).max(365),
+    /** Daily Douyin topic gain that counts as over the line (100万 = 1000000). */
+    douyinGainLine: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    /** 收藏 of a 漫剧 is multiplied by this before ranking. */
+    comicCollectionFactor: z.number().min(0).max(1),
+    /** Words in the board, tags or category that make a drama a 漫剧 or an AI drama; otherwise it is 真人. */
+    comicWords: z.array(z.string().max(20)).max(50),
+    aiWords: z.array(z.string().max(20)).max(50),
+    /** Words that mark a modern setting (年代 counts as modern) or a historical one; historical words win. */
+    modernWords: z.array(z.string().max(20)).max(100),
+    ancientWords: z.array(z.string().max(20)).max(100),
+    /** Points each mark adds to the ranking score; 收藏 adds up to its weight by order of magnitude. */
+    weights: z.object({ douyinOverLine: z.number().min(0).max(1000), douyinRising: z.number().min(0).max(1000), isNew: z.number().min(0).max(1000),
+      modern: z.number().min(0).max(1000), collection: z.number().min(0).max(1000) }).strict(),
+  }).strict(),
   review: z.object({
     /** Workers judge each automatically queued drama against `standard` before transcribing; false skips it. */
     enabled: z.boolean(),
@@ -154,13 +172,18 @@ export const DEFAULT_HIT_RULES: HitRules = {
   minCollection: 100_000,
   requireCompleted: true,
   excludeConfirmedIp: true,
-  autoEnqueue: true,
+  autoEnqueue: false,
   sink: DEFAULT_SINK_RULES,
   completion: { completedStatuses: [1], serialStatuses: [0] },
   ip: { minTitleLength: 4, maxNameDocuments: 20, confirmNames: 2, confirmSimilarity: 0.35, suspectSimilarity: 0.2, recheckHours: 24 },
   detail: { batchSize: 40, requestIntervalMs: 1_500, requestTimeoutMs: 15_000, serialRecheckHours: 24, collectionRecheckHours: 72, failureRetryHours: 6 },
   queue: { newWindowHours: 72, leaseMinutes: 30, maxAttempts: 2, summaryWindowDays: 30 },
   douyin: { minPlays: 50_000_000, required: true, searchCount: 20, perRun: 20, requestIntervalMs: 5_000, recheckHours: 24, errorRetryHours: 2 },
+  selection: { newWithinDays: 14, douyinGainLine: 1_000_000, comicCollectionFactor: 0.5,
+    comicWords: ['漫剧', '动漫', '动画'], aiWords: ['AI'],
+    modernWords: ['都市', '现代', '现言', '职场', '豪门', '总裁', '萌宝', '家庭', '婚恋', '校园', '年代', '乡村', '赘婿', '神医', '战神'],
+    ancientWords: ['古装', '古代', '古言', '宫廷', '宫斗', '仙侠', '玄幻', '武侠', '修仙', '王爷', '皇帝', '皇后', '王妃', '嫡女', '庶女', '民国'],
+    weights: { douyinOverLine: 40, douyinRising: 20, isNew: 15, modern: 10, collection: 15 } },
   review: { enabled: true, standard: '选材复核：本队列只转写面向下沉观众的剧。选材方向：年代文、家长里短、争议文/婆媳、世情、甜宠马甲、系统脑洞，以及自带关注度的题材——不只是新闻热点，历史典故、民间传说、神话、名著故事等大众熟悉的内容都算。按整部剧判断它的主要受众：看全部标签和简介，拿不准时看前一两集。命中某个下沉标签不等于整部剧下沉；如果其他题材让整体受众偏年轻（例如校园、青春恋爱、电竞、二次元），即使带有家长里短等标签也不转写。收藏、完结、番茄 IP、抖音播放量已由程序检查，不要重复判断；不要因集数、画质或制作难度淘汰。' },
   videos: { bucket: 'muse', root: 'download-video-date', publicOrigin: 'https://muse.tos-cn-beijing.volces.com' },
 };
@@ -168,11 +191,13 @@ export const DEFAULT_HIT_RULES: HitRules = {
 type Overrides = { [key: string]: unknown };
 /** Word tables of the 下沉 rules; an override replaces the whole table so a rule file can remove words, not only add them. */
 const replacedTables = new Set(['modes', 'sink', 'hard', 'directions']);
+/** Word tables of the selection marks; an override replaces the whole table as well. */
+const replacedSelectionTables = new Set(['comicWords', 'aiWords', 'modernWords', 'ancientWords']);
 function merge(base: unknown, override: unknown, path: string[] = []): unknown {
   if (!override || typeof override !== 'object' || Array.isArray(override) || !base || typeof base !== 'object' || Array.isArray(base)) return override;
   const result: Overrides = { ...(base as Overrides) };
   for (const [key, value] of Object.entries(override as Overrides)) {
-    const replaced = path.length === 1 && path[0] === 'sink' && replacedTables.has(key);
+    const replaced = path.length === 1 && (path[0] === 'sink' && replacedTables.has(key) || path[0] === 'selection' && replacedSelectionTables.has(key));
     result[key] = key in result && !replaced ? merge(result[key], value, [...path, key]) : value;
   }
   return result;
@@ -208,5 +233,6 @@ export async function loadHitRules(path?: string): Promise<HitRules> {
 
 /** The thresholds members see on the board. */
 export function ruleSummary(rules: HitRules): HitRuleSummary {
-  return { minCollection: rules.minCollection, minDouyinPlays: rules.douyin.minPlays, requireDouyinPlays: rules.douyin.required, requireCompleted: rules.requireCompleted, excludeConfirmedIp: rules.excludeConfirmedIp, autoEnqueue: rules.autoEnqueue };
+  return { minCollection: rules.minCollection, minDouyinPlays: rules.douyin.minPlays, requireDouyinPlays: rules.douyin.required, requireCompleted: rules.requireCompleted, excludeConfirmedIp: rules.excludeConfirmedIp, autoEnqueue: rules.autoEnqueue,
+    newWithinDays: rules.selection.newWithinDays, douyinGainLine: rules.selection.douyinGainLine };
 }

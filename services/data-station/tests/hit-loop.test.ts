@@ -205,9 +205,11 @@ describe('automatic selection', () => {
   let database: PGlite, repository: DataRepository, store: HitStore, now: number;
   let details: Map<string, HongguoDetail | null | Error>;
   let reads: string[];
-  const rules = resolveHitRules({ detail: { requestIntervalMs: 0 }, douyin: { required: false } });
+  // These runs exercise the automatic queue that a deployment can still switch back on with `autoEnqueue`.
+  const rules = resolveHitRules({ autoEnqueue: true, detail: { requestIntervalMs: 0 }, douyin: { required: false } });
   const selector = () => new HitSelector(repository, store, null, { rules, intervalMs: 60_000, now: () => now,
-    readDetail: async seriesId => { reads.push(seriesId); const value = details.get(seriesId); if (value instanceof Error) throw value; return value ?? null; } });
+    readDetail: async seriesId => { reads.push(seriesId); const value = details.get(seriesId); if (value instanceof Error) throw value; return value ?? null; },
+    douyinLatest: async () => [{ workId: wid(2), gain: 1_500_000, rising: true }] });
   beforeEach(async () => {
     database = new PGlite();
     repository = new DataRepository(database);
@@ -251,6 +253,12 @@ describe('automatic selection', () => {
     expect(candidates.get(wid(6))?.evaluation).toMatchObject({ qualified: false, ip: { level: 'confirmed', fanqieWorkId: 'fanqie:1' } });
     expect(candidates.get(wid(7))?.evaluation).toMatchObject({ qualified: true, ip: { level: 'suspected', fanqieTitle: '装穷提亲' } });
     expect(candidates.get(wid(8))?.evaluation.collection).toMatchObject({ value: 300_000, source: 'detail' });
+    // Selection marks: a drama first seen this hour is new and carries its Douyin growth; one seen a month ago is not new;
+    // a confirmed Fanqie adaptation is marked for the B line.
+    expect(candidates.get(wid(2))?.evaluation.marks).toMatchObject({ line: 'A', isNew: true, douyinGain: 1_500_000, douyinOverLine: true, douyinRising: true });
+    expect(candidates.get(wid(1))?.evaluation.marks).toMatchObject({ isNew: false, douyinGain: null, douyinOverLine: false });
+    expect(candidates.get(wid(6))?.evaluation.marks?.line).toBe('B');
+    expect(candidates.get(wid(2))!.evaluation.marks!.score).toBeGreaterThan(candidates.get(wid(1))!.evaluation.marks!.score);
     expect((await repository.getWork(wid(8)))?.work.metrics.find(metric => metric.key === 'collection')?.value).toBe(300_000);
     expect((await store.qualifiedIds()).sort()).toEqual([...candidates].filter(([, record]) => record.qualified).map(([id]) => id).sort());
     expect([...(await store.candidatesFor([wid(4), wid(5), wid(7)])).entries()]).toEqual([wid(4), wid(7)].map(id => [id, candidates.get(id)]));
@@ -405,7 +413,7 @@ describe('Douyin topic gate', () => {
   let database: PGlite, repository: DataRepository, store: HitStore, now: number;
   let views: Map<string, DouyinTopicCheck['state'] | number>;
   let checks: { title: string; known: unknown }[];
-  const rules = resolveHitRules({ detail: { requestIntervalMs: 0 }, douyin: { requestIntervalMs: 0 } });
+  const rules = resolveHitRules({ autoEnqueue: true, detail: { requestIntervalMs: 0 }, douyin: { requestIntervalMs: 0 } });
   const check = (title: string, state: DouyinTopicCheck['state'], viewCount: number | null, manual = false, hashtagId: string | null = '1700000000000000009'): DouyinTopicCheck => ({
     state, keyword: title, topicName: state === 'not_found' ? null : title, hashtagId: state === 'not_found' ? null : hashtagId, viewCount, postCount: viewCount === null ? null : 10,
     checkedAt: new Date(now).toISOString(), manual, error: state === 'error' ? '抖音搜索太频繁，请稍等一会儿再试' : null });
@@ -470,5 +478,27 @@ describe('Douyin topic gate', () => {
     expect(await run.setTopic(wid(4), '谁让这个文盲修仙的', '1712345678901234567')).toMatchObject({ state: 'pass', manual: true, hashtagId: '1712345678901234567' });
     await run.run();
     expect((await store.job(wid(4)))?.state).toBe('queued');
+  });
+});
+
+describe('selection without the automatic queue', () => {
+  it('scores and marks qualifying dramas but queues none by default; the lead Bots choose', async () => {
+    const database = new PGlite();
+    try {
+      const repository = new DataRepository(database);
+      await repository.initialize({ seedDemo: false });
+      const rules = resolveHitRules({ detail: { requestIntervalMs: 0 }, douyin: { required: false } });
+      expect(rules.autoEnqueue).toBe(false);
+      const store = new HitStore(database, rules);
+      await store.initialize();
+      await ingest(repository, [drama(1)]);
+      const measured = new Date().toISOString();
+      const selector = new HitSelector(repository, store, null, { rules, intervalMs: 60_000, readDetail: async () => detail(1, 1, measured) });
+      await selector.run();
+      const record = (await store.candidates()).get(wid(1));
+      expect(record?.qualified).toBe(true);
+      expect(record?.evaluation.marks).toMatchObject({ line: 'A', genre: '真人' });
+      expect(await store.jobs()).toEqual([]);
+    } finally { await database.close(); }
   });
 });

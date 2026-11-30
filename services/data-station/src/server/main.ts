@@ -141,7 +141,9 @@ try {
   const hitSelector = new HitSelector(repository, hitStore, manager, { rules: hitRules, intervalMs: config.hitIntervalMs,
     readDetail: (seriesId, signal) => readHongguoDetail(seriesId, { requestTimeoutMs: hitRules.detail.requestTimeoutMs, maxResponseBytes: 8_388_608 }, signal),
     ...(dtk ? { checkTopic: (title: string, known: { hashtagId: string | null; manual: boolean } | null) => checkDouyinTopic(dtk, title, { minPlays: hitRules.douyin.minPlays,
-      searchCount: hitRules.douyin.searchCount, hashtagId: known?.hashtagId ?? null, manual: known?.manual ?? false, now: () => new Date().toISOString() }) } : {}) });
+      searchCount: hitRules.douyin.searchCount, hashtagId: known?.hashtagId ?? null, manual: known?.manual ?? false, now: () => new Date().toISOString() }) } : {}),
+    // The daily topic reading is built after the selector; a run reads it only once the station is up.
+    douyinLatest: async () => await topicDaily?.latest() ?? [] });
   await manager.initialize();
   await discovery.initialize();
   await metricRefresh.initialize();
