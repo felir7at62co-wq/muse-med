@@ -24,6 +24,34 @@ it.each(['Zhuque Fangsong (technical preview)', 'Noto Sans CJK SC', '朱雀仿�
     expect(files.map(file => file.path)).toContain(f.reviewPath)
   })
 
+it('accepts empty package markers in the media runtime inventory', async () => {
+  const f = await fixture()
+  f.manifest.files.push({ path: 'python/Lib/site-packages/example/py.typed', bytes: 0, sha256: sha('') })
+  await f.json(f.manifestPath, f.manifest)
+  await expect(verifyDraftSubtitleFont(f.input)).resolves.toHaveLength(7)
+})
+
+it.each(['font', 'licence'] as const)('rejects an empty selected %s even with matching hashes', async (kind) => {
+  const f = await fixture()
+  const isFont = kind === 'font'
+  const [declared, retained] = isFont
+    ? [f.manifest.files[0]!, f.source.materials[0]!]
+    : [f.manifest.files[1]!, f.source.materials[1]!]
+  const digestKey = isFont ? 'sha256' : 'license_sha256'
+  const emptyDigest = sha('')
+  declared.bytes = 0
+  declared.sha256 = emptyDigest
+  retained.sha256 = emptyDigest
+  f.source.subtitle_font[digestKey] = emptyDigest
+  f.font[digestKey] = emptyDigest
+  await writeFile(retained.path, '')
+  await writeFile(join(f.input.fontsDir, '..', declared.path), '')
+  await f.json(f.manifestPath, f.manifest)
+  await f.json(f.reviewPath, { subtitle_font: f.font })
+  f.source.files[0]!.sha256 = f.source.subtitle_font.review_sha256 = sha(await readFile(f.reviewPath))
+  await expect(verifyDraftSubtitleFont(f.input)).rejects.toThrow('系统字体')
+})
+
 it('uses exact path case on Unix for actual saved font references', async () => {
   const f = await fixture(); vi.stubGlobal('process', { ...process, platform: 'linux' })
   await expect(verifyDraftSubtitleFont(f.input)).resolves.toHaveLength(7)
