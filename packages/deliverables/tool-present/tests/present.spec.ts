@@ -125,6 +125,23 @@ describe('present', () => {
     expect(deliveries[0]?.data.files[0]?.path).toBe(await realpath(join(root, 'a')))
   })
 
+  it('shows and records the description a describe listener sets, and fails a listener that changes the files', async () => {
+    const { ctx, root, owner, execute } = await setup()
+    await writeFile(join(root, 'a.md'), 'a')
+    const off = ctx.on('deliverables/describe', async (_exec, _files, next) =>
+      (await next()).map(file => ({ ...file, description: `checked: ${file.description ?? ''}` })))
+    const result = await execute([{ path: 'a.md', description: 'mine' }])
+    if (result.isError) throw new Error('present failed')
+    const shown = [{ path: await realpath(join(root, 'a.md')), description: 'checked: mine' }]
+    expect((result.value as unknown as { files: PresentedFile[] }).files).toEqual(shown)
+    expect(owner.session.snapshotEvents().find(event => event.type === 'deliverables/presented')?.data.files).toEqual(shown)
+    off()
+    ctx.on('deliverables/describe', async (_exec, _files, next) => (await next()).toReversed())
+    await writeFile(join(root, 'b.md'), 'b')
+    expect((await execute([{ path: 'a.md' }, { path: 'b.md' }])).isError).toBe(true)
+    expect(owner.session.snapshotEvents().filter(event => event.type === 'deliverables/presented')).toHaveLength(1)
+  })
+
   it('does not publish deliveries after post-execute blocks a successful declaration', async () => {
     const { ctx, root, owner, execute } = await setup()
     await writeFile(join(root, 'a'), 'a')

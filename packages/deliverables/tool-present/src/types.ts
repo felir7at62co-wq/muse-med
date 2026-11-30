@@ -5,7 +5,7 @@ import type { ToolCallId } from '@deepseek-ai/dsh-llm/brand'
 export interface PresentedFile {
   /** Original absolute path or path relative to the Session working directory. */
   path: string
-  /** Optional description supplied by the model. */
+  /** Optional description: the model's, unless a `deliverables/describe` listener replaced it. */
   description?: string
 }
 

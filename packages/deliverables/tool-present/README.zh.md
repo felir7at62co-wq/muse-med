@@ -47,6 +47,8 @@ kind: "package-reference"
 
 流程所有者可注册 `deliverables/validate` 监听器。执行器在文件系统检查后、声明交付前，按顺序传入已解析的绝对路径与取消信号。拒绝校验会使工具失败，不写入 `deliverables/presented`；监听器返回 void，确保执行所有已挂载检查。不挂载监听器时，文件交付保持原有行为。各所有者限定自身流程范围，不全局限制文档转换。
 
+流程所有者还可注册 `deliverables/describe` 瀑布监听器，设置每个文件显示的说明。校验之后，执行器传入本次调用和已解析的文件；监听器调用 `next()`，按原顺序返回同一批文件，可替换其中的说明。工具结果和 `deliverables/presented` 记录的就是返回的说明，流程因此可以显示自己核实过的状态，不必让模型逐字照抄。返回结果若改变了文件顺序或路径，工具失败。
+
 -----
 
 <a id="understand-the-implementation"></a>
