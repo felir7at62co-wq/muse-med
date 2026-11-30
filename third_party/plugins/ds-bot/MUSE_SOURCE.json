@@ -72,6 +72,7 @@
     "test/im-status-reaction.test.js",
     "test/muse-account-page.test.js",
     "test/muse-spider.test.js",
+    "test/notification-watcher.test.js",
     "test/palette-members.test.js",
     "test/progress.test.js",
     "test/releases.test.js",

@@ -22035,7 +22035,7 @@ var SmileIcon = lineIcon(["M10 3.5a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13z", "M7.
 var ReplyIcon = lineIcon(["M8 5L4 9l4 4", "M4 9h7.5a4.5 4.5 0 0 1 4.5 4.5V15"]);
 var DotsIcon = lineIcon(["M5 10h.01M10 10h.01M15 10h.01"]);
 var CheckIcon = lineIcon(["M4.5 10.5l3.5 3.5 7.5-8"]);
-var GlobeIcon2 = lineIcon(["M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14z", "M3 10h14", "M10 3c2 2.2 2.9 4.5 2.9 7S12 14.8 10 17c-2-2.2-2.9-4.5-2.9-7S8 5.2 10 3z"]);
+var GlobeIcon = lineIcon(["M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14z", "M3 10h14", "M10 3c2 2.2 2.9 4.5 2.9 7S12 14.8 10 17c-2-2.2-2.9-4.5-2.9-7S8 5.2 10 3z"]);
 var MoveIcon = lineIcon(["M3.5 10h9.5", "M9.5 6l4 4-4 4", "M16.5 4.5v11"]);
 var ArrowDownIcon = lineIcon(["M10 4v12", "M5 11l5 5 5-5"]);
 var DownloadIcon = lineIcon(["M10 3.5v9", "M6.5 9.5L10 13l3.5-3.5", "M4 16h12"]);
@@ -22045,7 +22045,7 @@ var PhoneIcon = lineIcon(["M7 2.5h6A1.5 1.5 0 0 1 14.5 4v12a1.5 1.5 0 0 1-1.5 1.
 var PlugIcon = lineIcon(["M7 3v4M13 3v4", "M5 7h10v2.5a5 5 0 0 1-10 0z", "M10 14.5V17"]);
 var CalendarIcon = lineIcon(["M5.5 5h9A1.5 1.5 0 0 1 16 6.5v8a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 4 14.5v-8A1.5 1.5 0 0 1 5.5 5z", "M4 8.75h12", "M7.25 3.5v3M12.75 3.5v3"]);
 var ConnectorIcon = lineIcon(["M7 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z", "M18 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z", "M7 10h6"]);
-var SwitchIcon2 = lineIcon(["M4 7h9.5M10.5 3.5L14 7l-3.5 3.5", "M16 13H6.5M9.5 9.5L6 13l3.5 3.5"]);
+var SwitchIcon = lineIcon(["M4 7h9.5M10.5 3.5L14 7l-3.5 3.5", "M16 13H6.5M9.5 9.5L6 13l3.5 3.5"]);
 var SignOutIcon = lineIcon(["M8.5 17H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h2.5", "M10 10h6.5", "M13.5 7l3 3-3 3"]);
 var SignInIcon = lineIcon(["M11.5 3H14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-2.5", "M3.5 10H10", "M7 7l3 3-3 3"]);
 var PaperclipIcon = lineIcon(["M15.5 9.5l-5.6 5.6a3.4 3.4 0 0 1-4.8-4.8l6.1-6.1a2.25 2.25 0 0 1 3.2 3.2l-6 6a1.1 1.1 0 0 1-1.6-1.6l5.5-5.5"]);
@@ -22065,7 +22065,7 @@ function PinMarkIcon() {
     )
   );
 }
-var UnreadIcon2 = lineIcon(["M10 3.5a4.5 4.5 0 0 0-4.5 4.5v3L4 13.5h12L14.5 11V8", "M8.3 16a1.8 1.8 0 0 0 3.4 0", "M15.5 3.2a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2z"]);
+var UnreadIcon = lineIcon(["M10 3.5a4.5 4.5 0 0 0-4.5 4.5v3L4 13.5h12L14.5 11V8", "M8.3 16a1.8 1.8 0 0 0 3.4 0", "M15.5 3.2a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2z"]);
 var PencilIcon = lineIcon(["M9 4H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-3", "M14.3 3.7a1.6 1.6 0 0 1 2.3 2.3L10.5 12l-3 .8.8-3z"]);
 var DiffIcon = lineIcon(["M5.5 3.5h5l4 4v9h-9z", "M10.5 3.5V8h4", "M7.5 11h5", "M7.5 13.5h3"]);
 var FileIcon = lineIcon(["M5.5 3.5h5.5l3.5 3.5v9.5h-9z", "M11 3.5V7h3.5"]);
@@ -22092,7 +22092,7 @@ var SpinnerIcon = lineIcon(["M10 3.5a6.5 6.5 0 1 1-6.5 6.5"]);
 var SlidersIcon = lineIcon(["M4 6.5h5M12.5 6.5H16M4 13.5h4M11.5 13.5H16", "M10.5 4.5v4M9.5 11.5v4"]);
 var MemoryIcon = lineIcon(["M5.5 3.5h8A1.5 1.5 0 0 1 15 5v10a1.5 1.5 0 0 1-1.5 1.5h-8z", "M5.5 3.5v13", "M8.5 7.5h3.5M8.5 10.5h2.5", "M12 3.5v4l1-.8 1 .8"]);
 var TerminalIcon = lineIcon(["M4.5 4h11A1.5 1.5 0 0 1 17 5.5v9a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5v-9A1.5 1.5 0 0 1 4.5 4z", "M6.5 8l2.5 2.5L6.5 13", "M11 13h3.5"]);
-var FolderIcon2 = lineIcon(["M3 6A1.5 1.5 0 0 1 4.5 4.5h3.2l1.8 2h6A1.5 1.5 0 0 1 17 8v6.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5z"]);
+var FolderIcon = lineIcon(["M3 6A1.5 1.5 0 0 1 4.5 4.5h3.2l1.8 2h6A1.5 1.5 0 0 1 17 8v6.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5z"]);
 var MonitorIcon = lineIcon(["M3.5 4.5h13A1.5 1.5 0 0 1 18 6v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 2 13V6a1.5 1.5 0 0 1 1.5-1.5z", "M8 17.5h4", "M10 14.5v3"]);
 var SideIcon = lineIcon(["M4.5 4h11A1.5 1.5 0 0 1 17 5.5v6a1.5 1.5 0 0 1-1.5 1.5H9L5.5 16v-3h-1A1.5 1.5 0 0 1 3 11.5v-6A1.5 1.5 0 0 1 4.5 4z", "M6.5 7h7", "M6.5 10h4.5"]);
 var GoalIcon = lineIcon(["M15.1 8.8A6.5 6.5 0 1 1 11.2 4.9", "M9 8a3 3 0 1 0 0 6 3 3 0 1 0 0-6", "M9 11l7.5-7.5", "M14.6 2.8v2.6h2.6"]);
@@ -22108,7 +22108,7 @@ var BlocksIcon = lineIcon(["M3.5 3.5h5v5h-5z", "M3.5 11.5h5v5h-5z", "M11.5 11.5h
 var SendIcon = lineIcon(["M16.8 3.5L9.5 10.8", "M16.8 3.5l-4.6 13-2.7-5.7-5.7-2.7z"]);
 var CompassIcon = lineIcon(["M10 3.25a6.75 6.75 0 1 1 0 13.5 6.75 6.75 0 0 1 0-13.5z", "M12.9 7.1l-1.7 4.1-4.1 1.7 1.7-4.1z"]);
 var PaletteIcon = lineIcon(["M10 3.25a6.75 6.75 0 1 0 0 13.5h1.2a1.7 1.7 0 0 0 1.2-2.9 1.7 1.7 0 0 1 1.2-2.9h1.2a2.2 2.2 0 0 0 2.1-2.5A6.75 6.75 0 0 0 10 3.25z", "M7.1 8.6h.01M9.5 6.6h.01M12.7 7.6h.01"]);
-var KeyboardIcon2 = lineIcon(["M3 6.5A1.5 1.5 0 0 1 4.5 5h11A1.5 1.5 0 0 1 17 6.5v7A1.5 1.5 0 0 1 15.5 15h-11A1.5 1.5 0 0 1 3 13.5z", "M5.5 8.25h1M8.5 8.25h1M11.5 8.25h1M14 8.25h.5", "M5.5 10.75h1M13.5 10.75h1M7.75 12.25h4.5"]);
+var KeyboardIcon = lineIcon(["M3 6.5A1.5 1.5 0 0 1 4.5 5h11A1.5 1.5 0 0 1 17 6.5v7A1.5 1.5 0 0 1 15.5 15h-11A1.5 1.5 0 0 1 3 13.5z", "M5.5 8.25h1M8.5 8.25h1M11.5 8.25h1M14 8.25h.5", "M5.5 10.75h1M13.5 10.75h1M7.75 12.25h4.5"]);
 var PuzzleIcon = lineIcon(["M8 3.5a1.5 1.5 0 0 1 3 0v1.25h3.5a1 1 0 0 1 1 1v3.5h1.25a1.5 1.5 0 0 1 0 3H15.5v3.25a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1H8z"]);
 var SETTINGS_ICONS = { general: GearIcon, bots: PeopleIcon, groups: ChatsIcon, im: ImIcon, usage: GaugeIcon };
 function OverviewIcon() {
@@ -23686,7 +23686,7 @@ var icon = (paths) => function BrowserIcon() {
     paths.map((d, index) => (0, import_react13.createElement)("path", { key: index, d }))
   );
 };
-var GlobeIcon3 = icon(["M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14z", "M3 10h14", "M10 3c2 2.2 2.9 4.5 2.9 7S12 14.8 10 17c-2-2.2-2.9-4.5-2.9-7S8 5.2 10 3z"]);
+var GlobeIcon2 = icon(["M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14z", "M3 10h14", "M10 3c2 2.2 2.9 4.5 2.9 7S12 14.8 10 17c-2-2.2-2.9-4.5-2.9-7S8 5.2 10 3z"]);
 var BackIcon = icon(["M12.5 4.5L7 10l5.5 5.5"]);
 var ForwardIcon = icon(["M7.5 4.5L13 10l-5.5 5.5"]);
 var ReloadIcon = icon(["M15.5 10a5.5 5.5 0 1 1-1.6-3.9", "M15.5 3.5v3.5H12"]);
@@ -23699,7 +23699,7 @@ var FileIcon2 = icon(["M6 3.5h5.5L14.5 6.5v10H6z", "M11 3.5v3.5h3.5"]);
 var WindowIcon = icon(["M4 5h12v9.5H4z", "M4 7.5h12"]);
 function Favicon({ src, className }) {
   const [failed, setFailed] = (0, import_react13.useState)(null);
-  if (!src || failed === src) return (0, import_react13.createElement)("span", { className: `${className} bt-ptab-globe` }, (0, import_react13.createElement)(GlobeIcon3));
+  if (!src || failed === src) return (0, import_react13.createElement)("span", { className: `${className} bt-ptab-globe` }, (0, import_react13.createElement)(GlobeIcon2));
   return (0, import_react13.createElement)("img", { className, src, alt: "", "aria-hidden": true, onError: () => setFailed(src) });
 }
 var savedWidth = () => {
@@ -23773,7 +23773,7 @@ function menuItemFor(key, actions, subject) {
   };
   switch (key) {
     case "browser":
-      return { key, icon: GlobeIcon3, label: t("Browser"), onPick: report(() => actions.openBrowser(subject)) };
+      return { key, icon: GlobeIcon2, label: t("Browser"), onPick: report(() => actions.openBrowser(subject)) };
     case "new-tab":
       return { key, icon: PlusTabIcon, label: t("New browser tab"), onPick: report(() => actions.browserNewTab(subject)) };
     case "side":
@@ -24042,10 +24042,10 @@ function BrowserView({ bot, tabId, leaving, landed, actions, useBrowserPages, ho
     else if (r?.error) setFlowTracked({ stage: "error", message: importError(r.error) });
     else setFlowTracked(null);
   };
-  const job = async (work2) => {
+  const job = async (work) => {
     setBusy(true);
     try {
-      await work2();
+      await work();
     } catch (error) {
       setFlowTracked({ stage: "error", message: String(error?.message ?? error) });
     } finally {
@@ -24141,7 +24141,7 @@ function BrowserView({ bot, tabId, leaving, landed, actions, useBrowserPages, ho
       (0, import_react13.createElement)(
         "form",
         { className: "bt-browser-address", onSubmit: go, "data-editing": editing || void 0 },
-        (0, import_react13.createElement)("span", { className: "bt-browser-scheme", "aria-hidden": true }, (0, import_react13.createElement)(secure && !editing ? LockIcon2 : GlobeIcon3)),
+        (0, import_react13.createElement)("span", { className: "bt-browser-scheme", "aria-hidden": true }, (0, import_react13.createElement)(secure && !editing ? LockIcon2 : GlobeIcon2)),
         (0, import_react13.createElement)("input", {
           ref: input,
           type: "text",
@@ -27035,8 +27035,8 @@ function FolderMenu({ value, group = false, team = false, adding = false, action
       (0, import_react21.createElement)(Tick, { on: folder.path === value })
     )),
     (0, import_react21.createElement)("div", { className: "bt-menu-sep", role: "separator" }),
-    info?.picker === "native" ? (0, import_react21.createElement)("button", { type: "button", role: "menuitem", onClick: pickNative }, (0, import_react21.createElement)(FolderIcon2), (0, import_react21.createElement)("span", { className: "bt-menu-label" }, t("Choose a folder…"))) : null,
-    info?.picker === "browse" ? (0, import_react21.createElement)("button", { type: "button", role: "menuitem", onClick: () => browse(value) }, (0, import_react21.createElement)(FolderIcon2), (0, import_react21.createElement)("span", { className: "bt-menu-label" }, t("Browse folders…"))) : null,
+    info?.picker === "native" ? (0, import_react21.createElement)("button", { type: "button", role: "menuitem", onClick: pickNative }, (0, import_react21.createElement)(FolderIcon), (0, import_react21.createElement)("span", { className: "bt-menu-label" }, t("Choose a folder…"))) : null,
+    info?.picker === "browse" ? (0, import_react21.createElement)("button", { type: "button", role: "menuitem", onClick: () => browse(value) }, (0, import_react21.createElement)(FolderIcon), (0, import_react21.createElement)("span", { className: "bt-menu-label" }, t("Browse folders…"))) : null,
     (0, import_react21.createElement)("button", { type: "button", role: "menuitem", onClick: () => {
       setDraft(value ?? "");
       setView("type");
@@ -27067,11 +27067,11 @@ function FolderMenu({ value, group = false, team = false, adding = false, action
     { key: `browse:${listing.path}`, className: "bt-folder-view" },
     (0, import_react21.createElement)("button", { type: "button", className: "bt-folder-back", onClick: () => setView("list") }, (0, import_react21.createElement)(ChevronLeftIcon), (0, import_react21.createElement)("span", { className: "bt-menu-label" }, t("Back"))),
     (0, import_react21.createElement)("div", { className: "bt-folder-path bt-folder-here" }, listing.path),
-    parent ? (0, import_react21.createElement)("button", { type: "button", role: "menuitem", title: parent.path, onClick: () => browse(parent.path) }, (0, import_react21.createElement)(FolderIcon2), (0, import_react21.createElement)("span", { className: "bt-menu-label" }, t("Up one level"))) : null,
+    parent ? (0, import_react21.createElement)("button", { type: "button", role: "menuitem", title: parent.path, onClick: () => browse(parent.path) }, (0, import_react21.createElement)(FolderIcon), (0, import_react21.createElement)("span", { className: "bt-menu-label" }, t("Up one level"))) : null,
     inside.map((entry) => (0, import_react21.createElement)(
       "button",
       { key: entry.path, type: "button", role: "menuitem", onClick: () => browse(entry.path) },
-      (0, import_react21.createElement)(FolderIcon2),
+      (0, import_react21.createElement)(FolderIcon),
       (0, import_react21.createElement)("span", { className: "bt-menu-label" }, entry.name),
       (0, import_react21.createElement)(ChevronRightIcon)
     )),
@@ -34684,7 +34684,7 @@ function PendingHandoff({ sessionId, bot, hold, hooks, actions, inline }) {
           { className: "bt-q-text" },
           (0, import_react36.createElement)("p", { className: "bt-q-title", id: titleId }, titleOf2(hold.reason)),
           hold.note ? (0, import_react36.createElement)("div", { className: "bt-q-detail" }, hold.note) : null,
-          host ? (0, import_react36.createElement)("div", { className: "bt-handoff-site" }, (0, import_react36.createElement)(GlobeIcon2), (0, import_react36.createElement)("span", null, host)) : null,
+          host ? (0, import_react36.createElement)("div", { className: "bt-handoff-site" }, (0, import_react36.createElement)(GlobeIcon), (0, import_react36.createElement)("span", null, host)) : null,
           taken ? (0, import_react36.createElement)(
             "div",
             { className: "bt-handoff-state", role: "status" },
@@ -38918,9 +38918,9 @@ function GroupReplies({ sessionId, callId, done, content, roster, actions, useUi
     broken = parsed.broken;
   }
   const pending = range !== void 0 ? view?.open ? view.speaking ?? [] : [] : done ? [] : live.speaking;
-  const doing = JSON.parse(useWork?.((work2) => JSON.stringify(pending.map((id) => {
-    const tool = work2.bots?.[id]?.tool;
-    return tool ? [tool, workPhrase(work2.bots[id])] : [];
+  const doing = JSON.parse(useWork?.((work) => JSON.stringify(pending.map((id) => {
+    const tool = work.bots?.[id]?.tool;
+    return tool ? [tool, workPhrase(work.bots[id])] : [];
   }))) ?? "[]");
   if (replies.length === 0 && pending.length === 0) {
     return broken ? (0, import_react45.createElement)("div", { className: "bt-group-replies" }, (0, import_react45.createElement)("div", { className: "bt-event" }, t("The group replies could not be shown"))) : (0, import_react45.createElement)(CellEmpty);
@@ -39331,23 +39331,23 @@ var import_react46 = require("react");
 var NO_WORK = { bots: {}, rooms: {}, approvals: [] };
 var FACES_MAX2 = 3;
 var DOCK_EXIT_MS = 160;
-function memberWork(room2, work2 = NO_WORK) {
-  const here = work2.rooms?.[room2.id] ?? [];
+function memberWork(room2, work = NO_WORK) {
+  const here = work.rooms?.[room2.id] ?? [];
   return room2.members.map((id) => {
-    const approvals = (work2.approvals ?? []).filter((entry) => entry.botId === id);
+    const approvals = (work.approvals ?? []).filter((entry) => entry.botId === id);
     const local = here.find((entry) => entry.botId === id);
     const doing = local ? { ...local, roomId: room2.id } : void 0;
     return { id, approvals, doing, here: local !== void 0, state: approvals.length > 0 ? "ask" : doing ? "work" : "idle" };
   });
 }
-function busyMembers(room2, work2, roster) {
-  const busy = memberWork(room2, work2).filter((entry) => entry.state !== "idle" && roster.byId[entry.id]);
+function busyMembers(room2, work, roster) {
+  const busy = memberWork(room2, work).filter((entry) => entry.state !== "idle" && roster.byId[entry.id]);
   return [...busy.filter((entry) => entry.state === "ask"), ...busy.filter((entry) => entry.state === "work")].map((entry) => ({ ...entry, bot: roster.byId[entry.id] }));
 }
 var dockMembers = (busy) => busy.filter((entry) => !(entry.state === "work" && entry.here && entry.doing.speaking === true));
 var workState = (doing) => doing?.switching ? "thinking" : toolState(doing?.tool ?? "");
-function botGroupWork(botId, work2, roster) {
-  return Object.entries(work2.rooms ?? {}).flatMap(([roomId, entries2]) => {
+function botGroupWork(botId, work, roster) {
+  return Object.entries(work.rooms ?? {}).flatMap(([roomId, entries2]) => {
     const entry = entries2.find((item) => item.botId === botId);
     const room2 = roster.roomsById[roomId];
     return entry && room2 ? [{ room: room2, doing: entry, since: entry.since }] : [];
@@ -39362,10 +39362,10 @@ function summaryText(busy) {
   const doing = first ? `${first.bot.name} · ${workPhrase(first.doing)}…${workers.length > 1 ? ` +${workers.length - 1}` : ""}` : "";
   return { waiting, doing };
 }
-function dockModel(sessionId, roster, work2) {
+function dockModel(sessionId, roster, work) {
   const room2 = roster.roomsById[sessionId];
   if (room2) {
-    const busy = dockMembers(busyMembers(room2, work2, roster));
+    const busy = dockMembers(busyMembers(room2, work, roster));
     if (busy.length === 0) return null;
     const { waiting, doing } = summaryText(busy);
     return {
@@ -39376,8 +39376,8 @@ function dockModel(sessionId, roster, work2) {
     };
   }
   const bot = roster.byId[sessionId];
-  if (!bot || work2.bots?.[bot.id] !== void 0 && work2.bots[bot.id].roomId === void 0) return null;
-  const groups = botGroupWork(bot.id, work2, roster);
+  if (!bot || work.bots?.[bot.id] !== void 0 && work.bots[bot.id].roomId === void 0) return null;
+  const groups = botGroupWork(bot.id, work, roster);
   if (groups.length === 0) return null;
   const [first] = groups;
   return {
@@ -39419,8 +39419,8 @@ function MemberDock(props) {
 }
 function GroupDock({ sessionId, useRoster, useWork, actions }) {
   const roster = useRoster((value) => value);
-  const work2 = useWork((value) => value);
-  const live = dockModel(sessionId, roster, work2);
+  const work = useWork((value) => value);
+  const live = dockModel(sessionId, roster, work);
   const [kept, leaving] = useLinger(live ? JSON.stringify(live) : null, DOCK_EXIT_MS);
   const model = kept ? JSON.parse(kept) : null;
   const inner = (0, import_react46.useRef)(null);
@@ -39450,13 +39450,13 @@ function GroupDock({ sessionId, useRoster, useWork, actions }) {
     )
   );
 }
-function teamWork(self, roster, work2 = NO_WORK) {
+function teamWork(self, roster, work = NO_WORK) {
   const asks = /* @__PURE__ */ new Map();
   const ask = (bot) => {
     if (!asks.has(bot.id)) asks.set(bot.id, { bot, approvals: [], question: null, sessionId: null });
     return asks.get(bot.id);
   };
-  for (const approval of work2.approvals ?? []) {
+  for (const approval of work.approvals ?? []) {
     const bot = roster.byId[approval.botId];
     if (bot && bot.id !== self.id) ask(bot).approvals.push(approval);
   }
@@ -39467,7 +39467,7 @@ function teamWork(self, roster, work2 = NO_WORK) {
     entry.question = question;
     entry.sessionId = sessionId;
   }
-  const working = Object.entries(work2.bots ?? {}).filter(([id]) => id !== self.id && !asks.has(id) && roster.byId[id]).map(([id, doing]) => ({ bot: roster.byId[id], doing }));
+  const working = Object.entries(work.bots ?? {}).filter(([id]) => id !== self.id && !asks.has(id) && roster.byId[id]).map(([id, doing]) => ({ bot: roster.byId[id], doing }));
   return { asking: [...asks.values()], working };
 }
 var joinNames = (names) => names.length === 1 ? t("{name} is waiting for you", { name: names[0] }) : names.length === 2 ? t("{first} and {second} are waiting for you", { first: names[0], second: names[1] }) : t("{first}, {second} and {count} more are waiting for you", { first: names[0], second: names[1], count: names.length - 2 });
@@ -39507,8 +39507,8 @@ function useLeaving(items, keyOf) {
 var ROW_STAGGER_MAX = 5;
 function TeamDock({ self, useRoster, useWork, actions }) {
   const roster = useRoster((value) => value);
-  const work2 = useWork((value) => value);
-  const live = teamWork(self, roster, work2);
+  const work = useWork((value) => value);
+  const live = teamWork(self, roster, work);
   const busy = live.asking.length + live.working.length > 0;
   const last = (0, import_react46.useRef)(live);
   if (busy) last.current = live;
@@ -39723,8 +39723,8 @@ function MemberApprovals({ entry, bot, actions }) {
   return (0, import_react46.createElement)("div", { className: "bt-member-cards" }, entry.approvals.map((approval) => (0, import_react46.createElement)(ApprovalCard, { key: approval.id, approval, bot, actions })));
 }
 function useMemberWork(room2, useWork) {
-  const work2 = useWork?.((value) => value) ?? NO_WORK;
-  return { entries: room2 ? memberWork(room2, work2) : [] };
+  const work = useWork?.((value) => value) ?? NO_WORK;
+  return { entries: room2 ? memberWork(room2, work) : [] };
 }
 var MEMBER_CSS = `
 .bt-mw-dock{display:flex;justify-content:center;margin:0 auto 8px;pointer-events:none}
@@ -41223,7 +41223,7 @@ function FilesTree({ sessionId, owner, panel, actions }) {
       rows2.push(entry.dir ? (0, import_react51.createElement)(
         "button",
         { key: child, type: "button", className: "bt-ft-row", "aria-expanded": open.has(child), style: { paddingLeft: 8 + depth * INDENT }, onClick: () => toggle(child) },
-        (0, import_react51.createElement)(FolderIcon2),
+        (0, import_react51.createElement)(FolderIcon),
         (0, import_react51.createElement)("span", { className: "bt-ft-name" }, entry.name)
       ) : (0, import_react51.createElement)(
         "button",
@@ -41239,7 +41239,7 @@ function FilesTree({ sessionId, owner, panel, actions }) {
   return (0, import_react51.createElement)(
     "div",
     { className: "bt-ft", role: "tree", "aria-label": t("Files") },
-    (0, import_react51.createElement)("div", { className: "bt-ft-row bt-ft-root" }, (0, import_react51.createElement)(FolderIcon2), (0, import_react51.createElement)("span", { className: "bt-ft-name" }, name || t("Working folder"))),
+    (0, import_react51.createElement)("div", { className: "bt-ft-row bt-ft-root" }, (0, import_react51.createElement)(FolderIcon), (0, import_react51.createElement)("span", { className: "bt-ft-name" }, name || t("Working folder"))),
     rows2
   );
 }
@@ -41280,7 +41280,7 @@ function botWaitPreview(rows2) {
 
 // src/client/details-drawer.js
 var import_react52 = require("react");
-var TOOL_ICONS = { side: SideIcon, terminal: TerminalIcon, files: FolderIcon2, computer: MonitorIcon };
+var TOOL_ICONS = { side: SideIcon, terminal: TerminalIcon, files: FolderIcon, computer: MonitorIcon };
 var TERMINAL_SLOT = "bot.drawer.terminal";
 var DRAWER_SLOTS = { [TERMINAL_SLOT]: { kind: "single", scope: "root" } };
 var NO_TERMINALS2 = [];
@@ -41372,7 +41372,7 @@ function BrowserCards({ bot, sessionId, roster, actions, useBrowserTabs, useBrow
             { className: "bt-bcard-preview" },
             (0, import_react52.createElement)("span", { className: "bt-bcard-ptitle" }, label),
             (0, import_react52.createElement)("span", { className: "bt-bcard-excerpt" }, page.excerpt)
-          ) : (0, import_react52.createElement)("span", { className: "bt-bcard-blank" }, (0, import_react52.createElement)(GlobeIcon3), (0, import_react52.createElement)("span", null, label))
+          ) : (0, import_react52.createElement)("span", { className: "bt-bcard-blank" }, (0, import_react52.createElement)(GlobeIcon2), (0, import_react52.createElement)("span", null, label))
         ),
         (0, import_react52.createElement)("button", {
           type: "button",
@@ -41669,11 +41669,11 @@ function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals
   const bot = owner;
   const running = useSessionStatus((map) => map.get(part)?.running === true);
   const awaitingInput = useSessionStatus((map) => map.get(part)?.pendingInteraction !== void 0);
-  const waitsRaw = useWork((work2) => JSON.stringify([work2.waiting?.[bot?.id] ?? null, work2.userWaits?.[bot?.id] ?? []]));
+  const waitsRaw = useWork((work) => JSON.stringify([work.waiting?.[bot?.id] ?? null, work.userWaits?.[bot?.id] ?? []]));
   const [waits, userWaits] = (0, import_react52.useMemo)(() => JSON.parse(waitsRaw), [waitsRaw]);
   const waitRows = botWaitRows(waits, userWaits);
-  const completedAt = useWork((work2) => work2.completed?.[part]);
-  const turns = useWork((work2) => work2.turns);
+  const completedAt = useWork((work) => work.completed?.[part]);
+  const turns = useWork((work) => work.turns);
   const doing = useActivity((map) => map[bot?.id ?? sessionId]);
   const usage = useSessions((list) => usageOf(list, [part, ...bot?.parts ?? room2?.parts ?? []]));
   const run2 = (promise) => Promise.resolve(promise).then(() => {
@@ -42076,13 +42076,13 @@ function useRowEntrances(replacing) {
 function ActivityIndicator({ sessionId, useRoster, useSessionStatus, useLive, useSession, useWork, actions }) {
   const roster = useRoster((value) => value);
   const running = useSessionStatus((map) => map.get(sessionId)?.running === true);
-  const turnAt = useWork?.((work2) => work2.turns?.[sessionId]);
+  const turnAt = useWork?.((work) => work.turns?.[sessionId]);
   const runAt = (0, import_react54.useRef)(0);
   if (!running) runAt.current = 0;
   else if (runAt.current === 0) runAt.current = Date.now();
   const liveKey = useLive((state) => JSON.stringify(state[sessionId] ?? {}));
-  const steeredAt = useWork?.((work2) => work2.steered?.[sessionId]);
-  const bgInfo = useWork?.((work2) => work2.canBackground?.[sessionId]);
+  const steeredAt = useWork?.((work) => work.steered?.[sessionId]);
+  const bgInfo = useWork?.((work) => work.canBackground?.[sessionId]);
   const rowRef = (0, import_react54.useRef)(null);
   const [movingBg, setMovingBg] = (0, import_react54.useState)(false);
   const [bgOpen, setBgOpen] = (0, import_react54.useState)(false);
@@ -42101,8 +42101,8 @@ function ActivityIndicator({ sessionId, useRoster, useSessionStatus, useLive, us
   const pendingInput = useSession((snapshot) => freshInputAt(snapshot?.pendingSubmissions, steeredAt));
   const bot = roster.byId[sessionId];
   const room2 = roster.roomsById[sessionId];
-  const moveAt = useWork?.((work2) => {
-    const entry = bot !== void 0 ? work2.bots?.[bot.id] : room2 !== void 0 ? work2.rooms?.[room2.id]?.find((item) => item.self === true) : void 0;
+  const moveAt = useWork?.((work) => {
+    const entry = bot !== void 0 ? work.bots?.[bot.id] : room2 !== void 0 ? work.rooms?.[room2.id]?.find((item) => item.self === true) : void 0;
     return entry?.switching === true && entry.folder === true && entry.roomId === void 0 ? entry.since : 0;
   }) ?? 0;
   const entries2 = (0, import_react54.useMemo)(() => Object.values(JSON.parse(liveKey)), [liveKey]);
@@ -42550,9 +42550,9 @@ var nameIfCut = (event) => {
   if (name && name.scrollWidth > name.clientWidth) row.title = name.textContent;
   else row.removeAttribute("title");
 };
-var useApproval = (useWork, match) => useWork ? useWork((work2) => (work2.approvals ?? []).some(match)) : false;
+var useApproval = (useWork, match) => useWork ? useWork((work) => (work.approvals ?? []).some(match)) : false;
 var useGroupWork = (useWork, pick2) => {
-  const raw = useWork ? useWork((work2) => JSON.stringify(pick2(work2.rooms ?? {}))) : "[]";
+  const raw = useWork ? useWork((work) => JSON.stringify(pick2(work.rooms ?? {}))) : "[]";
   return (0, import_react56.useMemo)(() => JSON.parse(raw), [raw]);
 };
 var doingOf = ({ tool, said, note, target, switching }) => ({ tool, said, note, target, switching });
@@ -42574,7 +42574,7 @@ function BotRow({ bot, roster, links, actions, useSessions, useSessionStatus, us
   const tile = main;
   const im = links?.get(id);
   const approval = useApproval(useWork, (entry) => entry.botId === id);
-  const waitsRaw = useWork ? useWork((work2) => JSON.stringify([work2.waiting?.[id] ?? null, work2.userWaits?.[id] ?? []])) : "[null,[]]";
+  const waitsRaw = useWork ? useWork((work) => JSON.stringify([work.waiting?.[id] ?? null, work.userWaits?.[id] ?? []])) : "[null,[]]";
   const [waits, userWaits] = (0, import_react56.useMemo)(() => JSON.parse(waitsRaw), [waitsRaw]);
   const waitRows = botWaitRows(waits, userWaits);
   const waitPreview = botWaitPreview(waitRows);
@@ -42737,11 +42737,11 @@ function SectionBlock({ section, entries: entries2, rowProps, markedUnread, rena
     map.get(id)?.running === true ? 1 : 0,
     map.get(id)?.completionUnread === true || map.get(id)?.pendingInteraction !== void 0 ? 1 : 0
   ])));
-  const workBits = useWork ? useWork((work2) => {
+  const workBits = useWork ? useWork((work) => {
     const botIds = new Set(entries2.filter((e) => e.kind === "bot").map((e) => e.item.id));
     const roomIds = new Set(entries2.filter((e) => e.kind === "room").map((e) => e.item.id));
-    const approval = (work2.approvals ?? []).some((a) => botIds.has(a.botId) || roomIds.has(a.roomId));
-    const roomWorking = Object.entries(work2.rooms ?? {}).some(([rId, list]) => roomIds.has(rId) && list.some((e) => e.botId !== void 0) || list.some((e) => botIds.has(e.botId)));
+    const approval = (work.approvals ?? []).some((a) => botIds.has(a.botId) || roomIds.has(a.roomId));
+    const roomWorking = Object.entries(work.rooms ?? {}).some(([rId, list]) => roomIds.has(rId) && list.some((e) => e.botId !== void 0) || list.some((e) => botIds.has(e.botId)));
     return `${approval ? 1 : 0}|${roomWorking ? 1 : 0}`;
   }) : "0|0";
   const parsedStatuses = JSON.parse(statusBits);
@@ -42780,7 +42780,7 @@ function SectionBlock({ section, entries: entries2, rowProps, markedUnread, rena
               openSecMenu("section", event.clientX, event.clientY);
             }
           },
-          botsInSec.length > 0 ? (0, import_react56.createElement)(RoomAvatar, { room: folderRoom, roster, size: 38 }) : (0, import_react56.createElement)(FolderIcon2),
+          botsInSec.length > 0 ? (0, import_react56.createElement)(RoomAvatar, { room: folderRoom, roster, size: 38 }) : (0, import_react56.createElement)(FolderIcon),
           statusKind ? (0, import_react56.createElement)("span", { className: `bt-dot${statusKind === "alert" ? " bt-dot-wait" : ""}`, style: statusKind === "working" ? { background: "var(--bt-green)" } : void 0, "aria-hidden": true }) : null
         )
       );
@@ -43318,7 +43318,7 @@ function TeamSidebar(props) {
     { className: "bt-side-top" },
     (0, import_react56.createElement)("span", { className: "bt-brand" }, (0, import_react56.createElement)(BrandName)),
     (0, import_react56.createElement)(UpdateButton, { useUpdate: props.useUpdate, actions }),
-    (0, import_react56.createElement)("button", { type: "button", className: "bt-round", "aria-label": t("New section"), title: t("New section"), onClick: createNewSection }, (0, import_react56.createElement)(FolderIcon2)),
+    (0, import_react56.createElement)("button", { type: "button", className: "bt-round", "aria-label": t("New section"), title: t("New section"), onClick: createNewSection }, (0, import_react56.createElement)(FolderIcon)),
     (0, import_react56.createElement)("button", { type: "button", className: "bt-round", "aria-label": t("Search"), title: t("Search"), onClick: () => actions.openPalette() }, (0, import_react56.createElement)(SearchIcon)),
     (0, import_react56.createElement)("button", { type: "button", className: "bt-round", "aria-label": t("New…"), title: t("New…"), onClick: () => actions.openNewChat("new") }, (0, import_react56.createElement)(PlusIcon)),
     (0, import_react56.createElement)("button", { type: "button", className: "bt-round bt-side-collapse", "aria-label": t("Collapse sidebar"), title: t("Collapse sidebar"), onClick: onToggle }, (0, import_react56.createElement)(SidebarIcon))
@@ -49103,11 +49103,11 @@ function useCookieImportFlow({ imports, botId = null, botIds = null, pageUrl = "
     else if (r?.error) setFlowTracked({ stage: "error", message: importError2(r.error) });
     else setFlowTracked(idleFlow);
   };
-  const job = async (work2) => {
+  const job = async (work) => {
     const token = ++reqRef.current;
     setBusy(true);
     try {
-      await work2(token);
+      await work(token);
     } catch (error) {
       if (token === reqRef.current) setFlowTracked({ stage: "error", message: String(error?.message ?? error) });
     } finally {
@@ -53648,7 +53648,7 @@ function SettingsPalette({ roster, extra, dsh, icons, pageAvailable, hasSurface,
   const icon3 = (hit) => {
     if (hit.kind === "bot") return (0, import_react77.createElement)(BotAvatar, { bot: hit.bot, size: 22, badge: false, live: false });
     if (hit.kind === "room") return (0, import_react77.createElement)(RoomAvatar, { room: hit.room, roster, size: 22 });
-    if (hit.kind === "action") return (0, import_react77.createElement)("span", { className: "bt-set-hit-icon", "data-tone": "accent" }, (0, import_react77.createElement)(SwitchIcon2));
+    if (hit.kind === "action") return (0, import_react77.createElement)("span", { className: "bt-set-hit-icon", "data-tone": "accent" }, (0, import_react77.createElement)(SwitchIcon));
     if (hit.dshRow) {
       return (0, import_react77.createElement)("span", { className: "bt-set-hit-icon" }, dsh?.renderSlot?.("settings.section.icon", { size: 15, active: false }, {
         only: hit.dshRow.id,
@@ -54110,7 +54110,7 @@ var dshItem = (dsh, id) => (0, import_react79.createElement)(
   { key: id, className: "bt-dsh-item", "data-item": id },
   dsh.preferences && PREFERENCE_ITEMS.has(id) ? (0, import_react79.createElement)(SettingsPreferences, { id, preferences: dsh.preferences }) : dsh.renderSlot("settings.general.item", {}, { only: id })
 );
-var PAGE_ICONS = { ...SETTINGS_ICONS, overview: OverviewIcon, account: import_dsh_client_ui_primitives3.IconUserOutlineMedium, shortcuts: KeyboardIcon2, appearance: PaletteIcon, models: SlidersIcon, "local-agents": TerminalIcon, connectors: ConnectorIcon, im: ChatsIcon, capabilities: SparkIcon, browser: GlobeIcon2, computer: MonitorIcon, schedules: ClockIcon, secrets: KeyIcon, feedback: FeedbackIcon, about: InfoIcon };
+var PAGE_ICONS = { ...SETTINGS_ICONS, overview: OverviewIcon, account: import_dsh_client_ui_primitives3.IconUserOutlineMedium, shortcuts: KeyboardIcon, appearance: PaletteIcon, models: SlidersIcon, "local-agents": TerminalIcon, connectors: ConnectorIcon, im: ChatsIcon, capabilities: SparkIcon, browser: GlobeIcon, computer: MonitorIcon, schedules: ClockIcon, secrets: KeyIcon, feedback: FeedbackIcon, about: InfoIcon };
 var MEMORY_SIZES = [
   { scope: "group", label: "Group memory size", size: 12e3 },
   { scope: "bot", label: "Bot memory size", size: 8e3 },
@@ -55082,8 +55082,9 @@ function changeNotify(change) {
   for (const run2 of listeners2) run2();
   return current;
 }
-function NotificationWatcher({ useSessions, useSessionStatus, useRoster, actions }) {
+function NotificationWatcher({ useSessions, useSessionStatus, useRoster, useWork, actions }) {
   const roster = useRoster((value) => value);
+  const work = useWork((value) => value);
   const statuses = useSessionStatus((map) => map);
   const viewing = useSessions((list) => Object.values(list.byId).find((session) => (session?.retainedBy?.mainView ?? 0) > 0)?.id ?? null);
   const previous = (0, import_react80.useRef)(/* @__PURE__ */ new Map());
@@ -55126,7 +55127,7 @@ function NotificationWatcher({ useSessions, useSessionStatus, useRoster, actions
       lastBadge.current = badge;
       bridge()?.setBadge?.(badge);
     }
-  }, [statuses, viewing, roster]);
+  }, [statuses, viewing, roster, work]);
   return null;
 }
 function NotificationsRow() {
@@ -56046,7 +56047,7 @@ function HeaderPill({ sessionId, useRoster, useSessions, useSessionStatus, useSe
   const goal = room2?.goal;
   const goalCompose = useUi((state) => room2 !== void 0 && state.goalCompose === room2.id);
   const goalOpen = useUi((state) => room2 !== void 0 && state.goalOpen === room2.id);
-  const roomWorkKey = useWork?.((work2) => room2 ? JSON.stringify(work2.rooms?.[sessionId] ?? []) : "") ?? "[]";
+  const roomWorkKey = useWork?.((work) => room2 ? JSON.stringify(work.rooms?.[sessionId] ?? []) : "") ?? "[]";
   const roomWork = room2 ? JSON.parse(roomWorkKey || "[]") : [];
   const view = goal ? goalView(goal, { roster, roomWork }) : null;
   const goalShown = room2 !== void 0 && !away && goal !== void 0;
@@ -56733,7 +56734,7 @@ function menuIcons(roster) {
 function ComposerPlus({ sessionId, inputActions, useInput, useRoster, useWork, actions }) {
   const roster = useRoster((value) => value);
   const enterToSend = sendsOnEnter(roster.prefs);
-  const bgInfo = useWork?.((work2) => work2.canBackground?.[sessionId]);
+  const bgInfo = useWork?.((work) => work.canBackground?.[sessionId]);
   const [open, setOpen] = (0, import_react83.useState)(null);
   const [shown, leaving] = useLinger(open, 120);
   const button = (0, import_react83.useRef)(null);
@@ -58923,32 +58924,32 @@ ${listed}`, { axis: "y", ...QUICK_EDGES });
 // src/client/work-pause-card.js
 var import_react91 = require("react");
 var EMPTY = [];
-function titleFor(work2, fromName, toName) {
-  if (work2.kind === "ask_back") {
+function titleFor(work, fromName, toName) {
+  if (work.kind === "ask_back") {
     return t("Paused question from {from} to {to}", { from: toName, to: fromName });
   }
   return t("Paused delegation from {from} to {to}", { from: fromName, to: toName });
 }
-function reasonFor(work2) {
-  switch (work2.reason) {
+function reasonFor(work) {
+  switch (work.reason) {
     case "idle_loop":
       return t("Went back and forth without running work tools");
     case "ask_back_limit":
-      return t("Asked back {count} times without resolving", { count: work2.rounds ?? 2 });
+      return t("Asked back {count} times without resolving", { count: work.rounds ?? 2 });
     case "rework_limit":
-      return t("Repeated {count} consecutive hand-offs since your last message", { count: work2.bounces ?? 4 });
+      return t("Repeated {count} consecutive hand-offs since your last message", { count: work.bounces ?? 4 });
     default:
       return t("Paused for your decision");
   }
 }
-function WorkPauseCard({ work: work2, roster, actions, inline = false, showViewChat = false }) {
+function WorkPauseCard({ work, roster, actions, inline = false, showViewChat = false }) {
   const [closed, setClosed] = (0, import_react91.useState)(false);
   const busyRef = (0, import_react91.useRef)(false);
   const titleId = (0, import_react91.useId)();
-  const fromName = roster.byId[work2.from]?.name ?? work2.fromName ?? t("a Bot");
-  const toName = roster.byId[work2.to]?.name ?? work2.toName ?? t("a Bot");
-  const refTag = work2.ref ? `#${work2.ref}` : "";
-  const detail = work2.kind === "ask_back" ? work2.question || work2.goal : work2.goal;
+  const fromName = roster.byId[work.from]?.name ?? work.fromName ?? t("a Bot");
+  const toName = roster.byId[work.to]?.name ?? work.toName ?? t("a Bot");
+  const refTag = work.ref ? `#${work.ref}` : "";
+  const detail = work.kind === "ask_back" ? work.question || work.goal : work.goal;
   const run2 = (fn) => {
     if (busyRef.current) return;
     busyRef.current = true;
@@ -58979,18 +58980,18 @@ function WorkPauseCard({ work: work2, roster, actions, inline = false, showViewC
             "p",
             { className: "bt-q-title", id: titleId },
             refTag ? (0, import_react91.createElement)("span", { className: "bt-tag", style: { marginRight: "6px" } }, refTag) : null,
-            titleFor(work2, fromName, toName)
+            titleFor(work, fromName, toName)
           ),
-          (0, import_react91.createElement)("div", { className: "bt-q-detail" }, reasonFor(work2)),
+          (0, import_react91.createElement)("div", { className: "bt-q-detail" }, reasonFor(work)),
           detail ? (0, import_react91.createElement)("div", { className: "bt-work-pause-goal" }, detail) : null
         )
       ),
       (0, import_react91.createElement)(
         "div",
         { className: "bt-q-foot" },
-        (0, import_react91.createElement)("button", { type: "button", className: "bt-q-btn", onClick: () => run2(() => actions.cancelWork?.(work2.id)) }, t("Cancel")),
-        showViewChat && work2.from && work2.to ? (0, import_react91.createElement)("button", { type: "button", className: "bt-q-btn", onClick: () => actions.openExchange?.(work2.from, work2.to) }, t("View chat")) : null,
-        (0, import_react91.createElement)("button", { type: "button", className: "bt-q-submit", onClick: () => run2(() => actions.resumeWork?.(work2.id)) }, t("Continue"))
+        (0, import_react91.createElement)("button", { type: "button", className: "bt-q-btn", onClick: () => run2(() => actions.cancelWork?.(work.id)) }, t("Cancel")),
+        showViewChat && work.from && work.to ? (0, import_react91.createElement)("button", { type: "button", className: "bt-q-btn", onClick: () => actions.openExchange?.(work.from, work.to) }, t("View chat")) : null,
+        (0, import_react91.createElement)("button", { type: "button", className: "bt-q-submit", onClick: () => run2(() => actions.resumeWork?.(work.id)) }, t("Continue"))
       )
     )
   );
@@ -59758,12 +59759,12 @@ function sectionMoveItems(entry, roster, actions) {
   return [
     ...sections.map((sec) => [
       sec.name,
-      FolderIcon2,
+      FolderIcon,
       () => actions.setFlags(entry.id, { sectionId: entry.sectionId === sec.id ? null : sec.id }),
       false,
       entry.sectionId === sec.id
     ]),
-    entry.sectionId ? [t("Remove from section"), FolderIcon2, () => actions.setFlags(entry.id, { sectionId: null })] : null,
+    entry.sectionId ? [t("Remove from section"), FolderIcon, () => actions.setFlags(entry.id, { sectionId: null })] : null,
     [t("Move to new section…"), PlusIcon, async () => {
       const sec = await actions.saveSection({ items: [entry.id] });
       if (sec?.id) actions.beginSectionRename(sec.id);
@@ -59808,13 +59809,13 @@ function ContextMenu({ menu, roster, actions, useWork, leaving = false }) {
   const isMainBot = isMainOf(roster, menu.id);
   const isTile = isMainBot;
   const mainCount = (roster.mainBotIds ?? []).length;
-  const waitsRaw = useWork && bot ? useWork((work2) => JSON.stringify(work2.waiting?.[bot.id] ?? null)) : "null";
+  const waitsRaw = useWork && bot ? useWork((work) => JSON.stringify(work.waiting?.[bot.id] ?? null)) : "null";
   const waits = (0, import_react94.useMemo)(() => JSON.parse(waitsRaw), [waitsRaw]);
   const groups = [
     [
       isTile || bot ? null : [entry.pinned ? t("Unpin") : t("Pin"), PinIcon, () => actions.setFlags(menu.id, { pinned: !entry.pinned })],
-      [t("Mark as Unread"), UnreadIcon2, () => actions.markUnread(menu.id)],
-      [isMuted(entry.id) ? t("Unmute notifications") : t("Mute notifications"), UnreadIcon2, () => toggleMuted(entry.id)]
+      [t("Mark as Unread"), UnreadIcon, () => actions.markUnread(menu.id)],
+      [isMuted(entry.id) ? t("Unmute notifications") : t("Mute notifications"), UnreadIcon, () => toggleMuted(entry.id)]
     ],
     isTile ? [] : sectionMoveItems(entry, roster, actions),
     [
@@ -60007,11 +60008,11 @@ function SectionMenu({ menu, roster, actions, leaving }) {
     index > 0 ? (0, import_react94.createElement)("button", { type: "button", role: "menuitem", onClick: () => {
       actions.closeMenu();
       move(-1);
-    } }, (0, import_react94.createElement)(FolderIcon2), (0, import_react94.createElement)("span", { className: "bt-menu-label" }, t("Move section up"))) : null,
+    } }, (0, import_react94.createElement)(FolderIcon), (0, import_react94.createElement)("span", { className: "bt-menu-label" }, t("Move section up"))) : null,
     index < sections.length - 1 ? (0, import_react94.createElement)("button", { type: "button", role: "menuitem", onClick: () => {
       actions.closeMenu();
       move(1);
-    } }, (0, import_react94.createElement)(FolderIcon2), (0, import_react94.createElement)("span", { className: "bt-menu-label" }, t("Move section down"))) : null,
+    } }, (0, import_react94.createElement)(FolderIcon), (0, import_react94.createElement)("span", { className: "bt-menu-label" }, t("Move section down"))) : null,
     (0, import_react94.createElement)("div", { className: "bt-menu-sep", role: "separator" }),
     (0, import_react94.createElement)("button", {
       type: "button",
@@ -62141,12 +62142,12 @@ var QUEUE_CSS = `
 `;
 
 // src/client/approval-notices.js
-function noticeApprovals({ work: work2, roster, shownSession, openSession, since = Date.now() }) {
+function noticeApprovals({ work, roster, shownSession, openSession, since = Date.now() }) {
   if (typeof window !== "undefined" && typeof window.dsBotApp?.notify === "function") return () => {
   };
   const told = /* @__PURE__ */ new Set();
   const notify = () => {
-    const approvals = work2.getSnapshot().approvals ?? [];
+    const approvals = work.getSnapshot().approvals ?? [];
     for (const id of told) {
       if (!approvals.some((entry) => entry.id === id)) told.delete(id);
     }
@@ -62172,7 +62173,7 @@ function noticeApprovals({ work: work2, roster, shownSession, openSession, since
     }
   };
   notify();
-  return work2.subscribe(notify);
+  return work.subscribe(notify);
 }
 
 // src/client/open-listed.js
@@ -62684,7 +62685,7 @@ function apply(ctx) {
     return () => window.removeEventListener("storage", onStorage);
   }, "ds-bot: follow other windows");
   const activity = createSource({});
-  const work2 = createSource({ bots: {}, approvals: [] });
+  const work = createSource({ bots: {}, approvals: [] });
   let workKey = "";
   let liveKey;
   const live = createSource({});
@@ -62734,7 +62735,7 @@ function apply(ctx) {
       const nextWork = JSON.stringify(value.work);
       if (nextWork !== workKey) {
         workKey = nextWork;
-        work2.set(value.work);
+        work.set(value.work);
       }
     }
     if (value.computerLive !== void 0) {
@@ -63479,7 +63480,7 @@ function apply(ctx) {
       else if (kind === "letgo") void actions.computerAllowForeground(botId);
     });
   }
-  const face = () => ({ actions, hooks: { roster, ui, activity, work: work2, memoryNews, registry, turnClock, live, computer, cards, heldCards, bubbleCards, approvalCards, browserPages, browserTabs, browserHolds, surface, update, frame: frame2, sidebarPref, settingsShellHeld } });
+  const face = () => ({ actions, hooks: { roster, ui, activity, work, memoryNews, registry, turnClock, live, computer, cards, heldCards, bubbleCards, approvalCards, browserPages, browserTabs, browserHolds, surface, update, frame: frame2, sidebarPref, settingsShellHeld } });
   const hostDrawsUserText = typeof ctx.uiConversation.userText?.register === "function";
   ctx.effect(() => installCommandActions(ctx, { roster, actions }), "ds-bot: bot command actions");
   ctx.effect(() => {
@@ -63497,7 +63498,7 @@ function apply(ctx) {
     loadImage: (attachment) => ctx.uiConversation.imageUrl(sessionId, attachment)
   });
   ctx.effect(() => noticeApprovals({
-    work: work2,
+    work,
     roster,
     shownSession: () => Object.values(ctx.sessions.list.getSnapshot().byId ?? {}).find((session) => (session?.retainedBy?.mainView ?? 0) > 0)?.id,
     openSession: (id) => actions.openSession(id)
