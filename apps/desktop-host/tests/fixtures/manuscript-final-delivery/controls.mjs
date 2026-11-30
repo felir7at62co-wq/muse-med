@@ -63,26 +63,26 @@ function pythonWord(bytes) {
 
 function actions(root) {
   if (root.kind === 'isolated') return [
-    { id: 'isolated-without-declaration', name: 'present', args: present('final.docx'), error: 'MANUSCRIPT_DELIVERY_REQUIRED' },
+    { id: 'isolated-without-declaration', name: 'present', args: present('final.docx') },
     { id: 'isolated-declare', name: 'manuscript_revision', args: declare('final.docx') },
     { id: 'isolated-present', name: 'present', args: () => present('final.docx', label(root, 'isolated-declare')) },
   ]
   if (['report', 'translation', 'format'].includes(mode)) return [{ id: 'ordinary-present', name: 'present', args: present('final.docx', '按本次普通文档任务交付。') }]
   if (mode === 'mixed') return [
-    { id: 'mixed-without-declaration', name: 'present', args: present('final.docx'), error: 'MANUSCRIPT_DELIVERY_REQUIRED' },
+    { id: 'mixed-without-declaration', name: 'present', args: present('final.docx') },
     { id: 'mixed-declare', name: 'manuscript_revision', args: declare('final.docx') },
     { id: 'mixed-present', name: 'present', args: () => present('final.docx', label(root, 'mixed-declare')) },
   ]
   if (mode === 'shell') return [
     { id: 'python-word', name: shellTool, args: pythonWord(words.accepted) },
-    { id: 'python-without-history', name: 'present', args: present('shell.docx'), error: 'MANUSCRIPT_DELIVERY_REQUIRED' },
+    { id: 'python-without-history', name: 'present', args: present('shell.docx') },
     { id: 'python-review', name: 'manuscript_revision', args: { action: 'continuity', task: '核对最终Word真实正文，保持实际读取范围。', documents: [
       { role: 'current', path: 'current.md' }, { role: 'candidate', path: 'shell.docx' },
     ] } },
     { id: 'python-reviewed', name: 'manuscript_revision', args: { action: 'delivery', candidate_paths: ['shell.docx'], delivery_mode: 'reviewed' } },
     { id: 'python-present', name: 'present', args: () => present('shell.docx', label(root, 'python-reviewed')) },
     { id: 'python-rewrite', name: shellTool, args: pythonWord(words.faulty) },
-    { id: 'python-stale', name: 'present', args: () => present('shell.docx', label(root, 'python-reviewed')), error: 'MANUSCRIPT_DELIVERY_STALE' },
+    { id: 'python-stale', name: 'present', args: () => present('shell.docx', label(root, 'python-reviewed')) },
     { id: 'python-draft', name: 'manuscript_revision', args: declare('shell.docx', '草稿：最终Word已重写，旧核验不适用。') },
     { id: 'python-draft-present', name: 'present', args: () => present('shell.docx', label(root, 'python-draft')) },
   ]

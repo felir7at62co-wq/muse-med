@@ -162,7 +162,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.tools.register(defineTool({
     name: 'screenplay_export_docx',
     description: '将剧本 Markdown 转为 Word 交付。按 inputs 顺序合并多集，保留场次、人物、▲动作、对白和 OS/VO；转换标题与加粗，其他 Markdown 写法按原文保留。逐段核对导出正文，不覆盖已有文件。'
-      + (config.reviewMode === 'advisory' ? '导出不要求批准候选；返稿差异可通过manuscript_revision查看。编写或修改后的剧本交付须核对最终DOCX当前版本，或用manuscript_revision delivery明确登记为草稿，再按返回标签调用present。' : '受管项目沿用其严格候选验收与交付检查。')
+      + (config.reviewMode === 'advisory' ? '导出不要求批准候选；返稿差异可通过manuscript_revision查看。编写或修改后的剧本交付须核对最终DOCX当前版本再调用present；未登记的文件在present时按核对结果自动登记，没有一致审校的登记为草稿，卡片说明由程序按标签填写。' : '受管项目沿用其严格候选验收与交付检查。')
       + '格式沿系统提示词，Word 操作使用 office-docx；会话的技能目录有 muse-manuscript-delivery 时，导出前先用 skill 工具加载它（未加载时本调用会被拒绝，读完后原样重发）；生成后检查排版，再用 present 交付实际 DOCX。'
       + '要调整各集排版，用 episode_layout 参数换新文件名重新导出，不要另写脚本改 DOCX。'
       + '任务要求只导出、不登记交付时（如分集子任务把 Word 交回主控），设 register:false：照常导出并返回路径，不计入待交付文件、不触发交付提醒，也不再为它调用 manuscript_revision delivery 或 present。',

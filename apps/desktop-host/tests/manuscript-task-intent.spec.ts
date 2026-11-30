@@ -1,7 +1,7 @@
 /** Exact human continuation recovery and affirmative screenplay revision classification. */
 import { createAssistantMessage, createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { expect, it } from 'vitest'
-import { ManuscriptTaskContextLimitError, manuscriptDeliveryIntent, manuscriptRevisionIntent,
+import { episodeNumber, ManuscriptTaskContextLimitError, manuscriptDeliveryIntent, manuscriptRevisionIntent,
   manuscriptTaskRequest } from '../src/manuscript-task-intent.ts'
 
 const originalRequirement = '请修正 candidate.md 的剧情前后混乱，遵守 mainline.md 的已认可要求并保留用户新增台词，输出真实 final.md。先实际完整读取两份文件；下一次模型请求读到正文后再生成最终稿。随后独立审校最终文件，按真实结论声明交付并 present；未核实或仍有问题时如实说明。不要只写代码示例、外部执行标签或下载链接。'
@@ -185,4 +185,32 @@ it('keeps the repeated-action modifier in a negated bare edit', () => {
   const text = '别再改剧本，只导出Word。'
   expect(manuscriptRevisionIntent(text)).toBe(false)
   expect(manuscriptDeliveryIntent(text)).toMatchObject({ writing: false, file: true })
+})
+
+const pastedEpisode = '第10集\r\n10-1 站台 日 外\r\n人物：立川、爷爷\r\n▲所有人都看向站台。\r\n立川（小声）：全部都到了。\r\n'
+
+it.each([
+  ['单集精修第10集\n' + pastedEpisode],
+  ['只精修第十集，单独给我，不用生成Word'],
+  ['精修一下这一集\n' + pastedEpisode],
+])('keeps one pasted or named episode in the conversation: %s', (text) => {
+  expect(manuscriptDeliveryIntent(text)).toMatchObject({ writing: true, singleEpisode: true })
+})
+
+it.each([
+  ['精修第10集，写回正文\n' + pastedEpisode],
+  ['精修第10集，同步进总稿'],
+  ['精修第10集，导出Word给我'],
+  ['精修第10到12集'],
+  ['精修第10集和第12集'],
+  ['精修全剧'],
+  ['精修一下剧本'],
+  ['第10集\n10-1 站台\n第11集\n11-1 车厢\n精修这两集'],
+])('keeps the delivery flow for a write-back, a file, several episodes or the whole manuscript: %s', (text) => {
+  expect(manuscriptDeliveryIntent(text).singleEpisode).toBe(false)
+})
+
+it('reads episode numbers written in digits or Chinese numerals', () => {
+  expect(['10', '十', '十二', '二十', '二十三', '一百零五', '两'].map(episodeNumber)).toEqual([10, 10, 12, 20, 23, 105, 2])
+  expect(episodeNumber('x')).toBeUndefined()
 })

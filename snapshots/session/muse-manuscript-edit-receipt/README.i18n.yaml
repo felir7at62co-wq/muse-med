@@ -3,5 +3,5 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write snapshots/session/muse-manuscript-edit-receipt/README.md
 /english-editing-intent-and-a-verified-receipt:
-  en: 5e13367a9c82e454
-  zh: 837c45fb69cae748
+  en: daf2c31a0a808501
+  zh: 08e08de10b454028

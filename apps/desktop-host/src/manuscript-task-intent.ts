@@ -72,22 +72,73 @@ const englishFileRequest = String.raw`(?:give|send|export|save|provide|deliver|o
 const englishFile = new RegExp(String.raw`\b${englishFileRequest}`, 'iu')
 const negatedEnglishFile = new RegExp(String.raw`\b(?:do not|don't|without|no need to)\s+${englishFileRequest}`, 'giu')
 
+const episodeDigits = '[\\d一二两三四五六七八九十百零〇]+'
+/** A line that is only an episode heading, where pasted screenplay text begins. */
+const episodeHeading = new RegExp(String.raw`^[ \t]*第[ \t]*(${episodeDigits})[ \t]*集[ \t\r]*$`, 'gmu')
+const episodeMention = new RegExp(String.raw`第\s*(${episodeDigits})\s*集`, 'gu')
+/** Words that put more than one episode, or the whole manuscript, in scope. */
+const wholeScope = new RegExp(String.raw`第?\s*${episodeDigits}\s*集?\s*(?:到|至|-|—|–|~|～)\s*第?\s*${episodeDigits}\s*集`
+  + String.raw`|全剧|整部|整本|全本|全文|全部|所有|各集|每一?集|多集|几集|全\s*${episodeDigits}\s*集|总稿`, 'u')
+const writeBack = /写回|放回|并入|合进|(?:同步|合并|替换|更新)(?:到|进|回)?[^\n，,。；;]{0,6}(?:总稿|正文|全稿|原稿|剧本)/u
+
+/**
+ * Read an episode number written in Arabic digits or Chinese numerals up to the hundreds.
+ * @param token - Digits of one episode heading or mention, without 第 and 集.
+ * @returns The number, or undefined for a token that is not one.
+ */
+export function episodeNumber(token: string): number | undefined {
+  if (/^\d+$/u.test(token)) return Number(token)
+  const digit: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
+  let total = 0, current = 0
+  for (const char of token) {
+    if (char === '百') { total += (current || 1) * 100; current = 0 }
+    else if (char === '十') { total += (current || 1) * 10; current = 0 }
+    else {
+      const value = digit[char]
+      if (value === undefined) return undefined
+      current = value
+    }
+  }
+  return total + current
+}
+
+function fileRequested(text: string): boolean {
+  const fileRequest = text.replace(/(?:不需要|不必|不要|不用|无需|勿|不)(?:再|另外|额外)?(?:(?:生成|导出|保存|交付|提供|输出)(?:\s*[或和、/]\s*(?:生成|导出|保存|交付|提供|输出))*)?\s*(?:文件|文档|Word|DOCX|Markdown)(?:\s*(?:格式)?(?:文件|文档))?/giu, '')
+    .replace(negatedEnglishFile, '')
+  return /(?:交付|生成|导出|保存|提供|给我?|发送|发我|输出|做成|转成).{0,24}(?:文件|文档|\bword\b|\bdocx\b|\bmarkdown\b)/iu.test(fileRequest)
+    || /(?:文件|文档|\bword\b|\bdocx\b|\bmarkdown\b|本子|稿子).{0,12}(?:交付|导出|保存|给我|发我)/iu.test(fileRequest)
+    || englishFile.test(fileRequest) || deliverableOnlyRequest(text)
+}
+
+/**
+ * Recognize work on one episode that stays in the conversation: one pasted episode, or one named episode, with no
+ * other episode or the whole manuscript in scope, nothing to write back into a saved manuscript, and no file asked for.
+ * Only the instruction before a pasted episode heading counts, so words inside pasted screenplay text never widen it.
+ * @param text - Human-authored request.
+ * @returns Whether the request concerns exactly one episode and asks for neither a write-back nor a file.
+ */
+export function singleEpisodeRequest(text: string): boolean {
+  const headings = [...text.matchAll(episodeHeading)]
+  const instruction = headings[0]?.index === undefined ? text : text.slice(0, headings[0].index)
+  if (wholeScope.test(instruction) || writeBack.test(instruction) || fileRequested(instruction)) return false
+  const named = new Set([...headings, ...instruction.matchAll(episodeMention)].map(match => episodeNumber(match[1] ?? '')))
+  if (named.has(undefined)) return false
+  return named.size === 1 || named.size === 0 && /单集|这一集|本集/u.test(instruction)
+}
+
 /** Classify actual user requests, preserving short continuations and excluding negated editing or screenplay creation.
  * @param text - Human-authored request, never manuscript contents or model prose.
- * @returns Writing, continuation and file requirement flags for this request.
+ * @returns Writing, continuation and file requirement flags for this request; `singleEpisode` marks writing on one
+ * episode that stays in the conversation.
  */
-export function manuscriptDeliveryIntent(text: string): { writing: boolean; continuation: boolean; file: boolean } {
+export function manuscriptDeliveryIntent(text: string): { writing: boolean; continuation: boolean; file: boolean; singleEpisode: boolean } {
   const positive = positiveText(text)
   const action = /重写|改写|创作|写作|编写|续写|改稿|润色|精修|写|修改|修订|修正|修复|纠正|rewrite|write|revise|\bfix\b|\brepair\b/iu.test(positive)
     || /(?:生成|generate).{0,12}(?:剧本|短剧|分集|分场|screenplay)/iu.test(positive)
-  const fileRequest = text.replace(/(?:不需要|不必|不要|不用|无需|勿|不)(?:再|另外|额外)?(?:(?:生成|导出|保存|交付|提供|输出)(?:\s*[或和、/]\s*(?:生成|导出|保存|交付|提供|输出))*)?\s*(?:文件|文档|Word|DOCX|Markdown)(?:\s*(?:格式)?(?:文件|文档))?/giu, '')
-    .replace(negatedEnglishFile, '')
-  const file = /(?:交付|生成|导出|保存|提供|给我?|发送|发我|输出|做成|转成).{0,24}(?:文件|文档|\bword\b|\bdocx\b|\bmarkdown\b)/iu.test(fileRequest)
-    || /(?:文件|文档|\bword\b|\bdocx\b|\bmarkdown\b|本子|稿子).{0,12}(?:交付|导出|保存|给我|发我)/iu.test(fileRequest)
-    || englishFile.test(fileRequest) || deliverableOnlyRequest(text)
   const tutorial = instructionOnly(text)
-  return { writing: manuscriptRevisionIntent(text) || (screenplaySubject(positive) && action && !tutorial),
-    continuation: continuation(text), file: file && !tutorial }
+  const writing = manuscriptRevisionIntent(text) || (screenplaySubject(positive) && action && !tutorial)
+  return { writing, continuation: continuation(text), file: fileRequested(text) && !tutorial,
+    singleEpisode: writing && singleEpisodeRequest(text) }
 }
 
 /** Identify an affirmative request to revise existing screenplay material.

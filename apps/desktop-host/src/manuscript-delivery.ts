@@ -9,7 +9,8 @@ import { createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition, ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import type { PreToolDecision, ToolExecution, ToolDispatchExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
-import type {} from '@deepseek-ai/dsh-tool-present/types'
+import type { PresentedFile } from '@deepseek-ai/dsh-tool-present/types'
+import type {} from '@deepseek-ai/dsh-tool-present'
 import type {} from '@deepseek-ai/dsh-tool-executor-ptc/types'
 import type {} from '@deepseek-ai/dsh-tool-executor-ptc'
 import { z } from 'zod'
@@ -96,6 +97,8 @@ const sourceRecordSchema = z.object({ review: sourceReviewSchema, inputs: videoS
 type SourceRecord = z.infer<typeof sourceRecordSchema>
 type SourceBinding = z.infer<typeof sourceBindingSchema>
 type DeliveryFile = z.infer<typeof fileSchema>
+type AutomaticDeclaration = z.infer<typeof automaticDeclarationSchema>
+type Declaration = z.infer<typeof declarationSchema>
 type Range = z.infer<typeof rangeSchema>
 const blockSchema = identitySchema.extend({ ranges: z.array(rangeSchema), repetition: z.boolean() })
 type ReviewBlock = z.infer<typeof blockSchema>
@@ -105,7 +108,9 @@ const rowSchema = z.object({ path: z.string(), sha: z.string(), review: reviewSc
   declaration: declarationSchema.nullable(), presented: z.boolean() })
 type Row = z.infer<typeof rowSchema>
 const callSchema = z.object({ id: z.string(), turn: z.number(), name: z.string(), args: z.string() })
-const receiptSchema = z.object({ call_id: z.string(), task_id: z.string(), files: z.array(fileSchema), mode: z.enum(['reviewed', 'draft']) })
+const automaticDeclarationSchema = z.object({ mode: z.enum(['reviewed', 'draft']), file: fileSchema })
+const receiptSchema = z.object({ call_id: z.string(), task_id: z.string(), files: z.array(fileSchema), mode: z.enum(['reviewed', 'draft']),
+  automatic: z.array(automaticDeclarationSchema).optional() })
 const coverageFactSchema = z.object({ path: z.string(), file_sha256: z.string(), episodes: z.array(z.number().int().positive()) })
 const coverageResultSchema = z.object({ state: z.literal('transcript_coverage'), episodes: z.array(z.object({
   label: z.string(), draft: z.object({ path: z.string(), file_sha256: z.string() }).nullish() })) })
@@ -311,7 +316,7 @@ function joinPresented(state: DeliveryState): DeliveryState {
  * @returns Host-only projection definition; no client or Session event vocabulary is added.
  */
 function manuscriptDeliveryProjection(maxDocuments: number): ProjectionDefinition<'muse.manuscript-delivery', DeliveryState> {
-  return { key: 'muse.manuscript-delivery', stateVersion: 11, stateSchema,
+  return { key: 'muse.manuscript-delivery', stateVersion: 12, stateSchema,
     init: header => ({ task_id: '', writing: false, file_request: false, cwd: header.cwd ?? '', turn: 0, corrections: 0,
       source_required: false, fingerprint: '', overflow: false, rows: [], outputs: [], calls: [], packets: [],
       presented: [], coverage: [] }),
@@ -371,6 +376,20 @@ function namesOtherProject(text: string, state: DeliveryState): boolean {
     && !paths.some(named => tracked.some(path => inside(named, path) || inside(projectOf(path), named)))
 }
 
+/** Record a declaration's files as rows, keeping review facts only for files whose bytes they describe. */
+function rememberDeclaration(state: DeliveryState, declaration: Declaration, max: number): DeliveryState {
+  let next = state
+  for (const file of declaration.files) {
+    const old = next.rows.find(row => row.path === file.path)
+    next = upsert(next, { path: file.path, sha: file.file_sha256, review: old?.sha === file.file_sha256 ? old.review : null,
+      unresolved: old?.sha === file.file_sha256 ? old.unresolved : [],
+      unresolved_overflow: old?.sha === file.file_sha256 ? old.unresolved_overflow : false,
+      source_reviews: old?.sha === file.file_sha256 ? old.source_reviews : [],
+      source_overflow: old?.sha === file.file_sha256 && old.source_overflow, declaration, presented: false }, max)
+  }
+  return next
+}
+
 function foldDelivery(state: DeliveryState, event: SessionEvent, max: number): DeliveryState {
   if ('surfaceOp' in event && event.surfaceOp !== 'append') return state
   if (event.type === 'user/message') {
@@ -383,7 +402,8 @@ function foldDelivery(state: DeliveryState, event: SessionEvent, max: number): D
     const text = textOf(event.data.content), intent = manuscriptDeliveryIntent(text)
     const continued = intent.continuation && state.writing
     if (continued && !namesOtherProject(text, state)) return intent.file && !state.file_request ? { ...state, file_request: true } : state
-    const writing = intent.writing || continued
+    // One episode worked on in the conversation is not a manuscript delivery until the user asks to write it back or for a file.
+    const writing = intent.writing && !intent.singleEpisode || continued
     return { ...state, task_id: String(event.seq), writing, file_request: writing && (intent.file || continued && state.file_request),
       source_required: false, corrections: 0, fingerprint: '', overflow: false, rows: [], outputs: [], calls: [],
       packets: [], presented: [] }
@@ -448,14 +468,7 @@ function foldDelivery(state: DeliveryState, event: SessionEvent, max: number): D
     if (args.data.action === 'delivery') {
       const declaration = fact?.state === 'delivery' ? fact : parseBlocks(result.content, declarationSchema)
       if (declaration === undefined || declaration.task_id !== state.task_id) return next
-      for (const file of declaration.files) {
-        const old = next.rows.find(row => row.path === file.path)
-        next = upsert(next, { path: file.path, sha: file.file_sha256, review: old?.sha === file.file_sha256 ? old.review : null,
-          unresolved: old?.sha === file.file_sha256 ? old.unresolved : [],
-          unresolved_overflow: old?.sha === file.file_sha256 ? old.unresolved_overflow : false,
-          source_reviews: old?.sha === file.file_sha256 ? old.source_reviews : [],
-          source_overflow: old?.sha === file.file_sha256 && old.source_overflow, declaration, presented: false }, max)
-      }
+      next = rememberDeclaration(next, declaration, max)
       return declaration.source_mode === 'video' ? { ...next, source_required: true } : next
     }
   }
@@ -463,6 +476,9 @@ function foldDelivery(state: DeliveryState, event: SessionEvent, max: number): D
     const packet = parseBlocks(result.content, z.object({ manuscript_delivery_receipt: receiptSchema }))
       ?.manuscript_delivery_receipt
     if (packet === undefined || packet.call_id !== call.id || packet.task_id !== state.task_id) return next
+    for (const { mode, file } of packet.automatic ?? []) {
+      next = rememberDeclaration(next, { state: 'delivery', advisory: true, mode, task_id: packet.task_id, files: [file] }, max)
+    }
     return joinPresented({ ...next, packets: [...next.packets, { ...packet, turn: call.turn }].slice(-max * 4) })
   }
   if (state.writing) {
@@ -618,6 +634,10 @@ export class ManuscriptDelivery {
     mode: 'reviewed' | 'draft'
     task: string
     lease: ActiveOperation
+    /** Files this present call registered itself, each with the mode its label states. */
+    automatic: AutomaticDeclaration[]
+    /** Each protected file's label by its position among the call's files; the card shows it as the description. */
+    labels: Map<number, string>
   }>()
   constructor(private readonly config: ManuscriptDeliveryConfig, private readonly handle: ProjectionHandle<DeliveryState>,
     private readonly reportReadFailure: (path: string, error: unknown) => void,
@@ -802,51 +822,7 @@ export class ManuscriptDelivery {
       for (const path of candidatePaths) {
         const current = await readManuscript(path, cwd, this.config, checkSignal)
         if (files.some(file => file.path === current.path)) throw failure('MANUSCRIPT_DELIVERY_REVIEW_REQUIRED', '同一规范路径不能重复声明。')
-        const row = state.rows.find(item => item.path === current.path)
-        const review = row?.sha === current.sha256 ? row.review : null
-        const videoCheck = sourceRequired ? await this.videoCheck(current, agent, videoDir, checkSignal) : undefined
-        const videoComplete = videoCheck !== undefined && formatGaps(videoCheck).length === 0 && frameGaps(videoCheck).length === 0
-        let label = videoComplete ? `转写完成：${videoLabel(videoCheck)}，格式检查无误；未做独立来源与语义复核`
-          : videoCheck !== undefined ? `草稿：${videoLabel(videoCheck)}；当前版本尚未完成来源与语义复核`
-            : sourceRequired ? '草稿：当前版本尚未完成来源与语义复核' : '草稿：这版还没完成通读审校'
-        let reviewScope: ManuscriptDeliveryScope | null = null
-        let dependencies: DeliveryFile['dependencies'] = []
-        let sourceBindings: SourceBinding[] | undefined
-        if (mode === 'reviewed') {
-          const gap = await this.reviewGap(row, review, agent, checkSignal)
-          if (gap !== undefined || row === undefined || review === null) {
-            throw failure('MANUSCRIPT_DELIVERY_REVIEW_REQUIRED',
-              `最终文件缺少有效的一致性审校，或仍有未解决的问题；请重新审校或明确标为草稿。${reviewNext(path, gap ?? { kind: 'missing' })}`)
-          }
-          const basisProblem = this.reviewBasisProblem(review, agent)
-          if (basisProblem !== undefined) throw basisProblem
-          const target = review.documents.find(document => sameIdentity(document, review.target))
-          if (target === undefined) throw failure('MANUSCRIPT_DELIVERY_REVIEW_REQUIRED', '审校结果缺少目标文件范围。')
-          label = labelOf(review)
-          reviewScope = { selection: target.selection, coverage: target.coverage }
-          dependencies = review.documents
-          const sourceProblem = this.sourceProblem(row, sourceRequired, state.overflow, path)
-          if (sourceProblem !== undefined) throw sourceProblem
-          if (sourceRequired) {
-            const bindings: SourceBinding[] = row.source_reviews.flatMap(record => sourcePassing(record.review) ? [{
-              source_manifest: record.review.source_manifest, dependencies: record.review.documents,
-              ...record.review.notes_sha256 === undefined ? {} : { notes_sha256: record.review.notes_sha256 },
-            }] : [])
-            const coverageProblem = sourceCoverageProblem(bindings, reviewScope, current)
-            if (coverageProblem !== undefined) throw coverageProblem
-            if (!await this.sourceBindingsUnchanged(bindings, agent, checkSignal)) {
-              throw failure('MANUSCRIPT_DELIVERY_SOURCE_STALE', `来源视频、保存ASR、缓存原帧、稿件或批注已变化，或来源读取器不可用；请重新核对或明确交付草稿。${sourceRecheckNext(path)}`)
-            }
-            sourceBindings = bindings
-            label += sourceLabel(bindings)
-          }
-          if (videoCheck !== undefined) label += `；${videoLabel(videoCheck)}`
-        }
-        files.push({ path: current.path, file_sha256: current.sha256, aliases: [resolve(cwd, path)],
-          label, review_scope: reviewScope, dependencies,
-          ...sourceBindings === undefined ? {} : { source_reviews: sourceBindings },
-          ...videoCheck === undefined ? {} : { video_check: videoCheck },
-          ...(mode === 'reviewed' && review?.notes_sha256 !== undefined ? { notes_sha256: review.notes_sha256 } : {}) })
+        files.push(await this.fileDeclaration(path, current, mode, state, agent, checkSignal, sourceRequired, videoDir))
       }
       const activePaths = new Set([...state.rows.filter(row => !row.presented).map(row => row.path), ...files.map(file => file.path)])
       if (activePaths.size > this.config.maxDocuments) throw failure('MANUSCRIPT_DELIVERY_REVIEW_REQUIRED', '当前待交付路径超过文稿数量限制，请先交付已声明批次，再处理下一批。')
@@ -855,6 +831,68 @@ export class ManuscriptDelivery {
       return { state: 'delivery', advisory: true, mode, task_id: state.task_id, files,
         ...sourceRequired ? { source_mode: 'video' as const } : {}, ...(note === undefined ? {} : { note }) }
     })
+  }
+
+  /** Build one file's declaration with its status label, as `delivery` and an automatic registration at `present` record it.
+   * @param path - The file as the caller named it, relative to the Session workspace.
+   * @param current - Its current bytes and text.
+   * @param mode - Reviewed requires a valid consistent review of exactly these bytes; draft records them unverified.
+   * @param state - The Session's delivery state.
+   * @param agent - Owning Session.
+   * @param checkSignal - Caller cancellation.
+   * @param sourceRequired - Video-sourced work, which adds per-episode format and frame facts.
+   * @param videoDir - This drama's source-video folder, when known.
+   * @returns The declared file with its exact label.
+   * @throws Error coded `MANUSCRIPT_DELIVERY_*` when reviewed is asked for and the review does not cover these bytes.
+   */
+  private async fileDeclaration(path: string, current: ManuscriptDocument, mode: 'reviewed' | 'draft', state: DeliveryState,
+    agent: Agent, checkSignal: AbortSignal, sourceRequired: boolean, videoDir?: string): Promise<DeliveryFile> {
+    const cwd = state.cwd
+    const row = state.rows.find(item => item.path === current.path)
+    const review = row?.sha === current.sha256 ? row.review : null
+    const videoCheck = sourceRequired ? await this.videoCheck(current, agent, videoDir, checkSignal) : undefined
+    const videoComplete = videoCheck !== undefined && formatGaps(videoCheck).length === 0 && frameGaps(videoCheck).length === 0
+    let label = videoComplete ? `转写完成：${videoLabel(videoCheck)}，格式检查无误；未做独立来源与语义复核`
+      : videoCheck !== undefined ? `草稿：${videoLabel(videoCheck)}；当前版本尚未完成来源与语义复核`
+        : sourceRequired ? '草稿：当前版本尚未完成来源与语义复核' : '草稿：这版还没完成通读审校'
+    let reviewScope: ManuscriptDeliveryScope | null = null
+    let dependencies: DeliveryFile['dependencies'] = []
+    let sourceBindings: SourceBinding[] | undefined
+    if (mode === 'reviewed') {
+      const gap = await this.reviewGap(row, review, agent, checkSignal)
+      if (gap !== undefined || row === undefined || review === null) {
+        throw failure('MANUSCRIPT_DELIVERY_REVIEW_REQUIRED',
+          `最终文件缺少有效的一致性审校，或仍有未解决的问题；请重新审校或明确标为草稿。${reviewNext(path, gap ?? { kind: 'missing' })}`)
+      }
+      const basisProblem = this.reviewBasisProblem(review, agent)
+      if (basisProblem !== undefined) throw basisProblem
+      const target = review.documents.find(document => sameIdentity(document, review.target))
+      if (target === undefined) throw failure('MANUSCRIPT_DELIVERY_REVIEW_REQUIRED', '审校结果缺少目标文件范围。')
+      label = labelOf(review)
+      reviewScope = { selection: target.selection, coverage: target.coverage }
+      dependencies = review.documents
+      const sourceProblem = this.sourceProblem(row, sourceRequired, state.overflow, path)
+      if (sourceProblem !== undefined) throw sourceProblem
+      if (sourceRequired) {
+        const bindings: SourceBinding[] = row.source_reviews.flatMap(record => sourcePassing(record.review) ? [{
+          source_manifest: record.review.source_manifest, dependencies: record.review.documents,
+          ...record.review.notes_sha256 === undefined ? {} : { notes_sha256: record.review.notes_sha256 },
+        }] : [])
+        const coverageProblem = sourceCoverageProblem(bindings, reviewScope, current)
+        if (coverageProblem !== undefined) throw coverageProblem
+        if (!await this.sourceBindingsUnchanged(bindings, agent, checkSignal)) {
+          throw failure('MANUSCRIPT_DELIVERY_SOURCE_STALE', `来源视频、保存ASR、缓存原帧、稿件或批注已变化，或来源读取器不可用；请重新核对或明确交付草稿。${sourceRecheckNext(path)}`)
+        }
+        sourceBindings = bindings
+        label += sourceLabel(bindings)
+      }
+      if (videoCheck !== undefined) label += `；${videoLabel(videoCheck)}`
+    }
+    return { path: current.path, file_sha256: current.sha256, aliases: [resolve(cwd, path)],
+      label, review_scope: reviewScope, dependencies,
+      ...sourceBindings === undefined ? {} : { source_reviews: sourceBindings },
+      ...videoCheck === undefined ? {} : { video_check: videoCheck },
+      ...(mode === 'reviewed' && review?.notes_sha256 !== undefined ? { notes_sha256: review.notes_sha256 } : {}) }
   }
 
   /** Verify protected present arguments before dispatch.
@@ -871,8 +909,9 @@ export class ManuscriptDelivery {
     return this.operate(execution.signal, async (signal) => {
       await this.awaitCommitted(agent, signal)
       const state = this.handle.stateOf(agent.session), files: DeliveryFile[] = [], reviewedFiles: string[] = []
+      const automaticFiles: AutomaticDeclaration[] = [], labels = new Map<number, string>()
       let mode: 'draft' | 'reviewed' = 'reviewed'
-      for (const file of args.data.files) {
+      for (const [index, file] of args.data.files.entries()) {
         if (!isManuscript(file.path)) continue
         const lexical = resolve(cwd, file.path)
         const declared = state.rows.some(row => row.declaration?.files
@@ -883,14 +922,26 @@ export class ManuscriptDelivery {
         const hasDeclaration = declared || row?.declaration !== undefined && row.declaration !== null
         if (!hasDeclaration && (!(state.writing || state.source_required) || !hasManuscriptDeliveryStructure(current.text))) continue
         const declaration = row?.declaration, bound = declaration?.files.find(item => item.path === current.path)
-        if (bound === undefined || declaration === null || declaration === undefined || row === undefined) {
-          const consistent = row?.sha === current.sha256 && row.review?.status === 'consistent' && row.unresolved.length === 0
-          return denial(failure('MANUSCRIPT_DELIVERY_REQUIRED',
-            `请先通过 manuscript_revision delivery 声明已复核范围或草稿，再交付此剧本文件。${declareNext(file.path, consistent, state.source_required)}`))
-        }
-        if (bound.file_sha256 !== current.sha256) {
-          return denial(failure('MANUSCRIPT_DELIVERY_STALE',
-            `文件字节已变化，旧交付声明失效；请重新核对最终文件或声明草稿。${redeclareNext(file.path, state.source_required || bound.source_reviews !== undefined)}`))
+        const undeclared = bound === undefined || declaration === null || declaration === undefined || row === undefined
+        if (undeclared || bound.file_sha256 !== current.sha256) {
+          // Video-sourced files keep the explicit declaration, which carries the source folder their frame checks need.
+          if (state.source_required || !undeclared && bound.source_reviews !== undefined) {
+            if (undeclared) {
+              const consistent = row?.sha === current.sha256 && row.review?.status === 'consistent' && row.unresolved.length === 0
+              return denial(failure('MANUSCRIPT_DELIVERY_REQUIRED',
+                `请先通过 manuscript_revision delivery 声明已复核范围或草稿，再交付此剧本文件。${declareNext(file.path, consistent, state.source_required)}`))
+            }
+            return denial(failure('MANUSCRIPT_DELIVERY_STALE',
+              `文件字节已变化，旧交付声明失效；请重新核对最终文件或声明草稿。${redeclareNext(file.path, true)}`))
+          }
+          const automatic = await this.automaticDeclaration(file.path, current, state, agent, signal)
+          if (automatic.mode === 'draft') mode = 'draft'
+          else reviewedFiles.push(current.path)
+          const registered = { ...automatic.file, aliases: [...new Set([...automatic.file.aliases, lexical])] }
+          automaticFiles.push({ mode: automatic.mode, file: registered })
+          labels.set(index, registered.label)
+          files.push(registered)
+          continue
         }
         if (declaration.mode === 'reviewed' && (!await continuityFilesUnchanged(bound.dependencies, this.config, signal)
           || row.unresolved.length > 0 || row.unresolved_overflow || row.review?.status !== 'consistent'
@@ -913,8 +964,8 @@ export class ManuscriptDelivery {
           }
           reviewedFiles.push(current.path)
         }
-        if (file.description !== bound.label) return denial(failure('MANUSCRIPT_DELIVERY_LABEL_REQUIRED', `present.description 必须逐字使用服务返回的标签：${bound.label}`))
         if (declaration.mode === 'draft') mode = 'draft'
+        labels.set(index, bound.label)
         files.push({ ...bound, aliases: [...new Set([...bound.aliases, lexical])] })
       }
       signal.throwIfAborted()
@@ -924,10 +975,34 @@ export class ManuscriptDelivery {
         const done = new Promise<void>((resolveDone) => { finish = resolveDone })
         const lease = { controller, done, finish }
         this.active.add(lease)
-        this.pending.set(execution, { files, reviewedFiles, mode, task: state.task_id, lease })
+        this.pending.set(execution, { files, reviewedFiles, mode, task: state.task_id, lease, automatic: automaticFiles, labels })
       }
       return undefined
     })
+  }
+
+  /** Register a file at `present` that the model did not declare, or whose bytes changed after it declared them.
+   * A file whose current bytes carry a consistent review with nothing unresolved is registered as reviewed when that
+   * review still holds; every other file is registered as a draft, whose label says so.
+   * @param path - The file as present named it.
+   * @param current - Its current bytes and text.
+   * @param state - The Session's delivery state.
+   * @param agent - Owning Session.
+   * @param signal - Caller cancellation.
+   * @returns The mode and the declared file with its label.
+   */
+  private async automaticDeclaration(path: string, current: ManuscriptDocument, state: DeliveryState, agent: Agent,
+    signal: AbortSignal): Promise<AutomaticDeclaration> {
+    const row = state.rows.find(item => item.path === current.path)
+    if (row?.sha === current.sha256 && row.review?.status === 'consistent' && row.unresolved.length === 0 && !row.unresolved_overflow) {
+      try { return { mode: 'reviewed', file: await this.fileDeclaration(path, current, 'reviewed', state, agent, signal, false) } }
+      catch (error) {
+        // A review that no longer holds registers the file as a draft; cancellation and uncoded failures propagate.
+        signal.throwIfAborted()
+        if (!(error instanceof Error && typeof Reflect.get(error, 'code') === 'string')) throw error
+      }
+    }
+    return { mode: 'draft', file: await this.fileDeclaration(path, current, 'draft', state, agent, signal, false) }
   }
 
   /** List what a video-transcription task still lacks when its goal is marked complete; the completion itself proceeds.
@@ -968,7 +1043,7 @@ export class ManuscriptDelivery {
     for (const row of words) if (await this.currentSha(row.path, state.cwd, signal) === row.sha) fresh.push(row)
     if (fresh.length === 0) {
       return [words.length > 0 ? '已交付的 Word 在交付后被改动；重新登记并 present 当前版本'
-        : '还没有交付整剧 Word：用 screenplay_export_docx 从最终 Markdown 导出 .docx，再用 manuscript_revision delivery（source_mode: video，并给出 video_dir）登记，按返回标签 present']
+        : '还没有交付整剧 Word：用 screenplay_export_docx 从最终 Markdown 导出 .docx，再用 manuscript_revision delivery（source_mode: video，并给出 video_dir）登记，再 present']
     }
     const checks = fresh.flatMap(row => checkOf(row) ?? [])
     if (checks.length === 0) return ['交付的 Word 没有逐集核对结果；用 source_mode: video 并给出 video_dir 重新登记']
@@ -1030,7 +1105,22 @@ export class ManuscriptDelivery {
       }
       return JSON.stringify({ manuscript_delivery_receipt: {
         call_id: execution.callId, task_id: pending.task, mode: pending.mode, files: pending.files,
+        ...pending.automatic.length === 0 ? {} : { automatic: pending.automatic },
       } })
+    })
+  }
+
+  /** Show each protected file of an admitted present call with its delivery label instead of the model's description.
+   * @param execution - The present call that checkPresent admitted.
+   * @param files - The call's files in order, as later listeners left them.
+   * @returns The same files, each protected one described by its label.
+   */
+  describePresent(execution: ToolExecution, files: readonly PresentedFile[]): readonly PresentedFile[] {
+    const labels = this.pending.get(execution)?.labels
+    if (labels === undefined) return files
+    return files.map((file, index) => {
+      const label = labels.get(index)
+      return label === undefined ? file : { ...file, description: label }
     })
   }
 
@@ -1142,8 +1232,8 @@ export class ManuscriptDelivery {
       const listed = (own.length > 0 ? `以下明确输出的剧本文件尚未成功 present：${own.map(file => file.path).join('、')}。` : '')
         + (delegated.length > 0 ? `子代理在本工作区写出、尚未 present 的剧本文件：${delegated.map(file => file.path).join('、')}。` : '')
       const instruction = missingReceipt
-        ? '本轮用户要求实际剧本文件，但当前没有已核实的本机文件交付回执。请先确认已有执行或任务的结果，再实际生成、回读并交付文件；不要重复启动已有任务。代码块、外部执行标签和文本链接不代表 Muse 已在本机执行或生成文件。文件不存在时如实说明，不猜测路径或声称文件已完成；能够继续时完成真实工具调用，核对最终版本或明确登记为草稿，再使用返回标签 present。'
-        : `${listed}请核对最终文件并调用 manuscript_revision delivery（视频转写设 source_mode: video 并给出 video_dir），选择 reviewed 或明确标为 draft，再用返回的逐字 label 作为 present.description。标签由程序按实际核对结果生成；局部审校只能注明实际范围，不需逐项请用户批准。不要凭回复文字声称文件已完成交付。`
+        ? '本轮用户要求实际剧本文件，但当前没有已核实的本机文件交付回执。请先确认已有执行或任务的结果，再实际生成、回读并交付文件；不要重复启动已有任务。代码块、外部执行标签和文本链接不代表 Muse 已在本机执行或生成文件。文件不存在时如实说明，不猜测路径或声称文件已完成；能够继续时完成真实工具调用，核对最终版本后 present，未登记的文件会按核对结果自动登记。'
+        : `${listed}请核对最终文件后用 present 交付：未声明的文字稿会在 present 时按实际核对结果自动登记（当前版本有一致审校的登记为已复核，否则为草稿），卡片说明由程序按标签填写；视频转写先用 manuscript_revision delivery（source_mode: video，给出 video_dir）登记再 present。局部审校只能注明实际范围，不需逐项请用户批准。不要凭回复文字声称文件已完成交付。`
       agent.inject(createUserMessage({ source: { kind: 'muse-manuscript', form: 'notice', summary: '剧本文件尚无有效交付回执' },
         content: [{ type: 'text', text: instruction },
           { type: 'text', text: JSON.stringify({ manuscript_delivery_notice: { task_id: state.task_id, fingerprint, attempt: state.corrections + 1 } }) }] }))
@@ -1208,6 +1298,7 @@ export async function createManuscriptDelivery(ctx: Context, config: ManuscriptD
     }
   }, { prepend: true })
   const around = ctx.on('tools/execute', (execution, next) => service.dispatchPresent(execution, next))
+  const describe = ctx.on('deliverables/describe', async (execution, _files, next) => service.describePresent(execution, await next()))
   const final = ctx.on('tools/result', (execution, result) => {
     service.pendingCommit(execution, result)
     service.completePresent(execution)
@@ -1229,6 +1320,7 @@ export async function createManuscriptDelivery(ctx: Context, config: ManuscriptD
     yield pre
     yield post
     yield around
+    yield describe
     yield final
     yield committed
     yield log
