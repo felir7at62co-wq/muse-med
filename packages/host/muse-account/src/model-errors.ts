@@ -74,8 +74,36 @@ function fixedMessage(failure: LlmFailure, code: FixedCode): string {
     : `Could not connect to the Muse model server (${connection}). Check this computer's network or proxy, then retry.`
 }
 
+/** A model id or route as the gateway writes it in its own refusal: plain characters only, never free text. */
+const MODEL_ID = '[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}'
+/**
+ * The account gateway's own two refusals for a model its route cannot serve (`upstream_unavailable`): the company's
+ * balance there ran out, or the supplier has no channel for it. Each names the model and a model to use instead.
+ */
+const GATEWAY_UNAVAILABLE = [
+  { pattern: new RegExp(`^(?:503 )?公司在剧变的 (${MODEL_ID}) 额度用完了，请换 (${MODEL_ID}) 再试$`, 'u'),
+    words: (model: string, instead: string) => `公司在剧变的 ${model} 额度用完了，请换 ${instead} 再试` },
+  { pattern: new RegExp(`^(?:503 )?剧变暂时没有 (${MODEL_ID}) 的通道，请换 (${MODEL_ID}) 再试$`, 'u'),
+    words: (model: string, instead: string) => `剧变暂时没有 ${model} 的通道，请换 ${instead} 再试` },
+] as const
+
+/**
+ * The gateway's named refusal for an unavailable model, rebuilt from its two ids only; any other text gives undefined.
+ * @param failure - The failure as the adapter reported it.
+ * @returns Words naming the model and the model to use instead, or undefined.
+ */
+function unavailableModel(failure: LlmFailure): string | undefined {
+  if (failure.status !== 503) return undefined
+  for (const known of GATEWAY_UNAVAILABLE) {
+    const found = known.pattern.exec(failure.message.trim())
+    if (found?.[1] !== undefined && found[2] !== undefined) return known.words(found[1], found[2])
+  }
+  return undefined
+}
+
 function safeFailure(failure: LlmFailure, code: FixedCode): LlmFailure {
-  return { code, message: fixedMessage(failure, code),
+  const named = code === 'SERVER' ? unavailableModel(failure) : undefined
+  return { code, message: named ?? fixedMessage(failure, code),
     ...(failure.status === undefined ? {} : { status: failure.status }),
     ...(failure.providerRetryAfterMs === undefined ? {} : { providerRetryAfterMs: failure.providerRetryAfterMs }),
     ...(code === 'IMAGE_OFFLOAD_REQUIRED' && failure.offloadImages !== undefined ? { offloadImages: failure.offloadImages } : {}),

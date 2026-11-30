@@ -179,3 +179,28 @@ it('says the model server could not be reached, with the connection code, when t
   expect(await collect(safeMuseModelStream(dropped, ignore))).toEqual([{ type: 'finish', reason: { kind: 'error',
     failure: { code: 'TRANSPORT', message: 'Upstream model connection interrupted. Please retry later.' } } }])
 })
+
+it('names the model the account gateway says its route cannot serve, rebuilt from the two ids only', async () => {
+  const finish = async (message: string, status = 503) => {
+    async function* source(): AsyncGenerator<StreamChunk> {
+      yield { type: 'finish', reason: { kind: 'error', failure: { code: 'SERVER', message, status, providerRetryAfterMs: 3_600_000 } } }
+    }
+    const [chunk] = await collect(safeMuseModelStream(source, ignore))
+    return chunk?.type === 'finish' && chunk.reason.kind === 'error' ? chunk.reason.failure : undefined
+  }
+  expect(await finish('503 公司在剧变的 gpt-6-astra 额度用完了，请换 deepseek-v4.1-flash 再试')).toEqual({
+    code: 'SERVER', message: '公司在剧变的 gpt-6-astra 额度用完了，请换 deepseek-v4.1-flash 再试', status: 503, providerRetryAfterMs: 3_600_000 })
+  expect((await finish('剧变暂时没有 claude-sonnet-5-5 的通道，请换 deepseek-v4.1-flash 再试'))?.message)
+    .toBe('剧变暂时没有 claude-sonnet-5-5 的通道，请换 deepseek-v4.1-flash 再试')
+  // Anything else keeps the fixed text: another status, other words, or an id carrying more than an id.
+  for (const [message, status] of [
+    ['503 公司在剧变的 gpt-6-astra 额度用完了，请换 deepseek-v4.1-flash 再试', 502],
+    ['503 供应商暂时不可用，请稍后再试', 503],
+    ['503 公司在剧变的 gpt 请访问 http://x 额度用完了，请换 deepseek-v4.1-flash 再试', 503],
+  ] as const) expect((await finish(message, status))?.message).toBe('Upstream model service failed. Please retry later.')
+  // A thrown failure is named the same way.
+  async function* thrown(): AsyncGenerator<StreamChunk> {
+    throw new LlmError('503 剧变暂时没有 writer 的通道，请换 deepseek-v4.1-flash 再试', 'SERVER', { status: 503 })
+  }
+  await expect(collect(safeMuseModelStream(thrown, ignore))).rejects.toMatchObject({ failure: { message: '剧变暂时没有 writer 的通道，请换 deepseek-v4.1-flash 再试' } })
+})

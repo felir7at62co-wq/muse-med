@@ -36,6 +36,11 @@ const metadata = z.object({ providers: z.array(z.object({
     defaultReasoningEffort: z.enum(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']).optional(),
     /** One-line role the company gives the model; gateways before the role list omit it. */
     description: z.string().min(1).max(200).optional(),
+    /**
+     * Set while the gateway knows the route refuses this model (the company's balance there ran out, or the supplier has
+     * no channel for it); the description then says so. Gateways before the availability marks omit it.
+     */
+    unavailable: z.object({ reason: z.string().min(1).max(40) }).optional(),
   }).superRefine((model, context) => {
     const level = model.defaultReasoningEffort
     if (level !== undefined && (model.reasoningEfforts === false
@@ -152,6 +157,8 @@ export class MuseModels {
   private authorization = new AbortController()
   private defaultEfforts: ReadonlyMap<string, ReasoningEffortId> = new Map()
   private descriptions: ReadonlyMap<string, string> = new Map()
+  /** `<route>:<model>` of the models the gateway marks unavailable: callable for saved Sessions, never offered anew. */
+  private unavailable: ReadonlySet<string> = new Set()
   private registration: AdapterRegistrationHandle | undefined
   private revision: string | undefined
   /** Saved login the gateway answered 401 for; its catalog is not requested again until another login replaces it. */
@@ -298,6 +305,7 @@ export class MuseModels {
     this.profiles = new Map()
     this.defaultEfforts = new Map()
     this.descriptions = new Map()
+    this.unavailable = new Set()
     this.failoverRoutes = []
     await Promise.allSettled([this.queue, ...this.selectionRepairs])
   }
@@ -319,6 +327,7 @@ export class MuseModels {
     this.profiles = new Map()
     this.defaultEfforts = new Map()
     this.descriptions = new Map()
+    this.unavailable = new Set()
     this.failoverRoutes = []
     this.revision = undefined
     this.signature = undefined
@@ -367,6 +376,7 @@ export class MuseModels {
     const providers: Record<string, PiAiProviderProfile> = {}
     const defaults = new Map<string, ReasoningEffortId>()
     const descriptions = new Map<string, string>()
+    const unavailable = new Set<string>()
     const failoverRoutes: FailoverRoute[] = []
     for (const provider of data.providers) {
       if (this.options.excludedProviderIds?.includes(provider.id)) continue
@@ -382,6 +392,7 @@ export class MuseModels {
       for (const model of allowedModels) {
         if (model.defaultReasoningEffort !== undefined) defaults.set(`${id}:${model.id}`, ReasoningEffortId(model.defaultReasoningEffort))
         if (model.description !== undefined) descriptions.set(`${id}:${model.id}`, model.description)
+        if (model.unavailable !== undefined) unavailable.add(`${id}:${model.id}`)
         failoverRoutes.push({ provider: id, model })
       }
       providers[id] = {
@@ -392,7 +403,7 @@ export class MuseModels {
           : { maxRequestImageBytes: this.options.modelRequestImageMaxBytes }),
         ...(this.options.modelRetryPolicy === undefined ? {} : { retryPolicy: this.options.modelRetryPolicy }),
         // The role line is shown beside the model, never sent to the route.
-        models: allowedModels.map(({ description: _role, ...model }) => {
+        models: allowedModels.map(({ description: _role, unavailable: _mark, ...model }) => {
           const arkDeepSeek = provider.id === 'volcengine-ark'
             && /^deepseek-v4(?:-1|\.1)-flash-(?:260910|261017)$/.test(modelName(model.id))
           const bailianDeepSeek = provider.id === 'alibaba-bailian' && model.id === 'deepseek-v4.1-flash-1017'
@@ -425,16 +436,19 @@ export class MuseModels {
     const previous = this.profiles
     const previousDefaults = this.defaultEfforts
     const previousDescriptions = this.descriptions
+    const previousUnavailable = this.unavailable
     const previousRoutes = this.failoverRoutes
     this.profiles = candidate
     this.defaultEfforts = defaults
     this.descriptions = descriptions
+    this.unavailable = unavailable
     this.failoverRoutes = failoverRoutes
     try {
       if (this.registration) this.registration.replace([...candidate.keys()])
       else if (candidate.size) this.registration = this.ctx.llm.registerAdapter([...candidate.keys()], this.adapter)
     } catch (error) {
       this.profiles = previous; this.defaultEfforts = previousDefaults; this.descriptions = previousDescriptions
+      this.unavailable = previousUnavailable
       this.failoverRoutes = previousRoutes
       throw error
     }
@@ -528,6 +542,8 @@ export class MuseModels {
   }
 
   private modelSelectable(provider: string, model: string): boolean {
+    // A model the gateway marks unavailable is neither offered for a new choice nor tried as another route.
+    if (this.unavailable.has(`${provider}:${model}`)) return false
     return !this.providerHidden(provider) || (this.options.visibleModels ?? [])
       .some(item => provider === `muse-cloud-${item.providerId}` && item.modelId === model)
   }
