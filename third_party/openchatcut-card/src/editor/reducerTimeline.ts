@@ -11,9 +11,12 @@ import { applyTrackAction } from './reducerTrackActions';
 import { applyTranscriptAction } from './reducerTranscriptActions';
 import { OVERLAP_GUARDED_ACTIONS, remapSplitTransitionEndpoints, splitTimelineItem } from './reducerOverwrite';
 import { remapSplitTimelineCaptionReferences } from '../captions/reconcileSources';
+import { magnetize } from './museMagnet';
 
 export function reduce(s: TimelineState, a: Action): TimelineState {
-  const applied = fitTimelineItems(applyAction(s, a));
+  const done = fitTimelineItems(applyAction(s, a));
+  // Muse: the magnetic main track closes up before the overlap guard, so a clip that grows pushes the next one instead of being refused.
+  const applied = done === s ? s : magnetize(s, done);
   const next = OVERLAP_GUARDED_ACTIONS.has(a.type) && introducesTrackOverlap(s, applied)
     ? s
     : applied;

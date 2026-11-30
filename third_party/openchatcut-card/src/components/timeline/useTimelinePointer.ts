@@ -26,6 +26,7 @@ import {
 import { emitSelectionRef, resolveTimelinePick, type TimelinePickDrag } from '../../agent/selection-refs';
 import { hasOperationalTranscript } from '../../transcript/types';
 import { SNAP_PX, type Drag, type DragMode, type EditMode } from './timelineUtil';
+import { museMagnetPlan } from '../../editor/museMagnet';
 
 export interface PenDrag {
   itemId: string; prop: KeyframeProp; fromFrame: number; frame: number; value: number; easing?: KeyframeEasing;
@@ -145,11 +146,13 @@ function commitTrimGesture(
     // Without this clamp the retime would overlap the predecessor and the reducer's
     // overlap guard would roll the whole gesture back — dragging past it would show
     // a preview extension but "bounce" on release.
-    earliestDelta = Math.max(earliestDelta, predecessorRightEdge(state, id, baseTrack, baseStart) - baseStart);
+    // Muse: on the magnetic main track the clip keeps its start and the clips after it follow, so the clip before it is no limit.
+    const magnet = state.museMagnet?.track === baseTrack;
+    if (!magnet) earliestDelta = Math.max(earliestDelta, predecessorRightEdge(state, id, baseTrack, baseStart) - baseStart);
     const delta = Math.max(Math.min(deltaF, baseDur - 1), earliestDelta);
     if (delta === 0) return;
     const timing = {
-      startFrame: baseStart + delta,
+      startFrame: magnet ? baseStart : baseStart + delta,
       durationInFrames: baseDur - delta,
       ...(sourceTimed ? {
         srcInFrame: wordDriven
@@ -324,6 +327,7 @@ export function useTimelinePointer(deps: PointerDeps) {
         : sourceFramesToTimelineFrames(it, it.srcInFrame ?? 0);
       floor = Math.max(floor, -Math.floor(sourceBacktrack));
     }
+    if (state.museMagnet?.track === it.track) return floor;
     return Math.max(
       floor,
       predecessorRightEdge(state, id, it.track, baseStart) - baseStart,
@@ -371,7 +375,11 @@ export function useTimelinePointer(deps: PointerDeps) {
     const floor = currentDrag.mode === 'trim-left'
       ? trimLeftFloor(currentDrag.id, currentDrag.baseStart)
       : -Infinity;
-    const selectionDelta = currentDrag.mode === 'move'
+    // Muse: on the magnetic main track the other clips make way, so a move is only kept from going before frame 0.
+    const magnetMove = currentDrag.mode === 'move' && state.museMagnet?.track === currentDrag.baseTrack;
+    const selectionDelta = magnetMove
+      ? Math.max(snapped.deltaF, -currentDrag.baseStart)
+      : currentDrag.mode === 'move'
       ? clampTimelineSelectionDelta(
         state,
         dragSelectionRef.current.itemIds,
@@ -500,6 +508,19 @@ export function useTimelinePointer(deps: PointerDeps) {
         setDrag(null);
         return;
       }
+      const magnetPlan = museMagnetPlan(state, currentDrag, dragSelectionRef.current.itemIds);
+      if (magnetPlan !== null) {
+        const items = state.items.map((item) => {
+          const start = magnetPlan.get(item.id);
+          return start === undefined || start === item.startFrame ? item : { ...item, startFrame: start };
+        });
+        if (items.some((item, index) => item !== state.items[index])) commands.applyState({ ...state, items });
+        snapHold.current = null;
+        gestureSnapPoints.current = [];
+        dragSelectionRef.current = { itemIds: [], captionSelections: [] };
+        setDrag(null);
+        return;
+      }
       const validTrack = !!currentDrag.targetTrack
         && trackKind(state, currentDrag.targetTrack) === trackKind(state, currentDrag.baseTrack)
         && !state.tracks?.[currentDrag.targetTrack]?.locked;
@@ -525,6 +546,7 @@ export function useTimelinePointer(deps: PointerDeps) {
   return {
     drag,
     dragSelection: dragSelectionRef.current,
+    magnetPreview: drag === null ? null : museMagnetPlan(state, drag, dragSelectionRef.current.itemIds),
     penDrag,
     setPenDrag,
     marquee,

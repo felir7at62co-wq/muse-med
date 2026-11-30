@@ -6,6 +6,14 @@ import { DESKTOP_IPC } from './ipc.ts'
 /** @returns browser operations that expose neither IPC nor Electron objects. */
 export function createDesktopBrowserBridge(): DesktopBrowserBridge {
   const listeners = new Map<DesktopBrowserLeaseId, Set<(url: string) => void>>()
+  const escapes = new Map<DesktopBrowserLeaseId, Set<() => void>>()
+  ipcRenderer.on(DESKTOP_IPC.browserEscape, (_event, request: unknown) => {
+    if (typeof request !== 'object' || request === null || !('lease' in request) || typeof request.lease !== 'string') return
+    for (const callback of [...escapes.get(request.lease as DesktopBrowserLeaseId) ?? []]) {
+      try { callback() }
+      catch (error) { console.error('Desktop browser Escape handler failed', error) }
+    }
+  })
   ipcRenderer.on(DESKTOP_IPC.browserOpenRequested, (_event, request: unknown) => {
     if (typeof request !== 'object' || request === null || !('lease' in request) || !('url' in request)
       || typeof request.lease !== 'string' || typeof request.url !== 'string') return
@@ -27,6 +35,15 @@ export function createDesktopBrowserBridge(): DesktopBrowserBridge {
       }
       ipcRenderer.on(DESKTOP_IPC.browserDownloadPage, receive)
       return () => { ipcRenderer.removeListener(DESKTOP_IPC.browserDownloadPage, receive) }
+    },
+    onEscape(lease, listener) {
+      let callbacks = escapes.get(lease)
+      if (callbacks === undefined) { callbacks = new Set(); escapes.set(lease, callbacks) }
+      callbacks.add(listener)
+      return () => {
+        callbacks.delete(listener)
+        if (callbacks.size === 0 && escapes.get(lease) === callbacks) escapes.delete(lease)
+      }
     },
     onOpenRequested(lease, listener) {
       let callbacks = listeners.get(lease)

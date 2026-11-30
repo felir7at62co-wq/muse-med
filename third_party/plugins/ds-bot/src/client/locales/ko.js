@@ -1959,6 +1959,9 @@ export const KO = {
   "Full screen": "전체 화면",
   "Exit full screen": "전체 화면 종료",
   "Card": "카드",
+  // Muse: console pages (管理台) as cards, tool muse_console_card.
+  "Console": "콘솔",
+  "Open in the console": "콘솔에서 열기",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
   "In 剧变": "剧变에 저장됨",
   "Saving to 剧变": "剧变에 저장 중",

@@ -704,7 +704,7 @@ async function main(): Promise<void> {
       }, state => computerUseOverlay.update(state), (record) => {
         operationJournal ??= new OperationJournal(join(app.getPath('userData'), 'plugin-operations'), { segmentBytes: 256 * 1024, recordBytes: 4096, queuedBytes: 64 * 1024 })
         operationJournal.enqueue(JSON.stringify(record))
-      })
+      }, (next) => { browserGuests.setMuseConsoleSession(next) })
     browserGuests.downloads.onRevoked = (taskId, code) => { host.notifyDouyinRevoked(taskId, code) }
     return {
       start: async () => {
@@ -1036,7 +1036,7 @@ async function main(): Promise<void> {
 
   ipcMain.handle(DESKTOP_IPC.browserAcquire, (event, workspace: unknown, sessionId: unknown, initialUrl: unknown) => {
     assertProductSender(event)
-    return browserGuests.acquire(event.sender, workspace, sessionId, initialUrl)
+    return browserGuests.reserve(event.sender, workspace, sessionId, initialUrl)
   })
   ipcMain.handle(DESKTOP_IPC.browserRelease, (event, lease: unknown) => {
     assertProductSender(event)

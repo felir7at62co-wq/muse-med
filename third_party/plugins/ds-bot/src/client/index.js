@@ -34,9 +34,11 @@ import { CARD_CSS, CARD_SLOT, EMPTY_CARDS, cardActions } from './bubble-cards.js
 import { quoteToComposer } from './card-quote.js'
 import { CUT_TOOL, CutCard } from './cut-card.js'
 import { ASSET_CARD_CSS, ASSET_TOOL, AssetCard } from './asset-card.js'
+import { CONSOLE_CARD_CSS, CONSOLE_TOOL, ConsoleCard } from './console-card.js'
+import { createLiveSeats } from './console-card-model.js'
 
 // Cards drawn as their own block across the conversation, with a full-screen button, instead of inside a bubble.
-const BLOCK_CARD_TOOLS = new Set([CUT_TOOL, ASSET_TOOL])
+const BLOCK_CARD_TOOLS = new Set([CUT_TOOL, ASSET_TOOL, CONSOLE_TOOL])
 import { SaveFileAction } from './file-save.js'
 import { fileMentionSource } from './mention-source.js'
 import { FailureCell, TURN_ERROR_CSS } from './turn-error.js'
@@ -1299,6 +1301,9 @@ export function apply(ctx) {
     // The asset card (全资产卡) for the tool muse_asset_card; it asks the Bot for images with a message of the conversation it is in.
     () => installCompiledStyles(ASSET_CARD_CSS, 'asset-card'),
     () => ctx.slots.inject(CARD_SLOT, () => ctx.slots.register({ name: CARD_SLOT, key: ASSET_TOOL, inject: sessionId => ({ assetSession: sessionId, assetSend: text => actions.send?.(sessionId, text) }) }, AssetCard)),
+    // Console pages (管理台) as cards for the tool muse_console_card; at most a few hold a live page at once.
+    () => installCompiledStyles(CONSOLE_CARD_CSS, 'console-card'),
+    () => { const consoleSeats = createLiveSeats(); return ctx.slots.inject(CARD_SLOT, () => ctx.slots.register({ name: CARD_SLOT, key: CONSOLE_TOOL, inject: () => ({ consoleSeats }) }, ConsoleCard)) },
     () => installCompiledStyles(TURN_ERROR_CSS, 'turn-errors'),
     () => installCompiledStyles(QUEUE_CSS, 'queue'),
     () => installCompiledStyles(ANNOTATION_CSS, 'text-annotation'),

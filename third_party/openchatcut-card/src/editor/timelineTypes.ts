@@ -7,6 +7,7 @@ import type { MediaAsset, MediaAssetKind } from './mediaTypes.js';
 import type { MulticamGroup, TimelineLinkGroup } from './multicamTypes.js';
 import { TRACK_ORDER, type TrackFlags, type TrackId, type TrackKind } from './trackTypes.js';
 import type { TransitionItem } from './transitionTypes.js';
+import type { MuseMagnet } from './museMagnet.js';
 
 /** text watermark overlay (updateWatermark — in-app behavior, no precise signature,
  * shape (custom shape). A generic brand overlay burned into preview + export;
@@ -60,6 +61,8 @@ export interface TimelineState {
   /** Serializable def of non-built-in fx (plugin/submit_shader), stored by assetId. Snapshot when applying effects,
    * TimelineComposition is registered in ALL_FX before rendering - refresh and headless export are therefore self-contained.*/
   fxDefs?: Record<string, SerializableFxDef>;
+  /** Muse: the magnetic main track (museMagnet.ts); absent when clips may leave gaps. */
+  museMagnet?: MuseMagnet;
 }
 
 /** one timeline/sequence within a project (a project holds many timelines).

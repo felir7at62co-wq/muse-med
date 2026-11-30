@@ -8,6 +8,7 @@
   "files": [
     "src/account.ts",
     "src/asset-card.ts",
+    "src/console-card.ts",
     "src/account-pin.ts",
     "src/account-details.ts",
     "src/account-history.ts",

@@ -1878,6 +1878,9 @@ const ZH = {
   "Full screen": "全屏",
   "Exit full screen": "退出全屏",
   "Card": "卡片",
+  // Muse: console pages (管理台) as cards, tool muse_console_card.
+  "Console": "管理台",
+  "Open in the console": "在管理台打开",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
   "In 剧变": "已存剧变",
   "Saving to 剧变": "正在存剧变",

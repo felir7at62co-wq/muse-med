@@ -257,7 +257,9 @@ export function TrackLane({
         const moveDelta = captionInitiatedMove
           ? captionInitiatedDelta
           : dragging && drag && (drag.mode === 'move' || drag.mode === 'trim-left') ? drag.deltaF : 0;
-        const start = stretch?.startFrame ?? (it.startFrame + moveDelta);
+        // Muse: on the magnetic main track the other clips make way while a clip is dragged, and a trimmed clip keeps its start.
+        const magnetStart = drag?.mode === 'move' && dragging ? undefined : pointer.magnetPreview?.get(it.id);
+        const start = stretch?.startFrame ?? magnetStart ?? (it.startFrame + moveDelta);
         const durTrim = drag?.id === it.id && drag.mode === 'trim-left' ? -drag.deltaF
           : drag?.id === it.id && drag.mode === 'trim-right' ? drag.deltaF : 0;
         const dur = stretch?.durationInFrames ?? Math.max(1, it.durationInFrames + durTrim);

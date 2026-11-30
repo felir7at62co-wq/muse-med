@@ -15,7 +15,7 @@ import { SOUND_TRACKS, closedAt, cutOf, keyOfCut, pictureItems, placeCues, playe
 import type { Cue, CutState, ItemLike, OnScreenText, StateLike } from './cut.ts'
 import { EFFECTS, SPEEDS, effectsOf, isEffectKind, previewLook, speedOf } from './effects.ts'
 import type { EffectKind, SpeedKind } from './effects.ts'
-import { FPS, docOf, reopened, segmentsOfEpisode } from './episode.ts'
+import { FPS, MAGNET, docOf, reopened, segmentsOfEpisode } from './episode.ts'
 import type { EpisodeData, LeftCut } from './episode.ts'
 import { Timeline } from '../../../third_party/openchatcut-card/src/components/timeline/Timeline'
 import type { TimelineShortcutApi } from '../../../third_party/openchatcut-card/src/shortcuts/timelineApi'
@@ -25,6 +25,7 @@ import { useCardShortcuts } from './shortcuts.ts'
 import { SequencePlayer } from './player.ts'
 import { SoundMix } from './sound-mix.ts'
 import { offeredTransitions } from './transitions.ts'
+import type { MuseMagnet } from '../../../third_party/openchatcut-card/src/editor/museMagnet'
 
 /** What the card asks the host to regenerate. */
 export interface RegenerateRequest {
@@ -136,12 +137,15 @@ interface Commands {
   splitItem(id: string, atFrame: number): void
   rippleDeleteItem(id: string): void
   applyDoc(doc: unknown): void
+  applyState(state: unknown): void
+  beginHistoryGesture(): void
+  endHistoryGesture(): void
   batch(actions: readonly AnyAction[], label?: string): void
   undo(): void
   redo(): void
 }
 interface EditorLike {
-  readonly state: StateLike & { readonly selectedId: string | null; readonly items: readonly ItemLike[] }
+  readonly state: StateLike & { readonly selectedId: string | null; readonly items: readonly ItemLike[]; readonly museMagnet?: MuseMagnet }
   readonly doc: { readonly museCues?: readonly Cue[]; readonly museTexts?: readonly OnScreenText[] }
   readonly commands: Commands
   readonly canUndo: boolean
@@ -156,6 +160,11 @@ const seconds = (ms: number): string => (ms / 1000).toFixed(1)
 const parseSeconds = (text: string): number | undefined => { const value = Number(text.trim().replace(/^0*:/u, '')); return text.trim() !== '' && Number.isFinite(value) && value >= 0 ? Math.round(value * 1000) : undefined }
 const msOf = (frames: number): number => frames * 1000 / FPS
 const framesOf = (ms: number): number => Math.round(ms * FPS / 1000)
+
+/** The preview line is the viewer's own choice, kept in the browser; it is on until they turn it off. */
+const SCRUB_KEY = 'muse-cut.preview-line'
+const scrubStored = (): boolean => { try { return localStorage.getItem(SCRUB_KEY) !== 'off' } catch { return true } }
+const storeScrub = (on: boolean): void => { try { localStorage.setItem(SCRUB_KEY, on ? 'on' : 'off') } catch { /* storage refused (private window): the choice lasts this card only */ } }
 
 /** The line icons of the card, drawn on a 20 by 20 grid like DS Bot's own. */
 const ICONS = {
@@ -180,6 +189,9 @@ const ICONS = {
   fx: 'm10 3 1.5 4.5L16 9l-4.5 1.5L10 15l-1.5-4.5L4 9l4.5-1.5Z',
   text: 'M4 5h12M10 5v11',
   voice: 'M10 3.5a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-5 0V6A2.5 2.5 0 0 1 10 3.5ZM5.5 10a4.5 4.5 0 0 0 9 0M10 14.5V17',
+  magnet: 'M5 3.5v6.5a5 5 0 0 0 10 0V3.5M5 7h3M12 7h3M8 3.5V10a2 2 0 0 0 4 0V3.5',
+  link: 'M8.5 11.5a3.2 3.2 0 0 0 4.6 0l2.4-2.4a3.2 3.2 0 0 0-4.6-4.6l-.8.8M11.5 8.5a3.2 3.2 0 0 0-4.6 0l-2.4 2.4a3.2 3.2 0 0 0 4.6 4.6l.8-.8',
+  scrub: 'M10 3v14M7 3h6M3.5 8h3.5v4H3.5ZM13 8h3.5v4H13Z',
   plus: 'M10 5v10M5 10h10',
 } as const
 
@@ -376,6 +388,7 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
   const [narrow, setNarrow] = useState<PickTab | 'sub'>('sub')
   const [picked, setPicked] = useState<string | undefined>(undefined)
   const [peaks, setPeaks] = useState<Readonly<Record<string, Peaks>>>({})
+  const [scrub, setScrub] = useState(scrubStored)
   const state = editor.state
   const cues: readonly Cue[] = editor.doc.museCues ?? []
   const stateRef = useRef(state)
@@ -434,9 +447,10 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
     }
   }, [state.items])
   // The subtitle over the picture, the time under it, the playhead, the effect tag and the sound follow the picture without drawing the card again.
+  const paintRef = useRef<(frame: number) => void>(() => undefined)
   useEffect(() => {
-    const show = (event: { detail: { frame: number } }): void => {
-      const timelineMs = event.detail.frame * 1000 / FPS
+    const paint = (frame: number): number => {
+      const timelineMs = frame * 1000 / FPS
       const ms = closedAt(stateRef.current, timelineMs)
       const hit = placed.find(cue => ms >= cue.startMs && ms < cue.endMs)
       if (line.current !== null) line.current.textContent = hit?.text ?? ''
@@ -454,6 +468,11 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
         const to = mark.dataset['to']
         mark.hidden = ms < Number(mark.dataset['from']) || (to !== undefined && to !== '' && ms >= Number(to))
       }
+      return timelineMs
+    }
+    paintRef.current = (frame) => { paint(frame) }
+    const show = (event: { detail: { frame: number } }): void => {
+      const timelineMs = paint(event.detail.frame)
       mix.follow(timelineMs, player.isPlaying())
       setNow(previous => (Math.abs(previous - timelineMs) >= 100 ? timelineMs : previous))
     }
@@ -657,6 +676,15 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
     undo: () => { commands.undo() }, redo: () => { commands.redo() }, timeline: shortcutApi, fps: FPS, selectAll: () => { commands.selectAll() },
     exportVideo: () => { host.export?.(cut, 'video') }, quote: () => { cite(selected === undefined) },
   })
+  // The three switches of the timeline: the magnetic picture track and its linked clips live in the edit, so undo covers them; the
+  // preview line is the viewer's.
+  const magnet = state.museMagnet
+  const setMagnet = (next: MuseMagnet | undefined): void => { commands.applyState({ ...state, museMagnet: next }) }
+  const peek = (frame: number | null): void => {
+    if (!scrub || player.isPlaying()) return
+    player.peek(frame)
+    paintRef.current(frame ?? player.getCurrentFrame())
+  }
   const split = (): void => {
     const target = pictures.find(item => framesOf(now) > item.startFrame && framesOf(now) < item.startFrame + item.durationInFrames)
     if (target !== undefined) commands.splitItem(target.id, framesOf(now))
@@ -763,6 +791,14 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
         ].map(chip => <span key={chip.key} className="ec-fxc">{chip.label}<button type="button" aria-label={t('Remove')} onClick={chip.drop}><Glyph name="close" /></button></span>)}
       </>}
       <span className="ec-gap" />
+      <span className="ec-switches">
+        <button type="button" className="ec-switch" aria-pressed={magnet !== undefined} aria-label={t('Main track magnet')} title={t('Main track magnet')}
+          onClick={() => { setMagnet(magnet === undefined ? MAGNET : undefined) }}><Glyph name="magnet" /></button>
+        <button type="button" className="ec-switch" aria-pressed={magnet?.linked === true} disabled={magnet === undefined} aria-label={t('Linked clips')} title={t('Linked clips')}
+          onClick={() => { if (magnet !== undefined) setMagnet({ ...magnet, linked: !magnet.linked }) }}><Glyph name="link" /></button>
+        <button type="button" className="ec-switch" aria-pressed={scrub} aria-label={t('Preview line')} title={t('Preview line')}
+          onClick={() => { const next = !scrub; if (!next) peek(null); setScrub(next); storeScrub(next) }}><Glyph name="scrub" /></button>
+      </span>
       <button type="button" className="ec-icon" aria-label={t('Split at the playhead')} title={t('Split at the playhead')} onClick={split}><Glyph name="split" /></button>
       <button type="button" className="ec-icon" disabled={selected === undefined || pictures.length < 2} aria-label={t('Delete')} title={t('Delete')}
         onClick={() => { if (selected !== undefined) commands.rippleDeleteItem(selected.id) }}><Glyph name="trash" /></button>
@@ -775,8 +811,8 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
       <Timeline state={state as never} commands={commands as never} playerRef={playerRef as never} projectId={`ep${String(episode.number)}`} shortcutApiRef={shortcutApi}
         museRowHeight={trackId => (trackId === SOUND_TRACKS.sfx || trackId === SOUND_TRACKS.bgm ? 30 : undefined)}
         museLanes={museLanes({ state, cues: placed, texts, totalMs: total, peaksOf: src => peaks[src], seek, labels: { watermark: t('Watermark'), gap: t('Joined when exported') },
-          pickText: (id) => { setPicked(id); setNarrow('sub') }, selectItem: (id) => { commands.selectItem(id) }, dragText })}
-        museTrackOverlay={gapOverlay(state, t('Joined when exported'))} />
+          picked, pickText: (id) => { setPicked(id); setNarrow('sub') }, selectItem: (id) => { commands.selectItem(id) }, dragText })}
+        museTrackOverlay={gapOverlay(state, t('Joined when exported'))} onHoverPreviewFrameChange={peek} />
     </div>
   </>
 }

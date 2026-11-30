@@ -10011,9 +10011,78 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     }
   }
 
+  // third_party/openchatcut-card/src/editor/museMagnet.ts
+  init_define_import_meta_env();
+  var endOf = (item) => item.startFrame + item.durationInFrames;
+  function mainOrder(items, track, before = items) {
+    const rank = new Map(before.map((item, index) => [item.id, index]));
+    return items.filter((item) => item.track === track).toSorted((a, b) => a.startFrame - b.startFrame || (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
+  }
+  function packedStarts(ordered) {
+    const starts = /* @__PURE__ */ new Map();
+    let at = 0;
+    for (const item of ordered) {
+      starts.set(item.id, at);
+      at += item.durationInFrames;
+    }
+    return starts;
+  }
+  function overlapsOnTrack(items, item) {
+    return items.some((other) => other.id !== item.id && other.track === item.track && other.startFrame < endOf(item) && item.startFrame < endOf(other));
+  }
+  function magnetize(before, after) {
+    const magnet = after.museMagnet;
+    if (magnet === void 0) return after;
+    const starts = packedStarts(mainOrder(after.items, magnet.track, before.items));
+    let items = after.items.map((item) => {
+      const start = starts.get(item.id);
+      return start === void 0 || start === item.startFrame ? item : { ...item, startFrame: start };
+    });
+    if (magnet.linked) {
+      const fixed = /* @__PURE__ */ new Set([magnet.track, ...magnet.fixed ?? []]);
+      const was = new Map(before.items.map((item) => [item.id, item]));
+      const shifts = before.items.filter((item) => item.track === magnet.track && starts.has(item.id)).flatMap((main) => {
+        const delta = (starts.get(main.id) ?? main.startFrame) - main.startFrame;
+        return delta === 0 ? [] : [{ from: main.startFrame, to: endOf(main), delta }];
+      });
+      if (shifts.length > 0) {
+        const moved = /* @__PURE__ */ new Map();
+        for (const item of items) {
+          const old = was.get(item.id);
+          if (fixed.has(item.track) || old === void 0 || old.startFrame !== item.startFrame || old.track !== item.track) continue;
+          const shift = shifts.find((span) => old.startFrame >= span.from && old.startFrame < span.to);
+          if (shift !== void 0) moved.set(item.id, Math.max(0, old.startFrame + shift.delta));
+        }
+        if (moved.size > 0) {
+          const shifted = items.map((item) => {
+            const start = moved.get(item.id);
+            return start === void 0 ? item : { ...item, startFrame: start };
+          });
+          items = shifted.map((item) => moved.has(item.id) && overlapsOnTrack(shifted, item) ? items.find((kept) => kept.id === item.id) ?? item : item);
+        }
+      }
+    }
+    return items.every((item, index) => item === after.items[index]) ? after : { ...after, items };
+  }
+  function museMagnetPlan(state, drag, selected) {
+    const track = state.museMagnet?.track;
+    if (track === void 0 || drag.baseTrack !== track || drag.mode === "slip") return null;
+    const order = mainOrder(state.items, track);
+    if (drag.mode === "move") {
+      const moving = order.filter((item) => item.id === drag.id || selected.includes(item.id));
+      const others = order.filter((item) => !moving.includes(item));
+      const edge = drag.baseStart + drag.deltaF + (drag.deltaF < 0 ? 0 : drag.baseDur);
+      const at = others.filter((item) => item.startFrame + item.durationInFrames / 2 < edge).length;
+      return packedStarts([...others.slice(0, at), ...moving, ...others.slice(at)]);
+    }
+    const grown = drag.mode === "trim-left" ? drag.baseDur - drag.deltaF : drag.baseDur + drag.deltaF;
+    return packedStarts(order.map((item) => item.id === drag.id ? { id: item.id, durationInFrames: Math.max(1, grown) } : item));
+  }
+
   // third_party/openchatcut-card/src/editor/reducerTimeline.ts
   function reduce(s, a) {
-    const applied = fitTimelineItems(applyAction(s, a));
+    const done = fitTimelineItems(applyAction(s, a));
+    const applied = done === s ? s : magnetize(s, done);
     const next = OVERLAP_GUARDED_ACTIONS.has(a.type) && introducesTrackOverlap(s, applied) ? s : applied;
     if (!TRANSITION_RECONCILING_ACTIONS.has(a.type) || !next.transitions?.length) return next;
     return { ...next, transitions: reconcileTransitions(next.items, next.transitions) };
@@ -11171,7 +11240,10 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     Small: "Small",
     Medium: "Medium",
     Large: "Large",
-    "Joined when exported": "Joined when exported"
+    "Joined when exported": "Joined when exported",
+    "Main track magnet": "Main track magnet",
+    "Linked clips": "Linked clips",
+    "Preview line": "Preview line"
   };
   var ZH = {
     "Episode {n}": "\u7B2C {n} \u96C6",
@@ -11232,7 +11304,10 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     Small: "\u5C0F",
     Medium: "\u4E2D",
     Large: "\u5927",
-    "Joined when exported": "\u5BFC\u51FA\u65F6\u4F1A\u5408\u4E0A"
+    "Joined when exported": "\u5BFC\u51FA\u65F6\u4F1A\u5408\u4E0A",
+    "Main track magnet": "\u4E3B\u8F68\u78C1\u5438",
+    "Linked clips": "\u8054\u52A8",
+    "Preview line": "\u9884\u89C8\u8F74"
   };
   function copyFor(language) {
     const table = (language ?? "").toLowerCase().startsWith("zh") ? ZH : EN;
@@ -11609,7 +11684,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       activeTimelineId: "ep",
       museCues: cues,
       museTexts: textsOf(episode.cut),
-      timelines: [{
+      timelines: [closedUp({
         id: "ep",
         name: `\u7B2C ${String(episode.number)} \u96C6`,
         order: 0,
@@ -11620,10 +11695,13 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         transitions,
         tracks: { V1: { kind: "video" }, A2: { kind: "audio" }, A3: { kind: "audio" } },
         trackOrder: ["V1", "A2", "A3"],
-        selectedId: null
-      }]
+        selectedId: null,
+        museMagnet: MAGNET
+      })]
     };
   }
+  var MAGNET = { track: "V1", linked: true, fixed: ["A3"] };
+  var closedUp = (timeline) => magnetize(timeline, timeline);
   function docFromCut(episode, saved, cues) {
     const sources = [...new Set(saved.segments.map((segment) => segment.src))];
     const assets = sources.map((src) => ({
@@ -18978,7 +19056,8 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
             const stretchEdge = drag?.mode === "trim-left" ? "left" : drag?.mode === "trim-right" ? "right" : null;
             const stretch = editMode === "rate-stretch" && drag?.id === it.id && stretchEdge ? rateStretchGeometry(it, stretchEdge, drag.deltaF) : null;
             const moveDelta = captionInitiatedMove ? captionInitiatedDelta : dragging && drag && (drag.mode === "move" || drag.mode === "trim-left") ? drag.deltaF : 0;
-            const start = stretch?.startFrame ?? it.startFrame + moveDelta;
+            const magnetStart = drag?.mode === "move" && dragging ? void 0 : pointer.magnetPreview?.get(it.id);
+            const start = stretch?.startFrame ?? magnetStart ?? it.startFrame + moveDelta;
             const durTrim = drag?.id === it.id && drag.mode === "trim-left" ? -drag.deltaF : drag?.id === it.id && drag.mode === "trim-right" ? drag.deltaF : 0;
             const dur = stretch?.durationInFrames ?? Math.max(1, it.durationInFrames + durTrim);
             const mediaIntersection = intersectFrameRange(start, dur, visibleWindow);
@@ -20731,11 +20810,12 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         const sourceBacktrack = wordDriven ? baseSrcIn : sourceFramesToTimelineFrames(target, baseSrcIn);
         earliestDelta = Math.max(earliestDelta, -Math.floor(sourceBacktrack));
       }
-      earliestDelta = Math.max(earliestDelta, predecessorRightEdge(state, id2, baseTrack, baseStart) - baseStart);
+      const magnet = state.museMagnet?.track === baseTrack;
+      if (!magnet) earliestDelta = Math.max(earliestDelta, predecessorRightEdge(state, id2, baseTrack, baseStart) - baseStart);
       const delta = Math.max(Math.min(deltaF, baseDur - 1), earliestDelta);
       if (delta === 0) return;
       const timing = {
-        startFrame: baseStart + delta,
+        startFrame: magnet ? baseStart : baseStart + delta,
         durationInFrames: baseDur - delta,
         ...sourceTimed ? {
           srcInFrame: wordDriven ? sourceWindowForTimelineRange(
@@ -20887,6 +20967,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         const sourceBacktrack = wordDriven ? it.srcInFrame ?? 0 : sourceFramesToTimelineFrames(it, it.srcInFrame ?? 0);
         floor = Math.max(floor, -Math.floor(sourceBacktrack));
       }
+      if (state.museMagnet?.track === it.track) return floor;
       return Math.max(
         floor,
         predecessorRightEdge(state, id2, it.track, baseStart) - baseStart
@@ -20930,7 +21011,8 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       const snapped = applySnap(currentDrag.mode, currentDrag.baseStart, currentDrag.baseDur, rawDelta);
       const cap = currentDrag.mode === "trim-right" ? trimRightCap(currentDrag.id, currentDrag.baseDur) : Infinity;
       const floor = currentDrag.mode === "trim-left" ? trimLeftFloor(currentDrag.id, currentDrag.baseStart) : -Infinity;
-      const selectionDelta = currentDrag.mode === "move" ? clampTimelineSelectionDelta(
+      const magnetMove = currentDrag.mode === "move" && state.museMagnet?.track === currentDrag.baseTrack;
+      const selectionDelta = magnetMove ? Math.max(snapped.deltaF, -currentDrag.baseStart) : currentDrag.mode === "move" ? clampTimelineSelectionDelta(
         state,
         dragSelectionRef.current.itemIds,
         dragSelectionRef.current.captionSelections,
@@ -21049,6 +21131,19 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
           setDrag(null);
           return;
         }
+        const magnetPlan = museMagnetPlan(state, currentDrag, dragSelectionRef.current.itemIds);
+        if (magnetPlan !== null) {
+          const items = state.items.map((item) => {
+            const start = magnetPlan.get(item.id);
+            return start === void 0 || start === item.startFrame ? item : { ...item, startFrame: start };
+          });
+          if (items.some((item, index) => item !== state.items[index])) commands.applyState({ ...state, items });
+          snapHold.current = null;
+          gestureSnapPoints.current = [];
+          dragSelectionRef.current = { itemIds: [], captionSelections: [] };
+          setDrag(null);
+          return;
+        }
         const validTrack = !!currentDrag.targetTrack && trackKind(state, currentDrag.targetTrack) === trackKind(state, currentDrag.baseTrack) && !state.tracks?.[currentDrag.targetTrack]?.locked;
         const track = validTrack ? currentDrag.targetTrack : currentDrag.baseTrack;
         const next = moveTimelineSelectionByDelta(
@@ -21071,6 +21166,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     return {
       drag,
       dragSelection: dragSelectionRef.current,
+      magnetPreview: drag === null ? null : museMagnetPlan(state, drag, dragSelectionRef.current.itemIds),
       penDrag,
       setPenDrag,
       marquee,
@@ -23272,7 +23368,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
           return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
             "span",
             {
-              className: "ec-blk ec-cue-blk",
+              className: `ec-blk ec-cue-blk${cue.cue === input.picked ? " on" : ""}`,
               style: { left, width: Math.max(2, frameOf(cue.endMs - cue.startMs) * px - 2) },
               onPointerDown: (event) => {
                 input.pickText(cue.cue);
@@ -23291,7 +23387,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
           return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
             "span",
             {
-              className: "ec-blk ec-tblk",
+              className: `ec-blk ec-tblk${text.id === input.picked ? " on" : ""}`,
               style: { left, width: Math.max(14, frameOf(end - text.startMs) * px - 2) },
               onPointerDown: (event) => {
                 input.pickText(text.id);
@@ -23846,6 +23942,17 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       this.#show(this.#segmentAt(this.#ms), this.#ms);
       this.#emit("frameupdate");
     }
+    /**
+     * Show a frame without moving the place in the episode, for the preview line that follows the pointer over the timeline; while the
+     * preview plays it shows nothing else.
+     * @param frame - The frame to show, at 30 per second; null shows the place in the episode again.
+     */
+    peek(frame) {
+      if (this.#playing) return;
+      this.#endOver();
+      const ms = frame === null ? this.#ms : Math.max(0, frame * 1e3 / FPS);
+      this.#show(this.#segmentAt(ms), ms);
+    }
     /** The frame the preview shows. */
     getCurrentFrame() {
       return Math.round(this.#ms * FPS / 1e3);
@@ -24083,6 +24190,20 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
   };
   var msOf2 = (frames2) => frames2 * 1e3 / FPS;
   var framesOf = (ms) => Math.round(ms * FPS / 1e3);
+  var SCRUB_KEY = "muse-cut.preview-line";
+  var scrubStored = () => {
+    try {
+      return localStorage.getItem(SCRUB_KEY) !== "off";
+    } catch {
+      return true;
+    }
+  };
+  var storeScrub = (on) => {
+    try {
+      localStorage.setItem(SCRUB_KEY, on ? "on" : "off");
+    } catch {
+    }
+  };
   var ICONS = {
     check: "m4.5 10.5 3.6 3.5 7.4-8",
     play: "M7 4.8v10.4a.6.6 0 0 0 .9.5l8-5.2a.6.6 0 0 0 0-1L7.9 4.3a.6.6 0 0 0-.9.5Z",
@@ -24105,6 +24226,9 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     fx: "m10 3 1.5 4.5L16 9l-4.5 1.5L10 15l-1.5-4.5L4 9l4.5-1.5Z",
     text: "M4 5h12M10 5v11",
     voice: "M10 3.5a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-5 0V6A2.5 2.5 0 0 1 10 3.5ZM5.5 10a4.5 4.5 0 0 0 9 0M10 14.5V17",
+    magnet: "M5 3.5v6.5a5 5 0 0 0 10 0V3.5M5 7h3M12 7h3M8 3.5V10a2 2 0 0 0 4 0V3.5",
+    link: "M8.5 11.5a3.2 3.2 0 0 0 4.6 0l2.4-2.4a3.2 3.2 0 0 0-4.6-4.6l-.8.8M11.5 8.5a3.2 3.2 0 0 0-4.6 0l-2.4 2.4a3.2 3.2 0 0 0 4.6 4.6l.8-.8",
+    scrub: "M10 3v14M7 3h6M3.5 8h3.5v4H3.5ZM13 8h3.5v4H13Z",
     plus: "M10 5v10M5 10h10"
   };
   function Glyph({ name }) {
@@ -24441,6 +24565,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     const [narrow, setNarrow] = (0, import_react25.useState)("sub");
     const [picked, setPicked] = (0, import_react25.useState)(void 0);
     const [peaks, setPeaks] = (0, import_react25.useState)({});
+    const [scrub, setScrub] = (0, import_react25.useState)(scrubStored);
     const state = editor.state;
     const cues = editor.doc.museCues ?? [];
     const stateRef = (0, import_react25.useRef)(state);
@@ -24511,9 +24636,10 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         }, () => void 0);
       }
     }, [state.items]);
+    const paintRef = (0, import_react25.useRef)(() => void 0);
     (0, import_react25.useEffect)(() => {
-      const show = (event) => {
-        const timelineMs = event.detail.frame * 1e3 / FPS;
+      const paint = (frame) => {
+        const timelineMs = frame * 1e3 / FPS;
         const ms = closedAt(stateRef.current, timelineMs);
         const hit = placed.find((cue) => ms >= cue.startMs && ms < cue.endMs);
         if (line.current !== null) line.current.textContent = hit?.text ?? "";
@@ -24534,6 +24660,13 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
           const to = mark.dataset["to"];
           mark.hidden = ms < Number(mark.dataset["from"]) || to !== void 0 && to !== "" && ms >= Number(to);
         }
+        return timelineMs;
+      };
+      paintRef.current = (frame) => {
+        paint(frame);
+      };
+      const show = (event) => {
+        const timelineMs = paint(event.detail.frame);
         mix.follow(timelineMs, player.isPlaying());
         setNow((previous) => Math.abs(previous - timelineMs) >= 100 ? timelineMs : previous);
       };
@@ -24806,6 +24939,15 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         cite(selected === void 0);
       }
     });
+    const magnet = state.museMagnet;
+    const setMagnet = (next) => {
+      commands.applyState({ ...state, museMagnet: next });
+    };
+    const peek = (frame) => {
+      if (!scrub || player.isPlaying()) return;
+      player.peek(frame);
+      paintRef.current(frame ?? player.getCurrentFrame());
+    };
     const split = () => {
       const target = pictures.find((item) => framesOf(now) > item.startFrame && framesOf(now) < item.startFrame + item.durationInFrames);
       if (target !== void 0) commands.splitItem(target.id, framesOf(now));
@@ -25067,6 +25209,54 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
           ] }, chip.key))
         ] }),
         /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ec-gap" }),
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { className: "ec-switches", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            "button",
+            {
+              type: "button",
+              className: "ec-switch",
+              "aria-pressed": magnet !== void 0,
+              "aria-label": t2("Main track magnet"),
+              title: t2("Main track magnet"),
+              onClick: () => {
+                setMagnet(magnet === void 0 ? MAGNET : void 0);
+              },
+              children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "magnet" })
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            "button",
+            {
+              type: "button",
+              className: "ec-switch",
+              "aria-pressed": magnet?.linked === true,
+              disabled: magnet === void 0,
+              "aria-label": t2("Linked clips"),
+              title: t2("Linked clips"),
+              onClick: () => {
+                if (magnet !== void 0) setMagnet({ ...magnet, linked: !magnet.linked });
+              },
+              children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "link" })
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            "button",
+            {
+              type: "button",
+              className: "ec-switch",
+              "aria-pressed": scrub,
+              "aria-label": t2("Preview line"),
+              title: t2("Preview line"),
+              onClick: () => {
+                const next = !scrub;
+                if (!next) peek(null);
+                setScrub(next);
+                storeScrub(next);
+              },
+              children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "scrub" })
+            }
+          )
+        ] }),
         /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("button", { type: "button", className: "ec-icon", "aria-label": t2("Split at the playhead"), title: t2("Split at the playhead"), onClick: split, children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "split" }) }),
         /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
           "button",
@@ -25113,6 +25303,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
             peaksOf: (src) => peaks[src],
             seek,
             labels: { watermark: t2("Watermark"), gap: t2("Joined when exported") },
+            picked,
             pickText: (id2) => {
               setPicked(id2);
               setNarrow("sub");
@@ -25122,7 +25313,8 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
             },
             dragText
           }),
-          museTrackOverlay: gapOverlay(state, t2("Joined when exported"))
+          museTrackOverlay: gapOverlay(state, t2("Joined when exported")),
+          onHoverPreviewFrameChange: peek
         }
       ) })
     ] });

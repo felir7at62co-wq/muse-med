@@ -1,6 +1,6 @@
 /** Main-process ownership and fixed isolation policy for Sidebar webview guests. */
 import { randomUUID } from 'node:crypto'
-import { session, type BrowserWindow, type Session, type WebContents } from 'electron'
+import { session, shell, type BrowserWindow, type Session, type WebContents } from 'electron'
 import type {
   DesktopBrowserLeaseId,
   DesktopBrowserOpenRequest,
@@ -13,6 +13,22 @@ import { DesktopDouyinData } from './douyin-data.ts'
 import type { DouyinDesktopRequest, DouyinDesktopResult, DouyinDesktopDataRequest, DouyinDesktopDataResult } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 import { douyinStorageNavigation, douyinStoragePartition } from './douyin-storage.ts'
 
+/** Workspace key of browser leases that show the team web console signed in as the person. */
+export const MUSE_CONSOLE_BROWSER_WORKSPACE = 'muse-console'
+
+/** The gateway session cookie; its `__Host-` prefix requires Secure, Path=/ and no Domain. */
+const MUSE_CONSOLE_COOKIE = '__Host-muse'
+
+/** The person's console login as the Host reports it; never reaches a renderer. */
+export interface DesktopMuseConsoleSession {
+  /** Gateway origin the console pages are served from. */
+  readonly origin: string
+  /** Value of the gateway session cookie. */
+  readonly token: string
+}
+
+const sameOrigin = (value: string, origin: string): boolean => URL.canParse(value) && new URL(value).origin === origin
+
 interface GuestLease {
   readonly owner: WebContents
   readonly partition: string
@@ -22,12 +38,23 @@ interface GuestLease {
   readonly workspace: string
   readonly sessionId: string | undefined
   readonly douyin: boolean
+  /** Console leases only: the one origin their main frame may show. */
+  readonly consoleOrigin?: string
 }
 
 /** Owns workspace storage partitions independently from individual tab guests. */
 export class DesktopBrowserGuests {
   private readonly partitions = new Map<string, string>()
   private readonly leases = new Map<DesktopBrowserLeaseId, GuestLease>()
+  private consoleSession: DesktopMuseConsoleSession | null = null
+  /** Last known gateway origin; the console partition's main frames stay on it. */
+  private consoleOrigin: string | undefined
+  /** In-memory partition shared by console leases in this process, created on first console acquire. */
+  private consolePartition: string | undefined
+  /** Origin whose cookie the console partition currently holds. */
+  private consoleCookieOrigin: string | undefined
+  /** Serialized cookie writes; always settles. */
+  private consoleCookieWrites: Promise<void> = Promise.resolve()
   private readonly taskGuests = new DesktopDouyinTaskGuests(
     (workspace, url) => this.storagePartition(workspace, url),
     url => this.allowedNavigation(url),
@@ -62,11 +89,13 @@ export class DesktopBrowserGuests {
 
   /**
    * Reserve one guest; official Douyin tabs retain workspace login across restarts.
+   * {@link MUSE_CONSOLE_BROWSER_WORKSPACE} leases share one in-memory partition pinned to the console origin.
    * @param owner - authenticated primary application WebContents.
    * @param workspace - workspace identity received over IPC.
    * @param sessionId - owning Session identity.
    * @param initialUrl - requested first page; only official video pages select persistent storage.
    * @returns opaque lease and the partition approved for it.
+   * @throws {Error} When the identities are malformed, or a console lease is requested while signed out or for another origin.
    */
   acquire(
     owner: WebContents,
@@ -81,6 +110,7 @@ export class DesktopBrowserGuests {
       throw new Error('Invalid browser Session')
     if (initialUrl !== undefined && (typeof initialUrl !== 'string' || initialUrl.length > 8192))
       throw new Error('Invalid initial browser URL')
+    if (workspace === MUSE_CONSOLE_BROWSER_WORKSPACE) return this.acquireConsole(owner, sessionId, initialUrl)
     const persistent = douyinStoragePartition(workspace, initialUrl)
     const partition = this.storagePartition(workspace, initialUrl)
     const lease = randomUUID() as DesktopBrowserLeaseId
@@ -93,6 +123,69 @@ export class DesktopBrowserGuests {
       douyin: persistent !== undefined,
     })
     return { lease, partition }
+  }
+
+  /**
+   * Reserve one guest as {@link acquire} does; console reservations resolve once the partition holds the current login.
+   * @param owner - authenticated primary application WebContents.
+   * @param workspace - workspace identity received over IPC.
+   * @param sessionId - owning Session identity.
+   * @param initialUrl - requested first page; console leases require one on the console origin when given.
+   * @returns opaque lease and the partition approved for it.
+   */
+  async reserve(owner: WebContents, workspace: unknown, sessionId?: unknown, initialUrl?: unknown): Promise<DesktopBrowserReservation> {
+    const reservation = this.acquire(owner, workspace, sessionId, initialUrl)
+    if (workspace === MUSE_CONSOLE_BROWSER_WORKSPACE) await this.consoleCookieWrites
+    return reservation
+  }
+
+  /**
+   * Record the person's console login; an existing console partition gains, replaces or loses the cookie.
+   * @param next - Login from the Host, or null when signed out or the Host ended.
+   */
+  setMuseConsoleSession(next: DesktopMuseConsoleSession | null): void {
+    this.consoleSession = next
+    if (next !== null) this.consoleOrigin = next.origin
+    if (this.consolePartition !== undefined) this.writeConsoleCookie(this.consolePartition)
+  }
+
+  private acquireConsole(owner: WebContents, sessionId: string | undefined, initialUrl: string | undefined): DesktopBrowserReservation {
+    const origin = this.consoleSession?.origin
+    if (origin === undefined) throw new Error('desktop browser: the Muse console is not signed in')
+    if (initialUrl !== undefined && !sameOrigin(initialUrl, origin))
+      throw new Error('desktop browser: console pages must stay on the console origin')
+    let partition = this.consolePartition
+    if (partition === undefined) {
+      partition = `muse-console-${randomUUID()}`
+      this.configureSession(session.fromPartition(partition), true)
+      this.consolePartition = partition
+      this.writeConsoleCookie(partition)
+    }
+    const lease = randomUUID() as DesktopBrowserLeaseId
+    this.leases.set(lease, {
+      owner, partition, attached: false, workspace: MUSE_CONSOLE_BROWSER_WORKSPACE, sessionId, douyin: false, consoleOrigin: origin,
+    })
+    return { lease, partition }
+  }
+
+  /** Queue the console partition's cookie update to the login known when the write runs. */
+  private writeConsoleCookie(partition: string): void {
+    this.consoleCookieWrites = this.consoleCookieWrites.then(async () => {
+      const cookies = session.fromPartition(partition).cookies
+      const next = this.consoleSession
+      const held = this.consoleCookieOrigin
+      if (held !== undefined && held !== next?.origin) {
+        await cookies.remove(held, MUSE_CONSOLE_COOKIE)
+        this.consoleCookieOrigin = undefined
+      }
+      if (next === null) return
+      await cookies.set({
+        url: next.origin, name: MUSE_CONSOLE_COOKIE, value: next.token, secure: true, httpOnly: true, sameSite: 'strict', path: '/',
+      })
+      this.consoleCookieOrigin = next.origin
+    }).catch(() => {
+      console.warn('desktop browser: the console login could not be updated')
+    })
   }
 
   /**
@@ -161,6 +254,14 @@ export class DesktopBrowserGuests {
         this.downloads.attached({ lease: id, owner, guest, workspace: lease.workspace, sessionId: lease.sessionId })
         this.observations.attached({ lease: id, owner, guest, workspace: lease.workspace, sessionId: lease.sessionId })
         attachedLease = id
+        // Escape inside a console page reaches the chat too, where it leaves the card's full screen; the page still gets the key.
+        if (lease.consoleOrigin !== undefined) {
+          guest.on('before-input-event', (_event, input) => {
+            if (input.type === 'keyDown' && input.key === 'Escape' && !input.alt && !input.control && !input.meta && !input.shift && !owner.isDestroyed()) {
+              owner.send(DESKTOP_IPC.browserEscape, { lease: id })
+            }
+          })
+        }
         lease.releaseInput = attachInput(guest, id)
         guest.once('destroyed', () => {
           this.downloads.released(id)
@@ -179,6 +280,10 @@ export class DesktopBrowserGuests {
           postBody === undefined &&
           this.allowedNavigation(url)
         ) {
+          if (lease.consoleOrigin !== undefined && !sameOrigin(url, lease.consoleOrigin)) {
+            void shell.openExternal(new URL(url).href)
+            return { action: 'deny' }
+          }
           const request: DesktopBrowserOpenRequest = { lease: attachedLease, url: new URL(url).href }
           owner.send(DESKTOP_IPC.browserOpenRequested, request)
         }
@@ -186,6 +291,11 @@ export class DesktopBrowserGuests {
       })
       guest.on('will-frame-navigate', (event) => {
         const lease = attachedLease === undefined ? undefined : this.leases.get(attachedLease)
+        if (event.isMainFrame && lease?.consoleOrigin !== undefined && !sameOrigin(event.url, lease.consoleOrigin)) {
+          event.preventDefault()
+          if (this.allowedNavigation(event.url)) void shell.openExternal(new URL(event.url).href)
+          return
+        }
         if (
           event.isMainFrame &&
           (!this.allowedNavigation(event.url) || (lease?.douyin && !douyinStorageNavigation(event.url)))
@@ -194,7 +304,8 @@ export class DesktopBrowserGuests {
       })
       guest.on('will-redirect', (event, url, _inPlace, mainFrame) => {
         const lease = attachedLease === undefined ? undefined : this.leases.get(attachedLease)
-        if (mainFrame && (!this.allowedNavigation(url) || (lease?.douyin && !douyinStorageNavigation(url))))
+        if (mainFrame && (!this.allowedNavigation(url) || (lease?.douyin && !douyinStorageNavigation(url))
+          || (lease?.consoleOrigin !== undefined && !sameOrigin(url, lease.consoleOrigin))))
           event.preventDefault()
       })
       guest.on('will-attach-webview', (event) => {
@@ -232,7 +343,11 @@ export class DesktopBrowserGuests {
     return partition
   }
 
-  private configureSession(browserSession: Session): void {
+  /**
+   * @param browserSession - partition session to harden.
+   * @param consolePinned - the console partition, whose main-frame requests stay on the console origin, including programmatic loads.
+   */
+  private configureSession(browserSession: Session, consolePinned = false): void {
     browserSession.setPermissionRequestHandler((_contents, _permission, callback) => {
       callback(false)
     })
@@ -252,6 +367,7 @@ export class DesktopBrowserGuests {
       const network = ['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol)
       const denied = network
         ? url.username !== '' || url.password !== '' || this.isApplicationHost(url)
+          || (consolePinned && details.resourceType === 'mainFrame' && url.origin !== this.consoleOrigin)
         : !['about:', 'data:', 'blob:'].includes(url.protocol)
       if (denied) {
         callback({ cancel: true })

@@ -66,6 +66,9 @@ const EN = {
   Medium: 'Medium',
   Large: 'Large',
   'Joined when exported': 'Joined when exported',
+  'Main track magnet': 'Main track magnet',
+  'Linked clips': 'Linked clips',
+  'Preview line': 'Preview line',
 } as const
 
 /** A text key of the card. */
@@ -131,6 +134,9 @@ const ZH: Readonly<Record<CopyKey, string>> = {
   Medium: '中',
   Large: '大',
   'Joined when exported': '导出时会合上',
+  'Main track magnet': '主轨磁吸',
+  'Linked clips': '联动',
+  'Preview line': '预览轴',
 }
 
 /** A function that gives the card's text in one language. */
