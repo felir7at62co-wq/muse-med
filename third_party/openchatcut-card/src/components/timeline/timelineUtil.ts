@@ -8,8 +8,8 @@ import {
   TIMELINE_RULER_HEIGHT,
 } from '../../../shared/timeline-geometry';
 
-/** sticky track-head column (Muse: the card shows no track heads, so it is a margin; upstream is 212) */
-export const HEADER_W = 16;
+/** sticky track-head column (Muse: the card shows only a lane icon there; upstream is 212) */
+export const HEADER_W = 30;
 export const MIN_ROW = 34;
 export const RULER_H = TIMELINE_RULER_HEIGHT;
 /** Equal-height tracks without per-row duck controls. */

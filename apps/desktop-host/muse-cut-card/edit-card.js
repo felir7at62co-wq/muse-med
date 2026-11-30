@@ -59,7 +59,7 @@ var EditCard = (() => {
       var p = /* @__PURE__ */ Symbol.for("react.fragment");
       var q = /* @__PURE__ */ Symbol.for("react.strict_mode");
       var r = /* @__PURE__ */ Symbol.for("react.profiler");
-      var t = /* @__PURE__ */ Symbol.for("react.provider");
+      var t2 = /* @__PURE__ */ Symbol.for("react.provider");
       var u = /* @__PURE__ */ Symbol.for("react.context");
       var v = /* @__PURE__ */ Symbol.for("react.forward_ref");
       var w = /* @__PURE__ */ Symbol.for("react.suspense");
@@ -134,7 +134,7 @@ var EditCard = (() => {
           return b[a2];
         });
       }
-      var P = /\/+/g;
+      var P2 = /\/+/g;
       function Q(a, b) {
         return "object" === typeof a && null !== a && null != a.key ? escape("" + a.key) : b.toString(36);
       }
@@ -155,9 +155,9 @@ var EditCard = (() => {
                 h = true;
             }
         }
-        if (h) return h = a, c = c(h), a = "" === d ? "." + Q(h, 0) : d, I(c) ? (e = "", null != a && (e = a.replace(P, "$&/") + "/"), R(c, b, e, "", function(a2) {
+        if (h) return h = a, c = c(h), a = "" === d ? "." + Q(h, 0) : d, I(c) ? (e = "", null != a && (e = a.replace(P2, "$&/") + "/"), R(c, b, e, "", function(a2) {
           return a2;
-        })) : null != c && (O(c) && (c = N(c, e + (!c.key || h && h.key === c.key ? "" : ("" + c.key).replace(P, "$&/") + "/") + a)), b.push(c)), 1;
+        })) : null != c && (O(c) && (c = N(c, e + (!c.key || h && h.key === c.key ? "" : ("" + c.key).replace(P2, "$&/") + "/") + a)), b.push(c)), 1;
         h = 0;
         d = "" === d ? "." : d + ":";
         if (I(a)) for (var g = 0; g < a.length; g++) {
@@ -243,7 +243,7 @@ var EditCard = (() => {
       };
       exports.createContext = function(a) {
         a = { $$typeof: u, _currentValue: a, _currentValue2: a, _threadCount: 0, Provider: null, Consumer: null, _defaultValue: null, _globalName: null };
-        a.Provider = { $$typeof: t, _context: a };
+        a.Provider = { $$typeof: t2, _context: a };
         return a.Consumer = a;
       };
       exports.createElement = M;
@@ -386,7 +386,7 @@ var EditCard = (() => {
       var p;
       var q;
       var r = [];
-      var t = [];
+      var t2 = [];
       var u = 1;
       var v = null;
       var y = 3;
@@ -398,11 +398,11 @@ var EditCard = (() => {
       var F = "undefined" !== typeof setImmediate ? setImmediate : null;
       "undefined" !== typeof navigator && void 0 !== navigator.scheduling && void 0 !== navigator.scheduling.isInputPending && navigator.scheduling.isInputPending.bind(navigator.scheduling);
       function G(a) {
-        for (var b = h(t); null !== b; ) {
-          if (null === b.callback) k(t);
-          else if (b.startTime <= a) k(t), b.sortIndex = b.expirationTime, f(r, b);
+        for (var b = h(t2); null !== b; ) {
+          if (null === b.callback) k(t2);
+          else if (b.startTime <= a) k(t2), b.sortIndex = b.expirationTime, f(r, b);
           else break;
-          b = h(t);
+          b = h(t2);
         }
       }
       function H(a) {
@@ -410,7 +410,7 @@ var EditCard = (() => {
         G(a);
         if (!A) if (null !== h(r)) A = true, I(J);
         else {
-          var b = h(t);
+          var b = h(t2);
           null !== b && K(H, b.startTime - a);
         }
       }
@@ -435,7 +435,7 @@ var EditCard = (() => {
           }
           if (null !== v) var w = true;
           else {
-            var m = h(t);
+            var m = h(t2);
             null !== m && K(H, m.startTime - b);
             w = false;
           }
@@ -447,10 +447,10 @@ var EditCard = (() => {
       var N = false;
       var O = null;
       var L = -1;
-      var P = 5;
+      var P2 = 5;
       var Q = -1;
       function M() {
-        return exports.unstable_now() - Q < P ? false : true;
+        return exports.unstable_now() - Q < P2 ? false : true;
       }
       function R() {
         if (null !== O) {
@@ -501,7 +501,7 @@ var EditCard = (() => {
         A || z || (A = true, I(J));
       };
       exports.unstable_forceFrameRate = function(a) {
-        0 > a || 125 < a ? console.error("forceFrameRate takes a positive int between 0 and 125, forcing frame rates higher than 125 fps is not supported") : P = 0 < a ? Math.floor(1e3 / a) : 5;
+        0 > a || 125 < a ? console.error("forceFrameRate takes a positive int between 0 and 125, forcing frame rates higher than 125 fps is not supported") : P2 = 0 < a ? Math.floor(1e3 / a) : 5;
       };
       exports.unstable_getCurrentPriorityLevel = function() {
         return y;
@@ -571,7 +571,7 @@ var EditCard = (() => {
         }
         e = c + e;
         a = { id: u++, callback: b, priorityLevel: a, startTime: c, expirationTime: e, sortIndex: -1 };
-        c > d ? (a.sortIndex = c, f(t, a), null === h(r) && a === h(t) && (B ? (E(L), L = -1) : B = true, K(H, c - d))) : (a.sortIndex = e, f(r, a), A || z || (A = true, I(J)));
+        c > d ? (a.sortIndex = c, f(t2, a), null === h(r) && a === h(t2) && (B ? (E(L), L = -1) : B = true, K(H, c - d))) : (a.sortIndex = e, f(r, a), A || z || (A = true, I(J)));
         return a;
       };
       exports.unstable_shouldYield = M;
@@ -1780,14 +1780,14 @@ var EditCard = (() => {
       function fd(a, b, c, d) {
         if (dd) {
           var e = Yc(a, b, c, d);
-          if (null === e) hd(a, b, d, id, c), Sc(a, d);
+          if (null === e) hd(a, b, d, id2, c), Sc(a, d);
           else if (Uc(e, a, b, c, d)) d.stopPropagation();
           else if (Sc(a, d), b & 4 && -1 < Rc.indexOf(a)) {
             for (; null !== e; ) {
               var f = Cb(e);
               null !== f && Ec(f);
               f = Yc(a, b, c, d);
-              null === f && hd(a, b, d, id, c);
+              null === f && hd(a, b, d, id2, c);
               if (f === e) break;
               e = f;
             }
@@ -1795,9 +1795,9 @@ var EditCard = (() => {
           } else hd(a, b, d, null, c);
         }
       }
-      var id = null;
+      var id2 = null;
       function Yc(a, b, c, d) {
-        id = null;
+        id2 = null;
         a = xb(d);
         a = Wc(a);
         if (null !== a) if (b = Vb(a), null === b) a = null;
@@ -1809,7 +1809,7 @@ var EditCard = (() => {
           if (b.stateNode.current.memoizedState.isDehydrated) return 3 === b.tag ? b.stateNode.containerInfo : null;
           a = null;
         } else b !== a && (a = null);
-        id = a;
+        id2 = a;
         return null;
       }
       function jd(a) {
@@ -2521,16 +2521,16 @@ var EditCard = (() => {
                 case "pointerup":
                   k2 = Td;
               }
-              var t = 0 !== (b & 4), J = !t && "scroll" === a, x = t ? null !== h2 ? h2 + "Capture" : null : h2;
-              t = [];
+              var t2 = 0 !== (b & 4), J = !t2 && "scroll" === a, x = t2 ? null !== h2 ? h2 + "Capture" : null : h2;
+              t2 = [];
               for (var w = d2, u; null !== w; ) {
                 u = w;
                 var F = u.stateNode;
-                5 === u.tag && null !== F && (u = F, null !== x && (F = Kb(w, x), null != F && t.push(tf(w, F, u))));
+                5 === u.tag && null !== F && (u = F, null !== x && (F = Kb(w, x), null != F && t2.push(tf(w, F, u))));
                 if (J) break;
                 w = w.return;
               }
-              0 < t.length && (h2 = new k2(h2, n, null, c, e2), g2.push({ event: h2, listeners: t }));
+              0 < t2.length && (h2 = new k2(h2, n, null, c, e2), g2.push({ event: h2, listeners: t2 }));
             }
           }
           if (0 === (b & 7)) {
@@ -2544,38 +2544,38 @@ var EditCard = (() => {
                   if (n = c.relatedTarget || c.toElement, k2 = d2, n = n ? Wc(n) : null, null !== n && (J = Vb(n), n !== J || 5 !== n.tag && 6 !== n.tag)) n = null;
                 } else k2 = null, n = d2;
                 if (k2 !== n) {
-                  t = Bd;
+                  t2 = Bd;
                   F = "onMouseLeave";
                   x = "onMouseEnter";
                   w = "mouse";
-                  if ("pointerout" === a || "pointerover" === a) t = Td, F = "onPointerLeave", x = "onPointerEnter", w = "pointer";
+                  if ("pointerout" === a || "pointerover" === a) t2 = Td, F = "onPointerLeave", x = "onPointerEnter", w = "pointer";
                   J = null == k2 ? h2 : ue(k2);
                   u = null == n ? h2 : ue(n);
-                  h2 = new t(F, w + "leave", k2, c, e2);
+                  h2 = new t2(F, w + "leave", k2, c, e2);
                   h2.target = J;
                   h2.relatedTarget = u;
                   F = null;
-                  Wc(e2) === d2 && (t = new t(x, w + "enter", n, c, e2), t.target = u, t.relatedTarget = J, F = t);
+                  Wc(e2) === d2 && (t2 = new t2(x, w + "enter", n, c, e2), t2.target = u, t2.relatedTarget = J, F = t2);
                   J = F;
                   if (k2 && n) b: {
-                    t = k2;
+                    t2 = k2;
                     x = n;
                     w = 0;
-                    for (u = t; u; u = vf(u)) w++;
+                    for (u = t2; u; u = vf(u)) w++;
                     u = 0;
                     for (F = x; F; F = vf(F)) u++;
-                    for (; 0 < w - u; ) t = vf(t), w--;
+                    for (; 0 < w - u; ) t2 = vf(t2), w--;
                     for (; 0 < u - w; ) x = vf(x), u--;
                     for (; w--; ) {
-                      if (t === x || null !== x && t === x.alternate) break b;
-                      t = vf(t);
+                      if (t2 === x || null !== x && t2 === x.alternate) break b;
+                      t2 = vf(t2);
                       x = vf(x);
                     }
-                    t = null;
+                    t2 = null;
                   }
-                  else t = null;
-                  null !== k2 && wf(g2, h2, k2, t, false);
-                  null !== n && null !== J && wf(g2, J, n, t, true);
+                  else t2 = null;
+                  null !== k2 && wf(g2, h2, k2, t2, false);
+                  null !== n && null !== J && wf(g2, J, n, t2, true);
                 }
               }
             }
@@ -3181,22 +3181,22 @@ var EditCard = (() => {
           I && tg(e2, w);
           return l2;
         }
-        function t(e2, g2, h2, k2) {
+        function t2(e2, g2, h2, k2) {
           var l2 = Ka(h2);
           if ("function" !== typeof l2) throw Error(p(150));
           h2 = l2.call(h2);
           if (null == h2) throw Error(p(151));
           for (var u = l2 = null, m2 = g2, w = g2 = 0, x = null, n2 = h2.next(); null !== m2 && !n2.done; w++, n2 = h2.next()) {
             m2.index > w ? (x = m2, m2 = null) : x = m2.sibling;
-            var t2 = r(e2, m2, n2.value, k2);
-            if (null === t2) {
+            var t3 = r(e2, m2, n2.value, k2);
+            if (null === t3) {
               null === m2 && (m2 = x);
               break;
             }
-            a && m2 && null === t2.alternate && b(e2, m2);
-            g2 = f(t2, g2, w);
-            null === u ? l2 = t2 : u.sibling = t2;
-            u = t2;
+            a && m2 && null === t3.alternate && b(e2, m2);
+            g2 = f(t3, g2, w);
+            null === u ? l2 = t3 : u.sibling = t3;
+            u = t3;
             m2 = x;
           }
           if (n2.done) return c(
@@ -3273,7 +3273,7 @@ var EditCard = (() => {
                 return l2 = f2._init, J(a2, d2, l2(f2._payload), h2);
             }
             if (eb(f2)) return n(a2, d2, f2, h2);
-            if (Ka(f2)) return t(a2, d2, f2, h2);
+            if (Ka(f2)) return t2(a2, d2, f2, h2);
             Mg(a2, f2);
           }
           return "string" === typeof f2 && "" !== f2 || "number" === typeof f2 ? (f2 = "" + f2, null !== d2 && 6 === d2.tag ? (c(a2, d2.sibling), d2 = e(d2, f2), d2.return = a2, a2 = d2) : (c(a2, d2), d2 = Qg(f2, a2.mode, h2), d2.return = a2, a2 = d2), g(a2)) : c(a2, d2);
@@ -3422,12 +3422,12 @@ var EditCard = (() => {
                 next: null
               });
               a: {
-                var n = a, t = h;
+                var n = a, t2 = h;
                 r = b;
                 y = c;
-                switch (t.tag) {
+                switch (t2.tag) {
                   case 1:
-                    n = t.payload;
+                    n = t2.payload;
                     if ("function" === typeof n) {
                       q = n.call(y, q, r);
                       break a;
@@ -3437,7 +3437,7 @@ var EditCard = (() => {
                   case 3:
                     n.flags = n.flags & -65537 | 128;
                   case 0:
-                    n = t.payload;
+                    n = t2.payload;
                     r = "function" === typeof n ? n.call(y, q, r) : n;
                     if (null === r || void 0 === r) break a;
                     q = A({}, q, r);
@@ -3557,7 +3557,7 @@ var EditCard = (() => {
       var Jh = false;
       var Kh = 0;
       var Lh = 0;
-      function P() {
+      function P2() {
         throw Error(p(321));
       }
       function Mh(a, b) {
@@ -3888,7 +3888,7 @@ var EditCard = (() => {
           Cc(a, c);
         }
       }
-      var Rh = { readContext: eh, useCallback: P, useContext: P, useEffect: P, useImperativeHandle: P, useInsertionEffect: P, useLayoutEffect: P, useMemo: P, useReducer: P, useRef: P, useState: P, useDebugValue: P, useDeferredValue: P, useTransition: P, useMutableSource: P, useSyncExternalStore: P, useId: P, unstable_isNewReconciler: false };
+      var Rh = { readContext: eh, useCallback: P2, useContext: P2, useEffect: P2, useImperativeHandle: P2, useInsertionEffect: P2, useLayoutEffect: P2, useMemo: P2, useReducer: P2, useRef: P2, useState: P2, useDebugValue: P2, useDeferredValue: P2, useTransition: P2, useMutableSource: P2, useSyncExternalStore: P2, useId: P2, unstable_isNewReconciler: false };
       var Oh = { readContext: eh, useCallback: function(a, b) {
         Th().memoizedState = [a, void 0 === b ? null : b];
         return a;
@@ -5124,7 +5124,7 @@ var EditCard = (() => {
                 break;
               case 1:
                 if (null !== n) {
-                  var t = n.memoizedProps, J = n.memoizedState, x = b.stateNode, w = x.getSnapshotBeforeUpdate(b.elementType === b.type ? t : Ci(b.type, t), J);
+                  var t2 = n.memoizedProps, J = n.memoizedState, x = b.stateNode, w = x.getSnapshotBeforeUpdate(b.elementType === b.type ? t2 : Ci(b.type, t2), J);
                   x.__reactInternalSnapshotBeforeUpdate = w;
                 }
                 break;
@@ -5368,13 +5368,13 @@ var EditCard = (() => {
             if (d & 4) {
               try {
                 Pj(3, a, a.return), Qj(3, a);
-              } catch (t) {
-                W(a, a.return, t);
+              } catch (t2) {
+                W(a, a.return, t2);
               }
               try {
                 Pj(5, a, a.return);
-              } catch (t) {
-                W(a, a.return, t);
+              } catch (t2) {
+                W(a, a.return, t2);
               }
             }
             break;
@@ -5391,8 +5391,8 @@ var EditCard = (() => {
               var e = a.stateNode;
               try {
                 ob(e, "");
-              } catch (t) {
-                W(a, a.return, t);
+              } catch (t2) {
+                W(a, a.return, t2);
               }
             }
             if (d & 4 && (e = a.stateNode, null != e)) {
@@ -5425,8 +5425,8 @@ var EditCard = (() => {
                     ) : fb(e, !!f.multiple, f.multiple ? [] : "", false));
                 }
                 e[Pf] = f;
-              } catch (t) {
-                W(a, a.return, t);
+              } catch (t2) {
+                W(a, a.return, t2);
               }
             }
             break;
@@ -5439,8 +5439,8 @@ var EditCard = (() => {
               f = a.memoizedProps;
               try {
                 e.nodeValue = f;
-              } catch (t) {
-                W(a, a.return, t);
+              } catch (t2) {
+                W(a, a.return, t2);
               }
             }
             break;
@@ -5449,8 +5449,8 @@ var EditCard = (() => {
             ek(a);
             if (d & 4 && null !== c && c.memoizedState.isDehydrated) try {
               bd(b.containerInfo);
-            } catch (t) {
-              W(a, a.return, t);
+            } catch (t2) {
+              W(a, a.return, t2);
             }
             break;
           case 4:
@@ -5489,8 +5489,8 @@ var EditCard = (() => {
                         c = r.return;
                         try {
                           b = d, n.props = b.memoizedProps, n.state = b.memoizedState, n.componentWillUnmount();
-                        } catch (t) {
-                          W(d, c, t);
+                        } catch (t2) {
+                          W(d, c, t2);
                         }
                       }
                       break;
@@ -5513,15 +5513,15 @@ var EditCard = (() => {
                     m = q;
                     try {
                       e = q.stateNode, l ? (f = e.style, "function" === typeof f.setProperty ? f.setProperty("display", "none", "important") : f.display = "none") : (h = q.stateNode, k = q.memoizedProps.style, g = void 0 !== k && null !== k && k.hasOwnProperty("display") ? k.display : null, h.style.display = rb("display", g));
-                    } catch (t) {
-                      W(a, a.return, t);
+                    } catch (t2) {
+                      W(a, a.return, t2);
                     }
                   }
                 } else if (6 === q.tag) {
                   if (null === m) try {
                     q.stateNode.nodeValue = l ? "" : q.memoizedProps;
-                  } catch (t) {
-                    W(a, a.return, t);
+                  } catch (t2) {
+                    W(a, a.return, t2);
                   }
                 } else if ((22 !== q.tag && 23 !== q.tag || null === q.memoizedState || q === a) && null !== q.child) {
                   q.child.return = q;
@@ -6153,9 +6153,9 @@ var EditCard = (() => {
                   k = l;
                   var n = b.updateQueue;
                   if (null === n) {
-                    var t = /* @__PURE__ */ new Set();
-                    t.add(k);
-                    b.updateQueue = t;
+                    var t2 = /* @__PURE__ */ new Set();
+                    t2.add(k);
+                    b.updateQueue = t2;
                   } else n.add(k);
                   break a;
                 } else {
@@ -6400,14 +6400,14 @@ var EditCard = (() => {
                     }
                     var n = f.alternate;
                     if (null !== n) {
-                      var t = n.child;
-                      if (null !== t) {
+                      var t2 = n.child;
+                      if (null !== t2) {
                         n.child = null;
                         do {
-                          var J = t.sibling;
-                          t.sibling = null;
-                          t = J;
-                        } while (null !== t);
+                          var J = t2.sibling;
+                          t2.sibling = null;
+                          t2 = J;
+                        } while (null !== t2);
                       }
                     }
                     V = f;
@@ -7315,9 +7315,231 @@ var EditCard = (() => {
   init_define_import_meta_env();
   var import_client = __toESM(require_client(), 1);
 
+  // third_party/openchatcut-card/src/skins.ts
+  init_define_import_meta_env();
+  var GRAPHITE = {
+    bg: "#101010",
+    inset: "#141414",
+    panel: "#181818",
+    panelAlt: "#212121",
+    hover: "#2c2c2c",
+    border: "#363636",
+    borderLight: "#4a4a4a",
+    text: "#e2e2e2",
+    textMuted: "#b0b0b0",
+    textDim: "#808080",
+    textStrong: "#ffffff",
+    accent: "#dc7036",
+    accentDeep: "#c45c26",
+    accentRgb: "220,112,54",
+    onAccent: "#ffffff",
+    inkRgb: "255,255,255",
+    shadowRgb: "0,0,0",
+    colorScheme: "dark",
+    gold: "#e6ac42",
+    select: "#3b82f6",
+    success: "#3fae6a",
+    danger: "#e06c60",
+    tlTrack: "#25262b",
+    tlSidePanel: "#202126",
+    trackVideo: "#3b4bd8",
+    trackAudioA1: "#e8993f",
+    trackAudioA2: "#3fae6a",
+    trackCaption: "#b05bd3",
+    clipVideo: "#2d7fb5",
+    clipAudio: "#2f9e5a",
+    clipMg: "#c14d86",
+    clipText: "#c8912f"
+  };
+  var SKINS = [
+    { id: "graphite", nameZh: "\u77F3\u58A8", tokens: GRAPHITE },
+    {
+      id: "midnight",
+      nameZh: "\u58A8\u9ED1",
+      tokens: {
+        ...GRAPHITE,
+        bg: "#000000",
+        inset: "#070707",
+        panel: "#0b0b0b",
+        panelAlt: "#161616",
+        hover: "#212121",
+        border: "#282828",
+        borderLight: "#3d3d3d",
+        text: "#e6e6e6",
+        textMuted: "#ababab",
+        textDim: "#7d7d7d",
+        tlTrack: "#131417",
+        tlSidePanel: "#0e0f11"
+      }
+    },
+    // Catppuccin Mocha:crust/mantle/base/surface level,accent = peach color (warm tone)
+    {
+      id: "mocha",
+      nameZh: "\u6469\u5361",
+      tokens: {
+        ...GRAPHITE,
+        bg: "#11111b",
+        inset: "#181825",
+        panel: "#1e1e2e",
+        panelAlt: "#313244",
+        hover: "#45475a",
+        border: "#45475a",
+        borderLight: "#585b70",
+        text: "#cdd6f4",
+        textMuted: "#a6adc8",
+        textDim: "#868ba4",
+        textStrong: "#ffffff",
+        accent: "#fab387",
+        accentDeep: "#dc976b",
+        accentRgb: "250,179,135",
+        onAccent: "#11111b",
+        gold: "#f9e2af",
+        select: "#89b4fa",
+        success: "#a6e3a1",
+        danger: "#f38ba8",
+        tlTrack: "#242436",
+        tlSidePanel: "#1b1b2c"
+      }
+    },
+    // Nord: polar night level, accent = frost ice blue
+    {
+      id: "nord",
+      nameZh: "\u5317\u6781",
+      tokens: {
+        ...GRAPHITE,
+        bg: "#252b37",
+        inset: "#2a2f3b",
+        panel: "#2e3440",
+        panelAlt: "#3b4252",
+        hover: "#434c5e",
+        border: "#4c566a",
+        borderLight: "#626d81",
+        text: "#eceff4",
+        textMuted: "#d8dee9",
+        textDim: "#919cb3",
+        textStrong: "#ffffff",
+        accent: "#88c0d0",
+        accentDeep: "#5e81ac",
+        accentRgb: "136,192,208",
+        onAccent: "#2e3440",
+        gold: "#ebcb8b",
+        select: "#81a1c1",
+        success: "#a3be8c",
+        danger: "#ef9aa2",
+        tlTrack: "#3d4557",
+        tlSidePanel: "#303745"
+      }
+    },
+    // Tokyo Night:night level (storm as card surface), accent = logo blue
+    {
+      id: "tokyo",
+      nameZh: "\u4E1C\u4EAC\u591C",
+      tokens: {
+        ...GRAPHITE,
+        bg: "#16161e",
+        inset: "#1a1a22",
+        panel: "#1a1b26",
+        panelAlt: "#24283b",
+        hover: "#292e42",
+        border: "#3b4261",
+        borderLight: "#545c7e",
+        text: "#c0caf5",
+        textMuted: "#a9b1d6",
+        textDim: "#7f86af",
+        textStrong: "#ffffff",
+        accent: "#7aa2f7",
+        accentDeep: "#3d59a1",
+        accentRgb: "122,162,247",
+        onAccent: "#16161e",
+        gold: "#e0af68",
+        select: "#7dcfff",
+        success: "#9ece6a",
+        danger: "#f7768e",
+        tlTrack: "#1f202e",
+        tlSidePanel: "#1c1d2a"
+      }
+    },
+    // Catppuccin Latte: official light color (blue-gray neutral, non-cream beige), accent = peach orange
+    {
+      id: "latte",
+      nameZh: "\u62FF\u94C1(\u6D45\u8272)",
+      tokens: {
+        ...GRAPHITE,
+        bg: "#dce0e8",
+        inset: "#d3d7df",
+        panel: "#eff1f5",
+        panelAlt: "#e6e9ef",
+        hover: "#d8dce4",
+        // Under light color, 0.5px thin lines need to be deeper to be readable: border=surface2, borderLight=overlay1 (official level)
+        border: "#acb0be",
+        borderLight: "#8c8fa1",
+        text: "#4c4f69",
+        textMuted: "#5c5f77",
+        textDim: "#62657b",
+        textStrong: "#282a42",
+        accent: "#fe640b",
+        accentDeep: "#e54c00",
+        accentRgb: "254,100,11",
+        onAccent: "#282a42",
+        inkRgb: "40,42,66",
+        colorScheme: "light",
+        gold: "#df8e1d",
+        select: "#1e66f5",
+        success: "#40a02b",
+        danger: "#b00020",
+        tlTrack: "#d8dde8",
+        tlSidePanel: "#e3e7ef"
+      }
+    }
+  ];
+  var STORAGE_KEY = "cc.skin";
+  var DEFAULT_SKIN = "graphite";
+  var kebab = (name) => name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+  function skinBlock(tokens) {
+    return Object.entries(tokens).map(([name, value]) => `  --cc-${kebab(name)}: ${value};`).join("\n");
+  }
+  function buildSkinsCss() {
+    const base = SKINS.find((s) => s.id === DEFAULT_SKIN) ?? SKINS[0];
+    const overrides = SKINS.filter((s) => s.id !== base.id).map((s) => `html[data-cc-skin='${s.id}'] {
+${skinBlock(s.tokens)}
+}`).join("\n");
+    return `:root {
+${skinBlock(base.tokens)}
+}
+${overrides}
+body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
+`;
+  }
+  function getSkin() {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved && SKINS.some((s) => s.id === saved)) return saved;
+    } catch {
+    }
+    return DEFAULT_SKIN;
+  }
+  function applySkin(id2) {
+    const skin = SKINS.some((s) => s.id === id2) ? id2 : DEFAULT_SKIN;
+    if (skin === DEFAULT_SKIN) delete document.documentElement.dataset.ccSkin;
+    else document.documentElement.dataset.ccSkin = skin;
+    try {
+      localStorage.setItem(STORAGE_KEY, skin);
+    } catch {
+    }
+  }
+  function initSkins() {
+    if (!document.getElementById("cc-skins")) {
+      const style = document.createElement("style");
+      style.id = "cc-skins";
+      style.textContent = buildSkinsCss();
+      document.head.appendChild(style);
+    }
+    applySkin(getSkin());
+  }
+
   // integrations/muse-cut/card/Card.tsx
   init_define_import_meta_env();
-  var import_react3 = __toESM(require_react());
+  var import_react25 = __toESM(require_react());
 
   // third_party/openchatcut-card/src/editor/store.ts
   init_define_import_meta_env();
@@ -7328,15 +7550,44 @@ var EditCard = (() => {
 
   // third_party/openchatcut-card/src/editor/aspectTypes.ts
   init_define_import_meta_env();
+  var ASPECT_PRESETS = [
+    { label: "16:9", width: 1920, height: 1080 },
+    { label: "9:16", width: 1080, height: 1920 },
+    { label: "1:1", width: 1080, height: 1080 },
+    { label: "4:3", width: 1440, height: 1080 },
+    { label: "3:4", width: 1080, height: 1440 }
+  ];
 
   // third_party/openchatcut-card/src/editor/clipTypes.ts
   init_define_import_meta_env();
+  var ZOOM_SHAPE_LABELS = {
+    punch: "\u51B2\u51FB",
+    hold: "\u63A8\u8FDB\u62C9\u56DE",
+    "slow-push": "\u6162\u63A8",
+    instant: "\u77AC\u65F6",
+    "zoom-out": "\u62C9\u8FDC",
+    "ease-in": "\u7F13\u5165\u63A8\u8FD1",
+    bounce: "\u5F39\u6027\u63A8\u8FD1",
+    snap: "\u5FEB\u5207\u63A8\u8FD1",
+    pulse: "\u5FC3\u8DF3\u8109\u51B2",
+    "whip-in": "\u7529\u5165\u63A8\u8FD1"
+  };
 
   // third_party/openchatcut-card/src/editor/designTypes.ts
   init_define_import_meta_env();
 
   // third_party/openchatcut-card/src/editor/markerTypes.ts
   init_define_import_meta_env();
+  var MARKER_HEX = {
+    blue: "#3b82f6",
+    cyan: "#06b6d4",
+    fuchsia: "#d946ef",
+    green: "#10b981",
+    pink: "#ec4899",
+    purple: "#8b5cf6",
+    red: "#ef4444",
+    yellow: "#f59e0b"
+  };
 
   // third_party/openchatcut-card/src/editor/mediaTypes.ts
   init_define_import_meta_env();
@@ -7347,7 +7598,7 @@ var EditCard = (() => {
   // third_party/openchatcut-card/src/editor/projectTypes.ts
   init_define_import_meta_env();
   function activeTimeline(doc) {
-    return doc.timelines.find((t) => t.id === doc.activeTimelineId) ?? doc.timelines[0];
+    return doc.timelines.find((t2) => t2.id === doc.activeTimelineId) ?? doc.timelines[0];
   }
   function activeEditorState(doc) {
     return { ...activeTimeline(doc), assets: doc.assets };
@@ -7364,45 +7615,48 @@ var EditCard = (() => {
   var DEFAULT_WATERMARK = { enabled: false, text: "", position: "br", opacity: 0.7 };
   function timelineTrackIds(s) {
     const ids = s.trackOrder ? [...s.trackOrder] : [...TRACK_ORDER];
-    for (const id of Object.keys(s.tracks ?? {})) if (!ids.includes(id)) ids.push(id);
+    for (const id2 of Object.keys(s.tracks ?? {})) if (!ids.includes(id2)) ids.push(id2);
     for (const item of s.items) if (!ids.includes(item.track)) ids.push(item.track);
     return ids;
   }
-  function trackKind(s, id) {
-    const prefix = id.toUpperCase()[0];
-    return s.tracks?.[id]?.kind ?? (prefix === "A" ? "audio" : prefix === "C" ? "caption" : "video");
+  function trackKind(s, id2) {
+    const prefix = id2.toUpperCase()[0];
+    return s.tracks?.[id2]?.kind ?? (prefix === "A" ? "audio" : prefix === "C" ? "caption" : "video");
   }
-  function trackAlias(s, id) {
+  function trackAlias(s, id2) {
     const ids = timelineTrackIds(s);
-    const kind = trackKind(s, id);
+    const kind = trackKind(s, id2);
     const same = ids.filter((candidate) => trackKind(s, candidate) === kind);
-    const index = same.indexOf(id);
-    if (index < 0) return id;
+    const index = same.indexOf(id2);
+    if (index < 0) return id2;
     if (kind === "video") return `V${same.length - index}`;
     return `${kind === "caption" ? "C" : "A"}${index + 1}`;
   }
   function resolveTrackId(s, ref, kind) {
     const value = String(ref ?? "").trim();
-    const ids = timelineTrackIds(s).filter((id) => !kind || trackKind(s, id) === kind);
+    const ids = timelineTrackIds(s).filter((id2) => !kind || trackKind(s, id2) === kind);
     if (ids.includes(value)) return value;
     const upper = value.toUpperCase();
-    return ids.find((id) => trackAlias(s, id) === upper) ?? null;
+    return ids.find((id2) => trackAlias(s, id2) === upper) ?? null;
   }
   function selectedIdsOf(s) {
     if (s.selectedIds && s.selectedIds.length) return s.selectedIds;
     return s.selectedId ? [s.selectedId] : [];
   }
+  function isItemSelected(s, id2) {
+    return selectedIdsOf(s).includes(id2);
+  }
   function defaultTrackId(s, kind) {
     const alias = kind === "video" ? "V1" : kind === "caption" ? "C1" : "A1";
-    return resolveTrackId(s, alias, kind) ?? timelineTrackIds(s).find((id) => trackKind(s, id) === kind) ?? null;
+    return resolveTrackId(s, alias, kind) ?? timelineTrackIds(s).find((id2) => trackKind(s, id2) === kind) ?? null;
   }
-  function captionsOnTrack(s, id) {
-    const own = s.tracks?.[id]?.captions;
+  function captionsOnTrack(s, id2) {
+    const own = s.tracks?.[id2]?.captions;
     if (own !== void 0) return own;
-    return id === defaultTrackId(s, "caption") ? s.captions ?? null : null;
+    return id2 === defaultTrackId(s, "caption") ? s.captions ?? null : null;
   }
   function captionTrackEntries(s) {
-    return timelineTrackIds(s).filter((id) => trackKind(s, id) === "caption").map((id) => ({ id, captions: captionsOnTrack(s, id) }));
+    return timelineTrackIds(s).filter((id2) => trackKind(s, id2) === "caption").map((id2) => ({ id: id2, captions: captionsOnTrack(s, id2) }));
   }
   function trackEnd(s, track) {
     return s.items.filter((it) => it.track === track).reduce((m, it) => Math.max(m, it.startFrame + it.durationInFrames), 0);
@@ -7410,12 +7664,42 @@ var EditCard = (() => {
 
   // third_party/openchatcut-card/src/editor/transitionTypes.ts
   init_define_import_meta_env();
+  var CSS_TRANSITION_TYPES = /* @__PURE__ */ new Set([
+    "cross-dissolve",
+    "dip-to-black",
+    "soft-wipe",
+    "whip-pan",
+    "flash",
+    "luma-blend"
+  ]);
   var AUDIO_TRANSITION_TYPES = /* @__PURE__ */ new Set([
     "audio-cross-fade"
   ]);
   function isAudioTransition(type) {
     return AUDIO_TRANSITION_TYPES.has(type);
   }
+  var TRANSITION_LABELS = {
+    "anticipation-zoom": "\u63A8\u8FDB\u8F6C\u573A",
+    "clean-line-wipe": "\u767D\u8272\u5212\u7EBF\u8F6C\u573A",
+    "cross-dissolve": "\u53E0\u5316\u8F6C\u573A",
+    "dip-to-black": "\u95EA\u9ED1\u8F6C\u573A",
+    flash: "\u95EA\u767D\u8F6C\u573A",
+    "impact-shake": "\u51B2\u51FB\u6296\u52A8\u8F6C\u573A",
+    "luma-blend": "\u53E0\u52A0\u8F6C\u573A",
+    "organic-dissolve": "\u5149\u6EB6\u8F6C\u573A",
+    "page-curl": "\u7FFB\u9875\u8F6C\u573A",
+    "rack-focus": "\u7126\u70B9\u8F6C\u573A",
+    "soft-wipe": "\u67D4\u5316\u64E6\u9664\u8F6C\u573A",
+    "whip-pan": "\u7529\u955C\u8F6C\u573A",
+    "circle-wipe": "\u5706\u5F62\u64E6\u9664\u8F6C\u573A",
+    "radial-blur": "\u5F84\u5411\u6A21\u7CCA\u8F6C\u573A",
+    "glitch-cut": "\u6545\u969C\u5207\u6362\u8F6C\u573A",
+    "dip-to-color": "\u95EA\u8272\u8F6C\u573A",
+    /** preset.name.trAudioCrossFade */
+    "audio-cross-fade": "\u97F3\u9891\u4EA4\u53C9\u6DE1\u5316",
+    /** submit_shader-generated custom transition (per-item label in customLabel) */
+    "custom-shader": "\u81EA\u5B9A\u4E49\u7740\u8272\u5668\u8F6C\u573A"
+  };
 
   // third_party/openchatcut-card/src/editor/reduce.ts
   init_define_import_meta_env();
@@ -7564,6 +7848,10 @@ var EditCard = (() => {
 
   // third_party/openchatcut-card/src/transcript/edit.ts
   init_define_import_meta_env();
+  function itemWindow(it) {
+    if (it.kind !== "audio") return void 0;
+    return { startFrame: it.srcInFrame ?? 0, durFrames: it.durationInFrames };
+  }
   function itemEditOpts(it) {
     return {
       maxGapFrames: it.silenceFrames,
@@ -7656,6 +7944,39 @@ var EditCard = (() => {
   function editedFrames(words, deleted, fps, opts = {}) {
     return Math.max(1, editedStreamFrames(words, deleted, fps, opts));
   }
+  function keptWordIndices(words, deleted, fps, opts = {}) {
+    const segs = keptSegments(words, deleted, fps, 0, opts);
+    const out = [];
+    for (let i = 0; i < words.length; i++) {
+      if (deleted.has(i)) continue;
+      const wS = msToFrame(words[i].start, fps);
+      const wE = msToFrame(words[i].end, fps);
+      const seg = segs.find((s) => wS >= s.srcStartFrame && wS < s.srcEndFrame) ?? segs.find((s) => wS <= s.srcEndFrame && wE >= s.srcStartFrame);
+      if (seg) out.push(i);
+    }
+    return out;
+  }
+  function retimeWords(words, deleted, fps, offsetFrames, opts = {}) {
+    const segs = keptSegments(words, deleted, fps, offsetFrames, opts);
+    const out = [];
+    for (let i = 0; i < words.length; i++) {
+      if (deleted.has(i)) continue;
+      const wS = msToFrame(words[i].start, fps);
+      const wE = msToFrame(words[i].end, fps);
+      const seg = segs.find((s) => wS >= s.srcStartFrame && wS < s.srcEndFrame) ?? segs.find((s) => wS <= s.srcEndFrame && wE >= s.srcStartFrame);
+      if (!seg) continue;
+      const fromF = seg.fromFrame + (Math.max(wS, seg.srcStartFrame) - seg.srcStartFrame);
+      const toF = seg.fromFrame + (Math.min(wE, seg.srcEndFrame) - seg.srcStartFrame);
+      const start = fromF / fps * 1e3;
+      out.push({ text: words[i].text, start, end: Math.max(start + 1, toF / fps * 1e3), speaker: words[i].speaker });
+    }
+    out.sort((a, b) => a.start - b.start);
+    for (let n = 1; n < out.length; n++) {
+      if (out[n].start < out[n - 1].end) out[n] = { ...out[n], start: out[n - 1].end };
+      if (out[n].end <= out[n].start) out[n] = { ...out[n], end: out[n].start + 1 };
+    }
+    return out;
+  }
   function sourceSplitIndex(words, deleted, fps, cutFrames, opts) {
     const segs = keptSegments(words, deleted, fps, 0, opts);
     if (!segs.length) return 0;
@@ -7703,12 +8024,37 @@ var EditCard = (() => {
   }
   var FILLER = /* @__PURE__ */ new Set(["um", "umm", "uh", "uhh", "uhm", "er", "erm", "ah", "hmm", "mmm", "\u55EF", "\u5443", "\u554A", "\u5514", "\u989D"]);
   function isFiller(text) {
-    const t = text.toLowerCase().replace(/[^a-z一-鿿]/g, "");
-    return t.length > 0 && FILLER.has(t);
+    const t2 = text.toLowerCase().replace(/[^a-z一-鿿]/g, "");
+    return t2.length > 0 && FILLER.has(t2);
   }
   function fillerIndices(words) {
     const idxs = [];
     for (let i = 0; i < words.length; i++) if (isFiller(words[i].text)) idxs.push(i);
+    return idxs;
+  }
+  function mediaWindowWords(words, fps, item) {
+    const window2 = sourceWindowForTimelineRange(item, 0, item.durationInFrames);
+    const out = [];
+    for (let i = 0; i < words.length; i++) {
+      const wS = msToFrame(words[i].start, fps);
+      const wE = msToFrame(words[i].end, fps);
+      if (wE <= window2.startFrame || wS >= window2.endFrame) continue;
+      const fromF = item.startFrame + sourceFramesToTimelineFrames(item, Math.max(wS, window2.startFrame) - window2.startFrame);
+      const toF = item.startFrame + sourceFramesToTimelineFrames(item, Math.min(wE, window2.endFrame) - window2.startFrame);
+      const start = fromF / fps * 1e3;
+      out.push({ text: words[i].text, start, end: Math.max(start + 1, toF / fps * 1e3), speaker: words[i].speaker });
+    }
+    return out;
+  }
+  function mediaWindowKeptIndices(words, fps, item) {
+    const window2 = sourceWindowForTimelineRange(item, 0, item.durationInFrames);
+    const idxs = [];
+    for (let i = 0; i < words.length; i++) {
+      const wS = msToFrame(words[i].start, fps);
+      const wE = msToFrame(words[i].end, fps);
+      if (wE <= window2.startFrame || wS >= window2.endFrame) continue;
+      idxs.push(i);
+    }
     return idxs;
   }
 
@@ -7717,7 +8063,7 @@ var EditCard = (() => {
   function placeTrack(s, track, kind, order) {
     const groups = Object.fromEntries(TRACK_KIND_ORDER.map((entry) => [
       entry,
-      timelineTrackIds(s).filter((id) => id !== track && trackKind(s, id) === entry)
+      timelineTrackIds(s).filter((id2) => id2 !== track && trackKind(s, id2) === entry)
     ]));
     const lane = groups[kind];
     const sourceOrder = Math.max(0, Math.min(order ?? lane.length, lane.length));
@@ -7727,12 +8073,12 @@ var EditCard = (() => {
   function withTrackCaptions(s, captions, track) {
     const target = track ?? defaultTrackId(s, "caption");
     if (!target) return { ...s, captions };
-    const current = s.tracks?.[target] ?? { kind: "caption" };
-    const next = { ...s, tracks: { ...s.tracks, [target]: { ...current, captions } } };
+    const current2 = s.tracks?.[target] ?? { kind: "caption" };
+    const next = { ...s, tracks: { ...s.tracks, [target]: { ...current2, captions } } };
     return target === defaultTrackId(s, "caption") ? { ...next, captions } : next;
   }
   var EMPTY_CURVE = { version: 1, timebase: "effect-frame", coordinateSpace: "composition-normalized", keyframes: [] };
-  var lockedItem = (s, id) => s.items.some((it) => it.id === id && s.tracks?.[it.track]?.locked);
+  var lockedItem = (s, id2) => s.items.some((it) => it.id === id2 && s.tracks?.[it.track]?.locked);
   function isRelinkableMediaKind(kind) {
     return kind === "video" || kind === "image" || kind === "audio" || kind === "motion-graphic" || kind === "gif" || kind === "svg";
   }
@@ -7821,51 +8167,51 @@ var EditCard = (() => {
     if (Array.isArray(e)) return e;
     return NAMED_BEZIER[e] ?? null;
   };
-  var bez = (c1, c2, t) => {
-    const u = 1 - t;
-    return 3 * u * u * t * c1 + 3 * u * t * t * c2 + t * t * t;
+  var bez = (c1, c2, t2) => {
+    const u = 1 - t2;
+    return 3 * u * u * t2 * c1 + 3 * u * t2 * t2 * c2 + t2 * t2 * t2;
   };
-  var bezSlope = (c1, c2, t) => {
-    const u = 1 - t;
-    return 3 * u * u * c1 + 6 * u * t * (c2 - c1) + 3 * t * t * (1 - c2);
+  var bezSlope = (c1, c2, t2) => {
+    const u = 1 - t2;
+    return 3 * u * u * c1 + 6 * u * t2 * (c2 - c1) + 3 * t2 * t2 * (1 - c2);
   };
   function solveBezierT(x, x1, x2) {
     if (x <= 0) return 0;
     if (x >= 1) return 1;
-    let t = x;
+    let t2 = x;
     for (let i = 0; i < 8; i++) {
-      const err = bez(x1, x2, t) - x;
-      if (Math.abs(err) < 1e-9) return t;
-      const slope = bezSlope(x1, x2, t);
+      const err = bez(x1, x2, t2) - x;
+      if (Math.abs(err) < 1e-9) return t2;
+      const slope = bezSlope(x1, x2, t2);
       if (Math.abs(slope) < 1e-6) break;
-      t = Math.min(1, Math.max(0, t - err / slope));
+      t2 = Math.min(1, Math.max(0, t2 - err / slope));
     }
     let lo = 0;
     let hi = 1;
     for (let i = 0; i < 40; i++) {
-      t = (lo + hi) / 2;
-      if (bez(x1, x2, t) < x) lo = t;
-      else hi = t;
+      t2 = (lo + hi) / 2;
+      if (bez(x1, x2, t2) < x) lo = t2;
+      else hi = t2;
     }
-    return t;
+    return t2;
   }
   function upsertKeyframe(kfs, frame, value, easing) {
     const rest = (kfs ?? []).filter((k) => k.frame !== frame);
     return [...rest, { frame, value, ...easing && easing !== "linear" ? { easing } : {} }].sort((a, b) => a.frame - b.frame);
   }
-  var lerpPt = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  var lerpPt = (a, b, t2) => [a[0] + (b[0] - a[0]) * t2, a[1] + (b[1] - a[1]) * t2];
   function subdivideEasing(easing, p) {
     const cp = bezierOf(easing);
     if (!cp) return { my: Math.max(0, Math.min(1, p)) };
-    const t = solveBezierT(p, cp[0], cp[2]);
+    const t2 = solveBezierT(p, cp[0], cp[2]);
     const p1 = [cp[0], cp[1]];
     const p2 = [cp[2], cp[3]];
-    const q1 = lerpPt([0, 0], p1, t);
-    const q2 = lerpPt(p1, p2, t);
-    const q3 = lerpPt(p2, [1, 1], t);
-    const r1 = lerpPt(q1, q2, t);
-    const r2 = lerpPt(q2, q3, t);
-    const [mx, my] = lerpPt(r1, r2, t);
+    const q1 = lerpPt([0, 0], p1, t2);
+    const q2 = lerpPt(p1, p2, t2);
+    const q3 = lerpPt(p2, [1, 1], t2);
+    const r1 = lerpPt(q1, q2, t2);
+    const r2 = lerpPt(q2, q3, t2);
+    const [mx, my] = lerpPt(r1, r2, t2);
     if (mx <= 1e-6 || mx >= 1 - 1e-6) return { my };
     const left = my <= 1e-6 ? void 0 : [q1[0] / mx, q1[1] / my, r1[0] / mx, r1[1] / my];
     const right = 1 - my <= 1e-6 ? void 0 : [(r2[0] - mx) / (1 - mx), (r2[1] - my) / (1 - my), (q3[0] - mx) / (1 - mx), (q3[1] - my) / (1 - my)];
@@ -7996,7 +8342,7 @@ var EditCard = (() => {
       next = { ...next, sourceItemId: void 0 };
     }
     if (Array.isArray(next.sources)) {
-      const sources = next.sources.filter((id) => liveItemIds.has(id));
+      const sources = next.sources.filter((id2) => liveItemIds.has(id2));
       if (sources.length !== next.sources.length) {
         next = { ...next, sources: sources.length ? sources : void 0 };
       }
@@ -8017,7 +8363,7 @@ var EditCard = (() => {
     if (!captions || captions.sourceMode === "timeline") return captions;
     let sources = captions.sources;
     if (sources?.includes(originalId)) {
-      sources = sources.flatMap((id) => id === originalId ? [id, rightId] : [id]);
+      sources = sources.flatMap((id2) => id2 === originalId ? [id2, rightId] : [id2]);
     } else if (captions.sourceItemId === originalId && !captions.sourceEntries?.length) {
       sources = [originalId, rightId];
     }
@@ -8133,10 +8479,10 @@ var EditCard = (() => {
     while (changed) {
       changed = false;
       for (const group of state.linkGroups ?? []) {
-        if (!modes.has(group.mode) || !group.itemIds.some((id) => result.has(id))) continue;
-        for (const id of group.itemIds) {
-          if (result.has(id)) continue;
-          result.add(id);
+        if (!modes.has(group.mode) || !group.itemIds.some((id2) => result.has(id2))) continue;
+        for (const id2 of group.itemIds) {
+          if (result.has(id2)) continue;
+          result.add(id2);
           changed = true;
         }
       }
@@ -8152,17 +8498,33 @@ var EditCard = (() => {
   function maintainLinkGroups(groups, remainingItemIds) {
     if (!groups) return void 0;
     const next = groups.flatMap((group) => {
-      const itemIds = unique(group.itemIds).filter((id) => remainingItemIds.has(id));
+      const itemIds = unique(group.itemIds).filter((id2) => remainingItemIds.has(id2));
       if (itemIds.length < 2) return [];
       return [{ ...group, itemIds, anchorItemId: itemIds.includes(group.anchorItemId) ? group.anchorItemId : itemIds[0] }];
     });
     return next.length ? next : void 0;
   }
+  function setLinkGroup(state, input) {
+    const existingIds = new Set(state.items.map((item) => item.id));
+    const itemIds = unique(input.itemIds).filter((id2) => existingIds.has(id2));
+    if (itemIds.length < 2) return state;
+    const anchorItemId = input.anchorItemId && itemIds.includes(input.anchorItemId) ? input.anchorItemId : itemIds[0];
+    const withoutMembers = (state.linkGroups ?? []).flatMap((group) => {
+      if (group.mode !== input.mode && group.id !== input.id) return [group];
+      const kept = group.itemIds.filter((id2) => !itemIds.includes(id2));
+      if (kept.length < 2 || group.id === input.id) return [];
+      return [{ ...group, itemIds: kept, anchorItemId: kept.includes(group.anchorItemId) ? group.anchorItemId : kept[0] }];
+    });
+    return {
+      ...state,
+      linkGroups: [...withoutMembers, { id: input.id, itemIds, anchorItemId, mode: input.mode }]
+    };
+  }
   function unlinkItems(state, itemIds, mode) {
     const removed = new Set(itemIds);
     const next = (state.linkGroups ?? []).flatMap((group) => {
       if (mode && group.mode !== mode) return [group];
-      const kept = group.itemIds.filter((id) => !removed.has(id));
+      const kept = group.itemIds.filter((id2) => !removed.has(id2));
       if (kept.length < 2) return [];
       return [{ ...group, itemIds: kept, anchorItemId: kept.includes(group.anchorItemId) ? group.anchorItemId : kept[0] }];
     });
@@ -8173,14 +8535,14 @@ var EditCard = (() => {
     if (destinationTrack && state.tracks?.[destinationTrack]?.locked) return true;
     return state.items.some((item) => ids.has(item.id) && state.tracks?.[item.track]?.locked);
   }
-  function moveItemWithGroups(state, id, nextStartFrame, destinationTrack) {
-    const target = state.items.find((item) => item.id === id);
+  function moveItemWithGroups(state, id2, nextStartFrame, destinationTrack) {
+    const target = state.items.find((item) => item.id === id2);
     if (!target) return state;
-    const ids = new Set(moveLockedItemIds(state, [id]));
+    const ids = new Set(moveLockedItemIds(state, [id2]));
     if (locked(state, ids, destinationTrack)) return state;
     const requestedDelta = nextStartFrame - target.startFrame;
     if (requestedDelta === 0 && (!destinationTrack || destinationTrack === target.track)) return state;
-    const moving = state.items.filter((item) => ids.has(item.id)).map((item) => item.id === id && destinationTrack ? { ...item, track: destinationTrack } : item);
+    const moving = state.items.filter((item) => ids.has(item.id)).map((item) => item.id === id2 && destinationTrack ? { ...item, track: destinationTrack } : item);
     const delta = clampMoveDeltaToTrackGaps(state, moving, ids, requestedDelta);
     if (delta === null) return state;
     const replacements = new Map(moving.map((item) => [
@@ -8192,22 +8554,22 @@ var EditCard = (() => {
       items: state.items.map((item) => replacements.get(item.id) ?? item)
     };
   }
-  function retimeItemWithGroups(state, id, targetPatch) {
-    const target = state.items.find((item) => item.id === id);
+  function retimeItemWithGroups(state, id2, targetPatch) {
+    const target = state.items.find((item) => item.id === id2);
     if (!target) return state;
-    const ids = new Set(linkedItemIds(state, [id]));
+    const ids = new Set(linkedItemIds(state, [id2]));
     if (locked(state, ids)) return state;
     if (ids.size === 1) {
-      return { ...state, items: state.items.map((item) => item.id === id ? { ...item, ...targetPatch } : item) };
+      return { ...state, items: state.items.map((item) => item.id === id2 ? { ...item, ...targetPatch } : item) };
     }
     const startDelta = targetPatch.startFrame - target.startFrame;
     const oldEnd = target.startFrame + target.durationInFrames;
     const endDelta = targetPatch.startFrame + targetPatch.durationInFrames - oldEnd;
     const sourceDelta = (targetPatch.srcInFrame ?? 0) - (target.srcInFrame ?? 0);
     const sourceTimelineDelta = sourceFramesToTimelineFrames(target, sourceDelta);
-    const replacements = /* @__PURE__ */ new Map([[id, { ...target, ...targetPatch }]]);
+    const replacements = /* @__PURE__ */ new Map([[id2, { ...target, ...targetPatch }]]);
     for (const item of state.items) {
-      if (!ids.has(item.id) || item.id === id) continue;
+      if (!ids.has(item.id) || item.id === id2) continue;
       const nextStart = item.startFrame + startDelta;
       const nextDuration = item.durationInFrames + endDelta - startDelta;
       const nextSrcIn = (item.srcInFrame ?? 0) + timelineFramesToSourceFrames(item, sourceTimelineDelta);
@@ -8228,15 +8590,15 @@ var EditCard = (() => {
       changed = false;
       for (const group of state.linkGroups ?? []) {
         if (group.mode !== "sync-lock") continue;
-        const deltas = [...new Set(group.itemIds.flatMap((id) => shifts.has(id) ? [shifts.get(id)] : []))];
+        const deltas = [...new Set(group.itemIds.flatMap((id2) => shifts.has(id2) ? [shifts.get(id2)] : []))];
         if (!deltas.length) continue;
         if (deltas.length > 1) return null;
         const delta = deltas[0];
-        for (const id of group.itemIds) {
-          const current = shifts.get(id);
-          if (current !== void 0 && current !== delta) return null;
-          if (current === void 0) {
-            shifts.set(id, delta);
+        for (const id2 of group.itemIds) {
+          const current2 = shifts.get(id2);
+          if (current2 !== void 0 && current2 !== delta) return null;
+          if (current2 === void 0) {
+            shifts.set(id2, delta);
             changed = true;
           }
         }
@@ -8252,7 +8614,7 @@ var EditCard = (() => {
       if (delta === void 0 || protectedIds.has(item.id)) continue;
       if (state.tracks?.[item.track]?.locked || item.startFrame + delta < 0) return null;
     }
-    if ([...protectedIds].some((id) => shifts.has(id))) return null;
+    if ([...protectedIds].some((id2) => shifts.has(id2))) return null;
     return {
       ...state,
       items: state.items.map((item) => {
@@ -8280,7 +8642,7 @@ var EditCard = (() => {
       next = shifted;
     }
     const remainingIds = new Set(next.items.map((item) => item.id));
-    const selectedIds = (state.selectedIds ?? (state.selectedId ? [state.selectedId] : [])).filter((id) => remainingIds.has(id));
+    const selectedIds = (state.selectedIds ?? (state.selectedId ? [state.selectedId] : [])).filter((id2) => remainingIds.has(id2));
     return reconcileTimelineCaptionReferences({
       ...next,
       transitions: (state.transitions ?? []).filter((transition) => !removeIds.has(transition.incomingItemId) && !removeIds.has(transition.outgoingItemId)),
@@ -8396,10 +8758,10 @@ var EditCard = (() => {
     if (!reconciled.transitions?.length) return reconciled;
     return { ...reconciled, transitions: reconcileTransitions(reconciled.items, reconciled.transitions) };
   }
-  function overwriteLaneTarget(state, targetTrackId, id) {
+  function overwriteLaneTarget(state, targetTrackId, id2) {
     let target = null;
     for (const item of state.items) {
-      if (item.id !== id) continue;
+      if (item.id !== id2) continue;
       if (target) return null;
       target = item;
     }
@@ -8429,7 +8791,7 @@ var EditCard = (() => {
         const target = overwriteLaneTarget(state, targetTrackId, action.id);
         if (!target) return null;
         const remainingIds = new Set(state.items.filter((item) => item.id !== action.id).map((item) => item.id));
-        const selectedIds = selectedIdsOf(state).filter((id) => remainingIds.has(id));
+        const selectedIds = selectedIdsOf(state).filter((id2) => remainingIds.has(id2));
         const removed = unlinkItems({
           ...state,
           items: state.items.filter((item) => item.id !== action.id),
@@ -8622,6 +8984,7 @@ var EditCard = (() => {
   var KEYFRAME_PROPS = Object.freeze(
     Object.keys(KEYFRAME_PROPERTY_REGISTRY)
   );
+  var getKeyframePropertyDefinition = (prop) => KEYFRAME_PROPERTY_REGISTRY[prop];
   var supportsKeyframeProperty = (item, prop) => KEYFRAME_PROPERTY_REGISTRY[prop].supports(item);
   function coerceKeyframeValue(prop, value) {
     const [min, max] = KEYFRAME_PROPERTY_REGISTRY[prop].valueRange;
@@ -8707,6 +9070,31 @@ var EditCard = (() => {
       clamped: Math.abs(appliedDeltaInFrames - requested) > EPSILON
     };
   }
+  function slipPreview(state, itemId, requestedDeltaInFrames) {
+    const plan = planSlip(state, itemId, requestedDeltaInFrames);
+    if (!plan.ok) return null;
+    const item = state.items.find((candidate) => candidate.id === itemId);
+    if (!item?.src || item.kind !== "video" && item.kind !== "audio") return null;
+    const wordDriven = item.kind === "audio" && hasOperationalTranscript(item);
+    const visibleWindow = wordDriven ? {
+      startFrame: plan.srcInFrame,
+      endFrame: plan.srcInFrame + Math.max(0, item.durationInFrames - 1)
+    } : sourceWindowForTimelineRange(
+      { ...item, srcInFrame: plan.srcInFrame },
+      0,
+      Math.max(0, item.durationInFrames - 1)
+    );
+    return {
+      itemId: item.id,
+      itemName: item.name,
+      kind: item.kind,
+      src: item.src,
+      fps: state.fps,
+      sourceInFrame: plan.sourceWindow.startFrame,
+      sourceOutFrame: visibleWindow.endFrame,
+      plan
+    };
+  }
 
   // third_party/openchatcut-card/src/editor/mediaSourceRevision.ts
   init_define_import_meta_env();
@@ -8780,7 +9168,7 @@ var EditCard = (() => {
       return [next];
     });
     const remainingIds = new Set(items.map((item) => item.id));
-    const selectedIds = (timeline.selectedIds ?? (timeline.selectedId ? [timeline.selectedId] : [])).filter((id) => remainingIds.has(id));
+    const selectedIds = (timeline.selectedIds ?? (timeline.selectedId ? [timeline.selectedId] : [])).filter((id2) => remainingIds.has(id2));
     return reconcileTimelineCaptionReferences({
       ...timeline,
       items,
@@ -8847,6 +9235,53 @@ var EditCard = (() => {
       ...sourceContentHash ? { sourceContentHash } : {},
       sourceRevision: sourceRevisionOf({ ...source, sourceContentHash })
     };
+  }
+  function sourceRevisionForTimelineItem(item, assets) {
+    const src = item.src ?? "";
+    const sourceAssetId = timelineItemAssetId(item, assets);
+    const sourceAsset = sourceAssetId ? assets.find((asset) => asset.id === sourceAssetId) : assets.find((asset) => asset.src === src);
+    const mediaKind = item.kind === "text" || item.kind === "solid" || item.kind === "sequence" ? void 0 : item.kind;
+    return sourceRevisionOf(sourceAsset ?? {
+      src,
+      name: item.name,
+      kind: mediaKind,
+      sourceRevision: item.sourceRevision,
+      sourceContentHash: item.sourceContentHash,
+      durationInFrames: item.durationInFrames,
+      width: item.width,
+      height: item.height,
+      code: item.code,
+      props: item.props
+    });
+  }
+  function sourceContentHashForTimelineItem(item, assets) {
+    const assetId = timelineItemAssetId(item, assets);
+    const asset = assetId ? assets.find((candidate) => candidate.id === assetId) : assets.find((candidate) => candidate.src === item.src);
+    return normalizeSha256Hash(asset?.sourceContentHash ?? item.sourceContentHash);
+  }
+  function captureTimelineItemSource(item, assets) {
+    return {
+      itemId: item.id,
+      kind: item.kind,
+      src: item.src ?? "",
+      sourceRevision: sourceRevisionForTimelineItem(item, assets),
+      sourceContentHash: sourceContentHashForTimelineItem(item, assets)
+    };
+  }
+  function validateTimelineItemSourceResult(snapshot, currentItem, assets, resultSourceRevision) {
+    const currentSourceRevision = currentItem ? sourceRevisionForTimelineItem(currentItem, assets) : null;
+    const reason = !currentItem ? "item_missing" : currentItem.id !== snapshot.itemId ? "item_identity_changed" : currentItem.kind !== snapshot.kind ? "item_kind_changed" : (currentItem.src ?? "") !== snapshot.src ? "item_source_changed" : currentSourceRevision !== snapshot.sourceRevision ? "source_revision_changed" : resultSourceRevision !== snapshot.sourceRevision ? "result_revision_mismatch" : null;
+    if (reason) {
+      return {
+        status: "stale",
+        itemId: snapshot.itemId,
+        reason,
+        sourceRevision: snapshot.sourceRevision,
+        currentSourceRevision,
+        resultSourceRevision: resultSourceRevision ?? null
+      };
+    }
+    return { status: "current", currentSourceRevision };
   }
   function revisionAfterRelink(previous, replacement) {
     const prior = sourceRevisionOf(previous);
@@ -9179,7 +9614,7 @@ var EditCard = (() => {
         const maxL = Math.max(2, Math.min(out.durationInFrames, inItem.durationInFrames));
         const defaultL = audioTr ? Math.min(15, maxL) : Math.min(30, maxL);
         const L = Math.max(2, Math.min(a.durationInFrames ?? defaultL, maxL));
-        const t = {
+        const t2 = {
           id: a.id,
           type: a.transType,
           durationInFrames: L,
@@ -9191,7 +9626,7 @@ var EditCard = (() => {
           ...a.custom ? { customFrag: a.custom.frag, customUniforms: a.custom.uniforms, customLabel: a.custom.label } : {}
         };
         const others = (s.transitions ?? []).filter((x) => x.incomingItemId !== inItem.id);
-        return { ...s, transitions: [...others, t] };
+        return { ...s, transitions: [...others, t2] };
       }
       case "addMarker":
         return { ...s, markers: [...s.markers ?? [], a.marker] };
@@ -9202,12 +9637,12 @@ var EditCard = (() => {
       case "setTransition":
         return {
           ...s,
-          transitions: (s.transitions ?? []).map((t) => {
-            if (t.id !== a.id) return t;
-            const merged = { ...t, ...a.patch };
+          transitions: (s.transitions ?? []).map((t2) => {
+            if (t2.id !== a.id) return t2;
+            const merged = { ...t2, ...a.patch };
             if (a.patch.durationInFrames !== void 0) {
-              const out = s.items.find((x) => x.id === t.outgoingItemId);
-              const inc = s.items.find((x) => x.id === t.incomingItemId);
+              const out = s.items.find((x) => x.id === t2.outgoingItemId);
+              const inc = s.items.find((x) => x.id === t2.incomingItemId);
               const maxL = Math.max(2, Math.min(out?.durationInFrames ?? 2, inc?.durationInFrames ?? 2));
               merged.durationInFrames = Math.max(2, Math.min(merged.durationInFrames, maxL));
             }
@@ -9215,7 +9650,7 @@ var EditCard = (() => {
           })
         };
       case "removeTransition":
-        return { ...s, transitions: (s.transitions ?? []).filter((t) => t.id !== a.id) };
+        return { ...s, transitions: (s.transitions ?? []).filter((t2) => t2.id !== a.id) };
       case "duplicate": {
         const it = s.items.find((x) => x.id === a.id);
         if (!it || !a.newId || s.items.some((item) => item.id === a.newId) || s.tracks?.[it.track]?.locked) return s;
@@ -9255,9 +9690,9 @@ var EditCard = (() => {
         if (a.patch.order !== void 0 && primaryCaption && s.tracks?.[primaryCaption]?.captions === void 0 && s.captions) {
           return reduceTimeline(withTrackCaptions(s, s.captions, primaryCaption), a);
         }
-        const current = s.tracks?.[a.track] ?? { kind: trackKind(s, a.track) };
+        const current2 = s.tracks?.[a.track] ?? { kind: trackKind(s, a.track) };
         const { order, role, audioRouting, ...rest } = a.patch;
-        const next = { ...current, ...rest };
+        const next = { ...current2, ...rest };
         const isCaption = trackKind(s, a.track) === "caption";
         const captionHidden = isCaption && typeof rest.hidden === "boolean" ? rest.hidden : void 0;
         if (role === null) delete next.role;
@@ -9288,13 +9723,13 @@ var EditCard = (() => {
       }
       case "track.delete": {
         const remove = new Set(a.tracks);
-        const ownsCaptions = [...remove].some((id) => !!captionsOnTrack(s, id));
+        const ownsCaptions = [...remove].some((id2) => !!captionsOnTrack(s, id2));
         if (!remove.size || ownsCaptions || s.items.some((item) => remove.has(item.track)) || (s.transitions ?? []).some((transition) => remove.has(transition.trackId))) return s;
         const ids = timelineTrackIds(s);
-        const remaining = ids.filter((id) => !remove.has(id));
-        if (!remaining.some((id) => trackKind(s, id) === "video")) return s;
+        const remaining = ids.filter((id2) => !remove.has(id2));
+        if (!remaining.some((id2) => trackKind(s, id2) === "video")) return s;
         const tracks = { ...s.tracks };
-        for (const id of remove) delete tracks[id];
+        for (const id2 of remove) delete tracks[id2];
         const next = { ...s, trackOrder: remaining, tracks };
         const primary = defaultTrackId(next, "caption");
         return { ...next, captions: primary ? captionsOnTrack(next, primary) : null };
@@ -9322,9 +9757,9 @@ var EditCard = (() => {
         let next = { ...s, captionsHidden: a.hidden };
         const targets = captionTrackEntries(next);
         if (targets.length) {
-          for (const { id } of targets) {
-            const base = captionsOnTrack(next, id) ?? s.captions ?? { enabled: true, template: "plain", pacing: "phrase" };
-            next = withTrackCaptions(next, { ...base, enabled: !a.hidden }, id);
+          for (const { id: id2 } of targets) {
+            const base = captionsOnTrack(next, id2) ?? s.captions ?? { enabled: true, template: "plain", pacing: "phrase" };
+            next = withTrackCaptions(next, { ...base, enabled: !a.hidden }, id2);
           }
         }
         return next;
@@ -9350,6 +9785,7 @@ var EditCard = (() => {
     fallbackSequence += 1;
     return `${prefix}_${Date.now().toString(36)}_${fallbackSequence.toString(36)}`;
   };
+  var validId = (value) => typeof value === "string" && value.trim().length > 0;
   function newTranscriptGeneration(words) {
     const transcriptGenerationId = randomId("tg");
     return {
@@ -9364,6 +9800,12 @@ var EditCard = (() => {
       transcriptGenerationId: carrier.transcriptGenerationId,
       transcriptStale: carrier.transcriptStale
     };
+  }
+  function newManualCueIdentity() {
+    return randomId("mc");
+  }
+  function isStableIdentity(value) {
+    return validId(value);
   }
 
   // third_party/openchatcut-card/src/editor/reducerTranscriptActions.ts
@@ -9486,7 +9928,7 @@ var EditCard = (() => {
         const onTrack = s.items.filter((it) => it.track === a.track);
         if (onTrack.length < 2) return s;
         const byId = new Map(onTrack.map((it) => [it.id, it]));
-        const ordered = a.orderedIds.map((id) => byId.get(id)).filter((x) => !!x);
+        const ordered = a.orderedIds.map((id2) => byId.get(id2)).filter((x) => !!x);
         if (ordered.length < 2) return s;
         const starts = /* @__PURE__ */ new Map();
         if (a.starts) {
@@ -9495,10 +9937,10 @@ var EditCard = (() => {
             if (pinned !== void 0) starts.set(it.id, pinned);
           }
         } else {
-          let t = Math.min(...ordered.map((it) => it.startFrame));
+          let t2 = Math.min(...ordered.map((it) => it.startFrame));
           for (const it of ordered) {
-            starts.set(it.id, t);
-            t += Math.max(1, it.durationInFrames);
+            starts.set(it.id, t2);
+            t2 += Math.max(1, it.durationInFrames);
           }
         }
         return {
@@ -9598,17 +10040,17 @@ var EditCard = (() => {
         let ids = selectedIdsOf(s);
         if (mode === "replace") ids = [a.id];
         else if (mode === "toggle") {
-          ids = ids.includes(a.id) ? ids.filter((id) => id !== a.id) : [...ids, a.id];
+          ids = ids.includes(a.id) ? ids.filter((id2) => id2 !== a.id) : [...ids, a.id];
         } else if (mode === "add") {
           if (!ids.includes(a.id)) ids = [...ids, a.id];
         }
         const live = new Set(s.items.map((it) => it.id));
-        ids = ids.filter((id) => live.has(id));
+        ids = ids.filter((id2) => live.has(id2));
         return { ...s, selectedIds: ids, selectedId: ids[ids.length - 1] ?? null };
       }
       case "selectMany": {
         const live = new Set(s.items.map((it) => it.id));
-        const ids = a.ids.filter((id) => live.has(id));
+        const ids = a.ids.filter((id2) => live.has(id2));
         return { ...s, selectedIds: ids, selectedId: ids[ids.length - 1] ?? null };
       }
       case "selectAll": {
@@ -9880,7 +10322,7 @@ var EditCard = (() => {
       return duration;
     };
     const durationInFrames = visit(root, [root.id]);
-    const assets = [...assetIds].map((id) => assetsById.get(id)).filter((asset) => !!asset);
+    const assets = [...assetIds].map((id2) => assetsById.get(id2)).filter((asset) => !!asset);
     return {
       timelineId,
       durationInFrames,
@@ -9925,11 +10367,11 @@ var EditCard = (() => {
   }
 
   // third_party/openchatcut-card/src/editor/reducerProject.ts
-  var maxOrder = (p) => p.timelines.reduce((m, t) => Math.max(m, t.order), -1);
+  var maxOrder = (p) => p.timelines.reduce((m, t2) => Math.max(m, t2.order), -1);
   var isProjectAction = (a) => a.type.startsWith("tl.") || a.type.startsWith("pool.") || a.type.startsWith("design.");
-  var stamp = (next, id, name, order) => {
+  var stamp = (next, id2, name, order) => {
     const { assets: _derivedAssets, ...persisted } = next;
-    return { ...persisted, id, name, order };
+    return { ...persisted, id: id2, name, order };
   };
   function projectReduce(p, a) {
     if (a.type === "batch") {
@@ -9947,9 +10389,9 @@ var EditCard = (() => {
           return sequenceGraphError(next2) ? p : next2;
         }
         case "tl.switch":
-          return p.activeTimelineId !== a.id && p.timelines.some((t) => t.id === a.id) ? { ...p, activeTimelineId: a.id } : p;
+          return p.activeTimelineId !== a.id && p.timelines.some((t2) => t2.id === a.id) ? { ...p, activeTimelineId: a.id } : p;
         case "tl.duplicate": {
-          const src = p.timelines.find((t) => t.id === a.id);
+          const src = p.timelines.find((t2) => t2.id === a.id);
           if (!src) return p;
           const copy = {
             ...src,
@@ -9965,21 +10407,21 @@ var EditCard = (() => {
         }
         case "tl.delete": {
           if (p.timelines.length <= 1 || sequenceReferencesTo(p, a.id).length > 0) return p;
-          const rest = p.timelines.filter((t) => t.id !== a.id);
+          const rest = p.timelines.filter((t2) => t2.id !== a.id);
           if (rest.length === p.timelines.length) return p;
-          const fallback = rest.find((t) => !t.hidden) ?? rest[0];
+          const fallback = rest.find((t2) => !t2.hidden) ?? rest[0];
           const activeTimelineId = p.activeTimelineId === a.id ? fallback.id : p.activeTimelineId;
           return { ...p, timelines: rest, activeTimelineId };
         }
         case "tl.rename":
-          return { ...p, timelines: p.timelines.map((t) => t.id === a.id ? { ...t, name: a.name } : t) };
+          return { ...p, timelines: p.timelines.map((t2) => t2.id === a.id ? { ...t2, name: a.name } : t2) };
         case "tl.retarget":
-          return { ...p, timelines: p.timelines.map((t) => t.id === a.id ? { ...t, width: a.width, height: a.height, fit: a.fit ?? t.fit ?? "contain" } : t) };
+          return { ...p, timelines: p.timelines.map((t2) => t2.id === a.id ? { ...t2, width: a.width, height: a.height, fit: a.fit ?? t2.fit ?? "contain" } : t2) };
         case "tl.setHidden": {
-          const visible = p.timelines.filter((t) => !t.hidden);
+          const visible = p.timelines.filter((t2) => !t2.hidden);
           if (a.hidden && visible.length <= 1 && visible[0]?.id === a.id) return p;
-          const timelines = p.timelines.map((t) => t.id === a.id ? { ...t, hidden: a.hidden } : t);
-          const activeTimelineId = a.hidden && p.activeTimelineId === a.id ? timelines.find((t) => !t.hidden)?.id ?? p.activeTimelineId : p.activeTimelineId;
+          const timelines = p.timelines.map((t2) => t2.id === a.id ? { ...t2, hidden: a.hidden } : t2);
+          const activeTimelineId = a.hidden && p.activeTimelineId === a.id ? timelines.find((t2) => !t2.hidden)?.id ?? p.activeTimelineId : p.activeTimelineId;
           return { ...p, timelines, activeTimelineId };
         }
         case "tl.setDoc":
@@ -10138,7 +10580,7 @@ var EditCard = (() => {
     const next = reduce(withAssets, a);
     if (next === withAssets) return p;
     const stamped = stamp(next, active.id, active.name, active.order);
-    const candidate = { ...p, timelines: p.timelines.map((t) => t.id === active.id ? stamped : t) };
+    const candidate = { ...p, timelines: p.timelines.map((t2) => t2.id === active.id ? stamped : t2) };
     return sequenceGraphError(candidate) ? p : candidate;
   }
 
@@ -10217,10 +10659,10 @@ var EditCard = (() => {
     usedIds.add(item.id);
     const freshId = () => {
       for (let attempt = 0; attempt < 16; attempt += 1) {
-        const id = nextId();
-        if (!usedIds.has(id)) {
-          usedIds.add(id);
-          return id;
+        const id2 = nextId();
+        if (!usedIds.has(id2)) {
+          usedIds.add(id2);
+          return id2;
         }
       }
       return null;
@@ -10268,9 +10710,9 @@ var EditCard = (() => {
       const state = activeTimeline(getDoc());
       const existing = resolveTrackId(state, ref, kind) ?? defaultTrackId(state, kind);
       if (existing) return existing;
-      const id = uid("track");
-      dispatch({ type: "track.create", track: { id, kind } });
-      return id;
+      const id2 = uid("track");
+      dispatch({ type: "track.create", track: { id: id2, kind } });
+      return id2;
     };
     const placeItem = (item, at) => {
       if (!at?.overwrite) {
@@ -10283,8 +10725,8 @@ var EditCard = (() => {
       if (plan) dispatch({ type: "batch", label: "Overwrite clip", actions: plan.actions });
     };
     const commitRelink = (action) => {
-      const current = getDoc();
-      if (projectReduce(current, action) === current) {
+      const current2 = getDoc();
+      if (projectReduce(current2, action) === current2) {
         return { ok: false, changed: false, reason: "no-document-change" };
       }
       dispatch(action);
@@ -10295,7 +10737,7 @@ var EditCard = (() => {
         const d = getDoc();
         const base = activeTimeline(d);
         const trackOrder = [uid("track")];
-        const t = {
+        const t2 = {
           fps: base.fps,
           width: opts?.width ?? base.width,
           height: opts?.height ?? base.height,
@@ -10308,20 +10750,20 @@ var EditCard = (() => {
           name: opts?.name ?? `\u5E8F\u5217 ${d.timelines.length + 1}`,
           order: maxOrder(d) + 1
         };
-        dispatch({ type: "tl.create", timeline: t, activate: opts?.activate });
-        return t.id;
+        dispatch({ type: "tl.create", timeline: t2, activate: opts?.activate });
+        return t2.id;
       },
-      switchTimeline: (id) => dispatch({ type: "tl.switch", id }),
-      duplicateTimeline: (id, opts) => {
-        const src = getDoc().timelines.find((t) => t.id === id);
+      switchTimeline: (id2) => dispatch({ type: "tl.switch", id: id2 }),
+      duplicateTimeline: (id2, opts) => {
+        const src = getDoc().timelines.find((t2) => t2.id === id2);
         const newId = uid("tl");
-        dispatch({ type: "tl.duplicate", id, newId, name: opts?.name ?? `${src?.name ?? "\u5E8F\u5217"} \u526F\u672C`, retarget: opts?.retarget, activate: opts?.activate });
+        dispatch({ type: "tl.duplicate", id: id2, newId, name: opts?.name ?? `${src?.name ?? "\u5E8F\u5217"} \u526F\u672C`, retarget: opts?.retarget, activate: opts?.activate });
         return newId;
       },
-      deleteTimeline: (id) => dispatch({ type: "tl.delete", id }),
-      renameTimeline: (id, name) => dispatch({ type: "tl.rename", id, name }),
-      retargetTimeline: (id, width, height, fit) => dispatch({ type: "tl.retarget", id, width, height, fit }),
-      setTimelineHidden: (id, hidden) => dispatch({ type: "tl.setHidden", id, hidden }),
+      deleteTimeline: (id2) => dispatch({ type: "tl.delete", id: id2 }),
+      renameTimeline: (id2, name) => dispatch({ type: "tl.rename", id: id2, name }),
+      retargetTimeline: (id2, width, height, fit) => dispatch({ type: "tl.retarget", id: id2, width, height, fit }),
+      setTimelineHidden: (id2, hidden) => dispatch({ type: "tl.setHidden", id: id2, hidden }),
       applyDoc: (doc) => dispatch({ type: "tl.setDoc", doc }),
       batch: (actions, label) => {
         if (actions.length) dispatch({ type: "batch", actions, label });
@@ -10329,30 +10771,30 @@ var EditCard = (() => {
       createMediaFolder: (name, parentId) => {
         const existing = getDoc().mediaFolders.find((folder) => folder.parentId === parentId && folder.name === name);
         if (existing) return existing.id;
-        const id = uid("bin");
-        dispatch({ type: "pool.createFolder", folder: { id, name, parentId } });
-        return id;
+        const id2 = uid("bin");
+        dispatch({ type: "pool.createFolder", folder: { id: id2, name, parentId } });
+        return id2;
       },
-      renameMediaFolder: (id, name) => dispatch({ type: "pool.renameFolder", id, name }),
-      deleteMediaFolder: (id) => dispatch({ type: "pool.deleteFolder", id }),
+      renameMediaFolder: (id2, name) => dispatch({ type: "pool.renameFolder", id: id2, name }),
+      deleteMediaFolder: (id2) => dispatch({ type: "pool.deleteFolder", id: id2 }),
       moveMediaAssets: (ids, folderId) => dispatch({ type: "pool.moveAssets", ids, folderId }),
-      renameMediaAsset: (id, name) => dispatch({ type: "pool.updateAsset", id, patch: { name } }),
-      renameMediaAssets: (entries) => dispatch({
+      renameMediaAsset: (id2, name) => dispatch({ type: "pool.updateAsset", id: id2, patch: { name } }),
+      renameMediaAssets: (entries2) => dispatch({
         type: "batch",
-        actions: entries.map(({ id, name }) => ({ type: "pool.updateAsset", id, patch: { name } })),
+        actions: entries2.map(({ id: id2, name }) => ({ type: "pool.updateAsset", id: id2, patch: { name } })),
         label: "Rename media"
       }),
-      setMediaAssetFavorite: (id, favorite) => dispatch({ type: "pool.updateAsset", id, patch: { favorite } }),
+      setMediaAssetFavorite: (id2, favorite) => dispatch({ type: "pool.updateAsset", id: id2, patch: { favorite } }),
       setMediaAssetsFavorite: (ids, favorite) => dispatch({
         type: "batch",
-        actions: ids.map((id) => ({ type: "pool.updateAsset", id, patch: { favorite } })),
+        actions: ids.map((id2) => ({ type: "pool.updateAsset", id: id2, patch: { favorite } })),
         label: favorite ? "Favorite media" : "Unfavorite media"
       }),
-      editMediaAsset: (id, patch) => dispatch({ type: "pool.updateAsset", id, patch }),
-      removeMediaAsset: (id) => dispatch({ type: "pool.removeAsset", id }),
+      editMediaAsset: (id2, patch) => dispatch({ type: "pool.updateAsset", id: id2, patch }),
+      removeMediaAsset: (id2) => dispatch({ type: "pool.removeAsset", id: id2 }),
       removeMediaAssets: (ids) => dispatch({
         type: "batch",
-        actions: ids.map((id) => ({ type: "pool.removeAsset", id })),
+        actions: ids.map((id2) => ({ type: "pool.removeAsset", id: id2 })),
         label: "Delete media"
       }),
       canonicalizeMediaAsset: (duplicateId, canonicalId) => dispatch({
@@ -10360,16 +10802,16 @@ var EditCard = (() => {
         duplicateId,
         canonicalId
       }),
-      relinkMediaAsset: (id, next) => commitRelink({ type: "pool.relinkAsset", id, ...next }),
-      relinkTimelineItem: (id, next) => commitRelink({ type: "relinkTimelineItem", id, ...next }),
+      relinkMediaAsset: (id2, next) => commitRelink({ type: "pool.relinkAsset", id: id2, ...next }),
+      relinkTimelineItem: (id2, next) => commitRelink({ type: "relinkTimelineItem", id: id2, ...next }),
       addSolidItem: (at) => {
-        const id = uid("item");
+        const id2 = uid("item");
         dispatch({
           type: "add",
           startFrame: at?.startFrame,
           ripple: at?.ripple,
           item: {
-            id,
+            id: id2,
             track: pickTrack(at?.track, "video"),
             durationInFrames: at?.durationInFrames ?? Math.round(5 * 30),
             kind: "solid",
@@ -10379,7 +10821,7 @@ var EditCard = (() => {
             props: { color: at?.color ?? "#1a1a1a" }
           }
         });
-        return id;
+        return id2;
       },
       setDesignStyle: (style) => dispatch({ type: "design.set", style }),
       patchDesignStyle: (patch) => dispatch({ type: "design.patch", patch }),
@@ -10411,14 +10853,14 @@ var EditCard = (() => {
         placeItem(item, at);
       },
       addTextClip: (at) => {
-        const id = uid("item");
+        const id2 = uid("item");
         const align = at?.align === "left" || at?.align === "right" ? at.align : "center";
         dispatch({
           type: "add",
           startFrame: at?.startFrame,
           ripple: at?.ripple,
           item: {
-            id,
+            id: id2,
             track: pickTrack(at?.track ?? "V2", "video"),
             // titles default to the top video track
             durationInFrames: at?.durationInFrames ?? 90,
@@ -10435,7 +10877,7 @@ var EditCard = (() => {
             }
           }
         });
-        return id;
+        return id2;
       },
       addAsset: (asset) => dispatch({ type: "addAsset", asset }),
       addMediaItem: (asset, at) => {
@@ -10496,13 +10938,13 @@ var EditCard = (() => {
           Math.max(1, at?.sourceDurationInFrames ?? availableSourceFrames)
         );
         const playbackRate = Math.max(0.1, Math.min(8, at?.playbackRate ?? 1));
-        const id = uid("item");
+        const id2 = uid("item");
         dispatch({
           type: "add",
           startFrame: at?.startFrame,
           ripple: at?.ripple,
           item: {
-            id,
+            id: id2,
             track: pickTrack(at?.track, "video"),
             durationInFrames: Math.max(1, Math.round(sourceFramesToTimelineFrames({ playbackRate }, requestedSourceFrames))),
             kind: "sequence",
@@ -10514,31 +10956,31 @@ var EditCard = (() => {
             playbackRate
           }
         });
-        return { ok: true, itemId: id };
+        return { ok: true, itemId: id2 };
       },
-      updateItemProps: (id, patch) => dispatch({ type: "updateProps", id, patch }),
-      moveItem: (id, to) => {
-        const item = activeTimeline(getDoc()).items.find((candidate) => candidate.id === id);
+      updateItemProps: (id2, patch) => dispatch({ type: "updateProps", id: id2, patch }),
+      moveItem: (id2, to) => {
+        const item = activeTimeline(getDoc()).items.find((candidate) => candidate.id === id2);
         const track = to.track && item ? pickTrack(to.track, item.kind === "audio" ? "audio" : "video") : to.track;
-        dispatch({ type: "move", id, ...to, track });
+        dispatch({ type: "move", id: id2, ...to, track });
       },
-      setItemTiming: (id, timing) => dispatch({ type: "retime", id, ...timing }),
-      slipItem: (id, deltaInFrames) => {
-        const result = planSlip(activeEditorState(getDoc()), id, deltaInFrames);
+      setItemTiming: (id2, timing) => dispatch({ type: "retime", id: id2, ...timing }),
+      slipItem: (id2, deltaInFrames) => {
+        const result = planSlip(activeEditorState(getDoc()), id2, deltaInFrames);
         if (result.ok && Math.abs(result.appliedDeltaInFrames) >= 1e-6) {
-          dispatch({ type: "slip", id, deltaInFrames: result.appliedDeltaInFrames });
+          dispatch({ type: "slip", id: id2, deltaInFrames: result.appliedDeltaInFrames });
         }
         return result;
       },
-      setItemVolume: (id, volume) => dispatch({ type: "setVolume", id, volume }),
-      setItemFade: (id, fade) => dispatch({ type: "setFade", id, ...fade }),
-      setItemTransform: (id, patch) => dispatch({ type: "setTransform", id, patch }),
-      setItemFilters: (id, patch) => dispatch({ type: "setFilters", id, patch }),
-      setItemBackgroundFill: (id, enabled, strength) => dispatch({ type: "setBackgroundFill", id, enabled, strength }),
-      setItemZoom: (id, patch) => dispatch({ type: "setZoom", id, patch }),
-      setItemEffects: (id, effects, defs) => dispatch({ type: "setEffects", id, effects, defs }),
-      setItemSpeed: (id, rate) => dispatch({ type: "setSpeed", id, rate }),
-      replaceItemMedia: (id, src) => dispatch({ type: "replaceMedia", id, src }),
+      setItemVolume: (id2, volume) => dispatch({ type: "setVolume", id: id2, volume }),
+      setItemFade: (id2, fade) => dispatch({ type: "setFade", id: id2, ...fade }),
+      setItemTransform: (id2, patch) => dispatch({ type: "setTransform", id: id2, patch }),
+      setItemFilters: (id2, patch) => dispatch({ type: "setFilters", id: id2, patch }),
+      setItemBackgroundFill: (id2, enabled, strength) => dispatch({ type: "setBackgroundFill", id: id2, enabled, strength }),
+      setItemZoom: (id2, patch) => dispatch({ type: "setZoom", id: id2, patch }),
+      setItemEffects: (id2, effects, defs) => dispatch({ type: "setEffects", id: id2, effects, defs }),
+      setItemSpeed: (id2, rate) => dispatch({ type: "setSpeed", id: id2, rate }),
+      replaceItemMedia: (id2, src) => dispatch({ type: "replaceMedia", id: id2, src }),
       addMarker: (fromFrame, opts) => {
         const marker = {
           id: uid("mk"),
@@ -10552,43 +10994,43 @@ var EditCard = (() => {
         dispatch({ type: "addMarker", marker });
         return marker.id;
       },
-      updateMarker: (id, patch) => dispatch({ type: "updateMarker", id, patch }),
-      removeMarker: (id) => dispatch({ type: "removeMarker", id }),
-      setReframeKeyframe: (id, frame, focalPointX, focalPointY, magnification) => dispatch({ type: "reframeKeyframe", id, frame, focalPointX, focalPointY, magnification }),
-      removeReframeKeyframe: (id, frame) => dispatch({ type: "removeReframeKeyframe", id, frame }),
-      setItemKeyframe: (id, prop, frame, value, easing) => dispatch({ type: "setKeyframe", id, prop, frame, value, easing }),
-      removeItemKeyframe: (id, prop, frame) => dispatch({ type: "removeKeyframe", id, prop, frame }),
-      clearItemKeyframes: (id, prop) => dispatch({ type: "clearKeyframes", id, prop }),
+      updateMarker: (id2, patch) => dispatch({ type: "updateMarker", id: id2, patch }),
+      removeMarker: (id2) => dispatch({ type: "removeMarker", id: id2 }),
+      setReframeKeyframe: (id2, frame, focalPointX, focalPointY, magnification) => dispatch({ type: "reframeKeyframe", id: id2, frame, focalPointX, focalPointY, magnification }),
+      removeReframeKeyframe: (id2, frame) => dispatch({ type: "removeReframeKeyframe", id: id2, frame }),
+      setItemKeyframe: (id2, prop, frame, value, easing) => dispatch({ type: "setKeyframe", id: id2, prop, frame, value, easing }),
+      removeItemKeyframe: (id2, prop, frame) => dispatch({ type: "removeKeyframe", id: id2, prop, frame }),
+      clearItemKeyframes: (id2, prop) => dispatch({ type: "clearKeyframes", id: id2, prop }),
       addTransition: (incomingItemId, type, durationInFrames, custom) => {
-        const id = uid("tr");
-        dispatch({ type: "addTransition", id, incomingItemId, transType: type, durationInFrames, custom });
-        return id;
+        const id2 = uid("tr");
+        dispatch({ type: "addTransition", id: id2, incomingItemId, transType: type, durationInFrames, custom });
+        return id2;
       },
-      setTransition: (id, patch) => dispatch({ type: "setTransition", id, patch }),
-      removeTransition: (id) => dispatch({ type: "removeTransition", id }),
-      duplicateItem: (id) => dispatch({ type: "duplicate", id, newId: uid("item") }),
-      removeItem: (id) => dispatch({ type: "remove", id }),
-      rippleDeleteItem: (id) => dispatch({ type: "remove", id, ripple: true }),
-      splitItem: (id, atFrame) => dispatch({ type: "split", id, atFrame, newId: uid("item") }),
+      setTransition: (id2, patch) => dispatch({ type: "setTransition", id: id2, patch }),
+      removeTransition: (id2) => dispatch({ type: "removeTransition", id: id2 }),
+      duplicateItem: (id2) => dispatch({ type: "duplicate", id: id2, newId: uid("item") }),
+      removeItem: (id2) => dispatch({ type: "remove", id: id2 }),
+      rippleDeleteItem: (id2) => dispatch({ type: "remove", id: id2, ripple: true }),
+      splitItem: (id2, atFrame) => dispatch({ type: "split", id: id2, atFrame, newId: uid("item") }),
       clearTimeline: () => dispatch({ type: "clear" }),
       setAspect: (width, height, fit) => dispatch({ type: "setCanvas", width, height, fit }),
       toggleTrackFlag: (track, flag) => dispatch({ type: "toggleTrack", track, flag }),
       createTrack: (kind, opts) => {
-        const id = uid("track");
-        dispatch({ type: "track.create", track: { id, kind, name: opts?.name, role: opts?.role, audioRouting: opts?.audioRouting }, order: opts?.order });
-        return id;
+        const id2 = uid("track");
+        dispatch({ type: "track.create", track: { id: id2, kind, name: opts?.name, role: opts?.role, audioRouting: opts?.audioRouting }, order: opts?.order });
+        return id2;
       },
       createCaptionTrack: (captions, opts) => {
-        const id = uid("track");
+        const id2 = uid("track");
         dispatch({
           type: "batch",
           label: "Create caption track",
           actions: [
-            { type: "track.create", track: { id, kind: "caption", name: opts?.name }, order: opts?.order },
-            { type: "setCaptions", captions, track: id }
+            { type: "track.create", track: { id: id2, kind: "caption", name: opts?.name }, order: opts?.order },
+            { type: "setCaptions", captions, track: id2 }
           ]
         });
-        return id;
+        return id2;
       },
       updateTrack: (track, patch) => dispatch({ type: "track.update", track, patch }),
       deleteTracks: (tracks) => dispatch({ type: "track.delete", tracks }),
@@ -10600,40 +11042,40 @@ var EditCard = (() => {
           dispatch({ type: "setCaptions", captions, track: target });
           return;
         }
-        const id = uid("track");
+        const id2 = uid("track");
         dispatch({
           type: "batch",
           label: "Create caption track",
           actions: [
-            { type: "track.create", track: { id, kind: "caption" } },
-            { type: "setCaptions", captions, track: id }
+            { type: "track.create", track: { id: id2, kind: "caption" } },
+            { type: "setCaptions", captions, track: id2 }
           ]
         });
       },
       updateCaptions: (patch, track) => dispatch({ type: "updateCaptions", patch, track }),
       setCaptionsHidden: (hidden) => dispatch({ type: "setCaptionsHidden", hidden }),
       updateWatermark: (patch) => dispatch({ type: "updateWatermark", patch }),
-      setItemTranscript: (id, words) => dispatch({ type: "setItemTranscript", id, words }),
-      setAssetTranscription: (id, patch) => dispatch({ type: "pool.setTranscription", id, patch }),
-      setItemVariants: (id, variants) => dispatch({ type: "setItemVariants", id, variants }),
-      toggleWord: (id, idx) => dispatch({ type: "toggleWord", id, idx }),
-      deleteWords: (id, idxs) => dispatch({ type: "deleteWords", id, idxs }),
-      cleanScript: (id, opts) => dispatch({
+      setItemTranscript: (id2, words) => dispatch({ type: "setItemTranscript", id: id2, words }),
+      setAssetTranscription: (id2, patch) => dispatch({ type: "pool.setTranscription", id: id2, patch }),
+      setItemVariants: (id2, variants) => dispatch({ type: "setItemVariants", id: id2, variants }),
+      toggleWord: (id2, idx) => dispatch({ type: "toggleWord", id: id2, idx }),
+      deleteWords: (id2, idxs) => dispatch({ type: "deleteWords", id: id2, idxs }),
+      cleanScript: (id2, opts) => dispatch({
         type: "cleanScript",
-        id,
+        id: id2,
         silenceFrames: opts.silenceFrames,
         removeFillers: opts.removeFillers,
         gapCapsMs: opts.gapCapsMs,
         replaceGapCaps: opts.replaceGapCaps
       }),
-      setGapCap: (id, afterWordIndex, maxMs) => dispatch({ type: "setGapCap", id, afterWordIndex, maxMs }),
-      setTranscriptPlayOrder: (id, playOrder) => dispatch({ type: "setTranscriptPlayOrder", id, playOrder }),
+      setGapCap: (id2, afterWordIndex, maxMs) => dispatch({ type: "setGapCap", id: id2, afterWordIndex, maxMs }),
+      setTranscriptPlayOrder: (id2, playOrder) => dispatch({ type: "setTranscriptPlayOrder", id: id2, playOrder }),
       reorderTrackItems: (track, orderedIds, starts) => dispatch({ type: "reorderTrackItems", track, orderedIds, starts }),
-      clearEdits: (id) => dispatch({ type: "clearEdits", id }),
-      fixTranscriptWord: (id, wordIndex, text) => dispatch({ type: "fixTranscriptWord", id, wordIndex, text }),
-      renameSpeaker: (id, from, to) => dispatch({ type: "renameSpeaker", id, from, to }),
-      setItemDenoise: (id, denoisedSrc, strength) => dispatch({ type: "setItemDenoise", id, denoisedSrc, strength }),
-      selectItem: (id, opts) => dispatch({ type: "select", id, mode: opts?.mode }),
+      clearEdits: (id2) => dispatch({ type: "clearEdits", id: id2 }),
+      fixTranscriptWord: (id2, wordIndex, text) => dispatch({ type: "fixTranscriptWord", id: id2, wordIndex, text }),
+      renameSpeaker: (id2, from, to) => dispatch({ type: "renameSpeaker", id: id2, from, to }),
+      setItemDenoise: (id2, denoisedSrc, strength) => dispatch({ type: "setItemDenoise", id: id2, denoisedSrc, strength }),
+      selectItem: (id2, opts) => dispatch({ type: "select", id: id2, mode: opts?.mode }),
       selectItems: (ids) => dispatch({ type: "selectMany", ids }),
       selectAll: () => dispatch({ type: "selectAll" }),
       applyState: (state) => dispatch({ type: "setFullState", state }),
@@ -11027,9 +11469,9 @@ var EditCard = (() => {
     return typeof rate === "number" && Number.isFinite(rate) && rate > 0 ? rate : 1;
   }
   function soundsOf(state) {
-    const kindOf = (track) => track === SOUND_TRACKS.bgm ? "bgm" : track === SOUND_TRACKS.sfx ? "sfx" : void 0;
+    const kindOf2 = (track) => track === SOUND_TRACKS.bgm ? "bgm" : track === SOUND_TRACKS.sfx ? "sfx" : void 0;
     return state.items.flatMap((item) => {
-      const kind = kindOf(item.track);
+      const kind = kindOf2(item.track);
       if (kind === void 0 || item.kind !== "audio" || item.src === void 0) return [];
       const name = item.props?.["name"];
       return [{
@@ -11060,22 +11502,22 @@ var EditCard = (() => {
   var MIN_SEGMENT_MS = 4e3;
   function segmentsOf(shots, minMs = MIN_SEGMENT_MS) {
     const groups = [];
-    let current = [];
+    let current2 = [];
     let sum = 0;
     for (const shot of shots) {
-      current.push(shot);
+      current2.push(shot);
       sum += shot.ms;
       if (sum >= minMs) {
-        groups.push({ shots: current, ms: sum });
-        current = [];
+        groups.push({ shots: current2, ms: sum });
+        current2 = [];
         sum = 0;
       }
     }
-    if (current.length > 0) {
+    if (current2.length > 0) {
       const last = groups.at(-1);
-      if (last === void 0) groups.push({ shots: current, ms: sum });
+      if (last === void 0) groups.push({ shots: current2, ms: sum });
       else {
-        last.shots.push(...current);
+        last.shots.push(...current2);
         last.ms += sum;
       }
     }
@@ -11226,284 +11668,12044 @@ var EditCard = (() => {
     return (episode.cut?.revision ?? 0) > (left.cut.revision ?? 0) ? episode : { ...episode, cut: left.cut };
   }
 
-  // integrations/muse-cut/card/Lanes.tsx
+  // third_party/openchatcut-card/src/components/timeline/Timeline.tsx
+  init_define_import_meta_env();
+  var import_react22 = __toESM(require_react());
+
+  // third_party/openchatcut-card/src/theme.ts
+  init_define_import_meta_env();
+  var theme = {
+    bg: "var(--cc-bg)",
+    // editor void / timeline background
+    inset: "var(--cc-inset)",
+    // Inner groove (input well)
+    panel: "var(--cc-panel)",
+    // Base editor surface.
+    panelAlt: "var(--cc-panel-alt)",
+    // --surface-raised (cards, chat bubbles, popovers, hover)
+    hover: "var(--cc-hover)",
+    // Row hover / activate fill
+    border: "var(--cc-border)",
+    // Panel separator.
+    borderLight: "var(--cc-border-light)",
+    text: "var(--cc-text)",
+    // --foreground
+    textMuted: "var(--cc-text-muted)",
+    // secondary text
+    textDim: "var(--cc-text-dim)",
+    // Inactive text.
+    textStrong: "var(--cc-text-strong)",
+    // Highlight text on hover
+    accent: "var(--cc-accent)",
+    // measured export coral
+    accentDeep: "var(--cc-accent-deep)",
+    // accent press / bottom of main button
+    onAccent: "var(--cc-on-accent)",
+    // accent text on fill (pastel skin = dark text)
+    gold: "var(--cc-gold)",
+    // --primary (amber highlight)
+    select: "var(--cc-select)",
+    success: "var(--cc-success)",
+    // Tool success/completion status (same value and different synonyms as A2 rail chip, independent token)
+    danger: "var(--cc-danger)",
+    // Errors, deletions and destructive operations
+    // Timeline surfaces use subtly blue-tinted dark colors.
+    tlTrack: "var(--cc-tl-track)",
+    // --tl-track-bg (lane behind clips)
+    tlSidePanel: "var(--cc-tl-side-panel)",
+    // --tl-side-panel-bg (track-header column)
+    // track-header chips
+    trackVideo: "var(--cc-track-video)",
+    // V-track chip
+    trackAudioA1: "var(--cc-track-audio-a1)",
+    trackAudioA2: "var(--cc-track-audio-a2)",
+    trackCaption: "var(--cc-track-caption)",
+    // Clip fills by kind: video=blue, audio=green, MG=pink, text=amber.
+    clipVideo: "var(--cc-clip-video)",
+    // --tl-item-video
+    clipAudio: "var(--cc-clip-audio)",
+    // --tl-item-audio
+    clipMg: "var(--cc-clip-mg)",
+    // --tl-item-motion-graph
+    clipText: "var(--cc-clip-text)"
+    // --tl-item-text
+  };
+  var alpha = (channel, opacity) => `rgba(var(--cc-${channel}-rgb), ${opacity})`;
+  var themeAlpha = {
+    ink: (opacity) => alpha("ink", opacity),
+    accent: (opacity) => alpha("accent", opacity),
+    shadow: (opacity) => alpha("shadow", opacity)
+  };
+
+  // third_party/openchatcut-card/stubs/components/timeline/ClipContextMenu.tsx
+  init_define_import_meta_env();
+  var import_react3 = __toESM(require_react());
+
+  // third_party/openchatcut-card/src/editor/multiSelect.ts
+  init_define_import_meta_env();
+  function groupMoveIds(state, primaryId) {
+    const ids = selectedIdsOf(state);
+    const seeds = ids.includes(primaryId) && ids.length > 1 ? ids : [primaryId];
+    return moveLockedItemIds(state, seeds);
+  }
+  function trackDelta(state, shift) {
+    if (!shift) return 0;
+    const order = timelineTrackIds(state);
+    const from = order.indexOf(shift.from);
+    const to = order.indexOf(shift.to);
+    return from >= 0 && to >= 0 ? to - from : 0;
+  }
+  function shiftedTrack(state, item, delta) {
+    if (delta === 0) return item.track;
+    const order = timelineTrackIds(state);
+    const sourceIndex = order.indexOf(item.track);
+    if (sourceIndex < 0) return item.track;
+    const candidate = order[sourceIndex + delta];
+    return candidate && trackKind(state, candidate) === trackKind(state, item.track) && !state.tracks?.[candidate]?.locked ? candidate : item.track;
+  }
+  function prepareItemMove(state, ids, trackShift) {
+    const expanded = new Set(moveLockedItemIds(state, ids));
+    const sourceItems = state.items.filter((item) => expanded.has(item.id));
+    if (!sourceItems.length || sourceItems.some((item) => state.tracks?.[item.track]?.locked)) return null;
+    const delta = trackDelta(state, trackShift);
+    const moving = sourceItems.map((item) => ({
+      ...item,
+      track: shiftedTrack(state, item, delta)
+    }));
+    return { ids: expanded, moving };
+  }
+  function clampItemsMoveDelta(state, ids, requestedDelta, trackShift, bounds = {}) {
+    const prepared = prepareItemMove(state, ids, trackShift);
+    return prepared ? clampMoveDeltaToTrackGaps(state, prepared.moving, prepared.ids, requestedDelta, bounds) : null;
+  }
+  function moveItemsByDelta(state, ids, deltaF, trackShift) {
+    const prepared = prepareItemMove(state, ids, trackShift);
+    if (!prepared) return state;
+    const sharedDelta = clampMoveDeltaToTrackGaps(
+      state,
+      prepared.moving,
+      prepared.ids,
+      deltaF
+    );
+    if (sharedDelta === null) return state;
+    const replacements = new Map(prepared.moving.map((item) => [
+      item.id,
+      { ...item, startFrame: item.startFrame + sharedDelta }
+    ]));
+    if ([...replacements.values()].every((item) => {
+      const current2 = state.items.find((candidate) => candidate.id === item.id);
+      return current2?.track === item.track && current2.startFrame === item.startFrame;
+    })) return state;
+    return {
+      ...state,
+      items: state.items.map((item) => replacements.get(item.id) ?? item)
+    };
+  }
+  function removeItemsFromState(state, ids, ripple = false) {
+    return ids.length ? removeItemsWithGroups(state, ids, ripple) : state;
+  }
+
+  // third_party/openchatcut-card/stubs/multicam/sync.ts
+  init_define_import_meta_env();
+  var canMulticamItem = (..._args) => void 0;
+  var runMulticamSync = (..._args) => void 0;
+
+  // third_party/openchatcut-card/stubs/gl/fx/effects.ts
+  init_define_import_meta_env();
+  var ALL_FX = {};
+  var FX_EFFECTS = {};
+  var LUT_EFFECTS = {};
+  var serializableDefsFor = (..._args) => void 0;
+
+  // third_party/openchatcut-card/src/components/icons.tsx
+  init_define_import_meta_env();
+  var import_jsx_runtime = __toESM(require_jsx_runtime());
+  var FILL = /* @__PURE__ */ new Set(["play", "pause", "cursor", "bookmark"]);
+  var P = {
+    plus: "M12 5v14M5 12h14",
+    // lucide wand-sparkles simplified (creative mode)
+    wand: "M15 4V2 M15 16v-2 M8 9h2 M20 9h2 M17.8 11.8L19 13 M17.8 6.2L19 5 M12.2 6.2L11 5 M3 21l9-9",
+    cursor: "M5 3l6 15 2-6 6-2z",
+    trim: "M8 4v16M4 8h4M4 16h4 M16 4v16M16 8h4M16 16h4",
+    rateStretch: "M4 5v14 M20 5v14 M8 12h8 M11 9l-3 3 3 3 M13 9l3 3-3 3",
+    blade: "M4 6h14l2 6-2 6H4l-2-6z M8 10h6v4H8z",
+    scissors: "M6 6m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M6 18m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M8.1 8.1L20 20 M14 14l6-10",
+    magnet: "M6 15l-3-3a8 8 0 0 1 11-11l3 3-7 7-3-3 M6 15l3 3 M14 7l3 3",
+    tracking: "M8 3H5a2 2 0 0 0-2 2v3 M16 3h3a2 2 0 0 1 2 2v3 M3 16v3a2 2 0 0 0 2 2h3 M21 16v3a2 2 0 0 1-2 2h-3 M12 8m-4 4a4 4 0 1 0 8 0a4 4 0 1 0-8 0",
+    mic: "M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z M5 10a7 7 0 0 0 14 0 M12 19v3",
+    insert: "M5 5v14 M19 5v14 M12 8v8 M9 12h6",
+    chevronDown: "M6 9l6 6 6-6",
+    check: "M20 6L9 17l-5-5",
+    cloud: "M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z",
+    // lucide database (storage migration entry)
+    database: "M12 4c4.2 0 7.5 1.2 7.5 2.8S16.2 9.5 12 9.5 4.5 8.4 4.5 6.8 7.8 4 12 4z M4.5 6.8v9.5c0 1.6 3.3 2.8 7.5 2.8s7.5-1.2 7.5-2.8V6.8 M4.5 11.5c0 1.6 3.3 2.8 7.5 2.8s7.5-1.2 7.5-2.8",
+    brush: "M9.06 11.9l8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08 M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-.5 2.52-2 3.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z",
+    play: "M7 4l13 8-13 8z",
+    pause: "M7 4h4v16H7z M15 4h4v16h-4z",
+    text: "M5 6h14M12 6v13",
+    copy: "M9 9h11v11H9z M4 15V4h11",
+    trash: "M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13",
+    bookmark: "M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z",
+    prev: "M15 5l-7 7 7 7M8 5v14",
+    next: "M9 5l7 7-7 7M16 5v14",
+    zoomOut: "M11 11m-7 0a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M21 21l-4.3-4.3 M8 11h6",
+    zoomIn: "M11 11m-7 0a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M21 21l-4.3-4.3 M11 8v6M8 11h6",
+    // Adapt view: horizontal double arrow ↔ (not four corners maximize)
+    fit: "M3 12h18 M7 8l-4 4 4 4 M17 8l4 4-4 4",
+    // Aspect ratio: "proportions" style - small frame embedded in outer frame
+    aspect: "M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z M7 9h6v4H7z",
+    // Captions: Rounded CC logo (two open Cs facing right)
+    captions: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M11 10a2.4 2.4 0 1 0 0 4 M18 10a2.4 2.4 0 1 0 0 4",
+    fullscreen: "M8 3H5a2 2 0 0 0-2 2v3 M21 8V5a2 2 0 0 0-2-2h-3 M3 16v3a2 2 0 0 0 2 2h3 M16 21h3a2 2 0 0 0 2-2v-3",
+    eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z M12 12m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
+    eyeOff: "M9.9 4.24A9.1 9.1 0 0 1 12 4c6.5 0 10 7 10 7a13 13 0 0 1-1.7 2.4 M6.6 6.6A13 13 0 0 0 2 12s3.5 7 10 7a9 9 0 0 0 3.4-.66 M3 3l18 18",
+    volume: "M11 5L6 9H2v6h4l5 4z M16 8a5 5 0 0 1 0 8",
+    volumeOff: "M11 5L6 9H2v6h4l5 4z M22 9l-6 6 M16 9l6 6",
+    lock: "M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4",
+    unlock: "M5 11h14v10H5z M8 11V7a4 4 0 0 1 7.9-1",
+    home: "M3 10.5L12 3l9 7.5 M5 9.5V21h5v-6h4v6h5V9.5",
+    // composer/message glyphs — verbatim lucide paths
+    sparkles: "M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z",
+    sliders: "M10 5H3 M12 19H3 M14 3v4 M16 17v4 M21 12h-9 M21 19h-5 M21 5h-7 M8 10v4 M8 12H3",
+    bookOpen: "M12 7v14 M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z",
+    thumbUp: "M7 10v12 M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z",
+    thumbDown: "M17 14V2 M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z",
+    arrowUp: "m5 12 7-7 7 7 M12 19V5",
+    paperclip: "m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551",
+    cornerDownLeft: "M20 4v7a4 4 0 0 1-4 4H4 m9 10-5 5 5 5",
+    filePlay: "M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z M14 2v5a1 1 0 0 0 1 1h5 M15.033 13.44a.647.647 0 0 1 0 1.12l-4.065 2.352a.645.645 0 0 1-.968-.56v-4.704a.645.645 0 0 1 .967-.56z",
+    fileHeadphone: "M4 6.835V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.706.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2h-.343 M14 2v5a1 1 0 0 0 1 1h5 M2 19a2 2 0 0 1 4 0v1a2 2 0 0 1-4 0v-4a6 6 0 0 1 12 0v4a2 2 0 0 1-4 0v-1a2 2 0 0 1 4 0",
+    clock: "M12 12m-10 0a10 10 0 1 0 20 0a10 10 0 1 0-20 0 M12 6v6l4 2",
+    // Top-bar glyphs based on Lucide shapes.
+    undo: "M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11",
+    redo: "m15 14 5-5-5-5 M20 9H9.5a5.5 5.5 0 0 0 0 11H13",
+    history: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8 M3 3v5h5 M12 7v5l4 2",
+    layoutPanel: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M15 3v18",
+    keyboard: "M4 6h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z M6 10h.01 M10 10h.01 M14 10h.01 M18 10h.01 M6 14h.01 M10 14h8",
+    // `users` uses a path-only shape so the single-<path> Icon can render it.
+    users: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M16 3.128a4 4 0 0 1 0 7.744 M22 21v-2a4 4 0 0 0-3-3.87 M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
+    download: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M7 10l5 5 5-5 M12 15V3",
+    film: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M7 3v18 M17 3v18 M3 8h4 M3 16h4 M17 8h4 M17 16h4 M3 12h18",
+    clipboard: "M9 2h6a1 1 0 0 1 1 1v1a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2",
+    plug: "M12 22v-5 M9 8V2 M15 8V2 M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z",
+    github: "M15 22v-4a4.8 4.8 0 0 0-1-3.5c3.28-.36 6.72-1.61 6.72-7a5.4 5.4 0 0 0-1.5-3.73 5.07 5.07 0 0 0-.09-3.45S17.95-.04 15 1.8a13.38 13.38 0 0 0-7 0C5.05-.04 3.87.32 3.87.32a5.07 5.07 0 0 0-.09 3.45A5.4 5.4 0 0 0 2.28 7.5c0 5.42 3.44 6.64 6.72 7A4.8 4.8 0 0 0 8 18v4 M8 19c-3 .92-3-2-4-2.5",
+    mail: "M4 4h16v16H4z M22 6l-10 7L2 6",
+    music: "M9 18V5l12-2v13 M9 18m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M21 16m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
+    video: "m16 10 4.4-2.65A1 1 0 0 1 22 8.2v7.6a1 1 0 0 1-1.6.85L16 14 M14 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z",
+    image: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M8.5 8.5m-1.5 0a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0 M21 15l-5-5L5 21",
+    swap: "M8 3 4 7l4 4 M4 7h16 M16 21l4-4-4-4 M20 17H4",
+    star: "M11.5 2.6a.5.5 0 0 1 1 0l2.5 5.1 5.6.8a.5.5 0 0 1 .3.85l-4 3.9 1 5.6a.5.5 0 0 1-.75.53L12 16.7l-5 2.63a.5.5 0 0 1-.73-.53l1-5.6-4.1-3.9a.5.5 0 0 1 .3-.85l5.6-.8z",
+    pencil: "M12 20h9 M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z",
+    x: "M18 6 6 18 M6 6l12 12",
+    diamond: "M12 2 22 12 12 22 2 12z",
+    search: "M11 11m-7 0a7 7 0 1 0 14 0a7 7 0 1 0-14 0 M21 21l-4.3-4.3",
+    upload: "M12 16V3 M7 8l5-5 5 5 M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5",
+    qrCode: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h3v3h-3z M18 14h3 M21 17v4h-4 M14 21h3 M6 6h1 M17 6h1 M6 17h1",
+    // lucide circle-plus-info: outline circle with an "i" (dot + stem)
+    info: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M12 16v-4M12 8h.01",
+    folder: "M3 6h7l2 2h9v11H3z",
+    folderPlus: "M3 6h7l2 2h9v11H3z M12 11v5 M9.5 13.5h5",
+    grid: "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z",
+    list: "M8 6h12 M8 12h12 M8 18h12 M4 6h.01 M4 12h.01 M4 18h.01",
+    sort: "M8 5v14 M5 8l3-3 3 3 M16 19V5 M13 16l3 3 3-3",
+    filter: "M3 5h18l-7 8v6l-4 2v-8z",
+    more: "M5 12h.01 M12 12h.01 M19 12h.01",
+    bug: "M8 2l1.5 2h5L16 2 M9 9h6v7a3 3 0 0 1-6 0z M5 9h4 M15 9h4 M4 13h5 M15 13h5 M5 18h4 M15 18h4 M12 9v10",
+    // Lucide-style `palette` outline with four paint dots drawn as tiny arcs.
+    palette: "M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z M7.5 12.5m-.6 0a.6 .6 0 1 0 1.2 0a.6 .6 0 1 0-1.2 0 M8.5 7.5m-.6 0a.6 .6 0 1 0 1.2 0a.6 .6 0 1 0-1.2 0 M13.5 6.5m-.6 0a.6 .6 0 1 0 1.2 0a.6 .6 0 1 0-1.2 0 M17.5 10.5m-.6 0a.6 .6 0 1 0 1.2 0a.6 .6 0 1 0-1.2 0"
+  };
+  function Icon({ name, size = 16, color = "currentColor", strokeWidth = 1.8, filled }) {
+    const fill = filled || FILL.has(name);
+    return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      "svg",
+      {
+        width: size,
+        height: size,
+        viewBox: "0 0 24 24",
+        fill: fill ? color : "none",
+        stroke: fill ? "none" : color,
+        strokeWidth,
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+        style: { display: "block", flexShrink: 0 },
+        "aria-hidden": true,
+        children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: P[name] })
+      }
+    );
+  }
+
+  // third_party/openchatcut-card/src/i18n/locale.ts
   init_define_import_meta_env();
   var import_react2 = __toESM(require_react());
-  var import_jsx_runtime = __toESM(require_jsx_runtime());
+
+  // third_party/openchatcut-card/src/i18n/dict/en/index.ts
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/src/i18n/dict/en/audio.ts
+  init_define_import_meta_env();
+  var audio_default = {
+    // recorder.ts
+    "\u6B64\u6D4F\u89C8\u5668\u4E0D\u652F\u6301\u5F55\u97F3": "Recording is not supported in this browser",
+    "\u9EA6\u514B\u98CE\u6743\u9650\u88AB\u62D2\u7EDD": "Microphone permission denied",
+    "\u65E0\u6CD5\u8BBF\u95EE\u9EA6\u514B\u98CE": "Could not access the microphone",
+    // soundLibrary.ts SOUND_GROUPS
+    "UI \u4E0E\u52A8\u6548\u53CD\u9988": "UI & Motion Feedback",
+    "\u8F6C\u573A\u4E0E\u5F3A\u8C03": "Transition & Emphasis",
+    "\u8BBE\u5907\u4E0E\u8D28\u611F": "Device & Texture",
+    "\u53CD\u5E94\u4E0E\u60C5\u7EEA": "Reaction & Mood",
+    // Local music intelligence
+    "\u97F3\u4E50\u5206\u6790": "Music analysis",
+    "\u97F3\u4E50\u5206\u6790\uFF1A{name}\uFF0C{status}": "Music analysis: {name}, {status}",
+    "{name} \u7684\u97F3\u4E50\u5206\u6790": "Music analysis for {name}",
+    "\u68C0\u67E5\u6A21\u578B": "Checking models",
+    "\u6A21\u578B\u672A\u5B89\u88C5": "Models not installed",
+    "\u5206\u6790\u97F3\u4E50": "Analyze music",
+    "\u91CD\u65B0\u5206\u6790": "Analyze again",
+    "\u91CD\u8BD5\u5206\u6790": "Retry analysis",
+    "\u6392\u961F\u4E2D": "Queued",
+    "\u5206\u6790\u5931\u8D25": "Analysis failed",
+    "\u89E3\u7801\u97F3\u9891": "Decoding audio",
+    "\u5206\u6790\u8282\u62CD": "Analyzing rhythm",
+    "\u7406\u89E3\u97F3\u4E50\u5185\u5BB9": "Understanding music",
+    "\u5DF2\u52A0\u5165\u672C\u5730\u5206\u6790\u961F\u5217\u3002": "Added to the local analysis queue.",
+    "\u5206\u6790\u5931\u8D25\uFF1A{message}": "Analysis failed: {message}",
+    "\u5C1A\u672A\u5B89\u88C5\u6240\u9700\u6A21\u578B\u5305\u3002\u8BF7\u5728\u672C\u5730 AI \u8BBE\u7F6E\u4E2D\u5206\u522B\u4E0B\u8F7D\u8282\u62CD\u4E0E\u97F3\u4E50\u8BED\u4E49\u6A21\u578B\uFF1B\u8FD9\u91CC\u4E0D\u4F1A\u81EA\u52A8\u4E0B\u8F7D\u3002": "The required model packs are not installed. Download the rhythm and music semantics models separately in Local AI settings; this control never downloads them automatically.",
+    "\u5DF2\u663E\u793A\u7F13\u5B58\u7ED3\u679C\uFF1B\u91CD\u65B0\u5206\u6790\u9700\u8981\u5148\u5B89\u88C5\u6A21\u578B\u5305\u3002": "Showing the cached result. Install the model packs before analyzing again.",
+    "\u6B63\u5728\u68C0\u67E5\u672C\u5730\u6A21\u578B\u2026": "Checking local models\u2026",
+    "\u5728\u672C\u673A\u5206\u6790\u8282\u62CD\u3001\u7ED3\u6784\u548C\u97F3\u4E50\u8BED\u4E49\u3002\u97F3\u9891\u4E0D\u4F1A\u4E0A\u4F20\u3002": "Analyze rhythm, structure, and music meaning on this device. Audio is never uploaded.",
+    "\u901F\u5EA6": "Tempo",
+    "\u62CD\u53F7": "Meter",
+    "\u7F6E\u4FE1\u5EA6": "Confidence",
+    "\u8282\u594F\u8BE6\u60C5": "Rhythm details",
+    "{beats} \u4E2A\u8282\u62CD \xB7 {downbeats} \u4E2A\u91CD\u62CD": "{beats} beats \xB7 {downbeats} downbeats",
+    "\u8282\u62CD\u65F6\u95F4\u70B9": "Beat timestamps",
+    "\u91CD\u62CD\u65F6\u95F4\u70B9": "Downbeat timestamps",
+    "\u53E6\u6709 {count} \u4E2A\u65F6\u95F4\u70B9": "{count} more timestamps",
+    "\u97F3\u4E50\u6807\u7B7E": "Music tags",
+    "\u6D41\u6D3E": "Genre",
+    "\u60C5\u7EEA": "Mood",
+    "\u4E50\u5668": "Instrument",
+    "\u7528\u9014": "Usage",
+    "\u672A\u77E5": "Unknown",
+    "\u6BB5\u843D": "Sections",
+    "\u80FD\u91CF": "Energy",
+    "\u8FB9\u754C": "Boundary",
+    "\u672A\u8BC6\u522B\u5230\u660E\u786E\u6BB5\u843D": "No clear sections detected",
+    "\u524D\u594F": "Intro",
+    "\u63A8\u8FDB": "Build",
+    "\u9AD8\u6F6E": "Peak",
+    "\u95F4\u594F": "Break",
+    "\u5E73\u7A33": "Steady",
+    "\u5C3E\u594F": "Outro",
+    "\u81EA\u52A8\u5206\u6790\u65B0\u5BFC\u5165\u7684\u97F3\u89C6\u9891": "Analyze newly imported audio and video",
+    "\u9700\u8981\u5148\u5728\u672C\u5730 AI \u8BBE\u7F6E\u4E2D\u5355\u72EC\u4E0B\u8F7D\u6A21\u578B\u5305\uFF1B\u5F00\u542F\u6B64\u9009\u9879\u4E0D\u4F1A\u81EA\u52A8\u4E0B\u8F7D\u3002": "Download the model packs separately in Local AI settings first. Enabling this never starts a download."
+  };
+
+  // third_party/openchatcut-card/src/i18n/dict/en/captions.ts
+  init_define_import_meta_env();
+  var captions_default = {
+    "\u62D6\u5230\u9884\u89C8\u753B\u9762\u4EFB\u610F\u4F4D\u7F6E\u65B0\u5EFA\u5B57\u5E55": "Drag onto the preview to create a caption anywhere",
+    "\u53EF\u62D6\u5230\u9884\u89C8\u753B\u9762\u4EFB\u610F\u4F4D\u7F6E\u65B0\u5EFA\u5E76\u7F16\u8F91\u5B57\u5E55": "Drag onto the preview to create and edit a caption anywhere",
+    "\u53CC\u51FB\u7F16\u8F91\u5B57\u5E55": "Double-click to edit caption",
+    "\u6587A": "Aa",
+    "\u5B57": "A",
+    // Caption style name (styles.ts labelZh, 21 items)
+    "\u7B80\u6D01\u767D\u5B57": "Clean White",
+    "\u5F71\u9662\u767D\u5B57": "Cinema White",
+    "\u6E05\u723D\u9AD8\u4EAE": "Fresh Highlight",
+    "\u77ED\u89C6\u9891\u649E\u8272": "Punch Pop",
+    "\u6545\u4E8B\u9EC4\u9AD8\u4EAE": "Story Yellow",
+    "\u7C97\u63CF\u8FB9": "Bold Outline",
+    "\u5DE5\u4F5C\u5BA4\u767D\u5E95": "Studio Card",
+    "\u767D\u5361\u7247": "White Card",
+    "\u6742\u5FD7\u9EC4\u6807": "Magazine Tag",
+    "\u6C14\u6CE1\u5927\u5B57": "Bubble Type",
+    "\u7EFF\u5E95\u5806\u53E0": "Green Stack",
+    "\u9ED1\u767D\u5806\u53E0": "Mono Stack",
+    "\u9EC4\u5B57\u5927\u6807\u9898": "Big Yellow Title",
+    "\u9713\u8679\u5927\u5199": "Neon Caps",
+    "\u7070\u8C03\u886C\u7EBF": "Muted Serif",
+    "\u5962\u534E\u91D1": "Luxe Gold",
+    "\u6697\u591C\u7EA2": "Noir Red",
+    "\u5DE5\u574A\u7EA2\u5E95": "Atelier Red",
+    "\u4EA7\u54C1\u7EFF\u6807": "Product Green",
+    "\u4FE1\u53F7\u9752": "Signal Cyan",
+    "\u5F97\u610F\u9ED1": "Smiley Sans",
+    // One sentence description of caption style (styles.ts hint)
+    "\u767D\u5B57\u65E0\u5E95\uFF0C\u9002\u5408\u53E3\u64AD": "White text, no backing \u2014 great for voiceover",
+    "\u8F7B\u9634\u5F71\uFF0C\u50CF\u6B63\u7247\u5B57\u5E55": "Soft shadow, like feature-film subtitles",
+    "\u9752\u5E95\u9AD8\u4EAE\u5F53\u524D\u8BCD\uFF0C\u4E2D\u6587\u53CB\u597D": "Cyan highlight on the current word, CJK-friendly",
+    "\u7C89\u7EA2\u9AD8\u4EAE\uFF0C\u9002\u5408\u7AD6\u5C4F": "Hot-pink highlight, made for vertical video",
+    "\u767D\u5B57 + \u9EC4\u9AD8\u4EAE": "White text + yellow highlight",
+    "\u5F3A\u63CF\u8FB9\uFF0C\u8FDC\u770B\u4E5F\u6E05\u6670": "Heavy outline, readable from a distance",
+    "\u6DF1\u5B57\u6D45\u5E95\uFF0C\u5E72\u51C0": "Dark text on a light card, clean",
+    "\u7070\u5B57\u767D\u5E95\u5361\u7247": "Grey text on a white card",
+    "\u9ED1\u5B57\u9EC4\u9AD8\u4EAE\uFF0C\u6587\u827A": "Black text, yellow highlight, artsy",
+    "\u5927\u53F7\u649E\u8272\uFF0C\u5F3A\u8C03\u8BCD": "Big clashing colors that punch key words",
+    "\u7EFF\u8272\u9AD8\u4EAE\u3001\u53EF\u5806\u53E0": "Green highlight, stackable lines",
+    "\u9ED1\u5B57\u767D\u5E95\uFF0C\u5806\u53E0\u4E24\u884C": "Black on white, two stacked lines",
+    "\u8D85\u5927\u5B57 + \u9EC4\u9AD8\u4EAE": "Huge type + yellow highlight",
+    "\u5168\u5927\u5199 + \u5F69\u8FB9\u5149": "All caps + chromatic glow",
+    "\u7070\u5B57\uFF0C\u504F\u8BBE\u8BA1\u611F": "Grey type with a designer feel",
+    "\u91D1\u8272\u5B57\uFF0C\u5178\u96C5": "Gold type, elegant",
+    "\u6697\u8C03 + \u7EA2\u9AD8\u4EAE": "Dark tone + red highlight",
+    "\u6DF1\u5B57\u7EA2\u5E95\u9AD8\u4EAE": "Dark text on a red highlight",
+    "\u9752\u767D\u5B57 + \u8367\u5149\u7EFF": "Cool white type + neon green",
+    "\u79D1\u6280\u98CE\u9752\u7EFF\u9AD8\u4EAE": "Techy teal highlight",
+    "\u4E2D\u6587\u5C55\u793A\u5B57\u4F53": "Chinese display typeface",
+    // CaptionsControls — Panel header/state
+    "\u5B57\u5E55": "Captions",
+    "\u6536\u8D77": "Collapse",
+    "\u5C55\u5F00": "Expand",
+    // CaptionsControls — Create/display switches
+    "\u751F\u6210\u5B57\u5E55": "Generate captions",
+    "\u624B\u52A8\u6DFB\u52A0\u5B57\u5E55": "Add captions manually",
+    "\u4ECE\u6587\u5B57\u7A3F\u6253\u5F00\u300C\u5B57\u5E55\u6837\u5F0F\u300D\uFF0C\u6216\u5728\u8FD9\u91CC\u624B\u52A8\u6DFB\u52A0\u72EC\u7ACB\u5B57\u5E55\u3002": 'Open "Caption styles" from Transcript, or add independent captions manually here.',
+    "\u5148\u5728\u4E0A\u65B9\u5B8C\u6210\u300C\u8F6C\u5199\u300D\uFF0C\u518D\u751F\u6210\u5B57\u5E55\u3002": 'Finish "Transcribe" above first, then generate captions.',
+    "\u9884\u89C8\u4E2D\u663E\u793A\u5B57\u5E55": "Captions showing in preview",
+    "\u5B57\u5E55\u5DF2\u9690\u85CF": "Captions hidden",
+    "\u663E\u793A": "Show",
+    "\u9690\u85CF": "Hide",
+    "\u4ECE\u5DE5\u7A0B\u91CC\u79FB\u9664\u5B57\u5E55": "Remove captions from the project",
+    "\u79FB\u9664": "Remove",
+    "\u5B57\u5E55\u5DF2\u5173\u95ED\uFF0C\u9884\u89C8/\u5BFC\u51FA\u90FD\u4E0D\u4F1A\u70E7\u5F55\u3002\u518D\u70B9\u300C\u663E\u793A\u300D\u6216\u52FE\u9009\u5373\u53EF\u6062\u590D\u3002": 'Captions are off \u2014 neither preview nor export will burn them in. Click "Show" or tick the box to bring them back.',
+    // CaptionsControls — Style/Rhythm
+    "\u6837\u5F0F\u5916\u89C2": "Style",
+    "\u5B57\u5E55\u6837\u5F0F": "Caption styles",
+    "\u663E\u793A\u8282\u594F": "Pacing",
+    "\u6309\u53E5/\u77ED\u8BED": "By sentence/phrase",
+    "\u4E00\u6B21\u663E\u793A\u4E00\u53E5\u8BDD\uFF0C\u9002\u5408\u7EAA\u5F55\u7247\u53E3\u64AD": "One sentence at a time \u2014 suits documentary voiceover",
+    "\u9010\u8BCD\u9AD8\u4EAE": "Word-by-word highlight",
+    "\u5F53\u524D\u8BF4\u5230\u7684\u8BCD\u4F1A\u53D8\u8272\uFF0C\u50CF\u5361\u62C9 OK": "The word being spoken lights up, karaoke-style",
+    "\u5B57\u5E55\u52A8\u6548": "Caption motion",
+    "\u65E0\u52A8\u6548": "None",
+    "\u6DE1\u5165\u4E0A\u6D6E": "Fade up",
+    "\u5F39\u6027\u5165\u573A": "Pop in",
+    "\u9010\u8BCD\u5F39\u51FA": "Word pop",
+    "\u5361\u62C9 OK \u8109\u51B2": "Karaoke pulse",
+    "\u52A8\u6548\u6309\u65F6\u95F4\u7EBF\u5E27\u8BA1\u7B97\uFF0C\u9884\u89C8\u4E0E\u5BFC\u51FA\u4FDD\u6301\u4E00\u81F4\u3002": "Motion is timeline-frame driven, so preview and export stay aligned.",
+    // ManualCaptionEditor
+    "\u624B\u52A8\u5B57\u5E55": "Manual captions",
+    "\uFF08{n} \u8F66\u9053\uFF09": " ({n} lanes)",
+    "\u624B\u52A8\u5B57\u5E55\u8F66\u9053": "Manual caption lane",
+    "\u65B0\u5EFA\u8F66\u9053": "New lane",
+    "\u5220\u9664\u8F66\u9053": "Delete lane",
+    "\u65B0\u5EFA\u624B\u52A8\u5B57\u5E55\u8F66\u9053\u540E\uFF0C\u53EF\u5728\u64AD\u653E\u5934\u4F4D\u7F6E\u6DFB\u52A0\u5B57\u5E55\uFF0C\u4E0D\u9700\u8981\u5148\u8F6C\u5199\u6216\u8C03\u7528 AI\u3002": "Create a manual caption lane, then add captions at the playhead without transcription or AI.",
+    "\u8F93\u5165\u5B57\u5E55\u6587\u5B57": "Enter caption text",
+    "\u5F00\u59CB": "Start",
+    "\u65F6\u957F": "Duration",
+    "\u53D6\u64AD\u653E\u5934": "Use playhead",
+    "\u6DFB\u52A0\u5B57\u5E55": "Add caption",
+    "\u5F00\u59CB\u79D2\u6570": "Start time in seconds",
+    "\u7ED3\u675F\u79D2\u6570": "End time in seconds",
+    "\u5B57\u5E55\u6587\u5B57": "Caption text",
+    "\u5220\u9664": "Delete",
+    "\u590D\u5236": "Copy",
+    "\u7C98\u8D34": "Paste",
+    "\u6DFB\u52A0\u5230 AI \u5BF9\u8BDD\u6846": "Add to AI composer",
+    "\u65E0\u6CD5\u590D\u5236\u5B57\u5E55\uFF0C\u8BF7\u68C0\u67E5\u526A\u8D34\u677F\u6743\u9650": "Could not copy the caption. Check clipboard permission.",
+    "\u65E0\u6CD5\u8BFB\u53D6\u526A\u8D34\u677F\uFF0C\u8BF7\u68C0\u67E5\u526A\u8D34\u677F\u6743\u9650": "Could not read the clipboard. Check clipboard permission.",
+    "\u526A\u8D34\u677F\u91CC\u6CA1\u6709\u53EF\u7C98\u8D34\u7684\u6587\u5B57": "The clipboard has no text to paste.",
+    "\u5B57\u5E55\u7FFB\u8BD1\u6CA1\u6709\u8FD4\u56DE\u6587\u5B57": "Caption translation returned no text.",
+    // CaptionsControls — Language variants/bilingual translations
+    "\u5B57\u5E55\u8BED\u8A00\uFF08\u6587\u672C\u53D8\u4F53\uFF09": "Caption language (text variant)",
+    "\u539F\u6587\uFF08source\uFF09": "Original (source)",
+    "\u5207\u6362\u4E3B\u5B57\u5E55\u884C\u663E\u793A\u7684\u8BED\u8A00\u3002\u8BD1\u6587\u53EA\u6362\u6587\u672C\uFF0C\u8BCD\u7684\u65F6\u95F4/\u5E27\u4F4D\u4ECD\u53D6\u81EA\u6E90\u3002": "Switch the language of the main caption line. Translations swap text only \u2014 word timing/frames still come from the source.",
+    "\u53CC\u8BED\u7B2C\u4E8C\u884C\uFF08\u53EF\u9009\uFF09": "Bilingual second line (optional)",
+    "\u7B2C\u4E00\u884C\u4ECD\u662F\u539F\u6587\uFF08\u4E2D\u6587\u53E3\u64AD\uFF09\u3002\u7B2C\u4E8C\u884C\u662F": "The first line stays the original (Chinese voiceover). The second line is a ",
+    "\u7FFB\u8BD1": "translation",
+    "\uFF0C\u8BF7\u9009\u76EE\u6807\u8BED\u8A00\uFF08\u4E0D\u8981\u9009\u4E2D\u6587\uFF09\u3002": " \u2014 pick a target language (not Chinese).",
+    "\u82F1\u6587": "English",
+    "\u65E5\u6587": "Japanese",
+    "\u897F\u73ED\u7259\u6587": "Spanish",
+    "\u6CD5\u6587": "French",
+    "\u97E9\u6587": "Korean",
+    "\u7FFB\u8BD1\u4E2D\u2026": "Translating\u2026",
+    "\u91CD\u65B0\u7FFB\u8BD1": "Re-translate",
+    "\u751F\u6210\u7FFB\u8BD1": "Generate translation",
+    "\u663E\u793A\u7FFB\u8BD1\u7B2C\u4E8C\u884C\uFF08{lang}\uFF09": "Show translated second line ({lang})",
+    // CaptionStyleMenu — Pop-up chrome and errors
+    "\u6837\u5F0F": "Styles",
+    "\u6211\u7684\u6837\u5F0F": "My styles",
+    "\u5220\u9664\u6B64\u9884\u8BBE": "Delete this preset",
+    "\u9884\u8BBE\u540D\u79F0": "Preset name",
+    "\u4FDD\u5B58": "Save",
+    "\u53D6\u6D88": "Cancel",
+    "\u628A\u5F53\u524D\u6A21\u677F/\u8986\u76D6\u6837\u5F0F\u4FDD\u5B58\u4E3A\u7528\u6237\u9884\u8BBE": "Save the current template/style override as a user preset",
+    "\u8BF7\u5148\u542F\u7528\u5B57\u5E55": "Enable captions first",
+    "\uFF0B \u4FDD\u5B58\u5F53\u524D\u6837\u5F0F...": "\uFF0B Save current style...",
+    "\u7FFB\u8BD1\u4E2D...": "Translating...",
+    "\u7FFB\u8BD1\u5B57\u5E55": "Translate captions",
+    "\u8BE5\u8F68\u9053\u8FD8\u6CA1\u6709\u53EF\u7528\u6587\u5B57\u7A3F": "This track has no usable transcript yet",
+    "\u8BF7\u5148\u542F\u7528\u5B57\u5E55\u5E76\u9009\u62E9\u6837\u5F0F": "Enable captions and choose a style first",
+    "\u4FDD\u5B58\u6837\u5F0F\u5931\u8D25": "Failed to save style",
+    "\u5220\u9664\u6837\u5F0F\u5931\u8D25": "Failed to delete style",
+    "\u8BE5\u8F68\u9053\u8FD8\u6CA1\u6709\u53EF\u7FFB\u8BD1\u7684\u6587\u5B57\u7A3F\uFF0C\u8BF7\u5148\u5B8C\u6210\u8F6C\u5199": "This track has no transcript to translate yet \u2014 finish transcription first",
+    "\u5B57\u5E55\u7FFB\u8BD1\u5931\u8D25": "Caption translation failed",
+    // Default style of white text on black background (styles.ts)
+    "\u9ED1\u5E95\u767D\u5B57": "Subtitle Bar",
+    "\u6574\u53E5\u9ED1\u5E95\u6761\uFF0C\u7ECF\u5178\u5B57\u5E55\uFF08\u9ED8\u8BA4\uFF09": "Full-line black bar \u2014 classic subtitles (default)",
+    // Canvas caption direct editing (CaptionPreviewEditor)
+    "\u70B9\u51FB\u9009\u4E2D\u5B57\u5E55\uFF0C\u53CC\u51FB\u76F4\u63A5\u6539\u6587\u5B57": "Click to select the caption; double-click to edit the text",
+    "\u70B9\u51FB\u9009\u4E2D\u5B57\u5E55\uFF1B\u62D6\u52A8\u79FB\u52A8\u4F4D\u7F6E\uFF1B\u53CC\u51FB\u76F4\u63A5\u6539\u6587\u5B57": "Click to select; drag to reposition; double-click to edit the text",
+    "\u6587\u5B57\u989C\u8272": "Text color",
+    "\u81EA\u5B9A\u4E49\u989C\u8272": "Custom color",
+    "\u81EA\u5B9A\u4E49": "Custom",
+    "\u8BA9 AI \u6539\u5199\u8FD9\u53E5": "Ask AI to rewrite this line",
+    "AI \u7F16\u8F91": "AI edit",
+    "\u7F16\u8F91\u6587\u5B57": "Edit text",
+    "\u6587\u5B57": "Text",
+    "\u7F29\u5C0F\u5B57\u53F7": "Smaller text",
+    "\u653E\u5927\u5B57\u53F7": "Bigger text",
+    "\u4F18\u5316\u8FD9\u53E5\u5B57\u5E55\uFF08{time} \u5904\uFF0C\u4FDD\u6301\u65F6\u95F4\u4E0D\u53D8\uFF09\uFF1A\u300C{text}\u300D": 'Improve this caption line (at {time}, keep its timing): "{text}"',
+    // Sentence-by-sentence editing (CaptionCueEditor)
+    "\u9010\u53E5\u7F16\u8F91": "Edit lines",
+    "\uFF08{n} \u53E5\uFF09": " ({n} lines)",
+    "\u8F6C\u5199\u5B57\u5E55\u8F66\u9053\u8BF7\u5728\u5BF9\u8BDD\u91CC\u4FEE\u6539\uFF1B\u624B\u52A8\u8F66\u9053\u53EF\u5728\u4E0A\u65B9\u300C\u624B\u52A8\u5B57\u5E55\u300D\u4E2D\u76F4\u63A5\u7F16\u8F91\u3002": "Edit transcript-driven lanes in chat; manual lanes can be edited directly in \u201CManual captions\u201D above.",
+    "\u8FD8\u6CA1\u6709\u53EF\u7F16\u8F91\u7684\u5B57\u5E55\u53E5\uFF08\u5148\u8F6C\u5199\u5E76\u751F\u6210\u5B57\u5E55\uFF09\u3002": "No caption lines to edit yet (transcribe and generate captions first).",
+    "\u70B9\u65F6\u95F4\u7801\u8DF3\u5230\u5BF9\u5E94\u753B\u9762\uFF1B\u70B9\u53E5\u5B50\u6587\u5B57\u76F4\u63A5\u6539\uFF0C\u6E05\u7A7A\u6587\u5B57\uFF1D\u5220\u6389\u8FD9\u53E5\u3002\u6539\u52A8\u53EF\u64A4\u9500\uFF08\u2318Z\uFF09\u3002": "Click a timecode to jump there; click the text to edit it. Clearing the text removes the line. Undo with \u2318Z.",
+    "\u8DF3\u5230\u8FD9\u53E5": "Jump to this line",
+    "\u70B9\u51FB\u7F16\u8F91\u8FD9\u53E5\u5B57\u5E55": "Click to edit this caption line",
+    "\u8FD9\u53E5\u4E0D\u518D\u663E\u793A\uFF08\u8BCD\u4E0E\u65F6\u95F4\u7EBF\u4E0D\u53D7\u5F71\u54CD\uFF09": "Hide this line (transcript words and timeline stay untouched)",
+    "\u5220\u9664\u8FD9\u53E5": "Remove line",
+    "\u8BF7\u5148\u521B\u5EFA\u5B57\u5E55\u8F68\u9053": "Create a caption track first",
+    "\u5B57\u5E55\u6587\u4EF6\u6CA1\u6709\u53EF\u7528\u5185\u5BB9": "The caption file has no usable content",
+    "\u65E0\u6CD5\u521B\u5EFA\u5B57\u5E55\u8F68\u9053": "Could not create a caption track",
+    "\u8BFB\u53D6\u5B57\u5E55\u6587\u4EF6\u5931\u8D25": "Failed to read the caption file"
+  };
+
+  // third_party/openchatcut-card/src/i18n/dict/en/chat.ts
+  init_define_import_meta_env();
+  var chat_default = {
+    "\u8BF7\u6309\u201C{name}\u201D\u5DE5\u4F5C\u6D41\u5904\u7406\u5F53\u524D\u5DE5\u7A0B\uFF1A{summary}\u3002\u5148\u68C0\u67E5\u7D20\u6750\u548C\u65F6\u95F4\u7EBF\uFF0C\u518D\u6267\u884C\u5E76\u68C0\u67E5\u6210\u7247\u3002": "Follow the \u201C{name}\u201D workflow for the current project: {summary}. Inspect the media and timeline first, then execute and verify the result.",
+    // ── ChatPanel shell ──
+    "\u5C55\u5F00 OpenChatCut Agent": "Expand OpenChatCut Agent",
+    "\u6536\u8D77 OpenChatCut Agent": "Collapse OpenChatCut Agent",
+    "\u6E05\u7A7A\u5BF9\u8BDD": "Clear chat",
+    "Agent \u4ECD\u5728\u8FD0\u884C\u4E2D\uFF0C\u65E0\u6CD5\u6E05\u7A7A\u5BF9\u8BDD\u3002\u8BF7\u5148\u7B49\u5F85\u8FD0\u884C\u7ED3\u675F\u6216\u505C\u6B62\u5F53\u524D\u8FD0\u884C\uFF0C\u518D\u8BD5\u4E00\u6B21\u3002": "The Agent is still running and the chat cannot be cleared. Wait for the run to finish or stop it first, then try again.",
+    "Agent \u5DE5\u4F5C\u53F0": "Agent workspace",
+    "\u804A\u5929\u6EDA\u52A8\u5FEB\u6377\u64CD\u4F5C": "Chat scroll shortcuts",
+    "\u5FEB\u901F\u5230\u9876\u90E8": "Jump to top",
+    "\u5FEB\u901F\u5230\u5E95\u90E8": "Jump to bottom",
+    "\u4ECE\u8FD9\u91CC\u5F00\u5DE5": "Start here",
+    "\u4ECE\u4E00\u4E2A\u526A\u8F91\u76EE\u6807\u5F00\u59CB": "Start with an editing goal",
+    "\u9009\u62E9\u5DE5\u4F5C\u6D41\uFF0C\u6216\u76F4\u63A5\u63CF\u8FF0\u4F60\u60F3\u5F97\u5230\u7684\u6210\u7247\u3002": "Choose a workflow, or describe the finished video you want.",
+    "\u601D\u8003\u4E2D\u2026": "Thinking\u2026",
+    "\u63CF\u8FF0\u4F60\u60F3\u8981\u521B\u5EFA\u7684\u5185\u5BB9...": "Describe what you want to create...",
+    "\u544A\u8BC9 AI \u8981\u505A\u54EA\u4E9B\u4FEE\u6539 - @ \u5F15\u7528\u7D20\u6750": "Tell the AI what to change \u2014 @ to reference assets",
+    "\u5DF2\u5FFD\u7565\u4E0D\u652F\u6301\u7684\u6587\u4EF6\uFF08\u4EC5\u652F\u6301 \u89C6\u9891 / \u56FE\u7247 / \u97F3\u9891 / GIF / SVG\uFF09": "Unsupported files ignored (only video / image / audio / GIF / SVG)",
+    "\u5DF2\u5FFD\u7565\u4E0D\u652F\u6301\u7684\u6587\u4EF6\uFF08\u4EC5\u652F\u6301 \u89C6\u9891 / \u56FE\u7247 / \u97F3\u9891 / GIF / SVG / md / txt / srt / csv / docx / pdf\uFF09": "Unsupported files ignored (only video / image / audio / GIF / SVG / md / txt / srt / csv / docx / pdf)",
+    "\u6587\u6863\u5927\u5C0F\u4E0D\u80FD\u8D85\u8FC7 10 MB": "Documents must be 10 MB or smaller",
+    "PDF \u9875\u6570\u4E0D\u80FD\u8D85\u8FC7 100 \u9875": "PDF documents must contain at most 100 pages",
+    "\u6587\u6863\u6587\u672C\u4E0D\u80FD\u8D85\u8FC7 100,000 \u4E2A\u5B57\u7B26": "Document text must contain at most 100,000 characters",
+    "\u6587\u6863\u89E3\u6790\u5931\u8D25": "Document parsing failed",
+    "\u5BFC\u5165\u5931\u8D25": "Import failed",
+    "Agent \u4FEE\u6539\u8BB0\u5F55": "Agent change log",
+    "\u9879\u64CD\u4F5C": "operations",
+    "\u6062\u590D\u5230\u8FD9\u6B21 Agent \u4FEE\u6539\u524D": "Restore the project to before this Agent session",
+    "\u5DE5\u7A0B\u540E\u6765\u5DF2\u6709\u5176\u4ED6\u4FEE\u6539": "The project has newer changes",
+    "\u91CD\u65B0\u53D1\u9001\u8BF7\u6C42": "Resend this request",
+    "\u91CD\u65B0\u53D1\u9001": "Resend",
+    "\u91CD\u8BD5\u8BF7\u6C42": "Retry this request",
+    "\u91CD\u8BD5": "Retry",
+    // ── Agent run inspector / durable guard ──
+    "Agent \u8FD0\u884C\u68C0\u67E5\u5668": "Agent Run Inspector",
+    "\u670D\u52A1\u7AEF\u8FD0\u884C\u4E8B\u4EF6": "Server-side run events",
+    "\u6CA1\u6709\u670D\u52A1\u7AEF\u4E8B\u4EF6": "No server-side events",
+    "\u670D\u52A1\u7AEF": "Server-side",
+    "\u8FD0\u884C\u4E2D": "Running",
+    "\u7B49\u5F85\u786E\u8BA4": "Awaiting approval",
+    "\u7B49\u5F85\u56DE\u590D": "Awaiting reply",
+    "\u5DF2\u5B8C\u6210": "Completed",
+    "\u5931\u8D25": "Failed",
+    "\u5DF2\u53D6\u6D88": "Cancelled",
+    "\u5DF2\u4E2D\u65AD": "Interrupted",
+    "\u672A\u77E5\u72B6\u6001": "Unknown status",
+    "\u4E0A\u4E0B\u6587\u4E0E\u5DE5\u5177": "Context and tools",
+    "\u8F93\u5165": "Input",
+    "\u8F93\u51FA": "Output",
+    "\u7CFB\u7EDF": "System",
+    "\u5386\u53F2": "History",
+    "\u7F13\u5B58\u8BFB": "Cache read",
+    "\u7F13\u5B58\u5199": "Cache write",
+    "\u672A\u7F13\u5B58": "Uncached",
+    "\u6D3B\u8DC3\u5DE5\u5177": "Active tools",
+    "\u5DE5\u5177 Schema": "Tool schemas",
+    "Schema \u5B57\u7B26": "Schema chars",
+    "\u6700\u8FD1\u4E00\u6B21\u6A21\u578B\u8BF7\u6C42": "Latest model request",
+    "\u672C\u6B21\u8FD0\u884C\u7D2F\u8BA1": "Run totals",
+    "\u6A21\u578B\u8BF7\u6C42": "Model requests",
+    "\u7D2F\u8BA1\u8F93\u5165": "Total input",
+    "\u65B0\u9C9C\u8F93\u5165": "Fresh input",
+    "\u7D2F\u8BA1\u8F93\u51FA": "Total output",
+    "\u7F13\u5B58\u547D\u4E2D\u7387": "Cache hit rate",
+    "\u7D2F\u8BA1\u91CD\u8BD5": "Retries",
+    "\u56FE\u7247\u8F93\u5165": "Media inputs",
+    "\u7F13\u5B58\u8BCA\u65AD": "Cache diagnosis",
+    "\u5DF2\u547D\u4E2D\u7F13\u5B58": "Cache hit",
+    "\u9996\u6B21\u8BF7\u6C42": "First request",
+    "\u6A21\u578B\u5DF2\u53D8\u5316": "Model changed",
+    "\u7CFB\u7EDF\u63D0\u793A\u5DF2\u53D8\u5316": "System prompt changed",
+    "\u5DE5\u5177\u9762\u5DF2\u53D8\u5316": "Tool surface changed",
+    "\u7F13\u5B58\u5DF2\u8FC7\u671F": "Cache expired",
+    "\u672A\u786E\u8BA4\u539F\u56E0": "Unconfirmed reason",
+    "\u4E0A\u4E0B\u6587\u68C0\u67E5\u70B9": "Context checkpoint",
+    "\u4E0A\u4E0B\u6587\u63A5\u8FD1\u4E0A\u9650\uFF0C\u53D1\u9001\u540E\u53EF\u80FD\u81EA\u52A8\u538B\u7F29\u8F83\u65E9\u5BF9\u8BDD\u3002": "Context is near its limit; sending may compact earlier conversation.",
+    "\u65E0\u6458\u8981": "No summary",
+    "\u6E90\u6D88\u606F {count} \u6761": "{count} source messages",
+    "\u6210\u529F": "Success",
+    "\u6821\u9A8C\u5931\u8D25": "Validation failed",
+    "\u5DF2\u62D2\u7EDD": "Denied",
+    "\u526F\u4F5C\u7528\u524D\u5DF2\u4E2D\u6B62": "Aborted before side effect",
+    "\u5DF2\u8FC7\u671F": "Stale",
+    "\u53EF\u91CD\u8BD5\u5931\u8D25": "Retryable failure",
+    "\u7ED3\u679C\u672A\u77E5": "Outcome unknown",
+    "\u7EC8\u6B62\u5931\u8D25": "Terminal failure",
+    "\u672A\u77E5\u7ED3\u679C": "Unknown outcome",
+    "\u5DE5\u5177\u7ED3\u679C": "Tool outcomes",
+    "\u6CA1\u6709\u5DE5\u5177\u7ED3\u679C": "No tool outcomes",
+    "\u672A\u77E5\u5DE5\u5177": "Unknown tool",
+    "\u5F85\u51B3\u5B9A": "Pending",
+    "\u5DF2\u5141\u8BB8": "Allowed",
+    "\u5BA1\u6279": "Approvals",
+    "\u5B57\u8282": "bytes",
+    "\u53C2\u6570\u6458\u8981": "Args digest",
+    "\u5DF2\u8131\u654F": "redacted",
+    "\u5DF2\u7701\u7565\u4E8C\u8FDB\u5236": "binary omitted",
+    "\u6CA1\u6709\u5BA1\u6279\u8BB0\u5F55": "No approval records",
+    "\u5F52\u6863\u7ED3\u679C": "Archived results",
+    "\u5B57\u7B26": "characters",
+    "\u6B63\u5728\u8BFB\u53D6\u8FD0\u884C\u8BB0\u5F55\u2026": "Loading run record\u2026",
+    "\u65E0\u6CD5\u8BFB\u53D6\u8FD0\u884C\u8BB0\u5F55": "Unable to load run record",
+    "\u8FD8\u6CA1\u6709\u8FD0\u884C\u8BB0\u5F55": "No runs yet",
+    "\u53D1\u9001\u6D88\u606F\u540E\u53EF\u5728\u8FD9\u91CC\u67E5\u770B\u8FD0\u884C\u72B6\u6001\uFF1B\u4E2D\u65AD\u7684\u64CD\u4F5C\u4E0D\u4F1A\u81EA\u52A8\u91CD\u653E\u3002": "Run details appear here after you send a message. Interrupted operations are never replayed automatically.",
+    "\u672A\u77E5\u540E\u7AEF": "Unknown backend",
+    "\u672A\u77E5\u6A21\u578B": "Unknown model",
+    "\u5168\u90E8\u5BF9\u8BDD\uFF1A{runs} \u8F6E \xB7 \u7D2F\u8BA1 {requests} \u6B21\u6A21\u578B\u8BF7\u6C42": "{runs} runs total \xB7 {requests} cumulative model requests",
+    "\u672A\u8BB0\u5F55\u8BF7\u6C42\u6458\u8981": "Request summary was not recorded.",
+    "\u8FD9\u6B21\u8FD0\u884C\u88AB\u610F\u5916\u4E2D\u65AD\uFF0C\u7CFB\u7EDF\u4E0D\u4F1A\u81EA\u52A8\u7EE7\u7EED\u6216\u91CD\u653E\u526F\u4F5C\u7528\u3002\u8BF7\u5148\u68C0\u67E5\u5916\u90E8\u4EFB\u52A1\u72B6\u6001\uFF0C\u518D\u51B3\u5B9A\u662F\u5426\u91CD\u8BD5\u3002": "This run was interrupted unexpectedly. Nothing will continue or replay automatically. Check external task status before retrying.",
+    "\u53EA\u8BFB\u8BCA\u65AD\uFF0C\u4E0D\u4F1A\u6267\u884C\u6216\u6062\u590D\u4EFB\u4F55\u64CD\u4F5C\u3002": "Read-only diagnostics. No operation will be executed or resumed.",
+    "\u5DE5\u5177\u786E\u8BA4\u672A\u4FDD\u5B58\uFF0C\u8BF7\u91CD\u8BD5\uFF1A{message}": "The tool confirmation could not be saved. Please retry: {message}",
+    "\u539F\u4EFB\u52A1": "Original operation",
+    "\u64CD\u4F5C ID": "Operation ID",
+    "\u64CD\u4F5C": "Action",
+    "\u547D\u4EE4": "Command",
+    "\u8F93\u5165\u8DEF\u5F84": "Input path",
+    "\u76EE\u6807\u8DEF\u5F84": "Target path",
+    "\u8F93\u5165\u7F51\u5740": "Input URL",
+    "\u8F93\u51FA\u76EE\u6807": "Output target",
+    "\u6E90\u7F51\u5740": "Source URL",
+    "\u6837\u5F0F ID": "Style ID",
+    "\u6837\u5F0F\u540D\u79F0": "Style name",
+    "\u7F51\u5740": "URL",
+    "\u6587\u4EF6\u8DEF\u5F84": "File path",
+    "\u8DEF\u5F84": "Path",
+    "\u8F93\u51FA\u540D\u79F0": "Output name",
+    "\u4ED3\u5E93": "Repository",
+    "\u5B89\u88C5\u76EE\u5F55": "Install directory",
+    "\u6280\u80FD": "Skill",
+    "\u8D44\u6E90 ID": "Asset ID",
+    "\u670D\u52A1\u5546": "Provider",
+    "\u5DE5\u7A0B ID": "Project ID",
+    "\u6280\u80FD ID": "Skill ID",
+    "\u6A21\u677F ID": "Template ID",
+    "\u7248\u672C ID": "Version ID",
+    "\u8BF7\u6C42\u5185\u5BB9": "Prompt",
+    "\u683C\u5F0F": "Format",
+    "\u7F16\u7801": "Codec",
+    "\u5206\u8FA8\u7387": "Resolution",
+    "\u8F93\u51FA\u76EE\u5F55": "Output directory",
+    "\u5916\u90E8 Agent \u8BF7\u6C42\u6267\u884C\u771F\u5B9E\u5DE5\u7A0B\u64CD\u4F5C": "External agent requests a live-project operation",
+    "\u5DE5\u5177 {tool} \u5C06\u4F5C\u7528\u4E8E\u5F53\u524D\u5DE5\u7A0B\u3002\u786E\u8BA4\u4EC5\u7ED1\u5B9A\u4E0B\u65B9\u53C2\u6570\uFF1B\u4FEE\u6539\u53C2\u6570\u540E\u5FC5\u987B\u91CD\u65B0\u786E\u8BA4\u3002": "Tool {tool} will affect the current project. Approval is bound only to the parameters below; changed parameters require a new approval.",
+    "\u97F3\u9891 / \u97F3\u4E50\u751F\u6210": "Audio / music generation",
+    "\u957F\u65F6 GPU \u4EFB\u52A1": "Long-running GPU task",
+    "\u4E0D\u53EF\u9006\u5BFC\u51FA": "Irreversible export",
+    "\u5FEB\u901F\u64CD\u4F5C": "Quick actions",
+    "\u5FEB\u901F\u64CD\u4F5C\u2026": "Quick actions\u2026",
+    "\u5220\u9664\u586B\u5145\u8BCD": "Remove filler words",
+    "\u5220\u9664\u9759\u97F3": "Remove silence",
+    "\u8DF3\u5207": "Jump cut",
+    "\u751F\u6210\u5B57\u5E55": "Generate captions",
+    "\u54CD\u5EA6\u6807\u51C6\u5316": "Normalize loudness",
+    "\u6A2A\u8F6C\u7AD6": "Landscape to portrait",
+    "\u5220\u9664\u5F53\u524D\u53E3\u64AD\u4E2D\u7684\u586B\u5145\u8BCD\uFF0C\u5E76\u4FDD\u6301\u5B57\u5E55\u4E0E\u753B\u9762\u540C\u6B65": "Remove filler words from the current talking-head edit while keeping captions and video in sync",
+    "\u5220\u9664\u5F53\u524D\u65F6\u95F4\u7EBF\u4E2D\u7684\u9759\u97F3\u505C\u987F\uFF0C\u5E76\u6536\u7D27\u7A7A\u9699": "Remove silent pauses from the current timeline and close the gaps",
+    "\u628A\u5F53\u524D\u53E3\u64AD\u526A\u6210\u8282\u594F\u7D27\u51D1\u7684\u8DF3\u5207\u7248\u672C": "Turn the current talking-head edit into a tightly paced jump-cut version",
+    "\u4E3A\u5F53\u524D\u53E3\u64AD\u751F\u6210\u5E76\u5E94\u7528\u540C\u6B65\u5B57\u5E55": "Generate and apply synchronized captions for the current talking-head edit",
+    "\u5C06\u5F53\u524D\u65F6\u95F4\u7EBF\u4E2D\u7684\u4EBA\u58F0\u97F3\u91CF\u6807\u51C6\u5316": "Normalize dialogue loudness on the current timeline",
+    "\u5C06\u5F53\u524D\u5DE5\u7A0B\u8F6C\u6362\u4E3A 9:16 \u7AD6\u5C4F\uFF0C\u5E76\u8C03\u6574\u4E3B\u8981\u753B\u9762\u6784\u56FE": "Convert the current project to 9:16 portrait and reframe the main visuals",
+    // ── Empty project starter (label + prefilled prompt word) ──
+    "\u53E3\u64AD\u51C0\u526A": "Clean talking-head edit",
+    "\u53BB\u505C\u987F\u3001\u8D58\u8BCD\u5E76\u540C\u6B65\u5B57\u5E55": "Remove pauses and filler, then sync captions",
+    "\u52A8\u6001\u5305\u88C5": "Motion package",
+    "\u6807\u9898\u3001\u6570\u636E\u5361\u4E0E\u8F6C\u573A\u52A8\u6548": "Titles, info cards, and transitions",
+    "\u957F\u7247\u62C6\u6761": "Long-form highlights",
+    "\u63D0\u70BC\u9AD8\u5149\u5E76\u91CD\u6392\u4E3A\u77ED\u89C6\u9891": "Find highlights and reshape them as shorts",
+    "\u4EA7\u54C1\u6545\u4E8B": "Product story",
+    "\u56F4\u7ED5\u5356\u70B9\u7EC4\u7EC7\u811A\u672C\u548C\u955C\u5934": "Build the script and shots around key benefits",
+    "AI \u5F71\u50CF": "AI visual",
+    "\u4ECE\u6982\u5FF5\u751F\u6210\u955C\u5934\u4E0E\u58F0\u97F3": "Develop shots and sound from a concept",
+    "\u77E5\u8BC6\u6210\u7247": "Knowledge video",
+    "\u628A\u4E3B\u9898\u6574\u7406\u6210\u6E05\u6670\u8BB2\u89E3": "Turn a topic into a clear explanation",
+    "\u7CBE\u526A\u5F53\u524D\u53E3\u64AD\uFF1A\u53BB\u6389\u65E0\u6548\u505C\u987F\u548C\u8D58\u8BCD\uFF0C\u5E76\u751F\u6210\u540C\u6B65\u5B57\u5E55": "Polish the current talking-head video: remove dead air and filler, then generate synced captions",
+    "\u4E3A\u5F53\u524D\u5185\u5BB9\u8BBE\u8BA1\u52A8\u6001\u5305\u88C5\uFF0C\u5305\u542B\u6807\u9898\u3001\u4FE1\u606F\u5361\u548C\u8F6C\u573A\u52A8\u6548": "Design a motion package for the current content, including titles, info cards, and transitions",
+    "\u4ECE\u5F53\u524D\u957F\u89C6\u9891\u4E2D\u63D0\u70BC\u9AD8\u5149\uFF0C\u91CD\u6392\u6210\u9002\u5408\u53D1\u5E03\u7684\u77ED\u89C6\u9891": "Find highlights in the current long video and reshape them into publish-ready shorts",
+    "\u56F4\u7ED5\u4EA7\u54C1\u5356\u70B9\u7EC4\u7EC7\u811A\u672C\u548C\u955C\u5934\uFF0C\u5236\u4F5C\u4E00\u652F\u4EA7\u54C1\u5BA3\u4F20\u77ED\u7247": "Build a script and shot sequence around the product benefits, then create a promo",
+    "\u6839\u636E\u6211\u7684\u6982\u5FF5\u7B56\u5212\u4E00\u652F AI \u5F71\u50CF\uFF0C\u8865\u5168\u955C\u5934\u3001\u58F0\u97F3\u548C\u8282\u594F": "Plan an AI visual from my concept, developing the shots, sound, and pacing",
+    "\u628A\u4E3B\u9898\u6574\u7406\u6210\u7ED3\u6784\u6E05\u6670\u3001\u5E26\u5B57\u5E55\u548C\u89C6\u89C9\u63D0\u793A\u7684\u8BB2\u89E3\u89C6\u9891": "Turn the topic into a structured explainer with captions and visual cues",
+    // ── "Thinking" phrases on set (en/zh bilingual list) ──
+    "\u62C9\u7126\u4E2D": "Pulling focus",
+    "\u63A8\u8F68\u9053\u8F66": "Pushing the dolly",
+    "\u68C0\u67E5\u7247\u95E8": "Checking the gate",
+    "\u6253\u677F\u513F": "Clapping the slate",
+    "\u540C\u671F\u58F0\u8D70\u8D77": "Rolling sound",
+    "\u8D70\u4F4D\u8D70\u4F4D": "Blocking the scene",
+    "\u5361\u70B9\u5361\u70B9": "Hitting the beat",
+    "\u67B6\u706F\u67B6\u706F": "Rigging lights",
+    "\u627E\u611F\u89C9": "Finding the vibe",
+    "\u63A8\u7FFB\u91CD\u6765": "Take two",
+    "\u52D8\u666F\u53BB": "Scouting locations",
+    "\u6447\u4E00\u4E2A": "Panning over",
+    "\u63A8\u63A8\u63A8": "Pushing in",
+    "\u8DDF\u4E0A\u8DDF\u4E0A": "Tracking along",
+    "\u7529\u4E00\u4E2A": "Whip panning",
+    "\u624B\u6301\u8D70\u8D77": "Going handheld",
+    "\u6447\u81C2\u5347": "Craning up",
+    "\u62C9\u8FDC\u70B9": "Pulling wide",
+    "\u7ED9\u4E2A\u5168\u666F": "Going wide",
+    "\u603C\u8FD1\u70B9": "Punching in",
+    "\u8DF3\u5207\u8DF3\u5207": "Jump cutting",
+    "\u786C\u5207": "Hard cutting",
+    "\u53E0\u5316\u8FC7\u6E21": "Cross dissolving",
+    "\u5339\u914D\u526A\u8F91": "Match cutting",
+    "\u4EA4\u53C9\u6765": "Cross cutting",
+    "\u8499\u592A\u5947\u4E00\u4E0B": "Montage time",
+    "L\u5207\u8D70\u8D77": "Rolling an L-cut",
+    "\u63A5\u80F6\u7247": "Splicing film",
+    // ── ChatComposer:mode / settings popover ──
+    "\u6A21\u5F0F": "Mode",
+    "\u4EE3\u7406\u6A21\u5F0F": "Agent mode",
+    "\u53EF\u7F16\u8F91\u65F6\u95F4\u7EBF\uFF0C\u6539\u52A8\u53EF\u64A4\u9500": "Can edit the timeline; changes are undoable",
+    "\u95EE\u7B54\u6A21\u5F0F": "Q&A mode",
+    "\u53EA\u56DE\u7B54\uFF0C\u4E0D\u52A8\u65F6\u95F4\u7EBF": "Answers only \u2014 never touches the timeline",
+    "\u6A21\u578B": "Model",
+    "\u9009\u62E9\u6A21\u578B": "Choose model",
+    "\u5F53\u524D\u6A21\u578B\uFF1A{name}": "Current model: {name}",
+    "\u672C\u6761\u5BF9\u8BDD\u4F7F\u7528\u7684\u6A21\u578B": "Model used for this chat",
+    "\u4E0A\u4E0B\u6587\uFF1A{used} / {limit}": "Context: {used} / {limit}",
+    "\u7CFB\u7EDF {system} \xB7 \u5DE5\u5177 {tools}\uFF08{toolCount} \u4E2A\uFF09\xB7 \u5386\u53F2 {history}": "System {system} \xB7 tools {tools} ({toolCount}) \xB7 history {history}",
+    "\u7F13\u5B58\u8BFB\u53D6 {tokens}": "Cache read {tokens}",
+    "\u8BF7\u5148\u5728\u8BBE\u7F6E\u4E2D\u914D\u7F6E\u4E00\u4E2A\u6A21\u578B\u5382\u5546\u3002": "Configure at least one model provider in Settings first.",
+    "\u6B63\u5728\u8BFB\u53D6\u6A21\u578B\u914D\u7F6E\u2026": "Loading model configuration\u2026",
+    "\u670D\u52A1\u7AEF\u8FD0\u884C": "Server-side runs",
+    "Agent \u5728\u672C\u5730\u670D\u52A1\u7AEF\u6267\u884C\uFF0C\u5237\u65B0\u9875\u9762\u4E0D\u4F1A\u4E2D\u65AD\u6B63\u5728\u8FDB\u884C\u7684\u4EFB\u52A1\u3002": "The Agent runs in the local server, so refreshing the page does not interrupt active work.",
+    "\u8BBE\u7F6E": "Settings",
+    "Ask \u6A21\u5F0F": "Ask Mode",
+    "YOLO \u6A21\u5F0F": "YOLO Mode",
+    "Ask \u6A21\u5F0F\uFF1A\u65F6\u95F4\u7EBF\u63D0\u6848\u7B49\u5F85\u4F60\u5E94\u7528\uFF1B\u5DE5\u5177\u76F4\u63A5\u6267\u884C\uFF0C\u5173\u952E\u9009\u9879\u4ECD\u4F1A\u8BE2\u95EE\u3002": "Ask Mode: timeline proposals wait for you to apply them; tools run directly, while critical choices are still asked.",
+    "YOLO \u6A21\u5F0F\uFF1A\u63D0\u6848\u81EA\u52A8\u5E94\u7528\uFF0C\u5DE5\u5177\u76F4\u63A5\u6267\u884C\uFF1B\u4EC5\u5728\u7F3A\u5C11\u5173\u952E\u4FE1\u606F\u65F6\u8BE2\u95EE\u3002": "YOLO Mode: proposals apply automatically and tools run directly; questions are asked only when critical information is missing.",
+    "MG \u8D28\u91CF": "MG quality",
+    "\u901F\u5EA6": "Speed",
+    "\u5747\u8861": "Balanced",
+    "\u8D28\u91CF": "Quality",
+    "\u901F\u5EA6=\u6700\u5FEB\u51FA\u6D3B / \u5747\u8861 / \u8D28\u91CF=\u6253\u78E8\u52A8\u6548\u7EC6\u8282\u3002": "Speed = fastest output / Balanced / Quality = polished motion detail.",
+    "\u7F13\u5B58\u65F6\u957F": "Cache duration",
+    "\u77ED\u5BF9\u8BDD": "Short session",
+    "\u957F\u5BF9\u8BDD": "Long session",
+    "\u77ED\u5BF9\u8BDD\u4F7F\u7528\u9ED8\u8BA4\u7F13\u5B58\uFF1B\u957F\u5BF9\u8BDD\u5728\u652F\u6301\u7684\u6A21\u578B\u5382\u5546\u4E0A\u8BF7\u6C42 1 \u5C0F\u65F6\u7F13\u5B58\u3002": "Short sessions use the default cache; long sessions request a 1-hour cache from supported providers.",
+    "\u8BA1\u5212\u6A21\u5F0F": "Plan mode",
+    "\u5148\u51FA\u7F16\u53F7\u8BA1\u5212\uFF0C\u786E\u8BA4\u540E\u518D\u52A8\u624B\u3002": "Presents a numbered plan first; acts after you confirm.",
+    // ── ChatComposer: Reference / Skill / Action Bar ──
+    "\u9009\u62E9\u6A21\u5F0F\uFF1A\u70B9\u7247\u6BB5 / \u62D6\u753B\u5E03 / \u9009\u6587\u5B57\u7A3F\u4F5C\u4E3A\u5F15\u7528": "Selection mode: click clips / drag canvas / select transcript as references",
+    "\u5F15\u7528\u5A92\u4F53\u6C60\u7D20\u6750": "Reference media-pool assets",
+    "\u5A92\u4F53\u6C60\u6682\u65E0\u7D20\u6750": "No assets in the media pool yet",
+    "\u5F15\u7528\u6A21\u677F\u5E93": "Reference template library",
+    "\u5F15\u7528": "Reference",
+    "\u65F6\u95F4\u7EBF": "Timeline",
+    "\u65F6\u95F4\u7EBF\u6682\u65E0\u7247\u6BB5": "No timeline clips yet",
+    "\u6682\u65E0\u6A21\u677F": "No templates yet",
+    "\u521B\u4F5C\u6A21\u5F0F": "Creative mode",
+    "\u521B\u4F5C\u6A21\u5F0F\uFF1A{name}": "Creative mode: {name}",
+    "\u9009\u62E9\u521B\u4F5C\u5DE5\u4F5C\u6D41": "Choose a creative workflow",
+    "\u5DE5\u4F5C\u6D41\u4F1A\u7EA6\u675F Agent \u7684\u89C4\u5212\u4E0E\u5DE5\u5177\u8C03\u7528\u3002": "The workflow guides the Agent's planning and tool use.",
+    "\u81EA\u7531\u521B\u4F5C": "Freeform",
+    "\u4E0D\u9650\u5B9A\u5DE5\u4F5C\u6D41\uFF0C\u6839\u636E\u5F53\u524D\u76EE\u6807\u7075\u6D3B\u6267\u884C\u3002": "Work flexibly from the current goal without a fixed workflow.",
+    "\u4E13\u4E1A\u5DE5\u4F5C\u6D41": "Specialized workflows",
+    "\u81EA\u5B9A\u4E49": "Custom",
+    "\u589E\u5F3A\u4E2D\u2026": "Enhancing\u2026",
+    "\u589E\u5F3A\u63D0\u793A\u8BCD": "Enhance prompt",
+    "\u505C\u6B62": "Stop",
+    "\u53D1\u9001 (Enter)": "Send (Enter)",
+    "\u53D1\u9001\u65F6\u4EE5 chat_context_entry \u7ED3\u6784\u5316\u6CE8\u5165": "Injected as structured chat_context_entry on send",
+    "\u79FB\u9664\u5F15\u7528": "Remove reference",
+    "\u5BFC\u5165\u7D20\u6750\u4E2D\u2026": "Importing media\u2026",
+    "\u8BF7\u7B49\u5F85\u9644\u4EF6\u5BFC\u5165\u5B8C\u6210\u3002": "Wait for attachment imports to finish.",
+    "\u5173\u95ED": "Close",
+    "\u6280\u80FD\u547D\u4EE4\u8865\u5168": "Skill command completion",
+    "\u521B\u4F5C\u5DE5\u4F5C\u6D41": "Creative workflows",
+    "\u6280\u80FD\u547D\u4EE4": "Skill command",
+    "\u6CA1\u6709\u5339\u914D\u201C{query}\u201D\u7684\u521B\u4F5C\u5DE5\u4F5C\u6D41": "No creative workflow matches \u201C{query}\u201D",
+    "\u672A\u77E5\u6280\u80FD\u201C{query}\u201D\uFF0C\u6309 / \u67E5\u770B\u5168\u90E8\u521B\u4F5C\u5DE5\u4F5C\u6D41": "Unknown skill \u201C{query}\u201D \u2014 type / to see all creative workflows",
+    "Tab / Enter \u8865\u5168\u5E76\u6FC0\u6D3B \xB7 Esc \u9000\u51FA": "Tab / Enter completes and activates \xB7 Esc exits",
+    // ── Creation skill summary (the skill name is in the catalog and comes with its own English name, not in the dictionary) ──
+    "\u628A\u4E00\u6761\u957F\u64AD\u5BA2\u3001\u8BBF\u8C08\u3001\u8BFE\u7A0B\u6216\u76F4\u64AD\u526A\u6210\u9002\u5408\u793E\u5A92\u53D1\u5E03\u7684\u77ED\u89C6\u9891\u548C\u9AD8\u5149\u3002": "Cut one long podcast, interview, course, or livestream into social-ready shorts and highlights.",
+    "\u628A\u4EA7\u54C1\u3001\u6D3B\u52A8\u3001\u65C5\u884C\u6216\u6E38\u620F\u7D20\u6750\u526A\u6210\u9002\u5408\u793E\u5A92\u53D1\u5E03\u7684 Reels\u3002": "Turn product, event, travel, or gameplay footage into social-ready reels.",
+    "\u89C4\u5212\u5E76\u5236\u4F5C AI \u7535\u5F71\u611F\u77ED\u7247\uFF0C\u8986\u76D6\u6545\u4E8B\u3001\u955C\u5934\u3001\u63D0\u793A\u8BCD\u3001\u8FDE\u7EED\u6027\u548C\u6700\u7EC8\u68C0\u67E5\u3002": "Plan and produce AI cinematic shorts \u2014 story, shots, prompts, continuity, and final checks.",
+    "\u628A\u4EA7\u54C1\u6216\u9875\u9762\u8F6C\u6210\u5E7F\u544A\u89D2\u5EA6\u3001\u5F00\u5934\u94A9\u5B50\u3001\u5206\u955C\u3001\u5B57\u5E55\u3001CTA \u548C\u89C6\u89C9\u65B9\u5411\u3002": "Turn a product or page into ad angles, hooks, storyboards, captions, CTAs, and visual direction.",
+    "\u628A\u4E3B\u9898\u3001\u811A\u672C\u3001\u914D\u97F3\u3001\u4EA7\u54C1\u903B\u8F91\u6216\u6570\u636E\u505A\u6210\u5B8C\u6574\u89E3\u8BF4\u89C6\u9891\u3002": "Turn a topic, script, voiceover, product logic, or data into a complete explainer video.",
+    "\u5728\u5408\u9002\u65F6\u673A\u6DFB\u52A0\u52A8\u6548\uFF0C\u5F3A\u5316\u8868\u8FBE\u4E14\u4E0D\u906E\u6321\u5185\u5BB9\u3002": "Add motion graphics at the right moments \u2014 reinforcing the message without blocking content.",
+    "\u9010\u955C\u62C6\u89E3\u955C\u5934\u8BED\u8A00\uFF0C\u5E76\u751F\u6210\u5206\u955C\u53C2\u8003\u56FE\u3002": "Break down shot language shot by shot and generate storyboard reference images.",
+    "\u57FA\u4E8E\u89C6\u9891\u5185\u5BB9\u548C\u771F\u5B9E\u753B\u9762\u751F\u6210\u9002\u5408\u5E73\u53F0\u7684\u5C01\u9762\u56FE\u3002": "Generate platform-ready thumbnails from the video content and real frames.",
+    "\u8BF7\u5206\u6790\u5F53\u524D\u957F\u89C6\u9891\uFF0C\u6311\u9009\u6700\u6709\u4F20\u64AD\u529B\u7684\u9AD8\u5149\u7247\u6BB5\uFF0C\u526A\u6210\u8282\u594F\u7D27\u51D1\u7684\u7AD6\u5C4F\u77ED\u89C6\u9891\uFF0C\u5E76\u5B8C\u6210\u5B57\u5E55\u3001\u6807\u9898\u548C\u53D1\u5E03\u524D\u68C0\u67E5\u3002": "Analyze the current long video, select its strongest shareable moments, cut a tight vertical short, and finish captions, titles, and pre-publish QA.",
+    "\u8BF7\u68B3\u7406\u5F53\u524D\u7D20\u6750\uFF0C\u9009\u51FA\u6700\u6709\u8868\u73B0\u529B\u7684\u955C\u5934\uFF0C\u6309\u94A9\u5B50\u3001\u63A8\u8FDB\u3001\u9AD8\u6F6E\u548C\u6536\u5C3E\u91CD\u7EC4\u4E3A\u4E00\u652F\u7AD6\u5C4F Reels\uFF0C\u5E76\u5B8C\u6210\u914D\u4E50\u4E0E\u8282\u594F\u4F18\u5316\u3002": "Review the current media, select the strongest shots, shape them into a vertical reel with hook, build, climax, and ending, then refine music and pacing.",
+    "\u8BF7\u6839\u636E\u5F53\u524D\u4E3B\u9898\u89C4\u5212\u4E00\u652F\u7535\u5F71\u611F\u77ED\u7247\uFF0C\u5148\u786E\u5B9A\u6545\u4E8B\u7ED3\u6784\u548C\u89C6\u89C9\u98CE\u683C\uFF0C\u518D\u751F\u6210\u8FDE\u8D2F\u955C\u5934\uFF0C\u5B8C\u6210\u58F0\u97F3\u3001\u8282\u594F\u548C\u6210\u7247\u68C0\u67E5\u3002": "Plan a cinematic short from the current theme, define its story and visual style, generate coherent shots, and finish sound, pacing, and final QA.",
+    "\u8BF7\u63D0\u70BC\u4EA7\u54C1\u6838\u5FC3\u5356\u70B9\u548C\u76EE\u6807\u4EBA\u7FA4\uFF0C\u8BBE\u8BA1\u6709\u5438\u5F15\u529B\u7684\u5F00\u5934\u3001\u5206\u955C\u3001\u5B57\u5E55\u4E0E\u884C\u52A8\u5F15\u5BFC\uFF0C\u5E76\u6574\u7406\u6210\u53EF\u76F4\u63A5\u5236\u4F5C\u7684\u77ED\u89C6\u9891\u811A\u672C\u3002": "Extract the product\u2019s key value and audience, then create a strong hook, storyboard, captions, CTA, and a production-ready short-video script.",
+    "\u8BF7\u628A\u5F53\u524D\u4E3B\u9898\u6216\u8D44\u6599\u6574\u7406\u6210\u6E05\u6670\u7684\u89E3\u8BF4\u89C6\u9891\uFF0C\u5B8C\u6210\u5185\u5BB9\u7ED3\u6784\u3001\u65C1\u767D\u3001\u753B\u9762\u5339\u914D\u3001\u5B57\u5E55\u4E0E\u8282\u594F\u8BBE\u8BA1\uFF0C\u5E76\u68C0\u67E5\u4FE1\u606F\u662F\u5426\u51C6\u786E\u3002": "Turn the current topic or source material into a clear explainer with structure, narration, matched visuals, captions, pacing, and fact checks.",
+    "\u8BF7\u5206\u6790\u5F53\u524D\u65F6\u95F4\u7EBF\uFF0C\u5728\u4E0D\u906E\u6321\u4E3B\u4F53\u548C\u5B57\u5E55\u7684\u524D\u63D0\u4E0B\uFF0C\u4E3A\u91CD\u70B9\u4FE1\u606F\u6DFB\u52A0\u514B\u5236\u7684\u6807\u9898\u3001\u5F3A\u8C03\u52A8\u6548\u4E0E\u8F6C\u573A\uFF0C\u5E76\u7EDF\u4E00\u8282\u594F\u548C\u89C6\u89C9\u98CE\u683C\u3002": "Review the current timeline and add restrained titles, emphasis motion, and transitions without covering subjects or captions, keeping pacing and style consistent.",
+    "\u8BF7\u9010\u955C\u5206\u6790\u53C2\u8003\u89C6\u9891\u7684\u6784\u56FE\u3001\u666F\u522B\u3001\u8FD0\u955C\u3001\u8282\u594F\u548C\u8F6C\u573A\uFF0C\u6574\u7406\u6210\u53EF\u590D\u7528\u7684\u5206\u955C\u8868\uFF0C\u5E76\u4E3A\u5173\u952E\u955C\u5934\u751F\u6210\u6E05\u6670\u7684\u753B\u9762\u53C2\u8003\u3002": "Analyze the reference shot by shot\u2014composition, framing, camera motion, pacing, and transitions\u2014then create a reusable storyboard and key-shot references.",
+    "\u8BF7\u6839\u636E\u5F53\u524D\u89C6\u9891\u5185\u5BB9\u7B5B\u9009\u771F\u5B9E\u9AD8\u8D28\u91CF\u753B\u9762\uFF0C\u8BBE\u8BA1\u9002\u5408\u53D1\u5E03\u5E73\u53F0\u7684\u5C01\u9762\u6784\u56FE\u3001\u6807\u9898\u548C\u89C6\u89C9\u5C42\u7EA7\uFF0C\u5E76\u8F93\u51FA\u53EF\u76F4\u63A5\u4F7F\u7528\u7684\u5C01\u9762\u65B9\u6848\u3002": "Select strong real frames from the current video and design a platform-ready cover with clear composition, title, visual hierarchy, and usable output.",
+    // ── ChatMessage ──
+    "\u6536\u8D77\u601D\u8003\u8FC7\u7A0B": "Collapse thinking",
+    "\u5C55\u5F00\u601D\u8003\u8FC7\u7A0B": "Expand thinking",
+    "\u601D\u8003\u8FC7\u7A0B": "Thinking",
+    "\u5DF2\u590D\u5236": "Copied",
+    "\u590D\u5236\u6587\u672C": "Copy",
+    "\u6709\u5E2E\u52A9": "Helpful",
+    "\u6CA1\u5E2E\u52A9": "Not helpful",
+    // ── ProposalCard ──
+    "\u7F16\u8F91\u63D0\u6848": "Edit proposal",
+    "\u5F85\u786E\u8BA4": "Pending review",
+    "\u5F71\u54CD\u8303\u56F4": "Impact",
+    "\u5C06\u6267\u884C": "Will apply",
+    "/ {total} \u9879": "of {total} ops",
+    "\u5168\u9009": "Select all",
+    "\u6E05\u7A7A": "Clear",
+    "\u5728\u9884\u89C8\u7A97\u67E5\u770B\u63D0\u6848\u7ED3\u679C\uFF08\u4E0D\u6539\u6B63\u5F0F\u65F6\u95F4\u7EBF\uFF09": "Preview the result in the player (does not change the real timeline)",
+    "\u9884\u89C8\u4E2D": "Previewing",
+    "\u9884\u89C8\u7ED3\u679C": "Preview result",
+    "\u62D2\u7EDD": "Reject",
+    "\u5E94\u7528": "Apply",
+    // ── ToolGroupRow ──
+    "\u6536\u8D77": "Collapse",
+    "\u5C55\u5F00\u5168\u90E8": "Expand all",
+    "{n} \u6B21": "{n} calls",
+    // ── WidgetCard (form field/option copy is LLM output, not translated; only static chrome is translated) ──
+    "\u5FC5\u9009": "Required",
+    "\u53EF\u9009": "Optional",
+    "\u5176\u4ED6\u2026": "Other\u2026",
+    "\u8BF7\u8F93\u5165": "Type here",
+    "\u5DF2\u63D0\u4EA4": "Submitted",
+    "\u9009\u62E9\u540E\u63D0\u4EA4\uFF0CAgent \u4F1A\u6309\u4F60\u7684\u9009\u62E9\u7EE7\u7EED": "Choose and submit \u2014 the Agent continues with your picks",
+    "\u63D0\u4EA4": "Submit",
+    "\u62D6\u52A8\u8C03\u6574\u8F93\u5165\u6846\u9AD8\u5EA6": "Drag to resize the composer",
+    "\u4E0A\u4E0B\u62D6\u52A8\u8C03\u6574\u8F93\u5165\u6846\u9AD8\u5EA6": "Drag up/down to resize the composer",
+    "\u5DF2\u8FDE\u7EED\u6267\u884C {n} \u8F6E\u5DE5\u5177\uFF0C\u5148\u505C\u4E00\u4E0B\u786E\u8BA4\u65B9\u5411\u3002": "Ran {n} consecutive tool turns \u2014 pausing to confirm direction.",
+    "\u7EE7\u7EED": "Continue",
+    "AI \u8BF7\u6C42\u8FD0\u884C\u751F\u6210\u6280\u80FD\uFF1A{name}": "The AI wants to run a generation skill: {name}",
+    "\u672C\u5DE5\u7A0B\u4E0D\u518D\u8BE2\u95EE": "Always allow in this project",
+    "\u6240\u6709\u5DE5\u7A0B\u4E0D\u518D\u8BE2\u95EE": "Always allow in all projects",
+    "\u56FE\u50CF\u751F\u6210": "Image generation",
+    "MG \u52A8\u753B\u751F\u6210": "Motion graphic generation",
+    "\u6B63\u5728\u7F16\u5199\u53C2\u6570\u2026": "writing arguments\u2026",
+    "\u6B63\u5728\u6267\u884C\u2026": "running\u2026",
+    "\u5DE5\u7A0B\u5DF2\u5728\u63D0\u6848\u751F\u6210\u540E\u53D1\u751F\u53D8\u5316\uFF1A\u76F4\u63A5\u5E94\u7528\u53EF\u80FD\u843D\u9519\u4F4D\u7F6E\u3002": "The project changed after this proposal was generated \u2014 applying as-is may land edits in the wrong place.",
+    "\u4ECD\u7136\u5E94\u7528": "Apply anyway",
+    "\u91CD\u65B0\u63D0\u6848": "Re-propose",
+    "\u5916\u90E8 Agent\uFF1A{message}": "External agent: {message}",
+    "\u5DE5\u7A0B\u5DF2\u5728\u5176\u4ED6\u7A97\u53E3\u7F16\u8F91\u6216\u7248\u672C\u5DF2\u53D8\u5316\uFF0C\u8BF7\u5173\u95ED\u5176\u4ED6\u7A97\u53E3\u540E\u624B\u52A8\u5237\u65B0\u9875\u9762\u3002": "This project is open in another editor or its version changed. Close the other window, then refresh this page manually.",
+    "\u5DE5\u7A0B\u6B63\u5728\u5176\u4ED6\u7A97\u53E3\u7F16\u8F91\uFF0C\u65E0\u6CD5\u6CE8\u518C\u3002\u8BF7\u5173\u95ED\u5176\u4ED6\u7A97\u53E3\u540E\u91CD\u8BD5\u3002": "This project is being edited in another window; registration failed. Close the other window and try again.",
+    "\u5DE5\u7A0B\u6B63\u5728\u5176\u4ED6\u7A97\u53E3\u7F16\u8F91\uFF0C\u8FDE\u63A5\u5DF2\u4E2D\u65AD\u3002\u8BF7\u5173\u95ED\u5176\u4ED6\u7A97\u53E3\u540E\u91CD\u8BD5\u3002": "This project is being edited in another window; the connection was interrupted. Close the other window and try again.",
+    "\u5DE5\u7A0B\u6B63\u5728\u5176\u4ED6\u7A97\u53E3\u7F16\u8F91\uFF0C\u7ED3\u679C\u672A\u80FD\u9001\u8FBE\u3002\u8BF7\u5173\u95ED\u5176\u4ED6\u7A97\u53E3\u540E\u91CD\u8BD5\u3002": "This project is being edited in another window; the result could not be delivered. Close the other window and try again.",
+    "\u65E0\u6CD5\u6E05\u7A7A\u4E0A\u4E0B\u6587\u4E0E\u8FD0\u884C\u8BB0\u5F55\u3002": "Unable to clear context and run history.",
+    "\u8FD0\u884C {runId}\uFF08{status}\uFF09\u4ECD\u5728\u8FDB\u884C\u3002\u8BF7\u5148\u505C\u6B62\u8BE5\u8FD0\u884C\uFF0C\u786E\u8BA4\u68C0\u67E5\u5668\u4E2D\u6CA1\u6709\u6D3B\u52A8\u4EFB\u52A1\u540E\u518D\u91CD\u8BD5\u3002": "Run {runId} ({status}) is still active. Stop it, confirm the inspector has no active tasks, then retry.",
+    "\u8BF7\u786E\u8BA4\u6CA1\u6709\u5176\u4ED6 Agent \u6B63\u5728\u8FD0\u884C\uFF0C\u5E76\u91CD\u8BD5\u3002": "Confirm no other Agent is running, then retry.",
+    "\u52A0\u8F7D\u66F4\u65E9\u6D88\u606F": "Load earlier messages",
+    "\u66F4\u591A\u5DE5\u5177": "More tools",
+    "\u9009\u62E9\u5F15\u7528": "Select reference",
+    "\u5DE5\u7A0B\u540E\u6765\u5DF2\u6709\u5176\u4ED6\u4FEE\u6539\uFF0C\u56DE\u6EDA\u524D\u4F1A\u518D\u6B21\u786E\u8BA4": "The project has newer edits. You will be asked to confirm before rollback.",
+    "\u5DE5\u7A0B\u540E\u6765\u5DF2\u6709\u5176\u4ED6\u4FEE\u6539\uFF0C\u7EE7\u7EED\u56DE\u6EDA\u4F1A\u8986\u76D6\u540E\u7EED\u4FEE\u6539\u3002\u786E\u5B9A\u7EE7\u7EED\u5417\uFF1F": "The project has newer edits. Rolling back will overwrite them. Continue?",
+    "\u53D6\u6D88\u521B\u4F5C\u6A21\u5F0F": "Exit creative mode",
+    "\u56DE\u6EDA\u6B64\u4F1A\u8BDD": "Roll back this session",
+    "\u5F53\u524D\u521B\u4F5C\u5DE5\u4F5C\u6D41\uFF0C\u968F\u6D88\u606F\u53D1\u9001": "Current creative workflow, sent with the message",
+    "\u786E\u8BA4": "Confirm",
+    // ── Agent 运行检查器（AgentRunInspector）新增分组/tooltip/标题说明 ──
+    "\u7F13\u5B58": "Cache",
+    "\u5DE5\u5177": "Tools",
+    "\u547D\u4E2D\u7387": "Hit rate",
+    "\u8BCA\u65AD": "Diagnosis",
+    "\u5DE5\u5177\u5B9A\u4E49": "Tool schemas",
+    "\u8F93\u5165 token\uFF1A\u6700\u8FD1\u4E00\u6B21\u6A21\u578B\u8BF7\u6C42\u7684\u8F93\u5165\u91CF\uFF08\u63D0\u793A\u8BCD+\u5DE5\u5177\u7ED3\u679C\uFF09": "Input tokens in the latest model request (prompt + tool results).",
+    "\u8F93\u51FA token\uFF1A\u6700\u8FD1\u4E00\u6B21\u6A21\u578B\u8BF7\u6C42\u8FD4\u56DE\u7684\u6587\u672C\u91CF": "Output tokens returned by the latest model request.",
+    "\u7CFB\u7EDF\u63D0\u793A\u8BCD\u5360\u7528\u7684\u8F93\u5165 token": "Input tokens used by the system prompt.",
+    "\u5BF9\u8BDD\u5386\u53F2\u5360\u7528\u7684\u8F93\u5165 token": "Input tokens used by the conversation history.",
+    "\u7F13\u5B58\u8BFB\uFF1A\u672C\u6B21\u547D\u4E2D\u7F13\u5B58\u7684\u8F93\u5165 token \u6570\uFF1B\u547D\u4E2D\u8D8A\u591A\u8D8A\u7701": "Cache reads: input tokens served from an existing cache this request.",
+    "\u7F13\u5B58\u5199\uFF1A\u672C\u6B21\u5199\u5165\u7F13\u5B58\u7684 token \u6570\uFF08\u4EC5\u90E8\u5206\u6A21\u578B\u652F\u6301\uFF09": "Cache writes: input tokens written to the cache this request (only some models).",
+    "\u672A\u7F13\u5B58\uFF1A\u672C\u6B21\u672A\u547D\u4E2D\u7F13\u5B58\u3001\u9700\u91CD\u65B0\u8BA1\u7B97\u7684\u8F93\u5165 token": "Uncached: input tokens that were not cached and had to be computed.",
+    "\u672C\u6B21\u8FD0\u884C\u7D2F\u8BA1\u7684\u7F13\u5B58\u547D\u4E2D\u6BD4\u4F8B": "Share of total inputs served from cache across this run.",
+    "\u4E0A\u6B21\u7F13\u5B58\u672A\u547D\u4E2D\u7684\u539F\u56E0\uFF0C\u7528\u4E8E\u5224\u65AD\u4E3A\u4F55\u6CA1\u7701\u5230\u7F13\u5B58": "Why the cache last missed, to see why savings were not realized.",
+    "\u672C\u6B21\u8BF7\u6C42\u5411\u6A21\u578B\u5F00\u653E\u53EF\u8C03\u7528\u7684\u5DE5\u5177\u6570\u91CF": "Number of tools the model could call on the latest request.",
+    "\u968F\u8BF7\u6C42\u4E00\u8D77\u53D1\u9001\u7ED9\u6A21\u578B\u7684\u5DE5\u5177 Schema \u6570\u91CF": "Number of tool schemas sent to the model with the request.",
+    "\u672C\u6B21\u8FD0\u884C\u7D2F\u8BA1\u53D1\u8D77\u7684\u6A21\u578B\u8BF7\u6C42\u6B21\u6570": "Total model requests issued so far in this run.",
+    "\u672C\u6B21\u8FD0\u884C\u6240\u6709\u6A21\u578B\u8BF7\u6C42\u7684\u8F93\u5165 token \u4E4B\u548C": "Sum of input tokens across all model requests in this run.",
+    "\u672A\u547D\u4E2D\u4EFB\u4F55\u7F13\u5B58\u3001\u771F\u6B63\u65B0\u8BA1\u7B97\u7684\u8F93\u5165 token \u4E4B\u548C": "Input tokens actually computed from scratch (no cache hit) across this run.",
+    "\u672C\u6B21\u8FD0\u884C\u6240\u6709\u6A21\u578B\u8BF7\u6C42\u7684\u8F93\u51FA token \u4E4B\u548C": "Sum of output tokens across all model requests in this run.",
+    "\u672C\u6B21\u8FD0\u884C\u56E0\u4E34\u65F6\u9519\u8BEF\u81EA\u52A8\u91CD\u8BD5\u7684\u6B21\u6570": "Times this run automatically retried a model request after a transient error.",
+    "\u672C\u6B21\u53D1\u9001\u7ED9\u6A21\u578B\u7684\u56FE\u7247\u6570\u91CF": "Number of images sent to the model in this run.",
+    "\u5168\u90E8\u5DE5\u5177 Schema \u7684\u5B57\u7B26\u6570\uFF0C\u8861\u91CF\u5DE5\u5177\u9762\u5927\u5C0F": "Total characters of all tool schemas, a rough measure of tool-surface size.",
+    "\u672C\u6B21\u8FD0\u884C\u4E0E\u6700\u8FD1\u4E00\u6B21\u6A21\u578B\u8BF7\u6C42\u7684 token \u7528\u91CF\u3001\u7F13\u5B58\u4E0E\u5DE5\u5177\u9762\u4FE1\u606F": "Token usage, cache and tool-surface info for this run and the latest model request.",
+    "\u957F\u5BF9\u8BDD\u88AB\u538B\u7F29\u540E\u7684\u6458\u8981\u68C0\u67E5\u70B9\uFF0C\u7528\u4E8E\u8FFD\u6EAF\u4E0A\u4E0B\u6587\u5982\u4F55\u88AB\u88C1\u526A": "A summary checkpoint saved when a long conversation was compacted; shows how context was trimmed.",
+    "\u6700\u8FD1\u8C03\u7528\u7684\u5DE5\u5177\u53CA\u5176\u6267\u884C\u7ED3\u679C\uFF08\u53EA\u5217\u6700\u8FD1 8 \u6761\uFF09": "Recently called tools and their outcomes (latest 8 only).",
+    "\u672C\u6B21\u8FD0\u884C\u6D89\u53CA\u7684\u786E\u8BA4/\u5BA1\u6279\u8BB0\u5F55\uFF08\u53EA\u5217\u524D 6 \u6761\uFF09": "Confirmation / approval records from this run (first 6 only).",
+    "\u672C\u6B21\u8FD0\u884C\u5F52\u6863\u7684\u4EA7\u7269\u8BB0\u5F55\uFF08\u53EA\u5217\u524D 6 \u6761\uFF09": "Artifacts archived by this run (first 6 only).",
+    "\u4EE5\u4E0B\u80FD\u529B\u672A\u914D\u7F6E\uFF0C\u76F8\u5173\u529F\u80FD\u6682\u4E0D\u53EF\u7528\uFF1A": "These capabilities are not configured; related features are unavailable: ",
+    "\u53BB\u8BBE\u7F6E\u914D\u7F6E": "Open settings",
+    "\u8F6C\u5199": "Transcription",
+    "\u56FE\u7247\u751F\u6210": "Image generation",
+    "\u8BED\u97F3\u5408\u6210": "Voice",
+    "\u89C6\u9891\u751F\u6210": "Video generation",
+    "\u97F3\u4E50\u751F\u6210": "Music"
+  };
+
+  // third_party/openchatcut-card/src/i18n/dict/en/components.ts
+  init_define_import_meta_env();
+  var components_default = {
+    "\u53D1\u73B0 OpenChatCut \u65B0\u7248\u672C {latest}\uFF0C\u5F53\u524D\u7248\u672C {current}\u3002\u8BF7\u524D\u5F80\u9879\u76EE\u4ED3\u5E93\u67E5\u770B\u66F4\u65B0\u3002": "OpenChatCut {latest} is available; current version: {current}. Visit the project repository to review the update.",
+    "\u5F53\u524D\u5DF2\u662F\u6700\u65B0\u7248\u672C {version}": "You are using the latest version, {version}.",
+    "\u6682\u65F6\u65E0\u6CD5\u68C0\u67E5\u66F4\u65B0\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5": "Unable to check for updates. Please try again later.",
+    "\u53D1\u73B0 OpenChatCut \u65B0\u7248\u672C {latest}\uFF0C\u5F53\u524D\u7248\u672C {current}\u3002\u53EF\u4EE5\u76F4\u63A5\u4E0B\u8F7D\u5E76\u5B89\u88C5\u3002": "OpenChatCut {latest} is available; current version: {current}. Download and install it directly.",
+    "\u6B63\u5728\u4E0B\u8F7D OpenChatCut {latest}\uFF1A{percent}%": "Downloading OpenChatCut {latest}: {percent}%",
+    "OpenChatCut {latest} \u5DF2\u4E0B\u8F7D\uFF0C\u91CD\u542F\u540E\u5B8C\u6210\u5B89\u88C5\u3002": "OpenChatCut {latest} is downloaded. Restart to finish installing.",
+    "\u6B63\u5728\u91CD\u542F\u5E76\u5B89\u88C5 OpenChatCut\u2026": "Restarting to install OpenChatCut\u2026",
+    "\u4E0B\u8F7D\u66F4\u65B0\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5": "The update download failed. Try again.",
+    "\u5B89\u88C5\u66F4\u65B0\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5": "The update installation failed. Try again.",
+    "\u4E0B\u8F7D\u66F4\u65B0": "Download update",
+    "\u67E5\u770B\u53D1\u5E03\u9875": "View release",
+    "\u4E0B\u8F7D\u4E2D {percent}%": "Downloading {percent}%",
+    "\u91CD\u542F\u5E76\u5B89\u88C5": "Restart and install",
+    "\u6B63\u5728\u91CD\u542F\u2026": "Restarting\u2026",
+    "\u91CD\u8BD5\u4E0B\u8F7D": "Retry download",
+    "\u91CD\u8BD5\u5B89\u88C5": "Retry installation",
+    "\u91CD\u65B0\u68C0\u67E5": "Check again",
+    // ---- App.tsx (startup/project import and export prompt) ----
+    "\u52A0\u8F7D\u5DE5\u7A0B\u2026": "Loading project\u2026",
+    "\u52A0\u8F7D\u7F16\u8F91\u5668\u2026": "Loading editor\u2026",
+    "\u52A0\u8F7D\u4E2D\u2026": "Loading\u2026",
+    "\u5DE5\u7A0B\u4E0D\u5B58\u5728\uFF0C\u8FD4\u56DE\u2026": "Project not found, going back\u2026",
+    "\u5DF2\u5BFC\u51FA\u300C{name}\u300D;{n} \u4E2A\u7D20\u6750\u4E24\u7AEF\u90FD\u53D6\u4E0D\u5230,\u672A\u968F\u5305": 'Exported "{name}"; {n} asset(s) unavailable on both ends, not bundled',
+    "\u5DF2\u5BFC\u51FA\u300C{name}\u300D(\u542B {n} \u4E2A\u7D20\u6750)": 'Exported "{name}" ({n} assets included)',
+    "\u5BFC\u5165\u5931\u8D25:{error}": "Import failed: {error}",
+    "\u5DF2\u5BFC\u5165\u300C{name}\u300D;\u7F3A {n} \u4E2A\u7D20\u6750({list})": 'Imported "{name}"; {n} asset(s) missing ({list})',
+    "\u5DF2\u5BFC\u5165\u300C{name}\u300D(\u7D20\u6750 {a}/{b})": 'Imported "{name}" (assets {a}/{b})',
+    // ---- Editor.tsx ("Generated with AI" chat pre-fill) ----
+    "\u53C2\u8003\u6A21\u677F\u300C{name}\u300D\uFF0C\u7528 create_motion_graphic \u751F\u6210\u4E00\u4E2A\u7C7B\u4F3C\u98CE\u683C\u7684\u52A8\u753B\uFF1A @{name} ": 'Using template "{name}" as a style reference, generate a similar animation with create_motion_graphic: @{name} ',
+    "\u5DE5\u7A0B\u4FDD\u5B58\u5931\u8D25\u3002\u8BF7\u91CD\u8BD5\uFF1B\u5728\u4FDD\u5B58\u6210\u529F\u524D\u4E0D\u4F1A\u5173\u95ED\u6216\u5207\u6362\u5DE5\u7A0B\u3002": "Project save failed. Retry before closing or switching projects.",
+    "\u5DE5\u7A0B\u4ECD\u672A\u4FDD\u5B58\uFF0C\u5DF2\u963B\u6B62\u79BB\u5F00\u3002\u8BF7\u7EE7\u7EED\u7F16\u8F91\u4EE5\u91CD\u8BD5\u4FDD\u5B58\u3002": "The project is still unsaved, so navigation was blocked. Keep editing to retry.",
+    // ---- Relative time (shared by Dashboard / ExportHistory / VersionHistory) ----
+    "\u521A\u521A": "Just now",
+    "{n} \u5206\u949F\u524D": "{n} min ago",
+    "{n} \u5C0F\u65F6\u524D": "{n} hr ago",
+    "{n} \u5929\u524D": "{n} d ago",
+    // ---- GenerationActivity ----
+    "\u751F\u6210\u4EFB\u52A1": "Generation Tasks",
+    "\u65E7\u7248\u53C2\u6570\u6458\u8981\uFF08\u4E0D\u53EF\u5B89\u5168\u91CD\u8DD1\uFF09": "Legacy parameter summary (cannot be safely rerun)",
+    "\u53C2\u6570\u5FEB\u7167\u4E0D\u53EF\u7528": "Parameter snapshot unavailable",
+    "\u5237\u65B0\u540E\u4ECD\u53EF\u7EE7\u7EED\u68C0\u67E5\u3001\u4E0B\u8F7D\u6216\u91CD\u8DD1": "Keep checking, downloading, or rerunning tasks after a refresh",
+    "\u6062\u590D\u4E2D\u2026": "Resuming\u2026",
+    "\u7EE7\u7EED\u4EFB\u52A1": "Resume Tasks",
+    "\u6B63\u5728\u8BFB\u53D6\u4EFB\u52A1\u2026": "Loading tasks\u2026",
+    "\u6682\u65E0\u751F\u6210\u4EFB\u52A1": "No generation tasks",
+    "Provider \u4EFB\u52A1": "Provider task",
+    "\u6253\u5F00\u7ED3\u679C": "Open Result",
+    "\u91CD\u8BD5\u53EF\u6062\u590D\u4EFB\u52A1": "Retry Recoverable Tasks",
+    "\u68C0\u67E5\u8FDB\u5EA6": "Check Progress",
+    "\u7B49\u5F85\u4E2D": "Pending",
+    "\u8FDB\u884C\u4E2D": "Running",
+    "\u5DF2\u5B8C\u6210": "Completed",
+    "\u5931\u8D25": "Failed",
+    "\u672A\u627E\u5230": "Not Found",
+    "\u53EF\u91CD\u8BD5\u4E0B\u8F7D": "Download Retry Available",
+    "\u53EF\u91CD\u8BD5\u751F\u6210": "Generation Retry Available",
+    "\u91CD\u542F\u540E\u53EF\u6062\u590D": "Recoverable After Restart",
+    "\u4E0D\u53EF\u91CD\u8BD5": "Not Retryable",
+    "\u65E7\u4EFB\u52A1\u72B6\u6001\u672A\u77E5": "Legacy Task Status Unknown",
+    // ---- Dashboard ----
+    "\xB7 \u6211\u7684\u5DE5\u7A0B": "\xB7 My Projects",
+    "\u8BBE\u7F6E \xB7 API \u5BC6\u94A5": "Settings \xB7 API Keys",
+    "\u8054\u7CFB\u4F5C\u8005": "Contact author",
+    "GitHub \u4ED3\u5E93": "GitHub repository",
+    "\u914D\u7F6E\u6A21\u578B\u540E\u5F00\u59CB\u4F7F\u7528 Agent": "Configure a model to start using the Agent",
+    "\u914D\u7F6E\u4EFB\u4E00\u4E91\u7AEF\u6216\u672C\u5730\u6A21\u578B\uFF0C\u5373\u53EF\u5728\u7F16\u8F91\u5668\u4E2D\u4F7F\u7528\u5BF9\u8BDD\u5F0F\u526A\u8F91\u3002": "Configure any cloud or local model to use conversational editing in the editor.",
+    "\u914D\u7F6E\u6A21\u578B": "Configure Model",
+    "\u5904\u7406\u4E2D\u2026": "Processing\u2026",
+    "\u5931\u8D25:{error}": "Failed: {error}",
+    "\u5DE5\u7A0B": "Projects",
+    "\u6E05\u7406\u6240\u6709\u5DE5\u7A0B\u90FD\u4E0D\u5F15\u7528\u7684\u4E0A\u4F20\u7D20\u6750(\u6D4B\u8BD5/\u5DF2\u5220\u5DE5\u7A0B\u6B8B\u7559)": "Clean up uploaded assets no project references (leftovers from tests/deleted projects)",
+    "\u6E05\u7406\u7D20\u6750": "Clean Up Media",
+    "\u5BFC\u5165 .ccproj \u5DE5\u7A0B\u6587\u4EF6(\u517C\u5BB9\u65E7 .ccproj.json)": "Import a .ccproj project file (legacy .ccproj.json is also supported)",
+    "\u5BFC\u5165\u5DE5\u7A0B": "Import Project",
+    "{n} \u4E2A": "{n} total",
+    "{n} / {total} \u4E2A": "{n} of {total}",
+    "\u641C\u7D22\u5DE5\u7A0B": "Search projects",
+    "\u6E05\u9664\u641C\u7D22": "Clear search",
+    "\u6CA1\u6709\u627E\u5230\u5339\u914D\u201C{query}\u201D\u7684\u5DE5\u7A0B": "No projects match \u201C{query}\u201D",
+    "\u65B0\u5EFA\u5DE5\u7A0B": "New Project",
+    "\u6253\u5F00 {name}": "Open {name}",
+    "\u53CC\u51FB\u91CD\u547D\u540D": "Double-click to rename",
+    "\u5F7B\u5E95\u5220\u9664\u5DE5\u7A0B,\u5E76\u6E05\u6389\u53EA\u6709\u5B83\u5F15\u7528\u7684\u7D20\u6750\u6587\u4EF6": "Permanently delete this project and purge assets only it references",
+    "\u786E\u8BA4\u5220\u9664": "Confirm Delete",
+    "\u5DF2\u6C38\u4E45\u5220\u9664\u300C{name}\u300D": "Permanently deleted \u201C{name}\u201D",
+    "\u91CD\u547D\u540D": "Rename",
+    "\u590D\u5236": "Duplicate",
+    "\u5BFC\u51FA\u4E3A\u6D41\u5F0F .ccproj(\u542B\u7D20\u6750,\u53EF\u5728\u684C\u9762\u7248/\u5176\u5B83\u673A\u5668\u5BFC\u5165)": "Export as streaming .ccproj (with assets; importable on another machine)",
+    "\u5220\u9664": "Delete",
+    // ---- ExportHistory ----
+    "\u5BFC\u51FA\u5386\u53F2": "Export History",
+    "\u5173\u95ED": "Close",
+    "\u8FD8\u6CA1\u6709\u5BFC\u51FA\u8BB0\u5F55": "No exports yet",
+    "\u6253\u5F00\u6587\u4EF6\u5939": "Open Folder",
+    "\u6E05\u7A7A\u5386\u53F2": "Clear History",
+    // ---- VersionHistory ----
+    "\u5386\u53F2\u7248\u672C": "Version History",
+    "\u8FD8\u6CA1\u6709\u4FDD\u5B58\u8FC7\u7248\u672C": "No versions saved yet",
+    "\u6062\u590D": "Restore",
+    "\u5220\u9664\u6B64\u7248\u672C": "Delete this version",
+    "\u7248\u672C\u540D\u79F0": "Version name",
+    "\u786E\u5B9A": "OK",
+    "\u53D6\u6D88": "Cancel",
+    "\u4FDD\u5B58\u5F53\u524D\u7248\u672C": "Save Current Version",
+    // ---- PreviewPanel ----
+    "\u9884\u89C8": "Preview",
+    "\u65F6\u95F4\u7EBF\u60AC\u505C\u9884\u89C8": "Timeline hover preview",
+    "\u9009\u62E9\u6A21\u5F0F\uFF1A\u5728\u753B\u9762\u4E0A\u62D6\u6846\u9009\u533A\u4F5C\u4E3A\u5F15\u7528": "Select mode: drag a box on the frame to use the region as a reference",
+    "\u5207\u6362\u6807\u9898/\u52A8\u4F5C\u5B89\u5168\u533A\u53C2\u8003\u6846\uFF08\u7AD6\u5C4F\u6210\u7247\u6784\u56FE\u8F85\u52A9\uFF09": "Toggle title/action safe-area guides (framing aid for vertical deliverables)",
+    "\u5B89\u5168\u6846": "Safe Area",
+    "\u9884\u89C8\u753B\u8D28": "Preview quality",
+    "\u81EA\u52A8": "Auto",
+    "\u9AD8\u6E05": "High quality",
+    "\u6D41\u7545": "Smooth",
+    "\u9AD8\u6E05\uFF1A\u663E\u793A\u539F\u59CB\u7D20\u6750\uFF0C\u753B\u8D28\u6700\u597D\uFF0C\u53EF\u80FD\u66F4\u5403\u6027\u80FD": "High quality: shows the original media (best quality; may use more CPU/GPU)",
+    "\u6D41\u7545\uFF1A\u4F7F\u7528\u8F7B\u91CF\u526F\u672C\uFF0C\u64AD\u653E\u66F4\u6D41\u7545": "Smooth: plays a lightweight copy for fluid playback",
+    "\u81EA\u52A8\uFF1A\u8DDF\u968F\u753B\u8D28\u7B56\u7565\uFF08\u753B\u8D28\u4F18\u5148=\u9AD8\u6E05\uFF0C\u5747\u8861=\u6D41\u7545\uFF09": "Auto: follows the quality policy (Master=high quality, Balanced=smooth)",
+    "\u6B63\u5728\u5BFC\u5165\u5A92\u4F53\u2026": "Importing media\u2026",
+    "\u62D6\u62FD\u5A92\u4F53\u5230\u8FD9\u91CC": "Drop media here",
+    "\u62D6\u62FD\u6846\u9009\u753B\u9762\u533A\u57DF\u4F5C\u4E3A\u5F15\u7528": "Drag to select a frame region as a reference",
+    // ---- Divider ----
+    "\u62D6\u52A8\u8C03\u6574\u5927\u5C0F": "Drag to resize",
+    // ---- InspectorPanel:MG propSchema field ----
+    "(\u9884\u89C8)": "(preview)",
+    "\u89C6\u9891 URL \u6216 /media/uploads/\u2026": "Video URL or /media/uploads/\u2026",
+    "\u56FE\u7247 URL \u6216 /media/uploads/\u2026": "Image URL or /media/uploads/\u2026",
+    // ---- InspectorPanel:Keyframe Track (KfCell) ----
+    "\u4E0A\u4E00\u5173\u952E\u5E27": "Previous keyframe",
+    "\u4E0B\u4E00\u5173\u952E\u5E27": "Next keyframe",
+    "\u66F4\u65B0\u64AD\u653E\u5934\u5904\u7684\u5173\u952E\u5E27": "Update the keyframe at the playhead",
+    "\u5728\u64AD\u653E\u5934\u6253\u5173\u952E\u5E27": "Add a keyframe at the playhead",
+    "\u5220\u9664\u64AD\u653E\u5934\u5904\u7684\u5173\u952E\u5E27": "Delete the keyframe at the playhead",
+    "\u7F13\u52A8\uFF08\u6B64\u5173\u952E\u5E27\u5230\u4E0B\u4E00\u5E27\u7684\u66F2\u7EBF\uFF09": "Easing (curve from this keyframe to the next)",
+    "\u7EBF\u6027": "Linear",
+    "\u7F13\u5165": "Ease In",
+    "\u7F13\u51FA": "Ease Out",
+    "\u7F13\u5165\u51FA": "Ease In-Out",
+    "\u8D1D\u585E\u5C14": "Bezier",
+    // ---- InspectorPanel:Transform/Volume/Fade/Text ----
+    "\u7F29\u653E\u6BD4\u4F8B": "Scale",
+    "\u6C34\u5E73": "Horizontal",
+    "\u5782\u76F4": "Vertical",
+    "\u65CB\u8F6C": "Rotation",
+    "\u900F\u660E": "Opacity",
+    "\u97F3\u91CF": "Volume",
+    "\u6DE1\u5165": "Fade In",
+    "\u6DE1\u51FA": "Fade Out",
+    "\u8F93\u5165{name}\u7684\u7CBE\u786E\u503C": "Enter an exact {name} value",
+    "\u70B9\u51FB\u8F93\u5165\u7CBE\u786E\u503C\uFF1B\u5DE6\u53F3\u62D6\u52A8\u8C03\u6574\uFF1BShift \xD710\uFF1B\u2318 \xD70.1": "Click for exact input; drag horizontally to adjust; Shift \xD710; \u2318 \xD70.1",
+    "\u91CD\u7F6E{name}": "Reset {name}",
+    "\u91CD\u7F6E\u6574\u4E2A\u5206\u7EC4": "Reset the entire group",
+    "\u91CD\u7F6E": "Reset",
+    "\u6587\u5B57\u5185\u5BB9": "Text content",
+    "\u5B57\u53F7": "Font Size",
+    "\u989C\u8272": "Color",
+    "\u5BF9\u9F50": "Align",
+    "\u5DE6": "Left",
+    "\u4E2D": "Center",
+    "\u53F3": "Right",
+    "\u7C97\u7EC6": "Weight",
+    "\u5E38\u89C4": "Regular",
+    "\u7C97\u4F53": "Bold",
+    "\u7279\u7C97": "Black",
+    // ---- InspectorPanel: zoom control ----
+    "\u66F2\u7EBF": "Curve",
+    "\u65E0": "None",
+    "\u500D\u6570": "Magnification",
+    "\u7126\u70B9X": "Focal X",
+    "\u7126\u70B9Y": "Focal Y",
+    "\u5728\u64AD\u653E\u5934\u8BB0\u5F55\u7126\u70B9+\u500D\u6570\u4E3A\u5173\u952E\u5E27": "Record focal point + magnification as a keyframe at the playhead",
+    "\u5173\u952E\u5E27": "Keyframes",
+    "\u5173\u952E\u5E27\uFF08\u8986\u76D6\u66F2\u7EBF\uFF0C\u9010\u5E27\u63D2\u503C\uFF09": "Keyframes (override the curve; interpolated per frame)",
+    "\u5220\u9664\u5173\u952E\u5E27": "Delete keyframe",
+    // ---- InspectorPanel: Transition control ----
+    "\u4E0E\u524D\u4E00\u6BB5\u76F8\u90BB\u97F3\u9891\u4EA4\u53C9\u6DE1\u5316\uFF08\u51FA\u70B9\u6E10\u5F31 / \u5165\u70B9\u6E10\u5F3A\uFF09": "Cross-fades with the previous adjacent audio (fade out at the cut / fade in after)",
+    "\u4ECE\u524D\u4E00\u4E2A\u76F8\u90BB\u7247\u6BB5\u8FDB\u5165\u672C\u7247\u6BB5": "Transitions into this clip from the previous adjacent clip",
+    "\u7C7B\u578B": "Type",
+    "\u65F6\u957F": "Duration",
+    "\u65B9\u5411": "Direction",
+    "\u4E0A": "Up",
+    "\u4E0B": "Down",
+    // ---- InspectorPanel: Filter/Special Effects ----
+    "\u4EAE\u5EA6": "Brightness",
+    "\u5BF9\u6BD4": "Contrast",
+    "\u9971\u548C": "Saturation",
+    "\u6A21\u7CCA": "Blur",
+    "\u81EA\u52A8\u6821\u8272": "Auto Color",
+    "\u4FDD\u5B88\u578B\u6280\u672F\u4FEE\u6B63": "Conservative technical correction",
+    "\u5206\u6790\u9009\u4E2D\u7247\u6BB5": "Analyze selected clips",
+    "\u8BF7\u9009\u62E9\u5DF2\u5BFC\u5165\u5A92\u4F53\u6C60\u7684\u89C6\u9891\u3001\u56FE\u7247\u6216 GIF \u7247\u6BB5": "Select video, image, or GIF clips imported into the media pool",
+    "\u672C\u673A\u62BD\u6837\u5206\u6790\uFF0C\u4EC5\u505A\u5C0F\u5E45\u4EAE\u5EA6\u3001\u5BF9\u6BD4\u548C\u9971\u548C\u5EA6\u4FEE\u6B63\uFF0C\u4E0D\u6DFB\u52A0\u521B\u610F LUT\u3002": "Samples media locally and makes only small brightness, contrast, and saturation corrections. No creative LUT is added.",
+    "\u9884\u89C8\u4E2D \xB7 {n} \u4E2A\u7247\u6BB5": "Previewing \xB7 {n} clip(s)",
+    " \xB7 {n} \u4E2A\u5931\u8D25": " \xB7 {n} failed",
+    "\u5E94\u7528\u6821\u8272": "Apply correction",
+    "\u753B\u9762\u6587\u5B57\u5DF2\u70D8\u7119\uFF0C\u4EC5\u53EF\u6574\u4F53\u7F29\u653E\u79FB\u52A8": "On-screen text is baked in \u2014 only move/scale the whole clip",
+    "\u6A21\u677F": "Template",
+    "\u8BA9 AI \u6539\u5199\u8FD9\u6BB5\u6587\u5B57": "Ask AI to rewrite this on-screen text",
+    "\u4F18\u5316\u8FD9\u6BB5\u753B\u9762\u6587\u5B57\uFF08\u4FDD\u6301\u7248\u5F0F\uFF09\uFF1A\u300C{text}\u300D": 'Improve this on-screen text (keep layout): "{text}"',
+    "\uFF08\u7A7A\uFF09": "(empty)",
+    "\u5B57\u91CD": "Weight",
+    "\u53D6\u6D88\u9884\u89C8": "Cancel preview",
+    "\u672A\u83B7\u5F97\u53EF\u7528\u7684\u6821\u8272\u7ED3\u679C": "No usable color-correction result was returned",
+    "\u5DF2\u9884\u89C8 {n} \u4E2A\u7247\u6BB5\uFF0C{failed} \u4E2A\u5206\u6790\u5931\u8D25": "Previewing {n} clip(s); {failed} analysis failed",
+    "\u81EA\u52A8\u6821\u8272\u9884\u89C8\u5DF2\u751F\u6210\uFF0C\u53EF\u786E\u8BA4\u5E94\u7528\u6216\u53D6\u6D88": "Auto color preview is ready. Apply or cancel it.",
+    "\u81EA\u52A8\u6821\u8272\u5206\u6790\u5931\u8D25\uFF1A{error}": "Auto color analysis failed: {error}",
+    "\u5DF2\u5C06\u81EA\u52A8\u6821\u8272\u5E94\u7528\u5230 {n} \u4E2A\u7247\u6BB5": "Applied auto color to {n} clip(s)",
+    "\uFF0B \u6DFB\u52A0\u7279\u6548\u2026": "\uFF0B Add effect\u2026",
+    "\u5C1A\u672A\u6DFB\u52A0\u7279\u6548\u3002": "No effects added yet.",
+    "\u4E0A\u79FB": "Move up",
+    "\u4E0B\u79FB": "Move down",
+    "\u79FB\u9664\u7279\u6548": "Remove effect",
+    // ---- InspectorPanel: Main panel ----
+    "\u5C55\u5F00\u5C5E\u6027": "Expand properties",
+    "\u6536\u8D77\u5C5E\u6027": "Collapse properties",
+    "\u5C5E\u6027": "Properties",
+    "\u7247\u6BB5\u5C5E\u6027": "Clip properties",
+    "\u7247\u6BB5": "Clip",
+    "\u56FE\u7247": "Image",
+    "\u52A8\u6548\u56FE\u5F62": "Motion graphic",
+    "\u4EC5\u4F5C\u7528\u4E8E\u5F53\u524D\u65F6\u95F4\u7EBF\u7247\u6BB5\uFF0C\u4E0D\u4FEE\u6539\u5A92\u4F53\u6C60\u4E2D\u7684\u6E90\u6587\u4EF6\u3002": "Affects only this timeline clip; the source file in the media pool is unchanged.",
+    "\u4EC5\u4F5C\u7528\u4E8E\u5F53\u524D\u65F6\u95F4\u7EBF\u7247\u6BB5\u3002": "Affects only this timeline clip.",
+    "\u6CA1\u6709\u66F4\u65E9\u7684\u5173\u952E\u5E27": "No earlier keyframe",
+    "\u6CA1\u6709\u66F4\u665A\u7684\u5173\u952E\u5E27": "No later keyframe",
+    "\u5C5E\u6027\u5206\u7C7B": "Property categories",
+    "\u57FA\u7840": "Basic",
+    "\u52A8\u753B": "Animation",
+    "\u4EBA\u58F0\u9694\u79BB": "Voice Isolation",
+    "\u9694\u79BB\u5F3A\u5EA6": "Isolation strength",
+    "\u5E94\u7528\u4EBA\u58F0\u9694\u79BB": "Apply voice isolation",
+    "\u91CD\u65B0\u9694\u79BB": "Re-isolate",
+    "\u6E05\u9664": "Clear",
+    "\u9700\u5148\u4E0A\u4F20\u5230\u5A92\u4F53\u6C60\uFF08/media/uploads\uFF09": "Upload to the media pool first (/media/uploads)",
+    "\u7528\u672C\u673A ffmpeg \u9891\u8C31\u964D\u566A\uFF0C\u4FDD\u7559\u539F\u8F68": "Local ffmpeg spectral denoise; original track kept",
+    "\u5DF2\u5E94\u7528 \xB7 \u64AD\u653E\u7528\u9694\u79BB\u97F3\u8F68 \xB7 master \u4E0D\u53D8": "Applied \xB7 playback uses isolated audio \xB7 master unchanged",
+    "\u5F00\u7BB1 ffmpeg \u964D\u566A\uFF08\u975E DeepFilterNet3\uFF09": "Open-box ffmpeg denoise (not DeepFilterNet3)",
+    "\u9009\u4E2D\u65F6\u95F4\u7EBF\u4E0A\u7684\u7247\u6BB5\u4EE5\u7F16\u8F91\u5C5E\u6027\u3002": "Select a clip on the timeline to edit its properties.",
+    "\u97F3\u9891\u7247\u6BB5\u3002\u53EF\u5728\u65F6\u95F4\u7EBF\u4E0A\u62D6\u52A8\u4F4D\u7F6E\u3001\u88C1\u526A\u9996\u5C3E\u3002": "Audio clip. Drag to move or trim either end on the timeline.",
+    "\u89C6\u9891\u7247\u6BB5\u3002\u53EF\u5728\u65F6\u95F4\u7EBF\u4E0A\u62D6\u52A8\u4F4D\u7F6E\u3001\u88C1\u526A\u9996\u5C3E\uFF08\u5DE6\u88C1\u526A\u63A8\u8FDB\u6E90\u5165\u70B9\uFF09\u3002": "Video clip. Drag to move or trim either end on the timeline (trimming the left edge advances the source in-point).",
+    "\u56FE\u7247\u7247\u6BB5\u3002": "Image clip.",
+    "GIF \u7247\u6BB5\u3002": "GIF clip.",
+    "SVG \u7247\u6BB5\u3002": "SVG clip.",
+    "\u7EAF\u8272\u7247\u6BB5\u3002": "Solid-color clip.",
+    "\u6587\u5B57\u7247\u6BB5\u3002": "Text clip.",
+    "\u6587\u5B57": "Text",
+    "\u53D8\u6362": "Transform",
+    "\u6EE4\u955C": "Filters",
+    "\u7279\u6548": "Effects",
+    "\u753B\u5E03": "Canvas",
+    "\u80CC\u666F\u586B\u5145": "Background fill",
+    "\u7528\u7247\u6BB5\u526F\u672C\u586B\u6EE1\u753B\u5E03\u7A7A\u767D": "Fill empty canvas areas with a copy of the clip",
+    "\u80CC\u666F\u586B\u5145\u5F3A\u5EA6": "Background fill intensity",
+    "\u80CC\u666F\u586B\u5145\u6548\u679C": "Background fill effect",
+    "\u8F7B\u5EA6": "Soft",
+    "\u6807\u51C6": "Standard",
+    "\u5F3A\u70C8": "Strong",
+    "\u6781\u5F3A": "Maximum",
+    "\u6240\u9009\u7247\u6BB5\u4F7F\u7528\u4E0D\u540C\u7684\u80CC\u666F\u5F3A\u5EA6": "Selected clips use different background intensities",
+    "\u5168\u90E8\u5E94\u7528": "Apply to all",
+    "\u6536\u8D77\u80CC\u666F\u586B\u5145\u6548\u679C": "Collapse background fill effects",
+    "\u5C55\u5F00\u80CC\u666F\u586B\u5145\u6548\u679C": "Expand background fill effects",
+    "\u5DF2\u5C06\u80CC\u666F\u586B\u5145\u5E94\u7528\u5230 {n} \u4E2A\u7247\u6BB5": "Applied background fill to {n} clips",
+    "\u8F6C\u573A": "Transitions",
+    "\u97F3\u9891\u8F6C\u573A": "Audio Transition",
+    "\u6DE1\u5165\u6DE1\u51FA": "Fade",
+    "\u7EAF\u8272": "Solid",
+    "\u586B\u5145\u989C\u8272": "Fill Color",
+    "\u8BE5\u6A21\u677F\u65E0\u53EF\u7F16\u8F91\u5C5E\u6027\u3002": "This template has no editable properties.",
+    // ---- Shared constant labels: editor/types.ts TRANSITION_LABELS (used in this partition package t) ----
+    "\u95EA\u767D\u8F6C\u573A": "Flash",
+    "\u5F84\u5411\u6A21\u7CCA\u8F6C\u573A": "Radial Blur",
+    "\u6545\u969C\u5207\u6362\u8F6C\u573A": "Glitch Cut",
+    "\u95EA\u8272\u8F6C\u573A": "Dip to Color",
+    "\u97F3\u9891\u4EA4\u53C9\u6DE1\u5316": "Audio Cross-Fade",
+    "\u81EA\u5B9A\u4E49\u7740\u8272\u5668\u8F6C\u573A": "Custom Shader",
+    // ---- Shared constant labels: editor/types.ts ZOOM_SHAPE_LABELS (used in this partition package t) ----
+    "\u51B2\u51FB": "Punch",
+    "\u77AC\u65F6": "Instant",
+    "\u5FC3\u8DF3\u8109\u51B2": "Pulse",
+    "\u4FDD\u8C03\u53D8\u901F\uFF08\u9884\u89C8/\u5BFC\u51FA\uFF09\xB7 \u65F6\u957F\u968F\u901F\u7387\u4F38\u7F29\u5E76\u6CE2\u7EB9\u5408\u7F1D": "Pitch-preserving speed (preview/export) \xB7 duration scales with rate, ripples later clips",
+    "\u5206\u6790\u4E2D\u2026": "Analyzing\u2026",
+    "\u5206\u6790\u5E76\u5F52\u4E00\u5230 -14 LUFS": "Analyze & normalize to -14 LUFS",
+    "\u54CD\u5EA6\u5F52\u4E00 (-14 LUFS)": "Normalize Loudness (-14 LUFS)",
+    "\u79BB\u7EBF\u7D20\u6750\uFF1A{list}": "Offline media: {list}",
+    "CSS \u56DE\u9000\u9884\u89C8 \xB7 \u4E0D\u4EE3\u8868\u5BFC\u51FA\u6548\u679C": "CSS fallback preview \xB7 does not represent the export",
+    "Enter \u5411\u540E\u6ED1\u79FB \xB7 Shift+Enter \u5411\u524D\u6ED1\u79FB\uFF1B\u4EC5\u6539\u53D8\u6E90\u5165\u70B9\u3002": "Enter slips backward \xB7 Shift+Enter slips forward; only the source in-point changes.",
+    "WebGL2 \u4E0D\u53EF\u7528": "WebGL2 unavailable",
+    "{n} \u4E2A\u5BFC\u51FA": "{n} exports",
+    "{n} \u4E2A\u7247\u6BB5": "{n} clips",
+    "\u4ECE\u89D2\u70B9 {n} \u7B49\u6BD4\u7F29\u653E\u7247\u6BB5": "Scale clip proportionally from corner {n}",
+    "\u5411\u524D": "Forward",
+    "\u5411\u540E": "Backward",
+    "\u5B57\u5E55\u5C5E\u6027": "Caption properties",
+    "\u5C06\u6E90\u533A\u95F4\u5411\u524D\u6ED1\u79FB\uFF0C\u65F6\u95F4\u7EBF\u4F4D\u7F6E\u548C\u65F6\u957F\u4E0D\u53D8": "Slip the source range forward; timeline position and duration stay unchanged",
+    "\u5C06\u6E90\u533A\u95F4\u5411\u540E\u6ED1\u79FB\uFF0C\u65F6\u95F4\u7EBF\u4F4D\u7F6E\u548C\u65F6\u957F\u4E0D\u53D8": "Slip the source range backward; timeline position and duration stay unchanged",
+    "\u5D4C\u5957\u5E8F\u5217": "Nested sequence",
+    "\u5DF2\u5230\u8FBE\u6E90\u7D20\u6750\u8FB9\u754C": "Reached the source media boundary",
+    "\u5DF2\u9009\u62E9 {n} \u4E2A\u7247\u6BB5": "{n} clips selected",
+    "\u6240\u9009\u7247\u6BB5\u7684\u7279\u6548\u5806\u6808\u4E0D\u540C\uFF1B\u8BF7\u5148\u7EDF\u4E00\u5806\u6808\u540E\u518D\u6279\u91CF\u7F16\u8F91\u3002": "Selected clips have different effect stacks; unify the stacks before batch editing.",
+    "\u628A\u64AD\u653E\u5934\u79FB\u8FDB\u8FD9\u4E2A\u7247\u6BB5\u624D\u80FD\u6253\u5173\u952E\u5E27": "Move the playhead into this clip to set keyframes",
+    "\u628A\u64AD\u653E\u5934\u79FB\u8FDB\u8FD9\u4E2A\u7247\u6BB5\u624D\u80FD\u6539\u8FD9\u91CC\u7684\u5173\u952E\u5E27": "Move the playhead into this clip to edit its keyframes",
+    "\u6587\u5B57\u63CF\u8FB9": "Text outline",
+    "\u6587\u5B57\u9634\u5F71": "Text shadow",
+    "\u6587\u63CF\u900F\u660E\u5EA6": "Outline opacity",
+    "\u65CB\u8F6C\u7247\u6BB5": "Rotate clip",
+    "\u65F6\u95F4\u7EBF\u5E27": "Timeline frames",
+    "\u67E5\u770B\u540E\u53F0\u5BFC\u51FA\u4EFB\u52A1": "View background export tasks",
+    "\u6B63\u5728\u51C6\u5907\u6D41\u7545\u9884\u89C8\u2026": "Preparing smooth preview\u2026",
+    "\u6B63\u5728\u51C6\u5907\u771F\u5B9E GL \u9884\u89C8\u2026": "Preparing real GL preview\u2026",
+    "\u6B63\u5728\u52A0\u8F7D\u6548\u679C\u9884\u89C8\uFF1B\u6682\u65F6\u663E\u793A\u56DE\u9000\u753B\u9762": "Loading effect preview; showing fallback temporarily",
+    "\u6B65\u957F": "Step size",
+    "\u6D41\u7545\u9884\u89C8\u6682\u4E0D\u53EF\u7528\uFF0C\u5DF2\u81EA\u52A8\u4F7F\u7528\u539F\u753B\u8D28\u64AD\u653E\uFF08\u753B\u9762\u6B63\u5E38\uFF0C\u4E0D\u5F71\u54CD\u5BFC\u51FA\uFF09": "Smooth preview is unavailable; playing at original quality instead (picture is fine, export unaffected)",
+    "\u6E90\u5165\u70B9": "Source in-point",
+    "\u6E90\u51FA\u70B9": "Source out-point",
+    "\u6E90\u753B\u9762\u56DE\u9000 \xB7 \u5F53\u524D\u672A\u663E\u793A\u7279\u6548": "Source fallback \xB7 effects not shown",
+    "\u6ED1\u79FB": "Slip",
+    "\u6ED1\u79FB\u9884\u89C8": "Slip preview",
+    "\u771F\u5B9E GL \u9884\u89C8 \xB7 \u4E0E\u5BFC\u51FA\u5171\u7528\u53C2\u6570": "Real GL preview \xB7 shares parameters with export",
+    "\u7740\u8272\u5668\u7F16\u8BD1\u6216\u8FD0\u884C\u5931\u8D25": "Shader compilation or runtime failure",
+    "\u7740\u8272\u5668\u8D44\u6E90\u7F3A\u5931": "Shader resource missing",
+    "\u7740\u8272\u5668\u9884\u89C8\u4E0D\u53EF\u7528\uFF1B\u5F53\u524D\u663E\u793A\u672A\u5904\u7406\u6E90\u753B\u9762": "Shader preview unavailable; showing unprocessed source",
+    "\u7740\u8272\u5668\u9884\u89C8\u5DF2\u56DE\u9000\u4E3A CSS \u8FD1\u4F3C\uFF1B\u5F53\u524D\u753B\u9762\u4E0D\u4EE3\u8868\u5BFC\u51FA\u6548\u679C": "Shader preview fell back to CSS approximation; current picture does not represent the export",
+    "\u7D20\u6750\u7C7B\u578B\u4E0D\u652F\u6301\u7EB9\u7406\u9884\u89C8": "Media type does not support texture preview",
+    "\u88C1\u5207\u4E0A\u8FB9\uFF08\u62D6\u5165\u5219\u906E\u4F4F\u4E0A\u65B9\uFF09": "Crop top edge (drag in to cover the top)",
+    "\u88C1\u5207\u4E0B\u8FB9\uFF08\u62D6\u5165\u5219\u906E\u4F4F\u4E0B\u65B9\uFF09": "Crop bottom edge (drag in to cover the bottom)",
+    "\u88C1\u5207\u53F3\u8FB9\uFF08\u62D6\u5165\u5219\u906E\u4F4F\u53F3\u4FA7\uFF09": "Crop right edge (drag in to cover the right side)",
+    "\u88C1\u5207\u5DE6\u8FB9\uFF08\u62D6\u5165\u5219\u906E\u4F4F\u5DE6\u4FA7\uFF09": "Crop left edge (drag in to cover the left side)",
+    "\u8D44\u6E90\u5C1A\u672A\u5C31\u7EEA": "Resource not ready yet",
+    "\u8F6C\u573A\u4E0D\u652F\u6301 GL": "Transition does not support GL",
+    "\u8FB9\u63CF\u900F\u660E\u5EA6": "Border opacity",
+    "\u8FB9\u6846\u5706\u89D2": "Border radius",
+    "\u8FB9\u6846\u63CF\u8FB9": "Border stroke",
+    "\u8FB9\u6846\u9634\u5F71": "Border shadow",
+    "\u8FB9\u6846\u989C\u8272": "Border color",
+    "\u9884\u89C8\u753B\u5E03\u7247\u6BB5\u53D8\u6362": "Preview canvas clip transform"
+  };
+
+  // third_party/openchatcut-card/src/i18n/dict/en/editor.ts
+  init_define_import_meta_env();
+  var editor_default = {
+    // ZOOM_SHAPE_LABELS
+    "\u51B2\u51FB": "Punch",
+    "\u63A8\u8FDB\u62C9\u56DE": "Push & Pull Back",
+    "\u6162\u63A8": "Slow Push",
+    "\u77AC\u65F6": "Instant",
+    "\u62C9\u8FDC": "Zoom Out",
+    "\u7F13\u5165\u63A8\u8FD1": "Ease-In Push",
+    "\u5F39\u6027\u63A8\u8FD1": "Bouncy Push",
+    "\u5FEB\u5207\u63A8\u8FD1": "Snap Push",
+    "\u5FC3\u8DF3\u8109\u51B2": "Pulse",
+    "\u7529\u5165\u63A8\u8FD1": "Whip-In Push",
+    // TRANSITION_LABELS
+    "\u63A8\u8FDB\u8F6C\u573A": "Anticipation Zoom",
+    "\u767D\u8272\u5212\u7EBF\u8F6C\u573A": "Clean Line Wipe",
+    "\u53E0\u5316\u8F6C\u573A": "Cross Dissolve",
+    "\u95EA\u9ED1\u8F6C\u573A": "Dip to Black",
+    "\u95EA\u767D\u8F6C\u573A": "Flash",
+    "\u51B2\u51FB\u6296\u52A8\u8F6C\u573A": "Impact Shake",
+    "\u53E0\u52A0\u8F6C\u573A": "Luma Blend",
+    "\u5149\u6EB6\u8F6C\u573A": "Organic Dissolve",
+    "\u7FFB\u9875\u8F6C\u573A": "Page Curl",
+    "\u7126\u70B9\u8F6C\u573A": "Rack Focus",
+    "\u67D4\u5316\u64E6\u9664\u8F6C\u573A": "Soft Wipe",
+    "\u7529\u955C\u8F6C\u573A": "Whip Pan",
+    "\u5706\u5F62\u64E6\u9664\u8F6C\u573A": "Circle Wipe",
+    "\u4EBA\u58F0\u5206\u79BB\u5931\u8D25\uFF0C\u672A\u4FEE\u6539\u4EFB\u4F55\u7247\u6BB5\u3002": "Voice isolation failed; no clips were modified.",
+    "\u54CD\u5EA6\u5206\u6790\u5931\u8D25\uFF0C\u672A\u4FEE\u6539\u4EFB\u4F55\u7247\u6BB5\u3002": "Loudness analysis failed; no clips were modified.",
+    "\u6240\u9009\u7247\u6BB5\u7684\u6E90\u7D20\u6750\u5DF2\u53D8\u5316\uFF0C\u65E7\u7684\u4EBA\u58F0\u5206\u79BB\u7ED3\u679C\u5DF2\u4E22\u5F03\u3002\u8BF7\u91CD\u8BD5\u3002": "Source media changed; the previous voice separation result was discarded. Retry."
+  };
+
+  // third_party/openchatcut-card/src/i18n/dict/en/exportPanel.ts
+  init_define_import_meta_env();
+  var exportPanel_default = {
+    "\u5BFC\u51FA\u8BBE\u7F6E": "Export Settings",
+    "\u53D1\u5E03\u5DE5\u4F5C\u53F0": "Delivery Studio",
+    "\u5173\u95ED": "Close",
+    // Tag
+    "\u89C6\u9891": "Video",
+    "\u97F3\u9891": "Audio",
+    "MG\u52A8\u753B": "Motion Graphics",
+    "\u5B57\u5E55": "Captions",
+    // Same key and same value as captions.ts (merge and remove order dependencies)
+    "\u6210\u7247": "Final video",
+    "\u97F3\u8F68": "Audio mix",
+    "\u52A8\u6001\u56FE\u5C42": "Motion layers",
+    "\u5B57\u5E55\u7A3F": "Caption file",
+    "\u526A\u8F91\u5DE5\u7A0B": "Edit project",
+    "\u8F93\u51FA\u7C7B\u578B": "Output type",
+    "\u672C\u673A\u6E32\u67D3": "Local render",
+    "\u672C\u673A\u81EA\u9002\u5E94": "Adaptive local",
+    "\u6B63\u5728\u68C0\u6D4B\u672C\u673A": "Checking this device",
+    "WebCodecs \xB7 \u786C\u4EF6\u52A0\u901F": "WebCodecs \xB7 Hardware accelerated",
+    "WebCodecs \xB7 \u672C\u673A\u7F16\u7801": "WebCodecs \xB7 Local encoding",
+    "\u672C\u673A\u517C\u5BB9\u6E32\u67D3": "Local compatibility renderer",
+    "\u4FDD\u5B58\u5230": "Save to",
+    "\u6D4F\u89C8\u5668\u4E0B\u8F7D\u76EE\u5F55": "Browser downloads",
+    "\u4FDD\u5B58\u4F4D\u7F6E\u7531\u6D4F\u89C8\u5668\u4E0B\u8F7D\u8BBE\u7F6E\u51B3\u5B9A": "The browser controls the download location",
+    "\u5BFC\u51FA\u76EE\u5F55\u65E0\u6548": "The export destination is invalid.",
+    "\u5BFC\u51FA\u76EE\u5F55\u6388\u6743\u65E0\u6548": "The export destination permission is invalid.",
+    "\u5F53\u524D\u6D4F\u89C8\u5668\u4E0D\u652F\u6301\u9009\u62E9\u5BFC\u51FA\u76EE\u5F55\uFF0C\u8BF7\u4F7F\u7528 Chrome\u3001Edge \u6216\u684C\u9762\u7248": "This browser does not support choosing an export folder. Use Chrome, Edge, or the desktop app.",
+    "\u5BFC\u51FA\u6587\u4EF6\u540D\u65E0\u6548": "The export filename is invalid.",
+    "\u6CA1\u6709\u6240\u9009\u5BFC\u51FA\u76EE\u5F55\u7684\u5199\u5165\u6743\u9650\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u76EE\u5F55": "The selected export folder is no longer writable. Choose it again.",
+    "\u6240\u9009\u5BFC\u51FA\u76EE\u5F55\u4E0D\u53EF\u7528\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u76EE\u5F55": "The selected export folder is unavailable. Choose it again.",
+    "\u5BFC\u51FA\u6587\u4EF6\u8FC7\u5927\uFF0C\u65E0\u6CD5\u5199\u5165\u6240\u9009\u76EE\u5F55": "The exported file is too large for the selected folder.",
+    "\u6D4F\u89C8\u5668\u8FD4\u56DE\u4E86\u65E0\u6548\u7684\u5BFC\u51FA\u76EE\u5F55": "The browser returned an invalid export folder.",
+    "\u5BFC\u51FA\u6765\u6E90\u5730\u5740\u65E0\u6548": "The export source URL is invalid.",
+    "\u5BFC\u51FA\u6765\u6E90\u5730\u5740\u4E0D\u53D7\u652F\u6301": "The export source URL is not supported.",
+    "\u5199\u5165\u5BFC\u51FA\u76EE\u5F55\u5931\u8D25\uFF08HTTP {status}\uFF09": "Writing to the export folder failed (HTTP {status}).",
+    "\u5BFC\u51FA\u6587\u4EF6\u5185\u5BB9\u65E0\u6548": "The exported file content is invalid.",
+    "\u8BFB\u53D6\u5BFC\u51FA\u6587\u4EF6\u5931\u8D25\uFF08HTTP {status}\uFF09": "Reading the exported file failed (HTTP {status}).",
+    "\u9009\u62E9\u5BFC\u51FA\u76EE\u5F55\u5931\u8D25": "Failed to choose an export folder.",
+    "\u6587\u4EF6\u5C06\u76F4\u63A5\u5199\u5165\u6240\u9009\u6587\u4EF6\u5939": "Files are written directly to the selected folder",
+    "\u6B63\u5728\u9009\u62E9\u2026": "Choosing\u2026",
+    "\u9009\u62E9\u2026": "Choose\u2026",
+    "\u66F4\u6539\u2026": "Change\u2026",
+    // Parameter line
+    "\u7F16\u7801": "Codec",
+    "\u683C\u5F0F / \u7F16\u7801": "Format / codec",
+    "\u753B\u8D28\u7B56\u7565": "Quality policy",
+    "\u5747\u8861": "Balanced",
+    "\u753B\u8D28\u4F18\u5148": "Master quality",
+    "\u6BCD\u5E26": "Mezzanine",
+    "ProRes 422 HQ \u6BCD\u5E26 (.mov)": "ProRes 422 HQ mezzanine (.mov)",
+    "ProRes \u6BCD\u5E26\u4F53\u79EF\u8F83\u5927\uFF0C\u4EC5\u672C\u673A\u6E32\u67D3\uFF1B\u9002\u5408\u8C03\u8272\u6216\u4EA4\u7ED9\u8FBE\u82AC\u5947\u7EE7\u7EED\u526A\u3002\u7F51\u53D1\u8BF7\u7528 H.264\u3002": "ProRes mezzanine files are large and server-rendered only. Use them for grading or Resolve handoff; use H.264 for web delivery.",
+    "ProRes \u6BCD\u5E26\u4EC5\u652F\u6301\u672C\u673A\u6E32\u67D3": "ProRes mezzanine is server-rendered only",
+    "\u9AD8\u6E05\u4F18\u5148\u9884\u89C8\uFF1B\u5BFC\u51FA\u9ED8\u8BA4\u9AD8\u7801\u7387\uFF0C\u4E0D\u4E3B\u52A8\u538B\u7F29\u5BFC\u5165\u7D20\u6750\u3002": "High-quality preview first; export defaults to high bitrate and never optimizes imports for size.",
+    "\u5E73\u8861\u6D41\u7545\u4E0E\u4F53\u79EF\uFF1B\u9884\u89C8\u53EF\u7528\u8F7B\u91CF\u526F\u672C\uFF0C\u5BFC\u51FA\u9ED8\u8BA4\u81EA\u52A8\u7801\u7387\u3002": "Balance smoothness and size; preview may use lightweight copies and export uses automatic bitrate.",
+    "\u5206\u8FA8\u7387": "Resolution",
+    "\u5E27\u7387": "Frame rate",
+    "\u7801\u7387": "Bitrate",
+    "\u81EA\u52A8": "Auto",
+    "\u5C0F\u6587\u4EF6": "Smaller file",
+    "\u63A8\u8350": "Recommended",
+    "\u9AD8\u8D28\u91CF": "High quality",
+    "\u81EA\u5B9A\u4E49": "Custom",
+    "\u7801\u7387\u6A21\u5F0F": "Bitrate mode",
+    "\u81EA\u5B9A\u4E49\u7801\u7387": "Custom bitrate",
+    "\u9884\u8BA1\u89C6\u9891\u7801\u7387\uFF1A{value} Mbps": "Estimated video bitrate: {value} Mbps",
+    "\u5BFC\u51FA\u540E\u81EA\u52A8\u8D28\u91CF\u68C0\u67E5": "Automatically quality-check after export",
+    "\u68C0\u67E5\u753B\u9762\u3001\u58F0\u97F3\u3001\u526A\u8F91\u70B9\u548C\u5B57\u5E55\u5B89\u5168\u533A\uFF1B\u4E34\u65F6\u5931\u8D25\u6700\u591A\u81EA\u52A8\u590D\u68C0 3 \u8F6E\u3002": "Checks video, audio, edit points, and caption safe areas; transient failures are retried up to three times.",
+    "\u683C\u5F0F": "Format",
+    "\u76EE\u6807\u8F6F\u4EF6": "Target app",
+    "\u7EAF\u6587\u672C (.txt)": "Plain text (.txt)",
+    "\u8FBE\u82AC\u5947": "DaVinci Resolve",
+    // Page description
+    "MP3 \u97F3\u8F68": "MP3 audio mix",
+    "\u63D0\u53D6\u65F6\u95F4\u7EBF\u4E2D\u7684\u5B8C\u6574\u6DF7\u97F3\uFF0C\u89C6\u9891\u753B\u9762\u4E0D\u4F1A\u5199\u5165\u6587\u4EF6\u3002": "Extracts the complete timeline mix without writing video frames.",
+    "{n} \u4E2A\u52A8\u6001\u56FE\u5C42": "{n} motion layers",
+    "\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u52A8\u6001\u56FE\u5C42": "No motion layers to export",
+    "\u9010\u4E2A\u751F\u6210\u5E26\u900F\u660E\u901A\u9053\u7684 ProRes 4444 MOV\uFF0C\u65B9\u4FBF\u5728\u5176\u4ED6\u5DE5\u7A0B\u4E2D\u590D\u7528\u3002": "Creates an alpha ProRes 4444 MOV for each layer so it can be reused in other projects.",
+    "\u5148\u5728\u65F6\u95F4\u7EBF\u4E0A\u6DFB\u52A0 MG \u52A8\u753B\uFF0C\u518D\u4ECE\u8FD9\u91CC\u751F\u6210\u900F\u660E\u7D20\u6750\u3002": "Add motion graphics to the timeline before creating transparent assets.",
+    "\u5B57\u5E55\u8F68\u5C1A\u672A\u5F00\u542F": "Caption track is off",
+    "\u5F00\u542F\u5B57\u5E55\u5E76\u786E\u8BA4\u5185\u5BB9\u540E\uFF0C\u5373\u53EF\u4E0B\u8F7D\u5B57\u5E55\u7A3F\u3002": "Turn captions on and confirm the content before downloading the caption file.",
+    "\u53EF\u7EE7\u7EED\u7F16\u8F91\u7684\u5DE5\u7A0B": "Editable project",
+    "\u751F\u6210\u5E26\u8F68\u9053\u4E0E\u7D20\u6750\u5F15\u7528\u7684 FCPXML\uFF0C\u4EA4\u7ED9 Premiere Pro \u6216\u8FBE\u82AC\u5947\u7EE7\u7EED\u5236\u4F5C\u3002": "Creates FCPXML with tracks and media references for continued work in Premiere Pro or DaVinci Resolve.",
+    "\u5F53\u524D FCPXML \u4F1A\u4FDD\u7559\u80CC\u666F\u53C2\u6570\uFF0C\u4F46\u4E0D\u751F\u6210\u56FE\u5C42": "FCPXML preserves background parameters but does not generate the layer",
+    "OpenChatCut \u4F1A\u628A {n} \u4E2A\u7247\u6BB5\u7684\u80CC\u666F\u586B\u5145\u5F00\u5173\u4E0E\u767E\u5206\u6BD4\u5199\u5165 FCPXML \u5143\u6570\u636E\uFF0C\u4F46\u76EE\u6807\u526A\u8F91\u8F6F\u4EF6\u4E0D\u4F1A\u636E\u6B64\u8FD8\u539F\u6A21\u7CCA\u56FE\u5C42\uFF1B\u5982\u9700\u5B8C\u5168\u4E00\u81F4\uFF0C\u8BF7\u540C\u65F6\u5BFC\u51FA\u6210\u7247\u3002": "OpenChatCut writes the background-fill toggle and percentage for {n} clip(s) into FCPXML metadata, but the destination editor will not reconstruct the blurred layer from it. Export a video master as well for an exact visual match.",
+    "\u540C\u65F6\u6253\u5305\u52A8\u6001\u56FE\u5C42": "Bundle motion layers",
+    "\u989D\u5916\u751F\u6210\u5E26\u900F\u660E\u901A\u9053\u7684 ProRes 4444 MOV\u3002": "Also creates alpha ProRes 4444 MOV files.",
+    "\u5BFC\u51FA\u4E3A MP3 \u97F3\u9891\uFF0C\u89C6\u9891\u8F68\u9053\u5C06\u88AB\u5FFD\u7565\u3002": "Exports MP3 audio; video tracks are ignored.",
+    "{n} \u4E2AMG\u52A8\u753B \xB7 ProRes 4444": "{n} MG animations \xB7 ProRes 4444",
+    "\u6BCF\u4E2A\u5143\u7D20\u90FD\u4F1A\u5BFC\u51FA\u4E3A\u72EC\u7ACB\u7684 .mov \u6587\u4EF6\uFF0C\u5E76\u4FDD\u7559\u900F\u660E\u901A\u9053\u3002": "Each element is exported as a separate .mov file with its alpha channel preserved.",
+    "\u65F6\u95F4\u7EBF\u4E0A\u6CA1\u6709 MG\u52A8\u753B \u7247\u6BB5\u3002": "No MG animation clips on the timeline.",
+    "\u8BF7\u5148\u5F00\u542F\u5B57\u5E55\u2014\u2014\u5B57\u5E55\u5C06\u4ECE\u5F53\u524D\u5B57\u5E55\u8F68\u9053\u5BFC\u51FA\u3002": "Turn on captions first \u2014 subtitles are exported from the current caption track.",
+    "\u5C06\u65F6\u95F4\u7EBF\u5BFC\u51FA\u5230\u526A\u8F91\u8F6F\u4EF6\u4E2D\u7EE7\u7EED\u7F16\u8F91\u3002": "Export the timeline to an NLE to keep editing.",
+    "\u5305\u542B MG\u52A8\u753B": "Include MG animations",
+    "\u628A\u6BCF\u4E2A MG\u52A8\u753B\u6E32\u67D3\u6210\u5E26 alpha \u7684 ProRes 4444 .mov\uFF0C\u5E76\u548C XML \u4E00\u8D77\u4E0B\u8F7D\u3002": "Renders each MG animation to an alpha ProRes 4444 .mov, downloaded alongside the XML.",
+    "\u5BFC\u5165\u540E\uFF0C\u8BF7\u5728\u526A\u8F91\u8F6F\u4EF6\u4E2D\u6307\u5411\u539F\u59CB\u7D20\u6750\u6240\u5728\u6587\u4EF6\u5939\uFF0C\u4EE5\u91CD\u65B0\u94FE\u63A5\u79BB\u7EBF\u7247\u6BB5\u3002": "After importing, point your NLE at the original media folder to relink offline clips.",
+    // status / error
+    "\u6E32\u67D3 MG {i}/{n} \xB7 {name}": "Rendering MG {i}/{n} \xB7 {name}",
+    "\u6B63\u5728\u6E32\u67D3\u7B2C {i}/{n} \u4E2A\u52A8\u6001\u56FE\u5C42": "Rendering motion layer {i}/{n}",
+    "\u5BFC\u51FA\u4E2D\u2026": "Exporting\u2026",
+    "\u51C6\u5907\u5BFC\u51FA\u2026": "Preparing export\u2026",
+    "\u6B63\u5728\u4E0B\u8F7D\u2026": "Downloading\u2026",
+    "\u5BFC\u51FA": "Export",
+    "\u5BFC\u51FA\u6210\u7247": "Export video",
+    "\u63D0\u53D6\u97F3\u8F68": "Extract audio",
+    "\u5BFC\u51FA\u52A8\u6001\u56FE\u5C42": "Export motion layers",
+    "\u4E0B\u8F7D\u5B57\u5E55": "Download captions",
+    "\u751F\u6210\u526A\u8F91\u5DE5\u7A0B": "Create edit project",
+    "\u5373\u5C06\u751F\u6210": "Output",
+    "\u8F93\u51FA\u89C4\u683C": "Output settings",
+    "\u5DF2\u751F\u6210": "Created",
+    "\u7B49\u5F85\u6E32\u67D3": "Waiting to render",
+    "\u51C6\u5907\u7D20\u6750": "Preparing media",
+    "\u6B63\u5728\u6E32\u67D3": "Rendering",
+    "\u6D4F\u89C8\u5668\u6E32\u67D3\u4E2D\u2026": "Rendering in browser\u2026",
+    "WebCodecs \u6D4F\u89C8\u5668\u52A0\u901F": "WebCodecs browser acceleration",
+    "\u5207\u6362\u517C\u5BB9\u6E32\u67D3\u2026": "Switching to compatibility renderer\u2026",
+    "\u6D4F\u89C8\u5668\u5FEB\u5BFC\u4E0D\u53EF\u7528\uFF1A{reason}\uFF0C\u5DF2\u5207\u6362\u517C\u5BB9\u6E32\u67D3": "Browser fast export unavailable: {reason}. Switched to compatibility rendering.",
+    "\u5386\u53F2\u5B9E\u6D4B\u663E\u793A\u6D4F\u89C8\u5668\u8DEF\u5F84\u66F4\u5FEB": "Previous local exports measured the browser path as faster",
+    "\u5386\u53F2\u5B9E\u6D4B\u663E\u793A\u672C\u673A\u6E32\u67D3\u5668\u66F4\u5FEB": "Previous local exports measured the native renderer as faster",
+    "\u6D4F\u89C8\u5668\u786E\u8BA4\u652F\u6301\u786C\u4EF6\u9AD8\u6548\u7F16\u7801": "The browser reports power-efficient hardware encoding",
+    "\u68C0\u6D4B\u5230\u672C\u673A\u786C\u4EF6\u7F16\u7801\u5668": "A working local hardware encoder was detected",
+    "\u6D4F\u89C8\u5668\u517C\u5BB9\u4E14\u65E0\u9700\u989D\u5916\u6E32\u67D3\u8FDB\u7A0B": "The compatible browser path avoids an extra render process",
+    "\u672C\u673A\u6E32\u67D3\u5931\u8D25\uFF1A{reason}\uFF0C\u5DF2\u5207\u6362 WebCodecs": "Local rendering failed: {reason}. Switched to WebCodecs.",
+    "\u6B63\u5728\u4FDD\u5B58\u2026": "Saving\u2026",
+    "\u6B63\u5728\u5199\u5165\u6240\u9009\u4F4D\u7F6E": "Writing to the selected destination",
+    "\u5305\u542B WebGL \u7247\u6BB5\u7279\u6548": "Contains WebGL clip effects",
+    "\u5305\u542B WebGL \u8F6C\u573A": "Contains WebGL transitions",
+    "\u6D4F\u89C8\u5668\u5FEB\u5BFC\u6682\u4E0D\u8F6C\u6362\u65F6\u95F4\u7EBF\u5E27\u7387": "Browser fast export cannot retime the timeline yet",
+    "\u5F53\u524D\u6D4F\u89C8\u5668\u4E0D\u652F\u6301\u6B64\u7F16\u7801\u914D\u7F6E": "This browser does not support the selected encoding settings",
+    "\u6D4F\u89C8\u5668\u5FEB\u5BFC\u5931\u8D25": "Browser fast export failed",
+    "\u5DF2\u53D6\u6D88\u5BFC\u51FA": "Export cancelled",
+    "\u6B63\u5728\u5C01\u88C5": "Finalizing file",
+    "\u6B63\u5728\u8D28\u91CF\u68C0\u67E5": "Running quality checks",
+    "\u6B63\u5728\u4E0B\u8F7D": "Downloading",
+    "\u5BFC\u51FA\u5B8C\u6210": "Export complete",
+    "\u5B8C\u6210": "Done",
+    "\u91CD\u8BD5": "Retry",
+    "\u5DF2\u6E32\u67D3 {done}/{total} \u5E27": "Rendered {done}/{total} frames",
+    "\u5DF2\u7528 {time}": "Elapsed {time}",
+    "\u9884\u8BA1\u5269\u4F59 {time}": "About {time} remaining",
+    "\u6587\u4EF6\u5927\u5C0F {size}": "File size {size}",
+    "\u517C\u5BB9\u6E32\u67D3": "Compatibility rendering",
+    "\u6D4F\u89C8\u5668\u52A0\u901F": "Browser acceleration",
+    "\u68C0\u6D4B\u6D4F\u89C8\u5668": "Checking browser",
+    "\u6D4F\u89C8\u5668\u4F18\u5148": "Browser first",
+    "{n} \u4E2A\u900F\u660E MOV \u6587\u4EF6": "{n} transparent MOV files",
+    "{n} \u4E2A\u52A8\u6001\u56FE\u5C42\u6E32\u67D3\u5931\u8D25\uFF0CXML \u5DF2\u4FDD\u7559\u5360\u4F4D": "{n} motion layers failed to render; placeholders were kept in the XML",
+    "\u5BFC\u51FA\u5931\u8D25 ({status})": "Export failed ({status})",
+    "\u65E0\u6CD5\u8BFB\u53D6\u5BFC\u51FA\u8FDB\u5EA6 ({status})": "Could not read export progress ({status})",
+    "\u5BFC\u51FA\u5B8C\u6210\uFF0C\u4F46\u6CA1\u6709\u53EF\u4E0B\u8F7D\u7684\u6587\u4EF6": "Export finished without a downloadable file",
+    "\u4E0B\u8F7D\u5BFC\u51FA\u6587\u4EF6\u5931\u8D25 ({status})": "Could not download the exported file ({status})",
+    "\u6B63\u5728\u68C0\u67E5\u5BFC\u51FA\u8D28\u91CF\u2026": "Checking export quality\u2026",
+    "\u68C0\u67E5\u753B\u9762\u3001\u58F0\u97F3\u3001\u526A\u8F91\u70B9\u548C\u5B57\u5E55\u5B89\u5168\u533A\uFF0C\u5931\u8D25\u65F6\u6700\u591A\u81EA\u52A8\u590D\u68C0 3 \u8F6E": "Checking video, audio, edit points, and caption safe areas; transient failures retry up to three times",
+    "\u6B63\u5728\u81EA\u52A8\u68C0\u67E5\u6210\u7247\u2026": "Automatically checking the exported video\u2026",
+    "\u81EA\u52A8\u8D28\u91CF\u68C0\u67E5\u672A\u5B8C\u6210": "Automatic quality check did not finish",
+    "\u6210\u7247\u4ECD\u4F1A\u6B63\u5E38\u4E0B\u8F7D\uFF1B\u4F60\u53EF\u4EE5\u7A0D\u540E\u91CD\u65B0\u5BFC\u51FA\u590D\u68C0\u3002": "The video will still download normally; export it again later to recheck it.",
+    "\u81EA\u52A8\u8D28\u91CF\u68C0\u67E5\u901A\u8FC7": "Automatic quality check passed",
+    "\u81EA\u52A8\u8D28\u91CF\u68C0\u67E5\u53D1\u73B0\u95EE\u9898": "Automatic quality check found issues",
+    "{errors} \u4E2A\u9519\u8BEF \xB7 {warnings} \u4E2A\u8B66\u544A": "{errors} errors \xB7 {warnings} warnings",
+    "\u7B2C {n} \u8F6E\u68C0\u67E5\u5B8C\u6210": "Check completed on attempt {n}",
+    "\u67E5\u770B\u526A\u8F91\u70B9\u524D\u540E\u5BF9\u7167\u56FE": "View before/after edit-point evidence",
+    "\u526A\u8F91\u70B9\u524D\u540E\u753B\u9762\u5BF9\u7167": "Before/after edit-point frame comparison",
+    "\u6210\u7247\u7F3A\u5C11\u89C6\u9891\u8F68": "The export is missing a video stream",
+    "\u6210\u7247\u65F6\u957F\u4E0E\u65F6\u95F4\u7EBF\u4E0D\u4E00\u81F4": "The export duration does not match the timeline",
+    "\u6210\u7247\u5206\u8FA8\u7387\u4E0E\u5BFC\u51FA\u8BBE\u7F6E\u4E0D\u4E00\u81F4": "The export resolution does not match the settings",
+    "\u6210\u7247\u5E27\u7387\u4E0E\u5BFC\u51FA\u8BBE\u7F6E\u4E0D\u4E00\u81F4": "The export frame rate does not match the settings",
+    "\u6210\u7247\u7F3A\u5C11\u5E94\u6709\u7684\u97F3\u9891\u8F68": "The export is missing the expected audio stream",
+    "\u68C0\u6D4B\u5230\u5F02\u5E38\u9ED1\u5E27": "Unexpected black frames detected",
+    "\u68C0\u6D4B\u5230\u8F83\u957F\u9759\u5E27": "A long frozen span was detected",
+    "\u68C0\u6D4B\u5230\u8F83\u957F\u9759\u97F3": "A long silent span was detected",
+    "\u97F3\u9891\u5CF0\u503C\u63A5\u8FD1\u524A\u6CE2": "Audio peaks are close to clipping",
+    "\u5B57\u5E55\u8D8A\u51FA\u6A2A\u5411\u5B89\u5168\u533A": "Captions cross the horizontal safe area",
+    "\u5B57\u5E55\u8D8A\u51FA\u7EB5\u5411\u5B89\u5168\u533A": "Captions cross the vertical safe area",
+    "\u5BFC\u51FA\u5931\u8D25": "Export failed",
+    "\u8BF7\u5148\u5F00\u542F\u5B57\u5E55": "Turn on captions first",
+    "\u5F53\u524D\u5B57\u5E55\u8F68\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u5185\u5BB9": "The current caption track has nothing to export",
+    "\u540E\u53F0\u5BFC\u51FA": "Background export",
+    "\u540E\u53F0\u5BFC\u51FA\u4EFB\u52A1": "Background export tasks",
+    "\u5BFC\u51FA\u7D20\u6750\u672A\u5C31\u7EEA\uFF1A{n} \u4E2A\u7D20\u6750\u4ECD\u662F\u672A\u5B8C\u6210\u7684\u4E0A\u4F20\u5360\u4F4D\uFF08\u53EF\u80FD\u56E0\u78C1\u76D8\u6EE1\u6216\u65AD\u7F51\u4E0A\u4F20\u5931\u8D25\uFF09\uFF0C\u8BF7\u5220\u9664\u6216\u91CD\u65B0\u5BFC\u5165\u8FD9\u4E9B\u7D20\u6750\uFF1A{list}": "Export media not ready: {n} assets are still unfinished upload placeholders (upload may have failed due to disk full or network loss). Delete or re-import them: {list}",
+    "\u6B63\u5728\u6062\u590D\u5BFC\u51FA\u2026": "Resuming export\u2026",
+    "\u6B64\u5BFC\u51FA\u6B63\u5728\u7531\u53E6\u4E00\u4E2A\u7A97\u53E3\u6062\u590D\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5": "This export is being recovered in another window. Please try again shortly."
+  };
+
+  // third_party/openchatcut-card/src/i18n/dict/en/fx.ts
+  init_define_import_meta_env();
+  var fx_default = {
+    // ── FX names ──
+    "\u9ED1\u5E95\u53E0\u52A0": "Luma Key",
+    "\u5C40\u90E8\u9A6C\u8D5B\u514B": "Local Mosaic",
+    "\u653E\u5927\u955C": "Magnifier",
+    "\u65B9\u5F62\u8499\u7248": "Rectangle Mask",
+    "\u5706\u5F62\u8499\u7248": "Circle Mask",
+    "CRT \u590D\u53E4\u663E\u50CF\u7BA1": "Retro CRT",
+    "ASCII \u5B57\u7B26\u96E8": "ASCII Rain",
+    "\u624B\u6301\u8FD0\u955C": "Handheld Camera",
+    "\u79FB\u8F74\u955C\u5934": "Tilt-Shift",
+    "\u8272\u5EA6\u952E/\u7EFF\u5E55": "Chroma Key / Green Screen",
+    "\u6697\u89D2": "Vignette",
+    "\u80F6\u7247\u9897\u7C92": "Film Grain",
+    "RGB \u5206\u79BB": "RGB Split",
+    "\u6545\u969C\u95EA\u70C1": "Glitch",
+    "\u5149\u6655 Bloom": "Bloom",
+    "\u50CF\u7D20\u5316": "Pixelate",
+    "\u8272\u8C03\u5206\u79BB": "Posterize",
+    "\u53CC\u8272\u8C03": "Duotone",
+    "\u955C\u50CF\u5BF9\u79F0": "Mirror",
+    "\u9C7C\u773C": "Fisheye",
+    "\u4E07\u82B1\u7B52": "Kaleidoscope",
+    "\u8FB9\u7F18\u53D1\u5149": "Edge Glow",
+    "\u67D4\u7126\u6A21\u7CCA": "Soft Blur",
+    "\u6F0F\u5149": "Light Leak",
+    "\u68D5\u8910\u8272": "Sepia",
+    "\u53CD\u8272": "Invert",
+    "\u534A\u8272\u8C03\u7F51\u70B9": "Halftone",
+    "\u8FD0\u52A8\u6A21\u7CCA": "Motion Blur",
+    // ── FX descs ──
+    "\u628A\u9ED1\u8272\u80CC\u666F\u53D8\u900F\u660E\u3001\u4FDD\u7559\u4EAE\u90E8\uFF0C\u50CF Screen \u6DF7\u5408\u2014\u2014\u53E0\u52A0\u706B\u7130/\u70DF\u96FE/\u6F0F\u5149/\u7C92\u5B50\u7B49\u9ED1\u5E95\u7D20\u6750\u3002": "Turns black backgrounds transparent while keeping highlights, like a Screen blend \u2014 for overlaying fire/smoke/light-leak/particle footage shot on black.",
+    "\u5BF9\u77E9\u5F62\u533A\u57DF\u6253\u7801\uFF0C\u53EF\u8C03\u4F4D\u7F6E/\u5C3A\u5BF8/\u5757\u5927\u5C0F/\u7FBD\u5316\u3002": "Pixelates a rectangular region; adjustable position/size/block size/feather.",
+    "\u5728\u6307\u5B9A\u5706\u5FC3\u52A0\u4E00\u4E2A\u653E\u5927\u955C\u5934\uFF0C\u53EF\u8C03\u534A\u5F84/\u500D\u7387/\u8FB9\u6846\u3002": "Adds a magnifying lens at a given center; adjustable radius/magnification/border.",
+    "\u628A\u753B\u9762\u88C1\u6210\u5706\u89D2\u77E9\u5F62\uFF0C\u53EF\u8C03\u4F4D\u7F6E/\u5C3A\u5BF8/\u5706\u89D2/\u7FBD\u5316/\u53CD\u8F6C\u3002": "Crops the frame to a rounded rectangle; adjustable position/size/corner radius/feather/invert.",
+    "\u628A\u753B\u9762\u88C1\u6210\u67D4\u8FB9\u5706\u5F62\uFF0C\u53EF\u8C03\u5706\u5FC3/\u534A\u5F84/\u7FBD\u5316/\u53CD\u8F6C\u3002": "Crops the frame to a soft-edged circle; adjustable center/radius/feather/invert.",
+    "\u6A21\u62DF CRT \u663E\u50CF\u7BA1\uFF1A\u626B\u63CF\u7EBF/\u5C4F\u5E55\u5F2F\u66F2/RGB \u504F\u79FB/\u566A\u70B9/\u6697\u89D2\u3002\u52A8\u753B\u3002": "Simulates a CRT tube: scanlines/screen curvature/RGB shift/noise/vignette. Animated.",
+    "\u5728\u89C6\u9891\u4EAE\u90E8\u751F\u6210\u84DD\u8272\u53D1\u5149 ASCII \u5B57\u7B26\u96E8\u3002": "Generates glowing blue ASCII rain over the bright parts of the video.",
+    "fbm \u566A\u58F0\u6296\u52A8 + \u65CB\u8F6C/\u7F29\u653E/\u547C\u5438\uFF0C\u6A21\u62DF\u624B\u6301\u76F8\u673A\u8FD0\u52A8\u3002\u52A8\u753B\u3002": "fbm noise jitter + rotation/zoom/breathing to simulate handheld camera motion. Animated.",
+    "\u6A21\u62DF\u79FB\u8F74\u955C\u5934\uFF1A\u4E00\u6761\u7126\u70B9\u5E26\u6E05\u6670\u3001\u4E0A\u4E0B\u6E10\u7CCA + \u9971\u548C\u5EA6/\u6697\u89D2\u3002\u4E24\u904D\u53EF\u5206\u79BB\u9AD8\u65AF\u6A21\u7CCA\u3002": "Simulates a tilt-shift lens: a sharp focus band blurring above and below + saturation/vignette. Two-pass separable Gaussian blur.",
+    "\u6309\u952E\u8272\uFF08\u9ED8\u8BA4\u7EFF\u5E55\uFF09\u62A0\u9664\u80CC\u666F\uFF0C\u53EF\u8C03\u5BB9\u5DEE/\u7FBD\u5316/\u6EA2\u8272\u6291\u5236\u3002": "Keys out the background by key color (green screen by default); adjustable similarity/feather/spill suppression.",
+    "\u56DB\u5468\u538B\u6697\uFF0C\u7A81\u51FA\u4E2D\u5FC3\u4E3B\u4F53\u3002\u53EF\u8C03\u5F3A\u5EA6/\u67D4\u548C/\u5706\u5EA6\u3002": "Darkens the edges to emphasize the center subject. Adjustable amount/softness/roundness.",
+    "\u52A8\u6001\u80F6\u7247\u566A\u70B9\u8D28\u611F\u3002\u52A8\u753B\u3002": "Dynamic film-grain texture. Animated.",
+    "\u901A\u9053\u9519\u4F4D\u8272\u5DEE\uFF0C\u8D5B\u535A/\u6545\u969C\u611F\u3002": "Channel-offset chromatic aberration \u2014 cyber/glitch feel.",
+    "\u6A2A\u5411\u5207\u7247\u9519\u4F4D + \u5076\u53D1\u53CD\u8272/\u8272\u5DEE\u3002\u52A8\u753B\u3002": "Horizontal slice displacement + occasional inversion/color fringing. Animated.",
+    "\u4EAE\u90E8\u6EA2\u5149\uFF0C\u7535\u5F71\u9AD8\u5149\u611F\u3002": "Highlight bloom for a cinematic glow.",
+    "\u6574\u5E27\u50CF\u7D20\u5757\u98CE\u683C\u5316\u3002": "Full-frame pixel-block stylization.",
+    "\u51CF\u5C11\u8272\u9636\uFF0C\u63D2\u753B/\u6D77\u62A5\u611F\u3002": "Reduces color levels for an illustration/poster look.",
+    "\u6309\u4EAE\u5EA6\u6620\u5C04\u9634\u5F71\u8272\u4E0E\u9AD8\u5149\u8272\u3002": "Maps shadows and highlights to two colors by luminance.",
+    "\u5DE6\u53F3/\u4E0A\u4E0B\u955C\u50CF\u62FC\u8D34\u3002mode: 0\u5DE6\u2192\u53F3 1\u53F3\u2192\u5DE6 2\u4E0A\u2192\u4E0B 3\u4E0B\u2192\u4E0A\u3002": "Horizontal/vertical mirror tiling. mode: 0 left\u2192right, 1 right\u2192left, 2 top\u2192bottom, 3 bottom\u2192top.",
+    "\u6876\u5F62\u7578\u53D8\u5E7F\u89D2\u6548\u679C\u3002": "Barrel-distortion wide-angle effect.",
+    "\u5F84\u5411\u5206\u7247\u955C\u50CF\uFF0C\u4E07\u82B1\u7B52\u56FE\u6848\u3002": "Radial segment mirroring \u2014 kaleidoscope pattern.",
+    "Sobel \u8FB9\u7F18\u68C0\u6D4B\u53E0\u52A0\u5F69\u8272\u63CF\u8FB9\u3002": "Sobel edge detection with a colored glow outline.",
+    "\u8F7B\u91CF\u5168\u56FE\u67D4\u7126\u3002": "Lightweight full-frame soft focus.",
+    "\u80F6\u7247\u6F0F\u5149\u8272\u5E26\uFF0C\u8F7B\u5FAE\u547C\u5438\u52A8\u753B\u3002": "Film light-leak color band with a subtle breathing animation.",
+    "\u7ECF\u5178 Sepia \u590D\u53E4\u67D3\u8272\u3002": "Classic sepia vintage tint.",
+    "RGB \u53CD\u76F8\uFF0C\u8D1F\u7247/\u6545\u969C\u98CE\u683C\u3002": "RGB inversion \u2014 negative/glitch style.",
+    "\u5370\u5237\u7F51\u70B9/\u6F2B\u753B\u5706\u70B9\u98CE\u683C\u3002": "Print halftone / comic-dot style.",
+    "\u5B9A\u5411\u62D6\u5F71\uFF0C\u8868\u73B0\u901F\u5EA6\u611F\u3002": "Directional smearing to convey speed.",
+    // ── LUT names ──
+    "\u9752\u6A59\u7535\u5F71\u611F": "Teal & Orange",
+    "\u9ED1\u767D\u80F6\u7247": "B&W Film",
+    "\u6696\u8C03\u590D\u53E4": "Warm Vintage",
+    "\u51B7\u8C03\u9752\u84DD": "Cool Blue",
+    "\u65E5\u843D\u6696\u91D1": "Golden Sunset",
+    "\u8D5B\u535A\u9713\u8679": "Cyber Neon",
+    "\u6F02\u767D\u65C1\u8DEF": "Bleach Bypass",
+    "\u5BCC\u58EB Classic Chrome": "Fuji Classic Chrome",
+    "\u5BCC\u58EB\u4EBA\u50CF Pro Neg": "Fuji Portrait Pro Neg",
+    "\u5BCC\u58EB Velvia \u98CE\u5149": "Fuji Velvia Landscape",
+    "\u7406\u5149 GR \u8857\u62CD": "Ricoh GR Street",
+    "\u67EF\u8FBE\u91D1 Gold": "Kodak Gold",
+    "\u62CD\u7ACB\u5F97 / \u4E00\u6B21\u6027": "Instant / Disposable",
+    "CineStill \u591C\u666F": "CineStill Night",
+    // ── LUT descs ──
+    "Sony S-Log3 / S-Gamut3.Cine \u2192 Rec.709\u3002.cube \u4E09\u7EF4\u67E5\u627E\u8868\uFF08Sony_Slog3_s709.cube, 33\xB3\uFF09+ \u901A\u7528 lut.frag\uFF08sampler3D\uFF0CBT.709 \u7F16\u89E3\u7801\u5305\u5939\uFF09": "Sony S-Log3 / S-Gamut3.Cine \u2192 Rec.709. Real .cube 3D LUT (Sony_Slog3_s709.cube, 33\xB3) + shared lut.frag (sampler3D, wrapped in BT.709 encode/decode)",
+    "Canon Cinema Gamut / Canon Log 3 \u2192 Canon 709\u3002.cube \u4E09\u7EF4\u67E5\u627E\u8868\uFF08CinemaGamut_CanonLog3-to-Canon709_33_Ver.1.0.cube, 33\xB3\uFF09+ \u901A\u7528 lut.frag": "Canon Cinema Gamut / Canon Log 3 \u2192 Canon 709. Real .cube 3D LUT (CinemaGamut_CanonLog3-to-Canon709_33_Ver.1.0.cube, 33\xB3) + shared lut.frag",
+    "\u9634\u5F71\u504F\u9752\u3001\u9AD8\u5149\u504F\u6A59\u7684\u597D\u83B1\u575E\u8C03\u8272\u3002": "Hollywood grade: teal shadows, orange highlights.",
+    "\u9AD8\u5BF9\u6BD4\u9ED1\u767D + \u8F7B\u5FAE\u52A8\u6001\u9897\u7C92\u3002": "High-contrast black & white + subtle animated grain.",
+    "\u504F\u6696\u8272\u6E29\u4E0E\u8F7B\u5EA6\u892A\u8272\uFF0C\u590D\u53E4\u8D28\u611F\u3002": "Warm color temperature with a light fade \u2014 vintage feel.",
+    "\u504F\u51B7\u8272\u6E29\uFF0C\u9634\u5F71\u52A0\u538B\u84DD\u3002": "Cool color temperature with blue pushed into the shadows.",
+    "\u9AD8\u5149\u504F\u91D1\u3001\u9634\u5F71\u538B\u6696\u7684\u9EC4\u660F\u611F\u3002": "Golden highlights and warm shadows \u2014 dusk feel.",
+    "\u9634\u5F71\u9752\u84DD\u3001\u9AD8\u5149\u54C1\u7EA2\u7684\u9713\u8679\u79D1\u5E7B\u8C03\u3002": "Neon sci-fi grade: teal-blue shadows, magenta highlights.",
+    "\u4F4E\u9971\u548C + \u62AC\u9ED1\u7684\u6F02\u767D\u65C1\u8DEF\u7535\u5F71\u611F\u3002": "Desaturated + lifted blacks \u2014 bleach-bypass cinematic look.",
+    "\u4F4E\u9971\u548C\u3001\u67D4\u548C\u5BF9\u6BD4\u3001\u4E2D\u7070\u504F\u51B7\u2014\u2014\u65C5\u884C/\u8857\u62CD\u7EAA\u5F55\u7247\u611F\uFF08\u7075\u611F\u81EA\u5BCC\u58EB\u80F6\u7247\u6A21\u62DF\uFF0C\u975E\u5B98\u65B9 LUT\uFF09\u3002": "Low saturation, soft contrast, cool mid-grays \u2014 travel/street documentary feel (inspired by Fujifilm film simulations, not an official LUT).",
+    "\u5976\u6CB9\u80A4\u8272\u3001\u7C89\u67D4\u9AD8\u5149\u3001\u62AC\u9ED1\u9634\u5F71\u2014\u2014\u4EBA\u50CF/\u751F\u6D3B\u611F\uFF08\u7075\u611F\u81EA Portra / Pro Neg\uFF09\u3002": "Creamy skin tones, soft pink highlights, lifted shadows \u2014 portrait/lifestyle feel (inspired by Portra / Pro Neg).",
+    "\u9AD8\u9971\u548C\u7EFF/\u84DD\u3001\u901A\u900F\u5BF9\u6BD4\u2014\u2014\u666F\u533A/\u81EA\u7136\u98CE\u5149\uFF08\u7075\u611F\u81EA Velvia \u53CD\u8F6C\u7247\uFF09\u3002": "Saturated greens/blues with crisp contrast \u2014 scenic/nature landscapes (inspired by Velvia slide film).",
+    "\u786C\u4E00\u70B9\u5BF9\u6BD4\u3001\u51B7\u4E2D\u6027\u7070\u3001\u57CE\u5E02\u7EAA\u5B9E\u2014\u2014GR \u968F\u624B\u62CD\u611F\uFF08\u7075\u611F\u81EA\u7406\u5149\u8857\u62CD\u5BA1\u7F8E\uFF09\u3002": "Slightly harder contrast, cool neutral grays, urban documentary \u2014 GR snapshot feel (inspired by Ricoh street aesthetics).",
+    "\u6696\u9EC4\u7EFF\u6000\u65E7\u3001\u8F6F\u5BF9\u6BD4\u2014\u2014\u5343\u79A7\u5E74\u968F\u624B\u62CD / \u5BB6\u5EAD\u76F8\u518C\u611F\uFF08\u7075\u611F\u81EA Kodak Gold\uFF09\u3002": "Nostalgic warm yellow-greens, soft contrast \u2014 Y2K snapshot / family-album feel (inspired by Kodak Gold).",
+    "\u8F6F\u7CCA\u3001\u7EFF\u504F\u3001\u7C97\u9897\u7C92\u3001\u6697\u89D2\u2014\u2014\u62CD\u7ACB\u5F97\u4E0E\u4E00\u6B21\u6027\u76F8\u673A\u90A3\u5473\u3002": "Soft blur, green cast, coarse grain, vignette \u2014 that instant / disposable-camera vibe.",
+    "\u94A8\u4E1D\u706F\u51B7\u9752\u3001\u9AD8\u5149\u5FAE\u6EA2\u2014\u2014\u591C\u8857/\u9713\u8679\uFF08\u7075\u611F\u81EA CineStill 800T\uFF09\u3002": "Tungsten cool cyan with slight highlight halation \u2014 night streets/neon (inspired by CineStill 800T).",
+    // ── Parameter label ──
+    "\u5F3A\u5EA6": "Intensity",
+    "\u9608\u503C": "Threshold",
+    "\u67D4\u548C": "Softness",
+    "\u4E2D\u5FC3 X": "Center X",
+    "\u4E2D\u5FC3 Y": "Center Y",
+    "\u5BBD\u5EA6": "Width",
+    "\u9AD8\u5EA6": "Height",
+    "\u5757\u5927\u5C0F": "Block Size",
+    "\u7FBD\u5316": "Feather",
+    "\u534A\u5F84": "Radius",
+    "\u500D\u7387": "Magnification",
+    "\u8FB9\u6846": "Border",
+    "\u5706\u89D2": "Corner Radius",
+    "\u53CD\u8F6C": "Invert",
+    "\u626B\u63CF\u7EBF": "Scanlines",
+    "\u5F2F\u66F2": "Curvature",
+    "\u566A\u70B9": "Noise",
+    "RGB \u504F\u79FB": "RGB Shift",
+    "\u5B57\u7B26\u5927\u5C0F": "Glyph Size",
+    "\u53D1\u5149\u5F3A\u5EA6": "Glow",
+    "\u6CDB\u5149\u8303\u56F4": "Bloom Radius",
+    "\u5B57\u7B26\u989C\u8272": "Glyph Color",
+    "\u547C\u5438": "Breathe",
+    "\u7126\u70B9\u4F4D\u7F6E": "Focus Position",
+    "\u7126\u70B9\u5E26\u5BBD": "Focus Width",
+    "\u503E\u89D2": "Tilt Angle",
+    "\u6A21\u7CCA\u5F3A\u5EA6": "Blur Strength",
+    "\u6A21\u7CCA\u4FA7(0\u53CC/1\u4E0A/2\u4E0B)": "Blur Side (0 both / 1 top / 2 bottom)",
+    "\u9971\u548C\u5EA6": "Saturation",
+    "\u952E\u8272": "Key Color",
+    "\u5BB9\u5DEE": "Similarity",
+    "\u6EA2\u8272\u6291\u5236": "Spill Suppression",
+    "\u5706\u5EA6": "Roundness",
+    "\u9897\u7C92\u5927\u5C0F": "Grain Size",
+    "\u504F\u79FB": "Offset",
+    "\u5207\u7247\u5BC6\u5EA6": "Slice Density",
+    "\u8272\u9636": "Levels",
+    "\u9634\u5F71\u8272": "Shadow Color",
+    "\u9AD8\u5149\u8272": "Highlight Color",
+    "\u8F74\u7EBF": "Axis",
+    "\u5206\u7247": "Segments",
+    "\u6A21\u7CCA\u91CF": "Blur Amount",
+    "\u89D2\u5EA6": "Angle",
+    "\u8272\u8C03": "Tint",
+    "\u7F51\u70B9\u5927\u5C0F": "Dot Size",
+    "\u9897\u7C92": "Grain",
+    "\u8272\u6E29": "Temperature",
+    "\u892A\u8272": "Fade",
+    "\u51B7\u5EA6": "Coolness",
+    "\u9634\u5F71\u84DD": "Shadow Blue",
+    "\u6696\u5EA6": "Warmth",
+    "\u51B7\u8C03": "Cool Tone",
+    "\u91D1\u9EC4": "Golden",
+    "\u504F\u8272": "Color Cast",
+    "\u9752\u51B7": "Cyan"
+  };
+
+  // third_party/openchatcut-card/src/i18n/dict/en/generate.ts
+  init_define_import_meta_env();
+  var generate_default = {};
+
+  // third_party/openchatcut-card/src/i18n/dict/en/library.ts
+  init_define_import_meta_env();
+  var library_default = {
+    // LibraryPanel main/sub tab
+    "\u6211\u7684\u7D20\u6750": "My Media",
+    "\u5E8F\u5217": "Sequences",
+    "\u8D44\u6E90\u5E93": "Library",
+    "\u6587\u5B57\u7A3F": "Transcript",
+    "\u70B9\u51FB\u628A\u5E8F\u5217\u4F5C\u4E3A\u5F15\u7528\u5B9E\u4F8B\u52A0\u5165\u5F53\u524D\u65F6\u95F4\u7EBF\uFF1B\u4FEE\u6539\u5B50\u5E8F\u5217\u4F1A\u540C\u6B65\u5230\u6240\u6709\u5B9E\u4F8B\u3002": "Click a sequence to add it to the current timeline as a linked instance. Changes to a child sequence sync to every instance.",
+    "MG \u52A8\u753B": "Motion Graphics",
+    "\u97F3\u6548": "Sound Effects",
+    "\u97F3\u9891\u6548\u679C": "Audio FX",
+    "\u8F6C\u573A": "Transitions",
+    "\u7279\u6548": "Effects",
+    "\u7F29\u653E": "Zoom",
+    "\u63D2\u4EF6": "Plugins",
+    "\u6269\u5C55": "Extension",
+    "\u97F3\u9891": "Audio",
+    "\u97F3\u9891\u8F6C\u573A \xB7 Audio Cross Fade": "Audio Cross Fade",
+    "\u753B\u9762\u8F6C\u573A \xB7 Video": "Video Transitions",
+    "\u4EA4\u53C9\u6DE1\u5316": "Cross Fade",
+    "\u70B9\u51FB\u5E94\u7528\u5230\u9009\u4E2D\u97F3\u9891\uFF08\u9700\u540C\u8F68\u524D\u4E00\u6BB5\u76F8\u90BB\u97F3\u9891\uFF09\u3002\u51FA\u70B9\u6E10\u5F31\u3001\u5165\u70B9\u6E10\u5F3A\u3002": "Click to apply to the selected audio clip (needs an adjacent previous audio clip on the same track). Fades the outgoing clip out and the incoming clip in.",
+    "\u70B9\u51FB\u5E94\u7528\u5230\u9009\u4E2D\u89C6\u9891/\u97F3\u9891\uFF08\u5F00\u7BB1\u4EBA\u58F0\u9694\u79BB \xB7 \u4E5F\u53EF\u62D6\u5230\u65F6\u95F4\u7EBF\u7247\u6BB5\uFF09": "Click to apply to the selected video/audio (open-box voice isolation \xB7 or drag onto a timeline clip)",
+    "\u60AC\u505C\u9884\u89C8 \xB7 \u70B9\u51FB\u5E94\u7528\u5230\u9009\u4E2D\u753B\u9762\u7247\u6BB5\uFF08\u5165\u573A\uFF0C\u9700\u524D\u4E00\u4E2A\u76F8\u90BB\u540C\u8F68\u7247\u6BB5\uFF09": "Hover to preview \xB7 Click to apply to the selected visual clip (entrance; needs an adjacent previous clip on the same track)",
+    "\u60AC\u505C\u9884\u89C8 \xB7 \u70B9\u51FB\u5E94\u7528\u5230\u9009\u4E2D\u89C6\u9891/\u56FE\u7247": "Hover to preview \xB7 Click to apply to the selected video/image",
+    "\u60AC\u505C\u9884\u89C8 \xB7 \u70B9\u51FB\u5E94\u7528\u5230\u9009\u4E2D\u7247\u6BB5\uFF08\u9ED8\u8BA4 1.5\xD7\uFF0C\u5C5E\u6027\u53EF\u7EC6\u8C03\uFF09": "Hover to preview \xB7 Click to apply to the selected clip (1.5\xD7 by default, fine-tune in properties)",
+    "\u60AC\u505C\u9884\u89C8 \xB7 \u70B9\u51FB\u5E94\u7528\u5230\u9009\u4E2D\u89C6\u9891/\u56FE\u7247\uFF08\u5F3A\u5EA6\u53EF\u5728\u5C5E\u6027\u7EC6\u8C03\uFF09": "Hover to preview \xB7 Click to apply to the selected video/image (adjust intensity in properties)",
+    "\u300C{main} \xB7 {sub}\u300D\u5185\u5BB9\u5F85\u63A5\u5165\u3002": '"{main} \xB7 {sub}" is not wired up yet.',
+    "\u4EBA\u58F0\u9694\u79BB\u53EA\u80FD\u7528\u5728\u89C6\u9891 / \u97F3\u9891\u7247\u6BB5\u4E0A": "Voice isolation only works on video / audio clips",
+    "\u4EBA\u58F0\u9694\u79BB\u5931\u8D25": "Voice isolation failed",
+    "\u4EBA\u58F0\u9694\u79BB\u5904\u7406\u4E2D\u2026": "Isolating voice\u2026",
+    "\u4EBA\u58F0\u9694\u79BB\u5DF2\u5E94\u7528": "Voice isolation applied",
+    "\u5DF2\u6E05\u9664\u4EBA\u58F0\u9694\u79BB": "Voice isolation cleared",
+    "\u672A\u77E5\u97F3\u9891\u6548\u679C\uFF1A{id}": "Unknown audio effect: {id}",
+    "\u4EBA\u58F0\u9694\u79BB\uFF08\u8F7B\uFF09": "Voice Isolation (Light)",
+    "\u4EBA\u58F0\u9694\u79BB\uFF08\u5F3A\uFF09": "Voice Isolation (Strong)",
+    "\u5F00\u7BB1 ffmpeg \u9891\u8C31\u964D\u566A \xB7 \u5F3A\u5EA6 70": "Open-box ffmpeg spectral denoise \xB7 Strength 70",
+    "\u8F7B\u5EA6\u964D\u566A \xB7 \u5E72\u51C0\u9EA6 \xB7 \u5F3A\u5EA6 35": "Light denoise \xB7 Clean mic \xB7 Strength 35",
+    "\u8F7B": "Light",
+    "\u5F3A\u529B\u964D\u566A \xB7 \u5608\u6742\u73AF\u5883 \xB7 \u5F3A\u5EA6 90": "Strong denoise \xB7 Noisy environment \xB7 Strength 90",
+    "\u5F3A": "Strong",
+    // ResourceBrowser
+    " \xB7 \u4E5F\u53EF\u62D6\u5230\u65F6\u95F4\u7EBF\u7247\u6BB5\u4E0A": " \xB7 You can also drag it onto a timeline clip",
+    "\uFF08\u5148\u5728\u65F6\u95F4\u7EBF\u9009\u4E2D\uFF0C\u6216\u76F4\u63A5\u62D6\u5230\u7247\u6BB5\u4E0A\uFF09": " (select a clip on the timeline first, or drag straight onto a clip)",
+    "\u70B9\u51FB\u5E94\u7528 / \u62D6\u5230\u65F6\u95F4\u7EBF\uFF1A{name}": "Click to apply / drag to timeline: {name}",
+    "\u62D6\u5230\u65F6\u95F4\u7EBF\u7247\u6BB5\uFF1A{name}": "Drag onto a timeline clip: {name}",
+    "\u9884\u89C8\uFF1A{name}\uFF08\u9009\u4E2D\u7247\u6BB5\u540E\u53EF\u5E94\u7528\uFF09": "Preview: {name} (select a clip to apply)",
+    "\u5E94\u7528\u5230\u9009\u4E2D\u7247\u6BB5\uFF1A{name}": "Apply to selected clip: {name}",
+    "\u62D6\u5230\u65F6\u95F4\u7EBF\uFF1A{name}": "Drag to timeline: {name}",
+    // TemplateBrowser chips / Category labels (UI labels hard-coded in components)
+    "\u6536\u85CF": "Favorite",
+    "\u6700\u8FD1": "Recent",
+    "\u70ED\u95E8": "Popular",
+    "\u884C\u52A8\u53F7\u53EC": "Call to Action",
+    "\u6570\u636E\u53EF\u89C6\u5316": "Data Visualization",
+    "\u4FE1\u606F\u56FE\u8868": "Infographics",
+    "\u4E0B\u4E09\u5206\u4E4B\u4E00\u5B57\u5E55": "Lower Thirds",
+    "\u5F15\u7528\u5361\u7247": "Quote Cards",
+    "\u793E\u4EA4\u754C\u9762": "Social UI",
+    "\u51FA\u955C\u53E0\u52A0": "Talking-Head Overlays",
+    "\u6587\u5B57\u7279\u6548": "Text Effects",
+    "\u6807\u9898\u5361\u7247": "Title Cards",
+    "\u793E\u4EA4\u5A92\u4F53": "Social Media",
+    "\u7AD6\u5C4F\u81EA\u5A92\u4F53": "Vertical / Shorts",
+    "\u53E3\u64AD\u573A\u666F": "Talking-Head Scenes",
+    "\u672A\u5206\u7C7B": "Uncategorized",
+    "\u8FD8\u6CA1\u6709\u6536\u85CF\u7684\u6A21\u677F\u3002\u5C06\u9F20\u6807\u79FB\u5230\u5361\u7247\u4E0A\u70B9 \u2605 \u6536\u85CF\u3002": "No favorite templates yet. Hover over a card and click \u2605 to favorite it.",
+    "\u8FD8\u6CA1\u6709\u6700\u8FD1\u4F7F\u7528\u7684\u6A21\u677F\u3002\u70B9\u5361\u7247\u6216\u62D6\u5230\u65F6\u95F4\u7EBF\u540E\u4F1A\u51FA\u73B0\u5728\u8FD9\u91CC\u3002": "No recently used templates yet. Click a card or drag it to the timeline and it will appear here.",
+    "\u70B9\u51FB\u6216\u62D6\u5230\u65F6\u95F4\u7EBF\uFF1A{name}": "Click or drag to timeline: {name}",
+    "\u53D6\u6D88\u6536\u85CF": "Unfavorite",
+    "\u66F4\u591A\u64CD\u4F5C": "More actions",
+    "\u6DFB\u52A0\u5230\u65F6\u95F4\u7EBF": "Add to timeline",
+    "\u7528 AI \u751F\u6210": "Generate with AI",
+    "\u786E\u8BA4\u5220\u9664": "Confirm Delete",
+    // Same key and same value as components.ts
+    "\u53D6\u6D88": "Cancel",
+    "\u5220\u9664": "Delete",
+    "\u4ECE\u8D44\u6E90\u5E93\u5217\u8868\u79FB\u9664(\u672C\u5730\u9690\u85CF);\u65F6\u95F4\u7EBF\u5DF2\u7528\u7247\u6BB5\u4E0D\u53D7\u5F71\u54CD": "Remove from the library list (hidden locally); clips already on the timeline are not affected",
+    // SoundBrowser
+    "\u641C\u7D22\u97F3\u6548": "Search sounds",
+    "\u6E05\u9664": "Clear",
+    "\u97F3\u6548\u5206\u7EC4": "Sound groups",
+    "\u6B64\u5206\u7C7B\u4E0B\u6682\u65E0\u97F3\u6548": "No sounds in this group",
+    "\uFF08\u4E0E\u300C{query}\u300D\u4E0D\u5339\u914D\uFF09": ' (nothing matches "{query}")',
+    "\u97F3\u6548\u5217\u8868": "Sound list",
+    "{desc} \xB7 \u53EF\u62D6\u5230\u65F6\u95F4\u7EBF\u97F3\u8F68": "{desc} \xB7 Drag onto a timeline audio track",
+    "\u6682\u505C {name}": "Pause {name}",
+    "\u8BD5\u542C {name}": "Preview {name}",
+    "\u6DFB\u52A0\u5230\u65F6\u95F4\u7EBF\uFF1A{name}": "Add to timeline: {name}",
+    "\u6DFB\u52A0 {name}": "Add {name}",
+    "\u5355\u51FB\u8BD5\u542C \xB7 \u53CC\u51FB/\u70B9 + \u6216\u62D6\u5230\u65F6\u95F4\u7EBF\u97F3\u8F68 \xB7 \u5171 {n} \u4E2A\u97F3\u6548": "Click to preview \xB7 Double-click / + / drag onto an audio track \xB7 {n} sounds total",
+    // Extension Center
+    "\u6269\u5C55\u4E2D\u5FC3": "Extension Center",
+    "\u53D1\u73B0": "Discover",
+    "\u5DF2\u5B89\u88C5": "Installed",
+    "\u521B\u4F5C": "Create",
+    "\u5168\u90E8": "All",
+    "\u53D1\u73B0\u3001\u7BA1\u7406\u5E76\u5206\u4EAB\u521B\u610F\u6269\u5C55\u5305": "Discover, manage, and share creative extension packs",
+    "\u6536\u8D77\u5B89\u88C5": "Hide install",
+    "\u8FD4\u56DE\u8D44\u6E90\u5E93": "Back to library",
+    "\u4EC5\u5B89\u88C5\u4F60\u4FE1\u4EFB\u7684\u6269\u5C55\u5305\uFF1B\u5B89\u88C5\u524D\u4F1A\u6821\u9A8C\u683C\u5F0F\u5E76\u771F\u5B9E\u7F16\u8BD1\u5176\u4E2D\u7684 MG \u4E0E Shader\u3002": "Only install extension packs you trust. OpenChatCut validates the format and compiles MG and shaders before installing.",
+    "\u6269\u5C55\u5305 JSON URL\u2026": "Extension pack JSON URL\u2026",
+    "\u4ECE URL \u5B89\u88C5": "Install from URL",
+    "\u9009\u62E9\u6587\u4EF6": "Choose file",
+    "\u641C\u7D22\u6269\u5C55\u2026": "Search extensions\u2026",
+    "\u793E\u533A\u4F5C\u8005": "Community author",
+    "\u5DF2\u6821\u9A8C": "Verified",
+    "\u5728\u5B98\u7F51\u67E5\u770B": "View on website",
+    "\u521B\u610F\u8D44\u6E90\u6269\u5C55\u5305": "Creative resource extension pack",
+    "{n} \u4E2A\u9879\u76EE": "{n} items",
+    "\u66F4\u65B0": "Update",
+    "\u6CA1\u6709\u5339\u914D\u7684\u6269\u5C55": "No matching extensions",
+    "\u5B98\u7F51\u8D44\u6E90\u6682\u65F6\u4E0D\u53EF\u7528\uFF0C\u6B63\u5728\u663E\u793A\u4E0A\u6B21\u540C\u6B65\u5185\u5BB9\u3002": "Official resources are temporarily unavailable. Showing the last synced content.",
+    "URL \u5B89\u88C5": "URL install",
+    "\u672C\u5730\u6587\u4EF6": "Local file",
+    "\u65E7\u7248\u8FC1\u79FB": "Legacy migration",
+    "\u505C\u7528\u6269\u5C55": "Disable extension",
+    "\u542F\u7528\u6269\u5C55": "Enable extension",
+    "\u5378\u8F7D\u6269\u5C55": "Uninstall extension",
+    "\u672A\u77E5\u4F5C\u8005": "Unknown author",
+    "\u5DF2\u542F\u7528": "Enabled",
+    "\u5DF2\u505C\u7528": "Disabled",
+    "\u5DF2\u505C\u7528\u300C{name}\u300D": 'Disabled "{name}"',
+    "\u5DF2\u542F\u7528\u300C{name}\u300D": 'Enabled "{name}"',
+    "\u5DF2\u5378\u8F7D\u300C{name}\u300D": 'Uninstalled "{name}"',
+    "\u8FD8\u6CA1\u6709\u5B89\u88C5\u6269\u5C55": "No extensions installed yet",
+    "\u53BB\u201C\u53D1\u73B0\u201D\u5B89\u88C5\u6269\u5C55\uFF0C\u5185\u5BB9\u4F1A\u81EA\u52A8\u8FDB\u5165\u5BF9\u5E94\u8D44\u6E90\u5206\u7C7B\u3002": "Install extensions from Discover. Their content will automatically appear in the matching resource categories.",
+    "\u521B\u5EFA\u6269\u5C55\u5305": "Create an extension pack",
+    "\u628A\u5F53\u524D\u5DE5\u7A0B\u4E2D\u7684\u81EA\u5B9A\u4E49 MG\u3001Shader \u7279\u6548\u548C\u8F6C\u573A\u6253\u5305\u5206\u4EAB\uFF1B\u63A5\u6536\u65B9\u5B89\u88C5\u540E\u4ECD\u4F1A\u7ECF\u8FC7\u5B89\u5168\u6821\u9A8C\u3002": "Package custom MGs, shader effects, and transitions from this project. Recipients still get the full safety validation on install.",
+    // Legacy plugin strings
+    "\u786E\u8BA4\u5378\u8F7D": "Confirm uninstall",
+    "\u5378\u8F7D": "Uninstall",
+    "\u5DF2\u5B89\u88C5\u300C{name}\u300D": 'Installed "{name}"',
+    "\u5B89\u88C5\u5931\u8D25": "Install failed",
+    "\u63D2\u4EF6\u5305\u662F\u4E00\u4EFD JSON(MG \u6A21\u677F / \u8F6C\u573A / \u7279\u6548 / LUT / \u7F29\u653E\u66F2\u7EBF),\u5B89\u88C5\u540E\u51FA\u73B0\u5728\u5404\u5206\u7C7B\u91CC\u3002": "A plugin pack is a single JSON file (MG templates / transitions / effects / LUTs / zoom curves); once installed, its items appear in each category.",
+    "\u793A\u4F8B:": "Example: ",
+    "\u63D2\u4EF6\u5305 JSON \u7684 URL\u2026": "Plugin pack JSON URL\u2026",
+    "\u5B89\u88C5\u4E2D\u2026": "Installing\u2026",
+    "\u5B89\u88C5": "Install",
+    "\u9009\u6587\u4EF6": "Choose file",
+    "\u793E\u533A\u63D2\u4EF6": "Community plugins",
+    "\u8FD8\u6CA1\u6709\u5B89\u88C5\u63D2\u4EF6": "No plugins installed yet",
+    // PluginExport
+    "\u5148\u52FE\u9009\u8981\u6253\u5305\u7684\u5185\u5BB9": "Select the content to pack first",
+    "\u5305 id \u9700\u4E3A\u5C0F\u5199\u5B57\u6BCD/\u6570\u5B57/\u8FDE\u5B57\u7B26(2..40 \u4F4D),\u5982 my-pack": "Pack id must be lowercase letters/digits/hyphens (2\u201340 chars), e.g. my-pack",
+    "\u5DF2\u5BFC\u51FA {file}({n} \u6761\u5185\u5BB9)\u2014\u2014\u5206\u4EAB\u8BE5\u6587\u4EF6\u5373\u53EF\u8BA9\u4ED6\u4EBA\u5B89\u88C5": "Exported {file} ({n} items) \u2014 share this file and others can install it",
+    "\u5BFC\u51FA\u4E3A\u63D2\u4EF6": "Export as Plugin",
+    "\u628A AI \u751F\u6210\u7684\u7279\u6548/\u8F6C\u573A\u3001\u65F6\u95F4\u7EBF MG \u6253\u5305\u5206\u4EAB": "Pack AI-generated effects/transitions and timeline MGs to share",
+    "\u5BFC\u51FA\u6269\u5C55\u5305": "Export Extension Pack",
+    "\u628A AI \u751F\u6210\u7684\u7279\u6548\u3001\u8F6C\u573A\u548C\u65F6\u95F4\u7EBF MG \u6253\u5305\u5206\u4EAB": "Package AI-generated effects, transitions, and timeline MGs to share",
+    "\u672C\u5DE5\u7A0B\u6682\u65E0\u53EF\u5BFC\u51FA\u7684\u81EA\u5B9A\u4E49\u5185\u5BB9\u3002\u8BA9 Agent \u7528 submit_shader \u751F\u6210\u7279\u6548/\u8F6C\u573A,\u6216\u5F80\u65F6\u95F4\u7EBF\u52A0 MG \u7247\u6BB5\u540E\u518D\u6765\u3002": "This project has no exportable custom content yet. Ask the Agent to generate effects/transitions with submit_shader, or add MG clips to the timeline first.",
+    "\u5305 id(my-pack)": "Pack id (my-pack)",
+    "\u5305\u540D(\u53EF\u4E2D\u6587)": "Pack name",
+    "\u4F5C\u8005(\u53EF\u9009)": "Author (optional)",
+    "\u81EA\u5B9A\u4E49\u7279\u6548 \xB7 {n}": "Custom effects \xB7 {n}",
+    "\u81EA\u5B9A\u4E49\u8F6C\u573A \xB7 {n}": "Custom transitions \xB7 {n}",
+    "\u65F6\u95F4\u7EBF MG \xB7 {n}": "Timeline MGs \xB7 {n}",
+    "\u5BFC\u51FA JSON": "Export JSON",
+    "\u521B\u4F5C\u6269\u5C55": "Create extension",
+    "\u628A Agent \u751F\u6210\u548C\u65F6\u95F4\u7EBF\u521B\u4F5C\u4FDD\u5B58\u5230\u8D44\u6E90\u5E93\uFF0C\u6216\u5BFC\u51FA\u6295\u7A3F\u5305": "Save Agent-generated and timeline creations to the library, or export a submission pack",
+    "\u672C\u5DE5\u7A0B\u6682\u65E0\u53EF\u4FDD\u5B58\u7684\u521B\u4F5C\u3002\u8BA9 Agent \u751F\u6210\u5185\u5BB9\uFF0C\u6216\u5728\u65F6\u95F4\u7EBF\u5236\u4F5C MG/\u7F29\u653E\u540E\u518D\u6765\u3002": "This project has no creations to save yet. Ask the Agent to generate content, or create an MG/zoom on the timeline first.",
+    "\u81EA\u5B9A\u4E49 LUT \xB7 {n}": "Custom LUTs \xB7 {n}",
+    "\u65F6\u95F4\u7EBF\u7F29\u653E \xB7 {n}": "Timeline zooms \xB7 {n}",
+    "\u4FDD\u5B58\u4E2D\u2026": "Saving\u2026",
+    "\u4FDD\u5B58\u5230\u8D44\u6E90\u5E93": "Save to library",
+    "\u5BFC\u51FA\u6295\u7A3F\u5305": "Export submission pack",
+    "\u5DF2\u5BFC\u51FA {file}({n} \u6761\u5185\u5BB9)\u2014\u2014\u53EF\u76F4\u63A5\u4E0A\u4F20\u8D44\u6E90\u7F51\u7AD9": "Exported {file} ({n} items) \u2014 ready to upload to the resource website",
+    "\u5DF2\u4FDD\u5B58\u5230\u8D44\u6E90\u5E93({n} \u6761\u5185\u5BB9)\uFF0C\u53EF\u5728\u5BF9\u5E94\u5206\u7C7B\u76F4\u63A5\u4F7F\u7528": "Saved to the resource library ({n} items). They are now available in their categories.",
+    "\u4FDD\u5B58\u5931\u8D25\uFF1A{message}": "Save failed: {message}",
+    "\u6280\u80FD": "Skills",
+    "\u9009\u62E9\u521B\u4F5C\u5DE5\u4F5C\u6D41\u4F1A\u7EA6\u675F Agent \u7684\u89C4\u5212\u4E0E\u5DE5\u5177\u8C03\u7528\uFF1B\u6FC0\u6D3B\u540E\u4E0B\u4E00\u6761\u6D88\u606F\u6309\u8BE5\u5DE5\u4F5C\u6D41\u6267\u884C\u3002": "Choosing a creative workflow guides the Agent's planning and tool use; the next message runs under it.",
+    "\u5F53\u524D\uFF1A{name}": "Active: {name}",
+    "\u70B9\u51FB\u53D6\u6D88\u521B\u4F5C\u6A21\u5F0F\uFF0C\u56DE\u5230\u81EA\u7531\u521B\u4F5C": "Click to exit creative mode and return to freeform",
+    "\u63D0\u793A\uFF1A\u4E5F\u53EF\u5728\u804A\u5929\u8F93\u5165\u6846\u7528 /skill:\u540D\u79F0 \u5FEB\u901F\u6FC0\u6D3B\uFF0C\u6216\u7528\u300C\u6280\u80FD\u521B\u4F5C\u5668\u300D\u521B\u5EFA\u81EA\u5DF1\u7684\u6280\u80FD\u3002": "Tip: type /skill:name in the chat box to activate quickly, or use Skill Creator to build your own.",
+    "\u4FEE\u6539\u6280\u80FD": "Edit skill",
+    "\u5220\u9664\u6280\u80FD": "Delete skill",
+    "\u540D\u79F0": "Name",
+    "\u540D\u79F0\u4E0D\u80FD\u4E3A\u7A7A": "Name cannot be empty",
+    "\u62D6\u5230\u65F6\u95F4\u7EBF\uFF0C\u6216\u4F7F\u7528\u6DFB\u52A0\u6309\u94AE\uFF1A{name}": "Drag to the timeline, or use the add button: {name}",
+    "\u641C\u7D22\u6280\u80FD\uFF08\u540D\u79F0 / \u8BF4\u660E\uFF09": "Search skills (name / description)",
+    "\u6B63\u6587\uFF08Markdown\uFF0C\u542B frontmatter\uFF09": "Body (Markdown, including frontmatter)",
+    "\u6CA1\u6709\u5339\u914D\u7684\u6280\u80FD": "No matching skills",
+    "\u786E\u8BA4?": "Confirm?",
+    "\u8BF4\u660E": "Description",
+    "\u8FD8\u6CA1\u6709\u6700\u8FD1\u4F7F\u7528\u7684\u6A21\u677F\u3002\u70B9\u5361\u7247\u53F3\u4E0A\u89D2\uFF0B\u6216\u62D6\u5230\u65F6\u95F4\u7EBF\u540E\u4F1A\u51FA\u73B0\u5728\u8FD9\u91CC\u3002": "No recently used templates yet. Click \uFF0B on a card or drag one to the timeline and it will appear here."
+  };
+
+  // third_party/openchatcut-card/src/i18n/dict/en/media.ts
+  init_define_import_meta_env();
+  var media_default = {
+    // MediaPoolPanel toolbar
+    "\u641C\u7D22\u7D20\u6750": "Search media",
+    "\u641C\u7D22": "Search",
+    "\u4E0A\u4F20\u7D20\u6750": "Upload media",
+    "\u6DFB\u52A0\u7EAF\u8272": "Add solid color",
+    "\u6DFB\u52A0\u7EAF\u8272\u7247\u6BB5": "Add a solid-color clip",
+    "\u8272": "C",
+    "\u65B0\u5EFA\u6587\u4EF6\u5939": "New folder",
+    "\u5207\u6362\u7F51\u683C\u5217\u8868": "Toggle grid/list view",
+    "\u5207\u6362\u7F51\u683C/\u5217\u8868": "Toggle grid/list",
+    "\u5207\u6362\u5230\u5217\u8868\u89C6\u56FE": "Switch to list view",
+    "\u5207\u6362\u5230\u7F51\u683C\u89C6\u56FE": "Switch to grid view",
+    "\u7D20\u6750\u6C60\u7A7A\u767D\u533A\u57DF\u83DC\u5355": "Media pool background menu",
+    "\u7D20\u6750\u6392\u5E8F": "Sort media",
+    "\u6392\u5E8F": "Sort",
+    "\u6700\u65B0\u5BFC\u5165": "Newest first",
+    "\u540D\u79F0 A\u2013Z": "Name A\u2013Z",
+    "\u65F6\u957F": "Duration",
+    "\u7B5B\u9009\u7D20\u6750": "Filter media",
+    "\u7B5B\u9009": "Filter",
+    "\u5168\u90E8": "All",
+    "\u89C6\u9891": "Video",
+    "\u56FE\u7247": "Image",
+    "\u97F3\u9891": "Audio",
+    "\u6536\u85CF": "Favorite",
+    // Lost asset / heavy chain
+    "\u6709 {n} \u4E2A\u7D20\u6750\u4E22\u5931\u6216\u65E0\u6CD5\u52A0\u8F7D\u3002\u9009\u62E9\u6587\u4EF6\u5939\u641C\u7D22\uFF0C\u6216\u4ECE\u884C\u5185\u91CD\u65B0\u94FE\u63A5\u3002": "{n} assets are missing or failed to load. Pick a folder to search, or relink from each row.",
+    "\u91CD\u65B0\u94FE\u63A5\u79BB\u7EBF\u7D20\u6750": "Relink Offline Media",
+    "\u70B9\u51FB\u91CD\u65B0\u94FE\u63A5": "Click to relink",
+    "\u5355\u51FB\u9009\u4E2D\uFF0C\u53CC\u51FB\u52A0\u5165\u65F6\u95F4\u7EBF\uFF0C\u6216\u62D6\u5230\u6307\u5B9A\u8F68\u9053\uFF1A{name}": "Click to select, double-click to add to the timeline, or drag to a specific track: {name}",
+    "\u91CD\u65B0\u94FE\u63A5\u6587\u4EF6": "Relink file",
+    "\u5DE5\u7A0B\u4E2D\u7684\u6587\u4EF6\u5DF2\u79FB\u52A8\u6216\u91CD\u547D\u540D\u3002\u9009\u4E00\u4E2A\u6587\u4EF6\u5939\u6309\u6587\u4EF6\u540D\u6279\u91CF\u91CD\u94FE\uFF0C\u6216\u4ECE\u4E0B\u65B9\u9010\u4E2A\u91CD\u65B0\u94FE\u63A5\u3002": "Files in this project were moved or renamed. Pick a folder to batch-relink by filename, or relink each asset below.",
+    "\u6B63\u5728\u6309\u6587\u4EF6\u540D\u5339\u914D\u2026": "Matching by filename\u2026",
+    "\u9009\u62E9\u6587\u4EF6\u5939\u6279\u91CF\u91CD\u94FE\uFF08\u6309\u6587\u4EF6\u540D\u5339\u914D\uFF09": "Pick a folder to batch relink (match by filename)",
+    "\u5DF2\u4ECE\u6587\u4EF6\u5939\u6309\u6587\u4EF6\u540D\u91CD\u94FE {n} \u4E2A\u7D20\u6750": "Relinked {n} assets from the folder by filename",
+    "\u6587\u4EF6\u5939\u4E2D\u6CA1\u6709\u4E0E\u4E22\u5931\u7D20\u6750\u540C\u540D\u7684\u6587\u4EF6": "No files in the folder match the missing assets by name",
+    "\u6CA1\u6709\u5F85\u91CD\u94FE\u7684\u7D20\u6750": "Nothing left to relink",
+    // folder / selection / card
+    "\u8FD4\u56DE\u4E0A\u7EA7\u6587\u4EF6\u5939": "Back to parent folder",
+    "\u4E0A\u4E00\u5C42": "Up one level",
+    "\u8FD4\u56DE\u4E0A\u7EA7\uFF1A{name}\uFF08\u53EF\u62D6\u5165\u7D20\u6750\u79FB\u56DE\uFF09": "Back to {name} (drop assets here to move them up)",
+    "\u91CD\u547D\u540D": "Rename",
+    "\u91CD\u547D\u540D\u6587\u4EF6\u5939": "Rename folder",
+    "\u5220\u9664\u7A7A\u6587\u4EF6\u5939": "Delete empty folder",
+    "\u5220\u9664\u7A7A\u6587\u4EF6\u5939\u300C{name}\u300D\uFF1F": 'Delete empty folder "{name}"?',
+    "\u5220\u9664": "Delete",
+    "\u6B63\u5728\u5BFC\u5165\u7D20\u6750\u2026": "Importing media\u2026",
+    "\u6E05\u9664\u9009\u62E9": "Clear selection",
+    "\u5168\u9009": "Select all",
+    "\u53D6\u6D88\u5168\u9009": "Deselect all",
+    "\u5DF2\u9009 {n}": "Selected {n}",
+    "\u52A0\u5230\u65F6\u95F4\u7EBF": "Add to timeline",
+    "\u52A0\u5230\u65F6\u95F4\u7EBF\uFF1A{name}": "Add to timeline: {name}",
+    "\u70B9\u51FB\u7D20\u6750\u53F3\u4E0A\u89D2\u201C\u22EF\u201D\uFF1A\u56FE\u7247\u3001\u89C6\u9891\u548C\u97F3\u9891\u53EF\u4E0B\u8F7D\u539F\u6587\u4EF6\uFF0CMG \u53EF\u5BFC\u51FA\u900F\u660E MOV\u3002": "Open the top-right menu: download original image, video, and audio files, or export MG as a transparent MOV.",
+    "\u4E0B\u8F7D\u539F\u6587\u4EF6": "Download original",
+    "\u5BFC\u51FA\u900F\u660E MOV": "Export transparent MOV",
+    "\u5BFC\u51FA\u4E2D\u2026": "Exporting\u2026",
+    "\u7D20\u6750\u5BFC\u51FA\u5931\u8D25\uFF1A{message}": "Media export failed: {message}",
+    "MG \u7D20\u6750\u7F3A\u5C11\u52A8\u753B\u4EE3\u7801": "The MG asset is missing animation code",
+    "\u7D20\u6750\u5730\u5740\u65E0\u6548": "The media URL is invalid",
+    "\u79FB\u52A8\u6240\u9009\u7D20\u6750": "Move selected assets",
+    "\u79FB\u52A8\u5230\u2026": "Move to\u2026",
+    "\u79FB\u52A8\u5230": "Move to",
+    "\u79FB\u52A8 {name}": "Move {name}",
+    "\u9009\u62E9 {name}": "Select {name}",
+    "\u7BA1\u7406 {name}": "Manage {name}",
+    "\u8FD9\u4E2A\u6587\u4EF6\u5939\u662F\u7A7A\u7684": "This folder is empty",
+    "\u5BFC\u5165\u5A92\u4F53\u6216\u628A\u7D20\u6750\u62D6\u5230\u8FD9\u91CC\u3002": "Import media or drag files here.",
+    "\u5F53\u524D\u7B5B\u9009\u4E0B\u6CA1\u6709\u7D20\u6750": "No assets match the current filter",
+    "\u6B63\u5728\u65F6\u95F4\u7EBF\u4E2D\u4F7F\u7528": "Used on a timeline",
+    "\u5220\u9664\u6B63\u5728\u4F7F\u7528\u7684\u7D20\u6750": "Delete In-Use Media",
+    "\u6B64\u7D20\u6750\u6B63\u5728\u526A\u8F91\u4E2D\uFF0C\u786E\u5B9A\u5220\u9664\u5417\uFF1F": "This media is used in the edit. Delete it?",
+    "\u5220\u9664\u300C{name}\u300D\u4F1A\u540C\u65F6\u4ECE\u6240\u6709\u65F6\u95F4\u7EBF\u79FB\u9664\u5BF9\u5E94\u7247\u6BB5\u3002": "Deleting \u201C{name}\u201D will also remove its clips from every timeline.",
+    "\u53D6\u6D88\u6536\u85CF": "Unfavorite",
+    "\u786E\u8BA4\u5220\u9664": "Confirm Delete",
+    // Same key and same value as components.ts
+    "\u53D6\u6D88": "Cancel",
+    "\u786E\u5B9A": "OK",
+    "\u5173\u95ED": "Close",
+    "\u65B0\u6587\u4EF6\u5939\u540D\u79F0": "New folder name",
+    "\u7D20\u6750\u663E\u793A\u540D\u79F0": "Asset display name",
+    "\u6279\u91CF\u91CD\u547D\u540D\u7D20\u6750": "Batch rename media",
+    "\u6279\u91CF\u91CD\u547D\u540D": "Batch rename",
+    "\u590D\u5236\u6240\u9009": "Copy selected",
+    "\u7C98\u8D34\u526F\u672C": "Paste copies",
+    "\u526F\u672C": "copy",
+    "\u7C98\u8D34\u7D20\u6750": "Paste media",
+    "\u6240\u9009\u7D20\u6750\u4E2D\u6709\u6B63\u5728\u526A\u8F91\u7684\u5185\u5BB9\uFF0C\u786E\u5B9A\u5220\u9664\u5417\uFF1F": "Some selected media is used in the edit. Delete it?",
+    "\u786E\u5B9A\u5220\u9664\u6240\u9009\u7D20\u6750\u5417\uFF1F": "Delete the selected media?",
+    "\u5C06\u5220\u9664 {count} \u4E2A\u7D20\u6750\uFF0C\u5E76\u4ECE\u6240\u6709\u65F6\u95F4\u7EBF\u79FB\u9664\u5176\u4E2D {used} \u4E2A\u7D20\u6750\u5BF9\u5E94\u7684\u7247\u6BB5\u3002": "Delete {count} media items and remove clips linked to {used} of them from every timeline.",
+    "\u5C06\u4ECE\u7D20\u6750\u6C60\u5220\u9664 {count} \u4E2A\u7D20\u6750\u3002": "Delete {count} media items from the media pool.",
+    "\u540D\u79F0\u4E0D\u80FD\u5305\u542B /": "Name cannot contain /",
+    // upload.ts
+    "\u4E0A\u4F20\u5931\u8D25 ({status})": "Upload failed ({status})",
+    "\u89C6\u9891\u517C\u5BB9\u6027\u5904\u7406\u5931\u8D25\uFF1A{error}": "Video compatibility processing failed: {error}",
+    "\u4E0D\u652F\u6301\u7684\u6587\u4EF6\u7C7B\u578B\uFF08\u89C6\u9891 / \u56FE\u7247 / \u97F3\u9891 / GIF / SVG\uFF09": "Unsupported file type (video / image / audio / GIF / SVG)",
+    // clipExport.ts
+    "{verb}\u5931\u8D25\uFF08{status}\uFF09": "{verb} failed ({status})",
+    "\u5BFC\u51FA": "Export",
+    "\u8F6C\u6362": "Convert",
+    "\u900F\u660E\u7F16\u7801": "Alpha encode",
+    // MediaCleanupDialog
+    "\u6E05\u7406\u7D20\u6750": "Clean Up Media",
+    // The following four items have the same key as settings.ts - take the same value and eliminate the dependence on the merge order.
+    "\u5217\u51FA\u6240\u6709\u5DE5\u7A0B\u90FD\u4E0D\u5F15\u7528\u7684\u4E0A\u4F20\u6587\u4EF6": "Uploads not referenced by any project",
+    "\u626B\u63CF\u4E2D\u2026(\u9010\u5DE5\u7A0B\u6536\u96C6\u5F15\u7528)": "Scanning\u2026 (collecting references per project)",
+    "\u6CA1\u6709\u65E0\u4E3B\u7D20\u6750,\u76D8\u4E0A\u5F88\u5E72\u51C0 \u2728": "No orphaned media \u2014 the disk is clean \u2728",
+    "\u5DF2\u987A\u624B\u6E05\u6389 {n} \u4EFD\u5B64\u513F\u5DE5\u7A0B\u6587\u6863(\u6D4B\u8BD5\u6B8B\u7559)": "Also purged {n} orphaned project docs (test leftovers)",
+    "\u626B\u63CF\u5931\u8D25:{msg}": "Scan failed: {msg}",
+    "\u5DF2\u5220 {ok} \u4E2A,{fail} \u4E2A\u5931\u8D25": "Deleted {ok}, {fail} failed",
+    "\u5DF2\u5220 {n} \u4E2A\u6587\u4EF6": "Deleted {n} files",
+    "\u5DF2\u9009 {n} \u4E2A \xB7 {size}": "{n} selected \xB7 {size}",
+    "\u5220\u9664\u4E2D\u2026": "Deleting\u2026",
+    "\u5220\u9664\u6240\u9009": "Delete selected",
+    "\u4E0A\u4F20\u4E2D": "Uploading",
+    "\u4E0A\u4F20\u5DF2\u53D6\u6D88": "Upload canceled",
+    "\u6587\u4EF6\u8FC7\u5927\uFF0C\u65E0\u6CD5\u4E0A\u4F20": "File too large to upload",
+    // Phone-to-desktop media transfer
+    "\u624B\u673A\u4F20\u7D20\u6750": "Upload from phone",
+    "\u626B\u7801\u540E\u4ECE\u624B\u673A\u9009\u62E9\u89C6\u9891\u3001\u56FE\u7247\u6216\u97F3\u9891": "Scan to choose video, images, or audio from your phone",
+    "\u6B63\u5728\u5EFA\u7ACB\u5C40\u57DF\u7F51\u4E0A\u4F20\u901A\u9053\u2026": "Opening a local network upload channel\u2026",
+    "\u624B\u673A\u4E0A\u4F20\u4E8C\u7EF4\u7801": "Phone upload QR code",
+    "\u6B63\u5728\u751F\u6210\u4E8C\u7EF4\u7801\u2026": "Generating QR code\u2026",
+    "\u4E8C\u7EF4\u7801\u751F\u6210\u5931\u8D25\uFF0C\u8BF7\u590D\u5236\u94FE\u63A5": "Could not generate the QR code. Copy the link instead.",
+    "\u8BA9\u624B\u673A\u4E0E\u7535\u8111\u8FDE\u63A5\u540C\u4E00 Wi-Fi": "Connect your phone and computer to the same Wi-Fi",
+    "\u4F7F\u7528\u624B\u673A\u76F8\u673A\u626B\u63CF\u4E8C\u7EF4\u7801": "Scan the QR code with your phone camera",
+    "\u9009\u62E9\u7D20\u6750\uFF0C\u4E0A\u4F20\u5B8C\u6210\u540E\u4F1A\u81EA\u52A8\u8FDB\u5165\u5A92\u4F53\u6C60": "Choose media; completed uploads appear in the media pool automatically",
+    "\u5C40\u57DF\u7F51\u5730\u5740": "Local network address",
+    "\u590D\u5236\u94FE\u63A5": "Copy link",
+    "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u590D\u5236\u94FE\u63A5": "Copy failed. Copy the link manually.",
+    "\u901A\u9053\u5C06\u5728 {seconds} \u79D2\u540E\u5173\u95ED": "Channel closes in {seconds} seconds",
+    "\u4E0A\u4F20\u901A\u9053\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u5173\u95ED\u540E\u91CD\u8BD5": "The upload channel expired. Close and try again.",
+    "\u5DF2\u63A5\u6536\u5E76\u5BFC\u5165 {n} \u4E2A\u7D20\u6750": "{n} media files received and imported",
+    "\u624B\u673A\u4E0A\u4F20\u4E0D\u53EF\u7528\uFF1A{error}": "Phone upload unavailable: {error}",
+    "HEIC \u8F6C\u6362\u5931\u8D25": "HEIC conversion failed",
+    "\u4EC5\u5728\u672C\u6B21\u4F1A\u8BDD\u4E2D\u4E34\u65F6\u5F00\u653E\u7D20\u6750\u4E0A\u4F20\uFF0C\u4E0D\u4F1A\u66B4\u9732\u7F16\u8F91\u5668\u6216 API \u5BC6\u94A5\u3002": "Only media upload is temporarily available for this session. The editor and API keys remain private.",
+    "\u6B63\u5728\u5B8C\u6210\u5BFC\u5165\u2026": "Finishing imports\u2026",
+    "\u5B8C\u6210": "Done",
+    // Optional local semantic media search
+    "\u8BED\u4E49\u641C\u7D22": "Semantic search",
+    "\u672C\u5730\u8BED\u4E49\u641C\u7D22": "Local semantic search",
+    "\u8BED\u4E49\u641C\u7D22\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u91CD\u8BD5\u3002": "Semantic search is unavailable. Please try again.",
+    "\u7D20\u6750\u4E0D\u4F1A\u4E0A\u4F20": "Media never leaves this device",
+    "\u6309\u753B\u9762\u5185\u5BB9\u641C\u7D22\u7D20\u6750": "Search by visual content",
+    "\u9996\u6B21\u542F\u7528\u4F1A\u4E0B\u8F7D\u53EF\u9009\u6A21\u578B\u3002\u7D22\u5F15\u548C\u641C\u7D22\u90FD\u5728\u672C\u673A\u5B8C\u6210\uFF0C\u4E0D\u5F71\u54CD\u672A\u542F\u7528\u65F6\u7684\u7F16\u8F91\u5668\u3002": "The optional model downloads on first use. Indexing and search stay on this device, and the editor is unaffected while disabled.",
+    "\u542F\u7528\u672C\u5730\u6A21\u578B": "Enable local model",
+    "\u505C\u7528\u672C\u5730\u6A21\u578B": "Disable local model",
+    "\u6B63\u5728\u51C6\u5907\u672C\u5730\u6A21\u578B\u2026": "Preparing the local model\u2026",
+    "GPU \u52A0\u901F": "GPU accelerated",
+    "CPU \u6A21\u5F0F": "CPU mode",
+    "\u4F8B\u5982\uFF1A\u6D77\u8FB9\u65E5\u843D\u3001\u57CE\u5E02\u591C\u666F": "For example: seaside sunset, city at night",
+    "\u6B63\u5728\u5EFA\u7ACB\u7D22\u5F15\u2026": "Building index\u2026",
+    "\u672C\u5730\u7D22\u5F15": "Local index",
+    "\u5DF2\u5904\u7406 {done} / {total}": "Processed {done} / {total}",
+    "\u5DF2\u7D22\u5F15 {done} / {total} \u4E2A\u53EF\u89C6\u7D20\u6750": "Indexed {done} / {total} visual assets",
+    "\u7D22\u5F15\u65B0\u7D20\u6750": "Index new media",
+    "\u91CD\u5EFA": "Rebuild",
+    "\u6709 {n} \u4E2A\u7D20\u6750\u65E0\u6CD5\u89E3\u7801\uFF0C\u5DF2\u8DF3\u8FC7": "{n} assets could not be decoded and were skipped",
+    "\u8BED\u4E49\u7ED3\u679C {n} \u4E2A": "{n} semantic results",
+    "\u7591\u4F3C\u91CD\u590D\u7D20\u6750": "Possible duplicate media",
+    "\u91C7\u6837\u8BBE\u7F6E": "Sampling settings",
+    "\u7D22\u5F15\u5E27\u91C7\u6837\u5BC6\u5EA6\uFF0C\u7F51\u9875\u4E0E\u684C\u9762\u7AEF\u901A\u7528\u3002\u6539\u52A8\u9700\u91CD\u5EFA\u7D22\u5F15\u751F\u6548\u3002": "Index frame sampling density; applies to web and desktop. Rebuild the index for changes to take effect.",
+    "\u7D22\u5F15\u5E27\u91C7\u6837\u4E0E\u641C\u7D22\u53C2\u6570\uFF0C\u7F51\u9875\u4E0E\u684C\u9762\u7AEF\u901A\u7528\u3002\u6539\u52A8\u7D22\u5F15\u76F8\u5173\u9879\u9700\u91CD\u5EFA\u7D22\u5F15\u751F\u6548\u3002": "Index frame sampling and search parameters; applies to web and desktop. Rebuild the index for indexing-related changes to take effect.",
+    "\u515C\u5E95\u95F4\u9694\uFF08\u79D2\uFF09": "Fallback interval (s)",
+    "\u515C\u5E95\u6700\u5927\u5E27\u6570": "Max fallback frames",
+    "\u573A\u666F\u6A21\u5F0F\u4E0A\u9650": "Scene-aware cap",
+    "\u641C\u7D22\u7ED3\u679C\u6761\u6570": "Search result count",
+    "\u641C\u7D22\u7ED3\u679C\u76F8\u5BF9\u4E0B\u9650": "Search result relative floor",
+    "\u7591\u4F3C\u91CD\u590D\u9608\u503C": "Duplicate similarity threshold",
+    "\u957F\u89C6\u9891\u9608\u503C\uFF08\u79D2\uFF09": "Long-video threshold (s)",
+    "\u4FDD\u5B58": "Save",
+    "\u6062\u590D\u9ED8\u8BA4": "Reset defaults",
+    "\u91C7\u6837\u8BBE\u7F6E\u5DF2\u4FDD\u5B58\uFF0C\u91CD\u5EFA\u7D22\u5F15\u540E\u751F\u6548\u3002": "Sampling settings saved. Rebuild the index for changes to apply.",
+    "\u91C7\u6837\u8BBE\u7F6E\u5DF2\u6062\u590D\u9ED8\u8BA4\uFF0C\u91CD\u5EFA\u7D22\u5F15\u540E\u751F\u6548\u3002": "Sampling settings reset. Rebuild the index for changes to apply.",
+    // One-shot folder import and desktop folder watch
+    "\u5BFC\u5165\u6587\u4EF6\u5939\u2026": "Import folder\u2026",
+    "\u6587\u4EF6\u5939\u5BFC\u5165\u4E0D\u5B8C\u6574\uFF1A\u4EC5\u68C0\u67E5\u524D {n} \u4E2A\u6587\u4EF6\u3002": "Folder import is partial: only the first {n} files were checked.",
+    "\u6587\u4EF6\u5939\u5BFC\u5165\u4E0D\u5B8C\u6574\uFF1A\u5DF2\u8DF3\u8FC7\u8D85\u51FA {n} \u5C42\u7684\u5185\u5BB9\u3002": "Folder import is partial: content deeper than {n} levels was skipped.",
+    "\u5DF2\u8DF3\u8FC7 {n} \u4E2A\u4E0D\u652F\u6301\u7684\u6587\u4EF6\u3002": "Skipped {n} unsupported files.",
+    "\u6587\u4EF6\u5939\u4E2D\u6CA1\u6709\u652F\u6301\u7684\u5A92\u4F53\u6587\u4EF6\u3002": "The folder contains no supported media files.",
+    "\u76D1\u542C\u6587\u4EF6\u5939\uFF08\u81EA\u52A8\u5BFC\u5165\u65B0\u7D20\u6750\uFF09\u2026": "Watch folder (automatically import new media)\u2026",
+    "\u6B63\u5728\u9009\u62E9\u76D1\u542C\u6587\u4EF6\u5939\u2026": "Choosing a folder to watch\u2026",
+    "\u505C\u6B62\u6B63\u5728\u51C6\u5907\u7684\u76D1\u542C\u6587\u4EF6\u5939\u300C{dir}\u300D": "Stop preparing watch folder \u201C{dir}\u201D",
+    "\u505C\u6B62\u76D1\u542C\u6587\u4EF6\u5939\u300C{dir}\u300D": "Stop watching \u201C{dir}\u201D",
+    "\u76D1\u542C\u6587\u4EF6\u5939\u5BFC\u5165\u5931\u8D25\uFF1A{error}": "Watch folder import failed: {error}",
+    "\u76D1\u542C\u76EE\u5F55\u4E2D\u7684\u89C6\u9891\u5C1A\u672A\u5B8C\u6210\u517C\u5BB9\u6027\u5904\u7406": "A watched video was published before compatibility processing completed.",
+    "\u4E0D\u652F\u6301\u5BFC\u5165\u300C{name}\u300D": "Unsupported file: \u201C{name}\u201D",
+    "AI \u5BF9\u8BDD\u6846": "AI chat",
+    "\u4E0A\u4F20\u4F1A\u8BDD\u5DF2\u5931\u6548\uFF0C\u8BF7\u91CD\u65B0\u5BFC\u5165": "Upload session expired; re-import",
+    "\u4E0A\u4F20\u7B2C {part} \u4E2A\u5206\u7247\u5931\u8D25\uFF08{status}\uFF09": "Uploading part {part} failed ({status})",
+    "\u53EA\u80FD\u5220\u9664\u7A7A\u6587\u4EF6\u5939\uFF0C\u8BF7\u5148\u79FB\u51FA\u6216\u5220\u9664\u5176\u4E2D\u7684\u5185\u5BB9": "Only empty folders can be deleted; move or delete their contents first",
+    "\u5BFC\u5165\u7D20\u6750\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5": "Failed to import media; retry",
+    "\u5DF2\u53D6\u6D88\u4E0A\u4F20\u540C\u540D\u7D20\u6750": "Cancelled uploading a same-name asset",
+    "\u5DF2\u91CD\u94FE {n} \u4E2A\u7D20\u6750\uFF1B\u672A\u627E\u5230\u5339\u914D\u7684\u6587\u4EF6\uFF1A{list}": "Relinked {n} assets; no matching files found: {list}",
+    "\u6253\u5F00": "Open",
+    "\u6536\u85CF\u5939": "Favorites",
+    "\u6587\u4EF6\u5939\u83DC\u5355": "Folder menu",
+    "\u670D\u52A1\u5668\u6CA1\u6709\u8FD4\u56DE\u7D20\u6750\u4FDD\u5B58\u8DEF\u5F84\uFF0C\u8BF7\u91CD\u8BD5": "Server did not return a media save path; retry",
+    "\u672A\u627E\u5230\u4E0E\u4E22\u5931\u7D20\u6750\u5339\u914D\u7684\u6587\u4EF6\uFF1A{list}": "No files matching the lost assets: {list}",
+    "\u6DFB\u52A0 {name} \u5230 AI \u5BF9\u8BDD\u6846": "Add {name} to AI chat",
+    "\u6DFB\u52A0 {name} \u5230\u65F6\u95F4\u7EBF": "Add {name} to timeline",
+    "\u6DFB\u52A0\u5230\uFF1A": "Add to:",
+    "\u6DFB\u52A0\u7EAF\u8272\u80CC\u666F/\u753B\u5E03": "Add solid background/canvas",
+    "\u7BA1\u7406\u6587\u4EF6\u5939 {name}": "Manage folder {name}",
+    "\u7D20\u6750\u8BF7\u6C42\u5931\u8D25\uFF08{status}\uFF09": "Media request failed ({status})",
+    "\u7F51\u7EDC\u8FDE\u63A5\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u540E\u91CD\u8BD5": "Network connection failed; check your network and retry",
+    "\u89C6\u9891\u517C\u5BB9\u6027\u5904\u7406\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5": "Video compatibility processing failed; retry",
+    "\u76F8\u5173\u6587\u672C {n} \u5904": "Related text ({n})",
+    "\u8F6C\u5199": "Transcript",
+    "\u7D22\u5F15\u548C\u641C\u7D22\u90FD\u5728\u672C\u673A\u5B8C\u6210\uFF0C\u7D20\u6750\u4E0D\u4F1A\u4E0A\u4F20\uFF0C\u4E0D\u5F71\u54CD\u672A\u542F\u7528\u65F6\u7684\u7F16\u8F91\u5668\u3002": "Indexing and search run entirely on this machine \u2014 assets never upload, and the editor is unaffected until you enable it.",
+    "\u9996\u6B21\u4F7F\u7528\u9700\u8981\u4E0B\u8F7D\u53EF\u9009\u6A21\u578B\u5305\uFF08\u7EA6 178MB\uFF09\u3002\u6A21\u578B\u5728\u672C\u673A\u8FD0\u884C\uFF0C\u7D20\u6750\u4E0D\u4F1A\u4E0A\u4F20\u3002": "First use requires downloading an optional model pack (~178 MB). The model runs locally; assets never leave this machine.",
+    "\u4E0B\u8F7D\u5E76\u542F\u7528": "Download and enable",
+    "\u6B63\u5728\u4E0B\u8F7D\u753B\u9762\u8BED\u4E49\u8F7B\u91CF\u5305\u2026 {n}%": "Downloading the visual-semantics pack\u2026 {n}%",
+    "\u6A21\u578B\u5305\u4E0B\u8F7D\u5931\u8D25\uFF0C\u8BF7\u5230 \u8BBE\u7F6E \u2192 \u672C\u5730\u6A21\u578B \u91CD\u8BD5\u3002": "Model pack download failed \u2014 retry in Settings \u2192 Local models.",
+    "\u8F6C\u5199\uFF1A{name}": "Transcribe: {name}",
+    "\u91CD\u65B0\u8F6C\u5199\uFF1A{name}": "Retranscribe: {name}",
+    "\u91CD\u65B0\u8F6C\u5199": "Retranscribe",
+    "\u6B63\u5728\u8F6C\u5199\u2026": "Transcribing\u2026",
+    "\u5DF2\u8F6C\u5199": "Transcribed",
+    "\u8F6C\u5199\u5931\u8D25": "Transcription failed",
+    "\u6587\u5B57\u7A3F\uFF1A{name}": "Transcript: {name}",
+    "\u67E5\u770B\u6587\u5B57\u7A3F\uFF1A{name}": "View transcript: {name}",
+    "\u67E5\u770B\u6587\u5B57\u7A3F": "View transcript",
+    "\u590D\u5236\u5168\u6587": "Copy full text",
+    "\u5DF2\u590D\u5236": "Copied",
+    "\u4E0A\u4E00\u6761": "Previous",
+    "\u4E0B\u4E00\u6761": "Next",
+    "\u6682\u65E0\u6587\u5B57\u7A3F": "No transcript yet"
+  };
+
+  // third_party/openchatcut-card/src/i18n/dict/en/progress.ts
+  init_define_import_meta_env();
+  var progress_default = {};
+
+  // third_party/openchatcut-card/src/i18n/dict/en/review.ts
+  init_define_import_meta_env();
+  var review_default = {
+    "\u5BA1\u9605\u8BC4\u8BBA": "Review comments",
+    "\u8BC4\u8BBA": "Comments",
+    "\u8BC4\u8BBA\u52A0\u8F7D\u5931\u8D25": "Failed to load comments",
+    "\u8BC4\u8BBA\u4FDD\u5B58\u5931\u8D25": "Failed to save comment",
+    "\u56DE\u590D\u4FDD\u5B58\u5931\u8D25": "Failed to save reply",
+    "\u5728\u5F53\u524D\u5E27\u6DFB\u52A0\u5BA1\u9605\u8BC4\u8BBA": "Add a review comment at the current frame",
+    "\u7ED1\u5B9A\u5F53\u524D\u5E27\uFF1B\u53EF\u7528\u65F6\u540C\u65F6\u8BB0\u5F55\u7247\u6BB5\u4E0E\u6E90\u4F4D\u7F6E": "Anchors to this frame and, when available, the clip and source position",
+    "\u6DFB\u52A0\u8BC4\u8BBA": "Add comment",
+    "\u8FD8\u6CA1\u6709\u5BA1\u9605\u8BC4\u8BBA": "No review comments yet",
+    "\u7247\u6BB5": "Clip",
+    "\u65F6\u95F4\u7EBF": "Timeline",
+    "\u8F93\u5165\u56DE\u590D": "Write a reply",
+    "\u56DE\u590D": "Reply",
+    "\u91CD\u65B0\u6253\u5F00": "Reopen",
+    "\u89E3\u51B3": "Resolve",
+    "\u5220\u9664\u8BC4\u8BBA": "Delete comment"
+  };
+
+  // third_party/openchatcut-card/src/i18n/dict/en/script.ts
+  init_define_import_meta_env();
+  var script_default = {};
+
+  // third_party/openchatcut-card/src/i18n/dict/en/settings.ts
+  init_define_import_meta_env();
+  var settings_default = {
+    "\u5F53\u524D\u7248\u672C\u53F7\uFF1A{version}": "Current version: {version}",
+    "\u68C0\u67E5\u66F4\u65B0": "Check for updates",
+    "\u68C0\u67E5\u4E2D\u2026": "Checking\u2026",
+    // ── SettingsDialog shell ──
+    "\u8BBE\u7F6E \xB7 API \u5BC6\u94A5": "Settings \xB7 API Keys",
+    "\u5173\u95ED": "Close",
+    "\u6536\u8D77": "Collapse",
+    "\u5C55\u5F00": "Expand",
+    "\u663E\u793A\u660E\u6587": "Show values",
+    "\u7B2C\u4E09\u65B9\u5B57\u4F53\u8BB8\u53EF": "Third-party font licenses",
+    "\u4FDD\u5B58\u4E2D\u2026": "Saving\u2026",
+    "\u4FDD\u5B58": "Save",
+    "\u65E0\u6CD5\u8BFB\u53D6\u914D\u7F6E\uFF08dev \u670D\u52A1\u672A\u5C31\u7EEA\uFF1F\uFF09": "Could not load config (dev server not ready?)",
+    "\u6CA1\u6709\u6539\u52A8": "No changes",
+    "\u4FDD\u5B58\u5931\u8D25 ({n})": "Save failed ({n})",
+    "\u6709\u672A\u4FDD\u5B58\u6539\u52A8\uFF0C\u518D\u6309\u4E00\u6B21\u5173\u95ED\u5C06\u4E22\u5F03": "Unsaved changes \u2014 close again to discard them",
+    "\u5BC6\u94A5\u4EC5\u5B58\u672C\u673A": "Keys are stored only in your local",
+    "\uFF08\u5DF2 gitignore\uFF09\uFF0C\u7ECF\u670D\u52A1\u7AEF\u6CE8\u5165\uFF0C": " (gitignored), injected by the server \u2014 ",
+    "\u4E0D\u8FDB\u6D4F\u89C8\u5668\u3002": "never sent to the browser.",
+    // ── Category / Capability Group / Vendor Page Title ──
+    "Agent \u6A21\u578B": "Agent Model",
+    "Agent \u5927\u8111": "Agent Brain",
+    "AI \u751F\u6210": "AI Generation",
+    "\u751F\u56FE": "Image",
+    "\u914D\u97F3 / TTS": "Voice / TTS",
+    "\u751F\u89C6\u9891": "Video",
+    "\u751F\u97F3\u4E50": "Music",
+    "\u7D20\u6750 \xB7 \u8F6C\u5199": "Assets \xB7 Transcription",
+    "\u5728\u7EBF\u56FE\u5E93": "Stock Media",
+    "\u8F6C\u5199 / \u53E3\u64AD\u526A\u8F91": "Transcription / Script Editing",
+    "\u5B58\u50A8": "Storage",
+    "\u5A92\u4F53\u5B58\u50A8": "Media Storage",
+    "\u589E\u5F3A\u5DE5\u5177": "Power Tools",
+    "\u6C99\u7BB1\u6267\u884C": "Sandbox Execution",
+    "\u7F51\u9875\u6293\u53D6": "Web Scraping",
+    "Anthropic / \u517C\u5BB9 API": "Anthropic / Compatible API",
+    "Anthropic / OpenAI": "Anthropic / OpenAI",
+    "\u6A21\u578B\u4F9B\u5E94\u5546": "Model providers",
+    "\u8C46\u5305 TTS \xB7 \u706B\u5C71": "Doubao TTS \xB7 Volcano",
+    "Seedance \xB7 \u706B\u5C71": "Seedance \xB7 Volcano",
+    "\u53EF\u7075 Kling": "Kling",
+    "MiniMax \u6D77\u87BA": "MiniMax Hailuo",
+    "\u672C\u5730\u78C1\u76D8": "Local Disk",
+    // ── capability group hint ──
+    "\u5BF9\u8BDD\u4E0E\u5DE5\u5177\u8C03\u7528\u7684\u6838\u5FC3\uFF0C\u672A\u914D\u7F6E\u65E0\u6CD5\u5BF9\u8BDD\u3002": "Core of chat and tool calls \u2014 chat is unavailable until configured.",
+    "submit_image \xB7 \u6587\u751F\u56FE / \u56FE\u751F\u56FE\uFF0C\u4EFB\u4E00\u5382\u5546\u5373\u53EF\u3002": "submit_image \xB7 Text-to-image / image-to-image; any one vendor works.",
+    "submit_voice \xB7 \u6587\u5B57\u8F6C\u914D\u97F3\uFF0C\u4EFB\u4E00\u5382\u5546\u5373\u53EF\u3002": "submit_voice \xB7 Text to voiceover; any one vendor works.",
+    "submit_video \xB7 \u6587 / \u56FE\u751F\u89C6\u9891\uFF0C\u4EFB\u4E00\u5382\u5546\u5373\u53EF\u3002": "submit_video \xB7 Text / image to video; any one vendor works.",
+    "submit_music \xB7 \u6587\u5B57 / \u6210\u7247\u751F\u6210\u914D\u4E50\uFF0C\u4EFB\u4E00\u5382\u5546\u5373\u53EF\u3002": "submit_music \xB7 Text or finished cut to soundtrack; any one vendor works.",
+    "search_stock_media \xB7 \u641C\u7D22\u53EF\u5546\u7528\u56FE\u7247 / \u89C6\u9891\u7D20\u6750\u3002": "search_stock_media \xB7 Search commercially usable photos / videos.",
+    "transcribe_track \xB7 \u8BCD\u7EA7\u5B57\u5E55\u3001\u6E05\u53E3\u6C34\u3001\u5220\u8BCD\u3002": "transcribe_track \xB7 Word-level captions, filler cleanup, word deletion.",
+    "\u7D20\u6750\u7684\u672C\u5730\u4FDD\u5B58\u76EE\u5F55\uFF0C\u4E0E\u53EF\u9009\u7684 R2 \u4E91\u5907\u4EFD\u3002": "Local save directory for media, plus optional R2 cloud backup.",
+    "run_code \xB7 \u4E91\u7AEF\u6C99\u7BB1\u8FD0\u884C ffmpeg / node / python\u3002": "run_code \xB7 Run ffmpeg / node / python in a cloud sandbox.",
+    "web_browser \xB7 \u6293\u53D6\u7F51\u9875\u5185\u5BB9\u4F9B Agent \u53C2\u8003\u3002": "web_browser \xB7 Fetch web pages for the Agent to reference.",
+    // ── Field label ──
+    "\u9ED8\u8BA4\u5382\u5546": "Default vendor",
+    "\u63A5\u53E3\u683C\u5F0F": "API format",
+    "Responses API\uFF08\u63A8\u8350\uFF09": "Responses API (recommended)",
+    "Chat Completions API": "Chat Completions API",
+    "\u6A21\u578B\u5382\u5546": "Model provider",
+    "\u6A21\u578B": "Model",
+    "\u4E0A\u4E0B\u6587\u7A97\u53E3\uFF08tokens\uFF09": "Context window (tokens)",
+    "\u6700\u5927\u8F93\u5165\uFF08tokens\uFF09": "Maximum input (tokens)",
+    "\u6A21\u578B\u80FD\u529B": "Model capabilities",
+    "\u6700\u5927\u8F93\u51FA\uFF08tokens\uFF09": "Maximum output (tokens)",
+    "\u5DE5\u5177\u8C03\u7528": "Tool calling",
+    "\u56FE\u7247\u8F93\u5165": "Image input",
+    "\u63A8\u7406\u80FD\u529B": "Reasoning",
+    "\u7EE7\u627F\u6A21\u578B\u76EE\u5F55": "Use model catalog",
+    "\u652F\u6301": "Supported",
+    "\u4E0D\u652F\u6301": "Unsupported",
+    "\u6E05\u9664\u8986\u76D6": "Clear override",
+    "\u81EA\u5B9A\u4E49 \xB7 \u7CBE\u786E": "Custom \xB7 exact",
+    "\u6A21\u578B\u76EE\u5F55 \xB7 \u7CBE\u786E": "Model catalog \xB7 exact",
+    "\u5382\u5546\u56DE\u9000 \xB7 \u4F30\u7B97": "Provider fallback \xB7 estimated",
+    "\u5382\u5546\u56DE\u9000": "Provider fallback",
+    "\u7559\u7A7A\u4F1A\u4F7F\u7528\u5185\u7F6E\u6A21\u578B\u76EE\u5F55\uFF1B\u672A\u77E5\u6A21\u578B\u4F7F\u7528\u4FDD\u5B88\u56DE\u9000\u503C\u3002": "Leave fields empty to use the bundled model catalog. Unknown models use conservative fallback values.",
+    "API Base URL": "API Base URL",
+    "API Key\uFF08gpt-image\uFF09": "API Key (gpt-image)",
+    "API Key\uFF08Nano Banana\uFF09": "API Key (Nano Banana)",
+    "\u751F\u56FE\u6A21\u578B": "Image model",
+    "\u914D\u97F3\u6A21\u578B": "Voice model",
+    "\u97F3\u6548\u6A21\u578B": "Sound model",
+    "\u97F3\u8272\u8D44\u6E90 ID": "Voice resource ID",
+    "\u89C6\u9891\u6A21\u578B": "Video model",
+    "\u97F3\u4E50\u6A21\u578B": "Music model",
+    "\u7D20\u6750\u4FDD\u5B58\u76EE\u5F55": "Media storage directory",
+    "\u4E91\u540C\u6B65": "Cloud sync",
+    "Bucket \u540D": "Bucket name",
+    "\u6A21\u677F ID\uFF08\u53EF\u9009\uFF09": "Template ID (optional)",
+    "\u8F6C\u5199\u6A21\u578B": "Transcription model",
+    "\u8F6C\u5199\u8BED\u8A00": "Transcription language",
+    "\u8BF4\u8BDD\u4EBA\u5206\u79BB": "Speaker diarization",
+    // ── routing options ──
+    "\u6BCF\u6B21\u8BE2\u95EE\uFF08\u9ED8\u8BA4\uFF09": "Ask every time (default)",
+    "\u8C46\u5305": "Doubao",
+    "\u53EF\u7075": "Kling",
+    "{name}\uFF08\u672A\u914D\u7F6E\uFF09": "{name} (not configured)",
+    "\u9009\u4E2D\u672A\u914D\u7F6E\u7684\u5382\u5546\u65F6\uFF0CAgent \u4F1A\u56DE\u9000\u4E3A\u5148\u8BE2\u95EE\u3002": "If the chosen vendor is not configured, the Agent falls back to asking first.",
+    "AssemblyAI\uFF08\u4E91\u7AEF\uFF09": "AssemblyAI (cloud)",
+    "AssemblyAI\uFF08\u9ED8\u8BA4\uFF09": "AssemblyAI (default)",
+    "\u672C\u5730\u6A21\u578B\uFF08\u514D\u8D39 \xB7 \u79BB\u7EBF\uFF09": "Local model (free \xB7 offline)",
+    "OpenAI\uFF08\u4E91\u7AEF\uFF09": "OpenAI (cloud)",
+    "Mistral Voxtral\uFF08\u4E91\u7AEF\uFF09": "Mistral Voxtral (cloud)",
+    "Deepgram\uFF08\u4E91\u7AEF\uFF09": "Deepgram (cloud)",
+    "Groq\uFF08\u4E91\u7AEF\uFF09": "Groq (cloud)",
+    "ElevenLabs Scribe\uFF08\u4E91\u7AEF\uFF09": "ElevenLabs Scribe (cloud)",
+    "Cartesia\uFF08\u4E91\u7AEF\uFF09": "Cartesia (cloud)",
+    "\u4E2D\u6587\uFF08zh\uFF09": "Chinese (zh)",
+    "\u82F1\u8BED\uFF08en\uFF09": "English (en)",
+    "\u65E5\u8BED\uFF08ja\uFF09": "Japanese (ja)",
+    "\u97E9\u8BED\uFF08ko\uFF09": "Korean (ko)",
+    "\u897F\u73ED\u7259\u8BED\uFF08es\uFF09": "Spanish (es)",
+    "\u6CD5\u8BED\uFF08fr\uFF09": "French (fr)",
+    "\u5FB7\u8BED\uFF08de\uFF09": "German (de)",
+    "\u542F\u7528": "On",
+    "\u505C\u7528": "Off",
+    "\u672C\u5730\u6A21\u578B\uFF08whisper\uFF09": "Local model (Whisper)",
+    "\u8F6C\u5199\u5728\u672C\u673A\u5B8C\u6210\uFF1A\u514D\u8D39\u3001\u79BB\u7EBF\u3001\u7D20\u6750\u4E0D\u51FA\u672C\u673A\u3002\u6A21\u578B\u6309\u9700\u4E0B\u8F7D\uFF08\u89C1\u4E0B\u65B9\u5217\u8868\uFF09\uFF0C\u81EA\u52A8\u9009\u62E9\u8BBE\u5907\u4F18\u52BF\u540E\u7AEF\uFF1AWebGPU \u4E0D\u53EF\u7528\u65F6\u56DE\u9000 CPU\u3002\u672C\u5730\u8F6C\u5199\u4E0D\u542B\u8BF4\u8BDD\u4EBA\u5206\u79BB\uFF08\u5168\u90E8\u5F52\u4E3A\u540C\u4E00\u4F4D\u8BF4\u8BDD\u4EBA\uFF09\u3002": "Transcription runs on this machine: free, offline, and private. Download models on demand below. OpenChatCut selects the best available backend and falls back to CPU when WebGPU is unavailable. Local transcription does not support speaker diarization.",
+    // ──Page Note/Field Note──
+    "MiniMax \u540C\u4E00\u4E2A Key\uFF0C\u914D\u7F6E\u4E00\u6B21\u5168\u80FD\u529B\uFF08\u751F\u56FE / \u914D\u97F3 / \u89C6\u9891 / \u97F3\u4E50\uFF09\u901A\u7528\u3002": "One MiniMax key covers every capability (image / voice / video / music) \u2014 configure once.",
+    "Key \u540C\u65F6\u7528\u4E8E\u97F3\u6548\u751F\u6210\uFF08submit_sound\uFF09\u3002": "The key is also used for sound-effect generation (submit_sound).",
+    "\u6309\u6210\u7247\u751F\u6210\uFF1A\u628A\u6E32\u67D3\u597D\u7684\u89C6\u9891\u4EA4\u7ED9 Sonilo\uFF0C\u914D\u4E50\u8DDF\u7740\u753B\u9762\u8282\u594F\u8D70\uFF08\u53EF\u9009\u4E00\u53E5\u98CE\u683C\u63D0\u793A\uFF0C\u4E0D\u586B\u4E5F\u884C\uFF09\u3002\u914D\u4E50\u81EA\u5E26\u6388\u6743\u3001\u53EF\u5546\u7528\uFF08\u4EE5\u6761\u6B3E\u4E3A\u51C6\uFF09\uFF1B\u6BCF\u6761\u97F3\u8F68\u9644 license_id \u7559\u6863\u3002\u540C\u4E00\u4E2A Key \u4E5F\u7528\u4E8E\u6309\u6210\u7247\u751F\u6210\u97F3\u6548\uFF08submit_sound\uFF0C\u514D\u7248\u7A0E\uFF09\u3002": "Generates from the finished cut: hand Sonilo the rendered video and the music follows its pacing (one optional style hint; works without one). Music is licensed, safe for commercial use (terms apply); each track comes with a license_id record. The same key also powers video-matched sound effects (submit_sound, royalty-free).",
+    "\u53EF\u76F4\u63A5\u4F7F\u7528 Anthropic \u5B98\u65B9 API Key\uFF1B\u5982\u4F7F\u7528\u517C\u5BB9\u670D\u52A1\uFF0C\u518D\u4FEE\u6539 Base URL \u548C\u6A21\u578B\u3002": "Use an official Anthropic API key directly, or change the Base URL and model for a compatible service.",
+    "\u9ED8\u8BA4\u4F7F\u7528 Claude Fable 5\uFF1B\u81EA\u5B9A\u4E49\u517C\u5BB9\u5730\u5740\u65F6\uFF0C\u4E5F\u53EF\u586B\u5199\u8BE5\u670D\u52A1\u652F\u6301\u7684\u6A21\u578B ID\u3002": "Claude Fable 5 is the default. With a compatible endpoint, enter any model ID supported by that service.",
+    "\u6BCF\u4E2A\u5382\u5546\u72EC\u7ACB\u4FDD\u5B58\u5730\u5740\u3001\u5BC6\u94A5\u4E0E\u6A21\u578B\u3002\u5148\u6D4B\u8BD5\u8FDE\u63A5\uFF0C\u6210\u529F\u540E\u53EF\u4ECE\u63A5\u53E3\u8FD4\u56DE\u7684\u6A21\u578B\u4E2D\u9009\u62E9\u3002": "Each provider keeps its own endpoint, key, and model. Test the connection, then choose from the models returned by that API.",
+    "\u586B\u5199\u5B8C\u6574 API \u524D\u7F00\uFF1B\u53EF\u4F7F\u7528\u5B98\u65B9\u5730\u5740\u3001\u81EA\u5EFA\u7F51\u5173\u6216\u517C\u5BB9\u4E2D\u8F6C\u3002": "Enter the complete API prefix. You can use the official endpoint, your own gateway, or a compatible relay.",
+    "\u6D4B\u8BD5\u8FDE\u63A5\u540E\u53EF\u76F4\u63A5\u9009\u62E9\u63A5\u53E3\u8FD4\u56DE\u7684\u6A21\u578B\uFF0C\u4E5F\u53EF\u4EE5\u624B\u52A8\u586B\u5199\u6A21\u578B ID\u3002": "After testing, choose a returned model or enter a model ID manually.",
+    "\u9009\u62E9\u670D\u52A1\u5B9E\u9645\u652F\u6301\u7684\u534F\u8BAE\uFF1BOpenAI \u4F7F\u7528 Responses API\uFF0C\u517C\u5BB9\u670D\u52A1\u4F7F\u7528 Chat Completions API\u3002": "Choose the protocol your service actually supports. OpenAI uses the Responses API; compatible services use Chat Completions.",
+    "\u9009\u62E9\u5382\u5546\u540E\u4F1A\u81EA\u52A8\u4F7F\u7528\u5B98\u65B9 API \u5730\u5740\u3001\u63A5\u53E3\u683C\u5F0F\u548C\u63A8\u8350\u6A21\u578B\uFF0C\u4E5F\u53EF\u4EE5\u5728\u4E0B\u65B9\u8986\u76D6\u3002": "Choose a provider to use its official endpoint, protocol, and recommended model automatically, or override them below.",
+    "\u586B\u5199\u5B8C\u6574 API \u524D\u7F00\uFF08\u53EF\u542B /v1\u3001/v1beta/openai \u7B49\u8DEF\u5F84\uFF09\uFF1B\u5207\u6362\u5382\u5546\u4F1A\u91CD\u7F6E\u5730\u5740\u4E0E\u6A21\u578B\uFF0C\u5E76\u7ACB\u5373\u751F\u6548\u3002": "Enter the full API prefix, including paths such as /v1 or /v1beta/openai. Switching providers resets the Base URL and model and takes effect immediately.",
+    "\u9ED8\u8BA4\u503C\u4EC5\u5BF9\u5185\u7F6E\u6A21\u578B\u51C6\u786E\uFF1B\u81EA\u5B9A\u4E49\u3001OpenRouter \u6216\u672C\u5730\u6A21\u578B\u8BF7\u586B\u5199\u6A21\u578B\u5B9E\u9645\u4E0A\u9650\uFF084,096\u20134,000,000\uFF09\u3002": "The default is exact only for the built-in model. For custom, OpenRouter, or local models, enter the model\u2019s actual limit (4,096\u20134,000,000).",
+    "\u684C\u9762\u7AEF\u9ED8\u8BA4\u628A\u7D20\u6750\u5B58\u5165\u7CFB\u7EDF\u5E94\u7528\u6570\u636E\u76EE\u5F55\uFF0C\u6D4F\u89C8\u5668\u5F00\u53D1\u7248\u9ED8\u8BA4\u4F7F\u7528 public/media/uploads/\u3002\u53EF\u9009\u62E9\u4EFB\u610F\u672C\u673A\u76EE\u5F55\u6216\u5916\u7F6E\u786C\u76D8\uFF1B\u4FDD\u5B58\u540E\u65E7\u76EE\u5F55\u4E2D\u7684\u7D20\u6750\u4F1A\u590D\u5236\u5230\u65B0\u76EE\u5F55\uFF08\u539F\u6587\u4EF6\u4FDD\u7559\uFF09\uFF0C\u5DE5\u7A0B\u91CC\u7684\u7D20\u6750\u5730\u5740\u4E0D\u53D8\uFF0C\u9884\u89C8\u4E0E\u6E32\u67D3\u5BFC\u51FA\u90FD\u4F1A\u8DDF\u968F\u65B0\u76EE\u5F55\u3002": "The desktop app stores media in its system application-data directory by default; browser development uses public/media/uploads/. Choose any local folder or external drive. Saving copies media from the old directory to the new one (originals kept); project URLs stay unchanged, and preview, render, and export follow the new directory.",
+    "\u684C\u9762\u7AEF\u70B9\u51FB\u201C\u9009\u62E9\u76EE\u5F55\u201D\uFF1B\u6D4F\u89C8\u5668\u4E2D\u4E5F\u53EF\u624B\u52A8\u8F93\u5165\u7EDD\u5BF9\u8DEF\u5F84\u3002\u6E05\u9664\u540E\u56DE\u5230\u5F53\u524D\u8FD0\u884C\u73AF\u5883\u7684\u9ED8\u8BA4\u76EE\u5F55\u3002": "On desktop, click \u201CChoose Folder\u201D; in a browser, you can also enter an absolute path manually. Clearing returns to the current environment\u2019s default directory.",
+    "\u672A\u914D\u7F6E\u65F6\u7D20\u6750\u53EA\u5B58\u672C\u673A\uFF08\u300C\u672C\u5730\u78C1\u76D8\u300D\u9875\u7684\u76EE\u5F55\uFF09\u3002\u914D\u7F6E\u540E\uFF1A\u6BCF\u6B21\u4E0A\u4F20\u540C\u6B65\u5199\u5165 R2\uFF08\u6876\u4FDD\u6301\u79C1\u6709\uFF0C\u8BFB\u53D6\u7ECF\u672C\u5730\u670D\u52A1\u56DE\u6E90\uFF0Csrc \u8DEF\u5F84\u4E0D\u53D8\uFF09\uFF1B\u672C\u673A\u7F3A\u6587\u4EF6\u65F6\u81EA\u52A8\u4ECE\u4E91\u7AEF\u53D6\u56DE\u3002\u6539\u52A8\u5373\u65F6\u751F\u6548\u3002R2 \u63A7\u5236\u53F0\u5EFA\u6876 \u2192 R2 API Token\uFF08Object Read & Write\uFF09\u5373\u53EF\u62FF\u5230\u4E0B\u9762\u56DB\u4E2A\u503C\u3002": "Without this, media lives only on this machine (the Local Disk directory). Once configured: every upload also writes to R2 (bucket stays private, reads go through the local server, src paths unchanged); missing local files are fetched from the cloud automatically. Changes apply immediately. Create a bucket in the R2 console, then an R2 API Token (Object Read & Write) to get the four values below.",
+    "\u505C\u7528\u540E\u65B0\u4E0A\u4F20\u53EA\u5B58\u672C\u5730\uFF08\u5BC6\u94A5\u4FDD\u7559\u3001\u5DF2\u4E0A\u4E91\u6587\u4EF6\u4E0D\u53D7\u5F71\u54CD\uFF09\uFF1B\u91CD\u65B0\u542F\u7528\u5373\u6062\u590D\u5199\u7A7F\u3002": "When off, new uploads stay local only (keys kept, files already in the cloud unaffected); re-enable to resume write-through.",
+    "\u4E91\u7AEF\u9694\u79BB Linux \u6C99\u7BB1\uFF0C\u4E0D\u89E6\u78B0\u672C\u673A\u6587\u4EF6\u3002Agent \u7528\u5B83\u8DD1 run_code\uFF1Affprobe \u63A2\u6D4B\u7D20\u6750\u65F6\u957F / \u5C3A\u5BF8\u7F16\u7801\u3001ffmpeg \u8F6C\u7801 / \u62BD\u5E27 / \u52A0\u5DE5\u97F3\u89C6\u9891\u3001\u6267\u884C node / python \u6280\u80FD\u811A\u672C\uFF0C\u7ED3\u679C\u56DE\u4F20\u540E\u7531\u672C\u5730\u5DE5\u5177\u5E94\u7528\u5230\u65F6\u95F4\u7EBF\u3002\u672A\u914D\u7F6E\u53EA\u5F71\u54CD\u8FD9\u4E9B\u5DE5\u5177\uFF0C\u526A\u8F91\u4E0E\u9884\u89C8\u4E0D\u53D7\u5F71\u54CD\u3002": "An isolated Linux sandbox in the cloud \u2014 never touches local files. The Agent uses it for run_code: ffprobe to probe media duration / dimensions / codecs, ffmpeg to transcode / extract frames / process AV, and node / python skill scripts; results come back and local tools apply them to the timeline. Leaving it unset only affects these tools \u2014 editing and preview are unaffected.",
+    "\u9ED8\u8BA4\u6A21\u677F\u4E0D\u5E26 ffmpeg\uFF1B\u8F6C\u7801 / \u62BD\u5E27\u7C7B\u4EFB\u52A1\u9700\u81EA\u5EFA\u542B ffmpeg \u7684\u6A21\u677F\u5E76\u586B\u5176 ID\u3002": "The default template has no ffmpeg; for transcode / frame-extraction tasks, build a template with ffmpeg and enter its ID.",
+    // ── OpenAI Codex account ──
+    "Codex \u6A21\u578B": "Codex model",
+    "Codex \u9ED8\u8BA4\u6A21\u578B": "Codex default model",
+    "\u63A8\u7406\u5F3A\u5EA6": "Reasoning effort",
+    "\u6A21\u578B\u9ED8\u8BA4": "Model default",
+    "\u6A21\u578B\u9ED8\u8BA4\uFF08{name}\uFF09": "Model default ({name})",
+    "\u8BFB\u53D6\u6A21\u578B\u540E\u663E\u793A\u5F53\u524D\u6A21\u578B\u652F\u6301\u7684\u6863\u4F4D\uFF1B\u7559\u7A7A\u4F7F\u7528\u8BE5\u6A21\u578B\u7684\u9ED8\u8BA4\u503C\u3002": "Load models to see the effort levels supported by the current model. Leave this unset to use the model default.",
+    "\u4F7F\u7528 ChatGPT \u8BA2\u9605\u767B\u5F55\uFF0C\u7531\u5B98\u65B9 Codex CLI \u7BA1\u7406\u51ED\u636E\u3001\u7EED\u671F\u4E0E\u9000\u51FA\u3002OpenChatCut \u4E0D\u4F1A\u8BFB\u53D6\u6216\u663E\u793A OAuth \u51ED\u636E\u3002": "Sign in with a ChatGPT subscription. The official Codex CLI manages credentials, renewal, and logout; OpenChatCut never reads or displays OAuth credentials.",
+    "\u767B\u5F55\u540E\u53EF\u8BFB\u53D6\u5F53\u524D\u8D26\u53F7\u53EF\u7528\u7684\u6A21\u578B\uFF0C\u4E5F\u53EF\u4EE5\u624B\u52A8\u586B\u5199\u6A21\u578B ID\u3002": "After signing in, load the models available to this account or enter a model ID manually.",
+    "\u72B6\u6001\u672A\u77E5": "Status unknown",
+    "CLI \u672A\u5B89\u88C5": "CLI not installed",
+    "\u767B\u5F55\u4E2D": "Signing in",
+    "\u5DF2\u767B\u5F55": "Signed in",
+    "API Key \u6A21\u5F0F": "API key mode",
+    "\u8FDE\u63A5\u5F02\u5E38": "Connection error",
+    "\u672A\u767B\u5F55": "Signed out",
+    "\u65E0\u6CD5\u8FDE\u63A5 Codex \u670D\u52A1\uFF0C\u8BF7\u786E\u8BA4\u5F00\u53D1\u670D\u52A1\u6B63\u5728\u8FD0\u884C\u3002": "Could not reach the Codex service. Make sure the development server is running.",
+    "\u65E0\u6CD5\u542F\u52A8\u767B\u5F55\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002": "Could not start sign-in. Please try again.",
+    "\u65E0\u6CD5\u53D6\u6D88\u767B\u5F55\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002": "Could not cancel sign-in. Please try again.",
+    "\u65E0\u6CD5\u9000\u51FA\u767B\u5F55\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002": "Could not sign out. Please try again.",
+    "\u8BFB\u53D6\u6A21\u578B\u5931\u8D25\uFF1A{message}": "Could not load models: {message}",
+    "\u65E0\u6CD5\u8BFB\u53D6 Codex \u6A21\u578B\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002": "Could not load Codex models. Please try again.",
+    "\u6B63\u5728\u68C0\u67E5 Codex CLI\u2026": "Checking Codex CLI\u2026",
+    "\u6B63\u5728\u8BFB\u53D6\u672C\u673A Codex \u8FD0\u884C\u65F6\u72B6\u6001\u3002": "Reading the local Codex runtime status.",
+    "\u672A\u68C0\u6D4B\u5230 Codex CLI": "Codex CLI was not found",
+    "\u8BF7\u5148\u5B89\u88C5 OpenAI Codex CLI\uFF0C\u7136\u540E\u5237\u65B0\u72B6\u6001\u3002": "Install the OpenAI Codex CLI, then refresh the status.",
+    "\u5C1A\u672A\u767B\u5F55 ChatGPT": "Not signed in to ChatGPT",
+    "\u901A\u8FC7 Codex \u5B98\u65B9\u767B\u5F55\u6D41\u7A0B\u8FDE\u63A5 ChatGPT \u8BA2\u9605\u3002": "Connect a ChatGPT subscription through the official Codex sign-in flow.",
+    "\u7B49\u5F85 ChatGPT \u6388\u6743": "Waiting for ChatGPT authorization",
+    "\u8BF7\u5728\u767B\u5F55\u9875\u9762\u5B8C\u6210\u6388\u6743\uFF0C\u5B8C\u6210\u540E\u4F1A\u81EA\u52A8\u5237\u65B0\u3002": "Finish authorization on the sign-in page. This status will refresh automatically.",
+    "\u5DF2\u767B\u5F55 ChatGPT": "Signed in to ChatGPT",
+    "\u51ED\u636E\u4E0E\u7EED\u671F\u5747\u7531 Codex CLI \u7BA1\u7406\u3002": "Credentials and renewal are managed by the Codex CLI.",
+    "Codex CLI \u6B63\u5728\u4F7F\u7528 API Key": "Codex CLI is using an API key",
+    "\u6B64\u9875\u9762\u4EC5\u542F\u7528 ChatGPT \u8BA2\u9605\uFF1BAPI Key \u8BF7\u4F7F\u7528 OpenAI \u5382\u5546\u9875\u3002": "This page enables ChatGPT subscriptions only. Use the OpenAI provider page for API keys.",
+    "Codex \u6682\u65F6\u4E0D\u53EF\u7528": "Codex is temporarily unavailable",
+    "\u8BF7\u5237\u65B0\u540E\u91CD\u8BD5\u3002": "Refresh and try again.",
+    "Codex CLI {version}": "Codex CLI {version}",
+    "\u5957\u9910\uFF1A{plan}": "Plan: {plan}",
+    "\u8BF7\u5728\u5148\u524D\u6253\u5F00\u7684 Codex \u767B\u5F55\u7A97\u53E3\u4E2D\u5B8C\u6210\u6388\u6743\u3002": "Finish authorization in the Codex sign-in window you opened earlier.",
+    "\u767B\u5F55\u5730\u5740": "Sign-in URL",
+    "\u9A8C\u8BC1\u5730\u5740": "Verification URL",
+    "\u8BBE\u5907\u4EE3\u7801": "Device code",
+    "\u5237\u65B0\u4E2D\u2026": "Refreshing\u2026",
+    "\u5237\u65B0\u72B6\u6001": "Refresh status",
+    "\u8BFB\u53D6\u4E2D\u2026": "Loading\u2026",
+    "\u8BFB\u53D6\u6A21\u578B": "Load models",
+    "\u6B63\u5728\u9000\u51FA\u2026": "Signing out\u2026",
+    "\u9000\u51FA\u767B\u5F55": "Sign out",
+    "\u53D6\u6D88\u767B\u5F55": "Cancel sign-in",
+    "\u6B63\u5728\u542F\u52A8\u2026": "Starting\u2026",
+    "\u6D4F\u89C8\u5668\u767B\u5F55": "Sign in with browser",
+    "\u4F7F\u7528\u8BBE\u5907\u4EE3\u7801": "Use device code",
+    "\u590D\u5236": "Copy",
+    "\u5DF2\u590D\u5236": "Copied",
+    "Codex \u8FD4\u56DE\u4E86\u65E0\u6548\u7684\u767B\u5F55\u5730\u5740\u3002": "Codex returned an invalid sign-in URL.",
+    "Codex \u8FD4\u56DE\u4E86\u65E0\u6548\u7684\u9A8C\u8BC1\u5730\u5740\u3002": "Codex returned an invalid verification URL.",
+    "\u5185\u7F6E Agent \u9700\u8981 Anthropic API Key\u3002Claude Code \u8BA2\u9605\u7528\u6237\u8BF7\u901A\u8FC7\u300C\u5916\u90E8 Agent \u63A5\u5165 (MCP)\u300D\u8FDE\u63A5\uFF1BOpenChatCut \u4E0D\u63A5\u6536 Claude OAuth\u3002": "The built-in Agent requires an Anthropic API key. Claude Code subscription users should connect through \u201CExternal agents (MCP)\u201D; OpenChatCut does not accept Claude OAuth.",
+    "\u590D\u5236\u5931\u8D25": "Copy failed",
+    // ──Provider page status/test connection/field rendering──
+    "\u5DF2\u914D\u7F6E": "Configured",
+    "\u672A\u914D\u7F6E": "Not configured",
+    "\u6D4B\u8BD5\u4E2D\u2026": "Testing\u2026",
+    "\u6D4B\u8BD5\u8FDE\u63A5": "Test connection",
+    "\u6D4B\u8BD5\u4EE3\u7406\u8FDE\u63A5": "Test proxy connection",
+    "\u6D4B\u8BD5\u5E76\u8BFB\u53D6\u6A21\u578B": "Test & load models",
+    "\u9A8C\u8BC1\u5730\u5740\u4E0E\u5BC6\u94A5\uFF0C\u5E76\u8BFB\u53D6\u8BE5\u63A5\u53E3\u53EF\u7528\u7684\u6A21\u578B": "Verifies the endpoint and key, then loads the models available from that API",
+    "\u9009\u62E9\u6A21\u578B": "Choose model",
+    "\u6D4B\u8BD5\u8BF7\u6C42\u5931\u8D25 ({n})": "Test request failed ({n})",
+    "\uFF08\u6309\u5F53\u524D\u8F93\u5165\u6D4B\u8BD5\uFF0C\u8BB0\u5F97\u4FDD\u5B58\uFF09": " (tested with current input \u2014 remember to save)",
+    "\u53D1\u4E00\u6761\u6700\u5C0F\u8BF7\u6C42\u9A8C\u8BC1 Key \u4E0E\u5730\u5740\u53EF\u7528": "Sends one minimal request to verify the key and endpoint",
+    "\u4F7F\u7528\u5F53\u524D\u4EE3\u7406\u5730\u5740\u8BBF\u95EE\u5916\u7F51\u63A2\u6D4B\u7AEF\u70B9": "Uses the current proxy address to reach an external connectivity endpoint",
+    "\u672C\u6B21\u8BBE\u7F6E": "This session",
+    "\u53D6\u6D88\u6E05\u9664": "Undo clear",
+    "\u6E05\u9664": "Clear",
+    "\u5DF2\u542F\u7528": "Enabled",
+    "\u5DF2\u505C\u7528": "Disabled",
+    "\u5DF2\u4FDD\u5B58 \xB7 \u5DE5\u5177\u5373\u65F6\u751F\u6548\uFF0CAgent \u4E0B\u4E00\u6761\u6D88\u606F\u5373\u53EF\u611F\u77E5": "Saved \xB7 Tools take effect immediately; the Agent sees it from the next message",
+    "\u9ED8\u8BA4\uFF08{name}\uFF09": "Default ({name})",
+    "\u6062\u590D\u9ED8\u8BA4 \xB7 \u4FDD\u5B58\u540E\u751F\u6548": "Restore default \xB7 Takes effect after save",
+    "\u9ED8\u8BA4 {name}": "Default {name}",
+    "\u9ED8\u8BA4": "Default",
+    "\u5C06\u6E05\u9664 \xB7 \u4FDD\u5B58\u540E\u751F\u6548": "Will be cleared \xB7 Takes effect after save",
+    "\u5DF2\u81EA\u5B9A\u4E49 \xB7 \u7559\u7A7A\u4FDD\u6301\u4E0D\u53D8": "Customized \xB7 Leave empty to keep",
+    "\u5DF2\u914D\u7F6E \xB7 \u7559\u7A7A\u4FDD\u6301\u4E0D\u53D8": "Configured \xB7 Leave empty to keep",
+    "\u672A\u914D\u7F6E \xB7 \u7C98\u8D34\u4EE5\u542F\u7528": "Not configured \xB7 Paste to enable",
+    "\u7CFB\u7EDF\u9ED8\u8BA4\u7D20\u6750\u76EE\u5F55": "system default media directory",
+    "\u9009\u62E9\u76EE\u5F55": "Choose Folder",
+    "\u9009\u62E9\u4E2D\u2026": "Choosing\u2026",
+    "\u9009\u62E9\u7D20\u6750\u4FDD\u5B58\u76EE\u5F55": "Choose media storage directory",
+    "\u65E0\u6CD5\u6253\u5F00\u76EE\u5F55\u9009\u62E9\u5668": "Could not open the folder picker",
+    "\u76EE\u5F55\u9009\u62E9\u5668\u4EC5\u684C\u9762\u7AEF\u53EF\u7528": "Folder picker is available in the desktop app only",
+    "\u76EE\u5F55\u9009\u62E9\u5668\u4EC5\u684C\u9762\u7AEF\u53EF\u7528\uFF0C\u6D4F\u89C8\u5668\u4E2D\u8BF7\u624B\u52A8\u8F93\u5165\u7EDD\u5BF9\u8DEF\u5F84\u3002": "The folder picker is available in the desktop app only. Enter an absolute path manually in the browser.",
+    "\u9ED8\u8BA4 https://api.anthropic.com": "Default https://api.anthropic.com",
+    "\u6309\u63A5\u53E3\u4F7F\u7528\u5B98\u65B9\u9ED8\u8BA4\u5730\u5740": "Use the official default for the selected API format",
+    "\u6309\u63A5\u53E3\u81EA\u52A8\u9009\u62E9": "Auto by API format",
+    "\u6309\u5382\u5546\u4F7F\u7528\u5B98\u65B9\u9ED8\u8BA4\u5730\u5740": "Use the selected provider\u2019s official endpoint",
+    "\u6309\u5382\u5546\u81EA\u52A8\u9009\u62E9": "Auto by provider",
+    "\u9ED8\u8BA4 https://api.openai.com": "Default https://api.openai.com",
+    "\u9ED8\u8BA4 https://generativelanguage.googleapis.com": "Default https://generativelanguage.googleapis.com",
+    "\u9ED8\u8BA4 https://api.elevenlabs.io": "Default https://api.elevenlabs.io",
+    "\u9ED8\u8BA4 https://openspeech.bytedance.com": "Default https://openspeech.bytedance.com",
+    "\u9ED8\u8BA4 https://ark.cn-beijing.volces.com/api/v3": "Default https://ark.cn-beijing.volces.com/api/v3",
+    "\u9ED8\u8BA4 https://api-singapore.klingai.com": "Default https://api-singapore.klingai.com",
+    "\u9ED8\u8BA4 https://api.mureka.ai": "Default https://api.mureka.ai",
+    "\u9ED8\u8BA4 https://api.sonilo.com": "Default https://api.sonilo.com",
+    "\u9ED8\u8BA4 https://api.minimaxi.com": "Default https://api.minimaxi.com",
+    "\u9ED8\u8BA4 https://api.atlascloud.ai/api/v1": "Default https://api.atlascloud.ai/api/v1",
+    "\u9ED8\u8BA4 https://api.mistral.ai/v1": "Default https://api.mistral.ai/v1",
+    "\u9ED8\u8BA4 https://api.groq.com/openai/v1": "Default https://api.groq.com/openai/v1",
+    // ── DesignStylePanel ──
+    "\u8BBE\u8BA1\u98CE\u683C": "Design Style",
+    "\u9009\u62E9 MG \u52A8\u753B\u7684\u89C6\u89C9\u98CE\u683C": "Pick a visual style for MG animations",
+    "\u5168\u90E8\u573A\u666F": "All scenarios",
+    "\u65E0": "None",
+    "\u9884\u8BBE": "Presets",
+    "\u6211\u7684\u98CE\u683C": "My styles",
+    "\u914D\u8272": "Colors",
+    "\u4E3B\u8272": "Primary",
+    "\u8F85\u8272": "Secondary",
+    "\u5F3A\u8C03\u8272": "Accent",
+    "\u80CC\u666F": "Background",
+    "\u6587\u5B57": "Text",
+    "\u5B57\u4F53": "Fonts",
+    "\u6807\u9898\u5B57\u4F53": "Heading font",
+    "\u6B63\u6587\u5B57\u4F53": "Body font",
+    "\u54C1\u724C\u6307\u5F15\uFF08\u53EF\u9009\uFF09": "Brand guide (optional)",
+    "\u5DE5\u7A0B\u521B\u4F5C\u6307\u5F15\uFF08\u53EF\u9009\uFF09": "Project editing guide (optional)",
+    "\u5199\u4E0B\u8C03\u8272\u3001\u5B57\u5E55\u3001\u8282\u594F\u3001\u8F6C\u573A\u504F\u597D\u548C\u7981\u7528\u9879\uFF0CAgent \u7F16\u8F91\u65F6\u4F1A\u9075\u5B88\u3002": "Describe color, captions, pacing, transition preferences, and anything the Agent should avoid.",
+    "\u7528\u4E00\u53E5\u8BDD\u63CF\u8FF0\u8FD9\u4E2A\u54C1\u724C\u7684\u89C6\u89C9\u503E\u5411,AI \u751F\u6210\u65F6\u4F1A\u9075\u5B88\u3002": "Describe the brand's visual direction in one sentence; AI generation will follow it.",
+    "\u9884\u89C8": "Preview",
+    "\u6807\u9898\u793A\u4F8B Heading": "Heading Sample",
+    "\u6B63\u6587\u793A\u4F8B:\u8FD9\u6BB5\u6587\u5B57\u6F14\u793A\u6B63\u6587\u5B57\u4F53\u4E0E\u6587\u5B57\u989C\u8272\u7684\u642D\u914D\u6548\u679C\u3002": "Body sample: this text shows the body font paired with the text color.",
+    "\u4E3B\u8272\u6309\u94AE": "Primary button",
+    "\u5F3A\u8C03": "Accent",
+    "\u98CE\u683C\u540D\u79F0": "Style name",
+    "\u98CE\u683C\u8D44\u6599": "Style details",
+    "\u9002\u7528\u573A\u666F\uFF0C\u7528\u9017\u53F7\u5206\u9694": "Scenarios, separated by commas",
+    "\u7F29\u7565\u56FE URL\uFF08\u4EC5\u7528\u4E8E\u98CE\u683C\u9009\u62E9\u5668\uFF09": "Thumbnail URL (style picker only)",
+    "\u4FDD\u5B58\u8D44\u6599": "Save details",
+    "\u6E05\u9664\u7F29\u7565\u56FE": "Clear thumbnail",
+    "\u786E\u5B9A": "OK",
+    "\u53D6\u6D88": "Cancel",
+    "\u6E05\u9664\u98CE\u683C": "Clear style",
+    "\u4FDD\u5B58\u4E3A\u6211\u7684\u98CE\u683C": "Save as my style",
+    "\u5E94\u7528\u5230\u5DE5\u7A0B": "Apply to project",
+    "\u5220\u9664\u6B64\u98CE\u683C": "Delete this style",
+    "\u4E2D\u6587": "Chinese",
+    "\u897F\u6587": "Latin",
+    "\u5982 Inter / \u5F97\u610F\u9ED1": "e.g. Inter / Smiley Sans",
+    "\u4ECE\u6E05\u5355\u9009\u62E9\u5B57\u4F53": "Pick a font from the list",
+    // ── SkinPicker (skin photo official theme name) ──
+    "\u76AE\u80A4": "Skin",
+    "\u77F3\u58A8": "Graphite",
+    "\u58A8\u9ED1": "Midnight",
+    "\u6469\u5361": "Mocha",
+    "\u5317\u6781": "Nord",
+    "\u4E1C\u4EAC\u591C": "Tokyo Night",
+    "\u62FF\u94C1(\u6D45\u8272)": "Latte (Light)",
+    // ── ShortcutsDialog (the action/group name directly uses the catalog’s built-in English label, without entering the dictionary) ──
+    "\u952E\u76D8\u5FEB\u6377\u952E": "Keyboard Shortcuts",
+    "\u70B9\u51FB\u5FEB\u6377\u952E\u53EF\u6539\u7ED1": "Click a shortcut to rebind",
+    "\u5168\u90E8\u91CD\u7F6E": "Reset all",
+    "\u6062\u590D\u9ED8\u8BA4": "Restore default",
+    "\u70B9\u51FB\u6539\u7ED1": "Click to rebind",
+    "\u6309\u4E0B\u6309\u952E\u2026 (Esc)": "Press keys\u2026 (Esc)",
+    "\u5DF2\u88AB\u5360\u7528\uFF1A": "is already used by: ",
+    "\u4ECD\u8981\u7ED1\u5B9A": "Bind anyway",
+    // ── MediaCleanupDialog ──
+    "\u6E05\u7406\u7D20\u6750": "Clean Up Media",
+    "\u5217\u51FA\u6240\u6709\u5DE5\u7A0B\u90FD\u4E0D\u5F15\u7528\u7684\u4E0A\u4F20\u6587\u4EF6": "Uploads not referenced by any project",
+    "\u626B\u63CF\u4E2D\u2026(\u9010\u5DE5\u7A0B\u6536\u96C6\u5F15\u7528)": "Scanning\u2026 (collecting references per project)",
+    "\u6CA1\u6709\u65E0\u4E3B\u7D20\u6750,\u76D8\u4E0A\u5F88\u5E72\u51C0 \u2728": "No orphaned media \u2014 the disk is clean \u2728",
+    "\u5DF2\u987A\u624B\u6E05\u6389 {n} \u4EFD\u5B64\u513F\u5DE5\u7A0B\u6587\u6863(\u6D4B\u8BD5\u6B8B\u7559)": "Also purged {n} orphaned project docs (test leftovers)",
+    "\u626B\u63CF\u5931\u8D25:{msg}": "Scan failed: {msg}",
+    "\u5DF2\u5220 {ok} \u4E2A,{fail} \u4E2A\u5931\u8D25": "Deleted {ok}, {fail} failed",
+    "\u5DF2\u5220 {n} \u4E2A\u6587\u4EF6": "Deleted {n} files",
+    "\u5DF2\u9009 {n} \u4E2A \xB7 {size}": "{n} selected \xB7 {size}",
+    "\u5220\u9664\u4E2D\u2026": "Deleting\u2026",
+    "\u5220\u9664\u6240\u9009": "Delete selected",
+    // External Agent Access Guide (McpGuide)
+    "\u5916\u90E8 Agent \u63A5\u5165 (MCP)": "External agents (MCP)",
+    "OpenChatCut \u66B4\u9732\u4E00\u4E2A Streamable HTTP MCP \u7AEF\u70B9\u3002Claude Code / Codex / Cursor \u7B49\u5916\u90E8 Agent \u63A5\u5165\u540E,\u4E0E\u5185\u7F6E Agent \u5171\u7528\u540C\u4E00\u5957\u7F16\u8F91\u5DE5\u5177,\u53EF\u76F4\u63A5\u8BFB\u5199\u5F53\u524D\u5DE5\u7A0B\u3002": "OpenChatCut exposes a Streamable HTTP MCP endpoint. External agents such as Claude Code, Codex, and Cursor share the same editing tools as the built-in agent and can read and edit the current project directly.",
+    "\u7AEF\u70B9\u5730\u5740": "Endpoint",
+    "\u5185\u7F6E Agent \u4E0E\u5916\u90E8 MCP": "Built-in Agent vs external MCP",
+    "\u5185\u7F6E Agent \u4F1A\u5148\u751F\u6210\u53EF\u9884\u89C8\u7684\u4FEE\u6539\u63D0\u6848\uFF0C\u7531\u4F60\u5E94\u7528\u6216\u62D2\u7EDD\uFF1B\u5916\u90E8 MCP \u4F7F\u7528\u72EC\u7ACB\u7F16\u8F91\u4F1A\u8BDD\uFF0Cmanual \u6A21\u5F0F\u7B49\u5F85\u5BA1\u6838\uFF0Cauto \u6A21\u5F0F\u5728 review \u65F6\u76F4\u63A5\u5E94\u7528\u3002\u4E24\u8005\u90FD\u53EA\u901A\u8FC7 EditorCore \u547D\u4EE4\u4FEE\u6539\u5DE5\u7A0B\u3002": "The built-in Agent creates a previewable proposal for you to apply or reject. External MCP uses an isolated edit session: manual mode waits for review, while auto mode applies during review. Both modify projects only through EditorCore commands.",
+    "\u8FDE\u63A5\u672C\u5730\u6A21\u578B": "Connect a local model",
+    "\u6253\u5F00 \u8BBE\u7F6E \u2192 Agent \u6A21\u578B \u2192 Agent \u5927\u8111 \u2192 OpenAI\uFF0C\u586B\u5199\u672C\u5730\u6216\u517C\u5BB9\u670D\u52A1\u7684 API URL \u548C\u6A21\u578B\uFF1B\u6309\u670D\u52A1\u9009\u62E9 Responses API \u6216 Chat Completions API\uFF0C\u518D\u70B9\u201C\u6D4B\u8BD5\u5E76\u8BFB\u53D6\u6A21\u578B\u201D\u3002\u4EC5\u5728\u670D\u52A1\u8981\u6C42\u65F6\u586B\u5199 API Key\u3002": "Open Settings \u2192 Agent Model \u2192 Agent Brain \u2192 OpenAI, enter the API URL and model for your local or compatible service, choose Responses API or Chat Completions API as required, then click \u201CTest and load models.\u201D Enter an API key only if the service requires one.",
+    "\u590D\u5236\u5230\u526A\u8D34\u677F": "Copy",
+    "\u7F16\u8F91\u914D\u65B9": "Editing recipe",
+    "\u5BFC\u5165\u914D\u65B9": "Import recipe",
+    "\u5BFC\u51FA\u914D\u65B9": "Export recipe",
+    "\u914D\u65B9\u5BFC\u5165\u5931\u8D25": "Could not import recipe",
+    "\u914D\u65B9\u5BFC\u51FA\u5931\u8D25": "Could not export recipe",
+    "\u914D\u65B9\u6587\u4EF6\u8FC7\u5927": "Recipe file is too large",
+    "\u914D\u65B9\u6587\u4EF6\u4E0D\u662F\u6709\u6548\u7684 JSON": "Recipe file is not valid JSON",
+    "\u914D\u65B9\u6587\u4EF6\u7ED3\u6784\u65E0\u6548": "Recipe file structure is invalid",
+    "\u914D\u65B9\u6587\u4EF6\u7248\u672C\u4E0D\u53D7\u652F\u6301": "Recipe file version is not supported",
+    "\u914D\u65B9\u7F3A\u5C11\u98CE\u683C\u5185\u5BB9": "Recipe is missing its style",
+    "\u914D\u65B9\u98CE\u683C\u7ED3\u6784\u65E0\u6548": "Recipe style structure is invalid",
+    "\u914D\u65B9\u5185\u5BB9\u8FC7\u591A": "Recipe contains too many entries",
+    "\u914D\u65B9\u989C\u8272\u7ED3\u6784\u65E0\u6548": "Recipe color structure is invalid",
+    "\u914D\u65B9\u5B57\u4F53\u7ED3\u6784\u65E0\u6548": "Recipe font structure is invalid",
+    "\u914D\u65B9\u540D\u79F0\u65E0\u6548": "Recipe name is invalid",
+    "\u989C\u8272\u89D2\u8272\u65E0\u6548": "Color role is invalid",
+    "\u989C\u8272\u503C\u65E0\u6548": "Color value is invalid",
+    "\u5B57\u4F53\u89D2\u8272\u65E0\u6548": "Font role is invalid",
+    "\u5B57\u4F53\u540D\u79F0\u65E0\u6548": "Font family is invalid",
+    "\u5DE5\u7A0B\u521B\u4F5C\u6307\u5F15\u65E0\u6548": "Project editing guide is invalid",
+    "\u9002\u7528\u573A\u666F\u7ED3\u6784\u65E0\u6548": "Recipe scenarios are invalid",
+    "\u9002\u7528\u573A\u666F\u65E0\u6548": "Recipe scenario is invalid",
+    "\u7F29\u7565\u56FE\u5730\u5740\u65E0\u6548": "Thumbnail URL is invalid",
+    "\u6B63\u5728\u8BFB\u53D6 MCP \u8FDE\u63A5\u4EE4\u724C\u2026": "Loading the MCP connection token\u2026",
+    "\u65E0\u6CD5\u8BFB\u53D6 MCP \u8FDE\u63A5\u4EE4\u724C\uFF0C\u8BF7\u4ECE\u53D7\u4FE1\u4EFB\u7684\u7F16\u8F91\u5668\u7A97\u53E3\u91CD\u8BD5\u3002": "Could not load the MCP connection token. Retry from a trusted editor window.",
+    "MCP \u7AEF\u70B9\u59CB\u7EC8\u8981\u6C42 Bearer \u4EE4\u724C\u3002\u4EE4\u724C\u5728\u9996\u6B21\u542F\u52A8\u65F6\u751F\u6210\u5E76\u4FDD\u5B58\u5728\u672C\u673A\uFF0C\u91CD\u542F\u540E\u4FDD\u6301\u4E0D\u53D8\uFF0C\u914D\u7F6E\u4E00\u6B21\u5373\u53EF\u6301\u7EED\u4F7F\u7528\uFF1BOPENCHATCUT_MCP_TOKEN \u73AF\u5883\u53D8\u91CF\u53EF\u8986\u76D6\u3002\u4EE4\u724C\u53EA\u5728\u5F53\u524D\u53D7\u4FE1\u4EFB\u7F16\u8F91\u5668\u4F1A\u8BDD\u4E2D\u663E\u793A\uFF0C\u4E0D\u5199\u5165\u5DE5\u7A0B\u3001\u804A\u5929\u6216\u6D4F\u89C8\u5668\u5B58\u50A8\u3002": "The MCP endpoint always requires a bearer token. The token is generated on first launch and kept on this machine, so it stays the same across restarts: registering once keeps working; the OPENCHATCUT_MCP_TOKEN environment variable overrides it. The token is shown only in the current trusted editor session and is never written to the project, chat, or browser storage.",
+    "\u8BBE\u7F6E \u2192 \u8FDE\u63A5\u5668 \u2192 \u6DFB\u52A0\u81EA\u5B9A\u4E49\u8FDE\u63A5\u5668,\u7C98\u8D34\u4E0A\u9762\u7684\u7AEF\u70B9\u5730\u5740\u5373\u53EF\u3002": "Settings \u2192 Connectors \u2192 Add custom connector, then paste the endpoint above.",
+    "\u7AEF\u70B9\u9ED8\u8BA4\u4EC5\u76D1\u542C\u672C\u673A;\u5BF9\u5916\u66B4\u9732\u65F6\u8BF7\u914D\u7F6E OPENCHATCUT_MCP_TOKEN \u9274\u6743\u3002\u684C\u9762\u7AEF 5199 \u7AEF\u53E3\u88AB\u5360\u7528\u65F6\u4F1A\u56DE\u9000\u968F\u673A\u7AEF\u53E3,\u4EE5\u542F\u52A8\u65E5\u5FD7\u4E0E\u672C\u9875\u5730\u5740\u4E3A\u51C6\u3002": "The endpoint listens on localhost only by default; configure OPENCHATCUT_MCP_TOKEN before exposing it. If port 5199 is taken, the desktop app falls back to a random port \u2014 trust the startup log and the address shown here.",
+    // Local ASR model management (Settings → 转写 → 本地模型)
+    "\u672C\u5730\u8F6C\u5199": "Local transcription",
+    "\u8282\u62CD\u4E0E\u97F3\u4E50\u5206\u6790": "Beat and music analysis",
+    "\u753B\u9762\u8BED\u4E49\u641C\u7D22": "Visual semantic search",
+    "\u672C\u5730\u6A21\u578B\u6309\u9700\u5B89\u88C5\uFF0C\u7D22\u5F15\u3001\u8F6C\u5199\u548C\u5206\u6790\u90FD\u5728\u672C\u673A\u5B8C\u6210\u3002": "Local models install on demand. Indexing, transcription, and analysis all run on this device.",
+    "\u8282\u62CD\u4E0E\u97F3\u4E50\u5206\u6790\u6A21\u578B": "Beat and music analysis models",
+    "\u753B\u9762\u8BED\u4E49\u641C\u7D22\u6A21\u578B\u5305": "Visual semantic search model pack",
+    "\u6309\u753B\u9762\u5185\u5BB9\u641C\u7D22\u7D20\u6750\u7684\u672C\u5730\u5411\u91CF\u6A21\u578B\uFF08\u7EA6 178MB\uFF09\u3002\u6A21\u578B\u5728\u672C\u673A\u8FD0\u884C\uFF0C\u7D20\u6750\u4E0D\u4F1A\u4E0A\u4F20\u3002": "A local vector model for searching media by visual content (~178 MB). It runs on this device and never uploads your media.",
+    "\u64CD\u4F5C\u5931\u8D25\uFF1A{err}": "Operation failed: {err}",
+    "\u672A\u68C0\u6D4B\u5230\u6A21\u578B\u5305\u670D\u52A1\u3002": "The model-pack service is unavailable.",
+    "\u4E0B\u8F7D\u4E2D\u2026": "Downloading\u2026",
+    "\u5DF2\u5B89\u88C5\u3002\u6253\u5F00\u5A92\u4F53\u6C60 \u2192 \u8BED\u4E49\u641C\u7D22\u9762\u677F\u5373\u53EF\u7D22\u5F15\u7D20\u6750\u5E76\u6309\u753B\u9762\u641C\u7D22\u3002": "Installed. Open Media Pool \u2192 Semantic Search to index media and search by visual content.",
+    "\u4E0B\u8F7D\u4E2D {pct}%": "Downloading {pct}%",
+    "\u4E0B\u8F7D\u5931\u8D25": "Download failed",
+    "\u5DF2\u4E0B\u8F7D": "Downloaded",
+    "\u672A\u4E0B\u8F7D": "Not downloaded",
+    "\u5220\u9664": "Delete",
+    "\u4E0B\u8F7D": "Download",
+    "\u6A21\u578B\u6309\u9700\u4E0B\u8F7D\u5230\u672C\u673A\uFF0C\u4E0D\u968F\u5E94\u7528\u6253\u5305\u3002\u9996\u6B21\u4F7F\u7528\u6216\u4E0B\u8F7D\u6A21\u578B\u65F6\u81EA\u52A8\u52A0\u901F\u4E0B\u8F7D\u3002": "Models are downloaded to this machine on demand \u2014 they are not bundled with the app. Downloads use the accelerated pipeline automatically.",
+    "\u684C\u9762\u539F\u751F\u63A8\u7406\u52A0\u901F": "Native desktop inference acceleration",
+    "\u542F\u7528\u540E\uFF0C\u8F6C\u5199\u3001\u753B\u9762\u8BED\u4E49\u3001\u8282\u62CD\u4E0E\u97F3\u4E50\u8BED\u4E49\u6A21\u578B\u81EA\u52A8\u9009\u62E9 Windows DirectML \u6216 macOS CoreML/\u539F\u751F CPU\uFF1B\u8F6C\u5199\u6A21\u578B\u5728\u7F16\u8F91\u5668\u6253\u5F00\u540E\u540E\u53F0\u9884\u70ED\uFF0C\u5176\u4ED6\u6A21\u578B\u9996\u6B21\u4F7F\u7528\u65F6\u6309\u9700\u52A0\u8F7D\uFF1B\u5931\u8D25\u65F6\u56DE\u9000\u6D4F\u89C8\u5668\u5F15\u64CE\u3002": "When enabled, transcription, visual-semantic, rhythm, and music-semantic models automatically use Windows DirectML or macOS CoreML/native CPU. Transcription preloads after the editor opens; other models load on first use. Failures fall back to the browser engine.",
+    "WebGPU \u8F6C\u5199\u52A0\u901F": "WebGPU transcription acceleration",
+    "\u65E0\u6CD5\u8BFB\u53D6\u6A21\u578B\u5217\u8868\uFF1A{err}": "Cannot load the model list: {err}",
+    "\u9ED8\u8BA4\u6A21\u578B": "Default model",
+    "\u81EA\u52A8\uFF08\u6309\u8BBE\u5907\u5185\u5B58\u9009\u62E9\uFF09": "Auto (by device memory)",
+    "\u9009\u4E2D\u7684\u6A21\u578B\u9700\u5DF2\u4E0B\u8F7D\uFF1B\u672A\u9009\u62E9\u65F6\u6309\u8BBE\u5907\u5185\u5B58\u81EA\u52A8\u6311\u9009\uFF08\u5185\u5B58 \u22656GB \u7528 Small\uFF0C\u5426\u5219 Base\uFF09\u3002": "The selected model must be downloaded first; when unset, the device memory picks automatically (\u22656GB \u2192 Small, otherwise Base).",
+    "Whisper Tiny\uFF08\u7EA6 100MB \xB7 \u6700\u5FEB\uFF09": "Whisper Tiny (~100MB \xB7 fastest)",
+    "Whisper Base\uFF08\u7EA6 80MB \xB7 \u5747\u8861\uFF09": "Whisper Base (~80MB \xB7 balanced)",
+    "Whisper Small\uFF08\u7EA6 250MB \xB7 \u63A8\u8350\uFF09": "Whisper Small (~250MB \xB7 recommended)",
+    "Whisper Medium\uFF08\u7EA6 1.1GB \xB7 \u7CBE\u5EA6\u6700\u9AD8\uFF09": "Whisper Medium (~1.1GB \xB7 highest accuracy)",
+    // Downloadable music intelligence model packs
+    "\u672C\u5730\u667A\u80FD\u6A21\u578B": "Local intelligence models",
+    "\u6A21\u578B\u4E0D\u4F1A\u81EA\u52A8\u5B89\u88C5\u3002\u5B89\u88C5\u540E\uFF0C\u8282\u62CD\u4E0E\u97F3\u4E50\u8BED\u4E49\u5206\u6790\u53EA\u5728\u672C\u673A\u8FD0\u884C\u3002": "Models are never installed automatically. Once installed, beat and music-semantic analysis runs locally.",
+    "\u65E0\u6CD5\u8BFB\u53D6\u6A21\u578B\u5305\u5217\u8868\uFF1A{err}": "Cannot load model packs: {err}",
+    "\u8282\u594F\u5206\u6790\u8F7B\u91CF\u5305": "Rhythm Lite",
+    "\u97F3\u4E50\u8BED\u4E49\u8F7B\u91CF\u5305": "Music Semantics Lite",
+    "\u672C\u5730\u5206\u6790\u8282\u62CD\u3001\u4E0B\u62CD\u3001\u901F\u5EA6\u3001\u62CD\u53F7\u4E0E\u8282\u62CD\u80FD\u91CF\u3002": "Analyze beats, downbeats, tempo, meter, and beat energy locally.",
+    "\u5728\u672C\u673A\u751F\u6210\u97F3\u4E50\u8BED\u4E49\u5411\u91CF\uFF0C\u7528\u4E8E\u68C0\u7D22\u4E0E\u76F8\u4F3C\u5EA6\u5339\u914D\u3002": "Generate music-semantic embeddings locally for search and similarity matching.",
+    "\u8282\u62CD\u5B9A\u4F4D": "Beat tracking",
+    "\u4E0B\u62CD\u5B9A\u4F4D": "Downbeat tracking",
+    "BPM \u4E0E\u62CD\u53F7": "BPM and meter",
+    "\u8282\u62CD\u80FD\u91CF": "Beat energy",
+    "\u97F3\u4E50\u8BED\u4E49\u5411\u91CF": "Music-semantic embeddings",
+    "\u97F3\u4E50\u76F8\u4F3C\u5EA6": "Music similarity",
+    "\u5EFA\u8BAE\u5185\u5B58 {memory}": "Recommended memory {memory}",
+    "\u5B89\u88C5\u4E2D {pct}%\uFF08{done}/{total} \u4E2A\u6587\u4EF6\uFF09": "Installing {pct}% ({done}/{total} files)",
+    "\u5DF2\u5B89\u88C5": "Installed",
+    "\u5B89\u88C5\u4E2D": "Installing",
+    "\u5B89\u88C5\u9519\u8BEF": "Install error",
+    "\u672A\u5B89\u88C5": "Not installed",
+    "\u91CD\u65B0\u5B89\u88C5": "Reinstall",
+    "\u5B89\u88C5": "Install",
+    // ── Storage migration dialog ──
+    "\u6570\u636E\u5B58\u50A8": "Data storage",
+    "\u5F53\u524D\u5B58\u50A8": "Current storage",
+    "SQLite \u6570\u636E\u5E93": "SQLite database",
+    "JSON \u6587\u4EF6\u76EE\u5F55": "JSON file directory",
+    "\u672C\u5730\u6570\u636E\u952E": "Local data entries",
+    "\u8FC1\u79FB\u65F6\u95F4": "Migrated at",
+    "SQLite \u952E\u6570": "SQLite entries",
+    "\u8FC1\u79FB\u5230 SQLite": "Migrate to SQLite",
+    "\u8FC1\u79FB\u4E2D\u2026": "Migrating\u2026",
+    "\u8FC1\u79FB\u5931\u8D25": "Migration failed",
+    "\u8FC1\u79FB\u5C1A\u672A\u5B8C\u6210\uFF0C\u4ECD\u5728\u4F7F\u7528 JSON \u6587\u4EF6\u76EE\u5F55": "Migration is not complete; the JSON file directory remains active",
+    "\u5DF2\u8FC1\u79FB {imported} \u4E2A\u6570\u636E\u952E\uFF0C\u8DF3\u8FC7 {skipped} \u4E2A": "Migrated {imported} entries, skipped {skipped}",
+    "\uFF0C\u4ECA\u540E\u9879\u76EE\u5C06\u9ED8\u8BA4\u4F7F\u7528 SQLite \u5B58\u50A8\u5DE5\u7A0B\u6570\u636E": ", and new projects will now use SQLite by default",
+    "\u8FC1\u79FB\u540E\uFF0C\u5DE5\u7A0B\u6570\u636E\u4FDD\u5B58\u5230\u5355\u4E00 SQLite \u6570\u636E\u5E93\u6587\u4EF6\uFF1A\u5199\u5165\u66F4\u53EF\u9760\uFF08\u4E8B\u52A1\uFF09\u3001\u52A0\u8F7D\u66F4\u5FEB\u3001\u652F\u6301\u5168\u6587\u641C\u7D22\u3002\u539F\u59CB JSON \u6587\u4EF6\u5C06\u3010\u53EA\u8BFB\u4FDD\u7559\u3011\uFF0C\u65E7\u7248\u672C\u3001\u56DE\u6EDA\u4E0E\u6570\u636E\u6551\u63F4\u59CB\u7EC8\u53EF\u7528\u3002": "After migration, project data lives in a single SQLite database: transactional writes, faster loads and full-text search. The original JSON files stay read-only, so older versions, rollbacks and data rescue always work.",
+    "\u8FC1\u79FB\u540E\u65B0\u7F16\u8F91\u5199\u5165 SQLite\uFF1B\u5982\u9700\u56DE\u6EDA\u5230\u65E7\u7248\u672C\uFF0C\u8FC1\u79FB\u540E\u65B0\u589E\u7684\u7F16\u8F91\u4E0D\u4F1A\u51FA\u73B0\u5728\u65E7\u7248\u672C\u4E2D\u3002": "New edits go to SQLite after migration; if you roll back to an older version, edits made after migration will not appear there.",
+    "\u53EF\u5C06\u5DE5\u7A0B\u6570\u636E\u8FC1\u79FB\u5230 SQLite\uFF1A\u5199\u5165\u66F4\u53EF\u9760\u3001\u52A0\u8F7D\u66F4\u5FEB\u3001\u652F\u6301\u5168\u6587\u641C\u7D22\u3002\u539F\u59CB JSON \u6587\u4EF6\u53EA\u8BFB\u4FDD\u7559\uFF0C\u968F\u65F6\u53EF\u56DE\u6EDA\u3002": "Migrate project data to SQLite: more reliable writes, faster loading, full-text search. Original JSON files stay read-only, so you can always roll back.",
+    "\u5FFD\u7565": "Dismiss",
+    "\u4E0D\u63CF\u8FF0\u56FE\u7247\uFF0C\u4E00\u5F8B\u5265\u79BB\u3002": "Do not describe images; always strip them.",
+    "\u4E3B\u6A21\u578B\u4E0D\u652F\u6301\u56FE\u7247\u65F6\u7EF4\u6301\u73B0\u72B6\uFF08\u56FE\u7247\u5265\u79BB\u4E3A\u6587\u672C\uFF09\u3002": "Keep current behavior when the main model cannot see images (images stripped to text).",
+    "\u5382\u5546\uFF08\u5DF2\u914D\u7F6E API Key\uFF09": "Provider (API key configured)",
+    "\u56FE\u7247\u4E0E\u65F6\u95F4\u7EBF\u5E27\u7531\u6240\u9009\u89C6\u89C9\u6A21\u578B\u7406\u89E3\u540E\u4EE5\u6587\u672C\u6CE8\u5165\u3002": "Images and timeline frames are understood by the selected vision model and injected as text.",
+    "\u56FE\u7247\u4F1A\u53D1\u9001\u7ED9\u6240\u9009\u89C6\u89C9\u6A21\u578B\u5382\u5546\u7528\u4E8E\u63CF\u8FF0\uFF1B\u89C6\u89C9\u8C03\u7528\u5931\u8D25\u65F6\u81EA\u52A8\u56DE\u9000\u4E3A\u5265\u79BB\u6587\u672C\uFF0C\u4E0D\u963B\u585E\u5BF9\u8BDD\u3002": "Images are sent to the selected vision provider for description; on vision failure it falls back to stripping text and never blocks the conversation.",
+    "\u57FA\u5E95\u6A21\u578B\u4E0D\u652F\u6301\u56FE\u7247\u8F93\u5165\u65F6\uFF08\u5982 DeepSeek \u7CFB\uFF09\uFF0C\u56FE\u7247\u7531\u6240\u9009\u89C6\u89C9\u6A21\u578B\u7406\u89E3\u540E\u4EE5\u6587\u672C\u6CE8\u5165\u3002": "When the base model cannot accept images (e.g. DeepSeek family), the chosen vision model understands them and injects text.",
+    "\u5DE5\u7A0B\u6570\u636E\u5B58\u50A8\u65B9\u5F0F": "Project data storage",
+    "\u5DF2\u6307\u5B9A": "Custom",
+    "\u5DF2\u7981\u7528": "Disabled",
+    "\u6307\u5B9A\u89C6\u89C9\u6A21\u578B": "Use a specific vision model",
+    "\u65E0\u53EF\u7528\u5382\u5546\uFF08\u8BF7\u5148\u914D\u7F6E API Key\uFF09": "No provider available (configure an API key first)",
+    "\u7981\u7528": "Disable",
+    "\u89C6\u89C9\u6A21\u578B": "Vision model",
+    "\u89C6\u89C9\u7406\u89E3": "Vision understanding",
+    "\u8DDF\u968F\u4E3B\u6A21\u578B": "Follow main model",
+    "\u6E05\u7406\u65E7 JSON \u6570\u636E\uFF08{n} \u4E2A\u6587\u4EF6\uFF09": "Clean up old JSON data ({n} files)",
+    "\u6211\u786E\u8BA4\u5DF2\u8FC1\u79FB\u5B8C\u6210\uFF0C\u4E14\u4E0D\u9700\u8981\u56DE\u6EDA\u5230\u65E7\u7248\u672C\uFF08\u5220\u9664\u540E\u65E7\u7248\u672C\u8F6F\u4EF6\u5C06\u770B\u5230\u7A7A\u6570\u636E\uFF09": "I confirm the migration is complete and I do not need to roll back to the old version (old versions will see empty data after deletion)",
+    "\u786E\u8BA4\u6E05\u7406": "Confirm cleanup",
+    "\u6E05\u7406\u4E2D\u2026": "Cleaning up\u2026",
+    "\u5DF2\u6E05\u7406 {removed} \u4E2A\u65E7 JSON \u6587\u4EF6": "Removed {removed} old JSON files",
+    "\u5DE5\u7A0B\u5B58\u50A8\u76EE\u5F55": "Project storage folder",
+    "\u5E94\u7528\u9ED8\u8BA4\u6570\u636E\u76EE\u5F55": "Default app data folder",
+    "\u5DE5\u7A0B\u4E0E\u7D20\u6750\u7684\u672C\u5730\u4FDD\u5B58\u76EE\u5F55\uFF0C\u4E0E\u53EF\u9009\u7684 R2 \u4E91\u5907\u4EFD\u3002": "Where projects and media are stored locally, plus optional R2 cloud backup.",
+    "\u5DE5\u7A0B\u3001\u5386\u53F2\u7248\u672C\u4E0E\u7D20\u6750\u7684\u5B58\u653E\u4F4D\u7F6E\u3002\u9ED8\u8BA4\u653E\u5728\u5E94\u7528\u6570\u636E\u76EE\u5F55\u91CC\uFF1B\u6539\u5230\u4F60\u81EA\u5DF1\u7684\u76EE\u5F55\uFF08\u5916\u7F6E\u786C\u76D8\u3001\u540C\u6B65\u76D8\uFF09\u540E\uFF0C\u5378\u8F7D\u6216\u91CD\u88C5\u5E94\u7528\u90FD\u4E0D\u4F1A\u52A8\u5230\u4F5C\u54C1\u3002\u4FDD\u5B58\u65F6\u4F1A\u628A\u73B0\u6709\u6570\u636E\u590D\u5236\u5230\u65B0\u76EE\u5F55\uFF08\u539F\u76EE\u5F55\u4FDD\u7559\u4E0D\u5220\uFF09\uFF0C\u91CD\u542F\u5E94\u7528\u540E\u751F\u6548\u3002": "Where projects, version history and media are kept. Defaults to the app data folder; point it at a folder of your own (external drive, synced folder) and uninstalling or reinstalling the app never touches your work. Saving copies the existing data to the new folder (the old one is kept, not deleted); takes effect after a restart.",
+    "\u684C\u9762\u7AEF\u70B9\u51FB\u201C\u9009\u62E9\u76EE\u5F55\u201D\uFF1B\u4E5F\u53EF\u624B\u52A8\u8F93\u5165\u7EDD\u5BF9\u8DEF\u5F84\uFF08\u53EF\u7528 ~/ \u5F00\u5934\uFF09\u3002\u6E05\u9664\u540E\u56DE\u5230\u9ED8\u8BA4\u76EE\u5F55\u3002": 'On desktop, click "Choose folder"; you can also type an absolute path (~/ accepted). Clear it to return to the default folder.',
+    "\u5DF2\u4FDD\u5B58 \xB7 \u91CD\u542F\u5E94\u7528\u540E\u65B0\u7684\u5DE5\u7A0B\u5B58\u50A8\u76EE\u5F55\u624D\u4F1A\u751F\u6548": "Saved \xB7 the new project storage folder takes effect after a restart",
+    "\u8BE5\u6A21\u578B\u4E0D\u5728\u5185\u7F6E\u76EE\u5F55\uFF0C\u4EE5\u4E0A\u6570\u503C\u4E3A\u4F30\u7B97\uFF08\u4E0A\u4E0B\u6587 {context} / \u8F93\u51FA {output}\uFF09\u3002\u82E5\u4E0E\u5B9E\u9645\u4E0D\u7B26\uFF0C\u70B9\u300C\u5C55\u5F00\u300D\u624B\u52A8\u4FEE\u6539\u3002": "This model is not in the built-in catalog, so these values are estimates (context {context} / output {output}). If they do not match the real model, expand and adjust them manually."
+  };
+
+  // third_party/openchatcut-card/src/i18n/dict/en/timeline.ts
+  init_define_import_meta_env();
+  var timeline_default = {
+    // ── Timeline.tsx ──
+    "\u8BE5\u8F68\u9053\u8FD8\u6CA1\u6709\u53EF\u7528\u6587\u5B57\u7A3F": "This track has no usable transcript yet",
+    "\u5BFC\u51FA MG \u52A8\u753B\u4E2D\uFF08ProRes 4444\uFF09\u2026": "Exporting MG animation (ProRes 4444)\u2026",
+    "\u5BFC\u51FA\u5931\u8D25": "Export failed",
+    "\u8F6C\u4E3A\u89C6\u9891\u4E2D\u2026": "Converting to video\u2026",
+    "\u8F6C\u6362\u5931\u8D25": "Conversion failed",
+    "\u9009\u62E9\u6A21\u5F0F\uFF1A\u70B9\u7247\u6BB5\u5F15\u7528 \xB7 \u62D6\u8FC7\u6807\u5C3A/\u7A7A\u767D\u9009\u65F6\u95F4\u6BB5 \xB7 \u5355\u51FB\u6807\u5C3A\u6253\u65F6\u95F4\u70B9 \u2014 \u5F15\u7528\u4F1A\u52A0\u8FDB\u804A\u5929\u8F93\u5165\u6846": "Selection mode: click a clip for an item reference \xB7 drag across the ruler/empty space for a time range \xB7 click the ruler for a timepoint \u2014 references are added to the chat input",
+    "Ctrl/\u2318+\u6EDA\u8F6E \u7F29\u653E\u65F6\u95F4\u8F74 \xB7 Alt+\u6EDA\u8F6E \u7F29\u653E\u8F68\u9053\u9AD8\u5EA6": "Ctrl/\u2318+wheel to zoom the timeline \xB7 Alt+wheel to zoom track height",
+    "\u89C6": "V",
+    "\u97F3": "A",
+    "\u5B57": "C",
+    // ── TimelineToolbar.tsx ──
+    "\u65B0\u5EFA\u5E8F\u5217": "New sequence",
+    "\u65B0\u5EFA\u8F68\u9053": "New track",
+    "\u89C6\u9891\u8F68\u9053": "Video track",
+    "\u97F3\u9891 / \u97F3\u4E50\u8F68\u9053": "Audio / music track",
+    "\u5B57\u5E55\u8F68\u9053": "Caption track",
+    "\u8BF7\u5148\u65B0\u5EFA\u5B57\u5E55\u8F68\u9053": "Create a caption track first",
+    "\u5DF2\u5B58\u5728": "Exists",
+    "\u5B57\u5E55\u8F68\u9053\u4E3A\u7A7A": "Caption track is empty",
+    "\u62D6\u52A8\u8C03\u6574\u5B57\u5E55\u5F00\u59CB\u65F6\u95F4": "Drag to adjust caption start",
+    "\u62D6\u52A8\u8C03\u6574\u5B57\u5E55\u7ED3\u675F\u65F6\u95F4": "Drag to adjust caption end",
+    "\u9009\u62E9\u6A21\u5F0F (V)\uFF1A\u62D6\u52A8\u79FB\u52A8 / \u88C1\u526A\u9996\u5C3E": "Selection mode (V): drag to move / trim edges",
+    "\u4FEE\u526A\u6A21\u5F0F (N)\uFF1A\u88C1\u526A\u7247\u6BB5\u8FB9\u7F18\uFF0C\u540E\u7EED\u7247\u6BB5\u81EA\u52A8\u8DDF\u968F\u5408\u7F1D\uFF08\u6CE2\u7EB9\uFF09": "Trim mode (N): trim clip edges; later clips follow to close the gap (ripple)",
+    "\u6BD4\u7387\u62C9\u4F38\uFF1A\u62D6\u52A8\u7247\u6BB5\u9996\u5C3E\uFF0C\u4FDD\u6301\u6E90\u533A\u95F4\u5E76\u6539\u53D8\u64AD\u653E\u901F\u5EA6": "Rate Stretch: drag either clip edge to preserve the source range and change playback speed",
+    "\u9000\u51FA\u6BD4\u7387\u62C9\u4F38\uFF0C\u8FD4\u56DE\u9009\u62E9\u6A21\u5F0F": "Exit Rate Stretch and return to Selection mode",
+    "\u5200\u7247\u6A21\u5F0F (B)\uFF1A\u70B9\u51FB\u7247\u6BB5\u5728\u8BE5\u5904\u5207\u5206": "Blade mode (B): click a clip to split it there",
+    "\u94A2\u7B14\u6A21\u5F0F (P)\uFF1A\u5728\u9009\u4E2D\u7247\u6BB5\u4E0A\u70B9\u51FB\u7ED8\u5236\u5173\u952E\u5E27\uFF08\u89C6\u89C9\u7247\u6BB5=\u900F\u660E\u5EA6\uFF0C\u97F3\u9891\u7247\u6BB5=\u97F3\u91CF\uFF1B\u7EB5\u5411=\u503C\uFF0C\u62D6\u70B9\u6539\u5E27/\u503C\uFF0C\u53F3\u952E\u5220\u70B9\uFF09": "Pen mode (P): click the selected clip to draw keyframes (visual clips = opacity, audio clips = volume; vertical = value; drag a point to change frame/value, right-click to delete)",
+    "\u5728\u64AD\u653E\u5934\u5207\u5206\u9009\u4E2D\u7247\u6BB5 (C)": "Split the selected clip at the playhead (C)",
+    "\u63D2\u5165\u843D\u8F68": "Insert placement",
+    "\u8986\u76D6\u843D\u8F68": "Overwrite placement",
+    "\u68C0\u6D4B\u9009\u4E2D\u7247\u6BB5\u7684\u573A\u666F\u5207\u70B9": "Detect scene changes in the selected clip",
+    "\u9009\u62E9\u4E00\u4E2A\u89C6\u9891\u7247\u6BB5\u540E\u8FDB\u884C\u573A\u666F\u68C0\u6D4B": "Select a video clip to detect scene changes",
+    "\u8DDF\u8E2A\u9009\u4E2D\u89C6\u9891\u4E2D\u7684\u76EE\u6807\uFF08\u5B9E\u9A8C\u529F\u80FD\uFF09": "Track a target in the selected video (experimental)",
+    "\u9009\u62E9\u4E00\u4E2A\u672C\u673A\u89C6\u9891\u7247\u6BB5\u540E\u8FDB\u884C\u8FD0\u52A8\u8DDF\u8E2A": "Select a local video clip to use motion tracking",
+    "\u78C1\u6027\u5438\u9644\uFF1A\u5F00 (S)": "Snapping: on (S)",
+    "\u78C1\u6027\u5438\u9644\uFF1A\u5173 (S)": "Snapping: off (S)",
+    "\u63D2\u5165\u843D\u8F68\uFF1A\u5E93\u7D20\u6750/\u6A21\u677F\u62D6\u5165\u65F6\u628A\u540E\u7EED\u7247\u6BB5\u540E\u63A8\uFF08\u6CE2\u7EB9\u63D2\u5165\uFF09": "Insert placement: dropped library media/templates push later clips back (ripple insert)",
+    "\u8986\u76D6\u843D\u8F68\uFF1A\u5E93\u7D20\u6750/\u6A21\u677F\u6309\u5E27\u4F4D\u53E0\u653E\uFF0C\u4E0D\u63A8\u540E\u7EED\u7247\u6BB5\uFF08\u9ED8\u8BA4\uFF09": "Overwrite placement: library media/templates land at the frame position without pushing later clips (default)",
+    "\u25CF \u5F55\u97F3\u4E2D\uFF0C\u70B9\u51FB\u505C\u6B62": "\u25CF Recording, click to stop",
+    "\u5F55\u97F3\u5931\u8D25\uFF1A{error}": "Recording failed: {error}",
+    "\u5F55\u5236\u65C1\u767D\uFF08\u9EA6\u514B\u98CE \u2192 \u97F3\u9891\u8F68\uFF09": "Record voiceover (microphone \u2192 audio track)",
+    "\u5F55\u97F3\u4E2D": "Recording",
+    "\u6682\u505C (\u7A7A\u683C)": "Pause (Space)",
+    "\u64AD\u653E (\u7A7A\u683C)": "Play (Space)",
+    "\u7F29\u5C0F\u65F6\u95F4\u8F74 (\u2318\u2212)": "Zoom out timeline (\u2318\u2212)",
+    "\u7F29\u653E\u65F6\u95F4\u8F74": "Zoom timeline",
+    "\u653E\u5927\u65F6\u95F4\u8F74 (\u2318\uFF0B)": "Zoom in timeline (\u2318\uFF0B)",
+    "\u9002\u914D\u89C6\u56FE (\u21E7Z)": "Fit to view (\u21E7Z)",
+    "\u753B\u5E45\u6BD4\u4F8B": "Aspect ratio",
+    "\u5185\u5BB9\u9002\u914D": "Content fit",
+    "\u7559\u8FB9": "Letterbox",
+    "\u88C1\u5207": "Crop",
+    "\u5B57\u5E55\u663E\u793A": "Captions",
+    "\u5B57\u5E55\u663E\u793A\uFF08\u5B57\u5E55\u8F68\u6682\u65E0\u5185\u5BB9\uFF1B\u753B\u9762\u4E0A\u7684\u6587\u5B57\u7D20\u6750\u4E0D\u5C5E\u4E8E\u5B57\u5E55\u8F68\uFF0C\u8F6C\u5199\u6216\u8BA9 Agent \u751F\u6210\u540E\u5373\u53EF\u663E\u793A\uFF09": "Captions (no caption-track data yet \u2014 on-screen text clips are not captions; transcribe or ask the Agent to generate them)",
+    "\u5F00\u542F": "On",
+    "\u672A\u5F00\u542F": "Off",
+    "\u5173\u95ED": "Close",
+    "\u5168\u5C4F\u9884\u89C8": "Fullscreen preview",
+    // ── SceneDetectionDialog.tsx ──
+    "\u573A\u666F\u68C0\u6D4B": "Scene detection",
+    "\u672C\u673A\u5206\u6790\uFF0C\u4E0D\u4E0A\u4F20\u7D20\u6750": "Analyzed locally \u2014 media is not uploaded",
+    "\u68C0\u6D4B\u7075\u654F\u5EA6": "Detection sensitivity",
+    "\u6570\u503C\u8D8A\u4F4E\uFF0C\u68C0\u6D4B\u5230\u7684\u5207\u70B9\u8D8A\u591A": "Lower values detect more scene changes",
+    "\u6700\u77ED\u573A\u666F\u95F4\u9694": "Minimum scene interval",
+    "\u6700\u591A\u5207\u70B9": "Maximum cuts",
+    "\u7B49\u5F85\u68C0\u6D4B": "Waiting",
+    "\u5206\u6790\u7D20\u6750\u4FE1\u606F": "Inspecting media",
+    "\u68C0\u6D4B\u573A\u666F\u53D8\u5316": "Detecting scene changes",
+    "\u6574\u7406\u68C0\u6D4B\u7ED3\u679C": "Preparing results",
+    "\u68C0\u6D4B\u5B8C\u6210": "Detection complete",
+    "\u68C0\u6D4B\u5931\u8D25": "Detection failed",
+    "\u5DF2\u53D6\u6D88": "Cancelled",
+    "\u5C1A\u672A\u5F00\u59CB": "Not started",
+    "\u5DF2\u5206\u6790\u5230 {time}": "Analyzed through {time}",
+    "\u53D6\u6D88\u68C0\u6D4B": "Cancel detection",
+    "\u91CD\u65B0\u68C0\u6D4B": "Run again",
+    "\u5F00\u59CB\u68C0\u6D4B": "Start detection",
+    "\u573A\u666F\u68C0\u6D4B\u53EA\u652F\u6301\u5DF2\u7ECF\u4FDD\u5B58\u5230\u672C\u673A\u7D20\u6750\u5E93\u7684\u89C6\u9891": "Scene detection requires a video saved in the local media library",
+    "\u5F53\u524D\u8F68\u9053\u5DF2\u9501\u5B9A\uFF0C\u65E0\u6CD5\u5E94\u7528\u573A\u666F\u68C0\u6D4B\u7ED3\u679C": "The current track is locked, so scene detection results cannot be applied",
+    "\u5207\u70B9\u8BC1\u636E": "Cut evidence",
+    "\u68C0\u6D4B\u5230 {all} \u4E2A\u5207\u70B9\uFF0C\u5F53\u524D\u7247\u6BB5\u53EF\u5E94\u7528 {mapped} \u4E2A": "{all} cuts detected; {mapped} can be applied to the current clip",
+    "\u68C0\u6D4B\u5B8C\u6210\u540E\u4F1A\u663E\u793A\u5207\u70B9\u524D\u540E\u7684\u753B\u9762\u5BF9\u6BD4": "Before-and-after frame evidence will appear when detection completes",
+    "\u6B63\u5728\u8BFB\u53D6\u753B\u9762\u53D8\u5316\u2026": "Analyzing visual changes\u2026",
+    "\u8C03\u6574\u53C2\u6570\u540E\u5F00\u59CB\u68C0\u6D4B": "Adjust the settings, then start detection",
+    "\u6CA1\u6709\u53D1\u73B0\u6EE1\u8DB3\u6761\u4EF6\u7684\u573A\u666F\u5207\u70B9": "No scene changes matched these settings",
+    "\u786C\u5207": "Cut",
+    "\u6E10\u53D8": "Transition",
+    "\u5207\u70B9\u524D\u753B\u9762": "Frame before the cut",
+    "\u5207\u70B9\u540E\u753B\u9762": "Frame after the cut",
+    "\u4E4B\u524D": "Before",
+    "\u4E4B\u540E": "After",
+    "\u4E0D\u5728\u5F53\u524D\u88C1\u5207\u8303\u56F4": "Outside the current trim range",
+    "\u5DF2\u6DFB\u52A0\u573A\u666F\u6807\u8BB0": "Scene markers added",
+    "\u5DF2\u6309\u573A\u666F\u5207\u5206\u7247\u6BB5": "Clip split at scene changes",
+    "\u8F68\u9053\u5DF2\u9501\u5B9A": "Track locked",
+    "\u6DFB\u52A0\u573A\u666F\u6807\u8BB0": "Add scene markers",
+    "\u6309\u573A\u666F\u5207\u5206": "Split at scene changes",
+    // ── MotionTrackingDialog.tsx ──
+    "\u8FD0\u52A8\u8DDF\u8E2A": "Motion tracking",
+    "\u5B9E\u9A8C\u529F\u80FD": "Experimental",
+    "\u5728\u8D77\u59CB\u753B\u9762\u62D6\u62FD\u6846\u9009\u7EB9\u7406\u6E05\u6670\u7684\u76EE\u6807\uFF1B\u6309\u4F4F Ctrl/\u2318 \u6EDA\u8F6E\u53EF\u7F29\u653E\u9884\u89C8\u3002\u5206\u6790\u540E\u8F68\u8FF9\u4F1A\u663E\u793A\u5728\u753B\u9762\u4E0A\u3002": "Drag around a clearly textured target in the first frame. Hold Ctrl/\u2318 and scroll to zoom the preview. Its path appears after analysis.",
+    "\u5E94\u7528\u65B9\u5F0F": "Apply mode",
+    "\u7A33\u5B9A\u6240\u9009\u89C6\u9891\u753B\u9762": "Stabilize the selected video",
+    "\u8BA9\u300C{name}\u300D\u8DDF\u968F\u76EE\u6807": "Make \u201C{name}\u201D follow the target",
+    "\u6700\u4F4E\u7F6E\u4FE1\u5EA6": "Minimum confidence",
+    "\u6B63\u5728\u8DDF\u8E2A\u753B\u9762\u2026": "Tracking frames\u2026",
+    "\u8DDF\u8E2A\u5206\u6790\u5B8C\u6210": "Tracking complete",
+    "\u7B49\u5F85\u6846\u9009\u76EE\u6807": "Waiting for target selection",
+    "{n} \u4E2A\u6709\u6548\u8DDF\u8E2A\u70B9": "{n} valid tracking points",
+    "\u5E73\u5747\u7F6E\u4FE1\u5EA6 {value}": "Average confidence {value}",
+    "\u76EE\u6807\u8FDE\u7EED\u4E22\u5931\uFF0C\u5DF2\u63D0\u524D\u505C\u6B62\uFF1B\u4F4E\u7F6E\u4FE1\u5EA6\u5E27\u4E0D\u4F1A\u5199\u5165\u5173\u952E\u5E27\u3002": "The target was repeatedly lost, so tracking stopped early. Low-confidence frames will not become keyframes.",
+    "\u76EE\u6807\u8F68\u9053\u5DF2\u9501\u5B9A": "The target track is locked",
+    "\u5E94\u7528\u540E\u4F1A\u66FF\u6362\u76EE\u6807\u73B0\u6709\u7684 X/Y \u5173\u952E\u5E27\uFF1B\u53EF\u5728\u201C\u53D8\u6362\u201D\u4E2D\u7EE7\u7EED\u624B\u52A8\u4FEE\u6B63\u3002": "Applying replaces the target\u2019s existing X/Y keyframes. You can refine them manually under Transform.",
+    "\u5DF2\u5E94\u7528\uFF1B\u4E00\u6B21\u64A4\u9500\u53EF\u8FD8\u539F\u5168\u90E8\u8DDF\u8E2A\u5173\u952E\u5E27": "Applied. One undo restores all previous tracking keyframes.",
+    "\u53D6\u6D88\u8DDF\u8E2A": "Cancel tracking",
+    "\u91CD\u65B0\u5206\u6790": "Analyze again",
+    "\u5F00\u59CB\u5206\u6790": "Start analysis",
+    "\u5E94\u7528\u5173\u952E\u5E27": "Apply keyframes",
+    "\u65E0\u6CD5\u8BFB\u53D6\u6240\u9009\u89C6\u9891": "Could not read the selected video",
+    "\u8BFB\u53D6\u89C6\u9891\u5E27\u8D85\u65F6": "Timed out while reading video frames",
+    "\u6846\u9009\u533A\u57DF\u7F3A\u5C11\u7EB9\u7406\uFF0C\u8BF7\u9009\u62E9\u8FB9\u7F18\u548C\u7EC6\u8282\u66F4\u660E\u663E\u7684\u76EE\u6807": "The selected area lacks texture. Choose a target with clearer edges and detail.",
+    "\u6846\u9009\u533A\u57DF\u592A\u5C0F\uFF0C\u8BF7\u91CD\u65B0\u6846\u9009": "The selected area is too small. Draw a larger box.",
+    "\u6709\u6548\u8DDF\u8E2A\u70B9\u4E0E\u76EE\u6807\u7247\u6BB5\u6CA1\u6709\u8DB3\u591F\u7684\u91CD\u53E0\u8303\u56F4": "The valid tracking points do not overlap the target clip long enough",
+    // ── TrackHead.tsx ──
+    "{name}\uFF08{id}\uFF09": "{name} ({id})",
+    "\u4E3B\u8F68\uFF08\u95EA\u907F\uFF09": "Anchor (ducking)",
+    "\u8DDF\u968F\uFF08\u95EA\u907F\uFF09": "Follower (ducking)",
+    "\u4E3B\u8F68": "Anchor",
+    "\u8DDF\u968F": "Follower",
+    "\u663E\u793A\u8F68\u9053": "Show track",
+    "\u9690\u85CF\u8F68\u9053": "Hide track",
+    "\u53D6\u6D88\u9759\u97F3": "Unmute",
+    "\u9759\u97F3\u8F68\u9053": "Mute track",
+    "\u8F68\u9053\u5DF2\u9759\u97F3": "Track muted",
+    "\u89E3\u9501\u8F68\u9053": "Unlock track",
+    "\u91CD\u547D\u540D\u8F68\u9053": "Rename track",
+    "\u8F68\u9053\u540D\u79F0\uFF08\u7559\u7A7A\u6062\u590D\u9ED8\u8BA4\uFF09": "Track name (leave empty to reset to default)",
+    "\u97F3\u4E50": "Music",
+    "\u9501\u5B9A\u8F68\u9053\uFF08\u7981\u6B62\u79FB\u52A8 / \u88C1\u526A / \u5220\u9664 / \u843D\u8F68\uFF09": "Lock track (no moving / trimming / deleting / dropping)",
+    "\u5173\u95ED\u5B57\u5E55": "Hide captions",
+    "\u5F00\u542F\u5B57\u5E55": "Show captions",
+    "\u5B57\u5E55\u6837\u5F0F\u4E0E\u7FFB\u8BD1": "Caption style & translation",
+    "\u81EA\u52A8\u95EA\u907F\uFF08\u6DF7\u97F3\u89D2\u8272\uFF1A\u4E3B\u8F68\u8BF4\u8BDD / \u8DDF\u968F\u80CC\u666F\u4E50\uFF09": "Auto-ducking (mix roles: anchor speech / follower music)",
+    "\u5220\u9664\u8F68\u9053": "Delete track",
+    "\u81F3\u5C11\u4FDD\u7559\u4E00\u6761\u89C6\u9891\u8F68\u9053": "Keep at least one video track",
+    "\u8BF7\u5148\u89E3\u9501\u8F68\u9053": "Unlock the track first",
+    "\u5220\u9664\u8F68\u9053\u4F1A\u540C\u65F6\u5220\u9664\u5176\u4E2D\u7684\u7247\u6BB5\u3001\u5B57\u5E55\u548C\u8F6C\u573A\uFF0C\u786E\u8BA4\u7EE7\u7EED\u5417\uFF1F": "Deleting this track also deletes its clips, captions, and transitions. Continue?",
+    "\u81EA\u52A8\u95EA\u907F \xB7 \u6DF7\u97F3\u89D2\u8272": "Auto-ducking \xB7 Mix role",
+    "\u4E0D\u53C2\u4E0E\u81EA\u52A8\u95EA\u907F": "Not part of auto-ducking",
+    "\u4E3B\u8F68 \xB7 \u8BF4\u8BDD": "Anchor \xB7 Speech",
+    "\u8BF4\u8BDD\u65F6\u89E6\u53D1\u5176\u5B83\u8F68\u95EA\u907F": "Speech ducks the other tracks",
+    "\u8DDF\u968F \xB7 \u80CC\u666F\u97F3\u4E50": "Follower \xB7 Background music",
+    "\u4E3B\u8F68\u8BF4\u8BDD\u65F6\u81EA\u52A8\u538B\u4F4E": "Automatically lowered while the anchor speaks",
+    "\u95EA\u907F\u5F3A\u5EA6\uFF08dB\uFF09": "Duck depth (dB)",
+    // ── TrackLane.tsx ──
+    "\u7279\u6548\xD7{n}": "FX \xD7{n}",
+    "\u7279\u6548": "Effects",
+    "\u7F29\u653E": "Zoom",
+    "\u7F29\u653E \xB7 {name}": "Zoom \xB7 {name}",
+    "\u5173\u952E\u5E27\u7F29\u653E": "Keyframe zoom",
+    "\u4EBA\u58F0": "Voice",
+    "\u5DF2\u5E94\u7528\u4EBA\u58F0\u9694\u79BB": "Voice isolation applied",
+    "\u5165\u573A\u8F6C\u573A \xB7 {name}": "Incoming transition \xB7 {name}",
+    "\u900F\u660E\u5EA6 {pct}% @ {sec}s \u2014 \u62D6\u52A8\u6539\u5E27/\u503C \xB7 \u53F3\u952E\u5220\u9664": "Opacity {pct}% @ {sec}s \u2014 drag to change frame/value \xB7 right-click to delete",
+    "\u97F3\u91CF {pct}% @ {sec}s \u2014 \u62D6\u52A8\u6539\u5E27/\u503C \xB7 \u53F3\u952E\u5220\u9664": "Volume {pct}% @ {sec}s \u2014 drag to change frame/value \xB7 right-click to delete",
+    // ── ClipContextMenu.tsx ──
+    "AI \u591A\u673A\u4F4D\u540C\u6B65": "AI multicam sync",
+    "\u590D\u5236": "Duplicate",
+    "\u5207\u5206": "Split",
+    "\u5DF2\u5E94\u7528\u6548\u679C": "Applied effects",
+    "\u5DF2\u5E94\u7528\u6548\u679C\uFF08{n}\uFF09": "Applied effects ({n})",
+    "\u70B9\u51FB\u79FB\u9664": "Click to remove",
+    "\u590D\u5236\u6548\u679C": "Copy effects",
+    "\u7C98\u8D34\u6548\u679C": "Paste effects",
+    "\u53D8\u901F": "Speed",
+    "\u53D8\u901F\uFF08{rate}\xD7\uFF09": "Speed ({rate}\xD7)",
+    "\u5BFC\u51FA MG \u52A8\u753B": "Export MG animation",
+    "\u8F6C\u4E3A\u89C6\u9891": "Convert to video",
+    "\u5220\u9664": "Delete",
+    "\u5220\u9664\uFF08{n}\uFF09": "Delete ({n})",
+    "\u6CE2\u7EB9\u5220\u9664\uFF08\u5408\u7F1D\uFF09": "Ripple delete (close gap)",
+    "\u6CE2\u7EB9\u5220\u9664\uFF08{n}\uFF09": "Ripple delete ({n})",
+    "\u8F6C\u573A \xB7 {name}\uFF08\u5165\uFF09": "Transition \xB7 {name} (in)",
+    "\u8F6C\u573A \xB7 {name}\uFF08\u51FA\uFF09": "Transition \xB7 {name} (out)",
+    "\u5173\u952E\u5E27": "Keyframes",
+    // ── MarkerEditor.tsx ──
+    "\u6807\u8BB0": "Marker",
+    "\u6279\u6CE8\u2026": "Note\u2026",
+    "\u65F6\u957F": "Duration",
+    "\u79D2": "sec",
+    "\uFF08\u533A\u95F4\uFF09": " (range)",
+    "\uFF08\u70B9\uFF09": " (point)",
+    "\u5B8C\u6210": "Done",
+    // ── TimelineRuler.tsx ──
+    "\u5165\u51FA\u70B9\u533A\u95F4": "In/out range",
+    "\u5165\u70B9 (I)": "In point (I)",
+    "\u51FA\u70B9 (O)": "Out point (O)",
+    // ── TimelineTabs.tsx ──
+    "\u5355\u51FB\u5207\u6362 \xB7 \u53CC\u51FB\u91CD\u547D\u540D": "Click to switch \xB7 double-click to rename",
+    "\u5E8F\u5217 {n}": "Sequence {n}",
+    "\u5220\u9664\u8BE5\u5E8F\u5217": "Delete this sequence",
+    "\uFF0B\u5E8F\u5217": "\uFF0B Sequence",
+    "\u590D\u5236\u5F53\u524D\u5E8F\u5217": "Duplicate current sequence",
+    "\u7AD6\u5C4F\u526F\u672C": "Vertical copy",
+    "\u628A\u5F53\u524D\u5E8F\u5217\u590D\u5236\u4E3A 9:16 \u7AD6\u5C4F\uFF08\u957F\u8F6C\u77ED\uFF09": "Duplicate the current sequence as a 9:16 vertical (long-to-short)",
+    // ── libraryDropActions.ts ──
+    "{kind}\u53EA\u80FD\u7528\u5728\u89C6\u9891 / \u56FE\u7247\u7247\u6BB5\u4E0A\uFF08GIF/MG \u4E0D\u8D70 GL \u7279\u6548\u7BA1\u7EBF\uFF09": "{kind} can only be applied to video / image clips (GIF/MG skip the GL effects pipeline)",
+    "\u7F29\u653E\u53EA\u80FD\u7528\u5728\u753B\u9762\u7247\u6BB5\u4E0A": "Zoom can only be applied to visual clips",
+    "\u8F6C\u573A\u6302\u5728\u4E24\u6BB5\u7684\u63A5\u7F1D\u4E0A\uFF1A\u8BF7\u62D6\u5230\u300C\u540E\u4E00\u4E2A\u300D\u7247\u6BB5\uFF0C\u5B83\u524D\u9762\u8981\u6709\u76F8\u90BB\u540C\u8F68\u7247\u6BB5": "A transition sits on the seam between two clips: drop it on the LATER clip, which needs an adjacent clip before it on the same track",
+    "\u300C{name}\u300D\u53EA\u5728\u89C6\u9891/\u56FE\u7247\u7247\u6BB5\u95F4\u6709\u5B8C\u6574\u6548\u679C\uFF0CMG/\u6587\u5B57\u7B49\u7247\u6BB5\u4E0A\u4F1A\u663E\u793A\u4E3A\u53E0\u5316": '"{name}" only takes full effect between video/image clips; on MG/text clips it falls back to a cross dissolve',
+    "\u63D2\u4EF6\u8F6C\u573A\u300C{name}\u300D\u672A\u5B89\u88C5\u6216\u5DF2\u5378\u8F7D": 'Plugin transition "{name}" is not installed or was removed',
+    "\u591A\u673A\u4F4D\u540C\u6B65\u4E2D\u2026": "Syncing multicam\u2026",
+    "\u6B63\u5728\u505A\u97F3\u9891\u5BF9\u9F50\u2026": "Aligning audio\u2026",
+    "\u5BF9 {n} \u4E2A\u7247\u6BB5\u505A\u97F3\u9891\u5BF9\u9F50": "Audio-align {n} clips",
+    "\u5148\u6846\u9009 2 \u4E2A\u53CA\u4EE5\u4E0A\u89C6\u9891/\u97F3\u9891\u7247\u6BB5": "Select 2+ video/audio clips first",
+    "\u591A\u673A\u4F4D\u540C\u6B65\u53EA\u652F\u6301\u5E26\u5A92\u4F53\u7684\u89C6\u9891/\u97F3\u9891\u7247\u6BB5": "Multicam sync needs video/audio clips with media",
+    "\u5DF2\u540C\u6B65 {n} \u4E2A\u7247\u6BB5": "Synced {n} clips",
+    "\u5DF2\u540C\u6B65 {n} \u4E2A\u7247\u6BB5\uFF0C\u8DF3\u8FC7 {m} \u4E2A": "Synced {n} clips, skipped {m}",
+    "\u5DF2\u7ECF\u5BF9\u9F50\uFF08\u504F\u79FB\u5C0F\u4E8E 1 \u5E27\uFF09": "Already in sync (offsets under 1 frame)",
+    "\u65E0\u6CD5\u5BF9\u9F50\u6240\u9009\u7247\u6BB5\uFF08\u7F6E\u4FE1\u5EA6\u8FC7\u4F4E\u6216\u89E3\u7801\u5931\u8D25\uFF09": "Could not align the selected clips (low confidence or decode failed)",
+    "\u591A\u673A\u4F4D\u540C\u6B65\u5931\u8D25": "Multicam sync failed",
+    "\u53D6\u6D88\u540C\u6B65\u9501\u5B9A": "Unlock sync",
+    "\u53D6\u6D88\u94FE\u63A5\u97F3\u89C6\u9891": "Unlink audio & video",
+    "\u540C\u6B65\u9501\u5B9A\u6240\u9009\u7247\u6BB5": "Sync-lock selected clips",
+    "\u590D\u5236\u5B57\u5E55": "Copy captions",
+    "\u591A\u673A\u4F4D\u7EC4 \xB7 {n} \u673A\u4F4D \xB7 {method}": "Multicam group \xB7 {n} cameras \xB7 {method}",
+    "\u591A\u673A\u4F4D\u7EC4\u5DF2\u4FDD\u5B58\uFF08{method}\uFF09": "Multicam group saved ({method})",
+    "\u591A\u673A\u4F4D\u7EC4\u5DF2\u4FDD\u5B58\uFF08{method}\uFF09\uFF0C\u8DF3\u8FC7 {m} \u4E2A": "Multicam group saved ({method}), skipped {m}",
+    "\u5B57\u5E55\u663E\u793A\uFF08\u6682\u65E0\u5B57\u5E55\u6216\u6587\u5B57\u7D20\u6750\uFF0C\u5148\u8F6C\u5199\u6216\u8BA9 Agent \u751F\u6210\uFF09": "Caption display (no captions or text assets yet; transcribe first or let the Agent generate)",
+    "\u5B57\u5E55\u663E\u793A\uFF08\u753B\u9762\u6709 {n} \u4E2A\u6587\u5B57\u7D20\u6750\uFF0C\u65E0\u5B57\u5E55\u8F68\u6570\u636E\uFF1B\u5173\u95ED\u4F1A\u4E00\u5E76\u9690\u85CF\uFF09": "Caption display ({n} text assets on screen, no caption track data; turning off hides them too)",
+    "\u5BF9 {n} \u4E2A\u7247\u6BB5\u6309\u65F6\u95F4\u7801\u3001\u91C7\u96C6\u65F6\u949F\u6216\u97F3\u9891\u4F9D\u6B21\u5BF9\u9F50": "Align {n} clips by timecode, capture clock, or audio",
+    "\u5DF2\u91CD\u65B0\u94FE\u63A5\u6587\u4EF6": "Files relinked",
+    "\u63D2\u5165\u5B57\u5E55": "Insert captions",
+    "\u63D2\u5165\u7D20\u6750": "Insert assets",
+    "\u63D2\u5165\u97F3\u9891": "Insert audio",
+    "\u65E0\u6CD5\u5BF9\u9F50\u6240\u9009\u7247\u6BB5\uFF08\u7F3A\u5C11\u65F6\u95F4\u7801\u4E14\u97F3\u9891\u7F6E\u4FE1\u5EA6\u8FC7\u4F4E\uFF09": "Cannot align selected clips (no timecode and audio confidence too low)",
+    "\u6B63\u5728\u8BFB\u53D6\u65F6\u95F4\u7801\u3001\u91C7\u96C6\u65F6\u949F\u6216\u97F3\u9891\u2026": "Reading timecode, capture clock, or audio\u2026",
+    "\u6B64\u7C7B\u578B\u6CA1\u6709\u53EF\u6ED1\u79FB\u7684\u6E90\u533A\u95F4": "This type has no slip-able source range",
+    "\u6DFB\u52A0\u5230 AI \u5BF9\u8BDD\u6846\uFF08{n}\uFF09": "Add to AI chat ({n})",
+    "\u6E05\u7A7A\u8F68\u9053": "Clear track",
+    "\u6E05\u7A7A\u8F68\u9053\u4F1A\u5220\u9664\u5176\u4E2D\u7684\u7247\u6BB5\u3001\u5B57\u5E55\u548C\u8F6C\u573A\uFF0C\u786E\u8BA4\u7EE7\u7EED\u5417\uFF1F": "Clearing the track deletes its clips, captions, and transitions. Continue?",
+    "\u6E90\u7D20\u6750\u5DF2\u53D8\u5316\uFF0C\u65E7\u7684\u4EBA\u58F0\u9694\u79BB\u7ED3\u679C\u5DF2\u4E22\u5F03\u3002\u8BF7\u91CD\u8BD5\u3002": "Source media changed; the previous voice isolation result was discarded. Retry.",
+    "\u6ED1\u79FB\u6A21\u5F0F (U)\uFF1A\u4FDD\u6301\u65F6\u95F4\u7EBF\u4F4D\u7F6E\u548C\u65F6\u957F\uFF0C\u4EC5\u62D6\u52A8\u6E90\u7D20\u6750\u533A\u95F4": "Slip mode (U): keep timeline position and duration, drag only the source range",
+    "\u79FB\u52A8\u5B57\u5E55": "Move captions",
+    "\u7C98\u8D34\u5B57\u5E55": "Paste captions",
+    "\u7FFB\u8BD1\u5168\u90E8": "Translate all",
+    "\u81EA\u52A8\u95EA\u907F": "Auto duck",
+    "\u8BF7\u91CD\u65B0\u9009\u62E9\u540C\u7C7B\u578B\u6587\u4EF6": "Re-choose a file of the same type",
+    "\u8F68\u9053\u83DC\u5355": "Track menu",
+    "\u8FD4\u56DE{title}": "Back to {title}",
+    "\u91CD\u65B0\u94FE\u63A5\u6587\u4EF6\u5931\u8D25": "Failed to relink files",
+    "\u94FE\u63A5\u6240\u9009\u97F3\u89C6\u9891": "Link selected audio & video",
+    "\u95ED\u5408\u7F1D\u9699": "Close gaps",
+    "\u8F6C\u573A\u83DC\u5355": "Transition menu",
+    "{n} \u79D2": "{n}s",
+    "\u5220\u9664\u8F6C\u573A": "Remove transition"
+  };
+
+  // third_party/openchatcut-card/src/i18n/dict/en/topbar.ts
+  init_define_import_meta_env();
+  var topbar_default = {
+    "\u5207\u6362\u754C\u9762\u8BED\u8A00": "Switch UI language",
+    "\u8FD4\u56DE\u5DE5\u7A0B\u5217\u8868": "Back to projects",
+    "\u53CC\u51FB\u91CD\u547D\u540D": "Double-click to rename",
+    "\u7F16\u8F91\u5FEB\u6377\u952E": "Edit keyboard shortcuts",
+    "\u64A4\u9500": "Undo",
+    "\u91CD\u505A": "Redo",
+    "\u8BBE\u8BA1\u98CE\u683C(\u54C1\u724C)": "Design style (brand)",
+    "\u5386\u53F2\u7248\u672C": "Version History",
+    "\u5207\u6362\u9762\u677F\u5E03\u5C40": "Toggle panel layout",
+    "\u5BFC\u51FA MP4": "Export MP4",
+    "\u5BFC\u51FA\u4E2D\u2026": "Exporting\u2026",
+    "\u5BFC\u51FA": "Export",
+    "\u8D26\u6237": "Account",
+    "\u7A97\u53E3\u63A7\u5236": "Window controls",
+    "\u5173\u95ED\u7A97\u53E3": "Close window",
+    "\u6700\u5C0F\u5316\u7A97\u53E3": "Minimize window",
+    "\u7F29\u653E\u7A97\u53E3": "Zoom window"
+  };
+
+  // third_party/openchatcut-card/src/i18n/dict/en/transcript.ts
+  init_define_import_meta_env();
+  var transcript_default = {
+    "\u7D20\u6750\u6587\u4EF6\u4E0D\u53EF\u7528\uFF0C\u8BF7\u5728\u201C\u6211\u7684\u7D20\u6750\u201D\u4E2D\u91CD\u65B0\u94FE\u63A5\u540E\u518D\u8F6C\u5199": "The media file is unavailable. Relink it in My Media before transcribing.",
+    "\u65E0\u6CD5\u8FDE\u63A5\u8F6C\u5199\u670D\u52A1\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u548C AssemblyAI \u914D\u7F6E\u540E\u91CD\u8BD5": "Cannot reach the transcription service. Check the network and AssemblyAI settings, then try again.",
+    "\u672C\u5730\u8F6C\u5199\u5931\u8D25\uFF1A\u6A21\u578B\u672A\u5C31\u7EEA\u6216\u97F3\u9891\u65E0\u6CD5\u5904\u7406\uFF0C\u8BF7\u68C0\u67E5\u6A21\u578B\u4E0B\u8F7D\u540E\u91CD\u8BD5": "Local transcription failed: the model is unavailable or the audio cannot be processed. Check the model download and try again.",
+    // TranscriptPanel — Toolbar and pause pop-up layer
+    "\u505C\u987F": "Pauses",
+    "\u6BB5\u843D\u89C6\u56FE": "Paragraph view",
+    "\u7247\u6BB5\u89C6\u56FE": "Segment view",
+    "\u70B9\u8BCD\u5220\u9664 = \u526A\u6389\u90A3\u6BB5\u97F3\u9891": "Click a word to delete it = cut that audio",
+    "\u5148\u8F6C\u5199\u8BE5\u8F68\u97F3\u9891": "Transcribe this track's audio first",
+    "\u7F16\u8F91": "Edit",
+    "\u5BFC\u5165 SRT": "Import SRT",
+    "SRT \u5BFC\u5165\u5931\u8D25": "SRT import failed",
+    "SRT \u6587\u4EF6\u4E2D\u6CA1\u6709\u6709\u6548\u5B57\u5E55\u3002": "No valid captions were found in the SRT file.",
+    "\u505C\u987F\u65F6\u957F": "Pause length",
+    "\u53BB\u6389\u586B\u5145\u8BCD\uFF08\u55EF / \u5443 / um\u2026\uFF09": "Remove filler words (um / uh\u2026)",
+    "\u5DF2\u538B\u7F29 {count} \u5904\u957F\u505C\u987F\u5230 {sec}s\uFF08\u7EA6\u7701 {saved}s\uFF09": "Compressed {count} long pauses down to {sec}s (saving about {saved}s)",
+    " \xB7 \u53BB\u586B\u5145\u8BCD {n}": " \xB7 {n} filler words removed",
+    "\u5E94\u7528": "Apply",
+    // TranscriptPanel — track selection and editing bar
+    "\u8F6C\u5199\u8F68\u9053": "Transcription tracks",
+    "\u65F6\u95F4\u7EBF\u4E0A\u8FD8\u6CA1\u6709\u53EF\u8F6C\u5199\u7684\u97F3\u89C6\u9891\u8F68": "No audio or video track on the timeline can be transcribed yet",
+    "\u70B9\u8BCD\u5220\u9664/\u6062\u590D\uFF08\u5F53\u524D\u6BB5\uFF09\u3002\u5DF2\u5220": "Click words to delete/restore (current clip). Deleted",
+    "\u8BCD": "words",
+    "\u8FD8\u539F\u5168\u90E8": "Restore all",
+    "\u9009\u62E9\u6A21\u5F0F\uFF1A\u62D6\u9009\u4E00\u6BB5\u8BCD\u53E5\u4F5C\u4E3A\u5F15\u7528\uFF08\u677E\u5F00\u5373\u6DFB\u52A0\u5230\u804A\u5929\uFF09": "Selection mode: drag across words to quote them (release to add to chat)",
+    // TranscriptPanel — Empty state and transcription entry
+    "\u8FD8\u6CA1\u6709\u53EF\u8F6C\u5199\u7684\u8F68\u9053": "No transcribable tracks yet",
+    "\u628A\u53E3\u64AD / \u914D\u97F3\u6216\u5E26\u4EBA\u58F0\u7684\u89C6\u9891\u52A0\u5230\u65F6\u95F4\u7EBF\u540E\uFF0C\u518D\u6253\u5F00\u6587\u5B57\u7A3F\u3002": "Add narration / voiceover or a video with speech to the timeline, then open the transcript.",
+    "\u8F6C\u5199\u8BCD\u7EA7\u6587\u5B57\u7A3F": "Transcribe word-level script",
+    "\u672C\u5730\u8F6C\u5199\u672A\u505A\u8BF4\u8BDD\u4EBA\u5206\u79BB\uFF0C\u5168\u90E8\u5185\u5BB9\u5F52\u4E3A\u540C\u4E00\u8BF4\u8BDD\u4EBA\u3002": "Local transcription does not separate speakers \u2014 everything is one speaker.",
+    "\u4E2D\u6587\u8BCD\u7EA7\u8F6C\u5199 \xB7 \u672C\u5730\u6A21\u578B \xB7 \u8BE5\u8F68\u5171 {n} \u6BB5\u4F1A\u9010\u6BB5\u8F6C\u5199\uFF08\u514D\u8D39\u3001\u79BB\u7EBF\u3001\u7D20\u6750\u4E0D\u51FA\u672C\u673A\uFF09\u3002\u8F6C\u5199\u540E\u53EF\u70B9\u8BCD\u5220\u51CF\uFF08\u5220\u8BCD=\u526A\u97F3\u9891\uFF09\u3002": "Word-level Chinese transcription \xB7 on-device model \xB7 all {n} clips on this track transcribe one by one (free, offline, media stays on this machine). Then click words to cut them (delete a word = cut the audio).",
+    "\u4E2D\u6587\u8BCD\u7EA7\u8F6C\u5199 \xB7 \u8BF4\u8BDD\u4EBA\u5206\u79BB \xB7 \u8BE5\u8F68\u5171 {n} \u6BB5\u4F1A\u9010\u6BB5\u4E0A\u4F20\u3002\u8F6C\u5199\u540E\u53EF\u70B9\u8BCD\u5220\u51CF\uFF08\u5220\u8BCD=\u526A\u97F3\u9891\uFF09\u3002": "Word-level Chinese transcription \xB7 speaker diarization \xB7 all {n} clips on this track upload one by one. Then click words to cut them (delete a word = cut the audio).",
+    "\u5305\u542B\u7591\u4F3C\u80CC\u666F\u97F3\u4E50\uFF08\u5DF2\u8DF3\u8FC7 {n} \u6BB5\uFF09": "Include likely background music ({n} clips skipped)",
+    "\u8BE5\u8F68\u53EA\u6709\u80CC\u666F\u97F3\u4E50\u7C7B\u7D20\u6750\u3002\u6253\u5F00\u300C\u5305\u542B\u7591\u4F3C\u80CC\u666F\u97F3\u4E50\u300D\u6216\u6362\u5230\u914D\u97F3\u8F68\u3002": 'This track only has background-music clips. Turn on "Include likely background music" or switch to a voiceover track.',
+    "\u8F6C\u5199\u4E2D\u2026": "Transcribing\u2026",
+    "\u8F6C\u5199 {alias}\uFF08{n} \u6BB5\uFF09": "Transcribe {alias} ({n} clips)",
+    // TranscriptPanel — fragment navigation and text
+    "\u8DF3\u8F6C\u5230\u7247\u6BB5": "Jump to clip",
+    " \xB7 {n}\u8BCD": " \xB7 {n} words",
+    " \xB7 {n} \u8BCD": " \xB7 {n} words",
+    " \xB7 \u672A\u8F6C\u5199": " \xB7 not transcribed",
+    "\u4E0A\u4E00\u6BB5": "Previous clip",
+    "\u4E0B\u4E00\u6BB5": "Next clip",
+    "\u91CD\u65B0\u8F6C\u5199": "Re-transcribe",
+    "\u5217\u51FA\u5168\u90E8 {n} \u6BB5\u6B63\u6587\uFF08\u9ED8\u8BA4\u53EA\u770B\u5F53\u524D\u6BB5\uFF0C\u907F\u514D\u5217\u8868\u8FC7\u957F\uFF09": "Show all {n} clips in full (default shows only the current clip to keep the list short)",
+    "\u62D6\u52A8\u5361\u7247\u4EE5\u91CD\u6392\u65F6\u95F4\u7EBF\u8BE5\u8F68\u7247\u6BB5\u987A\u5E8F": "Drag the card to reorder this track's clips on the timeline",
+    " \xB7 \u5DF2\u91CD\u6392\u8BED\u6BB5": " \xB7 speech reordered",
+    "\u5C1A\u672A\u8F6C\u5199\u6B64\u6BB5": "This clip has not been transcribed yet",
+    "\u5DF2\u8F6C\u5199 {done}/{total} \u6BB5": "Transcribed {done}/{total} clips",
+    " \xB7 \u53EF\u70B9\u300C\u91CD\u65B0\u8F6C\u5199\u300D\u8865\u5168\u5931\u8D25\u6BB5": ' \xB7 click "Re-transcribe" to fill in failed clips',
+    " \xB7 \u6B63\u6587\u4EC5\u663E\u793A\u5F53\u524D\u6BB5": " \xB7 showing only the current clip",
+    // TranscriptViews — word/segment/breath
+    "\u6062\u590D\u6B64\u8BCD": "Restore this word",
+    "\u5220\u9664\u6B64\u8BCD": "Delete this word",
+    "\u8FD9\u6BB5\u8FD8\u6CA1\u6709\u8F6C\u5199\u6587\u672C\u3002": "This clip has no transcript text yet.",
+    "\u62D6\u52A8\u4EE5\u91CD\u6392\u8BED\u6BB5\uFF08\u540C\u6B65\u64AD\u653E\u987A\u5E8F\uFF09": "Drag to reorder speech blocks (playback order follows)",
+    "\u5F53\u524D\u4EC5\u4E00\u6BB5\uFF0C\u65E0\u6CD5\u91CD\u6392": "Only one block \u2014 nothing to reorder",
+    "\u6C14\u53E3 {clock}": "Gap {clock}",
+    "\u70B9\u51FB\u8C03\u6574\u6C14\u53E3\u65F6\u957F": "Click to adjust this gap",
+    " \xB7 \u5DF2\u5220\u9664": " \xB7 deleted",
+    "\u5220\u9664\u6C14\u53E3\uFF08\u538B\u6389\u8FD9\u6BB5\u9759\u97F3\uFF09": "Delete this gap (squeeze out the silence)",
+    "\u6062\u590D\u539F\u59CB\u6C14\u53E3": "Restore the original gap",
+    "\u6062\u590D": "Restore",
+    "\u539F\u59CB {clock}": "Original {clock}",
+    "\u538B\u5230 0.2s": "Cap at 0.2s",
+    "\u538B\u5230 0.5s": "Cap at 0.5s",
+    "\u5220\u6C14\u53E3": "Delete gap",
+    "\u8FD8\u539F": "Reset",
+    // useTranscript — Transcribe task progress/errors
+    "\u4E0A\u4F20 {label}\u2026": "Uploading {label}\u2026",
+    "\u4E0A\u4F20\u97F3\u9891\u2026": "Uploading audio\u2026",
+    "\u8F6C\u5199 {label}\u2026": "Transcribing {label}\u2026",
+    "({i}/{total}) \u4E0A\u4F20 {label}\u2026": "({i}/{total}) Uploading {label}\u2026",
+    "({i}/{total}) \u8F6C\u5199 {label}\u2026": "({i}/{total}) Transcribing {label}\u2026",
+    "\u5DF2\u5B8C\u6210 {ok}/{total} \u6BB5\uFF1B\u5931\u8D25\uFF1A{fails}": "Completed {ok}/{total} clips; failed: {fails}",
+    " \xB7 \u5DF2\u5931\u6548": " \xB7 expired",
+    " \xB7 \u8F6C\u5199\u5DF2\u5931\u6548\uFF0C\u4EC5\u4F9B\u67E5\u770B": " \xB7 transcription expired, view only"
+  };
+
+  // third_party/openchatcut-card/src/i18n/dict/en/index.ts
+  var EN2 = Object.assign(
+    {},
+    audio_default,
+    captions_default,
+    chat_default,
+    components_default,
+    editor_default,
+    exportPanel_default,
+    fx_default,
+    generate_default,
+    library_default,
+    media_default,
+    progress_default,
+    review_default,
+    script_default,
+    settings_default,
+    timeline_default,
+    topbar_default,
+    transcript_default
+  );
+
+  // third_party/openchatcut-card/src/i18n/dict/en/templates-data.ts
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/src/i18n/dict/zh/index.ts
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/src/i18n/dict/zh/templates.ts
+  init_define_import_meta_env();
+  var templates_default = {
+    "Bar Chart - Annual Sales": "\u67F1\u72B6\u56FE \xB7 \u5E74\u5EA6\u9500\u552E",
+    "Bar Chart - Category Sales": "\u67F1\u72B6\u56FE \xB7 \u54C1\u7C7B\u9500\u552E",
+    "Bar Chart - Department Headcount": "\u67F1\u72B6\u56FE \xB7 \u90E8\u95E8\u4EBA\u6570",
+    "Bar Chart - Monthly Sales": "\u67F1\u72B6\u56FE \xB7 \u6708\u5EA6\u9500\u552E",
+    "Bar Chart - Monthly Targets": "\u67F1\u72B6\u56FE \xB7 \u6708\u5EA6\u76EE\u6807",
+    "Bar Chart - Monthly User Growth": "\u67F1\u72B6\u56FE \xB7 \u6708\u5EA6\u7528\u6237\u589E\u957F",
+    "Bar Chart - Quarterly Revenue Comparison": "\u67F1\u72B6\u56FE \xB7 \u5B63\u5EA6\u8425\u6536\u5BF9\u6BD4",
+    "Bar Chart - Sales by Region": "\u67F1\u72B6\u56FE \xB7 \u5206\u533A\u57DF\u9500\u552E",
+    "Bar Chart - Weekly Growth Rate": "\u67F1\u72B6\u56FE \xB7 \u5468\u589E\u957F\u7387",
+    "Benchmark Bar Chart - Pantone Warm": "\u57FA\u51C6\u67F1\u72B6\u56FE \xB7 Pantone \u6696\u8272",
+    "Benchmark Score Comparison": "\u57FA\u51C6\u8DD1\u5206\u5BF9\u6BD4",
+    "Coordinates Weather Dashboard": "\u5750\u6807\u6C14\u8C61\u4EEA\u8868\u76D8",
+    "Donut Chart - Budget Allocation": "\u73AF\u5F62\u56FE \xB7 \u9884\u7B97\u5206\u914D",
+    "Donut Chart - Market Share": "\u73AF\u5F62\u56FE \xB7 \u5E02\u573A\u4EFD\u989D",
+    "Donut Chart - Regional Sales": "\u73AF\u5F62\u56FE \xB7 \u533A\u57DF\u9500\u552E",
+    "Hand-Drawn Line Chart": "\u624B\u7ED8\u6298\u7EBF\u56FE",
+    "Hand-Drawn Radar Chart": "\u624B\u7ED8\u96F7\u8FBE\u56FE",
+    "Hand-Drawn Scatter Plot": "\u624B\u7ED8\u6563\u70B9\u56FE",
+    "Hand-Drawn Stack Chart": "\u624B\u7ED8\u5806\u53E0\u56FE",
+    "Line Chart - App Performance": "\u6298\u7EBF\u56FE \xB7 \u5E94\u7528\u8868\u73B0",
+    "Line Chart - Growth Trend": "\u6298\u7EBF\u56FE \xB7 \u589E\u957F\u8D8B\u52BF",
+    "Line Chart - Monthly Active Users": "\u6298\u7EBF\u56FE \xB7 \u6708\u6D3B\u7528\u6237",
+    "Line Chart - Sales Trend": "\u6298\u7EBF\u56FE \xB7 \u9500\u552E\u8D8B\u52BF",
+    "Line Chart - Stock Price": "\u6298\u7EBF\u56FE \xB7 \u80A1\u4EF7\u8D70\u52BF",
+    "Line Chart - Temperature Change": "\u6298\u7EBF\u56FE \xB7 \u6C14\u6E29\u53D8\u5316",
+    "Line Chart - User Growth": "\u6298\u7EBF\u56FE \xB7 \u7528\u6237\u589E\u957F",
+    "Line Chart - Website Traffic": "\u6298\u7EBF\u56FE \xB7 \u7F51\u7AD9\u6D41\u91CF",
+    "Pie Chart - Customer Satisfaction": "\u997C\u56FE \xB7 \u5BA2\u6237\u6EE1\u610F\u5EA6",
+    "Pie Chart - Market Segments": "\u997C\u56FE \xB7 \u5E02\u573A\u7EC6\u5206",
+    "Pie Chart - Resource Allocation": "\u997C\u56FE \xB7 \u8D44\u6E90\u5206\u914D",
+    "Pie Chart - User Age Distribution": "\u997C\u56FE \xB7 \u7528\u6237\u5E74\u9F84\u5206\u5E03",
+    "Pie Chart - User Sources": "\u997C\u56FE \xB7 \u7528\u6237\u6765\u6E90",
+    "Retention Graph Card \u2014 White Luminance Variant": "\u7559\u5B58\u66F2\u7EBF\u5361 \xB7 \u767D\u8272\u6D41\u5149\u7248",
+    "Revenue counter stat reveal overlay": "\u8425\u6536\u6570\u5B57\u6EDA\u52A8\u6D6E\u5C42",
+    "Sales Counter Dashboard": "\u9500\u552E\u6570\u5B57\u6EDA\u52A8\u4EEA\u8868\u76D8",
+    "Article Card": "\u6587\u7AE0\u5361\u7247",
+    "Checklist Tick Animation": "\u6E05\u5355\u6253\u52FE\u52A8\u753B",
+    "Fruit Shopping Tips": "\u6C34\u679C\u9009\u8D2D\u6280\u5DE7",
+    "Product Specs Panel": "\u4EA7\u54C1\u53C2\u6570\u9762\u677F",
+    "Progress Bar": "\u8FDB\u5EA6\u6761",
+    "Progress Bar Title Card": "\u8FDB\u5EA6\u6761\u6807\u9898\u5361",
+    "Savings Plan Sidebar": "\u50A8\u84C4\u8BA1\u5212\u4FA7\u680F",
+    "Score Title Card": "\u5F97\u5206\u6807\u9898\u5361",
+    "Shopping Tips Animation": "\u8D2D\u7269\u6280\u5DE7\u52A8\u753B",
+    "Stat Title Card": "\u6570\u636E\u6807\u9898\u5361",
+    "Timeline Progress Bar": "\u65F6\u95F4\u8F74\u8FDB\u5EA6\u6761",
+    "Tip List Title Card": "\u6280\u5DE7\u6E05\u5355\u6807\u9898\u5361",
+    "Distressed Paper Lower Third": "\u505A\u65E7\u7EB8\u5F20\u4E0B\u4E09\u5206\u4E4B\u4E00",
+    "Divided Name Lower Third": "\u5206\u5272\u7EBF\u59D3\u540D\u4E0B\u4E09\u5206\u4E4B\u4E00",
+    "Editorial Lower Third Card": "\u6742\u5FD7\u98CE\u4E0B\u4E09\u5206\u4E4B\u4E00\u5361",
+    "Hand-Drawn Paper Lower Third": "\u624B\u7ED8\u7EB8\u5F20\u4E0B\u4E09\u5206\u4E4B\u4E00",
+    "Lower Third - Minimal Flat": "\u4E0B\u4E09\u5206\u4E4B\u4E00 \xB7 \u6781\u7B80\u6241\u5E73",
+    "Lower Third - Warm Editorial": "\u4E0B\u4E09\u5206\u4E4B\u4E00 \xB7 \u6696\u8C03\u6742\u5FD7\u98CE",
+    "Lower Third 01 - Pill Badge": "\u4E0B\u4E09\u5206\u4E4B\u4E00 01 \xB7 \u80F6\u56CA\u5FBD\u7AE0",
+    "Lower Third 03 - Vertical Bar": "\u4E0B\u4E09\u5206\u4E4B\u4E00 03 \xB7 \u7AD6\u5411\u8272\u6761",
+    "Photo Lower Third": "\u7167\u7247\u4E0B\u4E09\u5206\u4E4B\u4E00",
+    "Speaker Intro Card": "\u5609\u5BBE\u4ECB\u7ECD\u5361",
+    "Celebrity Quote Flashcards": "\u540D\u4EBA\u8BED\u5F55\u95EA\u5361",
+    "Quote Card": "\u5F15\u7528\u5361",
+    "Quote Title Card": "\u5F15\u7528\u6807\u9898\u5361",
+    "Story Quote Card": "\u6545\u4E8B\u5F15\u7528\u5361",
+    "X Quote Card": "X \u5F15\u7528\u5361",
+    "Dark Tech \u2014 Feature Showcase": "\u6697\u9ED1\u79D1\u6280 \xB7 \u529F\u80FD\u5C55\u793A",
+    "Finance Explainer \u2014 Chapter Marker Notebook": "\u8D22\u7ECF\u79D1\u666E \xB7 \u7B14\u8BB0\u672C\u7AE0\u8282\u9875",
+    "Finance Explainer \u2014 Poll Card Progress Bars": "\u8D22\u7ECF\u79D1\u666E \xB7 \u6295\u7968\u5361\u8FDB\u5EA6\u6761",
+    "Search Interface Simulator": "\u641C\u7D22\u754C\u9762\u6A21\u62DF\u5668",
+    "Bullet Points Overlay": "\u8981\u70B9\u5217\u8868\u6D6E\u5C42",
+    "Bullet Points Overlay - Dark Neon": "\u8981\u70B9\u5217\u8868\u6D6E\u5C42 \xB7 \u6697\u9ED1\u9713\u8679",
+    "Bullet Points Overlay - Japanese Pastel": "\u8981\u70B9\u5217\u8868\u6D6E\u5C42 \xB7 \u65E5\u7CFB\u7C89\u5F69",
+    "Bullet Points Overlay - Navy": "\u8981\u70B9\u5217\u8868\u6D6E\u5C42 \xB7 \u85CF\u9752",
+    "Bullet Points Overlay - Soft Coral": "\u8981\u70B9\u5217\u8868\u6D6E\u5C42 \xB7 \u67D4\u548C\u73CA\u745A",
+    "Bullet Points Overlay - Y2K": "\u8981\u70B9\u5217\u8868\u6D6E\u5C42 \xB7 Y2K",
+    "Numbered Talking Head Overlay": "\u53E3\u64AD\u7F16\u53F7\u5217\u8868\u6D6E\u5C42",
+    "Talking Head Keyword Card": "\u53E3\u64AD\u5173\u952E\u8BCD\u5361",
+    "Bold Glitch Title": "\u6545\u969C\u98CE\u7C97\u4F53\u6807\u9898",
+    "Finance Explainer \u2014 Chapter Title Card (Light)": "\u8D22\u7ECF\u79D1\u666E \xB7 \u7AE0\u8282\u6807\u9898\u5361(\u6D45\u8272)",
+    "Gradient Layered Text Page": "\u6E10\u53D8\u53E0\u5C42\u6587\u5B57\u9875",
+    "Hand-Drawn List Overlay": "\u624B\u7ED8\u5217\u8868\u6D6E\u5C42",
+    "Keyword Roller": "\u5173\u952E\u8BCD\u6EDA\u8F6E",
+    "Scrolling Text Ticker": "\u6587\u5B57\u8DD1\u9A6C\u706F",
+    "Takeaway lower-third overlay (baked)": "\u6838\u5FC3\u8981\u70B9\u4E0B\u4E09\u5206\u4E4B\u4E00\u6D6E\u5C42(\u70D8\u7119\u7248)",
+    "Vibe Effects Title Card": "\u6C1B\u56F4\u7279\u6548\u6807\u9898\u5361",
+    "Alert Card": "\u8B66\u62A5\u5361\u7247",
+    "Black Title - Box Title": "\u9ED1\u5E95\u6807\u9898 \xB7 \u65B9\u6846",
+    "Black Title - Character Cascade": "\u9ED1\u5E95\u6807\u9898 \xB7 \u9010\u5B57\u7011\u5E03",
+    "Black Title - Subtitle Line": "\u9ED1\u5E95\u6807\u9898 \xB7 \u526F\u9898\u5206\u9694\u7EBF",
+    "Breaking News Title Card": "\u7A81\u53D1\u65B0\u95FB\u6807\u9898\u5361",
+    "Cinematic Welcome Screen": "\u7535\u5F71\u611F\u6B22\u8FCE\u9875",
+    "Community Stats Title Transition": "\u793E\u533A\u6570\u636E\u6807\u9898\u8F6C\u573A",
+    "Community Welcome Screen": "\u793E\u533A\u6B22\u8FCE\u9875",
+    "Countdown Timer Title Card": "\u5012\u8BA1\u65F6\u6807\u9898\u5361",
+    "Dial Chapter Card": "\u8F6C\u76D8\u7AE0\u8282\u5361",
+    "Dual Person Title Card": "\u53CC\u4EBA\u6807\u9898\u5361",
+    "Editorial Title Card": "\u6742\u5FD7\u98CE\u6807\u9898\u5361",
+    "Event Opener Screen": "\u6D3B\u52A8\u5F00\u573A\u9875",
+    "Goal Hierarchy Chapter Page": "\u76EE\u6807\u5C42\u7EA7\u7AE0\u8282\u9875",
+    "Golden Chapter Card": "\u91D1\u8272\u7AE0\u8282\u5361",
+    "Location Title Card": "\u5730\u70B9\u6807\u9898\u5361",
+    "Minimal Zoom Title Card": "\u6781\u7B80\u7F29\u653E\u6807\u9898\u5361",
+    "Modern Welcome Screen": "\u73B0\u4EE3\u6B22\u8FCE\u9875",
+    "Name Tag Title Card": "\u59D3\u540D\u724C\u6807\u9898\u5361",
+    "Neon Title Card": "\u9713\u8679\u6807\u9898\u5361",
+    "News Broadcast Title Card": "\u65B0\u95FB\u64AD\u62A5\u6807\u9898\u5361",
+    "Paper Chapter Title": "\u7EB8\u8D28\u7AE0\u8282\u6807\u9898",
+    "Question mark animation": "\u95EE\u53F7\u52A8\u753B",
+    "Red Passion Chapter Card": "\u70ED\u60C5\u7EA2\u7AE0\u8282\u5361",
+    "Simple Name Card": "\u7B80\u7EA6\u59D3\u540D\u5361",
+    "Skewed Chapter Label": "\u503E\u659C\u7AE0\u8282\u6807\u7B7E",
+    "Typewriter Chapter Title": "\u6253\u5B57\u673A\u7AE0\u8282\u6807\u9898",
+    "1920s Cultural \u2014 Style Showcase HQ": "1920 \u5E74\u4EE3\u98CE\u60C5 \xB7 \u98CE\u683C\u603B\u89C8 HQ",
+    "AI video script builder": "AI \u89C6\u9891\u811A\u672C\u751F\u6210\u5668",
+    "Art Deco Newsletter \u2014 Style Showcase HQ": "Art Deco \u7B80\u62A5 \xB7 \u98CE\u683C\u603B\u89C8 HQ",
+    "Bar chart growth animation": "\u67F1\u72B6\u56FE\u589E\u957F\u52A8\u753B",
+    "Black Friday \u2014 Style Showcase HQ": "\u9ED1\u4E94 \xB7 \u98CE\u683C\u603B\u89C8 HQ",
+    "Bold Typography \u2014 Style Showcase HQ": "\u7C97\u4F53\u6392\u7248 \xB7 \u98CE\u683C\u603B\u89C8 HQ",
+    "Bold Typography Aesthetic \u2014 Style Showcase": "\u7C97\u4F53\u6392\u7248\u7F8E\u5B66 \xB7 \u98CE\u683C\u603B\u89C8",
+    "Bold Typography Impact \u2014 Style Showcase HQ": "\u7C97\u4F53\u6392\u7248\u51B2\u51FB \xB7 \u98CE\u683C\u603B\u89C8 HQ",
+    "Cartoon Style \u2014 Style Showcase": "\u5361\u901A\u98CE \xB7 \u98CE\u683C\u603B\u89C8",
+    "Chapter overview page \u2014 4-part grid": "\u7AE0\u8282\u603B\u89C8\u9875 \xB7 \u56DB\u5BAB\u683C",
+    "Chapter page number icon animation": "\u7AE0\u8282\u7F16\u53F7\u56FE\u6807\u52A8\u753B",
+    "Chapter Title Card \u2014 Business Overview": "\u7AE0\u8282\u6807\u9898\u5361 \xB7 \u5546\u4E1A\u6982\u89C8",
+    "Chapter title card \u2014 icon + letter-by-letter reveal with motion blur exit": "\u7AE0\u8282\u6807\u9898\u5361 \xB7 \u56FE\u6807+\u9010\u5B57\u663E\u73B0+\u52A8\u6001\u6A21\u7CCA\u9000\u573A",
+    "Colorful Inspiration \u2014 Style Showcase HQ": "\u591A\u5F69\u7075\u611F \xB7 \u98CE\u683C\u603B\u89C8 HQ",
+    "Company Introduction \u2014 Split Layout": "\u516C\u53F8\u4ECB\u7ECD \xB7 \u5206\u5C4F\u5E03\u5C40",
+    "Creative Watercolor \u2014 Chapter Title Card": "\u521B\u610F\u6C34\u5F69 \xB7 \u7AE0\u8282\u6807\u9898\u5361",
+    "Creative Watercolor \u2014 Company Introduction": "\u521B\u610F\u6C34\u5F69 \xB7 \u516C\u53F8\u4ECB\u7ECD",
+    "Creative Watercolor \u2014 Data Chart": "\u521B\u610F\u6C34\u5F69 \xB7 \u6570\u636E\u56FE\u8868",
+    "Creative Watercolor \u2014 Team Members": "\u521B\u610F\u6C34\u5F69 \xB7 \u56E2\u961F\u6210\u5458",
+    "Creative Watercolor \u2014 Timeline": "\u521B\u610F\u6C34\u5F69 \xB7 \u65F6\u95F4\u8F74",
+    "Creative Watercolor \u2014 Universal Anchor": "\u521B\u610F\u6C34\u5F69 \xB7 \u901A\u7528\u951A\u70B9",
+    'Dark cinematic chapter title card \u2014 "Number 3 / TONE"': '\u6697\u8C03\u7535\u5F71\u611F\u7AE0\u8282\u6807\u9898\u5361 \xB7 "Number 3 / TONE"',
+    "Dark Tech \u2014 Callout Tag": "\u6697\u9ED1\u79D1\u6280 \xB7 \u6807\u6CE8\u6807\u7B7E",
+    "Dark Tech \u2014 Chapter Title Card": "\u6697\u9ED1\u79D1\u6280 \xB7 \u7AE0\u8282\u6807\u9898\u5361",
+    "Dark Tech \u2014 Comparison Table": "\u6697\u9ED1\u79D1\u6280 \xB7 \u5BF9\u6BD4\u8868\u683C",
+    "Dark Tech \u2014 Price Badge Popup": "\u6697\u9ED1\u79D1\u6280 \xB7 \u4EF7\u683C\u5FBD\u7AE0\u5F39\u51FA",
+    "Dark Tech \u2014 Price Tier Panel": "\u6697\u9ED1\u79D1\u6280 \xB7 \u5B9A\u4EF7\u6863\u4F4D\u9762\u677F",
+    "Dark Tech \u2014 Spec Sheet": "\u6697\u9ED1\u79D1\u6280 \xB7 \u53C2\u6570\u6E05\u5355",
+    "Data Chart \u2014 Investment Portfolio Allocation": "\u6570\u636E\u56FE\u8868 \xB7 \u6295\u8D44\u7EC4\u5408\u914D\u7F6E",
+    "Data visualization animation": "\u6570\u636E\u53EF\u89C6\u5316\u52A8\u753B",
+    "Digital Revolution \u2014 Style Showcase": "\u6570\u5B57\u9769\u547D \xB7 \u98CE\u683C\u603B\u89C8",
+    "eCommerce Business \u2014 Style Showcase": "\u7535\u5546\u4E1A\u52A1 \xB7 \u98CE\u683C\u603B\u89C8",
+    "Finance Explainer \u2014 Bar Chart Diverging Animated": "\u8D22\u7ECF\u79D1\u666E \xB7 \u5206\u5411\u67F1\u72B6\u56FE\u52A8\u753B",
+    "Generation Two \u2014 chapter title card": "Generation Two \xB7 \u7AE0\u8282\u6807\u9898\u5361",
+    "Glowing Ring MG \u2014 bullet list reveal": "\u53D1\u5149\u5706\u73AF MG \xB7 \u8981\u70B9\u5217\u8868\u663E\u73B0",
+    "Group Project \u2014 Chapter Title Card": "\u5C0F\u7EC4\u9879\u76EE \xB7 \u7AE0\u8282\u6807\u9898\u5361",
+    "Group Project \u2014 Company Introduction": "\u5C0F\u7EC4\u9879\u76EE \xB7 \u516C\u53F8\u4ECB\u7ECD",
+    "Group Project \u2014 Data Chart": "\u5C0F\u7EC4\u9879\u76EE \xB7 \u6570\u636E\u56FE\u8868",
+    "Group Project \u2014 Team Members": "\u5C0F\u7EC4\u9879\u76EE \xB7 \u56E2\u961F\u6210\u5458",
+    "Group Project \u2014 Timeline": "\u5C0F\u7EC4\u9879\u76EE \xB7 \u65F6\u95F4\u8F74",
+    "Group Project \u2014 Universal Anchor": "\u5C0F\u7EC4\u9879\u76EE \xB7 \u901A\u7528\u951A\u70B9",
+    "Keyword typing animation": "\u5173\u952E\u8BCD\u6253\u5B57\u52A8\u753B",
+    "Letter drop title \u2014 HOW DO YOU DIFFERENTIATE": "\u9010\u5B57\u5760\u843D\u6807\u9898 \xB7 HOW DO YOU DIFFERENTIATE",
+    "Lower Third - Ball Swipe Typewriter Reveal": "\u4E0B\u4E09\u5206\u4E4B\u4E00 \xB7 \u5C0F\u7403\u6A2A\u626B\u6253\u5B57\u673A\u663E\u73B0",
+    "Lower-third subtitle pop with gradient slide-up and keyword highlight": "\u4E0B\u4E09\u5206\u4E4B\u4E00\u5B57\u5E55 \xB7 \u6E10\u53D8\u4E0A\u6ED1+\u5173\u952E\u8BCD\u9AD8\u4EAE",
+    "Manychat-style card slide-up with text mask reveal": "Manychat \u98CE\u5361\u7247\u4E0A\u6ED1 \xB7 \u6587\u5B57\u906E\u7F69\u663E\u73B0",
+    "Median Age Bar Chart - Speckled Paper Texture with Growing Bars": "\u4E2D\u4F4D\u5E74\u9F84\u67F1\u72B6\u56FE \xB7 \u6591\u70B9\u7EB8\u7EB9\u751F\u957F\u67F1",
+    "MindSpace \u2014 Chapter Five: Growth": "MindSpace \xB7 \u7B2C\u4E94\u7AE0:\u6210\u957F",
+    "MindSpace \u2014 Chapter Four: Healing": "MindSpace \xB7 \u7B2C\u56DB\u7AE0:\u7597\u6108",
+    "MindSpace \u2014 Chapter One: Awareness": "MindSpace \xB7 \u7B2C\u4E00\u7AE0:\u89C9\u5BDF",
+    "MindSpace \u2014 Chapter Three: Boundaries": "MindSpace \xB7 \u7B2C\u4E09\u7AE0:\u8FB9\u754C",
+    "MindSpace \u2014 Chapter Two: Acceptance": "MindSpace \xB7 \u7B2C\u4E8C\u7AE0:\u63A5\u7EB3",
+    "MindSpace \u2014 Free Challenge CTA": "MindSpace \xB7 \u514D\u8D39\u6311\u6218 CTA",
+    "MindSpace \u2014 Kinetic Title Reveal": "MindSpace \xB7 \u52A8\u611F\u6807\u9898\u663E\u73B0",
+    "MindSpace \u2014 Number Counter": "MindSpace \xB7 \u6570\u5B57\u6EDA\u52A8",
+    "MindSpace \u2014 Quote Card": "MindSpace \xB7 \u5F15\u7528\u5361",
+    "MindSpace \u2014 Ribbon Statement": "MindSpace \xB7 \u4E1D\u5E26\u5BA3\u8A00",
+    "MindSpace \u2014 Self-Check Questions": "MindSpace \xB7 \u81EA\u6D4B\u95EE\u9898",
+    "MindSpace \u2014 Topic Menu": "MindSpace \xB7 \u4E3B\u9898\u83DC\u5355",
+    "MindSpace \u2014 Weekly Progress Bar Chart": "MindSpace \xB7 \u6BCF\u5468\u8FDB\u5EA6\u67F1\u72B6\u56FE",
+    "Minimal Gradient \u2014 Chapter Title Card": "\u6781\u7B80\u6E10\u53D8 \xB7 \u7AE0\u8282\u6807\u9898\u5361",
+    "Minimal Gradient \u2014 Company Introduction": "\u6781\u7B80\u6E10\u53D8 \xB7 \u516C\u53F8\u4ECB\u7ECD",
+    "Minimal Gradient \u2014 Data Chart": "\u6781\u7B80\u6E10\u53D8 \xB7 \u6570\u636E\u56FE\u8868",
+    "Minimal Gradient \u2014 Team Members": "\u6781\u7B80\u6E10\u53D8 \xB7 \u56E2\u961F\u6210\u5458",
+    "Minimal Gradient \u2014 Timeline": "\u6781\u7B80\u6E10\u53D8 \xB7 \u65F6\u95F4\u8F74",
+    "Minimal Gradient \u2014 Universal Anchor": "\u6781\u7B80\u6E10\u53D8 \xB7 \u901A\u7528\u951A\u70B9",
+    "Name card animation": "\u59D3\u540D\u5361\u52A8\u753B",
+    "News info card": "\u65B0\u95FB\u8D44\u8BAF\u5361",
+    "Numbered list card \u2014 4 items with circle stroke animation": "\u7F16\u53F7\u5217\u8868\u5361 \xB7 \u56DB\u9879\u5706\u5708\u63CF\u8FB9\u52A8\u753B",
+    "Numbered pebble-badge list with word reveal": "\u9E45\u5375\u77F3\u5FBD\u7AE0\u7F16\u53F7\u5217\u8868 \xB7 \u9010\u8BCD\u663E\u73B0",
+    "Paper texture text pop-up animation": "\u7EB8\u7EB9\u6587\u5B57\u5F39\u51FA\u52A8\u753B",
+    "Picasso Stages \u2014 Style Showcase HQ": "\u6BD5\u52A0\u7D22\u65F6\u671F \xB7 \u98CE\u683C\u603B\u89C8 HQ",
+    "Pie chart animation": "\u997C\u56FE\u52A8\u753B",
+    "Principle card \u2014 dot background, text left-slide": "\u539F\u5219\u5361 \xB7 \u70B9\u9635\u80CC\u666F+\u6587\u5B57\u5DE6\u6ED1",
+    "Principle card with diagonal band grow animation": "\u539F\u5219\u5361 \xB7 \u659C\u5411\u8272\u5E26\u751F\u957F\u52A8\u753B",
+    "Quote card slide-in with word-by-word reveal": "\u5F15\u7528\u5361\u6ED1\u5165 \xB7 \u9010\u8BCD\u663E\u73B0",
+    "Reconstruction Era \u2014 Bullet Points List": "\u91CD\u5EFA\u65F6\u4EE3 \xB7 \u8981\u70B9\u5217\u8868",
+    "Reconstruction Era \u2014 Chapter Title Card": "\u91CD\u5EFA\u65F6\u4EE3 \xB7 \u7AE0\u8282\u6807\u9898\u5361",
+    "Reconstruction Era \u2014 Data Chart": "\u91CD\u5EFA\u65F6\u4EE3 \xB7 \u6570\u636E\u56FE\u8868",
+    "Reconstruction Era \u2014 Highlight Quote": "\u91CD\u5EFA\u65F6\u4EE3 \xB7 \u91D1\u53E5\u5F15\u7528",
+    "Reconstruction Era \u2014 Lower Third Name Tag": "\u91CD\u5EFA\u65F6\u4EE3 \xB7 \u4E0B\u4E09\u5206\u4E4B\u4E00\u59D3\u540D\u724C",
+    "Reconstruction Era \u2014 Universal Anchor": "\u91CD\u5EFA\u65F6\u4EE3 \xB7 \u901A\u7528\u951A\u70B9",
+    "Retention Graph": "\u7559\u5B58\u66F2\u7EBF",
+    "Retro Decode \u2014 Style Showcase HQ": "\u590D\u53E4\u89E3\u7801 \xB7 \u98CE\u683C\u603B\u89C8 HQ",
+    "Steps for Studying \u2014 Style Showcase": "\u5B66\u4E60\u6B65\u9AA4 \xB7 \u98CE\u683C\u603B\u89C8",
+    "Stock Market lower-third banner animation": "\u80A1\u5E02\u4E0B\u4E09\u5206\u4E4B\u4E00\u6A2A\u5E45\u52A8\u753B",
+    "Takeaway lower-third overlay": "\u6838\u5FC3\u8981\u70B9\u4E0B\u4E09\u5206\u4E4B\u4E00\u6D6E\u5C42",
+    "Team Members \u2014 Leadership Grid": "\u56E2\u961F\u6210\u5458 \xB7 \u9886\u5BFC\u5C42\u7F51\u683C",
+    "Tech Trends 2026 \u2014 Chapter Title Card": "\u79D1\u6280\u8D8B\u52BF 2026 \xB7 \u7AE0\u8282\u6807\u9898\u5361",
+    "Tech Trends 2026 \u2014 Company Introduction": "\u79D1\u6280\u8D8B\u52BF 2026 \xB7 \u516C\u53F8\u4ECB\u7ECD",
+    "Tech Trends 2026 \u2014 Data Chart": "\u79D1\u6280\u8D8B\u52BF 2026 \xB7 \u6570\u636E\u56FE\u8868",
+    "Tech Trends 2026 \u2014 Team Members": "\u79D1\u6280\u8D8B\u52BF 2026 \xB7 \u56E2\u961F\u6210\u5458",
+    "Tech Trends 2026 \u2014 Timeline": "\u79D1\u6280\u8D8B\u52BF 2026 \xB7 \u65F6\u95F4\u8F74",
+    "Tech Trends 2026 \u2014 Universal Anchor": "\u79D1\u6280\u8D8B\u52BF 2026 \xB7 \u901A\u7528\u951A\u70B9",
+    "Timeline \u2014 Company Milestones": "\u65F6\u95F4\u8F74 \xB7 \u516C\u53F8\u91CC\u7A0B\u7891",
+    "Type emphasis animation": "\u6587\u5B57\u5F3A\u8C03\u52A8\u753B",
+    "Typewriter indicator animation": "\u6253\u5B57\u673A\u9AD8\u4EAE\u6807\u6CE8\u52A8\u753B",
+    "Vertical timeline animation": "\u5782\u76F4\u65F6\u95F4\u8F74\u52A8\u753B",
+    "White bold serif text slide-in reveal animation": "\u767D\u8272\u7C97\u886C\u7EBF\u6587\u5B57\u6ED1\u5165\u52A8\u753B",
+    "Work-Life \u2014 Style Showcase HQ": "\u5DE5\u4F5C\u4E0E\u751F\u6D3B \xB7 \u98CE\u683C\u603B\u89C8 HQ"
+  };
+
+  // third_party/openchatcut-card/src/i18n/dict/zh/sounds.ts
+  init_define_import_meta_env();
+  var sounds_default = {
+    "Simple Whoosh": "\u7B80\u6D01\u547C\u5578",
+    "Deep Short Whoosh": "\u4F4E\u6C89\u77ED\u547C\u5578",
+    "Airy Short Whoosh": "\u8F7B\u76C8\u77ED\u547C\u5578",
+    "Long Suspense Riser": "\u957F\u60AC\u5FF5\u4E0A\u5347",
+    "Fast Suspense Riser": "\u5FEB\u901F\u60AC\u5FF5\u4E0A\u5347",
+    "Sharp Bass Riser": "\u9510\u5229\u4F4E\u9891\u4E0A\u5347",
+    "Short Drum Roll Sting": "\u77ED\u6EDA\u9F13\u63D0\u793A",
+    "Vine Boom Impact": "\u4F4E\u6C89\u7206\u70B9\u51B2\u51FB",
+    "Dramatic Thunder Roll": "\u620F\u5267\u96F7\u9E23\u6EDA\u52A8",
+    "Anime Wow Reaction": "\u52A8\u6F2B\u60CA\u53F9\u53CD\u5E94",
+    "Awkward Crow Flyby": "\u5C34\u5C2C\u4E4C\u9E26\u98DE\u8FC7",
+    "Sitcom Laugh Track": "\u60C5\u666F\u559C\u5267\u7B11\u58F0",
+    "Tiny Bubble Pop": "\u8FF7\u4F60\u6C14\u6CE1\u5F39\u51FA",
+    "Synthetic Bubble Pop": "\u5408\u6210\u6C14\u6CE1\u5F39\u51FA",
+    "Keyboard Typing Loop": "\u952E\u76D8\u6253\u5B57\u5FAA\u73AF",
+    "Slow Dell Keyboard Typing": "\u6162\u901F\u952E\u76D8\u6253\u5B57",
+    "Mouse Click": "\u9F20\u6807\u70B9\u51FB",
+    "New Notification Ping": "\u65B0\u901A\u77E5\u63D0\u793A\u97F3",
+    "UI Pop-up Alert": "\u754C\u9762\u5F39\u7A97\u63D0\u793A",
+    "Phone Notification Ping": "\u624B\u673A\u901A\u77E5\u63D0\u793A\u97F3",
+    "Sent Message Ping": "\u6D88\u606F\u53D1\u9001\u63D0\u793A\u97F3",
+    "Video Call Ringtone": "\u89C6\u9891\u901A\u8BDD\u94C3\u58F0",
+    "Record Scratch Stop": "\u5531\u7247\u522E\u505C",
+    "Record Scratch Rewind": "\u5531\u7247\u522E\u64E6\u5012\u5E26",
+    "Camera Shutter": "\u76F8\u673A\u5FEB\u95E8",
+    "Vintage Camera Shutter": "\u590D\u53E4\u76F8\u673A\u5FEB\u95E8",
+    "Short Shutter Click": "\u77ED\u4FC3\u5FEB\u95E8\u70B9\u51FB",
+    "Mechanical Clicking Loop": "\u673A\u68B0\u70B9\u51FB\u5FAA\u73AF",
+    "Gear Turn Click": "\u9F7F\u8F6E\u8F6C\u52A8\u5361\u6263",
+    "Light Clock Tick": "\u8F7B\u67D4\u65F6\u949F\u6EF4\u7B54",
+    "Clean Ding": "\u6E05\u8106\u53EE\u58F0",
+    "Censor Beep": "\u654F\u611F\u8BCD\u6D88\u97F3\u54D4\u58F0",
+    "Cash Register Success": "\u6536\u94F6\u6210\u4EA4\u63D0\u793A\u97F3",
+    "Glitchy TV Signal": "\u7535\u89C6\u6545\u969C\u4FE1\u53F7",
+    "TV Switch Off Noise": "\u7535\u89C6\u5173\u673A\u566A\u58F0",
+    "Soft Air Whoosh": "\u8F7B\u67D4\u7A7A\u6C14\u547C\u5578",
+    "Deep Impact Hit": "\u4F4E\u6C89\u51B2\u51FB\u7206\u70B9",
+    "Crisp UI Click": "\u6E05\u8106\u754C\u9762\u70B9\u51FB",
+    "Success Chime": "\u6210\u529F\u63D0\u793A\u94C3"
+  };
+
+  // third_party/openchatcut-card/src/i18n/dict/zh/music.ts
+  init_define_import_meta_env();
+  var music_default = {
+    electronic: "\u7535\u5B50",
+    rock: "\u6447\u6EDA",
+    "hip-hop": "\u563B\u54C8",
+    pop: "\u6D41\u884C",
+    orchestral: "\u7BA1\u5F26\u4E50",
+    acoustic: "\u539F\u58F0",
+    jazz: "\u7235\u58EB",
+    ambient: "\u6C1B\u56F4",
+    energetic: "\u6D3B\u529B",
+    calm: "\u5E73\u9759",
+    tense: "\u7D27\u5F20",
+    romantic: "\u6D6A\u6F2B",
+    dreamy: "\u68A6\u5E7B",
+    playful: "\u8F7B\u5FEB",
+    melancholic: "\u5FE7\u90C1",
+    epic: "\u53F2\u8BD7",
+    vocal: "\u4EBA\u58F0",
+    instrumental: "\u7EAF\u97F3\u4E50",
+    guitar: "\u5409\u4ED6",
+    piano: "\u94A2\u7434",
+    strings: "\u5F26\u4E50",
+    drums: "\u9F13\u7EC4",
+    synth: "\u5408\u6210\u5668",
+    brass: "\u94DC\u7BA1",
+    vlog: "Vlog",
+    travel: "\u65C5\u884C",
+    trailer: "\u9884\u544A\u7247",
+    corporate: "\u4F01\u4E1A",
+    wedding: "\u5A5A\u793C",
+    sports: "\u8FD0\u52A8",
+    suspense: "\u60AC\u7591",
+    background: "\u80CC\u666F\u97F3\u4E50"
+  };
+
+  // third_party/openchatcut-card/src/i18n/dict/zh/index.ts
+  var ZH_DATA = Object.assign({}, templates_default, sounds_default, music_default);
+
+  // third_party/openchatcut-card/src/i18n/locale.ts
+  var STORAGE_KEY2 = "cc.locale";
+  function readInitial() {
+    try {
+      return localStorage.getItem(STORAGE_KEY2) === "en" ? "en" : "zh";
+    } catch {
+      return "zh";
+    }
+  }
+  var current = readInitial();
+  var subscribers = /* @__PURE__ */ new Set();
+  function getLocale() {
+    return current;
+  }
+  function t(zh, params) {
+    const raw = current === "en" ? EN2[zh] ?? zh : zh;
+    if (!params) return raw;
+    return raw.replace(/\{(\w+)\}/g, (match, key) => key in params ? String(params[key]) : match);
+  }
+  function useT() {
+    (0, import_react2.useSyncExternalStore)(
+      (onChange) => {
+        subscribers.add(onChange);
+        return () => subscribers.delete(onChange);
+      },
+      () => current
+    );
+    return t;
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/clipContextSelection.ts
+  init_define_import_meta_env();
+  function contextReferenceItems(clickedItemId, selectedIds, items) {
+    const ids = selectedIds.includes(clickedItemId) && selectedIds.length > 1 ? selectedIds : [clickedItemId];
+    const byId = new Map(items.map((item) => [item.id, item]));
+    return ids.flatMap((id2) => {
+      const item = byId.get(id2);
+      return item ? [item] : [];
+    });
+  }
+
+  // third_party/openchatcut-card/stubs/components/timeline/ClipContextMenu.tsx
+  var import_jsx_runtime2 = __toESM(require_jsx_runtime());
+  var SPEED_PRESETS = [0.25, 0.5, 1, 1.5, 2, 4];
+  var SPEED_PRESET_EPSILON = 0.01;
+  function displaySpeedRate(rate) {
+    return Number(rate.toFixed(3));
+  }
+  function matchesSpeedPreset(rate, preset) {
+    return Math.abs(rate - preset) < SPEED_PRESET_EPSILON;
+  }
+  function ClipContextMenu({ item, transitions, x, y, playhead, commands, timeline, selectedIds, fxClip, onCopyFx, onClose, onExportMg, onConvertToVideo, onAddComment, onAddToChat, onRelinkFile }) {
+    const t2 = useT();
+    const ref = (0, import_react3.useRef)(null);
+    const [syncBusy, setSyncBusy] = (0, import_react3.useState)(false);
+    const [syncMsg, setSyncMsg] = (0, import_react3.useState)(null);
+    const batchIds = selectedIds.includes(item.id) && selectedIds.length > 1 ? selectedIds : [item.id];
+    const referenceItems = contextReferenceItems(item.id, selectedIds, timeline.items);
+    const batchN = batchIds.length;
+    const multicamIds = (batchN > 1 ? batchIds : selectedIds.length > 1 ? selectedIds : []).map((id2) => timeline.items.find((x2) => x2.id === id2)).filter((x2) => !!x2 && canMulticamItem(x2)).map((x2) => x2.id);
+    const multicamReady = multicamIds.length >= 2;
+    const multicamHint = multicamReady ? t2("\u5BF9 {n} \u4E2A\u7247\u6BB5\u6309\u65F6\u95F4\u7801\u3001\u91C7\u96C6\u65F6\u949F\u6216\u97F3\u9891\u4F9D\u6B21\u5BF9\u9F50", { n: multicamIds.length }) : batchN < 2 && selectedIds.length < 2 ? t2("\u5148\u6846\u9009 2 \u4E2A\u53CA\u4EE5\u4E0A\u89C6\u9891/\u97F3\u9891\u7247\u6BB5") : t2("\u591A\u673A\u4F4D\u540C\u6B65\u53EA\u652F\u6301\u5E26\u5A92\u4F53\u7684\u89C6\u9891/\u97F3\u9891\u7247\u6BB5");
+    const multicamGroup = item.multicamGroupId ? timeline.multicamGroups?.find((group) => group.id === item.multicamGroupId) : timeline.multicamGroups?.find((group) => group.angles.some((angle) => angle.itemId === item.id));
+    const linkedGroup = timeline.linkGroups?.find((group) => group.mode === "linked" && group.itemIds.includes(item.id));
+    const syncLockGroup = timeline.linkGroups?.find((group) => group.mode === "sync-lock" && group.itemIds.includes(item.id));
+    const toggleRelationship = (mode) => {
+      const existing = mode === "linked" ? linkedGroup : syncLockGroup;
+      const next = existing ? unlinkItems(timeline, batchN > 1 ? batchIds : [item.id], mode) : setLinkGroup(timeline, {
+        id: globalThis.crypto?.randomUUID?.() ?? `link_${Date.now().toString(36)}`,
+        itemIds: batchIds,
+        anchorItemId: item.id,
+        mode
+      });
+      if (next !== timeline) commands.applyState(next);
+    };
+    const runMulticam = async () => {
+      if (!multicamReady || syncBusy) return;
+      setSyncBusy(true);
+      setSyncMsg(t2("\u6B63\u5728\u8BFB\u53D6\u65F6\u95F4\u7801\u3001\u91C7\u96C6\u65F6\u949F\u6216\u97F3\u9891\u2026"));
+      try {
+        const refId = multicamIds.includes(item.id) ? item.id : void 0;
+        const result = await runMulticamSync({
+          state: timeline,
+          itemIds: multicamIds,
+          referenceItemId: refId
+        });
+        if (result.changed && result.nextState) commands.applyState(result.nextState);
+        const methods = [...new Set(result.offsets.map((offset) => offset.method))].join(" / ");
+        setSyncMsg(result.groupId ? result.skippedItemIds.length ? t2("\u591A\u673A\u4F4D\u7EC4\u5DF2\u4FDD\u5B58\uFF08{method}\uFF09\uFF0C\u8DF3\u8FC7 {m} \u4E2A", { method: methods, m: result.skippedItemIds.length }) : t2("\u591A\u673A\u4F4D\u7EC4\u5DF2\u4FDD\u5B58\uFF08{method}\uFF09", { method: methods }) : result.status === "already_synced" ? t2("\u5DF2\u7ECF\u5BF9\u9F50\uFF08\u504F\u79FB\u5C0F\u4E8E 1 \u5E27\uFF09") : result.status === "failed" ? result.message : t2("\u65E0\u6CD5\u5BF9\u9F50\u6240\u9009\u7247\u6BB5\uFF08\u7F3A\u5C11\u65F6\u95F4\u7801\u4E14\u97F3\u9891\u7F6E\u4FE1\u5EA6\u8FC7\u4F4E\uFF09"));
+        if (result.changed) {
+          window.setTimeout(() => onClose(), 900);
+        }
+      } catch (e) {
+        setSyncMsg(e instanceof Error ? e.message : t2("\u591A\u673A\u4F4D\u540C\u6B65\u5931\u8D25"));
+      } finally {
+        setSyncBusy(false);
+      }
+    };
+    (0, import_react3.useEffect)(() => {
+      const onDown = (e) => {
+        if (!ref.current?.contains(e.target)) onClose();
+      };
+      const onKey = (e) => {
+        if (e.key === "Escape") onClose();
+      };
+      window.addEventListener("pointerdown", onDown, true);
+      window.addEventListener("keydown", onKey);
+      return () => {
+        window.removeEventListener("pointerdown", onDown, true);
+        window.removeEventListener("keydown", onKey);
+      };
+    }, [onClose]);
+    const [showSpeed, setShowSpeed] = (0, import_react3.useState)(false);
+    const [showApplied, setShowApplied] = (0, import_react3.useState)(false);
+    const [pos, setPos] = (0, import_react3.useState)(() => ({ left: Math.min(x, window.innerWidth - 210), top: Math.min(y, window.innerHeight - 380) }));
+    (0, import_react3.useLayoutEffect)(() => {
+      const el = ref.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      setPos({
+        left: Math.max(8, Math.min(x, window.innerWidth - r.width - 8)),
+        top: Math.max(8, Math.min(y, window.innerHeight - r.height - 8))
+      });
+    }, [x, y, showApplied, showSpeed]);
+    const effects = item.effects ?? [];
+    const applied = [
+      ...effects.map((fx) => ({
+        key: fx.id,
+        label: `${fx.assetId in LUT_EFFECTS ? "LUT" : t2("\u7279\u6548")} \xB7 ${t2(ALL_FX[fx.assetId]?.name ?? fx.assetId)}`,
+        remove: () => commands.setItemEffects(item.id, effects.filter((e) => e.id !== fx.id))
+      })),
+      ...item.zoom?.shape || (item.zoom?.reframeCurve?.keyframes.length ?? 0) > 0 ? [{
+        key: "zoom",
+        label: t2("\u7F29\u653E \xB7 {name}", { name: item.zoom?.shape ? t2(ZOOM_SHAPE_LABELS[item.zoom.shape] ?? item.zoom.shape) : item.zoom?.label ?? t2("\u5173\u952E\u5E27") }),
+        remove: () => commands.setItemZoom(item.id, null)
+      }] : [],
+      ...transitions.map((tr) => ({
+        key: tr.id,
+        label: t2(tr.incomingItemId === item.id ? "\u8F6C\u573A \xB7 {name}\uFF08\u5165\uFF09" : "\u8F6C\u573A \xB7 {name}\uFF08\u51FA\uFF09", { name: t2(TRANSITION_LABELS[tr.type] ?? tr.type) }),
+        remove: () => commands.removeTransition(tr.id)
+      }))
+    ];
+    const inside = playhead > item.startFrame && playhead < item.startFrame + item.durationInFrames;
+    const isVisual = item.kind !== "audio";
+    const isDom = item.kind === "motion-graphic" || item.kind === "text";
+    const canSpeed = item.kind === "video" || item.kind === "audio" || item.kind === "sequence";
+    const canRelink = !timeline.tracks?.[item.track]?.locked && !!item.src && ["video", "audio", "image", "gif", "svg"].includes(item.kind);
+    const rate = item.playbackRate ?? 1;
+    const displayedRate = displaySpeedRate(rate);
+    const reviewFrame = Math.max(item.startFrame, Math.min(playhead, item.startFrame + item.durationInFrames - 1));
+    const run = (fn) => () => {
+      fn();
+      onClose();
+    };
+    const copyFx = () => onCopyFx({ filters: item.filters, transform: item.transform, zoom: item.zoom, fadeInFrames: item.fadeInFrames, fadeOutFrames: item.fadeOutFrames });
+    const pasteFx = () => {
+      if (!fxClip) return;
+      if (fxClip.filters) commands.setItemFilters(item.id, fxClip.filters);
+      if (fxClip.transform) commands.setItemTransform(item.id, fxClip.transform);
+      commands.setItemZoom(item.id, fxClip.zoom ?? null);
+      commands.setItemFade(item.id, { fadeInFrames: fxClip.fadeInFrames ?? 0, fadeOutFrames: fxClip.fadeOutFrames ?? 0 });
+    };
+    const style = {
+      position: "fixed",
+      left: pos.left,
+      top: pos.top,
+      zIndex: 100,
+      minWidth: 200,
+      maxHeight: "calc(100vh - 16px)",
+      overflowY: "auto",
+      background: theme.panelAlt,
+      border: `0.5px solid ${theme.borderLight}`,
+      borderRadius: 5,
+      boxShadow: `0 12px 36px ${themeAlpha.shadow(0.55)}`,
+      padding: 5,
+      fontSize: 12.5,
+      color: theme.text
+    };
+    return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { ref, style, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Item, { label: t2("\u590D\u5236"), icon: "copy", shortcut: "\u2318C", onClick: run(() => commands.duplicateItem(item.id)) }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Item, { label: t2("\u5207\u5206"), icon: "scissors", shortcut: "C", disabled: !inside, onClick: run(() => commands.splitItem(item.id, playhead)) }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Sep, {}),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        Item,
+        {
+          label: applied.length ? t2("\u5DF2\u5E94\u7528\u6548\u679C\uFF08{n}\uFF09", { n: applied.length }) : t2("\u5DF2\u5E94\u7528\u6548\u679C"),
+          icon: "filter",
+          chevron: true,
+          disabled: applied.length === 0,
+          onClick: applied.length ? () => setShowApplied((v) => !v) : void 0
+        }
+      ),
+      showApplied && applied.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { style: { display: "flex", flexDirection: "column", gap: 2, padding: "0 6px 6px 35px" }, children: applied.map((a) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+        "button",
+        {
+          title: t2("\u70B9\u51FB\u79FB\u9664"),
+          onClick: run(a.remove),
+          style: appliedRow,
+          onMouseEnter: (e) => {
+            e.currentTarget.style.background = theme.bg;
+          },
+          onMouseLeave: (e) => {
+            e.currentTarget.style.background = "none";
+          },
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", textAlign: "left" }, children: a.label }),
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { color: theme.textDim, flexShrink: 0 }, children: "\xD7" })
+          ]
+        },
+        a.key
+      )) }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        Item,
+        {
+          label: !matchesSpeedPreset(rate, 1) ? t2("\u53D8\u901F\uFF08{rate}\xD7\uFF09", { rate: displayedRate }) : t2("\u53D8\u901F"),
+          icon: "clock",
+          chevron: true,
+          disabled: !canSpeed,
+          onClick: canSpeed ? () => setShowSpeed((v) => !v) : void 0
+        }
+      ),
+      showSpeed && canSpeed && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { style: { display: "flex", flexWrap: "wrap", gap: 4, padding: "2px 9px 6px 35px" }, children: SPEED_PRESETS.map((s) => {
+        const active = matchesSpeedPreset(rate, s);
+        return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+          "button",
+          {
+            onClick: run(() => commands.setItemSpeed(item.id, s)),
+            style: {
+              cursor: "pointer",
+              fontSize: 11,
+              padding: "3px 8px",
+              borderRadius: 5,
+              border: `0.5px solid ${active ? theme.accent : theme.border}`,
+              background: active ? theme.accent : "none",
+              color: active ? theme.onAccent : theme.text
+            },
+            children: [
+              s,
+              "\xD7"
+            ]
+          },
+          s
+        );
+      }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Sep, {}),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        Item,
+        {
+          label: batchN > 1 ? t2("\u6DFB\u52A0\u5230 AI \u5BF9\u8BDD\u6846\uFF08{n}\uFF09", { n: batchN }) : t2("\u6DFB\u52A0\u5230 AI \u5BF9\u8BDD\u6846"),
+          icon: "sparkles",
+          onClick: run(() => onAddToChat(referenceItems))
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Sep, {}),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        Item,
+        {
+          label: batchN > 1 ? t2("\u5220\u9664\uFF08{n}\uFF09", { n: batchN }) : t2("\u5220\u9664"),
+          icon: "trash",
+          danger: true,
+          shortcut: "\u232B",
+          onClick: run(() => {
+            if (batchN === 1) commands.removeItem(batchIds[0]);
+            else commands.applyState(removeItemsFromState(timeline, batchIds, false));
+          })
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        Item,
+        {
+          label: batchN > 1 ? t2("\u6CE2\u7EB9\u5220\u9664\uFF08{n}\uFF09", { n: batchN }) : t2("\u6CE2\u7EB9\u5220\u9664\uFF08\u5408\u7F1D\uFF09"),
+          icon: "trash",
+          danger: true,
+          shortcut: "\u21E7\u232B",
+          onClick: run(() => {
+            if (batchN === 1) commands.rippleDeleteItem(batchIds[0]);
+            else commands.applyState(removeItemsFromState(timeline, batchIds, true));
+          })
+        }
+      )
+    ] });
+  }
+  var appliedRow = {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    width: "100%",
+    background: "none",
+    border: "none",
+    borderRadius: 5,
+    padding: "4px 8px",
+    fontSize: 11.5,
+    color: theme.text,
+    cursor: "pointer"
+  };
+  function Sep() {
+    return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { style: { height: 0.5, background: theme.border, margin: "5px 6px" } });
+  }
+  function Item({ label, icon, shortcut, disabled, danger, pro, chevron, onClick }) {
+    return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+      "button",
+      {
+        disabled,
+        onClick,
+        style: {
+          display: "flex",
+          alignItems: "center",
+          gap: 10,
+          width: "100%",
+          textAlign: "left",
+          background: "none",
+          border: "none",
+          borderRadius: 6,
+          padding: "7px 9px",
+          fontSize: 12.5,
+          cursor: disabled ? "default" : "pointer",
+          color: disabled ? theme.textDim : danger ? theme.accent : theme.text,
+          opacity: disabled ? 0.45 : 1
+        },
+        onMouseEnter: (e) => {
+          if (!disabled) e.currentTarget.style.background = theme.bg;
+        },
+        onMouseLeave: (e) => {
+          e.currentTarget.style.background = "none";
+        },
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { width: 16, display: "grid", placeItems: "center", lineHeight: 0, color: danger ? theme.accent : theme.textDim }, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Icon, { name: icon, size: 15 }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { flex: 1 }, children: label }),
+          pro && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { fontSize: 9, fontWeight: 700, color: theme.accent, border: `0.5px solid ${theme.accent}`, borderRadius: 3, padding: "0 3px" }, children: "PRO" }),
+          chevron && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { color: theme.textDim }, children: "\u203A" }),
+          shortcut && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { color: theme.textDim, fontSize: 10.5, fontVariantNumeric: "tabular-nums" }, children: shortcut })
+        ]
+      }
+    );
+  }
+
+  // third_party/openchatcut-card/src/captions/CaptionStyleMenu.tsx
+  init_define_import_meta_env();
+  var import_react4 = __toESM(require_react());
+
+  // third_party/openchatcut-card/src/captions/styles.ts
+  init_define_import_meta_env();
+  var CAPTION_STYLES = [
+    { id: "plain", label: "Plain", labelZh: "\u7B80\u6D01\u767D\u5B57", hint: "\u767D\u5B57\u65E0\u5E95\uFF0C\u9002\u5408\u53E3\u64AD", fontFamily: "Inter", fontSize: 0.042, fontWeight: 400, color: "#fff", highlightColor: "#fff", strokeColor: "#000", strokeWidth: 0, textShadow: "none" },
+    { id: "black-bar", label: "Subtitle Bar", labelZh: "\u9ED1\u5E95\u767D\u5B57", hint: "\u6574\u53E5\u9ED1\u5E95\u6761\uFF0C\u7ECF\u5178\u5B57\u5E55\uFF08\u9ED8\u8BA4\uFF09", fontFamily: "Noto Sans SC", fontSize: 0.04, fontWeight: 700, color: "#fff", highlightColor: "#fff", strokeColor: "#000", strokeWidth: 0, textShadow: "none", wholeLine: true, background: "#000000c9" },
+    { id: "netflix", label: "Netflix", labelZh: "\u5F71\u9662\u767D\u5B57", hint: "\u8F7B\u9634\u5F71\uFF0C\u50CF\u6B63\u7247\u5B57\u5E55", fontFamily: "Roboto", fontSize: 0.039, fontWeight: 400, color: "#fff", highlightColor: "#fff", strokeColor: "#000", strokeWidth: 0, textShadow: "2px 2px 3px #000b" },
+    { id: "bili", label: "Bili Clean", labelZh: "\u6E05\u723D\u9AD8\u4EAE", hint: "\u9752\u5E95\u9AD8\u4EAE\u5F53\u524D\u8BCD\uFF0C\u4E2D\u6587\u53CB\u597D", fontFamily: "Noto Sans SC", fontSize: 0.04, fontWeight: 800, color: "#F8FAFC", highlightColor: "#07121F", highlightBackground: "#6EE7F9", strokeColor: "#000c", strokeWidth: 1, textShadow: "none" },
+    { id: "tiktok", label: "TikTok Pop", labelZh: "\u77ED\u89C6\u9891\u649E\u8272", hint: "\u7C89\u7EA2\u9AD8\u4EAE\uFF0C\u9002\u5408\u7AD6\u5C4F", fontFamily: "Noto Sans SC", fontSize: 0.043, fontWeight: 900, color: "#FFFDF7", highlightColor: "#fff", highlightBackground: "#FF2E63", strokeColor: "#2B2118", strokeWidth: 2.5, textShadow: "0 3px 7px #000b" },
+    { id: "story", label: "Story Yellow", labelZh: "\u6545\u4E8B\u9EC4\u9AD8\u4EAE", hint: "\u767D\u5B57 + \u9EC4\u9AD8\u4EAE", fontFamily: "DM Sans", fontSize: 0.037, fontWeight: 800, color: "#fff", highlightColor: "#FFD84A", strokeColor: "#1E1600", strokeWidth: 1, textShadow: "0 2px 6px #000d" },
+    { id: "bold-outline", label: "Bold Outline", labelZh: "\u7C97\u63CF\u8FB9", hint: "\u5F3A\u63CF\u8FB9\uFF0C\u8FDC\u770B\u4E5F\u6E05\u6670", fontFamily: "Inter Tight", fontSize: 0.042, fontWeight: 800, color: "#fff", highlightColor: "#fff", strokeColor: "#040404", strokeWidth: 11.5, textShadow: "0 3px 11px #000b", wordsPerPage: 3 },
+    { id: "studio", label: "Studio Clean", labelZh: "\u5DE5\u4F5C\u5BA4\u767D\u5E95", hint: "\u6DF1\u5B57\u6D45\u5E95\uFF0C\u5E72\u51C0", fontFamily: "Inter Tight", fontSize: 0.038, fontWeight: 800, color: "#F8F7F2", highlightColor: "#111", highlightBackground: "#fffffff0", strokeColor: "#000", strokeWidth: 0, textShadow: "none" },
+    { id: "white-card", label: "White Card", labelZh: "\u767D\u5361\u7247", hint: "\u7070\u5B57\u767D\u5E95\u5361\u7247", fontFamily: "Inter Tight", fontSize: 0.042, fontWeight: 800, color: "#ABABAB", highlightColor: "#040404", strokeColor: "#040404", strokeWidth: 0, textShadow: "none" },
+    { id: "the-french-dispatch", label: "The French Dispatch", labelZh: "\u6742\u5FD7\u9EC4\u6807", hint: "\u9ED1\u5B57\u9EC4\u9AD8\u4EAE\uFF0C\u6587\u827A", fontFamily: "Newsreader", fontSize: 0.05, fontWeight: 500, color: "#0F0F0F", highlightColor: "#0F0F0F", highlightBackground: "#F6C239", strokeColor: "#000", strokeWidth: 0, textShadow: "none", wordsPerPage: 3 },
+    { id: "bubble-pop", label: "Bubble Pop", labelZh: "\u6C14\u6CE1\u5927\u5B57", hint: "\u5927\u53F7\u649E\u8272\uFF0C\u5F3A\u8C03\u8BCD", fontFamily: "Bangers", fontSize: 0.1, fontWeight: 400, color: "#fff", highlightColor: "#FFEC1A", strokeColor: "#0A0A0A", strokeWidth: 5, textShadow: "none", textTransform: "uppercase", wordsPerPage: 2 },
+    { id: "submagic", label: "Submagic", labelZh: "\u7EFF\u5E95\u5806\u53E0", hint: "\u7EFF\u8272\u9AD8\u4EAE\u3001\u53EF\u5806\u53E0", fontFamily: "Mulish", fontSize: 0.07, fontWeight: 800, color: "#fff", highlightColor: "#0A0A0A", highlightBackground: "#00E83C", strokeColor: "#000", strokeWidth: 0, textShadow: "none", displayMode: "stacked" },
+    { id: "off-the-wall", label: "Off the Wall", labelZh: "\u9ED1\u767D\u5806\u53E0", hint: "\u9ED1\u5B57\u767D\u5E95\uFF0C\u5806\u53E0\u4E24\u884C", fontFamily: "Bangers", fontSize: 0.063, fontWeight: 400, color: "#000", highlightColor: "#000", highlightBackground: "#fff", strokeColor: "#000", strokeWidth: 0, textShadow: "none", displayMode: "stacked" },
+    { id: "boyz-n-the-hood", label: "Boyz n the Hood", labelZh: "\u9EC4\u5B57\u5927\u6807\u9898", hint: "\u8D85\u5927\u5B57 + \u9EC4\u9AD8\u4EAE", fontFamily: "Bowlby One", fontSize: 0.095, fontWeight: 400, color: "#fff", highlightColor: "#FFF200", strokeColor: "#000", strokeWidth: 5, textShadow: "0 0 6px #000b", textTransform: "uppercase" },
+    { id: "dogme", label: "Dogme", labelZh: "\u9713\u8679\u5927\u5199", hint: "\u5168\u5927\u5199 + \u5F69\u8FB9\u5149", fontFamily: "Archivo Black", fontSize: 0.042, fontWeight: 900, color: "#FCFCFA", highlightColor: "#FCFCFA", strokeColor: "#000", strokeWidth: 0, textShadow: "1px 0 0 #ff384033,-1px 0 0 #38b4ff33,0 1px 2px #000a,0 0 14px #0005", textTransform: "uppercase" },
+    { id: "persona", label: "Persona", labelZh: "\u7070\u8C03\u886C\u7EBF", hint: "\u7070\u5B57\uFF0C\u504F\u8BBE\u8BA1\u611F", fontFamily: "Mulish", fontSize: 0.06, fontWeight: 900, color: "#9C928A", highlightColor: "#1F1B17", strokeColor: "#000", strokeWidth: 0, textShadow: "none" },
+    { id: "luxe", label: "Luxe Serif", labelZh: "\u5962\u534E\u91D1", hint: "\u91D1\u8272\u5B57\uFF0C\u5178\u96C5", fontFamily: "Playfair Display", fontSize: 0.039, fontWeight: 800, color: "#F8E8C6", highlightColor: "#17110A", highlightBackground: "#F8E8C6eb", strokeColor: "#000a", strokeWidth: 0.5, textShadow: "none" },
+    { id: "noir", label: "Noir Glass", labelZh: "\u6697\u591C\u7EA2", hint: "\u6697\u8C03 + \u7EA2\u9AD8\u4EAE", fontFamily: "Cormorant Garamond", fontSize: 0.041, fontWeight: 700, color: "#F5EFE3", highlightColor: "#FFF8EA", highlightBackground: "#8E263B", strokeColor: "#0009", strokeWidth: 0.5, textShadow: "0 3px 12px #000b" },
+    { id: "atelier", label: "Atelier Cut", labelZh: "\u5DE5\u574A\u7EA2\u5E95", hint: "\u6DF1\u5B57\u7EA2\u5E95\u9AD8\u4EAE", fontFamily: "Fraunces", fontSize: 0.038, fontWeight: 800, color: "#24120A", highlightColor: "#FFF1DA", highlightBackground: "#B64A3B", strokeColor: "#000", strokeWidth: 0, textShadow: "none" },
+    { id: "product", label: "Product Beam", labelZh: "\u4EA7\u54C1\u7EFF\u6807", hint: "\u9752\u767D\u5B57 + \u8367\u5149\u7EFF", fontFamily: "Sora", fontSize: 0.038, fontWeight: 800, color: "#F7FFF9", highlightColor: "#071007", highlightBackground: "#A3FF12", strokeColor: "#000", strokeWidth: 0, textShadow: "none" },
+    { id: "signal", label: "Signal Flux", labelZh: "\u4FE1\u53F7\u9752", hint: "\u79D1\u6280\u98CE\u9752\u7EFF\u9AD8\u4EAE", fontFamily: "Unbounded", fontSize: 0.034, fontWeight: 800, color: "#EAFBFF", highlightColor: "#061016", highlightBackground: "#4DFFDF", strokeColor: "#000", strokeWidth: 0, textShadow: "0 0 6px #4dffdf2e,0 3px 10px #000b", textTransform: "uppercase" },
+    { id: "deyi-card", label: "Deyi Card", labelZh: "\u5F97\u610F\u9ED1", hint: "\u4E2D\u6587\u5C55\u793A\u5B57\u4F53", fontFamily: "Smiley Sans", fontSize: 0.042, fontWeight: 400, color: "#fff", highlightColor: "#fff", strokeColor: "#000", strokeWidth: 0, textShadow: "none" }
+  ];
+  var CAPTION_STYLE_BY_ID = Object.fromEntries(CAPTION_STYLES.map((style) => [style.id, style]));
+
+  // third_party/openchatcut-card/stubs/captions/translate.ts
+  init_define_import_meta_env();
+  var buildTranslation = (..._args) => void 0;
+  var translateLines = (..._args) => void 0;
+
+  // third_party/openchatcut-card/src/captions/presetStore.ts
+  init_define_import_meta_env();
+  var DB_NAME = "openchatcut-captions";
+  var STORE = "presets";
+  var memory = /* @__PURE__ */ new Map();
+  var hasIdb = () => typeof indexedDB !== "undefined";
+  function openDb() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: "id" });
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async function listCaptionPresets() {
+    if (!hasIdb()) return [...memory.values()].sort((a, b) => a.createdAt - b.createdAt);
+    const db = await openDb();
+    const presets = await new Promise((resolve, reject) => {
+      const req = db.transaction(STORE, "readonly").objectStore(STORE).getAll();
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    return presets.sort((a, b) => a.createdAt - b.createdAt);
+  }
+  async function saveCaptionPreset(preset) {
+    if (!hasIdb()) {
+      memory.set(preset.id, preset);
+      return;
+    }
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, "readwrite");
+      tx.objectStore(STORE).put(preset);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+  async function deleteCaptionPreset(id2) {
+    if (!hasIdb()) {
+      memory.delete(id2);
+      return;
+    }
+    const db = await openDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, "readwrite");
+      tx.objectStore(STORE).delete(id2);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  // third_party/openchatcut-card/src/captions/captionTrack.ts
+  init_define_import_meta_env();
+  function captionsForTrack(state, trackId) {
+    if (trackKind(state, trackId) === "caption") return captionsOnTrack(state, trackId);
+    if (state.captions) return state.captions;
+    const source = state.items.find((item) => item.track === trackId && hasOperationalTranscript(item));
+    return source ? { enabled: true, template: "plain", pacing: "phrase", sourceItemId: source.id } : null;
+  }
+
+  // third_party/openchatcut-card/src/captions/manualCaptions.ts
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/src/captions/sourceOrder.ts
+  init_define_import_meta_env();
+  var finiteOrder = (entry) => {
+    const value = entry.trackOrder;
+    return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : void 0;
+  };
+  function orderedCaptionSourceEntries(entries2) {
+    return entries2.map((entry, index) => ({ entry, index, order: finiteOrder(entry) ?? index })).sort((a, b) => a.order - b.order || a.index - b.index).map(({ entry }) => entry);
+  }
+  function normalizeCaptionSourceEntries(entries2) {
+    return orderedCaptionSourceEntries(entries2).map((entry, trackOrder) => ({ ...entry, trackOrder }));
+  }
+
+  // third_party/openchatcut-card/src/captions/manualCaptions.ts
+  var DEFAULT_CUE_MS = 3e3;
+  var MIN_CUE_MS = 1;
+  var id = () => `lane_${crypto.randomUUID()}`;
+  function isManualCaptionEntry(entry) {
+    return Array.isArray(entry.words);
+  }
+  function newManualCaptions() {
+    return {
+      enabled: true,
+      template: "black-bar",
+      pacing: "phrase",
+      sourceEntries: [newManualEntry(1)],
+      sourceMode: "item"
+    };
+  }
+  function newManualEntry(number) {
+    const laneId = id();
+    return {
+      id: laneId,
+      itemId: `manual:${laneId}`,
+      label: `\u624B\u52A8\u5B57\u5E55 ${number}`,
+      words: []
+    };
+  }
+  function promoteCaptionEntries(captions, items) {
+    if (captions.sourceEntries?.length) {
+      return normalizeCaptionSourceEntries(captions.sourceEntries).filter((entry) => entry.words !== void 0 || hasOperationalTranscript(items.find((item) => item.id === entry.itemId)));
+    }
+    const ids = sourceIds(captions, items);
+    const entries2 = ids.map((itemId) => ({ id: id(), itemId }));
+    if (captions.words) entries2.push({ ...newManualEntry(1), words: captions.words.map((word) => ({ ...word })) });
+    return normalizeCaptionSourceEntries(entries2);
+  }
+  function sourceIds(captions, items) {
+    if (captions.sourceMode === "timeline") {
+      return items.filter((item) => hasOperationalTranscript(item)).map((item) => item.id);
+    }
+    if (captions.sources?.length) {
+      return captions.sources.filter((itemId) => hasOperationalTranscript(items.find((item) => item.id === itemId)));
+    }
+    return captions.sourceItemId && hasOperationalTranscript(items.find((item) => item.id === captions.sourceItemId)) ? [captions.sourceItemId] : [];
+  }
+  function appendManualLane(captions, items) {
+    const entries2 = promoteCaptionEntries(captions, items);
+    const count = entries2.filter(isManualCaptionEntry).length;
+    return entryPatch([...entries2, newManualEntry(count + 1)]);
+  }
+  function appendManualCue(captions, laneId, text, startMs, endMs = startMs + DEFAULT_CUE_MS) {
+    const cue = manualCue(text, startMs, endMs);
+    if (!cue) return null;
+    return mapManualLane(captions, laneId, (words) => [...words, cue].sort((a, b) => a.start - b.start));
+  }
+  function appendManualCueToFirstLane(captions, items, text, startMs, endMs) {
+    const entries2 = promoteCaptionEntries(captions, items);
+    const lane = entries2.find(isManualCaptionEntry) ?? newManualEntry(1);
+    const next = entries2.some((entry) => entry.id === lane.id) ? captions : { ...captions, ...entryPatch([...entries2, lane]) };
+    return appendManualCue(next, lane.id, text, startMs, endMs);
+  }
+  function updateManualCue(captions, laneId, index, text, startMs, endMs) {
+    const current2 = captions.sourceEntries?.find((entry) => entry.id === laneId && isManualCaptionEntry(entry))?.words?.[index];
+    if (!current2) return null;
+    const cue = manualCue(text, startMs, endMs, current2.id);
+    if (!cue) return null;
+    return mapManualLane(
+      captions,
+      laneId,
+      (words) => words.map((word, i) => i === index ? cue : word).sort((a, b) => a.start - b.start)
+    );
+  }
+  function placeManualCueTiming(others, startMs, durationMs) {
+    if (!Number.isFinite(startMs) || !Number.isFinite(durationMs)) return null;
+    const requested = Math.max(0, Math.round(startMs));
+    const duration = Math.max(MIN_CUE_MS, Math.round(durationMs));
+    const sorted = [...others].sort((a, b) => a.start - b.start);
+    let insertAt = 0;
+    while (insertAt < sorted.length && sorted[insertAt].start <= requested) insertAt += 1;
+    const lower = insertAt > 0 ? sorted[insertAt - 1].end : 0;
+    const upper = insertAt < sorted.length ? sorted[insertAt].start : Number.POSITIVE_INFINITY;
+    if (upper - lower < duration) return null;
+    const start = Math.min(Math.max(requested, lower), upper - duration);
+    return { start, end: start + duration };
+  }
+  function resizedManualCueTiming(words, index, edge, deltaMs) {
+    const cue = words[index];
+    if (!cue || !Number.isFinite(deltaMs)) return null;
+    const delta = Math.round(deltaMs);
+    if (edge === "start") {
+      const lower = words[index - 1]?.end ?? 0;
+      return { start: Math.min(cue.end - MIN_CUE_MS, Math.max(lower, cue.start + delta)), end: cue.end };
+    }
+    const upper = words[index + 1]?.start ?? Number.POSITIVE_INFINITY;
+    return { start: cue.start, end: Math.max(cue.start + MIN_CUE_MS, Math.min(upper, cue.end + delta)) };
+  }
+  function resizeManualCue(captions, laneId, index, edge, deltaMs) {
+    const words = captions.sourceEntries?.find((entry) => entry.id === laneId && isManualCaptionEntry(entry))?.words;
+    const cue = words?.[index];
+    const timing = words ? resizedManualCueTiming(words, index, edge, deltaMs) : null;
+    return cue && timing ? updateManualCue(captions, laneId, index, cue.text, timing.start, timing.end) : null;
+  }
+  function removeManualCue(captions, laneId, index) {
+    return mapManualLane(captions, laneId, (words) => words.filter((_, i) => i !== index));
+  }
+  function manualCue(text, startMs, endMs, cueId) {
+    const clean = text.trim();
+    if (!clean || !Number.isFinite(startMs) || !Number.isFinite(endMs)) return null;
+    const start = Math.max(0, Math.round(startMs));
+    const end = Math.max(start + 1, Math.round(endMs));
+    return { id: isStableIdentity(cueId) ? cueId : newManualCueIdentity(), text: clean, start, end };
+  }
+  function mapManualLane(captions, laneId, update) {
+    const entries2 = (captions.sourceEntries ?? []).map(
+      (entry) => entry.id === laneId && isManualCaptionEntry(entry) ? { ...entry, words: update(entry.words ?? []) } : entry
+    );
+    return entryPatch(entries2);
+  }
+  function entryPatch(entries2) {
+    return {
+      sourceEntries: normalizeCaptionSourceEntries(entries2),
+      sources: void 0,
+      sourceMode: "item",
+      words: void 0
+    };
+  }
+
+  // third_party/openchatcut-card/src/captions/captionTemplatePatch.ts
+  init_define_import_meta_env();
+  function captionTemplatePatch(captions, template, styleOverride) {
+    const sourceEntries = captions.sourceEntries?.map((entry) => {
+      if (!entry.style) return entry;
+      const { style: _style, ...rest } = entry;
+      return rest;
+    });
+    return {
+      template,
+      styleOverride,
+      ...sourceEntries ? { sourceEntries } : {}
+    };
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/MenuDrillHeader.tsx
+  init_define_import_meta_env();
+  var import_jsx_runtime3 = __toESM(require_jsx_runtime());
+  function MenuDrillHeader({ title, onBack }) {
+    return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("button", { type: "button", className: "cc-menu-drill-header", "aria-label": t("\u8FD4\u56DE{title}", { title }), onClick: onBack, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { "aria-hidden": true, children: "\u2039" }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { children: title })
+    ] });
+  }
+
+  // third_party/openchatcut-card/src/captions/CaptionStyleMenu.tsx
+  var import_jsx_runtime4 = __toESM(require_jsx_runtime());
+  var CAPTION_LANGS = ["English", "\u65E5\u672C\u8A9E", "\uD55C\uAD6D\uC5B4", "Espa\xF1ol", "Fran\xE7ais", "Deutsch", "Portugu\xEAs"];
+  function CaptionStyleMenu({ state, commands, trackId, pos, error, onError, onClose, onBack, initialTranslateOpen = false }) {
+    const t2 = useT();
+    const [presets, setPresets] = (0, import_react4.useState)([]);
+    const [nameDraft, setNameDraft] = (0, import_react4.useState)(null);
+    const [busy, setBusy] = (0, import_react4.useState)(false);
+    const [translateOpen, setTranslateOpen] = (0, import_react4.useState)(initialTranslateOpen);
+    const current2 = captionsOnTrack(state, trackId);
+    (0, import_react4.useEffect)(() => {
+      void listCaptionPresets().then(setPresets).catch(() => {
+      });
+    }, []);
+    const applyStyle = (template) => {
+      const captions = captionsForTrack(state, trackId) ?? newManualCaptions();
+      const patch = { enabled: true, ...captionTemplatePatch(captions, template) };
+      if (current2) commands.updateCaptions(patch, trackId);
+      else commands.setCaptions({ ...captions, ...patch }, trackId);
+      onError(null);
+      onClose();
+    };
+    const confirmSave = async (name) => {
+      const captions = current2;
+      if (!captions) {
+        onError(t2("\u8BF7\u5148\u542F\u7528\u5B57\u5E55\u5E76\u9009\u62E9\u6837\u5F0F"));
+        return;
+      }
+      if (!name.trim()) return;
+      try {
+        const preset = {
+          id: `cap_preset_${crypto.randomUUID()}`,
+          name: name.trim(),
+          template: captions.template,
+          styleOverride: captions.styleOverride,
+          pacing: captions.pacing,
+          createdAt: Date.now()
+        };
+        await saveCaptionPreset(preset);
+        setPresets(await listCaptionPresets());
+        onError(null);
+        setNameDraft(null);
+      } catch (e) {
+        onError(e instanceof Error ? e.message : t2("\u4FDD\u5B58\u6837\u5F0F\u5931\u8D25"));
+      }
+    };
+    const removePreset = async (id2) => {
+      try {
+        await deleteCaptionPreset(id2);
+        setPresets(await listCaptionPresets());
+      } catch (e) {
+        onError(e instanceof Error ? e.message : t2("\u5220\u9664\u6837\u5F0F\u5931\u8D25"));
+      }
+    };
+    const applyPreset = (preset) => {
+      const captions = captionsForTrack(state, trackId) ?? newManualCaptions();
+      const patch = {
+        enabled: true,
+        ...captionTemplatePatch(captions, preset.template ?? captions.template, preset.styleOverride),
+        ...preset.pacing ? { pacing: preset.pacing } : {}
+      };
+      if (current2) commands.updateCaptions(patch, trackId);
+      else commands.setCaptions({ ...captions, ...patch }, trackId);
+      onError(null);
+      onClose();
+    };
+    const translate = async (lang) => {
+      if (busy) return;
+      const captions = captionsForTrack(state, trackId);
+      if (!captions) {
+        onError(t2("\u8BE5\u8F68\u9053\u8FD8\u6CA1\u6709\u53EF\u7FFB\u8BD1\u7684\u6587\u5B57\u7A3F\uFF0C\u8BF7\u5148\u5B8C\u6210\u8F6C\u5199"));
+        return;
+      }
+      setBusy(true);
+      onError(null);
+      try {
+        const translation = await buildTranslation(captions, state.items, state.fps, lang);
+        const patch = { enabled: true, bilingual: true, translationLang: lang, translation };
+        if (current2) commands.updateCaptions(patch, trackId);
+        else commands.setCaptions({ ...captions, ...patch }, trackId);
+        onClose();
+      } catch (err) {
+        onError(err instanceof Error ? err.message : t2("\u5B57\u5E55\u7FFB\u8BD1\u5931\u8D25"));
+      } finally {
+        setBusy(false);
+      }
+    };
+    const backToParent = onBack ?? onClose;
+    if (translateOpen) return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "cc-caption-style-menu", style: { position: "fixed", left: pos.left, top: pos.top }, onPointerDown: (e) => e.stopPropagation(), children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(MenuDrillHeader, { title: t2("\u7FFB\u8BD1"), onBack: () => initialTranslateOpen ? backToParent() : setTranslateOpen(false) }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "cc-caption-language-menu is-drill", children: CAPTION_LANGS.map((lang) => /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { type: "button", disabled: busy, onClick: () => void translate(lang), children: lang }, lang)) }),
+      busy && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "cc-caption-style-status", children: t2("\u7FFB\u8BD1\u4E2D...") }),
+      error && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "cc-caption-style-error", children: error })
+    ] });
+    return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "cc-caption-style-menu", style: { position: "fixed", left: pos.left, top: pos.top }, onPointerDown: (e) => e.stopPropagation(), children: [
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(MenuDrillHeader, { title: t2("\u5B57\u5E55\u6837\u5F0F"), onBack: backToParent }),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "cc-caption-style-list", children: [
+        CAPTION_STYLES.map((style) => {
+          return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("button", { type: "button", className: current2?.template === style.id ? "active" : "", onClick: () => applyStyle(style.id), children: [
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "cc-caption-style-swatch", style: { background: style.highlightBackground ?? "#292929", color: style.highlightBackground ? style.highlightColor : style.color, fontFamily: style.fontFamily, WebkitTextStroke: style.strokeWidth ? `${Math.min(1, style.strokeWidth)}px ${style.strokeColor}` : void 0 }, children: "Aa" }),
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: t2(style.labelZh) })
+          ] }, style.id);
+        }),
+        presets.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "cc-caption-style-title", style: { marginTop: 4 }, children: t2("\u6211\u7684\u6837\u5F0F") }),
+          presets.map((p) => /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("button", { type: "button", onClick: () => applyPreset(p), children: [
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "cc-caption-style-swatch", style: { background: "#292929", color: "#fff" }, children: "\u2605" }),
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { style: { flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: p.name }),
+            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+              "span",
+              {
+                className: "cc-caption-preset-del",
+                role: "button",
+                title: t2("\u5220\u9664\u6B64\u9884\u8BBE"),
+                onClick: (e) => {
+                  e.stopPropagation();
+                  void removePreset(p.id);
+                },
+                children: "\u2715"
+              }
+            )
+          ] }, p.id))
+        ] })
+      ] }),
+      nameDraft !== null ? /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: "cc-caption-preset-name-row", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+          "input",
+          {
+            autoFocus: true,
+            value: nameDraft,
+            placeholder: t2("\u9884\u8BBE\u540D\u79F0"),
+            onChange: (e) => setNameDraft(e.target.value),
+            onKeyDown: (e) => {
+              if (e.key === "Enter") void confirmSave(nameDraft);
+              else if (e.key === "Escape") setNameDraft(null);
+            }
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { type: "button", onClick: () => void confirmSave(nameDraft), children: t2("\u4FDD\u5B58") }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("button", { type: "button", title: t2("\u53D6\u6D88"), onClick: () => setNameDraft(null), children: "\u2715" })
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+        "button",
+        {
+          type: "button",
+          className: "cc-caption-style-save",
+          disabled: !current2,
+          title: current2 ? t2("\u628A\u5F53\u524D\u6A21\u677F/\u8986\u76D6\u6837\u5F0F\u4FDD\u5B58\u4E3A\u7528\u6237\u9884\u8BBE") : t2("\u8BF7\u5148\u542F\u7528\u5B57\u5E55"),
+          onClick: () => setNameDraft(`\u6211\u7684\u6837\u5F0F ${(/* @__PURE__ */ new Date()).toLocaleDateString()}`),
+          children: t2("\uFF0B \u4FDD\u5B58\u5F53\u524D\u6837\u5F0F...")
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "cc-caption-translate-wrap", children: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("button", { type: "button", className: "cc-caption-translate", disabled: busy, onClick: () => setTranslateOpen(true), "aria-expanded": translateOpen, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: t2("\u6587A") }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: busy ? t2("\u7FFB\u8BD1\u4E2D...") : t2("\u7FFB\u8BD1\u5B57\u5E55") }),
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { children: "\u203A" })
+      ] }) }),
+      error && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "cc-caption-style-error", children: error })
+    ] });
+  }
+
+  // third_party/openchatcut-card/src/captions/CaptionTrackLane.tsx
+  init_define_import_meta_env();
+  var import_react5 = __toESM(require_react());
+
+  // third_party/openchatcut-card/src/captions/exportCaptions.ts
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/src/captions/types.ts
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/src/captions/segmenter.ts
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/src/captions/segmenterData.ts
+  init_define_import_meta_env();
+  var LATIN_BREAK_PATTERNS = [
+    { pattern: /[.!?:;,]$/, score: 100 }
+  ];
+  var LATIN_PENALTY_PATTERNS = [
+    { pattern: /^(a|an|the|i|we|you|he|she|it|they|this|that|these|those|and|but|or|so)[,;:]\s+\w+$/i, penalty: 95 },
+    { pattern: /^(lot|lots|kind|kinds|sort|sorts|type|types|part|parts|number|numbers|couple|couples|bit|bits|piece|pieces|group|groups|bunch|series|set|sets|range|ranges|variety|varieties)\s+of$/i, penalty: 95 },
+    { pattern: /^(and|but|or|so|yet|nor|for|however|although|because|since|while|whereas|who|which|that|where|when|why|whose|in|on|at|by|with|from|to|of|about|through|during|before|after|above|below|between|among|under|over|without|within|beyond|across|against|around|behind|beside|beneath|inside|outside|towards|throughout|upon|the|a|an)\s+\w+$/i, penalty: 90 },
+    { pattern: /^(the|a|an|this|that|these|those)\s+\w+$/i, penalty: 60 },
+    { pattern: /\w+(ed|ing|ly|er|est|ful|less|ous|ive|able|ible)\s+\w+$/i, penalty: 55 },
+    { pattern: /^[A-Z][a-z]+\s+[A-Z][a-z]+$/, penalty: 70 },
+    { pattern: /^(Dr|Mr|Mrs|Ms|Prof|President|Director|Professor|Minister|Secretary|Ambassador)\s+[A-Z][a-z]+$/i, penalty: 75 },
+    { pattern: /^\w+\s+(up|down|in|out|on|off|over|under|through|around|across|along|away|back|forward|ahead|behind|beside|between|among|above|below|inside|outside|onto|into|upon|within|without|throughout|against|towards|beyond|beneath|underneath|alongside)$/i, penalty: 80 },
+    { pattern: /^(I|you|he|she|it|we|they|this|that)\s+\w+$/i, penalty: 65 },
+    { pattern: /^(can|will|would|could|should|might|may|must|have|has|had|do|does|did|am|is|are|was|were|being|been)\s+\w+$/i, penalty: 70 },
+    { pattern: /^(not|never|no|nothing|nobody|nowhere|neither|none|hardly|scarcely|barely|seldom|rarely)\s+\w+$/i, penalty: 75 },
+    { pattern: /^\d+\s+(years?|months?|weeks?|days?|hours?|minutes?|seconds?|miles?|kilometers?|feet|inches?|pounds?|kilograms?|degrees?|percent)$/i, penalty: 80 }
+  ];
+  var SHORT_FUNCTION_WORD = /^(a|an|the|of|in|on|at|by|to|for|with|and|but|or|if|as|is|are|was|were|be|been|have|has|had|do|does|did|will|would|could|should|might|may|must|can|shall)$/i;
+  var CJK_PUNCT = {
+    clauseBreak: ["\uFF0C", "\uFF1B", "\uFF1A", "\u3001", "\uFF64"],
+    quoteEnd: ["\u201D", "\u2019", "\uFF09", "\u3011", "\u300B", "\u300D", "\u300F", "\u3009"],
+    sentenceEnd: ["\u3002", "\uFF01", "\uFF1F", "\u2026", "\uFF0E", "\uFF61"]
+  };
+  var MODAL_PARTICLES = ["\u554A", "\u5427", "\u5457", "\u54C8", "\u5566", "\u561B", "\u5462", "\u54E6", "\u5440"];
+  var CJK_PARTICLES = [
+    "\u7684",
+    "\u5730",
+    "\u5F97",
+    "\u4E86",
+    "\u7740",
+    "\u8FC7",
+    "\u662F",
+    "\u5728",
+    "\u6709",
+    "\u548C",
+    "\u4E0E",
+    "\u6216",
+    "\u53CA",
+    "\u5E76",
+    "\u4F46",
+    "\u800C",
+    "\u5374",
+    "\u56E0",
+    "\u4E3A",
+    "\u7531",
+    "\u82E5",
+    "\u5982",
+    "\u867D",
+    "\u7136",
+    "\u5219",
+    "\u5373",
+    "\u4FBF",
+    "\u628A",
+    "\u88AB",
+    "\u8BA9",
+    "\u7ED9",
+    "\u5BF9",
+    "\u5411",
+    "\u4ECE",
+    "\u5230",
+    "\u4E8E",
+    "\u6309",
+    "\u4F9D",
+    "\u636E",
+    "\u4EE5",
+    "\u5417",
+    "\u5462",
+    "\u5427",
+    "\u554A",
+    "\u5440",
+    "\u54E6",
+    "\u54C7",
+    "\u561B",
+    "\u5450",
+    "\u8FD9",
+    "\u90A3",
+    "\u4E9B",
+    "\u4E2A",
+    "\u4F4D",
+    "\u4E00",
+    "\u4E8C",
+    "\u4E09",
+    "\u51E0",
+    "\u591A",
+    "\u5C11",
+    "\u306F",
+    "\u304C",
+    "\u3092",
+    "\u306B",
+    "\u3067",
+    "\u3068",
+    "\u306E",
+    "\u3078",
+    "\u3082",
+    "\u3084",
+    "\uC740",
+    "\uB294",
+    "\uC774",
+    "\uAC00",
+    "\uC744",
+    "\uB97C",
+    "\uC5D0",
+    "\uC758",
+    "\uB3C4",
+    "\uB9CC"
+  ];
+  var NO_LINE_START = [
+    "\u7684",
+    "\u5730",
+    "\u5F97",
+    "\u4E86",
+    "\u7740",
+    "\u8FC7",
+    "\u4E2A",
+    "\u4E9B",
+    "\u4EEC",
+    "\u5417",
+    "\u5462",
+    "\u5427",
+    "\u554A",
+    "\u5440",
+    "\u54E6",
+    "\u54C7",
+    "\u561B",
+    "\u5450",
+    "\u4E0B",
+    "\u306F",
+    "\u304C",
+    "\u3092",
+    "\u306B",
+    "\u3067",
+    "\u3068",
+    "\u306E",
+    "\u3078",
+    "\u3082",
+    "\u3084",
+    "\uC740",
+    "\uB294",
+    "\uC774",
+    "\uAC00",
+    "\uC744",
+    "\uB97C",
+    "\uC5D0",
+    "\uC758",
+    "\uB3C4",
+    "\uB9CC"
+  ];
+  var LATIN_FUNCTION_WORDS = [
+    "a",
+    "an",
+    "the",
+    "of",
+    "in",
+    "on",
+    "at",
+    "by",
+    "to",
+    "for",
+    "with",
+    "and",
+    "but",
+    "or",
+    "if",
+    "as",
+    "is",
+    "are",
+    "was",
+    "were",
+    "be",
+    "been",
+    "have",
+    "has",
+    "had",
+    "do",
+    "does",
+    "did",
+    "will",
+    "would",
+    "could",
+    "should",
+    "might",
+    "may",
+    "must",
+    "can",
+    "shall"
+  ];
+  var LATIN_QUANTIFIERS = [
+    "bit",
+    "bits",
+    "bunch",
+    "couple",
+    "couples",
+    "group",
+    "groups",
+    "kind",
+    "kinds",
+    "lot",
+    "lots",
+    "number",
+    "numbers",
+    "part",
+    "parts",
+    "piece",
+    "pieces",
+    "range",
+    "ranges",
+    "series",
+    "set",
+    "sets",
+    "sort",
+    "sorts",
+    "type",
+    "types",
+    "varieties",
+    "variety"
+  ];
+  var PAUSE_SUPPRESSED_CONNECTORS = [
+    "a",
+    "an",
+    "and",
+    "but",
+    "he",
+    "i",
+    "it",
+    "or",
+    "she",
+    "so",
+    "that",
+    "the",
+    "these",
+    "they",
+    "this",
+    "those",
+    "we",
+    "you"
+  ];
+  var CJK_WORD_SUFFIXES = ["\u4EEC", "\u5316", "\u6027", "\u8005", "\u5EA6", "\u6D41", "\u6808", "\u540E"];
+  var QUESTION_TAIL = /(?:有|没有|还有|是|是不是|叫|做|干|看到|看见|找到)(?:什么|啥|谁|哪里|哪儿)$/u;
+  var QUESTION_TAIL_EXCLUDE = /(?:为|凭)什么$/u;
+  var QUESTION_HEAD = /^(?:我|你|您|他|她|它|这|那|咱|我们|你们|他们|她们|现在|然后|接着|对了)/u;
+  function pauseBreakPriority(gapMs) {
+    if (gapMs >= 400) return 90;
+    if (gapMs >= 250) return 70;
+    return 55;
+  }
+  var ORPHAN_PICK_DEMOTION = 30;
+  var PAUSE_MIN_MS = 150;
+  var PAUSE_SUPPRESSED_MIN_MS = 400;
+
+  // third_party/openchatcut-card/src/captions/segmenter.ts
+  var CJK_START = /[㐀-鿿぀-ヿ가-힯]/u;
+  var PUNCT_ONLY = /^[\p{P}]+$/u;
+  var CJK_PUNCT_CHARS = /[，。！？；：、“”‘’（）【】《》「」『』〈〉〔〕｛｝〖〗…—～·]|[｡､]/;
+  var LATIN_PUNCT_CHARS = /[.,!?;:'"()[\]{}/\\@#$%^&*\-+=<>|~`]/;
+  function charClass(ch) {
+    if (!ch) return 6;
+    const c = ch.charCodeAt(0);
+    if (c >= 19968 && c <= 40959 || c >= 13312 && c <= 19903 || c >= 12352 && c <= 12447 || c >= 12448 && c <= 12543 || c >= 44032 && c <= 55215 || c >= 4352 && c <= 4607 || c >= 12592 && c <= 12687 || c >= 12784 && c <= 12799) return 0;
+    if (c >= 65 && c <= 90) return 2;
+    if (c >= 97 && c <= 122) return 1;
+    if (c >= 192 && c <= 255) return c === 215 || c === 247 ? 4 : 1;
+    if (c >= 256 && c <= 591) return 1;
+    if (c >= 48 && c <= 57 || c >= 65296 && c <= 65305) return 3;
+    if (ch === " " || ch === "\xA0" || ch === "\u3000") return 5;
+    if (CJK_PUNCT_CHARS.test(ch) || LATIN_PUNCT_CHARS.test(ch)) return 4;
+    return 6;
+  }
+  function hasCjkChar(text) {
+    for (const ch of text) if (charClass(ch) === 0) return true;
+    return false;
+  }
+  function isPunctOnly(text) {
+    const t2 = text.trim();
+    return t2.length > 0 && PUNCT_ONLY.test(t2);
+  }
+  function wordScript(text) {
+    let cjk = 0, latin = 0, num = 0, punct = 0;
+    for (const ch of text) {
+      const cls = charClass(ch);
+      if (cls === 0) cjk++;
+      else if (cls === 1 || cls === 2) latin++;
+      else if (cls === 3) num++;
+      else if (cls === 4) punct++;
+    }
+    const total = cjk + latin + num + punct;
+    if (total === 0 || punct === total) return "punctuation";
+    if (num > 0 && num + punct === total) return "number";
+    const letters = cjk + latin;
+    if (letters > 0) {
+      if (cjk > letters * 0.5) return "cjk";
+      if (latin > letters * 0.5) return "latin";
+    }
+    if (cjk > 0 && latin === 0) return "cjk";
+    if (latin > 0 && cjk === 0) return "latin";
+    return "mixed";
+  }
+  function joinerBetween(left, right, ls, rs) {
+    if (/\s$/u.test(left.text) || /^\s/u.test(right.text)) return "";
+    if (!ls || ls === "cjk" && rs === "cjk") return "";
+    if (ls === "latin" && rs === "latin" || ls === "cjk" && rs === "latin" || ls === "latin" && rs === "cjk") return " ";
+    if (ls === "mixed" || rs === "mixed") return ls !== "punctuation" && rs !== "punctuation" ? " " : "";
+    if (ls === "number" || rs === "number") {
+      return ls === "latin" || rs === "latin" || ls === "cjk" || rs === "cjk" ? " " : "";
+    }
+    if (ls === "punctuation" || rs === "punctuation") return "";
+    return " ";
+  }
+  function isCjkDominant(text) {
+    let cjk = 0, letters = 0;
+    for (const ch of text) {
+      const cls = charClass(ch);
+      if (cls === 0) {
+        cjk++;
+        letters++;
+      } else if (cls === 1 || cls === 2 || cls === 3) letters++;
+    }
+    return letters > 0 && cjk / letters >= 0.3;
+  }
+  function scoreLatinBreaks(text) {
+    const words = text.split(" ");
+    const out = [];
+    for (let i = 0; i < words.length - 1; i++) {
+      const cur = words[i];
+      const next = words[i + 1];
+      const rest = words.slice(i + 1);
+      const position = words.slice(0, i + 1).join(" ").length;
+      let score = 20;
+      for (const p of LATIN_BREAK_PATTERNS) if (p.pattern.test(cur)) {
+        score = p.score;
+        break;
+      }
+      const pair = `${cur} ${next}`;
+      for (const p of LATIN_PENALTY_PATTERNS) if (p.pattern.test(pair)) {
+        score -= p.penalty;
+        break;
+      }
+      const orphan = SHORT_FUNCTION_WORD.test(next) && rest.length <= 2;
+      if (orphan) score -= 40;
+      if (/[.!?]$/.test(cur)) score += 30;
+      out.push({ isOrphanRisk: orphan, position, score: Math.max(0, score) });
+    }
+    return out.sort((a, b) => b.score - a.score);
+  }
+  function cjkPunctPriority(text) {
+    const last = text[text.length - 1];
+    if (CJK_PUNCT.sentenceEnd.includes(last)) return 100;
+    if (CJK_PUNCT.clauseBreak.includes(last)) return 80;
+    if (CJK_PUNCT.quoteEnd.includes(last)) return 70;
+    return null;
+  }
+  function isModalBreak(left, right) {
+    const tail = left.trim().at(-1);
+    const head = right.trim().at(0);
+    if (!tail || !head) return false;
+    return MODAL_PARTICLES.includes(tail) && CJK_START.test(head);
+  }
+  function isCjkOrphanPair(left, right) {
+    return CJK_PARTICLES.includes(left[left.length - 1]) || CJK_PARTICLES.includes(right[0]);
+  }
+  function normalizeLatin(text) {
+    return text.trim().toLocaleLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+  }
+  function hasLatinOrphanRisk(left, right) {
+    if (normalizeLatin(right) === "of" && LATIN_QUANTIFIERS.includes(normalizeLatin(left))) return true;
+    return LATIN_FUNCTION_WORDS.includes(normalizeLatin(left));
+  }
+  function isPauseSuppressedPair(left, right) {
+    if (!PAUSE_SUPPRESSED_CONNECTORS.includes(normalizeLatin(left)) || !/[,;:][\s"'”’）)\]}》」』】]*$/u.test(left.trim())) return false;
+    return normalizeLatin(right).length > 0;
+  }
+  function cjkIndex(words) {
+    const chars = [];
+    const prefix = [0];
+    for (const word of words) {
+      for (const ch of word.text) if (charClass(ch) === 0) chars.push(ch);
+      prefix.push(chars.length);
+    }
+    return { chars, prefix };
+  }
+  function isQuestionBreak(words, idx, cjk) {
+    const tailStart = Math.max(0, cjk.prefix[idx + 1] - 12);
+    const tail = cjk.chars.slice(tailStart, cjk.prefix[idx + 1]).join("");
+    const headStart = cjk.prefix[idx + 1];
+    const headEnd = cjk.prefix[Math.min(words.length, idx + 5)];
+    const head = cjk.chars.slice(headStart, Math.min(headEnd, headStart + 6)).join("");
+    if (!tail || !head || QUESTION_TAIL_EXCLUDE.test(tail) || !QUESTION_TAIL.test(tail)) return false;
+    return QUESTION_HEAD.test(head);
+  }
+  function makeCannotSplit(words, scripts) {
+    let text = "";
+    const wordStart = [];
+    const joinerLen = [];
+    for (let i = 0; i < words.length; i++) {
+      const j = i > 0 ? joinerBetween(words[i - 1], words[i], scripts[i - 1], scripts[i]) : "";
+      joinerLen.push(j.length);
+      text += j;
+      wordStart.push(text.length);
+      text += words[i].text;
+    }
+    let segs = null;
+    const segments = () => {
+      if (!segs) {
+        segs = typeof Intl.Segmenter === "function" ? Array.from(new Intl.Segmenter(void 0, { granularity: "word" }).segment(text), (s) => ({
+          start: s.index,
+          end: s.index + s.segment.length,
+          wordLike: !!s.isWordLike,
+          cjk: hasCjkChar(s.segment)
+        })) : [];
+      }
+      return segs;
+    };
+    return (idx) => {
+      if (idx <= 0 || idx >= words.length) return false;
+      if (joinerLen[idx] > 0) return false;
+      const pos = wordStart[idx];
+      const leftCh = Array.from(text.slice(0, pos).trimEnd()).at(-1) ?? "";
+      const rightCh = Array.from(text.slice(pos).trimStart()).at(0) ?? "";
+      if (charClass(leftCh) !== 0 || charClass(rightCh) !== 0) return false;
+      if (typeof Intl.Segmenter !== "function") return false;
+      for (const s of segments()) if (s.start < pos && s.end > pos) return s.wordLike && s.cjk;
+      return CJK_WORD_SUFFIXES.includes(rightCh);
+    };
+  }
+  function latinPairBreak(words, idx) {
+    const from = Math.max(0, idx - 2);
+    const windowText = words.slice(from, Math.min(words.length, idx + 3)).map((w) => w.text).join(" ");
+    const target = words.slice(from, idx + 1).map((w) => w.text).join(" ").length;
+    let nearest = null;
+    let dist = Infinity;
+    for (const b of scoreLatinBreaks(windowText)) {
+      const d = Math.abs(b.position - target);
+      if (d < dist) {
+        dist = d;
+        nearest = b;
+      }
+    }
+    if (nearest && dist < 10) return { wordIndex: idx, priority: nearest.score, orphanRisk: nearest.isOrphanRisk };
+    return { wordIndex: idx, priority: 40, orphanRisk: hasLatinOrphanRisk(words[idx].text, words[idx + 1].text) };
+  }
+  function firstBreakAt(bps, from, r) {
+    for (let b = from; b < bps.length; b++) if (bps[b].wordIndex === r) return b;
+    return -1;
+  }
+  function hasStrongBreak(bps, from, r) {
+    for (let b = from; b < bps.length; b++) {
+      const bp = bps[b];
+      if (bp.wordIndex === r && bp.priority >= 40) return true;
+    }
+    return false;
+  }
+  function collectBreakPoints(words, scripts, cannotSplit) {
+    const cjk = cjkIndex(words);
+    const bps = [];
+    for (let r = 0; r < words.length - 1; r++) {
+      const left = words[r];
+      const right = words[r + 1];
+      if (isPunctOnly(right.text)) continue;
+      const firstNew = bps.length;
+      const blocked = cannotSplit(r + 1);
+      const punct = cjkPunctPriority(left.text);
+      if (punct !== null) {
+        bps.push({ wordIndex: r, priority: punct, orphanRisk: isCjkOrphanPair(left.text, right.text) });
+      } else if (isModalBreak(left.text, right.text)) {
+        bps.push({ wordIndex: r, priority: 60, orphanRisk: false });
+      } else if (isQuestionBreak(words, r, cjk)) {
+        bps.push({ wordIndex: r, priority: 58, orphanRisk: false });
+      }
+      const isBoundary = scripts[r] === "cjk" && scripts[r + 1] === "latin" || scripts[r] === "latin" && scripts[r + 1] === "cjk";
+      if (!blocked && isBoundary) bps.push({ wordIndex: r, priority: 50, orphanRisk: false });
+      if (!blocked && scripts[r] === "latin" && scripts[r + 1] === "latin") bps.push(latinPairBreak(words, r));
+      const gap = right.start !== void 0 && left.end !== void 0 ? right.start - left.end : 0;
+      if (!blocked && gap >= PAUSE_MIN_MS && (!isPauseSuppressedPair(left.text, right.text) || gap >= PAUSE_SUPPRESSED_MIN_MS)) {
+        const priority = pauseBreakPriority(gap);
+        const at = firstBreakAt(bps, firstNew, r);
+        if (at < 0) bps.push({ wordIndex: r, priority, orphanRisk: false });
+        else if (bps[at].priority < priority) bps[at] = { ...bps[at], priority };
+      }
+      if (!blocked && !hasStrongBreak(bps, firstNew, r)) {
+        const risk = isCjkOrphanPair(left.text, right.text) || hasLatinOrphanRisk(left.text, right.text);
+        bps.push({ wordIndex: r, priority: 30, orphanRisk: risk });
+      }
+    }
+    return bps;
+  }
+  function pickBreak(bps, from, to, cannotSplit) {
+    const cands = bps.filter((b) => b.wordIndex >= from && b.wordIndex <= to && !cannotSplit(b.wordIndex + 1));
+    if (cands.length === 0) return null;
+    const sorted = [...cands].sort((a, b) => {
+      const ea = a.priority - (a.orphanRisk ? ORPHAN_PICK_DEMOTION : 0);
+      const eb = b.priority - (b.orphanRisk ? ORPHAN_PICK_DEMOTION : 0);
+      return eb !== ea ? eb - ea : b.wordIndex - a.wordIndex;
+    });
+    return sorted[0];
+  }
+  function unitsOf(text) {
+    let units = 0;
+    for (const ch of text) units += charClass(ch) === 0 ? 2 : 1;
+    return units;
+  }
+  function measure(words, scripts, from, to) {
+    let units = 0, count = 0;
+    for (let i = from; i <= to; i++) {
+      if (i > from) units += unitsOf(joinerBetween(words[i - 1], words[i], scripts[i - 1], scripts[i]));
+      units += unitsOf(words[i].text);
+      if (!isPunctOnly(words[i].text)) count++;
+    }
+    return { units, count };
+  }
+  function pullParticleForward(words, scripts, starts, cannotSplit, maxUnits, wordsPerPage) {
+    const fits = (from, to) => {
+      const { units, count } = measure(words, scripts, from, to);
+      return (maxUnits === void 0 || units <= maxUnits) && count <= wordsPerPage;
+    };
+    const out = [...starts];
+    for (let k = 1; k < out.length; k++) {
+      const cur = out[k];
+      const prev = out[k - 1];
+      const firstChar = Array.from(words[cur]?.text.trim() ?? "").at(0) ?? "";
+      if (!firstChar || !NO_LINE_START.includes(firstChar)) continue;
+      if (cur - prev < 2) continue;
+      const end = (out[k + 1] ?? words.length) - 1;
+      for (let o = cur - 1; o > prev; o--) {
+        if (cannotSplit(o)) continue;
+        if (fits(prev, o - 1) && fits(o, end)) {
+          out[k] = o;
+          break;
+        }
+      }
+    }
+    return out;
+  }
+  function segmentWords(words, opts) {
+    if (words.length === 0) return [];
+    const scripts = words.map((w) => wordScript(w.text));
+    const cannotSplit = makeCannotSplit(words, scripts);
+    const bps = collectBreakPoints(words, scripts, cannotSplit);
+    const maxUnits = opts.maxCharsPerLine;
+    const cjkText = isCjkDominant(words.map((w) => w.text).join(""));
+    const wordsPerPage = maxUnits !== void 0 && cjkText && opts.wordsPerPage > 1 ? Infinity : Math.max(1, opts.wordsPerPage);
+    const starts = [0];
+    let pageStart = 0, units = 0, count = 0;
+    for (let i = 0; i < words.length; i++) {
+      const punct = isPunctOnly(words[i].text);
+      const joiner = i > pageStart ? joinerBetween(words[i - 1], words[i], scripts[i - 1], scripts[i]) : "";
+      const nextUnits = units + unitsOf(joiner) + unitsOf(words[i].text);
+      const nextCount = count + (punct ? 0 : 1);
+      const over = maxUnits !== void 0 && nextUnits > maxUnits || nextCount > wordsPerPage;
+      if (over && !punct && i > pageStart) {
+        const best = pickBreak(bps, pageStart, i - 1, cannotSplit);
+        if (best) {
+          pageStart = best.wordIndex + 1;
+          starts.push(pageStart);
+          ({ units, count } = measure(words, scripts, pageStart, i));
+        } else if (!cannotSplit(i)) {
+          pageStart = i;
+          starts.push(i);
+          units = unitsOf(words[i].text);
+          count = 1;
+        } else {
+          units = nextUnits;
+          count = nextCount;
+        }
+      } else {
+        units = nextUnits;
+        count = nextCount;
+      }
+    }
+    return pullParticleForward(words, scripts, starts, cannotSplit, maxUnits, wordsPerPage);
+  }
+
+  // third_party/openchatcut-card/src/captions/types.ts
+  var MAX_PHRASE_WORDS = 6;
+  var LINGER_MS = 1500;
+  var CAPTION_MAX_VISUAL_LINES = 2;
+  var CAPTION_MAX_CHARS_PER_LINE = 24;
+  function paginate(words, pacing, maxPhraseWords = MAX_PHRASE_WORDS, breakBefore, maxCharsPerLine = CAPTION_MAX_CHARS_PER_LINE, maxLines = CAPTION_MAX_VISUAL_LINES) {
+    if (pacing === "word") return words.map((w) => ({ words: [w], start: w.start, end: w.end }));
+    const requestedLines = Number.isFinite(maxLines) ? Math.floor(maxLines) : CAPTION_MAX_VISUAL_LINES;
+    const lines = Math.max(1, Math.min(CAPTION_MAX_VISUAL_LINES, requestedLines));
+    const chars = Number.isFinite(maxCharsPerLine) && maxCharsPerLine > 0 ? maxCharsPerLine : CAPTION_MAX_CHARS_PER_LINE;
+    return paginateContentAware(words, maxPhraseWords, breakBefore, chars * lines);
+  }
+  function paginateContentAware(words, maxPhraseWords, breakBefore, maxCharsPerPage) {
+    const pages = [];
+    const cuts = [...breakBefore ?? []].filter((i) => i > 0 && i < words.length).sort((a, b) => a - b);
+    let chunkStart = 0;
+    for (const boundary of [...cuts, words.length]) {
+      const chunk = words.slice(chunkStart, boundary);
+      const starts = segmentWords(chunk, { maxCharsPerLine: maxCharsPerPage, wordsPerPage: maxPhraseWords });
+      for (let s = 0; s < starts.length; s++) {
+        const ws = chunk.slice(starts[s], starts[s + 1] ?? chunk.length);
+        if (ws.length) pages.push({ words: ws, start: ws[0].start, end: ws[ws.length - 1].end });
+      }
+      chunkStart = boundary;
+    }
+    return pages;
+  }
+  function currentWordIndex(page, ms) {
+    let idx = 0;
+    for (let i = 0; i < page.words.length; i++) if (ms >= page.words[i].start) idx = i;
+    return idx;
+  }
+  var CJK = /[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+  function joinCaptionWords(ws) {
+    let out = "";
+    for (const w of ws) {
+      if (!w.text) continue;
+      if (out && !(CJK.test(out.slice(-1)) && CJK.test(w.text[0] ?? ""))) out += " ";
+      out += w.text;
+    }
+    return out;
+  }
+
+  // third_party/openchatcut-card/src/captions/captionPages.ts
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/src/captions/renderStyles.ts
+  init_define_import_meta_env();
+  function effectivePreset(captions) {
+    const preset = CAPTION_STYLE_BY_ID[captions.template];
+    return captions.styleOverride ? { ...preset, ...captions.styleOverride } : preset;
+  }
+
+  // third_party/openchatcut-card/src/captions/resolve.ts
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/src/transcript/variants.ts
+  init_define_import_meta_env();
+  function resolveVariantText(sourceWords, variant) {
+    if (!variant.words.length) return sourceWords;
+    const byIndex = new Map(variant.words.map((w) => [w.i, w.text]));
+    if (!byIndex.size) return sourceWords;
+    return sourceWords.map((w, i) => {
+      const text = byIndex.get(i);
+      return text === void 0 ? w : { ...w, text };
+    });
+  }
+  function findVariantByLang(variants, lang, kind) {
+    const l = lang.trim();
+    return (variants ?? []).find((v) => v.lang === l && (!kind || v.kind === kind));
+  }
+
+  // third_party/openchatcut-card/src/captions/resolve.ts
+  function projectItemWords(item, src, del, fps) {
+    if (item.kind !== "audio") return mediaWindowWords(src, fps, item);
+    return retimeWords(src, del, fps, item.startFrame, { ...itemEditOpts(item), window: itemWindow(item) });
+  }
+  function projectItemIndices(item, del, fps) {
+    if (item.kind !== "audio") return mediaWindowKeptIndices(item.transcript ?? [], fps, item);
+    return keptWordIndices(item.transcript ?? [], del, fps, { ...itemEditOpts(item), window: itemWindow(item) });
+  }
+  var encodeWordRef = (scope, generationId, wordId) => `cw2.${encodeURIComponent(JSON.stringify([...scope, generationId, wordId]))}`;
+  function itemWordRefs(item, laneId, fps) {
+    const indices = projectItemIndices(item, new Set(item.deletedWordIdx ?? []), fps);
+    const scope = laneId ? ["lane", laneId] : ["item", item.id];
+    return indices.map((index) => {
+      const wordId = item.transcript?.[index]?.id;
+      return isStableIdentity(item.transcriptGenerationId) && isStableIdentity(wordId) ? encodeWordRef(scope, item.transcriptGenerationId, wordId) : "";
+    });
+  }
+  function mergedSourceItems(captions, items) {
+    if (captions.sourceMode === "timeline") {
+      const all = items.filter((it) => hasOperationalTranscript(it));
+      return all.length ? [...all].sort((a, b) => a.startFrame - b.startFrame || a.id.localeCompare(b.id)) : void 0;
+    }
+    if (captions.sources?.length) {
+      const found = captions.sources.map((id2) => items.find((it) => it.id === id2)).filter((it) => hasOperationalTranscript(it));
+      return found.length ? found : void 0;
+    }
+    return void 0;
+  }
+  function resolveEntryWords(entry, items, fps) {
+    if (entry.words) return entry.words.map((word) => ({ ...word }));
+    const item = items.find((it) => it.id === entry.itemId);
+    if (!hasOperationalTranscript(item)) return [];
+    const del = new Set(item.deletedWordIdx ?? []);
+    const variant = entry.variant ? findVariantByLang(item.variants ?? [], entry.variant.languageCode, entry.variant.variantKind) : void 0;
+    const src = variant ? resolveVariantText(item.transcript, variant) : item.transcript;
+    return projectItemWords(item, src, del, fps);
+  }
+  function resolveEntryWordRefs(entry, items, fps) {
+    if (entry.words) return entry.words.map((word) => isStableIdentity(entry.id) && isStableIdentity(word.id) ? encodeWordRef(["lane", entry.id], "manual", word.id) : "");
+    const item = items.find((candidate) => candidate.id === entry.itemId);
+    return hasOperationalTranscript(item) ? itemWordRefs(item, entry.id, fps) : [];
+  }
+  function mergeWords(sourceItems, fps) {
+    const all = [];
+    for (const it of sourceItems) {
+      const del = new Set(it.deletedWordIdx ?? []);
+      all.push(...projectItemWords(it, it.transcript ?? [], del, fps));
+    }
+    return all.sort((a, b) => a.start - b.start);
+  }
+  function resolveCaptionWords(captions, items, fps) {
+    if (captions.sourceEntries?.length) {
+      return orderedCaptionSourceEntries(captions.sourceEntries).filter((entry) => entry.visible !== false).flatMap((entry) => resolveEntryWords(entry, items, fps)).sort((a, b) => a.start - b.start || a.end - b.end);
+    }
+    const merged = mergedSourceItems(captions, items);
+    if (merged) return mergeWords(merged, fps);
+    if (captions.sourceMode === "timeline" || captions.sources?.length) return [];
+    const item = captions.sourceItemId ? items.find((it) => it.id === captions.sourceItemId) : void 0;
+    if (hasOperationalTranscript(item)) {
+      const del = new Set(item.deletedWordIdx ?? []);
+      const variant = captions.captionVariantId ? item.variants?.find((v) => v.id === captions.captionVariantId) : void 0;
+      const src = variant ? resolveVariantText(item.transcript, variant) : item.transcript;
+      return projectItemWords(item, src, del, fps);
+    }
+    if (captions.sourceItemId) return [];
+    const offMs = (captions.offsetFrames ?? 0) / fps * 1e3;
+    return (captions.words ?? []).map((w) => ({ ...w, start: w.start + offMs, end: w.end + offMs }));
+  }
+  function mergedWordRefs(sourceItems, fps) {
+    const pairs = [];
+    for (const item of sourceItems) {
+      const words = projectItemWords(item, item.transcript ?? [], new Set(item.deletedWordIdx ?? []), fps);
+      const refs = itemWordRefs(item, void 0, fps);
+      words.forEach((word, index) => pairs.push({ word, ref: refs[index] }));
+    }
+    return pairs.sort((a, b) => a.word.start - b.word.start).map(({ ref }) => ref);
+  }
+  function resolveCaptionWordRefs(captions, items, fps) {
+    if (captions.sourceEntries?.length) {
+      const pairs = orderedCaptionSourceEntries(captions.sourceEntries).filter((entry) => entry.visible !== false).flatMap((entry) => {
+        const words = resolveEntryWords(entry, items, fps);
+        const refs = resolveEntryWordRefs(entry, items, fps);
+        return words.map((word, index) => ({ word, ref: refs[index] }));
+      });
+      return pairs.sort((a, b) => a.word.start - b.word.start || a.word.end - b.word.end).map(({ ref }) => ref);
+    }
+    const merged = mergedSourceItems(captions, items);
+    if (merged) return mergedWordRefs(merged, fps);
+    if (captions.sourceMode === "timeline" || captions.sources?.length) return [];
+    const item = captions.sourceItemId ? items.find((candidate) => candidate.id === captions.sourceItemId) : void 0;
+    if (hasOperationalTranscript(item)) return itemWordRefs(item, void 0, fps);
+    if (captions.sourceItemId) return [];
+    return (captions.words ?? []).map((word) => isStableIdentity(word.id) ? encodeWordRef(["lane", "standalone"], "standalone", word.id) : "");
+  }
+  function resolveCaptionWordIndices(captions, items, fps) {
+    if (captions.sourceEntries?.length) {
+      const count = captions.sourceEntries.filter((entry) => entry.visible !== false).reduce((total, entry) => total + resolveEntryWords(entry, items, fps).length, 0);
+      return Array.from({ length: count }, (_, i) => i);
+    }
+    const merged = mergedSourceItems(captions, items);
+    if (merged) {
+      const count = merged.reduce((n, it) => {
+        const del = new Set(it.deletedWordIdx ?? []);
+        return n + projectItemIndices(it, del, fps).length;
+      }, 0);
+      return Array.from({ length: count }, (_, i) => i);
+    }
+    if (captions.sourceMode === "timeline" || captions.sources?.length) return [];
+    const item = captions.sourceItemId ? items.find((it) => it.id === captions.sourceItemId) : void 0;
+    if (hasOperationalTranscript(item)) {
+      const del = new Set(item.deletedWordIdx ?? []);
+      return projectItemIndices(item, del, fps);
+    }
+    if (captions.sourceItemId) return [];
+    return (captions.words ?? []).map((_, i) => i);
+  }
+  function applyWordOverrides(words, indices, overrides, wordRefs = []) {
+    const refCounts = /* @__PURE__ */ new Map();
+    for (const ref of wordRefs) if (ref) refCounts.set(ref, (refCounts.get(ref) ?? 0) + 1);
+    const stable = /* @__PURE__ */ new Map();
+    for (const override of Object.values(overrides ?? {})) {
+      if (override.wordRef && !stable.has(override.wordRef)) stable.set(override.wordRef, override);
+    }
+    const out = [];
+    const outIndices = [];
+    const outRefs = [];
+    const applied = [];
+    const breakBefore = /* @__PURE__ */ new Set();
+    for (let position = 0; position < words.length; position++) {
+      const legacy = overrides?.[indices[position]];
+      const ref = wordRefs[position];
+      const override = (ref && refCounts.get(ref) === 1 ? stable.get(ref) : void 0) ?? (legacy?.wordRef ? void 0 : legacy);
+      if (override?.hidden) continue;
+      if (override?.forceBreak && out.length > 0) breakBefore.add(out.length);
+      const timingOffsetMs = override?.timingOffsetMs ?? 0;
+      const word = words[position];
+      out.push(override?.text || timingOffsetMs ? { ...word, ...override?.text ? { text: override.text } : {}, start: word.start + timingOffsetMs, end: word.end + timingOffsetMs } : word);
+      outIndices.push(indices[position]);
+      outRefs.push(ref ?? "");
+      applied.push(override);
+    }
+    return { words: out, indices: outIndices, wordRefs: outRefs, overrides: applied, breakBefore };
+  }
+
+  // third_party/openchatcut-card/src/captions/captionPages.ts
+  var pageId = (laneId, refs, page) => {
+    const stable = refs.length === page.words.length && refs.every(isStableIdentity);
+    return stable ? `page2:${laneId}:${refs.join("|")}` : `legacy:${laneId}:${page.start}:${page.end}:${page.words.map((word) => word.text).join("\0")}`;
+  };
+  function lanePages(captions, entry, laneOrder, items, fps, globalIndexByRef) {
+    const words = resolveEntryWords(entry, items, fps);
+    const refs = resolveEntryWordRefs(entry, items, fps);
+    const sourceIndices = refs.map((ref) => globalIndexByRef.get(ref) ?? -1);
+    const indices = isStableIdentity(entry.id) ? sourceIndices.map(() => -1) : sourceIndices;
+    const applied = applyWordOverrides(words, indices, captions.wordOverrides, refs);
+    const requestedLines = captions.perSource?.[entry.id]?.maxLines;
+    const validLines = typeof requestedLines === "number" && Number.isFinite(requestedLines) ? Math.floor(requestedLines) : CAPTION_MAX_VISUAL_LINES;
+    const lines = Math.max(1, Math.min(CAPTION_MAX_VISUAL_LINES, validLines));
+    const preset = entry.style ? { ...effectivePreset(captions), ...entry.style } : effectivePreset(captions);
+    const perPage = requestedLines === void 0 ? preset.wordsPerPage : Math.max(1, (preset.wordsPerPage ?? 6) * lines);
+    const manual = isManualCaptionEntry(entry);
+    const pages = manual ? applied.words.map((word) => ({ words: [word], start: word.start, end: word.end })) : paginate(applied.words, captions.pacing, perPage, applied.breakBefore, CAPTION_MAX_CHARS_PER_LINE, lines);
+    let cursor = 0;
+    return pages.map((page) => {
+      const wordRefs = applied.wordRefs.slice(cursor, cursor + page.words.length);
+      const srcIdxs = wordRefs.map((ref) => globalIndexByRef.get(ref) ?? -1).filter((index) => index >= 0);
+      cursor += page.words.length;
+      return { id: pageId(entry.id, wordRefs, page), laneId: entry.id, laneOrder, entry, page, srcIdxs, wordRefs, manual };
+    });
+  }
+  var captionPagesMemo = /* @__PURE__ */ new WeakMap();
+  function buildCaptionPages(captions, items, fps) {
+    let byCaptions = captionPagesMemo.get(items);
+    if (!byCaptions) {
+      byCaptions = /* @__PURE__ */ new WeakMap();
+      captionPagesMemo.set(items, byCaptions);
+    }
+    let byFps = byCaptions.get(captions);
+    if (!byFps) {
+      byFps = /* @__PURE__ */ new Map();
+      byCaptions.set(captions, byFps);
+    }
+    const cached = byFps.get(fps);
+    if (cached) return cached;
+    const pages = computeCaptionPages(captions, items, fps);
+    byFps.set(fps, pages);
+    return pages;
+  }
+  function computeCaptionPages(captions, items, fps) {
+    if (captions.sourceEntries?.length) {
+      const entries2 = orderedCaptionSourceEntries(captions.sourceEntries).filter((entry) => entry.visible !== false);
+      const globalIndexByRef = new Map(resolveCaptionWordRefs(captions, items, fps).map((ref, index) => [ref, index]));
+      return entries2.flatMap((entry, laneOrder) => lanePages(captions, entry, laneOrder, items, fps, globalIndexByRef)).sort((left, right) => left.page.start - right.page.start || left.laneOrder - right.laneOrder || left.page.end - right.page.end || left.id.localeCompare(right.id));
+    }
+    const words = resolveCaptionWords(captions, items, fps);
+    const refs = resolveCaptionWordRefs(captions, items, fps);
+    const applied = applyWordOverrides(words, resolveCaptionWordIndices(captions, items, fps), captions.wordOverrides, refs);
+    const pages = paginate(applied.words, captions.pacing, effectivePreset(captions).wordsPerPage, applied.breakBefore, CAPTION_MAX_CHARS_PER_LINE, CAPTION_MAX_VISUAL_LINES);
+    let cursor = 0;
+    return pages.map((page) => {
+      const wordRefs = applied.wordRefs.slice(cursor, cursor + page.words.length);
+      const srcIdxs = applied.indices.slice(cursor, cursor + page.words.length).filter((index) => index >= 0);
+      cursor += page.words.length;
+      return { id: pageId("single", wordRefs, page), laneId: "single", laneOrder: 0, page, srcIdxs, wordRefs, manual: false };
+    });
+  }
+  function lastStartedIndex(lane, ms) {
+    let lo = 0;
+    let hi = lane.length - 1;
+    let found = -1;
+    while (lo <= hi) {
+      const mid = lo + hi >> 1;
+      if (lane[mid].page.start <= ms) {
+        found = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return found;
+  }
+  function activeCaptionPages(pages, ms) {
+    const byLane = /* @__PURE__ */ new Map();
+    for (const page of pages) {
+      const lane = byLane.get(page.laneId);
+      if (lane) lane.push(page);
+      else byLane.set(page.laneId, [page]);
+    }
+    return [...byLane.values()].flatMap((lane) => {
+      if (lane[0]?.manual) {
+        let i2 = lastStartedIndex(lane, ms);
+        while (i2 >= 0) {
+          const candidate = lane[i2];
+          if (ms < candidate.page.end) return [candidate];
+          i2 -= 1;
+        }
+        return [];
+      }
+      const i = lastStartedIndex(lane, ms);
+      if (i < 0) return [];
+      const active = lane[i].page;
+      const until = lane[i + 1]?.page.start ?? active.end + LINGER_MS;
+      return ms < until ? [lane[i]] : [];
+    }).sort((left, right) => left.laneOrder - right.laneOrder || left.id.localeCompare(right.id));
+  }
+
+  // third_party/openchatcut-card/src/captions/exportCaptions.ts
+  function captionPages(captions, items, fps) {
+    return buildCaptionPages(captions, items, fps).map((identity) => identity.page);
+  }
+
+  // third_party/openchatcut-card/src/editor/snap.ts
+  init_define_import_meta_env();
+  var snapPointOrder = /* @__PURE__ */ new WeakMap();
+  var sortedSnapCollections = /* @__PURE__ */ new WeakSet();
+  var addItemKeyframes = (points, state, excluded, firstOrder) => {
+    let order = firstOrder;
+    for (const item of state.items) {
+      if (excluded.has(item.id)) continue;
+      for (const [prop, keyframes] of Object.entries(item.keyframes ?? {})) {
+        for (const keyframe of keyframes ?? []) {
+          const point = { frame: item.startFrame + keyframe.frame, type: "keyframe", itemId: item.id, prop };
+          snapPointOrder.set(point, order++);
+          points.push(point);
+        }
+      }
+      for (const keyframe of item.zoom?.reframeCurve?.keyframes ?? []) {
+        const point = {
+          frame: item.startFrame + keyframe.frame,
+          type: "keyframe",
+          itemId: item.id,
+          prop: "reframe"
+        };
+        snapPointOrder.set(point, order++);
+        points.push(point);
+      }
+    }
+    return order;
+  };
+  function collectTimelineSnapPoints(state, options) {
+    const excluded = new Set(options.excludeItemIds ?? []);
+    const points = [];
+    let order = 0;
+    const add = (point) => {
+      snapPointOrder.set(point, order);
+      points.push(point);
+      order += 1;
+    };
+    add({ frame: 0, type: "timeline-start" });
+    if (Number.isFinite(options.playheadFrame)) add({ frame: options.playheadFrame, type: "playhead" });
+    else order += 1;
+    for (const item of state.items) {
+      if (excluded.has(item.id)) continue;
+      add({ frame: item.startFrame, type: "item-start", itemId: item.id });
+      add({ frame: item.startFrame + item.durationInFrames, type: "item-end", itemId: item.id });
+    }
+    for (const marker of state.markers ?? []) {
+      add({ frame: marker.fromFrame, type: "marker-start", markerId: marker.id });
+      if (marker.durationFrames > 0) {
+        add({ frame: marker.fromFrame + marker.durationFrames, type: "marker-end", markerId: marker.id });
+      }
+    }
+    addItemKeyframes(points, state, excluded, order);
+    return points.filter((point) => Number.isFinite(point.frame));
+  }
+  var SNAP_WEIGHT = {
+    playhead: 1.5,
+    "timeline-start": 1.5
+  };
+  var MAX_SNAP_WEIGHT = Math.max(...Object.values(SNAP_WEIGHT), 1);
+  var STICKY_RELEASE = 1.5;
+  var radiusFor = (type, thresholdFrames) => Math.max(0, thresholdFrames) * (SNAP_WEIGHT[type] ?? 1);
+  function sortTimelineSnapPoints(points) {
+    let nextOrder = points.reduce((max, point) => Math.max(max, snapPointOrder.get(point) ?? -1), -1) + 1;
+    points.forEach((point) => {
+      if (!snapPointOrder.has(point)) snapPointOrder.set(point, nextOrder++);
+    });
+    const sorted = [...points].sort((a, b) => a.frame - b.frame);
+    sortedSnapCollections.add(sorted);
+    return sorted;
+  }
+  function firstSnapAtOrAfter(points, frame) {
+    let lo = 0;
+    let hi = points.length;
+    while (lo < hi) {
+      const mid = lo + hi >>> 1;
+      if (points[mid].frame < frame) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+  function findClosestSnapPoint(points, frame, thresholdFrames, dynamicPlayheadFrame) {
+    let best = null;
+    let bestScore = 1;
+    let bestOrder = -1;
+    const consider = (point, fallbackOrder) => {
+      const radius = radiusFor(point.type, thresholdFrames);
+      if (radius <= 0) return;
+      const score = Math.abs(point.frame - frame) / radius;
+      const order = snapPointOrder.get(point) ?? fallbackOrder;
+      if (score > bestScore || score === bestScore && order < bestOrder) return;
+      best = point;
+      bestScore = score;
+      bestOrder = order;
+    };
+    if (sortedSnapCollections.has(points)) {
+      const span = Math.max(0, thresholdFrames) * MAX_SNAP_WEIGHT;
+      const first = firstSnapAtOrAfter(points, frame - span);
+      for (let i = first; i < points.length && points[i].frame <= frame + span; i += 1) {
+        consider(points[i], i);
+      }
+    } else {
+      points.forEach(consider);
+    }
+    if (Number.isFinite(dynamicPlayheadFrame)) {
+      const playhead = { frame: dynamicPlayheadFrame, type: "playhead" };
+      snapPointOrder.set(playhead, 1);
+      consider(playhead, 1);
+    }
+    return best;
+  }
+  function hasSnapFrame(points, frame, dynamicPlayheadFrame) {
+    if (dynamicPlayheadFrame === frame) return true;
+    if (!sortedSnapCollections.has(points)) return points.some((point) => point.frame === frame);
+    return points[firstSnapAtOrAfter(points, frame)]?.frame === frame;
+  }
+  function snapDraggedEdges(options) {
+    const {
+      mode,
+      baseStart,
+      baseDuration,
+      rawDelta,
+      points,
+      thresholdFrames,
+      hold,
+      dynamicPlayheadFrame
+    } = options;
+    const probe = (edge) => baseStart + rawDelta + (edge === "end" ? baseDuration : 0);
+    const deltaFor = (edge, frame) => frame - baseStart - (edge === "end" ? baseDuration : 0);
+    const edges = mode === "trim-left" ? ["start"] : mode === "trim-right" ? ["end"] : ["start", "end"];
+    if (hold && edges.includes(hold.edge) && hasSnapFrame(points, hold.frame, dynamicPlayheadFrame)) {
+      if (Math.abs(probe(hold.edge) - hold.frame) <= radiusFor(hold.type, thresholdFrames) * STICKY_RELEASE) {
+        return { deltaF: deltaFor(hold.edge, hold.frame), snapAt: hold.frame, hold };
+      }
+    }
+    let best = null;
+    for (const edge of edges) {
+      const point = findClosestSnapPoint(points, probe(edge), thresholdFrames, dynamicPlayheadFrame);
+      if (!point) continue;
+      const score = Math.abs(probe(edge) - point.frame) / Math.max(1e-6, radiusFor(point.type, thresholdFrames));
+      if (!best || score < best.score) best = { edge, point, score };
+    }
+    if (!best) return { deltaF: rawDelta, snapAt: null, hold: null };
+    return {
+      deltaF: deltaFor(best.edge, best.point.frame),
+      snapAt: best.point.frame,
+      hold: { frame: best.point.frame, edge: best.edge, type: best.point.type }
+    };
+  }
+
+  // third_party/openchatcut-card/src/captions/captionPreviewTarget.ts
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/src/captions/captionCues.ts
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/src/captions/wordOverrides.ts
+  init_define_import_meta_env();
+  function stableOverrideKeys(overrides, wordRef) {
+    if (!wordRef) return [];
+    return Object.entries(overrides).filter(([, override]) => override.wordRef === wordRef).map(([key]) => Number(key));
+  }
+  function captionWordOverride(overrides, index, wordRef) {
+    if (!overrides) return void 0;
+    const stableKey = stableOverrideKeys(overrides, wordRef)[0];
+    if (stableKey !== void 0) return overrides[stableKey];
+    const legacy = overrides[index];
+    return legacy?.wordRef ? void 0 : legacy;
+  }
+  function freeOverrideKey(overrides, indices) {
+    const keys = [...indices, ...Object.keys(overrides).map(Number)].filter(Number.isFinite);
+    let candidate = keys.length ? Math.max(...keys) + 1 : 0;
+    while (overrides[candidate]) candidate += 1;
+    return candidate;
+  }
+  function setCaptionWordOverride(overrides, indices, index, wordRef, patch) {
+    const next = { ...overrides };
+    const stableKeys = stableOverrideKeys(next, wordRef);
+    const legacy = next[index];
+    const key = stableKeys[0] ?? (!legacy || !legacy.wordRef ? index : freeOverrideKey(next, indices));
+    const base = stableKeys.length ? next[key] : !legacy?.wordRef ? legacy : void 0;
+    for (const duplicate of stableKeys.slice(1)) delete next[duplicate];
+    if (key !== index && legacy && !legacy.wordRef) delete next[index];
+    next[key] = { ...base, ...patch, wordRef };
+    return next;
+  }
+
+  // third_party/openchatcut-card/src/captions/captionCues.ts
+  function buildCues(captions, items, fps) {
+    return buildCaptionPages(captions, items, fps).map((identity) => ({
+      id: identity.id,
+      laneId: identity.laneId,
+      manual: identity.manual,
+      start: identity.page.start,
+      end: identity.page.end,
+      text: joinCaptionWords(identity.page.words),
+      srcIdxs: identity.srcIdxs,
+      wordRefs: identity.wordRefs
+    }));
+  }
+
+  // third_party/openchatcut-card/src/captions/lanes.ts
+  init_define_import_meta_env();
+  var policyOf = (c) => c.layoutPolicy ?? { mode: "auto-stack" };
+  function placementOf(entry, policy) {
+    if (policy.mode === "manual-slots" && entry.slotId) {
+      const slot = policy.slots.find((candidate) => candidate.id === entry.slotId);
+      if (slot) {
+        return {
+          layout: { anchor: slot.anchor, offsetXRatio: slot.offsetXRatio, offsetYRatio: slot.offsetYRatio },
+          source: { kind: "slot", slotId: slot.id }
+        };
+      }
+    }
+    if (entry.anchor) {
+      return {
+        layout: {
+          anchor: entry.anchor,
+          offsetXRatio: entry.offsetXRatio,
+          offsetYRatio: entry.offsetYRatio,
+          scale: entry.scale,
+          rotation: entry.rotation,
+          opacity: entry.opacity
+        },
+        source: { kind: "entry", sourceId: entry.id }
+      };
+    }
+    return { source: { kind: "layout" } };
+  }
+  var placementKey = (layout) => layout?.anchor ? `${layout.anchor}|${layout.offsetXRatio ?? 0}|${layout.offsetYRatio ?? 0}|${layout.scale ?? 1}|${layout.rotation ?? 0}|${layout.opacity ?? 1}` : "__block__";
+  function samePlacementSource(left, right) {
+    if (left.kind !== right.kind) return false;
+    if (left.kind === "layout") return true;
+    if (left.kind === "entry" && right.kind === "entry") return left.sourceId === right.sourceId;
+    return left.kind === "slot" && right.kind === "slot" && left.slotId === right.slotId;
+  }
+  function resolveEffectiveCaptionLanes(captions, activeEntries) {
+    const policy = policyOf(captions);
+    if (policy.mode === "single-lane") {
+      const cap2 = Math.max(1, policy.maxVisibleSources ?? 1);
+      const picked = activeEntries.map((entry, order) => ({ entry, order })).sort((a, b) => (a.entry.priority ?? a.order) - (b.entry.priority ?? b.order)).slice(0, cap2).map(({ entry }) => entry);
+      return picked.length ? [{ placementSources: [{ kind: "layout" }], entries: picked }] : [];
+    }
+    const cap = policy.mode === "auto-stack" ? policy.maxVisibleSources : void 0;
+    const visible = cap == null ? activeEntries : activeEntries.slice(0, Math.max(1, cap));
+    const groups = /* @__PURE__ */ new Map();
+    for (const entry of visible) {
+      const placement = placementOf(entry, policy);
+      const key = placementKey(placement.layout);
+      let group = groups.get(key);
+      if (!group) {
+        group = { layout: placement.layout, placementSources: [], entries: [] };
+        groups.set(key, group);
+      }
+      if (!group.placementSources.some((source) => samePlacementSource(source, placement.source))) {
+        group.placementSources.push(placement.source);
+      }
+      group.entries.push(entry);
+    }
+    return [...groups.values()];
+  }
+  function laneGroupsFromPages(pages, captions, ms) {
+    if (!captions.sourceEntries?.length) return null;
+    const active = activeCaptionPages(pages, ms).flatMap((identity) => identity.entry ? [{ entry: identity.entry, lane: { entry: identity.entry, page: identity.page, pageId: identity.id, curIdx: currentWordIndex(identity.page, ms) } }] : []);
+    if (!active.length) return [];
+    const resolved = resolveEffectiveCaptionLanes(captions, active.map(({ entry }) => entry));
+    const laneByEntry = new Map(active.map(({ entry, lane }) => [entry, lane]));
+    return resolved.map((group) => ({
+      ...group.layout,
+      placementSources: group.placementSources,
+      lanes: group.entries.flatMap((entry) => {
+        const lane = laneByEntry.get(entry);
+        return lane ? [lane] : [];
+      })
+    }));
+  }
+  function buildLaneGroups(captions, items, fps, ms, _wordsPerPage) {
+    if (!captions.sourceEntries?.length) return null;
+    return laneGroupsFromPages(buildCaptionPages(captions, items, fps), captions, ms);
+  }
+
+  // third_party/openchatcut-card/src/captions/captionPreviewTarget.ts
+  var LINGER_MS2 = 1500;
+  function activeCueIndex(rows, ms) {
+    for (let index = rows.length - 1; index >= 0; index -= 1) {
+      if (ms < rows[index].start) continue;
+      const until = rows[index + 1]?.start ?? rows[index].end + LINGER_MS2;
+      return ms < until ? index : -1;
+    }
+    return -1;
+  }
+  function manualCueIndex(cueId, words) {
+    return words.findIndex((word) => word.id === cueId);
+  }
+  function manualTarget(captions, items, fps, ms) {
+    const basePreset = effectivePreset(captions);
+    const groups = buildLaneGroups(captions, items, fps, ms, basePreset.wordsPerPage) ?? [];
+    for (let groupIndex = groups.length - 1; groupIndex >= 0; groupIndex -= 1) {
+      const group = groups[groupIndex];
+      for (let laneIndex = group.lanes.length - 1; laneIndex >= 0; laneIndex -= 1) {
+        const lane = group.lanes[laneIndex];
+        if (!isManualCaptionEntry(lane.entry)) continue;
+        const cue = lane.page.words[0];
+        if (!cue?.id) continue;
+        const cueIndex = manualCueIndex(cue.id, lane.entry.words ?? []);
+        if (cueIndex < 0) continue;
+        const layout = group.anchor ? {
+          anchor: group.anchor,
+          offsetXRatio: group.offsetXRatio,
+          offsetYRatio: group.offsetYRatio,
+          scale: group.scale,
+          rotation: group.rotation,
+          opacity: group.opacity
+        } : captions.layout;
+        return {
+          kind: "manual",
+          laneId: lane.entry.id,
+          cueId: cue.id,
+          cueIndex,
+          cue,
+          layout,
+          key: `manual:${lane.entry.id}:${cue.id}`,
+          preset: lane.entry.style ? { ...basePreset, ...lane.entry.style } : basePreset
+        };
+      }
+    }
+    return null;
+  }
+  function findCaptionPreviewTarget(captions, items, fps, ms, singleRows) {
+    if (!captions.enabled) return null;
+    if (captions.sourceEntries?.length) {
+      const manual = manualTarget(captions, items, fps, ms);
+      if (manual) return manual;
+    }
+    const rows = singleRows ?? buildCues(captions, items, fps);
+    const cueIndex = activeCueIndex(rows, ms);
+    const cue = rows[cueIndex];
+    return cue ? { kind: "single", key: `single:${cue.id}`, pageId: cue.id, cue, cueIndex, rows, preset: effectivePreset(captions), layout: captions.layout } : null;
+  }
+
+  // third_party/openchatcut-card/src/captions/captionSelection.ts
+  init_define_import_meta_env();
+  function selectableAutomaticCues(captions, items, fps) {
+    return buildCues(captions, items, fps).filter((cue) => !cue.manual);
+  }
+  function captionSelectionRef(trackId, target) {
+    return target.kind === "single" ? { trackId, kind: "single", pageId: target.pageId } : { trackId, kind: "manual", laneId: target.laneId, cueId: target.cueId };
+  }
+  function captionSelectionKey(selection) {
+    if (!selection) return null;
+    return selection.kind === "single" ? `${selection.trackId}:single:${selection.pageId}` : `${selection.trackId}:manual:${selection.laneId}:${selection.cueId}`;
+  }
+  function captionSelectionsInFrameRange(trackId, captions, items, fps, rangeStartFrame, rangeEndFrame) {
+    if (!captions.enabled) return [];
+    const lo = Math.min(rangeStartFrame, rangeEndFrame);
+    const hi = Math.max(rangeStartFrame, rangeEndFrame);
+    const candidates = [];
+    for (const cue of selectableAutomaticCues(captions, items, fps)) {
+      candidates.push({
+        selection: { trackId, kind: "single", pageId: cue.id },
+        start: cue.start,
+        end: cue.end,
+        laneOrder: -1
+      });
+    }
+    for (const [laneOrder, entry] of orderedCaptionSourceEntries(captions.sourceEntries ?? []).entries()) {
+      if (!isManualCaptionEntry(entry) || entry.visible === false) continue;
+      for (const cue of entry.words ?? []) {
+        if (!cue.id) continue;
+        candidates.push({
+          selection: { trackId, kind: "manual", laneId: entry.id, cueId: cue.id },
+          start: cue.start,
+          end: cue.end,
+          laneOrder
+        });
+      }
+    }
+    const seen = /* @__PURE__ */ new Set();
+    return candidates.filter(({ start, end }) => {
+      const startFrame = Math.max(0, Math.round(start * fps / 1e3));
+      const endFrame = Math.max(startFrame + 1, Math.round(end * fps / 1e3));
+      return endFrame > lo && startFrame < hi;
+    }).sort((a, b) => a.start - b.start || a.end - b.end || a.laneOrder - b.laneOrder || captionSelectionKey(a.selection).localeCompare(captionSelectionKey(b.selection))).flatMap(({ selection }) => {
+      const key = captionSelectionKey(selection);
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [selection];
+    });
+  }
+  function resolveCaptionSelection(state, selection) {
+    if (!selection) return null;
+    const captions = captionsOnTrack(state, selection.trackId);
+    if (!captions?.enabled) return null;
+    const preset = effectivePreset(captions);
+    if (selection.kind === "single") {
+      const rows = selectableAutomaticCues(captions, state.items, state.fps);
+      const cueIndex2 = rows.findIndex((candidate) => candidate.id === selection.pageId);
+      const cue2 = rows[cueIndex2];
+      return cue2 ? {
+        trackId: selection.trackId,
+        captions,
+        target: {
+          kind: "single",
+          key: `single:${cue2.id}`,
+          pageId: cue2.id,
+          cueIndex: cueIndex2,
+          cue: cue2,
+          rows,
+          preset,
+          layout: captions.layout
+        }
+      } : null;
+    }
+    const entry = captions.sourceEntries?.find((candidate) => candidate.id === selection.laneId);
+    const cueIndex = entry?.words?.findIndex((candidate) => candidate.id === selection.cueId) ?? -1;
+    const cue = cueIndex >= 0 ? entry?.words?.[cueIndex] : void 0;
+    if (!entry || !cue) return null;
+    return {
+      trackId: selection.trackId,
+      captions,
+      target: {
+        kind: "manual",
+        key: `manual:${entry.id}:${cue.id}`,
+        laneId: entry.id,
+        cueId: cue.id,
+        cueIndex,
+        cue,
+        preset: entry.style ? { ...preset, ...entry.style } : preset,
+        layout: {
+          ...captions.layout,
+          anchor: entry.anchor ?? captions.layout?.anchor,
+          offsetXRatio: entry.offsetXRatio ?? captions.layout?.offsetXRatio,
+          offsetYRatio: entry.offsetYRatio ?? captions.layout?.offsetYRatio,
+          scale: entry.scale ?? captions.layout?.scale,
+          rotation: entry.rotation ?? captions.layout?.rotation,
+          opacity: entry.opacity ?? captions.layout?.opacity
+        }
+      }
+    };
+  }
+  function resolveOrderedCaptionSelections(state, selections) {
+    const trackOrder = new Map(timelineTrackIds(state).map((trackId, index) => [trackId, index]));
+    const seen = /* @__PURE__ */ new Set();
+    const resolved = selections.flatMap((selection) => {
+      const key = captionSelectionKey(selection);
+      if (seen.has(key)) return [];
+      seen.add(key);
+      const inspector = resolveCaptionSelection(state, selection);
+      return inspector ? [{ ...inspector, selection }] : [];
+    });
+    return resolved.sort((a, b) => {
+      const aTrack = trackOrder.get(a.trackId) ?? Number.MAX_SAFE_INTEGER;
+      const bTrack = trackOrder.get(b.trackId) ?? Number.MAX_SAFE_INTEGER;
+      return aTrack - bTrack || a.target.cue.start - b.target.cue.start || a.target.cue.end - b.target.cue.end || captionSelectionKey(a.selection).localeCompare(captionSelectionKey(b.selection));
+    });
+  }
+
+  // third_party/openchatcut-card/src/captions/captionSelectionInteraction.ts
+  init_define_import_meta_env();
+  var CAPTION_SELECTION_TIMELINE_CLIP_SELECTOR = "[data-timeline-clip]";
+  var CAPTION_SELECTION_TIMELINE_REGION_SELECTOR = '[data-caption-selection-region="timeline"]';
+  var CAPTION_SELECTION_TIMELINE_HEAD_SELECTOR = ".cc-timeline-ruler, .cc-track-head";
+  var CAPTION_SELECTION_OWNER_SELECTOR = "[data-caption-selection-owner]";
+  function shouldClearCaptionSelectionFromPointer(context) {
+    return context.insideTimelineBlank && !context.insideTimelineHead && !context.additive;
+  }
+  function updateCaptionSelections(current2, selection, mode) {
+    const key = captionSelectionKey(selection);
+    const exists = current2.some((item) => captionSelectionKey(item) === key);
+    if (mode === "toggle" && exists) {
+      return current2.filter((item) => captionSelectionKey(item) !== key);
+    }
+    return exists ? current2 : [...current2, selection];
+  }
+  function captionContextMenuIntent(ctrlKey) {
+    return ctrlKey ? "ignore-after-toggle" : "open-menu";
+  }
+
+  // third_party/openchatcut-card/src/captions/captionGroupMove.ts
+  init_define_import_meta_env();
+  function selectionMovePreviewDeltaForItem(itemId, preview) {
+    return preview?.itemIds.includes(itemId) ? preview.deltaFrames : 0;
+  }
+  function selectionMovePreviewDeltaForCaption(selection, preview) {
+    if (!selection || !preview) return 0;
+    const key = captionSelectionKey(selection);
+    return preview.captionSelections.some(
+      (candidate) => captionSelectionKey(candidate) === key
+    ) ? preview.deltaFrames : 0;
+  }
+  function resolveCaptionDragSelection(primary, captionSelections, itemIds) {
+    const primaryKey = captionSelectionKey(primary);
+    const insideSelection = captionSelections.some(
+      (selection) => captionSelectionKey(selection) === primaryKey
+    );
+    return insideSelection ? { captionSelections: [...captionSelections], itemIds: [...itemIds] } : { captionSelections: [primary], itemIds: [] };
+  }
+  function captionDragMoveMode(primary, selection) {
+    return primary.kind === "single" || selection.captionSelections.length > 1 || selection.itemIds.length > 0 ? "timeline-selection" : "manual-cue";
+  }
+  function resolveItemDragSelection(primaryItemId, selectedItemIds, captionSelections, options) {
+    if (options?.shiftKey && options.anchorItemId) {
+      const anchor = options.items.find((item) => item.id === options.anchorItemId);
+      const target = options.items.find((item) => item.id === primaryItemId);
+      if (anchor && target && anchor.track === target.track) {
+        const lo = Math.min(anchor.startFrame, target.startFrame);
+        const hi = Math.max(anchor.startFrame, target.startFrame);
+        return {
+          captionSelections: [...captionSelections],
+          itemIds: options.items.filter((item) => item.track === anchor.track && item.startFrame >= lo && item.startFrame <= hi).map((item) => item.id)
+        };
+      }
+    }
+    return selectedItemIds.includes(primaryItemId) ? { captionSelections: [...captionSelections], itemIds: [...selectedItemIds] } : { captionSelections: [], itemIds: [primaryItemId] };
+  }
+  function selectedCueLocations(state, selections) {
+    const manual = [];
+    const automatic = [];
+    for (const resolved of resolveOrderedCaptionSelections(state, selections)) {
+      if (state.tracks?.[resolved.trackId]?.locked) continue;
+      if (resolved.target.kind === "manual") {
+        manual.push({
+          trackId: resolved.trackId,
+          laneId: resolved.target.laneId,
+          cueIndex: resolved.target.cueIndex,
+          startMs: resolved.target.cue.start,
+          endMs: resolved.target.cue.end
+        });
+      } else {
+        const cue = resolved.target.rows[resolved.target.cueIndex];
+        if (!cue?.srcIdxs.length) continue;
+        automatic.push({
+          trackId: resolved.trackId,
+          startMs: resolved.target.cue.start,
+          srcIdxs: [...cue.srcIdxs],
+          wordRefs: [...cue.wordRefs]
+        });
+      }
+    }
+    return { manual, automatic };
+  }
+  function selectedCueIndexesByLane(locations) {
+    const result = /* @__PURE__ */ new Map();
+    for (const location of locations) {
+      const key = `${location.trackId}\0${location.laneId}`;
+      const indexes = result.get(key) ?? /* @__PURE__ */ new Set();
+      indexes.add(location.cueIndex);
+      result.set(key, indexes);
+    }
+    return result;
+  }
+  function automaticCaptionSourceByOverrideIndex(captions, state) {
+    if (captions.sourceEntries?.length) {
+      const words2 = orderedCaptionSourceEntries(captions.sourceEntries).filter((entry) => entry.visible !== false).flatMap((entry) => resolveEntryWords(entry, state.items, state.fps).map((word) => ({ word, itemId: entry.itemId }))).sort((a, b) => a.word.start - b.word.start || a.word.end - b.word.end);
+      return new Map(words2.map((word, index) => [index, word.itemId]));
+    }
+    if (captions.sourceItemId) {
+      const source = state.items.find((item) => item.id === captions.sourceItemId);
+      return new Map((source?.transcript ?? []).map((_, index) => [index, captions.sourceItemId]));
+    }
+    let sourceItems = [];
+    if (captions.sourceMode === "timeline") {
+      sourceItems = state.items.filter((item) => item.transcript?.length).sort((a, b) => a.startFrame - b.startFrame || a.id.localeCompare(b.id));
+    } else if (captions.sources?.length) {
+      sourceItems = captions.sources.map((id2) => state.items.find((item) => item.id === id2)).filter((item) => !!item?.transcript?.length);
+    }
+    const words = sourceItems.flatMap((item) => resolveEntryWords(
+      { id: `source:${item.id}`, itemId: item.id },
+      state.items,
+      state.fps
+    ).map((word) => ({ word, itemId: item.id }))).sort((a, b) => a.word.start - b.word.start);
+    return new Map(words.map((word, index) => [index, word.itemId]));
+  }
+  function earliestPersistableDeltaFrames(startMs, fps) {
+    let deltaFrames = -Math.ceil(Math.max(0, startMs) * fps / 1e3);
+    while (startMs + Math.round(deltaFrames * 1e3 / fps) < 0) deltaFrames += 1;
+    while (startMs + Math.round((deltaFrames - 1) * 1e3 / fps) >= 0) deltaFrames -= 1;
+    return deltaFrames;
+  }
+  function latestPersistableDeltaFrames(deltaMs, fps) {
+    let deltaFrames = Math.floor(Math.max(0, deltaMs) * fps / 1e3);
+    while (Math.round((deltaFrames + 1) * 1e3 / fps) <= deltaMs) deltaFrames += 1;
+    while (Math.round(deltaFrames * 1e3 / fps) > deltaMs) deltaFrames -= 1;
+    return deltaFrames;
+  }
+  function manualSelectionDeltaBounds(state, locations) {
+    const selectedByLane = selectedCueIndexesByLane(locations);
+    let minDeltaMs = Number.NEGATIVE_INFINITY;
+    let maxDeltaMs = Number.POSITIVE_INFINITY;
+    for (const location of locations) {
+      const laneKey = `${location.trackId}\0${location.laneId}`;
+      const selectedIndexes = selectedByLane.get(laneKey);
+      const captions = captionsOnTrack(state, location.trackId);
+      const lane = captions?.sourceEntries?.find(
+        (entry) => entry.id === location.laneId && isManualCaptionEntry(entry)
+      );
+      if (!selectedIndexes || !lane?.words) continue;
+      for (const [index, word] of lane.words.entries()) {
+        if (selectedIndexes.has(index)) continue;
+        if (word.end <= location.startMs) {
+          minDeltaMs = Math.max(minDeltaMs, word.end - location.startMs);
+        }
+        if (word.start >= location.endMs) {
+          maxDeltaMs = Math.min(maxDeltaMs, word.start - location.endMs);
+        }
+      }
+    }
+    return {
+      minFrames: Number.isFinite(minDeltaMs) ? earliestPersistableDeltaFrames(-minDeltaMs, state.fps) : Number.NEGATIVE_INFINITY,
+      maxFrames: Number.isFinite(maxDeltaMs) ? latestPersistableDeltaFrames(maxDeltaMs, state.fps) : Number.POSITIVE_INFINITY
+    };
+  }
+  function clampTimelineSelectionDelta(state, itemIds, captionSelections, requestedDeltaFrames, itemTrackShift = null) {
+    const expandedItemIds = moveLockedItemIds(state, itemIds);
+    const ids = new Set(expandedItemIds);
+    if (expandedItemIds.some((id2) => {
+      const item = state.items.find((candidate) => candidate.id === id2);
+      return item ? state.tracks?.[item.track]?.locked : false;
+    })) return 0;
+    const locations = selectedCueLocations(state, captionSelections);
+    const manualBounds = manualSelectionDeltaBounds(state, locations.manual);
+    const cueLocations = [...locations.manual, ...locations.automatic];
+    let minDelta = manualBounds.minFrames;
+    const maxDelta = manualBounds.maxFrames;
+    let hasMovableItems = false;
+    for (const item of state.items) {
+      if (!ids.has(item.id) || state.tracks?.[item.track]?.locked) continue;
+      hasMovableItems = true;
+      minDelta = Math.max(minDelta, -item.startFrame);
+    }
+    for (const location of cueLocations) {
+      minDelta = Math.max(minDelta, earliestPersistableDeltaFrames(location.startMs, state.fps));
+    }
+    if (!hasMovableItems && cueLocations.length === 0) return 0;
+    const bounded = Math.min(maxDelta, Math.max(minDelta, Math.round(requestedDeltaFrames)));
+    if (!hasMovableItems) return bounded;
+    return clampItemsMoveDelta(
+      state,
+      expandedItemIds,
+      bounded,
+      itemTrackShift,
+      { min: minDelta, max: maxDelta }
+    ) ?? 0;
+  }
+  function moveAutomaticCaptionSelections(state, locations, itemIds, deltaFrames) {
+    if (!locations.length || deltaFrames === 0) return state;
+    const deltaMs = Math.round(deltaFrames * 1e3 / state.fps);
+    const selectedItemIds = new Set(itemIds);
+    let next = state;
+    for (const trackId of new Set(locations.map((location) => location.trackId))) {
+      const captions = captionsOnTrack(next, trackId);
+      if (!captions) continue;
+      const sourceByOverrideIndex = automaticCaptionSourceByOverrideIndex(captions, state);
+      const indices = resolveCaptionWordIndices(captions, state.items, state.fps);
+      let wordOverrides = { ...captions.wordOverrides ?? {} };
+      const targets = locations.filter((location) => location.trackId === trackId).flatMap((location) => location.srcIdxs.map((index, position) => ({
+        index,
+        wordRef: location.wordRefs[position]
+      })));
+      const uniqueTargets = new Map(targets.map((target) => [target.wordRef, target]));
+      for (const { index, wordRef } of uniqueTargets.values()) {
+        const sourceItemId = sourceByOverrideIndex.get(index);
+        if (sourceItemId && selectedItemIds.has(sourceItemId)) continue;
+        const current2 = captionWordOverride(wordOverrides, index, wordRef);
+        wordOverrides = setCaptionWordOverride(wordOverrides, indices, index, wordRef, {
+          timingOffsetMs: (current2?.timingOffsetMs ?? 0) + deltaMs
+        });
+      }
+      next = withCaptionTrack(next, trackId, { ...captions, wordOverrides });
+    }
+    return next;
+  }
+  function moveManualCaptionSelections(state, locations, deltaFrames) {
+    if (!locations.length || deltaFrames === 0) return state;
+    const deltaMs = Math.round(deltaFrames * 1e3 / state.fps);
+    const byTrackLane = selectedCueIndexesByLane(locations);
+    let next = state;
+    for (const trackId of new Set(locations.map((location) => location.trackId))) {
+      const captions = captionsOnTrack(next, trackId);
+      if (!captions) continue;
+      const sourceEntries = (captions.sourceEntries ?? []).map((entry) => {
+        if (!isManualCaptionEntry(entry)) return entry;
+        const indexes = byTrackLane.get(`${trackId}\0${entry.id}`);
+        if (!indexes?.size) return entry;
+        return {
+          ...entry,
+          words: (entry.words ?? []).map((word, index) => indexes.has(index) ? { ...word, start: word.start + deltaMs, end: word.end + deltaMs } : word)
+        };
+      });
+      next = withCaptionTrack(next, trackId, { ...captions, sourceEntries });
+    }
+    return next;
+  }
+  function withCaptionTrack(state, trackId, captions) {
+    const current2 = state.tracks?.[trackId] ?? { kind: "caption" };
+    const next = { ...state, tracks: { ...state.tracks, [trackId]: { ...current2, captions } } };
+    return trackId === defaultTrackId(state, "caption") ? { ...next, captions } : next;
+  }
+  function moveTimelineSelectionByDelta(state, itemIds, captionSelections, requestedDeltaFrames, itemTrackShift = null) {
+    const expandedItemIds = moveLockedItemIds(state, itemIds);
+    const locations = selectedCueLocations(state, captionSelections);
+    const deltaFrames = clampTimelineSelectionDelta(
+      state,
+      expandedItemIds,
+      captionSelections,
+      requestedDeltaFrames,
+      itemTrackShift
+    );
+    const itemsMoved = moveItemsByDelta(state, expandedItemIds, deltaFrames, itemTrackShift);
+    const manualMoved = moveManualCaptionSelections(
+      itemsMoved,
+      locations.manual,
+      deltaFrames
+    );
+    return moveAutomaticCaptionSelections(
+      manualMoved,
+      locations.automatic,
+      expandedItemIds,
+      deltaFrames
+    );
+  }
+
+  // third_party/openchatcut-card/src/captions/captionCueMenu.ts
+  init_define_import_meta_env();
+  var CAPTION_CUE_TRANSLATION_LANGS = [
+    { label: "English", flag: "\u{1F1FA}\u{1F1F8}" },
+    { label: "\u65E5\u672C\u8A9E", flag: "\u{1F1EF}\u{1F1F5}" },
+    { label: "\uD55C\uAD6D\uC5B4", flag: "\u{1F1F0}\u{1F1F7}" },
+    { label: "Espa\xF1ol", flag: "\u{1F1EA}\u{1F1F8}" },
+    { label: "Fran\xE7ais", flag: "\u{1F1EB}\u{1F1F7}" },
+    { label: "Deutsch", flag: "\u{1F1E9}\u{1F1EA}" },
+    { label: "Portugu\xEAs", flag: "\u{1F1F5}\u{1F1F9}" }
+  ];
+  function captionCueText(target) {
+    return target.words[target.index]?.text.trim() ?? "";
+  }
+  function captionCueAgentSeed(text) {
+    return text.trim();
+  }
+
+  // third_party/openchatcut-card/src/captions/captionTimelineClipboard.ts
+  init_define_import_meta_env();
+  function cleanCue(cue) {
+    const text = cue.text.trim();
+    if (!text || !Number.isFinite(cue.start) || !Number.isFinite(cue.end)) return null;
+    const start = Math.max(0, Math.round(cue.start));
+    return { text, start, end: Math.max(start + 1, Math.round(cue.end)) };
+  }
+  function createCaptionTimelineClipboard(cues) {
+    const snapshot = cues.map(cleanCue).filter((cue) => cue !== null).sort((a, b) => a.start - b.start || a.end - b.end);
+    return snapshot.length ? { kind: "caption", cues: snapshot } : null;
+  }
+  function createCaptionTrackFromClipboard(clipboard, startAtMs) {
+    if (!clipboard?.cues.length || !Number.isFinite(startAtMs)) return null;
+    const base = clipboard.cues[0].start;
+    let captions = newManualCaptions();
+    const laneId = captions.sourceEntries?.[0]?.id;
+    if (!laneId) return null;
+    for (const cue of clipboard.cues) {
+      const start = Math.max(0, Math.round(startAtMs + cue.start - base));
+      const patch = appendManualCue(captions, laneId, cue.text, start, start + (cue.end - cue.start));
+      if (!patch) return null;
+      captions = { ...captions, ...patch };
+    }
+    return captions;
+  }
+  function appendCaptionClipboardToTrack(captions, items, clipboard, startAtMs) {
+    if (!clipboard?.cues.length || !Number.isFinite(startAtMs)) return null;
+    let next = captions;
+    let lane = next.sourceEntries?.find(isManualCaptionEntry);
+    if (!lane) {
+      next = { ...next, ...appendManualLane(next, items) };
+      lane = next.sourceEntries?.find(isManualCaptionEntry);
+    }
+    if (!lane) return null;
+    const base = clipboard.cues[0].start;
+    for (const cue of clipboard.cues) {
+      const start = Math.max(0, Math.round(startAtMs + cue.start - base));
+      const patch = appendManualCue(next, lane.id, cue.text, start, start + cue.end - cue.start);
+      if (!patch) return null;
+      next = { ...next, ...patch };
+    }
+    return next;
+  }
+
+  // third_party/openchatcut-card/src/media/externalFileDrop.ts
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/stubs/media/mediaProbe.ts
+  init_define_import_meta_env();
+  var kindOf = (..._args) => void 0;
+
+  // third_party/openchatcut-card/src/media/externalFileDrop.ts
+  function hasExternalFiles(dataTransfer) {
+    return dataTransfer.files.length > 0 || Array.from(dataTransfer.types).includes("Files");
+  }
+  function droppedFiles(dataTransfer) {
+    return Array.from(dataTransfer.files);
+  }
+
+  // third_party/openchatcut-card/src/captions/CaptionTrackLane.tsx
+  var import_jsx_runtime5 = __toESM(require_jsx_runtime());
+  var SNAP_PX = 8;
+  function cueText(words) {
+    return words.map((word) => word.text.trim()).filter(Boolean).join(" ");
+  }
+  function manualCueTargets(captions) {
+    const targets = /* @__PURE__ */ new Map();
+    captions?.sourceEntries?.forEach((entry) => {
+      if (!isManualCaptionEntry(entry)) return;
+      const words = entry.words ?? [];
+      words.forEach((word, index) => {
+        if (word.id) targets.set(word.id, { laneId: entry.id, index, words });
+      });
+    });
+    return targets;
+  }
+  function captionSnapPoints(state, sourceTrackId) {
+    const points = collectTimelineSnapPoints(state, {});
+    for (const entry of captionTrackEntries(state)) {
+      if (entry.id === sourceTrackId || !entry.captions) continue;
+      for (const page of captionPages(entry.captions, state.items, state.fps)) {
+        points.push({ frame: Math.round(page.start * state.fps / 1e3), type: "item-start" });
+        points.push({ frame: Math.round(page.end * state.fps / 1e3), type: "item-end" });
+      }
+    }
+    return sortTimelineSnapPoints(points);
+  }
+  function cueDeltaFrames(drag, clientX, mode, state, playheadFrame, px, snapping) {
+    const rawDelta = Math.round((clientX - drag.startX) / px);
+    const baseStart = Math.round(drag.baseStartMs * state.fps / 1e3);
+    if (!snapping) return Math.max(-baseStart, rawDelta);
+    const baseDuration = Math.max(1, Math.round((drag.baseEndMs - drag.baseStartMs) * state.fps / 1e3));
+    const snapped = snapDraggedEdges({
+      mode,
+      baseStart,
+      baseDuration,
+      rawDelta,
+      points: drag.snapPoints,
+      thresholdFrames: SNAP_PX / px,
+      dynamicPlayheadFrame: playheadFrame
+    });
+    return Math.max(-baseStart, snapped.deltaF);
+  }
+  function useCaptionTrim(options) {
+    const { state, captions, trackId, playheadFrame, px, snapping, locked: locked2, onUpdate } = options;
+    const [drag, setDrag] = (0, import_react5.useState)(null);
+    const delta = (current2, clientX) => cueDeltaFrames(
+      current2,
+      clientX,
+      current2.edge === "start" ? "trim-left" : "trim-right",
+      state,
+      playheadFrame,
+      px,
+      snapping
+    );
+    const start = (event, key, target, edge) => {
+      const cue = target.words[target.index];
+      if (!cue || locked2 || event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setDrag({
+        key,
+        target,
+        edge,
+        startX: event.clientX,
+        baseStartMs: cue.start,
+        baseEndMs: cue.end,
+        deltaFrames: 0,
+        snapPoints: captionSnapPoints(state, trackId)
+      });
+    };
+    const move = (event, key) => {
+      if (!drag || drag.key !== key) return;
+      const deltaFrames = delta(drag, event.clientX);
+      setDrag((current2) => current2?.key === key ? { ...current2, deltaFrames } : current2);
+    };
+    const finish = (event, key) => {
+      if (!drag || drag.key !== key || !captions) return;
+      const deltaMs = delta(drag, event.clientX) * 1e3 / state.fps;
+      const patch = deltaMs ? resizeManualCue(captions, drag.target.laneId, drag.target.index, drag.edge, deltaMs) : null;
+      setDrag(null);
+      if (patch) onUpdate(patch);
+    };
+    const nudge = (target, edge, frames2) => {
+      if (!captions || locked2) return;
+      const patch = resizeManualCue(captions, target.laneId, target.index, edge, frames2 * 1e3 / state.fps);
+      if (patch) onUpdate(patch);
+    };
+    return { drag, start, move, finish, cancel: () => setDrag(null), nudge };
+  }
+  function useCaptionMove(options) {
+    const {
+      state,
+      trackId,
+      playheadFrame,
+      px,
+      snapping,
+      locked: locked2,
+      trackFromClientY,
+      onMove,
+      isOverChatComposer,
+      onDropSelectionToChat
+    } = options;
+    const [drag, setDrag] = (0, import_react5.useState)(null);
+    const dragRef = (0, import_react5.useRef)(null);
+    const updateDrag = (next) => {
+      dragRef.current = next;
+      setDrag(next);
+    };
+    const start = (event, key, target, selection) => {
+      const cue = target.words[target.index];
+      if (!cue || locked2 || event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      updateDrag({
+        key,
+        target,
+        selection,
+        startX: event.clientX,
+        baseStartMs: cue.start,
+        baseEndMs: cue.end,
+        deltaFrames: 0,
+        targetTrackId: trackId,
+        snapPoints: captionSnapPoints(state, trackId)
+      });
+    };
+    (0, import_react5.useEffect)(() => {
+      if (!dragRef.current) return;
+      const delta = (current2, clientX) => cueDeltaFrames(
+        current2,
+        clientX,
+        "move",
+        state,
+        playheadFrame,
+        px,
+        snapping
+      );
+      const move = (event) => {
+        const current2 = dragRef.current;
+        if (!current2) return;
+        updateDrag({
+          ...current2,
+          deltaFrames: delta(current2, event.clientX),
+          targetTrackId: trackFromClientY(event.clientY)
+        });
+      };
+      const finish = (event) => {
+        const current2 = dragRef.current;
+        if (!current2) return;
+        if (onDropSelectionToChat && isOverChatComposer?.(event.clientX, event.clientY)) {
+          updateDrag(null);
+          onDropSelectionToChat({ itemIds: [], captionSelections: [current2.selection] });
+          return;
+        }
+        const deltaMs = delta(current2, event.clientX) * 1e3 / state.fps;
+        const cue = current2.target.words[current2.target.index];
+        const targetTrackId = trackFromClientY(event.clientY);
+        updateDrag(null);
+        if (!cue || !deltaMs && targetTrackId === trackId) return;
+        onMove({
+          laneId: current2.target.laneId,
+          index: current2.target.index,
+          text: cue.text,
+          startMs: Math.max(0, current2.baseStartMs + deltaMs),
+          endMs: current2.baseEndMs + deltaMs,
+          targetTrackId
+        });
+      };
+      const cancel = () => updateDrag(null);
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", finish, { once: true });
+      window.addEventListener("pointercancel", cancel, { once: true });
+      return () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", finish);
+        window.removeEventListener("pointercancel", cancel);
+      };
+    }, [
+      drag?.key,
+      state,
+      trackId,
+      playheadFrame,
+      px,
+      snapping,
+      trackFromClientY,
+      onMove,
+      isOverChatComposer,
+      onDropSelectionToChat
+    ]);
+    return { drag, start, cancel: () => updateDrag(null) };
+  }
+  function useCaptionSelectionMove(options) {
+    const {
+      state,
+      trackId,
+      playheadFrame,
+      px,
+      snapping,
+      locked: locked2,
+      selectedCaptions,
+      selectedItemIds,
+      onPreview,
+      onCommit,
+      isOverChatComposer,
+      onDropSelectionToChat
+    } = options;
+    const [drag, setDrag] = (0, import_react5.useState)(null);
+    const dragRef = (0, import_react5.useRef)(null);
+    const updateDrag = (0, import_react5.useCallback)((next) => {
+      dragRef.current = next;
+      setDrag(next);
+    }, []);
+    const preview = (0, import_react5.useCallback)((next) => {
+      onPreview({
+        itemIds: next.itemIds,
+        captionSelections: next.captionSelections,
+        deltaFrames: next.deltaFrames
+      });
+    }, [onPreview]);
+    const delta = (0, import_react5.useCallback)((current2, clientX) => {
+      const requested = cueDeltaFrames(
+        current2,
+        clientX,
+        "move",
+        state,
+        playheadFrame,
+        px,
+        snapping
+      );
+      return clampTimelineSelectionDelta(
+        state,
+        current2.itemIds,
+        current2.captionSelections,
+        requested
+      );
+    }, [state, playheadFrame, px, snapping]);
+    const start = (event, key, page, selection) => {
+      if (locked2 || event.button !== 0) return false;
+      const resolved = resolveCaptionDragSelection(
+        selection,
+        selectedCaptions,
+        selectedItemIds
+      );
+      const usesTimelineSelectionMove = captionDragMoveMode(selection, resolved) === "timeline-selection";
+      if (!usesTimelineSelectionMove) return false;
+      event.preventDefault();
+      event.stopPropagation();
+      const next = {
+        key,
+        startX: event.clientX,
+        baseStartMs: page.start,
+        baseEndMs: page.end,
+        deltaFrames: 0,
+        snapPoints: captionSnapPoints(state, trackId),
+        itemIds: resolved.itemIds,
+        captionSelections: resolved.captionSelections
+      };
+      updateDrag(next);
+      preview(next);
+      return true;
+    };
+    const cancel = (0, import_react5.useCallback)(() => {
+      if (!dragRef.current) return;
+      updateDrag(null);
+      onPreview(null);
+    }, [onPreview, updateDrag]);
+    (0, import_react5.useEffect)(() => {
+      if (!dragRef.current) return;
+      const move = (event) => {
+        const current2 = dragRef.current;
+        if (!current2) return;
+        const next = { ...current2, deltaFrames: delta(current2, event.clientX) };
+        updateDrag(next);
+        preview(next);
+      };
+      const finish = (event) => {
+        const current2 = dragRef.current;
+        if (!current2) return;
+        if (onDropSelectionToChat && isOverChatComposer?.(event.clientX, event.clientY)) {
+          updateDrag(null);
+          onPreview(null);
+          onDropSelectionToChat({
+            itemIds: current2.itemIds,
+            captionSelections: current2.captionSelections
+          });
+          return;
+        }
+        const deltaFrames = delta(current2, event.clientX);
+        updateDrag(null);
+        onPreview(null);
+        if (deltaFrames) onCommit(current2.itemIds, current2.captionSelections, deltaFrames);
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", finish, { once: true });
+      window.addEventListener("pointercancel", cancel, { once: true });
+      return () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", finish);
+        window.removeEventListener("pointercancel", cancel);
+      };
+    }, [
+      drag?.key,
+      delta,
+      updateDrag,
+      preview,
+      cancel,
+      onPreview,
+      onCommit,
+      isOverChatComposer,
+      onDropSelectionToChat
+    ]);
+    (0, import_react5.useEffect)(() => () => {
+      if (dragRef.current) onPreview(null);
+    }, [onPreview]);
+    return { drag, start, cancel };
+  }
+  function CaptionCueBlock({
+    page,
+    index,
+    target,
+    selectionRef,
+    locked: locked2,
+    selected,
+    px,
+    fps,
+    moveOffsetY,
+    selectionMovePreview,
+    trim,
+    move,
+    selectionMove,
+    onSelect,
+    onDelete,
+    onMenu
+  }) {
+    const t2 = useT();
+    const key = target ? `${target.laneId}:${target.index}` : `${page.start}:${index}`;
+    const timing = target && trim.drag?.key === key ? resizedManualCueTiming(target.words, target.index, trim.drag.edge, trim.drag.deltaFrames * 1e3 / fps) : null;
+    const legacyMoveFrames = move.drag?.key === key ? move.drag.deltaFrames : 0;
+    const selectionMoveFrames = selectionMovePreviewDeltaForCaption(selectionRef, selectionMovePreview);
+    const moveMs = (legacyMoveFrames + selectionMoveFrames) * 1e3 / fps;
+    const startMs = timing?.start ?? page.start + moveMs;
+    const endMs = timing?.end ?? page.end + moveMs;
+    const startFrame = Math.max(0, Math.round(startMs * fps / 1e3));
+    const durationFrames = Math.max(2, Math.round((endMs - startMs) * fps / 1e3));
+    const text = cueText(page.words);
+    const handle = (edge) => target && !locked2 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+      "div",
+      {
+        className: `cc-caption-track-trim ${edge === "start" ? "left" : "right"}`,
+        role: "separator",
+        "aria-orientation": "vertical",
+        tabIndex: 0,
+        "aria-label": t2(edge === "start" ? "\u62D6\u52A8\u8C03\u6574\u5B57\u5E55\u5F00\u59CB\u65F6\u95F4" : "\u62D6\u52A8\u8C03\u6574\u5B57\u5E55\u7ED3\u675F\u65F6\u95F4"),
+        "aria-valuenow": Math.round(edge === "start" ? startMs : endMs),
+        title: t2(edge === "start" ? "\u62D6\u52A8\u8C03\u6574\u5B57\u5E55\u5F00\u59CB\u65F6\u95F4" : "\u62D6\u52A8\u8C03\u6574\u5B57\u5E55\u7ED3\u675F\u65F6\u95F4"),
+        onPointerDown: (event) => trim.start(event, key, target, edge),
+        onPointerMove: (event) => trim.move(event, key),
+        onPointerUp: (event) => trim.finish(event, key),
+        onPointerCancel: trim.cancel,
+        onKeyDown: (event) => {
+          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+          event.preventDefault();
+          trim.nudge(target, edge, event.key === "ArrowLeft" ? -1 : 1);
+        }
+      }
+    ) : null;
+    return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+      "div",
+      {
+        className: `cc-caption-track-cue${selected ? " selected" : ""}`,
+        "data-caption-selection-owner": "timeline-cue",
+        title: text,
+        tabIndex: selectionRef && !locked2 ? 0 : void 0,
+        style: {
+          left: startFrame * px,
+          width: Math.max(18, durationFrames * px),
+          transform: move.drag?.key === key && moveOffsetY ? `translate3d(0, ${moveOffsetY}px, 0)` : void 0,
+          zIndex: move.drag?.key === key || selectionMoveFrames ? 10 : void 0
+        },
+        onPointerDown: (event) => {
+          if (!selectionRef || locked2) return;
+          const additive = event.metaKey || event.ctrlKey;
+          if (additive) {
+            onSelect(selectionRef, { additive: true, preserveWithItems: true, toggle: true });
+            event.currentTarget.focus();
+            return;
+          }
+          const groupStarted = selectionMove.start(event, key, page, selectionRef);
+          if (!selected) onSelect(selectionRef);
+          event.currentTarget.focus();
+          if (!groupStarted && target) move.start(event, key, target, selectionRef);
+        },
+        onPointerCancel: () => {
+          move.cancel();
+          selectionMove.cancel();
+        },
+        onContextMenu: (event) => {
+          if (!target || locked2 || !selectionRef) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (captionContextMenuIntent(event.ctrlKey) === "ignore-after-toggle") return;
+          if (!selected) onSelect(selectionRef);
+          onMenu(event, target, selectionRef);
+        },
+        onKeyDown: (event) => {
+          if (!target || event.key !== "Delete" && event.key !== "Backspace") return;
+          event.preventDefault();
+          onDelete(target);
+        },
+        children: [
+          handle("start"),
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: text }),
+          handle("end")
+        ]
+      }
+    );
+  }
+  function CaptionTrackLane({
+    state,
+    captions,
+    trackId,
+    playheadFrame,
+    px,
+    rowHeight,
+    hidden,
+    locked: locked2,
+    snapping,
+    trackFromClientY,
+    selectedCaptions: controlledSelectedCaptions,
+    selectedItemIds = [],
+    selectionMovePreview = null,
+    onSelectCaption,
+    onSelectionMovePreview = () => {
+    },
+    onMoveTimelineSelection = () => {
+    },
+    onUpdate,
+    onMove,
+    onDelete,
+    onCopyCue,
+    onPasteCue,
+    onSeedChat,
+    onAddSelectionToChat,
+    isOverChatComposer,
+    onTranslateCue,
+    onDropExternalFiles,
+    frameFromClientX,
+    onTrackContextMenu
+  }) {
+    const t2 = useT();
+    const [localSelections, setLocalSelections] = (0, import_react5.useState)([]);
+    const selectedCaptions = controlledSelectedCaptions ?? localSelections;
+    const selectCaption = (selection, options) => {
+      if (onSelectCaption) {
+        onSelectCaption(selection, options);
+        return;
+      }
+      if (!selection) {
+        setLocalSelections([]);
+        return;
+      }
+      if (!options?.additive) {
+        setLocalSelections([selection]);
+        return;
+      }
+      setLocalSelections((current2) => updateCaptionSelections(current2, selection, options.toggle ? "toggle" : "add"));
+    };
+    const [timelineClipboard, setTimelineClipboard] = (0, import_react5.useState)(null);
+    const [menu, setMenu] = (0, import_react5.useState)(null);
+    const [translationOpen, setTranslationOpen] = (0, import_react5.useState)(false);
+    const [menuBusy, setMenuBusy] = (0, import_react5.useState)(false);
+    const [menuError, setMenuError] = (0, import_react5.useState)(null);
+    const closeMenu = () => {
+      setMenu(null);
+      setTranslationOpen(false);
+      setMenuBusy(false);
+      setMenuError(null);
+    };
+    (0, import_react5.useEffect)(() => {
+      if (!menu) return;
+      window.addEventListener("pointerdown", closeMenu);
+      return () => window.removeEventListener("pointerdown", closeMenu);
+    }, [menu]);
+    const pages = captions ? captionPages(captions, state.items, state.fps) : [];
+    const targets = manualCueTargets(captions);
+    const trim = useCaptionTrim({ state, captions, trackId, playheadFrame, px, snapping, locked: locked2, onUpdate });
+    const move = useCaptionMove({
+      state,
+      trackId,
+      playheadFrame,
+      px,
+      snapping,
+      locked: locked2,
+      trackFromClientY,
+      onMove,
+      isOverChatComposer,
+      onDropSelectionToChat: onAddSelectionToChat
+    });
+    const selectionMove = useCaptionSelectionMove({
+      state,
+      trackId,
+      playheadFrame,
+      px,
+      snapping,
+      locked: locked2,
+      selectedCaptions,
+      selectedItemIds,
+      onPreview: onSelectionMovePreview,
+      onCommit: onMoveTimelineSelection,
+      isOverChatComposer,
+      onDropSelectionToChat: onAddSelectionToChat
+    });
+    const trackIds = timelineTrackIds(state);
+    const moveOffsetY = move.drag && trackKind(state, move.drag.targetTrackId) === "caption" && !state.tracks?.[move.drag.targetTrackId]?.locked ? (trackIds.indexOf(move.drag.targetTrackId) - trackIds.indexOf(trackId)) * rowHeight : 0;
+    const remove = (target) => {
+      selectCaption(null);
+      closeMenu();
+      onDelete(target.laneId, target.index);
+    };
+    const copyCue = async (selection) => {
+      const selectionIsActive = selectedCaptions.some(
+        (candidate) => captionSelectionKey(candidate) === captionSelectionKey(selection)
+      );
+      const selections = selectionIsActive ? selectedCaptions : [selection];
+      const cues = selections.flatMap((candidate) => {
+        const resolved = resolveCaptionSelection(state, candidate)?.target.cue;
+        return resolved ? [{ text: resolved.text, start: resolved.start, end: resolved.end }] : [];
+      });
+      const clipboard = createCaptionTimelineClipboard(cues);
+      if (!clipboard) return;
+      setTimelineClipboard(clipboard);
+      onCopyCue?.(selection);
+      try {
+        await navigator.clipboard.writeText(clipboard.cues.map((cue) => cue.text).join("\n"));
+      } catch {
+      }
+      closeMenu();
+    };
+    const pasteCue = () => {
+      if (onPasteCue?.()) {
+        closeMenu();
+        return;
+      }
+      if (!captions || !timelineClipboard) {
+        setMenuError(t2("\u526A\u8D34\u677F\u91CC\u6CA1\u6709\u53EF\u7C98\u8D34\u7684\u6587\u5B57"));
+        return;
+      }
+      const patch = appendCaptionClipboardToTrack(
+        captions,
+        state.items,
+        timelineClipboard,
+        Math.round(playheadFrame * 1e3 / state.fps)
+      );
+      if (!patch) {
+        setMenuError(t2("\u526A\u8D34\u677F\u91CC\u6CA1\u6709\u53EF\u7C98\u8D34\u7684\u6587\u5B57"));
+        return;
+      }
+      onUpdate(patch);
+      closeMenu();
+    };
+    const translateCue = async (target, language) => {
+      if (!onTranslateCue || menuBusy) return;
+      const cue = target.words[target.index];
+      if (!cue) return;
+      setMenuBusy(true);
+      setMenuError(null);
+      try {
+        const [translated] = await translateLines([captionCueText(target)], language);
+        const text = translated?.trim();
+        if (!text) throw new Error(t2("\u5B57\u5E55\u7FFB\u8BD1\u6CA1\u6709\u8FD4\u56DE\u6587\u5B57"));
+        onTranslateCue(text, cue.start, cue.end);
+        closeMenu();
+      } catch (cause) {
+        setMenuBusy(false);
+        setMenuError(cause instanceof Error ? cause.message : t2("\u5B57\u5E55\u7FFB\u8BD1\u5931\u8D25"));
+      }
+    };
+    return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+      "div",
+      {
+        className: "cc-caption-track-lane",
+        "data-caption-selection-region": "timeline",
+        style: {
+          background: locked2 ? `color-mix(in srgb, ${theme.bg} 70%, ${themeAlpha.shadow(1)})` : theme.bg,
+          opacity: hidden ? 0.4 : locked2 ? 0.75 : 1,
+          overflow: move.drag || selectionMove.drag ? "visible" : void 0,
+          zIndex: move.drag || selectionMove.drag ? 20 : void 0
+        },
+        onDragOver: (event) => {
+          if (!hasExternalFiles(event.dataTransfer) || locked2) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+        },
+        onDrop: (event) => {
+          const files = droppedFiles(event.dataTransfer);
+          if (!files.length || locked2 || !onDropExternalFiles || !frameFromClientX) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onDropExternalFiles(files, trackId, frameFromClientX(event.clientX));
+        },
+        onContextMenu: (event) => {
+          const target = event.target instanceof Element ? event.target : null;
+          if (target?.closest("[data-caption-selection-owner]") || !frameFromClientX || !onTrackContextMenu) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onTrackContextMenu({ trackId, x: event.clientX, y: event.clientY, frame: frameFromClientX(event.clientX) });
+        },
+        children: [
+          !pages.length && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "cc-caption-track-empty", children: t2("\u5B57\u5E55\u8F68\u9053\u4E3A\u7A7A") }),
+          pages.map((page, index) => {
+            const target = page.words.length === 1 && page.words[0]?.id ? targets.get(page.words[0].id) : void 0;
+            const cueId = target ? page.words[0]?.id : void 0;
+            const key = target ? `${target.laneId}:${cueId ?? "unresolved"}` : `${page.start}:${index}`;
+            const previewTarget = !target && captions ? findCaptionPreviewTarget(captions, state.items, state.fps, (page.start + page.end) / 2) : null;
+            const selectionRef = target && cueId ? { trackId, kind: "manual", laneId: target.laneId, cueId } : previewTarget ? captionSelectionRef(trackId, previewTarget) : null;
+            const selected = selectedCaptions.some(
+              (selection) => captionSelectionKey(selection) === captionSelectionKey(selectionRef)
+            );
+            return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+              CaptionCueBlock,
+              {
+                page,
+                index,
+                target,
+                selectionRef,
+                locked: locked2,
+                selected,
+                px,
+                fps: state.fps,
+                moveOffsetY,
+                selectionMovePreview,
+                trim,
+                move,
+                selectionMove,
+                onSelect: selectCaption,
+                onDelete: remove,
+                onMenu: (event, cue, selection) => {
+                  setTranslationOpen(false);
+                  setMenuError(null);
+                  setMenu({
+                    x: Math.max(8, Math.min(event.clientX, window.innerWidth - 180)),
+                    y: Math.max(8, Math.min(event.clientY, window.innerHeight - 300)),
+                    target: cue,
+                    selection
+                  });
+                }
+              },
+              key
+            );
+          }),
+          menu && /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+            "div",
+            {
+              className: "cc-caption-cue-menu",
+              "data-caption-selection-owner": "cue-menu",
+              role: "menu",
+              style: { left: menu.x, top: menu.y },
+              onPointerDown: (event) => event.stopPropagation(),
+              children: [
+                translationOpen ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { type: "button", role: "menuitem", onClick: () => setTranslationOpen(false), children: t2("\u7FFB\u8BD1") }),
+                  CAPTION_CUE_TRANSLATION_LANGS.map((language) => /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+                    "button",
+                    {
+                      type: "button",
+                      role: "menuitem",
+                      disabled: menuBusy,
+                      onClick: () => void translateCue(menu.target, language.label),
+                      children: [
+                        language.flag,
+                        " ",
+                        language.label
+                      ]
+                    },
+                    language.label
+                  ))
+                ] }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { type: "button", role: "menuitem", onClick: () => void copyCue(menu.selection), children: t2("\u590D\u5236") }),
+                  /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { type: "button", role: "menuitem", onClick: pasteCue, children: t2("\u7C98\u8D34") }),
+                  onTranslateCue && /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+                    "button",
+                    {
+                      type: "button",
+                      role: "menuitem",
+                      "aria-haspopup": "menu",
+                      onClick: () => setTranslationOpen(true),
+                      children: [
+                        t2("\u7FFB\u8BD1"),
+                        " \u203A"
+                      ]
+                    }
+                  ),
+                  (onAddSelectionToChat || onSeedChat) && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { type: "button", role: "menuitem", onClick: () => {
+                    if (onAddSelectionToChat) {
+                      const selected = selectedCaptions.some((selection2) => captionSelectionKey(selection2) === captionSelectionKey(menu.selection));
+                      const selection = resolveCaptionDragSelection(
+                        menu.selection,
+                        selected ? selectedCaptions : [menu.selection],
+                        selected ? selectedItemIds : []
+                      );
+                      onAddSelectionToChat(selection);
+                    } else {
+                      onSeedChat?.(captionCueAgentSeed(captionCueText(menu.target)));
+                    }
+                    closeMenu();
+                  }, children: t2("\u6DFB\u52A0\u5230 AI \u5BF9\u8BDD\u6846") }),
+                  /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("button", { type: "button", role: "menuitem", onClick: () => remove(menu.target), children: t2("\u5220\u9664") })
+                ] }),
+                menuBusy && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { role: "status", children: t2("\u7FFB\u8BD1\u4E2D...") }),
+                menuError && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { role: "alert", children: menuError })
+              ]
+            }
+          )
+        ]
+      }
+    );
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/TrackHead.tsx
+  init_define_import_meta_env();
+  var import_jsx_runtime6 = __toESM(require_jsx_runtime());
+  var flagBtn = (active) => ({
+    width: 20,
+    height: 20,
+    display: "grid",
+    placeItems: "center",
+    background: "none",
+    border: "none",
+    borderRadius: 4,
+    cursor: "pointer",
+    padding: 0,
+    color: theme.textMuted,
+    opacity: active ? 0.35 : 1,
+    flexShrink: 0
+  });
+  function trackDeleteTitle(blockedReason, t2) {
+    if (blockedReason === "last-video") return t2("\u81F3\u5C11\u4FDD\u7559\u4E00\u6761\u89C6\u9891\u8F68\u9053");
+    if (blockedReason === "locked") return t2("\u8BF7\u5148\u89E3\u9501\u8F68\u9053");
+    return t2("\u5220\u9664\u8F68\u9053");
+  }
+  function TrackHead({
+    trackId,
+    kind,
+    trackName,
+    customName,
+    config,
+    deleteBlockedReason,
+    onDelete,
+    menuElevated,
+    width,
+    commands,
+    onToggleCaptions,
+    onToggleCaptionMenu,
+    onToggleDuckMenu,
+    duckMenuPos,
+    onCloseDuckMenu,
+    onBackDuckMenu,
+    children
+  }) {
+    const t2 = useT();
+    const hidden = config.hidden ?? false;
+    const muted = config.muted ?? false;
+    const locked2 = config.locked ?? false;
+    const isCaption = kind === "caption";
+    const deleteTitle = trackDeleteTitle(deleteBlockedReason, t2);
+    const tagColor = kind === "video" ? theme.trackVideo : kind === "audio" ? theme.trackAudioA1 : theme.trackCaption;
+    const nameTitle = config.role === "anchor" ? `${trackName} \xB7 ${t2("\u4E3B\u8F68\uFF08\u95EA\u907F\uFF09")}` : config.role === "follower" ? `${trackName} \xB7 ${t2("\u8DDF\u968F\uFF08\u95EA\u907F\uFF09")}` : trackName;
+    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "cc-track-head", style: { width, ...menuElevated ? { zIndex: 40 } : {} }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "cc-track-head-controls", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "cc-track-name", title: t2("{name}\uFF08{id}\uFF09", { name: nameTitle, id: trackId }), style: { background: tagColor }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "cc-track-name-title", children: trackName }),
+          customName && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "cc-track-name-custom", children: customName })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { style: flagBtn(hidden), title: hidden ? t2("\u663E\u793A\u8F68\u9053") : t2("\u9690\u85CF\u8F68\u9053"), onClick: isCaption ? onToggleCaptions : () => commands.toggleTrackFlag(trackId, "hidden"), children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: hidden ? "eyeOff" : "eye", size: 14 }) }),
+        !isCaption && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { style: flagBtn(muted), title: muted ? t2("\u53D6\u6D88\u9759\u97F3") : t2("\u9759\u97F3\u8F68\u9053"), onClick: () => commands.toggleTrackFlag(trackId, "muted"), children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: muted ? "volumeOff" : "volume", size: 14 }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { style: { ...flagBtn(false), color: locked2 ? theme.gold : theme.textMuted }, title: locked2 ? t2("\u89E3\u9501\u8F68\u9053") : t2("\u9501\u5B9A\u8F68\u9053\uFF08\u7981\u6B62\u79FB\u52A8 / \u88C1\u526A / \u5220\u9664 / \u843D\u8F68\uFF09"), onClick: () => commands.toggleTrackFlag(trackId, "locked"), children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: locked2 ? "lock" : "unlock", size: 14 }) }),
+        isCaption && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { "data-caption-menu-trigger": true, style: flagBtn(false), title: t2("\u5B57\u5E55\u6837\u5F0F\u4E0E\u7FFB\u8BD1"), onClick: (e) => onToggleCaptionMenu(e.currentTarget.getBoundingClientRect()), children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "chevronDown", size: 12 }) }),
+        !isCaption && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { "data-duck-menu-trigger": true, style: { ...flagBtn(false), color: config.role === "anchor" || config.role === "follower" ? theme.gold : theme.textMuted }, title: t2("\u81EA\u52A8\u95EA\u907F\uFF08\u6DF7\u97F3\u89D2\u8272\uFF1A\u4E3B\u8F68\u8BF4\u8BDD / \u8DDF\u968F\u80CC\u666F\u4E50\uFF09"), onClick: (e) => onToggleDuckMenu(e.currentTarget.getBoundingClientRect()), children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "sliders", size: 13 }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+          "button",
+          {
+            type: "button",
+            className: "cc-track-fixed-action",
+            disabled: deleteBlockedReason !== null,
+            title: deleteTitle,
+            onClick: onDelete,
+            children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Icon, { name: "trash", size: 13 })
+          }
+        )
+      ] }),
+      children,
+      duckMenuPos && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(DuckMenu, { trackId, config, pos: duckMenuPos, commands, onClose: onCloseDuckMenu, onBack: onBackDuckMenu ?? onCloseDuckMenu })
+    ] });
+  }
+  function DuckMenu({ trackId, config, pos, commands, onClose, onBack }) {
+    const t2 = useT();
+    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "cc-caption-style-menu cc-duck-menu", style: { position: "fixed", left: pos.left, top: pos.top }, onPointerDown: (e) => e.stopPropagation(), children: [
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(MenuDrillHeader, { title: t2("\u81EA\u52A8\u95EA\u907F"), onBack }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "cc-caption-style-list", children: [
+        { role: null, label: "\u5173\u95ED", hint: "\u4E0D\u53C2\u4E0E\u81EA\u52A8\u95EA\u907F" },
+        { role: "anchor", label: "\u4E3B\u8F68 \xB7 \u8BF4\u8BDD", hint: "\u8BF4\u8BDD\u65F6\u89E6\u53D1\u5176\u5B83\u8F68\u95EA\u907F" },
+        { role: "follower", label: "\u8DDF\u968F \xB7 \u80CC\u666F\u97F3\u4E50", hint: "\u4E3B\u8F68\u8BF4\u8BDD\u65F6\u81EA\u52A8\u538B\u4F4E" }
+      ].map((opt) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+        "button",
+        {
+          className: (config.role ?? null) === opt.role ? "active" : "",
+          onClick: () => {
+            commands.updateTrack(trackId, { role: opt.role });
+            if (opt.role !== "follower") onClose();
+          },
+          children: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { style: { display: "flex", flexDirection: "column", gap: 1, lineHeight: 1.25 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: t2(opt.label) }),
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { style: { fontSize: 11, color: theme.textMuted }, children: t2(opt.hint) })
+          ] })
+        },
+        opt.label
+      )) }),
+      config.role === "follower" && /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { style: { borderTop: `0.5px solid ${theme.border}`, padding: "7px 10px 9px" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { style: { fontSize: 11, color: theme.textMuted, marginBottom: 5 }, children: t2("\u95EA\u907F\u5F3A\u5EA6\uFF08dB\uFF09") }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { style: { display: "flex", gap: 4 }, children: [-6, -12, -18, -24].map((db) => {
+          const cur = config.audioRouting?.duckDepthDb ?? -12;
+          return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+            "button",
+            {
+              onClick: () => commands.updateTrack(trackId, { audioRouting: { duckDepthDb: db } }),
+              style: {
+                flex: 1,
+                padding: "4px 0",
+                borderRadius: 4,
+                border: `0.5px solid ${theme.borderLight}`,
+                cursor: "pointer",
+                background: cur === db ? `color-mix(in srgb, ${theme.select} 30%, ${theme.hover})` : "transparent",
+                color: cur === db ? theme.textStrong : theme.textMuted,
+                fontSize: 11
+              },
+              children: db
+            },
+            db
+          );
+        }) })
+      ] })
+    ] });
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/TrackLane.tsx
+  init_define_import_meta_env();
+  var import_react7 = __toESM(require_react());
+
+  // third_party/openchatcut-card/src/editor/rateStretch.ts
+  init_define_import_meta_env();
+  var MIN_RATE = 0.1;
+  var MAX_RATE = 8;
+  function rateStretchGeometry(item, edge, deltaFrames) {
+    const sourceSpan = timelineFramesToSourceFrames(item, item.durationInFrames);
+    const endFrame = item.startFrame + item.durationInFrames;
+    const minDuration = Math.max(1, Math.ceil(sourceSpan / MAX_RATE));
+    const maxByRate = Math.max(minDuration, Math.floor(sourceSpan / MIN_RATE));
+    const maxDuration = edge === "left" ? Math.min(maxByRate, endFrame) : maxByRate;
+    const requested = item.durationInFrames + (edge === "right" ? deltaFrames : -deltaFrames);
+    const durationInFrames = Math.max(minDuration, Math.min(maxDuration, requested));
+    const startFrame = edge === "left" ? endFrame - durationInFrames : item.startFrame;
+    return { startFrame, durationInFrames, playbackRate: sourceSpan / durationInFrames };
+  }
+  function rateStretchItem(state, itemId, edge, deltaFrames) {
+    const target = state.items.find((item) => item.id === itemId);
+    if (!target || !["video", "audio"].includes(target.kind) || state.tracks?.[target.track]?.locked) return state;
+    const next = rateStretchGeometry(target, edge, deltaFrames);
+    if (next.durationInFrames === target.durationInFrames) return state;
+    const factor = next.durationInFrames / target.durationInFrames;
+    return {
+      ...state,
+      items: state.items.map((item) => item.id === itemId ? {
+        ...item,
+        ...next,
+        ...item.keyframes ? { keyframes: scaleItemKeyframes(item.keyframes, factor) } : {}
+      } : item)
+    };
+  }
+
+  // third_party/openchatcut-card/src/library/drag.ts
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/src/editor/editorDrag.ts
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/src/library/drag.ts
+  var LIBRARY_DRAG_MIME = "application/x-openchatcut-library";
+  function parseLibraryDrag(e) {
+    const raw = e.dataTransfer.getData(LIBRARY_DRAG_MIME) || e.dataTransfer.getData("text/plain");
+    if (!raw || raw[0] !== "{") return null;
+    try {
+      const p = JSON.parse(raw);
+      if (p?.v !== 1 || !p.kind || !p.id) return null;
+      return p;
+    } catch {
+      return null;
+    }
+  }
+  function hasLibraryDrag(e) {
+    const types = Array.from(e.dataTransfer.types ?? []);
+    return types.includes(LIBRARY_DRAG_MIME) || types.includes("text/plain");
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/timelineUtil.ts
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/shared/timeline-geometry.ts
+  init_define_import_meta_env();
+  var TIMELINE_TOOLBAR_HEIGHT = 36;
+  var TIMELINE_RULER_HEIGHT = 28;
+  var TIMELINE_DEFAULT_TRACK_HEIGHT = 56;
+  var TIMELINE_MIN_VISIBLE_TRACKS = 4;
+  var TIMELINE_MAX_VISIBLE_TRACKS = 6;
+  function timelineHeightForVisibleTracks(trackCount) {
+    const visibleTrackCount = Math.min(
+      TIMELINE_MAX_VISIBLE_TRACKS,
+      Math.max(TIMELINE_MIN_VISIBLE_TRACKS, Math.floor(trackCount))
+    );
+    return TIMELINE_TOOLBAR_HEIGHT + TIMELINE_RULER_HEIGHT + TIMELINE_DEFAULT_TRACK_HEIGHT * visibleTrackCount;
+  }
+  var TIMELINE_MIN_HEIGHT = timelineHeightForVisibleTracks(TIMELINE_MIN_VISIBLE_TRACKS);
+  var TIMELINE_MAX_HEIGHT = timelineHeightForVisibleTracks(TIMELINE_MAX_VISIBLE_TRACKS);
+
+  // third_party/openchatcut-card/src/components/timeline/timelineUtil.ts
+  var HEADER_W = 30;
+  var MIN_ROW = 34;
+  var RULER_H = TIMELINE_RULER_HEIGHT;
+  var TRACK_ROW = TIMELINE_DEFAULT_TRACK_HEIGHT;
+  var MAX_ROW = 72;
+  var CLIP_COLOR = {
+    video: theme.clipVideo,
+    image: theme.clipVideo,
+    gif: theme.clipVideo,
+    svg: theme.clipVideo,
+    solid: "#4a5568",
+    sequence: "#5b4b8a",
+    audio: theme.clipAudio,
+    "motion-graphic": theme.clipMg,
+    text: theme.clipText
+  };
+  var PX_PER_FRAME = 1.2;
+  var MIN_TIME_ZOOM = 0.02;
+  var RULER_LABEL_MIN_PX = 52;
+  var TIMELINE_OVERSCAN_PX = 480;
+  var MAX_RULER_TICKS = 190;
+  function timelineFrameWindow(scrollLeft, clientWidth, pxPerFrame, overscanPx = TIMELINE_OVERSCAN_PX) {
+    const px = Math.max(1e-3, pxPerFrame);
+    const startFrame = Math.max(0, Math.floor((scrollLeft - HEADER_W - overscanPx) / px));
+    const endFrame = Math.max(startFrame + 1, Math.ceil((scrollLeft + clientWidth - HEADER_W + overscanPx) / px));
+    return { startFrame, endFrame };
+  }
+  function intersectFrameRange(startFrame, durationInFrames, window2) {
+    const start = Math.max(startFrame, window2.startFrame);
+    const end = Math.min(startFrame + Math.max(0, durationInFrames), window2.endFrame);
+    return end > start ? { startFrame: start, endFrame: end } : null;
+  }
+  function framePointInWindow(frame, window2) {
+    return frame >= window2.startFrame && frame < window2.endFrame;
+  }
+  function trackItemWindowIndex(items) {
+    const sorted = [...items].sort((a, b) => a.startFrame - b.startFrame);
+    const maxEndFrames = [];
+    let maxEnd = -Infinity;
+    for (const item of sorted) {
+      maxEnd = Math.max(maxEnd, item.startFrame + item.durationInFrames);
+      maxEndFrames.push(maxEnd);
+    }
+    return { items: sorted, maxEndFrames };
+  }
+  function buildTimelineIndexes(state) {
+    const itemsByTrack = /* @__PURE__ */ new Map();
+    const itemById = /* @__PURE__ */ new Map();
+    const itemOrderById = /* @__PURE__ */ new Map();
+    state.items.forEach((item, order) => {
+      const items = itemsByTrack.get(item.track);
+      if (items) items.push(item);
+      else itemsByTrack.set(item.track, [item]);
+      if (!itemById.has(item.id)) itemById.set(item.id, item);
+      if (!itemOrderById.has(item.id)) itemOrderById.set(item.id, order);
+    });
+    const transitionsByTrack = /* @__PURE__ */ new Map();
+    const transitionByIncomingId = /* @__PURE__ */ new Map();
+    for (const transition of state.transitions ?? []) {
+      const transitions = transitionsByTrack.get(transition.trackId);
+      if (transitions) transitions.push(transition);
+      else transitionsByTrack.set(transition.trackId, [transition]);
+      if (!transitionByIncomingId.has(transition.incomingItemId)) {
+        transitionByIncomingId.set(transition.incomingItemId, transition);
+      }
+    }
+    const itemWindowsByTrack = /* @__PURE__ */ new Map();
+    itemsByTrack.forEach((items, trackId) => itemWindowsByTrack.set(trackId, trackItemWindowIndex(items)));
+    return { itemsByTrack, itemById, transitionsByTrack, transitionByIncomingId, itemWindowsByTrack, itemOrderById };
+  }
+  function lowerBound(values, target) {
+    let lo = 0;
+    let hi = values.length;
+    while (lo < hi) {
+      const mid = lo + hi >>> 1;
+      if (values[mid] <= target) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+  function lowerBoundItemStart(items, target) {
+    let lo = 0;
+    let hi = items.length;
+    while (lo < hi) {
+      const mid = lo + hi >>> 1;
+      if (items[mid].startFrame < target) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+  function visibleTimelineItems(index, window2, pinnedIds, itemById, itemOrderById, trackId) {
+    const visible = /* @__PURE__ */ new Map();
+    if (index) {
+      const first = lowerBound(index.maxEndFrames, window2.startFrame);
+      const last = lowerBoundItemStart(index.items, window2.endFrame);
+      for (let i = first; i < last; i += 1) {
+        const item = index.items[i];
+        if (intersectFrameRange(item.startFrame, item.durationInFrames, window2)) visible.set(item.id, item);
+      }
+    }
+    for (const id2 of pinnedIds) {
+      const item = itemById.get(id2);
+      if (item?.track === trackId) visible.set(id2, item);
+    }
+    return [...visible.values()].sort((a, b) => (itemOrderById.get(a.id) ?? 0) - (itemOrderById.get(b.id) ?? 0));
+  }
+  function timelinePinnedItemIds(selectedIds, interactionIds, transitions) {
+    const pinned = new Set(selectedIds);
+    for (const id2 of interactionIds) if (id2) pinned.add(id2);
+    const seeds = new Set(pinned);
+    for (const transition of transitions) {
+      if (!seeds.has(transition.incomingItemId) && !seeds.has(transition.outgoingItemId)) continue;
+      pinned.add(transition.incomingItemId);
+      pinned.add(transition.outgoingItemId);
+    }
+    return pinned;
+  }
+  function rulerTickWindow(window2, endFrame, majorFrames, minorTicksPerMajor) {
+    const firstMajor = Math.max(0, Math.floor(window2.startFrame / majorFrames));
+    const lastMajor = Math.min(Math.ceil(endFrame / majorFrames), Math.ceil(window2.endFrame / majorFrames));
+    const rawMajorCount = Math.max(0, lastMajor - firstMajor + 1);
+    const majorStride = Math.max(1, Math.ceil(rawMajorCount / MAX_RULER_TICKS));
+    const majorCount = Math.ceil(rawMajorCount / majorStride);
+    const minorBudget = Math.max(0, MAX_RULER_TICKS - majorCount);
+    const minorTotal = majorCount * minorTicksPerMajor;
+    const minorStride = minorBudget > 0 ? Math.max(1, Math.ceil(minorTotal / minorBudget)) : Infinity;
+    return { firstMajor, majorCount, majorStride, minorStride };
+  }
+  function fmt(frames2, fps) {
+    const s = frames2 / fps;
+    const mm = Math.floor(s / 60);
+    const ss = Math.floor(s % 60);
+    const cs = Math.floor(s * 100 % 100);
+    return `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}.${String(cs).padStart(2, "0")}`;
+  }
+  function fmtClock(frames2, fps) {
+    const seconds2 = Math.floor(frames2 / fps);
+    const hh = Math.floor(seconds2 / 3600);
+    const mm = Math.floor(seconds2 % 3600 / 60);
+    const ss = seconds2 % 60;
+    return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
+  }
+  function rulerMajorSeconds(pxPerFrame, fps) {
+    const options = [0.2, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+    for (const s of options) {
+      if (s * fps * pxPerFrame >= RULER_LABEL_MIN_PX) return s;
+    }
+    return 600;
+  }
+  function rulerMinorCount(majorSec) {
+    if (majorSec <= 0.5) return 1;
+    if (majorSec <= 2) return 3;
+    if (majorSec <= 10) return 4;
+    if (majorSec <= 30) return 5;
+    return 9;
+  }
+  function fmtRuler(frames2, fps) {
+    const s = frames2 / fps;
+    if (s < 60) {
+      const ss2 = Math.floor(s);
+      const cs = Math.floor(s * 100 % 100);
+      return `${String(ss2).padStart(2, "0")}.${String(cs).padStart(2, "0")}`;
+    }
+    const mm = Math.floor(s / 60);
+    const ss = Math.floor(s % 60);
+    return `${mm}:${String(ss).padStart(2, "0")}`;
+  }
+  var SNAP_PX2 = 7;
+  function waveformPath(seed, width) {
+    let hash = 2166136261;
+    for (let i = 0; i < seed.length; i += 1) hash = Math.imul(hash ^ seed.charCodeAt(i), 16777619);
+    const count = Math.min(1200, Math.max(24, Math.ceil(width / 2)));
+    const bars = [];
+    for (let i = 0; i < count; i += 1) {
+      hash ^= hash << 13;
+      hash ^= hash >>> 17;
+      hash ^= hash << 5;
+      const envelope = 0.55 + 0.45 * Math.sin(i / (count - 1) * Math.PI);
+      const amplitude = 2.5 + (hash >>> 0) % 850 / 100 * envelope;
+      const x = i / (count - 1) * width;
+      bars.push(`M${x.toFixed(2)} ${(12 - amplitude).toFixed(2)}V${(12 + amplitude).toFixed(2)}`);
+    }
+    return bars.join(" ");
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/ClipMediaLayers.tsx
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/src/media/clipPreview.ts
+  init_define_import_meta_env();
+  var import_react6 = __toESM(require_react());
+  var entries = /* @__PURE__ */ new Map();
+  var museHost = () => globalThis.museClipPreview;
+  function isPreviewable(src) {
+    return !!src && (src.startsWith("/media/uploads/") || museHost()?.previewable(src) === true);
+  }
+  function entryFor(key) {
+    let e = entries.get(key);
+    if (!e) {
+      e = { value: null, promise: null, controller: null, listeners: /* @__PURE__ */ new Set() };
+      entries.set(key, e);
+    }
+    return e;
+  }
+  async function responseError(response) {
+    const body = await response.json().catch(() => null);
+    return typeof body?.error === "string" ? body.error : `request failed (${response.status})`;
+  }
+  async function fetchWaveform(query, src, signal) {
+    try {
+      const host = museHost();
+      const response = await fetch(host?.previewable(src) ? host.waveform(src) : `/api/waveform?${query}`, { signal });
+      if (!response.ok) return { data: null, error: await responseError(response) };
+      return { data: await response.json() };
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return { data: null, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+  async function fetchFilmstrip(query, src, signal) {
+    try {
+      const host = museHost();
+      const url = host?.previewable(src) ? host.filmstrip(src) : `/api/filmstrip?${query}`;
+      const response = await fetch(url, { signal });
+      return response.ok ? { url } : { url: null, error: await responseError(response) };
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return { url: null, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+  async function load(src, sourceRevision, wantStrip, e, signal) {
+    const query = new URLSearchParams({
+      src,
+      ...sourceRevision ? { sourceRevision } : {}
+    }).toString();
+    const [wave, strip] = await Promise.all([
+      fetchWaveform(query, src, signal),
+      wantStrip ? fetchFilmstrip(query, src, signal) : Promise.resolve({ url: null })
+    ]);
+    if (signal.aborted) return;
+    e.value = {
+      peaks: wave.data?.peaks ?? [],
+      peaksPerSecond: wave.data?.peaksPerSecond ?? 100,
+      durationMs: wave.data?.durationMs ?? 0,
+      stripUrl: strip.url,
+      waveformStatus: wave.error ? "failed" : "ready",
+      filmstripStatus: !wantStrip ? "not-requested" : strip.error ? "failed" : "ready",
+      ...wave.error ? { waveformError: wave.error } : {},
+      ...strip.error ? { filmstripError: strip.error } : {}
+    };
+    for (const fn of e.listeners) fn();
+  }
+  function setLoadFailure(entry, wantStrip, error) {
+    const message = error instanceof Error ? error.message : String(error);
+    entry.value = {
+      peaks: [],
+      peaksPerSecond: 100,
+      durationMs: 0,
+      stripUrl: null,
+      waveformStatus: "failed",
+      filmstripStatus: wantStrip ? "failed" : "not-requested",
+      waveformError: message,
+      ...wantStrip ? { filmstripError: message } : {}
+    };
+    for (const listener of entry.listeners) listener();
+  }
+  function useClipPreview(src, kind, sourceRevision) {
+    const key = isPreviewable(src) ? `${src}\0${sourceRevision ?? "legacy"}` : "";
+    const wantStrip = kind === "video";
+    const [, bump] = (0, import_react6.useState)(0);
+    (0, import_react6.useEffect)(() => {
+      if (!key) return;
+      const e = entryFor(key);
+      const onChange = () => bump((n) => n + 1);
+      e.listeners.add(onChange);
+      if (!e.value && !e.promise) {
+        const controller = new AbortController();
+        e.controller = controller;
+        e.promise = load(src, sourceRevision, wantStrip, e, controller.signal).catch((error) => {
+          if (!controller.signal.aborted) setLoadFailure(e, wantStrip, error);
+        }).finally(() => {
+          if (e.controller === controller) e.controller = null;
+          e.promise = null;
+        });
+      }
+      return () => {
+        e.listeners.delete(onChange);
+        if (!e.listeners.size && e.promise) {
+          e.controller?.abort();
+          if (entries.get(key) === e) entries.delete(key);
+        }
+      };
+    }, [key, sourceRevision, src, wantStrip]);
+    return key ? entryFor(key).value : null;
+  }
+  function filmstripBackground(preview, { px, fps, srcInFrame, playbackRate }) {
+    if (!preview.stripUrl || !preview.durationMs) return null;
+    const srcFrames = preview.durationMs / 1e3 * fps;
+    const fullW = sourceFramesToTimelineFrames({ playbackRate }, srcFrames) * px;
+    if (!(fullW > 0)) return null;
+    return {
+      backgroundImage: `url(${preview.stripUrl})`,
+      backgroundSize: `${fullW.toFixed(1)}px 100%`,
+      backgroundPositionX: `${(-sourceFramesToTimelineFrames({ playbackRate }, srcInFrame) * px).toFixed(1)}px`
+    };
+  }
+  function peaksPath(preview, { widthPx, height, fps, srcInFrame, durationInFrames, playbackRate }) {
+    const { peaks, peaksPerSecond } = preview;
+    if (!peaks.length || widthPx <= 0) return "";
+    const cols = Math.max(1, Math.min(2e3, Math.floor(widthPx / 2)));
+    const mid = height / 2;
+    const perFrame = peaksPerSecond / fps;
+    const startIdx = srcInFrame * perFrame;
+    const spanIdx = timelineFramesToSourceFrames({ playbackRate }, durationInFrames) * perFrame;
+    const out = [];
+    for (let c = 0; c < cols; c += 1) {
+      const from = startIdx + c / cols * spanIdx;
+      const to = startIdx + (c + 1) / cols * spanIdx;
+      let peak = 0;
+      const lo = Math.max(0, Math.floor(from));
+      const hi = Math.min(peaks.length - 1, Math.max(lo, Math.ceil(to) - 1));
+      for (let i = lo; i <= hi; i += 1) if (peaks[i] > peak) peak = peaks[i];
+      const amp = Math.max(0.5, peak * (mid - 0.5));
+      const x = (c + 0.5) / cols * widthPx;
+      out.push(`M${x.toFixed(1)} ${(mid - amp).toFixed(1)}V${(mid + amp).toFixed(1)}`);
+    }
+    return out.join(" ");
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/clipMediaGeometry.ts
+  init_define_import_meta_env();
+  function clipMediaGeometry(options) {
+    const intersection = intersectFrameRange(
+      options.clipStartFrame,
+      options.durationInFrames,
+      options.visibleWindow
+    );
+    if (!intersection) return null;
+    const offsetFrames = intersection.startFrame - options.clipStartFrame;
+    return {
+      leftPx: offsetFrames * options.px,
+      widthPx: Math.max(1, (intersection.endFrame - intersection.startFrame) * options.px),
+      durationInFrames: intersection.endFrame - intersection.startFrame,
+      srcInFrame: sourceWindowForTimelineRange(
+        options,
+        offsetFrames,
+        intersection.endFrame - intersection.startFrame
+      ).startFrame
+    };
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/ClipMediaLayers.tsx
+  var import_jsx_runtime7 = __toESM(require_jsx_runtime());
+  var STRIP_RATIO = 0.62;
+  function FilmstripLayer({ geometry, hasWave, strip }) {
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+      "div",
+      {
+        "aria-hidden": true,
+        style: {
+          position: "absolute",
+          left: geometry.leftPx,
+          width: geometry.widthPx,
+          top: 0,
+          height: hasWave ? `${STRIP_RATIO * 100}%` : "100%",
+          zIndex: 0,
+          pointerEvents: "none",
+          overflow: "hidden",
+          opacity: 0.92,
+          backgroundRepeat: "no-repeat",
+          ...strip
+        }
+      }
+    );
+  }
+  function WaveLayer({ geometry, height, path, strip, video }) {
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+      "svg",
+      {
+        "aria-hidden": true,
+        className: `cc-clip-wave${video ? " on-video" : ""}`,
+        viewBox: `0 0 ${geometry.widthPx.toFixed(1)} ${height.toFixed(1)}`,
+        preserveAspectRatio: "none",
+        style: {
+          position: "absolute",
+          left: geometry.leftPx,
+          width: geometry.widthPx,
+          bottom: 0,
+          height: strip ? `${(1 - STRIP_RATIO) * 100}%` : "100%",
+          zIndex: 0,
+          pointerEvents: "none",
+          overflow: "hidden"
+        },
+        children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("path", { d: path })
+      }
+    );
+  }
+  function ClipMediaLayers({
+    item,
+    px,
+    fps,
+    height,
+    clipStartFrame,
+    durationInFrames,
+    srcInFrame,
+    playbackRate,
+    visibleWindow
+  }) {
+    const preview = useClipPreview(item.src, item.kind, item.sourceRevision);
+    const geometry = clipMediaGeometry({
+      clipStartFrame,
+      durationInFrames,
+      srcInFrame,
+      playbackRate,
+      px,
+      visibleWindow
+    });
+    if (!preview || !geometry || height <= 0) return null;
+    const isVideo = item.kind === "video";
+    const strip = isVideo ? filmstripBackground(preview, {
+      px,
+      fps,
+      srcInFrame: geometry.srcInFrame,
+      playbackRate
+    }) : null;
+    const hasWave = preview.peaks.length > 0;
+    const waveH = strip && hasWave ? Math.max(6, height * (1 - STRIP_RATIO)) : height;
+    const d = hasWave ? peaksPath(preview, {
+      widthPx: geometry.widthPx,
+      height: waveH,
+      fps,
+      srcInFrame: geometry.srcInFrame,
+      durationInFrames: geometry.durationInFrames,
+      playbackRate
+    }) : "";
+    return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
+      strip && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(FilmstripLayer, { geometry, hasWave, strip }),
+      d && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(WaveLayer, { geometry, height: waveH, path: d, strip: !!strip, video: isVideo })
+    ] });
+  }
+
+  // third_party/openchatcut-card/src/media/drag.ts
+  init_define_import_meta_env();
+  var MEDIA_DRAG_MIME = "application/x-openchatcut-media-asset";
+  var MEDIA_DRAG_KIND_MIME = {
+    video: "application/x-openchatcut-media-video",
+    audio: "application/x-openchatcut-media-audio"
+  };
+  var MAX_ASSET_ID_LENGTH = 200;
+  function mediaAssetTrackKind(asset) {
+    return asset.kind === "audio" ? "audio" : "video";
+  }
+  function hasCompatibleMediaDrag(event, trackKind2) {
+    if (trackKind2 !== "video" && trackKind2 !== "audio") return false;
+    return Array.from(event.dataTransfer.types ?? []).includes(MEDIA_DRAG_KIND_MIME[trackKind2]);
+  }
+  function parseMediaAssetDrag(event) {
+    return parseMediaAssetDragText(event.dataTransfer.getData(MEDIA_DRAG_MIME));
+  }
+  function parseMediaAssetDragText(raw) {
+    if (!raw || raw[0] !== "{") return null;
+    try {
+      const payload = JSON.parse(raw);
+      if (payload.v !== 1 || typeof payload.assetId !== "string") return null;
+      const id2 = payload.assetId.trim();
+      const validCharacters = Array.from(id2).every((char) => {
+        const code = char.charCodeAt(0);
+        return code >= 32 && code !== 127;
+      });
+      return id2 && id2.length <= MAX_ASSET_ID_LENGTH && validCharacters ? id2 : null;
+    } catch {
+      return null;
+    }
+  }
+  function canDropMediaAsset(asset, trackKind2) {
+    return mediaAssetTrackKind(asset) === trackKind2;
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/trackOverlap.ts
+  init_define_import_meta_env();
+  function topClipOverlapSpans(topStartFrame, topDurationInFrames, coveredClips) {
+    const topEndFrame = topStartFrame + Math.max(1, topDurationInFrames);
+    const intersections = coveredClips.map((clip) => ({
+      startFrame: Math.max(topStartFrame, clip.startFrame),
+      endFrame: Math.min(topEndFrame, clip.startFrame + Math.max(1, clip.durationInFrames))
+    })).filter((span) => span.startFrame < span.endFrame).sort((a, b) => a.startFrame - b.startFrame || a.endFrame - b.endFrame);
+    const merged = [];
+    for (const span of intersections) {
+      const previous = merged[merged.length - 1];
+      if (!previous || span.startFrame > previous.endFrame) {
+        merged.push({ ...span });
+        continue;
+      }
+      previous.endFrame = Math.max(previous.endFrame, span.endFrame);
+    }
+    return merged;
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/TrackLane.tsx
+  var import_jsx_runtime8 = __toESM(require_jsx_runtime());
+  function ClipEffectBadges({
+    item,
+    inTransition
+  }) {
+    const t2 = useT();
+    const chips = [];
+    const effects = item.effects ?? [];
+    const fxNames = effects.filter((e) => e.assetId in FX_EFFECTS).map((e) => t2(FX_EFFECTS[e.assetId]?.name ?? e.assetId));
+    const lutNames = effects.filter((e) => e.assetId in LUT_EFFECTS).map((e) => t2(LUT_EFFECTS[e.assetId]?.name ?? e.assetId));
+    const otherFx = effects.filter((e) => !(e.assetId in FX_EFFECTS) && !(e.assetId in LUT_EFFECTS));
+    if (fxNames.length || otherFx.length) {
+      const n = fxNames.length + otherFx.length;
+      chips.push({
+        key: "fx",
+        label: n > 1 ? t2("\u7279\u6548\xD7{n}", { n }) : fxNames[0] ?? t2(ALL_FX[otherFx[0]?.assetId]?.name ?? "\u7279\u6548"),
+        title: [...fxNames, ...otherFx.map((e) => t2(ALL_FX[e.assetId]?.name ?? e.assetId))].join(" \xB7 "),
+        className: "fx"
+      });
+    }
+    if (lutNames.length) {
+      chips.push({
+        key: "lut",
+        label: lutNames.length > 1 ? `LUT\xD7${lutNames.length}` : lutNames[0],
+        title: lutNames.join(" \xB7 "),
+        className: "lut"
+      });
+    }
+    if (item.zoom?.shape || item.zoom?.envelope || (item.zoom?.reframeCurve?.keyframes.length ?? 0) > 0) {
+      const shape = item.zoom?.shape;
+      const name = shape ? t2(ZOOM_SHAPE_LABELS[shape] ?? shape) : item.zoom?.label;
+      chips.push({
+        key: "zoom",
+        label: name ?? t2("\u7F29\u653E"),
+        title: name ? t2("\u7F29\u653E \xB7 {name}", { name }) : t2("\u5173\u952E\u5E27\u7F29\u653E"),
+        className: "zoom"
+      });
+    }
+    if (item.denoisedSrc) {
+      chips.push({ key: "iso", label: t2("\u4EBA\u58F0"), title: t2("\u5DF2\u5E94\u7528\u4EBA\u58F0\u9694\u79BB"), className: "iso" });
+    }
+    if (inTransition) {
+      const trName = t2(TRANSITION_LABELS[inTransition.type] ?? inTransition.type);
+      chips.push({ key: "tr", label: trName, title: t2("\u5165\u573A\u8F6C\u573A \xB7 {name}", { name: trName }), className: "tr" });
+    }
+    if (!chips.length) return null;
+    return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "cc-clip-badges", "aria-hidden": true, children: chips.map((c) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: `cc-clip-badge ${c.className}`, title: c.title, children: c.label }, c.key)) });
+  }
+  function TrackLane({
+    trackId,
+    state,
+    commands,
+    pointer,
+    editMode,
+    pickMode,
+    locked: locked2,
+    hidden,
+    muted,
+    px,
+    rowHeight,
+    visibleWindow,
+    pinnedItemIds,
+    selectionMovePreview,
+    indexes,
+    libDropTarget,
+    setLibDropTarget,
+    applyLibraryToClip: applyLibraryToClip2,
+    applyLibraryToTrack: applyLibraryToTrack2,
+    rippleOnDrop,
+    overwriteOnDrop,
+    frameFromClientX,
+    onContextMenu,
+    onTransitionContextMenu,
+    onTrackContextMenu,
+    scrollRef,
+    onDropExternalFiles
+  }) {
+    const t2 = useT();
+    const { drag, penDrag, setPenDrag, startDrag, startPick, startMarquee } = pointer;
+    const trackIds = timelineTrackIds(state);
+    const items = indexes.itemsByTrack.get(trackId) ?? [];
+    const previewPinnedItemIds = (0, import_react7.useMemo)(() => {
+      if (!selectionMovePreview?.itemIds.length) return pinnedItemIds;
+      return /* @__PURE__ */ new Set([...pinnedItemIds, ...selectionMovePreview.itemIds]);
+    }, [pinnedItemIds, selectionMovePreview]);
+    const itemIndexById = new Map(items.map((item, index) => [item.id, index]));
+    const renderedItems = (0, import_react7.useMemo)(() => visibleTimelineItems(
+      indexes.itemWindowsByTrack.get(trackId),
+      visibleWindow,
+      previewPinnedItemIds,
+      indexes.itemById,
+      indexes.itemOrderById,
+      trackId
+    ), [indexes, previewPinnedItemIds, trackId, visibleWindow]);
+    const transitions = (0, import_react7.useMemo)(() => indexes.transitionsByTrack.get(trackId) ?? [], [indexes, trackId]);
+    const visibleTransitions = (0, import_react7.useMemo)(() => transitions.filter((transition) => {
+      const incoming = indexes.itemById.get(transition.incomingItemId);
+      if (!incoming) return false;
+      const transitionStart = incoming.startFrame - Math.floor(transition.durationInFrames / 2);
+      return previewPinnedItemIds.has(transition.incomingItemId) || previewPinnedItemIds.has(transition.outgoingItemId) || !!intersectFrameRange(transitionStart, transition.durationInFrames, visibleWindow);
+    }), [indexes, previewPinnedItemIds, transitions, visibleWindow]);
+    const laneKind = trackKind(state, trackId);
+    const dragOffsetY = drag?.mode === "move" && trackKind(state, drag.targetTrack) === trackKind(state, drag.baseTrack) && !state.tracks?.[drag.targetTrack]?.locked ? (trackIds.indexOf(drag.targetTrack) - trackIds.indexOf(drag.baseTrack)) * rowHeight : 0;
+    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+      "div",
+      {
+        "data-timeline-track-lane": true,
+        className: "cc-track-lane",
+        "data-caption-selection-region": "timeline",
+        style: {
+          // locked lane: slightly dimmed (the background color of the locked lane is dimmed; the lock icon is highlighted at the same time)
+          flex: 1,
+          position: "relative",
+          background: locked2 ? `color-mix(in srgb, ${theme.bg} 70%, ${themeAlpha.shadow(1)})` : void 0,
+          opacity: hidden ? 0.4 : locked2 ? 0.75 : 1,
+          outline: libDropTarget === `track:${trackId}` ? "0.5px dashed #6a9fd8" : void 0,
+          outlineOffset: -2,
+          cursor: pickMode ? "crosshair" : void 0
+        },
+        onPointerDown: (e) => {
+          if (pickMode) {
+            startPick(e, "lane");
+            return;
+          }
+          if (editMode === "selection" && !locked2) startMarquee(e);
+        },
+        onContextMenu: (e) => {
+          const target = e.target instanceof Element ? e.target : null;
+          if (target?.closest("[data-timeline-clip], .cc-transition-marker")) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onTrackContextMenu({ trackId, x: e.clientX, y: e.clientY, frame: frameFromClientX(e.clientX) });
+        },
+        onDragOver: (e) => {
+          if (locked2 || !hasLibraryDrag(e) && !hasCompatibleMediaDrag(e, laneKind) && !hasExternalFiles(e.dataTransfer)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+          setLibDropTarget(`track:${trackId}`);
+        },
+        onDragLeave: () => setLibDropTarget((t3) => t3 === `track:${trackId}` ? null : t3),
+        onDrop: (e) => {
+          const files = droppedFiles(e.dataTransfer);
+          if (files.length) {
+            setLibDropTarget(null);
+            if (locked2 || !onDropExternalFiles) return;
+            e.preventDefault();
+            e.stopPropagation();
+            onDropExternalFiles(files, trackId, frameFromClientX(e.clientX));
+            return;
+          }
+          const mediaAssetId = parseMediaAssetDrag(e);
+          if (mediaAssetId) {
+            setLibDropTarget(null);
+            e.preventDefault();
+            e.stopPropagation();
+            const asset = (state.assets ?? []).find((item) => item.id === mediaAssetId);
+            if (!locked2 && asset && canDropMediaAsset(asset, laneKind)) {
+              commands.addMediaItem(asset, {
+                track: trackId,
+                startFrame: frameFromClientX(e.clientX),
+                ripple: rippleOnDrop,
+                overwrite: overwriteOnDrop
+              });
+            }
+            return;
+          }
+          const payload = parseLibraryDrag(e);
+          setLibDropTarget(null);
+          if (!payload || locked2) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const f = frameFromClientX(e.clientX);
+          const hit = items.find((it) => f >= it.startFrame && f < it.startFrame + it.durationInFrames);
+          if (hit && (payload.kind === "fx" || payload.kind === "lut" || payload.kind === "zoom" || payload.kind === "transition")) {
+            applyLibraryToClip2(payload, hit);
+            return;
+          }
+          applyLibraryToTrack2(payload, trackId, f);
+        },
+        children: [
+          renderedItems.map((it) => {
+            const selected = isItemSelected(state, it.id);
+            const captionInitiatedDelta = selectionMovePreviewDeltaForItem(it.id, selectionMovePreview);
+            const captionInitiatedMove = selectionMovePreview?.itemIds.includes(it.id) ?? false;
+            const groupMove = captionInitiatedMove || !!drag && drag.mode === "move" && pointer.dragSelection.itemIds.includes(it.id);
+            const dragging = drag?.id === it.id || groupMove;
+            const stretchEdge = drag?.mode === "trim-left" ? "left" : drag?.mode === "trim-right" ? "right" : null;
+            const stretch = editMode === "rate-stretch" && drag?.id === it.id && stretchEdge ? rateStretchGeometry(it, stretchEdge, drag.deltaF) : null;
+            const moveDelta = captionInitiatedMove ? captionInitiatedDelta : dragging && drag && (drag.mode === "move" || drag.mode === "trim-left") ? drag.deltaF : 0;
+            const start = stretch?.startFrame ?? it.startFrame + moveDelta;
+            const durTrim = drag?.id === it.id && drag.mode === "trim-left" ? -drag.deltaF : drag?.id === it.id && drag.mode === "trim-right" ? drag.deltaF : 0;
+            const dur = stretch?.durationInFrames ?? Math.max(1, it.durationInFrames + durTrim);
+            const mediaIntersection = intersectFrameRange(start, dur, visibleWindow);
+            const liveSlip = drag?.id === it.id && drag.mode === "slip" ? planSlip(state, it.id, drag.deltaF) : null;
+            const renderSrcIn = liveSlip?.ok ? liveSlip.srcInFrame : drag?.id === it.id && drag.mode === "trim-left" && !stretch ? sourceWindowForTimelineRange(
+              it.kind === "audio" && hasOperationalTranscript(it) ? { ...it, playbackRate: 1 } : it,
+              drag.deltaF,
+              dur
+            ).startFrame : it.srcInFrame ?? 0;
+            const renderPlaybackRate = stretch?.playbackRate ?? (it.playbackRate ?? 1);
+            const canRateStretch = it.kind === "video" || it.kind === "audio";
+            const canSlip = it.kind === "video" || it.kind === "audio";
+            const audioMuted = muted && (it.kind === "audio" || it.kind === "video");
+            const showHandles = !pickMode && editMode !== "blade" && editMode !== "pen" && editMode !== "slip" && (editMode !== "rate-stretch" || canRateStretch);
+            const isLibOver = libDropTarget === it.id;
+            const itemIndex = itemIndexById.get(it.id) ?? 0;
+            const overlapSpans = topClipOverlapSpans(start, dur, items.slice(0, itemIndex));
+            let clipTitle = it.name;
+            if (editMode === "slip" && !canSlip) clipTitle = t2("\u6B64\u7C7B\u578B\u6CA1\u6709\u53EF\u6ED1\u79FB\u7684\u6E90\u533A\u95F4");
+            else if (audioMuted) clipTitle = `${it.name} \xB7 ${t2("\u8F68\u9053\u5DF2\u9759\u97F3")}`;
+            return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+              "div",
+              {
+                className: `cc-timeline-clip${selected ? " is-selected" : ""}${isLibOver ? " is-library-over" : ""}${audioMuted ? " is-audio-muted" : ""}`,
+                "data-timeline-clip": true,
+                title: clipTitle,
+                "data-clip-kind": it.kind,
+                onPointerDown: (e) => {
+                  if (pickMode) {
+                    commands.selectItem(it.id);
+                    startPick(e, "clip", it);
+                    return;
+                  }
+                  if (editMode === "slip") {
+                    const availability = canSlip ? planSlip(state, it.id, 0) : null;
+                    if (availability?.ok) startDrag(e, it.id, "slip", it.startFrame, it.durationInFrames, it.track, it.srcInFrame ?? 0);
+                    else {
+                      e.stopPropagation();
+                      commands.selectItem(it.id);
+                    }
+                    return;
+                  }
+                  if (editMode === "blade") {
+                    e.stopPropagation();
+                    const f = Math.round(frameFromClientX(e.clientX));
+                    if (f > it.startFrame && f < it.startFrame + it.durationInFrames) commands.splitItem(it.id, f);
+                    return;
+                  }
+                  if (editMode === "pen") {
+                    e.stopPropagation();
+                    if (e.button !== 0) return;
+                    if (!isItemSelected(state, it.id)) {
+                      commands.selectItem(it.id);
+                      return;
+                    }
+                    if (locked2) return;
+                    const prop = it.kind === "audio" ? "volume" : "opacity";
+                    const [lo, hi] = getKeyframePropertyDefinition(prop).editorRange;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const f = Math.max(0, Math.min(it.durationInFrames - 1, Math.round(frameFromClientX(e.clientX)) - it.startFrame));
+                    const frac = Math.max(0, Math.min(1, 1 - (e.clientY - rect.top) / Math.max(1, rect.height)));
+                    commands.setItemKeyframe(it.id, prop, f, Math.round((lo + frac * (hi - lo)) * 100) / 100);
+                    return;
+                  }
+                  startDrag(e, it.id, "move", it.startFrame, it.durationInFrames, it.track, it.srcInFrame ?? 0);
+                },
+                onContextMenu: (e) => {
+                  e.preventDefault();
+                  if (!isItemSelected(state, it.id)) commands.selectItem(it.id);
+                  onContextMenu({ id: it.id, x: e.clientX, y: e.clientY });
+                },
+                onDragOver: (e) => {
+                  if (!hasLibraryDrag(e) || locked2) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.dataTransfer.dropEffect = "copy";
+                  setLibDropTarget(it.id);
+                },
+                onDragLeave: (e) => {
+                  e.stopPropagation();
+                  setLibDropTarget((t3) => t3 === it.id ? null : t3);
+                },
+                onDrop: (e) => {
+                  const payload = parseLibraryDrag(e);
+                  setLibDropTarget(null);
+                  if (!payload || locked2) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!applyLibraryToClip2(payload, it)) {
+                    applyLibraryToTrack2(payload, it.track, it.startFrame);
+                  }
+                },
+                style: {
+                  position: "absolute",
+                  left: Math.max(0, start) * px,
+                  top: 4,
+                  height: rowHeight - 8,
+                  width: dur * px,
+                  background: CLIP_COLOR[it.kind] ?? theme.clipMg,
+                  // The video thumbnail frame bar is drawn by ClipMediaLayers (CSS background cannot load mp4); the image still uses itself as the background
+                  backgroundImage: it.kind === "image" && it.src ? `linear-gradient(90deg, transparent 0%, rgba(0,0,0,.4) 78%), url(${it.src})` : void 0,
+                  backgroundSize: "auto 100%",
+                  backgroundRepeat: "no-repeat",
+                  borderRadius: 3,
+                  color: "#fff",
+                  fontSize: 11,
+                  display: "flex",
+                  alignItems: "flex-end",
+                  padding: "0 8px 5px",
+                  gap: 6,
+                  overflow: "hidden",
+                  whiteSpace: "nowrap",
+                  transform: dragging && dragOffsetY ? `translate3d(0, ${dragOffsetY}px, 0)` : void 0,
+                  zIndex: dragging ? 10 : void 0,
+                  cursor: pickMode ? "copy" : locked2 ? "not-allowed" : editMode === "slip" ? canSlip ? "ew-resize" : "not-allowed" : editMode === "blade" || editMode === "pen" ? "crosshair" : "grab",
+                  userSelect: "none",
+                  touchAction: "none"
+                },
+                children: [
+                  (it.kind === "audio" || it.kind === "video") && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                    ClipMediaLayers,
+                    {
+                      item: it,
+                      px,
+                      fps: state.fps,
+                      height: rowHeight - 8,
+                      clipStartFrame: start,
+                      durationInFrames: dur,
+                      srcInFrame: renderSrcIn,
+                      playbackRate: renderPlaybackRate,
+                      visibleWindow
+                    }
+                  ),
+                  overlapSpans.map((span) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                    "span",
+                    {
+                      className: "cc-clip-overlap-region",
+                      "aria-hidden": "true",
+                      style: {
+                        left: (span.startFrame - start) * px,
+                        width: (span.endFrame - span.startFrame) * px
+                      }
+                    },
+                    `${span.startFrame}:${span.endFrame}`
+                  )),
+                  audioMuted && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "cc-clip-muted-indicator", title: t2("\u8F68\u9053\u5DF2\u9759\u97F3"), "aria-label": t2("\u8F68\u9053\u5DF2\u9759\u97F3"), children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Icon, { name: "volumeOff", size: 11 }) }),
+                  it.kind === "audio" && !isPreviewable(it.src) && mediaIntersection && (() => {
+                    const left = (mediaIntersection.startFrame - start) * px + 3;
+                    const width = Math.max(1, (mediaIntersection.endFrame - mediaIntersection.startFrame) * px - 6);
+                    return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                      "svg",
+                      {
+                        className: "cc-audio-waveform",
+                        viewBox: `0 0 ${width} 24`,
+                        preserveAspectRatio: "none",
+                        "aria-hidden": true,
+                        style: { left, width },
+                        children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("path", { d: waveformPath(`${it.id}:${it.name}:${mediaIntersection.startFrame}`, width) })
+                      }
+                    );
+                  })(),
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "cc-clip-duration", "data-cc-live-duration": dur, children: fmt(dur, state.fps) }),
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(ClipEffectBadges, { item: it, inTransition: indexes.transitionByIncomingId.get(it.id) ?? null }),
+                  editMode === "pen" && selected && (() => {
+                    const prop = it.kind === "audio" ? "volume" : "opacity";
+                    const [lo, hi] = getKeyframePropertyDefinition(prop).editorRange;
+                    const raw = it.keyframes?.[prop] ?? [];
+                    const kfs = penDrag?.itemId === it.id ? upsertKeyframe(raw.filter((k) => k.frame !== penDrag.fromFrame), penDrag.frame, penDrag.value, penDrag.easing) : raw;
+                    if (!kfs.length) return null;
+                    const h = rowHeight - 8;
+                    const w = Math.max(1, dur * px);
+                    const yOf = (v) => 3 + (1 - Math.max(0, Math.min(1, (v - lo) / (hi - lo)))) * (h - 6);
+                    const pts = kfs.map((k) => `${(k.frame * px).toFixed(1)},${yOf(k.value).toFixed(1)}`).join(" ");
+                    const band = `0,${yOf(kfs[0].value).toFixed(1)} ${pts} ${w.toFixed(1)},${yOf(kfs[kfs.length - 1].value).toFixed(1)}`;
+                    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("svg", { width: w, height: h, style: { position: "absolute", left: 0, top: 0, pointerEvents: "none" }, "aria-hidden": true, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("polyline", { points: band, fill: "none", stroke: "#ffd866", strokeWidth: 1.2, opacity: 0.9 }) }),
+                      kfs.map((k) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                        "div",
+                        {
+                          title: t2(prop === "volume" ? "\u97F3\u91CF {pct}% @ {sec}s \u2014 \u62D6\u52A8\u6539\u5E27/\u503C \xB7 \u53F3\u952E\u5220\u9664" : "\u900F\u660E\u5EA6 {pct}% @ {sec}s \u2014 \u62D6\u52A8\u6539\u5E27/\u503C \xB7 \u53F3\u952E\u5220\u9664", { pct: Math.round(k.value * 100), sec: (k.frame / state.fps).toFixed(2) }),
+                          onPointerDown: (e) => {
+                            e.stopPropagation();
+                            if (e.button !== 0 || locked2) return;
+                            scrollRef.current?.setPointerCapture?.(e.pointerId);
+                            const lane = e.currentTarget.parentElement.getBoundingClientRect();
+                            setPenDrag({ itemId: it.id, prop, fromFrame: k.frame, frame: k.frame, value: k.value, easing: k.easing, laneTop: lane.top, laneHeight: lane.height });
+                          },
+                          onContextMenu: (e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (!locked2) commands.removeItemKeyframe(it.id, prop, k.frame);
+                          },
+                          style: {
+                            position: "absolute",
+                            left: k.frame * px - 4,
+                            top: yOf(k.value) - 4,
+                            width: 8,
+                            height: 8,
+                            background: "#ffd866",
+                            border: "0.5px solid rgba(0,0,0,0.85)",
+                            transform: "rotate(45deg)",
+                            cursor: "grab",
+                            zIndex: 3,
+                            touchAction: "none"
+                          }
+                        },
+                        k.frame
+                      ))
+                    ] });
+                  })(),
+                  showHandles && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                    "div",
+                    {
+                      onPointerDown: (e) => startDrag(e, it.id, "trim-left", it.startFrame, it.durationInFrames, it.track, it.srcInFrame ?? 0),
+                      style: { position: "absolute", left: 0, top: 0, width: 8, height: "100%", cursor: "ew-resize", background: editMode === "trim" || editMode === "rate-stretch" ? themeAlpha.accent(0.5) : selected ? themeAlpha.shadow(0.25) : "transparent" }
+                    }
+                  ),
+                  /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: `cc-clip-label${it.kind === "audio" ? " audio" : ""}`, children: it.name }),
+                  showHandles && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+                    "div",
+                    {
+                      onPointerDown: (e) => startDrag(e, it.id, "trim-right", it.startFrame, it.durationInFrames, it.track, it.srcInFrame ?? 0),
+                      style: { position: "absolute", right: 0, top: 0, width: 8, height: "100%", cursor: "ew-resize", background: editMode === "trim" || editMode === "rate-stretch" ? themeAlpha.accent(0.5) : selected ? themeAlpha.shadow(0.25) : "transparent" }
+                    }
+                  )
+                ]
+              },
+              it.id
+            );
+          }),
+          visibleTransitions.map((tn) => {
+            const inItem = indexes.itemById.get(tn.incomingItemId);
+            if (!inItem) return null;
+            const label = t2(TRANSITION_LABELS[tn.type] ?? tn.type);
+            return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+              "div",
+              {
+                title: `${label} \xB7 ${(tn.durationInFrames / state.fps).toFixed(1)}s`,
+                onClick: () => commands.selectItem(tn.incomingItemId),
+                onContextMenu: (event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onTransitionContextMenu({ id: tn.id, x: event.clientX, y: event.clientY });
+                },
+                className: "cc-transition-marker",
+                style: { position: "absolute", top: "50%", left: inItem.startFrame * px, transform: "translate(-50%, -50%)", zIndex: 3 },
+                children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Icon, { name: "swap", size: 10 })
+              },
+              tn.id
+            );
+          })
+        ]
+      }
+    );
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/TimelineToolbar.tsx
+  init_define_import_meta_env();
+  var import_react11 = __toESM(require_react());
+
+  // third_party/openchatcut-card/src/hooks/useFocusReturn.ts
+  init_define_import_meta_env();
+  var import_react8 = __toESM(require_react());
+  function useFocusReturn() {
+    const restoreRef = (0, import_react8.useRef)(null);
+    const remember = (0, import_react8.useCallback)((restore2) => {
+      restoreRef.current = restore2;
+    }, []);
+    const restore = (0, import_react8.useCallback)(() => {
+      const callback = restoreRef.current;
+      restoreRef.current = null;
+      if (callback) requestAnimationFrame(callback);
+    }, []);
+    return { remember, restore };
+  }
+
+  // third_party/openchatcut-card/src/shortcuts/actionRegistry.ts
+  init_define_import_meta_env();
+  var EMPTY_CONTEXT = { shift: false, alt: false, mod: false };
+  var boundActions = /* @__PURE__ */ new Map();
+  function bindAction(id2, handler) {
+    const handlers = boundActions.get(id2) ?? /* @__PURE__ */ new Set();
+    handlers.add(handler);
+    boundActions.set(id2, handlers);
+    return () => {
+      handlers.delete(handler);
+      if (!handlers.size) boundActions.delete(id2);
+    };
+  }
+  function invokeAction(id2, context = EMPTY_CONTEXT, trigger = "system") {
+    const handlers = boundActions.get(id2);
+    if (!handlers?.size) return false;
+    for (const handler of handlers) handler(context, trigger);
+    return true;
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/TimelineSpeedControl.tsx
+  init_define_import_meta_env();
+  var import_react9 = __toESM(require_react());
+  var import_jsx_runtime9 = __toESM(require_jsx_runtime());
+  var SPEED_PRESETS2 = [0.25, 0.5, 1, 2, 4];
+  function SpeedMenu({ rate, onChange }) {
+    const t2 = useT();
+    return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { "data-testid": "timeline-speed-menu", style: {
+      position: "absolute",
+      top: 30,
+      left: 0,
+      zIndex: 30,
+      width: 224,
+      padding: 10,
+      background: theme.panelAlt,
+      border: `0.5px solid ${theme.borderLight}`,
+      borderRadius: 6,
+      boxShadow: `0 10px 28px ${themeAlpha.shadow(0.32)}`
+    }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { style: { color: theme.text, fontSize: 12, fontWeight: 650, marginBottom: 8 }, children: t2("\u53D8\u901F") }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { style: { display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 4 }, children: SPEED_PRESETS2.map((preset) => {
+        const active = Math.abs(rate - preset) < 0.01;
+        return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
+          "button",
+          {
+            type: "button",
+            onClick: () => onChange(preset),
+            style: {
+              height: 28,
+              border: `0.5px solid ${active ? theme.accent : theme.border}`,
+              borderRadius: 4,
+              background: active ? theme.hover : theme.panel,
+              color: active ? theme.textStrong : theme.textMuted,
+              cursor: "pointer",
+              fontSize: 11,
+              fontWeight: active ? 700 : 500
+            },
+            children: [
+              preset,
+              "\xD7"
+            ]
+          },
+          preset
+        );
+      }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { style: { color: theme.textDim, fontSize: 10, lineHeight: 1.45, marginTop: 8 }, children: t2("\u4FDD\u8C03\u53D8\u901F\uFF08\u9884\u89C8/\u5BFC\u51FA\uFF09\xB7 \u65F6\u957F\u968F\u901F\u7387\u4F38\u7F29\u5E76\u6CE2\u7EB9\u5408\u7F1D") })
+    ] });
+  }
+  function TimelineSpeedControl({
+    item,
+    onChange
+  }) {
+    const t2 = useT();
+    const [open, setOpen] = (0, import_react9.useState)(false);
+    const rate = item?.playbackRate ?? 1;
+    const handleBlur = (event) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+    };
+    const applyRate = (nextRate) => {
+      onChange(nextRate);
+      setOpen(false);
+    };
+    return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { "data-testid": "timeline-speed-control", onBlur: handleBlur, style: { position: "relative", flexShrink: 0 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
+        "button",
+        {
+          type: "button",
+          disabled: !item,
+          "aria-expanded": open,
+          "aria-label": t2("\u53D8\u901F"),
+          className: "cc-tip",
+          "data-tip": t2("\u53D8\u901F"),
+          onClick: () => setOpen((value) => !value),
+          style: {
+            height: 24,
+            minWidth: 45,
+            padding: "0 6px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 4,
+            border: `0.5px solid ${open ? theme.accent : theme.border}`,
+            borderRadius: 4,
+            color: item ? theme.textMuted : theme.textDim,
+            background: open ? theme.hover : "transparent",
+            cursor: item ? "pointer" : "default",
+            opacity: item ? 1 : 0.4,
+            fontSize: 11,
+            fontVariantNumeric: "tabular-nums"
+          },
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Icon, { name: "clock", size: 14 }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("span", { children: [
+              Number(rate.toFixed(3)),
+              "\xD7"
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Icon, { name: "chevronDown", size: 11 })
+          ]
+        }
+      ),
+      open && item && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(SpeedMenu, { rate, onChange: applyRate })
+    ] });
+  }
+
+  // third_party/openchatcut-card/stubs/scene-detection/SceneDetectionDialog.ts
+  init_define_import_meta_env();
+  var SceneDetectionDialog = () => null;
+
+  // third_party/openchatcut-card/stubs/tracking/MotionTrackingDialog.ts
+  init_define_import_meta_env();
+  var MotionTrackingDialog = () => null;
+
+  // third_party/openchatcut-card/src/components/timeline/TrackCreateControl.tsx
+  init_define_import_meta_env();
+  var import_react10 = __toESM(require_react());
+  var import_jsx_runtime10 = __toESM(require_jsx_runtime());
+  var OPTIONS = [
+    { kind: "video", label: "\u89C6\u9891\u8F68\u9053", icon: "film" },
+    { kind: "audio", label: "\u97F3\u9891 / \u97F3\u4E50\u8F68\u9053", icon: "volume" },
+    { kind: "caption", label: "\u5B57\u5E55\u8F68\u9053", icon: "captions" }
+  ];
+  function TrackCreateControl({ commands }) {
+    const t2 = useT();
+    const ref = (0, import_react10.useRef)(null);
+    const create = (kind) => {
+      commands.createTrack(kind);
+      if (ref.current) ref.current.open = false;
+    };
+    const createTimeline = () => {
+      commands.createTimeline();
+      if (ref.current) ref.current.open = false;
+    };
+    return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("details", { ref, className: "cc-track-create", onBlur: (event) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+    }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("summary", { className: "cc-tip", "data-tip": t2("\u65B0\u5EFA\u8F68\u9053"), "aria-label": t2("\u65B0\u5EFA\u8F68\u9053"), children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Icon, { name: "plus", size: 16 }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "cc-track-create-menu", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "cc-track-create-title", children: t2("\u65B0\u5EFA\u8F68\u9053") }),
+        OPTIONS.map((option) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("button", { onClick: () => create(option.kind), children: [
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Icon, { name: option.icon, size: 14 }),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { children: t2(option.label) })
+        ] }, option.kind)),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "cc-track-create-separator" }),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("button", { onClick: createTimeline, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Icon, { name: "plus", size: 14 }),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { children: t2("\u65B0\u5EFA\u5E8F\u5217") })
+        ] })
+      ] })
+    ] });
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/TimelineToolbar.tsx
+  var import_jsx_runtime11 = __toESM(require_jsx_runtime());
+  function ToolSep() {
+    return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "cc-timeline-tool-separator", "aria-hidden": "true" });
+  }
+  function TB({ icon, title, onClick, active, disabled, tipRight }) {
+    return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+      "button",
+      {
+        className: `cc-tip${tipRight ? " cc-tip-r" : ""}`,
+        "data-tip": title,
+        "aria-label": title,
+        onClick,
+        disabled,
+        style: { width: 24, height: 24, background: "none", border: "none", cursor: disabled ? "default" : "pointer", padding: 0, borderRadius: 4, display: "grid", placeItems: "center", lineHeight: 0, color: disabled ? theme.textDim : active ? theme.accent : theme.textMuted, opacity: disabled ? 0.4 : 1 },
+        onMouseEnter: (e) => {
+          if (!disabled && !active) e.currentTarget.style.background = theme.panelAlt;
+        },
+        onMouseLeave: (e) => {
+          e.currentTarget.style.background = "none";
+        },
+        children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: icon, size: 16 })
+      }
+    );
+  }
+  function closeTimelineMenu(details, restoreFocus = false) {
+    if (!details) return;
+    details.open = false;
+    if (restoreFocus) queueMicrotask(() => details.querySelector("summary")?.focus());
+  }
+  function runMenuAction(event, action, restoreFocus = true) {
+    action();
+    closeTimelineMenu(event.currentTarget.closest("details"), restoreFocus);
+  }
+  function TimelineMoreControl(props) {
+    const t2 = useT();
+    const detailsRef = (0, import_react11.useRef)(null);
+    const restoreFocus = () => detailsRef.current?.querySelector("summary")?.focus();
+    return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
+      "details",
+      {
+        ref: detailsRef,
+        onToggle: (event) => {
+          const details = event.currentTarget;
+          if (details.open) requestAnimationFrame(() => details.querySelector("button:not(:disabled)")?.focus());
+        },
+        className: "cc-track-create cc-timeline-more",
+        onKeyDown: (event) => {
+          if (event.key !== "Escape" || !event.currentTarget.open) return;
+          event.preventDefault();
+          event.stopPropagation();
+          closeTimelineMenu(detailsRef.current, true);
+        },
+        onBlur: (event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) closeTimelineMenu(event.currentTarget);
+        },
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("summary", { "aria-label": t2("\u66F4\u591A\u64CD\u4F5C"), title: t2("\u66F4\u591A\u64CD\u4F5C"), children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "more", size: 16 }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "cc-track-create-menu cc-timeline-more-menu", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("button", { disabled: !props.sceneEnabled, onClick: (event) => runMenuAction(event, () => props.onScene(restoreFocus), false), children: [
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "sparkles", size: 15 }),
+              t2("\u573A\u666F\u68C0\u6D4B")
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("button", { disabled: !props.trackingEnabled, onClick: (event) => runMenuAction(event, () => props.onTracking(restoreFocus), false), children: [
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "tracking", size: 15 }),
+              t2("\u8FD0\u52A8\u8DDF\u8E2A")
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "cc-track-create-separator" }),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("button", { className: props.placeMode === "insert" ? "selected" : "", onClick: (event) => runMenuAction(event, () => props.onPlaceMode("insert")), children: [
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "insert", size: 15 }),
+              t2("\u63D2\u5165\u843D\u8F68")
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("button", { className: props.placeMode === "overwrite" ? "selected" : "", onClick: (event) => runMenuAction(event, () => props.onPlaceMode("overwrite")), children: [
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "film", size: 15 }),
+              t2("\u8986\u76D6\u843D\u8F68")
+            ] })
+          ] })
+        ]
+      }
+    );
+  }
+  function TimelineToolbar({
+    state,
+    commands,
+    editMode,
+    placeMode,
+    setPlaceMode,
+    snapping,
+    recorder,
+    canRecord,
+    playing,
+    timecodeRef,
+    playheadFrame,
+    total,
+    captionsVisible,
+    zoom,
+    setZoom
+  }) {
+    const t2 = useT();
+    const speedItem = state.items.find((item) => item.id === state.selectedId && (item.kind === "video" || item.kind === "audio" || item.kind === "sequence")) ?? null;
+    const sceneItem = state.items.find((item) => item.id === state.selectedId && (item.kind === "video" || item.kind === "gif")) ?? null;
+    const trackingItem = state.items.find((item) => item.id === state.selectedId && item.kind === "video" && /^\/media\/uploads\//.test(item.src ?? "")) ?? null;
+    const [sceneDetectionOpen, setSceneDetectionOpen] = (0, import_react11.useState)(false);
+    const [motionTrackingOpen, setMotionTrackingOpen] = (0, import_react11.useState)(false);
+    const modalFocus = useFocusReturn();
+    const captionTracks = captionTrackEntries(state).filter((entry) => entry.captions);
+    const textClipCount = state.items.filter((item) => item.kind === "text" || item.kind === "motion-graphic").length;
+    const hasCaptions = captionTracks.length > 0 || textClipCount > 0;
+    return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "cc-timeline-toolbar", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "cc-timeline-tool-group", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(TrackCreateControl, { commands }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(ToolSep, {}),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(TB, { icon: "cursor", title: t2("\u9009\u62E9\u6A21\u5F0F (V)\uFF1A\u62D6\u52A8\u79FB\u52A8 / \u88C1\u526A\u9996\u5C3E"), active: editMode === "selection", onClick: () => invokeAction("interaction-mode-selection", void 0, "toolbar") }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(TB, { icon: "trim", title: t2("\u4FEE\u526A\u6A21\u5F0F (N)\uFF1A\u88C1\u526A\u7247\u6BB5\u8FB9\u7F18\uFF0C\u540E\u7EED\u7247\u6BB5\u81EA\u52A8\u8DDF\u968F\u5408\u7F1D\uFF08\u6CE2\u7EB9\uFF09"), active: editMode === "trim", onClick: () => invokeAction("interaction-mode-trim", void 0, "toolbar") }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+            TB,
+            {
+              icon: "swap",
+              title: t2("\u6ED1\u79FB\u6A21\u5F0F (U)\uFF1A\u4FDD\u6301\u65F6\u95F4\u7EBF\u4F4D\u7F6E\u548C\u65F6\u957F\uFF0C\u4EC5\u62D6\u52A8\u6E90\u7D20\u6750\u533A\u95F4"),
+              active: editMode === "slip",
+              onClick: () => invokeAction("interaction-mode-slip", void 0, "toolbar")
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+            TB,
+            {
+              icon: "rateStretch",
+              title: editMode === "rate-stretch" ? t2("\u9000\u51FA\u6BD4\u7387\u62C9\u4F38\uFF0C\u8FD4\u56DE\u9009\u62E9\u6A21\u5F0F") : t2("\u6BD4\u7387\u62C9\u4F38\uFF1A\u62D6\u52A8\u7247\u6BB5\u9996\u5C3E\uFF0C\u4FDD\u6301\u6E90\u533A\u95F4\u5E76\u6539\u53D8\u64AD\u653E\u901F\u5EA6"),
+              active: editMode === "rate-stretch",
+              onClick: () => invokeAction(
+                editMode === "rate-stretch" ? "interaction-mode-selection" : "interaction-mode-rate-stretch",
+                void 0,
+                "toolbar"
+              )
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(TB, { icon: "blade", title: t2("\u5200\u7247\u6A21\u5F0F (B)\uFF1A\u70B9\u51FB\u7247\u6BB5\u5728\u8BE5\u5904\u5207\u5206"), active: editMode === "blade", onClick: () => invokeAction("interaction-mode-blade", void 0, "toolbar") }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(TB, { icon: "pencil", title: t2("\u94A2\u7B14\u6A21\u5F0F (P)\uFF1A\u5728\u9009\u4E2D\u7247\u6BB5\u4E0A\u70B9\u51FB\u7ED8\u5236\u5173\u952E\u5E27\uFF08\u89C6\u89C9\u7247\u6BB5=\u900F\u660E\u5EA6\uFF0C\u97F3\u9891\u7247\u6BB5=\u97F3\u91CF\uFF1B\u7EB5\u5411=\u503C\uFF0C\u62D6\u70B9\u6539\u5E27/\u503C\uFF0C\u53F3\u952E\u5220\u70B9\uFF09"), active: editMode === "pen", onClick: () => invokeAction("interaction-mode-pen", void 0, "toolbar") }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(TB, { icon: "scissors", title: t2("\u5728\u64AD\u653E\u5934\u5207\u5206\u9009\u4E2D\u7247\u6BB5 (C)"), onClick: () => invokeAction("split", void 0, "toolbar") }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(TB, { icon: "magnet", title: snapping ? t2("\u78C1\u6027\u5438\u9644\uFF1A\u5F00 (S)") : t2("\u78C1\u6027\u5438\u9644\uFF1A\u5173 (S)"), active: snapping, onClick: () => invokeAction("snapping", void 0, "toolbar") }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(ToolSep, {}),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+            TimelineMoreControl,
+            {
+              placeMode,
+              sceneEnabled: !!sceneItem,
+              trackingEnabled: !!trackingItem,
+              onScene: (restoreFocus) => {
+                modalFocus.remember(restoreFocus);
+                setSceneDetectionOpen(true);
+              },
+              onTracking: (restoreFocus) => {
+                modalFocus.remember(restoreFocus);
+                setMotionTrackingOpen(true);
+              },
+              onPlaceMode: setPlaceMode
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(ToolSep, {}),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("span", { className: "cc-mic-group", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+              TB,
+              {
+                icon: "mic",
+                active: recorder.recording,
+                title: recorder.recording ? t2("\u25CF \u5F55\u97F3\u4E2D\uFF0C\u70B9\u51FB\u505C\u6B62") : recorder.error ? t2("\u5F55\u97F3\u5931\u8D25\uFF1A{error}", { error: recorder.error }) : t2("\u5F55\u5236\u65C1\u767D\uFF08\u9EA6\u514B\u98CE \u2192 \u97F3\u9891\u8F68\uFF09"),
+                disabled: !canRecord,
+                onClick: recorder.toggle
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "chevronDown", size: 13 })
+          ] }),
+          recorder.recording && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { title: t2("\u5F55\u97F3\u4E2D"), style: { width: 8, height: 8, borderRadius: "50%", background: theme.accent, animation: "cc-rec-pulse 1.2s ease-out infinite", flexShrink: 0 } }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+            TimelineSpeedControl,
+            {
+              item: speedItem,
+              onChange: (rate) => {
+                if (speedItem) commands.setItemSpeed(speedItem.id, rate);
+              }
+            }
+          )
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "cc-timeline-transport", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+            TB,
+            {
+              icon: playing ? "pause" : "play",
+              title: playing ? t2("\u6682\u505C (\u7A7A\u683C)") : t2("\u64AD\u653E (\u7A7A\u683C)"),
+              active: playing,
+              onClick: () => invokeAction("play-pause", void 0, "toolbar")
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("span", { ref: timecodeRef, className: "cc-timeline-timecode", children: [
+            fmt(playheadFrame, state.fps),
+            " / ",
+            fmt(total, state.fps)
+          ] })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "cc-timeline-view-controls", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(TB, { icon: "zoomOut", title: t2("\u7F29\u5C0F\u65F6\u95F4\u8F74 (\u2318\u2212)"), tipRight: true, onClick: () => invokeAction("zoom-out", void 0, "toolbar") }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+            "input",
+            {
+              type: "range",
+              min: MIN_TIME_ZOOM,
+              max: 6,
+              step: 0.01,
+              value: zoom,
+              onChange: (e) => setZoom(Number(e.target.value)),
+              title: t2("\u7F29\u653E\u65F6\u95F4\u8F74"),
+              className: "cc-timeline-zoom"
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(TB, { icon: "zoomIn", title: t2("\u653E\u5927\u65F6\u95F4\u8F74 (\u2318\uFF0B)"), tipRight: true, onClick: () => invokeAction("zoom-in", void 0, "toolbar") }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(TB, { icon: "fit", title: t2("\u9002\u914D\u89C6\u56FE (\u21E7Z)"), tipRight: true, onClick: () => invokeAction("zoom-fit", void 0, "toolbar") }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("label", { className: "cc-aspect-select cc-tip cc-tip-r", "data-tip": t2("\u753B\u5E45\u6BD4\u4F8B"), children: [
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "aspect", size: 16 }),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
+              "select",
+              {
+                "aria-label": t2("\u753B\u5E45\u6BD4\u4F8B"),
+                value: ASPECT_PRESETS.find((preset) => preset.width === state.width && preset.height === state.height)?.label ?? "",
+                onChange: (event) => {
+                  if (event.target.value === "__contain__" || event.target.value === "__cover__") {
+                    commands.setAspect(state.width, state.height, event.target.value === "__cover__" ? "cover" : "contain");
+                    return;
+                  }
+                  const preset = ASPECT_PRESETS.find((entry) => entry.label === event.target.value);
+                  if (preset) commands.setAspect(preset.width, preset.height, state.fit);
+                },
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("optgroup", { label: t2("\u753B\u5E45\u6BD4\u4F8B"), children: ASPECT_PRESETS.map((preset) => /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("option", { value: preset.label, children: preset.label }, preset.label)) }),
+                  /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("optgroup", { label: t2("\u5185\u5BB9\u9002\u914D"), children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("option", { value: "__contain__", children: t2("\u7559\u8FB9") }),
+                    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("option", { value: "__cover__", children: t2("\u88C1\u5207") })
+                  ] })
+                ]
+              }
+            )
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("button", { className: `cc-caption-toggle cc-tip cc-tip-r${captionsVisible ? " active" : ""}`, "data-tip": hasCaptions ? captionTracks.length ? t2("\u5B57\u5E55\u663E\u793A") : t2("\u5B57\u5E55\u663E\u793A\uFF08\u753B\u9762\u6709 {n} \u4E2A\u6587\u5B57\u7D20\u6750\uFF0C\u65E0\u5B57\u5E55\u8F68\u6570\u636E\uFF1B\u5173\u95ED\u4F1A\u4E00\u5E76\u9690\u85CF\uFF09", { n: textClipCount }) : t2("\u5B57\u5E55\u663E\u793A\uFF08\u6682\u65E0\u5B57\u5E55\u6216\u6587\u5B57\u7D20\u6750\uFF0C\u5148\u8F6C\u5199\u6216\u8BA9 Agent \u751F\u6210\uFF09"), "aria-label": t2("\u5B57\u5E55\u663E\u793A"), disabled: !hasCaptions, onClick: () => commands.setCaptionsHidden(captionsVisible), children: [
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "captions", size: 17 }),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { children: captionsVisible ? t2("\u5F00\u542F") : t2("\u672A\u5F00\u542F") }),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Icon, { name: "chevronDown", size: 13 })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(TB, { icon: "fullscreen", title: t2("\u5168\u5C4F\u9884\u89C8"), tipRight: true, onClick: () => invokeAction("fullscreen", void 0, "toolbar") })
+        ] })
+      ] }),
+      sceneDetectionOpen && sceneItem && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+        SceneDetectionDialog,
+        {
+          state,
+          commands,
+          item: sceneItem,
+          onClose: () => {
+            setSceneDetectionOpen(false);
+            modalFocus.restore();
+          }
+        }
+      ),
+      motionTrackingOpen && trackingItem && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
+        MotionTrackingDialog,
+        {
+          state,
+          commands,
+          item: trackingItem,
+          onClose: () => {
+            setMotionTrackingOpen(false);
+            modalFocus.restore();
+          }
+        }
+      )
+    ] });
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/TimelineRuler.tsx
+  init_define_import_meta_env();
+  var import_jsx_runtime12 = __toESM(require_jsx_runtime());
+  function TimelineRuler({
+    state,
+    empty,
+    px,
+    majorFrames,
+    minorFrames,
+    minorTicksPerMajor,
+    rulerEndFrame,
+    visibleWindow,
+    pickMode,
+    startPick,
+    seekTo,
+    rulerTimecodeRef,
+    playheadFrame,
+    zoneIn,
+    zoneOut,
+    markers,
+    onEditMarker,
+    pinnedMarkerId
+  }) {
+    const t2 = useT();
+    const tickWindow = rulerTickWindow(visibleWindow, rulerEndFrame, majorFrames, minorTicksPerMajor);
+    const visibleMarkers = markers.filter((marker) => marker.scope === "project" && (marker.id === pinnedMarkerId || framePointInWindow(marker.fromFrame, visibleWindow) || !!intersectFrameRange(marker.fromFrame, marker.durationFrames, visibleWindow)));
+    const zoneRange = zoneIn != null && zoneOut != null && zoneOut > zoneIn ? intersectFrameRange(zoneIn, zoneOut - zoneIn, visibleWindow) : null;
+    return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
+      "div",
+      {
+        className: "cc-timeline-ruler",
+        onPointerDown: (e) => {
+          if (pickMode) {
+            startPick(e, "ruler");
+            return;
+          }
+          if (e.button !== 0) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          e.currentTarget.style.cursor = "grabbing";
+          seekTo(e.clientX);
+        },
+        onPointerMove: (e) => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) seekTo(e.clientX);
+        },
+        onPointerUp: (e) => {
+          e.currentTarget.style.cursor = "";
+        },
+        style: { display: "flex", height: RULER_H, borderBottom: `0.5px solid ${theme.border}`, fontSize: 10, color: theme.textDim, cursor: pickMode ? "crosshair" : "pointer", userSelect: "none" },
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "cc-ruler-head", style: { width: HEADER_W }, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { ref: rulerTimecodeRef, children: fmtClock(playheadFrame, state.fps) }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { position: "relative", flex: 1, overflow: "hidden" }, children: [
+            empty ? Array.from({ length: 5 }).map((_, i) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { style: { position: "absolute", left: `${i * 25}%`, top: 6, transform: i === 4 ? "translateX(-100%)" : void 0 }, children: fmtRuler(i * state.fps * 10, state.fps) }, i)) : Array.from({ length: tickWindow.majorCount }).map((_, offset) => {
+              const i = tickWindow.firstMajor + offset * tickWindow.majorStride;
+              const f = i * majorFrames;
+              const left = f * px;
+              return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { position: "absolute", left, top: 0, height: "100%", pointerEvents: "none" }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: { position: "absolute", left: 0, bottom: 0, width: 1, height: 10, background: theme.borderLight } }),
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { style: { position: "absolute", left: 4, top: 5, whiteSpace: "nowrap", color: theme.textMuted, fontVariantNumeric: "tabular-nums" }, children: fmtRuler(f, state.fps) }),
+                Array.from({ length: minorTicksPerMajor }).map((__, m) => {
+                  const mf = f + (m + 1) * minorFrames;
+                  const minorOrdinal = i * minorTicksPerMajor + m;
+                  if (minorOrdinal % tickWindow.minorStride !== 0) return null;
+                  if (mf >= f + majorFrames) return null;
+                  const mid = m + 1 === Math.round(minorTicksPerMajor / 2);
+                  return /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                    "div",
+                    {
+                      style: {
+                        position: "absolute",
+                        left: (m + 1) * minorFrames * px,
+                        bottom: 0,
+                        width: 1,
+                        height: mid ? 7 : 4,
+                        background: mid ? theme.borderLight : theme.border
+                      }
+                    },
+                    m
+                  );
+                })
+              ] }, i);
+            }),
+            (zoneIn != null || zoneOut != null) && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { position: "absolute", inset: 0, pointerEvents: "none", zIndex: 3 }, children: [
+              zoneRange && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                "div",
+                {
+                  title: t2("\u5165\u51FA\u70B9\u533A\u95F4"),
+                  style: {
+                    position: "absolute",
+                    left: zoneRange.startFrame * px,
+                    top: 0,
+                    bottom: 0,
+                    width: (zoneRange.endFrame - zoneRange.startFrame) * px,
+                    background: "rgba(88, 166, 255, 0.18)",
+                    borderLeft: zoneRange.startFrame === zoneIn ? "2px solid #58a6ff" : void 0,
+                    borderRight: zoneRange.endFrame === zoneOut ? "2px solid #58a6ff" : void 0
+                  }
+                }
+              ),
+              zoneIn != null && framePointInWindow(zoneIn, visibleWindow) && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { title: t2("\u5165\u70B9 (I)"), style: {
+                position: "absolute",
+                left: zoneIn * px,
+                top: 2,
+                transform: "translateX(-50%)",
+                width: 0,
+                height: 0,
+                // impeccable-disable-next-line side-tab -- CSS triangular flag (entry mark), non-card colored edge
+                borderLeft: "5px solid transparent",
+                borderRight: "5px solid transparent",
+                borderTop: "8px solid #58a6ff"
+              } }),
+              zoneOut != null && framePointInWindow(zoneOut, visibleWindow) && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { title: t2("\u51FA\u70B9 (O)"), style: {
+                position: "absolute",
+                left: zoneOut * px,
+                top: 2,
+                transform: "translateX(-50%)",
+                width: 0,
+                height: 0,
+                // impeccable-disable-next-line side-tab -- CSS triangular flag (point mark), non-card colored edge
+                borderLeft: "5px solid transparent",
+                borderRight: "5px solid transparent",
+                borderTop: "8px solid #f0883e"
+              } })
+            ] }),
+            visibleMarkers.map((marker) => {
+              const range = marker.durationFrames > 0 ? intersectFrameRange(marker.fromFrame, marker.durationFrames, visibleWindow) : null;
+              const showPin = marker.id === pinnedMarkerId || framePointInWindow(marker.fromFrame, visibleWindow);
+              const rootFrame = showPin ? marker.fromFrame : range?.startFrame ?? marker.fromFrame;
+              return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { position: "absolute", left: rootFrame * px, top: 0, zIndex: 4, pointerEvents: "none" }, children: [
+                range && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: {
+                  position: "absolute",
+                  left: (range.startFrame - rootFrame) * px,
+                  top: 12,
+                  height: 4,
+                  width: Math.max(4, (range.endFrame - range.startFrame) * px),
+                  background: MARKER_HEX[marker.color],
+                  borderRadius: 2,
+                  opacity: 0.85
+                } }),
+                showPin && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                  "button",
+                  {
+                    onPointerDown: (e) => e.stopPropagation(),
+                    onClick: () => onEditMarker(marker.id),
+                    title: marker.note || t2("\u6807\u8BB0"),
+                    style: { pointerEvents: "auto", position: "absolute", left: 0, top: -1, transform: "translateX(-50%)", background: "none", border: "none", cursor: "pointer", padding: 0, lineHeight: 0 },
+                    children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+                      "svg",
+                      {
+                        width: "13",
+                        height: "15",
+                        viewBox: "0 0 24 24",
+                        fill: MARKER_HEX[marker.color],
+                        stroke: "rgba(0,0,0,0.9)",
+                        strokeWidth: "1.6",
+                        style: { display: "block" },
+                        children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("path", { d: "M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" })
+                      }
+                    )
+                  }
+                )
+              ] }, marker.id);
+            })
+          ] })
+        ]
+      }
+    );
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/MarkerEditor.tsx
+  init_define_import_meta_env();
+  var import_jsx_runtime13 = __toESM(require_jsx_runtime());
+  var toolBtn = { background: "none", border: "none", color: theme.textDim, cursor: "pointer", fontSize: 14, padding: "2px 5px" };
+  function MarkerEditor({ editing, fps, commands, onClose }) {
+    const t2 = useT();
+    return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { position: "absolute", top: 40, left: 12, zIndex: 20, width: 260, background: theme.panelAlt, border: `0.5px solid ${theme.border}`, borderRadius: 5, padding: 12, boxShadow: `0 8px 28px ${themeAlpha.shadow(0.45)}` }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, marginBottom: 8, fontSize: 12, color: theme.textDim }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("svg", { width: "12", height: "14", viewBox: "0 0 24 24", fill: MARKER_HEX[editing.color], children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("path", { d: "M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" }) }),
+        t2("\u6807\u8BB0"),
+        " \xB7 ",
+        fmt(editing.fromFrame, fps)
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+        "textarea",
+        {
+          autoFocus: true,
+          value: editing.note,
+          onChange: (e) => commands.updateMarker(editing.id, { note: e.target.value }),
+          rows: 3,
+          placeholder: t2("\u6279\u6CE8\u2026"),
+          style: { width: "100%", resize: "vertical", background: theme.bg, color: theme.text, border: `0.5px solid ${theme.borderLight}`, borderRadius: 6, padding: "6px 8px", fontSize: 12, fontFamily: "inherit" }
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { style: { display: "flex", gap: 6, margin: "9px 0" }, children: Object.keys(MARKER_HEX).map((c) => /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+        "button",
+        {
+          onClick: () => commands.updateMarker(editing.id, { color: c }),
+          title: c,
+          style: { width: 16, height: 16, borderRadius: "50%", background: MARKER_HEX[c], border: editing.color === c ? `2px solid ${theme.textStrong}` : "2px solid transparent", cursor: "pointer", padding: 0 }
+        },
+        c
+      )) }),
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", gap: 6, alignItems: "center", marginBottom: 9, fontSize: 12, color: theme.textDim }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { children: t2("\u65F6\u957F") }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+          "input",
+          {
+            type: "number",
+            min: 0,
+            step: 0.1,
+            value: +(editing.durationFrames / fps).toFixed(2),
+            onChange: (e) => commands.updateMarker(editing.id, { durationFrames: Math.max(0, Math.round(Number(e.target.value) * fps)) }),
+            style: { width: 56, background: theme.bg, color: theme.text, border: `0.5px solid ${theme.borderLight}`, borderRadius: 6, padding: "3px 6px", fontSize: 12 }
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { children: [
+          t2("\u79D2"),
+          editing.durationFrames > 0 ? t2("\uFF08\u533A\u95F4\uFF09") : t2("\uFF08\u70B9\uFF09")
+        ] })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", gap: 8, alignItems: "center" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("button", { onClick: () => {
+          commands.removeMarker(editing.id);
+          onClose();
+        }, style: { ...toolBtn, color: theme.accent, fontSize: 12 }, children: t2("\u5220\u9664") }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { flex: 1 } }),
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("button", { onClick: onClose, style: { background: theme.accent, border: "none", borderRadius: 6, color: theme.onAccent, cursor: "pointer", fontSize: 12, padding: "4px 12px" }, children: t2("\u5B8C\u6210") })
+      ] })
+    ] });
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/trackDelete.ts
+  init_define_import_meta_env();
+  function trackDeletePlan(state, trackId) {
+    const trackIds = timelineTrackIds(state);
+    if (!trackIds.includes(trackId)) {
+      return { blockedReason: "missing", hasContents: false, requiresConfirmation: false, actions: [] };
+    }
+    if (trackKind(state, trackId) === "video" && trackIds.filter((id2) => trackKind(state, id2) === "video").length === 1) {
+      return { blockedReason: "last-video", hasContents: false, requiresConfirmation: false, actions: [] };
+    }
+    if (state.tracks?.[trackId]?.locked) {
+      return { blockedReason: "locked", hasContents: false, requiresConfirmation: false, actions: [] };
+    }
+    const itemIds = new Set(state.items.filter((item) => item.track === trackId).map((item) => item.id));
+    const transitionIds = (state.transitions ?? []).filter((transition) => transition.trackId === trackId || itemIds.has(transition.incomingItemId) || itemIds.has(transition.outgoingItemId)).map((transition) => transition.id);
+    const ownsCaptions = !!captionsOnTrack(state, trackId);
+    const hasContents = itemIds.size > 0 || transitionIds.length > 0 || ownsCaptions;
+    const actions = [
+      ...transitionIds.map((id2) => ({ type: "removeTransition", id: id2 })),
+      ...[...itemIds].map((id2) => ({ type: "remove", id: id2 })),
+      ...ownsCaptions ? [{ type: "setCaptions", captions: null, track: trackId }] : [],
+      { type: "track.delete", tracks: [trackId] }
+    ];
+    return { blockedReason: null, hasContents, requiresConfirmation: hasContents, actions };
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/TrackContextMenu.tsx
+  init_define_import_meta_env();
+  var import_react12 = __toESM(require_react());
+  var import_jsx_runtime14 = __toESM(require_jsx_runtime());
+  function MenuItem({ label, icon, checked, disabled, danger, chevron, onClick }) {
+    return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
+      "button",
+      {
+        type: "button",
+        role: "menuitem",
+        "aria-haspopup": chevron ? "menu" : void 0,
+        className: `cc-caption-cue-menu-item${danger ? " danger" : ""}`,
+        disabled,
+        onClick: (event) => onClick(event.currentTarget.getBoundingClientRect()),
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "cc-caption-cue-menu-icon", "aria-hidden": true, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Icon, { name: icon, size: 15 }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "cc-caption-cue-menu-label", children: label }),
+          checked && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "cc-track-context-menu-check", "aria-hidden": true, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Icon, { name: "check", size: 13 }) }),
+          chevron && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "cc-caption-cue-menu-chevron", "aria-hidden": true, children: "\u203A" })
+        ]
+      }
+    );
+  }
+  var Separator = () => /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "cc-caption-cue-menu-separator", role: "separator" });
+  function insertMenuItem(kind, t2) {
+    if (kind === "audio") return { label: t2("\u63D2\u5165\u97F3\u9891"), icon: "music" };
+    if (kind === "caption") return { label: t2("\u63D2\u5165\u5B57\u5E55"), icon: "captions" };
+    return { label: t2("\u63D2\u5165\u7D20\u6750"), icon: "insert" };
+  }
+  function TrackContextMenu({
+    kind,
+    x,
+    y,
+    hidden,
+    muted,
+    locked: locked2,
+    canTighten,
+    hasContents,
+    hasSelectable,
+    deleteBlockedReason,
+    onInsert,
+    onTighten,
+    onSelectAll,
+    onClear,
+    onToggleHidden,
+    onToggleMuted,
+    onToggleLocked,
+    onRename,
+    onOpenDuck,
+    onOpenCaptionStyle,
+    onOpenTranslate,
+    onDelete,
+    onClose
+  }) {
+    const t2 = useT();
+    const ref = (0, import_react12.useRef)(null);
+    const [pos, setPos] = (0, import_react12.useState)({ left: x, top: y });
+    const run = (action) => () => {
+      action();
+      onClose();
+    };
+    const open = (action) => (fallbackRect) => {
+      const anchorRect = ref.current?.getBoundingClientRect() ?? fallbackRect;
+      onClose();
+      action(anchorRect);
+    };
+    const insert = insertMenuItem(kind, t2);
+    (0, import_react12.useLayoutEffect)(() => {
+      const menu = ref.current;
+      if (!menu) return;
+      const rect = menu.getBoundingClientRect();
+      setPos({
+        left: Math.max(8, Math.min(x, window.innerWidth - rect.width - 8)),
+        top: Math.max(8, Math.min(y, window.innerHeight - rect.height - 8))
+      });
+    }, [x, y, hidden, muted, locked2, kind]);
+    (0, import_react12.useEffect)(() => {
+      const onPointerDown = (event) => {
+        if (!ref.current?.contains(event.target)) onClose();
+      };
+      const onKeyDown = (event) => {
+        if (event.key === "Escape") onClose();
+      };
+      window.addEventListener("pointerdown", onPointerDown, true);
+      window.addEventListener("keydown", onKeyDown);
+      return () => {
+        window.removeEventListener("pointerdown", onPointerDown, true);
+        window.removeEventListener("keydown", onKeyDown);
+      };
+    }, [onClose]);
+    return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
+      "div",
+      {
+        ref,
+        className: "cc-caption-cue-menu cc-track-context-menu",
+        role: "menu",
+        "aria-label": t2("\u8F68\u9053\u83DC\u5355"),
+        style: { left: pos.left, top: pos.top },
+        onPointerDown: (event) => event.stopPropagation(),
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(MenuItem, { label: insert.label, icon: insert.icon, disabled: locked2, onClick: run(onInsert) }),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(MenuItem, { label: t2("\u95ED\u5408\u7F1D\u9699"), icon: "magnet", disabled: locked2 || !canTighten, onClick: run(onTighten) }),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Separator, {}),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(MenuItem, { label: t2("\u5168\u9009"), icon: "check", disabled: !hasSelectable, onClick: run(onSelectAll) }),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(MenuItem, { label: t2("\u6E05\u7A7A"), icon: "x", disabled: locked2 || !hasContents, onClick: run(onClear), danger: true }),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Separator, {}),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(MenuItem, { label: t2(hidden ? "\u663E\u793A\u8F68\u9053" : "\u9690\u85CF\u8F68\u9053"), icon: hidden ? "eyeOff" : "eye", checked: hidden, onClick: run(onToggleHidden) }),
+          kind !== "caption" && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(MenuItem, { label: t2(muted ? "\u53D6\u6D88\u9759\u97F3" : "\u9759\u97F3\u8F68\u9053"), icon: muted ? "volumeOff" : "volume", checked: muted, onClick: run(onToggleMuted) }),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(MenuItem, { label: t2(locked2 ? "\u89E3\u9501\u8F68\u9053" : "\u9501\u5B9A\u8F68\u9053"), icon: locked2 ? "lock" : "unlock", checked: locked2, onClick: run(onToggleLocked) }),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(MenuItem, { label: t2("\u91CD\u547D\u540D\u8F68\u9053"), icon: "pencil", onClick: run(onRename) }),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Separator, {}),
+          kind === "caption" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(MenuItem, { label: t2("\u5B57\u5E55\u6837\u5F0F"), icon: "palette", chevron: true, onClick: open(onOpenCaptionStyle) }),
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(MenuItem, { label: t2("\u7FFB\u8BD1\u5168\u90E8"), icon: "text", chevron: true, onClick: open(onOpenTranslate) })
+          ] }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(MenuItem, { label: t2("\u81EA\u52A8\u95EA\u907F"), icon: "sliders", chevron: true, onClick: open(onOpenDuck) }),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Separator, {}),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(MenuItem, { label: t2("\u5220\u9664\u8F68\u9053"), icon: "trash", disabled: deleteBlockedReason !== null, danger: true, onClick: run(onDelete) })
+        ]
+      }
+    );
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/TransitionContextMenu.tsx
+  init_define_import_meta_env();
+  var import_react13 = __toESM(require_react());
+
+  // third_party/openchatcut-card/src/components/timeline/transitionDuration.ts
+  init_define_import_meta_env();
+  var TRANSITION_DURATION_PRESETS = [0.2, 0.3, 0.5, 1, 2];
+  var MIN_TRANSITION_FRAMES = 2;
+  function transitionPresetFrames(seconds2, fps) {
+    return Math.max(MIN_TRANSITION_FRAMES, Math.round(seconds2 * fps));
+  }
+  function activeTransitionPreset(durationInFrames, fps) {
+    return TRANSITION_DURATION_PRESETS.find(
+      (seconds2) => transitionPresetFrames(seconds2, fps) === durationInFrames
+    ) ?? null;
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/TransitionContextMenu.tsx
+  var import_jsx_runtime15 = __toESM(require_jsx_runtime());
+  function MenuItem2({ label, icon, checked, disabled, danger, onClick }) {
+    return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
+      "button",
+      {
+        type: "button",
+        role: "menuitem",
+        className: `cc-caption-cue-menu-item${danger ? " danger" : ""}`,
+        disabled,
+        onClick,
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "cc-caption-cue-menu-icon", "aria-hidden": true, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Icon, { name: icon, size: 15 }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "cc-caption-cue-menu-label", children: label }),
+          checked && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "cc-track-context-menu-check", "aria-hidden": true, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Icon, { name: "check", size: 13 }) })
+        ]
+      }
+    );
+  }
+  var Separator2 = () => /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "cc-caption-cue-menu-separator", role: "separator" });
+  function TransitionContextMenu({
+    label,
+    durationInFrames,
+    fps,
+    locked: locked2,
+    x,
+    y,
+    onSetDuration,
+    onRemove,
+    onClose
+  }) {
+    const t2 = useT();
+    const ref = (0, import_react13.useRef)(null);
+    const [pos, setPos] = (0, import_react13.useState)({ left: x, top: y });
+    const run = (action) => () => {
+      action();
+      onClose();
+    };
+    const active = activeTransitionPreset(durationInFrames, fps);
+    (0, import_react13.useLayoutEffect)(() => {
+      const menu = ref.current;
+      if (!menu) return;
+      const rect = menu.getBoundingClientRect();
+      setPos({
+        left: Math.max(8, Math.min(x, window.innerWidth - rect.width - 8)),
+        top: Math.max(8, Math.min(y, window.innerHeight - rect.height - 8))
+      });
+    }, [x, y]);
+    (0, import_react13.useEffect)(() => {
+      const onPointerDown = (event) => {
+        if (!ref.current?.contains(event.target)) onClose();
+      };
+      const onKeyDown = (event) => {
+        if (event.key === "Escape") onClose();
+      };
+      window.addEventListener("pointerdown", onPointerDown, true);
+      window.addEventListener("keydown", onKeyDown);
+      return () => {
+        window.removeEventListener("pointerdown", onPointerDown, true);
+        window.removeEventListener("keydown", onKeyDown);
+      };
+    }, [onClose]);
+    return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
+      "div",
+      {
+        ref,
+        className: "cc-caption-cue-menu cc-track-context-menu",
+        role: "menu",
+        "aria-label": t2("\u8F6C\u573A\u83DC\u5355"),
+        style: { left: pos.left, top: pos.top },
+        onPointerDown: (event) => event.stopPropagation(),
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "cc-transition-menu-title", children: label }),
+          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Separator2, {}),
+          TRANSITION_DURATION_PRESETS.map((seconds2) => /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+            MenuItem2,
+            {
+              label: t2("{n} \u79D2", { n: seconds2 }),
+              icon: "clock",
+              checked: active === seconds2,
+              disabled: locked2,
+              onClick: run(() => onSetDuration(transitionPresetFrames(seconds2, fps)))
+            },
+            seconds2
+          )),
+          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Separator2, {}),
+          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(MenuItem2, { label: t2("\u5220\u9664\u8F6C\u573A"), icon: "trash", danger: true, disabled: locked2, onClick: run(onRemove) })
+        ]
+      }
+    );
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/trackContextOperations.ts
+  init_define_import_meta_env();
+  function closeWordGaps(words) {
+    if (words.length < 2) return { words: [...words], changed: false };
+    const sorted = [...words].sort((a, b) => a.start - b.start);
+    const next = [{ ...sorted[0] }];
+    let cursor = sorted[0].end;
+    let previousOriginalEnd = sorted[0].end;
+    let changed = false;
+    for (const word of sorted.slice(1)) {
+      const duration = Math.max(1, word.end - word.start);
+      if (word.start > previousOriginalEnd) {
+        next.push({ ...word, start: cursor, end: cursor + duration });
+        cursor += duration;
+        changed = true;
+      } else {
+        next.push({ ...word });
+        cursor = Math.max(cursor, word.end);
+      }
+      previousOriginalEnd = Math.max(previousOriginalEnd, word.end);
+    }
+    return { words: next, changed };
+  }
+  function closeCaptionTrackGaps(captions) {
+    let changed = false;
+    const standalone = captions.words ? closeWordGaps(captions.words) : null;
+    if (standalone?.changed) changed = true;
+    const sourceEntries = captions.sourceEntries?.map((entry) => {
+      if (!entry.words) return entry;
+      const result = closeWordGaps(entry.words);
+      if (result.changed) changed = true;
+      return result.changed ? { ...entry, words: result.words } : entry;
+    });
+    if (!changed) return { captions, changed: false };
+    return {
+      changed: true,
+      captions: {
+        ...captions,
+        ...standalone?.changed ? { words: standalone.words } : {},
+        ...sourceEntries ? { sourceEntries } : {}
+      }
+    };
+  }
+  function trackClearPlan(state, trackId) {
+    if (!timelineTrackIds(state).includes(trackId)) return { blockedReason: "missing", hasContents: false, actions: [] };
+    if (state.tracks?.[trackId]?.locked) return { blockedReason: "locked", hasContents: false, actions: [] };
+    const itemIds = new Set(state.items.filter((item) => item.track === trackId).map((item) => item.id));
+    const transitionIds = (state.transitions ?? []).filter((transition) => transition.trackId === trackId || itemIds.has(transition.incomingItemId) || itemIds.has(transition.outgoingItemId)).map((transition) => transition.id);
+    const ownsCaptions = !!captionsOnTrack(state, trackId);
+    const actions = [
+      ...transitionIds.map((id2) => ({ type: "removeTransition", id: id2 })),
+      ...[...itemIds].map((id2) => ({ type: "remove", id: id2 })),
+      ...ownsCaptions ? [{ type: "setCaptions", captions: null, track: trackId }] : []
+    ];
+    return { blockedReason: null, hasContents: actions.length > 0, actions };
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/timelineChatDrop.ts
+  init_define_import_meta_env();
+  function isTimelineDragOverChat(clientX, clientY, bounds) {
+    return clientX >= bounds.left && clientX < bounds.right && clientY >= bounds.top && clientY < bounds.bottom;
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/useTimelineController.ts
+  init_define_import_meta_env();
+  var import_react21 = __toESM(require_react());
+
+  // third_party/openchatcut-card/src/hooks/usePersistedState.ts
+  init_define_import_meta_env();
+  var import_react14 = __toESM(require_react());
+  function usePersistedState(key, initial) {
+    const [value, setValue] = (0, import_react14.useState)(() => {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw != null ? JSON.parse(raw) : initial;
+      } catch {
+        return initial;
+      }
+    });
+    (0, import_react14.useEffect)(() => {
+      try {
+        localStorage.setItem(key, JSON.stringify(value));
+      } catch {
+      }
+    }, [key, value]);
+    return [value, setValue];
+  }
+
+  // third_party/openchatcut-card/stubs/audio/recorder.ts
+  init_define_import_meta_env();
+  var useRecorder = (..._args) => ({ recording: false, error: null, toggle: () => void 0 });
+
+  // third_party/openchatcut-card/src/components/timeline/useTimelineShortcuts.ts
+  init_define_import_meta_env();
+  var import_react15 = __toESM(require_react());
+  function useTimelineShortcuts(deps) {
+    const {
+      shortcutApiRef,
+      state,
+      commands,
+      playerRef,
+      playheadRef,
+      total,
+      seekFrame,
+      paintPlayhead,
+      setEditMode,
+      setSnapping,
+      fitToView,
+      zoomBy,
+      bladeSelected,
+      setEditMarker,
+      fxClip,
+      setFxClip,
+      copySelectedCaptions,
+      pasteCaptionClipboard
+    } = deps;
+    const [zoneIn, setZoneIn] = (0, import_react15.useState)(null);
+    const [zoneOut, setZoneOut] = (0, import_react15.useState)(null);
+    const itemClipRef = (0, import_react15.useRef)(null);
+    const shuttleRateRef = (0, import_react15.useRef)(0);
+    const shuttleTimerRef = (0, import_react15.useRef)(null);
+    const stopShuttle = () => {
+      shuttleRateRef.current = 0;
+      if (shuttleTimerRef.current) {
+        clearInterval(shuttleTimerRef.current);
+        shuttleTimerRef.current = null;
+      }
+    };
+    const runShuttle = () => {
+      if (shuttleTimerRef.current) clearInterval(shuttleTimerRef.current);
+      const rate = shuttleRateRef.current;
+      if (rate === 0) {
+        playerRef.current?.pause();
+        return;
+      }
+      playerRef.current?.pause();
+      const step = Math.sign(rate) * Math.max(1, Math.abs(rate));
+      const ms = Math.max(16, 80 / Math.max(1, Math.abs(rate)));
+      shuttleTimerRef.current = setInterval(() => {
+        const cur = playheadRef.current;
+        const next = Math.max(0, Math.min(total - 1, cur + step * 2));
+        playerRef.current?.seekTo(next);
+        paintPlayhead(next, true);
+        if (next <= 0 || next >= total - 1) stopShuttle();
+      }, ms);
+    };
+    const gotoMarker = (dir) => {
+      const sorted = [...state.markers ?? []].filter((m) => m.scope === "project").sort((a, b) => a.fromFrame - b.fromFrame);
+      const next = dir === 1 ? sorted.find((m) => m.fromFrame > playheadRef.current) : [...sorted].reverse().find((m) => m.fromFrame < playheadRef.current);
+      if (next) seekFrame(next.fromFrame);
+    };
+    (0, import_react15.useEffect)(() => {
+      if (!shortcutApiRef) return;
+      const api = {
+        getPlayhead: () => playheadRef.current,
+        seekTo: (frame) => seekFrame(frame),
+        playPause: () => {
+          stopShuttle();
+          playerRef.current?.toggle();
+        },
+        isPlaying: () => {
+          try {
+            return !!playerRef.current?.isPlaying?.();
+          } catch {
+            return false;
+          }
+        },
+        setEditMode: (m) => setEditMode(m),
+        toggleSnap: () => setSnapping((s) => !s),
+        fitToView: () => fitToView(),
+        zoomBy: (f) => zoomBy(f),
+        splitAtPlayhead: () => bladeSelected(),
+        nudgeSelected: (delta) => {
+          const ids = selectedIdsOf(state);
+          const actions = [];
+          for (const id2 of ids) {
+            const it = state.items.find((x) => x.id === id2);
+            if (!it || state.tracks?.[it.track]?.locked) continue;
+            actions.push({ type: "move", id: id2, startFrame: Math.max(0, it.startFrame + delta) });
+          }
+          commands.batch(actions, "\u5FAE\u79FB\u6240\u9009\u7247\u6BB5");
+        },
+        trimSelectedToPlayhead: (side) => {
+          const id2 = state.selectedId;
+          if (!id2) return;
+          const it = state.items.find((x) => x.id === id2);
+          if (!it) return;
+          const ph = playheadRef.current;
+          if (side === "start") {
+            if (ph <= it.startFrame || ph >= it.startFrame + it.durationInFrames) return;
+            const delta = ph - it.startFrame;
+            const timing = {
+              startFrame: ph,
+              durationInFrames: it.durationInFrames - delta
+            };
+            if (it.kind === "video" || it.kind === "audio") {
+              timing.srcInFrame = sourceWindowForTimelineRange(
+                it.kind === "audio" && hasOperationalTranscript(it) ? { ...it, playbackRate: 1 } : it,
+                delta,
+                timing.durationInFrames
+              ).startFrame;
+            }
+            commands.setItemTiming(id2, timing);
+          } else {
+            if (ph <= it.startFrame || ph >= it.startFrame + it.durationInFrames) return;
+            commands.setItemTiming(id2, { durationInFrames: Math.max(1, ph - it.startFrame) });
+          }
+        },
+        selectAfterPlayhead: () => {
+          const ph = playheadRef.current;
+          const next = [...state.items].filter((it) => it.startFrame >= ph).sort((a, b) => a.startFrame - b.startFrame)[0] ?? [...state.items].filter((it) => it.startFrame + it.durationInFrames > ph).sort((a, b) => a.startFrame - b.startFrame)[0];
+          if (next) commands.selectItem(next.id);
+        },
+        selectUnderPlayhead: () => {
+          const ph = playheadRef.current;
+          const hit = state.items.find((it) => ph >= it.startFrame && ph < it.startFrame + it.durationInFrames);
+          commands.selectItem(hit?.id ?? state.items[0]?.id ?? null);
+        },
+        gotoEdit: (dir) => {
+          const ph = playheadRef.current;
+          const cuts = /* @__PURE__ */ new Set([0, total]);
+          for (const it of state.items) {
+            cuts.add(it.startFrame);
+            cuts.add(it.startFrame + it.durationInFrames);
+          }
+          const sorted = [...cuts].sort((a, b) => a - b);
+          if (dir === 1) {
+            const n = sorted.find((f) => f > ph + 0.5);
+            if (n != null) seekFrame(n);
+          } else {
+            const n = [...sorted].reverse().find((f) => f < ph - 0.5);
+            if (n != null) seekFrame(n);
+          }
+        },
+        gotoMarker: (dir) => gotoMarker(dir),
+        addMarker: (open) => {
+          const id2 = commands.addMarker(playheadRef.current);
+          if (open) setEditMarker(id2);
+        },
+        modifyMarkerAtPlayhead: () => {
+          const ph = playheadRef.current;
+          const m = (state.markers ?? []).find((x) => x.scope === "project" && Math.abs(x.fromFrame - ph) <= 1);
+          if (m) setEditMarker(m.id);
+          else {
+            const id2 = commands.addMarker(ph);
+            setEditMarker(id2);
+          }
+        },
+        deleteMarkerAtPlayhead: () => {
+          const ph = playheadRef.current;
+          const m = (state.markers ?? []).find((x) => x.scope === "project" && Math.abs(x.fromFrame - ph) <= 1);
+          if (m) commands.removeMarker(m.id);
+        },
+        setZoneIn: () => setZoneIn(playheadRef.current),
+        setZoneOut: () => setZoneOut(playheadRef.current),
+        clearZone: () => {
+          setZoneIn(null);
+          setZoneOut(null);
+        },
+        zoneFromClip: () => {
+          const ph = playheadRef.current;
+          const hit = state.items.find((it) => ph >= it.startFrame && ph < it.startFrame + it.durationInFrames) ?? state.items.find((it) => it.id === state.selectedId);
+          if (hit) {
+            setZoneIn(hit.startFrame);
+            setZoneOut(hit.startFrame + hit.durationInFrames);
+          }
+        },
+        zoneFromSelection: () => {
+          const it = state.items.find((x) => x.id === state.selectedId);
+          if (it) {
+            setZoneIn(it.startFrame);
+            setZoneOut(it.startFrame + it.durationInFrames);
+          }
+        },
+        getZone: () => ({ inFrame: zoneIn, outFrame: zoneOut }),
+        shuttle: (dir) => {
+          if (dir === 0) {
+            stopShuttle();
+            playerRef.current?.pause();
+            return;
+          }
+          const cur = shuttleRateRef.current;
+          let next = cur;
+          if (dir === 1) next = cur <= 0 ? 1 : Math.min(4, cur + 1);
+          else next = cur >= 0 ? -1 : Math.max(-4, cur - 1);
+          shuttleRateRef.current = next;
+          runShuttle();
+        },
+        shuttleJog: (dir) => {
+          stopShuttle();
+          seekFrame(playheadRef.current + dir);
+        },
+        moveSelectedTrack: (dir) => {
+          const id2 = state.selectedId;
+          if (!id2) return;
+          const it = state.items.find((x) => x.id === id2);
+          if (!it) return;
+          const ids = timelineTrackIds(state);
+          const idx = ids.indexOf(it.track);
+          if (idx < 0) return;
+          const ni = idx + dir;
+          if (ni < 0 || ni >= ids.length) return;
+          const dest = ids[ni];
+          if (trackKind(state, dest) !== trackKind(state, it.track)) return;
+          commands.moveItem(id2, { track: dest, startFrame: it.startFrame });
+        },
+        moveSelectedToBoundary: (side) => {
+          const id2 = state.selectedId;
+          if (!id2) return;
+          const it = state.items.find((x) => x.id === id2);
+          if (!it) return;
+          const same = state.items.filter((x) => x.track === it.track && x.id !== id2);
+          if (side === "left") {
+            const left = same.filter((x) => x.startFrame + x.durationInFrames <= it.startFrame).sort((a, b) => b.startFrame + b.durationInFrames - (a.startFrame + a.durationInFrames))[0];
+            const target = left ? left.startFrame + left.durationInFrames : 0;
+            commands.moveItem(id2, { startFrame: target });
+          } else {
+            const right = same.filter((x) => x.startFrame >= it.startFrame + it.durationInFrames).sort((a, b) => a.startFrame - b.startFrame)[0];
+            const target = right ? right.startFrame - it.durationInFrames : it.startFrame;
+            commands.moveItem(id2, { startFrame: Math.max(0, target) });
+          }
+        },
+        copySelected: () => {
+          if (copySelectedCaptions()) return;
+          const ids = selectedIdsOf(state);
+          const items = ids.map((id2) => state.items.find((x) => x.id === id2)).filter(Boolean);
+          if (!items.length) return;
+          const snap = (it) => ({
+            ...it,
+            props: it.props ? { ...it.props } : it.props,
+            effects: it.effects?.map((e) => ({ ...e, overrides: e.overrides ? { ...e.overrides } : void 0 }))
+          });
+          itemClipRef.current = {
+            kind: "item",
+            item: snap(items[items.length - 1]),
+            multi: items.length > 1 ? items.map(snap) : void 0
+          };
+        },
+        cutSelected: () => {
+          const ids = selectedIdsOf(state);
+          const items = ids.map((id2) => state.items.find((x) => x.id === id2)).filter(Boolean);
+          if (!items.length) return;
+          const snap = (it) => ({
+            ...it,
+            props: it.props ? { ...it.props } : it.props,
+            effects: it.effects?.map((e) => ({ ...e, overrides: e.overrides ? { ...e.overrides } : void 0 }))
+          });
+          itemClipRef.current = {
+            kind: "item",
+            item: snap(items[items.length - 1]),
+            multi: items.length > 1 ? items.map(snap) : void 0
+          };
+          const idSet = new Set(ids);
+          commands.applyState({
+            ...state,
+            items: state.items.filter((it) => !idSet.has(it.id)),
+            transitions: (state.transitions ?? []).filter((t2) => !idSet.has(t2.incomingItemId) && !idSet.has(t2.outgoingItemId)),
+            selectedId: null,
+            selectedIds: []
+          });
+        },
+        pasteClipboard: () => {
+          if (pasteCaptionClipboard()) return;
+          const clip = itemClipRef.current;
+          if (!clip || clip.kind !== "item") return;
+          const batch = clip.multi?.length ? clip.multi : [clip.item];
+          const baseStart = Math.min(...batch.map((it) => it.startFrame));
+          const ph = Math.max(0, playheadRef.current);
+          const newItems = batch.map((src) => {
+            const newId = `item_${crypto.randomUUID()}`;
+            return {
+              ...src,
+              id: newId,
+              startFrame: ph + (src.startFrame - baseStart),
+              props: src.props ? { ...src.props } : src.props,
+              effects: src.effects?.map((e) => ({ ...e, overrides: e.overrides ? { ...e.overrides } : void 0 }))
+            };
+          });
+          const newIds = newItems.map((it) => it.id);
+          commands.applyState({
+            ...state,
+            items: [...state.items, ...newItems],
+            selectedIds: newIds,
+            selectedId: newIds[newIds.length - 1] ?? null
+          });
+        },
+        pasteEffects: () => {
+          const it = state.items.find((x) => x.id === state.selectedId);
+          if (!it || !fxClip || it.kind === "audio") return;
+          const actions = [
+            ...fxClip.filters ? [{ type: "setFilters", id: it.id, patch: fxClip.filters }] : [],
+            ...fxClip.transform ? [{ type: "setTransform", id: it.id, patch: fxClip.transform }] : [],
+            { type: "setZoom", id: it.id, patch: fxClip.zoom ?? null },
+            {
+              type: "setFade",
+              id: it.id,
+              fadeInFrames: fxClip.fadeInFrames ?? 0,
+              fadeOutFrames: fxClip.fadeOutFrames ?? 0
+            }
+          ];
+          commands.batch(actions, "\u7C98\u8D34\u7247\u6BB5\u6548\u679C");
+        },
+        copyEffects: () => {
+          const it = state.items.find((x) => x.id === state.selectedId);
+          if (!it || it.kind === "audio") return;
+          setFxClip({
+            filters: it.filters,
+            transform: it.transform,
+            zoom: it.zoom,
+            fadeInFrames: it.fadeInFrames,
+            fadeOutFrames: it.fadeOutFrames
+          });
+        },
+        duplicateSelected: () => {
+          const ids = selectedIdsOf(state);
+          if (!ids.length) return;
+          if (ids.length === 1) {
+            commands.duplicateItem(ids[0]);
+            return;
+          }
+          let next = { ...state, items: [...state.items] };
+          const newIds = [];
+          for (const id2 of ids) {
+            const it = next.items.find((x) => x.id === id2);
+            if (!it) continue;
+            const newId = `item_${crypto.randomUUID()}`;
+            const copy = {
+              ...it,
+              id: newId,
+              props: it.props ? { ...it.props } : it.props,
+              startFrame: Math.max(...next.items.filter((x) => x.track === it.track).map((x) => x.startFrame + x.durationInFrames), 0)
+            };
+            next = { ...next, items: [...next.items, copy] };
+            newIds.push(newId);
+          }
+          commands.applyState({
+            ...next,
+            selectedIds: newIds,
+            selectedId: newIds[newIds.length - 1] ?? null
+          });
+        },
+        deleteSelected: (ripple) => {
+          const ids = selectedIdsOf(state);
+          if (!ids.length) return;
+          if (ids.length === 1) {
+            if (ripple) commands.rippleDeleteItem(ids[0]);
+            else commands.removeItem(ids[0]);
+            return;
+          }
+          commands.applyState(removeItemsFromState(state, ids, ripple));
+        },
+        fullscreenPreview: () => {
+          const player = playerRef.current;
+          if (!player) return;
+          if (player.isFullscreen()) player.exitFullscreen();
+          else player.requestFullscreen();
+        },
+        getFxClip: () => fxClip,
+        setFxClip: (fx) => setFxClip(fx)
+      };
+      shortcutApiRef.current = api;
+      return () => {
+        if (shortcutApiRef.current === api) shortcutApiRef.current = null;
+        stopShuttle();
+      };
+    });
+    return { zoneIn, zoneOut };
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/useTimelinePointer.ts
+  init_define_import_meta_env();
+  var import_react16 = __toESM(require_react());
+
+  // third_party/openchatcut-card/stubs/agent/selection-refs.ts
+  init_define_import_meta_env();
+  var MUSE_SELECTION_EVENT = "muse-selection-ref";
+  var emitSelectionRef = (reference) => {
+    if (typeof reference !== "object" || reference === null || reference.kind !== "item") return;
+    window.dispatchEvent(new CustomEvent(MUSE_SELECTION_EVENT, { detail: reference }));
+  };
+  var itemRef = (item, ..._rest) => ({ kind: "item", itemId: item.id, id: item.id });
+  var resolveTimelinePick = (..._args) => void 0;
+  var timerangeRef = (..._args) => ({ kind: "timerange", id: "timerange" });
+  var useSelectionRefMode = () => false;
+
+  // third_party/openchatcut-card/src/components/timeline/useTimelinePointer.ts
+  function usePointerState(initial) {
+    const [value, publishValue] = (0, import_react16.useState)(initial);
+    const ref = (0, import_react16.useRef)(value);
+    const setValue = (0, import_react16.useCallback)((next, publish = true) => {
+      const resolved = typeof next === "function" ? next(ref.current) : next;
+      ref.current = resolved;
+      if (publish) publishValue(resolved);
+    }, [publishValue]);
+    return [value, setValue, ref];
+  }
+  function predecessorRightEdge(state, id2, track, baseStart) {
+    let rightEdge = -Infinity;
+    for (const item of state.items) {
+      if (item.id === id2 || item.track !== track) continue;
+      const end = item.startFrame + item.durationInFrames;
+      if (end > baseStart) continue;
+      if (end > rightEdge) rightEdge = end;
+    }
+    return rightEdge;
+  }
+  function commitMoveGesture(state, commands, drag) {
+    const { id: id2, baseStart, deltaF, targetTrack, baseTrack } = drag;
+    const validTrack = !!targetTrack && trackKind(state, targetTrack) === trackKind(state, baseTrack) && !state.tracks?.[targetTrack]?.locked;
+    const track = validTrack ? targetTrack : baseTrack;
+    if (deltaF === 0 && track === baseTrack) return;
+    const ids = groupMoveIds(state, id2);
+    if (ids.length === 1) {
+      commands.moveItem(id2, { startFrame: Math.max(0, baseStart + deltaF), track });
+      return;
+    }
+    const next = moveItemsByDelta(
+      state,
+      ids,
+      deltaF,
+      track !== baseTrack ? { from: baseTrack, to: track } : null
+    );
+    if (next !== state) commands.applyState(next);
+  }
+  function commitTrimGesture(state, commands, drag, editMode) {
+    const { id: id2, mode, baseStart, baseDur, baseSrcIn, deltaF, baseTrack } = drag;
+    if (editMode === "rate-stretch") {
+      const next = rateStretchItem(state, id2, mode === "trim-left" ? "left" : "right", deltaF);
+      if (next !== state) commands.applyState(next);
+      return;
+    }
+    if (mode === "trim-left") {
+      const target = state.items.find((item) => item.id === id2);
+      if (!target) return;
+      const sourceTimed = target.kind === "video" || target.kind === "audio" || target.kind === "sequence";
+      const wordDriven = target.kind === "audio" && hasOperationalTranscript(target);
+      let earliestDelta = -baseStart;
+      if (sourceTimed) {
+        const sourceBacktrack = wordDriven ? baseSrcIn : sourceFramesToTimelineFrames(target, baseSrcIn);
+        earliestDelta = Math.max(earliestDelta, -Math.floor(sourceBacktrack));
+      }
+      earliestDelta = Math.max(earliestDelta, predecessorRightEdge(state, id2, baseTrack, baseStart) - baseStart);
+      const delta = Math.max(Math.min(deltaF, baseDur - 1), earliestDelta);
+      if (delta === 0) return;
+      const timing = {
+        startFrame: baseStart + delta,
+        durationInFrames: baseDur - delta,
+        ...sourceTimed ? {
+          srcInFrame: wordDriven ? sourceWindowForTimelineRange(
+            { srcInFrame: baseSrcIn, playbackRate: 1 },
+            delta,
+            baseDur - delta
+          ).startFrame : sourceWindowForTimelineRange(
+            { ...target, srcInFrame: baseSrcIn },
+            delta,
+            baseDur - delta
+          ).startFrame
+        } : {}
+      };
+      commands.setItemTiming(id2, timing);
+      return;
+    }
+    const durationInFrames = Math.max(1, baseDur + deltaF);
+    const actual = durationInFrames - baseDur;
+    if (actual === 0) return;
+    if (editMode !== "trim") {
+      commands.setItemTiming(id2, { durationInFrames });
+      return;
+    }
+    const clipEnd = baseStart + baseDur;
+    const items = state.items.map((item) => item.id === id2 ? { ...item, durationInFrames } : item.track === baseTrack && item.startFrame >= clipEnd ? { ...item, startFrame: item.startFrame + actual } : item);
+    commands.applyState({ ...state, items });
+  }
+  function commitTimelineDragGesture(state, commands, drag, editMode) {
+    if (drag.mode === "slip") {
+      if (Math.abs(drag.deltaF) >= 1e-6) commands.slipItem(drag.id, drag.deltaF);
+    } else if (drag.mode === "move") commitMoveGesture(state, commands, drag);
+    else commitTrimGesture(state, commands, drag, editMode);
+  }
+  function useTimelinePointer(deps) {
+    const {
+      state,
+      commands,
+      editMode,
+      snapping,
+      pickMode,
+      px,
+      playheadRef,
+      scrollRef,
+      frameFromClientX,
+      trackFromClientY,
+      selectionInMarquee,
+      onMarqueeCaptionSelect,
+      selectedCaptions,
+      isOverChatComposer,
+      onDropSelectionToChat
+    } = deps;
+    const [drag, setDrag, dragRef] = usePointerState(null);
+    const [penDrag, setPenDrag, penDragRef] = usePointerState(null);
+    const [marquee, setMarquee, marqueeRef] = usePointerState(null);
+    const [pickDrag, setPickDrag, pickDragRef] = usePointerState(null);
+    const dragSelectionRef = (0, import_react16.useRef)({ itemIds: [], captionSelections: [] });
+    const snapHold = (0, import_react16.useRef)(null);
+    const gestureSnapPoints = (0, import_react16.useRef)([]);
+    const pendingMove = (0, import_react16.useRef)(null);
+    const pointerMoveRaf = (0, import_react16.useRef)(0);
+    const startPick = (e, origin, item) => {
+      e.stopPropagation();
+      if (e.button !== 0) return;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      const f = frameFromClientX(e.clientX);
+      const trackId = origin === "clip" ? item?.track : origin === "lane" ? trackFromClientY(e.clientY) : void 0;
+      setPickDrag({ origin, startFrame: f, endFrame: f, trackId, item });
+    };
+    const startMarquee = (e) => {
+      if (pickMode || editMode !== "selection" || e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const additive = e.shiftKey || e.metaKey || e.ctrlKey;
+      if (!additive) {
+        commands.selectItem(null);
+        onMarqueeCaptionSelect([], { additive: false, preserveWithItems: false });
+      }
+      scrollRef.current?.setPointerCapture?.(e.pointerId);
+      setMarquee({
+        x0: e.clientX,
+        y0: e.clientY,
+        x1: e.clientX,
+        y1: e.clientY,
+        additive
+      });
+    };
+    const startDrag = (e, id2, mode, baseStart, baseDur, baseTrack, baseSrcIn = 0) => {
+      if (state.tracks?.[baseTrack]?.locked) return;
+      const wasSelected = isItemSelected(state, id2);
+      const additive = e.metaKey || e.ctrlKey;
+      const resolvedSelection = resolveItemDragSelection(
+        id2,
+        selectedIdsOf(state),
+        selectedCaptions,
+        { shiftKey: e.shiftKey, anchorItemId: state.selectedId, items: state.items }
+      );
+      dragSelectionRef.current = mode === "move" ? additive && !wasSelected ? { itemIds: [.../* @__PURE__ */ new Set([...selectedIdsOf(state), id2])], captionSelections: [...selectedCaptions] } : resolvedSelection : { itemIds: [id2], captionSelections: [] };
+      e.stopPropagation();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      if (!wasSelected && !additive && !e.shiftKey) {
+        onMarqueeCaptionSelect([], { additive: false, preserveWithItems: false });
+      }
+      if (additive) {
+        onMarqueeCaptionSelect([], { additive: true, preserveWithItems: true });
+        commands.selectItem(id2, { mode: "toggle" });
+      } else if (e.shiftKey && state.selectedId) {
+        if (resolvedSelection.itemIds.length > 1) commands.selectItems(resolvedSelection.itemIds);
+        else commands.selectItem(id2);
+      } else if (!wasSelected) {
+        commands.selectItem(id2);
+      }
+      snapHold.current = null;
+      const excluded = mode === "move" && dragSelectionRef.current.itemIds.includes(id2) ? dragSelectionRef.current.itemIds : [id2];
+      gestureSnapPoints.current = sortTimelineSnapPoints(
+        collectTimelineSnapPoints(state, { excludeItemIds: excluded })
+      );
+      setDrag({ id: id2, mode, baseStart, baseDur, baseTrack, baseSrcIn, startX: e.clientX, deltaF: 0, targetTrack: baseTrack, snapAt: null });
+    };
+    const applySnap = (mode, baseStart, baseDur, rawDelta) => {
+      if (mode === "slip") return { deltaF: rawDelta, snapAt: null };
+      if (!snapping) return { deltaF: rawDelta, snapAt: null };
+      const points = gestureSnapPoints.current;
+      const result = snapDraggedEdges({
+        mode,
+        baseStart,
+        baseDuration: baseDur,
+        rawDelta,
+        points,
+        thresholdFrames: SNAP_PX2 / px,
+        hold: snapHold.current,
+        dynamicPlayheadFrame: playheadRef.current
+      });
+      snapHold.current = result.hold;
+      return result;
+    };
+    const trimRightCap = (id2, baseDur) => {
+      if (editMode === "rate-stretch") return Infinity;
+      const it = state.items.find((x) => x.id === id2);
+      if (!it) return Infinity;
+      const limit = remainingSourceFrames(it, it.srcInFrame ?? 0, state.assets);
+      return limit === null ? Infinity : limit - baseDur;
+    };
+    const trimLeftFloor = (id2, baseStart) => {
+      const it = state.items.find((x) => x.id === id2);
+      if (!it) return -baseStart;
+      let floor = -baseStart;
+      if (it.kind === "video" || it.kind === "audio" || it.kind === "sequence") {
+        const wordDriven = it.kind === "audio" && hasOperationalTranscript(it);
+        const sourceBacktrack = wordDriven ? it.srcInFrame ?? 0 : sourceFramesToTimelineFrames(it, it.srcInFrame ?? 0);
+        floor = Math.max(floor, -Math.floor(sourceBacktrack));
+      }
+      return Math.max(
+        floor,
+        predecessorRightEdge(state, id2, it.track, baseStart) - baseStart
+      );
+    };
+    const applyPointerMove = (clientX, clientY, publish = true) => {
+      const currentMarquee = marqueeRef.current;
+      if (currentMarquee) {
+        setMarquee({ ...currentMarquee, x1: clientX, y1: clientY }, publish);
+        return;
+      }
+      const currentPick = pickDragRef.current;
+      if (currentPick) {
+        setPickDrag({ ...currentPick, endFrame: frameFromClientX(clientX) }, publish);
+        return;
+      }
+      const currentPen = penDragRef.current;
+      if (currentPen) {
+        const it = state.items.find((item) => item.id === currentPen.itemId);
+        if (!it) return;
+        const frame = Math.max(0, Math.min(
+          it.durationInFrames - 1,
+          frameFromClientX(clientX) - it.startFrame
+        ));
+        const [lo, hi] = getKeyframePropertyDefinition(currentPen.prop).editorRange;
+        const frac = Math.max(0, Math.min(
+          1,
+          1 - (clientY - currentPen.laneTop) / Math.max(1, currentPen.laneHeight)
+        ));
+        const value = Math.round((lo + frac * (hi - lo)) * 100) / 100;
+        setPenDrag({ ...currentPen, frame, value }, publish);
+        return;
+      }
+      const currentDrag = dragRef.current;
+      if (!currentDrag) return;
+      const rawDelta = Math.round((clientX - currentDrag.startX) / px);
+      if (currentDrag.mode === "slip") {
+        setDrag({ ...currentDrag, deltaF: rawDelta, targetTrack: currentDrag.baseTrack, snapAt: null }, publish);
+        return;
+      }
+      const snapped = applySnap(currentDrag.mode, currentDrag.baseStart, currentDrag.baseDur, rawDelta);
+      const cap = currentDrag.mode === "trim-right" ? trimRightCap(currentDrag.id, currentDrag.baseDur) : Infinity;
+      const floor = currentDrag.mode === "trim-left" ? trimLeftFloor(currentDrag.id, currentDrag.baseStart) : -Infinity;
+      const selectionDelta = currentDrag.mode === "move" ? clampTimelineSelectionDelta(
+        state,
+        dragSelectionRef.current.itemIds,
+        dragSelectionRef.current.captionSelections,
+        snapped.deltaF
+      ) : snapped.deltaF;
+      const deltaF = Math.min(Math.max(selectionDelta, floor), cap);
+      const snapAt = deltaF === snapped.deltaF ? snapped.snapAt : null;
+      const targetTrack = currentDrag.mode === "move" ? trackFromClientY(clientY) : currentDrag.baseTrack;
+      setDrag({ ...currentDrag, deltaF, targetTrack, snapAt }, publish);
+    };
+    const flushPointerMove = (publish) => {
+      if (pointerMoveRaf.current) cancelAnimationFrame(pointerMoveRaf.current);
+      pointerMoveRaf.current = 0;
+      const move = pendingMove.current;
+      pendingMove.current = null;
+      if (move) applyPointerMove(move.clientX, move.clientY, publish);
+    };
+    const onPointerMove = (e) => {
+      if (!marqueeRef.current && !pickDragRef.current && !penDragRef.current && !dragRef.current) return;
+      pendingMove.current = { clientX: e.clientX, clientY: e.clientY };
+      if (pointerMoveRaf.current) return;
+      pointerMoveRaf.current = requestAnimationFrame(() => flushPointerMove(true));
+    };
+    const cancelPointerGesture = (0, import_react16.useCallback)(() => {
+      if (pointerMoveRaf.current) cancelAnimationFrame(pointerMoveRaf.current);
+      pointerMoveRaf.current = 0;
+      pendingMove.current = null;
+      snapHold.current = null;
+      gestureSnapPoints.current = [];
+      dragSelectionRef.current = { itemIds: [], captionSelections: [] };
+      setDrag(null);
+      setPenDrag(null);
+      setMarquee(null);
+      setPickDrag(null);
+    }, [setDrag, setMarquee, setPenDrag, setPickDrag]);
+    (0, import_react16.useEffect)(() => {
+      const onKeyDown = (event) => {
+        if (event.key !== "Escape" || !dragRef.current && !penDragRef.current && !marqueeRef.current && !pickDragRef.current) return;
+        event.preventDefault();
+        event.stopPropagation();
+        cancelPointerGesture();
+      };
+      window.addEventListener("keydown", onKeyDown, true);
+      return () => {
+        window.removeEventListener("keydown", onKeyDown, true);
+        if (pointerMoveRaf.current) cancelAnimationFrame(pointerMoveRaf.current);
+        pointerMoveRaf.current = 0;
+        pendingMove.current = null;
+      };
+    }, [cancelPointerGesture, dragRef, marqueeRef, penDragRef, pickDragRef]);
+    const onPointerUp = (event) => {
+      flushPointerMove(false);
+      const currentMarquee = marqueeRef.current;
+      if (currentMarquee) {
+        setMarquee(null);
+        const dx = Math.abs(currentMarquee.x1 - currentMarquee.x0);
+        const dy = Math.abs(currentMarquee.y1 - currentMarquee.y0);
+        if (dx < 4 && dy < 4) {
+          return;
+        }
+        const selection = selectionInMarquee(
+          Math.min(currentMarquee.x0, currentMarquee.x1),
+          Math.min(currentMarquee.y0, currentMarquee.y1),
+          Math.max(currentMarquee.x0, currentMarquee.x1),
+          Math.max(currentMarquee.y0, currentMarquee.y1)
+        );
+        onMarqueeCaptionSelect(selection.captionSelections, {
+          additive: currentMarquee.additive,
+          preserveWithItems: selection.itemIds.length > 0
+        });
+        if (currentMarquee.additive) {
+          commands.selectItems([.../* @__PURE__ */ new Set([...selectedIdsOf(state), ...selection.itemIds])]);
+        } else {
+          commands.selectItems(selection.itemIds);
+        }
+        return;
+      }
+      const currentPick = pickDragRef.current;
+      if (currentPick) {
+        const ref = resolveTimelinePick(currentPick, Math.max(1, Math.round(4 / px)), state);
+        if (ref) emitSelectionRef(ref);
+        setPickDrag(null);
+        return;
+      }
+      const currentPen = penDragRef.current;
+      if (currentPen) {
+        const item = state.items.find((candidate) => candidate.id === currentPen.itemId);
+        const original = item?.keyframes?.[currentPen.prop]?.find(
+          (keyframe) => keyframe.frame === currentPen.fromFrame
+        );
+        if (item && original && (original.frame !== currentPen.frame || original.value !== currentPen.value)) {
+          const moved = upsertKeyframe(
+            (item.keyframes?.[currentPen.prop] ?? []).filter(
+              (keyframe) => keyframe.frame !== currentPen.fromFrame
+            ),
+            currentPen.frame,
+            currentPen.value,
+            currentPen.easing
+          );
+          commands.applyState({
+            ...state,
+            items: state.items.map((candidate) => candidate.id === item.id ? { ...candidate, keyframes: { ...candidate.keyframes, [currentPen.prop]: moved } } : candidate)
+          });
+        }
+        setPenDrag(null);
+        return;
+      }
+      const currentDrag = dragRef.current;
+      if (!currentDrag) return;
+      if (currentDrag.mode === "move") {
+        if (onDropSelectionToChat && isOverChatComposer?.(event.clientX, event.clientY)) {
+          onDropSelectionToChat(dragSelectionRef.current);
+          snapHold.current = null;
+          gestureSnapPoints.current = [];
+          dragSelectionRef.current = { itemIds: [], captionSelections: [] };
+          setDrag(null);
+          return;
+        }
+        const validTrack = !!currentDrag.targetTrack && trackKind(state, currentDrag.targetTrack) === trackKind(state, currentDrag.baseTrack) && !state.tracks?.[currentDrag.targetTrack]?.locked;
+        const track = validTrack ? currentDrag.targetTrack : currentDrag.baseTrack;
+        const next = moveTimelineSelectionByDelta(
+          state,
+          dragSelectionRef.current.itemIds,
+          dragSelectionRef.current.captionSelections,
+          currentDrag.deltaF,
+          track !== currentDrag.baseTrack ? { from: currentDrag.baseTrack, to: track } : null
+        );
+        if (next !== state) commands.applyState(next);
+      } else {
+        commitTimelineDragGesture(state, commands, currentDrag, editMode);
+      }
+      snapHold.current = null;
+      gestureSnapPoints.current = [];
+      dragSelectionRef.current = { itemIds: [], captionSelections: [] };
+      setDrag(null);
+    };
+    const onPointerCancel = () => cancelPointerGesture();
+    return {
+      drag,
+      dragSelection: dragSelectionRef.current,
+      penDrag,
+      setPenDrag,
+      marquee,
+      pickDrag,
+      startDrag,
+      startPick,
+      startMarquee,
+      onPointerMove,
+      onPointerUp,
+      onPointerCancel
+    };
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/usePlayheadPaint.ts
+  init_define_import_meta_env();
+  var import_react17 = __toESM(require_react());
+
+  // third_party/openchatcut-card/src/persist/sessionPrefs.ts
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/src/editor/timelineViewState.ts
+  init_define_import_meta_env();
+  var DEFAULT_TIMELINE_VIEW_STATE = {
+    playhead: 0,
+    zoom: 1,
+    scrollLeft: 0,
+    trackScale: 1
+  };
+  var storageKey = (projectId) => `cc.timelineViews.v1.${projectId}`;
+  var finiteAtLeast = (value, minimum, fallback) => typeof value === "number" && Number.isFinite(value) && value >= minimum ? value : fallback;
+  function normalizeTimelineViewState(value, fallback = DEFAULT_TIMELINE_VIEW_STATE) {
+    const raw = value && typeof value === "object" ? value : {};
+    return {
+      playhead: Math.floor(finiteAtLeast(raw.playhead, 0, fallback.playhead)),
+      zoom: finiteAtLeast(raw.zoom, 0.01, fallback.zoom),
+      scrollLeft: finiteAtLeast(raw.scrollLeft, 0, fallback.scrollLeft),
+      trackScale: finiteAtLeast(raw.trackScale, 0.01, fallback.trackScale)
+    };
+  }
+  function readEnvelope(storage, projectId) {
+    try {
+      const raw = storage.getItem(storageKey(projectId));
+      if (!raw) return { version: 1, timelines: {} };
+      const parsed = JSON.parse(raw);
+      if (parsed.version !== 1 || !parsed.timelines || typeof parsed.timelines !== "object") {
+        return { version: 1, timelines: {} };
+      }
+      const timelines = {};
+      for (const [timelineId, value] of Object.entries(parsed.timelines)) {
+        timelines[timelineId] = normalizeTimelineViewState(value);
+      }
+      return { version: 1, timelines };
+    } catch {
+      return { version: 1, timelines: {} };
+    }
+  }
+  function loadTimelineViewState(storage, projectId, timelineId) {
+    const envelope = readEnvelope(storage, projectId);
+    return Object.hasOwn(envelope.timelines, timelineId) ? envelope.timelines[timelineId] : null;
+  }
+  function saveTimelineViewState(storage, projectId, timelineId, patch) {
+    const envelope = readEnvelope(storage, projectId);
+    const current2 = envelope.timelines[timelineId] ?? DEFAULT_TIMELINE_VIEW_STATE;
+    const next = normalizeTimelineViewState({ ...current2, ...patch }, current2);
+    envelope.timelines[timelineId] = next;
+    try {
+      storage.setItem(storageKey(projectId), JSON.stringify(envelope));
+    } catch {
+    }
+    return next;
+  }
+
+  // third_party/openchatcut-card/src/persist/sessionPrefs.ts
+  function browserViewStorage() {
+    try {
+      return typeof localStorage !== "undefined" ? localStorage : null;
+    } catch {
+      return null;
+    }
+  }
+  function loadTimelineView(projectId, timelineId) {
+    const storage = browserViewStorage();
+    return storage ? loadTimelineViewState(storage, projectId, timelineId) : null;
+  }
+  function saveTimelineView(projectId, timelineId, patch) {
+    const storage = browserViewStorage();
+    if (storage) saveTimelineViewState(storage, projectId, timelineId, patch);
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/usePlayheadPaint.ts
+  function audioMediaTimeToTimelineFrame(mediaSeconds, item, fps) {
+    const sourceFrame = mediaSeconds * fps;
+    return item.startFrame + (sourceFrame - item.srcInFrame) / item.playbackRate;
+  }
+  var measuredAudioLatency = null;
+  function audioOutputLatencySeconds() {
+    if (measuredAudioLatency !== null) return measuredAudioLatency;
+    try {
+      const ctx = new AudioContext();
+      const latency = (ctx.baseLatency ?? 0) + (ctx.outputLatency ?? 0);
+      void ctx.close();
+      measuredAudioLatency = Math.min(Math.max(latency, 0), 0.3);
+    } catch {
+      measuredAudioLatency = 0;
+    }
+    return measuredAudioLatency;
+  }
+  function attachMediaMetadataSync(player, getDesiredFrame) {
+    const target = player?.getContainerNode() ?? null;
+    if (!player || !target) return () => void 0;
+    const options = { capture: true };
+    const onLoadedMetadata = () => player.seekTo(getDesiredFrame());
+    target.addEventListener("loadedmetadata", onLoadedMetadata, options);
+    return () => target.removeEventListener("loadedmetadata", onLoadedMetadata, options);
+  }
+  function attachPlayheadMediaSync(player, getDesiredFrame, onFrame) {
+    const detachMetadataSync = attachMediaMetadataSync(player, getDesiredFrame);
+    player.addEventListener("frameupdate", onFrame);
+    return () => {
+      detachMetadataSync();
+      player.removeEventListener("frameupdate", onFrame);
+    };
+  }
+  function usePlayheadPaint({ playerRef, projectId, timelineId, fps, total, px, getAudibleItem }) {
+    const projectIdRef = (0, import_react17.useRef)(projectId);
+    projectIdRef.current = projectId;
+    const timelineIdRef = (0, import_react17.useRef)(timelineId);
+    timelineIdRef.current = timelineId;
+    const totalRef = (0, import_react17.useRef)(total);
+    totalRef.current = total;
+    const fpsRef = (0, import_react17.useRef)(fps);
+    fpsRef.current = fps;
+    const getAudibleItemRef = (0, import_react17.useRef)(getAudibleItem);
+    getAudibleItemRef.current = getAudibleItem;
+    const restoredForRef = (0, import_react17.useRef)(null);
+    const pxRef = (0, import_react17.useRef)(px);
+    pxRef.current = px;
+    const playheadRef = (0, import_react17.useRef)(0);
+    const playheadLineRef = (0, import_react17.useRef)(null);
+    const toolbarTimecodeRef = (0, import_react17.useRef)(null);
+    const rulerTimecodeRef = (0, import_react17.useRef)(null);
+    const timecodePreviewFrameRef = (0, import_react17.useRef)(null);
+    const [playing, setPlaying] = (0, import_react17.useState)(false);
+    const lastAudioFrameRef = (0, import_react17.useRef)(null);
+    const lastAudioHeadSaveRef = (0, import_react17.useRef)(0);
+    const pendingFrameRef = (0, import_react17.useRef)(null);
+    const paintRafRef = (0, import_react17.useRef)(0);
+    const lastTcPaintRef = (0, import_react17.useRef)(0);
+    const paintPlayhead = (frame, forceTc = false) => {
+      const current2 = Math.max(0, frame);
+      playheadRef.current = current2;
+      const x = HEADER_W + current2 * pxRef.current;
+      if (playheadLineRef.current) {
+        playheadLineRef.current.style.transform = `translate3d(${x}px,0,0)`;
+      }
+      const now = performance.now();
+      if (forceTc || now - lastTcPaintRef.current > 80) {
+        lastTcPaintRef.current = now;
+        const f = Math.round(timecodePreviewFrameRef.current ?? current2);
+        if (toolbarTimecodeRef.current) toolbarTimecodeRef.current.textContent = `${fmt(f, fps)} / ${fmt(total, fps)}`;
+        if (rulerTimecodeRef.current) rulerTimecodeRef.current.textContent = fmtClock(f, fps);
+      }
+    };
+    const setTimecodePreviewFrame = (frame) => {
+      timecodePreviewFrameRef.current = frame;
+      const f = Math.round(frame ?? playheadRef.current);
+      if (toolbarTimecodeRef.current) toolbarTimecodeRef.current.textContent = `${fmt(f, fps)} / ${fmt(total, fps)}`;
+      if (rulerTimecodeRef.current) rulerTimecodeRef.current.textContent = fmtClock(f, fps);
+    };
+    const paintPlayheadRef = (0, import_react17.useRef)(paintPlayhead);
+    paintPlayheadRef.current = paintPlayhead;
+    const restorePlayerRef = (0, import_react17.useRef)((_player) => false);
+    restorePlayerRef.current = (player) => {
+      const pid = projectIdRef.current;
+      const tid = timelineIdRef.current;
+      if (!pid || !tid) return false;
+      const key = `${pid}\0${tid}`;
+      if (restoredForRef.current === key) {
+        const frame2 = Math.min(playheadRef.current, Math.max(0, totalRef.current - 1));
+        try {
+          player.seekTo(frame2);
+        } catch {
+        }
+        paintPlayheadRef.current(frame2, true);
+        return true;
+      }
+      restoredForRef.current = key;
+      const saved = loadTimelineView(pid, tid);
+      const max = Math.max(0, totalRef.current - 1);
+      const frame = Math.min(saved?.playhead ?? 0, max);
+      try {
+        player.seekTo(frame);
+      } catch {
+      }
+      paintPlayheadRef.current(frame, true);
+      return true;
+    };
+    (0, import_react17.useEffect)(() => {
+      let detach = null;
+      let attached = null;
+      const attachTo = (player) => {
+        const flush = () => {
+          paintRafRef.current = 0;
+          if (pendingFrameRef.current != null) {
+            paintPlayheadRef.current(pendingFrameRef.current);
+            pendingFrameRef.current = null;
+          }
+        };
+        const persistHead = (frame) => {
+          const pid = projectIdRef.current;
+          const tid = timelineIdRef.current;
+          if (pid && tid) saveTimelineView(pid, tid, { playhead: frame });
+        };
+        let lastHeadSave = 0;
+        const onFrame = (event) => {
+          if (lastAudioFrameRef.current !== null) return;
+          playheadRef.current = Math.max(0, event.detail.frame);
+          pendingFrameRef.current = event.detail.frame;
+          if (!paintRafRef.current) paintRafRef.current = requestAnimationFrame(flush);
+          const now = performance.now();
+          if (event.detail.frame > 0 && now - lastHeadSave > 800) {
+            lastHeadSave = now;
+            persistHead(event.detail.frame);
+          }
+        };
+        const detachPlayheadSync = attachPlayheadMediaSync(
+          player,
+          () => playheadRef.current,
+          onFrame
+        );
+        const onPlay = () => setPlaying(true);
+        const onPause = () => {
+          setPlaying(false);
+          const f = lastAudioFrameRef.current ?? player.getCurrentFrame();
+          paintPlayheadRef.current(f, true);
+          persistHead(f);
+        };
+        const onEnded = () => {
+          setPlaying(false);
+          persistHead(player.getCurrentFrame());
+        };
+        player.addEventListener("play", onPlay);
+        player.addEventListener("pause", onPause);
+        player.addEventListener("ended", onEnded);
+        try {
+          setPlaying(!!player.isPlaying?.());
+        } catch {
+        }
+        if (!restorePlayerRef.current(player)) {
+          paintPlayheadRef.current(player.getCurrentFrame(), true);
+        }
+        return () => {
+          detachPlayheadSync();
+          try {
+            persistHead(player.getCurrentFrame());
+          } catch {
+          }
+          player.removeEventListener("play", onPlay);
+          player.removeEventListener("pause", onPause);
+          player.removeEventListener("ended", onEnded);
+          if (paintRafRef.current) {
+            cancelAnimationFrame(paintRafRef.current);
+            paintRafRef.current = 0;
+          }
+        };
+      };
+      const tick = () => {
+        const player = playerRef.current;
+        if (player !== attached) {
+          detach?.();
+          attached = player;
+          detach = player ? attachTo(player) : null;
+        }
+      };
+      tick();
+      const watchdog = setInterval(tick, 100);
+      return () => {
+        clearInterval(watchdog);
+        detach?.();
+      };
+    }, [playerRef]);
+    (0, import_react17.useEffect)(() => {
+      if (!playing || !getAudibleItem) return void 0;
+      lastAudioFrameRef.current = null;
+      let raf = 0;
+      const latency = audioOutputLatencySeconds();
+      const findAudibleMediaElement = (item) => {
+        const player = playerRef.current;
+        const container = player?.getContainerNode?.();
+        if (!container || !(container instanceof HTMLElement)) return null;
+        const media = Array.from(container.querySelectorAll("audio,video"));
+        if (!media.length) return null;
+        if (item) {
+          const match = media.find((el) => (el.currentSrc || el.src).includes(item.src));
+          if (match) return match;
+        }
+        return media.find((el) => !el.paused && el.readyState >= 2) ?? null;
+      };
+      const loop = () => {
+        const item = getAudibleItemRef.current?.(playheadRef.current) ?? null;
+        const el = findAudibleMediaElement(item);
+        if (el && item && el.currentTime > 0 && !el.paused) {
+          const mediaSec = Math.max(0, el.currentTime - latency);
+          const raw = audioMediaTimeToTimelineFrame(mediaSec, item, fpsRef.current);
+          const clamped = Math.max(0, Math.min(Math.max(0, totalRef.current - 1), Math.round(raw)));
+          lastAudioFrameRef.current = clamped;
+          paintPlayheadRef.current(clamped);
+          const now = performance.now();
+          if (clamped > 0 && now - lastAudioHeadSaveRef.current > 800) {
+            lastAudioHeadSaveRef.current = now;
+            const pid = projectIdRef.current;
+            const tid = timelineIdRef.current;
+            if (pid && tid) saveTimelineView(pid, tid, { playhead: clamped });
+          }
+        } else {
+          lastAudioFrameRef.current = null;
+        }
+        raf = requestAnimationFrame(loop);
+      };
+      raf = requestAnimationFrame(loop);
+      return () => cancelAnimationFrame(raf);
+    }, [playing, getAudibleItem, playerRef]);
+    (0, import_react17.useEffect)(() => {
+      const player = playerRef.current;
+      if (player) restorePlayerRef.current(player);
+      return () => {
+        if (projectId && timelineId) {
+          saveTimelineView(projectId, timelineId, { playhead: playheadRef.current });
+        }
+      };
+    }, [playerRef, projectId, timelineId]);
+    (0, import_react17.useEffect)(() => {
+      paintPlayheadRef.current(playheadRef.current, true);
+    }, [px, fps, total]);
+    return {
+      playheadRef,
+      playheadLineRef,
+      toolbarTimecodeRef,
+      rulerTimecodeRef,
+      paintPlayhead,
+      setTimecodePreviewFrame,
+      playing
+    };
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/useTimelineZoomController.ts
+  init_define_import_meta_env();
+  var import_react18 = __toESM(require_react());
+
+  // third_party/openchatcut-card/src/editor/timelineZoom.ts
+  init_define_import_meta_env();
+  var clampTimelineZoom = (zoom, limits) => Math.min(limits.max, Math.max(limits.min, zoom));
+  var scaleTimelineZoom = (zoom, factor, limits) => clampTimelineZoom(zoom * factor, limits);
+  function fitTimelineZoom(viewportWidth, headerWidth, padding, totalFrames, basePixelsPerFrame, limits) {
+    const usable = viewportWidth - headerWidth - padding;
+    if (usable <= 0 || totalFrames <= 0 || basePixelsPerFrame <= 0) return null;
+    return clampTimelineZoom(usable / (totalFrames * basePixelsPerFrame), limits);
+  }
+  function anchoredTimelineScrollLeft(currentScrollLeft, pointerViewportX, headerWidth, oldPixelsPerFrame, newPixelsPerFrame) {
+    if (oldPixelsPerFrame <= 0 || newPixelsPerFrame <= 0) return currentScrollLeft;
+    const frame = (pointerViewportX + currentScrollLeft - headerWidth) / oldPixelsPerFrame;
+    return Math.max(0, frame * newPixelsPerFrame + headerWidth - pointerViewportX);
+  }
+  function defaultTimelineZoom(fps, basePixelsPerFrame, rulerLabelMinPx, limits) {
+    const zoom = rulerLabelMinPx / (12 * Math.max(1, fps) * basePixelsPerFrame);
+    return clampTimelineZoom(zoom, limits);
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/useTimelineZoomController.ts
+  var TIME_LIMITS = { min: MIN_TIME_ZOOM, max: 6 };
+  var TRACK_MIN = 0.6;
+  var TRACK_MAX = 3;
+  var TIMELINE_FIT_PADDING = 48;
+  function fittedZoom(element, totalFrames, fps) {
+    return fitTimelineZoom(
+      element.clientWidth,
+      HEADER_W,
+      TIMELINE_FIT_PADDING,
+      totalFrames,
+      PX_PER_FRAME,
+      TIME_LIMITS
+    ) ?? defaultTimelineZoom(fps, PX_PER_FRAME, RULER_LABEL_MIN_PX, TIME_LIMITS);
+  }
+  function useTimelineWheelZoom(scrollRef, zoom, setZoom, setTrackScale) {
+    const zoomRef = (0, import_react18.useRef)(zoom);
+    zoomRef.current = zoom;
+    (0, import_react18.useEffect)(() => {
+      const element = scrollRef.current;
+      if (!element) return;
+      const onWheel = (event) => {
+        if (event.ctrlKey || event.metaKey) {
+          event.preventDefault();
+          const oldZoom = zoomRef.current;
+          const next = scaleTimelineZoom(oldZoom, event.deltaY < 0 ? 1.12 : 1 / 1.12, TIME_LIMITS);
+          if (next === oldZoom) return;
+          const pointerX = event.clientX - element.getBoundingClientRect().left;
+          const nextScroll = anchoredTimelineScrollLeft(
+            element.scrollLeft,
+            pointerX,
+            HEADER_W,
+            PX_PER_FRAME * oldZoom,
+            PX_PER_FRAME * next
+          );
+          setZoom(next);
+          requestAnimationFrame(() => {
+            element.scrollLeft = nextScroll;
+          });
+          return;
+        }
+        if (!event.altKey) return;
+        event.preventDefault();
+        const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
+        setTrackScale((current2) => Math.min(TRACK_MAX, Math.max(TRACK_MIN, current2 * factor)));
+      };
+      element.addEventListener("wheel", onWheel, { passive: false });
+      return () => element.removeEventListener("wheel", onWheel);
+    }, [scrollRef, setTrackScale, setZoom]);
+  }
+  function useTimelineZoomController(options) {
+    const { scrollRef, totalFrames, fps, projectId, timelineId } = options;
+    const key = `${projectId ?? "default"}\0${timelineId ?? "default"}`;
+    const [view, setView] = (0, import_react18.useState)({ key: "", zoom: 1, trackScale: 1 });
+    const totalFramesRef = (0, import_react18.useRef)(totalFrames);
+    totalFramesRef.current = totalFrames;
+    const fpsRef = (0, import_react18.useRef)(fps);
+    fpsRef.current = fps;
+    const zoom = view.key === key ? view.zoom : 1;
+    const trackScale = view.key === key ? view.trackScale : 1;
+    const viewByKeyRef = (0, import_react18.useRef)({});
+    if (view.key) viewByKeyRef.current[view.key] = { zoom: view.zoom, trackScale: view.trackScale };
+    const pendingAutoFitRef = (0, import_react18.useRef)(null);
+    const setZoom = (0, import_react18.useCallback)((next) => {
+      setView((current2) => {
+        const base = current2.key === key ? current2 : { key, zoom: 1, trackScale: 1 };
+        const value = typeof next === "function" ? next(base.zoom) : next;
+        return value === base.zoom ? base : { ...base, zoom: value };
+      });
+    }, [key]);
+    const setTrackScale = (0, import_react18.useCallback)((next) => {
+      setView((current2) => {
+        const base = current2.key === key ? current2 : { key, zoom: 1, trackScale: 1 };
+        const value = typeof next === "function" ? next(base.trackScale) : next;
+        return value === base.trackScale ? base : { ...base, trackScale: value };
+      });
+    }, [key]);
+    (0, import_react18.useEffect)(() => {
+      const element = scrollRef.current;
+      const views = viewByKeyRef.current;
+      if (!element) return;
+      const saved = projectId && timelineId ? loadTimelineView(projectId, timelineId) : null;
+      const nextZoom = saved?.zoom ?? (totalFramesRef.current > 0 ? fittedZoom(element, totalFramesRef.current, fpsRef.current) : defaultTimelineZoom(fpsRef.current, PX_PER_FRAME, RULER_LABEL_MIN_PX, TIME_LIMITS));
+      pendingAutoFitRef.current = !saved && totalFramesRef.current <= 0 ? key : null;
+      setView({ key, zoom: nextZoom, trackScale: saved?.trackScale ?? 1 });
+      element.scrollLeft = saved?.scrollLeft ?? 0;
+      return () => {
+        if (projectId && timelineId) {
+          const previous = views[key] ?? { zoom: nextZoom, trackScale: saved?.trackScale ?? 1 };
+          saveTimelineView(projectId, timelineId, {
+            zoom: previous.zoom,
+            trackScale: previous.trackScale,
+            scrollLeft: element.scrollLeft
+          });
+        }
+      };
+    }, [key, projectId, scrollRef, timelineId]);
+    (0, import_react18.useEffect)(() => {
+      if (view.key !== key || !projectId || !timelineId) return;
+      saveTimelineView(projectId, timelineId, { zoom: view.zoom, trackScale: view.trackScale });
+    }, [key, projectId, timelineId, view]);
+    (0, import_react18.useEffect)(() => {
+      if (pendingAutoFitRef.current !== key || totalFrames <= 0) return;
+      const element = scrollRef.current;
+      if (!element) return;
+      pendingAutoFitRef.current = null;
+      setZoom(fittedZoom(element, totalFrames, fps));
+      element.scrollLeft = 0;
+    }, [fps, key, scrollRef, setZoom, totalFrames]);
+    (0, import_react18.useEffect)(() => {
+      const element = scrollRef.current;
+      if (!element || !projectId || !timelineId) return;
+      let raf = 0;
+      const saveScroll = () => {
+        raf = 0;
+        saveTimelineView(projectId, timelineId, { scrollLeft: element.scrollLeft });
+      };
+      const onScroll = () => {
+        if (!raf) raf = requestAnimationFrame(saveScroll);
+      };
+      element.addEventListener("scroll", onScroll, { passive: true });
+      return () => {
+        if (raf) cancelAnimationFrame(raf);
+        saveScroll();
+        element.removeEventListener("scroll", onScroll);
+      };
+    }, [projectId, scrollRef, timelineId]);
+    useTimelineWheelZoom(scrollRef, zoom, setZoom, setTrackScale);
+    const zoomBy = (0, import_react18.useCallback)(
+      (factor) => setZoom((current2) => scaleTimelineZoom(current2, factor, TIME_LIMITS)),
+      [setZoom]
+    );
+    const fitToView = (0, import_react18.useCallback)(() => {
+      const element = scrollRef.current;
+      if (!element || totalFrames <= 0) return;
+      pendingAutoFitRef.current = null;
+      setZoom(fittedZoom(element, totalFrames, fps));
+      element.scrollLeft = 0;
+    }, [fps, scrollRef, setZoom, totalFrames]);
+    return {
+      zoom,
+      setZoom,
+      zoomBy,
+      fitToView,
+      pixelsPerFrame: PX_PER_FRAME * zoom,
+      trackScale
+    };
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/timelineFitRange.ts
+  init_define_import_meta_env();
+  function timelineFitTotalFrames(state) {
+    const itemEnd = state.items.reduce(
+      (end, item) => Math.max(end, item.startFrame + item.durationInFrames),
+      0
+    );
+    const captionPayloads = captionTrackEntries(state).flatMap((entry) => entry.captions ? [entry.captions] : []);
+    if (state.captions && !captionPayloads.includes(state.captions)) {
+      captionPayloads.push(state.captions);
+    }
+    const captionEnd = captionPayloads.reduce((trackEnd2, captions) => {
+      const cueEnd = captionPages(captions, state.items, state.fps).reduce(
+        (end, page) => Math.max(
+          end,
+          Number.isFinite(page.end) ? Math.ceil(page.end * state.fps / 1e3) : 0
+        ),
+        0
+      );
+      return Math.max(trackEnd2, cueEnd);
+    }, 0);
+    const contentEnd = Math.max(itemEnd, captionEnd);
+    return contentEnd > 0 ? Math.max(contentEnd, state.fps) : 0;
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/timelineSeek.ts
+  init_define_import_meta_env();
+  function seekTimelineFromPointer(player, frame, paintPlayhead) {
+    player?.pause();
+    player?.seekTo(frame);
+    paintPlayhead(frame);
+  }
+  function timelineSeekFrameAtClientX(clientX, geometry) {
+    const { contentLeft, headerWidth, pixelsPerFrame, totalFrames } = geometry;
+    if (totalFrames <= 0 || pixelsPerFrame <= 0) return null;
+    const timelineX = clientX - contentLeft - headerWidth;
+    if (timelineX < 0 || timelineX >= totalFrames * pixelsPerFrame) return null;
+    return Math.min(totalFrames - 1, Math.max(0, Math.round(timelineX / pixelsPerFrame)));
+  }
+  var TIMELINE_CLICK_SLOP_PX = 4;
+  function timelineGestureHasDragged(startX, startY, clientX, clientY) {
+    return Math.max(Math.abs(clientX - startX), Math.abs(clientY - startY)) >= TIMELINE_CLICK_SLOP_PX;
+  }
+  function timelinePointerShouldSeek(button, referencePickMode, hasDragged) {
+    return button === 0 && !referencePickMode && !hasDragged;
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/useTimelineTrackMenus.ts
+  init_define_import_meta_env();
+  var import_react19 = __toESM(require_react());
+  function useTimelineTrackMenus({ state, commands, t: t2 }) {
+    const [captionMenu, setCaptionMenu] = (0, import_react19.useState)(null);
+    const [trackMenu, setTrackMenu] = (0, import_react19.useState)(null);
+    const [transitionMenu, setTransitionMenu] = (0, import_react19.useState)(null);
+    const [trackMenuReturn, setTrackMenuReturn] = (0, import_react19.useState)(null);
+    const [captionError, setCaptionError] = (0, import_react19.useState)(null);
+    const moveCaptionCue = (sourceTrackId, move) => {
+      const source = captionsOnTrack(state, sourceTrackId);
+      if (!source) return;
+      const targetTrackId = trackKind(state, move.targetTrackId) === "caption" && !state.tracks?.[move.targetTrackId]?.locked ? move.targetTrackId : sourceTrackId;
+      const sourceLane = source.sourceEntries?.find((entry) => entry.id === move.laneId);
+      const sourceCue = sourceLane?.words?.[move.index];
+      if (targetTrackId === sourceTrackId) {
+        const others = (sourceLane?.words ?? []).filter((_, index) => index !== move.index);
+        const placed2 = placeManualCueTiming(others, move.startMs, move.endMs - move.startMs);
+        if (!placed2 || sourceCue?.start === placed2.start && sourceCue.end === placed2.end) return;
+        const patch = updateManualCue(
+          source,
+          move.laneId,
+          move.index,
+          move.text,
+          placed2.start,
+          placed2.end
+        );
+        if (patch) commands.updateCaptions(patch, sourceTrackId);
+        return;
+      }
+      const target = captionsOnTrack(state, targetTrackId) ?? newManualCaptions();
+      const targetWords = promoteCaptionEntries(target, state.items).find(isManualCaptionEntry)?.words ?? [];
+      const placed = placeManualCueTiming(targetWords, move.startMs, move.endMs - move.startMs);
+      if (!placed) return;
+      const targetPatch = appendManualCueToFirstLane(target, state.items, move.text, placed.start, placed.end);
+      if (!targetPatch) return;
+      commands.batch([
+        { type: "updateCaptions", patch: removeManualCue(source, move.laneId, move.index), track: sourceTrackId },
+        { type: "setCaptions", captions: { ...target, ...targetPatch }, track: targetTrackId }
+      ], t2("\u79FB\u52A8\u5B57\u5E55"));
+    };
+    (0, import_react19.useEffect)(() => {
+      if (!captionMenu) return;
+      const close = (event) => {
+        if (!(event.target instanceof Element)) return;
+        const target = event.target;
+        if (!target.closest(".cc-caption-style-menu") && !target.closest("[data-caption-menu-trigger]")) {
+          setCaptionMenu(null);
+          setTrackMenuReturn(null);
+        }
+      };
+      document.addEventListener("pointerdown", close, true);
+      return () => document.removeEventListener("pointerdown", close, true);
+    }, [captionMenu]);
+    const [duckMenu, setDuckMenu] = (0, import_react19.useState)(null);
+    (0, import_react19.useEffect)(() => {
+      if (!duckMenu) return;
+      const close = (event) => {
+        if (!(event.target instanceof Element)) return;
+        const target = event.target;
+        if (!target.closest(".cc-duck-menu") && !target.closest("[data-duck-menu-trigger]")) {
+          setDuckMenu(null);
+          setTrackMenuReturn(null);
+        }
+      };
+      document.addEventListener("pointerdown", close, true);
+      return () => document.removeEventListener("pointerdown", close, true);
+    }, [duckMenu]);
+    const openCaptionTrackMenu = (trackId, rect, translate = false, returnMenu = null, replace = false) => {
+      setCaptionError(null);
+      setDuckMenu(null);
+      setTrackMenuReturn(returnMenu);
+      setCaptionMenu({
+        id: trackId,
+        left: replace ? Math.max(8, Math.min(rect.left, window.innerWidth - 212 - 8)) : Math.min(rect.right + 5, window.innerWidth - 350),
+        top: Math.max(8, Math.min(rect.top, window.innerHeight - 430)),
+        translate
+      });
+    };
+    const openDuckTrackMenu = (trackId, rect, returnMenu = null, replace = false) => {
+      setCaptionMenu(null);
+      setTrackMenuReturn(returnMenu);
+      setDuckMenu({
+        id: trackId,
+        left: replace ? Math.max(8, Math.min(rect.left, window.innerWidth - 160 - 8)) : Math.min(rect.right + 5, window.innerWidth - 226),
+        top: Math.max(8, Math.min(rect.top, window.innerHeight - 310))
+      });
+    };
+    const closeTrackDrillMenu = () => {
+      setCaptionMenu(null);
+      setDuckMenu(null);
+      setTrackMenuReturn(null);
+    };
+    const backFromTrackDrillMenu = () => {
+      setCaptionMenu(null);
+      setDuckMenu(null);
+      if (trackMenuReturn) setTrackMenu(trackMenuReturn);
+      setTrackMenuReturn(null);
+    };
+    return {
+      captionMenu,
+      setCaptionMenu,
+      trackMenu,
+      setTrackMenu,
+      transitionMenu,
+      setTransitionMenu,
+      captionError,
+      setCaptionError,
+      duckMenu,
+      setDuckMenu,
+      moveCaptionCue,
+      openCaptionTrackMenu,
+      openDuckTrackMenu,
+      closeTrackDrillMenu,
+      backFromTrackDrillMenu
+    };
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/useTimelineMediaActions.ts
+  init_define_import_meta_env();
+  var import_react20 = __toESM(require_react());
+
+  // third_party/openchatcut-card/stubs/media/clipExport.ts
+  init_define_import_meta_env();
+  var bakeClipToVideo = (..._args) => void 0;
+  var exportClipMov = (..._args) => void 0;
+
+  // third_party/openchatcut-card/stubs/media/upload.ts
+  init_define_import_meta_env();
+  var importMedia = (..._args) => void 0;
+
+  // third_party/openchatcut-card/stubs/media/mediaAssetRelink.ts
+  init_define_import_meta_env();
+  var mediaAssetRelinkPatch = (..._args) => void 0;
+
+  // third_party/openchatcut-card/src/components/timeline/libraryDropActions.ts
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/src/components/timeline/libraryDropIsolation.ts
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/stubs/audio/isolateVoice.ts
+  init_define_import_meta_env();
+  var isIsolateAudioFxId = (..._args) => void 0;
+  var isolateVoiceOnSrc = (..._args) => void 0;
+  var strengthFromAudioFxId = (..._args) => void 0;
+
+  // third_party/openchatcut-card/src/components/timeline/libraryDropIsolation.ts
+  async function applyLibraryDropIsolation(item, strength, context, isolate = isolateVoiceOnSrc) {
+    const snapshot = captureTimelineItemSource(item, context.getAssets());
+    const result = await isolate(snapshot.src, strength, {
+      force: true,
+      sourceRevision: snapshot.sourceRevision
+    });
+    const currentItem = context.getState().items.find((candidate) => candidate.id === snapshot.itemId);
+    const validation = validateTimelineItemSourceResult(
+      snapshot,
+      currentItem,
+      context.getAssets(),
+      result.sourceRevision
+    );
+    if (validation.status === "stale") return validation;
+    context.setItemDenoise(snapshot.itemId, result.path, result.strength);
+    return {
+      status: "committed",
+      itemId: snapshot.itemId,
+      denoisedSrc: result.path,
+      strength: result.strength,
+      sourceRevision: result.sourceRevision
+    };
+  }
+
+  // third_party/openchatcut-card/stubs/library/pluginResources.ts
+  init_define_import_meta_env();
+  var asPluginTpl = (..._args) => void 0;
+  var asPluginZoom = (..._args) => void 0;
+
+  // third_party/openchatcut-card/src/plugins/types.ts
+  init_define_import_meta_env();
+  var PLUGIN_LIMITS = {
+    maxItems: 64,
+    maxFragBytes: 64 * 1024,
+    maxCodeBytes: 256 * 1024,
+    maxCubeBytes: 2 * 1024 * 1024,
+    maxProps: 12,
+    minEnvelopePoints: 2,
+    maxEnvelopePoints: 120,
+    /** Upper limit of envelope value range (>1 allows overshoot bounce curve) */
+    maxEnvelopeValue: 1.5,
+    maxNameLen: 60,
+    maxDescLen: 500,
+    /** Upper limit of preview image (data URL inline, keep package file self-contained) */
+    maxThumbBytes: 128 * 1024
+  };
+  function isPluginAssetId(id2) {
+    return id2.startsWith("plugin:");
+  }
+
+  // third_party/openchatcut-card/stubs/gl/customTransitions.ts
+  init_define_import_meta_env();
+  var customTransitionUniforms = (..._args) => void 0;
+  var getCustomTransition = (..._args) => void 0;
+
+  // third_party/openchatcut-card/stubs/editor/initial.ts
+  init_define_import_meta_env();
+  var TEMPLATES = [];
+
+  // third_party/openchatcut-card/src/ui/appToast.ts
+  init_define_import_meta_env();
+  var listeners = /* @__PURE__ */ new Set();
+  function showAppToast(msg, opts) {
+    const toast = {
+      msg,
+      error: opts?.error,
+      ms: opts?.ms ?? (opts?.error ? 6e3 : 3200)
+    };
+    for (const l of listeners) l(toast);
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/libraryDropActions.ts
+  function applyLibraryToClip({ state, commands, notice, getState, getAssets }, payload, item) {
+    const visual2 = item.kind !== "audio";
+    if (payload.kind === "fx" || payload.kind === "lut") {
+      if (item.kind !== "video" && item.kind !== "image") {
+        notice(t("{kind}\u53EA\u80FD\u7528\u5728\u89C6\u9891 / \u56FE\u7247\u7247\u6BB5\u4E0A\uFF08GIF/MG \u4E0D\u8D70 GL \u7279\u6548\u7BA1\u7EBF\uFF09", { kind: payload.kind === "lut" ? "LUT" : t("\u7279\u6548") }));
+        return false;
+      }
+      if (!(payload.id in ALL_FX)) return false;
+      const prev = item.effects ?? [];
+      const next = [
+        ...prev.filter((e) => e.assetId !== payload.id),
+        { id: `fx_${payload.id}`, assetId: payload.id, overrides: {} }
+      ];
+      commands.setItemEffects(item.id, next, serializableDefsFor(next));
+      commands.selectItem(item.id);
+      return true;
+    }
+    if (payload.kind === "zoom") {
+      if (!visual2) {
+        notice(t("\u7F29\u653E\u53EA\u80FD\u7528\u5728\u753B\u9762\u7247\u6BB5\u4E0A"));
+        return false;
+      }
+      const pluginZoom = payload.data ? asPluginZoom(payload.data) : null;
+      commands.setItemZoom(item.id, pluginZoom ?? { shape: payload.id, magnification: 1.5, envelope: void 0, label: void 0 });
+      commands.selectItem(item.id);
+      return true;
+    }
+    if (payload.kind === "audio-fx") {
+      if (item.kind !== "video" && item.kind !== "audio") {
+        notice(t("\u4EBA\u58F0\u9694\u79BB\u53EA\u80FD\u7528\u5728\u89C6\u9891 / \u97F3\u9891\u7247\u6BB5\u4E0A"));
+        return false;
+      }
+      if (!item.src?.startsWith("/media/uploads/")) {
+        notice(t("\u9700\u5148\u4E0A\u4F20\u5230\u5A92\u4F53\u6C60\uFF08/media/uploads\uFF09"));
+        return false;
+      }
+      if (!isIsolateAudioFxId(payload.id)) {
+        notice(t("\u672A\u77E5\u97F3\u9891\u6548\u679C\uFF1A{id}", { id: payload.id }));
+        return false;
+      }
+      const strength = strengthFromAudioFxId(payload.id);
+      commands.selectItem(item.id);
+      showAppToast(t("\u4EBA\u58F0\u9694\u79BB\u5904\u7406\u4E2D\u2026"), { ms: 6e4 });
+      void applyLibraryDropIsolation(item, strength, {
+        getState,
+        getAssets,
+        setItemDenoise: (itemId, denoisedSrc, denoiseStrength) => {
+          commands.setItemDenoise(itemId, denoisedSrc, denoiseStrength);
+        }
+      }).then((result) => {
+        if (result.status === "stale") {
+          const msg = t("\u6E90\u7D20\u6750\u5DF2\u53D8\u5316\uFF0C\u65E7\u7684\u4EBA\u58F0\u9694\u79BB\u7ED3\u679C\u5DF2\u4E22\u5F03\u3002\u8BF7\u91CD\u8BD5\u3002");
+          showAppToast(msg, { error: true });
+          notice(msg);
+          return;
+        }
+        showAppToast(t("\u4EBA\u58F0\u9694\u79BB\u5DF2\u5E94\u7528"));
+      }).catch((err) => {
+        const msg = err instanceof Error ? err.message : t("\u4EBA\u58F0\u9694\u79BB\u5931\u8D25");
+        showAppToast(msg, { error: true });
+        notice(msg);
+      });
+      return true;
+    }
+    if (payload.kind === "transition") {
+      const prior = state.items.find((x) => x.id !== item.id && x.track === item.track && Math.abs(x.startFrame + x.durationInFrames - item.startFrame) <= 2);
+      if (!prior) {
+        notice(t("\u8F6C\u573A\u6302\u5728\u4E24\u6BB5\u7684\u63A5\u7F1D\u4E0A\uFF1A\u8BF7\u62D6\u5230\u300C\u540E\u4E00\u4E2A\u300D\u7247\u6BB5\uFF0C\u5B83\u524D\u9762\u8981\u6709\u76F8\u90BB\u540C\u8F68\u7247\u6BB5"));
+        return false;
+      }
+      const glCapable = (k) => k === "video" || k === "image";
+      const isPlugin = isPluginAssetId(payload.id);
+      const displayName = isPlugin ? payload.name : t(TRANSITION_LABELS[payload.id] ?? payload.id);
+      if (!CSS_TRANSITION_TYPES.has(payload.id) && !(glCapable(prior.kind) && glCapable(item.kind))) {
+        notice(t("\u300C{name}\u300D\u53EA\u5728\u89C6\u9891/\u56FE\u7247\u7247\u6BB5\u95F4\u6709\u5B8C\u6574\u6548\u679C\uFF0CMG/\u6587\u5B57\u7B49\u7247\u6BB5\u4E0A\u4F1A\u663E\u793A\u4E3A\u53E0\u5316", { name: displayName }));
+      }
+      if (isPlugin) {
+        const def = getCustomTransition(payload.id);
+        if (!def) {
+          notice(t("\u63D2\u4EF6\u8F6C\u573A\u300C{name}\u300D\u672A\u5B89\u88C5\u6216\u5DF2\u5378\u8F7D", { name: payload.name }));
+          return false;
+        }
+        commands.addTransition(item.id, "custom-shader", void 0, { frag: def.frag, uniforms: customTransitionUniforms(def), label: def.label });
+      } else {
+        commands.addTransition(item.id, payload.id);
+      }
+      commands.selectItem(item.id);
+      return true;
+    }
+    return false;
+  }
+  function applyLibraryToTrack({ state, commands }, payload, trackId, startFrame, ripple, overwrite = false) {
+    const trackIds = timelineTrackIds(state);
+    if (payload.kind === "sound") {
+      if (trackKind(state, trackId) !== "audio") {
+        const audioTrack = trackIds.find((t2) => trackKind(state, t2) === "audio") ?? defaultTrackId(state, "audio");
+        if (!audioTrack) return false;
+        trackId = audioTrack;
+      }
+      const dur = Math.max(1, Math.round((payload.seconds ?? 1) * state.fps));
+      commands.addAudio(
+        {
+          id: `sfx_${payload.id}`,
+          name: payload.name,
+          category: "sfx",
+          src: payload.src ?? `/sound-effects/${payload.id}.mp3`,
+          durationInFrames: dur
+        },
+        { track: trackId, startFrame, ripple, overwrite }
+      );
+      return true;
+    }
+    if (payload.kind === "template") {
+      const tpl = TEMPLATES.find((t3) => t3.id === payload.id) ?? (payload.data ? asPluginTpl(payload.data) : null);
+      if (!tpl) return false;
+      let t2 = trackId;
+      if (trackKind(state, t2) !== "video") {
+        t2 = trackIds.find((id2) => trackKind(state, id2) === "video") ?? defaultTrackId(state, "video") ?? trackId;
+      }
+      commands.addMotionGraphic(tpl, { track: t2, startFrame, ripple, overwrite });
+      return true;
+    }
+    return false;
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/useTimelineMediaActions.ts
+  function useTimelineMediaActions({
+    state,
+    commands,
+    liveStateRef,
+    onDropExternalFiles,
+    placeMode,
+    t: t2
+  }) {
+    const relinkInputRef = (0, import_react20.useRef)(null);
+    const relinkItemRef = (0, import_react20.useRef)(null);
+    const trackInsertInputRef = (0, import_react20.useRef)(null);
+    const trackInsertTargetRef = (0, import_react20.useRef)(null);
+    const [clipJob, setClipJob] = (0, import_react20.useState)(null);
+    const [libDropTarget, setLibDropTarget] = (0, import_react20.useState)(null);
+    const beginRelink = (item) => {
+      relinkItemRef.current = item;
+      requestAnimationFrame(() => relinkInputRef.current?.click());
+    };
+    const relinkFile = async (files) => {
+      const file = files?.[0];
+      const item = relinkItemRef.current;
+      relinkItemRef.current = null;
+      if (relinkInputRef.current) relinkInputRef.current.value = "";
+      if (!file || !item) return;
+      const liveState = liveStateRef.current;
+      const liveItem = liveState.items.find((candidate) => candidate.id === item.id);
+      if (!liveItem) return;
+      try {
+        if (liveState.tracks?.[liveItem.track]?.locked) throw new Error(t2("\u8F68\u9053\u5DF2\u9501\u5B9A"));
+        const relinkKind = kindOf(file);
+        if (relinkKind !== liveItem.kind) throw new Error(t2("\u8BF7\u91CD\u65B0\u9009\u62E9\u540C\u7C7B\u578B\u6587\u4EF6"));
+        const media = await importMedia(file, state.fps);
+        const liveAssets = liveState.assets ?? [];
+        const poolAssetId = timelineItemAssetId(liveItem, liveAssets);
+        const result = poolAssetId ? commands.relinkMediaAsset(poolAssetId, mediaAssetRelinkPatch(media)) : commands.relinkTimelineItem(liveItem.id, mediaAssetRelinkPatch(media));
+        if (!result.changed) throw new Error(t2("\u91CD\u65B0\u94FE\u63A5\u6587\u4EF6\u5931\u8D25"));
+        const msg = t2("\u5DF2\u91CD\u65B0\u94FE\u63A5\u6587\u4EF6");
+        setClipJob({ msg });
+        window.setTimeout(() => setClipJob((current2) => current2?.msg === msg && !current2.error ? null : current2), 5e3);
+      } catch (error) {
+        setClipJob({ msg: error instanceof Error ? error.message : t2("\u91CD\u65B0\u94FE\u63A5\u6587\u4EF6\u5931\u8D25"), error: true });
+      }
+    };
+    const beginTrackInsert = (trackId, frame) => {
+      const input = trackInsertInputRef.current;
+      if (!input || !onDropExternalFiles) return;
+      const kind = trackKind(state, trackId);
+      input.accept = kind === "audio" ? "audio/*" : kind === "caption" ? ".srt,.vtt,.txt,text/plain" : "video/*,image/*,.gif,.svg";
+      trackInsertTargetRef.current = { trackId, frame };
+      requestAnimationFrame(() => input.click());
+    };
+    const insertTrackFiles = (files) => {
+      const target = trackInsertTargetRef.current;
+      trackInsertTargetRef.current = null;
+      if (trackInsertInputRef.current) trackInsertInputRef.current.value = "";
+      if (!target || !files?.length || !onDropExternalFiles) return;
+      onDropExternalFiles(Array.from(files), target.trackId, target.frame);
+    };
+    const exportMg = async (item) => {
+      setClipJob({ msg: t2("\u5BFC\u51FA MG \u52A8\u753B\u4E2D\uFF08ProRes 4444\uFF09\u2026") });
+      try {
+        await exportClipMov(state, item);
+        setClipJob(null);
+      } catch (error) {
+        setClipJob({ msg: error instanceof Error ? error.message : t2("\u5BFC\u51FA\u5931\u8D25"), error: true });
+      }
+    };
+    const convertToVideo = async (item) => {
+      setClipJob({ msg: t2("\u8F6C\u4E3A\u89C6\u9891\u4E2D\u2026") });
+      try {
+        const src = await bakeClipToVideo(state, item);
+        commands.replaceItemMedia(item.id, src);
+        setClipJob(null);
+      } catch (error) {
+        setClipJob({ msg: error instanceof Error ? error.message : t2("\u8F6C\u6362\u5931\u8D25"), error: true });
+      }
+    };
+    const dropNotice = (msg) => {
+      setClipJob({ msg });
+      window.setTimeout(() => setClipJob((current2) => current2 && current2.msg === msg && !current2.error ? null : current2), 3e3);
+    };
+    const dropContext = {
+      state,
+      commands,
+      notice: dropNotice,
+      getState: () => liveStateRef.current,
+      getAssets: () => liveStateRef.current.assets ?? []
+    };
+    const applyLibraryToClip2 = (payload, item) => applyLibraryToClip(dropContext, payload, item);
+    const applyLibraryToTrack2 = (payload, trackId, startFrame) => applyLibraryToTrack(dropContext, payload, trackId, startFrame, placeMode === "insert", placeMode === "overwrite");
+    return {
+      relinkInputRef,
+      trackInsertInputRef,
+      clipJob,
+      setClipJob,
+      libDropTarget,
+      setLibDropTarget,
+      beginRelink,
+      relinkFile,
+      beginTrackInsert,
+      insertTrackFiles,
+      exportMg,
+      convertToVideo,
+      applyLibraryToClip: applyLibraryToClip2,
+      applyLibraryToTrack: applyLibraryToTrack2
+    };
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/useTimelineController.ts
+  function useTimelineController({
+    state,
+    commands,
+    playerRef,
+    projectId,
+    onRecordVoiceover,
+    shortcutApiRef,
+    onReviewItem,
+    onSlipPreview,
+    onHoverPreviewFrameChange,
+    selectedCaptions = [],
+    onSelectCaption = () => {
+    },
+    onMarqueeCaptionSelect = () => {
+    },
+    onDropExternalFiles,
+    museLanes: museLanes2 = [],
+    museRowHeight
+  }) {
+    const t2 = useT();
+    const locale = getLocale();
+    const total = (0, import_react21.useMemo)(() => timelineFitTotalFrames(state), [state]);
+    const empty = total === 0;
+    const liveStateRef = (0, import_react21.useRef)(state);
+    liveStateRef.current = state;
+    const trackIds = timelineTrackIds(state);
+    const indexes = (0, import_react21.useMemo)(
+      () => buildTimelineIndexes(state),
+      [state]
+    );
+    const innerRef = (0, import_react21.useRef)(null);
+    const scrollRef = (0, import_react21.useRef)(null);
+    const seekGestureRef = (0, import_react21.useRef)(null);
+    const [hoverPreviewFrame, setHoverPreviewFrame] = (0, import_react21.useState)(null);
+    const hoverPreviewFrameRef = (0, import_react21.useRef)(null);
+    const [captionSelectionMovePreview, setCaptionSelectionMovePreview] = (0, import_react21.useState)(null);
+    const captionClipboardRef = (0, import_react21.useRef)(null);
+    const timelineId = state.id;
+    const commitTimelineSelectionMove = (0, import_react21.useCallback)((itemIds, captionSelections, deltaFrames) => {
+      setCaptionSelectionMovePreview(null);
+      if (!deltaFrames) return;
+      const current2 = liveStateRef.current;
+      const next = moveTimelineSelectionByDelta(current2, itemIds, captionSelections, deltaFrames);
+      if (next !== current2) commands.applyState(next);
+    }, [commands]);
+    const { zoom, setZoom, zoomBy, fitToView, pixelsPerFrame: px, trackScale } = useTimelineZoomController({ scrollRef, totalFrames: total, fps: state.fps, projectId, timelineId });
+    const metaOf = (id2) => {
+      const kind = trackKind(state, id2);
+      const color = kind === "caption" ? theme.trackCaption : kind === "video" ? theme.trackVideo : trackAlias(state, id2) === "A1" ? theme.trackAudioA1 : theme.trackAudioA2;
+      return { kind, color };
+    };
+    const getAudibleItem = (0, import_react21.useCallback)((playheadFrame) => {
+      const s = liveStateRef.current;
+      const audible2 = s.items.find(
+        (it) => it.kind === "audio" && !!it.src && (it.volume ?? 1) > 0 && playheadFrame >= it.startFrame && playheadFrame < it.startFrame + it.durationInFrames && !s.tracks?.[it.track]?.muted && !s.tracks?.[it.track]?.hidden
+      );
+      if (!audible2) return null;
+      return {
+        startFrame: audible2.startFrame,
+        playbackRate: audible2.playbackRate ?? 1,
+        srcInFrame: audible2.srcInFrame ?? 0,
+        src: audible2.src
+      };
+    }, []);
+    const {
+      playheadRef,
+      playheadLineRef,
+      toolbarTimecodeRef,
+      rulerTimecodeRef,
+      paintPlayhead,
+      setTimecodePreviewFrame,
+      playing
+    } = usePlayheadPaint({ playerRef, projectId, timelineId, fps: state.fps, total, px, getAudibleItem });
+    const [editMode, setEditMode] = usePersistedState("cc.editMode", "selection");
+    const [placeMode, setPlaceMode] = usePersistedState("cc.placeMode", "overwrite");
+    const [snapping, setSnapping] = usePersistedState("cc.snapping", true);
+    const textClipCount = state.items.filter((item) => item.kind === "text" || item.kind === "motion-graphic").length;
+    const captionsVisible = state.captionsHidden === true ? false : state.captionsHidden === false ? true : captionTrackEntries(state).some((entry) => entry.captions?.enabled) || textClipCount > 0;
+    const {
+      captionMenu,
+      setCaptionMenu,
+      trackMenu,
+      setTrackMenu,
+      transitionMenu,
+      setTransitionMenu,
+      captionError,
+      setCaptionError,
+      duckMenu,
+      setDuckMenu,
+      moveCaptionCue,
+      openCaptionTrackMenu,
+      openDuckTrackMenu,
+      closeTrackDrillMenu,
+      backFromTrackDrillMenu
+    } = useTimelineTrackMenus({ state, commands, t: t2 });
+    const recorder = useRecorder(onRecordVoiceover ?? (() => {
+    }));
+    const toggleCaptions = (trackId) => {
+      const current2 = captionsOnTrack(state, trackId);
+      if (current2) {
+        commands.updateCaptions({ enabled: !current2.enabled }, trackId);
+        return;
+      }
+      const captions = captionsForTrack(state, trackId);
+      commands.setCaptions(captions ?? newManualCaptions(), trackId);
+    };
+    const pickMode = useSelectionRefMode();
+    const selectionInMarquee = (left, top, right, bottom) => {
+      const f0 = frameFromClientX(left);
+      const f1 = frameFromClientX(right);
+      const lo = Math.min(f0, f1);
+      const hi = Math.max(f0, f1);
+      const r = innerRef.current?.getBoundingClientRect();
+      if (!r) return { itemIds: [], captionSelections: [] };
+      const hitTracks = /* @__PURE__ */ new Set();
+      let y = r.top + RULER_H;
+      for (const t3 of trackIds) {
+        const h = rowHeightOf(t3);
+        if (bottom >= y && top <= y + h) hitTracks.add(t3);
+        y += h + laneHeightAfter(t3);
+      }
+      const itemIds = state.items.filter((it) => {
+        if (!hitTracks.has(it.track)) return false;
+        if (state.tracks?.[it.track]?.locked) return false;
+        const end = it.startFrame + it.durationInFrames;
+        return end > lo && it.startFrame < hi;
+      }).map((it) => it.id);
+      const captionSelections = [...hitTracks].flatMap((trackId) => {
+        if (trackKind(state, trackId) !== "caption" || state.tracks?.[trackId]?.locked) return [];
+        const captions = captionsOnTrack(state, trackId);
+        return captions ? captionSelectionsInFrameRange(trackId, captions, state.items, state.fps, lo, hi) : [];
+      });
+      return { itemIds, captionSelections };
+    };
+    const [ctxMenu, setCtxMenu] = (0, import_react21.useState)(null);
+    const [fxClip, setFxClip] = (0, import_react21.useState)(null);
+    const addSelectionToChat = (selection) => {
+      const references = [
+        ...selection.items.map((item) => itemRef(item, state)),
+        ...selection.captions.flatMap((captionSelection) => {
+          const resolved = resolveCaptionSelection(state, captionSelection);
+          if (!resolved) return [];
+          const cue = resolved.target.cue;
+          const startFrame = Math.max(0, Math.round(cue.start * state.fps / 1e3));
+          const endFrame = Math.max(startFrame + 1, Math.round(cue.end * state.fps / 1e3));
+          const base = timerangeRef(startFrame, endFrame, state, { trackId: resolved.trackId });
+          return [{ ...base, id: `caption:${captionSelectionKey(captionSelection) ?? base.id}`, name: `\u5B57\u5E55\uFF1A${cue.text}` }];
+        })
+      ];
+      for (const reference of references) emitSelectionRef(reference);
+      requestAnimationFrame(() => document.querySelector("[data-cc-chat-composer]")?.focus());
+    };
+    const [viewport, setViewport] = (0, import_react21.useState)({ scrollLeft: 0, clientWidth: 0 });
+    const innerW = Math.max(HEADER_W + total * px + 240, viewport.clientWidth);
+    (0, import_react21.useLayoutEffect)(() => {
+      const el = scrollRef.current;
+      if (!el) return;
+      let raf = 0;
+      const measure2 = () => {
+        raf = 0;
+        const next = { scrollLeft: el.scrollLeft, clientWidth: el.clientWidth };
+        setViewport((current2) => current2.scrollLeft === next.scrollLeft && current2.clientWidth === next.clientWidth ? current2 : next);
+      };
+      const schedule = () => {
+        if (!raf) raf = requestAnimationFrame(measure2);
+      };
+      measure2();
+      const ro = new ResizeObserver(schedule);
+      ro.observe(el);
+      el.addEventListener("scroll", schedule, { passive: true });
+      return () => {
+        if (raf) cancelAnimationFrame(raf);
+        ro.disconnect();
+        el.removeEventListener("scroll", schedule);
+      };
+    }, []);
+    const visibleWindow = (0, import_react21.useMemo)(
+      () => timelineFrameWindow(viewport.scrollLeft, viewport.clientWidth, px),
+      [px, viewport.clientWidth, viewport.scrollLeft]
+    );
+    const rowHeightOf = (id2) => {
+      const fixed = museRowHeight?.(id2);
+      if (fixed !== void 0) return fixed;
+      return Math.max(MIN_ROW, Math.min(MAX_ROW * trackScale, TRACK_ROW * trackScale));
+    };
+    const laneHeightAfter = (id2) => museLanes2.reduce((sum, lane) => sum + (lane.after === id2 ? lane.height : 0), 0);
+    const tracksHeight = trackIds.reduce((sum, id2) => sum + rowHeightOf(id2) + laneHeightAfter(id2), 0);
+    const majorSec = rulerMajorSeconds(px, state.fps);
+    const majorFrames = Math.max(1, Math.round(majorSec * state.fps));
+    const minorDivs = rulerMinorCount(majorSec) + 1;
+    const minorFrames = Math.max(1, Math.round(majorFrames / minorDivs));
+    const minorTicksPerMajor = Math.max(1, Math.round(majorFrames / minorFrames) - 1);
+    const rulerSpanFrames = Math.max(total, Math.ceil((innerW - HEADER_W) / Math.max(px, 1e-3)));
+    const frameFromClientX = (clientX) => {
+      const r = innerRef.current?.getBoundingClientRect();
+      if (!r) return 0;
+      return Math.max(0, Math.round((clientX - r.left - HEADER_W) / px));
+    };
+    const trackFromClientY = (clientY) => {
+      const r = innerRef.current?.getBoundingClientRect();
+      if (!r) return defaultTrackId(state, "video") ?? defaultTrackId(state, "audio") ?? "";
+      let y = clientY - r.top - RULER_H;
+      for (const t3 of trackIds) {
+        y -= rowHeightOf(t3) + laneHeightAfter(t3);
+        if (y < 0) return t3;
+      }
+      return trackIds[trackIds.length - 1] ?? "";
+    };
+    const copyCaptionSelections = (selections = selectedCaptions) => {
+      const clipboard = createCaptionTimelineClipboard(selections.flatMap((selection) => {
+        const cue = resolveCaptionSelection(state, selection)?.target.cue;
+        return cue ? [{ text: cue.text, start: cue.start, end: cue.end }] : [];
+      }));
+      if (!clipboard) return false;
+      captionClipboardRef.current = clipboard;
+      return true;
+    };
+    const pasteCaptionClipboard = () => {
+      const captions = createCaptionTrackFromClipboard(
+        captionClipboardRef.current,
+        playheadRef.current * 1e3 / state.fps
+      );
+      if (!captions) return false;
+      const trackId = `track_${crypto.randomUUID()}`;
+      commands.batch([
+        { type: "track.create", track: { id: trackId, kind: "caption", name: t2("\u590D\u5236\u5B57\u5E55") } },
+        { type: "setCaptions", captions, track: trackId }
+      ], t2("\u7C98\u8D34\u5B57\u5E55"));
+      return true;
+    };
+    const pointer = useTimelinePointer({
+      state,
+      commands,
+      editMode,
+      snapping,
+      pickMode,
+      px,
+      playheadRef,
+      scrollRef,
+      frameFromClientX,
+      trackFromClientY,
+      selectionInMarquee,
+      selectedCaptions,
+      onMarqueeCaptionSelect,
+      isOverChatComposer: (clientX, clientY) => {
+        const composer = document.querySelector("[data-cc-chat-composer]");
+        return composer ? isTimelineDragOverChat(clientX, clientY, composer.getBoundingClientRect()) : false;
+      },
+      onDropSelectionToChat: (selection) => {
+        const itemsById = new Map(state.items.map((item) => [item.id, item]));
+        addSelectionToChat({
+          items: selection.itemIds.flatMap((id2) => {
+            const item = itemsById.get(id2);
+            return item ? [item] : [];
+          }),
+          captions: selection.captionSelections
+        });
+      }
+    });
+    const { drag, marquee, pickDrag, startPick, onPointerMove, onPointerUp, onPointerCancel } = pointer;
+    const activeSelectionMovePreview = captionSelectionMovePreview ?? (drag?.mode === "move" && pointer.dragSelection.captionSelections.length > 0 ? {
+      itemIds: pointer.dragSelection.itemIds,
+      captionSelections: pointer.dragSelection.captionSelections,
+      deltaFrames: drag.deltaF
+    } : null);
+    const activeSlipPreview = (0, import_react21.useMemo)(
+      () => drag?.mode === "slip" ? slipPreview(state, drag.id, drag.deltaF) : null,
+      [drag, state]
+    );
+    (0, import_react21.useEffect)(() => {
+      onSlipPreview?.(activeSlipPreview);
+    }, [activeSlipPreview, onSlipPreview]);
+    (0, import_react21.useEffect)(() => () => onSlipPreview?.(null), [onSlipPreview]);
+    const {
+      relinkInputRef,
+      trackInsertInputRef,
+      clipJob,
+      setClipJob,
+      libDropTarget,
+      setLibDropTarget,
+      beginRelink,
+      relinkFile,
+      beginTrackInsert,
+      insertTrackFiles,
+      exportMg,
+      convertToVideo,
+      applyLibraryToClip: applyLibraryToClip2,
+      applyLibraryToTrack: applyLibraryToTrack2
+    } = useTimelineMediaActions({
+      state,
+      commands,
+      liveStateRef,
+      onDropExternalFiles,
+      placeMode,
+      t: t2
+    });
+    const seekPointerFrame = (frame) => {
+      const clamped = Math.max(0, Math.min(frame, total - 1));
+      seekTimelineFromPointer(playerRef.current, clamped, paintPlayhead);
+    };
+    const seekTo = (clientX) => {
+      seekPointerFrame(frameFromClientX(clientX));
+    };
+    const seekFrame = (f) => {
+      const c = Math.max(0, Math.min(f, total - 1));
+      playerRef.current?.seekTo(c);
+      paintPlayhead(c);
+    };
+    const frameAtClientX = (clientX) => {
+      const rect = innerRef.current?.getBoundingClientRect();
+      if (!rect) return null;
+      return timelineSeekFrameAtClientX(clientX, {
+        contentLeft: rect.left,
+        headerWidth: HEADER_W,
+        pixelsPerFrame: px,
+        totalFrames: total
+      });
+    };
+    const clearHoverPreview = () => {
+      if (hoverPreviewFrameRef.current === null) return;
+      hoverPreviewFrameRef.current = null;
+      setHoverPreviewFrame(null);
+      setTimecodePreviewFrame(null);
+      onHoverPreviewFrameChange?.(null);
+    };
+    const clearHoverPreviewRef = (0, import_react21.useRef)(clearHoverPreview);
+    clearHoverPreviewRef.current = clearHoverPreview;
+    const updateHoverPreview = (event) => {
+      if (playing || event.buttons !== 0 || drag || marquee || pickDrag) {
+        clearHoverPreview();
+        return;
+      }
+      const frame = frameAtClientX(event.clientX);
+      if (frame === hoverPreviewFrameRef.current) return;
+      hoverPreviewFrameRef.current = frame;
+      setHoverPreviewFrame(frame);
+      setTimecodePreviewFrame(frame);
+      onHoverPreviewFrameChange?.(frame);
+    };
+    (0, import_react21.useEffect)(() => {
+      if (playing || drag || marquee || pickDrag) clearHoverPreviewRef.current();
+    }, [playing, drag, marquee, pickDrag]);
+    const startSeekGesture = (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target?.closest("[data-timeline-track-lane], .cc-caption-track-lane")) return;
+      seekGestureRef.current = {
+        pointerId: event.pointerId,
+        button: event.button,
+        startX: event.clientX,
+        startY: event.clientY,
+        dragged: false
+      };
+    };
+    const updateSeekGesture = (event) => {
+      const gesture = seekGestureRef.current;
+      if (!gesture || gesture.pointerId !== event.pointerId || gesture.dragged) return;
+      gesture.dragged = timelineGestureHasDragged(
+        gesture.startX,
+        gesture.startY,
+        event.clientX,
+        event.clientY
+      );
+    };
+    const finishSeekGesture = (event) => {
+      const gesture = seekGestureRef.current;
+      if (!gesture || gesture.pointerId !== event.pointerId) return;
+      seekGestureRef.current = null;
+      if (!timelinePointerShouldSeek(gesture.button, pickMode, gesture.dragged)) return;
+      const frame = frameAtClientX(event.clientX);
+      if (frame !== null) seekPointerFrame(frame);
+    };
+    (0, import_react21.useEffect)(() => () => onHoverPreviewFrameChange?.(null), [onHoverPreviewFrameChange]);
+    const bladeSelected = () => {
+      if (state.selectedId) commands.splitItem(state.selectedId, playheadRef.current);
+    };
+    const [editMarker, setEditMarker] = (0, import_react21.useState)(null);
+    const markers = state.markers ?? [];
+    const { zoneIn, zoneOut } = useTimelineShortcuts({
+      shortcutApiRef,
+      state,
+      commands,
+      playerRef,
+      playheadRef,
+      total,
+      seekFrame,
+      paintPlayhead,
+      setEditMode,
+      setSnapping,
+      fitToView,
+      zoomBy,
+      bladeSelected,
+      setEditMarker,
+      fxClip,
+      setFxClip,
+      copySelectedCaptions: copyCaptionSelections,
+      pasteCaptionClipboard
+    });
+    const editing = markers.find((m) => m.id === editMarker) ?? null;
+    const selectedIds = selectedIdsOf(state);
+    const pinnedItemIds = (0, import_react21.useMemo)(() => timelinePinnedItemIds(
+      selectedIds,
+      [drag?.id, pointer.penDrag?.itemId, ctxMenu?.id, libDropTarget, pickDrag?.item?.id],
+      state.transitions ?? []
+    ), [
+      ctxMenu?.id,
+      drag?.id,
+      libDropTarget,
+      pickDrag?.item?.id,
+      pointer.penDrag?.itemId,
+      selectedIds,
+      state.transitions
+    ]);
+    return {
+      state,
+      commands,
+      playerRef,
+      onRecordVoiceover,
+      onReviewItem,
+      onDropExternalFiles,
+      selectedCaptions,
+      onSelectCaption,
+      onMarqueeCaptionSelect,
+      t: t2,
+      locale,
+      total,
+      empty,
+      trackIds,
+      indexes,
+      innerRef,
+      scrollRef,
+      relinkInputRef,
+      trackInsertInputRef,
+      seekGestureRef,
+      hoverPreviewFrame,
+      captionSelectionMovePreview,
+      setCaptionSelectionMovePreview,
+      commitTimelineSelectionMove,
+      zoom,
+      setZoom,
+      px,
+      trackScale,
+      metaOf,
+      playheadRef,
+      playheadLineRef,
+      toolbarTimecodeRef,
+      rulerTimecodeRef,
+      paintPlayhead,
+      playing,
+      editMode,
+      placeMode,
+      setPlaceMode,
+      snapping,
+      captionsVisible,
+      captionMenu,
+      setCaptionMenu,
+      trackMenu,
+      setTrackMenu,
+      transitionMenu,
+      setTransitionMenu,
+      duckMenu,
+      setDuckMenu,
+      captionError,
+      setCaptionError,
+      moveCaptionCue,
+      openCaptionTrackMenu,
+      openDuckTrackMenu,
+      closeTrackDrillMenu,
+      backFromTrackDrillMenu,
+      recorder,
+      toggleCaptions,
+      pickMode,
+      addSelectionToChat,
+      ctxMenu,
+      setCtxMenu,
+      fxClip,
+      setFxClip,
+      clipJob,
+      setClipJob,
+      beginRelink,
+      relinkFile,
+      beginTrackInsert,
+      insertTrackFiles,
+      exportMg,
+      convertToVideo,
+      innerW,
+      visibleWindow,
+      rowHeightOf,
+      tracksHeight,
+      majorFrames,
+      minorFrames,
+      minorTicksPerMajor,
+      rulerSpanFrames,
+      frameFromClientX,
+      trackFromClientY,
+      copyCaptionSelections,
+      pasteCaptionClipboard,
+      pointer,
+      drag,
+      marquee,
+      pickDrag,
+      startPick,
+      onPointerMove,
+      onPointerUp,
+      onPointerCancel,
+      activeSelectionMovePreview,
+      libDropTarget,
+      setLibDropTarget,
+      applyLibraryToClip: applyLibraryToClip2,
+      applyLibraryToTrack: applyLibraryToTrack2,
+      seekTo,
+      clearHoverPreview,
+      updateHoverPreview,
+      startSeekGesture,
+      updateSeekGesture,
+      finishSeekGesture,
+      markers,
+      zoneIn,
+      zoneOut,
+      editing,
+      editMarker,
+      setEditMarker,
+      pinnedItemIds
+    };
+  }
+
+  // third_party/openchatcut-card/src/components/timeline/Timeline.tsx
+  var import_jsx_runtime16 = __toESM(require_jsx_runtime());
+  function Timeline(props) {
+    const {
+      state,
+      commands,
+      playerRef,
+      onRecordVoiceover,
+      onReviewItem,
+      onDropExternalFiles,
+      selectedCaptions,
+      onSelectCaption,
+      onMarqueeCaptionSelect,
+      t: t2,
+      locale,
+      total,
+      empty,
+      trackIds,
+      indexes,
+      innerRef,
+      scrollRef,
+      relinkInputRef,
+      trackInsertInputRef,
+      seekGestureRef,
+      hoverPreviewFrame,
+      captionSelectionMovePreview,
+      setCaptionSelectionMovePreview,
+      commitTimelineSelectionMove,
+      zoom,
+      setZoom,
+      px,
+      metaOf,
+      playheadRef,
+      playheadLineRef,
+      toolbarTimecodeRef,
+      rulerTimecodeRef,
+      playing,
+      editMode,
+      placeMode,
+      setPlaceMode,
+      snapping,
+      captionsVisible,
+      captionMenu,
+      setCaptionMenu,
+      trackMenu,
+      setTrackMenu,
+      transitionMenu,
+      setTransitionMenu,
+      duckMenu,
+      setDuckMenu,
+      captionError,
+      setCaptionError,
+      moveCaptionCue,
+      openCaptionTrackMenu,
+      openDuckTrackMenu,
+      closeTrackDrillMenu,
+      backFromTrackDrillMenu,
+      recorder,
+      toggleCaptions,
+      pickMode,
+      addSelectionToChat,
+      ctxMenu,
+      setCtxMenu,
+      fxClip,
+      setFxClip,
+      clipJob,
+      setClipJob,
+      beginRelink,
+      relinkFile,
+      beginTrackInsert,
+      insertTrackFiles,
+      exportMg,
+      convertToVideo,
+      innerW,
+      visibleWindow,
+      rowHeightOf,
+      tracksHeight,
+      majorFrames,
+      minorFrames,
+      minorTicksPerMajor,
+      rulerSpanFrames,
+      frameFromClientX,
+      trackFromClientY,
+      copyCaptionSelections,
+      pasteCaptionClipboard,
+      pointer,
+      drag,
+      marquee,
+      pickDrag,
+      startPick,
+      onPointerMove,
+      onPointerUp,
+      onPointerCancel,
+      activeSelectionMovePreview,
+      libDropTarget,
+      setLibDropTarget,
+      applyLibraryToClip: applyLibraryToClip2,
+      applyLibraryToTrack: applyLibraryToTrack2,
+      seekTo,
+      clearHoverPreview,
+      updateHoverPreview,
+      startSeekGesture,
+      updateSeekGesture,
+      finishSeekGesture,
+      markers,
+      zoneIn,
+      zoneOut,
+      editing,
+      editMarker,
+      setEditMarker,
+      pinnedItemIds
+    } = useTimelineController(props);
+    const museLanes2 = props.museLanes ?? [];
+    return /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
+      "section",
+      {
+        className: "cc-timeline",
+        "data-cc-shortcut-surface": "timeline",
+        tabIndex: -1,
+        onPointerDownCapture: (event) => {
+          if (!event.target.closest('button, input, select, textarea, [contenteditable="true"]')) {
+            event.currentTarget.focus({ preventScroll: true });
+          }
+          const target = event.target;
+          if (!target.closest(CAPTION_SELECTION_OWNER_SELECTOR) && shouldClearCaptionSelectionFromPointer({
+            insideTimelineClip: !!target.closest(CAPTION_SELECTION_TIMELINE_CLIP_SELECTOR),
+            insideTimelineBlank: !!target.closest(CAPTION_SELECTION_TIMELINE_REGION_SELECTOR),
+            insideTimelineHead: !!target.closest(CAPTION_SELECTION_TIMELINE_HEAD_SELECTOR),
+            additive: event.metaKey || event.ctrlKey
+          })) {
+            onSelectCaption(null);
+          }
+        },
+        style: { flex: 1, borderLeft: `0.5px solid ${theme.border}`, background: theme.bg, display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden", position: "relative" },
+        children: [
+          editing && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(MarkerEditor, { editing, fps: state.fps, commands, onClose: () => setEditMarker(null) }),
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+            TimelineToolbar,
+            {
+              state,
+              commands,
+              editMode,
+              placeMode,
+              setPlaceMode,
+              snapping,
+              recorder,
+              canRecord: !!onRecordVoiceover,
+              playing,
+              timecodeRef: toolbarTimecodeRef,
+              playheadFrame: playheadRef.current,
+              total,
+              captionsVisible,
+              zoom,
+              setZoom
+            }
+          ),
+          pickMode && /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, padding: "3px 12px", fontSize: 11, color: theme.accent, borderBottom: `0.5px solid ${theme.border}`, background: theme.panelAlt, flexShrink: 0 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Icon, { name: "cursor", size: 12 }),
+            t2("\u9009\u62E9\u6A21\u5F0F\uFF1A\u70B9\u7247\u6BB5\u5F15\u7528 \xB7 \u62D6\u8FC7\u6807\u5C3A/\u7A7A\u767D\u9009\u65F6\u95F4\u6BB5 \xB7 \u5355\u51FB\u6807\u5C3A\u6253\u65F6\u95F4\u70B9 \u2014 \u5F15\u7528\u4F1A\u52A0\u8FDB\u804A\u5929\u8F93\u5165\u6846")
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+            "div",
+            {
+              ref: scrollRef,
+              style: { overflow: "auto", flex: 1, minHeight: 0 },
+              onPointerDownCapture: startSeekGesture,
+              onPointerMoveCapture: (event) => {
+                updateSeekGesture(event);
+                updateHoverPreview(event);
+              },
+              onPointerUpCapture: finishSeekGesture,
+              onPointerCancelCapture: (event) => {
+                if (seekGestureRef.current?.pointerId === event.pointerId) seekGestureRef.current = null;
+                clearHoverPreview();
+              },
+              onPointerLeave: clearHoverPreview,
+              onPointerMove,
+              onPointerUp,
+              onPointerCancel,
+              title: t2("Ctrl/\u2318+\u6EDA\u8F6E \u7F29\u653E\u65F6\u95F4\u8F74 \xB7 Alt+\u6EDA\u8F6E \u7F29\u653E\u8F68\u9053\u9AD8\u5EA6"),
+              children: /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { ref: innerRef, style: { position: "relative", width: innerW }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                  TimelineRuler,
+                  {
+                    state,
+                    empty,
+                    px,
+                    majorFrames,
+                    minorFrames,
+                    minorTicksPerMajor,
+                    rulerEndFrame: rulerSpanFrames,
+                    visibleWindow,
+                    pickMode,
+                    startPick,
+                    seekTo,
+                    rulerTimecodeRef,
+                    playheadFrame: playheadRef.current,
+                    zoneIn,
+                    zoneOut,
+                    markers,
+                    onEditMarker: setEditMarker,
+                    pinnedMarkerId: editMarker
+                  }
+                ),
+                trackIds.map((trackId) => {
+                  const meta = metaOf(trackId);
+                  const alias = trackAlias(state, trackId);
+                  const config = state.tracks?.[trackId] ?? {};
+                  const trackCaptions = meta.kind === "caption" ? captionsOnTrack(state, trackId) : null;
+                  const dragIsAudio = drag ? indexes.itemById.get(drag.id)?.kind === "audio" : false;
+                  const isDropTarget = drag?.mode === "move" && drag.targetTrack === trackId && meta.kind === (dragIsAudio ? "audio" : "video") && !state.tracks?.[trackId]?.locked;
+                  const hidden = meta.kind === "caption" ? !trackCaptions?.enabled : config.hidden ?? false;
+                  const headConfig = meta.kind === "caption" ? { ...config, hidden } : config;
+                  const locked2 = config.locked ?? false;
+                  const kindLabel = meta.kind === "video" ? "\u89C6\u9891" : meta.kind === "audio" ? "\u97F3\u4E50" : "\u5B57\u5E55";
+                  const titleName = locale === "en" ? alias : `${t2(kindLabel)}${alias.slice(1)}`;
+                  const customName = config.name || void 0;
+                  const deletePlan = trackDeletePlan(state, trackId);
+                  return /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_react22.Fragment, { children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "cc-track-row", "data-track": trackId, style: { height: rowHeightOf(trackId), background: isDropTarget ? `color-mix(in srgb, ${theme.success} 15%, ${theme.bg})` : void 0 }, children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                        TrackHead,
+                        {
+                          trackId,
+                          kind: meta.kind,
+                          trackName: titleName,
+                          customName,
+                          config: headConfig,
+                          deleteBlockedReason: deletePlan.blockedReason,
+                          onDelete: () => {
+                            if (deletePlan.requiresConfirmation && !window.confirm(t2("\u5220\u9664\u8F68\u9053\u4F1A\u540C\u65F6\u5220\u9664\u5176\u4E2D\u7684\u7247\u6BB5\u3001\u5B57\u5E55\u548C\u8F6C\u573A\uFF0C\u786E\u8BA4\u7EE7\u7EED\u5417\uFF1F"))) return;
+                            if (deletePlan.actions.length) commands.batch(deletePlan.actions, t2("\u5220\u9664\u8F68\u9053"));
+                          },
+                          menuElevated: captionMenu?.id === trackId || duckMenu?.id === trackId,
+                          width: HEADER_W,
+                          commands,
+                          onToggleCaptions: () => toggleCaptions(trackId),
+                          onToggleCaptionMenu: (rect) => {
+                            if (captionMenu?.id === trackId) closeTrackDrillMenu();
+                            else openCaptionTrackMenu(trackId, rect);
+                          },
+                          onToggleDuckMenu: (rect) => {
+                            if (duckMenu?.id === trackId) closeTrackDrillMenu();
+                            else openDuckTrackMenu(trackId, rect);
+                          },
+                          duckMenuPos: duckMenu?.id === trackId ? duckMenu : null,
+                          onCloseDuckMenu: closeTrackDrillMenu,
+                          onBackDuckMenu: backFromTrackDrillMenu,
+                          children: captionMenu?.id === trackId && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                            CaptionStyleMenu,
+                            {
+                              state,
+                              commands,
+                              trackId,
+                              pos: captionMenu,
+                              error: captionError,
+                              onError: setCaptionError,
+                              onClose: closeTrackDrillMenu,
+                              onBack: backFromTrackDrillMenu,
+                              initialTranslateOpen: captionMenu.translate
+                            }
+                          )
+                        }
+                      ),
+                      meta.kind === "caption" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                        CaptionTrackLane,
+                        {
+                          state,
+                          captions: trackCaptions,
+                          trackId,
+                          playheadFrame: playheadRef.current,
+                          px,
+                          rowHeight: rowHeightOf(trackId),
+                          locked: locked2,
+                          hidden,
+                          snapping,
+                          trackFromClientY,
+                          selectedCaptions,
+                          selectedItemIds: selectedIdsOf(state),
+                          selectionMovePreview: activeSelectionMovePreview,
+                          onSelectCaption,
+                          onSelectionMovePreview: setCaptionSelectionMovePreview,
+                          onMoveTimelineSelection: commitTimelineSelectionMove,
+                          onUpdate: (patch) => commands.updateCaptions(patch, trackId),
+                          onMove: (move) => moveCaptionCue(trackId, move),
+                          onDropExternalFiles,
+                          frameFromClientX,
+                          isOverChatComposer: (clientX, clientY) => {
+                            const composer = document.querySelector("[data-cc-chat-composer]");
+                            return composer ? isTimelineDragOverChat(clientX, clientY, composer.getBoundingClientRect()) : false;
+                          },
+                          onAddSelectionToChat: (selection) => {
+                            const itemsById = new Map(state.items.map((item) => [item.id, item]));
+                            addSelectionToChat({
+                              items: selection.itemIds.flatMap((id2) => {
+                                const item = itemsById.get(id2);
+                                return item ? [item] : [];
+                              }),
+                              captions: selection.captionSelections
+                            });
+                          },
+                          onTrackContextMenu: (menu) => {
+                            setCtxMenu(null);
+                            setCaptionMenu(null);
+                            setDuckMenu(null);
+                            setTrackMenu(menu);
+                          },
+                          onCopyCue: () => {
+                            copyCaptionSelections();
+                          },
+                          onPasteCue: pasteCaptionClipboard,
+                          onDelete: (laneId, index) => trackCaptions && commands.updateCaptions(removeManualCue(trackCaptions, laneId, index), trackId)
+                        }
+                      ) : /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                        TrackLane,
+                        {
+                          trackId,
+                          indexes,
+                          state,
+                          commands,
+                          pointer,
+                          editMode,
+                          pickMode,
+                          locked: locked2,
+                          hidden,
+                          muted: config.muted ?? false,
+                          px,
+                          rowHeight: rowHeightOf(trackId),
+                          visibleWindow,
+                          pinnedItemIds,
+                          selectionMovePreview: captionSelectionMovePreview,
+                          libDropTarget,
+                          setLibDropTarget,
+                          applyLibraryToClip: applyLibraryToClip2,
+                          applyLibraryToTrack: applyLibraryToTrack2,
+                          rippleOnDrop: placeMode === "insert",
+                          overwriteOnDrop: placeMode === "overwrite",
+                          onDropExternalFiles,
+                          frameFromClientX,
+                          onContextMenu: (menu) => {
+                            setTrackMenu(null);
+                            setTransitionMenu(null);
+                            setCtxMenu(menu);
+                          },
+                          onTransitionContextMenu: (menu) => {
+                            setCtxMenu(null);
+                            setCaptionMenu(null);
+                            setDuckMenu(null);
+                            setTrackMenu(null);
+                            setTransitionMenu(menu);
+                          },
+                          onTrackContextMenu: (menu) => {
+                            setCtxMenu(null);
+                            setCaptionMenu(null);
+                            setDuckMenu(null);
+                            setTransitionMenu(null);
+                            setTrackMenu(menu);
+                          },
+                          scrollRef
+                        }
+                      )
+                    ] }),
+                    museLanes2.filter((lane) => lane.after === trackId).map((lane) => /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "cc-track-row cc-muse-lane", "data-lane": lane.key, style: { height: lane.height, position: "relative" }, children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "cc-muse-lane-head", style: { width: HEADER_W, flexShrink: 0 }, children: lane.head }),
+                      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { style: { position: "absolute", left: HEADER_W, top: 0, bottom: 0, right: 0 }, children: lane.render(px) })
+                    ] }, lane.key))
+                  ] }, trackId);
+                }),
+                drag && drag.snapAt !== null && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "cc-snap-guide", style: { position: "absolute", top: 0, left: HEADER_W + drag.snapAt * px, height: RULER_H + tracksHeight } }),
+                hoverPreviewFrame !== null && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                  "div",
+                  {
+                    "aria-hidden": true,
+                    className: "cc-timeline-hover-guide",
+                    style: { left: HEADER_W + hoverPreviewFrame * px, height: RULER_H + tracksHeight }
+                  }
+                ),
+                pickDrag && Math.abs(pickDrag.endFrame - pickDrag.startFrame) > 0 && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { style: {
+                  position: "absolute",
+                  top: 0,
+                  left: HEADER_W + Math.min(pickDrag.startFrame, pickDrag.endFrame) * px,
+                  width: Math.abs(pickDrag.endFrame - pickDrag.startFrame) * px,
+                  height: RULER_H + tracksHeight,
+                  background: "rgba(88,166,255,0.14)",
+                  borderLeft: "0.5px solid #58a6ff",
+                  borderRight: "0.5px solid #58a6ff",
+                  pointerEvents: "none",
+                  zIndex: 5
+                } }),
+                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                  "div",
+                  {
+                    ref: playheadLineRef,
+                    className: "cc-playhead",
+                    style: {
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      transform: `translate3d(${HEADER_W + playheadRef.current * px}px,0,0)`,
+                      height: RULER_H + tracksHeight,
+                      pointerEvents: "none",
+                      willChange: "transform",
+                      zIndex: 30
+                    },
+                    children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "cc-playhead-handle", style: { transform: "translateX(-6px)", width: 13, height: 11, clipPath: "polygon(0 0, 100% 0, 50% 100%)" } })
+                  }
+                )
+              ] })
+            }
+          ),
+          marquee && (() => {
+            const left = Math.min(marquee.x0, marquee.x1);
+            const top = Math.min(marquee.y0, marquee.y1);
+            const w = Math.abs(marquee.x1 - marquee.x0);
+            const h = Math.abs(marquee.y1 - marquee.y0);
+            if (w < 2 && h < 2) return null;
+            return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+              "div",
+              {
+                "aria-hidden": true,
+                style: {
+                  position: "fixed",
+                  left,
+                  top,
+                  width: w,
+                  height: h,
+                  border: "1px solid rgba(120, 170, 255, 0.95)",
+                  background: "rgba(80, 140, 255, 0.16)",
+                  borderRadius: 2,
+                  pointerEvents: "none",
+                  zIndex: 80,
+                  boxSizing: "border-box"
+                }
+              }
+            );
+          })(),
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+            "input",
+            {
+              ref: relinkInputRef,
+              type: "file",
+              accept: "video/*,audio/*,image/*,.gif,.svg",
+              hidden: true,
+              onChange: (event) => {
+                void relinkFile(event.currentTarget.files);
+              }
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+            "input",
+            {
+              ref: trackInsertInputRef,
+              type: "file",
+              multiple: true,
+              hidden: true,
+              onChange: (event) => insertTrackFiles(event.currentTarget.files)
+            }
+          ),
+          transitionMenu && (() => {
+            const transition = (state.transitions ?? []).find((item) => item.id === transitionMenu.id);
+            if (!transition) return null;
+            const locked2 = !!state.tracks?.[transition.trackId]?.locked;
+            return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+              TransitionContextMenu,
+              {
+                label: t2(TRANSITION_LABELS[transition.type] ?? transition.type),
+                durationInFrames: transition.durationInFrames,
+                fps: state.fps,
+                locked: locked2,
+                x: transitionMenu.x,
+                y: transitionMenu.y,
+                onSetDuration: (frames2) => commands.setTransition(transition.id, { durationInFrames: frames2 }),
+                onRemove: () => commands.removeTransition(transition.id),
+                onClose: () => setTransitionMenu(null)
+              }
+            );
+          })(),
+          trackMenu && (() => {
+            const trackId = trackMenu.trackId;
+            if (!trackIds.includes(trackId)) return null;
+            const kind = trackKind(state, trackId);
+            const config = state.tracks?.[trackId] ?? {};
+            const captions = kind === "caption" ? captionsOnTrack(state, trackId) : null;
+            const items = state.items.filter((item) => item.track === trackId);
+            const captionSelections = captions ? captionSelectionsInFrameRange(trackId, captions, state.items, state.fps, 0, Number.MAX_SAFE_INTEGER) : [];
+            const sortedItems = [...items].sort((a, b) => a.startFrame - b.startFrame);
+            const captionTighten = captions ? closeCaptionTrackGaps(captions) : null;
+            const canTighten = kind === "caption" ? !!captionTighten?.changed : sortedItems.some((item, index) => index > 0 && item.startFrame > sortedItems[index - 1].startFrame + sortedItems[index - 1].durationInFrames);
+            const clearPlan = trackClearPlan(state, trackId);
+            const deletePlan = trackDeletePlan(state, trackId);
+            const hidden = kind === "caption" ? !captions?.enabled : !!config.hidden;
+            return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+              TrackContextMenu,
+              {
+                kind,
+                x: trackMenu.x,
+                y: trackMenu.y,
+                hidden,
+                muted: !!config.muted,
+                locked: !!config.locked,
+                canTighten,
+                hasContents: clearPlan.hasContents,
+                hasSelectable: kind === "caption" ? captionSelections.length > 0 : items.length > 0,
+                deleteBlockedReason: deletePlan.blockedReason,
+                onInsert: () => beginTrackInsert(trackId, trackMenu.frame),
+                onTighten: () => {
+                  if (kind === "caption" && captionTighten?.changed) commands.setCaptions(captionTighten.captions, trackId);
+                  else if (kind !== "caption") commands.tightenTrack(trackId);
+                },
+                onSelectAll: () => {
+                  if (kind === "caption") {
+                    commands.selectItems([]);
+                    onMarqueeCaptionSelect(captionSelections, { additive: false, preserveWithItems: false });
+                  } else {
+                    onMarqueeCaptionSelect([], { additive: false, preserveWithItems: false });
+                    commands.selectItems(items.map((item) => item.id));
+                  }
+                },
+                onClear: () => {
+                  if (clearPlan.blockedReason || !clearPlan.hasContents) return;
+                  if (!window.confirm(t2("\u6E05\u7A7A\u8F68\u9053\u4F1A\u5220\u9664\u5176\u4E2D\u7684\u7247\u6BB5\u3001\u5B57\u5E55\u548C\u8F6C\u573A\uFF0C\u786E\u8BA4\u7EE7\u7EED\u5417\uFF1F"))) return;
+                  commands.batch(clearPlan.actions, t2("\u6E05\u7A7A\u8F68\u9053"));
+                  onMarqueeCaptionSelect([], { additive: false, preserveWithItems: false });
+                },
+                onToggleHidden: () => {
+                  if (kind === "caption") toggleCaptions(trackId);
+                  else commands.toggleTrackFlag(trackId, "hidden");
+                },
+                onToggleMuted: () => commands.toggleTrackFlag(trackId, "muted"),
+                onToggleLocked: () => commands.toggleTrackFlag(trackId, "locked"),
+                onRename: () => {
+                  const current2 = state.tracks?.[trackId]?.name ?? "";
+                  const next = window.prompt(t2("\u8F68\u9053\u540D\u79F0\uFF08\u7559\u7A7A\u6062\u590D\u9ED8\u8BA4\uFF09"), current2) ?? null;
+                  if (next === null) return;
+                  commands.updateTrack(trackId, { name: next.trim() ? next.trim() : void 0 });
+                },
+                onOpenDuck: (rect) => openDuckTrackMenu(trackId, rect, trackMenu, true),
+                onOpenCaptionStyle: (rect) => openCaptionTrackMenu(trackId, rect, false, trackMenu, true),
+                onOpenTranslate: (rect) => openCaptionTrackMenu(trackId, rect, true, trackMenu, true),
+                onDelete: () => {
+                  if (deletePlan.blockedReason) return;
+                  if (deletePlan.requiresConfirmation && !window.confirm(t2("\u5220\u9664\u8F68\u9053\u4F1A\u540C\u65F6\u5220\u9664\u5176\u4E2D\u7684\u7247\u6BB5\u3001\u5B57\u5E55\u548C\u8F6C\u573A\uFF0C\u786E\u8BA4\u7EE7\u7EED\u5417\uFF1F"))) return;
+                  commands.batch(deletePlan.actions, t2("\u5220\u9664\u8F68\u9053"));
+                  onMarqueeCaptionSelect([], { additive: false, preserveWithItems: false });
+                },
+                onClose: () => setTrackMenu(null)
+              }
+            );
+          })(),
+          ctxMenu && (() => {
+            const item = state.items.find((it) => it.id === ctxMenu.id);
+            if (!item) return null;
+            return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+              ClipContextMenu,
+              {
+                item,
+                x: ctxMenu.x,
+                y: ctxMenu.y,
+                playhead: playheadRef.current,
+                commands,
+                timeline: state,
+                selectedIds: selectedIdsOf(state),
+                transitions: (state.transitions ?? []).filter((t3) => t3.incomingItemId === item.id || t3.outgoingItemId === item.id),
+                fxClip,
+                onCopyFx: setFxClip,
+                onClose: () => setCtxMenu(null),
+                onExportMg: exportMg,
+                onConvertToVideo: convertToVideo,
+                onAddComment: (target, frame, clientX, clientY) => {
+                  playerRef.current?.seekTo(frame);
+                  onReviewItem?.({ itemId: target.id, frame, clientX, clientY });
+                },
+                onAddToChat: (items) => addSelectionToChat({ items, captions: [] }),
+                onRelinkFile: beginRelink
+              }
+            );
+          })(),
+          clipJob && /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { style: {
+            position: "fixed",
+            left: "50%",
+            bottom: 24,
+            transform: "translateX(-50%)",
+            zIndex: 200,
+            background: clipJob.error ? theme.accent : theme.panelAlt,
+            color: clipJob.error ? theme.onAccent : theme.text,
+            border: `0.5px solid ${theme.borderLight}`,
+            borderRadius: 4,
+            padding: "9px 16px",
+            fontSize: 12.5,
+            boxShadow: `0 8px 28px ${themeAlpha.shadow(0.5)}`,
+            display: "flex",
+            alignItems: "center",
+            gap: 10
+          }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { children: clipJob.msg }),
+            clipJob.error && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("button", { onClick: () => setClipJob(null), style: { background: "none", border: "none", color: theme.onAccent, cursor: "pointer", padding: 0, lineHeight: 0, display: "grid", placeItems: "center" }, children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Icon, { name: "x", size: 14 }) })
+          ] })
+        ]
+      }
+    );
+  }
+
+  // integrations/muse-cut/card/Lanes.tsx
+  init_define_import_meta_env();
+  var import_jsx_runtime17 = __toESM(require_jsx_runtime());
   var LANE_ICON = {
     sub: "M4 5h12M10 5v11",
     voice: "M10 3.5a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-5 0V6A2.5 2.5 0 0 1 10 3.5ZM5.5 10a4.5 4.5 0 0 0 9 0M10 14.5V17",
-    sfx: "M3 10h1.5M6 7v6M9 4v12M12 7v6M15 9v2M17 10h0",
-    fx: "m10 3 1.5 4.5L16 9l-4.5 1.5L10 15l-1.5-4.5L4 9l4.5-1.5Z",
-    bgm: "M8 15.5V5l8-1.5V14M8 15.5a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM16 14a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z"
+    fx: "m10 3 1.5 4.5L16 9l-4.5 1.5L10 15l-1.5-4.5L4 9l4.5-1.5Z"
   };
   function LaneIcon({ name, color }) {
-    return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("svg", { viewBox: "0 0 20 20", style: { color }, "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: LANE_ICON[name], fill: "none", stroke: "currentColor", strokeWidth: "1.6", strokeLinecap: "round", strokeLinejoin: "round" }) });
+    return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("svg", { className: "ec-lane-icon", viewBox: "0 0 20 20", style: { color }, "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("path", { d: LANE_ICON[name], fill: "none", stroke: "currentColor", strokeWidth: "1.6", strokeLinecap: "round", strokeLinejoin: "round" }) });
   }
+  var frameOf = (ms) => ms * FPS / 1e3;
   var msOf = (frames2) => frames2 * 1e3 / FPS;
-  var framesOf = (ms) => Math.round(ms * FPS / 1e3);
-  var STEPS = [1, 2, 5, 10, 15, 30, 60];
   var labelOf = (kind) => EFFECTS.find(([name]) => name === kind)?.[1] ?? (isTransitionKind(kind) ? TRANSITIONS[kind].label ?? kind : kind);
-  var FRAME_H = 50;
-  function stripStyle(strip, item, peaks) {
-    const width = FRAME_H * strip.ratio;
-    const offset = peaks === void 0 || peaks.durationMs <= 0 ? 0 : msOf(item.srcInFrame ?? 0) / peaks.durationMs * width;
-    return { backgroundImage: `url("${strip.url}")`, backgroundSize: `${String(width)}px ${String(FRAME_H)}px`, backgroundPosition: `${String(-offset)}px 0` };
-  }
-  function Lanes(props) {
-    const { items, transitions, selectedId, cues, totalMs, commands } = props;
-    const box = (0, import_react2.useRef)(null);
-    const head = (0, import_react2.useRef)(null);
-    const [width, setWidth] = (0, import_react2.useState)(600);
-    const [drag, setDrag] = (0, import_react2.useState)(void 0);
-    const [reorderAt, setReorderAt] = (0, import_react2.useState)(void 0);
-    (0, import_react2.useEffect)(() => {
-      const element = box.current;
-      if (element === null) return void 0;
-      const observer = new ResizeObserver(() => {
-        setWidth(element.clientWidth);
-      });
-      observer.observe(element);
-      setWidth(element.clientWidth);
-      return () => {
-        observer.disconnect();
-      };
-    }, []);
-    const span = Math.max(totalMs, 1e3);
-    const scale = width / span;
-    const x = (ms) => ms * scale;
-    (0, import_react2.useEffect)(() => {
-      props.bindHead((ms) => {
-        if (head.current !== null) head.current.style.transform = `translateX(${String(x(ms))}px)`;
-      });
-      return () => {
-        props.bindHead(null);
-      };
-    }, [scale]);
-    const pictures = items.filter((item) => item.track === "V1" && item.kind === "video").toSorted((left, right) => left.startFrame - right.startFrame);
-    const sfx = items.filter((item) => item.track === SOUND_TRACKS.sfx);
-    const bgm = items.filter((item) => item.track === SOUND_TRACKS.bgm);
-    const rows = /* @__PURE__ */ new Map();
-    const ends = [];
-    for (const item of sfx.toSorted((left, right) => left.startFrame - right.startFrame)) {
-      const row = ends.findIndex((end2) => end2 <= item.startFrame);
-      const at = row < 0 ? ends.length : row;
-      ends[at] = item.startFrame + item.durationInFrames;
-      rows.set(item.id, at);
+  function timelineMsOf(state, closedMs) {
+    const items = pictureItems(state);
+    const spans = closedSpans(state);
+    for (const [index, span2] of spans.entries()) {
+      const item = items[index];
+      if (item !== void 0 && closedMs < span2.startMs + span2.ms) return msOf(item.startFrame) + Math.max(0, closedMs - span2.startMs);
     }
-    const sfxRows = Math.max(1, ends.length);
-    const msAt = (clientX) => {
-      const rect = box.current?.getBoundingClientRect();
-      return rect === void 0 ? 0 : Math.max(0, Math.min(span, (clientX - rect.left) / scale));
-    };
-    const begin = (event, next) => {
-      event.stopPropagation();
-      event.currentTarget.setPointerCapture(event.pointerId);
-      if (next.mode !== "seek") commands.beginHistoryGesture();
-      setDrag(next);
-    };
-    const move = (event) => {
-      if (drag === void 0) return;
-      const deltaMs = (event.clientX - (drag.mode === "seek" ? 0 : drag.x)) / scale;
-      if (drag.mode === "seek") {
-        props.seek(msAt(event.clientX));
-        return;
-      }
-      if (drag.mode === "trim-right") {
-        const frames2 = Math.max(framesOf(500), drag.item.durationInFrames + framesOf(deltaMs));
-        commands.setItemTiming(drag.id, { durationInFrames: frames2, ripple: true });
-      } else if (drag.mode === "trim-left") {
-        const rate = rateOf(drag.item);
-        const cut = Math.min(drag.item.durationInFrames - framesOf(500), Math.max(-Math.floor((drag.item.srcInFrame ?? 0) / rate), framesOf(deltaMs)));
-        commands.setItemTiming(drag.id, { srcInFrame: (drag.item.srcInFrame ?? 0) + Math.round(cut * rate), durationInFrames: drag.item.durationInFrames - cut, ripple: true });
-      } else if (drag.mode === "slide") {
-        commands.moveItem(drag.id, { startFrame: Math.max(0, drag.item.startFrame + framesOf(deltaMs)) });
-      } else {
-        const at = msAt(event.clientX);
-        const index = pictures.findIndex((item) => at < msOf(item.startFrame + item.durationInFrames / 2));
-        setReorderAt(index < 0 ? pictures.length : index);
-      }
-    };
-    const end = () => {
-      if (drag?.mode === "reorder" && reorderAt !== void 0) {
-        const ids = pictures.map((item) => item.id).filter((id) => id !== drag.id);
-        const from = pictures.findIndex((item) => item.id === drag.id);
-        ids.splice(reorderAt > from ? reorderAt - 1 : reorderAt, 0, drag.id);
-        if (ids.some((id, index) => id !== pictures[index]?.id)) commands.reorderTrackItems("V1", ids);
-      }
-      if (drag !== void 0 && drag.mode !== "seek") commands.endHistoryGesture();
-      setDrag(void 0);
-      setReorderAt(void 0);
-    };
-    const tick = STEPS.find((step) => x(step * 1e3) >= 56) ?? 60;
-    const marks = Array.from({ length: Math.floor(span / (tick * 1e3)) + 1 }, (_, index) => index * tick);
-    const waveBars = (item) => {
-      const peaks = item.src === void 0 ? void 0 : props.peaksOf(item.src);
-      const w = x(msOf(item.durationInFrames));
-      const count = Math.max(1, Math.floor(w / 4));
-      if (peaks === void 0 || peaks.peaks.length === 0) return [];
-      const fromMs = msOf(item.srcInFrame ?? 0);
-      const lengthMs = msOf(item.durationInFrames) * rateOf(item);
-      return Array.from({ length: count }, (_, index) => {
-        const at = Math.floor((fromMs + lengthMs * (index + 0.5) / count) / peaks.durationMs * peaks.peaks.length);
-        return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("i", { style: { height: `${String(Math.round(15 + 85 * (peaks.peaks[at] ?? 0)))}%` } }, index);
-      });
-    };
-    return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "ec-tl", onPointerMove: move, onPointerUp: end, onPointerCancel: end, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "ec-labs", "aria-hidden": "true", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "ec-lab-ruler" }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "ec-lab-v" }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "ec-lab-s", style: { height: props.texts.length === 0 ? 18 : 32 }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LaneIcon, { name: "sub", color: "var(--ec-sub)" }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LaneIcon, { name: "voice", color: "var(--ec-voice)" }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "ec-lab-sfx", style: { height: 16 * sfxRows }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LaneIcon, { name: "sfx", color: "var(--ec-sfx)" }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LaneIcon, { name: "fx", color: "var(--ec-fx)" }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LaneIcon, { name: "bgm", color: "var(--ec-bgm)" })
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "ec-lanes", ref: box, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "ec-ruler", onPointerDown: (event) => {
-          props.seek(msAt(event.clientX));
-          begin(event, { mode: "seek" });
-        }, children: marks.map((second) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { left: x(second * 1e3) }, children: `${String(second)}s` }, second)) }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "ec-lane ec-lane-v", children: [
-          pictures.map((item, index) => {
-            const left = x(msOf(item.startFrame)), w = x(msOf(item.durationInFrames));
-            const segment = segmentOfClip(item);
-            const strip = item.src === void 0 ? void 0 : props.stripOf(item.src);
-            const into = index === 0 ? void 0 : transitions.find((transition) => transition.incomingItemId === item.id);
-            return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_react2.default.Fragment, { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-                "div",
-                {
-                  className: `ec-seg${item.id === selectedId ? " on" : ""}${drag?.mode === "reorder" && drag.id === item.id ? " lift" : ""}`,
-                  style: { left, width: Math.max(2, w - 2) },
-                  onPointerDown: (event) => {
-                    commands.selectItem(item.id);
-                    props.seek(msOf(item.startFrame));
-                    begin(event, { mode: "reorder", id: item.id, x: event.clientX, at: index });
-                  },
-                  children: [
-                    strip === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "ec-strip", style: stripStyle(strip, item, props.peaksOf(item.src ?? "")) }),
-                    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { className: "ec-n", children: String(index + 1) }),
-                    w < 44 ? null : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "ec-d", children: (msOf(item.durationInFrames) / 1e3).toFixed(1) }),
-                    props.fresh.includes(segment) ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("i", { className: "ec-newdot" }) : null,
-                    props.busy.includes(segment) ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "ec-mk", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("i", { className: "ec-ring ec-spin", style: { width: 18, height: 18 } }) }) : null,
-                    item.id !== selectedId ? null : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "ec-grip ec-grip-l", onPointerDown: (event) => {
-                        begin(event, { mode: "trim-left", id: item.id, x: event.clientX, item });
-                      } }),
-                      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "ec-grip ec-grip-r", onPointerDown: (event) => {
-                        begin(event, { mode: "trim-right", id: item.id, x: event.clientX, item });
-                      } })
-                    ] })
-                  ]
-                }
-              ),
-              into === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "ec-tr", style: { left }, title: labelOf(into.type), children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LaneIcon, { name: "fx", color: "var(--ec-fx)" }) })
-            ] }, item.id);
-          }),
-          reorderAt === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "ec-drop", style: { left: reorderAt >= pictures.length ? x(totalMs) : x(msOf(pictures[reorderAt]?.startFrame ?? 0)) } })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "ec-lane ec-lane-s", style: { height: props.texts.length === 0 ? 18 : 32 }, children: [
-          props.texts.map((text) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+    const last = items.at(-1), span = spans.at(-1);
+    return last === void 0 || span === void 0 ? closedMs : msOf(last.startFrame) + closedMs - span.startMs;
+  }
+  function museLanes(input) {
+    const { state, cues, texts, totalMs } = input;
+    const pictures = pictureItems(state);
+    const at = (closedMs) => timelineMsOf(state, closedMs);
+    const textLane = {
+      key: "text",
+      after: "V1",
+      height: texts.length === 0 ? 20 : 34,
+      head: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(LaneIcon, { name: "sub", color: "var(--ec-sub)" }),
+      render: (px) => /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(import_jsx_runtime17.Fragment, { children: [
+        cues.map((cue, index) => {
+          const left = frameOf(at(cue.startMs)) * px;
+          return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
             "span",
             {
-              className: "ec-blk ec-tblk",
-              style: { left: x(text.startMs), width: Math.max(14, x(Math.min(text.endMs ?? totalMs, totalMs) - text.startMs) - 2) },
+              className: "ec-blk ec-cue-blk",
+              style: { left, width: Math.max(2, frameOf(cue.endMs - cue.startMs) * px - 2) },
               onPointerDown: (event) => {
                 event.stopPropagation();
-                props.seek(text.startMs);
-                props.pickCue(text.id);
-              },
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: props.labels.watermark }),
-                text.text
-              ]
-            },
-            text.id
-          )),
-          cues.map((cue, index) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-            "span",
-            {
-              className: "ec-blk",
-              style: { left: x(cue.startMs), width: Math.max(2, x(cue.endMs - cue.startMs) - 2) },
-              onPointerDown: (event) => {
-                event.stopPropagation();
-                props.seek(cue.startMs);
-                props.pickCue(cue.cue);
+                input.seek(at(cue.startMs));
+                input.pickText(cue.cue);
               },
               children: cue.text
             },
             `${cue.cue}:${String(index)}`
-          ))
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "ec-lane ec-lane-o", children: pictures.map((item) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "ec-blk", style: { left: x(msOf(item.startFrame)), width: Math.max(2, x(msOf(item.durationInFrames)) - 2) }, children: waveBars(item) }, item.id)) }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "ec-lane ec-lane-e", style: { height: 16 * sfxRows }, children: sfx.map((item) => {
-          const name = item.props?.["name"];
-          return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-            "span",
-            {
-              className: `ec-blk${item.id === selectedId ? " on" : ""}`,
-              style: { left: x(msOf(item.startFrame)), width: Math.max(14, x(msOf(item.durationInFrames)) - 2), top: 2 + 16 * (rows.get(item.id) ?? 0) },
-              onPointerDown: (event) => {
-                commands.selectItem(item.id);
-                begin(event, { mode: "slide", id: item.id, x: event.clientX, item });
-              },
-              children: [
-                typeof name === "string" ? name : "",
-                item.id !== selectedId ? null : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "ec-x", "aria-label": props.labels.remove, onPointerDown: (event) => {
-                  event.stopPropagation();
-                }, onClick: () => {
-                  commands.removeItem(item.id);
-                }, children: "\xD7" })
-              ]
-            },
-            item.id
           );
-        }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "ec-lane ec-lane-f", children: pictures.flatMap((item, index) => {
-          const into = index === 0 ? void 0 : transitions.find((transition) => transition.incomingItemId === item.id);
-          const effects = [...into === void 0 ? [] : [into.type], ...effectsOf(item.props), ...rateOf(item) === 1 ? [] : [rateOf(item) < 1 ? "slow" : "fast"]];
-          if (effects.length === 0) return [];
-          return [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        }),
+        texts.map((text) => {
+          const left = frameOf(at(text.startMs)) * px;
+          const end = Math.min(text.endMs ?? totalMs, totalMs);
+          return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
             "span",
             {
-              className: "ec-blk",
-              style: { left: x(msOf(item.startFrame)), width: Math.max(14, x(msOf(item.durationInFrames)) - 2) },
+              className: "ec-blk ec-tblk",
+              style: { left, width: Math.max(14, frameOf(end - text.startMs) * px - 2) },
               onPointerDown: (event) => {
                 event.stopPropagation();
-                commands.selectItem(item.id);
-              },
-              children: effects.map(labelOf).join(" \xB7 ")
-            },
-            item.id
-          )];
-        }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "ec-lane ec-lane-b", children: bgm.map((item) => {
-          const name = item.props?.["name"];
-          return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-            "span",
-            {
-              className: `ec-blk${item.id === selectedId ? " on" : ""}`,
-              style: { left: x(msOf(item.startFrame)), width: Math.max(14, x(msOf(item.durationInFrames)) - 2) },
-              onPointerDown: (event) => {
-                event.stopPropagation();
-                commands.selectItem(item.id);
+                input.seek(at(text.startMs));
+                input.pickText(text.id);
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { className: "ec-tn", children: typeof name === "string" ? name : "" }),
-                item.id !== selectedId ? null : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { type: "button", className: "ec-x", "aria-label": props.labels.remove, onPointerDown: (event) => {
-                  event.stopPropagation();
-                }, onClick: () => {
-                  commands.removeItem(item.id);
-                }, children: "\xD7" })
+                /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("b", { children: input.labels.watermark }),
+                text.text
               ]
             },
-            item.id
+            text.id
           );
-        }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "ec-head", ref: head })
+        })
       ] })
-    ] });
+    };
+    const voiceLane = {
+      key: "voice",
+      after: "V1",
+      height: 18,
+      head: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(LaneIcon, { name: "voice", color: "var(--ec-voice)" }),
+      render: (px) => /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(import_jsx_runtime17.Fragment, { children: pictures.map((item) => {
+        const width = item.durationInFrames * px;
+        const peaks = item.src === void 0 ? void 0 : input.peaksOf(item.src);
+        const count = Math.max(1, Math.floor(width / 4));
+        const fromMs = msOf(item.srcInFrame ?? 0);
+        const lengthMs = msOf(item.durationInFrames) * rateOf(item);
+        return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ec-blk ec-voice-blk", style: { left: item.startFrame * px, width: Math.max(2, width - 2) }, children: peaks === void 0 || peaks.peaks.length === 0 ? null : Array.from({ length: count }, (_, index) => {
+          const sample = Math.floor((fromMs + lengthMs * (index + 0.5) / count) / peaks.durationMs * peaks.peaks.length);
+          return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("i", { style: { height: `${String(Math.round(15 + 85 * (peaks.peaks[sample] ?? 0)))}%` } }, index);
+        }) }, item.id);
+      }) })
+    };
+    const fxLane = {
+      key: "fx",
+      after: SOUND_TRACKS.sfx,
+      height: 18,
+      head: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(LaneIcon, { name: "fx", color: "var(--ec-fx)" }),
+      render: (px) => /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(import_jsx_runtime17.Fragment, { children: pictures.flatMap((item, index) => {
+        const into = index === 0 ? void 0 : (state.transitions ?? []).find((transition) => transition.incomingItemId === item.id);
+        const rate = rateOf(item);
+        const kinds = [...into === void 0 ? [] : [into.type], ...effectsOf(item.props), ...rate === 1 ? [] : [rate < 1 ? "slow" : "fast"]];
+        if (kinds.length === 0) return [];
+        return [/* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+          "span",
+          {
+            className: "ec-blk ec-fx-blk",
+            style: { left: item.startFrame * px, width: Math.max(14, item.durationInFrames * px - 2) },
+            onPointerDown: (event) => {
+              event.stopPropagation();
+              input.selectItem(item.id);
+            },
+            children: kinds.map(labelOf).join(" \xB7 ")
+          },
+          item.id
+        )];
+      }) })
+    };
+    return [textLane, voiceLane, fxLane];
+  }
+
+  // integrations/muse-cut/card/shortcuts.ts
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/src/shortcuts/useActionBindings.ts
+  init_define_import_meta_env();
+  var import_react23 = __toESM(require_react());
+  function useActionBindings(bindings) {
+    const bindingsRef = (0, import_react23.useRef)(bindings);
+    bindingsRef.current = bindings;
+    const signature = Object.keys(bindings).sort().join("\n");
+    (0, import_react23.useEffect)(() => {
+      const cleanups = Object.keys(bindingsRef.current).map(
+        (id2) => bindAction(id2, (context, trigger) => {
+          bindingsRef.current[id2]?.(context, trigger);
+        })
+      );
+      return () => cleanups.forEach((cleanup) => cleanup());
+    }, [signature]);
+  }
+
+  // third_party/openchatcut-card/src/shortcuts/useShortcutDispatcher.ts
+  init_define_import_meta_env();
+  var import_react24 = __toESM(require_react());
+
+  // third_party/openchatcut-card/src/shortcuts/match.ts
+  init_define_import_meta_env();
+  var ARROW = {
+    arrowleft: "\u2190",
+    arrowright: "\u2192",
+    arrowup: "\u2191",
+    arrowdown: "\u2193",
+    left: "\u2190",
+    right: "\u2192",
+    up: "\u2191",
+    down: "\u2193"
+  };
+  function normalizeKey(key) {
+    const k = key.length === 1 ? key.toLowerCase() : key.toLowerCase();
+    if (k === " ") return "space";
+    if (k === "escape") return "escape";
+    if (k === "backspace") return "backspace";
+    if (k === "delete") return "delete";
+    if (k === "enter") return "enter";
+    if (k === "tab") return "tab";
+    if (k === "`" || k === "backquote") return "`";
+    if (k === "/" || k === "slash") return "/";
+    if (k === "=" || k === "equal") return "=";
+    if (k === "+" || k === "add") return "+";
+    if (k === "-" || k === "subtract" || k === "minus") return "-";
+    if (k.startsWith("arrow")) return k;
+    return k;
+  }
+  function tokenToKey(tok) {
+    const t2 = tok.trim().toLowerCase();
+    if (t2 === "space") return "space";
+    if (t2 === "\u2190" || t2 === "left") return "arrowleft";
+    if (t2 === "\u2192" || t2 === "right") return "arrowright";
+    if (t2 === "\u2191" || t2 === "up") return "arrowup";
+    if (t2 === "\u2193" || t2 === "down") return "arrowdown";
+    if (t2 === "backspace") return "backspace";
+    if (t2 === "delete") return "delete";
+    if (t2 === "enter") return "enter";
+    if (t2 === "tab") return "tab";
+    if (t2 === "mod" || t2 === "cmd" || t2 === "command" || t2 === "meta" || t2 === "ctrl" || t2 === "control" || t2 === "alt" || t2 === "option" || t2 === "shift") {
+      return "";
+    }
+    return t2;
+  }
+  function parseChord(raw) {
+    const parts = raw.split("+").map((p) => p.trim()).filter(Boolean);
+    if (!parts.length) return null;
+    let mod = false;
+    let alt = false;
+    let shift = false;
+    let ctrl = false;
+    const keys = [];
+    for (const p of parts) {
+      const low = p.toLowerCase();
+      if (low === "mod" || low === "cmd" || low === "command" || low === "meta") mod = true;
+      else if (low === "ctrl" || low === "control") ctrl = true;
+      else if (low === "alt" || low === "option") alt = true;
+      else if (low === "shift") shift = true;
+      else {
+        const k = tokenToKey(p);
+        if (k) keys.push(k);
+      }
+    }
+    if (!keys.length) return null;
+    if (keys.length === 1) return { mod, alt, shift, ctrl, key: keys[0] };
+    return { mod, alt, shift, ctrl, key: keys[keys.length - 1], withKey: keys[0] };
+  }
+  function parseBindingAlts(keys) {
+    if (!keys.trim()) return [];
+    return keys.split("/").map((s) => parseChord(s.trim())).filter((c) => !!c);
+  }
+  function isTypingTarget(target) {
+    if (!target || typeof target !== "object") return false;
+    const el = target;
+    const tag = el.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (el.isContentEditable) return true;
+    try {
+      return !!el.closest?.('[contenteditable="true"]');
+    } catch {
+      return false;
+    }
+  }
+  function matchShortcut(e, catalog, ctx) {
+    if (e.repeat) {
+    }
+    const key = normalizeKey(e.key);
+    if (["shift", "control", "alt", "meta"].includes(key)) return null;
+    const typing = isTypingTarget(e.target);
+    const isMac = ctx.isMac ?? (typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform));
+    const cands = [];
+    for (const action of catalog) {
+      if (action.id === "copy" && ctx.hasTextSelection) continue;
+      if (action.disabledWhenTyping !== false && typing) continue;
+      const alts = parseBindingAlts(action.keys);
+      for (const chord of alts) {
+        if (chord.key !== key && ARROW[key] !== chord.key) {
+          if (chord.key !== key) continue;
+        }
+        const wantMod = chord.mod;
+        const hasMod = isMac ? e.metaKey : e.ctrlKey;
+        if (wantMod !== hasMod) continue;
+        if (chord.ctrl) {
+          if (!e.ctrlKey) continue;
+        } else if (!wantMod && e.ctrlKey && !isMac) {
+        }
+        if (!wantMod && !chord.ctrl) {
+          if (isMac && e.metaKey) continue;
+          if (!isMac && e.ctrlKey) continue;
+        }
+        if (chord.alt !== e.altKey) continue;
+        if (chord.shift !== e.shiftKey) continue;
+        if (chord.withKey) {
+          const need = normalizeKey(chord.withKey);
+          if (!ctx.held.has(need) && need !== key) continue;
+        }
+        let score = 0;
+        if (wantMod) score += 4;
+        if (chord.alt) score += 2;
+        if (chord.shift) score += 2;
+        if (chord.ctrl) score += 3;
+        if (chord.withKey) score += 5;
+        cands.push({ id: action.id, score });
+      }
+    }
+    if (!cands.length) return null;
+    cands.sort((a, b) => b.score - a.score);
+    return cands[0].id;
+  }
+
+  // third_party/openchatcut-card/src/shortcuts/keymap.ts
+  init_define_import_meta_env();
+
+  // third_party/openchatcut-card/src/shortcuts/catalog.ts
+  init_define_import_meta_env();
+  var SHORTCUT_CATALOG = [
+    { id: "play-pause", label: "Play / Pause", labelZh: "\u64AD\u653E/\u6682\u505C", group: "playback", keys: "Space" },
+    { id: "seek-back", label: "Previous frame", labelZh: "\u4E0A\u4E00\u5E27", group: "playback", keys: "\u2190" },
+    { id: "seek-fwd", label: "Next frame", labelZh: "\u4E0B\u4E00\u5E27", group: "playback", keys: "\u2192" },
+    { id: "seek-back-sec", label: "Step back 1 second", labelZh: "\u540E\u9000 1 \u79D2", group: "playback", keys: "Shift + \u2190" },
+    { id: "seek-fwd-sec", label: "Step forward 1 second", labelZh: "\u524D\u8FDB 1 \u79D2", group: "playback", keys: "Shift + \u2192" },
+    { id: "shuttle-back", label: "Shuttle backward", labelZh: "\u5012\u653E\u68AD (J)", group: "playback", keys: "J" },
+    { id: "shuttle-fwd", label: "Shuttle forward", labelZh: "\u6B63\u653E\u68AD (L)", group: "playback", keys: "L" },
+    { id: "shuttle-pause", label: "Shuttle pause", labelZh: "\u68AD\u6682\u505C (K)", group: "playback", keys: "K" },
+    { id: "shuttle-jog-back", label: "Jog back one frame", labelZh: "\u70B9\u9000\u4E00\u5E27 (K+J)", group: "playback", keys: "K + J" },
+    { id: "shuttle-jog-fwd", label: "Jog forward one frame", labelZh: "\u70B9\u8FDB\u4E00\u5E27 (K+L)", group: "playback", keys: "K + L" },
+    { id: "undo", label: "Undo", labelZh: "\u64A4\u9500", group: "edit", keys: "Mod + Z" },
+    { id: "redo", label: "Redo", labelZh: "\u91CD\u505A", group: "edit", keys: "Mod + Shift + Z / Mod + Y" },
+    { id: "copy", label: "Copy", labelZh: "\u590D\u5236", group: "edit", keys: "Mod + C" },
+    { id: "cut", label: "Cut", labelZh: "\u526A\u5207", group: "edit", keys: "Mod + X" },
+    { id: "paste", label: "Paste", labelZh: "\u7C98\u8D34", group: "edit", keys: "Mod + V" },
+    { id: "paste-effects", label: "Paste Effects", labelZh: "\u7C98\u8D34\u6548\u679C", group: "edit", keys: "Mod + Alt + V / Mod + Shift + B" },
+    { id: "duplicate", label: "Duplicate", labelZh: "\u590D\u5236\u7247\u6BB5", group: "edit", keys: "Mod + D" },
+    { id: "delete", label: "Delete", labelZh: "\u5220\u9664", group: "edit", keys: "Backspace / Delete" },
+    { id: "split", label: "Split", labelZh: "\u5207\u5206", group: "edit", keys: "C / Enter" },
+    { id: "interaction-mode-selection", label: "Selection Mode", labelZh: "\u9009\u62E9\u6A21\u5F0F", group: "edit", keys: "V" },
+    { id: "interaction-mode-trim", label: "Trim Edit Mode", labelZh: "\u4FEE\u526A\u6A21\u5F0F", group: "edit", keys: "N" },
+    { id: "interaction-mode-slip", label: "Slip Edit Mode", labelZh: "\u6ED1\u79FB\u6A21\u5F0F", group: "edit", keys: "U" },
+    { id: "interaction-mode-blade", label: "Blade Edit Mode", labelZh: "\u5200\u7247\u6A21\u5F0F", group: "edit", keys: "B" },
+    { id: "interaction-mode-pen", label: "Pen Edit Mode", labelZh: "\u94A2\u7B14\u6A21\u5F0F", group: "edit", keys: "P" },
+    { id: "nudge-left", label: "Nudge left 1 / 5 frames", labelZh: "\u5DE6\u79FB 1/5 \u5E27", group: "edit", keys: "E / Shift + E" },
+    { id: "nudge-right", label: "Nudge right 1 / 5 frames", labelZh: "\u53F3\u79FB 1/5 \u5E27", group: "edit", keys: "R / Shift + R" },
+    { id: "trim-start", label: "Trim start", labelZh: "\u88C1\u5230\u5165\u70B9", group: "edit", keys: "Q" },
+    { id: "trim-end", label: "Trim end", labelZh: "\u88C1\u5230\u51FA\u70B9", group: "edit", keys: "W" },
+    // disabled when typing so ⌘A still selects text in chat/inspector inputs
+    { id: "select-all", label: "Select all", labelZh: "\u5168\u9009", group: "edit", keys: "Mod + A" },
+    { id: "select-after", label: "Select clips forward", labelZh: "\u5411\u540E\u9009\u7247\u6BB5", group: "edit", keys: "Y" },
+    { id: "move-up", label: "Move clip up", labelZh: "\u7247\u6BB5\u4E0A\u79FB\u8F68", group: "edit", keys: "Alt + \u2191" },
+    { id: "move-down", label: "Move clip down", labelZh: "\u7247\u6BB5\u4E0B\u79FB\u8F68", group: "edit", keys: "Alt + \u2193" },
+    { id: "move-left-boundary", label: "Move left to boundary", labelZh: "\u5DE6\u8D34\u8FB9", group: "edit", keys: "Ctrl + E" },
+    { id: "move-right-boundary", label: "Move right to boundary", labelZh: "\u53F3\u8D34\u8FB9", group: "edit", keys: "Ctrl + R" },
+    { id: "save-version", label: "Save version", labelZh: "\u4FDD\u5B58\u7248\u672C", group: "edit", keys: "Mod + S" },
+    { id: "prev-edit", label: "Previous edit", labelZh: "\u4E0A\u4E00\u526A\u8F91\u70B9", group: "navigation", keys: "\u2191" },
+    { id: "next-edit", label: "Next edit", labelZh: "\u4E0B\u4E00\u526A\u8F91\u70B9", group: "navigation", keys: "\u2193" },
+    { id: "zone-in", label: "Mark in", labelZh: "\u5165\u70B9", group: "navigation", keys: "I" },
+    { id: "zone-out", label: "Mark out", labelZh: "\u51FA\u70B9", group: "navigation", keys: "O" },
+    { id: "zone-clear", label: "Clear marks", labelZh: "\u6E05\u9664\u5165\u51FA\u70B9", group: "navigation", keys: "X" },
+    { id: "zone-clip", label: "Mark clip at playhead", labelZh: "\u6309\u7247\u6BB5\u6253\u5165\u51FA\u70B9", group: "navigation", keys: "/" },
+    { id: "zone-selection", label: "Mark selection", labelZh: "\u6309\u9009\u533A\u6253\u5165\u51FA\u70B9", group: "navigation", keys: "" },
+    { id: "marker-add", label: "Add marker", labelZh: "\u6DFB\u52A0\u6807\u8BB0", group: "markers", keys: "M" },
+    { id: "marker-shortcut-add-and-open", label: "Add marker and open dialog", labelZh: "\u6DFB\u52A0\u5E76\u7F16\u8F91\u6807\u8BB0", group: "markers", keys: "Mod + M" },
+    { id: "marker-modify-at-playhead", label: "Modify marker at playhead", labelZh: "\u7F16\u8F91\u64AD\u653E\u5934\u6807\u8BB0", group: "markers", keys: "Shift + M" },
+    { id: "marker-delete-at-playhead", label: "Delete marker at playhead", labelZh: "\u5220\u9664\u64AD\u653E\u5934\u6807\u8BB0", group: "markers", keys: "Alt + M" },
+    { id: "marker-prev", label: "Previous marker", labelZh: "\u4E0A\u4E00\u6807\u8BB0", group: "markers", keys: "Shift + \u2191" },
+    { id: "marker-next", label: "Next marker", labelZh: "\u4E0B\u4E00\u6807\u8BB0", group: "markers", keys: "Shift + \u2193" },
+    { id: "snapping", label: "Snapping", labelZh: "\u5438\u9644", group: "view", keys: "S" },
+    { id: "selection-mode", label: "Selection mode", labelZh: "\u9009\u62E9\u6A21\u5F0F (Alt)", group: "view", keys: "Alt + S" },
+    { id: "zoom-in", label: "Timeline zoom in", labelZh: "\u65F6\u95F4\u7EBF\u653E\u5927", group: "view", keys: "Mod + = / Mod + +" },
+    { id: "zoom-out", label: "Timeline zoom out", labelZh: "\u65F6\u95F4\u7EBF\u7F29\u5C0F", group: "view", keys: "Mod + -" },
+    { id: "zoom-fit", label: "Zoom timeline to fit", labelZh: "\u9002\u914D\u89C6\u56FE", group: "view", keys: "Shift + Z" },
+    { id: "fullscreen", label: "Fullscreen preview", labelZh: "\u5168\u5C4F", group: "view", keys: "`" },
+    { id: "keyboard-shortcuts", label: "Keyboard shortcuts", labelZh: "\u5FEB\u6377\u952E\u5217\u8868", group: "view", keys: "Mod + Alt + K", disabledWhenTyping: false },
+    { id: "ask-ai", label: "Add to AI chat", labelZh: "\u805A\u7126 AI \u5BF9\u8BDD", group: "ai", keys: "Tab" }
+  ];
+  var SHORTCUT_BY_ID = Object.fromEntries(
+    SHORTCUT_CATALOG.map((a) => [a.id, a])
+  );
+
+  // third_party/openchatcut-card/src/shortcuts/keymap.ts
+  var LS_KEY = "cc.keymap.v1";
+  function readLS() {
+    try {
+      const raw = typeof localStorage !== "undefined" ? localStorage.getItem(LS_KEY) : null;
+      if (!raw) return {};
+      const obj = JSON.parse(raw);
+      if (!obj || typeof obj !== "object") return {};
+      const known = new Set(SHORTCUT_CATALOG.map((a) => a.id));
+      const out = {};
+      for (const [k, v] of Object.entries(obj)) {
+        if (known.has(k) && typeof v === "string" && v.trim()) out[k] = v;
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+  var userKeymap = readLS();
+  var cache = null;
+  function effectiveCatalog() {
+    if (!cache) {
+      cache = SHORTCUT_CATALOG.map((a) => a.id in userKeymap ? { ...a, keys: userKeymap[a.id] } : a);
+    }
+    return cache;
+  }
+
+  // third_party/openchatcut-card/src/shortcuts/shortcutScope.ts
+  init_define_import_meta_env();
+  var PROJECT_SHORTCUTS = /* @__PURE__ */ new Set([
+    "undo",
+    "redo",
+    "save-version",
+    "keyboard-shortcuts",
+    "ask-ai"
+  ]);
+  function shortcutAllowedForSurface(actionId, surface) {
+    if (PROJECT_SHORTCUTS.has(actionId)) return true;
+    return surface === "timeline";
+  }
+  function shortcutSurfaceFromTarget(target) {
+    if (!(target instanceof Element)) return "other";
+    const surface = target.closest("[data-cc-shortcut-surface]")?.dataset.ccShortcutSurface;
+    if (surface === "media-pool" || surface === "timeline" || surface === "agent-chat" || surface === "agent-input" || surface === "inspector") return surface;
+    return "other";
+  }
+
+  // third_party/openchatcut-card/src/shortcuts/useShortcutDispatcher.ts
+  function useShortcutDispatcher(opts) {
+    const enabled = opts?.enabled !== false;
+    (0, import_react24.useEffect)(() => {
+      if (!enabled) return;
+      const held = /* @__PURE__ */ new Set();
+      const onKeyDown = (e) => {
+        const nk = normalizeKey(e.key);
+        if (!["shift", "control", "alt", "meta"].includes(nk)) held.add(nk);
+        if (e.defaultPrevented) return;
+        const selection = window.getSelection();
+        const hasTextSelection = selection?.isCollapsed === false;
+        const id2 = matchShortcut(e, effectiveCatalog(), { held, hasTextSelection });
+        if (!id2) return;
+        if (!shortcutAllowedForSurface(id2, shortcutSurfaceFromTarget(e.target))) return;
+        if (id2 === "ask-ai" && isTypingTarget(e.target)) return;
+        const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+        const handled = invokeAction(id2, {
+          shift: e.shiftKey,
+          alt: e.altKey,
+          mod: isMac ? e.metaKey : e.ctrlKey
+        }, "shortcut");
+        if (handled) e.preventDefault();
+      };
+      const onKeyUp = (e) => {
+        held.delete(normalizeKey(e.key));
+      };
+      const onBlur = () => held.clear();
+      window.addEventListener("keydown", onKeyDown);
+      window.addEventListener("keyup", onKeyUp);
+      window.addEventListener("blur", onBlur);
+      return () => {
+        window.removeEventListener("keydown", onKeyDown);
+        window.removeEventListener("keyup", onKeyUp);
+        window.removeEventListener("blur", onBlur);
+      };
+    }, [enabled]);
+  }
+
+  // integrations/muse-cut/card/shortcuts.ts
+  function useCardShortcuts(deps) {
+    const tl = () => deps.timeline.current;
+    const seek = (by) => {
+      const api = tl();
+      if (api !== null) api.seekTo(api.getPlayhead() + by);
+    };
+    const bindings = {
+      "play-pause": () => tl()?.playPause(),
+      "seek-back": () => {
+        seek(-1);
+      },
+      "seek-fwd": () => {
+        seek(1);
+      },
+      "seek-back-sec": () => {
+        seek(-deps.fps);
+      },
+      "seek-fwd-sec": () => {
+        seek(deps.fps);
+      },
+      "shuttle-back": () => tl()?.shuttle(-1),
+      "shuttle-fwd": () => tl()?.shuttle(1),
+      "shuttle-pause": () => tl()?.shuttle(0),
+      "shuttle-jog-back": () => tl()?.shuttleJog(-1),
+      "shuttle-jog-fwd": () => tl()?.shuttleJog(1),
+      undo: () => {
+        deps.undo();
+      },
+      redo: () => {
+        deps.redo();
+      },
+      copy: () => tl()?.copySelected(),
+      cut: () => tl()?.cutSelected(),
+      paste: () => tl()?.pasteClipboard(),
+      duplicate: () => tl()?.duplicateSelected(),
+      delete: ({ shift }) => tl()?.deleteSelected(shift),
+      split: () => tl()?.splitAtPlayhead(),
+      "interaction-mode-selection": () => tl()?.setEditMode("selection"),
+      "interaction-mode-trim": () => tl()?.setEditMode("trim"),
+      "interaction-mode-slip": () => tl()?.setEditMode("slip"),
+      "interaction-mode-rate-stretch": () => tl()?.setEditMode("rate-stretch"),
+      "interaction-mode-blade": () => tl()?.setEditMode("blade"),
+      "nudge-left": ({ shift }) => tl()?.nudgeSelected(-(shift ? 5 : 1)),
+      "nudge-right": ({ shift }) => tl()?.nudgeSelected(shift ? 5 : 1),
+      "trim-start": () => tl()?.trimSelectedToPlayhead("start"),
+      "trim-end": () => tl()?.trimSelectedToPlayhead("end"),
+      "select-all": () => {
+        deps.selectAll();
+      },
+      "select-after": () => tl()?.selectAfterPlayhead(),
+      "move-up": () => tl()?.moveSelectedTrack(-1),
+      "move-down": () => tl()?.moveSelectedTrack(1),
+      "move-left-boundary": () => tl()?.moveSelectedToBoundary("left"),
+      "move-right-boundary": () => tl()?.moveSelectedToBoundary("right"),
+      "prev-edit": () => tl()?.gotoEdit(-1),
+      "next-edit": () => tl()?.gotoEdit(1),
+      "zone-in": () => tl()?.setZoneIn(),
+      "zone-out": () => tl()?.setZoneOut(),
+      "zone-clear": () => tl()?.clearZone(),
+      "zone-clip": () => tl()?.zoneFromClip(),
+      "zone-selection": () => tl()?.zoneFromSelection(),
+      "marker-add": () => tl()?.addMarker(false),
+      "marker-shortcut-add-and-open": () => tl()?.addMarker(true),
+      "marker-modify-at-playhead": () => tl()?.modifyMarkerAtPlayhead(),
+      "marker-delete-at-playhead": () => tl()?.deleteMarkerAtPlayhead(),
+      "marker-prev": () => tl()?.gotoMarker(-1),
+      "marker-next": () => tl()?.gotoMarker(1),
+      snapping: () => tl()?.toggleSnap(),
+      "selection-mode": () => tl()?.setEditMode("selection"),
+      "zoom-in": () => tl()?.zoomBy(1.4),
+      "zoom-out": () => tl()?.zoomBy(1 / 1.4),
+      "zoom-fit": () => tl()?.fitToView(),
+      fullscreen: () => tl()?.fullscreenPreview(),
+      "open-export": () => {
+        deps.exportVideo();
+      },
+      "ask-ai": () => {
+        deps.quote();
+      }
+    };
+    useActionBindings(bindings);
+    useShortcutDispatcher({ enabled: true });
   }
 
   // integrations/muse-cut/card/player.ts
@@ -11765,11 +23967,11 @@ var EditCard = (() => {
     setClips(clips) {
       this.#clips = clips;
       const ids = new Set(clips.map((clip) => clip.id));
-      for (const [id, element] of this.#elements) {
-        if (ids.has(id)) continue;
+      for (const [id2, element] of this.#elements) {
+        if (ids.has(id2)) continue;
         element.pause();
         element.removeAttribute("src");
-        this.#elements.delete(id);
+        this.#elements.delete(id2);
       }
     }
     /**
@@ -11818,7 +24020,7 @@ var EditCard = (() => {
   };
 
   // integrations/muse-cut/card/Card.tsx
-  var import_jsx_runtime2 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime18 = __toESM(require_jsx_runtime());
   var reasonOf = (error) => typeof error === "object" && error !== null && "message" in error && typeof error.message === "string" ? error.message : String(error);
   var yuan = (fen) => `\xA5${(fen / 100).toFixed(fen % 100 === 0 ? 0 : 1)}`;
   var clock = (ms) => `${String(Math.floor(ms / 6e4))}:${(ms % 6e4 / 1e3).toFixed(1).padStart(4, "0")}`;
@@ -11828,7 +24030,7 @@ var EditCard = (() => {
     return text.trim() !== "" && Number.isFinite(value) && value >= 0 ? Math.round(value * 1e3) : void 0;
   };
   var msOf2 = (frames2) => frames2 * 1e3 / FPS;
-  var framesOf2 = (ms) => Math.round(ms * FPS / 1e3);
+  var framesOf = (ms) => Math.round(ms * FPS / 1e3);
   var ICONS = {
     check: "m4.5 10.5 3.6 3.5 7.4-8",
     play: "M7 4.8v10.4a.6.6 0 0 0 .9.5l8-5.2a.6.6 0 0 0 0-1L7.9 4.3a.6.6 0 0 0-.9.5Z",
@@ -11854,10 +24056,10 @@ var EditCard = (() => {
     plus: "M10 5v10M5 10h10"
   };
   function Glyph({ name }) {
-    return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("svg", { className: "ec-g", viewBox: "0 0 20 20", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { d: ICONS[name] }) });
+    return /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("svg", { className: "ec-g", viewBox: "0 0 20 20", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("path", { d: ICONS[name] }) });
   }
   function Ring({ percent: percent2, size = 16 }) {
-    return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("i", { className: "ec-ring", style: { "--p": percent2, width: size, height: size } });
+    return /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("i", { className: "ec-ring", style: { "--p": percent2, width: size, height: size } });
   }
   var PLACES = [
     ["Bottom right", 1025 / 1080, 1810 / 1920],
@@ -11867,10 +24069,10 @@ var EditCard = (() => {
   ];
   var SIZES = [["Small", 32], ["Medium", 44], ["Large", 60]];
   var SPEAKER_COLORS = ["var(--ec-voice)", "var(--ec-voice2)", "var(--ec-sub)", "var(--ec-bgm)", "var(--ec-fx)"];
-  function ExportMenu({ t, draft, busy, onPick }) {
-    const [open, setOpen] = (0, import_react3.useState)(false);
-    const box = (0, import_react3.useRef)(null);
-    (0, import_react3.useEffect)(() => {
+  function ExportMenu({ t: t2, draft, busy, onPick }) {
+    const [open, setOpen] = (0, import_react25.useState)(false);
+    const box = (0, import_react25.useRef)(null);
+    (0, import_react25.useEffect)(() => {
       if (!open) return void 0;
       const away = (event) => {
         if (box.current !== null && !box.current.contains(event.target)) setOpen(false);
@@ -11893,8 +24095,8 @@ var EditCard = (() => {
       setOpen(false);
       onPick(kind);
     };
-    return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-menuwrap", ref: box, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+    return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-menuwrap", ref: box, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
         "button",
         {
           type: "button",
@@ -11907,105 +24109,105 @@ var EditCard = (() => {
             else onPick("video");
           },
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "export" }),
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: t("Export") })
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "export" }),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t2("Export") })
           ]
         }
       ),
-      !open ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-menu", role: "menu", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("button", { type: "button", role: "menuitem", onClick: () => {
+      !open ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-menu", role: "menu", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("button", { type: "button", role: "menuitem", onClick: () => {
           pick("video");
         }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "film" }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: t("Export video") })
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "film" }),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t2("Export video") })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("button", { type: "button", role: "menuitem", onClick: () => {
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("button", { type: "button", role: "menuitem", onClick: () => {
           pick("draft");
         }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "draft" }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: t("Export \u526A\u6620 draft") })
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "draft" }),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t2("Export \u526A\u6620 draft") })
         ] })
       ] })
     ] });
   }
-  function ExportResult({ t, state, setting, host, onClose }) {
+  function ExportResult({ t: t2, state, setting, host, onClose }) {
     if (state.status === "running") {
-      return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-result ec-running", role: "status", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Ring, { percent: 35, size: 14 }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: t(state.kind === "video" ? "Exporting\u2026" : "Making the draft\u2026") })
+      return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-result ec-running", role: "status", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Ring, { percent: 35, size: 14 }),
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t2(state.kind === "video" ? "Exporting\u2026" : "Making the draft\u2026") })
       ] });
     }
     if (state.status === "failed") {
-      return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-result ec-failed", role: "alert", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-result-text", title: state.message, children: state.message }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: "ec-icon", "aria-label": t("Close"), title: t("Close"), onClick: onClose, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "close" }) })
+      return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-result ec-failed", role: "alert", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ec-result-text", title: state.message, children: state.message }),
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("button", { type: "button", className: "ec-icon", "aria-label": t2("Close"), title: t2("Close"), onClick: onClose, children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "close" }) })
       ] });
     }
     const canOpen = setting.canOpen === true && host.open !== void 0;
-    const reveal = setting.fileManager === "finder" ? t("Show in Finder") : t("Show in folder");
-    return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-result", role: "status", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-result-icon", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: state.kind === "video" ? "film" : "draft" }) }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: "ec-result-text", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("b", { title: state.name, children: state.name }),
-        state.notes.length === 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("small", { title: state.notes.join("\n"), children: state.notes.join("\uFF1B") })
+    const reveal = setting.fileManager === "finder" ? t2("Show in Finder") : t2("Show in folder");
+    return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-result", role: "status", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ec-result-icon", children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: state.kind === "video" ? "film" : "draft" }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { className: "ec-result-text", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("b", { title: state.name, children: state.name }),
+        state.notes.length === 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("small", { title: state.notes.join("\n"), children: state.notes.join("\uFF1B") })
       ] }),
-      !canOpen ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
-        state.kind !== "video" ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("button", { type: "button", className: "ec-btn ec-quiet", onClick: () => {
+      !canOpen ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
+        state.kind !== "video" ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("button", { type: "button", className: "ec-btn ec-quiet", onClick: () => {
           host.open?.(state.path, "open");
         }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "open" }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: t("Open") })
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "open" }),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t2("Open") })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("button", { type: "button", className: "ec-btn ec-quiet", onClick: () => {
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("button", { type: "button", className: "ec-btn ec-quiet", onClick: () => {
           host.open?.(state.path, "reveal");
         }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "folder" }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: reveal })
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "folder" }),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: reveal })
         ] })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: "ec-icon", "aria-label": t("Close"), title: t("Close"), onClick: onClose, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "close" }) })
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("button", { type: "button", className: "ec-icon", "aria-label": t2("Close"), title: t2("Close"), onClick: onClose, children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "close" }) })
     ] });
   }
-  function Head({ t, episodes, current, onPick, total, children }) {
-    return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-headbar", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("nav", { className: "ec-eps", "aria-label": t("Episodes"), children: episodes.map((item) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+  function Head({ t: t2, episodes, current: current2, onPick, total, children }) {
+    return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-headbar", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("nav", { className: "ec-eps", "aria-label": t2("Episodes"), children: episodes.map((item) => /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
         "button",
         {
           type: "button",
-          className: `ec-ep${item.number === current ? " on" : ""}${item.state === "done" ? "" : " wait"}`,
-          "aria-current": item.number === current ? "true" : void 0,
-          title: t("Episode {n}", { n: item.number }),
+          className: `ec-ep${item.number === current2 ? " on" : ""}${item.state === "done" ? "" : " wait"}`,
+          "aria-current": item.number === current2 ? "true" : void 0,
+          title: t2("Episode {n}", { n: item.number }),
           onClick: () => {
             onPick(item.number);
           },
           children: [
             String(item.number),
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-st", children: item.state === "done" ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("i", { className: "ec-ok" }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Ring, { percent: item.progress ?? 0, size: 9 }) })
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ec-st", children: item.state === "done" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("i", { className: "ec-ok" }) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Ring, { percent: item.progress ?? 0, size: 9 }) })
           ]
         },
         item.number
       )) }),
-      total === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-dur", children: clock(total) }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-gap" }),
+      total === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ec-dur", children: clock(total) }),
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ec-gap" }),
       children
     ] });
   }
-  function Pick({ t, tab, setTab, tabs, host, at, chosenIndex, chosen, into, canTransition, music, voice, onMusicVolume, onVoiceVolume, onMusic, onEffect, onSpeed, onTransition }) {
-    const [entries, setEntries] = (0, import_react3.useState)({});
-    const [pending, setPending] = (0, import_react3.useState)(void 0);
-    const [hearing, setHearing] = (0, import_react3.useState)(void 0);
-    const [failed, setFailed] = (0, import_react3.useState)(void 0);
-    const [attempt, setAttempt] = (0, import_react3.useState)(0);
-    (0, import_react3.useEffect)(() => {
-      if (tab !== "bgm" && tab !== "sfx" || Array.isArray(entries[tab]) || host.library === void 0) return;
+  function Pick({ t: t2, tab, setTab, tabs, host, at, chosenIndex, chosen, into, canTransition, music, voice, onMusicVolume, onVoiceVolume, onMusic, onEffect, onSpeed, onTransition }) {
+    const [entries2, setEntries] = (0, import_react25.useState)({});
+    const [pending, setPending] = (0, import_react25.useState)(void 0);
+    const [hearing, setHearing] = (0, import_react25.useState)(void 0);
+    const [failed, setFailed] = (0, import_react25.useState)(void 0);
+    const [attempt, setAttempt] = (0, import_react25.useState)(0);
+    (0, import_react25.useEffect)(() => {
+      if (tab !== "bgm" && tab !== "sfx" || Array.isArray(entries2[tab]) || host.library === void 0) return;
       const kind = tab;
       void host.library(kind).then((list2) => {
-        setEntries((current) => ({ ...current, [kind]: list2 }));
+        setEntries((current2) => ({ ...current2, [kind]: list2 }));
       }, (error) => {
-        setEntries((current) => ({ ...current, [kind]: t("The library could not be read: {reason}", { reason: reasonOf(error) }) }));
+        setEntries((current2) => ({ ...current2, [kind]: t2("The library could not be read: {reason}", { reason: reasonOf(error) }) }));
       });
     }, [tab, attempt]);
-    (0, import_react3.useEffect)(() => () => {
+    (0, import_react25.useEffect)(() => () => {
       hearing?.audio.pause();
     }, [hearing]);
     const listen = (kind, entry) => {
@@ -12018,7 +24220,7 @@ var EditCard = (() => {
       void host.fetchSound?.(kind, entry.id).then((sound) => {
         const audio = new Audio(sound.src);
         audio.addEventListener("ended", () => {
-          setHearing((current) => current?.audio === audio ? void 0 : current);
+          setHearing((current2) => current2?.audio === audio ? void 0 : current2);
         });
         void audio.play().catch(() => void 0);
         setHearing({ id: entry.id, audio });
@@ -12028,43 +24230,43 @@ var EditCard = (() => {
       setPending(entry.id);
       setFailed(void 0);
       void onMusic(kind, entry).catch((error) => {
-        setFailed(t("{name} could not be added: {reason}", { name: entry.name, reason: reasonOf(error) }));
+        setFailed(t2("{name} could not be added: {reason}", { name: entry.name, reason: reasonOf(error) }));
       }).finally(() => {
         setPending(void 0);
       });
     };
-    const list = tab === "fx" ? void 0 : entries[tab];
-    const target = tab === "bgm" ? t("From {s}s on", { s: seconds(at) }) : tab === "sfx" ? t("At {s}s", { s: seconds(at) }) : chosenIndex < 0 ? t("Pick a segment first") : t("To segment {n}", { n: chosenIndex + 1 });
+    const list = tab === "fx" ? void 0 : entries2[tab];
+    const target = tab === "bgm" ? t2("From {s}s on", { s: seconds(at) }) : tab === "sfx" ? t2("At {s}s", { s: seconds(at) }) : chosenIndex < 0 ? t2("Pick a segment first") : t2("To segment {n}", { n: chosenIndex + 1 });
     const groups = tab === "sfx" && Array.isArray(list) ? [...new Set(list.map((entry) => entry.tags[0] ?? ""))] : [];
-    return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-panel ec-left", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "ec-tabs", role: "tablist", children: tabs.map((name) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("button", { type: "button", role: "tab", "aria-selected": tab === name, className: `ec-t-${name}${tab === name ? " on" : ""}`, onClick: () => {
+    return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-panel ec-left", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ec-tabs", role: "tablist", children: tabs.map((name) => /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("button", { type: "button", role: "tab", "aria-selected": tab === name, className: `ec-t-${name}${tab === name ? " on" : ""}`, onClick: () => {
         setTab(name);
       }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: name === "bgm" ? "music" : name }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: t(name === "bgm" ? "Music" : name === "sfx" ? "Sound effects" : "Effects") })
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: name === "bgm" ? "music" : name }),
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t2(name === "bgm" ? "Music" : name === "sfx" ? "Sound effects" : "Effects") })
       ] }, name)) }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: `ec-plist ec-p-${tab}`, children: [
-        typeof list === "string" ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("button", { type: "button", className: "ec-empty", role: "alert", onClick: () => {
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: `ec-plist ec-p-${tab}`, children: [
+        typeof list === "string" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("button", { type: "button", className: "ec-empty", role: "alert", onClick: () => {
           setAttempt((value) => value + 1);
         }, children: [
           list,
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("b", { children: t("Try again") })
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("b", { children: t2("Try again") })
         ] }) : null,
-        tab === "bgm" && Array.isArray(list) ? list.map((entry) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: `ec-row${pending === entry.id ? " on" : ""}`, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: "ec-pv", "aria-label": hearing?.id === entry.id ? t("Pause") : t("Listen"), onClick: () => {
+        tab === "bgm" && Array.isArray(list) ? list.map((entry) => /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: `ec-row${pending === entry.id ? " on" : ""}`, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("button", { type: "button", className: "ec-pv", "aria-label": hearing?.id === entry.id ? t2("Pause") : t2("Listen"), onClick: () => {
             listen("bgm", entry);
-          }, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: hearing?.id === entry.id ? "pause" : "play" }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: "ec-nm", title: entry.name, onClick: () => {
+          }, children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: hearing?.id === entry.id ? "pause" : "play" }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("button", { type: "button", className: "ec-nm", title: entry.name, onClick: () => {
             use("bgm", entry);
           }, children: entry.name }),
-          entry.ms === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-ln", children: clock(entry.ms).replace(/\.\d$/u, "") }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: "ec-use", "aria-label": t("Use"), onClick: () => {
+          entry.ms === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ec-ln", children: clock(entry.ms).replace(/\.\d$/u, "") }),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("button", { type: "button", className: "ec-use", "aria-label": t2("Use"), onClick: () => {
             use("bgm", entry);
-          }, children: pending === entry.id ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Ring, { percent: 40, size: 12 }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "plus" }) })
+          }, children: pending === entry.id ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Ring, { percent: 40, size: 12 }) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "plus" }) })
         ] }, entry.id)) : null,
-        tab === "sfx" && Array.isArray(list) ? groups.map((group) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_react3.default.Fragment, { children: [
-          group === "" ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "ec-grp", children: group }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "ec-chips", children: list.filter((entry) => (entry.tags[0] ?? "") === group).map((entry) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+        tab === "sfx" && Array.isArray(list) ? groups.map((group) => /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_react25.default.Fragment, { children: [
+          group === "" ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ec-grp", children: group }),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ec-chips", children: list.filter((entry) => (entry.tags[0] ?? "") === group).map((entry) => /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
             "button",
             {
               type: "button",
@@ -12078,16 +24280,16 @@ var EditCard = (() => {
                 listen("sfx", entry);
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("i", {}),
+                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("i", {}),
                 entry.name
               ]
             },
             entry.id
           )) })
         ] }, group)) : null,
-        tab !== "fx" ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "ec-grp", children: t("Transitions") }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "ec-chips", children: offeredTransitions().map(([type, label]) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+        tab !== "fx" ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ec-grp", children: t2("Transitions") }),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ec-chips", children: offeredTransitions().map(([type, label]) => /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
             "button",
             {
               type: "button",
@@ -12098,16 +24300,16 @@ var EditCard = (() => {
                 onTransition(into === type ? "" : type);
               },
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("i", {}),
+                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("i", {}),
                 label
               ]
             },
             type
           )) }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "ec-grp", children: t("Picture") }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "ec-chips", children: EFFECTS.map(([kind, label]) => {
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ec-grp", children: t2("Picture") }),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ec-chips", children: EFFECTS.map(([kind, label]) => {
             const on = chosen !== void 0 && (isEffectKind(kind) ? chosen.effects.includes(kind) : chosen.speed === kind);
-            return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+            return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
               "button",
               {
                 type: "button",
@@ -12119,7 +24321,7 @@ var EditCard = (() => {
                   else onSpeed(kind);
                 },
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("i", {}),
+                  /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("i", {}),
                   label
                 ]
               },
@@ -12128,81 +24330,81 @@ var EditCard = (() => {
           }) })
         ] })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: `ec-target${failed === void 0 ? "" : " ec-failed-line"}`, role: failed === void 0 ? void 0 : "alert", children: failed ?? target }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-mix", children: [
-        tabs.includes("bgm") ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("label", { className: "ec-mixr ec-mix-bgm", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "music" }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: `ec-target${failed === void 0 ? "" : " ec-failed-line"}`, role: failed === void 0 ? void 0 : "alert", children: failed ?? target }),
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-mix", children: [
+        tabs.includes("bgm") ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("label", { className: "ec-mixr ec-mix-bgm", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "music" }),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
             "input",
             {
               type: "range",
               min: 0,
               max: 100,
               value: Math.round(music * 100),
-              "aria-label": t("Music volume"),
+              "aria-label": t2("Music volume"),
               onChange: (event) => {
                 onMusicVolume(Number(event.target.value) / 100);
               }
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: String(Math.round(music * 100)) })
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: String(Math.round(music * 100)) })
         ] }) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("label", { className: "ec-mixr ec-mix-voice", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "voice" }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("label", { className: "ec-mixr ec-mix-voice", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "voice" }),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
             "input",
             {
               type: "range",
               min: 0,
               max: 100,
               value: Math.round(voice * 100),
-              "aria-label": t("Original sound volume"),
+              "aria-label": t2("Original sound volume"),
               onChange: (event) => {
                 onVoiceVolume(Number(event.target.value) / 100);
               }
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: String(Math.round(voice * 100)) })
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: String(Math.round(voice * 100)) })
         ] })
       ] })
     ] });
   }
-  function Edit({ episodes, episode, host, onCut, onPick, setting, t }) {
-    const editor = useEditor((0, import_react3.useMemo)(() => docOf(episode), []));
+  function Edit({ episodes, episode, host, onCut, onPick, setting, t: t2 }) {
+    const editor = useEditor((0, import_react25.useMemo)(() => docOf(episode), []));
     const commands = editor.commands;
-    const player = (0, import_react3.useMemo)(() => new SequencePlayer(), []);
-    const mix = (0, import_react3.useMemo)(() => new SoundMix(), []);
-    const stage = (0, import_react3.useRef)(null);
-    const line = (0, import_react3.useRef)(null);
-    const time = (0, import_react3.useRef)(null);
-    const tag = (0, import_react3.useRef)(null);
-    const moveHead = (0, import_react3.useRef)(null);
-    const [playing, setPlaying] = (0, import_react3.useState)(false);
-    const [aspect, setAspect] = (0, import_react3.useState)(9 / 16);
-    const [now, setNow] = (0, import_react3.useState)(0);
-    const [hidden, setHidden] = (0, import_react3.useState)(void 0);
+    const player = (0, import_react25.useMemo)(() => new SequencePlayer(), []);
+    const mix = (0, import_react25.useMemo)(() => new SoundMix(), []);
+    const stage = (0, import_react25.useRef)(null);
+    const line = (0, import_react25.useRef)(null);
+    const time = (0, import_react25.useRef)(null);
+    const tag = (0, import_react25.useRef)(null);
+    const playerRef = (0, import_react25.useRef)(player);
+    const shortcutApi = (0, import_react25.useRef)(null);
+    const [playing, setPlaying] = (0, import_react25.useState)(false);
+    const [aspect, setAspect] = (0, import_react25.useState)(9 / 16);
+    const [now, setNow] = (0, import_react25.useState)(0);
+    const [hidden, setHidden] = (0, import_react25.useState)(void 0);
     const tabs = [...(setting.library ?? []).filter((kind) => kind === "bgm" || kind === "sfx"), "fx"];
-    const [tab, setTab] = (0, import_react3.useState)(tabs[0] ?? "fx");
-    const [narrow, setNarrow] = (0, import_react3.useState)("sub");
-    const [picked, setPicked] = (0, import_react3.useState)(void 0);
-    const [peaks, setPeaks] = (0, import_react3.useState)({});
-    const [strips, setStrips] = (0, import_react3.useState)({});
+    const [tab, setTab] = (0, import_react25.useState)(tabs[0] ?? "fx");
+    const [narrow, setNarrow] = (0, import_react25.useState)("sub");
+    const [picked, setPicked] = (0, import_react25.useState)(void 0);
+    const [peaks, setPeaks] = (0, import_react25.useState)({});
     const state = editor.state;
     const cues = editor.doc.museCues ?? [];
-    const stateRef = (0, import_react3.useRef)(state);
+    const stateRef = (0, import_react25.useRef)(state);
     stateRef.current = state;
-    const placed = (0, import_react3.useMemo)(() => placeCues(cues, state), [cues, state.items]);
+    const placed = (0, import_react25.useMemo)(() => placeCues(cues, state), [cues, state.items]);
     const texts = editor.doc.museTexts ?? [];
-    const cut = (0, import_react3.useMemo)(() => cutOf(episode.number, state, cues, { texts }), [state, cues, texts]);
-    const played = (0, import_react3.useMemo)(() => playedOf(state), [state.items, state.transitions]);
-    (0, import_react3.useEffect)(() => {
+    const cut = (0, import_react25.useMemo)(() => cutOf(episode.number, state, cues, { texts }), [state, cues, texts]);
+    const played = (0, import_react25.useMemo)(() => playedOf(state), [state.items, state.transitions]);
+    (0, import_react25.useEffect)(() => {
       stage.current?.prepend(player.node);
       return () => {
         player.destroy();
         mix.destroy();
       };
     }, []);
-    (0, import_react3.useEffect)(() => {
+    (0, import_react25.useEffect)(() => {
       const on = () => {
         setPlaying(true);
       };
@@ -12225,19 +24427,13 @@ var EditCard = (() => {
         player.removeEventListener("resize", size);
       };
     }, []);
-    (0, import_react3.useEffect)(() => {
+    (0, import_react25.useEffect)(() => {
       const card = stage.current?.closest(".ec");
       if (!(card instanceof HTMLElement)) return void 0;
       const onKey = (event) => {
         const target = event.target;
         const typing = target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/u.test(target.tagName));
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z" && !typing) {
-          event.preventDefault();
-          if (event.shiftKey) commands.redo();
-          else commands.undo();
-          return;
-        }
-        if (event.code !== "Space" || typing || target instanceof HTMLElement && target.tagName === "BUTTON") return;
+        if (event.code !== "Space" || typing || target instanceof HTMLElement && (target.tagName === "BUTTON" || target.closest(".cc-timeline") !== null)) return;
         event.preventDefault();
         player.toggle();
       };
@@ -12246,36 +24442,30 @@ var EditCard = (() => {
         card.removeEventListener("keydown", onKey);
       };
     }, []);
-    (0, import_react3.useEffect)(() => {
+    (0, import_react25.useEffect)(() => {
       player.setSegments(played);
     }, [played]);
-    (0, import_react3.useEffect)(() => {
+    (0, import_react25.useEffect)(() => {
       const url = host.soundUrl;
       mix.setClips(url === void 0 ? [] : soundsOf(state).map((sound) => ({ ...sound, src: url(sound.src) })));
     }, [state.items]);
-    (0, import_react3.useEffect)(() => {
+    (0, import_react25.useEffect)(() => {
       const preview = window.museClipPreview;
       if (preview === void 0) return;
       for (const src of new Set(pictureItems(state).map((item) => item.src ?? ""))) {
         if (src === "" || !preview.previewable(src) || peaks[src] !== void 0) continue;
         void fetch(preview.waveform(src), { credentials: "same-origin" }).then(async (response) => response.ok ? await response.json() : void 0).then((found) => {
-          if (found !== void 0) setPeaks((current2) => ({ ...current2, [src]: { peaks: found.peaks, durationMs: found.durationMs } }));
+          if (found !== void 0) setPeaks((current3) => ({ ...current3, [src]: { peaks: found.peaks, durationMs: found.durationMs } }));
         }, () => void 0);
-        const image = new Image();
-        image.onload = () => {
-          setStrips((current2) => ({ ...current2, [src]: { url: image.src, ratio: image.naturalWidth / Math.max(1, image.naturalHeight) } }));
-        };
-        image.src = preview.filmstrip(src);
       }
     }, [state.items]);
-    (0, import_react3.useEffect)(() => {
+    (0, import_react25.useEffect)(() => {
       const show = (event) => {
         const timelineMs = event.detail.frame * 1e3 / FPS;
         const ms = closedAt(stateRef.current, timelineMs);
         const hit = placed.find((cue) => ms >= cue.startMs && ms < cue.endMs);
         if (line.current !== null) line.current.textContent = hit?.text ?? "";
         if (time.current !== null) time.current.textContent = clock(ms);
-        moveHead.current?.(timelineMs);
         const segment = played.find((item) => timelineMs >= item.fromMs && timelineMs < item.fromMs + item.ms);
         const effects = (segment?.effects ?? []).filter(isEffectKind);
         const look = previewLook(effects);
@@ -12301,9 +24491,9 @@ var EditCard = (() => {
         player.removeEventListener("frameupdate", show);
       };
     }, [placed, played, texts]);
-    const unsaved = (0, import_react3.useRef)(void 0);
-    const savedKey = (0, import_react3.useRef)(void 0);
-    (0, import_react3.useEffect)(() => {
+    const unsaved = (0, import_react25.useRef)(void 0);
+    const savedKey = (0, import_react25.useRef)(void 0);
+    (0, import_react25.useEffect)(() => {
       onCut(cut);
       const key = keyOfCut(cut);
       const step = saveStep(savedKey.current, key);
@@ -12325,11 +24515,11 @@ var EditCard = (() => {
         clearTimeout(timer);
       };
     }, [cut]);
-    (0, import_react3.useEffect)(() => () => {
+    (0, import_react25.useEffect)(() => () => {
       if (unsaved.current !== void 0) host.save?.(unsaved.current);
     }, []);
-    const applied = (0, import_react3.useRef)(/* @__PURE__ */ new Set());
-    (0, import_react3.useEffect)(() => {
+    const applied = (0, import_react25.useRef)(/* @__PURE__ */ new Set());
+    (0, import_react25.useEffect)(() => {
       for (const [segment, version] of Object.entries(episode.versions ?? {})) {
         const key = `${segment}=${version.src}`;
         if (applied.current.has(key)) continue;
@@ -12344,7 +24534,7 @@ var EditCard = (() => {
       }
     }, [episode.versions]);
     const seek = (ms) => {
-      player.seekTo(framesOf2(ms));
+      player.seekTo(framesOf(ms));
     };
     const segments = segmentsOfEpisode(episode);
     const pictures = pictureItems(state);
@@ -12363,34 +24553,34 @@ var EditCard = (() => {
     const setCues = (next) => {
       commands.applyDoc({ ...editor.doc, museCues: next });
     };
-    const editCue = (id, text) => {
-      setCues(cues.map((cue) => cue.id === id ? { ...cue, text } : cue));
+    const editCue = (id2, text) => {
+      setCues(cues.map((cue) => cue.id === id2 ? { ...cue, text } : cue));
     };
-    const retimeCue = (id, which, shownMs, typed) => {
+    const retimeCue = (id2, which, shownMs, typed) => {
       const wanted = parseSeconds(typed);
-      const cue = cues.find((item) => item.id === id);
+      const cue = cues.find((item) => item.id === id2);
       if (wanted === void 0 || cue === void 0) return;
       const next = Math.max(0, cue[which] + wanted - shownMs);
-      setCues(cues.map((item) => item.id !== id ? item : which === "startMs" ? { ...item, startMs: Math.min(next, item.endMs - 100) } : { ...item, endMs: Math.max(next, item.startMs + 100) }));
+      setCues(cues.map((item) => item.id !== id2 ? item : which === "startMs" ? { ...item, startMs: Math.min(next, item.endMs - 100) } : { ...item, endMs: Math.max(next, item.startMs + 100) }));
     };
     const setTexts = (next) => {
       commands.applyDoc({ ...editor.doc, museTexts: next });
     };
-    const editText = (id, patch) => {
-      setTexts(texts.map((text) => text.id === id ? { ...text, ...patch } : text));
+    const editText = (id2, patch) => {
+      setTexts(texts.map((text) => text.id === id2 ? { ...text, ...patch } : text));
     };
-    const retimeText = (id, which, typed) => {
-      const text = texts.find((item) => item.id === id);
+    const retimeText = (id2, which, typed) => {
+      const text = texts.find((item) => item.id === id2);
       if (text === void 0) return;
       if (which === "endMs" && typed.trim() === "") {
         const { endMs: _end, ...rest } = text;
-        setTexts(texts.map((item) => item.id === id ? rest : item));
+        setTexts(texts.map((item) => item.id === id2 ? rest : item));
         return;
       }
       const wanted = parseSeconds(typed);
       if (wanted === void 0) return;
-      if (which === "startMs") editText(id, { startMs: Math.max(0, Math.min(wanted, (text.endMs ?? total) - 100)) });
-      else editText(id, { endMs: Math.max(wanted, text.startMs + 100) });
+      if (which === "startMs") editText(id2, { startMs: Math.max(0, Math.min(wanted, (text.endMs ?? total) - 100)) });
+      else editText(id2, { endMs: Math.max(wanted, text.startMs + 100) });
     };
     const setTransition = (type) => {
       if (selected === void 0 || position < 1) return;
@@ -12412,17 +24602,17 @@ var EditCard = (() => {
     };
     const volumeAll = (track, value) => {
       const ids = state.items.filter((item) => track === "V1" ? item.track === "V1" && item.kind === "video" : item.track === track).map((item) => item.id);
-      commands.batch(ids.map((id) => ({ type: "setVolume", id, volume: value })), "volume");
+      commands.batch(ids.map((id2) => ({ type: "setVolume", id: id2, volume: value })), "volume");
     };
     const placeSound = async (kind, entry) => {
       if (host.fetchSound === void 0) return;
       const sound = await host.fetchSound(kind, entry.id);
-      const atFrame = framesOf2(now);
+      const atFrame = framesOf(now);
       const totalFrames = pictures.reduce((end, item) => Math.max(end, item.startFrame + item.durationInFrames), 0);
       const ms = sound.ms ?? entry.ms ?? (kind === "bgm" ? total - now : 2e3);
       const track = SOUND_TRACKS[kind];
       const actions = [];
-      let durationInFrames = Math.max(1, framesOf2(ms));
+      let durationInFrames = Math.max(1, framesOf(ms));
       if (kind === "bgm") {
         for (const item of state.items.filter((other) => other.track === track)) {
           if (item.startFrame >= atFrame) actions.push({ type: "remove", id: item.id });
@@ -12430,9 +24620,9 @@ var EditCard = (() => {
         }
         durationInFrames = Math.max(1, Math.min(durationInFrames, totalFrames - atFrame));
       }
-      const id = `${kind}:${String(Date.now().toString(36))}`;
+      const id2 = `${kind}:${String(Date.now().toString(36))}`;
       actions.push({ type: "add", startFrame: atFrame, item: {
-        id,
+        id: id2,
         track,
         kind: "audio",
         name: sound.name,
@@ -12444,28 +24634,73 @@ var EditCard = (() => {
       } });
       commands.batch(actions, kind === "bgm" ? "music" : "sound effect");
     };
-    const cite = (whole) => {
+    const citeClip = (itemId) => {
       if (host.cite === void 0) return;
-      if (whole || span === void 0 || chosen === void 0) {
-        host.cite({ episode: episode.number, fromMs: 0, toMs: total, lines: placed.map((cue) => cue.text), shots: segments.flatMap((segment) => segment.shots.map((shot) => shot.id)) });
+      const index = itemId === void 0 ? -1 : pictures.findIndex((item) => item.id === itemId);
+      const clip = pictures[index], part = cut.segments[index];
+      const segment = clip === void 0 ? void 0 : segments.find((item) => item.id === segmentOfClip(clip));
+      if (clip === void 0 || part === void 0 || segment === void 0) {
+        host.cite({ episode: episode.number, fromMs: 0, toMs: total, lines: placed.map((cue) => cue.text), shots: segments.flatMap((item) => item.shots.map((shot) => shot.id)) });
         return;
       }
       host.cite({
         episode: episode.number,
-        segment: chosen.id,
-        index: position + 1,
-        fromMs: span.startMs,
-        toMs: span.startMs + span.ms,
-        src: span.src,
-        srcInMs: span.srcInMs,
-        srcOutMs: span.srcOutMs,
-        lines: placed.filter((cue) => cue.endMs > span.startMs && cue.startMs < span.startMs + span.ms).map((cue) => cue.text),
-        shots: chosen.shots.map((shot) => shot.id)
+        segment: segment.id,
+        index: index + 1,
+        fromMs: part.startMs,
+        toMs: part.startMs + part.ms,
+        src: part.src,
+        srcInMs: part.srcInMs,
+        srcOutMs: part.srcOutMs,
+        lines: placed.filter((cue) => cue.endMs > part.startMs && cue.startMs < part.startMs + part.ms).map((cue) => cue.text),
+        shots: segment.shots.map((shot) => shot.id)
       });
     };
+    const cite = (whole) => {
+      citeClip(whole ? void 0 : selected?.id);
+    };
+    const citeRef = (0, import_react25.useRef)(citeClip);
+    citeRef.current = citeClip;
+    (0, import_react25.useEffect)(() => {
+      const onRef = (event) => {
+        const detail = event.detail;
+        if (typeof detail.itemId === "string") citeRef.current(detail.itemId);
+      };
+      window.addEventListener("muse-selection-ref", onRef);
+      return () => {
+        window.removeEventListener("muse-selection-ref", onRef);
+      };
+    }, []);
+    (0, import_react25.useEffect)(() => {
+      const timer = setTimeout(() => {
+        shortcutApi.current?.fitToView();
+      }, 250);
+      return () => {
+        clearTimeout(timer);
+      };
+    }, [setting.full]);
+    useCardShortcuts({
+      undo: () => {
+        commands.undo();
+      },
+      redo: () => {
+        commands.redo();
+      },
+      timeline: shortcutApi,
+      fps: FPS,
+      selectAll: () => {
+        commands.selectAll();
+      },
+      exportVideo: () => {
+        host.export?.(cut, "video");
+      },
+      quote: () => {
+        cite(selected === void 0);
+      }
+    });
     const split = () => {
-      const target = pictures.find((item) => framesOf2(now) > item.startFrame && framesOf2(now) < item.startFrame + item.durationInFrames);
-      if (target !== void 0) commands.splitItem(target.id, framesOf2(now));
+      const target = pictures.find((item) => framesOf(now) > item.startFrame && framesOf(now) < item.startFrame + item.durationInFrames);
+      if (target !== void 0) commands.splitItem(target.id, framesOf(now));
     };
     const speakers = [...new Set(cues.flatMap((cue) => cue.speaker === void 0 ? [] : [cue.speaker]))];
     const rows = cues.flatMap((cue) => {
@@ -12473,29 +24708,29 @@ var EditCard = (() => {
       const first = pieces[0];
       return first === void 0 ? [] : [{ cue, first, last: pieces.at(-1) ?? first }];
     });
-    const current = rows.find((row) => now >= msOf2(framesOf2(row.first.startMs)) && now < row.last.endMs)?.cue.id;
+    const current2 = rows.find((row) => now >= msOf2(framesOf(row.first.startMs)) && now < row.last.endMs)?.cue.id;
     const exported = setting.exports?.[episode.number];
     const shown = exported === void 0 || exported === hidden ? void 0 : exported;
-    const subs = /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-panel ec-right", "aria-label": t("Subtitles"), children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-subhead", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "text" }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-cnt", children: String(rows.length + texts.length) }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-gap" }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-styletag", children: t("Zhuque Fangsong") })
+    const subs = /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-panel ec-right", "aria-label": t2("Subtitles"), children: [
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-subhead", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "text" }),
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ec-cnt", children: String(rows.length + texts.length) }),
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ec-gap" }),
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ec-styletag", children: t2("Zhuque Fangsong") })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-plist", children: [
-        texts.map((text) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: `ec-line ec-tline${text.id === picked ? " now" : ""}`, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: "ec-lt", onClick: () => {
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-plist", children: [
+        texts.map((text) => /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: `ec-line ec-tline${text.id === picked ? " now" : ""}`, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("button", { type: "button", className: "ec-lt", onClick: () => {
             seek(text.startMs);
             setPicked(text.id);
           }, children: seconds(text.startMs) }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-lx", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("small", { children: t("Watermark") }),
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-lx", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("small", { children: t2("Watermark") }),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
               "input",
               {
                 value: text.text,
-                "aria-label": t("Watermark"),
+                "aria-label": t2("Watermark"),
                 onFocus: () => {
                   commands.beginHistoryGesture();
                   setPicked(text.id);
@@ -12508,18 +24743,18 @@ var EditCard = (() => {
                 }
               }
             ),
-            text.id !== picked ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-ledit", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: "ec-times", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { defaultValue: seconds(text.startMs), "aria-label": t("Start"), onBlur: (event) => {
+            text.id !== picked ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-ledit", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { className: "ec-times", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("input", { defaultValue: seconds(text.startMs), "aria-label": t2("Start"), onBlur: (event) => {
                   retimeText(text.id, "startMs", event.target.value);
                 } }, `s${String(text.startMs)}`),
-                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("i", { children: "\u2013" }),
-                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("i", { children: "\u2013" }),
+                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
                   "input",
                   {
                     defaultValue: text.endMs === void 0 ? "" : seconds(text.endMs),
-                    placeholder: t("To the end"),
-                    "aria-label": t("End"),
+                    placeholder: t2("To the end"),
+                    "aria-label": t2("End"),
                     onBlur: (event) => {
                       retimeText(text.id, "endMs", event.target.value);
                     }
@@ -12527,21 +24762,21 @@ var EditCard = (() => {
                   `e${String(text.endMs)}`
                 )
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-seg-choice", role: "group", "aria-label": t("Place"), children: PLACES.map(([key, x, y]) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ec-seg-choice", role: "group", "aria-label": t2("Place"), children: PLACES.map(([key, x, y]) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
                 "button",
                 {
                   type: "button",
                   "aria-pressed": Math.abs(text.x - x) < 1e-3 && Math.abs(text.y - y) < 1e-3,
-                  title: t(key),
-                  "aria-label": t(key),
+                  title: t2(key),
+                  "aria-label": t2(key),
                   onClick: () => {
                     editText(text.id, { x, y });
                   },
-                  children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("i", { className: `ec-corner ec-${key.replaceAll(" ", "-").toLowerCase()}` })
+                  children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("i", { className: `ec-corner ec-${key.replaceAll(" ", "-").toLowerCase()}` })
                 },
                 key
               )) }),
-              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-seg-choice", role: "group", "aria-label": t("Size"), children: SIZES.map(([key, size]) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ec-seg-choice", role: "group", "aria-label": t2("Size"), children: SIZES.map(([key, size]) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
                 "button",
                 {
                   type: "button",
@@ -12549,7 +24784,7 @@ var EditCard = (() => {
                   onClick: () => {
                     editText(text.id, { size });
                   },
-                  children: t(key)
+                  children: t2(key)
                 },
                 key
               )) })
@@ -12558,18 +24793,18 @@ var EditCard = (() => {
         ] }, text.id)),
         rows.map(({ cue, first, last }) => {
           const color = cue.speaker === void 0 ? "var(--ec-line2)" : SPEAKER_COLORS[speakers.indexOf(cue.speaker) % SPEAKER_COLORS.length];
-          return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: `ec-line${cue.id === current || cue.id === picked ? " now" : ""}`, style: { "--rc": color }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: "ec-lt", onClick: () => {
+          return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: `ec-line${cue.id === current2 || cue.id === picked ? " now" : ""}`, style: { "--rc": color }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("button", { type: "button", className: "ec-lt", onClick: () => {
               seek(first.startMs);
               setPicked(cue.id);
             }, children: seconds(first.startMs) }),
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-lx", children: [
-              cue.speaker === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("small", { children: cue.speaker }),
-              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-lx", children: [
+              cue.speaker === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("small", { children: cue.speaker }),
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
                 "input",
                 {
                   value: cue.text,
-                  "aria-label": t("Subtitle text"),
+                  "aria-label": t2("Subtitle text"),
                   onFocus: () => {
                     commands.beginHistoryGesture();
                     setPicked(cue.id);
@@ -12582,12 +24817,12 @@ var EditCard = (() => {
                   }
                 }
               ),
-              cue.id !== picked ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "ec-ledit", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: "ec-times", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { defaultValue: seconds(first.startMs), "aria-label": t("Start"), onBlur: (event) => {
+              cue.id !== picked ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ec-ledit", children: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { className: "ec-times", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("input", { defaultValue: seconds(first.startMs), "aria-label": t2("Start"), onBlur: (event) => {
                   retimeCue(cue.id, "startMs", first.startMs, event.target.value);
                 } }, `s${String(first.startMs)}`),
-                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("i", { children: "\u2013" }),
-                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { defaultValue: seconds(last.endMs), "aria-label": t("End"), onBlur: (event) => {
+                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("i", { children: "\u2013" }),
+                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("input", { defaultValue: seconds(last.endMs), "aria-label": t2("End"), onBlur: (event) => {
                   retimeCue(cue.id, "endMs", last.endMs, event.target.value);
                 } }, `e${String(last.endMs)}`)
               ] }) })
@@ -12596,37 +24831,37 @@ var EditCard = (() => {
         })
       ] })
     ] });
-    return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(Head, { t, episodes, current: episode.number, onPick, total, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: "ec-icon", disabled: !editor.canUndo, "aria-label": t("Undo"), title: t("Undo"), onClick: () => {
+    return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Head, { t: t2, episodes, current: episode.number, onPick, total, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("button", { type: "button", className: "ec-icon", disabled: !editor.canUndo, "aria-label": t2("Undo"), title: t2("Undo"), onClick: () => {
           commands.undo();
-        }, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "undo" }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: "ec-icon", disabled: !editor.canRedo, "aria-label": t("Redo"), title: t("Redo"), onClick: () => {
+        }, children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "undo" }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("button", { type: "button", className: "ec-icon", disabled: !editor.canRedo, "aria-label": t2("Redo"), title: t2("Redo"), onClick: () => {
           commands.redo();
-        }, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "redo" }) }),
-        host.cite === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: "ec-icon", "aria-label": t("Quote the episode"), title: t("Quote the episode"), onClick: () => {
+        }, children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "redo" }) }),
+        host.cite === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("button", { type: "button", className: "ec-icon", "aria-label": t2("Quote the episode"), title: t2("Quote the episode"), onClick: () => {
           cite(true);
-        }, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "quote" }) }),
-        host.export === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(ExportMenu, { t, draft: setting.draft === true, busy: exported?.status === "running", onPick: (kind) => {
+        }, children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "quote" }) }),
+        host.export === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(ExportMenu, { t: t2, draft: setting.draft === true, busy: exported?.status === "running", onPick: (kind) => {
           setHidden(void 0);
           host.export?.(cut, kind);
         } })
       ] }),
-      episode.stale !== true ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-warn", role: "alert", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: t("The video of this episode changed after it was cut; the cut may not match the picture") }),
-        host.reset === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: "ec-btn ec-quiet", onClick: () => {
+      episode.stale !== true ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-warn", role: "alert", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t2("The video of this episode changed after it was cut; the cut may not match the picture") }),
+        host.reset === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("button", { type: "button", className: "ec-btn ec-quiet", onClick: () => {
           unsaved.current = void 0;
           host.reset?.(episode.number);
-        }, children: t("Start again") })
+        }, children: t2("Start again") })
       ] }),
-      shown === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(ExportResult, { t, state: shown, setting, host, onClose: () => {
+      shown === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(ExportResult, { t: t2, state: shown, setting, host, onClose: () => {
         setHidden(shown);
       } }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-body", "data-nt": narrow, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-body", "data-nt": narrow, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
           Pick,
           {
-            t,
+            t: t2,
             tab: narrow === "sub" ? tab : narrow,
             setTab: (next) => {
               setTab(next);
@@ -12653,11 +24888,11 @@ var EditCard = (() => {
             onTransition: setTransition
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-stagecol", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: `ec-stage${aspect > 1 ? " ec-wide" : ""}`, ref: stage, style: { "--ar": aspect }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-fxtag", ref: tag, hidden: true }),
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "ec-sub", ref: line }),
-            texts.map((text) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-stagecol", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: `ec-stage${aspect > 1 ? " ec-wide" : ""}`, ref: stage, style: { "--ar": aspect }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ec-fxtag", ref: tag, hidden: true }),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ec-sub", ref: line }),
+            texts.map((text) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
               "div",
               {
                 className: "ec-mark",
@@ -12669,23 +24904,23 @@ var EditCard = (() => {
               },
               text.id
             )),
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: `ec-stagebtn${playing ? " on" : ""}`, "aria-label": playing ? t("Pause") : t("Play"), onClick: () => {
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("button", { type: "button", className: `ec-stagebtn${playing ? " on" : ""}`, "aria-label": playing ? t2("Pause") : t2("Play"), onClick: () => {
               player.toggle();
-            }, children: playing ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-bigplay", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "play" }) }) })
+            }, children: playing ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ec-bigplay", children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "play" }) }) })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-transport", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: "ec-play", "aria-label": playing ? t("Pause") : t("Play"), onClick: () => {
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-transport", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("button", { type: "button", className: "ec-play", "aria-label": playing ? t2("Pause") : t2("Play"), onClick: () => {
               player.toggle();
-            }, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: playing ? "pause" : "play" }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: "ec-time", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { ref: time, children: "0:00.0" }),
-              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("i", { children: "/" }),
+            }, children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: playing ? "pause" : "play" }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { className: "ec-time", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { ref: time, children: "0:00.0" }),
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("i", { children: "/" }),
               clock(total)
             ] })
           ] })
         ] }),
         subs,
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "ec-ntabs", role: "tablist", children: [...tabs, "sub"].map((name) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ec-ntabs", role: "tablist", children: [...tabs, "sub"].map((name) => /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
           "button",
           {
             type: "button",
@@ -12697,17 +24932,17 @@ var EditCard = (() => {
               if (name !== "sub") setTab(name);
             },
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: name === "bgm" ? "music" : name === "sub" ? "text" : name }),
-              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: t(name === "bgm" ? "Music" : name === "sfx" ? "Sound effects" : name === "fx" ? "Effects" : "Subtitles") })
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: name === "bgm" ? "music" : name === "sub" ? "text" : name }),
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t2(name === "bgm" ? "Music" : name === "sfx" ? "Sound effects" : name === "fx" ? "Effects" : "Subtitles") })
             ]
           },
           name
         )) })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-segbar", children: [
-        selected === void 0 || span === void 0 ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-hint" }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("b", { className: "ec-segn", children: String(position + 1) }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-segd", children: `${seconds(span.ms)}s` }),
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-segbar", children: [
+        selected === void 0 || span === void 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ec-hint" }) : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("b", { className: "ec-segn", children: String(position + 1) }),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ec-segd", children: `${seconds(span.ms)}s` }),
           [
             ...into === void 0 ? [] : [{ key: into.type, label: offeredTransitions().find(([type]) => type === into.type)?.[1] ?? into.type, drop: () => {
               setTransition("");
@@ -12718,76 +24953,77 @@ var EditCard = (() => {
             ...speedOf(rateOf(selected)) === void 0 ? [] : [{ key: "speed", label: EFFECTS.find(([name]) => name === speedOf(rateOf(selected)))?.[1] ?? "", drop: () => {
               commands.setItemSpeed(selected.id, 1);
             } }]
-          ].map((chip) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: "ec-fxc", children: [
+          ].map((chip) => /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { className: "ec-fxc", children: [
             chip.label,
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", "aria-label": t("Remove"), onClick: chip.drop, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "close" }) })
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("button", { type: "button", "aria-label": t2("Remove"), onClick: chip.drop, children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "close" }) })
           ] }, chip.key))
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-gap" }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: "ec-icon", "aria-label": t("Split at the playhead"), title: t("Split at the playhead"), onClick: split, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "split" }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ec-gap" }),
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("button", { type: "button", className: "ec-icon", "aria-label": t2("Split at the playhead"), title: t2("Split at the playhead"), onClick: split, children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "split" }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
           "button",
           {
             type: "button",
             className: "ec-icon",
             disabled: selected === void 0 || pictures.length < 2,
-            "aria-label": t("Delete"),
-            title: t("Delete"),
+            "aria-label": t2("Delete"),
+            title: t2("Delete"),
             onClick: () => {
               if (selected !== void 0) commands.rippleDeleteItem(selected.id);
             },
-            children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "trash" })
+            children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "trash" })
           }
         ),
-        host.cite === void 0 || selected === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("button", { type: "button", className: "ec-btn ec-line-btn", onClick: () => {
+        host.cite === void 0 || selected === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("button", { type: "button", className: "ec-btn ec-line-btn", onClick: () => {
           cite(false);
         }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "quote" }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: t("Quote") })
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "quote" }),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t2("Quote") })
         ] }),
-        request === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("button", { type: "button", className: "ec-btn ec-line-btn", disabled: busy, onClick: () => {
+        request === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("button", { type: "button", className: "ec-btn ec-line-btn", disabled: busy, onClick: () => {
           host.regenerate(request);
         }, children: [
-          busy ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Ring, { percent: 40, size: 14 }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "regenerate" }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { children: t("Regenerate") }),
-          price === null ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("small", { children: yuan(price) })
+          busy ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Ring, { percent: 40, size: 14 }) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "regenerate" }),
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t2("Regenerate") }),
+          price === null ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("small", { children: yuan(price) })
         ] })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-        Lanes,
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ec-tl", children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+        Timeline,
         {
-          items: state.items,
-          transitions: state.transitions ?? [],
-          selectedId: state.selectedId,
-          cues: placed,
-          texts,
-          totalMs: total,
+          state,
           commands,
-          seek,
-          bindHead: (move) => {
-            moveHead.current = move;
-            move?.(now);
-          },
-          peaksOf: (src) => peaks[src],
-          stripOf: (src) => strips[src],
-          busy: episode.busy ?? [],
-          fresh: Object.keys(episode.versions ?? {}),
-          pickCue: (cue) => {
-            setPicked(cue);
-            setNarrow("sub");
-          },
-          labels: { remove: t("Remove"), watermark: t("Watermark") }
+          playerRef,
+          projectId: `ep${String(episode.number)}`,
+          shortcutApiRef: shortcutApi,
+          museRowHeight: (trackId) => trackId === SOUND_TRACKS.sfx || trackId === SOUND_TRACKS.bgm ? 30 : void 0,
+          museLanes: museLanes({
+            state,
+            cues: placed,
+            texts,
+            totalMs: total,
+            peaksOf: (src) => peaks[src],
+            seek,
+            labels: { watermark: t2("Watermark") },
+            pickText: (id2) => {
+              setPicked(id2);
+              setNarrow("sub");
+            },
+            selectItem: (id2) => {
+              commands.selectItem(id2);
+            }
+          })
         }
-      )
+      ) })
     ] });
   }
   function Card({ episodes, host, setting = {} }) {
-    const t = (0, import_react3.useMemo)(() => copyFor(setting.language), [setting.language]);
+    const t2 = (0, import_react25.useMemo)(() => copyFor(setting.language), [setting.language]);
     const listed = episodes.filter((item) => item.state !== "wait");
-    const [chosen, setChosen] = (0, import_react3.useState)(void 0);
+    const [chosen, setChosen] = (0, import_react25.useState)(void 0);
     const episode = listed.find((item) => item.number === chosen) ?? listed.find((item) => item.state === "done") ?? listed[0];
-    const left = (0, import_react3.useRef)(/* @__PURE__ */ new Map());
-    (0, import_react3.useEffect)(() => {
+    const left = (0, import_react25.useRef)(/* @__PURE__ */ new Map());
+    (0, import_react25.useEffect)(() => {
       if (setting.full !== true) return void 0;
       const onKey = (event) => {
         if (event.key === "Escape") host.leaveFull?.();
@@ -12797,42 +25033,50 @@ var EditCard = (() => {
         document.removeEventListener("keydown", onKey);
       };
     }, [setting.full]);
-    return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("section", { className: `ec${setting.full === true ? " ec-full" : ""}`, tabIndex: -1, children: episode === void 0 ? null : episode.state === "done" ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+    return /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("section", { className: `ec${setting.full === true ? " ec-full" : ""}`, tabIndex: -1, children: episode === void 0 ? null : episode.state === "done" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
       Edit,
       {
         episodes: listed,
         episode: reopened(episode, left.current.get(episode.number)),
         host,
         setting,
-        t,
+        t: t2,
         onPick: setChosen,
         onCut: (cut) => {
           left.current.set(episode.number, { epoch: episode.epoch ?? 0, cut });
         }
       },
       `${String(episode.number)}:${String(episode.epoch ?? 0)}`
-    ) : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Head, { t, episodes: listed, current: episode.number, onPick: setChosen }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "ec-making", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-bigwrap", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "ec-big", style: { "--p": episode.progress ?? 0 } }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("b", { children: `${String(episode.progress ?? 0)}%` })
+    ) : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Head, { t: t2, episodes: listed, current: episode.number, onPick: setChosen }),
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ec-making", children: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-bigwrap", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ec-big", style: { "--p": episode.progress ?? 0 } }),
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("b", { children: `${String(episode.progress ?? 0)}%` })
       ] }) })
     ] }) });
   }
 
   // integrations/muse-cut/card/main.tsx
-  var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
+  var import_jsx_runtime19 = __toESM(require_jsx_runtime(), 1);
   function mount(element, options) {
+    initSkins();
+    const dark = matchMedia("(prefers-color-scheme: dark)");
+    const skin = () => {
+      applySkin(dark.matches ? "graphite" : "latte");
+    };
+    skin();
+    dark.addEventListener("change", skin);
     const root = (0, import_client.createRoot)(element);
     let setting = options.setting ?? {};
     let shown = options.episodes;
     const draw = (episodes, next) => {
       shown = episodes;
       if (next !== void 0) setting = next;
-      root.render(/* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Card, { episodes: shown, host: options.host, setting }));
+      root.render(/* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Card, { episodes: shown, host: options.host, setting }));
     };
     draw(options.episodes);
     return { update: draw, destroy: () => {
+      dark.removeEventListener("change", skin);
       root.unmount();
     } };
   }

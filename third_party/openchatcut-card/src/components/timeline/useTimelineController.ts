@@ -51,7 +51,7 @@ export function useTimelineController({
   state, commands, playerRef, projectId, onRecordVoiceover, shortcutApiRef,
   onReviewItem, onSlipPreview, onHoverPreviewFrameChange,
   selectedCaptions = [], onSelectCaption = () => {}, onMarqueeCaptionSelect = () => {},
-  onDropExternalFiles,
+  onDropExternalFiles, museLanes = [], museRowHeight,
 }: TimelineProps) {
   const t = useT();
   const locale = getLocale();
@@ -169,7 +169,7 @@ export function useTimelineController({
     for (const t of trackIds) {
       const h = rowHeightOf(t);
       if (bottom >= y && top <= y + h) hitTracks.add(t);
-      y += h;
+      y += h + laneHeightAfter(t);
     }
     const itemIds = state.items
       .filter((it) => {
@@ -239,10 +239,14 @@ export function useTimelineController({
 
   // equal-height tracks; scale via Alt+wheel. (collapse UI removed — always full row)
   // Duck role is set via agent edit_track / track menu — not permanent track-header widgets.
-  const rowHeightOf = (_id: TrackId) => {
+  const rowHeightOf = (id: TrackId) => {
+    const fixed = museRowHeight?.(id);
+    if (fixed !== undefined) return fixed;
     return Math.max(MIN_ROW, Math.min(MAX_ROW * trackScale, TRACK_ROW * trackScale));
   };
-  const tracksHeight = trackIds.reduce((sum, id) => sum + rowHeightOf(id), 0);
+  // Muse: host-drawn rows under a track count toward the height and the pointer geometry like a part of that track.
+  const laneHeightAfter = (id: TrackId) => museLanes.reduce((sum, lane) => sum + (lane.after === id ? lane.height : 0), 0);
+  const tracksHeight = trackIds.reduce((sum, id) => sum + rowHeightOf(id) + laneHeightAfter(id), 0);
   const majorSec = rulerMajorSeconds(px, state.fps);
   const majorFrames = Math.max(1, Math.round(majorSec * state.fps));
   const minorDivs = rulerMinorCount(majorSec) + 1; // subdivisions between majors
@@ -260,7 +264,7 @@ export function useTimelineController({
     if (!r) return defaultTrackId(state, 'video') ?? defaultTrackId(state, 'audio') ?? '';
     let y = clientY - r.top - RULER_H;
     for (const t of trackIds) {
-      y -= rowHeightOf(t);
+      y -= rowHeightOf(t) + laneHeightAfter(t);
       if (y < 0) return t;
     }
     return trackIds[trackIds.length - 1] ?? '';

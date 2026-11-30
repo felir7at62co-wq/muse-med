@@ -17,8 +17,11 @@ import { EFFECTS, SPEEDS, effectsOf, isEffectKind, previewLook, speedOf } from '
 import type { EffectKind, SpeedKind } from './effects.ts'
 import { FPS, docOf, reopened, segmentsOfEpisode } from './episode.ts'
 import type { EpisodeData, LeftCut } from './episode.ts'
-import { Lanes } from './Lanes.tsx'
-import type { LaneCommands, Peaks } from './Lanes.tsx'
+import { Timeline } from '../../../third_party/openchatcut-card/src/components/timeline/Timeline'
+import type { TimelineShortcutApi } from '../../../third_party/openchatcut-card/src/shortcuts/timelineApi'
+import { museLanes } from './Lanes.tsx'
+import type { Peaks } from './Lanes.tsx'
+import { useCardShortcuts } from './shortcuts.ts'
 import { SequencePlayer } from './player.ts'
 import { SoundMix } from './sound-mix.ts'
 import { offeredTransitions } from './transitions.ts'
@@ -119,7 +122,10 @@ export interface CardSetting {
 }
 
 type AnyAction = Record<string, unknown> & { readonly type: string }
-interface Commands extends LaneCommands {
+interface Commands {
+  selectItem(id: string | null): void
+  selectAll(): void
+  setItemTiming(id: string, timing: { srcInFrame?: number; durationInFrames?: number; ripple?: boolean }): void
   addTransition(incomingItemId: string, type: string): string
   setTransition(id: string, patch: Record<string, unknown>): void
   removeTransition(id: string): void
@@ -358,7 +364,8 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
   const line = useRef<HTMLDivElement>(null)
   const time = useRef<HTMLSpanElement>(null)
   const tag = useRef<HTMLSpanElement>(null)
-  const moveHead = useRef<((ms: number) => void) | null>(null)
+  const playerRef = useRef(player)
+  const shortcutApi = useRef<TimelineShortcutApi | null>(null)
   const [playing, setPlaying] = useState(false)
   // The picture's width over its height, from the video once it is read; a vertical drama until then.
   const [aspect, setAspect] = useState(9 / 16)
@@ -369,7 +376,6 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
   const [narrow, setNarrow] = useState<PickTab | 'sub'>('sub')
   const [picked, setPicked] = useState<string | undefined>(undefined)
   const [peaks, setPeaks] = useState<Readonly<Record<string, Peaks>>>({})
-  const [strips, setStrips] = useState<Readonly<Record<string, { url: string; ratio: number }>>>({})
   const state = editor.state
   const cues: readonly Cue[] = editor.doc.museCues ?? []
   const stateRef = useRef(state)
@@ -396,19 +402,14 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
     player.addEventListener('resize', size)
     return () => { player.removeEventListener('play', on); player.removeEventListener('pause', off); player.removeEventListener('ended', off); player.removeEventListener('resize', size) }
   }, [])
-  // Space plays and pauses while the card has the focus; ⌘Z and ⇧⌘Z undo and redo.
+  // Space plays and pauses when the focus is in the card but outside the timeline, whose own shortcuts handle it there.
   useEffect(() => {
     const card = stage.current?.closest('.ec')
     if (!(card instanceof HTMLElement)) return undefined
     const onKey = (event: KeyboardEvent): void => {
       const target = event.target
       const typing = target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/u.test(target.tagName))
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z' && !typing) {
-        event.preventDefault()
-        if (event.shiftKey) commands.redo(); else commands.undo()
-        return
-      }
-      if (event.code !== 'Space' || typing || (target instanceof HTMLElement && target.tagName === 'BUTTON')) return
+      if (event.code !== 'Space' || typing || (target instanceof HTMLElement && (target.tagName === 'BUTTON' || target.closest('.cc-timeline') !== null))) return
       event.preventDefault()
       player.toggle()
     }
@@ -421,7 +422,7 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
     const url = host.soundUrl
     mix.setClips(url === undefined ? [] : soundsOf(state).map(sound => ({ ...sound, src: url(sound.src) })))
   }, [state.items])
-  // The frames and the sound of each video, for the lanes.
+  // The sound of each video, for the row of the original sound; the timeline fetches the frames itself.
   useEffect(() => {
     const preview = (window as { museClipPreview?: { previewable: (src: string) => boolean; filmstrip: (src: string) => string; waveform: (src: string) => string } }).museClipPreview
     if (preview === undefined) return
@@ -430,9 +431,6 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
       void fetch(preview.waveform(src), { credentials: 'same-origin' }).then(async response => (response.ok ? await response.json() as Peaks : undefined)).then((found) => {
         if (found !== undefined) setPeaks(current => ({ ...current, [src]: { peaks: found.peaks, durationMs: found.durationMs } }))
       }, () => undefined)
-      const image = new Image()
-      image.onload = () => { setStrips(current => ({ ...current, [src]: { url: image.src, ratio: image.naturalWidth / Math.max(1, image.naturalHeight) } })) }
-      image.src = preview.filmstrip(src)
     }
   }, [state.items])
   // The subtitle over the picture, the time under it, the playhead, the effect tag and the sound follow the picture without drawing the card again.
@@ -443,7 +441,6 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
       const hit = placed.find(cue => ms >= cue.startMs && ms < cue.endMs)
       if (line.current !== null) line.current.textContent = hit?.text ?? ''
       if (time.current !== null) time.current.textContent = clock(ms)
-      moveHead.current?.(timelineMs)
       const segment = played.find(item => timelineMs >= item.fromMs && timelineMs < item.fromMs + item.ms)
       const effects = (segment?.effects ?? []).filter(isEffectKind)
       const look = previewLook(effects)
@@ -582,18 +579,43 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
     } })
     commands.batch(actions, kind === 'bgm' ? 'music' : 'sound effect')
   }
-  const cite = (whole: boolean): void => {
+  // Quote one picture clip, or the whole episode when no picture clip is given.
+  const citeClip = (itemId: string | undefined): void => {
     if (host.cite === undefined) return
-    if (whole || span === undefined || chosen === undefined) {
-      host.cite({ episode: episode.number, fromMs: 0, toMs: total, lines: placed.map(cue => cue.text), shots: segments.flatMap(segment => segment.shots.map(shot => shot.id)) })
+    const index = itemId === undefined ? -1 : pictures.findIndex(item => item.id === itemId)
+    const clip = pictures[index], part = cut.segments[index]
+    const segment = clip === undefined ? undefined : segments.find(item => item.id === segmentOfClip(clip))
+    if (clip === undefined || part === undefined || segment === undefined) {
+      host.cite({ episode: episode.number, fromMs: 0, toMs: total, lines: placed.map(cue => cue.text), shots: segments.flatMap(item => item.shots.map(shot => shot.id)) })
       return
     }
     host.cite({
-      episode: episode.number, segment: chosen.id, index: position + 1, fromMs: span.startMs, toMs: span.startMs + span.ms,
-      src: span.src, srcInMs: span.srcInMs, srcOutMs: span.srcOutMs,
-      lines: placed.filter(cue => cue.endMs > span.startMs && cue.startMs < span.startMs + span.ms).map(cue => cue.text), shots: chosen.shots.map(shot => shot.id),
+      episode: episode.number, segment: segment.id, index: index + 1, fromMs: part.startMs, toMs: part.startMs + part.ms,
+      src: part.src, srcInMs: part.srcInMs, srcOutMs: part.srcOutMs,
+      lines: placed.filter(cue => cue.endMs > part.startMs && cue.startMs < part.startMs + part.ms).map(cue => cue.text), shots: segment.shots.map(shot => shot.id),
     })
   }
+  const cite = (whole: boolean): void => { citeClip(whole ? undefined : selected?.id) }
+  // OpenChatCut's "add to AI chat" on clips quotes each picture clip into Muse's message box.
+  const citeRef = useRef(citeClip)
+  citeRef.current = citeClip
+  useEffect(() => {
+    const onRef = (event: Event): void => {
+      const detail = (event as CustomEvent<{ itemId?: unknown }>).detail
+      if (typeof detail.itemId === 'string') citeRef.current(detail.itemId)
+    }
+    window.addEventListener('muse-selection-ref', onRef)
+    return () => { window.removeEventListener('muse-selection-ref', onRef) }
+  }, [])
+  // The episode fills the width of the timeline when the card opens and when it enters or leaves full screen; zooming is the person's after that.
+  useEffect(() => {
+    const timer = setTimeout(() => { shortcutApi.current?.fitToView() }, 250)
+    return () => { clearTimeout(timer) }
+  }, [setting.full])
+  useCardShortcuts({
+    undo: () => { commands.undo() }, redo: () => { commands.redo() }, timeline: shortcutApi, fps: FPS, selectAll: () => { commands.selectAll() },
+    exportVideo: () => { host.export?.(cut, 'video') }, quote: () => { cite(selected === undefined) },
+  })
   const split = (): void => {
     const target = pictures.find(item => framesOf(now) > item.startFrame && framesOf(now) < item.startFrame + item.durationInFrames)
     if (target !== undefined) commands.splitItem(target.id, framesOf(now))
@@ -708,9 +730,12 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
         {busy ? <Ring percent={40} size={14} /> : <Glyph name="regenerate" />}<span>{t('Regenerate')}</span>{price === null ? null : <small>{yuan(price)}</small>}
       </button>}
     </div>
-    <Lanes items={state.items} transitions={state.transitions ?? []} selectedId={state.selectedId} cues={placed} texts={texts} totalMs={total} commands={commands} seek={seek}
-      bindHead={(move) => { moveHead.current = move; move?.(now) }} peaksOf={src => peaks[src]} stripOf={src => strips[src]}
-      busy={episode.busy ?? []} fresh={Object.keys(episode.versions ?? {})} pickCue={(cue) => { setPicked(cue); setNarrow('sub') }} labels={{ remove: t('Remove'), watermark: t('Watermark') }} />
+    <div className="ec-tl">
+      <Timeline state={state as never} commands={commands as never} playerRef={playerRef as never} projectId={`ep${String(episode.number)}`} shortcutApiRef={shortcutApi}
+        museRowHeight={trackId => (trackId === SOUND_TRACKS.sfx || trackId === SOUND_TRACKS.bgm ? 30 : undefined)}
+        museLanes={museLanes({ state, cues: placed, texts, totalMs: total, peaksOf: src => peaks[src], seek, labels: { watermark: t('Watermark') },
+          pickText: (id) => { setPicked(id); setNarrow('sub') }, selectItem: (id) => { commands.selectItem(id) } })} />
+    </div>
   </>
 }
 

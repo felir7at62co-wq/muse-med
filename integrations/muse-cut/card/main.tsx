@@ -5,6 +5,8 @@
  * @module
  */
 import { createRoot } from 'react-dom/client'
+import { applySkin, initSkins } from '../../../third_party/openchatcut-card/src/skins'
+import '../../../third_party/openchatcut-card/src/index.css'
 import './card.css'
 import { Card } from './Card.tsx'
 import type { CardHost, CardSetting } from './Card.tsx'
@@ -24,6 +26,12 @@ export interface MountedCard {
  * @returns A handle to change the episodes and the setting, and to remove the card.
  */
 export function mount(element: HTMLElement, options: { episodes: readonly EpisodeData[]; host: CardHost; setting?: CardSetting }): MountedCard {
+  // OpenChatCut's timeline and menus take their colours from its skin, which follows the page's light or dark scheme.
+  initSkins()
+  const dark = matchMedia('(prefers-color-scheme: dark)')
+  const skin = (): void => { applySkin(dark.matches ? 'graphite' : 'latte') }
+  skin()
+  dark.addEventListener('change', skin)
   const root = createRoot(element)
   let setting: CardSetting = options.setting ?? {}
   let shown = options.episodes
@@ -33,5 +41,5 @@ export function mount(element: HTMLElement, options: { episodes: readonly Episod
     root.render(<Card episodes={shown} host={options.host} setting={setting} />)
   }
   draw(options.episodes)
-  return { update: draw, destroy: () => { root.unmount() } }
+  return { update: draw, destroy: () => { dark.removeEventListener('change', skin); root.unmount() } }
 }

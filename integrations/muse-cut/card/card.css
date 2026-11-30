@@ -34,7 +34,7 @@
 .ec-headbar{display:flex;align-items:center;gap:6px;padding:8px 46px 8px 12px;border-bottom:1px solid var(--ec-line)}
 /* Full screen: the card fills its frame, which fills the window; the picture and the panels take the height the timeline leaves. */
 .ec-full{height:100vh;border-radius:14px}
-.ec-full .ec-body{--ec-H:max(300px,calc(100vh - 336px));flex:1;min-height:0}
+.ec-full .ec-body{--ec-H:max(240px,calc(100vh - 190px - min(42vh,380px)));flex:1;min-height:0}
 .ec-eps{display:flex;gap:3px;overflow-x:auto;scrollbar-width:none;min-width:0;padding-right:14px;-webkit-mask:linear-gradient(90deg,#000 calc(100% - 16px),transparent);mask:linear-gradient(90deg,#000 calc(100% - 16px),transparent)}
 .ec-ep{position:relative;flex:none;min-width:34px;height:30px;padding:0 8px;border-radius:9px;font-weight:600;font-size:13px;color:var(--ec-ink2);font-variant-numeric:tabular-nums}
 .ec-ep:hover{background:var(--ec-hover)}.ec-ep.on{background:var(--ec-ink);color:var(--ec-main)}.ec-ep.wait{color:var(--ec-ink3)}
@@ -139,45 +139,41 @@
 .ec-fxc{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 4px 0 8px;border-radius:999px;font-size:12px;background:var(--ec-fx-soft);color:var(--ec-fx)}
 .ec-fxc button{width:16px;height:16px;display:grid;place-items:center}.ec-fxc .ec-g{width:11px;height:11px}
 
-/* The timeline: the lane icons on the left, the lanes fitted to the width. */
-.ec-tl{position:relative;display:grid;grid-template-columns:30px 1fr;border-top:1px solid var(--ec-line);padding:4px 10px 8px 0;user-select:none;-webkit-user-select:none;touch-action:none}
-.ec-labs{display:flex;flex-direction:column;align-items:center}
-.ec-labs>*{flex:none}
-.ec-labs svg{width:13px;height:13px;margin:1.5px 0}
-.ec-lab-ruler{height:18px}.ec-lab-v{height:54px}.ec-lab-s{display:grid;align-items:start;justify-items:center}.ec-lab-s svg{margin-top:2px}.ec-lab-sfx{display:grid;place-items:center}
-.ec-lanes{position:relative;min-width:0;overflow:hidden}
-.ec-ruler{height:18px;position:relative;color:var(--ec-ink3);font-size:10.5px;cursor:pointer}
-.ec-ruler span{position:absolute;top:1px;transform:translateX(-50%)}.ec-ruler span:first-child{transform:none}
-.ec-lane{position:relative;height:16px}
-.ec-lane-v{height:54px}.ec-lane-s{height:18px}
-.ec-seg{position:absolute;top:2px;bottom:2px;border-radius:7px;overflow:hidden;background:#000;cursor:grab}
-.ec-seg.lift{opacity:.55;cursor:grabbing}
-.ec-seg.on{box-shadow:0 0 0 2px var(--ec-accent);overflow:visible}
-.ec-strip{position:absolute;inset:0;border-radius:7px;background-repeat:repeat-x}
-.ec-n{position:absolute;left:4px;top:3px;font-size:10.5px;font-weight:700;color:#fff;background:rgba(0,0,0,.5);border-radius:5px;padding:0 4px;line-height:15px}
-.ec-d{position:absolute;right:4px;bottom:3px;font-size:10.5px;color:#fff;background:rgba(0,0,0,.5);border-radius:5px;padding:0 4px;line-height:15px;font-variant-numeric:tabular-nums}
-.ec-newdot{position:absolute;right:4px;top:4px;width:7px;height:7px;border-radius:50%;background:var(--ec-accent);box-shadow:0 0 0 2px #fff}
-.ec-mk{position:absolute;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;border-radius:7px}
-.ec-grip{position:absolute;top:-2px;bottom:-2px;width:8px;cursor:ew-resize;z-index:2;background:var(--ec-accent)}
-.ec-grip-l{left:-3px;border-radius:5px 0 0 5px}.ec-grip-r{right:-3px;border-radius:0 5px 5px 0}
-.ec-tr{position:absolute;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:var(--ec-card);box-shadow:0 0 0 1.5px var(--ec-fx);display:grid;place-items:center;z-index:3}
-.ec-tr svg{width:11px;height:11px}
-.ec-drop{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--ec-accent);z-index:4}
-.ec-blk{position:absolute;top:2px;height:12px;border-radius:5px;font-size:10.5px;line-height:12px;padding:0 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ec-lane-s .ec-blk{height:14px;line-height:14px;background:var(--ec-sub-soft);color:var(--ec-ink);box-shadow:inset 2px 0 0 var(--ec-sub);cursor:pointer}
-/* The watermark rides on the text lane's second row, in the same blue, its kind named in front. */
-.ec-lane-s .ec-tblk{top:17px;height:12px;line-height:12px;font-size:10px;background:transparent;box-shadow:inset 0 0 0 1px var(--ec-sub);color:var(--ec-ink2)}
+/* The timeline is OpenChatCut's own, in the card's colours. Its picture (V1), sound-effect (A2) and music (A3) tracks keep all their
+   editing; the card adds rows for the text, the original sound and the effects (Lanes.tsx). Controls the export cannot follow are hidden. */
+.ec-tl{flex:none;height:310px;border-top:1px solid var(--ec-line);position:relative;display:flex;flex-direction:column;
+  --cc-bg:var(--ec-card);--cc-panel:var(--ec-card);--cc-panel-alt:var(--ec-well);--cc-inset:var(--ec-well);--cc-hover:var(--ec-hover);
+  --cc-border:var(--ec-line);--cc-border-light:var(--ec-line2);--cc-text:var(--ec-ink);--cc-text-muted:var(--ec-ink2);--cc-text-dim:var(--ec-ink3);
+  --cc-text-strong:var(--ec-ink);--cc-accent:var(--ec-accent);--cc-accent-deep:var(--ec-accent);--cc-on-accent:#fff;--cc-select:var(--ec-accent);
+  --cc-tl-track:var(--ec-card);--cc-tl-side-panel:var(--ec-card);--cc-track-video:var(--ec-ink3);--cc-track-audio-a1:var(--ec-sfx);
+  --cc-track-audio-a2:var(--ec-bgm);--cc-track-caption:var(--ec-sub);background:var(--ec-card)}
+.ec-full .ec-tl{height:min(42vh,380px)}
+.ec-tl>.cc-timeline{flex:1;min-height:0;border-left:0!important}
+.ec-tl>.cc-timeline:focus-visible{outline:none}
+.ec-tl .cc-timeline-toolbar{min-height:36px!important;background:var(--ec-card);border-bottom:1px solid var(--ec-line)}
+/* Pen draws keyframes, the microphone records voice-over, the aspect and caption switches and More belong to OpenChatCut's own
+   rendering; the card's transport sits under its picture. */
+.ec-tl .cc-track-create,.ec-tl [data-tip^="钢笔模式"],.ec-tl [data-tip^="Pen"],.ec-tl .cc-mic-group,.ec-tl .cc-aspect-select,.ec-tl .cc-caption-toggle,
+.ec-tl [data-tip="全屏预览"],.ec-tl [data-tip="Fullscreen preview"],.ec-tl .cc-timeline-more,.ec-tl .cc-timeline-transport{display:none!important}
+/* Track heads show only the lane icon; the clips on a track take its colour. */
+.ec-tl .cc-track-head>*,.ec-tl .cc-ruler-head>*{display:none!important}
+.ec-tl .cc-track-head{background:var(--ec-card)!important;border-right:0!important;display:grid!important;place-items:center;background-repeat:no-repeat!important;background-position:center!important;background-size:14px 14px!important}
+.ec-tl .cc-track-row[data-track=V1] .cc-track-head{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23888' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 4h11a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM7 4v12M13 4v12'/%3E%3C/svg%3E")!important}
+.ec-tl .cc-track-row[data-track=A2] .cc-track-head{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23e0682b' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M3 10h1.5M6 7v6M9 4v12M12 7v6M15 9v2'/%3E%3C/svg%3E")!important}
+.ec-tl .cc-track-row[data-track=A3] .cc-track-head{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23e0a02b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 15.5V5l8-1.5V14M8 15.5a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM16 14a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z'/%3E%3C/svg%3E")!important}
+.ec-tl .cc-track-row[data-track=A2]{--cc-clip-audio:var(--ec-sfx)}
+.ec-tl .cc-track-row[data-track=A3]{--cc-clip-audio:var(--ec-bgm)}
+.ec-tl .cc-muse-lane{display:flex}
+.ec-tl .cc-muse-lane-head{display:grid;place-items:start center;padding-top:2px;background:var(--ec-card);position:sticky;left:0;z-index:3}
+.ec-lane-icon{width:13px;height:13px}
+.ec-blk{position:absolute;top:2px;height:14px;border-radius:5px;font-size:10.5px;line-height:14px;padding:0 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ec-cue-blk{background:var(--ec-sub-soft);color:var(--ec-ink);box-shadow:inset 2px 0 0 var(--ec-sub);cursor:pointer}
+/* The watermark rides on the text row's second line, in the same blue, its kind named in front. */
+.ec-tblk{top:19px;height:12px;line-height:12px;font-size:10px;background:transparent;box-shadow:inset 0 0 0 1px var(--ec-sub);color:var(--ec-ink2);cursor:pointer}
 .ec-tblk b{font-weight:600;color:var(--ec-sub);margin-right:4px}
-.ec-lane-o .ec-blk{display:flex;align-items:center;gap:1px;padding:0 3px;background:var(--ec-voice-soft);box-shadow:inset 2px 0 0 var(--ec-voice)}
-.ec-lane-o .ec-blk i{flex:1;background:var(--ec-voice);opacity:.7;border-radius:1px;min-width:1px}
-.ec-lane-e .ec-blk{background:var(--ec-sfx-soft);color:var(--ec-sfx);box-shadow:inset 2px 0 0 var(--ec-sfx);font-weight:600;cursor:grab;overflow:visible}
-.ec-lane-f .ec-blk{background:var(--ec-fx-soft);color:var(--ec-fx);box-shadow:inset 2px 0 0 var(--ec-fx);font-weight:600;cursor:pointer}
-.ec-lane-b .ec-blk{display:flex;align-items:center;background:var(--ec-bgm-soft);box-shadow:inset 2px 0 0 var(--ec-bgm);cursor:pointer;overflow:visible}
-.ec-tn{flex:none;font-size:10.5px;color:var(--ec-bgm);font-weight:600;padding:0 4px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
-.ec-blk.on{box-shadow:0 0 0 1.5px var(--ec-accent)}
-.ec-x{position:absolute;right:-6px;top:-4px;width:16px;height:16px;border-radius:50%;background:var(--ec-ink);color:var(--ec-main);font-size:11px;line-height:16px;text-align:center;z-index:5}
-.ec-head{position:absolute;top:0;bottom:0;left:0;width:2px;margin-left:-1px;background:var(--ec-ink);pointer-events:none;z-index:6}
-.ec-head::before{content:"";position:absolute;top:0;left:-5px;border:6px solid transparent;border-top:7px solid var(--ec-ink)}
+.ec-voice-blk{display:flex;align-items:center;gap:1px;padding:0 3px;background:var(--ec-voice-soft);box-shadow:inset 2px 0 0 var(--ec-voice)}
+.ec-voice-blk i{flex:1;background:var(--ec-voice);opacity:.7;border-radius:1px;min-width:1px}
+.ec-fx-blk{background:var(--ec-fx-soft);color:var(--ec-fx);box-shadow:inset 2px 0 0 var(--ec-fx);font-weight:600;cursor:pointer}
 
 .ec-making{display:grid;place-items:center;min-height:300px}
 .ec-bigwrap{position:relative;width:76px;height:76px;display:grid;place-items:center}

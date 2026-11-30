@@ -23,9 +23,9 @@ What was changed (2026-11-27)
                   host's routes instead of /api/filmstrip and /api/waveform; isPreviewable accepts it. Nothing else changed.
 
 What was changed (2026-11-28)
-  src/components/timeline/timelineUtil.ts   HEADER_W, the width of the track-head column, is 16 instead of 212: the card
-                  hides the track heads, so the column is a margin and the clips get the room. Every position of the timeline
-                  reads this constant, so the ruler, the playhead and pointer positions stay in line.
+  src/components/timeline/timelineUtil.ts   HEADER_W, the width of the track-head column, is 30 instead of 212 (16 from
+                  2026-11-28 to 2026-11-30): the card shows only a lane icon there, so the clips get the room. Every position of
+                  the timeline reads this constant, so the ruler, the playhead and pointer positions stay in line.
   stubs/          small Muse files that stand in for upstream modules the card does not use. The build
                   (integrations/muse-cut/card/build.mjs) points these imports at them instead of the upstream files:
   src/audio/recorder
@@ -43,8 +43,20 @@ What was changed (2026-11-28)
   src/tracking/MotionTrackingDialog
   src/captions/translate
   src/multicam/sync
-  src/components/timeline/ClipContextMenu   (the card keeps three entries: split, delete, ripple delete; the upstream file is
-                  still here, unchanged, and is not built into the card)
+  src/components/timeline/ClipContextMenu   (since 2026-11-30 a copy of the upstream menu without comments, AI multicam
+                  sync, linking and sync-locking clips, copying and pasting effects, relinking a file, exporting motion graphics
+                  and converting to video; the upstream file is still here, unchanged, and is not built into the card)
+  The stand-in for src/agent/selection-refs hands a clip picked with "add to AI chat" to the card as a window event.
+
+What was changed (2026-11-30)
+  src/components/timeline/Timeline.tsx   each track row carries data-track with its id, and the rows the card passes as
+                  museLanes are drawn under the track they name (Fragment imported for that).
+  src/components/timeline/useTimelineController.ts   the height of those rows counts in tracksHeight, in trackFromClientY and
+                  in the marquee, and museRowHeight lets the card set a track's row height.
+  src/components/timeline/timelineTypes.ts   copied from upstream (it was not copied before; only its types are used), with
+                  the props museLanes and museRowHeight and the type MuseLane added.
+  src/shortcuts/catalog.ts, keymap.ts, match.ts, shortcutScope.ts, timelineApi.ts, useShortcutDispatcher.ts,
+                  useActionBindings.ts   copied byte for byte from upstream: the card binds OpenChatCut's own shortcuts.
 
 What is not here
   Remotion and every module that imports it (the preview player, the timeline as a Remotion video, GL transitions
