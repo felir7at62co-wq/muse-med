@@ -2635,7 +2635,8 @@ describe('jubian_media', () => {
       expect(await mediaMethod({ method: 'download', media_kind: 'video', media_url, output_path: target })).toMatchObject({ reused: true })
 
       const plain = join(root, 'plain.mp4')
-      const overwritten = await mediaMethod({ method: 'download', media_kind: 'video', media_url, output_path: plain, resume: false })
+      const overwritten = await mediaMethod({ method: 'download', media_kind: 'video', media_url, output_path: plain, resume: false },
+        new AbortController().signal)
       expect(overwritten).not.toHaveProperty('download_receipt_path')
       expect(await readFile(plain)).toEqual(bytes)
     } finally { transport.mockRestore() }
