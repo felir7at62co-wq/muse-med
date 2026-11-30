@@ -41,9 +41,11 @@ export const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set(['.mp4', '.m4v', '.
  * @param project - Absolute project root.
  * @param cut - The cut to export.
  * @returns The same cut with the real path of each source.
- * @throws When a source is not a video file of the project.
+ * @throws When a segment is still a placeholder for a video not made yet, or a source is not a video file of the project.
  */
 export async function withProjectSources(project: string, cut: CutState): Promise<CutState> {
+  const waiting = cut.segments.filter(segment => segment.waiting === true).length
+  if (waiting > 0) throw new Error(`还有 ${String(waiting)} 段视频没生成好，全部生成后才能导出`)
   const real = new Map<string, string>()
   for (const source of new Set(cut.segments.map(segment => segment.src))) {
     if (!isAbsolute(source)) throw new Error(`${source} is not an absolute path of a video of the project`)

@@ -23,6 +23,30 @@ export interface EpisodeShot {
   readonly package: number
 }
 
+/** Where a video package of an episode stands before the episode is finished. */
+export type PackageStatus = 'waiting' | 'making' | 'ready'
+
+/**
+ * One video package of an episode, from its production plan: the card shows its shots as placeholders until the video is in the
+ * project, and then plays the video in their place.
+ */
+export interface EpisodePackage {
+  /** The package number, from 1 (`EPnn-P<package>`). */
+  readonly package: number
+  readonly name: string
+  /** The shots it holds, with their planned lengths. */
+  readonly shots: readonly EpisodeShot[]
+  /** `ready` once its video is in the project, `making` once it was prepared for generation, `waiting` before. */
+  readonly status: PackageStatus
+  /** Absolute path of the video, when ready. */
+  readonly video?: string
+  /** Length of the video when it could be measured. */
+  readonly ms?: number
+}
+
+/** Measures the length of a video in milliseconds; `undefined` when it cannot. */
+export type MeasureVideo = (file: string) => Promise<number | undefined>
+
 /** A segment that was made again: the new file and how long it plays. */
 export interface SegmentVersion {
   /** Absolute path of the new video. */
@@ -41,6 +65,8 @@ export interface EpisodeView {
   readonly source: string | undefined
   readonly cut: CutState | undefined
   readonly versions: Readonly<Record<string, SegmentVersion>>
+  /** The video packages of its production plan (`episode_packages/NN/package.json`), when the project has one. */
+  readonly packages?: readonly EpisodePackage[]
   /** Why a finished episode could not be read, when it could not. */
   readonly problem?: string
   /** The videos the saved cut reads that are not as they were when it was saved: the cut may point at other content now. */
@@ -328,35 +354,98 @@ export async function staleSources(project: string, cut: CutState | undefined): 
 }
 
 /**
- * The episodes of a project that have a timeline, with what the card needs of each.
+ * The video packages of an episode's production plan and where each stands, from the project's files alone.
+ *
+ * The plan is `episode_packages/NN/package.json` (`video_tasks`, written by the shot script before any video exists); the planned
+ * length of a shot is its `duration_seconds` in `matches/NN.matched.json`, else an even share of the package's requested length. A
+ * package is `ready` when its video is in `media/epNN/` as `p<k>-clean.mp4` or `p<k>.mp4` (the number also with two digits), `making`
+ * when a prepared generation request for its storyboard is in `video_tasks/`, and `waiting` otherwise.
+ * @param project - Project root.
+ * @param episode - Episode number.
+ * @param matched - The parsed `matches/NN.matched.json`, when the project has it.
+ * @param measure - Measures a ready video; without it the length is left out.
+ * @returns The packages in order, or `undefined` when the episode has no plan.
+ * @throws When the plan cannot be parsed, or a package video is a link out of the project.
+ */
+export async function packagesOf(
+  project: string, episode: number, matched: unknown, measure?: MeasureVideo,
+): Promise<EpisodePackage[] | undefined> {
+  const plan = await readJson(join(project, 'episode_packages', pad(episode), 'package.json'))
+  if (plan === undefined) return undefined
+  const tasks = isRecord(plan) && Array.isArray(plan['video_tasks']) ? plan['video_tasks'] : []
+  const planned = new Map<number, number>()
+  for (const row of isRecord(matched) && Array.isArray(matched['shots']) ? matched['shots'] : []) {
+    if (isRecord(row) && typeof row['shot'] === 'number' && typeof row['duration_seconds'] === 'number' && row['duration_seconds'] > 0) planned.set(row['shot'], row['duration_seconds'])
+  }
+  const prepared = await readdir(join(project, 'video_tasks')).catch(() => [] as string[])
+  const real = await realpath(project)
+  const packages: EpisodePackage[] = []
+  for (const [position, task] of tasks.entries()) {
+    if (!isRecord(task)) continue
+    const number = typeof task['index'] === 'number' && Number.isSafeInteger(task['index']) && task['index'] > 0 ? task['index'] : position + 1
+    const numbers = Array.isArray(task['shots']) ? task['shots'].filter((shot): shot is number => typeof shot === 'number') : []
+    const requested = typeof task['requested_duration'] === 'number' && task['requested_duration'] > 0 ? task['requested_duration'] : 4 * Math.max(1, numbers.length)
+    const shots = numbers.map((shot): EpisodeShot => ({ id: `s${String(shot)}`, ms: Math.round((planned.get(shot) ?? requested / numbers.length) * 1000), package: number }))
+    const name = typeof task['name'] === 'string' && task['name'] !== '' ? task['name'] : `EP${pad(episode)}-P${String(number)}`
+    let video: string | undefined
+    for (const file of [`p${String(number)}-clean.mp4`, `p${pad(number)}-clean.mp4`, `p${String(number)}.mp4`, `p${pad(number)}.mp4`]) {
+      video = await projectVideo(real, join(project, 'media', `ep${pad(episode)}`, file))
+      if (video !== undefined) break
+    }
+    const storyboard = typeof task['storyboard_id'] === 'string' || typeof task['storyboard_id'] === 'number' ? String(task['storyboard_id']) : undefined
+    const making = storyboard !== undefined && prepared.some(file => file.startsWith(`storyboard-${storyboard}-`) && file.endsWith('.storyboard-native.prepared.json'))
+    const ms = video === undefined ? undefined : await measure?.(video)
+    packages.push({ package: number, name, shots, status: video !== undefined ? 'ready' : making ? 'making' : 'waiting',
+      ...(video === undefined ? {} : { video }), ...(ms === undefined ? {} : { ms }) })
+  }
+  return packages
+}
+
+/**
+ * The episodes of a project that have a timeline or a production plan, with what the card needs of each.
  * @param project - Project root.
  * @param maker - What makes the joined picture; without it the picture is not made.
  * @param signal - Stops the listing between two episodes, and the join that runs.
- * @returns The episodes in order. An episode whose files cannot be read is listed as `make`.
+ * @param measure - Measures the videos of ready packages; without it their lengths are left out.
+ * @returns The episodes in order. An episode whose files cannot be read is listed as `make`; one that is not finished but has a
+ *   production plan is listed as `make` with its planned shots, its packages and its saved cut.
  * @throws When the signal fires.
  */
-export async function listEpisodes(project: string, maker?: SourceMaker, signal?: AbortSignal): Promise<EpisodeView[]> {
+export async function listEpisodes(
+  project: string, maker?: SourceMaker, signal?: AbortSignal, measure?: MeasureVideo,
+): Promise<EpisodeView[]> {
   const names = await readdir(join(project, 'editing')).catch(() => [] as string[])
-  const numbers = names.flatMap((name) => {
-    const match = /^(\d+)-timeline\.json$/u.exec(name)
-    return match?.[1] === undefined ? [] : [Number(match[1])]
-  }).toSorted((left, right) => left - right)
+  const planned = await readdir(join(project, 'episode_packages')).catch(() => [] as string[])
+  const numbers = [...new Set([
+    ...names.flatMap((name) => {
+      const match = /^(\d+)-timeline\.json$/u.exec(name)
+      return match?.[1] === undefined ? [] : [Number(match[1])]
+    }),
+    ...planned.flatMap(name => (/^\d{1,4}$/u.test(name) ? [Number(name)] : [])),
+  ])].toSorted((left, right) => left - right)
   const episodes: EpisodeView[] = []
   for (const number of numbers) {
     signal?.throwIfAborted()
     const waiting: EpisodeView = { number, state: 'make', shots: [], cues: [], source: undefined, cut: undefined, versions: {} }
     try {
-      if (!(await stat(join(project, 'exports', `${pad(number)}.mp4`)).then(() => true, () => false))) { episodes.push(waiting); continue }
-      const clips = clipsOf(await readJson(join(project, 'editing', `${pad(number)}-timeline.json`)))
       const matched = await readJson(join(project, 'matches', `${pad(number)}.matched.json`)).catch(() => undefined)
+      const packages = await packagesOf(project, number, matched, measure)
       const cues = parseSrt(await readProjectFile(join(project, 'editing', `${pad(number)}.srt`)).catch(() => undefined) ?? '')
+      if (!(await stat(join(project, 'exports', `${pad(number)}.mp4`)).then(() => true, () => false))) {
+        // Before the episode is finished, its plan is what the card edits: one placeholder per segment, filled as each package arrives.
+        episodes.push(packages === undefined ? waiting : {
+          ...waiting, shots: packages.flatMap(item => item.shots), cues, packages, cut: await loadCut(cutFilePath(project, number)),
+        })
+        continue
+      }
+      const clips = clipsOf(await readJson(join(project, 'editing', `${pad(number)}-timeline.json`)))
       const videos = await shotVideos(project, number, clips)
       const source = maker === undefined ? undefined : await ensureSource(project, number, videos, maker)
       const cut = await loadCut(cutFilePath(project, number))
       const stale = await staleSources(project, cut)
       episodes.push({
         number, state: 'done', shots: shotsOf(clips, matched), cues, source, cut, versions: await readVersions(project, number),
-        ...stale.length === 0 ? {} : { stale },
+        ...stale.length === 0 ? {} : { stale }, ...packages === undefined ? {} : { packages },
       })
     } catch (error) {
       if (signal?.aborted === true) throw error

@@ -57,6 +57,19 @@ test('regenerating puts the segment into the message box: where it is, its lines
   assert.ok(bare.text.includes('片段 seg:p1') && bare.text.includes('这段没有字幕'))
 })
 
+test('an episode that is not made but has a production plan opens as a plan, its arrived videos and saved placeholders as the card plays them', () => {
+  const packages = [{ package: 1, name: 'EP02-P1', shots: [{ id: 's1', ms: 5000 }], status: 'ready', video: '/p/media/ep02/p1.mp4', ms: 5100 }, { package: 2, name: 'EP02-P2', shots: [{ id: 's2', ms: 4000 }], status: 'waiting' }]
+  const cut = { version: 1, segments: [{ id: 'seg:s1', src: '/p/media/ep02/p1.mp4' }, { id: 'seg:s2', src: '', waiting: true }] }
+  const shown = episodeOf({ number: 2, state: 'make', shots: [{ id: 's1', ms: 5000 }, { id: 's2', ms: 4000 }], cues: [], packages, cut }, url)
+  assert.equal(shown.state, 'plan')
+  assert.equal(shown.progress, 50)
+  assert.equal(shown.packages[0].video, url('/p/media/ep02/p1.mp4'))
+  assert.equal('video' in shown.packages[1], false)
+  assert.deepEqual(shown.cut.segments.map(segment => segment.src), [url('/p/media/ep02/p1.mp4'), ''])
+  assert.deepEqual(wireCut(shown.cut).segments.map(segment => segment.src), ['/p/media/ep02/p1.mp4', ''])
+  assert.equal(episodeOf({ number: 3, state: 'make' }, url).state, 'make', 'without a plan it is shown as being made')
+})
+
 test('an episode carries the epoch that restarts the card on it, and a flag when the videos its cut reads changed', () => {
   const ready = { number: 1, state: 'done', video: '/p/s.mp4', shots: [], cues: [] }
   assert.equal(episodeOf(ready, url).epoch, 0)

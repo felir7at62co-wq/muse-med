@@ -58173,11 +58173,17 @@ function pathOfVideo(src) {
 function episodeOf(episode, url, busy = /* @__PURE__ */ new Set(), epoch = 0) {
   const versions = Object.fromEntries(Object.entries(episode.versions ?? {}).map(([id, version]) => [id, { src: url(version.src), ms: version.ms }]));
   const ready = episode.state === "done" && typeof episode.video === "string";
+  const planned = !ready && Array.isArray(episode.packages) && episode.packages.length > 0;
+  const packages = Array.isArray(episode.packages) ? episode.packages.map((item) => ({ ...item, ...typeof item.video === "string" ? { video: url(item.video) } : {} })) : void 0;
+  const src = (path2) => path2 === "" ? "" : url(path2);
   return {
     number: episode.number,
-    state: ready ? "done" : "make",
+    state: ready ? "done" : planned ? "plan" : "make",
+    ...planned ? { progress: Math.round(packages.filter((item) => item.status === "ready").length / packages.length * 100) } : {},
     ...ready ? { video: url(episode.video), shots: episode.shots, cues: episode.cues } : {},
-    ...ready && episode.cut !== void 0 ? { cut: { ...episode.cut, segments: episode.cut.segments.map((segment) => ({ ...segment, src: url(segment.src) })) } } : {},
+    ...planned ? { shots: episode.shots, cues: episode.cues ?? [] } : {},
+    ...packages === void 0 ? {} : { packages },
+    ...(ready || planned) && episode.cut !== void 0 ? { cut: { ...episode.cut, segments: episode.cut.segments.map((segment) => ({ ...segment, src: src(segment.src) })) } } : {},
     versions,
     busy: [...busy].filter((id) => versions[id] === void 0),
     epoch,

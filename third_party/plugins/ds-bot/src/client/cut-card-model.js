@@ -38,15 +38,26 @@ export function pathOfVideo(src) {
  * @param {(path: string) => string} url - Turns a file path into the address the card plays.
  * @param {ReadonlySet<string>} [busy] - Segments that were asked for again and have no new version yet.
  * @param {number} [epoch] - Goes up when the card has to start the episode again from its cut (the cut on disk changed under it).
- * @returns {object} The card's episode. An episode whose picture is not ready is shown as being made.
+ * @returns {object} The card's episode. An episode whose picture is not ready is shown as being made, or, when the host lists the
+ *   packages of its production plan, as a plan the card edits with placeholders.
  */
 export function episodeOf(episode, url, busy = new Set(), epoch = 0) {
   const versions = Object.fromEntries(Object.entries(episode.versions ?? {}).map(([id, version]) => [id, { src: url(version.src), ms: version.ms }]))
   const ready = episode.state === 'done' && typeof episode.video === 'string'
+  // Before the episode is finished, its production plan opens the card: placeholders for the packages, filled as each one arrives.
+  const planned = !ready && Array.isArray(episode.packages) && episode.packages.length > 0
+  const packages = Array.isArray(episode.packages)
+    ? episode.packages.map(item => ({ ...item, ...(typeof item.video === 'string' ? { video: url(item.video) } : {}) }))
+    : undefined
+  // A placeholder segment has no file; only real files become addresses.
+  const src = path => (path === '' ? '' : url(path))
   return {
-    number: episode.number, state: ready ? 'done' : 'make',
+    number: episode.number, state: ready ? 'done' : planned ? 'plan' : 'make',
+    ...(planned ? { progress: Math.round(packages.filter(item => item.status === 'ready').length / packages.length * 100) } : {}),
     ...(ready ? { video: url(episode.video), shots: episode.shots, cues: episode.cues } : {}),
-    ...(ready && episode.cut !== undefined ? { cut: { ...episode.cut, segments: episode.cut.segments.map(segment => ({ ...segment, src: url(segment.src) })) } } : {}),
+    ...(planned ? { shots: episode.shots, cues: episode.cues ?? [] } : {}),
+    ...(packages === undefined ? {} : { packages }),
+    ...((ready || planned) && episode.cut !== undefined ? { cut: { ...episode.cut, segments: episode.cut.segments.map(segment => ({ ...segment, src: src(segment.src) })) } } : {}),
     versions, busy: [...busy].filter(id => versions[id] === undefined), epoch,
     ...(ready && (episode.stale?.length ?? 0) > 0 ? { stale: true } : {}),
   }

@@ -11,15 +11,15 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useEditor } from '../../../third_party/openchatcut-card/src/editor/store'
 import { copyFor } from './copy.ts'
 import type { Translate } from './copy.ts'
-import { SOUND_TRACKS, closedAt, cutOf, keyOfCut, pictureItems, placeCues, playedOf, rateOf, saveStep, segmentOfClip, soundsOf, versionPlacements } from './cut.ts'
+import { SOUND_TRACKS, closedAt, cutOf, keyOfCut, pictureItems, placeCues, playedOf, rateOf, saveStep, segmentOfClip, soundsOf, versionPlacements, waitingPackage } from './cut.ts'
 import type { Cue, CutState, ItemLike, OnScreenText, StateLike } from './cut.ts'
 import { EFFECTS, SPEEDS, effectsOf, isEffectKind, previewLook, speedOf } from './effects.ts'
 import type { EffectKind, SpeedKind } from './effects.ts'
-import { FPS, MAGNET, docOf, reopened, segmentsOfEpisode } from './episode.ts'
+import { FPS, MAGNET, docOf, packagePlacements, reopened, segmentsOfEpisode } from './episode.ts'
 import type { EpisodeData, LeftCut } from './episode.ts'
 import { Timeline } from '../../../third_party/openchatcut-card/src/components/timeline/Timeline'
 import type { TimelineShortcutApi } from '../../../third_party/openchatcut-card/src/shortcuts/timelineApi'
-import { gapOverlay, museLanes } from './Lanes.tsx'
+import { gapOverlay, museLanes, waitingOverlay } from './Lanes.tsx'
 import type { DragEdge, Peaks } from './Lanes.tsx'
 import { useCardShortcuts } from './shortcuts.ts'
 import { SequencePlayer } from './player.ts'
@@ -223,7 +223,7 @@ const SIZES: readonly (readonly ['Small' | 'Medium' | 'Large', number])[] = [['S
 const SPEAKER_COLORS = ['var(--ec-voice)', 'var(--ec-voice2)', 'var(--ec-sub)', 'var(--ec-bgm)', 'var(--ec-fx)']
 
 /** The export button and its menu: a video, or a 剪映 draft where the host can make one. */
-function ExportMenu({ t, draft, busy, onPick }: { t: Translate; draft: boolean; busy: boolean; onPick: (kind: ExportKind) => void }): React.JSX.Element {
+function ExportMenu({ t, draft, busy, blocked, onPick }: { t: Translate; draft: boolean; busy: boolean; blocked?: string; onPick: (kind: ExportKind) => void }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -241,7 +241,7 @@ function ExportMenu({ t, draft, busy, onPick }: { t: Translate; draft: boolean; 
   const pick = (kind: ExportKind): void => { setOpen(false); onPick(kind) }
   // Without a draft there is nothing to choose: the button exports the video at once.
   return <div className="ec-menuwrap" ref={box}>
-    <button type="button" className="ec-btn ec-export" aria-haspopup={draft ? 'menu' : undefined} aria-expanded={draft ? open : undefined} disabled={busy}
+    <button type="button" className="ec-btn ec-export" aria-haspopup={draft ? 'menu' : undefined} aria-expanded={draft ? open : undefined} disabled={busy || blocked !== undefined} title={blocked}
       onClick={() => { if (draft) setOpen(value => !value); else onPick('video') }}>
       <Glyph name="export" /><span>{t('Export')}</span>
     </button>
@@ -278,7 +278,7 @@ function ExportResult({ t, state, setting, host, onClose }: { t: Translate; stat
 function Head({ t, episodes, current, onPick, total, children }: { t: Translate; episodes: readonly EpisodeData[]; current: number | undefined; onPick: (n: number) => void; total?: number; children?: React.ReactNode }): React.JSX.Element {
   return <div className="ec-headbar">
     <nav className="ec-eps" aria-label={t('Episodes')}>
-      {episodes.map(item => <button key={item.number} type="button" className={`ec-ep${item.number === current ? ' on' : ''}${item.state === 'done' ? '' : ' wait'}`}
+      {episodes.map(item => <button key={item.number} type="button" className={`ec-ep${item.number === current ? ' on' : ''}${item.state === 'done' || item.state === 'plan' ? '' : ' wait'}`}
         aria-current={item.number === current ? 'true' : undefined} title={t('Episode {n}', { n: item.number })} onClick={() => { onPick(item.number) }}>
         {String(item.number)}
         <span className="ec-st">{item.state === 'done' ? <i className="ec-ok" /> : <Ring percent={item.progress ?? 0} size={9} />}</span>
@@ -384,6 +384,7 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
   const line = useRef<HTMLDivElement>(null)
   const time = useRef<HTMLSpanElement>(null)
   const tag = useRef<HTMLSpanElement>(null)
+  const waitPic = useRef<HTMLDivElement>(null)
   const playerRef = useRef(player)
   const shortcutApi = useRef<TimelineShortcutApi | null>(null)
   const [playing, setPlaying] = useState(false)
@@ -464,6 +465,9 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
       if (line.current !== null) line.current.textContent = hit?.text ?? ''
       if (time.current !== null) time.current.textContent = clock(ms)
       const segment = played.find(item => timelineMs >= item.fromMs && timelineMs < item.fromMs + item.ms)
+      // A placeholder shows its package and where it stands instead of a picture.
+      const pkg = segment?.src === '' ? waitingPackage(stateRef.current.items.find(item => item.id === segment.id) ?? {}) : undefined
+      if (waitPic.current !== null) { waitPic.current.hidden = pkg === undefined; if (pkg !== undefined) { const named = packageLabel(pkg); waitPic.current.textContent = `${named.name} · ${named.status}` } }
       const effects = (segment?.effects ?? []).filter(isEffectKind)
       const look = previewLook(effects)
       player.node.style.filter = look.filter
@@ -487,7 +491,7 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
     player.addEventListener('frameupdate', show)
     show({ detail: { frame: player.getCurrentFrame() } })
     return () => { player.removeEventListener('frameupdate', show) }
-  }, [placed, played, texts])
+  }, [placed, played, texts, episode.packages])
   // A change is saved 300 ms after it is made, and at once when the card goes away before that time is up. What the card starts from is
   // not saved again: opening an episode must not write its cut, or two cards on one episode would fight over the first save.
   const unsaved = useRef<CutState | undefined>(undefined)
@@ -522,9 +526,34 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
     }
   }, [episode.versions])
 
+  // A package that is made while the card is open plays in its placeholders at once, as one step of the history; the edits around
+  // them stay. The packages made before the card opened were filled when it opened.
+  const filledPackages = useRef(new Set((episode.packages ?? []).filter(item => item.status === 'ready').map(item => item.package)))
+  useEffect(() => {
+    const packages = episode.packages ?? []
+    const fresh = new Set(packages.filter(item => item.status === 'ready' && item.video !== undefined && !filledPackages.current.has(item.package)).map(item => item.package))
+    if (fresh.size === 0) return
+    for (const number of fresh) filledPackages.current.add(number)
+    const places = packagePlacements(stateRef.current.items, packages, FPS)
+      .filter(place => fresh.has(waitingPackage(stateRef.current.items.find(item => item.id === place.id) ?? {}) ?? -1))
+    if (places.length === 0) return
+    commands.beginHistoryGesture()
+    for (const place of places) {
+      commands.relinkTimelineItem(place.id, { src: place.src, name: place.src.split('/').pop() ?? place.src, kind: 'video', durationInFrames: place.sourceFrames })
+      commands.updateItemProps(place.id, { epBaseMs: place.epBaseMs, museWaiting: undefined })
+      commands.setItemTiming(place.id, { srcInFrame: place.srcInFrame, durationInFrames: place.durationInFrames })
+    }
+    commands.endHistoryGesture()
+  }, [episode.packages])
+  const packageLabel = (number: number): { name: string; status: string } => {
+    const found = (episode.packages ?? []).find(item => item.package === number)
+    return { name: found?.name ?? `P${String(number)}`, status: t(found?.status === 'making' ? 'Generating' : found?.status === 'ready' ? 'Arrived' : 'Not started') }
+  }
+
   const seek = (ms: number): void => { player.seekTo(framesOf(ms)) }
   const segments = segmentsOfEpisode(episode)
   const pictures = pictureItems(state)
+  const waitingCount = pictures.filter(item => waitingPackage(item) !== undefined).length
   const selectedItem = state.selectedId === null ? undefined : state.items.find(item => item.id === state.selectedId)
   const selected = selectedItem === undefined ? undefined : pictures.find(item => item.id === selectedItem.id)
   const position = selected === undefined ? -1 : pictures.indexOf(selected)
@@ -533,7 +562,7 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
   // The new video replaces the whole segment from its start, so it is asked for at the length of the segment; where it lies in the edit
   // and its lines go along for the person and the Bot to read.
   const editSpan = selected === undefined ? undefined : cut.segments[position]
-  const request: RegenerateRequest | undefined = chosen === undefined
+  const request: RegenerateRequest | undefined = chosen === undefined || selected === undefined || waitingPackage(selected) !== undefined
     ? undefined
     : {
       episode: episode.number, segment: chosen.id, shots: chosen.shots.map(shot => shot.id), fromMs: chosen.fromMs, ms: chosen.ms, index: position + 1,
@@ -690,7 +719,7 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
   }, [])
   useCardShortcuts({
     undo: () => { commands.undo() }, redo: () => { commands.redo() }, timeline: shortcutApi, fps: FPS, selectAll: () => { commands.selectAll() },
-    exportVideo: () => { host.export?.(cut, 'video') }, quote: () => { cite(selected === undefined) },
+    exportVideo: () => { if (waitingCount === 0) host.export?.(cut, 'video') }, quote: () => { cite(selected === undefined) },
   })
   // The three switches of the timeline: the magnetic picture track and its linked clips live in the edit, so undo covers them; the
   // preview line is the viewer's.
@@ -701,6 +730,9 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
     player.peek(frame)
     paintRef.current(frame ?? player.getCurrentFrame())
   }
+  const gaps = gapOverlay(state, t('Joined when exported'))
+  const waits = waitingOverlay(state, packageLabel)
+  const trackOverlay = (trackId: string, px: number): React.ReactNode => <>{gaps(trackId, px)}{waits(trackId, px)}</>
   const split = (): void => {
     const target = pictures.find(item => framesOf(now) > item.startFrame && framesOf(now) < item.startFrame + item.durationInFrames)
     if (target !== undefined) commands.splitItem(target.id, framesOf(now))
@@ -761,7 +793,8 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
       <button type="button" className="ec-icon" disabled={!editor.canUndo} aria-label={t('Undo')} title={t('Undo')} onClick={() => { commands.undo() }}><Glyph name="undo" /></button>
       <button type="button" className="ec-icon" disabled={!editor.canRedo} aria-label={t('Redo')} title={t('Redo')} onClick={() => { commands.redo() }}><Glyph name="redo" /></button>
       {host.cite === undefined ? null : <button type="button" className="ec-icon" aria-label={t('Quote the episode')} title={t('Quote the episode')} onClick={() => { cite(true) }}><Glyph name="quote" /></button>}
-      {host.export === undefined ? null : <ExportMenu t={t} draft={setting.draft === true} busy={exported?.status === 'running'} onPick={(kind) => { setHidden(undefined); host.export?.(cut, kind) }} />}
+      {host.export === undefined ? null : <ExportMenu t={t} draft={setting.draft === true} busy={exported?.status === 'running'}
+        blocked={waitingCount === 0 ? undefined : t('{n} segments are not made yet', { n: waitingCount })} onPick={(kind) => { setHidden(undefined); host.export?.(cut, kind) }} />}
     </Head>
     {episode.stale !== true ? null : <div className="ec-warn" role="alert">
       <span>{t('The video of this episode changed after it was cut; the cut may not match the picture')}</span>
@@ -777,6 +810,7 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
       <div className="ec-stagecol">
         <div className={`ec-stage${aspect > 1 ? ' ec-wide' : ''}`} ref={stage} style={{ '--ar': aspect } as React.CSSProperties}>
           <span className="ec-fxtag" ref={tag} hidden />
+          <div className="ec-waitpic" ref={waitPic} hidden />
           <div className="ec-sub" ref={line} />
           {texts.map(text => <div key={text.id} className="ec-mark" data-text={text.id} data-from={text.startMs} data-to={text.endMs ?? ''}
             style={{ right: `${String((1 - text.x) * 100)}%`, bottom: `${String((1 - text.y) * 100)}%`, fontSize: `calc(${String(text.size)} / 1080 * 100cqmin)` }}>{text.text}</div>)}
@@ -828,7 +862,7 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
         museRowHeight={trackId => (trackId === SOUND_TRACKS.sfx || trackId === SOUND_TRACKS.bgm ? 30 : undefined)}
         museLanes={museLanes({ state, cues: placed, texts, totalMs: total, peaksOf: src => peaks[src], seek, labels: { watermark: t('Watermark'), gap: t('Joined when exported') },
           picked, pickText: (id) => { setPicked(id); setNarrow('sub') }, selectItem: (id) => { commands.selectItem(id) }, dragText })}
-        museTrackOverlay={gapOverlay(state, t('Joined when exported'))} onHoverPreviewFrameChange={peek} />
+        museTrackOverlay={trackOverlay} onHoverPreviewFrameChange={peek} />
     </div>
   </>
 }
@@ -836,10 +870,11 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
 /** The card. */
 export function Card({ episodes, host, setting = {} }: { episodes: readonly EpisodeData[]; host: CardHost; setting?: CardSetting }): React.JSX.Element {
   const t = useMemo(() => copyFor(setting.language), [setting.language])
-  // Only episodes that exist are listed; the one being made shows a small mark.
+  // Only episodes that exist are listed; the one being made shows a small mark. A finished episode opens first, then one whose plan
+  // can be edited.
   const listed = episodes.filter(item => item.state !== 'wait')
   const [chosen, setChosen] = useState<number | undefined>(undefined)
-  const episode = listed.find(item => item.number === chosen) ?? listed.find(item => item.state === 'done') ?? listed[0]
+  const episode = listed.find(item => item.number === chosen) ?? listed.find(item => item.state === 'done') ?? listed.find(item => item.state === 'plan') ?? listed[0]
   // Where each episode was left: going back to one starts from there, not from the cut the page last read, which can be older
   // than the edits this card saves a moment after they are made.
   const left = useRef(new Map<number, LeftCut>())
@@ -851,7 +886,7 @@ export function Card({ episodes, host, setting = {} }: { episodes: readonly Epis
     return () => { document.removeEventListener('keydown', onKey) }
   }, [setting.full])
   return <section className={`ec${setting.full === true ? ' ec-full' : ''}`} tabIndex={-1}>
-    {episode === undefined ? null : episode.state === 'done'
+    {episode === undefined ? null : episode.state === 'done' || episode.state === 'plan'
       ? <Edit key={`${String(episode.number)}:${String(episode.epoch ?? 0)}`} episodes={listed} episode={reopened(episode, left.current.get(episode.number))} host={host} setting={setting} t={t}
         onPick={setChosen} onCut={(cut) => { left.current.set(episode.number, { epoch: episode.epoch ?? 0, cut }) }} />
       : <><Head t={t} episodes={listed} current={episode.number} onPick={setChosen} /><div className="ec-making"><div className="ec-bigwrap"><div className="ec-big" style={{ '--p': episode.progress ?? 0 } as React.CSSProperties} /><b>{`${String(episode.progress ?? 0)}%`}</b></div></div></>}

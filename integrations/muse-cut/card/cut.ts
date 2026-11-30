@@ -81,6 +81,8 @@ export interface CutSegment {
   readonly effects?: readonly EffectKind[]
   /** Playback speed; the stretch of the file is `ms * rate` long. Normal speed when absent. */
   readonly rate?: number
+  /** A placeholder for a package not made yet: `src` is empty and the cut cannot be exported yet. */
+  readonly waiting?: true
 }
 
 /** Text drawn on the picture besides the subtitle lines, on the closed timeline: the watermark, later titles. */
@@ -204,6 +206,16 @@ export function versionPlacements(items: readonly ItemLike[], segment: { readonl
     const srcInFrame = Math.min(wanted, sourceFrames - durationInFrames)
     return { id: item.id, src: segment.src, sourceFrames, epBaseMs: segment.fromMs, srcInFrame, durationInFrames }
   })
+}
+
+/**
+ * The package a placeholder clip waits for.
+ * @param item - A clip.
+ * @returns The package number while the clip has no video yet, else `undefined`.
+ */
+export function waitingPackage(item: Pick<ItemLike, 'props'>): number | undefined {
+  const value = item.props?.['museWaiting']
+  return typeof value === 'number' ? value : undefined
 }
 
 /**
@@ -336,6 +348,7 @@ export function cutOf(episode: number, state: StateLike, cues: readonly Cue[], o
     return {
       id: item.id, segment: segmentOfClip(item), src: item.src ?? '', srcInMs, srcOutMs: srcInMs + Math.round(span.ms * rate), episodeFromMs: episodeFromMs(item, state.fps),
       startMs: span.startMs, ms: span.ms, volume: volumeOf(item), ...(effects.length === 0 ? {} : { effects }), ...(rate === 1 ? {} : { rate }),
+      ...(waitingPackage(item) === undefined ? {} : { waiting: true as const, src: '' }),
     }
   })
   const sounds = soundsOf(state)

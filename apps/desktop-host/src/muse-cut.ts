@@ -30,7 +30,7 @@ import z from '@deepseek-ai/schemastery'
 import * as jianyingDraft from './jianying-draft.ts'
 import { buildExportPlan, runExport } from './muse-cut-export.ts'
 import { deliveryOf, VIDEO_EXTENSIONS, withProjectSources } from './muse-cut-sources.ts'
-import { addVersion, cutDirectory, cutFilePath, listEpisodes, projectIn, SEGMENT_ID, spawnFfmpeg, type EpisodeView } from './muse-cut-project.ts'
+import { addVersion, cutDirectory, cutFilePath, listEpisodes, projectIn, SEGMENT_ID, spawnFfmpeg, type EpisodeView, type MeasureVideo } from './muse-cut-project.ts'
 import { filmstripOf, probeVideo, waveformOf, type PreviewTools } from './muse-cut-preview.ts'
 import { inPrivateFolder, isInside, moveIntoProject, projectFingerprint } from './muse-cut-files.ts'
 import { runMedia, type RunBounds } from './muse-cut-run.ts'
@@ -460,7 +460,7 @@ export function registerCard(scope: CardScope, config: Config): void {
       const kept = await loadCut(path).catch(() => undefined)
       const sources: Record<string, string> = {}
       const unmeasured: { src: string; reason: string }[] = []
-      for (const file of new Set(checked.segments.map(segment => segment.src))) {
+      for (const file of new Set(checked.segments.filter(segment => segment.waiting !== true).map(segment => segment.src))) {
         const mark = await projectFingerprint(project, file)
         if (mark.kind === 'unreadable') { unmeasured.push({ src: file, reason: mark.reason }); continue }
         if (mark.kind !== 'file') continue
@@ -474,10 +474,23 @@ export function registerCard(scope: CardScope, config: Config): void {
   const conflictOf = (error: CutConflict): Response => json({ error: 'conflict', conflict: true, revision: error.revision, cut: filterCut(error.current) }, 409)
   const reading = new Map<string, Promise<EpisodeView[]>>()
   /** Episodes of one project; a second request while one runs shares it, because joining the pictures takes a while. */
+  // The length of each package video the card lists, read once per size and time of the file: the card asks for the list every few seconds.
+  const measured = new Map<string, { readonly key: string; readonly ms: number | undefined }>()
+  const measure: MeasureVideo = async (file) => {
+    const info = await stat(file).catch(() => undefined)
+    if (info === undefined) return undefined
+    const key = `${String(info.size)}:${String(info.mtimeMs)}`
+    const kept = measured.get(file)
+    if (kept?.key === key) return kept.ms
+    const ms = await probeVideo(file, settings.ffprobe, { signal: stopped.signal, timeoutMs: settings.previewTimeoutMs })
+      .then(probe => probe.durationMs, () => undefined)
+    measured.set(file, { key, ms })
+    return ms
+  }
   const episodesOf = async (project: string): Promise<EpisodeView[]> => {
     const run = spawnFfmpeg(settings.ffmpeg, { signal: stopped.signal, timeoutMs: settings.joinTimeoutMs })
     const maker = { run, privateBase: await stagingFolder() }
-    const running = reading.get(project) ?? listEpisodes(project, maker, stopped.signal).finally(() => { reading.delete(project) })
+    const running = reading.get(project) ?? listEpisodes(project, maker, stopped.signal, measure).finally(() => { reading.delete(project) })
     reading.set(project, running)
     return await running
   }
@@ -511,6 +524,7 @@ export function registerCard(scope: CardScope, config: Config): void {
       number: episode.number, state: episode.state, shots: episode.shots, cues: episode.cues, video: episode.source,
       cut: filterCut(episode.cut), versions: episode.versions, ...episode.problem === undefined ? {} : { problem: episode.problem },
       ...episode.stale === undefined ? {} : { stale: episode.stale },
+      ...episode.packages === undefined ? {} : { packages: episode.packages },
     }))
     const can = {
       desktop: { open: desktop.open, fileManager: desktop.fileManager }, draft: scope.makeDraft !== undefined, library: library.kinds(),

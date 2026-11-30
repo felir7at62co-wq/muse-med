@@ -51,6 +51,8 @@ export interface CutSegment {
   readonly effects?: readonly EffectKind[]
   /** Playback speed; the stretch of the file is `ms * rate` long. */
   readonly rate?: number
+  /** A placeholder for a video package that is not made yet: `src` is empty, and the cut cannot be exported until it is filled. */
+  readonly waiting?: true
 }
 
 /** A picture effect of a segment; the export renders each with a fixed ffmpeg filter. */
@@ -160,8 +162,10 @@ export function cutPath(exportsDir: string, episode: number): string {
 
 function segmentOf(value: unknown, where: string): CutSegment {
   if (!isRecord(value)) throw new Error(`${where} is not an object`)
-  const { id, segment, src, srcInMs, srcOutMs, episodeFromMs, startMs, ms, volume } = value
-  if (!text(id) || !text(segment) || !text(src)) throw new Error(`${where} needs id, segment and src`)
+  const { id, segment, src, srcInMs, srcOutMs, episodeFromMs, startMs, ms, volume, waiting } = value
+  // A placeholder for a package that is not made yet has no file; any other segment needs one.
+  if (waiting !== undefined && waiting !== true) throw new Error(`${where} has waiting that is not true`)
+  if (!text(id) || !text(segment) || typeof src !== 'string' || (waiting === true ? src !== '' : !text(src))) throw new Error(`${where} needs id, segment and src (empty only while waiting)`)
   if (![srcInMs, srcOutMs, episodeFromMs, startMs, ms, volume].every(finite)) throw new Error(`${where} has a time or volume that is not a number`)
   if ((srcOutMs as number) <= (srcInMs as number) || (ms as number) <= 0 || (startMs as number) < 0) throw new Error(`${where} has an empty or negative stretch`)
   if (![srcInMs, srcOutMs, episodeFromMs, startMs, ms].every(time => inRange(time, 0, MAX_MS)) || !inRange(volume, 0, MAX_VOLUME)) {
@@ -177,6 +181,7 @@ function segmentOf(value: unknown, where: string): CutSegment {
     id, segment, src, srcInMs: srcInMs as number, srcOutMs: srcOutMs as number, episodeFromMs: episodeFromMs as number,
     startMs: startMs as number, ms: ms as number, volume: volume,
     ...kinds.length === 0 ? {} : { effects: kinds }, ...rate === undefined || rate === 1 ? {} : { rate },
+    ...waiting === true ? { waiting } : {},
   }
 }
 

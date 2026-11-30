@@ -187,6 +187,13 @@
 .ec-cue-blk:active,.ec-tblk:active{cursor:grabbing}
 .ec-fx-blk{background:color-mix(in srgb,var(--ec-fx) 32%,transparent);color:var(--ec-ink);font-weight:600;cursor:pointer}
 .ec-blk.on{box-shadow:0 0 0 1.5px var(--ec-ink)}
+/* A segment whose package is not made yet: a plain block on the picture track that says where the package stands. */
+.ec-wait-blk{position:absolute;top:3px;bottom:3px;border-radius:4px;display:flex;flex-direction:column;justify-content:center;gap:1px;padding:0 8px;overflow:hidden;white-space:nowrap;
+  pointer-events:none;z-index:2;background:var(--ec-well);color:var(--ec-ink2);font-size:11px;line-height:1.2}
+.ec-wait-blk b{font-weight:600;color:var(--ec-ink)}
+.ec-wait-blk small{font-size:10px;color:var(--ec-ink3)}
+.ec-waitpic{position:absolute;inset:0;display:grid;place-items:center;background:var(--ec-stage,#000);color:rgba(255,255,255,.72);font-size:13px;z-index:1;pointer-events:none}
+.ec-waitpic[hidden]{display:none}
 .ec-tl .cc-timeline-clip{border-radius:4px!important}
 .ec-tl .cc-timeline-clip.is-selected{border-color:var(--ec-ink)!important;box-shadow:inset 0 0 0 1px var(--ec-ink)!important}
 

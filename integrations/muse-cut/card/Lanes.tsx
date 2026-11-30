@@ -9,7 +9,7 @@
 import React from 'react'
 import type { MuseLane } from '../../../third_party/openchatcut-card/src/components/timeline/timelineTypes'
 import type { OnScreenText, PlacedCue, StateLike } from './cut.ts'
-import { SOUND_TRACKS, gapsOf, pictureItems, rateOf, timelineMsOf } from './cut.ts'
+import { SOUND_TRACKS, gapsOf, pictureItems, rateOf, timelineMsOf, waitingPackage } from './cut.ts'
 import { EFFECTS, effectsOf } from './effects.ts'
 import { FPS } from './episode.ts'
 import { TRANSITIONS, isTransitionKind } from './transitions.ts'
@@ -166,4 +166,19 @@ export function gapOverlay(state: StateLike, label: string): (trackId: string, p
   const gaps = gapsOf(state)
   return (trackId, px) => (trackId !== 'V1' ? null : <>{gaps.map(gap => <span key={gap.from} className="ec-gap-hint" title={label}
     style={{ left: gap.from * px, width: (gap.to - gap.from) * px }}>{(gap.to - gap.from) * px >= 84 ? label : null}</span>)}</>)
+}
+
+/**
+ * The placeholder clips on the picture track, each marked with its package and where that package stands, over the clip itself.
+ * @param state - The timeline state.
+ * @param label - The words for a placeholder clip: its package's name and status.
+ * @returns What the timeline draws over a track's row.
+ */
+export function waitingOverlay(state: StateLike, label: (pkg: number) => { readonly name: string; readonly status: string }): (trackId: string, px: number) => React.ReactNode {
+  const waiting = pictureItems(state).flatMap((item) => { const pkg = waitingPackage(item); return pkg === undefined ? [] : [{ item, pkg }] })
+  return (trackId, px) => (trackId !== 'V1' ? null : <>{waiting.map(({ item, pkg }) => {
+    const { name, status } = label(pkg)
+    return <span key={item.id} className="ec-wait-blk" title={`${name} · ${status}`} style={{ left: item.startFrame * px, width: Math.max(2, item.durationInFrames * px - 2) }}>
+      <b>{status}</b><small>{name}</small></span>
+  })}</>)
 }

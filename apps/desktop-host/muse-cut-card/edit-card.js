@@ -11243,7 +11243,11 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     "Joined when exported": "Joined when exported",
     "Main track magnet": "Main track magnet",
     "Linked clips": "Linked clips",
-    "Preview line": "Preview line"
+    "Preview line": "Preview line",
+    "Not started": "Not started",
+    Generating: "Generating",
+    Arrived: "Arrived",
+    "{n} segments are not made yet": "{n} segments are not made yet"
   };
   var ZH = {
     "Episode {n}": "\u7B2C {n} \u96C6",
@@ -11307,7 +11311,11 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     "Joined when exported": "\u5BFC\u51FA\u65F6\u4F1A\u5408\u4E0A",
     "Main track magnet": "\u4E3B\u8F68\u78C1\u5438",
     "Linked clips": "\u8054\u52A8",
-    "Preview line": "\u9884\u89C8\u8F74"
+    "Preview line": "\u9884\u89C8\u8F74",
+    "Not started": "\u672A\u5F00\u59CB",
+    Generating: "\u751F\u6210\u4E2D",
+    Arrived: "\u5DF2\u751F\u6210",
+    "{n} segments are not made yet": "\u8FD8\u6709 {n} \u6BB5\u6CA1\u751F\u6210\u597D"
   };
   function copyFor(language) {
     const table = (language ?? "").toLowerCase().startsWith("zh") ? ZH : EN;
@@ -11427,6 +11435,10 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       return { id: item.id, src: segment.src, sourceFrames, epBaseMs: segment.fromMs, srcInFrame, durationInFrames };
     });
   }
+  function waitingPackage(item) {
+    const value = item.props?.["museWaiting"];
+    return typeof value === "number" ? value : void 0;
+  }
   function pictureItems(state) {
     return state.items.filter((item) => item.track === "V1" && item.kind === "video").toSorted((left, right) => left.startFrame - right.startFrame);
   }
@@ -11516,7 +11528,8 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         ms: span.ms,
         volume: volumeOf(item),
         ...effects.length === 0 ? {} : { effects },
-        ...rate === 1 ? {} : { rate }
+        ...rate === 1 ? {} : { rate },
+        ...waitingPackage(item) === void 0 ? {} : { waiting: true, src: "" }
       };
     });
     const sounds = soundsOf(state);
@@ -11628,7 +11641,36 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
   // integrations/muse-cut/card/episode.ts
   var FPS = 30;
   function segmentsOfEpisode(episode) {
-    return segmentsOf(episode.shots ?? []);
+    return episode.state === "plan" ? planSegments(episode.packages ?? []).map((entry) => entry.segment) : segmentsOf(episode.shots ?? []);
+  }
+  function planSegments(packages) {
+    let at = 0;
+    return packages.flatMap((item) => {
+      const from = at;
+      const segments = segmentsOf(item.shots).map((segment) => ({ segment: { ...segment, fromMs: from + segment.fromMs }, package: item.package, packageFromMs: from }));
+      at += item.shots.reduce((sum, shot) => sum + shot.ms, 0);
+      return segments;
+    });
+  }
+  function packagePlacements(items, packages, fps) {
+    let at = 0;
+    const starts = new Map(packages.map((item) => {
+      const from = at;
+      at += item.shots.reduce((sum, shot) => sum + shot.ms, 0);
+      return [item.package, from];
+    }));
+    return items.flatMap((item) => {
+      const number = waitingPackage(item);
+      const made = packages.find((entry) => entry.package === number);
+      if (number === void 0 || made?.status !== "ready" || made.video === void 0) return [];
+      const planned = Math.max(1, made.shots.reduce((sum, shot) => sum + shot.ms, 0));
+      const scale = (made.ms ?? planned) / planned;
+      const sourceFrames = Math.max(1, Math.floor((made.ms ?? planned) * fps / 1e3));
+      const from = starts.get(number) ?? 0;
+      const wanted = Math.max(0, Math.round((episodeFromMs(item, fps) - from) * scale * fps / 1e3));
+      const durationInFrames = Math.max(1, Math.min(Math.round(item.durationInFrames * scale), sourceFrames));
+      return [{ id: item.id, src: made.video, sourceFrames, epBaseMs: from, srcInFrame: Math.min(wanted, sourceFrames - durationInFrames), durationInFrames }];
+    });
   }
   function playedSegments(episode) {
     const video = episode.video ?? "";
@@ -11641,6 +11683,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
   function docOf(episode) {
     const cues = [...episode.cut?.cues ?? episode.cues ?? []];
     if (episode.cut !== void 0 && episode.cut.segments.length > 0) return docFromCut(episode, episode.cut, cues);
+    if (episode.state === "plan") return docOfPlan(episode, cues);
     const played = playedSegments(episode);
     const total = played.reduce((sum, segment) => sum + segment.ms, 0);
     const sources = [...new Set(played.map((segment) => segment.src))];
@@ -11701,6 +11744,49 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     };
   }
   var MAGNET = { track: "V1", linked: true, fixed: ["A3"] };
+  function placeholder(id2, segment, index, number, fromMs, ms, startFrame) {
+    return {
+      id: id2,
+      track: "V1",
+      kind: "video",
+      name: `${String(index + 1)}`,
+      src: "",
+      sourceAssetId: "",
+      srcInFrame: 0,
+      durationInFrames: frames(ms),
+      startFrame,
+      volume: 1,
+      props: { epBaseMs: fromMs, segment, museWaiting: number }
+    };
+  }
+  function filled(items, packages) {
+    const placements = packagePlacements(items, packages, FPS);
+    return items.map((item) => {
+      const place = placements.find((entry) => entry.id === item.id);
+      if (place === void 0) return item;
+      const { museWaiting: _waiting, ...props } = item.props;
+      return { ...item, src: place.src, sourceAssetId: `asset:${place.src}`, srcInFrame: place.srcInFrame, durationInFrames: place.durationInFrames, props: { ...props, epBaseMs: place.epBaseMs } };
+    });
+  }
+  function assetsOf(items, packages) {
+    return [...new Set(items.filter((item) => item.src !== "").map((item) => item.src))].map((src) => ({
+      id: `asset:${src}`,
+      name: src.split("/").pop() ?? src,
+      kind: "video",
+      src,
+      durationInFrames: frames(packages.find((item) => item.video === src)?.ms ?? items.filter((item) => item.src === src).reduce((end, item) => Math.max(end, (item.srcInFrame + item.durationInFrames) * 1e3 / FPS), 0))
+    }));
+  }
+  function docOfPlan(episode, cues) {
+    const packages = episode.packages ?? [];
+    let start = 0;
+    const items = filled(planSegments(packages).map(({ segment, package: number }, index) => {
+      const item = placeholder(segment.id, segment.id, index, number, segment.fromMs, segment.ms, start);
+      start += item.durationInFrames;
+      return item;
+    }), packages);
+    return projectOf(episode, items, assetsOf(items, packages), [], cues);
+  }
   var closedUp = (timeline) => magnetize(timeline, timeline);
   function docFromCut(episode, saved, cues) {
     const sources = [...new Set(saved.segments.map((segment) => segment.src))];
@@ -11712,8 +11798,16 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       durationInFrames: frames(saved.segments.filter((segment) => segment.src === src).reduce((end, segment) => Math.max(end, segment.srcOutMs), 0))
     }));
     let start = 0;
+    const plan = planSegments(episode.packages ?? []);
     const items = saved.segments.map((segment, index) => {
       const durationInFrames = frames(segment.ms);
+      if (segment.waiting === true) {
+        const name = segment.segment ?? segment.id;
+        const planned = plan.find((entry) => entry.segment.id === name);
+        const item2 = placeholder(segment.id, name, index, planned?.package ?? 0, segment.episodeFromMs, segment.ms, start);
+        start += durationInFrames;
+        return item2;
+      }
       const effects = (segment.effects ?? []).filter(isEffectKind);
       const rate = typeof segment.rate === "number" && segment.rate > 0 ? segment.rate : void 0;
       const item = {
@@ -11760,7 +11854,8 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         direction: transition.direction
       }];
     });
-    return projectOf(episode, [...items, ...sounds], assets, transitions, cues);
+    const placed = filled(items, episode.packages ?? []);
+    return projectOf(episode, [...placed, ...sounds], [...assets.filter((asset) => asset.src !== ""), ...assetsOf(placed.filter((item) => !sources.includes(item.src)), episode.packages ?? [])], transitions, cues);
   }
   function reopened(episode, left) {
     if (left === void 0 || left.epoch !== (episode.epoch ?? 0)) return episode;
@@ -12013,8 +12108,8 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     // Lucide-style `palette` outline with four paint dots drawn as tiny arcs.
     palette: "M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z M7.5 12.5m-.6 0a.6 .6 0 1 0 1.2 0a.6 .6 0 1 0-1.2 0 M8.5 7.5m-.6 0a.6 .6 0 1 0 1.2 0a.6 .6 0 1 0-1.2 0 M13.5 6.5m-.6 0a.6 .6 0 1 0 1.2 0a.6 .6 0 1 0-1.2 0 M17.5 10.5m-.6 0a.6 .6 0 1 0 1.2 0a.6 .6 0 1 0-1.2 0"
   };
-  function Icon({ name, size = 16, color = "currentColor", strokeWidth = 1.8, filled }) {
-    const fill = filled || FILL.has(name);
+  function Icon({ name, size = 16, color = "currentColor", strokeWidth = 1.8, filled: filled2 }) {
+    const fill = filled2 || FILL.has(name);
     return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       "svg",
       {
@@ -23462,6 +23557,19 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       gap.from
     )) });
   }
+  function waitingOverlay(state, label) {
+    const waiting = pictureItems(state).flatMap((item) => {
+      const pkg = waitingPackage(item);
+      return pkg === void 0 ? [] : [{ item, pkg }];
+    });
+    return (trackId, px) => trackId !== "V1" ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(import_jsx_runtime17.Fragment, { children: waiting.map(({ item, pkg }) => {
+      const { name, status } = label(pkg);
+      return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { className: "ec-wait-blk", title: `${name} \xB7 ${status}`, style: { left: item.startFrame * px, width: Math.max(2, item.durationInFrames * px - 2) }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("b", { children: status }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("small", { children: name })
+      ] }, item.id);
+    }) });
+  }
 
   // integrations/muse-cut/card/shortcuts.ts
   init_define_import_meta_env();
@@ -23909,6 +24017,12 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       return found;
     }
     #load(video, src, at) {
+      if (src === "") {
+        delete video.dataset["src"];
+        video.removeAttribute("src");
+        video.load();
+        return;
+      }
       if (video.dataset["src"] !== src) {
         video.dataset["src"] = src;
         video.src = src;
@@ -23926,6 +24040,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       const rate = segment.rate ?? 1;
       this.#main.playbackRate = rate;
       this.#load(this.#main, segment.src, (segment.srcFromMs + Math.max(0, Math.min(ms, freezeAt(segment)) - segment.fromMs) * rate) / 1e3);
+      if (segment.src === "") this.#hold = { ms, wall: performance.now() };
     }
     #emit(type) {
       const event = { detail: { frame: this.getCurrentFrame() } };
@@ -24245,7 +24360,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
   ];
   var SIZES = [["Small", 32], ["Medium", 44], ["Large", 60]];
   var SPEAKER_COLORS = ["var(--ec-voice)", "var(--ec-voice2)", "var(--ec-sub)", "var(--ec-bgm)", "var(--ec-fx)"];
-  function ExportMenu({ t: t2, draft, busy, onPick }) {
+  function ExportMenu({ t: t2, draft, busy, blocked, onPick }) {
     const [open, setOpen] = (0, import_react25.useState)(false);
     const box = (0, import_react25.useRef)(null);
     (0, import_react25.useEffect)(() => {
@@ -24279,7 +24394,8 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
           className: "ec-btn ec-export",
           "aria-haspopup": draft ? "menu" : void 0,
           "aria-expanded": draft ? open : void 0,
-          disabled: busy,
+          disabled: busy || blocked !== void 0,
+          title: blocked,
           onClick: () => {
             if (draft) setOpen((value) => !value);
             else onPick("video");
@@ -24350,7 +24466,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         "button",
         {
           type: "button",
-          className: `ec-ep${item.number === current2 ? " on" : ""}${item.state === "done" ? "" : " wait"}`,
+          className: `ec-ep${item.number === current2 ? " on" : ""}${item.state === "done" || item.state === "plan" ? "" : " wait"}`,
           "aria-current": item.number === current2 ? "true" : void 0,
           title: t2("Episode {n}", { n: item.number }),
           onClick: () => {
@@ -24554,6 +24670,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     const line = (0, import_react25.useRef)(null);
     const time = (0, import_react25.useRef)(null);
     const tag = (0, import_react25.useRef)(null);
+    const waitPic = (0, import_react25.useRef)(null);
     const playerRef = (0, import_react25.useRef)(player);
     const shortcutApi = (0, import_react25.useRef)(null);
     const [playing, setPlaying] = (0, import_react25.useState)(false);
@@ -24645,6 +24762,14 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         if (line.current !== null) line.current.textContent = hit?.text ?? "";
         if (time.current !== null) time.current.textContent = clock(ms);
         const segment = played.find((item) => timelineMs >= item.fromMs && timelineMs < item.fromMs + item.ms);
+        const pkg = segment?.src === "" ? waitingPackage(stateRef.current.items.find((item) => item.id === segment.id) ?? {}) : void 0;
+        if (waitPic.current !== null) {
+          waitPic.current.hidden = pkg === void 0;
+          if (pkg !== void 0) {
+            const named = packageLabel(pkg);
+            waitPic.current.textContent = `${named.name} \xB7 ${named.status}`;
+          }
+        }
         const effects = (segment?.effects ?? []).filter(isEffectKind);
         const look = previewLook(effects);
         player.node.style.filter = look.filter;
@@ -24675,7 +24800,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       return () => {
         player.removeEventListener("frameupdate", show);
       };
-    }, [placed, played, texts]);
+    }, [placed, played, texts, episode.packages]);
     const unsaved = (0, import_react25.useRef)(void 0);
     const savedKey = (0, import_react25.useRef)(void 0);
     (0, import_react25.useEffect)(() => {
@@ -24718,18 +24843,39 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         }
       }
     }, [episode.versions]);
+    const filledPackages = (0, import_react25.useRef)(new Set((episode.packages ?? []).filter((item) => item.status === "ready").map((item) => item.package)));
+    (0, import_react25.useEffect)(() => {
+      const packages = episode.packages ?? [];
+      const fresh = new Set(packages.filter((item) => item.status === "ready" && item.video !== void 0 && !filledPackages.current.has(item.package)).map((item) => item.package));
+      if (fresh.size === 0) return;
+      for (const number of fresh) filledPackages.current.add(number);
+      const places = packagePlacements(stateRef.current.items, packages, FPS).filter((place) => fresh.has(waitingPackage(stateRef.current.items.find((item) => item.id === place.id) ?? {}) ?? -1));
+      if (places.length === 0) return;
+      commands.beginHistoryGesture();
+      for (const place of places) {
+        commands.relinkTimelineItem(place.id, { src: place.src, name: place.src.split("/").pop() ?? place.src, kind: "video", durationInFrames: place.sourceFrames });
+        commands.updateItemProps(place.id, { epBaseMs: place.epBaseMs, museWaiting: void 0 });
+        commands.setItemTiming(place.id, { srcInFrame: place.srcInFrame, durationInFrames: place.durationInFrames });
+      }
+      commands.endHistoryGesture();
+    }, [episode.packages]);
+    const packageLabel = (number) => {
+      const found = (episode.packages ?? []).find((item) => item.package === number);
+      return { name: found?.name ?? `P${String(number)}`, status: t2(found?.status === "making" ? "Generating" : found?.status === "ready" ? "Arrived" : "Not started") };
+    };
     const seek = (ms) => {
       player.seekTo(framesOf(ms));
     };
     const segments = segmentsOfEpisode(episode);
     const pictures = pictureItems(state);
+    const waitingCount = pictures.filter((item) => waitingPackage(item) !== void 0).length;
     const selectedItem = state.selectedId === null ? void 0 : state.items.find((item) => item.id === state.selectedId);
     const selected = selectedItem === void 0 ? void 0 : pictures.find((item) => item.id === selectedItem.id);
     const position = selected === void 0 ? -1 : pictures.indexOf(selected);
     const chosen = selected === void 0 ? void 0 : segments.find((segment) => segment.id === segmentOfClip(selected));
     const busy = chosen !== void 0 && (episode.busy ?? []).includes(chosen.id);
     const editSpan = selected === void 0 ? void 0 : cut.segments[position];
-    const request = chosen === void 0 ? void 0 : {
+    const request = chosen === void 0 || selected === void 0 || waitingPackage(selected) !== void 0 ? void 0 : {
       episode: episode.number,
       segment: chosen.id,
       shots: chosen.shots.map((shot) => shot.id),
@@ -24946,7 +25092,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         commands.selectAll();
       },
       exportVideo: () => {
-        host.export?.(cut, "video");
+        if (waitingCount === 0) host.export?.(cut, "video");
       },
       quote: () => {
         cite(selected === void 0);
@@ -24961,6 +25107,12 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       player.peek(frame);
       paintRef.current(frame ?? player.getCurrentFrame());
     };
+    const gaps = gapOverlay(state, t2("Joined when exported"));
+    const waits = waitingOverlay(state, packageLabel);
+    const trackOverlay = (trackId, px) => /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
+      gaps(trackId, px),
+      waits(trackId, px)
+    ] });
     const split = () => {
       const target = pictures.find((item) => framesOf(now) > item.startFrame && framesOf(now) < item.startFrame + item.durationInFrames);
       if (target !== void 0) commands.splitItem(target.id, framesOf(now));
@@ -25105,10 +25257,19 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         host.cite === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("button", { type: "button", className: "ec-icon", "aria-label": t2("Quote the episode"), title: t2("Quote the episode"), onClick: () => {
           cite(true);
         }, children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Glyph, { name: "quote" }) }),
-        host.export === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(ExportMenu, { t: t2, draft: setting.draft === true, busy: exported?.status === "running", onPick: (kind) => {
-          setHidden(void 0);
-          host.export?.(cut, kind);
-        } })
+        host.export === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+          ExportMenu,
+          {
+            t: t2,
+            draft: setting.draft === true,
+            busy: exported?.status === "running",
+            blocked: waitingCount === 0 ? void 0 : t2("{n} segments are not made yet", { n: waitingCount }),
+            onPick: (kind) => {
+              setHidden(void 0);
+              host.export?.(cut, kind);
+            }
+          }
+        )
       ] }),
       episode.stale !== true ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-warn", role: "alert", children: [
         /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t2("The video of this episode changed after it was cut; the cut may not match the picture") }),
@@ -25154,6 +25315,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ec-stagecol", children: [
           /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: `ec-stage${aspect > 1 ? " ec-wide" : ""}`, ref: stage, style: { "--ar": aspect }, children: [
             /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ec-fxtag", ref: tag, hidden: true }),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ec-waitpic", ref: waitPic, hidden: true }),
             /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ec-sub", ref: line }),
             texts.map((text) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
               "div",
@@ -25326,7 +25488,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
             },
             dragText
           }),
-          museTrackOverlay: gapOverlay(state, t2("Joined when exported")),
+          museTrackOverlay: trackOverlay,
           onHoverPreviewFrameChange: peek
         }
       ) })
@@ -25336,7 +25498,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     const t2 = (0, import_react25.useMemo)(() => copyFor(setting.language), [setting.language]);
     const listed = episodes.filter((item) => item.state !== "wait");
     const [chosen, setChosen] = (0, import_react25.useState)(void 0);
-    const episode = listed.find((item) => item.number === chosen) ?? listed.find((item) => item.state === "done") ?? listed[0];
+    const episode = listed.find((item) => item.number === chosen) ?? listed.find((item) => item.state === "done") ?? listed.find((item) => item.state === "plan") ?? listed[0];
     const left = (0, import_react25.useRef)(/* @__PURE__ */ new Map());
     (0, import_react25.useEffect)(() => {
       if (setting.full !== true) return void 0;
@@ -25348,7 +25510,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         document.removeEventListener("keydown", onKey);
       };
     }, [setting.full]);
-    return /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("section", { className: `ec${setting.full === true ? " ec-full" : ""}`, tabIndex: -1, children: episode === void 0 ? null : episode.state === "done" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+    return /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("section", { className: `ec${setting.full === true ? " ec-full" : ""}`, tabIndex: -1, children: episode === void 0 ? null : episode.state === "done" || episode.state === "plan" ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
       Edit,
       {
         episodes: listed,

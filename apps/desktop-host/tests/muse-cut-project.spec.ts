@@ -240,3 +240,30 @@ it('keeps the versions of segments that were made again', async () => {
   await writeFile(join(cutDirectory(root, 1), 'versions.json'), '{')
   await expect(readVersions(root, 1)).rejects.toThrow()
 })
+
+it('lists an episode that is not made yet from its production plan: each package waiting, being made, or arrived with its length', async () => {
+  const project = await realpath(await mkdtemp(join(tmpdir(), 'muse-cut-plan-')))
+  try {
+    await mkdir(join(project, 'episode_packages', '02'), { recursive: true })
+    await mkdir(join(project, 'matches'), { recursive: true })
+    await mkdir(join(project, 'media', 'ep02'), { recursive: true })
+    await mkdir(join(project, 'video_tasks'), { recursive: true })
+    await writeFile(join(project, 'episode_packages', '02', 'package.json'), JSON.stringify({ video_tasks: [
+      { index: 1, name: 'EP02-P1', shots: [1, 2], requested_duration: 8, storyboard_id: 41 },
+      { index: 2, name: 'EP02-P2', shots: [3], requested_duration: 5, storyboard_id: 42 },
+      { index: 3, shots: [4, 5], requested_duration: 10, storyboard_id: 43 },
+    ] }))
+    await writeFile(join(project, 'matches', '02.matched.json'), JSON.stringify({ shots: [{ shot: 1, duration_seconds: 3 }, { shot: 2, duration_seconds: 5 }, { shot: 3, duration_seconds: 5 }] }))
+    await writeFile(join(project, 'media', 'ep02', 'p1-clean.mp4'), 'video')
+    await writeFile(join(project, 'video_tasks', 'storyboard-42-abc123def456.storyboard-native.prepared.json'), '{}')
+    const measured: string[] = []
+    const [episode] = await listEpisodes(project, undefined, undefined, async (file) => { measured.push(file); return 8200 })
+    expect(episode?.state).toBe('make')
+    expect(episode?.packages?.map(item => [item.package, item.name, item.status, item.ms])).toEqual([
+      [1, 'EP02-P1', 'ready', 8200], [2, 'EP02-P2', 'making', undefined], [3, 'EP02-P3', 'waiting', undefined],
+    ])
+    expect(episode?.packages?.[0]?.video).toBe(join(project, 'media', 'ep02', 'p1-clean.mp4'))
+    expect(episode?.shots.map(shot => [shot.id, shot.ms, shot.package])).toEqual([['s1', 3000, 1], ['s2', 5000, 1], ['s3', 5000, 2], ['s4', 5000, 3], ['s5', 5000, 3]])
+    expect(measured).toEqual([join(project, 'media', 'ep02', 'p1-clean.mp4')])
+  } finally { await rm(project, { recursive: true, force: true }) }
+})

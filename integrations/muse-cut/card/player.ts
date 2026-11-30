@@ -72,6 +72,8 @@ export class SequencePlayer {
   }
 
   #load(video: HTMLVideoElement, src: string, at: number): void {
+    // A placeholder has no file: the picture is empty and the time runs on the wall clock (see #show).
+    if (src === '') { delete video.dataset['src']; video.removeAttribute('src'); video.load(); return }
     if (video.dataset['src'] !== src) {
       video.dataset['src'] = src
       video.src = src
@@ -88,6 +90,8 @@ export class SequencePlayer {
     const rate = segment.rate ?? 1
     this.#main.playbackRate = rate
     this.#load(this.#main, segment.src, (segment.srcFromMs + Math.max(0, Math.min(ms, freezeAt(segment)) - segment.fromMs) * rate) / 1000)
+    // A placeholder segment plays as a held frame, on the wall clock, so the episode goes on through it.
+    if (segment.src === '') this.#hold = { ms, wall: performance.now() }
   }
 
   #emit(type: string): void {
