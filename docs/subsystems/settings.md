@@ -341,7 +341,7 @@ registerContextReviewer(reviewer: (agent: Agent, selection: SessionVideoSelectio
  * @param signal - Tool lifetime.
  * @returns Chosen setting or instruction to retain the model and replan content.
  */
-async ask(agent: Agent, args: { reason: string; method: string; duration_seconds?: number }, signal: AbortSignal): Promise<{ action: 'replan_packages' | 'unchanged' | 'selected'; selection: SessionVideoSelection | null; paid_requests: 0 }>
+async ask(agent: Agent, args: { reason: string; method: string; duration_seconds?: number }, signal: AbortSignal): Promise<{ action: 'replan_packages' | 'unchanged' | 'selected'; selection: SessionVideoSelection | null; paid_requests: 0; unattended?: true }>
 
 /**
  * Validate the current user choice at the new paid reservation.
