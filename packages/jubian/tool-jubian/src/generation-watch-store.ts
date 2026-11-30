@@ -1,5 +1,5 @@
 /** Private Host records for observing a submitted batch across process restarts. */
-import { mkdir, readFile, readdir } from 'node:fs/promises'
+import { mkdir, readFile, readdir, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -175,6 +175,13 @@ export type GenerationWatchGroupOrigin = z.infer<typeof generationWatchGroupOrig
 /** Host-owned run and checkpoint for the original submitting Session. */
 export type GenerationWatchRun = z.infer<typeof runSchema>
 
+/** One checkpoint as a read-only view sees it: the run and when its file was last written. */
+export interface RecordedGenerationWatchRun {
+  readonly run: GenerationWatchRun
+  /** Last write of the checkpoint file, in milliseconds since the epoch. */
+  readonly updatedAt: number
+}
+
 function sameInputs(previous: GenerationWatchRun, next: GenerationWatchRun): boolean {
   return previous.sessionId === next.sessionId && previous.packs.length === next.packs.length
     && JSON.stringify(previous.binding) === JSON.stringify(next.binding)
@@ -237,23 +244,41 @@ export class GenerationWatchStore {
    * @returns Validated checkpoints in the Host-private directory.
    */
   async listAll(onUnreadable?: (id: string, error: unknown) => void): Promise<GenerationWatchRun[]> {
+    return await this.enumerate(async id => await this.load(id), onUnreadable)
+  }
+
+  /**
+   * Read every checkpoint with the time its file was last written, for read-only status views; nothing is locked or changed.
+   * @param onUnreadable - Report one unreadable checkpoint while reading the others.
+   * @returns Validated checkpoints, each with its last write in milliseconds since the epoch.
+   */
+  async listRecorded(onUnreadable: (id: string, error: unknown) => void): Promise<RecordedGenerationWatchRun[]> {
+    return await this.enumerate(async (id) => {
+      const run = await this.load(id)
+      return run === undefined ? undefined : { run, updatedAt: Math.trunc((await stat(this.path(id))).mtimeMs) }
+    }, onUnreadable)
+  }
+
+  private async enumerate<T>(read: (id: string) => Promise<T | undefined>,
+    onUnreadable?: (id: string, error: unknown) => void): Promise<T[]> {
     try {
       const entries = await readdir(this.root, { withFileTypes: true })
       const runs = await Promise.all(entries.filter(entry => /^[a-f0-9]{64}\.json$/u.test(entry.name))
-        .map(async (entry) => {
+        .map(async (entry): Promise<[T] | []> => {
           const id = entry.name.slice(0, -5)
           try {
             if (!entry.isFile()) throw new Error('Generation watch checkpoint must be a regular file')
-            const run = await this.load(id)
-            if (run === undefined) throw new Error('Generation watch checkpoint disappeared during enumeration')
-            return run
+            return await read(id).then((run): [T] => {
+              if (run === undefined) throw new Error('Generation watch checkpoint disappeared during enumeration')
+              return [run]
+            })
           } catch (error) {
             if (onUnreadable === undefined) throw error
             onUnreadable(id, error)
-            return undefined
+            return []
           }
         }))
-      return runs.filter((run): run is GenerationWatchRun => run !== undefined)
+      return runs.flat()
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
       throw error

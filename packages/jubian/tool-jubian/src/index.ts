@@ -94,6 +94,9 @@ import { EPISODE_UI_CONFIG_GLOBAL, EpisodeUiConfig } from './episode-ui-config.t
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { JubianEpisodeDelivery, resolveEpisodeDelivery, type EpisodeDeliveryConfig } from './episode-delivery-service.ts'
 export { JubianEpisodeDelivery } from './episode-delivery-service.ts'
+import { JubianGenerationStatus } from './generation-status.ts'
+export { JubianGenerationStatus } from './generation-status.ts'
+export type { GenerationPackState, GenerationPackStatus, GenerationStatusQuery, GenerationStatusRead } from './generation-status.ts'
 export type { JubianEpisodeDeliveryOptions } from './episode-delivery-service.ts'
 
 export { JubianToken } from './token.ts'
@@ -877,6 +880,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     clientForProject: directory => configuredJubianClient(storedCredential, config, directory),
     intervalMs: watchConfig.watchPollIntervalMs })
   if (recovery.settings) await ctx.plugin(JubianEpisodeDelivery, episodeDelivery).await()
+  const generationWatchRoot = config.generationWatchRoot ?? join(home, 'jubian', 'generation-watches')
+  // Host views such as the cut card read package states here instead of opening the watch records themselves.
+  ctx.plugin(JubianGenerationStatus, { root: generationWatchRoot })
   let generationWatch: GenerationWatchRuntime | undefined
   if (config.generationWatch !== undefined && typeof config.generationWatch !== 'boolean') {
     throw new TypeError('generationWatch must be a boolean')
@@ -886,7 +892,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     const deliver = createNativeGenerationDelivery(scope, projection, generationSessionBindings)
     scope.effect(() => {
       const watch = new GenerationWatchRuntime({ ...watchConfig, client, ledger,
-        store: new GenerationWatchStore(config.generationWatchRoot ?? join(home, 'jubian', 'generation-watches')),
+        store: new GenerationWatchStore(generationWatchRoot),
         deliver,
         withoutInitiator: operation => scope.agents.withoutInitiator(operation),
         warn: (message, error) => { scope.logger.warn(message, error) },
