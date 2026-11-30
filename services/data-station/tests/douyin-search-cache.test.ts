@@ -115,7 +115,7 @@ describe('Douyin search cache', () => {
     try {
       const store = new DouyinIdentityStore(db, { now: () => clock });
       await store.initialize();
-      await store.replace('identity-a', '小号 A');
+      await store.add('identity-a', '小号 A');
       let reads = 0;
       const managed = managedDouyinSearch({ read: async () => {
         reads++;
@@ -127,12 +127,16 @@ describe('Douyin search cache', () => {
       expect(await service.searchPosts('member', '剧')).toMatchObject({ cached: false, items: [{ id: '1' }] });
       expect(reads).toBe(1);
       // A pause hides the cached page and says it is paused, rather than answering an empty list.
-      await store.pause(iso(at + HOUR));
+      await store.pause('identity-a', iso(at + HOUR));
       await expect(service.searchPosts('member', '剧')).rejects.toMatchObject({ status: 503, code: 'SEARCH_PAUSED',
         message: expect.stringContaining('暂停到') });
       expect(reads).toBe(1);
+      // With a second account that may search, the cached page answers again.
+      await store.add('identity-b', '小号 B');
+      expect(await service.searchPosts('member', '剧')).toMatchObject({ cached: true });
+      await store.remove('identity-b');
       // The administrator's stop hides it for every search kind.
-      await store.resume();
+      await store.resume(null);
       await managed.budget.configure({ stopped: true });
       await expect(service.searchPosts('member', '剧')).rejects.toMatchObject({ status: 503, code: 'SEARCH_STOPPED' });
       await expect(service.searchAccounts('member', '剧')).rejects.toMatchObject({ code: 'SEARCH_STOPPED' });
@@ -172,44 +176,49 @@ describe('Douyin account management routes', () => {
     return { call, store, imported, database: db, close: () => db.close() };
   }
 
-  it('registers, checks, resumes and deletes the one account for administrators without ever returning or logging the cookie', async () => {
+  it('adds, checks, resumes and deletes each account for administrators without ever returning or logging the cookie', async () => {
     const f = await fixture();
     const logged: string[] = [];
     const spies = (['error', 'warn', 'log', 'info'] as const).map(level => vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logged.push(args.map(String).join(' ')); }));
     try {
-      for (const [method, path, body] of [['GET', '', undefined], ['POST', '', { cookie }], ['POST', '/resume', {}], ['POST', '/check', {}], ['DELETE', '', undefined]] as const) {
+      for (const [method, path, body] of [['GET', '', undefined], ['POST', '', { cookie }], ['POST', '/resume', {}], ['POST', '/check', { id: 'identity-1' }], ['DELETE', '/identity-1', undefined]] as const) {
         expect((await f.call('member', method, path, body)).status, `${method} ${path}`).toBe(403);
       }
-      expect(await (await f.call('admin')).json()).toEqual({ identity: null, rotationPausedUntil: null, manageable: true, pauseMinutes: 360 });
+      expect(await (await f.call('admin')).json()).toEqual({ identities: [], rotationPausedUntil: null, manageable: true, pauseMinutes: 360, maxIdentities: 10 });
       const added = await f.call('admin', 'POST', '', { cookie: `Cookie: ${cookie}`, userAgent: 'user-agent: Mozilla/5.0 Chrome/157', label: ' 小号 A ' });
       expect(added.status).toBe(201);
       const addedText = await added.text();
       expect(addedText).not.toContain('private-session-cookie');
       expect(JSON.parse(addedText)).toMatchObject({ added: { id: 'identity-1', expiresAt: '2027-01-23T00:00:00.000Z' },
-        identity: { id: 'identity-1', label: '小号 A', login: 'unknown', pausedUntil: null } });
+        identities: [{ id: 'identity-1', label: '小号 A', login: 'unknown', pausedUntil: null }] });
       expect(f.imported).toEqual([[cookie, 'Mozilla/5.0 Chrome/157', '小号 A']]);
-      // Registering again replaces the account, and the identity it replaces is removed from DTK.
-      const replaced = await f.call('admin', 'POST', '', { cookie });
-      expect(replaced.status).toBe(201);
-      expect(await replaced.json()).toMatchObject({ previous: { id: 'identity-1', dtk: 'deleted' } });
+      // Adding again keeps the first account; nothing is deleted from DTK.
+      const second = await f.call('admin', 'POST', '', { cookie });
+      expect(second.status).toBe(201);
       expect(f.imported.at(-1)!.slice(1)).toEqual([null, '抖音搜索小号']);
-      expect(((await (await f.call('admin')).json()) as DouyinIdentityList).identity!.id).toBe('identity-2');
+      expect(((await (await f.call('admin')).json()) as DouyinIdentityList).identities.map(item => item.id)).toEqual(['identity-1', 'identity-2']);
       const listedText = await (await f.call('admin')).text();
       expect(listedText).not.toContain('private-session-cookie');
-      expect(((await (await f.call('admin', 'POST', '/check', {})).json()) as DouyinIdentityList).identity).toMatchObject({ login: 'live', lastCheckNote: 'live' });
-      await f.store.pause(iso(at + HOUR));
-      expect(await (await f.call('admin')).json()).toMatchObject({ identity: { pausedUntil: iso(at + HOUR) } });
-      expect(((await (await f.call('admin', 'POST', '/resume', {})).json()) as DouyinIdentityList).identity!.pausedUntil).toBeNull();
-      const removed = await (await f.call('admin', 'DELETE', '', {})).json();
-      expect(removed).toMatchObject({ identity: null, removed: { id: 'identity-2', dtk: 'deleted' } });
-      expect((await f.call('admin', 'DELETE', '', {})).status).toBe(404);
-      expect((await f.call('admin', 'POST', '/check', {})).status).toBe(404);
-      expect((await f.call('admin', 'POST', '/resume', {})).status).toBe(200);
+      const checked = (await (await f.call('admin', 'POST', '/check', { id: 'identity-2' })).json()) as DouyinIdentityList;
+      expect(checked.identities.map(item => item.login)).toEqual(['unknown', 'live']);
+      await f.store.pause('identity-1', iso(at + HOUR));
+      await f.store.pause('identity-2', iso(at + HOUR));
+      const one = (await (await f.call('admin', 'POST', '/resume', { id: 'identity-1' })).json()) as DouyinIdentityList;
+      expect(one.identities.map(item => item.pausedUntil)).toEqual([null, iso(at + HOUR)]);
+      const all = (await (await f.call('admin', 'POST', '/resume', {})).json()) as DouyinIdentityList;
+      expect(all.identities.map(item => item.pausedUntil)).toEqual([null, null]);
+      const removed = await (await f.call('admin', 'DELETE', '/identity-2')).json();
+      expect(removed).toMatchObject({ identities: [{ id: 'identity-1' }], removed: { id: 'identity-2', dtk: 'deleted' } });
+      expect((await f.call('admin', 'DELETE', '/identity-2')).status).toBe(404);
+      expect((await f.call('admin', 'DELETE', '/not%20an%20id')).status).toBe(400);
+      expect((await f.call('admin', 'POST', '/check', { id: 'identity-2' })).status).toBe(404);
+      expect((await f.call('admin', 'POST', '/check', {})).status).toBe(400);
+      expect((await f.call('admin', 'POST', '/resume', { id: 'identity-2' })).status).toBe(404);
       for (const body of [{ cookie: 'ttwid=short' }, { cookie, surprise: 1 }, { cookie, userAgent: 'curl/8' }, { cookie: 'ttwid=1 and more words but no pair' }]) {
         expect((await f.call('admin', 'POST', '', body)).status, JSON.stringify(body).slice(0, 40)).toBe(400);
       }
       expect((await f.call('admin', 'POST', '', { cookie: 'ttwid=1; other=private-other-value' })).status).toBe(400);
-      expect(await f.store.identity()).toBeNull();
+      expect((await f.store.identities()).map(item => item.id)).toEqual(['identity-1']);
       for (const line of logged) expect(line).not.toMatch(/private-(session|ttwid|other)/);
     } finally {
       for (const spy of spies) spy.mockRestore();
@@ -217,23 +226,33 @@ describe('Douyin account management routes', () => {
     }
   });
 
+  it('refuses an eleventh account before importing it', async () => {
+    const f = await fixture();
+    try {
+      for (let index = 1; index <= 10; index++) await f.store.add(`identity-old-${index}`, `小号 ${index}`);
+      const full = await f.call('admin', 'POST', '', { cookie });
+      expect([full.status, await full.json()]).toEqual([409, { error: expect.stringContaining('最多登记 10 个') }]);
+      expect(f.imported).toEqual([]);
+    } finally { await f.close(); }
+  });
+
   it('refuses every change while the saved record is damaged, keeps the page readable, and repairs only on request', async () => {
     const f = await fixture();
     try {
-      await f.store.replace('identity-1', '小号 A');
+      await f.store.add('identity-1', '小号 A');
       await f.database.query("UPDATE data_settings SET value='{\"version\":1,\"identity\":{\"id\":\"x\"},\"rotationPausedUntil\":null}'::jsonb WHERE key='douyin_identity'");
       // The page shows a repairable state instead of failing.
-      expect(await (await f.call('admin')).json()).toMatchObject({ identity: null, damaged: true });
+      expect(await (await f.call('admin')).json()).toMatchObject({ identities: [], damaged: true });
       // An add refuses before reaching DTK: importing first would leave a usable login that no search names.
       const added = await f.call('admin', 'POST', '', { cookie });
       expect([added.status, await added.json()]).toEqual([409, { error: expect.stringContaining('修复'), code: 'IDENTITY_RECORD_INVALID' }]);
       expect(f.imported).toEqual([]);
-      for (const [method, path] of [['POST', '/check'], ['POST', '/resume'], ['DELETE', '']] as const) {
-        expect((await f.call('admin', method, path, method === 'DELETE' ? undefined : {})).status, `${method} ${path}`).toBe(409);
+      for (const [method, path, body] of [['POST', '/check', { id: 'identity-1' }], ['POST', '/resume', {}], ['DELETE', '/identity-1', undefined]] as const) {
+        expect((await f.call('admin', method, path, body)).status, `${method} ${path}`).toBe(409);
       }
       // Repair clears the station's record; the DTK identities are untouched.
       expect(await (await f.call('admin', 'POST', '/reset', {})).json())
-        .toEqual({ identity: null, rotationPausedUntil: null, manageable: true, pauseMinutes: 360, repaired: true });
+        .toEqual({ identities: [], rotationPausedUntil: null, manageable: true, pauseMinutes: 360, maxIdentities: 10, repaired: true });
       // A readable record is never reset by accident, and adding works again.
       const again = await f.call('admin', 'POST', '/reset', {});
       expect([again.status, await again.json()]).toEqual([409, { error: '保存的抖音账号记录可以正常读取，不需要修复' }]);
@@ -241,19 +260,19 @@ describe('Douyin account management routes', () => {
     } finally { await f.close(); }
   });
 
-  it('stays read-only without a DTK administrator and forgets the account even when DTK refuses to delete it', async () => {
+  it('stays read-only without a DTK administrator and forgets an account even when DTK refuses to delete it', async () => {
     const readOnly = await fixture({ admin: false });
     try {
       expect(await (await readOnly.call('admin')).json()).toMatchObject({ manageable: false });
       expect((await readOnly.call('admin', 'POST', '', { cookie })).status).toBe(503);
-      await readOnly.store.replace('identity-1', '小号 A');
-      expect((await readOnly.call('admin', 'POST', '/check', {})).status).toBe(503);
-      expect(await (await readOnly.call('admin', 'DELETE', '')).json()).toMatchObject({ identity: null, removed: { dtk: 'unconfirmed' } });
+      await readOnly.store.add('identity-1', '小号 A');
+      expect((await readOnly.call('admin', 'POST', '/check', { id: 'identity-1' })).status).toBe(503);
+      expect(await (await readOnly.call('admin', 'DELETE', '/identity-1')).json()).toMatchObject({ identities: [], removed: { dtk: 'unconfirmed' } });
     } finally { await readOnly.close(); }
     const refusing = await fixture({ deleteFails: true });
     try {
-      await refusing.store.replace('identity-1', '小号 A');
-      expect(await (await refusing.call('admin', 'DELETE', '')).json()).toMatchObject({ identity: null, removed: { id: 'identity-1', dtk: 'unconfirmed' } });
+      await refusing.store.add('identity-1', '小号 A');
+      expect(await (await refusing.call('admin', 'DELETE', '/identity-1')).json()).toMatchObject({ identities: [], removed: { id: 'identity-1', dtk: 'unconfirmed' } });
     } finally { await refusing.close(); }
   });
 });

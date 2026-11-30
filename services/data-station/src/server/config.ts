@@ -35,7 +35,7 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
   /** DTK administrator credential, needed to add, check and delete search accounts; absent leaves the page read-only. */
   dtkAdminFile?: string;
   /** Limits on every Douyin search, shared by members and hit selection, and each account's verification pause. */
-  douyinSearchBudget: { perHour: number; perDay: number };
+  douyinSearchBudget: { perHour: number; perDay: number; topicPerDay: number };
   /** The pause that follows Douyin asking the search account to verify, and the search-page cache lifetime. */
   douyinIdentityPauseMs: number; douyinSearchCacheMs: number;
   /** Douyin → TOS downloads; enabled when both DTK and `tosEnvFile` are set. */
@@ -111,6 +111,7 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
     MUSE_DATA_DTK_ADMIN_FILE: z.string().optional(),
     MUSE_DATA_DOUYIN_SEARCH_PER_HOUR: z.coerce.number().int().min(1).max(600).default(6),
     MUSE_DATA_DOUYIN_SEARCH_PER_DAY: z.coerce.number().int().min(1).max(10_000).default(100),
+    MUSE_DATA_DOUYIN_TOPIC_PER_DAY: z.coerce.number().int().min(1).max(10_000).default(150),
     MUSE_DATA_DOUYIN_SEARCH_PAUSE_MINUTES: z.coerce.number().int().min(1).max(10_080).default(360),
     MUSE_DATA_DOUYIN_SEARCH_CACHE_HOURS: z.coerce.number().int().min(1).max(168).default(24),
     MUSE_DATA_TOS_ENV_FILE: z.string().optional(),
@@ -189,7 +190,8 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
     maxCooldownMs: config.MUSE_DATA_DOUYIN_DOWNLOAD_MAX_COOLDOWN_MINUTES * 60_000 };
   if (douyinDownload.maxCooldownMs < douyinDownload.cooldownMs) throw new Error('MUSE_DATA_DOUYIN_DOWNLOAD_MAX_COOLDOWN_MINUTES must be at least MUSE_DATA_DOUYIN_DOWNLOAD_COOLDOWN_MINUTES');
   if (config.MUSE_DATA_DOUYIN_SEARCH_PER_DAY < config.MUSE_DATA_DOUYIN_SEARCH_PER_HOUR) throw new Error('MUSE_DATA_DOUYIN_SEARCH_PER_DAY must be at least MUSE_DATA_DOUYIN_SEARCH_PER_HOUR');
-  const douyinSearchBudget = { perHour: config.MUSE_DATA_DOUYIN_SEARCH_PER_HOUR, perDay: config.MUSE_DATA_DOUYIN_SEARCH_PER_DAY };
+  const douyinSearchBudget = { perHour: config.MUSE_DATA_DOUYIN_SEARCH_PER_HOUR, perDay: config.MUSE_DATA_DOUYIN_SEARCH_PER_DAY,
+    topicPerDay: config.MUSE_DATA_DOUYIN_TOPIC_PER_DAY };
   const douyinSearch = config.MUSE_DATA_DTK_ORIGIN === undefined ? {} : { dtkOrigin: dtkOrigin(config.MUSE_DATA_DTK_ORIGIN), dtkKeyFile: config.MUSE_DATA_DTK_KEY_FILE,
     ...(config.MUSE_DATA_DTK_ADMIN_FILE === undefined ? {} : { dtkAdminFile: config.MUSE_DATA_DTK_ADMIN_FILE }) };
   return { hostname: config.MUSE_DATA_HOST, port: config.MUSE_DATA_PORT, dataDirectory: directory, seedDemo: config.MUSE_DATA_SEED_DEMO === '1', staticRoot: resolve(root, 'dist'), autoCollect: config.MUSE_DATA_AUTO_COLLECT === '1', intervalMs: config.MUSE_DATA_INTERVAL_HOURS * 3_600_000,

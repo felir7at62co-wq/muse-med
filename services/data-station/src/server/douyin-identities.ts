@@ -1,19 +1,25 @@
 import type { PGlite } from '@electric-sql/pglite';
 import { z } from 'zod';
 import type { DouyinIdentity, DouyinIdentityList, DouyinIdentityLogin } from '../shared/douyin-accounts.ts';
-import { DouyinSearchBudget, DouyinSearchError, type DouyinSearchBudgetOptions, type DtkReader } from './douyin-search.ts';
+import { DouyinSearchBudget, DouyinSearchError, pacedRead, type DouyinSearchBudgetOptions, type DtkReader } from './douyin-search.ts';
 
 const SETTINGS_KEY = 'douyin_identity';
 const IDENTITY_ID = /^[A-Za-z0-9_-]{1,128}$/;
+/** Most accounts the station manages at once. */
+export const MAX_IDENTITIES = 10;
 const beijingTime = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 const time = z.string().datetime({ offset: true });
+const identitySchema = z.object({
+  id: z.string().regex(IDENTITY_ID), label: z.string().max(100), pausedUntil: time.nullable(),
+  login: z.enum(['live', 'expired', 'unknown']), lastCheckedAt: time.nullable(), lastCheckNote: z.string().max(200).nullable(), addedAt: time,
+}).strict();
+/** The record before the station managed several accounts; it is read as a list of that one account. */
+const firstSchema = z.object({ version: z.literal(1), identity: identitySchema.nullable(), rotationPausedUntil: time.nullable() }).strict();
 const storedSchema = z.object({
-  version: z.literal(1),
-  /** The one managed account; null while searches use DTK's own rotation. */
-  identity: z.object({
-    id: z.string().regex(IDENTITY_ID), label: z.string().max(100), pausedUntil: time.nullable(),
-    login: z.enum(['live', 'expired', 'unknown']), lastCheckedAt: time.nullable(), lastCheckNote: z.string().max(200).nullable(), addedAt: time,
-  }).strict().nullable(),
+  version: z.literal(2),
+  /** The managed accounts in the order they were added; empty while reads use DTK's own rotation. */
+  identities: z.array(identitySchema).max(MAX_IDENTITIES)
+    .refine(list => new Set(list.map(identity => identity.id)).size === list.length, 'duplicate identity'),
   rotationPausedUntil: time.nullable(),
 }).strict();
 type Stored = z.output<typeof storedSchema>;
@@ -56,9 +62,10 @@ export function legacyRotationPause(saved: object | null): string | null {
 }
 
 /**
- * Persistent record of the one Douyin search account the station manages: its DTK identity id, verification pause and
- * last login check, plus the pause of DTK's own rotation that serves searches while no account is registered.
- * Every change is one PGlite transaction, so a pause and an edit never overwrite each other.
+ * Persistent record of the Douyin accounts the station manages: each one's DTK identity id, verification pause and last
+ * login check, plus the pause of DTK's own rotation that serves reads while no account is registered. A record saved when
+ * the station managed one account reads as a list of that account and is written back in the list form on the next
+ * change. Every change is one PGlite transaction, so a pause and an edit never overwrite each other.
  */
 export class DouyinIdentityStore {
   #initialized: Promise<void> | undefined;
@@ -77,17 +84,19 @@ export class DouyinIdentityStore {
   /** Creates the saved record the first time the station runs with it. */
   async initialize(): Promise<void> {
     this.#initialized ??= this.database.query('INSERT INTO data_settings(key,value) VALUES($1,$2::jsonb) ON CONFLICT DO NOTHING',
-      [SETTINGS_KEY, JSON.stringify({ version: 1, identity: null, rotationPausedUntil: this.#initialRotationPause } satisfies Stored)]).then(() => undefined);
+      [SETTINGS_KEY, JSON.stringify({ version: 2, identities: [], rotationPausedUntil: this.#initialRotationPause } satisfies Stored)]).then(() => undefined);
     await this.#initialized;
   }
 
   static async #read(client: Pick<PGlite, 'query'>): Promise<Stored> {
-    const result = await client.query<{ value: unknown }>('SELECT value FROM data_settings WHERE key=$1', [SETTINGS_KEY]);
-    const parsed = storedSchema.safeParse(result.rows[0]?.value);
-    // A damaged record refuses to run rather than searching through an account nobody verified.
-    if (!parsed.success) throw new DouyinIdentityError('保存的抖音账号记录已损坏，页面上的登记、删除和搜索都会失败；请在「抖音账号」页修复记录后重新登记',
+    const value = (await client.query<{ value: unknown }>('SELECT value FROM data_settings WHERE key=$1', [SETTINGS_KEY])).rows[0]?.value;
+    const parsed = storedSchema.safeParse(value);
+    if (parsed.success) return parsed.data;
+    const first = firstSchema.safeParse(value);
+    if (first.success) return { version: 2, identities: first.data.identity === null ? [] : [first.data.identity], rotationPausedUntil: first.data.rotationPausedUntil };
+    // A damaged record refuses to run rather than reading through an account nobody verified.
+    throw new DouyinIdentityError('保存的抖音账号记录已损坏，页面上的登记、删除和搜索都会失败；请在「抖音账号」页修复记录后重新登记',
       409, 'IDENTITY_RECORD_INVALID');
-    return parsed.data;
   }
 
   async #snapshot(): Promise<Stored> {
@@ -108,106 +117,126 @@ export class DouyinIdentityStore {
     return until !== null && Date.parse(until) > this.#now() ? until : null;
   }
 
-  /** The managed account, with a pause that already ended shown as null, or null while none is registered. */
-  async identity(): Promise<DouyinIdentity | null> {
-    const identity = (await this.#snapshot()).identity;
-    return identity === null ? null : { ...identity, pausedUntil: this.#current(identity.pausedUntil) };
+  /** The managed accounts in the order they were added, with pauses that already ended shown as null. */
+  async identities(): Promise<DouyinIdentity[]> {
+    return (await this.#snapshot()).identities.map(identity => ({ ...identity, pausedUntil: this.#current(identity.pausedUntil) }));
   }
 
-  /** The pause of DTK's own rotation, which serves searches while no account is registered; null when it may search. */
+  /** The pause of DTK's own rotation, which serves reads while no account is registered; null when it may read. */
   async rotationPausedUntil(): Promise<string | null> {
     return this.#current((await this.#snapshot()).rotationPausedUntil);
   }
 
   /**
-   * Registers the account, replacing any account registered before it.
+   * Registers one more account; the accounts registered before it stay.
    * @param identityId - DTK identity id returned by the import.
    * @param label - Administrator's label.
    * @returns The stored account.
+   * @throws DouyinIdentityError when the station already manages `MAX_IDENTITIES` accounts.
    */
-  async replace(identityId: string, label: string): Promise<DouyinIdentity> {
+  async add(identityId: string, label: string): Promise<DouyinIdentity> {
     const identity: DouyinIdentity = { id: identityId, label, pausedUntil: null, login: 'unknown', lastCheckedAt: null, lastCheckNote: null,
       addedAt: new Date(this.#now()).toISOString() };
-    return this.#update(stored => ({ next: { ...stored, identity }, result: identity }));
+    return this.#update(stored => {
+      const others = stored.identities.filter(item => item.id !== identityId);
+      if (others.length >= MAX_IDENTITIES) throw new DouyinIdentityError(`最多登记 ${MAX_IDENTITIES} 个抖音号，请先删掉一个`, 409);
+      // DTK answers a re-import of the same login with the same identity id; the entry is refreshed in its place.
+      const index = stored.identities.findIndex(item => item.id === identityId);
+      const identities = index < 0 ? [...stored.identities, identity] : stored.identities.map((item, at) => at === index ? identity : item);
+      return { next: { ...stored, identities }, result: identity };
+    });
   }
 
   /**
-   * Unregisters the account, so searches use DTK's own rotation again.
-   * @returns Whether an account was registered.
+   * Unregisters one account; with none left, reads use DTK's own rotation again.
+   * @param identityId - The account's DTK identity id.
+   * @returns Whether the account was registered.
    */
-  async remove(): Promise<boolean> {
-    return this.#update(stored => ({ next: { ...stored, identity: null }, result: stored.identity !== null }));
+  async remove(identityId: string): Promise<boolean> {
+    return this.#update(stored => ({ next: { ...stored, identities: stored.identities.filter(item => item.id !== identityId) },
+      result: stored.identities.some(item => item.id === identityId) }));
   }
 
   /**
    * Replaces a record that no longer parses with an empty one, without reading it first; the recovery for
    * `IDENTITY_RECORD_INVALID`. DTK keeps every identity it holds, so an account imported there stays until an
-   * administrator removes it at DTK, and a verification pause the record held is lost.
+   * administrator removes it at DTK, and the verification pauses the record held are lost.
    * @returns Nothing.
    */
   async reset(): Promise<void> {
     await this.initialize();
     await this.database.query('UPDATE data_settings SET value=$2::jsonb WHERE key=$1',
-      [SETTINGS_KEY, JSON.stringify({ version: 1, identity: null, rotationPausedUntil: null } satisfies Stored)]);
+      [SETTINGS_KEY, JSON.stringify({ version: 2, identities: [], rotationPausedUntil: null } satisfies Stored)]);
   }
 
   /**
-   * Pauses the account, or DTK's own rotation when no account is registered, after Douyin asked it to verify.
+   * Pauses one account, or DTK's own rotation, after Douyin asked it to verify.
+   * @param identityId - The account's DTK identity id, or null for DTK's own rotation.
    * @param until - End of the pause, ISO time.
    */
-  async pause(until: string): Promise<void> {
-    await this.#update(stored => ({ result: undefined,
-      next: stored.identity === null ? { ...stored, rotationPausedUntil: until } : { ...stored, identity: { ...stored.identity, pausedUntil: until } } }));
+  async pause(identityId: string | null, until: string): Promise<void> {
+    await this.#update(stored => ({ result: undefined, next: identityId === null ? { ...stored, rotationPausedUntil: until }
+      : { ...stored, identities: stored.identities.map(item => item.id === identityId ? { ...item, pausedUntil: until } : item) } }));
   }
 
   /**
    * Ends a pause early after an administrator verified the account in a browser.
-   * @returns Whether an account is registered; the rotation always exists.
+   * @param identityId - The account, or null for DTK's own rotation and every account.
+   * @returns Whether the named account is registered; the rotation always exists.
    */
-  async resume(): Promise<boolean> {
-    return this.#update(stored => stored.identity === null ? { next: { ...stored, rotationPausedUntil: null }, result: true }
-      : { next: { ...stored, identity: { ...stored.identity, pausedUntil: null } }, result: true });
+  async resume(identityId: string | null): Promise<boolean> {
+    return this.#update(stored => identityId === null
+      ? { next: { ...stored, rotationPausedUntil: null, identities: stored.identities.map(item => ({ ...item, pausedUntil: null })) }, result: true }
+      : { next: { ...stored, identities: stored.identities.map(item => item.id === identityId ? { ...item, pausedUntil: null } : item) },
+        result: stored.identities.some(item => item.id === identityId) });
   }
 
   /**
    * Records the result of one login check.
+   * @param identityId - The checked account.
    * @param check - What the check found.
-   * @returns Whether an account is registered; a check of the rotation is not stored.
+   * @returns Whether the account is registered.
    */
-  async checked(check: DtkLoginCheck): Promise<boolean> {
+  async checked(identityId: string, check: DtkLoginCheck): Promise<boolean> {
     const at = new Date(this.#now()).toISOString();
-    return this.#update(stored => stored.identity === null ? { next: stored, result: false } : { next: { ...stored, identity: { ...stored.identity,
-      login: check.state, lastCheckedAt: at, lastCheckNote: check.note.slice(0, 200) } }, result: true });
+    return this.#update(stored => ({ next: { ...stored, identities: stored.identities.map(item => item.id === identityId
+      ? { ...item, login: check.state, lastCheckedAt: at, lastCheckNote: check.note.slice(0, 200) } : item) },
+      result: stored.identities.some(item => item.id === identityId) }));
   }
 }
 
+/** The reader under the pause: DTK, or the budget whose per-account refusal lets the pause pick an account with room. */
+type PausedReader = Pick<DtkReader, 'read'> & Partial<Pick<DouyinSearchBudget, 'refusal'>>;
+
 /**
- * Wraps `search/*` reads so a verification request pauses the account in use for `pauseMs`: only the managed account when
- * one is registered, otherwise DTK's own rotation. The search that met the request fails as refused; it is never retried
- * with another account. Other reads, such as downloads and series, pass through unchanged.
+ * Wraps searches (`search/*`) and topic reads (`hashtag`) so each names one managed account, taken in turn among the
+ * accounts that are not paused, whose login was not found expired, and whose budget has room. A verification request
+ * pauses only the account that met it for `pauseMs`; that read fails, telling the caller another account is ready when
+ * one is, and the next read goes to the next account. While no account is registered, reads go to DTK's own rotation
+ * with one shared pause. Other reads, such as downloads and series, pass through unchanged.
  */
 export class DouyinSearchPause {
   readonly #now: Clock;
+  #turn = 0;
 
   /**
-   * @param store - The managed account and the rotation pause it remembers.
-   * @param reader - DTK transport that the search goes through.
-   * @param pauseMs - How long the account that Douyin asked to verify stays out of use.
+   * @param store - The managed accounts and the rotation pause.
+   * @param reader - The budget, or DTK directly, that the read goes through.
+   * @param pauseMs - How long an account that Douyin asked to verify stays out of use.
    * @param options - Clock override.
    */
-  constructor(readonly store: Pick<DouyinIdentityStore, 'identity' | 'pause' | 'rotationPausedUntil'>,
-    readonly reader: Pick<DtkReader, 'read'>, readonly pauseMs: number, options: { now?: Clock } = {}) {
+  constructor(readonly store: Pick<DouyinIdentityStore, 'identities' | 'pause' | 'rotationPausedUntil'>,
+    readonly reader: PausedReader, readonly pauseMs: number, options: { now?: Clock } = {}) {
     if (!Number.isInteger(pauseMs) || pauseMs < 0) throw new Error('Invalid Douyin identity pause');
     this.#now = options.now ?? Date.now;
   }
 
   /**
-   * The managed account, with a record that no longer parses reported as something a search can tell a member.
-   * @returns The account, or null while searches use DTK's own rotation.
+   * The managed accounts, with a record that no longer parses reported as something a search can tell a member.
    * @throws DouyinSearchError `SEARCH_IDENTITY_INVALID` until an administrator repairs the record.
    */
-  async #account(): Promise<DouyinIdentity | null> {
-    try { return await this.store.identity(); }
+  async #accounts(): Promise<DouyinIdentity[]> {
+    try { return await this.store.identities(); }
     catch (error) {
       if (!(error instanceof DouyinIdentityError) || error.code !== 'IDENTITY_RECORD_INVALID') throw error;
       throw new DouyinSearchError('抖音搜索账号的记录需要管理员在「抖音账号」页修复后才能搜索', 503, 'SEARCH_IDENTITY_INVALID');
@@ -218,44 +247,78 @@ export class DouyinSearchPause {
     return new DouyinSearchError(`抖音要求验证，搜索暂停到 ${beijingTime.format(new Date(until))}`, 503, 'SEARCH_PAUSED', until);
   }
 
-  /**
-   * The pause as a refusal for a search that would answer without calling DTK, such as a cached page. The service asks
-   * this before it reads the cache, so a pause hides pages the cache still holds.
-   * @returns The pause refusal, or null while the account may search.
-   * @throws DouyinSearchError `SEARCH_IDENTITY_INVALID` when the saved record cannot be read.
-   */
-  async refusal(): Promise<DouyinSearchError | null> {
-    const identity = await this.#account();
-    const paused = identity === null ? await this.store.rotationPausedUntil() : identity.pausedUntil;
-    return paused === null ? null : DouyinSearchPause.#refused(paused);
+  /** Why no account may read at all now, from the accounts alone, or the accounts that may. */
+  static #usable(identities: DouyinIdentity[]): DouyinIdentity[] | DouyinSearchError {
+    const usable = identities.filter(identity => identity.pausedUntil === null && identity.login !== 'expired');
+    if (usable.length) return usable;
+    const earliest = identities.map(identity => identity.pausedUntil).filter((until): until is string => until !== null).sort()[0];
+    return earliest === undefined
+      ? new DouyinSearchError('登记的抖音号登录都已过期，请管理员在「抖音账号」页重新登记', 503, 'SEARCH_IDENTITY_EXPIRED')
+      : DouyinSearchPause.#refused(earliest);
   }
 
   /**
-   * Reads one DTK endpoint; a search is refused while the account is paused.
+   * The pause as a refusal for a search that would answer without calling DTK, such as a cached page: refused only while
+   * no account may search. The service asks this before it reads the cache, so a pause hides pages the cache still holds.
+   * @returns The refusal, or null while an account may search.
+   * @throws DouyinSearchError `SEARCH_IDENTITY_INVALID` when the saved record cannot be read.
+   */
+  async refusal(): Promise<DouyinSearchError | null> {
+    const identities = await this.#accounts();
+    if (identities.length === 0) {
+      const paused = await this.store.rotationPausedUntil();
+      return paused === null ? null : DouyinSearchPause.#refused(paused);
+    }
+    const usable = DouyinSearchPause.#usable(identities);
+    return usable instanceof DouyinSearchError ? usable : null;
+  }
+
+  /**
+   * Reads one DTK endpoint; a search or topic read names the next account that may read, and is refused while none may.
    * @param path - Path under `/api/v1/douyin/`.
    * @param query - Query parameters for that endpoint.
    * @returns The endpoint's `data` value.
-   * @throws DouyinSearchError `SEARCH_PAUSED` when the account is paused, naming when it comes back.
+   * @throws DouyinSearchError `SEARCH_PAUSED` when every account is paused, naming when the first comes back;
+   *   `SEARCH_IDENTITY_PAUSED` when the account in use was just paused and another may read; `SEARCH_BUDGET` when every
+   *   usable account is at its limit; `SEARCH_IDENTITY_EXPIRED` when every account's login was found expired.
    */
   async read(path: string, query: Record<string, string>): Promise<unknown> {
-    if (!path.startsWith('search/')) return this.reader.read(path, query);
-    const identity = await this.#account();
-    const paused = identity === null ? await this.store.rotationPausedUntil() : identity.pausedUntil;
-    if (paused !== null) throw DouyinSearchPause.#refused(paused);
-    try {
-      return await this.reader.read(path, identity === null ? query : { ...query, identity: identity.id });
-    } catch (error) {
+    const kind = pacedRead(path);
+    if (kind === null) return this.reader.read(path, query);
+    const identities = await this.#accounts();
+    if (identities.length === 0) {
+      const paused = await this.store.rotationPausedUntil();
+      if (paused !== null) throw DouyinSearchPause.#refused(paused);
+      return this.#guarded(null, () => this.reader.read(path, query), false);
+    }
+    const usable = DouyinSearchPause.#usable(identities);
+    if (usable instanceof DouyinSearchError) throw usable;
+    let refused: DouyinSearchError | null = null;
+    for (let step = 0; step < usable.length; step++) {
+      const identity = usable[(this.#turn + step) % usable.length]!;
+      const budget = this.reader.refusal?.(identity.id, kind) ?? null;
+      if (budget !== null) { refused ??= budget; continue; }
+      this.#turn = (this.#turn + step + 1) % usable.length;
+      return this.#guarded(identity.id, () => this.reader.read(path, { ...query, identity: identity.id }), usable.length > 1);
+    }
+    throw refused!;
+  }
+
+  async #guarded(identityId: string | null, read: () => Promise<unknown>, others: boolean): Promise<unknown> {
+    try { return await read(); }
+    catch (error) {
       if (!(error instanceof DouyinSearchError) || error.code !== 'UPSTREAM_RISK_CONTROL') throw error;
       const until = new Date(this.#now() + this.pauseMs).toISOString();
-      await this.store.pause(until);
-      console.error(`[muse-data-web] douyin search paused until ${until} (${identity === null ? 'DTK rotation' : `identity ${identity.id}`}): risk control`);
-      throw DouyinSearchPause.#refused(until);
+      await this.store.pause(identityId, until);
+      console.error(`[muse-data-web] douyin search paused until ${until} (${identityId === null ? 'DTK rotation' : `identity ${identityId}`}): risk control`);
+      if (!others) throw DouyinSearchPause.#refused(until);
+      throw new DouyinSearchError(`抖音要求这个号验证，它暂停到 ${beijingTime.format(new Date(until))}；已换下一个号，请再试一次`, 503, 'SEARCH_IDENTITY_PAUSED', until);
     }
   }
 }
 
 /**
- * Calls DTK's administrator API for the account the station manages.
+ * Calls DTK's administrator API for the accounts the station manages.
  * The administrator credential never leaves this client or reaches a response; a pasted cookie is sent as the import
  * body and is never stored, returned or logged here.
  */
@@ -323,7 +386,7 @@ export class DtkAdminClient {
 
   /**
    * Imports a pasted logged-in cookie jar: DTK previews it, and the station stores it only when it carries a login.
-   * The stored identity is reserved, so only requests that name it, which are the station's searches, use it.
+   * The stored identity is reserved, so only requests that name it, which are the station's searches and topic reads, use it.
    * @param cookies - The `cookie` request header value from the logged-in browser.
    * @param userAgent - The same request's `user-agent` value, when the administrator pasted it.
    * @param label - Note stored with the identity.
@@ -385,41 +448,41 @@ export class DtkAdminClient {
 }
 
 /**
- * The administrator page's view of the managed account.
- * @param store - The managed account and DTK rotation pause.
+ * The administrator page's view of the managed accounts.
+ * @param store - The managed accounts and DTK rotation pause.
  * @param manageable - Whether a DTK administrator credential is configured.
  * @param pauseMs - The verification pause that follows a request to verify.
  * @returns The state payload.
  */
-export async function identityList(store: Pick<DouyinIdentityStore, 'identity' | 'rotationPausedUntil'>, manageable: boolean, pauseMs: number): Promise<DouyinIdentityList> {
-  const base = { manageable, pauseMinutes: Math.round(pauseMs / 60_000) };
+export async function identityList(store: Pick<DouyinIdentityStore, 'identities' | 'rotationPausedUntil'>, manageable: boolean, pauseMs: number): Promise<DouyinIdentityList> {
+  const base = { manageable, pauseMinutes: Math.round(pauseMs / 60_000), maxIdentities: MAX_IDENTITIES };
   try {
-    return { ...base, identity: await store.identity(), rotationPausedUntil: await store.rotationPausedUntil() };
+    return { ...base, identities: await store.identities(), rotationPausedUntil: await store.rotationPausedUntil() };
   } catch (error) {
     // A damaged record is the one state the page can still show, so an administrator can repair it instead of the page
     // failing for as long as the record stays unreadable.
     if (!(error instanceof DouyinIdentityError) || error.code !== 'IDENTITY_RECORD_INVALID') throw error;
-    return { ...base, identity: null, rotationPausedUntil: null, damaged: true };
+    return { ...base, identities: [], rotationPausedUntil: null, damaged: true };
   }
 }
 
 /**
- * Builds the layers every Douyin search passes through, in the one order that keeps a refused search from spending
- * budget: the managed account's pause outside the station-wide budget. The returned `refuse` lets the search service
+ * Builds the layers every Douyin search and topic read passes through, in the one order that keeps a refused read from
+ * spending budget: the accounts' pauses outside the per-account budget. The returned `refuse` lets the search service
  * apply the same pause and stop switch before it reads the cache, so neither hides a page the cache still holds.
  * @param reader - DTK transport.
- * @param store - The managed account and the pause of DTK's rotation.
+ * @param store - The managed accounts and the pause of DTK's rotation.
  * @param options - The verification pause, the budget limits with their save hook, and the clock both layers share.
- * @returns The budget, whose limits and stop switch the administrator page changes, the search reader, and the
- * refusal the service checks before answering from the cache.
+ * @returns The budget, whose limits and stop switch the administrator page changes, the reader, and the refusal the
+ * service checks before answering from the cache.
  */
 export function managedDouyinSearch(reader: Pick<DtkReader, 'read'>,
-  store: Pick<DouyinIdentityStore, 'identity' | 'pause' | 'rotationPausedUntil'>,
+  store: Pick<DouyinIdentityStore, 'identities' | 'pause' | 'rotationPausedUntil'>,
   options: { pauseMs: number; budget: DouyinSearchBudgetOptions; now?: Clock }):
   { budget: DouyinSearchBudget; search: DouyinSearchPause; refuse: () => Promise<DouyinSearchError | null> } {
   const budget = new DouyinSearchBudget(reader, options.budget);
   const search = new DouyinSearchPause(store, budget, options.pauseMs, options.now === undefined ? {} : { now: options.now });
-  // The account pause first, then the administrator's stop; either one hides a cached page.
+  // The account pauses first, then the administrator's stop; either one hides a cached page.
   const refuse = async (): Promise<DouyinSearchError | null> => (await search.refusal()) ?? budget.stopRefusal();
   return { budget, search, refuse };
 }
