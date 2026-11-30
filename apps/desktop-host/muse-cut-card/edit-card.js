@@ -11744,6 +11744,27 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     };
   }
   var MAGNET = { track: "V1", linked: true, fixed: ["A3"] };
+  function filledDoc(doc, packages, fresh) {
+    const timeline = doc.timelines.find((item) => item.id === doc.activeTimelineId);
+    if (timeline === void 0) return void 0;
+    const places = packagePlacements(timeline.items, packages, FPS).filter((place) => fresh.has(waitingPackage(timeline.items.find((item) => item.id === place.id) ?? {}) ?? -1));
+    if (places.length === 0) return void 0;
+    const items = timeline.items.map((item) => {
+      const place = places.find((entry) => entry.id === item.id);
+      if (place === void 0) return item;
+      const { museWaiting: _waiting, ...props } = item.props ?? {};
+      return { ...item, src: place.src, sourceAssetId: `asset:${place.src}`, srcInFrame: place.srcInFrame, durationInFrames: place.durationInFrames, props: { ...props, epBaseMs: place.epBaseMs } };
+    });
+    const known = new Set(doc.assets.map((asset) => asset.id));
+    const assets = [...new Map(places.filter((place) => !known.has(`asset:${place.src}`)).map((place) => [place.src, {
+      id: `asset:${place.src}`,
+      name: packages.find((item) => item.video === place.src)?.name ?? place.src,
+      kind: "video",
+      src: place.src,
+      durationInFrames: place.sourceFrames
+    }])).values()];
+    return { ...doc, assets: [...doc.assets, ...assets], timelines: doc.timelines.map((item) => item === timeline ? magnetize(timeline, { ...timeline, items }) : item) };
+  }
   function placeholder(id2, segment, index, number, fromMs, ms, startFrame) {
     return {
       id: id2,
@@ -24843,21 +24864,16 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         }
       }
     }, [episode.versions]);
+    const docRef = (0, import_react25.useRef)(editor.doc);
+    docRef.current = editor.doc;
     const filledPackages = (0, import_react25.useRef)(new Set((episode.packages ?? []).filter((item) => item.status === "ready").map((item) => item.package)));
     (0, import_react25.useEffect)(() => {
       const packages = episode.packages ?? [];
       const fresh = new Set(packages.filter((item) => item.status === "ready" && item.video !== void 0 && !filledPackages.current.has(item.package)).map((item) => item.package));
       if (fresh.size === 0) return;
       for (const number of fresh) filledPackages.current.add(number);
-      const places = packagePlacements(stateRef.current.items, packages, FPS).filter((place) => fresh.has(waitingPackage(stateRef.current.items.find((item) => item.id === place.id) ?? {}) ?? -1));
-      if (places.length === 0) return;
-      commands.beginHistoryGesture();
-      for (const place of places) {
-        commands.relinkTimelineItem(place.id, { src: place.src, name: place.src.split("/").pop() ?? place.src, kind: "video", durationInFrames: place.sourceFrames });
-        commands.updateItemProps(place.id, { epBaseMs: place.epBaseMs, museWaiting: void 0 });
-        commands.setItemTiming(place.id, { srcInFrame: place.srcInFrame, durationInFrames: place.durationInFrames });
-      }
-      commands.endHistoryGesture();
+      const next = filledDoc(docRef.current, packages, fresh);
+      if (next !== void 0) commands.applyDoc(next);
     }, [episode.packages]);
     const packageLabel = (number) => {
       const found = (episode.packages ?? []).find((item) => item.package === number);
@@ -24907,8 +24923,6 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       const next = Math.max(0, cue[which] + wanted - shownMs);
       setCues(cues.map((item) => item.id !== id2 ? item : which === "startMs" ? { ...item, startMs: Math.min(next, item.endMs - 100) } : { ...item, endMs: Math.max(next, item.startMs + 100) }));
     };
-    const docRef = (0, import_react25.useRef)(editor.doc);
-    docRef.current = editor.doc;
     const dragBase = (0, import_react25.useRef)(void 0);
     const shift = (from, to, edge, delta) => {
       if (edge === "move") {

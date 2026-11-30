@@ -8378,9 +8378,9 @@ select {
   border-radius: 4px;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-end;
   gap: 1px;
-  padding: 0 8px;
+  padding: 0 8px 5px;
   overflow: hidden;
   white-space: nowrap;
   pointer-events: none;

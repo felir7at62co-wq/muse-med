@@ -234,6 +234,40 @@ function projectOf(episode: EpisodeData, items: ProjectItem[], assets: ProjectAs
 /** The picture track is magnetic from the start, and the sound effects ride on its clips; the music stays where it is laid. */
 export const MAGNET: MuseMagnet = { track: 'V1', linked: true, fixed: ['A3'] }
 
+/** The parts of the editor's document the fill of a package changes: the media pool and the clips of the open timeline. */
+export interface PlanDoc {
+  readonly assets: readonly { readonly id: string }[]
+  readonly activeTimelineId: string
+  readonly timelines: readonly { readonly id: string; readonly items: readonly ItemLike[]; readonly museMagnet?: MuseMagnet }[]
+}
+
+/**
+ * The editor's document once the packages that just arrived fill their placeholders: each placeholder gets its file, its stretch and
+ * its length together, the magnetic main track closes up around the new lengths, and the videos join the media pool. One document
+ * change, so it is one step of the history.
+ * @param doc - The editor's document.
+ * @param packages - All the packages, with their status and video.
+ * @param fresh - The numbers of the packages to fill now.
+ * @returns The new document, or `undefined` when no placeholder of those packages is on the timeline.
+ */
+export function filledDoc<D extends PlanDoc>(doc: D, packages: readonly PackageData[], fresh: ReadonlySet<number>): D | undefined {
+  const timeline = doc.timelines.find(item => item.id === doc.activeTimelineId)
+  if (timeline === undefined) return undefined
+  const places = packagePlacements(timeline.items, packages, FPS).filter(place => fresh.has(waitingPackage(timeline.items.find(item => item.id === place.id) ?? {}) ?? -1))
+  if (places.length === 0) return undefined
+  const items = timeline.items.map((item) => {
+    const place = places.find(entry => entry.id === item.id)
+    if (place === undefined) return item
+    const { museWaiting: _waiting, ...props } = item.props ?? {}
+    return { ...item, src: place.src, sourceAssetId: `asset:${place.src}`, srcInFrame: place.srcInFrame, durationInFrames: place.durationInFrames, props: { ...props, epBaseMs: place.epBaseMs } }
+  })
+  const known = new Set(doc.assets.map(asset => asset.id))
+  const assets = [...new Map(places.filter(place => !known.has(`asset:${place.src}`)).map(place => [place.src, {
+    id: `asset:${place.src}`, name: packages.find(item => item.video === place.src)?.name ?? place.src, kind: 'video', src: place.src, durationInFrames: place.sourceFrames,
+  }])).values()]
+  return { ...doc, assets: [...doc.assets, ...assets], timelines: doc.timelines.map(item => (item === timeline ? magnetize(timeline, { ...timeline, items }) : item)) }
+}
+
 /** A placeholder clip of a planned segment: no file, its package in `museWaiting`, its start on the planned clock in `epBaseMs`. */
 function placeholder(id: string, segment: string, index: number, number: number, fromMs: number, ms: number, startFrame: number): ProjectItem {
   return {

@@ -15,8 +15,8 @@ import { SOUND_TRACKS, closedAt, cutOf, keyOfCut, pictureItems, placeCues, playe
 import type { Cue, CutState, ItemLike, OnScreenText, StateLike } from './cut.ts'
 import { EFFECTS, SPEEDS, effectsOf, isEffectKind, previewLook, speedOf } from './effects.ts'
 import type { EffectKind, SpeedKind } from './effects.ts'
-import { FPS, MAGNET, docOf, packagePlacements, reopened, segmentsOfEpisode } from './episode.ts'
-import type { EpisodeData, LeftCut } from './episode.ts'
+import { FPS, MAGNET, docOf, filledDoc, reopened, segmentsOfEpisode } from './episode.ts'
+import type { EpisodeData, LeftCut, PlanDoc } from './episode.ts'
 import { Timeline } from '../../../third_party/openchatcut-card/src/components/timeline/Timeline'
 import type { TimelineShortcutApi } from '../../../third_party/openchatcut-card/src/shortcuts/timelineApi'
 import { gapOverlay, museLanes, waitingOverlay } from './Lanes.tsx'
@@ -154,7 +154,7 @@ interface Commands {
 }
 interface EditorLike {
   readonly state: StateLike & { readonly selectedId: string | null; readonly items: readonly ItemLike[]; readonly museMagnet?: MuseMagnet }
-  readonly doc: { readonly museCues?: readonly Cue[]; readonly museTexts?: readonly OnScreenText[] }
+  readonly doc: PlanDoc & { readonly museCues?: readonly Cue[]; readonly museTexts?: readonly OnScreenText[] }
   readonly commands: Commands
   readonly canUndo: boolean
   readonly canRedo: boolean
@@ -528,22 +528,16 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
 
   // A package that is made while the card is open plays in its placeholders at once, as one step of the history; the edits around
   // them stay. The packages made before the card opened were filled when it opened.
+  const docRef = useRef(editor.doc)
+  docRef.current = editor.doc
   const filledPackages = useRef(new Set((episode.packages ?? []).filter(item => item.status === 'ready').map(item => item.package)))
   useEffect(() => {
     const packages = episode.packages ?? []
     const fresh = new Set(packages.filter(item => item.status === 'ready' && item.video !== undefined && !filledPackages.current.has(item.package)).map(item => item.package))
     if (fresh.size === 0) return
     for (const number of fresh) filledPackages.current.add(number)
-    const places = packagePlacements(stateRef.current.items, packages, FPS)
-      .filter(place => fresh.has(waitingPackage(stateRef.current.items.find(item => item.id === place.id) ?? {}) ?? -1))
-    if (places.length === 0) return
-    commands.beginHistoryGesture()
-    for (const place of places) {
-      commands.relinkTimelineItem(place.id, { src: place.src, name: place.src.split('/').pop() ?? place.src, kind: 'video', durationInFrames: place.sourceFrames })
-      commands.updateItemProps(place.id, { epBaseMs: place.epBaseMs, museWaiting: undefined })
-      commands.setItemTiming(place.id, { srcInFrame: place.srcInFrame, durationInFrames: place.durationInFrames })
-    }
-    commands.endHistoryGesture()
+    const next = filledDoc(docRef.current, packages, fresh)
+    if (next !== undefined) commands.applyDoc(next)
   }, [episode.packages])
   const packageLabel = (number: number): { name: string; status: string } => {
     const found = (episode.packages ?? []).find(item => item.package === number)
@@ -591,8 +585,6 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
   }
   // A drag on the text row moves a line or a text, or one of its edges, from where it was when the drag began; the whole drag is one
   // step of the history. The document is read through a ref, since the drag's handlers outlive the render that made them.
-  const docRef = useRef(editor.doc)
-  docRef.current = editor.doc
   const dragBase = useRef<{ readonly cues: readonly Cue[]; readonly texts: readonly OnScreenText[] } | undefined>(undefined)
   const shift = (from: number, to: number, edge: DragEdge, delta: number): { start: number; end: number } => {
     if (edge === 'move') { const start = Math.max(0, from + delta); return { start, end: start + to - from } }

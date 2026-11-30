@@ -59,3 +59,17 @@ test('a saved plan reopens with its placeholders and its edits, and fills the on
   ])
   await assert.rejects(withProjectSources('/p', cutOf(2, state, [])), /还有 3 段视频没生成好/u)
 })
+
+test('a package that arrives while the card is open fills its placeholders in one step, at their own lengths, closed up', async () => {
+  const { filledDoc } = await import('../card/episode.ts')
+  const doc = docOf(episode)
+  const arrived = packages.map(item => (item.package === 3 ? { ...item, status: 'ready', video: '/p/media/ep02/p3.mp4', ms: 11000 } : item))
+  assert.equal(filledDoc(doc, arrived, new Set([2])), undefined, 'a package that has not arrived fills nothing')
+  const next = filledDoc(doc, arrived, new Set([3]))
+  const v1 = stateOf(next).items.filter(item => item.track === 'V1').toSorted((a, b) => a.startFrame - b.startFrame)
+  assert.deepEqual(v1.map(item => [item.id, item.src, waitingPackage(item), item.startFrame, item.srcInFrame, item.durationInFrames]), [
+    ['seg:s1', '/p/media/ep02/p1-clean.mp4', undefined, 0, 0, 180], ['seg:s3', '', 2, 180, 0, 60],
+    ['seg:s4', '/p/media/ep02/p3.mp4', undefined, 240, 0, 165], ['seg:s5', '/p/media/ep02/p3.mp4', undefined, 405, 165, 165],
+  ])
+  assert.ok(next.assets.some(asset => asset.src === '/p/media/ep02/p3.mp4' && asset.name === 'EP02-P3'))
+})
