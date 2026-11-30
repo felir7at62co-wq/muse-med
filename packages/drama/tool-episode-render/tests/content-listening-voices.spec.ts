@@ -5,6 +5,7 @@ import { join, relative } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as ShotScript from '@deepseek-ai/dsh-tool-shot-script'
+import { parseShotScriptVoice } from '@deepseek-ai/dsh-tool-shot-script/voice-script'
 import Tools from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it } from 'vitest'
 import { resolveContentListeningVoices } from '../src/content-listening-voices.ts'
@@ -59,7 +60,7 @@ async function fixture(options: {
   await context.plugin(SystemPrompt)
   await context.plugin(Tools)
   await context.plugin(ShotScript)
-  const parseVoiceScript = ShotScript.parseShotScriptVoice
+  const parseVoiceScript = parseShotScriptVoice
   const episode = '21'
   const script = byShot.map((line, i) => {
     const header = `【镜头${String(i + 1)}】\n画面：房间。\n`

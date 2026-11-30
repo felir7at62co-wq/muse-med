@@ -7,6 +7,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { ProviderRequestId, type AudioReviewRoute, type AudioReviewTransport } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as ShotScript from '@deepseek-ai/dsh-tool-shot-script'
+import { parseShotScriptVoice } from '@deepseek-ai/dsh-tool-shot-script/voice-script'
 import Tools from '@deepseek-ai/dsh-tools'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { fileSha256 } from '../src/cache.ts'
@@ -132,7 +133,7 @@ async function loadShotParser() {
   await context.plugin(SystemPrompt)
   await context.plugin(Tools)
   await context.plugin(ShotScript)
-  return ShotScript.parseShotScriptVoice
+  return parseShotScriptVoice
 }
 
 it.skipIf(!hasFfmpeg)('uses current native media once and never converts pending notes into approval', async () => {

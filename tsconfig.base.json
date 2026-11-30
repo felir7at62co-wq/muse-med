@@ -39,6 +39,7 @@
       "@deepseek-ai/dsh-tool-episode-render/subtitles": ["./packages/drama/tool-episode-render/src/subtitles-api.ts"],
       "@deepseek-ai/dsh-tool-audio-transcribe/runner": ["./packages/drama/tool-audio-transcribe/src/runner-api.ts"],
       "@deepseek-ai/dsh-tool-episode-subtitles/selection": ["./packages/drama/tool-episode-subtitles/src/selection-api.ts"],
+      "@deepseek-ai/dsh-tool-shot-script/voice-script": ["./packages/drama/tool-shot-script/src/voice-script.ts"],
       "@deepseek-ai/dsh-session-coordinator": ["./packages/session/session-coordinator/src"],
       "@deepseek-ai/dsh-session-coordinator/*": ["./packages/session/session-coordinator/src/*"],
       "@deepseek-ai/dsh-client-ui-session-coordinator": ["./packages/client/ui-session-coordinator/src"],

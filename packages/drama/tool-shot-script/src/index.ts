@@ -27,42 +27,18 @@ import {
 } from './episode.ts'
 import { buildReport } from './report.ts'
 import { DEFAULT_SPEECH_CHARS_PER_SECOND, parseShotScript } from './script.ts'
+import { DEFAULT_ACTION_SHOT_SECONDS } from './voice-script.ts'
+export type { ShotScriptVoiceParse, ShotScriptVoiceParser } from './voice-script.ts'
 import { registerProductionTool } from './production.ts'
 import type { ProductionConfig } from './production.ts'
 import { installSessionReview, reviewPresentationMeta, sessionDurationBudget } from './session-video.ts'
-import type { CompiledShot, DramaShotMethod, DramaShotReport, DramaShotReviewMode, DurationBudget, ManifestAsset, PackedTask, ParsedShot, ShotIssue } from './types.ts'
-
-/** Authored shot fields and syntax issues used by the optional Host voice review. */
-export interface ShotScriptVoiceParse {
-  readonly shots: readonly Pick<ParsedShot, 'shot' | 'speaker' | 'text' | 'voiceType' | 'directorFormat' | 'visual'>[]
-  readonly issues: readonly Pick<ShotIssue, 'code' | 'severity'>[]
-}
-
-/** Parse authored dialogue from the exact script bytes supplied by the Host caller. */
-export interface ShotScriptVoiceParser {
-  /**
-   * Read authored speaker and dialogue fields without binding assets or modifying the script.
-   * @param text - Decoded source script for one episode.
-   * @returns Shots in source order and the parser's syntax and dialogue findings.
-   */
-  (text: string): ShotScriptVoiceParse
-}
+import type { CompiledShot, DramaShotMethod, DramaShotReport, DramaShotReviewMode, DurationBudget, ManifestAsset, PackedTask, ShotIssue } from './types.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'tool-shot-script'
 
 /** The tool registry this plugin contributes `drama_shot` to. */
 export const inject = ['tools']
-
-/** Seconds a silent shot takes when it declares no `动作复杂度`; the schema default too. */
-const DEFAULT_ACTION_SHOT_SECONDS = 2
-
-/**
- * Read authored speaker and dialogue fields with the production parser and its default action-shot estimate.
- * @param text - Decoded source script for one episode.
- * @returns Shots in source order and the parser's syntax and dialogue findings.
- */
-export const parseShotScriptVoice: ShotScriptVoiceParser = text => parseShotScript(text, { actionShotSeconds: DEFAULT_ACTION_SHOT_SECONDS })
 
 /**
  * Review policy and the estimated duration of an unlabelled silent shot.
