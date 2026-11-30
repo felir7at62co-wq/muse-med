@@ -8,6 +8,10 @@ import { FAN_MAX, NAME_GAP, createFanMotion, placeThoughts, ringRoom } from './t
 const EXIT_MS = 900
 // The room the stage keeps until the avatar is measured: the details avatar is 64px.
 const ROOM = ringRoom({ width: 64, height: 64 })
+// The avatar's top edge under the head's own top padding: the ring's room above it reaches
+// up over that padding, as far as the bottom of the round tools, instead of pushing the
+// avatar, name and tab row down.
+const AVATAR_TOP = 16
 
 function Thought({ item, expanded, panelId, panel, open, close, expire, children }) {
   const { row, overflow, leaving } = item
@@ -142,9 +146,9 @@ const LESS_EFFECTS = 'body:is([data-bt-effects=reduced],[data-bt-effects=off])'
 export const BACKGROUND_THOUGHT_CSS = `
 .bt-thoughts{display:flex;flex-direction:column;align-items:center;align-self:stretch;min-width:0}
 .bt-drawer-id:has(.bt-thoughts-slot[data-overlay]){position:relative;z-index:2}
-.bt-thoughts-stage{position:relative;align-self:stretch;display:flex;justify-content:center;padding-block:var(--bt-thought-lift,${ROOM.lift}px) var(--bt-thought-drop,${ROOM.drop}px);margin-block:-6px calc(${NAME_GAP}px - var(--bt-thought-drop,${ROOM.drop}px))}
+.bt-thoughts-stage{position:relative;align-self:stretch;display:flex;justify-content:center;padding-block:var(--bt-thought-lift,${ROOM.lift}px) var(--bt-thought-drop,${ROOM.drop}px);margin-block:calc(${AVATAR_TOP}px - var(--bt-thought-lift,${ROOM.lift}px)) calc(${NAME_GAP}px - var(--bt-thought-drop,${ROOM.drop}px))}
 .bt-thoughts-avatar{display:flex;align-items:center;justify-content:center;line-height:0}
-.bt-thoughts-avatar>.bt-spider-detail{margin-bottom:0}
+.bt-thoughts-avatar .bt-spider-detail{margin-bottom:0}
 .bt-thoughts-fan{
   --bt-thought-fill:color-mix(in srgb,var(--bt-accent) 5%,var(--bt-hover));
   --bt-thought-edge:color-mix(in srgb,var(--bt-accent) 12%,var(--bt-line));

@@ -13,63 +13,6 @@ const { JSDOM } = createRequire(join(process.env.DSH_HARNESS ?? join(PLUGIN, '..
 
 const document = attrs => new JSDOM(`<!doctype html><body><div ${attrs}><div data-rightbar-col></div></div></body>`).window.document
 
-// 公开#456: the Bot drawer and DSH's right column never share the window; whichever
-// the user asked for last wins. The column's state lives on the frame's attributes.
-test('the frame attributes read as the column state', () => {
-  assert.equal(rightColumnOpen(document('')), true)
-  assert.equal(rightColumnOpen(document('data-rightbar-collapsed')), false)
-  assert.equal(rightColumnOpen(document('data-rightbar-fullscreen')), true)
-  // A narrow window presents the panel fullscreen with no track: both marks.
-  assert.equal(rightColumnOpen(document('data-rightbar-collapsed data-rightbar-fullscreen')), true)
-  // No frame at all reads as closed.
-  assert.equal(rightColumnOpen(new JSDOM('<!doctype html><body></body>').window.document), false)
-})
-
-test('a drawer opening folds an open column back', () => {
-  assert.equal(drawerOpened(true), 'collapse-column')
-  assert.equal(drawerOpened(false), null)
-})
-
-test('a column the user opens takes the space from an open drawer', () => {
-  assert.equal(columnOpened(true, false), 'close-drawer')
-})
-
-test('a column a Session switch revealed yields to the open drawer', () => {
-  assert.equal(columnOpened(true, true), 'collapse-column')
-})
-
-test('with no drawer open the column opens on its own', () => {
-  assert.equal(columnOpened(false, false), null)
-  assert.equal(columnOpened(false, true), null)
-})
-
-// The switch window holds "the Session moved" until `settle` calls back: inside
-// it a column opening is the switch revealing that Session's own column, past
-// it the user's own. A newer move restarts it and a stale settle is ignored.
-test('the switch window steers the verdict while it is open', () => {
-  const ends = []
-  const window = createSwitchWindow(done => ends.push(done))
-  assert.equal(window.pending, false)
-  window.moved()
-  assert.equal(window.pending, true)
-  assert.equal(columnOpened(true, window.pending), 'collapse-column')
-  ends[0]()
-  assert.equal(window.pending, false)
-  assert.equal(columnOpened(true, window.pending), 'close-drawer')
-})
-
-test('a newer Session switch restarts the window and the old settle is stale', () => {
-  const ends = []
-  const window = createSwitchWindow(done => ends.push(done))
-  window.moved()
-  window.moved()
-  ends[0]()
-  assert.equal(window.pending, true)
-  assert.equal(columnOpened(true, window.pending), 'collapse-column')
-  ends[1]()
-  assert.equal(window.pending, false)
-})
-
 // The drawer's top row, bundled once and run with a minimal React stand-in; the
 // row's components are vnodes, so only the drawer's own body runs.
 const bundle = await build({
@@ -141,6 +84,63 @@ const identityOf = tree => find(tree, node => node.props?.className === 'bt-draw
 // A plugin that still fills the data station's slot: the drawer gives it no tab.
 const slots = { hasDrawerSlot: name => name === 'bot.drawer.data' }
 
+// 公开#456: the Bot drawer and DSH's right column never share the window; whichever
+// the user asked for last wins. The column's state lives on the frame's attributes.
+test('the frame attributes read as the column state', () => {
+  assert.equal(rightColumnOpen(document('')), true)
+  assert.equal(rightColumnOpen(document('data-rightbar-collapsed')), false)
+  assert.equal(rightColumnOpen(document('data-rightbar-fullscreen')), true)
+  // A narrow window presents the panel fullscreen with no track: both marks.
+  assert.equal(rightColumnOpen(document('data-rightbar-collapsed data-rightbar-fullscreen')), true)
+  // No frame at all reads as closed.
+  assert.equal(rightColumnOpen(new JSDOM('<!doctype html><body></body>').window.document), false)
+})
+
+test('a drawer opening folds an open column back', () => {
+  assert.equal(drawerOpened(true), 'collapse-column')
+  assert.equal(drawerOpened(false), null)
+})
+
+test('a column the user opens takes the space from an open drawer', () => {
+  assert.equal(columnOpened(true, false), 'close-drawer')
+})
+
+test('a column a Session switch revealed yields to the open drawer', () => {
+  assert.equal(columnOpened(true, true), 'collapse-column')
+})
+
+test('with no drawer open the column opens on its own', () => {
+  assert.equal(columnOpened(false, false), null)
+  assert.equal(columnOpened(false, true), null)
+})
+
+// The switch window holds "the Session moved" until `settle` calls back: inside
+// it a column opening is the switch revealing that Session's own column, past
+// it the user's own. A newer move restarts it and a stale settle is ignored.
+test('the switch window steers the verdict while it is open', () => {
+  const ends = []
+  const window = createSwitchWindow(done => ends.push(done))
+  assert.equal(window.pending, false)
+  window.moved()
+  assert.equal(window.pending, true)
+  assert.equal(columnOpened(true, window.pending), 'collapse-column')
+  ends[0]()
+  assert.equal(window.pending, false)
+  assert.equal(columnOpened(true, window.pending), 'close-drawer')
+})
+
+test('a newer Session switch restarts the window and the old settle is stale', () => {
+  const ends = []
+  const window = createSwitchWindow(done => ends.push(done))
+  window.moved()
+  window.moved()
+  ends[0]()
+  assert.equal(window.pending, true)
+  assert.equal(columnOpened(true, window.pending), 'collapse-column')
+  ends[1]()
+  assert.equal(window.pending, false)
+})
+
 test('the row under the Bot\'s name lists the details and browser; side chat, terminal and files are tools', () => {
   const picks = { newSideChat: [], newTerminal: [] }
   const actions = { ...slots, ...Object.fromEntries(Object.keys(picks).map(name => [name, (...args) => { picks[name].push([...args]) }])), canOpenTerminal: () => true }
@@ -171,6 +171,18 @@ test('a Bot\'s details show privacy, computer use and scheduled tasks as aligned
   const readOnly = drawer('a', {}, { ...roster, readOnly: 'read-only' })
   assert.equal(find(readOnly, node => ['DetailsCard', 'BotComputerCard', 'BotSchedules'].includes(node.type?.name)).length, 0)
   assert.equal(find(identityOf(readOnly), node => node.type?.name === 'BackgroundAvatar')[0].props.avatar.type.name, 'DetailsAvatar')
+})
+
+// Muse: the Browser tab keeps the head the Details tab has, so switching between them moves
+// neither the avatar nor the name nor the row.
+test('the Browser tab keeps the Details tab\'s head', () => {
+  const heads = ['details', 'browser'].map((startTab) => {
+    const head = find(identityOf(drawer('a', {}, { ...roster, browser: true }, { startTab })), node => node.type?.name === 'BackgroundAvatar')
+    assert.equal(head.length, 1, startTab)
+    return head[0]
+  })
+  assert.equal(heads[1].key, heads[0].key)
+  assert.equal(heads[1].props.avatar.type.name, heads[0].props.avatar.type.name)
 })
 
 test('a Bot without the terminal or the plugins still gets Details and Browser, with Side chat and Files as tools', () => {

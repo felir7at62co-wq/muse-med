@@ -40733,6 +40733,7 @@ function createFanMotion(env) {
 var import_react49 = require("react");
 var EXIT_MS = 900;
 var ROOM = ringRoom({ width: 64, height: 64 });
+var AVATAR_TOP = 16;
 function Thought({ item, expanded, panelId, panel, open, close, expire, children }) {
   const { row, overflow, leaving } = item;
   const label = row?.label ?? t("and {count} more tasks", { count: overflow });
@@ -40882,9 +40883,9 @@ var LESS_EFFECTS = "body:is([data-bt-effects=reduced],[data-bt-effects=off])";
 var BACKGROUND_THOUGHT_CSS = `
 .bt-thoughts{display:flex;flex-direction:column;align-items:center;align-self:stretch;min-width:0}
 .bt-drawer-id:has(.bt-thoughts-slot[data-overlay]){position:relative;z-index:2}
-.bt-thoughts-stage{position:relative;align-self:stretch;display:flex;justify-content:center;padding-block:var(--bt-thought-lift,${ROOM.lift}px) var(--bt-thought-drop,${ROOM.drop}px);margin-block:-6px calc(${NAME_GAP}px - var(--bt-thought-drop,${ROOM.drop}px))}
+.bt-thoughts-stage{position:relative;align-self:stretch;display:flex;justify-content:center;padding-block:var(--bt-thought-lift,${ROOM.lift}px) var(--bt-thought-drop,${ROOM.drop}px);margin-block:calc(${AVATAR_TOP}px - var(--bt-thought-lift,${ROOM.lift}px)) calc(${NAME_GAP}px - var(--bt-thought-drop,${ROOM.drop}px))}
 .bt-thoughts-avatar{display:flex;align-items:center;justify-content:center;line-height:0}
-.bt-thoughts-avatar>.bt-spider-detail{margin-bottom:0}
+.bt-thoughts-avatar .bt-spider-detail{margin-bottom:0}
 .bt-thoughts-fan{
   --bt-thought-fill:color-mix(in srgb,var(--bt-accent) 5%,var(--bt-hover));
   --bt-thought-edge:color-mix(in srgb,var(--bt-accent) 12%,var(--bt-line));
@@ -41797,11 +41798,12 @@ function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals
   );
   return [
     (0, import_react52.createElement)(import_react52.Fragment, { key: "top" }, top),
-    // An open platform tab takes the whole height.
+    // An open platform tab takes the whole height. Every tab under the row keeps the same
+    // head, so switching tabs leaves the avatar, name and row where they are.
     (0, import_react52.createElement)(
       "div",
       { key: "id", className: "bt-drawer-id", "data-move": side, hidden: onDetails ? void 0 : true },
-      tab === "details" ? (0, import_react52.createElement)(BackgroundAvatar, {
+      (0, import_react52.createElement)(BackgroundAvatar, {
         key: `background:${bot?.id ?? room2.id}`,
         avatar,
         sources: bot ? botBackgroundSources(bot, part) : groupBackgroundSources(room2, roster.byId),
@@ -41813,7 +41815,7 @@ function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, terminals
         useSessions,
         readOnly: roster.readOnly,
         actions
-      }, identity) : (0, import_react52.createElement)(import_react52.Fragment, null, avatar, identity)
+      }, identity)
     ),
     tabs.length > 1 ? (0, import_react52.createElement)(
       "div",
