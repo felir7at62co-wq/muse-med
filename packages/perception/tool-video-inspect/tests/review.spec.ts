@@ -299,6 +299,16 @@ it.each([{ ptc: false, companion: false }, { ptc: true, companion: false }, { pt
     await expect(verify({ ...binding, ocrSha256: await digest(ocrPath) })).rejects.toThrow('SOURCE_QA_OCR')
     await writeFile(ocrPath, originalOcr)
     await expect(verify()).resolves.toBeUndefined()
+    // Evidence saved without its report no longer matches any recorded report.
+    const frame = h.review().frames[0]!
+    vi.spyOn(h.ctx.fs, 'writeText').mockRejectedValueOnce(Error('report write failed'))
+    await h.run(toolRoute(ptc, h.call('events', { event_groups: [{ event_id: 'E9', frame_ids: [frame.id],
+      actor: '', action: '证据在报告后变化', object: '', before: '', after: '', uncertainty: '' }] })), undefined)
+    await h.run(toolRoute(ptc, { name: h.reviewTool, args: { method: 'status',
+      review_id: h.review().id, include_source_records: true } }), undefined)
+    const changed = actualContent(h, ptc, h.reviewTool).find(block => block.type === 'text')
+    if (changed?.type !== 'text') throw Error('Missing changed status')
+    expect(JSON.parse(changed.text).source_records).not.toHaveProperty('inspection')
     await appendFile(h.input, 'changed source')
     await expect(verify()).rejects.toThrow('SOURCE_QA_CHANGED')
   }, 60_000)
@@ -1344,6 +1354,37 @@ it('refuses a source revision that changes while a cached frame is read', async 
   await expect(Video.readVideoSourceTimeline(h.ctx, h.agent.session, h.review().id,
     { windowSeconds: 1, maxTranscriptBytes: 4096, maxBytes: 100_000, maxFrames: 1, frameIds: [frame.id] },
     new AbortController().signal, h.readReviews)).rejects.toThrow('VIDEO_REVIEW_SOURCE_CHANGED')
+}, 30_000)
+
+it('omits the inspection reference from source records until this Session owns a finished review', async () => {
+  const h = await fixture()
+  await h.run(h.call('scan'), h.record, undefined)
+  const status = async () => {
+    await h.run(h.call('status', { review_id: h.review().id, include_source_records: true }), undefined)
+    const text = JSON.stringify(h.results().at(-1))
+    expect(text).toContain('source_records')
+    return text
+  }
+  expect(await status()).not.toContain('inspection')
+  while (h.review().frames.some(frame => frame.observation === undefined)) await h.run(h.call('next'), h.record, undefined)
+  expect(await status()).toContain('media_path')
+  // A review changed after its report was issued no longer matches the recorded report.
+  await h.run(h.call('close', { review_id: h.review().id, reason: 'covered' }), undefined)
+  expect(await status()).not.toContain('"inspection"')
+}, 30_000)
+
+it('returns source records only from bounded status calls of a saved review', async () => {
+  const h = await fixture({ config: { reviewCompareMaxBytes: 180 } })
+  await h.run(h.call('scan', { include_source_records: true }), undefined)
+  expect(JSON.stringify(h.results().at(-1))).toContain('VIDEO_SOURCE_RECORDS: ')
+  await h.run(h.call('scan'), h.record, undefined)
+  while (h.review().frames.some(frame => frame.observation === undefined)) await h.run(h.call('next'), h.record, undefined)
+  await h.run(h.call('status', { include_source_records: true }), undefined)
+  expect(JSON.stringify(h.results().at(-1))).toContain('VIDEO_SOURCE_RECORDS: ')
+  const before = JSON.stringify(h.review())
+  await h.run(h.call('status', { review_id: h.review().id, include_source_records: true }), undefined)
+  expect(JSON.stringify(h.results().at(-1))).toContain('VIDEO_SOURCE_RECORDS_SIZE')
+  expect(JSON.stringify(h.review())).toBe(before)
 }, 30_000)
 
 it('bounds the entire UTF-8 comparison and leaves delivery and observations unchanged after comparison failure', async () => {
