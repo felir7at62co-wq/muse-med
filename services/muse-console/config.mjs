@@ -72,6 +72,9 @@ export function loadConfig(env=process.env){
  const exportDb=absolutePath(env,'MUSE_CONSOLE_EXPORT_DB');
  const tasksDb=env.MUSE_CONSOLE_TASKS_DB===undefined?null:absolutePath(env,'MUSE_CONSOLE_TASKS_DB');
  if(tasksDb&&resolve(tasksDb)===resolve(exportDb))fail('MUSE_CONSOLE_TASKS_DB must be separate from MUSE_CONSOLE_EXPORT_DB');
+ const feishuScheduleFile=env.MUSE_CONSOLE_FEISHU_SCHEDULE_CONFIG===undefined?null:absolutePath(env,'MUSE_CONSOLE_FEISHU_SCHEDULE_CONFIG');
+ if(feishuScheduleFile&&!tasksDb)fail('MUSE_CONSOLE_TASKS_DB provides the Feishu schedule receipt location');
+ if(feishuScheduleFile&&resolve(tasksDb+'.feishu.sqlite')===resolve(exportDb))fail('Feishu schedule receipts must be separate from MUSE_CONSOLE_EXPORT_DB');
  return Object.freeze({
   port:port(env,'MUSE_CONSOLE_PORT'),
   basePath,
@@ -80,6 +83,7 @@ export function loadConfig(env=process.env){
   gatewayOrigin:loopbackOrigin(env,'MUSE_CONSOLE_GATEWAY_ORIGIN'),
   exportDb,
   tasksDb,
+  feishuScheduleFile,
   publicOrigin:tasksDb?publicOrigin(env):null,
   pricesFile:absolutePath(env,'MUSE_CONSOLE_PRICES_FILE'),
   services:services(absolutePath(env,'MUSE_CONSOLE_SERVICES_FILE')),

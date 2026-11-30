@@ -39,12 +39,13 @@ export const scriptsStyle = `
 
 /**
  * Render the controls and loading state for the authenticated Workshop reader.
- * @param {{base:string}} data The console route prefix.
+ * @param {{base:string,canCreateTasks?:boolean}} data Console route prefix and schedule creation permission.
  * @returns {string} HTML to place in the console layout.
  */
-export function scriptsBody({base}) {
+export function scriptsBody({base, canCreateTasks}) {
   const path = escape(base + '/scripts');
-  return `<section class="script-library" data-script-library data-library-path="${path}" data-library-project-path="${escape(base + '/projects')}">
+  const taskCreate = canCreateTasks ? ` data-library-task-create="${escape(base + '/tasks')}"` : '';
+  return `<section class="script-library" data-script-library data-library-path="${path}" data-library-project-path="${escape(base + '/projects')}"${taskCreate}>
 <header class="head"><h1>剧本库</h1></header>
 <form class="script-filter" data-library-filter method="get" action="${path}" hidden>
 <label class="script-field">剧名或原剧名<input name="q" type="search" maxlength="100"></label>

@@ -3,12 +3,13 @@ import { escape } from './html.mjs';
 
 /**
  * Render the shell before project data is read with the browser's Muse session.
- * @param {{base:string}} page Console base path.
+ * @param {{base:string,deliveryEnabled?:boolean}} page Console base path and whether this viewer can edit delivery.
  * @returns {string} Body for the shared console layout.
  */
-export function projectsBody({ base }) {
+export function projectsBody({ base, deliveryEnabled }) {
  const path = escape(base + '/projects');
- return `<section class="project-browser" data-project-browser data-project-path="${path}" aria-busy="true">
+ const delivery = deliveryEnabled ? ` data-delivery-api="${escape(base + '/api/projects')}" data-tasks-path="${escape(base + '/tasks')}"` : '';
+ return `<section class="project-browser" data-project-browser data-project-path="${path}"${delivery} aria-busy="true">
   <header class="head"><h1 data-project-heading>制作项目</h1></header>
   <p class="card project-state" role="status" data-project-status>正在读取镜流项目…</p>
   <div class="project-content" data-project-content hidden></div>
@@ -34,6 +35,8 @@ export const projectsStyle = `
 .project-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .project-totals.stats{grid-template-columns:repeat(3,minmax(0,1fr))}.project-totals .sv{white-space:normal}
 .project-section{display:grid;gap:8px;min-width:0}.project-episode{padding:0 14px;min-width:0}
+.project-delivery{padding:14px}.project-delivery select{min-width:0;max-width:100%}
+.project-delivery .note{margin:0}.project-delivery .btn:disabled{opacity:.6;cursor:default}
 .project-episode summary{min-height:46px;padding:12px 0;cursor:pointer;overflow-wrap:anywhere}
 .project-episode summary strong{font-weight:600;margin-left:4px}.project-episode summary span{display:inline-block;margin-left:10px;color:var(--ink2);font-size:12px}
 .project-shots{margin:0;padding:0;list-style:none}.project-shots li{border-top:.5px solid var(--line);padding:9px 1px;display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px}

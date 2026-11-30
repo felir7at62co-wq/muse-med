@@ -64,6 +64,43 @@ test('an unversioned database with other tables is left unchanged', t => {
  }
 });
 
+test('a version-one schedule retains its task identity, revision, and assignments after migration', t => {
+ const root = mkdtempSync(join(tmpdir(), 'muse-production-tasks-'));
+ const path = join(root, 'tasks.sqlite');
+ let store;
+ t.after(() => {
+  store?.close();
+  rmSync(root, { recursive: true, force: true });
+ });
+ const db = new DatabaseSync(path);
+ try {
+  db.exec(`CREATE TABLE production_tasks (
+   id TEXT PRIMARY KEY NOT NULL, revision INTEGER NOT NULL, project TEXT NOT NULL, project_key TEXT NOT NULL,
+   style TEXT NOT NULL, style_key TEXT NOT NULL, board TEXT NOT NULL, copyright TEXT NOT NULL, notes TEXT NOT NULL,
+   kickoff TEXT NOT NULL, deadline TEXT NOT NULL, editor_id TEXT NOT NULL, generation_id TEXT NOT NULL, asset_id TEXT NOT NULL,
+   UNIQUE (project_key, style_key)
+  ) STRICT;
+  INSERT INTO production_tasks VALUES ('44444444-0000-0000-0000-000000000001', 4, '已有短剧', '已有短剧',
+   '真人', '真人', '', '', '已有备注', '2026-11-27', '2026-12-03', 'editor', '', '');
+  PRAGMA user_version = 1;`);
+ } finally {
+  db.close();
+ }
+ store = openProductionTasks(path);
+ const [row] = store.list();
+ assert.deepEqual({...row}, {
+  id: '44444444-0000-0000-0000-000000000001', revision: 4, project: '已有短剧', style: '真人', board: '', copyright: '',
+  notes: '已有备注', kickoff: '2026-11-27', deadline: '2026-12-03', editorId: 'editor', generationId: '', assetId: '',
+  jingliuProjectId: '', workshopScriptId: null, workshopVersion: null, delivered: 0,
+ });
+ const linked = saveProductionTask(store, projectForm({...row, revision:'4'}), directory, {projectId:'project-1'});
+ const delivered = store.setDelivery('project-1', row.id, linked.revision, true);
+ const updated = saveProductionTask(store, projectForm({...row, revision:String(delivered.revision)}), directory);
+ assert.equal(updated.delivered,1);
+ const unlinked = saveProductionTask(store, projectForm({...row, revision:String(updated.revision)}), directory, {projectId:''});
+ assert.equal(unlinked.delivered,0);
+});
+
 test('the table and timeline use saved records and preserve active filters when editing', t => {
  const store = openProductionTasks(':memory:');
  t.after(() => store.close());

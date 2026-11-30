@@ -1,6 +1,7 @@
 /** Render existing Jingliu project reads with the current Muse browser session. */
 const PROJECTS_API = '/jingliu/fwp/v2/projects';
 const PROJECT_ID = /^[A-Za-z0-9_-]{1,32}$/;
+const TASK_ID = /^(?:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|rec[A-Za-z0-9]{1,128})$/u;
 const ASSET_KINDS = [['character', '人物'], ['location', '场景'], ['prop', '道具'], ['other', '其他']];
 const MEDIA_ROOTS = new Set(['generated', 'uploads', 'outputs', 'character-references', 'exports']);
 const ROLES = new Map([['owner', '所有者'], ['manager', '管理者'], ['editor', '编辑者'], ['viewer', '查看者']]);
@@ -201,7 +202,105 @@ function assetSections(document, assets) {
  return sections;
 }
 
-function projectDetail(document, path, search, id, view, project) {
+function deliveryForm(document, page, tasks, endpoint, request) {
+ const choices = new Map();
+ for (const task of tasks) {
+  if (typeof task?.id !== 'string' || !TASK_ID.test(task.id) || !positive(task.revision) || typeof task.delivered !== 'boolean' || choices.has(task.id)) {
+   throw Error('invalid_delivery_tasks');
+  }
+  choices.set(task.id, task);
+ }
+ const form = element(document, 'form', '', 'bar');
+ form.setAttribute('aria-label', '排期交付');
+ const picker = element(document, 'select');
+ picker.setAttribute('aria-label', '选择排期任务');
+ const placeholder = element(document, 'option', '选择排期任务');
+ placeholder.value = '';
+ picker.append(placeholder);
+ for (const task of tasks) {
+  const label = [text(task.title, '未命名任务'), text(task.style)].filter(Boolean).join(' · ');
+  const option = element(document, 'option', label);
+  option.value = task.id;
+  picker.append(option);
+ }
+ if (tasks.length === 1) picker.value = tasks[0].id;
+ const state = element(document, 'span', '', 'tag');
+ const submit = element(document, 'button', '标记交付', 'btn');
+ submit.type = 'submit';
+ const feedback = element(document, 'p', '', 'note');
+ feedback.setAttribute('role', 'status');
+ const reload = link(document, page.href, '刷新项目', 'project-back');
+ reload.hidden = true;
+ form.append(...(tasks.length > 1 ? [picker] : []), state, submit, reload);
+ function render() {
+  const task = choices.get(picker.value);
+  state.hidden = !task;
+  state.textContent = task?.delivered ? '排期已交付' : '排期待交付';
+  submit.textContent = task?.delivered ? '撤销交付标记' : '标记交付';
+  submit.disabled = !task || !reload.hidden;
+ }
+ picker.addEventListener('change', () => { feedback.textContent = ''; render(); });
+ form.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (submit.disabled) return;
+  const task = choices.get(picker.value);
+  submit.disabled = picker.disabled = true;
+  feedback.textContent = '正在保存交付状态…';
+  try {
+   const response = await request(endpoint, {method:'POST', credentials:'same-origin', redirect:'error',
+    headers:{accept:'application/json'}, signal:AbortSignal.timeout(15_000),
+    body:new URLSearchParams({taskId:task.id,revision:String(task.revision),delivered:task.delivered?'0':'1'})});
+   if ([401,403,404,409].includes(response.status)) {
+    reload.hidden = false;
+    feedback.textContent = response.status === 409 ? '排期任务已更新，请刷新项目后重试。'
+     : response.status === 401 ? 'Muse 登录已过期，请重新登录后刷新项目。' : '当前账号无法修改这条任务的交付标记。';
+    return;
+   }
+   if (!response.ok) throw Error('delivery_update_failed');
+   const {task:saved} = await response.json();
+   if (saved?.id !== task.id || !positive(saved.revision) || saved.revision === task.revision || saved.delivered !== !task.delivered) {
+    throw Error('invalid_delivery_result');
+   }
+   choices.set(task.id, {...task, ...saved});
+   feedback.textContent = '任务表已更新。';
+  } catch (error) {
+   if (!(error instanceof Error)) throw error;
+   feedback.textContent = '暂时无法保存交付标记，请重试。';
+  } finally {
+   picker.disabled = !reload.hidden;
+   render();
+  }
+ });
+ render();
+ return [form, feedback];
+}
+
+async function loadDelivery(panel, page, endpoint, tasksPath, request) {
+ const {ownerDocument:document} = panel;
+ const status = element(document, 'p', '正在读取关联排期…', 'note');
+ status.setAttribute('role', 'status');
+ panel.append(status);
+ try {
+  const response = await request(endpoint, {headers:{accept:'application/json'}, credentials:'same-origin',
+   redirect:'error', signal:AbortSignal.timeout(15_000)});
+  if ([401,403,404].includes(response.status)) { panel.remove(); return; }
+  if (!response.ok) throw Error('delivery_tasks_unavailable');
+  const {tasks} = await response.json();
+  if (!Array.isArray(tasks)) throw Error('invalid_delivery_tasks');
+  if (!tasks.length) {
+   status.textContent = '暂无关联排期任务。';
+   panel.append(link(document, tasksPath, '前往任务表', 'project-back'));
+   return;
+  }
+  status.replaceWith(...deliveryForm(document, page, tasks, endpoint, request));
+ } catch (error) {
+  if (!(error instanceof Error)) throw error;
+  status.textContent = '暂时无法读取交付状态。';
+  panel.append(link(document, page.href, '刷新项目', 'project-back'));
+ }
+}
+
+function projectDetail(document, path, search, id, view, project, delivery) {
  if (project?.id !== id || !Array.isArray(project.episodes) || !Array.isArray(project.shots) || !Array.isArray(project.assets)) {
   throw new Error('invalid_project_detail');
  }
@@ -227,7 +326,7 @@ function projectDetail(document, path, search, id, view, project) {
  chapterList.append(element(document, 'h2', '剧集与镜头'));
  chapterList.append(...(episodes.length ? episodes.map(episode => episodeSection(document, episode))
   : [element(document, 'p', '这个项目暂无剧集或镜头。', 'card project-empty')]));
- return [header, stats, chapterList];
+ return [header, stats, ...(delivery ? [delivery] : []), chapterList];
 }
 
 function showFailure(statusNode, path, code, project) {
@@ -246,7 +345,7 @@ function showFailure(statusNode, path, code, project) {
 }
 
 /**
- * Mount the authenticated project browser using only the fixed Jingliu GET routes.
+ * Mount the authenticated project browser and the delivery editor for authorized viewers.
  * @param {HTMLElement} root Server-rendered project browser shell.
  * @param {URL} page Active console URL.
  * @param {typeof fetch} request Browser fetch, overridable for local verification.
@@ -261,6 +360,7 @@ export async function mountProjects(root, page, request = fetch) {
  const project = page.searchParams.get('project');
  const search = text(page.searchParams.get('q')).slice(0, 200);
  const view = page.searchParams.get('view') === 'assets' ? 'assets' : 'overview';
+ let delivery;
  try {
   if (project !== null && !PROJECT_ID.test(project)) { showFailure(status, path, 404, true); return; }
   const endpoint = project === null ? projectHref(PROJECTS_API, { q: search }) : `${PROJECTS_API}/${project}/detail`;
@@ -269,17 +369,22 @@ export async function mountProjects(root, page, request = fetch) {
   });
   if (!response.ok) { showFailure(status, path, response.status, project !== null); return; }
   const value = await response.json();
-  const nodes = project === null ? projectCatalog(document, path, search, value) : projectDetail(document, path, search, project, view, value);
+  const panel = project !== null && view === 'overview' && root.dataset.deliveryApi
+   ? element(document, 'section', '', 'card project-section project-delivery') : null;
+  if (panel) panel.append(element(document, 'h2', '排期交付'));
+  const nodes = project === null ? projectCatalog(document, path, search, value) : projectDetail(document, path, search, project, view, value, panel);
   content.replaceChildren(...nodes);
   if (project !== null) heading.textContent = text(value.title, '未命名项目');
   status.hidden = true;
   content.hidden = false;
+  delivery = panel;
  } catch (error) {
   if (!(error instanceof Error)) throw error;
   showFailure(status, path, undefined, project !== null);
  } finally {
   root.setAttribute('aria-busy', 'false');
  }
+ if (delivery) await loadDelivery(delivery, page, `${root.dataset.deliveryApi}/${project}/delivery`, root.dataset.tasksPath, request);
 }
 
 if (typeof document !== 'undefined') {

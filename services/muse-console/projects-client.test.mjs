@@ -43,3 +43,43 @@ test('invalid project IDs never make an API request', async () => {
  assert.equal(requests, 0);
  assert.match(status.textContent, /项目不存在或当前账号无法查看/);
 });
+
+test('project delivery accepts Feishu revisions when marking and undoing delivery', async () => {
+ const revisions = [87654321001234, 205468251234, 87654321001234];
+ let submit;
+ const nodes = [];
+ const document = {
+  createElement(tag) {
+   const node = {tag, ownerDocument:document, children:[], append(...children) { this.children.push(...children); },
+    replaceWith() {}, setAttribute() {}, addEventListener(event, listener) { if (event === 'submit') submit = listener; }};
+   nodes.push(node);
+   return node;
+  },
+ };
+ const slots = {'[data-project-heading]':document.createElement('h1'), '[data-project-status]':document.createElement('p'),
+  '[data-project-content]':{replaceChildren() {}}};
+ const projectPath = '/console/projects';
+ const deliveryApi = '/console/api/projects';
+ const root = {ownerDocument:document, dataset:{projectPath, deliveryApi}, querySelector: selector => slots[selector], setAttribute() {}};
+ const task = {id:'recFeishu', title:'测试排期', revision:revisions[0], delivered:false};
+ const writes = [];
+ const fetch = async (url, options) => {
+  if (url === '/jingliu/fwp/v2/projects/demo/detail') return Response.json({id:'demo', episodes:[], shots:[], assets:[]});
+  assert.equal(url, `${deliveryApi}/demo/delivery`);
+  if (options.method !== 'POST') return Response.json({tasks:[task]});
+  writes.push(Object.fromEntries(options.body));
+  return Response.json({task:{...task, revision:revisions[writes.length], delivered:writes.length === 1}});
+ };
+ await mountProjects(root, new URL(`https://test.muse${projectPath}?project=demo`), fetch);
+ const button = nodes.find(node => node.tag === 'button' && node.type === 'submit');
+ assert.equal(button.textContent, '标记交付');
+ const event = {preventDefault() {}};
+ await submit(event);
+ assert.equal(button.textContent, '撤销交付标记');
+ await submit(event);
+ assert.equal(button.textContent, '标记交付');
+ assert.deepEqual(writes, [
+  {taskId:task.id, revision:String(revisions[0]), delivered:'1'},
+  {taskId:task.id, revision:String(revisions[1]), delivered:'0'},
+ ]);
+});

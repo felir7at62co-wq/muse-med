@@ -204,7 +204,7 @@ function downloadVersion(title, {version, episodes}) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function scriptReader({script, versions, content}, {path, projectPath, filter, id, version}) {
+function scriptReader({script, versions, content}, {path, projectPath, taskCreatePath, filter, id, version}) {
   validateCard(script);
   if (script.id !== id || !Array.isArray(versions) || !isPositive(content?.version) ||
       (version && content.version !== version) || !Array.isArray(content.episodes) || !content.episodes.length || content.episodes.length > 300) {
@@ -229,6 +229,10 @@ function scriptReader({script, versions, content}, {path, projectPath, filter, i
   const download = actionButton('下载当前版本');
   download.addEventListener('click', () => downloadVersion(script.title, content));
   actions.append(versionForm(path, filter, versions, {id, version: content.version}), download);
+  if (taskCreatePath) {
+    const params = new URLSearchParams({new: '1', workshopScriptId: String(id), workshopVersion: String(content.version)});
+    actions.append(link(`用 V${content.version} 建排期`, `${withParams(taskCreatePath, params)}#task-editor`));
+  }
   article.append(metadata, actions, episodeReader(content.episodes));
   return article;
 }
@@ -240,14 +244,14 @@ function scriptReader({script, versions, content}, {path, projectPath, filter, i
  * @returns {Promise<void>} Settles when visible data or its error status is rendered.
  */
 export async function mountScripts(root, search) {
-  const {libraryPath: path, libraryProjectPath: projectPath} = root.dataset;
+  const {libraryPath: path, libraryProjectPath: projectPath, libraryTaskCreate: taskCreatePath} = root.dataset;
   const {query, filter, page} = libraryQuery(search);
   const form = root.querySelector('[data-library-filter]');
   const status = root.querySelector('[data-library-status]');
   const actions = root.querySelector('[data-library-actions]');
   const content = root.querySelector('[data-library-content]');
   const detail = query.has('id');
-  const state = {path, projectPath, page, filter};
+  const state = {path, projectPath, taskCreatePath, page, filter};
 
   try {
     if (detail) {

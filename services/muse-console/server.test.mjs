@@ -11,13 +11,14 @@ import {createConsole} from './server.mjs';
 import {createGatewayReader,cookieValue} from './gateway.mjs';
 import {openProductionTasks} from './production-tasks.mjs';
 import {loadConfig} from './config.mjs';
+import {createFeishuSchedule,openFeishuScheduleJournal} from './feishu-schedule.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[{provider:'deepseek-official',model:'*',inputMissPerMillion:1,inputHitPerMillion:0.02,outputPerMillion:4}]});
 const organization={administrator:true,organization:{departments:[{id:'d1',name:'制作部 / 一组'}]},coordination:{tasks:[{id:'t1',ownerAccountId:'u1',deviceId:'dev1',prompt:'SECRET PROMPT',state:'delivered',createdAt:'2026-11-21T00:00:00Z',updatedAt:'2026-11-21T00:01:00Z',ownerName:'甲',deviceName:'甲的电脑',mainBotName:'主Bot'}]},
  members:[{id:'u1',name:'甲',username:'a',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d1',name:'一组'}]],devices:[{id:'dev1',name:'甲的电脑',platform:'macOS',role:'local',botStatus:'running',mainBot:{name:'主Bot'},activeTasks:1,reportedAt:'2026-11-21T00:01:00Z'}]},
   {id:'u2',name:'<乙>',username:'b',departmentPaths:null,devices:[]}]};
 
-async function serve(viewer,{tasks=false,states=async()=>[{id:'gw',name:'网关',state:'running',since:'Fri',restarts:0,version:'r29'}]}={}){
+async function serve(viewer,{tasks=false,feishuSchedule,readWorkshopScript,readJingliuProject,states=async()=>[{id:'gw',name:'网关',state:'running',since:'Fri',restarts:0,version:'r29'}]}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -29,7 +30,7 @@ async function serve(viewer,{tasks=false,states=async()=>[{id:'gw',name:'网关'
  const records=openRecords(path);
  const taskStore=tasks?openProductionTasks(join(dir,'production.sqlite')):undefined;
  const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:'https://muse.test'};
- const handler=createConsole({config,prices,gateway:{viewer:async()=>viewer},records:()=>records,taskStore,states,now:()=>now});
+ const handler=createConsole({config,prices,gateway:{viewer:typeof viewer==='function'?viewer:async()=>viewer},records:()=>records,taskStore,feishuSchedule,states,now:()=>now,readWorkshopScript,readJingliuProject});
  const server=createServer(handler);
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
@@ -138,6 +139,176 @@ test('the task table saves a schedule from the configured origin',async()=>{
   assert.equal(app.taskStore.get(current.id).style,'3D 漫');
   assert.equal((await post('https://muse.test')).status,409);
  }finally{await app.close();}
+});
+
+test('a Workshop version opens an unsaved draft and saves its exact approved associations',async t=>{
+ const seen=[];
+ const readWorkshopScript=async(cookie,{id,version})=>{
+  seen.push([id,version]);
+  if(id!==42||version!==2)throw Object.assign(Error('Missing version'),{status:404});
+  return {id,version,title:'云间来信',style:'仿真人',projectId:'project-42'};
+ };
+ const readJingliuProject=async(cookie,{id})=>{
+  if(id!=='project-42')throw Object.assign(Error('Inaccessible project'),{status:403});
+  return {id,title:'云间来信'};
+ };
+ const app=await serve({state:'admin',account:{id:'u1',name:'甲'},organization},{tasks:true,readWorkshopScript,readJingliuProject});
+ t.after(app.close);
+ const path=app.origin+'/console/tasks';
+ const library=await (await fetch(app.origin+'/console/scripts')).text();
+ assert.match(library,/data-library-task-create="\/console\/tasks"/);
+ const draft=await fetch(path+'?new=1&workshopScriptId=42&workshopVersion=2');
+ assert.equal(draft.status,200);
+ const html=await draft.text();
+ assert.match(html,/name="project" value="云间来信"/);
+ assert.match(html,/name="style" value="仿真人"/);
+ assert.match(html,/name="jingliuProjectId" value="project-42"/);
+ assert.match(html,/name="workshopVersion" value="2"/);
+ assert.deepEqual(app.taskStore.list(),[]);
+ const post=fields=>fetch(path,{method:'POST',headers:{origin:'https://muse.test'},body:new URLSearchParams(fields),redirect:'manual'});
+ const fields={project:'云间来信',style:'仿真人',jingliuProjectId:'project-42',workshopScriptId:'42',workshopVersion:'2'};
+ assert.equal((await post({...fields,workshopVersion:'3'})).status,404);
+ const denied=await post({...fields,jingliuProjectId:'other-project'});
+ assert.equal(denied.status,403);
+ assert.match(await denied.text(),/name="workshopVersion" value="2"/);
+ assert.deepEqual(app.taskStore.list(),[]);
+ assert.equal((await post(fields)).status,303);
+ const [task]=app.taskStore.list();
+ assert.deepEqual([task.workshopScriptId,task.workshopVersion,task.jingliuProjectId],[42,2,'project-42']);
+ assert.deepEqual(seen,[[42,2],[42,3],[42,2],[42,2]]);
+});
+
+test('project delivery updates only the linked revision and appears in the task table',async t=>{
+ let viewer={state:'admin',account:{id:'u1',name:'甲'},organization};
+ let downgrade=false;
+ const readJingliuProject=async(cookie,{id})=>{
+  if(id==='denied')throw Object.assign(Error('Inaccessible project'),{status:403});
+  if(downgrade)viewer={state:'member',account:viewer.account};
+  return {id,title:'云间来信'};
+ };
+ const app=await serve(()=>viewer,{tasks:true,readJingliuProject});
+ t.after(app.close);
+ const tasks=app.origin+'/console/tasks';
+ const post=(path,fields,origin='https://muse.test')=>fetch(path,{method:'POST',headers:{origin},body:new URLSearchParams(fields),redirect:'manual'});
+ assert.equal((await post(tasks,{project:'云间来信',style:'真人',jingliuProjectId:'linked'})).status,303);
+ assert.equal((await post(tasks,{project:'同名续集',style:'真人',jingliuProjectId:'other'})).status,303);
+ const [task]=app.taskStore.projectTasks('linked');
+ const [unrelated]=app.taskStore.projectTasks('other');
+ const delivery=app.origin+'/console/api/projects/linked/delivery';
+ const before=await (await fetch(delivery)).json();
+ assert.deepEqual(before.tasks,[{id:task.id,title:'云间来信',style:'真人',revision:1,delivered:false}]);
+ const mark={taskId:task.id,revision:'1',delivered:'1'};
+ assert.equal((await post(delivery,mark,'https://other.test')).status,403);
+ assert.equal((await post(delivery,{...mark,taskId:unrelated.id})).status,404);
+ assert.equal((await fetch(app.origin+'/console/api/projects/denied/delivery')).status,403);
+ const marked=await post(delivery,mark);
+ assert.equal(marked.status,200);
+ assert.deepEqual((await marked.json()).task,{...before.tasks[0],revision:2,delivered:true});
+ assert.equal((await post(delivery,mark)).status,409);
+ const table=await (await fetch(tasks+'?view=table&stage=delivered')).text();
+ assert.match(table,/云间来信/);
+ assert.match(table,/· 已交付/);
+ assert.doesNotMatch(table,/同名续集/);
+ const undo={...mark,revision:'2',delivered:'0'};
+ const undone=await post(delivery,undo);
+ assert.deepEqual((await undone.json()).task,{...before.tasks[0],revision:3});
+ downgrade=true;
+ assert.equal((await post(delivery,{...mark,revision:'3'})).status,403);
+ assert.equal(app.taskStore.get(task.id).delivered,0);
+ assert.equal((await fetch(delivery)).status,403);
+ const page=await (await fetch(app.origin+'/console/projects')).text();
+ assert.doesNotMatch(page,/data-delivery-api/);
+});
+
+test('the selected Feishu view owns task reads, idempotent creation and exact delivery writes',async t=>{
+ const field=(id,name,type)=>({field_id:'fld'+id,field_name:name,type});
+ const meta=[field('Title','剧目',1),field('Style','画风',1),field('Deliver','实际交付',7),
+  field('Project','镜流编号',1),field('Script','剧本编号',2),field('Version','工坊版次',2),field('Notes','项目组备注',1),
+  field('Kickoff','开工时间',5),field('Deadline','交付时间',5)];
+ const mapping=Object.fromEntries(['project','style','delivered','jingliuProjectId','workshopScriptId','workshopVersion','notes','kickoff','deadline']
+  .map((key,index)=>[key,{id:meta[index].field_id,type:meta[index].type}]));
+ const records=new Map([['recPrevious',{record_id:'recPrevious',fields:{剧目:'飞书原有任务',画风:'3D',项目组备注:'视图原值'}}]]);
+ const creations=new Map();
+ const writes=[];
+ let timedOut=false;
+ let sourceUnavailable=false;
+ const api={
+  view:async()=>({view_id:'vewFixture',view_name:'制作周排期',view_type:'grid'}),
+  fields:async({viewOnly}={})=>viewOnly?[meta[6],meta[0],meta[2],meta[7],meta[8]]:meta,
+  list:async()=>{
+   if(sourceUnavailable)throw Object.assign(Error('Fixture service unavailable'),{status:502});
+   return Array.from(records.values()).map(value=>structuredClone(value));
+  },
+  get:async id=>structuredClone(records.get(id)),
+  create:async(fields,token)=>{
+   if(!creations.has(token)){
+    creations.set(token,'recCreated');
+    records.set('recCreated',{record_id:'recCreated',fields:{...fields}});
+   }
+   if(!timedOut){timedOut=true;throw Object.assign(Error('Fixture response lost'),{status:504});}
+   return structuredClone(records.get(creations.get(token)));
+  },
+  update:async(id,fields)=>{
+   writes.push({id,fields});
+   Object.assign(records.get(id).fields,fields);
+   return structuredClone(records.get(id));
+  },
+ };
+ const journal=openFeishuScheduleJournal(':memory:');
+ t.after(()=>journal.close());
+ const feishuSchedule=createFeishuSchedule({api,scope:'fixture',viewUrl:'https://test.feishu.cn/base/fixture?table=tblFixture&view=vewFixture',
+  publicOrigin:'https://muse.test',mapping,journal});
+ const readWorkshopScript=async(cookie,{id,version})=>({id,version,title:'新建剧目',style:'真人',projectId:'jingliu-1'});
+ const readJingliuProject=async(cookie,{id})=>({id,title:'新建剧目'});
+ const app=await serve({state:'admin',account:{id:'u1',name:'甲'},organization},{tasks:true,feishuSchedule,readWorkshopScript,readJingliuProject});
+ t.after(app.close);
+ const tasks=app.origin+'/console/tasks';
+ const post=(url,fields)=>fetch(url,{method:'POST',headers:{origin:'https://muse.test'},body:new URLSearchParams(fields),redirect:'manual'});
+ const initial=await (await fetch(tasks)).text();
+ assert.match(initial,/制作周排期/);
+ assert.match(initial,/<th scope="col">项目组备注<\/th><th scope="col">剧目<\/th><th scope="col">实际交付<\/th><th scope="col">开工时间<\/th><th scope="col">交付时间<\/th>/);
+ assert.match(initial,/视图原值/);
+ const draft=await (await fetch(tasks+'?new=1&workshopScriptId=42&workshopVersion=2')).text();
+ const token=/name="createToken" value="([\da-f-]+)"/.exec(draft)?.[1];
+ assert.ok(token);
+ assert.match(draft,/<input type="date" name="kickoff" value="">/);
+ assert.match(draft,/<input type="date" name="deadline" value="">/);
+ const create={createToken:token,project:'新建剧目',style:'真人',jingliuProjectId:'jingliu-1',workshopScriptId:'42',workshopVersion:'2',
+  kickoff:'2026-11-30',deadline:'2026-12-08'};
+ const uncertain=await post(tasks,create);
+ assert.equal(uncertain.status,504);
+ assert.ok((await uncertain.text()).includes(`name="createToken" value="${token}"`));
+ assert.equal((await post(tasks,create)).status,303);
+ assert.equal((await post(tasks,create)).status,303);
+ assert.equal((await post(tasks,{...create,project:'改动过的内容'})).status,409);
+ assert.equal(creations.size,1);
+ assert.deepEqual(records.get('recCreated').fields,{
+  实际交付:false,剧目:'新建剧目',画风:'真人',镜流编号:'jingliu-1',剧本编号:42,工坊版次:2,
+  开工时间:Date.parse('2026-11-29T16:00:00Z'),交付时间:Date.parse('2026-12-07T16:00:00Z'),
+ });
+ const editor=await (await fetch(tasks+'?edit=recCreated')).text();
+ assert.match(editor,/<input type="date" name="kickoff" value="2026-11-30">/);
+ assert.match(editor,/<input type="date" name="deadline" value="2026-12-08">/);
+ assert.deepEqual(app.taskStore.list(),[]);
+ const delivery=app.origin+'/console/api/projects/jingliu-1/delivery';
+ const [before]=(await (await fetch(delivery)).json()).tasks;
+ assert.equal(before.id,'recCreated');
+ records.get('recCreated').fields.项目组备注='飞书外部编辑';
+ const fields={taskId:before.id,revision:String(before.revision),delivered:'1'};
+ assert.equal((await post(delivery,fields)).status,409);
+ const [latest]=(await (await fetch(delivery)).json()).tasks;
+ const marked=await (await post(delivery,{...fields,revision:String(latest.revision)})).json();
+ assert.equal(marked.task.delivered,true);
+ assert.deepEqual(writes,[{id:'recCreated',fields:{实际交付:true}}]);
+ const mirrored=await (await fetch(tasks)).text();
+ assert.match(mirrored,/<td>飞书外部编辑<\/td><td>新建剧目<\/td><td>是<\/td><td>2026-11-30<\/td><td>2026-12-08<\/td>/);
+ assert.equal((await post(delivery,{...fields,revision:String(marked.task.revision),delivered:'0'})).status,200);
+ assert.equal(records.get('recCreated').fields.实际交付,false);
+ assert.equal(records.get('recPrevious').fields.项目组备注,'视图原值');
+ sourceUnavailable=true;
+ const unavailable=await fetch(tasks);
+ assert.equal(unavailable.status,502);
+ assert.doesNotMatch(await unavailable.text(),/飞书原有任务/);
 });
 
 test('the spend page ranks departments, people and models and draws one bar per day',async()=>{

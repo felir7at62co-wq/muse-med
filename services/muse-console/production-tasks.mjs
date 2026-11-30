@@ -4,17 +4,23 @@ import { DatabaseSync } from 'node:sqlite';
 import { escape } from './html.mjs';
 import { dayStart } from './export.mjs';
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
 const WINDOW_DAYS = 28;
 const BEIJING_OFFSET = 8 * 3_600_000;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const FEISHU_RECORD = /^rec[A-Za-z0-9]{1,128}$/u;
 const ROLE_FIELDS = [['editorId', '编辑'], ['generationId', '生成'], ['assetId', '资产师']];
 const VIEWS = [['timeline', '时间线'], ['table', '表格'], ['board', '排期看板'], ['people', '人手']];
-const SCHEDULES = [['all', '全部'], ['unscheduled', '待排'], ['scheduled', '其他排期'], ['due', '今明到期'], ['past', '交付日期已过']];
+const SCHEDULES = [['all', '全部'], ['unscheduled', '待排'], ['scheduled', '其他排期'], ['due', '今明到期'], ['past', '交付日期已过'], ['delivered', '已交付']];
 const TASK_COLUMNS = `id, revision, project, style, board, copyright, notes, kickoff, deadline,
- editor_id AS editorId, generation_id AS generationId, asset_id AS assetId`;
+ editor_id AS editorId, generation_id AS generationId, asset_id AS assetId, jingliu_project_id AS jingliuProjectId,
+ script_id AS workshopScriptId, workshop_version AS workshopVersion, delivered`;
+
+function validTaskId(id, store) {
+ return (store.feishu ? FEISHU_RECORD : UUID).test(id ?? '');
+}
 
 function fail(status, message) {
  return Object.assign(new Error(message), { status });
@@ -34,6 +40,7 @@ export function openProductionTasks(path) {
  try {
   db.exec('PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE;');
   const { user_version: version } = db.prepare('PRAGMA user_version').get();
+  if (version > SCHEMA_VERSION || version < 0) throw new Error(`Unsupported production tasks schema version: ${version}`);
   if (version === 0) {
    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' LIMIT 1").get()) {
     throw new Error('Production tasks require an empty SQLite database');
@@ -54,24 +61,40 @@ export function openProductionTasks(path) {
     generation_id TEXT NOT NULL,
     asset_id TEXT NOT NULL,
     UNIQUE (project_key, style_key)
-   ) STRICT;
-   PRAGMA user_version = ${SCHEMA_VERSION};`);
-  } else if (version !== SCHEMA_VERSION) {
-   throw new Error(`Unsupported production tasks schema version: ${version}`);
+   ) STRICT;`);
+  }
+  if (version < SCHEMA_VERSION) {
+   // Keep the shared v2 schedule columns readable by the broader production console.
+   db.exec(`
+    ALTER TABLE production_tasks ADD COLUMN team_id TEXT NOT NULL DEFAULT '';
+    ALTER TABLE production_tasks ADD COLUMN alias TEXT NOT NULL DEFAULT '';
+    ALTER TABLE production_tasks ADD COLUMN script_id INTEGER CHECK (script_id BETWEEN 1 AND 9999999999);
+    ALTER TABLE production_tasks ADD COLUMN jingliu_project_id TEXT NOT NULL DEFAULT '';
+    ALTER TABLE production_tasks ADD COLUMN production_week TEXT NOT NULL DEFAULT '';
+    ALTER TABLE production_tasks ADD COLUMN not_for_douyin INTEGER NOT NULL DEFAULT 0 CHECK (not_for_douyin IN (0, 1));
+    ALTER TABLE production_tasks ADD COLUMN delivered INTEGER NOT NULL DEFAULT 0 CHECK (delivered IN (0, 1));
+    ALTER TABLE production_tasks ADD COLUMN workshop_version INTEGER CHECK (workshop_version > 0);
+    PRAGMA user_version = ${SCHEMA_VERSION};`);
   }
   db.exec('COMMIT');
 
   const find = db.prepare(`SELECT ${TASK_COLUMNS} FROM production_tasks WHERE id = ?`);
   const list = db.prepare(`SELECT ${TASK_COLUMNS} FROM production_tasks
    ORDER BY NULLIF(kickoff, '') IS NULL, kickoff, deadline, project_key, style_key, id`);
+  const projectTasks = db.prepare(`SELECT ${TASK_COLUMNS} FROM production_tasks
+   WHERE jingliu_project_id = ? ORDER BY style_key, project_key, id`);
   const insert = db.prepare(`INSERT INTO production_tasks (
    id, revision, project, project_key, style, style_key, board, copyright, notes, kickoff, deadline,
-   editor_id, generation_id, asset_id
-  ) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${TASK_COLUMNS}`);
+   editor_id, generation_id, asset_id, jingliu_project_id, script_id, workshop_version
+  ) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${TASK_COLUMNS}`);
   const update = db.prepare(`UPDATE production_tasks SET
    revision = revision + 1, project = ?, project_key = ?, style = ?, style_key = ?, board = ?, copyright = ?,
-   notes = ?, kickoff = ?, deadline = ?, editor_id = ?, generation_id = ?, asset_id = ?
+   notes = ?, kickoff = ?, deadline = ?, editor_id = ?, generation_id = ?, asset_id = ?,
+   delivered = CASE WHEN jingliu_project_id = ? THEN delivered ELSE 0 END,
+   jingliu_project_id = ?, script_id = ?, workshop_version = ?
    WHERE id = ? AND revision = ? RETURNING ${TASK_COLUMNS}`);
+  const delivery = db.prepare(`UPDATE production_tasks SET revision = revision + (delivered <> ?), delivered = ?
+   WHERE id = ? AND revision = ? AND jingliu_project_id = ? RETURNING ${TASK_COLUMNS}`);
 
   function write(statement, params) {
    try {
@@ -90,11 +113,19 @@ export function openProductionTasks(path) {
   return {
    list: () => list.all(),
    get: id => find.get(id),
-   create: task => write(insert, [randomUUID(), ...values(task)]),
+   projectTasks: projectId => projectTasks.all(projectId),
+   create: task => write(insert, [randomUUID(), ...values(task), task.jingliuProjectId, task.workshopScriptId, task.workshopVersion]),
    update(id, revision, task) {
-    const saved = write(update, [...values(task), id, revision]);
+    const saved = write(update, [...values(task), task.jingliuProjectId, task.jingliuProjectId, task.workshopScriptId, task.workshopVersion, id, revision]);
     if (saved) return saved;
     if (!find.get(id)) throw fail(404, '这条任务已不存在');
+    throw fail(409, '任务已被更新，请打开最新记录再编辑');
+   },
+   setDelivery(projectId, id, revision, delivered) {
+    const value = Number(delivered);
+    const saved = delivery.get(value, value, id, revision, projectId);
+    if (saved) return saved;
+    if (find.get(id)?.jingliuProjectId !== projectId) throw fail(404, '此任务未关联当前项目');
     throw fail(409, '任务已被更新，请打开最新记录再编辑');
    },
    close: () => db.close(),
@@ -133,13 +164,14 @@ function memberList(organization) {
  * @param {object} taskStore Open production task database.
  * @param {URLSearchParams|FormData} form Submitted task fields and optional row identity and revision.
  * @param {object} organization Gateway's administrator directory.
+ * @param {{script?: {id:number,version:number},projectId?:string}} [links] Verified Workshop version for a new task and project association. An empty project ID clears the association.
  * @returns {object} Saved row. Expected validation and concurrency failures carry an HTTP status.
  */
-export function saveProductionTask(taskStore, form, organization) {
+export function saveProductionTask(taskStore, form, organization, links = {}) {
  const id = readText(form, 'id', '任务编号', 36);
  const revisionValue = readText(form, 'revision', '任务版本', 15);
  const revision = Number(revisionValue);
- if (id ? !UUID.test(id) || !/^[1-9]\d*$/.test(revisionValue) || !Number.isSafeInteger(revision) : Boolean(revisionValue)) {
+ if (id ? !validTaskId(id, taskStore) || !/^[1-9]\d*$/.test(revisionValue) || !Number.isSafeInteger(revision) : Boolean(revisionValue)) {
   throw fail(400, '任务版本无效，请刷新后重试');
  }
  const current = id ? taskStore.get(id) : undefined;
@@ -147,13 +179,16 @@ export function saveProductionTask(taskStore, form, organization) {
  if (current && current.revision !== revision) throw fail(409, '任务已被更新，请打开最新记录再编辑');
 
  const task = {
-  project: readText(form, 'project', '剧名', 120, { required: true }),
-  style: readText(form, 'style', '风格', 48, { required: true }),
+  project: readText(form, 'project', '剧名', 200, { required: true }),
+  style: readText(form, 'style', '风格', 48, { required: !taskStore.feishu || taskStore.feishu.requiresStyle }),
   board: readText(form, 'board', '分表', 48),
   copyright: readText(form, 'copyright', '小说版权', 48),
   notes: readText(form, 'notes', '备注', 2000, { multiline: true }),
   kickoff: readText(form, 'kickoff', '开工日期', 10),
   deadline: readText(form, 'deadline', '交付日期', 10),
+  jingliuProjectId: links.projectId ?? current?.jingliuProjectId ?? '',
+  workshopScriptId: current?.workshopScriptId ?? links.script?.id ?? null,
+  workshopVersion: current?.workshopVersion ?? links.script?.version ?? null,
  };
  for (const [field, label] of [['kickoff', '开工日期'], ['deadline', '交付日期']]) {
   if (task[field] && !Number.isFinite(timestamp(task[field]))) throw fail(400, `${label}无效`);
@@ -166,7 +201,7 @@ export function saveProductionTask(taskStore, form, organization) {
   if (value && value !== current?.[field] && !selectable.has(value)) throw fail(400, `${label}须是当前可用的 Muse 账号`);
   task[field] = value;
  }
- return id ? taskStore.update(id, revision, task) : taskStore.create(task);
+ return id ? taskStore.update(id, revision, task) : taskStore.create(task, form.get('createToken'));
 }
 
 function weekStart(day) {
@@ -179,6 +214,7 @@ function shortDay(date) {
 }
 
 function scheduleOf(task, today) {
+ if (task.delivered) return 'delivered';
  if (task.deadline && task.deadline < isoDay(today)) return 'past';
  if (task.deadline && task.deadline <= isoDay(today + DAY)) return 'due';
  return task.kickoff || task.deadline ? 'scheduled' : 'unscheduled';
@@ -198,11 +234,11 @@ function weekLabels(firstDay) {
  });
 }
 
-function formBody({ task, members, closeLink, view }) {
+function formBody({ task, members, closeLink, view, base, feishu }) {
  const updating = Boolean(task.id);
- const input = (label, field, maxlength, required = false) => `<label>${label}
+ const input = (label, field, maxlength, required = false) => feishu&&!feishu.has(field)?'':`<label>${label}
   <input name="${field}" value="${escape(task[field])}" maxlength="${maxlength}"${required ? ' required' : ''}></label>`;
- const dateInput = (label, field) => `<label>${label}<input type="date" name="${field}" value="${escape(task[field])}"></label>`;
+ const dateInput = (label, field) => feishu&&!feishu.has(field)?'':`<label>${label}<input type="date" name="${field}" value="${escape(task[field])}"></label>`;
  const selectMember = ([field, label]) => {
   const assigned = task[field];
   const available = members.filter(member => !member.disabled);
@@ -217,13 +253,21 @@ function formBody({ task, members, closeLink, view }) {
   <form method="post" action="${closeLink}">
    <input type="hidden" name="view" value="${view}">
    ${updating ? `<input type="hidden" name="id" value="${escape(task.id)}"><input type="hidden" name="revision" value="${escape(task.revision)}">` : ''}
+   ${feishu&&!updating?`<input type="hidden" name="createToken" value="${escape(task.createToken)}">`:''}
+   ${task.workshopScriptId && task.workshopVersion ? `
+    ${updating ? '' : `<input type="hidden" name="workshopScriptId" value="${escape(task.workshopScriptId)}">
+     <input type="hidden" name="workshopVersion" value="${escape(task.workshopVersion)}">`}
+    <a class="note" href="${escape(base + '/scripts?' + new URLSearchParams({id: task.workshopScriptId, version: task.workshopVersion}))}">工坊稿件 V${escape(task.workshopVersion)}</a>` : ''}
    <div class="task-fields">
-    ${input('剧名', 'project', 120, true)}${input('风格', 'style', 48, true)}
+    ${input('剧名', 'project', 200, true)}${input('风格', 'style', 48, !feishu || feishu.requiresStyle)}
+    ${input('镜流项目 ID', 'jingliuProjectId', 32)}
     ${input('分表', 'board', 48)}${input('小说版权', 'copyright', 48)}
     ${dateInput('开工日期', 'kickoff')}${dateInput('交付日期', 'deadline')}
-    ${ROLE_FIELDS.map(selectMember).join('')}
-    <label class="task-notes">备注<textarea name="notes" maxlength="2000" rows="3">${escape(task.notes)}</textarea></label>
+    ${feishu?'':ROLE_FIELDS.map(selectMember).join('')}
+    ${!feishu||feishu.has('notes')?`<label class="task-notes">备注<textarea name="notes" maxlength="2000" rows="3">${escape(task.notes)}</textarea></label>`:''}
    </div>
+   ${task.jingliuProjectId ? `<a class="note" href="${escape(base + '/projects?' + new URLSearchParams({project: task.jingliuProjectId}))}">打开关联项目</a>` : ''}
+   ${task.delivered ? '<p class="note">已交付</p>' : ''}
    <button class="btn task-primary" type="submit">${updating ? '保存任务' : '创建任务'}</button>
   </form>
  </section>`;
@@ -237,7 +281,7 @@ function taskTable(rows, taskLink, memberName, today) {
   <tbody>${rows.map(row => `<tr><th scope="row"><a href="${taskLink(row.id)}">${escape(row.project)}</a>
    ${row.notes ? `<small class="task-details">${escape(row.notes)}</small>` : ''}</th>
    <td>${escape(row.style)}</td><td>${escape(row.board || '—')}</td><td>${escape(row.copyright || '—')}</td>
-   <td>${escape(row.kickoff || '—')}</td><td class="task-${scheduleOf(row, today)}">${escape(row.deadline || '—')}</td>${names(row)}</tr>`).join('')}</tbody>
+   <td>${escape(row.kickoff || '—')}</td><td class="task-${scheduleOf(row, today)}">${escape(row.deadline || '—')}${row.delivered ? ' · 已交付' : ''}</td>${names(row)}</tr>`).join('')}</tbody>
  </table></div>`;
 }
 
@@ -250,6 +294,7 @@ function timeline(rows, taskLink, firstDay, today) {
  }).join('');
  const weeks = weekLabels(firstDay).map(label => `<span>${label}</span>`).join('');
  function lane(task) {
+  if (task.delivered) return '<span class="task-slot-note">已交付</span>';
   const { start, end } = taskDates(task);
   if (!Number.isFinite(start)) return '<span class="task-slot-note">待排</span>';
   if (end < firstDay || start > lastDay) return '<span class="task-slot-note">排期在当前日期范围外</span>';
@@ -303,6 +348,7 @@ function peopleSchedule(rows, members, taskLink, firstDay, today) {
  const missing = [];
 
  for (const row of rows) {
+  if (row.delivered) continue;
   const { start, end } = taskDates(row);
   if (!(start <= lastDay && end >= firstDay)) continue;
   const from = (Math.max(start, firstDay) - firstDay) / DAY;
@@ -371,10 +417,10 @@ export function productionTaskView(value) {
 
 /**
  * Render the task list and editor from real schedule records and gateway accounts.
- * @param {object} page Console base path, optional task store, gateway directory, request URL, current time and optional form error.
+ * @param {object} page Console base path, optional task store, gateway directory, request URL, current time, optional form error, and prefilled draft.
  * @returns {string} HTML for the console's main region.
  */
-export function productionTasksBody({ base, taskStore, organization, url, now = Date.now(), error, form }) {
+export function productionTasksBody({ base, taskStore, organization, url, now = Date.now(), error, form, draft }) {
  const path = base + '/tasks';
  const heading = '<h1>任务表</h1>';
  if (!taskStore) return `<header class="head">${heading}</header><p class="note" role="status">任务表暂不可用</p>`;
@@ -395,14 +441,15 @@ export function productionTasksBody({ base, taskStore, organization, url, now = 
  };
  const edit = params.get('edit') || form?.get('id');
  const source = params.get('newStyle');
- const current = UUID.test(edit ?? '') ? taskStore.get(edit) : undefined;
- const from = UUID.test(source ?? '') ? taskStore.get(source) : undefined;
+ const current = validTaskId(edit,taskStore) ? taskStore.get(edit) : undefined;
+ const from = validTaskId(source,taskStore) ? taskStore.get(source) : undefined;
  const closeLink = href();
  const taskLink = id => href({ edit: id }, '#task-editor');
  const members = memberList(organization);
  const labels = new Map(members.map(member => [member.id, member.name || member.username]));
  const memberName = id => id ? labels.get(id) || '账号不可用' : '—';
  const rows = taskStore.list();
+ const feishu=taskStore.feishu;
  const boards = [...new Set(rows.map(row => row.board).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
  const matching = rows.filter(row => (!board || row.board === board) && (!q ||
   [row.project, row.style, row.notes, ...ROLE_FIELDS.map(([field]) => memberName(row[field]))].some(value => key(value).includes(key(q)))));
@@ -412,16 +459,33 @@ export function productionTasksBody({ base, taskStore, organization, url, now = 
  const selected = stage === 'all' ? matching : matching.filter(row => scheduleOf(row, today) === stage);
  let editor = '';
  if (current || from || params.get('new') === '1' || form && !edit) {
-  const task = { ...from && { project: from.project, board: from.board, copyright: from.copyright }, ...current, retained: current };
+  const task = { ...draft, ...from && { project: from.project, board: from.board, copyright: from.copyright }, ...current, retained: current };
+  if(feishu&&!current)task.createToken=form?.get('createToken')??feishu.newToken();
   if (form && (!current || current.revision === Number(form.get('revision')))) {
-   for (const field of ['project', 'style', 'board', 'copyright', 'notes', 'kickoff', 'deadline', ...ROLE_FIELDS.map(([name]) => name)]) {
+   for (const field of ['project', 'style', 'board', 'copyright', 'notes', 'kickoff', 'deadline', 'jingliuProjectId', ...ROLE_FIELDS.map(([name]) => name)]) {
     const value = form.get(field);
     if (typeof value === 'string') task[field] = value;
    }
   }
-  editor = formBody({ task, members, closeLink, view });
+  editor = formBody({ task, members, closeLink, view, base, feishu });
  }
  const message = error ? typeof error === 'string' ? error : error.message : '';
+ if(feishu){
+  const headers=feishu.columns.map(column=>`<th scope="col">${escape(column.name)}</th>`).join('');
+  const records=rows.map(row=>`<tr>${row.display.map(cell=>`<td>${escape(cell.value)}</td>`).join('')}
+   <td><a href="${taskLink(row.id)}" aria-label="编辑 ${escape(row.project)}">编辑</a></td></tr>`).join('');
+  return `<header class="head">${heading}<span class="sp"></span>
+   <a class="btn" href="${escape(path)}">刷新</a><a class="btn" href="${escape(feishu.url)}" target="_blank" rel="noopener noreferrer">打开飞书视图</a>
+   <a class="btn task-primary" href="${href({new:'1'},'#task-editor')}">新建</a></header>
+   ${message?`<p class="card task-alert" role="alert">${escape(message)}</p>`:''}${editor}
+   <section${editor?'':` data-feishu-task-refresh="${feishu.refreshMs}" data-feishu-task-path="${escape(path)}"`}>
+    <p class="note" data-feishu-task-status role="status" hidden></p>
+    <div data-feishu-task-content><div class="card tw"><table class="task-table"><caption>${escape(feishu.name)}</caption>
+     <thead><tr>${headers}<th scope="col">操作</th></tr></thead><tbody>${records}</tbody></table></div>
+     ${rows.length?'':'<p class="note">当前飞书视图没有记录。</p>'}
+    </div>
+   </section>`;
+ }
  const stats = SCHEDULES.map(([name, label]) => `<a class="stat" href="${href({ stage: stage === name ? 'all' : name })}"
   ${stage === name ? 'aria-current="true"' : ''}><span class="sl">${label}</span><span class="sv task-${name}">${counts[name]}</span></a>`).join('');
  const views = {
@@ -451,8 +515,7 @@ export function productionTasksBody({ base, taskStore, organization, url, now = 
    <a class="btn" href="${href({ week: isoDay(firstDay + WINDOW_DAYS * DAY) })}">后四周</a>${week ? `<a class="btn" href="${href({ week: '' })}">回到本周</a>` : ''}</nav>` : ''}
   ${selected.length ? views[view]()
    : `<section class="card task-empty"><h2>${rows.length ? '没有匹配的任务' : '还没有排期任务'}</h2>
-     <p class="note">${rows.length ? '调整筛选后再试。' : '添加剧名和风格，再安排日期与制作人员。'}</p></section>`}
-  <p class="note">排期和人员来自本任务表。剧本、资产和出片进度待接入。</p>`;
+     <p class="note">${rows.length ? '调整筛选后再试。' : '添加剧名和风格，再安排日期与制作人员。'}</p></section>`}`;
 }
 
 /** Scoped presentation for the task editor and schedule views. */
@@ -465,8 +528,9 @@ export const productionTasksStyle = `
 .task-fields input,.task-fields select,.task-fields textarea,.task-filter input{width:100%;max-width:none;min-width:0;box-sizing:border-box;padding:7px 10px;border:.5px solid var(--line2);border-radius:9px;background:var(--card);color:var(--ink);font:inherit}
 .task-fields input,.task-filter input{min-height:34px}.task-fields textarea{resize:vertical}
 .task-primary{background:var(--accent);color:#fff}.task-primary:hover{background:color-mix(in srgb,var(--accent) 88%,#000);color:white}
-.task-stats{grid-template-columns:repeat(5,minmax(0,1fr))}.task-stats .stat[aria-current]{box-shadow:inset 0 -2px var(--accent)}
+.task-stats{grid-template-columns:repeat(6,minmax(0,1fr))}.task-stats .stat[aria-current]{box-shadow:inset 0 -2px var(--accent)}
 .task-stats .task-past,.task-table .task-past{color:var(--danger)}.task-stats .task-due,.task-table .task-due{color:var(--amber)}
+.task-stats .task-delivered,.task-table .task-delivered{color:var(--green)}
 .task-empty{padding:24px}.task-alert{padding:12px 16px;margin:0;color:var(--danger)}
 .task-weeks{gap:12px}.task-weeks strong{font-weight:500}
 .task-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -512,5 +576,5 @@ export const productionTasksStyle = `
 .task-person-today .task-load{border-color:var(--accent)}
 .task-shortages{padding:12px}.task-shortages ul{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
 .task-shortages a{padding:8px;border-radius:6px;background:var(--hover)}
-@media(max-width:760px){.task-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.stats.task-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.task-stats .stat:first-child{grid-column:1/-1}.task-calendar-line{grid-template-columns:130px minmax(0,1fr)}}
+@media(max-width:760px){.task-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.stats.task-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.task-calendar-line{grid-template-columns:130px minmax(0,1fr)}}
 @media(max-width:420px){.task-fields{grid-template-columns:minmax(0,1fr)}}`;
