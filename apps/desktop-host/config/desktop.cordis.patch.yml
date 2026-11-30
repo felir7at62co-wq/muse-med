@@ -271,7 +271,9 @@
           backoff: { initialDelayMs: 2000, maxDelayMs: 60000 }
         remoteAccess: true
         # When a Bot fails, its newest 20 tool calls go to failure-traces/ in the Session folder (redacted, no message
-        # text), the failure text names the last 5 calls, and each Session keeps 20 traces for at most 14 days.
+        # text), the failure text names the last 5 calls, and each Session keeps 20 traces for at most 14 days. Every
+        # 5 seconds the running tool calls and memory go to muse-account/exit-traces/, so an exit Muse cannot report
+        # itself (killed for memory, a crash) leaves an exit trace at the next start.
         failureTrace:
           calls: 20
           summaryCalls: 5

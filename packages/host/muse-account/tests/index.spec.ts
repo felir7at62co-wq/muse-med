@@ -148,7 +148,7 @@ it('applies the configured retry policy to account model routes', async () => {
 it('keeps failure traces off by default and, when configured, masks the stored sign-in token in written traces', async () => {
   expect(Config({ baseUrl }).failureTrace).toBe(false)
   expect(Config({ baseUrl, failureTrace: {} }).failureTrace)
-    .toEqual({ calls: 20, summaryCalls: 5, argumentChars: 160, maxFiles: 20, maxAgeDays: 14 })
+    .toEqual({ calls: 20, summaryCalls: 5, argumentChars: 160, maxFiles: 20, maxAgeDays: 14, exitSampleMs: 5000 })
   for (const failureTrace of [{ calls: 0 }, { maxFiles: 0 }, { maxAgeDays: 0 }, { maxAgeDays: 1.5 }]) {
     expect(() => Config({ baseUrl, failureTrace })).toThrow()
   }
@@ -162,7 +162,7 @@ it('keeps failure traces off by default and, when configured, masks the stored s
   ctx.provide('sessionPersistence', {
     stat: async (id: SessionId) => ({ location: { kind: 'jsonl', path: join(root, String(id), 'session.v4.jsonl') } }),
   } as never)
-  await apply(ctx, Config({ baseUrl, accountHome: home, failureTrace: {} }))
+  await apply(ctx, Config({ baseUrl, accountHome: home, failureTrace: { exitSampleMs: 50 } }))
   const session = ctx.sessions.create(SessionId('traced'), { meta: { cwd: home } })
   session.append('tool/call', { turn: 1, step: 1, callId: ToolCallId('read-1'), name: 'read', arguments: JSON.stringify({ path: `cat ${token}` }) })
   const agent = { id: session.id, session, status: 'idle', ctx } as Partial<Agent> as Agent
@@ -172,6 +172,12 @@ it('keeps failure traces off by default and, when configured, masks the stored s
     const [name] = await readdir(folder)
     const trace = JSON.parse(await readFile(join(folder, name!), 'utf8')) as { calls: { arguments: string }[] }
     expect(trace.calls.map(call => call.arguments)).toEqual(['path=cat [redacted secret]'])
+  })
+  // The running call is also in the exit trace's running file of the account home, masked the same way.
+  const running = join(home, 'exit-traces', `running-p${process.pid}.json`)
+  await vi.waitFor(async () => {
+    expect(JSON.parse(await readFile(running, 'utf8'))).toMatchObject({ pid: process.pid,
+      running: [{ sessionId: 'traced', callId: 'read-1', name: 'read', arguments: 'path=cat [redacted secret]' }] })
   })
   // Without the sign-in mask the trace keeps the pattern redaction and the client line.
   const unmasked = await fixture()

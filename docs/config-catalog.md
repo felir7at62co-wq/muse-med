@@ -3254,7 +3254,7 @@ export interface Config {
   readonly remoteReconnectMaxIntervalMs: number
   /**
    * Write a trace of the newest tool calls into the Session folder when an Agent fails, and name the last few calls in
-   * the failure text the client receives; `false` turns both off.
+   * the failure text the client receives; keep exit traces in `exit-traces` of the account home; `false` turns all off.
    */
   readonly failureTrace: false | FailureTraceConfig
 }
@@ -3271,6 +3271,12 @@ export interface FailureTraceConfig {
   readonly maxFiles: number
   /** Days a trace file is kept; older ones are deleted after each write. */
   readonly maxAgeDays: number
+  /**
+   * Interval of the exit trace's running file, in milliseconds: the tool calls running in every Session and the memory
+   * reading, which the next start turns into an exit trace when this process ended without a clean shutdown. Zero
+   * turns exit traces and the fatal error report off. The exit trace folder keeps `maxFiles` traces for `maxAgeDays`.
+   */
+  readonly exitSampleMs: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-muse-account -->
@@ -6379,7 +6385,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-video-inspect`
 
 - `inject`: `tools` · `fs` · `subprocess` · `attachments` · `sandboxPolicy`
-- `source`: [`packages/perception/tool-video-inspect/src/index.ts:45`](../packages/perception/tool-video-inspect/src/index.ts)
+- `source`: [`packages/perception/tool-video-inspect/src/index.ts:46`](../packages/perception/tool-video-inspect/src/index.ts)
 
 ```ts config-catalog
 /** Deployment-resolved media executables and inspection bounds. */
@@ -6454,9 +6460,17 @@ export interface Config {
   maxFrameBytes: number
   /**
    * Largest simultaneous inspection count, shared by every Session and video tool of this plugin instance. Zero sizes
-   * the pool by the host: a quarter of its CPU threads, from 2 to 8.
+   * the pool by the host: a quarter of its CPU threads, from 2 to 8, and no more than one per 2 GiB of memory.
    */
   maxConcurrent: number
+  /**
+   * Largest share of the Host process's JavaScript heap limit in use at which an inspection still starts; above it the
+   * call is refused with the numbers instead of decoding more frames. The limits are read for the whole process, so
+   * they also hold across plugin instances of other Agents. Zero turns the check off.
+   */
+  maxHeapRatio: number
+  /** Largest share of the memory available to the process resident at which an inspection still starts; zero turns the check off. */
+  maxMemoryRatio: number
   /**
    * Longest wait for a free inspection slot, in milliseconds; callers are served in arrival order and are told their
    * place in the queue and the estimated wait when the time runs out. Zero fails at once when every slot is busy.

@@ -16,6 +16,7 @@ import { ADAPTIVE_PLAN_SCHEMA, SAMPLING_ADVICE, adaptivePlan, sceneTimecodes, ty
 import { withActivityReports } from './activity.ts'
 import { probeVideo, runMedia, type VideoMetadata } from './media.ts'
 import { SlotScheduler } from './slots.ts'
+import { hostSlotCount, memoryShortage, readMemory } from './memory.ts'
 import { installVideoEvidence } from './evidence.ts'
 import { applyContactSheets } from './contact.ts'
 import { applyImageContactSheet } from './image-contact.ts'
@@ -113,9 +114,17 @@ export interface Config {
   maxFrameBytes: number
   /**
    * Largest simultaneous inspection count, shared by every Session and video tool of this plugin instance. Zero sizes
-   * the pool by the host: a quarter of its CPU threads, from 2 to 8.
+   * the pool by the host: a quarter of its CPU threads, from 2 to 8, and no more than one per 2 GiB of memory.
    */
   maxConcurrent: number
+  /**
+   * Largest share of the Host process's JavaScript heap limit in use at which an inspection still starts; above it the
+   * call is refused with the numbers instead of decoding more frames. The limits are read for the whole process, so
+   * they also hold across plugin instances of other Agents. Zero turns the check off.
+   */
+  maxHeapRatio: number
+  /** Largest share of the memory available to the process resident at which an inspection still starts; zero turns the check off. */
+  maxMemoryRatio: number
   /**
    * Longest wait for a free inspection slot, in milliseconds; callers are served in arrival order and are told their
    * place in the queue and the estimated wait when the time runs out. Zero fails at once when every slot is busy.
@@ -269,6 +278,8 @@ export const Config: Schema<Partial<Config>, Config> = Schema.object({
   frameJpegQuality: Schema.number().step(1).min(1).max(31).default(2),
   maxFrameBytes: Schema.number().step(1).min(1024).max(32 * 1024 * 1024).default(4 * 1024 * 1024),
   maxConcurrent: Schema.number().step(1).min(0).max(16).default(0),
+  maxHeapRatio: Schema.number().min(0).max(1).default(0.8),
+  maxMemoryRatio: Schema.number().min(0).max(1).default(0.7),
   slotWaitMs: Schema.number().step(1).min(0).max(3_600_000).default(120_000),
   slotStaleMs: Schema.number().step(1).min(10_000).max(3_600_000).default(600_000),
   slotTicketMs: Schema.number().step(1).min(0).max(3_600_000).default(180_000),
@@ -424,10 +435,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const dramas = prep !== undefined && config.requireCompleteReview ? new DramaReadAhead(ctx, config, prep) : undefined
   let disposed = false
   const active = new Map<AbortController, Promise<void>>()
-  const hostSlots = Math.min(8, Math.max(2, Math.floor(availableParallelism() / 4)))
-  const slots = new SlotScheduler({ limit: config.maxConcurrent === 0 ? hostSlots : config.maxConcurrent,
+  const limit = config.maxConcurrent === 0 ? hostSlotCount(availableParallelism(), readMemory().total) : config.maxConcurrent
+  const slots = new SlotScheduler({ limit,
     waitMs: config.slotWaitMs, staleMs: config.slotStaleMs, ticketMs: config.slotTicketMs,
-    warn: (message) => { ctx.logger.warn(message) } })
+    warn: (message) => { ctx.logger.warn(message) },
+    shortage: () => memoryShortage(readMemory(), config) })
   slots.start()
   ctx.on('session/disposed', (session) => { slots.endSession(session.id) })
   ctx.effect(() => async () => {

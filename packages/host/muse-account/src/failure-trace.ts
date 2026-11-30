@@ -17,6 +17,8 @@ import { HarnessError, LlmError } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
+import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
+import { mountExitTrace } from './exit-trace.ts'
 import { maskSecrets, redactDiagnosticText, SECRET_NAME } from './secret-redaction.ts'
 
 /** Folder inside the Session folder that holds the trace files. */
@@ -40,6 +42,12 @@ export interface FailureTraceConfig {
   readonly maxFiles: number
   /** Days a trace file is kept; older ones are deleted after each write. */
   readonly maxAgeDays: number
+  /**
+   * Interval of the exit trace's running file, in milliseconds: the tool calls running in every Session and the memory
+   * reading, which the next start turns into an exit trace when this process ended without a clean shutdown. Zero
+   * turns exit traces and the fatal error report off. The exit trace folder keeps `maxFiles` traces for `maxAgeDays`.
+   */
+  readonly exitSampleMs: number
 }
 
 /** Validate trace bounds and retention at load. */
@@ -49,6 +57,7 @@ export const FailureTraceConfig: Schema<Partial<FailureTraceConfig>, FailureTrac
   argumentChars: Schema.natural().min(20).max(2_000).default(160),
   maxFiles: Schema.natural().min(1).max(1_000).default(20),
   maxAgeDays: Schema.natural().min(1).max(3_650).default(14),
+  exitSampleMs: Schema.natural().max(600_000).default(5_000),
 })
 
 /** Loader config of the stand-alone plugin: the same bounds and retention. */
@@ -222,6 +231,8 @@ export async function pruneFailureTraces(folder: string, config: Pick<FailureTra
 export interface FailureTraceOptions {
   /** Reader of the secret values this Host knows; each is masked in argument summaries before a file is written. */
   readonly secrets?: () => Promise<readonly string[]>
+  /** Absolute folder of exit traces; omitted, no exit trace is kept. */
+  readonly exitFolder?: string
 }
 
 /**
@@ -283,6 +294,12 @@ export async function mountFailureTrace(ctx: Context, config: FailureTraceConfig
     void task.finally(() => { writes.delete(task) })
   })
 
+  if (config.exitSampleMs > 0 && options.exitFolder !== undefined) {
+    await mountExitTrace(ctx, { folder: options.exitFolder, sampleMs: config.exitSampleMs, argumentChars: config.argumentChars,
+      maxFiles: config.maxFiles, maxAgeDays: config.maxAgeDays, summarize: summarizeArguments,
+      ...options.secrets === undefined ? {} : { secrets: options.secrets } })
+  }
+
   if (config.summaryCalls > 0) {
     ctx.on('api-session/error-message', ({ agent }, next) => {
       const text = next()
@@ -297,12 +314,16 @@ export const name = 'muse-failure-trace'
 /** The call projection and the Session store; Session storage is read at each failure. */
 export const inject = ['sessionProjections', 'sessions']
 
+/** Exit trace folder of a Host whose account home is `accountHome`. */
+export const EXIT_TRACE_FOLDER = 'exit-traces'
+
 /**
- * Mount failure traces without Host secret values; argument summaries keep the pattern redaction only.
+ * Mount failure traces without Host secret values; argument summaries keep the pattern redaction only. Exit traces go
+ * to `exit-traces` in the default Muse account home.
  * @param ctx - Host context.
  * @param config - Validated bounds and retention.
  * @returns Completion after the call projection is registered.
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
-  await mountFailureTrace(ctx, config)
+  await mountFailureTrace(ctx, config, { exitFolder: dshHomePath('muse-account', EXIT_TRACE_FOLDER) })
 }
