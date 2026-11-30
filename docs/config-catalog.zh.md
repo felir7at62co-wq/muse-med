@@ -5142,7 +5142,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-audio-transcribe`
 
 - `inject`: `tools` · `museAccount`
-- `source`: [`packages/drama/tool-audio-transcribe/src/index.ts:33`](../packages/drama/tool-audio-transcribe/src/index.ts)
+- `source`: [`packages/drama/tool-audio-transcribe/src/index.ts:34`](../packages/drama/tool-audio-transcribe/src/index.ts)
 
 ```ts config-catalog
 /** Deployment media executables and bounded local staging. */
@@ -5466,7 +5466,7 @@ export interface DeliverySubtitleVisual {
 ## `@deepseek-ai/dsh-tool-episode-subtitles`
 
 - `inject`: `tools` · `museAccount` · `subprocess` · `systemPrompt`
-- `source`: [`packages/drama/tool-episode-subtitles/src/index.ts:23`](../packages/drama/tool-episode-subtitles/src/index.ts)
+- `source`: [`packages/drama/tool-episode-subtitles/src/index.ts:24`](../packages/drama/tool-episode-subtitles/src/index.ts)
 
 ```ts config-catalog
 /** Deployment settings; Desktop passes its bundled runtime and media executables. Omitted limits take the schema defaults. */
@@ -5657,7 +5657,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-jobs`
 
 - `inject`: `tools` · `jobs` · `systemPrompt`
-- `source`: [`packages/jobs/tool-jobs/src/index.ts:49`](../packages/jobs/tool-jobs/src/index.ts)
+- `source`: [`packages/jobs/tool-jobs/src/index.ts:50`](../packages/jobs/tool-jobs/src/index.ts)
 
 ```ts config-catalog
 /** Configures bounded `job_output` waits and completion-notice delivery. */
@@ -5701,7 +5701,7 @@ export type CompletionDelivery = 'quiet' | 'wakeup'
 ## `@deepseek-ai/dsh-tool-jubian`
 
 - `inject`: `tools` · `credentials`
-- `source`: [`packages/jubian/tool-jubian/src/index.ts:101`](../packages/jubian/tool-jubian/src/index.ts)
+- `source`: [`packages/jubian/tool-jubian/src/index.ts:102`](../packages/jubian/tool-jubian/src/index.ts)
 
 ```ts config-catalog
 /** Where the tool row keeps its ledger and which origin it calls. */
