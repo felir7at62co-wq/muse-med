@@ -27,23 +27,36 @@ if [ -n "${MUSE_ORIGIN:-}" ]; then export EXPO_PUBLIC_MUSE_ORIGIN="$MUSE_ORIGIN"
 
 node "$here/scripts/sync-ds-bot.mjs" --check
 cd "$here/mobile"
-npx expo prebuild -p android --clean --no-install
+# MUSE_SKIP_PREBUILD=1 keeps the android/ project of the last build, so a rerun after a failed
+# download keeps the native compile work already done.
+if [ "${MUSE_SKIP_PREBUILD:-}" != 1 ] || [ ! -d android ]; then
+  npx expo prebuild -p android --clean --no-install
+fi
 cd android
 # Repository connections from China drop now and then (a TLS handshake cut short); Gradle
 # retries each download instead of failing the build. MUSE_GRADLE_PROXY=host:port sends the
 # repositories through that HTTP proxy (the same official sources), except Google's, which
 # answer fast and steadily without one.
-proxy=""
+# The settings go into the generated project's gradle.properties: Gradle forks the build into
+# its own process, which does not see -D options given to the wrapper.
+sed -i '' '/^systemProp\./d' gradle.properties
+cat >> gradle.properties <<PROPS
+systemProp.org.gradle.internal.http.connectionTimeout=60000
+systemProp.org.gradle.internal.http.socketTimeout=120000
+systemProp.org.gradle.internal.repository.max.retries=10
+systemProp.org.gradle.internal.repository.initial.backoff=2000
+PROPS
 if [ -n "${MUSE_GRADLE_PROXY:-}" ]; then
   host=${MUSE_GRADLE_PROXY%:*}; port=${MUSE_GRADLE_PROXY##*:}
-  direct='dl.google.com|*.google.com|*.googleapis.com|localhost|127.0.0.1'
-  proxy="-Dhttps.proxyHost=$host -Dhttps.proxyPort=$port -Dhttp.proxyHost=$host -Dhttp.proxyPort=$port -Dhttp.nonProxyHosts=$direct"
+  cat >> gradle.properties <<PROPS
+systemProp.https.proxyHost=$host
+systemProp.https.proxyPort=$port
+systemProp.http.proxyHost=$host
+systemProp.http.proxyPort=$port
+systemProp.http.nonProxyHosts=dl.google.com|*.google.com|*.googleapis.com|localhost|127.0.0.1
+PROPS
 fi
-# shellcheck disable=SC2086 # $proxy is a list of separate options
-./gradlew --no-daemon -Dorg.gradle.workers.max=2 \
-  -Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=120000 \
-  -Dorg.gradle.internal.repository.max.retries=10 -Dorg.gradle.internal.repository.initial.backoff=2000 \
-  $proxy assembleRelease
+./gradlew --no-daemon -Dorg.gradle.workers.max=2 assembleRelease
 
 version=$(node -p "require('$here/mobile/package.json').version")
 kind=test
