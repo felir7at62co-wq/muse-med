@@ -1898,7 +1898,9 @@ export async function mediaMethod(args: MethodArgs, signal?: AbortSignal): Promi
   const kind = need(args.media_kind)
   const source = need(args.media_url)
   const requested = resolve(need(args.output_path))
-  if (args.resume === true) return await resumeMediaDownload(source, kind, requested, signal)
+  // Videos keep a tool-issued download receipt by default: formal source review accepts only that evidence,
+  // and an agent cannot reconstruct it afterwards. Explicit resume:false keeps the plain overwrite path.
+  if (args.resume ?? kind === 'video') return await resumeMediaDownload(source, kind, requested, signal)
   const downloaded = await downloadMedia(source, { kind, ...(signal ? { signal } : {}) })
   const target = downloadedMediaPath(requested, downloaded.media_type)
   await mkdir(dirname(target), { recursive: true })
