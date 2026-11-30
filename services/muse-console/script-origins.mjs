@@ -13,6 +13,7 @@
  * - The data station's work for a script's drama (heat, the platform page, 题材) is applied by `applyStationWork`.
  */
 import {setOrigin,CHOICES} from './scripts.mjs';
+import {guessSegment} from './segments.mjs';
 
 export {CHOICES};
 
@@ -24,7 +25,14 @@ export const TAG_KIND_LABELS={genre:'题材',audience:'受众',custom:'标签'};
 export const CHOICE_KINDS=Object.freeze(Object.keys(CHOICES));
 /** Chinese name of each choice kind. */
 export const CHOICE_LABELS=Object.freeze({release:'上线平台',license:'授权'});
-const ALL_KINDS=[...TAG_KINDS,...CHOICE_KINDS];
+/**
+ * 受众分组 (segments.mjs): one group id or none. Unlike the choice kinds the system guesses it, from the title and tags,
+ * until a person or a hand-in sets it; its ids come from the segments file, so any short value is stored.
+ */
+export const SEGMENT_KIND='segment';
+/** Chinese name of the segment kind. */
+export const SEGMENT_LABEL='受众分组';
+const ALL_KINDS=[...TAG_KINDS,...CHOICE_KINDS,SEGMENT_KIND];
 /**
  * The Chinese name of one stored value: a choice code's label, or the value itself for the free kinds.
  * @param {string} kind Tag or choice kind.
@@ -93,16 +101,24 @@ export function guessAudience(platform,tags=[]){
 }
 
 /**
- * Guess 受众 for every script whose platform is known (the data station adds 题材 when its work is read).
+ * Guess 受众 for every script whose platform is known (the data station adds 题材 when its work is read), and with
+ * `segments` each script's 受众分组.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
  * @param {number} now Time.
+ * @param {ReturnType<import('./segments.mjs').loadSegments>|null} [segments] Audience groups; null leaves 受众分组 alone.
  * @returns {number} Scripts whose tags changed.
  */
-export function guessAll(db,now){
+export function guessAll(db,now,segments=null){
  let changed=0;
- for(const row of db.prepare('SELECT s.id,COALESCE(o.drama_platform,s.platform) platform FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id').all()){
+ for(const row of db.prepare('SELECT s.id,s.title,COALESCE(o.drama_platform,s.platform) platform,o.drama_title FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id').all()){
   const audience=guessAudience(row.platform);
   if(audience.length&&systemGuess(db,{id:row.id,tags:{audience},now}))changed++;
+  // 受众分组 from the titles and the script's 题材, 受众 and custom tags; a Hongguo work's own tags join in when its page reads the station.
+  if(segments){
+   const tags=db.prepare("SELECT value FROM script_tags WHERE script_id=? AND kind IN ('genre','audience','custom')").all(row.id).map(item=>item.value);
+   const guess=guessSegment(segments,{title:[row.title,row.drama_title].filter(Boolean).join(' '),tags});
+   if(guess&&systemGuess(db,{id:row.id,tags:{[SEGMENT_KIND]:[guess.segment]},now}))changed++;
+  }
  }
  return changed;
 }
@@ -159,6 +175,11 @@ const scriptExists=(db,id)=>{if(!db.prepare('SELECT 1 FROM scripts WHERE id=?').
 const kindOk=kind=>{if(!ALL_KINDS.includes(kind))throw fail('invalid_kind');};
 // A choice kind takes no value or one of its codes; the free kinds take cleaned tags.
 function cleanFor(kind,values){
+ if(kind===SEGMENT_KIND){
+  const list=Array.isArray(values)?values.filter(value=>value!==''&&value!==null):values===null||values===undefined||values===''?[]:[values];
+  if(list.length>1||list.some(value=>typeof value!=='string'||!/^\S{1,20}$/.test(value)))throw fail('invalid_segment');
+  return list;
+ }
  if(!CHOICES[kind])return cleanValues(values);
  const list=Array.isArray(values)?values.filter(value=>value!==''&&value!==null):values===null||values===undefined||values===''?[]:[values];
  if(list.length>1||list.some(value=>!Object.hasOwn(CHOICES[kind],value)))throw fail('invalid_choice');
@@ -173,6 +194,17 @@ function cleanFor(kind,values){
  */
 export function choicesOf(db,id){
  return Object.fromEntries(CHOICE_KINDS.map(kind=>[kind,valuesOf(db,id,kind)[0]??null]));
+}
+
+/**
+ * A script's 受众分组 and who set it.
+ * @param {import('node:sqlite').DatabaseSync} db Console state database.
+ * @param {number} id Script.
+ * @returns {{segment:string|null,by:'system'|'person'|null}} The group id, and whether the system guessed it or a person (or a hand-in) set it.
+ */
+export function segmentOf(db,id){
+ const row=db.prepare('SELECT value,by FROM script_tags WHERE script_id=? AND kind=?').get(id,SEGMENT_KIND);
+ return row?{segment:row.value,by:row.by===SYSTEM?'system':'person'}:{segment:null,by:null};
 }
 
 /**
@@ -213,9 +245,9 @@ export function handInTags(db,{id,tags,actor,now}){
 export function systemGuess(db,{id,tags,now}){
  let changed=false;
  for(const [kind,values] of Object.entries(tags)){
-  if(!TAG_KINDS.includes(kind)||kind==='custom'||isLocked(db,id,kind))continue;
+  if(!(TAG_KINDS.includes(kind)||kind===SEGMENT_KIND)||kind==='custom'||isLocked(db,id,kind))continue;
   if(db.prepare('SELECT 1 FROM script_tags WHERE script_id=? AND kind=? AND by<>?').get(id,kind,SYSTEM))continue;
-  let clean;try{clean=cleanValues(values).slice(0,6);}catch{continue;}
+  let clean;try{clean=kind===SEGMENT_KIND?cleanFor(kind,values):cleanValues(values).slice(0,6);}catch{continue;}
   if(!clean.length&&!valuesOf(db,id,kind).length)continue;
   if(writeKind(db,{id,kind,values:clean,actor:SYSTEM,action:'guess',now}))changed=true;
  }
@@ -296,7 +328,7 @@ export function stationDue(db,id,now){
  * @param {{id:number,work:object|null,now:number}} input Script, the station work (`/api/works/:id` `work`) or null.
  * @returns {{heat:boolean,tags:boolean}} What changed.
  */
-export function applyStationWork(db,{id,work,now}){
+export function applyStationWork(db,{id,work,now,segments=null}){
  const current=db.prepare('SELECT video_url FROM script_origin WHERE script_id=?').get(id);
  if(!work||typeof work!=='object'){setOrigin(db,id,{heat_fetched_at:now},now);return {heat:false,tags:false};}
  const metric=Array.isArray(work.metrics)?work.metrics.find(item=>typeof item?.value==='number'&&/热/.test(item.label??''))??work.metrics.find(item=>typeof item?.value==='number'):null;
@@ -305,7 +337,10 @@ export function applyStationWork(db,{id,work,now}){
   video_url:current?.video_url?undefined:url},now);
  const genre=Array.isArray(work.topics)?work.topics.map(topic=>topic?.label).filter(label=>typeof label==='string'):[];
  const tags=Array.isArray(work.tags)?work.tags.filter(tag=>typeof tag==='string'):[];
- const changed=systemGuess(db,{id,tags:{genre,audience:guessAudience(work.platform,tags)},now});
+ // A Hongguo work's 男频 or 女频 and its 下沉 tags point to its 受众分组 too.
+ const script=db.prepare('SELECT title FROM scripts WHERE id=?').get(id);
+ const segment=segments?guessSegment(segments,{title:[script?.title,work.title].filter(Boolean).join(' '),tags:[...tags,...genre],category:work.category}):null;
+ const changed=systemGuess(db,{id,tags:{genre,audience:guessAudience(work.platform,tags),...segment?{[SEGMENT_KIND]:[segment.segment]}:{}},now});
  return {heat:true,tags:changed};
 }
 

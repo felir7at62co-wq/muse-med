@@ -101,7 +101,7 @@ test('the library filters by 做法, platform, group, tag and the original drama
  assert.deepEqual(ids({spend:'gt100w'}),[]);
  assert.deepEqual(ids({platform:'hongguo'}),[base.id,swap.id].sort(),'a script without its own platform has its drama\'s');
  assert.deepEqual(ids({q:'芬德拉'}),[base.id,swap.id].sort());
- assert.deepEqual(libraryFilters(new URLSearchParams('kind=swap&spend=nope&tag=%00x&group=一组')),{kind:'swap',platform:undefined,group:'一组',tag:undefined,genre:undefined,audience:undefined,base:undefined,spend:undefined,release:undefined,license:undefined});
+ assert.deepEqual(libraryFilters(new URLSearchParams('kind=swap&spend=nope&tag=%00x&group=一组')),{kind:'swap',platform:undefined,group:'一组',tag:undefined,genre:undefined,audience:undefined,base:undefined,segment:undefined,spend:undefined,release:undefined,license:undefined});
  setTags(db,{id:base.id,kind:'genre',values:['都市'],actor:'u3',now:4});setTags(db,{id:swap.id,kind:'audience',values:['都市'],actor:'u4',now:4});
  assert.deepEqual(ids({genre:'都市'}),[base.id],'genre= looks at 题材 only');
  assert.deepEqual(ids({audience:'都市'}),[swap.id]);

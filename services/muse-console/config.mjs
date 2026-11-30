@@ -148,6 +148,8 @@ export function loadConfig(env=process.env){
   scriptsRoot:optionalPath(env,'MUSE_CONSOLE_SCRIPTS_ROOT'),
   shellImportRoot:optionalPath(env,'MUSE_CONSOLE_SHELL_IMPORT_ROOT'),
   downloadRoot:optionalPath(env,'MUSE_CONSOLE_DOWNLOAD_ROOT'),
+  // 受众分组 file (segments.mjs); unset uses segments.json beside the console.
+  segmentsFile:optionalPath(env,'MUSE_CONSOLE_SEGMENTS_FILE'),
   dataSocket:dataSocket(env),
   dataOrigin:dataOrigin(env),
   marketOrigin:optionalOrigin(env,'MUSE_CONSOLE_MARKET_ORIGIN'),

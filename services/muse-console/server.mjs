@@ -40,8 +40,9 @@ import {createAlerts,alertBanner,ALERT_CSS} from './alerts.mjs';
 import {placementOf,tree,ROLE_ORDER} from './placement.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
  createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptTags,undoScriptTag,mayRegroup,regroupPeople,undoPeopleChange} from './actions.mjs';
+import {loadSegments} from './segments.mjs';
 import {candidatesSchema,candidatesOf,takeCandidate,collectCandidates,candidatesDue} from './candidates.mjs';
-import {originsSchema,tagsOf as scriptTagsOf,choicesOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,TAG_KINDS,CHOICE_KINDS} from './script-origins.mjs';
+import {originsSchema,tagsOf as scriptTagsOf,choicesOf,segmentOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,TAG_KINDS,CHOICE_KINDS,SEGMENT_KIND} from './script-origins.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
@@ -145,11 +146,11 @@ function navOf(ctx){
 
 /**
  * Create the request handler.
- * @param {{config:object,prices:object,gateway:{viewer:Function},records:()=>import('node:sqlite').DatabaseSync,state:import('node:sqlite').DatabaseSync,org:object,secret:Buffer,sources?:object,library?:object|null,door?:object|null,now?:()=>number,live?:ReturnType<typeof createLiveBus>,stream?:object}} deps Configuration, stores and data sources; `live` is the bus the push streams listen to (main() feeds it from `createWatcher`), `stream` passes heartbeat, lifetime and timer seams to `openStream`.
+ * @param {{config:object,prices:object,gateway:{viewer:Function},records:()=>import('node:sqlite').DatabaseSync,state:import('node:sqlite').DatabaseSync,org:object,secret:Buffer,sources?:object,library?:object|null,door?:object|null,now?:()=>number,live?:ReturnType<typeof createLiveBus>,stream?:object,segments?:ReturnType<typeof loadSegments>}} deps Configuration, stores and data sources; `live` is the bus the push streams listen to (main() feeds it from `createWatcher`), `stream` passes heartbeat, lifetime and timer seams to `openStream`, `segments` the 受众分组 (default the configured or bundled file).
  * @returns {(req:import('node:http').IncomingMessage,res:import('node:http').ServerResponse)=>Promise<void>} Handler.
  */
-export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,now=Date.now,download=createDownloadSource(),live=createLiveBus(),stream={}}){
- const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live};
+export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,now=Date.now,download=createDownloadSource(),live=createLiveBus(),stream={},segments=loadSegments(config.segmentsFile??undefined)}){
+ const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live,segments};
  const base=config.basePath;
  // The line at the top when something stops work: the viewer's broken connectors, and unpaid model lines for managers.
  const alerts=createAlerts({connectors:sources.connectors??null,records,now});
@@ -502,7 +503,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // 选题数据包: built once a day by main()'s timer, or now by an administrator; one build at a time.
  let candidateBuild=null;
  function buildCandidatesNow(){
-  candidateBuild??=collectCandidates({state,records,data:sources.data??null,now:now()})
+  candidateBuild??=collectCandidates({state,records,data:sources.data??null,now:now(),segments})
    .then(result=>{console.log(JSON.stringify({level:'info',code:'candidates_built',day:result.day,rows:result.rows,gaps:result.gaps}));return result;})
    .finally(()=>{candidateBuild=null;});
   return candidateBuild;
@@ -522,7 +523,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const body=tasksBody({base,csrf:formToken(secret,ctx.viewer.session),state:st,rows,tags,groups:place.groups,members:place.members,nameOf:ctx.names.nameOf,today:todayOf(ctx.now),
    can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups,scripts:true},me:ctx.me.id,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
    quota:st.view==='people'?quotasForPeople(ctx,monthQuotas):new Map(),candidates:st.view==='candidates'?candidatesOf(state,{day:/^\d{4}-\d{2}-\d{2}$/.test(params.get('day')??'')?params.get('day'):undefined}):null,
-   mayBuild:manages(ctx.scope),building:candidateBuild!==null,costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form});
+   mayBuild:manages(ctx.scope),building:candidateBuild!==null,segments,costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form});
   send(res,code,layout({banner:bannerOf(ctx),active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
  }
  // Where a task form goes back to: a task table address of this console, else the table itself.
@@ -610,7 +611,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    read=(async()=>{
     const {board}=await sources.data.boards(dataViewer(ctx),{platform:due.platform});
     const found=board?await sources.data.work(dataViewer(ctx),{id:due.workId,board}):null;
-    applyStationWork(state,{id,work:found?.work??null,now:Date.now()});
+    applyStationWork(state,{id,work:found?.work??null,now:Date.now(),segments});
    })().catch(error=>{if(!['signin','forbidden'].includes(error?.code))console.warn(JSON.stringify({level:'warn',code:'station_work_failed',script:id,reason:String(error?.code??error?.message??'').slice(0,60)}));})
     .finally(()=>stationReads.delete(id));
    stationReads.set(id,read);
@@ -649,7 +650,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     canEdit,csrf:formToken(secret,ctx.viewer.session),edit:canEdit&&part.version===found.script.current_version?edit:null,draft,notice,
     claim:claimShown(ctx,claim),mayClaim:!claim&&!archived,archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
     mayWithdraw:found.script.status==='final'&&mayWithdrawFinal(ctx),confirm,
-    origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),choices:choicesOf(state,found.script.id),tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf})}));
+    origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),choices:choicesOf(state,found.script.id),segment:segmentOf(state,found.script.id),segments,tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf})}));
  }
 
  // Saving an episode edited on the web, or 定稿, by someone who may change the script.
@@ -704,7 +705,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(tagPath[2])undoScriptTag(ctx,{id,entry:Number(form.get('entry')),restore:tagPath[2]==='restore'});
     else{
      // One form holds the tag kinds and the choice kinds; each one whose box was sent is set, and only a changed one is logged.
-     const kinds=TAG_KINDS.filter(kind=>form.has('values_'+kind)),choices=CHOICE_KINDS.filter(kind=>form.has('choice_'+kind));
+     const kinds=TAG_KINDS.filter(kind=>form.has('values_'+kind)),choices=[...CHOICE_KINDS,SEGMENT_KIND].filter(kind=>form.has('choice_'+kind));
      if(!kinds.length&&!choices.length)throw status('invalid_kind',400);
      transaction(state,()=>{
       for(const kind of kinds)setScriptTags(ctx,{id,kind,values:String(form.get('values_'+kind)).split(/[,，、;；\n]/)});
@@ -712,7 +713,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      });
     }
    }catch(error){
-    const notice={superseded:'这条改动之后又改过了，不能撤回；要回到那时，用「恢复」。',invalid_tags:'标签每个最多 20 个字，不能带逗号。',too_many_tags:'一类最多 12 个标签。',invalid_choice:'上线平台或授权选的值不对，没有保存。'}[error?.message];
+    const notice={superseded:'这条改动之后又改过了，不能撤回；要回到那时，用「恢复」。',invalid_tags:'标签每个最多 20 个字，不能带逗号。',too_many_tags:'一类最多 12 个标签。',invalid_choice:'上线平台或授权选的值不对，没有保存。',invalid_segment:'受众分组选的值不对，没有保存。'}[error?.message];
     if(!notice||![400,409].includes(error?.status))throw error;
     const found=getScript(state,id);if(!found)throw status('not_found',404);
     scriptPage(res,ctx,found,{notice,code:error.status});return;
@@ -964,7 +965,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const sort=['heat','finished','chars'].includes(params.get('sort'))?params.get('sort'):'finished',q=(params.get('q')??'').slice(0,100);
     const claimed=params.get('claimed')==='me',filters=libraryFilters(params);
     const listing=listScripts(state,{status:filter&&!['mine','archived'].includes(filter)?filter:undefined,mine:filter==='mine'?ctx.me.id:undefined,archived:filter==='archived'?'only':undefined,claimed:claimed?ctx.me.id:undefined,q:q||undefined,sort,cursor:params.get('cursor')??undefined,...filters});
-    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,next:listing.next,claimed,nameOf:ctx.names.nameOf,claimOf:claim=>claimShown(ctx,claim),title:claimed?'我的剧本':'剧本库',filters,options:libraryOptions(state)})});return;
+    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,next:listing.next,claimed,nameOf:ctx.names.nameOf,claimOf:claim=>claimShown(ctx,claim),title:claimed?'我的剧本':'剧本库',filters,options:libraryOptions(state),segments})});return;
    }
    const scriptPath=/^\/scripts\/(\d{1,9})(?:\/(download|\d{1,4}))?$/.exec(path);
    if(scriptPath){
@@ -1019,7 +1020,9 @@ async function main(){
  const collector=door?createCollector({door,db:state}):null;
  // One bus for the process; the watcher looks for changes every 5 seconds, once for every open page together.
  const live=createLiveBus(),watcher=createWatcher({records,state,org,bus:live});
- const app=createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,door,live});
+ // 受众分组: a broken segments file stops the start, like any other misconfiguration.
+ const segments=loadSegments(config.segmentsFile??undefined);
+ const app=createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,door,live,segments});
  const server=createServer(app);
  // 选题数据包 at 08:30 Beijing, checked every 10 minutes; a failed build is tried again at the next check.
  const candidates=()=>{if(!candidatesDue(state,Date.now()))return;app.buildCandidates().catch(error=>console.error(JSON.stringify({level:'error',code:'candidates_failed',reason:String(error?.message??'').slice(0,60)})));};
@@ -1038,7 +1041,7 @@ async function main(){
   // Dramas nobody has held for 30 days leave the list (owner 11-29).
   try{archiveStale(state,{now:Date.now()});}catch(error){console.error(JSON.stringify({level:'error',code:'script_archive_failed',reason:String(error?.message??'').slice(0,60)}));}
   // Origins and 受众 of scripts the sync added, from their own rows and platform.
-  try{backfillOrigins(state,Date.now());guessAll(state,Date.now());}catch(error){console.error(JSON.stringify({level:'error',code:'tag_guess_failed',reason:String(error?.message??'').slice(0,60)}));}
+  try{backfillOrigins(state,Date.now());guessAll(state,Date.now(),segments);}catch(error){console.error(JSON.stringify({level:'error',code:'tag_guess_failed',reason:String(error?.message??'').slice(0,60)}));}
   // Spend of each script's original drama, from the copy of the gateway's per-drama table.
   try{refreshDramaSpend(state,records(),Date.now());}catch(error){console.error(JSON.stringify({level:'error',code:'spend_refresh_failed',reason:String(error?.message??'').slice(0,60)}));}
  };

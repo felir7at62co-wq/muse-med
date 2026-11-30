@@ -551,16 +551,17 @@ export function assignClaim(db,{id,to,now}){
  */
 export const CHOICES=Object.freeze({release:Object.freeze({hongguo:'只上红果',all:'全平台'}),license:Object.freeze({none:'未授权',pending:'待授权',granted:'已授权'})});
 /**
- * The library filters of a page or API query: 做法 `kind`, `platform`, `group`, `tag`, `genre`, `audience`, `base`, `spend`,
+ * The library filters of a page or API query: 做法 `kind`, `platform`, `group`, `tag`, `genre`, `audience`, `base`, 受众分组
+ * `segment`, `spend`,
  * `release` and `license`;
  * unknown values are dropped.
  * @param {URLSearchParams} params Query.
- * @returns {{kind?:string,platform?:string,group?:string,tag?:string,genre?:string,audience?:string,base?:true,spend?:string,release?:string,license?:string}} Filters for `listScripts`.
+ * @returns {{kind?:string,platform?:string,group?:string,tag?:string,genre?:string,audience?:string,base?:true,segment?:string,spend?:string,release?:string,license?:string}} Filters for `listScripts`.
  */
 export function libraryFilters(params){
  const text=name=>{const value=(params.get(name)??'').trim();return value&&value.length<=100&&!/[\x00-\x1f\x7f]/.test(value)?value:undefined;};
  return {kind:SCRIPT_KINDS.includes(params.get('kind'))?params.get('kind'):undefined,platform:text('platform'),group:text('group'),tag:text('tag'),
-  spend:Object.hasOwn(SPEND_RANGES,params.get('spend')??'')?params.get('spend'):undefined,genre:text('genre'),audience:text('audience'),base:['1','true'].includes(params.get('base'))||undefined,
+  spend:Object.hasOwn(SPEND_RANGES,params.get('spend')??'')?params.get('spend'):undefined,genre:text('genre'),audience:text('audience'),base:['1','true'].includes(params.get('base'))||undefined,segment:text('segment'),
   ...Object.fromEntries(Object.keys(CHOICES).map(kind=>[kind,params.get(kind)==='unset'||Object.hasOwn(CHOICES[kind],params.get(kind)??'')?params.get(kind):undefined]))};
 }
 
@@ -570,13 +571,14 @@ export function libraryFilters(params){
  * original drama's title; `kind` keeps one 做法; `platform` one platform (the script's, else its drama's); `group` the
  * scripts made in that group; `tag` the scripts carrying that tag value in any kind; `spend` a key of `SPEND_RANGES`;
  * `genre` and `audience` one tag value of that kind; `base` only official scripts and transcriptions (a base to work from);
+ * `segment` one 受众分组 id, or 'unset';
  * `release` and `license` one code of `CHOICES`, or 'unset'; `heat` maps work id or title to a rank;
  * `cursor` is the `next` of the previous page.
  * @param {DatabaseSync} db Database with `scriptsSchema` (and `originsSchema` when `tag`, `release` or `license` is given).
  * @param {object} [options] Filters, sort and page.
- * @returns {{rows:object[],next:string|null}} One page of rows; each row carries `release` and `license` (a code, or null when unset or without `originsSchema`).
+ * @returns {{rows:object[],next:string|null}} One page of rows; each row carries `release`, `license` and `segment` (a value, or null when unset or without `originsSchema`).
  */
-export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,all=false,mine,claimed,archived,kind,platform,group,tag,spend,release,license,genre,audience,base}={}){
+export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,all=false,mine,claimed,archived,kind,platform,group,tag,spend,release,license,genre,audience,base,segment}={}){
  const links=officials(db);
  // Claims belong to dramas: read every script's chain and every claim once.
  const chain=new Map(db.prepare('SELECT id,parent_id,drama_key FROM scripts').all().map(row=>[row.id,row]));
@@ -597,6 +599,9 @@ export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,al
  // 题材 and 受众 by kind, and 有底子: an official script (剧壳, 剧变) or a transcription.
  for(const [kind,value] of [['genre',genre],['audience',audience]])if(value){clauses.push(`id IN (SELECT script_id FROM script_tags WHERE kind='${kind}' AND value=?)`);params.push(String(value));}
  if(base)clauses.push("kind IN ('shell','jubian','transcribe')");
+ // 受众分组 (one group id); 'unset' finds the scripts with none.
+ if(segment==='unset')clauses.push("id NOT IN (SELECT script_id FROM script_tags WHERE kind='segment')");
+ else if(segment){clauses.push("id IN (SELECT script_id FROM script_tags WHERE kind='segment' AND value=?)");params.push(String(segment));}
  // 上线平台 and 授权 (choice kinds of the tag tables); 'unset' finds the scripts nobody has set it on.
  for(const [kind,value] of [['release',release],['license',license]]){
   if(!value)continue;
@@ -605,8 +610,8 @@ export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,al
  }
  // A database without the tag tables (originsSchema) has no choices to show.
  const choiceColumns=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='script_tags'").get()
-  ?Object.keys(CHOICES).map(kind=>`(SELECT value FROM script_tags WHERE script_id=scripts.id AND kind='${kind}') ${kind}`).join(',')
-  :Object.keys(CHOICES).map(kind=>`NULL ${kind}`).join(',');
+  ?[...Object.keys(CHOICES),'segment'].map(kind=>`(SELECT value FROM script_tags WHERE script_id=scripts.id AND kind='${kind}') ${kind}`).join(',')
+  :[...Object.keys(CHOICES),'segment'].map(kind=>`NULL ${kind}`).join(',');
  const range=SPEND_RANGES[spend];
  if(range){clauses.push('id IN (SELECT script_id FROM script_origin WHERE spend_fen>=? AND spend_fen<?)');params.push(range[0],range[1]);}
  const rows=db.prepare(`SELECT id,script_key,title,platform,work_id,kind,style,episodes,episodes_total,duration_seconds,chars,status,source,source_ref,created_at,updated_at,current_version,drama_key,parent_id,origin_json,(SELECT submitted_by FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_by,${choiceColumns} FROM scripts${clauses.length?' WHERE '+clauses.join(' AND '):''}`).all(...params)

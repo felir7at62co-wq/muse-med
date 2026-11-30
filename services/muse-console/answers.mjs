@@ -12,7 +12,7 @@
 import {usageData,personData,recordsData,quotaData,generationsData,callsData,routeHealth} from './pagedata.mjs';
 import {manages} from './access.mjs';
 import {listScripts,scriptStats,getScript,getEpisodes,libraryFilters} from './scripts.mjs';
-import {tagsOf as scriptTagsOf,choicesOf,tagLog} from './script-origins.mjs';
+import {tagsOf as scriptTagsOf,choicesOf,segmentOf,tagLog} from './script-origins.mjs';
 import {candidatesOf,LINES} from './candidates.mjs';
 import {serviceStates} from './status.mjs';
 import {groupsOf,rightsOf,factsReader,visibleRows,visibleLog,tagsOf} from './taskdata.mjs';
@@ -145,7 +145,9 @@ export const answers={
  'tasks/candidates'(ctx){
   const day=/^\d{4}-\d{2}-\d{2}$/.test(ctx.params.get('day')??'')?ctx.params.get('day'):undefined,line=Object.hasOwn(LINES,ctx.params.get('line')??'')?ctx.params.get('line'):undefined;
   const list=candidatesOf(ctx.state,{day,line});
-  return {...list,lines:Object.fromEntries(Object.entries(list.lines).map(([id,rows])=>[id,rows.map(row=>({...row,taken:row.taken&&{...row.taken,name:ctx.names.nameOf(row.taken.by)}}))]))};
+  // The groups by name, so a reader never needs the file: `audience_segment` holds an `id` of these, or `undecided`.
+  const segments=ctx.segments?{undecided:ctx.segments.undecided,groups:ctx.segments.segments.map(({id,name,main})=>({id,name,main}))}:null;
+  return {...list,segments,lines:Object.fromEntries(Object.entries(list.lines).map(([id,rows])=>[id,rows.map(row=>({...row,taken:row.taken&&{...row.taken,name:ctx.names.nameOf(row.taken.by)}}))]))};
  },
  // The account's own release rows (all accounts' with `all=1`, for the owner and full administrators), oldest first;
  // `next` is the `since` of the following page. `POST` of the same route appends (api.mjs).
@@ -170,6 +172,6 @@ export const answers={
   const {script_key,source_ref,final_by,...script}=found.script;
   const {origin_json,...shown}=script;
   return {script:{...shown,claim:named(ctx,shown.claim)},versions:found.versions.map(({account,...version})=>version),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes,
-   tags:scriptTagsOf(ctx.state,found.script.id),choices:choicesOf(ctx.state,found.script.id),tagLog:tagLog(ctx.state,found.script.id,{limit:20})};
+   tags:scriptTagsOf(ctx.state,found.script.id),choices:choicesOf(ctx.state,found.script.id),segment:segmentOf(ctx.state,found.script.id),tagLog:tagLog(ctx.state,found.script.id,{limit:20})};
  },
 };
