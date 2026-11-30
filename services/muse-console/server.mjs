@@ -68,7 +68,7 @@ const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS+FILTER_CSS+RELE
 const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
 // The script page's reader: the episode list follows the text (no other page needs a script).
 const READER_EPISODES=400,READER_CHARS=3_000_000;
-const READER=readFileSync(new URL('./assets/reader.js',import.meta.url)),COMPOSER=readFileSync(new URL('./assets/feedback.js',import.meta.url));
+const READER=readFileSync(new URL('./assets/reader.js',import.meta.url)),COMPOSER=readFileSync(new URL('./assets/feedback.js',import.meta.url)),FOLDS=readFileSync(new URL('./assets/accounts.js',import.meta.url));
 // Live updates (live.mjs): the page script, addressed by its content hash so a release never runs an old copy.
 const LIVE=readFileSync(new URL('./assets/live.js',import.meta.url)),LIVE_VERSION=createHash('sha256').update(LIVE).digest('hex').slice(0,10);
 // The download page is its own document: it runs the page's scripts, still from this site only, and stays out of search.
@@ -308,10 +308,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const people=ctx.names.members.map(member=>{
    const status=quotaStatus({account:member.id,owner,...month}),name=member.name||member.username||member.id,at=placement.of(member.id);
    return {account:member.id,name,username:member.username??'',role:at.role,jobTitle:at.jobTitle,manager:at.manager,department:at.department,group:at.group,
+    place:[at.department?.name,at.group?.name].filter(Boolean).join(' · '),
     quotaFen:status.quotaFen,usedFen:status.usedFen,kind:status.kind,disabled:!!member.disabled,fixed:member.id===owner};
   }).sort((a,b)=>ROLE_ORDER.indexOf(a.role)-ROLE_ORDER.indexOf(b.role)||a.name.localeCompare(b.name,'zh-CN'));
-  // 未分组 is anyone in no console group (a Feishu department shown in its place is not a group); the owner needs none.
-  const loose={nogroup:person=>!person.fixed&&!person.disabled&&!person.group?.key,nodept:person=>!person.fixed&&!person.disabled&&!person.department,
+  // 未分组 is anyone the page shows under 未分组: in no console group and no Feishu department below the 部门. The owner needs none.
+  const loose={nogroup:person=>!person.fixed&&!person.disabled&&!person.group,nodept:person=>!person.fixed&&!person.disabled&&!person.department,
    unset:person=>!person.disabled&&person.kind==='unset',disabled:person=>person.disabled};
   const counts={people:people.filter(person=>!person.disabled).length,leads:people.filter(person=>person.role==='lead').length,
    departments:new Set(people.map(person=>person.department?.id).filter(Boolean)).size,
@@ -792,6 +793,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/assets/muse-logo.png'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'image/png','cache-control':'public, max-age=86400'});res.end(LOGO);return;}
    if(url.pathname===base+'/assets/reader.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(READER);return;}
    if(url.pathname===base+'/assets/feedback.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(COMPOSER);return;}
+   if(url.pathname===base+'/assets/accounts.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(FOLDS);return;}
    if(url.pathname===base+'/assets/live.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===LIVE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(LIVE);return;}
    if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:''}));return;}
    if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,deps,headers:HEADERS});return;}

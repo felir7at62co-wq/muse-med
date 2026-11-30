@@ -289,7 +289,7 @@ test('a lead set to 组员 leaves the group 缺组长 with its people and shares
   assert.ok(!(viewers().sees.u2??[]).includes('u4'),'u4 is in another department: u2 no longer opens their pictures');
   assert.equal((await app.get('adm','/console/usage/person?id=u4')).status,200);
   // 缺组长 wherever the group's name shows.
-  assert.match(await (await app.get('own','/console/admin')).text(),/<div class="gh"><b>组长乙组（缺组长）<\/b>/);
+  assert.match(await (await app.get('own','/console/admin')).text(),/<summary class="gh"><i class="car" aria-hidden="true"><\/i>(?:<input[^>]*>)?<b>组长乙组（缺组长）<\/b>/);
   assert.match(await (await app.get('own','/console/quota')).text(),/组长乙组（缺组长）/);
   createTask(app.state,{actor:'u0',fields:{title:'一部剧',group:'u2'},now,checks:{isPerson:()=>true,isLead:()=>true}});
   assert.match(await (await app.get('own','/console/tasks?view=table')).text(),/组长乙组（缺组长）/);
@@ -306,7 +306,7 @@ test('a lead set to 组员 leaves the group 缺组长 with its people and shares
   assert.equal(app.state.prepare('SELECT group_lead FROM quotas WHERE account=?').get('u3').group_lead,'u2','the share stays the group\'s');
   const page=await (await app.get('own',taken.headers.get('location'))).text();
   assert.match(page,/组长乙组的组长改成「&lt;丙&gt;」/);assert.match(page,/<b>组长乙组<\/b> 组长 缺组长<i class="ar2" aria-hidden="true">→<\/i><em>&lt;丙&gt;<\/em>/);
-  assert.match(page,/<div class="gh"><b>&lt;丙&gt;组<\/b>/,'named after its lead again');
+  assert.match(page,/<summary class="gh"><i class="car" aria-hidden="true"><\/i>(?:<input[^>]*>)?<b>&lt;丙&gt;组<\/b>/,'named after its lead again');
   // The new lead shares the group's amount out as its lead: the shares go to the group of record.
   const lead=await (await app.get('c','/console/quota')).text();
   assert.match(lead,/name="q_u4"/);
@@ -319,5 +319,29 @@ test('a lead set to 组员 leaves the group 缺组长 with its people and shares
   const batch=Number(/batch=(\d+)/.exec(taken.headers.get('location'))[1]);
   undoPeopleChange(app.ctxOf('own'),{batch});
   assert.equal(effectivePeople(app.org.current(),app.state).groups.get('u2').head,null);
+ }finally{await app.close();}
+});
+
+test('设为组长 keeps the person in 全部, in the group they are in, first with the 组长 mark; 未分组 counts only who shows as such',async()=>{
+ const app=await serve();
+ try{
+  const block=(page,group)=>{const at=page.indexOf(`${group}</b>`);return at<0?'':page.slice(at,page.indexOf('</details>',at));};
+  assert.equal((await app.post('own','/console/admin/people',{pick:'u3',op:'lead_on'})).status,303);
+  const page=await (await app.get('own','/console/admin')).text();
+  const group=block(page,'组长乙组');
+  assert.match(group,/<b class="nm">&lt;丙&gt;<\/b>[^]*?<span class="pill lead">组长<\/span>/,'still in the group they were in, as 组长');
+  assert.doesNotMatch(page,/&lt;丙&gt;组<\/b>/,'no group of their own shows while they have nobody in it');
+  assert.equal((page.match(/<b class="nm">&lt;丙&gt;<\/b>/g)??[]).length,1);
+  // 设为组员 back, 改上级 and 移组 keep everyone listed under 全部 too.
+  for(const change of [{pick:'u3',op:'lead_off'},{pick:'u4',op:'manager',manager:'u2'},{pick:'u6',op:'group',to:'u2'}]){
+   assert.equal((await app.post('own','/console/admin/people',change)).status,303);
+   const after=await (await app.get('own','/console/admin')).text();
+   for(const name of ['主人','管理员甲','组长乙','&lt;丙&gt;','丁','戊','己'])assert.match(after,new RegExp(`<b class="nm">${name}</b>`),`${name} after ${change.op}`);
+  }
+  // 未分组 is who the page puts under 未分组, not everyone outside a console group.
+  const fresh=await (await app.get('own','/console/admin?state=nogroup')).text();
+  const shown=(fresh.match(/class="row acc"/g)??[]).length;
+  assert.match(fresh,new RegExp(`未分组<span class="n warn">${shown}</span>`));
+  assert.ok(shown<5,`未分组 ${shown} is only the people with no group`);
  }finally{await app.close();}
 });

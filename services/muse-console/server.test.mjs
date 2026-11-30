@@ -964,11 +964,19 @@ test('账号 arranges everyone 部门 → 组 → 人 with role, 职位 and 上�
    assert.match(page,new RegExp(`<b class="nm">${name}</b>[^]*?<span class="pill[^"]*">${role}<\\/span>`),`${name} is a ${role}`);
   assert.equal((page.match(/class="row acc"/g)??[]).length,5);
   // 制作部 holds everyone, so it tells nobody apart: 部门 starts below it, and the long path is not repeated per person.
-  const order=[...page.matchAll(/<div class="dh"><b>([^<]+)<\/b>/g)].map(match=>match[1]);
+  const order=[...page.matchAll(/<summary class="dh"><i class="car" aria-hidden="true"><\/i>(?:<input[^>]*>)?<b>([^<]+)<\/b>/g)].map(match=>match[1]);
   assert.deepEqual(order,['一组','二组','未分部门'],'bigger departments first, the unplaced last');
   assert.doesNotMatch(page,/制作部 \/ 一组/);
-  assert.match(page,/<div class="gh"[^>]*><b>[^<]+<\/b>[^]*?组长乙[^]*?&lt;丙&gt;/,'the lead\'s group lists its members');
-  assert.doesNotMatch(page,/<div class="gh"[^>]*><b>未分组<\/b>/,'a department with nobody in a group names no group');
+  assert.match(page,/<summary class="gh"><i class="car" aria-hidden="true"><\/i>(?:<input[^>]*>)?<b>[^<]+<\/b>[^]*?组长乙[^]*?&lt;丙&gt;/,'the lead\'s group lists its members');
+  assert.doesNotMatch(page,/<summary class="gh"><i class="car" aria-hidden="true"><\/i>(?:<input[^>]*>)?<b>未分组<\/b>/,'a department with nobody in a group names no group');
+  // Departments start open and groups shut; a narrowed list opens every group it shows.
+  assert.match(page,/<details class="card dep" data-key="d:[^"]*" open>/);
+  assert.match(page,/<details class="gb" data-key="[^"]*"><summary/);
+  assert.doesNotMatch(page,/<details class="gb"[^>]* open>/);
+  assert.match(await (await app.get('own','/console/admin?q=%E4%B8%99')).text(),/<details class="gb" data-key="[^"]*" open>/);
+  assert.match(page,/<script src="\/console\/assets\/accounts\.js" defer><\/script>/);
+  // Under a name: the short 部门 · 组, the sign-in name only on hover.
+  assert.match(page,/<span class="two" title="c"><b class="nm">&lt;丙&gt;<\/b><span>一组 · [^<]+<\/span><\/span>/);
   const admin=await app.get('adm','/console/admin');assert.equal(admin.status,200,'an administrator sees it too');
   assert.equal((await app.get('lead','/console/admin')).status,403);
   assert.equal((await app.get('c','/console/admin')).status,403);

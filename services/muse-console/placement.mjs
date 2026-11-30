@@ -45,15 +45,18 @@ export function placementOf(ctx){
  const role=id=>id===owner?'owner':admins.has(id)?'admin':ctx.leads.has(id)?'lead':'member';
  const path=id=>(byId.get(id)?.departmentPaths?.find(item=>item.length)??[]).slice(depth);
  const place=groupsOf(ctx);
- const groupOfPerson=new Map();
- // The group a person leads first, then the first group a person is in.
- for(const [group,head] of place.heads)if(head)groupOfPerson.set(head,group);
- for(const [group,set] of place.members)for(const id of set)if(!groupOfPerson.has(id))groupOfPerson.set(id,group);
+ const groupOfPerson=new Map(),soloOf=new Map();
+ // The group a person leads first, then the first group a person is in. A group only its lead is in (组长 just given a
+ // group of their own) does not take the lead out of where they are: they stay in their other group or Feishu
+ // department, first in it as 组长, and are shown in their own group only when they belong nowhere else.
+ const solo=group=>(place.members.get(group)?.size??0)<=1;
+ for(const [group,head] of place.heads)if(head){if(solo(group))soloOf.set(head,group);else groupOfPerson.set(head,group);}
+ for(const [group,set] of place.members)for(const id of set)if(!groupOfPerson.has(id)&&!(solo(group)&&place.heads.get(group)===id))groupOfPerson.set(id,group);
  const cache=new Map();
  const of=id=>{
   if(cache.has(id))return cache.get(id);
   // A group belongs to the 部门 of the person it started from, whoever leads it now.
-  const own=path(id),lead=groupOfPerson.get(id)??null;
+  const own=path(id),lead=groupOfPerson.get(id)??(own.length>1?null:soloOf.get(id)??null);
   const leadPath=lead?path(lead):own;
   const top=(lead?leadPath:own)[0]??own[0]??null;
   const department=top?{id:top.id,name:top.name||NO_DEPARTMENT}:null;
