@@ -40895,12 +40895,18 @@ function timingText(task) {
       return "";
   }
 }
+function shortIdsOfTwins(tasks) {
+  const key = (task) => String(task.title ?? "").trim().toLocaleLowerCase();
+  const counts2 = /* @__PURE__ */ new Map();
+  for (const task of tasks) counts2.set(key(task), (counts2.get(key(task)) ?? 0) + 1);
+  return new Map(tasks.filter((task) => counts2.get(key(task)) > 1).map((task) => [task.id, String(task.id).replace(/^schedule-/, "").slice(-6)]));
+}
 var nextScheduleText = (task) => {
   if (task.state === "overdue" || task.state === void 0 && task.status === "active" && Date.parse(task.scheduledAt) <= Date.now()) return t("Overdue: {time}", { time: dayAndTime(Date.parse(task.scheduledAt)) });
   if (task.status === "paused") return t("Paused");
   return task.status === "active" ? t("Next: {time}", { time: dayAndTime(Date.parse(task.scheduledAt)) }) : t("Finished");
 };
-function TaskRow3({ task, actions, onView, showBot, roster }) {
+function TaskRow3({ task, actions, onView, showBot, roster, shortId }) {
   const [confirming, setConfirming] = (0, import_react48.useState)(false);
   const [expanded, setExpanded] = (0, import_react48.useState)(false);
   const [busy, setBusy] = (0, import_react48.useState)(false);
@@ -40925,7 +40931,7 @@ function TaskRow3({ task, actions, onView, showBot, roster }) {
     (0, import_react48.createElement)(
       "button",
       { type: "button", className: "bt-set-copy bt-task-copy", "aria-expanded": expanded || void 0, onClick: () => setExpanded((open) => !open) },
-      (0, import_react48.createElement)("span", { className: "bt-task-title" }, task.title),
+      (0, import_react48.createElement)("span", { className: "bt-task-title" }, task.title, shortId ? (0, import_react48.createElement)("span", { className: "bt-task-id" }, ` #${shortId}`) : null),
       (0, import_react48.createElement)("span", { className: "bt-set-hint" }, [timingText(task), room2 ? t("in {name}", { name: room2.name }) : ""].filter(Boolean).join(" · ")),
       task.prompt && task.prompt !== task.title ? (0, import_react48.createElement)("span", { className: "bt-task-prompt", "data-open": expanded || void 0 }, task.prompt) : null
     ),
@@ -41096,7 +41102,7 @@ function SchedulesPage({ roster, actions, start }) {
       "section",
       { key: id, className: "bt-set-section" },
       index === 0 ? (0, import_react48.createElement)("div", { className: "bt-la-sec-head" }, (0, import_react48.createElement)("h3", { className: "bt-task-head" }, avatar, name), addBar) : (0, import_react48.createElement)("h3", { className: "bt-task-head" }, avatar, name),
-      (0, import_react48.createElement)("div", { className: "bt-set-card" }, tasks.map((task) => (0, import_react48.createElement)(TaskRow3, { key: task.id, task, actions, roster, onView: publishSchedules })))
+      (0, import_react48.createElement)("div", { className: "bt-set-card" }, tasks.map((task, _index, all) => (0, import_react48.createElement)(TaskRow3, { key: task.id, task, actions, roster, onView: publishSchedules, shortId: shortIdsOfTwins(all).get(task.id) })))
     ))
   ];
 }
@@ -41104,6 +41110,7 @@ function BotSchedules({ bot, roster, actions, inline = false }) {
   const view = useSchedules(actions);
   if (view === null) return null;
   const tasks = view.available ? view.tasks.filter((task) => task.botId === bot.id) : [];
+  const twins = shortIdsOfTwins(tasks);
   if (inline) {
     if (!view.available) return null;
     return (0, import_react48.createElement)(
@@ -41115,7 +41122,7 @@ function BotSchedules({ bot, roster, actions, inline = false }) {
         (0, import_react48.createElement)("span", { className: "bt-set-copy" }, (0, import_react48.createElement)("span", { className: "bt-bs-label" }, t("Scheduled tasks"))),
         (0, import_react48.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm bt-with-icon", onClick: () => actions.openSettings("schedules", bot.id) }, (0, import_react48.createElement)(PlusIcon), t("New task"))
       ),
-      ...tasks.map((task) => (0, import_react48.createElement)(TaskRow3, { key: task.id, task, actions, roster, onView: publishSchedules }))
+      ...tasks.map((task) => (0, import_react48.createElement)(TaskRow3, { key: task.id, task, actions, roster, onView: publishSchedules, shortId: twins.get(task.id) }))
     );
   }
   return (0, import_react48.createElement)(
@@ -41131,7 +41138,7 @@ function BotSchedules({ bot, roster, actions, inline = false }) {
         (0, import_react48.createElement)("span", { className: "bt-set-copy" }, (0, import_react48.createElement)("span", { className: "bt-set-hint" }, t("Switch on Automation tasks on the Plugins page in Settings."))),
         (0, import_react48.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => actions.openSettings("dsh", "plugins") }, t("Open Plugins"))
       ) : [
-        ...tasks.map((task) => (0, import_react48.createElement)(TaskRow3, { key: task.id, task, actions, roster, onView: publishSchedules })),
+        ...tasks.map((task) => (0, import_react48.createElement)(TaskRow3, { key: task.id, task, actions, roster, onView: publishSchedules, shortId: twins.get(task.id) })),
         (0, import_react48.createElement)("button", { key: "new", type: "button", className: "bt-set-row bt-bs-row bt-gs-add", onClick: () => actions.openSettings("schedules", bot.id) }, (0, import_react48.createElement)(PlusIcon), t("New task"))
       ]
     )
@@ -41143,6 +41150,7 @@ var SCHEDULE_CSS = `
 .bt-task[data-done]{opacity:.6}
 .bt-task[data-busy]{opacity:.4}
 .bt-task-title{font-size:13px;line-height:18px;font-weight:500;overflow-wrap:anywhere}
+.bt-task-id{font-weight:400;color:var(--bt-ink-2);font-variant-numeric:tabular-nums}
 .bt-task-prompt{font-size:12px;line-height:16px;color:var(--bt-ink-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .bt-task-prompt[data-open]{display:block;-webkit-line-clamp:unset;overflow:visible;overflow-wrap:anywhere;white-space:pre-wrap}
 .bt-task-copy{padding:0;border:0;background:none;font:inherit;text-align:left;cursor:pointer}

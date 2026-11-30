@@ -9,7 +9,7 @@ import { build } from 'esbuild'
 // sidebar tests do. timingText is a plain function of a task, so nothing is rendered.
 const PLUGIN = dirname(dirname(fileURLToPath(import.meta.url)))
 const { outputFiles } = await build({
-  stdin: { contents: "export { timingText } from './src/client/schedules.js'", resolveDir: PLUGIN },
+  stdin: { contents: "export { shortIdsOfTwins, timingText } from './src/client/schedules.js'", resolveDir: PLUGIN },
   bundle: true, format: 'cjs', platform: 'browser', write: false, logLevel: 'silent',
   external: ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
 })
@@ -26,7 +26,7 @@ runInNewContext(outputFiles[0].text, {
   document: { addEventListener() {}, removeEventListener() {}, querySelector: () => null, documentElement: { setAttribute() {}, removeAttribute() {} } },
   setTimeout: () => 0, clearTimeout() {},
 })
-const { timingText } = module.exports
+const { shortIdsOfTwins, timingText } = module.exports
 
 // #1221: the time input can report seconds, the service keeps and lists HH:mm:ss.SSS (a daily
 // task made at 07:05:30 comes back as "07:05:30.000"), and the row must say when the task
@@ -61,4 +61,16 @@ test('a weekly task shows its seconds in every way the row words its days', () =
 test('a time kept without seconds, or missing, still reads as before', () => {
   assert.equal(timingText({ kind: 'daily', time: '07:05' }), 'Every day at 07:05')
   assert.equal(timingText({ kind: 'daily', time: undefined }), 'Every day at ')
+})
+
+// Feedback b355a199: three same-named copies of one task could not be told apart in the list.
+test('tasks that share a title in one list each get a short id, and the others none', () => {
+  const ids = shortIdsOfTwins([
+    { id: 'schedule-1f2e3d4c5b6a', title: 'Self check' },
+    { id: 'schedule-99aa88bb77cc', title: ' self CHECK ' },
+    { id: 'schedule-000000aaaaaa', title: 'Morning' },
+  ])
+  // The helper runs in the bundle's own realm, so its entries are compared as JSON.
+  assert.equal(JSON.stringify([...ids]), JSON.stringify([['schedule-1f2e3d4c5b6a', '4c5b6a'], ['schedule-99aa88bb77cc', 'bb77cc']]))
+  assert.equal(shortIdsOfTwins([{ id: 'a', title: 'One' }]).size, 0)
 })

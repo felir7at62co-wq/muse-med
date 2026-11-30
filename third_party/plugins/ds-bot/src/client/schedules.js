@@ -81,13 +81,26 @@ export function timingText(task) {
     default: return ''
   }
 }
+/**
+ * The tasks of one list that share their title with another task there (case and outer spaces aside), each with the
+ * short id that tells them apart (feedback b355a199: three same-named copies of one task could not be told apart).
+ * @param {{ id: string, title?: string }[]} tasks The tasks of one list.
+ * @returns {Map<string, string>} Task id → short id, for the tasks whose title another task in the list also has.
+ */
+export function shortIdsOfTwins(tasks) {
+  const key = task => String(task.title ?? '').trim().toLocaleLowerCase()
+  const counts = new Map()
+  for (const task of tasks) counts.set(key(task), (counts.get(key(task)) ?? 0) + 1)
+  return new Map(tasks.filter(task => counts.get(key(task)) > 1).map(task => [task.id, String(task.id).replace(/^schedule-/, '').slice(-6)]))
+}
+
 export const nextScheduleText = (task) => {
   if (task.state === 'overdue' || (task.state === undefined && task.status === 'active' && Date.parse(task.scheduledAt) <= Date.now())) return t('Overdue: {time}', { time: dayAndTime(Date.parse(task.scheduledAt)) })
   if (task.status === 'paused') return t('Paused')
   return task.status === 'active' ? t('Next: {time}', { time: dayAndTime(Date.parse(task.scheduledAt)) }) : t('Finished')
 }
 
-function TaskRow({ task, actions, onView, showBot, roster }) {
+function TaskRow({ task, actions, onView, showBot, roster, shortId }) {
   const [confirming, setConfirming] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -105,7 +118,7 @@ function TaskRow({ task, actions, onView, showBot, roster }) {
   return h('div', { className: 'bt-set-row bt-task', 'data-done': task.status === 'active' ? undefined : '', 'data-busy': busy || undefined },
     showBot ? h(BotAvatar, { bot: roster.byId[task.botId], size: 28, badge: false, live: false }) : null,
     h('button', { type: 'button', className: 'bt-set-copy bt-task-copy', 'aria-expanded': expanded || undefined, onClick: () => setExpanded(open => !open) },
-      h('span', { className: 'bt-task-title' }, task.title),
+      h('span', { className: 'bt-task-title' }, task.title, shortId ? h('span', { className: 'bt-task-id' }, ` #${shortId}`) : null),
       h('span', { className: 'bt-set-hint' }, [timingText(task), room ? t('in {name}', { name: room.name }) : ''].filter(Boolean).join(' · ')),
       task.prompt && task.prompt !== task.title ? h('span', { className: 'bt-task-prompt', 'data-open': expanded || undefined }, task.prompt) : null),
     h('span', { className: 'bt-task-next', 'data-state': task.state === 'overdue' ? 'overdue' : undefined }, nextScheduleText(task)),
@@ -228,7 +241,7 @@ export function SchedulesPage({ roster, actions, start }) {
           index === 0
             ? h('div', { className: 'bt-la-sec-head' }, h('h3', { className: 'bt-task-head' }, avatar, name), addBar)
             : h('h3', { className: 'bt-task-head' }, avatar, name),
-          h('div', { className: 'bt-set-card' }, tasks.map(task => h(TaskRow, { key: task.id, task, actions, roster, onView: publishSchedules }))))),
+          h('div', { className: 'bt-set-card' }, tasks.map((task, _index, all) => h(TaskRow, { key: task.id, task, actions, roster, onView: publishSchedules, shortId: shortIdsOfTwins(all).get(task.id) }))))),
   ]
 }
 
@@ -238,13 +251,14 @@ export function BotSchedules({ bot, roster, actions, inline = false }) {
   const view = useSchedules(actions)
   if (view === null) return null
   const tasks = view.available ? view.tasks.filter(task => task.botId === bot.id) : []
+  const twins = shortIdsOfTwins(tasks)
   if (inline) {
     if (!view.available) return null
     return h('div', { className: 'bt-set-card bt-dsec' },
       h('div', { key: 'head', className: 'bt-set-row' },
         h('span', { className: 'bt-set-copy' }, h('span', { className: 'bt-bs-label' }, t('Scheduled tasks'))),
         h('button', { type: 'button', className: 'bt-soft bt-soft-sm bt-with-icon', onClick: () => actions.openSettings('schedules', bot.id) }, h(PlusIcon), t('New task'))),
-      ...tasks.map(task => h(TaskRow, { key: task.id, task, actions, roster, onView: publishSchedules })))
+      ...tasks.map(task => h(TaskRow, { key: task.id, task, actions, roster, onView: publishSchedules, shortId: twins.get(task.id) })))
   }
   return h('section', { className: 'bt-set-section' },
     h('h3', null, t('Scheduled tasks')),
@@ -254,7 +268,7 @@ export function BotSchedules({ bot, roster, actions, inline = false }) {
             h('span', { className: 'bt-set-copy' }, h('span', { className: 'bt-set-hint' }, t('Switch on Automation tasks on the Plugins page in Settings.'))),
             h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => actions.openSettings('dsh', 'plugins') }, t('Open Plugins')))
         : [
-            ...tasks.map(task => h(TaskRow, { key: task.id, task, actions, roster, onView: publishSchedules })),
+            ...tasks.map(task => h(TaskRow, { key: task.id, task, actions, roster, onView: publishSchedules, shortId: twins.get(task.id) })),
             h('button', { key: 'new', type: 'button', className: 'bt-set-row bt-bs-row bt-gs-add', onClick: () => actions.openSettings('schedules', bot.id) }, h(PlusIcon), t('New task')),
           ]))
 }
@@ -265,6 +279,7 @@ export const SCHEDULE_CSS = `
 .bt-task[data-done]{opacity:.6}
 .bt-task[data-busy]{opacity:.4}
 .bt-task-title{font-size:13px;line-height:18px;font-weight:500;overflow-wrap:anywhere}
+.bt-task-id{font-weight:400;color:var(--bt-ink-2);font-variant-numeric:tabular-nums}
 .bt-task-prompt{font-size:12px;line-height:16px;color:var(--bt-ink-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .bt-task-prompt[data-open]{display:block;-webkit-line-clamp:unset;overflow:visible;overflow-wrap:anywhere;white-space:pre-wrap}
 .bt-task-copy{padding:0;border:0;background:none;font:inherit;text-align:left;cursor:pointer}
