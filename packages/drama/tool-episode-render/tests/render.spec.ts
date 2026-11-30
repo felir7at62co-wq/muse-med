@@ -1276,7 +1276,7 @@ describe('renderEpisode', () => {
     ].join('\n'))
     // Without a verified clock the clips are still cut on absolute delivery frames, not on rounded seconds.
     const encodedFrames = channel.calls.filter(call => call.args.includes('-an') && call.args.includes('-frames:v')
-      && call.args.some(arg => String(arg).startsWith(prepared.paths.videoDir)))
+      && call.args.some(arg => arg.startsWith(prepared.paths.videoDir)))
       .map(call => call.args[call.args.indexOf('-frames:v') + 1])
     expect(encodedFrames).toEqual(['303', '6581'])
 
