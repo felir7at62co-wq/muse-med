@@ -28,6 +28,8 @@ preflight() {
   echo "unit env names: $(unit_env_names | tr '\n' ' ')"
   local missing; missing=$(missing_standing_env)
   [ -z "$missing" ] || die "the unit lacks the standing setting(s) $(printf '%s' "$missing" | tr '\n' ' '): install the drop-in described in the README (Standing settings) first"
+  local unwritable; unwritable=$(unwritable_prep_dir)
+  [ -z "$unwritable" ] || die "the unit cannot write its video-prep folder $unwritable (ProtectSystem=strict): add ReadWritePaths=$unwritable to video-prep.conf (README, Standing settings) first"
   [ -d "$LIVE/node_modules" ] || die "live profile missing"
   echo "live owner layer: $(sha "$LIVE/cordis.patch.yml" | cut -c1-12) $(stat -c %y "$LIVE/cordis.patch.yml" | cut -c1-19)"
   echo "live config: $(sha "$CONFIG" | cut -c1-12)"

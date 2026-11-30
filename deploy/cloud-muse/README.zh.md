@@ -66,7 +66,7 @@
 |---|---|---|
 | `machine-ssh.conf` | `Environment=MUSE_MACHINE_SSH_HOSTS=1` | 机器探测列出这台主机的 SSH 主机别名，Bot 靠它们连到主人的 Mac（主人，2026-11-28）。 |
 | `video-slots.conf` | `Environment=MUSE_VIDEO_SLOTS=8` | 转写 Bot 可以同时检查 8 个视频；不设时按主机的 CPU 线程数算。 |
-| `video-prep.conf` | `Environment=MUSE_VIDEO_PREP_DIR=/opt/muse/cloud/state/video-prep` 和 `ReadWritePaths=/opt/muse/cloud/state/video-prep` | 短剧预设存放视频预处理的地方：在转写 Bot 看到之前提前识别后面几集的字幕，最多 8 GiB（`prepMaxBytes`），剩余空间不到 10 GiB 时暂停（`prepMinFreeBytes`）（主人定的）。装这个 drop-in 的那次发布之前，先为 `muse-cloud` 建好这个目录。不设时预设把它放在产品主目录下；设成空值就关掉预处理。演练改用一次性的目录。 服务单元带 `ProtectSystem=strict`，所以这个 drop-in 还要在 `ReadWritePaths` 里写上这个目录：少了它，视频审看插件写不进去、拒绝启动，所有 Bot 的会话都续不上。 |
+| `video-prep.conf` | `Environment=MUSE_VIDEO_PREP_DIR=/opt/muse/cloud/state/video-prep` 和 `ReadWritePaths=/opt/muse/cloud/state/video-prep` | 短剧预设存放视频预处理的地方：在转写 Bot 看到之前提前识别后面几集的字幕，最多 8 GiB（`prepMaxBytes`），剩余空间不到 10 GiB 时暂停（`prepMinFreeBytes`）（主人定的）。装这个 drop-in 的那次发布之前，先为 `muse-cloud` 建好这个目录。不设时预设把它放在产品主目录下；设成空值就关掉预处理。演练改用一次性的目录。 服务单元带 `ProtectSystem=strict`，所以这个 drop-in 还要在 `ReadWritePaths` 里写上这个目录：少了它，视频审看插件写不进去、拒绝启动，所有 Bot 的会话都续不上。prepare 和 check 发现服务写不了这个目录时会停下。 |
 
 ## 发布之间保持服务在线
 

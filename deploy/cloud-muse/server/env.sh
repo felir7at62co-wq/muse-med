@@ -50,3 +50,14 @@ unit_env_names() { unit_env | cut -d= -f1 | sort; }
 STANDING_ENV=(MUSE_MACHINE_SSH_HOSTS=1)
 # Each standing NAME=value the unit does not have, one per line; nothing when all are set.
 missing_standing_env() { local env kv; env=$(unit_env); for kv in "${STANDING_ENV[@]}"; do printf '%s\n' "$env" | grep -qxF -- "$kv" || printf '%s\n' "$kv"; done; }
+# The video-prep folder the unit names (MUSE_VIDEO_PREP_DIR) when its ProtectSystem=strict sandbox cannot write it:
+# printed only when no ReadWritePaths entry is that folder or a parent of it; empty when the folder is writable or unset.
+unwritable_prep_dir() {
+  local dir rw p
+  dir=$(unit_env | sed -n 's/^MUSE_VIDEO_PREP_DIR=//p' | tail -n 1)
+  [ -n "$dir" ] || return 0
+  [ "$(systemctl show "$UNIT" -p ProtectSystem --value)" = strict ] || return 0
+  rw=$(systemctl show "$UNIT" -p ReadWritePaths --value)
+  for p in $rw; do p=${p#-}; p=${p%/}; case "${dir%/}/" in "$p"/*) return 0;; esac; done
+  printf '%s\n' "$dir"
+}

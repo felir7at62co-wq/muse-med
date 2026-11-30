@@ -20,6 +20,8 @@ fi
 [ -f "$OPS/switched.ok" ] || die "no switched.ok: switch did not finish"
 missing=$(missing_standing_env)
 [ -z "$missing" ] || die "the restarted unit lacks the standing setting(s) $(printf '%s' "$missing" | tr '\n' ' '): run rollback.sh (transcription stays paused)"
+unwritable=$(unwritable_prep_dir)
+[ -z "$unwritable" ] || die "the restarted unit cannot write its video-prep folder $unwritable (ProtectSystem=strict), so no Bot Session resumes: add ReadWritePaths=$unwritable to video-prep.conf and restart, or run rollback.sh"
 exec > >(tee -a "$OPS/logs/check.log") 2>&1
 say "post-release checks for $S (NRestarts window ${WAIT}s)"
 "${GATE[@]}" check --before "$OPS/before.json" --expected "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["nextClientSHA"])' "$OPS/prepared.json")" \
