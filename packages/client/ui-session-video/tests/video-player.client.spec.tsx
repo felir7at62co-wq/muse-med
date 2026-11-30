@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** Real media lifecycle, deferred seeking, and playback failures remain local. */
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { Suspense } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
@@ -74,11 +74,93 @@ it('places compact playback controls after the real media, and releases its reso
   fireEvent.play(video)
   fireEvent.click(view.getByRole('button', { name: 'Pause' }))
   expect(pauseVideo).toHaveBeenCalled()
+  Object.defineProperty(video, 'paused', { configurable: true, value: true })
   fireEvent.pause(video)
   expect(view.getByRole('button', { name: 'Play' })).toBeTruthy()
   view.unmount()
   expect(video.hasAttribute('src')).toBe(false)
 })
+
+it('opens segment selection and timeline zoom independently of playback', async () => {
+  const input = { ...props(), studio: true, duration: 4, onSegmentsOpenChange: vi.fn(),
+    shots: [{ id: 'shot', index: 1, startSeconds: 0, endSeconds: 4, thumbnail: null }] }
+  const view = render(<VideoPlayer {...input} shots={[]} />)
+  const video = view.getByLabelText('Actual source')
+  const progress = view.getByRole('slider', { name: 'Playback position' })
+  expect(progress.getAttribute('max')).toBe('4')
+  expect(view.queryByRole('slider', { name: 'Timeline zoom' })).toBeNull()
+  expect(view.queryByRole('group', { name: 'Visual segment timeline' })).toBeNull()
+  fireEvent.change(progress, { target: { value: '2' } })
+  expect(input.onSeek).toHaveBeenCalledWith(2)
+  fireEvent.click(view.getByRole('button', { name: 'Play' }))
+
+  loadVideo.mockClear()
+  const selector = view.getByText('Select a segment', { selector: 'summary' })
+  fireEvent.click(selector)
+  await waitFor(() => { expect(input.onSegmentsOpenChange).toHaveBeenLastCalledWith(true) })
+  expect(view.queryByRole('slider', { name: 'Timeline zoom' })).toBeNull()
+  view.rerender(<VideoPlayer {...input} />)
+  const zoom = await view.findByRole('slider', { name: 'Timeline zoom' })
+  expect(view.getByRole('group', { name: 'Visual segment timeline' })).toBeTruthy()
+  fireEvent.change(zoom, { target: { value: '2' } })
+  expect(input.onZoom).toHaveBeenCalledWith(2)
+  fireEvent.click(view.getByRole('button', { name: /^Video segment 1/u }))
+  expect(input.onSelectShot).toHaveBeenCalledWith('shot')
+  fireEvent.click(selector)
+  await waitFor(() => { expect(input.onSegmentsOpenChange).toHaveBeenLastCalledWith(false) })
+  expect(view.queryByRole('slider', { name: 'Timeline zoom' })).toBeNull()
+
+  expect(view.getByRole('slider', { name: 'Playback position' })).toBe(progress)
+  expect(view.getByLabelText('Actual source')).toBe(video)
+  expect(playVideo).toHaveBeenCalledOnce()
+  expect(loadVideo).not.toHaveBeenCalled()
+})
+
+it('previews a user-defined segment on the same media and returns to whole-video playback', async () => {
+  const input = props()
+  const view = render(<VideoPlayer {...input} studio manualSegments />)
+  const video = view.getByLabelText<HTMLVideoElement>('Actual source')
+  expect(view.queryByRole('spinbutton')).toBeNull()
+  expect(view.queryByRole('slider', { name: 'Timeline zoom' })).toBeNull()
+  fireEvent.click(view.getByText('Select a segment', { selector: 'summary' }))
+  const start = await view.findByRole<HTMLInputElement>('spinbutton', { name: 'Segment start (seconds)' })
+  const end = view.getByRole<HTMLInputElement>('spinbutton', { name: 'Segment end (seconds)' })
+  const playSegment = view.getByRole<HTMLButtonElement>('button', { name: 'Play selected segment' })
+  expect(playSegment.disabled).toBe(true)
+
+  Object.defineProperty(video, 'duration', { configurable: true, value: 6.064 })
+  fireEvent.loadedMetadata(video)
+  expect([start.value, end.value]).toEqual(['0', '6.064'])
+  fireEvent.change(start, { target: { value: '1.25' } })
+  fireEvent.change(end, { target: { value: '2.5' } })
+  expect(view.getByRole('button', { name: /Video segment 1.*1\.25.*2\.50/u }).getAttribute('aria-pressed')).toBe('true')
+  fireEvent.change(view.getByRole('slider', { name: 'Timeline zoom' }), { target: { value: '2' } })
+  expect(input.onZoom).toHaveBeenCalledWith(2)
+
+  fireEvent.click(playSegment)
+  expect(playVideo).toHaveBeenCalledOnce()
+  expect(video.currentTime).toBe(1.25)
+  video.currentTime = 2
+  fireEvent.timeUpdate(video)
+  expect(pauseVideo).not.toHaveBeenCalled()
+  video.currentTime = 2.51
+  fireEvent.timeUpdate(video)
+  expect(video.currentTime).toBe(2.5)
+  expect(pauseVideo).toHaveBeenCalledOnce()
+
+  fireEvent.click(view.getByRole('button', { name: 'Play' }))
+  expect(playVideo).toHaveBeenCalledTimes(2)
+  video.currentTime = 3.1
+  fireEvent.timeUpdate(video)
+  expect(video.currentTime).toBe(3.1)
+  expect(pauseVideo).toHaveBeenCalledOnce()
+
+  fireEvent.change(end, { target: { value: '1' } })
+  expect(playSegment.disabled).toBe(true)
+  expect(view.getByRole('status').textContent).toBe(en.segmentInvalid)
+  expect(view.getByLabelText('Actual source')).toBe(video)
+})
+
 it('waits for metadata before seeking the original source-local shot time', () => {
   const view = render(<VideoPlayer {...props()} seekRequest={{ time: 2.125, revision: 1 }} />)
   const video = view.getByLabelText('Actual source') as HTMLVideoElement

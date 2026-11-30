@@ -1,7 +1,7 @@
 /** Exact media selections survive browsing and refuse obsolete source versions. */
 import { expect, it } from 'vitest'
 import { parseVideoWorkspaceAddress, prepareVideoPrompt, serializeVideoTargets, targetKey, videoWorkspaceAddress } from '../src/client/target-selection.ts'
-import { createVideoStore } from '../src/client/store.ts'
+import { createVideoStore, videoView } from '../src/client/store.ts'
 import { authoredShots } from '../src/client/timeline.ts'
 import { parseVideoReference } from '../src/client/references.ts'
 import { sessionId, shot, source, whole } from './selection-fixture.client.ts'
@@ -68,14 +68,14 @@ it('retains episode and playback choices per workspace without keeping a second 
   const instance = createVideoStore().create(), other = createVideoStore().create()
   const first = source()
   instance.actions.selectEpisode('unassigned'); instance.actions.selectShot({ sourceId: first.id, shotId: shot(first).shotId, time: 4 })
-  instance.actions.setZoom(2); instance.actions.dismissNavigation('tab/3')
+  instance.actions.setZoom(2); instance.actions.dismissNavigation(3)
   instance.actions.seekTo({ sourceId: first.id, time: 5 })
-  expect(instance.getSnapshot()).toMatchObject({ selectedEpisode: 'unassigned', selected: first.id, selectedShot: shot(first).shotId, zoom: 2,
-    seek: { sourceId: first.id, time: 5, revision: 2 }, handledNavigation: 'tab/3' })
+  expect(videoView(instance.getSnapshot())).toMatchObject({ selectedEpisode: 'unassigned', selected: first.id, selectedShot: shot(first).shotId, zoom: 2,
+    seek: { sourceId: first.id, time: 5, revision: 2 }, handledNavigation: 3 })
   expect(instance.getSnapshot()).not.toHaveProperty('targets')
-  expect(other.getSnapshot()).toMatchObject({ selectedEpisode: 'all', zoom: 1, seek: null })
+  expect(videoView(other.getSnapshot())).toMatchObject({ selectedEpisode: 'all', zoom: 1, seek: null })
   other.actions.seekTo({ sourceId: first.id, time: 1 })
-  expect(other.getSnapshot().seek?.revision).toBe(1)
+  expect(videoView(other.getSnapshot()).seek?.revision).toBe(1)
 })
 
 it('retains authored shot numbers only for the current observed production interval', () => {

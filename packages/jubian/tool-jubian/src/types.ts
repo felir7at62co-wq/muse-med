@@ -294,6 +294,12 @@ export interface VideoRecoveryStatus {
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
+    /** Jubian rejected the current credential for a project read. */
+    'jubian-project-progress/authentication': {}
+    /** Jubian did not permit access to the requested project. */
+    'jubian-project-progress/project-unavailable': {}
+    /** The project or video inventory could not establish complete counts. */
+    'jubian-project-progress/incomplete': {}
     /** Project-budget read/write was refused; the message identifies the required correction. */
     'jubian-budget/rejected': {}
     /** The selected project, settings or review cannot authorize this recovery operation. */
@@ -314,4 +320,33 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
      */
     'jubian-image/catalogue-unreadable': {}
   }
+}
+
+/** Read the progress of one exact Jubian storyboard project. */
+export interface JubianProjectProgressRequest {
+  readonly projectId: number
+  /** Include recent verified playable results for video selection. */
+  readonly includeCompletedClips?: boolean
+}
+
+/** Playable result verified under the original project, storyboard and task. */
+export interface JubianProjectLatestClip {
+  readonly projectId: number
+  readonly storyboardId: number
+  readonly taskId: number
+  readonly subtaskId: number
+  readonly name: string | null
+  readonly playbackUrl: string
+}
+
+/** Distinct storyboard counts and the latest playable project clip. */
+export interface JubianProjectProgress {
+  readonly projectId: number
+  readonly name: string | null
+  readonly completed: number
+  readonly generating: number
+  readonly failed: number
+  readonly latestCompleted: JubianProjectLatestClip | null
+  /** With `includeCompletedClips`, the newest playable results found within the configured scan and result limits. */
+  readonly completedClips?: readonly JubianProjectLatestClip[]
 }

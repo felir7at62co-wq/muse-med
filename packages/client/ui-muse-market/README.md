@@ -27,6 +27,8 @@ Browse publications, manage complete local Skill packages, prepare one source Sk
 
 Mount this package in a named `dsh` profile with the local publication and activation services. Desktop supplies these rows and the optional cloud client. Sidebar navigation opens a global panel; Settings links to the same panel. All actions use generated local, activation and cloud Remotes. The interface provides Chinese, English, Japanese, Spanish, French, German, Russian and Portuguese copy.
 
+Conversation cards open the existing local Skill packaging page, ZIP upload form, installed Skills tab or publications tab. Click the card to open the corresponding view with the current draft and account access.
+
 Selecting a ZIP imports it as a disabled local release. Preparing one source retains its complete resources and metadata. Installing a cloud version verifies its selected digest before importing. A separate confirmation selects a default with the previously observed archive SHA; a conflict refetches the current default and requires a new choice. Defaults apply to new chats and blank chats before their first task. Executed chats retain their recorded version; legacy executed chats do not acquire a market binding. Removing a retained release refuses without removing its row.
 
 Local import, export, preparation and default management remain available without cloud access or login. Cloud search is bounded and does not establish a complete catalog. Refresh verifies current account capabilities; lost connections or account changes revoke private controls. Older search and private responses cannot replace a newer view or account generation. Previous useful local content stays visible when a request fails.

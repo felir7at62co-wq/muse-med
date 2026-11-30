@@ -37,6 +37,8 @@ A navigation shell can call `ctx.layout.retainSidebarRail()` while mounted to re
 
 Global panels occupy the root-scoped `main` keyed slot; `conversation` is the reserved key for the Conversation. `ctx.layout.selectPanel(id)` selects a registered panel, and `null` selects the Conversation without changing the current Session. The Plugins page contributes one of the shipped global panels.
 
+Features with additional ways to open can contribute them through `ctx.effect(() => ctx.layout.registerFeatureEntry(entry))`. Each entry has a unique ID, a localized title, a stateless alias pattern, and the feature's existing open action. Consumers observe entries through `ctx.layout.featureEntries`. Disposing the registration removes the entry and invalidates its open action.
+
 The single root-scoped `shell.bottom` slot spans the full width below the three columns. Its occupant controls its own height and visibility; the columns shrink by that height, and empty content reserves no space. Main-panel navigation preserves the bottom component. Column resize handles stop above it, while `shell.overlay` covers the whole frame. The default composition leaves this slot empty.
 
 <a id="window-chrome-seat"></a>

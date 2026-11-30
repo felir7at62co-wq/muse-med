@@ -1,15 +1,14 @@
-/** Session-owned video browsing and source-local editing in the native right Sidebar. */
+/** Conversation video playback, source browsing and draft actions in Chat. */
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
-  Button, Checkbox, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconCloseOutlineRegular,
-  IconFullscreenOutlineRegular, IconLoadingOutlineRegular, IconPanelLeftOutlineRegular,
+  Button, Checkbox, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular,
+  IconCloseOutlineRegular, IconLoadingOutlineRegular,
   IconPlayTriangleOutlineRegular, IconPlusOutlineRegular, IconSparkleRegular, MenuSurface, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SessionVideoSource } from '@deepseek-ai/dsh-session-video/types'
 import type { VideoWorkspaceProps } from './face.ts'
 import {
-  parseVideoWorkspaceAddress, serializeVideoTargets, targetKey, videoWorkspaceAddress,
-  type VideoEpisodeFilter, type VideoTarget, type VideoWorkspaceNavigation,
+  serializeVideoTargets, targetKey, videoWorkspaceAddress, type VideoEpisodeFilter, type VideoTarget,
 } from './target-selection.ts'
 import { assembleTimeline, authoredShots } from './timeline.ts'
 import { VideoPlayer } from './VideoPlayer.tsx'
@@ -19,11 +18,11 @@ import { videoSelectionLabel, videoShotScopeLabel } from './selection-labels.ts'
 import { VideoEditionAdopt, VideoEditionControls } from './VideoEditionControls.tsx'
 import { alignedEditionTime, getAdoptedVideoEdition, videoEditions, type VideoEdition, type VideoEditionSet } from './video-editions.ts'
 import { bringVideoSuggestion } from './review-suggestion.ts'
-import type { VideoSeek, VideoState } from './store.ts'
+import { videoView, type VideoSeek, type VideoViewState } from './store.ts'
 import type {} from './resource-provider.ts'
 import css from './VideoWorkspace.module.css'
 
-function comparisonTime(editions: VideoEditionSet, selectedShot: VideoState['selectedShot'], seek: VideoSeek | null): number {
+function comparisonTime(editions: VideoEditionSet, selectedShot: VideoViewState['selectedShot'], seek: VideoSeek | null): number {
   const { current, items } = editions
   if (seek !== null) {
     const previous = items.find(edition => edition.source.id === seek.sourceId && edition.shotId === selectedShot)
@@ -35,22 +34,19 @@ function comparisonTime(editions: VideoEditionSet, selectedShot: VideoState['sel
 }
 
 /** Browse this conversation's recorded sources without switching its composer or history.
- * @param props - Session, tab, inventory resource, selection store and localized controls.
- * @returns The dockable video island and compact episode picker.
+ * @param props - Session navigation, inventory resource, selection store and localized controls.
+ * @returns Video playback, source selection and review controls inside the conversation.
  */
 export function VideoWorkspace(props: VideoWorkspaceProps) {
-  const { sessionId, useResource, useStore, useTabInfo, useInput, inputActions, actions,
+  const { sessionId, useResource, useStore, useInput, inputActions, actions, navigation, navigationKey, director, onClose,
     detectShots, refreshVideos, addTargetReference, removeTargetReference, setReviewMode, addVideoAttachment, pixelsPerSecond, t } = props
+  const placement = director?.placement ?? 'footer'
+  const heading = t(director === undefined ? 'library' : 'director')
   const resource = useResource<'session-video'>(videoWorkspaceAddress(sessionId))
   const sources = resource.value?.sources ?? []
-  const { tab, panel } = useTabInfo()
-  const selected = useStore(state => state.selected)
-  const episode = useStore(state => state.selectedEpisode)
-  const selectedShot = useStore(state => state.selectedShot)
-  const analyses = useStore(state => state.analyses)
-  const zoom = useStore(state => state.zoom)
-  const seek = useStore(state => state.seek)
-  const handledNavigation = useStore(state => state.handledNavigation)
+  const { selected, selectedEpisode: episode, selectedShot, zoom, seek, handledNavigation } =
+    useStore(state => videoView(state, placement))
+  const showDraftSelections = useStore(state => director === undefined || state.composerPlacement === placement)
   const draft = useInput(state => state.draft)
   const draftRev = useInput(state => state.draftRev)
   const occurrences = useInput(state => state.occurrences)
@@ -65,7 +61,11 @@ export function VideoWorkspace(props: VideoWorkspaceProps) {
   const [notice, setNotice] = useState<string | null>(null)
   const [detection, setDetection] = useState<{ source: string; failed: boolean } | null>(null)
   const [retry, setRetry] = useState(0)
-  const [consumedNavigation, setConsumedNavigation] = useState<string | null>(null)
+  const [consumedNavigation, setConsumedNavigation] = useState<number | null>(null)
+  const [enteredViewport, setEnteredViewport] = useState(false)
+  const [remoteProbeSource, setRemoteProbeSource] = useState<SessionVideoSource['id'] | null>(null)
+  const [segmentSource, setSegmentSource] = useState<SessionVideoSource['id'] | null>(null)
+  const cardRef = useRef<HTMLElement>(null)
   const pickerAnchor = useRef<HTMLButtonElement>(null)
   const playbackPosition = useRef<{
     sourceId: string
@@ -73,13 +73,12 @@ export function VideoWorkspace(props: VideoWorkspaceProps) {
     revision: number | string | undefined
     time: number
   } | null>(null)
-  const appliedNavigation = useRef<string | null>(null)
+  const appliedNavigation = useRef<number | null>(null)
   const pickerId = useId()
-  const navigationParams = tab.navigation.params as VideoWorkspaceNavigation | undefined
-  const navigation = navigationParams?.target === undefined ? parseVideoWorkspaceAddress(tab.contentId) : navigationParams
-  const navigationKey = navigation === null ? `${tab.id}/${tab.navigation.revision}`
-    : navigationParams?.retainedNavigationKey ?? `${tab.id}/${tab.navigation.revision}`
   const activeNavigation = handledNavigation !== navigationKey && consumedNavigation !== navigationKey ? navigation : null
+  const comparisonView = useStore(state => activeNavigation?.compareVersions === true && seek === null
+    ? videoView(state, state.composerPlacement) : undefined)
+  const suggestionAnalyses = useStore(state => activeNavigation?.editSuggestion === undefined ? undefined : state.analyses)
   const foreignNavigation = activeNavigation !== null && activeNavigation.sessionId !== sessionId
   const requested = activeNavigation?.sessionId === sessionId ? activeNavigation.target : undefined
   const requestedSource = requested === undefined ? undefined
@@ -88,10 +87,15 @@ export function VideoWorkspace(props: VideoWorkspaceProps) {
   const inEpisode = (source: SessionVideoSource): boolean => effectiveEpisode === 'all'
     || (effectiveEpisode === 'unassigned' ? source.production?.episodeNumber === undefined
       : source.production?.episodeNumber === effectiveEpisode)
-  const visible = sources.filter(inEpisode)
-  const source = foreignNavigation ? undefined
-    : requested === undefined ? visible.find(source => source.id === selected) ?? visible.at(0) : requestedSource
-  const analysis = source === undefined ? undefined : analyses[source.id]
+  const visible = director === undefined ? sources.filter(inEpisode) : sources
+  const selectedSource = visible.find(source => source.id === selected)
+  const defaultSource = director === undefined ? visible.at(0)
+    : sources.find(source => source.id === director.source.id) ?? director.source
+  const unresolvedLibraryLink = director === undefined && requested !== undefined && requestedSource === undefined
+  const source = foreignNavigation || unresolvedLibraryLink ? undefined : requestedSource ?? selectedSource ?? defaultSource
+  const directorSources = director === undefined ? [] : sources.filter(item => item.playbackUrl !== null)
+  const canChooseDirectorSource = directorSources.some(item => item.id !== source?.id)
+  const analysis = useStore(state => source === undefined ? undefined : state.analyses[source.id])
   const currentAnalysis = analysis?.sourceVersion === source?.version ? analysis : undefined
   const timeline = assembleTimeline(source === undefined ? [] : [source], currentAnalysis === undefined ? [] : [currentAnalysis])
   const authored = useMemo(() => source === undefined ? [] : authoredShots(source), [source])
@@ -110,15 +114,31 @@ export function VideoWorkspace(props: VideoWorkspaceProps) {
     && (requestedSource === undefined || requested.kind === 'shot' && currentAnalysis?.state === 'ready' && requestedShot === undefined
       || seeksSource && sourceTime === undefined && (currentAnalysis !== undefined || detection?.failed === true))
   const requestedTime = requestedShot === undefined ? sourceTime
-    : issueTime ?? (navigationParams?.compareVersions === true && editions !== null
-      ? comparisonTime(editions, selectedShot, seek) : requestedShot.localStart)
+    : issueTime ?? (activeNavigation?.compareVersions === true && editions !== null
+      ? comparisonTime(editions, comparisonView?.selectedShot ?? selectedShot, seek ?? comparisonView?.seek ?? null)
+      : requestedShot.localStart)
   const seekRequest = requestedTime !== undefined
-    ? { time: requestedTime, revision: navigationKey }
+    ? { time: requestedTime, revision: `navigation/${navigationKey}` }
     : seek?.sourceId === source?.id ? seek : null
   const needsDetection = source?.version !== null && source?.playbackUrl !== null
     && source !== undefined && currentAnalysis === undefined
+  const waitForViewport = director !== undefined && !enteredViewport && typeof IntersectionObserver !== 'undefined'
+  const waitForRemotePlay = director !== undefined && source?.status === 'remote-only' && remoteProbeSource !== source.id
+  const mayProbe = (!waitForViewport && !waitForRemotePlay) || activeNavigation !== null
   useEffect(() => {
-    if (!tab.visible || !needsDetection) return
+    const element = cardRef.current
+    if (!waitForViewport || element === null) return
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setEnteredViewport(true)
+        observer.disconnect()
+      }
+    })
+    observer.observe(element)
+    return () => { observer.disconnect() }
+  }, [waitForViewport])
+  useEffect(() => {
+    if (!needsDetection || !mayProbe) return
     const controller = new AbortController()
     setDetection({ source: source.id, failed: false })
     void detectShots(sessionId, source.id, source.version, controller.signal).then((value) => {
@@ -130,9 +150,9 @@ export function VideoWorkspace(props: VideoWorkspaceProps) {
       if (!controller.signal.aborted) setDetection({ source: source.id, failed: true })
     })
     return () => { controller.abort() }
-  }, [sessionId, source?.id, source?.version, source?.status, needsDetection, tab.visible, retry, detectShots, refreshVideos, actions])
+  }, [sessionId, source?.id, source?.version, source?.status, needsDetection, mayProbe, retry, detectShots, refreshVideos, actions])
   useEffect(() => {
-    if (activeNavigation === null || appliedNavigation.current === navigationKey || !tab.visible
+    if (activeNavigation === null || appliedNavigation.current === navigationKey
       || resource.status !== 'live' || resource.value === undefined) return
     if (seeksSource && requestedTime === undefined) return
     if (activeNavigation.editSuggestion === undefined && (requestedSource === undefined || requestedSource.playbackUrl === null
@@ -142,34 +162,45 @@ export function VideoWorkspace(props: VideoWorkspaceProps) {
     appliedNavigation.current = navigationKey
     const result = activeNavigation.editSuggestion === undefined ? null
       : bringVideoSuggestion({ sessionId, navigation: activeNavigation, inventory: resource.value,
-        analyses: Object.values(analyses) }, { input: { draftRev, phase }, actions: inputActions, addTargetReference, setReviewMode },
+        analyses: Object.values(suggestionAnalyses ?? {}) },
+      { input: { draftRev, phase }, actions: inputActions, addTargetReference, setReviewMode },
       (item, target) => videoSelectionLabel(item, target, t, sources))
     if (requestedSource !== undefined) {
-      actions.selectEpisode(requestedSource.production?.episodeNumber ?? 'unassigned')
+      actions.selectEpisode(requestedSource.production?.episodeNumber ?? 'unassigned', placement)
       if (requestedShot !== undefined && requestedTime !== undefined) actions.selectShot({ sourceId: requestedSource.id,
-        shotId: requestedShot.id, time: requestedTime })
+        shotId: requestedShot.id, time: requestedTime }, placement)
       else {
-        actions.select(requestedSource.id)
-        if (requestedTime !== undefined) actions.seekTo({ sourceId: requestedSource.id, time: requestedTime })
+        actions.select(requestedSource.id, placement)
+        if (requestedTime !== undefined) actions.seekTo({ sourceId: requestedSource.id, time: requestedTime }, placement)
       }
     }
-    actions.dismissNavigation(navigationKey)
+    actions.dismissNavigation(navigationKey, placement)
     setConsumedNavigation(navigationKey)
     setNotice(result === null ? null : t(result === 'applied' ? 'draftReady' : result === 'invalid' ? 'suggestionInvalid'
       : result === 'stale' ? 'selectionStale' : 'draftRefused'))
-  }, [activeNavigation, navigationKey, tab.visible, resource.status, resource.value, requested, requestedSource, requestedShot,
-    requestedTime, seeksSource, currentAnalysis, detection?.failed, sessionId, analyses, draftRev, phase, inputActions, addTargetReference,
-    setReviewMode, t, sources, actions])
+  }, [activeNavigation, navigationKey, resource.status, resource.value, requested, requestedSource, requestedShot,
+    requestedTime, seeksSource, currentAnalysis, detection?.failed, sessionId, suggestionAnalyses, draftRev, phase, inputActions,
+    addTargetReference, setReviewMode, t, sources, actions, placement])
   const dismissNavigation = () => {
-    if (requestedSource !== undefined) actions.selectEpisode(effectiveEpisode)
-    actions.dismissNavigation(navigationKey); setConsumedNavigation(navigationKey); setNotice(null)
+    if (requestedSource !== undefined) actions.selectEpisode(effectiveEpisode, placement)
+    actions.dismissNavigation(navigationKey, placement); setConsumedNavigation(navigationKey); setNotice(null)
   }
-  const chooseSource = (item: SessionVideoSource) => { dismissNavigation(); actions.select(item.id); setPickerOpen(false) }
+  const chooseSource = (item: SessionVideoSource) => {
+    dismissNavigation()
+    if (director === undefined) actions.select(item.id, placement)
+    else {
+      actions.previewSource(item.id, placement)
+      setRemoteProbeSource(null)
+      setSegmentSource(null)
+      playbackPosition.current = null
+    }
+    setPickerOpen(false)
+  }
   const chooseEpisode = (value: VideoEpisodeFilter) => {
-    dismissNavigation(); actions.selectEpisode(value)
+    dismissNavigation(); actions.selectEpisode(value, placement)
     const first = sources.find(item => value === 'all' || (value === 'unassigned'
       ? item.production?.episodeNumber === undefined : item.production?.episodeNumber === value))
-    if (first !== undefined) actions.select(first.id)
+    if (first !== undefined) actions.select(first.id, placement)
   }
   const addVideo = () => {
     if (!addVideoAttachment()) { setNotice(t('draftRefused')); return }
@@ -180,11 +211,7 @@ export function VideoWorkspace(props: VideoWorkspaceProps) {
     const position = playback?.sourceId === previous.source.id && playback.version === previous.source.version
       && playback.revision === seekRequest?.revision ? playback.time : seekRequest?.time ?? previous.startSeconds
     dismissNavigation(); actions.selectShot({ sourceId: edition.source.id, shotId: edition.shotId,
-      time: alignedEditionTime(position, previous, edition) })
-  }
-  const toggleFloating = () => {
-    tab.actions.openResource(navigation === null ? videoWorkspaceAddress(sessionId) : tab.contentId,
-      { destination: panel.isFloating ? 'sidebar' : 'float', params: { sessionId, retainedNavigationKey: navigationKey } })
+      time: alignedEditionTime(position, previous, edition) }, placement)
   }
   const prepare = (intent: 'review' | 'edit', current?: { target: VideoTarget; label: string }) => {
     const requestedTargets = current === undefined || targets.length > 0 ? targets : [current.target]
@@ -205,6 +232,7 @@ export function VideoWorkspace(props: VideoWorkspaceProps) {
     const request = t(intent === 'review' ? 'requestReview' : 'requestEdit')
     if (!remaining.trimEnd().endsWith(request.trimEnd()) && !inputActions.insertText(`\n\n${request}`,
       { start: span.end, end: span.end, draftRev: span.draftRev })) { setNotice(t('draftRefused')); return }
+    actions.activateView(placement)
     inputActions.persistDraft()
     setPickerOpen(false)
     setNotice(t('draftReady'))
@@ -222,7 +250,11 @@ export function VideoWorkspace(props: VideoWorkspaceProps) {
     const accepted = existing.length > 0
       ? existing.every(value => removeTargetReference(value.occurrence))
       : addTargetReference(target, label, inputActions.captureInsertion())
-    if (accepted) { inputActions.persistDraft(); setNotice(null) } else setNotice(t('draftRefused'))
+    if (accepted) {
+      actions.activateView(placement)
+      inputActions.persistDraft()
+      setNotice(null)
+    } else setNotice(t('draftRefused'))
   }
   const wholeTarget = (item: SessionVideoSource): VideoTarget | null => item.version === null ? null
     : { kind: 'source', sourceId: item.id, sourceVersion: item.version }
@@ -234,16 +266,31 @@ export function VideoWorkspace(props: VideoWorkspaceProps) {
   const currentAvailable = currentTarget !== null && source?.playbackUrl !== null && source !== undefined
   const currentIncluded = currentTarget !== null && selectedKeys.has(targetKey(currentTarget))
   const studio = authoredNumbers.length > 0 && source?.playbackUrl !== null
-    ? { floating: panel.isFloating, toggleFloating } : undefined
-  return <section className={css.workspace} data-muse-video-shelf data-muse-video-workspace aria-label={t('library')}
+  return <section ref={cardRef} className={css.workspace} data-muse-video-shelf data-muse-video-workspace
+    data-muse-video-director={director === undefined ? undefined : ''} aria-label={heading}
     onKeyDown={(event) => {
       if (!pickerOpen || event.key !== 'Escape') return
       event.stopPropagation(); setPickerOpen(false); pickerAnchor.current?.focus()
     }}>
     <header className={css.workspaceHead}>
-      <div className={css.toolbar}>
-        <h2>{t('library')}</h2>
-        <select className={css.episodeSelect} aria-label={t('chooseEpisode')} value={effectiveEpisode} onChange={(event) => {
+      <h2>{heading}</h2>
+      {director !== undefined && source !== undefined && (canChooseDirectorSource
+        ? <select className={`${css.sourceSelect} ${css.directorPicker}`} aria-label={t('picker')}
+          title={sourceTitle(source)} value={source.id} onChange={(event) => {
+            const item = directorSources.find(candidate => candidate.id === event.currentTarget.value)
+            if (item !== undefined && item.id !== source.id) chooseSource(item)
+          }}>
+          {!directorSources.some(item => item.id === source.id) && <option value={source.id} disabled>{sourceTitle(source)}</option>}
+          {directorSources.map(item => <option key={item.id} value={item.id}>{sourceTitle(item)}</option>)}
+        </select>
+        : <p className={css.directorSource}>{sourceTitle(source)}</p>)}
+      {director === undefined && onClose !== undefined && <Tooltip portal label={t('collapseCard')}><span className={css.collapse}>
+        <Button size="sm" variant="ghost" aria-label={t('collapseCard')} onClick={onClose} data-muse-video-close>
+          <IconChevronUpOutlineRegular />
+        </Button>
+      </span></Tooltip>}
+      {director === undefined && <div className={css.toolbar}>
+        <select className={css.sourceSelect} aria-label={t('chooseEpisode')} value={effectiveEpisode} onChange={(event) => {
           const value = event.currentTarget.value
           chooseEpisode(value === 'all' || value === 'unassigned' ? value : Number(value))
         }}>
@@ -251,16 +298,12 @@ export function VideoWorkspace(props: VideoWorkspaceProps) {
           {episodes.map(number => <option key={number} value={number}>{t('episodeLabel', { episode: number })}</option>)}
           <option value="unassigned">{t('unassigned')}</option>
         </select>
-        <Button ref={pickerAnchor} size="sm" variant="outline" className={css.packagePicker} aria-label={t('picker')}
+        <Button ref={pickerAnchor} variant="outline" className={css.packagePicker} aria-label={t('picker')}
           aria-expanded={pickerOpen} aria-controls={pickerId} title={source?.label}
           onClick={() => { setPickerOpen(value => !value) }}>
           <span className={css.pickerLabel}>{pickerTitle}</span><IconChevronDownOutlineRegular />
         </Button>
-        {studio === undefined && <Tooltip portal label={t(panel.isFloating ? 'dock' : 'float')}>
-          <span><Button size="sm" variant="ghost" aria-label={t(panel.isFloating ? 'dock' : 'float')}
-            onClick={toggleFloating}>{panel.isFloating ? <IconPanelLeftOutlineRegular /> : <IconFullscreenOutlineRegular />}</Button></span>
-        </Tooltip>}
-      </div>
+      </div>}
       {shot !== undefined && shot.source.playbackUrl !== null && <div className={css.pinnedScope} data-muse-preview-scope>
         {videoShotScopeLabel(shot, t, editions?.current.number)}
       </div>}
@@ -295,7 +338,7 @@ export function VideoWorkspace(props: VideoWorkspaceProps) {
         </div>
       </div>
     </MenuSurface>}
-    {resource.status === 'loading' && (resource.value === undefined || requested !== undefined && requestedSource === undefined)
+    {source === undefined && resource.status === 'loading' && (resource.value === undefined || requested !== undefined)
       ? <div className={css.loading} role="status" aria-label={t('loading')}>
         <IconLoadingOutlineRegular />
       </div> : source === undefined ? <div className={css.emptyState}>
@@ -307,28 +350,35 @@ export function VideoWorkspace(props: VideoWorkspaceProps) {
           <Button size="sm" variant="outline" disabled={phase !== 'plain'} onClick={addVideo}><IconPlusOutlineRegular />{t('addVideo')}</Button>
         </>}
       </div>
-        : <div className={studio === undefined ? css.island : `${css.island} ${css.studioIsland}`}>
-          {editions !== null ? <VideoEditionControls editions={editions}
-            onChoose={(edition) => { chooseEdition(editions.current, edition) }} t={t} />
-            : studio === undefined && <header className={css.islandHeading}>
-              <span className={css.spider} aria-hidden="true" /><span>{t('brand')}</span>
-              <span className={css.sourceName}>{sourceTitle(source)}</span>
-            </header>}
+        : <div className={css.island}>
+          {editions !== null && <VideoEditionControls editions={editions}
+            onChoose={(edition) => { chooseEdition(editions.current, edition) }} t={t} />}
           {source.playbackUrl === null ? <p className={css.status} role="alert">{t('unavailable')}</p>
-            : <VideoPlayer active={tab.visible} source={source} analysis={currentAnalysis} shots={timeline.shots}
-              offset={0} duration={timeline.duration} pixelsPerSecond={pixelsPerSecond} zoom={zoom} onZoom={actions.setZoom}
-              selectedShot={shot?.id ?? null} seekRequest={seekRequest} t={t}
-              {...(studio === undefined ? {} : { studio })}
+            : <VideoPlayer key={director === undefined ? undefined : source.id} source={source}
+              analysis={currentAnalysis} shots={timeline.shots}
+              active={mayProbe} preload={mayProbe ? 'metadata' : 'none'}
+              offset={0} duration={timeline.duration} pixelsPerSecond={pixelsPerSecond} zoom={zoom}
+              onZoom={(value) => { actions.setZoom(value, placement) }}
+              selectedShot={shot?.id ?? null} seekRequest={seekRequest} t={t} studio={studio || director !== undefined}
+              onSegmentsOpenChange={director === undefined ? undefined : ((open) => {
+                setSegmentSource(open ? source.id : null)
+                if (open && waitForRemotePlay) setRemoteProbeSource(source.id)
+              })}
               onTimeChange={(time) => {
                 playbackPosition.current = { sourceId: source.id, version: source.version, revision: seekRequest?.revision, time }
               }}
-              onRetrySource={() => { actions.retryFailed(); refreshVideos() }}
+              onUserInteract={() => { if (waitForRemotePlay) setRemoteProbeSource(source.id) }}
+              onRetrySource={() => {
+                if (waitForRemotePlay) setRemoteProbeSource(source.id)
+                actions.retryFailed(); refreshVideos()
+              }}
               onSelectShot={(id) => {
                 // oxlint-disable-next-line typescript/no-non-null-assertion -- The player emits IDs from this rendered timeline.
                 const picked = timeline.shots.find(shot => shot.id === id)!
-                dismissNavigation(); actions.selectShot({ sourceId: source.id, shotId: picked.id, time: picked.localStart })
-              }} onSeek={(time) => { dismissNavigation(); actions.seekTo({ sourceId: source.id, time }) }} />}
-          {(detection?.source === source.id && currentAnalysis === undefined || currentAnalysis?.state === 'failed')
+                dismissNavigation(); actions.selectShot({ sourceId: source.id, shotId: picked.id, time: picked.localStart }, placement)
+              }} onSeek={(time) => { dismissNavigation(); actions.seekTo({ sourceId: source.id, time }, placement) }} />}
+          {(director === undefined || segmentSource === source.id)
+          && (detection?.source === source.id && currentAnalysis === undefined || currentAnalysis?.state === 'failed')
           && <div className={css.status} role="status">
             {t(detection?.failed || currentAnalysis?.state === 'failed' ? 'detectionFailed' : 'detecting')}
             {(detection?.failed || currentAnalysis?.state === 'failed') && <Button size="sm" onClick={() => {
@@ -336,21 +386,21 @@ export function VideoWorkspace(props: VideoWorkspaceProps) {
             }}>{t('retry')}</Button>}
           </div>}
         </div>}
-    {source !== undefined && authoredNumbers.length > 0 && <VideoShotGallery active={tab.visible} playbackUrl={source.playbackUrl}
+    {source !== undefined && authoredNumbers.length > 0 && <VideoShotGallery active={mayProbe} playbackUrl={source.playbackUrl}
       numbers={authoredNumbers} shots={authored} selectedId={shot?.id} t={t} onSelect={(located) => {
         const set = videoEditions(sources, source, located.authoredNumber)
         const preferred = set === null ? null : getAdoptedVideoEdition(sessionId, set)
         dismissNavigation(); actions.selectShot({ sourceId: preferred?.source.id ?? source.id,
-          shotId: preferred?.shotId ?? located.id, time: preferred?.startSeconds ?? located.localStart })
+          shotId: preferred?.shotId ?? located.id, time: preferred?.startSeconds ?? located.localStart }, placement)
       }} />}
     {(source !== undefined || targets.length > 0) && <div className={css.selectionAction}>
-      {source !== undefined && <div className={css.currentScope}>
-        {shot === undefined && <div className={css.previewScope}>
+      {source !== undefined && (director === undefined || shot !== undefined || editions !== null) && <div className={css.currentScope}>
+        {director === undefined && shot === undefined && <div className={css.previewScope}>
           <span className={css.scopeLabel}>{t('previewing')}</span><span>{t('currentVideo')}</span>
         </div>}
         <div className={css.scopeActions}>
           {shot !== undefined && <Button size="sm" variant="ghost" onClick={() => {
-            dismissNavigation(); actions.select(source.id)
+            dismissNavigation(); actions.select(source.id, placement)
           }}>{t('wholeVideo')}</Button>}
           {editions !== null && <VideoEditionAdopt key={JSON.stringify([editions.key, editions.current.source.id])}
             sessionId={sessionId} editions={editions} t={t} />}
@@ -368,9 +418,8 @@ export function VideoWorkspace(props: VideoWorkspaceProps) {
             ? { target: currentTarget, label: currentLabel } : undefined) }}>
           <IconSparkleRegular />{t('reviewSelected')}</Button>
       </div>
-      {studio === undefined && <p className={css.actionHint}>{t('chatHint')}</p>}
     </div>}
-    {targets.length > 0 && <div className={css.selectedTargets} aria-label={t('selectedScope')}>
+    {showDraftSelections && targets.length > 0 && <div className={css.selectedTargets} aria-label={t('selectedScope')}>
       <div className={css.selectedHeading}><span>{t('draftSelectionCount', { count: targets.length })}</span>
         <Button size="sm" variant="ghost" onClick={() => {
           const accepted = selections.map(value => removeTargetReference(value.occurrence)).every(Boolean)

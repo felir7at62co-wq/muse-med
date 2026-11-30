@@ -1,7 +1,7 @@
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { describe, expect, it, vi } from 'vitest'
 import { LayoutController } from '../src/client/service.ts'
-import type { MainPanelId, PanelActions } from '../src/client/service.ts'
+import type { LayoutFeatureEntry, LayoutFeatureEntryId, MainPanelId, PanelActions } from '../src/client/service.ts'
 
 function fakePanels(): PanelActions {
   return {
@@ -97,6 +97,57 @@ describe('LayoutController', () => {
     secondService.closeRightbar()
     expect(first.closeRightbar).not.toHaveBeenCalled()
     expect(second.closeRightbar).toHaveBeenCalledTimes(1)
+  })
+
+  it('publishes feature entries in registration order and disables stale actions', () => {
+    const service = new LayoutController(fakePanels(), () => true, createSnapshotStore({ activePanelId: null }))
+    const entries = service.featureEntries
+    const changes = vi.fn(() => entries.getSnapshot().map(entry => entry.id))
+    const unsubscribe = entries.subscribe(changes)
+    const first: LayoutFeatureEntry = {
+      id: 'first' as LayoutFeatureEntryId, title: () => 'First', aliases: /first/iu, open: vi.fn(),
+    }
+    const second: LayoutFeatureEntry = {
+      id: 'second' as LayoutFeatureEntryId, title: () => 'Second', aliases: /second/iu, open: vi.fn(),
+    }
+    const removeFirst = service.registerFeatureEntry(first)
+    const removeSecond = service.registerFeatureEntry(second)
+    const snapshot = entries.getSnapshot()
+    expect(entries.getSnapshot()).toBe(snapshot)
+    expect(changes.mock.results.map(result => result.value)).toEqual([['first'], ['first', 'second']])
+    expect(first.open).not.toHaveBeenCalled()
+    expect(second.open).not.toHaveBeenCalled()
+    snapshot[0]?.open()
+    expect(first.open).toHaveBeenCalledOnce()
+
+    removeFirst()
+    service.registerFeatureEntry(first)
+    removeFirst()
+    snapshot[0]?.open()
+    expect(first.open).toHaveBeenCalledOnce()
+    expect(entries.getSnapshot().map(entry => entry.id)).toEqual(['second', 'first'])
+
+    service.dispose()
+    removeSecond()
+    snapshot[1]?.open()
+    expect(second.open).not.toHaveBeenCalled()
+    expect(entries.getSnapshot()).toEqual([])
+    expect(changes).toHaveBeenCalledTimes(5)
+    unsubscribe()
+  })
+
+  it('rejects duplicate ids and stateful aliases without changing feature entries', () => {
+    const service = new LayoutController(fakePanels(), () => true, createSnapshotStore({ activePanelId: null }))
+    const entry: LayoutFeatureEntry = {
+      id: 'feature' as LayoutFeatureEntryId, title: () => 'Feature', aliases: /feature/iu, open: vi.fn(),
+    }
+    const remove = service.registerFeatureEntry(entry)
+    const snapshot = service.featureEntries.getSnapshot()
+    expect(() => service.registerFeatureEntry(entry)).toThrow('entry "feature" is already registered')
+    expect(() => service.registerFeatureEntry({ ...entry, id: 'other' as LayoutFeatureEntryId, aliases: /other/gu }))
+      .toThrow('entry "other" has stateful aliases')
+    expect(service.featureEntries.getSnapshot()).toBe(snapshot)
+    remove()
   })
 
   it('rejects an absent main entry without changing selection or cancelling pending navigation', () => {

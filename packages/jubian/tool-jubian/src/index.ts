@@ -42,6 +42,7 @@ import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, reso
 import type { ImageMethodOptions, MethodArgs } from './methods.ts'
 import { manuscriptMethod, type ManuscriptArgs } from './manuscript.ts'
 import { projectMethod, type ProjectArgs } from './project.ts'
+import { JubianProjectProgressService } from './project-progress.ts'
 import { projectShareMethod, type ProjectShareArgs } from './project-share.ts'
 import { defaultProjectInventoryLimits } from './project-inventory.ts'
 import { findMethod } from './find.ts'
@@ -106,6 +107,8 @@ export const inject = ['tools', 'credentials']
 export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDeliveryConfig {
   /** Opt in to same-Session original video proof for local dialogue repairs. Defaults to false. */
   historicalVideoSourceVerification?: boolean
+  /** Optional HTTPS or loopback project page base for the conversation action. */
+  projectPageUrl?: string
   /** Browser pending-episode polling interval; integer 100..60000ms, default 1000. */
   episodePollIntervalMs?: number
   /** Rows per read-only existing-video history page; integer 1..100, default 100. */
@@ -656,7 +659,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   })
   const generationBindings = new WeakMap<object, GenerationPresentation>()
   const generationSessionBindings = new GenerationSessionBindings(ctx)
-  const episodeUi = EpisodeUiConfig.parse({ episodePollIntervalMs: config.episodePollIntervalMs })
+  const episodeUi = EpisodeUiConfig.parse({ episodePollIntervalMs: config.episodePollIntervalMs, projectPageUrl: config.projectPageUrl })
   if (config.sessionVideoSelection !== undefined && typeof config.sessionVideoSelection !== 'boolean') {
     throw new Error('sessionVideoSelection must be a boolean')
   }
@@ -815,6 +818,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   })))
   const storedCredential = async () => (await ctx.credentials.resolve(credentialRef(JUBIAN_TOKEN_REF)))?.value ?? ''
   const client = configuredJubianClient(storedCredential, config, process.cwd())
+  ctx.plugin(JubianProjectProgressService, { client, pageSize: projectShare.pageSize, pageLimit: projectShare.pageLimit,
+    taskLimit: videoSources.taskLimit, resultLimit: videoSources.resultLimit, concurrency: videoBatch.concurrency })
   await mountVideoRecovery(ctx, recovery, { ledger,
     settingsPath: join(home, 'jubian', 'video-recovery.json'),
     clientForProject: directory => configuredJubianClient(storedCredential, config, directory),

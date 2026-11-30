@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { fileAddressFor } from '@deepseek-ai/dsh-util-workspace-path'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { ILayout } from '@deepseek-ai/dsh-client-ui-layout/client'
 import { apply, inject } from '../src/client/index.ts'
 import type { ReportCardActions } from '../src/client/ReportCard.tsx'
 import type { TaskToastInjected } from '../src/client/TaskToast.tsx'
@@ -65,6 +66,7 @@ async function mount(options: {
   const disposers: (() => void)[] = []
   const handlers: (() => void)[] = []
   const guards = new Map<string, () => () => void>()
+  const features: Parameters<ILayout['registerFeatureEntry']>[0][] = []
   const entries: Entry[] = []
   const hidden: SessionId[] = []
   const unhidden: SessionId[] = []
@@ -79,7 +81,11 @@ async function mount(options: {
   const scope = {
     effect: (install: () => (() => void) | undefined) => { const dispose = install(); if (dispose) disposers.push(dispose) },
     on: (_event: string, handler: () => void) => track(handlers, handler),
-    locale: { register: (_ns: string, dictionary: unknown) => track(dictionaries, dictionary) },
+    locale: {
+      register: (_ns: string, dictionary: unknown) => track(dictionaries, dictionary),
+      bind: (_ns: string) => (_key: string) => 'Muse Main Session',
+    },
+    layout: { registerFeatureEntry: (entry: (typeof features)[number]) => track(features, entry) },
     resources: { register: (provider: Provider) => track(resources, provider) },
     uiConversation: { events: { register: (definition: unknown) => track(definitions, definition) } },
     slots: {
@@ -123,7 +129,7 @@ async function mount(options: {
       return settled.dispose()
     },
     fiber, disposeRemote, mounted, guards, entries, entry, hidden, unhidden, opened, resources, definitions,
-    dictionaries, filters, openedResources, handlers,
+    dictionaries, features, filters, openedResources, handlers,
     notice: () => (entry('shell.overlay').inject() as TaskToastInjected).hooks.taskNotice.getSnapshot(),
     dismiss: () => { (entry('shell.overlay').inject() as TaskToastInjected).dismiss() },
     reportActions: () => entry('conversation.chat.node').inject() as ReportCardActions,
@@ -132,7 +138,32 @@ async function mount(options: {
 }
 
 it('declares the Browser services it uses before mounting', () => {
-  expect(inject).toEqual(expect.arrayContaining(['slots', 'locale', 'remote', 'resources', 'uiWorkspace', 'remoteAccess', 'uiConversation', 'sidebarRight']))
+  expect(inject).toEqual(expect.arrayContaining(['slots', 'locale', 'remote', 'resources', 'uiWorkspace', 'remoteAccess', 'uiConversation', 'sidebarRight', 'layout']))
+})
+
+it('opens the retained Main Session from its feature entry while access is granted', async () => {
+  const opened = SessionId('main-from-feature')
+  const response = Promise.withResolvers<Ok<SessionId>>()
+  const request = vi.fn(() => response.promise)
+  const mounted = await mount({ openMain: request, openInitialSession: async () => {} })
+  expect(mounted.features).toEqual([])
+  const revoke = mounted.guards.get('sessionCoordinator/openMain')!()
+  const feature = mounted.features[0]!
+  expect(feature.id).toBe('main-session')
+  expect(feature.title()).toBe('Muse Main Session')
+  expect(feature.aliases?.test('打开主会话')).toBe(true)
+  expect(request).not.toHaveBeenCalled()
+  feature.open()
+  feature.open()
+  expect(request).toHaveBeenCalledOnce()
+  response.resolve({ ok: true, value: opened })
+  await vi.waitFor(() => { expect(mounted.opened).toEqual([opened]) })
+  expect(mounted.hidden).toEqual([opened])
+  revoke()
+  expect(mounted.features).toEqual([])
+  feature.open()
+  expect(request).toHaveBeenCalledOnce()
+  await mounted.dispose()
 })
 
 it('registers dictionaries, the task resource, the report definition and three slot entries, and removes them on dispose', async () => {

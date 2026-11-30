@@ -5,7 +5,7 @@ import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { resolveSlotLabel, type GlobalStandardProps, type PropsLocale, type PropsRenderSlots, type PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SettingsSectionOwnerProps } from '@deepseek-ai/dsh-client-ui-settings/client'
-import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
+import type { LayoutFeatureEntry } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type { ComponentType } from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -43,7 +43,11 @@ it('unloads and remounts market entries while preserving the original account se
   const locale = new LocaleRuntime(ctx); ctx.provide('locale', locale)
   ctx.effect(() => locale.addLanguage({ id: 'ja', label: '日本語', fallback: 'en' }))
   const selectPanel = vi.fn()
-  ctx.provide('layout', { selectPanel })
+  const featureEntries = new Map<string, LayoutFeatureEntry>()
+  ctx.provide('layout', { selectPanel, registerFeatureEntry: (entry: LayoutFeatureEntry) => {
+    featureEntries.set(entry.id, entry)
+    return () => { featureEntries.delete(entry.id) }
+  } })
   ctx.slots.register({ name: 'root', children: {
     main: { kind: 'keyed', scope: 'root' },
     'sidebar.panellist': { kind: 'list', scope: 'root' },
@@ -54,7 +58,12 @@ it('unloads and remounts market entries while preserving the original account se
   const original = ctx.slots.entries('settings.section')[0]
   const mount = () => registerMuseMarket(ctx, controller.operations, controller.access, revision => controller.isCurrentAccess(revision))
   for (let round = 0; round < 2; ++round) {
+    selectPanel.mockClear()
     const dispose = await mount()
+    expect(selectPanel).not.toHaveBeenCalled()
+    expect([...featureEntries.keys()]).toEqual([
+      'muse-market-package', 'muse-market-upload', 'muse-market-installed', 'muse-market-publications',
+    ])
     expect(ctx.slots.entries('main')).toHaveLength(2)
     expect(ctx.slots.entries('sidebar.panellist')).toHaveLength(1)
     expect(ctx.slots.entries('shell.overlay')).toHaveLength(1)
@@ -78,7 +87,10 @@ it('unloads and remounts market entries while preserving the original account se
     expect(selectPanel).toHaveBeenLastCalledWith('muse-market')
     expect(close).toHaveBeenCalledOnce()
     page.unmount()
-    const overlay = ctx.slots.entries('shell.overlay')[0]?.inject?.() as Pick<MarketFeedback, 'hooks' | 'dismiss'>
+    const overlaySlot = ctx.slots.entries('shell.overlay')[0]
+    type ViewActions = BoundActions<ReturnType<typeof createMarketViewStore>>
+    const overlay = overlaySlot?.inject?.() as Pick<MarketFeedback, 'hooks' | 'dismiss'>
+      & { bindNavigation: (actions: ViewActions) => () => void }
     const panels = ctx.slots.entries('main')
     const market = panels.find(item => item.options.key === 'muse-market')
     const creator = panels.find(item => item.options.key === 'muse-market-creator')
@@ -86,9 +98,9 @@ it('unloads and remounts market entries while preserving the original account se
       throw new Error('Market and creator need their shared store and navigation')
     }
     expect(creator.store).toBe(market.store)
+    expect(overlaySlot?.store).toBe(market.store)
     const instance = market.store.create()
-    const inject = market.inject as (actions: BoundActions<ReturnType<typeof createMarketViewStore>>)
-    => MarketInjected & Record<string, unknown>
+    const inject = market.inject as (actions: ViewActions) => MarketInjected & Record<string, unknown>
     const face = inject(instance.actions)
     face.reportOutcome('installedDone', false)
     expect(overlay.hooks.outcome.getSnapshot()).toMatchObject({ key: 'installedDone', failed: false })
@@ -104,7 +116,29 @@ it('unloads and remounts market entries while preserving the original account se
     face.onOpenPublications()
     expect(instance.getSnapshot()).toMatchObject({ marketTab: 'publish' })
     expect(selectPanel).toHaveBeenLastCalledWith('muse-market')
+    const unbind = overlay.bindNavigation(instance.actions)
+    const openFeature = (id: string, phrase: string, title: Parameters<typeof t>[0]): void => {
+      const feature = featureEntries.get(id)
+      expect(feature?.aliases.test(phrase)).toBe(true)
+      expect(feature?.title()).toBe(t(title))
+      feature?.open()
+    }
+    openFeature('muse-market-upload', '上传技能 ZIP', 'creatorUploadZip')
+    expect(instance.getSnapshot()).toMatchObject({ creatorMode: 'upload' })
+    expect(selectPanel).toHaveBeenLastCalledWith('muse-market-creator')
+    openFeature('muse-market-package', '我想制作一个 Skill', 'prepare')
+    expect(instance.getSnapshot()).toMatchObject({ creatorMode: 'skill' })
+    openFeature('muse-market-installed', '查看已安装的技能', 'installedSkills')
+    expect(instance.getSnapshot()).toMatchObject({ marketTab: 'installed' })
+    expect(selectPanel).toHaveBeenLastCalledWith('muse-market')
+    openFeature('muse-market-publications', '打开创作者中心', 'myPublications')
+    expect(instance.getSnapshot()).toMatchObject({ marketTab: 'publish' })
+    unbind()
+    selectPanel.mockClear()
+    featureEntries.get('muse-market-installed')?.open()
+    expect(selectPanel).not.toHaveBeenCalled()
     await dispose()
+    expect(featureEntries.size).toBe(0)
     expect(ctx.slots.entries('main')).toEqual([])
     expect(ctx.slots.entries('sidebar.panellist')).toEqual([])
     expect(ctx.slots.entries('shell.overlay')).toEqual([])

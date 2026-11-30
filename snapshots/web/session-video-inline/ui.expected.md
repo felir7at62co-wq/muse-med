@@ -1,29 +1,23 @@
-## Delivered video
+## Video director
 
-- 'button "Switch video: 已校验的公司媒体视频"': 已校验的公司媒体视频
-
-## Video workspace
-
-- region "Conversation videos":
-  - heading "Conversation videos" [level=2]
-  - combobox "Choose episode":
-    - option "All episodes"
-    - option "Unassigned" [selected]
-  - button "Video selection": {{uuid}}-video (1).mp4
-  - button "Float video preview"
-  - text: Video segment 1 · {{clock}}–{{clock}} Muse {{uuid}}-video (1).mp4
+- region "Video director":
+  - heading "Video director" [level=2]
+  - paragraph: {{uuid}}-video (1).mp4
+  - text: Video segment 1 · {{clock}}–{{clock}}
   - button "Play"
-  - group "Timeline zoom":
-    - button "Zoom out timeline"
-    - slider "Timeline zoom": "1"
-    - button "Zoom in timeline"
-  - group "Visual segment timeline":
-    - button "Video segment 1 · 0.00–1.00" [pressed]
-    - slider "Playback position"
+  - slider "Playback position": "0"
+  - group:
+    - text: Select a segment
+    - group "Timeline zoom":
+      - button "Zoom out timeline"
+      - slider "Timeline zoom": "1"
+      - button "Zoom in timeline"
+    - group "Visual segment timeline":
+      - button "Video segment 1 · 0.00–1.00" [pressed]
+      - slider "Playback position"
   - button "Whole video"
   - button "Add selected segment" [disabled]: Added to chat
   - button "Review selected videos"
-  - paragraph: Choose a video or segment, then describe your changes in chat.
   - text: 1 selected in chat
   - button "Clear selection"
   - text: 0.00–1.00 s · {{uuid}}-video (1).mp4

@@ -23,11 +23,13 @@ import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client
 import type {} from '@deepseek-ai/dsh-api-remote-access/client'
 import type {} from '@deepseek-ai/dsh-tool-jubian/remote'
 import type {} from '@deepseek-ai/dsh-client-resources/client'
-import type { RemoteResult, TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
+import { RemoteError, type RemoteResult, type TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import { RecoveryDirectory, type RecoveryClient } from './recovery-directory.ts'
 import { RecoveryToast, type RecoveryInjected, type RecoveryToastInjected } from './VideoRecoverySection.tsx'
 import { JubianTokenSection } from './JubianTokenSection.tsx'
 import { registerEpisodeResources } from './episode-resources.ts'
+import { ProjectProgressCard } from './ProjectProgressCard.tsx'
+import { projectProgressDefinition } from './project-progress-request.ts'
 import type { JubianTokenInjected, JubianTokenOutcome, JubianTokenStatus } from './JubianTokenSection.tsx'
 import { en, zh, ja, es, fr, de, ru, pt, type JubianLocaleKey } from './locales.ts'
 
@@ -84,12 +86,47 @@ function outcomeOf(result: RemoteResult<JubianTokenStatus>): JubianTokenOutcome 
 }
 
 /** Contribute credentials, recovery controls and shell feedback through Settings-owned facts. */
-function registerSection(ctx: ClientContext, pollIntervalMs: number): void {
+function registerSection(ctx: ClientContext, pollIntervalMs: number, projectPageUrl: string | undefined): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'tool-jubian: token dictionaries')
 
   const t = ctx.locale.bind(NS)
   const recovery = new RecoveryDirectory()
   ctx.effect(() => () => { recovery.dispose() })
+  if (projectPageUrl !== undefined) {
+    ctx.inject(['slots', 'resources', 'uiConversation', 'remote.jubianProjectProgress'], (scope) => {
+      const read = async (address: string, signal: AbortSignal, includeCompletedClips = false) => {
+        const projectId = Number(new URL(address).pathname.split('/')[1])
+        if (!Number.isSafeInteger(projectId) || projectId < 1) {
+          return { ok: false as const, error: new RemoteError('gateway/bad-request', 'Invalid Jubian project address', {}) }
+        }
+        const request = includeCompletedClips ? { projectId, includeCompletedClips } : { projectId }
+        try { return await scope.remote.jubianProjectProgress.read(request, signal) }
+        catch (_error) {
+          return { ok: false as const, error: new RemoteError('gateway/internal', 'Jubian project progress unavailable', {}) }
+        }
+      }
+      scope.effect(() => scope.resources.register<'jubian-project-progress'>({
+        protocol: 'jubian-project-progress',
+        async *open(address, { signal }) { yield await read(address, signal) },
+      }), 'tool-jubian: project progress resource')
+      scope.effect(() => scope.resources.register<'jubian-project-latest'>({
+        protocol: 'jubian-project-latest',
+        async *open(address, { signal }) {
+          const result = await read(address, signal, true)
+          if (!result.ok) yield result
+          else {
+            const { completedClips, latestCompleted } = result.value
+            yield { ok: true, value: completedClips ?? (latestCompleted === null ? [] : [latestCompleted]) }
+          }
+        },
+      }), 'tool-jubian: latest project clip resource')
+      scope.uiConversation.events.register(projectProgressDefinition)
+      scope.slots.inject('conversation.chat.node', () => scope.slots.register({
+        name: 'conversation.chat.node', key: 'jubian-project-progress', locale: NS,
+        inject: () => ({ projectPageUrl }),
+      }, ProjectProgressCard))
+    })
+  }
   ctx.inject(['remote.jubianEpisodeDelivery', 'connection', 'resources'], (scope) => {
     const connection = scope.get('connection') as ConnectionHandle
     let generation: object | undefined
@@ -232,15 +269,17 @@ function registerSection(ctx: ClientContext, pollIntervalMs: number): void {
  * @param ctx - Client context carrying the slot registry, locale, and Remote service.
  * @param contribution - Generated Jubian descriptors used by the Settings page.
  * @param pollIntervalMs - Validated interval for pending episode status only.
+ * @param projectPageUrl - Optional trusted project destination enabling progress cards.
  * @returns a disposer that removes the page registrations and the namespace.
  */
 export async function mountJubianTokenSettings(
   ctx: ClientContext,
   contribution: TypertRemoteContribution,
   pollIntervalMs: number,
+  projectPageUrl?: string,
 ): Promise<() => Promise<void>> {
   const disposeRemote = await ctx.remote.$mount(contribution)
-  const section = ctx.inject(['slots', 'locale', 'remote.jubianToken'], (scope) => { registerSection(scope, pollIntervalMs) })
+  const section = ctx.inject(['slots', 'locale', 'remote.jubianToken'], (scope) => { registerSection(scope, pollIntervalMs, projectPageUrl) })
   try {
     await section
   } catch (error) {

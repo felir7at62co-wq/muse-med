@@ -17,6 +17,8 @@ import type { MuseAccountStatus } from '../src/types.ts'
 
 const contexts: Context[] = []
 const homes: string[] = []
+const remoteAccountMethods = ['feedback', 'status', 'details', 'dataBoardPreview', 'dataBoardRanking', 'login', 'logout', 'startBrowserLogin',
+  'checkBrowserLogin', 'cancelBrowserLogin']
 
 it('reports an unsupported usage period without classifying it as a storage failure', async () => {
   const context = new Context()
@@ -167,7 +169,7 @@ it('returns live administrator navigation through status but omits it after unve
   expect(await service.cancelBrowserLogin('old-attempt' as import('../src/types.ts').MuseBrowserLoginId)).toEqual({ state: 'signed-in', username: 'owner', verified: false })
 })
 
-it('publishes account setup and explicit inbox submission over the authenticated Remote namespace', async () => {
+it('publishes account setup, rankings and explicit inbox submission over the authenticated Remote namespace', async () => {
   const context = new Context()
   contexts.push(context)
   const controller = { details: async () => { throw new Error('Unused fixture details') },
@@ -178,7 +180,10 @@ it('publishes account setup and explicit inbox submission over the authenticated
   await context.plugin(MuseAccountService, { controller })
   const service = context.get('museAccount') as MuseAccountService
 
-  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['feedback', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+  expect(remoteMethods(service).map(entry => entry.method)).toEqual(remoteAccountMethods)
+  await expect(service.dataBoardPreview(new AbortController().signal)).rejects.toMatchObject({ code: 'muse-data-board/unavailable', details: {} })
+  await expect(service.dataBoardRanking({ board: 'comprehensive' }, new AbortController().signal))
+    .rejects.toMatchObject({ code: 'muse-data-board/unavailable', details: {} })
   await expect(service.feedback({ sessionId: 'session' as never, target: { kind: 'session' }, includeDiagnostics: false }))
     .rejects.toMatchObject({ code: 'muse-feedback/unavailable', details: {} })
   await expect(service.login({ username: 'writer', password: 'secret-value', registerIfMissing: false }))
@@ -218,7 +223,7 @@ it('forwards the receipt purpose through the Host service without adding transcr
     expect(await service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay')).toEqual({ id, status: 'processing', purpose: 'screenplay', service_version: 'standard-v2' })
     await service.audioStatus(id)
     expect(headers.map(row => row.get('x-muse-asr-purpose'))).toEqual(['screenplay', null])
-    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['feedback', 'status', 'details', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+    expect(remoteMethods(service).map(entry => entry.method)).toEqual(remoteAccountMethods)
     const controller = new AbortController(), reason = new Error('cancelled service call')
     controller.abort(reason)
     await expect(service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay', controller.signal)).rejects.toBe(reason)

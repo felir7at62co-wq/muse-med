@@ -9,13 +9,15 @@ import type { MuseBrowserLoginAttempt, MuseBrowserLoginId, MuseBrowserLoginResul
 import { MuseAsrClient, type MuseAsrJob, type MuseAsrPurpose } from './asr.ts'
 import type { MuseModels } from './models.ts'
 import { MuseFeedbackError, type MuseFeedbackClient } from './feedback.ts'
+import { MuseDataBoardError, type MuseDataBoardClient } from './data-board.ts'
 import type { MuseFeedbackRequest, MuseFeedbackReceipt } from './types.ts'
 import type { MuseDesktopRemote } from './desktop-remote.ts'
 import { MuseVoiceSlotError, type MuseVoiceSlotRequest, type MuseVoiceSlotsClient } from './voice-slots.ts'
 import { MuseMediaPostprocessError, type MuseMediaPostprocessClient, type MuseMediaPostprocessInput,
   type MuseMediaPostprocessJobKey, type MuseMediaPostprocessPreview, type MuseMediaPostprocessStatus,
   type MuseMediaPostprocessSubmission } from './mediakit.ts'
-import type { MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
+import type { MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountStatus,
+  MuseAccountStatusRequest, MuseDataBoardPreview, MuseDataBoardRankingRequest } from './types.ts'
 
 /** Account operations implemented by the product-home controller. */
 type AccountOperations = Pick<MuseAccountController, 'status' | 'login' | 'logout' | 'details'>
@@ -34,6 +36,7 @@ export interface MuseAccountServiceOptions {
   readonly asr?: MuseAsrClient
   readonly models?: Pick<MuseModels, 'refresh'>
   readonly feedback?: Pick<MuseFeedbackClient, 'submit'>
+  readonly dataBoard?: Pick<MuseDataBoardClient, 'preview' | 'ranking'>
   readonly remote?: Pick<MuseDesktopRemote, 'refresh' | 'pause'>
   readonly voiceSlots?: Pick<MuseVoiceSlotsClient, 'request'>
   readonly mediaPostprocess?: Pick<MuseMediaPostprocessClient, 'preview' | 'submit' | 'status' | 'claimFallback'>
@@ -47,6 +50,7 @@ export class MuseAccountService extends TypertRemoteService {
   private readonly asr: MuseAsrClient | undefined
   private readonly models: Pick<MuseModels, 'refresh'> | undefined
   private readonly feedbackClient: Pick<MuseFeedbackClient, 'submit'> | undefined
+  private readonly dataBoard: MuseAccountServiceOptions['dataBoard']
   private readonly remote: Pick<MuseDesktopRemote, 'refresh' | 'pause'> | undefined
   private readonly voiceSlots: Pick<MuseVoiceSlotsClient, 'request'> | undefined
   private readonly mediaPostprocess: MuseAccountServiceOptions['mediaPostprocess']
@@ -63,6 +67,7 @@ export class MuseAccountService extends TypertRemoteService {
     this.asr = options.asr
     this.models = options.models
     this.feedbackClient = options.feedback
+    this.dataBoard = options.dataBoard
     this.remote = options.remote
     this.voiceSlots = options.voiceSlots
     this.mediaPostprocess = options.mediaPostprocess
@@ -214,6 +219,33 @@ export class MuseAccountService extends TypertRemoteService {
   }
 
   /**
+   * Read the current account's latest Data Station ranking preview.
+   * @param signal - Remote call cancellation.
+   * @returns Up to three source entries and their recorded date. The call rejects with a fixed sign-in or availability code.
+   */
+  @Remote('dataBoardPreview')
+  async dataBoardPreview(signal: AbortSignal): Promise<MuseDataBoardPreview> {
+    try {
+      if (this.dataBoard === undefined) throw new MuseDataBoardError('unavailable')
+      return await this.dataBoard.preview(signal)
+    } catch (error) { throw dataBoardFailure(error) }
+  }
+
+  /**
+   * Read the selected Hongguo board's ranking preview for the latest collected day.
+   * @param request - Supported board selected in the card.
+   * @param signal - Remote call cancellation.
+   * @returns Up to three source entries and their recorded date. The call rejects with a fixed sign-in or availability code.
+   */
+  @Remote('dataBoardRanking')
+  async dataBoardRanking(request: MuseDataBoardRankingRequest, signal: AbortSignal): Promise<MuseDataBoardPreview> {
+    try {
+      if (this.dataBoard === undefined) throw new MuseDataBoardError('unavailable')
+      return await this.dataBoard.ranking(request, signal)
+    } catch (error) { throw dataBoardFailure(error) }
+  }
+
+  /**
    * Sign in using UI-submitted credentials; registration requires an explicit choice.
    * @param request - Username, password and registration choice.
    * @returns The confirmed account identity and actual outcome, without credentials; post-login refresh failures do not replace it.
@@ -308,6 +340,11 @@ export class MuseAccountService extends TypertRemoteService {
       return await this.controller.status()
     } catch (error) { throw remoteFailure(error) }
   }
+}
+
+function dataBoardFailure(error: unknown): RemoteError {
+  const code = error instanceof MuseDataBoardError ? error.code : 'unavailable'
+  return new RemoteError(`muse-data-board/${code}`, `Muse Data Board: ${code}`, {})
 }
 
 /** Bound all failure text so an upstream response or file error cannot quote a secret. */

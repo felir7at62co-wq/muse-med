@@ -38,7 +38,7 @@ An empty conversation's **Add files** action opens the mounted composer's existi
 
 User content keeps the native right-aligned bubble. Optional presentation plugins own any additional bubble color or corner treatment. Assistant replies use open, full-width narration without bubble fill or insets. Reasoning and Tool process rows retain their own presentation. Native images, actions, streaming node identity, code scrolling and wide-table breakout remain available.
 
-The session-scoped `conversation.chat.pinned` list renders above the clipped transcript, inside the Chat frame. Contributions receive the native Session, Chat and input seats. The shared list and `data-chat-frame` / `data-chat-scroll` DOM anchors carry no feature-specific behavior.
+The session-scoped `conversation.chat.pinned` list renders above the clipped transcript, inside the Chat frame. The session-scoped `conversation.chat.footer` list renders after the Chat rows inside the transcript scroll area. Contributions receive the native Session, Chat and input seats. The lists and `data-chat-frame` / `data-chat-scroll` DOM anchors carry no feature-specific behavior.
 
 <a id="reference-previews"></a>
 ## Reference previews

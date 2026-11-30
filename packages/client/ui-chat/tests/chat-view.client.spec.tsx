@@ -502,7 +502,7 @@ function makeHarness(
     owner: ChatFlowOwnerProps | MarkdownDelegateFenceInfo | { address: string; host: string },
     opts: Parameters<FlowRenderer>[2] & { entryKey?: string; children?: React.ReactNode },
   ) => {
-    if (key === 'conversation.chat.text-interaction' || key === 'conversation.chat.pinned') return null
+    if (key === 'conversation.chat.text-interaction' || key === 'conversation.chat.pinned' || key === 'conversation.chat.footer') return null
     if (key === 'conversation.chat.markdown.fence' && 'lang' in owner) {
       fenceCalls.push({ owner, entryKey: opts.entryKey })
       return opts.children ?? null

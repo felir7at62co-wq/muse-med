@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-独立的可选插件包，提供可停靠的 Muse 视频工作区：选择集数、视频和画面片段，再在同一会话中请求审阅或修改。它组合[界面插件](../../client/ui-session-video/README.zh.md)与[会话视频服务](../../drama/session-video/README.zh.md)。
+在 Chat 中使用 Muse 视频导演台选择集数、视频和画面片段，再在同一会话中请求审阅或修改。此可选插件包组合[界面插件](../../client/ui-session-video/README.zh.md)与[会话视频服务](../../drama/session-video/README.zh.md)。
 
 ## 目录
 

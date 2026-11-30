@@ -50,6 +50,8 @@ async function bench(collapsed = false, track?: TrackProductEvent) {
   locale.setLocale('en')
   const layout = {
     panelInfo: runtime.panelInfo,
+    featureEntries: createSnapshotStore([]),
+    registerFeatureEntry: vi.fn(() => () => {}),
     beginNavigation: vi.fn(() => new AbortController().signal),
     toggleSidebar: vi.fn(),
     retainSidebarRail: vi.fn(() => () => {}),

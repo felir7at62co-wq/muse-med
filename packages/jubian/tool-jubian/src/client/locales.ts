@@ -2,6 +2,15 @@
 
 /** English recovery copy also supplies the six existing fallback dictionaries. */
 const recoveryEn = {
+  'projectProgressTitle': 'Project video progress',
+  'projectProgressOpen': 'Open project',
+  'projectProgressNumber': 'Project {id}',
+  'projectProgressCompleted': 'Completed',
+  'projectProgressGenerating': 'Generating',
+  'projectProgressFailed': 'Failed',
+  'projectProgressLoading': 'Reading shot progress…',
+  'projectProgressSignIn': 'Check your Jubian sign-in in Settings to view shot progress',
+  'projectProgressUnavailable': 'Could not verify shot progress',
   'episodeTitle': 'Episode MP4',
   'episodeHint': 'Check an authored episode for export, or select an original task to read its current status.',
   'episodeNumber': 'Episode number (1–99)',
@@ -204,6 +213,15 @@ const recoveryZh = {
  * here carries a translated copy of one.
  */
 export const zh = {
+  'projectProgressTitle': '项目出片进度',
+  'projectProgressOpen': '打开项目',
+  'projectProgressNumber': '项目 {id}',
+  'projectProgressCompleted': '已完成',
+  'projectProgressGenerating': '生成中',
+  'projectProgressFailed': '失败',
+  'projectProgressLoading': '正在读取镜头进度…',
+  'projectProgressSignIn': '请在设置中检查剧变登录凭据',
+  'projectProgressUnavailable': '暂时无法核实镜头进度',
   ...recoveryZh,
   nav: '剧变',
   videoSelector: '视频模型',

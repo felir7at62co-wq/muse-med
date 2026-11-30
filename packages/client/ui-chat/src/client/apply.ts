@@ -255,6 +255,7 @@ export function apply(ctx: Context): void {
         'conversation.chat.flow': { kind: 'single', scope: 'session', inject: CHAT_FLOW_INJECT },
         'conversation.chat.text-interaction': { kind: 'keyed', scope: 'session' },
         'conversation.chat.pinned': { kind: 'list', scope: 'session' },
+        'conversation.chat.footer': { kind: 'list', scope: 'session' },
         'conversation.chat.markdown.fence': { kind: 'hoc', scope: 'session' },
         'conversation.chat.markdown.resource-link': { kind: 'hoc', scope: 'session', inline: true },
       },

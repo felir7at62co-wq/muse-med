@@ -11,6 +11,8 @@
     "src/client/JubianTokenSection.tsx",
     "src/client/locales.ts",
     "src/client/mount.ts",
+    "src/client/project-progress-request.ts",
+    "src/client/ProjectProgressCard.tsx",
     "src/client/VideoModelSelect.tsx",
     "src/client/video-directory.ts",
     "src/client/recovery-directory.ts",
@@ -55,6 +57,12 @@
     },
     {
       "path": "../../client/ui-conversation/tsconfig.client.json"
+    },
+    {
+      "path": "../../client/ui-chat/tsconfig.client.json"
+    },
+    {
+      "path": "../../core/session"
     },
     {
       "path": "../../client/ui-session/tsconfig.json"

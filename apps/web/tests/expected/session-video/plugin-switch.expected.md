@@ -1,7 +1,7 @@
 - Optional presentation: disabled
 - Native delivered video: available
-- Video workspace and conversation entry: removed
+- Video card and conversation entry: removed
 - Composer draft: preserved
 - Background job: running
-- text: Muse video workspace Choose episodes, videos and visual segments in this conversation, dock or float the preview, and review or edit through chat.
+- text: Muse video workspace Preview videos and segments in conversation cards, then add selections to chat for review or editing.
 - switch "Muse video workspace"

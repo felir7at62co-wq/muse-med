@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-An independent optional bundle for a dockable Muse video workspace: select episodes, videos and visual segments, then request review or changes in the same conversation. It composes the [presentation plugin](../../client/ui-session-video/README.md) and [Session video service](../../drama/session-video/README.md).
+Use the Muse video director in Chat to select episodes, videos and visual segments, then request review or changes in the same conversation. This optional bundle composes the [presentation plugin](../../client/ui-session-video/README.md) and [Session video service](../../drama/session-video/README.md).
 
 ## Table of Contents
 

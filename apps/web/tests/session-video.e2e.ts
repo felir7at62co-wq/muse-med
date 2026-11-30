@@ -1,4 +1,4 @@
-/** Keyless video review through the native right Sidebar and ordinary conversation drafts. */
+/** Keyless video review through the conversation and its ordinary drafts. */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -33,6 +33,7 @@ const ORIENTATIONS = [
 const PROVIDER_URL = 'https://101.aigc.jubianai.net/synthetic-jubian-three-shots.mp4'
 const TAIL = 'SESSION_VIDEO_TRANSCRIPT_END'
 const WORKSPACE = '[data-muse-video-workspace]'
+const LIBRARY = `[data-muse-video-footer] ${WORKSPACE}`
 const PLAYER = '[data-muse-shelf-video]'
 const COMPOSER_SCOPE = '[data-muse-composer-scope]:visible'
 const PREVIEW_SCOPE = '[data-muse-preview-scope]'
@@ -104,15 +105,21 @@ describe('web e2e: conversation video review', () => {
     return { messages: log.events.filter(event => event.type === 'user/message').length,
       requests: log.events.filter(event => event.type === 'request/header').length }
   }
-  const workspace = () => page.locator(`${WORKSPACE}:visible`)
+  const workspace = () => page.locator(`${LIBRARY}:visible`)
   const editor = () => page.locator('[data-composer-input][contenteditable="true"]').last()
   const selectSecondSegment = async () => {
     const segment = workspace().getByRole('button', { name: /^Video segment 2 ·/u })
     await segment.focus()
     await segment.press('Enter')
   }
+  const collapseWorkspace = async () => {
+    await workspace().getByRole('button', { name: 'Collapse video card', exact: true }).click()
+    await workspace().waitFor({ state: 'hidden' })
+  }
   const openWorkspace = async () => {
-    await page.locator('[data-muse-video-anchor]').click()
+    const header = page.locator('[data-muse-video-anchor]')
+    if (await header.getAttribute('aria-expanded') === 'true') await collapseWorkspace()
+    await header.click()
     await workspace().waitFor()
     await workspace().locator(PLAYER).waitFor()
   }
@@ -195,19 +202,21 @@ describe('web e2e: conversation video review', () => {
     if (await workspace().count() === 0 || await workspace().locator(PLAYER).count() === 0) await openWorkspace()
   })
 
-  it('opens one native video tab beside the conversation while preserving the draft', async () => {
-    onTestFailed(() => saveFailureShot(page, 'session-video-native-sidebar'))
+  it('opens a video library below the inline directors while preserving the draft', async () => {
+    onTestFailed(() => saveFailureShot(page, 'session-video-chat-card'))
     const draft = 'Keep this unfinished instruction.'
     await editor().fill(draft)
+    const directors = page.locator('[data-chat-flow] [data-muse-video-director]')
+    await expect.poll(() => directors.count()).toBeGreaterThan(0)
+    const inlineCount = await directors.count()
+    await collapseWorkspace()
     await openWorkspace()
-    const tab = page.locator('[data-dockkit-tab]').filter({ hasText: 'Conversation videos' })
-    expect(await tab.count()).toBe(1)
-    const video = await workspace().locator(PLAYER).boundingBox(), input = await editor().boundingBox()
-    if (video === null || input === null) throw new Error('Video or composer is outside the viewport')
-    expect(video.x).toBeGreaterThanOrEqual(input.x + input.width - 1)
+    expect(await page.locator(`[data-chat-flow] ${LIBRARY}:visible`).count()).toBe(1)
+    expect(await workspace().locator(PLAYER).count()).toBe(1)
+    expect(await directors.count()).toBe(inlineCount)
+    expect(await page.locator('[data-dockkit-tab]').filter({ hasText: 'Conversation videos' }).count()).toBe(0)
     expect(await editor().innerText()).toBe(draft)
-    await page.locator('[data-muse-video-anchor]').click()
-    expect(await tab.count()).toBe(1)
+    await screenshot('session-video-chat-card.png')
     expect(consoleWatch.pageErrors).toEqual([])
   })
 
@@ -225,7 +234,7 @@ describe('web e2e: conversation video review', () => {
     await expect.poll(() => video.evaluate(element => (element as HTMLVideoElement).currentTime)).toBeGreaterThan(1.1)
     await workspace().getByRole('button', { name: 'Pause', exact: true }).click()
     await selectSecondSegment()
-    await compareOrRefreshGolden(golden('shelf'), await captureStableAria(page, WORKSPACE, scaffold.workspaceCwd), MODE)
+    await compareOrRefreshGolden(golden('shelf'), await captureStableAria(page, LIBRARY, scaffold.workspaceCwd), MODE)
     for (const colorScheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme })
       expect(await workspace().getByRole('button', { name: 'Add selected segment', exact: true }).isVisible()).toBe(true)
@@ -440,19 +449,19 @@ describe('web e2e: conversation video review', () => {
     expect(consoleWatch.pageErrors).toEqual([])
   })
 
-  it('moves the same selected video between the native sidebar and a floating pane', async () => {
-    onTestFailed(() => saveFailureShot(page, 'session-video-native-floating'))
+  it('keeps the selected segment and draft across video library dismissal', async () => {
+    onTestFailed(() => saveFailureShot(page, 'session-video-library-collapse'))
     await selectSecondSegment()
     const draft = await editor().innerText()
-    await workspace().getByRole('button', { name: /^Float/u }).click()
-    const floating = page.locator('[data-dockkit-host="float"]').filter({ has: workspace() })
-    await expect.poll(() => floating.count()).toBe(1)
-    await workspace().waitFor()
-    expect(await workspace().locator(PLAYER).count()).toBe(1)
-    await expect.poll(() => workspace().locator(PLAYER).evaluate(element => (element as HTMLVideoElement).currentTime)).toBeCloseTo(1, 1)
+    const inlinePlayers = page.locator(`[data-muse-video-director] ${PLAYER}`)
+    const inlineCount = await inlinePlayers.count()
+    await collapseWorkspace()
+    expect(await workspace().locator(PLAYER).count()).toBe(0)
+    expect(await inlinePlayers.count()).toBe(inlineCount)
     expect(await editor().innerText()).toBe(draft)
-    await workspace().getByRole('button', { name: /^(?:Dock|Send back)/u }).click()
-    await expect.poll(() => floating.count()).toBe(0)
+    await openWorkspace()
+    expect(await workspace().locator(PLAYER).count()).toBe(1)
+    expect(await workspace().getByRole('button', { name: /^Video segment 2 ·/u }).getAttribute('aria-pressed')).toBe('true')
     await expect.poll(() => workspace().locator(PLAYER).evaluate(element => (element as HTMLVideoElement).currentTime)).toBeCloseTo(1, 1)
     expect(await editor().innerText()).toBe(draft)
     expect(consoleWatch.pageErrors).toEqual([])
@@ -517,8 +526,20 @@ describe('web e2e: conversation video review', () => {
       await page.getByRole('checkbox', { name: `Select video: ${label}`, exact: true }).check()
     }
     await workspace().getByRole('button', { name: /^Video segment 3 ·/u }).waitFor()
-    await compareOrRefreshGolden(golden('review-selection'), await captureStableAria(page, WORKSPACE, scaffold.workspaceCwd), MODE)
+    await compareOrRefreshGolden(golden('review-selection'), await captureStableAria(page, LIBRARY, scaffold.workspaceCwd), MODE)
     await screenshot('session-video-episode-selection.png')
+    const viewport = page.viewportSize()
+    if (viewport === null) throw Error('Video picker has no viewport')
+    try {
+      await page.setViewportSize({ width: 390, height: 844 })
+      const picker = workspace().locator('[data-muse-video-picker]')
+      await picker.scrollIntoViewIfNeeded()
+      expect(await picker.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+      await screenshot('session-video-episode-selection-narrow.png', 'dark')
+    } finally {
+      await page.setViewportSize(viewport)
+      await page.emulateMedia({ colorScheme: 'light' })
+    }
     await filter.focus()
     await page.keyboard.press('Escape')
     await expect.poll(() => workspace().locator('[data-muse-video-picker]').isVisible()).toBe(false)
@@ -584,33 +605,16 @@ describe('web e2e: conversation video review', () => {
     await expect.poll(() => workspace().locator(PLAYER).evaluate(element => (element as HTMLVideoElement).currentTime))
       .toBeCloseTo(shot.startSeconds, 2)
     expect(await editor().innerText()).toBe(draft)
-    const linkedTabId = await workspace().locator(PLAYER).evaluate(element =>
-      element.closest('[data-dockkit-content]')?.getAttribute('data-dockkit-content'))
-    if (!linkedTabId) throw Error('Linked video has no retained tab')
-    const linkedWorkspace = page.locator(`[data-dockkit-content="${linkedTabId}"] ${WORKSPACE}`)
-    for (const selectAnotherVideo of [false, true]) {
-      if (selectAnotherVideo) {
-        await linkedWorkspace.getByRole('button', { name: 'Video selection', exact: true }).click()
-        await linkedWorkspace.getByRole('combobox', { name: 'Choose episode', exact: true }).selectOption('31')
-        await linkedWorkspace.getByRole('button', { name: `Switch video: ${previous.label}`, exact: true }).click()
-      }
-      const selected = selectAnotherVideo ? previous : source
-      const player = linkedWorkspace.locator(PLAYER)
-      await expect.poll(() => player.getAttribute('aria-label')).toBe(selected.label)
-      await linkedWorkspace.getByRole('slider', { name: 'Playback position', exact: true }).press('ArrowRight')
-      await expect.poll(() => player.evaluate(element => (element as HTMLVideoElement).currentTime)).toBeGreaterThan(0)
-      const position = await player.evaluate(element => (element as HTMLVideoElement).currentTime)
-      for (const action of [/^Float/u, /^(?:Dock|Send back)/u]) {
-        await linkedWorkspace.getByRole('button', { name: action }).click()
-        await expect.poll(() => player.getAttribute('aria-label')).toBe(selected.label)
-        expect(await player.evaluate(element => (element as HTMLVideoElement).currentTime)).toBeCloseTo(position, 2)
-      }
-      expect(await editor().innerText()).toBe(draft)
-    }
+    const linkedWorkspace = page.locator(`[data-chat-flow] ${LIBRARY}:visible`)
+    await linkedWorkspace.getByRole('button', { name: 'Video selection', exact: true }).click()
+    await linkedWorkspace.getByRole('combobox', { name: 'Choose episode', exact: true }).selectOption('31')
+    await linkedWorkspace.getByRole('button', { name: `Switch video: ${previous.label}`, exact: true }).click()
+    await expect.poll(() => linkedWorkspace.locator(PLAYER).getAttribute('aria-label')).toBe(previous.label)
     await advice.click()
     await expect.poll(() => linkedWorkspace.locator(PLAYER).getAttribute('aria-label')).toBe(source.label)
     await expect.poll(() => linkedWorkspace.locator(PLAYER).evaluate(element => (element as HTMLVideoElement).currentTime))
       .toBeCloseTo(shot.startSeconds, 2)
+    expect(await linkedWorkspace.locator(PLAYER).count()).toBe(1)
     await page.getByRole('link', { name: 'Inspect the earlier revision', exact: true }).click()
     const staleNotice = workspace().getByRole('status').filter({ hasText: 'This video or segment changed. Please select it again.' })
     await staleNotice.waitFor()
@@ -673,7 +677,7 @@ describe('web e2e: conversation video review', () => {
       expect(scaffold.ctx.jobs.get(jobId, agent.id).status).toBe('running')
       await compareOrRefreshGolden(golden('plugin-switch'), [
         '- Optional presentation: disabled', '- Native delivered video: available',
-        '- Video workspace and conversation entry: removed', '- Composer draft: preserved', '- Background job: running',
+        '- Video card and conversation entry: removed', '- Composer draft: preserved', '- Background job: running',
         await captureStableAria(page, '[data-muse-presentation-setting]', scaffold.workspaceCwd, { runningJobs: 'keep' }),
       ].join('\n'), MODE)
       await page.reload({ waitUntil: 'load' })
@@ -744,7 +748,8 @@ describe('web e2e: conversation video review', () => {
     await expect.poll(() => scope.innerText()).toContain(currentRange)
     expect(await workspace().locator(PREVIEW_SCOPE).innerText()).toContain(currentRange)
     expect(await editor().innerText()).toBe('')
-    const authoredWorkspace = await captureStableAria(page, WORKSPACE, scaffold.workspaceCwd)
+    await workspace().getByText('Visual segment timeline', { exact: true }).waitFor()
+    const authoredWorkspace = await captureStableAria(page, LIBRARY, scaffold.workspaceCwd)
     const authoredComposer = await captureStableAria(page, COMPOSER_SCOPE, scaffold.workspaceCwd)
     const problem = 'The sampled frame is too bright for the dark room.'
     const basis = 'Screenplay, shot 12: keep the room dim.'
@@ -825,22 +830,22 @@ describe('web e2e: conversation video review', () => {
     if (typeof bound.value !== 'string') throw Error('Returned video binding produced no result')
     appendToolResult(agent.session, 2, 'bound-revised-shot', 'muse_video', bindRevised, JSON.parse(bound.value) as Record<string, unknown>)
 
-    const preview = workspace().locator(PLAYER)
-    const compare = workspace().getByRole('region', { name: 'Shot versions', exact: true })
+    const returnedCard = '[data-muse-revised-video]'
+    const director = page.locator(returnedCard).getByRole('region', { name: 'Video director', exact: true })
+    const preview = director.locator(PLAYER)
+    const compare = director.getByRole('region', { name: 'Shot versions', exact: true })
     const originalVersion = compare.getByRole('button', { name: 'Original V1', exact: true })
     const revisedVersion = compare.getByRole('button', { name: 'New V2', exact: true })
     const revisedScope = 'Episode 46 · Shot 12 · 00:00.50–00:02.50 · V2'
-    const returnedCard = '[data-muse-revised-video]'
     const sameShotCompare = page.locator(returnedCard).getByRole('button', { name: 'Compare with original', exact: true })
     await expect.poll(() => scope.innerText()).toContain(`${currentRange} · V1`)
     await sameShotCompare.waitFor()
+    await expect.poll(() => preview.getAttribute('aria-label')).toBe(revisedName)
     const delivery = await captureStableAria(page, returnedCard, scaffold.workspaceCwd)
     const followUp = 'Keep this follow-up while I compare the versions.'
     await editor().fill(followUp)
     const beforeCompare = await eventCounts()
-    const workspaceTabs = await page.locator(WORKSPACE).count()
-    await page.getByRole('button', { name: 'Collapse right sidebar', exact: true }).click()
-    await workspace().waitFor({ state: 'hidden' })
+    await collapseWorkspace()
     expect(await scope.innerText()).toContain(`${currentRange} · V1`)
     await expect.poll(async () => {
       const pin = await scope.boundingBox(), composer = await page.locator('[data-composer-card]:visible').boundingBox()
@@ -848,15 +853,15 @@ describe('web e2e: conversation video review', () => {
     }).toBeLessThanOrEqual(1)
     await sameShotCompare.click()
     await expect.poll(() => preview.getAttribute('aria-label')).toBe(revisedName)
-    expect(await page.locator(WORKSPACE).count()).toBe(workspaceTabs)
+    expect(await director.count()).toBe(1)
     expect(await revisedVersion.getAttribute('aria-pressed')).toBe('true')
     expect(await originalVersion.getAttribute('aria-pressed')).toBe('false')
     await expect.poll(() => preview.evaluate(element => (element as HTMLVideoElement).currentTime)).toBeCloseTo(1, 1)
     await expect.poll(() => scope.innerText()).toContain(revisedScope)
-    expect(await workspace().locator(PREVIEW_SCOPE).innerText()).toContain(revisedScope)
+    expect(await director.locator(PREVIEW_SCOPE).innerText()).toContain(revisedScope)
     expect(await editor().innerText()).toBe(followUp)
     expect(await editor().locator('[data-composer-chip="muse-video"]').count()).toBe(0)
-    const comparison = await captureStableAria(page, `${WORKSPACE}:visible [aria-label="Shot versions"]`, scaffold.workspaceCwd)
+    const comparison = await captureStableAria(page, `${returnedCard} [aria-label="Shot versions"]`, scaffold.workspaceCwd)
     await compareOrRefreshGolden(golden('authored-shot'), [authoredWorkspace, '## Current shot in chat', authoredComposer,
       '## Returned revision', delivery, '## Same-shot comparison', comparison].join('\n\n'), MODE)
 
@@ -867,7 +872,7 @@ describe('web e2e: conversation video review', () => {
       const video = element as HTMLVideoElement
       return video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !video.seeking ? video.currentTime : -1
     })
-    const playhead = workspace().getByRole('slider', { name: 'Playback position', exact: true })
+    const playhead = director.getByRole('slider', { name: 'Playback position', exact: true })
     // A source label can change before metadata and the initial seek have settled.
     await expect.poll(settledPreviewTime).toBeCloseTo(1.25, 2)
     await playhead.press('ArrowRight')
@@ -877,18 +882,18 @@ describe('web e2e: conversation video review', () => {
     await revisedVersion.click()
     await expect.poll(() => preview.getAttribute('aria-label')).toBe(revisedName)
     await expect.poll(settledPreviewTime).toBeCloseTo(0.5 + (originalTime - 1) * 2, 2)
-    await workspace().getByRole('button', { name: 'Adopt new version', exact: true }).click()
-    expect(await workspace().getByRole('button', { name: 'Adopted', exact: true }).isDisabled()).toBe(true)
-    await workspace().getByRole('button', { name: 'Shot 12', exact: true }).locator('img').waitFor()
+    await director.getByRole('button', { name: 'Adopt new version', exact: true }).click()
+    expect(await director.getByRole('button', { name: 'Adopted', exact: true }).isDisabled()).toBe(true)
+    await director.getByRole('button', { name: 'Shot 12', exact: true }).locator('img').waitFor()
     await screenshot('session-video-shot-versions.png')
     const desktopViewport = page.viewportSize()
     if (desktopViewport === null) throw Error('Version comparison requires a desktop viewport')
     try {
       await page.setViewportSize({ width: 390, height: 844 })
       await page.emulateMedia({ colorScheme: 'dark' })
-      const small = workspace()
+      const small = director
       await expect.poll(() => small.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
-      expect(await small.getByRole('combobox', { name: 'Choose episode', exact: true }).isVisible()).toBe(true)
+      expect(await small.getByRole('heading', { name: 'Video director', exact: true }).isVisible()).toBe(true)
       expect(await small.locator(PREVIEW_SCOPE).innerText()).toContain(revisedScope)
       expect(await small.getByRole('button', { name: 'Adopted', exact: true }).isVisible()).toBe(true)
       await screenshot('session-video-shot-versions-narrow.png', 'dark')
@@ -898,9 +903,9 @@ describe('web e2e: conversation video review', () => {
     }
     await originalVersion.click()
     await expect.poll(() => preview.getAttribute('aria-label')).toBe(VIDEO)
-    await workspace().getByRole('button', { name: 'Shot 12', exact: true }).click()
+    await director.getByRole('button', { name: 'Shot 12', exact: true }).click()
     await expect.poll(() => preview.getAttribute('aria-label')).toBe(revisedName)
-    await workspace().getByRole('button', { name: 'Whole video', exact: true }).click()
+    await director.getByRole('button', { name: 'Whole video', exact: true }).click()
     await scope.waitFor({ state: 'hidden' })
     expect(await editor().innerText()).toBe(followUp)
     expect(await eventCounts()).toEqual(beforeCompare)
@@ -908,11 +913,13 @@ describe('web e2e: conversation video review', () => {
     expect(consoleWatch.pageErrors).toEqual([])
   })
 
-  it('fits portrait and landscape media into the available panel and retains controls in short floating panes', async () => {
+  it('fits portrait and landscape media and review controls inside the chat card at different widths', async () => {
     onTestFailed(() => saveFailureShot(page, 'session-video-orientation-fit'))
     const preview = workspace().filter({ has: page.locator(PLAYER) })
     const draft = 'Keep this instruction while resizing the preview.'
     await editor().fill(draft)
+    const originalViewport = page.viewportSize()
+    if (originalViewport === null) throw Error('Video card has no viewport')
     for (const { name, width, height } of ORIENTATIONS) {
       await preview.getByRole('button', { name: 'Video selection', exact: true }).click()
       await preview.getByRole('combobox', { name: 'Choose episode', exact: true }).selectOption('all')
@@ -929,54 +936,30 @@ describe('web e2e: conversation video review', () => {
       try {
         for (const viewport of [{ width: 1280, height: 820 }, { width: 1680, height: 1000 }, { width: 390, height: 844 }]) {
           await page.setViewportSize(viewport)
+          await video.scrollIntoViewIfNeeded()
           await expect.poll(async () => {
             const box = await video.boundingBox()
-            return box?.height ?? 0
-          }).toBeGreaterThan(viewport.height * 0.45)
-          const box = await video.boundingBox()
-          if (box === null) throw Error('Video preview is not rendered')
+            return box !== null && box.width > 0 && box.height >= 139 && box.height < viewport.height / 2
+              && box.x >= 0 && box.x + box.width <= viewport.width + 1
+          }).toBe(true)
           expect(await video.evaluate(element => getComputedStyle(element).objectFit)).toBe('contain')
-          const renderedWidth = Math.min(box.width, box.height * width / height)
-          const renderedHeight = renderedWidth * height / width
-          expect(name === 'portrait' ? renderedHeight / box.height : renderedWidth / box.width).toBeCloseTo(1, 2)
           expect(await video.evaluate((element, original) => element === original, mounted)).toBe(true)
           expect(await video.evaluate(element => (element as HTMLVideoElement).currentTime)).toBeCloseTo(time, 2)
           expect(await preview.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
           await screenshot(`session-video-${name}-${viewport.width}.png`)
+          const review = preview.getByRole('button', { name: 'Review selected videos', exact: true })
+          await review.scrollIntoViewIfNeeded()
+          const action = await review.boundingBox()
+          const card = await preview.boundingBox()
+          if (action === null || card === null) throw Error('Review control is not rendered')
+          expect(action.x).toBeGreaterThanOrEqual(card.x - 1)
+          expect(action.x + action.width).toBeLessThanOrEqual(card.x + card.width + 1)
         }
-        await page.setViewportSize({ width: 1680, height: 1000 })
-        await preview.getByRole('button', { name: /^Float/u }).click()
-        const floating = page.locator('[data-dockkit-float]').filter({ has: page.locator(WORKSPACE) })
-        await expect.poll(() => floating.count()).toBe(1)
-        const floatingPreview = floating.locator(WORKSPACE)
-        const floatingVideo = floatingPreview.locator(PLAYER)
-        const handle = floating.locator('[data-dockkit-float-resize]')
-        await expect.poll(() => handle.evaluate((element) => {
-          const box = element.getBoundingClientRect()
-          return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
-        })).toBe(true)
-        const pane = await floating.boundingBox(), grip = await handle.boundingBox()
-        if (pane === null || grip === null) throw Error('Floating resize control is not rendered')
-        await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
-        await page.mouse.down()
-        await page.mouse.move(grip.x + grip.width / 2 + 360 - pane.width,
-          grip.y + grip.height / 2 + 340 - pane.height, { steps: 12 })
-        await page.mouse.up()
-        await expect.poll(async () => (await floating.boundingBox())?.height).toBeCloseTo(340, 0)
-        await expect.poll(() => floatingPreview.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0)
-        expect((await floatingVideo.boundingBox())?.height).toBeGreaterThanOrEqual(140)
-        const review = floatingPreview.getByRole('button', { name: 'Review selected videos', exact: true })
-        await review.scrollIntoViewIfNeeded()
-        const action = await review.boundingBox()
-        const panel = await floating.boundingBox()
-        if (action === null || panel === null) throw Error('Review control is not rendered')
-        expect(action.y + action.height).toBeLessThanOrEqual(panel.y + panel.height)
-        await screenshot(`session-video-${name}-short-float.png`)
-        await floatingPreview.getByRole('button', { name: /^(?:Dock|Send back)/u }).click()
-        await floating.waitFor({ state: 'hidden' })
-        expect(await video.evaluate(element => (element as HTMLVideoElement).currentTime)).toBeCloseTo(time, 2)
         expect(await editor().innerText()).toBe(draft)
-      } finally { await mounted.dispose() }
+      } finally {
+        await page.setViewportSize(originalViewport)
+        await mounted.dispose()
+      }
     }
     expect(consoleWatch.pageErrors).toEqual([])
   })

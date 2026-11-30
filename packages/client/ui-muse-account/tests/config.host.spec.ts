@@ -23,3 +23,14 @@ it.each(['https://muse.example/feedback', 'http://localhost:19488/feedback'])(
     expect(after).toEqual([])
   },
 )
+
+it('publishes the configured Data Board page', () => {
+  const config = { feedbackUrl: 'https://muse.example/feedback', dataBoardUrl: 'https://muse.example/console/data' }
+  expect(plugin.Config(config)).toEqual(config)
+})
+
+it.each(['javascript:alert(1)', 'https://alice:secret@muse.example/console/data', 'http://muse.example/console/data'])(
+  'rejects a Data Board destination with an unsupported scheme or credentials (%s)', (dataBoardUrl) => {
+    expect(() => plugin.Config({ feedbackUrl: 'https://muse.example/feedback', dataBoardUrl })).toThrow()
+  },
+)
