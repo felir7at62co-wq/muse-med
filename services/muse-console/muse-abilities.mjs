@@ -517,6 +517,28 @@ const rowOf=(ctx,id)=>{
 };
 const fieldName=field=>FIELDS[field]??field;
 
+if(sources.data)add({name:'data.douyin',kind:'read',title:'数据榜：抖音逐日',asker:'account',
+ summary:'抖音话题播放量逐日：不填 id 时列出每部剧最新一天读到的播放量、当天日增、是不是在涨，日增大的在前；'
+  +'填 id 时给这一部的逐日曲线（每天的播放量和日增，没读到的那天是 null）。数据站每天读一次，抖音暂停的日子留空不补。'
+  +'和数据榜详情里的抖音曲线是同一份数。',
+ args:{id:'作品的数据站编号，形如 hongguo:7550544718799588376；不填是全部剧的最新一天',days:'填 id 时往回看几天，1–365，默认 30',
+  limit:'不填 id 时列几部，1–200，默认 50'},
+ run:async(ctx,args)=>{
+  try{
+   if(typeof args.id==='string'&&args.id.trim()){
+    const days=Number.isInteger(args.days)&&args.days>=1&&args.days<=365?args.days:30;
+    const curve=await sources.data.douyinDaily(dataViewer(ctx),{id:args.id.trim(),days});
+    if(curve===null)throw fail('not_found');
+    return {id:curve.workId,topic:curve.topicName,days,points:curve.points};
+   }
+   const latest=await sources.data.douyinLatest(dataViewer(ctx));
+   if(latest===null)throw fail('unavailable');
+   const limit=Number.isInteger(args.limit)&&args.limit>=1&&args.limit<=200?args.limit:50;
+   const items=[...latest.items].sort((left,right)=>(right.gain??-1)-(left.gain??-1));
+   return {total:items.length,items:items.slice(0,limit),status:latest.status};
+  }catch(error){if(error instanceof SourceError)throw fail(failureOf(error).error);throw error;}
+ }});
+
 /** The data station's answer to a change, with a refusal it gave kept as the ability's own failure. */
 const station=async run=>{
  try{return await run();}
@@ -562,15 +584,6 @@ if(sources.data)add({name:'data.topic',kind:'change',title:'数据榜：给储�
   return {do:'data.topic',workId,hashtagId,card:[`给 ${workId} 指定抖音话题：${hashtagId}`,'数据站马上读这个话题的播放量，选片按它算。'].join('\n')};
  },
  commit:async(ctx,plan)=>({check:await station(()=>sources.data.topic(dataViewer(ctx),{workId:plan.workId,hashtagId:plan.hashtagId},{origin:ctx.config.publicOrigin}))})});
-if(sources.data)add({name:'data.select',kind:'change',title:'数据榜：现在跑一次选片',asker:'owner',card:true,
- summary:'让数据站马上按选片规则跑一次，把新过线的红果剧放进储备，和数据站的「启动选片」一样。只有主人和管理员能做，要本人在卡片上确认；正在跑时回 conflict。',
- args:{},
- plan:async ctx=>{
-  if(!manages(ctx.scope))throw fail('forbidden');
-  return {do:'data.select',card:'现在跑一次选片\n数据站按选片规则挑新过线的剧放进储备，跑完用 data.reserve 看。'};
- },
- commit:async ctx=>({...await station(()=>sources.data.select(dataViewer(ctx),{origin:ctx.config.publicOrigin}))})});
-
 add({name:'tasks.candidates.start',kind:'change',title:'任务表：候选开工',asker:'owner',card:true,
  summary:'把选题数据包里的一个候选开工：用它的剧名、剧本库底子和集数建一行任务，候选标成已开工，和页面上候选的「开工」一样。'
   +'谁能建任务行谁就能开工（组长建的行在自己组）；别人已经开工的回 conflict。day 和 key 用 tasks.candidates 读到的。',

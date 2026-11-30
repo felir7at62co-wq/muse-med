@@ -357,16 +357,6 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
    return call('POST','/api/hits/'+encodeURIComponent(workId)+'/douyin-topic',{body:{hashtagId},headers:writeHeaders(viewer,publicOrigin)});
   },
   /**
-   * Start a selection run now (administrators only); the station refuses with 409 while one is running.
-   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
-   * @param {{origin:string}} context The site's public origin, sent as `Origin` in origin mode (the socket needs none).
-   * @returns {Promise<object>} The station's answer, `{started:true}`.
-   */
-  async select(viewer,{origin:publicOrigin}){
-   if(typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');
-   return call('POST','/api/admin/hits/run',{body:{},headers:writeHeaders(viewer,publicOrigin),accept:[200,202]});
-  },
-  /**
    * The reserve board: summary counts (剧本储备, 今日新增, 排队, 转写中, …), `total` items for the filter and one page of them with their transcription job and script.
    * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
    * @param {{filter?:string,q?:string,page?:number,limit?:number}} [query] filter all|script|active|queued|failed|rejected, limit 1–200 (default 200 here).

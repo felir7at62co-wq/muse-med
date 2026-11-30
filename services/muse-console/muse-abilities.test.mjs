@@ -594,7 +594,7 @@ function consoleRoutes(){
  return [...routes].sort();
 }
 
-test('changes to the reserve are Muse abilities under the page rule: administrators collect, set and select, every member names a topic',async()=>{
+test('changes to the reserve are Muse abilities under the page rule: administrators collect and set, every member names a topic',async()=>{
  const fixture=await readFixture();
  try{
   const calls=[];
@@ -603,12 +603,13 @@ test('changes to the reserve are Muse abilities under the page rule: administrat
    saveSettings:async(viewer,settings,context)=>{calls.push(['settings',viewer.account,settings,context.origin]);return settings;},
    collect:async(viewer,platform)=>{calls.push(['collect',viewer.account,platform]);return {started:true};},
    topic:async(viewer,topic)=>{calls.push(['topic',viewer.account,topic]);return {state:'pass',topicName:'盛夏芬德拉',viewCount:31000000};},
-   select:async viewer=>{calls.push(['select',viewer.account]);return {started:true};},
   };
   const owner={...fixture.contextOfViewer('u0'),sources:{data}},member={...fixture.contextOfViewer('u3'),sources:{data}};
   const admin=abilitiesFor({manage:true,readsScripts:true,role:'owner',sources:{data}});
   const plain=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{data}});
-  for(const name of ['data.settings','data.collect','data.topic','data.select'])assert.equal(shown(admin.get(name)).confirm,'card',name);
+  for(const name of ['data.settings','data.collect','data.topic'])assert.equal(shown(admin.get(name)).confirm,'card',name);
+  // Selection runs were dropped with the automatic selection workflow (owner, 11-30 16:28): editors choose in their group.
+  assert.equal(admin.has('data.select'),false);
   // The interval: the card says what it is and what it becomes; the change is logged as the page logs it.
   const interval=await admin.get('data.settings').plan(owner,{hours:2});
   assert.match(interval.card,/每 6 小时 → 每 2 小时/);
@@ -620,7 +621,7 @@ test('changes to the reserve are Muse abilities under the page rule: administrat
   const logged=fixture.state().prepare("SELECT actor,kind,subject,after FROM changes WHERE kind LIKE 'data-%' ORDER BY rowid").all().map(row=>({...row}));
   assert.deepEqual(logged,[{actor:'u0',kind:'data-settings',subject:null,after:'{"intervalHours":2}'},{actor:'u0',kind:'data-collect',subject:'fanqie',after:null}]);
   // A member is refused what only an administrator may do on the page, before anything reaches the station.
-  for(const [name,args] of [['data.settings',{hours:2}],['data.collect',{platform:'hongguo'}],['data.select',{}]]){
+  for(const [name,args] of [['data.settings',{hours:2}],['data.collect',{platform:'hongguo'}]]){
    await assert.rejects(()=>plain.get(name).plan(member,args),error=>error.code==='forbidden',name);
   }
   // Every member may name a reserve drama's Douyin topic, as on the station's board.
@@ -628,13 +629,36 @@ test('changes to the reserve are Muse abilities under the page rule: administrat
   assert.match(topic.card,/hongguo:7550544718799588376/);
   assert.equal((await plain.get('data.topic').commit(member,topic)).check.viewCount,31000000);
   await assert.rejects(()=>plain.get('data.topic').plan(member,{id:'fanqie:1',hashtag:'1'}),error=>error.code==='invalid');
-  const select=await admin.get('data.select').plan(owner,{});
-  await admin.get('data.select').commit(owner,select);
-  // A run already going is the station's 409, kept as a conflict.
-  data.select=async()=>{throw new SourceError('conflict',409,null);};
-  await assert.rejects(()=>admin.get('data.select').commit(owner,select),error=>error.code==='conflict');
-  assert.deepEqual(calls.map(call=>call.slice(0,2)),[['settings','u0'],['collect','u0'],['topic','u3'],['select','u0']]);
+  // A refusal from the station is kept as the ability's own failure.
+  data.collect=async()=>{throw new SourceError('forbidden',403,null);};
+  await assert.rejects(()=>admin.get('data.collect').commit(owner,collect),error=>error.code==='forbidden');
+  assert.deepEqual(calls.map(call=>call.slice(0,2)),[['settings','u0'],['collect','u0'],['topic','u3']]);
   assert.equal(calls[0][3],PUBLIC);
+ } finally{fixture.close();}
+});
+
+test('data.douyin reads the newest day for every drama, gains first, or one drama day by day',async()=>{
+ const fixture=await readFixture();
+ try{
+  const asked=[];
+  const data={
+   douyinLatest:async viewer=>{asked.push(['latest',viewer.account]);return {status:{paused:false},items:[
+    {workId:'hongguo:1',day:'2026-11-30',viewCount:900,gain:10,rising:false},{workId:'hongguo:2',day:'2026-11-30',viewCount:5000,gain:300,rising:true},
+    {workId:'hongguo:3',day:'2026-11-30',viewCount:null,gain:null,rising:false}]};},
+   douyinDaily:async(viewer,query)=>{asked.push(['daily',viewer.account,query]);return query.id==='hongguo:2'?{workId:'hongguo:2',topicName:'盛夏',points:[{day:'2026-11-29',viewCount:4700,gain:null},{day:'2026-11-30',viewCount:5000,gain:300}]}:null;},
+  };
+  const ctx={...fixture.contextOfViewer('u3'),sources:{data}};
+  const list=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{data}});
+  const all=await list.get('data.douyin').run(ctx,{limit:2});
+  assert.deepEqual(all.items.map(item=>item.workId),['hongguo:2','hongguo:1']);
+  assert.equal(all.total,3);
+  const one=await list.get('data.douyin').run(ctx,{id:'hongguo:2',days:7});
+  assert.deepEqual([one.topic,one.days,one.points.length],['盛夏',7,2]);
+  await assert.rejects(()=>list.get('data.douyin').run(ctx,{id:'hongguo:9'}),error=>error.code==='not_found');
+  assert.deepEqual(asked.map(call=>call.slice(0,2)),[['latest','u3'],['daily','u3'],['daily','u3']]);
+  // The station without a daily reader yet answers null: unavailable, not an empty list.
+  data.douyinLatest=async()=>null;
+  await assert.rejects(()=>list.get('data.douyin').run(ctx,{}),error=>error.code==='unavailable');
  } finally{fixture.close();}
 });
 
