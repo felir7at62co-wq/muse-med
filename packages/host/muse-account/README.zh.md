@@ -73,7 +73,7 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 
 同一选项还提供 `museReleaseStore`，DS Bot 的转写放行在 Host 配置 `transcribeReleaseStore` 为 `service` 时用它读写：`list()` 从 `GET` `adminConsolePath` + `/releases` 按 `since` 一页页读完登录账号的全部放行记录；`append(row)` 经同一地址 `POST` 存一笔，返回管理台实际存下的那一笔，带 `seq`、`account` 和 `receivedAt`。管理台只许追加，记下每一笔是哪个账号发的、几点收到的；同一个 `id` 重发返回原来那一笔，所以重试安全，同一个 `id` 内容不同则为 `conflict`。连不上管理台时抛出客户端的失败码，DS Bot 拒绝那次放行相关的调用，本机不留待补发的记录。
 
-同一个开关还提供 `muse_script_hand_in`：把写好的剧本经 `POST` `adminConsolePath` + `/scripts` 交进管理台的剧本库，新剧本或 `scriptId` 那本的新一版。正文从发起会话工作目录里按集的 Markdown 文件读（符号链接不能指到外面，合计最多 7 MiB），不放进工具参数。出处必填 `kind`（转写、换梗、改编、精修、原创），另写从剧本库哪本哪一版改来（`parent`）、原剧（`drama`，数据站的 `workId` 让管理台在缺 `parent` 时推测并标「推测」）、做的 Bot、标签（题材、受众和自定义标签，另有上线平台一个值 `hongguo` 或 `all`、授权一个值 `none`、`pending` 或 `granted`，`clear` 清空），只有本人说定稿才写 `final`。交之前经 `museSpend.ask` 让本人看一张卡（任何权限模式都问），上面是这些出处和集数、字数；聊天软件发来的、借这台 Muse 的别人、没人能点卡的地方都不交。谁能往哪本里交由管理台决定，它记下是谁交的，从不删；它的拒绝（`final_locked`、`claimed_by_other`、`claim_first`、`archived`、`claim_row_not_moved`、`parent` 或 `scriptId` 不存在、字段不对）都换成白话，超时时提示先去剧本库看一眼再决定要不要重交。
+同一个开关还提供 `muse_script_hand_in`：把写好的剧本经 `POST` `adminConsolePath` + `/scripts` 交进管理台的剧本库，新剧本或 `scriptId` 那本的新一版。正文从发起会话工作目录里按集的 Markdown 文件读（符号链接不能指到外面，合计最多 7 MiB），不放进工具参数。出处必填 `kind`（转写、换梗、改编、精修、原创），另写从剧本库哪本哪一版改来（`parent`）、原剧（`drama`，数据站的 `workId` 让管理台在缺 `parent` 时推测并标「推测」）、做的 Bot、标签（题材、受众和自定义标签，另有上线平台一个值 `hongguo` 或 `all`、授权一个值 `none`、`pending` 或 `granted`，`clear` 清空），只有本人说定稿才写 `final`。新剧本的初稿（不写 `final`、不写 `scriptId`）不弹卡直接交，Bot 在定时任务里半夜也能交，记在这个账号名下、状态待查。定稿或给剧本库里已有的剧本加一版，要先经 `museSpend.ask` 让本人看一张卡（任何权限模式都问），上面是这些出处和集数、字数，点了才交。聊天软件发来的、借这台 Muse 的别人，初稿也不交；要卡的交稿在没人能点卡的地方不交。谁能往哪本里交由管理台决定，它记下是谁交的，从不删；它的拒绝（`final_locked`、`claimed_by_other`、`claim_first`、`archived`、`claim_row_not_moved`、`parent` 或 `scriptId` 不存在、字段不对）都换成白话，超时时提示先去剧本库看一眼再决定要不要重交。
 
 同一个开关还提供 `muse_script_fetch`：把剧本库里一本剧本的某一版存进发起会话的工作目录，给换梗、改编、精修当底子：`底子/<剧名>（剧本<编号>·第<版>版）/第N集.md`，每集一个文件，正文原样。它经管理台的 `scripts.read` 每次 20 集往后翻，第一页就定下版本，翻的过程中新存的版本不会混进来，并核对每集都到了且只到一次。能不能读和网页上一样。同一版已经在文件夹里就直接沿用；同名的其他内容留着不动，新文件夹换带编号的名字，写失败时删掉自己建的文件夹。结果是文件夹路径、集数、每集汉字数（最少、平均、最多和合计）以及以后交稿要写的 `parent`，从不包含正文。
 
@@ -246,7 +246,7 @@ Host 自己报不出来的退出，例如系统因内存把它结束、收到信
 | `dataMaxReplyBytes` | 8,388,608 | 一个榜单或储备看板完整 JSON 响应的上限，范围 1 KiB–32 MiB。 |
 | `dataSearchPageSize` | 10 | 一次 `data_station_search` 返回的作品数，范围 1–50。 |
 | `adminConsole` | `true` | 提供管理员的只读公司远程方法。 |
-| `consoleTools` | `false` | 提供 `muse_console_read` 和 `muse_console_change`：管理台的能力清单，以及要在卡片上由本人确认的两步改动；还有 `muse_script_hand_in`，本人在卡片上确认后把写好的剧本交进剧本库；以及 `muse_script_fetch`，把剧本库里一本剧本的某一版存进工作区。 |
+| `consoleTools` | `false` | 提供 `muse_console_read` 和 `muse_console_change`：管理台的能力清单，以及要在卡片上由本人确认的两步改动；还有 `muse_script_hand_in`，把剧本交进剧本库（定稿或加一版要本人在卡片上确认，新剧本的初稿不弹卡）；以及 `muse_script_fetch`，把剧本库里一本剧本的某一版存进工作区。 |
 | `adminConsolePath` | `/console/api` | 拼接到 `baseUrl` 源站的管理台 JSON 路由前缀，路径段规则与 `douyinStationPath` 相同。 |
 | `adminRequestTimeoutMs` | 30,000 | 一次管理台读取及其完整响应的时限，范围 1,000–120,000 毫秒；也限制每次管理员修改请求。 |
 | `administrators` | `true` | 提供全权管理员的授予和收回，每次都用网关管理员口令确认。 |

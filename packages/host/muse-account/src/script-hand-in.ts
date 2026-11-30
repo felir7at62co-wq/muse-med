@@ -2,10 +2,12 @@
  * `muse_script_hand_in`: hand a finished script in to the console's script library, with where it came from.
  *
  * The episodes are read from Markdown files in the calling Session's working folder, so the script's text never passes
- * through a tool argument the model writes. Before anything is sent the person sees one card (DS Bot's `museSpend.ask`,
- * asked under every permission mode): the title, what kind of work it is, the drama it came from, the library script and
- * version it was made from, how many episodes and characters, whether it is final, and its tags. Only a yes sends it; a
- * chat app's turn, someone else using this Muse and a place nobody can answer the card send nothing. The console decides
+ * through a tool argument the model writes. A draft of a new script (not final, no `scriptId`) is handed in without a card,
+ * so a Bot can hand one in on a schedule at night (owner decision 2026-11-30): the account's own turns and schedules
+ * only. A final script, or a new version of a script already in the library, first shows the person one card (DS Bot's
+ * `museSpend.ask`, asked under every permission mode): the title, what kind of work it is, the drama it came from, the
+ * library script and version it was made from, how many episodes and characters, whether it is final, and its tags.
+ * Only a yes sends it. A chat app's turn and someone else using this Muse send nothing either way. The console decides
  * who may add to which script, records who handed it in, and never deletes; this tool adds no permission of its own.
  */
 import { readFile, realpath, stat } from 'node:fs/promises'
@@ -169,7 +171,9 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient): 
   ctx.tools.register(defineTool({
     name: SCRIPT_HAND_IN_TOOL, deferLoading: true,
     description: '把写好的剧本交进网页管理台的剧本库（新剧本，或已有剧本的新一版），用这台电脑上登录的 Muse 账号。'
-      + '正文从当前工作目录里按集的 Markdown 文件读，不要把正文写进参数。交之前本人在卡片上看一次：剧名、出处、原剧、从哪一版改来、集数字数、是否定稿、标签，点了才交。'
+      + '正文从当前工作目录里按集的 Markdown 文件读，不要把正文写进参数。'
+      + '新剧本的初稿（不写 final、不写 scriptId）直接交进去，不弹卡，定时任务里半夜也能交；'
+      + '定稿（final:true）或给已有剧本加一版（scriptId）要本人在卡片上看一次：剧名、出处、原剧、从哪一版改来、集数字数、是否定稿、标签，点了才交。'
       + '番茄小说改编的只上红果，tags 写 release: hongguo、license: pending（授权待办，上红果前必须有）。'
       + '出处必写：kind 写转写 transcribe、换梗 swap、改编 adapt、精修 refine 或原创 original；换梗、改编、精修要写 parent（原稿在剧本库里的编号和版本，用 muse_console_read 的 scripts.list / scripts.read 找），'
       + '找不到原稿时写 drama.workId（数据站编号，如 hongguo:123），管理台会按原剧推测。只有用户说了定稿才写 final:true。'
@@ -245,18 +249,24 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient): 
         if (error instanceof HandInRefusal) return { state: 'refused', guidance: error.message + NOTHING_SENT }
         throw error
       }
-      const answer = await gate.ask({ exec, tool: SCRIPT_HAND_IN_TOOL, reason: cardOf(body), nothing: NOTHING_SENT })
-      if (!answer.go) return { state: 'not-confirmed', reason: answer.reason }
+      // A new script's draft needs no card: it is only 待查 in the library, and finalizing it still asks the person.
+      const draft = body.status !== 'final' && body.scriptId === undefined
+      if (!draft) {
+        const answer = await gate.ask({ exec, tool: SCRIPT_HAND_IN_TOOL, reason: cardOf(body), nothing: NOTHING_SENT })
+        if (!answer.go) return { state: 'not-confirmed', reason: answer.reason }
+      }
       if (exec.signal.aborted) return { state: 'not-confirmed', reason: '已停止，' + NOTHING_SENT }
       try {
         const stored = await client.handIn(body)
         const parent = stored.parent === null ? '没连到原稿'
           : `从 #${stored.parent.scriptId} 第 ${stored.parent.version} 版来${stored.parent.inferred === true ? '（管理台按原剧推测的）' : ''}`
         return {
-          state: 'done', scriptId: stored.id, version: stored.version, created: stored.created, kind: stored.kind,
+          state: 'done', scriptId: stored.id, version: stored.version, created: stored.created, kind: stored.kind, status: body.status === 'final' ? 'final' : 'checking',
+          confirmed: draft ? 'draft-without-card' : 'card',
           parent: stored.parent === null ? null
             : { scriptId: stored.parent.scriptId, version: stored.parent.version, inferred: stored.parent.inferred === true },
           guidance: `已交进剧本库：#${stored.id} 第 ${stored.version} 版（${stored.created ? '新剧本' : '新的一版'}），${parent}。`
+            + (draft ? '这是初稿，没有弹卡，记在这个账号名下、状态待查；定稿要本人在卡片上确认。' : '')
             + '剧本库里的编号用来写以后的 parent 和 scriptId。',
         }
       } catch (error) {

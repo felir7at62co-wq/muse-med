@@ -63,10 +63,13 @@ it('registers the tool and removes it on unload', async () => {
   expect(ctx.tools.schemas()).toEqual([])
 })
 
-it('shows the person where the script came from, then sends exactly the files\' text', async () => {
+/** A final script: the case that always asks the person on a card first. */
+const carded = { ...refine, final: true }
+
+it('shows the person where a final script came from, then sends exactly the files\' text', async () => {
   const cwd = await workspace()
   const { ctx, client, ask } = await setup()
-  const outcome = text(await run(ctx, refine, cwd))
+  const outcome = text(await run(ctx, carded, cwd))
   expect(outcome).toContain('"state":"done"')
   expect(outcome).toContain('#41 第 1 版')
   const card = ask.mock.calls[0]![0].reason
@@ -74,10 +77,10 @@ it('shows the person where the script came from, then sends exactly the files\' 
   expect(card).toContain('出处：精修；原剧：回来 · hongguo · hongguo:123')
   expect(card).toContain('从剧本库 #7 第 2 版改来')
   expect(card).toContain('2 集（第 1–2 集）')
-  expect(card).toContain('状态：待查；做的 Bot：精修1')
+  expect(card).toContain('状态：定稿（定了就锁住，要改得先撤回）；做的 Bot：精修1')
   expect(card).toContain('标签：题材：都市')
   expect(client.handIn).toHaveBeenCalledWith({
-    title: '回来', kind: 'refine', status: 'checking', bot: '精修1', parent: { scriptId: 7, version: 2 },
+    title: '回来', kind: 'refine', status: 'final', bot: '精修1', parent: { scriptId: 7, version: 2 },
     drama: { title: '回来', platform: 'hongguo', workId: 'hongguo:123' }, tags: { genre: ['都市'], audience: [] },
     episodes: [{ order: 1, content: '# 第1集\n\n场1 日 内 客厅\n林一：回来了。\n' }, { order: 2, title: '走', content: '# 第2集\n\n场1 夜 外 街口\n林一：走吧。\n' }],
   })
@@ -95,7 +98,7 @@ it('sends final only when asked for, and says on the card that a derived script 
 it('sends nothing without a yes, and nothing for a chat app, someone else, or where nobody can be asked', async () => {
   const cwd = await workspace()
   const declined = await setup({ answer: { go: false, reason: '没有得到确认。' } })
-  expect(text(await run(declined.ctx, refine, cwd))).toContain('not-confirmed')
+  expect(text(await run(declined.ctx, carded, cwd))).toContain('not-confirmed')
   expect(declined.client.handIn).not.toHaveBeenCalled()
   for (const who of ['chat', 'elsewhere'] as const) {
     const { ctx, client, ask } = await setup({ who })
@@ -156,7 +159,7 @@ it('carries 上线平台 and 授权 as one value each, shows them on the card, a
   const cwd = await workspace()
   const { ctx, client, ask } = await setup()
   const fanqie = { title: '归来', kind: 'adapt', drama: { title: '归来', platform: 'fanqie', workId: 'fanqie:7276384138653862966' },
-    episodes: [{ order: 1, file: '精修/第1集.md' }], tags: { genre: ['都市'], release: 'hongguo', license: 'pending' } }
+    episodes: [{ order: 1, file: '精修/第1集.md' }], tags: { genre: ['都市'], release: 'hongguo', license: 'pending' }, final: true }
   expect(text(await run(ctx, fanqie, cwd))).toContain('"state":"done"')
   expect(ask.mock.calls[0]![0].reason).toContain('上线平台：只上红果')
   expect(ask.mock.calls[0]![0].reason).toContain('授权：待办')
@@ -169,4 +172,30 @@ it('carries 上线平台 and 授权 as one value each, shows them on the card, a
   // The schema's own enum stops it before the tool runs; either way nothing is sent.
   expect(wrong).toMatch(/"isError":true|上线平台只能是/u)
   expect(client.handIn).toHaveBeenCalledTimes(2)
+})
+
+it('hands a new script\'s draft in without a card, on the account\'s own turns and schedules only', async () => {
+  const cwd = await workspace()
+  for (const who of ['owner', 'own-schedule', 'account'] as const) {
+    const { ctx, client, ask } = await setup({ who })
+    const outcome = await run(ctx, refine, cwd)
+    expect(text(outcome)).toContain('"confirmed":"draft-without-card"')
+    expect(text(outcome)).toContain('没有弹卡')
+    expect(ask).not.toHaveBeenCalled()
+    expect(client.handIn.mock.calls[0]![0]).toMatchObject({ status: 'checking', kind: 'refine', bot: '精修1', parent: { scriptId: 7, version: 2 } })
+  }
+  // A new version of a script in the library replaces what it shows as current, so it asks even as a draft.
+  const version = await setup({ who: 'account', answer: { go: false, reason: '没有人能点卡。' } })
+  expect(text(await run(version.ctx, { ...refine, scriptId: 41 }, cwd))).toContain('not-confirmed')
+  const approved = await setup({ who: 'owner' })
+  const added = await run(approved.ctx, { ...refine, scriptId: 41 }, cwd)
+  expect(text(added)).toContain('"status":"checking","confirmed":"card"')
+  expect(version.ask).toHaveBeenCalledTimes(1)
+  expect(version.client.handIn).not.toHaveBeenCalled()
+  // A chat app's turn and someone else's hand in nothing, draft or not.
+  for (const who of ['chat', 'elsewhere'] as const) {
+    const { ctx, client } = await setup({ who })
+    expect(text(await run(ctx, refine, cwd))).toContain('refused')
+    expect(client.handIn).not.toHaveBeenCalled()
+  }
 })
