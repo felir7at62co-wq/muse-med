@@ -28,8 +28,9 @@ const media = z.object({ path, source_sha256: digest, sha256: z.string().regex(/
 const download = media.extend({ download_receipt_path: path })
 const receipt = media.extend({ version: z.literal(1) })
 const sourceArgs = z.object({ method: z.literal('sources'), script_id: id, storyboard_id: id })
+// Video downloads keep a receipt unless the call explicitly opts out with resume:false.
 const downloadArgs = z.object({ method: z.literal('download'), media_kind: z.literal('video'), media_url: z.string().min(1),
-  resume: z.literal(true) })
+  resume: z.literal(true).optional() })
 const pending = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('sources'), scriptId: id, storyboardId: id }),
   z.object({ kind: z.literal('download'), urlSha256: digest }),

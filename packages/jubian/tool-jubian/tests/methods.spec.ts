@@ -2621,6 +2621,26 @@ describe('jubian_media', () => {
     } finally { transport.mockRestore() }
   })
 
+  it('keeps a tool-issued receipt for video downloads unless resume is explicitly false', async () => {
+    const bytes = Buffer.from('000000106674797069736f6d00000000', 'hex')
+    const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(bytes))
+    try {
+      const media_url = 'https://jubian-aigc.tos-cn-beijing.volces.com/default-receipt.mp4?signature=fixture'
+      const sourceHash = createHash('sha256').update(media_url).digest('hex')
+      const target = join(root, 'default.mp4')
+      const first = await mediaMethod({ method: 'download', media_kind: 'video', media_url, output_path: target })
+      expect(first).toMatchObject({ path: target, reused: false, source_sha256: sourceHash,
+        download_receipt_path: `${target}.jubian-video-${sourceHash.slice(0, 16)}.json` })
+      expect(JSON.parse(await readFile(String(first.download_receipt_path), 'utf8'))).toMatchObject({ path: target, sha256: first.sha256 })
+      expect(await mediaMethod({ method: 'download', media_kind: 'video', media_url, output_path: target })).toMatchObject({ reused: true })
+
+      const plain = join(root, 'plain.mp4')
+      const overwritten = await mediaMethod({ method: 'download', media_kind: 'video', media_url, output_path: plain, resume: false })
+      expect(overwritten).not.toHaveProperty('download_receipt_path')
+      expect(await readFile(plain)).toEqual(bytes)
+    } finally { transport.mockRestore() }
+  })
+
   it('reuses a receipt after restart and preserves a same-length file that has changed', async () => {
     const original = Buffer.from('000000106674797069736f6d00000000', 'hex')
     const changed = Buffer.from('000000106674797069736f6d00000001', 'hex')
