@@ -199,15 +199,20 @@ test('market catalog is public and cached; pending is admin-only',async()=>{
 });
 
 const record={id:ID,title:'<b>标题</b>',body:'正文 <script>x</script>',category:'bug',status:'new',reply:'',revision:4,username:'小明',createdAt:'2026-11-20T00:00:00Z',attachments:[]};
-const feedbackArgs={base:'/console',filter:{status:'',kind:''},counts:{all:1,new:1},items:[record],selected:record,weeks:[{label:'11/17',bug:2,suggestion:1}],csrf:'tok"1'};
+const feedbackArgs={base:'/console',filter:{status:'',kind:''},counts:{all:1,new:1},items:[record],selected:record,weeks:[{label:'11/17',bug:2,suggestion:1}],csrf:'tok"1',
+ logo:'/console/assets/muse-logo.png',draft:'d'.repeat(24),attachmentHref:(id,index)=>`/api/muse.feedback/${id}/attachments/${index}`};
 
 test('feedback body escapes, shows status words and gates the form',()=>{
  const admin=feedbackBody({...feedbackArgs,canManage:true});
  assert.ok(!admin.includes('<b>标题'));assert.ok(!admin.includes('<script>'));
- assert.match(admin,/待看 1/);assert.match(admin,/<form method="post" action="\/console\/feedback\/a{32}">/);
- assert.match(admin,/name="csrf" value="tok&quot;1"/);assert.match(admin,/name="revision" value="4"/);
+ assert.match(admin,/待看 1/);assert.match(admin,/<form method="post" action="\/console\/feedback\/update"><input type="hidden" name="csrf" value="tok&quot;1"><input type="hidden" name="id" value="a{32}">/);
+ assert.match(admin,/name="revision" value="4"/);
  const readonly=feedbackBody({...feedbackArgs,canManage:false});
- assert.ok(!readonly.includes('<form'));assert.ok(!readonly.includes('csrf'));
+ assert.ok(!readonly.includes('/console/feedback/update'));assert.ok(!readonly.includes('name="revision"'));
+ // Everyone has the input box, with a fresh draft id and the page script.
+ assert.match(readonly,/<form class="card cmp" method="post" action="\/console\/feedback\/new" data-composer><input type="hidden" name="csrf" value="tok&quot;1"><input type="hidden" name="rid" value="d{24}">/);
+ assert.match(readonly,/<input type="radio" name="category" id="ck-suggestion" value="suggestion" checked>/);
+ assert.match(readonly,/<script src="\/console\/assets\/feedback\.js" defer><\/script>/);
  assert.match(feedbackBody({...feedbackArgs,selected:null,items:[],canManage:true}),/没有意见/);
 });
 

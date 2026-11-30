@@ -59,9 +59,9 @@ export const cookieHeader=(name,value)=>{if(typeof value!=='string'||!/^[A-Za-z0
 const record=value=>value&&typeof value==='object'&&!Array.isArray(value);
 
 /**
- * Feedback box reader and status writer (gateway routes `/api/muse.feedback`).
+ * Feedback box reader, entry creator and status writer (gateway routes `/api/muse.feedback`).
  * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number}} options Loopback gateway origin, cookie name and test seams.
- * @returns {{list:(cookie:string,query?:{status?:string,view?:string,offset?:number,limit?:number})=>Promise<{total:number,items:object[]}>,get:(cookie:string,id:string)=>Promise<object>,update:(cookie:string,id:string,change:{status:string,reply?:string,revision:number},context:{origin:string})=>Promise<object>,attachmentPath:(id:string,index:number)=>string}} Feedback source; `cookie` is the bare cookie value.
+ * @returns {{list:(cookie:string,query?:{status?:string,view?:string,offset?:number,limit?:number})=>Promise<{total:number,items:object[]}>,get:(cookie:string,id:string)=>Promise<object>,update:(cookie:string,id:string,change:{status:string,reply?:string,revision:number},context:{origin:string})=>Promise<object>,create:(cookie:string,entry:object,context:{origin:string})=>Promise<object>,attachmentPath:(id:string,index:number)=>string}} Feedback source; `cookie` is the bare cookie value.
  */
 export function createFeedbackSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=10_000}){
  const call=jsonCaller({origin,fetch:request,timeoutMs}),idOK=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id);
@@ -103,6 +103,19 @@ export function createFeedbackSource({origin,cookieName,fetch:request=globalThis
    if(!idOK(id)||!STATUSES.includes(status)||typeof reply!=='string'||reply.length>2000||!Number.isSafeInteger(revision)||revision<1||typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');
    const body=await call('PATCH','/api/muse.feedback/'+id,{cookie:cookieHeader(cookieName,cookie),body:{status,reply,revision},headers:{origin:publicOrigin}});
    if(!record(body)||body.id!==id)throw new SourceError('bad_response',200);
+   return body;
+  },
+  /**
+   * Create one entry as the viewer (any signed-in person). The gateway keeps the first entry of one `requestId` and answers it again for the same content.
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {{title:string,body:string,category:string,attachments:{name:string,data:string}[],requestId:string}} entry Request from `composeFeedback`.
+   * @param {{origin:string}} context The gateway's public origin, sent as `Origin` for its same-origin check on writes.
+   * @returns {Promise<object>} The stored entry; a refusal is `SourceError` with the gateway's status in `upstream` (409 another entry has this id, 413 too large, 429 too many today, 507 the box is full).
+   */
+  async create(cookie,entry,{origin:publicOrigin}){
+   if(!record(entry)||typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');
+   const body=await call('POST','/api/muse.feedback',{cookie:cookieHeader(cookieName,cookie),body:entry,headers:{origin:publicOrigin},accept:[200,201]});
+   if(!record(body)||!idOK(body.id))throw new SourceError('bad_response',201);
    return body;
   },
   /**

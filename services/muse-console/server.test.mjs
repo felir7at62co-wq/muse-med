@@ -83,13 +83,16 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
   history:[{at:new Date(now).toISOString(),by:'c',status:'new',reply:''},
    {at:new Date(now).toISOString(),by:'<管理员>',status:'planned',reply:'先记着',via:'muse'},
    {at:new Date(now).toISOString(),by:'管理员',status:'planned',reply:'',action:'archive'}]};
- const feedback={list:async()=>({total:1,items:[feedbackItem]}),get:async()=>null,update:async()=>({ok:true})};
+ const created=[];
+ const feedback={list:async()=>({total:1+created.length,items:[...created.map(entry=>entry.item),feedbackItem]}),get:async()=>null,update:async()=>({ok:true,ownerId:'u3'}),
+  create:async(cookie,entry,context)=>{if(entry.requestId==='console-'+'9'.repeat(24))throw new SourceError('rate_limited',429);const item={id:String(created.length+1).padStart(32,'e'),ownerId:accounts[cookie],username:cookie,status:'new',revision:1,createdAt:new Date(now).toISOString(),attachments:[],history:[],...entry};created.push({cookie,entry,context,item});return item;},
+  attachmentPath:(id,index)=>`/api/muse.feedback/${id}/attachments/${index}`};
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,...download?{download}:{},sources:{feedback,...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const get=(who,path,init={})=>fetch(origin+path,{...init,redirect:'manual',headers:{...init.headers,...who?{cookie:'__Host-muse='+who}:{}}});
  const post=(who,path,fields,{token=formToken(secret,who),from=PUBLIC}={})=>get(who,path,{method:'POST',headers:{origin:from,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({...fields,...token?{csrf:token}:{}}).toString()});
- return {dir,config,state,org,records,get,post,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
+ return {dir,config,state,org,records,get,post,created,secret,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
 
 test('生成记录 switches between 语言, 图片 and 视频, each seeing the same people as the language list',async()=>{
@@ -292,14 +295,70 @@ test('the company root never makes everyone colleagues, and a sub-department see
  assert.equal(sees.e,undefined,'someone only under the root shares no department');
 });
 
+test('anyone signed in writes an entry from the input box; secrets are masked before it reaches the gateway',async()=>{
+ const app=await serve();
+ try{
+  const rid='a'.repeat(24),png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),Buffer.alloc(16)]).toString('base64');
+  const json={accept:'application/json'};
+  const sent=await app.get('c','/console/feedback/new',{method:'POST',headers:{...json,origin:PUBLIC,'content-type':'application/x-www-form-urlencoded'},
+   body:new URLSearchParams({csrf:formToken(app.secret,'c'),rid,category:'bug',text:'导出卡住了\ncookie: __Host-muse=abc123',
+    file0:Buffer.from('line 1\nAuthorization: Bearer abcdefghijklmnop\n').toString('base64'),name0:'app.log',file1:png,name1:'屏幕.png'}).toString()});
+  assert.equal(sent.status,201);
+  const {id}=await sent.json();
+  assert.match(id,/^e+1$/);
+  const [{cookie,entry,context}]=app.created;
+  assert.equal(cookie,'c','the gateway gets the viewer\'s own login');
+  assert.equal(context.origin,PUBLIC);
+  assert.equal(entry.requestId,'console-'+rid);
+  assert.equal(entry.title,'导出卡住了');
+  assert.equal(entry.body,'导出卡住了\ncookie: [已打码]\n\n〔已打码〕正文 1 处 · app.log 1 处');
+  assert.equal(Buffer.from(entry.attachments[0].data,'base64').toString(),'line 1\nAuthorization: [已打码]\n');
+  assert.equal(entry.attachments[1].name,'屏幕.png');
+  const change=app.state.prepare("SELECT actor,subject,after FROM changes WHERE kind='feedback-new'").get();
+  assert.deepEqual({...change,after:JSON.parse(change.after)},{actor:'u3',subject:id,after:{category:'bug',attachments:2,masked:2}});
+  // The list shows the new entry as a person's, with the masking mark.
+  const page=await (await app.get('c','/console/feedback?part=list')).text();
+  assert.match(page,/<span class="av"[^>]*>c<\/span><span class="two"><b>导出卡住了<\/b>/);
+  assert.match(page,/aria-label="已打码"/);
+  // A refusal comes back as a code and words for the box; a page without the script is sent back with the code.
+  const refused=await app.get('c','/console/feedback/new',{method:'POST',headers:{...json,origin:PUBLIC,'content-type':'application/x-www-form-urlencoded'},
+   body:new URLSearchParams({csrf:formToken(app.secret,'c'),rid,category:'bug',text:'   '}).toString()});
+  assert.equal(refused.status,400);
+  assert.equal((await refused.json()).error,'feedback_text');
+  const busy=await app.post('c','/console/feedback/new',{rid:'9'.repeat(24),category:'other',text:'再来一条'});
+  assert.equal(busy.status,303);
+  assert.equal(busy.headers.get('location'),'/console/feedback?e=feedback_busy');
+  assert.match(await (await app.get('c','/console/feedback?e=feedback_busy')).text(),/<span class="cmpn" role="status">发得太频繁/);
+  const plain=await app.post('d','/console/feedback/new',{rid:'b'.repeat(24),category:'suggestion',text:'没有脚本也能发'});
+  assert.equal(plain.status,303);
+  assert.match(plain.headers.get('location'),/^\/console\/feedback\?id=e+2$/);
+  // Without the form token nothing is sent.
+  const forged=await app.post('c','/console/feedback/new',{rid:'c'.repeat(24),category:'bug',text:'x'},{token:null});
+  assert.equal(forged.status,403);
+  assert.equal(app.created.length,2);
+ }finally{await app.close();}
+});
+
+test('entries Muse wrote itself carry its spider in the list',async()=>{
+ const app=await serve();
+ try{
+  app.created.push({item:{id:'d'.repeat(32),status:'new',category:'bug',title:'Muse 报的',body:'Source: Muse Desktop\nTarget: session\nSession: s\n\nProduct version: 1\nBuild version: 1\n\nCategory: bug\nFeedback:\nx',requestId:'r-1',
+   createdAt:new Date().toISOString(),revision:1,username:'c',attachments:[],history:[]}});
+  const page=await (await app.get('c','/console/feedback?part=list')).text();
+  assert.match(page,/<img class="av mu" src="\/console\/assets\/muse-logo\.png" alt="Muse"><span class="two"><b>Muse 报的<\/b>/);
+  assert.equal(page.match(/class="av mu"/g).length,1,page);
+ }finally{await app.close();}
+});
+
 test('feedback lists escape text and offer the change form only to managers',async()=>{
  const app=await serve();
  try{
   const member=await (await app.get('c','/console/feedback')).text();
-  assert.match(member,/&lt;坏了&gt;/);assert.doesNotMatch(member,/method="post"/);
-  assert.ok(member.includes('<p class="note">附件 1 个</p>'), 'a diagnostic log is listed as an attachment');
+  assert.match(member,/&lt;坏了&gt;/);assert.doesNotMatch(member,/action="\/console\/feedback\/update"/);
+  assert.match(member,/<a href="\/api\/muse\.feedback\/f{32}\/attachments\/0" title="diagnostic\.log"><span>diagnostic\.log<\/span><small class="note">30 B<\/small><\/a>/,'a diagnostic log is linked by name');
+  assert.match(member,/action="\/console\/feedback\/new"/,'everyone has the input box');
   const admin=await (await app.get('adm','/console/feedback')).text();
-  assert.match(admin,/method="post"/);
+  assert.match(admin,/action="\/console\/feedback\/update"/);
   // The handling record names each step; only the one made through Muse says so, and a name is escaped like the rest.
   assert.match(member,/处理记录/);
   assert.match(member,/&lt;管理员&gt; · 计划做 · 经 Muse/);
