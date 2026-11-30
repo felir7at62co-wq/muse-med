@@ -1611,10 +1611,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       ...(config.mediaKitPostprocess === true
         ? { processing_job_key: { type: 'string', description: 'status 和 download_processed 所需的原火山任务查询编号。' } }
         : {}),
-      resume: { type: 'boolean', description: '续跑时设 true：同一 URL 的本地下载回执与字节通过核对后复用；旧文件缺证或已变化时另存候选。' },
+      resume: { type: 'boolean', description: '视频默认 true，其他媒体默认 false。为 true 时写入工具签发的本地下载回执（正式选源只认这份回执），同一 URL 的回执与字节通过核对后复用；旧文件缺证或已变化时另存候选，不覆盖。只在明确要覆盖时传 false。' },
     },
     output: historicalVideoSourceVerification ? { ...MEDIA_OUTPUT, preserveBodyMeta: true,
-      presentationMeta: (args, value) => args.resume === true && args.media_kind === 'video' && value.reused === false
+      presentationMeta: (args, value) => args.resume !== false && args.media_kind === 'video' && value.reused === false
         ? { path: value.path ?? null, bytes: value.bytes ?? null, source_sha256: value.source_sha256 ?? null,
           sha256: value.sha256 ?? null, download_receipt_path: value.download_receipt_path ?? null,
           kind: value.kind ?? null, media_type: value.media_type ?? null, reused: value.reused }

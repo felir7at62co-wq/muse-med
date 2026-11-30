@@ -1,25 +1,28 @@
 /** Source facts, independent review purposes, delivery freshness and bounded recovery. */
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { mountAgentLoopTestDependencies, unsupportedModel, createInboxStub } from '@deepseek-ai/dsh-agent-loop-testkit'
+import type {} from '@deepseek-ai/dsh-fs'
 import { createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { createScope, type Scope } from '@deepseek-ai/dsh-scope'
-import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { Session, SessionId, SessionLogOffset, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import { defineContentToolFixture, executeModelToolFixture, executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as Present from '@deepseek-ai/dsh-tool-present'
 import { VideoReviewId } from '@deepseek-ai/dsh-tool-video-inspect'
 import { strToU8, zipSync } from 'fflate'
 import { afterEach, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { createManuscriptDelivery, manuscriptDeliveryMetadata, type ManuscriptDelivery } from '../src/manuscript-delivery.ts'
 import type { ContinuityResult, VideoSourceReviewResult } from '../src/manuscript-continuity.ts'
 import { readManuscriptMaterials } from '../src/manuscript-materials.ts'
 import { ManuscriptNotes } from '../src/manuscript-notes.ts'
+import { Config, ManuscriptRevisions } from '../src/manuscript-revisions.ts'
 import type { VideoSourceManifest } from '../src/manuscript-video-source-review.ts'
 import * as Reader from '../src/manuscript-document.ts'
-import type { VideoEpisodeFrames } from '../src/video-episode-frames.ts'
+import { videoEpisodeFrames, type VideoEpisodeFrames } from '../src/video-episode-frames.ts'
 
 const cleanups: (() => Promise<unknown>)[] = [], signal = new AbortController().signal
 const config = { maxDocuments: 4, maxFileBytes: 65536, maxTextChars: 20000, maxMaterialChars: 20000,
@@ -51,7 +54,12 @@ interface SourceOptions {
   seconds?: { start: number; end: number }
   withoutManifest?: boolean
 }
-async function runtime(options: { callback?: boolean; maxDocuments?: number; seed?: { session: Session; root: string } } = {}) {
+async function runtime(options: {
+  callback?: boolean
+  maxDocuments?: number
+  videoDir?: string
+  seed?: { session: Session; root: string }
+} = {}) {
   const root = options.seed?.root ?? await mkdtemp(join(tmpdir(), 'muse-source-binding-'))
   if (options.seed === undefined) {
     cleanups.push(() => rm(root, { recursive: true, force: true }))
@@ -134,8 +142,9 @@ async function runtime(options: { callback?: boolean; maxDocuments?: number; see
     return value
   }
   async function declare(mode: 'reviewed' | 'draft' = 'reviewed', sourceMode?: 'video', path = 'final.md', turn = 1) {
-    const value = await service.declare([path], mode, mode === 'draft' ? '来源尚待核实。' : undefined, agent, signal, sourceMode, '/videos')
-    logResult(session, 'manuscript_revision', { action: 'delivery', source_mode: sourceMode, video_dir: '/videos' }, value, false, turn)
+    const videoDir = options.videoDir ?? '/videos'
+    const value = await service.declare([path], mode, mode === 'draft' ? '来源尚待核实。' : undefined, agent, signal, sourceMode, videoDir)
+    logResult(session, 'manuscript_revision', { action: 'delivery', source_mode: sourceMode, video_dir: videoDir }, value, false, turn)
     return value
   }
   async function present(description: string, path = 'final.md', turn = 1) {
@@ -422,20 +431,24 @@ it('labels per-episode frame facts in draft and reviewed video delivery without 
   expect((await f.declare()).files[0]?.label).toMatch(/；第1集有帧未看或未记录$/u)
   expect((await f.declare()).files[0]?.label).toMatch(/；第1集画面已逐帧记录$/u)
 })
-it('lists remaining Word, frame and coverage gaps when a video goal is marked complete', async () => {
-  const f = await runtime()
+function completeGoal(f: Awaited<ReturnType<typeof runtime>>) {
   f.ctx.effect(() => f.ctx.tools.register(defineContentToolFixture({ name: 'update_goal', description: 'Fixture goal update',
     parameters: { action: { type: 'string' } }, async execute() { return [{ type: 'text', text: 'goal updated' }] } })))
-  const complete = async () => {
+  return async () => {
     const result = await executeModelToolFixture(f.ctx, { callId: ToolCallId(`goal-${++serial}`), name: 'update_goal',
       arguments: { action: 'complete' }, agent: f.agent, signal })
     expect(result.isError).toBe(false)
     return JSON.stringify(result.content)
   }
+}
+
+it('lists remaining Word, frame and coverage gaps when a video goal is marked complete', async () => {
+  const f = await runtime(), complete = completeGoal(f)
   await f.declare('draft', 'video')
   expect(await complete()).toContain('程序核对：这个视频转剧本任务仍有缺口：\\n- 还没有交付整剧 Word')
   await writeFile(join(f.root, 'final.docx'), docx(body))
-  f.episodeFrames.mockResolvedValueOnce({ video_dir: '/videos', videos: 1, episodes: [{ episode: 1, state: 'incomplete' }] })
+  const incomplete = { video_dir: '/videos', videos: 1, episodes: [{ episode: 1, state: 'incomplete' as const }] }
+  f.episodeFrames.mockResolvedValueOnce(incomplete).mockResolvedValueOnce(incomplete)
   const partial = await f.declare('draft', 'video', 'final.docx')
   expect((await f.present(partial.files[0]!.label, 'final.docx')).isError).toBe(false)
   const missing = await complete()
@@ -449,4 +462,67 @@ it('lists remaining Word, frame and coverage gaps when a video goal is marked co
   expect(await complete()).toBe(JSON.stringify([{ type: 'text', text: 'goal updated' }]))
   await writeFile(join(f.root, 'final.md'), `${body}\n▲甲转身离开。`)
   expect(await complete()).toContain('第1集还没有对当前稿运行')
+})
+
+it('finds disappearing per-episode original and ASR files after presentation and session replay', async () => {
+  const f = await runtime({ videoDir: '原片' }), complete = completeGoal(f), limits = Config({})
+  f.episodeFrames.mockImplementation((_session, directory, episodes, signal) =>
+    videoEpisodeFrames(f.ctx.fs, f.root, directory, episodes, limits, signal))
+  const script = `${body}\n${body.replace('第1集', '第2集').replace('1-1', '2-1')}`
+  await writeFile(join(f.root, 'final.md'), script)
+  await writeFile(join(f.root, 'final.docx'), docx(script))
+  await mkdir(join(f.root, '原片'))
+  await mkdir(join(f.root, '.muse', 'video-observations'), { recursive: true })
+  const asr = JSON.stringify([{ start: 0, end: 1, text: '钥匙在这里' }])
+  for (const episode of [1, 2]) {
+    const video = join(f.root, '原片', `episode-${episode}.mp4`)
+    await writeFile(video, `source episode ${episode}`)
+    const target = await f.ctx.fs.resolve(video, { cwd: f.root, signal })
+    await writeFile(join(f.root, '.muse', 'video-observations', `report-${episode}.json`), JSON.stringify({
+      path: target.displayPath, source_version: (await f.ctx.fs.stat(target, signal))?.version, scan_complete: true,
+      frames: [{ id: 'F00001', observation: { visible: '甲把钥匙放在桌上' } }],
+    }))
+    await writeFile(join(f.root, `asr-${episode}.json`), asr)
+  }
+  const word = await f.declare('draft', 'video', 'final.docx')
+  expect((await f.present(word.files[0]!.label, 'final.docx')).isError).toBe(false)
+  const args = { action: 'transcript_coverage', transcript_sources: [1, 2].map(episode => ({
+    episode, path: 'final.md', asr_path: `asr-${episode}.json`,
+  })) }
+  const result = await new ManuscriptRevisions(limits).request(args, f.agent, signal)
+  logResult(f.session, 'manuscript_revision', args, JSON.parse(result) as object)
+  await writeFile(join(f.root, 'alternate-asr-1.json'), asr)
+  const alternate = { action: 'transcript_coverage', transcript_sources: [{ episode: 1, path: 'adopted.md',
+    asr_path: 'alternate-asr-1.json' }] }
+  logResult(f.session, 'manuscript_revision', alternate,
+    JSON.parse(await new ManuscriptRevisions(limits).request(alternate, f.agent, signal)) as object)
+  expect(await complete()).toBe(JSON.stringify([{ type: 'text', text: 'goal updated' }]))
+  const deliveryKey = 'muse.manuscript-delivery'
+  const current = f.ctx.sessionProjections.checkpoint(f.session)[deliveryKey]!
+  const versionTen = { ...current, ver: 10, val: z.looseObject({ coverage: z.array(z.object({
+    path: z.string(), file_sha256: z.string(), episodes: z.array(z.number()),
+  })) }).parse(current.val) }
+  expect(versionTen.val.coverage).toHaveLength(2)
+
+  await rename(join(f.root, '原片', 'episode-2.mp4'), join(f.root, '原片', 'episode-3.mp4'))
+  await rename(join(f.root, 'asr-1.json'), join(f.root, 'asr-3.json'))
+  const resumed = await runtime({ seed: f, videoDir: '原片' }), completeResumed = completeGoal(resumed)
+  const events = resumed.session.snapshotEvents(), start = SessionLogOffset(0)
+  const replay = resumed.ctx.sessionProjections.restore({ [deliveryKey]: versionTen }, events, start, resumed.session.header, start)
+  expect(replay.checkpoint[deliveryKey]).toMatchObject({ ver: 11, val: { coverage: [
+    { asr: [{ episode: 1 }, { episode: 2 }] }, { asr: [{ episode: 1 }] },
+  ] } })
+  resumed.ctx.sessionProjections.hydrate(resumed.session, replay.checkpoint, events, start)
+  resumed.episodeFrames.mockImplementation((_session, directory, episodes, signal) =>
+    videoEpisodeFrames(resumed.ctx.fs, resumed.root, directory, episodes, limits, signal))
+  const gaps = await completeResumed()
+  expect(gaps).toContain('第2集原片目录里找不到这一集')
+  expect(gaps).toContain('第1集至少一份转写覆盖检查所用的原始 ASR 文件缺失、无法读取或已改动')
+  expect(gaps).not.toContain('第2集至少一份转写覆盖检查所用')
+
+  await writeFile(join(f.root, 'asr-1.json'), JSON.stringify([{ start: 0, end: 1, text: '另一段' }]))
+  expect(await completeResumed()).toContain('第1集至少一份转写覆盖检查所用的原始 ASR 文件缺失、无法读取或已改动')
+  await rename(join(f.root, '原片', 'episode-3.mp4'), join(f.root, '原片', 'episode-2.mp4'))
+  await writeFile(join(f.root, 'asr-1.json'), asr)
+  expect(await completeResumed()).not.toContain('转写覆盖检查所用的原始 ASR 文件')
 })

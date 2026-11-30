@@ -52,7 +52,7 @@
 - id: compaction-basic
   config:
     adaptiveBudget: true
-    workingTokenLimit: 475000
+    workingTokenLimit: 200000
     thresholdRatio: 0.45
     headroomTokens: 16384
     retainTokens: 65536
