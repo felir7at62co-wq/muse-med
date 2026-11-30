@@ -34,6 +34,13 @@ export interface RegenerateRequest {
   readonly shots: readonly string[]
   readonly fromMs: number
   readonly ms: number
+  /** The number of the segment on the timeline, from 1. */
+  readonly index?: number
+  /** Where the segment lies on the edited timeline. */
+  readonly atMs?: number
+  readonly toMs?: number
+  /** The subtitle lines it holds. */
+  readonly lines?: readonly string[]
 }
 
 /** A stretch of the episode put into the message box, for the person to say what to do with it. */
@@ -87,7 +94,8 @@ export interface FetchedSound {
 export interface CardHost {
   /** The estimated cost of regenerating a segment, in fen; null when there is no price yet. */
   quote(request: RegenerateRequest): number | null
-  /** Ask for a regeneration. The host confirms the cost with the person before anything is made. */
+  /** Ask for a regeneration: the host puts the segment into the message box for the person to say how to change it, and the cost is
+   * confirmed before anything is made. */
   regenerate(request: RegenerateRequest): void
   /** Put a segment or the episode into the message box. */
   cite?(request: CiteRequest): void
@@ -522,13 +530,21 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
   const position = selected === undefined ? -1 : pictures.indexOf(selected)
   const chosen = selected === undefined ? undefined : segments.find(segment => segment.id === segmentOfClip(selected))
   const busy = chosen !== undefined && (episode.busy ?? []).includes(chosen.id)
-  // The new video replaces the whole segment from its start, so it is asked for at the length of the segment.
+  // The new video replaces the whole segment from its start, so it is asked for at the length of the segment; where it lies in the edit
+  // and its lines go along for the person and the Bot to read.
+  const editSpan = selected === undefined ? undefined : cut.segments[position]
   const request: RegenerateRequest | undefined = chosen === undefined
     ? undefined
-    : { episode: episode.number, segment: chosen.id, shots: chosen.shots.map(shot => shot.id), fromMs: chosen.fromMs, ms: chosen.ms }
+    : {
+      episode: episode.number, segment: chosen.id, shots: chosen.shots.map(shot => shot.id), fromMs: chosen.fromMs, ms: chosen.ms, index: position + 1,
+      ...(editSpan === undefined ? {} : {
+        atMs: editSpan.startMs, toMs: editSpan.startMs + editSpan.ms,
+        lines: placed.filter(cue => cue.endMs > editSpan.startMs && cue.startMs < editSpan.startMs + editSpan.ms).map(cue => cue.text),
+      }),
+    }
   const price = request === undefined ? null : host.quote(request)
   const into = selected === undefined ? undefined : (state.transitions ?? []).find(transition => transition.incomingItemId === selected.id)
-  const span = cut.segments[position]
+  const span = editSpan
   const total = cut.totalMs
   const music = state.items.find(item => item.track === SOUND_TRACKS.bgm)?.volume ?? 0.35
   const voice = pictures[0]?.volume ?? 1

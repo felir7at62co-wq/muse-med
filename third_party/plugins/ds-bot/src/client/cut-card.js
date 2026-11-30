@@ -4,7 +4,7 @@
 // video through /api/muse-cut/export or a 剪映 draft through /api/muse-cut/draft, opens what it made through /api/muse-cut/open,
 // plays its pictures through /api/video, and asks the Bot for a segment to be made again with a message.
 import { createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { CUT_TOOL, citation, episodeOf, exportFailure, exportState, hostUrl, needsNewFrame, packagesOf, pathOfVideo, regenerateText, videoUrl, wireCut, withOwnCuts } from './cut-card-model.js'
+import { CUT_TOOL, citation, episodeOf, exportFailure, exportState, hostUrl, needsNewFrame, packagesOf, pathOfVideo, regenerateText, regenerationQuote, videoUrl, wireCut, withOwnCuts } from './cut-card-model.js'
 import { language, t } from './i18n.js'
 
 export { CUT_TOOL }
@@ -112,12 +112,18 @@ export function mountCard(element, { sessionId, project, send, quote, note = () 
     },
     soundUrl,
     leaveFull: () => { leaveFull?.() },
+    // A segment to make again goes into the message box, for the person to say how it should change; the Bot makes it once they send.
+    // Without a message box the request goes to the Bot at once, as before.
     regenerate: (request) => {
+      const packages = packagesOf(latest.find(episode => episode.number === request.episode)?.shots ?? [], request.shots)
+      if (quote !== undefined) {
+        void Promise.resolve(quote(regenerationQuote(project, request, packages))).catch((error) => { note(t('The quote could not reach the message box: {reason}', { reason: error instanceof Error ? error.message : String(error) })) })
+        return
+      }
       const set = busy.get(request.episode) ?? new Set()
       busy.set(request.episode, set.add(request.segment))
       show()
-      const shots = latest.find(episode => episode.number === request.episode)?.shots ?? []
-      void Promise.resolve(send?.(regenerateText(request, packagesOf(shots, request.shots))))
+      void Promise.resolve(send?.(regenerateText(request, packages)))
         .catch((error) => { set.delete(request.segment); show(); note(t('The request could not reach the Bot: {reason}', { reason: error instanceof Error ? error.message : String(error) })) })
     },
     save: queueSave,

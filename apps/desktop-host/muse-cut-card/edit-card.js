@@ -24728,10 +24728,23 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     const position = selected === void 0 ? -1 : pictures.indexOf(selected);
     const chosen = selected === void 0 ? void 0 : segments.find((segment) => segment.id === segmentOfClip(selected));
     const busy = chosen !== void 0 && (episode.busy ?? []).includes(chosen.id);
-    const request = chosen === void 0 ? void 0 : { episode: episode.number, segment: chosen.id, shots: chosen.shots.map((shot) => shot.id), fromMs: chosen.fromMs, ms: chosen.ms };
+    const editSpan = selected === void 0 ? void 0 : cut.segments[position];
+    const request = chosen === void 0 ? void 0 : {
+      episode: episode.number,
+      segment: chosen.id,
+      shots: chosen.shots.map((shot) => shot.id),
+      fromMs: chosen.fromMs,
+      ms: chosen.ms,
+      index: position + 1,
+      ...editSpan === void 0 ? {} : {
+        atMs: editSpan.startMs,
+        toMs: editSpan.startMs + editSpan.ms,
+        lines: placed.filter((cue) => cue.endMs > editSpan.startMs && cue.startMs < editSpan.startMs + editSpan.ms).map((cue) => cue.text)
+      }
+    };
     const price = request === void 0 ? null : host.quote(request);
     const into = selected === void 0 ? void 0 : (state.transitions ?? []).find((transition) => transition.incomingItemId === selected.id);
-    const span = cut.segments[position];
+    const span = editSpan;
     const total = cut.totalMs;
     const music = state.items.find((item) => item.track === SOUND_TRACKS.bgm)?.volume ?? 0.35;
     const voice = pictures[0]?.volume ?? 1;

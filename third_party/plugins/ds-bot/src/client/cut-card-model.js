@@ -118,6 +118,31 @@ export function regenerateText(request, packages = []) {
 }
 
 /**
+ * What the composer shows when a segment is to be made again, and what the Bot reads once the person has written how to change it:
+ * the episode and segment, where it lies in the edit, its shots and packages, its subtitle lines, and the request to change the shots'
+ * prompts as the person says and make the segment again, with the price confirmed first.
+ * @param {string} project - The project folder.
+ * @param {{ episode: number, segment: string, shots: readonly string[], fromMs: number, ms: number, index?: number, atMs?: number,
+ *   toMs?: number, lines?: readonly string[] }} request - What the card asked for; `atMs` and `toMs` are on the edited timeline.
+ * @param {readonly number[]} [packages] - The video packages the shots are in, when known.
+ * @returns {{ label: string, title: string, detail: string, body: string, text: string }} The composer summary and the text for the Bot.
+ */
+export function regenerationQuote(project, request, packages = []) {
+  const episode = `第 ${request.episode} 集`
+  const part = request.index === undefined ? `片段 ${request.segment}` : `第 ${request.index} 段`
+  const range = request.atMs === undefined || request.toMs === undefined ? `约 ${secondsText(request.ms)} 秒` : `${secondsText(request.atMs)}–${secondsText(request.toMs)} 秒`
+  const lines = request.lines ?? []
+  const text = [
+    `【剪辑卡·重新生成】${episode} · ${part}，剪辑后的 ${range}`,
+    `项目：${project}`,
+    ...(lines.length === 0 ? ['这段没有字幕'] : [`这段字幕：${lines.join(' / ')}`]),
+    '用户在这条引用后面写的话，就是这一段要怎么改：照着改这几个镜头原来的提示词再重做；他没写要求，就先问他想怎么改，不要直接提交。',
+    regenerateText(request, packages),
+  ]
+  return { label: `${episode} · ${part} · 重新生成`, title: `${episode} · ${part} · 重新生成`, detail: range, body: '', text: text.join('\n') }
+}
+
+/**
  * What the card shows when the export request itself failed — no answer, a network error, a page reloaded mid-request. Without it the
  * card would keep saying it is exporting and keep the button grey until the page is reloaded.
  * @param {'video' | 'draft'} kind - What was asked for.

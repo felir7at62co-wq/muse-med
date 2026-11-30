@@ -1,7 +1,7 @@
 // What the edit card shows of the host's episodes, what it hands back, and the message that asks for a segment to be made again.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { episodeOf, exportState, hostUrl, packagesOf, pathOfVideo, regenerateText, videoUrl, wireCut } from '../src/client/cut-card-model.js'
+import { episodeOf, exportState, hostUrl, packagesOf, pathOfVideo, regenerateText, regenerationQuote, videoUrl, wireCut } from '../src/client/cut-card-model.js'
 
 const BASE = 'https://muse.example/app/'
 const url = path => videoUrl('S 1', path, BASE)
@@ -42,6 +42,19 @@ test('the saved cut goes back to the host with file paths, not addresses', () =>
 test('the request names the episode, the segment, its shots and length, and what the Bot does next', () => {
   const text = regenerateText({ episode: 3, segment: 'seg:s4', shots: ['s4', 's5'], fromMs: 9500, ms: 5300 })
   for (const part of ['第 3 集', 'seg:s4', '镜头 s4、s5', '约 5.3 秒', '合成一条视频', '确认卡', 'muse_cut_version', 'episode=3', 'segment=seg:s4']) assert.ok(text.includes(part), part)
+})
+
+test('regenerating puts the segment into the message box: where it is, its lines, and that the person says how to change it first', () => {
+  const request = { episode: 3, segment: 'seg:s4', shots: ['s4', 's5'], fromMs: 9500, ms: 5300, index: 2, atMs: 4000, toMs: 9300, lines: ['走', '快走'] }
+  const quote = regenerationQuote('/p/剧/', request, [2])
+  assert.equal(quote.label, '第 3 集 · 第 2 段 · 重新生成')
+  assert.equal(quote.detail, '4.0–9.3 秒')
+  for (const part of ['【剪辑卡·重新生成】第 3 集 · 第 2 段，剪辑后的 4.0–9.3 秒', '项目：/p/剧/', '这段字幕：走 / 快走', '这一段要怎么改', '先问他想怎么改', 'EP03-P2', '确认卡', 'muse_cut_version']) {
+    assert.ok(quote.text.includes(part), part)
+  }
+  const bare = regenerationQuote('/p', { episode: 1, segment: 'seg:p1', shots: ['p1'], fromMs: 0, ms: 4200 })
+  assert.equal(bare.detail, '约 4.2 秒')
+  assert.ok(bare.text.includes('片段 seg:p1') && bare.text.includes('这段没有字幕'))
 })
 
 test('an episode carries the epoch that restarts the card on it, and a flag when the videos its cut reads changed', () => {

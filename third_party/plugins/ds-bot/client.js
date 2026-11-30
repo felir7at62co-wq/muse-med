@@ -58212,6 +58212,20 @@ function regenerateText(request, packages = []) {
   const where = packages.length === 0 ? "" : `（它们在视频包 ${packages.map((number) => `EP${String(request.episode).padStart(2, "0")}-P${number}`).join("、")} 里）`;
   return `重新生成第 ${request.episode} 集的片段 ${request.segment}（镜头 ${request.shots.join("、")}，约 ${seconds} 秒${where}），这几个镜头合成一条视频重做。先用剧变报价，等我在确认卡里点头再提交；做好下载到项目里后，调用 muse_cut_version 登记（episode=${request.episode}，segment=${request.segment}），卡片会把这一段换成新版本。`;
 }
+function regenerationQuote(project, request, packages = []) {
+  const episode = `第 ${request.episode} 集`;
+  const part = request.index === void 0 ? `片段 ${request.segment}` : `第 ${request.index} 段`;
+  const range = request.atMs === void 0 || request.toMs === void 0 ? `约 ${secondsText(request.ms)} 秒` : `${secondsText(request.atMs)}–${secondsText(request.toMs)} 秒`;
+  const lines = request.lines ?? [];
+  const text = [
+    `【剪辑卡·重新生成】${episode} · ${part}，剪辑后的 ${range}`,
+    `项目：${project}`,
+    ...lines.length === 0 ? ["这段没有字幕"] : [`这段字幕：${lines.join(" / ")}`],
+    "用户在这条引用后面写的话，就是这一段要怎么改：照着改这几个镜头原来的提示词再重做；他没写要求，就先问他想怎么改，不要直接提交。",
+    regenerateText(request, packages)
+  ];
+  return { label: `${episode} · ${part} · 重新生成`, title: `${episode} · ${part} · 重新生成`, detail: range, body: "", text: text.join("\n") };
+}
 function exportFailure(kind, error, failed = (message) => message) {
   return { status: "failed", kind, message: failed(error instanceof Error ? error.message : String(error)) };
 }
@@ -58337,12 +58351,20 @@ function mountCard(element, { sessionId, project, send, quote, note = () => void
     leaveFull: () => {
       leaveFull?.();
     },
+    // A segment to make again goes into the message box, for the person to say how it should change; the Bot makes it once they send.
+    // Without a message box the request goes to the Bot at once, as before.
     regenerate: (request) => {
+      const packages = packagesOf(latest.find((episode) => episode.number === request.episode)?.shots ?? [], request.shots);
+      if (quote !== void 0) {
+        void Promise.resolve(quote(regenerationQuote(project, request, packages))).catch((error) => {
+          note(t("The quote could not reach the message box: {reason}", { reason: error instanceof Error ? error.message : String(error) }));
+        });
+        return;
+      }
       const set = busy.get(request.episode) ?? /* @__PURE__ */ new Set();
       busy.set(request.episode, set.add(request.segment));
       show2();
-      const shots = latest.find((episode) => episode.number === request.episode)?.shots ?? [];
-      void Promise.resolve(send?.(regenerateText(request, packagesOf(shots, request.shots)))).catch((error) => {
+      void Promise.resolve(send?.(regenerateText(request, packages))).catch((error) => {
         set.delete(request.segment);
         show2();
         note(t("The request could not reach the Bot: {reason}", { reason: error instanceof Error ? error.message : String(error) }));
