@@ -1,4 +1,4 @@
-/** A tool's blocking wait ends on a user message for its own agent and on nothing else. */
+/** A tool's blocking wait ends on a user message for its own agent, or on input of a kind the tool lists, and on nothing else. */
 import { Context } from '@deepseek-ai/cordis'
 import { expect, it, vi } from 'vitest'
 import { emitAgentEvent } from '@deepseek-ai/dsh-agent'
@@ -54,6 +54,31 @@ it('keeps waiting for notices and for another agent\'s user message', async () =
     waiting.insert(ctx, notice('background job finished'))
     other.insert(ctx, user('message for someone else'))
     expect(release.signal.aborted).toBe(false)
+  } finally { await ctx.fiber.dispose() }
+})
+
+it('also releases on a listed source kind and reports which kind released it', async () => {
+  const ctx = new Context()
+  try {
+    const { agent, insert } = fakeAgent()
+    const onRelease = vi.fn()
+    using release = releaseOnUserMessage(ctx, agent, onRelease, ['tool-registry'])
+    insert(ctx, notice('a child finished'))
+    expect(release.signal.aborted).toBe(true)
+    expect(onRelease).toHaveBeenCalledExactlyOnceWith('tool-registry')
+  } finally { await ctx.fiber.dispose() }
+})
+
+it('names the user when a user message and a listed kind are pending together', async () => {
+  const ctx = new Context()
+  try {
+    const { agent, insert } = fakeAgent()
+    insert(ctx, notice('a child finished'))
+    insert(ctx, user('and a question'))
+    const onRelease = vi.fn()
+    using release = releaseOnUserMessage(ctx, agent, onRelease, ['tool-registry'])
+    expect(release.signal.aborted).toBe(true)
+    expect(onRelease).toHaveBeenCalledExactlyOnceWith('user')
   } finally { await ctx.fiber.dispose() }
 })
 

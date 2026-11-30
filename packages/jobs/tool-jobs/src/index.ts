@@ -479,12 +479,14 @@ export function apply(ctx: Context, config: Config): void {
       let releasedBy: string | undefined
       try {
         if (args.wait === true) {
-          // Only a user-authored message releases the wait; each parallel wait
-          // owns its listener. The release claims the read that follows.
-          using input = releaseOnUserMessage(ctx, agent, () => {
+          // A user-authored message, or one of the caller's own subagents
+          // settling, releases the wait (feedback: a dispatcher asleep in a
+          // timer job missed each finished episode for minutes); each parallel
+          // wait owns its listener. The release claims the read that follows.
+          using input = releaseOnUserMessage(ctx, agent, (kind) => {
             endReleasedRead = beginReleasedRead(id)
-            releasedBy = 'user steered'
-          })
+            releasedBy = kind === 'user' ? 'user steered' : 'a subagent of yours finished'
+          }, ['subagent-settled'])
           try {
             await jobs.wait(id, Math.min(args.timeout_ms ?? waitDefault, waitCap), agent?.id, AbortSignal.any([exec.signal, input.signal]))
           } catch (error) {

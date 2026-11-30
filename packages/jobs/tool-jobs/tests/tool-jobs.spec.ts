@@ -111,6 +111,18 @@ function insertNextStep(ctx: Context, owner: Agent, text: string): void {
   emitAgentEvent(ctx, owner, 'agent/inbox/inserted', { message })
 }
 
+/** Queue a subagent's settlement notice as the subagent manager delivers it; its source type belongs to that plugin. */
+function insertSettled(ctx: Context, owner: Agent, text: string): void {
+  const plain = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+  const message: UserMessage = JSON.parse(JSON.stringify({
+    ...plain, source: { kind: 'subagent-settled', form: 'notice', summary: text, senderSessionId: 'child-session' },
+  }))
+  const nextStep = fakeInboxes.get(owner)
+  if (nextStep === undefined) throw new Error(`fake agent "${owner.id}" has no next-step inbox`)
+  nextStep.push(message)
+  emitAgentEvent(ctx, owner, 'agent/inbox/inserted', { message })
+}
+
 /** Durably queue one plugin notice, the other source a waiting step can receive. */
 function insertNotice(ctx: Context, owner: Agent, text: string): void {
   const message = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'tool-jobs', form: 'notice', summary: text } })
@@ -1540,6 +1552,17 @@ describe('released waits crossed by a settlement', () => {
       // The one read consumed the result; no notice repeats the completion.
       expect(ctx.jobs.read(id, owner.id).result).toBeUndefined()
       expect(inject).not.toHaveBeenCalled()
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  // Feedback (76-episode transcription): a dispatcher asleep in a timer job missed each finished episode for minutes.
+  it('ends a wait when one of the caller\'s subagents finishes, and says so', async () => {
+    const { ctx, owner } = await releaseSetup()
+    try {
+      const { p, pending } = await awaitingRead(ctx, owner)
+      insertSettled(ctx, owner, 'Episode 12 writer finished.')
+      expect(text(await pending)).toBe('partial\n[status: running, a subagent of yours finished]')
+      p.settle({ status: 'completed', detail: 'exit code: 0' })
     } finally { await ctx.fiber.dispose() }
   })
 

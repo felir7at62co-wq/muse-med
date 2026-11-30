@@ -1,4 +1,4 @@
-/** Early release of a tool's blocking wait when the user sends a message during the call. @module */
+/** Early release of a tool's blocking wait when the user sends a message, or listed input arrives, during the call. @module */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 
@@ -21,10 +21,11 @@ export interface UserMessageRelease extends Disposable {
 /**
  * Subscribe a tool's blocking wait to user messages for its calling agent.
  *
- * The wait is released when the agent's next-step inbox holds a message whose source kind is `user`, checked
- * once immediately and again after every `agent/inbox/inserted` for that agent. Tool results, completion
- * notices, schedule reminders, Bot messages and injected context do not release it. The subscription is made
- * before the immediate check, so a message inserted between them is not missed.
+ * The wait is released when the agent's next-step inbox holds a message whose source kind is `user`, or one of
+ * `alsoKinds`, checked once immediately and again after every `agent/inbox/inserted` for that agent. Other tool
+ * results, completion notices, schedule reminders, Bot messages and injected context do not release it unless their
+ * kind is listed. The subscription is made before the immediate check, so a message inserted between them is not
+ * missed.
  *
  * FIXME: the source kind only says who authored the message: hooks, subagents and future hosts also deliver
  * current-step input, and a plugin may label its own context as `user`. The decision to stop waiting belongs
@@ -32,16 +33,25 @@ export interface UserMessageRelease extends Disposable {
  * replace this check. Tracked in #5965.
  * @param ctx - Scope of the waiting tool's plugin; owns the inbox listener.
  * @param agent - Agent whose inbox releases the wait; undefined never releases.
- * @param onRelease - Runs once, synchronously, immediately before `signal` aborts, possibly inside this call;
- *   it must not throw.
+ * @param onRelease - Runs once, synchronously, immediately before `signal` aborts, possibly inside this call, with
+ *   the source kind of the message that released the wait (`user` when a user message did); it must not throw.
+ * @param alsoKinds - Further message source kinds that release the wait, such as `subagent-settled` for a wait the
+ *   caller's own subagents may finish during.
  * @returns The release signal and its disposer.
  */
-export function releaseOnUserMessage(ctx: Context, agent: Agent | undefined, onRelease?: () => void): UserMessageRelease {
+export function releaseOnUserMessage(
+  ctx: Context, agent: Agent | undefined, onRelease?: (kind: string) => void, alsoKinds: readonly string[] = [],
+): UserMessageRelease {
   const controller = new AbortController()
   if (agent === undefined) return { signal: controller.signal, [Symbol.dispose]() {} }
+  const kinds = new Set(['user', ...alsoKinds])
   const check = (): void => {
-    if (controller.signal.aborted || !agent.inbox.nextStep.some(message => message.source.kind === 'user')) return
-    onRelease?.()
+    if (controller.signal.aborted) return
+    const pending = agent.inbox.nextStep.filter(message => kinds.has(message.source.kind))
+    // A user message names the release when both are pending: it is the one the user is waiting on.
+    const released = pending.find(message => message.source.kind === 'user') ?? pending[0]
+    if (released === undefined) return
+    onRelease?.(released.source.kind)
     controller.abort()
   }
   const unsubscribe = ctx.on('agent/inbox/inserted', ({ agent: recipient }) => {
