@@ -111,12 +111,18 @@ function insertNextStep(ctx: Context, owner: Agent, text: string): void {
   emitAgentEvent(ctx, owner, 'agent/inbox/inserted', { message })
 }
 
+/** Whether a parsed value is a user message, as a notice from another plugin arrives. */
+function isUserMessage(value: unknown): value is UserMessage {
+  return typeof value === 'object' && value !== null && 'role' in value && value.role === 'user'
+}
+
 /** Queue a subagent's settlement notice as the subagent manager delivers it; its source type belongs to that plugin. */
 function insertSettled(ctx: Context, owner: Agent, text: string): void {
   const plain = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
-  const message: UserMessage = JSON.parse(JSON.stringify({
+  const message: unknown = JSON.parse(JSON.stringify({
     ...plain, source: { kind: 'subagent-settled', form: 'notice', summary: text, senderSessionId: 'child-session' },
   }))
+  if (!isUserMessage(message)) throw new Error('the settlement notice is not a user message')
   const nextStep = fakeInboxes.get(owner)
   if (nextStep === undefined) throw new Error(`fake agent "${owner.id}" has no next-step inbox`)
   nextStep.push(message)
