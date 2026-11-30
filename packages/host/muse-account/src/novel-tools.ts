@@ -213,7 +213,8 @@ export function mountMuseNovelTool(ctx: Context, station: MuseNovelStation, opti
         const active = state.job !== null && (state.job.state === 'queued' || state.job.state === 'running') ? state.job : null
         if (state.artifact !== null && args.refresh !== true) return await save(exec, root, id, state.artifact, active)
         if (!state.available) {
-          return { state: 'error' as const, code: 'novel-unavailable', guidance: '数据站不能下载这部作品的原文：只有番茄、七猫的书能取，或这本的来源没接上。' }
+          return { state: 'error' as const, code: 'novel-unavailable', guidance: '数据站现在取不了这本的原文：数据站的原文下载可能没打开，'
+            + '或者这本的来源没接上。请用户找数据站管理员确认，或在数据站网页的原小说里试一下。' }
         }
         const job = active ?? (await station.fetchNovel(id)).job
         if (job === null) throw new MuseDataError('invalid-response')
