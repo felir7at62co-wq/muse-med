@@ -48,6 +48,7 @@ export function turnFailure(error) {
     message,
     ...(typeof error?.status === 'number' ? { status: error.status } : {}),
     ...(requestId === undefined ? {} : { requestId }),
+    ...(Number.isFinite(error?.providerRetryAfterMs) && error.providerRetryAfterMs > 0 ? { retryAfterMs: error.providerRetryAfterMs } : {}),
   }
 }
 
@@ -414,6 +415,7 @@ export function install(rt) {
   // member stop uses — end the running turn and any subagents it spawned.
   async function stopChat(botId) {
     await rt.load()
+    rt.autoRetry?.cancel(botId)
     const sessionId = rt.chatOf(botId)
     if (sessionId === undefined) return false
     return stopChatPart(sessionId)
@@ -736,8 +738,10 @@ export function install(rt) {
   // The newest model failure of a Bot, from any of its Sessions (feedback f7065daf): list_bots shows its code and
   // time, and until a later turn of the Bot completes its status reads "stopped after an error", not idle. Never the
   // message: a provider may echo part of the key. The first failure after a completed turn also tells the Main Bot,
-  // unless the failed Bot is the Main Bot or the Main Bot sent what failed (it hears that already).
-  const noteLastFailure = (id, failure, info) => {
+  // unless the failed Bot is the Main Bot or the Main Bot sent what failed (it hears that already). `retry` is what
+  // auto-retry.js made of the failure: while a try is `scheduled` the Main Bot hears nothing yet, and when the last try
+  // failed too (`gave-up`) it hears that, however many failures came before.
+  const noteLastFailure = (id, failure, info, retry) => {
     const bot = rt.botOf(rt.selfOf(id))
     if (bot === undefined) return
     const first = bot.lastFailure === undefined || bot.lastFailure.answeredSince === true
@@ -745,10 +749,12 @@ export function install(rt) {
     bot.lastFailure = { code: failure.code, ...(failure.status === undefined ? {} : { status: failure.status }), at, sessionId: id }
     void rt.save().catch(() => {})
     const mainBotId = rt.state?.mainBotIds?.[0]
-    if (!first || mainBotId === undefined || mainBotId === bot.id || rt.botOf(mainBotId) === undefined) return
+    if (retry === 'scheduled' || (!first && retry !== 'gave-up')) return
+    if (mainBotId === undefined || mainBotId === bot.id || rt.botOf(mainBotId) === undefined) return
     if (info?.senderSessionId === mainBotId) return
     const code = `${failure.code}${failure.status ? ` ${failure.status}` : ''}`
-    const text = `${bot.name} stopped: its model call failed (${code}) at ${localTime(at)} in its ${placeOf(id)}, and nothing runs there now. What it was doing does not go on by itself. Hand that work to another Bot, or send it to ${bot.name} again once the cause is fixed. Tell the user if it matters.`
+    const tried = retry === 'gave-up' ? `, after ${rt.autoRetry?.tries?.() ?? 'several'} automatic tries,` : ''
+    const text = `${bot.name} stopped: its model call failed (${code})${tried} at ${localTime(at)} in its ${placeOf(id)}, and nothing runs there now. What it was doing does not go on by itself. Hand that work to another Bot, or send it to ${bot.name} again once the cause is fixed. Tell the user if it matters.`
     // After the sender's own failure notice, which the turn's end sends next.
     void Promise.resolve().then(() => rt.deliver({ toId: mainBotId, role: 'notice', note: 'Bot failed', text }))
       .catch(error => rt.warn('ds-bot: the failure notice for %s did not reach the Main Bot: %s', bot.name, error))
@@ -1124,7 +1130,11 @@ export function install(rt) {
             queueRoomMessage(rt.roomOf(id).id, { text: textOf(event.data.content), ...(images.length > 0 ? { images } : {}), ...(files.length > 0 ? { files } : {}), ...(viaOf(source) ? { via: viaOf(source) } : {}), ...(typedInMuse(source) ? { owner: true } : {}) })
           }
           const own = rt.chatOwners.get(id)
-          if (own !== undefined) rt.userWrote(own)
+          if (own !== undefined) {
+            rt.userWrote(own)
+            // New input answers instead of a scheduled try.
+            rt.autoRetry?.cancel(own)
+          }
           // Any user message answers or supersedes the open question card and view card.
           let dropped = false
           if (state.questions[id] !== undefined) {
@@ -1268,13 +1278,14 @@ export function install(rt) {
         rt.noteCutOffTurn?.(id, { withoutText: wroteNothing, premature })
         if (cutOff) noteCutOffTurn(id, { session, wroteNothing, ...(premature ? { outputTokens } : {}) })
         if (failure !== undefined) {
-          noteLastFailure(id, failure, info)
+          noteLastFailure(id, failure, info, rt.autoRetry?.afterFailure(id, failure, info))
           if (watched) rememberFailure(id, turn, failure, session)
           if (blockBot(id, session, failure) && owner !== undefined && info?.role === 'kickoff') rt.holdKickoffAgain(owner)
         } else if (reason?.kind === 'completed') {
           forgetFailure(id)
           unblockBot(rt.selfOf(id))
           answeredAgain(rt.selfOf(id))
+          rt.autoRetry?.cancel(rt.selfOf(id))
           // A turn the user opened, or the Retry that answers the user.
           if (owner !== undefined && (info === undefined || info.role === 'continue')) rt.userAnswered(owner)
         }

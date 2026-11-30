@@ -111,7 +111,8 @@ export function install(rt) {
     const job = bot.instructions ? ` — ${bot.instructions.split('\n')[0].slice(0, 120)}` : ''
     const now = bot.id === self ? '' : `\n  now: ${rt.statusOf(bot.id)}`
     const failed = bot.lastFailure
-    const lastError = failed === undefined ? '' : `\n  last_error: ${failed.code}${failed.status ? ` ${failed.status}` : ''} @ ${localTime(failed.at)}${failed.answeredSince === true ? ', answered again since' : ''}`
+    const retrying = failed === undefined || failed.answeredSince === true ? undefined : rt.autoRetry?.lineOf(bot.id)
+    const lastError = failed === undefined ? '' : `\n  last_error: ${failed.code}${failed.status ? ` ${failed.status}` : ''} @ ${localTime(failed.at)}${failed.answeredSince === true ? ', answered again since' : ''}${retrying ? `; ${retrying}` : ''}`
     const change = bot.folderChange
     const folderLine = change === undefined ? '' : `\n  folder changed ${localTime(change.at)} by ${change.by === 'user' ? 'the user' : rt.botOf(change.by)?.name ?? 'a Bot'}${change.from ? ` (was ${change.from})` : ''}${change.empty ? '; the folder was empty when set' : ''}`
     const sessions = sessionsOf(bot, meta, detailed)

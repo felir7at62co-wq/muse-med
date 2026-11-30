@@ -9,6 +9,7 @@ import * as taskRouting from './src/host/task-routing.js'
 import * as providers from './src/host/providers.js'
 import * as permissions from './src/host/permissions.js'
 import * as turns from './src/host/turns.js'
+import * as autoRetry from './src/host/auto-retry.js'
 import * as steer from './src/host/steer.js'
 import * as handoffs from './src/host/handoffs.js'
 import * as requests from './src/host/requests.js'
@@ -72,7 +73,7 @@ export { name, inject } from './src/host/entry.js'
 // install. Listeners run and tools are listed in registration order, so this order holds:
 // usage meters model requests after every listener that rewrites them. privacy checks a
 // call before the hooks of tools do, so a closed call never reaches a card they show.
-const MODULES = [diagnostics, store, ledger, models, taskRouting, providers, permissions, turns, steer, handoffs, requests, delivery, roster, folders, privacy, agents, prompt, timeContext, tools, chatIndex, groups, goals, agentCommands, tasks, approvals, resume, memory, parts, changes, images, avatarLibrary, secrets, connectors, capabilities, learning, schedules, company, spend, releases, progress, botSettings, browser, browserPlugins, computer, usage, cardSources, update, dshUpdate, thinking, mobile, feed, userWaits, phone, im, channel, remote, stationEvents, officeSkills, goalSkills, localAgents]
+const MODULES = [diagnostics, store, ledger, models, taskRouting, providers, permissions, turns, autoRetry, steer, handoffs, requests, delivery, roster, folders, privacy, agents, prompt, timeContext, tools, chatIndex, groups, goals, agentCommands, tasks, approvals, resume, memory, parts, changes, images, avatarLibrary, secrets, connectors, capabilities, learning, schedules, company, spend, releases, progress, botSettings, browser, browserPlugins, computer, usage, cardSources, update, dshUpdate, thinking, mobile, feed, userWaits, phone, im, channel, remote, stationEvents, officeSkills, goalSkills, localAgents]
 
 export function apply(ctx, config = {}) {
   createRuntime(ctx, config)

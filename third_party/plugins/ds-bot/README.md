@@ -93,6 +93,7 @@ Options go in the profile's `cordis.patch.yml`, under the `bot` entry. All of th
     memoryReview: true              # false leaves memory to the Bots' own bot_remember calls
     diagnosticsFile: false          # keep the error log in memory only; default <home>/logs/diagnostics.jsonl
     userReplyReminderMs: 1800000    # time before an unanswered question or view card gets one reminder
+    autoRetryMinutes: [2, 5, 10, 15]  # delays before a Bot's own-chat turn that a 502/503/504, timeout or dropped connection stopped is tried again; [] turns it off
     updateCheck: true               # look for a newer DS Bot and a verified DSH when a window opens; default off
     updateRegistry: https://registry.example/   # ask only this npm registry for updates
     github: false                   # hide the GitHub connector; default shown in Connectors
