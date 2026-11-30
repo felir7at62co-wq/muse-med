@@ -193,7 +193,7 @@ macOS 上自定义菜单保留 Electron 的标准 Window 菜单及应用隐藏�
 
 保留的 CI 包记录绑定同一来源树中 `muse-product.json` 的 Muse 产品版本与独立的 DSH Core 版本。发布验证这两个原始版本；缺少已验证 Core 身份的旧记录会被拒绝，须从已验证来源恢复证据或重新构建。
 
-Desktop 默认运行时不包含已归档的 Bot 包。启动时先将原配置逐字备份为私有独立副本，再停用旧保留 profile 的 Bot bundle 与配置行；依赖、Bot 数据和 Session 文件保持原样。[普通会话升级指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.zh.md)说明备份位置，以及使用相同 home 恢复归档应用的方法。
+Desktop 默认打开 [Bot 工作台](../../third_party/plugins/README.zh.md)，普通会话从 Agent 视图进入。新 Bot 对话与普通创作会话使用相同的短剧预设和剧变制作工具。启动时挂载一份内置 `ds-bot`，并在逐字节私有备份后停用旧 Bot 配置行。当前 Bot 工作台用 Muse home 中的 `bot` 目录。已有会话日志和旧 `muse-bot` 目录中的数据仍可从磁盘读取。
 
 共享 [Web 插件管理器](../../packages/client/ui-plugin-manager/README.zh.md)负责包操作和清单。Muse 产品隐藏插件管理导航，不再挂载独立原生插件窗口或第二套包写入器。
 
@@ -216,7 +216,7 @@ Desktop 默认运行时不包含已归档的 Bot 包。启动时先将原配置�
 签名资源中的 `resources/app.asar/dsh/desktop-runtime.json` 绑定内置 DSH 版本、内置 Node 版本、平台、架构、共享包版本和最终文件清单。启动读取元数据，并检查共享包记录。发布 schema、内置 DSH 版本、目标兼容性和文件完整性在打包时验证。只有出现打包校验与实际 Host 诊断无法充分解释的具体安装故障，才重新引入启动时的发布信息比较。首次启动不会把核心包复制到 profile 存储或通过 pnpm 安装核心包。
 
 1. 主窗口在 profile 准备或 Host 启动前显示本地加载页。新的保留 profile 写入经审核的 Muse bundle 列表，其他文件保持原样。
-2. 启动验证内置运行时，只迁移已识别的产品 bundle 列表。每次 manifest 修改都在原目录留下唯一备份。退役 Bot 的激活行在私有、原样 patch 备份后停用；依赖、插件数据和 Session 日志完整保留。
+2. 启动验证内置运行时，并调整已识别的产品 bundle。改变顺序前备份 manifest，停用旧 Bot 激活行前单独保存原始字节。
 3. Desktop 清理过时的共享包链接投影。Host 通过共享 app-boot 和 plugin-manager 准备并验证已安装依赖、执行已批准的包操作并报告失败。失败的操作保留文件供修复；Desktop 不另设包事务或自动回滚。
 
 [Web 插件 UI](../../packages/client/ui-plugin-manager/README.zh.md)负责管理界面。Desktop profile 初始化和恢复保留已安装插件文件。
@@ -371,7 +371,7 @@ Desktop 在本地打包工作区包，并通过目标捆绑的 Node 和 pnpm 安
 
 [Office 转换提供方](../../packages/document/office-kit/README.zh.md)携带目标已声明的原生引擎；kit 未声明匹配原生目标时携带 WASM 引擎。准备阶段在打包前拒绝缺少目标引擎的情况。完整 Office 依赖（CLI、JavaScript 库和选定引擎的可执行文件、数据、许可证及 notices）解包到 `resources/app.asar.unpacked/dsh/node_modules/` 下。Desktop Host 将引擎清单解析到这些物理目录，并向加载的技能提供独立 Node 和解包后 CLI 的绝对路径。Node 位于 `resources/runtime/primary-runtime/dependencies/node/bin/`；CLI 位于解包后的 `@deepseek-ai/libreoffice-kit/lib/cli.js`。macOS 上的原生辅助程序获得 [LibreOffice UNO 桥](https://github.com/LibreOffice/core/blob/master/sysui/desktop/macosx/hardened_runtime.xcent.in)所需的 JIT entitlement。
 
-[Host 冒烟检查](scripts/smoke-runtime.ts) 在隔离 home 中启动，等待 credentials Service 就绪但不提供凭据，并先挂载完整产品预设再转换输入，因此同时检查该预设的工具和随包技能。注册清单包含隐藏且仅供恢复的 `bot-coordinator`；检查其通用工具，拒绝任何组合中出现已归档的 Bot 工具，并对每个预设挂载和释放两次。账号和知识库工具保留完整授权定义，初始时延迟加载；记录到会话中的 `tool_context` 加载与收起调用会核对模型可见定义的原始描述，并还原初始工具集，不请求模型或账号 API。检查将产品 home 与带仓库标记的工作区分开，验证三类项目技能源及其优先级，并拒绝发现共享用户技能源。创作预设转发自定义和项目技能，同时排除未审核的运行时贡献。它要求统一的短剧编导身份、Word 交付指导及本地记忆工具，并检查已退役的编辑模式别名解析到短剧模式。启用的专业技能和镜头脚本技能必须能通过作用域内 registry 从打包路径读取非空正文；对白精修与分集设计还必须随包携带对应方法文档。已退役的 Host 技能保持停用。准备阶段必须读到 Agent 释放后的完成记录，不能仅凭 Host 就绪判定成功；启动 60 秒后仍未就绪即失败。运行时根清单提供预设发现所用的完整 CLI、Desktop Host 和源码插件依赖图。失败报告在 inspect 生成的 cause 详情之外保留原始完整栈，避免共享栈帧被折叠。
+[Host 冒烟检查](scripts/smoke-runtime.ts) 在隔离 home 中启动，等待 credentials Service 就绪但不提供凭据，并先挂载完整产品预设再转换输入，因此同时检查该预设的工具和随包技能。注册清单包含隐藏且仅供恢复的 `bot-coordinator`；检查其通用工具，检查直接挂载的预设不含 Bot 专用工具，并对每个预设挂载和释放两次。账号和知识库工具保留完整授权定义，初始时延迟加载；记录到会话中的 `tool_context` 加载与收起调用会核对模型可见定义的原始描述，并还原初始工具集，不请求模型或账号 API。检查将产品 home 与带仓库标记的工作区分开，验证三类项目技能源及其优先级，并拒绝发现共享用户技能源。创作预设转发自定义和项目技能，同时排除未审核的运行时贡献。它要求统一的短剧编导身份、Word 交付指导及本地记忆工具，并检查已退役的编辑模式别名解析到短剧模式。启用的专业技能和镜头脚本技能必须能通过作用域内 registry 从打包路径读取非空正文；对白精修与分集设计还必须随包携带对应方法文档。已退役的 Host 技能保持停用。准备阶段必须读到 Agent 释放后的完成记录，不能仅凭 Host 就绪判定成功；启动 60 秒后仍未就绪即失败。运行时根清单提供预设发现所用的完整 CLI、Desktop Host 和源码插件依赖图。失败报告在 inspect 生成的 cause 详情之外保留原始完整栈，避免共享栈帧被折叠。
 
 打包应用运行编译后的 JavaScript 和预生成的 Typert 元数据，不编译 TypeScript 插件。打包要求包含转写技能、五类默认写作技能（剧本精修、小说转剧本、对白打磨、分集设计和剧本格式）与独立 Word 导出辅助程序；其他已退役的 Host 技能仍被排除。源码级调试导航和编辑器声明仍可从开发包中获取。[复制规则测试](tests/runtime-file-policy.spec.ts)覆盖排除项和保留资源；[产物 smoke](tests/fixtures/runtime-payload-smoke.mjs) 在 Host smoke 和最终清单验证之前，使用内置 Node 执行。产物 smoke 解析搜索工具使用的 ripgrep 可执行文件，并验证文本搜索和文件枚举。本地红果检查加载内置开源引擎，并核对 FFmpeg 与 FFprobe 版本，不访问视频平台。它等待所有托管子进程退出并删除私有主目录，不访问视频平台。Windows 签名构建在依赖签名后运行这些检查；其他构建在 `prepare:dsh` 中运行。 经过验证的包集合选中 Codex provider 时，[Codex 检查](scripts/verify-codex-runtime.ts)要求源码固定的 provider、CLI 及声明的目标平台包全部位于产物内部，再使用内置 Node 在隔离主目录中执行 `--version`。已选中 provider 的可选下载缺失或可执行文件版本不符都会使准备失败。不含 Codex 的包集合不要求其源码清单或运行时。冻结的生产安装阶段为 pnpm 的完整 tarball 响应体设置有界的 30 分钟 `fetch-timeout`。锁文件元数据解析保留 pnpm 的默认截止时间和重试。构建者可将 `DSH_DESKTOP_FETCH_TIMEOUT_MS` 设为不超过 2,147,483,647 的正整数毫秒数；其他继承的 npm 配置仍被排除。[Host smoke](scripts/smoke-runtime.ts) 使用捆绑的 Python 创建 DOCX、XLSX 和 PPTX 输入，通过真实 Office 提供方逐一转换并检查 PDF 输出。每个组装后的应用（包括目录包和 Windows 未签名构建）都会针对 ASAR 重复产物和 Host 检查。归档完整性检查将归档内完整描述符与准备结果比对，并核对归档和解包目录中的文件内容与清单、归档内文件记录的执行标志，以及解包文件的物理权限。转换失败会在写入发布记录前终止打包；macOS DMG/ZIP 构建在公证前执行这些检查。
 

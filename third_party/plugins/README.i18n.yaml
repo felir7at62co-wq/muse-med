@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write third_party/plugins/README.md
 /community-plugin-source-and-builds:
-  en: 1680ca1481a8b391
-  zh: 3b035ce27b13afb2
+  en: 0305d3507044bc2e
+  zh: 1d7f7fd90f335a1c
 /community-plugin-source-and-builds/build:
   en: 809a3090e8371c9c
   zh: 1901554b5b24dbdd
@@ -15,14 +15,14 @@
   en: a000a80b060b7af9
   zh: 09d308b7065de89e
 /community-plugin-source-and-builds/compatibility-and-desktop-integration/muse-remote-desktop-and-feishu:
-  en: f5ea1a6a8ea5671e
-  zh: 61f1adfcf8be3478
+  en: 11f239dcdf9b25ec
+  zh: cf489a4aef196519
 /community-plugin-source-and-builds/compatibility-and-desktop-integration/ordinary-session-cards:
-  en: 065aa735ea5eaa1c
-  zh: 30fc0351d86c6e5e
-/community-plugin-source-and-builds/compatibility-and-desktop-integration/archived-muse-bot:
-  en: c1449bb2d6676caf
-  zh: a161b639fcf9a97e
+  en: 4768ec53cb15f3dc
+  zh: ac7fe2a2042a9094
+/community-plugin-source-and-builds/compatibility-and-desktop-integration/muse-bot:
+  en: e8cf646a71c36781
+  zh: d58dceb12cd88a46
 /community-plugin-source-and-builds/compatibility-and-desktop-integration/hongguo-public-metadata:
   en: 62cd7e2ff33d63ec
   zh: 7daaac5455bfa978

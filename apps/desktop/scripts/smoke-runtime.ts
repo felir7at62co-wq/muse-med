@@ -384,8 +384,8 @@ export function apply(ctx) {
       }
       continue
     }
-    const retiredTools = ['list_bots', 'message_bot', 'create_bot', 'update_bot', 'stop_bot', 'start_task', 'ask_user']
-    for (const name of retiredTools) if (names.has(name)) throw new Error('desktop runtime: archived Bot tool remains active: ' + name + ' in ' + id)
+    const botOnlyTools = ['list_bots', 'message_bot', 'create_bot', 'update_bot', 'stop_bot', 'start_task', 'ask_user']
+    for (const name of botOnlyTools) if (names.has(name)) throw new Error('desktop runtime: Bot tool exposed in ordinary preset: ' + name + ' in ' + id)
     for (const name of names) if (name.startsWith('mcp__muse-account__')) {
       throw new Error('desktop runtime: retired built-in account MCP remains active: ' + name + ' in ' + id)
     }

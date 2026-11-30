@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, expect, it } from 'vitest'
-import { bundledBridgeModules, verifyBundledImClient } from '../../desktop-host/src/bundled-bridge.ts'
+import { bundledBridgeModules, verifyBundledBotClient, verifyBundledImClient } from '../../desktop-host/src/bundled-bridge.ts'
 import { productModuleOverrides } from '../../desktop-host/src/product-modules.ts'
 
 const roots: string[] = []
@@ -63,7 +63,6 @@ it('selects every application-owned plugin through a file: URL beside the Host e
   expect(overrides).toEqual({
     ...bundledBridgeModules(runtime),
     'muse-workspace-owned-storage': hostModule('workspace-owned-storage.js'),
-    'ds-bot': hostModule('retired-bot.js'),
     'muse-bot': hostModule('retired-bot.js'),
   })
   // The root Include refuses anything else; a path would load on POSIX hosts and fail only on Windows.
@@ -110,6 +109,23 @@ it('accepts a development profile link to the reviewed package', () => {
   symlinkSync(feishu, localIm, process.platform === 'win32' ? 'junction' : 'dir')
   verifyBundledImClient(runtime, profile)
   expect(realpathSync(localIm)).toBe(feishu)
+})
+
+it('uses the bundled Bot in fresh profiles and rejects a profile-owned copy', () => {
+  const { runtime, profile } = fixture()
+  const bundled = join(runtime, 'node_modules', 'ds-bot')
+  const local = join(profile, 'node_modules', 'ds-bot')
+  const manifest = JSON.stringify({ name: 'ds-bot', exports: { '.': './plugin.js' } })
+  mkdirSync(bundled)
+  writeFileSync(join(bundled, 'package.json'), manifest)
+  writeFileSync(join(bundled, 'plugin.js'), '')
+  expect(() => verifyBundledBotClient(runtime, profile)).not.toThrow()
+  expect(existsSync(local)).toBe(false)
+  mkdirSync(local)
+  writeFileSync(join(local, 'package.json'), manifest)
+  writeFileSync(join(local, 'plugin.js'), '')
+  expect(() => verifyBundledBotClient(runtime, profile)).toThrow('profile package ds-bot conflicts with the bundled Bot package')
+  expect(readFileSync(join(local, 'package.json'), 'utf8')).toBe(manifest)
 })
 
 it('rejects a profile IM copy that would supply different browser metadata', () => {

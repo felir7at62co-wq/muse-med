@@ -44,7 +44,7 @@ afterEach(() => {
 })
 
 describe('desktop development project', () => {
-  it.each([false, true])('excludes archived Bot pins and tarballs from the ordinary project, archive present=%s', (archivePresent) => {
+  it.each([false, true])('loads the reviewed Bot in development, legacy alias tarball present=%s', (archivePresent) => {
     const root = temporaryRoot()
     const { repositoryRoot, communityArtifactsDir } = communityFixture(root)
     const cliDir = join(root, 'cli'), hostDir = join(root, 'host'), dependencyDir = join(root, 'dependencies')
@@ -55,31 +55,42 @@ describe('desktop development project', () => {
     writeFileSync(join(hostDir, 'package.json'), '{"name":"@deepseek-ai/dsh-desktop-host","version":"1.2.3"}\n')
     writeFileSync(join(hostDir, 'lib/index.js'), '')
     const sources = join(repositoryRoot, 'third_party/plugins')
-    writeFileSync(join(sources, 'sources.json'), JSON.stringify({ 'ds-bot': { version: '0.2.4' } }))
-    const archived = join(root, 'archived/package')
-    mkdirSync(join(archived, 'lib'), { recursive: true })
-    writeFileSync(join(archived, 'package.json'), '{"name":"ds-bot","version":"0.2.4","main":"lib/index.js"}')
-    writeFileSync(join(archived, 'lib/index.js'), 'throw new Error("Archived Bot must not load")\n')
-    writeFileSync(join(archived, 'SOURCE.json'), '{"hostVersion":"old-core"}')
-    if (archivePresent) c({ sync: true, gzip: true, cwd: join(root, 'archived'),
-      file: join(communityArtifactsDir, 'ds-bot-0.2.4.tgz') }, ['package'])
+    writeFileSync(join(sources, 'sources.json'), JSON.stringify({ 'ds-bot': { version: '0.3.8' }, 'muse-bot': { version: '0.2.4' } }))
+    mkdirSync(join(sources, 'ds-bot'))
+    const manifest = '{"name":"ds-bot","version":"0.3.8","main":"plugin.cjs"}\n'
+    writeFileSync(join(sources, 'ds-bot', 'package.json'), manifest)
+    const reviewed = join(root, 'reviewed/package')
+    mkdirSync(reviewed, { recursive: true })
+    writeFileSync(join(reviewed, 'package.json'), manifest)
+    writeFileSync(join(reviewed, 'plugin.cjs'), 'module.exports = "Bot surface"\n')
+    writeFileSync(join(reviewed, 'SOURCE.json'), '{"hostVersion":"1.2.3"}')
+    c({ sync: true, gzip: true, cwd: join(root, 'reviewed'),
+      file: join(communityArtifactsDir, 'ds-bot-0.3.8.tgz') }, ['package'])
+    if (archivePresent) {
+      const archived = join(root, 'archived/package')
+      mkdirSync(archived, { recursive: true })
+      writeFileSync(join(archived, 'package.json'), '{"name":"muse-bot","version":"0.2.4"}')
+      c({ sync: true, gzip: true, cwd: join(root, 'archived'),
+        file: join(communityArtifactsDir, 'muse-bot-0.2.4.tgz') }, ['package'])
+    }
     const project = prepareDevelopmentProject({ repositoryRoot, communityArtifactsDir,
       projectDir: join(root, 'project'), cliDir, hostDir, dependencyDir, release: release(), target: 'mac-arm64' })
-    const manifest = JSON.parse(readFileSync(join(project, 'package.json'), 'utf8')) as {
+    const projectManifest = JSON.parse(readFileSync(join(project, 'package.json'), 'utf8')) as {
       dependencies: Record<string, string>
       dsh: { profile: { bundles: string[] } }
     }
-    expect(manifest.dsh.profile.bundles).toEqual(expect.arrayContaining(['deep-view', '@nagi-ovo/dsh-visualize']))
-    expect(manifest.dependencies).not.toHaveProperty('ds-bot')
-    expect(manifest.dsh.profile.bundles.filter(bundle => bundle === 'muse-skill-evolution')).toHaveLength(1)
-    expect(existsSync(join(project, 'node_modules/ds-bot'))).toBe(false)
-    expect(readFileSync(join(archived, 'lib/index.js'), 'utf8')).toContain('Archived Bot must not load')
+    expect(projectManifest.dsh.profile.bundles.filter(bundle => bundle === 'ds-bot')).toHaveLength(1)
+    expect(projectManifest.dsh.profile.bundles).not.toContain('muse-bot')
+    expect(projectManifest.dependencies).not.toHaveProperty('muse-bot')
+    expect(createRequire(join(project, 'package.json'))('ds-bot')).toBe('Bot surface')
+    expect(existsSync(join(project, 'node_modules/muse-bot'))).toBe(false)
   })
 
   it.each([
-    ['^5.1.0', 'links a forward community dependency to the verified batch instead of the toolchain'],
-    ['^6.0.0', 'rejects an incompatible batch dependency before replacing the existing project'],
-  ])('%s: %s', (nativeVersionRange) => {
+    ['^5.1.0', '3.1.1', 'links pinned dependencies from the verified batch and workspace root'],
+    ['^6.0.0', '3.1.1', 'rejects an incompatible batch dependency before replacing the existing project'],
+    ['^5.1.0', '2.0.0', 'rejects an incompatible workspace-root dependency before replacing the existing project'],
+  ])('%s and %s: %s', (nativeVersionRange, rootVersion) => {
     const root = temporaryRoot()
     const { repositoryRoot, communityArtifactsDir } = communityFixture(root)
     const cliDir = join(root, 'cli')
@@ -95,6 +106,10 @@ describe('desktop development project', () => {
     writeFileSync(join(hostDir, 'lib/index.js'), '')
     writeFileSync(join(dependencyDir, 'plain-dependency/package.json'), JSON.stringify({ name: 'plain-dependency', version: '1.0.0', main: 'index.js' }))
     writeFileSync(join(dependencyDir, 'plain-dependency/index.js'), 'module.exports = 1\n')
+    const rootDependency = join(repositoryRoot, 'node_modules', 'root-dependency')
+    mkdirSync(rootDependency, { recursive: true })
+    writeFileSync(join(rootDependency, 'package.json'), JSON.stringify({ name: 'root-dependency', version: rootVersion, main: 'index.js' }))
+    writeFileSync(join(rootDependency, 'index.js'), 'module.exports = 2\n')
     const source = join(repositoryRoot, 'third_party/plugins')
     const toolchainIm = join(source, 'toolchain/node_modules/@xmanrui/dsh-im')
     mkdirSync(toolchainIm, { recursive: true })
@@ -102,8 +117,8 @@ describe('desktop development project', () => {
     writeFileSync(join(toolchainIm, 'index.js'), 'module.exports = 999\n')
     const definitions = [
       { source: 'dsh-bridge', name: '@wenbin_wb/dsh-bridge', version: '2.12.1',
-        dependencies: { '@xmanrui/dsh-im': nativeVersionRange, 'plain-dependency': '1.0.0' },
-        body: 'module.exports = require("@xmanrui/dsh-im") + require("plain-dependency")\n' },
+        dependencies: { '@xmanrui/dsh-im': nativeVersionRange, 'plain-dependency': '1.0.0', 'root-dependency': '3.1.1' },
+        body: 'module.exports = require("@xmanrui/dsh-im") + require("plain-dependency") + require("root-dependency")\n' },
       { source: 'dsh-im', name: '@xmanrui/dsh-im', version: '5.1.0', dependencies: {}, body: 'module.exports = 42\n' },
     ]
     writeFileSync(join(source, 'sources.json'), JSON.stringify(Object.fromEntries(
@@ -133,12 +148,18 @@ describe('desktop development project', () => {
       expect(readFileSync(previous, 'utf8')).toBe('previous project must survive failed preparation\n')
       return
     }
+    if (rootVersion !== '3.1.1') {
+      expect(() => prepareDevelopmentProject(options)).toThrow('missing pinned community dependency root-dependency@3.1.1')
+      expect(readFileSync(previous, 'utf8')).toBe('previous project must survive failed preparation\n')
+      return
+    }
     prepareDevelopmentProject(options)
     if (process.platform !== 'win32') expect(statSync(projectDir).mode & 0o777).toBe(0o700)
     const modules = join(projectDir, 'node_modules')
     expect(realpathSync(join(modules, '@wenbin_wb/dsh-bridge/node_modules/@xmanrui/dsh-im')))
       .toBe(realpathSync(join(modules, '@xmanrui/dsh-im')))
-    expect(createRequire(join(projectDir, 'package.json'))('@wenbin_wb/dsh-bridge')).toBe(43)
+    expect(realpathSync(join(modules, '@wenbin_wb/dsh-bridge/node_modules/root-dependency'))).toBe(realpathSync(rootDependency))
+    expect(createRequire(join(projectDir, 'package.json'))('@wenbin_wb/dsh-bridge')).toBe(45)
     expect(readFileSync(join(toolchainIm, 'index.js'), 'utf8')).toBe('module.exports = 999\n')
   })
 

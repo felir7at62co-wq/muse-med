@@ -11,9 +11,9 @@ The Host awaits application teardown and IPC delivery of its shutdown acknowledg
 
 The Host supplies file URLs for its packaged plugin overrides so the Loader can import them from Windows and POSIX installation paths, including spaces and non-ASCII characters.
 
-## Ordinary Sessions and retained data
+## Bot workspace and Session history
 
-Desktop opens ordinary Sessions and leaves archived Bot state unchanged. The built-in Bot interface, long-term memory service and phone-control entry are inactive; retained files do not automatically become Session memory. Recovery and profile backups are documented in the [upgrade guide](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.md).
+The [Desktop profile](../desktop/README.md) mounts the built-in Bot workspace around the native Sessions. New Bot Sessions use the Short-drama preset. The Bot team stores the roster and memory separately from the Session log.
 
 Workspace storage retains an exclusive kernel owner and a separate successor directory. Migrating existing legacy bytes requires other Desktop Hosts to exit before source capture and publication. A fresh profile with no source document can initialize while an independent Host runs; the actual JSON backend must confirm the same source path is still absent immediately before publication. An appearing source, changed path or failed read rejects initialization. Sharing one home across independent instances remains unsupported.
 
@@ -31,7 +31,7 @@ The private Host supplies the Muse compositions used by the [Desktop application
 
 The Host package retains `lib/workspace-owned-storage.js` beside `lib/index.js` for the Desktop module override. Other ownership and composition helpers remain in their owning bundles and also have standalone entries when declared in the publication manifest. The build configuration covers every declared standalone `lib/*.js` file. Package admission requires the independent storage entry before a profile can boot.
 
-The Desktop tool-discovery policy keeps routine file, command, image, video-inspection, search, interaction and task tools resident, together with the Hongguo series downloader. Specialized screenplay, asset, production, collection and delivery tools load through tool search when needed; registration and execution permissions remain unchanged. Bot-only definitions and preference services are absent from the default product.
+The Desktop tool-discovery policy keeps routine file, command, image, video-inspection, search, interaction and task tools resident, together with the Hongguo series downloader. Specialized screenplay, asset, production, collection and delivery tools load through tool search when needed; registration and execution permissions remain unchanged. Bot-only tools are scoped to their Bot Sessions.
 
 Desktop enables the existing [Open In controls](../../packages/client/ui-open-in-app/README.md) with their standard compact appearance for opening files in associated applications and showing their location in the system file manager.
 
@@ -123,7 +123,7 @@ The [Feishu migration helper](src/feishu-migration.ts) resolves a previous `acti
 
 The resident `muse_feedback_submit` and `muse_feedback_status` tools use the signed-in Muse account and existing central inbox. Submission returns a confirmed receipt or an explicit uncertain outcome; status queries remain limited to the account's own feedback. See [Muse account feedback](../../packages/host/muse-account/README.md).
 
-The Desktop Host mounts one shared [tool discovery service](../../packages/core/tool-discovery/README.md). New Sessions use `short-drama` and retain native questions, file delivery, background Jobs, subagents and web tools. Existing `bot-coordinator` Sessions can recover through their retained general composition; that preset is hidden from new-conversation choices and does not restore Bot teams. Other registered tools remain searchable through capability groups. Session loading and pins remain scoped to the Session. Tool selection changes future declarations, while historical definitions and results remain subject to provider-specific history and cache handling.
+The Desktop Host mounts one shared [tool discovery service](../../packages/core/tool-discovery/README.md). New Sessions use `short-drama` and retain native questions, file delivery, background Jobs, subagents and web tools. Existing `bot-coordinator` Sessions can recover through their retained general composition. New Bot conversations use the same `short-drama` preset as ordinary creative conversations. Other registered tools remain searchable through capability groups. Session loading and pins remain scoped to the Session. Tool selection changes future declarations, while historical definitions and results remain subject to provider-specific history and cache handling.
 
 Muse opens the retained Main Session on startup when access is available and no other conversation or draft has been selected. Click the Muse spider entry below New Session to return to it after opening another conversation. Its conversation history remains available there, while ordinary Workspace lists show the execution Sessions. Main searches existing Sessions, reads relevant history and chooses an existing or fresh ordinary execution Session; all business work runs there. Task overlays and sidebar task badges stay hidden; workers report their results through Main Session chat messages. Worker completion still awaits human acceptance. New conversations use the short-drama default without a preset selector. See the [Session coordinator](../../packages/session/session-coordinator/README.md).
 

@@ -250,7 +250,10 @@ export function prepareDevelopmentProject(options: DevelopmentProjectOptions): s
           continue
         }
         const tool = join(sourceRoot, 'toolchain', 'node_modules', dependency)
-        const target = !dependency.startsWith('@deepseek-ai/') && existsSync(tool) ? tool : join(options.dependencyDir, dependency)
+        const hoisted = join(options.dependencyDir, dependency)
+        const target = !dependency.startsWith('@deepseek-ai/') && existsSync(tool) ? tool
+          : existsSync(hoisted) ? hoisted
+            : join(options.repositoryRoot, 'node_modules', dependency)
         if (!existsSync(target) || !satisfies(readManifest(join(target, 'package.json')).version ?? '', version)) {
           throw new Error(`desktop development: missing pinned community dependency ${dependency}@${version}; run pnpm run dev:desktop`)
         }

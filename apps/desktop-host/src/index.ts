@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import { composeEntries, loadLayeredEnv, loadOverlayPatches, loadProfileDirectory, reportSkippedBundles, type Profile } from '@deepseek-ai/dsh-app-boot'
 import { bundledSkillDirectory, productSkillDirectory, desktopSkillDirectories } from './bundled-skills.ts'
-import { verifyBundledImClient } from './bundled-bridge.ts'
+import { verifyBundledBotClient, verifyBundledImClient } from './bundled-bridge.ts'
 import { productModuleOverrides } from './product-modules.ts'
 import { feishuGateLayer, migrateFeishuProfileName } from './feishu-gate.ts'
 import { randomUUID } from 'node:crypto'
@@ -62,6 +62,7 @@ async function desktopComposition(
 ): Promise<DesktopComposition> {
   const installAnchor = packageManifestPath(runtimeDir, '@deepseek-ai/dsh')
   verifyBundledImClient(runtimeDir, projectDir)
+  verifyBundledBotClient(runtimeDir, projectDir)
   await migrateFeishuProfileName(projectDir, resolveDshHome())
   const profile = loadProfileDirectory('muse-med', projectDir, installAnchor)
   for (const layer of profile.layers) {

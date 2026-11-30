@@ -38,7 +38,20 @@ export function bundledBridgeModules(runtimeDir: string): Readonly<Record<string
  * @throws When a profile installation shadows the bundled IM entry or it is unavailable.
  */
 export function verifyBundledImClient(runtimeDir: string, projectDir: string): void {
-  const specifier = '@xmanrui/dsh-im'
+  verifyBundledClient(runtimeDir, projectDir, '@xmanrui/dsh-im', 'IM')
+}
+
+/**
+ * Require the bundled Bot patch and browser metadata to come from the same reviewed package.
+ * @param runtimeDir Application runtime containing the bundled Bot.
+ * @param projectDir Desktop profile checked for a conflicting local Bot package.
+ * @throws When a profile installation shadows the bundled Bot entry or it is unavailable.
+ */
+export function verifyBundledBotClient(runtimeDir: string, projectDir: string): void {
+  verifyBundledClient(runtimeDir, projectDir, 'ds-bot', 'Bot')
+}
+
+function verifyBundledClient(runtimeDir: string, projectDir: string, specifier: string, label: string): void {
   let bundled: string
   let bundledPackage: string
   let selected: string
@@ -48,7 +61,7 @@ export function verifyBundledImClient(runtimeDir: string, projectDir: string): v
     const anchor = realpathSync(join(bundledPackage, 'package.json'))
     bundled = realpathSync(createRequire(anchor).resolve(specifier))
   } catch (error) {
-    throw new Error('muse-med: the bundled IM package is unavailable', { cause: error })
+    throw new Error('muse-med: the bundled ' + label + ' package is unavailable', { cause: error })
   }
   try {
     lstatSync(join(projectDir, 'node_modules', specifier))
@@ -60,9 +73,9 @@ export function verifyBundledImClient(runtimeDir: string, projectDir: string): v
     selectedPackage = realpathSync(join(projectDir, 'node_modules', specifier))
     selected = realpathSync(createRequire(join(projectDir, 'package.json')).resolve(specifier))
   } catch (error) {
-    throw new Error('muse-med: the profile-installed IM package is invalid; remove the profile-installed copy before starting Muse', { cause: error })
+    throw new Error('muse-med: the profile-installed ' + label + ' package is invalid; remove the profile-installed copy before starting Muse', { cause: error })
   }
   if (selected !== bundled || selectedPackage !== bundledPackage) {
-    throw new Error('muse-med: profile package @xmanrui/dsh-im conflicts with the bundled IM package; remove the profile-installed copy before starting Muse')
+    throw new Error(`muse-med: profile package ${specifier} conflicts with the bundled ${label} package; remove the profile-installed copy before starting Muse`)
   }
 }

@@ -73,6 +73,14 @@ it('leaves ordinary, empty and already disabled profile files byte-for-byte unch
   for (const text of ['# retained\n', '[]\n', '- id: user-plugin\n  disabled: false\n', '- insert:\n    - id: muse-bot\n      name: ds-bot\n      disabled: true\n']) expect(retiredBotProfilePatch(text)).toBeUndefined()
 })
 
+it('preserves an explicit override for the active Bot while retiring older rows', () => {
+  const original = '- id: bot\n  name: ds-bot\n  disabled: false\n- insert:\n    - id: archived\n      name: ds-bot\n'
+  const next = retiredBotProfilePatch(original)
+  expect(next).toContain('- id: bot\n  name: ds-bot\n  disabled: false')
+  expect(next).toContain('    - id: archived\n      name: ds-bot\n      disabled: true')
+  expect(retiredBotProfilePatch(next!)).toBeUndefined()
+})
+
 it('rejects malformed YAML before writing a backup or changing the original', () => {
   const root = profile(), path = join(root, 'cordis.patch.yml'), text = '- id: muse-bot\n  config: [\n'
   writeFileSync(path, text)
