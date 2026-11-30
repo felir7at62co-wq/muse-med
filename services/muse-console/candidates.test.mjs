@@ -55,7 +55,7 @@ test('Douyin daily growth is two readings apart when the station read again, or 
  const build=(check,curve=null)=>buildCandidates({now,library:[],previous,spend:null,douyin:curve,books:[book('b','书',500)],hits:[hit('w','剧',{douyin:{state:'pass',topicName:'剧',viewCount:62_000_000,checkedAt:check}})]}).rows;
  assert.equal(build('2026-11-30T00:00:00Z')[0].data.douyin.delta,12_000_000);
  assert.equal(build('2026-11-29T00:00:00Z')[0].data.douyin.delta,null,'the same reading twice says nothing about a day');
- assert.deepEqual(build('x',new Map([['w',{views:70_000_000,delta:3_000_000,date:'2026-11-30'}]]))[0].data.douyin,{state:'pass',topic:'剧',views:70_000_000,delta:3_000_000,checkedAt:'x',curve:true});
+ assert.deepEqual(build('x',new Map([['w',{views:70_000_000,delta:3_000_000,date:'2026-11-30'}]]))[0].data.douyin,{state:'pass',topic:'剧',views:70_000_000,delta:3_000_000,checkedAt:'x',curve:true,rising:false});
  assert.equal(build('x').find(row=>row.line==='B').data.readersDelta,100);
 });
 
@@ -112,4 +112,16 @@ test('collecting reads the station as the console itself, writes the gaps, and n
  assert.deepEqual(offline.gaps,['station','hits','books','spend','douyin']);
  const failing=await collectCandidates({state:db,records,data:{socket:true,hits:async()=>{throw Object.assign(Error('x'),{code:'timeout'});},boards:async()=>{throw Error('down');}},now:now+2});
  assert.deepEqual(failing.gaps,['hits','books','spend','douyin']);
+});
+
+test('the station\'s daily Douyin reading gives 抖音日增 and 在涨; a station without one leaves the gap',async()=>{
+ const db=fresh(),records=()=>new DatabaseSync(':memory:');
+ const base={socket:true,hits:async()=>({items:[hit('w','剧')],total:1}),boards:async(viewer,{platform,board})=>platform==='fanqie'&&!board?{boards:[],view:null}:{view:{items:[]}}};
+ const withDaily={...base,douyinLatest:async viewer=>{assert.equal(viewer.account,'console-candidates');return {status:{},items:[{workId:'w',day:'2026-11-30',viewCount:90_000_000,gain:4_000_000,rising:true}]};}};
+ const result=await collectCandidates({state:db,records,data:withDaily,now});
+ assert.ok(!result.gaps.includes('douyin'));
+ const row=candidatesOf(db).lines.A[0];
+ assert.deepEqual([row.douyin.views,row.douyin.delta,row.douyin.rising,row.douyin.curve],[90_000_000,4_000_000,true,true]);
+ const unread=await collectCandidates({state:db,records,data:{...base,douyinLatest:async()=>null},now:now+1});
+ assert.ok(unread.gaps.includes('douyin'),'503 from the station is still a gap');
 });

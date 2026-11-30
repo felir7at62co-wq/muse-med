@@ -10,9 +10,9 @@
  *   heat; a base reworked in the last 30 days is left out.
  *
  * Every row says whether the library already has a script of that drama. Spend is the gateway's per-drama total (the
- * export database's copy of `drama_spend`, with the day it runs through); per-day spend (网关线) and the Douyin daily
- * curve (视频线, 第 7 项) are slots until those lines deliver them. Until the curve exists, 抖音日增 is the difference between
- * two days' readings of the topic when the station read it again in between. A missing input is named in `gaps` rather
+ * export database's copy of `drama_spend`, with the day it runs through); per-day spend (网关线) is a slot until that line
+ * delivers it. 抖音日增 and 在涨 come from the station's daily topic reading (`/api/douyin-topic/latest`, 视频线 第 7 项);
+ * a station without it falls back to the difference between two days' readings when the station read the topic again. A missing input is named in `gaps` rather
  * than shown as zero.
  */
 import {transaction} from './state.mjs';
@@ -110,7 +110,7 @@ export function buildCandidates({hits,books,library,spend,douyin,previous=new Ma
   dramas.push({line:'A',key,title:work.title,data:{workId:work.id,url:work.sourceUrl??null,board:work.board??null,tags:(work.tags??[]).slice(0,8),episodes:num(work.episodeCount),
    collection:num(evaluation?.collection?.value),completion:evaluation?.completion??null,sink:num(evaluation?.sink?.score),directions:(evaluation?.sink?.directions??[]).slice(0,4),
    qualified:!!evaluation?.qualified,unmet:(evaluation?.unmet??[]).slice(0,6),fanqieIp:ip,
-   douyin:check?{state:check.state,topic:check.topicName??null,views:curve?num(curve.views):num(check.viewCount),delta,checkedAt:check.checkedAt??null,curve:!!curve}:null,
+   douyin:check||curve?{state:check?.state??'pass',topic:check?.topicName??null,views:curve?num(curve.views):num(check?.viewCount),delta,checkedAt:check?.checkedAt??null,curve:!!curve,rising:!!curve?.rising}:null,
    spend:spendOf(work.title),job:item.job?.state??null,base:base(work.id,work.title),
    ...audienceOf(segments,{title:work.title,tags:work.tags??[],platform:'红果',observedAt:work.observedAt??null,base:base(work.id,work.title)}),
    spend_split:null,spend_split_note:'消耗数据里没有',...formFields(work.tags??[])}});
@@ -277,7 +277,12 @@ export async function collectCandidates({state,records,data,douyin=null,now,segm
   for(const item of answer.view?.items??[]){if(item.position===null)continue;heat.set(item.work.id,item.position);if(item.work.title&&!heat.has(item.work.title))heat.set(item.work.title,item.position);}
  });
  const spend=await quiet('candidates_spend_failed',async()=>spendMap(records()));
- const curve=douyin?await quiet('candidates_douyin_failed',douyin):null;
+ // The station's own daily curve when it has one (视频线 第 7 项); a reader passed in otherwise.
+ const daily=station?.douyinLatest?await quiet('candidates_douyin_failed',async()=>{
+  const answer=await station.douyinLatest(viewer);
+  return answer&&new Map(answer.items.map(item=>[item.workId,{views:item.viewCount,delta:item.gain,date:item.day,rising:!!item.rising}]));
+ }):null;
+ const curve=daily??(douyin?await quiet('candidates_douyin_failed',douyin):null);
  const last=state.prepare('SELECT day FROM candidate_days WHERE day<? ORDER BY day DESC LIMIT 1').get(day)?.day;
  const previous=new Map(last?state.prepare('SELECT key,data_json FROM candidates WHERE day=?').all(last).map(row=>[row.key,{data:JSON.parse(row.data_json)}]):[]);
  const built=buildCandidates({hits,books,library:libraryRows(state,{heat}),spend,douyin:curve,previous,now,segments});

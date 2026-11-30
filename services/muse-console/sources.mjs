@@ -178,7 +178,7 @@ export const dataViewer=ctx=>({session:ctx.viewer.session,account:ctx.me.id,name
  * request was refused, goes to the station. Refusals and errors are never cached. A station that does not answer
  * (stopped, restarting) gives `SourceError` `unreachable` or `timeout`.
  * @param {{origin?:string,socketPath?:string|null,cookieName:string,fetch?:Function,timeoutMs?:number,ttlMs?:number,now?:()=>number,headers?:Record<string,string>}} options Station origin or socket, cookie name, test seams and optional fixed headers.
- * @returns {{socket:boolean,health:()=>Promise<object>,boards:Function,days:Function,day:Function,work:Function,themes:Function,hits:Function,collectors:Function,settings:Function,saveSettings:Function,collect:Function}} Data source. Each read and write takes the viewer (`dataViewer(ctx)`) first; the methods below document the rest.
+ * @returns {{socket:boolean,health:()=>Promise<object>,boards:Function,days:Function,day:Function,work:Function,douyinLatest:Function,douyinDaily:Function,themes:Function,hits:Function,collectors:Function,settings:Function,saveSettings:Function,collect:Function}} Data source. Each read and write takes the viewer (`dataViewer(ctx)`) first; the methods below document the rest.
  */
 export function createDataSource({origin,socketPath=null,cookieName,fetch:request,timeoutMs=15_000,ttlMs=600_000,now=Date.now,headers}){
  const socket=!!socketPath;
@@ -261,6 +261,27 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
    if(typeof id!=='string'||!/^[A-Za-z0-9:_.-]{1,200}$/.test(id)||typeof board!=='string'||!board.trim()||board.length>200)throw new SourceError('invalid');
    try{const body=await read(viewer,'/api/works/'+encodeURIComponent(id)+'?'+new URLSearchParams({board}));if(!record(body)||!record(body.work)||!Array.isArray(body.observations))throw new SourceError('bad_response',200);return body;}
    catch(error){if(error.code==='not_found')return null;throw error;}
+  },
+  /**
+   * 抖音逐日: every drama's newest daily reading of its Douyin topic, with the day's gain and whether it is rising
+   * (station `GET /api/douyin-topic/latest`, read once a Beijing day by the station).
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @returns {Promise<{status:object,items:{workId:string,day:string,viewCount:number|null,gain:number|null,rising:boolean}[]}|null>} The readings, or null when the station has no daily reader (503) yet.
+   */
+  async douyinLatest(viewer){
+   try{const body=await read(viewer,'/api/douyin-topic/latest');if(!record(body)||!Array.isArray(body.items))throw new SourceError('bad_response',200);return body;}
+   catch(error){if(error.upstream===503)return null;throw error;}
+  },
+  /**
+   * One drama's Douyin topic day by day (station `GET /api/works/:id/douyin-topic/daily`).
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @param {{id:string,days?:number}} query Station work id and how many days back, 1–365 (default 30).
+   * @returns {Promise<{workId:string,topicName:string|null,points:{day:string,viewCount:number|null,gain:number|null}[]}|null>} The curve, or null when the work is unknown (404) or the station has no daily reader (503).
+   */
+  async douyinDaily(viewer,{id,days=30}){
+   if(typeof id!=='string'||!/^[A-Za-z0-9:_.-]{1,200}$/.test(id)||!Number.isInteger(days)||days<1||days>365)throw new SourceError('invalid');
+   try{const body=await read(viewer,'/api/works/'+encodeURIComponent(id)+'/douyin-topic/daily?'+new URLSearchParams({days:String(days)}));if(!record(body)||!Array.isArray(body.points))throw new SourceError('bad_response',200);return body;}
+   catch(error){if(error.code==='not_found'||error.upstream===503)return null;throw error;}
   },
   /**
    * 题材: each topic's summed heat over the collected days of a window ending at the board's latest day.
