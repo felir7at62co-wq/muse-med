@@ -600,6 +600,17 @@ describe('uploaded voice references', () => {
     expect(putCalls(provider)).toHaveLength(0)
   })
 
+  it('reminds about a registered asset named without a mention and stays free', async () => {
+    const provider: FakeProvider = { calls: [], tasks: [], subtasks: {}, storyboard: { ...STORYBOARD,
+      modelConfig: JSON.stringify({ ...MODEL_CONFIG, prompt: `${PROMPT} 镜头7：玉佩落地。` }) } }
+    const root = await project()
+    await writeFile(join(root, 'assets_manifest.json'), JSON.stringify({ items: [{ type: 'prop', name: '玉佩' }] }))
+    const result = await prepareVideoMethod(clientFor(provider), ledger, { storyboard_id: 916953, project_dir: root })
+    expect(result.asset_reference_review).toMatchObject({ status: 'review', unmentioned: [{ name: '玉佩', type: 'prop', found: '玉佩' }] })
+    expect(String(result.next)).toContain('asset_reference_review')
+    expect(putCalls(provider)).toHaveLength(0)
+  })
+
   it('flags dialogue without a voice reference before any paid request', async () => {
     const provider: FakeProvider = { calls: [], tasks: [], subtasks: {}, storyboard: { ...STORYBOARD,
       modelConfig: JSON.stringify({ ...MODEL_CONFIG, prompt: `${PROMPT} 台词：大辣：这名字还挺好。` }) } }
@@ -701,6 +712,22 @@ describe('prepare_video', () => {
     expect(await readdir(directory)).toEqual(['project_config.json'])
     expect(await ledger.records()).toEqual([])
     expect(putCalls(provider)).toEqual([])
+  })
+
+  it.each(['single', 'batch'])('refuses a %s submission whose asset reminder is neither fixed nor explained', async (mode) => {
+    const provider: FakeProvider = { calls: [], tasks: [], subtasks: {}, storyboard: { ...STORYBOARD,
+      modelConfig: JSON.stringify({ ...MODEL_CONFIG, prompt: `${PROMPT} 镜头7：玉佩落地。` }) } }
+    const directory = await project()
+    await writeFile(join(directory, 'assets_manifest.json'), JSON.stringify({ items: [{ type: 'prop', name: '玉佩' }] }))
+    const preview = await prepareVideoMethod(clientFor(provider), ledger, { storyboard_id: 916953, project_dir: directory })
+    const item = { preview_path: String(preview.preview_path), idempotency_key: String(preview.idempotencyKey) }
+    const submit = mode === 'single'
+      ? submitVideoMethod(clientFor(provider), ledger, { ...item, project_dir: directory })
+      : submitVideoBatchMethod(clientFor(provider), ledger, { items: [item] }, { concurrency: 2, maxItems: 10 })
+    const detail: unknown = expect.stringContaining('ASSET_REFERENCE_UNSETTLED: 分镜 916953 有未处理的资产提醒：玉佩')
+    await expect(submit).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', detail })
+    expect(putCalls(provider)).toEqual([])
+    expect(await ledger.records()).toEqual([])
   })
 
   it.each(['single', 'batch'])('rechecks both live reference sources before a %s submission', async (mode) => {

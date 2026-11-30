@@ -48,6 +48,7 @@
     "src/prepared-file.ts",
     "src/prompt-risk.ts",
     "src/reselection.ts",
+    "src/asset-reference-review.ts",
     "src/naming.ts",
     "src/native.ts",
     "src/organize.ts",
