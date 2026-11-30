@@ -6,7 +6,7 @@ import type { Metric, Platform, Work } from '../../shared/types.ts';
 import { createFanqieMetadataReader } from '../collectors/fanqie/http.ts';
 import { sourceCount } from '../collectors/fanqie/parser.ts';
 import { readHongguoDetail } from '../collectors/hongguo-detail.ts';
-import { parseMetric } from '../collectors/qimao/parser.js';
+import { parseMetric, QimaoError } from '../collectors/qimao/parser.js';
 import { readMetadata } from '../collectors/qimao/transport.js';
 import { parseQimaoState } from '../collectors/qimao/state.ts';
 
@@ -129,7 +129,7 @@ const qimaoBook = z.object({ state: z.object({ common: z.object({ bookRelatedInf
  * Reads a Qimao book page: 累计人气值 and 次阅读 come from the page state and keep the unit the page renders with them.
  * The ranking-only 源热度 is not on this page and stays unknown.
  * @param options HTTP limits and optional test transport.
- * @returns A source recording `cumulativePopularity` and `readOccurrences`.
+ * @returns A source recording `cumulativePopularity` and `readOccurrences`; a removed book (HTTP 404) reads as nothing.
  */
 export function createQimaoMetricSource(options: MetricSourceOptions & { allowLegacyResponseHeaders?: boolean }): MetricSource {
   const now = options.now ?? (() => new Date());
@@ -138,8 +138,15 @@ export function createQimaoMetricSource(options: MetricSourceOptions & { allowLe
     async read(work, signal) {
       if (work.platform !== 'qimao' || !/^\d{1,24}(?:_0)?$/.test(work.sourceId)) throw new TypeError('Not a Qimao work');
       const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(options.requestTimeoutMs)]);
-      const { html } = await readMetadata(`/shuku/${work.sourceId}/`, { maxResponseBytes: options.maxResponseBytes,
-        allowLegacyResponseHeaders: options.allowLegacyResponseHeaders ?? true }, requestSignal, { fetch: options.fetch });
+      let html: string;
+      try {
+        ({ html } = await readMetadata(`/shuku/${work.sourceId}/`, { maxResponseBytes: options.maxResponseBytes,
+          allowLegacyResponseHeaders: options.allowLegacyResponseHeaders ?? true }, requestSignal, { fetch: options.fetch }));
+      } catch (error) {
+        // A removed book answers 404: there is nothing to read, as for a Hongguo series the source no longer has.
+        if (error instanceof QimaoError && /HTTP 404$/u.test(error.message)) return null;
+        throw error;
+      }
       const measuredAt = now().toISOString();
       const book = qimaoBook.parse(parseQimaoState(nuxtScript(html), { allowCollectionAliases: true })).state.common.bookRelatedInfo.bookDetail;
       if (book.book_id !== work.sourceId.replace(/_0$/u, '') && book.book_id !== work.sourceId) throw new Error('Qimao book identity differs from the request');

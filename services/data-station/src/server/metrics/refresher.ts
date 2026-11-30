@@ -22,6 +22,8 @@ export interface MetricRefreshOptions {
   retryMs: number;
   /** Spacing between two works of one run. */
   requestIntervalMs: number;
+  /** Consecutive timed-out readings after which a run stops early; the rest wait for the next run. Default 3. */
+  timeoutStreak?: number;
   now?: () => number;
 }
 
@@ -35,6 +37,9 @@ const statusSchema = z.object({
 }).strict();
 
 function key(platform: Platform): string { return `metric_refresh_v1:${platform}`; }
+
+/** Whether a work's last attempt read nothing usable. */
+function unread(outcome: string | undefined): boolean { return outcome === 'failed' || outcome === 'missing'; }
 
 /** Replaces the values this reading measured; every other metric is unknown at the reading time. */
 function merge(previous: Metric[], measured: Metric[]): Metric[] {
@@ -61,7 +66,8 @@ export class MetricRefresher {
     private readonly sources: Partial<Record<Platform, MetricSource>>,
     private readonly options: MetricRefreshOptions) {
     z.object({ batchSize: z.number().int().min(1).max(500), intervalMs: z.number().int().min(60_000), maxAgeMs: z.number().int().min(3_600_000),
-      retryMs: z.number().int().min(60_000), requestIntervalMs: z.number().int().min(0).max(60_000) }).parse(options);
+      retryMs: z.number().int().min(60_000), requestIntervalMs: z.number().int().min(0).max(60_000),
+      timeoutStreak: z.number().int().min(1).max(500).optional() }).parse(options);
     for (const platform of platforms) if (sources[platform] && sources[platform]!.platform !== platform) throw new Error('Metric source platform mismatch');
     this.now = options.now ?? Date.now;
   }
@@ -111,7 +117,9 @@ export class MetricRefresher {
 
   /**
    * Selects catalog-only live works whose metrics are missing or older than `maxAgeMs`, skipping recent attempts.
-   * Never-measured works come first, newest discovered first; then the longest-unmeasured works.
+   * Never-measured works come first, newest discovered first; then the longest-unmeasured works. Within each group a work
+   * whose last reading failed or found nothing goes after works without such an attempt, so the same unreadable works do
+   * not fill every run.
    */
   private async candidates(platform: Platform): Promise<{ due: number; works: Work[] }> {
     const now = this.now();
@@ -126,6 +134,8 @@ export class MetricRefresher {
     }).sort((a, b) => {
       const ma = metricsMeasuredAt(a), mb = metricsMeasuredAt(b);
       if ((ma === null) !== (mb === null)) return ma === null ? -1 : 1;
+      const fa = unread(attempts.get(a.id)?.outcome), fb = unread(attempts.get(b.id)?.outcome);
+      if (fa !== fb) return fa ? 1 : -1;
       if (ma === null) return b.observedAt.localeCompare(a.observedAt) || a.id.localeCompare(b.id);
       return Date.parse(ma) - Date.parse(mb!) || a.id.localeCompare(b.id);
     });
@@ -162,7 +172,7 @@ export class MetricRefresher {
 
   private async run(platform: Platform, signal: AbortSignal): Promise<void> {
     const source = this.sources[platform]!;
-    let refreshed = 0, failed = 0, due = 0;
+    let refreshed = 0, failed = 0, due = 0, timeouts = 0, stoppedEarly = false;
     try {
       await this.update(platform, status => { status.state = 'running'; status.lastAttemptAt = this.time(); status.message = '正在读取作品详情页指标'; });
       const selected = await this.candidates(platform);
@@ -176,9 +186,12 @@ export class MetricRefresher {
           if (signal.aborted) throw error;
           failed++;
           await this.attempt(work.id, 'failed');
-          console.error(`[muse-data-web] ${platform} metric reading failed:`, error instanceof Error ? `${error.name}: ${error.message.replace(/https?:\/\/\S+/g, '[来源地址]').slice(0, 200)}` : 'Error');
+          console.error(`[muse-data-web] ${platform} metric reading failed (${work.id}):`, error instanceof Error ? `${error.name}: ${error.message.replace(/https?:\/\/\S+/g, '[来源地址]').slice(0, 200)}` : 'Error');
+          timeouts = error instanceof Error && error.name === 'TimeoutError' ? timeouts + 1 : 0;
+          if (timeouts >= (this.options.timeoutStreak ?? 3)) { stoppedEarly = true; break; }
           continue;
         }
+        timeouts = 0;
         if (!reading) { await this.attempt(work.id, 'missing'); continue; }
         const { metricsObservedAt: _measured, ...current } = work;
         await this.repository.ingestBatch({ platform, observedAt: reading.measuredAt, coverage: '作品详情页指标刷新',
@@ -192,7 +205,8 @@ export class MetricRefresher {
         status.refreshed += refreshed; status.lastRunRefreshed = refreshed; status.lastRunFailed = failed;
         if (!failed) status.lastSuccessAt = this.time();
         status.nextRunAt = this.time(this.options.intervalMs);
-        status.message = `本轮读取 ${refreshed + failed} 部作品详情：更新指标 ${refreshed} 部${failed ? `，失败 ${failed} 部（${Math.round(this.options.retryMs / 3_600_000)} 小时后重试）` : ''}；仍待刷新 ${Math.max(0, due - refreshed)} 部`;
+        status.message = `本轮读取 ${refreshed + failed} 部作品详情：更新指标 ${refreshed} 部${failed ? `，失败 ${failed} 部（${Math.round(this.options.retryMs / 3_600_000)} 小时后重试）` : ''}`
+          + `${stoppedEarly ? `；连续 ${this.options.timeoutStreak ?? 3} 次超时，本轮提前结束` : ''}；仍待刷新 ${Math.max(0, due - refreshed)} 部`;
       });
     } catch (error) {
       await this.update(platform, status => {
