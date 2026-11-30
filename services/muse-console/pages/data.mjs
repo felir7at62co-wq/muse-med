@@ -8,7 +8,8 @@
 import {escape,number,time,seg,icon,ICONS} from '../html.mjs';
 
 /** Extra classes for these pages. */
-export const DATA_CSS=`.cq{container-type:inline-size}.xpw{position:sticky;left:0;width:100cqw;border-top:.5px solid var(--line)}
+export const DATA_CSS=`.dy{display:flex;flex-direction:column;gap:4px;margin-top:10px}.dyh{display:flex;align-items:baseline;gap:8px;font-size:12px}.dyh b{font-weight:600}.dy svg{display:block;width:100%;height:56px;color:var(--accent)}.dy rect{fill:currentColor;opacity:.85}.dyx{display:flex;justify-content:space-between;font-size:11px;color:var(--ink2)}
+.cq{container-type:inline-size}.xpw{position:sticky;left:0;width:100cqw;border-top:.5px solid var(--line)}
 .xp{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:20px;padding:12px 16px 16px}
 .ch{position:relative;padding-left:30px;color:var(--accent)}.ch svg{display:block;width:100%;height:100px}.ch .y0,.ch .y1{position:absolute;left:0;font-size:11px;color:var(--ink2);font-variant-numeric:tabular-nums}.ch .y0{top:-4px}.ch .y1{top:86px}
 .ch .xs{display:flex;justify-content:space-between;font-size:11px;color:var(--ink2);margin-top:4px;font-variant-numeric:tabular-nums}
@@ -70,6 +71,18 @@ function chart(days){
  return `<div class="ch"><span class="y0">#${number(low)}</span><span class="y1">#${number(high)}</span><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="近 ${days.length} 天名次"><line x1="0" x2="${w}" y1="4" y2="4" stroke="var(--line)" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/><line x1="0" x2="${w}" y1="${h-4}" y2="${h-4}" stroke="var(--line2)" vector-effect="non-scaling-stroke"/>
 ${runs.map(points=>points.length>1?`<polyline points="${points.join(' ')}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`:`<circle cx="${points[0].split(',')[0]}" cy="${points[0].split(',')[1]}" r="2.5" fill="currentColor"/>`).join('')}</svg><span class="xs"><span>${md(days[0].date)}</span><span>${md(days[Math.floor(days.length/2)].date)}</span><span>${md(days.at(-1).date)}</span></span></div>`;
 }
+// 抖音逐日: each day's gain of the drama's Douyin topic as bars, with the latest total and the topic's name. A day without a
+// reading is a gap, never a zero.
+function douyinChart({topic,points}){
+ const gains=points.map(point=>Number.isFinite(point.gain)?Math.max(0,point.gain):null),known=gains.filter(value=>value!==null);
+ const last=[...points].reverse().find(point=>Number.isFinite(point.viewCount));
+ const head=`<div class="dyh"><b>抖音</b>${topic?`<span class="note">#${escape(topic)}</span>`:''}<span class="sp"></span>${last?`<span>${big(last.viewCount)}</span>`:''}</div>`;
+ if(!known.length)return `<div class="dy">${head}<p class="note">还没有逐日读数</p></div>`;
+ const top=Math.max(...known)||1,w=300,h=56,bw=w/points.length;
+ const bars=gains.map((gain,index)=>gain===null?'':`<rect x="${(index*bw+bw*.15).toFixed(1)}" y="${(h-gain/top*(h-2)).toFixed(1)}" width="${(bw*.7).toFixed(1)}" height="${(gain/top*(h-2)).toFixed(1)}" rx="1"><title>${escape(points[index].day)} +${number(gain)}</title></rect>`).join('');
+ const lastGain=[...points].reverse().find(point=>Number.isFinite(point.gain));
+ return `<div class="dy">${head}<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="近 ${points.length} 天抖音日增">${bars}</svg><div class="dyx"><span>${escape(points[0].day.slice(5))}</span>${lastGain?`<span class="up">最近一天 +${big(lastGain.gain)}</span>`:''}<span>${escape(points.at(-1).day.slice(5))}</span></div></div>`;
+}
 const move=row=>row.isNew?'<span class="fresh">新上榜</span>':row.change>0?`<span class="up">↑ ${number(row.change)}</span>`:row.change<0?`<span class="down">↓ ${number(-row.change)}</span>`:'<span class="note">—</span>';
 
 /**
@@ -109,7 +122,7 @@ export function dataBoardBody({base,admin,platform,boards,board,period,date,star
  const lines=shown.map(row=>{
   const opened=open===row.id,value=label=>row.metrics.find(metric=>metric.label===label)?.value;
   const cells=`<span class="num ${row.rank!==null&&row.rank<4?'rk1':'off'}">${row.rank===null?'—':number(row.rank)}</span><span class="two"><b><a class="open" href="${escape(link({open:opened?null:row.id})+'#w-'+encodeURIComponent(row.id))}" aria-expanded="${opened}">${escape(row.title)}</a></b><span>${escape(row.meta)}</span></span><span>${oursCell(row.script,{base})}</span>${daily?'':`<span class="num off">${number(row.daysOnBoard)}</span><span class="num off">${row.averageRank===null?'—':row.averageRank.toFixed(1)}</span><span class="num off">${row.bestRank===null?'—':number(row.bestRank)}</span>`}${labels.map(label=>`<span class="num">${big(value(label))}</span>`).join('')}${daily?`<span>${move(row)}</span>${spark(row.ranks)}`:''}`;
-  const facts=opened&&detail?`<div class="xpw"><div class="xp">${detail.days.length?chart(detail.days):'<p class="note">这段时间没有名次</p>'}<div class="kv">${detail.metrics.slice(3).map(metric=>`<span>${escape(metric.label)}</span><span>${big(metric.value)}</span>`).join('')}<span>首次上榜</span><span>${escape(detail.first??'—')}</span><span>近 30 天上榜</span><span>${number(detail.onBoard)} 天</span><span>最高名次</span><span>${detail.best===null?'—':'#'+number(detail.best)}</span>${detail.topics?`<span>题材</span><span>${escape(detail.topics)}</span>`:''}${row.script?`<span>我们</span><span><a class="t" href="${escape(base+'/scripts/'+row.script.id)}">剧本 v${number(row.script.version)}</a></span>`:''}${detail.sourceUrl?`<span>原剧</span><span><a class="t" href="${escape(detail.sourceUrl)}" target="_blank" rel="noopener noreferrer">打开</a></span>`:''}</div></div></div>`:'';
+  const facts=opened&&detail?`<div class="xpw"><div class="xp">${detail.days.length?chart(detail.days):'<p class="note">这段时间没有名次</p>'}${detail.douyin?douyinChart(detail.douyin):''}<div class="kv">${detail.metrics.slice(3).map(metric=>`<span>${escape(metric.label)}</span><span>${big(metric.value)}</span>`).join('')}<span>首次上榜</span><span>${escape(detail.first??'—')}</span><span>近 30 天上榜</span><span>${number(detail.onBoard)} 天</span><span>最高名次</span><span>${detail.best===null?'—':'#'+number(detail.best)}</span>${detail.topics?`<span>题材</span><span>${escape(detail.topics)}</span>`:''}${row.script?`<span>我们</span><span><a class="t" href="${escape(base+'/scripts/'+row.script.id)}">剧本 v${number(row.script.version)}</a></span>`:''}${detail.sourceUrl?`<span>原剧</span><span><a class="t" href="${escape(detail.sourceUrl)}" target="_blank" rel="noopener noreferrer">打开</a></span>`:''}</div></div></div>`:'';
   return `<div class="row hov" id="w-${escape(row.id)}" style="grid-template-columns:${columns};min-width:${minWidth}px">${cells}</div>${facts}`;
  }).join('');
  const dateText=daily?md(date):period==='week'?`${md(start)}–${md(end)}`:`${Number(date.slice(5,7))}月`;

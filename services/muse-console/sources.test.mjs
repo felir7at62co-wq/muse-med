@@ -223,3 +223,31 @@ test('skills body shows the review queue only to reviewers',()=>{
  const member=skillsBody({...args,canReview:false});
  assert.ok(!member.includes('/market/manage'));assert.ok(!member.includes('待&lt;审'));assert.match(member,/全部 2/);
 });
+
+test('the Douyin daily readers return the station\'s answers, and null where the station has none',async()=>{
+ const {fetch,calls}=fake(({url})=>{
+  if(url.pathname==='/api/douyin-topic/latest')return json({status:{read:1},items:[{workId:'w',day:'2026-11-30',viewCount:9,gain:2,rising:true}]});
+  if(url.pathname==='/api/works/w/douyin-topic/daily')return json({workId:'w',topicName:'剧',points:[{day:'2026-11-30',viewCount:9,gain:2}]});
+  if(url.pathname==='/api/works/gone/douyin-topic/daily')return json({error:'作品不存在'},404);
+  return json({error:'抖音话题每日读数尚未配置'},503);
+ });
+ const source=createDataSource({origin:'http://s',cookieName:'c',fetch});
+ assert.deepEqual((await source.douyinLatest(V('good'))).items[0],{workId:'w',day:'2026-11-30',viewCount:9,gain:2,rising:true});
+ assert.equal((await source.douyinDaily(V('good'),{id:'w',days:30})).points.length,1);
+ assert.equal(calls.at(-1).url.search,'?days=30');
+ assert.equal(await source.douyinDaily(V('good'),{id:'gone'}),null,'an unknown work');
+ assert.equal(await source.douyinDaily(V('good'),{id:'other'}),null,'a station without the daily reader');
+ await assert.rejects(source.douyinDaily(V('good'),{id:'w',days:400}),{code:'invalid'});
+});
+
+test('the opened drama on the board shows its Douyin topic day by day, a missing day as a gap',async()=>{
+ const {dataBoardBody}=await import('./pages/data.mjs');
+ const row={id:'w',rank:1,title:'剧',meta:'',metrics:[],change:null,isNew:false,ranks:[],script:null};
+ const page=douyin=>dataBoardBody({base:'/console',admin:false,platform:'hongguo',boards:['热榜'],board:'热榜',period:'day',date:'2026-11-30',older:null,newer:null,q:'',rows:[row],open:'w',
+  detail:{days:[],metrics:[],first:null,onBoard:0,best:null,topics:'',sourceUrl:null,douyin},updatedAt:null,notice:null});
+ const html=page({topic:'剧名话题',points:[{day:'2026-11-28',viewCount:1_000_000,gain:null},{day:'2026-11-29',viewCount:1_500_000,gain:500_000},{day:'2026-11-30',viewCount:2_500_000,gain:1_000_000}]});
+ assert.match(html,/<b>抖音<\/b><span class="note">#剧名话题<\/span>/);
+ assert.equal((html.match(/<rect /g)??[]).length,2,'the day without a reading draws no bar');
+ assert.match(html,/最近一天 \+100万/);
+ assert.doesNotMatch(page(null),/<b>抖音<\/b>/,'nothing without a reading');
+});

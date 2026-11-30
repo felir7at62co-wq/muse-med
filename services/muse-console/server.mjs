@@ -508,8 +508,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const end=view.date,from=shiftDate(end,-29),series=[];
     for(let date=from;date<=end;date=shiftDate(date,1))series.push({date,rank:lastOfDay.has(date)?lastOfDay.get(date):null});
     const ranks=series.map(day=>day.rank).filter(rank=>rank!==null);
+    // 抖音逐日 (视频线 第 7 项): the drama's Douyin topic over the same 30 days, when the station reads it; nothing otherwise.
+    const douyin=sources.data.douyinDaily?await sources.data.douyinDaily(cookie,{id:base.open,days:30}).catch(error=>{if(error?.name!=='SourceError')throw error;return null;}):null;
     detail={days:series,metrics:work.work.metrics??[],first:work.observations[0]?beijingDate(work.observations[0].observedAt):null,onBoard:ranks.length,best:ranks.length?Math.min(...ranks):null,
-     topics:(work.work.topics??[]).map(topic=>topic.label).join('、'),sourceUrl:/^https:\/\//.test(work.work.sourceUrl??'')?work.work.sourceUrl:null};
+     topics:(work.work.topics??[]).map(topic=>topic.label).join('、'),sourceUrl:/^https:\/\//.test(work.work.sourceUrl??'')?work.work.sourceUrl:null,
+     douyin:douyin?.points?.length?{topic:douyin.topicName??null,points:douyin.points}:null};
    }
   }
   const last=view.days?.at(-1);
