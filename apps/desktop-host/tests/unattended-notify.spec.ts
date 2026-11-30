@@ -165,8 +165,8 @@ it.each([
 })
 
 it('reads running Sessions only from the latest revision', () => {
-  expect(Notify.runningTasks([running as never, marked(5) as never,
-    { id: 'empty', title: 'x', attempts: [] } as never])).toEqual([{ title: '裴总第3集', sessionId: 'worker-7' }])
+  expect(Notify.runningTasks([running, marked(5),
+    { id: 'empty', title: 'x', attempts: [] }])).toEqual([{ title: '裴总第3集', sessionId: 'worker-7' }])
 })
 
 it('waits the default twenty minutes before a stall notice', async () => {
