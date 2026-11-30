@@ -1987,6 +1987,7 @@ export const DE = {
   'The cut could not be saved: {reason}': 'Der Schnitt konnte nicht gespeichert werden: {reason}',
   'The cut of this episode was changed somewhere else; the card shows the newest one': 'Der Schnitt dieser Episode wurde anderswo geändert; die Karte zeigt den neuesten',
   'The request could not reach the Bot: {reason}': 'Die Anfrage konnte den Bot nicht erreichen: {reason}',
+  'The quote could not reach the message box: {reason}': 'Das Zitat konnte nicht ins Eingabefeld gelegt werden: {reason}',
   'The episode could not start again: {reason}': 'Die Episode konnte nicht neu beginnen: {reason}',
   'The video was not exported: {reason}': 'Das Video wurde nicht exportiert: {reason}',
   'The 剪映 draft was not made: {reason}': 'Der 剪映-Entwurf wurde nicht erstellt: {reason}',

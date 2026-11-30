@@ -114,7 +114,6 @@ test('a clip split in two by the timeline keeps the segment of the production in
   const [left, right] = splitTimelineItem(state, clip, clip.startFrame + 60, 'item_7f3a')
   assert.equal(right.id, 'item_7f3a')
   assert.deepEqual([segmentOfClip(left), segmentOfClip(right)], ['seg:s3', 'seg:s3'])
-  assert.equal(segmentOfClip(state.items.find(item => item.id === 'seg:s3~a')), 'seg:s3')
   const split = { ...state, items: state.items.flatMap(item => (item.id === clip.id ? [left, right] : [item])) }
   const cut = cutOf(3, split, cues)
   assert.deepEqual(cut.segments.map(segment => [segment.id, segment.segment]), [['seg:s1', 'seg:s1'], ['seg:s3', 'seg:s3'], ['item_7f3a', 'seg:s3'], ['seg:s4', 'seg:s4']])
@@ -150,9 +149,9 @@ test('a clip that already plays the new video of its segment, as a restored cut 
   const saved = cutOf(3, { fps: 30, items, transitions: [] }, cues)
   const restored = docOf({ ...regenerated, cut: saved }).timelines[0].items
   assert.deepEqual(versionPlacements(restored, { id: 'seg:s3', fromMs: 4500, src: 'file:///new.mp4', ms: 5000 }, 30), [])
-  // Before the version, both the picture and the sound of the segment are placed.
+  // Before the version, the picture of the segment, which carries its sound, is placed.
   const before = docOf(episode).timelines[0].items
-  assert.deepEqual(versionPlacements(before, { id: 'seg:s3', fromMs: 4500, src: 'file:///new.mp4', ms: 5000 }, 30).map(placement => placement.id), ['seg:s3', 'seg:s3~a'])
+  assert.deepEqual(versionPlacements(before, { id: 'seg:s3', fromMs: 4500, src: 'file:///new.mp4', ms: 5000 }, 30).map(placement => placement.id), ['seg:s3'])
 })
 
 test('going back to an episode starts from where the card left it, unless the page started the episode again', () => {

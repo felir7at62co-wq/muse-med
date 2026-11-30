@@ -1955,6 +1955,7 @@ export const FR = {
   'The cut could not be saved: {reason}': 'Impossible d\'enregistrer le montage : {reason}',
   'The cut of this episode was changed somewhere else; the card shows the newest one': 'Le montage de cet épisode a été modifié ailleurs ; la carte affiche le plus récent',
   'The request could not reach the Bot: {reason}': 'Impossible d\'envoyer la demande au Bot : {reason}',
+  'The quote could not reach the message box: {reason}': 'Impossible de placer la citation dans la zone de message : {reason}',
   'The episode could not start again: {reason}': 'Impossible de recommencer l\'épisode : {reason}',
   'The video was not exported: {reason}': 'La vidéo n\'a pas été exportée : {reason}',
   'The 剪映 draft was not made: {reason}': 'Le brouillon 剪映 n\'a pas été créé : {reason}',

@@ -17,6 +17,7 @@
     "src/client/background-panel.js",
     "src/client/background-thought-bubbles.js",
     "src/client/bubble-cards.js",
+    "src/client/card-quote.js",
     "src/client/central-members.js",
     "src/client/confirm-guard.js",
     "src/client/cut-card-model.js",

@@ -1867,6 +1867,7 @@ const ZH = {
   "The cut could not be saved: {reason}": "没能保存剪辑：{reason}",
   "The cut of this episode was changed somewhere else; the card shows the newest one": "这一集的剪辑在别处改过了，已换成最新的",
   "The request could not reach the Bot: {reason}": "没能把请求发给 Bot：{reason}",
+  "The quote could not reach the message box: {reason}": "没能把引用放进输入框：{reason}",
   "The episode could not start again: {reason}": "没能重新开始：{reason}",
   "The video was not exported: {reason}": "导出失败：{reason}",
   "The 剪映 draft was not made: {reason}": "剪映草稿没出成：{reason}",

@@ -1987,6 +1987,7 @@ export const KO = {
   'The cut could not be saved: {reason}': '컷을 저장하지 못했습니다: {reason}',
   'The cut of this episode was changed somewhere else; the card shows the newest one': '이 에피소드의 컷이 다른 곳에서 변경되었습니다. 카드에 최신 컷을 표시합니다',
   'The request could not reach the Bot: {reason}': 'Bot에 요청을 전달하지 못했습니다: {reason}',
+  'The quote could not reach the message box: {reason}': '인용을 입력란에 넣지 못했습니다: {reason}',
   'The episode could not start again: {reason}': '에피소드를 다시 시작하지 못했습니다: {reason}',
   'The video was not exported: {reason}': '영상을 내보내지 못했습니다: {reason}',
   'The 剪映 draft was not made: {reason}': '剪映 초안을 만들지 못했습니다: {reason}',

@@ -2085,6 +2085,7 @@ var JA = {
   "The cut could not be saved: {reason}": "カットを保存できませんでした：{reason}",
   "The cut of this episode was changed somewhere else; the card shows the newest one": "このエピソードのカットは別の場所で変更されました。カードは最新のものを表示しています",
   "The request could not reach the Bot: {reason}": "Bot にリクエストを届けられませんでした：{reason}",
+  "The quote could not reach the message box: {reason}": "引用を入力欄に入れられませんでした：{reason}",
   "The episode could not start again: {reason}": "エピソードをやり直せませんでした：{reason}",
   "The video was not exported: {reason}": "動画を書き出せませんでした：{reason}",
   "The 剪映 draft was not made: {reason}": "剪映の下書きを作れませんでした：{reason}",
@@ -5044,6 +5045,7 @@ var KO = {
   "The cut could not be saved: {reason}": "컷을 저장하지 못했습니다: {reason}",
   "The cut of this episode was changed somewhere else; the card shows the newest one": "이 에피소드의 컷이 다른 곳에서 변경되었습니다. 카드에 최신 컷을 표시합니다",
   "The request could not reach the Bot: {reason}": "Bot에 요청을 전달하지 못했습니다: {reason}",
+  "The quote could not reach the message box: {reason}": "인용을 입력란에 넣지 못했습니다: {reason}",
   "The episode could not start again: {reason}": "에피소드를 다시 시작하지 못했습니다: {reason}",
   "The video was not exported: {reason}": "영상을 내보내지 못했습니다: {reason}",
   "The 剪映 draft was not made: {reason}": "剪映 초안을 만들지 못했습니다: {reason}",
@@ -8004,6 +8006,7 @@ var ES = {
   "The cut could not be saved: {reason}": "No se pudo guardar el montaje: {reason}",
   "The cut of this episode was changed somewhere else; the card shows the newest one": "El montaje de este episodio se cambió en otro sitio; la tarjeta muestra el más reciente",
   "The request could not reach the Bot: {reason}": "No se pudo enviar la solicitud al Bot: {reason}",
+  "The quote could not reach the message box: {reason}": "No se pudo poner la cita en el cuadro de mensaje: {reason}",
   "The episode could not start again: {reason}": "No se pudo reiniciar el episodio: {reason}",
   "The video was not exported: {reason}": "El vídeo no se exportó: {reason}",
   "The 剪映 draft was not made: {reason}": "El borrador de 剪映 no se creó: {reason}",
@@ -10923,6 +10926,7 @@ var FR = {
   "The cut could not be saved: {reason}": "Impossible d'enregistrer le montage : {reason}",
   "The cut of this episode was changed somewhere else; the card shows the newest one": "Le montage de cet épisode a été modifié ailleurs ; la carte affiche le plus récent",
   "The request could not reach the Bot: {reason}": "Impossible d'envoyer la demande au Bot : {reason}",
+  "The quote could not reach the message box: {reason}": "Impossible de placer la citation dans la zone de message : {reason}",
   "The episode could not start again: {reason}": "Impossible de recommencer l'épisode : {reason}",
   "The video was not exported: {reason}": "La vidéo n'a pas été exportée : {reason}",
   "The 剪映 draft was not made: {reason}": "Le brouillon 剪映 n'a pas été créé : {reason}",
@@ -13882,6 +13886,7 @@ var DE = {
   "The cut could not be saved: {reason}": "Der Schnitt konnte nicht gespeichert werden: {reason}",
   "The cut of this episode was changed somewhere else; the card shows the newest one": "Der Schnitt dieser Episode wurde anderswo geändert; die Karte zeigt den neuesten",
   "The request could not reach the Bot: {reason}": "Die Anfrage konnte den Bot nicht erreichen: {reason}",
+  "The quote could not reach the message box: {reason}": "Das Zitat konnte nicht ins Eingabefeld gelegt werden: {reason}",
   "The episode could not start again: {reason}": "Die Episode konnte nicht neu beginnen: {reason}",
   "The video was not exported: {reason}": "Das Video wurde nicht exportiert: {reason}",
   "The 剪映 draft was not made: {reason}": "Der 剪映-Entwurf wurde nicht erstellt: {reason}",
@@ -16711,6 +16716,7 @@ var ZH = {
   "The cut could not be saved: {reason}": "没能保存剪辑：{reason}",
   "The cut of this episode was changed somewhere else; the card shows the newest one": "这一集的剪辑在别处改过了，已换成最新的",
   "The request could not reach the Bot: {reason}": "没能把请求发给 Bot：{reason}",
+  "The quote could not reach the message box: {reason}": "没能把引用放进输入框：{reason}",
   "The episode could not start again: {reason}": "没能重新开始：{reason}",
   "The video was not exported: {reason}": "导出失败：{reason}",
   "The 剪映 draft was not made: {reason}": "剪映草稿没出成：{reason}",
@@ -18134,7 +18140,7 @@ function teamActions({ call: call2, after, partFor, roster, ui, live, cards, hel
       ui.set((state) => state.details ? { ...state, details: null, view: "details", renaming: false, tab: null, side: null } : state);
     },
     // `plain` puts the text in as written (a prepared request) instead of as a quote.
-    quote: (sessionId, text, { plain = false } = {}) => ui.set((state) => ({ ...state, quote: { sessionId, text, plain, token: Date.now() } })),
+    quote: (sessionId, text, { plain = false, summary } = {}) => ui.set((state) => ({ ...state, quote: { sessionId, text, plain, ...summary === void 0 ? {} : { summary }, token: Date.now() } })),
     // A long paste becomes a card; its text stays here until it goes back into the box.
     addPaste: (sessionId, text, name) => {
       pastes += 1;
@@ -56871,11 +56877,14 @@ function ComposerVoice({ sessionId, inputActions, actions, useUi, useRoster, voi
   (0, import_react83.useEffect)(() => {
     if (!quote || !inputActions) return;
     actions.clearQuote(quote.token);
-    const excerpt = quote.text.replace(/\s+/g, " ").trim();
-    const line = quote.plain ? quote.text : `> ${excerpt.length > 200 ? `${excerpt.slice(0, 200)}…` : excerpt}
+    if (quote.summary !== void 0 && typeof inputActions.insertQuote === "function") inputActions.insertQuote(quote.text, quote.summary);
+    else {
+      const excerpt = quote.text.replace(/\s+/g, " ").trim();
+      const line = quote.plain ? quote.text : `> ${excerpt.length > 200 ? `${excerpt.slice(0, 200)}…` : excerpt}
 
 `;
-    inputActions.insertText(line, inputActions.captureInsertion());
+      inputActions.insertText(line, inputActions.captureInsertion());
+    }
     const box = document.querySelector('[class*="_centerCol"] [role=textbox][contenteditable=true]');
     if (box instanceof HTMLElement) {
       box.focus();
@@ -57531,6 +57540,12 @@ function installHeaderNavigation(slots, face, component, priority) {
   };
 }
 
+// src/client/card-quote.js
+function quoteToComposer(actions, sessionId, citation2) {
+  const { label, title, detail, body = "", text } = citation2;
+  return actions.quote(sessionId, text, { summary: { label, title, ...detail === void 0 ? {} : { detail }, body } });
+}
+
 // src/client/cut-card-model.js
 var CUT_TOOL = "muse_cut_card";
 function hostUrl(path2, params = {}, base = document.baseURI) {
@@ -57600,18 +57615,35 @@ function exportState(kind, answer, failed = (message) => message) {
   const name = kind === "video" ? path2.split(/[\\/]/u).pop() : answer.name;
   return { status: "done", kind, name: name ?? path2, path: path2, notes: [...answer.notes ?? []] };
 }
+var secondsText = (ms) => (ms / 1e3).toFixed(1);
+function citation(project, request) {
+  const episode = `第 ${request.episode} 集`;
+  const part = request.index === void 0 ? "整集" : `第 ${request.index} 段`;
+  const range = `${secondsText(request.fromMs)}–${secondsText(request.toMs)}`;
+  const cutFile = `${project.replace(/[\\/]+$/u, "")}/exports/cut/ep${String(request.episode).padStart(2, "0")}/cut.json`;
+  const lines = [
+    `【剪辑卡引用】${episode} · ${part}，剪辑后的 ${range} 秒`,
+    `项目：${project}`,
+    `剪辑：${cutFile}（用户在卡片里剪过才有）`,
+    ...request.segment === void 0 ? [] : [`片段编号：${request.segment}`],
+    ...request.src === void 0 ? [] : [`画面来源：${pathOfVideo(request.src)} 的 ${secondsText(request.srcInMs ?? 0)}–${secondsText(request.srcOutMs ?? 0)} 秒`],
+    ...request.shots.length === 0 ? [] : [`镜头：${request.shots.join("、")}`],
+    ...request.lines.length === 0 ? ["这段没有字幕"] : [`这段字幕：${request.lines.join(" / ")}`]
+  ];
+  return { label: `${episode} · ${part}`, title: `${episode} · ${part}`, detail: `${range} 秒`, body: "", text: lines.join("\n") };
+}
 
 // src/client/cut-card.js
 var import_react84 = require("react");
 var POLL_MS3 = 4e3;
 var MIN_HEIGHT2 = 560;
-var SHELL = '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="%CSS%"><style>html,body,#root{margin:0;height:auto;overflow:visible;background:transparent}</style></head><body><div id="root"></div></body></html>';
+var SHELL = '<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><link rel="stylesheet" href="%CSS%"><style>html,body,#root{margin:0;height:auto;overflow:visible;background:transparent}</style></head><body><div id="root"></div></body></html>';
 var post = async (path2, body) => {
   const response = await fetch(hostUrl(path2), { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const answer = await response.json().catch(() => ({}));
   return response.ok ? answer : { ...answer, error: answer.error ?? `${response.status}`, status: response.status };
 };
-function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
+function mountCard(element, { sessionId, project, send, quote, note = () => void 0, leaveFull }) {
   let frame2;
   let started = false;
   let polling = false;
@@ -57626,10 +57658,11 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
   let timer;
   let card;
   let latest = [];
-  let machine = { draft: false, canOpen: false, fileManager: null };
+  let machine = { draft: false, canOpen: false, fileManager: null, library: [] };
+  let full2 = false;
   const exports = {};
   const url = (path2) => videoUrl(sessionId, path2);
-  const setting = () => ({ language: language(), ...machine, exports: { ...exports } });
+  const setting = () => ({ language: language(), ...machine, full: full2, exports: { ...exports } });
   const show2 = () => card?.update(latest.map((episode) => episodeOf(episode, url, busy.get(episode.number), epochs.get(episode.number) ?? 0)), setting());
   const idle = async (episode) => {
     while (saving.has(episode)) await new Promise((resolve2) => setTimeout(resolve2, 20));
@@ -57673,8 +57706,30 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
     })();
   };
   const sessionBody = (extra) => ({ sessionId, project, ...extra });
+  const soundUrl = (path2) => hostUrl("api/muse-cut/sound", { sessionId, project, path: path2 });
   const host = {
     quote: () => null,
+    cite: (request) => {
+      if (quote === void 0) return;
+      void Promise.resolve(quote(citation(project, request))).catch((error) => {
+        note(t("The quote could not reach the message box: {reason}", { reason: error instanceof Error ? error.message : String(error) }));
+      });
+    },
+    library: async (kind) => {
+      const response = await fetch(hostUrl("api/muse-cut/library", { sessionId, project, kind }), { credentials: "same-origin" });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error ?? `${response.status}`);
+      return body.entries ?? [];
+    },
+    fetchSound: async (kind, id) => {
+      const answer = await post("api/muse-cut/fetch-sound", sessionBody({ kind, id }));
+      if (answer.error !== void 0) throw new Error(answer.error);
+      return { path: answer.path, src: soundUrl(answer.path), name: answer.name, ...typeof answer.ms === "number" ? { ms: answer.ms } : {} };
+    },
+    soundUrl,
+    leaveFull: () => {
+      leaveFull?.();
+    },
     regenerate: (request) => {
       const set = busy.get(request.episode) ?? /* @__PURE__ */ new Set();
       busy.set(request.episode, set.add(request.segment));
@@ -57733,7 +57788,12 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
       const response = await fetch(hostUrl("api/muse-cut/episodes", { sessionId, project }), { credentials: "same-origin" });
       if (!response.ok) throw new Error(`${response.status}`);
       const body = await response.json();
-      machine = { draft: body.draft === true, canOpen: body.desktop?.open === true, fileManager: body.desktop?.fileManager ?? null };
+      machine = {
+        draft: body.draft === true,
+        canOpen: body.desktop?.open === true,
+        fileManager: body.desktop?.fileManager ?? null,
+        library: Array.isArray(body.library) ? body.library.filter((kind) => kind === "bgm" || kind === "sfx") : []
+      };
       for (const episode of body.episodes) if (episode.state === "done" && !known.has(episode.number)) known.set(episode.number, episode.cut?.revision ?? 0);
       const merged = withOwnCuts(body.episodes, own2, known);
       for (const number of merged.superseded) own2.delete(number);
@@ -57804,28 +57864,49 @@ function mountCard(element, { sessionId, project, send, note = () => void 0 }) {
     watch = setTimeout(keep, 250);
   };
   keep();
-  return () => {
+  const stop = () => {
     stopped = true;
     clearTimeout(timer);
     clearTimeout(watch);
     takeDown();
   };
+  stop.setFull = (value) => {
+    full2 = value === true;
+    show2();
+  };
+  return stop;
 }
-function CutCard({ block, hold, cutSession, cutSend }) {
+function CutCard({ block, hold, cutSession, cutSend, cutQuote, full: full2 = false, setFull }) {
   const meta = block?.meta;
   const project = meta?.kind === CUT_TOOL && typeof meta.project === "string" ? meta.project : void 0;
   const box = (0, import_react84.useRef)(null);
   const [text, setText] = (0, import_react84.useState)("");
+  const mounted2 = (0, import_react84.useRef)(null);
+  const leave = (0, import_react84.useRef)(setFull);
+  leave.current = setFull;
   (0, import_react84.useLayoutEffect)(() => {
     hold(project !== void 0);
     return () => hold(false);
   }, [hold, project]);
   (0, import_react84.useEffect)(() => {
     if (project === void 0 || box.current === null || typeof cutSession !== "string") return void 0;
-    return mountCard(box.current, { sessionId: cutSession, project, send: cutSend, note: setText });
+    const stop = mountCard(box.current, { sessionId: cutSession, project, send: cutSend, quote: cutQuote, note: setText, leaveFull: () => leave.current?.(false) });
+    mounted2.current = stop;
+    return () => {
+      mounted2.current = null;
+      stop();
+    };
   }, [project, cutSession]);
+  (0, import_react84.useEffect)(() => {
+    mounted2.current?.setFull(full2);
+  }, [full2]);
   if (project === void 0) return null;
-  return (0, import_react84.createElement)("div", { className: "bt-cut-card" }, (0, import_react84.createElement)("div", { ref: box }), text === "" ? null : (0, import_react84.createElement)("div", { className: "bt-cut-note", style: { fontSize: 12, opacity: 0.8, padding: "6px 2px 0" } }, text));
+  return (0, import_react84.createElement)(
+    "div",
+    { className: "bt-cut-card", style: full2 ? { height: "100%", display: "flex", flexDirection: "column" } : void 0 },
+    (0, import_react84.createElement)("div", { ref: box, style: full2 ? { flex: 1, minHeight: 0 } : void 0 }),
+    text === "" ? null : (0, import_react84.createElement)("div", { className: "bt-cut-note", style: { fontSize: 12, opacity: 0.8, padding: "6px 2px 0" } }, text)
+  );
 }
 
 // src/client/asset-card-model.js
@@ -63203,7 +63284,7 @@ var ANNOTATION_CSS = `
 `;
 
 // src/client/index.js
-var BLOCK_CARD_TOOLS = /* @__PURE__ */ new Set([ASSET_TOOL]);
+var BLOCK_CARD_TOOLS = /* @__PURE__ */ new Set([CUT_TOOL, ASSET_TOOL]);
 var inject = ["sessions", "uiWorkspace", "uiConversation", "slots", "theme", "layout"];
 function apply(ctx) {
   ctx.effect(() => installLocale(ctx.get("locale")), "ds-bot: interface copy");
@@ -64370,7 +64451,7 @@ function apply(ctx) {
     () => installCompiledStyles(CONVERSATION_CSS + READ_ONLY_CSS, "conversation"),
     () => installCompiledStyles(CARD_CSS, "bubble-cards"),
     // The edit card (剪辑卡片) for the tool muse_cut_card; it sends its requests as messages of the conversation it is in.
-    () => ctx.slots.inject(CARD_SLOT, () => ctx.slots.register({ name: CARD_SLOT, key: CUT_TOOL, inject: (sessionId) => ({ cutSession: sessionId, cutSend: (text) => actions.send?.(sessionId, text) }) }, CutCard)),
+    () => ctx.slots.inject(CARD_SLOT, () => ctx.slots.register({ name: CARD_SLOT, key: CUT_TOOL, inject: (sessionId) => ({ cutSession: sessionId, cutSend: (text) => actions.send?.(sessionId, text), cutQuote: (citation2) => quoteToComposer(actions, sessionId, citation2) }) }, CutCard)),
     // The asset card (全资产卡) for the tool muse_asset_card; it asks the Bot for images with a message of the conversation it is in.
     () => installCompiledStyles(ASSET_CARD_CSS, "asset-card"),
     () => ctx.slots.inject(CARD_SLOT, () => ctx.slots.register({ name: CARD_SLOT, key: ASSET_TOOL, inject: (sessionId) => ({ assetSession: sessionId, assetSend: (text) => actions.send?.(sessionId, text) }) }, AssetCard)),

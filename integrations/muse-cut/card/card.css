@@ -1,99 +1,185 @@
-/* The edit card's own layout. Colours come from DS Bot's chat; the timeline's skin is set to the same surfaces. */
-.ec{--ec-side:#f4f4f4;--ec-card:#fff;--ec-ink:#141414;--ec-ink2:rgba(20,20,20,.62);--ec-ink3:rgba(20,20,20,.4);--ec-line:rgba(20,20,20,.08);--ec-active:rgba(119,119,119,.2);--ec-hover:rgba(119,119,119,.11);--ec-user:#070707;--ec-user-ink:#fcfcfc;--ec-accent:#4176e6;--ec-done:#00a860;--ec-field:rgba(20,20,20,.04);--ec-pop:#fff;--ec-shadow:0 10px 30px rgba(0,0,0,.12),0 0 0 .5px rgba(0,0,0,.08);
-  container:card / inline-size;display:grid;grid-template-columns:56px minmax(0,1fr);width:100%;min-height:560px;background:var(--ec-card);color:var(--ec-ink);border:.5px solid var(--ec-line);border-radius:20px;overflow:hidden;
-  font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif}
-@media (prefers-color-scheme:dark){.ec{--ec-side:#1b1b1b;--ec-card:#212123;--ec-ink:#f2f2f2;--ec-ink2:rgba(242,242,242,.62);--ec-ink3:rgba(242,242,242,.4);--ec-line:rgba(255,255,255,.07);--ec-active:rgba(160,160,160,.2);--ec-hover:rgba(160,160,160,.14);--ec-user:#f2f2f2;--ec-user-ink:#141414;--ec-accent:#6e96f0;--ec-done:#26c47a;--ec-field:rgba(255,255,255,.05);--ec-pop:#2a2a2c;--ec-shadow:0 10px 30px rgba(0,0,0,.45),0 0 0 .5px rgba(255,255,255,.08)}}
+/* The edit card (A2). Colours are DS Bot's own, as the card design takes them (.artifacts/card-design/base.css); lanes are told apart by colour. */
+.ec{--ec-main:#fcfcfc;--ec-card:#fff;--ec-well:#f6f6f6;--ec-ink:#141414;--ec-ink2:rgba(20,20,20,.62);--ec-ink3:rgba(20,20,20,.38);--ec-line:rgba(20,20,20,.08);--ec-line2:rgba(20,20,20,.15);
+  --ec-hover:rgba(119,119,119,.11);--ec-active:rgba(119,119,119,.2);--ec-user:#070707;--ec-user-ink:#fcfcfc;--ec-accent:#4176e6;--ec-accent-soft:rgba(65,118,230,.12);--ec-done:#00a860;
+  --ec-danger:#c8202f;--ec-danger-soft:rgba(200,32,47,.09);--ec-pop:#fff;--ec-shadow:0 10px 30px rgba(0,0,0,.12),0 0 0 .5px rgba(0,0,0,.08);
+  --ec-bgm:#d98a1c;--ec-bgm-soft:rgba(217,138,28,.14);--ec-voice:#12998f;--ec-voice-soft:rgba(18,153,143,.14);--ec-voice2:#3c9a3f;--ec-sub:#4176e6;--ec-sub-soft:rgba(65,118,230,.13);
+  --ec-sfx:#c2410c;--ec-sfx-soft:rgba(194,65,12,.12);--ec-fx:#db2777;--ec-fx-soft:rgba(219,39,119,.12);
+  --ec-serif:"Zhuque Fangsong (technical preview)","朱雀仿宋","FangSong","STFangsong","Songti SC","Noto Serif CJK SC",serif;
+  container:card / inline-size;display:flex;flex-direction:column;width:100%;background:var(--ec-card);color:var(--ec-ink);border:1px solid var(--ec-line2);border-radius:20px;overflow:hidden;
+  font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+@media (prefers-color-scheme:dark){.ec{--ec-main:#141414;--ec-card:#1e1e20;--ec-well:#252528;--ec-ink:#f2f2f2;--ec-ink2:rgba(242,242,242,.62);--ec-ink3:rgba(242,242,242,.38);--ec-line:rgba(255,255,255,.07);--ec-line2:rgba(255,255,255,.15);
+  --ec-hover:rgba(160,160,160,.14);--ec-active:rgba(160,160,160,.22);--ec-user:#f2f2f2;--ec-user-ink:#141414;--ec-accent:#6e96f0;--ec-accent-soft:rgba(110,150,240,.16);--ec-done:#26c47a;
+  --ec-danger:#ff7a85;--ec-danger-soft:rgba(255,122,133,.12);--ec-pop:#2a2a2c;--ec-shadow:0 10px 30px rgba(0,0,0,.45),0 0 0 .5px rgba(255,255,255,.08);
+  --ec-bgm:#f0a83c;--ec-bgm-soft:rgba(240,168,60,.16);--ec-voice:#2fc4b8;--ec-voice-soft:rgba(47,196,184,.15);--ec-voice2:#66c35a;--ec-sub:#6e96f0;--ec-sub-soft:rgba(110,150,240,.16);
+  --ec-sfx:#fb8a4a;--ec-sfx-soft:rgba(251,138,74,.15);--ec-fx:#f472b6;--ec-fx-soft:rgba(244,114,182,.15)}}
 .ec *{box-sizing:border-box}
-/* The reset weighs nothing, so the card's own buttons and the timeline's keep their looks. */
 :where(.ec button){font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
-.ec button:focus-visible,.ec input:focus-visible,.ec select:focus-visible{outline:2px solid var(--ec-accent);outline-offset:1px}
-.ec-g{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ec button:disabled{opacity:.4;cursor:default}
+.ec button:focus-visible,.ec input:focus-visible{outline:2px solid var(--ec-accent);outline-offset:1px;border-radius:6px}
 .ec:focus{outline:none}
-
-/* The episode rail: one numbered row per episode, its state in a corner. */
-.ec-eps{background:var(--ec-side);border-right:.5px solid var(--ec-line);padding:10px 8px;display:flex;flex-direction:column;gap:4px;overflow:auto;scrollbar-width:thin}
-.ec-ep{position:relative;display:grid;place-items:center;width:40px;height:40px;border-radius:12px;color:var(--ec-ink2);font-variant-numeric:tabular-nums}
-.ec-ep:hover{background:var(--ec-hover);color:var(--ec-ink)}.ec-ep.on{background:var(--ec-active);color:var(--ec-ink)}
-.ec-epn{font-size:14px;font-weight:500}
-.ec-st{position:absolute;right:3px;bottom:3px;width:12px;height:12px;display:grid;place-items:center;color:var(--ec-done)}.ec-st .ec-g{width:11px;height:11px;stroke-width:2.2}
-.ec-ring{display:inline-block;border-radius:50%;background:conic-gradient(var(--ec-accent) calc(var(--p,0)*1%),var(--ec-line) 0);-webkit-mask:radial-gradient(circle,transparent 40%,#000 44%);mask:radial-gradient(circle,transparent 40%,#000 44%)}
-
-/* The pane of the chosen episode. */
-.ec-pane{padding:14px 18px 0;display:flex;flex-direction:column;gap:12px;min-width:0}
-.ec-top{display:flex;align-items:center;gap:8px;min-height:32px}
-.ec-top h1{font-size:15px;font-weight:500;margin:0;white-space:nowrap}
-.ec-total{color:var(--ec-ink3);font-size:13px;font-variant-numeric:tabular-nums;margin-left:2px}
+.ec-g{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .ec-gap{flex:1}
-.ec-btn{height:32px;padding:0 12px;border-radius:999px;display:inline-flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}
-.ec-btn:disabled{opacity:.5;cursor:default}
+.ec-ring{display:inline-block;border-radius:50%;background:conic-gradient(var(--ec-accent) calc(var(--p,0)*1%),var(--ec-line2) 0);-webkit-mask:radial-gradient(circle,transparent 40%,#000 44%);mask:radial-gradient(circle,transparent 40%,#000 44%)}
+.ec-spin{animation:ec-spin 1s linear infinite;--p:30}@keyframes ec-spin{to{transform:rotate(1turn)}}
+.ec-icon{width:28px;height:28px;border-radius:50%;display:inline-grid;place-items:center;color:var(--ec-ink2);flex:none}
+.ec-icon:not(:disabled):hover{background:var(--ec-hover);color:var(--ec-ink)}.ec-icon .ec-g{width:15px;height:15px}
+.ec-btn{height:28px;padding:0 11px;border-radius:999px;display:inline-flex;align-items:center;gap:5px;font-size:13px;white-space:nowrap}
 .ec-btn small{font-size:12px;color:var(--ec-ink3);font-variant-numeric:tabular-nums}
-.ec-quiet{background:var(--ec-field)}.ec-quiet:not(:disabled):hover{background:var(--ec-hover)}
-.ec-export{background:var(--ec-user);color:var(--ec-user-ink);padding:0 10px 0 12px}.ec-export .ec-g:last-child{width:14px;height:14px;opacity:.7}
-.ec-export:not(:disabled):hover{opacity:.88}
+.ec-quiet{background:var(--ec-well)}.ec-quiet:not(:disabled):hover{background:var(--ec-hover)}
+.ec-line-btn{border:1px solid var(--ec-line2)}.ec-line-btn:not(:disabled):hover{background:var(--ec-hover)}
+.ec-export{background:var(--ec-user);color:var(--ec-user-ink);padding:0 12px}.ec-export:not(:disabled):hover{opacity:.88}
 
-/* The export menu opens under its button, inside the card. */
+/* The strip on top: episodes, length, actions. */
+/* The page puts its full-screen button over the card's top right corner. */
+.ec-headbar{display:flex;align-items:center;gap:6px;padding:8px 46px 8px 12px;border-bottom:1px solid var(--ec-line)}
+/* Full screen: the card fills its frame, which fills the window; the picture and the panels take the height the timeline leaves. */
+.ec-full{height:100vh;border-radius:14px}
+.ec-full .ec-body{--ec-H:max(300px,calc(100vh - 336px));flex:1;min-height:0}
+.ec-eps{display:flex;gap:3px;overflow-x:auto;scrollbar-width:none;min-width:0;padding-right:14px;-webkit-mask:linear-gradient(90deg,#000 calc(100% - 16px),transparent);mask:linear-gradient(90deg,#000 calc(100% - 16px),transparent)}
+.ec-ep{position:relative;flex:none;min-width:34px;height:30px;padding:0 8px;border-radius:9px;font-weight:600;font-size:13px;color:var(--ec-ink2);font-variant-numeric:tabular-nums}
+.ec-ep:hover{background:var(--ec-hover)}.ec-ep.on{background:var(--ec-ink);color:var(--ec-main)}.ec-ep.wait{color:var(--ec-ink3)}
+.ec-st{position:absolute;right:2px;top:2px;width:9px;height:9px;display:grid;place-items:center}
+.ec-ok{width:6px;height:6px;border-radius:50%;background:var(--ec-done)}
+.ec-dur{color:var(--ec-ink3);font-size:13px;margin-left:4px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .ec-menuwrap{position:relative}
 .ec-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;min-width:168px;padding:4px;border-radius:14px;background:var(--ec-pop);box-shadow:var(--ec-shadow);display:flex;flex-direction:column}
 .ec-menu button{display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;border-radius:10px;font-size:13px;text-align:left;white-space:nowrap}
 .ec-menu button:hover,.ec-menu button:focus-visible{background:var(--ec-hover);outline:none}
-
-/* What the last export made, and how to open it. */
-.ec-result{display:flex;align-items:center;gap:8px;padding:6px 6px 6px 12px;border-radius:14px;background:var(--ec-side);min-height:44px;font-size:13px}
+.ec-result{display:flex;align-items:center;gap:8px;margin:8px 10px 0;padding:6px 6px 6px 12px;border-radius:12px;background:var(--ec-well);min-height:40px;font-size:13px}
 .ec-result-icon{color:var(--ec-done);display:grid;place-items:center}
 .ec-result-text{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.35}
 .ec-result-text b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ec-result-text small{color:var(--ec-ink3);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ec-result .ec-btn{height:30px;padding:0 10px;background:var(--ec-card)}.ec-result .ec-btn:hover{background:var(--ec-hover)}
-.ec-running{color:var(--ec-ink2);padding-right:12px}
-.ec-failed{background:rgba(224,80,60,.1)}
-.ec-icon{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:var(--ec-ink3);flex:none}.ec-icon:hover{background:var(--ec-hover);color:var(--ec-ink)}.ec-icon .ec-g{width:14px;height:14px}
+.ec-result .ec-btn{background:var(--ec-card)}.ec-result .ec-btn:hover{background:var(--ec-hover)}
+.ec-running{color:var(--ec-ink2);padding-right:12px}.ec-failed{background:var(--ec-danger-soft)}
+.ec-warn{display:flex;align-items:center;gap:12px;margin:8px 10px 0;padding:6px 6px 6px 12px;border-radius:12px;background:var(--ec-bgm-soft);font-size:13px}.ec-warn span{flex:1}
 
-/* The preview and the subtitle lines, side by side and of one height. */
-.ec-center{display:flex;gap:16px;align-items:stretch;min-height:0}
-.ec-preview{display:flex;flex-direction:column;align-items:center;gap:8px;flex:none}
-.ec-stage{position:relative;height:var(--ec-stage-h,300px);aspect-ratio:9/16;border-radius:16px;overflow:hidden;background:#000}
-.ec-stagebtn{position:absolute;inset:0;z-index:4;display:grid;place-items:center;cursor:pointer}
-.ec-bigplay{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.42);color:#fff;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);transition:transform .15s ease,background .15s ease}
-.ec-bigplay .ec-g{width:20px;height:20px;fill:currentColor;stroke:none;margin-left:2px}
-.ec-stagebtn:hover .ec-bigplay{transform:scale(1.06);background:rgba(0,0,0,.55)}
-.ec-sub{position:absolute;left:6%;right:6%;bottom:10%;text-align:center;font-weight:500;font-size:13px;line-height:1.35;color:#fff;text-shadow:0 1px 3px #000,0 0 2px #000;pointer-events:none;z-index:3}
+/* Three columns: pick | picture | subtitles. */
+.ec-body{display:grid;grid-template-columns:minmax(160px,1fr) auto minmax(170px,1.15fr);gap:10px;padding:10px;--ec-H:clamp(300px,52cqw,430px)}
+.ec-panel{display:flex;flex-direction:column;min-width:0;height:calc(var(--ec-H) + 40px);border-radius:14px;background:var(--ec-well);overflow:hidden}
+.ec-tabs{display:flex;gap:2px;padding:4px;border-bottom:1px solid var(--ec-line)}
+.ec-tabs button,.ec-ntabs button{flex:1;height:28px;border-radius:9px;font-size:13px;color:var(--ec-ink2);display:flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap}
+.ec-tabs button.on,.ec-ntabs button.on{background:var(--ec-card);color:var(--ec-ink);font-weight:600;box-shadow:0 0 0 1px var(--ec-line)}
+.ec-t-bgm .ec-g{color:var(--ec-bgm)}.ec-t-sfx .ec-g{color:var(--ec-sfx)}.ec-t-fx .ec-g{color:var(--ec-fx)}.ec-t-sub .ec-g{color:var(--ec-sub)}
+.ec-plist{flex:1;overflow:auto;padding:4px;scrollbar-width:thin;min-height:0}
+.ec-p-bgm{--c:var(--ec-bgm);--soft:var(--ec-bgm-soft)}.ec-p-sfx{--c:var(--ec-sfx);--soft:var(--ec-sfx-soft)}.ec-p-fx{--c:var(--ec-fx);--soft:var(--ec-fx-soft)}
+.ec-empty{display:block;width:100%;padding:10px;color:var(--ec-ink3);font-size:12px;text-align:left}.ec-empty b{display:block;margin-top:4px;color:var(--ec-accent);font-weight:500}
+.ec-failed-line{color:var(--ec-danger)}
+.ec-row{display:flex;align-items:center;gap:8px;width:100%;padding:4px 6px;border-radius:9px;font-size:13px}
+.ec-row:hover{background:var(--ec-hover)}.ec-row.on{background:var(--soft)}
+.ec-pv{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--ec-card);color:var(--c);box-shadow:0 0 0 1px var(--ec-line)}
+.ec-pv .ec-g{width:11px;height:11px;fill:currentColor}
+.ec-nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.ec-ln{color:var(--ec-ink3);font-size:12px;font-variant-numeric:tabular-nums}
+.ec-use{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;color:#fff;background:var(--c);flex:none}.ec-use .ec-g{width:12px;height:12px;stroke-width:2.4}
+.ec-grp{font-size:11px;color:var(--ec-ink3);padding:8px 8px 3px}
+.ec-chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:0 2px}
+.ec-chipb{display:flex;align-items:center;gap:6px;height:32px;padding:0 8px;border-radius:9px;background:var(--ec-card);box-shadow:0 0 0 1px var(--ec-line);font-size:13px;text-align:left;white-space:nowrap;overflow:hidden}
+.ec-chipb:not(:disabled):hover{box-shadow:0 0 0 1px var(--c)}
+.ec-chipb i{width:6px;height:6px;border-radius:50%;background:var(--c);flex:none}
+.ec-chipb.flash{background:var(--soft)}
+.ec-target{font-size:12px;color:var(--ec-ink3);padding:6px 10px;border-top:1px solid var(--ec-line)}
+.ec-mix{padding:6px 10px 8px;border-top:1px solid var(--ec-line);display:grid;gap:4px}
+.ec-mixr{display:grid;grid-template-columns:18px 1fr 26px;align-items:center;gap:8px;font-size:12px;color:var(--ec-ink3)}
+.ec-mixr span{text-align:right;font-variant-numeric:tabular-nums}
+.ec-mixr input{width:100%;height:4px;margin:0}
+.ec-mix-bgm .ec-g,.ec-mix-bgm input{color:var(--ec-bgm);accent-color:var(--ec-bgm)}.ec-mix-voice .ec-g,.ec-mix-voice input{color:var(--ec-voice);accent-color:var(--ec-voice)}
+
+/* The picture. */
+.ec-stagecol{display:flex;flex-direction:column;align-items:center;gap:6px}
+.ec-stagecol{justify-content:center}
+.ec-stage{position:relative;width:min(calc(var(--ec-H) * var(--ar,.5625)),40cqw);aspect-ratio:var(--ar,.5625);border-radius:12px;overflow:hidden;background:#000}
+.ec-stage::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:2;opacity:0;transition:opacity .2s;background:radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.6) 100%)}
+.ec-stage.ec-vig::after{opacity:1}
+.ec-shake{animation:ec-shake .18s linear infinite}@keyframes ec-shake{0%{transform:translate(0,0) scale(1.06)}25%{transform:translate(-1.5%,1%) scale(1.06)}50%{transform:translate(1.5%,-1%) scale(1.06)}75%{transform:translate(-1%,-1.5%) scale(1.06)}100%{transform:translate(0,0) scale(1.06)}}
+.ec-sub{position:absolute;left:6%;right:6%;top:73.7%;transform:translateY(-50%);text-align:center;color:#fff;font:600 17px/1.3 var(--ec-serif);text-shadow:0 0 3px #000,0 1px 2px #000;pointer-events:none;z-index:3}
+/* A landscape picture puts the line at 86% of its height, as the export does. */
+.ec-wide .ec-sub{top:86%;font-size:14px}
 .ec-mark{position:absolute;right:7%;bottom:3.5%;font-size:9px;color:#fff;opacity:.7;z-index:3;pointer-events:none}
-.ec-transport{display:flex;align-items:center;gap:8px;height:32px}
-.ec-play{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--ec-field);color:var(--ec-ink)}
+.ec-fxtag{position:absolute;left:8px;top:8px;z-index:3;font-size:11px;color:#fff;background:rgba(0,0,0,.5);border-radius:6px;padding:1px 6px;pointer-events:none}
+.ec-fxtag[hidden]{display:none}
+.ec-stagebtn{position:absolute;inset:0;z-index:4;display:grid;place-items:center;cursor:pointer}
+.ec-bigplay{width:52px;height:52px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.42);color:#fff;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.ec-bigplay .ec-g{width:22px;height:22px;fill:currentColor;stroke:none;margin-left:2px}
+.ec-transport{display:flex;align-items:center;gap:8px;height:34px;color:var(--ec-ink2)}
+.ec-play{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--ec-well);color:var(--ec-ink)}
 .ec-play .ec-g{width:13px;height:13px;fill:currentColor;stroke:currentColor;stroke-width:1.2}
 .ec-play:hover{background:var(--ec-hover)}
 .ec-time{font-size:13px;color:var(--ec-ink);font-variant-numeric:tabular-nums}.ec-time i{font-style:normal;color:var(--ec-ink3);margin:0 4px}
-.ec-cues{flex:1;min-width:0;max-width:340px;height:calc(var(--ec-stage-h,300px) + 40px);overflow:auto;display:flex;flex-direction:column;gap:2px;scrollbar-width:thin;padding-right:2px}
-.ec-cue{display:flex;flex-direction:column;gap:2px;padding:6px 8px;border-radius:12px}
-.ec-cue:hover,.ec-cue:focus-within{background:var(--ec-side)}
-.ec-times{display:flex;align-items:center;gap:2px;color:var(--ec-ink3)}.ec-times i{font-style:normal;font-size:12px}
-.ec-cue input{font:inherit;color:var(--ec-ink);background:transparent;border:0;border-radius:8px;padding:2px 6px;min-width:0}
-.ec-cue input:hover{background:var(--ec-field)}.ec-cue input:focus{background:var(--ec-field);outline:none}
-.ec-times input{width:48px;font-size:12px;font-variant-numeric:tabular-nums;color:var(--ec-ink3)}.ec-times input:focus{color:var(--ec-ink)}
-.ec-text{width:100%;font-size:14px}
 
-.ec-sel{position:absolute;left:12px;top:5px;z-index:20;height:28px;max-width:40%;border-radius:999px;border:0;background:var(--ec-field);color:var(--ec-ink);font:inherit;font-size:13px;padding:0 10px}
-.ec-warn{display:flex;align-items:center;gap:12px;padding:8px 8px 8px 12px;border-radius:12px;background:rgba(240,160,40,.14);color:inherit;font-size:13px}
-.ec-warn span{flex:1}
+/* The subtitle lines. */
+.ec-subhead{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 10px;border-bottom:1px solid var(--ec-line);color:var(--ec-sub);min-height:37px}
+.ec-cnt{color:var(--ec-ink3);font-size:12px}
+.ec-styletag{font-family:var(--ec-serif);font-size:12px;color:var(--ec-ink2);border:1px solid var(--ec-line2);border-radius:999px;padding:0 8px}
+.ec-line{display:grid;grid-template-columns:34px 1fr;gap:6px;padding:5px 6px;border-radius:8px;font-size:13.5px}
+.ec-line:hover{background:var(--ec-hover)}.ec-line.now{background:var(--ec-sub-soft)}
+.ec-lt{color:var(--ec-ink3);font-size:12px;padding-top:2px;text-align:left;font-variant-numeric:tabular-nums;align-self:start}.ec-lt:hover{color:var(--ec-accent)}
+.ec-lx{border-left:2px solid var(--rc);padding-left:7px;min-width:0}
+.ec-lx small{display:block;font-size:11px;color:var(--rc);font-weight:600;line-height:1.3}
+.ec-lx input{width:100%;font:inherit;color:var(--ec-ink);background:transparent;border:0;padding:0;outline:none}
+.ec-line.now .ec-lx input{font-weight:600}
 
-/* The timeline: its skin takes the card's surfaces, and the tools the card does not use are left out. */
-.ec-tl{flex:none;height:200px;margin:0 -18px;border-top:.5px solid var(--ec-line);position:relative;display:flex;flex-direction:column;
-  --cc-bg:var(--ec-card);--cc-panel:var(--ec-card);--cc-panel-alt:var(--ec-side);--cc-inset:var(--ec-side);--cc-hover:var(--ec-hover);--cc-border:var(--ec-line);--cc-border-light:var(--ec-line);
-  --cc-text:var(--ec-ink);--cc-text-muted:var(--ec-ink2);--cc-text-dim:var(--ec-ink3);--cc-text-strong:var(--ec-ink);--cc-accent:var(--ec-accent);--cc-select:var(--ec-accent);
-  --cc-tl-track:var(--ec-side);--cc-tl-side-panel:var(--ec-card);--cc-track-video:var(--ec-ink3);--cc-track-audio-a1:var(--ec-ink3);background:var(--ec-card)}
-.ec-tl>.cc-timeline{flex:1;min-height:0}
-/* The timeline takes the focus itself on every click, for its shortcuts; it is no stop of the keyboard, so it draws no ring. */
-.ec-tl>.cc-timeline:focus-visible{outline:none}
-/* The upstream toolbar keeps its zoom (out, slider, in, fit): editing modes, the aspect, the caption switch and full screen are not the card's. */
-.ec-tl .cc-timeline-tool-group,.ec-tl .cc-timeline-view-controls>:nth-child(n+5){display:none!important}
-.ec-tl .cc-timeline-toolbar{display:flex!important;justify-content:flex-end;min-height:38px!important;border-top:0;background:var(--ec-card)}
-.ec-tl .cc-timeline-transport{display:none}
-/* The track heads and the ruler's clock are not the card's: the clips start at the left edge, and the time is under the picture. */
-.ec-tl .cc-track-head>*,.ec-tl .cc-ruler-head>*{display:none!important}
-.ec-making{display:grid;place-items:center;flex:1}
+/* The bar of the selected segment. */
+.ec-segbar{display:flex;align-items:center;gap:6px;padding:6px 10px;border-top:1px solid var(--ec-line);min-height:44px;flex-wrap:wrap}
+.ec-segn{font-weight:700;font-variant-numeric:tabular-nums}
+.ec-segd{color:var(--ec-ink3);font-variant-numeric:tabular-nums}
+.ec-fxc{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 4px 0 8px;border-radius:999px;font-size:12px;background:var(--ec-fx-soft);color:var(--ec-fx)}
+.ec-fxc button{width:16px;height:16px;display:grid;place-items:center}.ec-fxc .ec-g{width:11px;height:11px}
+
+/* The timeline: the lane icons on the left, the lanes fitted to the width. */
+.ec-tl{position:relative;display:grid;grid-template-columns:30px 1fr;border-top:1px solid var(--ec-line);padding:4px 10px 8px 0;user-select:none;-webkit-user-select:none;touch-action:none}
+.ec-labs{display:flex;flex-direction:column;align-items:center}
+.ec-labs>*{flex:none}
+.ec-labs svg{width:13px;height:13px;margin:1.5px 0}
+.ec-lab-ruler{height:18px}.ec-lab-v{height:54px}.ec-labs>svg:nth-of-type(1){height:18px;margin:0}.ec-lab-sfx{display:grid;place-items:center}
+.ec-lanes{position:relative;min-width:0;overflow:hidden}
+.ec-ruler{height:18px;position:relative;color:var(--ec-ink3);font-size:10.5px;cursor:pointer}
+.ec-ruler span{position:absolute;top:1px;transform:translateX(-50%)}.ec-ruler span:first-child{transform:none}
+.ec-lane{position:relative;height:16px}
+.ec-lane-v{height:54px}.ec-lane-s{height:18px}
+.ec-seg{position:absolute;top:2px;bottom:2px;border-radius:7px;overflow:hidden;background:#000;cursor:grab}
+.ec-seg.lift{opacity:.55;cursor:grabbing}
+.ec-seg.on{box-shadow:0 0 0 2px var(--ec-accent);overflow:visible}
+.ec-strip{position:absolute;inset:0;border-radius:7px;background-repeat:repeat-x}
+.ec-n{position:absolute;left:4px;top:3px;font-size:10.5px;font-weight:700;color:#fff;background:rgba(0,0,0,.5);border-radius:5px;padding:0 4px;line-height:15px}
+.ec-d{position:absolute;right:4px;bottom:3px;font-size:10.5px;color:#fff;background:rgba(0,0,0,.5);border-radius:5px;padding:0 4px;line-height:15px;font-variant-numeric:tabular-nums}
+.ec-newdot{position:absolute;right:4px;top:4px;width:7px;height:7px;border-radius:50%;background:var(--ec-accent);box-shadow:0 0 0 2px #fff}
+.ec-mk{position:absolute;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;border-radius:7px}
+.ec-grip{position:absolute;top:-2px;bottom:-2px;width:8px;cursor:ew-resize;z-index:2;background:var(--ec-accent)}
+.ec-grip-l{left:-3px;border-radius:5px 0 0 5px}.ec-grip-r{right:-3px;border-radius:0 5px 5px 0}
+.ec-tr{position:absolute;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:var(--ec-card);box-shadow:0 0 0 1.5px var(--ec-fx);display:grid;place-items:center;z-index:3}
+.ec-tr svg{width:11px;height:11px}
+.ec-drop{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--ec-accent);z-index:4}
+.ec-blk{position:absolute;top:2px;height:12px;border-radius:5px;font-size:10.5px;line-height:12px;padding:0 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ec-lane-s .ec-blk{height:14px;line-height:14px;background:var(--ec-sub-soft);color:var(--ec-ink);box-shadow:inset 2px 0 0 var(--ec-sub);cursor:pointer}
+.ec-lane-o .ec-blk{display:flex;align-items:center;gap:1px;padding:0 3px;background:var(--ec-voice-soft);box-shadow:inset 2px 0 0 var(--ec-voice)}
+.ec-lane-o .ec-blk i{flex:1;background:var(--ec-voice);opacity:.7;border-radius:1px;min-width:1px}
+.ec-lane-e .ec-blk{background:var(--ec-sfx-soft);color:var(--ec-sfx);box-shadow:inset 2px 0 0 var(--ec-sfx);font-weight:600;cursor:grab;overflow:visible}
+.ec-lane-f .ec-blk{background:var(--ec-fx-soft);color:var(--ec-fx);box-shadow:inset 2px 0 0 var(--ec-fx);font-weight:600;cursor:pointer}
+.ec-lane-b .ec-blk{display:flex;align-items:center;background:var(--ec-bgm-soft);box-shadow:inset 2px 0 0 var(--ec-bgm);cursor:pointer;overflow:visible}
+.ec-tn{flex:none;font-size:10.5px;color:var(--ec-bgm);font-weight:600;padding:0 4px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.ec-blk.on{box-shadow:0 0 0 1.5px var(--ec-accent)}
+.ec-x{position:absolute;right:-6px;top:-4px;width:16px;height:16px;border-radius:50%;background:var(--ec-ink);color:var(--ec-main);font-size:11px;line-height:16px;text-align:center;z-index:5}
+.ec-head{position:absolute;top:0;bottom:0;left:0;width:2px;margin-left:-1px;background:var(--ec-ink);pointer-events:none;z-index:6}
+.ec-head::before{content:"";position:absolute;top:0;left:-5px;border:6px solid transparent;border-top:7px solid var(--ec-ink)}
+
+.ec-making{display:grid;place-items:center;min-height:300px}
 .ec-bigwrap{position:relative;width:76px;height:76px;display:grid;place-items:center}
 .ec-big{position:absolute;inset:0;border-radius:50%;background:conic-gradient(var(--ec-accent) calc(var(--p,0)*1%),var(--ec-line) 0);-webkit-mask:radial-gradient(circle,transparent 31px,#000 32px);mask:radial-gradient(circle,transparent 31px,#000 32px)}
 .ec-bigwrap b{font-size:14px;font-weight:500;font-variant-numeric:tabular-nums}
 
-/* A narrow card (a phone): the subtitle lines go under the picture. */
-@container card (max-width:420px){.ec-center{flex-direction:column;align-items:center}.ec-cues{max-width:none;width:100%;height:auto;max-height:240px}}
+/* Narrow: the picture on top, four tabs under it switch one panel. */
+.ec-ntabs{display:none}
+@container card (max-width:560px){
+  .ec-body{grid-template-columns:1fr;grid-template-rows:auto auto 1fr;align-content:start;--ec-H:min(360px,96cqw);gap:8px;padding:8px}
+  .ec-stage{width:min(100%,calc(var(--ec-H) * var(--ar,.5625)))}
+  .ec-full .ec-body{--ec-H:min(42vh,96cqw)}
+  .ec-full .ec-panel{height:auto;min-height:220px}
+  .ec-stagecol{order:0}
+  .ec-ntabs{display:flex;order:1;gap:2px;padding:3px;border-radius:12px;background:var(--ec-well)}
+  .ec-panel{order:2;height:250px}
+  .ec-left .ec-tabs,.ec-right .ec-subhead{display:none}
+  .ec-body[data-nt="sub"] .ec-left{display:none}
+  .ec-body:not([data-nt="sub"]) .ec-right{display:none}
+  .ec-dur,.ec-line-btn span{display:none}
+}

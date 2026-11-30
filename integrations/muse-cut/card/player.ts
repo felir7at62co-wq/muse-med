@@ -12,9 +12,10 @@
  */
 import { FPS } from './episode.ts'
 import type { PlayedSegment } from './episode.ts'
+import { FREEZE_MS } from './effects.ts'
 import { lookAt } from './transitions.ts'
 
-type Listener = (event: { detail: { frame: number } }) => void
+type Listener = (event: { detail: { frame: number; width?: number; height?: number } }) => void
 
 function makeVideo(): HTMLVideoElement {
   const video = document.createElement('video')
@@ -38,8 +39,17 @@ export class SequencePlayer {
   #request = 0
   /** The seam being played over, when a transition is on. */
   #over: { readonly to: number; readonly start: number; readonly ms: number; readonly xfade: string } | undefined
+  /** A freeze holding its frame: the timeline time and the wall clock when the hold began. */
+  #hold: { readonly ms: number; readonly wall: number } | undefined
 
   constructor() {
+    for (const video of [this.#main, this.#next]) {
+      video.addEventListener('loadedmetadata', () => {
+        if (video.videoWidth > 0 && video.videoHeight > 0) {
+          for (const listener of [...(this.#listeners.get('resize') ?? [])]) listener({ detail: { frame: this.getCurrentFrame(), width: video.videoWidth, height: video.videoHeight } })
+        }
+      })
+    }
     this.node.style.cssText = 'position:absolute;inset:0;overflow:hidden;background:#000'
     this.#next.style.display = 'none'
     this.node.append(this.#main, this.#next)
@@ -74,7 +84,10 @@ export class SequencePlayer {
     const segment = this.#segments[index]
     if (segment === undefined) return
     this.#index = index
-    this.#load(this.#main, segment.src, (segment.srcFromMs + Math.max(0, ms - segment.fromMs)) / 1000)
+    this.#hold = undefined
+    const rate = segment.rate ?? 1
+    this.#main.playbackRate = rate
+    this.#load(this.#main, segment.src, (segment.srcFromMs + Math.max(0, Math.min(ms, freezeAt(segment)) - segment.fromMs) * rate) / 1000)
   }
 
   #emit(type: string): void {
@@ -88,6 +101,7 @@ export class SequencePlayer {
    */
   seekTo(frame: number): void {
     this.#endOver()
+    this.#hold = undefined
     this.#ms = Math.max(0, frame * 1000 / FPS)
     this.#show(this.#segmentAt(this.#ms), this.#ms)
     this.#emit('frameupdate')
@@ -113,7 +127,8 @@ export class SequencePlayer {
     const last = this.#segments.at(-1)
     if (last !== undefined && this.#ms >= last.fromMs + last.ms - 50) this.seekTo(0)
     this.#playing = true
-    void this.#main.play().catch(() => undefined)
+    if (this.#hold === undefined) void this.#main.play().catch(() => undefined)
+    else this.#hold = { ms: this.#ms, wall: performance.now() }
     this.#emit('play')
     this.#request = requestAnimationFrame(() => { this.#tick() })
   }
@@ -184,8 +199,17 @@ export class SequencePlayer {
   #tick(): void {
     if (!this.#playing) return
     const segment = this.#segments[this.#index]
+    if (segment !== undefined && this.#hold === undefined && this.#over === undefined && segment.effects?.includes('freeze') === true) {
+      const at = segment.fromMs + (this.#main.currentTime * 1000 - segment.srcFromMs) / (segment.rate ?? 1)
+      if (at >= freezeAt(segment)) {
+        this.#main.pause()
+        this.#hold = { ms: at, wall: performance.now() }
+      }
+    }
     if (segment !== undefined) {
-      const ms = segment.fromMs + this.#main.currentTime * 1000 - segment.srcFromMs
+      const ms = this.#hold === undefined
+        ? segment.fromMs + (this.#main.currentTime * 1000 - segment.srcFromMs) / (segment.rate ?? 1)
+        : this.#hold.ms + performance.now() - this.#hold.wall
       const next = this.#segments[this.#index + 1]
       const wanted = next?.transition
       if (this.#over !== undefined) {
@@ -205,7 +229,8 @@ export class SequencePlayer {
           return
         }
         this.#ms = next.fromMs
-        const goesOn = next.src === segment.src && next.srcFromMs === segment.srcFromMs + segment.ms
+        const goesOn = this.#hold === undefined && next.src === segment.src && (next.rate ?? 1) === (segment.rate ?? 1) && next.effects === undefined
+          && Math.abs(next.srcFromMs - (segment.srcFromMs + segment.ms * (segment.rate ?? 1))) < 1
         if (goesOn) this.#index += 1
         else {
           this.#show(this.#index + 1, next.fromMs)
@@ -243,4 +268,9 @@ export class SequencePlayer {
     for (const video of [this.#main, this.#next]) { video.removeAttribute('src'); video.load() }
     this.node.remove()
   }
+}
+
+/** Where a segment's freeze begins on the timeline; its end when it has none. */
+function freezeAt(segment: PlayedSegment): number {
+  return segment.effects?.includes('freeze') === true ? segment.fromMs + Math.max(0, segment.ms - FREEZE_MS) : segment.fromMs + segment.ms
 }

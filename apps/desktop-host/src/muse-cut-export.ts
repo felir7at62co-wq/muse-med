@@ -12,7 +12,7 @@
 import { writeFile } from 'node:fs/promises'
 import { buildAssHeader, deliveryScaleFilter, subtitleBurnFilter, WATERMARK_POSITION, WATERMARK_TEXT, DEFAULT_DELIVERY } from '@deepseek-ai/dsh-tool-episode-render/delivery'
 import { runMedia } from './muse-cut-run.ts'
-import type { CutState, CutTransition, Direction } from './muse-cut-state.ts'
+import type { CutSound, CutState, CutTransition, Direction, EffectKind } from './muse-cut-state.ts'
 
 /** The geometry of the delivered video. */
 export interface Delivery {
@@ -136,6 +136,7 @@ export function buildExportPlan(cut: CutState, options: ExportOptions): ExportPl
     return missing > 1000 / delivery.fps ? [`第 ${String(index + 1)} 段的视频比剪辑短 ${(missing / 1000).toFixed(1)} 秒，这段最后停在最后一帧`] : []
   })
   const notes = [
+    ...cut.segments.flatMap((segment, index) => (segment.rate === undefined ? [] : [`第 ${String(index + 1)} 段${segment.rate < 1 ? '慢放' : '快放'}，声音跟着变速`])),
     ...cut.transitions.filter(transition => transition.fit !== 'exact').map(transition => `${transition.type}: ${transition.fit === 'fallback' ? 'rendered as a dissolve' : 'approximated'} (${transition.xfade})`),
     ...short,
   ]
@@ -145,17 +146,22 @@ export function buildExportPlan(cut: CutState, options: ExportOptions): ExportPl
   cut.segments.forEach((segment, index) => {
     const head = seam(index)?.ms ?? 0
     const tail = seam(index + 1)?.ms ?? 0
-    const wantedStart = segment.srcInMs - head / 2
+    const rate = segment.rate ?? 1
+    // Times on the timeline become times in the file at the segment's speed.
+    const wantedStart = segment.srcInMs - head / 2 * rate
     const startMs = Math.max(0, wantedStart)
-    const missingHead = startMs - wantedStart
+    const missingHead = (startMs - wantedStart) / rate
     const lengthMs = segment.ms + head / 2 + tail / 2
+    const endMs = segment.srcOutMs + tail / 2 * rate
     const input = sources.indexOf(segment.src)
     const video = `v${String(index)}`
     const audio = `a${String(index)}`
-    parts.push(`[${String(input)}:v]trim=start=${sec(startMs)}:end=${sec(segment.srcOutMs + tail / 2)},setpts=PTS-STARTPTS,`
+    const look = effectFilters(segment.effects ?? [], delivery)
+    const freeze = (segment.effects ?? []).includes('freeze') ? freezeFilter(head / 2 + segment.ms, lengthMs) : ''
+    parts.push(`[${String(input)}:v]trim=start=${sec(startMs)}:end=${sec(endMs)},setpts=${rate === 1 ? 'PTS-STARTPTS' : `(PTS-STARTPTS)/${String(rate)}`},`
       + `tpad=start_mode=clone:start_duration=${sec(missingHead)}:stop_mode=clone:stop_duration=${sec(lengthMs)},trim=duration=${sec(lengthMs)},setpts=PTS-STARTPTS,`
-      + `${scale},fps=${String(delivery.fps)}[${video}]`)
-    parts.push(`[${String(input)}:a]atrim=start=${sec(startMs)}:end=${sec(segment.srcOutMs + tail / 2)},asetpts=PTS-STARTPTS,adelay=${String(Math.round(missingHead))}:all=1,`
+      + `${scale},fps=${String(delivery.fps)}${look}${freeze}[${video}]`)
+    parts.push(`[${String(input)}:a]atrim=start=${sec(startMs)}:end=${sec(endMs)},asetpts=PTS-STARTPTS,${tempoFilter(rate)}adelay=${String(Math.round(missingHead))}:all=1,`
       + `apad=pad_dur=${sec(lengthMs)},atrim=duration=${sec(lengthMs)},asetpts=PTS-STARTPTS,volume=${String(Math.min(4, Math.max(0, segment.volume)))},aresample=48000[${audio}]`)
     labels.push({ v: video, a: audio })
   })
@@ -183,6 +189,18 @@ export function buildExportPlan(cut: CutState, options: ExportOptions): ExportPl
     accV = outV
     accA = outA
   })
+  const sounds = cut.sounds ?? []
+  const soundFiles = [...new Set(sounds.map(sound => sound.src))]
+  if (sounds.length > 0) {
+    const mixed = sounds.map((sound, index) => {
+      const label = `s${String(index)}`
+      parts.push(`[${String(sources.length + soundFiles.indexOf(sound.src))}:a]${soundFilter(sound)}[${label}]`)
+      return label
+    })
+    // The mix keeps the length of the picture's sound and adds the clips at their own volume instead of dividing it among the inputs.
+    parts.push(`[${accA}]${mixed.map(label => `[${label}]`).join('')}amix=inputs=${String(mixed.length + 1)}:duration=first:dropout_transition=0:normalize=0[mix]`)
+    accA = 'mix'
+  }
   const burn = options.burn ?? true
   const assPath = options.assPath ?? `${options.output}.ass`
   const finalV = burn ? `${accV}f` : accV
@@ -191,9 +209,73 @@ export function buildExportPlan(cut: CutState, options: ExportOptions): ExportPl
   const args = [
     // The sources are read as mp4 files from the disk only: no other format, and no network or other protocol.
     '-nostdin', '-hide_banner', '-n', ...sources.flatMap(source => ['-protocol_whitelist', 'file', '-f', 'mov', '-i', source]),
+    ...soundFiles.flatMap(file => ['-protocol_whitelist', 'file', '-f', demuxerOf(file), '-i', file]),
     '-filter_complex', parts.join(';'), '-map', `[${finalV}]`, '-map', `[${accA}]`, ...encoder, options.output,
   ]
   return { args, ass: assOf(cut, options), assPath, expectedMs: cut.totalMs, output: options.output, notes }
+}
+
+/** The ffmpeg demuxer of a sound file, by its extension; only the audio types the card downloads reach the export. */
+function demuxerOf(file: string): string {
+  const extension = file.slice(file.lastIndexOf('.')).toLowerCase()
+  return extension === '.wav' ? 'wav' : extension === '.ogg' ? 'ogg' : extension === '.aac' ? 'aac' : extension === '.m4a' ? 'mov' : 'mp3'
+}
+
+/**
+ * The `atempo` chain of a speed: one `atempo` takes 0.5 to 2, so 0.25 and 4 take two.
+ * @param rate - The segment's speed.
+ * @returns The filters with a trailing comma, or nothing at normal speed.
+ */
+export function tempoFilter(rate: number): string {
+  if (rate === 1) return ''
+  const steps: number[] = []
+  let left = rate
+  while (left > 2) { steps.push(2); left /= 2 }
+  while (left < 0.5) { steps.push(0.5); left /= 0.5 }
+  steps.push(left)
+  return steps.map(step => `atempo=${step.toFixed(4)},`).join('')
+}
+
+/**
+ * The filters of a segment's picture effects that keep its length; `freeze` is placed by {@link freezeFilter}.
+ * @param effects - The effects of the segment.
+ * @param delivery - The size the picture is scaled to; a shake crops and scales back to it.
+ * @returns The filters with a leading comma, or nothing.
+ */
+export function effectFilters(effects: readonly EffectKind[], delivery: Delivery): string {
+  const filters: string[] = []
+  if (effects.includes('shake')) {
+    filters.push(`crop=w=iw*0.94:h=ih*0.94:x=iw*0.03+iw*0.025*sin(n*2.1):y=ih*0.03+ih*0.025*cos(n*2.7),scale=${String(delivery.width)}:${String(delivery.height)}`)
+  }
+  if (effects.includes('mono')) filters.push('hue=s=0')
+  if (effects.includes('flashback')) filters.push('colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131,eq=brightness=0.05:saturation=0.85,gblur=sigma=0.8')
+  if (effects.includes('vignette')) filters.push('vignette=angle=PI/4')
+  return filters.map(filter => `,${filter}`).join('')
+}
+
+/** How long a freeze holds the last frame of its segment, in milliseconds; the card shows the same. */
+export const FREEZE_MS = 1000
+
+/**
+ * Hold the frame at the start of the last second of a segment until its end; the sound goes on.
+ * @param segmentEndMs - Where the segment's own picture ends in its clip (after the half transition it starts with).
+ * @param lengthMs - The length of the clip, with the half transitions at both ends.
+ * @returns The filters with a leading comma.
+ */
+export function freezeFilter(segmentEndMs: number, lengthMs: number): string {
+  const at = Math.max(1000 / 240, segmentEndMs - FREEZE_MS)
+  return `,trim=end=${sec(at)},tpad=stop_mode=clone:stop_duration=${sec(lengthMs - at)},trim=duration=${sec(lengthMs)}`
+}
+
+/**
+ * The filters that place one sound on the timeline: its stretch of the file, its volume, its start, and a short fade at the end of music.
+ * @param sound - Music or a sound effect.
+ * @returns The filter chain, without labels.
+ */
+export function soundFilter(sound: CutSound): string {
+  const fade = sound.kind === 'bgm' && sound.ms > 1600 ? `,afade=t=out:st=${sec(sound.ms - 800)}:d=0.800` : ''
+  return `atrim=start=${sec(sound.srcInMs)}:duration=${sec(sound.ms)},asetpts=PTS-STARTPTS,volume=${String(Math.min(4, Math.max(0, sound.volume)))}${fade},`
+    + `adelay=${String(Math.round(sound.startMs))}:all=1,aresample=48000`
 }
 
 /** How an export runs. */

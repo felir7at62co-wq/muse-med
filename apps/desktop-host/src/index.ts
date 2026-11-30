@@ -280,6 +280,8 @@ async function main(): Promise<void> {
   await ctx.plugin(desktopOffice, {
     source: primarySource,
     docxReviewMode: 'advisory',
+    // The edit card lists the same public music library the presets give bgm_match; no sound-effect library is chosen yet.
+    museCut: { musicCatalogUrl: MUSIC_CATALOG_URL },
     ...(forceDraftSubtitleVisual && productSubtitleVisual !== undefined ? { jianyingDraft: {
       enforceSubtitleVisual: true,
       defaultSubtitleVisual: JSON.parse(productSubtitleVisual) as NonNullable<NonNullable<desktopOffice.Config['jianyingDraft']>['defaultSubtitleVisual']>,
@@ -295,6 +297,9 @@ async function main(): Promise<void> {
   const url = ctx.connection.authenticatedUrl(`${ctx.webServer.protocol}//127.0.0.1:${String(ctx.webServer.port)}`)
   if (process.connected) process.send({ type: 'ready', hostProtocolVersion: DESKTOP_HOST_PROTOCOL_VERSION, url, injections: ctx.webServer.collectIndexInjections(ctx.connection.browserPeer) }, (error) => { if (error !== null) console.error(error) })
 }
+
+/** The public music library of the product (the presets' `perception-bgm.catalogUrl`). */
+const MUSIC_CATALOG_URL = 'https://muse.tos-cn-beijing.volces.com/bgm/catalog.json'
 
 if (import.meta.main) {
   main().catch((error: unknown) => {

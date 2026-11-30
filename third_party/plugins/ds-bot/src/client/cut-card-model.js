@@ -144,3 +144,31 @@ export function exportState(kind, answer, failed = message => message) {
   const name = kind === 'video' ? path.split(/[\\/]/u).pop() : answer.name
   return { status: 'done', kind, name: name ?? path, path, notes: [...(answer.notes ?? [])] }
 }
+
+const secondsText = ms => (ms / 1000).toFixed(1)
+
+/**
+ * What the composer shows for a citation from the edit card, and what the Bot reads when the message is sent: the episode and segment,
+ * where it lies in the edit and in its video file, its shots and subtitle lines, and the saved cut, so the Bot does not have to guess
+ * which stretch is meant.
+ * @param {string} project - The project folder.
+ * @param {{ episode: number, segment?: string, index?: number, fromMs: number, toMs: number, src?: string, srcInMs?: number, srcOutMs?: number,
+ *   lines: readonly string[], shots: readonly string[] }} request - What the card cited.
+ * @returns {{ label: string, title: string, detail: string, body: string, text: string }} The composer summary and the text for the Bot.
+ */
+export function citation(project, request) {
+  const episode = `第 ${request.episode} 集`
+  const part = request.index === undefined ? '整集' : `第 ${request.index} 段`
+  const range = `${secondsText(request.fromMs)}–${secondsText(request.toMs)}`
+  const cutFile = `${project.replace(/[\\/]+$/u, '')}/exports/cut/ep${String(request.episode).padStart(2, '0')}/cut.json`
+  const lines = [
+    `【剪辑卡引用】${episode} · ${part}，剪辑后的 ${range} 秒`,
+    `项目：${project}`,
+    `剪辑：${cutFile}（用户在卡片里剪过才有）`,
+    ...(request.segment === undefined ? [] : [`片段编号：${request.segment}`]),
+    ...(request.src === undefined ? [] : [`画面来源：${pathOfVideo(request.src)} 的 ${secondsText(request.srcInMs ?? 0)}–${secondsText(request.srcOutMs ?? 0)} 秒`]),
+    ...(request.shots.length === 0 ? [] : [`镜头：${request.shots.join('、')}`]),
+    ...(request.lines.length === 0 ? ['这段没有字幕'] : [`这段字幕：${request.lines.join(' / ')}`]),
+  ]
+  return { label: `${episode} · ${part}`, title: `${episode} · ${part}`, detail: `${range} 秒`, body: '', text: lines.join('\n') }
+}

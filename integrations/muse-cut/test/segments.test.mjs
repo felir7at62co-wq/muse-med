@@ -1,7 +1,7 @@
 // The segments of an episode and its timeline project. Runs in the repository's vitest suite.
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
-import { docOf, playedSegments, segmentOfItem } from '../card/episode.ts'
+import { docOf, playedSegments } from '../card/episode.ts'
 import { segmentsOf } from '../card/segments.ts'
 
 const shots = list => list.map((ms, index) => ({ id: `s${String(index + 1)}`, ms }))
@@ -69,15 +69,14 @@ test('a regenerated segment plays its own file from the start, the others keep t
   assert.deepEqual(played.map(s => [s.src, s.srcFromMs]), [['file:///e3.mp4', 0], ['file:///new.mp4', 0], ['file:///e3.mp4', 9500]])
 })
 
-test('the timeline project has a video clip and an audio clip per segment, joined end to start', () => {
+test('the timeline project has one picture clip per segment, which carries its sound, joined end to start', () => {
   const doc = docOf(episode)
   const timeline = doc.timelines[0]
   const video = timeline.items.filter(item => item.track === 'V1')
-  const audio = timeline.items.filter(item => item.track === 'A1')
   assert.deepEqual(video.map(item => item.id), ['seg:s1', 'seg:s3', 'seg:s4'])
-  assert.deepEqual(audio.map(item => segmentOfItem(item.id)), video.map(item => item.id))
+  assert.deepEqual(timeline.items.filter(item => item.track !== 'V1'), [], 'the sound-effect and music tracks start empty')
   let end = 0
   for (const item of video) { assert.equal(item.startFrame, end); end += item.durationInFrames }
-  assert.deepEqual([timeline.fps, timeline.trackOrder], [30, ['V1', 'A1']])
+  assert.deepEqual([timeline.fps, timeline.trackOrder], [30, ['V1', 'A2', 'A3']])
   assert.equal(video[1].srcInFrame, Math.round(4.5 * 30))
 })

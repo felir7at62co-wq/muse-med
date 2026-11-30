@@ -21,6 +21,8 @@ export interface Cue {
   readonly startMs: number
   readonly endMs: number
   readonly text: string
+  /** Who says the line, when the project names it. */
+  readonly speaker?: string
 }
 
 /** A subtitle line placed on the edited timeline. A line that crosses an edit comes as several pieces. */
@@ -44,6 +46,27 @@ export interface CutSegment {
   readonly episodeFromMs: number
   readonly startMs: number
   readonly ms: number
+  readonly volume: number
+  /** Picture effects that keep the length of the segment. */
+  readonly effects?: readonly EffectKind[]
+  /** Playback speed; the stretch of the file is `ms * rate` long. */
+  readonly rate?: number
+}
+
+/** A picture effect of a segment; the export renders each with a fixed ffmpeg filter. */
+export type EffectKind = 'shake' | 'mono' | 'vignette' | 'flashback' | 'freeze'
+
+/** Music or a sound effect laid under the picture, on the closed timeline. */
+export interface CutSound {
+  readonly id: string
+  readonly kind: 'bgm' | 'sfx'
+  /** The audio file in the project. */
+  readonly src: string
+  readonly name: string
+  readonly startMs: number
+  readonly ms: number
+  /** Where in the file it starts. */
+  readonly srcInMs: number
   readonly volume: number
 }
 
@@ -72,6 +95,8 @@ export interface CutState {
   /** The same lines placed on the edited timeline, ready to burn or to write into a draft. */
   readonly timelineCues: readonly PlacedCue[]
   readonly totalMs: number
+  /** Music and sound effects. */
+  readonly sounds?: readonly CutSound[]
   /** How many times the host saved this cut; a save names the one it started from, so an old card cannot overwrite a newer cut. */
   readonly revision?: number
   /** The size and time of each video the segments read when the cut was saved, to see later that a video changed. */
@@ -93,6 +118,12 @@ const MAX_CUES = 5000
 const inRange = (value: unknown, low: number, high: number): value is number => finite(value) && value >= low && value <= high
 
 const MAX_SOURCES = 500
+const MAX_SOUNDS = 500
+const MAX_NAME = 200
+/** Slowest and fastest playback speed of a segment: the numbers go into ffmpeg's `setpts` and `atempo`. */
+const MIN_RATE = 0.25
+const MAX_RATE = 4
+const EFFECT_KINDS: ReadonlySet<string> = new Set<EffectKind>(['shake', 'mono', 'vignette', 'flashback', 'freeze'])
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
@@ -117,10 +148,25 @@ function segmentOf(value: unknown, where: string): CutSegment {
   if (![srcInMs, srcOutMs, episodeFromMs, startMs, ms].every(time => inRange(time, 0, MAX_MS)) || !inRange(volume, 0, MAX_VOLUME)) {
     throw new Error(`${where} has a time beyond 24 hours or a volume outside 0 to ${String(MAX_VOLUME)}`)
   }
+  const { effects, rate } = value
+  if (effects !== undefined && (!Array.isArray(effects) || effects.length > EFFECT_KINDS.size || !effects.every(effect => typeof effect === 'string' && EFFECT_KINDS.has(effect)))) {
+    throw new Error(`${where} has an effect that is not one of the card's`)
+  }
+  if (rate !== undefined && !inRange(rate, MIN_RATE, MAX_RATE)) throw new Error(`${where} has a speed outside ${String(MIN_RATE)} to ${String(MAX_RATE)}`)
+  const kinds = effects === undefined ? [] : [...new Set(effects as EffectKind[])]
   return {
     id, segment, src, srcInMs: srcInMs as number, srcOutMs: srcOutMs as number, episodeFromMs: episodeFromMs as number,
     startMs: startMs as number, ms: ms as number, volume: volume,
+    ...kinds.length === 0 ? {} : { effects: kinds }, ...rate === undefined || rate === 1 ? {} : { rate },
   }
+}
+
+function soundOf(value: unknown, where: string): CutSound {
+  if (!isRecord(value)) throw new Error(`${where} is not an object`)
+  const { id, kind, src, name, startMs, ms, srcInMs, volume } = value
+  if (!text(id) || !text(src) || typeof name !== 'string' || name.length > MAX_NAME || (kind !== 'bgm' && kind !== 'sfx')) throw new Error(`${where} needs id, kind (bgm or sfx), src and name`)
+  if (!inRange(startMs, 0, MAX_MS) || !inRange(ms, 1, MAX_MS) || !inRange(srcInMs, 0, MAX_MS) || !inRange(volume, 0, MAX_VOLUME)) throw new Error(`${where} has a time or volume out of range`)
+  return { id, kind, src, name, startMs, ms, srcInMs, volume }
 }
 
 function transitionOf(value: unknown, where: string, ids: ReadonlySet<string>): CutTransition {
@@ -172,12 +218,17 @@ export function cutFrom(value: unknown): CutState {
   const lines = cues.map((entry, index) => {
     if (!isRecord(entry) || !text(entry['id']) || typeof entry['text'] !== 'string' || entry['text'].length > MAX_CUE_CHARS
       || !inRange(entry['startMs'], 0, MAX_MS) || !inRange(entry['endMs'], 0, MAX_MS)) throw new Error(`cues[${String(index)}] is wrong`)
-    return { id: entry['id'], startMs: entry['startMs'], endMs: entry['endMs'], text: entry['text'] }
+    const speaker = entry['speaker']
+    if (speaker !== undefined && (typeof speaker !== 'string' || speaker.length > MAX_NAME)) throw new Error(`cues[${String(index)}] has a wrong speaker`)
+    return { id: entry['id'], startMs: entry['startMs'], endMs: entry['endMs'], text: entry['text'], ...typeof speaker === 'string' && speaker !== '' ? { speaker } : {} }
   })
+  const rawSounds = value['sounds']
+  if (rawSounds !== undefined && (!Array.isArray(rawSounds) || rawSounds.length > MAX_SOUNDS)) throw new Error(`cut.json: sounds must be a list of at most ${String(MAX_SOUNDS)}`)
+  const sounds = (rawSounds ?? []).map((entry: unknown, index: number) => soundOf(entry, `sounds[${String(index)}]`))
   const revision = value['revision']
   if (revision !== undefined && (!Number.isInteger(revision) || !inRange(revision, 0, 1e9))) throw new Error('cut.json: revision must be a whole number')
   const sources = sourcesOf(value['sources'])
-  return { version: 1, episode, fps, watermark, totalMs, segments: checked, transitions: transitions.map((entry, index) => transitionOf(entry, `transitions[${String(index)}]`, ids)), cues: lines, timelineCues: placed, ...revision === undefined ? {} : { revision: revision }, ...sources === undefined ? {} : { sources } }
+  return { version: 1, episode, fps, watermark, totalMs, segments: checked, transitions: transitions.map((entry, index) => transitionOf(entry, `transitions[${String(index)}]`, ids)), cues: lines, timelineCues: placed, ...sounds.length === 0 ? {} : { sounds }, ...revision === undefined ? {} : { revision: revision }, ...sources === undefined ? {} : { sources } }
 }
 
 /** A save that started from an older cut than the one on disk; carries the one on disk. */
@@ -204,6 +255,7 @@ export interface SaveOptions {
 function sameCut(left: CutState, right: CutState): boolean {
   const part = (cut: CutState): string => JSON.stringify([
     cut.version, cut.episode, cut.fps, cut.watermark, cut.segments, cut.transitions, cut.cues, cut.timelineCues, cut.totalMs,
+    cut.sounds ?? [],
     Object.entries(cut.sources ?? {}).toSorted(([left], [right]) => left.localeCompare(right)),
   ])
   return part(left) === part(right)
