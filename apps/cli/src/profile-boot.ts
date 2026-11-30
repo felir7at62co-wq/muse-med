@@ -42,32 +42,36 @@ import { createProcessShutdown, type ProcessShutdown } from './process-shutdown.
 const NAME = 'dsh'
 
 /**
- * Connect and keep-alive times for every outbound request when the launch environment names none. A connection
- * to a remote model server can take longer than undici's own 10 seconds on a slow network, and agent requests
- * often come more than its 4 seconds apart, so each would otherwise open a new connection.
+ * Outbound transport times every launch uses unless the application or the launch environment names others. A
+ * connection to a remote model server can take longer than undici's own 10 seconds on a slow network. Keep-alive
+ * stays undici's own 4 seconds here because an idle kept connection holds a one-shot command open until it closes;
+ * a long-running application passes a longer one through {@link RunProfileOptions.outboundTransport}.
  */
-export const OUTBOUND_TRANSPORT_DEFAULTS = { connectTimeoutMs: 30_000, keepAliveTimeoutMs: 60_000 } as const
+export const OUTBOUND_TRANSPORT_DEFAULTS: DispatcherOptions = { connectTimeoutMs: 30_000 }
 
 /**
- * Resolve the outbound connect and keep-alive times from `DSH_HTTP_CONNECT_TIMEOUT_MS` and
- * `DSH_HTTP_KEEP_ALIVE_TIMEOUT_MS`, each a positive whole number of milliseconds.
+ * Resolve the outbound connect and keep-alive times: `DSH_HTTP_CONNECT_TIMEOUT_MS` and
+ * `DSH_HTTP_KEEP_ALIVE_TIMEOUT_MS`, each a positive whole number of milliseconds, override the defaults given.
  * @param environment - The launch environment snapshot.
  * @param report - Receives one line per value that is not usable, which then keeps its default.
+ * @param defaults - The application's times; an absent one keeps undici's own.
  * @returns The dispatcher times to install.
  */
 export function outboundTransportOptions(environment: Pick<LaunchEnvironmentSnapshot, 'get'>,
-  report: (message: string) => void): DispatcherOptions {
-  const read = (name: string, fallback: number): number => {
+  report: (message: string) => void, defaults: DispatcherOptions = OUTBOUND_TRANSPORT_DEFAULTS): DispatcherOptions {
+  const read = (name: string, fallback: number | undefined): number | undefined => {
     const raw = environment.get(name)?.value.trim()
     if (raw === undefined || raw === '') return fallback
     const value = Number(raw)
     if (Number.isSafeInteger(value) && value > 0) return value
-    report(`${name}=${raw} is not a positive whole number of milliseconds; using ${fallback}`)
+    report(`${name}=${raw} is not a positive whole number of milliseconds; ${fallback === undefined ? 'keeping the default' : `using ${fallback}`}`)
     return fallback
   }
+  const connectTimeoutMs = read('DSH_HTTP_CONNECT_TIMEOUT_MS', defaults.connectTimeoutMs)
+  const keepAliveTimeoutMs = read('DSH_HTTP_KEEP_ALIVE_TIMEOUT_MS', defaults.keepAliveTimeoutMs)
   return {
-    connectTimeoutMs: read('DSH_HTTP_CONNECT_TIMEOUT_MS', OUTBOUND_TRANSPORT_DEFAULTS.connectTimeoutMs),
-    keepAliveTimeoutMs: read('DSH_HTTP_KEEP_ALIVE_TIMEOUT_MS', OUTBOUND_TRANSPORT_DEFAULTS.keepAliveTimeoutMs),
+    ...connectTimeoutMs === undefined ? {} : { connectTimeoutMs },
+    ...keepAliveTimeoutMs === undefined ? {} : { keepAliveTimeoutMs },
   }
 }
 
@@ -294,6 +298,8 @@ export interface RunProfileOptions {
   packageManager?: ProfileContext['packageManager']
   /** Grace allowed for application teardown before forced exit; the launcher default is 5 seconds. */
   shutdownTimeoutMs?: number
+  /** This application's outbound connect and keep-alive times; absent uses {@link OUTBOUND_TRANSPORT_DEFAULTS}. */
+  outboundTransport?: DispatcherOptions
 }
 
 /**
@@ -325,7 +331,7 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
   const disposeProxy = await installProxyFromEnvironment(
     options.environment,
     reportTransport,
-    outboundTransportOptions(options.environment, reportTransport),
+    outboundTransportOptions(options.environment, reportTransport, options.outboundTransport),
   )
 
   const app: { current?: Context } = {}
