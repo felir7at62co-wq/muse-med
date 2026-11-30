@@ -13,6 +13,7 @@ import { install as installTurns } from '../src/host/turns.js'
 import { install as installParts } from '../src/host/parts.js'
 import { HANDOFF_ACK, SOURCE_KIND } from '../src/host/constants.js'
 import { estimateTokens } from '../src/host/text.js'
+import { readQuote } from '../src/host/quote.js'
 
 let rt
 
@@ -155,6 +156,46 @@ test('message_bot steers by default; on an idle Bot it opens the next turn', asy
   const busy = await tool('message_bot', { to: 'Writer', message: 'watch out' }, 'a')
   assert.equal(busy, 'Delivered to Writer while it is working: it reads your message at its next step and answers once that work is done. Its reply will arrive later as a new message; do not wait for it. Writer now: working in its own chat for less than a minute, for the user; not read yet: 1 from Chief.')
   assert.deepEqual(agents.get('b').calls.map(([kind]) => kind), ['steer', 'steer'])
+})
+
+// Feedback d5a01694: a Bot retold a file's 「看不出」 as 「没有」 to another Bot. A quote goes word for word.
+test('message_bot quotes lines of a file word for word, and sends nothing when the quote does not hold', async (t) => {
+  const { agents, tool, stop } = await start(team())
+  t.after(stop)
+  const folder = mkdtempSync(join(tmpdir(), 'ds-bot-quote-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  mkdirSync(join(folder, 'notes'), { recursive: true })
+  const file = join(folder, 'notes', 'check.md')
+  writeFileSync(file, 'line one\r\n第2集：画面里看不出他拿了刀\nthree ``` fence\nfour\n')
+  const sent = await tool('message_bot', { to: 'Writer', message: 'What the check says:', quote: { path: file, start_line: 2, end_line: 3, contains: '看不出' } }, 'a')
+  assert.match(sent, /^Delivered to Writer/)
+  const text = textOf(agents.get('b').calls[0][1].content)
+  const fence = '`'.repeat(4)
+  const expected = 'What the check says:\n\nQuoted word for word from ' + join(folder, 'notes', 'check.md') + ', lines 2–3, as the file read when this was sent:\n'
+    + fence + '\n第2集：画面里看不出他拿了刀\nthree ' + '`'.repeat(3) + ' fence\n' + fence
+  assert.ok(text.endsWith(expected), text)
+
+  const refused = async (quote, pattern) => {
+    await assert.rejects(tool('message_bot', { to: 'Writer', message: 'x', quote }, 'a'), pattern)
+  }
+  await refused({ path: file, start_line: 2, contains: '没有' }, /^Error: Not sent: lines 2–2 of .*check\.md do not contain "没有"\./)
+  await refused({ path: file, start_line: 4, end_line: 9 }, /^Error: Not sent: .*check\.md has 4 lines, so lines 4–9 are not all there\./)
+  await refused({ path: join(folder, 'notes', 'missing.md'), start_line: 1 }, /^Error: Not sent: .*missing\.md cannot be read \(ENOENT\)/)
+  await refused({ path: file, start_line: 0 }, /^Error: Not sent: quote\.start_line must be a line number from 1/)
+  await refused({ path: file, start_line: 3, end_line: 2 }, /quote\.end_line, when given, no smaller than it/)
+  await refused({ path: '', start_line: 1 }, /^Error: Not sent: quote\.path names no file\./)
+  await refused({ path: file, start_line: 1, end_line: 201 }, /at most 200 lines/)
+  // Nothing went out for any refused quote.
+  assert.equal(agents.get('b').calls.length, 1)
+})
+
+test('a quote\'s relative path starts from the working folder, and a private Bot\'s file is not read', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'ds-bot-quote-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  writeFileSync(join(folder, 'a.txt'), 'only line')
+  assert.deepEqual(await readQuote({ path: 'a.txt', start_line: 1 }, { base: folder }), { text: `Quoted word for word from ${join(folder, 'a.txt')}, line 1, as the file read when this was sent:\n${'`'.repeat(3)}\nonly line\n${'`'.repeat(3)}` })
+  const closed = await readQuote({ path: 'a.txt', start_line: 1 }, { base: folder, closedTo: async path => (path === join(folder, 'a.txt') ? 'Editor is a private Bot.' : undefined) })
+  assert.deepEqual(closed, { error: 'Not sent: Editor is a private Bot.' })
 })
 
 test('message_bot when "queue" waits for the current work, and reply_to "user" always queues', async (t) => {

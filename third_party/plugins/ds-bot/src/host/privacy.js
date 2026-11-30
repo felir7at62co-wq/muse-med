@@ -368,5 +368,10 @@ export function install(rt) {
   // What the settings list shows. Session ids stay on the host.
   const archivesView = () => (state.privateArchives ?? []).map(({ id, name, workDir }) => ({ id, name, ...(workDir === undefined ? {} : { workDir }) }))
 
-  Object.assign(rt, { isPrivate, privateClash, checkPrivacyChange: checkChange, checkNoPrivate, releaseArchive, archivesView })
+  // Why Bot `self` may not read `path`, the way the file tools refuse it, or undefined (message_bot's quote).
+  const pathClosedTo = async (path, self, base) => {
+    const bot = await ownerOfPath(path, { self, base })
+    return bot ? closed(bot, 'files').message : undefined
+  }
+  Object.assign(rt, { isPrivate, privateClash, checkPrivacyChange: checkChange, checkNoPrivate, releaseArchive, archivesView, pathClosedTo })
 }

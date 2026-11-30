@@ -16,6 +16,7 @@ import { localTime, unquote } from './text.js'
 import { isOpenPart, ownChatSessions, taskModelOf } from './threads.js'
 import { mentionSpans } from '../shared/mentions.js'
 import { plainToolSchema } from './tool-schema.js'
+import { QUOTE_LINES_MAX, readQuote } from './quote.js'
 import { answerSender } from './turns.js'
 import { checkShownView, showViewDescription, showViewParameters } from 'deep-view/core'
 
@@ -338,6 +339,17 @@ export function install(rt) {
     parameters: {
       to: { type: 'string', required: true, description: 'Exact Bot name from list_bots' },
       message: { type: 'string', required: true, description: 'Self-contained message; the other Bot cannot see this conversation' },
+      quote: {
+        type: 'object',
+        additionalProperties: false,
+        description: `Lines of a file to send word for word after the message, read when it is sent, instead of retelling what the file says. Up to ${QUOTE_LINES_MAX} lines. If the file cannot be read, has fewer lines, or the lines lack contains, nothing is sent and the result says why.`,
+        properties: {
+          path: { type: 'string', required: true, description: 'The file; a relative path starts from your working folder' },
+          start_line: { type: 'integer', required: true, description: 'First line, counting from 1' },
+          end_line: { type: 'integer', description: 'Last line; default start_line' },
+          contains: { type: 'string', description: 'Words the quoted lines must contain, such as the phrase your message relies on' },
+        },
+      },
       reply_to: {
         type: 'string',
         enum: ['me', 'user'],
@@ -380,7 +392,8 @@ export function install(rt) {
       if (String(args.message ?? '').trim() === '') return 'Write a message to send.'
       const name = typeof args.request_id === 'string' ? args.request_id.trim() : ''
       if (name.length > NAME_MAX) return `The request_id is ${name.length} characters long; a request name is at most ${NAME_MAX}.`
-      const text = absoluteLinks(String(args.message), rt.sessionFolder?.(exec.agent?.session ?? exec.agent))
+      const base = rt.sessionFolder?.(exec.agent?.session ?? exec.agent)
+      let text = absoluteLinks(String(args.message), base)
       const room = rt.roomOf(rt.groupOwners.get(exec.agent?.id)?.roomId)
       const routing = rt.taskRouting
       const autoEnabled = routing?.autoEnabled === true
@@ -407,6 +420,7 @@ export function install(rt) {
         payload: {
           to: target.id,
           message: String(args.message ?? '').replace(/\r\n?/g, '\n').trim(),
+          ...(args.quote === undefined ? {} : { quote: args.quote }),
           reply_to: args.reply_to === 'user' ? 'user' : 'me',
           when: args.when === 'queue' ? 'queue' : 'now',
           ...(askedForRoute ? { task_difficulty: args.task_difficulty, task_model: args.task_model?.trim(), routing_reason: routingReason } : {}),
@@ -425,6 +439,13 @@ export function install(rt) {
       if (request !== undefined) {
         const seen = await rt.knownRequest(request)
         if (seen !== undefined) return answer(seen)
+      }
+      // The quoted lines are read before anything is sent, so a quote that does not hold sends nothing; a repeat of a
+      // named request returned its first receipt above, whatever the file says now.
+      if (args.quote !== undefined) {
+        const quoted = await readQuote(args.quote, { base, closedTo: path => rt.pathClosedTo?.(path, sender.id, base) })
+        if (quoted.error !== undefined) refuse(quoted.error)
+        text = `${text.trimEnd()}\n\n${quoted.text}`
       }
       if (room !== undefined) {
         const refusal = groupRefusal(room, sender, target)

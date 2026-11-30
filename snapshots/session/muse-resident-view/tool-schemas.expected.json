@@ -494,6 +494,33 @@
             "type": "string",
             "description": "Self-contained message; the other Bot cannot see this conversation"
           },
+          "quote": {
+            "type": "object",
+            "description": "Lines of a file to send word for word after the message, read when it is sent, instead of retelling what the file says. Up to 200 lines. If the file cannot be read, has fewer lines, or the lines lack contains, nothing is sent and the result says why.",
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "The file; a relative path starts from your working folder"
+              },
+              "start_line": {
+                "type": "integer",
+                "description": "First line, counting from 1"
+              },
+              "end_line": {
+                "type": "integer",
+                "description": "Last line; default start_line"
+              },
+              "contains": {
+                "type": "string",
+                "description": "Words the quoted lines must contain, such as the phrase your message relies on"
+              }
+            },
+            "required": [
+              "path",
+              "start_line"
+            ]
+          },
           "reply_to": {
             "type": "string",
             "description": "\"me\" (default): the reply comes back to you and the user does not see it. \"user\": the Bot answers the user in its own chat, where the user reads it, and nothing comes back to you. Use \"user\" whenever the user wants to hear from that Bot directly or asks Bots to say something in their own chats.",
