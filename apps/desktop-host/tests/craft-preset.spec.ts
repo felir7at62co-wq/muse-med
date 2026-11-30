@@ -219,6 +219,7 @@ it('gives the lean preset a data-first 换梗 skill and a refine skill that clea
   expect(retrope?.content).toMatch(/台词全部按新人物重写.*不沿用原句换几个词/su)
   // 2026-11-30 owner decisions: a self-made drama runs 800–1000 characters an episode and may re-split the original's episodes;
   // long series are outlined first, signature props are replaced, and the finished draft is measured against its base.
+  expect(retrope?.content).toMatch(/先去剧本库找底子：`muse_console_read` 的 `scripts.list`.*正版优先，转写版其次.*`muse_script_fetch`.*`parent` 照它返回的写/su)
   expect(retrope?.content).toMatch(/时间统一写北京时间，工具给的是世界时.*就加 8 小时/su)
   expect(retrope?.content).toMatch(/超过 10 集时先按看点表写《分集大纲》.*约 10 集一份分给子代理/su)
   expect(retrope?.content).toMatch(/做自制剧时每集 800–1000 个汉字，集界可以和原集不同/u)
