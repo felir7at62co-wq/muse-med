@@ -9,6 +9,7 @@ import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import { toPiContext } from '../src/context.ts'
 import { toPiReplayState } from '../src/replay.ts'
 import { mapStopReason, mapUsage, toStreamChunks } from '../src/stream.ts'
+import { connectionFailureCode } from '../src/adapter.ts'
 
 function usage(input = 0, output = 0, cacheRead = 0, cacheWrite = 0): Usage {
   return {
@@ -1063,5 +1064,24 @@ describe('toStreamChunks defensive branches', () => {
       { type: 'done', reason: 'stop', message: assistant() },
     )))
     expect(chunks[0]).toEqual({ type: 'tool-call-delta', index: 0, id: '', argumentsDelta: '{}' })
+  })
+})
+
+describe('connection failures before any response', () => {
+  it('classifies the SDK timeout text of a connection that never opened as TRANSPORT and names its code', () => {
+    expect(mapStopReason(assistant({ stopReason: 'error', errorMessage: 'Request timed out.' }), undefined,
+      { transportCode: 'UND_ERR_CONNECT_TIMEOUT' })).toEqual({
+      kind: 'error', failure: { message: 'Request timed out. [UND_ERR_CONNECT_TIMEOUT]', code: 'TRANSPORT' },
+    })
+    expect(mapStopReason(assistant({ stopReason: 'error', errorMessage: 'Request timed out.' })))
+      .toMatchObject({ kind: 'error', failure: { code: 'TIMEOUT', message: 'Request timed out.' } })
+  })
+
+  it('finds the connection code in a fetch error\'s cause chain', () => {
+    const connect = Object.assign(new Error('Connect Timeout Error'), { code: 'UND_ERR_CONNECT_TIMEOUT' })
+    expect(connectionFailureCode(new TypeError('fetch failed', { cause: connect }))).toBe('UND_ERR_CONNECT_TIMEOUT')
+    expect(connectionFailureCode(Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }))).toBe('ECONNREFUSED')
+    expect(connectionFailureCode(new TypeError('fetch failed'))).toBeUndefined()
+    expect(connectionFailureCode('not an error')).toBeUndefined()
   })
 })

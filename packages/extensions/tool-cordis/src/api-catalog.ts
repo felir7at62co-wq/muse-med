@@ -2277,6 +2277,20 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'jubianGenerationStatus',
+    summary: 'Reads where submitted 剧变 video packages stand from this plugin\'s generation watch records.',
+    description: 'Reads where submitted 剧变 video packages stand from this plugin\'s generation watch records.',
+    methods: [
+      {
+        signature: 'async read(query: GenerationStatusQuery, signal?: AbortSignal): Promise<GenerationStatusRead>',
+        description: 'Read the latest recorded state of each matching package. Only local records are read; nothing is locked or changed, and nothing is sent to 剧变. A package with no record, such as one never submitted, is not listed.',
+        parameters: [{ name: 'query', description: 'Which packages: a project folder, storyboard IDs, keys, or a combination.' }, { name: 'signal', description: 'Stops the read.' }],
+        returns: 'The matching packages, newest first, and how many records could not be read.',
+        throws: ['{TypeError} When the query names no filter or a malformed one.'],
+      },
+    ],
+  },
+  {
     key: 'jubianHistoricalVideoSource',
     summary: 'Read native history and a fresh download proved by the same ordinary Session.',
     description: 'Read native history and a fresh download proved by the same ordinary Session.',
@@ -8563,6 +8577,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'GenerateOptions',
     declaration: 'export interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {\n    onPayload?: (payload: unknown, route: {\n        provider: string;\n        model: string;\n    }, images?: readonly {\n        attachmentId: string;\n        variantId: string;\n        sha256: string;\n        bytes: number;\n        width: number;\n        height: number;\n        representation: \'base64\';\n    }[]) => unknown;\n    requireImageInput?: boolean;\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: RequestMessage[];\n    system?: string;\n    tools?: ToolSchema[];\n    toolHistory?: ToolHistory;\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    purpose?: Purpose;\n    responseFormat?: {\n        readonly type: \'json_object\';\n    };\n}',
+  },
+  {
+    name: 'GenerationPackState',
+    declaration: 'export type GenerationPackState = \'queued\' | \'generating\' | \'done\' | \'failed\' | \'unconfirmed\';',
+  },
+  {
+    name: 'GenerationPackStatus',
+    declaration: 'export interface GenerationPackStatus {\n    readonly key: string;\n    readonly storyboardId: number | null;\n    readonly taskId: number | null;\n    readonly state: GenerationPackState;\n    readonly updatedAt: number;\n    readonly reason?: string;\n}',
+  },
+  {
+    name: 'GenerationStatusQuery',
+    declaration: 'export interface GenerationStatusQuery {\n    readonly projectDir?: string;\n    readonly storyboardIds?: readonly number[];\n    readonly keys?: readonly string[];\n}',
+  },
+  {
+    name: 'GenerationStatusRead',
+    declaration: 'export interface GenerationStatusRead {\n    readonly packages: readonly GenerationPackStatus[];\n    readonly unreadable: number;\n}',
   },
   {
     name: 'GenerationWorkspaceHolder',

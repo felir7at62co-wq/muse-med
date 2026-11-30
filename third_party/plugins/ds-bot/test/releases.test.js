@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createRuntime } from '../index.js'
-import { episodeOf, episodeText, parseEpisodes, slipSigners } from '../src/host/releases.js'
+import { dramaOf, episodeOf, episodeText, parseEpisodes, sameDrama, slipSigners } from '../src/host/releases.js'
 import { fakeContext } from './fake-ctx.js'
 
 // Muse: transcription releases. Nothing here reaches a real gateway or desk.
@@ -130,7 +130,7 @@ test('warned, an unreleased start goes ahead and is recorded for the list', asyn
   const { run, check, stop } = await start({ mode: 'warn' })
   t.after(stop)
   const decision = await check('b', [9])
-  assert.deepEqual(decision, { go: true, releases: {} })
+  assert.deepEqual([decision.go, decision.releases], [true, {}])
   const listed = await run({ action: 'list', project: '.' }, 'b')
   assert.equal(listed.unreleased.length, 1)
   assert.equal(listed.unreleased[0].episodes, '9')
@@ -222,4 +222,73 @@ test('a row the store refuses as invalid says so with its reason, not that the c
   const { run, stop } = await start({ mode: 'enforce', store: 'service', service })
   t.after(stop)
   await assert.rejects(run({ action: 'grant', project: '.', episodes: '2' }, 'c'), /写入放行记录失败：管理台不收这一笔（unknown_field）/)
+})
+
+test('a folder is read as the drama it holds: its Hongguo id and its title', () => {
+  assert.deepEqual(dramaOf('/w/转写生产/妻子的三个闺蜜都离婚了-7710161887211883545'), { id: '7710161887211883545', title: '妻子的三个闺蜜都离婚了' })
+  assert.deepEqual(dramaOf('/home/bot/workspace/妻子的三个闺蜜都离婚了'), { id: undefined, title: '妻子的三个闺蜜都离婚了' })
+  assert.deepEqual(dramaOf('/w/《婚纱还在身上》_7700468605485337662/'), { id: '7700468605485337662', title: '婚纱还在身上' })
+  const a = dramaOf('/w/剧A-7710161887211883545'), b = dramaOf('/x/剧A'), c = dramaOf('/w/剧A-7700000000000000001')
+  assert.equal(sameDrama(a, b), true)
+  assert.equal(sameDrama(a, c), false, 'two series ids that differ are two dramas, whatever the title')
+  assert.equal(sameDrama(b, dramaOf('/x/剧B')), false)
+  assert.equal(sameDrama(dramaOf('/x/'), dramaOf('/y/')), false)
+})
+
+test('enforced, a grant on 转写生产/剧名-编号 lets a Bot working in home/bot/workspace/剧名 submit, and nothing else', async (t) => {
+  const { rt, run, exec, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  const root = mkdtempSync(join(tmpdir(), 'ds-bot-layouts-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const desk = join(root, '转写生产', '妻子的三个闺蜜都离婚了-7710161887211883545')
+  const workspace = join(root, 'home', 'bot', 'workspace', '妻子的三个闺蜜都离婚了')
+  const sameTitleOtherDrama = join(root, '转写生产', '妻子的三个闺蜜都离婚了-7700000000000000001')
+  for (const dir of [desk, workspace, sameTitleOtherDrama]) mkdirSync(join(dir, '原片'), { recursive: true })
+  const check = (project, n) => rt.transcribeRelease.checkTranscription({ exec: exec('b'), project, inputs: [join(project, '原片', `${String(n).padStart(4, '0')}.mp4`)] })
+  const granted = await run({ action: 'grant', project: desk, episodes: '1-50' }, 'c')
+  assert.equal(granted.state, 'done', JSON.stringify(granted))
+  assert.match(granted.covers, /7710161887211883545/)
+  for (const project of [desk, workspace]) {
+    const decision = await check(project, 7)
+    assert.equal(decision.go, true, project)
+    assert.deepEqual(Object.values(decision.releases), [granted.granted.id])
+  }
+  assert.equal((await check(workspace, 51)).go, false, 'episodes outside the grant stay refused')
+  assert.equal((await check(sameTitleOtherDrama, 7)).go, false, 'the same title under another series id is another drama')
+  // A grant made on the id-less folder covers the numbered one too.
+  const other = join(root, 'home', 'bot', 'workspace', '婚纱还在身上')
+  mkdirSync(join(other, '原片'), { recursive: true })
+  mkdirSync(join(root, '转写生产', '婚纱还在身上-7700468605485337662', '原片'), { recursive: true })
+  await run({ action: 'grant', project: other, episodes: '30' }, 'c')
+  assert.equal((await check(join(root, '转写生产', '婚纱还在身上-7700468605485337662'), 30)).go, true)
+  // list by either folder shows the same grants
+  const listed = await run({ action: 'list', project: workspace }, 'b')
+  assert.deepEqual(listed.in_force.map(row => row.id), [granted.granted.id])
+})
+
+test('a grant refuses a folder that does not exist and warns when it holds no source video', async (t) => {
+  const { run, drama, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  const missing = await run({ action: 'grant', project: join(drama, '..', '没有这部剧'), episodes: '1-5' }, 'c')
+  assert.equal(missing.state, 'refused')
+  assert.match(missing.reason, /没有这个目录/)
+  const bare = join(drama, '..', '空目录剧')
+  mkdirSync(bare)
+  const warned = await run({ action: 'grant', project: bare, episodes: '1-5' }, 'c')
+  assert.equal(warned.state, 'done')
+  assert.match(warned.warning, /没有 原片\//)
+  const moved = join(drama, '..', '挪走的剧')
+  mkdirSync(moved)
+  writeFileSync(join(moved, '原片-已移到TOS.json'), '{}')
+  assert.equal((await run({ action: 'grant', project: moved, episodes: '1-5' }, 'c')).warning, undefined)
+  assert.equal((await run({ action: 'grant', project: drama, episodes: '1-5' }, 'c')).warning, undefined)
+})
+
+test('warned, the submitting Bot is told in its result what went ahead without a release', async (t) => {
+  const { check, stop } = await start({ mode: 'warn' })
+  t.after(stop)
+  const decision = await check('b', [9])
+  assert.equal(decision.go, true)
+  assert.match(decision.notice, /《迷雾迷饺》第 9 集没有转写放行/)
+  assert.match(decision.notice, /现在是提醒档：这次照常提交了/)
 })

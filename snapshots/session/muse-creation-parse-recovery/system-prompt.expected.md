@@ -744,6 +744,8 @@ interface ToolOutputMap {
     /** 服务端建议等待的秒数；等待后沿用原收据。 */
     retry_after_seconds?: number;
     polling_note?: string;
+    /** 这次提交里有集没有转写放行、照常提交了（放行只提醒不拦）：先告诉安排工作的人，请有放行权的人补放行；改成拦截后，这样的提交会被拒绝。 */
+    release_notice?: string;
     progress?: {
       completed_parts: number;
       total_parts: number;
@@ -817,6 +819,8 @@ interface ToolOutputMap {
       /** 服务端建议等待的秒数；等待后沿用原收据。 */
       retry_after_seconds?: number;
       polling_note?: string;
+      /** 这次提交里有集没有转写放行、照常提交了（放行只提醒不拦）：先告诉安排工作的人，请有放行权的人补放行；改成拦截后，这样的提交会被拒绝。 */
+      release_notice?: string;
       progress?: {
         completed_parts: number;
         total_parts: number;
@@ -850,6 +854,8 @@ interface ToolOutputMap {
     /** 本次未处理的输入；处理停止原因后，把同一 inputs 原样再次 start 即可继续。 */
     not_started?: string[];
     polling_note?: string;
+    /** 这次提交里有集没有转写放行、照常提交了（放行只提醒不拦）：先告诉安排工作的人，请有放行权的人补放行；改成拦截后，这样的提交会被拒绝。 */
+    release_notice?: string;
   } | {
     refreshed: number;
     /** 与 receipts 同序；每条是本次实时查询得到的状态，或该条自己的查询错误。 */

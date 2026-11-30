@@ -7,6 +7,11 @@
 // with it `off` the `transcribe_release` tool is not offered at all. The person typing in Muse may always release; so may the
 // Bots on the owner's list, which starts as the Main Bots and the Bots that signed the team's own release slips.
 //
+// A release names a drama by its folder, and the folder is read as the drama it holds (`dramaOf`): the 19-digit Hongguo
+// series id in its name when there is one, and its title. A grant covers every folder of the same drama, so a team that
+// works one drama in `转写生产/剧名-编号` and in another Bot's `workspace/剧名` needs one release, not one per folder.
+// Under `warn` the submitting Bot is told, in its tool result, which episodes went ahead without a release.
+//
 // Where the record lives is a store with two operations, `list()` (every row, in the order appended) and
 // `append(row)` (keeps one row and answers the row as kept, which may carry the store's own `id` and `at`). The Host
 // config `transcribeReleaseStore` chooses it: `file` (the default) keeps the rows in the file above; `service` uses the
@@ -96,6 +101,29 @@ export function episodeOf(file) {
  */
 export function slipSigners(text) {
   return [...new Set([...String(text).matchAll(SIGNER)].map(match => match[1]))]
+}
+
+const HONGGUO_ID = /(?<!\d)(\d{19})(?!\d)/u
+/**
+ * The drama a folder holds, read from its name: the Hongguo series id in it, and the title without that id.
+ * @param {string} path A drama folder.
+ * @returns {{id: string|undefined, title: string}} `id` when the name carries a 19-digit series id.
+ */
+export function dramaOf(path) {
+  const name = basename(String(path)).normalize('NFKC').trim()
+  const id = HONGGUO_ID.exec(name)?.[1]
+  const title = (id === undefined ? name : name.replace(id, '')).replace(/[《》\s]/gu, '').replace(/^[-_.]+|[-_.]+$/gu, '')
+  return { id, title }
+}
+/**
+ * Whether two folders hold the same drama: the same series id when both carry one, otherwise the same title.
+ * @param {{id: string|undefined, title: string}} a One drama.
+ * @param {{id: string|undefined, title: string}} b The other.
+ * @returns {boolean} True for the same drama.
+ */
+export function sameDrama(a, b) {
+  if (a.id !== undefined && b.id !== undefined) return a.id === b.id
+  return a.title !== '' && a.title === b.title
 }
 
 const covers = (episodes, number) => episodes === 'all' || (number !== undefined && episodes.some(([from, to]) => number >= from && number <= to))
@@ -282,8 +310,9 @@ export function install(rt) {
   /**
    * Decide one `audio_transcribe start`.
    * @param {{exec: object, project: string, inputs: string[]}} request The call, its drama folder and media files.
-   * @returns {Promise<{go: true, releases: Record<string, string>} | {go: false, reason: string}>} The release each input
-   *   goes ahead under (`owner` for the person's own turn), or why the call is refused.
+   * @returns {Promise<{go: true, releases: Record<string, string>, notice?: string} | {go: false, reason: string}>} The
+   *   release each input goes ahead under (`owner` for the person's own turn) and, under `warn`, what went ahead without
+   *   one; or why the call is refused.
    */
   async function checkTranscription({ exec, project, inputs }) {
     if (mode() === 'off') return { go: true, releases: {} }
@@ -291,10 +320,11 @@ export function install(rt) {
     const botId = await callerOf(exec)
     if (botId === undefined) return { go: true, releases: {} }
     const root = await realOf(project)
+    const drama = dramaOf(root)
     const rows = await records()
     const at = now()
     const { live, revoked, waiting } = standing(rows, at)
-    const mine = row => row.scope === 'transcribe' && row.project === root
+    const mine = row => row.scope === 'transcribe' && typeof row.project === 'string' && (row.project === root || sameDrama(dramaOf(row.project), drama))
     const releases = {}, missing = []
     for (const input of inputs) {
       const number = episodeOf(input)
@@ -303,7 +333,7 @@ export function install(rt) {
       else releases[input] = grant.id
     }
     if (missing.length === 0) return { go: true, releases }
-    const name = basename(root)
+    const name = drama.title || basename(root)
     const numbers = missing.map(item => item.number).filter(number => number !== undefined)
     const unnamed = missing.filter(item => item.number === undefined).map(item => basename(item.input))
     const which = [numbers.length > 0 && `第 ${episodeText(numbers)} 集`, unnamed.length > 0 && `${unnamed.join('、')}（文件名里没有集号）`].filter(Boolean).join('和')
@@ -321,7 +351,7 @@ export function install(rt) {
     if (mode() === 'warn') {
       await append({ id: `u-${randomUUID().slice(0, 8)}`, at: beijing(at), action: 'unreleased', scope: 'transcribe', project: root, name,
         episodes: episodeText(numbers), by: { kind: 'bot', botId, name: botName(botId) }, session: exec.agent?.id, note: reason })
-      return { go: true, releases }
+      return { go: true, releases, notice: `${reason}现在是提醒档：这次照常提交了，已记为未放行；改成拦截档后，这样的提交会被拒绝。` }
     }
     return { go: false, reason }
   }
@@ -406,7 +436,9 @@ export function install(rt) {
       if (args.action === 'list') {
         const rows = await records()
         const root = args.project === undefined ? undefined : await projectOf(exec, args.project)
-        const relevant = rows.filter(row => root === undefined || row.project === root)
+        const drama = root === undefined ? undefined : dramaOf(root)
+        const relevant = rows.filter(row => drama === undefined
+          || typeof row.project === 'string' && (row.project === root || sameDrama(dramaOf(row.project), drama)))
         const { live, revoked, waiting } = standing(relevant, at)
         return JSON.stringify({ state: 'done', mode: mode(), in_force: live.map(shown), not_yet: waiting.map(shown),
           revoked: relevant.filter(row => row.action === 'revoke').slice(-LIST_MAX).map(shown),
@@ -445,8 +477,17 @@ export function install(rt) {
       try { episodes = parseEpisodes(args.episodes) }
       catch (error) { return JSON.stringify({ state: 'refused', reason: error.message }) }
       const project = await projectOf(exec, args.project)
-      const row = await append({ ...common, project, name: basename(project), episodes })
-      return JSON.stringify({ state: 'done', granted: shown(row), mode: mode() })
+      const folder = await stat(project).catch(() => undefined)
+      if (folder?.isDirectory() !== true) {
+        return JSON.stringify({ state: 'refused', reason: `没有这个目录：${project}。project 填提交转写时 audio_transcribe 用的那个剧目录。` })
+      }
+      const drama = dramaOf(project)
+      const hasSource = await stat(join(project, '原片')).then(entry => entry.isDirectory(), () => false)
+        || await stat(join(project, '原片-已移到TOS.json')).then(entry => entry.isFile(), () => false)
+      const row = await append({ ...common, project, name: drama.title || basename(project), ...(drama.id === undefined ? {} : { workId: `hongguo:${drama.id}` }), episodes })
+      return JSON.stringify({ state: 'done', granted: shown(row), mode: mode(),
+        covers: drama.id === undefined ? `所有剧名为「${drama.title}」的剧目录` : `红果编号 ${drama.id} 的剧目录，以及没有写编号、剧名为「${drama.title}」的剧目录`,
+        ...(hasSource ? {} : { warning: '这个目录里没有 原片/，也没有挪到 TOS 的记录；确认它就是提交转写的那个剧目录。' }) })
     },
   }))
 }

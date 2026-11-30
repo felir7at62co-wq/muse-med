@@ -30,8 +30,10 @@ function readiness(root: string, receiptFile: string): { ready: Promise<Record<s
     if (published !== undefined && rows.some(row => row['phase'] === 'model-ready')) ready.resolve(published)
   }
   const watcher = watch(root, observe)
+  // A single directory event can be lost on macOS under load, so a short poll backs it up.
+  const poll = setInterval(observe, 25)
   observe()
-  return { ready: ready.promise, close(): void { clearTimeout(deadline); watcher.close() } }
+  return { ready: ready.promise, close(): void { clearTimeout(deadline); clearInterval(poll); watcher.close() } }
 }
 
 /** Read complete plain JSONL generation files produced by this isolated SDK profile. */

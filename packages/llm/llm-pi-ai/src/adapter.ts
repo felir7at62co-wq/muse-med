@@ -348,6 +348,22 @@ function providerAuthReason(headers: Headers): ProviderAuthReason | undefined {
   return value === 'upstream' || value === 'missing' || value === 'session' ? value : undefined
 }
 
+/**
+ * The code of a connection failure anywhere in a fetch error's cause chain, such as undici's
+ * `UND_ERR_CONNECT_TIMEOUT` or Node's `ECONNREFUSED`.
+ * @param error - The value `fetch` rejected with.
+ * @returns The first upper-snake code found within eight causes, or undefined.
+ */
+export function connectionFailureCode(error: unknown): string | undefined {
+  let current: unknown = error
+  for (let depth = 0; depth < 8 && current instanceof Error; depth++) {
+    const code: unknown = Reflect.get(current, 'code')
+    if (typeof code === 'string' && /^(?:UND_ERR_[A-Z_]+|E[A-Z]+)$/u.test(code)) return code
+    current = current.cause
+  }
+  return undefined
+}
+
 /** Select the structured response facts allowed to outlive the SDK request. */
 function providerResponseFacts(response: Response): ProviderResponseFacts {
   const retryAfter = providerRetryAfterMs(response.headers)
@@ -613,7 +629,14 @@ export class PiAiAdapter extends LlmAdapter {
     }
     let responseFacts: ProviderResponseFacts | undefined
     const captureResponse: typeof globalThis.fetch = async (input, init) => {
-      const response = await globalThis.fetch(input, init)
+      let response: Response
+      try { response = await globalThis.fetch(input, init) }
+      catch (error) {
+        // The SDK keeps only this error's message; its cause names the connection failure.
+        const transportCode = connectionFailureCode(error)
+        if (transportCode !== undefined) responseFacts = { transportCode }
+        throw error
+      }
       responseFacts = providerResponseFacts(response)
       return model.api === 'openai-completions' ? completeCompletionsResponse(response) : response
     }
@@ -711,9 +734,10 @@ export class PiAiAdapter extends LlmAdapter {
       }
     } catch (error: unknown) {
       if (timeoutOf(watchdog.signal, 'LLM_STREAM_IDLE_TIMEOUT') !== undefined) {
+        const { transportCode: _transportCode, ...facts } = responseFacts ?? {}
         const timeout = new LlmError(`pi-ai stream idle timeout after ${streamIdleTimeoutMs}ms`, 'TIMEOUT', {
           cause: error,
-          ...responseFacts,
+          ...facts,
         })
         this.observeProviderFailure(options, timeout.failure)
         throw timeout

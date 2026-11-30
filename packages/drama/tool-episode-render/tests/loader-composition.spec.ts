@@ -27,7 +27,7 @@ import * as AudioPreflight from '../src/content-listening-preflight.ts'
 import * as ListeningAudio from '../src/content-listening-audio.ts'
 import { cleanup, decodeHandler, framemd5Line, placeholderHandler, probeHandler, probeJson, renderedPictureProbe, runContext,
   seekHandler, shippedEndingAsset, stubChannel, tempProject, writePlaceholder } from './harness.ts'
-import { parseShotScriptVoice } from '@deepseek-ai/dsh-tool-shot-script'
+import { parseShotScriptVoice } from '@deepseek-ai/dsh-tool-shot-script/voice-script'
 
 /** Load the real renderer contribution through a private test-only Cordis config. */
 async function loadRenderer(ctx: Context, root: string, agentConfig: Pick<Render.Config,

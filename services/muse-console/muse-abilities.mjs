@@ -213,7 +213,10 @@ export function abilitiesFor(reach){
    +'C 线换梗：剧本库里能当底子的正版和转写，带原剧累计消耗和热度，30 天内换过的不列。每行带剧本库有没有这部（`base`）、'
    +'有没有人已经开工（`taken`）。每行还有受众：`audience_segment`（受众本身的文字，比如「熟龄女性·家庭婚姻」，或 `segments.undecided` 的「未定」；常用受众在 `segments.groups`，主力的 main 为 true）、'
    +'`audience_source`（system 系统猜的，person 人或 Muse 在剧本库里写的）、`audience_evidence`（每条 kind、value、source、observedAt）、'
-   +'`form` 和 `form_note`（真人、AI 仿真人、漫剧；漫剧带「收藏虚高」）、`spend_split`（各渠道消耗占比；现在都是 null，`spend_split_note` 写「消耗数据里没有」）。'
+   +'`form` 和 `form_note`（真人、AI 仿真人、漫剧；漫剧带「收藏虚高」）、'
+   +'A 线还带数据站的主编选题标记 `marks`（旧评估没有，是 null）：`genre` 剧种（真人、漫剧、AI，A 线按剧种分开、每个剧种按 `score` 从高到低排，不跨剧种比分）、'
+   +'`isNew` 14 天内新上、`douyinGain` 抖音最近一天日增、`douyinOverLine` 日增过百万、`douyinRising` 连涨三天、`collectionAdjusted` 漫剧打五折后的收藏、'
+   +'`modern` 现代题材（年代算现代，null 是判断不出）、`line` 为 B 的是确认的番茄 IP，排在 A 线最后，转 B 线；`dramaGenre` 是这一行归到的剧种。`spend_split`（各渠道消耗占比；现在都是 null，`spend_split_note` 写「消耗数据里没有」）。'
    +'`gaps` 写哪样数据今天没拿到（hits、books、spend、douyin、station），没拿到的那一栏是 null，不是 0。只读；开工由组长在页面上点。',
   args:{day:'YYYY-MM-DD，这天或之前最近的一份；不填是最新的',line:'A、B、C 之一；不填三条都给'}}));
  add(twinRead('tasks/history',{name:'tasks.history',title:'任务表：改动记录',

@@ -18,11 +18,15 @@ export function apply(ctx, config) {
   const modelReady = () => {
     if (ready || !published || !existsSync(config.readyFile)) return
     ready = true
+    clearInterval(poll)
     receipt('model-ready')
     process.stderr.write('SHUTDOWN_MODEL_READY\n')
   }
   const watcher = watch(dirname(config.readyFile), modelReady)
-  ctx.effect(() => () => { watcher.close() })
+  // A single directory event can be lost on macOS while other watchers start, so a short poll backs it up.
+  const poll = setInterval(modelReady, 25)
+  poll.unref()
+  ctx.effect(() => () => { watcher.close(); clearInterval(poll) })
   const replay = installLlmReplay(ctx, {
     file: config.replayFile,
     overrideFile: config.overrideFile,

@@ -10,7 +10,7 @@
  */
 
 import { access, lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
-import { unwatchFile, watchFile, type Stats } from 'node:fs'
+import { unwatchFile, watch, watchFile, type Stats } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import chokidar from 'chokidar'
@@ -70,8 +70,13 @@ export interface Config {
   customSkillDirs?: string[]
   /** Whether host-local skill roots are watched for catalog changes. */
   watch?: boolean
-  /** Whether Chokidar uses polling instead of native filesystem events. */
+  /** Whether Chokidar uses polling instead of native filesystem events; polling always watches through Chokidar. */
   watchUsePolling?: boolean
+  /**
+   * How an existing root is watched: `chokidar` opens one handle per root and per direct entry, `recursive` opens one
+   * native recursive handle per root, and `auto` (default) picks `recursive` on macOS and `chokidar` elsewhere.
+   */
+  watchStrategy?: WatchStrategy
   /** Milliseconds a changed skill entry must remain stable before it is observed. */
   watchStabilityThresholdMs?: number
   /** Milliseconds between Chokidar stability or polling probes. */
@@ -100,6 +105,7 @@ export const Config: Schema<Config> = z.object({
   customSkillDirs: z.array(z.string()).default([]),
   watch: z.boolean().default(true),
   watchUsePolling: z.boolean().default(false),
+  watchStrategy: z.union([z.const('auto'), z.const('chokidar'), z.const('recursive')]).default('auto'),
   watchStabilityThresholdMs: z.number().default(DEFAULT_WATCH_STABILITY_THRESHOLD_MS),
   watchPollIntervalMs: z.number().default(DEFAULT_WATCH_POLL_INTERVAL_MS),
   watchMaxProjects: z.number().default(DEFAULT_WATCH_MAX_PROJECTS),
@@ -143,9 +149,16 @@ interface LocalLocator {
   directory: string
 }
 
+/**
+ * How existing skill roots are watched. Closing a macOS watch handle rebuilds the process's shared FSEvents stream,
+ * so closing one handle per skill directory costs time that grows with the square of the directory count.
+ */
+export type WatchStrategy = 'auto' | 'chokidar' | 'recursive'
+
 interface ResolvedWatchConfig {
   enabled: boolean
   usePolling: boolean
+  recursive: boolean
   stabilityThresholdMs: number
   pollIntervalMs: number
   maxProjects: number
@@ -511,7 +524,7 @@ class SkillWatchManager {
       const mode = await resolveRootWatchMode(state.root.path, this.config.followSymlinks)
       const watcher = mode.kind === 'ancestor'
         ? this.openAncestorWatcher(state, mode)
-        : await this.openRootWatcher(state, mode)
+        : await this.openExistingRootWatcher(state, mode)
       const current = await resolveRootWatchMode(state.root.path, this.config.followSymlinks)
       /* v8 ignore else -- A host path transition between the two probes is timing-dependent. */
       if (sameWatchMode(mode, current)) return watcher
@@ -555,6 +568,70 @@ class SkillWatchManager {
     this.queueInvalidation()
     state.unhealthy = true
     this.scheduleRewatch(state)
+  }
+
+  private async openExistingRootWatcher(
+    state: RootWatchState,
+    mode: Extract<RootWatchMode, { kind: 'root' }>,
+  ): Promise<WatchHandle> {
+    // A native recursive watch does not follow linked entries, so a root with one keeps Chokidar.
+    if (this.config.recursive && !(this.config.followSymlinks && await hasLinkedEntry(mode.anchor))) {
+      return this.openRecursiveWatcher(state, mode)
+    }
+    return this.openRootWatcher(state, mode)
+  }
+
+  private openRecursiveWatcher(state: RootWatchState, mode: Extract<RootWatchMode, { kind: 'root' }>): WatchHandle {
+    const pending = new Map<string, NodeJS.Timeout>()
+    let closed = false
+    const watcher = watch(mode.anchor, { recursive: true, persistent: true, encoding: 'utf8' }, (_event, filename) => {
+      if (closed) return
+      const target = resolve(mode.anchor, filename ?? '')
+      clearTimeout(pending.get(target))
+      // Waiting for the path to stay quiet stands in for Chokidar's write-settle window.
+      pending.set(target, setTimeout(() => {
+        pending.delete(target)
+        void this.handleRecursiveEvent(state, mode, target, () => closed)
+      }, this.config.stabilityThresholdMs))
+    })
+    watcher.on('error', (error) => {
+      if (!closed) this.handleWatcherError(state, error)
+    })
+    return {
+      mode,
+      close() {
+        closed = true
+        for (const timer of pending.values()) clearTimeout(timer)
+        pending.clear()
+        watcher.close()
+      },
+    }
+  }
+
+  private async handleRecursiveEvent(
+    state: RootWatchState,
+    mode: Extract<RootWatchMode, { kind: 'root' }>,
+    target: string,
+    closed: () => boolean,
+  ): Promise<void> {
+    let observed: RecursiveWatchObservation
+    try {
+      observed = await observeRecursiveTarget(mode.anchor, target, this.config.followSymlinks)
+    } catch (error) {
+      /* v8 ignore start -- Non-absence stat failures need a platform permission or I/O fault. */
+      if (!closed()) this.handleWatcherError(state, error)
+      return
+      /* v8 ignore stop */
+    }
+    if (closed()) return
+    if (observed === 'linked') {
+      // A newly linked entry needs Chokidar to follow it.
+      state.unhealthy = true
+      this.queueInvalidation()
+      this.scheduleRewatch(state)
+      return
+    }
+    this.handleWatchEvent(state, mode, observed.event, observed.path)
   }
 
   private async openRootWatcher(state: RootWatchState, mode: Extract<RootWatchMode, { kind: 'root' }>): Promise<WatchHandle> {
@@ -701,9 +778,12 @@ function resolveWatchConfig(config: Config): ResolvedWatchConfig {
   assertPositiveInteger('watchStabilityThresholdMs', stabilityThresholdMs)
   assertPositiveInteger('watchPollIntervalMs', pollIntervalMs)
   assertPositiveInteger('watchMaxProjects', maxProjects)
+  const usePolling = config.watchUsePolling ?? false
+  const strategy = config.watchStrategy ?? 'auto'
   return {
     enabled: config.watch ?? true,
-    usePolling: config.watchUsePolling ?? false,
+    usePolling,
+    recursive: !usePolling && (strategy === 'recursive' || (strategy === 'auto' && process.platform === 'darwin')),
     stabilityThresholdMs,
     pollIntervalMs,
     maxProjects,
@@ -737,6 +817,31 @@ async function resolveRootWatchMode(root: string, followSymlinks: boolean): Prom
     if (parent === candidate) return { kind: 'ancestor', anchor: candidate, nextPath: root }
     candidate = parent
   }
+}
+
+type RecursiveWatchObservation = { event: SkillWatchEvent; path: string } | 'linked'
+
+/** Whether a direct entry of a watched root is a symbolic link. */
+async function hasLinkedEntry(anchor: string): Promise<boolean> {
+  return (await readdir(anchor, { withFileTypes: true })).some(entry => entry.isSymbolicLink())
+}
+
+/**
+ * Name the Chokidar-equivalent event for a path a native recursive watch reported: what exists now, or what was
+ * removed. A removed direct entry may have been a file or a directory, and both are relevant at that depth.
+ */
+async function observeRecursiveTarget(anchor: string, target: string, followSymlinks: boolean): Promise<RecursiveWatchObservation> {
+  const depth = containedSegments(anchor, target)?.length
+  let info: Stats
+  try {
+    info = await lstat(target)
+  } catch (error) {
+    if (!isAbsentPathError(error)) throw error
+    if (!await pathExistsInNode(anchor)) return { event: 'unlinkDir', path: anchor }
+    return { event: depth === 1 ? 'unlinkDir' : 'unlink', path: target }
+  }
+  if (followSymlinks && depth === 1 && info.isSymbolicLink()) return 'linked'
+  return { event: info.isDirectory() ? 'addDir' : 'change', path: target }
 }
 
 function sameWatchMode(left: RootWatchMode, right: RootWatchMode): boolean {

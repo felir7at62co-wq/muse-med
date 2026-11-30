@@ -33,6 +33,13 @@ import { installOperationDiagnostics } from './operation-diagnostics.ts'
 import { desktopDownloadEnvironment } from './download-runtime.ts'
 import { installDesktopDouyinBrowser } from './douyin-browser.ts'
 import { DESKTOP_HOST_PROTOCOL_VERSION, DESKTOP_HOST_SHUTDOWN_GRACE_MS } from './host-protocol.ts'
+
+/**
+ * Outbound times for the long-running Desktop Host: 30 seconds to open a connection to a remote model server, and
+ * idle connections kept 60 seconds because agent requests often come more than undici's own 4 seconds apart.
+ * `DSH_HTTP_CONNECT_TIMEOUT_MS` and `DSH_HTTP_KEEP_ALIVE_TIMEOUT_MS` override either.
+ */
+const DESKTOP_OUTBOUND_TRANSPORT = { connectTimeoutMs: 30_000, keepAliveTimeoutMs: 60_000 } as const
 import { workspaceStorageLayer } from './workspace-storage-composition.ts'
 import { generationLoopLayer } from './generation-loop-composition.ts'
 
@@ -174,6 +181,7 @@ async function main(): Promise<void> {
     environment: loadLayeredEnv('muse-med'),
     profile: 'desktop',
     shutdownTimeoutMs: DESKTOP_HOST_SHUTDOWN_GRACE_MS,
+    outboundTransport: DESKTOP_OUTBOUND_TRANSPORT,
     resolvedProfile: { profile, installAnchor, moduleOverrides },
     patchFiles: [overlayPath],
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],

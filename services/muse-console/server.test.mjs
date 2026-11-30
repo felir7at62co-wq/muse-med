@@ -317,6 +317,24 @@ test('嵌入版: ?embed=card drops the sidebar and keeps doing so through a sess
  }finally{await app.close();}
 });
 
+test('the 候选 view shows A 线 by 剧种 with the station\'s marks when it has them',async()=>{
+ const app=await serve();
+ try{
+  const day=new Date(Date.now()+8*3_600_000).toISOString().slice(0,10);
+  const marks=(genre,extra={})=>({line:'A',genre,isNew:false,firstSeenAt:null,douyinGain:null,douyinOverLine:false,douyinRising:false,collectionAdjusted:null,modern:null,score:1,...extra});
+  saveCandidates(app.state,{day,gaps:[],now:Date.now(),rows:[
+   {line:'A',key:'A:1',title:'真人剧',data:{workId:'1',qualified:true,unmet:[],fanqieIp:'none',collection:100,dramaGenre:'真人',audience_segment:'熟龄女性·家庭婚姻',audience_source:'system',marks:marks('真人',{isNew:true,douyinOverLine:true,douyinGain:1_500_000,modern:true,score:11})}},
+   {line:'A',key:'A:2',title:'漫剧剧',data:{workId:'2',qualified:true,unmet:[],fanqieIp:'none',collection:2000,dramaGenre:'漫剧',form:'漫剧',marks:marks('漫剧',{collectionAdjusted:1000})}},
+   {line:'A',key:'A:3',title:'番茄改编',data:{workId:'3',qualified:true,unmet:[],fanqieIp:'confirmed',collection:10,dramaGenre:'真人',marks:marks('真人',{line:'B'})}}]});
+  const page=await (await app.get('own','/console/tasks?view=candidates')).text();
+  const order=[...page.matchAll(/<div class="cdg"><b>([^<]+)<\/b>/g)].map(match=>match[1]);
+  assert.deepEqual(order,['真人','漫剧','转 B 线（番茄 IP）']);
+  assert.match(page,/<span class="tg c-teal">熟龄女性·家庭婚姻<\/span><span class="tg c-green">新剧<\/span><span class="tg c-red">日增过百万<\/span><span class="tg c-gray">现代<\/span><span class="note" title="只在同一剧种里比">分 11<\/span>/);
+  assert.match(page,/<small>抖音<\/small><b>—<\/b><small class="up">\+150万<\/small>/);
+  assert.match(page,/<small>收藏<\/small><b>1,000<\/b><small title="原收藏 2,000">打五折<\/small>/);
+ }finally{await app.close();}
+});
+
 test('the 候选 view lists the day\'s candidates by line; a lead starts one into a task row once; only managers rebuild',async()=>{
  const app=await serve();
  try{

@@ -519,6 +519,10 @@ pin the gpt-image-2 row (short-drama settings page, else imagePlatformId / image
 
 插件加载后，Host 服务 `jubianAssetSync`（`src/asset-sync.ts`）让别的 Host 插件把本地短剧项目里的一张图片放进这部剧的剧变素材库；`@deepseek-ai/dsh-muse-account` 里 Muse 的资产卡用它存用户选定的版本。`upload` 从项目的 `project_config.json` 读 `jubian_script_id`，没有时回答 `no-project`，拒绝项目外的文件，并按 `jubian_asset` `upload_reference` 完全相同的方式把图片作为参考图上传（免费；尺寸对齐被拒时以 `refused` 带回提示）。`register` 把上传地址按资产类型 1（角色）、2（场景）或 3（道具）登记，走与 `jubian_asset` `register` 相同的账本、幂等 key、回执和回读，并执行 `assetNameMaxChars`。两步都不生成内容、不花钱，所以都不询问；剧变没有海报类型，海报不提供。
 
+### 剪辑卡的生成状态服务
+
+插件加载后，Host 服务 `jubianGenerationStatus`（`src/generation-status.ts`，类 `JubianGenerationStatus`）告诉别的 Host 插件每个已提交的视频包走到哪一步；Muse 的剪辑卡读它，不自己打开生成观察记录。`read({ projectDir, storyboardIds, keys })` 至少要给一个筛选条件，给了几个，包就要同时满足几个：项目的绝对路径（预览准备文件在它 `video_tasks` 文件夹里的包，经链接解析后比较）、剧变分镜卡 ID，或生成用的幂等 key。返回 `{ packages, unreadable }`。每个包带 `key`、`storyboardId`（取自记录，没有时取自预览文件名）、`taskId`、`state`、`updatedAt`（记录最后一次写入的时间，毫秒），`failed` 和 `unconfirmed` 时还带记录里的 `reason`。`queued` 表示已提交、还没认出剧变任务；`generating` 表示任务已认出、还没有结果；`done` 表示任务和每条子视频都已核实（之后还要下载和审片）；`failed` 表示剧变报告失败；`unconfirmed` 表示记录没能核实它（观察到期、匹配不唯一，或记录留待人工核对），只能按原 key 对账，绝不重提。包按最近更新排在前面；转到更正后批次的 key 按那个后来的批次报告，用新 key 重新生成的分镜卡每个 key 各占一条。没有记录的包不列出，`unreadable` 是读不出而被略过的记录数。无论 `generationWatch` 开没开，服务都读 `generationWatchRoot`；它不加锁、不改任何东西、不向剧变发请求、不花钱；剧变不给进度，所以也不报进度。
+
 ### 安全写入：幂等与账本
 
 付费提交和显式资产库写入要求非空的 `idempotency_key`；`image_generate_batch` 要求每一项提供，不使用顶层键。免费原生准备会派生稳定的预览指纹，以 `idempotencyKey` 返回供之后提交。任何操作都不会在结果未知后另造重试 key，以免绕过第一次尝试的记录。
@@ -671,6 +675,7 @@ Host 对 `dsh-tools`、`dsh-credentials`、`dsh-jubian` 和 `dsh-jubian-api` 的
 | [`src/storyboard-edit.ts`](src/storyboard-edit.ts) | 已有卡片的冻结编辑、选材诊断与免费保存回读核验 |
 | [`src/reference.ts`](src/reference.ts) | 本地参考图上传：读文件、可选的 `ffmpeg` 重编码、读取前端 bundle，以及带签名的对象 `PUT` |
 | [`src/asset-sync.ts`](src/asset-sync.ts) | Host 服务 `jubianAssetSync`：把项目里的一张图片作为参考图上传，并登记为 `project_config.json` 所写项目的角色、场景或道具 |
+| [`src/generation-status.ts`](src/generation-status.ts) | Host 服务 `jubianGenerationStatus`：按项目、分镜卡或 key，从生成观察记录读出每个已提交视频包的状态 |
 | [`src/token.ts`](src/token.ts) | `jubianToken` Remote 命名空间：只围绕那一个凭据引用，由 `apply` 与工具一起挂载 |
 | [`src/image.ts`](src/image.ts) | 计费生图通道的锁定——`drama` 设置段压过本行 config，逐次调用解析——以及只读的 `jubianImage` Remote 命名空间，用来列出人可以锁定的那些行 |
 | [`src/character-reference-qa-authorization.ts`](src/character-reference-qa-authorization.ts) | 隔离 QA 的 Host 私有只追加 SQLite 授权，以及一次上传、一次生图状态机 |

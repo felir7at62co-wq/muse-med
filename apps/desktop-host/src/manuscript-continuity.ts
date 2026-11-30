@@ -22,7 +22,7 @@ import { buildEpisodePlan, validateEpisodeChecks, type EpisodePair, type Episode
 import { episodeWindows, type EpisodeWindow } from './manuscript-episode-windows.ts'
 import { scanManuscriptRepetitions, type RepeatScanLimits, type RepeatScanResult } from './manuscript-repeat-scan.ts'
 import { validateRepetitionChecks } from './manuscript-repeat-review.ts'
-import { manuscriptQuotationMatches } from './manuscript-review-evidence.ts'
+import { describeReviewEvidence, manuscriptQuotationMatches } from './manuscript-review-evidence.ts'
 import { buildVideoSourceOutputSchema, readVideoSourceReview, validateVideoSourceAssessment, videoSourceReviewUnchanged,
   type VideoSourceAssessment, type VideoSourceInputs, type VideoSourceLimits, type VideoSourceManifest }
   from './manuscript-video-source-review.ts'
@@ -296,7 +296,7 @@ export function validateContinuityAssessment(raw: unknown, materials: Manuscript
         && item.file_sha256 === evidence.file_sha256 && item.text_sha256 === evidence.text_sha256)
       const line = document?.lines.find(item => item.number === evidence.line)
       if (line === undefined || !manuscriptQuotationMatches(line.text, evidence)) {
-        return unknown('invalid_evidence', 'A quotation does not match a supplied material line.')
+        return unknown('invalid_evidence', `A quotation does not match a supplied material line: ${describeReviewEvidence(evidence)}.`)
       }
       const anchor = JSON.stringify([evidence.role, evidence.path, evidence.line, evidence.column ?? null])
       anchors.add(anchor)

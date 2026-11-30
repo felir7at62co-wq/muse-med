@@ -40,6 +40,10 @@ export interface EpisodeOverlap {
   unchanged_lines: number
   /** The first unchanged lines, one-based in the candidate file. */
   examples: { line: number; kind: 'dialogue' | 'action'; text: string }[]
+  /** Maximal stretches of a candidate line made of runs that also occur in the source. */
+  shared_spans: number
+  /** The first shared stretches with their candidate line, so a small percentage can be traced to its words. */
+  span_examples: { line: number; kind: 'dialogue' | 'action'; text: string }[]
 }
 
 /** Literal figures for one episode section, or for a whole file without a `第N集` heading. */
@@ -49,12 +53,16 @@ export interface EpisodeCheck {
   episode: number | null
   start_line: number
   end_line: number
-  /** Every Chinese character in the section except its `第N集` heading line. */
+  /** Every Chinese character of the section, heading, speaker names and parenthetical notes included. */
   han_chars: number
   /** Chinese characters of spoken text, without speaker labels and parenthetical notes. */
   dialogue_chars: number
   /** Chinese characters of ▲ lines. */
   action_chars: number
+  /** Chinese characters of speaker labels and parenthetical notes on dialogue lines. */
+  label_chars: number
+  /** Chinese characters of every other line: the heading, scene and cast lines, markers. */
+  other_chars: number
   dialogue_lines: number
   action_lines: number
   /** Dialogue time alone at the configured speaking rate; silent action adds to it. */
@@ -75,6 +83,8 @@ export interface EpisodeCheckResult {
     han_chars: number
     dialogue_chars: number
     action_chars: number
+    label_chars: number
+    other_chars: number
     below: number
     within: number
     above: number
@@ -89,14 +99,36 @@ function han(text: string): string {
   return (text.normalize('NFKC').match(HAN) ?? []).join('')
 }
 
-interface LinePart { kind: 'dialogue' | 'action' | 'other'; text: string }
+interface LinePart {
+  kind: 'dialogue' | 'action' | 'other'
+  /** Speech for dialogue, the ▲ text for action, the whole line otherwise. */
+  text: string
+  /** Every Chinese character of the line. */
+  all: number
+}
 
 function partOf(raw: string): LinePart | undefined {
   const line = classifyScreenplayLine(raw)
-  if (line.kind === 'blank' || line.kind === 'episode_heading') return undefined
-  if (line.kind === 'dialogue') return { kind: 'dialogue', text: han(line.speech) }
-  if (line.kind === 'action') return { kind: 'action', text: han(raw.replace(/^[\s>*#-]*[▲△]/u, '')) }
-  return { kind: 'other', text: han(raw) }
+  if (line.kind === 'blank') return undefined
+  const all = han(raw).length
+  if (line.kind === 'dialogue') return { kind: 'dialogue', text: han(line.speech), all }
+  if (line.kind === 'action') return { kind: 'action', text: han(raw.replace(/^[\s>*#-]*[▲△]/u, '')), all }
+  return { kind: 'other', text: han(raw), all }
+}
+
+/** Maximal stretches of `text` covered by shingles found in `runs`. */
+function sharedSpans(text: string, runs: ReadonlySet<string>, size: number): string[] {
+  const chars = Array.from(text), covered = new Array<boolean>(chars.length).fill(false)
+  for (let index = 0; index + size <= chars.length; index++) {
+    if (runs.has(chars.slice(index, index + size).join(''))) for (let offset = 0; offset < size; offset++) covered[index + offset] = true
+  }
+  const spans: string[] = []
+  let start = -1
+  for (let index = 0; index <= chars.length; index++) {
+    if (index < chars.length && covered[index] === true) { if (start < 0) start = index; continue }
+    if (start >= 0) { spans.push(chars.slice(start, index).join('')); start = -1 }
+  }
+  return spans
 }
 
 function shingles(text: string, size: number): string[] {
@@ -111,7 +143,7 @@ function indexSource(documents: readonly EpisodeCheckDocument[], limits: Episode
   const runs = new Set<string>(), lines = new Set<string>()
   for (const document of documents) for (const raw of document.text.split(/\r\n|\r|\n/u)) {
     const part = partOf(raw)
-    if (part === undefined || part.text.length === 0) continue
+    if (part === undefined || part.text.length === 0 || classifyScreenplayLine(raw).kind === 'episode_heading') continue
     for (const run of shingles(part.text, limits.overlapShingleChars)) runs.add(run)
     if (part.kind !== 'other' && part.text.length >= limits.overlapMinLineChars) lines.add(part.text)
   }
@@ -124,19 +156,28 @@ function percent(shared: number, total: number): number | null {
 
 function measure(document: EpisodeCheckDocument, lines: readonly string[], range: { episode: number | null; start: number; end: number },
   targets: EpisodeCheckTargets, limits: EpisodeCheckLimits, source: SourceIndex | undefined): EpisodeCheck {
-  let hanChars = 0, dialogueChars = 0, actionChars = 0, dialogueLines = 0, actionLines = 0, unchanged = 0
+  let hanChars = 0, dialogueChars = 0, actionChars = 0, labelChars = 0, otherChars = 0, dialogueLines = 0, actionLines = 0
+  let unchanged = 0, spanCount = 0
   const runs = { dialogue: { shared: 0, total: 0 }, action: { shared: 0, total: 0 } }
-  const examples: EpisodeOverlap['examples'] = []
+  const examples: EpisodeOverlap['examples'] = [], spanExamples: EpisodeOverlap['span_examples'] = []
   for (let number = range.start; number <= range.end; number++) {
     const part = partOf(lines[number - 1] ?? '')
     if (part === undefined) continue
-    hanChars += part.text.length
-    if (part.kind === 'other') continue
-    if (part.kind === 'dialogue') { dialogueChars += part.text.length; dialogueLines += 1 } else { actionChars += part.text.length; actionLines += 1 }
+    hanChars += part.all
+    if (part.kind === 'other') { otherChars += part.all; continue }
+    if (part.kind === 'dialogue') {
+      dialogueChars += part.text.length; labelChars += part.all - part.text.length; dialogueLines += 1
+    } else {
+      actionChars += part.text.length; otherChars += part.all - part.text.length; actionLines += 1
+    }
     if (source === undefined) continue
     for (const run of shingles(part.text, limits.overlapShingleChars)) {
       runs[part.kind].total += 1
       if (source.runs.has(run)) runs[part.kind].shared += 1
+    }
+    for (const span of sharedSpans(part.text, source.runs, limits.overlapShingleChars)) {
+      spanCount += 1
+      if (spanExamples.length < limits.overlapMaxExamples) spanExamples.push({ line: number, kind: part.kind, text: span })
     }
     if (part.text.length >= limits.overlapMinLineChars && source.lines.has(part.text)) {
       unchanged += 1
@@ -153,9 +194,10 @@ function measure(document: EpisodeCheckDocument, lines: readonly string[], range
     dialogue_percent: percent(runs.dialogue.shared, runs.dialogue.total),
     action_percent: percent(runs.action.shared, runs.action.total),
     total_percent: percent(runs.dialogue.shared + runs.action.shared, runs.dialogue.total + runs.action.total),
-    unchanged_lines: unchanged, examples }
+    unchanged_lines: unchanged, examples, shared_spans: spanCount, span_examples: spanExamples }
   return { path: document.path, episode: range.episode, start_line: range.start, end_line: range.end, han_chars: hanChars,
-    dialogue_chars: dialogueChars, action_chars: actionChars, dialogue_lines: dialogueLines, action_lines: actionLines,
+    dialogue_chars: dialogueChars, action_chars: actionChars, label_chars: labelChars, other_chars: otherChars,
+    dialogue_lines: dialogueLines, action_lines: actionLines,
     dialogue_seconds: dialogueSeconds, length, seconds, ...overlap === undefined ? {} : { overlap } }
 }
 
@@ -183,10 +225,13 @@ export function checkEpisodes(candidates: readonly EpisodeCheckDocument[], sourc
     totals: { episodes: episodes.length, han_chars: episodes.reduce((sum, episode) => sum + episode.han_chars, 0),
       dialogue_chars: episodes.reduce((sum, episode) => sum + episode.dialogue_chars, 0),
       action_chars: episodes.reduce((sum, episode) => sum + episode.action_chars, 0),
+      label_chars: episodes.reduce((sum, episode) => sum + episode.label_chars, 0),
+      other_chars: episodes.reduce((sum, episode) => sum + episode.other_chars, 0),
       below: count('below'), within: count('within'), above: count('above'),
       needs_action_time: episodes.filter(episode => episode.seconds === 'needs_action_time').length },
-    basis: '只数汉字：han_chars含对白、▲行、场次和人物行，不含「第N集」标题；dialogue_chars只算台词正文，不含说话人和括注。'
+    basis: '只数汉字：han_chars是本集全部汉字，含「第N集」标题、说话人、括注、▲行、场次和人物行，和质量标准的量法一致；'
+      + '分项是dialogue_chars（台词正文）、action_chars（▲行）、label_chars（说话人和括注）、other_chars（标题、场次、人物行和标记），加起来等于han_chars。'
       + `dialogue_seconds按每秒${limits.episodeSpeechCharsPerSecond}字只算台词时长，无台词的动作和反应另加；needs_action_time表示台词本身不够最短时长，要读正文判断动作能否补足。`
-      + (source === undefined ? '' : `重合按${limits.overlapShingleChars}字连续汉字串计，和所给底子全文比；unchanged_lines是汉字至少${limits.overlapMinLineChars}个、与底子某行汉字完全相同的台词或▲行。`)
+      + (source === undefined ? '' : `重合按${limits.overlapShingleChars}字连续汉字串计，和所给底子全文比；unchanged_lines是汉字至少${limits.overlapMinLineChars}个、与底子某行汉字完全相同的台词或▲行；span_examples列出重合的连续汉字和所在行，百分比小也能找到是哪几个字。`)
       + '只计量，不改稿、不拦交付。' }
 }

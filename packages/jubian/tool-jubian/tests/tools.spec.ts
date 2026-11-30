@@ -8,6 +8,7 @@ import type { Config } from '../src/index.ts'
 import { JubianImageRoutes } from '../src/image.ts'
 import { JubianToken } from '../src/token.ts'
 import { JubianBudgets } from '../src/budget.ts'
+import { JubianGenerationStatus } from '../src/generation-status.ts'
 import * as Methods from '../src/methods.ts'
 import { JubianVideoSelection } from '../src/video-session.ts'
 import * as ReferenceBridge from '../src/character-reference-qa-bridge.ts'
@@ -373,9 +374,9 @@ describe('tool-jubian registration', () => {
     expect(inject).toEqual(['tools', 'credentials'])
   })
 
-  it('mounts account and conversation Remote services beside the tools', async () => {
+  it('mounts account and conversation Remote services and the generation status service beside the tools', async () => {
     const { mounted } = await mount()
-    expect(mounted).toEqual([JubianToken, JubianBudgets, JubianImageRoutes, JubianVideoSelection])
+    expect(mounted).toEqual([JubianToken, JubianBudgets, JubianGenerationStatus, JubianImageRoutes, JubianVideoSelection])
   })
 
   it('registers the domain tools and background watcher', async () => {

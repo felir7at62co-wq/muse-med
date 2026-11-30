@@ -61,6 +61,7 @@
     "src/generation-binding.ts",
     "src/generation-watch-native-delivery.ts",
     "src/generation-watch-store.ts",
+    "src/generation-status.ts",
     "src/generation-watch-attestor.ts",
     "src/generation-watch-delivery.ts",
     "src/video-session.ts",

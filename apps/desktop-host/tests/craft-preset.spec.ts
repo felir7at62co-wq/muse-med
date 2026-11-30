@@ -54,7 +54,7 @@ const REPLACED = [
   '提交前核对项目与范围，按工具返回的报价确认，提交结果未知时先查原任务。',
   // The lean skills route premise rewrites separately and confine refinement edits to the candidate.
   compact('精修对白先加载 muse-dialogue-polish，检查剧情漏洞、衔接或重复先加载 muse-script-doctor，重新分集先加载 muse-episode-design，换梗、二创先读 screenplay-format 写作品质，再动稿。'),
-  compact('在当前保存的正文上逐处修改并回读，不凭记忆整集重写，也不用脚本对全部分集做不看上下文的批量替换。'),
+  compact('改已保存的稿件时，在当前保存的正文上逐处修改并回读，不凭记忆整集重写，也不用脚本对全部分集做不看上下文的批量替换。'),
   // Only the section heading is dropped; the sentence after it opens muse-video-production.
   '##短剧制作：镜头、人物与节奏以下规则用于将剧本制作为视频，不把视频转写或小说改剧本的来源正文强行改成分镜。',
   // muse-episode-delivery restates the render and subtitle rules for the episode_subtitles → jianying_draft flow;
@@ -230,6 +230,10 @@ it('gives the lean preset a data-first 换梗 skill and a refine skill that clea
   expect(retrope?.content).toMatch(/先去剧本库找底子：`muse_console_read` 的 `scripts.list`.*正版优先，转写版其次.*`muse_script_fetch`.*`parent` 照它返回的写/su)
   expect(retrope?.content).toMatch(/时间统一写北京时间，工具给的是世界时.*就加 8 小时/su)
   expect(retrope?.content).toMatch(/超过 10 集时先按看点表写《分集大纲》.*约 10 集一份分给子代理/su)
+  // 2026-11-30 first team run: every seam fault fell between batches, so each batch hands back a seam comparison and a saved self-check.
+  expect(retrope?.content).toMatch(/每批的第一集接着上一批最后一集的结尾往下写，不把上一集收尾的动作或台词再演一遍.*接缝对照/su)
+  expect(retrope?.content).toMatch(/每批的字数、重合比例和接缝对照存进工作区/u)
+  expect(retrope?.content).toMatch(/同一个说话人在同一个镜头里连着说的话写成一行，中途切给别人的反应才插 ▲ 行/u)
   expect(retrope?.content).toMatch(/做自制剧时每集 800–1000 个汉字，集界可以和原集不同/u)
   expect(retrope?.content).toMatch(/标志性设定（认亲信物、胎记、标志道具这类）换成新题材里的东西/u)
   expect(retrope?.content).toMatch(/`episode_check` 把新稿和原文比一遍.*`source_paths` 给原文对应范围.*▲行的重合比例明显高于台词.*写进《换梗说明》/su)
@@ -238,6 +242,19 @@ it('gives the lean preset a data-first 换梗 skill and a refine skill that clea
   expect(refine?.content).toMatch(/## 转写稿先处理这几样.*只留第一次出场或明显变化时的一句.*泛称.*能从本集或前后集认出是谁就写名字.*衣着、配饰前后集不一致：放过，不问/su)
   expect(refine?.content).toMatch(/用户要求“没有问题的地方保持原样”或明确指定保留项时，按其要求保留原文/u)
   expect(refine?.content).toMatch(/无法判断时保留原标记/u)
+})
+
+// Owner decision 2026-11-30 20:04: a lead picks the next A-line drama whenever the group has a free Bot, reasons from the data
+// station's marks without hard-coded thresholds, checks the task table first and records a release.
+it('gives a lead a topic-picking skill driven by free capacity and the station marks', () => {
+  const skill = Craft.readCraftSkills().find(entry => entry.name === 'muse-topic-picking')
+  expect(skill?.description).toMatch(/主编给自己带的转写组挑下一部红果剧/u)
+  expect(skill?.content).toMatch(/有空闲名额.*就选下一部。不按固定数量/su)
+  expect(skill?.content).toMatch(/`douyinOverLine`.*`douyinRising`.*线是多少由数据站定，不在这里写死/su)
+  expect(skill?.content).toMatch(/每个剧种里按 `score` 从高到低看，不跨剧种比分/u)
+  expect(skill?.content).toMatch(/转 B 线.*不转视频/su)
+  expect(skill?.content).toMatch(/先在任务表查这部剧有没有人开工.*理由写一句.*`transcribe_release`/su)
+  expect(skill?.content).not.toMatch(/100 万|3000 万|14 天/u)
 })
 
 // Owner decision 2026-11-28 (「听得懂但不自己用」): a user's 「洗稿」 still selects 换梗, but Muse's own words are 换梗, 二创 or 改编.

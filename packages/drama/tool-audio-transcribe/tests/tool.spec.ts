@@ -294,3 +294,14 @@ it.each([
   expect(options?.release).toBeInstanceOf(AbortSignal)
   expect(options?.release?.aborted).toBe(released)
 })
+
+it('passes a release notice on in the start result and shows it first', async () => {
+  const notice = '《project》第 1 集没有转写放行；请找 主编1 或主理人，用 transcribe_release 放行。现在是提醒档：这次照常提交了，已记为未放行；改成拦截档后，这样的提交会被拒绝。'
+  const { call } = await fixture({ check: async ({ inputs }) => ({ go: true, releases: {}, notice: inputs.length > 0 ? notice : '' }) })
+  const single = await call({ method: 'start', project: 'project', input: '原片/0001.mp4' })
+  expect(single.isError).toBe(false)
+  expect(single.value).toMatchObject({ status: 'processing', release_notice: notice })
+  expect(JSON.stringify(single.content?.[0] ?? '')).toContain('现在是提醒档')
+  const batch = await call({ method: 'start', project: 'project', inputs: ['原片/0001.mp4'] })
+  expect(batch.value).toMatchObject({ release_notice: notice })
+})

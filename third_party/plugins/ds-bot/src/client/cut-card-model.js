@@ -38,15 +38,26 @@ export function pathOfVideo(src) {
  * @param {(path: string) => string} url - Turns a file path into the address the card plays.
  * @param {ReadonlySet<string>} [busy] - Segments that were asked for again and have no new version yet.
  * @param {number} [epoch] - Goes up when the card has to start the episode again from its cut (the cut on disk changed under it).
- * @returns {object} The card's episode. An episode whose picture is not ready is shown as being made.
+ * @returns {object} The card's episode. An episode whose picture is not ready is shown as being made, or, when the host lists the
+ *   packages of its production plan, as a plan the card edits with placeholders.
  */
 export function episodeOf(episode, url, busy = new Set(), epoch = 0) {
   const versions = Object.fromEntries(Object.entries(episode.versions ?? {}).map(([id, version]) => [id, { src: url(version.src), ms: version.ms }]))
   const ready = episode.state === 'done' && typeof episode.video === 'string'
+  // Before the episode is finished, its production plan opens the card: placeholders for the packages, filled as each one arrives.
+  const planned = !ready && Array.isArray(episode.packages) && episode.packages.length > 0
+  const packages = Array.isArray(episode.packages)
+    ? episode.packages.map(item => ({ ...item, ...(typeof item.video === 'string' ? { video: url(item.video) } : {}) }))
+    : undefined
+  // A placeholder segment has no file; only real files become addresses.
+  const src = path => (path === '' ? '' : url(path))
   return {
-    number: episode.number, state: ready ? 'done' : 'make',
+    number: episode.number, state: ready ? 'done' : planned ? 'plan' : 'make',
+    ...(planned ? { progress: Math.round(packages.filter(item => item.status === 'ready').length / packages.length * 100) } : {}),
     ...(ready ? { video: url(episode.video), shots: episode.shots, cues: episode.cues } : {}),
-    ...(ready && episode.cut !== undefined ? { cut: { ...episode.cut, segments: episode.cut.segments.map(segment => ({ ...segment, src: url(segment.src) })) } } : {}),
+    ...(planned ? { shots: episode.shots, cues: episode.cues ?? [] } : {}),
+    ...(packages === undefined ? {} : { packages }),
+    ...((ready || planned) && episode.cut !== undefined ? { cut: { ...episode.cut, segments: episode.cut.segments.map(segment => ({ ...segment, src: src(segment.src) })) } } : {}),
     versions, busy: [...busy].filter(id => versions[id] === undefined), epoch,
     ...(ready && (episode.stale?.length ?? 0) > 0 ? { stale: true } : {}),
   }
@@ -115,6 +126,31 @@ export function regenerateText(request, packages = []) {
   return `重新生成第 ${request.episode} 集的片段 ${request.segment}（镜头 ${request.shots.join('、')}，约 ${seconds} 秒${where}），这几个镜头合成一条视频重做。`
     + '先用剧变报价，等我在确认卡里点头再提交；做好下载到项目里后，调用 muse_cut_version 登记'
     + `（episode=${request.episode}，segment=${request.segment}），卡片会把这一段换成新版本。`
+}
+
+/**
+ * What the composer shows when a segment is to be made again, and what the Bot reads once the person has written how to change it:
+ * the episode and segment, where it lies in the edit, its shots and packages, its subtitle lines, and the request to change the shots'
+ * prompts as the person says and make the segment again, with the price confirmed first.
+ * @param {string} project - The project folder.
+ * @param {{ episode: number, segment: string, shots: readonly string[], fromMs: number, ms: number, index?: number, atMs?: number,
+ *   toMs?: number, lines?: readonly string[] }} request - What the card asked for; `atMs` and `toMs` are on the edited timeline.
+ * @param {readonly number[]} [packages] - The video packages the shots are in, when known.
+ * @returns {{ label: string, title: string, detail: string, body: string, text: string }} The composer summary and the text for the Bot.
+ */
+export function regenerationQuote(project, request, packages = []) {
+  const episode = `第 ${request.episode} 集`
+  const part = request.index === undefined ? `片段 ${request.segment}` : `第 ${request.index} 段`
+  const range = request.atMs === undefined || request.toMs === undefined ? `约 ${secondsText(request.ms)} 秒` : `${secondsText(request.atMs)}–${secondsText(request.toMs)} 秒`
+  const lines = request.lines ?? []
+  const text = [
+    `【剪辑卡·重新生成】${episode} · ${part}，剪辑后的 ${range}`,
+    `项目：${project}`,
+    ...(lines.length === 0 ? ['这段没有字幕'] : [`这段字幕：${lines.join(' / ')}`]),
+    '用户在这条引用后面写的话，就是这一段要怎么改：照着改这几个镜头原来的提示词再重做；他没写要求，就先问他想怎么改，不要直接提交。',
+    regenerateText(request, packages),
+  ]
+  return { label: `${episode} · ${part} · 重新生成`, title: `${episode} · ${part} · 重新生成`, detail: range, body: '', text: text.join('\n') }
 }
 
 /**

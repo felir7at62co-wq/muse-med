@@ -224,6 +224,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Binds an original provider result and its downloaded bytes to native evidence in the current Session without a new provider call; no product consumer is mounted.',
   },
   {
+    key: 'jubianGenerationStatus',
+    pkg: 'tool-jubian',
+    title: 'Video package generation status',
+    mode: 'core',
+    consumers: [],
+    note: 'Reads recorded generation watch state by project folder, storyboard ID or key without a provider request, lock or write; no product consumer is mounted.',
+  },
+  {
     key: 'jubianImage',
     pkg: 'tool-jubian',
     title: 'Jubian account image routes',

@@ -80,6 +80,9 @@
 /deepseek-ai-dsh-tool-jubian/use-this-package/the-asset-sync-service-for-the-asset-card:
   en: f69080d0a69be2af
   zh: 41a4ffe089e253f7
+/deepseek-ai-dsh-tool-jubian/use-this-package/the-generation-status-service-for-the-cut-card:
+  en: 7f06552c86d1c650
+  zh: c3d418f9aa62fba3
 /deepseek-ai-dsh-tool-jubian/use-this-package/writing-safely-idempotency-and-the-ledger:
   en: 1c1d2835c2a57f5f
   zh: 93a34631118751b7
@@ -105,8 +108,8 @@
   en: 5a7e4097a1f2914e
   zh: 608766ed812a23e1
 /deepseek-ai-dsh-tool-jubian/understand-the-implementation/source-map:
-  en: 4a8c2966c678d427
-  zh: d6f53826c1a62dd4
+  en: 052ffbe1352cacb5
+  zh: 72fa1f019d3543ba
 /deepseek-ai-dsh-tool-jubian/understand-the-implementation/write-path:
   en: 8b1abfab4fd2ab43
   zh: aa6192bac93c483c

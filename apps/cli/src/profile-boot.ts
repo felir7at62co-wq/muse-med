@@ -34,12 +34,46 @@ import {
 } from '@deepseek-ai/dsh-app-boot'
 import { PROFILE_TEMPLATES } from '@deepseek-ai/dsh-official-bundles'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import { installProxyFromEnvironment } from '@deepseek-ai/dsh-http-proxy'
+import { installProxyFromEnvironment, type DispatcherOptions } from '@deepseek-ai/dsh-http-proxy'
 import { DSH_LAUNCH_ENVIRONMENT_KEY, type LaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
 import { provideCmdline, type AppReady } from '@deepseek-ai/dsh-cmdline'
 import { createProcessShutdown, type ProcessShutdown } from './process-shutdown.ts'
 
 const NAME = 'dsh'
+
+/**
+ * Outbound transport times every launch uses unless the application or the launch environment names others. A
+ * connection to a remote model server can take longer than undici's own 10 seconds on a slow network. Keep-alive
+ * stays undici's own 4 seconds here because an idle kept connection holds a one-shot command open until it closes;
+ * a long-running application passes a longer one through {@link RunProfileOptions.outboundTransport}.
+ */
+export const OUTBOUND_TRANSPORT_DEFAULTS: DispatcherOptions = { connectTimeoutMs: 30_000 }
+
+/**
+ * Resolve the outbound connect and keep-alive times: `DSH_HTTP_CONNECT_TIMEOUT_MS` and
+ * `DSH_HTTP_KEEP_ALIVE_TIMEOUT_MS`, each a positive whole number of milliseconds, override the defaults given.
+ * @param environment - The launch environment snapshot.
+ * @param report - Receives one line per value that is not usable, which then keeps its default.
+ * @param defaults - The application's times; an absent one keeps undici's own.
+ * @returns The dispatcher times to install.
+ */
+export function outboundTransportOptions(environment: Pick<LaunchEnvironmentSnapshot, 'get'>,
+  report: (message: string) => void, defaults: DispatcherOptions = OUTBOUND_TRANSPORT_DEFAULTS): DispatcherOptions {
+  const read = (name: string, fallback: number | undefined): number | undefined => {
+    const raw = environment.get(name)?.value.trim()
+    if (raw === undefined || raw === '') return fallback
+    const value = Number(raw)
+    if (Number.isSafeInteger(value) && value > 0) return value
+    report(`${name}=${raw} is not a positive whole number of milliseconds; ${fallback === undefined ? 'keeping the default' : `using ${fallback}`}`)
+    return fallback
+  }
+  const connectTimeoutMs = read('DSH_HTTP_CONNECT_TIMEOUT_MS', defaults.connectTimeoutMs)
+  const keepAliveTimeoutMs = read('DSH_HTTP_KEEP_ALIVE_TIMEOUT_MS', defaults.keepAliveTimeoutMs)
+  return {
+    ...connectTimeoutMs === undefined ? {} : { connectTimeoutMs },
+    ...keepAliveTimeoutMs === undefined ? {} : { keepAliveTimeoutMs },
+  }
+}
 
 /** Launcher-owned readiness signal committed only after boot and host setup succeed. */
 function createAppReady(): { service: AppReady; commit(): void } {
@@ -264,6 +298,8 @@ export interface RunProfileOptions {
   packageManager?: ProfileContext['packageManager']
   /** Grace allowed for application teardown before forced exit; the launcher default is 5 seconds. */
   shutdownTimeoutMs?: number
+  /** This application's outbound connect and keep-alive times; absent uses {@link OUTBOUND_TRANSPORT_DEFAULTS}. */
+  outboundTransport?: DispatcherOptions
 }
 
 /**
@@ -291,9 +327,11 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
   // proxy environment on its own, so every profile would otherwise connect directly. Resolving from
   // the launcher's snapshot — not `process.env` — is what lets a proxy declared in a `.env` layer
   // work, which the NODE_USE_ENV_PROXY flag cannot do because Node samples the environment at start.
+  const reportTransport = (message: string): void => { process.stderr.write(`${NAME}: ${message}\n`) }
   const disposeProxy = await installProxyFromEnvironment(
     options.environment,
-    (message) => { process.stderr.write(`${NAME}: ${message}\n`) },
+    reportTransport,
+    outboundTransportOptions(options.environment, reportTransport, options.outboundTransport),
   )
 
   const app: { current?: Context } = {}

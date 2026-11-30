@@ -1,7 +1,7 @@
 /** Host-scheduled episode boundaries and exact evidence checks for a merged manuscript review. */
 import { z } from 'zod'
 import type { ManuscriptMaterialEpisode, ManuscriptMaterialsDocument } from './manuscript-materials.ts'
-import { manuscriptQuotationMatches, manuscriptReviewEvidenceSchema } from './manuscript-review-evidence.ts'
+import { describeReviewEvidence, manuscriptQuotationMatches, manuscriptReviewEvidenceSchema } from './manuscript-review-evidence.ts'
 
 /** One physical boundary between two indexed episode sections in the assessed manuscript. */
 export interface EpisodePair { from_episode: number; to_episode: number }
@@ -106,7 +106,10 @@ export function validateEpisodeChecks(checks: unknown, plan: EpisodePlan, docume
     let from = false, to = false
     for (const evidence of check.evidence) {
       const left = belongs(evidence, document, check.from_episode), right = belongs(evidence, document, check.to_episode)
-      if (!left && !right) return 'An episode quotation is not from the assessed boundary and supplied file version.'
+      if (!left && !right) {
+        return `An episode quotation is not from the assessed boundary ${check.from_episode}→${check.to_episode} and supplied file version: `
+          + `${describeReviewEvidence(evidence)}.`
+      }
       from ||= left; to ||= right
     }
     if (check.status !== 'unknown' && (!from || !to)) return 'A checked boundary needs exact assessed-document evidence from each episode.'

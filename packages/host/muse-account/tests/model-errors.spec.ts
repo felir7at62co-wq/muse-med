@@ -165,3 +165,17 @@ it('reports a content refusal without exposing supplier text or enabling retries
   if (policy.mode !== 'normal') throw new Error('Expected bounded provider retry policy')
   expect(policy.retryableCodes).not.toContain('CONTENT_FILTER')
 })
+
+it('says the model server could not be reached, with the connection code, when the request never connected', async () => {
+  async function* source(): AsyncGenerator<StreamChunk> {
+    yield { type: 'finish', reason: { kind: 'error', failure: { code: 'TRANSPORT', message: 'Request timed out. [UND_ERR_CONNECT_TIMEOUT]' } } }
+  }
+  const [finish] = await collect(safeMuseModelStream(source, ignore))
+  expect(finish).toEqual({ type: 'finish', reason: { kind: 'error', failure: { code: 'TRANSPORT',
+    message: 'Could not connect to the Muse model server (UND_ERR_CONNECT_TIMEOUT). Check this computer\'s network or proxy, then retry.' } } })
+  async function* dropped(): AsyncGenerator<StreamChunk> {
+    yield { type: 'finish', reason: { kind: 'error', failure: { code: 'TRANSPORT', message: 'terminated' } } }
+  }
+  expect(await collect(safeMuseModelStream(dropped, ignore))).toEqual([{ type: 'finish', reason: { kind: 'error',
+    failure: { code: 'TRANSPORT', message: 'Upstream model connection interrupted. Please retry later.' } } }])
+})

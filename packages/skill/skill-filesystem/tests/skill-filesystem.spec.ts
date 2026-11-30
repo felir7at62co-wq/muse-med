@@ -1362,3 +1362,21 @@ describe('FileSystemSkillProvider', () => {
     }
   })
 })
+
+it('opens one native watch handle for an existing root on macOS and one per skill directory elsewhere', async () => {
+  const home = await tempDir('skill-watch-handles')
+  const root = join(home, 'skills')
+  for (let index = 0; index < 12; index += 1) await writeSkill(root, `counted-skill-${String(index)}`, 'Counted skill')
+  const watchHandles = (): number => process.getActiveResourcesInfo().filter(name => name === 'FSEventWrap').length
+  const before = watchHandles()
+  const ctx = new Context()
+  await ctx.plugin(SkillRegistry)
+  const fiber = await ctx.plugin(SkillFileSystem, { includeDefaultRoots: false, customSkillDirs: [root], watch: true })
+  expect(await ctx.skills.list()).toHaveLength(12)
+  const opened = watchHandles() - before
+  await fiber.dispose()
+  // Each macOS handle closed rebuilds the shared FSEvents stream; Chokidar's handle per directory stays elsewhere.
+  if (process.platform === 'darwin') expect(opened).toBe(1)
+  else expect(opened).toBeGreaterThan(12)
+  await vi.waitFor(() => { expect(watchHandles()).toBe(before) })
+})

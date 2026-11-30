@@ -69,6 +69,13 @@ const EN = {
   'Main track magnet': 'Main track magnet',
   'Linked clips': 'Linked clips',
   'Preview line': 'Preview line',
+  'Not started': 'Not started',
+  Generating: 'Generating',
+  Arrived: 'Arrived',
+  Queued: 'Queued',
+  Failed: 'Failed',
+  'Needs a check': 'Needs a check',
+  '{n} segments are not made yet': '{n} segments are not made yet',
 } as const
 
 /** A text key of the card. */
@@ -137,6 +144,13 @@ const ZH: Readonly<Record<CopyKey, string>> = {
   'Main track magnet': '主轨磁吸',
   'Linked clips': '联动',
   'Preview line': '预览轴',
+  'Not started': '未开始',
+  Generating: '生成中',
+  Arrived: '已生成',
+  Queued: '排队中',
+  Failed: '失败',
+  'Needs a check': '待核对',
+  '{n} segments are not made yet': '还有 {n} 段没生成好',
 }
 
 /** A function that gives the card's text in one language. */
