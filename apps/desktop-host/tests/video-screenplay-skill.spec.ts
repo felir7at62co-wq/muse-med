@@ -135,7 +135,10 @@ it('splits one speaker\'s continuous speech where the original picture cuts away
   expect(format).toMatch(/另起一行 ▲ 写那个画面，可以直接写“特写”.*只写原片里真有的切换，不捏造；镜头词只用来写真实的切换，不当装饰/su)
   expect(format).toMatch(/再接原说话人的后半段。括注写该段可核实的状态，说话人仍在画外时标“画外”/u)
   const quality = await readFile(join(productRoot, 'screenplay-format', 'references', 'writing-quality.md'), 'utf8')
-  expect(quality).toMatch(/视频转写时也不按语音识别的断点拆开一句话，一个人连着说的话照原片的画面分行，见 `video-to-screenplay`/u)
+  expect(quality).toMatch(/视频转写时也不按语音识别的断点拆开一句话，照原片的画面分行，见 `video-to-screenplay`/u)
+  // 2026-11-30 23:09 owner: every script, transcribed or written, keeps one speaker's continuous lines in one shot on one line.
+  expect(quality).toMatch(/同一个说话人在同一个镜头里连着说的话写成一行.*换梗、改编和新写的稿子按本场设计的镜头分行。所有剧本都按这一条/su)
+  expect(format).toMatch(/同一个说话人在同一个镜头里连着说的话写成一行，中途画面切走才在两半之间插 ▲ 行/u)
   const workflow = await readFile(join(productRoot, 'video-to-screenplay', 'references', 'video-workflow.md'), 'utf8')
   expect(workflow).toMatch(/ASR 的分段是语音停顿，不是句子边界.*原片画面一直停在说话人身上，就写成一行，照视频来.*可以直接写“特写”.*只写原片里真有的切换，不捏造，镜头词不当装饰/su)
 })
