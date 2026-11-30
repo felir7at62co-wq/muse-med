@@ -44,6 +44,11 @@ export type ProviderAuthReason = 'upstream' | 'missing' | 'session'
 export interface ProviderResponseFacts extends Pick<LlmFailure, 'status' | 'providerRetryAfterMs' | 'requestId'> {
   /** Which credential check the gateway named, when it named one; never persisted with the failure. */
   readonly authReason?: ProviderAuthReason
+  /**
+   * The undici or Node code of a connection that never produced a response, such as `UND_ERR_CONNECT_TIMEOUT`;
+   * it classifies the failure as `TRANSPORT` and is appended to its message instead of persisting as a field.
+   */
+  readonly transportCode?: string
 }
 
 // pi-ai's SDK-backed providers render an HTTP failure as `<status> <body>`
@@ -61,7 +66,8 @@ const LEADING_HTTP_STATUS = /^[45]\d\d\b/
 // wrapper a bare `terminated`, so transport failures still require matching
 // terse words here. HTTP response facts are captured before this conversion; if
 // pi-ai forwards the original Error, classify transport on `code`/`cause` instead.
-function classifyPiAiError(message: string, status?: number, authReason?: ProviderAuthReason): BuiltinLlmFailureCode {
+function classifyPiAiError(message: string, status?: number, authReason?: ProviderAuthReason,
+  transportCode?: string): BuiltinLlmFailureCode {
   // These are SDK-owned terminal protocol labels, not provider prose.
   if (message === 'Provider finish_reason: content_filter') return 'CONTENT_FILTER'
   if (message === 'Provider finish_reason: network_error') return 'TRANSPORT'
@@ -69,6 +75,9 @@ function classifyPiAiError(message: string, status?: number, authReason?: Provid
   // finish reason, with this fixed text; the response is truncated like one
   // that ends between events.
   if (message === 'Error reading response: malformed server-sent event JSON.') return 'TRANSPORT'
+  // A request whose connection never opened got no response at all: the SDK's `Request timed out` for an undici
+  // connect timeout is a connection failure, not a slow model.
+  if (transportCode !== undefined) return 'TRANSPORT'
   // A gateway that names the failed credential check outranks the status: a refused supplier key,
   // an ended sign-in and an unconfigured route are three different things to fix, and the first
   // two share an HTTP status.
@@ -128,7 +137,7 @@ export function mapStopReason(
   contextWindow?: number,
   providerFailure?: ProviderResponseFacts,
 ): FinishReason {
-  const { authReason, ...retained } = providerFailure ?? {}
+  const { authReason, transportCode, ...retained } = providerFailure ?? {}
   const piAiOverflow = (message.stopReason !== 'stop' || message.content.length === 0)
     && isContextOverflow(message, contextWindow)
   const harnessOverflow = message.stopReason === 'error'
@@ -177,7 +186,8 @@ export function mapStopReason(
       const text = message.errorMessage ?? 'pi-ai stream error'
       return {
         kind: 'error',
-        failure: { message: text, code: classifyPiAiError(text, retained.status, authReason), ...retained },
+        failure: { message: transportCode === undefined ? text : `${text} [${transportCode}]`,
+          code: classifyPiAiError(text, retained.status, authReason, transportCode), ...retained },
       }
     }
   }

@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { createServer as createNetServer, type AddressInfo, type Socket } from 'node:net'
 import { afterEach, beforeAll, afterAll, describe, expect, it } from 'vitest'
 import { getGlobalDispatcher } from 'undici'
 import {
@@ -183,6 +183,29 @@ describe('installProxyFromEnvironment', () => {
     } finally {
       await dispose()
       delete process.env.HTTP_PROXY
+    }
+  })
+
+  it('installs a direct dispatcher with the chosen connect time when the user exported no proxy', async () => {
+    // Accepts the TCP connection and never answers the TLS handshake, so only the connect time ends the request.
+    const sockets: Socket[] = []
+    const silent = createNetServer((socket) => { sockets.push(socket) })
+    await new Promise<void>((resolve) => { silent.listen(0, '127.0.0.1', () => { resolve() }) })
+    const before = getGlobalDispatcher()
+    const dispose = await installProxyFromEnvironment(env({}), () => {}, { connectTimeoutMs: 200, keepAliveTimeoutMs: 60_000 })
+    try {
+      expect(getGlobalDispatcher()).not.toBe(before)
+      expect(proxyRouteFor(new URL(proxyTarget))).toEqual({ proxied: false })
+      const started = Date.now()
+      const failure = await fetch(`https://127.0.0.1:${(silent.address() as AddressInfo).port}/`).then(() => undefined, (error: unknown) => error)
+      expect(failure).toBeInstanceOf(Error)
+      expect(failure instanceof Error ? Reflect.get(failure.cause ?? {}, 'code') : undefined).toBe('UND_ERR_CONNECT_TIMEOUT')
+      expect(Date.now() - started).toBeLessThan(5_000)
+    } finally {
+      await dispose()
+      expect(getGlobalDispatcher()).toBe(before)
+      for (const socket of sockets) socket.destroy()
+      await new Promise<void>((resolve) => { silent.close(() => { resolve() }) })
     }
   })
 

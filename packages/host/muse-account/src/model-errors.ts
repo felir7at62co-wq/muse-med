@@ -63,8 +63,19 @@ function fixedCode(code: string): FixedCode {
   return Object.hasOwn(messages, code) ? code as FixedCode : 'UNKNOWN'
 }
 
+/** Connection codes an adapter appends to a failure whose request never reached the server. */
+const CONNECTION_CODE = new RegExp(String.raw`\[(${['UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_CONNECT', 'ECONNREFUSED', 'ECONNRESET',
+  'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'ENETUNREACH', 'EHOSTUNREACH'].join('|')})\]`, 'u')
+
+/** The fixed text for a code; a connection that never opened names its connection code instead of a vague interruption. */
+function fixedMessage(failure: LlmFailure, code: FixedCode): string {
+  const connection = code === 'TRANSPORT' ? CONNECTION_CODE.exec(failure.message)?.[1] : undefined
+  return connection === undefined ? messages[code]
+    : `Could not connect to the Muse model server (${connection}). Check this computer's network or proxy, then retry.`
+}
+
 function safeFailure(failure: LlmFailure, code: FixedCode): LlmFailure {
-  return { code, message: messages[code],
+  return { code, message: fixedMessage(failure, code),
     ...(failure.status === undefined ? {} : { status: failure.status }),
     ...(failure.providerRetryAfterMs === undefined ? {} : { providerRetryAfterMs: failure.providerRetryAfterMs }),
     ...(code === 'IMAGE_OFFLOAD_REQUIRED' && failure.offloadImages !== undefined ? { offloadImages: failure.offloadImages } : {}),

@@ -60,15 +60,35 @@ export interface DispatcherOptions {
    * for a caller that cannot tolerate an idle h2 session's informational `UND_ERR_INFO` error.
    */
   readonly allowH2?: boolean
+  /**
+   * Milliseconds a new connection, TCP and TLS together, may take before it fails with
+   * `UND_ERR_CONNECT_TIMEOUT`. Unset keeps undici's own 10 seconds.
+   */
+  readonly connectTimeoutMs?: number
+  /** Milliseconds an idle connection stays open for the next request to the same origin. Unset keeps undici's own 4 seconds. */
+  readonly keepAliveTimeoutMs?: number
 }
 
 /**
- * Translate the optional policy into undici's Agent option, preserving its own default when unset.
+ * Translate the optional choices into undici's Agent options, preserving its own defaults when unset.
  * @param options - dispatcher choices.
- * @returns the allowH2 fragment to spread into every Agent and ProxyAgent.
+ * @returns the fragment to spread into every Agent, Pool and ProxyAgent.
  */
-function h2Options(options: DispatcherOptions): { readonly allowH2?: boolean } {
-  return options.allowH2 === undefined ? {} : { allowH2: options.allowH2 }
+function transportOptions(options: DispatcherOptions): {
+  readonly allowH2?: boolean
+  readonly connect?: { readonly timeout: number }
+  readonly keepAliveTimeout?: number
+} {
+  return {
+    ...options.allowH2 === undefined ? {} : { allowH2: options.allowH2 },
+    ...options.connectTimeoutMs === undefined ? {} : { connect: { timeout: options.connectTimeoutMs } },
+    ...options.keepAliveTimeoutMs === undefined ? {} : { keepAliveTimeout: options.keepAliveTimeoutMs },
+  }
+}
+
+/** Whether the choices change the transport of a direct connection, which then needs a dispatcher of its own. */
+function changesDirectTransport(options: DispatcherOptions): boolean {
+  return options.connectTimeoutMs !== undefined || options.keepAliveTimeoutMs !== undefined
 }
 
 /**
@@ -163,19 +183,20 @@ async function createPolicyDispatcher(policy: ProxyPolicy, options: DispatcherOp
   const { Agent, Pool, ProxyAgent } = await import('undici')
   // The HTTP/2 choice is the caller's: undici enables it by default, and a caller that cannot
   // tolerate an idle h2 session's informational `UND_ERR_INFO` error passes `allowH2: false`
-  // instead of changing the process-wide default for every other outbound request.
-  const h2 = h2Options(options)
+  // instead of changing the process-wide default for every other outbound request. Connect and
+  // keep-alive times apply to the proxied and the direct pools alike.
+  const transport = transportOptions(options)
   return new Agent({
-    ...h2,
+    ...transport,
     factory(origin, passedOptions) {
       // undici declares this parameter as `Object`, discarding the pool options it actually passes.
       const passed = passedOptions as Pool.Options
       const proxy = proxyForUrl(policy, new URL(origin.toString()))
-      if (proxy !== undefined) return new ProxyAgent({ ...passed, uri: proxy, ...h2 })
+      if (proxy !== undefined) return new ProxyAgent({ ...passed, uri: proxy, ...transport })
       // What undici's own default factory builds for these options, which `factory` replaces
       // wholesale. It reaches for a bare `Client` only at `connections: 1`, an option this
       // dispatcher never carries: it is constructed with undici's defaults.
-      return new Pool(origin, { ...passed, ...h2 })
+      return new Pool(origin, { ...passed, ...transport })
     },
   })
 }
@@ -202,8 +223,9 @@ async function installGlobalProxy(policy: ProxyPolicy, options: DispatcherOption
     // A direct policy mounted over an installed one must actually stop proxying. Recording the policy
     // alone would leave the previous agent as the global dispatcher, so a plain `fetch()` would keep
     // tunnelling while `proxyForUrl()` reported a direct connection — and `mode: 'off'` would be a
-    // silent no-op. With nothing installed there is nothing to displace.
-    if (previousPolicy === undefined) {
+    // silent no-op. With nothing installed and undici's own connect and keep-alive times there is
+    // nothing to displace; chosen times need a direct dispatcher of their own.
+    if (previousPolicy === undefined && !changesDirectTransport(options)) {
       active = policy
       return () => {
         active = previousPolicy
@@ -218,7 +240,7 @@ async function installGlobalProxy(policy: ProxyPolicy, options: DispatcherOption
     const restoreEnv = inheritedProxyEnv === undefined ? undefined : writeProxyEnv(inheritedProxyEnv)
     const undici = await import('undici')
     const previous = undici.getGlobalDispatcher()
-    const direct = new undici.Agent(h2Options(options))
+    const direct = new undici.Agent(transportOptions(options))
     undici.setGlobalDispatcher(direct)
     active = policy
     installed = undefined
@@ -349,7 +371,7 @@ export async function createRouteDispatcher(
   const dispatcher = policy.source === 'none'
     ? await (async () => {
       const { Agent } = await import('undici')
-      return new Agent(h2Options(options))
+      return new Agent(transportOptions(options))
     })()
     : await createPolicyDispatcher(policy, options)
   return dispatcher

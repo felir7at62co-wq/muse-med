@@ -34,12 +34,42 @@ import {
 } from '@deepseek-ai/dsh-app-boot'
 import { PROFILE_TEMPLATES } from '@deepseek-ai/dsh-official-bundles'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import { installProxyFromEnvironment } from '@deepseek-ai/dsh-http-proxy'
+import { installProxyFromEnvironment, type DispatcherOptions } from '@deepseek-ai/dsh-http-proxy'
 import { DSH_LAUNCH_ENVIRONMENT_KEY, type LaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
 import { provideCmdline, type AppReady } from '@deepseek-ai/dsh-cmdline'
 import { createProcessShutdown, type ProcessShutdown } from './process-shutdown.ts'
 
 const NAME = 'dsh'
+
+/**
+ * Connect and keep-alive times for every outbound request when the launch environment names none. A connection
+ * to a remote model server can take longer than undici's own 10 seconds on a slow network, and agent requests
+ * often come more than its 4 seconds apart, so each would otherwise open a new connection.
+ */
+export const OUTBOUND_TRANSPORT_DEFAULTS = { connectTimeoutMs: 30_000, keepAliveTimeoutMs: 60_000 } as const
+
+/**
+ * Resolve the outbound connect and keep-alive times from `DSH_HTTP_CONNECT_TIMEOUT_MS` and
+ * `DSH_HTTP_KEEP_ALIVE_TIMEOUT_MS`, each a positive whole number of milliseconds.
+ * @param environment - The launch environment snapshot.
+ * @param report - Receives one line per value that is not usable, which then keeps its default.
+ * @returns The dispatcher times to install.
+ */
+export function outboundTransportOptions(environment: Pick<LaunchEnvironmentSnapshot, 'get'>,
+  report: (message: string) => void): DispatcherOptions {
+  const read = (name: string, fallback: number): number => {
+    const raw = environment.get(name)?.value.trim()
+    if (raw === undefined || raw === '') return fallback
+    const value = Number(raw)
+    if (Number.isSafeInteger(value) && value > 0) return value
+    report(`${name}=${raw} is not a positive whole number of milliseconds; using ${fallback}`)
+    return fallback
+  }
+  return {
+    connectTimeoutMs: read('DSH_HTTP_CONNECT_TIMEOUT_MS', OUTBOUND_TRANSPORT_DEFAULTS.connectTimeoutMs),
+    keepAliveTimeoutMs: read('DSH_HTTP_KEEP_ALIVE_TIMEOUT_MS', OUTBOUND_TRANSPORT_DEFAULTS.keepAliveTimeoutMs),
+  }
+}
 
 /** Launcher-owned readiness signal committed only after boot and host setup succeed. */
 function createAppReady(): { service: AppReady; commit(): void } {
@@ -291,9 +321,11 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
   // proxy environment on its own, so every profile would otherwise connect directly. Resolving from
   // the launcher's snapshot — not `process.env` — is what lets a proxy declared in a `.env` layer
   // work, which the NODE_USE_ENV_PROXY flag cannot do because Node samples the environment at start.
+  const reportTransport = (message: string): void => { process.stderr.write(`${NAME}: ${message}\n`) }
   const disposeProxy = await installProxyFromEnvironment(
     options.environment,
-    (message) => { process.stderr.write(`${NAME}: ${message}\n`) },
+    reportTransport,
+    outboundTransportOptions(options.environment, reportTransport),
   )
 
   const app: { current?: Context } = {}
