@@ -308,7 +308,7 @@ it.each([{ ptc: false, companion: false }, { ptc: true, companion: false }, { pt
       review_id: h.review().id, include_source_records: true } }), undefined)
     const changed = actualContent(h, ptc, h.reviewTool).find(block => block.type === 'text')
     if (changed?.type !== 'text') throw Error('Missing changed status')
-    expect(JSON.parse(changed.text).source_records).not.toHaveProperty('inspection')
+    expect((JSON.parse(changed.text) as { source_records: object }).source_records).not.toHaveProperty('inspection')
     await appendFile(h.input, 'changed source')
     await expect(verify()).rejects.toThrow('SOURCE_QA_CHANGED')
   }, 60_000)
