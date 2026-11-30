@@ -129,6 +129,10 @@ jobs:
           third_party/plugins/ds-bot/test/side.test.js
           third_party/plugins/ds-bot/test/work-dir.test.js
           third_party/plugins/compatibility/muse-bot-desktop.test.mjs
+      - name: Build the settings client for Bot slot parity
+        run: >-
+          pnpm exec tsc -b packages/client/ui-settings-general/tsconfig.json &&
+          pnpm --filter @deepseek-ai/dsh-client-ui-settings-general run bundle --config-loader native --env.DSH_BUILD_FACE client
       - name: Check Bot conversation and sidebar behavior
         env:
           DSH_HARNESS: ${{ github.workspace }}

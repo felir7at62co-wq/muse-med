@@ -145,6 +145,17 @@ describe('CI workflow', () => {
     const steps = job.steps.filter(isRecord)
     const botUi = steps.find(step => step.name === 'Check Bot conversation and sidebar behavior')
     if (typeof botUi?.run !== 'string') throw new TypeError('Muse packaging requires Bot UI checks')
+    const hostBuild = steps.findIndex(step => step.run === 'pnpm run build:lib:host')
+    const settingsBuild = steps.findIndex(step => step.name === 'Build the settings client for Bot slot parity')
+    expect(hostBuild).toBeGreaterThanOrEqual(0)
+    expect(settingsBuild).toBeGreaterThan(hostBuild)
+    expect(steps.indexOf(botUi)).toBeGreaterThan(settingsBuild)
+    expect(steps[settingsBuild]?.run).toBe([
+      'pnpm exec tsc -b packages/client/ui-settings-general/tsconfig.json',
+      'pnpm --filter @deepseek-ai/dsh-client-ui-settings-general run bundle --config-loader native --env.DSH_BUILD_FACE client',
+    ].join(' && '))
+    expect(steps[settingsBuild]).not.toHaveProperty('if')
+    expect(steps[settingsBuild]).not.toHaveProperty('continue-on-error')
     expect(botUi).not.toHaveProperty('continue-on-error')
     expect(botUi).not.toHaveProperty('if')
     expect(botUi.env).toEqual({ DSH_HARNESS: '${{ github.workspace }}' })
