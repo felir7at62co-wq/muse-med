@@ -20,6 +20,8 @@ export interface Config {
   targetId?: string
   /** Minutes after an attention mark before the Host sends its own notice when the agent sent none. */
   fallbackMinutes?: number
+  /** Minutes a running task's execution Session may show no activity before one stall notice; 0 disables. */
+  stallMinutes?: number
 }
 
 /** Validated plugin configuration. */
@@ -27,6 +29,7 @@ export const Config: z<Config> = z.object({
   botId: z.string(),
   targetId: z.string(),
   fallbackMinutes: z.natural().min(1).default(15),
+  stallMinutes: z.natural().default(20),
 })
 
 /** Same-Host DSH-IM delivery service, read structurally so Muse keeps no build dependency on the IM package. */
@@ -41,6 +44,7 @@ export interface CoordinationTask {
   readonly title: string
   readonly attempts: readonly {
     readonly sessionId: string
+    readonly status?: string
     readonly attention?: {
       readonly reason: string
       readonly at: number
@@ -96,6 +100,27 @@ export function attentionTasks(tasks: readonly CoordinationTask[]): AttentionNot
   })
 }
 
+/** One running task whose execution Session may have stopped making progress. */
+export interface RunningTask {
+  readonly title: string
+  readonly sessionId: string
+}
+
+/**
+ * Pick tasks whose latest revision is running in an execution Session.
+ * @param tasks - Current task snapshot of one Main Session.
+ * @returns The running execution Sessions with their task titles.
+ */
+export function runningTasks(tasks: readonly CoordinationTask[]): RunningTask[] {
+  return tasks.flatMap((task) => {
+    const latest = task.attempts.at(-1)
+    return latest?.status === 'running' ? [{ title: task.title, sessionId: latest.sessionId }] : []
+  })
+}
+
+/** How often running Sessions are checked for a stall. */
+const STALL_CHECK_MS = 60_000
+
 /**
  * Register `muse_notify` and the fallback notice when a delivery target is configured.
  * @param ctx - Host scope that also mounts the session coordinator.
@@ -142,7 +167,32 @@ export function apply(ctx: Context, config: Config = {}): void {
       const handled = new Set<string>()
       const timers = new Set<ReturnType<typeof setTimeout>>()
       const watching = new Set<string>()
+      const snapshots = new Map<string, readonly CoordinationTask[]>()
+      // A Session's last recorded event, or the moment it was first seen running; one notice per quiet period.
+      const lastActivity = new Map<string, number>()
+      const stallNotified = new Map<string, number>()
+      const stallMs = (config.stallMinutes ?? 20) * 60_000
+      const stopEvents = scope.on('session/event', (session) => { lastActivity.set(session.id, Date.now()) }, { global: true })
+      const checkStalls = async (): Promise<void> => {
+        const now = Date.now()
+        for (const task of [...snapshots.values()].flatMap(runningTasks)) {
+          const since = lastActivity.get(task.sessionId) ?? now
+          lastActivity.set(task.sessionId, since)
+          if (now - since < stallMs || stallNotified.get(task.sessionId) === since) continue
+          stallNotified.set(task.sessionId, since)
+          const activity = (scope.get as (name: string) => unknown)('sessionActivity') as { describe?: (id: string) => Promise<string> } | undefined
+          const status = await activity?.describe?.(task.sessionId).catch(() => undefined)
+          const minutes = Math.floor((now - since) / 60_000)
+          await deliver(formatNotice(`任务疑似卡住：${task.title}`,
+            `执行会话已 ${minutes} 分钟没有任何新动作，协调器不会自动处理这种情况。\n\n`
+            + (status === undefined ? '' : `当前状态：${status}\n\n`)
+            + '请打开 Muse 查看该会话：若在等待长时间任务可不处理；若确实卡住，停止该任务后重新派发。', task.sessionId), owner.signal)
+            .catch((error: unknown) => { ctx.logger('muse-unattended-notify').warn('Stall notice failed', error) })
+        }
+      }
+      const stallTimer = stallMs === 0 ? undefined : setInterval(() => { void checkStalls() }, STALL_CHECK_MS)
       const consider = (main: string, tasks: readonly CoordinationTask[]): void => {
+        snapshots.set(main, tasks)
         for (const task of attentionTasks(tasks)) {
           if (handled.has(task.key)) continue
           handled.add(task.key)
@@ -175,6 +225,8 @@ export function apply(ctx: Context, config: Config = {}): void {
       })().catch(() => {})
       return () => {
         owner.abort()
+        stopEvents()
+        clearInterval(stallTimer)
         for (const timer of timers) clearTimeout(timer)
       }
     })
