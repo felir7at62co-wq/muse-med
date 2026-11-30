@@ -87,7 +87,15 @@ export interface MuseScriptHandIn {
   readonly scriptId?: number
   readonly status?: 'checking' | 'final'
   readonly scope?: 'whole' | 'episodes'
-  readonly tags?: { readonly genre?: readonly string[]; readonly audience?: readonly string[]; readonly custom?: readonly string[] }
+  readonly tags?: {
+    readonly genre?: readonly string[]
+    readonly audience?: readonly string[]
+    readonly custom?: readonly string[]
+    /** 上线平台: only Hongguo (a fanqie IP) or every platform; null clears it. */
+    readonly release?: 'hongguo' | 'all' | null
+    /** 授权: none needed, still to get, or granted; null clears it. */
+    readonly license?: 'none' | 'pending' | 'granted' | null
+  }
 }
 
 /** What the library stored. */

@@ -30,6 +30,10 @@ const KINDS = { transcribe: '转写', swap: '换梗', adapt: '改编', refine: '
 type Kind = keyof typeof KINDS
 const MADE_FROM: readonly Kind[] = ['swap', 'adapt', 'refine']
 const TAG_KINDS = { genre: '题材', audience: '受众', custom: '标签' } as const
+/** 上线平台 and 授权: one value each; `clear` empties what the library holds. */
+const RELEASES = { hongguo: '只上红果', all: '全平台', clear: '清空' } as const
+const LICENSES = { none: '不需要', pending: '待办', granted: '已有', clear: '清空' } as const
+type Choice<T> = Exclude<keyof T, 'clear'> | null
 
 const NOTHING_SENT = '什么都没交。'
 
@@ -44,6 +48,7 @@ const REFUSALS = {
   parent_not_found: 'parent 写的剧本或那一版不在剧本库里。用 muse_console_read do:"scripts.list" 找到原稿的编号和版本。',
   too_many_tags: '标签一类最多 12 个。',
   invalid_tags: '标签每个最多 20 个字，不能带逗号。',
+  invalid_choice: '上线平台只能是 hongguo、all，授权只能是 none、pending、granted。',
 } as const satisfies Record<string, string>
 const FAILURES = {
   'sign-in-required': '这台电脑上的 Muse 登录没有了或过期了。请在 设置 → 账号 里登录后再交。',
@@ -114,6 +119,14 @@ function tagValues(kind: keyof typeof TAG_KINDS, values: unknown): string[] | un
   return clean
 }
 
+/** One 上线平台 or 授权 value as the library takes it: the value, null for `clear`, or nothing when not written. */
+function choice<K extends 'release' | 'license', T extends Record<string, string>>(key: K, table: T, value: unknown):
+Partial<Record<K, Choice<T>>> {
+  if (value === undefined) return {}
+  if (typeof value !== 'string' || !Object.hasOwn(table, value)) throw new HandInRefusal(REFUSALS.invalid_choice)
+  return { [key]: value === 'clear' ? null : value } as Partial<Record<K, Choice<T>>>
+}
+
 /**
  * The card the person answers: everything the library will record that they can check.
  * @param body - What will be sent.
@@ -138,6 +151,9 @@ function cardOf(body: MuseScriptHandIn): string {
     return values === undefined || values.length === 0 ? [] : [`${label}：${values.join('、')}`]
   })
   if (tags.length > 0) lines.push(`标签：${tags.join('；')}`)
+  const release = body.tags?.release, license = body.tags?.license
+  if (release !== undefined) lines.push(`上线平台：${RELEASES[release ?? 'clear']}`)
+  if (license !== undefined) lines.push(`授权：${LICENSES[license ?? 'clear']}`)
   lines.push('交进去以后剧本库里不能删，只能再交新一版。')
   return lines.join('\n')
 }
@@ -154,6 +170,7 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient): 
     name: SCRIPT_HAND_IN_TOOL, deferLoading: true,
     description: '把写好的剧本交进网页管理台的剧本库（新剧本，或已有剧本的新一版），用这台电脑上登录的 Muse 账号。'
       + '正文从当前工作目录里按集的 Markdown 文件读，不要把正文写进参数。交之前本人在卡片上看一次：剧名、出处、原剧、从哪一版改来、集数字数、是否定稿、标签，点了才交。'
+      + '番茄小说改编的只上红果，tags 写 release: hongguo、license: pending（授权待办，上红果前必须有）。'
       + '出处必写：kind 写转写 transcribe、换梗 swap、改编 adapt、精修 refine 或原创 original；换梗、改编、精修要写 parent（原稿在剧本库里的编号和版本，用 muse_console_read 的 scripts.list / scripts.read 找），'
       + '找不到原稿时写 drama.workId（数据站编号，如 hongguo:123），管理台会按原剧推测。只有用户说了定稿才写 final:true。'
       + '剧本库里不能删，交错了只能再交一版。聊天软件里发来的、借这台 Muse 的别人、没人能点卡的地方：一律不交。',
@@ -177,9 +194,15 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient): 
       scriptId: { type: 'integer', description: '给剧本库里已有的这本加一版时写它的编号；新剧本不写。' },
       final: { type: 'boolean', description: '用户明确说定稿时才写 true；默认待查。' },
       scope: { type: 'string', enum: ['whole', 'episodes'], description: 'whole 整部（默认）；episodes 只交了一部分集。' },
-      tags: { type: 'object', additionalProperties: false, description: '{genre?, audience?, custom?}：题材、受众、标签，每类最多 12 个，每个最多 20 字、不带逗号。', properties: {
-        genre: { type: 'array', items: { type: 'string' } }, audience: { type: 'array', items: { type: 'string' } }, custom: { type: 'array', items: { type: 'string' } },
-      } },
+      tags: { type: 'object', additionalProperties: false,
+        description: '{genre?, audience?, custom?, release?, license?}：题材、受众、标签每类最多 12 个，每个最多 20 字、不带逗号；'
+          + 'release 上线平台、license 授权各一个值，clear 清空。番茄小说改编的写 release: hongguo、license: pending。人在网页上改过的那一类交稿不会动它。',
+        properties: {
+          genre: { type: 'array', items: { type: 'string' } }, audience: { type: 'array', items: { type: 'string' } },
+          custom: { type: 'array', items: { type: 'string' } },
+          release: { type: 'string', enum: Object.keys(RELEASES), description: 'hongguo 只上红果（番茄 IP），all 全平台，clear 清空。' },
+          license: { type: 'string', enum: Object.keys(LICENSES), description: 'none 不需要，pending 待办（上红果前必须有），granted 已有，clear 清空。' },
+        } },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     presentCall: args => ({ card: 'generic', title: args.title, kind: 'execute' }),
@@ -201,10 +224,13 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient): 
         const episodes = Array.isArray(args.episodes) ? args.episodes as EpisodeArg[] : []
         if (episodes.length === 0 || episodes.length > HAND_IN_MAX_EPISODES) throw new HandInRefusal(`一次交 1–${HAND_IN_MAX_EPISODES} 集。`)
         if (kind === 'transcribe' && !args.drama?.workId && !args.drama?.title) throw new HandInRefusal('转写要写原剧 drama（至少剧名或数据站编号）。')
-        const tags = args.tags === undefined ? undefined : Object.fromEntries(Object.keys(TAG_KINDS).flatMap((tagKind) => {
-          const values = tagValues(tagKind as keyof typeof TAG_KINDS, (args.tags as Record<string, unknown>)[tagKind])
-          return values === undefined ? [] : [[tagKind, values]]
-        }))
+        const tags = args.tags === undefined ? undefined : {
+          ...Object.fromEntries(Object.keys(TAG_KINDS).flatMap((tagKind) => {
+            const values = tagValues(tagKind as keyof typeof TAG_KINDS, (args.tags as Record<string, unknown>)[tagKind])
+            return values === undefined ? [] : [[tagKind, values]]
+          })),
+          ...choice('release', RELEASES, args.tags.release), ...choice('license', LICENSES, args.tags.license),
+        }
         body = {
           title, kind, episodes: await readEpisodes(cwd, episodes),
           ...(args.parent === undefined ? {} : { parent: { scriptId: args.parent.scriptId, version: args.parent.version } }),

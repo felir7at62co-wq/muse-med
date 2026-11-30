@@ -151,3 +151,22 @@ it('words the library\'s refusals for the person', async () => {
     expect(outcome).toContain(words)
   }
 })
+
+it('carries 上线平台 and 授权 as one value each, shows them on the card, and refuses a value the library would not take', async () => {
+  const cwd = await workspace()
+  const { ctx, client, ask } = await setup()
+  const fanqie = { title: '归来', kind: 'adapt', drama: { title: '归来', platform: 'fanqie', workId: 'fanqie:7276384138653862966' },
+    episodes: [{ order: 1, file: '精修/第1集.md' }], tags: { genre: ['都市'], release: 'hongguo', license: 'pending' } }
+  expect(text(await run(ctx, fanqie, cwd))).toContain('"state":"done"')
+  expect(ask.mock.calls[0]![0].reason).toContain('上线平台：只上红果')
+  expect(ask.mock.calls[0]![0].reason).toContain('授权：待办')
+  expect(client.handIn.mock.calls[0]![0].tags).toEqual({ genre: ['都市'], release: 'hongguo', license: 'pending' })
+  // clear empties what the library holds; a tag left out is not sent, so the library keeps it.
+  await run(ctx, { ...fanqie, tags: { license: 'clear' } }, cwd)
+  expect(client.handIn.mock.calls[1]![0].tags).toEqual({ license: null })
+  expect(ask.mock.calls[1]![0].reason).toContain('授权：清空')
+  const wrong = text(await run(ctx, { ...fanqie, tags: { release: 'douyin' } }, cwd))
+  // The schema's own enum stops it before the tool runs; either way nothing is sent.
+  expect(wrong).toMatch(/"isError":true|上线平台只能是/u)
+  expect(client.handIn).toHaveBeenCalledTimes(2)
+})

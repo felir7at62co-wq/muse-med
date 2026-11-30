@@ -1,6 +1,7 @@
 /** Record the shipped console tools against one deterministic console answer. */
 import assert from 'node:assert/strict'
 import { mountMuseConsoleTools } from '../../../packages/host/muse-account/src/console-tools.ts'
+import { mountMuseScriptFetch } from '../../../packages/host/muse-account/src/script-fetch.ts'
 import { mountMuseScriptHandIn } from '../../../packages/host/muse-account/src/script-hand-in.ts'
 
 /** Loader name for the console-tools recording fixture. */
@@ -56,8 +57,9 @@ export function apply(ctx) {
     },
   })
   mountMuseConsoleTools(ctx, client)
-  // The hand-in tool ships with the same option; the recording pins what the model is offered.
+  // The hand-in and fetch tools ship with the same option; the recording pins what the model is offered.
   mountMuseScriptHandIn(ctx, client)
+  mountMuseScriptFetch(ctx, client)
 
   const owner = () => ({
     agent: { id: 'a', session: { id: 'a', header: {},
