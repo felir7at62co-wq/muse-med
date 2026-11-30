@@ -3812,7 +3812,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-session-coordinator`
 
 - `inject`: `agents` · `sessions` · `sessionQuery` · `sessionController` · `workspaceController` · `storageDomain` · `workspaceRegistry` · `jobs` · `typert` · `tools` · `sessionProjections`
-- `source`: [`packages/session/session-coordinator/src/index.ts:80`](../packages/session/session-coordinator/src/index.ts)
+- `source`: [`packages/session/session-coordinator/src/index.ts:83`](../packages/session/session-coordinator/src/index.ts)
 
 ```ts config-catalog
 /** Deployment choices for the optional coordination plugin. */
@@ -3848,6 +3848,12 @@ export interface Config {
   readonly unattended?: boolean
   /** Consecutive automatic re-dispatches of one task before it is marked for attention; 0 marks it at once. Defaults to 1. */
   readonly redispatchLimit?: number
+  /**
+   * Unattended only: milliseconds a running assignment's execution tree may hold an open turn with no Session event
+   * and no live job before its turn is cancelled and the task follows the interrupted re-dispatch path; 0 disables.
+   * Defaults to 3600000 (60 minutes), longer than an ordinary render or generation wait.
+   */
+  readonly stallRecoveryMs?: number
   /** Tools that wait for a human answer, denied when `unattended` is set. Defaults to `ask_user_question` and `exit_plan_mode`. */
   readonly humanTools?: string[]
   /**
