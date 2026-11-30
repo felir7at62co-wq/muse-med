@@ -4482,8 +4482,13 @@ export interface Config {
   customSkillDirs?: string[]
   /** Whether host-local skill roots are watched for catalog changes. */
   watch?: boolean
-  /** Whether Chokidar uses polling instead of native filesystem events. */
+  /** Whether Chokidar uses polling instead of native filesystem events; polling always watches through Chokidar. */
   watchUsePolling?: boolean
+  /**
+   * How an existing root is watched: `chokidar` opens one handle per root and per direct entry, `recursive` opens one
+   * native recursive handle per root, and `auto` (default) picks `recursive` on macOS and `chokidar` elsewhere.
+   */
+  watchStrategy?: WatchStrategy
   /** Milliseconds a changed skill entry must remain stable before it is observed. */
   watchStabilityThresholdMs?: number
   /** Milliseconds between Chokidar stability or polling probes. */
@@ -4501,6 +4506,12 @@ export interface Config {
   /** Skill names retired from the bundled root. User and project providers retain their own selections. */
   excludedBundledSkills?: string[]
 }
+
+/**
+ * How existing skill roots are watched. Closing a macOS watch handle rebuilds the process's shared FSEvents stream,
+ * so closing one handle per skill directory costs time that grows with the square of the directory count.
+ */
+export type WatchStrategy = 'auto' | 'chokidar' | 'recursive'
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-skill-filesystem -->
 

@@ -14,6 +14,14 @@ interface FakeWatcherControl {
   path: string
 }
 
+interface FakeNativeWatchControl {
+  emitter: EventEmitter & { close(): void }
+  closeCalls: number
+  options: Record<string, unknown>
+  path: string
+  listener(event: string, filename: string | null): void
+}
+
 interface FakeWatchFileControl {
   path: string
   listener(current: Stats, previous: Stats): void
@@ -31,6 +39,7 @@ const watcherHarness = vi.hoisted(() => ({
   closeErrors: 0,
   deferredReady: 0,
   watchFiles: [] as FakeWatchFileControl[],
+  nativeWatches: [] as FakeNativeWatchControl[],
   statGates: [] as FakeStatGate[],
   statCalls: [] as string[],
 }))
@@ -39,6 +48,13 @@ vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>()
   return {
     ...actual,
+    watch(path: string, options: Record<string, unknown>, listener: FakeNativeWatchControl['listener']) {
+      const emitter = new EventEmitter() as EventEmitter & { close(): void }
+      const control: FakeNativeWatchControl = { emitter, closeCalls: 0, options, path, listener }
+      emitter.close = () => { control.closeCalls += 1 }
+      watcherHarness.nativeWatches.push(control)
+      return emitter
+    },
     watchFile(path: string, _options: unknown, listener: FakeWatchFileControl['listener']) {
       watcherHarness.watchFiles.push({ path, listener })
     },
@@ -127,6 +143,7 @@ beforeEach(async () => {
   watcherHarness.closeErrors = 0
   watcherHarness.deferredReady = 0
   watcherHarness.watchFiles.length = 0
+  watcherHarness.nativeWatches.length = 0
   watcherHarness.statGates.length = 0
   watcherHarness.statCalls.length = 0
   // The muse user root defaults to `$MUSE_HOME` or `~/.muse`; pin it inside a
@@ -146,7 +163,7 @@ describe('skill-filesystem watcher failures', () => {
     }
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
-    const fiber = await ctx.plugin(SkillFileSystem, {
+    const fiber = await ctx.plugin(SkillFileSystem, { watchStrategy: 'chokidar',
       includeDefaultRoots: false, includeProjectRoots: true,
       dshHome: join(home, '.dsh'), museHome: join(home, '.muse'), agentsHome: join(home, '.agents'),
     })
@@ -174,7 +191,7 @@ describe('skill-filesystem watcher failures', () => {
     watcherHarness.deferredReady = 1
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
-    const fiber = await ctx.plugin(SkillFileSystem, {
+    const fiber = await ctx.plugin(SkillFileSystem, { watchStrategy: 'chokidar',
       includeDefaultRoots: false, customSkillDirs: [root], watchReadyTimeoutMs: 20,
     })
     try {
@@ -201,7 +218,7 @@ describe('skill-filesystem watcher failures', () => {
     await ctx.plugin(SkillRegistry)
     let provider!: InstanceType<typeof SkillFileSystem.FileSystemSkillProvider>
     const unregister = ctx.skills.registerProvider((control) => {
-      provider = new SkillFileSystem.FileSystemSkillProvider(ctx, control, {
+      provider = new SkillFileSystem.FileSystemSkillProvider(ctx, control, { watchStrategy: 'chokidar',
         includeDefaultRoots: false, customSkillDirs: [root],
       })
       return provider
@@ -236,7 +253,7 @@ describe('skill-filesystem watcher failures', () => {
     await ctx.plugin(SkillRegistry)
     let provider!: InstanceType<typeof SkillFileSystem.FileSystemSkillProvider>
     const unregister = ctx.skills.registerProvider((control) => {
-      provider = new SkillFileSystem.FileSystemSkillProvider(ctx, control, {
+      provider = new SkillFileSystem.FileSystemSkillProvider(ctx, control, { watchStrategy: 'chokidar',
         includeDefaultRoots: false, customSkillDirs: [root], discoveryTimeoutMs: 20,
       })
       return provider
@@ -290,7 +307,7 @@ describe('skill-filesystem watcher failures', () => {
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
     for (const value of [0, -1, 0.5, 2_147_483_648, Infinity]) {
-      expect(() => ctx.skills.registerProvider(control => new SkillFileSystem.FileSystemSkillProvider(ctx, control, {
+      expect(() => ctx.skills.registerProvider(control => new SkillFileSystem.FileSystemSkillProvider(ctx, control, { watchStrategy: 'chokidar',
         includeDefaultRoots: false, [field]: value,
       }))).toThrow(field)
     }
@@ -305,7 +322,7 @@ describe('skill-filesystem watcher failures', () => {
     await writeSkill(root, 'canonical-skill')
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
-    const fiber = await ctx.plugin(SkillFileSystem, {
+    const fiber = await ctx.plugin(SkillFileSystem, { watchStrategy: 'chokidar',
       dshHome: join(alias, '.dsh'),
       agentsHome: join(alias, '.agents'),
       watch: true,
@@ -325,7 +342,7 @@ describe('skill-filesystem watcher failures', () => {
     await symlink(target, alias, process.platform === 'win32' ? 'junction' : 'dir')
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
-    const fiber = await ctx.plugin(SkillFileSystem, {
+    const fiber = await ctx.plugin(SkillFileSystem, { watchStrategy: 'chokidar',
       includeDefaultRoots: false,
       customSkillDirs: [alias],
       watch: true,
@@ -347,7 +364,7 @@ describe('skill-filesystem watcher failures', () => {
     const home = await tempDir('skill-watch-missing-stable')
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
-    const fiber = await ctx.plugin(SkillFileSystem, {
+    const fiber = await ctx.plugin(SkillFileSystem, { watchStrategy: 'chokidar',
       dshHome: join(home, '.dsh'),
       agentsHome: join(home, '.agents'),
       watch: true,
@@ -381,7 +398,7 @@ describe('skill-filesystem watcher failures', () => {
     watcherHarness.closeErrors = 1
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
-    const fiber = await ctx.plugin(SkillFileSystem, {
+    const fiber = await ctx.plugin(SkillFileSystem, { watchStrategy: 'chokidar',
       dshHome: join(home, '.dsh'),
       agentsHome: join(home, '.agents'),
       watch: true,
@@ -422,7 +439,7 @@ describe('skill-filesystem watcher failures', () => {
     await writeSkill(root, 'watched-skill')
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
-    const fiber = await ctx.plugin(SkillFileSystem, {
+    const fiber = await ctx.plugin(SkillFileSystem, { watchStrategy: 'chokidar',
       dshHome: join(home, '.dsh'),
       agentsHome: join(home, '.agents'),
       watch: true,
@@ -469,7 +486,7 @@ describe('skill-filesystem watcher failures', () => {
     await writeSkill(root, 'removed-skill')
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
-    const fiber = await ctx.plugin(SkillFileSystem, {
+    const fiber = await ctx.plugin(SkillFileSystem, { watchStrategy: 'chokidar',
       dshHome: join(home, '.dsh'),
       agentsHome: join(home, '.agents'),
       watch: true,
@@ -497,7 +514,7 @@ describe('skill-filesystem watcher failures', () => {
     await writeSkill(root, 'old-skill')
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
-    const fiber = await ctx.plugin(SkillFileSystem, {
+    const fiber = await ctx.plugin(SkillFileSystem, { watchStrategy: 'chokidar',
       dshHome: join(home, '.dsh'),
       agentsHome: join(home, '.agents'),
       watch: true,
@@ -534,7 +551,7 @@ describe('skill-filesystem watcher failures', () => {
     await ctx.plugin(SkillRegistry)
     let provider!: InstanceType<typeof SkillFileSystem.FileSystemSkillProvider>
     const disposeProvider = ctx.skills.registerProvider((control) => {
-      provider = new SkillFileSystem.FileSystemSkillProvider(ctx, control, {
+      provider = new SkillFileSystem.FileSystemSkillProvider(ctx, control, { watchStrategy: 'chokidar',
         dshHome: join(home, '.dsh'),
         agentsHome: join(home, '.agents'),
         watch: true,
@@ -571,7 +588,7 @@ describe('skill-filesystem watcher failures', () => {
     await ctx.plugin(SkillRegistry)
     let provider!: InstanceType<typeof SkillFileSystem.FileSystemSkillProvider>
     const disposeProvider = ctx.skills.registerProvider((control) => {
-      provider = new SkillFileSystem.FileSystemSkillProvider(ctx, control, {
+      provider = new SkillFileSystem.FileSystemSkillProvider(ctx, control, { watchStrategy: 'chokidar',
         dshHome: join(home, '.dsh'),
         agentsHome: join(home, '.agents'),
         watch: true,
@@ -602,7 +619,7 @@ describe('skill-filesystem watcher failures', () => {
     await ctx.plugin(SkillRegistry)
     let provider!: InstanceType<typeof SkillFileSystem.FileSystemSkillProvider>
     const disposeProvider = ctx.skills.registerProvider((control) => {
-      provider = new SkillFileSystem.FileSystemSkillProvider(ctx, control, {
+      provider = new SkillFileSystem.FileSystemSkillProvider(ctx, control, { watchStrategy: 'chokidar',
         dshHome: join(home, '.dsh'),
         agentsHome: join(home, '.agents'),
         watch: true,
@@ -632,7 +649,7 @@ describe('skill-filesystem watcher failures', () => {
     await ctx.plugin(SkillRegistry)
     let provider!: InstanceType<typeof SkillFileSystem.FileSystemSkillProvider>
     const disposeProvider = ctx.skills.registerProvider((control) => {
-      provider = new SkillFileSystem.FileSystemSkillProvider(ctx, control, {
+      provider = new SkillFileSystem.FileSystemSkillProvider(ctx, control, { watchStrategy: 'chokidar',
         dshHome: join(home, '.dsh'),
         agentsHome: join(home, '.agents'),
         watch: true,
@@ -659,5 +676,148 @@ describe('skill-filesystem watcher failures', () => {
       new Error("EPERM: operation not permitted, stat 'C:\\Temp\\dsh\\.credentials.yaml'"),
       { code: 'EPERM', syscall: 'stat' },
     ))).not.toThrow()
+  })
+})
+
+describe('skill-filesystem recursive watch strategy', () => {
+  interface Mounted { ctx: Context; dispose: () => Promise<void> }
+
+  async function mountRecursive(home: string, options: Record<string, unknown> = {}): Promise<Mounted> {
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const fiber = await ctx.plugin(SkillFileSystem, {
+      dshHome: join(home, '.dsh'),
+      agentsHome: join(home, '.agents'),
+      watch: true,
+      watchStrategy: 'recursive',
+      watchPollIntervalMs: 10,
+      watchStabilityThresholdMs: 20,
+      ...options,
+    })
+    return { ctx, dispose: async () => { await fiber.dispose() } }
+  }
+
+  async function quiet(): Promise<void> {
+    await new Promise(resolve => setTimeout(resolve, 60))
+  }
+
+  it('watches an existing root with one recursive handle and maps settled native events onto skill changes', async () => {
+    const home = await tempDir('skill-watch-recursive')
+    const root = join(home, '.dsh/skills')
+    await writeSkill(root, 'watched-skill')
+    const { ctx, dispose } = await mountRecursive(home)
+    expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['watched-skill'])
+    expect(watcherHarness.watchers).toHaveLength(0)
+    expect(watcherHarness.nativeWatches).toHaveLength(1)
+    const native = watcherHarness.nativeWatches[0]!
+    expect(native.path).toBe(await realpath(root))
+    expect(native.options).toMatchObject({ recursive: true, persistent: true })
+    let invalidations = 0
+    ctx.on('skills/change', () => { invalidations += 1 })
+
+    await writeFile(join(root, 'notes.txt'), 'x')
+    await writeFile(join(root, 'watched-skill/references.md'), 'x')
+    native.listener('rename', 'notes.txt')
+    native.listener('change', join('watched-skill', 'references.md'))
+    await quiet()
+    expect(invalidations).toBe(0)
+
+    native.listener('change', join('watched-skill', 'SKILL.md'))
+    native.listener('change', join('watched-skill', 'SKILL.md'))
+    await quiet()
+    expect(invalidations).toBe(1)
+
+    await writeSkill(root, 'added-skill')
+    native.listener('rename', 'added-skill')
+    await quiet()
+    expect(invalidations).toBe(2)
+    await rm(join(root, 'added-skill'), { recursive: true })
+    native.listener('rename', 'added-skill')
+    await quiet()
+    expect(invalidations).toBe(3)
+    await rm(join(root, 'watched-skill/SKILL.md'))
+    native.listener('rename', join('watched-skill', 'SKILL.md'))
+    await quiet()
+    expect(invalidations).toBe(4)
+    native.listener('rename', null)
+    await quiet()
+    expect(invalidations).toBe(5)
+
+    native.emitter.emit('error', new Error('native watch failed'))
+    await vi.waitFor(() => { expect(watcherHarness.nativeWatches).toHaveLength(2) })
+    expect(native.closeCalls).toBe(1)
+    const replacement = watcherHarness.nativeWatches[1]!
+    replacement.listener('change', join('watched-skill', 'SKILL.md'))
+    await dispose()
+    expect(replacement.closeCalls).toBe(1)
+    replacement.listener('change', join('watched-skill', 'SKILL.md'))
+    replacement.emitter.emit('error', new Error('late error'))
+    await quiet()
+  })
+
+  it('follows a removed recursive root from its nearest existing ancestor', async () => {
+    const home = await tempDir('skill-watch-recursive-root')
+    const root = join(home, '.dsh/skills')
+    await writeSkill(root, 'removed-skill')
+    const { ctx, dispose } = await mountRecursive(home)
+    expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['removed-skill'])
+    const native = watcherHarness.nativeWatches[0]!
+
+    await rm(root, { recursive: true })
+    native.listener('rename', join('removed-skill', 'SKILL.md'))
+    await vi.waitFor(() => { expect(native.closeCalls).toBe(1) })
+    await vi.waitFor(() => {
+      expect(watcherHarness.watchFiles.some(control => control.path === native.path)).toBe(true)
+    })
+    await dispose()
+  })
+
+  it('keeps Chokidar for a root with a linked entry and switches when a linked entry appears', async () => {
+    const home = await tempDir('skill-watch-recursive-linked')
+    const root = join(home, '.dsh/skills')
+    const elsewhere = await tempDir('skill-watch-recursive-target')
+    await writeSkill(root, 'plain-skill')
+    await writeSkill(elsewhere, 'linked-skill')
+    const { ctx, dispose } = await mountRecursive(home)
+    expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['plain-skill'])
+    const native = watcherHarness.nativeWatches[0]!
+    expect(watcherHarness.watchers).toHaveLength(0)
+
+    await symlink(join(elsewhere, 'linked-skill'), join(root, 'linked-skill'))
+    native.listener('rename', 'linked-skill')
+    await vi.waitFor(() => { expect(watcherHarness.watchers).toHaveLength(1) })
+    expect(native.closeCalls).toBe(1)
+    expect(watcherHarness.nativeWatches).toHaveLength(1)
+    expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['linked-skill', 'plain-skill'])
+    await dispose()
+  })
+
+  it('watches a linked entry natively when link following is disabled', async () => {
+    const home = await tempDir('skill-watch-recursive-nofollow')
+    const root = join(home, '.dsh/skills')
+    const elsewhere = await tempDir('skill-watch-recursive-nofollow-target')
+    await writeSkill(elsewhere, 'linked-skill')
+    await mkdir(root, { recursive: true })
+    await symlink(join(elsewhere, 'linked-skill'), join(root, 'linked-skill'))
+    const { ctx, dispose } = await mountRecursive(home, { watchFollowSymlinks: false })
+    await ctx.skills.list()
+    expect(watcherHarness.watchers).toHaveLength(0)
+    const native = watcherHarness.nativeWatches[0]!
+    let invalidations = 0
+    ctx.on('skills/change', () => { invalidations += 1 })
+    native.listener('rename', 'linked-skill')
+    await quiet()
+    expect(invalidations).toBe(0)
+    await dispose()
+  })
+
+  it('watches through Chokidar whenever polling is chosen', async () => {
+    const home = await tempDir('skill-watch-recursive-polling')
+    await writeSkill(join(home, '.dsh/skills'), 'polled-skill')
+    const { ctx, dispose } = await mountRecursive(home, { watchUsePolling: true })
+    await ctx.skills.list()
+    expect(watcherHarness.nativeWatches).toHaveLength(0)
+    expect(watcherHarness.watchers[0]?.options).toMatchObject({ usePolling: true })
+    await dispose()
   })
 })
