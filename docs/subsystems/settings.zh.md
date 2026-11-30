@@ -165,6 +165,26 @@ hasActiveWork(): boolean
 
 Source: [`packages/jubian/tool-jubian/src/episode-delivery-service.ts`](../../packages/jubian/tool-jubian/src/episode-delivery-service.ts)
 
+<a id="ctxjubiangenerationstatus--jubiangenerationstatus"></a>
+
+### `ctx.jubianGenerationStatus` — `JubianGenerationStatus`
+
+Reads where submitted 剧变 video packages stand from this plugin's generation watch records.
+
+```ts cordis-catalog
+/**
+ * Read the latest recorded state of each matching package. Only local records are read; nothing is locked or changed,
+ * and nothing is sent to 剧变. A package with no record, such as one never submitted, is not listed.
+ * @param query - Which packages: a project folder, storyboard IDs, keys, or a combination.
+ * @param signal - Stops the read.
+ * @returns The matching packages, newest first, and how many records could not be read.
+ * @throws {TypeError} When the query names no filter or a malformed one.
+ */
+async read(query: GenerationStatusQuery, signal?: AbortSignal): Promise<GenerationStatusRead>
+```
+
+Source: [`packages/jubian/tool-jubian/src/generation-status.ts`](../../packages/jubian/tool-jubian/src/generation-status.ts)
+
 <a id="ctxjubianhistoricalvideosource--historicalvideosourceverifier"></a>
 
 ### `ctx.jubianHistoricalVideoSource` — `HistoricalVideoSourceVerifier`
