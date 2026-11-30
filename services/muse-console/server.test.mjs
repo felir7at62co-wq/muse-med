@@ -266,7 +266,9 @@ test('the selected Feishu view owns task reads, idempotent creation and exact de
  const post=(url,fields)=>fetch(url,{method:'POST',headers:{origin:'https://muse.test'},body:new URLSearchParams(fields),redirect:'manual'});
  const initial=await (await fetch(tasks)).text();
  assert.match(initial,/制作周排期/);
- assert.match(initial,/<th scope="col">项目组备注<\/th><th scope="col">剧目<\/th><th scope="col">实际交付<\/th><th scope="col">开工时间<\/th><th scope="col">交付时间<\/th>/);
+ const headers=Array.from(initial.matchAll(/<th scope="col" title="[^"]*">([^<]*)<\/th>/g),match=>match[1]);
+ assert.deepEqual(headers,['项目组备注','剧目','实际交付','开工时间','交付时间']);
+ assert.match(initial,/data-feishu-task-scroll tabindex="0"/);
  assert.match(initial,/视图原值/);
  const draft=await (await fetch(tasks+'?new=1&workshopScriptId=42&workshopVersion=2')).text();
  const token=/name="createToken" value="([\da-f-]+)"/.exec(draft)?.[1];
@@ -301,7 +303,10 @@ test('the selected Feishu view owns task reads, idempotent creation and exact de
  assert.equal(marked.task.delivered,true);
  assert.deepEqual(writes,[{id:'recCreated',fields:{实际交付:true}}]);
  const mirrored=await (await fetch(tasks)).text();
- assert.match(mirrored,/<td>飞书外部编辑<\/td><td>新建剧目<\/td><td>是<\/td><td>2026-11-30<\/td><td>2026-12-08<\/td>/);
+ const mirroredRow=Array.from(mirrored.matchAll(/<tr>([^]*?)<\/tr>/g),match=>match[1]).find(row=>row.includes('edit=recCreated'));
+ assert.ok(mirroredRow);
+ const cells=Array.from(mirroredRow.matchAll(/<td data-format="[a-z]+">(?:<span [^>]*>([^<]*)<\/span>)?<\/td>/g),match=>match[1]);
+ assert.deepEqual(cells,['飞书外部编辑','新建剧目','是','2026-11-30','2026-12-08']);
  assert.equal((await post(delivery,{...fields,revision:String(marked.task.revision),delivered:'0'})).status,200);
  assert.equal(records.get('recCreated').fields.实际交付,false);
  assert.equal(records.get('recPrevious').fields.项目组备注,'视图原值');

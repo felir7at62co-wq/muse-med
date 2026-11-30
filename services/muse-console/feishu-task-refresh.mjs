@@ -1,11 +1,13 @@
-/** Refresh the read-only schedule grid while it is visible and idle. */
+/** Refresh the visible schedule without losing either scroll offset or keyboard focus on its viewport. */
 const root=document.querySelector('[data-feishu-task-refresh]');
 
 if(root){
  const status=root.querySelector('[data-feishu-task-status]');
  let content=root.querySelector('[data-feishu-task-content]');
+ let viewport=content.querySelector('[data-feishu-task-scroll]');
  const interval=Number(root.dataset.feishuTaskRefresh);
- const idle=()=>document.visibilityState==='visible'&&!content.contains(document.activeElement);
+ const idle=()=>document.visibilityState==='visible'&&
+  (document.activeElement===viewport||!content.contains(document.activeElement));
 
  async function refresh(){
   if(!idle())return;
@@ -15,12 +17,17 @@ if(root){
    if(!response.ok)throw Error('Feishu schedule refresh failed');
    const page=new DOMParser().parseFromString(await response.text(),'text/html');
    const updated=page.querySelector('[data-feishu-task-content]');
-   if(!updated)throw Error('Feishu schedule refresh content unavailable');
+   const nextViewport=updated?.querySelector('[data-feishu-task-scroll]');
+   if(!nextViewport)throw Error('Feishu schedule refresh content unavailable');
    if(idle()&&updated.innerHTML!==content.innerHTML){
-    const scroll=content.querySelector('.tw').scrollLeft;
+    const {scrollLeft,scrollTop}=viewport;
+    const focused=document.activeElement===viewport;
     content.replaceWith(updated);
     content=updated;
-    content.querySelector('.tw').scrollLeft=scroll;
+    viewport=nextViewport;
+    if(focused)viewport.focus({preventScroll:true});
+    viewport.scrollLeft=scrollLeft;
+    viewport.scrollTop=scrollTop;
    }
    status.hidden=true;
   }catch(error){

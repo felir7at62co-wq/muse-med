@@ -14,6 +14,17 @@ const FEISHU_RECORD = /^rec[A-Za-z0-9]{1,128}$/u;
 const ROLE_FIELDS = [['editorId', '编辑'], ['generationId', '生成'], ['assetId', '资产师']];
 const VIEWS = [['timeline', '时间线'], ['table', '表格'], ['board', '排期看板'], ['people', '人手']];
 const SCHEDULES = [['all', '全部'], ['unscheduled', '待排'], ['scheduled', '其他排期'], ['due', '今明到期'], ['past', '交付日期已过'], ['delivered', '已交付']];
+const FEISHU_TEXT_COLUMN = {format:'text',width:134};
+const FEISHU_DOCUMENT_COLUMN = {format:'document',width:196};
+const FEISHU_ACTION_WIDTH = 74;
+const FEISHU_COLUMNS = new Map([
+ [2, {format:'number',width:112}],
+ [3, {format:'choice',width:120}],
+ [5, {format:'date',width:116}],
+ [11, {format:'person',width:150}],
+ [15, FEISHU_DOCUMENT_COLUMN],
+ [17, FEISHU_DOCUMENT_COLUMN],
+]);
 const TASK_COLUMNS = `id, revision, project, style, board, copyright, notes, kickoff, deadline,
  editor_id AS editorId, generation_id AS generationId, asset_id AS assetId, jingliu_project_id AS jingliuProjectId,
  script_id AS workshopScriptId, workshop_version AS workshopVersion, delivered`;
@@ -285,6 +296,39 @@ function taskTable(rows, taskLink, memberName, today) {
  </table></div>`;
 }
 
+function feishuTaskGrid(feishu, rows, taskLink) {
+ const viewName = escape(feishu.name);
+ const fields = feishu.columns.map(column => FEISHU_COLUMNS.get(column.type) ?? FEISHU_TEXT_COLUMN);
+ const columns = fields.map(({width}, index) => index === 0 ? '<col class="task-grid-lead">' : `<col style="width:${width}px">`).join('');
+ const gridWidth = fields.slice(1).reduce((sum, field) => sum + field.width, FEISHU_ACTION_WIDTH);
+ const headers = feishu.columns.map(({name}) => {
+  const label = escape(name);
+  return `<th scope="col" title="${label}">${label}</th>`;
+ }).join('');
+ const records = rows.map(row => {
+  const cells = row.display.map((cell, index) => {
+   const value = escape(cell.value);
+   return `<td data-format="${fields[index].format}">${value ? `<span class="task-grid-value" title="${value}">${value}</span>` : ''}</td>`;
+  }).join('');
+  const editLabel = row.project ? `编辑 ${escape(row.project)}` : '编辑任务';
+  return `<tr>${cells}<td class="task-grid-operation"><a href="${taskLink(row.id)}" aria-label="${editLabel}">编辑</a></td></tr>`;
+ }).join('');
+ return `<div class="card task-grid-card" data-feishu-task-content>
+  <div class="task-grid-meta">
+   <h2 id="task-grid-heading">${viewName}</h2>
+   <span>${rows.length} 条记录 · ${feishu.columns.length} 个字段</span>
+  </div>
+  <div class="tw task-grid-scroll" data-feishu-task-scroll tabindex="0" role="region" aria-labelledby="task-grid-heading">
+   <table class="task-grid" style="--task-grid-columns:${gridWidth}px" aria-labelledby="task-grid-heading">
+    <colgroup>${columns}<col style="width:${FEISHU_ACTION_WIDTH}px"></colgroup>
+    <thead><tr>${headers}<th scope="col" class="task-grid-operation">操作</th></tr></thead>
+    <tbody>${records}</tbody>
+   </table>
+  </div>
+  ${rows.length ? '' : '<p class="note task-grid-empty">当前飞书视图没有记录。</p>'}
+ </div>`;
+}
+
 function timeline(rows, taskLink, firstDay, today) {
  const lastDay = firstDay + (WINDOW_DAYS - 1) * DAY;
  const todayIndex = (today - firstDay) / DAY + 1;
@@ -471,19 +515,16 @@ export function productionTasksBody({ base, taskStore, organization, url, now = 
  }
  const message = error ? typeof error === 'string' ? error : error.message : '';
  if(feishu){
-  const headers=feishu.columns.map(column=>`<th scope="col">${escape(column.name)}</th>`).join('');
-  const records=rows.map(row=>`<tr>${row.display.map(cell=>`<td>${escape(cell.value)}</td>`).join('')}
-   <td><a href="${taskLink(row.id)}" aria-label="编辑 ${escape(row.project)}">编辑</a></td></tr>`).join('');
-  return `<header class="head">${heading}<span class="sp"></span>
-   <a class="btn" href="${escape(path)}">刷新</a><a class="btn" href="${escape(feishu.url)}" target="_blank" rel="noopener noreferrer">打开飞书视图</a>
-   <a class="btn task-primary" href="${href({new:'1'},'#task-editor')}">新建</a></header>
+  return `<header class="task-grid-heading">${heading}
+   <div class="task-grid-actions">
+    <a class="btn" href="${escape(path)}">刷新</a>
+    <a class="btn" href="${escape(feishu.url)}" target="_blank" rel="noopener noreferrer">打开飞书视图<span aria-hidden="true">↗</span></a>
+    <a class="btn task-primary" href="${href({new:'1'},'#task-editor')}"><span aria-hidden="true">＋</span>新建任务</a>
+   </div></header>
    ${message?`<p class="card task-alert" role="alert">${escape(message)}</p>`:''}${editor}
    <section${editor?'':` data-feishu-task-refresh="${feishu.refreshMs}" data-feishu-task-path="${escape(path)}"`}>
-    <p class="note" data-feishu-task-status role="status" hidden></p>
-    <div data-feishu-task-content><div class="card tw"><table class="task-table"><caption>${escape(feishu.name)}</caption>
-     <thead><tr>${headers}<th scope="col">操作</th></tr></thead><tbody>${records}</tbody></table></div>
-     ${rows.length?'':'<p class="note">当前飞书视图没有记录。</p>'}
-    </div>
+    <p class="task-grid-sync" data-feishu-task-status role="status" hidden></p>
+    ${feishuTaskGrid(feishu, rows, taskLink)}
    </section>`;
  }
  const stats = SCHEDULES.map(([name, label]) => `<a class="stat" href="${href({ stage: stage === name ? 'all' : name })}"
@@ -539,6 +580,48 @@ export const productionTasksStyle = `
 .task-table thead th{color:var(--ink2);font-size:12px}.task-table tr:last-child td,.task-table tbody tr:last-child th{border-bottom:0}
 .task-table th:first-child{position:sticky;left:0;background:var(--card);min-width:150px;max-width:230px;overflow-wrap:anywhere}
 .task-table tbody th,.task-calendar-title a{font-weight:550}.task-details{display:block;color:var(--ink2);font-size:11px;white-space:pre-wrap;margin-top:3px}
+.task-grid-heading{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px 24px;min-height:46px}
+.task-grid-heading h1{font-size:clamp(24px,2.3vw,32px);line-height:1.2;font-weight:680}
+.task-grid-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.task-grid-actions .btn{height:38px;border-radius:9px;font-weight:600}
+.task-grid-actions .btn:not(.task-primary){background:var(--card);border:1px solid var(--line2)}
+.task-grid-actions .btn:not(.task-primary):hover{background:var(--side)}
+.task-grid-actions .task-primary{padding-inline:12px 14px}
+.task-grid-actions .task-primary span{font-size:16px;line-height:1}
+.task-grid-card{min-width:0;border-radius:14px;overflow:hidden}
+.task-grid-meta{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 12px;min-height:48px;padding:14px 16px;border-bottom:1px solid var(--line2)}
+.task-grid-meta h2{margin:0;font-size:15px;font-weight:650;line-height:20px;overflow-wrap:anywhere}
+.task-grid-meta span{font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}
+.task-grid-scroll{max-height:clamp(270px,calc(100dvh - 175px),760px);overflow:auto;border-radius:0;scrollbar-color:var(--line2) var(--side)}
+.task-grid-scroll:focus-visible{outline-offset:-2px}
+.task-grid{--grid-header:color-mix(in srgb,var(--card) 95%,var(--accent));--grid-leading:clamp(138px,18vw,210px);width:calc(var(--task-grid-columns) + var(--grid-leading));min-width:100%;table-layout:fixed;border-spacing:0;text-align:left}
+.task-grid-lead{width:var(--grid-leading)}
+.task-grid :is(th,td){box-sizing:border-box;height:43px;padding:7px 12px;border-bottom:1px solid var(--line);border-right:1px solid var(--line);vertical-align:middle}
+.task-grid thead th{position:sticky;top:0;z-index:2;background:var(--grid-header);border-bottom-color:var(--line2);color:var(--ink);font-size:12px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.task-grid tbody tr{--grid-row:var(--card)}
+.task-grid tbody tr:nth-child(even){--grid-row:color-mix(in srgb,var(--card) 52%,var(--main))}
+.task-grid tbody tr:hover,.task-grid tbody tr:focus-within{--grid-row:color-mix(in srgb,var(--card) 92%,var(--accent))}
+.task-grid tbody td{background:var(--grid-row)}
+.task-grid tbody tr:last-child td{border-bottom:0}
+.task-grid :is(th,td):first-child{position:sticky;left:0;z-index:1;border-right-color:var(--line2)}
+.task-grid tbody td:first-child{font-weight:600}
+.task-grid .task-grid-operation{position:sticky;right:0;z-index:1;border-right:0;border-left:1px solid var(--line2);text-align:center;white-space:nowrap}
+.task-grid thead :is(th:first-child,.task-grid-operation){z-index:3}
+.task-grid-operation a{display:inline-block;padding:4px 7px;border-radius:6px;color:var(--accent);font-weight:600;text-decoration:none}
+.task-grid-operation a:hover{background:var(--soft)}
+.task-grid-value{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.task-grid td[data-format="number"]{text-align:right}
+.task-grid td:is([data-format="number"],[data-format="date"]){font-variant-numeric:tabular-nums}
+.task-grid td[data-format="choice"] .task-grid-value{width:fit-content;max-width:100%;border-radius:5px;padding:1px 6px;background:var(--tag)}
+.task-grid-empty{padding:20px 16px}
+.task-grid-sync{margin:0 0 10px;padding:9px 12px;border-radius:8px;background:color-mix(in srgb,var(--card) 88%,var(--amber));color:var(--ink)}
+@media(max-width:600px){
+ .task-grid-heading h1{font-size:24px}
+ .task-grid-actions .btn{height:36px;padding-inline:10px}
+ .task-grid-scroll{max-height:clamp(240px,calc(100dvh - 225px),650px)}
+ .task-grid tbody .task-grid-operation{position:static}
+ .task-grid thead .task-grid-operation{right:auto;z-index:2}
+}
 .task-calendar{min-width:820px}.task-calendar-line{display:grid;grid-template-columns:minmax(150px,22%) minmax(0,1fr);border-bottom:.5px solid var(--line)}
 .task-calendar-line:last-child{border-bottom:0}.task-calendar-label,.task-calendar-title{position:sticky;left:0;z-index:1;background:var(--card);padding:8px 12px;border-right:.5px solid var(--line);overflow-wrap:anywhere}
 .task-calendar-label,.task-calendar-title span,.task-calendar-days,.task-calendar-weeks,.task-slot-note{font-size:12px;color:var(--ink2)}
