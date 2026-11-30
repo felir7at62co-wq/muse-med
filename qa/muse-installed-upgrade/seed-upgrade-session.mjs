@@ -31,6 +31,13 @@ const baselines = [
     asarSha256: 'cba06e339f6f399d992ee6e9accae480880081f9814bc2ef40a1cc8aec7e4d45',
     local: null,
   },
+  {
+    version: '1.3.3',
+    commit: '7a24e2db5beb7e889933e7b5d0d4394a3e36ab92',
+    executableSha256: '31a736d021858a4e27ab2c9b2716514e2e8c666603b98888bd05f5ed2dbed641',
+    asarSha256: '278d3090e8c487c45b6df2369db08b6f85743ff7d2d676286d7e838b6b6426ba',
+    local: null,
+  },
 ]
 const bundles = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'dsh-ffmpeg', '@wenbin_wb/dsh-bridge',
   '@deepseek-ai/dsh-feishu-settings', 'dsh-skill-mcp-panel', '@deepseek-ai/dsh-desktop-host', 'muse-hongguo-search',
