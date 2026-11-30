@@ -36,7 +36,7 @@ import { mountMuseScriptHandIn } from './script-hand-in.ts'
 import { MuseGenerationRecordsClient } from './generation-records.ts'
 import { MuseAdministratorsClient } from './administrators.ts'
 import { mountMuseSecretRedaction } from './secret-redaction.ts'
-import { FailureTraceConfig, mountFailureTrace } from './failure-trace.ts'
+import { EXIT_TRACE_FOLDER, FailureTraceConfig, mountFailureTrace } from './failure-trace.ts'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { mountMuseDouyinTools } from './douyin-tools.ts'
 import { mountMuseDataTools } from './data-tools.ts'
@@ -295,7 +295,7 @@ export interface Config {
   readonly remoteReconnectMaxIntervalMs: number
   /**
    * Write a trace of the newest tool calls into the Session folder when an Agent fails, and name the last few calls in
-   * the failure text the client receives; `false` turns both off.
+   * the failure text the client receives; keep exit traces in `exit-traces` of the account home; `false` turns all off.
    */
   readonly failureTrace: false | FailureTraceConfig
 }
@@ -430,7 +430,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       },
     })
   }
-  if (config.failureTrace !== false) await mountFailureTrace(ctx, config.failureTrace, secrets === undefined ? {} : { secrets })
+  if (config.failureTrace !== false) {
+    await mountFailureTrace(ctx, config.failureTrace, { exitFolder: join(accountHome, EXIT_TRACE_FOLDER),
+      ...secrets === undefined ? {} : { secrets } })
+  }
   // Cross-field and unknown-key errors otherwise surface only in the background catalog refresh.
   if (config.modelRetryPolicy !== undefined) resolveRetryPolicy(config.modelRetryPolicy, 'muse-account: modelRetryPolicy')
   // The gateway lists an account's connected computers here; only a Host that connects to that list links to it.

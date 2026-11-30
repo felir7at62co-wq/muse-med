@@ -234,3 +234,37 @@ it('frees a slot once however often it is released', async () => {
   expect(await third).toBeInstanceOf(Error)
   next.release()
 })
+
+it('refuses a call at once with the memory numbers while memory is short, and logs the start of the shortage once', async () => {
+  let reason: string | undefined = 'Muse is using 7.5 GB of this computer\'s 8.0 GB memory (start limit 70%)'
+  const { slots, warnings } = scheduler({ limit: 2, shortage: () => reason })
+  const refused = await ask(slots, 'a').catch((error: unknown) => error)
+  expect(refused).toMatchObject({ code: 'VIDEO_INSPECT_LOW_MEMORY' })
+  expect(String(refused)).toContain('Video inspection did not start: Muse is using 7.5 GB of this computer\'s 8.0 GB memory (start limit 70%). '
+    + 'No new frames are decoded until memory is freed; 0 of 2 inspections are running now.')
+  expect(String(refused)).toContain('(3 to 4)')
+  await expect(slots.acquire({ tool: 'video_ocr', signal: never, queue: false })).rejects.toMatchObject({ code: 'VIDEO_INSPECT_LOW_MEMORY' })
+  expect(warnings).toEqual([expect.stringContaining('video inspection stopped starting new work: Muse is using 7.5 GB')])
+  reason = undefined
+  const lease = await ask(slots, 'a')
+  lease.release()
+})
+
+it('holds waiting callers while memory is short and serves them once the periodic recovery finds it freed', async () => {
+  let reason: string | undefined
+  const { slots } = scheduler({ limit: 1, waitMs: 60_000, shortage: () => reason })
+  slots.start()
+  const first = await ask(slots, 'a')
+  const waiting = ask(slots, 'b')
+  reason = 'Muse\'s JavaScript memory is at 3.5 GB of the 4.0 GB it may use (start limit 80%)'
+  first.release()
+  let served = false
+  void waiting.then(() => { served = true })
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(served).toBe(false)
+  reason = undefined
+  await vi.advanceTimersByTimeAsync(15_000)
+  expect(served).toBe(true)
+  ;(await waiting).release()
+  slots.dispose()
+})

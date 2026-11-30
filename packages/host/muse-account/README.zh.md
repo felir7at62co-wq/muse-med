@@ -165,6 +165,8 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 
 启用 `failureTrace` 后，Agent 失败（例如上游返回 400）时会留下该 Session 最近几次工具调用的记录。Host 把每个 Session 的 `tool/call` 和 `tool/result` 折叠进一个仅 Host 可见的 projection，保留最近 `calls` 条：工具名、调用 id、不超过 `argumentChars` 个字符的参数摘要、结果文本块的字符数、结果是否失败，以及调用和结果的时间。摘要把顶层参数写成 `name=value`，去掉名称表明是凭据的参数值，去掉 bearer token、`sk-` 密钥、网关 cookie 和 32 个字符以上的不透明串，并在词边界截断；启用 `maskSignInToken` 时，写文件前还会遮掉保存的登录令牌和保存的密钥。每次 `agent/error` 时，Host 在 Session 文件夹里、JSONL 日志旁写入 `failure-traces/<失败时间>-t<轮次>s<步>.json`，内容是 Session id、失败时间、轮次、步、错误名称、代码、HTTP 状态和供应商请求 id，以及这些调用；失败消息、请求正文、消息文本和工具结果从不写入。每次写入后，Host 删除该 Session 超出最近 `maxFiles` 个的记录和早于 `maxAgeDays` 天的记录。`api-session/error` 发给客户端的失败文字多一行 `Last tool calls (UTC): read 08:00:01, bash 08:00:05 (failed), web_fetch 08:00:09 (no result)`，列出最近 `summaryCalls` 次调用，没有调用时为 `Last tool calls: none`；Session 日志、`turn/end` 原因和所有模型请求都不变。
 
+Host 自己报不出来的退出，例如系统因内存把它结束、收到信号或 JavaScript 致命错误，会留下退出记录。`exitSampleMs` 大于零时，Host 每 `exitSampleMs` 毫秒在账号目录里重写一次 `exit-traces/running-p<进程 id>.json`：每个 Session 中还没有结果的工具调用（参数摘要和遮盖方式与上文相同），以及使用中的 JavaScript 堆和其上限、堆外内存及其中的缓冲区（解码出的图片也在其中）、常驻内存和本进程可用内存。正常关闭会删掉这个文件；进程还能察觉的非零退出码会连同退出码重写它。下次启动时，Host 把已不在运行的进程留下的运行文件转成 `exit-traces/<最后读数时间>-exit-p<进程 id>.json`，记一条警告，写明那个时间、已知的退出码、正在运行的工具、内存和记录文件；仍在运行的进程的运行文件不动。JavaScript 致命错误（例如堆用尽）还会写出不含环境变量和网络接口的 Node 诊断报告 `exit-traces/fatal-p<进程 id>.json`，退出记录会写明它。Host 保留最近 `maxFiles` 份退出记录，保留 `maxAgeDays` 天，没有被保留记录引用的致命错误报告会删掉。诊断报告设置属于整个进程，所以每个进程只由一个 Host 挂载失败记录；卸载时恢复原来的设置并删掉运行文件。
+
 ### Minimal configuration
 
 桌面 Host 从 [`desktop.cordis.patch.yml`](../../../apps/desktop-host/config/desktop.cordis.patch.yml) 装载此配置行：
@@ -272,7 +274,7 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 | `remoteChunkBytes` | 32,768 | 需确认的数据段大小，可设为 1,024 至 32,768 字节。 |
 | `remoteAckTimeoutMs` | 15,000 | 握手和数据确认超时，可设为 1,000 至 120,000 毫秒。 |
 | `remoteReconnectMaxIntervalMs` | 60,000 | 网络断开后的最大重连间隔，可设为 1,000 至 300,000 毫秒。 |
-| `failureTrace` | `false` | [失败记录](#failure-traces)；设为对象即启用：`calls`（20，1 至 200）、`summaryCalls`（5，0 表示不加那一行，不超过 `calls`）、`argumentChars`（160，20 至 2,000）、`maxFiles`（20，1 至 1,000）和 `maxAgeDays`（14，1 至 3,650）。Muse 桌面设为 20 次调用、5 次摘要、20 个文件、14 天。 |
+| `failureTrace` | `false` | [失败记录](#failure-traces)；设为对象即启用：`calls`（20，1 至 200）、`summaryCalls`（5，0 表示不加那一行，不超过 `calls`）、`argumentChars`（160，20 至 2,000）、`maxFiles`（20，1 至 1,000）、`maxAgeDays`（14，1 至 3,650）和 `exitSampleMs`（5,000，0 表示不留退出记录，最大 600,000）。Muse 桌面设为 20 次调用、5 次摘要、20 个文件、14 天，并每 5 秒记一次退出记录。 |
 
 [配置目录](../../../docs/config-catalog.zh.md)由插件 schema 生成。装载本插件前需挂载 `tools`、`llm`、`sessionProjections`、`agentDefaultModel` 和 `sessions`；桌面 Host 组合已提供这些必需服务。本包已包含在桌面 Host 配置中，不是独立应用启动入口。
 

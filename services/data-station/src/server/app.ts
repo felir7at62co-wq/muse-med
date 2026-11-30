@@ -73,6 +73,12 @@ const DESKTOP_DATA_ROUTES: readonly { method: 'GET' | 'POST'; path: RegExp }[] =
   { method: 'GET', path: /^\/api\/works\/[^/]+$/ },
   { method: 'GET', path: /^\/api\/hits\/jobs\/[^/]+\/events$/ },
   { method: 'GET', path: /^\/api\/scripts\/[^/]+\/download$/ },
+  // Original novels for Muse's 取原小说: status and versions, a download job and its progress, the verified TXT, and the member's own shelf.
+  { method: 'GET', path: /^\/api\/works\/[^/]+\/original$/ },
+  { method: 'POST', path: /^\/api\/works\/[^/]+\/original\/jobs$/ },
+  { method: 'GET', path: /^\/api\/original-jobs\/[^/]+$/ },
+  { method: 'GET', path: /^\/api\/originals\/[^/]+\/download$/ },
+  { method: 'POST', path: /^\/api\/bookshelf\/originals$/ },
   // LEGACY: 立即转写 for desktop Muse released before the console merge (`dataRush`); see `legacyDesktopRush` in hits/routes.ts.
   { method: 'POST', path: /^\/api\/hits\/[^/]+\/rush$/ },
 ];

@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { NovelLibrary } from '../src/server/novels/library.ts';
 import { NovelDownloadManager } from '../src/server/novels/manager.ts';
 import { registerNovelRoutes } from '../src/server/novels/routes.ts';
+import { createApp } from '../src/server/app.ts';
 import { NovelSourceError, type NovelDirectory, type NovelSourceAdapter } from '../src/server/novels/source.ts';
 import { DataRepository } from '../src/server/repository.ts';
 import type { Work } from '../src/shared/types.ts';
@@ -361,6 +362,36 @@ describe('private original-novel publication and independent durable jobs', () =
       expect(await f.library.shelf('alice')).toHaveLength(1);
       expect((await app.request(`/api/bookshelf/originals/${artifactId}`, { method: 'DELETE', headers: as('alice') })).status).toBe(200);
       expect(await f.library.shelf('alice')).toEqual([]);
+    } finally { await f.close(); }
+  });
+  it('serves desktop Muse the original-novel routes as the member its account token names, and no shelf removal or listing', async () => {
+    const f = await fixture();
+    const member = { id: 'alice', name: '成员甲', role: 'member' as const };
+    const { app } = createApp({ repository: f.repository, novels: { library: f.library, manager: f.manager },
+      identity: async () => null,
+      accountIdentity: async request => request.headers.get('X-Muse-Account-Token') === 'a'.repeat(32) ? member : { denied: 'login' } });
+    const desktop = (path: string, init: { method?: string; json?: unknown; token?: string } = {}) =>
+      app.request(`http://127.0.0.1:4317/api/muse-client/data${path}`, { method: init.method ?? 'GET',
+        headers: { 'X-Muse-Account-Token': init.token ?? 'a'.repeat(32), ...init.json === undefined ? {} : { 'content-type': 'application/json' } },
+        ...init.json === undefined ? {} : { body: JSON.stringify(init.json) } });
+    try {
+      expect((await desktop(`/works/${work().id}/original`, { token: 'z'.repeat(32) })).status).toBe(401);
+      expect(await (await desktop(`/works/${work().id}/original`)).json()).toMatchObject({ available: true, job: null });
+      const queued = await desktop(`/works/${work().id}/original/jobs`, { method: 'POST', json: {} });
+      expect(queued.status).toBe(202);
+      const { job } = await queued.json() as { job: { id: string } };
+      expect((await desktop(`/original-jobs/${job.id}`)).status).toBe(200);
+      f.manager.start(); await f.manager.waitForIdle();
+      const artifactId = (await f.manager.status(work().id)).artifact!.id;
+      const download = await desktop(`/originals/${artifactId}/download`);
+      expect(download.status).toBe(200);
+      expect(download.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+      expect(await download.text()).toContain(body);
+      expect((await desktop('/bookshelf/originals', { method: 'POST', json: { artifactId } })).status).toBe(200);
+      expect((await f.library.shelf('alice')).map(entry => entry.artifact.id)).toEqual([artifactId]);
+      expect((await desktop('/bookshelf/originals')).status).toBe(404);
+      expect((await desktop(`/bookshelf/originals/${artifactId}`, { method: 'DELETE' })).status).toBe(404);
+      expect(await f.library.shelf('alice')).toHaveLength(1);
     } finally { await f.close(); }
   });
 });

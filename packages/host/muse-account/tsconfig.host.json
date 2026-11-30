@@ -24,6 +24,7 @@
     "src/session.ts",
     "src/secret-redaction.ts",
     "src/failure-trace.ts",
+    "src/exit-trace.ts",
     "src/types.ts",
     "src/models.ts",
     "src/model-access.ts",

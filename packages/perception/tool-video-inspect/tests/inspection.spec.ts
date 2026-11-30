@@ -1449,6 +1449,17 @@ it('refuses source image areas above the deployment limit before extracting fram
   expect(spawn).toHaveBeenCalledOnce()
 }, 30_000)
 
+it('refuses an inspection before any decoding while the Host process is short of memory', async () => {
+  const h = await setup({ maxHeapRatio: 0.000_001 })
+  const spawn = vi.spyOn(h.ctx.subprocess, 'spawn')
+  const result = await h.call({ timestamps_seconds: [1], end_seconds: 4 })
+  expect(result.isError).toBe(true)
+  expect(result.error?.info).toEqual({ name: 'HarnessError', code: 'VIDEO_INSPECT_LOW_MEMORY' })
+  expect(result.error?.message)
+    .toMatch(/^Video inspection did not start: Muse's JavaScript memory is at [\d.]+ GB of the [\d.]+ GB it may use \(start limit 0%\)\./u)
+  expect(spawn).not.toHaveBeenCalled()
+}, 30_000)
+
 it('bounds concurrent inspections and waits for owned cancellation when the plugin is removed', async () => {
   const h = await setup({ maxConcurrent: 1, slotWaitMs: 0 })
   const entered = Promise.withResolvers<undefined>()

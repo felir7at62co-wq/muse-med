@@ -146,6 +146,11 @@ curl -s -H "$H" -F lease=… -F 'checks={"passed":true}' -F 'file=@剧本.docx' 
 | `POST /api/muse-client/data/hits/:workId/rush` | 立即转写，请求人记为该成员。**只为并入管理台以前发布的桌面 Muse（`dataRush`）保留**；网页 `POST /api/hits/:workId/rush` 和管理台 socket 一律 404。等不带 `dataRush` 的桌面版发布、旧客户端都不用了，再删掉这一行对应的路由、`HitStore.rush` 和 `app.ts` 里的路线 |
 | `GET /api/muse-client/data/hits/jobs/:workId/events` | 一部剧的转写记录 |
 | `GET /api/muse-client/data/scripts/:id/download` | 下载剧本 |
+| `GET /api/muse-client/data/works/:id/original` | 一部小说的原文状态和已有版本 |
+| `POST /api/muse-client/data/works/:id/original/jobs` | 发起原文下载，请求体是 `{}` |
+| `GET /api/muse-client/data/original-jobs/:id` | 原文下载进度 |
+| `GET /api/muse-client/data/originals/:id/download` | 取核验过的原文 TXT（`text/plain`） |
+| `POST /api/muse-client/data/bookshelf/originals` | 把一个原文版本记进本人书架，和网页一样 |
 | `GET /api/muse-client/data/lvpaopao/status` | 绿泡泡采集端状态 |
 
 ### 储备推送（唤醒云端 Muse 主 Bot）

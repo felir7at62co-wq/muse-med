@@ -11,8 +11,13 @@ export interface SlotSchedulerOptions {
   staleMs: number
   /** How long a caller's place in the queue is kept after its call stopped waiting; zero keeps none. */
   ticketMs: number
-  /** Operator log line for a slot that was taken back. */
+  /** Operator log line for a slot that was taken back, and for the start of a memory shortage. */
   warn(message: string): void
+  /**
+   * Why no new holder may start now, or undefined when one may. While it names a reason, a call is refused at once and
+   * waiting callers keep waiting; the periodic recovery hands them slots when it clears.
+   */
+  shortage?: () => string | undefined
   /** Clock in milliseconds; replaced in tests. */
   now?: () => number
 }
@@ -88,6 +93,7 @@ export class SlotScheduler {
   private readonly queue: Entry[] = []
   private readonly samples: number[] = []
   private seq = 0
+  private short: string | undefined
   private sweeper: ReturnType<typeof setInterval> | undefined
 
   constructor(private readonly options: SlotSchedulerOptions) {}
@@ -119,6 +125,8 @@ export class SlotScheduler {
   acquire(request: SlotRequest): Promise<SlotLease> {
     if (request.signal.aborted) return Promise.reject(abortReason(request.signal))
     this.purge()
+    const shortage = this.shortage()
+    if (shortage !== undefined) return Promise.reject(this.lowMemory(shortage))
     if (request.queue === false) {
       // Never ahead of a waiting caller: a free slot with callers still waiting belongs to them.
       if (this.holders.size >= this.options.limit || this.queue.some(entry => entry.state === 'waiting')) {
@@ -179,7 +187,8 @@ export class SlotScheduler {
   }
 
   /**
-   * Take back slots without activity for `staleMs` and drop expired places.
+   * Take back slots without activity for `staleMs`, drop expired places and hand free slots to waiting callers once a
+   * memory shortage has cleared.
    * @returns How many slots were taken back.
    */
   sweep(): number {
@@ -191,7 +200,24 @@ export class SlotScheduler {
       this.takeBack(holder, `it made no progress for ${duration(idle)}`)
       taken += 1
     }
+    this.dispatch()
     return taken
+  }
+
+  /** The current shortage reason; logs once when a shortage starts. */
+  private shortage(): string | undefined {
+    const reason = this.options.shortage?.()
+    if (reason !== undefined && this.short === undefined) {
+      this.options.warn(`video inspection stopped starting new work: ${reason}; ${this.holders.size} inspections are running`)
+    }
+    this.short = reason
+    return reason
+  }
+
+  private lowMemory(reason: string): HarnessError {
+    return new HarnessError(`Video inspection did not start: ${reason}. No new frames are decoded until memory is freed; `
+      + `${this.holders.size} of ${this.options.limit} inspections are running now. Call the tool again after the running `
+      + 'inspections finish. Running fewer sub-agents with video work at the same time (3 to 4) avoids this.', 'VIDEO_INSPECT_LOW_MEMORY')
   }
 
   private grant(tool: string, sessionId: string | undefined): SlotLease {
@@ -225,7 +251,7 @@ export class SlotScheduler {
   private dispatch(): void {
     while (this.holders.size < this.options.limit) {
       const entry = this.queue.find(item => item.state === 'waiting')
-      if (entry === undefined) return
+      if (entry === undefined || this.shortage() !== undefined) return
       this.remove(entry)
       entry.settle?.(this.grant(entry.tool, entry.sessionId))
     }
@@ -290,6 +316,7 @@ export class SlotScheduler {
         + (running === '' ? '' : ` Running now: ${running}.`)
         + ' Do not replace the tool with raw FFmpeg frames: that skips OCR and lowers the quality of the evidence.'
     }
+    if (this.short !== undefined) text += ` Free slots are held back because ${this.short}.`
     return new HarnessError(text, 'VIDEO_INSPECT_BUSY')
   }
 }
