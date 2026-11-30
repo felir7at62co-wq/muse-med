@@ -1,0 +1,4 @@
+# Local build and install logs (scripts in .artifacts/mobile-app write them here).
+/npm-*.log
+/npm-ok.txt
+/build-*.log
