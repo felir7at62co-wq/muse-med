@@ -11,6 +11,20 @@ export const manuscriptReviewEvidenceSchema = z.strictObject({
 /** A quoted original location, not a model paraphrase or an automatically inferred event. */
 export type ManuscriptReviewEvidence = z.infer<typeof manuscriptReviewEvidenceSchema>
 
+/** Longest quotation prefix, in code points, that a rejection message repeats. */
+const DESCRIBED_QUOTE_CHARS = 40
+
+/**
+ * Name one rejected quotation so the writer can find it without rereading every supplied file.
+ * @param evidence - The reviewer's parsed quotation.
+ * @returns The file path, one-based line and the start of the quotation.
+ */
+export function describeReviewEvidence(evidence: ManuscriptReviewEvidence): string {
+  const quote = Array.from(evidence.quote)
+  const shown = quote.length > DESCRIBED_QUOTE_CHARS ? `${quote.slice(0, DESCRIBED_QUOTE_CHARS).join('')}…` : evidence.quote
+  return `${evidence.path} line ${evidence.line}: "${shown}"`
+}
+
 /** Match a literal quotation, checking its exact starting column when supplied.
  * @param text - Actual extracted line text returned to the reviewer.
  * @param evidence - Parsed quotation and optional Unicode column.

@@ -230,6 +230,9 @@ it('gives the lean preset a data-first 换梗 skill and a refine skill that clea
   expect(retrope?.content).toMatch(/先去剧本库找底子：`muse_console_read` 的 `scripts.list`.*正版优先，转写版其次.*`muse_script_fetch`.*`parent` 照它返回的写/su)
   expect(retrope?.content).toMatch(/时间统一写北京时间，工具给的是世界时.*就加 8 小时/su)
   expect(retrope?.content).toMatch(/超过 10 集时先按看点表写《分集大纲》.*约 10 集一份分给子代理/su)
+  // 2026-11-30 first team run: every seam fault fell between batches, so each batch hands back a seam comparison and a saved self-check.
+  expect(retrope?.content).toMatch(/每批的第一集接着上一批最后一集的结尾往下写，不把上一集收尾的动作或台词再演一遍.*接缝对照/su)
+  expect(retrope?.content).toMatch(/每批的字数、重合比例和接缝对照存进工作区/u)
   expect(retrope?.content).toMatch(/做自制剧时每集 800–1000 个汉字，集界可以和原集不同/u)
   expect(retrope?.content).toMatch(/标志性设定（认亲信物、胎记、标志道具这类）换成新题材里的东西/u)
   expect(retrope?.content).toMatch(/`episode_check` 把新稿和原文比一遍.*`source_paths` 给原文对应范围.*▲行的重合比例明显高于台词.*写进《换梗说明》/su)

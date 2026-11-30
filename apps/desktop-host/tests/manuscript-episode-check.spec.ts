@@ -28,8 +28,12 @@ it('measures every episode of a merged file in Chinese characters only, with dia
     dialogue_chars: '姐尝尝今年的新酿对不住我这手也不太稳'.length, action_chars: '沈曼妮端着两盏桂花酿快步走来'.length,
     length: 'within', seconds: 'needs_action_time' })
   expect(first?.dialogue_seconds).toBe(Math.round(18 / 7 * 10) / 10)
+  // The total counts every Chinese character, as the quality standard's count does: heading, names and notes included.
+  expect(first).toMatchObject({ han_chars: 54, label_chars: '沈曼妮笑沈玉兰'.length })
+  expect((first?.dialogue_chars ?? 0) + (first?.action_chars ?? 0) + (first?.label_chars ?? 0) + (first?.other_chars ?? 0))
+    .toBe(first?.han_chars)
   expect(first?.overlap).toBeUndefined()
-  expect(second).toMatchObject({ episode: 2, dialogue_chars: 0, length: 'below', seconds: 'needs_action_time' })
+  expect(second).toMatchObject({ episode: 2, han_chars: 24, dialogue_chars: 0, length: 'below', seconds: 'needs_action_time' })
   expect(result.totals).toMatchObject({ episodes: 2, within: 1, below: 1, above: 0, needs_action_time: 2 })
   expect(result.basis).toContain('只计量，不改稿、不拦交付')
 })
@@ -53,6 +57,9 @@ it('reports shared runs separately for dialogue and action and lists lines kept 
   expect(overlap?.examples).toEqual([{ line: 6, kind: 'dialogue', text: '沈玉兰：对不住，我这手也不太稳。' }])
   expect(overlap?.dialogue_percent).toBeGreaterThan(0)
   expect(overlap?.action_percent).toBe(0)
+  // A shared stretch is reported with its words and line, so a small percentage can be traced.
+  expect(overlap?.shared_spans).toBe(1)
+  expect(overlap?.span_examples).toEqual([{ line: 6, kind: 'dialogue', text: '对不住我这手也不太稳' }])
   // An episode with no dialogue runs has no dialogue percentage rather than a zero.
   expect(result.episodes[1]?.overlap?.dialogue_percent).toBeNull()
   expect(result.basis).toContain('8字连续汉字串')
