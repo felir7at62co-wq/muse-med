@@ -126,17 +126,20 @@ export function install(rt) {
   rt.autoRetry = { afterFailure, cancel, lineOf, tries: () => minutes.length }
 
   ctx.effect(() => {
-    // A schedule a restart left: each goes on at its time, or at once when that passed.
-    void rt.load().then(() => {
+    // A schedule a restart left: each goes on at its time, or at once when that passed. Read once every module has
+    // installed, since loading the team needs them.
+    const start = setTimeout(() => void rt.load().then(() => {
       for (const bot of Object.values(rt.state?.bots ?? {})) {
         if (bot.autoRetry === undefined) continue
         // A try the restart cut off is picked up as an interrupted turn (resume.js); its end decides what follows.
         if (bot.autoRetry.running === true) cancel(bot.id)
         else arm(bot)
       }
-    }).catch(error => rt.warn('ds-bot: automatic retries not picked up: %s', error))
+    }).catch(error => rt.warn('ds-bot: automatic retries not picked up: %s', error)), 0)
+    start.unref?.()
     return () => {
       disposed = true
+      clearTimeout(start)
       for (const timer of timers.values()) clearTimeout(timer)
       timers.clear()
     }
