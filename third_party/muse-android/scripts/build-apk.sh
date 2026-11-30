@@ -39,7 +39,10 @@ cd android
 # answer fast and steadily without one.
 # The settings go into the generated project's gradle.properties: Gradle forks the build into
 # its own process, which does not see -D options given to the wrapper.
-sed -i '' '/^systemProp\./d' gradle.properties
+# Drop the settings of an earlier run (also one glued to the end of the last line), and start
+# on a new line: the generated file does not end with one.
+sed -i '' -e 's/systemProp\..*$//' -e '/^$/d' gradle.properties
+echo >> gradle.properties
 cat >> gradle.properties <<PROPS
 systemProp.org.gradle.internal.http.connectionTimeout=60000
 systemProp.org.gradle.internal.http.socketTimeout=120000
