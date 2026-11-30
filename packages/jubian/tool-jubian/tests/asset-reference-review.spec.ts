@@ -91,9 +91,9 @@ describe('assertAssetReferencesSettled', () => {
   ])('refuses before any paid request with %s', async (_label, value, raw) => {
     const root = await project(manifest)
     if (value !== undefined || raw !== undefined) await notes(root, value, raw)
+    const detail: unknown = expect.stringMatching(/^ASSET_REFERENCE_UNSETTLED: 分镜 7 有未处理的资产提醒：玉佩、天台。没有发送 PUT/u)
     await expect(assertAssetReferencesSettled(root, 7, '林看着玉佩。@[天台](roof)', () => 2))
-      .rejects.toMatchObject({ code: 'INVALID_ARGUMENT',
-        detail: expect.stringMatching(/^ASSET_REFERENCE_UNSETTLED: 分镜 7 有未处理的资产提醒：玉佩、天台。没有发送 PUT/u) as unknown })
+      .rejects.toMatchObject({ code: 'INVALID_ARGUMENT', detail })
   })
 
   it('accepts a written reason for every finding', async () => {
