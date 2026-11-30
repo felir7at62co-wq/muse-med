@@ -131,6 +131,8 @@ it('retains shared resources and one drama budget namespace after the Desktop ho
     expect(rows.filter(row => row.name === '@deepseek-ai/dsh-client-ui-muse-account')).toEqual([
       { id: 'ui-muse-account', name: '@deepseek-ai/dsh-client-ui-muse-account', config: {
         feedbackUrl: { __jsExpr: "new URL('/feedback', process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn').href" },
+        dataBoardUrl: { __jsExpr: "new URL('/console/data', process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn').href" },
+        consoleUrl: { __jsExpr: "new URL('/console', process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn').href" },
       } },
     ])
     expect(rows.filter(row => row.name === '@deepseek-ai/dsh-drama-settings')).toEqual([
@@ -141,6 +143,7 @@ it('retains shared resources and one drama budget namespace after the Desktop ho
     ])
     expect(rows.filter(row => row.name === '@deepseek-ai/dsh-tool-jubian')).toEqual([
       { id: 'tool-jubian', name: '@deepseek-ai/dsh-tool-jubian', config: {
+        projectPageUrl: { __jsExpr: "process.env.JUBIAN_PROJECT_PAGE_URL || 'https://web.jubianai.net/script/detail'" },
         mediaKitPostprocess: true,
         imagePlatformId: 'KU_AI', imageAllowedStandardIds: [76, 66, 86],
         imageAllowedRoutes: [
