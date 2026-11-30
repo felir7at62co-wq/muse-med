@@ -405,3 +405,35 @@ export function saveStep(savedKey: string | undefined, key: string): SaveStep {
 export function keyOfCut(cut: CutState): string {
   return JSON.stringify(cut)
 }
+
+/**
+ * Where a time of the cut (the picture clips joined without gaps, as the export plays them) lies on the timeline as it is drawn.
+ * @param state - The timeline state.
+ * @param closedMs - A time on the cut's clock.
+ * @returns The same moment on the timeline; past the last clip, after its end.
+ */
+export function timelineMsOf(state: StateLike, closedMs: number): number {
+  const items = pictureItems(state)
+  const spans = closedSpans(state)
+  for (const [index, span] of spans.entries()) {
+    const item = items[index]
+    if (item !== undefined && closedMs < span.startMs + span.ms) return toMs(item.startFrame, state.fps) + Math.max(0, closedMs - span.startMs)
+  }
+  const last = items.at(-1), span = spans.at(-1)
+  return last === undefined || span === undefined ? closedMs : toMs(last.startFrame, state.fps) + closedMs - span.startMs
+}
+
+/**
+ * The stretches of the picture track no clip covers, before and between the clips, in frames.
+ * @param state - The timeline state.
+ * @returns Each gap's first frame and the frame after it.
+ */
+export function gapsOf(state: StateLike): { from: number; to: number }[] {
+  const gaps: { from: number; to: number }[] = []
+  let end = 0
+  for (const item of pictureItems(state)) {
+    if (item.startFrame - end >= 1) gaps.push({ from: end, to: item.startFrame })
+    end = Math.max(end, item.startFrame + item.durationInFrames)
+  }
+  return gaps
+}

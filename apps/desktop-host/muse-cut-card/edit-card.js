@@ -11170,7 +11170,8 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     "Top left": "Top left",
     Small: "Small",
     Medium: "Medium",
-    Large: "Large"
+    Large: "Large",
+    "Joined when exported": "Joined when exported"
   };
   var ZH = {
     "Episode {n}": "\u7B2C {n} \u96C6",
@@ -11230,7 +11231,8 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     "Top left": "\u5DE6\u4E0A",
     Small: "\u5C0F",
     Medium: "\u4E2D",
-    Large: "\u5927"
+    Large: "\u5927",
+    "Joined when exported": "\u5BFC\u51FA\u65F6\u4F1A\u5408\u4E0A"
   };
   function copyFor(language) {
     const table = (language ?? "").toLowerCase().startsWith("zh") ? ZH : EN;
@@ -11492,6 +11494,25 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
   }
   function keyOfCut(cut) {
     return JSON.stringify(cut);
+  }
+  function timelineMsOf(state, closedMs) {
+    const items = pictureItems(state);
+    const spans = closedSpans(state);
+    for (const [index, span2] of spans.entries()) {
+      const item = items[index];
+      if (item !== void 0 && closedMs < span2.startMs + span2.ms) return toMs(item.startFrame, state.fps) + Math.max(0, closedMs - span2.startMs);
+    }
+    const last = items.at(-1), span = spans.at(-1);
+    return last === void 0 || span === void 0 ? closedMs : toMs(last.startFrame, state.fps) + closedMs - span.startMs;
+  }
+  function gapsOf(state) {
+    const gaps = [];
+    let end = 0;
+    for (const item of pictureItems(state)) {
+      if (item.startFrame - end >= 1) gaps.push({ from: end, to: item.startFrame });
+      end = Math.max(end, item.startFrame + item.durationInFrames);
+    }
+    return gaps;
   }
 
   // integrations/muse-cut/card/episode.ts
@@ -22954,7 +22975,8 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
                           },
                           scrollRef
                         }
-                      )
+                      ),
+                      props.museTrackOverlay === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "cc-muse-overlay", style: { position: "absolute", left: HEADER_W, top: 0, bottom: 0, right: 0, pointerEvents: "none" }, children: props.museTrackOverlay(trackId, px) })
                     ] }),
                     museLanes2.filter((lane) => lane.after === trackId).map((lane) => /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "cc-track-row cc-muse-lane", "data-lane": lane.key, style: { height: lane.height, position: "relative" }, children: [
                       /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "cc-muse-lane-head", style: { width: HEADER_W, flexShrink: 0 }, children: lane.head }),
@@ -23199,6 +23221,31 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
   // integrations/muse-cut/card/Lanes.tsx
   init_define_import_meta_env();
   var import_jsx_runtime17 = __toESM(require_jsx_runtime());
+  var EDGE_PX = 6;
+  function dragFrom(event, px, report) {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    event.preventDefault();
+    const box = event.currentTarget.getBoundingClientRect();
+    const offset = event.clientX - box.left;
+    const edge = offset <= EDGE_PX ? "start" : offset >= box.width - EDGE_PX ? "end" : "move";
+    const startX = event.clientX;
+    const view = event.currentTarget.ownerDocument.defaultView ?? window;
+    const toMs2 = (clientX) => msOf((clientX - startX) / Math.max(px, 1e-6));
+    report(edge, 0, "begin");
+    const move = (next) => {
+      report(edge, toMs2(next.clientX), "move");
+    };
+    const up = (next) => {
+      view.removeEventListener("pointermove", move);
+      view.removeEventListener("pointerup", up);
+      view.removeEventListener("pointercancel", up);
+      report(edge, toMs2(next.clientX), "end");
+    };
+    view.addEventListener("pointermove", move);
+    view.addEventListener("pointerup", up);
+    view.addEventListener("pointercancel", up);
+  }
   var LANE_ICON = {
     sub: "M4 5h12M10 5v11",
     voice: "M10 3.5a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-5 0V6A2.5 2.5 0 0 1 10 3.5ZM5.5 10a4.5 4.5 0 0 0 9 0M10 14.5V17",
@@ -23210,16 +23257,6 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
   var frameOf = (ms) => ms * FPS / 1e3;
   var msOf = (frames2) => frames2 * 1e3 / FPS;
   var labelOf = (kind) => EFFECTS.find(([name]) => name === kind)?.[1] ?? (isTransitionKind(kind) ? TRANSITIONS[kind].label ?? kind : kind);
-  function timelineMsOf(state, closedMs) {
-    const items = pictureItems(state);
-    const spans = closedSpans(state);
-    for (const [index, span2] of spans.entries()) {
-      const item = items[index];
-      if (item !== void 0 && closedMs < span2.startMs + span2.ms) return msOf(item.startFrame) + Math.max(0, closedMs - span2.startMs);
-    }
-    const last = items.at(-1), span = spans.at(-1);
-    return last === void 0 || span === void 0 ? closedMs : msOf(last.startFrame) + closedMs - span.startMs;
-  }
   function museLanes(input) {
     const { state, cues, texts, totalMs } = input;
     const pictures = pictureItems(state);
@@ -23238,9 +23275,10 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
               className: "ec-blk ec-cue-blk",
               style: { left, width: Math.max(2, frameOf(cue.endMs - cue.startMs) * px - 2) },
               onPointerDown: (event) => {
-                event.stopPropagation();
-                input.seek(at(cue.startMs));
                 input.pickText(cue.cue);
+                dragFrom(event, px, (edge, deltaMs, phase) => {
+                  input.dragText(cue.cue, "cue", edge, deltaMs, phase);
+                });
               },
               children: cue.text
             },
@@ -23256,9 +23294,10 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
               className: "ec-blk ec-tblk",
               style: { left, width: Math.max(14, frameOf(end - text.startMs) * px - 2) },
               onPointerDown: (event) => {
-                event.stopPropagation();
-                input.seek(at(text.startMs));
                 input.pickText(text.id);
+                dragFrom(event, px, (edge, deltaMs, phase) => {
+                  input.dragText(text.id, "text", edge, deltaMs, phase);
+                });
               },
               children: [
                 /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("b", { children: input.labels.watermark }),
@@ -23313,6 +23352,19 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       }) })
     };
     return [textLane, voiceLane, fxLane];
+  }
+  function gapOverlay(state, label) {
+    const gaps = gapsOf(state);
+    return (trackId, px) => trackId !== "V1" ? null : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(import_jsx_runtime17.Fragment, { children: gaps.map((gap) => /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+      "span",
+      {
+        className: "ec-gap-hint",
+        title: label,
+        style: { left: gap.from * px, width: (gap.to - gap.from) * px },
+        children: (gap.to - gap.from) * px >= 84 ? label : null
+      },
+      gap.from
+    )) });
   }
 
   // integrations/muse-cut/card/shortcuts.ts
@@ -24563,6 +24615,44 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       const next = Math.max(0, cue[which] + wanted - shownMs);
       setCues(cues.map((item) => item.id !== id2 ? item : which === "startMs" ? { ...item, startMs: Math.min(next, item.endMs - 100) } : { ...item, endMs: Math.max(next, item.startMs + 100) }));
     };
+    const docRef = (0, import_react25.useRef)(editor.doc);
+    docRef.current = editor.doc;
+    const dragBase = (0, import_react25.useRef)(void 0);
+    const shift = (from, to, edge, delta) => {
+      if (edge === "move") {
+        const start = Math.max(0, from + delta);
+        return { start, end: start + to - from };
+      }
+      return edge === "start" ? { start: Math.max(0, Math.min(from + delta, to - 100)), end: to } : { start: from, end: Math.max(to + delta, from + 100) };
+    };
+    const dragText = (id2, kind, edge, deltaMs, phase) => {
+      if (phase === "begin") {
+        dragBase.current = { cues: docRef.current.museCues ?? [], texts: docRef.current.museTexts ?? [] };
+        commands.beginHistoryGesture();
+        return;
+      }
+      const base = dragBase.current;
+      if (base === void 0) return;
+      if (kind === "cue") {
+        const next = base.cues.map((cue) => {
+          if (cue.id !== id2) return cue;
+          const { start, end } = shift(cue.startMs, cue.endMs, edge, deltaMs);
+          return { ...cue, startMs: start, endMs: end };
+        });
+        commands.applyDoc({ ...docRef.current, museCues: next });
+      } else {
+        const next = base.texts.map((text) => {
+          if (text.id !== id2) return text;
+          const { start, end } = shift(text.startMs, text.endMs ?? total, edge, deltaMs);
+          return { ...text, startMs: start, ...text.endMs === void 0 && edge === "start" ? {} : { endMs: end } };
+        });
+        commands.applyDoc({ ...docRef.current, museTexts: next });
+      }
+      if (phase === "end") {
+        commands.endHistoryGesture();
+        dragBase.current = void 0;
+      }
+    };
     const setTexts = (next) => {
       commands.applyDoc({ ...editor.doc, museTexts: next });
     };
@@ -24671,14 +24761,32 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
         window.removeEventListener("muse-selection-ref", onRef);
       };
     }, []);
+    const timelineBox = (0, import_react25.useRef)(null);
     (0, import_react25.useEffect)(() => {
-      const timer = setTimeout(() => {
-        shortcutApi.current?.fitToView();
-      }, 250);
+      const box = timelineBox.current;
+      if (box === null) return void 0;
+      let fitted = -1;
+      let timer;
+      const refit = () => {
+        const width = box.clientWidth;
+        if (Math.abs(width - fitted) < 24) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          fitted = width;
+          shortcutApi.current?.fitToView();
+          timer = setTimeout(() => {
+            shortcutApi.current?.fitToView();
+          }, 350);
+        }, 250);
+      };
+      const observer = new ResizeObserver(refit);
+      observer.observe(box);
+      refit();
       return () => {
+        observer.disconnect();
         clearTimeout(timer);
       };
-    }, [setting.full]);
+    }, []);
     useCardShortcuts({
       undo: () => {
         commands.undo();
@@ -24988,7 +25096,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
           price === null ? null : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("small", { children: yuan(price) })
         ] })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ec-tl", children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ec-tl", ref: timelineBox, children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
         Timeline,
         {
           state,
@@ -25004,15 +25112,17 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
             totalMs: total,
             peaksOf: (src) => peaks[src],
             seek,
-            labels: { watermark: t2("Watermark") },
+            labels: { watermark: t2("Watermark"), gap: t2("Joined when exported") },
             pickText: (id2) => {
               setPicked(id2);
               setNarrow("sub");
             },
             selectItem: (id2) => {
               commands.selectItem(id2);
-            }
-          })
+            },
+            dragText
+          }),
+          museTrackOverlay: gapOverlay(state, t2("Joined when exported"))
         }
       ) })
     ] });

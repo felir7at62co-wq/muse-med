@@ -242,6 +242,11 @@ The playhead line/triangle is pointerEvents:none, click it to click the ruler - 
                     setTrackMenu(menu);
                   }} scrollRef={scrollRef}
                 />}
+                {props.museTrackOverlay === undefined ? null : (
+                  <div className="cc-muse-overlay" style={{ position: 'absolute', left: HEADER_W, top: 0, bottom: 0, right: 0, pointerEvents: 'none' }}>
+                    {props.museTrackOverlay(trackId, px)}
+                  </div>
+                )}
               </div>
               {museLanes.filter((lane) => lane.after === trackId).map((lane) => (
                 <div key={lane.key} className="cc-track-row cc-muse-lane" data-lane={lane.key} style={{ height: lane.height, position: 'relative' }}>

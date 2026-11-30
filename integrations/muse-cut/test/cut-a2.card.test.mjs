@@ -2,7 +2,7 @@
 // them. Runs in the repository's vitest suite.
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
-import { DEFAULT_WATERMARK, cutOf, placeCues, playedOf, soundsOf } from '../card/cut.ts'
+import { DEFAULT_WATERMARK, cutOf, gapsOf, placeCues, playedOf, soundsOf, timelineMsOf } from '../card/cut.ts'
 import { docOf, textsOf } from '../card/episode.ts'
 import { effectsOf, previewLook, speedOf } from '../card/effects.ts'
 import { historyReduce } from '../../../third_party/openchatcut-card/src/editor/reducerHistory.ts'
@@ -144,4 +144,12 @@ test('the export burns each mark where, when and how large the card put it, and 
   assert.match(assOf(cutOf(2, state, cues), { fonts }), /内容由AI生成/u, 'a cut saved before texts keeps the fixed mark')
   assert.deepEqual(draftTextNotes(cutOf(2, state, cues, { texts: [DEFAULT_WATERMARK] })), [])
   assert.equal(draftTextNotes(cutOf(2, state, cues, { texts: [moved] })).length, 1)
+})
+
+test('a gap left on the picture track is found for its hint, and text placed on the joined clock is drawn where the picture is', () => {
+  const state = stateOf(reduce(docOf(episode), { type: 'move', id: 'seg:s3', startFrame: 300 }))
+  assert.deepEqual(gapsOf(state), [{ from: 285, to: 300 }], 'moving the last clip half a second later leaves a gap before it')
+  assert.equal(timelineMsOf(state, 9500), 10000, 'the joined clock skips the gap the timeline still draws')
+  assert.equal(timelineMsOf(state, 1000), 1000)
+  assert.deepEqual(gapsOf(stateOf(reduce(docOf(episode)))), [])
 })

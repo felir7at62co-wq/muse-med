@@ -19,8 +19,8 @@ import { FPS, docOf, reopened, segmentsOfEpisode } from './episode.ts'
 import type { EpisodeData, LeftCut } from './episode.ts'
 import { Timeline } from '../../../third_party/openchatcut-card/src/components/timeline/Timeline'
 import type { TimelineShortcutApi } from '../../../third_party/openchatcut-card/src/shortcuts/timelineApi'
-import { museLanes } from './Lanes.tsx'
-import type { Peaks } from './Lanes.tsx'
+import { gapOverlay, museLanes } from './Lanes.tsx'
+import type { DragEdge, Peaks } from './Lanes.tsx'
 import { useCardShortcuts } from './shortcuts.ts'
 import { SequencePlayer } from './player.ts'
 import { SoundMix } from './sound-mix.ts'
@@ -525,6 +525,32 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
     const next = Math.max(0, cue[which] + wanted - shownMs)
     setCues(cues.map(item => (item.id !== id ? item : which === 'startMs' ? { ...item, startMs: Math.min(next, item.endMs - 100) } : { ...item, endMs: Math.max(next, item.startMs + 100) })))
   }
+  // A drag on the text row moves a line or a text, or one of its edges, from where it was when the drag began; the whole drag is one
+  // step of the history. The document is read through a ref, since the drag's handlers outlive the render that made them.
+  const docRef = useRef(editor.doc)
+  docRef.current = editor.doc
+  const dragBase = useRef<{ readonly cues: readonly Cue[]; readonly texts: readonly OnScreenText[] } | undefined>(undefined)
+  const shift = (from: number, to: number, edge: DragEdge, delta: number): { start: number; end: number } => {
+    if (edge === 'move') { const start = Math.max(0, from + delta); return { start, end: start + to - from } }
+    return edge === 'start' ? { start: Math.max(0, Math.min(from + delta, to - 100)), end: to } : { start: from, end: Math.max(to + delta, from + 100) }
+  }
+  const dragText = (id: string, kind: 'cue' | 'text', edge: DragEdge, deltaMs: number, phase: 'begin' | 'move' | 'end'): void => {
+    if (phase === 'begin') { dragBase.current = { cues: docRef.current.museCues ?? [], texts: docRef.current.museTexts ?? [] }; commands.beginHistoryGesture(); return }
+    const base = dragBase.current
+    if (base === undefined) return
+    if (kind === 'cue') {
+      const next = base.cues.map((cue) => { if (cue.id !== id) return cue; const { start, end } = shift(cue.startMs, cue.endMs, edge, deltaMs); return { ...cue, startMs: start, endMs: end } })
+      commands.applyDoc({ ...docRef.current, museCues: next })
+    } else {
+      const next = base.texts.map((text) => {
+        if (text.id !== id) return text
+        const { start, end } = shift(text.startMs, text.endMs ?? total, edge, deltaMs)
+        return { ...text, startMs: start, ...(text.endMs === undefined && edge === 'start' ? {} : { endMs: end }) }
+      })
+      commands.applyDoc({ ...docRef.current, museTexts: next })
+    }
+    if (phase === 'end') { commands.endHistoryGesture(); dragBase.current = undefined }
+  }
   // Text on the picture (the watermark) lives on the edited timeline, beside the lines and in the same history.
   const setTexts = (next: readonly OnScreenText[]): void => { commands.applyDoc({ ...editor.doc, museTexts: next }) }
   const editText = (id: string, patch: Partial<OnScreenText>): void => { setTexts(texts.map(text => (text.id === id ? { ...text, ...patch } : text))) }
@@ -607,11 +633,26 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
     window.addEventListener('muse-selection-ref', onRef)
     return () => { window.removeEventListener('muse-selection-ref', onRef) }
   }, [])
-  // The episode fills the width of the timeline when the card opens and when it enters or leaves full screen; zooming is the person's after that.
+  // The episode fills the width of the timeline when the card opens and whenever the timeline's width changes (full screen, a narrower
+  // or wider window); zooming in between is the person's.
+  const timelineBox = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    const timer = setTimeout(() => { shortcutApi.current?.fitToView() }, 250)
-    return () => { clearTimeout(timer) }
-  }, [setting.full])
+    const box = timelineBox.current
+    if (box === null) return undefined
+    let fitted = -1
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const refit = (): void => {
+      const width = box.clientWidth
+      if (Math.abs(width - fitted) < 24) return
+      clearTimeout(timer)
+      // The timeline measures its own width a moment after the card's changes, and fits to what it last measured: fit once it has.
+      timer = setTimeout(() => { fitted = width; shortcutApi.current?.fitToView(); timer = setTimeout(() => { shortcutApi.current?.fitToView() }, 350) }, 250)
+    }
+    const observer = new ResizeObserver(refit)
+    observer.observe(box)
+    refit()
+    return () => { observer.disconnect(); clearTimeout(timer) }
+  }, [])
   useCardShortcuts({
     undo: () => { commands.undo() }, redo: () => { commands.redo() }, timeline: shortcutApi, fps: FPS, selectAll: () => { commands.selectAll() },
     exportVideo: () => { host.export?.(cut, 'video') }, quote: () => { cite(selected === undefined) },
@@ -730,11 +771,12 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
         {busy ? <Ring percent={40} size={14} /> : <Glyph name="regenerate" />}<span>{t('Regenerate')}</span>{price === null ? null : <small>{yuan(price)}</small>}
       </button>}
     </div>
-    <div className="ec-tl">
+    <div className="ec-tl" ref={timelineBox}>
       <Timeline state={state as never} commands={commands as never} playerRef={playerRef as never} projectId={`ep${String(episode.number)}`} shortcutApiRef={shortcutApi}
         museRowHeight={trackId => (trackId === SOUND_TRACKS.sfx || trackId === SOUND_TRACKS.bgm ? 30 : undefined)}
-        museLanes={museLanes({ state, cues: placed, texts, totalMs: total, peaksOf: src => peaks[src], seek, labels: { watermark: t('Watermark') },
-          pickText: (id) => { setPicked(id); setNarrow('sub') }, selectItem: (id) => { commands.selectItem(id) } })} />
+        museLanes={museLanes({ state, cues: placed, texts, totalMs: total, peaksOf: src => peaks[src], seek, labels: { watermark: t('Watermark'), gap: t('Joined when exported') },
+          pickText: (id) => { setPicked(id); setNarrow('sub') }, selectItem: (id) => { commands.selectItem(id) }, dragText })}
+        museTrackOverlay={gapOverlay(state, t('Joined when exported'))} />
     </div>
   </>
 }

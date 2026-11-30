@@ -9,7 +9,7 @@
 import React from 'react'
 import type { MuseLane } from '../../../third_party/openchatcut-card/src/components/timeline/timelineTypes'
 import type { OnScreenText, PlacedCue, StateLike } from './cut.ts'
-import { SOUND_TRACKS, closedSpans, pictureItems, rateOf } from './cut.ts'
+import { SOUND_TRACKS, gapsOf, pictureItems, rateOf, timelineMsOf } from './cut.ts'
 import { EFFECTS, effectsOf } from './effects.ts'
 import { FPS } from './episode.ts'
 import { TRANSITIONS, isTransitionKind } from './transitions.ts'
@@ -33,7 +33,47 @@ export interface LaneInput {
   readonly pickText: (id: string) => void
   /** Select a picture clip. */
   readonly selectItem: (id: string) => void
-  readonly labels: { readonly watermark: string }
+  /**
+   * Drag a subtitle line or a text: `start` and `end` move one edge, `move` both. Called with the change since the drag began, on the
+   * timeline's clock; `phase` brackets the drag so it is one step of the history.
+   */
+  readonly dragText: (id: string, kind: 'cue' | 'text', edge: DragEdge, deltaMs: number, phase: 'begin' | 'move' | 'end') => void
+  readonly labels: { readonly watermark: string; readonly gap: string }
+}
+
+/** Which part of a block a drag holds. */
+export type DragEdge = 'start' | 'end' | 'move'
+
+/** How close to a block's edge, in pixels, a press takes the edge rather than the block. */
+const EDGE_PX = 6
+
+/**
+ * Start a drag of a text block: the part pressed, then every move reported as a change of time until the pointer is released.
+ * @param event - The press.
+ * @param px - Pixels per frame.
+ * @param report - Takes the edge, the change in milliseconds and the phase.
+ */
+function dragFrom(event: React.PointerEvent<HTMLElement>, px: number, report: (edge: DragEdge, deltaMs: number, phase: 'begin' | 'move' | 'end') => void): void {
+  if (event.button !== 0) return
+  event.stopPropagation()
+  event.preventDefault()
+  const box = event.currentTarget.getBoundingClientRect()
+  const offset = event.clientX - box.left
+  const edge: DragEdge = offset <= EDGE_PX ? 'start' : offset >= box.width - EDGE_PX ? 'end' : 'move'
+  const startX = event.clientX
+  const view = event.currentTarget.ownerDocument.defaultView ?? window
+  const toMs = (clientX: number): number => msOf((clientX - startX) / Math.max(px, 1e-6))
+  report(edge, 0, 'begin')
+  const move = (next: PointerEvent): void => { report(edge, toMs(next.clientX), 'move') }
+  const up = (next: PointerEvent): void => {
+    view.removeEventListener('pointermove', move)
+    view.removeEventListener('pointerup', up)
+    view.removeEventListener('pointercancel', up)
+    report(edge, toMs(next.clientX), 'end')
+  }
+  view.addEventListener('pointermove', move)
+  view.addEventListener('pointerup', up)
+  view.addEventListener('pointercancel', up)
 }
 
 const LANE_ICON = {
@@ -57,22 +97,6 @@ const msOf = (frames: number): number => frames * 1000 / FPS
 /** The label of a picture effect or a transition. */
 const labelOf = (kind: string): string => EFFECTS.find(([name]) => name === kind)?.[1] ?? (isTransitionKind(kind) ? TRANSITIONS[kind].label ?? kind : kind)
 
-/**
- * Where a time of the cut (the picture clips joined without gaps, as the export plays them) lies on the timeline as it is drawn.
- * @param state - The timeline state.
- * @param closedMs - A time on the cut's clock.
- * @returns The same moment on the timeline; past the last clip, after its end.
- */
-export function timelineMsOf(state: StateLike, closedMs: number): number {
-  const items = pictureItems(state)
-  const spans = closedSpans(state)
-  for (const [index, span] of spans.entries()) {
-    const item = items[index]
-    if (item !== undefined && closedMs < span.startMs + span.ms) return msOf(item.startFrame) + Math.max(0, closedMs - span.startMs)
-  }
-  const last = items.at(-1), span = spans.at(-1)
-  return last === undefined || span === undefined ? closedMs : msOf(last.startFrame) + closedMs - span.startMs
-}
 
 /**
  * The rows the card adds to the timeline.
@@ -89,13 +113,13 @@ export function museLanes(input: LaneInput): MuseLane[] {
       {cues.map((cue, index) => {
         const left = frameOf(at(cue.startMs)) * px
         return <span key={`${cue.cue}:${String(index)}`} className="ec-blk ec-cue-blk" style={{ left, width: Math.max(2, frameOf(cue.endMs - cue.startMs) * px - 2) }}
-          onPointerDown={(event) => { event.stopPropagation(); input.seek(at(cue.startMs)); input.pickText(cue.cue) }}>{cue.text}</span>
+          onPointerDown={(event) => { input.pickText(cue.cue); dragFrom(event, px, (edge, deltaMs, phase) => { input.dragText(cue.cue, 'cue', edge, deltaMs, phase) }) }}>{cue.text}</span>
       })}
       {texts.map((text) => {
         const left = frameOf(at(text.startMs)) * px
         const end = Math.min(text.endMs ?? totalMs, totalMs)
         return <span key={text.id} className="ec-blk ec-tblk" style={{ left, width: Math.max(14, frameOf(end - text.startMs) * px - 2) }}
-          onPointerDown={(event) => { event.stopPropagation(); input.seek(at(text.startMs)); input.pickText(text.id) }}><b>{input.labels.watermark}</b>{text.text}</span>
+          onPointerDown={(event) => { input.pickText(text.id); dragFrom(event, px, (edge, deltaMs, phase) => { input.dragText(text.id, 'text', edge, deltaMs, phase) }) }}><b>{input.labels.watermark}</b>{text.text}</span>
       })}
     </>,
   }
@@ -127,4 +151,17 @@ export function museLanes(input: LaneInput): MuseLane[] {
     })}</>,
   }
   return [textLane, voiceLane, fxLane]
+}
+
+
+/**
+ * The gaps between picture clips, hatched on the picture track: the export joins the clips, so a gap takes no time in the video.
+ * @param state - The timeline state.
+ * @param label - The words shown in a gap wide enough for them.
+ * @returns What the timeline draws over a track's row.
+ */
+export function gapOverlay(state: StateLike, label: string): (trackId: string, px: number) => React.ReactNode {
+  const gaps = gapsOf(state)
+  return (trackId, px) => (trackId !== 'V1' ? null : <>{gaps.map(gap => <span key={gap.from} className="ec-gap-hint" title={label}
+    style={{ left: gap.from * px, width: (gap.to - gap.from) * px }}>{(gap.to - gap.from) * px >= 84 ? label : null}</span>)}</>)
 }

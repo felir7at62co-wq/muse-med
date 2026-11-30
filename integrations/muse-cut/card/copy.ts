@@ -65,6 +65,7 @@ const EN = {
   Small: 'Small',
   Medium: 'Medium',
   Large: 'Large',
+  'Joined when exported': 'Joined when exported',
 } as const
 
 /** A text key of the card. */
@@ -129,6 +130,7 @@ const ZH: Readonly<Record<CopyKey, string>> = {
   Small: '小',
   Medium: '中',
   Large: '大',
+  'Joined when exported': '导出时会合上',
 }
 
 /** A function that gives the card's text in one language. */

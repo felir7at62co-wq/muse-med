@@ -173,6 +173,12 @@
 .ec-tblk b{font-weight:600;color:var(--ec-sub);margin-right:4px}
 .ec-voice-blk{display:flex;align-items:center;gap:1px;padding:0 3px;background:var(--ec-voice-soft);box-shadow:inset 2px 0 0 var(--ec-voice)}
 .ec-voice-blk i{flex:1;background:var(--ec-voice);opacity:.7;border-radius:1px;min-width:1px}
+/* A gap between picture clips: the export joins the clips, so the gap is hatched and, when there is room, says so. */
+.ec-tl .cc-track-row{position:relative}
+.ec-gap-hint{position:absolute;top:3px;bottom:3px;border-radius:6px;display:grid;place-items:center;overflow:hidden;white-space:nowrap;font-size:10.5px;color:var(--ec-ink3);
+  background:repeating-linear-gradient(135deg,var(--ec-line2) 0 1px,transparent 1px 7px);box-shadow:inset 0 0 0 1px var(--ec-line)}
+.ec-cue-blk,.ec-tblk{cursor:grab;touch-action:none}
+.ec-cue-blk:active,.ec-tblk:active{cursor:grabbing}
 .ec-fx-blk{background:var(--ec-fx-soft);color:var(--ec-fx);box-shadow:inset 2px 0 0 var(--ec-fx);font-weight:600;cursor:pointer}
 
 .ec-making{display:grid;place-items:center;min-height:300px}
