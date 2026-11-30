@@ -12,7 +12,7 @@
 import {usageData,personData,recordsData,quotaData,generationsData,callsData,routeHealth} from './pagedata.mjs';
 import {manages} from './access.mjs';
 import {listScripts,scriptStats,getScript,getEpisodes,libraryFilters} from './scripts.mjs';
-import {tagsOf as scriptTagsOf,tagLog} from './script-origins.mjs';
+import {tagsOf as scriptTagsOf,choicesOf,tagLog} from './script-origins.mjs';
 import {serviceStates} from './status.mjs';
 import {groupsOf,rightsOf,factsReader,visibleRows,visibleLog,tagsOf} from './taskdata.mjs';
 import {STAGES} from './tasks.mjs';
@@ -157,10 +157,12 @@ export const answers={
   const found=Number.isInteger(id)?getScript(ctx.state,id):null;
   if(!found)throw fail('not_found',404);
   const version=/^\d{1,6}$/.test(ctx.params.get('version')??'')?Number(ctx.params.get('version')):null;
-  const episodes=getEpisodes(ctx.state,id,version,Number(ctx.params.get('from')??0)||0,Math.min(Number(ctx.params.get('count')??20)||20,20));
+  const part=getEpisodes(ctx.state,id,version,Number(ctx.params.get('from')??0)||0,Math.min(Number(ctx.params.get('count')??20)||20,20));
+  // Each episode's Chinese characters (`han`), the count the production standards use, beside its whole length.
+  const episodes=part&&{...part,episodes:part.episodes.map(episode=>({...episode,han:(String(episode.content).match(/\p{Script=Han}/gu)??[]).length}))};
   const {script_key,source_ref,final_by,...script}=found.script;
   const {origin_json,...shown}=script;
   return {script:{...shown,claim:named(ctx,shown.claim)},versions:found.versions.map(({account,...version})=>version),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes,
-   tags:scriptTagsOf(ctx.state,found.script.id),tagLog:tagLog(ctx.state,found.script.id,{limit:20})};
+   tags:scriptTagsOf(ctx.state,found.script.id),choices:choicesOf(ctx.state,found.script.id),tagLog:tagLog(ctx.state,found.script.id,{limit:20})};
  },
 };

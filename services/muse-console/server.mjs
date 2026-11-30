@@ -40,7 +40,7 @@ import {createAlerts,alertBanner,ALERT_CSS} from './alerts.mjs';
 import {placementOf,tree,ROLE_ORDER} from './placement.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
  createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptTags,undoScriptTag,mayRegroup,regroupPeople,undoPeopleChange} from './actions.mjs';
-import {originsSchema,tagsOf as scriptTagsOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,TAG_KINDS} from './script-origins.mjs';
+import {originsSchema,tagsOf as scriptTagsOf,choicesOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,TAG_KINDS,CHOICE_KINDS} from './script-origins.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
@@ -602,7 +602,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     canEdit,csrf:formToken(secret,ctx.viewer.session),edit:canEdit&&part.version===found.script.current_version?edit:null,draft,notice,
     claim:claimShown(ctx,claim),mayClaim:!claim&&!archived,archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
     mayWithdraw:found.script.status==='final'&&mayWithdrawFinal(ctx),confirm,
-    origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf})}));
+    origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),choices:choicesOf(state,found.script.id),tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf})}));
  }
 
  // Saving an episode edited on the web, or 定稿, by someone who may change the script.
@@ -656,13 +656,16 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    try{
     if(tagPath[2])undoScriptTag(ctx,{id,entry:Number(form.get('entry')),restore:tagPath[2]==='restore'});
     else{
-     // One form holds the three kinds; each kind whose box was sent is set, and only a changed one is logged.
-     const kinds=TAG_KINDS.filter(kind=>form.has('values_'+kind));
-     if(!kinds.length)throw status('invalid_kind',400);
-     transaction(state,()=>{for(const kind of kinds)setScriptTags(ctx,{id,kind,values:String(form.get('values_'+kind)).split(/[,，、;；\n]/)});});
+     // One form holds the tag kinds and the choice kinds; each one whose box was sent is set, and only a changed one is logged.
+     const kinds=TAG_KINDS.filter(kind=>form.has('values_'+kind)),choices=CHOICE_KINDS.filter(kind=>form.has('choice_'+kind));
+     if(!kinds.length&&!choices.length)throw status('invalid_kind',400);
+     transaction(state,()=>{
+      for(const kind of kinds)setScriptTags(ctx,{id,kind,values:String(form.get('values_'+kind)).split(/[,，、;；\n]/)});
+      for(const kind of choices)setScriptTags(ctx,{id,kind,values:form.get('choice_'+kind)||null});
+     });
     }
    }catch(error){
-    const notice={superseded:'这条改动之后又改过了，不能撤回；要回到那时，用「恢复」。',invalid_tags:'标签每个最多 20 个字，不能带逗号。',too_many_tags:'一类最多 12 个标签。'}[error?.message];
+    const notice={superseded:'这条改动之后又改过了，不能撤回；要回到那时，用「恢复」。',invalid_tags:'标签每个最多 20 个字，不能带逗号。',too_many_tags:'一类最多 12 个标签。',invalid_choice:'上线平台或授权选的值不对，没有保存。'}[error?.message];
     if(!notice||![400,409].includes(error?.status))throw error;
     const found=getScript(state,id);if(!found)throw status('not_found',404);
     scriptPage(res,ctx,found,{notice,code:error.status});return;

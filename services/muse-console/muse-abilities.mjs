@@ -206,13 +206,16 @@ export function abilitiesFor(reach){
  if(reach.readsScripts===true){
   add({name:'scripts.list',kind:'read',title:'剧本库',asker:'account',
   summary:'剧本库的清单：书名、作者、集数、字数、状态（待转写、转写中、改编中、待查、已定稿、缺文件）、'
-   +'谁认领的（`claim`）、热度、最后改动；带整体统计。',
+   +'谁认领的（`claim`）、热度、最后改动、上线平台（`release`：hongguo 只上红果、all 全平台）、授权（`license`：none 未授权、pending 待授权、granted 已授权；没填是 null）；带整体统计。',
   args:{status:'final、transcribing、adapting、checking、missing',mine:'true 只看我交过版本的',
-   claimed:'true 只看我认领的',q:'书名或作者里的字',sort:'finished、heat、chars',cursor:'上一页的 next'},
+   claimed:'true 只看我认领的',q:'书名或作者里的字',sort:'finished、heat、chars',cursor:'上一页的 next',
+   release:'hongguo、all，或 unset 只看没填的',license:'none、pending、granted，或 unset 只看没填的',
+   genre:'题材标签的一个值，比如 都市',audience:'受众标签的一个值，比如 下沉熟龄',base:'true 只看能当底子的（剧壳、剧变正版和转写）',
+   kind:'做法：shell、jubian、transcribe、swap 等',tag:'任一类标签的一个值',platform:'平台，比如 hongguo'},
   run:async(ctx,args)=>await answers.scripts({...ctx,params:paramsOf({...args,claimed:args.claimed===true?'me':args.claimed})})});
   add(twinRead('script',{name:'scripts.read',title:'剧本：一本',
-  summary:'一本剧本的详情：作者、集数、状态、谁认领、谁定稿、各版本、上下集和来源，以及某一版的正文。'
-   +'正文一次最多 20 集，`from` 往后翻。',
+  summary:'一本剧本的详情：作者、集数、状态、谁认领、谁定稿、各版本、上下集和来源、上线平台和授权（`choices`），以及某一版的正文。'
+   +'正文一次最多 20 集，`from` 往后翻；每集带汉字数 `han`（不算标点，生产标准按它算）。',
   args:{id:'剧本编号，整数',version:'第几版；不填是当前版本',from:'从第几集开始，默认 0',count:'几集，最多 20'}}));
  }
  add({name:'generations.list',kind:'read',title:'出图和出片',asker:'account',

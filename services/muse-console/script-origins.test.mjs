@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {scriptsSchema,addVersion,setOrigin,originRecordOf,handIn,listScripts,libraryFilters} from './scripts.mjs';
-import {originsSchema,backfillOrigins,guessAll,guessAudience,setTags,handInTags,systemGuess,tagsOf,tagLog,undoTagEntry,restoreTagEntry,applyStationWork,stationDue,libraryOptions,STATION_FRESH_MS} from './script-origins.mjs';
+import {originsSchema,backfillOrigins,guessAll,guessAudience,setTags,handInTags,systemGuess,tagsOf,choicesOf,tagLog,undoTagEntry,restoreTagEntry,applyStationWork,stationDue,libraryOptions,STATION_FRESH_MS} from './script-origins.mjs';
 import {scriptBody,scriptsBody} from './pages/scripts.mjs';
 
 const ep=[{order:1,title:'第1集',content:'正文'}];
@@ -101,8 +101,66 @@ test('the library filters by 做法, platform, group, tag and the original drama
  assert.deepEqual(ids({spend:'gt100w'}),[]);
  assert.deepEqual(ids({platform:'hongguo'}),[base.id,swap.id].sort(),'a script without its own platform has its drama\'s');
  assert.deepEqual(ids({q:'芬德拉'}),[base.id,swap.id].sort());
- assert.deepEqual(libraryFilters(new URLSearchParams('kind=swap&spend=nope&tag=%00x&group=一组')),{kind:'swap',platform:undefined,group:'一组',tag:undefined,spend:undefined});
- assert.deepEqual(libraryOptions(db),{groups:['二组','一组'].sort((a,b)=>a.localeCompare(b,'zh-CN')),tags:['加急']});
+ assert.deepEqual(libraryFilters(new URLSearchParams('kind=swap&spend=nope&tag=%00x&group=一组')),{kind:'swap',platform:undefined,group:'一组',tag:undefined,genre:undefined,audience:undefined,base:undefined,spend:undefined,release:undefined,license:undefined});
+ setTags(db,{id:base.id,kind:'genre',values:['都市'],actor:'u3',now:4});setTags(db,{id:swap.id,kind:'audience',values:['都市'],actor:'u4',now:4});
+ assert.deepEqual(ids({genre:'都市'}),[base.id],'genre= looks at 题材 only');
+ assert.deepEqual(ids({audience:'都市'}),[swap.id]);
+ assert.deepEqual(ids({base:true}),[base.id],'a transcription is a base, a 换梗 is not');
+ assert.equal(libraryFilters(new URLSearchParams('base=1')).base,true);
+ assert.deepEqual(libraryFilters(new URLSearchParams('release=hongguo&license=bogus')).release,'hongguo');
+ assert.equal(libraryFilters(new URLSearchParams('release=hongguo&license=bogus')).license,undefined);
+ assert.deepEqual(libraryOptions(db),{groups:['二组','一组'].sort((a,b)=>a.localeCompare(b,'zh-CN')),tags:['都市','加急']});
+});
+
+test('上线平台 and 授权 hold one code each, share the tag log with undo, never get guessed, and filter the library',()=>{
+ const db=fresh();originsSchema(db);
+ const a=handIn(db,{body:{title:'甲',kind:'transcribe',drama:{title:'甲剧',platform:'fanqie'},episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:1});
+ const b=handIn(db,{body:{title:'乙',kind:'transcribe',drama:{title:'乙剧',platform:'hongguo'},episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:2});
+ assert.deepEqual(choicesOf(db,a.id),{release:null,license:null});
+ setTags(db,{id:a.id,kind:'release',values:'hongguo',actor:'u2',now:3});
+ setTags(db,{id:a.id,kind:'license',values:['pending'],actor:'u2',now:4});
+ assert.deepEqual(choicesOf(db,a.id),{release:'hongguo',license:'pending'});
+ assert.throws(()=>setTags(db,{id:a.id,kind:'license',values:['pending','granted'],actor:'u2',now:5}),/invalid_choice/);
+ assert.throws(()=>setTags(db,{id:a.id,kind:'release',values:'douyin',actor:'u2',now:5}),/invalid_choice/);
+ // The free tags never show them, and the system never guesses them.
+ assert.deepEqual(Object.keys(tagsOf(db,a.id)),['genre','audience','custom']);
+ systemGuess(db,{id:b.id,tags:{release:['all']},now:6});
+ assert.deepEqual(choicesOf(db,b.id),{release:null,license:null});
+ // A hand-in may bring them; a kind a person set stays as the person set it.
+ handInTags(db,{id:b.id,tags:{release:'all',license:'none'},actor:'u3',now:7});
+ handInTags(db,{id:a.id,tags:{license:'granted'},actor:'u3',now:8});
+ assert.deepEqual(choicesOf(db,b.id),{release:'all',license:'none'});
+ assert.equal(choicesOf(db,a.id).license,'pending');
+ assert.throws(()=>handInTags(db,{id:b.id,tags:{license:'yes'},actor:'u3',now:9}),/invalid_choice/);
+ // 撤回 clears what the change set; clearing is a change of its own.
+ const entry=tagLog(db,a.id).find(item=>item.kind==='license');
+ assert.equal(entry.canUndo,true);
+ undoTagEntry(db,{id:a.id,entry:entry.id,actor:'u2',now:10});
+ assert.equal(choicesOf(db,a.id).license,null);
+ setTags(db,{id:a.id,kind:'release',values:null,actor:'u2',now:11});
+ assert.equal(choicesOf(db,a.id).release,null);
+ setTags(db,{id:a.id,kind:'release',values:'hongguo',actor:'u2',now:12});
+ const ids=options=>listScripts(db,{all:true,...options}).rows.map(row=>row.id).sort();
+ assert.deepEqual(ids({release:'hongguo'}),[a.id]);
+ assert.deepEqual(ids({release:'all'}),[b.id]);
+ assert.deepEqual(ids({license:'unset'}),[a.id]);
+ assert.deepEqual(ids({license:'none'}),[b.id]);
+ const row=listScripts(db,{all:true}).rows.find(item=>item.id===a.id);
+ assert.deepEqual([row.release,row.license],['hongguo',null]);
+});
+
+test('the library shows 上线平台 and 授权, and the script page edits them and counts each episode\'s Chinese characters',()=>{
+ const list=scriptsBody({base:'/console',rows:[{id:1,title:'甲',kind:'transcribe',status:'final',state:'final',episodes:1,episodes_total:1,chars:10,cpm:null,release:'hongguo',license:'none',claim:null}],stats:{final:1,episodes:1,chars:10,medianCpm:null,lowDensity:0},filters:{license:'none'},options:{groups:[],tags:[]}});
+ assert.match(list,/<span>状态<\/span><span>上线平台<\/span><span>授权<\/span><span>热度<\/span>/);
+ assert.match(list,/<span><span class="tg c-orange">只上红果<\/span><\/span><span><span class="tg c-red">未授权<\/span><\/span>/);
+ assert.match(list,/<select name="license" aria-label="授权"><option value="">授权<\/option><option value="none" selected>未授权<\/option><option value="pending">待授权<\/option><option value="granted">已授权<\/option><option value="unset">没填<\/option><\/select>/);
+ const episodes=[{order:1,title:'第1集',content:'白清枚：今天这局，我不让。'},{order:2,title:'第2集',content:'▲灯灭了。'}];
+ const page=scriptBody({base:'/console',script:{id:1,title:'甲',kind:'transcribe',status:'checking',current_version:1,episodes:2,chars:20,cpm:null,claim:null},versions:[],version:1,episodes,
+  tags:{genre:[],audience:[],custom:[]},choices:{release:'all',license:null},tagLog:[],canEdit:true,csrf:'t'});
+ assert.match(page,/<span>上线平台<\/span><span><span class="tg c-gray">全平台<\/span><\/span><span>授权<\/span><span><span class="note">—<\/span><\/span>/);
+ assert.match(page,/<select name="choice_release" aria-label="上线平台"><option value="">没填<\/option><option value="hongguo">只上红果<\/option><option value="all" selected>全平台<\/option><\/select>/);
+ assert.match(page,/<span class="ec" title="汉字">10 字<\/span>/,'punctuation is not counted');
+ assert.match(page,/<span>每集 <b>7<\/b> 字 · <b>3<\/b>–<b>10<\/b><\/span>/);
 });
 
 test('the script page shows where a script came from and its tags; only people who may change it see the forms',()=>{

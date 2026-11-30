@@ -12,12 +12,26 @@
  *   entries too, so nothing is lost.
  * - The data station's work for a script's drama (heat, the platform page, 题材) is applied by `applyStationWork`.
  */
-import {setOrigin} from './scripts.mjs';
+import {setOrigin,CHOICES} from './scripts.mjs';
+
+export {CHOICES};
 
 /** Tag kinds, in the order pages show them. */
 export const TAG_KINDS=['genre','audience','custom'];
 /** Chinese name of each kind. */
 export const TAG_KIND_LABELS={genre:'题材',audience:'受众',custom:'标签'};
+/** The choice kinds, in the order pages show them. */
+export const CHOICE_KINDS=Object.freeze(Object.keys(CHOICES));
+/** Chinese name of each choice kind. */
+export const CHOICE_LABELS=Object.freeze({release:'上线平台',license:'授权'});
+const ALL_KINDS=[...TAG_KINDS,...CHOICE_KINDS];
+/**
+ * The Chinese name of one stored value: a choice code's label, or the value itself for the free kinds.
+ * @param {string} kind Tag or choice kind.
+ * @param {string} value Stored value.
+ * @returns {string} Label.
+ */
+export const valueLabel=(kind,value)=>CHOICES[kind]?.[value]??value;
 /** Most values one kind holds, and the longest value. */
 export const TAG_MAX=12,TAG_VALUE_MAX=20;
 /** What the system writes as the actor of its guesses. */
@@ -142,17 +156,34 @@ function writeKind(db,{id,kind,values,actor,action,ofEntry=null,lock=false,now})
 }
 
 const scriptExists=(db,id)=>{if(!db.prepare('SELECT 1 FROM scripts WHERE id=?').get(id))throw fail('not_found',404);};
-const kindOk=kind=>{if(!TAG_KINDS.includes(kind))throw fail('invalid_kind');};
+const kindOk=kind=>{if(!ALL_KINDS.includes(kind))throw fail('invalid_kind');};
+// A choice kind takes no value or one of its codes; the free kinds take cleaned tags.
+function cleanFor(kind,values){
+ if(!CHOICES[kind])return cleanValues(values);
+ const list=Array.isArray(values)?values.filter(value=>value!==''&&value!==null):values===null||values===undefined||values===''?[]:[values];
+ if(list.length>1||list.some(value=>!Object.hasOwn(CHOICES[kind],value)))throw fail('invalid_choice');
+ return list;
+}
+
+/**
+ * A script's choice kinds.
+ * @param {import('node:sqlite').DatabaseSync} db Console state database.
+ * @param {number} id Script.
+ * @returns {{release:string|null,license:string|null}} Each kind's code, or null when nobody set it.
+ */
+export function choicesOf(db,id){
+ return Object.fromEntries(CHOICE_KINDS.map(kind=>[kind,valuesOf(db,id,kind)[0]??null]));
+}
 
 /**
  * A person sets one kind of a script's tags. From then on the system leaves that kind alone.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
- * @param {{id:number,kind:string,values:unknown,actor:string,now:number}} input Script, kind, the values it should hold, who.
- * @returns {{entry:number|null,values:string[]}} The log entry (null when nothing changed) and the values.
+ * @param {{id:number,kind:string,values:unknown,actor:string,now:number}} input Script, kind (a tag kind or a choice kind), the values it should hold (for a choice kind one code, or none to clear it), who.
+ * @returns {{entry:number|null,values:string[]}} The log entry (null when nothing changed) and the values. Throws 400 `invalid_choice` for a code a choice kind does not have.
  */
 export function setTags(db,{id,kind,values,actor,now}){
  scriptExists(db,id);kindOk(kind);
- const clean=cleanValues(values);
+ const clean=cleanFor(kind,values);
  return {entry:writeKind(db,{id,kind,values:clean,actor,action:'set',lock:true,now}),values:clean};
 }
 
@@ -160,13 +191,13 @@ export function setTags(db,{id,kind,values,actor,now}){
  * Tags Muse brings with a hand-in, recorded as the account's. They do not lock the kind: Muse is guessing too, but the
  * system still never overwrites them, since they are not its own.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
- * @param {{id:number,tags:unknown,actor:string,now:number}} input Script, `{genre?,audience?,custom?}` lists, who.
+ * @param {{id:number,tags:unknown,actor:string,now:number}} input Script, `{genre?,audience?,custom?}` lists and `{release?,license?}` codes (null clears), who.
  * @returns {number} Kinds changed.
  */
 export function handInTags(db,{id,tags,actor,now}){
  if(tags===undefined||tags===null)return 0;
- if(typeof tags!=='object'||Array.isArray(tags)||Object.keys(tags).some(kind=>!TAG_KINDS.includes(kind)))throw fail('invalid_tags');
- const clean=Object.fromEntries(Object.entries(tags).map(([kind,values])=>[kind,cleanValues(values)]));
+ if(typeof tags!=='object'||Array.isArray(tags)||Object.keys(tags).some(kind=>!ALL_KINDS.includes(kind)))throw fail('invalid_tags');
+ const clean=Object.fromEntries(Object.entries(tags).map(([kind,values])=>[kind,cleanFor(kind,values)]));
  let changed=0;
  for(const [kind,values] of Object.entries(clean))if(!isLocked(db,id,kind)&&writeKind(db,{id,kind,values,actor,action:'hand_in',now}))changed++;
  return changed;
@@ -201,7 +232,7 @@ export function systemGuess(db,{id,tags,now}){
 export function tagLog(db,id,{limit=50}={}){
  const rows=db.prepare('SELECT * FROM script_tag_log WHERE script_id=? ORDER BY id DESC LIMIT ?').all(id,Math.min(Math.max(Number(limit)||50,1),200));
  const undone=new Set(db.prepare("SELECT of_entry FROM script_tag_log WHERE script_id=? AND action='undo' AND of_entry IS NOT NULL").all(id).map(row=>row.of_entry));
- const current=Object.fromEntries(TAG_KINDS.map(kind=>[kind,valuesOf(db,id,kind)]));
+ const current=Object.fromEntries(ALL_KINDS.map(kind=>[kind,valuesOf(db,id,kind)]));
  // Only the newest entry of a kind can hold what the kind has now; an older one with the same after was overtaken.
  const newest=new Map();for(const row of db.prepare('SELECT kind,MAX(id) id FROM script_tag_log WHERE script_id=? GROUP BY kind').all(id))newest.set(row.kind,row.id);
  return rows.map(row=>{
