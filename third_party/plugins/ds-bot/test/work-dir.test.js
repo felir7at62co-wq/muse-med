@@ -555,6 +555,8 @@ test('a folder-triggered part switch is flagged in the work view while it runs',
   assert.equal((await env.call('update-bot', { id: 'b', workDir: env.project })).ok, true)
   await until(() => env.state().bots.b.sessionId === 's1')
   await until(() => handoffOf(env.agentOf('s1')) !== undefined)
+  // The handoff goes out before the earlier part is archived.
+  await until(() => seen !== undefined)
   assert.equal(seen?.switching, true)
   assert.equal(seen?.folder, true)
 })
