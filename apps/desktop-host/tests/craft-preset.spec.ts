@@ -54,7 +54,7 @@ const REPLACED = [
   '提交前核对项目与范围，按工具返回的报价确认，提交结果未知时先查原任务。',
   // The lean skills route premise rewrites separately and confine refinement edits to the candidate.
   compact('精修对白先加载 muse-dialogue-polish，检查剧情漏洞、衔接或重复先加载 muse-script-doctor，重新分集先加载 muse-episode-design，换梗、二创先读 screenplay-format 写作品质，再动稿。'),
-  compact('在当前保存的正文上逐处修改并回读，不凭记忆整集重写，也不用脚本对全部分集做不看上下文的批量替换。'),
+  compact('改已保存的稿件时，在当前保存的正文上逐处修改并回读，不凭记忆整集重写，也不用脚本对全部分集做不看上下文的批量替换。'),
   // Only the section heading is dropped; the sentence after it opens muse-video-production.
   '##短剧制作：镜头、人物与节奏以下规则用于将剧本制作为视频，不把视频转写或小说改剧本的来源正文强行改成分镜。',
   // muse-episode-delivery restates the render and subtitle rules for the episode_subtitles → jianying_draft flow;
