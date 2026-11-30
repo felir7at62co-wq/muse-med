@@ -11,8 +11,8 @@
  */
 import {usageData,personData,recordsData,quotaData,generationsData,callsData,routeHealth} from './pagedata.mjs';
 import {manages} from './access.mjs';
-import {listScripts,scriptStats,getScript,getEpisodes,libraryFilters} from './scripts.mjs';
-import {tagsOf as scriptTagsOf,choicesOf,segmentOf,tagLog} from './script-origins.mjs';
+import {listScripts,scriptStats,getScript,getEpisodes,libraryFilters,lineageReader} from './scripts.mjs';
+import {tagsOf as scriptTagsOf,choicesOf,tagLog,audienceName} from './script-origins.mjs';
 import {candidatesOf,LINES} from './candidates.mjs';
 import {serviceStates} from './status.mjs';
 import {groupsOf,rightsOf,factsReader,visibleRows,visibleLog,tagsOf} from './taskdata.mjs';
@@ -122,7 +122,7 @@ export const answers={
  scripts(ctx){
   if(!ctx.readsScripts)throw fail('forbidden',403);
   const status=['final','transcribing','adapting','checking','missing'].includes(ctx.params.get('status'))?ctx.params.get('status'):undefined;
-  const listing=listScripts(ctx.state,{status,mine:ctx.params.get('mine')==='1'?ctx.me.id:undefined,claimed:ctx.params.get('claimed')==='me'?ctx.me.id:undefined,q:ctx.params.get('q')?.slice(0,100)||undefined,sort:ctx.params.get('sort')??'finished',cursor:ctx.params.get('cursor')??undefined,...libraryFilters(ctx.params)});
+  const listing=listScripts(ctx.state,{status,mine:ctx.params.get('mine')==='1'?ctx.me.id:undefined,claimed:ctx.params.get('claimed')==='me'?ctx.me.id:undefined,q:ctx.params.get('q')?.slice(0,100)||undefined,sort:ctx.params.get('sort')??'finished',cursor:ctx.params.get('cursor')??undefined,...libraryFilters(ctx.params,ctx.segments??null)});
   return {stats:scriptStats(ctx.state),rows:listing.rows.map(({script_key,source_ref,origin_json,...row})=>({...row,claim:named(ctx,row.claim)})),next:listing.next};
  },
  tasks(ctx){
@@ -146,9 +146,10 @@ export const answers={
  'tasks/candidates'(ctx){
   const day=/^\d{4}-\d{2}-\d{2}$/.test(ctx.params.get('day')??'')?ctx.params.get('day'):undefined,line=Object.hasOwn(LINES,ctx.params.get('line')??'')?ctx.params.get('line'):undefined;
   const list=candidatesOf(ctx.state,{day,line});
-  // The groups by name, so a reader never needs the file: `audience_segment` holds an `id` of these, or `undecided`.
-  const segments=ctx.segments?{undecided:ctx.segments.undecided,groups:ctx.segments.segments.map(({id,name,main})=>({id,name,main}))}:null;
-  return {...list,segments,lines:Object.fromEntries(Object.entries(list.lines).map(([id,rows])=>[id,rows.map(row=>({...row,taken:row.taken&&{...row.taken,name:ctx.names.nameOf(row.taken.by)}}))]))};
+  // The common 受众 (`groups`, main ones first in the file), so a reader never needs the file: `audience_segment` is the
+  // 受众 text, or `undecided`; a list built before 11-30 named groups by id (甲), which reads as its name.
+  const segments=ctx.segments?{undecided:ctx.segments.undecided,groups:ctx.segments.segments.map(({name,main})=>({name,main}))}:null;
+  return {...list,segments,lines:Object.fromEntries(Object.entries(list.lines).map(([id,rows])=>[id,rows.map(row=>({...row,audience_segment:audienceName(ctx.segments??null,row.audience_segment),taken:row.taken&&{...row.taken,name:ctx.names.nameOf(row.taken.by)}}))]))};
  },
  // The account's own release rows (all accounts' with `all=1`, for the owner and full administrators), oldest first;
  // `next` is the `since` of the following page. `POST` of the same route appends (api.mjs).
@@ -175,6 +176,7 @@ export const answers={
   const {script_key,source_ref,final_by,...script}=found.script;
   const {origin_json,...shown}=script;
   return {script:{...shown,claim:named(ctx,shown.claim)},versions:found.versions.map(({account,...version})=>version),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes,
-   tags:scriptTagsOf(ctx.state,found.script.id),choices:choicesOf(ctx.state,found.script.id),segment:segmentOf(ctx.state,found.script.id),tagLog:tagLog(ctx.state,found.script.id,{limit:20})};
+   // 来源, 做法 and 上一版 (scripts.mjs `lineageReader`); 上线平台 and 授权 (`choices`) are archived on the pages and still read here.
+   madeFrom:lineageReader(ctx.state)(found.script.id),tags:scriptTagsOf(ctx.state,found.script.id),choices:choicesOf(ctx.state,found.script.id),tagLog:tagLog(ctx.state,found.script.id,{limit:20})};
  },
 };

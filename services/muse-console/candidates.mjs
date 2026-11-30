@@ -17,7 +17,8 @@
  */
 import {transaction} from './state.mjs';
 import {dramaKey} from './scripts.mjs';
-import {guessSegment,formOf,segmentLabel} from './segments.mjs';
+import {guessSegment,formOf} from './segments.mjs';
+import {audienceName} from './script-origins.mjs';
 
 /** The three lines, in the order the page shows them. */
 export const LINES=Object.freeze({A:'A 线 · 自制剧',B:'B 线 · 番茄小说',C:'C 线 · 换梗'});
@@ -64,19 +65,21 @@ export function libraryIndex(library){
 }
 
 /**
- * A candidate's 受众分组 (受众画像库 第 4 节): a group a person set on the library's script of the drama wins; otherwise the
- * system guesses from the drama's title and platform tags, falling back to the library's own guess; otherwise 未定.
+ * A candidate's 受众 (受众画像库 第 4 节), as the 受众 text itself (owner 11-30: no 甲乙丙): the first 受众 a person or Muse
+ * wrote on the library's script of the drama wins; otherwise the system guesses a group's name from the drama's title and
+ * platform tags, falling back to the library's own guess; otherwise 未定.
  * @param {ReturnType<import('./segments.mjs').loadSegments>|null} segments Audience groups; null leaves every row 未定.
  * @param {{title:string,tags:string[],category?:string|null,platform:string,observedAt?:string|null,base?:{id:number,segment:string|null,segmentBy:string|null}|null}} drama What the row knows.
- * @returns {{audience_segment:string,audience_source:'system'|'person',audience_evidence:{kind:string,value:string,source:string,observedAt:string|null}[]}} Fields of the row.
+ * @returns {{audience_segment:string,audience_source:'system'|'person',audience_evidence:{kind:string,value:string,source:string,observedAt:string|null}[]}} Fields of the row; `audience_segment` is the 受众 text or 未定.
  */
 export function audienceOf(segments,{title,tags,category=null,platform,observedAt=null,base=null}){
  const undecided=segments?.undecided??'未定';
- const library=base?.segment?{kind:'管理台标签',value:segments?segmentLabel(segments,base.segment):base.segment,source:'剧本库 #'+base.id,observedAt:null}:null;
- if(base?.segment&&base.segmentBy==='person')return {audience_segment:base.segment,audience_source:'person',audience_evidence:[library]};
+ const named=base?.segment?audienceName(segments,base.segment):null;
+ const library=named?{kind:'管理台受众',value:named,source:'剧本库 #'+base.id,observedAt:null}:null;
+ if(named&&base.segmentBy==='person')return {audience_segment:named,audience_source:'person',audience_evidence:[library]};
  const guess=segments?guessSegment(segments,{title,tags,category}):null;
- if(guess)return {audience_segment:guess.segment,audience_source:'system',audience_evidence:[{kind:'平台标签',value:guess.words.join('、'),source:platform,observedAt},...library?[library]:[]]};
- if(library)return {audience_segment:base.segment,audience_source:'system',audience_evidence:[library]};
+ if(guess)return {audience_segment:audienceName(segments,guess.segment),audience_source:'system',audience_evidence:[{kind:'平台标签',value:guess.words.join('、'),source:platform,observedAt},...library?[library]:[]]};
+ if(library)return {audience_segment:named,audience_source:'system',audience_evidence:[library]};
  return {audience_segment:undecided,audience_source:'system',audience_evidence:[]};
 }
 
@@ -211,11 +214,12 @@ export function takeCandidate(db,{day,key,actor,task,now}){
  * @returns {object[]} Rows for `buildCandidates`.
  */
 export function libraryRows(db,{heat=new Map()}={}){
+ // A script's first 受众 stands for its group (`segment`), with whether the system guessed it.
  const tags=new Map();
- for(const row of db.prepare("SELECT script_id,kind,value,by FROM script_tags WHERE kind IN ('genre','audience','segment')").all()){
+ for(const row of db.prepare("SELECT script_id,kind,value,by FROM script_tags WHERE kind IN ('genre','audience') ORDER BY at,rowid").all()){
   const entry=tags.get(row.script_id)??{genre:[],audience:[],segment:null,segmentBy:null};
-  if(row.kind==='segment'){entry.segment=row.value;entry.segmentBy=row.by==='system'?'system':'person';}
-  else entry[row.kind].push(row.value);
+  entry[row.kind].push(row.value);
+  if(row.kind==='audience'&&entry.segment===null){entry.segment=row.value;entry.segmentBy=row.by==='system'?'system':'person';}
   tags.set(row.script_id,entry);
  }
  const shelved=new Set(db.prepare('SELECT drama FROM script_dramas WHERE archived_at IS NOT NULL').all().map(row=>row.drama));

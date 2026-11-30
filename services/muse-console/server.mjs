@@ -42,7 +42,7 @@ import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,
  createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptTags,undoScriptTag,mayRegroup,regroupPeople,undoPeopleChange} from './actions.mjs';
 import {loadSegments} from './segments.mjs';
 import {candidatesSchema,candidatesOf,takeCandidate,collectCandidates,candidatesDue} from './candidates.mjs';
-import {originsSchema,tagsOf as scriptTagsOf,choicesOf,segmentOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,TAG_KINDS,CHOICE_KINDS,SEGMENT_KIND} from './script-origins.mjs';
+import {originsSchema,tagsOf as scriptTagsOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,migrateLineage,TAG_KINDS,LINEAGE_KINDS} from './script-origins.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
@@ -51,8 +51,8 @@ import {projectsBody,projectBody,assetsBody,projectAssetsBody,charactersBody,pro
 import {jubianConnected,jubianCopiedAt,jubianPeople,jubianProjects,jubianProject} from './jubian.mjs';
 import {jubianProjectsBody,jubianProjectBody,projectTabs} from './pages/jubian.mjs';
 import {createCharacterSource,CHARACTER_PREFIXES} from './characters.mjs';
-import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey,libraryFilters} from './scripts.mjs';
-import {scriptsBody,scriptBody,SCRIPTS_CSS} from './pages/scripts.mjs';
+import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey,libraryFilters,lineageReader,familyOf} from './scripts.mjs';
+import {scriptsBody,scriptBody,lineageBody,SCRIPTS_CSS} from './pages/scripts.mjs';
 import {tasksSchema,TAG_SETS,saveTask,getTask,logEntries,todayOf,refreshStages} from './tasks.mjs';
 import {projectOpener,groupsOf,rightsOf,factsReader,visibleRows,visibleLog,quotasForPeople,tagsOf} from './taskdata.mjs';
 import {tasksBody} from './pages/tasks.mjs';
@@ -760,7 +760,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     claim:claimShown(ctx,claim),mayClaim:!claim&&!archived,archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
     mayWithdraw:found.script.status==='final'&&mayWithdrawFinal(ctx),confirm,
     feishuScheduleHref:feishuSchedule&&manages(ctx.scope)&&part.episodes.length&&(version===null||version===part.version)?feishuScheduleHrefForScript(base,found.script,part.version):null,
-    origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),choices:choicesOf(state,found.script.id),segment:segmentOf(state,found.script.id),segments,tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf})}));
+    origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),...lineageFacts(found.script.id),tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf})}));
+ }
+
+ // 来源 · 做法 of a script and a reader for its relatives, the 做法 names in use and the common 受众, for the script page.
+ function lineageFacts(id){
+  const lineageOf=lineageReader(state),options=libraryOptions(state,{audiences:segments.segments.map(item=>item.name)});
+  return {facts:lineageOf(id),lineageOf,methods:options.methods,audiences:segments.segments.map(item=>item.name)};
  }
 
  // Saving an episode edited on the web, or 定稿, by someone who may change the script.
@@ -815,15 +821,18 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(tagPath[2])undoScriptTag(ctx,{id,entry:Number(form.get('entry')),restore:tagPath[2]==='restore'});
     else{
      // One form holds the tag kinds and the choice kinds; each one whose box was sent is set, and only a changed one is logged.
-     const kinds=TAG_KINDS.filter(kind=>form.has('values_'+kind)),choices=[...CHOICE_KINDS,SEGMENT_KIND].filter(kind=>form.has('choice_'+kind));
-     if(!kinds.length&&!choices.length)throw status('invalid_kind',400);
+     // The 受众与标签 form sends the tag kinds, the 来源 · 做法 form the lineage kinds; a 上一版 may be typed 「12@3」,
+     // 「12 3」 or 「#12 v3」. Each kind whose box was sent is set, and only a changed one is logged.
+     const kinds=TAG_KINDS.filter(kind=>form.has('values_'+kind)),lineage=LINEAGE_KINDS.filter(kind=>form.has('lineage_'+kind));
+     if(!kinds.length&&!lineage.length)throw status('invalid_kind',400);
+     const typed=kind=>{const value=String(form.get('lineage_'+kind)).trim();if(!value)return null;if(kind!=='parent')return value;const match=/^#?(\d{1,9})\D+?(\d{1,6})$/.exec(value);return match?`${match[1]}@${match[2]}`:value;};
      transaction(state,()=>{
       for(const kind of kinds)setScriptTags(ctx,{id,kind,values:String(form.get('values_'+kind)).split(/[,，、;；\n]/)});
-      for(const kind of choices)setScriptTags(ctx,{id,kind,values:form.get('choice_'+kind)||null});
+      for(const kind of lineage)setScriptTags(ctx,{id,kind,values:typed(kind)});
      });
     }
    }catch(error){
-    const notice={superseded:'这条改动之后又改过了，不能撤回；要回到那时，用「恢复」。',invalid_tags:'标签每个最多 20 个字，不能带逗号。',too_many_tags:'一类最多 12 个标签。',invalid_choice:'上线平台或授权选的值不对，没有保存。',invalid_segment:'受众分组选的值不对，没有保存。'}[error?.message];
+    const notice={superseded:'这条改动之后又改过了，不能撤回；要回到那时，用「恢复」。',invalid_tags:'标签每个最多 20 个字，不能带逗号。',too_many_tags:'一类最多 12 个标签。',invalid_source:'来源选的值不对，没有保存。',invalid_method:'做法最多 20 个字，不能带逗号，没有保存。',invalid_parent:'上一版要写成「剧本编号@第几版」，而且得是另一本已有的版本、不能是从这本改出来的，没有保存。',invalid_work:'原剧要写数据站的作品编号，比如 hongguo:7301928，没有保存。'}[error?.message];
     if(!notice||![400,409].includes(error?.status))throw error;
     const found=getScript(state,id);if(!found)throw status('not_found',404);
     scriptPage(res,ctx,found,{notice,code:error.status});return;
@@ -1095,9 +1104,17 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     // 「我的」 is what the viewer made or saved a version of; 待查 was once written `review`.
     const filter={mine:'mine',final:'final',transcribing:'transcribing',adapting:'adapting',checking:'checking',review:'checking',archived:'archived'}[params.get('status')]??'';
     const sort=['heat','finished','chars'].includes(params.get('sort'))?params.get('sort'):'finished',q=(params.get('q')??'').slice(0,100);
-    const claimed=params.get('claimed')==='me',filters=libraryFilters(params);
+    const claimed=params.get('claimed')==='me',filters=libraryFilters(params,segments);
     const listing=listScripts(state,{status:filter&&!['mine','archived'].includes(filter)?filter:undefined,mine:filter==='mine'?ctx.me.id:undefined,archived:filter==='archived'?'only':undefined,claimed:claimed?ctx.me.id:undefined,q:q||undefined,sort,cursor:params.get('cursor')??undefined,...filters});
-    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,next:listing.next,claimed,nameOf:ctx.names.nameOf,claimOf:claim=>claimShown(ctx,claim),title:claimed?'我的剧本':'剧本库',filters,options:libraryOptions(state),segments})});return;
+    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,next:listing.next,claimed,nameOf:ctx.names.nameOf,claimOf:claim=>claimShown(ctx,claim),title:claimed?'我的剧本':'剧本库',filters,options:libraryOptions(state,{audiences:segments.segments.map(item=>item.name)})})});return;
+   }
+   // 溯源: the whole family of a script as a graph.
+   const familyPath=/^\/scripts\/(\d{1,9})\/lineage$/.exec(path);
+   if(familyPath){
+    const id=Number(familyPath[1]),family=familyOf(state,id);
+    if(!family)throw status('not_found',404);
+    const shown=family.nodes.find(node=>node.id===id)??{id,title:getScript(state,id)?.script.title??''};
+    page(res,ctx,{active:'scripts',title:'溯源 · '+family.nodes[0].title,body:lineageBody({base,script:shown,family,lineageOf:lineageReader(state)})});return;
    }
    const scriptPath=/^\/scripts\/(\d{1,9})(?:\/(download|\d{1,4}))?$/.exec(path);
    if(scriptPath){
@@ -1182,7 +1199,7 @@ async function main(){
   // Dramas nobody has held for 30 days leave the list (owner 11-29).
   try{archiveStale(state,{now:Date.now()});}catch(error){console.error(JSON.stringify({level:'error',code:'script_archive_failed',reason:String(error?.message??'').slice(0,60)}));}
   // Origins and 受众 of scripts the sync added, from their own rows and platform.
-  try{backfillOrigins(state,Date.now());guessAll(state,Date.now(),segments);}catch(error){console.error(JSON.stringify({level:'error',code:'tag_guess_failed',reason:String(error?.message??'').slice(0,60)}));}
+  try{backfillOrigins(state,Date.now());migrateLineage(state,Date.now());guessAll(state,Date.now(),segments);}catch(error){console.error(JSON.stringify({level:'error',code:'tag_guess_failed',reason:String(error?.message??'').slice(0,60)}));}
   // Spend of each script's original drama, from the copy of the gateway's per-drama table.
   try{refreshDramaSpend(state,records(),Date.now());}catch(error){console.error(JSON.stringify({level:'error',code:'spend_refresh_failed',reason:String(error?.message??'').slice(0,60)}));}
  };

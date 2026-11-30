@@ -115,6 +115,7 @@ export const ROUTE_PATTERNS=Object.freeze([
  {pattern:/^\/scripts\/(\d{1,9})\/unfinal$/,ability:'scripts.unfinal'},
  {pattern:/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/,abilities:['scripts.save','scripts.finalize']},
  {pattern:/^\/scripts\/(\d{1,9})(?:\/(download|\d{1,4}))?$/,abilities:['scripts.read','scripts.download']},
+ {pattern:/^\/scripts\/(\d{1,9})\/lineage$/,ability:'scripts.read'},
 ]);
 
 /**
@@ -210,8 +211,8 @@ export function abilitiesFor(reach){
   summary:'选题数据包：每天 08:30（北京）拼好的三条线候选单。A 线自制剧：红果爆款选片的剧，带收藏、抖音话题播放和日增、下沉分、完结没有、'
    +'是不是番茄 IP（confirmed 的去 B 线）、没过的条件、累计消耗；B 线番茄小说：书榜上的书，带字数、连载或完结、在读人数和日增；'
    +'C 线换梗：剧本库里能当底子的正版和转写，带原剧累计消耗和热度，30 天内换过的不列。每行带剧本库有没有这部（`base`）、'
-   +'有没有人已经开工（`taken`）。每行还有受众：`audience_segment`（受众分组的 id，或 `segments.undecided` 的「未定」；各组名字在 `segments.groups`，主力组 main 为 true）、'
-   +'`audience_source`（system 系统猜的，person 人在剧本库里定的）、`audience_evidence`（每条 kind、value、source、observedAt）、'
+   +'有没有人已经开工（`taken`）。每行还有受众：`audience_segment`（受众本身的文字，比如「熟龄女性·家庭婚姻」，或 `segments.undecided` 的「未定」；常用受众在 `segments.groups`，主力的 main 为 true）、'
+   +'`audience_source`（system 系统猜的，person 人或 Muse 在剧本库里写的）、`audience_evidence`（每条 kind、value、source、observedAt）、'
    +'`form` 和 `form_note`（真人、AI 仿真人、漫剧；漫剧带「收藏虚高」）、`spend_split`（各渠道消耗占比；现在都是 null，`spend_split_note` 写「消耗数据里没有」）。'
    +'`gaps` 写哪样数据今天没拿到（hits、books、spend、douyin、station），没拿到的那一栏是 null，不是 0。只读；开工由组长在页面上点。',
   args:{day:'YYYY-MM-DD，这天或之前最近的一份；不填是最新的',line:'A、B、C 之一；不填三条都给'}}));
@@ -222,17 +223,22 @@ export function abilitiesFor(reach){
  if(reach.readsScripts===true){
   add({name:'scripts.list',kind:'read',title:'剧本库',asker:'account',
   summary:'剧本库的清单：书名、作者、集数、字数、状态（待转写、转写中、改编中、待查、已定稿、缺文件）、'
-   +'谁认领的（`claim`）、热度、最后改动、上线平台（`release`：hongguo 只上红果、all 全平台）、授权（`license`：none 未授权、pending 待授权、granted 已授权；没填是 null）；带整体统计。',
+   +'谁认领的（`claim`）、热度、最后改动、受众和标签（`tags`：audience 受众、genre 题材、custom 标签）、'
+   +'来源和做法（`lineage`：第一版的 `source` 来源、再做的版本的 `method` 做法和 `parent` 上一版、`origin` 是第一版的来源和原剧、'
+   +'`pending` 是缺什么：source 来源待补、method 做法待补、parent 上一版待补）；带整体统计。'
+   +'上线平台（`release`）和授权（`license`）已归档，照旧带着，页面上不显示。',
   args:{status:'final、transcribing、adapting、checking、missing',mine:'true 只看我交过版本的',
    claimed:'true 只看我认领的',q:'书名或作者里的字',sort:'finished、heat、chars',cursor:'上一页的 next',
    release:'hongguo、all，或 unset 只看没填的',license:'none、pending、granted，或 unset 只看没填的',
-   genre:'题材标签的一个值，比如 都市',audience:'受众标签的一个值，比如 下沉熟龄',base:'true 只看能当底子的（剧壳、剧变正版和转写）',
-   kind:'做法：shell、jubian、transcribe、swap 等',tag:'任一类标签的一个值',platform:'平台，比如 hongguo',
-   segment:'受众分组的 id（tasks.candidates 的 segments.groups 里有名字），或 unset 只看没分的'},
+   genre:'题材标签的一个值，比如 都市',audience:'受众的文字，比如 熟龄女性·家庭婚姻；unset 只看没写受众的',base:'true 只看能当底子的（剧壳、剧变正版和转写）',
+   kind:'旧的做法字段：shell、jubian、transcribe、swap 等',tag:'任一类标签的一个值',platform:'平台，比如 hongguo',
+   source:'来源：douyin_video、hongguo_video、lvpaopao_video、qimao_novel、fanqie_novel、shell、jubian、original（再做的版本按它第一版的来源算）',
+   method:'做法的名字，比如 换梗、改编、精修',pending:'true 只看来源、做法或上一版待补的'},
   run:async(ctx,args)=>await answers.scripts({...ctx,params:paramsOf({...args,claimed:args.claimed===true?'me':args.claimed})})});
   add(twinRead('script',{name:'scripts.read',title:'剧本：一本',
   summary:'一本剧本的详情：作者、集数、状态、谁认领、谁定稿、各版本、上下集和来源、上线平台和授权（`choices`），以及某一版的正文。'
-   +'正文一次最多 20 集，`from` 往后翻；每集带汉字数 `han`（不算标点，生产标准按它算）。`segment` 是受众分组和谁定的（system 系统猜、person 人定）。',
+   +'正文一次最多 20 集，`from` 往后翻；每集带汉字数 `han`（不算标点，生产标准按它算）。`madeFrom` 是来源、做法和上一版（和 scripts.list 的 `lineage` 一样，'
+   +'`source`、`method` 带 `by` 谁写的和 `inferred` 是不是 Muse 推断的），`tags` 是受众、题材和标签，`tagLog` 是这些的改动记录。',
   args:{id:'剧本编号，整数',version:'第几版；不填是当前版本',from:'从第几集开始，默认 0',count:'几集，最多 20'}}));
  }
  add({name:'generations.list',kind:'read',title:'出图和出片',asker:'account',
