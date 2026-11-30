@@ -36,6 +36,7 @@ import { CUT_TOOL, CutCard } from './cut-card.js'
 import { ASSET_CARD_CSS, ASSET_TOOL, AssetCard } from './asset-card.js'
 import { CONSOLE_CARD_CSS, CONSOLE_TOOL, ConsoleCard } from './console-card.js'
 import { createLiveSeats } from './console-card-model.js'
+import { CONSOLE_FIGURES_CSS } from './console-figures.js'
 
 // Cards drawn as their own block across the conversation, with a full-screen button, instead of inside a bubble.
 const BLOCK_CARD_TOOLS = new Set([CUT_TOOL, ASSET_TOOL, CONSOLE_TOOL])
@@ -1303,6 +1304,7 @@ export function apply(ctx) {
     () => ctx.slots.inject(CARD_SLOT, () => ctx.slots.register({ name: CARD_SLOT, key: ASSET_TOOL, inject: sessionId => ({ assetSession: sessionId, assetSend: text => actions.send?.(sessionId, text) }) }, AssetCard)),
     // Console pages (管理台) as cards for the tool muse_console_card; at most a few hold a live page at once.
     () => installCompiledStyles(CONSOLE_CARD_CSS, 'console-card'),
+    () => installCompiledStyles(CONSOLE_FIGURES_CSS, 'console-figures'),
     () => { const consoleSeats = createLiveSeats(); return ctx.slots.inject(CARD_SLOT, () => ctx.slots.register({ name: CARD_SLOT, key: CONSOLE_TOOL, inject: () => ({ consoleSeats }) }, ConsoleCard)) },
     () => installCompiledStyles(TURN_ERROR_CSS, 'turn-errors'),
     () => installCompiledStyles(QUEUE_CSS, 'queue'),

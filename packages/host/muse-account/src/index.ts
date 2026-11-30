@@ -650,7 +650,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     mountMuseScriptHandIn(ctx, console_)
     mountMuseScriptFetch(ctx, console_)
     mountMuseReleaseStore(ctx, console_)
-    mountMuseConsoleCard(ctx, { origin: baseUrl, pagesPath: config.consolePagesPath, sessionFile: join(accountHome, 'session.json') })
+    mountMuseConsoleCard(ctx, { origin: baseUrl, pagesPath: config.consolePagesPath, sessionFile: join(accountHome, 'session.json'),
+      read: async (ability, args) => await console_.ability(ability, args) })
   }
   let generationRecords: MuseGenerationRecordsClient | undefined
   if (config.generationRecords) {

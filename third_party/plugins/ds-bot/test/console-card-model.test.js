@@ -29,3 +29,16 @@ test('a card that takes a seat when all are held folds the one held longest', ()
   seats.take('e', () => folded.push('e'))
   assert.deepEqual(folded, ['b'])
 })
+
+test('a seat that is left opens the card folded last again', () => {
+  const opened = []
+  const seats = createLiveSeats(2)
+  seats.take('page', () => {}, () => opened.push('page'))
+  seats.take('other', () => {})
+  seats.take('figures', () => {})
+  assert.deepEqual(seats.held(), ['other', 'figures'])
+  seats.leave('figures')
+  assert.deepEqual(opened, ['page'])
+  seats.leave('unknown')
+  assert.deepEqual(opened, ['page'])
+})

@@ -1960,6 +1960,18 @@ export const DE = {
   "Exit full screen": "Vollbild beenden",
   "Card": "Karte",
   // Muse: console pages (管理台) as cards, tool muse_console_card.
+  "Queued": "In Warteschlange",
+  "Uncertain": "Unklar",
+  "Quota": "Kontingent",
+  "Images": "Bilder",
+  "Videos": "Videos",
+  "Last 30 days": "Letzte 30 Tage",
+  "Running low": "Fast aufgebraucht",
+  "Generation spend": "Generierungskosten",
+  "Chat words": "Chat-Wörter",
+  "Jobs": "Aufträge",
+  "Used this month": "Diesen Monat verbraucht",
+  "Episode {n}": "Folge {n}",
   "Console": "Konsole",
   "Open in the console": "In der Konsole öffnen",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.

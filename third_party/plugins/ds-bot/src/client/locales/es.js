@@ -1960,6 +1960,18 @@ export const ES = {
   "Exit full screen": "Salir de pantalla completa",
   "Card": "Tarjeta",
   // Muse: console pages (管理台) as cards, tool muse_console_card.
+  "Queued": "En cola",
+  "Uncertain": "Incierto",
+  "Quota": "Cuota",
+  "Images": "Imágenes",
+  "Videos": "Vídeos",
+  "Last 30 days": "Últimos 30 días",
+  "Running low": "Casi agotado",
+  "Generation spend": "Gasto en generación",
+  "Chat words": "Palabras de chat",
+  "Jobs": "Trabajos",
+  "Used this month": "Usado este mes",
+  "Episode {n}": "Episodio {n}",
   "Console": "Consola",
   "Open in the console": "Abrir en la consola",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.

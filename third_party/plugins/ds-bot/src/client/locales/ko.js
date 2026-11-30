@@ -1960,6 +1960,18 @@ export const KO = {
   "Exit full screen": "전체 화면 종료",
   "Card": "카드",
   // Muse: console pages (管理台) as cards, tool muse_console_card.
+  "Queued": "대기 중",
+  "Uncertain": "불확실",
+  "Quota": "할당량",
+  "Images": "이미지",
+  "Videos": "영상",
+  "Last 30 days": "최근 30일",
+  "Running low": "곧 소진",
+  "Generation spend": "생성 비용",
+  "Chat words": "대화 글자 수",
+  "Jobs": "작업",
+  "Used this month": "이번 달 사용액",
+  "Episode {n}": "{n}화",
   "Console": "콘솔",
   "Open in the console": "콘솔에서 열기",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.

@@ -10,7 +10,8 @@ export const CONSOLE_LIVE_MAX = 3
 /**
  * The page a card's call names, or nothing when the call is not a console card.
  * @param {{ kind?: string, url?: unknown, title?: unknown, board?: unknown } | undefined} meta - The call's presentation fields.
- * @returns {{ url: string, title: string, board: string } | undefined} An https page (http only on loopback), its heading and board.
+ * @returns {{ url: string, title: string, board: string, figures?: object } | undefined} An https page (http only on loopback), its heading
+ *   and board, and the figures a small card draws (usage, quota, records) when the tool gave them.
  */
 export function consolePageOf(meta) {
   if (meta?.kind !== CONSOLE_TOOL || typeof meta.url !== 'string') return undefined
@@ -19,7 +20,9 @@ export function consolePageOf(meta) {
   const loopback = url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]'
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) return undefined
   if (url.username || url.password) return undefined
-  return { url: url.href, title: typeof meta.title === 'string' && meta.title ? meta.title : '', board: typeof meta.board === 'string' ? meta.board : '' }
+  const figures = typeof meta.figures === 'object' && meta.figures !== null && !Array.isArray(meta.figures) ? meta.figures : undefined
+  return { url: url.href, title: typeof meta.title === 'string' && meta.title ? meta.title : '', board: typeof meta.board === 'string' ? meta.board : '',
+    ...(figures === undefined ? {} : { figures }) }
 }
 
 /**
@@ -35,23 +38,31 @@ export function embeddedUrl(url) {
 
 /**
  * Seats for live console pages: at most `max` cards hold one; a card that takes a seat when all are held sends the one held
- * longest back to its folded state.
+ * longest back to its folded state, and when a seat is left the card folded last opens again.
  * @param {number} [max] - Seats.
- * @returns {{ take(id: string, fold: () => void): void, leave(id: string): void, held(): string[] }}
+ * @returns {{ take(id: string, fold: () => void, unfold?: () => void): void, leave(id: string): void, held(): string[] }}
  */
 export function createLiveSeats(max = CONSOLE_LIVE_MAX) {
   const seats = new Map()
+  const folded = []
   return {
-    take(id, fold) {
+    take(id, fold, unfold) {
       seats.delete(id)
-      seats.set(id, fold)
+      const waiting = folded.findIndex(entry => entry.id === id)
+      if (waiting >= 0) folded.splice(waiting, 1)
+      seats.set(id, { fold, unfold })
       while (seats.size > max) {
-        const [oldest, folds] = seats.entries().next().value
+        const [oldest, entry] = seats.entries().next().value
         seats.delete(oldest)
-        folds()
+        if (entry.unfold !== undefined) folded.push({ id: oldest, unfold: entry.unfold })
+        entry.fold()
       }
     },
-    leave(id) { seats.delete(id) },
+    leave(id) {
+      if (!seats.delete(id)) return
+      const next = folded.pop()
+      next?.unfold()
+    },
     held: () => [...seats.keys()],
   }
 }
