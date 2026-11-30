@@ -564,6 +564,31 @@ describe('PiAiAdapter provider routing', () => {
   })
 
   it.each([
+    [400, { code: 'content_filter', reason: 'image', image_index: 1, message: 'Secret' }, 'CONTENT_FILTER',
+      'Provider content check refused the request (image 2)'],
+    [400, { code: 'invalid_request_error', reason: 'content_risk', message: 'Secret' }, 'CONTENT_FILTER',
+      'Provider content check refused the request'],
+    [413, { code: 'payload_too_large', limit_bytes: 16777216, message: 'Secret' }, 'REQUEST_TOO_LARGE',
+      'Provider refused the request as too large (limit 16777216 bytes)'],
+    [400, { code: 'payload_too_large', request_bytes: 8100000, message: 'Secret' }, 'REQUEST_TOO_LARGE',
+      'Provider refused the request as too large (request 8100000 bytes)'],
+    [413, undefined, 'REQUEST_TOO_LARGE', 'Provider refused the request as too large'],
+  ] as const)('HTTP %s refusal body %j classifies as %s without retrying', async (status, error, code, message) => {
+    const server = await mockServer([{ status, body: error === undefined ? '<html>Request Entity Too Large</html>' : JSON.stringify({ error }) }])
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    const adapter = adapterOf({ deepseek: { apiKeyEnv: 'PI_TEST_KEY', baseURL: server.url } }, 'test-key')
+    ctx.llm.registerAdapter(['deepseek'], adapter)
+
+    const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
+
+    expect(result.finish).toEqual({ kind: 'error', failure: { code, message, status } })
+    const policy = adapter.providerRetryPolicy('deepseek')
+    if (policy?.mode !== 'normal') throw new Error('Expected bounded provider retry policy')
+    expect(policy.retryableCodes).not.toContain(code)
+  })
+
+  it.each([
     ['content_filter', 'CONTENT_FILTER', false],
     ['network_error', 'TRANSPORT', true],
   ] as const)('preserves the distinct recovery meaning of finish_reason %s', async (reason, code, retryable) => {
