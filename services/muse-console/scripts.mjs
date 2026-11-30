@@ -106,6 +106,44 @@ export const KIND_LABELS={transcribe:'转写',swap:'换梗',adapt:'改编',refin
 /** Official scripts, in the order they are shown: 剧壳 first, then 剧变 (owner 11-30: both kept). */
 export const OFFICIAL_KINDS=['shell','jubian'];
 const officialRank=kind=>kind==='shell'?2:kind==='jubian'?1:0;
+/**
+ * 来源 of a script's first version (owner 11-30): what it was made from. `video` is a transcription whose platform nobody
+ * recorded; only the migration writes it, and it counts as 来源待补.
+ */
+export const SOURCES=Object.freeze({douyin_video:'抖音视频转剧本',hongguo_video:'红果视频转剧本',lvpaopao_video:'绿泡泡视频转剧本',qimao_novel:'七猫小说转剧本',fanqie_novel:'番茄小说转剧本',shell:'剧壳导入',jubian:'剧变导入',original:'原创',video:'视频转剧本'});
+/** The sources made from a data station work, each with the work's platform. */
+export const WORK_SOURCES=Object.freeze({douyin_video:'douyin',hongguo_video:'hongguo',lvpaopao_video:'lvpaopao',qimao_novel:'qimao',fanqie_novel:'fanqie'});
+/** The sources Muse may hand in: not the imports, and not the platform-less `video`. */
+export const HAND_IN_SOURCES=Object.freeze(Object.keys(SOURCES).filter(source=>!['shell','jubian','video'].includes(source)));
+/** 做法 names behind the codes a hand-in may send; any other short name is a 做法 of its own (owner 11-30: Muse may add new ones). */
+export const METHOD_CODES=Object.freeze({swap:'换梗',adapt:'改编',refine:'精修'});
+/**
+ * A 做法 as stored: a code's name, or a name of 1–20 characters without control characters or list separators.
+ * @param {unknown} value Code or name.
+ * @returns {string|null} The name, or null when it is not one.
+ */
+export function methodName(value){
+ if(typeof value!=='string')return null;
+ const name=METHOD_CODES[value]??value.normalize('NFKC').trim();
+ return name&&[...name].length<=20&&!/[\x00-\x1f\x7f,，、;；]/.test(name)?name:null;
+}
+/**
+ * The 来源 an older script's own row tells: a transcription by its platform (`video` when there is none), an import or an
+ * original by its kind, and a 改编 of a novel that has no parent is that novel's first script.
+ * @param {string|null} kind The script's old kind.
+ * @param {string|null|undefined} platform The platform of its drama.
+ * @param {boolean} hasParent Whether it was made from another script.
+ * @returns {string|null} A key of SOURCES, or null for a script made from another.
+ */
+export function sourceFor(kind,platform,hasParent){
+ const work=Object.entries(WORK_SOURCES).find(([source,of])=>of===platform&&(kind==='transcribe'||source.endsWith('_novel')))?.[0];
+ if(kind==='transcribe')return work??'video';
+ if(['shell','jubian','original'].includes(kind))return kind;
+ if(kind==='adapt'&&!hasParent&&work?.endsWith('_novel'))return work;
+ return null;
+}
+// The old kind a new hand-in is stored with, so states, claims and the 底子 filter read as before.
+const kindFor=(source,method)=>method?Object.keys(METHOD_CODES).find(code=>METHOD_CODES[code]===method)??'adapt':source.endsWith('_novel')?'adapt':source==='original'?'original':'transcribe';
 /** Largest `说明.json` and episode file of the 剧壳 import folder; an unsplit script sits whole in 第001集. */
 export const SHELL_INFO_MAX=64*1024,SHELL_EPISODE_MAX=2*1024*1024;
 
@@ -551,17 +589,20 @@ export function assignClaim(db,{id,to,now}){
  */
 export const CHOICES=Object.freeze({release:Object.freeze({hongguo:'只上红果',all:'全平台'}),license:Object.freeze({none:'未授权',pending:'待授权',granted:'已授权'})});
 /**
- * The library filters of a page or API query: 做法 `kind`, `platform`, `group`, `tag`, `genre`, `audience`, `base`, 受众分组
- * `segment`, `spend`,
- * `release` and `license`;
- * unknown values are dropped.
+ * The library filters of a page or API query: `source` 来源, `method` 做法, `pending` (来源、做法 or 上一版 missing), `kind`,
+ * `platform`, `group`, `tag`, `genre`, `audience` (or 'unset'), `base`, `spend`, `release` and `license`; unknown values are
+ * dropped. The older 受众分组 `segment` (an id such as 甲, a name, or 'unset') is read as the `audience` it became.
  * @param {URLSearchParams} params Query.
- * @returns {{kind?:string,platform?:string,group?:string,tag?:string,genre?:string,audience?:string,base?:true,segment?:string,spend?:string,release?:string,license?:string}} Filters for `listScripts`.
+ * @param {{segments:{id:string,name:string}[]}|null} [segments] Audience groups, to read an older `segment` id.
+ * @returns {{source?:string,method?:string,pending?:true,kind?:string,platform?:string,group?:string,tag?:string,genre?:string,audience?:string,base?:true,spend?:string,release?:string,license?:string}} Filters for `listScripts`.
  */
-export function libraryFilters(params){
+export function libraryFilters(params,segments=null){
  const text=name=>{const value=(params.get(name)??'').trim();return value&&value.length<=100&&!/[\x00-\x1f\x7f]/.test(value)?value:undefined;};
- return {kind:SCRIPT_KINDS.includes(params.get('kind'))?params.get('kind'):undefined,platform:text('platform'),group:text('group'),tag:text('tag'),
-  spend:Object.hasOwn(SPEND_RANGES,params.get('spend')??'')?params.get('spend'):undefined,genre:text('genre'),audience:text('audience'),base:['1','true'].includes(params.get('base'))||undefined,segment:text('segment'),
+ const segment=text('segment');
+ const audience=text('audience')??(segment==='unset'?'unset':segment?segments?.segments.find(item=>item.id===segment||item.name===segment)?.name??segment:undefined);
+ return {source:Object.hasOwn(SOURCES,params.get('source')??'')?params.get('source'):undefined,method:text('method'),pending:['1','true'].includes(params.get('pending'))||undefined,
+  kind:SCRIPT_KINDS.includes(params.get('kind'))?params.get('kind'):undefined,platform:text('platform'),group:text('group'),tag:text('tag'),
+  spend:Object.hasOwn(SPEND_RANGES,params.get('spend')??'')?params.get('spend'):undefined,genre:text('genre'),audience,base:['1','true'].includes(params.get('base'))||undefined,
   ...Object.fromEntries(Object.keys(CHOICES).map(kind=>[kind,params.get(kind)==='unset'||Object.hasOwn(CHOICES[kind],params.get(kind)??'')?params.get(kind):undefined]))};
 }
 
@@ -570,15 +611,16 @@ export function libraryFilters(params){
  * `claimed` the dramas an account holds; `archived: 'only'` just archived dramas; `q` matches title, work id or the
  * original drama's title; `kind` keeps one 做法; `platform` one platform (the script's, else its drama's); `group` the
  * scripts made in that group; `tag` the scripts carrying that tag value in any kind; `spend` a key of `SPEND_RANGES`;
- * `genre` and `audience` one tag value of that kind; `base` only official scripts and transcriptions (a base to work from);
- * `segment` one 受众分组 id, or 'unset';
+ * `genre` and `audience` one tag value of that kind (`audience` 'unset' finds the scripts with none); `base` only official
+ * scripts and transcriptions (a base to work from); `source` the scripts whose first version has that 来源 (a script made
+ * from another counts its first version's); `method` one 做法; `pending` the scripts whose 来源, 做法 or 上一版 is missing;
  * `release` and `license` one code of `CHOICES`, or 'unset'; `heat` maps work id or title to a rank;
  * `cursor` is the `next` of the previous page.
  * @param {DatabaseSync} db Database with `scriptsSchema` (and `originsSchema` when `tag`, `release` or `license` is given).
  * @param {object} [options] Filters, sort and page.
- * @returns {{rows:object[],next:string|null}} One page of rows; each row carries `release`, `license` and `segment` (a value, or null when unset or without `originsSchema`).
+ * @returns {{rows:object[],next:string|null}} One page of rows; each row carries `release` and `license` (a value, or null when unset or without `originsSchema`), its tags by kind and its `lineage` (`lineageReader`).
  */
-export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,all=false,mine,claimed,archived,kind,platform,group,tag,spend,release,license,genre,audience,base,segment}={}){
+export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,all=false,mine,claimed,archived,kind,platform,group,tag,spend,release,license,genre,audience,base,source,method,pending}={}){
  const links=officials(db);
  // Claims belong to dramas: read every script's chain and every claim once.
  const chain=new Map(db.prepare('SELECT id,parent_id,drama_key FROM scripts').all().map(row=>[row.id,row]));
@@ -597,11 +639,9 @@ export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,al
  if(group){clauses.push('id IN (SELECT script_id FROM script_origin WHERE group_name=?)');params.push(String(group));}
  if(tag){clauses.push('id IN (SELECT script_id FROM script_tags WHERE value=?)');params.push(String(tag));}
  // 题材 and 受众 by kind, and 有底子: an official script (剧壳, 剧变) or a transcription.
- for(const [kind,value] of [['genre',genre],['audience',audience]])if(value){clauses.push(`id IN (SELECT script_id FROM script_tags WHERE kind='${kind}' AND value=?)`);params.push(String(value));}
+ if(audience==='unset')clauses.push("id NOT IN (SELECT script_id FROM script_tags WHERE kind='audience')");
+ for(const [kind,value] of [['genre',genre],['audience',audience==='unset'?undefined:audience]])if(value){clauses.push(`id IN (SELECT script_id FROM script_tags WHERE kind='${kind}' AND value=?)`);params.push(String(value));}
  if(base)clauses.push("kind IN ('shell','jubian','transcribe')");
- // 受众分组 (one group id); 'unset' finds the scripts with none.
- if(segment==='unset')clauses.push("id NOT IN (SELECT script_id FROM script_tags WHERE kind='segment')");
- else if(segment){clauses.push("id IN (SELECT script_id FROM script_tags WHERE kind='segment' AND value=?)");params.push(String(segment));}
  // 上线平台 and 授权 (choice kinds of the tag tables); 'unset' finds the scripts nobody has set it on.
  for(const [kind,value] of [['release',release],['license',license]]){
   if(!value)continue;
@@ -610,12 +650,15 @@ export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,al
  }
  // A database without the tag tables (originsSchema) has no choices to show.
  const choiceColumns=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='script_tags'").get()
-  ?[...Object.keys(CHOICES),'segment'].map(kind=>`(SELECT value FROM script_tags WHERE script_id=scripts.id AND kind='${kind}') ${kind}`).join(',')
-  :[...Object.keys(CHOICES),'segment'].map(kind=>`NULL ${kind}`).join(',');
+  ?Object.keys(CHOICES).map(kind=>`(SELECT value FROM script_tags WHERE script_id=scripts.id AND kind='${kind}') ${kind}`).join(',')
+  :Object.keys(CHOICES).map(kind=>`NULL ${kind}`).join(',');
+ const lineageOf=lineageReader(db),tagsOf=tagReader(db);
  const range=SPEND_RANGES[spend];
  if(range){clauses.push('id IN (SELECT script_id FROM script_origin WHERE spend_fen>=? AND spend_fen<?)');params.push(range[0],range[1]);}
  const rows=db.prepare(`SELECT id,script_key,title,platform,work_id,kind,style,episodes,episodes_total,duration_seconds,chars,status,source,source_ref,created_at,updated_at,current_version,drama_key,parent_id,origin_json,(SELECT submitted_by FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_by,${choiceColumns} FROM scripts${clauses.length?' WHERE '+clauses.join(' AND '):''}`).all(...params)
-  .map(row=>({...row,state:stateOf(row),officialId:officialOf(row,links),claim:claimOfRow(row.id),archived:archivedRow(row.id),cpm:charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds}),heat:heat?(heat.get(row.work_id)??heat.get(row.title)??null):null}))
+  .map(row=>({...row,state:stateOf(row),officialId:officialOf(row,links),claim:claimOfRow(row.id),archived:archivedRow(row.id),cpm:charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds}),heat:heat?(heat.get(row.work_id)??heat.get(row.title)??null):null,
+   lineage:lineageOf(row.id),tags:tagsOf(row.id)}))
+  .filter(row=>(!source||row.lineage.origin.source===source)&&(!method||row.lineage.method?.value===method)&&(!pending||row.lineage.pending!==null))
   .filter(row=>(!states.size||states.has(row.state))&&(!claimed||row.claim?.account===claimed)&&(all||mine||claimed||row.officialId===null)
    &&(archived==='only'?row.archived:!row.archived||!!q||all));
  const order=SORTS.includes(sort)?sort:'finished';
@@ -623,6 +666,75 @@ export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,al
   :order==='chars'?b.chars-a.chars||a.id-b.id:b.updated_at-a.updated_at||b.id-a.id));
  const size=Math.min(Math.max(Math.floor(Number(limit))||50,1),50),offset=/^\d{1,9}$/.test(cursor??'')?Number(cursor):0;
  return {rows:rows.slice(offset,offset+size),next:offset+size<rows.length?String(offset+size):null};
+}
+
+const hasTable=(db,name)=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+
+/**
+ * 来源, 做法 and 上一版 of every script, read once for a list or a page. A script made from another (it has a 做法) takes its
+ * 来源 and original drama from the first version up its 上一版 chain. `pending` names what is missing: `source` for a first
+ * version without a 来源, with the platform-less `video`, or with a station 来源 but no work; `method` for a script with a
+ * 上一版 but neither; `parent` for a 做法 without a 上一版.
+ * @param {DatabaseSync} db Database with `scriptsSchema` (`originsSchema` for 来源 and 做法).
+ * @returns {(id:number)=>{source:{value:string,by:string,inferred:boolean}|null,method:{value:string,by:string,inferred:boolean}|null,parent:{id:number,title:string|null,version:number|null,inferred:boolean}|null,root:{id:number,title:string}|null,origin:{source:string|null,drama:{title:string|null,workId:string|null,platform:string|null}|null},pending:'source'|'method'|'parent'|null}|null} Reader by script id.
+ */
+export function lineageReader(db){
+ const scripts=new Map(db.prepare('SELECT s.id,s.title,s.kind,s.platform,s.work_id,s.parent_id,s.parent_version,s.parent_inferred,o.drama_title,o.drama_work_id,o.drama_platform FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id').all().map(row=>[row.id,row]));
+ const marks=new Map();
+ if(hasTable(db,'script_tags'))for(const row of db.prepare("SELECT script_id,kind,value,by,inferred FROM script_tags WHERE kind IN ('source','method')").all()){
+  const mark=marks.get(row.script_id)??{};mark[row.kind]={value:row.value,by:row.by,inferred:!!row.inferred};marks.set(row.script_id,mark);
+ }
+ // A script nobody gave a 来源 or 做法 yet (an import or a folder copy since the last start) reads as the migration would fill it.
+ const markOf=id=>{
+  const found=marks.get(id);if(found)return found;
+  const row=scripts.get(id),platform=row.drama_platform??row.platform??(row.work_id?.includes(':')?row.work_id.split(':')[0]:null);
+  const source=sourceFor(row.kind,platform,!!row.parent_id),method=source?null:METHOD_CODES[row.kind]??null;
+  return {...source?{source:{value:source,by:'system',inferred:false}}:{},...method?{method:{value:method,by:'system',inferred:false}}:{}};
+ };
+ const rootOf=id=>{const seen=new Set([id]);let row=scripts.get(id);while(row.parent_id&&scripts.has(row.parent_id)&&!seen.has(row.parent_id)&&seen.size<50){seen.add(row.parent_id);row=scripts.get(row.parent_id);}return row;};
+ return id=>{
+  const row=scripts.get(id);
+  if(!row)return null;
+  const own=markOf(id),parent=row.parent_id?scripts.get(row.parent_id)??null:null,root=rootOf(id),first=markOf(root.id);
+  const source=own.method?null:own.source??null;
+  const drama=root.drama_title||root.drama_work_id?{title:root.drama_title??null,workId:root.drama_work_id??null,platform:root.drama_platform??null}:null;
+  const pending=own.method?row.parent_id?null:'parent':source?source.value==='video'||WORK_SOURCES[source.value]&&!row.drama_work_id?'source':null:row.parent_id?'method':'source';
+  return {source,method:own.method??null,parent:row.parent_id?{id:row.parent_id,title:parent?.title??null,version:row.parent_version??null,inferred:!!row.parent_inferred}:null,
+   root:root.id===id?null:{id:root.id,title:root.title},origin:{source:(root.id===id?source:first.method?null:first.source)?.value??null,drama},pending};
+ };
+}
+
+/**
+ * Every script's 受众, 题材 and 标签 at once, oldest first, with who added each.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @returns {(id:number)=>{genre:{value:string,by:string}[],audience:{value:string,by:string}[],custom:{value:string,by:string}[]}} Reader by script id.
+ */
+export function tagReader(db){
+ const all=new Map();
+ if(hasTable(db,'script_tags'))for(const row of db.prepare("SELECT script_id,kind,value,by FROM script_tags WHERE kind IN ('genre','audience','custom') ORDER BY at,rowid").all()){
+  const entry=all.get(row.script_id)??{genre:[],audience:[],custom:[]};entry[row.kind].push({value:row.value,by:row.by});all.set(row.script_id,entry);
+ }
+ return id=>all.get(id)??{genre:[],audience:[],custom:[]};
+}
+
+/**
+ * Every script of one family: the first version up the 上一版 chain of `id` and everything made from it, for the 溯源 page.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {number} id Any script of the family.
+ * @returns {{root:number,nodes:{id:number,title:string,parent:number|null,version:number|null,inferred:boolean,depth:number,kind:string|null,current_version:number,updated_at:number,submitted_by:string|null}[]}|null} Nodes in depth order (at most 200), or null when the script does not exist.
+ */
+export function familyOf(db,id){
+ const rows=new Map(db.prepare('SELECT id,title,kind,parent_id,parent_version,parent_inferred,current_version,updated_at,(SELECT submitted_by FROM script_versions v WHERE v.script_id=scripts.id AND v.number=scripts.current_version) submitted_by FROM scripts').all().map(row=>[row.id,row]));
+ if(!rows.has(id))return null;
+ let root=id;const seen=new Set([id]);
+ while(rows.get(root).parent_id&&rows.has(rows.get(root).parent_id)&&!seen.has(rows.get(root).parent_id)){root=rows.get(root).parent_id;seen.add(root);}
+ const kids=new Map();for(const row of rows.values())if(row.parent_id&&row.id!==row.parent_id)kids.set(row.parent_id,[...kids.get(row.parent_id)??[],row]);
+ const nodes=[],placed=new Set([root]);let level=[rows.get(root)];
+ for(let depth=0;level.length&&nodes.length<200;depth++){
+  for(const row of level)nodes.push({id:row.id,title:row.title,kind:row.kind,parent:depth?row.parent_id:null,version:depth?row.parent_version??null:null,inferred:!!row.parent_inferred&&depth>0,depth,current_version:row.current_version,updated_at:row.updated_at,submitted_by:row.submitted_by});
+  level=level.flatMap(row=>(kids.get(row.id)??[]).filter(kid=>!placed.has(kid.id)&&placed.add(kid.id))).sort((a,b)=>a.id-b.id);
+ }
+ return {root,nodes:nodes.slice(0,200)};
 }
 
 /**
@@ -760,9 +872,21 @@ const handInFail=code=>Object.assign(Error(code),{status:400});
 export function handIn(db,{body,account,accountName,group,canEditAny,now,members=new Set()}){
  if(!body||typeof body!=='object'||Array.isArray(body))throw handInFail('invalid_body');
  // A hand-in is a draft unless it says otherwise: 定稿 is a person's confirmed act (owner 11-29), and a final script takes no more versions.
- const {title,kind,status='checking',scope='whole',drama,parent,bot,episodes,scriptId}=body;
+ const {title,status='checking',scope='whole',parent,bot,episodes,scriptId}=body;
+ // `work` is the data station work of a transcription; `drama` is its older name.
+ const drama=body.work??body.drama,adding=scriptId!==undefined&&scriptId!==null;
+ let {kind,source=null,method=null}=body;
  if(!textOk(title,200))throw handInFail('invalid_title');
- if(!HAND_IN_KINDS.includes(kind))throw handInFail('invalid_kind');
+ // 来源 and 做法 (owner 11-30): a first version names its 来源, a script made from another its 做法 and 上一版, which it
+ // takes its 来源 from; a version added to a script keeps that script's. The older `kind` is still read.
+ if(source!==null&&!HAND_IN_SOURCES.includes(source))throw handInFail('invalid_source');
+ if(method!==null&&!(method=methodName(method)))throw handInFail('invalid_method');
+ if(method)source=null;
+ if(source||method)kind=kindFor(source,method);
+ else if(kind===undefined||kind===null){if(!adding)throw handInFail('source_required');}
+ else if(!HAND_IN_KINDS.includes(kind))throw handInFail('invalid_kind');
+ if(!adding&&WORK_SOURCES[source]&&!drama?.workId)throw handInFail('work_required');
+ if(!adding&&method&&(parent===undefined||parent===null))throw handInFail('parent_required');
  if(!['final','checking'].includes(status))throw handInFail('invalid_status');
  if(!['whole','episodes'].includes(scope))throw handInFail('invalid_scope');
  if(bot!==undefined&&bot!==null&&!textOk(bot,64))throw handInFail('invalid_bot');
@@ -787,6 +911,7 @@ export function handIn(db,{body,account,accountName,group,canEditAny,now,members
  let from=null;
  if(parent!==undefined&&parent!==null){
   if(typeof parent!=='object'||!Number.isSafeInteger(parent.scriptId)||!Number.isSafeInteger(parent.version))throw handInFail('invalid_parent');
+  if(target&&parent.scriptId===target.id)throw handInFail('invalid_parent');
   if(!db.prepare('SELECT 1 FROM script_versions WHERE script_id=? AND number=?').get(parent.scriptId,parent.version))throw Object.assign(Error('parent_not_found'),{status:404});
   from={scriptId:parent.scriptId,version:parent.version,inferred:false};
  }else if(MADE_FROM.has(kind)&&drama?.workId){
@@ -804,13 +929,18 @@ export function handIn(db,{body,account,accountName,group,canEditAny,now,members
  if(stored.created&&status!=='final')db.prepare('UPDATE scripts SET final_by=NULL,final_at=NULL WHERE id=?').run(stored.id);
  if(from)db.prepare('UPDATE scripts SET parent_id=?,parent_version=?,parent_inferred=? WHERE id=?').run(from.scriptId,from.version,from.inferred?1:0,stored.id);
  // Who made a script and their group are set when it is created; a version someone else adds does not take them over.
- setOrigin(db,stored.id,{drama_title:drama?.title,drama_platform:drama?.platform??(drama?.workId?.includes(':')?drama.workId.split(':')[0]:undefined),drama_work_id:drama?.workId,
+ const platform=drama?.platform??WORK_SOURCES[source]??(drama?.workId?.includes(':')?drama.workId.split(':')[0]:undefined);
+ setOrigin(db,stored.id,{drama_title:drama?.title,drama_platform:platform,drama_work_id:drama?.workId,
   made_by_account:target?undefined:account,made_by_bot:target?undefined:bot,group_name:target?undefined:group,episodes_scope:scope},now);
  // Whoever starts a script holds its drama when nobody does (owner 11-29: one person works on a drama). A transcription
  // only brings a drama into the library for people to choose, so it holds nothing.
  let claimed=false;
  if(!target&&kind!=='transcribe'){const key=claimKeyOf(db,stored.id);if(!claimAt(db,key)&&!dramaRow(db,key)?.archived_at){db.prepare('INSERT INTO script_claims(drama,account,claimed_at) VALUES(?,?,?)').run(key,account,now);claimed=true;}}
- return {id:stored.id,version:stored.version,created:stored.created,kind:target?.kind??kind,parent:from,claimed};
+ // What a new script's 来源 and 做法 are (script-origins.mjs `handInLineage` stores them); an older hand-in's kind is read
+ // as the migration reads it.
+ const legacy=source||method?null:sourceFor(kind,platform,!!from);
+ const lineage=target?null:{source:source??legacy,method:method??(source||legacy?null:METHOD_CODES[kind]??null)};
+ return {id:stored.id,version:stored.version,created:stored.created,kind:target?.kind??kind,parent:from,claimed,lineage};
 }
 
 /** Longest episode text that can be edited on the web, in characters. */

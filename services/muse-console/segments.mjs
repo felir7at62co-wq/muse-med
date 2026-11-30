@@ -1,9 +1,9 @@
 /**
- * 受众分组 (受众画像库, 2026-11-30): the audience groups a drama is written for, and the system's guess of a drama's group from
- * its title and platform tags. The groups, their names, which ones are the main ones and the words that point to each
- * live in a JSON file (segments.json beside this module, or the file `MUSE_CONSOLE_SEGMENTS_FILE` names), so they change
- * without a code change while the owner and the director settle them. A group's `id` is what the script library stores;
- * renaming a group changes only its `name`.
+ * 受众 (受众画像库, 2026-11-30): the common audiences a drama is written for, and the system's guess of a drama's audience
+ * from its title and platform tags. Pages and answers show and take a group's `name` (owner 11-30: 「受众直接写什么受众就
+ * 可以了没必要搞什么甲乙丙」); the short `id` only reads what an earlier build stored. The groups, which ones are the main
+ * ones and the words that point to each live in a JSON file (segments.json beside this module, or the file
+ * `MUSE_CONSOLE_SEGMENTS_FILE` names), so they change without a code change while the owner and the director settle them.
  */
 import {readFileSync} from 'node:fs';
 
@@ -65,16 +65,4 @@ export function formOf(tags){
  if(/AI|仿真人|数字人/.test(text))return {form:'AI 仿真人',note:null};
  if(/真人/.test(text))return {form:'真人',note:null};
  return null;
-}
-
-/**
- * Display name of a stored group id: its configured name, or the id itself when the file no longer has it.
- * @param {ReturnType<typeof loadSegments>} config Groups.
- * @param {string|null} id Stored id.
- * @returns {string} 「甲 熟龄女性 · 家庭婚姻」, the bare id, or the undecided word.
- */
-export function segmentLabel(config,id){
- if(!id)return config.undecided;
- const found=config.segments.find(segment=>segment.id===id);
- return found?`${found.id} ${found.name}`:id;
 }

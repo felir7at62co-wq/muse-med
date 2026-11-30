@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import {restoreDrama,archiveDrama,archiveOfScript,archiveStale,claimOfScript,claimKeyOf,claimScript,releaseClaim,assignClaim,unfinalizeScript,parseInfo,parseReadme,parseShellInfo,dramaKey,originRecordOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256,editEpisode,finalizeScript,changedOrders,stateOf} from './scripts.mjs';
+import {restoreDrama,archiveDrama,archiveOfScript,archiveStale,claimOfScript,claimKeyOf,claimScript,releaseClaim,assignClaim,unfinalizeScript,parseInfo,parseReadme,parseShellInfo,dramaKey,originRecordOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256,editEpisode,finalizeScript,changedOrders,stateOf,lineageReader} from './scripts.mjs';
 import {scriptsBody,scriptBody} from './pages/scripts.mjs';
 import {syncFolders} from './cycle.mjs';
 
@@ -394,8 +394,8 @@ test('a parent the server guessed is marked, and a version someone else hands in
   assert.deepEqual(getScript(db,swap.id).lineage.map(item=>[item.id,item.inferred]),[[original.id,true]]);
   assert.deepEqual(getScript(db,original.id).children.map(item=>[item.id,item.inferred]),[[swap.id,true]]);
   const one=getScript(db,swap.id);
-  const page=scriptBody({base:'/console',script:one.script,versions:one.versions,version:1,episodes:[],lineage:one.lineage,children:one.children});
-  assert.match(page,/原剧本 <a class="t" href="\/console\/scripts\/\d+\?version=1"><b>原剧<\/b><\/a> <span class="tg c-gray">推测<\/span>/);
+  const page=scriptBody({base:'/console',script:one.script,versions:one.versions,version:1,episodes:[],lineage:one.lineage,children:one.children,origin:one.originRecord,facts:lineageReader(db)(swap.id),lineageOf:lineageReader(db)});
+  assert.match(page,/<span>上一版<\/span><span><a href="\/console\/scripts\/\d+\?version=1">原剧 v1<\/a> <span class="tg c-gray">推测<\/span>/);
   handIn(db,{body:{title:'换梗版',kind:'swap',status:'checking',scriptId:swap.id,episodes:[{order:1,content:'管理员改的'}]},account:'u1',accountName:'管理员甲',group:null,canEditAny:true,now:3});
   assert.deepEqual([getScript(db,swap.id).originRecord.made_by_account,getScript(db,swap.id).originRecord.group_name],['u3','一组'],'the maker and group stay');
  }finally{db.close();rmSync(dir,{recursive:true,force:true});}

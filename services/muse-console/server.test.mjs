@@ -1294,6 +1294,38 @@ test('tags on the web: whoever may change the script sets all three kinds in one
  }finally{await app.close();}
 });
 
+test('来源 · 做法 on the web and in the answers: a hand-in states them, people correct them in one form, and 溯源 shows the family',async()=>{
+ const app=await serve();
+ try{
+  const api=(path,init={})=>app.get(null,'/console/api/'+path,{...init,headers:{'x-muse-account-token':'c',...init.headers}});
+  const hand=body=>api('scripts',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({episodes:[{order:1,content:'正文'}],...body})});
+  const refused=await hand({title:'无来源'});
+  assert.equal(refused.status,400);assert.match(await refused.text(),/source_required/);
+  const first=(await (await hand({title:'盛夏',source:'hongguo_video',work:{platform:'hongguo',workId:'hongguo:7',title:'盛夏芬德拉'}})).json()).script;
+  const made=(await (await hand({title:'夏夜回响',method:'swap',parent:{scriptId:first.id,version:1},tags:{audience:['熟龄女性·家庭婚姻']}})).json()).script;
+  const read=await (await api('script?id='+made.id)).json();
+  assert.deepEqual([read.madeFrom.method.value,read.madeFrom.method.by,read.madeFrom.origin.source,read.madeFrom.parent.id],['换梗','u3','hongguo_video',first.id]);
+  assert.deepEqual((await (await api('scripts?source=hongguo_video')).json()).rows.map(row=>row.id).sort(),[first.id,made.id].sort());
+  assert.deepEqual((await (await api('scripts?segment=甲')).json()).rows.map(row=>row.id),[made.id],'an older 受众分组 filter reads as the 受众');
+  const page=await (await app.get('c','/console/scripts/'+made.id)).text();
+  assert.match(page,/<h3>溯源<a href="\/console\/scripts\/\d+\/lineage">/);
+  assert.match(page,/<span class="tg aw">熟龄女性·家庭婚姻<\/span>/);
+  // The 来源 · 做法 form: only what changed is set; 上一版 may be typed 「#12 v1」.
+  assert.equal((await app.post('c',`/console/scripts/${made.id}/tags`,{lineage_source:'',lineage_work:'',lineage_method:'改编',lineage_parent:`#${first.id} v1`})).status,303);
+  const after=await (await api('script?id='+made.id)).json();
+  assert.deepEqual([after.madeFrom.method.value,after.madeFrom.parent.id],['改编',first.id]);
+  assert.deepEqual(after.tagLog.filter(entry=>entry.action==='set').map(entry=>entry.kind),['method']);
+  const bad=await app.post('c',`/console/scripts/${made.id}/tags`,{lineage_parent:`${made.id}@1`});
+  assert.equal(bad.status,400);assert.match(await bad.text(),/上一版要写成/);
+  assert.equal((await app.post('d',`/console/scripts/${made.id}/tags`,{lineage_method:'精修'})).status,403);
+  const graph=await app.get('d',`/console/scripts/${made.id}/lineage`);
+  assert.equal(graph.status,200);
+  const html=await graph.text();
+  assert.match(html,/<h1>溯源 · 盛夏<\/h1>/);assert.match(html,/<a class="gn here" href="\/console\/scripts\/\d+"/);
+  assert.equal((await app.get('d','/console/scripts/999/lineage')).status,404);
+ }finally{await app.close();}
+});
+
 test('the download page is public, runs only its own scripts and stays out of search',async()=>{
  const outer=mkdtempSync(join(tmpdir(),'muse-download-page-')),root=join(outer,'build');
  mkdirSync(root);

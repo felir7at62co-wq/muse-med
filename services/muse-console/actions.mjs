@@ -173,21 +173,40 @@ export function editScriptEpisode(ctx,{id,order,content,version}){
 }
 
 /**
- * Set one kind of a script's tags (题材, 受众 or 标签) as a person: whoever may change the script, even once it is final,
- * since tags are not its text. From then on the system no longer guesses that kind.
+ * Set one kind of a script's tags (受众, 题材, 标签) or lineage (来源, 做法, 上一版, 原剧): whoever may change the script, even
+ * once it is final, since these are not its text. From then on the system no longer guesses that kind. With `infer` it
+ * is Muse's inference (script-origins.mjs `setTags`): marked 「Muse 推断」, and a kind a person set is left alone.
  * @param {object} ctx Request context.
- * @param {{id:number,kind:string,values:string[]}} input Script, kind and the values it should hold.
- * @returns {{entry:number|null,values:string[]}} The tag log entry (null when nothing changed) and the values.
+ * @param {{id:number,kind:string,values:unknown,infer?:boolean}} input Script, kind, the values it should hold, and whether it is an inference.
+ * @returns {{entry:number|null,values:string[],kept?:true}} The tag log entry (null when nothing changed), the values, and `kept` when an inference met a person's choice.
  */
-export function setScriptTags(ctx,{id,kind,values}){
+export function setScriptTags(ctx,{id,kind,values,infer=false}){
  const found=scriptOf(ctx,id);
  if(!canEditScript(ctx,found))throw refuse('forbidden',403);
  return transaction(ctx.state,()=>{
-  const made=setTags(ctx.state,{id:found.script.id,kind,values,actor:ctx.me.id,now:ctx.now});
+  const made=setTags(ctx.state,{id:found.script.id,kind,values,actor:ctx.me.id,now:ctx.now,infer});
   if(made.entry)recordScript(ctx,found.script.id,{after:{tags:kind,entry:made.entry}});
   return made;
  });
 }
+/**
+ * Set several kinds of a script's tags and lineage as one change, as the page's forms and `scripts.lineage` send them.
+ * Who may change the script is checked once, before any write: a new 上一版 moves the script into another drama, whose
+ * claim would otherwise decide the kinds written after it.
+ * @param {object} ctx Request context.
+ * @param {{id:number,set:Record<string,unknown>,infer?:boolean}} input Script, the values by kind, and whether they are Muse's inference.
+ * @returns {Record<string,{entry:number|null,values:string[],kept?:true}>} What `setTags` answered for each kind.
+ */
+export function setScriptKinds(ctx,{id,set,infer=false}){
+ const found=scriptOf(ctx,id);
+ if(!canEditScript(ctx,found))throw refuse('forbidden',403);
+ return transaction(ctx.state,()=>Object.fromEntries(Object.entries(set).map(([kind,values])=>{
+  const made=setTags(ctx.state,{id:found.script.id,kind,values,actor:ctx.me.id,now:ctx.now,infer});
+  if(made.entry)recordScript(ctx,found.script.id,{after:{tags:kind,entry:made.entry}});
+  return [kind,made];
+ })));
+}
+
 /**
  * 撤回 a tag change while what it set is still there (409 `superseded` otherwise), or 恢复 what a change set.
  * @param {object} ctx Request context.

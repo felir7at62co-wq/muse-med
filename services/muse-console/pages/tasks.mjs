@@ -190,15 +190,16 @@ ${fact('字数',big(row.words))}${fact('在读',big(row.readers),plus(row.reader
  const lineC=row=>`<div class="cdr">${title(row,base+'/scripts/'+row.scriptId)}<span class="cds">${audienceChips(row)}${[...(row.genre??[]),...(row.audience??[])].slice(0,3).map(tag=>chip('teal',tag)).join('')}</span>
 ${fact('集数',row.episodes?number(row.episodes):'—')}${fact('热度',row.heat?'#'+number(row.heat):'—')}${fact('累计消耗',yuan(row.spend?.fen))}${fact('',' ')}${fact('',' ')}${start(row)}</div>`;
  const render={A:lineA,B:lineB,C:lineC};
- // Each line by 受众分组: the main groups in the file's order, then the others, then 未定 and any id the file no longer has.
+ // Each line by 受众, written as the 受众 itself (owner 11-30: no 甲乙丙): the main ones in the file's order, then the
+ // others, then any other 受众 text, then 未定. A list built before 11-30 named groups by id, which reads as its name.
  const groups=segments?.segments??[],undecided=segments?.undecided??'未定';
- const order=[...groups.filter(item=>item.main),...groups.filter(item=>!item.main)].map(item=>item.id);
- const rank=id=>{const at=order.indexOf(id);return at>=0?at:id===undecided?order.length+1:order.length;};
- const groupName=id=>{const found=groups.find(item=>item.id===id);return found?`${found.id} · ${found.name}`:id;};
+ const order=[...groups.filter(item=>item.main),...groups.filter(item=>!item.main)].map(item=>item.name);
+ const groupName=key=>groups.find(item=>item.id===key)?.name??key;
+ const rank=key=>{const at=order.indexOf(key);return at>=0?at:key===undecided?order.length+1:order.length;};
  const sections=Object.entries(LINE_NAMES).map(([id,name])=>{
   const rows=list.lines[id]??[];
-  const byGroup=new Map();for(const row of rows){const key=row.audience_segment??undecided;if(!byGroup.has(key))byGroup.set(key,[]);byGroup.get(key).push(row);}
-  const parts=[...byGroup].sort(([a],[b])=>rank(a)-rank(b)).map(([key,items])=>`<div class="cdg"><b>${escape(groupName(key))}</b><span class="note">${number(items.length)}</span></div>${items.map(render[id]).join('')}`).join('');
+  const byGroup=new Map();for(const row of rows){const key=groupName(row.audience_segment??undecided);if(!byGroup.has(key))byGroup.set(key,[]);byGroup.get(key).push(row);}
+  const parts=[...byGroup].sort(([a],[b])=>rank(a)-rank(b)).map(([key,items])=>`<div class="cdg"><b>${escape(key)}</b><span class="note">${number(items.length)}</span></div>${items.map(render[id]).join('')}`).join('');
   return `<div class="card cdl"><div class="cdh"><b>${name}</b><span class="note">${number(rows.length)}</span></div>${rows.length?parts:'<p class="note" style="padding:10px 14px">今天没有</p>'}</div>`;
  }).join('');
  return `<div class="bar">${list.day?days:''}<span class="sp"></span>${gaps}${rebuild}</div>${list.day?sections:'<div class="card"><p class="note" style="padding:14px">还没有候选单，每天 08:30 自动拼。</p></div>'}`;

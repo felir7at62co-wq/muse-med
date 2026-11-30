@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {scriptsSchema,addVersion,setOrigin,originRecordOf,handIn,listScripts,libraryFilters} from './scripts.mjs';
-import {originsSchema,backfillOrigins,guessAll,guessAudience,setTags,handInTags,systemGuess,tagsOf,choicesOf,tagLog,undoTagEntry,restoreTagEntry,applyStationWork,stationDue,libraryOptions,STATION_FRESH_MS} from './script-origins.mjs';
-import {scriptBody,scriptsBody} from './pages/scripts.mjs';
+import {scriptsSchema,addVersion,setOrigin,originRecordOf,handIn,listScripts,libraryFilters,lineageReader,familyOf,getScript} from './scripts.mjs';
+import {originsSchema,backfillOrigins,guessAll,guessAudience,setTags,handInTags,handInLineage,systemGuess,tagsOf,choicesOf,tagLog,undoTagEntry,restoreTagEntry,applyStationWork,stationDue,libraryOptions,migrateLineage,markOf,STATION_FRESH_MS} from './script-origins.mjs';
+import {scriptBody,scriptsBody,lineageBody} from './pages/scripts.mjs';
 
 const ep=[{order:1,title:'第1集',content:'正文'}];
 function fresh(){
@@ -101,7 +101,9 @@ test('the library filters by 做法, platform, group, tag and the original drama
  assert.deepEqual(ids({spend:'gt100w'}),[]);
  assert.deepEqual(ids({platform:'hongguo'}),[base.id,swap.id].sort(),'a script without its own platform has its drama\'s');
  assert.deepEqual(ids({q:'芬德拉'}),[base.id,swap.id].sort());
- assert.deepEqual(libraryFilters(new URLSearchParams('kind=swap&spend=nope&tag=%00x&group=一组')),{kind:'swap',platform:undefined,group:'一组',tag:undefined,genre:undefined,audience:undefined,base:undefined,segment:undefined,spend:undefined,release:undefined,license:undefined});
+ assert.deepEqual(libraryFilters(new URLSearchParams('kind=swap&spend=nope&tag=%00x&group=一组')),{source:undefined,method:undefined,pending:undefined,kind:'swap',platform:undefined,group:'一组',tag:undefined,genre:undefined,audience:undefined,base:undefined,spend:undefined,release:undefined,license:undefined});
+ assert.deepEqual(libraryFilters(new URLSearchParams('source=hongguo_video&method=换梗&pending=1')),{...libraryFilters(new URLSearchParams()),source:'hongguo_video',method:'换梗',pending:true});
+ assert.equal(libraryFilters(new URLSearchParams('source=bogus')).source,undefined);
  setTags(db,{id:base.id,kind:'genre',values:['都市'],actor:'u3',now:4});setTags(db,{id:swap.id,kind:'audience',values:['都市'],actor:'u4',now:4});
  assert.deepEqual(ids({genre:'都市'}),[base.id],'genre= looks at 题材 only');
  assert.deepEqual(ids({audience:'都市'}),[swap.id]);
@@ -109,7 +111,12 @@ test('the library filters by 做法, platform, group, tag and the original drama
  assert.equal(libraryFilters(new URLSearchParams('base=1')).base,true);
  assert.deepEqual(libraryFilters(new URLSearchParams('release=hongguo&license=bogus')).release,'hongguo');
  assert.equal(libraryFilters(new URLSearchParams('release=hongguo&license=bogus')).license,undefined);
- assert.deepEqual(libraryOptions(db),{groups:['二组','一组'].sort((a,b)=>a.localeCompare(b,'zh-CN')),tags:['都市','加急']});
+ assert.deepEqual(libraryOptions(db,{audiences:['熟龄女性·家庭婚姻']}),{groups:['二组','一组'].sort((a,b)=>a.localeCompare(b,'zh-CN')),tags:['都市','加急'],methods:['换梗','改编','精修'],audiences:['熟龄女性·家庭婚姻','都市']});
+ const lineage=id=>listScripts(db,{all:true}).rows.find(row=>row.id===id).lineage;
+ assert.equal(lineage(base.id).source.value,'hongguo_video','a transcription\'s 来源 is its platform\'s');
+ assert.deepEqual([lineage(swap.id).method.value,lineage(swap.id).parent.id,lineage(swap.id).origin.source],['换梗',base.id,'hongguo_video'],'a 换梗 comes from its first version\'s 来源');
+ assert.deepEqual(ids({source:'hongguo_video'}),[base.id,swap.id].sort());
+ assert.deepEqual(ids({method:'换梗'}),[swap.id]);
 });
 
 test('上线平台 and 授权 hold one code each, share the tag log with undo, never get guessed, and filter the library',()=>{
@@ -149,41 +156,152 @@ test('上线平台 and 授权 hold one code each, share the tag log with undo, n
  assert.deepEqual([row.release,row.license],['hongguo',null]);
 });
 
-test('the library shows 上线平台 and 授权, and the script page edits them and counts each episode\'s Chinese characters',()=>{
- const list=scriptsBody({base:'/console',rows:[{id:1,title:'甲',kind:'transcribe',status:'final',state:'final',episodes:1,episodes_total:1,chars:10,cpm:null,release:'hongguo',license:'none',claim:null}],stats:{final:1,episodes:1,chars:10,medianCpm:null,lowDensity:0},filters:{license:'none'},options:{groups:[],tags:[]}});
- assert.match(list,/<span>状态<\/span><span>上线平台<\/span><span>授权<\/span><span>热度<\/span>/);
- assert.match(list,/<span><span class="tg c-orange">只上红果<\/span><\/span><span><span class="tg c-red">未授权<\/span><\/span>/);
- assert.match(list,/<select name="license" aria-label="授权"><option value="">授权<\/option><option value="none" selected>未授权<\/option><option value="pending">待授权<\/option><option value="granted">已授权<\/option><option value="unset">没填<\/option><\/select>/);
+test('the library shows 来源 · 做法 and 受众 instead of 上线平台 and 授权, and the script page counts each episode\'s Chinese characters',()=>{
+ const lineage={source:{value:'hongguo_video',by:'system',inferred:false},method:null,parent:null,root:null,origin:{source:'hongguo_video',drama:{title:'盛夏芬德拉',workId:'hongguo:7',platform:'hongguo'}},pending:null};
+ const made={source:null,method:{value:'换梗',by:'u3',inferred:false},parent:{id:1,title:'甲',version:2,inferred:true},root:{id:1,title:'甲'},origin:{source:'hongguo_video',drama:{title:'盛夏芬德拉',workId:'hongguo:7',platform:'hongguo'}},pending:null};
+ const tags={audience:[{value:'熟龄女性·家庭婚姻',by:'system'}],genre:[{value:'都市',by:'u3'}],custom:[]};
+ const row=(id,l)=>({id,title:'甲',kind:'transcribe',status:'final',state:'final',episodes:1,episodes_total:1,chars:10,cpm:null,release:'hongguo',license:'none',claim:null,lineage:l,tags});
+ const list=scriptsBody({base:'/console',rows:[row(1,lineage),row(2,made),row(3,{...lineage,source:null,origin:{source:null,drama:null},pending:'source'})],stats:{final:1,episodes:1,chars:10,medianCpm:null,lowDensity:0},filters:{source:'hongguo_video',pending:true},options:{groups:[],tags:[],methods:['换梗','改编','精修','续写'],audiences:['熟龄女性·家庭婚姻']}});
+ assert.match(list,/<span>剧名<\/span><span>来源 · 做法<\/span><span>受众与标签<\/span><span>集数<\/span>/);
+ assert.doesNotMatch(list,/上线平台|授权|只上红果|未授权/,'上线平台 and 授权 are archived');
+ assert.match(list,/<span class="tg c-red">红果视频转剧本<\/span><\/span><a href="\/console\/data\?platform=hongguo&amp;q=%E7%9B%9B%E5%A4%8F%E8%8A%AC%E5%BE%B7%E6%8B%89&amp;open=hongguo%3A7">/);
+ assert.match(list,/<span class="tg c-orange">换梗<\/span><a href="\/console\/scripts\/1\?version=2">← 甲 v2<\/a><span class="tg c-gray">推测<\/span><\/span><span>源自 红果视频转剧本 · 盛夏芬德拉<\/span>/);
+ assert.match(list,/<span class="miss">来源待补<\/span>/);
+ assert.match(list,/<span class="aud"><span class="tg aw">熟龄女性·家庭婚姻<\/span><span class="sys">系统<\/span><span class="tg c-gray">都市<\/span><\/span>/,'受众 first');
+ assert.match(list,/<select name="source" aria-label="来源"><option value="">来源<\/option><option value="douyin_video">抖音视频转剧本<\/option><option value="hongguo_video" selected>/);
+ assert.match(list,/<option value="jubian">剧变导入<\/option>/);
+ assert.match(list,/<option value="续写">续写<\/option>/,'a 做法 Muse named itself is offered');
+ assert.match(list,/<input type="checkbox" name="pending" value="1" checked>只看待补/);
  const episodes=[{order:1,title:'第1集',content:'白清枚：今天这局，我不让。'},{order:2,title:'第2集',content:'▲灯灭了。'}];
  const page=scriptBody({base:'/console',script:{id:1,title:'甲',kind:'transcribe',status:'checking',current_version:1,episodes:2,chars:20,cpm:null,claim:null},versions:[],version:1,episodes,
-  tags:{genre:[],audience:[],custom:[]},choices:{release:'all',license:null},tagLog:[],canEdit:true,csrf:'t'});
- assert.match(page,/<span>上线平台<\/span><span><span class="tg c-gray">全平台<\/span><\/span><span>授权<\/span><span><span class="note">—<\/span><\/span>/);
- assert.match(page,/<select name="choice_release" aria-label="上线平台"><option value="">没填<\/option><option value="hongguo">只上红果<\/option><option value="all" selected>全平台<\/option><\/select>/);
+  tags:{genre:[],audience:[],custom:[]},facts:lineage,lineageOf:()=>lineage,tagLog:[],canEdit:true,csrf:'t'});
+ assert.doesNotMatch(page,/上线平台|choice_release/);
  assert.match(page,/<span class="ec" title="汉字">10 字<\/span>/,'punctuation is not counted');
  assert.match(page,/<span>每集 <b>7<\/b> 字 · <b>3<\/b>–<b>10<\/b><\/span>/);
 });
 
-test('the script page shows where a script came from and its tags; only people who may change it see the forms',()=>{
+test('the script page shows 溯源, 来源 · 做法 and 受众与标签; only people who may change it see the forms',()=>{
  const db=fresh();originsSchema(db);
  const base=handIn(db,{body:{title:'盛夏',kind:'transcribe',drama:{title:'<盛夏芬德拉>',platform:'hongguo',workId:'hongguo:1'},episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:1});
- const swap=handIn(db,{body:{title:'新名字',kind:'swap',parent:{scriptId:base.id,version:1},bot:'换梗1',episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:2});
+ handInLineage(db,{id:base.id,lineage:base.lineage,actor:'u3',now:1});
+ const swap=handIn(db,{body:{title:'新名字',method:'swap',parent:{scriptId:base.id,version:1},bot:'换梗1',episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:2});
+ handInLineage(db,{id:swap.id,lineage:swap.lineage,actor:'u3',now:2});
+ const refine=handIn(db,{body:{title:'新名字（精修）',method:'精修',parent:{scriptId:swap.id,version:1},episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:3});
+ handInLineage(db,{id:refine.id,lineage:refine.lineage,actor:'u3',now:3});
+ setTags(db,{id:swap.id,kind:'audience',values:['熟龄女性·家庭婚姻'],actor:'u3',now:3});
  setTags(db,{id:swap.id,kind:'genre',values:['甜宠'],actor:'u3',now:3});
- const {origin,lineage}=originRecordOf(db,swap.id);
- const page=edit=>scriptBody({base:'/console',script:{id:swap.id,title:'新名字',kind:'swap',status:'checking',current_version:1,episodes:1,chars:2,cpm:null,claim:null},versions:[],version:1,episodes:[],lineage,
-  origin,tags:tagsOf(db,swap.id),tagLog:tagLog(db,swap.id),canEdit:edit,csrf:'t',nameOf:id=>id==='u3'?'丙':id});
+ const found=getScript(db,swap.id),lineageOf=lineageReader(db);
+ const page=edit=>scriptBody({base:'/console',script:{...found.script,cpm:null,claim:null},versions:[],version:1,episodes:[],lineage:found.lineage,children:found.children,
+  origin:found.originRecord,tags:tagsOf(db,swap.id),facts:lineageOf(swap.id),lineageOf,tagLog:tagLog(db,swap.id),canEdit:edit,csrf:'t',nameOf:id=>id==='u3'?'丙':id,audiences:['熟龄女性·家庭婚姻','女频·古装宅斗']});
  const html=page(true);
- assert.match(html,/<span>做法<\/span><span>换梗<\/span>/);
+ assert.match(html,/<h3>溯源<a href="\/console\/scripts\/2\/lineage">看整张图 →<\/a><\/h3>/);
+ assert.match(html,/<a class="nd ext first" href="\/console\/data\?platform=hongguo[^"]*"><span class="dt"><i><\/i><\/span><span class="bx"><b>《&lt;盛夏芬德拉&gt;》 原剧<\/b>/);
+ assert.match(html,/<a class="nd" href="\/console\/scripts\/1\?version=1">[^]*?<b>盛夏 v1<\/b><span><span class="tg c-red">红果视频转剧本<\/span>/);
+ assert.match(html,/<div class="nd here"><span class="dt"><i><\/i><\/span><span class="bx"><b>新名字（这份）<\/b><span><span class="tg c-orange">换梗<\/span>/);
+ assert.match(html,/<div class="kids"><a class="nd" href="\/console\/scripts\/3">[^]*?<b>新名字（精修）<\/b><span><span class="tg c-teal">精修<\/span>/);
+ assert.match(html,/<span>源自<\/span><span><span class="tg c-red">红果视频转剧本<\/span> <a href="[^"]*">《&lt;盛夏芬德拉&gt;》<\/a><\/span>/);
+ assert.match(html,/<span>做法<\/span><span><span class="tg c-orange">换梗<\/span> <span class="sys">丙<\/span><\/span>/);
+ assert.match(html,/<span>上一版<\/span><span><a href="\/console\/scripts\/1\?version=1">盛夏 v1<\/a><\/span>/);
  assert.match(html,/<span>谁做的<\/span><span>丙 · 换梗1<\/span>/);
- assert.match(html,/<span>组<\/span><span>一组<\/span>/);
- assert.match(html,/<span>来历<\/span>[^]*?← 转写 <a href="\/console\/scripts\/1\?version=1">盛夏<\/a> v1/);
- assert.match(html,/action="\/console\/scripts\/2\/tags"/);
+ assert.match(html,/<input type="text" name="lineage_parent" value="1@1"/);
+ assert.match(html,/<h3>受众与标签<\/h3><div class="aud"><span class="tg aw">熟龄女性·家庭婚姻<\/span><span class="sys">丙<\/span><\/div>/);
+ assert.match(html,/常用受众：熟龄女性·家庭婚姻、女频·古装宅斗；也可以直接写别的/);
  assert.match(html,/action="\/console\/scripts\/2\/tags\/undo"/);
  assert.match(html,/甜宠/);
  const readOnly=page(false);
- assert.doesNotMatch(readOnly,/\/tags"|\/tags\/undo|\/tags\/restore/);
+ assert.doesNotMatch(readOnly,/\/tags"|\/tags\/undo|\/tags\/restore|lineage_/);
  assert.match(readOnly,/记录/);
- const list=scriptsBody({base:'/console',rows:[],stats:{final:0,episodes:0,chars:0,medianCpm:null,lowDensity:0},filters:{kind:'swap'},options:{groups:['一组'],tags:['甜宠']}});
- assert.match(list,/<option value="swap" selected>换梗<\/option>/);
+ const list=scriptsBody({base:'/console',rows:[],stats:{final:0,episodes:0,chars:0,medianCpm:null,lowDensity:0},filters:{method:'换梗'},options:{groups:['一组'],tags:['甜宠'],methods:['换梗'],audiences:[]}});
+ assert.match(list,/<option value="换梗" selected>换梗<\/option>/);
  assert.match(list,/<select name="tag"[^]*?甜宠/);
  assert.match(list,/>清除<\/a>/);
+ // The whole family as a graph: the station work, the first version, then each round.
+ const family=familyOf(db,refine.id);
+ assert.deepEqual(family.nodes.map(node=>[node.id,node.depth,node.parent]),[[base.id,0,null],[swap.id,1,base.id],[refine.id,2,swap.id]]);
+ const graph=lineageBody({base:'/console',script:family.nodes[1],family,lineageOf});
+ assert.match(graph,/<h1>溯源 · 盛夏<\/h1>/);
+ assert.match(graph,/<span class="colh"[^>]*>原剧 \/ 原著<\/span><span class="colh"[^>]*>第一版（来源）<\/span><span class="colh"[^>]*>再做 1 轮<\/span><span class="colh"[^>]*>再做 2 轮<\/span>/);
+ assert.match(graph,/<a class="gn here" href="\/console\/scripts\/2"/);
+ assert.equal((graph.match(/<path /g)??[]).length,3,'work → first version → 换梗 → 精修');
+});
+
+test('a hand-in names 来源 for a first version and 做法 with 上一版 for a made one; the older kind is still read',()=>{
+ const db=fresh();originsSchema(db);
+ const who={account:'u3',accountName:'丙',group:'一组',canEditAny:false};
+ const hand=(body,now=1)=>handIn(db,{...who,body:{episodes:ep,...body},now});
+ assert.throws(()=>hand({title:'无来源'}),{status:400,message:'source_required'});
+ assert.throws(()=>hand({title:'无原剧',source:'hongguo_video'}),{status:400,message:'work_required'});
+ assert.throws(()=>hand({title:'剧壳',source:'shell'}),{status:400,message:'invalid_source'},'imports are not handed in');
+ assert.throws(()=>hand({title:'无上一版',method:'swap'}),{status:400,message:'parent_required'});
+ assert.throws(()=>hand({title:'坏做法',method:'换,梗',parent:{scriptId:1,version:1}}),{status:400,message:'invalid_method'});
+ const first=hand({title:'盛夏',source:'hongguo_video',work:{platform:'hongguo',workId:'hongguo:7',title:'盛夏芬德拉'}});
+ assert.deepEqual(first.lineage,{source:'hongguo_video',method:null});
+ assert.equal(first.kind,'transcribe');
+ assert.equal(originRecordOf(db,first.id).origin.drama_work_id,'hongguo:7','`work` is stored where `drama` was');
+ const novel=hand({title:'小饭馆',source:'fanqie_novel',work:{workId:'fanqie:7276',title:'重生八零小饭馆'}},2);
+ assert.deepEqual([novel.kind,originRecordOf(db,novel.id).origin.drama_platform],['adapt','fanqie']);
+ // A new 做法 name of Muse's own; the 来源 it sent is not stored, the first version's is used.
+ const made=hand({title:'续写版',method:'续写',source:'original',parent:{scriptId:first.id,version:1}},3);
+ assert.deepEqual(made.lineage,{source:null,method:'续写'});
+ for(const item of [first,novel,made])handInLineage(db,{id:item.id,lineage:item.lineage,actor:'u3',now:4});
+ const read=lineageReader(db);
+ assert.deepEqual([read(made.id).method.value,read(made.id).origin.source,read(made.id).origin.drama.workId],['续写','hongguo_video','hongguo:7']);
+ assert.equal(markOf(db,first.id,'source').by,'u3');
+ // A version added to a script needs no 来源 again.
+ assert.equal(handIn(db,{...who,body:{title:'盛夏',scriptId:first.id,episodes:ep},now:5}).lineage,null);
+ // The older kind: a transcription without a platform is 来源待补; a 换梗 without a parent is 上一版待补.
+ const old=hand({title:'旧转写',kind:'transcribe'},6),loose=hand({title:'旧换梗',kind:'swap'},7);
+ assert.deepEqual([old.lineage,loose.lineage],[{source:'video',method:null},{source:null,method:'换梗'}]);
+ for(const item of [old,loose])handInLineage(db,{id:item.id,lineage:item.lineage,actor:'u3',now:8});
+ const again=lineageReader(db);
+ assert.deepEqual([again(old.id).pending,again(loose.id).pending,again(first.id).pending],['source','parent',null]);
+ assert.deepEqual(listScripts(db,{all:true,pending:true}).rows.map(row=>row.id).sort(),[old.id,loose.id].sort());
+});
+
+test('来源, 做法, 上一版 and 原剧 are set like tags: one value, logged and undoable; Muse\'s inference never overrides a person',()=>{
+ const db=fresh();originsSchema(db);
+ const who={account:'u3',accountName:'丙',group:'一组',canEditAny:true};
+ const a=handIn(db,{...who,body:{title:'原',source:'original',episodes:ep},now:1});
+ const b=handIn(db,{...who,body:{title:'改',kind:'adapt',episodes:ep},now:2});
+ const c=handIn(db,{...who,body:{title:'再改',method:'refine',parent:{scriptId:b.id,version:1},episodes:ep},now:3});
+ assert.throws(()=>setTags(db,{id:b.id,kind:'parent',values:`${b.id}@1`,actor:'u2',now:4}),/invalid_parent/,'not itself');
+ assert.throws(()=>setTags(db,{id:b.id,kind:'parent',values:`${c.id}@1`,actor:'u2',now:4}),/invalid_parent/,'not a script made from it');
+ assert.throws(()=>setTags(db,{id:b.id,kind:'parent',values:`${a.id}@9`,actor:'u2',now:4}),/invalid_parent/,'a stored version');
+ assert.throws(()=>setTags(db,{id:b.id,kind:'source',values:'video',actor:'u2',now:4}),/invalid_source/);
+ assert.throws(()=>setTags(db,{id:b.id,kind:'work',values:'not a work',actor:'u2',now:4}),/invalid_work/);
+ // Muse infers b's 上一版; it is marked and the page says 推测.
+ const inferred=setTags(db,{id:b.id,kind:'parent',values:{scriptId:a.id,version:1},actor:'muse-admin',now:5,infer:true});
+ assert.ok(inferred.entry);
+ assert.deepEqual(lineageReader(db)(b.id).parent,{id:a.id,title:'原',version:1,inferred:true});
+ setTags(db,{id:b.id,kind:'method',values:'改编',actor:'muse-admin',now:5,infer:true});
+ assert.equal(markOf(db,b.id,'method').inferred,true);
+ // A person corrects it; later inferences leave it.
+ setTags(db,{id:b.id,kind:'method',values:'换梗',actor:'u2',now:6});
+ assert.deepEqual(setTags(db,{id:b.id,kind:'method',values:'改编',actor:'muse-admin',now:7,infer:true}).kept,true);
+ assert.deepEqual(markOf(db,b.id,'method'),{value:'换梗',by:'u2',inferred:false});
+ // A form sending an unchanged 上一版 does not stop Muse from filling it later.
+ setTags(db,{id:a.id,kind:'parent',values:null,actor:'u2',now:8});
+ assert.equal(setTags(db,{id:a.id,kind:'work',values:'hongguo:5',actor:'muse-admin',now:9,infer:true}).values[0],'hongguo:5');
+ assert.equal(originRecordOf(db,a.id).origin.drama_work_id,'hongguo:5');
+ // 撤回 of the inferred 上一版 clears it again.
+ const entry=tagLog(db,b.id).find(item=>item.kind==='parent');
+ assert.equal(entry.action,'infer');
+ undoTagEntry(db,{id:b.id,entry:entry.id,actor:'u2',now:10});
+ assert.equal(lineageReader(db)(b.id).parent,null);
+});
+
+test('older scripts get 来源 and 做法 from their kind and platform once; what cannot be told is left 待补',()=>{
+ const db=fresh();
+ const rows=[['folder:a',{title:'红果转写',platform:'hongguo',workId:'hongguo:1',kind:'transcribe'}],['folder:b',{title:'没平台',kind:'transcribe'}],['shell:c',{title:'剧壳',kind:'shell'}],['jubian:d',{title:'剧变',kind:'jubian'}],
+  ['web:e',{title:'番茄改编',platform:'fanqie',kind:'adapt'}],['web:f',{title:'换梗',kind:'swap'}],['web:g',{title:'原创',kind:'original'}],['web:h',{title:'不明'}]];
+ const ids=rows.map(([scriptKey,meta])=>addVersion(db,{scriptKey,meta:{status:'checking',...meta},episodes:ep,submittedAt:1,source:'folder'}).id);
+ originsSchema(db);
+ const read=lineageReader(db);
+ assert.deepEqual(ids.map(id=>[read(id).source?.value??null,read(id).method?.value??null,read(id).pending]),[
+  ['hongguo_video',null,null],['video',null,'source'],['shell',null,null],['jubian',null,null],['fanqie_novel',null,'source'],[null,'换梗','parent'],['original',null,null],[null,null,'source']]);
+ assert.equal(markOf(db,ids[0],'source').by,'system');
+ assert.ok(tagLog(db,ids[0]).some(entry=>entry.kind==='source'&&entry.action==='migrate'));
+ assert.equal(migrateLineage(db,2),0,'once');
+ // The old columns stay.
+ assert.equal(db.prepare('SELECT kind FROM scripts WHERE id=?').get(ids[5]).kind,'swap');
 });
