@@ -3,7 +3,7 @@
 # Android's debug key: a test build, which a release build cannot update in place.
 #
 #   sh third_party/muse-android/scripts/build-apk.sh                               company gateway
-#   MUSE_ORIGIN=http://127.0.0.1:19611 sh third_party/muse-android/scripts/build-apk.sh   local gateway (scripts/local-gateway.e2e.ts)
+#   MUSE_ORIGIN=http://127.0.0.1:19611 sh third_party/muse-android/scripts/build-apk.sh   local gateway (scripts/local-gateway.ts)
 #
 # Needs JDK 17 (JAVA_HOME, default ~/.muse-android/jdk/*) and the Android SDK (ANDROID_HOME,
 # default ~/Library/Android/sdk), and `npm ci` in link/ and mobile/. The release keystore is
