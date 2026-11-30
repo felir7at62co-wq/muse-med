@@ -52,7 +52,12 @@ function failed(error: unknown) {
   return { state: 'error' as const, code, guidance: failureGuidance[code] }
 }
 
-/** A title as one folder or file name on every desktop system: no separators, reserved or control characters. */
+/**
+ * A title as one folder or file name on every desktop system: no separators, reserved or control characters.
+ * @param title - The book or script title.
+ * @param id - The station or library ID used when nothing of the title is left.
+ * @returns The name, at most 80 code points.
+ */
 export function safeName(title: string, id: string): string {
   const cleaned = Array.from(title.replace(/[/\\:*?"<>|\p{Cc}]/gu, '_').trim().replace(/^\.+|[. ]+$/gu, '')).slice(0, TITLE_CHARS).join('')
   return cleaned === '' ? id.replace(':', '-') : cleaned
