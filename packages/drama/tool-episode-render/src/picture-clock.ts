@@ -36,6 +36,31 @@ export function deliveryFrameTimeUs(frame: number, fps: number): number {
   return roundNearestEven(frame * microsecondsPerSecond / fps)
 }
 
+/** One timeline clip placed on absolute delivery frame boundaries. */
+export interface DeliveryFrameCut {
+  /** First delivery frame of the clip. */
+  readonly start_frame: number
+  /** Delivery frame boundary after its last frame. */
+  readonly end_frame: number
+  /** Microsecond position of `start_frame`. */
+  readonly start_us: number
+  /** Microseconds between the two frame boundaries. */
+  readonly duration_us: number
+}
+
+/**
+ * Place one clip's absolute timeline boundaries on the delivery frame grid.
+ * @param clip - Timeline clip on the microsecond clock.
+ * @param fps - Frames per second of the delivery picture clock.
+ * @returns Frame boundaries whose differences never accumulate rounding across clips.
+ */
+export function deliveryFrameCut(clip: TimelineClip, fps: number): DeliveryFrameCut {
+  const startFrame = deliveryFrameAtUs(clip.startUs, fps)
+  const endFrame = deliveryFrameAtUs(clip.startUs + clip.durationUs, fps)
+  const start = deliveryFrameTimeUs(startFrame, fps)
+  return { start_frame: startFrame, end_frame: endFrame, start_us: start, duration_us: deliveryFrameTimeUs(endFrame, fps) - start }
+}
+
 /** Schema shared by source and draft receipts. A field's presence is a measured claim. */
 export const deliveryPictureClockSchema = z.strictObject({
   status: z.literal('verified_cfr'),
@@ -80,11 +105,7 @@ export function planDeliveryPictureClock(clips: readonly TimelineClip[], fps: nu
     const endUs = clip.startUs + clip.durationUs
     if (clip.startUs !== previousEndUs || endUs > maxSeconds * microsecondsPerSecond || rows.length === maxFrames) return undefined
     previousEndUs = endUs
-    const startFrame = deliveryFrameAtUs(clip.startUs, fps)
-    const endFrame = deliveryFrameAtUs(endUs, fps)
-    const start = deliveryFrameTimeUs(startFrame, fps)
-    rows.push({ shot: clip.shot, start_frame: startFrame, end_frame: endFrame,
-      start_us: start, duration_us: deliveryFrameTimeUs(endFrame, fps) - start })
+    rows.push({ shot: clip.shot, ...deliveryFrameCut(clip, fps) })
   }
   const bodyEndFrame = deliveryFrameAtUs(previousEndUs, fps)
   const result = deliveryPictureClockSchema.safeParse({ status: 'verified_cfr', evidence: 'verified_segment_frames_and_output_pts',

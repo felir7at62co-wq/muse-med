@@ -1268,10 +1268,17 @@ describe('renderEpisode', () => {
     const concat = await readFile(join(prepared.paths.cacheDir, 'concat.txt'), 'utf8')
     expect(concat).toBe([
       `file '${join(prepared.paths.cacheDir, 'shot_001.mp4').split('\\').join('/')}'`,
+      'duration 5.050000',
       `file '${join(prepared.paths.cacheDir, 'shot_002.mp4').split('\\').join('/')}'`,
+      'duration 109.683333',
       `file '${join(prepared.paths.cacheDir, 'ending.mp4').split('\\').join('/')}'`,
       '',
     ].join('\n'))
+    // Without a verified clock the clips are still cut on absolute delivery frames, not on rounded seconds.
+    const encodedFrames = channel.calls.filter(call => call.args.includes('-an') && call.args.includes('-frames:v')
+      && call.args.some(arg => String(arg).startsWith(prepared.paths.videoDir)))
+      .map(call => call.args[call.args.indexOf('-frames:v') + 1])
+    expect(encodedFrames).toEqual(['303', '6581'])
 
     const burn = channel.calls.find(call => call.args.includes('-vf')
       && (call.args[call.args.indexOf('-vf') + 1] ?? '').startsWith('scale=2880'))

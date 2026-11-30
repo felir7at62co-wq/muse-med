@@ -34,23 +34,40 @@ import type { RenderSettings, DeliverySubtitleVisual, EndingEffectFit, MediaTool
 const MICROSECONDS_PER_SECOND = 1_000_000
 
 /**
- * Prefer the whole-frame picture length when the muxed audio extends a proven delivery-rate source by at most one frame.
+ * Longest muxed sound tail dropped in favour of a proven picture clock.
+ *
+ * Provider MP4s carry 20–40 ms more AAC than picture (EP21 measured 22–38 ms). Timing shots by the container then
+ * advances every later picture cut against its voice and subtitles, so a short tail is trimmed instead.
+ */
+export const MAX_PICTURE_SOUND_TAIL_SECONDS = 0.1
+
+/**
+ * Measure a constant-rate picture whose muxed sound extends it by at most a short tail.
+ * @param media - Container and stream metadata for the selected video file.
+ * @param video - Its first video stream.
+ * @returns Exact picture seconds, or undefined when the container clock must be retained.
+ */
+export function provenPictureSeconds(media: ProbedMedia, video: ProbedStream): number | undefined {
+  const { durationSeconds, frameCount } = video
+  if (video.startSeconds !== 0 || durationSeconds === undefined || frameCount === undefined
+    || !Number.isSafeInteger(frameCount) || frameCount <= 0 || video.avgFrameRate !== video.rFrameRate
+    || media.streams.filter(stream => stream.codecType === 'video').length !== 1) return undefined
+  const picture = frameCount / frameRateOf(video)
+  const excess = media.durationSeconds - durationSeconds
+  if (Math.abs(durationSeconds - picture) > 1 / MICROSECONDS_PER_SECOND
+    || excess < 0 || excess > MAX_PICTURE_SOUND_TAIL_SECONDS) return undefined
+  return picture
+}
+
+/**
+ * Prefer the whole-frame picture length of a proven delivery-rate source.
  * @param media - Container and stream metadata for the selected video file.
  * @param video - Its first video stream.
  * @param fps - Delivery frame rate shared by subtitle placement and rendering.
  * @returns Picture frames, or undefined when the container clock must be retained.
  */
 export function pictureClockFrames(media: ProbedMedia, video: ProbedStream, fps: number): number | undefined {
-  const { durationSeconds, frameCount } = video
-  if (video.startSeconds !== 0 || durationSeconds === undefined || frameCount === undefined
-    || !Number.isSafeInteger(frameCount) || frameCount <= 0
-    || video.avgFrameRate !== video.rFrameRate || frameRateOf(video) !== fps
-    || media.streams.filter(stream => stream.codecType === 'video').length !== 1) return undefined
-  const picture = frameCount / fps
-  const excess = media.durationSeconds - durationSeconds
-  if (Math.abs(durationSeconds - picture) > 1 / MICROSECONDS_PER_SECOND
-    || excess < 0 || excess > 1 / fps) return undefined
-  return frameCount
+  return frameRateOf(video) === fps && provenPictureSeconds(media, video) !== undefined ? video.frameCount : undefined
 }
 
 /**
@@ -211,8 +228,13 @@ export async function resolveShots(
         + '请在清单里为该镜显式指定 audio（例如该镜自己的 provider 视频），否则整集原声会缺这一段。')
     }
     const pictureFrames = pictureClockFrames(media, picture, deliveryFps)
-    if (pictureFrames === undefined) fallbackUs += Math.round(media.durationSeconds * MICROSECONDS_PER_SECOND)
-    else frames += pictureFrames
+    if (pictureFrames !== undefined) frames += pictureFrames
+    else {
+      // Another constant source rate still has an exact picture end; the delivery grid is applied once at the cut.
+      const pictureSeconds = provenPictureSeconds(media, picture)
+      fallbackUs += pictureSeconds === undefined ? Math.round(media.durationSeconds * MICROSECONDS_PER_SECOND)
+        : pictureSeconds * MICROSECONDS_PER_SECOND
+    }
     const endUs = roundPictureBoundary(fallbackUs + frames * MICROSECONDS_PER_SECOND / deliveryFps)
     const durationUs = endUs - startUs
     if (durationUs <= 0) {
