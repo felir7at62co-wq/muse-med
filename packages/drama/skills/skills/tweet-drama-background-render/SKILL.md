@@ -36,7 +36,7 @@ description: Use when 剧变生成视频需要转高清（默认 MediaKit），�
 
 完整审看入口优先使用当前会话提供的 `video_source_review`，否则使用已启用完整模式的 `video_inspect`；下文的 `scan`、`next`、`observe` 和补采时间均作用于这个完整入口。普通creation会话保留原 `video_inspect` 的抽样及视频转剧本能力，不能把旧抽样结果当作完整源复验，也无需另开会话或让用户切换预设。
 
-准备整集渲染前，对实际选用的视频运行 `video_ocr`，读取完整原始结果、源版本、摘要、`scan_status`、覆盖区间及带源时间码的文字。启用 `require_source_review` 的正式制作要求覆盖全源且采样间隔不大于0.5秒，失败、漏扫或只扫局部不能声明无残字。疑似对白烧字用完整模式 `video_inspect` 实看并和已对齐SRT比对；招牌、物件文字和合规水印不自动视作对白，也不能按“持续文字”一概豁免。OCR失败或噪声不等于存在应收费清理的对白，不因检测失败直接购买去字幕、转写或重生成。未启用完整源复验时，普通识别疑点只提示，不要求提示清零；启用后的覆盖和来源证据缺失仍须按完整复验要求处理，不能以忽略提示代替。
+对本集选源清单的实际 `video` 路径运行 OCR 和审看。若已 `prepare`，使用 `clips[].source`，每包都在同一个路径完成检查。渲染生成的 `video/NN/shot_NNN.mp4` 供编码使用，即使字节相同也有独立的文件身份。启用 `require_source_review` 时，先用 `video_ocr` 按 0.5 秒间隔读取全源。查看原始文字行和时段，再把待核时段的时间或实际处理前后区间一次传给完整审看的 `scan.timestamps_seconds`，按 `next` 和 `observe` 实看记录。疑似对白烧字须对照同源 SRT。招牌、物件文字与合规水印需要据图判定。OCR 失败、漏扫和噪声都不足以决定清理，禁止因此购买去字或重生成。
 
 确认源分包烧录了应清理的对白字时，先按源任务及结果身份查找已通过复核的去字幕输出。有适配结果就复用。没有结果时按本集本包原任务调用 `jubian_storyboard method=erase_subtitle`，传 `only_if_verified_free=true`、`task_id`、火山模型 `ark-erase-video-subtitle-pro`、`platform_id=AI_MEDIA_KIT`、真实 `video_width/video_height` 和该源固定的 `idempotency_key`。省略手填估价与坐标。该请求在同一次提交读取任务类型 10 目录并核实免费条件。免费路线确认不可用、已终态失败，或成功结果经实看不合格时，直接按既有项目预算调用羽点 `erase_subtitle`。使用 `model_id=quzimuToB`、`platform_id=YU_DIAN`、同一原分包与另一个该源固定的羽点 key，省略免费限定、手填估价与坐标，让提交读取羽点实时目录并按正常账本预留。已受理、仍在运行、提交结果未知时按原任务 ID 或原 key 对账，确认终态前不换通道或重提。
 
@@ -58,13 +58,15 @@ description: Use when 剧变生成视频需要转高清（默认 MediaKit），�
 
 ## 审核证据绑定
 
+复用剧变生成分包时，一包完整成片对应 `shots` 的一个输入，填实际的 `package`。包内分镜用原片时钟核对，不为了字幕把已验的包拆成多份新源。确实要剪片时用现有局部裁切工具保留原片和正式回执。首次下载即用 `jubian_media download resume=true`，以返回的实际文件和下载回执为准。原片和供体先落实路径，再修音、转写和审看。
+
 使用当前渲染工具前读取 schema 和 prepare 输出。prepare 的 `shots[]` 每行在有显式 package 映射且 `episode_packages/NN/package.json` 存在时记录 `package_sha256`（不是顶层字段）。审核记录的 `package_sha256`、该选源行的值与当前 package 文件字节 SHA256 必须一致；`video_sha256` 独立匹配实际选用视频，并保留内容、字幕清理及抽帧证据。审核者须对照当前 package 检查实际视频，不能机械复制新哈希来批准旧视频。package 任何字节变化（含格式化、同镜头数重编译）都保守要求重新核验证据；缺证据保持 review，不标 completed。
 
 选用去字幕后的画面并保留原片声音时，审核记录同时保存所选画面的 `video_path`、`video_sha256` 和独立原声的 `audio_path`、`audio_sha256`，再在 `prepare` 的分包来源中显式填入两条路径。剪映草稿应使用 `prepare` 生成的同一份独立主音轨。无审核记录可先做工作预览，另用原声但缺来源审核时停止归档。技术复验仍需配合内容听看。
 
 启用 `delivery.require_source_review` 的新整剧，在正式归档前逐包保留实际选片的 `review_frames`，并在 `content_review` 记录人物身份、服装、场景、道具、动作和对白、可见损伤、镜头衔接、角色声线和说话人、音画同步、敏感画面。分别对应 `identity`、`wardrobe`、`scene`、`prop`、`action_and_dialogue`、`visible_artifacts`、`continuity`、`voice_and_speaker`、`av_sync`、`sensitive_content`，已逐项通过才写 `pass`。原片烧录对白已确认无残留才写 `embedded_subtitles: "absent"`。跨包衔接、人物口型和敏感动作区间看连续画面与原声，仅抽一帧或任务成功不够。局部被挡住或颜色接近时，按[审片证据与返工](../tweet-drama-core/references/production-quality.md#审片证据与返工)补看后再判断。发现可定位的缺陷只修受影响片段，回看切点和字幕后再归档。
 
-严格制作的 `source_qa` 绑定实际选片及原片哈希、完整OCR文件与摘要、同会话完整审看报告的路径、摘要和身份。按 `drama_render` 当前说明填写来源审核，不能用自写JSON、假抽帧或一句“已检查”代替工具执行。先 `video_inspect scan`，再按 `next` 实际查看图片并 `observe`；OCR文字时段或去字幕处理区间缺图时，用 `scan.timestamps_seconds` 免费补采，再完成新增帧的查看和观察。合法场景字逐OCR时段登记判定、理由与已观察帧；处理片同时保留原片及各处理区间的前后观察，检查残字、人物和纹理。缺证据时自动补齐这些免费步骤后重试，费用和范围仍沿用既有授权；无需再次询问用户是否继续。工具不可用则记录具体缺口并推进独立工作，不伪造通过。换片、换包或证据变化后重新核验，旧回执不能沿用。
+完成观察后用 `observe` 的 `source_records`，续做时可用同会话的 `status` 传入 `review_id` 和 `include_source_records: true` 取回。从中选择完整覆盖的 OCR 和 `inspection` 引用，以 `prepare.clips[].source_sha256` 对应实际选片，写入 `reviews/epNN-pNN.json` 的 `source_qa.selected`。多次 OCR 扫描按实际覆盖选取有序分段。逐时段补写看过的文字判定与帧号。处理片还需原片记录和实际处理区间的前后观察。缺少观察时只补相关时间，再读取新记录。缺少可信内容结论时保留待核，继续独立镜头。路径和文件不变时复用本会话已完成的扫描；换片时按新源重新核验。现有授权无需重复确认。
 
 真人写实剧先用已有源片核对每个入画主角首个能看清脸的画面。并排看当前项目正式角色图，在完整审看工具的每帧 `observe.character_checks` 记录角色标识、参考资产 ID、可见依据，以及 `match`、`mismatch` 或 `needs_review`。缺正式参考或始终看不清时保留 `needs_review`。复看后更新原帧同一角色的结论。出现 `SOURCE_QA_CHARACTER_IDENTITY` 时先核对该分包的正式素材版本、原始任务回执及实际源片，按已有授权局部修复并复验。其他分包继续各自复验。
 

@@ -231,15 +231,7 @@ it.each([{ ptc: false, companion: false }, { ptc: true, companion: false }, { pt
       await expect(Video.resolveTrustedVideoEvidence(h.ctx, h.agent.session, JSON.parse(await readFile(manifestPath, 'utf8')),
         new AbortController().signal)).resolves.toMatchObject({ manifest_path: manifestPath })
     }
-    await finishReview(h, ptc)
-    const observationText = actualContent(h, ptc, h.reviewTool).find(block => block.type === 'text')!
-    if (observationText.type !== 'text') throw Error('Missing observation output')
-    const observed = JSON.parse(observationText.text) as { observation_report: string
-      observation_report_sha256: string
-      observation_session_id: string }
-    const inspectionPath = observed.observation_report, originalRun = Media.runMedia
-    expect(observed.observation_session_id).toBe(h.agent.session.id)
-    expect(observed.observation_report_sha256).toBe(createHash('sha256').update(await readFile(inspectionPath)).digest('hex'))
+    const originalRun = Media.runMedia
     vi.spyOn(Media, 'runMedia').mockImplementation(async (...args) => {
       if (!args[1].some(value => value.endsWith('ocr_bridge.py'))) return originalRun(...args)
       const input = JSON.parse(args[4].stdin ?? '{}') as { frames: { id: string; timestamp_seconds: number }[] }
@@ -251,6 +243,30 @@ it.each([{ ptc: false, companion: false }, { ptc: true, companion: false }, { pt
     expect(h.results().at(-1)?.isError, JSON.stringify(h.results().at(-1))).toBe(false)
     const digest = async (file: string) => createHash('sha256').update(await readFile(file)).digest('hex')
     const ocrPath = join(h.root, 'ocr.json')
+    const copy = join(h.root, 'different-file-same-bytes.mp4')
+    await copyFile(h.input, copy)
+    await h.run(toolRoute(ptc, { name: 'video_ocr', args: { file_path: copy,
+      raw_json_path: 'copy-ocr.json', merged_text_path: 'copy-ocr.txt' } }), undefined)
+    expect(h.results().at(-1)?.isError).toBe(false)
+    await finishReview(h, ptc)
+    const observationText = actualContent(h, ptc, h.reviewTool).find(block => block.type === 'text')
+    if (observationText?.type !== 'text') throw Error('Missing observation output')
+    const observed = JSON.parse(observationText.text) as { observation_report: string
+      observation_report_sha256: string
+      observation_session_id: string
+      source_records: unknown }
+    const inspectionPath = observed.observation_report
+    expect(observed.observation_session_id).toBe(h.agent.session.id)
+    expect(observed.observation_report_sha256).toBe(await digest(inspectionPath))
+    const records = { media_path: h.input, ocr: [{ path: ocrPath, sha256: await digest(ocrPath) }],
+      inspection: { path: inspectionPath, sha256: observed.observation_report_sha256,
+        review_id: h.review().id, session_id: observed.observation_session_id } }
+    expect(observed.source_records).toEqual(records)
+    await h.run(toolRoute(ptc, { name: h.reviewTool, args: { method: 'status',
+      review_id: h.review().id, include_source_records: true } }), undefined)
+    const status = actualContent(h, ptc, h.reviewTool).find(block => block.type === 'text')
+    if (status?.type !== 'text') throw Error('Missing source review status')
+    expect(JSON.parse(status.text)).toMatchObject({ source_records: records })
     const binding: Video.VideoSourceQaEvidenceBinding = { mediaPath: h.input, mediaSha256: await digest(h.input),
       ocrPath, ocrSha256: await digest(ocrPath), inspectionPath, inspectionSha256: await digest(inspectionPath),
       sessionId: observed.observation_session_id, reviewId: h.review().id }
@@ -267,8 +283,6 @@ it.each([{ ptc: false, companion: false }, { ptc: true, companion: false }, { pt
           inspectionPath: join(alias, relative(h.root, binding.inspectionPath)) })).resolves.toBeUndefined()
       } finally { await unlink(alias) }
     }
-    const copy = join(h.root, 'different-file-same-bytes.mp4')
-    await copyFile(h.input, copy)
     await expect(verify({ ...binding, mediaPath: copy })).rejects.toThrow('SOURCE_QA_REVIEW')
     const restored = Session.create(h.agent.session.id, h.agent.session.snapshotEvents(), h.agent.session.header)
     await expect(h.verifySourceQa(restored, binding, new AbortController().signal)).resolves.toBeUndefined()

@@ -76,6 +76,8 @@ export interface ReportInput {
   readonly timeline: Timeline
   /** Absolute paths of the render inputs this call resolved: the shots on the timeline. */
   readonly sources: ReadonlyMap<number, string>
+  /** Identity of the selected source used for strict review, by shot. */
+  readonly sourceReviewInputs?: ReadonlyMap<number, Pick<RenderClipReport, 'source_sha256' | 'package'>>
   /** The duration the delivered file must reach. */
   readonly expectedDurationSeconds: number
   /** Absolute paths this call created or overwrote. */
@@ -169,6 +171,7 @@ export function buildReport(input: ReportInput): DramaRenderReport {
   const clips: RenderClipReport[] = input.timeline.clips.map(clip => ({
     shot: clip.shot,
     source: input.sources.get(clip.shot) ?? '',
+    ...input.sourceReviewInputs?.get(clip.shot),
     start_us: clip.startUs,
     duration_us: clip.durationUs,
   }))
