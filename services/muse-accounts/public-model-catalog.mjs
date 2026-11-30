@@ -79,6 +79,19 @@ export function resolvePublicModelRoles(env={}){
  return roles;
 }
 
+/** Read `MUSE_TEXT_ONLY_MODELS`: comma-separated entries (as in `MUSE_PUBLIC_MODEL_IDS`) of models that take text only, whatever
+ * the directory lists as their input; absence or an empty value names none.
+ * @param {object} env Deployment settings.
+ * @returns {Set<string>} `<route>/<model id>` keys.
+ * @throws {Error} A malformed or repeated entry, or more than sixty-four.
+ */
+export function resolveTextOnlyModels(env={}){
+ const value=env.MUSE_TEXT_ONLY_MODELS;if(value===undefined||value==='')return new Set();
+ const keys=String(value).split(',').map(item=>{const {route,id}=entry(item.trim());return ROUTE_ID.test(route)&&MODEL_ID.test(id)?route+'/'+id:undefined;});
+ if(keys.length>64||keys.some(key=>key===undefined)||new Set(keys).size!==keys.length)throw Error('MUSE_TEXT_ONLY_MODELS must list 1 to 64 distinct entries (<route>/<model id> or a bare id) separated by commas');
+ return new Set(keys);
+}
+
 /** List the public ids a private model directory does not yet offer under the public route.
  * @param {object|undefined} metadata Private directory metadata.
  * @param {readonly string[]} [ids] Published ids; defaults to `PUBLIC_MODEL_IDS`.

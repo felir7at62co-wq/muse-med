@@ -55,7 +55,7 @@ export function validateGlobalModelDocument(document){
  const zhipu=document.providers['zhipu-official'],credential=zhipu?.apiKeyEnv===undefined?undefined:document.credentials[zhipu.apiKeyEnv];
  if(Array.isArray(credential)&&(credential.length<1||credential.length>64||credential.some(key=>!privateKey(key))||new Set(credential).size!==credential.length))throw Error('Invalid Zhipu credential pool');
 }
-export async function openGlobalModels(file,{legacyConfig,schema={type:'object'},official,discover}={}){
+export async function openGlobalModels(file,{legacyConfig,schema={type:'object'},official,discover,textOnly=new Set()}={}){
  let current={version:2,revision:0,metadataRevision:0,providers:{},credentials:{}};
  let zhipuKeyIndex=0;
  async function save(next){await mkdir(dirname(file),{recursive:true,mode:0o700});const tmp=file+'.'+randomBytes(8).toString('hex')+'.tmp';try{await writeFile(tmp,JSON.stringify(next),{mode:0o600,flag:'wx'});await chmod(tmp,0o600);await rename(tmp,file);}finally{await unlink(tmp).catch(()=>{});}current=next;zhipuKeyIndex=0;}
@@ -97,7 +97,7 @@ export async function openGlobalModels(file,{legacyConfig,schema={type:'object'}
   },credentialPool:route=>{const p=current.providers[route],value=p&&current.credentials[p.apiKeyEnv];return route==='zhipu-official'&&Array.isArray(value)?[...value]:undefined;},view,describe:()=>({writable:true,hasDocument:false,namespaces:[view(),...official?[officialView()]:[]]}),
   listProviders:()=>[...official?[{id:'deepseek-official',name:'DeepSeek'}]:[],...Object.entries(current.providers).map(([id,p])=>({id,name:p.displayName||id}))],
   listConfigurableProviders:()=>[...official?[{provider:'deepseek-official',displayName:'DeepSeek',settingsNs:'llm-deepseek',settingsPath:[]}]:[],...Object.entries(current.providers).map(([provider,p])=>({provider,displayName:p.displayName||provider,settingsNs:'llm-pi-ai',settingsPath:['providers',provider],declared:true}))],
-  metadata:()=>({revision:current.metadataRevision,...official?{deepseek:officialMetadata(official,current.deepseek)}:{},providers:Object.fromEntries(Object.entries(current.providers).map(([route,p])=>[route,{displayName:p.displayName||route,models:p.models.map(m=>({...structuredClone(m),name:m.name||m.id,contextWindow:m.contextWindow??128000,maxTokens:m.maxTokens??8192,input:m.input??['text'],reasoningEfforts:m.reasoningEfforts??false}))}]))}),
+  metadata:()=>({revision:current.metadataRevision,...official?{deepseek:officialMetadata(official,current.deepseek)}:{},providers:Object.fromEntries(Object.entries(current.providers).map(([route,p])=>[route,{displayName:p.displayName||route,models:p.models.map(m=>({...structuredClone(m),name:m.name||m.id,contextWindow:m.contextWindow??128000,maxTokens:m.maxTokens??8192,input:textOnly.has(route+'/'+m.id)?['text']:m.input??['text'],reasoningEfforts:m.reasoningEfforts??false}))}]))}),
    resolve:(route,id)=>{if(route==='deepseek-official'&&(id==='deepseek-flash'||id==='deepseek-v4-pro'))id='deepseek-v4.1-flash-261017';if(official&&route==='deepseek-official'){const p=officialValue(official,current.deepseek),m=p.models.find(m=>m.id===id);return m?{baseURL:p.baseURL,apiKey:current.credentials[p.apiKeyEnv],model:m.id,maxTokens:m.maxTokens??p.maxTokens,thinking:p.thinking,reasoningEfforts:p.thinking==='disabled'?false:{low:'low',high:'high',max:'max'}}:undefined;}// Keep existing GPT sessions on their saved route while Gemini retains the original provider.
     const gpt=current.providers['jubian-gpt'];
     if(route==='yunying'&&id==='gpt-6.1-sol'&&current.providers.yunying?.models.some(model=>model.id===id)
@@ -109,7 +109,7 @@ export async function openGlobalModels(file,{legacyConfig,schema={type:'object'}
    const p=typeof request.provider==='string'&&own(current.providers,request.provider)?current.providers[request.provider]:undefined;
    if(p&&request.baseURL===undefined&&request.apiKey===undefined)return p.models.map(m=>({id:m.id,name:m.name||m.id,
     ...m.contextWindow===undefined?{}:{contextWindow:m.contextWindow},...m.maxTokens===undefined?{}:{maxTokens:m.maxTokens},
-    ...m.input===undefined?{}:{inputModalities:structuredClone(m.input)}}));
+    ...textOnly.has(request.provider+'/'+m.id)?{inputModalities:['text']}:m.input===undefined?{}:{inputModalities:structuredClone(m.input)}}));
    if(!discover)reject('此环境暂不支持自动发现，请手动添加模型 ID','llm/model-discovery-rejected');
    const baseURL=request.baseURL??p?.baseURL;try{baseAddress(baseURL);}catch{reject('请填写有效的 HTTPS API 地址','llm/model-discovery-rejected');}
    if((request.api??p?.api??'openai-completions')!=='openai-completions')reject('当前仅支持 OpenAI Chat Completions','llm/model-discovery-rejected');

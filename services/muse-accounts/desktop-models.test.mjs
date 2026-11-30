@@ -373,3 +373,21 @@ for(const change of ['endpoint-and-key','model-removed','key-removed'])test('que
  assert.deepEqual(dispatches,[{baseURL:'https://old-provider.test/v1',key:'old-account-key',maxTokens:999},
   ...change==='endpoint-and-key'?[{baseURL:'https://new-provider.test/v1',key:'new-account-key',maxTokens:32}]:[]]);
 });
+
+test('MUSE_TEXT_ONLY_MODELS publishes the named models as text only, whatever the directory lists',async t=>{
+ const {resolveTextOnlyModels}=await import('./public-model-catalog.mjs'),{openGlobalModels}=await import('./global-models.mjs');
+ assert.equal(resolveTextOnlyModels({}).size,0);assert.equal(resolveTextOnlyModels({MUSE_TEXT_ONLY_MODELS:''}).size,0);
+ assert.deepEqual([...resolveTextOnlyModels({MUSE_TEXT_ONLY_MODELS:'deepseek-v4.1-flash-abliterated, yunying/x'})],['jubian/deepseek-v4.1-flash-abliterated','yunying/x']);
+ for(const value of ['a,a','Bad/x',',','a,,b'])assert.throws(()=>resolveTextOnlyModels({MUSE_TEXT_ONLY_MODELS:value}),/MUSE_TEXT_ONLY_MODELS/,value);
+ const dir=await mkdtemp(join(tmpdir(),'muse-text-only-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const both=['text','image'],path=join(dir,'models.native');
+ await writeFile(path,JSON.stringify({version:2,revision:0,metadataRevision:0,credentials:{TEST:'text-only-test-key'},providers:{
+  jubian:{api:'openai-completions',baseURL:'https://gw.jubianai.net/v1',apiKeyEnv:'TEST',models:[{id:'deepseek-v4.1-flash',input:both},{id:'deepseek-v4.1-flash-abliterated',input:both}]}}}),{mode:0o600});
+ const inputs=async textOnly=>{const models=await openGlobalModels(path,{textOnly});
+  const listed=Object.fromEntries(models.metadata().providers.jubian.models.map(model=>[model.id,model.input]));
+  const found=Object.fromEntries((await models.discoverModels({settingsNs:'llm-pi-ai',request:{provider:'jubian'}})).map(model=>[model.id,model.inputModalities]));
+  return {listed,found};};
+ assert.deepEqual(await inputs(new Set()),{listed:{'deepseek-v4.1-flash':both,'deepseek-v4.1-flash-abliterated':both},found:{'deepseek-v4.1-flash':both,'deepseek-v4.1-flash-abliterated':both}});
+ assert.deepEqual(await inputs(resolveTextOnlyModels({MUSE_TEXT_ONLY_MODELS:'deepseek-v4.1-flash-abliterated'})),
+  {listed:{'deepseek-v4.1-flash':both,'deepseek-v4.1-flash-abliterated':['text']},found:{'deepseek-v4.1-flash':both,'deepseek-v4.1-flash-abliterated':['text']}});
+});
