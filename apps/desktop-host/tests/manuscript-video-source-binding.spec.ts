@@ -8,12 +8,13 @@ import { mountAgentLoopTestDependencies, unsupportedModel, createInboxStub } fro
 import type {} from '@deepseek-ai/dsh-fs'
 import { createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { createScope, type Scope } from '@deepseek-ai/dsh-scope'
-import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { Session, SessionId, SessionLogOffset, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import { defineContentToolFixture, executeModelToolFixture, executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as Present from '@deepseek-ai/dsh-tool-present'
 import { VideoReviewId } from '@deepseek-ai/dsh-tool-video-inspect'
 import { strToU8, zipSync } from 'fflate'
 import { afterEach, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { createManuscriptDelivery, manuscriptDeliveryMetadata, type ManuscriptDelivery } from '../src/manuscript-delivery.ts'
 import type { ContinuityResult, VideoSourceReviewResult } from '../src/manuscript-continuity.ts'
 import { readManuscriptMaterials } from '../src/manuscript-materials.ts'
@@ -496,10 +497,22 @@ it('finds disappearing per-episode original and ASR files after presentation and
   logResult(f.session, 'manuscript_revision', alternate,
     JSON.parse(await new ManuscriptRevisions(limits).request(alternate, f.agent, signal)) as object)
   expect(await complete()).toBe(JSON.stringify([{ type: 'text', text: 'goal updated' }]))
+  const deliveryKey = 'muse.manuscript-delivery'
+  const current = f.ctx.sessionProjections.checkpoint(f.session)[deliveryKey]!
+  const versionTen = { ...current, ver: 10, val: z.looseObject({ coverage: z.array(z.object({
+    path: z.string(), file_sha256: z.string(), episodes: z.array(z.number()),
+  })) }).parse(current.val) }
+  expect(versionTen.val.coverage).toHaveLength(2)
 
   await rename(join(f.root, '原片', 'episode-2.mp4'), join(f.root, '原片', 'episode-3.mp4'))
   await rename(join(f.root, 'asr-1.json'), join(f.root, 'asr-3.json'))
   const resumed = await runtime({ seed: f, videoDir: '原片' }), completeResumed = completeGoal(resumed)
+  const events = resumed.session.snapshotEvents(), start = SessionLogOffset(0)
+  const replay = resumed.ctx.sessionProjections.restore({ [deliveryKey]: versionTen }, events, start, resumed.session.header, start)
+  expect(replay.checkpoint[deliveryKey]).toMatchObject({ ver: 11, val: { coverage: [
+    { asr: [{ episode: 1 }, { episode: 2 }] }, { asr: [{ episode: 1 }] },
+  ] } })
+  resumed.ctx.sessionProjections.hydrate(resumed.session, replay.checkpoint, events, start)
   resumed.episodeFrames.mockImplementation((_session, directory, episodes, signal) =>
     videoEpisodeFrames(resumed.ctx.fs, resumed.root, directory, episodes, limits, signal))
   const gaps = await completeResumed()
