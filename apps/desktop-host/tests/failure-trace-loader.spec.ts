@@ -7,6 +7,16 @@ import { expect, it } from 'vitest'
 import { z } from 'zod'
 import { runLoaderSmoke, LOADER_SMOKE_TEST_TIMEOUT_MS } from '@deepseek-ai/dsh-loader-smoke'
 
+// One line of the run's JSON output, or undefined when the line is not JSON.
+function jsonLine(line: string): unknown {
+  try {
+    return JSON.parse(line)
+  } catch {
+    // Progress lines on stdout are not JSON records.
+    return undefined
+  }
+}
+
 const request = z.object({
   system: z.string().nullable(),
   messages: z.array(z.looseObject({ role: z.string(), content: z.array(z.looseObject({ type: z.string() })) })),
@@ -23,9 +33,7 @@ it('writes the trace beside the failed Session log and keeps it out of every lat
       binArgs: ['--profile', 'headless', '--patch', patch, '--json', 'Call the probe once.'] })
     expect(failed.stderr).toContain('HTTP_400')
     const header = failed.stdout.split('\n').flatMap((line) => {
-      const parsed = z.object({ type: z.literal('session'), sessionId: z.string() }).safeParse((() => {
-        try { return JSON.parse(line) as unknown } catch { return undefined }
-      })())
+      const parsed = z.object({ type: z.literal('session'), sessionId: z.string() }).safeParse(jsonLine(line))
       return parsed.success ? [parsed.data] : []
     })[0]
     if (header === undefined) throw new Error('the failed run printed no Session identity')

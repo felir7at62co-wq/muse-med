@@ -140,6 +140,8 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   '@deepseek-ai/dsh-subprocess': ['SubprocessExecutableNotFoundError'],
   '@deepseek-ai/dsh-tools': ['defineTool'],
   '@deepseek-ai/dsh-tools/pipeline': ['TOOL_BODY_META_KEY'],
+  // Listens on the caller's ctx for the Agent's inbox events, which only the Agent's own dsh-tools peer emits to.
+  '@deepseek-ai/dsh-tools/user-message-release': ['releaseOnUserMessage'],
   // Readers recognize a deadline's TimeoutReason only by `instanceof` against their own copy.
   '@deepseek-ai/dsh-timeout': ['deadline'],
 } as const satisfies HostDependencyExports

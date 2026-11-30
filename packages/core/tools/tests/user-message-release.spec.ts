@@ -5,7 +5,7 @@ import { emitAgentEvent } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
-import { releaseOnUserMessage } from '../src/index.ts'
+import { releaseOnUserMessage } from '../src/user-message-release.ts'
 
 /** The inbox fields the release reads, on an otherwise empty agent subject. */
 function fakeAgent(): { agent: Agent; insert: (ctx: Context, message: UserMessage) => void } {
