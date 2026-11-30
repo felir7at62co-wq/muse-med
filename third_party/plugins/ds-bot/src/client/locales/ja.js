@@ -1927,6 +1927,9 @@ export const JA = {
   "Full screen": "全画面表示",
   "Exit full screen": "全画面表示を終了",
   "Card": "カード",
+  // Muse: console pages (管理台) as cards, tool muse_console_card.
+  "Console": "コンソール",
+  "Open in the console": "コンソールで開く",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
   "In 剧变": "剧変に保存済み",
   "Saving to 剧变": "剧変に保存中",

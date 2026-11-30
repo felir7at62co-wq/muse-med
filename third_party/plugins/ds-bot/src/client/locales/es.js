@@ -1959,6 +1959,9 @@ export const ES = {
   "Full screen": "Pantalla completa",
   "Exit full screen": "Salir de pantalla completa",
   "Card": "Tarjeta",
+  // Muse: console pages (管理台) as cards, tool muse_console_card.
+  "Console": "Consola",
+  "Open in the console": "Abrir en la consola",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
   "In 剧变": "Guardado en 剧变",
   "Saving to 剧变": "Guardando en 剧变",

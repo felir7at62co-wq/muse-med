@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import type { ComputerUseState } from './computer-use-overlay.ts'
+import type { DesktopMuseConsoleSession } from './browser-guests.ts'
 import { desktopNodeEnvironment } from './node-environment.ts'
 import { parseDouyinRequest, parseDouyinDataRequest } from './douyin-policy.ts'
 import { DESKTOP_HOST_PROTOCOL_VERSION, DESKTOP_HOST_SHUTDOWN_GRACE_MS } from './host-protocol.ts'
@@ -30,6 +31,11 @@ interface PlatformSessionEvent {
   readonly session: PlatformSession | null
 }
 
+interface MuseConsoleSessionEvent {
+  readonly type: 'muse-console-session'
+  readonly session: DesktopMuseConsoleSession | null
+}
+
 interface AttentionSoundEvent {
   readonly type: 'attention-sound'
   readonly kind: 'complete' | 'question'
@@ -39,6 +45,7 @@ type DesktopHostEvent =
   | ReadyEvent
   | FatalEvent
   | PlatformSessionEvent
+  | MuseConsoleSessionEvent
   | AttentionSoundEvent
   | { readonly type: 'starting'; readonly runId: PluginOperationRunId }
   | { readonly type: 'file-drag-resource'; readonly requestId: number; readonly resource: { readonly path: string; readonly sha256: string; readonly size: number } | null; readonly error?: string }
@@ -71,6 +78,20 @@ export const QUIT_INSPECTION_DEADLINE_MS = 2_000
 
 const MAX_HOST_DIAGNOSTIC_CHARS = 64 * 1024
 const runIdSchema = z.uuid()
+/** RFC 6265 cookie-octets: printable ASCII without space, quote, comma, semicolon or backslash. */
+const COOKIE_VALUE = /^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]{1,4096}$/u
+
+/**
+ * Whether a Host-reported gateway origin may receive the person's console cookie.
+ * @param value - Reported origin.
+ * @returns True for a bare https origin, or http on loopback.
+ */
+function isConsoleOrigin(value: unknown): boolean {
+  if (typeof value !== 'string' || !URL.canParse(value)) return false
+  const url = new URL(value)
+  return url.origin === value && (url.protocol === 'https:'
+    || (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))
+}
 
 /** Leave time for the Host to acknowledge a completed disposal before escalating. */
 export const DESKTOP_HOST_SHUTDOWN_DEADLINE_MS = DESKTOP_HOST_SHUTDOWN_GRACE_MS + 5_000
@@ -87,6 +108,13 @@ function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
       return typeof candidate.url === 'string' && candidate.hostProtocolVersion === DESKTOP_HOST_PROTOCOL_VERSION
     case 'attention-sound':
       return candidate.kind === 'complete' || candidate.kind === 'question'
+    case 'muse-console-session': {
+      const session = candidate.session
+      if (session === null) return true
+      return typeof session === 'object' && Object.keys(session).length === 2
+        && 'origin' in session && isConsoleOrigin(session.origin)
+        && 'token' in session && typeof session.token === 'string' && COOKIE_VALUE.test(session.token)
+    }
     case 'platform-session': {
       const session = candidate.session
       if (session === null) return true
@@ -257,6 +285,7 @@ export class DesktopHostProcess {
    * @param onPlatformSession - Private credential updates for embedded Platform views.
    * @param onAttentionSound - A live user-owned turn or question needs an audible cue.
    * @param onPluginOperation - Optional diagnostic sink; malformed records are ignored without failing the Host.
+   * @param onMuseConsoleSession - Private console login updates for console browser leases; null when signed out or the Host ends.
    */
   constructor(
     private readonly node: string,
@@ -275,6 +304,7 @@ export class DesktopHostProcess {
     private readonly onDouyinDataRequest?: (request: DouyinDesktopDataRequest) => Promise<DouyinDesktopDataResult>,
     private readonly onComputerUseState?: (state: ComputerUseState) => Promise<void>,
     private readonly onPluginOperation?: (record: PluginOperationRecord) => void,
+    private readonly onMuseConsoleSession?: (session: DesktopMuseConsoleSession | null) => void,
   ) {}
 
   /**
@@ -381,6 +411,7 @@ export class DesktopHostProcess {
         this.readyResolve({ pid: child.pid, url: message.url, injections: message.injections })
       }
       else if (message.type === 'platform-session') this.onPlatformSession?.(message.session)
+      else if (message.type === 'muse-console-session') this.onMuseConsoleSession?.(message.session)
       else if (message.type === 'attention-sound') this.onAttentionSound?.(message.kind)
       else if (message.type === 'shutdown-complete') {
         if (this.stopping) this.shutdownCompleted = true
@@ -495,6 +526,7 @@ export class DesktopHostProcess {
     }
     this.stopping = true
     this.onPlatformSession?.(null)
+    this.onMuseConsoleSession?.(null)
     if (child.connected)
       child.send({ type: 'shutdown' }, (error) => {
         if (error !== null) this.fail(error)
@@ -531,6 +563,7 @@ export class DesktopHostProcess {
   private fail(error: Error): void {
     if (this.runId !== undefined) Object.assign(error, { hostRunId: this.runId })
     this.onPlatformSession?.(null)
+    this.onMuseConsoleSession?.(null)
     this.readyReject(error)
     for (const request of this.controlRequests.values()) request.reject(error)
     this.controlRequests.clear()

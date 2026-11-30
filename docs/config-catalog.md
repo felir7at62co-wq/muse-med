@@ -3029,7 +3029,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:77`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:78`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3200,6 +3200,8 @@ export interface Config {
   readonly adminConsole: boolean
   /** Company-console JSON route prefix joined to the `baseUrl` origin. */
   readonly adminConsolePath: string
+  /** Path of the web console's pages on the gateway origin, which `muse_console_card` shows; with `consoleTools`. */
+  readonly consolePagesPath: string
   /** Deadline for one company-console read and its complete reply. */
   readonly adminRequestTimeoutMs: number
   /**

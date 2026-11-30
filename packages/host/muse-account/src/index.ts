@@ -32,6 +32,7 @@ import { MuseAdminConsoleClient } from './admin-console.ts'
 import { MuseConsoleClient } from './console.ts'
 import { mountMuseConsoleTools } from './console-tools.ts'
 import { mountMuseReleaseStore } from './release-store.ts'
+import { mountMuseConsoleCard } from './console-card.ts'
 import { mountMuseScriptFetch } from './script-fetch.ts'
 import { mountMuseScriptHandIn } from './script-hand-in.ts'
 import { MuseGenerationRecordsClient } from './generation-records.ts'
@@ -241,6 +242,8 @@ export interface Config {
   readonly adminConsole: boolean
   /** Company-console JSON route prefix joined to the `baseUrl` origin. */
   readonly adminConsolePath: string
+  /** Path of the web console's pages on the gateway origin, which `muse_console_card` shows; with `consoleTools`. */
+  readonly consolePagesPath: string
   /** Deadline for one company-console read and its complete reply. */
   readonly adminRequestTimeoutMs: number
   /**
@@ -383,6 +386,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   dataSearchPageSize: Schema.number().step(1).min(1).max(50).default(10),
   adminConsole: Schema.boolean().default(true),
   adminConsolePath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/console/api'),
+  consolePagesPath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/console'),
   adminRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(30_000),
   consoleTools: Schema.boolean().default(false),
   generationRecords: Schema.boolean().default(true),
@@ -632,6 +636,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     mountMuseScriptHandIn(ctx, console_)
     mountMuseScriptFetch(ctx, console_)
     mountMuseReleaseStore(ctx, console_)
+    mountMuseConsoleCard(ctx, { origin: baseUrl, pagesPath: config.consolePagesPath, sessionFile: join(accountHome, 'session.json') })
   }
   let generationRecords: MuseGenerationRecordsClient | undefined
   if (config.generationRecords) {

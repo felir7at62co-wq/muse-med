@@ -29,6 +29,11 @@ export interface DesktopBrowserBridge {
   release(lease: DesktopBrowserLeaseId): Promise<void>
   /** @param lease - originating guest. @param listener - approved URL consumer. @returns unsubscribe callback. */
   onOpenRequested(lease: DesktopBrowserLeaseId, listener: (url: string) => void): () => void
+  /**
+   * @param lease - a console guest. @param listener - called when Escape is pressed inside its page.
+   * @returns unsubscribe callback; absent from a desktop that does not forward the key.
+   */
+  onEscape?(lease: DesktopBrowserLeaseId, listener: () => void): () => void
   /** Main-owned request; consumer opens only in the currently selected Session. */
   onDownloadPageRequested?(listener: (request: { sessionId: string; url: string }) => void): () => void
   /** Revoke visible Sidebar-owned downloads when the selected Session changes. */

@@ -1927,6 +1927,9 @@ export const FR = {
   "Full screen": "Plein écran",
   "Exit full screen": "Quitter le plein écran",
   "Card": "Carte",
+  // Muse: console pages (管理台) as cards, tool muse_console_card.
+  "Console": "Console",
+  "Open in the console": "Ouvrir dans la console",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
   "In 剧变": "Enregistré dans 剧变",
   "Saving to 剧变": "Enregistrement dans 剧变",

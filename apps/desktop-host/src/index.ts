@@ -27,6 +27,7 @@ import { installDesktopUpdateTaskControl } from './update-tasks.ts'
 import { shutdownDesktopHost } from './shutdown.ts'
 import { installDesktopQuitInspection } from './quit-inspection.ts'
 import { installPlatformSessionPublisher } from './platform-session.ts'
+import { installMuseConsoleSessionPublisher } from './muse-console-session.ts'
 import { attentionSoundForEvent } from './attention-sound.ts'
 import { installOperationDiagnostics } from './operation-diagnostics.ts'
 import { desktopDownloadEnvironment } from './download-runtime.ts'
@@ -293,6 +294,9 @@ async function main(): Promise<void> {
   })
   installPlatformSessionPublisher(ctx, (session) => {
     if (process.connected) process.send?.({ type: 'platform-session', session })
+  })
+  installMuseConsoleSessionPublisher(ctx, (session) => {
+    if (process.connected) process.send?.({ type: 'muse-console-session', session })
   })
   const url = ctx.connection.authenticatedUrl(`${ctx.webServer.protocol}//127.0.0.1:${String(ctx.webServer.port)}`)
   if (process.connected) process.send({ type: 'ready', hostProtocolVersion: DESKTOP_HOST_PROTOCOL_VERSION, url, injections: ctx.webServer.collectIndexInjections(ctx.connection.browserPeer) }, (error) => { if (error !== null) console.error(error) })

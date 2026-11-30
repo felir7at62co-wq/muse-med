@@ -473,6 +473,47 @@ it.each([undefined, '', 7])('rejects malformed Platform account identity %s on p
   await host.stop()
 })
 
+function consoleHost(sessions: readonly unknown[], changed: (session: unknown) => void): DesktopHostProcess {
+  const sends = sessions.map(session => `process.send({ type: 'muse-console-session', session: ${JSON.stringify(session)} }); `).join('')
+  const runtime = projectWithHost(HTTP_HOST.replace("process.send({ type: 'ready'", `${sends}process.send({ type: 'ready'`))
+  const host = new DesktopHostProcess(process.execPath, runtime, runtime, undefined, process.env, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, changed)
+  hosts.push(host)
+  return host
+}
+
+it('carries the console login over private IPC and clears it on shutdown', async () => {
+  const changed = vi.fn()
+  const host = consoleHost([
+    { origin: 'https://console.example', token: 'fixture-Token_1.2~3' }, null, { origin: 'http://127.0.0.1:8080', token: 'a' },
+  ], changed)
+  await host.start()
+  expect(changed.mock.calls).toEqual([
+    [{ origin: 'https://console.example', token: 'fixture-Token_1.2~3' }], [null], [{ origin: 'http://127.0.0.1:8080', token: 'a' }],
+  ])
+  await host.stop()
+  expect(changed).toHaveBeenLastCalledWith(null)
+})
+
+it.each([
+  { origin: 'https://console.example/console', token: 'fixture' },
+  { origin: 'http://console.example', token: 'fixture' },
+  { origin: 'https://user@console.example', token: 'fixture' },
+  { origin: 'https://console.example', token: '' },
+  { origin: 'https://console.example', token: 'two words' },
+  { origin: 'https://console.example', token: 'a;b' },
+  { origin: 'https://console.example', token: 'x'.repeat(4097) },
+  { origin: 'https://console.example', token: 'fixture', extra: true },
+  { origin: 'https://console.example' },
+  'fixture',
+])('rejects malformed console login %j on private IPC', async (session) => {
+  const changed = vi.fn()
+  const host = consoleHost([session], changed)
+  await expect(host.start()).rejects.toThrow('invalid IPC event')
+  expect(changed.mock.calls).toEqual([[null]])
+  await host.stop()
+})
+
 it('acknowledges computer-use state only after the shell indicator settles', async () => {
   const project = projectWithHost(`
     process.send({ type: 'computer-use-state', requestId: 1, state: 'active' })
