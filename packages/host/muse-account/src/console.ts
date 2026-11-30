@@ -229,6 +229,15 @@ export class MuseConsoleClient {
   }
 
   /**
+   * Keep this account's newest asset card of one drama on the console, replacing the one before.
+   * @param body - The drama title and its assets with their versions, as the console's asset card page shows them.
+   * @returns Nothing; a refusal throws.
+   */
+  async putAssetCard(body: Record<string, unknown>): Promise<void> {
+    await this.call('asset-cards', body, '')
+  }
+
+  /**
    * Append one transcription release row to the console's append-only record. The same id with the same fields answers the
    * row already kept, so a retry is safe; the same id with other fields is refused as `conflict`.
    * @param row - The row as DS Bot's releases write it.

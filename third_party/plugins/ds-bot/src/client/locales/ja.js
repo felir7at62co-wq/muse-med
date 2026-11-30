@@ -1928,6 +1928,10 @@ export const JA = {
   "Exit full screen": "全画面表示を終了",
   "Card": "カード",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
+  "In 剧变": "剧変に保存済み",
+  "Saving to 剧变": "剧変に保存中",
+  "Not saved to 剧变": "剧変に保存できませんでした",
+  "No 剧变 project": "剧変のプロジェクトがありません",
   "Asset card": "アセットカード",
   "Characters": "キャラクター",
   "Scenes": "シーン",

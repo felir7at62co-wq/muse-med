@@ -19,6 +19,7 @@ import {groupsOf,rightsOf,factsReader,visibleRows,visibleLog,tagsOf} from './tas
 import {STAGES} from './tasks.mjs';
 import {filterOf} from './filters.mjs';
 import {listReleases,apiFilter} from './releases.mjs';
+import {assetCardsOf} from './asset-cards.mjs';
 
 const fail=(code,status)=>Object.assign(Error(code),{status});
 
@@ -152,6 +153,8 @@ export const answers={
  // The account's own release rows (all accounts' with `all=1`, for the owner and full administrators), oldest first;
  // `next` is the `since` of the following page. `POST` of the same route appends (api.mjs).
  releases:ctx=>listReleases(ctx.state,apiFilter(ctx.params,{account:ctx.me.id,manager:manages(ctx.scope)})),
+ // One drama's asset cards the account may see (`p` is the drama title), as the Host last sent them; `POST` keeps one (api.mjs).
+ 'asset-cards':ctx=>({cards:assetCardsOf(ctx.state,{project:String(ctx.params.get('p')??'').trim().slice(0,100),scope:ctx.scope})}),
  'records/csv'(ctx){
   // The export's own metadata, for `records.save`: how many rows and what window, never the rows themselves, which
   // reach the file the page's CSV route streams rather than a model.

@@ -15,7 +15,7 @@ import {dayStart} from './export.mjs';
  * that account (a change without one reaches the owner and full administrators only), `managers` topics reach the
  * owner and full administrators, `everyone` topics everyone signed in.
  */
-export const TOPICS=Object.freeze({requests:'account',generations:'account',quota:'account',org:'managers',scripts:'everyone',tasks:'everyone',jubian:'everyone',releases:'account',feedback:'account'});
+export const TOPICS=Object.freeze({requests:'account',generations:'account',quota:'account',org:'managers',scripts:'everyone',tasks:'everyone',jubian:'everyone',releases:'account',feedback:'account',assets:'account'});
 // Items named in one event at most; a burst touching more items says only the topic.
 const MAX_IDS=20;
 // Items one topic gathers between two sends; more in one window are dropped, the topic itself is still sent.
@@ -124,7 +124,7 @@ export function openStream(req,res,{bus,viewer,topics,since=null,headers={},hear
  * @returns {{check():void}} Watcher.
  */
 export function createWatcher({records,state,org,bus,now=Date.now,requestsWindowMs=31*60_000,jobsWindowMs=2*86_400_000}){
- let started=false,changeId=0,taskSeq=0,releaseSeq=0,orgAt=null,orgSign=null,requestsMark,jobsMark,jubianMark,days=new Map(),jobs=new Map();
+ let started=false,changeId=0,taskSeq=0,releaseSeq=0,assetRev=0,orgAt=null,orgSign=null,requestsMark,jobsMark,jubianMark,days=new Map(),jobs=new Map();
  // A table a store does not have yet (an older state database, an export before its first copy) reads as null.
  const value=(db,sql,...params)=>{try{return db.prepare(sql).get(...params)?.value??null;}catch{return null;}};
  const orgSignature=copy=>JSON.stringify([copy?.members??[],copy?.organization?.departments??[]]);
@@ -144,6 +144,10 @@ export function createWatcher({records,state,org,bus,now=Date.now,requestsWindow
   const release=Number(value(state,'SELECT coalesce(max(seq),0) value FROM releases')??0);
   if(started&&release>releaseSeq)for(const row of state.prepare('SELECT DISTINCT account FROM releases WHERE seq>? LIMIT 500').all(releaseSeq))bus.publish('releases',row.account);
   releaseSeq=Math.max(releaseSeq,release);
+  // Asset cards the Hosts sent, named by their accounts.
+  const asset=Number(value(state,'SELECT coalesce(max(rev),0) value FROM asset_cards')??0);
+  if(started&&asset>assetRev)for(const row of state.prepare('SELECT DISTINCT account FROM asset_cards WHERE rev>? LIMIT 500').all(assetRev))bus.publish('assets',row.account);
+  assetRev=Math.max(assetRev,asset);
  }
  function organization(){
   const copy=org.current(),at=copy?.at??null;

@@ -1928,6 +1928,10 @@ export const FR = {
   "Exit full screen": "Quitter le plein écran",
   "Card": "Carte",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
+  "In 剧变": "Enregistré dans 剧变",
+  "Saving to 剧变": "Enregistrement dans 剧变",
+  "Not saved to 剧变": "Non enregistré dans 剧变",
+  "No 剧变 project": "Aucun projet 剧变",
   "Asset card": "Carte des ressources",
   "Characters": "Personnages",
   "Scenes": "Décors",

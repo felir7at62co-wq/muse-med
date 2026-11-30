@@ -52,6 +52,7 @@ import { JubianImageRoutes, pinnedImageSelection } from './image.ts'
 import { resolveImageReferenceScanOptions } from './image-continuity.ts'
 import type { ImageRouteConfig } from './image.ts'
 import { ASSET_CATEGORIES, resolveAssetNameLimit, resolveNaming } from './naming.ts'
+import { ASSET_SYNC_SERVICE, jubianAssetSync } from './asset-sync.ts'
 import type { Naming } from './naming.ts'
 import { organizeMethod } from './organize.ts'
 import { modelMethod } from './model-settings.ts'
@@ -868,6 +869,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   })))
   const storedCredential = async () => (await ctx.credentials.resolve(credentialRef(JUBIAN_TOKEN_REF)))?.value ?? ''
   const client = configuredJubianClient(storedCredential, config, process.cwd())
+  // Muse's asset card puts the image a person chose into the drama's 剧变 asset library through this service; free, no card.
+  ctx.effect(() => ctx.provide(ASSET_SYNC_SERVICE, jubianAssetSync({ client, ledger, scan: assetRegistrationScan,
+    ...(assetNameLimit === undefined ? {} : { nameLimit: assetNameLimit }) })), 'tool-jubian: asset sync for the asset card')
   await mountVideoRecovery(ctx, recovery, { ledger,
     settingsPath: join(home, 'jubian', 'video-recovery.json'),
     clientForProject: directory => configuredJubianClient(storedCredential, config, directory),

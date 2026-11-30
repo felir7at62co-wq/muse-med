@@ -520,7 +520,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         // The asset card serves its pictures and the person's choice of version through routes of the connection.
         if (config.assetCard) {
           scope.inject(['connection', 'sessionPersistence'], (cards) => {
-            mountMuseAssetCard(cards, generated.images, { pollMs: config.generationPollMs, followMs: config.assetCardFollowMs })
+            // With the console tools, each card change is shown on the web console's asset card page too.
+            const web = config.consoleTools ? new MuseConsoleClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
+              consolePath: config.adminConsolePath, requestTimeoutMs: config.adminRequestTimeoutMs }) : undefined
+            if (web !== undefined) cards.effect(() => () => { web.dispose() }, 'muse-account: stop asset card posts')
+            mountMuseAssetCard(cards, generated.images, { pollMs: config.generationPollMs, followMs: config.assetCardFollowMs,
+              ...(web === undefined ? {} : { publish: async (card) => { await web.putAssetCard(card) } }) })
           })
         }
       }).await()

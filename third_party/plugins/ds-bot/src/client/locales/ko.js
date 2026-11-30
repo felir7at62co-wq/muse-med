@@ -1960,6 +1960,10 @@ export const KO = {
   "Exit full screen": "전체 화면 종료",
   "Card": "카드",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
+  "In 剧变": "剧变에 저장됨",
+  "Saving to 剧变": "剧变에 저장 중",
+  "Not saved to 剧变": "剧变에 저장하지 못함",
+  "No 剧变 project": "연결된 剧变 프로젝트 없음",
   "Asset card": "에셋 카드",
   "Characters": "캐릭터",
   "Scenes": "장면",

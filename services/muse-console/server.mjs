@@ -47,7 +47,7 @@ import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
 import {listProjects,projectDetail,assetPreviews} from './projects.mjs';
-import {projectsBody,projectBody,assetsBody,projectAssetsBody,charactersBody} from './pages/projects.mjs';
+import {projectsBody,projectBody,assetsBody,projectAssetsBody,charactersBody,projectHref} from './pages/projects.mjs';
 import {jubianConnected,jubianCopiedAt,jubianPeople,jubianProjects,jubianProject} from './jubian.mjs';
 import {jubianProjectsBody,jubianProjectBody,projectTabs} from './pages/jubian.mjs';
 import {createCharacterSource,CHARACTER_PREFIXES} from './characters.mjs';
@@ -60,6 +60,8 @@ import {createDownloadSource} from './download.mjs';
 import {createLiveBus,createWatcher,openStream,regionsOf,createFragmentCache,TOPICS} from './live.mjs';
 import {releasesSchema} from './releases.mjs';
 import {releasesBody,RELEASES_CSS} from './pages/releases.mjs';
+import {assetCardsSchema,assetCardsOf} from './asset-cards.mjs';
+import {assetCardsBody} from './pages/asset-cards.mjs';
 
 const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
@@ -91,7 +93,7 @@ const downloadFile=(root,requested)=>{
 };
 const status=(code,http)=>Object.assign(Error(code),{status:http});
 /** Schemas of the state database. */
-export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema];
+export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema,assetCardsSchema];
 
 /**
  * Who is asking and what they may see.
@@ -432,7 +434,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
  const costWord=ctx=>manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费';
  // Pictures come from the storage host the gateway signs for, so these pages allow https images.
- const picturePage=(res,ctx,{active,title,body})=>send(res,200,layout({banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png'}),undefined,
+ const picturePage=(res,ctx,{active,title,body,live=false})=>send(res,200,layout({banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',...live?{script:base+'/assets/live.js?v='+LIVE_VERSION}:{}}),undefined,
   {'content-security-policy':HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:")});
 
  // ---- 额度 ----
@@ -901,6 +903,17 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const pictures=group?project.images[group].map(item=>item.ref):[],strips=(showAll?project.episodes:project.episodes.slice(0,12)).flatMap(entry=>entry.refs);
     const [thumbs,fulls]=await Promise.all([signed(ctx,[...pictures,...strips],'thumb'),signed(ctx,pictures,'full')]);
     picturePage(res,ctx,{active:'projects',title:project.name,body:projectBody({base,project,kind,thumbs,fulls,costWord:costWord(ctx),nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,showAll})});return;
+   }
+   if(path==='/asset-card'){
+    // Each person's asset card of one drama, as their Muse last sent it; pictures are signed for this viewer.
+    const project=(params.get('p')??'').trim().slice(0,100);
+    if(!project)throw status('not_found',404);
+    const cards=assetCardsOf(state,{project,scope:ctx.scope});
+    const refs=cards.flatMap(card=>card.items.flatMap(item=>{const made=item.versions.filter(v=>v.state==='done'&&v.ref);const shown=made.find(v=>v.n===item.picked)??made.at(-1);return shown?[shown.ref]:[];}));
+    const [thumbs,fulls]=await Promise.all([signed(ctx,refs,'thumb'),signed(ctx,refs,'full')]);
+    const body=()=>assetCardsBody({base,project,cards,thumbs,fulls,nameOf:ctx.names.nameOf,projectHref:(name,view)=>projectHref(base,name,view)});
+    if(params.has('part')){answerParts(res,ctx,url,body);return;}
+    picturePage(res,ctx,{active:'assets',title:project+' · 资产卡',body:body(),live:true});return;
    }
    if(path==='/assets'&&params.get('tab')==='refs'&&sources.characters){
     const collection=Object.hasOwn(CHARACTER_PREFIXES,params.get('c')??'')?params.get('c'):'ancient',size=24,from=/^\d{1,6}$/.test(params.get('from')??'')?Number(params.get('from')):0;

@@ -1960,6 +1960,10 @@ export const ES = {
   "Exit full screen": "Salir de pantalla completa",
   "Card": "Tarjeta",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
+  "In 剧变": "Guardado en 剧变",
+  "Saving to 剧变": "Guardando en 剧变",
+  "Not saved to 剧变": "No se guardó en 剧变",
+  "No 剧变 project": "Sin proyecto de 剧变",
   "Asset card": "Tarjeta de recursos",
   "Characters": "Personajes",
   "Scenes": "Escenas",

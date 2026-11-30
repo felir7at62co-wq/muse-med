@@ -515,6 +515,10 @@ pin the gpt-image-2 row (short-drama settings page, else imagePlatformId / image
 
 配置这份授权数据库后，工具行会拒绝其他所有写操作。目录与项目查询、明确列出的资产及任务读取和预算读取仍可使用；只有精确的托管上传及其一次托管 `image_generate` 可以写入。确认出演、普通登记或上传、资产整理、分镜／模型／认领写入、批量生图、高清转换、重试和模型发起的媒体下载都会在访问提供方或写本地文件前被拒绝。
 
+### 资产卡的素材同步服务
+
+插件加载后，Host 服务 `jubianAssetSync`（`src/asset-sync.ts`）让别的 Host 插件把本地短剧项目里的一张图片放进这部剧的剧变素材库；`@deepseek-ai/dsh-muse-account` 里 Muse 的资产卡用它存用户选定的版本。`upload` 从项目的 `project_config.json` 读 `jubian_script_id`，没有时回答 `no-project`，拒绝项目外的文件，并按 `jubian_asset` `upload_reference` 完全相同的方式把图片作为参考图上传（免费；尺寸对齐被拒时以 `refused` 带回提示）。`register` 把上传地址按资产类型 1（角色）、2（场景）或 3（道具）登记，走与 `jubian_asset` `register` 相同的账本、幂等 key、回执和回读，并执行 `assetNameMaxChars`。两步都不生成内容、不花钱，所以都不询问；剧变没有海报类型，海报不提供。
+
 ### 安全写入：幂等与账本
 
 付费提交和显式资产库写入要求非空的 `idempotency_key`；`image_generate_batch` 要求每一项提供，不使用顶层键。免费原生准备会派生稳定的预览指纹，以 `idempotencyKey` 返回供之后提交。任何操作都不会在结果未知后另造重试 key，以免绕过第一次尝试的记录。
@@ -666,6 +670,7 @@ Host 对 `dsh-tools`、`dsh-credentials`、`dsh-jubian` 和 `dsh-jubian-api` 的
 | [`src/native.ts`](src/native.ts) | 分镜原生流程：分页双快照、唯一一次 `PUT`、任务认领，以及 preview 的原子写入 |
 | [`src/storyboard-edit.ts`](src/storyboard-edit.ts) | 已有卡片的冻结编辑、选材诊断与免费保存回读核验 |
 | [`src/reference.ts`](src/reference.ts) | 本地参考图上传：读文件、可选的 `ffmpeg` 重编码、读取前端 bundle，以及带签名的对象 `PUT` |
+| [`src/asset-sync.ts`](src/asset-sync.ts) | Host 服务 `jubianAssetSync`：把项目里的一张图片作为参考图上传，并登记为 `project_config.json` 所写项目的角色、场景或道具 |
 | [`src/token.ts`](src/token.ts) | `jubianToken` Remote 命名空间：只围绕那一个凭据引用，由 `apply` 与工具一起挂载 |
 | [`src/image.ts`](src/image.ts) | 计费生图通道的锁定——`drama` 设置段压过本行 config，逐次调用解析——以及只读的 `jubianImage` Remote 命名空间，用来列出人可以锁定的那些行 |
 | [`src/character-reference-qa-authorization.ts`](src/character-reference-qa-authorization.ts) | 隔离 QA 的 Host 私有只追加 SQLite 授权，以及一次上传、一次生图状态机 |

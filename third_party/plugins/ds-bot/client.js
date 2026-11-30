@@ -2058,6 +2058,10 @@ var JA = {
   "Exit full screen": "全画面表示を終了",
   "Card": "カード",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
+  "In 剧变": "剧変に保存済み",
+  "Saving to 剧变": "剧変に保存中",
+  "Not saved to 剧变": "剧変に保存できませんでした",
+  "No 剧变 project": "剧変のプロジェクトがありません",
   "Asset card": "アセットカード",
   "Characters": "キャラクター",
   "Scenes": "シーン",
@@ -5013,6 +5017,10 @@ var KO = {
   "Exit full screen": "전체 화면 종료",
   "Card": "카드",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
+  "In 剧变": "剧变에 저장됨",
+  "Saving to 剧变": "剧变에 저장 중",
+  "Not saved to 剧变": "剧变에 저장하지 못함",
+  "No 剧变 project": "연결된 剧变 프로젝트 없음",
   "Asset card": "에셋 카드",
   "Characters": "캐릭터",
   "Scenes": "장면",
@@ -7969,6 +7977,10 @@ var ES = {
   "Exit full screen": "Salir de pantalla completa",
   "Card": "Tarjeta",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
+  "In 剧变": "Guardado en 剧变",
+  "Saving to 剧变": "Guardando en 剧变",
+  "Not saved to 剧变": "No se guardó en 剧变",
+  "No 剧变 project": "Sin proyecto de 剧变",
   "Asset card": "Tarjeta de recursos",
   "Characters": "Personajes",
   "Scenes": "Escenas",
@@ -10884,6 +10896,10 @@ var FR = {
   "Exit full screen": "Quitter le plein écran",
   "Card": "Carte",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
+  "In 剧变": "Enregistré dans 剧变",
+  "Saving to 剧变": "Enregistrement dans 剧变",
+  "Not saved to 剧变": "Non enregistré dans 剧变",
+  "No 剧变 project": "Aucun projet 剧变",
   "Asset card": "Carte des ressources",
   "Characters": "Personnages",
   "Scenes": "Décors",
@@ -13839,6 +13855,10 @@ var DE = {
   "Exit full screen": "Vollbild beenden",
   "Card": "Karte",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
+  "In 剧变": "In 剧变 gespeichert",
+  "Saving to 剧变": "Wird in 剧变 gespeichert",
+  "Not saved to 剧变": "Nicht in 剧变 gespeichert",
+  "No 剧变 project": "Kein 剧变-Projekt",
   "Asset card": "Asset-Karte",
   "Characters": "Figuren",
   "Scenes": "Szenen",
@@ -16702,6 +16722,10 @@ var ZH = {
   "Exit full screen": "退出全屏",
   "Card": "卡片",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
+  "In 剧变": "已存剧变",
+  "Saving to 剧变": "正在存剧变",
+  "Not saved to 剧变": "没存进剧变",
+  "No 剧变 project": "没关联剧变项目",
   "Asset card": "资产卡",
   "Characters": "角色",
   "Scenes": "场景",
@@ -57894,6 +57918,14 @@ var post2 = async (path2, body) => {
   const answer = await response.json().catch(() => ({}));
   return response.ok ? answer : { ...answer, error: answer.error ?? `${response.status}` };
 };
+function jubianMark(item, version) {
+  const jubian = version?.jubian;
+  if (item.category === "poster" || jubian === void 0) return null;
+  if (jubian.state === "done") return (0, import_react85.createElement)("span", { className: "bt-ac-jb ok", title: jubian.asset_id ? `ID ${jubian.asset_id}` : void 0 }, t("In 剧变"));
+  if (jubian.state === "syncing") return (0, import_react85.createElement)("span", { className: "bt-ac-jb" }, t("Saving to 剧变"));
+  if (jubian.state === "no-project") return (0, import_react85.createElement)("span", { className: "bt-ac-jb" }, t("No 剧变 project"));
+  return (0, import_react85.createElement)("span", { className: "bt-ac-jb bad", title: jubian.reason ?? "" }, t("Not saved to 剧变"));
+}
 function AssetCard({ block, hold, assetSession, assetSend, inputActions }) {
   const meta = block?.meta;
   const project = meta?.kind === ASSET_TOOL && typeof meta.project === "string" ? meta.project : void 0;
@@ -58060,6 +58092,7 @@ function AssetCard({ block, hold, assetSession, assetSend, inputActions }) {
         (0, import_react85.createElement)("img", { src: image(each.file), alt: "", draggable: false }),
         money(each.cost_fen ?? each.quote_fen) === null ? null : (0, import_react85.createElement)("span", { className: "bt-ac-num" }, money(each.cost_fen ?? each.quote_fen))
       ))),
+      jubianMark(shown, version),
       (0, import_react85.createElement)("span", { className: "bt-ac-sp" }),
       (0, import_react85.createElement)("button", { type: "button", className: "bt-ac-btn", onClick: () => quote(shown), disabled: inputActions?.insertQuote === void 0 }, (0, import_react85.createElement)(QuoteIcon), (0, import_react85.createElement)("span", { className: "bt-ac-lbl" }, t("Quote"))),
       (0, import_react85.createElement)(
@@ -58134,6 +58167,9 @@ var ASSET_CARD_CSS = `
 .bt-ac-vers button img{width:100%;height:100%;object-fit:cover;display:block}
 .bt-ac-vers button.on{box-shadow:0 0 0 2px var(--bt-accent)}
 .bt-ac-vers button span{position:absolute;left:0;right:0;bottom:0;font-size:9px;line-height:12px;color:var(--bt-asset-ink);background:var(--bt-asset-scrim);text-align:center}
+.bt-ac-jb{font-size:12px;color:var(--bt-ink-3);white-space:nowrap}
+.bt-ac-jb.ok{color:var(--bt-green)}
+.bt-ac-jb.bad{color:var(--bt-danger)}
 .bt-ac-note{padding:0 16px 10px;font-size:12px;color:var(--bt-ink-3)}
 .bt-card-block .bt-ac-head{padding-right:48px}
 .bt-card-block.full .bt-ac{height:100%;display:flex;flex-direction:column}

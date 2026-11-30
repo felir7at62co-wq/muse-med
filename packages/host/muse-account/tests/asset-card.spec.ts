@@ -18,7 +18,7 @@ import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import SubprocessLocal from '@deepseek-ai/dsh-subprocess-local'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { afterEach, expect, it, vi } from 'vitest'
-import { assetCardFrom, assetStem, mountMuseAssetCard, type AssetCard } from '../src/asset-card.ts'
+import { assetCardFrom, assetStem, mountMuseAssetCard, type AssetCard, type AssetSyncService } from '../src/asset-card.ts'
 import { mountMuseGenerationTools, MuseGenerationUploads } from '../src/generation-tools.ts'
 import type { MuseGenerationClient } from '../src/generation.ts'
 import type { MuseGenerationJob, MuseGenerationJobId, MuseGenerationRef, MuseGenerationRequestId } from '../src/generation-types.ts'
@@ -34,7 +34,7 @@ const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000
 const job = (id: string, state: MuseGenerationJob['state'], extra: Partial<MuseGenerationJob> = {}): MuseGenerationJob =>
   ({ job_id: brandString<MuseGenerationJobId>(id), kind: 'image', state, outputs: state === 'done' ? [{ ref: brandString<MuseGenerationRef>(`ref-${id}`), type: 'image' }] : [], ...extra })
 
-async function fixture(answer: 'yes' | 'no' = 'yes') {
+async function fixture(answer: 'yes' | 'no' = 'yes', sync?: AssetSyncService, publish?: (card: Record<string, unknown>) => Promise<void>) {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'muse-asset-card-'))); roots.push(cwd)
   const project = join(cwd, 'drama')
   await mkdir(project)
@@ -44,6 +44,7 @@ async function fixture(answer: 'yes' | 'no' = 'yes') {
   await ctx.plugin(SandboxPolicy, { mode: 'workspace-write', workspaceRoot: cwd })
   const confirm = vi.fn(async (_request: { readonly fen?: number | undefined }) => (answer === 'yes' ? { go: true as const, asked: false } : { go: false as const, reason: '主人没同意' }))
   ctx.provide('museSpend', { confirm })
+  if (sync !== undefined) ctx.provide('jubianAssetSync', sync)
   const routes = new Map<string, ConnectionFetchRoute>()
   ctx.provide('connection', { fetch: { register: (route: ConnectionFetchRoute) => { routes.set(route.path, route); return async () => { routes.delete(route.path) } } } })
   const sessionId = `asset-${randomUUID()}`
@@ -70,7 +71,7 @@ async function fixture(answer: 'yes' | 'no' = 'yes') {
     const { images } = mountMuseGenerationTools(scope, client, new MuseGenerationUploads(client), { imageModel: 'muse-image', imageWaitMs: 0, pollMs: 10,
       maxItems: 3, concurrency: 2, directory: 'source/media/generated', maxDownloadBytes: 1_048_576, downloadTimeoutMs: 20_000, ffmpegPath: 'ffmpeg',
       ffprobePath: 'ffprobe', commandTimeoutMs: 50_000, graceMs: 1000, maxOutputBytes: 65_536, videoGeneration: false })
-    mountMuseAssetCard(scope, images, { pollMs: 10, followMs: 60_000 })
+    mountMuseAssetCard(scope, images, { pollMs: 10, followMs: 60_000, ...(publish === undefined ? {} : { publish }) })
   } })
   const driver = await mountAgentLoopTestHarness(ctx)
   const agent = await driver.create(SessionId(sessionId), {}, { cwd })
@@ -201,4 +202,86 @@ it('removes its tools and routes when unloaded', async () => {
   await f.fiber.dispose()
   expect(f.routes.size).toBe(0)
   expect(f.ctx.tools.schemas().map(row => row.name)).not.toContain('muse_asset_card')
+})
+
+function fakeSync() {
+  return {
+    upload: vi.fn<AssetSyncService['upload']>(async request => ({ state: 'uploaded' as const, url: `https://media.example/${encodeURIComponent(request.file)}` })),
+    register: vi.fn<AssetSyncService['register']>(async request => ({ status: 'verified', scriptId: 2708, assetId: `ja-${request.name}` })),
+  }
+}
+
+it('puts the version in use of characters, scenes and props into 剧变, and the next one the person picks', async () => {
+  const sync = fakeSync()
+  const f = await fixture('yes', sync)
+  await f.call('muse_asset_card', LIST)
+  await f.call('muse_asset_generate', { project: 'drama', request_id: 'asset-k1' })
+  f.jobs.set('job-1', job('job-1', 'done'))
+  f.jobs.set('job-3', job('job-3', 'done'))
+  f.jobs.set('job-2', job('job-2', 'failed'))
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.state === 'done')
+  const first = (await f.card()).items[0]?.versions[0]
+  expect(first).toMatchObject({ ref: 'ref-job-1', jubian: { state: 'done', status: 'verified', script_id: 2708, asset_id: 'ja-陈山-v1' } })
+  expect(sync.upload).toHaveBeenCalledWith(expect.objectContaining({ projectDir: f.project, file: 'assets/角色/陈山-v1.png' }))
+  expect(sync.register.mock.calls[0]?.[0]).toMatchObject({ kind: 'character', name: '陈山-v1' })
+  expect(sync.register.mock.calls[0]?.[0].key).toMatch(/^muse-asset-[0-9a-f]{32}$/)
+  // Posters have no place in 剧变.
+  expect((await f.card()).items[2]?.versions[0]).toMatchObject({ state: 'done' })
+  expect((await f.card()).items[2]?.versions[0]?.jubian).toBeUndefined()
+  expect(sync.upload).toHaveBeenCalledTimes(1)
+
+  await f.call('muse_asset_generate', { project: 'drama', ids: ['a1'], request_id: 'asset-k2' })
+  f.jobs.set('job-4', job('job-4', 'done'))
+  await f.until(async () => (await f.card()).items[0]?.versions[1]?.state === 'done')
+  expect((await f.card()).items[0]?.versions[1]?.jubian).toBeUndefined()
+  expect((await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: 2 } })).status).toBe(200)
+  await f.until(async () => (await f.card()).items[0]?.versions[1]?.jubian?.state === 'done')
+  expect(sync.register).toHaveBeenLastCalledWith(expect.objectContaining({ name: '陈山-v2' }))
+  expect(await f.call('muse_asset_card', { project: 'drama' })).toMatchObject({ items: [{ id: 'a1', jubian_asset_id: 'ja-陈山-v2' }, {}, {}] })
+})
+
+it('keeps the uploaded image after a failed registration and registers it again under the same key when picked again', async () => {
+  const sync = fakeSync()
+  sync.register.mockRejectedValueOnce(new Error('剧变暂时连不上'))
+  const f = await fixture('yes', sync)
+  await f.call('muse_asset_card', { ...LIST, items: [LIST.items[0]] })
+  await f.call('muse_asset_generate', { project: 'drama', request_id: 'asset-k1' })
+  f.jobs.set('job-1', job('job-1', 'done'))
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.state === 'failed')
+  const failed = (await f.card()).items[0]?.versions[0]?.jubian
+  expect(failed).toMatchObject({ state: 'failed', reason: '剧变暂时连不上' })
+  expect(failed?.url).toMatch(/^https:\/\//)
+  // Reading the card does not retry a failure; picking the version does.
+  await f.card()
+  expect(sync.register).toHaveBeenCalledTimes(1)
+  await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: 1 } })
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.state === 'done')
+  expect(sync.upload).toHaveBeenCalledTimes(1)
+  expect(sync.register.mock.calls[1]?.[0]).toEqual(sync.register.mock.calls[0]?.[0])
+})
+
+it('says when the project names no 剧变 project', async () => {
+  const sync = fakeSync()
+  sync.upload.mockResolvedValue({ state: 'no-project' })
+  const f = await fixture('yes', sync)
+  await f.call('muse_asset_card', { ...LIST, items: [LIST.items[1]] })
+  await f.call('muse_asset_generate', { project: 'drama', request_id: 'asset-k1' })
+  f.jobs.set('job-1', job('job-1', 'done'))
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.state === 'no-project')
+  expect(sync.register).not.toHaveBeenCalled()
+})
+
+it('shows each change on the web console with names, states, costs and result references, never prompts, paths or job IDs', async () => {
+  const posts: Array<Record<string, unknown>> = []
+  const f = await fixture('yes', undefined, async (card) => { posts.push(card) })
+  await f.call('muse_asset_card', LIST)
+  await f.until(async () => posts.length > 0)
+  expect(posts.at(-1)).toMatchObject({ project: '春山回眸见仙君', items: [{ id: 'a1', category: 'character', name: '陈山', ratio: '16:9', quote_fen: 60, versions: [] }, {}, { ratio: '9:16' }] })
+  await f.call('muse_asset_generate', { project: 'drama', request_id: 'asset-k1' })
+  f.jobs.set('job-1', job('job-1', 'done', { cost: { fen: 55, state: 'exact' } }))
+  await f.until(async () => JSON.stringify(posts.at(-1)).includes('ref-job-1'))
+  const last = posts.at(-1)
+  expect(last).toMatchObject({ items: [{ picked: 1, versions: [{ n: 1, state: 'done', cost_fen: 55, ref: 'ref-job-1' }] }, {}, {}] })
+  const text = JSON.stringify(posts)
+  for (const hidden of ['prompt', 'job_id', 'request_id', 'file', 'assets/']) expect(text).not.toContain(hidden)
 })

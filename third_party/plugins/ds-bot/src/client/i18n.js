@@ -1878,6 +1878,10 @@ const ZH = {
   "Exit full screen": "退出全屏",
   "Card": "卡片",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
+  "In 剧变": "已存剧变",
+  "Saving to 剧变": "正在存剧变",
+  "Not saved to 剧变": "没存进剧变",
+  "No 剧变 project": "没关联剧变项目",
   "Asset card": "资产卡",
   "Characters": "角色",
   "Scenes": "场景",
