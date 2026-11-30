@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { MuseMarketLocal } from '../src/local.ts'
@@ -76,6 +76,43 @@ describe('explicit activation storage', () => {
     expect(committed).toBe(true)
     await value.local.setDefault({ skillName: 'fixture-skill', expected: value.first.release.id, target: value.second.release.id })
     expect(selected[0]?.release.id).toBe(value.first.release.id)
+  })
+
+  // Feedback c14d4fcd: subagents dispatched together each bind the defaults as they start; verifying them under the
+  // writer lock made the later ones wait past the lock's 2 s and stop before their first model request.
+  it('lets Sessions that start together capture the defaults without waiting on each other\'s verification', async () => {
+    const value = await fixture(); await value.local.initializeActivation()
+    await value.local.setDefault({ skillName: 'fixture-skill', expected: null, target: value.first.release.id })
+    const verify = value.local.verify.bind(value.local)
+    const slow = vi.spyOn(value.local, 'verify').mockImplementation(async (release) => {
+      await new Promise(resolve => setTimeout(resolve, 700))
+      return await verify(release)
+    })
+    const commits: string[][] = []
+    const captured = await Promise.all(Array.from({ length: 5 }, () => value.local.captureDefaults((entries) => {
+      commits.push(entries.map(entry => entry.release.id))
+    })))
+    expect(captured.map(entries => entries.map(entry => entry.release.id))).toEqual(Array(5).fill([value.first.release.id]))
+    expect(commits).toEqual(Array(5).fill([value.first.release.id]))
+    expect(slow).toHaveBeenCalledTimes(1)
+  })
+
+  it('captures again when a default changes while the earlier defaults are being verified', async () => {
+    const value = await fixture(); await value.local.initializeActivation()
+    await value.local.setDefault({ skillName: 'fixture-skill', expected: null, target: value.first.release.id })
+    const verify = value.local.verify.bind(value.local)
+    let switched = false
+    vi.spyOn(value.local, 'verify').mockImplementation(async (release) => {
+      if (!switched) {
+        switched = true
+        await value.local.setDefault({ skillName: 'fixture-skill', expected: value.first.release.id, target: value.second.release.id })
+      }
+      return await verify(release)
+    })
+    const commits: string[][] = []
+    const captured = await value.local.captureDefaults((entries) => { commits.push(entries.map(entry => entry.release.id)) })
+    expect(captured.map(entry => entry.release.id)).toEqual([value.second.release.id])
+    expect(commits).toEqual([[value.second.release.id]])
   })
 
   it('refuses a missing durable default before committing a Session selection', async () => {

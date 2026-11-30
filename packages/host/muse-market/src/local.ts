@@ -57,6 +57,9 @@ interface LocalStateV2 {
 }
 type LocalState = LocalStateV1 | LocalStateV2
 
+// Captures tried while the defaults keep changing under them; each attempt sees a newer revision.
+const CAPTURE_ATTEMPTS = 3
+
 function defaultInstallation(installations: readonly MuseMarketInstallation[], id: unknown): MuseMarketInstallation {
   const item = installations.find(row => row.release.id === id)
   if (item === undefined) throw new MarketError('invalid-ledger')
@@ -74,6 +77,7 @@ export interface MarketLocalConfig {
 /** Retains verified packages independently of any execution or Skill activation. */
 export class MuseMarketLocal {
   private readonly ledger: string
+  private readonly verifying = new Map<MarketReleaseId, Promise<Buffer>>()
   constructor(private readonly config: MarketLocalConfig) {
     if (!isAbsolute(config.root)) throw new MarketError('invalid-storage')
     this.ledger = join(config.root, 'installations.json')
@@ -201,23 +205,57 @@ export class MuseMarketLocal {
     })
   }
 
-  /** Capture verified defaults and commit their Session selection while holding the publication lock.
+  /** Capture verified defaults and commit their Session selection under the publication lock.
+   * Verification reads every default's archive and extracted files, so it runs before the lock is taken: the lock
+   * then covers only re-reading the ledger and the commit, which happens only while the defaults are still the ones
+   * verified (feedback c14d4fcd: Sessions started together waited on each other's verification past the lock wait).
+   * A default cannot be removed, and changing one advances the activation revision, so an unchanged revision means
+   * the verified releases are still the committed defaults.
    * @param commit - Owner's synchronous Session append over the captured complete set.
    * @returns The captured immutable release facts.
    */
   async captureDefaults(commit?: (entries: readonly MuseMarketBindingEntry[]) => void): Promise<readonly MuseMarketBindingEntry[]> {
-    return await withFileLock(this.ledger, async () => {
-      const state = this.activation(await this.state()), entries: MuseMarketBindingEntry[] = []
-      for (const [name, id] of Object.entries(state.defaults)) {
-        const item = defaultInstallation(state.installations, id)
-        const parsed = readMarketPackage(await this.verify(item.release), this.config.limits)
-        const skill = marketSkill(new TextDecoder('utf-8', { fatal: true }).decode(parsed.skillInstructions), name)
-        entries.push({ release: item.release, skill: { name, description: skill.description, invocation: skill.invocation,
-          ...(skill.whenToUse === undefined ? {} : { whenToUse: skill.whenToUse }) } })
+    for (let attempt = 1; ; attempt += 1) {
+      const observed = this.activation(await this.state())
+      let entries: MuseMarketBindingEntry[]
+      try {
+        entries = await this.defaultEntries(observed)
+      } catch (error) {
+        // A release replaced as a default meanwhile may be removed while it is read; only then is the read retried.
+        if (this.activation(await this.state()).activationRevision === observed.activationRevision) throw error
+        if (attempt === CAPTURE_ATTEMPTS) throw new MarketError('defaults-changing')
+        continue
       }
-      commit?.(entries)
-      return entries
-    })
+      const captured = await withFileLock(this.ledger, async () => {
+        if (this.activation(await this.state()).activationRevision !== observed.activationRevision) return undefined
+        commit?.(entries)
+        return entries
+      })
+      if (captured !== undefined) return captured
+      if (attempt === CAPTURE_ATTEMPTS) throw new MarketError('defaults-changing')
+    }
+  }
+
+  private async defaultEntries(state: LocalStateV2): Promise<MuseMarketBindingEntry[]> {
+    const entries: MuseMarketBindingEntry[] = []
+    for (const [name, id] of Object.entries(state.defaults)) {
+      const item = defaultInstallation(state.installations, id)
+      const parsed = readMarketPackage(await this.verifyShared(item.release), this.config.limits)
+      const skill = marketSkill(new TextDecoder('utf-8', { fatal: true }).decode(parsed.skillInstructions), name)
+      entries.push({ release: item.release, skill: { name, description: skill.description, invocation: skill.invocation,
+        ...(skill.whenToUse === undefined ? {} : { whenToUse: skill.whenToUse }) } })
+    }
+    return entries
+  }
+
+  // One verification per release at a time in this process: Sessions that start together share it.
+  private verifyShared(release: MarketRelease): Promise<Buffer> {
+    let pending = this.verifying.get(release.id)
+    if (pending === undefined) {
+      pending = this.verify(release).finally(() => { this.verifying.delete(release.id) })
+      this.verifying.set(release.id, pending)
+    }
+    return pending
   }
 
   private directory(id: MarketReleaseId): string { return join(this.config.root, 'packages', id) }
