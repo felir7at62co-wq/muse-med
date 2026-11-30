@@ -170,4 +170,5 @@ export function apply(ctx) {
     assert.equal(durable.filter(event => event.type === 'user/message' && isReply(event.data)).length, 1)
     assert.equal(agent.inbox.nextTurn.filter(isReply).length, 0)
   })
+  ctx.effect(() => ctx.provide('snapshotBrowserHandoffReady', true))
 }

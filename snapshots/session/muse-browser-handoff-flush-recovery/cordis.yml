@@ -10,6 +10,8 @@
   disabled: true
 - id: typert-loader
   disabled: true
+- id: headless-runner
+  inject: [headlessStartup, snapshotBrowserHandoffReady]
 - insert:
     - id: handoff-connection
       name: '@deepseek-ai/dsh-client-connection'
