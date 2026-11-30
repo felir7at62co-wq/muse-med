@@ -242,6 +242,34 @@ it.each(['prepare_video', 'generate'])('%s synchronizes an existing card without
   expect(writes[0]!.body!.storyboardMaterialList).toEqual([{ materialKey: '小红', assetId: 'a', sortOrder: 1 }])
 })
 
+it('keeps the model without asking in an unattended run and replans a duration conflict', async () => {
+  const f = await fixture()
+  const option = (await f.service.catalogue()).find(option => option.modelId === 'doubao-seedance-2-0-260128')!
+  const chosen = await f.service.select(f.agent, option.key, 0)
+  const ask = vi.fn()
+  f.ctx.provide('userQuestions', { ask })
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+  expect(await f.service.ask(f.agent, { method: 'duration_conflict', reason: '三张卡为25秒', duration_seconds: 25 }, new AbortController().signal))
+    .toEqual({ action: 'replan_packages', selection: chosen, paid_requests: 0, unattended: true })
+  expect(await f.service.ask(f.agent, { method: 'choose', reason: '换模型' }, new AbortController().signal))
+    .toEqual({ action: 'unchanged', selection: chosen, paid_requests: 0, unattended: true })
+  expect(ask).not.toHaveBeenCalled()
+  expect(f.service.selectionFor(f.agent.session)).toEqual(chosen)
+  expect(f.requests.every(request => request.method === 'GET')).toBe(true)
+})
+
+it.each([null, 'unattended', {}, { mode: null }, { mode: { unattended: false } }])('still asks a person when the coordinator is %j', async (coordinator) => {
+  const f = await fixture()
+  const option = (await f.service.catalogue()).find(option => option.modelId === 'doubao-seedance-2-0-260128')!
+  await f.service.select(f.agent, option.key, 0)
+  const ask = vi.fn(async () => ({ answers: [{ id: 'duration', selected: ['保留当前模型，重新拆包'] }] }))
+  f.ctx.provide('userQuestions', { ask })
+  f.ctx.provide('sessionCoordinator', coordinator)
+  expect(await f.service.ask(f.agent, { method: 'duration_conflict', reason: 'conflict', duration_seconds: 25 }, new AbortController().signal))
+    .toMatchObject({ action: 'replan_packages', paid_requests: 0 })
+  expect(ask).toHaveBeenCalledOnce()
+})
+
 it('can select a longer model after one batch conflict question and records the explicit answer', async () => {
   const f = await fixture()
   const options = await f.service.catalogue()
