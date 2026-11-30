@@ -12,7 +12,8 @@
 import {usageData,personData,recordsData,quotaData,generationsData,callsData,routeHealth} from './pagedata.mjs';
 import {manages} from './access.mjs';
 import {listScripts,scriptStats,getScript,getEpisodes,libraryFilters} from './scripts.mjs';
-import {tagsOf as scriptTagsOf,tagLog} from './script-origins.mjs';
+import {tagsOf as scriptTagsOf,choicesOf,tagLog} from './script-origins.mjs';
+import {candidatesOf,LINES} from './candidates.mjs';
 import {serviceStates} from './status.mjs';
 import {groupsOf,rightsOf,factsReader,visibleRows,visibleLog,tagsOf} from './taskdata.mjs';
 import {STAGES} from './tasks.mjs';
@@ -140,6 +141,12 @@ export const answers={
   return {entries:entries.map(entry=>({at:entry.at,who:entry.via==='system'?null:entry.actor,via:entry.via,task:entry.task,set:entry.set,note:entry.note,undone:entry.undone,batches:entry.batches,
    canUndo:entry.canUndo,changes:entry.changes.map(change=>({kind:change.kind,field:change.field,before:change.before,after:change.after}))}))};
  },
+ // 选题数据包: the newest candidate list on or before `day`, one line or all three; built at 08:30 Beijing (candidates.mjs).
+ 'tasks/candidates'(ctx){
+  const day=/^\d{4}-\d{2}-\d{2}$/.test(ctx.params.get('day')??'')?ctx.params.get('day'):undefined,line=Object.hasOwn(LINES,ctx.params.get('line')??'')?ctx.params.get('line'):undefined;
+  const list=candidatesOf(ctx.state,{day,line});
+  return {...list,lines:Object.fromEntries(Object.entries(list.lines).map(([id,rows])=>[id,rows.map(row=>({...row,taken:row.taken&&{...row.taken,name:ctx.names.nameOf(row.taken.by)}}))]))};
+ },
  // The account's own release rows (all accounts' with `all=1`, for the owner and full administrators), oldest first;
  // `next` is the `since` of the following page. `POST` of the same route appends (api.mjs).
  releases:ctx=>listReleases(ctx.state,apiFilter(ctx.params,{account:ctx.me.id,manager:manages(ctx.scope)})),
@@ -157,10 +164,12 @@ export const answers={
   const found=Number.isInteger(id)?getScript(ctx.state,id):null;
   if(!found)throw fail('not_found',404);
   const version=/^\d{1,6}$/.test(ctx.params.get('version')??'')?Number(ctx.params.get('version')):null;
-  const episodes=getEpisodes(ctx.state,id,version,Number(ctx.params.get('from')??0)||0,Math.min(Number(ctx.params.get('count')??20)||20,20));
+  const part=getEpisodes(ctx.state,id,version,Number(ctx.params.get('from')??0)||0,Math.min(Number(ctx.params.get('count')??20)||20,20));
+  // Each episode's Chinese characters (`han`), the count the production standards use, beside its whole length.
+  const episodes=part&&{...part,episodes:part.episodes.map(episode=>({...episode,han:(String(episode.content).match(/\p{Script=Han}/gu)??[]).length}))};
   const {script_key,source_ref,final_by,...script}=found.script;
   const {origin_json,...shown}=script;
   return {script:{...shown,claim:named(ctx,shown.claim)},versions:found.versions.map(({account,...version})=>version),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes,
-   tags:scriptTagsOf(ctx.state,found.script.id),tagLog:tagLog(ctx.state,found.script.id,{limit:20})};
+   tags:scriptTagsOf(ctx.state,found.script.id),choices:choicesOf(ctx.state,found.script.id),tagLog:tagLog(ctx.state,found.script.id,{limit:20})};
  },
 };

@@ -245,11 +245,16 @@ export const ASSET_CARD_CSS = `
 .bt-ac-vers button.on{box-shadow:0 0 0 2px var(--bt-accent)}
 .bt-ac-vers button span{position:absolute;left:0;right:0;bottom:0;font-size:9px;line-height:12px;color:var(--bt-asset-ink);background:var(--bt-asset-scrim);text-align:center}
 .bt-ac-note{padding:0 16px 10px;font-size:12px;color:var(--bt-ink-3)}
+.bt-card-block .bt-ac-head{padding-right:48px}
+.bt-card-block.full .bt-ac{height:100%;display:flex;flex-direction:column}
+.bt-card-block.full .bt-ac-wall{flex:1;max-height:none}
+.bt-card-block.full .bt-ac-grid{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
+.bt-card-block.full .bt-ac-posters .bt-ac-pic{height:260px}
 @container (max-width:440px){
   .bt-ac-head,.bt-ac-cats,.bt-ac-wall,.bt-ac-sel{padding-left:12px;padding-right:10px}
   .bt-ac-confirm{margin-left:12px;margin-right:10px}
-  .bt-ac-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-  .bt-ac-posters .bt-ac-pic{height:130px}
+  .bt-ac-grid,.bt-card-block.full .bt-ac-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .bt-ac-posters .bt-ac-pic,.bt-card-block.full .bt-ac-posters .bt-ac-pic{height:130px}
   .bt-ac-bar{width:64px}
   .bt-ac-sel .bt-ac-lbl{display:none}
 }

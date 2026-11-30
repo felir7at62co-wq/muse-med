@@ -2053,6 +2053,10 @@ var JA = {
   "Disable {name}? Their signed-in sessions will be revoked.": "{name} を停止しますか？サインイン中のセッションは無効になります。",
   "Enable {name}?": "{name} を有効にしますか？",
   "Loading members…": "メンバーを読み込み中…",
+  // Muse: cards that stand as their own block (bubble-cards.js).
+  "Full screen": "全画面表示",
+  "Exit full screen": "全画面表示を終了",
+  "Card": "カード",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
   "Asset card": "アセットカード",
   "Characters": "キャラクター",
@@ -5004,6 +5008,10 @@ var KO = {
   "Disable {name}? Their signed-in sessions will be revoked.": "{name} 계정을 비활성화할까요? 로그인된 세션이 모두 해제됩니다.",
   "Enable {name}?": "{name} 계정을 활성화할까요?",
   "Loading members…": "구성원을 불러오는 중…",
+  // Muse: cards that stand as their own block (bubble-cards.js).
+  "Full screen": "전체 화면",
+  "Exit full screen": "전체 화면 종료",
+  "Card": "카드",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
   "Asset card": "에셋 카드",
   "Characters": "캐릭터",
@@ -7956,6 +7964,10 @@ var ES = {
   "Disable {name}? Their signed-in sessions will be revoked.": "¿Desactivar a {name}? Se cerrarán sus sesiones iniciadas.",
   "Enable {name}?": "¿Activar a {name}?",
   "Loading members…": "Cargando miembros…",
+  // Muse: cards that stand as their own block (bubble-cards.js).
+  "Full screen": "Pantalla completa",
+  "Exit full screen": "Salir de pantalla completa",
+  "Card": "Tarjeta",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
   "Asset card": "Tarjeta de recursos",
   "Characters": "Personajes",
@@ -10867,6 +10879,10 @@ var FR = {
   "Disable {name}? Their signed-in sessions will be revoked.": "Désactiver {name} ? Ses sessions connectées seront révoquées.",
   "Enable {name}?": "Activer {name} ?",
   "Loading members…": "Chargement des membres…",
+  // Muse: cards that stand as their own block (bubble-cards.js).
+  "Full screen": "Plein écran",
+  "Exit full screen": "Quitter le plein écran",
+  "Card": "Carte",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
   "Asset card": "Carte des ressources",
   "Characters": "Personnages",
@@ -13818,6 +13834,10 @@ var DE = {
   "Disable {name}? Their signed-in sessions will be revoked.": "{name} deaktivieren? Die angemeldeten Sitzungen werden widerrufen.",
   "Enable {name}?": "{name} aktivieren?",
   "Loading members…": "Mitglieder werden geladen…",
+  // Muse: cards that stand as their own block (bubble-cards.js).
+  "Full screen": "Vollbild",
+  "Exit full screen": "Vollbild beenden",
+  "Card": "Karte",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
   "Asset card": "Asset-Karte",
   "Characters": "Figuren",
@@ -16677,6 +16697,10 @@ var ZH = {
   "Choose the 剪映 draft folder first: ask Muse to set it": "还没有设置剪映草稿文件夹，跟 Muse 说一声让它设置",
   "The file could not be opened: {reason}": "没能打开文件：{reason}",
   "The video of segment {name} could not be read, so the card cannot tell when it changes: {reason}": "有一段（{name}）的视频读不出来，卡片没法知道它什么时候变过：{reason}",
+  // Muse: cards that stand as their own block (bubble-cards.js).
+  "Full screen": "全屏",
+  "Exit full screen": "退出全屏",
+  "Card": "卡片",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
   "Asset card": "资产卡",
   "Characters": "角色",
@@ -37873,9 +37897,57 @@ function CardBox({ sessionId, callId, actions }) {
   }, [sessionId, callId]);
   return (0, import_react44.createElement)("div", { ref: box, className: "bt-card-box", "data-text-interaction-exclude": "" });
 }
+var FullIcon = ({ full: full2 }) => (0, import_react44.createElement)(
+  "svg",
+  { width: 15, height: 15, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
+  (0, import_react44.createElement)("path", { d: full2 ? "M8 3.5v4.5H3.5M12 3.5v4.5h4.5M8 16.5V12H3.5M12 16.5V12h4.5" : "M3.5 8V3.5H8M16.5 8V3.5H12M3.5 12v4.5H8M16.5 12v4.5H12" })
+);
+function CardBlock({ holder, children }) {
+  const box = (0, import_react44.useRef)(null);
+  const [full2, setFull] = (0, import_react44.useState)(false);
+  (0, import_react44.useLayoutEffect)(() => {
+    box.current?.append(holder);
+    return () => holder.remove();
+  }, [holder]);
+  (0, import_react44.useEffect)(() => {
+    if (!full2) return void 0;
+    const leave = (event) => {
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        event.preventDefault();
+        setFull(false);
+      }
+    };
+    document.addEventListener("keydown", leave);
+    document.body.setAttribute("data-bt-card-full", "");
+    return () => {
+      document.removeEventListener("keydown", leave);
+      document.body.removeAttribute("data-bt-card-full");
+    };
+  }, [full2]);
+  const label = full2 ? t("Exit full screen") : t("Full screen");
+  return (0, import_react44.createElement)(
+    "div",
+    { className: "bt-card-row" },
+    (0, import_react44.createElement)(
+      "div",
+      { className: `bt-card-block${full2 ? " full" : ""}`, "data-text-interaction-exclude": "", role: full2 ? "dialog" : void 0, "aria-modal": full2 ? true : void 0, "aria-label": full2 ? t("Card") : void 0 },
+      (0, import_react44.createElement)("button", { type: "button", className: "bt-card-full", onClick: () => setFull((value) => !value), "aria-label": label, title: label, "aria-pressed": full2 }, (0, import_react44.createElement)(FullIcon, { full: full2 })),
+      (0, import_react44.createElement)("div", { ref: box, className: "bt-card-block-body" }),
+      children(full2, setFull)
+    )
+  );
+}
 function CardCall({ call: call2, tool, place, sessionId, actions, useBubbleCards, renderSlot, empty }) {
   const { callId } = call2;
   const [holder] = (0, import_react44.useState)(() => document.createElement("div"));
+  if (actions.cardIsBlock?.(tool) === true) {
+    return (0, import_react44.createElement)(CardBlock, { holder }, (full2, setFull) => (0, import_react_dom7.createPortal)(renderSlot(CARD_SLOT, { callId, turn: place.turn, block: call2, hold: noHold, full: full2, setFull }, { entryKey: tool }), holder));
+  }
+  return (0, import_react44.createElement)(BubbleCard, { call: call2, tool, place, sessionId, actions, useBubbleCards, renderSlot, empty, holder });
+}
+var noHold = () => void 0;
+function BubbleCard({ call: call2, tool, place, sessionId, actions, useBubbleCards, renderSlot, empty, holder }) {
+  const { callId } = call2;
   const drawn2 = useBubbleCards((state) => state.calls[sessionId]?.[callId] !== void 0);
   const hosted = useBubbleCards((state) => hostOf2(place, state.words[sessionId]) !== void 0);
   const box = useBubbleCards((state) => state.boxes[sessionId]?.[callId] ?? null);
@@ -37908,6 +37980,15 @@ var CARD_CSS = `
 @media (max-width:640px){.bt-msg[data-cards]{width:100%}}
 body[data-bt-layout=flat] .bt-card-bubble{background:var(--bt-bubble);padding:10px 14px 14px;border-radius:18px}
 body[data-bt-layout=flat] .bt-msg[data-cards]{max-width:calc(var(--bt-flat-w) * 100%)}
+.bt-card-row{width:100%;padding:4px 0}
+.bt-card-block{position:relative;width:100%}
+.bt-card-full{position:absolute;top:8px;right:8px;z-index:2;display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:8px;background:var(--bt-glass-bg);color:var(--bt-ink-2);cursor:pointer;box-shadow:0 0 0 .5px var(--bt-glass-rim)}
+.bt-card-full:hover{color:var(--bt-ink);background:var(--bt-hover)}
+.bt-card-block.full{position:fixed;inset:0;width:auto;height:auto;box-sizing:border-box;z-index:900;display:flex;flex-direction:column;padding:12px;background:var(--bt-main);overflow:hidden}
+.bt-card-block.full .bt-card-full{top:20px;right:20px}
+.bt-card-block.full>.bt-card-block-body,.bt-card-block.full>.bt-card-block-body>div{flex:1;min-height:0;height:100%}
+.bt-card-block.full .bt-cut-frame{height:100%!important}
+body[data-bt-card-full]{overflow:hidden}
 `;
 
 // src/client/cells.js
@@ -58054,11 +58135,16 @@ var ASSET_CARD_CSS = `
 .bt-ac-vers button.on{box-shadow:0 0 0 2px var(--bt-accent)}
 .bt-ac-vers button span{position:absolute;left:0;right:0;bottom:0;font-size:9px;line-height:12px;color:var(--bt-asset-ink);background:var(--bt-asset-scrim);text-align:center}
 .bt-ac-note{padding:0 16px 10px;font-size:12px;color:var(--bt-ink-3)}
+.bt-card-block .bt-ac-head{padding-right:48px}
+.bt-card-block.full .bt-ac{height:100%;display:flex;flex-direction:column}
+.bt-card-block.full .bt-ac-wall{flex:1;max-height:none}
+.bt-card-block.full .bt-ac-grid{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
+.bt-card-block.full .bt-ac-posters .bt-ac-pic{height:260px}
 @container (max-width:440px){
   .bt-ac-head,.bt-ac-cats,.bt-ac-wall,.bt-ac-sel{padding-left:12px;padding-right:10px}
   .bt-ac-confirm{margin-left:12px;margin-right:10px}
-  .bt-ac-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-  .bt-ac-posters .bt-ac-pic{height:130px}
+  .bt-ac-grid,.bt-card-block.full .bt-ac-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .bt-ac-posters .bt-ac-pic,.bt-card-block.full .bt-ac-posters .bt-ac-pic{height:130px}
   .bt-ac-bar{width:64px}
   .bt-ac-sel .bt-ac-lbl{display:none}
 }
@@ -63081,6 +63167,7 @@ var ANNOTATION_CSS = `
 `;
 
 // src/client/index.js
+var BLOCK_CARD_TOOLS = /* @__PURE__ */ new Set([ASSET_TOOL]);
 var inject = ["sessions", "uiWorkspace", "uiConversation", "slots", "theme", "layout"];
 function apply(ctx) {
   ctx.effect(() => installLocale(ctx.get("locale")), "ds-bot: interface copy");
@@ -63785,6 +63872,7 @@ function apply(ctx) {
     });
   };
   actions.drawsCard = (tool) => (ctx.slots.entries?.(CARD_SLOT) ?? []).some((entry) => entry.options.key === tool);
+  actions.cardIsBlock = (tool) => BLOCK_CARD_TOOLS.has(tool);
   actions.hasDrawerSlot = (name) => (ctx.slots.entries?.(name) ?? []).length > 0;
   actions.backgroundJobs = () => ctx.get("jobs") ?? null;
   actions.speech = () => ctx.get("remote.speech") ?? void 0;

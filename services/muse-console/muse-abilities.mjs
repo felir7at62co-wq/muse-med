@@ -56,6 +56,8 @@ export const ROUTES={
  '/connectors/calls':{ability:'connectors.calls'},
  '/tasks':{ability:'tasks.list'},
  '/tasks/new':{ability:'tasks.create'},
+ '/tasks/candidates/start':{never:'候选开工是组长在页面上点的；Muse 要建行用 tasks.create，读候选用 tasks.candidates。'},
+ '/tasks/candidates/build':{never:'候选单每天 08:30 自动拼；重拼是管理员在页面上点的，Muse 不用。'},
  '/tasks/undo':{ability:'tasks.undo'},
  '/tasks/restore':{ability:'tasks.restore'},
  '/projects':{ability:'projects.list'},
@@ -90,6 +92,7 @@ export const ROUTES={
  '/api/systems':{ability:'server.status'},
  '/api/tasks':{ability:'tasks.list'},
  '/api/tasks/history':{ability:'tasks.history'},
+ '/api/tasks/candidates':{ability:'tasks.candidates'},
  '/api/usage':{ability:'usage.overview'},
  '/api/muse/abilities':{never:'这是 Muse 问「我能做什么」的那扇门本身。'},
  '/api/muse/prepare':{never:'这是 Muse 预演改动的门；每项改动能力写在上面。'},
@@ -199,6 +202,12 @@ export function abilitiesFor(reach){
   summary:'任务表的每一行：剧名、原作者、责任编辑、集数、出图出片数、组、周次、开始和交付日期、风格、版权、分镜表、'
    +'剧本、项目、交付、现在做到哪个阶段、第几版；还有组和成员、标签。',
   args:{}}));
+ add(twinRead('tasks/candidates',{name:'tasks.candidates',title:'任务表：候选',
+  summary:'选题数据包：每天 08:30（北京）拼好的三条线候选单。A 线自制剧：红果爆款选片的剧，带收藏、抖音话题播放和日增、下沉分、完结没有、'
+   +'是不是番茄 IP（confirmed 的去 B 线）、没过的条件、累计消耗；B 线番茄小说：书榜上的书，带字数、连载或完结、在读人数和日增；'
+   +'C 线换梗：剧本库里能当底子的正版和转写，带原剧累计消耗和热度，30 天内换过的不列。每行带剧本库有没有这部（`base`）、'
+   +'有没有人已经开工（`taken`）。`gaps` 写哪样数据今天没拿到（hits、books、spend、douyin、station），没拿到的那一栏是 null，不是 0。只读；开工由组长在页面上点。',
+  args:{day:'YYYY-MM-DD，这天或之前最近的一份；不填是最新的',line:'A、B、C 之一；不填三条都给'}}));
  add(twinRead('tasks/history',{name:'tasks.history',title:'任务表：改动记录',
   summary:'任务表的改动流水：谁在什么时候改了什么、改前改后是什么、有没有撤回、能不能撤回；每条带 `batches`，'
    +'`tasks.undo` 和 `tasks.restore` 就用它。可以只看某一行或只看标签。',
@@ -206,13 +215,16 @@ export function abilitiesFor(reach){
  if(reach.readsScripts===true){
   add({name:'scripts.list',kind:'read',title:'剧本库',asker:'account',
   summary:'剧本库的清单：书名、作者、集数、字数、状态（待转写、转写中、改编中、待查、已定稿、缺文件）、'
-   +'谁认领的（`claim`）、热度、最后改动；带整体统计。',
+   +'谁认领的（`claim`）、热度、最后改动、上线平台（`release`：hongguo 只上红果、all 全平台）、授权（`license`：none 未授权、pending 待授权、granted 已授权；没填是 null）；带整体统计。',
   args:{status:'final、transcribing、adapting、checking、missing',mine:'true 只看我交过版本的',
-   claimed:'true 只看我认领的',q:'书名或作者里的字',sort:'finished、heat、chars',cursor:'上一页的 next'},
+   claimed:'true 只看我认领的',q:'书名或作者里的字',sort:'finished、heat、chars',cursor:'上一页的 next',
+   release:'hongguo、all，或 unset 只看没填的',license:'none、pending、granted，或 unset 只看没填的',
+   genre:'题材标签的一个值，比如 都市',audience:'受众标签的一个值，比如 下沉熟龄',base:'true 只看能当底子的（剧壳、剧变正版和转写）',
+   kind:'做法：shell、jubian、transcribe、swap 等',tag:'任一类标签的一个值',platform:'平台，比如 hongguo'},
   run:async(ctx,args)=>await answers.scripts({...ctx,params:paramsOf({...args,claimed:args.claimed===true?'me':args.claimed})})});
   add(twinRead('script',{name:'scripts.read',title:'剧本：一本',
-  summary:'一本剧本的详情：作者、集数、状态、谁认领、谁定稿、各版本、上下集和来源，以及某一版的正文。'
-   +'正文一次最多 20 集，`from` 往后翻。',
+  summary:'一本剧本的详情：作者、集数、状态、谁认领、谁定稿、各版本、上下集和来源、上线平台和授权（`choices`），以及某一版的正文。'
+   +'正文一次最多 20 集，`from` 往后翻；每集带汉字数 `han`（不算标点，生产标准按它算）。',
   args:{id:'剧本编号，整数',version:'第几版；不填是当前版本',from:'从第几集开始，默认 0',count:'几集，最多 20'}}));
  }
  add({name:'generations.list',kind:'read',title:'出图和出片',asker:'account',

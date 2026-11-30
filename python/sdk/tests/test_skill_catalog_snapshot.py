@@ -12,6 +12,7 @@ from deepseek_harness import DeepSeekHarness
 ROOT = Path(__file__).resolve().parents[3]
 CLI = ROOT / 'apps' / 'cli' / 'lib' / 'bin.js'
 CASE = ROOT / 'snapshots' / 'session' / 'muse-skill-market-bounded-catalog'
+WITHOUT_OFFICE = Path(__file__).with_name('fixtures') / 'without-office-skills.cordis.yml'
 SESSION = 'sdk-skill-catalog-primary'
 
 
@@ -47,7 +48,7 @@ def test_skill_catalog_snapshot(tmp_path: Path) -> None:
     (scope / 'dsh-llm-replay').symlink_to(ROOT / 'packages' / 'test-support' / 'llm-replay', target_is_directory=True)
     with DeepSeekHarness(
         dsh_bin=str(CLI), dsh_home=str(tmp_path / 'home'), cwd=str(tmp_path), runtime_cwd=str(tmp_path),
-        profile='sdk', patches=(str(CASE / 'cordis.snapshot.yml'),),
+        profile='sdk', patches=(str(CASE / 'cordis.snapshot.yml'), str(WITHOUT_OFFICE)),
         provider='deepseek-official', model='deepseek-v4-flash',
         env={'DEEPSEEK_API_KEY': '', 'DSH_TELEMETRY_DISABLED': '1', 'DSH_EXAMPLE_MODE': 'lib',
              'DSH_SNAPSHOT': 'replay', 'DSH_SNAPSHOT_FILE': str(CASE / 'session.v4.jsonl')},

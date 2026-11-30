@@ -40,7 +40,8 @@ import {createAlerts,alertBanner,ALERT_CSS} from './alerts.mjs';
 import {placementOf,tree,ROLE_ORDER} from './placement.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
  createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptTags,undoScriptTag,mayRegroup,regroupPeople,undoPeopleChange} from './actions.mjs';
-import {originsSchema,tagsOf as scriptTagsOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,TAG_KINDS} from './script-origins.mjs';
+import {candidatesSchema,candidatesOf,takeCandidate,collectCandidates,candidatesDue} from './candidates.mjs';
+import {originsSchema,tagsOf as scriptTagsOf,choicesOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,TAG_KINDS,CHOICE_KINDS} from './script-origins.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
@@ -88,7 +89,7 @@ const downloadFile=(root,requested)=>{
 };
 const status=(code,http)=>Object.assign(Error(code),{status:http});
 /** Schemas of the state database. */
-export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema];
+export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema];
 
 /**
  * Who is asking and what they may see.
@@ -471,7 +472,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // The page state from a query: view, filters, the open row, the record column. Unknown values fall back to none.
  function taskState(ctx,params,{tags}){
   const number=key=>/^\d{1,9}$/.test(params.get(key)??'')?Number(params.get(key)):null;
-  const view=['table','board','people'].includes(params.get('view'))?params.get('view'):'timeline';
+  const view=['table','board','people','candidates'].includes(params.get('view'))?params.get('view'):'timeline';
   const sheet=tags.sets.sheet.some(tag=>tag.id===number('sheet'))?number('sheet'):null;
   const q=(params.get('q')??'').trim().slice(0,50),stage=/^[0-4]$/.test(params.get('stage')??'')?Number(params.get('stage')):null;
   const alert=['late','soon'].includes(params.get('alert'))?params.get('alert'):null,rail=['log','tags'].includes(params.get('rail'))?params.get('rail'):null;
@@ -480,6 +481,14 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const filter=filterOf(ctx,params);
   return {view,sheet,filter,q,stage,alert,rail,rf,set,open:number('open'),new:params.get('new')==='1',peek:number('peek'),paint:number('paint'),drop:number('drop'),
    link:{view:view==='timeline'?null:view,sheet,...filter.query(),q,stage,alert,rail,rf:rail?rf:null,set:rail==='tags'?set:null}};
+ }
+ // 选题数据包: built once a day by main()'s timer, or now by an administrator; one build at a time.
+ let candidateBuild=null;
+ function buildCandidatesNow(){
+  candidateBuild??=collectCandidates({state,records,data:sources.data??null,now:now()})
+   .then(result=>{console.log(JSON.stringify({level:'info',code:'candidates_built',day:result.day,rows:result.rows,gaps:result.gaps}));return result;})
+   .finally(()=>{candidateBuild=null;});
+  return candidateBuild;
  }
  function tasksPage(res,ctx,params,{form=null,notice=null,code=200}={}){
   const place=groupsOf(ctx),rights=rightsOf(ctx,place),tags=tagsOf(state);
@@ -495,7 +504,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(st.rail==='tags'&&!rights.tags)st.rail='log';
   const body=tasksBody({base,csrf:formToken(secret,ctx.viewer.session),state:st,rows,tags,groups:place.groups,members:place.members,nameOf:ctx.names.nameOf,today:todayOf(ctx.now),
    can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups,scripts:true},me:ctx.me.id,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
-   quota:st.view==='people'?quotasForPeople(ctx,monthQuotas):new Map(),costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form});
+   quota:st.view==='people'?quotasForPeople(ctx,monthQuotas):new Map(),candidates:st.view==='candidates'?candidatesOf(state,{day:/^\d{4}-\d{2}-\d{2}$/.test(params.get('day')??'')?params.get('day'):undefined}):null,
+   mayBuild:manages(ctx.scope),building:candidateBuild!==null,costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form});
   send(res,code,layout({banner:bannerOf(ctx),active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
  }
  // Where a task form goes back to: a task table address of this console, else the table itself.
@@ -518,6 +528,26 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    try{const made=createTaskRow(ctx,{fields});redirect(res,base+'/tasks?'+new URLSearchParams([...backParams(back)].filter(([key])=>key!=='new'))+'#t'+made.id);}
    catch(error){if(error?.status!==400)throw error;tasksPage(res,ctx,backParams(back),{form:{id:'new',values:fields},notice:'剧名要写，其余的照选项选。',code:400});}
    return;
+  }
+  // 候选: a candidate becomes a task row (title, and the library base for a C-line one) and is marked started.
+  if(path==='/tasks/candidates/start'){
+   const day=String(form.get('day')??''),key=String(form.get('key')??'');
+   const found=state.prepare('SELECT line,title,data_json FROM candidates WHERE day=? AND key=?').get(day,key);
+   if(!found)throw status('not_found',404);
+   const data=JSON.parse(found.data_json),fields={title:found.title,...data.scriptId?{script:String(data.scriptId)}:data.base?.id?{script:String(data.base.id)}:{},...data.episodes?{episodes:String(data.episodes)}:{}};
+   try{
+    const made=transaction(state,()=>{const row=createTaskRow(ctx,{fields});takeCandidate(state,{day,key,actor:ctx.me.id,task:row.id,now:ctx.now});return row;});
+    redirect(res,base+'/tasks#t'+made.id);
+   }catch(error){
+    if(error?.message!=='taken')throw error;
+    tasksPage(res,ctx,new URLSearchParams({view:'candidates',day}),{notice:`《${found.title}》已经有人开工了。`,code:409});
+   }
+   return;
+  }
+  if(path==='/tasks/candidates/build'){
+   if(!manages(ctx.scope))throw status('administrator_required',403);
+   await buildCandidatesNow();
+   done();return;
   }
   if(path==='/tasks/undo'){
    undoTaskEntries(ctx,{batches:String(form.get('batches')??'').split(',').filter(item=>/^\d{1,9}$/.test(item)).map(Number).slice(0,50)});done();return;
@@ -602,7 +632,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     canEdit,csrf:formToken(secret,ctx.viewer.session),edit:canEdit&&part.version===found.script.current_version?edit:null,draft,notice,
     claim:claimShown(ctx,claim),mayClaim:!claim&&!archived,archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
     mayWithdraw:found.script.status==='final'&&mayWithdrawFinal(ctx),confirm,
-    origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf})}));
+    origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),choices:choicesOf(state,found.script.id),tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf})}));
  }
 
  // Saving an episode edited on the web, or 定稿, by someone who may change the script.
@@ -656,13 +686,16 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    try{
     if(tagPath[2])undoScriptTag(ctx,{id,entry:Number(form.get('entry')),restore:tagPath[2]==='restore'});
     else{
-     // One form holds the three kinds; each kind whose box was sent is set, and only a changed one is logged.
-     const kinds=TAG_KINDS.filter(kind=>form.has('values_'+kind));
-     if(!kinds.length)throw status('invalid_kind',400);
-     transaction(state,()=>{for(const kind of kinds)setScriptTags(ctx,{id,kind,values:String(form.get('values_'+kind)).split(/[,，、;；\n]/)});});
+     // One form holds the tag kinds and the choice kinds; each one whose box was sent is set, and only a changed one is logged.
+     const kinds=TAG_KINDS.filter(kind=>form.has('values_'+kind)),choices=CHOICE_KINDS.filter(kind=>form.has('choice_'+kind));
+     if(!kinds.length&&!choices.length)throw status('invalid_kind',400);
+     transaction(state,()=>{
+      for(const kind of kinds)setScriptTags(ctx,{id,kind,values:String(form.get('values_'+kind)).split(/[,，、;；\n]/)});
+      for(const kind of choices)setScriptTags(ctx,{id,kind,values:form.get('choice_'+kind)||null});
+     });
     }
    }catch(error){
-    const notice={superseded:'这条改动之后又改过了，不能撤回；要回到那时，用「恢复」。',invalid_tags:'标签每个最多 20 个字，不能带逗号。',too_many_tags:'一类最多 12 个标签。'}[error?.message];
+    const notice={superseded:'这条改动之后又改过了，不能撤回；要回到那时，用「恢复」。',invalid_tags:'标签每个最多 20 个字，不能带逗号。',too_many_tags:'一类最多 12 个标签。',invalid_choice:'上线平台或授权选的值不对，没有保存。'}[error?.message];
     if(!notice||![400,409].includes(error?.status))throw error;
     const found=getScript(state,id);if(!found)throw status('not_found',404);
     scriptPage(res,ctx,found,{notice,code:error.status});return;
@@ -733,7 +766,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   throw status('not_found',404);
  }
 
- return async function handle(req,res){
+ const handle=async function handle(req,res){
   try{
    const url=new URL(req.url??'/','http://console.invalid');
    if(url.pathname===base+'/healthz'){send(res,200,'ok','text/plain; charset=utf-8');return;}
@@ -938,6 +971,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(code>=500)console.error(JSON.stringify({level:'error',code:String(error?.message??'unknown').slice(0,80)}));
   }
  };
+ // main()'s daily timer builds the candidate list through the same single-flight function.
+ handle.buildCandidates=buildCandidatesNow;
+ return handle;
 }
 
 async function main(){
@@ -966,7 +1002,10 @@ async function main(){
  const collector=door?createCollector({door,db:state}):null;
  // One bus for the process; the watcher looks for changes every 5 seconds, once for every open page together.
  const live=createLiveBus(),watcher=createWatcher({records,state,org,bus:live});
- const server=createServer(createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,door,live}));
+ const app=createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,door,live});
+ const server=createServer(app);
+ // 选题数据包 at 08:30 Beijing, checked every 10 minutes; a failed build is tried again at the next check.
+ const candidates=()=>{if(!candidatesDue(state,Date.now()))return;app.buildCandidates().catch(error=>console.error(JSON.stringify({level:'error',code:'candidates_failed',reason:String(error?.message??'').slice(0,60)})));};
  let skippedLogged='';
  const tick=()=>{try{
   const {skipped}=quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:Date.now()});
@@ -986,8 +1025,8 @@ async function main(){
   // Spend of each script's original drama, from the copy of the gateway's per-drama table.
   try{refreshDramaSpend(state,records(),Date.now());}catch(error){console.error(JSON.stringify({level:'error',code:'spend_refresh_failed',reason:String(error?.message??'').slice(0,60)}));}
  };
- const timers=[setInterval(tick,60_000),setInterval(viewers,600_000),setInterval(sync,600_000),setInterval(watcher.check,5_000)];
- viewers();tick();sync();watcher.check();collector?.start();
+ const timers=[setInterval(tick,60_000),setInterval(viewers,600_000),setInterval(sync,600_000),setInterval(watcher.check,5_000),setInterval(candidates,600_000)];
+ viewers();tick();sync();watcher.check();collector?.start();candidates();
  server.listen(config.port,'127.0.0.1',()=>console.log(JSON.stringify({level:'info',listening:config.port,base:config.basePath,prices:prices.version,exportedAt:db?exportedAt(db):null})));
  const stop=()=>{for(const timer of timers)clearInterval(timer);live.close();collector?.stop();server.close();server.closeAllConnections();db?.close();state.close();setTimeout(()=>process.exit(0),2000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
