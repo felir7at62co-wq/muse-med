@@ -25,6 +25,7 @@
     "website/.generated/**",
     "vendor/**", // Vendored source keeps upstream style and idioms.
     "third_party/openchatcut-card/**", // The OpenChatCut files of the edit card keep their upstream source.
+    "third_party/muse-android/**", // The Android app keeps the upstream DS Bot phone app's source and its own npm build.
     "apps/desktop-host/muse-cut-card/**", // The built edit card (generated from integrations/muse-cut/card).
     "third_party/plugins/dsh-plugin-subscriptions/**",
     "third_party/plugins/dsh-codex-subscription/**", // Pinned source snapshots keep upstream bytes; owned sibling build/check scripts remain covered.

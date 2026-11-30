@@ -14,6 +14,7 @@
     "website/.generated/**",
     "vendor/**",
     "third_party/openchatcut-card/**",
+    "third_party/muse-android/**",
     "apps/desktop-host/muse-cut-card/**",
     "third_party/plugins/dsh-plugin-subscriptions/**",
     "third_party/plugins/dsh-codex-subscription/**",
