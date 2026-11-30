@@ -132,8 +132,9 @@ it.skipIf(!process.env.MUSE_TEST_PRIMARY_RUNTIME)('re-exports a Word file at the
     const original = await readFile(output)
     await writeFile(input, second)
     const result = await exportScreenplayDocx({ inputs: [input], output, overwrite: true }, config)
-    expect(result).toEqual({ output, output_sha256: sha256(await readFile(output)),
-      archived_output: expect.stringContaining('_旧版-') })
+    expect(result.output).toBe(output)
+    expect(result.output_sha256).toBe(sha256(await readFile(output)))
+    expect(result.archived_output).toContain('_旧版-')
     expect(await readFile(result.archived_output!)).toEqual(original)
     await verifyWordBody(output, [second], config, new AbortController().signal)
     await verifyWordBody(result.archived_output!, [first], config, new AbortController().signal)
@@ -154,7 +155,8 @@ it.skipIf(!process.env.MUSE_TEST_PRIMARY_RUNTIME)('recovers the previous Word ve
     const replacement = { ...input, inputs: [fixture.input, fixture.input], overwrite: true }
     await expect(exportScreenplayDocx(replacement, deliveryConfig))
       .rejects.toThrow('simulated failure committing the Word file')
-    expect(JSON.parse(publication.receiptAtFailure).episodes).toHaveLength(2)
+    const replacementReceipt: unknown = JSON.parse(publication.receiptAtFailure)
+    expect(replacementReceipt).toHaveProperty('episodes.length', 2)
     expect(await readFile(output)).toEqual(oldWord)
     expect(await readFile(receipt)).toEqual(oldReceipt)
     await expect(validateVideoDelivery([output], deliveryConfig, signal)).resolves.toBeUndefined()
