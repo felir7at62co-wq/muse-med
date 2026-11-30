@@ -52,7 +52,7 @@ const run = (ctx: Context, args: Record<string, unknown>, cwd?: string) =>
     ...cwd === undefined ? {} : { agent: { session: { header: { cwd } } } } as never })
 const text = (value: unknown) => JSON.stringify(value)
 const refine = {
-  title: '回来', kind: 'refine', parent: { scriptId: 7, version: 2 }, drama: { title: '回来', platform: 'hongguo', workId: 'hongguo:123' }, bot: '精修1',
+  title: '回来', method: 'refine', parent: { scriptId: 7, version: 2 }, bot: '精修1',
   episodes: [{ order: 1, file: '精修/第1集.md' }, { order: 2, file: '精修/第2集.md', title: '走' }], tags: { genre: ['都市'], audience: [] },
 }
 
@@ -74,25 +74,48 @@ it('shows the person where a final script came from, then sends exactly the file
   expect(outcome).toContain('#41 第 1 版')
   const card = ask.mock.calls[0]![0].reason
   expect(card).toContain('交到剧本库：回来（新剧本）')
-  expect(card).toContain('出处：精修；原剧：回来 · hongguo · hongguo:123')
-  expect(card).toContain('从剧本库 #7 第 2 版改来')
+  expect(card).toContain('做法：精修，在剧本库 #7 第 2 版上改的')
   expect(card).toContain('2 集（第 1–2 集）')
   expect(card).toContain('状态：定稿（定了就锁住，要改得先撤回）；做的 Bot：精修1')
-  expect(card).toContain('标签：题材：都市')
+  expect(card).toContain('题材：都市')
   expect(client.handIn).toHaveBeenCalledWith({
-    title: '回来', kind: 'refine', status: 'final', bot: '精修1', parent: { scriptId: 7, version: 2 },
-    drama: { title: '回来', platform: 'hongguo', workId: 'hongguo:123' }, tags: { genre: ['都市'], audience: [] },
+    title: '回来', method: 'refine', status: 'final', bot: '精修1', parent: { scriptId: 7, version: 2 }, tags: { genre: ['都市'], audience: [] },
     episodes: [{ order: 1, content: '# 第1集\n\n场1 日 内 客厅\n林一：回来了。\n' }, { order: 2, title: '走', content: '# 第2集\n\n场1 夜 外 街口\n林一：走吧。\n' }],
   })
 })
 
-it('sends final only when asked for, and says on the card that a derived script has no known parent', async () => {
+it('says where each kind of script came from, and refuses one that does not, telling Muse to ask the person', async () => {
   const cwd = await workspace()
   const { ctx, client, ask } = await setup()
-  await run(ctx, { title: '换个梗', kind: 'swap', final: true, drama: { workId: 'hongguo:9' }, episodes: [{ order: 1, file: '精修/第1集.md' }] }, cwd)
-  expect(ask.mock.calls[0]![0].reason).toContain('管理台按原剧找最新的转写或正版，标「推测」')
-  expect(ask.mock.calls[0]![0].reason).toContain('状态：定稿')
-  expect(client.handIn.mock.calls[0]![0].status).toBe('final')
+  const one = [{ order: 1, file: '精修/第1集.md' }]
+  // A transcription names the data-station drama; the platform comes from the source.
+  await run(ctx, { title: '回来', source: 'hongguo_video', work: { workId: 'hongguo:123', title: '回来' }, episodes: one, final: true }, cwd)
+  expect(client.handIn.mock.calls[0]![0]).toMatchObject({ source: 'hongguo_video', work: { platform: 'hongguo', workId: 'hongguo:123', title: '回来' } })
+  expect(ask.mock.calls[0]![0].reason).toContain('来源：红果视频转剧本；原剧或原著：回来 · hongguo:123')
+  // A novel conversion takes what data_station_novel answered; an original names nothing more.
+  await run(ctx, { title: '归来', source: 'fanqie_novel', work: { workId: 'fanqie:7276384138653862966' }, episodes: one }, cwd)
+  expect(client.handIn.mock.calls[1]![0]).toMatchObject({ source: 'fanqie_novel', work: { platform: 'fanqie', workId: 'fanqie:7276384138653862966' } })
+  await run(ctx, { title: '新戏', source: 'original', episodes: one }, cwd)
+  expect(client.handIn.mock.calls[2]![0]).toMatchObject({ source: 'original' })
+  expect(client.handIn.mock.calls[2]![0]).not.toHaveProperty('work')
+  // A method of Muse's own is written as it is; the source then comes from the parent on the server.
+  await run(ctx, { title: '压缩版', method: '删减压缩', parent: { scriptId: 7, version: 2 }, source: 'original', episodes: one }, cwd)
+  expect(client.handIn.mock.calls[3]![0]).toMatchObject({ method: '删减压缩', parent: { scriptId: 7, version: 2 } })
+  expect(client.handIn.mock.calls[3]![0]).not.toHaveProperty('source')
+  // A new version of a library script keeps that script's own.
+  await run(ctx, { title: '回来', scriptId: 41, episodes: one }, cwd)
+  expect(client.handIn.mock.calls[4]![0]).not.toHaveProperty('source')
+  for (const [args, words] of [
+    [{ title: '无名', episodes: one }, '原创还是转写'],
+    [{ title: '无名', source: 'douyin_video', episodes: one }, '原剧是哪部'],
+    [{ title: '无名', source: 'qimao_novel', work: { workId: 'fanqie:1' }, episodes: one }, 'qimao: 开头'],
+    [{ title: '无名', method: 'swap', episodes: one }, '在哪份剧本上改的'],
+  ] as const) {
+    const refused = text(await run(ctx, args, cwd))
+    expect(refused).toContain('"state":"refused"')
+    expect(refused).toContain(words)
+  }
+  expect(client.handIn).toHaveBeenCalledTimes(5)
 })
 
 it('sends nothing without a yes, and nothing for a chat app, someone else, or where nobody can be asked', async () => {
@@ -126,8 +149,9 @@ it('reads only files inside the working folder, and refuses what the library wou
     { ...refine, episodes: [{ order: 1, file: '精修/第1集.md' }, { order: 1, file: '精修/第2集.md' }] },
     { ...refine, episodes: [] },
     { ...refine, title: ' ' },
-    { ...refine, kind: 'shell' },
-    { ...refine, kind: 'transcribe', drama: undefined },
+    { title: '回来', source: 'shell', episodes: [{ order: 1, file: '精修/第1集.md' }] },
+    { title: '回来', source: 'douyin_video', episodes: [{ order: 1, file: '精修/第1集.md' }] },
+    { ...refine, method: '换梗,改编' },
     { ...refine, tags: { genre: ['甜宠,萌宝'] } },
     { ...refine, tags: { custom: Array.from({ length: 13 }, (_, index) => `标${index}`) } },
   ]
@@ -155,27 +179,16 @@ it('words the library\'s refusals for the person', async () => {
   }
 })
 
-it('carries 上线平台 and 授权 as one value each, shows them on the card, and refuses a value the library would not take', async () => {
+it('takes audience and genre as written, and offers the usual audiences as examples', async () => {
   const cwd = await workspace()
-  const { ctx, client, ask } = await setup()
-  const fanqie = { title: '归来', kind: 'adapt', drama: { title: '归来', platform: 'fanqie', workId: 'fanqie:7276384138653862966' },
-    episodes: [{ order: 1, file: '精修/第1集.md' }], tags: { genre: ['都市'], release: 'hongguo', license: 'pending' }, final: true }
-  expect(text(await run(ctx, fanqie, cwd))).toContain('"state":"done"')
-  expect(ask.mock.calls[0]![0].reason).toContain('上线平台：只上红果')
-  expect(ask.mock.calls[0]![0].reason).toContain('授权：待办')
-  expect(client.handIn.mock.calls[0]![0].tags).toEqual({ genre: ['都市'], release: 'hongguo', license: 'pending' })
-  // clear empties what the library holds; a tag left out is not sent, so the library keeps it.
-  await run(ctx, { ...fanqie, tags: { license: 'clear' } }, cwd)
-  expect(client.handIn.mock.calls[1]![0].tags).toEqual({ license: null })
-  expect(ask.mock.calls[1]![0].reason).toContain('授权：清空')
-  const wrong = text(await run(ctx, { ...fanqie, tags: { release: 'douyin' } }, cwd))
-  expect(text(await run(ctx, { ...fanqie, tags: { segment: '己' } }, cwd))).toMatch(/"isError":true|受众分组只能是/u)
-  await run(ctx, { ...fanqie, tags: { segment: '丙' } }, cwd)
-  expect(client.handIn.mock.calls[2]![0].tags).toEqual({ segment: '丙' })
-  expect(ask.mock.calls[2]![0].reason).toContain('受众分组：丙')
-  // The schema's own enum stops it before the tool runs; either way nothing is sent.
-  expect(wrong).toMatch(/"isError":true|上线平台只能是/u)
-  expect(client.handIn).toHaveBeenCalledTimes(3)
+  const { ctx, client } = await setup()
+  const description = ctx.tools.schemas().find(tool => tool.name === 'muse_script_hand_in')?.description ?? ''
+  expect(description).toContain('熟龄女性·家庭婚姻')
+  await run(ctx, { ...refine, tags: { audience: ['熟龄女性·家庭婚姻', '小镇青年'], genre: ['年代逆袭'] } }, cwd)
+  expect(client.handIn.mock.calls[0]![0].tags).toEqual({ audience: ['熟龄女性·家庭婚姻', '小镇青年'], genre: ['年代逆袭'] })
+  // 上线平台, 授权 and the 甲–戊 groups are no longer handed in: the schema refuses them.
+  expect(text(await run(ctx, { ...refine, tags: { release: 'hongguo' } }, cwd))).toMatch(/"isError":true|refused/u)
+  expect(client.handIn).toHaveBeenCalledTimes(1)
 })
 
 it('hands a new script\'s draft in without a card, on the account\'s own turns and schedules only', async () => {
@@ -186,7 +199,7 @@ it('hands a new script\'s draft in without a card, on the account\'s own turns a
     expect(text(outcome)).toContain('"confirmed":"draft-without-card"')
     expect(text(outcome)).toContain('没有弹卡')
     expect(ask).not.toHaveBeenCalled()
-    expect(client.handIn.mock.calls[0]![0]).toMatchObject({ status: 'checking', kind: 'refine', bot: '精修1', parent: { scriptId: 7, version: 2 } })
+    expect(client.handIn.mock.calls[0]![0]).toMatchObject({ status: 'checking', method: 'refine', bot: '精修1', parent: { scriptId: 7, version: 2 } })
   }
   // A new version of a script in the library replaces what it shows as current, so it asks even as a draft.
   const version = await setup({ who: 'account', answer: { go: false, reason: '没有人能点卡。' } })

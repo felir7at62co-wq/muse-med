@@ -282,3 +282,35 @@ it('refuses a save with no workspace, and leaves nothing behind when the transfe
     expect(await readdir(cwd)).toEqual([])
   } finally { await rm(cwd, { recursive: true, force: true }) }
 })
+
+it('makes a change the console lists without a card straight away for every turn that may change, and none for a chat app', async () => {
+  for (const who of ['owner', 'own-schedule'] as const) {
+    const { ctx, client, ask } = await setup({ who, role: 'owner' })
+    client.abilities.mockResolvedValueOnce({ ...list, me: { ...list.me, role: 'owner' },
+      abilities: [...list.abilities, ability({ name: 'scripts.lineage', kind: 'change', asker: 'account', confirm: 'none' })] })
+    const outcome = text(await run(ctx, 'muse_console_change', { do: 'scripts.lineage', args: { id: 42, source: 'original', infer: true } }))
+    expect(outcome, who).toContain('"confirmed":"without-card"')
+    expect(ask).not.toHaveBeenCalled()
+    expect(client.commit).toHaveBeenCalledTimes(1)
+  }
+  const chat = await setup({ who: 'chat' })
+  chat.client.abilities.mockResolvedValueOnce({ ...list,
+    abilities: [...list.abilities, ability({ name: 'scripts.lineage', kind: 'change', asker: 'account', confirm: 'none' })] })
+  expect(text(await run(chat.ctx, 'muse_console_change', { do: 'scripts.lineage', args: { id: 42 } }))).toContain('refused')
+  expect(chat.client.commit).not.toHaveBeenCalled()
+})
+
+it('reads the selection data in a turn another Bot forwarded, and nothing else there', async () => {
+  const { ctx, client } = await setup({ who: 'elsewhere' })
+  for (const name of ['tasks.candidates', 'data.boards', 'data.reserve', 'data.douyin']) {
+    client.abilities.mockResolvedValueOnce({ ...list, abilities: [...list.abilities, ability({ name, kind: 'read' })] })
+    expect(text(await run(ctx, 'muse_console_read', { do: name })), name).toContain('"state":"done"')
+  }
+  // Everything else, the account's usage and money included, keeps the turn rule.
+  expect(text(await run(ctx, 'muse_console_read', { do: 'usage.overview' }))).toContain('refused')
+  expect(text(await run(ctx, 'muse_console_read', { do: 'tasks.list' }))).toContain('refused')
+  expect(client.ability.mock.calls.map(([name]) => name)).toEqual(['tasks.candidates', 'data.boards', 'data.reserve', 'data.douyin'])
+  // And a forwarded turn still changes nothing.
+  expect(text(await run(ctx, 'muse_console_change', { do: 'feedback.handle', args: { id: 'a'.repeat(32), status: 'resolved' } }))).toContain('refused')
+  expect(client.prepare).not.toHaveBeenCalled()
+})

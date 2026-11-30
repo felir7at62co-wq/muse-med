@@ -70,34 +70,35 @@ export type MuseReleaseRow = z.infer<typeof releaseRow>
 const handedIn = z.object({
   version: z.literal(2), at: z.number(),
   script: z.object({
-    id: z.number().int().positive(), version: z.number().int().positive(), created: z.boolean(), kind: z.string().max(20),
+    id: z.number().int().positive(), version: z.number().int().positive(), created: z.boolean(), kind: z.string().max(20).nullish(),
+    lineage: z.object({ source: z.string().max(40).nullish(), method: z.string().max(40).nullish() }).nullish(),
     parent: z.object({ scriptId: z.number().int(), version: z.number().int(), inferred: z.boolean().optional() }).nullable(),
     claimed: z.boolean().optional(),
   }),
 })
 
-/** One script handed in to the library, as `POST /console/api/scripts` takes it (fields: `.artifacts/web-console/交稿口子字段-1129.md`). */
+/** Where a script's first version came from (剧本来源, design `.artifacts/web-console/剧本来源溯源-设计-1130.md` §6). */
+export type MuseScriptSource = 'douyin_video' | 'hongguo_video' | 'lvpaopao_video' | 'qimao_novel' | 'fanqie_novel' | 'shell' | 'jubian' | 'original'
+/** Sources a hand-in names; 剧壳 and 剧变 scripts arrive through their own imports. */
+export type MuseScriptHandInSource = Exclude<MuseScriptSource, 'shell' | 'jubian'>
+
+/** One script handed in to the library, as `POST /console/api/scripts` takes it. */
 export interface MuseScriptHandIn {
   readonly title: string
-  readonly kind: 'transcribe' | 'swap' | 'adapt' | 'refine' | 'original'
   readonly episodes: readonly { readonly order: number; readonly title?: string; readonly content: string }[]
+  /** A new script's first version without a `method`: where it came from. */
+  readonly source?: MuseScriptHandInSource
+  /** The data-station work a transcription or a novel conversion came from. */
+  readonly work?: { readonly platform: string; readonly workId: string; readonly title?: string }
+  /** How a script made from another was made: 换梗 `swap`, 改编 `adapt`, 精修 `refine`, or a name of Muse's own. */
+  readonly method?: string
+  /** The library script and version a `method` worked on. */
   readonly parent?: { readonly scriptId: number; readonly version: number }
-  readonly drama?: { readonly title?: string; readonly platform?: string; readonly workId?: string }
   readonly bot?: string
   readonly scriptId?: number
   readonly status?: 'checking' | 'final'
   readonly scope?: 'whole' | 'episodes'
-  readonly tags?: {
-    readonly genre?: readonly string[]
-    readonly audience?: readonly string[]
-    readonly custom?: readonly string[]
-    /** 上线平台: only Hongguo (a fanqie IP) or every platform; null clears it. */
-    readonly release?: 'hongguo' | 'all' | null
-    /** 授权: none needed, still to get, or granted; null clears it. */
-    readonly license?: 'none' | 'pending' | 'granted' | null
-    /** 受众分组: the console's audience group id (甲 to 戊; names live in the console's candidates answer); null clears it. */
-    readonly segment?: '甲' | '乙' | '丙' | '丁' | '戊' | null
-  }
+  readonly tags?: { readonly genre?: readonly string[]; readonly audience?: readonly string[]; readonly custom?: readonly string[] }
 }
 
 /** What the library stored. */

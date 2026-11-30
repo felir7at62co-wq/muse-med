@@ -15,6 +15,7 @@ import { pace } from '../metrics/sources.ts';
 import { FanqieIpIndex } from './ip-match.ts';
 import type { HitRules } from './rules.ts';
 import { evaluateSink } from './sink.ts';
+import { selectionMarks } from './marks.ts';
 import type { CandidateRecord, DetailRecord, HitStore } from './store.ts';
 
 const HOUR = 3_600_000;
@@ -34,6 +35,8 @@ export interface HitSelectorOptions {
    * Omitted: no topic can be checked, so the Douyin gate (when required) keeps every drama out.
    */
   checkTopic?: (title: string, known: { hashtagId: string | null; manual: boolean } | null) => Promise<DouyinTopicCheck>;
+  /** The newest daily Douyin topic reading of each drama, for the selection marks; omitted, the marks carry no Douyin growth. */
+  douyinLatest?: () => Promise<readonly { workId: string; gain: number | null; rising: boolean }[]>;
   now?: () => number;
 }
 
@@ -234,8 +237,14 @@ export class HitSelector {
         topics.set(part.work.id, check);
         topicsChecked++;
       }
+      const firstSeen = await this.store.firstSeen([...parts.keys()]);
+      const latest = new Map((await this.options.douyinLatest?.() ?? []).map(item => [item.workId, item]));
       for (const part of parts.values()) {
         const evaluation = this.evaluate(part.work, part.sink, part.reading, part.ip, topics.get(part.work.id) ?? null, this.rules.douyin.required);
+        evaluation.marks = selectionMarks({ board: part.work.board, tags: part.work.tags, category: part.work.category,
+          description: part.work.description || part.reading?.description || '', firstSeenAt: firstSeen.get(part.work.id) ?? null,
+          collection: evaluation.collection?.value ?? null, douyin: latest.get(part.work.id) ?? null,
+          fanqieIp: part.ip.level === 'confirmed', now: this.now() }, this.rules.selection);
         evaluations.set(part.work.id, evaluation);
         if (!part.stored || this.changed(part.stored, evaluation, part.ipKey)) changes.push({ workId: part.work.id, evaluation, ipKey: part.ipKey, ipCheckedAt: part.ipCheckedAt });
       }

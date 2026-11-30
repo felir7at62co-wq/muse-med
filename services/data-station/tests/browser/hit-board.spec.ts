@@ -46,7 +46,7 @@ test('renders pipeline stages, episode progress, IP labels, video links and 立�
     const filtered = filter === 'script' ? items.filter(entry => entry.script) : filter === 'rejected' ? items.filter(entry => entry.job?.state === 'rejected') : items;
     const shown = q ? filtered.filter(entry => `${entry.work.title} ${entry.work.sourceId}`.includes(q)) : filtered;
     return { summary: { stock: 1, addedToday: 1, averageHoursToDownload: 2.5, averageWindowDays: 30, failures: 1, rejected: 1, queued: 1, active: 1, candidates: 4 },
-      rules: { minCollection: 100000, minDouyinPlays: 50000000, requireDouyinPlays: true, requireCompleted: true, excludeConfirmedIp: true, autoEnqueue: true }, items: shown, total: shown.length, page: 1, limit: 30,
+      rules: { minCollection: 100000, minDouyinPlays: 50000000, requireDouyinPlays: true, requireCompleted: true, excludeConfirmedIp: true, autoEnqueue: true, newWithinDays: 14, douyinGainLine: 1_000_000 }, items: shown, total: shown.length, page: 1, limit: 30,
       filter: filter as HitBoard['filter'], selection: { state: 'success', lastAttemptAt: null, lastSuccessAt: '2026-11-15T01:00:00.000Z', nextRunAt: null, evaluated: 9, detailsRead: 3, detailsFailed: 0, enqueued: 2, message: '评估 9 部下沉候选，入选 4 部' },
       generatedAt: '2026-11-15T03:00:00.000Z' };
   };
