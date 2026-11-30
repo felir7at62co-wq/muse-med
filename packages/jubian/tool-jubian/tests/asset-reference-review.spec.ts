@@ -2,7 +2,8 @@ import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { reviewAssetReferences } from '../src/asset-reference-review.ts'
+import { mkdir } from 'node:fs/promises'
+import { ASSET_REFERENCE_NOTES, assertAssetReferencesSettled, reviewAssetReferences } from '../src/asset-reference-review.ts'
 
 async function project(manifest?: unknown, raw?: string): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'asset-reference-review-'))
@@ -65,5 +66,39 @@ describe('reviewAssetReferences', () => {
   ])('reports an unavailable manifest when it is %s', async (_label, document, raw) => {
     const root = document === undefined && raw === undefined ? await project() : await project(document, raw)
     expect(await reviewAssetReferences(root, '阿舟', () => null)).toMatchObject({ status: 'manifest_unavailable', unmentioned: [], off_episode: [] })
+  })
+})
+
+describe('assertAssetReferencesSettled', () => {
+  async function notes(root: string, value: unknown, raw?: string): Promise<void> {
+    await mkdir(join(root, 'video_tasks'), { recursive: true })
+    await writeFile(join(root, ASSET_REFERENCE_NOTES), raw ?? `\uFEFF${JSON.stringify(value)}`)
+  }
+
+  it('passes a card without findings', async () => {
+    const root = await project(manifest)
+    await expect(assertAssetReferencesSettled(root, 7, '@[大厅](hall) 空镜。', () => 1)).resolves.toBeUndefined()
+  })
+
+  it.each([
+    ['no notes file', undefined, undefined],
+    ['malformed notes', undefined, '{'],
+    ['an array', [], undefined],
+    ['null', null, undefined],
+    ['no entry for the card', { 8: { 玉佩: '仅为台词提及' } }, undefined],
+    ['a non-object card entry', { 7: '理由' }, undefined],
+    ['a placeholder reason', { 7: { 玉佩: 'ok', 天台: '' } }, undefined],
+  ])('refuses before any paid request with %s', async (_label, value, raw) => {
+    const root = await project(manifest)
+    if (value !== undefined || raw !== undefined) await notes(root, value, raw)
+    await expect(assertAssetReferencesSettled(root, 7, '林看着玉佩。@[天台](roof)', () => 2))
+      .rejects.toMatchObject({ code: 'INVALID_ARGUMENT',
+        detail: expect.stringMatching(/^ASSET_REFERENCE_UNSETTLED: 分镜 7 有未处理的资产提醒：玉佩、天台。没有发送 PUT/u) as unknown })
+  })
+
+  it('accepts a written reason for every finding', async () => {
+    const root = await project(manifest)
+    await notes(root, { 7: { 林: '只在台词里提到，不出镜', 玉佩: '道具已在画面描述里，无需参考图', 天台: '剧本第2集确实回到天台' } })
+    await expect(assertAssetReferencesSettled(root, 7, '林看着玉佩。@[天台](roof)', () => 2)).resolves.toBeUndefined()
   })
 })

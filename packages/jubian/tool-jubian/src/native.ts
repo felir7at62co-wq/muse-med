@@ -43,7 +43,7 @@ import type { CostEstimate, WriteBudgetReceipt } from './write.ts'
 import type { VideoModelOption } from './video-session-types.ts'
 import { atomicWriteJson } from './json-file.ts'
 import { assertSelectionReady, clearReselection } from './reselection.ts'
-import { reviewAssetReferences } from './asset-reference-review.ts'
+import { assertAssetReferencesSettled, reviewAssetReferences } from './asset-reference-review.ts'
 export { atomicWriteJson } from './json-file.ts'
 
 /** The provider's page cap for task and material listings. */
@@ -1171,6 +1171,8 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
   const live = await livePreview(client, preview.storyboardId, preview.createdAt)
   await assertSelectionReady(ledger, live.scriptId, live.storyboardId, object(JSON.parse(String(live.payload.modelConfig))).prompt)
   if (live.idempotencyKey !== preview.idempotencyKey) throw new JubianError('CONTRACT_CHANGED')
+  await assertAssetReferencesSettled(projectRootOfPreview(previewPath), live.storyboardId,
+    String(object(JSON.parse(String(live.payload.modelConfig))).prompt), () => nativeEpisodeScope(live.payload).episodeCount)
 
   const preflightRecords = await listAllVideoTasks(client, preview.scriptId, { signal })
   const preflight = await hydrateRelated(client, preflightRecords, preview.scriptId,
@@ -1515,6 +1517,8 @@ Promise<VideoBatchReport> {
     if (live.idempotencyKey !== item.preview.idempotencyKey) {
       throw new JubianError('CONTRACT_CHANGED', 'A video preview is stale')
     }
+    await assertAssetReferencesSettled(projectRootOfPreview(item.preview_path), live.storyboardId,
+      String(object(JSON.parse(String(live.payload.modelConfig))).prompt), () => nativeEpisodeScope(live.payload).episodeCount)
   })))
   const firstRecords = await listAllVideoTasks(client, first.preview.scriptId)
   await Promise.all(items.map(item => limitedRead(async () => {
