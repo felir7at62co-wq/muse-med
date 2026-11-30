@@ -12,6 +12,7 @@ from deepseek_harness import DeepSeekHarness
 ROOT = Path(__file__).resolve().parents[3]
 CLI = ROOT / 'apps' / 'cli' / 'lib' / 'bin.js'
 CASE = ROOT / 'snapshots' / 'session' / 'muse-skill-market-version-binding'
+WITHOUT_OFFICE = Path(__file__).with_name('fixtures') / 'without-office-skills.cordis.yml'
 INPUT = (
     'Load the version-bound-review Skill, switch its default publication from version one to version two, '
     'load it again in this executed Session, then exercise the blank Session created before the switch and a fresh Session. '
@@ -28,7 +29,7 @@ def test_market_binding_snapshot(tmp_path: Path) -> None:
     )
     with DeepSeekHarness(
         dsh_bin=str(CLI), dsh_home=str(tmp_path / 'home'), cwd=str(tmp_path), runtime_cwd=str(tmp_path),
-        profile='sdk', patches=(str(CASE / 'cordis.snapshot.yml'),),
+        profile='sdk', patches=(str(CASE / 'cordis.snapshot.yml'), str(WITHOUT_OFFICE)),
         provider='deepseek-official', model='deepseek-v4-flash',
         initialize_timeout_seconds=110, request_timeout_seconds=110,
         env={
