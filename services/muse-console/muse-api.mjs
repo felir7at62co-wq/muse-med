@@ -160,7 +160,7 @@ function storeOf(deps){
  */
 export async function answerMuse(ctx,name,body,params=new URLSearchParams()){
  const list=abilitiesFor({manage:ctx.scope.role==='owner'||ctx.scope.role==='admin',readsScripts:ctx.readsScripts,
-  role:ctx.scope.role,sources:ctx.sources??{}});
+  role:ctx.scope.role,sources:ctx.sources??{},...typeof ctx.buildCandidates==='function'?{buildCandidates:ctx.buildCandidates}:{}});
  const find=ability=>{
   const found=typeof ability==='string'?list.get(ability):undefined;
   if(found===undefined||found.available===false)throw fail('not_found');

@@ -96,6 +96,11 @@ const novelJob = z.object({
   errorCode: z.enum(['authorization_required', 'unavailable', 'invalid_source', 'storage_limit']).nullable(),
 })
 const novelState = z.object({ available: z.boolean(), job: novelJob.nullable(), artifact: novelArtifact.nullable() })
+const topicCurve = z.object({
+  workId, hashtagId: z.string().max(64).nullable(), topicName: label.nullable(),
+  points: z.array(z.object({ day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u), viewCount: count.nullable(), postCount: count.nullable(),
+    measuredAt: label, gain: z.number().int().nullable() })).max(400),
+})
 const novelChapters = z.object({ chapters: z.array(z.object({ index: count, title: label, characters: count.nullish() })).max(20_000) })
 /** One immutable, verified original-novel version on the station; public metadata only. */
 export type MuseDataNovelArtifact = z.infer<typeof novelArtifact>
@@ -103,6 +108,11 @@ export type MuseDataNovelArtifact = z.infer<typeof novelArtifact>
 export type MuseDataNovelJob = z.infer<typeof novelJob>
 /** A work's original-novel state: whether it can be fetched, its newest version and its latest job. */
 export type MuseDataNovelState = z.infer<typeof novelState>
+/**
+ * One drama's daily Douyin topic readings, oldest Beijing day first; a day the station could not read has no point, and
+ * `gain` is the views gained since the day before, null when that day has no reading.
+ */
+export type MuseDataTopicCurve = z.infer<typeof topicCurve>
 /** Largest original-novel file the station publishes (its `maxFileBytes` ceiling). */
 export const NOVEL_MAX_BYTES = 20 * 1024 * 1024
 /** The station's answer for a member route it does not open to desktop Muse. */
@@ -178,6 +188,18 @@ export class MuseDataStationClient {
   async work(id: string): Promise<MuseDataWorkDetail> {
     if (!WORK_ID.test(id)) throw new MuseDataError('invalid-input')
     return workDetail.parse(await this.exchange(`/works/${encodeURIComponent(id)}`)).work
+  }
+
+  /**
+   * One drama's daily Douyin topic play counts of the last `days` Beijing days.
+   * @param id - Station work ID.
+   * @param days - Days back from today, 1–365.
+   * @returns The curve; `not-found` for an unknown work, `novel-not-offered` while the station does not open the route.
+   */
+  async douyinCurve(id: string, days: number): Promise<MuseDataTopicCurve> {
+    if (!WORK_ID.test(id) || !Number.isSafeInteger(days) || days < 1 || days > 365) throw new MuseDataError('invalid-input')
+    // The station's 404 tells an unknown work from a route it keeps from desktop Muse, as for the original-novel routes.
+    return topicCurve.parse(await this.exchange(`/works/${encodeURIComponent(id)}/douyin-topic/daily?days=${days}`, undefined, true))
   }
 
   /**

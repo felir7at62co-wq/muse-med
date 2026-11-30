@@ -6371,6 +6371,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [],
   },
   {
+    name: 'deliverables/describe',
+    mode: 'waterfall',
+    signature: '\'deliverables/describe\'(exec: ToolExecution, files: readonly PresentedFile[], next: () => Promise<readonly PresentedFile[]>): Promise<readonly PresentedFile[]>',
+    summary: 'Settle the description each file of one present call shows, after validation and before the call succeeds.',
+    description: 'Settle the description each file of one present call shows, after validation and before the call succeeds. A listener calls `next()`, then returns those files in the same order with any description replaced; the returned descriptions are what the tool result and the durable delivery record carry.',
+    parameters: [{ name: 'exec', description: 'The present call whose files these are.' }, { name: 'files', description: 'The call\'s files in order, with paths already resolved for display.' }, { name: 'next', description: 'Remaining listeners, ending in the files as the model described them.' }],
+  },
+  {
     name: 'deliverables/validate',
     mode: 'serial',
     signature: '\'deliverables/validate\'(files: readonly string[], signal: AbortSignal): Promise<void>',
@@ -10065,6 +10073,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PrepareSessionOptions',
     declaration: 'export type PrepareSessionOptions = (CreateSessionOptions & {\n    readonly eventState?: undefined;\n}) | RestoredSessionOptions;',
+  },
+  {
+    name: 'PresentedFile',
+    declaration: 'export interface PresentedFile {\n    path: string;\n    description?: string;\n}',
   },
   {
     name: 'PresetDefinition',

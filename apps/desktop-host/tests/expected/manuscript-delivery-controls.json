@@ -69,7 +69,7 @@
           {
             "id": "mixed-without-declaration",
             "name": "present",
-            "error": "MANUSCRIPT_DELIVERY_REQUIRED"
+            "error": null
           },
           {
             "id": "mixed-declare",
@@ -82,7 +82,7 @@
             "error": null
           }
         ],
-        "presented": 1
+        "presented": 2
       }
     ],
     "reviewerRequests": [],
@@ -104,7 +104,7 @@
           {
             "id": "python-without-history",
             "name": "present",
-            "error": "MANUSCRIPT_DELIVERY_REQUIRED"
+            "error": null
           },
           {
             "id": "python-review",
@@ -129,7 +129,7 @@
           {
             "id": "python-stale",
             "name": "present",
-            "error": "MANUSCRIPT_DELIVERY_STALE"
+            "error": null
           },
           {
             "id": "python-draft",
@@ -142,7 +142,7 @@
             "error": null
           }
         ],
-        "presented": 2
+        "presented": 4
       }
     ],
     "reviewerRequests": [
@@ -177,7 +177,7 @@
           {
             "id": "isolated-without-declaration",
             "name": "present",
-            "error": "MANUSCRIPT_DELIVERY_REQUIRED"
+            "error": null
           },
           {
             "id": "isolated-declare",
@@ -190,7 +190,7 @@
             "error": null
           }
         ],
-        "presented": 1
+        "presented": 2
       }
     ],
     "reviewerRequests": [],

@@ -1,4 +1,4 @@
-/** Data-station tools (whole-collection search, 立即转写 requeue): schema, arguments, model-visible results and failures. */
+/** Data-station tools (全收录 search, 立即转写 requeue, daily Douyin curve): schema, arguments, model-visible results and failures. */
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
@@ -24,20 +24,22 @@ async function fixture(pageSize = 10) {
   await mountAgentLoopTestDependencies(ctx)
   const works = vi.fn<MuseDataStationClient['works']>()
   const rush = vi.fn<MuseDataStationClient['rush']>()
-  const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => { mountMuseDataTools(scope, { works, rush }, { pageSize }) } })
+  const douyinCurve = vi.fn<MuseDataStationClient['douyinCurve']>()
+  const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => { mountMuseDataTools(scope, { works, rush, douyinCurve }, { pageSize }) } })
   await fiber.await()
   let next = 0
   const run = async (name: string, args: object) => (await executeToolFixture(ctx, {
     name, arguments: args, callId: ToolCallId(`data-${++next}`), signal: new AbortController().signal })).value
-  return { ctx, fiber, works, rush,
+  return { ctx, fiber, works, rush, douyinCurve,
     call: async (args: object) => await run('data_station_search', args),
-    requeue: async (args: object) => await run('data_station_requeue', args) }
+    requeue: async (args: object) => await run('data_station_requeue', args),
+    curve: async (args: object) => await run('data_station_douyin_curve', args) }
 }
 
 it('registers deferred Chinese search and requeue tools, presents their calls and removes them on unload', async () => {
   const f = await fixture(15)
   const [schema] = f.ctx.tools.schemas()
-  expect(f.ctx.tools.schemas().map(row => row.name)).toEqual(['data_station_search', 'data_station_requeue'])
+  expect(f.ctx.tools.schemas().map(row => row.name)).toEqual(['data_station_search', 'data_station_requeue', 'data_station_douyin_curve'])
   expect(f.ctx.tools.schemas().every(row => row.deferLoading)).toBe(true)
   expect(schema?.deferLoading).toBe(true)
   expect(schema?.description).toContain('全收录')
@@ -110,4 +112,29 @@ it('tells the model when a drama cannot be requeued or the outcome is unknown', 
   expect(JSON.stringify(busy)).toContain('转写进度在数据站的储备看板里')
   f.rush.mockRejectedValueOnce(new MuseDataError('unconfirmed'))
   expect(await f.requeue({ id: 'hongguo:1' })).toMatchObject({ state: 'error', code: 'unconfirmed' })
+})
+
+it('reads one drama\'s daily Douyin curve with gains and gaps, says whether it is rising, and explains empty curves and refusals', async () => {
+  const f = await fixture()
+  const point = (day: string, viewCount: number | null, gain: number | null) => ({ day, viewCount, postCount: 9, measuredAt: `${day}T22:30:00.000Z`, gain })
+  f.douyinCurve.mockResolvedValueOnce({ workId: 'hongguo:1', hashtagId: '101', topicName: '好一个乖乖女',
+    points: [point('2026-12-01', 1000, null), point('2026-12-02', 1100, 100), point('2026-12-04', 1300, null), point('2026-12-05', 1400, 100), point('2026-12-06', 1500, 100)] })
+  expect(await f.curve({ id: ' hongguo:1 ', days: 7 })).toEqual({ state: 'ok', id: 'hongguo:1', topic: '好一个乖乖女', hashtagId: '101', rising: false, days: [
+    { day: '2026-12-01', views: 1000, gain: null }, { day: '2026-12-02', views: 1100, gain: 100 }, { day: '2026-12-04', views: 1300, gain: null },
+    { day: '2026-12-05', views: 1400, gain: 100 }, { day: '2026-12-06', views: 1500, gain: 100 }] })
+  expect(f.douyinCurve).toHaveBeenLastCalledWith('hongguo:1', 7)
+  f.douyinCurve.mockResolvedValueOnce({ workId: 'hongguo:1', hashtagId: '101', topicName: '剧',
+    points: [point('2026-12-04', 1300, 100), point('2026-12-05', 1400, 100), point('2026-12-06', 1500, 100)] })
+  expect(await f.curve({ id: 'hongguo:1' })).toMatchObject({ rising: true })
+  expect(f.douyinCurve).toHaveBeenLastCalledWith('hongguo:1', 14)
+  f.douyinCurve.mockResolvedValueOnce({ workId: 'hongguo:2', hashtagId: null, topicName: null, points: [] })
+  expect(await f.curve({ id: 'hongguo:2' })).toMatchObject({ state: 'ok', days: [], guidance: '数据站还没找到这部剧的同名抖音话题，所以没有每日读数。' })
+  f.douyinCurve.mockResolvedValueOnce({ workId: 'hongguo:3', hashtagId: '103', topicName: '剧', points: [] })
+  expect(await f.curve({ id: 'hongguo:3' })).toMatchObject({ guidance: '这段时间数据站没有读到这部剧的话题（可能抖音号都被暂停或额度用完），这些天留空。' })
+  expect(await f.curve({ id: 'hongguo:1', days: 91 })).toMatchObject({ state: 'error', code: 'invalid-input', guidance: 'id 形如 hongguo:7550544718799588376，days 是 1 到 90 的整数。' })
+  f.douyinCurve.mockRejectedValueOnce(new MuseDataError('novel-not-offered'))
+  expect(await f.curve({ id: 'hongguo:1' })).toEqual({ state: 'error', code: 'novel-not-offered', guidance: '数据站还没有向 Muse 开放抖音每日曲线，要等数据站下一次发版。' })
+  f.douyinCurve.mockRejectedValueOnce(new MuseDataError('not-found'))
+  expect(await f.curve({ id: 'hongguo:9' })).toMatchObject({ state: 'error', code: 'not-found' })
+  expect(f.ctx.tools.get('data_station_douyin_curve')?.presentCall?.({ id: 'hongguo:1' })).toEqual({ card: 'generic', title: 'hongguo:1', kind: 'read' })
 })

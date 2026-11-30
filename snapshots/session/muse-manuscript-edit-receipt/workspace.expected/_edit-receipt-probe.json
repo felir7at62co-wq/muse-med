@@ -4,11 +4,6 @@
   "originalRequest": "Edit the screenplay and give me a Word file.",
   "toolResults": [
     {
-      "id": "undeclared-present",
-      "name": "present",
-      "error": "MANUSCRIPT_DELIVERY_REQUIRED"
-    },
-    {
       "id": "actual-write",
       "name": "write",
       "error": null
@@ -36,7 +31,7 @@
   ],
   "loggedGenericNotices": 1,
   "noticeActuallyReceived": true,
-  "reminderAfterDeniedPresentBeforeRecovery": true,
+  "reminderBeforeRecovery": true,
   "reviewerRequests": 1,
   "reviewerRoles": [
     "current",

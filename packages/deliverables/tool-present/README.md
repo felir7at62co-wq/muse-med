@@ -47,6 +47,8 @@ The file-count limit is validated at mount. The tool requires an agent Session w
 
 Workflow owners can register `deliverables/validate` listeners. The executor calls them serially with resolved absolute paths and cancellation after filesystem checks and before declaring delivery. A rejection fails the tool without writing `deliverables/presented`; listeners return void so all mounted checks run. Without a listener, file delivery retains its existing behavior. Each owner defines its own workflow scope rather than imposing a global document-conversion restriction.
 
+A workflow owner can also register a `deliverables/describe` waterfall listener to set the description each file shows. After validation, the executor passes the call and its resolved files; a listener calls `next()` and returns the same files in the same order with any description replaced. The returned descriptions are the ones the tool result and `deliverables/presented` carry, so a workflow can show its own verified status without asking the model to copy it. A result that reorders or renames files fails the tool.
+
 -----
 
 <a id="understand-the-implementation"></a>

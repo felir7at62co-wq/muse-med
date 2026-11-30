@@ -24,7 +24,8 @@ import * as scriptActions from './actions.mjs';
 import * as taskActions from './actions.mjs';
 import {getScript,getEpisodes,scriptStats} from './scripts.mjs';
 import {getTask,FIELDS,TAG_SETS,TAG_COLORS} from './tasks.mjs';
-import {transaction} from './state.mjs';
+import {transaction,recordChange} from './state.mjs';
+import {takeCandidate} from './candidates.mjs';
 import {cleanValues,tagsOf as scriptTagsOf,tagLog,TAG_KINDS,TAG_KIND_LABELS,TAG_MAX} from './script-origins.mjs';
 
 /**
@@ -56,8 +57,8 @@ export const ROUTES={
  '/connectors/calls':{ability:'connectors.calls'},
  '/tasks':{ability:'tasks.list'},
  '/tasks/new':{ability:'tasks.create'},
- '/tasks/candidates/start':{never:'候选开工是组长在页面上点的；Muse 要建行用 tasks.create，读候选用 tasks.candidates。'},
- '/tasks/candidates/build':{never:'候选单每天 08:30 自动拼；重拼是管理员在页面上点的，Muse 不用。'},
+ '/tasks/candidates/start':{ability:'tasks.candidates.start'},
+ '/tasks/candidates/build':{ability:'tasks.candidates.build'},
  '/tasks/undo':{ability:'tasks.undo'},
  '/tasks/restore':{ability:'tasks.restore'},
  '/projects':{ability:'projects.list'},
@@ -122,7 +123,7 @@ export const ROUTE_PATTERNS=Object.freeze([
  * cannot pass. Empty means every named ability is real.
  */
 export const PLANNED_ABILITIES=Object.freeze([
- 'computers.sign_out','connectors.delete','data.collect','data.settings','people.regroup','people.undo',
+ 'computers.sign_out','connectors.delete','people.regroup','people.undo',
  'quota.set_department','quota.set_group','quota.set_lead','quota.set_person','scripts.download',
 ]);
 
@@ -161,8 +162,9 @@ function handedOver(){
  *
  * Reads answer through the console's own page data (answers.mjs) or the page's data function, so the ability and the page
  * apply one rule and one shape. Money is served in fen; the ability list says so once.
- * @param {{manage:boolean,readsScripts:boolean,role?:string,sources?:object}} reach What this viewer may do on the
- *  console, their scope role, and which sources this deployment has connected.
+ * @param {{manage:boolean,readsScripts:boolean,role?:string,sources?:object,buildCandidates?:()=>Promise<{day:string,rows:number,gaps:string[]}>}} reach
+ *  What this viewer may do on the console, their scope role, which sources this deployment has connected, and the server's
+ *  own 选题数据包 build when it has one.
  * @returns {Map<string,object>} Abilities.
  */
 export function abilitiesFor(reach){
@@ -514,6 +516,105 @@ const rowOf=(ctx,id)=>{
  return task;
 };
 const fieldName=field=>FIELDS[field]??field;
+
+if(sources.data)add({name:'data.douyin',kind:'read',title:'数据榜：抖音逐日',asker:'account',
+ summary:'抖音话题播放量逐日：不填 id 时列出每部剧最新一天读到的播放量、当天日增、是不是在涨，日增大的在前；'
+  +'填 id 时给这一部的逐日曲线（每天的播放量和日增，没读到的那天是 null）。数据站每天读一次，抖音暂停的日子留空不补。'
+  +'和数据榜详情里的抖音曲线是同一份数。',
+ args:{id:'作品的数据站编号，形如 hongguo:7550544718799588376；不填是全部剧的最新一天',days:'填 id 时往回看几天，1–365，默认 30',
+  limit:'不填 id 时列几部，1–200，默认 50'},
+ run:async(ctx,args)=>{
+  try{
+   if(typeof args.id==='string'&&args.id.trim()){
+    const days=Number.isInteger(args.days)&&args.days>=1&&args.days<=365?args.days:30;
+    const curve=await sources.data.douyinDaily(dataViewer(ctx),{id:args.id.trim(),days});
+    if(curve===null)throw fail('not_found');
+    return {id:curve.workId,topic:curve.topicName,days,points:curve.points};
+   }
+   const latest=await sources.data.douyinLatest(dataViewer(ctx));
+   if(latest===null)throw fail('unavailable');
+   const limit=Number.isInteger(args.limit)&&args.limit>=1&&args.limit<=200?args.limit:50;
+   const items=[...latest.items].sort((left,right)=>(right.gain??-1)-(left.gain??-1));
+   return {total:items.length,items:items.slice(0,limit),status:latest.status};
+  }catch(error){if(error instanceof SourceError)throw fail(failureOf(error).error);throw error;}
+ }});
+
+/** The data station's answer to a change, with a refusal it gave kept as the ability's own failure. */
+const station=async run=>{
+ try{return await run();}
+ catch(error){if(error instanceof SourceError)throw Object.assign(fail(failureOf(error).error),{upstream:error.detail});throw error;}
+};
+const PLATFORM_NAMES={hongguo:'红果',lvpaopao:'绿泡泡',douyin:'抖音',fanqie:'番茄小说',qimao:'七猫小说'};
+
+if(sources.data)add({name:'data.settings',kind:'change',title:'数据榜：采集间隔',asker:'owner',card:true,
+ summary:'改数据站多久采一次各平台的榜（1–168 小时，整数），和网页「数据榜 → 设置」同一个表单。只有主人和管理员能改，要本人在卡片上确认；改动记进改动记录。',
+ args:{hours:'每隔几小时采一次，1–168 的整数'},
+ plan:async(ctx,args)=>{
+  if(!manages(ctx.scope))throw fail('forbidden');
+  const hours=Number(args.hours);
+  if(!Number.isInteger(hours)||hours<1||hours>168)throw fail('invalid');
+  const now=await station(()=>sources.data.settings(dataViewer(ctx)));
+  return {do:'data.settings',hours,card:[`改采集间隔：每 ${now.intervalHours} 小时 → 每 ${hours} 小时`,'数据站各平台的榜按新的间隔采。'].join('\n')};
+ },
+ commit:async(ctx,plan)=>{
+  const saved=await station(()=>sources.data.saveSettings(dataViewer(ctx),{intervalHours:plan.hours},{origin:ctx.config.publicOrigin}));
+  recordChange(ctx.state,{at:ctx.now,actor:ctx.me.id,kind:'data-settings',after:{intervalHours:plan.hours}});
+  return {settings:saved};
+ }});
+if(sources.data)add({name:'data.collect',kind:'change',title:'数据榜：立刻采一次',asker:'owner',card:true,
+ summary:'让数据站马上采一次某个平台的榜，和网页「数据榜 → 设置」里每个平台的「立刻采一次」一样。只有主人和管理员能点，要本人在卡片上确认；过一会儿用 data.boards 看新的榜。',
+ args:{platform:'hongguo、lvpaopao、douyin、fanqie、qimao 之一'},
+ plan:async(ctx,args)=>{
+  if(!manages(ctx.scope))throw fail('forbidden');
+  if(!Object.hasOwn(PLATFORM_NAMES,args.platform))throw fail('invalid');
+  return {do:'data.collect',platform:args.platform,card:`立刻采一次：${PLATFORM_NAMES[args.platform]}的榜\n采集在数据站后台跑，过一会儿刷新榜单。`};
+ },
+ commit:async(ctx,plan)=>{
+  const answer=await station(()=>sources.data.collect(dataViewer(ctx),plan.platform,{origin:ctx.config.publicOrigin}));
+  recordChange(ctx.state,{at:ctx.now,actor:ctx.me.id,kind:'data-collect',subject:plan.platform});
+  return {started:true,platform:plan.platform,answer};
+ }});
+if(sources.data)add({name:'data.topic',kind:'change',title:'数据榜：给储备的剧指定抖音话题',asker:'owner',card:true,
+ summary:'储备里的一部红果剧，抖音搜不到同名话题或搜错了时，指定正确的话题号；数据站马上读这个话题的播放量，选片就按它算。'
+  +'和数据站储备看板上的「指定话题」一样，每个成员都能做，要本人在卡片上确认。剧的编号用 data.reserve 看。',
+ args:{id:'储备里那部剧的数据站编号，形如 hongguo:7550544718799588376',hashtag:'抖音话题号，纯数字'},
+ plan:async(ctx,args)=>{
+  const workId=typeof args.id==='string'?args.id.trim():'',hashtagId=typeof args.hashtag==='string'||typeof args.hashtag==='number'?String(args.hashtag).trim():'';
+  if(!/^hongguo:\d{1,32}$/.test(workId)||!/^\d{1,32}$/.test(hashtagId))throw fail('invalid');
+  return {do:'data.topic',workId,hashtagId,card:[`给 ${workId} 指定抖音话题：${hashtagId}`,'数据站马上读这个话题的播放量，选片按它算。'].join('\n')};
+ },
+ commit:async(ctx,plan)=>({check:await station(()=>sources.data.topic(dataViewer(ctx),{workId:plan.workId,hashtagId:plan.hashtagId},{origin:ctx.config.publicOrigin}))})});
+add({name:'tasks.candidates.start',kind:'change',title:'任务表：候选开工',asker:'owner',card:true,
+ summary:'把选题数据包里的一个候选开工：用它的剧名、剧本库底子和集数建一行任务，候选标成已开工，和页面上候选的「开工」一样。'
+  +'谁能建任务行谁就能开工（组长建的行在自己组）；别人已经开工的回 conflict。day 和 key 用 tasks.candidates 读到的。',
+ args:{day:'候选单是哪天的，YYYY-MM-DD',key:'候选的 key'},
+ plan:async(ctx,args)=>{
+  const day=typeof args.day==='string'?args.day:'',key=typeof args.key==='string'?args.key:'';
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!key||key.length>200)throw fail('invalid');
+  if(!ctx.rights?.create&&!(manages(ctx.scope)||ctx.leads.has(ctx.me.id)))throw fail('forbidden');
+  const found=ctx.state.prepare('SELECT line,title,data_json,taken_at FROM candidates WHERE day=? AND key=?').get(day,key);
+  if(!found)throw fail('not_found');
+  if(found.taken_at)throw fail('conflict');
+  const data=JSON.parse(found.data_json);
+  const fields={title:found.title,...data.scriptId?{script:String(data.scriptId)}:data.base?.id?{script:String(data.base.id)}:{},...data.episodes?{episodes:String(data.episodes)}:{}};
+  const shown=Object.entries(fields).map(([field,value])=>`${fieldName(field)}：${value}`);
+  return {do:'tasks.candidates.start',day,key,fields,card:[`候选开工：${found.title}（${found.line} 线，${day} 的候选）`,...shown,'建一行任务，候选标成已开工。'].join('\n')};
+ },
+ commit:async(ctx,plan)=>{
+  // The page's own order: the row and the candidate's mark are one change, so a race leaves neither.
+  try{
+   return {...transaction(ctx.state,()=>{const row=taskActions.createTaskRow(ctx,{fields:plan.fields});takeCandidate(ctx.state,{day:plan.day,key:plan.key,actor:ctx.me.id,task:row.id,now:ctx.now});return row;})};
+  }catch(error){if(error?.message==='taken')throw fail('conflict');throw error;}
+ }});
+add({name:'tasks.candidates.build',kind:'change',title:'任务表：重拼候选单',asker:'owner',card:true,
+ summary:'现在重拼今天的选题数据包（平时每天 08:30 自动拼），和页面上的「重拼」一样。只有主人和管理员能做，要本人在卡片上确认；拼好用 tasks.candidates 看。',
+ args:{},
+ plan:async ctx=>{
+  if(!manages(ctx.scope))throw fail('forbidden');
+  if(typeof reach.buildCandidates!=='function')throw fail('unavailable');
+  return {do:'tasks.candidates.build',card:'现在重拼今天的候选单\n榜单、消耗、抖音、剧本库重新读一遍，拼好的单替换今天这份。'};
+ },
+ commit:async()=>{const built=await reach.buildCandidates();return {day:built.day,rows:built.rows,gaps:built.gaps};}});
 
 add({name:'tasks.create',kind:'change',title:'任务表：新建一行',asker:'owner',card:true,
  summary:'新建一行任务。字段同页面的表单：剧名、原小说、集数、编辑、生成、资产师、组、制作周、开工、交付日、风格、版权、分表、剧本、项目。',

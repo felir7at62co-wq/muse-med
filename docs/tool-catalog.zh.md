@@ -19,7 +19,7 @@
 
 | 工具包 | 模型可见名称 | 依赖 | 写入／影响 | 随产品发布的别名 | 部署说明 |
 | --- | --- | --- | --- | --- | --- |
-| `@deepseek-ai/dsh-muse-account` | `data_station_novel`, `data_station_requeue`, `data_station_search`, `douyin_download`, `drama_script_download`, `drama_script_search`, `drama_shell_upload`, `drama_spend_query`, `muse_feedback_download`, `muse_feedback_status`, `muse_feedback_submit` | `ctx.tools`、执行时已登录的 Muse 账号、douyin_download、data_station_search、data_station_requeue 与 data_station_novel 所需的账号源站数据站、drama_spend_query、drama_script_search、drama_script_download 与 drama_shell_upload 所需的、在管理台网页上存好的连接器 token、drama_shell_upload 所需的主人确认卡 | `tool/call`、`tool/result`、向中心意见箱显式提交反馈、保存意见附件到工作目录、数据站上的抖音下载队列记录、以当前登录成员身份写入的数据站转写队列（立即转写）、存进工作目录 原著/ 下的原小说 TXT、数据站的原文下载任务和原小说书架记录、drama_shell_upload 建的剧壳剧目和文件、上传文件夹里的 .剧壳上传.json 上传记录 | - | Muse 桌面端常驻提供反馈提交和本人回执查询。用户请求下载附件时可发现对应工具。下载沿用当前账号的意见箱权限，并需要可写的本地工作区。桌面端以延迟加载方式启用 douyin_download；它是唯一的抖音视频下载工具，在数据站排队下载，返回公开存储地址而非本地文件。启用 dataStation 时，data_station_search 和 data_station_requeue 同样延迟加载：前者搜索数据站的全收录，后者把红果短剧放回转写队列最前（立即转写），都以当前登录成员身份执行。data_station_novel 在同一个开关下延迟加载：把番茄或七猫小说经数据站校验过的原文存进工作目录，数据站没有时让它开始下载；结果里从不包含正文。启用 connectors 时，drama_spend_query、drama_script_search 和 drama_script_download 也延迟加载：它们通过网关读剧目投放消耗（消耗，nexus）和剧壳剧本库，网关带上每个人在管理台网页上存的 token 并记下每次调用；工具和结果里都没有 token。drama_shell_upload 在同一个开关下延迟加载：主人在确认卡上点一次后，用这个人自己的剧壳账号建剧（或往本组的一部剧里加文件），卡片写明是哪部剧、要传哪些文件和集号；文件直接传到剧壳的存储，按文件夹里的记录续传，不会建出第二部剧，从不删除。 |
+| `@deepseek-ai/dsh-muse-account` | `data_station_douyin_curve`, `data_station_novel`, `data_station_requeue`, `data_station_search`, `douyin_download`, `drama_script_download`, `drama_script_search`, `drama_shell_upload`, `drama_spend_query`, `muse_feedback_download`, `muse_feedback_status`, `muse_feedback_submit` | `ctx.tools`、执行时已登录的 Muse 账号、douyin_download、data_station_search、data_station_requeue、data_station_douyin_curve 与 data_station_novel 所需的账号源站数据站、drama_spend_query、drama_script_search、drama_script_download 与 drama_shell_upload 所需的、在管理台网页上存好的连接器 token、drama_shell_upload 所需的主人确认卡 | `tool/call`、`tool/result`、向中心意见箱显式提交反馈、保存意见附件到工作目录、数据站上的抖音下载队列记录、以当前登录成员身份写入的数据站转写队列（立即转写）、存进工作目录 原著/ 下的原小说 TXT、数据站的原文下载任务和原小说书架记录、drama_shell_upload 建的剧壳剧目和文件、上传文件夹里的 .剧壳上传.json 上传记录 | - | Muse 桌面端常驻提供反馈提交和本人回执查询。用户请求下载附件时可发现对应工具。下载沿用当前账号的意见箱权限，并需要可写的本地工作区。桌面端以延迟加载方式启用 douyin_download；它是唯一的抖音视频下载工具，在数据站排队下载，返回公开存储地址而非本地文件。启用 dataStation 时，data_station_search、data_station_requeue 和 data_station_douyin_curve 同样延迟加载：第一个搜索数据站的全收录，第二个把红果短剧放回转写队列最前（立即转写），第三个读一部剧每天的抖音话题播放量，都以当前登录成员身份执行。data_station_novel 在同一个开关下延迟加载：把番茄或七猫小说经数据站校验过的原文存进工作目录，数据站没有时让它开始下载；结果里从不包含正文。启用 connectors 时，drama_spend_query、drama_script_search 和 drama_script_download 也延迟加载：它们通过网关读剧目投放消耗（消耗，nexus）和剧壳剧本库，网关带上每个人在管理台网页上存的 token 并记下每次调用；工具和结果里都没有 token。drama_shell_upload 在同一个开关下延迟加载：主人在确认卡上点一次后，用这个人自己的剧壳账号建剧（或往本组的一部剧里加文件），卡片写明是哪部剧、要传哪些文件和集号；文件直接传到剧壳的存储，按文件夹里的记录续传，不会建出第二部剧，从不删除。 |
 | `@deepseek-ai/dsh-plugin-manager` | `plugin_manager` | `ctx.tools`, `ctx.pluginManager`, `ctx.sandboxPolicy` | `tool/call`, `tool/result`, `user/message` | - | - |
 | `@deepseek-ai/dsh-plugin-market` | `plugin_market` | `ctx.tools`, `ctx.pluginMarket` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-mcp-resources` | `list_mcp_resource_templates`, `list_mcp_resources`, `read_mcp_resource` | `ctx.tools`, `ctx.mcpResources` | `tool/call`, `tool/result` | - | - |
@@ -76,6 +76,31 @@
 <a id="deepseek-aidsh-muse-account"></a>
 
 ## `@deepseek-ai/dsh-muse-account`
+
+### `data_station_douyin_curve`
+
+读一部剧在抖音同名话题上的每日播放量，来自数据站每天北京时间 06:00 的读数，使用当前登录的 Muse 账号。每天一行：日期、播放量、比前一天多了多少（日增）；数据站那天没读到（抖音号被暂停或额度用完）就没有那一天，不会拿别的数补上。rising 表示最近 3 天每天都在涨。只有找到了同名话题的剧才有读数；先用 data_station_search 拿到作品 id。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "数据站编号，形如 hongguo:7550544718799588376。"
+    },
+    "days": {
+      "type": "integer",
+      "description": "看最近几天，1 到 90，默认 14。"
+    }
+  },
+  "required": [
+    "id"
+  ]
+}
+```
+
+来源：[`packages/host/muse-account/src/data-tools.ts`](../packages/host/muse-account/src/data-tools.ts)
 
 ### `data_station_novel`
 
@@ -460,7 +485,7 @@ Source: [`packages/host/muse-account/src/shell-upload.ts`](../packages/host/muse
 
 来源：[`packages/host/muse-account/src/feedback-tools.ts`](../packages/host/muse-account/src/feedback-tools.ts)
 
-Muse 桌面端常驻提供反馈提交和本人回执查询。用户请求下载附件时可发现对应工具。下载沿用当前账号的意见箱权限，并需要可写的本地工作区。桌面端以延迟加载方式启用 douyin_download；它是唯一的抖音视频下载工具，在数据站排队下载，返回公开存储地址而非本地文件。启用 dataStation 时，data_station_search 和 data_station_requeue 同样延迟加载：前者搜索数据站的全收录，后者把红果短剧放回转写队列最前（立即转写），都以当前登录成员身份执行。data_station_novel 在同一个开关下延迟加载：把番茄或七猫小说经数据站校验过的原文存进工作目录，数据站没有时让它开始下载；结果里从不包含正文。启用 connectors 时，drama_spend_query、drama_script_search 和 drama_script_download 也延迟加载：它们通过网关读剧目投放消耗（消耗，nexus）和剧壳剧本库，网关带上每个人在管理台网页上存的 token 并记下每次调用；工具和结果里都没有 token。drama_shell_upload 在同一个开关下延迟加载：主人在确认卡上点一次后，用这个人自己的剧壳账号建剧（或往本组的一部剧里加文件），卡片写明是哪部剧、要传哪些文件和集号；文件直接传到剧壳的存储，按文件夹里的记录续传，不会建出第二部剧，从不删除。
+Muse 桌面端常驻提供反馈提交和本人回执查询。用户请求下载附件时可发现对应工具。下载沿用当前账号的意见箱权限，并需要可写的本地工作区。桌面端以延迟加载方式启用 douyin_download；它是唯一的抖音视频下载工具，在数据站排队下载，返回公开存储地址而非本地文件。启用 dataStation 时，data_station_search、data_station_requeue 和 data_station_douyin_curve 同样延迟加载：第一个搜索数据站的全收录，第二个把红果短剧放回转写队列最前（立即转写），第三个读一部剧每天的抖音话题播放量，都以当前登录成员身份执行。data_station_novel 在同一个开关下延迟加载：把番茄或七猫小说经数据站校验过的原文存进工作目录，数据站没有时让它开始下载；结果里从不包含正文。启用 connectors 时，drama_spend_query、drama_script_search 和 drama_script_download 也延迟加载：它们通过网关读剧目投放消耗（消耗，nexus）和剧壳剧本库，网关带上每个人在管理台网页上存的 token 并记下每次调用；工具和结果里都没有 token。drama_shell_upload 在同一个开关下延迟加载：主人在确认卡上点一次后，用这个人自己的剧壳账号建剧（或往本组的一部剧里加文件），卡片写明是哪部剧、要传哪些文件和集号；文件直接传到剧壳的存储，按文件夹里的记录续传，不会建出第二部剧，从不删除。
 
 <a id="deepseek-aidsh-plugin-manager"></a>
 

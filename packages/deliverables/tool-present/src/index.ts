@@ -17,6 +17,17 @@ declare module '@deepseek-ai/cordis' {
      * @param signal - Initiating delivery cancellation.
      */
     'deliverables/validate'(files: readonly string[], signal: AbortSignal): Promise<void>
+    /**
+     * Settle the description each file of one present call shows, after validation and before the call succeeds.
+     * A listener calls `next()`, then returns those files in the same order with any description replaced; the
+     * returned descriptions are what the tool result and the durable delivery record carry.
+     * @mode waterfall
+     * @param exec - The present call whose files these are.
+     * @param files - The call's files in order, with paths already resolved for display.
+     * @param next - Remaining listeners, ending in the files as the model described them.
+     */
+    'deliverables/describe'(exec: ToolExecution, files: readonly PresentedFile[],
+      next: () => Promise<readonly PresentedFile[]>): Promise<readonly PresentedFile[]>
   }
 }
 
@@ -109,8 +120,14 @@ export function apply(ctx: Context, config: Config): void {
       }
       await ctx.serial('deliverables/validate', resolved, exec.signal)
       exec.signal.throwIfAborted()
-      pending.set(exec, { session: exec.agent.session, turn: boundary.lastTurn, files })
-      return { turn: boundary.lastTurn, files }
+      const described = await ctx.waterfall('deliverables/describe', exec, files, () => Promise.resolve(files))
+      exec.signal.throwIfAborted()
+      if (described.length !== files.length || described.some((file, index) => file.path !== files[index]?.path)) {
+        throw new Error('deliverables/describe must return the presented files in order with their paths unchanged')
+      }
+      const shown = described.map(file => ({ ...file }))
+      pending.set(exec, { session: exec.agent.session, turn: boundary.lastTurn, files: shown })
+      return { turn: boundary.lastTurn, files: shown }
     },
   }))
   ctx.on('tools/result', (exec, result) => {

@@ -25,6 +25,7 @@ import {openState,formSecret} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {setLeadDepartment} from './access.mjs';
 import {abilitiesFor,shown,failureOf,STATUS,ROUTES,ROUTE_PATTERNS,PLANNED_ABILITIES} from './muse-abilities.mjs';
+import {SourceError} from './sources.mjs';
 import {createPlans,createMuseFeedback,answerMuse} from './muse-api.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[]});
@@ -592,6 +593,109 @@ function consoleRoutes(){
  routes.add('/api/muse/abilities');routes.add('/api/muse/prepare');routes.add('/api/muse/commit');
  return [...routes].sort();
 }
+
+test('changes to the reserve are Muse abilities under the page rule: administrators collect and set, every member names a topic',async()=>{
+ const fixture=await readFixture();
+ try{
+  const calls=[];
+  const data={
+   settings:async()=>({intervalHours:6}),
+   saveSettings:async(viewer,settings,context)=>{calls.push(['settings',viewer.account,settings,context.origin]);return settings;},
+   collect:async(viewer,platform)=>{calls.push(['collect',viewer.account,platform]);return {started:true};},
+   topic:async(viewer,topic)=>{calls.push(['topic',viewer.account,topic]);return {state:'pass',topicName:'盛夏芬德拉',viewCount:31000000};},
+  };
+  const owner={...fixture.contextOfViewer('u0'),sources:{data}},member={...fixture.contextOfViewer('u3'),sources:{data}};
+  const admin=abilitiesFor({manage:true,readsScripts:true,role:'owner',sources:{data}});
+  const plain=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{data}});
+  for(const name of ['data.settings','data.collect','data.topic'])assert.equal(shown(admin.get(name)).confirm,'card',name);
+  // Selection runs were dropped with the automatic selection workflow (owner, 11-30 16:28): editors choose in their group.
+  assert.equal(admin.has('data.select'),false);
+  // The interval: the card says what it is and what it becomes; the change is logged as the page logs it.
+  const interval=await admin.get('data.settings').plan(owner,{hours:2});
+  assert.match(interval.card,/每 6 小时 → 每 2 小时/);
+  await admin.get('data.settings').commit(owner,interval);
+  await assert.rejects(()=>admin.get('data.settings').plan(owner,{hours:0}),error=>error.code==='invalid');
+  const collect=await admin.get('data.collect').plan(owner,{platform:'fanqie'});
+  assert.match(collect.card,/番茄小说/);
+  await admin.get('data.collect').commit(owner,collect);
+  const logged=fixture.state().prepare("SELECT actor,kind,subject,after FROM changes WHERE kind LIKE 'data-%' ORDER BY rowid").all().map(row=>({...row}));
+  assert.deepEqual(logged,[{actor:'u0',kind:'data-settings',subject:null,after:'{"intervalHours":2}'},{actor:'u0',kind:'data-collect',subject:'fanqie',after:null}]);
+  // A member is refused what only an administrator may do on the page, before anything reaches the station.
+  for(const [name,args] of [['data.settings',{hours:2}],['data.collect',{platform:'hongguo'}]]){
+   await assert.rejects(()=>plain.get(name).plan(member,args),error=>error.code==='forbidden',name);
+  }
+  // Every member may name a reserve drama's Douyin topic, as on the station's board.
+  const topic=await plain.get('data.topic').plan(member,{id:'hongguo:7550544718799588376',hashtag:'1234567'});
+  assert.match(topic.card,/hongguo:7550544718799588376/);
+  assert.equal((await plain.get('data.topic').commit(member,topic)).check.viewCount,31000000);
+  await assert.rejects(()=>plain.get('data.topic').plan(member,{id:'fanqie:1',hashtag:'1'}),error=>error.code==='invalid');
+  // A refusal from the station is kept as the ability's own failure.
+  data.collect=async()=>{throw new SourceError('forbidden',403,null);};
+  await assert.rejects(()=>admin.get('data.collect').commit(owner,collect),error=>error.code==='forbidden');
+  assert.deepEqual(calls.map(call=>call.slice(0,2)),[['settings','u0'],['collect','u0'],['topic','u3']]);
+  assert.equal(calls[0][3],PUBLIC);
+ } finally{fixture.close();}
+});
+
+test('data.douyin reads the newest day for every drama, gains first, or one drama day by day',async()=>{
+ const fixture=await readFixture();
+ try{
+  const asked=[];
+  const data={
+   douyinLatest:async viewer=>{asked.push(['latest',viewer.account]);return {status:{paused:false},items:[
+    {workId:'hongguo:1',day:'2026-11-30',viewCount:900,gain:10,rising:false},{workId:'hongguo:2',day:'2026-11-30',viewCount:5000,gain:300,rising:true},
+    {workId:'hongguo:3',day:'2026-11-30',viewCount:null,gain:null,rising:false}]};},
+   douyinDaily:async(viewer,query)=>{asked.push(['daily',viewer.account,query]);return query.id==='hongguo:2'?{workId:'hongguo:2',topicName:'盛夏',points:[{day:'2026-11-29',viewCount:4700,gain:null},{day:'2026-11-30',viewCount:5000,gain:300}]}:null;},
+  };
+  const ctx={...fixture.contextOfViewer('u3'),sources:{data}};
+  const list=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{data}});
+  const all=await list.get('data.douyin').run(ctx,{limit:2});
+  assert.deepEqual(all.items.map(item=>item.workId),['hongguo:2','hongguo:1']);
+  assert.equal(all.total,3);
+  const one=await list.get('data.douyin').run(ctx,{id:'hongguo:2',days:7});
+  assert.deepEqual([one.topic,one.days,one.points.length],['盛夏',7,2]);
+  await assert.rejects(()=>list.get('data.douyin').run(ctx,{id:'hongguo:9'}),error=>error.code==='not_found');
+  assert.deepEqual(asked.map(call=>call.slice(0,2)),[['latest','u3'],['daily','u3'],['daily','u3']]);
+  // The station without a daily reader yet answers null: unavailable, not an empty list.
+  data.douyinLatest=async()=>null;
+  await assert.rejects(()=>list.get('data.douyin').run(ctx,{}),error=>error.code==='unavailable');
+ } finally{fixture.close();}
+});
+
+test('a candidate is started into a task row once, by whoever may add rows, and the list is rebuilt only by an administrator',async()=>{
+ const fixture=await readFixture();
+ try{
+  const db=fixture.state(),day='2026-11-30';
+  db.prepare('INSERT INTO candidates(day,line,key,position,title,data_json) VALUES(?,?,?,?,?,?)').run(day,'A','c:42',1,'盛夏芬德拉',JSON.stringify({episodes:80}));
+  const lead=fixture.contextOfViewer('u2'),member=fixture.contextOfViewer('u3');
+  const lists=abilitiesFor({manage:false,readsScripts:true,role:'lead',sources:{}});
+  await assert.rejects(()=>abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}})
+   .get('tasks.candidates.start').plan(member,{day,key:'c:42'}),error=>error.code==='forbidden');
+  const plan=await lists.get('tasks.candidates.start').plan(lead,{day,key:'c:42'});
+  assert.match(plan.card,/候选开工：盛夏芬德拉（A 线/);
+  assert.match(plan.card,/剧集：80/);
+  const row=await lists.get('tasks.candidates.start').commit(lead,plan);
+  const taken=db.prepare('SELECT taken_by,task_id FROM candidates WHERE day=? AND key=?').get(day,'c:42');
+  assert.deepEqual({...taken},{taken_by:'u2',task_id:Number(row.id)});
+  assert.equal(db.prepare('SELECT title FROM tasks WHERE id=?').get(Number(row.id)).title,'盛夏芬德拉');
+  // Started once: a second plan, or a commit raced by someone else, is a conflict, and no second row is made.
+  await assert.rejects(()=>lists.get('tasks.candidates.start').plan(lead,{day,key:'c:42'}),error=>error.code==='conflict');
+  const rows=db.prepare('SELECT COUNT(*) n FROM tasks').get().n;
+  await assert.rejects(()=>lists.get('tasks.candidates.start').commit(lead,plan),error=>error.code==='conflict');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM tasks').get().n,rows);
+  await assert.rejects(()=>lists.get('tasks.candidates.start').plan(lead,{day,key:'c:nope'}),error=>error.code==='not_found');
+  // Rebuilding is the administrators' page button; without the server's build it is unavailable, not faked.
+  let built=0;
+  const owner=fixture.contextOfViewer('u0');
+  const admin=abilitiesFor({manage:true,readsScripts:true,role:'owner',sources:{},buildCandidates:async()=>{built++;return {day,rows:12,gaps:['spend']};}});
+  await assert.rejects(()=>lists.get('tasks.candidates.build').plan(lead,{}),error=>error.code==='forbidden');
+  const rebuild=await admin.get('tasks.candidates.build').plan(owner,{});
+  assert.deepEqual(await admin.get('tasks.candidates.build').commit(owner,rebuild),{day,rows:12,gaps:['spend']});
+  assert.equal(built,1);
+  await assert.rejects(()=>abilitiesFor({manage:true,readsScripts:true,role:'owner',sources:{}}).get('tasks.candidates.build').plan(owner,{}),
+   error=>error.code==='unavailable');
+ } finally{fixture.close();}
+});
 
 test('the table answers through the console context, not through a second permission rule',async()=>{
  const stub=inboxStub();await gatewayOf(stub);

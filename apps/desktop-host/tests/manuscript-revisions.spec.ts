@@ -17,7 +17,7 @@ import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import AgentRegistry, { agentEvents } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import Tools from '@deepseek-ai/dsh-tools'
+import Tools, { defineTool } from '@deepseek-ai/dsh-tools'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../packages/core/agent-loop/tests/mock-adapter.ts'
 import * as RevisionPlugin from '../src/manuscript-revisions.ts'
 import { Config, ManuscriptRevisions } from '../src/manuscript-revisions.ts'
@@ -178,8 +178,67 @@ it('restores actual external changes as logged context on an ordinary user messa
     messages: [next], turn: 2, step: 1, signal, modelSelection,
   }, async () => ({ kind: 'enter' as const, messages: [next] }))
   if (repeated.kind !== 'enter') throw Error('Expected admitted step')
-  expect(JSON.stringify(repeated.messages.at(-1))).toContain('上文已有这份返稿差异')
-  expect(JSON.stringify(repeated.messages.at(-1))).not.toContain('甲：证据就在这里，别再骗我。')
+  // Nothing changed since the notice the model already has, so the turn adds no second notice.
+  expect(repeated.messages).toEqual([next])
+})
+
+/** Run one user turn's pre-step through the plugin and return the messages it admits. */
+async function userTurn(f: Awaited<ReturnType<typeof fixture>>, text: string, turn: number) {
+  const message = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
+  const modelSelection = f.agent.model.current()
+  if (modelSelection === undefined) throw new Error('Manuscript fixture did not configure its model selection')
+  const result = await agentEvents(f.ctx, f.agent).waterfall('agent/pre-step', {
+    messages: [message], turn, step: 1, signal, modelSelection,
+  }, async () => ({ kind: 'enter' as const, messages: [message] }))
+  if (result.kind !== 'enter') throw Error('Expected admitted step')
+  for (const added of result.messages.slice(1)) f.agent.session.append('user/message', added, { surfaceOp: 'append' })
+  return result.messages.slice(1)
+}
+
+/** Run a stand-in tool of this Session whose body makes `change`, through the executor and its post-execute hooks. */
+async function toolRan(f: Awaited<ReturnType<typeof fixture>>, name: string, change: () => Promise<void>) {
+  const off = f.ctx.tools.register(defineTool({ name, description: `Test ${name}.`, parameters: {},
+    output: { schema: { type: 'object', properties: {}, additionalProperties: true }, render: () => [{ type: 'text', text: 'ran' }] },
+    execute: async () => { await change(); return {} },
+  }))
+  try {
+    const result = await executeModelToolFixture(f.ctx, { name, arguments: {}, callId: ToolCallId(`own-${name}`), agent: f.agent, signal })
+    expect(result.isError).toBe(false)
+  } finally { off() }
+}
+
+it('takes a delivered file changed by this Session\'s own command as its revision, and a read leaves an outside change reported', async () => {
+  const f = await fixture()
+  await f.ctx.plugin(RevisionPlugin, f.config)
+  await f.revisions.delivered(f.root, f.agent.id, ['baseline.md'], signal)
+  await toolRan(f, 'bash', () => writeFile(join(f.root, 'baseline.md'), returned))
+  expect(await userTurn(f, '继续吧。', 1)).toEqual([])
+  await toolRan(f, 'read', () => writeFile(join(f.root, 'baseline.md'), returned + '\n甲：外面改的。'))
+  expect(JSON.stringify(await userTurn(f, '再看看。', 2))).toContain('甲：外面改的。')
+})
+
+it('sends only the changes after the returned version it already showed, and episode counts above the notice limit', async () => {
+  const f = await fixture()
+  await f.ctx.plugin(RevisionPlugin, f.config)
+  await f.revisions.delivered(f.root, f.agent.id, ['baseline.md'], signal)
+  await writeFile(join(f.root, 'baseline.md'), returned)
+  const first = JSON.stringify(await userTurn(f, '继续吧。', 1))
+  expect(first).toContain('甲：证据就在这里，别再骗我。')
+  await writeFile(join(f.root, 'baseline.md'), returned + '\n甲：第二次改的。')
+  const second = JSON.stringify(await userTurn(f, '再看看。', 2))
+  expect(second).toContain('甲：第二次改的。')
+  expect(second).toContain('previous_sha256')
+  expect(second).not.toContain('甲：证据就在这里，别再骗我。')
+
+  const small = await fixture()
+  await small.ctx.plugin(RevisionPlugin, Config({ revisionNoticeMaxChars: 200 }))
+  await writeFile(join(small.root, 'play.md'), '第1集\n甲：一。\n第2集\n乙：二。')
+  await small.revisions.delivered(small.root, small.agent.id, ['play.md'], signal)
+  await writeFile(join(small.root, 'play.md'), '第1集\n甲：一改。\n第2集\n乙：二改。\n丙：新。')
+  const counted = JSON.stringify(await userTurn(small, '继续。', 1))
+  expect(counted).toContain('只列每集改动处数')
+  expect(counted).toContain('\\"episodes\\":[{\\"episode\\":1,\\"changes\\":1},{\\"episode\\":2,\\"changes\\":1}]')
+  expect(counted).not.toContain('丙：新。')
 })
 
 it('uses an explicitly supplied next baseline and refreshes changed returned bytes', async () => {

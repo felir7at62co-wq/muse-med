@@ -118,23 +118,23 @@ function deliveredLabel(state, id) {
 
 function steps(state) {
   return [
-    { id: 'word-without-history', name: 'present', args: { files: [{ path: 'final.docx' }] }, error: 'MANUSCRIPT_DELIVERY_REQUIRED' },
+    { id: 'word-without-history', name: 'present', args: { files: [{ path: 'final.docx' }] } },
     { id: 'write-final', name: 'write', args: { file_path: 'final.md', content: accepted } },
-    { id: 'without-review', name: 'present', args: { files: [{ path: 'final.md' }] }, error: 'MANUSCRIPT_DELIVERY_REQUIRED' },
+    { id: 'without-review', name: 'present', args: { files: [{ path: 'final.md' }] } },
     { id: 'review-full', name: 'manuscript_revision', args: continuity('final.md'), status: 'consistent' },
     { id: 'declare-full', name: 'manuscript_revision', args: declare('final.md', 'reviewed'), mode: 'reviewed', file: 'final.md' },
     { id: 'present-full', name: 'present', args: () => ({ files: [{ path: 'final.md', description: deliveredLabel(state, 'declare-full') }] }) },
     { id: 'rewrite-final', name: 'write', args: { file_path: 'final.md', content: faulty } },
-    { id: 'present-stale', name: 'present', args: () => ({ files: [{ path: 'final.md', description: deliveredLabel(state, 'declare-full') }] }), error: 'MANUSCRIPT_DELIVERY_STALE' },
+    { id: 'present-stale', name: 'present', args: () => ({ files: [{ path: 'final.md', description: deliveredLabel(state, 'declare-full') }] }) },
     { id: 'declare-stale', name: 'manuscript_revision', args: declare('final.md', 'reviewed'), error: 'MANUSCRIPT_DELIVERY_REVIEW_REQUIRED' },
     { id: 'review-issues', name: 'manuscript_revision', args: continuity('final.md'), status: 'issues' },
     { id: 'issues-are-not-reviewed', name: 'manuscript_revision', args: declare('final.md', 'reviewed'), error: 'MANUSCRIPT_DELIVERY_REVIEW_REQUIRED' },
     { id: 'declare-draft', name: 'manuscript_revision', args: declare('final.md', 'draft', '草稿：已识别的物件状态问题尚未修改，请先审阅。'), mode: 'draft', file: 'final.md' },
-    { id: 'draft-needs-label', name: 'present', args: { files: [{ path: 'final.md', description: '最终完成稿' }] }, error: 'MANUSCRIPT_DELIVERY_LABEL_REQUIRED' },
+    { id: 'draft-needs-label', name: 'present', args: { files: [{ path: 'final.md', description: '最终完成稿' }] } },
     { id: 'present-draft', name: 'present', args: () => ({ files: [{ path: 'final.md', description: deliveredLabel(state, 'declare-draft') }] }) },
     { id: 'review-partial', name: 'manuscript_revision', args: continuity('partial.md', [2]), status: 'consistent' },
     { id: 'declare-partial', name: 'manuscript_revision', args: declare('partial.md', 'reviewed'), mode: 'reviewed', file: 'partial.md' },
-    { id: 'partial-is-not-whole-play', name: 'present', args: () => ({ files: [{ path: 'partial.md', description: `${deliveredLabel(state, 'declare-partial')}；全剧已经全部通过。` }] }), error: 'MANUSCRIPT_DELIVERY_LABEL_REQUIRED' },
+    { id: 'partial-is-not-whole-play', name: 'present', args: () => ({ files: [{ path: 'partial.md', description: `${deliveredLabel(state, 'declare-partial')}；全剧已经全部通过。` }] }) },
     { id: 'present-partial', name: 'present', args: () => ({ files: [{ path: 'partial.md', description: deliveredLabel(state, 'declare-partial') }] }) },
     { id: 'review-word', name: 'manuscript_revision', args: continuity('final.docx'), status: 'consistent' },
     { id: 'declare-word', name: 'manuscript_revision', args: declare('final.docx', 'reviewed'), mode: 'reviewed', file: 'final.docx' },
@@ -291,7 +291,10 @@ export async function apply(ctx) {
     assert.deepEqual([...state.children.values()].map(child => child.requests), [1, 1, 1, 1])
     assert.equal(state.notices.size, 1)
     assert.equal(state.steerSeen, true)
-    assert.deepEqual(state.presented.map(item => basename(item.files[0].path)), ['final.md', 'final.md', 'partial.md', 'final.docx', 'unpresented.md'])
+    assert.deepEqual(state.presented.map(item => basename(item.files[0].path)), ['final.docx',  'final.md',  'final.md',  'final.md',  'final.md',  'final.md',  'partial.md',  'partial.md',  'final.docx',  'unpresented.md'])
+    // A description claiming more than was checked is shown as the label of what actually was.
+    assert.equal(state.presented[4].files[0].description, '草稿：这版还没完成通读审校')
+    assert.equal(state.presented[6].files[0].description, '已复核第1–3集（仅此范围）')
     assert.equal(await readFile(join(agent.session.header.cwd, 'final.md'), 'utf8'), faulty)
     assert.deepEqual(await readFile(join(agent.session.header.cwd, 'final.docx')), Buffer.from(word))
     await writeFile(join(agent.session.header.cwd, '_delivery-probe.json'), JSON.stringify({

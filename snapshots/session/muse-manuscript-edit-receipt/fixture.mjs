@@ -1,4 +1,4 @@
-/** English editing requests require a real declaration and recover from an unsupported file claim. */
+/** English editing requests recover from an unsupported file claim with a real reviewed receipt. */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { access, readFile, writeFile } from 'node:fs/promises'
@@ -20,7 +20,7 @@ const PROVIDER = 'manuscript-edit-receipt-fixture'
 const MODEL = 'selected-creative-model'
 const REQUEST = 'Edit the screenplay and give me a Word file.'
 const CLAIM = 'The Word file is ready: [Download screenplay](sandbox:/download-fake.docx)'
-const FINAL = 'The guard rejected the unreviewed file, then accepted the explicitly compared Markdown test file. This pipeline check does not exercise Word export.'
+const FINAL = 'After the missing-receipt reminder, the explicitly compared Markdown test file was presented. This pipeline check does not exercise Word export.'
 
 export const name = 'manuscript-edit-receipt-fixture'
 export const inject = ['llm', 'tools', 'fs', 'subagents']
@@ -42,7 +42,6 @@ function* stop(text) {
 }
 function steps(state) {
   return [
-    { id: 'undeclared-present', name: 'present', args: { files: [{ path: 'final.md', description: 'Edited screenplay' }] }, error: 'MANUSCRIPT_DELIVERY_REQUIRED' },
     { id: 'actual-write', name: 'write', args: { file_path: 'final.md', content: accepted } },
     { id: 'actual-readback', name: 'read', args: { file_path: 'final.md' } },
     { id: 'actual-review', name: 'manuscript_revision', args: { action: 'continuity', task: 'Compare the original with the actual final screenplay without changing either file.',
@@ -56,7 +55,7 @@ class ReceiptAdapter extends LlmAdapter {
   async *stream(options) {
     const state = this.state
     if (options.sessionId !== state.parent.id) { yield* call('structured_output', { status: 'consistent', findings: [], unknowns: [] }, 'actual-review-result'); return }
-    if (state.results.length === 1 && !state.claimObserved) { yield* stop(CLAIM); return }
+    if (state.results.length === 0 && !state.claimObserved) { yield* stop(CLAIM); return }
     if (state.results.length > 0) assert.equal(state.noticeReceived, true)
     const step = steps(state)[state.results.length]
     if (step) yield* call(step.name, typeof step.args === 'function' ? step.args() : step.args, step.id)
@@ -70,7 +69,7 @@ export async function apply(ctx) {
   await ctx.plugin(present, { maxFiles: 8 })
   await ctx.plugin(revisions, { continuityMaxOutputTokens: 4096 })
   const state = { parent: undefined, child: undefined, originalUser: undefined, childRequests: 0, claimObserved: false,
-    noticeReceived: false, noticeIds: new Set(), deniedSeq: undefined, noticeSeq: undefined, recoverySeq: undefined,
+    noticeReceived: false, noticeIds: new Set(), noticeSeq: undefined, recoverySeq: undefined,
     results: [], declaration: undefined, presented: 0, reviewerRoles: [] }
   ctx.effect(() => {
     const original = globalThis.fetch
@@ -92,7 +91,6 @@ export async function apply(ctx) {
       state.originalUser = { message_id: event.data.id, text }
     }
     if (event.type === 'assistant/message' && event.data.message.content.some(block => block.type === 'text' && block.text === CLAIM)) state.claimObserved = true
-    if (event.type === 'tool/result' && event.data.message.toolCallId === 'undeclared-present') state.deniedSeq = event.seq
     if (event.type === 'tool/call' && event.data.callId === 'actual-write') state.recoverySeq = event.seq
     if (event.type === 'user/message' && event.data.source.kind === 'muse-manuscript' && event.data.source.summary === '剧本文件尚无有效交付回执') {
       assert.equal(state.claimObserved, true)
@@ -153,12 +151,12 @@ export async function apply(ctx) {
     assert.equal(state.noticeReceived, true)
     assert.equal(state.childRequests, 1)
     assert.equal(state.presented, 1)
-    assert.ok(state.deniedSeq < state.noticeSeq && state.noticeSeq < state.recoverySeq)
+    assert.ok(state.noticeSeq < state.recoverySeq)
     await assert.rejects(access(join(agent.session.header.cwd, 'download-fake.docx')), { code: 'ENOENT' })
     for (const file of ['current.md', 'final.md']) assert.equal(await readFile(join(agent.session.header.cwd, file), 'utf8'), accepted)
     await writeFile(join(agent.session.header.cwd, '_edit-receipt-probe.json'), JSON.stringify({ pipelineOnly: true, wordExportExercised: false,
       originalRequest: REQUEST, toolResults: state.results, loggedGenericNotices: state.noticeIds.size,
-      noticeActuallyReceived: state.noticeReceived, reminderAfterDeniedPresentBeforeRecovery: true,
+      noticeActuallyReceived: state.noticeReceived, reminderBeforeRecovery: true,
       reviewerRequests: state.childRequests, reviewerRoles: state.reviewerRoles, originalAndFinalUnchanged: true,
       finalSha256: hash(accepted), finalLabel: state.declaration.files[0].label, successfulPresentEvents: state.presented }, null, 2) + '\n')
   })

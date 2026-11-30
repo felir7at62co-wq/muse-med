@@ -15,7 +15,7 @@ Patch calls use the same summary and comparison APIs. For paths outside Git cove
 interface PresentedFile {
   /** Original absolute path or path relative to the Session working directory. */
   path: string
-  /** Optional description supplied by the model. */
+  /** Optional description: the model's, unless a `deliverables/describe` listener replaced it. */
   description?: string
 }
 ```
@@ -137,7 +137,7 @@ interface WorkspaceChanges {
 
 ## Durable events and the served summary
 
-`tool-present` declaration-merges `deliverables/presented: { turn; callId; files: PresentedFile[] }` into `SessionEventMap`, appended once per successful final `present` result. `workspace-changes` merges `workspace/changes: { turn }`, appended when a top-level turn stops; the summary that event announced is not in the log but is returned by `workspaceChanges.summary(sessionId, seq)` for the event's sequence until the Session is disposed, so a conversation reopened after a Host restart has no changed-files card for its earlier turns. `workspaceChanges.diff(sessionId, seq, index, signal)` compares one listed file on the same terms. A later event for the same turn replaces the earlier one, so a client keeps only the latest. The generated [persistence catalog](../persistence-catalog.md#deliverablespresented--log-only) records both declaration sites. Neither event reaches the model.
+`tool-present` declaration-merges `deliverables/presented: { turn; callId; files: PresentedFile[] }` into `SessionEventMap`, appended once per successful final `present` result. `workspace-changes` merges `workspace/changes: { turn }`, appended when a top-level turn stops; the summary that event announced is not in the log but is returned by `workspaceChanges.summary(sessionId, seq)` for the event's sequence until the Session is disposed, so a conversation reopened after a Host restart has no changed-files card for its earlier turns. `workspaceChanges.diff(sessionId, seq, index, signal)` compares one listed file on the same terms. A later event for the same turn replaces the earlier one, so a client keeps only the latest. The generated [persistence catalog](../persistence-catalog.md#deliverablespresented--log-only) records both declaration sites. Neither event reaches the model. A workflow that checks delivered files sets the description each file shows through the `deliverables/describe` waterfall, which `present` runs after validation; the returned descriptions are the ones `deliverables/presented` records.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -181,6 +181,29 @@ Source: [`packages/deliverables/workspace-changes/src/types.ts`](../../packages/
 <a id="deliverables-events"></a>
 
 ### `deliverables/*` events
+
+<a id="deliverablesdescribe--waterfall"></a>
+
+#### `deliverables/describe` — waterfall
+
+Settle the description each file of one present call shows, after validation and before the call succeeds. A listener calls `next()`, then returns those files in the same order with any description replaced; the returned descriptions are what the tool result and the durable delivery record carry.
+
+```ts cordis-catalog
+/**
+ * Settle the description each file of one present call shows, after validation and before the call succeeds.
+ * A listener calls `next()`, then returns those files in the same order with any description replaced; the
+ * returned descriptions are what the tool result and the durable delivery record carry.
+ * @mode waterfall
+ * @param exec - The present call whose files these are.
+ * @param files - The call's files in order, with paths already resolved for display.
+ * @param next - Remaining listeners, ending in the files as the model described them.
+ */
+'deliverables/describe'(exec: ToolExecution, files: readonly PresentedFile[], next: () => Promise<readonly PresentedFile[]>): Promise<readonly PresentedFile[]>
+```
+
+Types: [ToolExecution](tools.md)
+
+Source: [`packages/deliverables/tool-present/src/index.ts`](../../packages/deliverables/tool-present/src/index.ts)
 
 <a id="deliverablesvalidate--serial"></a>
 
