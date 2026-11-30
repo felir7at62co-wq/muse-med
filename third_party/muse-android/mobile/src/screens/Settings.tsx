@@ -70,41 +70,12 @@ export function Settings({ navigation }: { navigation?: any }) {
           options={[{ id: 'system', label: t('System') }, { id: 'light', label: t('Light') }, { id: 'dark', label: t('Dark') }]} />
         <Choice label={t('Language')} value={lang as 'system' | 'zh' | 'en'} onPick={next => { set('lang', next); setLang(next); bump(v => v + 1) }}
           options={[{ id: 'system', label: t('Follow system') }, { id: 'zh', label: '简体中文' }, { id: 'en', label: 'English' }]} />
-        {Platform.OS === 'android' ? (
-          <>
-            <Row
-              label={t('Notifications')}
-              value={notifSummary}
-              valueColor={(permStatus === 'Allow' || permStatus === 'Off') && notifyPrefs.enabled ? p.danger : undefined}
-              onPress={() => navigation?.navigate('NotificationsSettings')}
-            />
-            <Row
-              label={t('App update')}
-              value={updateSummary}
-              valueColor={appUpdate.hasUpdate || appUpdate.phase === 'ready' ? p.accent : undefined}
-              onPress={() => navigation?.navigate('AppUpdate')}
-            />
-          </>
-        ) : (
-          <Row
-            label={t('In-app banners')}
-            end={<Switch value={notifyPrefs.banners} onValueChange={on => set('banners', on ? 'on' : 'off')} trackColor={{ false: p.line2, true: p.accent }} thumbColor={p.knob} />}
-          />
-        )}
+        {/* Muse: notifications come with the second version and updates with stage 4 (owner 11-30); the version is shown meanwhile. */}
+        <Row label={t('App update')} value={`v${appUpdate.currentVersion}`} />
         <Choice label={t('Enter sends message')} value={enterMode(prefs, Platform.OS)} onPick={next => set('enterToSend', next)}
           options={[{ id: 'follow', label: t('Follow computer') }, { id: 'send', label: t('Always send') }, { id: 'newline', label: t('Always newline') }]} />
       </Section>
-      {/* The desktop settings pages, in the desktop's order. */}
-      <Section label={t('Team')}>
-        <Row label={t('Models')} onPress={() => navigation?.navigate('Providers')} />
-        <Row label={t('Connectors')} onPress={() => navigation?.navigate('Connectors')} />
-        <Row label={t('Capabilities')} onPress={() => navigation?.navigate('Capabilities')} />
-        <Row label={t('Usage')} onPress={() => navigation?.navigate('TeamUsage')} />
-        <Row label={t('Secrets')} onPress={() => navigation?.navigate('Secrets')} />
-        <Row label={t('Location')} onPress={() => navigation?.navigate('Location')} />
-        <Row label={t('Updates & diagnostics')} onPress={() => navigation?.navigate('Updates')} />
-        <Row label={t('About DS Bot')} onPress={() => navigation?.navigate('About')} />
-      </Section>
+      {/* Muse: models, keys, connectors and the rest of the team's settings stay on the computer. */}
     </ScrollView>
   )
 }
