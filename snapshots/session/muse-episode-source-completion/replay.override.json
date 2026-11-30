@@ -1,0 +1,33 @@
+{
+  "patches": [
+    {
+      "at": 4,
+      "entry": {
+        "kind": "chunks",
+        "chunks": [
+          {
+            "type": "block-start",
+            "index": 0,
+            "blockType": "tool-call"
+          },
+          {
+            "type": "block-end",
+            "index": 0,
+            "block": {
+              "type": "tool-call",
+              "id": "call_evidence_goal_complete",
+              "name": "update_goal",
+              "arguments": "{\"goal_id\":\"{{fromRequest:goal-[a-f0-9-]+}}\",\"revision\":1,\"action\":\"complete\"}"
+            }
+          },
+          {
+            "type": "finish",
+            "reason": {
+              "kind": "tool-calls"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

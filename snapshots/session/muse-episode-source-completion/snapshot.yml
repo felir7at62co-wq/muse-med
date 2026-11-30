@@ -1,0 +1,13 @@
+version: 1
+scenario: muse-episode-source-completion
+profile: headless
+composition: muse-episode-source-completion
+recording: authored
+replay:
+  override: true
+header:
+  class: muse-episode-source-completion
+  pin: true
+  systemPromptSource: muse-video-screenplay-delivery
+workspace:
+  final: true
