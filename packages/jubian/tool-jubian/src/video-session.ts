@@ -15,6 +15,17 @@ import { resolveGenerateMethod } from './native.ts'
 import { requireArguments } from './write.ts'
 import { videoSelectionSchema, type SessionVideoSelection, type VideoModelOption, type VideoModelDefault } from './video-session-types.ts'
 import './video-session-types.ts'
+
+/**
+ * Whether this Host runs without a person, read structurally from the session coordinator when it is mounted.
+ * @param ctx - Any Host scope.
+ * @returns True only when a mounted coordinator reports `unattended`.
+ */
+function unattendedMode(ctx: Pick<Context, 'get'>): boolean {
+  const coordinator: unknown = (ctx.get as (name: string) => unknown)('sessionCoordinator')
+  const mode: unknown = typeof coordinator === 'object' && coordinator !== null ? Reflect.get(coordinator, 'mode') : undefined
+  return typeof mode === 'object' && mode !== null && Reflect.get(mode, 'unattended') === true
+}
 declare module '@deepseek-ai/cordis' { interface Context { jubianVideoSelection: JubianVideoSelection } }
 
 type Row = Record<string, unknown>
@@ -245,12 +256,16 @@ export class JubianVideoSelection extends TypertRemoteService {
    * @param signal - Tool lifetime.
    * @returns Chosen setting or instruction to retain the model and replan content.
    */
-  async ask(agent: Agent, args: { reason: string; method: string; duration_seconds?: number }, signal: AbortSignal): Promise<{ action: 'replan_packages' | 'unchanged' | 'selected'; selection: SessionVideoSelection | null; paid_requests: 0 }> {
-    const questions = this.ctx.get('userQuestions')
-    if (!questions) throw new Error('User question service unavailable')
-    const current = args.method === 'duration_conflict' ? await this.initialize(agent) : this.selectionFor(agent.session)
+  async ask(agent: Agent, args: { reason: string; method: string; duration_seconds?: number }, signal: AbortSignal): Promise<{ action: 'replan_packages' | 'unchanged' | 'selected'; selection: SessionVideoSelection | null; paid_requests: 0; unattended?: true }> {
+    const unattended = unattendedMode(this.ctx)
+    const current = args.method === 'duration_conflict' || unattended ? await this.initialize(agent) : this.selectionFor(agent.session)
     if (args.duration_seconds !== undefined && (!Number.isFinite(args.duration_seconds) || args.duration_seconds <= 0)) throw new Error('duration_seconds must be positive')
     if (args.method === 'duration_conflict' && (!current || args.duration_seconds === undefined)) throw new Error('Duration conflict requires a current model and longest affected package duration')
+    // Nobody can answer an unattended run: keep the current or deployment model, so cost is unchanged and
+    // complete dialogue is kept by replanning packages. The session event records the model for later review.
+    if (unattended) return { action: args.method === 'duration_conflict' ? 'replan_packages' : 'unchanged', selection: current, paid_requests: 0, unattended: true }
+    const questions = this.ctx.get('userQuestions')
+    if (!questions) throw new Error('User question service unavailable')
     if (args.method === 'duration_conflict') {
       const answer = await questions.ask({ agent, signal, questions: [{ id: 'duration', question: args.reason,
         options: [{ label: '保留当前模型，重新拆包', description: '按当前模型上限保留完整台词和剧情。' },

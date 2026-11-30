@@ -74,7 +74,7 @@
 
 ## 用户确认后使用现有绑定工具
 
-按「匹配预览 → 复用建议 → 用户确认 → 模型调用原有 jubian_storyboard.select_assets」执行。集中列出项目、分集、分镜ID、素材身份、服装/身体状态、场景条件、候选ID和适用范围，让用户确认实际选项。needs_review 先补证据或明确身份并重做预览；missing 继续既有检索，不直接生成；blocked 停止受影响项。用户确认必须来自真实对话或既有审批操作，不能由 Agent 写入 approved。
+按「匹配预览 → 复用建议 → 用户确认 → 模型调用原有 jubian_storyboard.select_assets」执行。集中列出项目、分集、分镜ID、素材身份、服装/身体状态、场景条件、候选ID和适用范围，让用户确认实际选项。needs_review 先补证据或明确身份并重做预览；missing 继续既有检索，不直接生成；blocked 停止受影响项。用户确认必须来自真实对话或既有审批操作，不能由 Agent 写入 approved。无人值守运行中，派发整剧或多集制作的任务即是对本项目已登记素材的绑定授权，按[镜头素材匹配](../../tweet-drama-shot-asset-match/SKILL.md#集中复用计划)的无人值守规则处理，不停下等人。
 
 得到覆盖具体计划的用户授权后，模型先沿原流程核对当前卡片、正式素材和原文、素材核对结果，再用每张 `shots[].storyboard_id` 及完整有序 `shots[].selections` 组装 `jubian_storyboard` 的 `method=select_assets` 参数。保留列表中原有场景、道具等选源，不只传新增人物；每张卡使用原流程的稳定 idempotency_key。预览 fingerprint 仅用于变化核对，不是审批凭证。同一已确认身份/版本可用于计划内多镜头，不因逐镜重复再次询问；范围、来源或版本变化后重新核对。already_bound 不重复写入。
 

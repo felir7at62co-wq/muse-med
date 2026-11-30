@@ -2424,7 +2424,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Initial choice followed by each latest committed choice.',
       },
       {
-        signature: 'async ask(agent: Agent, args: { reason: string; method: string; duration_seconds?: number }, signal: AbortSignal): Promise<{ action: \'replan_packages\' | \'unchanged\' | \'selected\'; selection: SessionVideoSelection | null; paid_requests: 0 }>',
+        signature: 'async ask(agent: Agent, args: { reason: string; method: string; duration_seconds?: number }, signal: AbortSignal): Promise<{ action: \'replan_packages\' | \'unchanged\' | \'selected\'; selection: SessionVideoSelection | null; paid_requests: 0; unattended?: true }>',
         description: 'Ask for an explicit model selection or resolve a duration conflict once for the affected batch.',
         parameters: [{ name: 'agent', description: 'Calling conversation.' }, { name: 'args', description: 'Human-readable reason and optional longest affected package.' }, { name: 'signal', description: 'Tool lifetime.' }],
         returns: 'Chosen setting or instruction to retain the model and replan content.',

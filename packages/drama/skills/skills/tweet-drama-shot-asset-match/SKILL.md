@@ -53,3 +53,5 @@ matched JSON 只能记录主体设定当前版本；分镜中的 `materialAssetI
 ### 集中复用计划
 
 多镜头选材按「匹配预览 → 复用建议 → 用户确认 → 模型调用原有 jubian_storyboard.select_assets」处理。先用 `drama_assets method=reuse_preview`，复用 requirements_path；有已建分镜时可传 plan_path，按稳定身份、状态及条件集中展示 groups、候选和原因。needs_review 先澄清并重做预览，missing 继续既有素材库检索，blocked 停止受影响项。输入和绑定参数见[匹配预览字段](../tweet-drama-core/references/match-preview.md#用户确认后使用现有绑定工具)。预览不审批、不写关系、不自动绑定；reuse_ready、already_bound 和 fingerprint 不是用户授权，apply_allowed=false 只表示预览本身不授予写入权限。取得覆盖具体项目、分镜和素材版本的真实用户授权后，模型可以调用原 select_assets；同一身份状态与适用范围的确认可用于已列出的多镜头，来源、状态或计划变化后重新核对。禁止 Agent 自填 approved，未授权不得绑定；继续素材身份、顺序、幂等和回读校验，声线仍走 audio_preview → audio_apply。
+
+无人值守运行（任务说明写明这是无人值守、没有人回答问题）中，派发整剧或多集制作的任务即是对本项目已登记素材的绑定授权，不停下等人确认：身份、版本、状态和条件经实时核对一致的 reuse_ready 项，直接按原流程调用 select_assets，并在本集交付记录中列出所绑素材，供人事后复核；needs_review 先自行补证据并重做预览，仍不确定时不绑定，记为待核后继续其他镜头；blocked 跳过受影响项并记为待核。这项授权不包括新建或付费生成素材、删除素材和修改既有登记。
