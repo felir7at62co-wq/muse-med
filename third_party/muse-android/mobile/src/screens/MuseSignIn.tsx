@@ -59,7 +59,9 @@ export function MuseSignIn({ autoPick, onPicked, onCancel }: { autoPick: boolean
       const attempt = await startSignIn()
       if (!alive.current) return
       setPhase({ kind: 'waiting', attempt })
-      await Linking.openURL(attempt.authorizeUrl)
+      // A phone with no browser to open the page still keeps the attempt: the code stays up and
+      // 「再打开一次」 tries again.
+      await Linking.openURL(attempt.authorizeUrl).catch(() => undefined)
     } catch (failure) {
       if (alive.current) setPhase({ kind: 'signin', error: failure instanceof SignInError && failure.code === 'unreachable' ? '连不上 Muse，请检查网络。' : '登录没有开始，请再试一次。' })
     } finally {
@@ -128,7 +130,7 @@ export function MuseSignIn({ autoPick, onPicked, onCancel }: { autoPick: boolean
         <Text style={[typeScale.settingsRow, { color: p.ink2, marginTop: 8, textAlign: 'center' }]}>在浏览器里核对这个码并确认</Text>
         <ActivityIndicator style={{ marginTop: 20 }} color={p.accent} />
         <View style={styles.actions}>
-          {button('再打开一次', () => void Linking.openURL(phase.attempt.authorizeUrl), false)}
+          {button('再打开一次', () => { void Linking.openURL(phase.attempt.authorizeUrl).catch(() => undefined) }, false)}
         </View>
         <Pressable accessibilityRole="button" onPress={giveUp} hitSlop={8} style={styles.link}>
           <Text style={[typeScale.settingsRow, { color: p.ink2 }]}>取消</Text>
