@@ -140,6 +140,7 @@ export function loadConfig(env=process.env){
   services:services(absolutePath(env,'MUSE_CONSOLE_SERVICES_FILE')),
   publicOrigin:publicOrigin(env,'MUSE_CONSOLE_PUBLIC_ORIGIN'),
   stateDb:absolutePath(env,'MUSE_CONSOLE_STATE_DB'),
+  feishuScheduleFile:optionalPath(env,'MUSE_CONSOLE_FEISHU_SCHEDULE_CONFIG'),
   roles:roles(absolutePath(env,'MUSE_CONSOLE_ROLES_FILE')),
   organizationFile:absolutePath(env,'MUSE_CONSOLE_ORGANIZATION_FILE'),
   stopListFile:optionalPath(env,'MUSE_CONSOLE_STOP_LIST_FILE'),

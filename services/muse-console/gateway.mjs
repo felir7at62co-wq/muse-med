@@ -32,7 +32,7 @@ export function cookieValue(header,name){
  * come from the roles file. The organization view totals a day's usage with several scans on the gateway's only
  * thread, so it is read at most every `organizationMs`, by one request at a time, and handed to `onOrganization`.
  * @param {{origin:string,cookieName:string,onOrganization?:(answer:object,at:number)=>void,fetch?:typeof fetch,timeoutMs?:number,cacheMs?:number,organizationMs?:number,now?:()=>number}} options Loopback gateway origin, session cookie name, organization sink and test seams.
- * @returns {{viewer(cookieHeader:string|undefined):Promise<object>}} Viewer resolver.
+ * @returns {{viewer(cookieHeader:string|undefined,options?:{fresh?:boolean}):Promise<object>}} Viewer resolver.
  */
 export function createGatewayReader({origin,cookieName,onOrganization=()=>{},fetch:request=globalThis.fetch,timeoutMs=15_000,cacheMs=30_000,organizationMs=300_000,now=Date.now}){
  const cache=new Map();
@@ -44,9 +44,9 @@ export function createGatewayReader({origin,cookieName,onOrganization=()=>{},fet
   if(response.status!==200){await response.body?.cancel().catch(()=>{});return {status:response.status};}
   return {status:200,body:await response.json()};
  }
- async function identify(value){
+ async function identify(value,{fresh=false}={}){
   const key=createHash('sha256').update(value).digest('hex'),hit=cache.get(key);
-  if(hit&&hit.expires>now())return hit.result;
+  if(!fresh&&hit&&hit.expires>now())return hit.result;
   const identity=await get('/api/muse/identity',value);
   let result;
   if(identity.status===401||identity.status===403||identity.status===303)result={state:'anonymous'};
@@ -74,12 +74,13 @@ export function createGatewayReader({origin,cookieName,onOrganization=()=>{},fet
   * Resolve who is viewing. For a viewer the gateway calls an administrator, also refresh the organization copy in the
   * background when it is older than `organizationMs`; the answer never waits for that refresh.
   * @param {string|undefined} cookieHeader Raw Cookie header from the browser, or `name=token` built from an account token.
+  * @param {{fresh?:boolean}} options Bypass cached identity before writing to an external service.
   * @returns {Promise<{state:'anonymous'}|{state:'signed-in',account:{id:string,name:string},gatewayAdmin:boolean,session:string}>} Viewer state.
   */
- async function viewer(cookieHeader){
+ async function viewer(cookieHeader,options){
   const value=cookieValue(cookieHeader,cookieName);
   if(!value)return {state:'anonymous'};
-  const found=await identify(value);
+  const found=await identify(value,options);
   if(found.state!=='signed-in')return found;
   if(found.gatewayAdmin)refreshOrganization(value);
   return {...found,session:value};
