@@ -10,7 +10,7 @@ import * as Notify from '../src/unattended-notify.ts'
 
 type Sent = { botId: string; targetId: string; text: string; format?: string }
 
-async function host(config: Notify.Config, coordinator?: unknown) {
+async function host(config: Notify.Config, coordinator?: unknown, activity?: unknown, delivered = true) {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   await ctx.plugin(SystemPrompt)
@@ -20,9 +20,10 @@ async function host(config: Notify.Config, coordinator?: unknown) {
   ctx.provide('dshIm' as never, {
     send: async (botId: string, targetId: string, text: string, options?: { format?: string }) => {
       sent.push({ botId, targetId, text, ...(options?.format === undefined ? {} : { format: options.format }) })
-      return { sent: true }
+      return { sent: delivered }
     },
   } as never)
+  if (activity !== undefined) ctx.provide('sessionActivity' as never, activity as never)
   if (coordinator !== undefined) ctx.provide('sessionCoordinator' as never, coordinator as never)
   await ctx.plugin(Notify, config)
   return { ctx, sent }
@@ -114,4 +115,66 @@ it('reads attention only from the latest revision', () => {
     { key: 'task-21:5', title: '听宝第21集', sessionId: 'worker-1', reason: '剧变登录失效，重派后仍失败', at: 5 }])
   const resolved = { ...task, attempts: [...task.attempts, { sessionId: 'worker-2', status: 'running' }] }
   expect(Notify.attentionTasks([resolved as never])).toEqual([])
+})
+
+const running = { id: 'task-7', title: '裴总第3集', owner: 'main-session', createdAt: 0,
+  attempts: [{ sessionId: 'worker-7', status: 'running' }] }
+
+it.each([
+  ['a status line', { describe: async () => 'Running for 21 min · last tool jubian_watch' }, '当前状态：Running for 21 min · last tool jubian_watch'],
+  ['no activity service', undefined, undefined],
+  ['an activity service without describe', {}, undefined],
+  ['a failed status read', { describe: async () => { throw new Error('gone') } }, undefined],
+])('sends one stall notice for a running task with no activity, with %s', async (_label, activity, line) => {
+  vi.useFakeTimers()
+  onTestFinished(() => { vi.useRealTimers() })
+  const { sent } = await host({ botId: 'bot_1', targetId: 'alerts', stallMinutes: 2 }, coordinatorWith(true, [running]), activity)
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(sent).toEqual([])
+  await vi.advanceTimersByTimeAsync(3 * 60_000)
+  expect(sent).toHaveLength(1)
+  expect(sent[0]!.text).toContain('任务疑似卡住：裴总第3集')
+  expect(sent[0]!.text).toContain('worker-7')
+  if (line === undefined) expect(sent[0]!.text).not.toContain('当前状态')
+  else expect(sent[0]!.text).toContain(line)
+  await vi.advanceTimersByTimeAsync(10 * 60_000)
+  expect(sent).toHaveLength(1)
+})
+
+it('stays quiet while the running Session keeps recording events', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => { vi.useRealTimers() })
+  const { ctx, sent } = await host({ botId: 'bot_1', targetId: 'alerts', stallMinutes: 2 }, coordinatorWith(true, [running]))
+  for (let minute = 0; minute < 6; minute++) {
+    ctx.emit('session/event' as never, { id: 'worker-7' } as never, { type: 'tool/result' } as never)
+    await vi.advanceTimersByTimeAsync(60_000)
+  }
+  expect(sent).toEqual([])
+})
+
+it.each([
+  ['disabled', { stallMinutes: 0 }, true, true],
+  ['attended', {}, false, true],
+  ['undelivered', { stallMinutes: 1 }, true, false],
+])('sends no stall notice when %s', async (_label, extra, unattended, delivered) => {
+  vi.useFakeTimers()
+  onTestFinished(() => { vi.useRealTimers() })
+  const { sent } = await host({ botId: 'bot_1', targetId: 'alerts', ...extra }, coordinatorWith(unattended, [running]), undefined, delivered)
+  await vi.advanceTimersByTimeAsync(60 * 60_000)
+  expect(sent.length).toBe(delivered ? 0 : 1)
+})
+
+it('reads running Sessions only from the latest revision', () => {
+  expect(Notify.runningTasks([running as never, marked(5) as never,
+    { id: 'empty', title: 'x', attempts: [] } as never])).toEqual([{ title: '裴总第3集', sessionId: 'worker-7' }])
+})
+
+it('waits the default twenty minutes before a stall notice', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => { vi.useRealTimers() })
+  const { sent } = await host({ botId: 'bot_1', targetId: 'alerts' }, coordinatorWith(true, [running]))
+  await vi.advanceTimersByTimeAsync(19 * 60_000)
+  expect(sent).toEqual([])
+  await vi.advanceTimersByTimeAsync(3 * 60_000)
+  expect(sent).toHaveLength(1)
 })
