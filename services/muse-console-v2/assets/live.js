@@ -1,0 +1,232 @@
+// Muse console live updates (see live.mjs). One push stream per page names what changed; the regions that show it
+// (`data-live-part` with `data-live="<topics>"`) are read again with the viewer's own sign-in and changed in place:
+// rows with a new `data-key` slide in, rows that left fade out, numbers roll to their new value and colours ease.
+// With `prefers-reduced-motion: reduce` everything changes at once. Without this script, or while the stream cannot
+// connect (then it asks once a minute instead), the page stays as the server rendered it.
+(()=>{
+ 'use strict';
+ const self=document.currentScript;
+ const nodes=[...document.querySelectorAll('[data-live-part][data-live]')];
+ if(!self||!nodes.length||!window.fetch||!window.EventSource)return;
+ const base=new URL(self.src,location.href).pathname.replace(/\/assets\/live\.js$/,'');
+ const still=()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches||document.hidden;
+ const regions=nodes.map(el=>({el,name:el.dataset.livePart,topics:new Set(el.dataset.live.split(',')),every:1000*Math.max(1,Number(el.dataset.liveEvery)||2),last:0,dirty:false}));
+ const topics=[...new Set(regions.flatMap(region=>[...region.topics]))].sort().join(',');
+ let since=null,timer=null,busy=false,stopped=false,stream=null,polling=null,polls=0,hiddenAt=null;
+
+ // ---- Changing the page ----
+ const leaving=new WeakSet(),rolls=new WeakMap();
+ const keyOf=node=>node.nodeType===1&&node.dataset.key!==undefined?node.dataset.key:null;
+ const NUM=/\d[\d,]*(?:\.\d+)?/g;
+ // A number in text rolls from its old value to its new one; text whose words changed, times and dates just change.
+ function setText(node,text){
+  const before=node.nodeValue;
+  if(before===text)return false;
+  rolls.get(node)?.();
+  const from=before.match(NUM)??[],to=text.match(NUM)??[];
+  if(still()||!to.length||from.length!==to.length||/[:/]/.test(text)||before.replace(NUM,'#')!==text.replace(NUM,'#')){node.nodeValue=text;return true;}
+  const value=item=>Number(item.replace(/,/g,'')),pieces=text.split(NUM),start=performance.now();
+  const formats=to.map((item,index)=>({digits:(item.split('.')[1]??'').length,group:item.includes(',')||from[index].includes(',')}));
+  let frame=0,live=true;
+  const step=at=>{
+   if(!live)return;
+   const t=Math.min(1,(at-start)/280),ease=1-(1-t)**3;
+   if(t>=1){node.nodeValue=text;rolls.delete(node);return;}
+   node.nodeValue=pieces.map((piece,index)=>index<to.length?piece+(value(from[index])+(value(to[index])-value(from[index]))*ease).toLocaleString('en-US',{minimumFractionDigits:formats[index].digits,maximumFractionDigits:formats[index].digits,useGrouping:formats[index].group}):piece).join('');
+   frame=requestAnimationFrame(step);
+  };
+  rolls.set(node,()=>{live=false;cancelAnimationFrame(frame);node.nodeValue=text;rolls.delete(node);});
+  frame=requestAnimationFrame(step);
+  return true;
+ }
+ // An open <details> stays as the reader left it; a focused field keeps what is being typed.
+ // The classes and inline styles this script adds while animating are not part of what the server sent.
+ const own=value=>String(value??'').split(/\s+/).filter(name=>name&&!name.startsWith('lv-')).join(' ');
+ function syncAttributes(from,to){
+  let changed=false;
+  const keep=name=>name==='open'&&from.tagName==='DETAILS'||(name==='value'||name==='checked')&&from===document.activeElement;
+  for(const {name,value} of [...from.attributes])if(!to.hasAttribute(name)&&!keep(name)){from.removeAttribute(name);if(!(name==='style'&&!value)&&!(name==='class'&&!own(value)))changed=true;}
+  for(const {name,value} of [...to.attributes]){
+   if(keep(name))continue;
+   if(name==='class'){
+    if(own(from.getAttribute('class'))===own(value))continue;
+    const animating=[...from.classList].filter(item=>item.startsWith('lv-'));
+    from.setAttribute('class',[value,...animating].join(' '));changed=true;continue;
+   }
+   if(from.getAttribute(name)!==value){from.setAttribute(name,value);changed=true;}
+  }
+  return changed;
+ }
+ // Whether a new row should open its height: rows stacked in a column do, bars side by side only fade in.
+ const stacked=el=>{const style=getComputedStyle(el.parentElement);return !(style.display.includes('flex')&&!style.flexDirection.startsWith('column'))&&!style.display.startsWith('inline');};
+ function settle(el,props){setTimeout(()=>{for(const prop of props)el.style[prop]='';if(!el.getAttribute('style'))el.removeAttribute('style');},300);}
+ function enter(el){
+  if(still()||el.nodeType!==1)return;
+  el.classList.add('lv-in');el.addEventListener('animationend',()=>el.classList.remove('lv-in'),{once:true});
+  if(!stacked(el))return;
+  const height=el.offsetHeight;
+  Object.assign(el.style,{height:'0px',minHeight:'0',overflow:'hidden'});
+  void el.offsetHeight;
+  Object.assign(el.style,{transition:'height .24s ease-out',height:height+'px'});
+  settle(el,['height','minHeight','overflow','transition']);
+ }
+ function leave(el){
+  if(leaving.has(el))return;
+  if(still()||el.nodeType!==1){el.remove();return;}
+  leaving.add(el);
+  const height=el.offsetHeight;
+  Object.assign(el.style,{height:height+'px',minHeight:'0',overflow:'hidden'});
+  void el.offsetHeight;
+  Object.assign(el.style,stacked(el)?{transition:'height .22s ease-in,opacity .18s ease-in,padding .22s ease-in',height:'0px',paddingTop:'0',paddingBottom:'0',opacity:'0'}:{transition:'opacity .2s ease-in',opacity:'0'});
+  setTimeout(()=>el.remove(),240);
+ }
+ // A changed row tints for a moment; a group changes only its own heading line.
+ function mark(el){
+  if(still())return;
+  const target=el.tagName==='DETAILS'?el.querySelector(':scope > summary')??el:el;
+  target.classList.remove('lv-chg');void target.offsetWidth;target.classList.add('lv-chg');
+  target.addEventListener('animationend',()=>target.classList.remove('lv-chg'),{once:true});
+ }
+ const same=(a,b)=>a.nodeType===b.nodeType&&(a.nodeType!==1||a.tagName===b.tagName);
+ // Make `from` look like `to`, keeping every element that stays; returns whether anything changed.
+ function morph(from,to){
+  let changed=syncAttributes(from,to);
+  const old=[...from.childNodes].filter(node=>!leaving.has(node)),byKey=new Map();
+  for(const node of old){const key=keyOf(node);if(key!==null)byKey.set(key,node);}
+  const plain=old.filter(node=>keyOf(node)===null),kept=new Set(),order=[],fresh=[];
+  let next=0;
+  for(const node of [...to.childNodes]){
+   const key=keyOf(node);
+   if(key!==null){
+    const match=byKey.get(key);
+    if(match&&same(match,node)){if(morph(match,node)){mark(match);changed=true;}kept.add(match);order.push(match);}
+    else{order.push(node);fresh.push(node);changed=true;}
+    continue;
+   }
+   const match=plain[next];
+   if(match&&same(match,node)){
+    next++;kept.add(match);order.push(match);
+    if(node.nodeType===3?setText(match,node.nodeValue):node.nodeType===1&&morph(match,node))changed=true;
+   }else{order.push(node);changed=true;}
+  }
+  for(const node of old)if(!kept.has(node)){changed=true;keyOf(node)!==null?leave(node):node.remove();}
+  let at=from.firstChild;
+  for(const node of order){
+   while(at&&leaving.has(at))at=at.nextSibling;
+   if(node===at){at=at.nextSibling;continue;}
+   from.insertBefore(node,at);
+  }
+  for(const node of fresh)enter(node);
+  return changed;
+ }
+ // `<startedAt>.<id>` cursors, newest first.
+ const newer=(a,b)=>{const [as,...ai]=a.split('.'),[bs,...bi]=b.split('.');return Number(as)>Number(bs)||Number(as)===Number(bs)&&ai.join('.')>bi.join('.');};
+ const rowsOf=el=>[...el.children].filter(child=>keyOf(child)!==null&&!leaving.has(child));
+ // A merging region gets its rows newer than the newest shown on top, and the shown rows it asked about in place;
+ // an asked row that no longer matches leaves.
+ function merge(el,incoming,asked){
+  const shown=new Map(rowsOf(el).map(row=>[row.dataset.key,row])),came=new Set(),fresh=[];
+  let first=rowsOf(el)[0]??null;
+  for(const row of [...incoming.children]){
+   const key=keyOf(row);if(key===null)continue;
+   came.add(key);
+   const match=shown.get(key);
+   if(match){if(morph(match,row))mark(match);continue;}
+   if(first&&!newer(row.dataset.cursor??'',first.dataset.cursor??''))continue;
+   fresh.push(row);
+  }
+  if(fresh.length)for(const empty of el.querySelectorAll(':scope > [data-live-empty]'))empty.remove();
+  for(const row of fresh)el.insertBefore(row,first);
+  for(const row of fresh)enter(row);
+  for(const key of asked)if(!came.has(key)&&shown.get(key))leave(shown.get(key));
+  const max=Number(el.dataset.liveMax)||300;
+  for(const row of rowsOf(el).slice(max))row.remove();
+ }
+
+ // ---- Reading regions again ----
+ function schedule(){
+  if(stopped)return;
+  clearTimeout(timer);timer=null;
+  const due=regions.filter(region=>region.dirty).map(region=>region.last+region.every);
+  if(!due.length)return;
+  timer=setTimeout(refresh,Math.max(0,Math.min(...due)-Date.now()));
+ }
+ async function refresh(){
+  // A page out of sight reads nothing; what it missed is read when it is looked at again.
+  if(busy||stopped||document.hidden)return;
+  const now=Date.now(),due=regions.filter(region=>region.dirty&&region.last+region.every<=now+500);
+  if(!due.length){schedule();return;}
+  busy=true;
+  const url=new URL(location.href);url.hash='';
+  for(const name of ['part','after','ids'])url.searchParams.delete(name);
+  url.searchParams.set('part',due.map(region=>region.name).join(','));
+  const asked=new Map();
+  for(const region of due)if(region.el.dataset.liveMode==='merge'){
+   const rows=rowsOf(region.el),open=rows.filter(row=>row.hasAttribute('data-open')).map(row=>row.dataset.key).slice(0,50);
+   if(rows[0]?.dataset.cursor)url.searchParams.set('after',rows[0].dataset.cursor);
+   if(open.length)url.searchParams.set('ids',open.join(','));
+   asked.set(region,open);
+  }
+  for(const region of due){region.dirty=false;region.last=now;}
+  try{
+   const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{accept:'text/html'}});
+   if(response.status===401){stop();return;}
+   if(!response.ok)throw Error('status '+response.status);
+   const template=document.createElement('template');template.innerHTML=await response.text();
+   for(const incoming of template.content.querySelectorAll('[data-live-part]')){
+    const region=due.find(item=>item.name===incoming.dataset.livePart);
+    if(!region)continue;
+    if(region.el.dataset.liveMode==='merge')merge(region.el,incoming,asked.get(region)??[]);
+    else morph(region.el,incoming);
+   }
+  }catch{
+   // The page keeps what it shows; the region is read again on its next turn.
+   for(const region of due)region.dirty=true;
+  }finally{busy=false;schedule();}
+ }
+ function changed(topic){
+  let any=false;
+  for(const region of regions)if(region.topics.has(topic)){region.dirty=true;any=true;}
+  if(any)schedule();
+ }
+
+ // ---- Hearing about changes ----
+ function connect(){
+  if(stopped||stream)return;
+  const url=base+'/live?topics='+encodeURIComponent(topics)+(since!==null?'&since='+since:'');
+  stream=new EventSource(url);
+  stream.addEventListener('hello',event=>{const at=JSON.parse(event.data).at;if(since===null)since=at;});
+  stream.addEventListener('change',event=>{const item=JSON.parse(event.data);since=Math.max(since??0,item.at);changed(item.topic);});
+  stream.addEventListener('open',()=>{polls=0;clearInterval(polling);polling=null;});
+  stream.addEventListener('error',()=>{
+   // A refused stream (signed out, too many open, a restart in progress) closes for good: ask once a minute instead.
+   if(stream?.readyState!==EventSource.CLOSED)return;
+   stream=null;
+   if(!polling)polling=setInterval(poll,60_000);
+  });
+ }
+ async function poll(){
+  if(stopped||document.hidden)return;
+  // Every fifth minute the stream is tried again.
+  if(++polls%5===0){clearInterval(polling);polling=null;connect();return;}
+  try{
+   const response=await fetch(base+'/live?topics='+encodeURIComponent(topics)+'&since='+(since??0),{credentials:'same-origin',cache:'no-store',headers:{accept:'application/json'}});
+   if(response.status===401){stop();return;}
+   if(!response.ok)return;
+   const answer=await response.json();
+   since=answer.at;
+   for(const topic of answer.topics)changed(topic);
+  }catch{/* offline for now: the next minute asks again */}
+ }
+ function stop(){stopped=true;clearTimeout(timer);clearInterval(polling);stream?.close();stream=null;}
+ // A page out of sight for half a minute gives its stream back and catches up when it is looked at again.
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){hiddenAt=Date.now();setTimeout(()=>{if(document.hidden&&hiddenAt!==null&&Date.now()-hiddenAt>=29_000){stream?.close();stream=null;}},30_000);return;}
+  hiddenAt=null;
+  if(!stream&&!polling)connect();
+  schedule();
+ });
+ // A page script that just wrote something names the topic, so its own regions are read without waiting for the stream.
+ document.addEventListener('muse:changed',event=>{if(typeof event.detail==='string')changed(event.detail);});
+ connect();
+})();

@@ -1,0 +1,177 @@
+/**
+ * The JSON twins of the console pages: one answer per route under `/console/api/`, shaped from the same page data the
+ * HTML pages use, so a person's agent sees exactly what that person sees in the browser.
+ *
+ * Muse's read abilities (muse-abilities.mjs) answer from this map wherever a twin exists, so a page and the ability named
+ * after it cannot drift apart. `muse-abilities.test.mjs` reads the answer names out of this file and fails when a new one
+ * has no row in its route table.
+ *
+ * Every answer applies the viewer's own scope through the page data function or the rule stated beside it; none widens a
+ * permission. Answers carry metadata, names and figures; never conversation content, keys or tokens.
+ */
+import {usageData,personData,recordsData,quotaData,generationsData,callsData,routeHealth} from './pagedata.mjs';
+import {manages} from './access.mjs';
+import {listScripts,scriptStats,getScript,getEpisodes,libraryFilters} from './scripts.mjs';
+import {tagsOf as scriptTagsOf,choicesOf,segmentOf,tagLog} from './script-origins.mjs';
+import {candidatesOf,LINES} from './candidates.mjs';
+import {serviceStates} from './status.mjs';
+import {groupsOf,rightsOf,factsReader,visibleRows,visibleLog,tagsOf} from './taskdata.mjs';
+import {STAGES} from './tasks.mjs';
+import {filterOf} from './filters.mjs';
+import {listReleases,apiFilter} from './releases.mjs';
+
+const fail=(code,status)=>Object.assign(Error(code),{status});
+
+// A CSV cell as spreadsheets read it: a leading formula character is made literal, and quotes and line breaks are kept
+// inside one quoted cell.
+const csvCell=value=>{let cell=String(value??'');if(/^[=+\-@\t\r]/.test(cell))cell="'"+cell;return /[",\n]/.test(cell)?'"'+cell.replace(/"/g,'""')+'"':cell;};
+
+/** The export's header row, as the records page writes it. */
+export const RECORDS_CSV_HEADER=['时间','人','部门','模型','线路','状态','HTTP','输入','缓存命中','输出','耗时秒'].join(',');
+
+/**
+ * One exported request as a CSV line, without its line break: no conversation content, only what the records page shows.
+ * @param {object} ctx Request context with `names`.
+ * @param {{started_at:number,account_id:string,model:string,provider:string,failed:boolean,outcome:string,http_status:number|null,input_tokens:number|null,cache_read_tokens:number|null,output_tokens:number|null,finished_at:number|null}} row Exported row.
+ * @returns {string} The line.
+ */
+export const recordsCsvLine=(ctx,row)=>[new Date(row.started_at).toISOString(),ctx.names.nameOf(row.account_id),ctx.names.departmentOf(row.account_id),row.model,row.provider,row.failed?'失败':row.outcome,row.http_status,row.input_tokens,row.cache_read_tokens,row.output_tokens,row.finished_at?((row.finished_at-row.started_at)/1000).toFixed(1):''].map(csvCell).join(',');
+
+/** The header row of the image and video export: one generation job per line. */
+export const JOBS_CSV_HEADER=['时间','人','部门','项目','集','种类','模型','线路','状态','花费（元）','价格'].join(',');
+const JOB_LABEL={queued:'排队',running:'进行中',done:'成功',failed:'失败',canceled:'取消',uncertain:'结果不明'};
+const JOB_KIND={image:'图片',video:'视频',upscale:'画质提升',erase:'字幕擦除'};
+const jobPrice=row=>row.cost_fen===null||row.cost_fen===undefined||row.cost_state==='unpriced'?'未定价':row.cost_state==='exact'?'实价':'估价';
+
+/**
+ * One exported generation job as a CSV line: who, which project, model, state and money; never the prompt.
+ * @param {object} ctx Request context with `names`.
+ * @param {object} row Job row of `listJobs`.
+ * @returns {string} The line.
+ */
+export const jobsCsvLine=(ctx,row)=>[new Date(row.started_at).toISOString(),ctx.names.nameOf(row.account_id),ctx.names.departmentOf(row.account_id),row.project,row.episode,JOB_KIND[row.kind]??row.kind,row.model,row.provider,
+ JOB_LABEL[row.status]??row.status,jobPrice(row)==='未定价'?'':(row.cost_fen/100).toFixed(2),jobPrice(row)].map(csvCell).join(',');
+
+/**
+ * Generation jobs as the records page exports them (image or video tab).
+ * @param {object} ctx Request context with `names`.
+ * @param {object[]} rows Job rows.
+ * @returns {{lines:string[],count:number}} The header and one line per job.
+ */
+export const jobsCsv=(ctx,rows)=>({lines:[JOBS_CSV_HEADER].concat(rows.map(row=>jobsCsvLine(ctx,row))),count:rows.length});
+
+/**
+ * Model requests as the records page exports them: one row per request, no conversation content.
+ * @param {object} ctx Request context with `names`.
+ * @param {object[]} rows Exported rows.
+ * @returns {{lines:string[],count:number}} The header and one line per row, and how many rows it holds.
+ */
+export const recordsCsv=(ctx,rows)=>({lines:[RECORDS_CSV_HEADER].concat(rows.map(row=>recordsCsvLine(ctx,row))),count:rows.length});
+// A drama's claim with its claimant's name, so Muse can say who is doing it.
+export const named=(ctx,claim)=>claim?{...claim,name:ctx.names.nameOf(claim.account)}:null;
+
+function job(row,names){
+ const priced=row.cost_fen!==null&&row.cost_fen!==undefined&&row.cost_state!=='unpriced';
+ return {id:row.id,startedAt:row.started_at,account:row.account_id,name:names.nameOf(row.account_id),department:names.departmentOf(row.account_id),kind:row.kind,provider:row.provider,model:row.model,state:row.status,
+  project:row.project??null,episode:row.episode??null,purpose:row.purpose??null,prompt:row.prompt_preview??'',fen:priced?Number(row.cost_fen):null,costState:priced?(row.cost_state==='exact'?'exact':'estimated'):'unpriced',
+  errorKind:row.error_kind??null,durationMs:row.finished_at?Number(row.finished_at)-Number(row.started_at):null};
+}
+
+function record(row,names){
+ return {id:row.id,startedAt:row.started_at,account:row.account_id,name:names.nameOf(row.account_id),department:names.departmentOf(row.account_id),provider:row.provider,model:row.model,
+  state:row.failed?'failed':row.outcome,httpStatus:row.http_status??null,inputTokens:row.input_tokens??null,cacheReadTokens:row.cache_read_tokens??null,outputTokens:row.output_tokens??null,
+  durationMs:row.finished_at===null||row.finished_at===undefined?null:Number(row.finished_at)-Number(row.started_at),yuan:null};
+}
+
+/**
+ * One answer per route name, taking the request context (`ctx.params` holds the query).
+ *
+ * Each function returns the answer's own fields; `answerApi` adds the version and time to every response.
+ */
+export const answers={
+ 'connector-calls'(ctx){
+  if(!ctx.sources?.connectors)throw fail('not_found',404);
+  const data=callsData(ctx,ctx.params);
+  return {items:data.items.map(({account,...item})=>({...item,who:{account,name:ctx.names.nameOf(account)}})),next:data.next,window:{from:new Date(data.filters.from).toISOString(),to:new Date(data.filters.to).toISOString()}};
+ },
+ usage:ctx=>usageData(ctx,ctx.params),
+ person:ctx=>personData(ctx,ctx.params),
+ records(ctx){
+  const wanted=Number(ctx.params.get('limit')??50),limit=Number.isInteger(wanted)&&wanted>=1&&wanted<=200?wanted:50;
+  const data=recordsData(ctx,ctx.params,{limit});
+  if(data.filters.kind!=='language')return {kind:data.filters.kind,range:data.filters.range,filter:data.filter.state,rows:data.rows.map(row=>job(row,ctx.names)),next:data.next?data.next.startedAt+'.'+data.next.id:null,totals:data.totals,exportedAt:data.exportedAt};
+  return {kind:'language',range:data.filters.range,filter:data.filter.state,rows:data.rows.map(row=>record(row,ctx.names)),next:data.next?data.next.startedAt+'.'+data.next.id:null,priceVersion:data.priceVersion,estimated:true,exportedAt:data.exportedAt};
+ },
+ generations:ctx=>generationsData(ctx,ctx.params),
+ quota(ctx){
+  const data=quotaData(ctx,ctx.params);
+  // A lead's page has no reminder queue or administrator change record; the same keys keep the answer one shape.
+  if(data.view==='lead')return {...data,history:[],notices:[]};
+  return {...data,notices:data.notices.map(item=>({...item,recipients:item.recipients.map(ctx.names.nameOf)}))};
+ },
+ people(ctx){
+  if(!manages(ctx.scope))throw fail('administrator_required',403);
+  return {organizationAt:ctx.org.current()?.at??null,members:ctx.names.members.map(member=>({id:member.id,name:member.name||member.username,department:ctx.names.departmentOf(member.id),disabled:member.disabled===true,
+   lead:[...ctx.leads].filter(([,members])=>members.has(member.id)).map(([lead])=>lead)}))};
+ },
+ async systems(ctx){
+  if(!manages(ctx.scope))throw fail('administrator_required',403);
+  return {services:await serviceStates(ctx.config.services),routes:routeHealth(ctx)};
+ },
+ scripts(ctx){
+  if(!ctx.readsScripts)throw fail('forbidden',403);
+  const status=['final','transcribing','adapting','checking','missing'].includes(ctx.params.get('status'))?ctx.params.get('status'):undefined;
+  const listing=listScripts(ctx.state,{status,mine:ctx.params.get('mine')==='1'?ctx.me.id:undefined,claimed:ctx.params.get('claimed')==='me'?ctx.me.id:undefined,q:ctx.params.get('q')?.slice(0,100)||undefined,sort:ctx.params.get('sort')??'finished',cursor:ctx.params.get('cursor')??undefined,...libraryFilters(ctx.params)});
+  return {stats:scriptStats(ctx.state),rows:listing.rows.map(({script_key,source_ref,origin_json,...row})=>({...row,claim:named(ctx,row.claim)})),next:listing.next};
+ },
+ tasks(ctx){
+  const place=groupsOf(ctx),rights=rightsOf(ctx,place),tags=tagsOf(ctx.state),tagName=id=>id?tags.byId.get(id)?.name??null:null;
+  // The page's people filter (filters.mjs): `dept`, `group` (or a lead's account, as older links name it) and `person`.
+  const filter=filterOf(ctx,ctx.params);
+  const rows=visibleRows(ctx,{rights,facts:factsReader(ctx)}).filter(row=>filter.coversTask(row.task));
+  // A member gets their own group; the whole company's groups and rosters are the administrators' list.
+  return {filter:filter.state,groups:[...place.groups].filter(([lead])=>manages(ctx.scope)||place.mine.has(lead)).map(([lead,name])=>({lead,name,members:[...place.members.get(lead)??[]]})),tags:Object.fromEntries(Object.entries(tags.sets).map(([set,list])=>[set,list.map(({id,name,color})=>({id,name,color}))])),
+   rows:rows.map(({task,stage,facts})=>({id:task.id,title:task.title,rename:task.rename,note:task.note,novel:task.novel,episodes:task.episodes,editor:task.editor,gens:task.gens,asset:task.asset,group:task.group,week:task.week,start:task.start,due:task.due,
+    style:tagName(task.style),rights:tagName(task.rights),sheet:tagName(task.sheet),script:task.script,project:facts.projectName,delivered:task.delivered,stage:{name:STAGES[stage.i],...stage.total?{done:stage.done??0,total:stage.total}:{}},version:task.version}))};
+ },
+ 'tasks/history'(ctx){
+  const place=groupsOf(ctx),rights=rightsOf(ctx,place),task=/^\d{1,9}$/.test(ctx.params.get('task')??'')?Number(ctx.params.get('task')):null;
+  const {entries}=visibleLog(ctx,{rights,rf:task??(ctx.params.get('tags')==='1'?'tags':''),peek:null});
+  // `batches` is what `tasks.undo` and `tasks.restore` take: one entry may cover several saves.
+  return {entries:entries.map(entry=>({at:entry.at,who:entry.via==='system'?null:entry.actor,via:entry.via,task:entry.task,set:entry.set,note:entry.note,undone:entry.undone,batches:entry.batches,
+   canUndo:entry.canUndo,changes:entry.changes.map(change=>({kind:change.kind,field:change.field,before:change.before,after:change.after}))}))};
+ },
+ // 选题数据包: the newest candidate list on or before `day`, one line or all three; built at 08:30 Beijing (candidates.mjs).
+ 'tasks/candidates'(ctx){
+  const day=/^\d{4}-\d{2}-\d{2}$/.test(ctx.params.get('day')??'')?ctx.params.get('day'):undefined,line=Object.hasOwn(LINES,ctx.params.get('line')??'')?ctx.params.get('line'):undefined;
+  const list=candidatesOf(ctx.state,{day,line});
+  // The groups by name, so a reader never needs the file: `audience_segment` holds an `id` of these, or `undecided`.
+  const segments=ctx.segments?{undecided:ctx.segments.undecided,groups:ctx.segments.segments.map(({id,name,main})=>({id,name,main}))}:null;
+  return {...list,segments,lines:Object.fromEntries(Object.entries(list.lines).map(([id,rows])=>[id,rows.map(row=>({...row,taken:row.taken&&{...row.taken,name:ctx.names.nameOf(row.taken.by)}}))]))};
+ },
+ // The account's own release rows (all accounts' with `all=1`, for the owner and full administrators), oldest first;
+ // `next` is the `since` of the following page. `POST` of the same route appends (api.mjs).
+ releases:ctx=>listReleases(ctx.state,apiFilter(ctx.params,{account:ctx.me.id,manager:manages(ctx.scope)})),
+ 'records/csv'(ctx){
+  // The export's own metadata, for `records.save`: how many rows and what window, never the rows themselves, which
+  // reach the file the page's CSV route streams rather than a model.
+  const data=recordsData(ctx,ctx.params,{limit:10_000});
+  const jobs=data.filters.kind!=='language';
+  return {kind:data.filters.kind,range:data.filters.range,fileName:jobs?`muse-records-${data.filters.kind}.csv`:'muse-records.csv',rows:data.rows.length,columns:(jobs?JOBS_CSV_HEADER:RECORDS_CSV_HEADER).split(',').length,
+   exportedAt:data.exportedAt,priceVersion:data.priceVersion};
+ },
+ script(ctx){
+  if(!ctx.readsScripts)throw fail('forbidden',403);
+  const id=Number(ctx.params.get('id'));
+  const found=Number.isInteger(id)?getScript(ctx.state,id):null;
+  if(!found)throw fail('not_found',404);
+  const version=/^\d{1,6}$/.test(ctx.params.get('version')??'')?Number(ctx.params.get('version')):null;
+  const part=getEpisodes(ctx.state,id,version,Number(ctx.params.get('from')??0)||0,Math.min(Number(ctx.params.get('count')??20)||20,20));
+  // Each episode's Chinese characters (`han`), the count the production standards use, beside its whole length.
+  const episodes=part&&{...part,episodes:part.episodes.map(episode=>({...episode,han:(String(episode.content).match(/\p{Script=Han}/gu)??[]).length}))};
+  const {script_key,source_ref,final_by,...script}=found.script;
+  const {origin_json,...shown}=script;
+  return {script:{...shown,claim:named(ctx,shown.claim)},versions:found.versions.map(({account,...version})=>version),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes,
+   tags:scriptTagsOf(ctx.state,found.script.id),choices:choicesOf(ctx.state,found.script.id),segment:segmentOf(ctx.state,found.script.id),tagLog:tagLog(ctx.state,found.script.id,{limit:20})};
+ },
+};

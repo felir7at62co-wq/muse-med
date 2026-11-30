@@ -1,0 +1,439 @@
+/**
+ * Read adapters for the feedback box, the data station, the skills market and the computers of an account.
+ *
+ * Every call goes to an origin the configuration allows (loopback, or the site itself for the data station) and carries the viewer's OWN session cookie, so each
+ * service decides what this viewer may see; the console holds no credential. The one exception is the data station on its
+ * private Unix socket: there the console names the viewer and role it already resolved, and sends no cookie. Cookies and response bodies are never
+ * logged or put into errors. Every failure becomes a `SourceError` (`status` 502 for transport and server faults);
+ * `code` and `upstream` say what happened so the page can word it.
+ */
+import {createHash} from 'node:crypto';
+import http from 'node:http';
+
+const STATUSES=['new','reviewing','planned','resolved','closed'];
+const PLATFORMS=['hongguo','lvpaopao','douyin','fanqie','qimao'];
+const PERIODS=['day','week','month'];
+const VIEWS=['all','active','archived'];
+
+/** Typed failure of a source call. `status` is always 502 unless the caller's own arguments were wrong (400). */
+export class SourceError extends Error{
+ /**
+  * @param {string} code Stable reason: unreachable, timeout, bad_response, unavailable, signin, forbidden, not_found, conflict, rate_limited, rejected, invalid.
+  * @param {number} [upstream] HTTP status the service answered, when it answered.
+  * @param {string|null} [detail] The service's own error code (`code` of a JSON error answer, lower-case letters and underscores), when it gave one.
+  */
+ constructor(code,upstream,detail){super(code);this.name='SourceError';this.code=code;this.upstream=upstream??null;this.detail=detail??null;this.status=code==='invalid'?400:502;}
+}
+const reasonOf=status=>status===401||status===303?'signin':status===403?'forbidden':status===404?'not_found':status===409?'conflict':status===429?'rate_limited':status>=500?'unavailable':'rejected';
+const sha=value=>createHash('sha256').update(String(value)).digest('hex');
+
+/**
+ * Build one JSON caller over `fetch`; shared with the connector writer.
+ * @param {{origin:string,fetch:typeof fetch,timeoutMs:number,headers?:Record<string,string>}} options Origin, carrier, timeout and fixed extra headers.
+ * @returns {(method:string,path:string,init?:{cookie?:string,body?:object,headers?:Record<string,string>,accept?:number[]})=>Promise<unknown>} Resolves the parsed body of a 200 answer (or of a status in `accept`), otherwise throws `SourceError`.
+ */
+export function jsonCaller({origin,fetch:request,timeoutMs,headers:fixed={}}){
+ return async(method,path,{cookie,body,headers={},accept=[200]}={})=>{
+  const init={method,headers:{accept:'application/json',...fixed,...headers,...cookie?{cookie}:{}},signal:AbortSignal.timeout(timeoutMs),redirect:'manual'};
+  if(body!==undefined){init.body=JSON.stringify(body);init.headers['content-type']='application/json';}
+  let response;
+  try{response=await request(origin+path,init);}
+  catch(error){throw new SourceError(error?.name==='TimeoutError'||error?.name==='AbortError'?'timeout':'unreachable');}
+  if(!accept.includes(response.status)){
+   // Keep only the service's own error code; its text is never passed on.
+   let detail=null;
+   try{const text=await response.text();const code=text.length<=2048?JSON.parse(text)?.code:null;detail=typeof code==='string'&&/^[a-z_]{1,40}$/.test(code)?code:null;}catch{/* not a JSON error answer: the status says enough */}
+   throw new SourceError(reasonOf(response.status),response.status,detail);
+  }
+  try{return await response.json();}
+  catch{throw new SourceError('bad_response',200);}
+ };
+}
+/**
+ * The Cookie header for one session value.
+ * @param {string} name Cookie name.
+ * @param {string} value Session value from the viewer's own request.
+ * @returns {string} `name=value`; throws `SourceError('signin')` for a value that is not a plain token.
+ */
+export const cookieHeader=(name,value)=>{if(typeof value!=='string'||!/^[A-Za-z0-9._~+/=-]{1,4096}$/.test(value))throw new SourceError('signin');return name+'='+value;};
+const record=value=>value&&typeof value==='object'&&!Array.isArray(value);
+
+/**
+ * Feedback box reader, entry creator and status writer (gateway routes `/api/muse.feedback`).
+ * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number}} options Loopback gateway origin, cookie name and test seams.
+ * @returns {{list:(cookie:string,query?:{status?:string,view?:string,offset?:number,limit?:number})=>Promise<{total:number,items:object[]}>,get:(cookie:string,id:string)=>Promise<object>,update:(cookie:string,id:string,change:{status:string,reply?:string,revision:number},context:{origin:string})=>Promise<object>,create:(cookie:string,entry:object,context:{origin:string})=>Promise<object>,attachmentPath:(id:string,index:number)=>string}} Feedback source; `cookie` is the bare cookie value.
+ */
+export function createFeedbackSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=10_000}){
+ const call=jsonCaller({origin,fetch:request,timeoutMs}),idOK=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id);
+ return {
+  /**
+   * One page of feedback, newest first. Administrators see everyone's, members only their own.
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {{status?:string,view?:string,offset?:number,limit?:number}} [query] Status new|reviewing|planned|resolved|closed, view all|active|archived, offset ≥0, limit 1–100 (default 30).
+   * @returns {Promise<{total:number,items:object[]}>} Gateway answer.
+   */
+  async list(cookie,{status,view='active',offset=0,limit=30}={}){
+   if(status&&!STATUSES.includes(status)||!VIEWS.includes(view)||!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>100)throw new SourceError('invalid');
+   const query=new URLSearchParams({offset:String(offset),limit:String(limit),view});if(status)query.set('status',status);
+   const body=await call('GET','/api/muse.feedback?'+query,{cookie:cookieHeader(cookieName,cookie)});
+   if(!record(body)||!Array.isArray(body.items)||!Number.isSafeInteger(body.total))throw new SourceError('bad_response',200);
+   return {total:body.total,items:body.items};
+  },
+  /**
+   * One feedback record with its history and attachment metadata.
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {string} id 32-hex feedback id.
+   * @returns {Promise<object>} The record.
+   */
+  async get(cookie,id){
+   if(!idOK(id))throw new SourceError('invalid');
+   const body=await call('GET','/api/muse.feedback/'+id,{cookie:cookieHeader(cookieName,cookie)});
+   if(!record(body)||body.id!==id)throw new SourceError('bad_response',200);
+   return body;
+  },
+  /**
+   * Change status and reply (administrators only; the gateway refuses others with 403). `revision` must be the one last read, else the gateway answers 409 (`conflict`).
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {string} id 32-hex feedback id.
+   * @param {{status:string,reply?:string,revision:number}} change New status, reply up to 2000 characters, revision last read.
+   * @param {{origin:string}} context The gateway's public origin, sent as `Origin` for its same-origin check on writes.
+   * @returns {Promise<object>} The updated record.
+   */
+  async update(cookie,id,{status,reply='',revision},{origin:publicOrigin}){
+   if(!idOK(id)||!STATUSES.includes(status)||typeof reply!=='string'||reply.length>2000||!Number.isSafeInteger(revision)||revision<1||typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');
+   const body=await call('PATCH','/api/muse.feedback/'+id,{cookie:cookieHeader(cookieName,cookie),body:{status,reply,revision},headers:{origin:publicOrigin}});
+   if(!record(body)||body.id!==id)throw new SourceError('bad_response',200);
+   return body;
+  },
+  /**
+   * Create one entry as the viewer (any signed-in person). The gateway keeps the first entry of one `requestId` and answers it again for the same content.
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {{title:string,body:string,category:string,attachments:{name:string,data:string}[],requestId:string}} entry Request from `composeFeedback`.
+   * @param {{origin:string}} context The gateway's public origin, sent as `Origin` for its same-origin check on writes.
+   * @returns {Promise<object>} The stored entry; a refusal is `SourceError` with the gateway's status in `upstream` (409 another entry has this id, 413 too large, 429 too many today, 507 the box is full).
+   */
+  async create(cookie,entry,{origin:publicOrigin}){
+   if(!record(entry)||typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');
+   const body=await call('POST','/api/muse.feedback',{cookie:cookieHeader(cookieName,cookie),body:entry,headers:{origin:publicOrigin},accept:[200,201]});
+   if(!record(body)||!idOK(body.id))throw new SourceError('bad_response',201);
+   return body;
+  },
+  /**
+   * Same-origin path of attachment `index` (0–2); the browser fetches it with its own cookie, the console does not proxy it.
+   * @param {string} id Feedback id.
+   * @param {number} index Attachment index.
+   * @returns {string} Path on the public site.
+   */
+  attachmentPath:(id,index)=>`/api/muse.feedback/${idOK(id)?id:'invalid'}/attachments/${[0,1,2].includes(index)?index:0}`,
+ };
+}
+
+/** Bounded Map insert: drops expired entries, then the oldest, past `max`. */
+function remember(map,key,value,now,max){
+ map.set(key,value);
+ if(map.size>max){for(const [entry,item] of map)if(item.expires<=now())map.delete(entry);while(map.size>max)map.delete(map.keys().next().value);}
+}
+
+/**
+ * A `fetch` over one Unix socket with what `jsonCaller` uses: method, headers, a string body and `signal`; the answer
+ * has `status`, `text()` and `json()`. An answer larger than `maxBytes` resolves with a `text()` and `json()` that throw.
+ * @param {string} socketPath Socket path.
+ * @param {{maxBytes?:number}} [options] Largest answer read, default 32 MiB.
+ * @returns {(url:string,init?:{method?:string,headers?:Record<string,string>,body?:string,signal?:AbortSignal})=>Promise<{status:number,text:()=>Promise<string>,json:()=>Promise<unknown>}>} Fetch-like caller; the URL's host is ignored.
+ */
+export function socketFetch(socketPath,{maxBytes=32*1024*1024}={}){
+ return (url,{method='GET',headers={},body,signal}={})=>new Promise((resolve,reject)=>{
+  const target=new URL(url);
+  const sent=http.request({socketPath,path:target.pathname+target.search,method,headers:{...headers,host:'localhost'},signal},response=>{
+   const chunks=[];let size=0,settled=false;
+   const answer=over=>{if(settled)return;settled=true;const text=over?null:Buffer.concat(chunks).toString('utf8');
+    resolve({status:response.statusCode??0,text:async()=>{if(text===null)throw Error('answer_too_large');return text;},json:async()=>{if(text===null)throw Error('answer_too_large');return JSON.parse(text);}});};
+   response.on('data',chunk=>{size+=chunk.length;if(size>maxBytes){answer(true);sent.destroy();return;}chunks.push(chunk);});
+   response.on('end',()=>answer(false));
+   response.on('error',error=>{if(!settled)reject(error);});
+  });
+  sent.on('error',reject);
+  if(body!==undefined)sent.end(body);else sent.end();
+ });
+}
+
+const CONSOLE_ROLES=['owner','admin','lead','member'];
+/**
+ * The viewer of one console request as the data source needs it.
+ * @param {{viewer:{session:string,account?:{name?:string}},me:{id:string,name:string},scope:{role:string}}} ctx Request context.
+ * @returns {{session:string,account:string,name:string,username:string,role:string}} Session value (origin mode) and the account, display name, Muse username and console role (socket mode).
+ */
+export const dataViewer=ctx=>({session:ctx.viewer.session,account:ctx.me.id,name:ctx.me.name,username:ctx.viewer.account?.name??'',role:ctx.scope.role});
+
+/**
+ * Data station reader (Hono app; `/api/boards`, `/api/boards/period`, `/api/boards/themes`, `/api/hits/board`).
+ *
+ * Two ways to reach it. With `socketPath` (preferred) it is the station's private Unix socket: every call names the
+ * viewer the console resolved (`X-Muse-Console-Account`, `-Name` and `-Username` percent-encoded, `-Role` owner|admin|lead|member) and
+ * sends no cookie and no `Origin`; the station trusts these headers only on that socket. Otherwise it is `origin`
+ * (the site's `/data`, or loopback) with the viewer's own session cookie, and the station checks the sign-in itself.
+ *
+ * Successful answers are cached `ttlMs` by query. A cached answer is served only to a viewer the station itself accepted
+ * within `ttlMs` (remembered by a hash of the cookie, or of the account on the socket); anyone else, and anyone whose last
+ * request was refused, goes to the station. Refusals and errors are never cached. A station that does not answer
+ * (stopped, restarting) gives `SourceError` `unreachable` or `timeout`.
+ * @param {{origin?:string,socketPath?:string|null,cookieName:string,fetch?:Function,timeoutMs?:number,ttlMs?:number,now?:()=>number,headers?:Record<string,string>}} options Station origin or socket, cookie name, test seams and optional fixed headers.
+ * @returns {{socket:boolean,health:()=>Promise<object>,boards:Function,days:Function,day:Function,work:Function,themes:Function,hits:Function,collectors:Function,settings:Function,saveSettings:Function,collect:Function}} Data source. Each read and write takes the viewer (`dataViewer(ctx)`) first; the methods below document the rest.
+ */
+export function createDataSource({origin,socketPath=null,cookieName,fetch:request,timeoutMs=15_000,ttlMs=600_000,now=Date.now,headers}){
+ const socket=!!socketPath;
+ const call=jsonCaller({origin:socket?'http://localhost':origin,fetch:request??(socket?socketFetch(socketPath):globalThis.fetch),timeoutMs,headers}),answers=new Map(),viewers=new Map();
+ // Who asks: the console's own resolution on the socket, the viewer's cookie otherwise.
+ const who=viewer=>{
+  if(!socket)return {cookie:cookieHeader(cookieName,viewer?.session)};
+  if(!viewer||!/^[A-Za-z0-9_-]{1,64}$/.test(viewer.account??'')||!CONSOLE_ROLES.includes(viewer.role))throw new SourceError('signin');
+  // The Muse username lets the station keep the id a person on its old private list already had.
+  return {'x-muse-console-account':viewer.account,'x-muse-console-name':encodeURIComponent(String(viewer.name??'').slice(0,200)),
+   'x-muse-console-username':encodeURIComponent(String(viewer.username??'').slice(0,64)),'x-muse-console-role':viewer.role};
+ };
+ const writeHeaders=(viewer,publicOrigin)=>socket?who(viewer):{...who(viewer),origin:publicOrigin};
+ async function read(viewer,path){
+  const value=who(viewer),key=sha(socket?'account:'+viewer.account:viewer.session),hit=answers.get(path);
+  if(hit&&hit.expires>now()&&(viewers.get(key)?.expires??0)>now())return hit.value;
+  let body;
+  try{body=await call('GET',path,{headers:value});}
+  catch(error){if(error.code==='signin'||error.code==='forbidden')viewers.delete(key);throw error;}
+  remember(viewers,key,{expires:now()+ttlMs},now,500);
+  remember(answers,path,{expires:now()+ttlMs,value:body},now,200);
+  return body;
+ }
+ return {
+  socket,
+  /**
+   * Whether the station answers at all, without a viewer (`/api/health`); the server page shows it.
+   * @returns {Promise<object>} The station's health answer; throws `SourceError` when it does not answer.
+   */
+  health:()=>call('GET','/api/health'),
+  /**
+   * One board's day, week or month list. Without `board` the platform's default board is used.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @param {{platform:string,period?:'day'|'week'|'month',date?:string,board?:string}} query Platform hongguo|lvpaopao|douyin|fanqie|qimao, period (default day), Beijing date YYYY-MM-DD (default latest collected).
+   * @returns {Promise<{platform:string,board:string|null,boards:string[],view:object|null}>} Board names plus the period view (`items[{position,daysOnBoard,averageRank,bestRank,lastDate,work}]`), or `view:null` when the platform has no board or no collection yet (station 404).
+   */
+  async boards(viewer,{platform,period='day',date,board}){
+   if(!PLATFORMS.includes(platform)||!PERIODS.includes(period)||date!==undefined&&!/^20\d{2}-\d{2}-\d{2}$/.test(date)||board!==undefined&&(typeof board!=='string'||!board.trim()||board.length>200))throw new SourceError('invalid');
+   const directory=await read(viewer,'/api/boards?'+new URLSearchParams({platform}));
+   if(!record(directory)||!Array.isArray(directory.boards))throw new SourceError('bad_response',200);
+   const chosen=board??directory.defaultBoard??null;
+   if(!chosen)return {platform,board:null,boards:directory.boards,view:null};
+   const query=new URLSearchParams({platform,board:chosen,period});if(date)query.set('date',date);
+   let view;
+   try{view=await read(viewer,'/api/boards/period?'+query);}
+   catch(error){if(error.code==='not_found')return {platform,board:chosen,boards:directory.boards,view:null};throw error;}
+   if(!record(view)||!Array.isArray(view.items))throw new SourceError('bad_response',200);
+   return {platform,board:chosen,boards:directory.boards,view};
+  },
+  /**
+   * The collected Beijing days of one board, newest first.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @param {{platform:string,board:string}} query Platform and board.
+   * @returns {Promise<{date:string,observedAt:string}[]>} Days.
+   */
+  async days(viewer,{platform,board}){
+   if(!PLATFORMS.includes(platform)||typeof board!=='string'||!board.trim()||board.length>200)throw new SourceError('invalid');
+   const body=await read(viewer,'/api/boards/days?'+new URLSearchParams({platform,board}));
+   if(!record(body)||!Array.isArray(body.days))throw new SourceError('bad_response',200);
+   return body.days.filter(day=>record(day)&&/^20\d{2}-\d{2}-\d{2}$/.test(day.date));
+  },
+  /**
+   * One collected day of one board, or null when that day has no collection.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @param {{platform:string,board:string,date:string}} query Platform, board and Beijing date.
+   * @returns {Promise<object|null>} The day view (`items[{position,work}]`).
+   */
+  async day(viewer,{platform,board,date}){
+   if(!PLATFORMS.includes(platform)||typeof board!=='string'||!board.trim()||board.length>200||!/^20\d{2}-\d{2}-\d{2}$/.test(date))throw new SourceError('invalid');
+   try{const view=await read(viewer,'/api/boards/period?'+new URLSearchParams({platform,board,period:'day',date}));if(!record(view)||!Array.isArray(view.items))throw new SourceError('bad_response',200);return view;}
+   catch(error){if(error.code==='not_found')return null;throw error;}
+  },
+  /**
+   * One work with its observations on one board, or null when the station does not know it there.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @param {{id:string,board:string}} query Station work id and board.
+   * @returns {Promise<{work:object,observations:{observedAt:string,rank:number|null}[]}|null>} Work and history, oldest first.
+   */
+  async work(viewer,{id,board}){
+   if(typeof id!=='string'||!/^[A-Za-z0-9:_.-]{1,200}$/.test(id)||typeof board!=='string'||!board.trim()||board.length>200)throw new SourceError('invalid');
+   try{const body=await read(viewer,'/api/works/'+encodeURIComponent(id)+'?'+new URLSearchParams({board}));if(!record(body)||!record(body.work)||!Array.isArray(body.observations))throw new SourceError('bad_response',200);return body;}
+   catch(error){if(error.code==='not_found')return null;throw error;}
+  },
+  /**
+   * 题材: each topic's summed heat over the collected days of a window ending at the board's latest day.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @param {{platform:string,board?:string,windowDays:number}} query Platform, board (default the platform's preferred one) and the window's calendar days, 1–90.
+   * @returns {Promise<object|null>} Station `ThemeBoard`, or null when that board has no collection (station 404).
+   */
+  async themes(viewer,{platform,board,windowDays}){
+   if(!PLATFORMS.includes(platform)||!Number.isInteger(windowDays)||windowDays<1||windowDays>90||board!==undefined&&(typeof board!=='string'||!board.trim()||board.length>200))throw new SourceError('invalid');
+   const search=new URLSearchParams({platform,windowDays:String(windowDays)});if(board)search.set('board',board);
+   try{
+    const body=await read(viewer,'/api/boards/themes?'+search);
+    if(!record(body)||!Array.isArray(body.themes)||!Array.isArray(body.days))throw new SourceError('bad_response',200);
+    return body;
+   }
+   catch(error){if(error.code==='not_found')return null;throw error;}
+  },
+  /**
+   * Each platform's collector state (administrators only; the station refuses others with 403).
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @returns {Promise<object[]>} Collector states.
+   */
+  async collectors(viewer){
+   const body=await call('GET','/api/collectors',{headers:who(viewer)});
+   if(!Array.isArray(body))throw new SourceError('bad_response',200);
+   return body.filter(record);
+  },
+  /**
+   * The collection interval (administrators only).
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @returns {Promise<{intervalHours:number}>} Settings.
+   */
+  async settings(viewer){
+   const body=await call('GET','/api/admin/settings',{headers:who(viewer)});
+   if(!record(body)||!Number.isFinite(body.intervalHours))throw new SourceError('bad_response',200);
+   return body;
+  },
+  /**
+   * Change the collection interval (administrators only); sent with the site's own origin for the station's write check.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @param {{intervalHours:number}} settings Whole hours, 1–168.
+   * @param {{origin:string}} context The site's public origin, sent as `Origin` in origin mode (the socket needs none).
+   * @returns {Promise<object>} Saved settings.
+   */
+  async saveSettings(viewer,{intervalHours},{origin:publicOrigin}){
+   if(!Number.isInteger(intervalHours)||intervalHours<1||intervalHours>168||typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');
+   answers.clear();
+   return call('PUT','/api/admin/settings',{body:{intervalHours},headers:writeHeaders(viewer,publicOrigin)});
+  },
+  /**
+   * Start one platform's collection now (administrators only).
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @param {string} platform Platform.
+   * @param {{origin:string}} context The site's public origin, sent as `Origin` in origin mode (the socket needs none).
+   * @returns {Promise<object>} The station's answer.
+   */
+  async collect(viewer,platform,{origin:publicOrigin}){
+   if(!PLATFORMS.includes(platform)||typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');
+   return call('POST','/api/collectors/'+platform+'/run',{body:{},headers:writeHeaders(viewer,publicOrigin),accept:[200,202]});
+  },
+  /**
+   * The reserve board: summary counts (剧本储备, 今日新增, 排队, 转写中, …), `total` items for the filter and one page of them with their transcription job and script.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @param {{filter?:string,q?:string,page?:number,limit?:number}} [query] filter all|script|active|queued|failed|rejected, limit 1–200 (default 200 here).
+   * @returns {Promise<object>} Station `HitBoard`.
+   */
+  async hits(viewer,{filter='all',q,page=1,limit=200}={}){
+   if(!['all','script','active','queued','failed','rejected'].includes(filter)||!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(limit)||limit<1||limit>200||q!==undefined&&(typeof q!=='string'||q.length>100))throw new SourceError('invalid');
+   const query=new URLSearchParams({filter,page:String(page),limit:String(limit)});if(q)query.set('q',q);
+   const body=await read(viewer,'/api/hits/board?'+query);
+   if(!record(body)||!record(body.summary)||!Array.isArray(body.items))throw new SourceError('bad_response',200);
+   return body;
+  },
+ };
+}
+
+/**
+ * Skills market reader. The published catalog is the static `/market/catalog.json` (no cookie, `catalogOrigin` defaults to `origin`);
+ * the review queue is the signed-in `/api/market/v1/me` and `/api/market/v1/catalog?mine=true` on the gateway.
+ * @param {{origin:string,catalogOrigin?:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number,ttlMs?:number,now?:()=>number}} options Loopback gateway origin, origin serving the static catalog and test seams.
+ * @returns {{catalog:()=>Promise<{id:string,name:string,category:string,version:string,description:string}[]>,pending:(cookie:string)=>Promise<{items:{id:string,name:string,publisher:string,version:string,category:string,createdAt:string}[],forbidden:boolean}>}} Market source.
+ */
+export function createMarketSource({origin,catalogOrigin=origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=10_000,ttlMs=600_000,now=Date.now}){
+ const gateway=jsonCaller({origin,fetch:request,timeoutMs}),statics=jsonCaller({origin:catalogOrigin,fetch:request,timeoutMs});
+ let published=null;
+ const text=(value,max=200)=>typeof value==='string'?value.slice(0,max):'';
+ return {
+  /**
+   * Published Skills from the public catalog, cached `ttlMs`; Bots are left out.
+   * @returns {Promise<{id:string,name:string,category:string,version:string,description:string}[]>} One entry per Skill (`name` is the display title).
+   */
+  async catalog(){
+   if(published&&published.expires>now())return published.value;
+   const body=await statics('GET','/market/catalog.json');
+   if(!record(body)||body.schemaVersion!==1||!Array.isArray(body.entries))throw new SourceError('bad_response',200);
+   const value=body.entries.filter(row=>record(row)&&row.kind==='skill'&&typeof row.id==='string').map(row=>({id:row.id,name:text(row.name)||text(row.slug),category:text(row.category),version:text(row.version,40),description:text(row.description,500)}));
+   published={expires:now()+ttlMs,value};
+   return value;
+  },
+  /**
+   * Releases waiting for review (status `pending`). Only administrators get them: the gateway's identity must say `admin`,
+   * otherwise `{items:[],forbidden:true}`. The service lists at most its newest 100 releases.
+   * @param {string} cookie Viewer's session cookie value.
+   * @returns {Promise<{items:object[],forbidden:boolean}>} Waiting releases, newest first.
+   */
+  async pending(cookie){
+   const header=cookieHeader(cookieName,cookie);
+   try{
+    const me=await gateway('GET','/api/market/v1/me',{cookie:header});
+    if(!record(me)||me.admin!==true)return {items:[],forbidden:true};
+    const body=await gateway('GET','/api/market/v1/catalog?q=&mine=true&kind=skill',{cookie:header});
+    if(!record(body)||!Array.isArray(body.items))throw new SourceError('bad_response',200);
+    return {forbidden:false,items:body.items.filter(row=>record(row)&&row.status==='pending'&&typeof row.id==='string').map(row=>({id:row.id,name:text(row.manifest?.title)||text(row.manifest?.name),publisher:text(row.publisher),version:text(row.manifest?.version,40),category:text(row.manifest?.category),createdAt:text(row.createdAt,40)}))};
+   }catch(error){
+    if(error instanceof SourceError&&(error.code==='forbidden'||error.code==='signin'))return {items:[],forbidden:true};
+    throw error;
+   }
+  },
+ };
+}
+
+const PLATFORM_NAMES=['win32','darwin','linux','unknown'];
+/**
+ * The computers this viewer's account is signed in on (gateway route `/api/desktop/devices`), for 我的电脑.
+ * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number}} options Loopback gateway origin, cookie name and test seams.
+ * @returns {{list:(cookie:string)=>Promise<{id:string,name:string,platform:string,lastSeenAt:number|null,online:boolean}[]>}} Reader.
+ */
+export function createComputersSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=10_000}){
+ const call=jsonCaller({origin,fetch:request,timeoutMs});
+ return {
+  /**
+   * The account's computers with whether each is connected now; the gateway answers only for the signed-in account.
+   * @param {string} cookie Viewer's session cookie value.
+   * @returns {Promise<{id:string,name:string,platform:string,lastSeenAt:number|null,online:boolean}[]>} Computers as the gateway lists them.
+   */
+  async list(cookie){
+   const body=await call('GET','/api/desktop/devices',{cookie:cookieHeader(cookieName,cookie)});
+   if(!record(body)||!Array.isArray(body.devices))throw new SourceError('bad_response',200);
+   return body.devices.filter(device=>record(device)&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(device.id)&&typeof device.name==='string'&&device.name.length<=80).slice(0,1000)
+    .map(device=>({id:device.id,name:device.name,platform:PLATFORM_NAMES.includes(device.platform)?device.platform:'unknown',lastSeenAt:Number.isSafeInteger(device.lastSeenAt)?device.lastSeenAt:null,online:device.state==='online'}));
+  },
+ };
+}
+
+/**
+ * Signed links to generation outputs (gateway route `POST /api/muse/gen/media`), asked for with the viewer's own sign-in,
+ * so the gateway decides whose outputs this viewer may open; the console never sees a storage path.
+ * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number}} options Loopback gateway origin, cookie name and test seams.
+ * @returns {{sign:(cookie:string,refs:string[],size:'thumb'|'full',context:{origin:string})=>Promise<Map<string,{url:string,kind:string|null}>>}} Signer.
+ */
+export function createMediaSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=10_000}){
+ const call=jsonCaller({origin,fetch:request,timeoutMs});
+ return {
+  /**
+   * Links for up to 120 output refs; refs the viewer may not open, or that have no file, are left out of the answer.
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {string[]} refs Output refs (`go_…`).
+   * @param {'thumb'|'full'} size A small preview or the file itself.
+   * @param {{origin:string}} context The gateway's public origin, sent as `Origin` for its same-origin check on every POST.
+   * @returns {Promise<Map<string,{url:string,kind:string|null}>>} Signed https links by ref, valid for about an hour.
+   */
+  async sign(cookie,refs,size,{origin:publicOrigin}){
+   const wanted=[...new Set(refs.filter(ref=>typeof ref==='string'&&/^go_[0-9a-f]{24}_[0-9]{1,2}$/.test(ref)))].slice(0,120);
+   if(!wanted.length||!['thumb','full'].includes(size))return new Map();
+   const body=await call('POST','/api/muse/gen/media',{cookie:cookieHeader(cookieName,cookie),body:{refs:wanted,size},headers:{origin:publicOrigin}});
+   if(!record(body)||!Array.isArray(body.items))throw new SourceError('bad_response',200);
+   const links=new Map();
+   for(const item of body.items){
+    if(!record(item)||item.ok!==true||!wanted.includes(item.ref)||typeof item.url!=='string'||item.url.length>4096)continue;
+    let url;try{url=new URL(item.url);}catch{continue;}
+    if(url.protocol==='https:')links.set(item.ref,{url:url.href,kind:typeof item.kind==='string'?item.kind:null});
+   }
+   return links;
+  },
+ };
+}

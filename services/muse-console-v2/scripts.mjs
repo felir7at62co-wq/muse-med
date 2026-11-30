@@ -1,0 +1,941 @@
+/**
+ * Script library: the folder library written by transcription Bots (read-only) and the console's own versioned store.
+ * All times are epoch milliseconds; text is UTF-8.
+ */
+import {DatabaseSync} from 'node:sqlite';
+import {createHash,randomUUID} from 'node:crypto';
+import {lstatSync,readdirSync,readFileSync,openSync,readSync,closeSync} from 'node:fs';
+import {join} from 'node:path';
+
+/** Chars per minute of video below which a script counts as thin (the standard is about 600). */
+export const LOW_DENSITY=450;
+const INFO_MAX=16*1024,EPISODE_MAX=200*1024,PAGE_MAX=20;
+
+/**
+ * Fields of `说明.json`, written by transcription Bots into `<剧名>/说明.json` (UTF-8 JSON object, at most 16 KB).
+ * Unknown keys are ignored. Optional fields may be absent or null; a present field of the wrong type or length makes the whole file invalid.
+ * - title: string 1-200, the drama's name (required)
+ * - platform: 'hongguo' | 'douyin' | 'fanqie' | 'qimao' | 'lvpaopao' | other short text, 1-32 (required)
+ * - workId: data-station id such as 'hongguo:123', 1-100
+ * - episodesTotal, episodesDone: integers 0-10000
+ * - durationSeconds: number, 0-10,000,000 (video length of the done episodes)
+ * - chars: integer, 0-100,000,000 (script characters)
+ * - status: 'transcribing' | 'checking' | 'final' (required)
+ * - by: string 1-64, who transcribed
+ * - finalizedAt: ISO 8601 time string
+ */
+export const INFO_FIELDS=[
+ {key:'title',type:'string',max:200,required:true},
+ {key:'platform',type:'string',max:32,required:true},
+ {key:'workId',type:'string',max:100},
+ {key:'episodesTotal',type:'int',max:10000},
+ {key:'episodesDone',type:'int',max:10000},
+ {key:'durationSeconds',type:'number',max:10_000_000},
+ {key:'chars',type:'int',max:100_000_000},
+ {key:'status',type:'enum',values:['transcribing','checking','final'],required:true},
+ {key:'by',type:'string',max:64},
+ {key:'finalizedAt',type:'time'},
+];
+
+const textOk=(value,max)=>typeof value==='string'&&value.length>=1&&value.length<=max&&!/[\x00-\x1f\x7f]/.test(value);
+
+/**
+ * Validate the contents of a `说明.json`.
+ * @param {string} text File text.
+ * @returns {object|null} Object with every INFO_FIELDS key (absent optional ones are null), or null when invalid.
+ */
+export function parseInfo(text){
+ if(typeof text!=='string'||Buffer.byteLength(text)>INFO_MAX)return null;
+ let raw;
+ try{raw=JSON.parse(text.replace(/^\uFEFF/,''));}catch{return null;}
+ if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
+ const info={};
+ for(const field of INFO_FIELDS){
+  const value=raw[field.key];
+  if(value===undefined||value===null){if(field.required)return null;info[field.key]=null;continue;}
+  const ok=field.type==='string'?textOk(value,field.max)
+   :field.type==='int'?Number.isInteger(value)&&value>=0&&value<=field.max
+   :field.type==='number'?typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=field.max
+   :field.type==='enum'?field.values.includes(value)
+   :typeof value==='string'&&value.length<=40&&Number.isFinite(Date.parse(value));
+  if(!ok)return null;
+  info[field.key]=value;
+ }
+ return info;
+}
+
+/**
+ * Script characters per minute of video.
+ * @param {{chars?:number|null,durationSeconds?:number|null}|null} info Info or row-like object.
+ * @returns {number|null} Characters per minute, or null when either figure is missing or the duration is zero.
+ */
+export function charsPerMinute(info){
+ const chars=info?.chars,seconds=info?.durationSeconds;
+ return Number.isFinite(chars)&&Number.isFinite(seconds)&&seconds>0?chars/(seconds/60):null;
+}
+
+/**
+ * Read the `README.md` the cloud Muse writes into each delivered drama folder, used when the folder has no `说明.json`.
+ * Recognised lines, in any order and with a full-width or ASCII colon: `# <title>`, `<platform> 编号：<platform>:<id>`,
+ * `完成集数：<n> 集` (with 「全剧」 the total is the same number), `转写 Bot：<name>` and `入库日期：YYYY-MM-DD`.
+ * Folders in the library are delivered copies, so the status is final.
+ * @param {string} text README text.
+ * @param {string} folder Folder name, used as the title when the README has no heading.
+ * @returns {object} Object with every INFO_FIELDS key; unrecognised fields are null.
+ */
+export function parseReadme(text,folder){
+ const find=pattern=>pattern.exec(text)?.[1]?.trim()??null;
+ const info=Object.fromEntries(INFO_FIELDS.map(field=>[field.key,null]));
+ const heading=find(/^#[ \t]+(.+)$/m),workId=find(/编号[ \t]*[：:][ \t]*([a-z]{1,32}:[A-Za-z0-9_-]{1,64})/);
+ const done=find(/完成集数[ \t]*[：:][ \t]*(\d{1,5})/),by=find(/转写[ \t]*Bot[ \t]*[：:][ \t]*([^\s，,（(]{1,64})/i),day=find(/入库日期[ \t]*[：:][ \t]*(\d{4}-\d{2}-\d{2})/);
+ info.title=textOk(heading,200)?heading:folder.slice(0,200);
+ info.platform=workId?workId.split(':')[0]:null;
+ info.workId=workId;
+ info.episodesDone=done===null?null:Number(done);
+ if(done!==null&&/完成集数[^\n]*全剧/.test(text))info.episodesTotal=Number(done);
+ info.by=textOk(by,64)?by:null;
+ info.finalizedAt=day&&Number.isFinite(Date.parse(day+'T00:00:00+08:00'))?day+'T00:00:00+08:00':null;
+ info.status='final';
+ return info;
+}
+
+/** How a script was made: 转写, 换梗, 改编, 精修, 剧壳导入 and 剧变 (the official scripts), 原创. */
+export const SCRIPT_KINDS=['transcribe','swap','adapt','refine','shell','jubian','original'];
+/** The words shown for each kind. */
+export const KIND_LABELS={transcribe:'转写',swap:'换梗',adapt:'改编',refine:'精修',shell:'剧壳导入',jubian:'剧变',original:'原创'};
+/** Official scripts, in the order they are shown: 剧壳 first, then 剧变 (owner 11-30: both kept). */
+export const OFFICIAL_KINDS=['shell','jubian'];
+const officialRank=kind=>kind==='shell'?2:kind==='jubian'?1:0;
+/** Largest `说明.json` and episode file of the 剧壳 import folder; an unsplit script sits whole in 第001集. */
+export const SHELL_INFO_MAX=64*1024,SHELL_EPISODE_MAX=2*1024*1024;
+
+/**
+ * One written form of a drama's name, for linking an official script with the transcriptions of the same drama:
+ * NFKC, without title marks, punctuation, symbols and spaces, lower case, at most 100 characters.
+ * @param {string|null|undefined} title Drama name.
+ * @returns {string|null} The key, or null when nothing is left.
+ */
+export const dramaKey=title=>String(title??'').normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu,'').toLowerCase().slice(0,100)||null;
+
+const isoDay=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'));
+/**
+ * Validate the `说明.json` of an import folder (contract: .artifacts/web-console/剧壳导入-剧本库字段.md). The 剧壳 import writes
+ * source 'shell' with shellId; the gateway's 剧变 sync writes source 'jubian' with jubianId and the 剧变 projects made from it
+ * (`projects`, at most 20 `{id, name}`). Required: title, status 'final', source, kind 'official' and that source's id. Unknown keys
+ * are ignored; a known key of the wrong type makes the file invalid.
+ * @param {string} text File text.
+ * @returns {object|null} Checked fields (absent optional ones are null; `shellId` or `jubianId` by source), or null when invalid.
+ */
+export function parseShellInfo(text){
+ if(typeof text!=='string'||Buffer.byteLength(text)>SHELL_INFO_MAX)return null;
+ let raw;
+ try{raw=JSON.parse(text.replace(/^\uFEFF/,''));}catch{return null;}
+ if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
+ if(!textOk(raw.title,200)||raw.status!=='final'||!['shell','jubian'].includes(raw.source)||raw.kind!=='official')return null;
+ const idKey=raw.source==='shell'?'shellId':'jubianId';
+ if(!textOk(raw[idKey],100))return null;
+ const optional=(value,check)=>value===undefined||value===null?null:check(value)?value:undefined;
+ const info={title:raw.title,status:'final',source:raw.source,kind:'official',[idKey]:raw[idKey],
+  ...raw.source==='jubian'?{projects:optional(raw.projects,value=>Array.isArray(value)&&value.length<=20&&value.every(item=>item&&Number.isSafeInteger(item.id)&&item.id>0&&(item.name===null||textOk(item.name,300))))}:{},
+  originalTitle:optional(raw.originalTitle,value=>textOk(value,200)),onlineTitle:optional(raw.onlineTitle,value=>textOk(value,200)),
+  platform:optional(raw.platform,value=>textOk(value,32)),workId:optional(raw.workId,value=>textOk(value,100)),
+  episodesTotal:optional(raw.episodesTotal,value=>Number.isInteger(value)&&value>=0&&value<=10000),episodesSplit:optional(raw.episodesSplit,value=>typeof value==='boolean'),
+  spendYuan:optional(raw.spendYuan,value=>typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<1e12),spendThrough:optional(raw.spendThrough,isoDay),
+  importedAt:optional(raw.importedAt,value=>typeof value==='string'&&value.length<=40&&Number.isFinite(Date.parse(value))),
+  files:optional(raw.files,value=>Array.isArray(value)&&value.length<=50&&value.every(file=>file&&textOk(file.name,200)&&/^[0-9a-f]{64}$/.test(file.sha256??'')&&Number.isSafeInteger(file.bytes)&&file.bytes>=0))};
+ if(Object.values(info).includes(undefined))return null;
+ if(info.files)info.files=info.files.map(({name,sha256,bytes})=>({name,sha256,bytes}));
+ if(info.projects)info.projects=info.projects.map(({id,name})=>({id,name:name??null}));
+ return info;
+}
+
+// Episode files are `第N集.md` with the number padded to three digits or not padded at all.
+const orderOf=name=>{const match=/^第(\d{1,5})集\.md$/.exec(name);return match&&Number(match[1])>0?Number(match[1]):null;};
+const plainDir=path=>{try{const stat=lstatSync(path);return stat.isDirectory()&&!stat.isSymbolicLink()?stat:null;}catch{return null;}};
+const newest=(path,since)=>{let latest=since;try{for(const name of readdirSync(path)){try{latest=Math.max(latest,lstatSync(join(path,name)).mtimeMs);}catch{/* removed while listing: its folder time already changed */}}}catch{/* unreadable folder: keep the folder time */}return latest;};
+function readSmall(path,max){
+ let stat;
+ try{stat=lstatSync(path);}catch{return null;}
+ if(!stat.isFile()||stat.isSymbolicLink()||stat.size>max)return null;
+ const fd=openSync(path,'r');
+ try{const buffer=Buffer.alloc(stat.size);readSync(fd,buffer,0,stat.size,0);return {text:buffer.toString('utf8'),mtime:stat.mtimeMs};}finally{closeSync(fd);}
+}
+
+/**
+ * Read-only view of the folder library `<root>/<剧名>/{说明.json|README.md,第N集.md}`.
+ * @param {{root:string,now?:()=>number,ttlMs?:number,maxDramas?:number,shell?:boolean}} options Library root, clock, cache lifetime (default 10 minutes), cap on listed dramas, and whether this is the 剧壳 import folder (its `说明.json` follows `parseShellInfo`, files may be up to 2 MB, no README fallback).
+ * @returns {{list:()=>{folder:string,info:object|null,mtime:number}[],orders:(folder:string)=>number[]|null,episodes:(folder:string,from:number,count:number)=>{order:number,title:string,content:string,chars:number}[]|null}} `list` reads only the first level (directories, no symlinks, no dot names) and is cached, newest first; `orders` returns the usable episode numbers (regular files up to 200 KB); `episodes` returns up to 20 episodes with order >= from, read on demand (unreadable files are skipped). Unknown folder names give null.
+ */
+export function createFolderLibrary({root,now=Date.now,ttlMs=600000,maxDramas=2000,shell=false}){
+ let cache=null;
+ const episodeMax=shell?SHELL_EPISODE_MAX:EPISODE_MAX;
+ function list(){
+  if(cache&&now()-cache.at<ttlMs)return cache.rows;
+  const rows=[];
+  let names=[];
+  try{names=readdirSync(root);}catch{}
+  for(const name of names){
+   if(name.startsWith('.')||name.includes('/')||name.includes('\0'))continue;
+   const stat=plainDir(join(root,name));
+   if(!stat)continue;
+   const file=readSmall(join(root,name,'说明.json'),shell?SHELL_INFO_MAX:INFO_MAX),readme=file||shell?null:readSmall(join(root,name,'README.md'),INFO_MAX);
+   const info=shell?(file?parseShellInfo(file.text):null):file?parseInfo(file.text):readme?parseReadme(readme.text,name):null;
+   // Episode files may be rewritten in place, which leaves the folder's own time unchanged, so take the newest file time.
+   rows.push({folder:name,info,mtime:newest(join(root,name),stat.mtimeMs)});
+  }
+  rows.sort((a,b)=>b.mtime-a.mtime||(a.folder<b.folder?-1:1));
+  cache={at:now(),rows:rows.slice(0,maxDramas)};
+  return cache.rows;
+ }
+ const known=folder=>typeof folder==='string'&&list().some(row=>row.folder===folder);
+ function orders(folder){
+  if(!known(folder))return null;
+  return [...files(folder).keys()].sort((a,b)=>a-b);
+ }
+ // Order to file name; when both `第1集.md` and `第001集.md` exist, the padded name wins.
+ function files(folder){
+  const usable=name=>{try{const stat=lstatSync(join(root,folder,name));return stat.isFile()&&!stat.isSymbolicLink()&&stat.size<=episodeMax;}catch{return false;}};
+  const map=new Map();
+  let names=[];
+  try{names=readdirSync(join(root,folder));}catch{return map;}
+  for(const name of names){const order=orderOf(name);if(order!==null&&usable(name)&&(map.get(order)?.length??0)<name.length)map.set(order,name);}
+  return map;
+ }
+ function episodes(folder,from,count){
+  if(!known(folder))return null;
+  const names=files(folder);
+  const wanted=[...names.keys()].sort((a,b)=>a-b).filter(order=>order>=(Number(from)||0)).slice(0,Math.min(Math.max(Math.floor(Number(count))||PAGE_MAX,1),PAGE_MAX));
+  const out=[];
+  for(const order of wanted){
+   const file=readSmall(join(root,folder,names.get(order)),episodeMax);
+   if(file)out.push({order,title:`第${order}集`,content:file.text,chars:[...file.text].length});
+  }
+  return out;
+ }
+ return {list,orders,episodes};
+}
+
+/**
+ * Encode like Python's `json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",",":"))`.
+ * Supports null, booleans, safe integers, strings, arrays and plain objects; anything else (floats, undefined) throws.
+ * @param {unknown} value JSON-compatible value.
+ * @returns {string} Compact JSON with keys sorted by code point and non-ASCII kept raw.
+ */
+export function pythonJsonDumps(value){
+ if(value===null)return 'null';
+ if(value===true)return 'true';
+ if(value===false)return 'false';
+ if(typeof value==='number'){if(!Number.isSafeInteger(value))throw new TypeError('only integers are supported');return String(value);}
+ if(typeof value==='string')return '"'+value.replace(/["\\\x00-\x1f]/g,char=>({'"':'\\"','\\':'\\\\','\n':'\\n','\r':'\\r','\t':'\\t','\b':'\\b','\f':'\\f'}[char]??'\\u'+char.charCodeAt(0).toString(16).padStart(4,'0')))+'"';
+ if(Array.isArray(value))return '['+value.map(pythonJsonDumps).join(',')+']';
+ if(value&&typeof value==='object'){
+  const points=key=>Array.from(key,char=>char.codePointAt(0));
+  const keys=Object.keys(value).sort((a,b)=>{const x=points(a),y=points(b);for(let i=0;i<Math.min(x.length,y.length);i++)if(x[i]!==y[i])return x[i]-y[i];return x.length-y.length;});
+  return '{'+keys.map(key=>pythonJsonDumps(key)+':'+pythonJsonDumps(value[key])).join(',')+'}';
+ }
+ throw new TypeError('unsupported value');
+}
+
+/**
+ * Checksum of an episode list as Workshop computes it: episodes sorted by `order`, Python-style JSON, UTF-8, SHA-256 hex.
+ * @param {object[]} episodes Episode dicts (normally `{order,title,content}`).
+ * @returns {string} Hex digest.
+ */
+export function episodesSha256(episodes){
+ const sorted=episodes.map((episode,index)=>[episode,index]).sort((a,b)=>a[0].order-b[0].order||a[1]-b[1]).map(pair=>pair[0]);
+ return createHash('sha256').update(pythonJsonDumps(sorted),'utf8').digest('hex');
+}
+
+/**
+ * Create the console store tables. Beyond the contract columns, `scripts` has `script_key` (unique caller key), `episodes_total` and `duration_seconds`.
+ * @param {DatabaseSync} db Console state database.
+ * @returns {void}
+ */
+export function scriptsSchema(db){
+ db.exec(`CREATE TABLE IF NOT EXISTS scripts(id INTEGER PRIMARY KEY,script_key TEXT NOT NULL UNIQUE,title TEXT NOT NULL,platform TEXT,work_id TEXT,kind TEXT,style TEXT,episodes INTEGER NOT NULL DEFAULT 0,episodes_total INTEGER,duration_seconds REAL,chars INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL,source TEXT,source_ref TEXT,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,current_version INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS script_versions(script_id INTEGER NOT NULL REFERENCES scripts(id),number INTEGER NOT NULL,episodes_json TEXT NOT NULL,chars INTEGER NOT NULL,sha256 TEXT NOT NULL,submitted_by TEXT,submitted_at INTEGER NOT NULL,source TEXT,UNIQUE(script_id,number));`);
+ // Later columns: the drama an official script and its transcriptions share, the script and version a script was made from, and the 剧壳 import details.
+ const have=new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all('scripts').map(row=>row.name));
+ for(const [column,type] of [['drama_key','TEXT'],['parent_id','INTEGER'],['origin_json','TEXT'],['parent_version','INTEGER']])if(!have.has(column))db.exec(`ALTER TABLE scripts ADD COLUMN ${column} ${type}`);
+ // A person's 定稿 on the web: who and when. The transcription folder never lowers a status set this way.
+ for(const [column,type] of [['final_by','TEXT'],['final_at','INTEGER'],['parent_inferred','INTEGER']])if(!have.has(column))db.exec(`ALTER TABLE scripts ADD COLUMN ${column} ${type}`);
+ // Who is working on a drama: one person at a time for every script of it (owner 11-29: 一个本就是一个本), keyed by
+ // `claimKeyOf`. Claims an earlier build kept on each script row move to their drama once.
+ db.exec('CREATE TABLE IF NOT EXISTS script_claims(drama TEXT PRIMARY KEY,account TEXT NOT NULL,claimed_at INTEGER NOT NULL)');
+ // A drama nobody holds: when it was last given up (its 30 days count from then) and whether it is archived.
+ db.exec('CREATE TABLE IF NOT EXISTS script_dramas(drama TEXT PRIMARY KEY,free_since INTEGER,archived_at INTEGER,archived_by TEXT)');
+ if(have.has('claim_account')){
+  // Rows of one drama could carry different claims in the earlier build; the drama keeps the first row's claim and every
+  // dropped one is named in the log, so the merge is not silent.
+  const move=db.prepare('INSERT OR IGNORE INTO script_claims(drama,account,claimed_at) VALUES(?,?,?)');
+  const held=db.prepare('SELECT account FROM script_claims WHERE drama=?');
+  for(const row of db.prepare('SELECT id,claim_account,claim_at FROM scripts WHERE claim_account IS NOT NULL').all()){
+   const key=claimKeyOf(db,row.id),kept=held.get(key)?.account;
+   if(kept!==undefined&&kept!==row.claim_account){console.warn(JSON.stringify({level:'warn',code:'claim_merge_dropped',drama:key,kept,dropped:row.claim_account,script:row.id}));continue;}
+   move.run(key,row.claim_account,row.claim_at??0);
+  }
+  db.exec('UPDATE scripts SET claim_account=NULL,claim_at=NULL WHERE claim_account IS NOT NULL');
+ }
+ // Each version: the account that saved it (web edits and Muse hand-ins; folders and imports have none) and the episode
+ // orders that differ from the version before it (JSON array; null for a first version).
+ const versionColumns=new Set(db.prepare('SELECT name FROM pragma_table_info(?)').all('script_versions').map(row=>row.name));
+ for(const [column,type] of [['account','TEXT'],['changed_json','TEXT']])if(!versionColumns.has(column))db.exec(`ALTER TABLE script_versions ADD COLUMN ${column} ${type}`);
+ db.exec('CREATE INDEX IF NOT EXISTS script_versions_account ON script_versions(account)');
+ // Kinds were first written as official/adaptation and transcriptions had none; keep one vocabulary.
+ db.exec(`UPDATE scripts SET kind='shell' WHERE kind='official';UPDATE scripts SET kind='adapt' WHERE kind='adaptation';
+  UPDATE scripts SET kind='transcribe' WHERE kind IS NULL AND script_key LIKE 'folder:%';`);
+ // Where each script came from, filled by the system: the original drama, who made it, and the drama's spend and heat with the time they were read.
+ db.exec(`CREATE TABLE IF NOT EXISTS script_origin(script_id INTEGER PRIMARY KEY REFERENCES scripts(id),drama_title TEXT,drama_platform TEXT,drama_work_id TEXT,video_url TEXT,
+   made_by_account TEXT,made_by_bot TEXT,group_name TEXT,episodes_scope TEXT,spend_fen INTEGER,spend_through TEXT,spend_fetched_at INTEGER,heat_rank INTEGER,heat_value REAL,heat_fetched_at INTEGER,
+   state TEXT NOT NULL DEFAULT 'unknown',updated_at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS script_origin_work ON script_origin(drama_work_id);`);
+ db.exec('CREATE INDEX IF NOT EXISTS scripts_drama ON scripts(drama_key)');
+ const fill=db.prepare('UPDATE scripts SET drama_key=? WHERE id=?');
+ for(const row of db.prepare('SELECT id,title FROM scripts WHERE drama_key IS NULL').all())fill.run(dramaKey(row.title),row.id);
+}
+
+function normalize(episodes){
+ if(!Array.isArray(episodes)||!episodes.length)throw new Error('episodes must be a non-empty list');
+ const seen=new Set();
+ return episodes.map(episode=>{
+  if(!episode||!Number.isInteger(episode.order)||episode.order<1||typeof episode.title!=='string'||typeof episode.content!=='string')throw new Error('bad episode');
+  if(seen.has(episode.order))throw new Error('duplicate episode order '+episode.order);
+  seen.add(episode.order);
+  return {order:episode.order,title:episode.title,content:episode.content};
+ }).sort((a,b)=>a.order-b.order);
+}
+
+/**
+ * Episode orders that differ between two versions: added, removed, retitled or with other text.
+ * @param {{order:number,title:string,content:string}[]} before Earlier episodes.
+ * @param {{order:number,title:string,content:string}[]} after Later episodes.
+ * @returns {number[]} Orders, ascending.
+ */
+export function changedOrders(before,after){
+ const old=new Map(before.map(episode=>[episode.order,episode])),orders=new Set([...old.keys(),...after.map(episode=>episode.order)]);
+ const now=new Map(after.map(episode=>[episode.order,episode]));
+ return [...orders].filter(order=>{const a=old.get(order),b=now.get(order);return !a||!b||a.title!==b.title||a.content!==b.content;}).sort((x,y)=>x-y);
+}
+
+/**
+ * Add a version of a script, creating the script on first sight. Idempotent: a version whose episodes hash like the latest version adds nothing.
+ * With `number`, that exact version number is used (import); an existing number with the same hash is skipped, with another hash it throws.
+ * Each version records which episodes differ from the version before it.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{scriptKey:string,meta:{title:string,platform?:string,workId?:string,kind?:string,style?:string,status?:string,episodesTotal?:number,durationSeconds?:number,createdAt?:number,dramaKey?:string,origin?:object},episodes:{order:number,title:string,content:string}[],submittedBy?:string,account?:string,submittedAt:number,source?:string,sourceRef?:string,number?:number,keepFinal?:boolean}} entry The version; `account` is the signed-in account that saved it, and with `keepFinal` a 定稿 made on the web keeps its status whatever `meta.status` says.
+ * @returns {{id:number,version:number,created:boolean}} Script id, version number now current or matched, and whether a row was written.
+ */
+export function addVersion(db,{scriptKey,meta,episodes,submittedBy,account,submittedAt,source,sourceRef,number,keepFinal=false}){
+ if(typeof scriptKey!=='string'||!scriptKey||typeof meta?.title!=='string'||!meta.title)throw new Error('scriptKey and meta.title are required');
+ const list=normalize(episodes),sha=episodesSha256(list),chars=list.reduce((sum,episode)=>sum+[...episode.content].length,0);
+ const own=!db.isTransaction;
+ if(own)db.exec('BEGIN IMMEDIATE');
+ try{
+  let script=db.prepare('SELECT * FROM scripts WHERE script_key=?').get(scriptKey);
+  if(!script){
+   const run=db.prepare('INSERT INTO scripts(script_key,title,status,created_at,updated_at,drama_key) VALUES(?,?,?,?,?,?)').run(scriptKey,meta.title,meta.status??'final',meta.createdAt??submittedAt,submittedAt,meta.dramaKey??dramaKey(meta.title));
+   script={id:Number(run.lastInsertRowid),current_version:0,updated_at:submittedAt};
+  }
+  const latest=db.prepare('SELECT number,sha256 FROM script_versions WHERE script_id=? ORDER BY number DESC LIMIT 1').get(script.id);
+  let version;
+  if(number!==undefined){
+   if(!Number.isInteger(number)||number<1)throw new Error('bad version number');
+   const same=db.prepare('SELECT sha256 FROM script_versions WHERE script_id=? AND number=?').get(script.id,number);
+   if(same){
+    if(same.sha256!==sha)throw new Error(`version ${number} of ${scriptKey} already exists with other content`);
+    if(own)db.exec('COMMIT');
+    return {id:script.id,version:number,created:false};
+   }
+   version=number;
+  }else{
+   if(latest?.sha256===sha){if(own)db.exec('COMMIT');return {id:script.id,version:latest.number,created:false};}
+   version=(latest?.number??0)+1;
+  }
+  const before=db.prepare('SELECT episodes_json FROM script_versions WHERE script_id=? AND number<? ORDER BY number DESC LIMIT 1').get(script.id,version);
+  const changed=before?JSON.stringify(changedOrders(JSON.parse(before.episodes_json),list)):null;
+  db.prepare('INSERT INTO script_versions(script_id,number,episodes_json,chars,sha256,submitted_by,submitted_at,source,account,changed_json) VALUES(?,?,?,?,?,?,?,?,?,?)').run(script.id,version,JSON.stringify(list),chars,sha,submittedBy??null,submittedAt,source??null,account??null,changed);
+  if(version>=(latest?.number??0)){
+   db.prepare(`UPDATE scripts SET title=?,platform=COALESCE(?,platform),work_id=COALESCE(?,work_id),kind=COALESCE(?,kind),style=COALESCE(?,style),status=CASE WHEN ? AND final_at IS NOT NULL THEN status ELSE COALESCE(?,status) END,episodes=?,episodes_total=COALESCE(?,episodes_total),duration_seconds=COALESCE(?,duration_seconds),chars=?,source=?,source_ref=?,updated_at=max(updated_at,?),current_version=?,drama_key=?,origin_json=COALESCE(?,origin_json) WHERE id=?`)
+    .run(meta.title,meta.platform??null,meta.workId??null,meta.kind??null,meta.style??null,keepFinal?1:0,meta.status??null,list.length,meta.episodesTotal??null,meta.durationSeconds??null,chars,source??null,sourceRef??null,submittedAt,version,meta.dramaKey??dramaKey(meta.title),meta.origin?JSON.stringify(meta.origin):null,script.id);
+  }else db.prepare('UPDATE scripts SET updated_at=max(updated_at,?) WHERE id=?').run(submittedAt,script.id);
+  if(own)db.exec('COMMIT');
+  return {id:script.id,version,created:true};
+ }catch(error){
+  if(own&&db.isTransaction)db.exec('ROLLBACK');
+  throw error;
+ }
+}
+
+const SORTS=['heat','finished','chars'];
+/** Kinds made from another script; until 定稿 they read 改编中. */
+/** The spend filter's ranges of the original drama's accumulated spend, in fen: from (inclusive) to (exclusive). */
+export const SPEND_RANGES={lt1w:[0,1_000_000],'1w-10w':[1_000_000,10_000_000],'10w-100w':[10_000_000,100_000_000],gt100w:[100_000_000,Number.MAX_SAFE_INTEGER]};
+export const MADE_FROM_KINDS=['swap','adapt','refine'];
+/**
+ * The state a script is shown and filtered by: 定稿, else 改编中 for a script made from another, else its own status.
+ * @param {{status:string,kind?:string|null}} row Script row.
+ * @returns {'final'|'adapting'|'transcribing'|'checking'|'missing'|string} State.
+ */
+export const stateOf=row=>row.status==='final'?'final':MADE_FROM_KINDS.includes(row.kind)?'adapting':row.status;
+
+// Official scripts by every name they go by (drama key, 剧目, 上线剧名) and by work id; a 剧壳 script wins over a 剧变 one.
+function officials(db){
+ const byKey=new Map(),byWork=new Map();
+ for(const row of db.prepare("SELECT id,title,work_id,drama_key,origin_json FROM scripts WHERE kind IN ('shell','jubian') ORDER BY kind='shell' DESC,id").all()){
+  let origin={};try{origin=JSON.parse(row.origin_json??'{}')??{};}catch{/* an unreadable origin only loses its extra names */}
+  for(const key of [row.drama_key,dramaKey(row.title),dramaKey(origin.originalTitle),dramaKey(origin.onlineTitle)])if(key&&!byKey.has(key))byKey.set(key,row.id);
+  if(row.work_id&&!byWork.has(row.work_id))byWork.set(row.work_id,row.id);
+ }
+ return {byKey,byWork};
+}
+// The official script (剧壳 first, else 剧变) a transcription belongs to, if any; other kinds belong to none.
+const officialOf=(row,links)=>row.kind&&row.kind!=='transcribe'?null:links.byKey.get(row.drama_key)??(row.work_id?links.byWork.get(row.work_id):undefined)??null;
+
+/**
+ * List scripts (no episode bodies).
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * Official scripts come first; a transcription of a drama that has an official script is left out unless `all` is true or `mine` matches it (it is shown on the official script's page).
+ * @param {{status?:string|string[],q?:string,sort?:'heat'|'finished'|'chars',limit?:number,cursor?:string,heat?:Map<string,number>,all?:boolean,mine?:string}} [options] `status` filters by `stateOf` ('final','adapting','transcribing','checking','missing'); `mine` keeps the scripts that account made or saved a version of; `q` matches title or work id; `heat` maps work id or title to a rank (1 is hottest, unranked last); `cursor` is the `next` of the previous page.
+ * @returns {{rows:object[],next:string|null}} Rows with `state`, `cpm`, `heat` and the current version's `submitted_by`, at most 50 per page, and the cursor of the next page.
+ */
+// The drama a script is claimed under: the first script of its 原剧本 chain, by that script's drama key (its id when the
+// title has no letters). Inferred parents count: they were matched by the drama's work id.
+function rootKey(lookup,id){
+ let row=lookup(id);
+ if(!row)return null;
+ for(const seen=new Set([row.id]);row.parent_id&&!seen.has(row.parent_id);){const up=lookup(row.parent_id);if(!up)break;seen.add(up.id);row=up;}
+ return row.drama_key?'drama:'+row.drama_key:'script:'+row.id;
+}
+/**
+ * The claim key of a script: every script of one drama (its official script, transcriptions and what was made from
+ * them) shares it.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {number} id Script id.
+ * @returns {string|null} Key, or null when the script does not exist.
+ */
+export function claimKeyOf(db,id){
+ const get=db.prepare('SELECT id,parent_id,drama_key FROM scripts WHERE id=?');
+ return rootKey(key=>get.get(key),id);
+}
+const claimAt=(db,key)=>{const row=key?db.prepare('SELECT account,claimed_at FROM script_claims WHERE drama=?').get(key):null;return row?{account:row.account,at:row.claimed_at}:null;};
+/**
+ * Who is working on a script's drama.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {number} id Script id.
+ * @returns {{account:string,at:number}|null} The claim, or null when nobody claimed the drama.
+ */
+export const claimOfScript=(db,id)=>claimAt(db,claimKeyOf(db,id));
+const claimFail=(code,claim)=>Object.assign(Error(code),{status:409,claim});
+const refuseOthers=(claim,account,force)=>{if(claim&&claim.account!==account&&!force)throw claimFail('claimed_by_other',claim);return claim;};
+/**
+ * Refuses a write to a script whose drama another account is working on.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {number} id Script id.
+ * @param {string} account Who is writing.
+ * @param {{force?:boolean}} [options] `force` lets a lead, administrator or the owner write anyway.
+ * @returns {{account:string,at:number}|null} The claim, or null when the drama is free.
+ */
+export function assertClaimedByMe(db,id,account,{force=false}={}){return refuseOthers(claimOfScript(db,id),account,force);}
+const scriptExists=(db,id)=>{if(!db.prepare('SELECT 1 FROM scripts WHERE id=?').get(id))throw Object.assign(Error('script_not_found'),{status:404});};
+/** Days a drama nobody claims stays in the library's list before it is archived (owner 11-29). */
+export const ARCHIVE_DAYS=30;
+const dramaRow=(db,key)=>key?db.prepare('SELECT free_since,archived_at,archived_by FROM script_dramas WHERE drama=?').get(key)??null:null;
+const markFree=(db,key,now)=>db.prepare('INSERT INTO script_dramas(drama,free_since) VALUES(?,?) ON CONFLICT(drama) DO UPDATE SET free_since=excluded.free_since').run(key,now);
+const archivedFail=()=>Object.assign(Error('archived'),{status:409});
+/**
+ * Whether a script's drama is archived.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {number} id Script id.
+ * @returns {{at:number,by:string}|null} When and by whom (`system` for the 30-day rule), or null.
+ */
+export function archiveOfScript(db,id){const row=dramaRow(db,claimKeyOf(db,id));return row?.archived_at?{at:row.archived_at,by:row.archived_by}:null;}
+/**
+ * Archive a drama nobody holds: it leaves the library's list but stays searchable. Rights are the caller's to check.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{id:number,actor:string,now:number}} input Any script of the drama, who archives it and the time.
+ * @returns {{changed:boolean}} Whether it was not archived before.
+ */
+export function archiveDrama(db,{id,actor,now}){
+ scriptExists(db,id);
+ const key=claimKeyOf(db,id),claim=claimAt(db,key);
+ if(claim)throw claimFail('claimed',claim);
+ if(dramaRow(db,key)?.archived_at)return {changed:false};
+ db.prepare('INSERT INTO script_dramas(drama,archived_at,archived_by) VALUES(?,?,?) ON CONFLICT(drama) DO UPDATE SET archived_at=excluded.archived_at,archived_by=excluded.archived_by').run(key,now,actor);
+ return {changed:true};
+}
+/**
+ * Bring an archived drama back; its 30 days start again. Rights are the caller's to check.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{id:number,now:number}} input Any script of the drama and the time.
+ * @returns {{changed:boolean}} Whether it was archived.
+ */
+export function restoreDrama(db,{id,now}){
+ scriptExists(db,id);
+ const key=claimKeyOf(db,id);
+ if(!dramaRow(db,key)?.archived_at)return {changed:false};
+ db.prepare('UPDATE script_dramas SET archived_at=NULL,archived_by=NULL,free_since=? WHERE drama=?').run(now,key);
+ return {changed:true};
+}
+/**
+ * Archive every drama nobody has held for `days`: counted from its first script entering the library, or from the
+ * last time it was given up or restored, whichever is later.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{now:number,days?:number}} input The time and the days (default `ARCHIVE_DAYS`).
+ * @returns {number} How many dramas were archived.
+ */
+export function archiveStale(db,{now,days=ARCHIVE_DAYS}){
+ const chain=new Map(db.prepare('SELECT id,parent_id,drama_key,created_at FROM scripts').all().map(row=>[row.id,row]));
+ const entered=new Map();
+ for(const row of chain.values()){const key=rootKey(id=>chain.get(id),row.id);entered.set(key,Math.min(entered.get(key)??Infinity,row.created_at));}
+ const held=new Set(db.prepare('SELECT drama FROM script_claims').all().map(row=>row.drama));
+ const states=new Map(db.prepare('SELECT drama,free_since,archived_at FROM script_dramas').all().map(row=>[row.drama,row]));
+ const archive=db.prepare("INSERT INTO script_dramas(drama,archived_at,archived_by) VALUES(?,?,'system') ON CONFLICT(drama) DO UPDATE SET archived_at=excluded.archived_at,archived_by=excluded.archived_by");
+ let count=0;
+ for(const [key,at] of entered){
+  const state=states.get(key);
+  if(held.has(key)||state?.archived_at||now-Math.max(at,state?.free_since??0)<days*86_400_000)continue;
+  archive.run(key,now);count++;
+ }
+ return count;
+}
+/**
+ * Claim a script's drama for the person who will work on it; one person at a time.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{id:number,account:string,now:number}} input Any script of the drama, the person claiming it and the time.
+ * @returns {{changed:boolean,claim:{account:string,at:number}}} The claim as it stands afterwards.
+ */
+export function claimScript(db,{id,account,now}){
+ scriptExists(db,id);
+ const key=claimKeyOf(db,id),claim=refuseOthers(claimAt(db,key),account,false);
+ if(claim)return {changed:false,claim};
+ // An archived drama is restored by a lead, an administrator or the owner before anyone takes it.
+ if(dramaRow(db,key)?.archived_at)throw archivedFail();
+ db.prepare('INSERT INTO script_claims(drama,account,claimed_at) VALUES(?,?,?)').run(key,account,now);
+ return {changed:true,claim:{account,at:now}};
+}
+/**
+ * Give a drama up, or take it away from the person who had it.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{id:number,account:string,now:number,force?:boolean}} input Any script of the drama, who is releasing and the time (its 30 days start again); `force` releases someone else's claim.
+ * @returns {{changed:boolean,claim:{account:string,at:number}|null}} The claim before, null when there was none.
+ */
+export function releaseClaim(db,{id,account,now,force=false}){
+ scriptExists(db,id);
+ const key=claimKeyOf(db,id),claim=claimAt(db,key);
+ if(!claim)return {changed:false,claim:null};
+ refuseOthers(claim,account,force);
+ db.prepare('DELETE FROM script_claims WHERE drama=?').run(key);
+ markFree(db,key,now);
+ return {changed:true,claim};
+}
+/**
+ * Give a drama to another person, or clear it when `to` is null. Rights are the caller's to check.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{id:number,to:string|null,now:number}} input Any script of the drama, the account to claim it (null clears) and the time.
+ * @returns {{changed:boolean,claim:{account:string,at:number}|null}} The claim as it stands afterwards.
+ */
+export function assignClaim(db,{id,to,now}){
+ scriptExists(db,id);
+ const key=claimKeyOf(db,id),claim=claimAt(db,key);
+ if(to===null){if(!claim)return {changed:false,claim:null};db.prepare('DELETE FROM script_claims WHERE drama=?').run(key);markFree(db,key,now);return {changed:true,claim:null};}
+ if(!claim&&dramaRow(db,key)?.archived_at)throw archivedFail();
+ if(claim?.account===to)return {changed:false,claim};
+ db.prepare('INSERT INTO script_claims(drama,account,claimed_at) VALUES(?,?,?) ON CONFLICT(drama) DO UPDATE SET account=excluded.account,claimed_at=excluded.claimed_at').run(key,to,now);
+ return {changed:true,claim:{account:to,at:now}};
+}
+
+/**
+ * Kinds that hold one fixed value or none (owner 11-30, 换梗方案 §5 第 2 项): 上线平台 says where a script may go out, 授权
+ * whether the rights to its source are in hand. They share the tag tables, their log, undo and restore with the free
+ * kinds, are set only by people or a hand-in, and are never guessed.
+ */
+export const CHOICES=Object.freeze({release:Object.freeze({hongguo:'只上红果',all:'全平台'}),license:Object.freeze({none:'未授权',pending:'待授权',granted:'已授权'})});
+/**
+ * The library filters of a page or API query: 做法 `kind`, `platform`, `group`, `tag`, `genre`, `audience`, `base`, 受众分组
+ * `segment`, `spend`,
+ * `release` and `license`;
+ * unknown values are dropped.
+ * @param {URLSearchParams} params Query.
+ * @returns {{kind?:string,platform?:string,group?:string,tag?:string,genre?:string,audience?:string,base?:true,segment?:string,spend?:string,release?:string,license?:string}} Filters for `listScripts`.
+ */
+export function libraryFilters(params){
+ const text=name=>{const value=(params.get(name)??'').trim();return value&&value.length<=100&&!/[\x00-\x1f\x7f]/.test(value)?value:undefined;};
+ return {kind:SCRIPT_KINDS.includes(params.get('kind'))?params.get('kind'):undefined,platform:text('platform'),group:text('group'),tag:text('tag'),
+  spend:Object.hasOwn(SPEND_RANGES,params.get('spend')??'')?params.get('spend'):undefined,genre:text('genre'),audience:text('audience'),base:['1','true'].includes(params.get('base'))||undefined,segment:text('segment'),
+  ...Object.fromEntries(Object.keys(CHOICES).map(kind=>[kind,params.get(kind)==='unset'||Object.hasOwn(CHOICES[kind],params.get(kind)??'')?params.get(kind):undefined]))};
+}
+
+/**
+ * The script library list. `status` keeps states of `stateOf`; `mine` the scripts an account made or saved a version of;
+ * `claimed` the dramas an account holds; `archived: 'only'` just archived dramas; `q` matches title, work id or the
+ * original drama's title; `kind` keeps one 做法; `platform` one platform (the script's, else its drama's); `group` the
+ * scripts made in that group; `tag` the scripts carrying that tag value in any kind; `spend` a key of `SPEND_RANGES`;
+ * `genre` and `audience` one tag value of that kind; `base` only official scripts and transcriptions (a base to work from);
+ * `segment` one 受众分组 id, or 'unset';
+ * `release` and `license` one code of `CHOICES`, or 'unset'; `heat` maps work id or title to a rank;
+ * `cursor` is the `next` of the previous page.
+ * @param {DatabaseSync} db Database with `scriptsSchema` (and `originsSchema` when `tag`, `release` or `license` is given).
+ * @param {object} [options] Filters, sort and page.
+ * @returns {{rows:object[],next:string|null}} One page of rows; each row carries `release`, `license` and `segment` (a value, or null when unset or without `originsSchema`).
+ */
+export function listScripts(db,{status,q,sort='finished',limit=50,cursor,heat,all=false,mine,claimed,archived,kind,platform,group,tag,spend,release,license,genre,audience,base,segment}={}){
+ const links=officials(db);
+ // Claims belong to dramas: read every script's chain and every claim once.
+ const chain=new Map(db.prepare('SELECT id,parent_id,drama_key FROM scripts').all().map(row=>[row.id,row]));
+ const claims=new Map(db.prepare('SELECT drama,account,claimed_at FROM script_claims').all().map(row=>[row.drama,{account:row.account,at:row.claimed_at}]));
+ const claimOfRow=id=>claims.get(rootKey(key=>chain.get(key),id))??null;
+ // Archived dramas leave the list; a search finds them, and `archived: 'only'` lists just them.
+ const shelved=new Set(db.prepare('SELECT drama FROM script_dramas WHERE archived_at IS NOT NULL').all().map(row=>row.drama));
+ const archivedRow=id=>shelved.has(rootKey(key=>chain.get(key),id));
+ const clauses=[],params=[];
+ const states=new Set([status].flat().filter(Boolean));
+ if(mine){clauses.push('(id IN (SELECT script_id FROM script_origin WHERE made_by_account=?) OR id IN (SELECT script_id FROM script_versions WHERE account=?))');params.push(mine,mine);}
+ if(q){const like='%'+String(q).replace(/[\\%_]/g,'\\$&')+'%';clauses.push("(title LIKE ? ESCAPE '\\' OR work_id LIKE ? ESCAPE '\\' OR id IN (SELECT script_id FROM script_origin WHERE drama_title LIKE ? ESCAPE '\\'))");params.push(like,like,like);}
+ // 做法, 平台, 组, 标签 and the original drama's spend (owner 11-28: the library filters by each of them).
+ if(SCRIPT_KINDS.includes(kind)){clauses.push('kind=?');params.push(kind);}
+ if(platform){clauses.push('COALESCE(platform,(SELECT drama_platform FROM script_origin WHERE script_id=scripts.id))=?');params.push(String(platform));}
+ if(group){clauses.push('id IN (SELECT script_id FROM script_origin WHERE group_name=?)');params.push(String(group));}
+ if(tag){clauses.push('id IN (SELECT script_id FROM script_tags WHERE value=?)');params.push(String(tag));}
+ // 题材 and 受众 by kind, and 有底子: an official script (剧壳, 剧变) or a transcription.
+ for(const [kind,value] of [['genre',genre],['audience',audience]])if(value){clauses.push(`id IN (SELECT script_id FROM script_tags WHERE kind='${kind}' AND value=?)`);params.push(String(value));}
+ if(base)clauses.push("kind IN ('shell','jubian','transcribe')");
+ // 受众分组 (one group id); 'unset' finds the scripts with none.
+ if(segment==='unset')clauses.push("id NOT IN (SELECT script_id FROM script_tags WHERE kind='segment')");
+ else if(segment){clauses.push("id IN (SELECT script_id FROM script_tags WHERE kind='segment' AND value=?)");params.push(String(segment));}
+ // 上线平台 and 授权 (choice kinds of the tag tables); 'unset' finds the scripts nobody has set it on.
+ for(const [kind,value] of [['release',release],['license',license]]){
+  if(!value)continue;
+  if(value==='unset')clauses.push(`id NOT IN (SELECT script_id FROM script_tags WHERE kind='${kind}')`);
+  else{clauses.push(`id IN (SELECT script_id FROM script_tags WHERE kind='${kind}' AND value=?)`);params.push(String(value));}
+ }
+ // A database without the tag tables (originsSchema) has no choices to show.
+ const choiceColumns=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='script_tags'").get()
+  ?[...Object.keys(CHOICES),'segment'].map(kind=>`(SELECT value FROM script_tags WHERE script_id=scripts.id AND kind='${kind}') ${kind}`).join(',')
+  :[...Object.keys(CHOICES),'segment'].map(kind=>`NULL ${kind}`).join(',');
+ const range=SPEND_RANGES[spend];
+ if(range){clauses.push('id IN (SELECT script_id FROM script_origin WHERE spend_fen>=? AND spend_fen<?)');params.push(range[0],range[1]);}
+ const rows=db.prepare(`SELECT id,script_key,title,platform,work_id,kind,style,episodes,episodes_total,duration_seconds,chars,status,source,source_ref,created_at,updated_at,current_version,drama_key,parent_id,origin_json,(SELECT submitted_by FROM script_versions WHERE script_id=scripts.id AND number=scripts.current_version) submitted_by,${choiceColumns} FROM scripts${clauses.length?' WHERE '+clauses.join(' AND '):''}`).all(...params)
+  .map(row=>({...row,state:stateOf(row),officialId:officialOf(row,links),claim:claimOfRow(row.id),archived:archivedRow(row.id),cpm:charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds}),heat:heat?(heat.get(row.work_id)??heat.get(row.title)??null):null}))
+  .filter(row=>(!states.size||states.has(row.state))&&(!claimed||row.claim?.account===claimed)&&(all||mine||claimed||row.officialId===null)
+   &&(archived==='only'?row.archived:!row.archived||!!q||all));
+ const order=SORTS.includes(sort)?sort:'finished';
+ rows.sort((a,b)=>officialRank(b.kind)-officialRank(a.kind)||(order==='heat'?(a.heat??1e9)-(b.heat??1e9)||b.updated_at-a.updated_at||a.id-b.id
+  :order==='chars'?b.chars-a.chars||a.id-b.id:b.updated_at-a.updated_at||b.id-a.id));
+ const size=Math.min(Math.max(Math.floor(Number(limit))||50,1),50),offset=/^\d{1,9}$/.test(cursor??'')?Number(cursor):0;
+ return {rows:rows.slice(offset,offset+size),next:offset+size<rows.length?String(offset+size):null};
+}
+
+/**
+ * Page header figures over all scripts.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @returns {{final:number,episodes:number,chars:number,medianCpm:number|null,lowDensity:number}} Final count, episode and character totals over all scripts, median chars/min and how many scripts fall under LOW_DENSITY (scripts without duration are left out of both).
+ */
+export function scriptStats(db){
+ const rows=db.prepare('SELECT status,episodes,chars,duration_seconds FROM scripts').all();
+ const cpms=rows.map(row=>charsPerMinute({chars:row.chars,durationSeconds:row.duration_seconds})).filter(value=>value!==null).sort((a,b)=>a-b);
+ const mid=cpms.length>>1;
+ return {final:rows.filter(row=>row.status==='final').length,episodes:rows.reduce((sum,row)=>sum+row.episodes,0),chars:rows.reduce((sum,row)=>sum+row.chars,0),
+  medianCpm:cpms.length?(cpms.length%2?cpms[mid]:(cpms[mid-1]+cpms[mid])/2):null,lowDensity:cpms.filter(value=>value<LOW_DENSITY).length};
+}
+
+/**
+ * One script with its version list.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {number} id Script id.
+ * @returns {{script:object,versions:{number:number,chars:number,sha256:string,submitted_by:string|null,account:string|null,changed:number[]|null,submitted_at:number,source:string|null,episodes:number}[],related:{id:number,title:string,kind:string|null,status:string,episodes:number}[],children:{id:number,title:string,kind:string|null,version:number|null,inferred:boolean}[],originRecord:object|null,lineage:object[]}|null} Row (with `state`, and the 剧壳 import details in `origin`), versions newest first with the episodes each changed, the scripts of the same drama (an official script lists its transcriptions, a transcription its official script), the scripts made from this one, where it came from and the scripts it was made from; or null.
+ */
+export function getScript(db,id){
+ const script=db.prepare('SELECT * FROM scripts WHERE id=?').get(Number(id));
+ if(!script)return null;
+ const versions=db.prepare('SELECT number,chars,sha256,submitted_by,account,changed_json,submitted_at,source,json_array_length(episodes_json) episodes FROM script_versions WHERE script_id=? ORDER BY number DESC').all(script.id)
+  .map(({changed_json,...row})=>({...row,changed:changed_json?JSON.parse(changed_json):null}));
+ const children=db.prepare('SELECT id,title,kind,parent_version version,coalesce(parent_inferred,0) inferred FROM scripts WHERE parent_id=? AND id<>? ORDER BY created_at').all(script.id,script.id).map(row=>({...row,inferred:!!row.inferred}));
+ let origin=null;try{origin=JSON.parse(script.origin_json??'null');}catch{/* shown without its origin */}
+ const links=officials(db),short=row=>({id:row.id,title:row.title,kind:row.kind,status:row.status,episodes:row.episodes});
+ // An official script lists its transcriptions and the other source's official script of the same drama.
+ const related=OFFICIAL_KINDS.includes(script.kind)
+  ?[...db.prepare("SELECT id,title,kind,status,episodes,work_id,drama_key FROM scripts WHERE id<>? AND kind IN ('shell','jubian') AND kind<>? AND drama_key=? ORDER BY kind='shell' DESC,updated_at DESC").all(script.id,script.kind,script.drama_key??'').map(short),
+   ...db.prepare("SELECT id,title,kind,status,episodes,work_id,drama_key FROM scripts WHERE id<>? AND (kind IS NULL OR kind='transcribe') ORDER BY updated_at DESC").all(script.id)
+    .filter(row=>{const official=officialOf(row,links);return official===script.id||official!==null&&script.kind==='jubian'&&row.drama_key===script.drama_key;}).map(short)]
+  :[officialOf(script,links)].filter(id=>id!==null).map(id=>short(db.prepare('SELECT id,title,kind,status,episodes FROM scripts WHERE id=?').get(id)));
+ const {origin:originRecord,lineage}=originRecordOf(db,script.id);
+ return {script:{...script,state:stateOf(script),claim:claimOfScript(db,script.id),archived:archiveOfScript(db,script.id),origin,cpm:charsPerMinute({chars:script.chars,durationSeconds:script.duration_seconds})},versions,related,children,originRecord,lineage};
+}
+
+/**
+ * Episodes of one version, read on demand.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {number} id Script id.
+ * @param {number|null} version Version number; null or undefined means the current one.
+ * @param {number} from First episode order wanted.
+ * @param {number} count How many (at most 20).
+ * @returns {{version:number,total:number,episodes:{order:number,title:string,content:string}[]}|null} Page of episodes, or null when the script or version does not exist.
+ */
+export function getEpisodes(db,id,version,from,count){
+ const script=db.prepare('SELECT current_version FROM scripts WHERE id=?').get(Number(id));
+ if(!script)return null;
+ const number=version??script.current_version;
+ const row=db.prepare('SELECT episodes_json FROM script_versions WHERE script_id=? AND number=?').get(Number(id),number);
+ if(!row)return null;
+ const all=JSON.parse(row.episodes_json);
+ const size=Math.min(Math.max(Math.floor(Number(count))||PAGE_MAX,1),PAGE_MAX);
+ return {version:number,total:all.length,episodes:all.filter(episode=>episode.order>=(Number(from)||0)).slice(0,size)};
+}
+
+/**
+ * Copy every folder-library drama into the store once as version 1 (`source='folder'`); dramas already present are skipped, and folders are never changed or deleted.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {ReturnType<typeof createFolderLibrary>} library Folder library.
+ * @returns {{copied:number,skipped:number,empty:number}} Counts; `empty` are folders without any episode file.
+ */
+export function copyFolderLibrary(db,library){
+ let copied=0,skipped=0,empty=0;
+ for(const {folder,info,mtime} of library.list()){
+  const key='folder:'+folder;
+  if(db.prepare('SELECT 1 FROM scripts WHERE script_key=?').get(key)){skipped++;continue;}
+  const orders=library.orders(folder)??[],episodes=[];
+  for(let at=0;at<orders.length;at+=PAGE_MAX)episodes.push(...library.episodes(folder,orders[at],PAGE_MAX));
+  if(!episodes.length){empty++;continue;}
+  addVersion(db,{scriptKey:key,meta:{title:info?.title??folder,platform:info?.platform,workId:info?.workId,status:info?.status??'missing',episodesTotal:info?.episodesTotal,durationSeconds:info?.durationSeconds},
+   episodes,submittedBy:info?.by,submittedAt:info?.finalizedAt?Date.parse(info.finalizedAt):mtime,source:'folder',sourceRef:folder});
+  copied++;
+ }
+ return {copied,skipped,empty};
+}
+
+const ORIGIN_COLUMNS=['drama_title','drama_platform','drama_work_id','video_url','made_by_account','made_by_bot','group_name','episodes_scope','spend_fen','spend_through','spend_fetched_at','heat_rank','heat_value','heat_fetched_at'];
+
+/**
+ * Record where a script came from. Given fields replace the stored ones; absent or null fields keep what is stored.
+ * The state is known when the original drama, the parent script or an original kind is known, otherwise unknown (出处不明).
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {number} scriptId Script.
+ * @param {Partial<Record<string,string|number|null>>} fields Columns of `script_origin`.
+ * @param {number} now Time.
+ * @returns {object} The stored row.
+ */
+export function setOrigin(db,scriptId,fields,now){
+ const current=db.prepare('SELECT * FROM script_origin WHERE script_id=?').get(scriptId)??{};
+ const next=Object.fromEntries(ORIGIN_COLUMNS.map(column=>[column,fields[column]!==undefined&&fields[column]!==null?fields[column]:current[column]??null]));
+ const script=db.prepare('SELECT kind,parent_id FROM scripts WHERE id=?').get(scriptId);
+ const state=next.drama_work_id||next.drama_title||script?.parent_id||script?.kind==='original'?'known':'unknown';
+ db.prepare(`INSERT INTO script_origin(script_id,${ORIGIN_COLUMNS.join(',')},state,updated_at) VALUES(?,${ORIGIN_COLUMNS.map(()=>'?').join(',')},?,?)
+  ON CONFLICT(script_id) DO UPDATE SET ${ORIGIN_COLUMNS.map(column=>column+'=excluded.'+column).join(',')},state=excluded.state,updated_at=excluded.updated_at`)
+  .run(scriptId,...ORIGIN_COLUMNS.map(column=>next[column]),state,now);
+ return db.prepare('SELECT * FROM script_origin WHERE script_id=?').get(scriptId);
+}
+
+/**
+ * Where a script came from and the chain of scripts it was made from, nearest first (at most 10 steps).
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {number} scriptId Script.
+ * @returns {{origin:object|null,lineage:Array<{id:number,title:string,kind:string|null,version:number|null,inferred:boolean}>}} Origin row (null before anything was recorded) and lineage; `inferred` marks a parent the server guessed from the drama.
+ */
+export function originRecordOf(db,scriptId){
+ const origin=db.prepare('SELECT * FROM script_origin WHERE script_id=?').get(scriptId)??null;
+ const lineage=[],seen=new Set([scriptId]);
+ let row=db.prepare('SELECT parent_id,parent_version,parent_inferred FROM scripts WHERE id=?').get(scriptId);
+ while(row?.parent_id&&!seen.has(row.parent_id)&&lineage.length<10){
+  const parent=db.prepare('SELECT id,title,kind,parent_id,parent_version,parent_inferred FROM scripts WHERE id=?').get(row.parent_id);
+  if(!parent)break;
+  lineage.push({id:parent.id,title:parent.title,kind:parent.kind,version:row.parent_version??null,inferred:!!row.parent_inferred});seen.add(parent.id);row=parent;
+ }
+ return {origin,lineage};
+}
+
+const HAND_IN_KINDS=SCRIPT_KINDS.filter(kind=>!OFFICIAL_KINDS.includes(kind));
+const MADE_FROM=new Set(['swap','adapt','refine']);
+const handInFail=code=>Object.assign(Error(code),{status:400});
+
+/**
+ * A script handed in by Muse (POST /console/api/scripts). New script, or a new version of one the account made
+ * (administrators may add to any). For 换梗, 改编 and 精修 the parent is the script and version it was made from; when
+ * the tool does not know them, the latest transcription or official script of `drama.workId` is taken and marked inferred.
+ * `scope` 'episodes' says the delivery holds only some episodes of the parent. Who made it and the group come from the
+ * signed-in account; spend, heat and the video entry are filled by the server later.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{body:object,account:string,accountName:string,group:string|null,canEditAny:boolean,now:number}} input Parsed JSON body and the caller.
+ * @returns {{id:number,version:number,created:boolean,kind:string,parent:{scriptId:number,version:number,inferred:boolean}|null}} What was stored.
+ */
+export function handIn(db,{body,account,accountName,group,canEditAny,now,members=new Set()}){
+ if(!body||typeof body!=='object'||Array.isArray(body))throw handInFail('invalid_body');
+ // A hand-in is a draft unless it says otherwise: 定稿 is a person's confirmed act (owner 11-29), and a final script takes no more versions.
+ const {title,kind,status='checking',scope='whole',drama,parent,bot,episodes,scriptId}=body;
+ if(!textOk(title,200))throw handInFail('invalid_title');
+ if(!HAND_IN_KINDS.includes(kind))throw handInFail('invalid_kind');
+ if(!['final','checking'].includes(status))throw handInFail('invalid_status');
+ if(!['whole','episodes'].includes(scope))throw handInFail('invalid_scope');
+ if(bot!==undefined&&bot!==null&&!textOk(bot,64))throw handInFail('invalid_bot');
+ if(drama!==undefined&&drama!==null&&(typeof drama!=='object'||Array.isArray(drama)||(drama.title!==undefined&&!textOk(drama.title,200))||(drama.platform!==undefined&&!textOk(drama.platform,32))||(drama.workId!==undefined&&!textOk(drama.workId,100))))throw handInFail('invalid_drama');
+ if(!Array.isArray(episodes)||!episodes.length||episodes.length>2000)throw handInFail('invalid_episodes');
+ const list=episodes.map(item=>{
+  if(!item||!Number.isInteger(item.order)||item.order<1||item.order>10000||typeof item.content!=='string'||!item.content.trim()||item.content.length>SHELL_EPISODE_MAX||(item.title!==undefined&&!textOk(item.title,200)))throw handInFail('invalid_episodes');
+  return {order:item.order,title:item.title??`第${item.order}集`,content:item.content};
+ });
+ let target=null;
+ if(scriptId!==undefined&&scriptId!==null){
+  if(!Number.isSafeInteger(scriptId))throw handInFail('invalid_script');
+  target=db.prepare('SELECT s.id,s.script_key,s.kind,s.status,o.made_by_account FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id WHERE s.id=?').get(scriptId);
+  if(!target)throw Object.assign(Error('script_not_found'),{status:404});
+  if(target.status==='final')throw Object.assign(Error('final_locked'),{status:409});
+  // Owner 11-29: its claimant, that claimant's own lead, administrators and the owner write; the maker has no say, and
+  // another group's lead never does. An unclaimed script is claimed first.
+  const claim=claimOfScript(db,target.id);
+  if(!canEditAny&&!claim)throw Object.assign(Error('claim_first'),{status:409});
+  if(!canEditAny&&claim.account!==account&&!members.has(claim.account))throw claimFail('claimed_by_other',claim);
+ }
+ let from=null;
+ if(parent!==undefined&&parent!==null){
+  if(typeof parent!=='object'||!Number.isSafeInteger(parent.scriptId)||!Number.isSafeInteger(parent.version))throw handInFail('invalid_parent');
+  if(!db.prepare('SELECT 1 FROM script_versions WHERE script_id=? AND number=?').get(parent.scriptId,parent.version))throw Object.assign(Error('parent_not_found'),{status:404});
+  from={scriptId:parent.scriptId,version:parent.version,inferred:false};
+ }else if(MADE_FROM.has(kind)&&drama?.workId){
+  const guess=db.prepare("SELECT id,current_version FROM scripts WHERE work_id=? AND kind IN ('transcribe','shell','jubian') ORDER BY kind='transcribe' DESC,kind='shell' DESC,updated_at DESC LIMIT 1").get(drama.workId);
+  if(guess)from={scriptId:guess.id,version:guess.current_version,inferred:true};
+ }
+ // A new script joins the drama of the script it is made from, else the drama of its own title; nobody else starts
+ // work on a drama someone claimed.
+ const dramaOfNew=target?null:from?claimKeyOf(db,from.scriptId):dramaKey(title)?'drama:'+dramaKey(title):null;
+ if(!target)refuseOthers(claimAt(db,dramaOfNew),account,!!canEditAny||members.has(claimAt(db,dramaOfNew)?.account));
+ if(!target&&!canEditAny&&dramaRow(db,dramaOfNew)?.archived_at)throw archivedFail();
+ const scriptKey=target?.script_key??'muse:'+randomUUID();
+ const stored=addVersion(db,{scriptKey,meta:{title,kind:target?.kind??kind,status,workId:drama?.workId},episodes:list,submittedBy:accountName,account,submittedAt:now,source:'muse',sourceRef:bot??null});
+ // A new draft from Muse is not final any more, even when a person had marked the script final on the web.
+ if(stored.created&&status!=='final')db.prepare('UPDATE scripts SET final_by=NULL,final_at=NULL WHERE id=?').run(stored.id);
+ if(from)db.prepare('UPDATE scripts SET parent_id=?,parent_version=?,parent_inferred=? WHERE id=?').run(from.scriptId,from.version,from.inferred?1:0,stored.id);
+ // Who made a script and their group are set when it is created; a version someone else adds does not take them over.
+ setOrigin(db,stored.id,{drama_title:drama?.title,drama_platform:drama?.platform??(drama?.workId?.includes(':')?drama.workId.split(':')[0]:undefined),drama_work_id:drama?.workId,
+  made_by_account:target?undefined:account,made_by_bot:target?undefined:bot,group_name:target?undefined:group,episodes_scope:scope},now);
+ // Whoever starts a script holds its drama when nobody does (owner 11-29: one person works on a drama). A transcription
+ // only brings a drama into the library for people to choose, so it holds nothing.
+ let claimed=false;
+ if(!target&&kind!=='transcribe'){const key=claimKeyOf(db,stored.id);if(!claimAt(db,key)&&!dramaRow(db,key)?.archived_at){db.prepare('INSERT INTO script_claims(drama,account,claimed_at) VALUES(?,?,?)').run(key,account,now);claimed=true;}}
+ return {id:stored.id,version:stored.version,created:stored.created,kind:target?.kind??kind,parent:from,claimed};
+}
+
+/** Longest episode text that can be edited on the web, in characters. */
+export const WEB_EPISODE_MAX=100_000;
+const fail=(code,status)=>Object.assign(Error(code),{status});
+
+/**
+ * Save one episode edited on the web as a new version (`source` 'web'); the text before stays in the older versions.
+ * Refused with 409 when the script has a newer version than the one the editor opened, so a save never drops someone
+ * else's version.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{id:number,order:number,content:string,baseVersion:number,account:string,name:string,now:number}} edit Script, episode order, the new text (line breaks are stored as \n), the version the editor saw, and who saves it.
+ * @returns {{version:number,created:boolean}} The current version afterwards and whether a version was added.
+ */
+export function editEpisode(db,{id,order,content,baseVersion,account,name,now,force=false}){
+ const text=String(content??'').replace(/\r\n?/g,'\n');
+ if(!text.trim()||[...text].length>WEB_EPISODE_MAX)throw fail('invalid_content',400);
+ db.exec('BEGIN IMMEDIATE');
+ try{
+  const script=db.prepare('SELECT * FROM scripts WHERE id=?').get(id);
+  if(!script)throw fail('script_not_found',404);
+  // 定稿 is final (owner 11-29): withdraw it first.
+  if(script.status==='final')throw fail('final_locked',409);
+  assertClaimedByMe(db,id,account,{force});
+  if(script.current_version!==baseVersion)throw fail('version_changed',409);
+  const list=JSON.parse(db.prepare('SELECT episodes_json FROM script_versions WHERE script_id=? AND number=?').get(id,script.current_version).episodes_json);
+  const at=list.findIndex(episode=>episode.order===order);
+  if(at<0)throw fail('episode_not_found',404);
+  let result={version:script.current_version,created:false};
+  if(list[at].content!==text){
+   list[at]={...list[at],content:text};
+   const stored=addVersion(db,{scriptKey:script.script_key,meta:{title:script.title,dramaKey:script.drama_key??undefined},episodes:list,submittedBy:name,account,submittedAt:now,source:'web'});
+   result={version:stored.version,created:stored.created};
+  }
+  db.exec('COMMIT');
+  return result;
+ }catch(error){
+  if(db.isTransaction)db.exec('ROLLBACK');
+  throw error;
+ }
+}
+
+/**
+ * Mark a script final from the web (定稿) with who and when, for the version the person saw: when a newer version came
+ * in since, nothing changes (409). A final script is left as it is; a folder without its description (缺说明) cannot
+ * be marked final.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{id:number,account:string,now:number,version:number}} input Script, who marks it, when, and the version shown.
+ * @returns {{changed:boolean}} Whether the status changed.
+ */
+/**
+ * Take a script back out of 定稿, so it can be worked on again (owner 11-28: 组长, administrators and the owner may).
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {{id:number,account:string,now:number}} input Script, who withdrew it and the time.
+ * @returns {{changed:boolean}} Whether it was final.
+ */
+export function unfinalizeScript(db,{id,account,now}){
+ const script=db.prepare('SELECT status FROM scripts WHERE id=?').get(id);
+ if(!script)throw Object.assign(Error('script_not_found'),{status:404});
+ if(script.status!=='final')return {changed:false};
+ db.prepare("UPDATE scripts SET status='checking',final_by=NULL,final_at=NULL,updated_at=max(updated_at,?) WHERE id=?").run(now,id);
+ return {changed:true};
+}
+
+export function finalizeScript(db,{id,account,now,version,force=false}){
+ const script=db.prepare('SELECT status,current_version FROM scripts WHERE id=?').get(id);
+ if(!script)throw fail('script_not_found',404);
+ assertClaimedByMe(db,id,account,{force});
+ if(script.current_version!==version)throw fail('version_changed',409);
+ if(script.status==='final')return {changed:false};
+ if(script.status==='missing')throw fail('not_finalizable',409);
+ db.prepare("UPDATE scripts SET status='final',final_by=?,final_at=?,updated_at=max(updated_at,?) WHERE id=?").run(account,now,now,id);
+ return {changed:true};
+}
+
+/** Version sources that are a person's or Muse's work in the console; a folder copy never takes their episodes back. */
+export const CONSOLE_SOURCES=['web','muse'];
+/**
+ * The episodes a person or Muse changed in the console (web edits, Muse hand-ins) at any version, with their current
+ * text. Folder sync puts them over the folder's copy every time, so no later folder copy takes a console change back.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {string} scriptKey Script.
+ * @returns {Map<number,{order:number,title:string,content:string}>} Episodes by order; empty when the console changed none.
+ */
+export function consoleEpisodes(db,scriptKey){
+ const script=db.prepare('SELECT id,current_version FROM scripts WHERE script_key=?').get(scriptKey);
+ if(!script)return new Map();
+ const orders=new Set();
+ for(const version of db.prepare(`SELECT changed_json FROM script_versions WHERE script_id=? AND source IN (${CONSOLE_SOURCES.map(()=>'?').join(',')})`).all(script.id,...CONSOLE_SOURCES))
+  for(const order of JSON.parse(version.changed_json??'[]'))orders.add(order);
+ if(!orders.size)return new Map();
+ const current=JSON.parse(db.prepare('SELECT episodes_json FROM script_versions WHERE script_id=? AND number=?').get(script.id,script.current_version).episodes_json);
+ return new Map(current.filter(episode=>orders.has(episode.order)).map(episode=>[episode.order,episode]));
+}
+
+/**
+ * Write each script's original-drama spend into its origin record from the console's copy of the gateway's per-drama
+ * table (export database, `drama_spend`). A script matches by the one written form (`dramaKey`) of its original drama:
+ * the recorded drama name, else the 剧壳 剧目 or 上线剧名, and only when no drama is recorded its own title. Each name
+ * is looked up among the table's 剧目 first and only then among its 上线剧名. Rows whose fetch time is already stored are
+ * skipped.
+ * @param {DatabaseSync} db Database with `scriptsSchema`.
+ * @param {DatabaseSync} records Console export database.
+ * @param {number} now Time.
+ * @returns {{matched:number,updated:number}} Scripts with a spend row and scripts whose spend changed.
+ */
+export function refreshDramaSpend(db,records,now){
+ if(!records.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='drama_spend'").get())return {matched:0,updated:0};
+ // A name matches a drama's 剧目 first and only then another drama's 上线剧名.
+ const byDrama=new Map(),byOnline=new Map();
+ for(const row of records.prepare('SELECT drama_title,online_title,spend_fen,spend_through,fetched_at FROM drama_spend').all()){
+  const drama=dramaKey(row.drama_title),online=dramaKey(row.online_title);
+  if(drama&&!byDrama.has(drama))byDrama.set(drama,row);
+  if(online&&!byOnline.has(online))byOnline.set(online,row);
+ }
+ const byKey={get:key=>byDrama.get(key)??byOnline.get(key)};
+ let matched=0,updated=0;
+ for(const script of db.prepare('SELECT s.id,s.title,s.origin_json,o.drama_title,o.spend_fetched_at FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id').all()){
+  let extra={};try{extra=JSON.parse(script.origin_json??'{}')??{};}catch{/* an unreadable 剧壳 detail only loses its extra names */}
+  const names=script.drama_title?[script.drama_title,extra.originalTitle,extra.onlineTitle]:[extra.originalTitle,extra.onlineTitle,script.title];
+  const row=names.map(dramaKey).map(key=>key?byKey.get(key):undefined).find(Boolean);
+  if(!row)continue;
+  matched++;
+  if(Number(script.spend_fetched_at)===Number(row.fetched_at))continue;
+  setOrigin(db,script.id,{spend_fen:Number(row.spend_fen),spend_through:row.spend_through,spend_fetched_at:Number(row.fetched_at)},now);updated++;
+ }
+ return {matched,updated};
+}

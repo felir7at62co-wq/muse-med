@@ -1,0 +1,63 @@
+/** Connector pages: one card per connector with a write-only token box, and the record of calls made with the tokens. No script; every dynamic value passes through `escape`. */
+import {escape,number,time,seg,pill,chip} from '../html.mjs';
+import {CONNECTORS} from '../connectors.mjs';
+
+/** Extra classes for these pages; the bodies embed it in a style element. */
+export const CONNECTORS_CSS=`.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.cc{display:flex;flex-direction:column;gap:10px;padding:14px 16px}.cc.on{outline:2px solid var(--accent);outline-offset:-2px}
+.cc h2{margin:0;font-size:15px;display:flex;align-items:center;gap:8px}.cc h2 i{width:10px;height:10px;border-radius:3px;background:var(--tc)}.cc .st2{display:flex;align-items:center;gap:6px;font-size:13px}.cc .st2 .dot{justify-self:auto}
+.cc form{display:flex;gap:8px;margin:0}.cc input{flex:1;min-width:0;height:34px;padding:0 12px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}
+.cc .bad{color:var(--danger);font-size:12px}
+.calls{grid-template-columns:120px minmax(90px,.7fr) 70px minmax(130px,.9fr) minmax(160px,1.2fr) 80px 60px 70px;min-width:900px}`;
+
+const STATES={ready:['ok','已连接'],expired:['warn','已过期'],failed:['bad','失败'],none:['off','没填']};
+// The gateway's own codes first (r41), then the console's reading of the HTTP status.
+const ERRORS={connector_not_configured:'连接器服务还没配置好，请联系管理员',invalid_request:'没存上：token 格式不对',connector_upstream_failed:'对方服务暂时连不上，请稍后再试',
+ rejected:'没存上：网关不收这个 token',invalid:'没存上：token 不对',not_found:'网关还没有这一功能',signin:'请重新登录',forbidden:'没有权限',
+ unavailable:'网关暂时没有响应',timeout:'网关暂时没有响应',unreachable:'网关暂时没有响应',bad_response:'网关暂时没有响应',rate_limited:'太频繁了，稍后再试'};
+const RESULTS={ok:['ok','成功'],unauthorized:['warn','已过期'],failed:['bad','失败']};
+const nameOf=id=>CONNECTORS.find(item=>item.id===id)?.name??id;
+const TINTS={jubian:'rose',nexus:'blue','drama-shell':'teal'};
+const query=params=>{const search=new URLSearchParams();for(const [key,value] of Object.entries(params))if(value)search.set(key,value);const text=search.toString();return text?'?'+text:'';};
+
+/**
+ * The connector cards.
+ * @param {{base:string,csrf:string,states:Array<{id:string,state:string,checkedAt:number|null,reason:string|null}>,focus?:string|null,error?:{id:string,code:string}|null}} data Base path, form token, the viewer's states from the gateway (one card for each connector it keeps), the card asked for with `?c=`, and the last failed save.
+ * @returns {string} Page body.
+ */
+export function connectorsBody({base,csrf,states,focus=null,error=null}){
+ const byId=new Map(states.map(item=>[item.id,item]));
+ const cards=CONNECTORS.filter(({id})=>byId.has(id)).map(({id,name})=>{
+  const item=byId.get(id),[dot,label]=STATES[item.state]??STATES.failed;
+  const failed=error?.id===id?ERRORS[error.code]??ERRORS.unavailable:null;
+  return `<div class="card cc${focus===id?' on':''}" id="${escape(id)}"><h2 class="c-${TINTS[id]??'gray'}"><i aria-hidden="true"></i>${escape(name)}</h2>
+<span class="st2">${pill(dot,item.state==='failed'&&item.reason?item.reason:label)}${item.checkedAt?`<span class="note">${escape(time(item.checkedAt))}</span>`:''}</span>
+<form method="post" action="${escape(base+'/connectors/token')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="connector" value="${escape(id)}"><input type="password" name="token" autocomplete="off" required maxlength="4096" aria-label="${escape(name)} token" placeholder="token"><button class="btn" type="submit">测试连接</button></form>
+${item.state!=='none'?`<form method="post" action="${escape(base+'/connectors/delete')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="connector" value="${escape(id)}"><button class="btn" type="submit">删除</button></form>`:''}
+${failed?`<span class="bad">${escape(failed)}</span>`:''}</div>`;
+ }).join('');
+ return `<style>${CONNECTORS_CSS}</style><div class="head"><h1>连接器</h1><span class="sp"></span>${seg([{label:'连接',on:true,href:base+'/connectors'},{label:'记录',on:false,href:base+'/connectors/calls'}],'连接器')}</div>
+<div class="cards">${cards||'<div class="card cc"><span class="note">网关还没有连接器</span></div>'}</div>`;
+}
+
+/**
+ * The call record.
+ * @param {{base:string,items:object[],next:string|null,filters:{who:string|null,connector:string|null,result:string|null},people:Array<[string,string]>|null,nameOf:(id:string)=>string,connected:boolean}} data Rows from `listCalls`, the next cursor, current filters, the people the viewer may pick (null: only themself), names, and whether any calls were copied yet.
+ * @returns {string} Page body.
+ */
+export function callsBody({base,items,next,filters,people,nameOf:personName,connected}){
+ const link=changes=>base+'/connectors/calls'+query({who:filters.who,connector:filters.connector,result:filters.result,...changes});
+ const lines=items.map(item=>{
+  const [dot,label]=RESULTS[item.result]??['off',item.result],asked=Object.values(item.query).join(' · ');
+  return `<div class="row calls"><span class="tm">${escape(time(item.at))}</span><span class="l1">${escape(personName(item.account))}</span><span>${chip(TINTS[item.connector]??'gray',nameOf(item.connector))}</span><span class="note">${escape(item.endpoint)}</span><span class="l1">${escape(asked||'—')}</span>
+<span>${pill(dot,label)}</span><span class="num">${item.rows===null?'—':number(item.rows)}</span><span class="num off">${item.ms===null?'—':number(item.ms)+' ms'}</span></div>`;
+ }).join('');
+ const pickPerson=people?`<form method="get" action="${escape(base+'/connectors/calls')}"><input type="hidden" name="connector" value="${escape(filters.connector??'')}"><input type="hidden" name="result" value="${escape(filters.result??'')}"><select name="who" aria-label="谁"><option value="">全部</option>${people.map(([id,name])=>`<option value="${escape(id)}"${filters.who===id?' selected':''}>${escape(name)}</option>`).join('')}</select><button class="btn" type="submit">看</button></form>`:'';
+ const empty=connected?'没有记录':'还没有记录';
+ return `<style>${CONNECTORS_CSS}</style><div class="head"><h1>连接器</h1><span class="sp"></span>${seg([{label:'连接',on:false,href:base+'/connectors'},{label:'记录',on:true,href:base+'/connectors/calls'}],'连接器')}</div>
+<div class="bar">${seg([{label:'全部',on:!filters.connector,href:link({connector:null,cursor:null})},...CONNECTORS.map(item=>({label:item.name,on:filters.connector===item.id,href:link({connector:item.id})}))],'连接器')}
+${seg([{label:'全部',on:!filters.result,href:link({result:null})},{label:'失败',on:filters.result==='failed',href:link({result:'failed'})},{label:'已过期',on:filters.result==='unauthorized',href:link({result:'unauthorized'})}],'结果')}${pickPerson}</div>
+<div class="card"><div class="tw"><div class="row calls th"><span>时间</span><span>谁</span><span>连接器</span><span>接口</span><span>查的什么</span><span>结果</span><span class="r">行数</span><span class="r">耗时</span></div>
+${lines||`<div class="row" style="grid-template-columns:1fr"><span class="note">${empty}</span></div>`}</div>
+${next?`<div class="more"><a class="btn" href="${escape(link({cursor:next}))}">更多</a></div>`:''}</div>`;
+}
