@@ -1029,7 +1029,7 @@ export function AccountLauncher({ seat = true, settingsOpen, actions, user, look
       openModels ? [t('Models and API keys'), SlidersIcon, () => openModels()] : null,
       [t('Connectors'), ConnectorIcon, () => actions.openConnectors()],
       [t('Automation tasks'), ClockIcon, () => actions.selectPanel('schedules')],
-      [t('Settings'), GearIcon, () => actions.openSettings('general')],
+      [t('Settings'), GearIcon, () => actions.openSettings('overview')],
     ].filter(Boolean),
   ].filter(Boolean)
   if (signedIn) groups.push([[accountT('signOut'), SignOutIcon, askSignOut, undefined, true]])
@@ -1222,7 +1222,7 @@ export function BrandName() {
 export function UserCapsule({ actions, user, look, wide = false }) {
   if (!actions.canOpenAccount?.()) return h(AccountLauncher, { seat: false, actions, user, look, wide })
   const label = user || t('Account')
-  return h('button', { type: 'button', className: wide ? 'bt-account bt-me' : 'bt-account', 'aria-label': label, title: user || undefined, onClick: () => actions.openSettings('account') },
+  return h('button', { type: 'button', className: wide ? 'bt-account bt-me' : 'bt-account', 'aria-label': label, title: user || undefined, onClick: () => actions.openSettings('overview') },
     h('span', { className: 'bt-you', 'aria-hidden': true }, h(BotMark, { look, size: wide ? 24 : 26 })),
     wide ? h('span', { className: 'bt-me-name' }, label) : null)
 }
