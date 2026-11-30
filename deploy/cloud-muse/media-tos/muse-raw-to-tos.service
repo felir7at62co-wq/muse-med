@@ -1,0 +1,15 @@
+[Unit]
+Description=Move raw videos and media of delivered transcription dramas to TOS, then rebuild the TOS index
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=/srv/muse-workbenches/config/jingliu/service.env
+WorkingDirectory=/srv/muse-workbenches/current/jingliu
+ExecStart=/usr/bin/flock -n /run/muse-raw-to-tos.lock /srv/muse-workbenches/runtime/jingliu/bin/python -I /opt/muse/raw-to-tos/raw_to_tos.py auto
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=3h
+StandardOutput=append:/var/log/muse-raw-to-tos.log
+StandardError=append:/var/log/muse-raw-to-tos.log

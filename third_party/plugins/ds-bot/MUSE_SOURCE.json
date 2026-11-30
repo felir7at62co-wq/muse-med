@@ -43,6 +43,7 @@
     "src/host/im/platforms/feishu-dsh-im.js",
     "src/host/im/status-reaction.js",
     "src/host/im/work-files.js",
+    "src/host/progress.js",
     "src/host/releases.js",
     "src/host/spend.js",
     "src/host/station-events.js",
@@ -73,6 +74,7 @@
     "test/muse-account-page.test.js",
     "test/muse-spider.test.js",
     "test/palette-members.test.js",
+    "test/progress.test.js",
     "test/releases.test.js",
     "test/restart-subwork.test.js",
     "test/schedule-summary.test.js",
@@ -486,7 +488,8 @@
     "Scheduled tasks wait while a Bot's chat waits for the user to answer an ask_user or show_view card (feedback 92baeb01): `schedules.js` registers a delivery hold with DSH's schedule service (`holdDelivery`) that names the open card, and the save that closes the card (answered, dismissed or withdrawn) calls `recheckHeld()`, so the held reminder goes out at once with its occurrence kept.",
     "list_bots marks a Bot's working folder as `workspace_empty_shell: true` with its Hongguo id when the folder's name carries a 19-digit Hongguo series id but it holds no source video (in 原片/ or at its top level) and no script (episodes/*.md, scripts/*.md), so a folder left by a mistyped id is told apart from the dramas in production (feedback cda72ecf, `src/host/empty-shell.js`); nothing is deleted.",
     "A Bot whose model call failed no longer reads as idle (feedback f7065daf): `turns.js` keeps its newest failure (code, status, time, Session; never the message) on the Bot as `lastFailure`; list_bots shows it as a `last_error` line, the status line reads \"stopped after an error\" until a later turn of the Bot completes, and the first failure after a completed turn sends the primary Main Bot a `notice` (header `[Team notice from Muse · Bot failed]`) it can pass on, unless the Main Bot failed itself or sent what failed.",
-    "Muse transcription releases (`src/host/releases.js`): `transcribe_release` records who released which episodes of which drama for paid transcription, or a drama for the shelf, in an append-only record: `transcribe-releases.jsonl` by default, or the Host's `museReleaseStore` (`list`, `append`) when the host config `transcribeReleaseStore` is `service`, which then fails each release call when that store is missing or cannot be reached (nothing is kept locally to send later), and on first use moves the local file's rows into it once, ids unchanged; the `museTranscribeRelease` service lets `audio_transcribe start` refuse or record unreleased episodes and stamp the release on its receipt, and a `tools/pre-execute` hook does the same for the desk's `drama_publish`. The mode starts from the host config `transcribeRelease` (`off` by default, `warn`, `enforce`); with it `off` the tool is not offered, otherwise the person typing in Muse may change the mode; the release list starts as the Main Bots and the Bots that signed the team's `放行*.md` slips"
+    "Muse transcription releases (`src/host/releases.js`): `transcribe_release` records who released which episodes of which drama for paid transcription, or a drama for the shelf, in an append-only record: `transcribe-releases.jsonl` by default, or the Host's `museReleaseStore` (`list`, `append`) when the host config `transcribeReleaseStore` is `service`, which then fails each release call when that store is missing or cannot be reached (nothing is kept locally to send later), and on first use moves the local file's rows into it once, ids unchanged; the `museTranscribeRelease` service lets `audio_transcribe start` refuse or record unreleased episodes and stamp the release on its receipt, and a `tools/pre-execute` hook does the same for the desk's `drama_publish`. The mode starts from the host config `transcribeRelease` (`off` by default, `warn`, `enforce`); with it `off` the tool is not offered, otherwise the person typing in Muse may change the mode; the release list starts as the Main Bots and the Bots that signed the team's `放行*.md` slips",
+    "Muse transcription progress (`src/host/progress.js`): every Bot gets the read-only `drama_progress`, which finds drama folders up to two levels under a directory (the team folder by default) and counts, per drama, episodes with the source video (local in 原片/, or recorded in `原片-已移到TOS.json` as moved to TOS, which is not missing), a raw speech result (transcript/raw/), a script (episodes/第N集.md, the desk's rule), a Word file (final/第N集.docx starting with PK) and a review note (qa/第N集-待核.md), the missing episode numbers, and the backlog (raw without a script) per drama and for the team, with the Beijing sample time and the fixed counting rules; a file that vanishes between listing and reading goes on `scan_changes`, apart from `damaged` and `unreadable`, so the scan never fails on it (feedback a36e28b1, 01d2b33d)"
   ],
   "removedUpstreamFiles": [
     "src/client/agent-new.js",

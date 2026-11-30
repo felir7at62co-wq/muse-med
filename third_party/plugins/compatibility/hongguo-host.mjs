@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { reviewedHostVersion } from './host-runtime.mjs'
 
-const sourceFilesSha256 = 'faab3c7d96b96e87b37defdd6d68ca5a4ede2d567e549d0e956a070f43169a5c'
+const sourceFilesSha256 = 'eb1f457d217835f8ffaa898397a541728fd679ea8212726740a19f1cc39bd43f'
 const sourceBytes = readFileSync(new URL('./hongguo-source-files.json', import.meta.url))
 if (createHash('sha256').update(sourceBytes).digest('hex') !== sourceFilesSha256) throw new Error('community plugins: Hongguo source inventory requires review')
 const sourceFiles = JSON.parse(sourceBytes.toString('utf8'))
@@ -17,7 +17,8 @@ export const hongguoHostCompatibility = {
   credentialsRequired: false,
   localChanges: ['retain ranking cards with unknown metrics', 'preserve multi-metric observations and field coverage',
     'preserve unsupported rendered metric text without numeric substring extraction',
-    'read the current official public keyword JSON without credentials or client signatures'],
+    'read the current official public keyword JSON without credentials or client signatures',
+    'an unavailable keyword search names the ranking and collection tools that still find a seriesId'],
 }
 
 /**
