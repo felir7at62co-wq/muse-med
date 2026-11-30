@@ -73,6 +73,17 @@ describe('daily Douyin topic readings', () => {
       expect(await job.status()).toMatchObject({ read: 0, failed: 0, stoppedBecause: '抖音要求验证，搜索暂停到 12/1 12:30' });
       expect((await job.curve('hongguo:2', 30)).points).toEqual([]);
       expect(await job.latest()).toEqual([]);
+      // The same day is tried again once the retry wait has passed, reading only the dramas still unread.
+      clock = start + 10 * 60_000;
+      expect(await job.due()).toBe(false);
+      refuse = null; reads = [];
+      clock = start + 31 * 60_000;
+      expect(await job.due()).toBe(true);
+      expect(reads).toEqual(['102', '103', '101']);
+      expect(await job.status()).toMatchObject({ day: '2026-12-01', read: 3, stoppedBecause: null });
+      clock = start + 70 * 60_000;
+      expect(await job.due()).toBe(false);
+      await database.query("DELETE FROM douyin_topic_daily");
       // A failure of one drama is counted and the run goes on; the paused account's single refusal does too.
       reads = [];
       let first = true;

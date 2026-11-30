@@ -76,6 +76,8 @@ export interface DouyinTopicDailyOptions {
   intervalMs: number;
   /** Consecutive days with growth that make a drama `rising`. */
   risingDays: number;
+  /** Wait after a run a refusal stopped (all accounts paused, budget used up) before the same day is tried again; default 30 minutes. */
+  retryMs?: number;
   now?: () => number;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
@@ -150,7 +152,10 @@ export class DouyinTopicDaily {
       [SETTINGS_KEY, JSON.stringify(status)]);
   }
 
-  /** Checks every minute whether today's run is due, and starts it once from `hour`, also after a restart later that day. */
+  /**
+   * Checks every minute whether today's run is due: once from `hour`, also after a restart later that day, and again
+   * `retryMs` after a run a refusal stopped, reading only the dramas still unread that day.
+   */
   start(): void {
     const check = () => { void this.due().catch((error: unknown) => {
       console.error('[muse-data-web] douyin topic daily run failed:', error instanceof Error ? error.message : 'Error');
@@ -168,7 +173,7 @@ export class DouyinTopicDaily {
   }
 
   /**
-   * Starts today's run when it is due and none ran today.
+   * Starts today's run when it is due: none ran today, or the last one was stopped by a refusal `retryMs` ago.
    * @returns Whether a run started.
    */
   async due(): Promise<boolean> {
@@ -177,7 +182,11 @@ export class DouyinTopicDaily {
     const hour = new Date(now + BEIJING_MS).getUTCHours();
     if (hour < this.options.hour) return false;
     const today = beijingDay(now);
-    if ((await this.status()).day === today) return false;
+    const last = await this.status();
+    if (last.day === today) {
+      const ended = Date.parse(last.finishedAt ?? last.startedAt ?? '');
+      if (last.stoppedBecause === null || !(now - ended >= (this.options.retryMs ?? 30 * 60_000))) return false;
+    }
     this.#running = this.run(today).finally(() => { this.#running = null; });
     await this.#running;
     return true;
