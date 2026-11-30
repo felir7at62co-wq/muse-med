@@ -240,6 +240,19 @@ async function readSourceJson(path: string, cwd: string, maxFileBytes: number,
   return { path: await realpath(absolute), sha256: createHash('sha256').update(bytes).digest('hex'), value }
 }
 
+/** Recheck the saved ASR receipt from a completed coverage scan without regenerating a transcript. */
+export async function transcriptSourceUnchanged(source: SourceIdentity, cwd: string, maxFileBytes: number,
+  signal: AbortSignal): Promise<boolean> {
+  try {
+    const current = await readSourceJson(source.path, cwd, maxFileBytes, signal)
+    return current.path === source.path && current.sha256 === source.sha256
+  } catch (error) {
+    signal.throwIfAborted()
+    if (!(error instanceof Error)) throw error
+    return false
+  }
+}
+
 function unionSeconds(ranges: readonly { start_seconds: number; end_seconds: number }[]): number {
   let total = 0, end = -Infinity
   for (const range of [...ranges].sort((left, right) => left.start_seconds - right.start_seconds)) {
