@@ -1,18 +1,30 @@
-/** Screenplay conversion preserves source order and never replaces an existing deliverable. */
+/** Real Word conversion preserves source order and retains each explicitly replaced deliverable. */
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { exportScreenplayDocx, resolveEpisodeLayout } from '../src/screenplay-docx.ts'
-import { validateVideoDelivery } from '../src/video-delivery.ts'
+import { validateVideoDelivery, verifyWordBody } from '../src/video-delivery.ts'
 import { sha256 } from '@deepseek-ai/dsh-screenplay-project'
 import { resolvePrimaryRuntime } from '@deepseek-ai/dsh-tool-workspace-dependencies'
 import { acceptedVideo } from './fixtures/video-delivery/accepted-video.ts'
 
 const deliveryConfig = { source: process.env.MUSE_TEST_PRIMARY_RUNTIME ?? 'unused', maxProjectBytes: 1000000, maxInputBytes: 10000, timeoutMs: 30000 }
+const publication = vi.hoisted(() => ({ blockedWord: undefined as string | undefined, receiptAtFailure: '' }))
+
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>()
+  return { ...fs, rename: async (...args: Parameters<typeof fs.rename>) => {
+    if (args[1] === publication.blockedWord) {
+      publication.receiptAtFailure = await fs.readFile(`${publication.blockedWord}.screenplay.json`, 'utf8')
+      throw Error('simulated failure committing the Word file')
+    }
+    return fs.rename(...args)
+  } }
+})
 
 
 it.skipIf(!process.env.MUSE_TEST_PRIMARY_RUNTIME).each(['replace', 'table', 'footer'])(
@@ -105,6 +117,56 @@ it('refuses a missing source before resolving the bundled runtime', async () => 
       { source: join(root, 'runtime'), maxProjectBytes: 1000000, maxInputBytes: 1000, timeoutMs: 1000 })).rejects.toThrow('already exists')
     expect(await readFile(join(root, '剧本.docx'), 'utf8')).toBe('existing')
   } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it.skipIf(!process.env.MUSE_TEST_PRIMARY_RUNTIME)('re-exports a Word file at the same path with verified new and archived bytes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'screenplay-reexport-'))
+  try {
+    const input = join(root, '第1集.md'), output = join(root, 'final', '第1集.docx')
+    const first = '# 第1集\n甲：原稿。\n', second = '# 第1集\n甲：修订正文。\n'
+    const config = { ...deliveryConfig, reviewMode: 'advisory' as const }
+    await writeFile(input, first)
+    await exportScreenplayDocx({ inputs: [input], output }, config)
+    const original = await readFile(output)
+    await writeFile(input, second)
+    const result = await exportScreenplayDocx({ inputs: [input], output, overwrite: true }, config)
+    expect(result).toEqual({ output, output_sha256: sha256(await readFile(output)),
+      archived_output: expect.stringContaining('_旧版-') })
+    expect(await readFile(result.archived_output!)).toEqual(original)
+    await verifyWordBody(output, [second], config, new AbortController().signal)
+    await verifyWordBody(result.archived_output!, [first], config, new AbortController().signal)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it.skipIf(!process.env.MUSE_TEST_PRIMARY_RUNTIME)('recovers the previous Word verification record if replacing the Word file fails', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'screenplay-reexport-managed-'))
+  try {
+    const fixture = await acceptedVideo(root), output = join(root, 'final', '第1集.docx')
+    const input = { inputs: [fixture.input], output }
+    const receipt = `${output}.screenplay.json`, signal = new AbortController().signal
+    await exportScreenplayDocx(input, deliveryConfig)
+    const [oldWord, oldReceipt] = await Promise.all([readFile(output), readFile(receipt)])
+    publication.blockedWord = output
+    const replacement = { ...input, inputs: [fixture.input, fixture.input], overwrite: true }
+    await expect(exportScreenplayDocx(replacement, deliveryConfig))
+      .rejects.toThrow('simulated failure committing the Word file')
+    expect(JSON.parse(publication.receiptAtFailure).episodes).toHaveLength(2)
+    expect(await readFile(output)).toEqual(oldWord)
+    expect(await readFile(receipt)).toEqual(oldReceipt)
+    await expect(validateVideoDelivery([output], deliveryConfig, signal)).resolves.toBeUndefined()
+
+    publication.blockedWord = undefined
+    const result = await exportScreenplayDocx(replacement, deliveryConfig)
+    expect(await readFile(result.archived_output!)).toEqual(oldWord)
+    expect(await readFile(`${result.archived_output}.screenplay.json`)).toEqual(oldReceipt)
+    await expect(validateVideoDelivery([output], deliveryConfig, signal)).resolves.toBeUndefined()
+  } finally {
+    publication.blockedWord = undefined
+    publication.receiptAtFailure = ''
     await rm(root, { recursive: true, force: true })
   }
 })

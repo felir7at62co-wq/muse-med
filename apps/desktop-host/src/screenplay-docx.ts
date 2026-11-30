@@ -1,8 +1,10 @@
 /** Export screenplay Markdown with the Desktop's bundled Python and python-docx. */
 import { execFile } from 'node:child_process'
-import { lstat, readFile, writeFile } from 'node:fs/promises'
-import { extname, isAbsolute } from 'node:path'
+import type { BigIntStats } from 'node:fs'
+import { copyFile, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { resolvePrimaryRuntime } from '@deepseek-ai/dsh-tool-workspace-dependencies'
 import type {} from '@deepseek-ai/dsh-tool-present'
@@ -46,31 +48,89 @@ export interface Config {
   episodeLayout?: EpisodeLayout
 }
 
-/** Source files in delivery order and a new Word destination. */
+/** Source files in delivery order and their Word destination. */
 export interface ScreenplayDocxInput {
   inputs: readonly string[]
   output: string
+  /** Explicitly replace an existing Word file after validation and backup. */
+  overwrite?: boolean
   /** Managed video or refinement project when exporting outside its conventional final directory. */
   project?: string
   /** Per-export override of the configured episode layout. */
   episode_layout?: EpisodeLayout
 }
 
+interface ScreenplayDocxResult {
+  output: string
+  output_sha256?: string
+  archived_output?: string
+}
+
+function receiptPath(wordPath: string): string {
+  return `${wordPath}.screenplay.json`
+}
+
+async function destinationInfo(path: string): Promise<BigIntStats | undefined> {
+  try { return await lstat(path, { bigint: true }) }
+  catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
+function sameDestination(before: BigIntStats | undefined, after: BigIntStats | undefined): boolean {
+  if (before === undefined || after === undefined) return before === after
+  return before.dev === after.dev && before.ino === after.ino && before.size === after.size
+    && before.mtimeNs === after.mtimeNs && before.ctimeNs === after.ctimeNs
+}
+
+/** Retain the previous copy without moving the published Word file out of the way. */
+async function replaceWord(output: string, staged: string, original: BigIntStats,
+  originalReceipt: BigIntStats | undefined, checked: boolean, signal: AbortSignal): Promise<string> {
+  const directory = await mkdtemp(join(dirname(output), `_旧版-${new Date().toISOString().slice(0, 10)}-`))
+  const backup = join(directory, basename(output))
+  const receipt = receiptPath(output)
+  await copyFile(output, backup)
+  if (originalReceipt !== undefined) await copyFile(receipt, receiptPath(backup))
+  const recovery = join(dirname(staged), 'previous.screenplay.json')
+  if (originalReceipt !== undefined) await copyFile(receiptPath(backup), recovery)
+  if (!sameDestination(original, await destinationInfo(output))
+    || !sameDestination(originalReceipt, await destinationInfo(receipt))) {
+    throw Error(`Word output changed during re-export; no replacement applied. Backup: ${backup}`)
+  }
+  signal.throwIfAborted()
+  if (checked) await rename(receiptPath(staged), receipt)
+  try {
+    await rename(staged, output)
+  } catch (error) {
+    if (checked) {
+      try {
+        if (originalReceipt === undefined) await rm(receipt)
+        else await rename(recovery, receipt)
+      } catch (restoreError) {
+        throw new AggregateError([error, restoreError], `Word replacement and receipt recovery failed. Backup: ${backup}`)
+      }
+    }
+    throw error
+  }
+  return backup
+}
+
 /**
- * Convert script files without overwriting an existing destination.
- * @param input - Absolute Markdown paths in episode order, a new DOCX path, and an optional episode layout override.
+ * Convert script files and verify explicit replacements before publication.
+ * @param input - Absolute Markdown paths in episode order, a DOCX path, and optional replacement and layout settings.
  * @param config - Bundled runtime and resource limits.
  * @param signal - Caller cancellation, forwarded to the conversion process.
  * @param verifyStoryEvidence - Host-only persisted video receipt verification for story projects.
- * @returns Output path after Python has checked saved paragraph contents.
+ * @returns Output path, and for an explicit replacement the new digest and previous version's path.
  */
 export async function exportScreenplayDocx(input: ScreenplayDocxInput, config: Config, signal?: AbortSignal,
-  verifyStoryEvidence?: StoryEvidenceVerifier): Promise<{ output: string }> {
+  verifyStoryEvidence?: StoryEvidenceVerifier): Promise<ScreenplayDocxResult> {
   signal?.throwIfAborted()
   const episodeLayout = resolveEpisodeLayout(input.episode_layout, config)
   if (!input.inputs.length || input.inputs.some(path => !isAbsolute(path) || extname(path).toLowerCase() !== '.md')
     || !isAbsolute(input.output) || extname(input.output).toLowerCase() !== '.docx') {
-    throw new Error('Use absolute .md input paths and a new absolute .docx output path')
+    throw new Error('Use absolute .md input paths and an absolute .docx output path')
   }
   let size = 0
   for (const path of input.inputs) {
@@ -79,16 +139,52 @@ export async function exportScreenplayDocx(input: ScreenplayDocxInput, config: C
     size += stat.size
   }
   if (size > config.maxInputBytes) throw new Error('Markdown inputs exceed the export size limit')
-  const exists = await lstat(input.output).then(() => true, (error: unknown) => {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false
-    throw error
-  })
-  if (exists) throw new Error('Word output already exists; choose a new versioned path')
+  if (input.overwrite !== true && await destinationInfo(input.output) !== undefined) {
+    throw new Error('Word output already exists; choose a new versioned path')
+  }
+  await mkdir(dirname(input.output), { recursive: true })
+  const cancellation = signal ?? new AbortController().signal
+  return await withFileLock(input.output, () => exportLocked(input, config, episodeLayout, cancellation, verifyStoryEvidence),
+    { signal: cancellation, waitMs: config.timeoutMs })
+}
+
+async function exportLocked(input: ScreenplayDocxInput, config: Config, episodeLayout: EpisodeLayout,
+  signal: AbortSignal, verifyStoryEvidence?: StoryEvidenceVerifier): Promise<ScreenplayDocxResult> {
+  const prior = await destinationInfo(input.output)
+  if (prior !== undefined) {
+    if (input.overwrite !== true) throw new Error('Word output already exists; choose a new versioned path')
+    if (!prior.isFile()) throw Error('Word replacement requires an existing regular file')
+  }
   const approved = await approveVideoMarkdown(input.inputs, input.output, config.maxProjectBytes,
     input.project, verifyStoryEvidence, config.reviewMode)
-  if (approved !== undefined && await lstat(`${input.output}.screenplay.json`).then(() => true, () => false)) {
+  const priorReceipt = prior === undefined && approved === undefined ? undefined : await destinationInfo(receiptPath(input.output))
+  if (approved !== undefined && prior === undefined && priorReceipt !== undefined) {
     throw Error('Word verification record already exists; choose a new versioned path')
   }
+  if (prior !== undefined && priorReceipt !== undefined && (!priorReceipt.isFile() || approved === undefined)) {
+    throw Error('Word replacement requires a regular verification record and newly verified managed content')
+  }
+  if (prior === undefined) {
+    await convertWord(input, input.output, config, episodeLayout, signal, approved, verifyStoryEvidence)
+    return { output: input.output }
+  }
+  const stage = await mkdtemp(join(dirname(input.output), '.screenplay-reexport-'))
+  try {
+    const staged = join(stage, basename(input.output))
+    await convertWord(input, staged, config, episodeLayout, signal, approved, verifyStoryEvidence)
+    const outputHash = sha256(await readFile(staged, { signal }))
+    const archived = await replaceWord(input.output, staged, prior, priorReceipt, approved !== undefined, signal)
+    return { output: input.output, output_sha256: outputHash, archived_output: archived }
+  } finally {
+    // An antivirus or editor handle may keep the isolated stage briefly open on Windows.
+    // Cleanup does not change the outcome of publishing the Word file.
+    await rm(stage, { recursive: true, force: true, maxRetries: 2 }).catch(() => {})
+  }
+}
+
+async function convertWord(input: ScreenplayDocxInput, output: string, config: Config, episodeLayout: EpisodeLayout,
+  signal: AbortSignal, approved: Awaited<ReturnType<typeof approveVideoMarkdown>>,
+  verifyStoryEvidence?: StoryEvidenceVerifier): Promise<void> {
   const pinned: { contents: string[]; hashes: string[] } | undefined = config.reviewMode === 'advisory'
     ? { contents: [], hashes: [] } : undefined
   if (pinned !== undefined) {
@@ -114,25 +210,24 @@ export async function exportScreenplayDocx(input: ScreenplayDocxInput, config: C
       else resolveRun()
     })
     child.stdin?.on('error', () => { /* execFile reports process failure through its callback. */ })
-    child.stdin?.end(JSON.stringify({ ...input, episode_layout: episodeLayout, max_input_bytes: config.maxInputBytes,
+    child.stdin?.end(JSON.stringify({ inputs: input.inputs, output, episode_layout: episodeLayout, max_input_bytes: config.maxInputBytes,
       ...(pinned !== undefined ? { contents: pinned.contents } : approved === undefined ? {} : { contents: approved.contents }) }))
   })
   if (pinned !== undefined) {
-    const outputHash = sha256(await readFile(input.output, { signal }))
-    await verifyWordBody(input.output, pinned.contents, config, signal ?? new AbortController().signal)
-    if (sha256(await readFile(input.output, { signal })) !== outputHash) throw Error('video_delivery_changed: Word 文件在核对期间变更。')
+    const outputHash = sha256(await readFile(output, { signal }))
+    await verifyWordBody(output, pinned.contents, config, signal)
+    if (sha256(await readFile(output, { signal })) !== outputHash) throw Error('video_delivery_changed: Word 文件在核对期间变更。')
     for (const [index, path] of input.inputs.entries()) {
       if (sha256(await readFile(path, { signal })) !== pinned.hashes[index]) throw Error('source_changed: Markdown 文件在转换期间变更。')
     }
   }
   if (approved !== undefined) {
-    await writeFile(`${input.output}.screenplay.json`, `${JSON.stringify({ version: 1,
-      output_sha256: sha256(await readFile(input.output)), episodes: approved.episodes }, null, 2)}\n`, { flag: 'wx' })
-    await validateVideoDelivery([input.output], config, signal ?? new AbortController().signal, {
+    await writeFile(receiptPath(output), `${JSON.stringify({ version: 1,
+      output_sha256: sha256(await readFile(output)), episodes: approved.episodes }, null, 2)}\n`, { flag: 'wx' })
+    await validateVideoDelivery([output], config, signal, {
       requireRefinementPair: false, ...(verifyStoryEvidence === undefined ? {} : { verifyStoryEvidence }),
     })
   }
-  return { output: input.output }
 }
 
 /** Cordis plugin identity. */
@@ -161,13 +256,14 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('deliverables/validate', (files, signal) => validateVideoDelivery(files, config, signal, { verifyStoryEvidence: verify(signal) }))
   ctx.tools.register(defineTool({
     name: 'screenplay_export_docx',
-    description: '将剧本 Markdown 转为 Word 交付。按 inputs 顺序合并多集，保留场次、人物、▲动作、对白和 OS/VO；转换标题与加粗，其他 Markdown 写法按原文保留。逐段核对导出正文，不覆盖已有文件。'
+    description: '将剧本 Markdown 转为 Word 交付。按 inputs 顺序合并多集，保留场次、人物、▲动作、对白和 OS/VO；转换标题与加粗，其他 Markdown 写法按原文保留。逐段核对导出正文，默认保留已有文件。'
       + (config.reviewMode === 'advisory' ? '导出不要求批准候选；返稿差异可通过manuscript_revision查看。编写或修改后的剧本交付须核对最终DOCX当前版本，或用manuscript_revision delivery明确登记为草稿，再按返回标签调用present。' : '受管项目沿用其严格候选验收与交付检查。')
       + '格式沿系统提示词，Word 操作使用 office-docx；生成后检查排版，再用 present 交付实际 DOCX。'
-      + '要调整各集排版，用 episode_layout 参数换新文件名重新导出，不要另写脚本改 DOCX。',
+      + '要调整各集排版，使用 episode_layout 重新导出，不要另写脚本改 DOCX。明确需要替换同一路径时传 overwrite: true，工具会先核对新件，留存旧件后替换。',
     parameters: {
       inputs: { type: 'array', required: true, items: { type: 'string' }, description: '绝对路径的 .md 文件，按交付集数顺序排列；使用本次实际正文。' },
-      output: { type: 'string', required: true, description: '项目 final/ 下新的绝对 .docx 路径；已有文件请换版本名。' },
+      output: { type: 'string', required: true, description: '项目 final/ 下的绝对 .docx 路径；默认须使用新文件名。' },
+      overwrite: { type: 'boolean', description: '显式替换已存在的 Word。先校验新件并留存旧件，返回备份路径与新件 SHA-256。' },
       episode_layout: { type: 'string', enum: [...episodeLayouts],
         description: '各集排版：continuous 各集连排（默认，按部署配置），page_per_episode 每集另起一页；只在用户明确要求时改。' },
       project: { type: 'string', description: config.reviewMode === 'advisory'
@@ -175,7 +271,9 @@ export function apply(ctx: Context, config: Config): void {
         : '视频转剧本的 screenplay_project 项目文件；跨目录导出也保留验收绑定。普通文档转换无需填写。' },
     },
     output: {
-      schema: { type: 'object', additionalProperties: false, properties: { output: { type: 'string', required: true } } },
+      schema: { type: 'object', additionalProperties: false, properties: {
+        output: { type: 'string', required: true }, output_sha256: { type: 'string' }, archived_output: { type: 'string' },
+      } },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
     execute: (args, exec) => exportScreenplayDocx(args, config, exec.signal, verify(exec.signal)),
