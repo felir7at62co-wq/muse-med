@@ -170,3 +170,24 @@ test('a change the console makes for Muse is marked via muse in the history; not
  const exported=await (await request(admin,'/export')).json();
  assert.deepEqual(exported.items[0].history.filter(entry=>entry.via).map(entry=>entry.action??'update'),['update','archive']);
 });
+
+test('with the console pages set, /admin and an administrator\'s /feedback page redirect there',async()=>{
+ const {createAccountServer,resolveConsolePages}=await import('./gateway.mjs');
+ assert.equal(resolveConsolePages(undefined),undefined);assert.equal(resolveConsolePages(''),undefined);assert.equal(resolveConsolePages('/console'),'/console');
+ for(const bad of ['console','/console/','//evil.test','/a b','https://evil.test/console'])assert.throws(()=>resolveConsolePages(bad),/MUSE_CONSOLE_PAGES/);
+ const dir=await mkdtemp(join(tmpdir(),'muse-console-pages-'));
+ try{
+  const store=await openStore(join(dir,'accounts.json'));await store.create('alice','pw');await store.create('ylk','1234',{admin:true});
+  const feedback=await openFeedback(join(dir,'feedback')),origin='https://muse.test',server=createAccountServer({store,feedback,publicOrigin:origin,consolePages:'/console'});
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port;
+  try{
+   const req=(path,opts={})=>fetch(base+path,{redirect:'manual',...opts});
+   const login=async(name,password)=>(await req('/login',{method:'POST',headers:{origin,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({username:name,password})})).headers.get('set-cookie').split(';')[0];
+   const member=await login('alice','pw'),admin=await login('ylk','1234');
+   for(const [path,cookie,status,location] of [['/admin',admin,302,'/console/admin'],['/feedback',admin,302,'/console/feedback'],['/admin',member,403,null],['/feedback',member,200,null],['/admin/usage',admin,503,null],['/feedback/style.css',admin,200,null]]){
+    const r=await req(path,{headers:{cookie}});assert.equal(r.status,status,path);assert.equal(r.headers.get('location'),location,path);
+   }
+   assert.equal((await req('/admin',{method:'HEAD',headers:{cookie:admin}})).headers.get('location'),'/console/admin');
+  }finally{server.closeAllConnections();await new Promise(r=>server.close(r));}
+ }finally{await rm(dir,{recursive:true,force:true});}
+});

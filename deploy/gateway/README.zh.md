@@ -89,3 +89,10 @@ r43 发布保留之前所有的 drop-in，在 r42 的后面加一个：改发布
 
 - `r43-build.sh` 在线上 r42 发布版的副本上，从那个提交构建 `<发布根目录>/20261128-r43`，写入路径检查和 r40 的构建一样，并给副本一个自己的 Studio：抄过来的 backend 和 web 文件必须和 r23 的逐个相同，backend 里指向 r5 的 `node_modules` 链接换成一个逐文件核对过的副本，`studio/` 下任何链接都不能指向发布版之外，`studio-config.json` 是 r23 的 Studio 设置只把两个根改到 r43，按 r23 的所有者和 0600 写出，并以网关账号用发布版自己的加载器读一遍。
 - `r43.py`（root）的模式和 r42 相同。`stage-check` 跑 r42 的所有检查，其中剧壳建剧接口和它的记录落在试跑连接器目录里，再加上 `studio-config`：以网关账号用发布版自己的加载器读发布版的 Studio 设置，并用两个 Node 各开一个内存数据库。健康检查通过后，`activate` 用改名把退役的意见 AI 文件移到 `/root/retired-20261128`（从不打开它）并记下这次移动；这一步失败只报告，网关留在 r43。`undo` 回到 r42、回到 r23 的 Studio 设置和那个文件原来的位置，退回前先确认 r42 自己的意见存储能打开现有记录。
+
+## r44 发布脚本
+
+r44 保留之前所有的 drop-in，在 r43 的后面加一个：改发布版路径，加 `MUSE_CONSOLE_PAGES=/console`、`MUSE_JUBIAN_SYNC=on` 和 `MUSE_JUBIAN_IMPORT_ROOT=/var/lib/muse-shell-import`；`MUSE_STUDIO_CONFIG` 仍由 r43 的 drop-in 指向 r43 的文件。服务器脚本在 [`r44-20261201/`](r44-20261201/)；提交、路径和 drop-in 名称都写死在脚本里。
+
+- `r44-build.sh`（root）把 r43 复制成 `<发布根目录>/20261201-r44`，`gateway/services/muse-accounts` 换成这个提交的文件，保留发布版自己的 `node_modules`。它核对归档的提交和成员，并要求相对 r43 的文件差异和给定的 git diff 完全一致。
+- `r44.py`（root）有 `check`、`stage`、`stage-check`、`stage-stop`、`activate`、`after`、`undo`、`nginx-check`、`nginx-apply` 和 `nginx-undo`；`local-trial` 在任意机器上跑试跑的那套检查。试跑单元是 `muse-r44-staging.service`，监听 `127.0.0.1:19396`，用自己的空状态和钥匙，不读线上环境文件。`activate` 要有通过的 `stage-check` 记录，只重启一次，健康检查失败就回到 r43；`undo` 删掉 drop-in，重启一次回到 r43。nginx 几个模式给 `/console/` 加 90 秒读超时，把 `/data/` 网页入口换成数据站的 service、Muse 客户端和 health 接口；其他 `/data/api/` 回 404，其他 `/data/` 页面跳到 `/console/data`。两个文件的 sha256 和写死的不一样就拒绝，改之前把两个文件备份到 `/root` 下，数据站的钥匙只显示成 `<hidden>`。

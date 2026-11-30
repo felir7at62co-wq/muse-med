@@ -43,8 +43,9 @@ export function changeNotify(change) {
  * Watch every conversation's status and say what the user cannot see: a reply finishing
  * in a chat that is not on screen, or something in the inbox starting to wait on them.
  */
-export function NotificationWatcher({ useSessions, useSessionStatus, useRoster, actions }) {
+export function NotificationWatcher({ useSessions, useSessionStatus, useRoster, useWork, actions }) {
   const roster = useRoster(value => value)
+  const work = useWork(value => value)
   const statuses = useSessionStatus(map => map)
   const viewing = useSessions(list => Object.values(list.byId).find(session => (session?.retainedBy?.mainView ?? 0) > 0)?.id ?? null)
   const previous = useRef(new Map())
@@ -84,7 +85,7 @@ export function NotificationWatcher({ useSessions, useSessionStatus, useRoster, 
       lastBadge.current = badge
       bridge()?.setBadge?.(badge)
     }
-  }, [statuses, viewing, roster])
+  }, [statuses, viewing, roster, work])
   return null
 }
 

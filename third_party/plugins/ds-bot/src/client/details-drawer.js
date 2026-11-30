@@ -414,15 +414,14 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, te
             : h(BotLabel, { key: `role:${bot.id}`, bot, actions, run }))
         : subtitle ? h('span', { className: 'bt-drawer-role' }, subtitle) : null)
   return [h(Fragment, { key: 'top' }, top),
-    // An open platform tab takes the whole height.
+    // An open platform tab takes the whole height. Every tab under the row keeps the same
+    // head, so switching tabs leaves the avatar, name and row where they are.
     h('div', { key: 'id', className: 'bt-drawer-id', 'data-move': side, hidden: onDetails ? undefined : true },
-      tab === 'details'
-        ? h(BackgroundAvatar, {
-            key: `background:${bot?.id ?? room.id}`,
-            avatar, sources: bot ? botBackgroundSources(bot, part) : groupBackgroundSources(room, roster.byId),
-            botId: bot?.id, room, bots: roster.byId, tabs: terminals, turns, useSessions, readOnly: roster.readOnly, actions,
-          }, identity)
-        : h(Fragment, null, avatar, identity)),
+      h(BackgroundAvatar, {
+        key: `background:${bot?.id ?? room.id}`,
+        avatar, sources: bot ? botBackgroundSources(bot, part) : groupBackgroundSources(room, roster.byId),
+        botId: bot?.id, room, bots: roster.byId, tabs: terminals, turns, useSessions, readOnly: roster.readOnly, actions,
+      }, identity)),
     tabs.length > 1 ? h('div', { key: 'tabs', ref: glide.box, className: 'bt-tabs bt-tabs-many', role: 'tablist', 'data-move': side },
       h('span', { ref: glide.thumb, className: 'bt-thumb', 'aria-hidden': true }),
       // Muse: the row spans the drawer in equal tabs.
