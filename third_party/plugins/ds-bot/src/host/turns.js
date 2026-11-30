@@ -7,7 +7,7 @@ import { carrierKeyOf } from '@deepseek-ai/dsh-scope'
 import { HANDOFF_ACK, LATE_ANSWER, MESSAGE_INLINE_MAX, REFERENCE_KIND, REPLY_KIND, SOURCE_KIND, STEER_CUT } from './constants.js'
 import { cleanText } from './diagnostics.js'
 import { absoluteLinks } from './links.js'
-import { splitRef, textOf } from './text.js'
+import { localTime, splitRef, textOf } from './text.js'
 import { threadCurrentOfPart } from './threads.js'
 import { viaOf } from '../shared/im-platforms.js'
 import { approvalDetail } from '../shared/approval-detail.js'
@@ -732,6 +732,33 @@ export function install(rt) {
     void rt.save().catch(() => {})
   }
 
+  // The newest model failure of a Bot, from any of its Sessions (feedback f7065daf): list_bots shows its code and
+  // time, and until a later turn of the Bot completes its status reads "stopped after an error", not idle. Never the
+  // message: a provider may echo part of the key. The first failure after a completed turn also tells the Main Bot,
+  // unless the failed Bot is the Main Bot or the Main Bot sent what failed (it hears that already).
+  const noteLastFailure = (id, failure, info) => {
+    const bot = rt.botOf(rt.selfOf(id))
+    if (bot === undefined) return
+    const first = bot.lastFailure === undefined || bot.lastFailure.answeredSince === true
+    const at = Date.now()
+    bot.lastFailure = { code: failure.code, ...(failure.status === undefined ? {} : { status: failure.status }), at, sessionId: id }
+    void rt.save().catch(() => {})
+    const mainBotId = rt.state?.mainBotIds?.[0]
+    if (!first || mainBotId === undefined || mainBotId === bot.id || rt.botOf(mainBotId) === undefined) return
+    if (info?.senderSessionId === mainBotId) return
+    const code = `${failure.code}${failure.status ? ` ${failure.status}` : ''}`
+    const text = `${bot.name} stopped: its model call failed (${code}) at ${localTime(at)} in its ${placeOf(id)}, and nothing runs there now. What it was doing does not go on by itself. Hand that work to another Bot, or send it to ${bot.name} again once the cause is fixed. Tell the user if it matters.`
+    // After the sender's own failure notice, which the turn's end sends next.
+    void Promise.resolve().then(() => rt.deliver({ toId: mainBotId, role: 'notice', note: 'Bot failed', text }))
+      .catch(error => rt.warn('ds-bot: the failure notice for %s did not reach the Main Bot: %s', bot.name, error))
+  }
+  const answeredAgain = (botId) => {
+    const bot = rt.botOf(botId)
+    if (bot?.lastFailure === undefined || bot.lastFailure.answeredSince === true) return
+    bot.lastFailure.answeredSince = true
+    void rt.save().catch(() => {})
+  }
+
   // A turn cut off at the output limit is not a finish, but no failure either. The
   // record names the route and the size of the input, so a route whose declared
   // window is larger than the service really serves can be found from it. A cut-off
@@ -1240,11 +1267,13 @@ export function install(rt) {
         rt.noteCutOffTurn?.(id, { withoutText: wroteNothing, premature })
         if (cutOff) noteCutOffTurn(id, { session, wroteNothing, ...(premature ? { outputTokens } : {}) })
         if (failure !== undefined) {
+          noteLastFailure(id, failure, info)
           if (watched) rememberFailure(id, turn, failure, session)
           if (blockBot(id, session, failure) && owner !== undefined && info?.role === 'kickoff') rt.holdKickoffAgain(owner)
         } else if (reason?.kind === 'completed') {
           forgetFailure(id)
           unblockBot(rt.selfOf(id))
+          answeredAgain(rt.selfOf(id))
           // A turn the user opened, or the Retry that answers the user.
           if (owner !== undefined && (info === undefined || info.role === 'continue')) rt.userAnswered(owner)
         }

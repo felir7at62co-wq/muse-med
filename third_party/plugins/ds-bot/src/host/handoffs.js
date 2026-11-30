@@ -508,7 +508,9 @@ export function install(rt) {
       const timing = askedAt === null ? '' : ` (${forHowLong(askedAt)}${overdue ? ', answer overdue' : ''})`
       lines.push(`waiting for the user to answer a ${kind} card ${place(sessionId)}${timing}`)
     }
-    if (lines.length === 0) lines.push('idle')
+    // Nothing runs, but the last turn failed: the Bot stopped there, which is not idle (feedback f7065daf).
+    const failed = bot?.lastFailure
+    if (lines.length === 0) lines.push(failed !== undefined && failed.answeredSince !== true ? `stopped after an error: its last turn failed (${failed.code}${failed.status ? ` ${failed.status}` : ''}) ${forHowLong(failed.at)}, and nothing has run since` : 'idle')
     const unread = new Map()
     for (const args of rt.unreadOf?.(chat) ?? []) {
       const name = nameOf(args.fromId)

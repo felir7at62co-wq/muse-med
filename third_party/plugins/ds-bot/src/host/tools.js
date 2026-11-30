@@ -110,9 +110,11 @@ export function install(rt) {
     const tags = [bot.role, section ? `section "${section}"` : '', model ? `model ${model}` : '', bot.workDir ? `works in ${bot.workDir}` : '', rt.isMain(bot.id) ? 'Main Bot' : '', bot.private === true ? 'private' : '', bot.id === self ? 'you' : ''].filter(Boolean).join(', ')
     const job = bot.instructions ? ` — ${bot.instructions.split('\n')[0].slice(0, 120)}` : ''
     const now = bot.id === self ? '' : `\n  now: ${rt.statusOf(bot.id)}`
+    const failed = bot.lastFailure
+    const lastError = failed === undefined ? '' : `\n  last_error: ${failed.code}${failed.status ? ` ${failed.status}` : ''} @ ${localTime(failed.at)}${failed.answeredSince === true ? ', answered again since' : ''}`
     const sessions = sessionsOf(bot, meta, detailed)
     const shells = (emptyShells.get(bot.id) ?? []).map(({ dir, hongguoId }) => `\n  workspace_empty_shell: true — ${dir} (Hongguo id ${hongguoId}) has no source video and no script yet`).join('')
-    return `- ${bot.name}${tags ? ` (${tags})` : ''}${job}${now}${sessions}${shells}`
+    return `- ${bot.name}${tags ? ` (${tags})` : ''}${job}${now}${lastError}${sessions}${shells}`
   }
   // The working folders of each listed Bot that are empty drama shells (empty-shell.js), by Bot id.
   const emptyShellsOf = async (bots, meta) => {
