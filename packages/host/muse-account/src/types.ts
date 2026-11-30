@@ -524,6 +524,10 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'muse-data/timeout': {}
     'muse-data/unavailable': {}
     'muse-data/not-requeueable': {}
+    'muse-data/not-found': {}
+    'muse-data/novel-not-offered': {}
+    'muse-data/novel-refused': {}
+    'muse-data/station-busy': {}
     'muse-gen/sign-in-required': { readonly reason?: string }
     'muse-gen/forbidden': { readonly reason?: string }
     'muse-gen/not-found': { readonly reason?: string }

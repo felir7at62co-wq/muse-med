@@ -9,11 +9,14 @@
   en: 8578d3ecd3382486
   zh: 1c0e6cb4ba2ed637
 /tool-schema-catalog/tool-package-map:
-  en: 5f06e42db8cf6219
-  zh: 413e85bb3d769be5
+  en: 41d1e01b5615ed6f
+  zh: 0833566ecaaac384
 /tool-schema-catalog/deepseek-ai-dsh-muse-account:
   en: 08c09d3279885ad6
   zh: 08c09d3279885ad6
+/tool-schema-catalog/deepseek-ai-dsh-muse-account/data-station-novel:
+  en: e5c221fd5c1542b1
+  zh: 7c25b2c452aac02c
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/data-station-requeue:
   en: b69b0c9ced05bcf7
   zh: fceeb6bb9ac70b9a
@@ -42,8 +45,8 @@
   en: 65cb53ead3d79365
   zh: 6364366516248ae2
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/muse-feedback-submit:
-  en: 4b174520c7e46252
-  zh: 6985a1cbde317a84
+  en: 23d336500f0f60e1
+  zh: 8c8d8490e3e0ede1
 /tool-schema-catalog/deepseek-ai-dsh-plugin-manager:
   en: e0143916bb634762
   zh: e0143916bb634762

@@ -17,7 +17,8 @@ const MAX_QUERY_CHARS = 200
 /** Highest page number the station accepts. */
 const MAX_PAGE = 100_000
 
-const failureGuidance: Record<MuseDataFailure, string> = {
+/** What each station failure means for the member, shared by the data-station tools; a tool overrides lines about its own arguments. */
+export const stationGuidance: Record<MuseDataFailure, string> = {
   'sign-in-required': '未登录 Muse 账号或登录已失效。请用户先在设置中登录 Muse，再重试。',
   'team-access-required': '当前 Muse 账号不在数据站成员名单中，不能查看数据站。请用户联系数据站管理员加入名单。',
   'station-unavailable': '数据站暂时不可用。稍后重试。',
@@ -27,11 +28,15 @@ const failureGuidance: Record<MuseDataFailure, string> = {
   timeout: '数据站请求超时，没有取得结果。稍后重试。',
   unavailable: '暂时无法连接数据站，没有取得结果。稍后重试。',
   'not-requeueable': '这部剧正在转写或已经有剧本，数据站没有重新排队。转写进度在数据站的储备看板里。',
+  'not-found': '数据站里没有这个编号的作品。先用 data_station_search 找到作品，再用它的 id。',
+  'novel-not-offered': '数据站还没有向 Muse 开放原文下载。可以请用户在数据站网页的原小说里下载，再放进工作区。',
+  'novel-refused': '原文来源拒绝了这本（要授权，或暂时取不到），数据站没有下成。',
+  'station-busy': '数据站的原文下载排队已满。过几分钟再试。',
 }
 
 function failed(error: unknown) {
   const code = museDataFailure(error).code
-  return { state: 'error' as const, code, guidance: failureGuidance[code] }
+  return { state: 'error' as const, code, guidance: stationGuidance[code] }
 }
 
 function listed(work: MuseDataWorks['items'][number]) {

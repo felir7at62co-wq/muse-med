@@ -195,3 +195,59 @@ it('names any failure with a fixed code', () => {
   expect(museDataFailure(new Error('other')).code).toBe('unavailable')
   expect(coded.message).toBe('Muse data station: timeout')
 })
+
+it('reads, starts, follows and downloads an original novel, checking the text against its published size and SHA-256', async () => {
+  const text = new TextEncoder().encode('第一章\n她回家了。\n')
+  const { createHash } = await import('node:crypto')
+  const artifact = { id: '11111111-1111-4111-8111-111111111111', workId: 'fanqie:7276384138653862966', platform: 'fanqie',
+    fileName: '归来.txt', contentType: 'text/plain', byteLength: text.byteLength, sha256: createHash('sha256').update(text).digest('hex'),
+    createdAt: '2026-11-30T01:00:00.000Z', sourceUrl: 'https://fanqienovel.com/page/7276384138653862966',
+    directoryObservedAt: '2026-11-30T00:59:00.000Z', chapterCount: 1, scope: 'complete-book' }
+  const novelJob = { id: '22222222-2222-4222-8222-222222222222', workId: artifact.workId, state: 'queued', completedChapters: 0,
+    totalChapters: 1, createdAt: artifact.createdAt, updatedAt: artifact.createdAt, errorCode: null, message: '排队中', artifactId: null }
+  const { client, fetcher } = await fixture((url) => {
+    if (url.endsWith('/original/jobs')) return Response.json({ available: true, job: novelJob, artifact: null }, { status: 202 })
+    if (url.endsWith('/original')) return Response.json({ available: true, job: null, artifact })
+    if (url.includes('/original-jobs/')) return Response.json({ ...novelJob, state: 'ready', artifactId: artifact.id })
+    if (url.includes('/bookshelf/originals')) return Response.json({ added: true })
+    return new Response(text, { headers: { 'content-type': 'text/plain; charset=utf-8' } })
+  })
+  expect((await client.novel(artifact.workId)).artifact?.id).toBe(artifact.id)
+  expect((await client.fetchNovel(artifact.workId)).job?.state).toBe('queued')
+  expect((await client.novelJob(novelJob.id)).state).toBe('ready')
+  expect(new TextDecoder().decode(await client.novelText(artifact))).toBe('第一章\n她回家了。\n')
+  await client.shelveNovel(artifact.id)
+  expect(fetcher.mock.calls.map((_call, index) => [sent(fetcher, index).method, sent(fetcher, index).url])).toEqual([
+    ['GET', `${prefix}/works/fanqie%3A7276384138653862966/original`],
+    ['POST', `${prefix}/works/fanqie%3A7276384138653862966/original/jobs`],
+    ['GET', `${prefix}/original-jobs/${novelJob.id}`],
+    ['GET', `${prefix}/originals/${artifact.id}/download`],
+    ['POST', `${prefix}/bookshelf/originals`],
+  ])
+  expect(sent(fetcher, 1).body).toBe('{}')
+  expect(sent(fetcher, 3).headers.get('accept')).toBe('text/plain')
+  expect(sent(fetcher, 4).body).toBe(JSON.stringify({ artifactId: artifact.id }))
+  // A text that differs from what the station published, by size or digest, is refused.
+  await expect(client.novelText({ ...artifact, sha256: '0'.repeat(64) })).rejects.toMatchObject({ code: 'invalid-response' })
+  await expect(client.novelText({ ...artifact, byteLength: text.byteLength - 1 })).rejects.toMatchObject({ code: 'invalid-response' })
+  await expect(client.novel('hongguo:1')).rejects.toMatchObject({ code: 'invalid-input' })
+  await expect(client.novelJob('not-a-job')).rejects.toMatchObject({ code: 'invalid-input' })
+})
+
+it('tells a route the station keeps from desktop Muse from an unknown work, and reads its novel refusals', async () => {
+  const replies: Record<string, Response> = {}
+  const { client } = await fixture(url => replies[url] ?? Response.json({ error: '?' }, { status: 500 }))
+  const id = 'qimao:1234567'
+  const at = `${prefix}/works/qimao%3A1234567/original`
+  replies[at] = Response.json({ error: '接口不存在' }, { status: 404 })
+  await expect(client.novel(id)).rejects.toMatchObject({ code: 'novel-not-offered' })
+  replies[at] = Response.json({ error: '作品不存在' }, { status: 404 })
+  await expect(client.novel(id)).rejects.toMatchObject({ code: 'not-found' })
+  replies[`${at}/jobs`] = Response.json({ error: '原文来源要求授权' }, { status: 422 })
+  await expect(client.fetchNovel(id)).rejects.toMatchObject({ code: 'novel-refused' })
+  replies[`${at}/jobs`] = Response.json({ error: '排队已满' }, { status: 429 })
+  await expect(client.fetchNovel(id)).rejects.toMatchObject({ code: 'station-busy' })
+  // Other member routes keep their meaning for a 404.
+  replies[`${prefix}/works/${encodeURIComponent('hongguo:1')}`] = Response.json({ error: '作品不存在' }, { status: 404 })
+  await expect(client.work('hongguo:1')).rejects.toMatchObject({ code: 'unavailable' })
+})

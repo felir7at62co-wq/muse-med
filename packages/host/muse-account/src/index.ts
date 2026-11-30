@@ -40,6 +40,7 @@ import { EXIT_TRACE_FOLDER, FailureTraceConfig, mountFailureTrace } from './fail
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { mountMuseDouyinTools } from './douyin-tools.ts'
 import { mountMuseDataTools } from './data-tools.ts'
+import { mountMuseNovelTool, NOVEL_WAIT } from './novel-tools.ts'
 import { MuseNexusSpend } from './nexus.ts'
 import { readMuseSession } from './session.ts'
 import { MuseConnectorClient } from './connectors.ts'
@@ -223,7 +224,8 @@ export interface Config {
   readonly douyinListLimit: number
   /**
    * Offer the 数据 drawer tab's data-station reads and 立即转写, and register `data_station_search` over the station's whole
-   * collection and `data_station_requeue` for 立即转写, through the current private Muse login.
+   * collection, `data_station_requeue` for 立即转写 and `data_station_novel` for a fanqie or qimao book's original text, through
+   * the current private Muse login.
    */
   readonly dataStation: boolean
   /** Data-station member route prefix for desktop Muse, joined to the `baseUrl` origin. */
@@ -605,6 +607,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       requestTimeoutMs: config.dataRequestTimeoutMs, maxReplyBytes: config.dataMaxReplyBytes })
     ctx.effect(() => () => { station.dispose() }, 'muse-account: stop data-station reads')
     mountMuseDataTools(ctx, station, { pageSize: config.dataSearchPageSize })
+    mountMuseNovelTool(ctx, station, NOVEL_WAIT)
     data = station
   }
   let admin: MuseAdminConsoleClient | undefined
