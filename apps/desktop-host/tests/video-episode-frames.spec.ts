@@ -71,3 +71,15 @@ it('fails instead of truncating when the folder or report count exceeds its boun
     .rejects.toThrow('VIDEO_EPISODE_REPORT_LIMIT')
   await expect(videoEpisodeFrames(f.ctx.fs, f.root, 'missing', [1], limits, signal)).rejects.toThrow('VIDEO_EPISODE_SOURCE_DIR')
 })
+
+it('finds the one folder whose name differs from the written one only in punctuation or spaces', async () => {
+  const f = await fixture()
+  await mkdir(join(f.root, '红果_婚礼上，爸妈捡着垃圾来了'))
+  await writeFile(join(f.root, '红果_婚礼上，爸妈捡着垃圾来了', '剧 012.mp4'), 'video')
+  const found = await videoEpisodeFrames(f.ctx.fs, f.root, join(f.root, '红果_婚礼上爸妈捡着垃圾来了'), [12], limits, signal)
+  expect(found.video_dir.endsWith('红果_婚礼上，爸妈捡着垃圾来了')).toBe(true)
+  expect(found.episodes[0]).toMatchObject({ episode: 12, state: 'not_viewed' })
+  await mkdir(join(f.root, '红果_婚礼上, 爸妈捡着垃圾来了'))
+  await expect(videoEpisodeFrames(f.ctx.fs, f.root, join(f.root, '红果_婚礼上爸妈捡着垃圾来了'), [12], limits, signal))
+    .rejects.toThrow('名称相近的目录有 2 个')
+})

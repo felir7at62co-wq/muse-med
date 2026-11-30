@@ -116,6 +116,36 @@ function observed(report: Report): number {
   return report.frames.filter(frame => (frame.observation?.visible.trim().length ?? 0) > 0).length
 }
 
+/** A folder name without punctuation, symbols or spaces: the characters a retyped path most often drops or adds. */
+function looseName(name: string): string {
+  return name.normalize('NFKC').replace(/[\p{P}\p{S}\s]/gu, '')
+}
+
+/**
+ * Resolve the source-video folder. A named folder that does not exist resolves to the one sibling folder whose name
+ * matches it once punctuation, symbols and spaces are ignored, as when a retyped name lost a full-width comma.
+ * @param fs - Host filesystem service of the owning Session.
+ * @param cwd - Session workspace for a relative folder.
+ * @param videoDir - The folder as the caller wrote it.
+ * @param signal - Caller cancellation.
+ * @returns The folder that exists; its display path names it exactly.
+ * @throws Error coded `VIDEO_EPISODE_SOURCE_DIR` when the folder is missing and no sibling, or several, match its name.
+ */
+async function sourceFolder(fs: VideoEpisodeFs, cwd: string, videoDir: string, signal: AbortSignal): Promise<FsTarget> {
+  const root = await fs.resolve(videoDir, { cwd, signal })
+  if ((await fs.stat(root, signal))?.type === 'directory') return root
+  const trimmed = videoDir.replace(/[\\/]+$/u, '')
+  const cut = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
+  const wanted = looseName(trimmed.slice(cut + 1))
+  const parent = await fs.resolve(cut < 0 ? '.' : trimmed.slice(0, cut) || trimmed.slice(0, cut + 1), { cwd, signal })
+  const siblings = wanted === '' || (await fs.stat(parent, signal))?.type !== 'directory' ? []
+    : (await fs.listDir(parent, signal)).filter(entry => entry.type === 'directory' && looseName(entry.name) === wanted)
+  const only = siblings.length === 1 ? siblings[0] : undefined
+  if (only !== undefined) return only.target
+  throw failure('VIDEO_EPISODE_SOURCE_DIR', `原片目录不存在或不是目录：${root.displayPath}`
+    + (siblings.length > 1 ? `；名称相近的目录有 ${siblings.length} 个：${siblings.map(entry => entry.name).join('、')}，请写出确切的一个` : ''))
+}
+
 /**
  * Report, per requested episode, whether every detected frame of its source video was shown to the model and recorded.
  * @param fs - Host filesystem service of the owning Session.
@@ -128,8 +158,7 @@ function observed(report: Report): number {
  */
 export async function videoEpisodeFrames(fs: VideoEpisodeFs, cwd: string, videoDir: string, episodes: readonly number[],
   limits: VideoEpisodeFrameLimits, signal: AbortSignal): Promise<VideoEpisodeFrames> {
-  const root = await fs.resolve(videoDir, { cwd, signal })
-  if ((await fs.stat(root, signal))?.type !== 'directory') throw failure('VIDEO_EPISODE_SOURCE_DIR', `原片目录不存在或不是目录：${root.displayPath}`)
+  const root = await sourceFolder(fs, cwd, videoDir, signal)
   const videos = await videosIn(fs, root, limits, signal)
   const wanted = new Set(episodes.flatMap(episode => videos.get(episode)?.length === 1 ? [videos.get(episode)?.[0]?.displayPath ?? ''] : []))
   const reports = await reportsFor(fs, cwd, wanted, limits, signal)
