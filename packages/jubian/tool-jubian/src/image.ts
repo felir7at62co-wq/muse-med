@@ -44,9 +44,15 @@ declare module '@deepseek-ai/cordis' {
 
 /** The composition fields the paid image route reads. */
 export interface ImageRouteConfig {
-  /** Exact image catalogue rows this deployment exposes and permits. With both policy fields absent, tools keep the full catalogue. */
+  /**
+   * Exact image catalogue rows this deployment exposes and permits. With both policy fields absent, tools keep the full catalogue.
+   * Read once when Muse starts: restart Muse after changing it.
+   */
   imageAllowedStandardIds?: number[]
-  /** Additional model and platform pairs with a per-image price and a supported landscape or portrait specification. */
+  /**
+   * Additional model and platform pairs with a per-image price and a supported landscape or portrait specification.
+   * Read once when Muse starts: restart Muse after changing it.
+   */
   imageAllowedRoutes?: ImageRouteIdentity[]
   /**
    * Which `platformId` of the `taskType=2` catalogue `image_generate` buys from,
@@ -125,6 +131,100 @@ Pick<ImageRouteRow, 'price_check' | 'price_check_reason'> {
   return { price_check: check.status, price_check_reason: check.reason }
 }
 
+/** A deployment config field that can leave an image catalogue row out. */
+export type ImageCataloguePolicyField = 'imageAllowedStandardIds' | 'imageAllowedRoutes'
+
+/** One live image catalogue row the deployment policy left out, with the config fields that left it out. */
+export interface ExcludedImageRow {
+  /** The row's own `id` (its `standardId`), or null when the row carries none. */
+  standard_id: number | string | null
+  /** The row's `modelId`, or null when it carries none. */
+  model_id: string | null
+  /** The row's `platformId`, or null when it carries none. */
+  platform_id: string | null
+  /** The config fields whose values left this row out. */
+  excluded_by: ImageCataloguePolicyField[]
+  /** What the row lacks under those fields. */
+  reason: string
+}
+
+/** The image policy fields are read at startup, so every report of a left-out row says how a change takes effect. */
+export const IMAGE_POLICY_RESTART_NOTE = 'imageAllowedStandardIds and imageAllowedRoutes are read when Muse starts; restart Muse after changing them.'
+
+/** A catalogue split by the deployment policy into the rows it keeps and the rows it leaves out. */
+export interface ImageCatalogueFilter {
+  /** The permitted rows, or the original payload for an unrestricted deployment. */
+  kept: unknown
+  /** Every row left out, in catalogue order; empty for an unrestricted deployment. */
+  excluded: ExcludedImageRow[]
+}
+
+/** Why a row named by `imageAllowedRoutes` still cannot be bought per image, or null when it can. */
+function routeRowDefect(row: Record<string, unknown>): string | null {
+  const id = typeof row.id === 'string' && /^[1-9][0-9]*$/.test(row.id) ? Number(row.id) : row.id
+  if (!(typeof id === 'number' && Number.isSafeInteger(id) && id > 0)) return 'the row has no positive integer id'
+  if (!(typeof row.unitPrice === 'number' && Number.isFinite(row.unitPrice) && row.unitPrice >= 0.01
+    && isFixedImagePriceUnit(row.unit))) return 'the row states no per-image price of at least 0.01 CNY'
+  const specified = (['16:9', '9:16'] as const).some((ratio) => {
+    try {
+      return resolveImageModel([row], { standardId: id }, ratio).modelGenerationTypeId !== null
+    } catch (_error) {
+      // The live row has no supported default specification for this ratio.
+      return false
+    }
+  })
+  return specified ? null : 'the row has no supported 16:9 or 9:16 image specification'
+}
+
+/**
+ * Split the live catalogue by the deployment policy, naming why each left-out row is left out.
+ * @param value - Live image catalogue from the provider.
+ * @param allowedStandardIds - Existing exact catalogue row IDs.
+ * @param allowedRoutes - Additional exact model and platform pairs with per-image pricing.
+ * @returns The permitted rows and every left-out row with the config fields that left it out.
+ * @throws {JubianError} When a restricted catalogue is not a list.
+ */
+export function filterImageCatalogue(value: unknown, allowedStandardIds: readonly number[] | undefined,
+  allowedRoutes: readonly ImageRouteIdentity[] | undefined): ImageCatalogueFilter {
+  if (allowedStandardIds === undefined && allowedRoutes === undefined) return { kept: value, excluded: [] }
+  if (!Array.isArray(value)) throw new JubianError('CONTRACT_CHANGED', 'Unreadable image catalogue')
+  const configured: ImageCataloguePolicyField[] = [
+    ...allowedStandardIds === undefined ? [] : ['imageAllowedStandardIds' as const],
+    ...allowedRoutes === undefined ? [] : ['imageAllowedRoutes' as const],
+  ]
+  const unlisted = allowedRoutes === undefined ? 'the row id is not listed in imageAllowedStandardIds'
+    : allowedStandardIds === undefined ? 'the model and platform pair is not listed in imageAllowedRoutes'
+      : 'neither the row id nor the model and platform pair is listed'
+  const kept: unknown[] = []
+  const excluded: ExcludedImageRow[] = []
+  for (const item of value as unknown[]) {
+    const row = item !== null && typeof item === 'object' ? item as Record<string, unknown> : undefined
+    const leaveOut = (excludedBy: ImageCataloguePolicyField[], reason: string): void => {
+      const id = row?.id ?? row?.standardId
+      excluded.push({ standard_id: typeof id === 'number' || typeof id === 'string' ? id : null,
+        model_id: typeof row?.modelId === 'string' ? row.modelId : null,
+        platform_id: typeof row?.platformId === 'string' ? row.platformId : null,
+        excluded_by: excludedBy, reason })
+    }
+    if (row === undefined) {
+      leaveOut(configured, 'the catalogue entry is not a readable row')
+      continue
+    }
+    if (allowedStandardIds?.includes(Number(row.id))) {
+      kept.push(item)
+      continue
+    }
+    if (allowedRoutes?.some(route => route.modelId === row.modelId && route.platformId === row.platformId) !== true) {
+      leaveOut(configured, unlisted)
+      continue
+    }
+    const defect = routeRowDefect(row)
+    if (defect === null) kept.push(item)
+    else leaveOut(['imageAllowedRoutes'], `listed in imageAllowedRoutes, but ${defect}`)
+  }
+  return { kept, excluded }
+}
+
 /**
  * Apply the same deployment policy to image discovery, display and submission.
  * @param value - Live image catalogue from the provider.
@@ -135,25 +235,7 @@ Pick<ImageRouteRow, 'price_check' | 'price_check_reason'> {
  */
 export function allowedImageCatalogue(value: unknown, allowedStandardIds: readonly number[] | undefined,
   allowedRoutes: readonly ImageRouteIdentity[] | undefined): unknown {
-  if (allowedStandardIds === undefined && allowedRoutes === undefined) return value
-  if (!Array.isArray(value)) throw new JubianError('CONTRACT_CHANGED', 'Unreadable image catalogue')
-  return value.filter((item: unknown) => {
-    if (!item || typeof item !== 'object') return false
-    const row = item as Record<string, unknown>
-    if (allowedStandardIds?.includes(Number(row.id))) return true
-    const id = typeof row.id === 'string' && /^[1-9][0-9]*$/.test(row.id) ? Number(row.id) : row.id
-    if (!(allowedRoutes?.some(route => route.modelId === row.modelId && route.platformId === row.platformId) === true
-      && typeof id === 'number' && Number.isSafeInteger(id) && id > 0 && typeof row.unitPrice === 'number'
-      && Number.isFinite(row.unitPrice) && row.unitPrice >= 0.01 && isFixedImagePriceUnit(row.unit))) return false
-    return (['16:9', '9:16'] as const).some((ratio) => {
-      try {
-        return resolveImageModel([row], { standardId: id }, ratio).modelGenerationTypeId !== null
-      } catch (_error) {
-        // The live row has no supported default specification for this ratio.
-        return false
-      }
-    })
-  })
+  return filterImageCatalogue(value, allowedStandardIds, allowedRoutes).kept
 }
 
 /**

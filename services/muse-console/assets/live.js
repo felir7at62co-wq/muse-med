@@ -226,5 +226,7 @@
   if(!stream&&!polling)connect();
   schedule();
  });
+ // A page script that just wrote something names the topic, so its own regions are read without waiting for the stream.
+ document.addEventListener('muse:changed',event=>{if(typeof event.detail==='string')changed(event.detail);});
  connect();
 })();

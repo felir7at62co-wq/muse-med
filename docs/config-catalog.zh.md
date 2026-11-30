@@ -3029,7 +3029,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:74`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:75`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3119,6 +3119,13 @@ export interface Config {
    * `<job_id>/<n>.<ext>` when the call names no `dir`.
    */
   readonly generationDirectory: string
+  /**
+   * With `generationTools`, also register the asset card (`muse_asset_card`, `muse_asset_generate`) and its routes when the Host
+   * has a connection and stored Sessions.
+   */
+  readonly assetCard: boolean
+  /** How long the asset card follows a submitted image before it shows the image as not made. */
+  readonly assetCardFollowMs: number
   /** Largest generated output one save downloads. */
   readonly generationMaxDownloadBytes: number
   /** Deadline for downloading one generated output. */
@@ -5865,9 +5872,15 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
 
 /** The composition fields the paid image route reads. */
 export interface ImageRouteConfig {
-  /** Exact image catalogue rows this deployment exposes and permits. With both policy fields absent, tools keep the full catalogue. */
+  /**
+   * Exact image catalogue rows this deployment exposes and permits. With both policy fields absent, tools keep the full catalogue.
+   * Read once when Muse starts: restart Muse after changing it.
+   */
   imageAllowedStandardIds?: number[]
-  /** Additional model and platform pairs with a per-image price and a supported landscape or portrait specification. */
+  /**
+   * Additional model and platform pairs with a per-image price and a supported landscape or portrait specification.
+   * Read once when Muse starts: restart Muse after changing it.
+   */
   imageAllowedRoutes?: ImageRouteIdentity[]
   /**
    * Which `platformId` of the `taskType=2` catalogue `image_generate` buys from,

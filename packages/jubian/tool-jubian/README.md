@@ -93,6 +93,8 @@ If a package exceeds a known model limit, the model uses `jubian_video_model dur
 
 `imageAllowedStandardIds` restricts the image catalogue, Settings options and single/batch image executors to exact live catalogue row IDs. Muse uses `[76, 66, 86]`: the two `gpt-image-2` channels and `gpt-image-2.5-sunburst-c`. An excluded row fails preflight before a paid request; a recorded original key remains reconcilable. Omitting the restriction retains the full catalogue for existing deployments.
 
+A restricted `jubian_catalog` image read (`models`, `task_type=2`) also returns `excluded_models`, one entry per left-out row with its `excluded_by` config fields and `reason`, and an `excluded_note`. A submission that selects only left-out rows is refused with the same detail before any paid request. `imageAllowedStandardIds` and `imageAllowedRoutes` are read when Muse starts, so a change takes effect after Muse restarts.
+
 ### Minimal configuration
 
 ```yaml

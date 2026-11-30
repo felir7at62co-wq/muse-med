@@ -6,6 +6,8 @@ import {createHmac,createHash,timingSafeEqual} from 'node:crypto';
 
 /** Largest form body accepted, in bytes. */
 export const MAX_FORM_BYTES=16_384;
+/** Largest body of the feedback input box's form: three 2 MiB attachments in base64, percent-encoded, plus the text. */
+export const MAX_FEEDBACK_FORM_BYTES=12*1024*1024;
 /** Largest body of the form that saves one episode edited on the web; percent-encoded, a Chinese character takes nine bytes. */
 export const MAX_EDIT_FORM_BYTES=2*1024*1024;
 

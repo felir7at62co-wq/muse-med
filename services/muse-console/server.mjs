@@ -10,7 +10,7 @@
 import {createServer} from 'node:http';
 import {pathToFileURL} from 'node:url';
 import {realpathSync,readFileSync} from 'node:fs';
-import {createHash} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {loadConfig} from './config.mjs';
 import {createGatewayReader} from './gateway.mjs';
 import {loadPrices} from './prices.mjs';
@@ -23,7 +23,7 @@ import {recordsCsv,jobsCsv} from './answers.mjs';
 import {openState,formSecret,recordChange,transaction} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {scopeOf,manages,canSee,setLeadDepartment,sharesDepartment} from './access.mjs';
-import {formToken,readForm,MAX_EDIT_FORM_BYTES} from './forms.mjs';
+import {formToken,readForm,MAX_EDIT_FORM_BYTES,MAX_FEEDBACK_FORM_BYTES} from './forms.mjs';
 import {quotaSchema,setQuota,setDepartmentQuota,setGroupQuota,groupQuotas,quotasOf} from './quota.mjs';
 import {currentPeople,writeViewers,quotaTick,fileAge,syncFolders,monthQuotas} from './cycle.mjs';
 import {usageData,personData,recordsData,quotaData,callsData,routeHealth,quotaStatus} from './pagedata.mjs';
@@ -32,6 +32,7 @@ import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,read
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
 import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource,dataViewer} from './sources.mjs';
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
+import {composeFeedback,fromMuse,maskedNote,FEEDBACK_REFUSALS} from './feedback-intake.mjs';
 import {dataBoardBody,reserveBody,dataSettingsBody,topicsBody,stationDownBody} from './pages/data.mjs';
 import {accountsBody} from './pages/accounts.mjs';
 import {peopleSchema,overridesOf,withManagers,peopleLog} from './people.mjs';
@@ -65,7 +66,7 @@ const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS+FILTER_CSS+RELE
 const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
 // The script page's reader: the episode list follows the text (no other page needs a script).
 const READER_EPISODES=400,READER_CHARS=3_000_000;
-const READER=readFileSync(new URL('./assets/reader.js',import.meta.url));
+const READER=readFileSync(new URL('./assets/reader.js',import.meta.url)),COMPOSER=readFileSync(new URL('./assets/feedback.js',import.meta.url));
 // Live updates (live.mjs): the page script, addressed by its content hash so a release never runs an old copy.
 const LIVE=readFileSync(new URL('./assets/live.js',import.meta.url)),LIVE_VERSION=createHash('sha256').update(LIVE).digest('hex').slice(0,10);
 // The download page is its own document: it runs the page's scripts, still from this site only, and stays out of search.
@@ -233,7 +234,32 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const weekStart=ms=>{const day=new Date(ms+8*3_600_000);const back=(day.getUTCDay()+6)%7;return Date.UTC(day.getUTCFullYear(),day.getUTCMonth(),day.getUTCDate()-back)-8*3_600_000;};
   const weeks=[];for(let index=5;index>=0;index--){const start=weekStart(ctx.now)-index*7*86_400_000;weeks.push({start,label:new Date(start+8*3_600_000).toISOString().slice(5,10).replace('-','/'),bug:0,suggestion:0});}
   for(const item of items){const at=Date.parse(item.createdAt),week=weeks.find(entry=>at>=entry.start&&at<entry.start+7*86_400_000);if(week&&(item.category==='bug'||item.category==='suggestion'))week[item.category]++;}
-  return {filter,counts,items:shown.slice(0,60),selected,weeks};
+  const mark=item=>item&&{...item,muse:fromMuse(item),masked:maskedNote(item)!==null};
+  return {filter,counts,items:shown.slice(0,60).map(mark),selected:mark(selected),weeks,logo:base+'/assets/muse-logo.png',draft:randomBytes(12).toString('hex'),
+   attachmentHref:sources.feedback.attachmentPath,notice:FEEDBACK_REFUSALS[params.get('e')]??null};
+ }
+ // A change to the feedback box made through the console: every viewer's copy is read again and open pages hear of it.
+ function feedbackChanged(owner){feedbackLists.clear();fragments.clear();live.publish('feedback',typeof owner==='string'&&owner?owner:null);}
+ // One person writes an entry from the box at the bottom of the feedback page. The page script sends JSON-wanting
+ // requests and gets `{id}` or `{error,message}`; a page without the script is sent back to the list.
+ async function feedbackNew(req,res,ctx){
+  const wantsJson=String(req.headers.accept??'').includes('application/json');
+  const answer=(code,body)=>wantsJson?send(res,code,JSON.stringify(body),'application/json; charset=utf-8',{'cache-control':'no-store'}):redirect(res,base+'/feedback'+(body.id?'?id='+body.id:'?e='+body.error));
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin,max:MAX_FEEDBACK_FORM_BYTES});
+  const files=[0,1,2].filter(index=>form.has('file'+index)).map(index=>({name:form.get('name'+index)??'',data:form.get('file'+index)??''}));
+  let composed;
+  try{composed=composeFeedback({text:form.get('text')??'',category:form.get('category')??'',files,requestId:form.get('rid')??''});}
+  catch(error){if(error?.status!==400)throw error;answer(400,{error:error.code,message:FEEDBACK_REFUSALS[error.code]});return;}
+  let item;
+  try{item=await sources.feedback.create(ctx.viewer.session,composed.request,{origin:config.publicOrigin});}
+  catch(error){
+   if(error?.name!=='SourceError')throw error;
+   const code={409:'feedback_taken',413:'feedback_file_size',429:'feedback_busy',507:'feedback_full'}[error.upstream]??(error.code==='signin'?'feedback_signin':'feedback_failed');
+   answer(error.upstream===429?429:error.upstream===409?409:502,{error:code,message:FEEDBACK_REFUSALS[code]});return;
+  }
+  recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'feedback-new',subject:item.id,after:{category:composed.request.category,attachments:composed.request.attachments.length,masked:composed.masked}});
+  feedbackChanged(item.ownerId??ctx.me.id);
+  answer(201,{id:item.id});
  }
 
  // The library's copy of each drama (剧壳 official first, then 剧变's, then a transcription; an adaptation made from a drama is
@@ -653,6 +679,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const script=/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/.exec(path);
   if(script){await scriptPost(req,res,ctx,script);return;}
   if(path==='/quota/members'){await membersPost(req,res,ctx);return;}
+  if(path==='/feedback/new'&&sources.feedback){await feedbackNew(req,res,ctx);return;}
   if(path==='/admin/people'||path==='/admin/people/undo'){await accountsPost(req,res,ctx,path);return;}
   // Everyone keeps their own connector tokens; every other form is for the owner and full administrators.
   const own=sources.connectors&&(path==='/connectors/token'||path==='/connectors/delete');
@@ -698,8 +725,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   }catch(error){if(!stationDown(res,ctx,error))throw error;return;}
   if(path==='/feedback/update'&&sources.feedback){
    const id=form.get('id')??'',value={status:form.get('status')||undefined,reply:form.get('reply')??undefined,revision:Number(form.get('revision'))};
-   await sources.feedback.update(ctx.viewer.session,id,value,{origin:config.publicOrigin});
-   feedbackLists.delete(viewerKey(ctx.viewer.session));
+   const updated=await sources.feedback.update(ctx.viewer.session,id,value,{origin:config.publicOrigin});
+   feedbackChanged(updated?.ownerId);
    recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'feedback',subject:id,after:{status:value.status??null,replied:!!value.reply}});
    redirect(res,base+'/feedback?id='+encodeURIComponent(id));return;
   }
@@ -713,6 +740,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    // The formal Muse spider, a byte copy of apps/web/public/muse-med-logo.png; public, so the sign-in page can show it too.
    if(url.pathname===base+'/assets/muse-logo.png'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'image/png','cache-control':'public, max-age=86400'});res.end(LOGO);return;}
    if(url.pathname===base+'/assets/reader.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(READER);return;}
+   if(url.pathname===base+'/assets/feedback.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(COMPOSER);return;}
    if(url.pathname===base+'/assets/live.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===LIVE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(LIVE);return;}
    if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:''}));return;}
    if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,deps,headers:HEADERS});return;}
@@ -842,7 +870,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const data=callsData(ctx,params);
     page(res,ctx,{active:'connectors',title:'连接器记录',body:callsBody({base,...data,nameOf:ctx.names.nameOf})});return;
    }
-   if(path==='/feedback'&&sources.feedback){page(res,ctx,{active:'feedback',title:'意见箱',body:feedbackBody({base,...await feedbackPage(ctx,params),csrf,canManage:manages(ctx.scope)})});return;}
+   if(path==='/feedback'&&sources.feedback){
+    const body=feedbackBody({base,...await feedbackPage(ctx,params),csrf,canManage:manages(ctx.scope)});
+    if(params.has('part')){answerParts(res,ctx,url,()=>body);return;}
+    page(res,ctx,{active:'feedback',title:'意见箱',body});return;
+   }
    if(path==='/data'&&sources.data)try{
     const view=params.get('view'),admin=manages(ctx.scope);
     if(view==='reserve'){

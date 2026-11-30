@@ -15,7 +15,7 @@ import {dayStart} from './export.mjs';
  * that account (a change without one reaches the owner and full administrators only), `managers` topics reach the
  * owner and full administrators, `everyone` topics everyone signed in.
  */
-export const TOPICS=Object.freeze({requests:'account',generations:'account',quota:'account',org:'managers',scripts:'everyone',tasks:'everyone',jubian:'everyone',releases:'account'});
+export const TOPICS=Object.freeze({requests:'account',generations:'account',quota:'account',org:'managers',scripts:'everyone',tasks:'everyone',jubian:'everyone',releases:'account',feedback:'account'});
 // Items named in one event at most; a burst touching more items says only the topic.
 const MAX_IDS=20;
 // Items one topic gathers between two sends; more in one window are dropped, the topic itself is still sent.
@@ -220,11 +220,11 @@ export function regionsOf(html,names){
 /**
  * A small cache of computed fragments, so many open pages of one scope share one computation for a few seconds.
  * @param {{ttlMs?:number,max?:number,now?:()=>number}} [options] Lifetime, size and clock.
- * @returns {{get(key:string,compute:()=>string):string}} Cache.
+ * @returns {{get(key:string,compute:()=>string):string,clear():void}} Cache; `clear` drops every fragment after a write the next read must show.
  */
 export function createFragmentCache({ttlMs=4000,max=200,now=Date.now}={}){
  const items=new Map();
- return {get(key,compute){
+ return {clear(){items.clear();},get(key,compute){
   const hit=items.get(key),at=now();
   if(hit&&at-hit.at<ttlMs)return hit.value;
   const value=compute();

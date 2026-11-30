@@ -23,6 +23,7 @@ import { MuseMediaImporter } from './media-import.ts'
 import { mountMuseMediaTools } from './media-tools.ts'
 import { MuseGenerationClient } from './generation.ts'
 import { mountMuseGenerationTools, MuseGenerationUploads } from './generation-tools.ts'
+import { mountMuseAssetCard } from './asset-card.ts'
 import { MuseVideoBatches } from './video-batch.ts'
 import { mountMuseVideoTools, tellInterruptedVideoBatches, videoBatchNotifier } from './video-tools.ts'
 import { MuseDouyinStationClient } from './douyin-station.ts'
@@ -157,6 +158,13 @@ export interface Config {
    * `<job_id>/<n>.<ext>` when the call names no `dir`.
    */
   readonly generationDirectory: string
+  /**
+   * With `generationTools`, also register the asset card (`muse_asset_card`, `muse_asset_generate`) and its routes when the Host
+   * has a connection and stored Sessions.
+   */
+  readonly assetCard: boolean
+  /** How long the asset card follows a submitted image before it shows the image as not made. */
+  readonly assetCardFollowMs: number
   /** Largest generated output one save downloads. */
   readonly generationMaxDownloadBytes: number
   /** Deadline for downloading one generated output. */
@@ -334,6 +342,8 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   generationMaxItems: Schema.number().step(1).min(1).max(100).default(24),
   generationConcurrency: Schema.number().step(1).min(1).max(8).default(3),
   generationDirectory: Schema.string().pattern(/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/u).default('source/media/generated'),
+  assetCard: Schema.boolean().default(true),
+  assetCardFollowMs: Schema.number().step(1).min(60_000).max(86_400_000).default(1_800_000),
   generationMaxDownloadBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(2_147_483_648),
   generationDownloadTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
   videoBatchMaxEpisodes: Schema.number().step(1).min(1).max(1_000).default(100),
@@ -489,7 +499,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (ctx.get('sandbox') !== undefined) generationDependencies.push('sandbox')
     try {
       await ctx.inject(generationDependencies, (scope) => {
-        const save = mountMuseGenerationTools(scope, client, uploads, { imageModel: config.generationImageModel,
+        const generated = mountMuseGenerationTools(scope, client, uploads, { imageModel: config.generationImageModel,
           imageWaitMs: config.generationImageWaitMs, pollMs: config.generationPollMs,
           maxItems: config.generationMaxItems, concurrency: config.generationConcurrency,
           directory: config.generationDirectory, maxDownloadBytes: config.generationMaxDownloadBytes,
@@ -497,7 +507,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           commandTimeoutMs: config.mediaVerifyTimeoutMs, graceMs: config.mediaCommandGraceMs,
           maxOutputBytes: config.mediaCommandMaxOutputBytes, videoGeneration: batches !== undefined })
         if (batches !== undefined) {
-          mountMuseVideoTools(scope, batches, { maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots }, save)
+          mountMuseVideoTools(scope, batches, { maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots },
+            generated.save)
+        }
+        // The asset card serves its pictures and the person's choice of version through routes of the connection.
+        if (config.assetCard) {
+          scope.inject(['connection', 'sessionPersistence'], (cards) => {
+            mountMuseAssetCard(cards, generated.images, { pollMs: config.generationPollMs, followMs: config.assetCardFollowMs })
+          })
         }
       }).await()
     } catch (error) {

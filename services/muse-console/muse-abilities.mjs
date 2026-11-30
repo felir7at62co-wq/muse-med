@@ -67,6 +67,7 @@ export const ROUTES={
  '/download':{never:'下载页是给人点的网页：安装包本来就公开，Muse 要指路时直接给网址。'},
  '/feedback':{ability:'feedback.list'},
  '/feedback/update':{ability:'feedback.handle'},
+ '/feedback/new':{never:'这是人在意见箱页底部写意见的输入框；Muse 提意见用桌面的 muse_feedback_submit，进的是同一个意见箱。'},
  '/data':{ability:'data.boards'},
  '/data/settings':{ability:'data.settings'},
  '/data/collect':{ability:'data.collect'},
