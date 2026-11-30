@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState } from 'react-native'
-import type { RpcClient } from '../../../link/src/index.ts'
+// Muse: the link may be the gateway client as well as DS Bot's relay client.
+import type { LinkClient as RpcClient } from '../connection.ts'
 import { callBot, callBotState, openLink, type TeamState } from '../connection.ts'
 import { ensureUnlock } from './gate'
 import { createNoticeCursor, type NoticeCursorAnswer } from './notices.ts'

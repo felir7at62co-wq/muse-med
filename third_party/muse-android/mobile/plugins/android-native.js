@@ -2,7 +2,7 @@
 // updater with streaming SHA-256 verification and FileProvider handoff, plus
 // native notification channels, Foreground Service, JobScheduler sync, and
 // UnifiedPush v2 connector) without affecting iOS or Web builds.
-const { copyFileSync, mkdirSync } = require('node:fs')
+const { copyFileSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { withAndroidManifest, withDangerousMod, withMainApplication } = require('expo/config-plugins')
 
@@ -158,8 +158,11 @@ function withAndroidNativeFiles(config) {
     mkdirSync(kotlinDest, { recursive: true })
     mkdirSync(xmlDest, { recursive: true })
     mkdirSync(drawableDest, { recursive: true })
+    // Muse: the app's own package (android.package) owns MainActivity, R and BuildConfig, not upstream's.
+    const appPackage = mod.android?.package ?? 'io.github.fei2411.dsbot'
     for (const file of KOTLIN_FILES) {
-      copyFileSync(join(srcDir, file), join(kotlinDest, file))
+      const source = readFileSync(join(srcDir, file), 'utf8')
+      writeFileSync(join(kotlinDest, file), source.replace(/\bimport io\.github\.fei2411\.dsbot\.(MainActivity|R|BuildConfig)\b/gu, `import ${appPackage}.$1`))
     }
     copyFileSync(join(srcDir, 'dsbot_update_paths.xml'), join(xmlDest, 'dsbot_update_paths.xml'))
     copyFileSync(join(srcDir, 'ic_dsbot_notification.xml'), join(drawableDest, 'ic_dsbot_notification.xml'))

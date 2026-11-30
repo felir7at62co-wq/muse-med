@@ -7,15 +7,12 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { DefaultTheme, NavigationContainer, type NavigationState } from '@react-navigation/native'
 import { setLang } from './src/ui/i18n.ts'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
-import { listComputers, loadComputer, loadIdentityWithMeta, onPrefsChange, readPrefs, setActiveComputer, type PhoneIdentity, type SavedComputer } from './src/store.ts'
+import { listComputers, loadComputer, loadIdentityWithMeta, onPrefsChange, readPrefs, rememberComputer, setActiveComputer, type PhoneIdentity, type SavedComputer } from './src/store.ts'
 import { ComputersCtx, type ComputerActions } from './src/nav/computers.ts'
-import { startAppUpdateMonitor } from './src/team/app-update-store.ts'
 import { currentAppVersion } from './src/team/app-version.ts'
-import { checkMobileReleaseNotes, openMobileReleaseNotes, seedFreshInstallReleaseNotes } from './src/team/release-notes.ts'
-import { ReleaseNotesModal } from './src/ui/ReleaseNotesModal.tsx'
+import { seedFreshInstallReleaseNotes } from './src/team/release-notes.ts'
 import { stopHeadlessKeepalive } from './src/team/background-task.ts'
 import { errorText } from './src/team/link.ts'
-import { applyBackgroundDeliveryPrefs } from './src/team/notification-bridge.ts'
 import { parseOpenChatUrl, type OpenChatLink } from './src/team/notifications.ts'
 import { setNativeUiState } from './src/team/notifications-native'
 import { loadSeen } from './src/team/seen.ts'
@@ -23,7 +20,9 @@ import { DEMO, DemoProvider, TeamProvider, useTeam } from './src/team/context.ts
 import { ErrorBoundary } from './src/ui/error-boundary.tsx'
 import { avatarClock, noteInput } from './src/ui/avatar/host.ts'
 import { palette, ThemeContext, useTheme } from './src/ui/tokens.ts'
-import { Pair } from './src/screens/Pair.tsx'
+// Muse: Feishu sign-in and 「我的电脑」 in place of DS Bot's pairing page.
+import { MuseSignIn } from './src/screens/MuseSignIn.tsx'
+import { onSignedOut } from './src/muse/session.ts'
 import ShellB from './src/nav/ShellB.tsx'
 import { BrowserSession } from './src/team/BrowserSession'
 
@@ -92,7 +91,6 @@ function ThemedShell({ lang, openLink, onOpenLinkHandled }: { lang?: string; ope
       <NavigationContainer key={lang} theme={navTheme} initialState={navState.current} onStateChange={state => { navState.current = state }}>
         <ErrorBoundary>
           <ShellB openLink={openLink} onOpenLinkHandled={onOpenLinkHandled} />
-          <ReleaseNotesModal host="auto" />
         </ErrorBoundary>
       </NavigationContainer>
     </ThemeContext.Provider>
@@ -117,7 +115,6 @@ function Boot({ lang }: { lang?: string }) {
   const [offer, setOffer] = useState<string | null>(null)
   const [openLink, setOpenLink] = useState<OpenChatLink | null>(null)
   const [seenReady, setSeenReady] = useState(false)
-  const releaseNotesCheckedRef = useRef(false)
   const uiReadyRef = useRef<Promise<unknown>>(Promise.resolve())
 
   useEffect(() => {
@@ -130,7 +127,7 @@ function Boot({ lang }: { lang?: string }) {
       uiReadyRef.current = syncUiState(AppState.currentState)
       appSub = AppState.addEventListener('change', next => { void syncUiState(next) })
     }
-    const stopUpdater = startAppUpdateMonitor()
+    // Muse: the first version checks for updates from Muse's download page later (stage 4), not DS Bot's releases.
     const applyDeepLink = async (url?: string | null) => {
       if (!url) return false
       if (url.startsWith('dsbot://pair')) {
@@ -197,42 +194,22 @@ function Boot({ lang }: { lang?: string }) {
 
     return () => {
       active = false
-      stopUpdater()
       appSub?.remove()
       urlSub?.remove()
       if (Platform.OS === 'android') void setNativeUiState(false, false)
     }
   }, [])
 
-  const shellMounted = !DEMO && identity !== null && hadExistingIdentity !== null && computer !== null && computer !== undefined && !adding && lang !== undefined && seenReady
-  useEffect(() => {
-    if (!shellMounted || releaseNotesCheckedRef.current) return
-    releaseNotesCheckedRef.current = true
-    let active = true
-    void checkMobileReleaseNotes({
-      currentVersion: currentAppVersion(),
-      hadExistingIdentity,
-    }).then((result) => {
-      if (active && result.show) {
-        openMobileReleaseNotes({ mode: 'auto', current: result.current })
-      }
-    }).catch(() => {})
-    return () => { active = false }
-  }, [shellMounted, hadExistingIdentity])
-
-  useEffect(() => {
-    if (Platform.OS !== 'android') return
-    if (DEMO || computer !== undefined) {
-      void uiReadyRef.current.then(() => applyBackgroundDeliveryPrefs(computer?.name))
-    }
-  }, [computer])
+  // Muse: no DS Bot release notes, and no background delivery in the first version (owner 11-30: notifications come with the second).
+  // The gateway refused the session: back to the sign-in page.
+  useEffect(() => onSignedOut(() => { setAdding(false); setComputer(null) }), [])
 
   const actions = useMemo<ComputerActions>(() => ({
     add: () => setAdding(true),
     switchTo: id => void setActiveComputer(id).then(loadComputer).then(next => setComputer(next ?? null)),
     reload: () => void loadComputer().then(next => setComputer(next ?? null)),
   }), [])
-  const paired = useCallback((next: SavedComputer) => { setAdding(false); setOffer(null); setComputer(next) }, [])
+  const paired = useCallback((next: SavedComputer) => { void rememberComputer(next).then(stored => { setAdding(false); setOffer(null); setComputer(stored) }) }, [])
   const clearOpenLink = useCallback(() => setOpenLink(null), [])
 
   if (DEMO && lang !== undefined && seenReady) {
@@ -240,7 +217,7 @@ function Boot({ lang }: { lang?: string }) {
   }
   if (bootError !== null) return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: p.main }}><Text style={{ color: p.danger }}>{bootError}</Text></View>
   if (identity === null || computer === undefined || lang === undefined || !seenReady) return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: p.main }}><ActivityIndicator color={p.accent} /></View>
-  if (computer === null || adding) return <ThemeProvider><Pair identity={identity} offer={offer} onPaired={paired} onCancel={computer !== null ? () => { setAdding(false); setOffer(null) } : undefined} /></ThemeProvider>
+  if (computer === null || adding) return <ThemeProvider><MuseSignIn autoPick={computer === null} onPicked={paired} onCancel={computer !== null ? () => { setAdding(false); setOffer(null) } : undefined} /></ThemeProvider>
   return <ComputersCtx.Provider value={actions}><Linked computer={computer} identity={identity} lang={lang} openLink={openLink} onOpenLinkHandled={clearOpenLink} /></ComputersCtx.Provider>
 }
 

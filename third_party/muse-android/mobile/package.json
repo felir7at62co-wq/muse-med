@@ -1,5 +1,5 @@
 {
-  "name": "dsbot-mobile",
+  "name": "muse-android",
   "version": "0.1.0",
   "main": "index.ts",
   "dependencies": {
@@ -45,8 +45,9 @@
     "ios": "expo run:ios",
     "android": "expo run:android",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/team/*.test.ts src/nav/*.test.ts src/screens/chat/*.test.ts src/ui/*.test.ts src/ui/avatar/*.test.ts plugins/*.test.js",
-    "ios:archive": "sh scripts/ios-archive.sh"
+    "test": "node --test src/muse/*.test.ts src/team/*.test.ts src/nav/*.test.ts src/screens/chat/*.test.ts src/ui/*.test.ts src/ui/avatar/*.test.ts plugins/*.test.js",
+    "ios:archive": "sh scripts/ios-archive.sh",
+    "sync:ds-bot": "node ../scripts/sync-ds-bot.mjs"
   },
   "private": true,
   "license": "Apache-2.0"

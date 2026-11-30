@@ -64,10 +64,11 @@ test('browser pairing links still undergo the existing pairing validation', () =
   assert.throws(() => parsePairingInput(`https://relay.test/web/#pair=${encodeURIComponent(changed.href)}`), { message: 'This is not a DS Bot pairing code.' })
 })
 
+// Muse: the app names the product Muse wherever DS Bot's copy says DS Bot (ui/i18n.ts).
 test('invalid pairing input has friendly English and Chinese copy', context => {
   const previous = getLang()
   context.after(() => setLang(previous))
-  for (const [lang, expected] of [['en', 'This is not a DS Bot pairing code.'], ['zh', '这不是 DS Bot 配对码。']] as const) {
+  for (const [lang, expected] of [['en', 'This is not a Muse pairing code.'], ['zh', '这不是 Muse 配对码。']] as const) {
     setLang(lang)
     assert.throws(() => parsePairingInput('invalid pasted text'), error => error instanceof Error && t(error.message) === expected)
   }

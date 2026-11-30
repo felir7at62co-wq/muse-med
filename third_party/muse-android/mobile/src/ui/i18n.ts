@@ -336,6 +336,9 @@ let langOverride: 'system' | 'zh' | 'en' = 'system'
 export function setLang(lang: 'system' | 'zh' | 'en'): void { langOverride = lang }
 export function getLang(): 'system' | 'zh' | 'en' { return langOverride }
 
+// Muse: people know the product as Muse; DS Bot is the engine inside it.
+const product = (text: string) => text.replaceAll('DS Bot', 'Muse')
+
 export function t(key: string, params?: Record<string, string | number>): string {
   let text = key
   const zh = isZh()
@@ -344,7 +347,7 @@ export function t(key: string, params?: Record<string, string | number>): string
     else if (Object.hasOwn(ZH, key)) text = ZH[key]
     else if (Object.hasOwn(MOBILE_ZH, key)) text = MOBILE_ZH[key]
   }
-  text = fill(text, params)
+  text = product(fill(text, params))
   return zh ? autospaced(text) : text
 }
 

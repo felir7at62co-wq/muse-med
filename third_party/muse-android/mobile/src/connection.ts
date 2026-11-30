@@ -1,6 +1,8 @@
 import { Platform } from 'react-native'
 import { phoneName } from './phone-name.ts'
 import { RelayTransport, RpcClient, SecureTransport } from '../../link/src/index.ts'
+import { GatewayClient, type LinkClient } from './muse/gateway-client.ts'
+import { isGatewayComputer } from './muse/devices.ts'
 import type { PhoneIdentity, SavedComputer } from './store.ts'
 import type { ConnectorsView } from './team/connectors.ts'
 import type { LearningProposal } from './screens/chat/learning.ts'
@@ -220,8 +222,16 @@ export interface MailRequest {
   status?: string
 }
 
+export type { LinkClient }
+
 /** Opens the encrypted link to the computer. The pairing code goes only with the first connection. */
-export async function openLink(computer: SavedComputer, identity: PhoneIdentity, pairingCode?: string): Promise<RpcClient> {
+export async function openLink(computer: SavedComputer, identity: PhoneIdentity, pairingCode?: string): Promise<LinkClient> {
+  // Muse: a computer from the gateway's 「我的电脑」 is reached through the Muse gateway.
+  if (isGatewayComputer(computer)) {
+    const gateway = new GatewayClient(computer.hostDeviceId, computer.server)
+    await gateway.connect()
+    return gateway
+  }
   let validServer = false
   try {
     const parsed = new URL(computer.server)
@@ -247,7 +257,7 @@ export async function openLink(computer: SavedComputer, identity: PhoneIdentity,
 }
 
 /** Calls one DS Bot endpoint on the computer, the same one its window calls. */
-export async function callBot<T>(client: RpcClient, endpoint: string, payload: unknown = {}, signal?: AbortSignal): Promise<T> {
+export async function callBot<T>(client: LinkClient, endpoint: string, payload: unknown = {}, signal?: AbortSignal): Promise<T> {
   const result = await client.rpc<BotResult<T>>('bot', { endpoint, payload }, { signal })
   if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code })
   return result.value
@@ -258,7 +268,7 @@ export async function callBot<T>(client: RpcClient, endpoint: string, payload: u
  * would take). A write that moved the team answers with the new state in the
  * same reply, so the phone needs no second round trip.
  */
-export async function callBotState<T>(client: RpcClient, endpoint: string, payload: unknown, state: unknown, signal?: AbortSignal): Promise<{ value: T; state?: TeamState }> {
+export async function callBotState<T>(client: LinkClient, endpoint: string, payload: unknown, state: unknown, signal?: AbortSignal): Promise<{ value: T; state?: TeamState }> {
   const result = await client.rpc<BotResult<T> & { state?: TeamState }>('bot', { endpoint, payload, state }, { signal })
   if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code })
   return { value: result.value, state: result.state }

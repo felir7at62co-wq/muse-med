@@ -1,51 +1,46 @@
 {
   "expo": {
-    "name": "DS Bot",
-    "slug": "dsbot",
+    "name": "Muse",
+    "slug": "muse",
     "web": {
       "bundler": "metro",
       "output": "single",
-      "name": "DS Bot",
-      "shortName": "DS Bot",
+      "name": "Muse",
+      "shortName": "Muse",
       "themeColor": "#fcfcfc",
-      "favicon": "./assets/icon.png"
+      "favicon": "./assets/muse/icon.png"
     },
-    "experiments": { "baseUrl": "/web" },
+    "experiments": {
+      "baseUrl": "/web"
+    },
     "orientation": "default",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/muse/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "io.github.fei2411.dsbot",
       "infoPlist": {
-        "CFBundleLocalizations": ["en", "zh-Hans"],
+        "CFBundleLocalizations": [
+          "en",
+          "zh-Hans"
+        ],
         "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#eef1f7",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "backgroundColor": "#171616",
+        "foregroundImage": "./assets/muse/icon.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "io.github.fei2411.dsbot",
+      "package": "cn.aigcpipeline.muse",
       "permissions": [
         "android.permission.POST_NOTIFICATIONS"
       ]
     },
-    "scheme": "dsbot",
+    "scheme": "muse",
     "plugins": [
       "expo-secure-store",
-      [
-        "expo-camera",
-        {
-          "cameraPermission": "DS Bot uses the camera to scan the pairing code that your computer shows.",
-          "microphonePermission": false,
-          "recordAudioAndroid": false
-        }
-      ],
       "./plugins/android-release-signing.js",
       "./plugins/android-native.js",
       [

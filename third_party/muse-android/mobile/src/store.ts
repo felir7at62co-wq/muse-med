@@ -80,6 +80,21 @@ export async function addComputer(offer: PairingOffer): Promise<SavedComputer> {
   return computer
 }
 
+/**
+ * Muse: keeps a computer picked from the gateway's 「我的电脑」 in the list and makes it the active one.
+ * @param computer - The picked computer (muse/devices.ts savedComputerOf).
+ * @returns The stored computer.
+ */
+export async function rememberComputer(computer: SavedComputer): Promise<SavedComputer> {
+  const list = await listComputers()
+  const known = list.computers.find(item => item.hostDeviceId === computer.hostDeviceId)
+  const stored: StoredComputer = { server: computer.server, hostDeviceId: computer.hostDeviceId, hostKey: computer.hostKey, name: computer.name, addedAt: known?.addedAt ?? Date.now() }
+  list.computers = known === undefined ? [...list.computers, stored] : list.computers.map(item => item === known ? stored : item)
+  list.activeId = stored.hostDeviceId
+  await SecureStore.setItemAsync(COMPUTERS, JSON.stringify(list), LOCAL)
+  return stored
+}
+
 export async function setActiveComputer(hostDeviceId: string): Promise<void> {
   const list = await listComputers()
   list.activeId = hostDeviceId
