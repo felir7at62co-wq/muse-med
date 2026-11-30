@@ -600,6 +600,17 @@ describe('uploaded voice references', () => {
     expect(putCalls(provider)).toHaveLength(0)
   })
 
+  it('reminds about a registered asset named without a mention and stays free', async () => {
+    const provider: FakeProvider = { calls: [], tasks: [], subtasks: {}, storyboard: { ...STORYBOARD,
+      modelConfig: JSON.stringify({ ...MODEL_CONFIG, prompt: `${PROMPT} 镜头7：玉佩落地。` }) } }
+    const root = await project()
+    await writeFile(join(root, 'assets_manifest.json'), JSON.stringify({ items: [{ type: 'prop', name: '玉佩' }] }))
+    const result = await prepareVideoMethod(clientFor(provider), ledger, { storyboard_id: 916953, project_dir: root })
+    expect(result.asset_reference_review).toMatchObject({ status: 'review', unmentioned: [{ name: '玉佩', type: 'prop', found: '玉佩' }] })
+    expect(String(result.next)).toContain('asset_reference_review')
+    expect(putCalls(provider)).toHaveLength(0)
+  })
+
   it('flags dialogue without a voice reference before any paid request', async () => {
     const provider: FakeProvider = { calls: [], tasks: [], subtasks: {}, storyboard: { ...STORYBOARD,
       modelConfig: JSON.stringify({ ...MODEL_CONFIG, prompt: `${PROMPT} 台词：大辣：这名字还挺好。` }) } }

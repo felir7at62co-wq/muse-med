@@ -43,6 +43,7 @@ import type { CostEstimate, WriteBudgetReceipt } from './write.ts'
 import type { VideoModelOption } from './video-session-types.ts'
 import { atomicWriteJson } from './json-file.ts'
 import { assertSelectionReady, clearReselection } from './reselection.ts'
+import { reviewAssetReferences } from './asset-reference-review.ts'
 export { atomicWriteJson } from './json-file.ts'
 
 /** The provider's page cap for task and material listings. */
@@ -857,10 +858,13 @@ signal?: AbortSignal): Promise<Record<string, unknown>> {
       : { status: 'voice_reference_present_unverified',
         message: '本卡有音频参考，仍须逐角色核对实际说话人、引用身份及生成后的听感；存在参考不保证同音色。' }
     : { status: 'no_dialogue_detected', message: '未从本卡提示词识别到明确对白；如实际有对白，请人工核对。' }
+  const assetReferenceReview = await reviewAssetReferences(binding.project_root, String(modelConfig.prompt),
+    () => nativeEpisodeScope(preview.payload).episodeCount)
   return { ...preview, preview_path: destination, content_duration_ms: contentDurationMs,
     existing_video_sources: existingVideoSources,
     storyboard_duration_seconds: duration,
     voice_continuity_review: voiceContinuityReview,
+    asset_reference_review: assetReferenceReview,
     ...promptRiskReview([{ storyboard_id: storyboardId,
       card_name: typeof preview.payload.storyboardName === 'string' ? preview.payload.storyboardName : null,
       prompt: String(modelConfig.prompt) }], review),
@@ -870,6 +874,7 @@ signal?: AbortSignal): Promise<Record<string, unknown>> {
         ? 'unavailable' : 'saved_metadata', duration_verified: false })),
     next: (voiceContinuityReview.status === 'dialogue_without_voice_reference'
       ? '本卡有对白但没有声线参考；跨包角色请先核对首包声音并绑定后续包。' : '')
+      + (assetReferenceReview.status === 'review' ? '提交前先处理 asset_reference_review 列出的漏 @ 或非本集场景。' : '')
       + 'existing_video_sources 保留原卡历史成片；提取或复用时先采用已核实来源，查询未完成不等于没有成片。'
       + 'prepare 只写 preview：不 PUT、不创建任务、不收费。用户最新请求若为只预览或先看，到此展示结果，'
       + '不沿用此前制作授权进入付费提交，也不因缺素材额外生图。'
