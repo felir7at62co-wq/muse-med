@@ -78,6 +78,7 @@ a{color:inherit}:focus-visible{outline:2px solid var(--accent);outline-offset:-2
 .av{flex:none;width:28px;height:28px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:12px;font-weight:600}
 .av.sq{border-radius:9px;width:32px;height:32px}
 .main{flex:999 1 520px;min-width:0;padding:22px 32px 40px;display:flex;flex-direction:column;gap:16px}
+.embed .app{display:block}.embed .main{padding:14px 16px 24px;gap:14px}
 .head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:36px}
 h1{margin:0;font-size:20px;line-height:28px;font-weight:600}
 .tag{font-size:12px;line-height:16px;padding:1px 6px;border-radius:4px;background:var(--tag);color:var(--ink2);white-space:nowrap}
@@ -191,17 +192,17 @@ export const ICONS={
 
 /**
  * Wrap a page body in the console shell: role-dependent navigation, the viewer and the page.
- * @param {{active:string,viewer:{id?:string,name:string,role:string},nav:Array<Array<{id:string,href:string,label:string,count?:number,newTab?:boolean}>>,title:string,body:string,css?:string,logo?:string,banner?:string,script?:string|null}} page Page parts; `nav` is a list of groups separated by rules, and an item with `newTab` opens in a new tab; `logo` is the address of the Muse spider image, `script` the address of the live-update script, if any.
+ * @param {{active:string,viewer:{id?:string,name:string,role:string},nav:Array<Array<{id:string,href:string,label:string,count?:number,newTab?:boolean}>>,title:string,body:string,css?:string,logo?:string,banner?:string,script?:string|null,embed?:boolean}} page Page parts; `nav` is a list of groups separated by rules, and an item with `newTab` opens in a new tab; `logo` is the address of the Muse spider image, `script` the address of the live-update script, if any; `embed` drops the sidebar for a page shown inside a Muse card (嵌入版).
  * @returns {string} Complete HTML document.
  */
-export function layout({active,viewer,nav,title,body,css='',logo='/console/assets/muse-logo.png',banner='',script=null}){
+export function layout({active,viewer,nav,title,body,css='',logo='/console/assets/muse-logo.png',banner='',script=null,embed=false}){
  const link=item=>`<a href="${escape(item.href)}"${item.newTab?' target="_blank" rel="noopener"':''}${active===item.id?' aria-current="page"':''}>${icon(ICONS[item.id]??ICONS.records)}${escape(item.label)}${item.count?`<span class="cnt">${number(item.count)}</span>`:''}</a>`;
  const groups=nav.filter(group=>group.length).map(group=>group.map(link).join('')).join('<hr>');
  const roleLabel={owner:'主人',admin:'管理员',lead:'组长',member:''}[viewer.role]??'';
  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(title)} · Muse 管理台</title><style>${STYLE}${css}</style>${script?`<script src="${escape(script)}" defer></script>`:''}</head>
-<body><div class="app"><nav class="side" aria-label="管理台"><div class="brand"><img class="logo" src="${escape(logo)}" alt="" width="22" height="22"><span>Muse 管理台</span></div>
+<body${embed?' class="embed"':''}><div class="app">${embed?'':`<nav class="side" aria-label="管理台"><div class="brand"><img class="logo" src="${escape(logo)}" alt="" width="22" height="22"><span>Muse 管理台</span></div>
 <div class="nav">${groups}</div>
-<div class="foot"><span class="cap"><span class="av" style="background:${tint(viewer.id??viewer.name)}" aria-hidden="true">${escape(initial(viewer.name))}</span><b>${escape(viewer.name)}</b>${roleLabel?`<span class="tag">${roleLabel}</span>`:''}</span></div></nav>
+<div class="foot"><span class="cap"><span class="av" style="background:${tint(viewer.id??viewer.name)}" aria-hidden="true">${escape(initial(viewer.name))}</span><b>${escape(viewer.name)}</b>${roleLabel?`<span class="tag">${roleLabel}</span>`:''}</span></div></nav>`}
 <main class="main">${banner}${body}</main></div></body></html>`;
 }
 
