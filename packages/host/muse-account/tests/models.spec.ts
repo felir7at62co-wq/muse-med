@@ -696,6 +696,18 @@ it('excludes supplied GPT models while leaving custom adapters available', async
 })
 
 
+it('registers a configured provider/model pair as text-only whatever the catalog says, and leaves its siblings alone', async () => {
+  await login()
+  const provider = catalog.providers[0]!
+  models = new MuseModels(ctx, { baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 1000,
+    textOnlyModels: [{ providerId: provider.id, modelId: 'writer-abliterated' }, { providerId: 'other', modelId: 'writer' }],
+    fetcher: async () => Response.json({ providers: [{ ...provider, models: [{ ...provider.models[0], input: ['text', 'image'] },
+      { ...provider.models[0], id: 'writer-abliterated', input: ['text', 'image'] }] }] }) })
+  await models.refresh()
+  const listed = await ctx.llm.listModels(`muse-cloud-${provider.id}`)
+  expect(listed.map(model => [model.id, model.inputModalities])).toEqual([['writer', ['text', 'image']], ['writer-abliterated', ['text']]])
+})
+
 it.each(['same-model', 'changed-model', 'changed-provider', 'missing-replay'] as const)(
   'keeps reasoning separate from answer text during %s Muse history replay', async (history) => {
     const events = [

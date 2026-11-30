@@ -188,6 +188,7 @@ Host 自己报不出来的退出，例如系统因内存把它结束、收到信
 | `baseUrl` | 必填 | HTTPS 网关源地址；本机回环网关可使用 HTTP。 |
 | `excludedModelPrefixes` | `[]` | 账号供应模型需要排除的模型名称前缀，忽略大小写；比较前会移除可选的提供方路径。不影响自定义提供方。 |
 | `excludedModels` | `[]` | 从账号目录排除的精确 `{ providerId, modelId }` 组合；不影响其他提供方的同 ID 模型或个人适配器。 |
+| `textOnlyModels` | `[]` | 不论网关目录怎么写，都按只收文字登记的精确 `{ providerId, modelId }` 组合：看图的工具在第一帧之前就拒绝它们，备用线路切换也不会把带图请求转给它们。Muse 桌面列出了剧变的 `deepseek-v4.1-flash-abliterated`：目录写它收图片，实际一收图片就拒绝。 |
 | `excludedProviderIds` | `[]` | 从目录排除的精确账号提供方 ID，须符合网关的小写标识语法；不影响个人适配器。 |
 | `hiddenProviderIds` | `[]` | 保持注册且可解析、但从模型选择器和新选定的账号默认模型中隐藏的精确账号提供方 ID，`visibleModels` 指定的模型除外。已保存的默认模型、Session 或 Bot 若指向被隐藏提供方上的模型，仍保留该模型及其路线；客户端只列出模型 ID，所有账号路线统一以中性显示名 `Muse` 注册。ID 须符合网关的小写标识语法；不影响个人适配器。 |
 | `visibleModels` | `[]` | 隐藏的账号提供方中仍可选择的精确 `{ providerId, modelId }` 组合。已排除的提供方和模型仍被排除；不影响其他提供方和个人适配器。 |

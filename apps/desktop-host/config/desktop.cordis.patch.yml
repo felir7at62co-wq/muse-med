@@ -270,6 +270,11 @@
           consecutiveRetryLimits: { PROMPT_USAGE_SHORTFALL: 1, INVALID_TOOL_ARGUMENTS: 2 }
           backoff: { initialDelayMs: 2000, maxDelayMs: 60000 }
         remoteAccess: true
+        # 剧变's abliterated DeepSeek Flash was listed with image input but rejects every image (feedback 转写一整天, 11-30);
+        # video tools then refuse it before the first frame and name image-capable models instead of failing on a 400.
+        textOnlyModels:
+          - providerId: jubian
+            modelId: deepseek-v4.1-flash-abliterated
         # When a Bot fails, its newest 20 tool calls go to failure-traces/ in the Session folder (redacted, no message
         # text), the failure text names the last 5 calls, and each Session keeps 20 traces for at most 14 days. Every
         # 5 seconds the running tool calls and memory go to muse-account/exit-traces/, so an exit Muse cannot report

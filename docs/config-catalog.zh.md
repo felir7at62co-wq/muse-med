@@ -3049,6 +3049,16 @@ export interface Config {
     /** Exact model ID excluded only for the specified provider. */
     modelId: string
   }[]
+  /**
+   * Exact account provider/model pairs that read text only, whatever the gateway catalog states; image tools refuse them
+   * before their first frame and failover never moves an image request to them.
+   */
+  readonly textOnlyModels: {
+    /** Exact provider ID in the account gateway catalog. */
+    providerId: string
+    /** Exact model ID of that provider. */
+    modelId: string
+  }[]
   /** Exact provider IDs excluded from the account-supplied catalog; personal adapters are unaffected. */
   readonly excludedProviderIds: string[]
   /** Exact account provider IDs retained for saved Sessions but hidden from new model selections. */
@@ -6416,7 +6426,10 @@ export interface Config {
   requireCompleteReview: boolean
   /** Keep legacy sampling and additionally expose video_source_review for complete source checks. */
   sourceReviewCompanion: boolean
-  /** Maximum images per observation batch. */
+  /**
+   * Maximum images per observation batch; a batch never holds more images than one message may carry
+   * (`maxImagesPerMessage`), and a Session whose model asked to drop images gets smaller batches from then on.
+   */
   reviewBatchFrames: number
   /**
    * Omit recorded frame images after `observe` and other seen occurrences after a successful reply. The newest
