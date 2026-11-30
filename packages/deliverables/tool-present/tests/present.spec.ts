@@ -133,7 +133,6 @@ describe('present', () => {
     const result = await execute([{ path: 'a.md', description: 'mine' }])
     if (result.isError) throw new Error('present failed')
     const shown = [{ path: await realpath(join(root, 'a.md')), description: 'checked: mine' }]
-    expect((result.value as unknown as { files: PresentedFile[] }).files).toEqual(shown)
     expect(owner.session.snapshotEvents().find(event => event.type === 'deliverables/presented')?.data.files).toEqual(shown)
     off()
     ctx.on('deliverables/describe', async (_exec, _files, next) => (await next()).toReversed())

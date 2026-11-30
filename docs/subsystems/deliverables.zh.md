@@ -15,7 +15,7 @@
 interface PresentedFile {
   /** Original absolute path or path relative to the Session working directory. */
   path: string
-  /** Optional description supplied by the model. */
+  /** Optional description: the model's, unless a `deliverables/describe` listener replaced it. */
   description?: string
 }
 ```
@@ -137,7 +137,7 @@ interface WorkspaceChanges {
 
 ## 持久事件与提供的摘要
 
-`tool-present` 通过声明合并把 `deliverables/presented: { turn; callId; files: PresentedFile[] }` 加入 `SessionEventMap`，每次 `present` 的最终结果成功时追加一条。`workspace-changes` 合并 `workspace/changes: { turn }`，在顶层轮停止时追加；该事件宣告的摘要不在日志里，而是由 `workspaceChanges.summary(sessionId, seq)` 按事件序号返回，直到 Session 释放，因此 Host 重启后重新打开的对话，先前轮次没有改动文件卡片。`workspaceChanges.diff(sessionId, seq, index, signal)` 按同样的条件对比一个所列文件。同一轮后来的事件替代先前的，客户端只保留最新一条。生成的[持久化目录](../persistence-catalog.zh.md#deliverablespresented--log-only)记录了两处声明位置。两个事件都不会进入模型请求。
+`tool-present` 通过声明合并把 `deliverables/presented: { turn; callId; files: PresentedFile[] }` 加入 `SessionEventMap`，每次 `present` 的最终结果成功时追加一条。`workspace-changes` 合并 `workspace/changes: { turn }`，在顶层轮停止时追加；该事件宣告的摘要不在日志里，而是由 `workspaceChanges.summary(sessionId, seq)` 按事件序号返回，直到 Session 释放，因此 Host 重启后重新打开的对话，先前轮次没有改动文件卡片。`workspaceChanges.diff(sessionId, seq, index, signal)` 按同样的条件对比一个所列文件。同一轮后来的事件替代先前的，客户端只保留最新一条。生成的[持久化目录](../persistence-catalog.zh.md#deliverablespresented--log-only)记录了两处声明位置。两个事件都不会进入模型请求。核对交付文件的流程通过 `deliverables/describe` 瀑布设置每个文件显示的说明，`present` 在校验之后运行它；`deliverables/presented` 记录的就是返回的说明。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -181,6 +181,29 @@ Source: [`packages/deliverables/workspace-changes/src/types.ts`](../../packages/
 <a id="deliverables-events"></a>
 
 ### `deliverables/*` events
+
+<a id="deliverablesdescribe--waterfall"></a>
+
+#### `deliverables/describe` — waterfall
+
+Settle the description each file of one present call shows, after validation and before the call succeeds. A listener calls `next()`, then returns those files in the same order with any description replaced; the returned descriptions are what the tool result and the durable delivery record carry.
+
+```ts cordis-catalog
+/**
+ * Settle the description each file of one present call shows, after validation and before the call succeeds.
+ * A listener calls `next()`, then returns those files in the same order with any description replaced; the
+ * returned descriptions are what the tool result and the durable delivery record carry.
+ * @mode waterfall
+ * @param exec - The present call whose files these are.
+ * @param files - The call's files in order, with paths already resolved for display.
+ * @param next - Remaining listeners, ending in the files as the model described them.
+ */
+'deliverables/describe'(exec: ToolExecution, files: readonly PresentedFile[], next: () => Promise<readonly PresentedFile[]>): Promise<readonly PresentedFile[]>
+```
+
+Types: [ToolExecution](tools.zh.md)
+
+Source: [`packages/deliverables/tool-present/src/index.ts`](../../packages/deliverables/tool-present/src/index.ts)
 
 <a id="deliverablesvalidate--serial"></a>
 
