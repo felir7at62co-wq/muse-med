@@ -160,7 +160,7 @@ async function writePreviewInputs(root: string): Promise<void> {
   await writePlaceholder(join(root, 'source.srt'), '1\n00:00:01,000 --> 00:00:02,000\n原文\n')
 }
 
-it('prepares strict source-review projects through the Loader without leaking policy flags into public preview geometry', async () => {
+it('reports strict source-review inputs through the Loader and keeps policy flags out of preview geometry', async () => {
   const root = await tempProject()
   const ctx = new Context()
   const channel = stubChannel([
@@ -172,6 +172,7 @@ it('prepares strict source-review projects through the Loader without leaking po
   )
   try {
     await writePreviewInputs(root)
+    await writeFile(join(root, 'shots.json'), JSON.stringify({ shots: [{ shot: 1, package: 1, video: 'source.mp4' }] }))
     await writeFile(join(root, 'project_config.json'), JSON.stringify({ project_bible: {
       visual_medium: 'animation_3d', delivery: { width: 480, height: 854, fps: 24,
         min_bitrate_mbps: 8, max_effective_chars_per_shot: 80, require_source_review: true,
@@ -185,6 +186,12 @@ it('prepares strict source-review projects through the Loader without leaking po
     const report = await invoke(tool, { method: 'prepare', project: root, episode: 1,
       shots: 'shots.json', subtitle_srt: 'source.srt', bgm: 'approved-bgm.wav' }) as DramaRenderReport
     expect(report.render_preview?.delivery).toEqual({ visual_medium: 'animation_3d', width: 480, height: 854, fps: 24 })
+    const source = join(root, 'source.mp4')
+    const digest = await fileSha256(source)
+    expect(report.clips).toMatchObject([{ shot: 1, source, source_sha256: digest, package: 1 }])
+    expect(JSON.parse(await readFile(join(root, 'editing', '01-sources.json'), 'utf8'))).toMatchObject({
+      shots: [{ shot: 1, video: source, sha256: digest, package: 1 }],
+    })
     const timeline = JSON.parse(await readFile(join(root, 'editing', '01-timeline.json'), 'utf8')) as { delivery: unknown }
     expect(timeline.delivery).toMatchObject({ require_source_review: true,
       subtitle: { require_no_punctuation: true, require_speech_coverage: true }, audio: { require_music_decision: true } })

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { FiberState, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition, ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
@@ -998,13 +999,15 @@ export class ManuscriptDelivery {
     pending.lease.finish()
   }
 
-  /** Continue an explicit screenplay file request within the configured reminder budget.
+  /** Continue an explicit screenplay file request in its producing Session within the configured reminder budget.
    * @param agent - Owning Agent, whose inbox gives newer human input priority.
    * @param signal - Stopping-turn cancellation.
    */
   async remind(agent: Agent, signal: AbortSignal): Promise<void> {
     if (!this.accepting || !this.config.continuityDeliveryChecks || agent.session.header.agentPreset === CONTINUITY_REVIEW_PRESET
       || signal.aborted || agent.inbox.nextStep.length > 0 || agent.inbox.nextTurn.length > 0) return
+    const preset = agent.ctx.get('agentPresets')?.composedPreset(agent.ctx) ?? agent.session.header.agentPreset
+    if (preset === 'main-session') return
     await this.operate(signal, async (checkSignal) => {
       await this.awaitCommitted(agent, checkSignal)
       const state = this.handle.stateOf(agent.session)

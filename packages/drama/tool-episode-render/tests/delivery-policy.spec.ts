@@ -270,7 +270,7 @@ describe('medium delivery resolution', () => {
     expect(graph).toContain('atrim=0:10.000000,alimiter')
   })
   it('carries snapshot canvas and rate into scale and burn filters', () => {
-    expect(deliveryScaleFilter('yuv420p', animation)).toContain('crop=1920:1080,tpad=stop_mode=clone:stop_duration=0.033333333,fps=30')
+    expect(deliveryScaleFilter('yuv420p', animation)).toContain('crop=1920:1080,fps=30,tpad=stop_mode=clone:stop=1')
     expect(subtitleBurnFilter('display.ass', 'fonts', animation)).toContain('scale=3840:2160')
     expect(subtitleBurnFilter('display.ass', 'fonts', animation).endsWith('fps=30')).toBe(true)
   })

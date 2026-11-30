@@ -236,8 +236,8 @@ export function assCanvas(delivery: TimelineDelivery = DEFAULT_DELIVERY): { widt
  *
  * `increase` plus `crop` fills the delivery frame from any source aspect ratio
  * without letterboxing, and the pixel format is fixed to what the encoder and
- * the blend expect. One frame of EOF hold preserves the last decoded source
- * frame through rate conversion; callers must cap the encoded output duration.
+ * the blend expect. Apply the one-frame EOF hold after rate conversion so it
+ * uses the delivery time base. Callers cap the encoded output duration.
  * @param pixelFormat - The format the chain ends in; `gbrp` when the frame is blended instead of encoded.
  * @param delivery - Output geometry and frame rate.
  * @returns The scale, crop, frame-rate, and pixel-format chain.
@@ -245,7 +245,7 @@ export function assCanvas(delivery: TimelineDelivery = DEFAULT_DELIVERY): { widt
 export function deliveryScaleFilter(pixelFormat = 'yuv420p', delivery: TimelineDelivery = DEFAULT_DELIVERY): string {
   return `scale=${String(delivery.width)}:${String(delivery.height)}:force_original_aspect_ratio=increase,`
     + `crop=${String(delivery.width)}:${String(delivery.height)},`
-    + `tpad=stop_mode=clone:stop_duration=${(1 / delivery.fps).toFixed(9)},fps=${String(delivery.fps)},format=${pixelFormat}`
+    + `fps=${String(delivery.fps)},tpad=stop_mode=clone:stop=1,format=${pixelFormat}`
 }
 
 /**

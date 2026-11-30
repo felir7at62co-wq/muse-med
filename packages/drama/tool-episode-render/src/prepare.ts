@@ -101,6 +101,8 @@ export interface ResolvedShot {
 export interface PreparedEpisode {
   /** The shots the renderer will encode, in shot order. */
   readonly shots: readonly ResolvedShot[]
+  /** The exact selected origins and picture digests saved in the prepared sources manifest. */
+  readonly selectedSources: readonly (ShotSource & { readonly sha256: string })[]
   /** The timeline laid out from the probed durations. */
   readonly timeline: Timeline
   /** The cues installed with the subtitle. */
@@ -420,7 +422,7 @@ export async function prepareEpisode(input: PrepareInput): Promise<PreparedEpiso
   written.push(paths.sources)
 
   return {
-    shots, timeline, cues, written,
+    shots, selectedSources: selected, timeline, cues, written,
     warnings: [...subtitleWarnings, ...repeatedClipWarnings, ...subtitleTextWarnings(cues), ...deliveryPolicyFor(delivery).warnings,
       ...cueOverrunWarnings(cues, timeline.bodyEndSeconds)],
   }

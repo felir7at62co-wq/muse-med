@@ -23,7 +23,7 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(
 const testBudgetMs = parseCoverageTestTimeout(process.env[COVERAGE_TEST_TIMEOUT_ENV]) ?? 60_000
 const cleanupReserveMs = 10_000
 
-it.skipIf(!available)('publishes measured absolute cuts when three 24fps shots are rendered at 60fps', async ({ task, signal }) => {
+it.skipIf(!available)('publishes measured absolute cuts when three 24fps pictures with short audio tails are rendered at 60fps', async ({ task, signal }) => {
   const runner = createRunner(task.timeout - cleanupReserveMs, signal)
   const project = await mkdtemp(join(tmpdir(), 'dsh-render-picture-clock-'))
   cleanups.push(async () => { await runner.dispose(); await rm(project, { recursive: true, force: true }) })
@@ -35,11 +35,11 @@ it.skipIf(!available)('publishes measured absolute cuts when three 24fps shots a
     await runFfmpeg(toolkit, ['-n', '-v', 'error', '-f', 'lavfi', '-i', `color=${color}:s=64x64:r=24`,
       '-frames:v', '25', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', join(paths.videoDir, shotFileName(index + 1))])
   }
-  await runFfmpeg(toolkit, ['-n', '-v', 'error', '-f', 'lavfi', '-i', 'sine=sample_rate=48000:duration=3.125', paths.masterAudio])
-  await writeFile(paths.timeline, JSON.stringify({ body_end: 3.125, delivery: {
+  await runFfmpeg(toolkit, ['-n', '-v', 'error', '-f', 'lavfi', '-i', 'sine=sample_rate=48000:duration=3.168', paths.masterAudio])
+  await writeFile(paths.timeline, JSON.stringify({ body_end: 3.168, delivery: {
     width: 64, height: 64, fps: 60, visual_medium: 'animation_3d',
-  }, clips: [{ shot: 1, start_us: 0, duration_us: 1_041_667 }, { shot: 2, start_us: 1_041_667, duration_us: 1_041_666 },
-    { shot: 3, start_us: 2_083_333, duration_us: 1_041_667 }] }))
+  }, clips: [{ shot: 1, start_us: 0, duration_us: 1_056_000 }, { shot: 2, start_us: 1_056_000, duration_us: 1_056_000 },
+    { shot: 3, start_us: 2_112_000, duration_us: 1_056_000 }] }))
   await writeFile(paths.subtitle, '1\n00:00:00,000 --> 00:00:00,200\nTest\n')
   const mixProfile = join(project, 'mix.json')
   await writeFile(mixProfile, JSON.stringify({ schema_version: 1, mode: 'no_bgm', original_gain: 1, music_gain: 0, analysis_window_ms: 100 }))
@@ -51,13 +51,13 @@ it.skipIf(!available)('publishes measured absolute cuts when three 24fps shots a
   })
   const clock = (await readSourceRecord(sourceRecordPathFor(result.output)))?.delivery_inputs?.picture_clock
   expect(clock).toMatchObject({ status: 'verified_cfr', evidence: 'verified_segment_frames_and_output_pts',
-    fps: 60, body_end_frame: 188, body_end_us: 3_133_333, total_frames: 188 })
+    fps: 60, body_end_frame: 191, body_end_us: 3_183_333, total_frames: 191 })
   if (clock === undefined) throw new Error('The native render did not record its picture clock')
-  expect(clock.clips.map(clip => clip.end_frame)).toEqual([63, 125, 188])
+  expect(clock.clips.map(clip => clip.end_frame)).toEqual([64, 127, 191])
   await requireRenderedPicturePts(toolkit, result.output, clock)
 
   const pixels = join(project, 'cuts.rgb')
-  const selection = [62, 63, 124, 125, 187].map(index => `eq(n,${String(index)})`).join('+')
+  const selection = [63, 64, 126, 127, 190].map(index => `eq(n,${String(index)})`).join('+')
   await runFfmpeg(toolkit, ['-n', '-v', 'error', '-i', result.output, '-an',
     '-vf', `select='${selection}',scale=1:1`, '-fps_mode', 'passthrough', '-pix_fmt', 'rgb24', '-f', 'rawvideo', pixels])
   const actual = await readFile(pixels)

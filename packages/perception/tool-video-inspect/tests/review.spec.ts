@@ -231,15 +231,7 @@ it.each([{ ptc: false, companion: false }, { ptc: true, companion: false }, { pt
       await expect(Video.resolveTrustedVideoEvidence(h.ctx, h.agent.session, JSON.parse(await readFile(manifestPath, 'utf8')),
         new AbortController().signal)).resolves.toMatchObject({ manifest_path: manifestPath })
     }
-    await finishReview(h, ptc)
-    const observationText = actualContent(h, ptc, h.reviewTool).find(block => block.type === 'text')!
-    if (observationText.type !== 'text') throw Error('Missing observation output')
-    const observed = JSON.parse(observationText.text) as { observation_report: string
-      observation_report_sha256: string
-      observation_session_id: string }
-    const inspectionPath = observed.observation_report, originalRun = Media.runMedia
-    expect(observed.observation_session_id).toBe(h.agent.session.id)
-    expect(observed.observation_report_sha256).toBe(createHash('sha256').update(await readFile(inspectionPath)).digest('hex'))
+    const originalRun = Media.runMedia
     vi.spyOn(Media, 'runMedia').mockImplementation(async (...args) => {
       if (!args[1].some(value => value.endsWith('ocr_bridge.py'))) return originalRun(...args)
       const input = JSON.parse(args[4].stdin ?? '{}') as { frames: { id: string; timestamp_seconds: number }[] }
@@ -251,6 +243,30 @@ it.each([{ ptc: false, companion: false }, { ptc: true, companion: false }, { pt
     expect(h.results().at(-1)?.isError, JSON.stringify(h.results().at(-1))).toBe(false)
     const digest = async (file: string) => createHash('sha256').update(await readFile(file)).digest('hex')
     const ocrPath = join(h.root, 'ocr.json')
+    const copy = join(h.root, 'different-file-same-bytes.mp4')
+    await copyFile(h.input, copy)
+    await h.run(toolRoute(ptc, { name: 'video_ocr', args: { file_path: copy,
+      raw_json_path: 'copy-ocr.json', merged_text_path: 'copy-ocr.txt' } }), undefined)
+    expect(h.results().at(-1)?.isError).toBe(false)
+    await finishReview(h, ptc)
+    const observationText = actualContent(h, ptc, h.reviewTool).find(block => block.type === 'text')
+    if (observationText?.type !== 'text') throw Error('Missing observation output')
+    const observed = JSON.parse(observationText.text) as { observation_report: string
+      observation_report_sha256: string
+      observation_session_id: string
+      source_records: unknown }
+    const inspectionPath = observed.observation_report
+    expect(observed.observation_session_id).toBe(h.agent.session.id)
+    expect(observed.observation_report_sha256).toBe(await digest(inspectionPath))
+    const records = { media_path: h.input, ocr: [{ path: ocrPath, sha256: await digest(ocrPath) }],
+      inspection: { path: inspectionPath, sha256: observed.observation_report_sha256,
+        review_id: h.review().id, session_id: observed.observation_session_id } }
+    expect(observed.source_records).toEqual(records)
+    await h.run(toolRoute(ptc, { name: h.reviewTool, args: { method: 'status',
+      review_id: h.review().id, include_source_records: true } }), undefined)
+    const status = actualContent(h, ptc, h.reviewTool).find(block => block.type === 'text')
+    if (status?.type !== 'text') throw Error('Missing source review status')
+    expect(JSON.parse(status.text)).toMatchObject({ source_records: records })
     const binding: Video.VideoSourceQaEvidenceBinding = { mediaPath: h.input, mediaSha256: await digest(h.input),
       ocrPath, ocrSha256: await digest(ocrPath), inspectionPath, inspectionSha256: await digest(inspectionPath),
       sessionId: observed.observation_session_id, reviewId: h.review().id }
@@ -267,8 +283,6 @@ it.each([{ ptc: false, companion: false }, { ptc: true, companion: false }, { pt
           inspectionPath: join(alias, relative(h.root, binding.inspectionPath)) })).resolves.toBeUndefined()
       } finally { await unlink(alias) }
     }
-    const copy = join(h.root, 'different-file-same-bytes.mp4')
-    await copyFile(h.input, copy)
     await expect(verify({ ...binding, mediaPath: copy })).rejects.toThrow('SOURCE_QA_REVIEW')
     const restored = Session.create(h.agent.session.id, h.agent.session.snapshotEvents(), h.agent.session.header)
     await expect(h.verifySourceQa(restored, binding, new AbortController().signal)).resolves.toBeUndefined()
@@ -285,6 +299,16 @@ it.each([{ ptc: false, companion: false }, { ptc: true, companion: false }, { pt
     await expect(verify({ ...binding, ocrSha256: await digest(ocrPath) })).rejects.toThrow('SOURCE_QA_OCR')
     await writeFile(ocrPath, originalOcr)
     await expect(verify()).resolves.toBeUndefined()
+    // Evidence saved without its report no longer matches any recorded report.
+    const frame = h.review().frames[0]!
+    vi.spyOn(h.ctx.fs, 'writeText').mockRejectedValueOnce(Error('report write failed'))
+    await h.run(toolRoute(ptc, h.call('events', { event_groups: [{ event_id: 'E9', frame_ids: [frame.id],
+      actor: '', action: '证据在报告后变化', object: '', before: '', after: '', uncertainty: '' }] })), undefined)
+    await h.run(toolRoute(ptc, { name: h.reviewTool, args: { method: 'status',
+      review_id: h.review().id, include_source_records: true } }), undefined)
+    const changed = actualContent(h, ptc, h.reviewTool).find(block => block.type === 'text')
+    if (changed?.type !== 'text') throw Error('Missing changed status')
+    expect((JSON.parse(changed.text) as { source_records: object }).source_records).not.toHaveProperty('inspection')
     await appendFile(h.input, 'changed source')
     await expect(verify()).rejects.toThrow('SOURCE_QA_CHANGED')
   }, 60_000)
@@ -1330,6 +1354,37 @@ it('refuses a source revision that changes while a cached frame is read', async 
   await expect(Video.readVideoSourceTimeline(h.ctx, h.agent.session, h.review().id,
     { windowSeconds: 1, maxTranscriptBytes: 4096, maxBytes: 100_000, maxFrames: 1, frameIds: [frame.id] },
     new AbortController().signal, h.readReviews)).rejects.toThrow('VIDEO_REVIEW_SOURCE_CHANGED')
+}, 30_000)
+
+it('omits the inspection reference from source records until this Session owns a finished review', async () => {
+  const h = await fixture()
+  await h.run(h.call('scan'), h.record, undefined)
+  const status = async () => {
+    await h.run(h.call('status', { review_id: h.review().id, include_source_records: true }), undefined)
+    const text = JSON.stringify(h.results().at(-1))
+    expect(text).toContain('source_records')
+    return text
+  }
+  expect(await status()).not.toContain('inspection')
+  while (h.review().frames.some(frame => frame.observation === undefined)) await h.run(h.call('next'), h.record, undefined)
+  expect(await status()).toContain('media_path')
+  // A review changed after its report was issued no longer matches the recorded report.
+  await h.run(h.call('close', { review_id: h.review().id, reason: 'covered' }), undefined)
+  expect(await status()).not.toContain('"inspection"')
+}, 30_000)
+
+it('returns source records only from bounded status calls of a saved review', async () => {
+  const h = await fixture({ config: { reviewCompareMaxBytes: 180 } })
+  await h.run(h.call('scan', { include_source_records: true }), undefined)
+  expect(JSON.stringify(h.results().at(-1))).toContain('VIDEO_SOURCE_RECORDS: ')
+  await h.run(h.call('scan'), h.record, undefined)
+  while (h.review().frames.some(frame => frame.observation === undefined)) await h.run(h.call('next'), h.record, undefined)
+  await h.run(h.call('status', { include_source_records: true }), undefined)
+  expect(JSON.stringify(h.results().at(-1))).toContain('VIDEO_SOURCE_RECORDS: ')
+  const before = JSON.stringify(h.review())
+  await h.run(h.call('status', { review_id: h.review().id, include_source_records: true }), undefined)
+  expect(JSON.stringify(h.results().at(-1))).toContain('VIDEO_SOURCE_RECORDS_SIZE')
+  expect(JSON.stringify(h.review())).toBe(before)
 }, 30_000)
 
 it('bounds the entire UTF-8 comparison and leaves delivery and observations unchanged after comparison failure', async () => {

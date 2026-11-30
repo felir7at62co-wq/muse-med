@@ -18,10 +18,11 @@ import { bindReviewEvents, reviewEventCurrent, reviewEventEvidence, reviewEventN
 import { reviewSpeech, type ReviewSpeech, type ReviewSpeechLink, type ReviewSpeechUnavailable } from './review-speech.ts'
 import { reviewBatchAfterOffload } from './review-batch.ts'
 import { buildVideoSourceTimeline, type VideoSourceTimeline } from './review-timeline.ts'
-import { installSourceQaState } from './source-qa-state.ts'
+import { installSourceQaState, sourceQaOwnsReview, sourceQaStateOf, type SourceQaStateReader } from './source-qa-state.ts'
 
 const parameters = z.object({ method: z.enum(['scan', 'next', 'revisit', 'observe', 'events', 'status', 'metadata', 'timeline', 'compare', 'close', 'reopen']).default('scan'),
   file_path: z.string().min(1).optional(), review_id: z.string().min(1).optional(), fresh_scan: z.boolean().optional(),
+  include_source_records: z.boolean().optional(),
   reason: z.string().trim().min(1).max(1000).optional(), episode: z.string().min(1).max(100).optional(),
   draft_path: z.string().min(1).optional(), transcript_path: z.string().min(1).optional(),
   event_groups: z.array(reviewEventNoteSchema).optional(),
@@ -63,6 +64,7 @@ type ReviewResult = ReturnType<typeof taskResult> & {
   observation_report?: string
   observation_report_sha256?: string
   observation_session_id?: string
+  source_records?: ReturnType<typeof savedSourceRecords>
   comparison?: ReturnType<typeof compareReviewDraft>
   source_timeline?: VideoSourceTimeline
   source_timeline_index?: {
@@ -88,6 +90,29 @@ type ReviewResult = ReturnType<typeof taskResult> & {
   }
   speech?: ReviewSpeech
   speech_unavailable?: ReviewSpeechUnavailable
+}
+
+/** Return file references for the source revision without reopening media. */
+function savedSourceRecords(readSourceQa: SourceQaStateReader, session: Session, review: VideoReview,
+  publishedReport?: { path: string; sha256: string }) {
+  const issuance = sourceQaStateOf(readSourceQa, session)
+  const onSource = (record: { path: string; source_version: string }) =>
+    record.path === review.path && record.source_version === review.source_version
+  const ocr = Object.entries(issuance.ocr).filter(([, record]) => onSource(record))
+    .map(([path, record]) => ({ path, sha256: record.sha256 }))
+  let report: { path: string; sha256: string } | undefined
+  if (pendingReview(review) === 0 && sourceQaOwnsReview(readSourceQa, session, review.id, review.path)) {
+    report = publishedReport
+    if (report === undefined) {
+      const sha256 = createHash('sha256').update(reviewEvidenceJson(review)).digest('hex')
+      const recorded = Object.entries(issuance.reviews).find(([, record]) =>
+        onSource(record) && record.review_id === review.id && record.session_id === session.id && record.sha256 === sha256)
+      if (recorded !== undefined) report = { path: recorded[0], sha256 }
+    }
+  }
+  return { media_path: review.path, ocr, ...(report === undefined ? {} : {
+    inspection: { ...report, session_id: session.id, review_id: review.id },
+  }) }
 }
 
 const resultSchema = z.object({ review_id: z.string(), episode: z.string(), total: z.number(), recorded: z.number(), pending: z.number(),
@@ -160,7 +185,7 @@ export async function applyCompleteReview(ctx: Context, config: Config,
   }
   const readReviews = await installReviewState(ctx)
   const readFrameImages = config.offloadObservedFrames ? await installFrameImageState(ctx) : undefined
-  await installSourceQaState(ctx)
+  const readSourceQa = await installSourceQaState(ctx)
   const sessions = new Map<SessionId, Session>()
   const batchLimits = new Map<SessionId, number>()
   const removedNotice = frameRemovedNotice(toolName)
@@ -241,6 +266,7 @@ export async function applyCompleteReview(ctx: Context, config: Config,
       + (config.reviewObserveNextBatch ? 'observe记录后若仍有待看帧，结果直接附带下一批图片，不必再调用next。' : ''),
     parameters: { file_path: { type: 'string', description: '当前集实际完整视频路径；与review_id至少提供一项，同时提供时须指向同一记录。' },
       review_id: { type: 'string', description: '本会话已保存的review_id；不按集号或其他来源回退。status和close可仅凭此ID操作保存状态。' },
+      include_source_records: { type: 'boolean', description: '与status和review_id合用。返回该源片版本在本会话已签发的OCR候选与当前审看报告引用，用于整理选源记录。候选仍须核对覆盖和文字，引用本身不表示通过。' },
       reason: { type: 'string', description: 'close或reopen的可选原因；不改变未查看、未记录帧。' },
       episode: { type: 'string', description: '首次scan时标记集号；省略则使用实际视频路径。' },
       fresh_scan: { type: 'boolean', description: '仅在scan时使用；显式新建审看并重新扫描，旧观察留在会话历史中，新帧须重新查看和记录。' },
@@ -288,6 +314,9 @@ export async function applyCompleteReview(ctx: Context, config: Config,
       const args = parameters.strict().parse(raw)
       if (args.fresh_scan === true && args.method !== 'scan') throw Error('VIDEO_REVIEW_FRESH_SCAN: fresh_scan仅用于scan。')
       if (args.timestamps_seconds !== undefined && args.method !== 'scan') throw Error('VIDEO_REVIEW_TIMESTAMPS: 补看时间仅用于scan。')
+      if (args.include_source_records === true && (args.method !== 'status' || args.review_id === undefined)) {
+        throw Error('VIDEO_SOURCE_RECORDS: 请与status和review_id合用。')
+      }
       if (exec.agent === undefined) throw Error('Video observation requires an initiating Session')
       const session = exec.agent.session
       const batchFrames = batchLimits.get(session.id) ?? config.reviewBatchFrames
@@ -339,7 +368,14 @@ export async function applyCompleteReview(ctx: Context, config: Config,
             saveReview(readReviews, session, closed)
             return savedDescription(closed)
           }
-          return savedDescription(snapshot)
+          const status = savedDescription(snapshot)
+          if (args.include_source_records !== true) return status
+          const source_records = savedSourceRecords(readSourceQa, session, snapshot)
+          const result = { ...status, source_records }
+          if (Buffer.byteLength(JSON.stringify(result)) > config.reviewCompareMaxBytes) {
+            throw Error('VIDEO_SOURCE_RECORDS_SIZE: 已签发的文件引用超出结果大小限制，可从原工具结果取用。')
+          }
+          return result
         }
         const unavailableNotice = '已保留原ASR引用，本次不使用不匹配或不可读的转写；可显式提供transcript_path重新关联。画面事件与正文对照可继续。'
         const speechFor = async (review: VideoReview): Promise<ReviewSpeechLink> => {
@@ -430,18 +466,29 @@ export async function applyCompleteReview(ctx: Context, config: Config,
             if ((await ctx.fs.stat(source, signal))?.version !== review.source_version) throw Error('VIDEO_REVIEW_SOURCE_CHANGED: 视频在读取ASR期间变化，请回读。')
           }
           const report = revisitedFrames === undefined && pendingReview(linked) === 0 ? await reportFor(linked) : undefined
+          const reportReference = report === undefined ? undefined : { path: report.report.displayPath,
+            sha256: createHash('sha256').update(report.contents).digest('hex') }
           const materialize = (link: ReviewSpeechLink): ReviewResult => ({ ...taskResult(linked, batchFrames, batch),
             ...revisitedFrames === undefined ? {} : {
               frames: revisitedFrames, frames_not_shown: linked.frames.length - revisitedFrames.length,
             },
             ...link.speech === undefined ? {} : { speech: link.speech },
             ...link.speech_unavailable === undefined ? {} : { speech_unavailable: link.speech_unavailable },
-            ...report === undefined ? {} : { observation_report: report.report.displayPath,
-              observation_report_sha256: createHash('sha256').update(report.contents).digest('hex'), observation_session_id: session.id } })
+            ...reportReference === undefined ? {} : { observation_report: reportReference.path,
+              observation_report_sha256: reportReference.sha256, observation_session_id: session.id } })
           const result = link.speech !== undefined || link.speech_unavailable !== undefined || linked.event_groups !== undefined
             || linked.transcript_reference !== undefined ? boundedSpeech(materialize, link) : materialize(link)
           const sourceLink = result.speech_unavailable === undefined ? link : { speech_unavailable: result.speech_unavailable }
-          return { review: linked, result: indexed(result, linked, sourceLink), report }
+          const indexedResult = indexed(result, linked, sourceLink)
+          if (args.method === 'observe' && reportReference !== undefined) {
+            const source_records = savedSourceRecords(readSourceQa, session, linked, reportReference)
+            const handoff = { ...indexedResult, source_records }
+            if (source_records.ocr.length > 0 && source_records.inspection !== undefined
+              && Buffer.byteLength(JSON.stringify(handoff)) <= config.reviewCompareMaxBytes) {
+              return { review: linked, result: handoff, report }
+            }
+          }
+          return { review: linked, result: indexedResult, report }
         }
         const publishDescription = async (prepared: Awaited<ReturnType<typeof prepareDescription>>): Promise<ReviewResult> => {
           if (reviewsOf(readReviews, session)[prepared.review.path]?.id === prepared.review.id) {
