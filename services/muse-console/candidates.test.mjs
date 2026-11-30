@@ -125,3 +125,19 @@ test('the station\'s daily Douyin reading gives 抖音日增 and 在涨; a stati
  const unread=await collectCandidates({state:db,records,data:{...base,douyinLatest:async()=>null},now:now+1});
  assert.ok(unread.gaps.includes('douyin'),'503 from the station is still a gap');
 });
+
+test('with the station\'s 主编选题 marks A 线 goes by 剧种, each by its own score; a confirmed Fanqie IP goes last; old evaluations keep the old order',()=>{
+ const hit=(id,marks,extra={})=>({work:{id:'hongguo:'+id,title:'剧'+id,tags:[]},evaluation:{qualified:true,collection:{value:1000},...marks===undefined?{}:{marks},...extra}});
+ const {rows}=buildCandidates({now:Date.now(),library:[],spend:null,douyin:null,books:[],hits:[
+  hit(1,{line:'A',genre:'漫剧',score:30,collectionAdjusted:500,isNew:true}),hit(2,{line:'A',genre:'真人',score:5}),hit(3,{line:'A',genre:'真人',score:11,douyinOverLine:true,modern:true}),
+  hit(4,{line:'B',genre:'真人',score:99}),hit(5,{line:'A',genre:'AI',score:1}),hit(6,undefined),hit(7,{genre:'bogus',score:'x',douyinGain:'1'})]});
+ const a=rows.filter(row=>row.line==='A');
+ assert.deepEqual(a.map(row=>[row.title,row.data.dramaGenre]),[['剧3','真人'],['剧2','真人'],['剧1','漫剧'],['剧5','AI'],['剧6',null],['剧7',null],['剧4','真人']],
+  '真人 by score, then 漫剧, AI and the unmarked; the IP last');
+ assert.deepEqual(a[0].data.marks,{line:'A',genre:'真人',isNew:false,firstSeenAt:null,douyinGain:null,douyinOverLine:true,douyinRising:false,collectionAdjusted:null,modern:true,score:11});
+ assert.equal(a.find(row=>row.title==='剧6').data.marks,null,'an older evaluation has no marks');
+ assert.deepEqual(a.find(row=>row.title==='剧7').data.marks,{line:'A',genre:null,isNew:false,firstSeenAt:null,douyinGain:null,douyinOverLine:false,douyinRising:false,collectionAdjusted:null,modern:null,score:null},'each field is checked');
+ // No marks anywhere: qualified first, then 抖音 growth and 收藏, as before.
+ const old=buildCandidates({now:Date.now(),library:[],spend:null,douyin:null,books:[],hits:[hit(8,undefined,{qualified:false}),hit(9,undefined)]}).rows;
+ assert.deepEqual(old.map(row=>row.title),['剧9','剧8']);
+});

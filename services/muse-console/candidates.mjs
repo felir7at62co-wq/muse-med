@@ -42,6 +42,22 @@ export function candidatesSchema(db){
 
 // 形态 from a drama's platform tags; null when they do not say.
 const formFields=tags=>{const found=formOf(tags);return {form:found?.form??null,form_note:found?.note??null};};
+/** The 剧种 the data station's selection marks rank A 线 by, in the order the page shows them (换梗方案 第 8 项). */
+export const GENRES=Object.freeze(['真人','漫剧','AI']);
+/**
+ * The data station's 主编选题 marks of one evaluation (`evaluation.marks`, live on the data station since 2026-11-30), checked field by field;
+ * an older evaluation has none.
+ * @param {unknown} marks The station's marks.
+ * @returns {{line:'A'|'B',genre:string|null,isNew:boolean,firstSeenAt:string|null,douyinGain:number|null,douyinOverLine:boolean,douyinRising:boolean,collectionAdjusted:number|null,modern:boolean|null,score:number|null}|null} Marks, or null.
+ */
+export function marksOf(marks){
+ if(!marks||typeof marks!=='object'||Array.isArray(marks))return null;
+ return {line:marks.line==='B'?'B':'A',genre:GENRES.includes(marks.genre)?marks.genre:null,isNew:marks.isNew===true,firstSeenAt:typeof marks.firstSeenAt==='string'?marks.firstSeenAt.slice(0,40):null,
+  douyinGain:num(marks.douyinGain),douyinOverLine:marks.douyinOverLine===true,douyinRising:marks.douyinRising===true,collectionAdjusted:num(marks.collectionAdjusted),
+  modern:typeof marks.modern==='boolean'?marks.modern:null,score:num(marks.score)};
+}
+// A drama's 剧种: the station's mark, else its own platform tags (AI 仿真人 is AI).
+const genreOf=data=>data.marks?.genre??(data.form==='AI 仿真人'?'AI':data.form)??null;
 /** Beijing date of a time. */
 export const dayOf=ms=>new Date(ms+8*3_600_000).toISOString().slice(0,10);
 const num=value=>Number.isFinite(value)?value:null;
@@ -116,11 +132,19 @@ export function buildCandidates({hits,books,library,spend,douyin,previous=new Ma
    douyin:check||curve?{state:check?.state??'pass',topic:check?.topicName??null,views:curve?num(curve.views):num(check?.viewCount),delta,checkedAt:check?.checkedAt??null,curve:!!curve,rising:!!curve?.rising}:null,
    spend:spendOf(work.title),job:item.job?.state??null,base:base(work.id,work.title),
    ...audienceOf(segments,{title:work.title,tags:work.tags??[],platform:'红果',observedAt:work.observedAt??null,base:base(work.id,work.title)}),
-   spend_split:null,spend_split_note:'消耗数据里没有',...formFields(work.tags??[])}});
+   spend_split:null,spend_split_note:'消耗数据里没有',...formFields(work.tags??[]),marks:marksOf(evaluation?.marks)}});
  }
- dramas.sort((a,b)=>(a.data.fanqieIp==='confirmed')-(b.data.fanqieIp==='confirmed')||b.data.qualified-a.data.qualified||(b.data.douyin?.delta??-1)-(a.data.douyin?.delta??-1)
-  ||(b.data.collection??-1)-(a.data.collection??-1)||a.title.localeCompare(b.title));
- rows.push(...dramas.slice(0,PER_LINE));
+ for(const drama of dramas)drama.data.dramaGenre=genreOf(drama.data);
+ const older=(a,b)=>b.data.qualified-a.data.qualified||(b.data.douyin?.delta??-1)-(a.data.douyin?.delta??-1)||(b.data.collection??-1)-(a.data.collection??-1)||a.title.localeCompare(b.title);
+ const toB=drama=>drama.data.marks?.line==='B'||drama.data.fanqieIp==='confirmed';
+ if(dramas.some(drama=>drama.data.marks)){
+  // With the station's marks (换梗方案 第 8 项): each 剧种 on its own by the station's score, never compared across 剧种,
+  // up to PER_LINE each; a confirmed Fanqie IP goes to B 线 and is listed after them.
+  const rank=genre=>{const at=GENRES.indexOf(genre);return at>=0?at:GENRES.length;};
+  const ranked=dramas.filter(drama=>!toB(drama)).sort((a,b)=>rank(a.data.dramaGenre)-rank(b.data.dramaGenre)||(b.data.marks?.score??-1)-(a.data.marks?.score??-1)||older(a,b));
+  const taken=new Map();
+  rows.push(...ranked.filter(drama=>{const count=taken.get(drama.data.dramaGenre)??0;taken.set(drama.data.dramaGenre,count+1);return count<PER_LINE;}),...dramas.filter(toB).sort(older).slice(0,10));
+ }else rows.push(...dramas.sort((a,b)=>toB(a)-toB(b)||older(a,b)).slice(0,PER_LINE));
  // B 线: books on any Fanqie board, once each, by 在读人数.
  const seen=new Map();
  for(const item of books??[]){

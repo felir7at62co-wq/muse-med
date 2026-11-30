@@ -164,6 +164,9 @@ ${state.filter?filterBar(state.filter,{action:base+'/tasks',href:link,keep:Objec
 
 // ---- 候选 (选题数据包, candidates.mjs) ----
 const LINE_NAMES={A:'A 线 · 自制剧',B:'B 线 · 番茄小说',C:'C 线 · 换梗'};
+// A 线 with the station's 主编选题 marks is grouped by 剧种, each ranked on its own; a confirmed Fanqie IP comes last.
+const GENRE_ORDER=['真人','漫剧','AI','剧种不明','转 B 线（番茄 IP）'];
+const genreKey=row=>row.marks?.line==='B'||row.fanqieIp==='confirmed'?'转 B 线（番茄 IP）':row.dramaGenre??'剧种不明';
 const GAP_WORDS={station:'数据站没接上',hits:'爆款选片没读到',books:'番茄书榜没读到',spend:'没有消耗数据',douyin:'抖音逐日播放还没有，日增按两天读数算'};
 const big=value=>value===null||value===undefined?'—':value>=1e8?(value/1e8).toFixed(1).replace(/\.0$/,'')+'亿':value>=1e4?(value/1e4).toFixed(1).replace(/\.0$/,'')+'万':number(value);
 const yuan=fen=>fen===null||fen===undefined?'—':'¥'+big(Math.round(fen/100));
@@ -183,14 +186,18 @@ function candidatesView({base,csrf,candidates,mayBuild,building,nameOf,link,can,
  const audienceChips=row=>(row.form?chip(row.form==='漫剧'?'orange':'gray',row.form+(row.form_note?' · '+row.form_note:'')):'')
   +(row.audience_source==='system'&&row.audience_segment!==undecided?`<span class="note" title="${escape((row.audience_evidence??[]).map(item=>`${item.kind}：${item.value}`).join('；'))}">系统分</span>`:'');
  const title=(row,href)=>`<span class="cdn"><span class="cdp">${number(row.position)}</span>${href?`<a class="t" href="${escape(href)}" target="_blank" rel="noopener noreferrer"><b>${escape(row.title)}</b></a>`:`<b>${escape(row.title)}</b>`}</span>`;
- const lineA=row=>`<div class="cdr">${title(row,row.url)}<span class="cds">${audienceChips(row)}${row.qualified?chip('green','过线'):row.unmet?.length?`<span class="note" title="${escape(row.unmet.join('、'))}">${escape(row.unmet[0])}</span>`:''}${row.fanqieIp==='confirmed'?chip('orange','番茄 IP → B 线'):row.fanqieIp==='suspected'?chip('gray','疑似番茄 IP'):''}${row.completion==='completed'?chip('gray','完结'):''}</span>
-${fact('收藏',big(row.collection))}${fact('抖音',row.douyin?big(row.douyin.views):'—',plus(row.douyin?.delta)+(row.douyin?.rising?'<small class="up">在涨</small>':''))}${fact('下沉',row.sink===null?'—':number(row.sink))}${fact('累计消耗',yuan(row.spend?.fen),row.spend_split?`<small>微信系 ${number(row.spend_split.wechat_percent)}%</small>`:'<small title="消耗数据里没有">渠道 —</small>')}${fact('剧本库',baseLink(row.base))}${start(row)}</div>`;
+ // The station's marks (换梗方案 第 8 项): 新剧, 日增过线, 现代 and the score within its 剧种; a 漫剧's 收藏 is the halved one.
+ const marked=row=>row.marks?(row.audience_segment&&row.audience_segment!==undecided?chip('teal',row.audience_segment):'')+(row.marks.isNew?chip('green','新剧'):'')+(row.marks.douyinOverLine?chip('red','日增过百万'):'')
+  +(row.marks.modern===true?chip('gray','现代'):'')+(row.marks.score!==null?`<span class="note" title="只在同一剧种里比">分 ${number(row.marks.score)}</span>`:''):'';
+ const collected=row=>row.marks?.collectionAdjusted!==null&&row.marks?.collectionAdjusted!==undefined&&row.dramaGenre==='漫剧'?fact('收藏',big(row.marks.collectionAdjusted),`<small title="原收藏 ${escape(number(row.collection))}">打五折</small>`):fact('收藏',big(row.collection));
+ const lineA=row=>`<div class="cdr">${title(row,row.url)}<span class="cds">${marked(row)}${audienceChips(row)}${row.qualified?chip('green','过线'):row.unmet?.length?`<span class="note" title="${escape(row.unmet.join('、'))}">${escape(row.unmet[0])}</span>`:''}${row.fanqieIp==='confirmed'?chip('orange','番茄 IP → B 线'):row.fanqieIp==='suspected'?chip('gray','疑似番茄 IP'):''}${row.completion==='completed'?chip('gray','完结'):''}</span>
+${collected(row)}${fact('抖音',row.douyin?big(row.douyin.views):'—',plus(row.douyin?.delta??row.marks?.douyinGain)+(row.douyin?.rising||row.marks?.douyinRising?'<small class="up">在涨</small>':''))}${fact('下沉',row.sink===null?'—':number(row.sink))}${fact('累计消耗',yuan(row.spend?.fen),row.spend_split?`<small>微信系 ${number(row.spend_split.wechat_percent)}%</small>`:'<small title="消耗数据里没有">渠道 —</small>')}${fact('剧本库',baseLink(row.base))}${start(row)}</div>`;
  const lineB=row=>`<div class="cdr">${title(row,row.url)}<span class="cds">${audienceChips(row)}${row.category?chip('gray',row.category):''}${row.serial?chip(row.serial.includes('完')?'green':'gray',row.serial):''}</span>
 ${fact('字数',big(row.words))}${fact('在读',big(row.readers),plus(row.readersDelta))}${fact('榜位',row.rank?'#'+number(row.rank):'—')}${fact('',' ')}${fact('剧本库',baseLink(row.base))}${start(row)}</div>`;
  const lineC=row=>`<div class="cdr">${title(row,base+'/scripts/'+row.scriptId)}<span class="cds">${audienceChips(row)}${[...(row.genre??[]),...(row.audience??[])].slice(0,3).map(tag=>chip('teal',tag)).join('')}</span>
 ${fact('集数',row.episodes?number(row.episodes):'—')}${fact('热度',row.heat?'#'+number(row.heat):'—')}${fact('累计消耗',yuan(row.spend?.fen))}${fact('',' ')}${fact('',' ')}${start(row)}</div>`;
  const render={A:lineA,B:lineB,C:lineC};
- // Each line by 受众, written as the 受众 itself (owner 11-30: no 甲乙丙): the main ones in the file's order, then the
+ // A 线 with the station's marks goes by 剧种 (GENRE_ORDER). Every other line by 受众, written as the 受众 itself (owner 11-30: no 甲乙丙): the main ones in the file's order, then the
  // others, then any other 受众 text, then 未定. A list built before 11-30 named groups by id, which reads as its name.
  const groups=segments?.segments??[],undecided=segments?.undecided??'未定';
  const order=[...groups.filter(item=>item.main),...groups.filter(item=>!item.main)].map(item=>item.name);
@@ -198,8 +205,9 @@ ${fact('集数',row.episodes?number(row.episodes):'—')}${fact('热度',row.hea
  const rank=key=>{const at=order.indexOf(key);return at>=0?at:key===undecided?order.length+1:order.length;};
  const sections=Object.entries(LINE_NAMES).map(([id,name])=>{
   const rows=list.lines[id]??[];
-  const byGroup=new Map();for(const row of rows){const key=groupName(row.audience_segment??undecided);if(!byGroup.has(key))byGroup.set(key,[]);byGroup.get(key).push(row);}
-  const parts=[...byGroup].sort(([a],[b])=>rank(a)-rank(b)).map(([key,items])=>`<div class="cdg"><b>${escape(key)}</b><span class="note">${number(items.length)}</span></div>${items.map(render[id]).join('')}`).join('');
+  const byGenre=id==='A'&&rows.some(row=>row.marks);
+  const byGroup=new Map();for(const row of rows){const key=byGenre?genreKey(row):groupName(row.audience_segment??undecided);if(!byGroup.has(key))byGroup.set(key,[]);byGroup.get(key).push(row);}
+  const parts=[...byGroup].sort(([a],[b])=>byGenre?GENRE_ORDER.indexOf(a)-GENRE_ORDER.indexOf(b):rank(a)-rank(b)).map(([key,items])=>`<div class="cdg"><b>${escape(key)}</b><span class="note">${number(items.length)}</span></div>${items.map(render[id]).join('')}`).join('');
   return `<div class="card cdl"><div class="cdh"><b>${name}</b><span class="note">${number(rows.length)}</span></div>${rows.length?parts:'<p class="note" style="padding:10px 14px">今天没有</p>'}</div>`;
  }).join('');
  return `<div class="bar">${list.day?days:''}<span class="sp"></span>${gaps}${rebuild}</div>${list.day?sections:'<div class="card"><p class="note" style="padding:14px">还没有候选单，每天 08:30 自动拼。</p></div>'}`;
