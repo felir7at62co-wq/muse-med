@@ -996,3 +996,16 @@ test('a download into a folder named after another drama is refused before any r
   assert.equal(f.urls.length, 0);
   await assert.rejects(() => readdir(join(f.root, folder)), { code: 'ENOENT' });
 });
+
+test('an unexpected failure names the engine\'s Chinese diagnostic or a known system cause, never a private message', async () => {
+  const { safeError } = await import('../src/errors.js');
+  assert.deepEqual(safeError(new Error('官网分集数据异常；重试失败：官网分集数据异常')),
+    { code: 'operation_failed', message: '红果下载操作失败：官网分集数据异常；重试失败：官网分集数据异常', cause: '官网分集数据异常；重试失败：官网分集数据异常' });
+  assert.deepEqual(safeError(Object.assign(new Error('EACCES: permission denied, open \'/private/out.mp4\''), { code: 'EACCES' })),
+    { code: 'operation_failed', message: '红果下载操作失败：输出目录没有写入权限', cause: '输出目录没有写入权限' });
+  assert.equal(safeError(new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo'), { code: 'ENOTFOUND' }) })).cause, '网络连接失败（域名解析失败）');
+  for (const hidden of ['PROCESSOR_PRIVATE', '下载 https://cdn.example/a.mp4?sign=abc 失败', 'token abcdef', '官网'.repeat(41), '', '12345']) {
+    assert.deepEqual(safeError(new Error(hidden)), { code: 'operation_failed', message: '红果下载操作失败；请检查本地源配置、输出目录权限和网络' }, hidden);
+  }
+  assert.deepEqual(safeError('not an error'), { code: 'operation_failed', message: '红果下载操作失败；请检查本地源配置、输出目录权限和网络' });
+});
