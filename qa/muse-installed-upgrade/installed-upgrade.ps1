@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)] [ValidateSet('1.3.0','1.3.1','1.3.2')] [string] $FromVersion,
+    [Parameter(Mandatory)] [ValidateSet('1.3.0','1.3.1','1.3.2','1.3.3')] [string] $FromVersion,
     [Parameter(Mandatory)] [string] $BaselineInstaller,
     [Parameter(Mandatory)] [string] $CandidateArtifacts,
     [Parameter(Mandatory)] [ValidatePattern('^\d+\.\d+\.\d+$')] [string] $TargetVersion,
@@ -40,6 +40,7 @@ $baselines = @{
     '1.3.0' = @{ installer='38f3ed42a16c3ec9de3eb10fa6dfa2d589f1af4a29fe1162e854aeb75c24e1d1'; blockmap='826a948f8f5fbf81cbea33149fc3afa645556dcec42d1e73d419739e7e04114f' }
     '1.3.1' = @{ installer='0d17ecf88533e992e629d7f8f1c8e21e0e86b10d5744fe6b164ab9229d68e9fb'; blockmap='4cf71bf3012a62ee22b6e1b7fa8f6c54eee4d51d79eeb5143e00dd60ff980788' }
     '1.3.2' = @{ installer='80af731923a9f4b747bbc88060c8ac6206be5f16990b4a012f3fd75c286fde62'; blockmap='2696aff652a2e6840143fa78a164844643988c37f63905e356cf0b9e78e607eb' }
+    '1.3.3' = @{ installer='0987af814b853c5020ad045421d44c609ed405a92324603ba500b55ea2a2bc19'; blockmap='66720dc3d197559406f2c5f23436d16d8dc5afdb2c7c7d62d79b8e77ad18e43e' }
 }
 $baseline = (Resolve-Path -LiteralPath $BaselineInstaller).Path
 $fromHash = (Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash.ToLowerInvariant()
