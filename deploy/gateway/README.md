@@ -61,6 +61,10 @@ The 剧壳 import ([`shell-import.mjs`](../../services/muse-accounts/README.md))
 
 The script prints states and counts only; it never opens the connector key file, the connector databases or an env file.
 
+## Settings for the next release
+
+[`next-release.conf`](next-release.conf) lists the `Environment=` lines the next gateway release writes into its own drop-in. The release scripts copy them into the new drop-in, and the release then empties this file back to `[Service]`.
+
 ## Release r40 scripts
 
 The r40 release of 2026-11-28 changed more than the two directories the drivers above replace: it also added a model directory and a drop-in of its own with the public model settings. Its server scripts are in [`r40-20261127/`](r40-20261127/); the commit, paths, model ids and drop-in name are fixed in them for that release.

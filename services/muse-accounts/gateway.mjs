@@ -44,7 +44,7 @@ import {AUTH_MARK,AUTH_SESSION,openModelConfig,createModelRelay} from './model-r
 import {openGlobalModels,restrictModelSchema} from './global-models.mjs';
 import {createDesktopModels} from './desktop-models.mjs';
 import {openDeepSeekFlashRouting} from './deepseek-flash-routing.mjs';
-import {resolvePublicModelCatalog,resolvePublicModelIds,resolvePublicModelRoles,PUBLIC_MODEL_IDS} from './public-model-catalog.mjs';
+import {resolvePublicModelCatalog,resolvePublicModelIds,resolvePublicModelRoles,resolveTextOnlyModels,PUBLIC_MODEL_IDS} from './public-model-catalog.mjs';
 import {createWebSearch} from './web-search.mjs';
 import {openGenRelay} from './gen-relay.mjs';
 import {createStopList,createViewers,resolveGenAccessOptions} from './gen-access.mjs';
@@ -588,7 +588,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  if(process.env.MUSE_DESKTOP_MODEL_TRANSPORT!==undefined&&process.env.MUSE_DESKTOP_MODEL_TRANSPORT!=='relay')throw Error('MUSE_DESKTOP_MODEL_TRANSPORT only accepts relay: Desktop direct model access was removed and supplier credentials never leave the gateway. Remove the setting and rotate every supplier key that direct access distributed');
  for(const name of ['MUSE_DESKTOP_MODEL_MAX_ACTIVE','MUSE_DESKTOP_MODEL_MAX_TOTAL'])if(process.env[name]!==undefined)throw Error(name+' is no longer supported; remove it to use unrestricted model relay concurrency');
  for(const name of ['MUSE_ZHIPU_DIRECT_TOKEN_MS','MUSE_ZHIPU_DIRECT_REQUEST_MS','MUSE_ZHIPU_DIRECT_CHECK_MS','MUSE_ZHIPU_DIRECT_GRACE_MS','MUSE_USAGE_RATE_PER_MINUTE'])if(process.env[name]!==undefined)throw Error(name+' is no longer supported; Desktop direct model access and its usage reports were removed');
- const modelCatalog=resolvePublicModelCatalog(process.env),publicModelIds=resolvePublicModelIds(process.env),publicModelRoles=resolvePublicModelRoles(process.env);
+ const modelCatalog=resolvePublicModelCatalog(process.env),publicModelIds=resolvePublicModelIds(process.env),publicModelRoles=resolvePublicModelRoles(process.env),textOnlyModels=resolveTextOnlyModels(process.env);
  const desktopRelayOptions=process.env.MUSE_DESKTOP_MAX_DEVICES===undefined?{}:{maxDevices:Number(process.env.MUSE_DESKTOP_MAX_DEVICES)};
  // With both the owner account and the cloud computer configured, only the owner may connect or open that computer.
  if(process.env.MUSE_OWNER_ACCOUNT_ID!==undefined&&process.env.MUSE_CLOUD_BOT_DEVICE_ID!==undefined)desktopRelayOptions.cloudDevice={deviceId:process.env.MUSE_CLOUD_BOT_DEVICE_ID,ownerAccountId:process.env.MUSE_OWNER_ACCOUNT_ID};
@@ -628,7 +628,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
 
  const modelConfig=process.env.MUSE_MODEL_CONFIG?await openModelConfig(process.env.MUSE_MODEL_CONFIG):undefined;
  let globalModels,modelRelay,modelSecret;
- if(modelConfig){const {Config,discoverModels}=await import('../node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js');globalModels=await openGlobalModels(process.env.MUSE_MODEL_CONFIG+'.native',{legacyConfig:modelConfig,schema:restrictModelSchema(Config.toJSON()),discover:discoverModels});modelSecret=(await readFile(process.env.MUSE_MODEL_SECRET,'utf8')).trim();if(modelSecret.length<32)throw Error('Invalid model relay secret');}
+ if(modelConfig){const {Config,discoverModels}=await import('../node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js');globalModels=await openGlobalModels(process.env.MUSE_MODEL_CONFIG+'.native',{legacyConfig:modelConfig,schema:restrictModelSchema(Config.toJSON()),discover:discoverModels,textOnly:textOnlyModels});modelSecret=(await readFile(process.env.MUSE_MODEL_SECRET,'utf8')).trim();if(modelSecret.length<32)throw Error('Invalid model relay secret');}
  if(globalModels&&process.env.MUSE_YUNYING_BOOTSTRAP_FILE){
   try{const {bootstrapRelease}=await import('./yunying-bootstrap.mjs');const result=await bootstrapRelease({models:globalModels,keyPath:process.env.MUSE_YUNYING_BOOTSTRAP_FILE});console.log('[muse-yunying-bootstrap] '+result.status);}
   catch{console.error('[muse-yunying-bootstrap] unavailable');}
