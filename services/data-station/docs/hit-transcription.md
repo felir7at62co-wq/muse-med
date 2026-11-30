@@ -150,6 +150,7 @@ curl -s -H "$H" -F lease=… -F 'checks={"passed":true}' -F 'file=@剧本.docx' 
 | `POST /api/muse-client/data/works/:id/original/jobs` | 发起原文下载，请求体是 `{}` |
 | `GET /api/muse-client/data/original-jobs/:id` | 原文下载进度 |
 | `GET /api/muse-client/data/originals/:id/download` | 取核验过的原文 TXT（`text/plain`） |
+| `GET /api/muse-client/data/originals/:id/chapters` | 这个原文版本的章节目录：`{chapters:[{index, title, characters}]}`，标题和 TXT 里一致，`characters` 是来源给的每章字数，没有时为 `null` |
 | `POST /api/muse-client/data/bookshelf/originals` | 把一个原文版本记进本人书架，和网页一样 |
 | `GET /api/muse-client/data/lvpaopao/status` | 绿泡泡采集端状态 |
 

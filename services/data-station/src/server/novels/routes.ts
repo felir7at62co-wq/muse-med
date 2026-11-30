@@ -21,7 +21,7 @@ export function registerNovelRoutes(app: Hono, options: {
       throw error;
     }
   };
-  for (const path of ['/api/works/:id/original', '/api/works/:id/original/jobs', '/api/original-jobs/:id', '/api/originals/:id/download', '/api/bookshelf/originals', '/api/bookshelf/originals/:id']) {
+  for (const path of ['/api/works/:id/original', '/api/works/:id/original/jobs', '/api/original-jobs/:id', '/api/originals/:id/download', '/api/originals/:id/chapters', '/api/bookshelf/originals', '/api/bookshelf/originals/:id']) {
     app.use(path, async (c, next) => { if (!await options.identity(c.req.raw)) return c.json({ error: '请先登录' }, 401); await next(); });
   }
   app.get('/api/works/:id/original', c => errors(async () => {
@@ -48,6 +48,10 @@ export function registerNovelRoutes(app: Hono, options: {
     await options.library.removeShelf((await options.identity(c.req.raw))!.id, c.req.param('id'));
     return c.json({ removed: true });
   });
+  app.get('/api/originals/:id/chapters', c => errors(async () => {
+    const file = await options.library.read(c.req.param('id'));
+    return file ? c.json({ chapters: file.chapters }) : c.json({ error: '原文文件不存在' }, 404);
+  }, (value, status) => c.json(value, status)));
   app.get('/api/originals/:id/download', c => errors(async () => {
     const file = await options.library.read(c.req.param('id'));
     if (!file) return c.json({ error: '原文文件不存在' }, 404);

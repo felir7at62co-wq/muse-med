@@ -77,7 +77,7 @@ const DESKTOP_DATA_ROUTES: readonly { method: 'GET' | 'POST'; path: RegExp }[] =
   { method: 'GET', path: /^\/api\/works\/[^/]+\/original$/ },
   { method: 'POST', path: /^\/api\/works\/[^/]+\/original\/jobs$/ },
   { method: 'GET', path: /^\/api\/original-jobs\/[^/]+$/ },
-  { method: 'GET', path: /^\/api\/originals\/[^/]+\/download$/ },
+  { method: 'GET', path: /^\/api\/originals\/[^/]+\/(?:download|chapters)$/ },
   { method: 'POST', path: /^\/api\/bookshelf\/originals$/ },
   // LEGACY: 立即转写 for desktop Muse released before the console merge (`dataRush`); see `legacyDesktopRush` in hits/routes.ts.
   { method: 'POST', path: /^\/api\/hits\/[^/]+\/rush$/ },
