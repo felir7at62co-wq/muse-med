@@ -270,6 +270,8 @@ describe('live image channel allowances', () => {
   const additionalRows = [
     { ...duoRow, id: 1722, modelId: 'seedream-5-5', platformId: 'FANG_ZHOU', unitPrice: 0.18, unit: '元/张',
       videoStandards: imageSpecs(2942, '1.5K') },
+    { ...duoRow, id: 1727, modelId: 'doubao-seedream-5-5-261028', platformId: 'FANG_ZHOU', unitPrice: 0.18, unit: '元/张',
+      videoStandards: imageSpecs(2947, '1.5K') },
     { ...duoRow, id: 1724, modelId: 'midjourney-v8.2', unitPrice: 0.6, videoStandards: imageSpecs(2944) },
     { ...duoRow, id: 1725, modelId: 'qwen-image-3.0', platformId: 'HH', unitPrice: 0.18, unit: '元/张',
       videoStandards: imageSpecs(2945) },
@@ -316,7 +318,7 @@ describe('live image channel allowances', () => {
       ? { method, script_id: 2708, ...item }
       : { method, script_id: 2708, items: [item, legacyItem, ...otherItems] }, deps)
     const writes = calls.filter(call => call.method === 'POST')
-    expect(writes).toHaveLength(method === 'image_generate' ? 1 : 6)
+    expect(writes).toHaveLength(method === 'image_generate' ? 1 : 7)
     expect(JSON.parse(String(writes.find(call => call.body?.assetName === image.asset_name)?.body?.modelConfig)))
       .toMatchObject({ modelId: sunburst, platformId: duo, standardId: duoRow.id,
         modelGenerationTypeId: 117, videoStandardId: 2941 })
