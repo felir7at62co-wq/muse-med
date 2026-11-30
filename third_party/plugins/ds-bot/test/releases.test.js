@@ -132,9 +132,11 @@ test('warned, an unreleased start goes ahead and is recorded for the list', asyn
   const decision = await check('b', [9])
   assert.deepEqual([decision.go, decision.releases], [true, {}])
   const listed = await run({ action: 'list', project: '.' }, 'b')
-  assert.equal(listed.unreleased.length, 1)
-  assert.equal(listed.unreleased[0].episodes, '9')
-  assert.equal(listed.unreleased[0].by, '转写7')
+  assert.equal(listed.unreleased_owed.length, 1)
+  assert.equal(listed.unreleased_owed[0].episodes, '9')
+  assert.equal(listed.unreleased_owed[0].by, '转写7')
+  assert.deepEqual(listed.unreleased_resolved, [])
+  assert.match(listed.sampled_at, /^2026-11-30T10:00:00\+08:00$/)
 })
 
 test('the desk\'s publish needs a publish release for its work id', async (t) => {
@@ -291,4 +293,26 @@ test('warned, the submitting Bot is told in its result what went ahead without a
   assert.equal(decision.go, true)
   assert.match(decision.notice, /《迷雾迷饺》第 9 集没有转写放行/)
   assert.match(decision.notice, /现在是提醒档：这次照常提交了/)
+})
+
+test('an unreleased attempt a later grant covers is listed as resolved by it, kept, and what no grant covers stays owed', async (t) => {
+  const { run, check, rt, exec, stop } = await start({ mode: 'warn' })
+  t.after(stop)
+  await check('b', [9])
+  await check('b', [11, 12, 13, 14])
+  await rt.transcribeRelease.checkPublish(exec('b', [{ role: 'user', source: { kind: 'schedule' }, content: [] }], { name: 'mcp__desk__drama_publish', arguments: { work_id: 'hongguo:7653082592249400382' } }))
+  // Narrowed to the drama folder, the publish attempt (which names no folder) is not listed.
+  assert.equal((await run({ action: 'list', project: '.' }, 'b')).unreleased_owed.length, 2)
+  assert.equal((await run({ action: 'list' }, 'b')).unreleased_owed.length, 3)
+  const granted = await run({ action: 'grant', project: '.', episodes: '1-12' }, 'c')
+  const shelf = await run({ action: 'grant', scope: 'publish', work_id: '7653082592249400382' }, 'c')
+  const after = await run({ action: 'list', project: '.' }, 'b')
+  const resolved = after.unreleased_resolved.map(row => [row.episodes ?? row.work_id, row.resolved_by])
+  assert.deepEqual(resolved.find(([what]) => what === '9'), ['9', [granted.granted.id]])
+  assert.deepEqual(after.unreleased_owed.map(row => [row.episodes, row.still_owed_episodes, row.partly_resolved_by]), [['11–14', '13–14', [granted.granted.id]]])
+  // The publish attempt has no drama folder of its own; it is resolved by a publish grant for the same work.
+  const listAll = await run({ action: 'list' }, 'b')
+  assert.deepEqual(listAll.unreleased_resolved.filter(row => row.scope === 'publish').map(row => row.resolved_by), [[shelf.granted.id]])
+  // Nothing is deleted: the attempts are all still in the record.
+  assert.equal(listAll.unreleased_owed.length + listAll.unreleased_resolved.length, 3)
 })
