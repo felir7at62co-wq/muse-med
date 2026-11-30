@@ -129,6 +129,24 @@ jobs:
           third_party/plugins/ds-bot/test/side.test.js
           third_party/plugins/ds-bot/test/work-dir.test.js
           third_party/plugins/compatibility/muse-bot-desktop.test.mjs
+      - name: Check Bot conversation and sidebar behavior
+        env:
+          DSH_HARNESS: ${{ github.workspace }}
+        run: >-
+          node --import ./third_party/plugins/ds-bot/test/harness-resolve.mjs --test
+          third_party/plugins/ds-bot/test/animated-avatar.test.js
+          third_party/plugins/ds-bot/test/at-menu.test.js
+          third_party/plugins/ds-bot/test/client-bundle.test.js
+          third_party/plugins/ds-bot/test/create-bot-form.test.js
+          third_party/plugins/ds-bot/test/muse-spider.test.js
+          third_party/plugins/ds-bot/test/new-chat.test.js
+          third_party/plugins/ds-bot/test/palette-history.test.js
+          third_party/plugins/ds-bot/test/right-panel.test.js
+          third_party/plugins/ds-bot/test/settings-shell.test.js
+          third_party/plugins/ds-bot/test/sidebar-agent-rail.test.js
+          third_party/plugins/ds-bot/test/sidebar-mains.test.js
+          third_party/plugins/ds-bot/test/sidebar-switch.test.js
+          third_party/plugins/ds-bot/test/surface.test.js
       - name: Check download bundle packaging
         run: node --test third_party/plugins/download-pack.test.mjs third_party/plugins/muse-fanqie-download/tests/client.test.js apps/desktop/tests/hongguo-live-smoke.test.mjs apps/desktop/tests/fanqie-live-smoke.test.mjs
       - name: Check bundled 3D anime skill preflight

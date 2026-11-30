@@ -139,6 +139,26 @@ describe('CI workflow', () => {
     expect(steps.indexOf(voiceCheck ?? {})).toBeGreaterThan(gatewayInstall)
   })
 
+  it('checks Bot workspace UI on both Muse installer targets', () => {
+    const job = workflowJob(loadWorkflow('.github/workflows/muse-desktop.yml'), 'build')
+    if (!Array.isArray(job.steps)) throw new TypeError('Muse packaging must define steps')
+    const steps = job.steps.filter(isRecord)
+    const botUi = steps.find(step => step.name === 'Check Bot conversation and sidebar behavior')
+    if (typeof botUi?.run !== 'string') throw new TypeError('Muse packaging requires Bot UI checks')
+    expect(botUi).not.toHaveProperty('continue-on-error')
+    expect(botUi).not.toHaveProperty('if')
+    expect(botUi.env).toEqual({ DSH_HARNESS: '${{ github.workspace }}' })
+    const tests = botUi.run.match(/third_party\/plugins\/ds-bot\/test\/\S+\.test\.js/gu) ?? []
+    expect(tests).toEqual(expect.arrayContaining([
+      'third_party/plugins/ds-bot/test/client-bundle.test.js',
+      'third_party/plugins/ds-bot/test/create-bot-form.test.js',
+      'third_party/plugins/ds-bot/test/palette-history.test.js',
+      'third_party/plugins/ds-bot/test/settings-shell.test.js',
+      'third_party/plugins/ds-bot/test/sidebar-mains.test.js',
+    ]))
+    for (const path of tests) expect(existsSync(join(root, path)), path).toBe(true)
+  })
+
   it('expires Muse installer artifacts after their only reader, keeping dispatched candidates for a week', () => {
     const workflow = loadWorkflow('.github/workflows/muse-desktop.yml')
     const build = workflowJob(workflow, 'build')
