@@ -112,9 +112,11 @@ export function install(rt) {
     const now = bot.id === self ? '' : `\n  now: ${rt.statusOf(bot.id)}`
     const failed = bot.lastFailure
     const lastError = failed === undefined ? '' : `\n  last_error: ${failed.code}${failed.status ? ` ${failed.status}` : ''} @ ${localTime(failed.at)}${failed.answeredSince === true ? ', answered again since' : ''}`
+    const change = bot.folderChange
+    const folderLine = change === undefined ? '' : `\n  folder changed ${localTime(change.at)} by ${change.by === 'user' ? 'the user' : rt.botOf(change.by)?.name ?? 'a Bot'}${change.from ? ` (was ${change.from})` : ''}${change.empty ? '; the folder was empty when set' : ''}`
     const sessions = sessionsOf(bot, meta, detailed)
     const shells = (emptyShells.get(bot.id) ?? []).map(({ dir, hongguoId }) => `\n  workspace_empty_shell: true — ${dir} (Hongguo id ${hongguoId}) has no source video and no script yet`).join('')
-    return `- ${bot.name}${tags ? ` (${tags})` : ''}${job}${now}${lastError}${sessions}${shells}`
+    return `- ${bot.name}${tags ? ` (${tags})` : ''}${job}${now}${lastError}${folderLine}${sessions}${shells}`
   }
   // The working folders of each listed Bot that are empty drama shells (empty-shell.js), by Bot id.
   const emptyShellsOf = async (bots, meta) => {
@@ -648,7 +650,15 @@ export function install(rt) {
         }
         return receipt
       }
-      if (result.error === 'none') refuse('No chat app chat comes to you, so there is nowhere to send this.')
+      if (result.error === 'none') {
+        if (!result.connections) refuse('This Muse has no chat app connection yet, so there is nowhere to send this. The user adds one in Muse Settings → IM; until then, tell the user in Muse.')
+        const others = result.others ?? []
+        const listed = others.slice(0, 20).map(chat => `${chat.name} (${chat.platform}${chat.answeredBy ? `, answered by ${chat.answeredBy}` : ', no Bot yet'})`)
+        const more = others.length > 20 ? `, and ${others.length - 20} more` : ''
+        refuse(`No chat app chat is assigned to you, so there is nowhere to send this. The user assigns a chat to a Bot in Muse Settings → IM, on that chat's row. ${listed.length > 0
+          ? `Chats on this Muse: ${listed.join('; ')}${more}. Ask the Bot that answers one to send there, or ask the user to assign one to you.`
+          : 'No chat has written to the connection yet; a chat is listed once someone writes to it.'}`)
+      }
       if (result.error === 'reply-only') refuse('This chat\'s connection can only answer messages that arrive there. Tell the user in Muse instead.')
       if (result.error === 'offline') refuse('That chat\'s connection is offline right now; try again later or tell the user in Muse.')
       if (result.error === 'noFiles') {
@@ -813,7 +823,8 @@ export function install(rt) {
         const next = await rt.updateBot(bot.id, { name: newName, role, instructions, color, ...(avatar !== undefined ? { avatar } : {}), ...(model ? { model } : {}), ...(effort === undefined ? {} : { effort }), ...(progress === undefined ? {} : { progress }), ...(section === undefined ? {} : { section }), ...(moving ? { workDir: workDir ?? '' } : {}) }, self, exec.agent?.id)
         if (!moving) return `Updated ${next.name}.`
         const folder = workDir ?? 'the team workspace'
-        return bot.id === caller.id ? `Updated ${next.name}. From your next step on, you work in ${folder}.` : `Updated ${next.name}. It now works in ${folder}.`
+        const empty = next.folderChange?.empty === true ? ` ${folder} is empty: check that it is the right folder before working there.` : ''
+        return bot.id === caller.id ? `Updated ${next.name}. From your next step on, you work in ${folder}.${empty}` : `Updated ${next.name}. It now works in ${folder}.${empty}`
       } catch (error) {
         return `Could not update the Bot: ${error.message}`
       }

@@ -2573,6 +2573,21 @@ test('/new starts a fresh part of the chat\'s Bot; a busy Bot or a group binding
   assert.equal(s.prompts.length, 0)
 })
 
+// Feedback 37abe00c: a Bot with no chat heard only that there was nowhere to send, all day.
+test('im_send without a chat of its own says what is missing and lists the chats there are', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const send = (args, sessionId) => s.rt.teamTools.find(def => def.name === 'im_send').execute(args, { agent: { id: sessionId } })
+  await assert.rejects(send({ text: 'hi' }, 'b'), /no chat app connection yet.*Muse Settings → IM/)
+  const conn = await add(s)
+  await pairAll(s, conn, 'u1')
+  await assert.rejects(send({ text: 'hi' }, 'b'), /No chat app chat is assigned to you.*Muse Settings → IM, on that chat's row\. No chat has written to the connection yet/)
+  await dm(s, 'u1', 'hello')
+  const refused = await send({ text: 'hi' }, 'b').then(() => '', error => String(error.message))
+  assert.match(refused, /^No chat app chat is assigned to you, so there is nowhere to send this\./)
+  assert.match(refused, /Chats on this Muse: u1 \([^,]+, answered by [^)]+\)\. Ask the Bot that answers one to send there, or ask the user to assign one to you\.$/)
+})
+
 test('im_send reaches only the calling Bot\'s own chats and names them when it must choose', async (t) => {
   const s = await start()
   t.after(s.stop)

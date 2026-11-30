@@ -44,6 +44,8 @@ async function start({ services = {}, workspaces = [], llm, team: saved = TEAM, 
   const team = join(home, 'workspace')
   const project = join(root, 'project')
   for (const dir of [team, project]) mkdirSync(dir, { recursive: true })
+  // The project holds a file, as a real one does; an empty folder draws a warning (feedback 11c7e9e1).
+  writeFileSync(join(project, 'README.md'), '# Project\n')
   writeFileSync(join(home, 'state.json'), JSON.stringify(saved))
   if (locked) writeFileSync(join(home, 'state.lock'), JSON.stringify({ pid: process.ppid, host: hostname(), token: 'other' }))
   const previousHome = process.env.DSH_HOME
@@ -287,6 +289,7 @@ test('a folder outside the team workspace needs the user\'s approval', async (t)
   assert.deepEqual(first.created, [])
   // A folder inside the team workspace widens nothing, so nobody is asked.
   mkdirSync(join(first.team, 'site'))
+  writeFileSync(join(first.team, 'site', 'index.html'), '<p>site</p>\n')
   assert.equal(await first.tool('update_bot', { work_dir: join(first.team, 'site') }, 'b'), `Updated Writer. From your next step on, you work in ${join(first.team, 'site')}.`)
   assert.equal(rejected.requests.length, 2)
   assert.deepEqual(rejected.requests[1].displayReason, { en: `Let the new Bot Builder work in ${first.project}? Files there can then be changed.`, zh: `允许新 Bot Builder 在 ${first.project} 中工作吗？之后可以修改这个文件夹里的文件。` })
@@ -559,6 +562,31 @@ test('a folder-triggered part switch is flagged in the work view while it runs',
   await until(() => seen !== undefined)
   assert.equal(seen?.switching, true)
   assert.equal(seen?.folder, true)
+})
+
+// Feedback 11c7e9e1: a Bot moved to an empty folder went on with nobody knowing.
+test('a folder move is recorded with who and when, warns when the folder is empty, and tells the Main Bot', async (t) => {
+  const env = await start()
+  t.after(env.stop)
+  const empty = join(env.team, 'empty-drama')
+  mkdirSync(empty)
+  const other = join(env.team, 'other-drama')
+  mkdirSync(other)
+  writeFileSync(join(other, 'ep01.md'), '# 1\n')
+  const reply = await env.tool('update_bot', { bot: 'Writer', work_dir: empty }, 'a')
+  assert.equal(reply, `Updated Writer. It now works in ${empty}. ${empty} is empty: check that it is the right folder before working there.`)
+  const change = env.state().bots.b.folderChange
+  assert.equal(change.by, 'a')
+  assert.equal(change.empty, true)
+  // The Main Bot made the move itself, so it is not told again.
+  assert.deepEqual(env.agentOf('a').calls.filter(([, message]) => message?.source?.role === 'notice'), [])
+  const listed = await env.tool('list_bots', {}, 'a')
+  assert.match(listed, /- Writer [^\n]*\n(?: {2}[^\n]*\n)*? {2}folder changed \d{4}-\d\d-\d\d \d\d:\d\d \(UTC[+-]\d\d:\d\d\) by Chief; the folder was empty when set/)
+  // A move the Bot makes itself reaches the Main Bot as a notice.
+  assert.equal(await env.tool('update_bot', { work_dir: other }, 'b'), `Updated Writer. From your next step on, you work in ${other}.`)
+  await until(() => env.agentOf('a').calls.some(([, message]) => message?.source?.role === 'notice'))
+  const notice = env.agentOf('a').calls.find(([, message]) => message?.source?.role === 'notice')[1]
+  assert.match(textOf(notice), /Writer's working folder was changed by Writer from .*empty-drama to .*other-drama\. Tell the user if it matters\./)
 })
 
 // #209: DSH 0.2.1 checks a Session's folder as it puts a model request together, before

@@ -2487,7 +2487,15 @@ export function install(rt) {
   const imSend = async (botId, chatName, body, files) => {
     const chats = chatsOfBot(botId)
     const names = chats.map(item => item.name)
-    if (chats.length === 0) return { error: 'none', chats: names }
+    if (chats.length === 0) {
+      // Feedback 37abe00c: say what is missing and which chats there are, and who answers each.
+      const conns = Object.values(connections())
+      const others = conns.flatMap(conn => Object.entries(conn.chats ?? {}).map(([chatKey, chat]) => ({
+        name: chat.title || chatKey, platform: platformLabel(conn),
+        answeredBy: targetName(conn, resolveTarget(conn, chat)) ?? rt.botOf(conn.botId)?.name,
+      })))
+      return { error: 'none', chats: names, connections: conns.length, others }
+    }
     const { picked, error } = pickChat(chats, chatName)
     if (picked === undefined) return { error, chats: names }
     const runner = runners.get(picked.conn.id)

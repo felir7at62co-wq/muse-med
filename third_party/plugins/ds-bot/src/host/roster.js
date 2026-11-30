@@ -2,7 +2,7 @@
 // the first Main Bot of a new team.
 import { openSessions } from './threads.js'
 import { randomUUID } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readdir } from 'node:fs/promises'
 import { MAX_AVATAR_IMAGE, PROGRESS_MODES, ROOM_MAX_MEMBERS, ROOM_MODES, ROOM_NAME_MAX, ROOM_NOTICE_MAX, ROOM_TODO_MAX, ROOM_TODO_TEXT_MAX, SECTION_COLORS, SECTION_NAME_MAX } from './constants.js'
 import { currentColor, isColor, normalize, unquote } from './text.js'
 import { nameProblem } from '../shared/mentions.js'
@@ -410,6 +410,18 @@ export function install(rt) {
     })
   }
 
+  // The primary Main Bot hears of another Bot's folder move, unless it made the move itself or is the Bot moved.
+  function tellMainOfFolder(bot) {
+    const change = bot.folderChange
+    const mainBotId = state.mainBotIds[0]
+    if (change === undefined || mainBotId === undefined || mainBotId === bot.id || change.by === mainBotId || rt.botOf(mainBotId) === undefined) return
+    const who = change.by === 'user' ? 'the user' : rt.botOf(change.by)?.name ?? 'another Bot'
+    const to = bot.workDir ?? 'the team workspace'
+    const text = `${bot.name}'s working folder was changed by ${who}${change.from ? ` from ${change.from}` : ''} to ${to}.${change.empty ? ' That folder is empty: if work was expected there, check that it is the right one.' : ''} Tell the user if it matters.`
+    void rt.deliver({ toId: mainBotId, role: 'notice', note: 'Working folder changed', text })
+      .catch(error => rt.warn('ds-bot: the folder notice for %s did not reach the Main Bot: %s', bot.name, error?.message ?? error))
+  }
+
   async function updateBot(id, patch, actorId, fromSessionId) {
     const bot = liveBot(id)
     if (bot === undefined) throw new Error('Unknown Bot')
@@ -521,9 +533,16 @@ export function install(rt) {
       else bot.sectionId = nextSecId
     }
     const moved = moving && workDir !== bot.workDir
+    const folderBefore = bot.workDir
     if (moving) {
       if (workDir === undefined) delete bot.workDir
       else bot.workDir = workDir
+    }
+    // Feedback 11c7e9e1: a Bot moved to an empty folder went on with nobody knowing. The move is kept on
+    // the Bot (who, when, from where; whether the new folder holds nothing) for list_bots and the Main Bot.
+    if (moved) {
+      const empty = workDir !== undefined && await readdir(workDir).then(names => names.every(name => name.startsWith('.')), () => false)
+      bot.folderChange = { by: actorId ?? 'user', at: Date.now(), ...(folderBefore ? { from: folderBefore } : {}), ...(empty ? { empty: true } : {}) }
     }
     await rt.save()
     // The system prompt reads the live profile every turn, but a Session with
@@ -545,7 +564,10 @@ export function install(rt) {
     }
     if (modelChanged) await rt.applyModel(bot, { force: true })
     if (engineChanged) void rt.followEngine(bot.id)
-    if (moved) void rt.followFolder({ botId: bot.id })
+    if (moved) {
+      void rt.followFolder({ botId: bot.id })
+      tellMainOfFolder(bot)
+    }
     // A new model lifted what blocked the Bot; a new thinking level alone fixes nothing.
     // releaseKickoff itself leaves when the Bot still lacks a model or holds no greeting.
     if (modelChanged && bot.blocked === undefined) await releaseKickoff(bot)
