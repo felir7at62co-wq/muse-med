@@ -230,6 +230,8 @@ it('paints the avatar rail and its drawer at narrow widths and releases the Bot 
           expect(wide.botHit).toBe(true)
           expect(wide.native?.width ?? 2).toBeLessThanOrEqual(1)
           expect(wide.pageWidth).toBe(wide.viewportWidth)
+          await page.getByRole('button', { name: 'New production conversation', exact: true }).click()
+          expect(await page.locator('html').getAttribute('data-fixture-bot-selected')).toBe('production')
           await page.locator('.bt-leftcol [data-bot-id="chief"]').click()
           expect(await page.locator('html').getAttribute('data-fixture-bot-selected')).toBe('chief')
           await waitForColumn(page, 'open', 280)
@@ -240,6 +242,8 @@ it('paints the avatar rail and its drawer at narrow widths and releases the Bot 
           expect(narrow.botHit).toBe(true)
           expect(narrow.listScrollable).toBe(true)
           expect(narrow.pageWidth).toBe(narrow.viewportWidth)
+          await page.getByRole('button', { name: 'New production conversation', exact: true }).tap()
+          expect(await page.locator('html').getAttribute('data-fixture-bot-selected')).toBe('production')
           await page.screenshot({ path: join(ARTIFACTS, `${platform}-${colorScheme}-rail.png`) })
 
           await dragColumn(page, 300)

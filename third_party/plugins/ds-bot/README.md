@@ -6,17 +6,19 @@ Muse Bot is the Muse adaptation of [DS Bot](https://github.com/Fei2411/DS-Bot). 
 
 ## Desktop use
 
-The Bot sidebar opens with the main Muse Bot at the top. Open a Bot to continue its conversation, or create a Bot and set its role, instructions, model and working folder. The Bot's details show its current and earlier Sessions, permissions and working folder. Group settings control members, reply order and shared working folders. Desktop and built Web use the same Bot and Session stores for a given Host.
+Click **New production conversation** and enter a name to start a dedicated Bot conversation. The sidebar shows the main Muse Bot, other Bots, and group chats. Select any of them to continue its conversation.
 
-Open the Muse sessions row for ordinary conversations. Settings → General → Classic Agent mode opens the ordinary Session interface. Click Back to Muse in that sidebar to return to Bot mode. A surface switch leaves running work in its Session. Existing Sessions remain in the Harness Session store.
+Open **Search** in the sidebar and select **Conversation history** to browse recent unarchived ordinary conversations. Enter part of a title to narrow the list. Select a conversation to continue it. Use the ellipsis menu to create a custom Bot, group chat, or section. Bot details show current and earlier Sessions, permissions, and the working folder. Open **Files** at the top of Bot details to browse project files. Group settings control members, reply order, and shared working folders.
+
+On the Web client, Settings → General → Classic Agent mode opens the ordinary Session interface. Click **Back to Muse** in that sidebar to return to Bot mode. Switching leaves running work in its Session. Desktop and built Web use the same Bot and Session stores for a given Host.
 
 ## Jubian production
 
-Open Settings → Connectors → Jubian to configure the native Jubian connection. A Bot's details offer the native video model selector for its current Session when the Host provides Jubian models. The Short Drama preset uses Muse's Jubian tools for projects, scripts, assets, video generation and review. Existing permissions and confirmation prompts apply to paid requests.
+Open Settings → Connectors → Jubian to configure the connection. When Jubian models are available, choose the current Session's video model in the conversation composer or from the Bot's details. The Short Drama preset uses Jubian to manage projects, scripts, assets, video generation, and review. Existing permissions and confirmation prompts apply to paid requests.
 
 ## Use dsh-im for IM
 
-The [native IM integration](../README.md#muse-remote-desktop-and-feishu) owns platform accounts, credential migration and message authorization. Open Settings → IM to select an existing IM account and explicitly link it to a Bot. Inbound messages for the linked account then go to its Bot binding. Unlinked accounts continue in the native IM interface. Existing Feishu permissions and chat bindings remain under the applicable account settings.
+The [native IM integration](../README.md#muse-remote-desktop-and-feishu) owns platform accounts, credential migration, and message authorization. Open Settings → Advanced settings → IM to select an existing IM account and link it to a Bot. Inbound messages for the linked account then go to its Bot. Unlinked accounts continue in the native IM interface. Existing Feishu permissions and chat bindings remain under the applicable account settings.
 
 ## Data and backups
 

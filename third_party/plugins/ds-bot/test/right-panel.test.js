@@ -84,7 +84,7 @@ const element = (type, props, ...children) => ({
     : props ?? {},
   children: (children.length > 0 ? children : [props?.children]).flat(Infinity),
 })
-runInNewContext(bundle.outputFiles[0].text, {
+const drawerRuntime = {
   module, exports: module.exports, URL, URLSearchParams, setTimeout, clearTimeout,
   require: (name) => {
     const platform = {
@@ -100,7 +100,8 @@ runInNewContext(bundle.outputFiles[0].text, {
     if (!(name in platform)) throw new Error(`no platform module ${name}`)
     return platform[name]
   },
-})
+}
+runInNewContext(bundle.outputFiles[0].text, drawerRuntime)
 const { DetailsDrawer } = module.exports
 
 const bot = { id: 'a', name: 'Chief', sessionId: 'a' }
@@ -188,6 +189,26 @@ test('the data tab lists platforms under the Bot\'s name; an open platform takes
   assert.deepEqual(tabKeys(platform), [])
   drawn[0][1].openPlatform({ id: 'fanqie', title: '番茄小说' })
   assert.deepEqual(JSON.parse(JSON.stringify(opened)), [['a', { id: 'fanqie', title: '番茄小说' }]])
+})
+
+test('Muse desktop opens production details for old browser, asset and data routes', () => {
+  const actions = {
+    museDesktop: true,
+    hasDrawerSlot: name => slots.hasDrawerSlot(name) || name === 'bot.drawer.data',
+    canOpenAssets: () => true,
+    renderJubianVideoSelection: id => element('video-selector', { id }),
+  }
+  const renderSlot = name => assert.fail(`Unexpected slot: ${name}`)
+  for (const startTab of [undefined, 'browser', 'assets', 'data', 'data:hongguo']) {
+    const tree = drawer('a', actions, { ...roster, browser: true }, { startTab, renderSlot })
+    assert.deepEqual(tabKeys(tree), ['details', 'scripts'])
+    assert.deepEqual(toolKeys(tree), ['side', 'files'])
+    assert.equal(identityOf(tree).props.hidden, undefined)
+    assert.equal(tabButtons(tree)[0].props['aria-selected'], true)
+    assert.equal(find(tree, node => node.type === 'video-selector')[0].props.id, 'a')
+  }
+  const onlyDetails = drawer('a', { museDesktop: true, canOpenAssets: () => true })
+  assert.equal(find(onlyDetails, node => node.props?.role === 'tablist').length, 0)
 })
 
 // Muse: the 剧本 tab lists finalized scripts; an open script takes the whole drawer.

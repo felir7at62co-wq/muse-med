@@ -40,24 +40,30 @@ const walk = (node, match, out = []) => {
 const classes = node => String(node.props?.className ?? '').split(' ')
 
 // The DSH Agent row as the sidebar draws it, run one level down into its own elements.
-function agentRow(wide) {
+function sidebar(wide, agentSpace = null, museDesktop = false) {
   const agent = { id: 'agent', sessions: ['session'], createdAt: 3 }
   const roster = { bots: [], rooms: [], agents: [agent], byId: {}, roomsById: {}, ready: true }
-  const actions = Object.fromEntries(['openSession', 'openAgent', 'openAgentSession', 'newAgentSession', 'openMenu', 'toggleSidebar'].map(name => [name, () => {}]))
+  const calls = []
+  const actions = Object.fromEntries(['openSession', 'openAgent', 'openAgentSession', 'newAgentSession', 'openMenu', 'toggleSidebar', 'openNewChat'].map(name => [name, id => calls.push([name, id])]))
+  actions.museDesktop = museDesktop
   // The column's own preference decides rail or open; the viewport stays at 1280.
   const tree = TeamSidebar({
     actions, useSidebarPref: () => (wide ? 'open' : 'rail'),
-    useRoster: pick => pick(roster), useUi: pick => pick({ unread: {} }), useRegistry: pick => pick({}),
-    useSessions: pick => pick({ ids: [], byId: {} }), useUpdate: () => ({}),
+    useRoster: pick => pick(roster), useUi: pick => pick({ unread: {}, agentSpace }), useRegistry: pick => pick({}),
+    useSessions: pick => pick({ ids: ['session'], byId: { session: { title: 'Existing project', updatedAt: 1 } } }), useUpdate: () => ({}),
     useSessionStatus: pick => pick(new Map()),
   })
+  return { tree, calls }
+}
+
+function agentRow(tree) {
   const [row] = walk(tree, node => node.type?.name === 'AgentRow')
   assert.ok(row !== undefined, 'the sidebar draws the DSH Agent row')
   return row.type(row.props)
 }
 
 test('on the rail the DSH Agent wrapper holds only the icon row, so the list can centre it', () => {
-  const root = agentRow(false)
+  const root = agentRow(sidebar(false).tree)
   assert.ok(classes(root).includes('bt-agent'))
   const children = root.props.children.flat().filter(Boolean)
   assert.equal(children.length, 1)
@@ -68,11 +74,21 @@ test('on the rail the DSH Agent wrapper holds only the icon row, so the list can
 })
 
 test('in the open column the DSH Agent row keeps its Session list under the row', () => {
-  const root = agentRow(true)
+  const root = agentRow(sidebar(true, { path: '/production', sessionIds: ['session'] }).tree)
   const [sub] = walk(root, node => classes(node).includes('bt-agent-sub'))
   assert.ok(sub !== undefined)
   const [newSession] = walk(sub, node => node.type === 'button' && classes(node).includes('bt-agent-new'))
   assert.ok(newSession !== undefined)
-  // Closed until the Agent is the open conversation.
-  assert.equal(sub.props['data-open'], undefined)
+  const [session] = walk(sub, node => node.type?.name === 'AgentSessionRow')
+  assert.equal(session.props.session.title, 'Existing project')
+})
+
+test('Muse Desktop offers Bot production on the full column and rail', () => {
+  for (const wide of [true, false]) {
+    const { tree, calls } = sidebar(wide, { path: '/production', sessionIds: ['session'] }, true)
+    assert.deepEqual(walk(tree, node => node.type?.name === 'AgentRow'), [])
+    const [button] = walk(tree, node => node.props?.['aria-label'] === 'New production conversation')
+    button.props.onClick()
+    assert.deepEqual(calls, [['openNewChat', 'production']])
+  }
 })

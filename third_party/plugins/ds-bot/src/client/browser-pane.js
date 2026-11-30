@@ -777,7 +777,10 @@ export function BotPanel({ pane, workbench = false, roomy = false, scripts = EMP
 
   // Muse: an open script, data platform or terminal has a strip tab too, so the strip shows for it as well.
   const group = bot === undefined ? roster.roomsById[pane.id] : undefined
-  const hasStrip = panelHasStrip(canBrowse, tabState.ids.length, sideChats.length) || ((bot !== undefined || group !== undefined) && scripts.length + platforms.length + terminals.length > 0)
+  const showBrowserTabs = !actions.museDesktop || view === 'browser'
+  const browserIds = showBrowserTabs ? tabState.ids : []
+  const canBrowseFromStrip = showBrowserTabs && canBrowse
+  const hasStrip = panelHasStrip(canBrowseFromStrip, browserIds.length, sideChats.length) || ((bot !== undefined || group !== undefined) && scripts.length + platforms.length + terminals.length > 0)
   const drawerTab = drawerTabOf(pane.tab)
   const openTab = (key) => {
     if (view !== 'details') beginSwitch('details')
@@ -794,7 +797,7 @@ export function BotPanel({ pane, workbench = false, roomy = false, scripts = EMP
     // Over the whole window while dragging: the cursor stays a resize cursor and the
     // pages underneath (the chat, the guest) see no pointer.
     dragging ? createPortal(h('div', { className: 'bt-drag-shield', 'aria-hidden': true }), document.body) : null,
-    hasStrip ? h(PanelStrip, { bot, group, subject: pane.id, view, tab: drawerTab, scripts, platforms, terminals, onTab: openTab, ids: tabState.ids, active, sides: sideChats, side: pane.side, canBrowse, reading, onView: switchView, actions: panelActions, useBrowserPages }) : null,
+    hasStrip ? h(PanelStrip, { bot, group, subject: pane.id, view, tab: drawerTab, scripts, platforms, terminals, onTab: openTab, ids: browserIds, active, sides: sideChats, side: pane.side, canBrowse: canBrowseFromStrip, reading, onView: switchView, actions: panelActions, useBrowserPages }) : null,
     view === 'browser' && bot
       ? h(BrowserView, { key: `browser:${active}`, bot, tabId: active, leaving, landed: landed && !settling, actions, useBrowserPages, hold })
       : view === 'side' && sideChat

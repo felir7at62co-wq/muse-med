@@ -37,6 +37,14 @@ export function mentionRows(roster, sessionId, query = '') {
   return rows
 }
 
+// Existing standalone conversations exclude all Bot and group parts as well as subagent work.
+export function standaloneSessions(roster, list) {
+  const groupParts = new Set(roster.rooms.flatMap(room => room.parts ?? []))
+  return (list?.ids ?? []).map(id => list.byId[id]).filter(row =>
+    row !== undefined && row.origin !== 'subagent' && row.blank !== true
+    && roster.byId[row.id] === undefined && roster.roomsById[row.id] === undefined && !groupParts.has(row.id))
+}
+
 // The chats a message here can reference: every other Bot's chat, then the latest
 // conversations outside the team. Group chats stay out: a group's Session holds only
 // the user's messages, so a snapshot of it would miss every Bot's reply.
@@ -48,12 +56,7 @@ export function chatRows(roster, list, sessionId) {
     const id = currentPart(bot)
     return { sessionId: id, label: t('Chat with {name}', { name: bot.name }), bot, updatedAt: byId[id]?.updatedAt }
   })
-  const team = new Set([
-    ...roster.bots.flatMap(bot => [bot.id, currentPart(bot), ...(bot.parts ?? [])]),
-    ...roster.rooms.flatMap(room => [room.id, room.sessionId, ...(room.ownParts ?? []), ...(room.parts ?? [])].filter(id => id !== undefined)),
-  ])
-  const others = (list?.ids ?? []).map(id => byId[id])
-    .filter(row => row !== undefined && row.id !== sessionId && !team.has(row.id) && row.origin !== 'subagent' && row.blank !== true)
+  const others = standaloneSessions(roster, list).filter(row => row.id !== sessionId)
     .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
     .slice(0, OTHER_CHATS_MAX)
     .map(row => ({ sessionId: row.id, label: row.displayTitle || row.title || row.id, updatedAt: row.updatedAt }))

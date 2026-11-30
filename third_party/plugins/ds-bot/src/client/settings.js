@@ -1,8 +1,8 @@
-import { Component, createElement as h, useCallback, useEffect, useRef, useState } from 'react'
+import { Component, createElement as h, Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { ACCENT_INKS, INKS } from './inks.js'
 import { isMainOf } from './sources.js'
 import { MESSAGE_WIDTH, allThemes, effectsOf, flatWidthOf, layoutOf, thinkingShown, widthOf } from './themes.js'
-import { CloseIcon, ChevronLeftIcon, ChevronRightIcon, ChatsIcon, ClockIcon, ConnectorIcon, GlobeIcon, InfoIcon, MonitorIcon, PhoneIcon, PlusIcon, SlidersIcon, SparkIcon, TerminalIcon, SETTINGS_ICONS } from './icons.js'
+import { CloseIcon, ChevronLeftIcon, ChevronRightIcon, ChatsIcon, ClockIcon, ConnectorIcon, DotsIcon, GlobeIcon, InfoIcon, MonitorIcon, PhoneIcon, PlusIcon, SlidersIcon, SparkIcon, TerminalIcon, SETTINGS_ICONS } from './icons.js'
 import { IconAgentPresetOutlineMedium, IconArchiveOutlineMedium, IconPersonalizationOutlineMedium, IconSettingsOutlineMedium, IconUserOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AdminStar, BotAvatar, RoomAvatar } from './mark.js'
 import { animatedAvatarsOn } from './animated-avatar.js'
@@ -34,17 +34,11 @@ import { AccountPage, MUSE_ACCOUNT_SECTION } from './account-page.js'
 
 const capitalize = word => word[0].toUpperCase() + word.slice(1)
 
-// Settings dialog: a 198px page list beside the page. Bots and group chats each list
-// their members, and one opens on its own settings form. Usage widens the dialog.
-// DS Bot's pages come first; below a rule, the pages DSH and other plugins register
-// (`settings.section`), then Feedback and About. DSH's General rows join General, and
-// its Models page opens from DS Bot's Models page as the advanced settings.
-// Muse: no Phone page. Pairing needs the upstream project's own phone app.
-// Muse: Account first, then the pages a member uses (in the design's order), then the
-// team's own pages after a rule, then DSH's sections, then Feedback and About.
+// Account, appearance, models, and connectors are primary. The settings for
+// team operations and registered plugins share one disclosure.
 const SETTINGS_PAGES = [['account', 'Account'], ['general', 'General'], ['models', 'Models'], ['local-agents', 'Local agents'], ['connectors', 'Connectors'], ['im', 'IM'], ['computer', 'Computer use'], ['secrets', 'Secrets'], ['usage', 'Usage'], ['bots', 'Bots'], ['bot-models', 'Bot models'], ['groups', 'Group chats'], ['capabilities', 'Skills/MCP'], ['browser', 'Browser'], ['schedules', 'Scheduled tasks'], ['feedback', 'Feedback'], ['about', 'About DS Bot']]
-const LAST_PAGES = new Set(['feedback', 'about'])
-const TEAM_PAGES = new Set(['bots', 'bot-models', 'groups', 'capabilities', 'browser', 'schedules'])
+const PRIMARY_PAGES = new Set(['account', 'general', 'models', 'connectors'])
+const SUPPORT_PAGES = new Set(['feedback', 'about'])
 // DSH sections DS Bot's own pages already hold; Account holds the Muse account section.
 // Muse: Jubian's token form opens from its tile on the Connectors page.
 const IM_ROBOT_SECTION = 'xmanrui-dsh-im'
@@ -176,7 +170,7 @@ function GeneralPage({ roster, actions, run, dsh }) {
         h(Switch, { label: t('Bring up related memory'), on: prefs.memoryAutoRecall !== false, onChange: memoryAutoRecall => run(actions.setPrefs({ memoryAutoRecall })) })),
       MEMORY_SIZES.map(({ scope, label, size }) => h(SetRow, { key: scope, label: t(label) },
         h(MemorySize, { label: t(label), value: prefs.memoryLimits?.[scope] ?? size, save: value => run(actions.setPrefs({ memoryLimits: { [scope]: value } })) })))),
-    actions.setSurface && targetMode ? h(SetSection, { key: 'mode', title: t('Mode') },
+    !actions.museDesktop && actions.setSurface && targetMode ? h(SetSection, { key: 'mode', title: t('Mode') },
       h(SetRow, { label: t(targetMode === 'agent' ? 'Classic Agent mode' : 'Bot mode') },
         h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => actions.setSurface(targetMode) }, t('Switch')))) : null,
     h(LocationsSection, { key: 'places', actions, run }),
@@ -323,6 +317,7 @@ export function SettingsDialog({ page, id, roster, actions, useUi, useUpdate, le
   const room = page === 'groups' && id ? roster.roomsById[id] : undefined
   const hasAccountPage = hasSection(dsh, MUSE_ACCOUNT_SECTION)
   const pages = SETTINGS_PAGES.filter(([key]) => (key !== 'models' || actions.providers !== undefined) && (key !== 'account' || hasAccountPage))
+  const advancedPages = pages.filter(([key]) => !PRIMARY_PAGES.has(key) && !SUPPORT_PAGES.has(key) && !(hasAccountPage && key === 'usage'))
   const mergedIm = hasSection(dsh, IM_ROBOT_SECTION) && (roster.im?.connections ?? []).some(conn => conn.dshImBotId)
   const extra = dshPages(dsh).filter(row => !mergedIm || row.id !== IM_ROBOT_SECTION)
   // A DSH page is `dsh` with its section id; one no longer registered falls back to General.
@@ -331,14 +326,25 @@ export function SettingsDialog({ page, id, roster, actions, useUi, useUpdate, le
   // DSH's Models page, one level into Models.
   const advanced = page === 'models' && id === 'advanced' && hasSection(dsh, 'models')
   const shown = section ? 'dsh' : pages.some(([key]) => key === page) ? page : hasAccountPage ? 'account' : 'general'
+  const selectedPage = mergedIm && section?.id === IM_ROBOT_SECTION ? 'im' : shown
   const usageFocus = shown === 'usage' && id ? id : null
   const label = section ? section.label : advanced ? t('Advanced settings') : t(pages.find(([key]) => key === shown)[1])
   const back = bot ? t('Back to Bots') : room ? t('Back to group chats') : usageFocus ? t('All usage') : advanced ? t('Back to models') : null
-  const nav = useGlide(section ? `dsh:${section.id}` : shown, { axis: 'y' })
   // A page enters from the right when it is one level in, from the left when it comes
   // back out, and from below beside it. Usage keeps its own entrance and its data
   // across its own levels, so they share one page.
   const pageKey = `${shown}:${bot?.id ?? room?.id ?? section?.id ?? (advanced ? 'advanced' : '')}`
+  const advancedPage = section !== undefined || advancedPages.some(([key]) => key === shown)
+  const [disclosure, setDisclosure] = useState(() => ({ pageKey, open: advancedPage }))
+  const routeChanged = disclosure.pageKey !== pageKey
+  const advancedOpen = disclosure.open || (routeChanged && advancedPage)
+  if (routeChanged) setDisclosure({ pageKey, open: advancedOpen })
+  const nav = useGlide(`${pageKey}:${advancedOpen}`, { axis: 'y' })
+  useEffect(() => {
+    if (advancedPage && advancedOpen) {
+      nav.box.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+  }, [pageKey, advancedPage, advancedOpen])
   const depth = bot || room || advanced ? 1 : 0
   const last = useRef({ key: pageKey, depth, move: 'up' })
   if (last.current.key !== pageKey) {
@@ -351,25 +357,31 @@ export function SettingsDialog({ page, id, roster, actions, useUi, useUpdate, le
   if (shown === 'usage' && !usageOpened) setUsageOpened(true)
   const errorLine = error ? h('div', { className: 'bt-error', role: 'alert', style: { padding: 0 } }, error) : null
   const pageButton = (key, text) => h('button', {
-    key, type: 'button', className: 'bt-settings-item', 'aria-current': shown === key ? 'page' : undefined, onClick: () => actions.openSettings(key),
+    key, type: 'button', className: 'bt-settings-item', 'aria-current': selectedPage === key ? 'page' : undefined, onClick: () => actions.openSettings(key),
   }, h(PAGE_ICONS[key]), t(text), key === 'phone' ? h('span', { className: 'bt-tag', style: { marginLeft: 'auto' } }, t('Beta')) : null)
   return h('div', { className: 'bt-settings-layer', 'data-leaving': leaving || undefined },
     h('div', { className: 'bt-scrim', onMouseDown: close }),
     h('div', { className: 'bt-settings', role: 'dialog', 'aria-modal': true, 'aria-label': t('Settings'), 'data-shortcut-modal': 'settings' },
       h('nav', { ref: nav.box, className: 'bt-settings-nav', 'aria-label': t('Settings pages') },
         h('span', { ref: nav.thumb, className: 'bt-thumb', 'aria-hidden': true }),
-        pages.filter(([key]) => !LAST_PAGES.has(key) && !TEAM_PAGES.has(key)).map(([key, text]) => pageButton(key, text)),
+        pages.filter(([key]) => PRIMARY_PAGES.has(key)).map(([key, text]) => pageButton(key, text)),
         h('span', { className: 'bt-settings-rule', 'aria-hidden': true }),
-        pages.filter(([key]) => TEAM_PAGES.has(key)).map(([key, text]) => pageButton(key, text)),
-        extra.length > 0 ? h('span', { className: 'bt-settings-rule', 'aria-hidden': true }) : null,
-        extra.map(row => h('button', {
-          key: `dsh:${row.id}`, type: 'button', className: 'bt-settings-item', 'aria-current': section?.id === row.id ? 'page' : undefined,
-          onClick: () => actions.openSettings('dsh', row.id),
-        }, h('span', { className: 'bt-settings-icon', 'aria-hidden': true }, dsh.renderSlot('settings.section.icon', { size: 16, active: section?.id === row.id }, {
-          only: row.id, fallback: h(DSH_ICONS[row.id] ?? IconSettingsOutlineMedium, { size: 16 }),
-        })), row.label)),
-        h('span', { className: 'bt-settings-rule', 'aria-hidden': true }),
-        pages.filter(([key]) => LAST_PAGES.has(key)).map(([key, text]) => pageButton(key, text))),
+        pages.filter(([key]) => SUPPORT_PAGES.has(key)).map(([key, text]) => pageButton(key, text)),
+        h('button', {
+          type: 'button', className: 'bt-settings-item', 'aria-expanded': advancedOpen,
+          'aria-current': advancedPage && !advancedOpen ? 'page' : undefined,
+          onClick: () => setDisclosure({ pageKey, open: !advancedOpen }),
+        }, h(DotsIcon), t('Advanced settings'), h('span', {
+          className: 'bt-chevron', 'aria-hidden': true, style: { marginLeft: 'auto', transform: advancedOpen ? 'rotate(90deg)' : undefined },
+        }, h(ChevronRightIcon))),
+        advancedOpen ? h(Fragment, null,
+          advancedPages.map(([key, text]) => pageButton(key, text)),
+          extra.map(row => h('button', {
+            key: `dsh:${row.id}`, type: 'button', className: 'bt-settings-item', 'aria-current': section?.id === row.id ? 'page' : undefined,
+            onClick: () => actions.openSettings('dsh', row.id),
+          }, h('span', { className: 'bt-settings-icon', 'aria-hidden': true }, dsh.renderSlot('settings.section.icon', { size: 16, active: section?.id === row.id }, {
+            only: row.id, fallback: h(DSH_ICONS[row.id] ?? IconSettingsOutlineMedium, { size: 16 }),
+          })), row.label))) : null),
       h('div', { className: 'bt-settings-main' },
         h('div', { className: 'bt-settings-head' },
           back ? h('button', { type: 'button', className: 'bt-icon-btn', 'aria-label': back, title: back, onClick: () => actions.openSettings(shown) }, h(ChevronLeftIcon)) : null,

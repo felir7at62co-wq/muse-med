@@ -1,4 +1,5 @@
-import { createElement as h, useEffect, useRef, useState } from 'react'
+import { createElement as h, Fragment, useEffect, useRef, useState } from 'react'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { BotMark } from './mark.js'
 import { CharacterGrid } from './bot-settings.js'
 import { AvatarLibraryPanel, avatarImage } from './avatar-library.js'
@@ -21,7 +22,7 @@ const randomLook = (avoid = {}) => {
 
 // The new-Bot form: what it runs on, then look, name and model. Nothing exists until Create.
 // `inline` drops the pane's header for a form shown inside Settings.
-export function CreateBot({ roster, actions, start, brief = '', onBack, canGoBack, onCreated, inline = false }) {
+export function CreateBot({ roster, actions, start, brief = '', onBack, canGoBack, onCreated, inline = false, production = false }) {
   const [look, setLook] = useState(() => randomLook())
   const [image, setImage] = useState(null)
   const [library, setLibrary] = useState(false)
@@ -41,14 +42,14 @@ export function CreateBot({ roster, actions, start, brief = '', onBack, canGoBac
   const local = mode === 'local'
   const chosen = local ? agentModel : model
   const modelMode = !local && roster.autoModels === true ? pickedMode ?? 'auto' : undefined
-  useEscape(onBack)
+  useEscape(onBack, !production)
   // Inside Settings the form opens below other sections, so it scrolls itself into view.
   useEffect(() => { if (inline) frame.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }) }, [])
   const fallbackName = freshBotName(roster, t('New Bot'))
-  const finalName = name.trim() || fallbackName
+  const finalName = name.trim() || (production ? '' : fallbackName)
   const clash = roster.bots.some(bot => bot.name.toLowerCase() === finalName.toLowerCase())
-  const problem = nameProblem(finalName)
-  const blocked = busy || clash || Boolean(problem) || (local && chosen === '')
+  const problem = finalName === '' ? undefined : nameProblem(finalName)
+  const blocked = busy || finalName === '' || clash || Boolean(problem) || (local && chosen === '')
   const create = async () => {
     if (blocked) return
     setError('')
@@ -72,6 +73,25 @@ export function CreateBot({ roster, actions, start, brief = '', onBack, canGoBac
   }
   const worn = local && chosen !== '' && !ownLook ? agentAvatar(routeOf(chosen))?.image : undefined
   const previewLook = image ? { ...look, image } : worn ? { ...look, image: worn } : look
+  const title = t(production ? 'New production conversation' : 'Create Bot')
+  const nameLabel = t(production ? 'Project name' : 'Name')
+  const nameField = h('label', { className: 'bt-field' },
+    h('span', { className: 'bt-field-label' }, nameLabel),
+    h('input', {
+      className: 'bt-input', autoFocus: !inline && !production, 'data-modal-autofocus': production || undefined,
+      value: name, placeholder: production ? undefined : fallbackName, maxLength: 40, 'aria-label': nameLabel,
+      onChange: event => setName(event.target.value),
+      onKeyDown: (event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void create() } },
+    }),
+    problem ? h('span', { className: 'bt-note bt-danger' }, hostText(problem))
+      : clash ? h('span', { className: 'bt-note bt-danger' }, t('A Bot named {name} already exists', { name: finalName })) : null)
+  const errorNotice = error ? h('div', { className: 'bt-error', role: 'alert', style: { padding: 0 } }, error) : null
+  if (production) return h(Modal, {
+    open: true, title, closeLabel: t('Close'), onClose: () => { if (!busy) onBack() },
+    footer: h(Fragment, null,
+      h(Button, { variant: 'outline', disabled: busy, onClick: onBack }, t('Cancel')),
+      h(Button, { variant: 'primary', disabled: blocked, onClick: () => void create() }, busy ? t('Creating…') : t('Create'))),
+  }, nameField, errorNotice)
   const card = h('div', { className: 'bt-create-card' },
     h(RunModeSwitch, { mode, setMode }),
     h('div', { className: 'bt-create-preview' },
@@ -94,15 +114,7 @@ export function CreateBot({ roster, actions, start, brief = '', onBack, canGoBac
         h('input', { ref: fileRef, type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', hidden: true, onChange: (event) => { const file = event.target.files?.[0]; event.target.value = ''; upload(file) } }))),
     // The library is a block of its own under the look, not a part of the button row.
     library ? h(AvatarLibraryPanel, { actions, onPick: entry => { setImage(entry.image); setLibrary(false) } }) : null,
-    h('label', { className: 'bt-field' },
-      h('span', { className: 'bt-field-label' }, t('Name')),
-      h('input', {
-        className: 'bt-input', autoFocus: !inline, value: name, placeholder: fallbackName, maxLength: 40, 'aria-label': t('Name'),
-        onChange: event => setName(event.target.value),
-        onKeyDown: (event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void create() } },
-      }),
-      problem ? h('span', { className: 'bt-note bt-danger' }, hostText(problem))
-        : clash ? h('span', { className: 'bt-note bt-danger' }, t('A Bot named {name} already exists', { name: finalName })) : null),
+    nameField,
     local ? h('div', { className: 'bt-field' },
       h('span', { className: 'bt-field-label' }, t('Local agent')),
       h(CliList, { ...localAgents, selected: routeOf(chosen), onPick: pickAgent, actions })) : null,
@@ -121,15 +133,15 @@ export function CreateBot({ roster, actions, start, brief = '', onBack, canGoBac
         : modelsFor(roster.models).length > 0
           ? t('Pick a model here, or the Bot asks for one in its chat.')
           : t('Add a provider and a model in DeepSeek Harness first, or pick one in the Bot\'s chat later.'))) : null,
-    error ? h('div', { className: 'bt-error', role: 'alert', style: { padding: 0 } }, error) : null,
+    errorNotice,
     h('div', { className: 'bt-create-foot' },
       h('button', { type: 'button', className: 'bt-soft', onClick: onBack }, canGoBack ? t('Back') : t('Cancel')),
       h('button', { type: 'button', className: 'bt-send bt-create-go', disabled: blocked, onClick: () => void create() }, busy ? t('Creating…') : t('Create'))))
   if (inline) return h('div', { ref: frame, className: 'bt-create-inline', role: 'group', 'aria-label': t('Create Bot') }, card)
-  return h('div', { className: 'bt-create', role: 'dialog', 'aria-label': t('Create Bot') },
+  return h('div', { className: 'bt-create', role: 'dialog', 'aria-label': title },
     h('div', { className: 'bt-create-head' },
       canGoBack ? h('button', { type: 'button', className: 'bt-icon-btn', 'aria-label': t('Back to new chat'), onClick: onBack }, h(ChevronLeftIcon)) : h('span', { className: 'bt-create-gap' }),
-      h('span', { className: 'bt-create-title' }, t('Create Bot')),
+      h('span', { className: 'bt-create-title' }, title),
       h('button', { type: 'button', className: 'bt-icon-btn', 'aria-label': t('Close'), onClick: () => actions.closeOverlay() }, h(CloseIcon))),
     h('div', { className: 'bt-create-body' }, card))
 }

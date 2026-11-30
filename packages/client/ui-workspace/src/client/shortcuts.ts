@@ -5,7 +5,7 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ShortcutCommand, ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { UiWorkspace } from './navigation.ts'
+import type { SessionShortcutActions, UiWorkspace } from './navigation.ts'
 
 /** Transient requests consumed by the existing workspace browser. */
 export interface WorkspaceShortcutState {
@@ -54,6 +54,7 @@ export function createWorkspaceShortcutControls(): WorkspaceShortcutControls {
  * @param controls - browser-owned opening requests.
  * @param archiveSession - shared archive action, including running-work confirmation and notices.
  * @param reportForkFailure - publish a classified failure through the frame-wide notice channel.
+ * @param sessionActions - current new and search handlers contributed by the owning UI.
  */
 export function installWorkspaceShortcuts(
   ctx: Context,
@@ -61,6 +62,7 @@ export function installWorkspaceShortcuts(
   controls: ReturnType<typeof createWorkspaceShortcutControls>,
   archiveSession: (sessionId: SessionId) => void,
   reportForkFailure: (reason: 'unavailable' | 'failed') => void,
+  sessionActions: () => SessionShortcutActions | undefined = () => undefined,
 ): void {
   const t = ctx.locale.bind('workspace')
   const current = () => Object.values(ctx.sessions.list.getSnapshot().byId)
@@ -79,9 +81,9 @@ export function installWorkspaceShortcuts(
     }), `ui-workspace: ${id}`)
   }
   register('session.new', () => t('session.new'), ['new session', 'new chat'], 'KeyN', ['primary'], ['primary', 'alt'],
-    () => ({ status: 'handled', run: () => { navigation.startSession() } }))
+    () => ({ status: 'handled', run: sessionActions()?.create ?? (() => { navigation.startSession() }) }))
   register('session.search', () => t('search.sessions.aria'), ['search sessions'], 'KeyK', ['primary'], ['primary', 'alt'],
-    () => ({ status: 'handled', run: controls.search }))
+    () => ({ status: 'handled', run: sessionActions()?.search ?? controls.search }))
   register('workspace.add', () => t('workspace.add'), ['add workspace', 'open folder'], 'KeyO', ['primary'], ['primary', 'alt'],
     () => {
       const reason = addReason()

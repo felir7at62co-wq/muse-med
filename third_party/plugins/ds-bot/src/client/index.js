@@ -106,7 +106,8 @@ export function apply(ctx) {
   // Bot mode paints the whole team surface; Agent mode withdraws every slot and
   // style so the shell's own interface returns. `plain` stays false until a Bot-mode
   // view hosts a plain session, which drops only the conversation replacements.
-  const surface = createSource({ mode: readMode(), plain: false })
+  const museDesktop = globalThis.document?.documentElement.dataset.dshProduct === 'muse'
+  const surface = createSource({ mode: museDesktop ? 'bot' : readMode(), plain: false })
   // Whether DS Bot holds the settings seat; Overlays draws the Settings dialog while it does not.
   const settingsShellHeld = createSource(false)
   let settingsShell = null
@@ -121,6 +122,8 @@ export function apply(ctx) {
   const agentNewInFlight = new Map()
   const isAgentSessionId = id => isAgentSession(roster.getSnapshot(), agentSessionCache, id) || pendingAdopt.has(id)
   const agentOfSession = id => roster.getSnapshot().agentOf[id] ?? pendingAdopt.get(id)
+  const isDesktopHistory = (row, snapshot) => row !== undefined && row.blank !== true
+    && snapshot.byId[row.id] === undefined && snapshot.roomsById[row.id] === undefined
   // The workspace a Session lives in, for follow-up creates and switch detection.
   const workspaces = ctx.get('workspaces')
   const workspaceOf = (sessionId) => {
@@ -606,14 +609,13 @@ export function apply(ctx) {
     return frameLayout({ viewport: f.viewport, sidebarWidth: f.sidebarWidth, pref: sidebarPref.getSnapshot(), drawer: state.leftDrawer, panel: { view: view ?? state.view, yielded: state.panelYield === true } }).panel === 'folded'
   }
   const yieldBrowser = state => state.panelYield === true || panelFolded('browser')
-  // Bot mode's view must hold a team conversation; an outside Session wears the
-  // Bot skin without one. Runs whenever the surface is (or stays) Bot mode —
-  // including a cold start, where no setSurface call ever fires.
+  // A desktop history Session can stay selected across a restart.
   const homeToMainBot = () => {
     const snapshot = roster.getSnapshot()
     if (!snapshot.ready || !snapshot.mainBotId) return
     const main = mainView()
-    if (main !== undefined && snapshot.byId[main] === undefined && snapshot.roomsById[main] === undefined) {
+    if (main !== undefined && snapshot.byId[main] === undefined && snapshot.roomsById[main] === undefined
+      && !(museDesktop && isDesktopHistory(ctx.sessions.list.getSnapshot().byId[main], snapshot))) {
       actions.openSession(snapshot.mainBotId)
     }
   }
@@ -628,6 +630,7 @@ export function apply(ctx) {
     }
   }
   const actions = {
+    museDesktop,
     ...teamActions({ call, after, partFor, roster, ui, live, cards, heldCards, turnClock, panelFolded }),
     // The files a group row names open DSH's own review tab for that turn. The tab reads
     // the changes of the Session the shell shows, so that Session is opened first; the same
@@ -664,11 +667,13 @@ export function apply(ctx) {
       show(sessionId)
     },
     addAgent: async () => {
+      if (museDesktop) return undefined
       const agent = await after(call('add-agent'))
       if (agent?.sessions?.[0] !== undefined) actions.openAgentSession(agent.sessions[0])
       return agent
     },
     openAgent: async (agentId) => {
+      if (museDesktop) return
       const agent = roster.getSnapshot().agentsById[agentId]
       if (agent === undefined) return
       const workspaceId = agentWorkspace(agentId)
@@ -692,6 +697,7 @@ export function apply(ctx) {
       await actions.openAgent(agentId)
     },
     newAgentSession: async (agentId) => {
+      if (museDesktop) return undefined
       const agent = roster.getSnapshot().agentsById[agentId]
       if (agent === undefined) return
       // One create per Agent at a time, so two clicks in a row make one Session.
@@ -773,6 +779,7 @@ export function apply(ctx) {
     surfaceMode: () => surface.getSnapshot().mode,
     setSurface: (mode) => {
       if (mode !== 'bot' && mode !== 'agent') return
+      if (museDesktop && mode === 'agent') return
       // Already there: still worth the landing check — a cold start never calls
       // setSurface, so this is also how a stuck Bot surface recovers itself.
       if (surface.getSnapshot().mode === mode) {
@@ -1076,7 +1083,11 @@ export function apply(ctx) {
       else if (kind === 'letgo') void actions.computerAllowForeground(botId)
     })
   }
-  const face = () => ({ actions, hooks: { roster, ui, activity, work, memoryNews, registry, turnClock, live, computer, cards, heldCards, browserPages, browserTabs, browserHolds, surface, update, frame, sidebarPref, settingsShellHeld } })
+  const hiddenSessionIds = ctx.uiWorkspace.hiddenSessionIds
+  const face = () => ({ actions, hooks: {
+    roster, ui, activity, work, memoryNews, registry, turnClock, live, computer, cards, heldCards, browserPages, browserTabs, browserHolds, surface, update, frame, sidebarPref, settingsShellHeld,
+    ...(hiddenSessionIds ? { hiddenSessionIds } : {}),
+  } })
   // Since DSH 0.2.1-alpha.3 user text is drawn by rules and a content factory, not the
   // primitives' text projection; the user's bubble draws with either (user-message.js).
   const hostDrawsUserText = typeof ctx.uiConversation.userText?.register === 'function'
@@ -1391,6 +1402,13 @@ export function apply(ctx) {
     ...SHELL_SHEETS.map(([text, tag]) => () => installCompiledStyles(text, tag)),
     // Use the Host rail lease when this layout service supports it. Frame measurements account for the existing rail.
     () => ctx.layout.hideSidebarRail?.() ?? (() => {}),
+    ...(museDesktop ? [() => ctx.uiWorkspace.registerSessionShortcutActions?.({
+      create: () => {
+        const snapshot = roster.getSnapshot()
+        if (snapshot.ready && !snapshot.readOnly) actions.openNewChat('production')
+      },
+      search: () => actions.openPalette(),
+    })] : []),
     () => installFrameWatch(frame),
     () => installFrameSync(),
     () => installTheme(),
@@ -1498,7 +1516,10 @@ export function apply(ctx) {
     const sync = () => {
       const list = ctx.sessions.list.getSnapshot()
       const main = Object.values(list.byId ?? {}).find(session => (session?.retainedBy?.mainView ?? 0) > 0)?.id
-      const plain = isAgentSessionId(main)
+      const snapshot = roster.getSnapshot()
+      const plain = museDesktop && snapshot.ready
+        ? isDesktopHistory(list.byId[main], snapshot)
+        : isAgentSessionId(main)
       setPlain(plain)
       if (plain) dropPanels()
       if (main === previous) return
@@ -1506,13 +1527,12 @@ export function apply(ctx) {
       previous = main
       const ours = expected !== null && main === expected
       expected = null
-      if (ours || main === undefined) return
+      if (ours || main === undefined || museDesktop) return
       // Adoption is a Bot-mode affair: in Agent mode the native sidebar owns
       // navigation, and opening an existing Session there must not pull it in.
       if (surface.getSnapshot().mode !== 'bot') return
       const agentId = before !== undefined ? agentOfSession(before) : undefined
       if (agentId === undefined) return
-      const snapshot = roster.getSnapshot()
       if (snapshot.byId[main] !== undefined || snapshot.roomsById[main] !== undefined || agentOfSession(main) !== undefined) return
       // Only a Session this jump created joins the Agent: a blank one from the
       // workspace picker, or a fork of a Session the same Agent owns. An existing

@@ -1,5 +1,4 @@
-// Muse: every Main Bot is a tile at the top of the open column, and a Bot linked to a chat
-// app wears that app's mark on its avatar.
+// Main Bot navigation and conversation badges in the expanded sidebar and rail.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { dirname } from 'node:path'
@@ -15,7 +14,7 @@ const PLUGIN = dirname(dirname(fileURLToPath(import.meta.url)))
 const { outputFiles } = await build({
   stdin: {
     contents: [
-      "export { TeamSidebar } from './src/client/sidebar.js'",
+      "export { AssetsButton, TeamSidebar } from './src/client/sidebar.js'",
       "export { ContextMenu } from './src/client/context-menu.js'",
       "export { BotSettingsForm } from './src/client/bot-settings.js'",
       "export { BotAvatar } from './src/client/mark.js'",
@@ -41,7 +40,7 @@ runInNewContext(outputFiles[0].text, {
   window: { innerWidth: 1280, innerHeight: 800, addEventListener() {}, removeEventListener() {} },
   require: name => (name === 'react' ? react : name === 'react-dom' ? { createPortal: node => node } : {}),
 })
-const { TeamSidebar, ContextMenu, BotSettingsForm, BotAvatar, SHELL_CSS } = module.exports
+const { AssetsButton, TeamSidebar, ContextMenu, BotSettingsForm, BotAvatar, SHELL_CSS } = module.exports
 
 const walk = (node, match, out = []) => {
   if (Array.isArray(node)) { node.forEach(child => walk(child, match, out)); return out }
@@ -53,6 +52,15 @@ const walk = (node, match, out = []) => {
 const classes = node => String(node.props?.className ?? '').split(' ')
 const hasClass = name => node => classes(node).includes(name)
 const isBotRow = node => node.type?.name === 'BotRow'
+
+test('the asset library shortcut is omitted on Muse desktop in the expanded sidebar and rail', () => {
+  for (const wide of [true, false]) {
+    const actions = { canOpenAssets: () => true }
+    const useUi = pick => pick({})
+    assert.equal(AssetsButton({ actions, useUi, wide }).props['aria-label'], 'Asset library')
+    assert.equal(AssetsButton({ actions: { ...actions, museDesktop: true }, useUi, wide }), null)
+  }
+})
 // One function component, run down to plain elements.
 const expand = (node) => {
   if (Array.isArray(node)) return node.map(expand)
@@ -91,34 +99,29 @@ function sidebar(roster, pref = 'open') {
   })
 }
 const idsOf = rows => rows.map(row => row.props.bot.id)
-// The open column's parts: the tiles on top, and the Bot rows of the list below them,
-// those filed in a section included.
 function openColumn(roster) {
   const tree = sidebar(roster, 'open')
   const [list] = walk(tree, hasClass('bt-list'))
-  const tiles = walk(list, hasClass('bt-tiles'))
-  const tileRows = tiles.flatMap(node => walk(node, isBotRow))
+  const mainList = walk(list, hasClass('bt-main-rows'))
+  const mainRows = mainList.flatMap(node => walk(node, isBotRow))
   const sections = walk(list, node => node.type?.name === 'SectionBlock')
-  const listRows = [...walk(list, isBotRow).filter(row => !tileRows.includes(row)), ...sections.flatMap(node => walk(node.type(node.props), isBotRow))]
-  return { tree, tiles, tileRows, listRows, sections }
+  const listRows = [...walk(list, isBotRow).filter(row => !mainRows.includes(row)), ...sections.flatMap(node => walk(node.type(node.props), isBotRow))]
+  return { tree, mainList, mainRows, listRows, sections }
 }
 
 for (const mainBotIds of [['chief', 'scripts'], ['chief', 'ops', 'scripts']]) {
-  test(`${mainBotIds.length} Main Bots are tiles side by side, in their order, and leave the list`, () => {
+  test(`${mainBotIds.length} Main Bot rows lead the sidebar in their configured order`, () => {
     const roster = team(mainBotIds)
-    const { tiles, tileRows, listRows, sections } = openColumn(roster)
-    assert.equal(tiles.length, 1)
-    assert.deepEqual(idsOf(tileRows), mainBotIds)
+    const { mainList, mainRows, listRows, sections } = openColumn(roster)
+    assert.equal(mainList.length, 1)
+    assert.deepEqual(idsOf(mainRows), mainBotIds)
     assert.deepEqual(idsOf(listRows).sort(), BOTS.map(bot => bot.id).filter(id => !mainBotIds.includes(id)).sort())
     // A Main Bot keeps no place in a section, whatever it was filed under before.
     for (const section of sections) assert.equal(section.props.entries.some(entry => mainBotIds.includes(entry.item.id)), false)
-    for (const row of tileRows) {
-      const root = row.type(row.props)
-      assert.deepEqual(classes(root), ['bt-tile-wrap'])
-      const [button] = root.props.children
-      assert.deepEqual(classes(button), ['bt-tile'])
+    for (const row of mainRows) {
+      const button = row.type(row.props)
+      assert.deepEqual(classes(button), ['bt-row'])
       assert.equal(button.props['data-bot-id'], row.props.bot.id)
-      // A tile is neither dragged into a section nor shown as pinned.
       assert.equal(button.props.draggable, undefined)
       assert.doesNotMatch(button.props['aria-label'], /Pinned/)
       assert.match(button.props['aria-label'], /Main Bot/)
@@ -127,72 +130,88 @@ for (const mainBotIds of [['chief', 'scripts'], ['chief', 'ops', 'scripts']]) {
   })
 }
 
-test('one Main Bot is the single tile it was: avatar, name and label', () => {
-  const { tiles, tileRows, listRows } = openColumn(team(['chief']))
-  assert.equal(tiles.length, 1)
-  assert.deepEqual(idsOf(tileRows), ['chief'])
+test('the Main Bot has a single compact row with its avatar and name', () => {
+  const { mainList, mainRows, listRows } = openColumn(team(['chief']))
+  assert.equal(mainList.length, 1)
+  assert.deepEqual(idsOf(mainRows), ['chief'])
   assert.deepEqual(idsOf(listRows).sort(), ['editor', 'intern', 'ops', 'scripts', 'writer'])
-  const root = tileRows[0].type(tileRows[0].props)
-  assert.deepEqual(classes(root), ['bt-tile-wrap'])
-  const [button] = root.props.children
+  const button = mainRows[0].type(mainRows[0].props)
   assert.equal(button.type, 'button')
-  assert.deepEqual(classes(button), ['bt-tile'])
-  const [avatar, name, chip] = button.props.children
+  assert.deepEqual(classes(button), ['bt-row'])
+  const [avatar] = button.props.children
   assert.equal(avatar.type.name, 'BotAvatar')
-  assert.equal(avatar.props.size, 60)
+  assert.equal(avatar.props.size, 30)
   assert.equal(avatar.props.main, true)
   assert.equal(avatar.props.im, undefined)
-  assert.deepEqual([classes(name), textOf(name)], [['bt-tile-name'], 'Muse'])
-  assert.deepEqual([classes(chip), textOf(chip)], [['bt-chip'], '主理人'])
-  // The other Bots keep their rows, pin included.
+  assert.deepEqual(walk(button, hasClass('bt-row-title')).map(textOf), ['Muse'])
+  assert.equal(button.props['aria-label'], 'Muse, Main Bot')
+  assert.equal(textOf(button), 'Muse')
   const scripts = listRows.find(row => row.props.bot.id === 'scripts')
   assert.match(scripts.type(scripts.props).props['aria-label'], /Pinned/)
 })
 
-test('the Main Bot tiles draw animated avatars unless the switch is off, and rows never do', () => {
+test('the Main Bot row keeps its selection, opens its Bot and shows current activity', () => {
+  const { mainRows } = openColumn(team(['chief']))
+  const [row] = mainRows
+  const opened = []
+  const status = new Map([['chief', { running: true }]])
+  const button = row.type({
+    ...row.props,
+    actions: { openSession: id => opened.push(id) },
+    useSessionRetainInfo: (_id, pick) => pick({ retainedBy: { mainView: 1 } }),
+    useSessionStatus: pick => pick(status),
+    useActivity: pick => pick({ chief: { tool: 'read' } }),
+  })
+  assert.equal(button.props['aria-current'], 'page')
+  assert.equal(button.props['aria-label'], 'Muse, Main Bot, Working')
+  assert.equal(walk(button, hasClass('bt-row-preview')).length, 1)
+  button.props.onClick()
+  assert.deepEqual(opened, ['chief'])
+})
+
+test('only expanded Main Bot rows animate their avatars when animation is enabled', () => {
   const mains = ['chief', 'scripts', 'ops', 'editor', 'writer']
   const avatarOf = (row) => {
-    const root = row.type(row.props)
-    const [avatar] = classes(root).includes('bt-tile-wrap') ? root.props.children[0].props.children : root.props.children
+    const [avatar] = row.type(row.props).props.children
     assert.equal(avatar.type.name, 'BotAvatar')
     return avatar
   }
   const animatedOf = rows => rows.map(row => avatarOf(row).props.animated)
   const drawn = tree => JSON.stringify(expand(tree), (key, value) => (typeof value === 'function' ? '[function]' : value)).replace(/bt-mark-\d+/g, 'bt-mark-N')
-  // A team that never touched the switch, and the `true` stored while off was the default:
-  // the first four tiles move; a fifth is one still picture, so the row never runs more canvases.
   for (const prefs of [undefined, {}, { animatedAvatars: true }]) {
     const on = openColumn({ ...team(mains), ...(prefs === undefined ? {} : { prefs }) })
-    assert.deepEqual(animatedOf(on.tileRows), ['live', 'live', 'live', 'live', 'still'])
+    assert.deepEqual(animatedOf(on.mainRows), ['live', 'live', 'live', 'live', 'still'])
     assert.deepEqual(animatedOf(on.listRows), [undefined])
-    // On the rail a Main Bot is a row, and keeps the drawn mark.
     const rail = walk(sidebar({ ...team(mains), ...(prefs === undefined ? {} : { prefs }) }, 'rail'), isBotRow)
     assert.equal(rail.length > 0, true)
     assert.deepEqual(animatedOf(rail), rail.map(() => undefined))
   }
-  // Switched off, every tile's avatar draws what it drew before the animated avatars: the same
-  // elements as BotAvatar given the tile's own five props.
   const off = openColumn({ ...team(mains), prefs: { animatedAvatars: false } })
-  assert.deepEqual(animatedOf(off.tileRows), [undefined, undefined, undefined, undefined, undefined])
+  assert.deepEqual(animatedOf(off.mainRows), [undefined, undefined, undefined, undefined, undefined])
   assert.deepEqual(animatedOf(off.listRows), [undefined])
-  for (const row of off.tileRows) {
+  for (const row of off.mainRows) {
     const avatar = avatarOf(row)
-    const { bot, size, state, main, im } = avatar.props
-    assert.deepEqual([size, main], [60, true])
-    assert.equal(drawn(avatar), drawn(react.createElement(BotAvatar, { bot, size, state, main, im })))
+    const { bot, size, state, main, im, rig } = avatar.props
+    assert.deepEqual([size, main, rig], [30, true, true])
+    assert.equal(drawn(avatar), drawn(react.createElement(BotAvatar, { bot, size, state, main, im, rig })))
     assert.doesNotMatch(drawn(avatar), /bt-mark-live|canvas/)
   }
 })
 
-test('a team with no Main Bot yet draws no tile row', () => {
-  const { tiles, listRows } = openColumn(team([]))
-  assert.equal(tiles.length, 0)
+test('a team with no Main Bot starts with the conversation list', () => {
+  const { mainList, listRows } = openColumn(team([]))
+  assert.equal(mainList.length, 0)
   assert.equal(listRows.length, BOTS.length)
+})
+
+test('the conversation sidebar omits the Central member directory', () => {
+  const { tree } = openColumn({ ...team(['chief']), centralMembers: true })
+  assert.deepEqual(walk(tree, node => node.type?.name === 'CentralMembers'), [])
 })
 
 test('on the rail every Main Bot is an avatar row above the rule, in order', () => {
   const tree = sidebar(team(['chief', 'ops', 'scripts']), 'rail')
-  assert.deepEqual(walk(tree, hasClass('bt-tiles')), [])
+  assert.deepEqual(walk(tree, hasClass('bt-main-rows')), [])
   const [top] = walk(tree, hasClass('bt-rail-top'))
   const mains = walk(top, isBotRow)
   assert.deepEqual(idsOf(mains), ['chief', 'ops', 'scripts'])
@@ -209,43 +228,6 @@ test('on the rail every Main Bot is an avatar row above the rule, in order', () 
   assert.deepEqual(idsOf(walk(list, isBotRow)).sort(), ['editor', 'intern', 'writer'])
 })
 
-test('several tiles share the row inside the column, and one keeps the size it had', () => {
-  const rules = [...SHELL_CSS.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({ selector: selector.replace(/\/\*[\s\S]*?\*\//g, '').trim(), body }))
-  const bodyOf = selector => rules.filter(rule => rule.selector === selector).map(rule => rule.body).pop() ?? ''
-  const valueOf = (selector, property) => bodyOf(selector).match(new RegExp(`(?:^|;)${property}:([^;]+)`))?.[1]
-  // The row takes over the single tile's own spacing, and a lone tile grows to its old width.
-  assert.equal(valueOf('.bt-tiles', 'padding'), valueOf('.bt-tile-wrap', 'padding'))
-  assert.equal(valueOf('.bt-tiles>.bt-tile-wrap', 'padding'), '0')
-  assert.equal(valueOf('.bt-tiles>.bt-tile-wrap', 'max-width'), valueOf('.bt-tile', 'width'))
-  assert.equal(valueOf('.bt-tiles', 'flex-wrap'), 'wrap')
-  assert.equal(valueOf('.bt-tiles', 'justify-content'), 'center')
-  // Three tiles and their two gaps fit the narrowest open column: 264px less the column's
-  // 24px of padding, its hairline border and the list's 12px scrollbar gutter.
-  const basis = Number(valueOf('.bt-tiles>.bt-tile-wrap', 'flex').match(/^1 1 (\d+)px$/)[1])
-  const gap = Number(valueOf('.bt-tiles', 'gap').match(/ (\d+)px$/)[1])
-  assert.ok(basis * 3 + gap * 2 <= 264 - 24 - 1 - 12, `${basis}px tiles with ${gap}px gaps`)
-  // A tile that narrow still holds the 60px avatar, and cuts a long name or label with an ellipsis.
-  const shared = '.bt-tiles>.bt-tile-wrap:not(:only-child)'
-  const side = Number(valueOf(`${shared} .bt-tile`, 'padding-left').replace('px', ''))
-  assert.equal(valueOf(`${shared} .bt-tile`, 'padding-right'), `${side}px`)
-  assert.ok(basis - side * 2 >= 60)
-  // The avatar's hover area reaches 20% past it on a wide tile; on a shared one it stops at
-  // the tile's edge, so the last tile adds nothing to the list's width.
-  const reach = Number(valueOf(`${shared} .bt-tile>.bt-mark::before`, 'left').replace('px', ''))
-  assert.equal(valueOf(`${shared} .bt-tile>.bt-mark::before`, 'right'), `${reach}px`)
-  assert.ok(reach < 0 && 60 - reach * 2 <= basis, `${-reach}px past a 60px avatar in a ${basis}px tile`)
-  assert.equal(valueOf(`${shared} :is(.bt-tile-name,.bt-chip)`, 'max-width'), '100%')
-  for (const selector of ['.bt-tile-name', '.bt-chip']) {
-    assert.equal(valueOf(selector, 'overflow'), 'hidden')
-    assert.equal(valueOf(selector, 'text-overflow'), 'ellipsis')
-  }
-  // Nothing narrows a tile that stands alone.
-  assert.deepEqual(rules.filter(rule => /\.bt-tiles/.test(rule.selector) && /padding-left|max-width:100%|left:/.test(rule.body) && !rule.selector.includes(':not(:only-child)')), [])
-})
-
-// ---------------------------------------------------------------------------
-// Everything that asks "is this Bot the tile" answers for every Main Bot.
-
 const menuButtons = (tree) => walk(tree, node => node.type === 'button')
 const labelOf = button => textOf(walk(button, hasClass('bt-menu-label')))
 function botMenu(id, roster) {
@@ -255,7 +237,7 @@ function botMenu(id, roster) {
   return { calls, buttons: menuButtons(tree) }
 }
 
-test('a Main Bot tile\'s menu offers no pin and no section, and still gives the role up', () => {
+test('a Main Bot menu offers no pin or section and can give up the role', () => {
   const roster = team(['chief', 'scripts'])
   for (const id of ['chief', 'scripts']) {
     const { buttons, calls } = botMenu(id, roster)
@@ -279,7 +261,7 @@ test('a section\'s add list leaves every Main Bot out', () => {
   for (const name of ['Writer', 'Editor', 'Ops', 'Intern']) assert.ok(labels.includes(name), name)
 })
 
-test('Bot settings offer a Main Bot tile no sidebar place, and its switch gives the role up', () => {
+test('Main Bot settings omit sidebar placement and can give up the role', () => {
   const roster = { ...team(['chief', 'scripts']), models: [], memory: false }
   const form = (id) => {
     const calls = []
@@ -330,7 +312,7 @@ test('the Bot of an enabled connection and the Bot a chat is bound to are linked
   assert.deepEqual([...imLinksOf({ connections: two.toReversed() })], [['chief', 'lark'], ['ops', 'telegram']])
 })
 
-test('a linked Bot wears the chat app\'s mark in the sidebar, on its tile and on its row', () => {
+test('main and regular Bot rows display their linked chat app', () => {
   const badgesOf = (pref) => {
     const rows = walk(sidebar(team(['chief'], IM), pref), isBotRow)
     return Object.fromEntries(rows.map(row => [row.props.bot.id, imBadges(expand(row))]))

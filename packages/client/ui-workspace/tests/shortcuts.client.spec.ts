@@ -11,6 +11,7 @@ import type { ShortcutCommand, ShortcutGesture, ShortcutPlatform } from '@deepse
 import type { PanelInfo, MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import { ShortcutRegistry } from '../../shortcuts/src/client/registry.ts'
 import { createWorkspaceShortcutControls, installWorkspaceShortcuts } from '../src/client/shortcuts.ts'
+import type { SessionShortcutActions } from '../src/client/navigation.ts'
 import { en, zh } from '../src/client/locales.ts'
 
 const sid = (value: string) => value as SessionId
@@ -54,21 +55,42 @@ async function bench(runtime: 'web' | 'desktop' = 'desktop', platform: ShortcutP
     startSession: vi.fn(), forkSession: vi.fn(async () => 'fork-child' as SessionId), archiveSession: vi.fn(async (_sessionId: SessionId) => {}),
   }
   const controls = createWorkspaceShortcutControls()
+  let sessionActions: SessionShortcutActions | undefined
   const reportForkFailure = vi.fn()
   const fiber = ctx.plugin((scoped) => {
     installWorkspaceShortcuts(scoped, navigation, controls,
-      (id) => { void navigation.archiveSession(id) }, reportForkFailure)
+      (id) => { void navigation.archiveSession(id) }, reportForkFailure, () => sessionActions)
   })
   await fiber.await()
   const select = (id: string) => { list.set({ ...list.getSnapshot(), byId: {
     [sid('a')]: row('a', id === 'a'), [sid('b')]: row('b', id === 'b'),
   } }) }
-  return { ctx, fiber, registry, commands, navigation, controls, reportForkFailure, list, directory, select, history, loadOlder, panelInfo }
+  return {
+    ctx, fiber, registry, commands, navigation, controls, reportForkFailure, list, directory, select, history, loadOlder, panelInfo,
+    setSessionActions: (value: SessionShortcutActions | undefined) => { sessionActions = value },
+  }
 }
 
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('workspace shortcut ownership', () => {
+  it('routes new and search commands to the current workspace UI', async () => {
+    const b = await bench('desktop', 'windows')
+    const actions = { create: vi.fn(), search: vi.fn() }
+    b.setSessionActions(actions)
+    b.registry.dispatch(key('KeyN', { meta: false, control: true }), context, vi.fn())
+    b.registry.invoke(b.commands.get('session.search')!.id, context)
+    expect(actions.create).toHaveBeenCalledOnce()
+    expect(actions.search).toHaveBeenCalledOnce()
+    expect(b.navigation.startSession).not.toHaveBeenCalled()
+    expect(b.controls.state.getSnapshot().searchRequest).toBe(0)
+
+    b.setSessionActions(undefined)
+    b.registry.invoke(b.commands.get('session.new')!.id, context)
+    b.registry.invoke(b.commands.get('session.search')!.id, context)
+    expect(b.navigation.startSession).toHaveBeenCalledOnce()
+    expect(b.controls.state.getSnapshot().searchRequest).toBe(1)
+  })
   it('refuses rename and archive without a selected Session and keeps a busy picker closed', async () => {
     const b = await bench()
     b.select('none')

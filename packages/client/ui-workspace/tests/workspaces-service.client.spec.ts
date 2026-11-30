@@ -918,6 +918,22 @@ describe('UiWorkspaceService', () => {
     expect(b.sessions.retain).not.toHaveBeenCalled()
   })
 
+  it('restores the default conversation shortcuts when their alternate owner leaves', () => {
+    const b = bench()
+    const first = { create: vi.fn(), search: vi.fn() }
+    const second = { create: vi.fn(), search: vi.fn() }
+    const release = b.uiWorkspace.registerSessionShortcutActions(first)
+    expect(b.uiWorkspace.sessionShortcutActions).toEqual(first)
+    expect(() => b.uiWorkspace.registerSessionShortcutActions(second)).toThrow('Session shortcut actions already registered')
+    release()
+    expect(b.uiWorkspace.sessionShortcutActions).toBeUndefined()
+    const releaseSecond = b.uiWorkspace.registerSessionShortcutActions(second)
+    release()
+    expect(b.uiWorkspace.sessionShortcutActions).toEqual(second)
+    releaseSecond()
+    expect(b.uiWorkspace.sessionShortcutActions).toBeUndefined()
+  })
+
   it.each([
     { denied: ['bot'], expected: 'ordinary', reused: 'ordinary' },
     { denied: ['bot', 'ordinary'], expected: 'created-a', reused: undefined },

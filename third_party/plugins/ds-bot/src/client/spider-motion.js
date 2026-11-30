@@ -1,5 +1,5 @@
 // Muse: how the Muse spider moves when it is drawn in parts (the `rig` of muse-spider.js):
-// a mark with data-rig, which is the avatar of a Bot's details page and a Main Bot's tile.
+// a mark with data-rig, which is the avatar of a Bot's details page and a Main Bot's sidebar row.
 // The torso carries the eyes, and each leg turns about the point where it meets the body.
 // Everything is a CSS transform chosen by the mark's data-state, and every loop starts and
 // ends on the drawing at rest. A small mark keeps the whole drawing and moves as one piece.
@@ -71,7 +71,7 @@ body:not([data-bt-motion=quiet]) .bt-mark[data-rig][data-live][data-state=idle] 
 .bt-mark[data-rig][data-state=done] .bt-eye{animation:bt-sp-finish-open .9s linear 1}
 .bt-mark[data-rig][data-state=done] .bt-eye-happy{animation:bt-sp-finish-smile .9s linear 1}
 /* Petting and a poke keep the whole figure's response; the legs join in. */
-body:not([data-bt-motion=quiet]) :is(.bt-row,.bt-tile)>:is(.bt-mark,.bt-cluster):hover .bt-mark[data-rig][data-live]:is([data-state=idle],[data-state=alert]):not(.bt-mark-poke) .bt-leg{animation:bt-sp-wiggle .52s ease-in-out calc(var(--n) * -.09s) infinite}
+body:not([data-bt-motion=quiet]) .bt-row>:is(.bt-mark,.bt-cluster):hover .bt-mark[data-rig][data-live]:is([data-state=idle],[data-state=alert]):not(.bt-mark-poke) .bt-leg{animation:bt-sp-wiggle .52s ease-in-out calc(var(--n) * -.09s) infinite}
 body:not([data-bt-motion=quiet]) .bt-mark-poke[data-rig] .bt-leg{animation:bt-sp-spread .8s ease-out 1}
 /* Reduced interface motion holds the drawing still and only blinks; off, and the system's
    own setting (the base sheet), stop the blink too. */

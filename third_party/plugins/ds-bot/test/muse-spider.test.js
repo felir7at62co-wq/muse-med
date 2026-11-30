@@ -125,7 +125,7 @@ test('a still or small mark keeps the whole drawing: no parts, nothing for the l
   for (const cell of cells({ shape: 'muse-spider', color: 'cyan' })) assert.doesNotMatch(cell.mark, /bt-leg|bt-torso/, cell.shape)
 })
 
-test('the details avatar and a Main Bot tile ask for the rig; only the spider has one, and a picture never does', () => {
+test('the details avatar and a wide Main Bot row use the spider rig', () => {
   const rigged = BotMark({ bot: { id: 'm' }, look: { shape: 'muse-spider', color: 'violet' }, size: 64, state: 'working', live: true, rig: true })
   assert.equal(rigged.props['data-rig'], '')
   assert.equal(rigged.props['data-state'], 'working')
@@ -134,7 +134,7 @@ test('the details avatar and a Main Bot tile ask for the rig; only the spider ha
   assert.equal(BotMark({ look: { shape: 'muse-spider', color: 'violet', image: 'data:image/png;base64,AA==' }, rig: true }).props['data-rig'], undefined)
   const tile = BotAvatar({ bot: { id: 'm', name: 'Muse', color: 'violet', avatar: { shape: 'muse-spider' } }, size: 60, main: true, rig: true })
   assert.equal(tile.props.children.find(child => child?.type === BotMark).props.rig, true)
-  for (const [file, call] of [['details-avatar.js', /h\(BotMark, \{ bot, look, size: 64, state, [^}]*rig: true \}\)/], ['sidebar.js', /h\(BotAvatar, \{ bot, size: 60, [^}]*rig: true \}\)/]]) {
+  for (const [file, call] of [['details-avatar.js', /h\(BotMark, \{ bot, look, size: 64, state, [^}]*rig: true \}\)/], ['sidebar.js', /h\(BotAvatar, \{[^}]*rig: main && wide,\s+\}\)/]]) {
     assert.match(readFileSync(join(PLUGIN, 'src/client', file), 'utf8'), call, file)
   }
 })

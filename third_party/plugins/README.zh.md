@@ -97,9 +97,9 @@ Muse 包装层和原生飞书插件显式声明 `sessions`、`sessionPersistence
 
 ### Muse Bot
 
-[DS Bot 0.3.8](ds-bot/README.zh.md) 提供 Bot 工作区、普通 Muse 会话与群聊侧栏。桌面兼容层打包经过评审的 Host、重新构建的浏览器和 Office 入口，以及上游提交的 `link.js`。产品配置使用 Muse 的 `short-drama` 预设，并复用剧变原生连接和会话级视频模型设置。
+[DS Bot 0.3.8](ds-bot/README.zh.md) 提供 Bot 工作区，以及用于 Bot 会话和群聊的侧栏。桌面兼容层打包经过评审的 Host、重新构建的浏览器和 Office 入口，以及上游提交的 `link.js`。产品配置使用 Muse 的 `short-drama` 预设，并复用剧变原生连接和会话级视频模型设置。
 
-运行 `pnpm --dir third_party/plugins/toolchain run test:bot` 可检查配置组合和包内容。Bot 设置的「通用 → 经典 Agent 模式」可打开普通会话界面，该界面的侧栏可返回 Muse Bot。新 Bot 使用 Harness 主目录下的 `bot` 数据目录。旧 `muse-bot` 数据继续供恢复归档使用。
+运行 `pnpm --dir third_party/plugins/toolchain run test:bot` 可检查配置组合和包内容。[Muse Bot 使用说明](ds-bot/README.zh.md#desktop-use)介绍如何打开制作会话和历史会话。新 Bot 使用 Harness 主目录下的 `bot` 数据目录。旧 `muse-bot` 数据继续供恢复归档使用。
 
 ### 红果公开数据
 

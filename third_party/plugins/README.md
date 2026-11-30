@@ -97,9 +97,9 @@ The retained [Visualize](dsh-visualize/README.md) plugin renders interactive HTM
 
 ### Muse Bot
 
-[DS Bot 0.3.8](ds-bot/README.md) supplies the Bot workspaces, ordinary Muse Sessions and group chat sidebar. The compatibility overlay packages the reviewed Host and rebuilt browser and Office entries. It retains the upstream `link.js` artifact. The profile uses Muse’s `short-drama` preset and native Jubian connection and per-Session video model settings.
+[DS Bot 0.3.8](ds-bot/README.md) supplies Bot workspaces and a sidebar for Bot conversations and group chats. The compatibility overlay packages the reviewed Host and rebuilt browser and Office entries. It retains the upstream `link.js` artifact. The profile uses Muse’s `short-drama` preset and native Jubian connection and per-Session video model settings.
 
-Use `pnpm --dir third_party/plugins/toolchain run test:bot` to check the composition and package archive. In the Bot settings, General → Classic Agent mode opens the ordinary Session interface. Its sidebar has a return button for Muse Bot. The current Bot store uses `bot` under the Harness home. Older `muse-bot` data remains available for archive recovery.
+Use `pnpm --dir third_party/plugins/toolchain run test:bot` to check the composition and package archive. The [Muse Bot usage guide](ds-bot/README.md#desktop-use) explains how to open production and historical conversations. The current Bot store uses `bot` under the Harness home. Older `muse-bot` data remains available for archive recovery.
 
 ### Hongguo public metadata
 

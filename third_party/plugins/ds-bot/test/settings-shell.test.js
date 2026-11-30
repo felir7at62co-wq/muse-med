@@ -271,23 +271,36 @@ function dialog({ page = 'general', id = null, sections, items = [], actions = {
   const tree = SettingsDialog({ page, id, roster: team, actions: all, useUpdate: pick => pick({}), dsh })
   return { tree, calls, drawn }
 }
-const navLabels = tree => walk(walk(tree, node => node.type === 'nav')[0], node => node.type === 'button').map(textOf)
+const navButtons = tree => walk(walk(tree, node => node.type === 'nav')[0], node => node.type === 'button')
+const navLabels = tree => navButtons(tree).map(textOf)
 const imPageOf = tree => walk(tree, node => typeof node.type === 'function' && node.type.name === 'ImPage')[0]
 
-test('one Settings: DS Bot\'s pages, then DSH\'s, then Feedback and About; no Harness settings', () => {
-  const labels = navLabels(dialog().tree)
-  assert.ok(!labels.includes('Harness settings'))
-  assert.ok(!labels.includes('Balance and costs'))
-  assert.deepEqual(labels.slice(-5), ['Account', 'Plugins', 'Agent presets', 'Feedback', 'About Muse'])
-  assert.equal(labels.filter(label => label === 'General').length, 1)
-  assert.equal(labels.filter(label => label === 'Models').length, 1)
+test('Muse Settings starts with everyday pages and a closed Advanced settings button', () => {
+  const sections = [
+    { id: 'muse-account', label: 'Account' },
+    { id: 'general', label: 'General' },
+    { id: 'models', label: 'Models' },
+    { id: 'jubian', label: 'Jubian' },
+    { id: 'plugins', label: 'Plugins' },
+  ]
+  const { tree } = dialog({ sections })
+  assert.deepEqual(navLabels(tree), ['Account', 'General', 'Models', 'Connectors', 'Feedback', 'About Muse', 'Advanced settings'])
+  assert.equal(navButtons(tree).at(-1).props['aria-expanded'], false)
+  const { tree: opened } = dialog({ page: 'dsh', id: 'plugins', sections })
+  assert.equal(navButtons(opened).find(node => textOf(node) === 'Advanced settings').props['aria-expanded'], true)
+  assert.ok(!navLabels(opened).includes('Usage'))
+  assert.ok(!navLabels(opened).includes('Jubian'))
+  const { tree: legacyUsage } = dialog({ page: 'usage', sections })
+  assert.equal(textOf(walk(legacyUsage, node => node.type === 'h2')[0]), 'Usage')
 })
 
-test('a DSH page opens in the dialog and draws that section', () => {
-  const nav = dialog()
-  walk(nav.tree, node => node.type === 'button' && textOf(node) === 'Plugins')[0].props.onClick()
-  assert.deepEqual(nav.calls, [['dsh', 'plugins']])
+test('opening a DSH page reveals its advanced navigation item and draws that section', () => {
   const page = dialog({ page: 'dsh', id: 'plugins' })
+  const buttons = navButtons(page.tree)
+  assert.equal(buttons.find(node => textOf(node) === 'Advanced settings').props['aria-expanded'], true)
+  assert.equal(buttons.find(node => textOf(node) === 'Plugins').props['aria-current'], 'page')
+  buttons.find(node => textOf(node) === 'Agent presets').props.onClick()
+  assert.deepEqual(page.calls, [['dsh', 'agent-presets']])
   assert.ok(page.drawn.some(([name, only]) => name === 'settings.section' && only === 'plugins'))
   assert.equal(textOf(walk(page.tree, node => node.type === 'h2')[0]), 'Plugins')
 })
@@ -304,6 +317,10 @@ test('a mapped Feishu connection gets its own settings inside the IM page', () =
   const settings = imPageOf(tree).props.renderFeishuSettings(mappedConnection.dshImBotId)
   assert.deepEqual(drawn.at(-1), ['settings.section', feishuSection.id])
   assert.equal(settings.props.owner.museFeishuBotId, 'legacy_feishu')
+
+  const direct = dialog({ page: 'dsh', id: feishuSection.id, sections: [feishuSection], connections: [mappedConnection] })
+  assert.equal(navButtons(direct.tree).find(node => textOf(node) === 'IM').props['aria-current'], 'page')
+  assert.ok(direct.drawn.some(([name, only]) => name === 'settings.section' && only === feishuSection.id))
 })
 
 test('IM preserves standalone settings unless the provider and mapping are both present', () => {
@@ -358,6 +375,12 @@ test('General settings switches between the Bot surface and classic Agent mode',
     button.props.onClick()
     assert.deepEqual(calls, [target])
   }
+})
+
+test('Muse Desktop General settings omit the production mode switch', () => {
+  const { tree } = dialog({ actions: { museDesktop: true, surfaceMode: () => 'bot', setSurface: () => assert.fail('mode switch') } })
+  const [general] = walk(tree, node => node.type?.name === 'GeneralPage')
+  assert.deepEqual(walk(general.type(general.props), node => node.props?.key === 'mode'), [])
 })
 
 // The seat is `single`: DSH draws only the lowest-priority entry, and an entry whose

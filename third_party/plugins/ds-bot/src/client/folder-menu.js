@@ -84,7 +84,7 @@ export function FolderMenu({ value, group = false, team = false, row = false, ac
   return h(Fragment, null,
     h('button', {
       ref: button, type: 'button', className: row ? 'bt-agent-sub-row bt-agent-space' : 'bt-model-trigger', 'data-wide': wide || undefined,
-      'aria-haspopup': 'menu', 'aria-expanded': isOpen, 'aria-label': row ? t('Workspace: {folder}', { folder: value ?? '' }) : team ? t('Team workspace: {folder}', { folder: value ?? '' }) : t('Working folder: {folder}', { folder: value ?? fallback }),
+      'aria-haspopup': 'menu', 'aria-expanded': isOpen, 'aria-label': row ? (value ? t('Workspace: {folder}', { folder: value }) : t('Choose a workspace')) : team ? t('Team workspace: {folder}', { folder: value ?? '' }) : t('Working folder: {folder}', { folder: value ?? fallback }),
       title: value, onClick: toggle, disabled,
     },
     ...(row

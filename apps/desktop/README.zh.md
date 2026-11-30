@@ -193,7 +193,7 @@ macOS 上自定义菜单保留 Electron 的标准 Window 菜单及应用隐藏�
 
 保留的 CI 包记录绑定同一来源树中 `muse-product.json` 的 Muse 产品版本与独立的 DSH Core 版本。发布验证这两个原始版本；缺少已验证 Core 身份的旧记录会被拒绝，须从已验证来源恢复证据或重新构建。
 
-Desktop 默认打开 [Bot 工作台](../../third_party/plugins/README.zh.md)，普通会话从 Agent 视图进入。新 Bot 对话与普通创作会话使用相同的短剧预设和剧变制作工具。启动时挂载一份内置 `ds-bot`，并在逐字节私有备份后停用旧 Bot 配置行。当前 Bot 工作台用 Muse home 中的 `bot` 目录。已有会话日志和旧 `muse-bot` 目录中的数据仍可从磁盘读取。
+桌面端打开 [Bot 工作台](../../third_party/plugins/ds-bot/README.zh.md#desktop-use) 进行制作。新建制作会话使用短剧预设和剧变制作工具。启动时挂载一份内置 `ds-bot`，并在逐字节私有备份后停用旧 Bot 配置行。当前 Bot 工作台用 Muse home 中的 `bot` 目录。已有会话日志和旧 `muse-bot` 目录中的数据仍可从磁盘读取。
 
 共享 [Web 插件管理器](../../packages/client/ui-plugin-manager/README.zh.md)负责包操作和清单。Muse 产品隐藏插件管理导航，不再挂载独立原生插件窗口或第二套包写入器。
 

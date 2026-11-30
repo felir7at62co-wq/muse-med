@@ -51,7 +51,10 @@ runInNewContext(outputFiles[0].text, {
   module, exports: module.exports,
   document: dom.window.document,
   window: { matchMedia: () => ({ matches: false }), addEventListener() {}, removeEventListener() {} },
-  require: name => (name === 'react' ? react : name === 'react-dom' ? { createPortal: node => node } : {}),
+  require: name => (name === 'react' ? react : name === 'react-dom' ? { createPortal: node => node } : {
+    Button: buttonProps => react.createElement('button', buttonProps, buttonProps.children),
+    Modal: ({ title, children, footer }) => react.createElement('div', { 'aria-label': title }, children, footer),
+  }),
 })
 
 const flatten = (node, out = []) => {
@@ -74,9 +77,9 @@ const collect = (match) => {
   return out
 }
 const button = text => collect(n => n.type === 'button' && flatten(n).join('') === text)[0]
-const render = (roster) => {
+const render = (roster, overrides = {}) => {
   slots.length = 0
-  props = { roster: { bots: [], rooms: [], prefs: {}, ...roster }, actions: {}, onBack() {}, onCreated() {} }
+  props = { roster: { bots: [], rooms: [], prefs: {}, ...roster }, actions: {}, onBack() {}, onCreated() {}, ...overrides }
   rerender()
 }
 
@@ -118,4 +121,27 @@ test('on Local agent, Create waits for a CLI', () => {
   assert.equal(button('Create').props.disabled, true)
   button('Muse model').props.onClick()
   assert.equal(button('Create').props.disabled, false)
+})
+
+test('a production conversation creates a default Muse Bot from the project name', async () => {
+  const created = []
+  const open = []
+  render({ models: MODELS, autoModels: true, bots: [{ id: 'used', name: 'Existing project' }] }, {
+    production: true,
+    actions: { createBot: async payload => { created.push(payload); return { id: 'project-bot' } } },
+    onCreated: bot => open.push(bot.id),
+  })
+  assert.equal(concrete.props['aria-label'], 'New production conversation')
+  const inputs = collect(node => node.type === 'input')
+  assert.equal(inputs.length, 1)
+  assert.equal(inputs[0].props['aria-label'], 'Project name')
+  assert.equal(button('Create').props.disabled, true)
+  inputs[0].props.onChange({ target: { value: 'Existing project' } })
+  assert.equal(button('Create').props.disabled, true)
+  inputs[0].props.onChange({ target: { value: ' Biscuit ' } })
+  assert.equal(button('Create').props.disabled, false)
+  button('Create').props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(created.map(({ name, model, modelMode }) => ({ name, model, modelMode })), [{ name: 'Biscuit', model: 'ds/flash', modelMode: 'auto' }])
+  assert.deepEqual(open, ['project-bot'])
 })

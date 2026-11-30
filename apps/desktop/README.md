@@ -193,7 +193,7 @@ The [community source builder](../../third_party/plugins/README.md) supplies the
 
 Retained CI package records bind the Muse product version from `muse-product.json` and the separate DSH Core version from the same source tree. Publication validates both original versions; older records without a verified Core identity are refused and must be restored from verified source evidence or rebuilt.
 
-Desktop opens the [Bot workspace](../../third_party/plugins/README.md) by default and retains an Agent view for ordinary Sessions. New Bot conversations use the same Short-drama preset and Jubian production tools as new ordinary creative Sessions. Startup mounts the bundled `ds-bot` once and disables older Bot rows after private exact-content backups. The active Bot workspace uses the `bot` directory in the Muse home. Existing Session logs and data in the older `muse-bot` directory remain available on disk.
+Desktop opens the [Bot workspace](../../third_party/plugins/ds-bot/README.md#desktop-use) for production. New production conversations use the Short-drama preset and Jubian production tools. Startup mounts the bundled `ds-bot` once and disables older Bot rows after private exact-content backups. The active Bot workspace uses the `bot` directory in the Muse home. Existing Session logs and data in the older `muse-bot` directory remain available on disk.
 
 The shared [Web plugin manager](../../packages/client/ui-plugin-manager/README.md) owns package operations and inventory. The Muse product hides plugin-management navigation; no separate native Desktop plugin window or package writer is mounted.
 

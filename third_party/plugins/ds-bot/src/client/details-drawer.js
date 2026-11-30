@@ -290,9 +290,9 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, sc
   const owner = roster.byId[sessionId]
   const part = owner ? currentPart(owner) : sessionId
   const isMainBot = isMainOf(roster, owner?.id)
-  // Muse: the row under the Bot's name picks the tab. The drawer can also open straight on
-  // one, as the sidebar's asset button does.
-  const [tab, setTab] = useState(drawerTabOf(startTab))
+  const { museDesktop } = actions
+  const initialTab = drawerTabOf(startTab)
+  const [tab, setTab] = useState(museDesktop && ['browser', 'assets', 'data'].includes(listTabOf(initialTab)) ? 'details' : initialTab)
   useEffect(() => { actions.noteDrawerTab?.(tab) }, [tab])
   const glide = useGlide(tab)
   // Muse: the open terminal this tab shows; a terminal tab that is gone leaves its list in view.
@@ -374,8 +374,10 @@ export function DetailsDrawer({ sessionId, startRenaming, startTab, hasStrip, sc
   const hosted = slot !== undefined && fills(slot)
   const hostsTerminal = fills(TERMINAL_SLOT) && actions.canHostTerminal?.() === true
   const tabs = !onDetails ? [] : drawerTabs({
-    bot: bot !== undefined, room: room !== undefined, canBrowse: true,
-    canScripts: fills(TAB_SLOTS.scripts), canAssets: fills(TAB_SLOTS.assets) || actions.canOpenAssets?.() === true, canData: fills(TAB_SLOTS.data),
+    bot: bot !== undefined, room: room !== undefined, canBrowse: !museDesktop,
+    canScripts: fills(TAB_SLOTS.scripts),
+    canAssets: !museDesktop && (fills(TAB_SLOTS.assets) || actions.canOpenAssets?.() === true),
+    canData: !museDesktop && fills(TAB_SLOTS.data),
   })
   // Side chat opens in its own place; so does Terminal where no plugin shows terminals in the panel,
   // and the asset library opens its page where no plugin fills the tab.

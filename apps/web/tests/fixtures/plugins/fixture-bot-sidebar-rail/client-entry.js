@@ -36,7 +36,7 @@ export function apply(ctx) {
     setSidebarWidth: (sidebarWidth) => frame.set(state => ({ ...state, sidebarWidth })),
     setLeftDrawer,
     openSession: note,
-    openPalette: () => note('search'), openSettings: () => note('settings'), openNewChat: () => note('new'),
+    openPalette: () => note('search'), openSettings: () => note('settings'), openNewChat: note,
     clearUnread() {}, landOn() {}, openMenu() {},
   }
   const hook = store => selector => selector(useSyncExternalStore(store.subscribe, store.getSnapshot))

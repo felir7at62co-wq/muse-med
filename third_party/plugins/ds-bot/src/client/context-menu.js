@@ -57,16 +57,14 @@ export function ContextMenu({ menu, roster, actions, useWork, leaving = false })
   const waits = useMemo(() => JSON.parse(waitsRaw), [waitsRaw])
   if (entry === undefined) return null
   const isMainBot = isMainOf(roster, menu.id)
-  // Muse: every Main Bot is a sidebar tile, which is neither pinned nor filed in a section.
-  const isTile = isMainBot
   const mainCount = (roster.mainBotIds ?? []).length
   const groups = [
     [
-      isTile ? null : [entry.pinned ? t('Unpin') : t('Pin'), PinIcon, () => actions.setFlags(menu.id, { pinned: !entry.pinned })],
+      isMainBot ? null : [entry.pinned ? t('Unpin') : t('Pin'), PinIcon, () => actions.setFlags(menu.id, { pinned: !entry.pinned })],
       [t('Mark as Unread'), UnreadIcon, () => actions.markUnread(menu.id)],
       [isMuted(entry.id) ? t('Unmute notifications') : t('Mute notifications'), UnreadIcon, () => toggleMuted(entry.id)],
     ],
-    isTile ? [] : sectionMoveItems(entry, roster, actions),
+    isMainBot ? [] : sectionMoveItems(entry, roster, actions),
     [
       bot ? [t('Rename Bot'), PencilIcon, () => actions.renameBot(bot.id)] : null,
       bot ? [t('Edit Bot'), GearIcon, () => actions.openSettings('bots', bot.id)] : null,

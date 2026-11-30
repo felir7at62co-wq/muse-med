@@ -81,6 +81,30 @@ const enter = (extra = {}) => ({
 })
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
+test('creating a production Bot opens its conversation directly', () => {
+  const calls = []
+  const view = mount({
+    mode: 'production', roster: { bots: [] },
+    actions: {
+      closeOverlay: () => calls.push('close'),
+      openSession: id => calls.push(id),
+      showDetails: () => calls.push('settings'),
+    },
+  })
+  const [form] = all(view.render(), node => node.type?.name === 'CreateBot')
+  assert.equal(form.props.production, true)
+  form.props.onCreated({ id: 'project-bot' })
+  assert.deepEqual(calls, ['close', 'project-bot'])
+})
+
+test('Muse Desktop creates Bots and groups from the new chat menu', () => {
+  const names = museDesktop => options(mount({
+    mode: 'new', roster: { bots: [] }, actions: { museDesktop, addAgent: () => assert.fail('add DSH Agent') },
+  }).render()).map(text)
+  assert.deepEqual(names(true), ['Create new Bot', 'Create group chat', 'New section'])
+  assert.ok(names(false).includes('Add Muse Agent'))
+})
+
 // A group pane picks its admin, then the member the typed message goes to. Every
 // step awaits: each click runs through the pane's async busy guard before the next
 // render reads the new state.

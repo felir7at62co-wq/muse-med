@@ -1,6 +1,6 @@
 import { createElement as h, useRef, useState } from 'react'
 import { FishLogo } from './dsh-primitives.js'
-import { PlusIcon, PeopleIcon, ArrowUpIcon } from './icons.js'
+import { PlusIcon, PeopleIcon, ArrowUpIcon, FolderIcon } from './icons.js'
 import { AdminStar, BotMark } from './mark.js'
 import { useEscape } from './overlay-hooks.js'
 import { CreateBot } from './create-bot.js'
@@ -22,12 +22,13 @@ export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
   const [error, setError] = useState('')
   const [cursor, setCursor] = useState(0)
   // The Create Bot form, opened straight from 'create' mode or from the list.
-  const [draft, setDraft] = useState(mode === 'create' ? { name: '', fromList: false, sectionId } : null)
+  const production = mode === 'production'
+  const [draft, setDraft] = useState(mode === 'create' || production ? { name: '', fromList: false, sectionId } : null)
   const inputRef = useRef(null)
   const messageRef = useRef(null)
   const draftText = () => `${message}${pasted?.text ?? ''}`
   const close = () => actions.closeOverlay()
-  useEscape(close)
+  useEscape(close, !production)
   const wanted = query.trim().toLowerCase()
   const matches = roster.bots.filter(bot => !picked.includes(bot.id) && bot.id !== admin && (wanted === '' || bot.name.toLowerCase().includes(wanted) || (bot.role ?? '').toLowerCase().includes(wanted)))
   const choosingAdmin = group && admin === null
@@ -71,7 +72,7 @@ export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
   const created = (bot) => {
     close()
     actions.openSession(bot.id)
-    actions.showDetails(bot.id, 'settings')
+    if (!production) actions.showDetails(bot.id, 'settings')
   }
   // The admin and at least one more Bot make a group; a message typed below goes with it,
   // else the admin opens by asking what the group is for.
@@ -104,8 +105,15 @@ export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
   if (!group && picked.length === 0 && mode !== 'search' && wanted === '') {
     options.push({ key: 'new', icon: h(PlusIcon), label: t('Create new Bot'), run: createBot })
     options.push({ key: 'group', icon: h(PeopleIcon), label: t('Create group chat'), run: () => { setGroup(true); setCursor(0); inputRef.current?.focus() } })
+    if (mode === 'new' && sectionId === null) {
+      options.push({ key: 'section', icon: h(FolderIcon), label: t('New section'), run: () => run(async () => {
+        const section = await actions.saveSection({})
+        close()
+        if (section?.id) actions.beginSectionRename(section.id)
+      }) })
+    }
     // A team holds at most one DSH Agent; the entry exists only while there is none.
-    if ((roster.agents ?? []).length === 0 && actions.addAgent) {
+    if (!actions.museDesktop && (roster.agents ?? []).length === 0 && actions.addAgent) {
       options.push({ key: 'agent', icon: h(FishLogo, { size: 16 }), label: t('Add DSH Agent'), run: () => run(async () => { await actions.addAgent(); close() }) })
     }
   }
@@ -120,12 +128,12 @@ export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
   const drop = useRef(null)
   useMorph(drop, listed)
   if (draft) {
-    return h('div', { className: 'bt-pane', style: { left: paneLeft } },
-      h(CreateBot, {
-        roster, actions, start: draft, brief: draftText().trim(), canGoBack: draft.fromList,
-        onBack: draft.fromList ? () => { setDraft(null); setTimeout(() => inputRef.current?.focus()) } : close,
-        onCreated: created,
-      }))
+    const form = h(CreateBot, {
+      roster, actions, start: draft, brief: draftText().trim(), canGoBack: draft.fromList, production,
+      onBack: draft.fromList ? () => { setDraft(null); setTimeout(() => inputRef.current?.focus()) } : close,
+      onCreated: created,
+    })
+    return production ? form : h('div', { className: 'bt-pane', style: { left: paneLeft } }, form)
   }
   const adminBot = admin === null ? undefined : roster.byId[admin]
   const recipients = adminBot ? [adminBot, ...pickedBots] : pickedBots

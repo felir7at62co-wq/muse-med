@@ -1,6 +1,6 @@
 // Muse: animated avatars, on until Settings → Bots → Animation turns them off. open-bot-avatar
 // draws a character from one outline and an eye pair (avatar-definitions.js) and moves it for
-// what the Bot is doing. It shows in two places, the Main Bot tiles of the sidebar and the avatar
+// what the Bot is doing. It shows in two places, the Main Bot rows of the sidebar and the avatar
 // of a Bot's details page; a Bot with a picture, the Muse spider and every other character keep
 // the drawn mark of mark.js. While the switch is off nothing here runs past `animatedAvatarsOn`.
 import { createElement as h, useEffect, useRef, useState } from 'react'
@@ -18,12 +18,12 @@ import { effectsTier } from './motion.js'
  */
 export const animatedAvatarsOn = prefs => prefs?.animatedAvatars !== false
 
-// A live avatar repaints its own canvas every frame, so only the first Main Bot tiles move.
+// A live avatar repaints its own canvas every frame, so only the first Main Bot rows move.
 // With the avatar of the details page that is five canvases at most.
 const LIVE_TILES = 4
 
 /**
- * How the tile of the Main Bot at `index` draws its avatar.
+ * How the row of the Main Bot at `index` draws its avatar.
  * @param {object | undefined} prefs - The team preferences.
  * @param {number} index - The Bot's place among the Main Bots.
  * @returns {'live' | 'still' | undefined} Undefined keeps the drawn mark.
@@ -141,5 +141,5 @@ export function AnimatedAvatar({ definition, color, size, state = 'idle', label,
 export const ANIMATED_AVATAR_CSS = `
 .bt-mark-live>*{pointer-events:none}
 .bt-list:has(.bt-mark-live){overflow-x:hidden}
-.bt-tile:has(.bt-mark-live)>:is(.bt-tile-name,.bt-chip){position:relative}
+.bt-main-rows .bt-row:has(.bt-mark-live)>.bt-row-body{position:relative}
 `

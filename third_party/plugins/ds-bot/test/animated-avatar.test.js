@@ -595,7 +595,7 @@ test('the host of an animated avatar takes no pointer inside, and its tile keeps
   const { client } = load()
   assert.match(client.SHELL_CSS, /\.bt-mark-live>\*\{pointer-events:none\}/)
   assert.match(client.SHELL_CSS, /\.bt-list:has\(\.bt-mark-live\)\{overflow-x:hidden\}/)
-  assert.match(client.SHELL_CSS, /\.bt-tile:has\(\.bt-mark-live\)>:is\(\.bt-tile-name,\.bt-chip\)\{position:relative\}/)
+  assert.match(client.SHELL_CSS, /\.bt-main-rows \.bt-row:has\(\.bt-mark-live\)>\.bt-row-body\{position:relative\}/)
 })
 
 test('a copy of an animated avatar shows the picture of the canvas it copies', () => {

@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/muse-desktop-bot-workspace/guide.md
 /:
-  en: 7173dea8e9227788
-  zh: 9986539fdb6e761a
+  en: d66f02c00a1fa62e
+  zh: 7b24d2b68ea8d3bf
 /muse-desktop-bot-workspace:
   en: 83a47df97ada02c3
   zh: 5a2b5281692ba80f
 /muse-desktop-bot-workspace/change:
-  en: 55b85a6b2499d522
-  zh: c381c84790c2a01c
+  en: 9efbece87e5f3a28
+  zh: 9a784214ca2129f2
 /muse-desktop-bot-workspace/migration:
-  en: 635cc1b3c34165df
-  zh: f0b0b6a16aad7be2
+  en: 5ff3fe01b0c7270f
+  zh: 789fed4a9f994587
