@@ -33,13 +33,13 @@ details.ep[open]>summary .pv{display:none}
 .tags .vals{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.tags .sys{font-size:11px;color:var(--ink2)}
 .tags form.te{display:grid;grid-template-columns:44px minmax(0,1fr);gap:6px 12px;align-items:center;font-size:13px}.tags form.te input[type=text]{height:30px;padding:0 10px;border-radius:8px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}
 .tlog{font-size:12px}.tlog .row{grid-template-columns:120px 90px 44px minmax(0,1fr) 120px;min-width:560px}.tlog form{display:inline-flex}.tlog s{color:var(--ink2)}
-.reader{display:grid;grid-template-columns:minmax(240px,300px) 188px minmax(0,1fr);gap:20px;align-items:start}
+.reader{display:grid;grid-template-columns:minmax(240px,300px) fit-content(200px) minmax(0,1fr);gap:20px;align-items:start}.reader>.rnav{min-width:68px}
 .rinfo,.rnav{position:sticky;top:16px;max-height:calc(100vh - 32px);min-width:0}.rinfo>.rcol{display:flex;flex-direction:column;gap:12px;max-height:calc(100vh - 32px);overflow:auto;scrollbar-width:thin}
 .rinfo .facts{flex-direction:column;gap:6px;padding:12px 14px;border:.5px solid var(--rim);border-radius:12px;background:var(--card)}
 .rlist{position:relative;display:flex;flex-direction:column;max-height:calc(100vh - 32px);overflow:auto;scrollbar-width:thin;padding:2px}
-.rlist a{position:relative;z-index:1;display:flex;align-items:baseline;gap:8px;min-height:32px;padding:6px 10px;border-radius:8px;color:var(--ink2);text-decoration:none;font-size:13px}
+.rlist a{position:relative;z-index:1;display:flex;align-items:baseline;gap:8px;min-height:32px;padding:6px 12px 6px 14px;border-radius:8px;color:var(--ink2);text-decoration:none;font-size:13px}
 .rlist a:hover{color:var(--ink)}.rlist a[aria-current]{color:var(--ink);font-weight:500}
-.rlist .en{min-width:24px;text-align:right;font-variant-numeric:tabular-nums}.rlist .et{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rlist .en{min-width:3ch;text-align:right;font-variant-numeric:tabular-nums}.rlist .et{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.rlist .et:empty{display:none}
 .rlist .ind{position:absolute;z-index:0;left:2px;right:2px;top:0;height:32px;border-radius:8px;background:var(--thumb);box-shadow:var(--thumb-shadow);transition:transform .24s cubic-bezier(.2,.7,.2,1),height .24s}
 .rlist .ind::before{content:'';position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:2px;background:var(--accent)}
 .rtext{min-width:0;display:flex;flex-direction:column}.rtext section{scroll-margin-top:16px;padding:4px 0 20px;border-bottom:.5px solid var(--line)}
