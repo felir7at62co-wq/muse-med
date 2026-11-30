@@ -119,3 +119,13 @@ test('the cloud relay marks its own session and configuration refusals',async()=
   for(const server of [unresolved,usable]){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
  }
 });
+
+test('a refusal of the forwarded body for its size reports how many bytes were forwarded',async t=>{
+ stubUpstream(t,400,JSON.stringify({error:{code:'upstream_rejected_request',type:'invalid_request_error',message:'Request Entity Too Large FUNCTION_PAYLOAD_TOO_LARGE'}}));
+ const res=stubResponse();let sent;res.end=body=>{sent=body;};
+ const body=JSON.parse(replyBody);
+ await forwardModel({config:settings,body,res,signal:new AbortController().signal});
+ assert.equal(res.statusCode,400);
+ const error=JSON.parse(sent).error;
+ assert.equal(error.code,'payload_too_large');assert.ok(error.request_bytes>=Buffer.byteLength(JSON.stringify(body)));
+});

@@ -2,7 +2,8 @@ import {publicModelCatalog,publicModelMetadata,neutralModelNames,PUBLIC_PROVIDER
 const NO_ROLES=new Map();
 import {forwardMeteredModel} from './model-usage.mjs';
 /** Account-authenticated Desktop access to the website's current model catalog. */
-import {AUTH_MARK,AUTH_MISSING,AUTH_SESSION,forwardModel,resolveModelReasoning} from './model-relay.mjs';
+import {AUTH_MARK,AUTH_MISSING,AUTH_SESSION,REQUEST_LIMIT_BYTES,forwardModel,resolveModelReasoning} from './model-relay.mjs';
+import {payloadTooLarge} from './model-errors.mjs';
 import {createModelKeyPool,ModelKeyPoolError,resolveModelKeyPoolPolicy} from './model-key-pool.mjs';
 import {scheduleSessionExpiry} from './session-expiry.mjs';
 import {createModelRequestMetadata,logModelRequestMetadata,validatedModelClientId} from './model-request-metadata.mjs';
@@ -92,7 +93,7 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
  const revoke=token=>{for(const item of active.get(token)??[])item.controller.abort();};
  return {revoke,close(){for(const token of active.keys())revoke(token);if(!keyPool)pool.close();},async handle(req,res,session,path){
   let metadata;
-  const fail=(status,message,headers={},code)=>{metadata?.client(status);metadata?.failed('request_rejected');if(res.headersSent){res.destroy();return;}res.writeHead(status,{'content-type':'application/json','cache-control':'no-store',...headers});res.end(JSON.stringify({error:code?{code,message}:{message}}));};
+  const fail=(status,message,headers={},code,error)=>{metadata?.client(status);metadata?.failed('request_rejected');if(res.headersSent){res.destroy();return;}res.writeHead(status,{'content-type':'application/json','cache-control':'no-store',...headers});res.end(JSON.stringify({error:error??(code?{code,message}:{message})}));};
   if(path==='/api/desktop-models/providers'&&req.method==='GET'){
    const catalog=desktopModelCatalog(globalModels,modelConfig,flashRouting,modelCatalog,publicModelIds,publicModelRoles,availability);
    res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(catalog));return;
@@ -110,7 +111,7 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
    if(usageLedger)try{usageTicket=await usageLedger.begin({accountId:session.id,requestId:metadata.serverRequestId,clientRequestId:validatedModelClientId(req.headers?.['x-muse-client-request-id']),channel:'desktop-relay',route});}
    catch(error){fail(503,'用量记录暂不可用；本次未调用模型，请稍后重试');return;}
    // Chat is unlimited for every account (owner 2026-11-28); the quota stop list guards paid generation only.
-   let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;metadata.ingress(size);if(size>24*1024*1024){fail(413,'上下文过大');return;}chunks.push(chunk);}
+   let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;metadata.ingress(size);if(size>REQUEST_LIMIT_BYTES){fail(413,'',{},undefined,payloadTooLarge({limitBytes:REQUEST_LIMIT_BYTES}));return;}chunks.push(chunk);}
    metadata.ingress(size,true);
    let body;try{body=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{fail(400,'请求格式错误');return;}
    if(!body||typeof body.model!=='string'||!Array.isArray(body.messages)){fail(400,'请选择 Muse 模型');return;}

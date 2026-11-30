@@ -93,3 +93,14 @@ test('the model list marks a model its supplier currently refuses for the whole 
  modelAvailability.observe({route:'studio',requested_model:'writer',client_status:200,done:true});
  assert.equal((await list()).unavailable,undefined);
 });
+
+test('a chat request over the relay\'s size limit is refused with payload_too_large naming the limit',async t=>{
+ let forwarded=0;
+ const {base,login}=await start(t,{modelForward:async({res})=>{forwarded++;res.writeHead(200,{'content-type':'application/json'});res.end('{"choices":[]}');}});
+ const token=await login('editor');
+ const big=JSON.stringify({model:'writer',messages:[{role:'user',content:'x'.repeat(24*1024*1024)}]});
+ const response=await fetch(base+'/api/desktop-models/studio/chat/completions',{method:'POST',headers:{authorization:'Bearer '+token,origin,'content-type':'application/json'},body:big});
+ assert.equal(response.status,413);assert.equal(forwarded,0);
+ assert.deepEqual(await response.json(),{error:{code:'payload_too_large',limit_bytes:25165824,
+  message:'Payload too large. 请求超过 24 MB 上限；原样重发不会过：去掉或压缩会话里的图片、精简上下文，或重开会话后重试。'}});
+});

@@ -263,7 +263,7 @@ HTTP 拒绝保留 `error` 并增加 `error_code`：`queue_full`、`upload_busy`�
 
 全局目录中的各模型可将 `defaultReasoningEffort` 声明为其 `reasoningEfforts` 映射中已启用的键。两条转发路径只在请求未提供 `reasoning_effort` 时将默认档位映射成上游值；请求显式选择的受支持档位优先。未配置默认档位时保留提供方默认行为。GLM-5.3 请求通过 `clear_thinking: false` 在工具续接时保留思考，关闭该模型思考的请求会被拒绝。配置中的 `maxTokens` 为省略输出上限的请求提供默认值并限制更大的请求，显式更小的上限保持原值。直接编辑私有目录文件后须重启网关；管理员设置更新实时生效。
 
-上游拒绝通过固定的 `error.code` 与 `error.message` 区分认证、额度、限流、上下文、输出上限和无效参数。`invalid_request_error` 在提供方指明原因时还带 `error.reason` 和该原因的固定文字：`content_risk`（提供方内容审核）、`empty_content`、`tool_sequence`（工具调用没有对应结果）、`image` 或 `parameter`。分类最多读取 64 KiB，提供方控制的诊断和凭据不会返回。仅提及额度而未说明耗尽，不会归为额度耗尽。上游 429 拒绝会保留经验证的整数 `Retry-After`。未知服务器失败返回通用错误；结束原因 `finish_reason: length` 仍报告输出截断。
+上游拒绝通过固定的 `error.code` 与 `error.message` 区分认证、额度、限流、上下文、输出上限和无效参数。提供方内容审核的拒绝为 `content_filter`，`error.reason` 为 `image`、`text` 或 `input`；提供方点名图片时另带 `error.image_index`（提供方从 0 起的序号，只有数字）。413 或因请求体大小被拒为 `payload_too_large`，带 `error.request_bytes`（转发的字节数）；请求体超过 24 MiB 时中转自己以 413 `payload_too_large` 拒绝，带 `error.limit_bytes`。其他 `invalid_request_error` 在提供方指明原因时还带 `error.reason` 和该原因的固定文字：`empty_content`、`tool_sequence`（工具调用没有对应结果）、`image` 或 `parameter`。分类最多读取 64 KiB，提供方控制的诊断和凭据不会返回。仅提及额度而未说明耗尽，不会归为额度耗尽。上游 429 拒绝会保留经验证的整数 `Retry-After`。未知服务器失败返回通用错误；结束原因 `finish_reason: length` 仍报告输出截断。
 
 桌面端直连供应商已移除：网关从不向客户端发送供应商地址或密钥，`GET /api/desktop-models/access` 和 `/api/desktop-models/zhipu-official/leases` 不再存在。`MUSE_DESKTOP_MODEL_TRANSPORT` 取 `relay` 以外的值，或存在已移除的 `MUSE_ZHIPU_DIRECT_TOKEN_MS`、`MUSE_ZHIPU_DIRECT_REQUEST_MS`、`MUSE_ZHIPU_DIRECT_CHECK_MS`、`MUSE_ZHIPU_DIRECT_GRACE_MS` 和 `MUSE_USAGE_RATE_PER_MINUTE` 时，启动会拒绝并给出迁移提示；部署前删除这些设置。曾以 `direct` 运行的网关已把真实供应商密钥分发给所有已登录的桌面端，因此要在各供应商处轮换这些密钥：在此之前，网关之外的副本仍然有效。账号文件旁遗留的 `model-direct-leases.json` 不含密钥，可以删除。
 
