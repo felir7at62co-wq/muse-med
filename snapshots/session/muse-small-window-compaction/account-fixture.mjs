@@ -72,7 +72,7 @@ export async function apply(ctx) {
   assert.ok(policy)
   const selectedPolicy = { ...policy, ...(policy.modelPolicies ?? []).find(row => row.provider === 'muse-cloud-yunying' && row.model === 'gpt-6-sol') }
   assert.equal(selectedPolicy.adaptiveBudget, true)
-  assert.equal(selectedPolicy.workingTokenLimit, 475000)
+  assert.equal(selectedPolicy.workingTokenLimit, 200000)
   assert.equal(selectedPolicy.thresholdRatio, 0.45)
   assert.equal(selectedPolicy.headroomTokens, 16384)
   assert.equal(selectedPolicy.maxTokens, 16384)
