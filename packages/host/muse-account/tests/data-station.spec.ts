@@ -251,3 +251,22 @@ it('tells a route the station keeps from desktop Muse from an unknown work, and 
   replies[`${prefix}/works/${encodeURIComponent('hongguo:1')}`] = Response.json({ error: '作品不存在' }, { status: 404 })
   await expect(client.work('hongguo:1')).rejects.toMatchObject({ code: 'unavailable' })
 })
+
+it('reads one drama\'s daily Douyin topic curve and tells an unknown work from a route the station does not open yet', async () => {
+  const curve = { workId: 'hongguo:7600000000000000001', hashtagId: '101', topicName: '好一个乖乖女',
+    points: [{ day: '2026-12-01', viewCount: 1000, postCount: 9, measuredAt: '2026-11-30T22:30:00.000Z', gain: null }] }
+  const replies: Record<string, Response> = {}
+  const { client, fetcher } = await fixture(url => replies[url] ?? Response.json(curve))
+  expect(await client.douyinCurve('hongguo:7600000000000000001', 14)).toEqual(curve)
+  expect(sent(fetcher).url).toBe(`${prefix}/works/${encodeURIComponent('hongguo:7600000000000000001')}/douyin-topic/daily?days=14`)
+  for (const [id, days] of [['hongguo:../x', 14], ['hongguo:1', 0], ['hongguo:1', 366], ['hongguo:1', 1.5]] as const) {
+    await expect(client.douyinCurve(id, days)).rejects.toMatchObject({ code: 'invalid-input' })
+  }
+  const at = `${prefix}/works/hongguo%3A1/douyin-topic/daily?days=7`
+  replies[at] = Response.json({ error: '接口不存在' }, { status: 404 })
+  await expect(client.douyinCurve('hongguo:1', 7)).rejects.toMatchObject({ code: 'novel-not-offered' })
+  replies[at] = Response.json({ error: '作品不存在' }, { status: 404 })
+  await expect(client.douyinCurve('hongguo:1', 7)).rejects.toMatchObject({ code: 'not-found' })
+  replies[at] = Response.json({ ...curve, points: [{ day: '12/1', viewCount: 1 }] })
+  await expect(client.douyinCurve('hongguo:1', 7)).rejects.toThrow()
+})
