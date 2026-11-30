@@ -36,6 +36,7 @@ import { inPrivateFolder, isInside, moveIntoProject, projectFingerprint } from '
 import { runMedia, type RunBounds } from './muse-cut-run.ts'
 import { serveSound, SoundLibrary, type SoundKind } from './muse-cut-sounds.ts'
 import { CutConflict, cutFrom, loadCut, saveCut, setCutAside, type CutState } from './muse-cut-state.ts'
+import { draftTextNotes } from './muse-cut-jianying.ts'
 
 /** Deployment-owned media tools, fonts and the folder of the built card. */
 export interface Config {
@@ -637,7 +638,8 @@ export function registerCard(scope: CardScope, config: Config): void {
         return json({ error: DRAFT_ROOT_GONE, needsDraftsRoot: true, revision: saved.revision }, 409)
       }
       const signal = AbortSignal.any([request.signal, stopped.signal])
-      return json({ ...await make({ project, cut: saved, draftsDir }, signal), revision: saved.revision })
+      const made = await make({ project, cut: saved, draftsDir }, signal)
+      return json({ ...made, notes: [...made.notes, ...draftTextNotes(saved)], revision: saved.revision })
     } catch (error) {
       if (error instanceof CutConflict) return conflictOf(error)
       return refuse(500, messageOf(error))

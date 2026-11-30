@@ -54,6 +54,17 @@ const EN = {
   'The library could not be read: {reason}': 'The library could not be read: {reason}',
   '{name} could not be added: {reason}': '{name} could not be added: {reason}',
   'Try again': 'Try again',
+  Watermark: 'Watermark',
+  'To the end': 'To the end',
+  Place: 'Place',
+  Size: 'Size',
+  'Bottom right': 'Bottom right',
+  'Bottom left': 'Bottom left',
+  'Top right': 'Top right',
+  'Top left': 'Top left',
+  Small: 'Small',
+  Medium: 'Medium',
+  Large: 'Large',
 } as const
 
 /** A text key of the card. */
@@ -107,6 +118,17 @@ const ZH: Readonly<Record<CopyKey, string>> = {
   'The library could not be read: {reason}': '曲库读不到：{reason}',
   '{name} could not be added: {reason}': '「{name}」没加上：{reason}',
   'Try again': '再试一次',
+  Watermark: '水印',
+  'To the end': '到结尾',
+  Place: '位置',
+  Size: '大小',
+  'Bottom right': '右下',
+  'Bottom left': '左下',
+  'Top right': '右上',
+  'Top left': '左上',
+  Small: '小',
+  Medium: '中',
+  Large: '大',
 }
 
 /** A function that gives the card's text in one language. */

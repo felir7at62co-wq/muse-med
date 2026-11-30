@@ -12,7 +12,7 @@ import { useEditor } from '../../../third_party/openchatcut-card/src/editor/stor
 import { copyFor } from './copy.ts'
 import type { Translate } from './copy.ts'
 import { SOUND_TRACKS, closedAt, cutOf, keyOfCut, pictureItems, placeCues, playedOf, rateOf, saveStep, segmentOfClip, soundsOf, versionPlacements } from './cut.ts'
-import type { Cue, CutState, ItemLike, StateLike } from './cut.ts'
+import type { Cue, CutState, ItemLike, OnScreenText, StateLike } from './cut.ts'
 import { EFFECTS, SPEEDS, effectsOf, isEffectKind, previewLook, speedOf } from './effects.ts'
 import type { EffectKind, SpeedKind } from './effects.ts'
 import { FPS, docOf, reopened, segmentsOfEpisode } from './episode.ts'
@@ -136,7 +136,7 @@ interface Commands extends LaneCommands {
 }
 interface EditorLike {
   readonly state: StateLike & { readonly selectedId: string | null; readonly items: readonly ItemLike[] }
-  readonly doc: { readonly museCues?: readonly Cue[] }
+  readonly doc: { readonly museCues?: readonly Cue[]; readonly museTexts?: readonly OnScreenText[] }
   readonly commands: Commands
   readonly canUndo: boolean
   readonly canRedo: boolean
@@ -147,6 +147,7 @@ const reasonOf = (error: unknown): string => (typeof error === 'object' && error
 const yuan = (fen: number): string => `¥${(fen / 100).toFixed(fen % 100 === 0 ? 0 : 1)}`
 const clock = (ms: number): string => `${String(Math.floor(ms / 60000))}:${(ms % 60000 / 1000).toFixed(1).padStart(4, '0')}`
 const seconds = (ms: number): string => (ms / 1000).toFixed(1)
+const parseSeconds = (text: string): number | undefined => { const value = Number(text.trim().replace(/^0*:/u, '')); return text.trim() !== '' && Number.isFinite(value) && value >= 0 ? Math.round(value * 1000) : undefined }
 const msOf = (frames: number): number => frames * 1000 / FPS
 const framesOf = (ms: number): number => Math.round(ms * FPS / 1000)
 
@@ -183,6 +184,14 @@ function Glyph({ name }: { name: keyof typeof ICONS }): React.JSX.Element {
 function Ring({ percent, size = 16 }: { percent: number; size?: number }): React.JSX.Element {
   return <i className="ec-ring" style={{ '--p': percent, width: size, height: size } as React.CSSProperties} />
 }
+
+/** Where a watermark can sit: its bottom right corner as fractions of the picture, the delivery standard first. */
+const PLACES: readonly (readonly ['Bottom right' | 'Bottom left' | 'Top right' | 'Top left', number, number])[] = [
+  ['Bottom right', 1025 / 1080, 1810 / 1920], ['Bottom left', 0.32, 1810 / 1920], ['Top right', 1025 / 1080, 0.08], ['Top left', 0.32, 0.08],
+]
+
+/** The sizes a watermark can take, on a 1080-pixel short edge; 44 is the delivery standard. */
+const SIZES: readonly (readonly ['Small' | 'Medium' | 'Large', number])[] = [['Small', 32], ['Medium', 44], ['Large', 60]]
 
 /** The colours a speaker's lines take, in the order speakers first speak: the original-sound colour, then the second voice colour. */
 const SPEAKER_COLORS = ['var(--ec-voice)', 'var(--ec-voice2)', 'var(--ec-sub)', 'var(--ec-bgm)', 'var(--ec-fx)']
@@ -366,7 +375,8 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
   const stateRef = useRef(state)
   stateRef.current = state
   const placed = useMemo(() => placeCues(cues, state), [cues, state.items])
-  const cut = useMemo(() => cutOf(episode.number, state, cues), [state, cues])
+  const texts: readonly OnScreenText[] = editor.doc.museTexts ?? []
+  const cut = useMemo(() => cutOf(episode.number, state, cues, { texts }), [state, cues, texts])
   const played = useMemo(() => playedOf(state), [state.items, state.transitions])
 
   useEffect(() => {
@@ -443,13 +453,17 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
       const speed = speedOf(segment?.rate)
       const names = [...effects, ...(speed === undefined ? [] : [speed])].map(kind => EFFECTS.find(([name]) => name === kind)?.[1] ?? '')
       if (tag.current !== null) { tag.current.textContent = names.join(' · '); tag.current.hidden = names.length === 0 }
+      for (const mark of stage.current?.querySelectorAll<HTMLElement>('[data-text]') ?? []) {
+        const to = mark.dataset['to']
+        mark.hidden = ms < Number(mark.dataset['from']) || (to !== undefined && to !== '' && ms >= Number(to))
+      }
       mix.follow(timelineMs, player.isPlaying())
       setNow(previous => (Math.abs(previous - timelineMs) >= 100 ? timelineMs : previous))
     }
     player.addEventListener('frameupdate', show)
     show({ detail: { frame: player.getCurrentFrame() } })
     return () => { player.removeEventListener('frameupdate', show) }
-  }, [placed, played])
+  }, [placed, played, texts])
   // A change is saved 300 ms after it is made, and at once when the card goes away before that time is up. What the card starts from is
   // not saved again: opening an episode must not write its cut, or two cards on one episode would fight over the first save.
   const unsaved = useRef<CutState | undefined>(undefined)
@@ -506,6 +520,26 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
   // Subtitle lines live on the document, so an edit is one step of the editor's history; typing in one line is one step.
   const setCues = (next: readonly Cue[]): void => { commands.applyDoc({ ...editor.doc, museCues: next }) }
   const editCue = (id: string, text: string): void => { setCues(cues.map(cue => (cue.id === id ? { ...cue, text } : cue))) }
+  // A line's start or end is typed on the edited timeline; the line keeps its time on the clock of the episode, moved by the same amount.
+  const retimeCue = (id: string, which: 'startMs' | 'endMs', shownMs: number, typed: string): void => {
+    const wanted = parseSeconds(typed)
+    const cue = cues.find(item => item.id === id)
+    if (wanted === undefined || cue === undefined) return
+    const next = Math.max(0, cue[which] + wanted - shownMs)
+    setCues(cues.map(item => (item.id !== id ? item : which === 'startMs' ? { ...item, startMs: Math.min(next, item.endMs - 100) } : { ...item, endMs: Math.max(next, item.startMs + 100) })))
+  }
+  // Text on the picture (the watermark) lives on the edited timeline, beside the lines and in the same history.
+  const setTexts = (next: readonly OnScreenText[]): void => { commands.applyDoc({ ...editor.doc, museTexts: next }) }
+  const editText = (id: string, patch: Partial<OnScreenText>): void => { setTexts(texts.map(text => (text.id === id ? { ...text, ...patch } : text))) }
+  const retimeText = (id: string, which: 'startMs' | 'endMs', typed: string): void => {
+    const text = texts.find(item => item.id === id)
+    if (text === undefined) return
+    if (which === 'endMs' && typed.trim() === '') { const { endMs: _end, ...rest } = text; setTexts(texts.map(item => (item.id === id ? rest : item))); return }
+    const wanted = parseSeconds(typed)
+    if (wanted === undefined) return
+    if (which === 'startMs') editText(id, { startMs: Math.max(0, Math.min(wanted, (text.endMs ?? total) - 100)) })
+    else editText(id, { endMs: Math.max(wanted, text.startMs + 100) })
+  }
   const setTransition = (type: string): void => {
     if (selected === undefined || position < 1) return
     if (type === '') { if (into !== undefined) commands.removeTransition(into.id); return }
@@ -575,9 +609,29 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
   const exported = setting.exports?.[episode.number]
   const shown = exported === undefined || exported === hidden ? undefined : exported
   const subs = <div className="ec-panel ec-right" aria-label={t('Subtitles')}>
-    <div className="ec-subhead"><Glyph name="text" /><span className="ec-cnt">{String(rows.length)}</span><span className="ec-gap" /><span className="ec-styletag">{t('Zhuque Fangsong')}</span></div>
+    <div className="ec-subhead"><Glyph name="text" /><span className="ec-cnt">{String(rows.length + texts.length)}</span><span className="ec-gap" /><span className="ec-styletag">{t('Zhuque Fangsong')}</span></div>
     <div className="ec-plist">
-      {rows.map(({ cue, first }) => {
+      {texts.map(text => <div key={text.id} className={`ec-line ec-tline${text.id === picked ? ' now' : ''}`}>
+        <button type="button" className="ec-lt" onClick={() => { seek(text.startMs); setPicked(text.id) }}>{seconds(text.startMs)}</button>
+        <div className="ec-lx">
+          <small>{t('Watermark')}</small>
+          <input value={text.text} aria-label={t('Watermark')} onFocus={() => { commands.beginHistoryGesture(); setPicked(text.id) }} onBlur={() => { commands.endHistoryGesture() }}
+            onChange={(event) => { editText(text.id, { text: event.target.value }) }} />
+          {text.id !== picked ? null : <div className="ec-ledit">
+            <span className="ec-times">
+              <input defaultValue={seconds(text.startMs)} key={`s${String(text.startMs)}`} aria-label={t('Start')} onBlur={(event) => { retimeText(text.id, 'startMs', event.target.value) }} />
+              <i>–</i>
+              <input defaultValue={text.endMs === undefined ? '' : seconds(text.endMs)} key={`e${String(text.endMs)}`} placeholder={t('To the end')} aria-label={t('End')}
+                onBlur={(event) => { retimeText(text.id, 'endMs', event.target.value) }} />
+            </span>
+            <span className="ec-seg-choice" role="group" aria-label={t('Place')}>{PLACES.map(([key, x, y]) => <button key={key} type="button" aria-pressed={Math.abs(text.x - x) < 1e-3 && Math.abs(text.y - y) < 1e-3}
+              title={t(key)} aria-label={t(key)} onClick={() => { editText(text.id, { x, y }) }}><i className={`ec-corner ec-${key.replaceAll(' ', '-').toLowerCase()}`} /></button>)}</span>
+            <span className="ec-seg-choice" role="group" aria-label={t('Size')}>{SIZES.map(([key, size]) => <button key={key} type="button" aria-pressed={text.size === size}
+              onClick={() => { editText(text.id, { size }) }}>{t(key)}</button>)}</span>
+          </div>}
+        </div>
+      </div>)}
+      {rows.map(({ cue, first, last }) => {
         const color = cue.speaker === undefined ? 'var(--ec-line2)' : SPEAKER_COLORS[speakers.indexOf(cue.speaker) % SPEAKER_COLORS.length]
         return <div key={cue.id} className={`ec-line${cue.id === current || cue.id === picked ? ' now' : ''}`} style={{ '--rc': color } as React.CSSProperties}>
           <button type="button" className="ec-lt" onClick={() => { seek(first.startMs); setPicked(cue.id) }}>{seconds(first.startMs)}</button>
@@ -585,6 +639,11 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
             {cue.speaker === undefined ? null : <small>{cue.speaker}</small>}
             <input value={cue.text} aria-label={t('Subtitle text')} onFocus={() => { commands.beginHistoryGesture(); setPicked(cue.id) }} onBlur={() => { commands.endHistoryGesture() }}
               onChange={(event) => { editCue(cue.id, event.target.value) }} />
+            {cue.id !== picked ? null : <div className="ec-ledit"><span className="ec-times">
+              <input defaultValue={seconds(first.startMs)} key={`s${String(first.startMs)}`} aria-label={t('Start')} onBlur={(event) => { retimeCue(cue.id, 'startMs', first.startMs, event.target.value) }} />
+              <i>–</i>
+              <input defaultValue={seconds(last.endMs)} key={`e${String(last.endMs)}`} aria-label={t('End')} onBlur={(event) => { retimeCue(cue.id, 'endMs', last.endMs, event.target.value) }} />
+            </span></div>}
           </div>
         </div>
       })}
@@ -612,7 +671,8 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
         <div className={`ec-stage${aspect > 1 ? ' ec-wide' : ''}`} ref={stage} style={{ '--ar': aspect } as React.CSSProperties}>
           <span className="ec-fxtag" ref={tag} hidden />
           <div className="ec-sub" ref={line} />
-          <div className="ec-mark">{t('Content made by AI')}</div>
+          {texts.map(text => <div key={text.id} className="ec-mark" data-text={text.id} data-from={text.startMs} data-to={text.endMs ?? ''}
+            style={{ right: `${String((1 - text.x) * 100)}%`, bottom: `${String((1 - text.y) * 100)}%`, fontSize: `calc(${String(text.size)} / 1080 * 100cqmin)` }}>{text.text}</div>)}
           <button type="button" className={`ec-stagebtn${playing ? ' on' : ''}`} aria-label={playing ? t('Pause') : t('Play')} onClick={() => { player.toggle() }}>
             {playing ? null : <span className="ec-bigplay"><Glyph name="play" /></span>}
           </button>
@@ -648,9 +708,9 @@ function Edit({ episodes, episode, host, onCut, onPick, setting, t }: {
         {busy ? <Ring percent={40} size={14} /> : <Glyph name="regenerate" />}<span>{t('Regenerate')}</span>{price === null ? null : <small>{yuan(price)}</small>}
       </button>}
     </div>
-    <Lanes items={state.items} transitions={state.transitions ?? []} selectedId={state.selectedId} cues={placed} totalMs={total} commands={commands} seek={seek}
+    <Lanes items={state.items} transitions={state.transitions ?? []} selectedId={state.selectedId} cues={placed} texts={texts} totalMs={total} commands={commands} seek={seek}
       bindHead={(move) => { moveHead.current = move; move?.(now) }} peaksOf={src => peaks[src]} stripOf={src => strips[src]}
-      busy={episode.busy ?? []} fresh={Object.keys(episode.versions ?? {})} pickCue={(cue) => { setPicked(cue); setNarrow('sub') }} labels={{ remove: t('Remove') }} />
+      busy={episode.busy ?? []} fresh={Object.keys(episode.versions ?? {})} pickCue={(cue) => { setPicked(cue); setNarrow('sub') }} labels={{ remove: t('Remove'), watermark: t('Watermark') }} />
   </>
 }
 

@@ -176,6 +176,20 @@ export function cutDraftCues(cut: CutState, endUs: number): CutDraftRequest['cue
   })
 }
 
+/** The watermark of a cut that has not been changed from the delivery standard; the draft generator draws only this one. */
+const STANDARD_MARK = { text: '内容由AI生成', x: 1025 / 1080, y: 1810 / 1920, size: 44 }
+
+/**
+ * What the person should know about the text on the picture of a draft: the draft generator draws the standard watermark only.
+ * @param cut - The cut the draft is made from.
+ * @returns A note when a watermark was changed in the card, none otherwise.
+ */
+export function draftTextNotes(cut: CutState): string[] {
+  const changed = (cut.texts ?? []).some(text => text.text !== STANDARD_MARK.text || Math.abs(text.x - STANDARD_MARK.x) > 1e-3
+    || Math.abs(text.y - STANDARD_MARK.y) > 1e-3 || text.size !== STANDARD_MARK.size || text.startMs !== 0 || text.endMs !== undefined)
+  return changed ? ['剪映草稿里的水印用标准文字和位置，卡片里改过的水印只在导出的视频里'] : []
+}
+
 /**
  * The request the cut draft generator reads.
  * @param cut - A cut whose sources were already checked to be videos of the project.

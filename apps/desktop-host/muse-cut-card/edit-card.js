@@ -10717,7 +10717,18 @@ var EditCard = (() => {
     "Zhuque Fangsong": "Zhuque Fangsong",
     "The library could not be read: {reason}": "The library could not be read: {reason}",
     "{name} could not be added: {reason}": "{name} could not be added: {reason}",
-    "Try again": "Try again"
+    "Try again": "Try again",
+    Watermark: "Watermark",
+    "To the end": "To the end",
+    Place: "Place",
+    Size: "Size",
+    "Bottom right": "Bottom right",
+    "Bottom left": "Bottom left",
+    "Top right": "Top right",
+    "Top left": "Top left",
+    Small: "Small",
+    Medium: "Medium",
+    Large: "Large"
   };
   var ZH = {
     "Episode {n}": "\u7B2C {n} \u96C6",
@@ -10766,7 +10777,18 @@ var EditCard = (() => {
     "Zhuque Fangsong": "\u6731\u96C0\u4EFF\u5B8B",
     "The library could not be read: {reason}": "\u66F2\u5E93\u8BFB\u4E0D\u5230\uFF1A{reason}",
     "{name} could not be added: {reason}": "\u300C{name}\u300D\u6CA1\u52A0\u4E0A\uFF1A{reason}",
-    "Try again": "\u518D\u8BD5\u4E00\u6B21"
+    "Try again": "\u518D\u8BD5\u4E00\u6B21",
+    Watermark: "\u6C34\u5370",
+    "To the end": "\u5230\u7ED3\u5C3E",
+    Place: "\u4F4D\u7F6E",
+    Size: "\u5927\u5C0F",
+    "Bottom right": "\u53F3\u4E0B",
+    "Bottom left": "\u5DE6\u4E0B",
+    "Top right": "\u53F3\u4E0A",
+    "Top left": "\u5DE6\u4E0A",
+    Small: "\u5C0F",
+    Medium: "\u4E2D",
+    Large: "\u5927"
   };
   function copyFor(language) {
     const table = (language ?? "").toLowerCase().startsWith("zh") ? ZH : EN;
@@ -10867,6 +10889,7 @@ var EditCard = (() => {
   }
 
   // integrations/muse-cut/card/cut.ts
+  var DEFAULT_WATERMARK2 = { id: "watermark", kind: "watermark", text: "\u5185\u5BB9\u7531AI\u751F\u6210", startMs: 0, x: 1025 / 1080, y: 1810 / 1920, size: 44 };
   var SOUND_TRACKS = { bgm: "A3", sfx: "A2" };
   var toMs = (frames2, fps) => Math.round(frames2 * 1e3 / fps);
   function baseSegmentId(itemId) {
@@ -10989,10 +11012,11 @@ var EditCard = (() => {
       version: 1,
       episode,
       fps: state.fps,
-      watermark: options.watermark ?? true,
+      watermark: options.texts === void 0 ? options.watermark ?? true : options.texts.some((text) => text.kind === "watermark"),
       segments,
       transitions,
       cues,
+      ...options.texts === void 0 ? {} : { texts: options.texts },
       timelineCues: placeCues(cues, state),
       totalMs: last === void 0 ? 0 : last.startMs + last.ms,
       ...sounds.length === 0 ? {} : { sounds }
@@ -11110,6 +11134,10 @@ var EditCard = (() => {
     });
     return projectOf(episode, items, assets, [], cues);
   }
+  function textsOf(cut) {
+    if (cut?.texts !== void 0) return [...cut.texts];
+    return cut?.watermark === false ? [] : [DEFAULT_WATERMARK2];
+  }
   function projectOf(episode, items, assets, transitions, cues) {
     return {
       version: 3,
@@ -11117,6 +11145,7 @@ var EditCard = (() => {
       mediaFolders: [],
       activeTimelineId: "ep",
       museCues: cues,
+      museTexts: textsOf(episode.cut),
       timelines: [{
         id: "ep",
         name: `\u7B2C ${String(episode.number)} \u96C6`,
@@ -11324,7 +11353,7 @@ var EditCard = (() => {
       /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "ec-labs", "aria-hidden": "true", children: [
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "ec-lab-ruler" }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "ec-lab-v" }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LaneIcon, { name: "sub", color: "var(--ec-sub)" }),
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "ec-lab-s", style: { height: props.texts.length === 0 ? 18 : 32 }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LaneIcon, { name: "sub", color: "var(--ec-sub)" }) }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LaneIcon, { name: "voice", color: "var(--ec-voice)" }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "ec-lab-sfx", style: { height: 16 * sfxRows }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LaneIcon, { name: "sfx", color: "var(--ec-sfx)" }) }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LaneIcon, { name: "fx", color: "var(--ec-fx)" }),
@@ -11374,20 +11403,39 @@ var EditCard = (() => {
           }),
           reorderAt === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "ec-drop", style: { left: reorderAt >= pictures.length ? x(totalMs) : x(msOf(pictures[reorderAt]?.startFrame ?? 0)) } })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "ec-lane ec-lane-s", children: cues.map((cue, index) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
-          "span",
-          {
-            className: "ec-blk",
-            style: { left: x(cue.startMs), width: Math.max(2, x(cue.endMs - cue.startMs) - 2) },
-            onPointerDown: (event) => {
-              event.stopPropagation();
-              props.seek(cue.startMs);
-              props.pickCue(cue.cue);
+        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { className: "ec-lane ec-lane-s", style: { height: props.texts.length === 0 ? 18 : 32 }, children: [
+          props.texts.map((text) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+            "span",
+            {
+              className: "ec-blk ec-tblk",
+              style: { left: x(text.startMs), width: Math.max(14, x(Math.min(text.endMs ?? totalMs, totalMs) - text.startMs) - 2) },
+              onPointerDown: (event) => {
+                event.stopPropagation();
+                props.seek(text.startMs);
+                props.pickCue(text.id);
+              },
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: props.labels.watermark }),
+                text.text
+              ]
             },
-            children: cue.text
-          },
-          `${cue.cue}:${String(index)}`
-        )) }),
+            text.id
+          )),
+          cues.map((cue, index) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+            "span",
+            {
+              className: "ec-blk",
+              style: { left: x(cue.startMs), width: Math.max(2, x(cue.endMs - cue.startMs) - 2) },
+              onPointerDown: (event) => {
+                event.stopPropagation();
+                props.seek(cue.startMs);
+                props.pickCue(cue.cue);
+              },
+              children: cue.text
+            },
+            `${cue.cue}:${String(index)}`
+          ))
+        ] }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "ec-lane ec-lane-o", children: pictures.map((item) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "ec-blk", style: { left: x(msOf(item.startFrame)), width: Math.max(2, x(msOf(item.durationInFrames)) - 2) }, children: waveBars(item) }, item.id)) }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "ec-lane ec-lane-e", style: { height: 16 * sfxRows }, children: sfx.map((item) => {
           const name = item.props?.["name"];
@@ -11775,6 +11823,10 @@ var EditCard = (() => {
   var yuan = (fen) => `\xA5${(fen / 100).toFixed(fen % 100 === 0 ? 0 : 1)}`;
   var clock = (ms) => `${String(Math.floor(ms / 6e4))}:${(ms % 6e4 / 1e3).toFixed(1).padStart(4, "0")}`;
   var seconds = (ms) => (ms / 1e3).toFixed(1);
+  var parseSeconds = (text) => {
+    const value = Number(text.trim().replace(/^0*:/u, ""));
+    return text.trim() !== "" && Number.isFinite(value) && value >= 0 ? Math.round(value * 1e3) : void 0;
+  };
   var msOf2 = (frames2) => frames2 * 1e3 / FPS;
   var framesOf2 = (ms) => Math.round(ms * FPS / 1e3);
   var ICONS = {
@@ -11807,6 +11859,13 @@ var EditCard = (() => {
   function Ring({ percent: percent2, size = 16 }) {
     return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("i", { className: "ec-ring", style: { "--p": percent2, width: size, height: size } });
   }
+  var PLACES = [
+    ["Bottom right", 1025 / 1080, 1810 / 1920],
+    ["Bottom left", 0.32, 1810 / 1920],
+    ["Top right", 1025 / 1080, 0.08],
+    ["Top left", 0.32, 0.08]
+  ];
+  var SIZES = [["Small", 32], ["Medium", 44], ["Large", 60]];
   var SPEAKER_COLORS = ["var(--ec-voice)", "var(--ec-voice2)", "var(--ec-sub)", "var(--ec-bgm)", "var(--ec-fx)"];
   function ExportMenu({ t, draft, busy, onPick }) {
     const [open, setOpen] = (0, import_react3.useState)(false);
@@ -12133,7 +12192,8 @@ var EditCard = (() => {
     const stateRef = (0, import_react3.useRef)(state);
     stateRef.current = state;
     const placed = (0, import_react3.useMemo)(() => placeCues(cues, state), [cues, state.items]);
-    const cut = (0, import_react3.useMemo)(() => cutOf(episode.number, state, cues), [state, cues]);
+    const texts = editor.doc.museTexts ?? [];
+    const cut = (0, import_react3.useMemo)(() => cutOf(episode.number, state, cues, { texts }), [state, cues, texts]);
     const played = (0, import_react3.useMemo)(() => playedOf(state), [state.items, state.transitions]);
     (0, import_react3.useEffect)(() => {
       stage.current?.prepend(player.node);
@@ -12228,6 +12288,10 @@ var EditCard = (() => {
           tag.current.textContent = names.join(" \xB7 ");
           tag.current.hidden = names.length === 0;
         }
+        for (const mark of stage.current?.querySelectorAll("[data-text]") ?? []) {
+          const to = mark.dataset["to"];
+          mark.hidden = ms < Number(mark.dataset["from"]) || to !== void 0 && to !== "" && ms >= Number(to);
+        }
         mix.follow(timelineMs, player.isPlaying());
         setNow((previous) => Math.abs(previous - timelineMs) >= 100 ? timelineMs : previous);
       };
@@ -12236,7 +12300,7 @@ var EditCard = (() => {
       return () => {
         player.removeEventListener("frameupdate", show);
       };
-    }, [placed, played]);
+    }, [placed, played, texts]);
     const unsaved = (0, import_react3.useRef)(void 0);
     const savedKey = (0, import_react3.useRef)(void 0);
     (0, import_react3.useEffect)(() => {
@@ -12301,6 +12365,32 @@ var EditCard = (() => {
     };
     const editCue = (id, text) => {
       setCues(cues.map((cue) => cue.id === id ? { ...cue, text } : cue));
+    };
+    const retimeCue = (id, which, shownMs, typed) => {
+      const wanted = parseSeconds(typed);
+      const cue = cues.find((item) => item.id === id);
+      if (wanted === void 0 || cue === void 0) return;
+      const next = Math.max(0, cue[which] + wanted - shownMs);
+      setCues(cues.map((item) => item.id !== id ? item : which === "startMs" ? { ...item, startMs: Math.min(next, item.endMs - 100) } : { ...item, endMs: Math.max(next, item.startMs + 100) }));
+    };
+    const setTexts = (next) => {
+      commands.applyDoc({ ...editor.doc, museTexts: next });
+    };
+    const editText = (id, patch) => {
+      setTexts(texts.map((text) => text.id === id ? { ...text, ...patch } : text));
+    };
+    const retimeText = (id, which, typed) => {
+      const text = texts.find((item) => item.id === id);
+      if (text === void 0) return;
+      if (which === "endMs" && typed.trim() === "") {
+        const { endMs: _end, ...rest } = text;
+        setTexts(texts.map((item) => item.id === id ? rest : item));
+        return;
+      }
+      const wanted = parseSeconds(typed);
+      if (wanted === void 0) return;
+      if (which === "startMs") editText(id, { startMs: Math.max(0, Math.min(wanted, (text.endMs ?? total) - 100)) });
+      else editText(id, { endMs: Math.max(wanted, text.startMs + 100) });
     };
     const setTransition = (type) => {
       if (selected === void 0 || position < 1) return;
@@ -12389,39 +12479,122 @@ var EditCard = (() => {
     const subs = /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-panel ec-right", "aria-label": t("Subtitles"), children: [
       /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-subhead", children: [
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "text" }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-cnt", children: String(rows.length) }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-cnt", children: String(rows.length + texts.length) }),
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-gap" }),
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-styletag", children: t("Zhuque Fangsong") })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "ec-plist", children: rows.map(({ cue, first }) => {
-        const color = cue.speaker === void 0 ? "var(--ec-line2)" : SPEAKER_COLORS[speakers.indexOf(cue.speaker) % SPEAKER_COLORS.length];
-        return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: `ec-line${cue.id === current || cue.id === picked ? " now" : ""}`, style: { "--rc": color }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-plist", children: [
+        texts.map((text) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: `ec-line ec-tline${text.id === picked ? " now" : ""}`, children: [
           /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: "ec-lt", onClick: () => {
-            seek(first.startMs);
-            setPicked(cue.id);
-          }, children: seconds(first.startMs) }),
+            seek(text.startMs);
+            setPicked(text.id);
+          }, children: seconds(text.startMs) }),
           /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-lx", children: [
-            cue.speaker === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("small", { children: cue.speaker }),
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("small", { children: t("Watermark") }),
             /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
               "input",
               {
-                value: cue.text,
-                "aria-label": t("Subtitle text"),
+                value: text.text,
+                "aria-label": t("Watermark"),
                 onFocus: () => {
                   commands.beginHistoryGesture();
-                  setPicked(cue.id);
+                  setPicked(text.id);
                 },
                 onBlur: () => {
                   commands.endHistoryGesture();
                 },
                 onChange: (event) => {
-                  editCue(cue.id, event.target.value);
+                  editText(text.id, { text: event.target.value });
                 }
               }
-            )
+            ),
+            text.id !== picked ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-ledit", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: "ec-times", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { defaultValue: seconds(text.startMs), "aria-label": t("Start"), onBlur: (event) => {
+                  retimeText(text.id, "startMs", event.target.value);
+                } }, `s${String(text.startMs)}`),
+                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("i", { children: "\u2013" }),
+                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+                  "input",
+                  {
+                    defaultValue: text.endMs === void 0 ? "" : seconds(text.endMs),
+                    placeholder: t("To the end"),
+                    "aria-label": t("End"),
+                    onBlur: (event) => {
+                      retimeText(text.id, "endMs", event.target.value);
+                    }
+                  },
+                  `e${String(text.endMs)}`
+                )
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-seg-choice", role: "group", "aria-label": t("Place"), children: PLACES.map(([key, x, y]) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+                "button",
+                {
+                  type: "button",
+                  "aria-pressed": Math.abs(text.x - x) < 1e-3 && Math.abs(text.y - y) < 1e-3,
+                  title: t(key),
+                  "aria-label": t(key),
+                  onClick: () => {
+                    editText(text.id, { x, y });
+                  },
+                  children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("i", { className: `ec-corner ec-${key.replaceAll(" ", "-").toLowerCase()}` })
+                },
+                key
+              )) }),
+              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-seg-choice", role: "group", "aria-label": t("Size"), children: SIZES.map(([key, size]) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+                "button",
+                {
+                  type: "button",
+                  "aria-pressed": text.size === size,
+                  onClick: () => {
+                    editText(text.id, { size });
+                  },
+                  children: t(key)
+                },
+                key
+              )) })
+            ] })
           ] })
-        ] }, cue.id);
-      }) })
+        ] }, text.id)),
+        rows.map(({ cue, first, last }) => {
+          const color = cue.speaker === void 0 ? "var(--ec-line2)" : SPEAKER_COLORS[speakers.indexOf(cue.speaker) % SPEAKER_COLORS.length];
+          return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: `ec-line${cue.id === current || cue.id === picked ? " now" : ""}`, style: { "--rc": color }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: "ec-lt", onClick: () => {
+              seek(first.startMs);
+              setPicked(cue.id);
+            }, children: seconds(first.startMs) }),
+            /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: "ec-lx", children: [
+              cue.speaker === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("small", { children: cue.speaker }),
+              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+                "input",
+                {
+                  value: cue.text,
+                  "aria-label": t("Subtitle text"),
+                  onFocus: () => {
+                    commands.beginHistoryGesture();
+                    setPicked(cue.id);
+                  },
+                  onBlur: () => {
+                    commands.endHistoryGesture();
+                  },
+                  onChange: (event) => {
+                    editCue(cue.id, event.target.value);
+                  }
+                }
+              ),
+              cue.id !== picked ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "ec-ledit", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("span", { className: "ec-times", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { defaultValue: seconds(first.startMs), "aria-label": t("Start"), onBlur: (event) => {
+                  retimeCue(cue.id, "startMs", first.startMs, event.target.value);
+                } }, `s${String(first.startMs)}`),
+                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("i", { children: "\u2013" }),
+                /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { defaultValue: seconds(last.endMs), "aria-label": t("End"), onBlur: (event) => {
+                  retimeCue(cue.id, "endMs", last.endMs, event.target.value);
+                } }, `e${String(last.endMs)}`)
+              ] }) })
+            ] })
+          ] }, cue.id);
+        })
+      ] })
     ] });
     return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(Head, { t, episodes, current: episode.number, onPick, total, children: [
@@ -12484,7 +12657,18 @@ var EditCard = (() => {
           /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: `ec-stage${aspect > 1 ? " ec-wide" : ""}`, ref: stage, style: { "--ar": aspect }, children: [
             /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-fxtag", ref: tag, hidden: true }),
             /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "ec-sub", ref: line }),
-            /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: "ec-mark", children: t("Content made by AI") }),
+            texts.map((text) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+              "div",
+              {
+                className: "ec-mark",
+                "data-text": text.id,
+                "data-from": text.startMs,
+                "data-to": text.endMs ?? "",
+                style: { right: `${String((1 - text.x) * 100)}%`, bottom: `${String((1 - text.y) * 100)}%`, fontSize: `calc(${String(text.size)} / 1080 * 100cqmin)` },
+                children: text.text
+              },
+              text.id
+            )),
             /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: `ec-stagebtn${playing ? " on" : ""}`, "aria-label": playing ? t("Pause") : t("Play"), onClick: () => {
               player.toggle();
             }, children: playing ? null : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "ec-bigplay", children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Glyph, { name: "play" }) }) })
@@ -12576,6 +12760,7 @@ var EditCard = (() => {
           transitions: state.transitions ?? [],
           selectedId: state.selectedId,
           cues: placed,
+          texts,
           totalMs: total,
           commands,
           seek,
@@ -12591,7 +12776,7 @@ var EditCard = (() => {
             setPicked(cue);
             setNarrow("sub");
           },
-          labels: { remove: t("Remove") }
+          labels: { remove: t("Remove"), watermark: t("Watermark") }
         }
       )
     ] });

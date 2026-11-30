@@ -83,6 +83,24 @@ export interface CutSegment {
   readonly rate?: number
 }
 
+/** Text drawn on the picture besides the subtitle lines, on the closed timeline: the watermark, later titles. */
+export interface OnScreenText {
+  readonly id: string
+  readonly kind: 'watermark'
+  readonly text: string
+  readonly startMs: number
+  /** Where it stops; to the end of the episode when absent. */
+  readonly endMs?: number
+  /** Where its bottom right corner sits, as fractions of the picture's width and height. */
+  readonly x: number
+  readonly y: number
+  /** Font size on a 1080-pixel short edge. */
+  readonly size: number
+}
+
+/** The AI-content mark every episode starts with: the text, place and size of the delivery standard. */
+export const DEFAULT_WATERMARK: OnScreenText = { id: 'watermark', kind: 'watermark', text: '内容由AI生成', startMs: 0, x: 1025 / 1080, y: 1810 / 1920, size: 44 }
+
 /** Music or a sound effect laid under the picture, on the closed timeline. */
 export interface CutSound {
   readonly id: string
@@ -125,6 +143,8 @@ export interface CutState {
   readonly totalMs: number
   /** Music and sound effects; none when absent. */
   readonly sounds?: readonly CutSound[]
+  /** Text on the picture besides the subtitle lines. A cut without it shows the default watermark when `watermark` is true. */
+  readonly texts?: readonly OnScreenText[]
 }
 
 /** The track of the music and the track of the sound effects. */
@@ -298,10 +318,11 @@ export function closedSpans(state: StateLike): { readonly startMs: number; reado
  * @param episode - The episode number.
  * @param state - The timeline state.
  * @param cues - The subtitle lines, on the episode clock.
- * @param options - `watermark` is on unless told otherwise.
+ * @param options - `texts`, the text on the picture (the watermark among it); without it the default watermark is on unless
+ *   `watermark` says otherwise.
  * @returns What the export and the 剪映 draft read.
  */
-export function cutOf(episode: number, state: StateLike, cues: readonly Cue[], options: { watermark?: boolean } = {}): CutState {
+export function cutOf(episode: number, state: StateLike, cues: readonly Cue[], options: { watermark?: boolean; texts?: readonly OnScreenText[] } = {}): CutState {
   const items = pictureItems(state)
   const spans = closedSpans(state)
   // A cut made before the sound had no track of its own keeps the volume on the audio clip beside the picture.
@@ -326,7 +347,8 @@ export function cutOf(episode: number, state: StateLike, cues: readonly Cue[], o
   })
   const last = segments.at(-1)
   return {
-    version: 1, episode, fps: state.fps, watermark: options.watermark ?? true, segments, transitions, cues,
+    version: 1, episode, fps: state.fps, watermark: options.texts === undefined ? options.watermark ?? true : options.texts.some(text => text.kind === 'watermark'),
+    segments, transitions, cues, ...(options.texts === undefined ? {} : { texts: options.texts }),
     timelineCues: placeCues(cues, state), totalMs: last === undefined ? 0 : last.startMs + last.ms,
     ...(sounds.length === 0 ? {} : { sounds }),
   }

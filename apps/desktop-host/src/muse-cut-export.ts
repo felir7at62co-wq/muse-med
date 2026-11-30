@@ -104,10 +104,24 @@ function assText(text: string): string {
  */
 export function assOf(cut: CutState, options: Pick<ExportOptions, 'fonts' | 'delivery'>): string {
   const fonts = { subtitleFontFamily: options.fonts.subtitle, watermarkFontFamily: options.fonts.watermark }
-  const header = buildAssHeader(fonts, options.delivery ?? DEFAULT_DELIVERY, cut.watermark)
+  const texts = cut.texts
+  const header = buildAssHeader(fonts, options.delivery ?? DEFAULT_DELIVERY, texts === undefined ? cut.watermark : texts.length > 0)
   const lines = cut.timelineCues.map(piece => `Dialogue: 0,${assTime(piece.startMs)},${assTime(piece.endMs)},Default,,0,0,0,,${assText(piece.text)}`)
-  const mark = cut.watermark ? [`Dialogue: 1,${assTime(0)},${assTime(cut.totalMs)},Watermark,,0,0,0,,${WATERMARK_POSITION}${WATERMARK_TEXT}`] : []
-  return `${header}${[...lines, ...mark].join('\n')}\n`
+  if (texts === undefined) {
+    const mark = cut.watermark ? [`Dialogue: 1,${assTime(0)},${assTime(cut.totalMs)},Watermark,,0,0,0,,${WATERMARK_POSITION}${WATERMARK_TEXT}`] : []
+    return `${header}${[...lines, ...mark].join('\n')}\n`
+  }
+  // Each text sits where the card placed it, on the script canvas the header declares; its size is given for a 1080-pixel short edge.
+  const width = Number(/PlayResX: (\d+)/u.exec(header)?.[1] ?? 1080)
+  const height = Number(/PlayResY: (\d+)/u.exec(header)?.[1] ?? 1920)
+  const scale = Math.min(width, height) / 1080
+  const marks = texts.flatMap((text) => {
+    const end = Math.min(text.endMs ?? cut.totalMs, cut.totalMs)
+    if (end <= text.startMs) return []
+    const place = `{\\an3\\pos(${String(Math.round(text.x * width))},${String(Math.round(text.y * height))})\\fs${String(Math.round(text.size * scale))}}`
+    return [`Dialogue: 1,${assTime(text.startMs)},${assTime(end)},Watermark,,0,0,0,,${place}${assText(text.text)}`]
+  })
+  return `${header}${[...lines, ...marks].join('\n')}\n`
 }
 
 /**

@@ -7,7 +7,7 @@
  * @module
  */
 import React, { useEffect, useRef, useState } from 'react'
-import type { PlacedCue } from './cut.ts'
+import type { OnScreenText, PlacedCue } from './cut.ts'
 import { SOUND_TRACKS, rateOf, segmentOfClip } from './cut.ts'
 import { EFFECTS, effectsOf } from './effects.ts'
 import { FPS } from './episode.ts'
@@ -57,6 +57,8 @@ export interface LanesProps {
   readonly transitions: readonly LaneTransition[]
   readonly selectedId: string | null
   readonly cues: readonly PlacedCue[]
+  /** Text on the picture besides the lines (the watermark), drawn on a second row of the text lane. */
+  readonly texts: readonly OnScreenText[]
   readonly totalMs: number
   readonly commands: LaneCommands
   /** Move the playhead. */
@@ -73,7 +75,7 @@ export interface LanesProps {
   readonly fresh: readonly string[]
   /** Pick a subtitle line by its piece on the timeline. */
   readonly pickCue: (cue: string) => void
-  readonly labels: { readonly remove: string }
+  readonly labels: { readonly remove: string; readonly watermark: string }
 }
 
 const LANE_ICON = {
@@ -212,7 +214,7 @@ export function Lanes(props: LanesProps): React.JSX.Element {
     <div className="ec-labs" aria-hidden="true">
       <span className="ec-lab-ruler" />
       <span className="ec-lab-v" />
-      <LaneIcon name="sub" color="var(--ec-sub)" />
+      <span className="ec-lab-s" style={{ height: props.texts.length === 0 ? 18 : 32 }}><LaneIcon name="sub" color="var(--ec-sub)" /></span>
       <LaneIcon name="voice" color="var(--ec-voice)" />
       <span className="ec-lab-sfx" style={{ height: 16 * sfxRows }}><LaneIcon name="sfx" color="var(--ec-sfx)" /></span>
       <LaneIcon name="fx" color="var(--ec-fx)" />
@@ -246,7 +248,9 @@ export function Lanes(props: LanesProps): React.JSX.Element {
         })}
         {reorderAt === undefined ? null : <span className="ec-drop" style={{ left: reorderAt >= pictures.length ? x(totalMs) : x(msOf(pictures[reorderAt]?.startFrame ?? 0)) }} />}
       </div>
-      <div className="ec-lane ec-lane-s">
+      <div className="ec-lane ec-lane-s" style={{ height: props.texts.length === 0 ? 18 : 32 }}>
+        {props.texts.map(text => <span key={text.id} className="ec-blk ec-tblk" style={{ left: x(text.startMs), width: Math.max(14, x(Math.min(text.endMs ?? totalMs, totalMs) - text.startMs) - 2) }}
+          onPointerDown={(event) => { event.stopPropagation(); props.seek(text.startMs); props.pickCue(text.id) }}><b>{props.labels.watermark}</b>{text.text}</span>)}
         {cues.map((cue, index) => <span key={`${cue.cue}:${String(index)}`} className="ec-blk" style={{ left: x(cue.startMs), width: Math.max(2, x(cue.endMs - cue.startMs) - 2) }}
           onPointerDown={(event) => { event.stopPropagation(); props.seek(cue.startMs); props.pickCue(cue.cue) }}>{cue.text}</span>)}
       </div>

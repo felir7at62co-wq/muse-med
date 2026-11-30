@@ -2,13 +2,14 @@
 // them. Runs in the repository's vitest suite.
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
-import { cutOf, placeCues, playedOf, soundsOf } from '../card/cut.ts'
-import { docOf } from '../card/episode.ts'
+import { DEFAULT_WATERMARK, cutOf, placeCues, playedOf, soundsOf } from '../card/cut.ts'
+import { docOf, textsOf } from '../card/episode.ts'
 import { effectsOf, previewLook, speedOf } from '../card/effects.ts'
 import { historyReduce } from '../../../third_party/openchatcut-card/src/editor/reducerHistory.ts'
 import { activeEditorState } from '../../../third_party/openchatcut-card/src/editor/types.ts'
 import { cutFrom } from '../../../apps/desktop-host/src/muse-cut-state.ts'
-import { buildExportPlan, effectFilters, freezeFilter, soundFilter, tempoFilter } from '../../../apps/desktop-host/src/muse-cut-export.ts'
+import { assOf, buildExportPlan, effectFilters, freezeFilter, soundFilter, tempoFilter } from '../../../apps/desktop-host/src/muse-cut-export.ts'
+import { draftTextNotes } from '../../../apps/desktop-host/src/muse-cut-jianying.ts'
 import { catalogTracks } from '../../../apps/desktop-host/src/muse-cut-sounds.ts'
 
 const shots = list => list.map((ms, index) => ({ id: `s${String(index + 1)}`, ms }))
@@ -114,4 +115,33 @@ test('a library lists only entries it can download from its own origin with a di
   ] }, 'https://lib.example/bgm/catalog.json')
   assert.deepEqual(tracks.map(track => [track.id, track.name, track.ms, track.tags]), [['1', '夜行', 65500, ['calm', 'sad']], ['4', '蛇鸣', undefined, ['动物']]])
   assert.equal(tracks[1].url, 'https://lib.example/bgm/tracks/4.wav')
+})
+
+test('the watermark is text on the picture: it starts as the standard mark, is edited and saved beside the lines, and an old cut keeps its switch', () => {
+  assert.deepEqual(docOf(episode).museTexts, [DEFAULT_WATERMARK])
+  assert.deepEqual(textsOf({ segments: [], transitions: [], cues: [], watermark: false }), [], 'a cut that turned the mark off starts without it')
+  const moved = { ...DEFAULT_WATERMARK, text: 'AI 生成', x: 0.32, y: 0.08, size: 60, startMs: 2000, endMs: 9000 }
+  const history = reduce(docOf(episode), { type: 'tl.setDoc', doc: { ...docOf(episode), museTexts: [moved] } })
+  assert.deepEqual(history.present.museTexts, [moved])
+  assert.deepEqual(historyReduce(history, { type: 'undo' }).present.museTexts, [DEFAULT_WATERMARK], 'an edit of the mark is undone like a line')
+  const cut = cutFrom(JSON.parse(JSON.stringify(cutOf(2, stateOf(history), cues, { texts: [moved] }))))
+  assert.deepEqual([cut.watermark, cut.texts], [true, [moved]])
+  assert.equal(cutOf(2, stateOf(history), cues, { texts: [] }).watermark, false)
+  assert.deepEqual(docOf({ ...episode, cut }).museTexts, [moved], 'a saved cut restores the mark as it was left')
+  assert.throws(() => cutFrom({ ...cut, texts: [{ ...moved, x: 1.5 }] }), /place/u)
+  assert.throws(() => cutFrom({ ...cut, texts: [{ ...moved, text: ' ' }] }), /text/u)
+  assert.throws(() => cutFrom({ ...cut, texts: [{ ...moved, endMs: 1000 }] }), /end/u)
+})
+
+test('the export burns each mark where, when and how large the card put it, and the draft says it uses the standard mark', () => {
+  const state = stateOf(reduce(docOf(episode)))
+  const standard = assOf(cutOf(2, state, cues, { texts: [DEFAULT_WATERMARK] }), { fonts, delivery: { width: 720, height: 1280, fps: 30 } })
+  assert.match(standard, /Dialogue: 1,0:00:00\.00,0:00:15\.00,Watermark,,0,0,0,,\{\\an3\\pos\(1025,1810\)\\fs44\}内容由AI生成/u)
+  const moved = { ...DEFAULT_WATERMARK, text: 'AI 生成', x: 0.5, y: 0.1, size: 60, startMs: 2000, endMs: 9000 }
+  const ass = assOf(cutOf(2, state, cues, { texts: [moved] }), { fonts, delivery: { width: 720, height: 1280, fps: 30 } })
+  assert.match(ass, /Dialogue: 1,0:00:02\.00,0:00:09\.00,Watermark,,0,0,0,,\{\\an3\\pos\(540,192\)\\fs60\}AI 生成/u)
+  assert.doesNotMatch(assOf(cutOf(2, state, cues, { texts: [] }), { fonts }), /Watermark,,/u, 'no mark when the list has none')
+  assert.match(assOf(cutOf(2, state, cues), { fonts }), /内容由AI生成/u, 'a cut saved before texts keeps the fixed mark')
+  assert.deepEqual(draftTextNotes(cutOf(2, state, cues, { texts: [DEFAULT_WATERMARK] })), [])
+  assert.equal(draftTextNotes(cutOf(2, state, cues, { texts: [moved] })).length, 1)
 })

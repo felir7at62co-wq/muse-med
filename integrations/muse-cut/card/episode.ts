@@ -8,6 +8,8 @@
  */
 import { segmentsOf } from './segments.ts'
 import type { Segment, Shot } from './segments.ts'
+import { DEFAULT_WATERMARK } from './cut.ts'
+import type { OnScreenText } from './cut.ts'
 import { isEffectKind } from './effects.ts'
 import { isTransitionKind } from './transitions.ts'
 import type { Direction, TransitionKind } from './transitions.ts'
@@ -32,6 +34,8 @@ export interface SavedCut {
     readonly rate?: number
   }[]
   readonly sounds?: readonly { readonly id: string; readonly kind: 'bgm' | 'sfx'; readonly src: string; readonly name: string; readonly startMs: number; readonly ms: number; readonly srcInMs: number; readonly volume: number }[]
+  readonly texts?: readonly OnScreenText[]
+  readonly watermark?: boolean
   readonly transitions: readonly { readonly type: string; readonly ms: number; readonly direction: 'left' | 'right' | 'up' | 'down'; readonly from: string; readonly to: string }[]
   readonly cues: readonly { readonly id: string; readonly startMs: number; readonly endMs: number; readonly text: string; readonly speaker?: string }[]
   /** How many times the host saved this cut; a page's copy with a higher one was saved after the card last saw it. */
@@ -133,9 +137,19 @@ export function docOf(episode: EpisodeData): ProjectDocument {
   return projectOf(episode, items, assets, [], cues)
 }
 
+/**
+ * The text on the picture an episode starts with: the saved cut's, or the default watermark (none when an older cut turned it off).
+ * @param cut - The saved cut, when there is one.
+ * @returns The texts.
+ */
+export function textsOf(cut: SavedCut | undefined): OnScreenText[] {
+  if (cut?.texts !== undefined) return [...cut.texts]
+  return cut?.watermark === false ? [] : [DEFAULT_WATERMARK]
+}
+
 function projectOf(episode: EpisodeData, items: ProjectItem[], assets: ProjectAsset[], transitions: ProjectTransition[], cues: readonly CueLike[]): ProjectDocument {
   return {
-    version: 3, assets, mediaFolders: [], activeTimelineId: 'ep', museCues: cues,
+    version: 3, assets, mediaFolders: [], activeTimelineId: 'ep', museCues: cues, museTexts: textsOf(episode.cut),
     timelines: [{
       id: 'ep', name: `第 ${String(episode.number)} 集`, order: 0, fps: FPS, width: 1080, height: 1920, items, transitions,
       tracks: { V1: { kind: 'video' }, A2: { kind: 'audio' }, A3: { kind: 'audio' } }, trackOrder: ['V1', 'A2', 'A3'], selectedId: null,
@@ -245,6 +259,8 @@ export interface ProjectDocument {
   mediaFolders: []
   activeTimelineId: string
   museCues: readonly CueLike[]
+  /** The text on the picture besides the subtitle lines, kept beside them for the same undo. */
+  museTexts: readonly OnScreenText[]
   timelines: {
     id: string; name: string; order: number; fps: number; width: number; height: number
     items: ProjectItem[]; transitions?: ProjectTransition[]

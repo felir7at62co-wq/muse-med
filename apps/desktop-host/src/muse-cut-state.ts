@@ -56,6 +56,21 @@ export interface CutSegment {
 /** A picture effect of a segment; the export renders each with a fixed ffmpeg filter. */
 export type EffectKind = 'shake' | 'mono' | 'vignette' | 'flashback' | 'freeze'
 
+/** Text drawn on the picture besides the subtitle lines, on the closed timeline: the watermark. */
+export interface OnScreenText {
+  readonly id: string
+  readonly kind: 'watermark'
+  readonly text: string
+  readonly startMs: number
+  /** Where it stops; to the end of the episode when absent. */
+  readonly endMs?: number
+  /** Where its bottom right corner sits, as fractions of the picture's width and height. */
+  readonly x: number
+  readonly y: number
+  /** Font size on a 1080-pixel short edge. */
+  readonly size: number
+}
+
 /** Music or a sound effect laid under the picture, on the closed timeline. */
 export interface CutSound {
   readonly id: string
@@ -97,6 +112,8 @@ export interface CutState {
   readonly totalMs: number
   /** Music and sound effects. */
   readonly sounds?: readonly CutSound[]
+  /** Text on the picture besides the subtitle lines; a cut without it burns the default watermark when `watermark` is true. */
+  readonly texts?: readonly OnScreenText[]
   /** How many times the host saved this cut; a save names the one it started from, so an old card cannot overwrite a newer cut. */
   readonly revision?: number
   /** The size and time of each video the segments read when the cut was saved, to see later that a video changed. */
@@ -119,6 +136,8 @@ const inRange = (value: unknown, low: number, high: number): value is number => 
 
 const MAX_SOURCES = 500
 const MAX_SOUNDS = 500
+const MAX_TEXTS = 50
+const MAX_TEXT_CHARS = 200
 const MAX_NAME = 200
 /** Slowest and fastest playback speed of a segment: the numbers go into ffmpeg's `setpts` and `atempo`. */
 const MIN_RATE = 0.25
@@ -159,6 +178,17 @@ function segmentOf(value: unknown, where: string): CutSegment {
     startMs: startMs as number, ms: ms as number, volume: volume,
     ...kinds.length === 0 ? {} : { effects: kinds }, ...rate === undefined || rate === 1 ? {} : { rate },
   }
+}
+
+function textOf(value: unknown, where: string): OnScreenText {
+  if (!isRecord(value)) throw new Error(`${where} is not an object`)
+  const { id, kind, text: words, startMs, endMs, x, y, size } = value
+  if (!text(id) || kind !== 'watermark' || typeof words !== 'string' || words.trim() === '' || words.length > MAX_TEXT_CHARS) {
+    throw new Error(`${where} needs id, kind watermark and a text of at most ${String(MAX_TEXT_CHARS)} characters`)
+  }
+  if (!inRange(startMs, 0, MAX_MS) || (endMs !== undefined && (!inRange(endMs, 0, MAX_MS) || endMs <= startMs))) throw new Error(`${where} has a wrong start or end`)
+  if (!inRange(x, 0, 1) || !inRange(y, 0, 1) || !inRange(size, 12, 200)) throw new Error(`${where} has a place outside the picture or a size outside 12 to 200`)
+  return { id, kind, text: words, startMs, ...endMs === undefined ? {} : { endMs }, x, y, size }
 }
 
 function soundOf(value: unknown, where: string): CutSound {
@@ -225,10 +255,13 @@ export function cutFrom(value: unknown): CutState {
   const rawSounds = value['sounds']
   if (rawSounds !== undefined && (!Array.isArray(rawSounds) || rawSounds.length > MAX_SOUNDS)) throw new Error(`cut.json: sounds must be a list of at most ${String(MAX_SOUNDS)}`)
   const sounds = (rawSounds ?? []).map((entry: unknown, index: number) => soundOf(entry, `sounds[${String(index)}]`))
+  const rawTexts = value['texts']
+  if (rawTexts !== undefined && (!Array.isArray(rawTexts) || rawTexts.length > MAX_TEXTS)) throw new Error(`cut.json: texts must be a list of at most ${String(MAX_TEXTS)}`)
+  const texts = rawTexts?.map((entry: unknown, index: number) => textOf(entry, `texts[${String(index)}]`))
   const revision = value['revision']
   if (revision !== undefined && (!Number.isInteger(revision) || !inRange(revision, 0, 1e9))) throw new Error('cut.json: revision must be a whole number')
   const sources = sourcesOf(value['sources'])
-  return { version: 1, episode, fps, watermark, totalMs, segments: checked, transitions: transitions.map((entry, index) => transitionOf(entry, `transitions[${String(index)}]`, ids)), cues: lines, timelineCues: placed, ...sounds.length === 0 ? {} : { sounds }, ...revision === undefined ? {} : { revision: revision }, ...sources === undefined ? {} : { sources } }
+  return { version: 1, episode, fps, watermark, totalMs, segments: checked, transitions: transitions.map((entry, index) => transitionOf(entry, `transitions[${String(index)}]`, ids)), cues: lines, timelineCues: placed, ...sounds.length === 0 ? {} : { sounds }, ...texts === undefined ? {} : { texts }, ...revision === undefined ? {} : { revision: revision }, ...sources === undefined ? {} : { sources } }
 }
 
 /** A save that started from an older cut than the one on disk; carries the one on disk. */
@@ -255,7 +288,7 @@ export interface SaveOptions {
 function sameCut(left: CutState, right: CutState): boolean {
   const part = (cut: CutState): string => JSON.stringify([
     cut.version, cut.episode, cut.fps, cut.watermark, cut.segments, cut.transitions, cut.cues, cut.timelineCues, cut.totalMs,
-    cut.sounds ?? [],
+    cut.sounds ?? [], cut.texts ?? null,
     Object.entries(cut.sources ?? {}).toSorted(([left], [right]) => left.localeCompare(right)),
   ])
   return part(left) === part(right)
