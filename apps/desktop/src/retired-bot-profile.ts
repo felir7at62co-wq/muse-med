@@ -44,7 +44,7 @@ function retiredPluginProfilePatch(
       const row = isAlias(value) ? value.resolve(document) : value
       if (!isMap(row)) continue
       const id = row.get('id'), name = row.get('name')
-      if (typeof id === 'string' && moduleName(name) && (id !== active?.id || name !== active?.name)) retiredIds.add(id)
+      if (typeof id === 'string' && moduleName(name) && (active === undefined || id !== active.id || name !== active.name)) retiredIds.add(id)
       const inserted = row.get('insert', true), children = row.get('config', true)
       if (isSeq(inserted)) collect(inserted)
       if (row.get('group') === true && isSeq(children)) collect(children)

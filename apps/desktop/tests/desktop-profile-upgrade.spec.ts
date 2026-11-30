@@ -119,7 +119,7 @@ it('rejects duplicate Bot bundle entries before profile normalization', () => {
   const original = JSON.stringify({ name: '@deepseek-ai/dsh-desktop-runtime', private: true, version: '0.0.0',
     dsh: { profile: { bundles } } })
   writeFileSync(path, original)
-  expect(() => migrateDesktopProductProfile(root)).toThrow('profile bundle list contains a duplicate package')
+  expect(() => { migrateDesktopProductProfile(root) }).toThrow('profile bundle list contains a duplicate package')
   expect(readFileSync(path, 'utf8')).toBe(original)
   expect(readdirSync(root)).toEqual(['package.json'])
 })
