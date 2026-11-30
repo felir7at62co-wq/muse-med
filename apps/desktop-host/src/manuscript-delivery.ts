@@ -18,6 +18,7 @@ import { manuscriptDeliveryIntent, manuscriptTaskRequest, ManuscriptTaskContextL
   type ManuscriptTaskRequest } from './manuscript-task-intent.ts'
 import type {} from './manuscript-revisions.ts'
 import type { ManuscriptNoteLimits } from './manuscript-notes.ts'
+import { transcriptSourceUnchanged } from './manuscript-transcript-coverage.ts'
 import { videoSourceInputsSchema, videoSourceManifestSchema, type VideoSourceManifest }
   from './manuscript-video-source-review.ts'
 import { screenplayFacts, type ScreenplayFormatLimits } from './screenplay-episode-facts.ts'
@@ -103,9 +104,12 @@ const rowSchema = z.object({ path: z.string(), sha: z.string(), review: reviewSc
 type Row = z.infer<typeof rowSchema>
 const callSchema = z.object({ id: z.string(), turn: z.number(), name: z.string(), args: z.string() })
 const receiptSchema = z.object({ call_id: z.string(), task_id: z.string(), files: z.array(fileSchema), mode: z.enum(['reviewed', 'draft']) })
-const coverageFactSchema = z.object({ path: z.string(), file_sha256: z.string(), episodes: z.array(z.number().int().positive()) })
+const transcriptIdentitySchema = z.object({ path: z.string(), sha256: z.string().regex(/^[a-f0-9]{64}$/u) })
+const coverageFactSchema = z.object({ path: z.string(), file_sha256: z.string(), episodes: z.array(z.number().int().positive()),
+  asr: z.array(transcriptIdentitySchema.extend({ episode: z.number().int().positive() })) })
 const coverageResultSchema = z.object({ state: z.literal('transcript_coverage'), episodes: z.array(z.object({
-  label: z.string(), draft: z.object({ path: z.string(), file_sha256: z.string() }).nullish() })) })
+  label: z.string(), draft: z.object({ path: z.string(), file_sha256: z.string() }).nullish(),
+  asr: transcriptIdentitySchema.nullish() })) })
 const stateSchema = z.object({ task_id: z.string(), writing: z.boolean(), file_request: z.boolean(), cwd: z.string(),
   source_required: z.boolean(),
   turn: z.number(), corrections: z.number(), fingerprint: z.string(), overflow: z.boolean(),
@@ -308,7 +312,7 @@ function joinPresented(state: DeliveryState): DeliveryState {
  * @returns Host-only projection definition; no client or Session event vocabulary is added.
  */
 function manuscriptDeliveryProjection(maxDocuments: number): ProjectionDefinition<'muse.manuscript-delivery', DeliveryState> {
-  return { key: 'muse.manuscript-delivery', stateVersion: 10, stateSchema,
+  return { key: 'muse.manuscript-delivery', stateVersion: 11, stateSchema,
     init: header => ({ task_id: '', writing: false, file_request: false, cwd: header.cwd ?? '', turn: 0, corrections: 0,
       source_required: false, fingerprint: '', overflow: false, rows: [], outputs: [], calls: [], packets: [],
       presented: [], coverage: [] }),
@@ -320,15 +324,17 @@ function coverageEpisode(label: string): number | undefined {
   return digits === undefined ? undefined : Number(digits)
 }
 
-/** Keep the newest measured episode set per exact file version; versions of other files stay until the bound evicts the oldest. */
+/** Keep measured episodes and the latest supplied ASR identity per exact draft version. */
 function rememberCoverage(state: DeliveryState, value: z.infer<typeof coverageResultSchema>, max: number): DeliveryState {
   const measured = new Map<string, CoverageFact>()
   for (const episode of value.episodes) {
     const number = coverageEpisode(episode.label)
     if (number === undefined || episode.draft === undefined || episode.draft === null) continue
     const key = JSON.stringify([episode.draft.path, episode.draft.file_sha256])
-    const fact = measured.get(key) ?? { path: episode.draft.path, file_sha256: episode.draft.file_sha256, episodes: [] }
-    if (!fact.episodes.includes(number)) fact.episodes.push(number)
+    const fact: CoverageFact = measured.get(key)
+      ?? { path: episode.draft.path, file_sha256: episode.draft.file_sha256, episodes: [], asr: [] }
+    fact.episodes.push(number)
+    if (episode.asr != null) fact.asr.push({ episode: number, ...episode.asr })
     measured.set(key, fact)
   }
   if (measured.size === 0) return state
@@ -336,7 +342,9 @@ function rememberCoverage(state: DeliveryState, value: z.infer<typeof coverageRe
   for (const fact of measured.values()) {
     const index = merged.findIndex(item => item.path === fact.path && item.file_sha256 === fact.file_sha256)
     const previous = index < 0 ? undefined : merged.splice(index, 1)[0]
-    merged.push({ ...fact, episodes: [...new Set([...previous?.episodes ?? [], ...fact.episodes])].toSorted((a, b) => a - b) })
+    const asr = new Map([...previous?.asr ?? [], ...fact.asr].map(source => [source.episode, source]))
+    merged.push({ ...fact, episodes: [...new Set([...previous?.episodes ?? [], ...fact.episodes])].toSorted((a, b) => a - b),
+      asr: [...asr.values()] })
   }
   return { ...state, coverage: merged.slice(-max * 4) }
 }
@@ -855,7 +863,7 @@ export class ManuscriptDelivery {
       await this.awaitCommitted(agent, signal)
       const state = this.handle.stateOf(agent.session)
       if (!state.source_required) return undefined
-      const problems = await this.acceptanceProblems(state, signal)
+      const problems = await this.acceptanceProblems(state, agent.session, signal)
       return problems.length === 0 ? undefined : `程序核对：这个视频转剧本任务仍有缺口：\n- ${problems.join('\n- ')}\n`
         + '收尾汇报里逐条如实写明这些缺口，不要写成已全部核对；能补的部分先补，补不了的说明原因。'
     })
@@ -871,7 +879,21 @@ export class ManuscriptDelivery {
     }
   }
 
-  private async acceptanceProblems(state: DeliveryState, signal: AbortSignal): Promise<string[]> {
+  private async currentFrameGaps(check: VideoCheck, session: Session, signal: AbortSignal): Promise<string[]> {
+    if (check.video_dir === null || this.options.episodeFrames === undefined) return frameGaps(check)
+    try {
+      const frames = await this.options.episodeFrames(session, check.video_dir, check.episodes.map(episode => episode.episode), signal)
+      const states = new Map(frames.episodes.map(episode => [episode.episode, episode.state]))
+      return frameGaps({ ...check, episodes: check.episodes.map(episode => ({ ...episode,
+        frames: states.get(episode.episode) ?? 'unchecked' })) })
+    } catch (error) {
+      signal.throwIfAborted()
+      if (!(error instanceof Error)) throw error
+      return [`原片目录复核失败（第${episodeRanges(check.episodes.map(episode => episode.episode))}集）：${error.message}`]
+    }
+  }
+
+  private async acceptanceProblems(state: DeliveryState, session: Session, signal: AbortSignal): Promise<string[]> {
     const video = state.rows.filter(row => row.declaration?.source_mode === 'video')
     const checkOf = (row: Row): VideoCheck | undefined => row.declaration?.files
       .find(file => file.path === row.path && file.file_sha256 === row.sha)?.video_check
@@ -893,14 +915,20 @@ export class ManuscriptDelivery {
     const separate = video.flatMap(row => checkOf(row)?.episodes.map(episode => episode.episode) ?? [])
       .filter(episode => !episodes.includes(episode))
     if (separate.length > 0) problems.push(`第${episodeRanges(separate)}集已单独交付，但不在交付的 Word 里`)
-    for (const check of checks) problems.push(...frameGaps(check))
+    for (const check of checks) problems.push(...await this.currentFrameGaps(check, session, signal))
     const covered = new Set<number>()
+    const outdatedAsr = new Set<number>()
     for (const fact of state.coverage) {
       if (await this.currentSha(fact.path, state.cwd, signal) !== fact.file_sha256) continue
       for (const episode of fact.episodes) covered.add(episode)
+      for (const source of fact.asr) {
+        if (!episodes.includes(source.episode)) continue
+        if (!await transcriptSourceUnchanged(source, state.cwd, this.config.maxFileBytes, signal)) outdatedAsr.add(source.episode)
+      }
     }
     const uncovered = episodes.filter(episode => !covered.has(episode))
     if (uncovered.length > 0) problems.push(`第${episodeRanges(uncovered)}集还没有对当前稿运行 manuscript_revision transcript_coverage`)
+    if (outdatedAsr.size > 0) problems.push(`第${episodeRanges([...outdatedAsr])}集至少一份转写覆盖检查所用的原始 ASR 文件缺失、无法读取或已改动；请核对原始转写并重新运行 transcript_coverage`)
     return [...new Set(problems)]
   }
 
