@@ -24,7 +24,8 @@ import {SourceError} from './sources.mjs';
 import {handIn,addVersion,claimOfScript,getScript} from './scripts.mjs';
 import {backfillOrigins,guessAll} from './script-origins.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
-import {createTask,saveTask} from './tasks.mjs';
+import {createTask,saveTask,getTask} from './tasks.mjs';
+import {saveCandidates} from './candidates.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[{provider:'deepseek-official',model:'*',inputMissPerMillion:1,inputHitPerMillion:0.02,outputPerMillion:4}]});
 const PUBLIC='https://muse.test';
@@ -293,6 +294,41 @@ test('the company root never makes everyone colleagues, and a sub-department see
  const {sees}=viewersDocument({roles:{owner:'o',admins:[]},leads:new Map(),now:1,org:{members}});
  assert.deepEqual(sees,{a:['b','d'],b:['a','d'],c:['d']},'only shared departments; d works in AIGC itself, so AIGC\'s sub-departments open d\'s pictures');
  assert.equal(sees.e,undefined,'someone only under the root shares no department');
+});
+
+test('the 候选 view lists the day\'s candidates by line; a lead starts one into a task row once; only managers rebuild',async()=>{
+ const app=await serve();
+ try{
+  const day=new Date(Date.now()+8*3_600_000).toISOString().slice(0,10);
+  saveCandidates(app.state,{day,gaps:['douyin'],now:Date.now(),rows:[
+   {line:'A',key:'A:hongguo:1',title:'<新剧>',data:{workId:'hongguo:1',url:'https://hongguo.test/1',qualified:true,unmet:[],fanqieIp:'none',collection:123456,douyin:{state:'pass',views:61_000_000,delta:12_000_000},sink:3,spend:{fen:500_000_00,through:'2026-11-29'},base:null,episodes:80}},
+   {line:'B',key:'B:fq:1',title:'书一',data:{workId:'fq:1',url:'https://fanqie.test/1',category:'都市',words:30000,serial:'已完结',readers:9000,readersDelta:300,rank:2,base:null}}]});
+  const page=await (await app.get('own','/console/tasks?view=candidates')).text();
+  assert.match(page,/aria-current="page"[^>]*>候选<|>候选<\/a>/);
+  assert.match(page,/<b>&lt;新剧&gt;<\/b>/);
+  assert.match(page,/<small>抖音<\/small><b>6100万<\/b><small class="up">\+1200万<\/small>/);
+  assert.match(page,/<small>累计消耗<\/small><b>¥50万<\/b>/);
+  assert.match(page,/抖音逐日播放还没有/);
+  assert.match(page,/action="\/console\/tasks\/candidates\/build"/,'managers may rebuild');
+  const member=await (await app.get('c','/console/tasks?view=candidates')).text();
+  assert.doesNotMatch(member,/candidates\/build/);
+  assert.equal((await app.post('c','/console/tasks/candidates/build',{})).status,403);
+  const started=await app.post('own','/console/tasks/candidates/start',{day,key:'A:hongguo:1'});
+  assert.equal(started.status,303);
+  const id=Number(/#t(\d+)$/.exec(started.headers.get('location'))[1]);
+  assert.equal(getTask(app.state,id).title,'<新剧>');
+  assert.equal(getTask(app.state,id).episodes,80);
+  const again=await app.post('own','/console/tasks/candidates/start',{day,key:'A:hongguo:1'});
+  assert.equal(again.status,409);
+  assert.match(await again.text(),/已经有人开工了/);
+  const answer=await (await app.get(null,'/console/api/tasks/candidates?line=A',{headers:{'x-muse-account-token':'c'}})).json();
+  assert.equal(answer.day,day);
+  assert.deepEqual(Object.keys(answer.lines),['A']);
+  assert.equal(answer.lines.A[0].taken.task,id);
+  assert.equal(typeof answer.lines.A[0].taken.name,'string');
+  const twin=await (await app.get(null,'/console/api/muse/abilities/tasks.candidates?line=A',{headers:{'x-muse-account-token':'c'}})).json();
+  assert.deepEqual(twin.result.lines,answer.lines);
+ }finally{await app.close();}
 });
 
 test('anyone signed in writes an entry from the input box; secrets are masked before it reaches the gateway',async()=>{

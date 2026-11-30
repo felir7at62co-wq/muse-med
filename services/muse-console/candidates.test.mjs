@@ -1,0 +1,115 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {scriptsSchema,handIn,setOrigin} from './scripts.mjs';
+import {originsSchema,setTags} from './script-origins.mjs';
+import {candidatesSchema,buildCandidates,saveCandidates,candidatesOf,takeCandidate,libraryRows,spendMap,candidatesDue,collectCandidates,dayOf,KEEP_DAYS} from './candidates.mjs';
+
+const ep=[{order:1,title:'第1集',content:'正文'}];
+const now=Date.UTC(2026,10,30,1,0);
+function fresh(){const db=new DatabaseSync(':memory:');scriptsSchema(db);originsSchema(db);candidatesSchema(db);return db;}
+const hit=(id,title,over={})=>({work:{id,sourceId:id,title,sourceUrl:'https://hongguo.test/'+id,tags:['都市'],episodeCount:80,board:'热播榜',observedAt:'2026-11-30T00:00:00Z'},
+ evaluation:{qualified:false,unmet:['收藏不够'],collection:{value:100000},completion:'completed',sink:{score:3,directions:['熟龄']},ip:{level:'none'},
+  douyin:{state:'pass',topicName:title,viewCount:60_000_000,checkedAt:'2026-11-30T00:00:00Z'},...over},job:null,script:null});
+const book=(id,title,readers,board='都市新书榜')=>({position:1,work:{id,title,sourceUrl:'https://fanqie.test/'+id,category:'都市',tags:[],wordCount:30000,serialStatus:'已完结',metrics:[{key:'currentReaders',value:readers}],board}});
+
+test('A puts qualified dramas first and sends confirmed Fanqie IP to the end; B keeps each book once by readers; C lists bases with spend or heat',()=>{
+ const db=fresh();
+ const shell=handIn(db,{body:{title:'盛夏芬德拉',kind:'transcribe',drama:{title:'盛夏芬德拉',platform:'hongguo',workId:'hongguo:1'},episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:1});
+ const quiet=handIn(db,{body:{title:'无人问',kind:'transcribe',drama:{title:'无人问',platform:'hongguo'},episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:1});
+ setOrigin(db,shell.id,{spend_fen:2_000_000},2);
+ setTags(db,{id:shell.id,kind:'genre',values:['都市'],actor:'u3',now:2});
+ const library=libraryRows(db,{heat:new Map([['hongguo:1',3]])});
+ const {rows,gaps}=buildCandidates({now,library,previous:new Map(),douyin:null,
+  spend:new Map([['盛夏芬德拉',{fen:5_000_000,through:'2026-11-29'}]]),
+  hits:[hit('hongguo:9','番茄改的',{qualified:true,ip:{level:'confirmed'}}),hit('hongguo:1','盛夏芬德拉'),hit('hongguo:2','新剧',{qualified:true,unmet:[]})],
+  books:[book('fq:1','书一',500),book('fq:2','书二',900),book('fq:1','书一',500,'都市阅读榜')]});
+ assert.deepEqual(gaps,['douyin']);
+ const a=rows.filter(row=>row.line==='A');
+ assert.deepEqual(a.map(row=>row.title),['新剧','盛夏芬德拉','番茄改的']);
+ assert.equal(a[1].data.base.id,shell.id,'the library already has this drama');
+ assert.deepEqual(a[1].data.spend,{fen:5_000_000,through:'2026-11-29'});
+ assert.equal(a[0].data.base,null);
+ const b=rows.filter(row=>row.line==='B');
+ assert.deepEqual(b.map(row=>row.title),['书二','书一']);
+ assert.deepEqual(b[1].data.boards,['都市新书榜','都市阅读榜']);
+ const c=rows.filter(row=>row.line==='C');
+ assert.deepEqual(c.map(row=>row.data.scriptId),[shell.id],'a base with neither spend nor heat waits');
+ assert.ok(!c.some(row=>row.data.scriptId===quiet.id));
+ assert.equal(c[0].data.heat,3);
+ assert.deepEqual(c[0].data.genre,['都市']);
+});
+
+test('a base reworked in the last 30 days leaves the C line',()=>{
+ const db=fresh();
+ const base=handIn(db,{body:{title:'甲',kind:'transcribe',drama:{title:'甲'},episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:1});
+ setOrigin(db,base.id,{spend_fen:100},1);
+ handIn(db,{body:{title:'甲换梗',kind:'swap',parent:{scriptId:base.id,version:1},episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:now-5*86_400_000});
+ const c=libraryRows=>buildCandidates({now,library:libraryRows,hits:[],books:[],spend:null,douyin:null}).rows.filter(row=>row.line==='C');
+ assert.deepEqual(c(libraryRows(db)),[]);
+ assert.equal(c(libraryRows(db).map(row=>({...row,lastChildAt:now-31*86_400_000}))).length,1);
+});
+
+test('Douyin daily growth is two readings apart when the station read again, or the curve once it exists',()=>{
+ const previous=new Map([['A:w',{data:{douyin:{views:50_000_000,checkedAt:'2026-11-29T00:00:00Z'}}}],['B:b',{data:{readers:400}}]]);
+ const build=(check,curve=null)=>buildCandidates({now,library:[],previous,spend:null,douyin:curve,books:[book('b','书',500)],hits:[hit('w','剧',{douyin:{state:'pass',topicName:'剧',viewCount:62_000_000,checkedAt:check}})]}).rows;
+ assert.equal(build('2026-11-30T00:00:00Z')[0].data.douyin.delta,12_000_000);
+ assert.equal(build('2026-11-29T00:00:00Z')[0].data.douyin.delta,null,'the same reading twice says nothing about a day');
+ assert.deepEqual(build('x',new Map([['w',{views:70_000_000,delta:3_000_000,date:'2026-11-30'}]]))[0].data.douyin,{state:'pass',topic:'剧',views:70_000_000,delta:3_000_000,checkedAt:'x',curve:true});
+ assert.equal(build('x').find(row=>row.line==='B').data.readersDelta,100);
+});
+
+test('a day is stored once, keeps who started what, and old days go',()=>{
+ const db=fresh();
+ const rows=[{line:'A',key:'A:1',title:'一',data:{workId:'1'}},{line:'A',key:'A:2',title:'二',data:{workId:'2'}},{line:'C',key:'C:5',title:'五',data:{scriptId:5}}];
+ saveCandidates(db,{day:'2026-11-30',rows,gaps:['spend'],now});
+ assert.deepEqual(takeCandidate(db,{day:'2026-11-30',key:'A:2',actor:'u2',task:7,now}),{title:'二',line:'A',data:{workId:'2'}});
+ assert.throws(()=>takeCandidate(db,{day:'2026-11-30',key:'A:2',actor:'u3',task:8,now}),/taken/);
+ assert.throws(()=>takeCandidate(db,{day:'2026-11-30',key:'A:9',actor:'u3',task:8,now}),/not_found/);
+ saveCandidates(db,{day:'2026-11-30',rows:[rows[1],rows[0]],gaps:[],now:now+1});
+ const list=candidatesOf(db);
+ assert.equal(list.day,'2026-11-30');
+ assert.deepEqual(list.gaps,[]);
+ assert.deepEqual(list.lines.A.map(row=>[row.position,row.title,row.taken?.task??null]),[[1,'二',7],[2,'一',null]],'a rebuild keeps the start');
+ assert.deepEqual(list.lines.C,[]);
+ assert.deepEqual(Object.keys(candidatesOf(db,{line:'A'}).lines),['A']);
+ saveCandidates(db,{day:dayOf(now+(KEEP_DAYS+1)*86_400_000),rows:[],gaps:[],now:now+(KEEP_DAYS+1)*86_400_000});
+ assert.deepEqual(candidatesOf(db).days,[dayOf(now+(KEEP_DAYS+1)*86_400_000)]);
+ assert.equal(candidatesOf(db,{day:'2026-11-30'}).day,null);
+});
+
+test('the list is due from 08:30 Beijing once a day',()=>{
+ const db=fresh();
+ assert.equal(candidatesDue(db,Date.UTC(2026,10,30,0,29)),false);
+ assert.equal(candidatesDue(db,Date.UTC(2026,10,30,0,30)),true);
+ saveCandidates(db,{day:'2026-11-30',rows:[],gaps:[],now});
+ assert.equal(candidatesDue(db,Date.UTC(2026,10,30,5,0)),false);
+ assert.equal(candidatesDue(db,Date.UTC(2026,11,1,0,31)),true);
+});
+
+test('spend comes from the export copy of drama_spend by 剧目, then by 上线剧名',()=>{
+ const records=new DatabaseSync(':memory:');
+ assert.equal(spendMap(records),null);
+ records.exec('CREATE TABLE drama_spend(drama_title TEXT,online_title TEXT,spend_fen INTEGER,spend_through TEXT,fetched_at INTEGER)');
+ records.prepare('INSERT INTO drama_spend VALUES(?,?,?,?,?)').run('甲 剧','乙',100,'2026-11-29',1);
+ records.prepare('INSERT INTO drama_spend VALUES(?,?,?,?,?)').run('乙','丙',200,'2026-11-29',1);
+ const map=spendMap(records);
+ assert.deepEqual(map.get('甲剧'),{fen:100,through:'2026-11-29'});
+ assert.equal(map.get('乙').fen,200,'a 剧目 wins over another drama\'s 上线剧名');
+ assert.equal(map.get('丙').fen,200);
+});
+
+test('collecting reads the station as the console itself, writes the gaps, and needs the socket',async()=>{
+ const db=fresh(),records=()=>new DatabaseSync(':memory:');
+ const asked=[];
+ const data={socket:true,
+  hits:async(viewer,query)=>{asked.push(['hits',viewer.account,query.page]);return {items:[hit('w','剧')],total:1};},
+  boards:async(viewer,{platform,board})=>{asked.push(['boards',platform,board??null]);if(platform==='fanqie'&&!board)return {boards:['都市新书榜'],view:null};return platform==='fanqie'?{view:{items:[book('b','书',5)]}}:{view:{items:[{position:4,work:{id:'w',title:'剧'}}]}};}};
+ const result=await collectCandidates({state:db,records,data,now});
+ assert.deepEqual(result,{day:'2026-11-30',rows:2,gaps:['spend','douyin']});
+ assert.deepEqual(asked,[['hits','console-candidates',1],['boards','fanqie',null],['boards','fanqie','都市新书榜'],['boards','hongguo',null]]);
+ const offline=await collectCandidates({state:db,records,data:{socket:false},now:now+1});
+ assert.deepEqual(offline.gaps,['station','hits','books','spend','douyin']);
+ const failing=await collectCandidates({state:db,records,data:{socket:true,hits:async()=>{throw Object.assign(Error('x'),{code:'timeout'});},boards:async()=>{throw Error('down');}},now:now+2});
+ assert.deepEqual(failing.gaps,['hits','books','spend','douyin']);
+});

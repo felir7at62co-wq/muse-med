@@ -3,12 +3,18 @@
  * the record and tag column. No script: every view and filter is a link; the assign window is a `dialog` rendered
  * open right after the row it belongs to, so it floats over the rows below without moving them; changes are forms.
  */
-import {escape,number,tint,initial,seg,icon,ICONS} from '../html.mjs';
+import {escape,number,tint,initial,seg,icon,ICONS,chip} from '../html.mjs';
 import {TAG_SETS,TAG_COLORS,STAGES,FIELDS,doneShare,todayOf,daysBetween,addDays,mondayOf,weekName} from '../tasks.mjs';
 import {filterBar,FILTER_KEYS} from '../filters.mjs';
 
 /** Extra classes for this page. */
-export const TASKS_CSS=`:root{--st1:#9db0ff;--st2:#7790f8;--st3:#5570e8;--st4:#3349b8}@media (prefers-color-scheme:dark){:root{--st1:#3b4fa8;--st2:#5169d6;--st3:#6e8bff;--st4:#a5b6ff}}
+export const TASKS_CSS=`.cdl{display:flex;flex-direction:column;padding:4px 0 6px}.cdh{display:flex;align-items:center;gap:8px;padding:10px 16px 6px}.cdh b{font-weight:600}
+.cdr{display:grid;grid-template-columns:minmax(200px,1.5fr) minmax(110px,1fr) repeat(4,84px) minmax(110px,.9fr) 92px;gap:12px;align-items:center;padding:8px 16px;border-top:.5px solid var(--line);min-width:1000px}
+.cdl{overflow-x:auto}.cdn{display:flex;align-items:center;gap:10px;min-width:0}.cdn b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cdn a{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cdp{flex:none;width:22px;text-align:right;font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}.cds{display:flex;gap:6px;flex-wrap:wrap;min-width:0}
+.cdf{display:flex;flex-direction:column;gap:1px;min-width:0;font-variant-numeric:tabular-nums}.cdf small{font-size:11px;color:var(--ink2)}.cdf b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cdf small.up{color:var(--green)}.cdf small.dn{color:var(--danger)}
+.cda{display:flex;justify-content:flex-end}.cda form{display:inline-flex}
+:root{--st1:#9db0ff;--st2:#7790f8;--st3:#5570e8;--st4:#3349b8}@media (prefers-color-scheme:dark){:root{--st1:#3b4fa8;--st2:#5169d6;--st3:#6e8bff;--st4:#a5b6ff}}
 .s0{--c:var(--line2)}.s1{--c:var(--st1)}.s2{--c:var(--st3)}.s3{--c:var(--st4)}.s4{--c:var(--green)}
 .stg{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}.stg i{width:8px;height:8px;border-radius:50%;background:var(--c);flex:none}.stg small{font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}
 .chipd{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums;background:var(--tag);color:var(--ink2)}
@@ -142,8 +148,8 @@ export function tasksBody(data){
  const late=row=>row.task.due&&row.task.due<today&&row.stage.i<4,soon=row=>row.task.due&&(row.task.due===today||row.task.due===addDays(today,1))&&row.stage.i<4;
  const shown=scoped.filter(row=>(state.stage===null||row.stage.i===state.stage)&&(state.alert!=='late'||late(row))&&(state.alert!=='soon'||soon(row)));
  const ctx={...data,link,late,soon};
- const view=state.view==='table'?tableView(shown,ctx):state.view==='board'?boardView(shown,ctx):state.view==='people'?peopleView(shown,ctx):timelineView(shown,ctx);
- const views=[['timeline','时间线'],['table','表格'],['board','看板'],['people','人手']];
+ const view=state.view==='candidates'?candidatesView(ctx):state.view==='table'?tableView(shown,ctx):state.view==='board'?boardView(shown,ctx):state.view==='people'?peopleView(shown,ctx):timelineView(shown,ctx);
+ const views=[['timeline','时间线'],['table','表格'],['board','看板'],['people','人手'],['candidates','候选']];
  const head=`<div class="head"><h1>任务表</h1><span class="sp"></span>${seg(views.map(([id,label])=>({label,on:state.view===id,href:link({view:id==='timeline'?null:id,open:null,new:null})})),'看法')}
 <a class="btn" href="${escape(link({rail:state.rail?null:'log',rf:null,peek:null,set:null,paint:null,drop:null}))}"${state.rail?' aria-current="page"':''}>${icon(GLYPH.clock)}记录</a>${can.create?`<a class="btn go" href="${escape(link({new:'1',open:null}))}">${icon(GLYPH.plus)}新建</a>`:''}</div>`;
  const filters=`<div class="bar">${seg([{label:'全部',on:!state.sheet,href:link({sheet:null})},...tags.sets.sheet.map(tag=>({label:escape(tag.name),on:state.sheet===tag.id,href:link({sheet:tag.id})}))],'分表')}
@@ -151,8 +157,40 @@ ${can.tags?`<a class="ib" href="${escape(link({rail:'tags',set:'sheet'}))}" aria
 ${state.filter?filterBar(state.filter,{action:base+'/tasks',href:link,keep:Object.entries(state.link).filter(([key])=>!FILTER_KEYS.includes(key))}):''}
 <form class="sf" method="get" action="${escape(base+'/tasks')}">${Object.entries(state.link).filter(([key,value])=>key!=='q'&&value!==null&&value!==undefined&&value!=='').map(([key,value])=>hidden(key,value)).join('')}<input type="search" name="q" value="${escape(state.q)}" placeholder="搜索" aria-label="搜索"></form></div>`;
  const creating=state.new&&can.create?newDialog(ctx):'';
- const body=`${creating}${flowStrip(scoped,ctx)}${filters}${view}`;
+ const body=state.view==='candidates'?`${creating}${view}`:`${creating}${flowStrip(scoped,ctx)}${filters}${view}`;
  return `<style>${TASKS_CSS}</style>${head}${data.notice&&!state.open?`<p class="notice" role="status">${escape(data.notice)}</p>`:''}${state.rail?`<div class="wr"><div class="wm">${body}</div>${rail(ctx)}</div>`:body}`;
+}
+
+// ---- 候选 (选题数据包, candidates.mjs) ----
+const LINE_NAMES={A:'A 线 · 自制剧',B:'B 线 · 番茄小说',C:'C 线 · 换梗'};
+const GAP_WORDS={station:'数据站没接上',hits:'爆款选片没读到',books:'番茄书榜没读到',spend:'没有消耗数据',douyin:'抖音逐日播放还没有，日增按两天读数算'};
+const big=value=>value===null||value===undefined?'—':value>=1e8?(value/1e8).toFixed(1).replace(/\.0$/,'')+'亿':value>=1e4?(value/1e4).toFixed(1).replace(/\.0$/,'')+'万':number(value);
+const yuan=fen=>fen===null||fen===undefined?'—':'¥'+big(Math.round(fen/100));
+const plus=value=>value===null||value===undefined?'':value<0?`<small class="dn">-${big(-value)}</small>`:`<small class="up">+${big(value)}</small>`;
+const fact=(label,value,extra='')=>`<span class="cdf"><small>${label}</small><b>${value}</b>${extra}</span>`;
+
+function candidatesView({base,csrf,candidates,mayBuild,building,nameOf,link,can}){
+ const list=candidates??{day:null,days:[],gaps:[],lines:{}};
+ const days=seg(list.days.slice(0,7).map(day=>({label:day.slice(5).replace('-','/'),on:day===list.day,href:link({view:'candidates',day})})),'哪天');
+ const rebuild=mayBuild?`<form method="post" action="${escape(base+'/tasks/candidates/build')}">${hidden('csrf',csrf)}${hidden('back',link({view:'candidates',day:null}))}<button class="btn sm" type="submit"${building?' disabled':''}>${building?'在拼':'重拼'}</button></form>`:'';
+ const gaps=list.gaps.length?`<p class="note">${list.gaps.map(gap=>escape(GAP_WORDS[gap]??gap)).join(' · ')}</p>`:'';
+ const baseLink=item=>item?`<a class="t" href="${escape(base+'/scripts/'+item.id)}">${escape(item.title)}</a>`:'<span class="note">没有</span>';
+ const start=row=>`<span class="cda">${startOf(row)}</span>`;
+ const startOf=row=>row.taken?`<span class="note">${escape(nameOf(row.taken.by))} 已开工${row.taken.task?` · <a class="t" href="${escape(base+'/tasks#t'+row.taken.task)}">去看</a>`:''}</span>`
+  :can.create?`<form method="post" action="${escape(base+'/tasks/candidates/start')}">${hidden('csrf',csrf)}${hidden('day',list.day)}${hidden('key',row.key)}<button class="btn sm" type="submit">开工</button></form>`:'';
+ const title=(row,href)=>`<span class="cdn"><span class="cdp">${number(row.position)}</span>${href?`<a class="t" href="${escape(href)}" target="_blank" rel="noopener noreferrer"><b>${escape(row.title)}</b></a>`:`<b>${escape(row.title)}</b>`}</span>`;
+ const lineA=row=>`<div class="cdr">${title(row,row.url)}<span class="cds">${row.qualified?chip('green','过线'):row.unmet?.length?`<span class="note" title="${escape(row.unmet.join('、'))}">${escape(row.unmet[0])}</span>`:''}${row.fanqieIp==='confirmed'?chip('orange','番茄 IP → B 线'):row.fanqieIp==='suspected'?chip('gray','疑似番茄 IP'):''}${row.completion==='completed'?chip('gray','完结'):''}</span>
+${fact('收藏',big(row.collection))}${fact('抖音',row.douyin?big(row.douyin.views):'—',plus(row.douyin?.delta))}${fact('下沉',row.sink===null?'—':number(row.sink))}${fact('累计消耗',yuan(row.spend?.fen))}${fact('剧本库',baseLink(row.base))}${start(row)}</div>`;
+ const lineB=row=>`<div class="cdr">${title(row,row.url)}<span class="cds">${row.category?chip('gray',row.category):''}${row.serial?chip(row.serial.includes('完')?'green':'gray',row.serial):''}</span>
+${fact('字数',big(row.words))}${fact('在读',big(row.readers),plus(row.readersDelta))}${fact('榜位',row.rank?'#'+number(row.rank):'—')}${fact('',' ')}${fact('剧本库',baseLink(row.base))}${start(row)}</div>`;
+ const lineC=row=>`<div class="cdr">${title(row,base+'/scripts/'+row.scriptId)}<span class="cds">${[...(row.genre??[]),...(row.audience??[])].slice(0,3).map(tag=>chip('teal',tag)).join('')}</span>
+${fact('集数',row.episodes?number(row.episodes):'—')}${fact('热度',row.heat?'#'+number(row.heat):'—')}${fact('累计消耗',yuan(row.spend?.fen))}${fact('',' ')}${fact('',' ')}${start(row)}</div>`;
+ const render={A:lineA,B:lineB,C:lineC};
+ const sections=Object.entries(LINE_NAMES).map(([id,name])=>{
+  const rows=list.lines[id]??[];
+  return `<div class="card cdl"><div class="cdh"><b>${name}</b><span class="note">${number(rows.length)}</span></div>${rows.length?rows.map(render[id]).join(''):'<p class="note" style="padding:10px 14px">今天没有</p>'}</div>`;
+ }).join('');
+ return `<div class="bar">${list.day?days:''}<span class="sp"></span>${gaps}${rebuild}</div>${list.day?sections:'<div class="card"><p class="note" style="padding:14px">还没有候选单，每天 08:30 自动拼。</p></div>'}`;
 }
 
 function flowStrip(list,{state,link,late,soon}){
