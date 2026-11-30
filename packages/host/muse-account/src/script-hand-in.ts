@@ -35,6 +35,8 @@ const TAG_KINDS = { genre: '题材', audience: '受众', custom: '标签' } as c
 /** 上线平台 and 授权: one value each; `clear` empties what the library holds. */
 const RELEASES = { hongguo: '只上红果', all: '全平台', clear: '清空' } as const
 const LICENSES = { none: '不需要', pending: '待办', granted: '已有', clear: '清空' } as const
+/** 受众分组 ids; what each group is called lives in the console, not here. */
+const SEGMENTS = { 甲: '甲', 乙: '乙', 丙: '丙', 丁: '丁', 戊: '戊', clear: '清空' } as const
 type Choice<T> = Exclude<keyof T, 'clear'> | null
 
 const NOTHING_SENT = '什么都没交。'
@@ -50,7 +52,7 @@ const REFUSALS = {
   parent_not_found: 'parent 写的剧本或那一版不在剧本库里。用 muse_console_read do:"scripts.list" 找到原稿的编号和版本。',
   too_many_tags: '标签一类最多 12 个。',
   invalid_tags: '标签每个最多 20 个字，不能带逗号。',
-  invalid_choice: '上线平台只能是 hongguo、all，授权只能是 none、pending、granted。',
+  invalid_choice: '上线平台只能是 hongguo、all，授权只能是 none、pending、granted，受众分组只能是甲、乙、丙、丁、戊。',
 } as const satisfies Record<string, string>
 const FAILURES = {
   'sign-in-required': '这台电脑上的 Muse 登录没有了或过期了。请在 设置 → 账号 里登录后再交。',
@@ -122,7 +124,7 @@ function tagValues(kind: keyof typeof TAG_KINDS, values: unknown): string[] | un
 }
 
 /** One 上线平台 or 授权 value as the library takes it: the value, null for `clear`, or nothing when not written. */
-function choice<K extends 'release' | 'license', T extends Record<string, string>>(key: K, table: T, value: unknown):
+function choice<K extends 'release' | 'license' | 'segment', T extends Record<string, string>>(key: K, table: T, value: unknown):
 Partial<Record<K, Choice<T>>> {
   if (value === undefined) return {}
   if (typeof value !== 'string' || !Object.hasOwn(table, value)) throw new HandInRefusal(REFUSALS.invalid_choice)
@@ -156,6 +158,8 @@ function cardOf(body: MuseScriptHandIn): string {
   const release = body.tags?.release, license = body.tags?.license
   if (release !== undefined) lines.push(`上线平台：${RELEASES[release ?? 'clear']}`)
   if (license !== undefined) lines.push(`授权：${LICENSES[license ?? 'clear']}`)
+  const segment = body.tags?.segment
+  if (segment !== undefined) lines.push(`受众分组：${SEGMENTS[segment ?? 'clear']}`)
   lines.push('交进去以后剧本库里不能删，只能再交新一版。')
   return lines.join('\n')
 }
@@ -199,13 +203,15 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient): 
       final: { type: 'boolean', description: '用户明确说定稿时才写 true；默认待查。' },
       scope: { type: 'string', enum: ['whole', 'episodes'], description: 'whole 整部（默认）；episodes 只交了一部分集。' },
       tags: { type: 'object', additionalProperties: false,
-        description: '{genre?, audience?, custom?, release?, license?}：题材、受众、标签每类最多 12 个，每个最多 20 字、不带逗号；'
-          + 'release 上线平台、license 授权各一个值，clear 清空。番茄小说改编的写 release: hongguo、license: pending。人在网页上改过的那一类交稿不会动它。',
+        description: '{genre?, audience?, custom?, release?, license?, segment?}：题材、受众、标签每类最多 12 个，每个最多 20 字、不带逗号；'
+          + 'release 上线平台、license 授权、segment 受众分组各一个值，clear 清空。番茄小说改编的写 release: hongguo、license: pending。人在网页上改过的那一类交稿不会动它。',
         properties: {
           genre: { type: 'array', items: { type: 'string' } }, audience: { type: 'array', items: { type: 'string' } },
           custom: { type: 'array', items: { type: 'string' } },
           release: { type: 'string', enum: Object.keys(RELEASES), description: 'hongguo 只上红果（番茄 IP），all 全平台，clear 清空。' },
           license: { type: 'string', enum: Object.keys(LICENSES), description: 'none 不需要，pending 待办（上红果前必须有），granted 已有，clear 清空。' },
+          segment: { type: 'string', enum: Object.keys(SEGMENTS),
+            description: '受众分组：甲、乙、丙、丁、戊之一（各组的名字在 muse_console_read 的 tasks.candidates 里），clear 清空；不写就空着。' },
         } },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
@@ -234,6 +240,7 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient): 
             return values === undefined ? [] : [[tagKind, values]]
           })),
           ...choice('release', RELEASES, args.tags.release), ...choice('license', LICENSES, args.tags.license),
+          ...choice('segment', SEGMENTS, args.tags.segment),
         }
         body = {
           title, kind, episodes: await readEpisodes(cwd, episodes),

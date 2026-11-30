@@ -95,6 +95,8 @@ export interface MuseScriptHandIn {
     readonly release?: 'hongguo' | 'all' | null
     /** 授权: none needed, still to get, or granted; null clears it. */
     readonly license?: 'none' | 'pending' | 'granted' | null
+    /** 受众分组: the console's audience group id (甲 to 戊; names live in the console's candidates answer); null clears it. */
+    readonly segment?: '甲' | '乙' | '丙' | '丁' | '戊' | null
   }
 }
 

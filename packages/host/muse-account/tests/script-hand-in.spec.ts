@@ -169,9 +169,13 @@ it('carries 上线平台 and 授权 as one value each, shows them on the card, a
   expect(client.handIn.mock.calls[1]![0].tags).toEqual({ license: null })
   expect(ask.mock.calls[1]![0].reason).toContain('授权：清空')
   const wrong = text(await run(ctx, { ...fanqie, tags: { release: 'douyin' } }, cwd))
+  expect(text(await run(ctx, { ...fanqie, tags: { segment: '己' } }, cwd))).toMatch(/"isError":true|受众分组只能是/u)
+  await run(ctx, { ...fanqie, tags: { segment: '丙' } }, cwd)
+  expect(client.handIn.mock.calls[2]![0].tags).toEqual({ segment: '丙' })
+  expect(ask.mock.calls[2]![0].reason).toContain('受众分组：丙')
   // The schema's own enum stops it before the tool runs; either way nothing is sent.
   expect(wrong).toMatch(/"isError":true|上线平台只能是/u)
-  expect(client.handIn).toHaveBeenCalledTimes(2)
+  expect(client.handIn).toHaveBeenCalledTimes(3)
 })
 
 it('hands a new script\'s draft in without a card, on the account\'s own turns and schedules only', async () => {

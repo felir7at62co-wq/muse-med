@@ -385,7 +385,7 @@
           },
           "tags": {
             "type": "object",
-            "description": "{genre?, audience?, custom?, release?, license?}：题材、受众、标签每类最多 12 个，每个最多 20 字、不带逗号；release 上线平台、license 授权各一个值，clear 清空。番茄小说改编的写 release: hongguo、license: pending。人在网页上改过的那一类交稿不会动它。",
+            "description": "{genre?, audience?, custom?, release?, license?, segment?}：题材、受众、标签每类最多 12 个，每个最多 20 字、不带逗号；release 上线平台、license 授权、segment 受众分组各一个值，clear 清空。番茄小说改编的写 release: hongguo、license: pending。人在网页上改过的那一类交稿不会动它。",
             "additionalProperties": false,
             "properties": {
               "genre": {
@@ -422,6 +422,18 @@
                   "none",
                   "pending",
                   "granted",
+                  "clear"
+                ]
+              },
+              "segment": {
+                "type": "string",
+                "description": "受众分组：甲、乙、丙、丁、戊之一（各组的名字在 muse_console_read 的 tasks.candidates 里），clear 清空；不写就空着。",
+                "enum": [
+                  "甲",
+                  "乙",
+                  "丙",
+                  "丁",
+                  "戊",
                   "clear"
                 ]
               }
