@@ -19,7 +19,7 @@ export function ConversationVideoCard(props: PropsRuntime<'conversation.chat.foo
     if (element === null) { returnFocus.current = null; return }
     const active = element.ownerDocument.activeElement
     if (active instanceof HTMLElement && !element.contains(active)) returnFocus.current = active
-    element.scrollIntoView?.({ block: 'start' })
+    element.scrollIntoView({ block: 'start' })
     element.focus({ preventScroll: true })
   }, [revision])
   if (request === null) return null

@@ -102,8 +102,8 @@ describe('LayoutController', () => {
   it('publishes feature entries in registration order and disables stale actions', () => {
     const service = new LayoutController(fakePanels(), () => true, createSnapshotStore({ activePanelId: null }))
     const entries = service.featureEntries
-    const changes = vi.fn(() => entries.getSnapshot().map(entry => entry.id))
-    const unsubscribe = entries.subscribe(changes)
+    const changes: LayoutFeatureEntryId[][] = []
+    const unsubscribe = entries.subscribe(() => { changes.push(entries.getSnapshot().map(entry => entry.id)) })
     const first: LayoutFeatureEntry = {
       id: 'first' as LayoutFeatureEntryId, title: () => 'First', aliases: /first/iu, open: vi.fn(),
     }
@@ -114,7 +114,7 @@ describe('LayoutController', () => {
     const removeSecond = service.registerFeatureEntry(second)
     const snapshot = entries.getSnapshot()
     expect(entries.getSnapshot()).toBe(snapshot)
-    expect(changes.mock.results.map(result => result.value)).toEqual([['first'], ['first', 'second']])
+    expect(changes).toEqual([['first'], ['first', 'second']])
     expect(first.open).not.toHaveBeenCalled()
     expect(second.open).not.toHaveBeenCalled()
     snapshot[0]?.open()
@@ -132,7 +132,7 @@ describe('LayoutController', () => {
     snapshot[1]?.open()
     expect(second.open).not.toHaveBeenCalled()
     expect(entries.getSnapshot()).toEqual([])
-    expect(changes).toHaveBeenCalledTimes(5)
+    expect(changes).toHaveLength(5)
     unsubscribe()
   })
 

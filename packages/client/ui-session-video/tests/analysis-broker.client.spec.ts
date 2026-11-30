@@ -49,11 +49,12 @@ it('drops abandoned queued probes while a canceled running subscriber can be rep
   const abandoned = broker.detect(sessionId, source('abandoned').id, 'v1', queued.signal)
   const surviving = broker.detect(sessionId, next.id, 'v1', new AbortController().signal)
   const dropped = Promise.allSettled([original, abandoned])
-  running.abort(Error('Card closed'))
-  queued.abort(Error('Session hidden'))
+  const closed = Error('Card closed'), hidden = Error('Session hidden')
+  running.abort(closed)
+  queued.abort(hidden)
   expect(await dropped).toEqual([
-    { status: 'rejected', reason: running.signal.reason },
-    { status: 'rejected', reason: queued.signal.reason },
+    { status: 'rejected', reason: closed },
+    { status: 'rejected', reason: hidden },
   ])
   expect(probe.mock.calls[0]?.[3].aborted).toBe(false)
   expect(probe).toHaveBeenCalledTimes(1)
@@ -78,10 +79,10 @@ it('releases each subscriber and waits for the running Host effect when the pres
   const closed = vi.fn()
   const disposal = broker.dispose().then(closed)
   const result = await outcomes
-  expect(result).toEqual([
-    { status: 'rejected', reason: expect.objectContaining({ name: 'AbortError' }) },
-    { status: 'rejected', reason: expect.objectContaining({ name: 'AbortError' }) },
-  ])
+  expect(result.map(outcome => outcome.status)).toEqual(['rejected', 'rejected'])
+  for (const outcome of result) {
+    if (outcome.status === 'rejected') expect(outcome.reason).toMatchObject({ name: 'AbortError' })
+  }
   expect(probe.mock.calls[0]?.[3].aborted).toBe(true)
   expect(closed).not.toHaveBeenCalled()
   await expect(broker.detect(sessionId, item.id, 'v3', signal)).rejects.toMatchObject({ name: 'AbortError' })
@@ -98,8 +99,9 @@ it('skips a caller already canceled and advances the queue after a Host failure'
   const work = Promise.withResolvers<SessionVideoAnalysis>()
   const probe = vi.fn<Probe>().mockReturnValueOnce(work.promise).mockResolvedValueOnce(analysis(item))
   const broker = createVideoAnalysisBroker(probe)
-  const aborted = AbortSignal.abort(Error('Card already removed'))
-  await expect(broker.detect(sessionId, item.id, 'v1', aborted)).rejects.toBe(aborted.reason)
+  const aborted = AbortSignal.abort('Card already removed')
+  await expect(broker.detect(sessionId, item.id, 'v1', aborted))
+    .rejects.toMatchObject({ message: 'Video analysis was canceled', cause: 'Card already removed' })
   expect(probe).not.toHaveBeenCalled()
   const signal = new AbortController().signal
   const rejected = broker.detect(sessionId, item.id, 'v1', signal)

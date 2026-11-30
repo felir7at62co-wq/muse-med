@@ -5,7 +5,7 @@ import type { SessionVideoAnalysis, SessionVideoSourceId } from '@deepseek-ai/ds
 type ProbeVideo = (sessionId: SessionId, sourceId: SessionVideoSourceId, version: string,
   signal: AbortSignal) => Promise<SessionVideoAnalysis>
 type ProbeOutcome = { readonly ok: true; readonly value: SessionVideoAnalysis }
-  | { readonly ok: false; readonly error: unknown }
+  | { readonly ok: false; readonly error: Error }
 type Subscriber = (outcome: ProbeOutcome) => void
 
 interface AnalysisRequest {
@@ -16,12 +16,17 @@ interface AnalysisRequest {
   readonly subscribers: Set<Subscriber>
 }
 
+function asError(reason: unknown, message: string): Error {
+  return reason instanceof Error ? reason : new Error(message, { cause: reason })
+}
+
 /** Own one queue for a mounted presentation.
  * @param probe - Run one exact Host probe until it settles or presentation disposal aborts it.
  * @returns A subscriber-aware detection function and asynchronous disposer.
  */
 export function createVideoAnalysisBroker(probe: ProbeVideo): { readonly detect: ProbeVideo; dispose(): Promise<void> } {
   const lifetime = new AbortController()
+  const closed = new DOMException('Video analysis was closed', 'AbortError')
   const pending = new Map<string, AnalysisRequest>()
   let running: { readonly request: AnalysisRequest; readonly settled: Promise<void> } | undefined
 
@@ -43,7 +48,7 @@ export function createVideoAnalysisBroker(probe: ProbeVideo): { readonly detect:
       const value = await probe(request.sessionId, request.sourceId, request.version, lifetime.signal)
       finish(request, { ok: true, value })
     } catch (error: unknown) {
-      finish(request, { ok: false, error })
+      finish(request, { ok: false, error: asError(error, 'Video analysis failed') })
     } finally {
       pending.delete(request.key)
       running = undefined
@@ -54,8 +59,8 @@ export function createVideoAnalysisBroker(probe: ProbeVideo): { readonly detect:
 
   return {
     detect(sessionId, sourceId, version, signal) {
-      if (signal.aborted) return Promise.reject(signal.reason)
-      if (lifetime.signal.aborted) return Promise.reject(lifetime.signal.reason)
+      if (signal.aborted) return Promise.reject(asError(signal.reason, 'Video analysis was canceled'))
+      if (lifetime.signal.aborted) return Promise.reject(closed)
       const key = JSON.stringify([sessionId, sourceId, version])
       const request = pending.get(key) ?? { key, sessionId, sourceId, version, subscribers: new Set<Subscriber>() }
       pending.set(key, request)
@@ -67,7 +72,7 @@ export function createVideoAnalysisBroker(probe: ProbeVideo): { readonly detect:
           else reject(outcome.error)
         }
         const cancel = (): void => {
-          complete({ ok: false, error: signal.reason })
+          complete({ ok: false, error: asError(signal.reason, 'Video analysis was canceled') })
           // A running probe keeps its slot until the Host settles, even if every card leaves.
           if (request.subscribers.size === 0 && running?.request !== request) pending.delete(key)
         }
@@ -78,9 +83,8 @@ export function createVideoAnalysisBroker(probe: ProbeVideo): { readonly detect:
     },
     async dispose() {
       if (!lifetime.signal.aborted) {
-        const error = new DOMException('Video analysis was closed', 'AbortError')
-        lifetime.abort(error)
-        for (const request of pending.values()) finish(request, { ok: false, error })
+        lifetime.abort(closed)
+        for (const request of pending.values()) finish(request, { ok: false, error: closed })
         pending.clear()
       }
       await running?.settled

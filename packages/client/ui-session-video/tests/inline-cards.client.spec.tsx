@@ -491,7 +491,7 @@ it('toggles the footer director from the active chat header without changing the
 })
 
 it('keeps the previous focus when the footer is revealed again from the card itself', async () => {
-  const { runtime, reference, openWorkspace } = await fixture()
+  const { runtime, reference, openWorkspace, scrollIntoView } = await fixture()
   const trigger = document.createElement('button')
   document.body.append(trigger)
   onTestFinished(() => { trigger.remove() })
@@ -502,6 +502,7 @@ it('keeps the previous focus when the footer is revealed again from the card its
   const wrapper = footer.container.querySelector<HTMLElement>('[data-muse-video-footer]')
   if (wrapper === null) throw new Error('The workspace did not become available in the conversation')
   expect(document.activeElement).toBe(wrapper)
+  expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'start' })
   act(() => { openWorkspace('footer') })
   fireEvent.click(footer.view.getByRole('button', { name: en.collapseCard }))
   expect(focus).toHaveBeenCalledTimes(2)

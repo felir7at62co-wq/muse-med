@@ -1355,6 +1355,7 @@ it.each([
   ['@deepseek-ai/dsh-llm', 'HarnessError'],
   ['@deepseek-ai/dsh-subprocess', 'SubprocessExecutableNotFoundError'],
   ['@deepseek-ai/dsh-jubian', 'SPENDING_METHODS'],
+  ['@deepseek-ai/dsh-jubian-api', 'MEDIA_ALLOWED_ORIGINS'],
   ['@deepseek-ai/dsh-jubian-api', 'MEDIA_LIMITS'],
 ] as const)('keeps the recovery export %s#%s on the provider peer', async (dependency, exportName) => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-recovery-peer-policy-'))

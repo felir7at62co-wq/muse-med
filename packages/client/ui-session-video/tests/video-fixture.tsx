@@ -65,6 +65,8 @@ export function inventory(sources: SessionVideoSource[], issues: string[] = []):
 export async function fixture(items: SessionVideoSource[] = [source()]) {
   const runtime = await SlotTestRuntime.create()
   const animations = Object.getOwnPropertyDescriptor(Element.prototype, 'getAnimations')
+  const scroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
+  const scrollIntoView = vi.fn<Element['scrollIntoView']>()
   const retained: { reference?: SessionReference } = {}
   onTestFinished(async () => {
     retained.reference?.release()
@@ -72,8 +74,11 @@ export async function fixture(items: SessionVideoSource[] = [source()]) {
     vi.restoreAllMocks(); vi.unstubAllGlobals()
     if (animations) Object.defineProperty(Element.prototype, 'getAnimations', animations)
     else Reflect.deleteProperty(Element.prototype, 'getAnimations')
+    if (scroll) Object.defineProperty(Element.prototype, 'scrollIntoView', scroll)
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
   })
   Object.defineProperty(Element.prototype, 'getAnimations', { configurable: true, value: () => [] })
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView })
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
   const playMedia = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
@@ -145,5 +150,5 @@ export async function fixture(items: SessionVideoSource[] = [source()]) {
   const panel = runtime.renderSlot('conversation.session.header.utilities', { activeView: null, selectView: vi.fn() }, { session: reference })
   const instance = runtime.storeOf('conversation.session.header.utilities', reference) as ReturnType<typeof store.create>
   return { runtime, panel, reference, instance, detectShots, inputActions, input, openWorkspace, resource, chat,
-    projectClip, readResource, playMedia, refreshVideos, addVideoAttachment: injected.addVideoAttachment }
+    projectClip, readResource, playMedia, scrollIntoView, refreshVideos, addVideoAttachment: injected.addVideoAttachment }
 }
