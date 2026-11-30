@@ -72,6 +72,28 @@
 
 以 root 运行一次 [`health/install.sh`](health/install.sh)，`muse-cloud.service` 就会开机自启，并装上一个每分钟一次的定时器去跑 [`health/health.py`](health/health.py)。检查探测 tailnet 地址上的网页入口：任何 HTTP 状态都算有应答，重定向不会被跟随，Muse 忙着做 Bot 的事不算卡死。卡死指单元是 `active` 却连续五次没有应答，或单元是 `failed`。单元是 `inactive` 时不动它，因为有人停了它（发布在停与启之间，或运维手动停），正在启动或停止的单元则等待。这台机器没有探测地址时（例如 tailnet 断了）什么都不计数。单元卡死时，检查不等待地取部署锁，所以不会抢在发布前面，并且每小时最多重启一次；连续两次重启都没用之后只记录。重启先写进状态再执行，所以卡住的重启不会下一分钟重复。重启前，以 Muse 用户身份读到的在途会话编号进入记录。检查不读任何密钥，也不对外发送：`/var/log/muse-cloud-health/` 里的 `alerts.jsonl` 每行一个 JSON，事件有 `probe-failing`、`stuck`、`restarted`、`restart-failed`、`restart-skipped`、`recovered`、`gave-up`、`deploy-running`、`unit-inactive` 和 `address-missing`，由巡查读取并上报。`install.sh --remove` 移除定时器。
 
+## TOS 里的原片
+
+[`media-tos/raw_to_tos.py`](media-tos/raw_to_tos.py) 把已交付转写剧的媒体文件挪进 TOS 存储桶 `muse`，存进去的对象与本地文件大小和 MD5（ETag）一致后，删掉服务器上那份。它以 root 身份在 Jingliu 的运行环境和服务环境变量下运行，用 Jingliu 的 `app.storage.presign` 签名，从不读取或打印任何凭据或签名网址。每小时一次的 `muse-raw-to-tos.timer`（每小时第 17 分）运行 `auto`：先 `move`，再 `media`，最后 `index`。`转写生产/<剧名>-<work_id>/原片/` 里的原片在以下条件都满足时挪走：`剧本库/<剧名>` 里的 `第N集.md` 不少于 `原片/` 里的 `.mp4`，剧名不在 `转写监督/SKIP_SERIES-排除剧.md` 里，且最近两小时这部剧没有会话写入、也没有取回过任何一集。原片已挪走的剧，其余图片、音频和视频（包括它在 `补片` 和 `剧源备料` 下的副本）由 `media` 跟着挪。TOS 里已有同名对象但内容不同时，这部剧停下，什么都不删。
+
+每部剧在 `原片-已移到TOS.json` 里记录挪走了什么（剧名、work_id、`bucket_prefix`、`moved_at`，以及每个文件的名字、key、大小、MD5、SHA-256 和 mtime），其他媒体记在 `媒体-已移到TOS.json`。每次运行都合并进已有清单：保留之前的条目和这部剧的 key 前缀，并把已挪走的集从 `missing_before_move` 中去掉；`missing_before_move` 列的是挪走之前就被删掉、从未进过 TOS 的集。`index` 不联网，只根据这些清单写出 `转写生产/原片-TOS索引.json`（权限 0644）：每部剧的文件夹、前缀、每集的 key、大小和 SHA-256，以及缺失的集。
+
+Bot 用 `/var/lib/muse-cloud/workspace/tools/media_restore.py` 查找和取回原片，它以 `muse-cloud` 身份运行，不需要凭据：
+
+```sh
+python3 media_restore.py where <folder | work_id | title> [--episodes 1,2,5-8]
+python3 media_restore.py request <drama> --episodes 48,50 --why "<reason>" [--by "<Bot name>"] [--wait 600]
+python3 media_restore.py status <id>
+```
+
+`where` 逐集说明它在 `原片/` 里、在 TOS 里（key 和 SHA-256）、挪走前就已删除（需从红果重新下载），还是没有记录。`request` 拒绝不在 TOS 里的集，往 `.media-restore/requests/` 写一个请求文件并打印编号；加 `--wait` 时打印每集的结果。有集失败时退出码为 1，输入不合法为 2，等待超时为 3。
+
+`muse-media-restore.path` 触发 `muse-media-restore.service`，后者以 root 身份、在与每小时挪动相同的锁下运行 `raw_to_tos.py serve`，并把每个请求都当作不可信输入。请求文件必须是不超过 16 KB 的普通文件。剧文件夹必须与 `转写生产` 下一个现有普通目录的名字完全相同，集数最多 200 个、取值 1 到 9999，原因最多 500 字。serve 从工作区根目录逐级打开每个目录，不跟随符号链接，只取回清单里记录的、属于这部剧自己的原片 key。每个文件先写进 `原片/` 里新建的临时文件，与记录的大小、MD5 和 SHA-256 核对，交给文件夹的属主、权限 0640 并恢复记录的 mtime，再改名到位；对不上就删掉临时文件。serve 不删 TOS 里的任何东西。每集的结果是 `restored`、`already_local`、`not_in_tos`、`unknown` 或 `failed` 之一，不合法的请求得到 `rejected` 和原因。结果写到 `.media-restore/done/<id>.json`，`.media-restore/restore-log.jsonl` 和这部剧的 `原片-取回记录.jsonl` 各追加一行，然后删掉请求文件。
+
+取回的副本是临时的。这部剧最后一次会话写入和最后一次取回都过去两小时后，每小时的 `auto` 会发现这些文件 TOS 里已有，不再上传，直接再次删掉本地副本。
+
+日志在 `/var/log/muse-raw-to-tos.log` 和 `/var/log/muse-media-restore.log`。以 root 运行 [`media-tos/install.sh`](media-tos/install.sh) 会安装两个脚本、请求文件夹和各个单元，并启用定时器和路径单元。`systemctl disable --now muse-media-restore.path` 停止处理请求，`systemctl disable --now muse-raw-to-tos.timer` 停止每小时的挪动。`install.sh --remove` 移除两组单元和两个脚本，保留清单、索引和日志。`requests/` 里若留有非空目录，路径单元会一直被触发，直到触发次数上限把它停掉；删掉该目录后重启 `muse-media-restore.path`。
+
 ## 回滚与清理
 
 运行 [`./rollback.sh S --check-only`](rollback.sh) 查看回滚计划。切换后的检查失败时运行 `./rollback.sh S`。该命令恢复先前的配置目录、服务 drop-in 和云端配置，带回当前用户设置，并确认正在提供先前版本的客户端。它只解除本次发布设置的转写暂停。仅在状态受损时使用 `--restore-state`，恢复备份会覆盖切换后新增的 Bot 和会话变更。
