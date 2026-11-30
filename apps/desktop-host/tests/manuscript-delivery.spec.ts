@@ -43,7 +43,7 @@ function logResult(session: Session, name: string, args: object, value: object) 
   return session.append('tool/result', { turn: 1, step: serial,
     message: createToolResultMessage({ callId: id, content: [{ type: 'text', text: JSON.stringify(value) }], isError: false }) }, { surfaceOp: 'append' })
 }
-async function runtime(seed?: { session: Session; root: string }) {
+async function runtime(seed?: { session: Session; root: string }, agentPreset?: string) {
   const root = seed?.root ?? await mkdtemp(join(tmpdir(), 'muse-delivery-unit-'))
   if (seed === undefined) {
     cleanups.push(() => rm(root, { recursive: true, force: true }))
@@ -56,7 +56,8 @@ async function runtime(seed?: { session: Session; root: string }) {
   await ctx.plugin(Present, { maxFiles: 4 })
   const id = SessionId(`delivery-owner-${++serial}`)
   const session = seed === undefined ? Session.create(id, [], { id, version: SESSION_FORMAT_VERSION, createdAt: 0,
-    cwd: root, isSeeded: false }) : Session.create(seed.session.id, seed.session.snapshotEvents(), seed.session.header)
+    cwd: root, isSeeded: false, ...(agentPreset === undefined ? {} : { agentPreset }) })
+    : Session.create(seed.session.id, seed.session.snapshotEvents(), seed.session.header)
   const injected: UserMessage[] = []
   let scope!: Scope
   const agent: Agent = { id: session.id, session, options: {}, model: unsupportedModel(), inbox: createInboxStub(), status: 'idle',
@@ -248,6 +249,13 @@ it('continues a requested screenplay file once when no tool has verified or pres
   expect(text).not.toContain(join(f.root, 'final.md'))
   expect(f.session.snapshotEvents().filter(event => event.type === 'deliverables/presented')).toHaveLength(0)
 })
+
+it.each([['main-session', 0], ['short-drama', 1]] as const)(
+  'sends the screenplay receipt reminder only to the producing preset (%s)', async (preset, notices) => {
+    const f = await runtime(undefined, preset)
+    await f.service.remind(f.agent, signal)
+    expect(f.injected).toHaveLength(notices)
+  })
 
 it('keeps the current writing task when a later continuation explicitly asks for its file', async () => {
   const f = await runtime()
