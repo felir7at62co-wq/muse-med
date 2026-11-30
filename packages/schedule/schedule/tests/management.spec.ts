@@ -45,7 +45,7 @@ it('states zoneless times in the configured zone, the Host process zone by defau
   const configured = await harness({ config: { localTimeZone: 'Asia/Shanghai' } })
   active.push(configured)
   expect(configured.service.localTimeZone()).toBe('Asia/Shanghai')
-  const host = await harness({ config: { localTimeZone: undefined } })
+  const host = await harness({ hostTimeZone: true })
   active.push(host)
   expect(host.service.localTimeZone()).toBe(new Intl.DateTimeFormat().resolvedOptions().timeZone)
   await expect(harness({ direct: true, config: { localTimeZone: 'Mars/Olympus' } })).rejects.toThrow('localTimeZone "Mars/Olympus"')

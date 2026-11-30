@@ -83,6 +83,8 @@ export async function harness(options: {
   direct?: true
   sessionController?: false
   config?: Config
+  /** Leave `localTimeZone` to the service's own default, the Host process zone, instead of UTC. */
+  hostTimeZone?: true
 } = {}) {
   const ctx = new Context()
   options.onContext?.(ctx)
@@ -118,7 +120,7 @@ export async function harness(options: {
   await options.beforeService?.(ctx, facility)
   let fiber: Context['fiber']
   // Times of zoneless timing kinds are stated in UTC unless a case names a zone, so no case depends on the host's zone.
-  const config: Config = { localTimeZone: 'UTC', ...options.config }
+  const config: Config = options.hostTimeZone ? { ...options.config } : { localTimeZone: 'UTC', ...options.config }
   if (options.direct) {
     const service = new ScheduleService(ctx, config)
     await service[Service.init]()
