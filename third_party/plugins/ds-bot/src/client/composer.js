@@ -230,9 +230,13 @@ export function ComposerVoice({ sessionId, inputActions, actions, useUi, useRost
   useEffect(() => {
     if (!quote || !inputActions) return
     actions.clearQuote(quote.token)
-    const excerpt = quote.text.replace(/\s+/g, ' ').trim()
-    const line = quote.plain ? quote.text : `> ${excerpt.length > 200 ? `${excerpt.slice(0, 200)}…` : excerpt}\n\n`
-    inputActions.insertText(line, inputActions.captureInsertion())
+    // A card's citation keeps its full text for the Bot and shows only its summary in the composer.
+    if (quote.summary !== undefined && typeof inputActions.insertQuote === 'function') inputActions.insertQuote(quote.text, quote.summary)
+    else {
+      const excerpt = quote.text.replace(/\s+/g, ' ').trim()
+      const line = quote.plain ? quote.text : `> ${excerpt.length > 200 ? `${excerpt.slice(0, 200)}…` : excerpt}\n\n`
+      inputActions.insertText(line, inputActions.captureInsertion())
+    }
     const box = document.querySelector('[class*="_centerCol"] [role=textbox][contenteditable=true]')
     if (box instanceof HTMLElement) {
       box.focus()

@@ -1,7 +1,7 @@
 // The page side of the edit card in a Bot's chat (ds-bot's client): which cut an episode starts from. Runs in the repository's vitest suite.
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
-import { exportFailure, exportState, needsNewFrame, withOwnCuts } from '../../../third_party/plugins/ds-bot/src/client/cut-card-model.js'
+import { citation, exportFailure, exportState, needsNewFrame, withOwnCuts } from '../../../third_party/plugins/ds-bot/src/client/cut-card-model.js'
 
 test('an episode starts from the cut this card handed over until the host has a newer one saved from somewhere else', () => {
   const polled = [
@@ -43,4 +43,14 @@ test('an export whose request never came back is shown as failed, so the card st
     { status: 'failed', kind: 'video', message: '导出失败：Failed to fetch' })
   // Anything thrown, not only an Error, still clears the running state.
   assert.deepEqual(exportFailure('draft', 'boom'), { status: 'failed', kind: 'draft', message: 'boom' })
+})
+
+test('a citation shows a short label in the composer and tells the Bot exactly which stretch was cited', () => {
+  const quoted = citation('/w/剧', { episode: 1, segment: 'seg:s5', index: 3, fromMs: 9600, toMs: 14000, src: 'http://h/api/video?sessionId=x&path=%2Fw%2F%E5%89%A7%2Fexports%2F01.mp4',
+    srcInMs: 9600, srcOutMs: 14000, lines: ['走不动也得走'], shots: ['s5', 's6'] })
+  assert.equal(quoted.label, '第 1 集 · 第 3 段')
+  assert.equal(quoted.detail, '9.6–14.0 秒')
+  assert.match(quoted.text, /^【剪辑卡引用】第 1 集 · 第 3 段，剪辑后的 9\.6–14\.0 秒\n项目：\/w\/剧\n剪辑：\/w\/剧\/exports\/cut\/ep01\/cut\.json/u)
+  assert.match(quoted.text, /片段编号：seg:s5\n画面来源：\/w\/剧\/exports\/01\.mp4 的 9\.6–14\.0 秒\n镜头：s5、s6\n这段字幕：走不动也得走$/u)
+  assert.match(citation('/w/剧', { episode: 2, fromMs: 0, toMs: 60000, lines: [], shots: [] }).text, /整集.*\n[\s\S]*这段没有字幕$/u)
 })

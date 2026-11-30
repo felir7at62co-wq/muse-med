@@ -7,6 +7,8 @@
  *
  * @module
  */
+import type { EffectKind } from './effects.ts'
+import { effectsOf } from './effects.ts'
 import type { Direction } from './transitions.ts'
 import { xfadeFor } from './transitions.ts'
 import type { PlayedSegment } from './episode.ts'
@@ -21,6 +23,8 @@ export interface ItemLike {
   readonly srcInFrame?: number
   readonly src?: string
   readonly volume?: number
+  /** Playback speed of the clip; the timeline length is the source span divided by it. */
+  readonly playbackRate?: number
   readonly props?: Readonly<Record<string, unknown>>
 }
 
@@ -48,6 +52,8 @@ export interface Cue {
   readonly startMs: number
   readonly endMs: number
   readonly text: string
+  /** Who says the line, when the project names it. */
+  readonly speaker?: string
 }
 
 /** A subtitle line placed on the edited timeline. A line that crosses an edit comes as several pieces. */
@@ -70,6 +76,43 @@ export interface CutSegment {
   readonly episodeFromMs: number
   readonly startMs: number
   readonly ms: number
+  readonly volume: number
+  /** Picture effects that keep the length of the segment; none when absent. */
+  readonly effects?: readonly EffectKind[]
+  /** Playback speed; the stretch of the file is `ms * rate` long. Normal speed when absent. */
+  readonly rate?: number
+}
+
+/** Text drawn on the picture besides the subtitle lines, on the closed timeline: the watermark, later titles. */
+export interface OnScreenText {
+  readonly id: string
+  readonly kind: 'watermark'
+  readonly text: string
+  readonly startMs: number
+  /** Where it stops; to the end of the episode when absent. */
+  readonly endMs?: number
+  /** Where its bottom right corner sits, as fractions of the picture's width and height. */
+  readonly x: number
+  readonly y: number
+  /** Font size on a 1080-pixel short edge. */
+  readonly size: number
+}
+
+/** The AI-content mark every episode starts with: the text, place and size of the delivery standard. */
+export const DEFAULT_WATERMARK: OnScreenText = { id: 'watermark', kind: 'watermark', text: '内容由AI生成', startMs: 0, x: 1025 / 1080, y: 1810 / 1920, size: 44 }
+
+/** Music or a sound effect laid under the picture, on the closed timeline. */
+export interface CutSound {
+  readonly id: string
+  readonly kind: 'bgm' | 'sfx'
+  /** The audio file in the project. */
+  readonly src: string
+  /** The name of the track or the sound, as the library gives it. */
+  readonly name: string
+  readonly startMs: number
+  readonly ms: number
+  /** Where in the file it starts. */
+  readonly srcInMs: number
   readonly volume: number
 }
 
@@ -98,7 +141,14 @@ export interface CutState {
   /** The same lines placed on the edited timeline, ready to burn or to write into a draft. */
   readonly timelineCues: readonly PlacedCue[]
   readonly totalMs: number
+  /** Music and sound effects; none when absent. */
+  readonly sounds?: readonly CutSound[]
+  /** Text on the picture besides the subtitle lines. A cut without it shows the default watermark when `watermark` is true. */
+  readonly texts?: readonly OnScreenText[]
 }
+
+/** The track of the music and the track of the sound effects. */
+export const SOUND_TRACKS = { bgm: 'A3', sfx: 'A2' } as const
 
 const toMs = (frames: number, fps: number): number => Math.round(frames * 1000 / fps)
 
@@ -212,7 +262,10 @@ export function playedOf(state: StateLike): PlayedSegment[] {
   return items.map((item) => {
     const into = (state.transitions ?? []).find(transition => transition.incomingItemId === item.id && transition.enabled !== false)
     const ms = toMs(item.durationInFrames, state.fps)
-    const played: PlayedSegment = { id: item.id, fromMs: toMs(item.startFrame, state.fps), ms, src: item.src ?? '', srcFromMs: toMs(item.srcInFrame ?? 0, state.fps) }
+    const rate = rateOf(item)
+    const effects = effectsOf(item.props)
+    const played: PlayedSegment = { id: item.id, fromMs: toMs(item.startFrame, state.fps), ms, src: item.src ?? '', srcFromMs: toMs(item.srcInFrame ?? 0, state.fps),
+      ...(rate === 1 ? {} : { rate }), ...(effects.length === 0 ? {} : { effects }) }
     if (into === undefined) return played
     const look = xfadeFor(into.type, into.direction)
     return { ...played, transition: { xfade: look.name, ms: Math.min(toMs(into.durationInFrames, state.fps), ms) } }
@@ -234,11 +287,12 @@ export function placeCues(cues: readonly Cue[], state: StateLike): PlacedCue[] {
       const span = spans[index]
       if (span === undefined) continue
       const from = episodeFromMs(item, state.fps)
+      const rate = rateOf(item)
       const start = Math.max(cue.startMs, from)
-      const end = Math.min(cue.endMs, from + span.ms)
+      const end = Math.min(cue.endMs, from + span.ms * rate)
       if (end - start < 1) continue
-      const at = span.startMs - from
-      placed.push({ cue: cue.id, startMs: start + at, endMs: end + at, text: cue.text })
+      // A clip played faster or slower shows its stretch of the episode in less or more time.
+      placed.push({ cue: cue.id, startMs: span.startMs + Math.round((start - from) / rate), endMs: span.startMs + Math.round((end - from) / rate), text: cue.text })
     }
   }
   return placed.toSorted((left, right) => left.startMs - right.startMs)
@@ -264,22 +318,27 @@ export function closedSpans(state: StateLike): { readonly startMs: number; reado
  * @param episode - The episode number.
  * @param state - The timeline state.
  * @param cues - The subtitle lines, on the episode clock.
- * @param options - `watermark` is on unless told otherwise.
+ * @param options - `texts`, the text on the picture (the watermark among it); without it the default watermark is on unless
+ *   `watermark` says otherwise.
  * @returns What the export and the 剪映 draft read.
  */
-export function cutOf(episode: number, state: StateLike, cues: readonly Cue[], options: { watermark?: boolean } = {}): CutState {
+export function cutOf(episode: number, state: StateLike, cues: readonly Cue[], options: { watermark?: boolean; texts?: readonly OnScreenText[] } = {}): CutState {
   const items = pictureItems(state)
   const spans = closedSpans(state)
-  const volumeOf = (item: ItemLike): number => state.items.find(other => other.track === 'A1' && other.startFrame === item.startFrame)?.volume ?? 1
+  // A cut made before the sound had no track of its own keeps the volume on the audio clip beside the picture.
+  const volumeOf = (item: ItemLike): number => state.items.find(other => other.track === 'A1' && other.startFrame === item.startFrame)?.volume ?? item.volume ?? 1
   const segments: CutSegment[] = items.map((item, index) => {
     const span = spans[index] ?? { startMs: 0, ms: toMs(item.durationInFrames, state.fps) }
     const srcInMs = toMs(item.srcInFrame ?? 0, state.fps)
-    // The stretch of the file is as long as the clip on the timeline, so the two never disagree by a millisecond of rounding.
+    const rate = rateOf(item)
+    const effects = effectsOf(item.props)
+    // At normal speed the stretch of the file is as long as the clip on the timeline, so the two never disagree by a millisecond of rounding.
     return {
-      id: item.id, segment: segmentOfClip(item), src: item.src ?? '', srcInMs, srcOutMs: srcInMs + span.ms, episodeFromMs: episodeFromMs(item, state.fps),
-      startMs: span.startMs, ms: span.ms, volume: volumeOf(item),
+      id: item.id, segment: segmentOfClip(item), src: item.src ?? '', srcInMs, srcOutMs: srcInMs + Math.round(span.ms * rate), episodeFromMs: episodeFromMs(item, state.fps),
+      startMs: span.startMs, ms: span.ms, volume: volumeOf(item), ...(effects.length === 0 ? {} : { effects }), ...(rate === 1 ? {} : { rate }),
     }
   })
+  const sounds = soundsOf(state)
   const transitions: CutTransition[] = (state.transitions ?? []).filter(transition => transition.enabled !== false).flatMap((transition) => {
     if (!items.some(item => item.id === transition.incomingItemId) || !items.some(item => item.id === transition.outgoingItemId)) return []
     const direction = transition.direction ?? 'left'
@@ -288,9 +347,37 @@ export function cutOf(episode: number, state: StateLike, cues: readonly Cue[], o
   })
   const last = segments.at(-1)
   return {
-    version: 1, episode, fps: state.fps, watermark: options.watermark ?? true, segments, transitions, cues,
+    version: 1, episode, fps: state.fps, watermark: options.texts === undefined ? options.watermark ?? true : options.texts.some(text => text.kind === 'watermark'),
+    segments, transitions, cues, ...(options.texts === undefined ? {} : { texts: options.texts }),
     timelineCues: placeCues(cues, state), totalMs: last === undefined ? 0 : last.startMs + last.ms,
+    ...(sounds.length === 0 ? {} : { sounds }),
   }
+}
+
+/**
+ * The playback speed of a clip.
+ * @param item - A clip.
+ * @returns Its rate, 1 when not set.
+ */
+export function rateOf(item: Pick<ItemLike, 'playbackRate'>): number {
+  const rate = item.playbackRate
+  return typeof rate === 'number' && Number.isFinite(rate) && rate > 0 ? rate : 1
+}
+
+/**
+ * The music and sound effects on their tracks, in time order.
+ * @param state - The timeline state.
+ * @returns One entry per clip on the music or the sound-effect track.
+ */
+export function soundsOf(state: StateLike): CutSound[] {
+  const kindOf = (track: string): CutSound['kind'] | undefined => (track === SOUND_TRACKS.bgm ? 'bgm' : track === SOUND_TRACKS.sfx ? 'sfx' : undefined)
+  return state.items.flatMap((item): CutSound[] => {
+    const kind = kindOf(item.track)
+    if (kind === undefined || item.kind !== 'audio' || item.src === undefined) return []
+    const name = item.props?.['name']
+    return [{ id: item.id, kind, src: item.src, name: typeof name === 'string' ? name : item.src.split('/').pop() ?? item.src,
+      startMs: toMs(item.startFrame, state.fps), ms: toMs(item.durationInFrames, state.fps), srcInMs: toMs(item.srcInFrame ?? 0, state.fps), volume: item.volume ?? 1 }]
+  }).toSorted((left, right) => left.startMs - right.startMs || left.id.localeCompare(right.id))
 }
 
 /** What the card does with the cut it is showing when it changes: start from it, leave the host alone, or save it. */
@@ -317,4 +404,36 @@ export function saveStep(savedKey: string | undefined, key: string): SaveStep {
  */
 export function keyOfCut(cut: CutState): string {
   return JSON.stringify(cut)
+}
+
+/**
+ * Where a time of the cut (the picture clips joined without gaps, as the export plays them) lies on the timeline as it is drawn.
+ * @param state - The timeline state.
+ * @param closedMs - A time on the cut's clock.
+ * @returns The same moment on the timeline; past the last clip, after its end.
+ */
+export function timelineMsOf(state: StateLike, closedMs: number): number {
+  const items = pictureItems(state)
+  const spans = closedSpans(state)
+  for (const [index, span] of spans.entries()) {
+    const item = items[index]
+    if (item !== undefined && closedMs < span.startMs + span.ms) return toMs(item.startFrame, state.fps) + Math.max(0, closedMs - span.startMs)
+  }
+  const last = items.at(-1), span = spans.at(-1)
+  return last === undefined || span === undefined ? closedMs : toMs(last.startFrame, state.fps) + closedMs - span.startMs
+}
+
+/**
+ * The stretches of the picture track no clip covers, before and between the clips, in frames.
+ * @param state - The timeline state.
+ * @returns Each gap's first frame and the frame after it.
+ */
+export function gapsOf(state: StateLike): { from: number; to: number }[] {
+  const gaps: { from: number; to: number }[] = []
+  let end = 0
+  for (const item of pictureItems(state)) {
+    if (item.startFrame - end >= 1) gaps.push({ from: end, to: item.startFrame })
+    end = Math.max(end, item.startFrame + item.durationInFrames)
+  }
+  return gaps
 }

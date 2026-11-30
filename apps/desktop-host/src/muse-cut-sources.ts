@@ -8,6 +8,7 @@ import { extname, isAbsolute, join, relative } from 'node:path'
 import { DEFAULT_DELIVERY } from '@deepseek-ai/dsh-tool-episode-render/delivery'
 import type { Delivery } from './muse-cut-export.ts'
 import { readProjectFile } from './muse-cut-files.ts'
+import { AUDIO_TYPES } from './muse-cut-sounds.ts'
 import type { CutState } from './muse-cut-state.ts'
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -52,5 +53,14 @@ export async function withProjectSources(project: string, cut: CutState): Promis
     if (!(await stat(file)).isFile() || !VIDEO_EXTENSIONS.has(extname(file).toLowerCase())) throw new Error(`${source} is not an mp4 file`)
     real.set(source, file)
   }
-  return { ...cut, segments: cut.segments.map(segment => ({ ...segment, src: real.get(segment.src) ?? segment.src })) }
+  const sounds = await Promise.all((cut.sounds ?? []).map(async (sound) => {
+    if (!isAbsolute(sound.src)) throw new Error(`${sound.src} is not an absolute path of a sound of the project`)
+    const file = await realpath(sound.src).catch(() => { throw new Error(`${sound.src} was not found`) })
+    const inside = relative(join(project, 'media', 'sounds'), file)
+    if (inside.startsWith('..') || isAbsolute(inside)) throw new Error(`${sound.src} is not one of the project's sounds (media/sounds)`)
+    if (!(await stat(file)).isFile() || !Object.hasOwn(AUDIO_TYPES, extname(file).toLowerCase())) throw new Error(`${sound.src} is not an audio file`)
+    return { ...sound, src: file }
+  }))
+  const segments = cut.segments.map(segment => ({ ...segment, src: real.get(segment.src) ?? segment.src }))
+  return { ...cut, segments, ...sounds.length === 0 ? {} : { sounds } }
 }

@@ -12,7 +12,7 @@ import {pathToFileURL} from 'node:url';
 import {realpathSync,readFileSync} from 'node:fs';
 import {createHash,randomBytes} from 'node:crypto';
 import {loadConfig} from './config.mjs';
-import {createGatewayReader} from './gateway.mjs';
+import {createGatewayReader,cookieValue} from './gateway.mjs';
 import {loadPrices} from './prices.mjs';
 import {openRecords,exportedAt} from './records.mjs';
 import {layout,messagePage,recordsBody,escape} from './html.mjs';
@@ -92,6 +92,8 @@ const downloadFile=(root,requested)=>{
  return {name,type,page:name==='index.html'};
 };
 const status=(code,http)=>Object.assign(Error(code),{status:http});
+/** Session cookie that keeps a webview on the embedded pages (嵌入版). */
+const EMBED_COOKIE='muse_console_embed';
 /** Schemas of the state database. */
 export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema,assetCardsSchema];
 
@@ -161,7 +163,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  let overview={at:0,value:null},station={at:0,value:null};
  const send=(res,code,body,type='text/html; charset=utf-8',extra={})=>{res.writeHead(code,{...HEADERS,'content-type':type,...extra});res.end(body);};
  const redirect=(res,location)=>{res.writeHead(303,{...HEADERS,location});res.end();};
- const page=(res,ctx,{active,title,body,code=200})=>send(res,code,layout({banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION}));
+ const page=(res,ctx,{active,title,body,code=200})=>send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION}));
  // A page's live regions alone (`part=a,b`), cut from the body its own renderer makes, so page and fragment never differ.
  // Viewers of one scope asking the same address within a few seconds share one rendering.
  const fragments=createFragmentCache({now});
@@ -418,7 +420,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // sidebar, and every other page is unaffected. Returns whether the error was that.
  function stationDown(res,ctx,error){
   if(error?.name!=='SourceError'||!['unreachable','timeout','unavailable'].includes(error.code))return false;
-  send(res,503,layout({banner:bannerOf(ctx),active:'data',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'数据榜',body:stationDownBody(),css:CSS,logo:base+'/assets/muse-logo.png'}),undefined,{'retry-after':'30'});
+  send(res,503,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'data',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'数据榜',body:stationDownBody(),css:CSS,logo:base+'/assets/muse-logo.png'}),undefined,{'retry-after':'30'});
   return true;
  }
 
@@ -434,7 +436,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
  const costWord=ctx=>manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费';
  // Pictures come from the storage host the gateway signs for, so these pages allow https images.
- const picturePage=(res,ctx,{active,title,body,live=false})=>send(res,200,layout({banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',...live?{script:base+'/assets/live.js?v='+LIVE_VERSION}:{}}),undefined,
+ const picturePage=(res,ctx,{active,title,body,live=false})=>send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',...live?{script:base+'/assets/live.js?v='+LIVE_VERSION}:{}}),undefined,
   {'content-security-policy':HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:")});
 
  // ---- 额度 ----
@@ -445,7 +447,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const body=data.view==='lead'?leadQuotaBody({base,csrf,...data,personHref,notice,values,bar})
    :adminQuotaBody({base,csrf,...data,open,href,bar,stopListAgeMs:fileAge(config.stopListFile,ctx.now)?.ageMs??null,nameOf:ctx.names.nameOf,personHref,notice})
     +(data.ownGroup?leadQuotaBody({base,csrf,...data.ownGroup,personHref,notice:null,values,section:true}):'');
-  send(res,code,layout({banner:bannerOf(ctx),active:'quota',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'额度',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
+  send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'quota',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'额度',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
  }
  // A lead shares out their group's amount: every changed share is saved, or none when they pass the group's amount.
  async function membersPost(req,res,ctx){
@@ -528,7 +530,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups,scripts:true},me:ctx.me.id,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
    quota:st.view==='people'?quotasForPeople(ctx,monthQuotas):new Map(),candidates:st.view==='candidates'?candidatesOf(state,{day:/^\d{4}-\d{2}-\d{2}$/.test(params.get('day')??'')?params.get('day'):undefined}):null,
    mayBuild:manages(ctx.scope),building:candidateBuild!==null,segments,costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form});
-  send(res,code,layout({banner:bannerOf(ctx),active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
+  send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
  }
  // Where a task form goes back to: a task table address of this console, else the table itself.
  const tasksBack=value=>{const text=String(value??'');return (text===base+'/tasks'||text.startsWith(base+'/tasks?')||text.startsWith(base+'/tasks#'))&&!/[\s\\]/.test(text)?text:base+'/tasks';};
@@ -649,7 +651,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const more=part.next;
   const canEdit=canEditScript(ctx,found),claim=found.script.claim,mine=claim?.account===ctx.me.id,archived=found.script.archived;
   const mayRelease=!!claim&&(mine||manages(ctx.scope)||claim.account&&!!ctx.leads.get(ctx.me.id)?.has(claim.account));
-  send(res,code,layout({banner:bannerOf(ctx),active:'scripts',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:found.script.title,css:CSS,logo:base+'/assets/muse-logo.png',
+  send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'scripts',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:found.script.title,css:CSS,logo:base+'/assets/muse-logo.png',
    body:scriptBody({base,script:found.script,versions:found.versions,related:found.related,children:found.children,lineage:found.lineage,version:part.version,episodes:part.episodes,from,next:more,
     canEdit,csrf:formToken(secret,ctx.viewer.session),edit:canEdit&&part.version===found.script.current_version?edit:null,draft,notice,
     claim:claimShown(ctx,claim),mayClaim:!claim&&!archived,archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
@@ -807,6 +809,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    const viewer=await gateway.viewer(req.headers.cookie);
    if(viewer.state==='anonymous'){send(res,401,messagePage({title:'请先登录',text:'用飞书登录主站后再打开管理台。',href:config.loginPath,label:'去登录'}));return;}
    const ctx=contextOf(viewer,deps),params=url.searchParams;
+   // 嵌入版 (Muse's page cards open console pages in a webview): `?embed=card` drops the sidebar and keeps doing so for
+   // every later page of that browser session through a session cookie on the console's path, so links, forms and the
+   // redirects after a post stay embedded without carrying the parameter; `?embed=off` ends it.
+   const embedAsked=params.get('embed');
+   ctx.embed=embedAsked==='card'||embedAsked!=='off'&&cookieValue(req.headers.cookie,EMBED_COOKIE)==='card';
+   if(embedAsked==='card'||embedAsked==='off')res.setHeader('set-cookie',`${EMBED_COOKIE}=${embedAsked==='card'?'card':''}; Path=${base}; SameSite=Lax; HttpOnly${config.publicOrigin.startsWith('https:')?'; Secure':''}${embedAsked==='off'?'; Max-Age=0':''}`);
    if(req.method==='POST'){await handlePost(req,res,ctx,path);return;}
    // The push stream (an EventSource asks for text/event-stream) or, for a page that cannot hold one, what changed since `since`.
    if(path==='/live'){

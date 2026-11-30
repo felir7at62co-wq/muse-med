@@ -26,6 +26,7 @@ export interface MountedCard {
  * @returns A handle to change the episodes and the setting, and to remove the card.
  */
 export function mount(element: HTMLElement, options: { episodes: readonly EpisodeData[]; host: CardHost; setting?: CardSetting }): MountedCard {
+  // OpenChatCut's timeline and menus take their colours from its skin, which follows the page's light or dark scheme.
   initSkins()
   const dark = matchMedia('(prefers-color-scheme: dark)')
   const skin = (): void => { applySkin(dark.matches ? 'graphite' : 'latte') }

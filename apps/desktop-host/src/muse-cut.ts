@@ -34,7 +34,9 @@ import { addVersion, cutDirectory, cutFilePath, listEpisodes, projectIn, SEGMENT
 import { filmstripOf, probeVideo, waveformOf, type PreviewTools } from './muse-cut-preview.ts'
 import { inPrivateFolder, isInside, moveIntoProject, projectFingerprint } from './muse-cut-files.ts'
 import { runMedia, type RunBounds } from './muse-cut-run.ts'
+import { serveSound, SoundLibrary, type SoundKind } from './muse-cut-sounds.ts'
 import { CutConflict, cutFrom, loadCut, saveCut, setCutAside, type CutState } from './muse-cut-state.ts'
+import { draftTextNotes } from './muse-cut-jianying.ts'
 
 /** Deployment-owned media tools, fonts and the folder of the built card. */
 export interface Config {
@@ -68,6 +70,10 @@ export interface Config {
   readonly previewTimeoutMs?: number
   /** The settings of `jianying_draft`, with which the card's 导出剪映草稿 builds a draft; without them the card offers no draft. */
   readonly draft?: jianyingDraft.Config | undefined
+  /** Address of the music library's `catalog.json`; without it the card offers no music to pick. */
+  readonly musicCatalogUrl?: string
+  /** Address of the sound-effect library's `catalog.json`; without it the card offers no sound effects to pick. */
+  readonly effectsCatalogUrl?: string
 }
 
 const timeout = (): z<number> => z.number().step(1).min(1000).max(24 * 60 * 60 * 1000)
@@ -78,6 +84,7 @@ export const Config: z<Config> = z.object({
   subtitleFontFamily: z.string().min(1).max(128), watermarkFontFamily: z.string().min(1).max(128), cardDirectory: z.string().min(1),
   stagingDirectory: z.string().min(1), exportTimeoutMs: timeout(), joinTimeoutMs: timeout(), previewTimeoutMs: timeout(),
   draft: z.union([z.const(undefined), jianyingDraft.Config]),
+  musicCatalogUrl: z.string().pattern(/^https:\/\//u), effectsCatalogUrl: z.string().pattern(/^https:\/\//u),
 })
 
 /** Every setting of the plugin, with what was not given filled in. */
@@ -92,6 +99,8 @@ export interface Settings {
   readonly exportTimeoutMs: number
   readonly joinTimeoutMs: number
   readonly previewTimeoutMs: number
+  /** The catalog address of each library the card offers. */
+  readonly catalogs: Readonly<Partial<Record<SoundKind, string>>>
 }
 
 /**
@@ -111,6 +120,10 @@ export function resolveSettings(config: Config): Settings {
     exportTimeoutMs: config.exportTimeoutMs ?? 30 * 60 * 1000,
     joinTimeoutMs: config.joinTimeoutMs ?? 10 * 60 * 1000,
     previewTimeoutMs: config.previewTimeoutMs ?? 2 * 60 * 1000,
+    catalogs: {
+      ...config.musicCatalogUrl === undefined ? {} : { bgm: config.musicCatalogUrl },
+      ...config.effectsCatalogUrl === undefined ? {} : { sfx: config.effectsCatalogUrl },
+    },
   }
 }
 
@@ -201,6 +214,14 @@ interface OpenBody {
   readonly project?: string
   readonly path?: unknown
   readonly action?: unknown
+}
+
+/** What the card sends to put a library entry into the project. */
+interface SoundBody {
+  readonly sessionId?: string
+  readonly project?: string
+  readonly kind?: unknown
+  readonly id?: unknown
 }
 
 /** What the card sends to save or export a cut. */
@@ -342,6 +363,7 @@ export function draftResultOf(result: Awaited<ReturnType<typeof jianyingDraft.ge
  */
 export function registerCard(scope: CardScope, config: Config): void {
   const settings = resolveSettings(config)
+  const library = new SoundLibrary(settings.catalogs)
   // Everything that runs ffmpeg stops when the plugin goes away, and the disposer waits until every process has exited.
   const stopped = new AbortController()
   const working = new Set<Promise<unknown>>()
@@ -490,7 +512,9 @@ export function registerCard(scope: CardScope, config: Config): void {
       cut: filterCut(episode.cut), versions: episode.versions, ...episode.problem === undefined ? {} : { problem: episode.problem },
       ...episode.stale === undefined ? {} : { stale: episode.stale },
     }))
-    const can = { desktop: { open: desktop.open, fileManager: desktop.fileManager }, draft: scope.makeDraft !== undefined }
+    const can = {
+      desktop: { open: desktop.open, fileManager: desktop.fileManager }, draft: scope.makeDraft !== undefined, library: library.kinds(),
+    }
     return json({ project, ...can, episodes })
   })
 
@@ -519,6 +543,36 @@ export function registerCard(scope: CardScope, config: Config): void {
       } catch (error) { return refuse(500, messageOf(error)) }
     })
   }
+
+  const kindOf = (value: unknown): SoundKind | undefined => (value === 'bgm' || value === 'sfx' ? value : undefined)
+  route('/api/muse-cut/library', ['GET'], async (request) => {
+    const url = new URL(request.url)
+    const project = await projectOfRequest(url.searchParams.get('sessionId'), url.searchParams.get('project'), request.signal)
+    if (project instanceof Response) return project
+    const kind = kindOf(url.searchParams.get('kind'))
+    if (kind === undefined) return refuse(400, 'kind must be bgm or sfx')
+    try {
+      return json({ kind, entries: await library.list(kind, AbortSignal.any([request.signal, stopped.signal])) })
+    } catch (error) { return refuse(502, messageOf(error)) }
+  })
+
+  route('/api/muse-cut/fetch-sound', ['POST'], async (request) => {
+    const body = await request.json().catch(() => undefined) as SoundBody | undefined
+    const project = await projectOfRequest(body?.sessionId ?? null, body?.project ?? null, request.signal)
+    if (project instanceof Response) return project
+    const kind = kindOf(body?.kind)
+    if (kind === undefined || typeof body?.id !== 'string' || body.id === '') return refuse(400, 'kind and id required')
+    try {
+      return json(await owned(library.fetchInto(project, kind, body.id, AbortSignal.any([request.signal, stopped.signal]))))
+    } catch (error) { return refuse(502, messageOf(error)) }
+  })
+
+  route('/api/muse-cut/sound', ['GET'], async (request) => {
+    const url = new URL(request.url)
+    const project = await projectOfRequest(url.searchParams.get('sessionId'), url.searchParams.get('project'), request.signal)
+    if (project instanceof Response) return project
+    return await serveSound(project, url.searchParams.get('path'), request.headers.get('range'))
+  })
 
   route('/api/muse-cut/save', ['POST'], async (request) => {
     const body = await request.json().catch(() => undefined) as SaveBody | undefined
@@ -584,7 +638,8 @@ export function registerCard(scope: CardScope, config: Config): void {
         return json({ error: DRAFT_ROOT_GONE, needsDraftsRoot: true, revision: saved.revision }, 409)
       }
       const signal = AbortSignal.any([request.signal, stopped.signal])
-      return json({ ...await make({ project, cut: saved, draftsDir }, signal), revision: saved.revision })
+      const made = await make({ project, cut: saved, draftsDir }, signal)
+      return json({ ...made, notes: [...made.notes, ...draftTextNotes(saved)], revision: saved.revision })
     } catch (error) {
       if (error instanceof CutConflict) return conflictOf(error)
       return refuse(500, messageOf(error))

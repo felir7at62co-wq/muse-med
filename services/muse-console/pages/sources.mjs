@@ -37,7 +37,7 @@ const FEEDBACK_CSS=`.fi{flex-direction:row;align-items:center;gap:10px}.fi .two{
 .msk,.fi .l .msk{display:inline-flex;color:var(--amber)}.msk svg{width:13px;height:13px}
 .fa{display:flex;gap:8px;flex-wrap:wrap}.fa a{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:6px 10px;border-radius:10px;background:var(--hover);color:var(--ink);text-decoration:none;font-size:12px}
 .fa a span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fa img{display:block;width:120px;height:80px;object-fit:cover;border-radius:8px}.fa a.pic{padding:4px;flex-direction:column;align-items:stretch}
-.fbx{display:flex;flex-direction:column;gap:16px;height:calc(100dvh - 62px);min-height:560px}.fbx>.split{flex:1;min-height:0;grid-template-rows:minmax(0,1fr);align-items:stretch}
+.fbx{display:flex;flex-direction:column;gap:16px;height:calc(100dvh - 62px);min-height:560px}.embed .fbx{height:calc(100dvh - 38px);min-height:420px}.fbx>.split{flex:1;min-height:0;grid-template-rows:minmax(0,1fr);align-items:stretch}
 .fbx .fbl,.fbx .fd{min-height:0;height:100%;overflow:auto;scrollbar-width:thin}.fbx .chart{padding:10px 18px 8px}.fbx .wk{height:64px}
 .cmp{flex:none;padding:10px 10px 10px 14px;display:flex;flex-direction:column;gap:8px;border-radius:18px;box-shadow:0 8px 28px rgba(0,0,0,.08),0 0 0 .5px var(--line)}
 .cmp.drag{box-shadow:0 0 0 2px var(--accent)}

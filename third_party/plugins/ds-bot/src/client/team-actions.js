@@ -150,7 +150,7 @@ export function teamActions({ call, after, partFor, roster, ui, live, cards, hel
     },
     closePanel: () => { ui.set(state => (state.details ? { ...state, details: null, view: 'details', renaming: false, tab: null, side: null } : state)) },
     // `plain` puts the text in as written (a prepared request) instead of as a quote.
-    quote: (sessionId, text, { plain = false } = {}) => ui.set(state => ({ ...state, quote: { sessionId, text, plain, token: Date.now() } })),
+    quote: (sessionId, text, { plain = false, summary } = {}) => ui.set(state => ({ ...state, quote: { sessionId, text, plain, ...(summary === undefined ? {} : { summary }), token: Date.now() } })),
     // A long paste becomes a card; its text stays here until it goes back into the box.
     addPaste: (sessionId, text, name) => {
       pastes += 1

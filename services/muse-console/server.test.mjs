@@ -296,6 +296,27 @@ test('the company root never makes everyone colleagues, and a sub-department see
  assert.equal(sees.e,undefined,'someone only under the root shares no department');
 });
 
+test('嵌入版: ?embed=card drops the sidebar and keeps doing so through a session cookie until ?embed=off',async()=>{
+ const app=await serve();
+ try{
+  const normal=await (await app.get('own','/console/tasks')).text();
+  assert.match(normal,/<nav class="side"/);assert.match(normal,/<body><div class="app">/);
+  const first=await app.get('own','/console/tasks?embed=card');
+  const cookie=first.headers.get('set-cookie');
+  assert.match(cookie,/^muse_console_embed=card; Path=\/console; SameSite=Lax; HttpOnly/);
+  const embedded=await first.text();
+  assert.doesNotMatch(embedded,/<nav class="side"/,'no sidebar');
+  assert.match(embedded,/<body class="embed"><div class="app">\s*<main class="main">/);
+  assert.match(embedded,/<h1>任务表<\/h1>/,'the page keeps its own title bar');
+  // Later pages of the same webview carry only the cookie, and stay embedded.
+  const later=await (await app.get(null,'/console/feedback',{headers:{cookie:`__Host-muse=own; ${cookie.split(';')[0]}`}})).text();
+  assert.match(later,/<body class="embed">/);
+  const off=await app.get(null,'/console/feedback?embed=off',{headers:{cookie:`__Host-muse=own; ${cookie.split(';')[0]}`}});
+  assert.match(off.headers.get('set-cookie'),/^muse_console_embed=; Path=\/console;.*Max-Age=0/);
+  assert.match(await off.text(),/<nav class="side"/);
+ }finally{await app.close();}
+});
+
 test('the 候选 view lists the day\'s candidates by line; a lead starts one into a task row once; only managers rebuild',async()=>{
  const app=await serve();
  try{

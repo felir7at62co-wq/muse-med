@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { theme, themeAlpha } from '../../theme';
 import {
   TRANSITION_LABELS, captionsOnTrack, selectedIdsOf, trackAlias, trackKind,
@@ -54,6 +55,7 @@ export function Timeline(props: TimelineProps) {
     clearHoverPreview, updateHoverPreview, startSeekGesture, updateSeekGesture, finishSeekGesture,
     markers, zoneIn, zoneOut, editing, editMarker, setEditMarker, pinnedItemIds,
   } = useTimelineController(props);
+  const museLanes = props.museLanes ?? [];
 
   return (
     <section
@@ -143,7 +145,8 @@ The playhead line/triangle is pointerEvents:none, click it to click the ruler - 
             const customName = config.name || undefined;
             const deletePlan = trackDeletePlan(state, trackId);
             return (
-              <div key={trackId} className="cc-track-row" style={{ height: rowHeightOf(trackId), background: isDropTarget ? `color-mix(in srgb, ${theme.success} 15%, ${theme.bg})` : undefined }}>
+              <Fragment key={trackId}>
+              <div className="cc-track-row" data-track={trackId} style={{ height: rowHeightOf(trackId), background: isDropTarget ? `color-mix(in srgb, ${theme.success} 15%, ${theme.bg})` : undefined }}>
                 <TrackHead
                   trackId={trackId} kind={meta.kind} trackName={titleName} customName={customName} config={headConfig}
                   deleteBlockedReason={deletePlan.blockedReason}
@@ -239,7 +242,19 @@ The playhead line/triangle is pointerEvents:none, click it to click the ruler - 
                     setTrackMenu(menu);
                   }} scrollRef={scrollRef}
                 />}
+                {props.museTrackOverlay === undefined ? null : (
+                  <div className="cc-muse-overlay" style={{ position: 'absolute', left: HEADER_W, top: 0, bottom: 0, right: 0, pointerEvents: 'none' }}>
+                    {props.museTrackOverlay(trackId, px)}
+                  </div>
+                )}
               </div>
+              {museLanes.filter((lane) => lane.after === trackId).map((lane) => (
+                <div key={lane.key} className="cc-track-row cc-muse-lane" data-lane={lane.key} style={{ height: lane.height, position: 'relative' }}>
+                  <div className="cc-muse-lane-head" style={{ width: HEADER_W, flexShrink: 0 }}>{lane.head}</div>
+                  <div style={{ position: 'absolute', left: HEADER_W, top: 0, bottom: 0, right: 0 }}>{lane.render(px)}</div>
+                </div>
+              ))}
+              </Fragment>
             );
           })}
 

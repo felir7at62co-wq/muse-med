@@ -79,12 +79,12 @@ async function workspace() {
   return { root, project, card }
 }
 
-it('registers the card, export and version tools and the nine routes', async () => {
+it('registers the card, export and version tools and the twelve routes', async () => {
   const { tools, routes } = await mounted({}, undefined)
   expect([...tools.keys()]).toEqual(['muse_cut_card', 'muse_cut_export', 'muse_cut_version'])
   expect([...routes.keys()]).toEqual([
-    '/api/muse-cut/asset', '/api/muse-cut/episodes', '/api/muse-cut/filmstrip', '/api/muse-cut/waveform', '/api/muse-cut/save', '/api/muse-cut/reset',
-    '/api/muse-cut/export', '/api/muse-cut/draft', '/api/muse-cut/open',
+    '/api/muse-cut/asset', '/api/muse-cut/episodes', '/api/muse-cut/filmstrip', '/api/muse-cut/waveform', '/api/muse-cut/library', '/api/muse-cut/fetch-sound',
+    '/api/muse-cut/sound', '/api/muse-cut/save', '/api/muse-cut/reset', '/api/muse-cut/export', '/api/muse-cut/draft', '/api/muse-cut/open',
   ])
 })
 
@@ -234,7 +234,7 @@ it('answers only for a session whose workspace holds the project', async () => {
   expect((await episodes(get(`/api/muse-cut/episodes?sessionId=S1&project=${encodeURIComponent(join(project, 'editing', 'none'))}`))).status).toBe(403)
   const ok = await episodes(get(`/api/muse-cut/episodes?sessionId=S1&project=${encodeURIComponent('drama')}`))
   expect(ok.status).toBe(200)
-  const noDesktop = { desktop: { open: false, fileManager: null }, draft: false }
+  const noDesktop = { desktop: { open: false, fileManager: null }, draft: false, library: [] }
   expect(await ok.json()).toEqual({ project: await realpath(project), ...noDesktop, episodes: [] })
   const link = join(root, 'link')
   await symlink(tmpdir(), link)

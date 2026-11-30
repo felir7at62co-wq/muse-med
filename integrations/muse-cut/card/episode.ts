@@ -8,6 +8,9 @@
  */
 import { segmentsOf } from './segments.ts'
 import type { Segment, Shot } from './segments.ts'
+import { DEFAULT_WATERMARK } from './cut.ts'
+import type { OnScreenText } from './cut.ts'
+import { isEffectKind } from './effects.ts'
 import { isTransitionKind } from './transitions.ts'
 import type { Direction, TransitionKind } from './transitions.ts'
 
@@ -27,9 +30,14 @@ export interface SavedCut {
     readonly episodeFromMs: number; readonly startMs: number; readonly ms: number; readonly volume: number
     /** The segment of the production the clip comes from; a cut saved before it was kept names it by the clip's id. */
     readonly segment?: string
+    readonly effects?: readonly string[]
+    readonly rate?: number
   }[]
+  readonly sounds?: readonly { readonly id: string; readonly kind: 'bgm' | 'sfx'; readonly src: string; readonly name: string; readonly startMs: number; readonly ms: number; readonly srcInMs: number; readonly volume: number }[]
+  readonly texts?: readonly OnScreenText[]
+  readonly watermark?: boolean
   readonly transitions: readonly { readonly type: string; readonly ms: number; readonly direction: 'left' | 'right' | 'up' | 'down'; readonly from: string; readonly to: string }[]
-  readonly cues: readonly { readonly id: string; readonly startMs: number; readonly endMs: number; readonly text: string }[]
+  readonly cues: readonly { readonly id: string; readonly startMs: number; readonly endMs: number; readonly text: string; readonly speaker?: string }[]
   /** How many times the host saved this cut; a page's copy with a higher one was saved after the card last saw it. */
   readonly revision?: number
 }
@@ -55,7 +63,7 @@ export interface EpisodeData {
   /** Segments that are being regenerated, by segment id. */
   readonly busy?: readonly string[]
   /** The subtitle lines, on the clock of the finished episode. */
-  readonly cues?: readonly { readonly id: string; readonly startMs: number; readonly endMs: number; readonly text: string }[]
+  readonly cues?: readonly { readonly id: string; readonly startMs: number; readonly endMs: number; readonly text: string; readonly speaker?: string }[]
 }
 
 /** What the preview plays for one segment. */
@@ -68,6 +76,10 @@ export interface PlayedSegment {
   readonly srcFromMs: number
   /** The transition into this segment from the one before it, centred on the seam. */
   readonly transition?: { readonly xfade: string; readonly ms: number }
+  /** Playback speed; normal when absent. */
+  readonly rate?: number
+  /** Picture effects shown while the segment plays. */
+  readonly effects?: readonly string[]
 }
 
 /**
@@ -102,7 +114,8 @@ const frames = (ms: number): number => Math.max(1, Math.round(ms * FPS / 1000))
  * @returns The project document for the timeline's editor.
  */
 export function docOf(episode: EpisodeData): ProjectDocument {
-  if (episode.cut !== undefined && episode.cut.segments.length > 0) return docFromCut(episode, episode.cut)
+  const cues = [...(episode.cut?.cues ?? episode.cues ?? [])]
+  if (episode.cut !== undefined && episode.cut.segments.length > 0) return docFromCut(episode, episode.cut, cues)
   const played = playedSegments(episode)
   const total = played.reduce((sum, segment) => sum + segment.ms, 0)
   const sources = [...new Set(played.map(segment => segment.src))]
@@ -111,57 +124,64 @@ export function docOf(episode: EpisodeData): ProjectDocument {
     durationInFrames: frames(played.filter(segment => segment.src === src).reduce((end, segment) => Math.max(end, segment.srcFromMs + segment.ms), total)),
   }))
   let start = 0
-  const items = played.flatMap((segment, index): ProjectItem[] => {
+  const items = played.map((segment, index): ProjectItem => {
     const durationInFrames = frames(segment.ms)
-    const base = {
-      name: `${String(index + 1)}`, src: segment.src, sourceAssetId: `asset:${segment.src}`, srcInFrame: Math.round(segment.srcFromMs * FPS / 1000),
-      durationInFrames, startFrame: start, volume: 1, props: { epBaseMs: episode.versions?.[segment.id] === undefined ? 0 : segment.fromMs, segment: segment.id },
+    const item: ProjectItem = {
+      id: segment.id, track: 'V1', kind: 'video', name: `${String(index + 1)}`, src: segment.src, sourceAssetId: `asset:${segment.src}`,
+      srcInFrame: Math.round(segment.srcFromMs * FPS / 1000), durationInFrames, startFrame: start, volume: 1,
+      props: { epBaseMs: episode.versions?.[segment.id] === undefined ? 0 : segment.fromMs, segment: segment.id },
     }
     start += durationInFrames
-    return [{ ...base, id: segment.id, track: 'V1', kind: 'video' }, { ...base, id: `${segment.id}~a`, track: 'A1', kind: 'audio' }]
+    return item
   })
-  return {
-    version: 3, assets, mediaFolders: [], activeTimelineId: 'ep',
-    timelines: [{
-      id: 'ep', name: `第 ${String(episode.number)} 集`, order: 0, fps: FPS, width: 1080, height: 1920, items,
-      tracks: { V1: { kind: 'video' }, A1: { kind: 'audio' } }, trackOrder: ['V1', 'A1'], selectedId: null,
-    }],
-  }
-}
-
-function projectOf(episode: EpisodeData, items: ProjectItem[], assets: ProjectAsset[], transitions: ProjectTransition[]): ProjectDocument {
-  return {
-    version: 3, assets, mediaFolders: [], activeTimelineId: 'ep',
-    timelines: [{
-      id: 'ep', name: `第 ${String(episode.number)} 集`, order: 0, fps: FPS, width: 1080, height: 1920, items, transitions,
-      tracks: { V1: { kind: 'video' }, A1: { kind: 'audio' } }, trackOrder: ['V1', 'A1'], selectedId: null,
-    }],
-  }
+  return projectOf(episode, items, assets, [], cues)
 }
 
 /**
- * The timeline project of an episode as an earlier visit left it.
- * @param episode - The episode.
- * @param saved - The saved edit state.
- * @returns The project document: the clips in their saved order and lengths, with the transitions between them.
+ * The text on the picture an episode starts with: the saved cut's, or the default watermark (none when an older cut turned it off).
+ * @param cut - The saved cut, when there is one.
+ * @returns The texts.
  */
-function docFromCut(episode: EpisodeData, saved: SavedCut): ProjectDocument {
+export function textsOf(cut: SavedCut | undefined): OnScreenText[] {
+  if (cut?.texts !== undefined) return [...cut.texts]
+  return cut?.watermark === false ? [] : [DEFAULT_WATERMARK]
+}
+
+function projectOf(episode: EpisodeData, items: ProjectItem[], assets: ProjectAsset[], transitions: ProjectTransition[], cues: readonly CueLike[]): ProjectDocument {
+  return {
+    version: 3, assets, mediaFolders: [], activeTimelineId: 'ep', museCues: cues, museTexts: textsOf(episode.cut),
+    timelines: [{
+      id: 'ep', name: `第 ${String(episode.number)} 集`, order: 0, fps: FPS, width: 1080, height: 1920, items, transitions,
+      tracks: { V1: { kind: 'video' }, A2: { kind: 'audio' }, A3: { kind: 'audio' } }, trackOrder: ['V1', 'A2', 'A3'], selectedId: null,
+    }],
+  }
+}
+
+function docFromCut(episode: EpisodeData, saved: SavedCut, cues: readonly CueLike[]): ProjectDocument {
   const sources = [...new Set(saved.segments.map(segment => segment.src))]
   const assets = sources.map((src): ProjectAsset => ({
     id: `asset:${src}`, name: src.split('/').pop() ?? src, kind: 'video', src,
     durationInFrames: frames(saved.segments.filter(segment => segment.src === src).reduce((end, segment) => Math.max(end, segment.srcOutMs), 0)),
   }))
   let start = 0
-  const items = saved.segments.flatMap((segment, index): ProjectItem[] => {
+  const items: ProjectItem[] = saved.segments.map((segment, index) => {
     const durationInFrames = frames(segment.ms)
-    const base = {
-      name: `${String(index + 1)}`, src: segment.src, sourceAssetId: `asset:${segment.src}`, srcInFrame: Math.round(segment.srcInMs * FPS / 1000),
-      durationInFrames, startFrame: start, volume: segment.volume,
-      props: { epBaseMs: Math.max(0, segment.episodeFromMs - segment.srcInMs), segment: segment.segment ?? segment.id.replace(/~a$/u, '') },
+    const effects = (segment.effects ?? []).filter(isEffectKind)
+    const rate = typeof segment.rate === 'number' && segment.rate > 0 ? segment.rate : undefined
+    const item: ProjectItem = {
+      id: segment.id, track: 'V1', kind: 'video', name: `${String(index + 1)}`, src: segment.src, sourceAssetId: `asset:${segment.src}`,
+      srcInFrame: Math.round(segment.srcInMs * FPS / 1000), durationInFrames, startFrame: start, volume: segment.volume,
+      ...(rate === undefined ? {} : { playbackRate: rate }),
+      props: { epBaseMs: Math.max(0, segment.episodeFromMs - segment.srcInMs), segment: segment.segment ?? segment.id.replace(/~a$/u, ''), ...(effects.length === 0 ? {} : { effects }) },
     }
     start += durationInFrames
-    return [{ ...base, id: segment.id, track: 'V1', kind: 'video' }, { ...base, id: `${segment.id}~a`, track: 'A1', kind: 'audio' }]
+    return item
   })
+  const sounds = (saved.sounds ?? []).map((sound): ProjectItem => ({
+    id: sound.id, track: sound.kind === 'bgm' ? 'A3' : 'A2', kind: 'audio', name: sound.name, src: sound.src, sourceAssetId: `asset:${sound.src}`,
+    srcInFrame: Math.round(sound.srcInMs * FPS / 1000), durationInFrames: frames(sound.ms), startFrame: Math.round(sound.startMs * FPS / 1000), volume: sound.volume,
+    props: { name: sound.name },
+  }))
   const ids = new Set(saved.segments.map(segment => segment.id))
   const transitions = saved.transitions.flatMap((transition, index): ProjectTransition[] => {
     const type = transition.type
@@ -171,7 +191,7 @@ function docFromCut(episode: EpisodeData, saved: SavedCut): ProjectDocument {
       trackId: 'V1', direction: transition.direction,
     }]
   })
-  return projectOf(episode, items, assets, transitions)
+  return projectOf(episode, [...items, ...sounds], assets, transitions, cues)
 }
 
 /**
@@ -192,12 +212,22 @@ export interface ProjectAsset {
   durationInFrames: number
 }
 
-/** A clip of the timeline project: the picture of a segment on the video track, or its sound on the audio track. */
+/** A subtitle line as the document keeps it, on the clock of the episode. */
+export interface CueLike {
+  readonly id: string
+  readonly startMs: number
+  readonly endMs: number
+  readonly text: string
+  readonly speaker?: string
+}
+
+/** A clip of the timeline project: the picture of a segment on the video track, a sound effect on A2, music on A3. */
 export interface ProjectItem {
   id: string
   name: string
-  track: 'V1' | 'A1'
+  track: 'V1' | 'A2' | 'A3'
   kind: 'video' | 'audio'
+  playbackRate?: number
   src: string
   sourceAssetId: string
   srcInFrame: number
@@ -219,16 +249,22 @@ export interface ProjectTransition {
   direction: Direction
 }
 
-/** The timeline project the card gives OpenChatCut's editor: one timeline with a video and an audio track. */
+/**
+ * The timeline project the card gives OpenChatCut's editor: one timeline with the picture, the sound effects and the music. The
+ * subtitle lines ride on the document (`museCues`), which OpenChatCut's reducers carry along, so its undo and redo cover them too.
+ */
 export interface ProjectDocument {
   version: 3
   assets: ProjectAsset[]
   mediaFolders: []
   activeTimelineId: string
+  museCues: readonly CueLike[]
+  /** The text on the picture besides the subtitle lines, kept beside them for the same undo. */
+  museTexts: readonly OnScreenText[]
   timelines: {
     id: string; name: string; order: number; fps: number; width: number; height: number
     items: ProjectItem[]; transitions?: ProjectTransition[]
-    tracks: { V1: { kind: 'video' }; A1: { kind: 'audio' } }; trackOrder: string[]; selectedId: null
+    tracks: { V1: { kind: 'video' }; A2: { kind: 'audio' }; A3: { kind: 'audio' } }; trackOrder: string[]; selectedId: null
   }[]
 }
 

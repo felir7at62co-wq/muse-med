@@ -4,7 +4,7 @@
 // video through /api/muse-cut/export or a 剪映 draft through /api/muse-cut/draft, opens what it made through /api/muse-cut/open,
 // plays its pictures through /api/video, and asks the Bot for a segment to be made again with a message.
 import { createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { CUT_TOOL, episodeOf, exportFailure, exportState, hostUrl, needsNewFrame, packagesOf, pathOfVideo, regenerateText, videoUrl, wireCut, withOwnCuts } from './cut-card-model.js'
+import { CUT_TOOL, citation, episodeOf, exportFailure, exportState, hostUrl, needsNewFrame, packagesOf, pathOfVideo, regenerateText, videoUrl, wireCut, withOwnCuts } from './cut-card-model.js'
 import { language, t } from './i18n.js'
 
 export { CUT_TOOL }
@@ -12,7 +12,7 @@ export { CUT_TOOL }
 const POLL_MS = 4000
 const MIN_HEIGHT = 560
 
-const SHELL = '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="%CSS%"><style>html,body,#root{margin:0;height:auto;overflow:visible;background:transparent}</style></head><body><div id="root"></div></body></html>'
+const SHELL = '<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><link rel="stylesheet" href="%CSS%"><style>html,body,#root{margin:0;height:auto;overflow:visible;background:transparent}</style></head><body><div id="root"></div></body></html>'
 
 const post = async (path, body) => {
   const response = await fetch(hostUrl(path), { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -23,10 +23,11 @@ const post = async (path, body) => {
 /**
  * Put the card into an element.
  * @param {HTMLElement} element - Where the frame goes.
- * @param {{ sessionId: string, project: string, send?: (text: string) => unknown, note?: (text: string) => void }} options
- * @returns {() => void} Takes the card away.
+ * @param {{ sessionId: string, project: string, send?: (text: string) => unknown, quote?: (citation: object) => unknown, note?: (text: string) => void,
+ *   leaveFull?: () => void }} options - `leaveFull` takes the card out of full screen when Esc is pressed inside it.
+ * @returns {(() => void) & { setFull: (full: boolean) => void }} Takes the card away; `setFull` tells the card it fills the window or not.
  */
-export function mountCard(element, { sessionId, project, send, note = () => undefined }) {
+export function mountCard(element, { sessionId, project, send, quote, note = () => undefined, leaveFull }) {
   let frame
   let started = false
   let polling = false
@@ -47,10 +48,11 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
   let card
   let latest = []
   // What the host says this machine can do, and the last export of each episode.
-  let machine = { draft: false, canOpen: false, fileManager: null }
+  let machine = { draft: false, canOpen: false, fileManager: null, library: [] }
+  let full = false
   const exports = {}
   const url = path => videoUrl(sessionId, path)
-  const setting = () => ({ language: language(), ...machine, exports: { ...exports } })
+  const setting = () => ({ language: language(), ...machine, full, exports: { ...exports } })
   const show = () => card?.update(latest.map(episode => episodeOf(episode, url, busy.get(episode.number), epochs.get(episode.number) ?? 0)), setting())
   const idle = async (episode) => { while (saving.has(episode)) await new Promise(resolve => setTimeout(resolve, 20)) }
   // The cut on disk is newer than the one the card started from: the card takes it and says so.
@@ -90,8 +92,26 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
     })()
   }
   const sessionBody = extra => ({ sessionId, project, ...extra })
+  const soundUrl = path => hostUrl('api/muse-cut/sound', { sessionId, project, path })
   const host = {
     quote: () => null,
+    cite: (request) => {
+      if (quote === undefined) return
+      void Promise.resolve(quote(citation(project, request))).catch((error) => { note(t('The quote could not reach the message box: {reason}', { reason: error instanceof Error ? error.message : String(error) })) })
+    },
+    library: async (kind) => {
+      const response = await fetch(hostUrl('api/muse-cut/library', { sessionId, project, kind }), { credentials: 'same-origin' })
+      const body = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(body.error ?? `${response.status}`)
+      return body.entries ?? []
+    },
+    fetchSound: async (kind, id) => {
+      const answer = await post('api/muse-cut/fetch-sound', sessionBody({ kind, id }))
+      if (answer.error !== undefined) throw new Error(answer.error)
+      return { path: answer.path, src: soundUrl(answer.path), name: answer.name, ...(typeof answer.ms === 'number' ? { ms: answer.ms } : {}) }
+    },
+    soundUrl,
+    leaveFull: () => { leaveFull?.() },
     regenerate: (request) => {
       const set = busy.get(request.episode) ?? new Set()
       busy.set(request.episode, set.add(request.segment))
@@ -144,7 +164,8 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
       const response = await fetch(hostUrl('api/muse-cut/episodes', { sessionId, project }), { credentials: 'same-origin' })
       if (!response.ok) throw new Error(`${response.status}`)
       const body = await response.json()
-      machine = { draft: body.draft === true, canOpen: body.desktop?.open === true, fileManager: body.desktop?.fileManager ?? null }
+      machine = { draft: body.draft === true, canOpen: body.desktop?.open === true, fileManager: body.desktop?.fileManager ?? null,
+        library: Array.isArray(body.library) ? body.library.filter(kind => kind === 'bgm' || kind === 'sfx') : [] }
       for (const episode of body.episodes) if (episode.state === 'done' && !known.has(episode.number)) known.set(episode.number, episode.cut?.revision ?? 0)
       const merged = withOwnCuts(body.episodes, own, known)
       for (const number of merged.superseded) own.delete(number)
@@ -210,28 +231,43 @@ export function mountCard(element, { sessionId, project, send, note = () => unde
     watch = setTimeout(keep, 250)
   }
   keep()
-  return () => {
+  const stop = () => {
     stopped = true
     clearTimeout(timer)
     clearTimeout(watch)
     takeDown()
   }
+  stop.setFull = (value) => {
+    full = value === true
+    show()
+  }
+  return stop
 }
 
 /** The card of a `muse_cut_card` call, drawn into the bubble of the words it goes with. */
-export function CutCard({ block, hold, cutSession, cutSend }) {
+export function CutCard({ block, hold, cutSession, cutSend, cutQuote, full = false, setFull }) {
   const meta = block?.meta
   const project = meta?.kind === CUT_TOOL && typeof meta.project === 'string' ? meta.project : undefined
   const box = useRef(null)
   const [text, setText] = useState('')
+  const mounted = useRef(null)
+  const leave = useRef(setFull)
+  leave.current = setFull
   useLayoutEffect(() => {
     hold(project !== undefined)
     return () => hold(false)
   }, [hold, project])
   useEffect(() => {
     if (project === undefined || box.current === null || typeof cutSession !== 'string') return undefined
-    return mountCard(box.current, { sessionId: cutSession, project, send: cutSend, note: setText })
+    const stop = mountCard(box.current, { sessionId: cutSession, project, send: cutSend, quote: cutQuote, note: setText, leaveFull: () => leave.current?.(false) })
+    mounted.current = stop
+    return () => { mounted.current = null; stop() }
   }, [project, cutSession])
+  // Full screen is the block's style; the card inside its frame is told, so it lays itself out over the window.
+  useEffect(() => { mounted.current?.setFull(full) }, [full])
   if (project === undefined) return null
-  return h('div', { className: 'bt-cut-card' }, h('div', { ref: box }), text === '' ? null : h('div', { className: 'bt-cut-note', style: { fontSize: 12, opacity: 0.8, padding: '6px 2px 0' } }, text))
+  // In full screen the frame fills the block, so the card's own wrappers take its whole height.
+  return h('div', { className: 'bt-cut-card', style: full ? { height: '100%', display: 'flex', flexDirection: 'column' } : undefined },
+    h('div', { ref: box, style: full ? { flex: 1, minHeight: 0 } : undefined }),
+    text === '' ? null : h('div', { className: 'bt-cut-note', style: { fontSize: 12, opacity: 0.8, padding: '6px 2px 0' } }, text))
 }

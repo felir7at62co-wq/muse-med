@@ -1955,6 +1955,7 @@ export const JA = {
   'The cut could not be saved: {reason}': 'カットを保存できませんでした：{reason}',
   'The cut of this episode was changed somewhere else; the card shows the newest one': 'このエピソードのカットは別の場所で変更されました。カードは最新のものを表示しています',
   'The request could not reach the Bot: {reason}': 'Bot にリクエストを届けられませんでした：{reason}',
+  'The quote could not reach the message box: {reason}': '引用を入力欄に入れられませんでした：{reason}',
   'The episode could not start again: {reason}': 'エピソードをやり直せませんでした：{reason}',
   'The video was not exported: {reason}': '動画を書き出せませんでした：{reason}',
   'The 剪映 draft was not made: {reason}': '剪映の下書きを作れませんでした：{reason}',
