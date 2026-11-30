@@ -143,8 +143,7 @@ export function InlineVideoCard(props: InlineVideoCardProps) {
 function UnindexedVideo({ url, label }: { readonly url: string; readonly label: string }) {
   const video = useRef<HTMLVideoElement>(null)
   useEffect(() => {
-    const element = video.current
-    if (element === null) return
+    const element = video.current as HTMLVideoElement
     element.src = url
     return () => { element.pause(); element.removeAttribute('src'); element.load() }
   }, [url])
@@ -167,6 +166,7 @@ export function DeliveredVideoCard(props: PropsRuntime<'deliverables.video'> & V
 
 type GenerationRowProps = Pick<PropsRuntime<'conversation.chat.footer'>,
   'sessionId' | 'useResource' | 'useInput' | 'inputActions' | 'useChat'> & VideoShared
+type PlayableSource = SessionVideoSource & { readonly playbackUrl: string }
 
 function indexVideoRows(nodes: readonly ChatRow[], sources: readonly SessionVideoSource[]) {
   const results = nodes.filter(isVideoResult)
@@ -183,32 +183,34 @@ function indexVideoRows(nodes: readonly ChatRow[], sources: readonly SessionVide
   const ownerByTask = new Map<string, string>()
   const ownerByRequest = new Map<string, string>()
   const ownedTasks = new Map<string, readonly string[]>()
-  const hidden = new Set<string>()
   for (const submission of submissions) {
     const { requestKey, taskIds } = submission.data
-    if (requestKey !== undefined && ownerByRequest.has(requestKey)) { hidden.add(submission.key); continue }
+    if (requestKey !== undefined && ownerByRequest.has(requestKey)) continue
     if (requestKey !== undefined) ownerByRequest.set(requestKey, submission.key)
-    const ids = [...new Set([...taskIds, ...(requestKey === undefined ? [] : receipts.get(requestKey) ?? [])])]
+    const relatedTasks = requestKey === undefined ? undefined : receipts.get(requestKey)
+    const ids = [...new Set([...taskIds, ...(relatedTasks ?? [])])]
     const owned = ids.filter(task => !ownerByTask.has(task))
-    if (ids.length > 0 && owned.length === 0) { hidden.add(submission.key); continue }
+    if (ids.length > 0 && owned.length === 0) continue
     for (const task of owned) ownerByTask.set(task, submission.key)
     ownedTasks.set(submission.key, owned)
   }
   const resultByCall = new Map(results.map(result => [result.data.callId, result]))
   const directOwners = new Map(submissions.filter(item => item.data.name === 'video_generate').map(item => [item.data.callId, item.key]))
-  const clips: { readonly source: SessionVideoSource; readonly owner: string | undefined; readonly task: string | undefined }[] = []
+  const clips: { readonly source: PlayableSource; readonly owner: string | undefined; readonly task: string | undefined }[] = []
   const seenUrls = new Set<string>()
   for (const source of sources) {
     if (source.origin !== 'generated' || source.presentedIndex !== null || source.playbackUrl === null || source.callId === null) continue
-    if (source.remoteUrl !== null && seenUrls.has(source.remoteUrl)) continue
-    if (source.remoteUrl !== null) seenUrls.add(source.remoteUrl)
+    if (source.remoteUrl !== null) {
+      if (seenUrls.has(source.remoteUrl)) continue
+      seenUrls.add(source.remoteUrl)
+    }
     const result = resultByCall.get(source.callId)
     if (result === undefined || !isOutputSource(source, result)) continue
     const task = result.data.media?.find(media => media.url === source.remoteUrl)?.taskId
     const owner = task === undefined ? directOwners.get(source.callId) : ownerByTask.get(task)
-    clips.push({ source, owner, task })
+    clips.push({ source: { ...source, playbackUrl: source.playbackUrl }, owner, task })
   }
-  return { clips, hidden, ownedTasks, states }
+  return { clips, ownedTasks, states }
 }
 
 function useVideoRows(props: GenerationRowProps & { readonly node: GeneratedVideoNode | GenerationProgressNode }) {
@@ -221,8 +223,9 @@ function useVideoRows(props: GenerationRowProps & { readonly node: GeneratedVide
 
 function inputForNode(chat: ChatSnapshot, { location, anchorSeq }: GeneratedVideoNode | GenerationProgressNode):
   UserMessageNode | undefined {
-  const turn = location.kind === 'turn' || location.kind === 'step' ? location.turn.turn : undefined
-  return turn === undefined ? undefined : chat.nodes.turnDataSource(turn, 'user').getSnapshot().findLast(message => message.seq < anchorSeq)
+  return location.kind === 'turn' || location.kind === 'step'
+    ? chat.nodes.turnDataSource(location.turn.turn, 'user').getSnapshot().findLast(message => message.seq < anchorSeq)
+    : undefined
 }
 
 function distinctMedia(sources: readonly SessionVideoSource[]) {
@@ -251,10 +254,10 @@ function namedVideoSources(chat: ChatSnapshot | null, candidates: readonly Sessi
   const { clips } = indexVideoRows(nodes, candidates)
   return candidates.filter((source) => {
     const owner = clips.find(clip => clip.source.id === source.id)?.owner
-    const anchor = nodes.find(item => (isGenerationProgress(item) && item.key === owner)
+    const anchor = nodes.find((item): item is GeneratedVideoNode | GenerationProgressNode =>
+      (isGenerationProgress(item) && item.key === owner)
       || owner === undefined && isVideoResult(item) && isOutputSource(source, item))
-    const input = anchor !== undefined && (isGenerationProgress(anchor) || isVideoResult(anchor))
-      ? inputForNode(chat, anchor) : inputBeforeDelivery(chat, source.eventSeq)
+    const input = anchor === undefined ? inputBeforeDelivery(chat, source.eventSeq) : inputForNode(chat, anchor)
     const text = inputTitles(input).toLowerCase()
     return node.data.titles.some(title => text.includes(`《${title.toLowerCase()}》`)
       || text.includes(`"${title.toLowerCase()}"`) || text.includes(`“${title.toLowerCase()}”`))
@@ -328,9 +331,9 @@ function RecordedVideoViewRequestCard(props: GenerationRowProps & { readonly nod
   </div>
 }
 
-function resultDirector(props: GenerationRowProps, source: SessionVideoSource, sources: readonly SessionVideoSource[],
+function resultDirector(props: GenerationRowProps, source: PlayableSource, sources: readonly SessionVideoSource[],
   requested: ReturnType<typeof requestedShots>) {
-  return source.playbackUrl === null ? null : <InlineVideoCard {...props} key={source.id} placement={`generated:${source.id}`}
+  return <InlineVideoCard {...props} key={source.id} placement={`generated:${source.id}`}
     source={source} sources={sources} requested={requested} sourceUrl={source.playbackUrl} label={source.label} />
 }
 
@@ -351,13 +354,14 @@ export function GeneratedVideoCards(props: GenerationRowProps & { readonly node:
  * @returns The anchored generation card and any playable results it owns.
  */
 export function GenerationProgressCard(props: GenerationRowProps & { readonly node: GenerationProgressNode }) {
-  const { clips, sources, hidden, ownedTasks, states } = useVideoRows(props)
+  const { clips, sources, ownedTasks, states } = useVideoRows(props)
   const { node, t } = props
   const input = props.useChat(chat => inputForNode(chat, node))
-  if (hidden.has(node.key)) return null
+  const tasks = ownedTasks.get(node.key)
+  if (tasks === undefined) return null
   const requested = requestedShots(input, props.sessionId)
   const ready = clips.filter(clip => clip.owner === node.key)
-  const pending = (ownedTasks.get(node.key) ?? []).filter(task => !ready.some(clip => clip.task === task))
+  const pending = tasks.filter(task => !ready.some(clip => clip.task === task))
   const statuses = pending.map(task => states.get(task) ?? node.data.status)
   const status = statuses.includes('generating') ? 'generating' : statuses.includes('finishing') ? 'finishing'
     : statuses.includes('failed') ? 'failed' : node.data.status

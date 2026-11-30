@@ -15,7 +15,10 @@ import css from './FeaturePageCard.module.css'
 type FeaturePageCardProps = PropsRuntime<'conversation.chat.node', 'muse-feature-page'>
   & PropsLocale<'settings.museAccount'> & InjectFace<{
     readonly pages: FeedbackConfig
-    readonly hooks: { readonly localFeatures: HostObservable<readonly LocalFeature[]> }
+    readonly hooks: {
+      readonly localFeatures: HostObservable<readonly LocalFeature[]>
+      readonly accountRevision: HostObservable<number>
+    }
   }>
 
 type RankingProps = PropsLocale<'settings.museAccount'> & { readonly preview: ResourceSnapshot<MuseDataBoardPreview> }
@@ -45,6 +48,23 @@ const boardLabels = {
   comic: 'dataBoardAnimation',
 } satisfies Record<MuseDataBoardChoice, MuseAccountLocaleKey>
 
+function PageCard({ title, action, children }: {
+  readonly title: string
+  readonly action: ReactNode
+  readonly children?: ReactNode
+}): ReactNode {
+  return <section aria-label={title} className={css.card}>
+    <div className={css.header}>
+      <div className={css.title}>
+        <LinkIconMedium kind="url" size={16} />
+        <span>{title}</span>
+      </div>
+      {action}
+    </div>
+    {children}
+  </section>
+}
+
 function fullRankingHref(base: string, { boardName, date }: MuseDataBoardPreview): string {
   const url = new URL(base)
   url.searchParams.set('platform', 'hongguo')
@@ -70,15 +90,8 @@ function DataBoardCard({ requestId, initialBoard, url, title, action, useResourc
   const date = ranking?.date ?? null
   const href = ranking === undefined ? undefined : fullRankingHref(url, ranking)
 
-  return <section aria-label={title} className={css.card}>
-    <div className={css.header}>
-      <div className={css.title}>
-        <LinkIconMedium kind="url" size={16} />
-        <span>{title}</span>
-      </div>
-      <a className={css.link} href={href} aria-disabled={href === undefined ? true : undefined}
-        target="_blank" rel="noopener noreferrer">{action}</a>
-    </div>
+  return <PageCard title={title} action={<a className={css.link} href={href} aria-disabled={href === undefined ? true : undefined}
+    target="_blank" rel="noopener noreferrer">{action}</a>}>
     <div className={css.preview}>
       <div className={css.board}>
         <span>{t('dataBoardSource')}</span>
@@ -92,7 +105,7 @@ function DataBoardCard({ requestId, initialBoard, url, title, action, useResourc
       </div>
       <RankingEntries preview={preview} t={t} />
     </div>
-  </section>
+  </PageCard>
 }
 
 function FeatureLink({ title, action, href, open }: {
@@ -101,17 +114,9 @@ function FeatureLink({ title, action, href, open }: {
   readonly href?: string
   readonly open?: () => void
 }): ReactNode {
-  return <section aria-label={title} className={css.card}>
-    <div className={css.header}>
-      <div className={css.title}>
-        <LinkIconMedium kind="url" size={16} />
-        <span>{title}</span>
-      </div>
-      {href === undefined
-        ? <Button variant="outline" onClick={open}>{action}</Button>
-        : <a className={css.link} href={href} target="_blank" rel="noopener noreferrer">{action}</a>}
-    </div>
-  </section>
+  return <PageCard title={title} action={href === undefined
+    ? <Button variant="outline" onClick={open}>{action}</Button>
+    : <a className={css.link} href={href} target="_blank" rel="noopener noreferrer">{action}</a>} />
 }
 
 /**
@@ -119,9 +124,11 @@ function FeatureLink({ title, action, href, open }: {
  * @param props - The committed requests, product configuration and local navigation.
  * @returns An inline card for each requested destination available to the user.
  */
-export function FeaturePageCard({ node, pages, useLocalFeatures, t, useResource }: FeaturePageCardProps): ReactNode {
+export function FeaturePageCard({ node, pages, useLocalFeatures, useAccountRevision, t, useResource }: FeaturePageCardProps): ReactNode {
   const needsAdmin = node.data.some(id => id in consoleFeaturePages && 'audience' in consoleFeaturePages[id as keyof typeof consoleFeaturePages])
-  const access = useResource<'muse-feature-admin'>(needsAdmin ? 'dsh-resource://muse-feature-admin/current' : 'muse-feature://inactive')
+  const revision = useAccountRevision(value => value)
+  const access = useResource<'muse-feature-admin'>(needsAdmin
+    ? `dsh-resource://muse-feature-admin/current/${String(revision)}` : 'muse-feature://inactive')
   const local = useLocalFeatures(features => features)
   const action = t('featureOpen')
   return <div className={css.cards}>{node.data.map((id) => {

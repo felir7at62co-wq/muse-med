@@ -32,7 +32,7 @@ export function requestedProjectProgress(content: UserMessageNode['content']): n
 }
 
 /** Anchor a project read to the input and retain its identity for later shot-review requests in the same conversation. */
-export const projectProgressDefinition: ConversationNodeDefinitionInput<number> = {
+export const projectProgressDefinition = {
   kind: 'jubian-project-progress',
   target: 'chat',
   match: {
@@ -49,4 +49,4 @@ export const projectProgressDefinition: ConversationNodeDefinitionInput<number> 
     key, id, target: 'chat', kind: 'jubian-project-progress', anchorSeq: start.event.seq, groupTree: 'turn',
     visibility: 'visible', location: start.location, data: state,
   } satisfies ChatNode<'jubian-project-progress'>),
-}
+} satisfies ConversationNodeDefinitionInput<number>

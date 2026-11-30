@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** The coordinator client plugin mounts its Remote, hides the retained Main Session and reports failures. */
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { fileAddressFor } from '@deepseek-ai/dsh-util-workspace-path'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -164,6 +164,27 @@ it('opens the retained Main Session from its feature entry while access is grant
   feature.open()
   expect(request).toHaveBeenCalledOnce()
   await mounted.dispose()
+})
+
+it('reports a rejected Main Session card navigation and accepts the next attempt', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const opened = SessionId('main-after-retry')
+  const remoteError = new Error('navigation temporarily unavailable')
+  const request = vi.fn<() => Promise<Ok<SessionId>>>()
+    .mockRejectedValueOnce(remoteError).mockResolvedValueOnce({ ok: true, value: opened })
+  const mounted = await mount({ openMain: request, openInitialSession: async () => {} })
+  onTestFinished(mounted.dispose)
+  const revoke = mounted.guards.get('sessionCoordinator/openMain')!()
+  try {
+    const feature = mounted.features[0]!
+    feature.open()
+    await vi.waitFor(() => { expect(mounted.notice()).toMatchObject({ key: 'failedMain', success: false }) })
+    expect(warn).toHaveBeenCalledExactlyOnceWith('Main Session unavailable:', remoteError)
+    expect(mounted.opened).toEqual([])
+    feature.open()
+    await vi.waitFor(() => { expect(mounted.opened).toEqual([opened]) })
+    expect(request).toHaveBeenCalledTimes(2)
+  } finally { revoke() }
 })
 
 it('registers dictionaries, the task resource, the report definition and three slot entries, and removes them on dispose', async () => {

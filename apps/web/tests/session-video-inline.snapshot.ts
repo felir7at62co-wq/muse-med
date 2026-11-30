@@ -154,11 +154,12 @@ it('replays a video viewing request beneath its message using previously recorde
     const request = await requestText.elementHandle()
     const reply = await replyText.elementHandle()
     try {
+      if (request === null || reply === null) throw new Error('The viewing request or reply left the conversation')
       expect(await card.evaluate((element, { request, reply }) =>
         Boolean(request.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING)
         && Boolean(element.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING), { request, reply })).toBe(true)
     } finally {
-      await Promise.all([request.dispose(), reply.dispose()])
+      await Promise.all([request?.dispose(), reply?.dispose()])
     }
 
     const heading = await captureStableAria(page, `${cardSelector} h2`, scaffold.workspaceCwd)

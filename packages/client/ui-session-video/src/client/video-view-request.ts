@@ -1,7 +1,7 @@
 /** Project a human request to view recorded footage into the Chat flow. */
 import type { ChatNode } from '@deepseek-ai/dsh-client-ui-chat/client'
-import type { ConversationNodeDefinitionInput, UserMessageNode } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { ConversationNodeDefinitionInput, ConversationStartMatch, UserMessageNode } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session/types'
 import { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session/surface'
 import { parseVideoReference } from './references.ts'
 import { VIDEO_REVIEW_REQUEST, VIDEO_SELECTION_CLOSE, VIDEO_SELECTION_OPEN, type VideoTarget } from './target-selection.ts'
@@ -30,7 +30,7 @@ const viewing = [
   /看(?:一?看|一?下|这|那|上|视频|成片)|(?:想|要|让我|给我)看|查看|回看|重看|复看|播放|预览|审片|验收|质检|对比|检查|核对|复核|评估|调出/u,
   /\b(?:show|watch|play|replay|review|inspect|preview|check|compare|see)\b/iu,
 ]
-const footage = /视频|成片|短片|片段|镜头|画面|画质|分辨率|对嘴|口型|运镜|穿帮|\b(?:video|footage|clip|shot|render|cut|lip sync)\b/iu
+const footage = /视频|成片|短片|片段|镜头|画面|画质|分辨率|对嘴|口型|运镜|穿帮|\b(?:videos?|footage|clips?|shots?|renders?|cuts?|lip sync)\b/iu
 const implicitReview = /审片|(?:口型|对嘴|穿帮|运镜|画面衔接).{0,16}(?:是否|有没有|对不对|自然吗|正常吗|怎么样|如何)|(?:是否|有没有).{0,12}(?:穿帮|对嘴|口型)/u
 const declined = [
   /(?:不想|不用|不必|不需要|无需|不要|先别|暂不|别).{0,7}(?:看|播|审片|预览|检查|调出|对比)/u,
@@ -84,7 +84,7 @@ function requestFromContent(content: UserMessageNode['content']): VideoViewReque
   const text = blocks.map(referenceText).join('\n').replaceAll(VIDEO_REVIEW_REQUEST, ' ')
     .replace(/```[\s\S]*?```|^\s*>[^\n]*/gmu, ' ').trim()
   const titled = [...text.matchAll(/《([^《》\r\n]+)》|["“]([^"”\r\n]+)["”]/gu)]
-    .flatMap(match => [match[1] ?? match[2] ?? '']).filter(title => title.length > 0)
+    .map(match => (match[1] ?? match[2]) as string)
   const clauses = text.split(/[。；;！？!?\n，,]+/u)
   const review = blocks.some(block => block.includes(VIDEO_REVIEW_REQUEST))
   const needsVideo = review || clauses.some((clause) => {
@@ -132,18 +132,18 @@ export const viewRequestDefinition: ConversationNodeDefinitionInput<VideoViewReq
     'user/message': event => event.type === 'user/message' && event.data.source.kind === 'user' && isAppendSurfaceEvent(event)
       && requestFromContent(event.data.content) !== undefined ? { id: String(event.data.id), role: 'start' } : null,
   },
-  start: (_context, { event }, reader) => {
-    if (event.type !== 'user/message') throw new Error('Expected a committed video viewing request')
-    const request = requestFromContent(event.data.content)
-    if (request === undefined) throw new Error('Expected a committed video viewing request')
+  start: (_context, match, reader) => {
+    const { content } = (match.event as SessionEvent<'user/message'>).data
+    const request = requestFromContent(content) as VideoViewRequest
     const projectId = reader.previous<number>('jubian-project-progress')?.state
     if (projectId !== undefined && Number.isSafeInteger(projectId) && projectId > 0
-      && projectShotRequest(request, event.data.content, projectId)) return { ...request, projectId }
+      && projectShotRequest(request, content, projectId)) return { ...request, projectId }
     return request
   },
   update: ({ state }) => state,
-  buildViewNode: ({ key, id, start, state }) => start === undefined || state === undefined ? null : ({
-    key, id, target: 'chat', kind: 'muse-video-view-request', anchorSeq: start.event.seq, groupTree: 'turn',
-    visibility: 'visible', location: start.location, data: state,
-  } satisfies VideoViewRequestNode),
+  buildViewNode: ({ key, id, start, state }) => {
+    const { event, location } = start as ConversationStartMatch
+    return { key, id, target: 'chat', kind: 'muse-video-view-request', anchorSeq: event.seq, groupTree: 'turn',
+      visibility: 'visible', location, data: state as VideoViewRequest } satisfies VideoViewRequestNode
+  },
 }

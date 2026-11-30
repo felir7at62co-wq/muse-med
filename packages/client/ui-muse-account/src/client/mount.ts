@@ -53,14 +53,22 @@ function outcomeOf<T>(result: RemoteResult<T>): MuseAccountOutcome<T> {
 function registerSection(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'muse-account: dictionaries')
   const t = ctx.locale.bind(NS)
+  const accountRevision = createSnapshotStore(0)
+  const accountChanged = <T>(result: RemoteResult<T>): MuseAccountOutcome<T> => {
+    if (result.ok) accountRevision.set(accountRevision.getSnapshot() + 1)
+    return outcomeOf(result)
+  }
   const account: MuseAccountInjected = {
     status: async request => outcomeOf(await ctx.remote.museAccount.status(request)),
     details: async request => outcomeOf(await ctx.remote.museAccount.details(request)),
-    login: async request => outcomeOf(await ctx.remote.museAccount.login(request)),
-    logout: async () => outcomeOf(await ctx.remote.museAccount.logout()),
+    login: async request => accountChanged(await ctx.remote.museAccount.login(request)),
+    logout: async () => accountChanged(await ctx.remote.museAccount.logout()),
     startBrowserLogin: async () => outcomeOf(await ctx.remote.museAccount.startBrowserLogin()),
-    checkBrowserLogin: async id => outcomeOf(await ctx.remote.museAccount.checkBrowserLogin(id)),
-    cancelBrowserLogin: async id => outcomeOf(await ctx.remote.museAccount.cancelBrowserLogin(id)),
+    checkBrowserLogin: async (id) => {
+      const result = await ctx.remote.museAccount.checkBrowserLogin(id)
+      return result.ok && result.value.state === 'signed-in' ? accountChanged(result) : outcomeOf(result)
+    },
+    cancelBrowserLogin: async id => accountChanged(await ctx.remote.museAccount.cancelBrowserLogin(id)),
   }
   const injected = (): MuseAccountInjected => account
   ctx.slots.inject('settings.section', () => ctx.slots.register({
@@ -141,7 +149,7 @@ function registerSection(ctx: ClientContext): void {
       }, 'muse-account: Feature navigation catalog')
       child.slots.inject('conversation.chat.node', () => child.slots.register({
         name: 'conversation.chat.node', key: 'muse-feature-page', locale: NS,
-        inject: () => ({ pages, hooks: { localFeatures: destinations } }),
+        inject: () => ({ pages, hooks: { localFeatures: destinations, accountRevision } }),
       }, FeaturePageCard))
     })
   }

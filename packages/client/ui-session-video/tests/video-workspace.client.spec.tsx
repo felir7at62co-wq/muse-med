@@ -91,6 +91,10 @@ it('changes a director source without changing the other director or the compose
   fireEvent.click(secondCard.getByText('Select a segment', { selector: 'summary' }))
   const firstCut = await firstCard.findByRole('button', { name: /^Video segment 1 ·/u })
   const secondCut = await secondCard.findByRole('button', { name: /^Video segment 1 ·/u })
+  const initialZoom = videoView(h.instance.getSnapshot(), secondPlacement).zoom
+  fireEvent.click(firstCard.getByRole('button', { name: en.zoomIn }))
+  expect(videoView(h.instance.getSnapshot(), firstPlacement).zoom).toBeGreaterThan(initialZoom)
+  expect(videoView(h.instance.getSnapshot(), secondPlacement).zoom).toBe(initialZoom)
   fireEvent.click(firstCut)
   expect(firstCut.getAttribute('aria-pressed')).toBe('true')
   expect(secondCut.getAttribute('aria-pressed')).toBe('false')
@@ -125,12 +129,31 @@ class DirectorVisibility implements IntersectionObserver {
   disconnect = vi.fn<IntersectionObserver['disconnect']>()
   takeRecords = (): IntersectionObserverEntry[] => []
   constructor(private readonly callback: IntersectionObserverCallback) { DirectorVisibility.current = this }
-  enter(element: Element): void {
+  change(element: Element, visible: boolean): void {
     const bounds = element.getBoundingClientRect()
     this.callback([{ target: element, boundingClientRect: bounds, intersectionRect: bounds,
-      rootBounds: bounds, intersectionRatio: 1, isIntersecting: true, time: 0 }], this)
+      rootBounds: bounds, intersectionRatio: visible ? 1 : 0, isIntersecting: visible, time: 0 }], this)
   }
 }
+
+it('shows a just-delivered video while its inventory refreshes and retains the preview on an invalid picker change', async () => {
+  const remoteUrl = 'https://media.example.test/delivered.mp4'
+  const delivered = { ...source('new'), path: null, remoteUrl, playbackUrl: remoteUrl, status: 'remote-only' as const }
+  const earlier = source()
+  const h = setup([earlier], {}, { director: { placement: `generated:${delivered.id}`, source: delivered } })
+  expect(h.view.getByLabelText(delivered.label)).toBeDefined()
+  const picker = h.view.getByRole('combobox', { name: en.picker })
+  if (!(picker instanceof HTMLSelectElement)) throw Error('The director did not mount a source picker')
+  expect(picker.value).toBe(delivered.id)
+  expect(h.view.getByRole('option', { name: delivered.label }).hasAttribute('disabled')).toBe(true)
+  fireEvent.change(picker, { target: { value: 'unrecognized' } })
+  expect(h.view.getByLabelText(delivered.label)).toBeDefined()
+  fireEvent.change(picker, { target: { value: earlier.id } })
+  expect(h.view.getByLabelText(earlier.label)).toBeDefined()
+  fireEvent.change(picker, { target: { value: earlier.id } })
+  expect(h.view.getByLabelText(earlier.label)).toBeDefined()
+  await waitFor(() => { expect(h.detectShots).toHaveBeenCalledWith(sessionId, earlier.id, earlier.version, expect.any(AbortSignal)) })
+})
 
 it('shows an offscreen director immediately and waits for entry before analyzing local cuts', async () => {
   vi.stubGlobal('IntersectionObserver', DirectorVisibility)
@@ -144,12 +167,42 @@ it('shows an offscreen director immediately and waits for entry before analyzing
   const observer = DirectorVisibility.current
   if (observer === undefined) throw Error('Director did not observe the card')
   expect(observer.observe).toHaveBeenCalledWith(region)
-  act(() => { observer.enter(region) })
+  act(() => { observer.change(region, false) })
+  expect(h.detectShots).not.toHaveBeenCalled()
+  act(() => { observer.change(region, true) })
   fireEvent.click(h.view.getByText('Select a segment', { selector: 'summary' }))
   await h.view.findByRole('button', { name: /^Video segment 1 ·/u })
   expect(media.getAttribute('preload')).toBe('metadata')
   expect(h.detectShots).toHaveBeenCalledOnce()
   expect(observer.disconnect).toHaveBeenCalled()
+})
+
+it('probes a remote video when selecting a segment and hides timeline controls again when closed', async () => {
+  const remoteUrl = 'https://media.example.test/lantern.mp4'
+  const local = { ...source(), remoteUrl }
+  const item = { ...local, path: null, playbackUrl: remoteUrl, status: 'remote-only' as const }
+  const h = setup([item], {}, { director: { placement: `generated:${item.id}`, source: item } })
+  expect(h.detectShots).not.toHaveBeenCalled()
+  const segments = h.view.getByText(en.chooseSegment, { selector: 'summary' })
+  fireEvent.click(segments)
+  await waitFor(() => { expect(h.refreshVideos).toHaveBeenCalledOnce() })
+  act(() => { h.resource.set({ status: 'live', value: inventory([local]), failure: undefined }) })
+  await h.view.findByRole('slider', { name: en.zoomControls })
+  expect(h.detectShots).toHaveBeenCalledOnce()
+  fireEvent.click(segments)
+  await waitFor(() => { expect(h.view.container.querySelector('[data-muse-video-zoom]')).toBeNull() })
+})
+
+it('probes a remote video when retrying a failure before its first playback', async () => {
+  const remoteUrl = 'https://media.example.test/lantern.mp4'
+  const item = { ...source(), path: null, remoteUrl, playbackUrl: remoteUrl, status: 'remote-only' as const }
+  const h = setup([item], {}, { director: { placement: `generated:${item.id}`, source: item } })
+  expect(h.detectShots).not.toHaveBeenCalled()
+  const media = h.view.getByLabelText(item.label)
+  fireEvent.error(media)
+  fireEvent.click(h.view.getByRole('button', { name: en.retry }))
+  await waitFor(() => { expect(h.detectShots).toHaveBeenCalledExactlyOnceWith(sessionId, item.id, item.version, expect.any(AbortSignal)) })
+  expect(media.getAttribute('preload')).toBe('metadata')
 })
 
 it('defers provider video analysis until someone uses its already visible player', async () => {

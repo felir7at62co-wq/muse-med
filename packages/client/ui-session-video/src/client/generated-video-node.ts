@@ -1,6 +1,6 @@
 /** Project recorded generation submissions and their playable outputs into Chat. */
 import type { ChatNode } from '@deepseek-ai/dsh-client-ui-chat/client'
-import type { ConversationNodeDefinitionInput } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { ConversationMatch, ConversationNodeDefinitionInput } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-tool-executor-ptc/client'
 
@@ -110,7 +110,7 @@ function taskStatus(value: unknown): TaskStatus | undefined {
 function outputs(content: Content, job = false): Record<string, unknown>[] {
   return content.flatMap((block) => {
     if (block.type !== 'text') return []
-    const output = readOutput(job ? block.text.split(/\r?\n\[status:/u, 1)[0] ?? '' : block.text)
+    const output = readOutput(job ? block.text.replace(/\r?\n\[status:[\s\S]*$/u, '') : block.text)
     return output === undefined ? [] : [output]
   })
 }
@@ -175,8 +175,7 @@ function providerEvidence(output: Record<string, unknown>, args: ResultCall['arg
   return { media, observations, hasOutput }
 }
 
-function resultEvidence(call: ResultCall, resultSeq: number, content: Content, isError: boolean, meta: unknown): ResultCall {
-  if (isError) return call
+function resultEvidence(call: ResultCall, resultSeq: number, content: Content, meta: unknown): ResultCall {
   let hasOutput = call.name === 'video_generate' && typeof record(meta)?.fileName === 'string'
   const media: ProviderVideo[] = []
   const observations: ProviderObservation[] = []
@@ -208,12 +207,12 @@ export const generationProgressDefinition: ConversationNodeDefinitionInput<Gener
   match: {
     'tool/call': event => event.type === 'tool/call' && isSubmission(event.data.name, readArgs(event.data.arguments))
       ? { id: event.data.callId, role: 'start' } : null,
-    'tool/result': event => event.type === 'tool/result' ? { id: event.data.message.toolCallId, role: 'update' } : null,
+    'tool/result': event => ({ id: (event as SessionEvent<'tool/result'>).data.message.toolCallId, role: 'update' }),
     'tool/ptc-dispatch': event => event.type === 'tool/ptc-dispatch' && isSubmission(event.data.name, readArgs(event.data.arguments))
       ? { id: event.data.subCallId, role: 'start' } : null,
   },
-  start: (_context, { event }) => {
-    if (event.type !== 'tool/call' && event.type !== 'tool/ptc-dispatch') throw new Error('Expected video submission')
+  start: (_context, match) => {
+    const event = match.event as SessionEvent<'tool/call' | 'tool/ptc-dispatch'>
     const args = readArgs(event.data.arguments)
     const call: GenerationProgress = {
       callId: event.type === 'tool/call' ? event.data.callId : event.data.subCallId, name: event.data.name,
@@ -223,9 +222,9 @@ export const generationProgressDefinition: ConversationNodeDefinitionInput<Gener
   },
   update: ({ state }, { event }) => event.type === 'tool/result'
     ? submissionStatus(state, event.data.message.content, event.data.message.isError === true, event.data.meta) : state,
-  buildViewNode: ({ key, id, start, state }) => start === undefined || state === undefined ? null : ({
+  buildViewNode: ({ key, id, start, state }) => start === undefined ? null : ({
     key, id, target: 'chat', kind: 'muse-video-generation-progress', anchorSeq: start.event.seq, groupTree: 'turn',
-    location: start.location, visibility: 'visible', data: state,
+    location: start.location, visibility: 'visible', data: state as GenerationProgress,
   } satisfies GenerationProgressNode),
 }
 
@@ -241,19 +240,19 @@ export const generatedVideoDefinition: ConversationNodeDefinitionInput<ResultCal
     'tool/ptc-dispatch': event => event.type === 'tool/ptc-dispatch' && !event.data.isError
       && isResultCall(event.data.name, readArgs(event.data.arguments)) ? { id: event.data.subCallId, role: 'start' } : null,
   },
-  start: (_context, { event }) => {
+  start: (_context, match) => {
+    const event = match.event as SessionEvent<'tool/call' | 'tool/ptc-dispatch'>
     if (event.type === 'tool/call') return { callId: event.data.callId, name: event.data.name, args: readArgs(event.data.arguments) }
-    if (event.type === 'tool/ptc-dispatch') return resultEvidence(
+    return resultEvidence(
       { callId: event.data.subCallId, name: event.data.name, args: readArgs(event.data.arguments) },
-      event.seq, event.data.content, event.data.isError, event.data.meta,
+      event.seq, event.data.content, event.data.meta,
     )
-    throw new Error('Expected video result call')
   },
   update: ({ state }, { event }) => event.type === 'tool/result'
-    ? resultEvidence(state, event.seq, event.data.message.content, event.data.message.isError === true, event.data.meta) : state,
+    ? resultEvidence(state, event.seq, event.data.message.content, event.data.meta) : state,
   publication: ({ event }) => event.type === 'tool/call' ? 'none' : 'immediate',
   buildViewNode: ({ key, id, start, matches, state }) => start === undefined || state?.output === undefined ? null : ({
     key, id, target: 'chat', kind: 'muse-generated-video', anchorSeq: state.output.resultSeq, groupTree: 'turn',
-    location: matches.at(-1)?.location ?? start.location, visibility: state.output.hasOutput ? 'visible' : 'hidden', data: state.output,
+    location: (matches.at(-1) as ConversationMatch).location, visibility: state.output.hasOutput ? 'visible' : 'hidden', data: state.output,
   } satisfies GeneratedVideoNode),
 }

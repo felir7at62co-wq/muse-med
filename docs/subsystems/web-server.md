@@ -280,6 +280,21 @@ async readLocalStatus(): Promise<MuseAccountStatus>
 @Remote('details') async details(request: MuseAccountDetailsRequest): Promise<MuseAccountDetails>
 
 /**
+ * Read the current account's latest Data Station ranking preview.
+ * @param signal - Remote call cancellation.
+ * @returns Up to three source entries and their recorded date. The call rejects with a fixed sign-in or availability code.
+ */
+@Remote('dataBoardPreview') async dataBoardPreview(signal: AbortSignal): Promise<MuseDataBoardPreview>
+
+/**
+ * Read the selected Hongguo board's ranking preview for the latest collected day.
+ * @param request - Supported board selected in the card.
+ * @param signal - Remote call cancellation.
+ * @returns Up to three source entries and their recorded date. The call rejects with a fixed sign-in or availability code.
+ */
+@Remote('dataBoardRanking') async dataBoardRanking(request: MuseDataBoardRankingRequest, signal: AbortSignal): Promise<MuseDataBoardPreview>
+
+/**
  * Sign in using UI-submitted credentials; registration requires an explicit choice.
  * @param request - Username, password and registration choice.
  * @returns The confirmed account identity and actual outcome, without credentials; post-login refresh failures do not replace it.

@@ -119,13 +119,13 @@ it('opens segment selection and timeline zoom independently of playback', async 
 it('previews a user-defined segment on the same media and returns to whole-video playback', async () => {
   const input = props()
   const view = render(<VideoPlayer {...input} studio manualSegments />)
-  const video = view.getByLabelText<HTMLVideoElement>('Actual source')
+  const video = view.getByLabelText('Actual source') as HTMLVideoElement
   expect(view.queryByRole('spinbutton')).toBeNull()
   expect(view.queryByRole('slider', { name: 'Timeline zoom' })).toBeNull()
   fireEvent.click(view.getByText('Select a segment', { selector: 'summary' }))
-  const start = await view.findByRole<HTMLInputElement>('spinbutton', { name: 'Segment start (seconds)' })
-  const end = view.getByRole<HTMLInputElement>('spinbutton', { name: 'Segment end (seconds)' })
-  const playSegment = view.getByRole<HTMLButtonElement>('button', { name: 'Play selected segment' })
+  const start = await view.findByRole('spinbutton', { name: 'Segment start (seconds)' }) as HTMLInputElement
+  const end = view.getByRole('spinbutton', { name: 'Segment end (seconds)' }) as HTMLInputElement
+  const playSegment = view.getByRole('button', { name: 'Play selected segment' }) as HTMLButtonElement
   expect(playSegment.disabled).toBe(true)
 
   Object.defineProperty(video, 'duration', { configurable: true, value: 6.064 })
@@ -158,7 +158,89 @@ it('previews a user-defined segment on the same media and returns to whole-video
   fireEvent.change(end, { target: { value: '1' } })
   expect(playSegment.disabled).toBe(true)
   expect(view.getByRole('status').textContent).toBe(en.segmentInvalid)
+  fireEvent.change(start, { target: { value: '' } })
+  fireEvent.change(end, { target: { value: '' } })
+  expect(playSegment.disabled).toBe(true)
   expect(view.getByLabelText('Actual source')).toBe(video)
+})
+
+it('ignores an unchanged details notification and keeps timeline-only selection available', async () => {
+  const input = thumbnailProps()
+  const view = render(<VideoPlayer {...input} studio />)
+  const summary = view.getByText(en.timeline, { selector: 'summary' })
+  const details = summary.closest('details')
+  if (details === null) throw new Error('Timeline is missing its selector')
+  fireEvent(details, new Event('toggle'))
+  expect(view.queryByRole('slider', { name: en.zoomControls })).toBeNull()
+  fireEvent.click(summary)
+  expect(await view.findByRole('slider', { name: en.zoomControls })).toBeTruthy()
+})
+
+it('reports a rejected play request from a newly selected video before it has metadata', async () => {
+  const input = props()
+  const report = vi.fn()
+  const view = render(<VideoPlayer {...input} onPlaybackFailureChange={report} />)
+  const next = { ...input.source, id: 'next', label: 'Next clip' }
+  view.rerender(<VideoPlayer {...input} source={next} onPlaybackFailureChange={report} />)
+  playVideo.mockRejectedValueOnce(new Error('Playback rejected'))
+  fireEvent.click(view.getByRole('button', { name: en.play }))
+  expect(await view.findByRole('alert')).toBeTruthy()
+  expect(report).toHaveBeenCalledExactlyOnceWith(true)
+})
+
+it('stops at the selected endpoint after the current cloud video switches to its cached copy', async () => {
+  const input = props()
+  const remoteUrl = 'https://media.example/cloud-clip.mp4'
+  const source = { ...input.source, remoteUrl }
+  const view = render(<VideoPlayer {...input} studio manualSegments source={{ ...source, playbackUrl: remoteUrl }} />)
+  const video = view.getByLabelText('Actual source') as HTMLVideoElement
+  Object.defineProperty(video, 'duration', { configurable: true, value: 6 })
+  fireEvent.loadedMetadata(video)
+  fireEvent.click(view.getByText('Select a segment', { selector: 'summary' }))
+  const start = await view.findByRole('spinbutton', { name: 'Segment start (seconds)' })
+  const end = view.getByRole('spinbutton', { name: 'Segment end (seconds)' })
+  fireEvent.change(start, { target: { value: '1' } })
+  fireEvent.change(end, { target: { value: '2' } })
+  fireEvent.click(view.getByRole('button', { name: 'Play selected segment' }))
+  video.currentTime = 1.5
+
+  view.rerender(<VideoPlayer {...input} studio manualSegments source={source} />)
+  expect(video.currentTime).toBe(1.5)
+  expect(playVideo).toHaveBeenCalledTimes(2)
+
+  pauseVideo.mockClear()
+  video.currentTime = 2
+  fireEvent.timeUpdate(video)
+  expect(video.currentTime).toBe(2)
+  expect(pauseVideo).toHaveBeenCalledOnce()
+})
+
+it('preserves native playback across the cache handoff until the viewer pauses', () => {
+  const input = props()
+  const onUserInteract = vi.fn()
+  const remoteUrl = 'https://media.example/native.mp4'
+  const remote = { ...input.source, remoteUrl, playbackUrl: remoteUrl }
+  const local = { ...input.source, remoteUrl }
+  const view = render(<VideoPlayer {...input} source={remote} nativeControls onUserInteract={onUserInteract} />)
+  const video = view.getByLabelText('Actual source') as HTMLVideoElement
+  fireEvent.pointerDown(video)
+  fireEvent.keyDown(video, { key: ' ' })
+  fireEvent.seeking(video)
+  expect(onUserInteract).toHaveBeenCalledTimes(3)
+  Object.defineProperty(video, 'paused', { configurable: true, value: false })
+  fireEvent.play(video)
+  view.rerender(<VideoPlayer {...input} source={local} nativeControls onUserInteract={onUserInteract} />)
+  expect(playVideo).toHaveBeenCalledOnce()
+  expect(video.currentTime).toBe(0)
+
+  Object.defineProperty(video, 'readyState', { configurable: true, value: HTMLMediaElement.HAVE_METADATA })
+  Object.defineProperty(video, 'paused', { configurable: true, value: true })
+  fireEvent.pause(video)
+  view.rerender(<VideoPlayer {...input} source={remote} nativeControls />)
+  fireEvent.ended(video)
+  fireEvent.seeking(video)
+  view.rerender(<VideoPlayer {...input} source={local} nativeControls />)
+  expect(playVideo).toHaveBeenCalledOnce()
 })
 
 it('waits for metadata before seeking the original source-local shot time', () => {

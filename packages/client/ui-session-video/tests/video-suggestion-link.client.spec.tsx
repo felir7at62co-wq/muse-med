@@ -33,7 +33,10 @@ async function fixture(address: string, available = true) {
   await runtime.root.declare({ [key]: { kind: 'hoc', scope: 'session', inline: true } },
     ({ renderSlot, SessionProvider }) => <SessionProvider session={session}>
       <MarkdownDelegateProvider openResourceLink={openResourceLink}>
-        {renderSlot(key, { address, host: 'session-video' }, { entryKey: 'session-video', children: <a href={address}>Original link</a> })}
+        {renderSlot(key, { address, host: 'session-video' }, { entryKey: 'session-video', children: <>
+          <a href={address}>Original link</a>
+          <span>Adjacent text</span>
+        </> })}
       </MarkdownDelegateProvider>
     </SessionProvider>)
   await runtime.mount({ inject: ['slots'], apply: (ctx) => {
@@ -102,9 +105,22 @@ it('retains ordinary and foreign link text and opens them through the local card
     const link = view.getByRole('link', { name: 'Original link' })
     expect(link.getAttribute('href')).toBe(address)
     expect(view.queryByRole('link', { name: 'Use this suggestion in chat' })).toBeNull()
+    fireEvent.click(view.getByText('Adjacent text'))
+    expect(openAdvice).not.toHaveBeenCalled()
     fireEvent.click(link)
     expect(openAdvice).toHaveBeenCalledOnce()
     expect(openResourceLink).not.toHaveBeenCalled()
     view.unmount()
   }
+})
+
+it('leaves an unrecognized video address as an ordinary link', async () => {
+  const address = 'dsh-resource://session-video/no-session'
+  const { view, openAdvice } = await fixture(address)
+  const link = view.getByRole('link', { name: 'Original link' })
+  expect(link.getAttribute('href')).toBe(address)
+  expect(view.queryByRole('link', { name: 'Use this suggestion in chat' })).toBeNull()
+  link.addEventListener('click', (event) => { event.preventDefault() }, { once: true })
+  fireEvent.click(link)
+  expect(openAdvice).not.toHaveBeenCalled()
 })

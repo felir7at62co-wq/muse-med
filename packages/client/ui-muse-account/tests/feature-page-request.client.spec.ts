@@ -1,6 +1,9 @@
 import { expect, it } from 'vitest'
+import type { MessageId } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ConversationNodeContext, ConversationStartMatch } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session/types'
 import type { LocalFeature } from '../src/client/feature-local-navigation.ts'
-import { requestedFeaturePages } from '../src/client/feature-page-request.ts'
+import { featurePageDefinition, requestedFeaturePages, type FeaturePageId } from '../src/client/feature-page-request.ts'
 import type { consoleFeaturePages } from '../src/client/console-feature-pages.ts'
 
 const feedbackUrl = 'https://muse.example/feedback'
@@ -74,6 +77,7 @@ it('offers a registered native skill market unless the user asks for the online 
   expect(requestedFeaturePages([{ type: 'text', text: '打开技能市场' }], pages, local)).toEqual(['panel:muse-market'])
   expect(requestedFeaturePages([{ type: 'text', text: '打开在线技能市场' }], pages, local)).toEqual(['skill-market'])
   expect(requestedFeaturePages([{ type: 'text', text: '打开网页后台的技能市场' }], pages, local)).toEqual(['skill-market'])
+  expect(requestedFeaturePages([{ type: 'text', text: '打开管理台的剧本库' }], pages, local)).toEqual(['script-library'])
   expect(requestedFeaturePages([{ type: 'text', text: '打开技能市场' }], pages)).toEqual(['skill-market'])
 })
 
@@ -82,6 +86,24 @@ it('matches the name of an additional registered native destination', () => {
   const content = [{ type: 'text', text: 'Open Episode Notes' }] as const
   expect(requestedFeaturePages(content, { feedbackUrl }, local)).toEqual(['panel:episode-notes'])
   expect(requestedFeaturePages(content, { feedbackUrl })).toEqual([])
+})
+
+it('prefers the matching skill-market subpage over its parent and identifies bare local aliases', () => {
+  const local: LocalFeature[] = [
+    { id: 'panel:muse-market', label: '技能市场', topic: /技能市场/u, open: () => {} },
+    { id: 'action:muse-market-new', label: '创作', topic: /创作者中心/u, open: () => {} },
+    { id: 'settings:muse-account', label: 'MUSE', open: () => {} },
+    { id: 'panel:notes', label: 'Episode Notes', open: () => {} },
+  ]
+  const request = (text: string) => requestedFeaturePages([{ type: 'text', text }], pages, local)
+  expect(request('打开技能市场的创作者中心')).toEqual(['action:muse-market-new'])
+  expect(request('创作者中心')).toEqual(['action:muse-market-new'])
+  expect(request('Episode Notes')).toEqual(['panel:notes'])
+  expect(request('Episode Notes 在哪')).toEqual(['panel:notes'])
+  expect(request('Episode Notes have changed')).toEqual([])
+  expect(request('Our Episode Notes')).toEqual([])
+  expect(request('open MUSE')).toEqual([])
+  expect(request('something 创作者中心')).toEqual([])
 })
 
 it.each([
@@ -107,4 +129,46 @@ it('offers only the destinations configured by the product', () => {
   expect(requestedFeaturePages(content, { feedbackUrl })).toEqual(['feedback'])
   expect(requestedFeaturePages(content, { feedbackUrl, dataBoardUrl })).toEqual(['data-board', 'feedback'])
   expect(requestedFeaturePages(content, { feedbackUrl, consoleUrl })).toEqual(['script-library', 'feedback'])
+})
+
+it('anchors cards to committed human messages and hides empty projections', () => {
+  const seq = SessionSeq(6)
+  const id = 'human-request' as MessageId
+  const request: SessionEvent<'user/message'> = {
+    type: 'user/message', seq, time: 64, surfaceOp: 'append',
+    data: { id, role: 'user', source: { kind: 'user' }, content: [
+      { type: 'reasoning', text: 'Open Data Board' },
+      { type: 'text', text: 'Open Script Library' },
+    ] },
+  }
+  const injected: SessionEvent<'system/message'> = {
+    type: 'system/message', seq, time: 64, surfaceOp: 'append',
+    data: { turn: 0, step: 0, message: { id, role: 'system', source: { kind: 'system-prompt' }, content: [] } },
+  }
+  const definition = featurePageDefinition(pages, () => [])
+  const handlers = definition.match
+  if (typeof handlers === 'function') throw new Error('No user-message table')
+  const match = handlers['user/message']!
+  expect(match(request)).toEqual({ id, role: 'start' })
+  expect(match(injected)).toBeNull()
+  expect(match({ ...request, data: { ...request.data, source: injected.data.message.source } })).toBeNull()
+  expect(match({ ...request, data: { ...request.data, content: [] } })).toBeNull()
+  expect(match({ ...request, surfaceOp: { op: 'replace', startSeq: seq, endSeq: seq } })).toBeNull()
+
+  const start: ConversationStartMatch = { event: request, role: 'start', location: { kind: 'session' } }
+  const base: ConversationNodeContext<readonly FeaturePageId[]> = {
+    key: 'feature-node', kind: definition.kind, id, matches: [start], start, state: undefined, current: new Map(),
+  }
+  const reader = { previous: () => undefined }
+  const state = definition.start(base, start, reader)
+  expect(state).toEqual(['script-library'])
+  expect(definition.start(base, { ...start, event: injected }, reader)).toEqual([])
+  expect(definition.update({ ...base, state }, start)).toBe(state)
+  expect(definition.buildViewNode?.({ ...base, state })).toMatchObject({
+    key: base.key, id, target: 'chat', kind: 'muse-feature-page', anchorSeq: seq, groupTree: 'turn',
+    visibility: 'visible', location: start.location, data: state,
+  })
+  expect(definition.buildViewNode?.({ ...base, start: undefined, state })).toBeNull()
+  expect(definition.buildViewNode?.(base)).toBeNull()
+  expect(definition.buildViewNode?.({ ...base, state: [] })).toBeNull()
 })

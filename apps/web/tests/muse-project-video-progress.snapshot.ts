@@ -167,6 +167,7 @@ it('opens the project, switches completed videos and plays a selected segment wi
         await flow.getByText(DISCUSSION, { exact: true }).waitFor()
         expect(await card.count()).toBe(1)
         const request = await flow.getByText(REQUEST, { exact: true }).elementHandle()
+        if (request === null) throw new Error('The project progress request left the conversation')
         try {
           expect(await card.evaluate((element, earlier) =>
             Boolean(element.compareDocumentPosition(earlier) & Node.DOCUMENT_POSITION_PRECEDING), request)).toBe(true)

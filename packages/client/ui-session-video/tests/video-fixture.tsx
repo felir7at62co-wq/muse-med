@@ -10,10 +10,10 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createVideoStore } from '../src/client/store.ts'
 import { VideoHeader } from '../src/client/VideoHeader.tsx'
-import { DeliveredVideoCard, GeneratedVideoCards, VideoViewRequestCard } from '../src/client/InlineVideoCard.tsx'
+import { DeliveredVideoCard, GeneratedVideoCards, GenerationProgressCard, VideoViewRequestCard } from '../src/client/InlineVideoCard.tsx'
 import { VideoComposerScope } from '../src/client/VideoComposerScope.tsx'
 import type { VideoCardRequest, VideoInjected } from '../src/client/face.ts'
-import type { GeneratedVideoNode } from '../src/client/generated-video-node.ts'
+import type { GeneratedVideoNode, GenerationProgressNode } from '../src/client/generated-video-node.ts'
 import type { VideoViewRequestNode } from '../src/client/video-view-request.ts'
 import { NS, en, zh } from '../src/client/locales.ts'
 import type { OwnerOf } from '@deepseek-ai/dsh-client-ui-slots'
@@ -25,6 +25,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {
     'test.video.delivered': { kind: 'list'; scope: 'session'; owner: OwnerOf<'deliverables.video'> }
     'test.video.generated': { kind: 'list'; scope: 'session'; owner: { node: GeneratedVideoNode } }
+    'test.video.progress': { kind: 'list'; scope: 'session'; owner: { node: GenerationProgressNode } }
     'test.video.view-request': { kind: 'list'; scope: 'session'; owner: { node: VideoViewRequestNode } }
   }
 }
@@ -121,7 +122,7 @@ export async function fixture(items: SessionVideoSource[] = [source()]) {
     setReviewMode: vi.fn().mockReturnValue(true), addVideoAttachment: vi.fn().mockReturnValue(true) }
   await runtime.declare({ 'conversation.session.header.utilities': { kind: 'list', scope: 'session' },
     'test.video.delivered': { kind: 'list', scope: 'session' }, 'test.video.generated': { kind: 'list', scope: 'session' },
-    'test.video.view-request': { kind: 'list', scope: 'session' },
+    'test.video.view-request': { kind: 'list', scope: 'session' }, 'test.video.progress': { kind: 'list', scope: 'session' },
     'conversation.input.dock': { kind: 'list', scope: 'session' }, 'conversation.chat.footer': { kind: 'list', scope: 'session' } })
   await runtime.mount({ inject: ['slots'], apply(ctx) {
     ctx.slots.register({ name: 'test.video.delivered', id: 'owner',
@@ -133,6 +134,8 @@ export async function fixture(items: SessionVideoSource[] = [source()]) {
       inject: () => injected }, DeliveredVideoCard)
     ctx.slots.register({ name: 'test.video.generated', id: 'generated', store, locale: NS,
       inject: () => injected }, GeneratedVideoCards)
+    ctx.slots.register({ name: 'test.video.progress', id: 'progress', store, locale: NS,
+      inject: () => injected }, GenerationProgressCard)
     ctx.slots.register({ name: 'test.video.view-request', id: 'view-request', store, locale: NS,
       inject: () => injected }, VideoViewRequestCard)
     ctx.slots.register({ name: 'conversation.input.dock', id: 'video-scope', store, locale: NS }, VideoComposerScope)
@@ -142,5 +145,5 @@ export async function fixture(items: SessionVideoSource[] = [source()]) {
   const panel = runtime.renderSlot('conversation.session.header.utilities', { activeView: null, selectView: vi.fn() }, { session: reference })
   const instance = runtime.storeOf('conversation.session.header.utilities', reference) as ReturnType<typeof store.create>
   return { runtime, panel, reference, instance, detectShots, inputActions, input, openWorkspace, resource, chat,
-    projectClip, readResource, playMedia }
+    projectClip, readResource, playMedia, refreshVideos, addVideoAttachment: injected.addVideoAttachment }
 }

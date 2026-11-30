@@ -127,6 +127,7 @@ async function readAttempts(client: JubianClient, scope: Scope, task: Task, opti
     if (!scope.boards.has(board)) continue
     const state = stateOf(child.status?.trim().toLowerCase() || task.status)
     const source = rows[index]
+    /* v8 ignore next -- readSubtaskPage maps the same validated rows one-to-one. The index check narrows the type. */
     if (source === undefined) return incomplete()
     const time = nativeTime(source, task.time)
     const playbackUrl = state === 'completed' ? safePlayback(child.video_url) : null
@@ -193,6 +194,7 @@ export class JubianProjectProgressService extends TypertRemoteService {
    */
   @Remote
   async read(request: JubianProjectProgressRequest, signal: AbortSignal): Promise<JubianProjectProgress> {
+    signal.throwIfAborted()
     if (!Number.isSafeInteger(request.projectId) || request.projectId < 1) {
       throw new RemoteError('gateway/bad-request', 'Jubian project ID must be a positive integer', {})
     }
@@ -215,6 +217,7 @@ export class JubianProjectProgressService extends TypertRemoteService {
     signal: AbortSignal): Promise<JubianProjectProgress> {
     const { pageSize, pageLimit, taskLimit, resultLimit } = this.options
     const client = await this.options.client.snapshotCredential()
+    signal.throwIfAborted()
     const project = readProjectDetail((await client.request({ method: 'GET', path: `/aigc/script/${projectId}`, signal })).data)
     if (project.script_id !== projectId) return incomplete()
     const rows = await productionRows(client, projectId, 'storyboard', pageSize, pageLimit, signal)

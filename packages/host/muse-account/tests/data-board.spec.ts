@@ -27,12 +27,14 @@ function authenticated(data: unknown): Response {
   return Response.json(data, { headers: { 'x-muse-data-authenticated': '1' } })
 }
 
-async function fixture(fetcher: typeof fetch, signedIn = true) {
+async function fixture(fetcher?: typeof fetch, signedIn = true) {
   const home = await mkdtemp(join(tmpdir(), 'muse-account-data-board-'))
   onTestFinished(() => rm(home, { recursive: true, force: true }))
   const sessionFile = join(home, 'session.json')
   if (signedIn) await writeMuseSession(sessionFile, { baseUrl, cookie: `__Host-muse=${token}`, username: 'member' })
-  const provider = new MuseDataBoardClient({ baseUrl, sessionFile, fetcher, requestTimeoutMs: 10_000 })
+  const provider = new MuseDataBoardClient({
+    baseUrl, sessionFile, requestTimeoutMs: 10_000, ...(fetcher === undefined ? {} : { fetcher }),
+  })
   const context = new Context()
   await context.plugin(MuseAccountService, { controller: {
     status: async () => ({ state: 'signed-out' as const }), logout: async () => ({ state: 'signed-out' as const }),
@@ -95,6 +97,17 @@ it('returns an empty preview when the Data Station has no collected board', asyn
   expect(fetcher).toHaveBeenCalledOnce()
 })
 
+it('returns the selected board without a date when there are no recorded days', async () => {
+  const { service } = await fixture()
+  const fetcher = vi.fn<typeof fetch>(async () => authenticated({ ...period, days: [], items: [] }))
+  vi.stubGlobal('fetch', fetcher)
+  try {
+    await expect(service.dataBoardRanking({ board: 'comprehensive' }, new AbortController().signal))
+      .resolves.toEqual({ boardName: board, date: null, rows: [] })
+    expect(fetcher).toHaveBeenCalledOnce()
+  } finally { vi.unstubAllGlobals() }
+})
+
 it('requires a current Muse login before sending a member request', async () => {
   const fetcher = vi.fn<typeof fetch>()
   const { service } = await fixture(fetcher, false)
@@ -107,6 +120,8 @@ it.each([
   ['forbidden', () => new Response(token, { status: 403 }), 'unavailable'],
   ['redirected', () => Response.redirect('https://other.example/'), 'unavailable'],
   ['missing verification header', () => Response.json(directory), 'unavailable'],
+  ['unexpected final URL', () => Object.defineProperty(authenticated(directory), 'url', { value: 'https://other.example/boards' }), 'unavailable'],
+  ['non-JSON response', () => new Response('not JSON', { headers: { 'x-muse-data-authenticated': '1' } }), 'unavailable'],
   ['reflected credential', () => authenticated({ boards: [token], defaultBoard: token }), 'unavailable'],
 ] as const)('reports a fixed failure for a %s directory', async (_scenario, response, code) => {
   const { service } = await fixture(async () => response())

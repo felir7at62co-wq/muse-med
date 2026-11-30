@@ -72,6 +72,16 @@ it('accepts current production metadata and whole-video references without requi
   expect(parseVideoSelectionData(evidence().json)).not.toBeNull()
 })
 
+it('retains the provider media link in a compact reference to a published video', () => {
+  const remoteUrl = 'https://media.example.test/published.mp4'
+  const item = { ...source(), path: null, remoteUrl, playbackUrl: remoteUrl, status: 'remote-only' as const }
+  const serialized = serializeVideoTargets([whole(item)], [item], sessionId)
+  if (!serialized.ok) throw new Error('selection fixture is unavailable')
+  expect(videoSelectionRule.match(serialized.text, 0)).toMatchObject({
+    data: { items: [{ label: item.label, reviewLink: videoWorkspaceAddress(sessionId, whole(item)), remoteUrl }] },
+  })
+})
+
 it('refuses mixed-Session or duplicate references rather than giving ambiguous labels an action', () => {
   const { row } = evidence()
   const otherLink = String(row.review_link).replace(`/session/${sessionId}`, '/session/another-conversation')

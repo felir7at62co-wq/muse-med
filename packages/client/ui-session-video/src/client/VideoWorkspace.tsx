@@ -18,9 +18,11 @@ import { videoSelectionLabel, videoShotScopeLabel } from './selection-labels.ts'
 import { VideoEditionAdopt, VideoEditionControls } from './VideoEditionControls.tsx'
 import { alignedEditionTime, getAdoptedVideoEdition, videoEditions, type VideoEdition, type VideoEditionSet } from './video-editions.ts'
 import { bringVideoSuggestion } from './review-suggestion.ts'
-import { videoView, type VideoSeek, type VideoViewState } from './store.ts'
+import { videoView, type VideoSeek, type VideoState, type VideoViewState } from './store.ts'
 import type {} from './resource-provider.ts'
 import css from './VideoWorkspace.module.css'
+
+const inactiveAnalyses: VideoState['analyses'] = Object.freeze({})
 
 function comparisonTime(editions: VideoEditionSet, selectedShot: VideoViewState['selectedShot'], seek: VideoSeek | null): number {
   const { current, items } = editions
@@ -78,7 +80,7 @@ export function VideoWorkspace(props: VideoWorkspaceProps) {
   const activeNavigation = handledNavigation !== navigationKey && consumedNavigation !== navigationKey ? navigation : null
   const comparisonView = useStore(state => activeNavigation?.compareVersions === true && seek === null
     ? videoView(state, state.composerPlacement) : undefined)
-  const suggestionAnalyses = useStore(state => activeNavigation?.editSuggestion === undefined ? undefined : state.analyses)
+  const suggestionAnalyses = useStore(state => activeNavigation?.editSuggestion === undefined ? inactiveAnalyses : state.analyses)
   const foreignNavigation = activeNavigation !== null && activeNavigation.sessionId !== sessionId
   const requested = activeNavigation?.sessionId === sessionId ? activeNavigation.target : undefined
   const requestedSource = requested === undefined ? undefined
@@ -162,7 +164,7 @@ export function VideoWorkspace(props: VideoWorkspaceProps) {
     appliedNavigation.current = navigationKey
     const result = activeNavigation.editSuggestion === undefined ? null
       : bringVideoSuggestion({ sessionId, navigation: activeNavigation, inventory: resource.value,
-        analyses: Object.values(suggestionAnalyses ?? {}) },
+        analyses: Object.values(suggestionAnalyses) },
       { input: { draftRev, phase }, actions: inputActions, addTargetReference, setReviewMode },
       (item, target) => videoSelectionLabel(item, target, t, sources))
     if (requestedSource !== undefined) {

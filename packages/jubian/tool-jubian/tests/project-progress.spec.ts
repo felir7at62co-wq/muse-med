@@ -16,7 +16,12 @@ const child = (id: number, parent: number, storyboardId: number, url: string) =>
 
 interface FixtureOptions {
   tasks?: Record<string, unknown>[]
+  taskPages?: (page: number) => unknown
   children?: Record<number, unknown[]>
+  project?: number
+  boards?: Record<string, unknown>[]
+  taskLimit?: number
+  onCredential?: () => void
   resultLimit?: number
   total?: number
   error?: 401 | 403
@@ -29,16 +34,24 @@ function fixture(options: FixtureOptions = {}) {
   let credentialReads = 0
   const client = new JubianClient({
     baseUrl: 'https://jubian.example',
-    credential: async () => { credentialReads++; return 'fixture' },
+    credential: async () => { credentialReads++; options.onCredential?.(); return 'fixture' },
     fetch: async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : input)
       const body = typeof init?.body === 'string' ? init.body : undefined
       requests.push({ method: init?.method ?? 'GET', path: url.pathname, project: url.searchParams.get('scriptId'),
         ...(body === undefined ? {} : { body }) })
       if (options.error !== undefined) return Response.json({ code: options.error })
-      if (url.pathname === '/aigc/script/4543') return Response.json({ code: 200, data: { id: projectId, scriptName: 'Test project' } })
-      if (url.pathname === '/aigc/storyboard/list') return Response.json({ code: 200, total: 4, rows: [1, 2, 3, 4].map(storyboard) })
+      if (url.pathname === '/aigc/script/4543') {
+        return Response.json({ code: 200, data: { id: options.project ?? projectId, scriptName: 'Test project' } })
+      }
+      if (url.pathname === '/aigc/storyboard/list') {
+        const rows = options.boards ?? [1, 2, 3, 4].map(storyboard)
+        return Response.json({ code: 200, total: rows.length, rows })
+      }
       if (url.pathname === '/admin/aigc/video/task/list') {
+        if (options.taskPages) {
+          return Response.json({ code: 200, data: options.taskPages(Number(url.searchParams.get('pageNum'))) })
+        }
         const rows = options.tasks ?? []
         return Response.json({ code: 200, total: options.total ?? rows.length, rows })
       }
@@ -50,10 +63,10 @@ function fixture(options: FixtureOptions = {}) {
       throw new Error('Unexpected fetch')
     },
   })
-  const service = new JubianProjectProgressService(ctx, { client, pageSize: 100, pageLimit: 2, taskLimit: 5,
+  const service = new JubianProjectProgressService(ctx, { client, pageSize: 100, pageLimit: 2, taskLimit: options.taskLimit ?? 5,
     resultLimit: options.resultLimit ?? 20, concurrency: 2 })
-  const read = (includeCompletedClips?: boolean) => service.read(
-    includeCompletedClips === undefined ? { projectId } : { projectId, includeCompletedClips }, new AbortController().signal)
+  const read = (includeCompletedClips?: boolean, id = projectId, signal = new AbortController().signal) => service.read(
+    includeCompletedClips === undefined ? { projectId: id } : { projectId: id, includeCompletedClips }, signal)
   return { read, requests, credentialReads: () => credentialReads }
 }
 
@@ -110,4 +123,117 @@ it.each([[401, 'authentication'], [403, 'project-unavailable']] as const)('maps 
   const test = fixture({ error })
   await expect(test.read()).rejects.toMatchObject({ code: `jubian-project-progress/${code}`, details: {} })
   expect(test.requests).toHaveLength(1)
+})
+
+it('checks the project selection before provider access and discards a foreign detail result', async () => {
+  const test = fixture({ project: projectId + 1 })
+  await expect(test.read(false, 0)).rejects.toMatchObject({ code: 'gateway/bad-request' })
+  expect(test.requests).toHaveLength(0)
+  await expect(test.read()).rejects.toMatchObject({ code: 'jubian-project-progress/incomplete' })
+  expect(test.requests).toHaveLength(1)
+})
+
+it('preserves cancellation when the originating resource has already closed', async () => {
+  const test = fixture()
+  const reason = new DOMException('Conversation closed', 'AbortError')
+  await expect(test.read(false, projectId, AbortSignal.abort(reason))).rejects.toBe(reason)
+  expect(test.credentialReads()).toBe(0)
+  expect(test.requests).toHaveLength(0)
+})
+
+it('abandons the project read when the conversation closes during credential resolution', async () => {
+  const controller = new AbortController()
+  const reason = new DOMException('Conversation closed', 'AbortError')
+  const test = fixture({ onCredential: () => { controller.abort(reason) } })
+  await expect(test.read(false, projectId, controller.signal)).rejects.toBe(reason)
+  expect(test.credentialReads()).toBe(1)
+  expect(test.requests).toHaveLength(0)
+})
+
+it('reads all task pages and resolves equal timestamps in favor of a pending retry', async () => {
+  const stamp = '2026-11-30T01:00:00Z'
+  const test = fixture({
+    taskPages: page => page === 1
+      ? { total: 4, list: [{ ...task(101, 1, 'running', stamp), id: undefined, taskId: '101', storyboardId: '1' },
+        task(103, 8, 'failed', stamp)] }
+      : { total: 4, rows: [task(102, 1, 'failed', stamp), task(104, 2, 'queued', stamp)] },
+  })
+  expect(await test.read()).toEqual({ projectId, name: 'Test project', completed: 0, generating: 2, failed: 0, latestCompleted: null })
+  expect(test.requests.filter(request => request.path === '/admin/aigc/video/task/list')).toHaveLength(2)
+})
+
+const datedTask = task(101, 1, 'queued', '2026-11-30 10:00:00')
+
+it.each([
+  { name: 'array as the page', page: () => [datedTask] },
+  { name: 'invalid total', page: () => ({ total: -1, rows: [] }) },
+  { name: 'invalid row', page: () => ({ total: 1, rows: [9] }) },
+  { name: 'foreign project', page: () => ({ total: 1, rows: [{ ...datedTask, scriptId: projectId + 1 }] }) },
+  { name: 'invalid task identifier', page: () => ({ total: 1, rows: [{ ...datedTask, id: 0 }] }) },
+  { name: 'duplicate task', page: () => ({ total: 2, rows: [datedTask] }) },
+  { name: 'more tasks than the reported total', page: () => ({ total: 0, rows: [datedTask] }) },
+  { name: 'changed total', page: (n: number) => ({ total: n + 1, rows: [datedTask] }) },
+  { name: 'outstanding pages after the limit', page: (n: number) => ({ total: 3, rows: [{ ...datedTask, id: 100 + n }] }) },
+  { name: 'unknown status', page: () => ({ total: 1, rows: [{ ...datedTask, taskStatus: 'unexpected' }] }) },
+])('refuses an incomplete inventory with $name', async ({ page }) => {
+  const test = fixture({ taskPages: page })
+  await expect(test.read()).rejects.toMatchObject({ code: 'jubian-project-progress/incomplete' })
+})
+
+it('refuses to report counts when complete child inspection exceeds the configured task limit', async () => {
+  const test = fixture({ taskLimit: 1, tasks: [{ ...datedTask, storyboardId: null }, { ...datedTask, id: 102, storyboardId: null }] })
+  await expect(test.read()).rejects.toMatchObject({ code: 'jubian-project-progress/incomplete' })
+  expect(test.requests.some(request => request.method === 'POST')).toBe(false)
+})
+
+it.each([
+  { name: 'foreign child project', row: { ...child(401, 101, 1, video), scriptId: projectId + 1 } },
+  { name: 'foreign child task', row: child(401, 102, 1, video) },
+  { name: 'conflicting child shot', row: child(401, 101, 2, video) },
+])('rejects a project scan with a $name instead of publishing partial counts', async ({ row }) => {
+  const test = fixture({ tasks: [{ ...datedTask, taskStatus: 'no_all_failed' }], children: { 101: [row] } })
+  await expect(test.read()).rejects.toMatchObject({ code: 'jubian-project-progress/incomplete' })
+  expect(test.requests.filter(request => request.method === 'POST')).toHaveLength(1)
+})
+
+it('ignores unbound and removed child shots and retains the successful current shot without a display name', async () => {
+  const test = fixture({
+    tasks: [{ ...datedTask, storyboardId: null }, task(102, 1, 'completed', '2026-11-30 10:00:00')],
+    boards: [{ id: 1, scriptId: projectId }],
+    children: {
+      101: [{ ...child(401, 101, 1, video), storyboardId: null }, child(402, 101, 4, video)],
+      102: [{ ...child(0, 102, 1, video), id: undefined, subTaskId: 403, storyboardId: null, taskStatus: undefined }],
+    },
+  })
+  const clip = { projectId, storyboardId: 1, taskId: 102, subtaskId: 403, name: null, playbackUrl: video }
+  expect(await test.read(true)).toMatchObject({ completed: 1, generating: 0, failed: 0, completedClips: [clip], latestCompleted: clip })
+})
+
+it('counts a pending current shot without exposing its premature result URL', async () => {
+  const test = fixture({ tasks: [{ ...datedTask, storyboardId: null }],
+    children: { 101: [{ ...child(401, 101, 1, video), taskStatus: 'processing' }] } })
+  expect(await test.read(true)).toMatchObject({ completed: 0, generating: 1, failed: 0, completedClips: [] })
+})
+
+it.each(['invalid relative URL', 'rejected#hash', 'parse-failure'])('does not expose the non-playable value %s', async (playback) => {
+  const source = playback === 'rejected#hash' ? `${video}#fragment` : playback
+  const test = fixture({ tasks: [{ ...datedTask, taskStatus: 'completed' }], children: { 101: [child(401, 101, 1, source)] } })
+  expect(await test.read()).toMatchObject({ completed: 1, latestCompleted: null })
+})
+
+it('keeps clip ordering deterministic when both provider timestamps and a child alias tie', async () => {
+  const newer = 'https://jubian-aigc.tos-cn-beijing.volces.com/newer.mp4'
+  const stamp = '2026-11-30 10:00:00'
+  const test = fixture({
+    tasks: [task(103, null, 'completed', stamp), task(102, 1, 'completed', stamp), task(101, 1, 'completed', stamp)],
+    children: {
+      103: [{ ...child(401, 103, 1, video), finishTime: stamp }],
+      102: [{ ...child(401, 102, 1, video), finishTime: stamp }],
+      101: [{ ...child(402, 101, 1, newer), finishTime: stamp }],
+    },
+  })
+  expect(await test.read()).toMatchObject({ latestCompleted: { taskId: 101, playbackUrl: newer } })
+  expect(await test.read(true)).toMatchObject({
+    completedClips: [{ taskId: 101, playbackUrl: newer }, { taskId: 103, playbackUrl: video }],
+  })
 })

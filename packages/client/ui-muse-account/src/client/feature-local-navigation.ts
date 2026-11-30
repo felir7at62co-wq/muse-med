@@ -2,7 +2,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
-import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
+import type { SettingsSectionId } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
@@ -71,9 +71,9 @@ export function localFeatures(ctx: Context): readonly LocalFeature[] {
     })
   }
   for (const { options } of ctx.slots.entriesOfSlot('sidebar.panellist')) {
-    const id = options.id as MainPanelId | undefined
+    const id = options.id as MainPanelId
     const label = resolveSlotLabel(options.label)
-    if (id === undefined || label === undefined || !main.has(id)) continue
+    if (label === undefined || !main.has(id)) continue
     panels.add(id)
     destinations.push(localFeature(`panel:${id}`, label, () => {
       if (ctx.slots.entriesOfSlot('main').some(entry => entry.options.key === id)) ctx.layout.selectPanel(id)
@@ -82,9 +82,9 @@ export function localFeatures(ctx: Context): readonly LocalFeature[] {
   const settings = ctx.get('settingsNavigation')
   if (settings === undefined) return destinations
   for (const { options } of ctx.slots.entriesOfSlot('settings.section')) {
-    const id = options.id
+    const id = options.id as SettingsSectionId
     const label = resolveSlotLabel(options.label)
-    if (id === undefined || label === undefined || panels.has(id) || !settings.hasSection(id)) continue
+    if (label === undefined || panels.has(id) || !settings.hasSection(id)) continue
     destinations.push(localFeature(`settings:${id}`, label, () => { ctx.get('settingsNavigation')?.open(id) }))
   }
   return destinations

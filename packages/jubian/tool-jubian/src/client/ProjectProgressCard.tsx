@@ -1,8 +1,9 @@
 /** Present verified shot counts and a project link at the requesting message. */
 
 import type { ReactNode } from 'react'
+import type { ResourceSnapshot } from '@deepseek-ai/dsh-client-resources/client'
 import { LinkIconMedium } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, PropsRuntime, ResourceProtocolMap } from '@deepseek-ai/dsh-client-ui-slots'
 import type { JubianProjectProgress } from '../types.ts'
 import css from './ProjectProgressCard.module.css'
 
@@ -13,8 +14,11 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   }
 }
 
-type ProjectProgressProps = PropsRuntime<'conversation.chat.node', 'jubian-project-progress'> & PropsLocale<'settings.jubian'>
-  & { readonly projectPageUrl: string }
+type ProjectProgressProps = Pick<PropsRuntime<'conversation.chat.node', 'jubian-project-progress'>, 'node'>
+  & PropsLocale<'settings.jubian'> & {
+    readonly projectPageUrl: string
+    readonly useResource: <Protocol extends 'jubian-project-progress'>(address: string) => ResourceSnapshot<ResourceProtocolMap[Protocol]>
+  }
 
 /**
  * Show confirmed shot counts with inline loading and failure states.
@@ -23,7 +27,7 @@ type ProjectProgressProps = PropsRuntime<'conversation.chat.node', 'jubian-proje
  */
 export function ProjectProgressCard({ node, projectPageUrl, useResource, t }: ProjectProgressProps): ReactNode {
   const projectId = node.data
-  const progress = useResource<'jubian-project-progress'>(`dsh-resource://jubian-project-progress/${projectId}/${encodeURIComponent(node.id)}`)
+  const progress = useResource(`dsh-resource://jubian-project-progress/${projectId}/${encodeURIComponent(node.id)}`)
   const record = progress.status === 'live' ? progress.value : undefined
   const noticeKey = progress.status === 'loading' ? 'projectProgressLoading'
     : progress.failure?.code === 'jubian-project-progress/authentication' ? 'projectProgressSignIn' : 'projectProgressUnavailable'

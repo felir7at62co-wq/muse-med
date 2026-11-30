@@ -206,6 +206,8 @@ export const SERVICE_PAGE: Record<string, string> = {
 export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   contextMenus: 'client-side interface-typed menu registry — packages/client/ui-context-menu/README.md owns the API',
   fileActions: 'client-side interface-typed file actions — packages/client/ui-file-actions/README.md owns the API',
+  settingsNavigation: 'client-side interface for opening Settings — packages/client/ui-settings/README.md owns the API',
+  jubianProjectProgress: 'Jubian project progress and playback Remote backing service — packages/jubian/tool-jubian/README.md owns the API',
   invocation: 'not a service: per-call accessor (RemoteInvocation | undefined) the Gateway derives for each Remote call — packages/api/gateway/README.md owns the contract',
   webTerminals: 'client-side terminal view models — packages/api/terminal-controller/README.md owns the API',
   appReady: 'not a service: launcher-provided successful-startup signal — packages/boot/cmdline/README.md owns the launcher contract',
@@ -1150,6 +1152,8 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   MuseAccountRelayUsage: 'Muse account details are owned by packages/host/muse-account/README.md and its source types',
   MuseAccountRelayTokenFields: 'Muse account details are owned by packages/host/muse-account/README.md and its source types',
   MuseAccountDetailsRequest: 'Muse account details are owned by packages/host/muse-account/README.md and its source types',
+  MuseDataBoardPreview: 'Muse Data Board previews are owned by packages/host/muse-account/README.md and its source types',
+  MuseDataBoardRankingRequest: 'Muse ranking selection is owned by packages/host/muse-account/README.md and its source types',
   MuseAccountStatus: 'Muse account operations are owned by packages/host/muse-account/README.md and its source types',
   MuseAccountStatusRequest: 'Muse account operations are owned by packages/host/muse-account/README.md and its source types',
   MuseAccountLoginRequest: 'Muse account operations are owned by packages/host/muse-account/README.md and its source types',

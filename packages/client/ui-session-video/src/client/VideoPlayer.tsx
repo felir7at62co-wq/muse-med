@@ -72,7 +72,7 @@ export function VideoPlayer({ source, analysis, shots, offset, duration, pixelsP
   const playAttempt = useRef(0)
   const playRequested = useRef(false)
   const segmentEnd = useRef<number | null>(null)
-  const releasedSource = useRef<{ id: string; url: string | null; time: number } | null>(null)
+  const releasedSource = useRef<{ id: string; url: string | null; time: number; segmentEnd: number | null } | null>(null)
   const reportFailure = useRef(onPlaybackFailureChange)
   useEffect(() => { reportFailure.current = onPlaybackFailureChange }, [onPlaybackFailureChange])
   const [playback, setPlayback] = useState(() => initialPlayback(source.id))
@@ -121,11 +121,12 @@ export function VideoPlayer({ source, analysis, shots, offset, duration, pixelsP
     video.src = source.playbackUrl ?? ''
     video.load()
     if (resume) {
+      segmentEnd.current = previous.segmentEnd
       if (previous.time > 0) video.currentTime = previous.time
       play(video, source.id)
     }
     return () => {
-      releasedSource.current = { id: source.id, url: source.playbackUrl, time: video.currentTime }
+      releasedSource.current = { id: source.id, url: source.playbackUrl, time: video.currentTime, segmentEnd: segmentEnd.current }
       segmentEnd.current = null
       playAttempt.current++
       video.pause()
@@ -261,16 +262,15 @@ export function VideoPlayer({ source, analysis, shots, offset, duration, pixelsP
                 setSegment({ sourceId: source.id, start: startInput, end: event.currentTarget.value })
               }} />
           </label>
-          <Button size="sm" disabled={!active || !segmentReady || selectedRange === null} onClick={() => {
-            const video = player.current
-            if (video === null || selectedRange === null) return
+          <Button size="sm" disabled={!active || !segmentReady || selectedRange === null} onClick={selectedRange === null ? undefined : (() => {
+            const video = player.current as HTMLVideoElement
             onUserInteract?.()
             segmentEnd.current = selectedRange.end
             video.currentTime = selectedRange.start
             updatePlayback({ time: selectedRange.start })
             playRequested.current = true
             play(video, source.id)
-          }}>{t('playSegment')}</Button>
+          })}>{t('playSegment')}</Button>
           {segmentReady && selectedRange === null && <span className={css.segmentError} role="status">{t('segmentInvalid')}</span>}
         </div>}
         {detailedTimelineOpen && (manualSegments ? current.mediaDuration > 0 : shots.length > 0) && <>

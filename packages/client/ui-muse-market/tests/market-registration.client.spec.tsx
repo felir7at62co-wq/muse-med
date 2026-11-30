@@ -7,15 +7,16 @@ import { resolveSlotLabel, type GlobalStandardProps, type PropsLocale, type Prop
 import type { SettingsSectionOwnerProps } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { LayoutFeatureEntry } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
-import type { ComponentType } from 'react'
+import type { ComponentProps, ComponentType } from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { MarketController } from '../src/client/market-controller.ts'
 import type { MarketActions, MarketInjected } from '../src/client/market-actions.ts'
-import type { MarketFeedback } from '../src/client/market-feedback.tsx'
+import type { MarketFeedback, MarketFeedbackOverlay } from '../src/client/market-feedback.tsx'
 import { registerMuseMarket } from '../src/client/market-registration.tsx'
 import { createMarketViewStore } from '../src/client/market-view-store.ts'
-import type { BoundActions } from '@deepseek-ai/dsh-client-store'
+import type { BoundActions, PropsStore } from '@deepseek-ai/dsh-client-store'
+import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
 
 afterEach(cleanup)
 
@@ -88,8 +89,9 @@ it('unloads and remounts market entries while preserving the original account se
     expect(close).toHaveBeenCalledOnce()
     page.unmount()
     const overlaySlot = ctx.slots.entries('shell.overlay')[0]
+    if (overlaySlot === undefined) throw new Error('Market feedback overlay was not registered')
     type ViewActions = BoundActions<ReturnType<typeof createMarketViewStore>>
-    const overlay = overlaySlot?.inject?.() as Pick<MarketFeedback, 'hooks' | 'dismiss'>
+    const overlay = overlaySlot.inject?.() as Pick<MarketFeedback, 'hooks' | 'dismiss'>
       & { bindNavigation: (actions: ViewActions) => () => void }
     const panels = ctx.slots.entries('main')
     const market = panels.find(item => item.options.key === 'muse-market')
@@ -98,7 +100,7 @@ it('unloads and remounts market entries while preserving the original account se
       throw new Error('Market and creator need their shared store and navigation')
     }
     expect(creator.store).toBe(market.store)
-    expect(overlaySlot?.store).toBe(market.store)
+    expect(overlaySlot.store).toBe(market.store)
     const instance = market.store.create()
     const inject = market.inject as (actions: ViewActions) => MarketInjected & Record<string, unknown>
     const face = inject(instance.actions)
@@ -116,7 +118,13 @@ it('unloads and remounts market entries while preserving the original account se
     face.onOpenPublications()
     expect(instance.getSnapshot()).toMatchObject({ marketTab: 'publish' })
     expect(selectPanel).toHaveBeenLastCalledWith('muse-market')
-    const unbind = overlay.bindNavigation(instance.actions)
+    type OverlayProps = ComponentProps<typeof MarketFeedbackOverlay> & PropsStore<ReturnType<typeof createMarketViewStore>>
+      & { bindNavigation: typeof overlay.bindNavigation }
+    const Overlay = overlaySlot.component as ComponentType<OverlayProps>
+    const showOverlay = (current: typeof instance) => render(<Overlay {...({} as GlobalStandardProps)}
+      actions={current.actions} useStore={bindSnapshotSelector(current)}
+      useOutcome={bindSnapshotSelector(overlay.hooks.outcome)} t={t} dismiss={overlay.dismiss} bindNavigation={overlay.bindNavigation} />)
+    const renderedOverlay = showOverlay(instance)
     const openFeature = (id: string, phrase: string, title: Parameters<typeof t>[0]): void => {
       const feature = featureEntries.get(id)
       expect(feature?.aliases.test(phrase)).toBe(true)
@@ -133,7 +141,13 @@ it('unloads and remounts market entries while preserving the original account se
     expect(selectPanel).toHaveBeenLastCalledWith('muse-market')
     openFeature('muse-market-publications', '打开创作者中心', 'myPublications')
     expect(instance.getSnapshot()).toMatchObject({ marketTab: 'publish' })
-    unbind()
+    const replacement = market.store.create()
+    const nextOverlay = showOverlay(replacement)
+    renderedOverlay.unmount()
+    openFeature('muse-market-installed', '查看已安装的技能', 'installedSkills')
+    expect(replacement.getSnapshot()).toMatchObject({ marketTab: 'installed' })
+    expect(instance.getSnapshot()).toMatchObject({ marketTab: 'publish' })
+    nextOverlay.unmount()
     selectPanel.mockClear()
     featureEntries.get('muse-market-installed')?.open()
     expect(selectPanel).not.toHaveBeenCalled()

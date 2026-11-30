@@ -2805,6 +2805,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Validated current-account data without credentials or model content.',
       },
       {
+        signature: '@Remote(\'dataBoardPreview\') async dataBoardPreview(signal: AbortSignal): Promise<MuseDataBoardPreview>',
+        description: 'Read the current account\'s latest Data Station ranking preview.',
+        parameters: [{ name: 'signal', description: 'Remote call cancellation.' }],
+        returns: 'Up to three source entries and their recorded date. The call rejects with a fixed sign-in or availability code.',
+      },
+      {
+        signature: '@Remote(\'dataBoardRanking\') async dataBoardRanking(request: MuseDataBoardRankingRequest, signal: AbortSignal): Promise<MuseDataBoardPreview>',
+        description: 'Read the selected Hongguo board\'s ranking preview for the latest collected day.',
+        parameters: [{ name: 'request', description: 'Supported board selected in the card.' }, { name: 'signal', description: 'Remote call cancellation.' }],
+        returns: 'Up to three source entries and their recorded date. The call rejects with a fixed sign-in or availability code.',
+      },
+      {
         signature: '@Remote(\'login\') async login(request: MuseAccountLoginRequest): Promise<MuseAccountLoginResult>',
         description: 'Sign in using UI-submitted credentials; registration requires an explicit choice.',
         parameters: [{ name: 'request', description: 'Username, password and registration choice.' }],
@@ -9311,6 +9323,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MuseBrowserLoginResult',
     declaration: 'export type MuseBrowserLoginResult = {\n    readonly state: \'pending\' | \'expired\' | \'cancelled\';\n} | {\n    readonly state: \'signed-in\';\n    readonly status: Extract<MuseAccountStatus, {\n        readonly state: \'signed-in\';\n    }>;\n};',
+  },
+  {
+    name: 'MuseDataBoardChoice',
+    declaration: 'export type MuseDataBoardChoice = \'comprehensive\' | \'comic\';',
+  },
+  {
+    name: 'MuseDataBoardPreview',
+    declaration: 'export interface MuseDataBoardPreview {\n    readonly boardName: string;\n    readonly date: string | null;\n    readonly rows: readonly {\n        readonly id: MuseDataBoardWorkId;\n        readonly position: number | null;\n        readonly title: string | null;\n    }[];\n}',
+  },
+  {
+    name: 'MuseDataBoardRankingRequest',
+    declaration: 'export interface MuseDataBoardRankingRequest {\n    readonly board: MuseDataBoardChoice;\n}',
+  },
+  {
+    name: 'MuseDataBoardWorkId',
+    declaration: 'export type MuseDataBoardWorkId = Branded<\'MuseDataBoardWorkId\'>;',
   },
   {
     name: 'MuseDesktopConnectionState',
