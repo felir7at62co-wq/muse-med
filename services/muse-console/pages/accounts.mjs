@@ -8,7 +8,9 @@
  * the page flow, its buttons dimmed through CSS `:has()` until someone is ticked, and counts the ticked rows with a CSS
  * counter (it comes after the rows in the markup and is shown first by `order`); a ticked group or department marks its
  * rows the same way, and the server expands it to the people shown under it. A group without a lead reads 「缺组长」. The
- * list, the totals and 记录 are live regions (`assets/live.js`); a box a person ticked keeps its tick. 记录 lists the
+ * list, the totals and 记录 are live regions (`assets/live.js`); a box a person ticked keeps its tick. 部门 and 组 fold open
+ * and shut; departments start open and groups shut, all open while the list is narrowed, and assets/accounts.js keeps
+ * what this browser chose. 记录 lists the
  * changes, the quota shares they cleared or gave back, and 撤回. 部门 is Feishu's and stays read-only; the gateway owns
  * shutting an account off, so this page names a disabled account but does not change it.
  */
@@ -24,21 +26,26 @@ export const ACCOUNTS_CSS=`.acc{grid-template-columns:16px minmax(170px,1.4fr) 7
 .pill.admin{background:color-mix(in srgb,var(--amber) 16%,transparent);color:var(--amber)}
 .pill.lead{background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)}
 .off{color:var(--ink2)}
-.dep{margin-top:4px;position:relative;min-width:0}.dep>.dh{display:flex;align-items:baseline;gap:10px;padding:12px 16px 10px 48px;border-bottom:.5px solid var(--line)}.dep>.dh b{font-size:15px;font-weight:600}
+.dep{margin-top:4px;position:relative;min-width:0}.dep>.dh{display:flex;align-items:center;gap:10px;padding:12px 16px 10px;border-bottom:.5px solid var(--line);cursor:pointer;list-style:none}.dep>.dh b{font-size:15px;font-weight:600}
+.dep:not([open])>.dh{border-bottom:0}summary.dh::-webkit-details-marker,summary.gh::-webkit-details-marker{display:none}
+.car{flex:none;width:16px;height:16px;display:inline-grid;place-content:center;color:var(--ink2)}.car::before{content:'';width:6px;height:6px;border-right:1.6px solid currentColor;border-bottom:1.6px solid currentColor;transform:rotate(-45deg);transition:transform .2s}
+details[open]>summary>.car::before{transform:rotate(45deg)}
+@supports (interpolate-size:allow-keywords){.accf{interpolate-size:allow-keywords}details.gb::details-content,details.dep::details-content{block-size:0;overflow:clip;transition:block-size .22s cubic-bezier(.2,.7,.2,1),content-visibility .22s allow-discrete}details.gb[open]::details-content,details.dep[open]::details-content{block-size:auto}}
+@media (prefers-reduced-motion:reduce){.car::before{transition:none}details.gb::details-content,details.dep::details-content{transition:none}}
 .gb{position:relative;min-width:790px}
-.gh{min-width:790px;box-sizing:border-box;display:flex;align-items:baseline;gap:10px;padding:8px 16px 8px 48px;background:color-mix(in srgb,var(--ink) 3%,transparent);border-bottom:.5px solid var(--line);font-size:13px}.gh b{font-weight:500}
+.gh{min-width:790px;box-sizing:border-box;display:flex;align-items:center;gap:10px;padding:8px 16px;cursor:pointer;list-style:none;background:color-mix(in srgb,var(--ink) 3%,transparent);border-bottom:.5px solid var(--line);font-size:13px}.gh b{font-weight:500}
 .n{font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}
 .flt{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.flt select{height:32px;max-width:200px}.flt input[type=search]{height:32px;width:160px;padding:0 12px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}
 .stats.s5{grid-template-columns:1.4fr 1fr 1fr 1fr 1fr}@media (max-width:760px){.stats.s5{grid-template-columns:1fr 1fr}}
 .seg a .n{margin-left:5px}.seg a[aria-current=page] .n{color:var(--ink2)}.seg a .n.warn{color:var(--amber)}
 .ck{appearance:none;-webkit-appearance:none;flex:none;width:16px;height:16px;margin:0;border-radius:5px;border:1px solid var(--line2);background:var(--card);display:inline-grid;place-content:center;cursor:pointer}
 .ck::after{content:'';width:8px;height:4px;margin-top:-2px;border:2px solid #fff;border-top:0;border-right:0;transform:rotate(-45deg);opacity:0}
-.ck:checked,.gb:has(>.ck:checked) .row .ck,.dep:has(>.ck:checked) .ck{background:var(--accent);border-color:var(--accent)}
-.ck:checked::after,.gb:has(>.ck:checked) .row .ck::after,.dep:has(>.ck:checked) .ck::after{opacity:1}
+.ck:checked,.gb:has(>summary>.ck:checked) .row .ck,.dep:has(>summary>.ck:checked) .ck{background:var(--accent);border-color:var(--accent)}
+.ck:checked::after,.gb:has(>summary>.ck:checked) .row .ck::after,.dep:has(>summary>.ck:checked) .ck::after{opacity:1}
 .ck:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.dep>.ck{position:absolute;left:16px;top:15px;z-index:1}.gb>.ck{position:absolute;left:16px;top:10px;z-index:1}
+
 .accf{display:flex;flex-direction:column;gap:16px;counter-reset:pick}
-.row.acc:has(.ck:checked),.gb:has(>.ck:checked) .row.acc:not([data-fixed]),.dep:has(>.ck:checked) .row.acc:not([data-fixed]){background:color-mix(in srgb,var(--accent) 6%,transparent);counter-increment:pick}
+.row.acc:has(.ck:checked),.gb:has(>summary>.ck:checked) .row.acc:not([data-fixed]),.dep:has(>summary>.ck:checked) .row.acc:not([data-fixed]){background:color-mix(in srgb,var(--accent) 6%,transparent);counter-increment:pick}
 .pickbar{order:-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px 8px 16px;border-radius:12px;background:var(--card);border:.5px solid var(--rim);box-shadow:var(--shadow)}
 .accf:not(:has(.ck:checked)) .pickbar :is(.pa,button){opacity:.42;pointer-events:none}.accf:not(:has(.ck:checked)) .pickbar .pc{color:var(--ink2)}
 .accf:not(:has(.ck:checked)) .pickbar button[type=reset]{visibility:hidden}
@@ -65,7 +72,7 @@ const ARROW='<i class="ar2" aria-hidden="true">→</i>';
 
 function personRow(person,picked){
  const box=person.fixed?'<span></span>':`<input class="ck" type="checkbox" name="pick" value="${escape(person.account)}" aria-label="选 ${escape(person.name)}"${picked.has(person.account)?' checked':''}>`;
- return `<div class="row acc" data-key="p:${escape(person.account)}"${person.fixed?' data-fixed':''}>${box}<span class="who"><span class="av" style="background:hsl(${hue(person.account)} 45% 55%)">${escape(initials(person.name))}</span><span class="two"><b class="nm">${escape(person.name)}</b><span>${escape(person.username||'')}</span></span></span>
+ return `<div class="row acc" data-key="p:${escape(person.account)}"${person.fixed?' data-fixed':''}>${box}<span class="who"><span class="av" style="background:hsl(${hue(person.account)} 45% 55%)">${escape(initials(person.name))}</span><span class="two" title="${escape(person.username||'')}"><b class="nm">${escape(person.name)}</b><span>${escape(person.place||'')}</span></span></span>
 <span><span class="pill ${ROLE_TONES[person.role]??''}">${ROLE_LABELS[person.role]??ROLE_LABELS.member}</span></span><span class="${person.jobTitle?'':'off'}">${escape(person.jobTitle||'—')}</span><span class="${person.manager?'':'off'}">${escape(person.manager||'—')}</span>
 <span class="num ${person.quotaFen===null?'off':''}">${money(person.quotaFen)}</span><span class="num ${person.usedFen?'':'off'}">${money(person.usedFen)}</span><span>${person.disabled?'<span class="sd failed"><i></i>停用</span>':person.kind==='unset'?'<span class="note">没分额度</span>':'<span class="sd ok"><i></i>正常</span>'}</span></div>`;
 }
@@ -93,14 +100,21 @@ function logEntry(entry,ctx){
  * @returns {string} Page body.
  */
 export function accountsBody({base,csrf,tree,filterHtml='',q,dept,group,person='',role,state,counts,monthFen,unpriced,notice,picked,done,targets,people,log,nameOf}){
+ const expand=!!(q||dept||group||person||role&&role!=='all'||state&&state!=='all');
  const href=changes=>base+'/admin?'+new URLSearchParams(Object.entries({q,dept,group,person,role,state,...changes}).filter(([,value])=>value&&value!=='all').map(([key,value])=>[key,String(value)])).toString();
  const keep=Object.entries({q,dept,group,person,role,state}).filter(([,value])=>value&&value!=='all').map(([name,value])=>hidden(name,value)).join('');
  const leadName=g=>g.lead?g.items.find(person=>person.account===g.lead)?.name??null:null;
  const groupBox=(department,g)=>`<input class="ck" type="checkbox" name="all" value="${escape((department.id??'')+'|'+(g.id??''))}" aria-label="全选 ${escape(g.name)}">`;
  // A whole group or department is ticked only where someone in it can be changed (the owner cannot).
  const open=items=>items.some(person=>!person.fixed);
- const sections=tree.map(department=>`<div class="card dep" data-key="d:${escape(department.id??'')}">${open(department.groups.flatMap(g=>g.items))?`<input class="ck" type="checkbox" name="alld" value="${escape(department.id??'')}" aria-label="全选 ${escape(department.name)}">`:''}<div class="dh"><b>${escape(department.name)}</b>${count(department.total)}</div>
-<div class="tw">${HEAD}${department.groups.map(g=>(g.id===null&&department.groups.length===1?`<div class="gb" data-key="g:${escape(g.id??'')}">`:`<div class="gb" data-key="g:${escape(g.id??'')}">${open(g.items)?groupBox(department,g):''}<div class="gh"><b>${escape(g.name)}</b>${leadName(g)&&!g.name.includes(leadName(g))?`<span class="note">组长 ${escape(leadName(g))}</span>`:''}${count(g.total)}</div>`)+g.items.map(person=>personRow(person,picked)).join('')+'</div>').join('')}</div></div>`).join('');
+ // 部门 and 组 fold open and shut (owner 11-30): departments open and groups shut at first, every group open while a search
+ // or filter narrows the list; assets/accounts.js keeps what this browser opened or shut. A box in a summary ticks the
+ // whole group or department without folding it.
+ const caret='<i class="car" aria-hidden="true"></i>';
+ const groupBlock=(department,g)=>g.id===null&&department.groups.length===1?`<div class="gb" data-key="g:${escape(g.id??'')}">${g.items.map(person=>personRow(person,picked)).join('')}</div>`
+  :`<details class="gb" data-key="g:${escape((department.id??'')+'|'+(g.id??''))}"${expand?' open':''}><summary class="gh">${caret}${open(g.items)?groupBox(department,g):''}<b>${escape(g.name)}</b>${leadName(g)&&!g.name.includes(leadName(g))?`<span class="note">组长 ${escape(leadName(g))}</span>`:''}${count(g.total)}</summary>${g.items.map(person=>personRow(person,picked)).join('')}</details>`;
+ const sections=tree.map(department=>`<details class="card dep" data-key="d:${escape(department.id??'')}" open><summary class="dh">${caret}${open(department.groups.flatMap(g=>g.items))?`<input class="ck" type="checkbox" name="alld" value="${escape(department.id??'')}" aria-label="全选 ${escape(department.name)}">`:''}<b>${escape(department.name)}</b>${count(department.total)}</summary>
+<div class="tw">${HEAD}${department.groups.map(g=>groupBlock(department,g)).join('')}</div></details>`).join('');
  const choose=(name,placeholder,options)=>`<select name="${name}" aria-label="${placeholder}"><option value="" selected disabled>${placeholder}</option>${options.map(item=>`<option value="${escape(item.id)}">${escape(item.name)}</option>`).join('')}</select>`;
  const bar=`<div class="pickbar" role="group" aria-label="改选中的人"><span class="pc" aria-live="polite"></span><span class="sep"></span>
 <span class="pa">${choose('to','移到组…',[...targets,{id:'none',name:'不在任何组'}])}<button class="btn sm dark" type="submit" name="op" value="group">移过去</button></span><span class="sep"></span>
@@ -117,6 +131,6 @@ ${notice?`<p class="notice" role="status">${escape(notice)}</p>`:''}${doneLine}
 <div class="bar">${seg([['all','全部'],...ROLE_ORDER.map(id=>[id,ROLE_LABELS[id]])].map(([id,label])=>({label,on:role===id,href:href({role:id})})),'角色')}
 ${seg(chips,'状态')}
 ${filterHtml}</div>
-<form class="accf" method="post" action="${escape(base+'/admin/people')}">${hidden('csrf',csrf)}${keep}<div class="lvc" data-live-part="tree" data-live="org,quota,generations" data-live-every="8">${sections||'<div class="card"><div class="row" style="grid-template-columns:1fr"><span class="note">没有这样的账号</span></div></div>'}</div>${bar}</form>
-${record}`;
+<form class="accf" method="post" action="${escape(base+'/admin/people')}"${expand?' data-narrowed':''}>${hidden('csrf',csrf)}${keep}<div class="lvc" data-live-part="tree" data-live="org,quota,generations" data-live-every="8">${sections||'<div class="card"><div class="row" style="grid-template-columns:1fr"><span class="note">没有这样的账号</span></div></div>'}</div>${bar}</form>
+${record}<script src="${escape(base+'/assets/accounts.js')}" defer></script>`;
 }

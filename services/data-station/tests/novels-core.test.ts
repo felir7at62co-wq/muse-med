@@ -387,6 +387,9 @@ describe('private original-novel publication and independent durable jobs', () =
       expect(download.status).toBe(200);
       expect(download.headers.get('content-type')).toBe('text/plain; charset=utf-8');
       expect(await download.text()).toContain(body);
+      expect(await (await desktop(`/originals/${artifactId}/chapters`)).json()).toEqual({ chapters: [
+        { index: 1, title: '第1章 来源章节标题', characters: 10 }, { index: 2, title: '第2章 来源章节标题', characters: 10 }] });
+      expect((await desktop('/originals/00000000-0000-4000-8000-000000000000/chapters')).status).toBe(404);
       expect((await desktop('/bookshelf/originals', { method: 'POST', json: { artifactId } })).status).toBe(200);
       expect((await f.library.shelf('alice')).map(entry => entry.artifact.id)).toEqual([artifactId]);
       expect((await desktop('/bookshelf/originals')).status).toBe(404);

@@ -76,3 +76,25 @@ describe('download page', () => {
     expect(screen.queryByText(/· 最新/u)).toBeNull()
   })
 })
+
+describe('promotional videos', () => {
+  it('shows each video as a poster that loads nothing until play, then plays it from the public store with controls', async () => {
+    appearAs('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Win32')
+    stubFetch(async () => new Response(JSON.stringify(feed), { status: 200 }))
+    const { container } = render(<App />)
+    expect(container.querySelector('video')).toBeNull()
+    const play = screen.getByRole('button', { name: '播放「这次更新了什么」' })
+    expect(play.querySelector('img')?.getAttribute('src')).toMatch(/\/shots\/promo-1\.2\.9\.jpg$/u)
+    expect(screen.getByRole('button', { name: '播放「有了故事，接下来呢？」' })).toBeTruthy()
+    expect(screen.getByText('0:52')).toBeTruthy()
+    play.click()
+    const video = await waitFor(() => { const found = container.querySelector('video'); if (!found) throw new Error('no video'); return found })
+    expect(video.getAttribute('src')).toBe('https://muse.tos-cn-beijing.volces.com/site/promo/muse-1.2.9.mp4')
+    expect(video.hasAttribute('controls')).toBe(true)
+    expect(video.getAttribute('preload')).toBe('none')
+    // A video the store cannot serve goes back to its poster with a note, not a broken player.
+    video.dispatchEvent(new Event('error'))
+    expect(await screen.findByText('视频暂时放不出来，稍后再试。')).toBeTruthy()
+    expect(container.querySelector('video')).toBeNull()
+  })
+})

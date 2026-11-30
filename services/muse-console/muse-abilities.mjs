@@ -64,6 +64,7 @@ export const ROUTES={
  '/project':{ability:'projects.detail'},
  '/jubian/project':{never:'剧变项目页是给人看的；Muse 读剧变走它自己的剧变工具，不经过管理台。'},
  '/assets':{abilities:['assets.list','assets.project','assets.characters']},
+ '/asset-card':{never:'资产卡页是给人看的；Muse 自己的资产卡在本机项目里，用 muse_asset_card 读，选版本和出图也在聊天的卡里。'},
  '/computers':{ability:'computers.list'},
  '/live':{never:'这是网页实时更新的推送通道，只说哪类数据变了；Muse 要数据就直接读对应的能力。'},
  '/download':{never:'下载页是给人点的网页：安装包本来就公开，Muse 要指路时直接给网址。'},
@@ -88,6 +89,7 @@ export const ROUTES={
  '/api/records/csv':{ability:'records.save'},
  '/api/script':{ability:'scripts.read'},
  '/api/scripts':{abilities:['scripts.list','scripts.hand_in']},
+ '/api/asset-cards':{never:'资产卡由 Host 的资产卡在每次变化后推送，不由模型写；Muse 读自己的卡用 muse_asset_card。'},
  '/api/releases':{never:'放行记录由 Host 的放行工具 transcribe_release 写入和读回，不由模型写；模型只调那个工具，写的人和时间由 Host 和管理台记。'},
  '/api/systems':{ability:'server.status'},
  '/api/tasks':{ability:'tasks.list'},
@@ -206,7 +208,10 @@ export function abilitiesFor(reach){
   summary:'选题数据包：每天 08:30（北京）拼好的三条线候选单。A 线自制剧：红果爆款选片的剧，带收藏、抖音话题播放和日增、下沉分、完结没有、'
    +'是不是番茄 IP（confirmed 的去 B 线）、没过的条件、累计消耗；B 线番茄小说：书榜上的书，带字数、连载或完结、在读人数和日增；'
    +'C 线换梗：剧本库里能当底子的正版和转写，带原剧累计消耗和热度，30 天内换过的不列。每行带剧本库有没有这部（`base`）、'
-   +'有没有人已经开工（`taken`）。`gaps` 写哪样数据今天没拿到（hits、books、spend、douyin、station），没拿到的那一栏是 null，不是 0。只读；开工由组长在页面上点。',
+   +'有没有人已经开工（`taken`）。每行还有受众：`audience_segment`（受众分组的 id，或 `segments.undecided` 的「未定」；各组名字在 `segments.groups`，主力组 main 为 true）、'
+   +'`audience_source`（system 系统猜的，person 人在剧本库里定的）、`audience_evidence`（每条 kind、value、source、observedAt）、'
+   +'`form` 和 `form_note`（真人、AI 仿真人、漫剧；漫剧带「收藏虚高」）、`spend_split`（各渠道消耗占比；现在都是 null，`spend_split_note` 写「消耗数据里没有」）。'
+   +'`gaps` 写哪样数据今天没拿到（hits、books、spend、douyin、station），没拿到的那一栏是 null，不是 0。只读；开工由组长在页面上点。',
   args:{day:'YYYY-MM-DD，这天或之前最近的一份；不填是最新的',line:'A、B、C 之一；不填三条都给'}}));
  add(twinRead('tasks/history',{name:'tasks.history',title:'任务表：改动记录',
   summary:'任务表的改动流水：谁在什么时候改了什么、改前改后是什么、有没有撤回、能不能撤回；每条带 `batches`，'
@@ -220,11 +225,12 @@ export function abilitiesFor(reach){
    claimed:'true 只看我认领的',q:'书名或作者里的字',sort:'finished、heat、chars',cursor:'上一页的 next',
    release:'hongguo、all，或 unset 只看没填的',license:'none、pending、granted，或 unset 只看没填的',
    genre:'题材标签的一个值，比如 都市',audience:'受众标签的一个值，比如 下沉熟龄',base:'true 只看能当底子的（剧壳、剧变正版和转写）',
-   kind:'做法：shell、jubian、transcribe、swap 等',tag:'任一类标签的一个值',platform:'平台，比如 hongguo'},
+   kind:'做法：shell、jubian、transcribe、swap 等',tag:'任一类标签的一个值',platform:'平台，比如 hongguo',
+   segment:'受众分组的 id（tasks.candidates 的 segments.groups 里有名字），或 unset 只看没分的'},
   run:async(ctx,args)=>await answers.scripts({...ctx,params:paramsOf({...args,claimed:args.claimed===true?'me':args.claimed})})});
   add(twinRead('script',{name:'scripts.read',title:'剧本：一本',
   summary:'一本剧本的详情：作者、集数、状态、谁认领、谁定稿、各版本、上下集和来源、上线平台和授权（`choices`），以及某一版的正文。'
-   +'正文一次最多 20 集，`from` 往后翻；每集带汉字数 `han`（不算标点，生产标准按它算）。',
+   +'正文一次最多 20 集，`from` 往后翻；每集带汉字数 `han`（不算标点，生产标准按它算）。`segment` 是受众分组和谁定的（system 系统猜、person 人定）。',
   args:{id:'剧本编号，整数',version:'第几版；不填是当前版本',from:'从第几集开始，默认 0',count:'几集，最多 20'}}));
  }
  add({name:'generations.list',kind:'read',title:'出图和出片',asker:'account',

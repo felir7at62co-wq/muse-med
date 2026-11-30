@@ -2436,7 +2436,7 @@ export interface Config extends ProtocolConfig, ModelListingConfig {
 
 - `inject`: `llm`
 - `refs`: `Api` (`@earendil-works/pi-ai`) · `CacheRetention` (`@earendil-works/pi-ai`) · `Model` (`@earendil-works/pi-ai`) · `ModelThinkingLevel` (`@earendil-works/pi-ai`) · `OpenAICompletionsCompat` (`@earendil-works/pi-ai`) · [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts) · `ThinkingBudgets` (`@earendil-works/pi-ai`) · `Transport` (`@earendil-works/pi-ai`) · `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/llm/llm-pi-ai/src/config.ts:253`](../packages/llm/llm-pi-ai/src/config.ts)
+- `source`: [`packages/llm/llm-pi-ai/src/config.ts:255`](../packages/llm/llm-pi-ai/src/config.ts)
 
 ```ts config-catalog
 /** Plugin configuration: the provider routes this instance owns. */
@@ -2463,6 +2463,8 @@ export interface PiAiProviderProfile {
   api?: string
   /** Endpoint for this route's models; defaults to the installed catalog's endpoint. */
   baseURL?: string
+  /** Exact direct Google Generative Language model enabled for Host audio review. */
+  geminiAudioModel?: string
   /**
    * This route's model catalog. Omission serves the installed catalog for the
    * route unchanged; an explicit list replaces it, each entry defaulting its
@@ -3027,7 +3029,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:75`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:77`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3182,7 +3184,8 @@ export interface Config {
   readonly douyinListLimit: number
   /**
    * Offer the 数据 drawer tab's data-station reads and 立即转写, and register `data_station_search` over the station's whole
-   * collection and `data_station_requeue` for 立即转写, through the current private Muse login.
+   * collection, `data_station_requeue` for 立即转写 and `data_station_novel` for a fanqie or qimao book's original text, through
+   * the current private Muse login.
    */
   readonly dataStation: boolean
   /** Data-station member route prefix for desktop Muse, joined to the `baseUrl` origin. */
@@ -3201,8 +3204,9 @@ export interface Config {
   readonly adminRequestTimeoutMs: number
   /**
    * Offer `muse_console_read` and `muse_console_change`: the console's own ability list, and two-step changes that ask the
-   * person on a card; and `muse_script_hand_in`, which hands a finished script in to the script library after the person
-   * confirms it on a card. They carry the console's role rule, not a wider one.
+   * person on a card; `muse_script_hand_in`, which hands a script in to the script library (a final script or a new
+   * version after the person confirms it on a card, a new script's draft without one); and `muse_script_fetch`, which
+   * saves one version of a library script into the workspace. They carry the console's role rule, not a wider one.
    */
   readonly consoleTools: boolean
   /** Offer the list of the signed-in account's generation records from the company console's copy. */
@@ -5405,7 +5409,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-episode-render`
 
 - `inject`: `tools`
-- `source`: [`packages/drama/tool-episode-render/src/index.ts:93`](../packages/drama/tool-episode-render/src/index.ts)
+- `source`: [`packages/drama/tool-episode-render/src/index.ts:96`](../packages/drama/tool-episode-render/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -5416,6 +5420,10 @@ export interface Config {
  * ending and watermark treatment are selected by the explicit visual medium.
  */
 export interface Config {
+  /** Expose the audio review tool where deployment explicitly provisions it. */
+  enableContentListeningReview?: boolean
+  /** Expose same-clock local clip repair and source clock conformance, and accept their reviewed outputs as sources. */
+  enableLocalClipRepair?: boolean
   /** Optional deployment fallback for timelines without an ending-effect fit. */
   defaultEndingEffectFit?: EndingEffectFit
   /** Optional deployment fallback for projects without an explicit subtitle style. */
@@ -5712,11 +5720,13 @@ export type CompletionDelivery = 'quiet' | 'wakeup'
 ## `@deepseek-ai/dsh-tool-jubian`
 
 - `inject`: `tools` · `credentials`
-- `source`: [`packages/jubian/tool-jubian/src/index.ts:102`](../packages/jubian/tool-jubian/src/index.ts)
+- `source`: [`packages/jubian/tool-jubian/src/index.ts:106`](../packages/jubian/tool-jubian/src/index.ts)
 
 ```ts config-catalog
 /** Where the tool row keeps its ledger and which origin it calls. */
 export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDeliveryConfig {
+  /** Opt in to recording read-only original video sources for same-Session proof. Defaults to false. */
+  historicalVideoSourceVerification?: boolean
   /** Browser pending-episode polling interval; integer 100..60000ms, default 1000. */
   episodePollIntervalMs?: number
   /** Rows per read-only existing-video history page; integer 1..100, default 100. */
@@ -6126,7 +6136,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-shot-script`
 
 - `inject`: `tools`
-- `source`: [`packages/drama/tool-shot-script/src/index.ts:47`](../packages/drama/tool-shot-script/src/index.ts)
+- `source`: [`packages/drama/tool-shot-script/src/index.ts:70`](../packages/drama/tool-shot-script/src/index.ts)
 
 ```ts config-catalog
 /**

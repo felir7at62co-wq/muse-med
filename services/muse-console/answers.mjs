@@ -12,13 +12,14 @@
 import {usageData,personData,recordsData,quotaData,generationsData,callsData,routeHealth} from './pagedata.mjs';
 import {manages} from './access.mjs';
 import {listScripts,scriptStats,getScript,getEpisodes,libraryFilters} from './scripts.mjs';
-import {tagsOf as scriptTagsOf,choicesOf,tagLog} from './script-origins.mjs';
+import {tagsOf as scriptTagsOf,choicesOf,segmentOf,tagLog} from './script-origins.mjs';
 import {candidatesOf,LINES} from './candidates.mjs';
 import {serviceStates} from './status.mjs';
 import {groupsOf,rightsOf,factsReader,visibleRows,visibleLog,tagsOf} from './taskdata.mjs';
 import {STAGES} from './tasks.mjs';
 import {filterOf} from './filters.mjs';
 import {listReleases,apiFilter} from './releases.mjs';
+import {assetCardsOf} from './asset-cards.mjs';
 
 const fail=(code,status)=>Object.assign(Error(code),{status});
 
@@ -145,11 +146,15 @@ export const answers={
  'tasks/candidates'(ctx){
   const day=/^\d{4}-\d{2}-\d{2}$/.test(ctx.params.get('day')??'')?ctx.params.get('day'):undefined,line=Object.hasOwn(LINES,ctx.params.get('line')??'')?ctx.params.get('line'):undefined;
   const list=candidatesOf(ctx.state,{day,line});
-  return {...list,lines:Object.fromEntries(Object.entries(list.lines).map(([id,rows])=>[id,rows.map(row=>({...row,taken:row.taken&&{...row.taken,name:ctx.names.nameOf(row.taken.by)}}))]))};
+  // The groups by name, so a reader never needs the file: `audience_segment` holds an `id` of these, or `undecided`.
+  const segments=ctx.segments?{undecided:ctx.segments.undecided,groups:ctx.segments.segments.map(({id,name,main})=>({id,name,main}))}:null;
+  return {...list,segments,lines:Object.fromEntries(Object.entries(list.lines).map(([id,rows])=>[id,rows.map(row=>({...row,taken:row.taken&&{...row.taken,name:ctx.names.nameOf(row.taken.by)}}))]))};
  },
  // The account's own release rows (all accounts' with `all=1`, for the owner and full administrators), oldest first;
  // `next` is the `since` of the following page. `POST` of the same route appends (api.mjs).
  releases:ctx=>listReleases(ctx.state,apiFilter(ctx.params,{account:ctx.me.id,manager:manages(ctx.scope)})),
+ // One drama's asset cards the account may see (`p` is the drama title), as the Host last sent them; `POST` keeps one (api.mjs).
+ 'asset-cards':ctx=>({cards:assetCardsOf(ctx.state,{project:String(ctx.params.get('p')??'').trim().slice(0,100),scope:ctx.scope})}),
  'records/csv'(ctx){
   // The export's own metadata, for `records.save`: how many rows and what window, never the rows themselves, which
   // reach the file the page's CSV route streams rather than a model.
@@ -170,6 +175,6 @@ export const answers={
   const {script_key,source_ref,final_by,...script}=found.script;
   const {origin_json,...shown}=script;
   return {script:{...shown,claim:named(ctx,shown.claim)},versions:found.versions.map(({account,...version})=>version),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes,
-   tags:scriptTagsOf(ctx.state,found.script.id),choices:choicesOf(ctx.state,found.script.id),tagLog:tagLog(ctx.state,found.script.id,{limit:20})};
+   tags:scriptTagsOf(ctx.state,found.script.id),choices:choicesOf(ctx.state,found.script.id),segment:segmentOf(ctx.state,found.script.id),tagLog:tagLog(ctx.state,found.script.id,{limit:20})};
  },
 };

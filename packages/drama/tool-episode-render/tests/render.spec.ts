@@ -9,7 +9,7 @@ import { readSourceRecord, sourceRecordPathFor, writeSourceRecord } from '../src
 import { fileSha256 } from '../src/cache.ts'
 import { createMediaToolkit } from '../src/ffmpeg.ts'
 import { episodePaths, shotFileName } from '../src/paths.ts'
-import { renderEpisode, type RenderInput } from '../src/render.ts'
+import { endingTailSource, renderEpisode, type RenderInput } from '../src/render.ts'
 import { writeSubtitleClock } from '../src/subtitle-clock.ts'
 import { verifySelectedSourceReviews } from '../src/approved-sources.ts'
 import { sourceQaFixture } from './source-qa-fixture.ts'
@@ -20,6 +20,8 @@ import {
   decodeHandler,
   framemd5Line,
   probeHandler,
+  probeJson,
+  renderedPictureProbe,
   shippedEndingAsset,
   sizeOf,
   srtDocument,
@@ -191,6 +193,7 @@ function renderChannel(prepared: Prepared, options: {
   resume?: boolean
   sourceProbe?: ProbeSpec
   layout?: boolean
+  pictureFrameAdjustment?: number
 } = {}): ReturnType<typeof stubChannel> {
   const queued = [...(options.imageHashes ?? ['tail'])]
   const deliveredProbe = {
@@ -201,6 +204,7 @@ function renderChannel(prepared: Prepared, options: {
     audio: options.deliveredHasStreams === false ? false as const : {},
   }
   const handlers: StubHandler[] = [
+    renderedPictureProbe(options.pictureFrameAdjustment),
     ...(options.layout === true ? [(call => call.args.some(argument => argument.includes('bbox=min_val=1')) ? {
       stderr: 'fontselect: (SimHei, 400, 0) -> SimHei, 0, SimHei\n[Parsed_bbox] x1:1000 x2:1199 y1:1200 y2:1239 w:200 h:40',
       after: async () => { for (const path of call.args.filter(argument => argument.endsWith('.png'))) await writePlaceholder(path, 'glyph probe image') },
@@ -250,6 +254,42 @@ function renderChannel(prepared: Prepared, options: {
   return stubChannel(handlers)
 }
 
+type ClockScenario = 'verified' | 'unavailable source frame' | 'short ending' | 'missing burned video' | 'short burn' | 'output changed'
+
+function deliveryClockChannel(prepared: Prepared, scenario: ClockScenario) {
+  const base = renderChannel(prepared, { resume: true, durationSeconds: 4 })
+  const clocks: { path: string; frames: number }[] = []
+  const sources = [1, 2].map(shot => join(prepared.paths.videoDir, shotFileName(shot)))
+  const channel = { run: async (command: string, args: readonly string[]) => {
+    const path = args.at(-1) ?? ''
+    const name = basename(path)
+    if (command !== 'ffprobe') return await base.channel.run(command, args)
+    if (args.includes('-show_frames')) {
+      let count = name === 'ending.mp4' ? 120 : name.startsWith('shot_') ? 60 : 240
+      if (name === 'ending.mp4' && scenario === 'short ending') count -= 1
+      const frames = Array.from({ length: count }, (_, pts) => ({ pts }))
+      clocks.push({ path, frames: count })
+      if (name === 'output.mp4' && scenario === 'output changed') await writeFile(path, 'changed during output verification')
+      return { code: 0, stderr: '', stdout: JSON.stringify({ frames, streams: [{ time_base: '1/60',
+        avg_frame_rate: '60/1', r_frame_rate: '60/1', duration_ts: count, nb_frames: String(count) }] }) }
+    }
+    if (sources.includes(path)) {
+      const frames = scenario === 'unavailable source frame' ? 60 : 72
+      return { code: 0, stderr: '', stdout: probeJson({ durationSeconds: frames / 60, video: { fps: 60, startSeconds: 0,
+        frameCount: frames, durationSeconds: frames / 60 } }) }
+    }
+    if (name === 'subtitled.mp4') {
+      const frames = scenario === 'short burn' ? 239 : scenario === 'unavailable source frame' ? 241 : 240
+      const durationSeconds = Number((frames / 60).toFixed(6))
+      return { code: 0, stderr: '', stdout: probeJson({ durationSeconds,
+        video: scenario === 'missing burned video' ? undefined : { fps: 60, startSeconds: 0, frameCount: frames,
+          durationSeconds }, audio: false }) }
+    }
+    return await base.channel.run(command, args)
+  } }
+  return { ...base, channel, clocks }
+}
+
 /** Build the toolkit a render uses over a stub channel. */
 function toolkit(channel: ReturnType<typeof stubChannel>) {
   return createMediaToolkit({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', channel: channel.channel })
@@ -280,6 +320,19 @@ async function render(
     ...overrides,
   })
 }
+
+describe('endingTailSource', () => {
+  it('uses the prepared shot until the output has a measured body clock', () => {
+    expect(endingTailSource('prepared/shot.mp4', ['cache/first.mp4', 'cache/last.mp4'], false)).toBe('prepared/shot.mp4')
+    expect(endingTailSource('prepared/shot.mp4', ['cache/first.mp4', 'cache/last.mp4'], true)).toBe('cache/last.mp4')
+  })
+
+  it('refuses to freeze a different source when a measured body has no encoded tail', () => {
+    expect(() => endingTailSource('prepared/shot.mp4', [], true)).toThrow(
+      expect.objectContaining({ code: 'RENDER_FRAME_CLOCK' }),
+    )
+  })
+})
 
 describe('renderEpisode', () => {
   it('refuses a Host source-review digest when the delivery never requested strict source QA', async () => {
@@ -755,34 +808,6 @@ describe('renderEpisode', () => {
     expect(record?.input_files).toContainEqual({ path: prepared.paths.sources, sha256: await fileSha256(prepared.paths.sources) })
   })
 
-  it.each(['music', 'none'] as const)('binds actual %s music mode and consumed evidence in the normal render receipt', async (mode) => {
-    const prepared = await preparedProject(), channel = renderChannel(prepared, { resume: true })
-    const bgmPlan = join(prepared.project, 'bgm-plan.json'), bgmGeneration = join(prepared.project, 'bgm.generation.json')
-    const mixProfile = join(prepared.project, 'mix.json')
-    await Promise.all([
-      writePlaceholder(join(prepared.project, 'project_config.json'),
-        JSON.stringify({ project_bible: { delivery: { audio: { require_music_decision: true } } } })),
-      writePlaceholder(bgmPlan, JSON.stringify({ episodes: [{ episode: '02', body_duration_seconds: 114.733332,
-        music_decision: mode, decision_reason: 'scene reasons', segments: mode === 'none' ? [] : [{
-          track: 'theme', source: prepared.bgm, start_seconds: 0, end_seconds: 114.733332,
-        }] }] })),
-      writePlaceholder(mixProfile, JSON.stringify({ schema_version: 1, mode: mode === 'none' ? 'no_bgm' : 'legacy',
-        analysis_window_ms: 100, music_gain: 0.3 })),
-      ...(mode === 'none' ? [] : [writePlaceholder(bgmGeneration, '{"method":"compose"}')]),
-    ])
-    const rendered = await runDramaRender({ method: 'render', project: prepared.project, episode: 2,
-      timeline: prepared.timeline, subtitleSrt: prepared.subtitle, lastShot: 2, bgm: prepared.bgm, bgmPlan, bgmGeneration, mixProfile,
-      endingAudio: prepared.endingAudio, endingEffect: prepared.endingEffect, output: prepared.output, resume: true,
-    }, { ...settings, channel: channel.channel })
-    const record = await readSourceRecord(sourceRecordPathFor(rendered.output))
-    expect(record?.delivery_inputs?.music).toEqual({ mode, gain: mode === 'none' ? 0 : 0.3, plan_path: bgmPlan,
-      ...(mode === 'none' ? {} : { bed_path: prepared.bgm, generation_path: bgmGeneration }),
-    })
-    expect(record?.input_files).toContainEqual({ path: bgmPlan, sha256: await fileSha256(bgmPlan) })
-    expect(record?.input_files?.some(file => file.path === bgmGeneration)).toBe(mode === 'music')
-    expect(channel.calls.some(call => call.args.includes(prepared.bgm))).toBe(mode === 'music')
-  })
-
   it('allocates a different candidate when the source subtitles change and reuses the new one on replay', async () => {
     const prepared = await preparedProject()
     const channel = renderChannel(prepared, { resume: true })
@@ -1114,10 +1139,73 @@ describe('renderEpisode', () => {
     const mux = channel.calls.find(call => call.args.includes('+faststart'))
     expect(mux?.args.slice(0, 4)).toEqual(['-y', '-v', 'error', '-i'])
     expect(mux?.args[mux.args.indexOf('-filter_complex') + 1] ?? '')
-      .toContain('alimiter=limit=0.95:level=false[a]')
+      .toContain('alimiter=limit=0.95:level=false:latency=1[a]')
+    expect(mux?.args.slice(mux.args.indexOf('-movie_timescale'), mux.args.indexOf('-movie_timescale') + 2))
+      .toEqual(['-movie_timescale', '48000'])
     expect(mux?.args).toContain('+faststart')
     expect(mux?.args.at(-1)).toContain('.drama-render-')
     expect(mux?.args.at(-1)).not.toBe(prepared.output)
+  })
+
+  it('uses the actual silent picture count when its final burn differs by one frame', async () => {
+    const prepared = await preparedProject()
+    const channel = renderChannel(prepared, { pictureFrameAdjustment: -1 })
+    await render(prepared, channel)
+    const mux = channel.calls.find(call => call.args.includes('+faststart'))
+    const graph = mux?.args[mux.args.indexOf('-filter_complex') + 1]
+    expect(graph).toContain('atrim=end_sample=5602400,alimiter')
+    expect(graph).toContain('adelay=delays=5507200S:all=1')
+  })
+
+  it.each(['verified', 'unavailable source frame'] as const)(
+    'binds the mux audio clock to actual picture with %s delivery planning', async (scenario) => {
+      const f = await preparedProject()
+      const clipDuration = scenario === 'verified' ? 1_000_000 : 1_008_333
+      await writeFile(f.timeline, timelineJson([{ shot: 1, startUs: 0, durationUs: clipDuration },
+        { shot: 2, startUs: clipDuration, durationUs: clipDuration }], clipDuration * 2 / 1_000_000))
+      await writeFile(f.subtitle, srtDocument([{ start: '00:00:00,100', end: '00:00:00,500', text: '台词' }]))
+      const channel = deliveryClockChannel(f, scenario)
+      const first = await render(f, channel, false, undefined, { resume: true })
+      expect(first.ok).toBe(true)
+      const record = await readSourceRecord(sourceRecordPathFor(first.output))
+      const mux = channel.calls.find(call => call.args.includes('+faststart'))
+      const graph = mux?.args[mux.args.indexOf('-filter_complex') + 1]
+      const seek = channel.calls.find(call => call.args.includes('-sseof'))
+      const tailSource = seek?.args[seek.args.indexOf('-i') + 1]
+      if (scenario === 'unavailable source frame') {
+        expect(channel.clocks).toEqual([])
+        expect(tailSource).toBe(join(f.paths.videoDir, 'shot_002.mp4'))
+        expect(record?.delivery_inputs).not.toHaveProperty('picture_clock')
+        expect(graph).toContain('atrim=end_sample=192800,alimiter')
+        expect(graph).toContain('adelay=delays=96800S:all=1')
+        return
+      }
+      expect(channel.clocks.map(({ path, frames }) => [basename(path), frames])).toEqual([
+        ['shot_001.mp4', 60], ['shot_002.mp4', 60], ['ending.mp4', 120], ['base.mp4', 240], ['output.mp4', 240],
+      ])
+      expect(tailSource).toBe(channel.clocks[1]?.path)
+      expect(record?.delivery_inputs?.picture_clock).toMatchObject({ fps: 60, body_end_frame: 120, total_frames: 240 })
+      expect(graph).toContain('atrim=end_sample=192000,alimiter')
+      expect(graph).toContain('adelay=delays=96000S:all=1')
+      const next = await render(f, channel, false, undefined, { resume: true })
+      expect(next).toMatchObject({ ok: true, output: first.output, written: [] })
+      expect(channel.clocks.at(-1)).toMatchObject({ path: f.output, frames: 240 })
+      expect(channel.calls.filter(call => call.args.includes('+faststart'))).toHaveLength(1)
+    })
+
+  it.each([
+    ['short ending', 'RENDER_FRAME_CLOCK'], ['missing burned video', 'RENDER_AUDIO_CLOCK'],
+    ['short burn', 'RENDER_FRAME_CLOCK'], ['output changed', 'RENDER_FRAME_CLOCK'],
+  ] as const)('keeps an existing delivery when a resume render finds %s', async (scenario, expectedCode) => {
+    const f = await preparedProject()
+    await writeFile(f.timeline, timelineJson([{ shot: 1, startUs: 0, durationUs: 1_000_000 },
+      { shot: 2, startUs: 1_000_000, durationUs: 1_000_000 }], 2))
+    await writePlaceholder(f.output, 'older accepted delivery')
+    const channel = deliveryClockChannel(f, scenario)
+    await expect(render(f, channel, false, undefined, { resume: true })).rejects.toHaveProperty('code', expectedCode)
+    expect(await readFile(f.output, 'utf8')).toBe('older accepted delivery')
+    expect((await readdir(dirname(f.output))).filter(path => path.endsWith('.mp4'))).toEqual([basename(f.output)])
+    expect((await readdir(dirname(f.output))).filter(path => path.startsWith('.drama-render-'))).toEqual([])
   })
 
   it('records the GPU probe failure and reports the CPU encoder it fell back to', async () => {

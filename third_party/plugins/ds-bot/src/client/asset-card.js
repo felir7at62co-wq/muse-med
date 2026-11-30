@@ -31,7 +31,17 @@ const post = async (path, body) => {
   return response.ok ? answer : { ...answer, error: answer.error ?? `${response.status}` }
 }
 
-/** The card of a `muse_asset_card` call, drawn into the bubble of the words it goes with. */
+// Where the version in use stands in the drama's 剧变 asset library; posters have no place there.
+function jubianMark(item, version) {
+  const jubian = version?.jubian
+  if (item.category === 'poster' || jubian === undefined) return null
+  if (jubian.state === 'done') return h('span', { className: 'bt-ac-jb ok', title: jubian.asset_id ? `ID ${jubian.asset_id}` : undefined }, t('In 剧变'))
+  if (jubian.state === 'syncing') return h('span', { className: 'bt-ac-jb' }, t('Saving to 剧变'))
+  if (jubian.state === 'no-project') return h('span', { className: 'bt-ac-jb' }, t('No 剧变 project'))
+  return h('span', { className: 'bt-ac-jb bad', title: jubian.reason ?? '' }, t('Not saved to 剧变'))
+}
+
+/** The card of a `muse_asset_card` call, drawn as its own block in the conversation. */
 export function AssetCard({ block, hold, assetSession, assetSend, inputActions }) {
   const meta = block?.meta
   const project = meta?.kind === ASSET_TOOL && typeof meta.project === 'string' ? meta.project : undefined
@@ -174,6 +184,7 @@ export function AssetCard({ block, hold, assetSession, assetSend, inputActions }
       h('b', { className: 'bt-ac-selname' }, shown.name),
       made.length === 0 ? null : h('span', { className: 'bt-ac-vers' }, ...made.map(each => h('button', { type: 'button', key: each.n, className: each.n === version?.n ? 'on' : '', onClick: () => pick(shown, each.n), 'aria-label': t('Version {n}', { n: each.n }), title: t('Version {n}', { n: each.n }) },
         h('img', { src: image(each.file), alt: '', draggable: false }), money(each.cost_fen ?? each.quote_fen) === null ? null : h('span', { className: 'bt-ac-num' }, money(each.cost_fen ?? each.quote_fen))))),
+      jubianMark(shown, version),
       h('span', { className: 'bt-ac-sp' }),
       h('button', { type: 'button', className: 'bt-ac-btn', onClick: () => quote(shown), disabled: inputActions?.insertQuote === undefined }, h(QuoteIcon), h('span', { className: 'bt-ac-lbl' }, t('Quote'))),
       h('button', { type: 'button', className: 'bt-ac-btn', disabled: busy(shown), onClick: () => setConfirm({ items: [shown] }) },
@@ -244,6 +255,9 @@ export const ASSET_CARD_CSS = `
 .bt-ac-vers button img{width:100%;height:100%;object-fit:cover;display:block}
 .bt-ac-vers button.on{box-shadow:0 0 0 2px var(--bt-accent)}
 .bt-ac-vers button span{position:absolute;left:0;right:0;bottom:0;font-size:9px;line-height:12px;color:var(--bt-asset-ink);background:var(--bt-asset-scrim);text-align:center}
+.bt-ac-jb{font-size:12px;color:var(--bt-ink-3);white-space:nowrap}
+.bt-ac-jb.ok{color:var(--bt-green)}
+.bt-ac-jb.bad{color:var(--bt-danger)}
 .bt-ac-note{padding:0 16px 10px;font-size:12px;color:var(--bt-ink-3)}
 .bt-card-block .bt-ac-head{padding-right:48px}
 .bt-card-block.full .bt-ac{height:100%;display:flex;flex-direction:column}

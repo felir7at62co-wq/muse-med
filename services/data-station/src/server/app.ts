@@ -77,7 +77,7 @@ const DESKTOP_DATA_ROUTES: readonly { method: 'GET' | 'POST'; path: RegExp }[] =
   { method: 'GET', path: /^\/api\/works\/[^/]+\/original$/ },
   { method: 'POST', path: /^\/api\/works\/[^/]+\/original\/jobs$/ },
   { method: 'GET', path: /^\/api\/original-jobs\/[^/]+$/ },
-  { method: 'GET', path: /^\/api\/originals\/[^/]+\/download$/ },
+  { method: 'GET', path: /^\/api\/originals\/[^/]+\/(?:download|chapters)$/ },
   { method: 'POST', path: /^\/api\/bookshelf\/originals$/ },
   // LEGACY: 立即转写 for desktop Muse released before the console merge (`dataRush`); see `legacyDesktopRush` in hits/routes.ts.
   { method: 'POST', path: /^\/api\/hits\/[^/]+\/rush$/ },
@@ -400,7 +400,7 @@ export function createApp(options: {
     if ((await identity(c.req.raw))?.role !== 'admin') return c.json({ error: '只有管理员可以修改抖音搜索' }, 403);
     if (!options.douyinSearchAdmin) return c.json({ error: '抖音搜索服务未配置' }, 503);
     const change = z.object({ perHour: z.number().int().min(1).max(600).optional(), perDay: z.number().int().min(1).max(10_000).optional(),
-      stopped: z.boolean().optional() }).strict().parse(await c.req.json());
+      topicPerDay: z.number().int().min(1).max(10_000).optional(), stopped: z.boolean().optional() }).strict().parse(await c.req.json());
     if ((change.perDay ?? options.douyinSearchAdmin.state().perDay) < (change.perHour ?? options.douyinSearchAdmin.state().perHour)) return c.json({ error: '每天上限不能小于每小时上限' }, 400);
     return c.json(await options.douyinSearchAdmin.configure(change));
   });

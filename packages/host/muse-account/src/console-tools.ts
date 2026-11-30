@@ -51,7 +51,8 @@ export interface OwnerAsk {
   whoAsked?(exec: ToolRunContext): ConsoleAsker | undefined
 }
 
-const FAILURES: Record<MuseConsoleFailure, string> = {
+/** What each console failure means for the person, shared by the console tools. */
+export const CONSOLE_FAILURES: Record<MuseConsoleFailure, string> = {
   'sign-in-required': '这台电脑上的 Muse 登录没有了或过期了。请在 设置 → 账号 里登录 Muse 后再试。',
   invalid: '这一项的参数不对，或者名字同时对上了好几个人。写全名，或者先读一遍现在的样子再试。',
   forbidden: '这一项你的账号没有权限。要别人的数据、或者要改别人的东西，找组长或管理员。',
@@ -138,7 +139,7 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
 
   const failure = (error: unknown): JsonValue => {
     const code = error instanceof MuseConsoleError ? error.code : 'unavailable'
-    return { state: 'failed', code, guidance: FAILURES[code] }
+    return { state: 'failed', code, guidance: CONSOLE_FAILURES[code] }
   }
 
   const abilities = async (): Promise<MuseConsoleAbilities> => await client.abilities()

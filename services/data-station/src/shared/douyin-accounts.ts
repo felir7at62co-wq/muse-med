@@ -1,4 +1,4 @@
-/** Wire types of the one Douyin search account the station manages, served by `/api/admin/douyin-identity`. */
+/** Wire types of the Douyin accounts the station manages, served by `/api/admin/douyin-identity`. */
 
 /** What the station last saw of the account's login. `unknown` means it was not checked since it was added. */
 export type DouyinIdentityLogin = 'live' | 'expired' | 'unknown';
@@ -20,16 +20,18 @@ export interface DouyinIdentity {
   addedAt: string;
 }
 
-/** The account as the administrator page shows it. */
+/** The accounts as the administrator page shows them. */
 export interface DouyinIdentityList {
-  /** The managed account, or null while `replace` would add one. */
-  identity: DouyinIdentity | null;
+  /** The managed accounts in the order they were added; searches and topic reads take them in turn. */
+  identities: DouyinIdentity[];
+  /** Most accounts the station manages at once. */
+  maxIdentities: number;
   /**
    * While no account is registered, searches go to DTK's own rotation (the account imported on the server with
    * `import-identity.py`); this is that rotation's verification pause, ISO time, or null.
    */
   rotationPausedUntil: string | null;
-  /** Whether the station holds a DTK administrator credential; without it the account cannot be replaced or checked. */
+  /** Whether the station holds a DTK administrator credential; without it accounts cannot be added or checked. */
   manageable: boolean;
   /** The verification pause that follows a request to verify, in minutes. */
   pauseMinutes: number;

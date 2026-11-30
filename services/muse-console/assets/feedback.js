@@ -2,8 +2,15 @@
 // Shift+Enter starts a new line; files come from the clip button, a paste or a drop, at most three of 2 MB each. The form
 // is sent as the same URL-encoded post the page makes without this script, with each file in base64, and the console
 // masks secrets before the entry reaches the gateway. A sent entry clears the box and the list is read again at once.
+// The list and the detail scroll on their own (pages/sources.mjs); the selected entry is kept in sight in the list.
 (()=>{
  'use strict';
+ // The selected entry stays in sight inside its own scrolling list; on a narrow screen an opened entry shows its detail.
+ const current=document.querySelector('.fi[aria-current=true]');
+ if(current){
+  current.scrollIntoView({block:'nearest'});
+  if(new URLSearchParams(location.search).has('id')&&window.matchMedia('(max-width:900px)').matches)document.querySelector('.fd')?.scrollIntoView({block:'start'});
+ }
  const form=document.querySelector('form[data-composer]');
  if(!form||!window.fetch||!window.FileReader)return;
  const text=form.querySelector('textarea[name=text]'),picker=form.querySelector('input[type=file]'),chips=form.querySelector('.cmpf');

@@ -354,7 +354,10 @@ test('anyone signed in writes an entry from the input box; secrets are masked be
   assert.deepEqual({...change,after:JSON.parse(change.after)},{actor:'u3',subject:id,after:{category:'bug',attachments:2,masked:2}});
   // The list shows the new entry as a person's, with the masking mark.
   const page=await (await app.get('c','/console/feedback?part=list')).text();
-  assert.match(page,/<span class="av"[^>]*>c<\/span><span class="two"><b>导出卡住了<\/b>/);
+  assert.match(page,/<span class="av"[^>]*>&lt;<\/span><span class="two"><b>导出卡住了<\/b>/);
+  // The writer is the directory's name and short 部门 · 组, never the gateway username.
+  assert.match(page,/<span title="[^"]*">&lt;丙&gt; · [^<]+<\/span>/);
+  assert.doesNotMatch(page,/<span>c<\/span>/);
   assert.match(page,/aria-label="已打码"/);
   // A refusal comes back as a code and words for the box; a page without the script is sent back with the code.
   const refused=await app.get('c','/console/feedback/new',{method:'POST',headers:{...json,origin:PUBLIC,'content-type':'application/x-www-form-urlencoded'},
@@ -382,7 +385,15 @@ test('entries Muse wrote itself carry its spider in the list',async()=>{
    createdAt:new Date().toISOString(),revision:1,username:'c',attachments:[],history:[]}});
   const page=await (await app.get('c','/console/feedback?part=list')).text();
   assert.match(page,/<img class="av mu" src="\/console\/assets\/muse-logo\.png" alt="Muse"><span class="two"><b>Muse 报的<\/b>/);
-  assert.equal(page.match(/class="av mu"/g).length,1,page);
+  assert.equal(page.match(/class="av mu"/g).length,1);
+  assert.match(page,/Muse（代&lt;丙&gt;）/,'Muse wrote it for the account it runs under');
+  app.created.push({item:{id:'a'.repeat(32),status:'new',category:'other',title:'改编团队自省 · 11-30',body:'今天的自省',requestId:'r-3',createdAt:new Date().toISOString(),revision:1,username:'c',attachments:[],history:[]}});
+  app.created.push({item:{id:'b'.repeat(32),status:'new',category:'other',title:'转写队列卡了',body:'Source: Muse Desktop\nOrigin: Muse automatic idle review\nTarget: session\n\nCategory: other\nFeedback:\nx',requestId:'r-2',
+   createdAt:new Date().toISOString(),revision:1,username:'nobody-known',attachments:[],history:[]}});
+  const later=await (await app.get('own','/console/feedback?part=list')).text();
+  assert.match(later,/Muse 自查/);
+  assert.match(later,/改编主编 自省/);
+  assert.equal(later.match(/class="av mu"/g).length,3,'all three carry the spider');
  }finally{await app.close();}
 });
 
@@ -680,6 +691,7 @@ test('projects come from the recorded project of each generation; a project belo
   assert.ok(all.includes('¥0.80'),'administrators see everyone\'s money');
   const response=await app.get('c',page);
   assert.match(response.headers.get('content-security-policy'),/img-src 'self' https:/);
+  assert.doesNotMatch(response.headers.get('content-security-policy'),/media-src/,'only the download page may play media from elsewhere');
   assert.equal((await app.get('c','/console/project?p='+encodeURIComponent('丁的剧'))).status,404,'a project of people one does not see is not shown');
   assert.equal((await app.get('c','/console/project?p=nothing')).status,404);
   const assets=await (await app.get('c','/console/assets')).text();
@@ -953,11 +965,19 @@ test('账号 arranges everyone 部门 → 组 → 人 with role, 职位 and 上�
    assert.match(page,new RegExp(`<b class="nm">${name}</b>[^]*?<span class="pill[^"]*">${role}<\\/span>`),`${name} is a ${role}`);
   assert.equal((page.match(/class="row acc"/g)??[]).length,5);
   // 制作部 holds everyone, so it tells nobody apart: 部门 starts below it, and the long path is not repeated per person.
-  const order=[...page.matchAll(/<div class="dh"><b>([^<]+)<\/b>/g)].map(match=>match[1]);
+  const order=[...page.matchAll(/<summary class="dh"><i class="car" aria-hidden="true"><\/i>(?:<input[^>]*>)?<b>([^<]+)<\/b>/g)].map(match=>match[1]);
   assert.deepEqual(order,['一组','二组','未分部门'],'bigger departments first, the unplaced last');
   assert.doesNotMatch(page,/制作部 \/ 一组/);
-  assert.match(page,/<div class="gh"[^>]*><b>[^<]+<\/b>[^]*?组长乙[^]*?&lt;丙&gt;/,'the lead\'s group lists its members');
-  assert.doesNotMatch(page,/<div class="gh"[^>]*><b>未分组<\/b>/,'a department with nobody in a group names no group');
+  assert.match(page,/<summary class="gh"><i class="car" aria-hidden="true"><\/i>(?:<input[^>]*>)?<b>[^<]+<\/b>[^]*?组长乙[^]*?&lt;丙&gt;/,'the lead\'s group lists its members');
+  assert.doesNotMatch(page,/<summary class="gh"><i class="car" aria-hidden="true"><\/i>(?:<input[^>]*>)?<b>未分组<\/b>/,'a department with nobody in a group names no group');
+  // Departments start open and groups shut; a narrowed list opens every group it shows.
+  assert.match(page,/<details class="card dep" data-key="d:[^"]*" open>/);
+  assert.match(page,/<details class="gb" data-key="[^"]*"><summary/);
+  assert.doesNotMatch(page,/<details class="gb"[^>]* open>/);
+  assert.match(await (await app.get('own','/console/admin?q=%E4%B8%99')).text(),/<details class="gb" data-key="[^"]*" open>/);
+  assert.match(page,/<script src="\/console\/assets\/accounts\.js" defer><\/script>/);
+  // Under a name: the short 部门 · 组, the sign-in name only on hover.
+  assert.match(page,/<span class="two" title="c"><b class="nm">&lt;丙&gt;<\/b><span>一组 · [^<]+<\/span><\/span>/);
   const admin=await app.get('adm','/console/admin');assert.equal(admin.status,200,'an administrator sees it too');
   assert.equal((await app.get('lead','/console/admin')).status,403);
   assert.equal((await app.get('c','/console/admin')).status,403);
@@ -1267,7 +1287,10 @@ test('the download page is public, runs only its own scripts and stays out of se
   const page=await app.get(null,'/console/download');
   assert.equal(page.status,200,'the page opens without signing in');
   assert.match(page.headers.get('content-security-policy'),/script-src 'self'/);
-  assert.doesNotMatch(page.headers.get('content-security-policy'),/unsafe-eval|https:/);
+  // Media may come from the public object store and nowhere else; scripts, styles, images and requests stay on this origin.
+  const policy=page.headers.get('content-security-policy');
+  assert.match(policy,/media-src https:\/\/muse\.tos-cn-beijing\.volces\.com;/);
+  assert.doesNotMatch(policy.replace('media-src https://muse.tos-cn-beijing.volces.com;',''),/unsafe-eval|https:/);
   assert.match(page.headers.get('x-robots-tag'),/noindex/);
   assert.match(await page.text(),/id="root"/);
   const data=await app.get(null,'/console/download/data.json');

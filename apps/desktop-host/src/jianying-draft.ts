@@ -1,5 +1,5 @@
 /** Generate editable Jianying drafts with the selected bundled, managed backend. */
-import { access, readFile, stat } from 'node:fs/promises'
+import { access, mkdtemp, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
@@ -9,7 +9,9 @@ import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
 import { resolvePrimaryRuntime } from '@deepseek-ai/dsh-tool-workspace-dependencies'
 import type { default as SubprocessRuntime, SubprocessOutcome } from '@deepseek-ai/dsh-subprocess'
 import z from '@deepseek-ai/schemastery'
+import type { RenderedDraftMix } from '@deepseek-ai/dsh-tool-episode-render/delivery'
 import { draftLibraryWarning, jianyingDraftLibraryMismatch } from './jianying-draft-library.ts'
+import { confirmPairedDraftMix, findPairedDraftRender, preparePairedDraftMix } from './jianying-draft-pair.ts'
 import { defaultNamePrefix, runDraftBatch } from './jianying-batch.ts'
 import { writeFileSafely } from './muse-cut-files.ts'
 import { cutDraftRequest } from './muse-cut-jianying.ts'
@@ -86,6 +88,8 @@ const MUSIC_REMINDER = '剪映配乐待完成'
 export interface DraftInput {
   readonly request_file: string
   readonly drafts_dir: string
+  /** Current workspace for a paired render, supplied by the Host rather than the request. */
+  readonly workspace?: string
 }
 
 /** Resolved generator identity for an explicit audio source on the current platform. */
@@ -107,10 +111,14 @@ export function resolveJianyingDraftBackend(audioMode: 'embedded' | 'independent
   return { script: 'windows_aa_draft.py', library: 'aa-jianying' }
 }
 
-/** Resolve source-audio mode and missing-music feedback without treating an old mix profile as a current decision. */
-function resolveDraftRequest(bytes: Buffer): { audioMode: 'embedded' | 'independent'; musicReminder?: string } {
+function parseDraftRequest(bytes: Buffer): Record<string, unknown> {
   const request: unknown = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/u, ''))
   if (typeof request !== 'object' || request === null || Array.isArray(request)) throw new Error('Draft request must be a JSON object')
+  return request as Record<string, unknown>
+}
+
+/** Resolve source-audio mode and missing-music feedback without treating an old mix profile as a current decision. */
+function resolveDraftRequest(request: Record<string, unknown>): { audioMode: 'embedded' | 'independent'; musicReminder?: string } {
   const audioMode = !('audio_mode' in request) || request.audio_mode === 'independent' ? 'independent'
     : request.audio_mode === 'embedded' ? 'embedded' : undefined
   if (audioMode === undefined) throw new Error('audio_mode must be embedded or independent')
@@ -163,10 +171,11 @@ const DraftResult = z.object({
  * @param backend - Which script and library are expected to answer.
  * @param config - Bundled runtime and deployment limits.
  * @param signal - Calling tool cancellation.
- * @returns The checked answer of the script and its raw JSON object.
+ * @param request - The episode request already read from `input.request_file`; a `rendered_output` pairs it with that render.
+ * @returns The checked answer of the script, its raw JSON object and the retained playback mix of a paired request.
  */
 async function runDraftScript(subprocess: SubprocessRuntime, input: DraftInput, backend: DraftBackend,
-  config: Config, signal?: AbortSignal) {
+  config: Config, signal?: AbortSignal, request?: { readonly json: Record<string, unknown>; readonly bytes: Buffer }) {
   const python = config.pythonPath ?? (process.platform === 'win32'
     ? join(dirname(config.source), 'media', 'python', 'python.exe')
     : (await resolvePrimaryRuntime(config.source)).python)
@@ -174,7 +183,8 @@ async function runDraftScript(subprocess: SubprocessRuntime, input: DraftInput, 
   const manifest = fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-drama-skills/package.json'))
     .replace(/([\\/])app\.asar([\\/])/u, '$1app.asar.unpacked$2')
   const script = join(dirname(manifest), 'skills', 'tweet-drama-draft-build', 'scripts', backend.script)
-  const env: Record<string, string | undefined> = { PYTHONUTF8: '1', DSH_BGM_MAX_GAIN: String(config.maxBgmGain ?? 8) }
+  const env: Record<string, string | undefined> = { PYTHONUTF8: '1', DSH_BGM_MAX_GAIN: String(config.maxBgmGain ?? 8),
+    MUSE_PREPARED_DRAFT_MIX: undefined, MUSE_PREPARED_DRAFT_PICTURE_CLOCK: undefined }
   if (config.fontsDir !== undefined) env.MUSE_FONTS_DIR = config.fontsDir
   if (config.subtitleFontFamily !== undefined) env.MUSE_SUBTITLE_FONT_FAMILY = config.subtitleFontFamily
   if (config.enforceSubtitleVisual) {
@@ -196,21 +206,49 @@ async function runDraftScript(subprocess: SubprocessRuntime, input: DraftInput, 
   }
   const timeout = AbortSignal.timeout(config.timeoutMs)
   const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
-  const handle = subprocess.spawn({
-    argv: [python, '-B', script, input.request_file, input.drafts_dir, String(config.maxInputBytes)],
-    cwd: dirname(input.request_file), env, signal: combined, graceMs: config.graceMs,
-    stdio: { stdin: 'ignore', stdout: { maxBytes: config.maxOutputBytes }, stderr: { maxBytes: config.maxOutputBytes } },
-  })
+  const pair = request === undefined || !Object.hasOwn(request.json, 'rendered_output') ? undefined
+    : await findPairedDraftRender(request.json, input.request_file, input.drafts_dir, input.workspace, config.maxInputBytes, combined)
+  const staging = pair === undefined ? undefined : await mkdtemp(join(pair.drafts, '.muse-draft-pair-'))
+  const requestCopy = staging === undefined ? undefined : join(staging, 'request.json')
+  const mixCopy = staging === undefined ? undefined : join(staging, 'playback.wav')
   let outcome: SubprocessOutcome
-  try { outcome = await handle.done } finally { await handle.waitForExit() }
+  let output: string
+  let stderr: string | undefined
+  let playback: RenderedDraftMix | undefined
+  try {
+    if (pair !== undefined && request !== undefined && requestCopy !== undefined && mixCopy !== undefined) {
+      await writeFile(requestCopy, request.bytes, { flag: 'wx', signal: combined })
+      playback = await preparePairedDraftMix(subprocess, pair, mixCopy, {
+        ffmpeg: config.ffmpegPath ?? process.env.DSH_FFMPEG_PATH ?? 'ffmpeg',
+        ffprobe: config.ffprobePath ?? process.env.DSH_FFPROBE_PATH ?? 'ffprobe',
+        graceMs: config.graceMs, maxOutputBytes: config.maxOutputBytes,
+      }, combined)
+      env.MUSE_PREPARED_DRAFT_MIX = JSON.stringify(playback)
+      if (pair.inputs.picture_clock !== undefined) {
+        env.MUSE_PREPARED_DRAFT_PICTURE_CLOCK = JSON.stringify(pair.inputs.picture_clock)
+      }
+    }
+    const handle = subprocess.spawn({
+      argv: [python, '-B', script, requestCopy ?? input.request_file, pair?.drafts ?? input.drafts_dir, String(config.maxInputBytes)],
+      cwd: dirname(input.request_file), env, signal: combined, graceMs: config.graceMs,
+      stdio: { stdin: 'ignore', stdout: { maxBytes: config.maxOutputBytes }, stderr: { maxBytes: config.maxOutputBytes } },
+    })
+    try { outcome = await handle.done } finally { await handle.waitForExit() }
+    const stdout = handle.collected.stdout?.readFrom(0)
+    if (stdout === undefined || stdout.lossy) throw new Error('Draft generator output is missing or exceeds the output limit')
+    output = stdout.text
+    stderr = handle.collected.stderr?.readFrom(0).text.trim()
+  } finally {
+    if (staging !== undefined) {
+      for (const path of [requestCopy, mixCopy]) if (path !== undefined) await rm(path, { force: true })
+      await rmdir(staging)
+    }
+  }
   combined.throwIfAborted()
-  const stdout = handle.collected.stdout?.readFrom(0)
-  if (stdout === undefined || stdout.lossy) throw new Error('Draft generator output is missing or exceeds the output limit')
-  if (!stdout.text.trim()) {
-    const stderr = handle.collected.stderr?.readFrom(0).text.trim()
+  if (!output.trim()) {
     throw new Error(`Draft generator returned no JSON (exit ${outcome.exitCode}): ${stderr || 'no diagnostic output'}`)
   }
-  const value: unknown = JSON.parse(stdout.text)
+  const value: unknown = JSON.parse(output)
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Draft generator returned an invalid JSON object')
   const row = value as Record<string, unknown>
   const summary = z.object({ success: z.boolean().required(), error: z.string().default('process did not complete successfully') })(row)
@@ -230,13 +268,21 @@ async function runDraftScript(subprocess: SubprocessRuntime, input: DraftInput, 
     || (backend.library === 'aa-jianying' && row.backend !== 'aa-jianying')) {
     throw new Error('Draft generator returned inconsistent saved-draft results')
   }
-  return { result, row }
+  let renderedMix: RenderedDraftMix | undefined
+  if (pair !== undefined && playback !== undefined) {
+    const draft = result.drafts[0]
+    if (result.drafts_created !== 1 || draft === undefined || draft.episode !== pair.episode) {
+      throw new Error('配套成片与单集草稿的保存结果不一致。')
+    }
+    renderedMix = await confirmPairedDraftMix(pair, draft.path, result.materials_dir, playback, combined)
+  }
+  return { result, row, renderedMix }
 }
 
 /**
  * Build one episode with its selected backend and verify the reported saved-project identity.
  * @param subprocess - Managed process provider owning cancellation and teardown.
- * @param input - Bounded episode JSON file and saved editor root.
+ * @param input - Bounded episode JSON file, saved editor root and, for a paired render, the Session workspace.
  * @param config - Bundled runtime and deployment limits.
  * @param signal - Calling tool cancellation.
  * @returns Saved draft paths and library identity; editor compatibility remains unverified.
@@ -249,9 +295,11 @@ export async function generateJianyingDraft(subprocess: SubprocessRuntime, input
   if (!requestStat.isFile() || requestStat.size > config.maxInputBytes) throw new Error('Draft request must be a regular file within the input limit')
   const requestBytes = await readFile(input.request_file)
   if (requestBytes.byteLength > config.maxInputBytes) throw new Error('Draft request exceeds the input limit')
-  const request = resolveDraftRequest(requestBytes)
+  const draftRequest = parseDraftRequest(requestBytes)
+  const request = resolveDraftRequest(draftRequest)
   const backend = resolveJianyingDraftBackend(request.audioMode, process.platform)
-  const { result } = await runDraftScript(subprocess, input, backend, config, signal)
+  const { result, renderedMix } = await runDraftScript(subprocess, input, backend, config, signal,
+    { json: draftRequest, bytes: requestBytes })
   const libraryMismatch = process.platform === 'win32' ? await jianyingDraftLibraryMismatch(input.drafts_dir) : undefined
   const libraryWarning = libraryMismatch === undefined ? undefined : draftLibraryWarning(libraryMismatch)
   const pending = [request.musicReminder, libraryWarning].filter((note): note is string => note !== undefined)
@@ -263,12 +311,13 @@ export async function generateJianyingDraft(subprocess: SubprocessRuntime, input
       draft.quality = 'needs_review'
     }
   }
-  return libraryMismatch === undefined ? result : { ...result, draft_library: { status: 'different_root', ...libraryMismatch } }
+  return { ...result, ...(renderedMix === undefined ? {} : { rendered_mix: renderedMix }),
+    ...(libraryMismatch === undefined ? {} : { draft_library: { status: 'different_root', ...libraryMismatch } }) }
 }
 
 /** Model-facing description: the batch call first, then the single-episode request file mode. */
 const DESCRIPTION = '生成可编辑剪映草稿。批量：传 source、project、episodes，可带 switches 与 name_prefix；用户消息里的 json 代码块给出 source、project、episodes、switches 时，照原样传入；工具读取 episode_subtitles 写出的字幕时钟回执，镜头时长、画面或声音变化时该集列入 refused（subtitles_stale 与 changed_shots），台词、人名、待核选择或字幕规则变化时为 subtitles_stale 与 changed_inputs，先重跑 episode_subtitles，不手改偏移；然后准备素材、逐集生成，已生成且输入未变的集返回 existing，输入变化时另存唯一名称的新候选。配乐取 editing/NN-bgm.wav（先用 bgm_match 选曲、drama_bgm 合成纯音乐底轨），缺配乐的集列入 music_missing。'
-  + '单集模式：write JSON 请求文件，包含 project、episode、name_prefix、按镜头顺序的 videos、subtitle_srt、timeline；Windows 保留原视频声音时写 audio_mode=embedded 并省略 audio，使用 aa剪映后端。未声明模式或 audio_mode=independent 时仍用 pyJianYingDraft 并要求 audio 为未混 BGM 的完整主音轨；Mac 暂不支持 embedded。bgm 绝对路径配 bgm_role=music_only；确实不加配乐时写 music_decision=none、decision_reason。可选 ending_audio、ending_effect，以及 ending、watermark 布尔开关（false 去掉片尾或 AI 标识），所有文件用绝对路径。字幕须带同源时钟回执；人工字幕写 subtitle_source=manual。含对白的审查混音不能当配乐重复叠加。只处理指定集，不覆盖已有草稿；质量疑点返回 warnings 与 review_path 供核对。返回草稿路径与实际实现身份；editor_open_verified=false 表示尚未在剪映打开验收。'
+  + '单集模式：write JSON 请求文件，包含 project、episode、name_prefix、按镜头顺序的 videos、subtitle_srt、timeline；Windows 保留原视频声音时写 audio_mode=embedded 并省略 audio，使用 aa剪映后端。未声明模式或 audio_mode=independent 时仍用 pyJianYingDraft 并要求 audio 为未混 BGM 的完整主音轨；Mac 暂不支持 embedded。bgm 绝对路径配 bgm_role=music_only；确实不加配乐时写 music_decision=none、decision_reason。要让草稿默认播放与成片相同的混音，rendered_output 填本次 resume=true 渲染返回的实际 MP4。可选 ending_audio、ending_effect，以及 ending、watermark 布尔开关（false 去掉片尾或 AI 标识），所有文件用绝对路径。字幕须带同源时钟回执；人工字幕写 subtitle_source=manual。含对白的审查混音不能当配乐重复叠加。只处理指定集，不覆盖已有草稿；质量疑点返回 warnings 与 review_path 供核对。返回草稿路径与实际实现身份；editor_open_verified=false 表示尚未在剪映打开验收。'
 
 /**
  * The project and the episode of a `cut.json` path.
@@ -342,6 +391,8 @@ export function apply(ctx: Context, config: Config): void {
 - **用户在剪辑卡片里剪过**（项目里有 exports/cut/epNN/cut.json，通常来自剪辑卡片的「导出剪映草稿」或一句「导出剪映草稿」）：传 cut_file，草稿按卡片里的剪辑出——片段的顺序、裁剪、音量、转场和字幕都以卡片的剪辑为准。这条路不读 editing/NN-timeline.json 的整集画面，也不收配乐：卡片没有配乐入口，草稿里就不会有 BGM。做完告诉用户草稿里没有配乐、要配乐得在剪映里自己加，不要假装配过。
 - **没有剪辑卡片**：按集导出时传 source、project、episodes 与 switches；episode_subtitles 字幕就绪后调 jianying_draft。单集 request_file 只用于人工字幕或旧请求。
 
+单集请求要让草稿默认播放与成片完全相同的混音时，先用 resume=true 正式渲染，再在请求中将 rendered_output 填为本次实际返回的 MP4 绝对路径。这时请求写 audio_mode="independent"，audio 用本次 drama_render prepare 返回的 render_preview.audio.master_path，videos、timeline、配乐和片尾复用实际成片的输入，subtitle_srt 取 render_preview.subtitle.path；drafts_dir 传项目内本集 02_剪映草稿 目录的绝对路径。原声、BGM 和片尾音仍分别保留供编辑。工具会核对同版成片与输入并回读保留的播放混音；仍须实机打开、播放和重开验收。
+
 原生工具失败时核查本次实际错误与当前打包资源，不静默退回旧脚本或另装依赖绕过。
 
 **配乐只管按集的这条路。** 按集导出而且用户要配乐时，先完成本集 BGM 再一起导入：重新读取 tweet-drama-background-render 的 references/story-bgm-selection.md，根据真实剧本、对白、剧情发展和采用画面用 bgm_match 选曲，drama_bgm 合成并核验纯音乐底轨，再调用 jianying_draft。生成纯音乐底轨不要求先渲染整集 MP4；保留视频原声。剧情不需换曲可沿用一首，相邻两集尽量不重复，源音乐至少衰减 10 dB，已衰减底轨导入增益不大于 1。回读实际 BGM 轨道、覆盖时间和音量，片尾音不算正文 BGM。旧 no_bgm 配置不是当前用户明确不要配乐；确实不加配乐时关闭 switches.music，单集请求写 music_decision="none" 和 decision_reason。缺配乐时保留候选并处理返回的提醒，不把草稿创建成功当作配乐完成，也不新增用户审批。` })
@@ -372,7 +423,7 @@ export function apply(ctx: Context, config: Config): void {
       name_prefix: { type: 'string', description: '批量模式草稿名前缀，默认项目目录名加 -。' },
       request_file: { type: 'string', description: '单集模式：已写好的单集 JSON 请求文件；相对路径以工作区为基准。' },
       cut_file: { type: 'string', description: '剪辑卡片保存的剪辑（exports/cut/epNN/cut.json）；与 request_file、episodes 三选一。' },
-      drafts_dir: { type: 'string', description: '剪映草稿根目录；默认取 drama_draft_dir 保存的目录。' },
+      drafts_dir: { type: 'string', description: '剪映草稿根目录；默认取 drama_draft_dir 保存的目录。单集请求带 rendered_output 时传项目内本集 02_剪映草稿 目录。' },
     },
     output: { schema: { type: 'object', additionalProperties: true },
       render: (_args, result) => [{ type: 'text', text: JSON.stringify(result) }] },
@@ -392,7 +443,7 @@ export function apply(ctx: Context, config: Config): void {
       if (args.request_file !== undefined) {
         if (args.episodes !== undefined) throw new ToolArgsError(['request_file 与 episodes 二选一。'])
         return await generateJianyingDraft(ctx.subprocess, {
-          request_file: resolve(cwd, args.request_file), drafts_dir: await draftsRoot(args.drafts_dir, cwd),
+          request_file: resolve(cwd, args.request_file), drafts_dir: await draftsRoot(args.drafts_dir, cwd), workspace: cwd,
         }, config, exec.signal)
       }
       if (args.episodes === undefined || args.source === undefined || args.project === undefined) {

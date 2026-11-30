@@ -1,7 +1,8 @@
 /** Script library pages: the list (剧本库) and one drama. No script; every dynamic value passes through `escape`. Episodes open in place through `details`. */
 import {escape,number,time,day,seg,icon,ICONS,pill,chip} from '../html.mjs';
 import {LOW_DENSITY,KIND_LABELS,WEB_EPISODE_MAX,SCRIPT_KINDS,OFFICIAL_KINDS} from '../scripts.mjs';
-import {TAG_KINDS,TAG_KIND_LABELS,SYSTEM,CHOICES,CHOICE_KINDS,CHOICE_LABELS,valueLabel} from '../script-origins.mjs';
+import {TAG_KINDS,TAG_KIND_LABELS,SYSTEM,CHOICES,CHOICE_KINDS,CHOICE_LABELS,valueLabel,SEGMENT_KIND,SEGMENT_LABEL} from '../script-origins.mjs';
+import {segmentLabel} from '../segments.mjs';
 
 /** Extra classes for these pages; the bodies embed it in a style element. */
 export const SCRIPTS_CSS=`.kept{padding:10px 14px;display:flex;flex-direction:column;gap:8px}.kept textarea{width:100%;min-height:160px;font:inherit;border:.5px solid var(--line2);border-radius:10px;padding:8px;background:var(--main);color:var(--ink)}
@@ -85,12 +86,12 @@ function originFacts(origin,title,kind){
 }
 
 // 做法, 平台, 组, 标签, the original drama's spend, 上线平台 and 授权; each select's first option names it and means 不限.
-function filterForm({base,status,sort,q,claimed,filters,options}){
+function filterForm({base,status,sort,q,claimed,filters,options,segments=null}){
  const select=(name,label,pairs)=>`<select name="${name}" aria-label="${escape(label)}"><option value="">${escape(label)}</option>${pairs.map(([value,text])=>`<option value="${escape(value)}"${filters[name]===value?' selected':''}>${escape(text)}</option>`).join('')}</select>`;
  const keep=Object.entries({status,sort,q,claimed:claimed?'me':''}).filter(([,value])=>value).map(([name,value])=>`<input type="hidden" name="${name}" value="${escape(value)}">`).join('');
- const any=['kind','platform','group','tag','spend',...CHOICE_KINDS].some(name=>filters[name]);
+ const any=['kind','platform','group','tag','spend','segment',...CHOICE_KINDS].some(name=>filters[name]);
  return `<form class="flt" method="get" action="${escape(base+'/scripts')}">${keep}${select('kind','做法',SCRIPT_KINDS.map(kind=>[kind,KIND_LABELS[kind]]))}${select('platform','平台',Object.entries(PLATFORMS).map(([id,[,label]])=>[id,label]))}
-${options.groups.length?select('group','组',options.groups.map(name=>[name,name])):''}${options.tags.length?select('tag','标签',options.tags.map(name=>[name,name])):''}${select('spend','原剧消耗',SPENDS)}${CHOICE_KINDS.map(kind=>select(kind,CHOICE_LABELS[kind],[...Object.entries(CHOICES[kind]),['unset','没填']])).join('')}
+${options.groups.length?select('group','组',options.groups.map(name=>[name,name])):''}${options.tags.length?select('tag','标签',options.tags.map(name=>[name,name])):''}${select('spend','原剧消耗',SPENDS)}${CHOICE_KINDS.map(kind=>select(kind,CHOICE_LABELS[kind],[...Object.entries(CHOICES[kind]),['unset','没填']])).join('')}${segments?select('segment',SEGMENT_LABEL,[...segments.segments.map(item=>[item.id,`${item.id} ${item.name}`]),['unset',segments.undecided]]):''}
 <button class="btn sm" type="submit">筛选</button>${any?`<a class="btn ghost sm" href="${escape(base+'/scripts'+query({status,sort,q,claimed:claimed?'me':null}))}">清除</a>`:''}</form>`;
 }
 
@@ -121,14 +122,14 @@ const listText=(kind,values)=>values.length?values.map(value=>valueLabel(kind,va
 
 // 标签: 题材, 受众, custom tags, 上线平台 and 授权; people who may change the script edit them in one form, and 记录 lists every
 // change with 撤回 (while it still holds) and 恢复.
-function tagsCard({here,tags,choices={},tagLog,canEdit,csrf,nameOf}){
+function tagsCard({here,tags,choices={},segment=null,segments=null,tagLog,canEdit,csrf,nameOf}){
  if(!tags)return '';
  const shown=kind=>tags[kind].length?tags[kind].map(tag=>chip(kind==='custom'?'blue':kind==='genre'?'teal':'olive',tag.value)+(tag.by===SYSTEM?'<span class="sys">系统</span>':'')).join(''):'<span class="note">—</span>';
- const view=`<div class="kv2">${TAG_KINDS.map(kind=>`<span>${TAG_KIND_LABELS[kind]}</span><span class="vals">${shown(kind)}</span>`).join('')}${CHOICE_KINDS.map(kind=>`<span>${CHOICE_LABELS[kind]}</span>${choiceCell(kind,choices[kind]??null)}`).join('')}</div>`;
+ const view=`<div class="kv2">${TAG_KINDS.map(kind=>`<span>${TAG_KIND_LABELS[kind]}</span><span class="vals">${shown(kind)}</span>`).join('')}${CHOICE_KINDS.map(kind=>`<span>${CHOICE_LABELS[kind]}</span>${choiceCell(kind,choices[kind]??null)}`).join('')}${segments?`<span>${SEGMENT_LABEL}</span><span class="vals">${segment?.segment?chip('teal',segmentLabel(segments,segment.segment))+(segment.by==='system'?'<span class="sys">系统</span>':''):'<span class="note">'+escape(segments.undecided)+'</span>'}</span>`:''}</div>`;
  const pick=kind=>`<span>${CHOICE_LABELS[kind]}</span><select name="choice_${kind}" aria-label="${CHOICE_LABELS[kind]}"><option value="">没填</option>${Object.entries(CHOICES[kind]).map(([code,label])=>`<option value="${code}"${choices[kind]===code?' selected':''}>${label}</option>`).join('')}</select>`;
- const edit=canEdit?`<details><summary class="btn ghost sm">改标签</summary><form class="te" method="post" action="${escape(here+'/tags')}">${csrf}${TAG_KINDS.map(kind=>`<span>${TAG_KIND_LABELS[kind]}</span><input type="text" name="values_${kind}" value="${escape(tags[kind].map(tag=>tag.value).join('、'))}" aria-label="${TAG_KIND_LABELS[kind]}">`).join('')}${CHOICE_KINDS.map(pick).join('')}<span></span><span><button class="btn sm dark" type="submit">保存</button></span></form></details>`:'';
+ const edit=canEdit?`<details><summary class="btn ghost sm">改标签</summary><form class="te" method="post" action="${escape(here+'/tags')}">${csrf}${TAG_KINDS.map(kind=>`<span>${TAG_KIND_LABELS[kind]}</span><input type="text" name="values_${kind}" value="${escape(tags[kind].map(tag=>tag.value).join('、'))}" aria-label="${TAG_KIND_LABELS[kind]}">`).join('')}${CHOICE_KINDS.map(pick).join('')}${segments?`<span>${SEGMENT_LABEL}</span><select name="choice_${SEGMENT_KIND}" aria-label="${SEGMENT_LABEL}"><option value="">${escape(segments.undecided)}</option>${segments.segments.map(item=>`<option value="${escape(item.id)}"${segment?.segment===item.id?' selected':''}>${escape(item.id+' '+item.name)}</option>`).join('')}</select>`:''}<span></span><span><button class="btn sm dark" type="submit">保存</button></span></form></details>`:'';
  const who=actor=>actor===SYSTEM?'系统':escape(nameOf(actor));
- const log=tagLog.length?`<details><summary class="btn ghost sm">记录</summary><div class="tw tlog">${tagLog.map(entry=>`<div class="row"><span class="note">${escape(time(entry.at))}</span><span>${who(entry.actor)}</span><span>${TAG_KIND_LABELS[entry.kind]??CHOICE_LABELS[entry.kind]??''}</span><span>${entry.undone?'<s>':''}${escape(ACTIONS[entry.action]??entry.action)}：${escape(listText(entry.kind,entry.before))} → ${escape(listText(entry.kind,entry.after))}${entry.undone?'</s>':''}</span><span>${canEdit?(entry.canUndo?`<form method="post" action="${escape(here+'/tags/undo')}">${csrf}<input type="hidden" name="entry" value="${entry.id}"><button class="btn ghost sm" type="submit">撤回</button></form>`:'')+`<form method="post" action="${escape(here+'/tags/restore')}">${csrf}<input type="hidden" name="entry" value="${entry.id}"><button class="btn ghost sm" type="submit">恢复</button></form>`:''}</span></div>`).join('')}</div></details>`:'';
+ const log=tagLog.length?`<details><summary class="btn ghost sm">记录</summary><div class="tw tlog">${tagLog.map(entry=>`<div class="row"><span class="note">${escape(time(entry.at))}</span><span>${who(entry.actor)}</span><span>${TAG_KIND_LABELS[entry.kind]??CHOICE_LABELS[entry.kind]??(entry.kind===SEGMENT_KIND?SEGMENT_LABEL:'')}</span><span>${entry.undone?'<s>':''}${escape(ACTIONS[entry.action]??entry.action)}：${escape(listText(entry.kind,entry.before))} → ${escape(listText(entry.kind,entry.after))}${entry.undone?'</s>':''}</span><span>${canEdit?(entry.canUndo?`<form method="post" action="${escape(here+'/tags/undo')}">${csrf}<input type="hidden" name="entry" value="${entry.id}"><button class="btn ghost sm" type="submit">撤回</button></form>`:'')+`<form method="post" action="${escape(here+'/tags/restore')}">${csrf}<input type="hidden" name="entry" value="${entry.id}"><button class="btn ghost sm" type="submit">恢复</button></form>`:''}</span></div>`).join('')}</div></details>`:'';
  return `<div class="card tags" id="tags">${view}<div class="flt">${edit}${log}</div></div>`;
 }
 
@@ -140,14 +141,14 @@ const claimChip=claim=>!claim?'':claim.mine?chip('green','我在做'):claim.ours
  * @param {{base:string,rows:object[],stats:{final:number,episodes:number,chars:number,medianCpm:number|null,lowDensity:number},status?:string,sort?:string,q?:string,next?:string|null,heat?:Map<string,number>}} data Rows from `listScripts`, figures from `scriptStats`, current filter (`''`, `mine`, `final`, `transcribing`, `adapting`, `checking`), sort and search, next cursor, and heat ranks by work id or title.
  * @returns {string} Page body.
  */
-export function scriptsBody({base,rows,stats,status='',sort='heat',q='',next=null,heat=new Map(),claimed=false,nameOf=id=>id,claimOf=claim=>claim&&{...claim,name:nameOf(claim.account)},title='剧本库',filters={},options={groups:[],tags:[]}}){
+export function scriptsBody({base,rows,stats,status='',sort='heat',q='',next=null,heat=new Map(),claimed=false,nameOf=id=>id,claimOf=claim=>claim&&{...claim,name:nameOf(claim.account)},title='剧本库',filters={},options={groups:[],tags:[]},segments=null}){
  const link=changes=>base+'/scripts'+query({status,sort,q,claimed:claimed?'me':null,...filters,...changes});
  const lines=rows.map(row=>{
   const [state,label]=STATUS[row.state??row.status]??['off',row.status];
   const total=row.episodes_total||row.episodes,share=total?Math.min(100,100*row.episodes/total):0;
   const low=row.cpm!==null&&row.cpm<LOW_DENSITY;
   const rank=heat.get(row.work_id)??heat.get(row.title)??row.heat??null;
-  return `<div class="row scr hov"><span class="two"><b><a href="${escape(base+'/scripts/'+row.id)}">${escape(row.title)}</a></b><span class="l1">${officialChip(row.kind)}${kindChip(row.kind)}${platformChip(row.platform)}${row.archived?chip('gray','已归档'):''}${claimChip(claimOf(row.claim))}${escape([row.submitted_by,day(row.updated_at)].filter(Boolean).join(' · '))}</span></span>
+  return `<div class="row scr hov"><span class="two"><b><a href="${escape(base+'/scripts/'+row.id)}">${escape(row.title)}</a></b><span class="l1">${officialChip(row.kind)}${kindChip(row.kind)}${platformChip(row.platform)}${row.segment?chip('teal',row.segment):''}${row.archived?chip('gray','已归档'):''}${claimChip(claimOf(row.claim))}${escape([row.submitted_by,day(row.updated_at)].filter(Boolean).join(' · '))}</span></span>
 <span class="rbody"><span class="track"><i style="width:${share.toFixed(1)}%"></i></span><span class="note">${number(row.episodes)}/${total?number(total):'—'}</span></span>
 <span class="num">${number(row.chars)}</span>
 <span class="num${low?' warn':row.cpm===null?' off':''}">${low?`<span class="warnline">${icon(WARN)}偏薄</span> `:''}${row.cpm===null?'—':number(Math.round(row.cpm))}</span>
@@ -162,7 +163,7 @@ ${choiceCell('release',row.release)}${choiceCell('license',row.license)}
 <div class="bar">${seg(FILTERS.map(([id,text])=>({label:text,on:status===id,href:link({status:id})})),'状态')}
 ${seg([['all','全部剧本'],['mine','我认领的']].map(([id,text])=>({label:text,on:id==='mine'?claimed:!claimed,href:id==='mine'?base+'/scripts?claimed=me':base+'/scripts'})),'谁在做')}
 <form class="sf" method="get" action="${escape(base+'/scripts')}"><input type="hidden" name="status" value="${escape(status)}"><input type="hidden" name="sort" value="${escape(sort)}"><input type="search" name="q" value="${escape(q)}" aria-label="搜索" placeholder="搜索"></form></div>
-${filterForm({base,status,sort,q,claimed,filters,options})}
+${filterForm({base,status,sort,q,claimed,filters,options,segments})}
 <div class="card"><div class="tw"><div class="row scr th"><span>剧名</span><span>集数</span><span style="text-align:right">字数</span><span style="text-align:right">字/分钟</span><span>状态</span><span>上线平台</span><span>授权</span><span>热度</span><span></span></div>
 ${lines.length?lines.join(''):'<div class="row" style="grid-template-columns:1fr"><span class="note">没有剧本</span></div>'}</div>
 ${next?`<div class="more"><a class="btn" href="${escape(link({cursor:next}))}">更多</a></div>`:''}</div>`;
@@ -175,7 +176,7 @@ ${next?`<div class="more"><a class="btn" href="${escape(link({cursor:next}))}">�
  * @param {{base:string,script:object,versions:{number:number,chars:number,submitted_by:string|null,changed:number[]|null,submitted_at:number,source:string|null,episodes:number}[],version:number,episodes:{order:number,title:string,content:string}[],next?:number|null,related?:object[],children?:{id:number,title:string,kind:string|null}[],lineage?:{id:number,title:string,version:number|null}[],canEdit?:boolean,csrf?:string,from?:number,edit?:number|null,draft?:string|null,notice?:string|null}} data `script` and `versions` from `getScript`, the shown version's page from `getEpisodes`, the `order` to continue from (or null), the scripts of the same drama, the scripts made from this one, the scripts it was made from, whether the viewer may change it, the form token, the first episode shown, the episode being edited with the text to show in it and a line saying why it was not saved.
  * @returns {string} Page body.
  */
-export function scriptBody({base,script,versions,version,episodes,next=null,related=[],children=[],lineage=[],canEdit=false,csrf='',from=0,edit=null,draft=null,notice=null,claim=null,mayClaim=false,mayRelease=false,mayAssign=false,assignees=[],mayWithdraw=false,confirm=null,origin=null,tags=null,choices={},tagLog=[],nameOf=id=>id,archived=null,mayArchive=false,mayRestore=false}){
+export function scriptBody({base,script,versions,version,episodes,next=null,related=[],children=[],lineage=[],canEdit=false,csrf='',from=0,edit=null,draft=null,notice=null,claim=null,mayClaim=false,mayRelease=false,mayAssign=false,assignees=[],mayWithdraw=false,confirm=null,origin=null,tags=null,choices={},segment=null,segments=null,tagLog=[],nameOf=id=>id,archived=null,mayArchive=false,mayRestore=false}){
  const [state,label]=STATUS[script.state??script.status]??['off',script.status];
  const here=`${base}/scripts/${script.id}`,current=version===script.current_version,locked=script.status==='final',editable=canEdit&&current&&!locked;
  const low=script.cpm!==null&&script.cpm!==undefined&&script.cpm<LOW_DENSITY;
@@ -225,7 +226,7 @@ ${withdraw}${finalForm}<a class="btn" href="${escape(here+'/download?version='+v
 ${confirmBox}
 ${notice&&edit===null?`<p class="notice" role="alert">${escape(notice)}</p>`:''}${kept}
 <div class="reader"><details class="fold rinfo" open><summary class="btn ghost sm">剧本信息</summary><div class="rcol">${facts}
-${claimCard}${originCard({base,script,origin,lineage,nameOf})}${tagsCard({here,tags,choices,tagLog,canEdit,csrf:hidden,nameOf})}${transcriptions}${versionCard}</div></details>
+${claimCard}${originCard({base,script,origin,lineage,nameOf})}${tagsCard({here,tags,choices,segment,segments,tagLog,canEdit,csrf:hidden,nameOf})}${transcriptions}${versionCard}</div></details>
 <details class="fold rnav" open><summary class="btn ghost sm">集数</summary><nav class="rlist" aria-label="集数"><span class="ind" hidden></span>${listItems.join('')}</nav></details>
 <div class="rtext">${lines.length?lines.join(''):'<p class="note">没有分集</p>'}
 ${next?`<div class="more"><a class="btn" href="${escape(here+'?version='+version+'&from='+next)}">更多</a></div>`:''}</div></div>

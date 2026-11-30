@@ -185,6 +185,10 @@ export async function buildEpisodeCues(input: CueBuildInput): Promise<BuiltCues>
     }
     const placement = placeAlignedCues(shot.source.shot, lines, recognized.cues, startSeconds, durationSeconds)
     placements.push(placement)
+    if (recognized.scriptTextDifferenceCount !== undefined) {
+      warnings.push(`镜头 ${shot.source.shot} 有 ${recognized.scriptTextDifferenceCount} 处转写与剧本文字不同。`
+        + '字幕保留剧本原文，请按对齐记录定位并核听实际发音。')
+    }
     if (placement.defect !== '') {
       failures.push({
         id: 'subtitle_line_coverage',

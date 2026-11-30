@@ -310,6 +310,7 @@
           muse_feedback_download: [意见箱日志, 意见附件, 下载日志, 下载意见附件]
           muse_console_read: [管理台, 网页管理台, 剧本库, 任务表, 我的任务, 项目和资产, 资产库, 我的用量, 用量管理, 额度, 生成记录, 意见箱, 处理意见, 连接器记录, 我的电脑, 服务器状态, 数据榜, 人员, 我在管理台能做什么]
           muse_script_hand_in: [交剧本, 交稿, 交到剧本库, 存进剧本库, 剧本入库, 交精修稿, 交换梗稿, 交改编稿]
+          muse_script_fetch: [取剧本, 拿底子, 找底子, 剧本正文, 整本剧本, 下载剧本, 剧本库取稿, 换梗底子, 改编底子]
           muse_console_change: [改管理台, 改剧本标签, 定稿, 认领剧本, 分派任务, 改任务, 撤回, 处理意见, 回复意见, 归档意见, 改额度, 删连接器]
           jubian_find: [剧变剧本, 剧变项目, 剧变可认领剧本]
           jubian_project: [剧变建项目, 剧变项目回执, 剧变分享项目]
@@ -351,6 +352,7 @@
           source_report: [选材日报, 选材报告, 数据报告, 指标缺失, 覆盖率]
           work_mapping: [作品关系, 作品映射, 同名作品, 同IP, 改编关系, 续作核验, 人工确认]
           data_station_search: [数据站, 全收录, 找剧, 搜剧, 数据榜, 剧目数据, 原著数据, 小说数据, 红果数据, 番茄数据, 七猫数据, 数据站编号]
+          data_station_novel: [原著, 原小说, 取原文, 下载原文, 小说原文, 番茄原文, 七猫原文, 小说转剧本]
           data_station_requeue: [立即转写, 重新排队, 再转一次, 待处理, 转写失败, 储备看板]
           drama_spend_query: [剧目消耗, 投放消耗, 渠道消耗, 视频号消耗, 巨量消耗, 腾讯ADQ, 消耗连接器, nexus]
           drama_script_search: [剧壳, 剧壳找剧, 剧壳剧本, 剧壳资源]
@@ -386,7 +388,7 @@
           - id: console
             title: 网页管理台
             description: 用这个人自己的 Muse 登录读写网页管理台，权限跟他在网页上一样：剧本库、任务表和认领、项目和资产、用量和记录、额度、意见箱、连接器、数据榜、我的电脑、服务器状态。先问「我能做什么」；改东西会在卡片上问本人。
-            tools: [muse_console_read, muse_console_change, muse_script_hand_in]
+            tools: [muse_console_read, muse_console_change, muse_script_hand_in, muse_script_fetch]
           - id: workspace
             title: 文件与工作间
             description: 查找、读取、编辑项目文件并交付文档。
@@ -410,7 +412,7 @@
           - id: data-sourcing
             title: 数据选材与下载
             description: 在数据站全收录里找剧和原著，查各剧的投放消耗（消耗连接器），在剧壳里找剧并下剧本，采集红果、七猫与抖音公开数据，保存观测快照、比较指标、人工核验作品关系并生成选材报告，搜索和下载小说、剧目及视频素材。
-            tools: [data_station_search, data_station_requeue, drama_spend_query, drama_script_search, drama_script_download, drama_shell_upload, 'hongguo_*', 'douyin_*', muse_media_data, 'fanqie_*', 'qimao_*', source_snapshot, source_report, work_mapping, lvpaopao]
+            tools: [data_station_search, data_station_requeue, data_station_novel, drama_spend_query, drama_script_search, drama_script_download, drama_shell_upload, 'hongguo_*', 'douyin_*', muse_media_data, 'fanqie_*', 'qimao_*', source_snapshot, source_report, work_mapping, lvpaopao]
           - id: knowledge
             title: 技能、MCP 与项目资料
             description: 管理学习技能与版本，读取已连接的 MCP 资源与项目资料。

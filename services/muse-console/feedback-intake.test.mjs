@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {maskSecrets,fileKind,composeFeedback,maskedNote,fromMuse,MASK,MAX_FILE_BYTES} from './feedback-intake.mjs';
+import {maskSecrets,fileKind,composeFeedback,maskedNote,fromMuse,museSelfCheck,teamReflection,MASK,MAX_FILE_BYTES} from './feedback-intake.mjs';
 
 const b64=text=>Buffer.from(text).toString('base64');
 const PNG=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),Buffer.alloc(16)]);
@@ -81,4 +81,12 @@ test('entries Muse wrote itself are told apart from people\'s',()=>{
  assert.equal(fromMuse({body:'Source: Muse Desktop\nTarget: message\nSession: s1\n\nMessage: m1\nRating: negative\n\nCategory: bug\nFeedback:\n不对'}),false,'the desktop feedback dialog');
  assert.equal(fromMuse({body:'网页上写的',requestId:'0123456789abcdef0123456789abcdef'}),false,'the gateway page');
  assert.equal(fromMuse({body:'管理台写的',requestId:'console-'+draft}),false);
+});
+
+test('an idle self-check is told by its Origin line, the team reflection by its title',()=>{
+ assert.equal(museSelfCheck({body:'Source: Muse Desktop\nOrigin: Muse automatic idle review\nCategory: bug'}),true);
+ assert.equal(museSelfCheck({body:'正文里提到 Origin: Muse automatic idle review 这几个字'}),false,'only as a line of its own');
+ assert.equal(museSelfCheck({title:'自查：队列卡住',requestId:'selfcheck-1'}),false);
+ assert.equal(teamReflection({title:'改编团队自省 · 11-30'}),true);
+ assert.equal(teamReflection({title:'关于改编团队自省'}),false);
 });

@@ -61,17 +61,36 @@ export interface DouyinSearchStatus {
   enabled: boolean;
 }
 
-/** The administrator's saved search limits; kept across restarts. The verification pause is kept with the managed account. */
+/**
+ * The administrator's saved limits, each for one Douyin account, so every added account adds as much again; kept across
+ * restarts. The verification pause is kept with each managed account.
+ */
 export interface DouyinSearchSettings {
+  /** Searches one account may start in any rolling hour. */
   perHour: number;
+  /** Searches one account may start in any rolling 24 hours. */
   perDay: number;
-  /** An administrator turned every search off until they turn it on again. */
+  /** Topic (话题) play-count reads one account may make in any rolling 24 hours, counted apart from searches. */
+  topicPerDay: number;
+  /** An administrator turned every search and topic read off until they turn it on again. */
   stopped: boolean;
+}
+
+/** One account's reads in the rolling windows; `rotation` is DTK's own pool while no account is registered. */
+export interface DouyinAccountUsage {
+  account: string;
+  lastHour: number;
+  lastDay: number;
+  topicLastDay: number;
 }
 
 /** What the administrator page shows. */
 export interface DouyinSearchState extends DouyinSearchSettings {
-  /** Searches started in the last rolling hour and day; cached pages are not counted. */
+  /** Searches started by every account in the last rolling hour and day; cached pages are not counted. */
   lastHour: number;
   lastDay: number;
+  /** Topic reads by every account in the last rolling day. */
+  topicLastDay: number;
+  /** The same counts per account that read anything in the last day. */
+  accounts: DouyinAccountUsage[];
 }

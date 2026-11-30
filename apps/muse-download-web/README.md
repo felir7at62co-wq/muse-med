@@ -47,7 +47,8 @@ A release entry also names `name`, `size`, `sha256` and an https `url`. The cons
 
 - The hero's animation uses `shaders` (MIT), which needs WebGPU. A still gradient sits under it, and machines without WebGPU, with `prefers-reduced-motion: reduce`, or with a failed chunk load keep that gradient. Telemetry is disabled.
 - Platform detection reads `navigator.userAgent`, `navigator.platform` and `navigator.userAgentData.architecture`. An Intel Mac is told that only the Apple-silicon installer exists; a phone or unknown system sees a copy-the-link button and both cards.
-- The page is public: the console answers it without signing in and marks it `noindex`. Installer addresses point at the public object store; everything else is served from the console's own origin.
+- The page is public: the console answers it without signing in and marks it `noindex`. Installer and promotional video addresses point at the public object store; everything else is served from the console's own origin.
+- `src/promos.ts` lists the promotional videos. Each card shows its poster from `public/shots/promo-<version>.jpg` and loads nothing until the visitor presses play; the video then plays with sound and the browser's controls from `site/promo/muse-<version>.mp4` in the public object store. A video the store cannot serve puts the poster back with a note. Videos never ship in the build or in git: `apps/desktop/scripts/publish-muse-promo-videos.mjs` uploads them (keys from the environment only, `--dry-run`, no overwrite without `--replace`, read back and compared by SHA-256), and the console's download-page policy allows media from that store.
 
 <a id="tests"></a>
 ## Tests

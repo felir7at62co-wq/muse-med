@@ -17,6 +17,7 @@
  */
 import {transaction} from './state.mjs';
 import {dramaKey} from './scripts.mjs';
+import {guessSegment,formOf,segmentLabel} from './segments.mjs';
 
 /** The three lines, in the order the page shows them. */
 export const LINES=Object.freeze({A:'A 线 · 自制剧',B:'B 线 · 番茄小说',C:'C 线 · 换梗'});
@@ -38,6 +39,8 @@ export function candidatesSchema(db){
    taken_by TEXT,taken_at INTEGER,task_id INTEGER,PRIMARY KEY(day,key));`);
 }
 
+// 形态 from a drama's platform tags; null when they do not say.
+const formFields=tags=>{const found=formOf(tags);return {form:found?.form??null,form_note:found?.note??null};};
 /** Beijing date of a time. */
 export const dayOf=ms=>new Date(ms+8*3_600_000).toISOString().slice(0,10);
 const num=value=>Number.isFinite(value)?value:null;
@@ -46,14 +49,14 @@ const norm=title=>dramaKey(title)??'';
 /**
  * The library's script of a drama, by work id first and then by title; an official (剧壳, 剧变) one wins over a transcription.
  * @param {{id:number,title:string,kind:string,status:string,work_id:string|null,drama_title?:string|null,drama_work_id?:string|null}[]} library Library rows.
- * @returns {(workId:string|null,title:string|null)=>{id:number,title:string,kind:string,status:string}|null} Lookup.
+ * @returns {(workId:string|null,title:string|null)=>{id:number,title:string,kind:string,status:string,segment:string|null,segmentBy:'system'|'person'|null}|null} Lookup.
  */
 export function libraryIndex(library){
  const rank=kind=>BASE_KINDS.indexOf(kind)===-1?9:BASE_KINDS.indexOf(kind);
  const byWork=new Map(),byTitle=new Map();
  const keep=(map,key,row)=>{if(!key)return;const had=map.get(key);if(!had||rank(row.kind)<rank(had.kind))map.set(key,row);};
  for(const row of library){
-  const shown={id:row.id,title:row.title,kind:row.kind,status:row.status};
+  const shown={id:row.id,title:row.title,kind:row.kind,status:row.status,segment:row.segment??null,segmentBy:row.segmentBy??null};
   keep(byWork,row.work_id,shown);keep(byWork,row.drama_work_id,shown);
   keep(byTitle,norm(row.title),shown);keep(byTitle,norm(row.drama_title),shown);
  }
@@ -61,14 +64,33 @@ export function libraryIndex(library){
 }
 
 /**
+ * A candidate's 受众分组 (受众画像库 第 4 节): a group a person set on the library's script of the drama wins; otherwise the
+ * system guesses from the drama's title and platform tags, falling back to the library's own guess; otherwise 未定.
+ * @param {ReturnType<import('./segments.mjs').loadSegments>|null} segments Audience groups; null leaves every row 未定.
+ * @param {{title:string,tags:string[],category?:string|null,platform:string,observedAt?:string|null,base?:{id:number,segment:string|null,segmentBy:string|null}|null}} drama What the row knows.
+ * @returns {{audience_segment:string,audience_source:'system'|'person',audience_evidence:{kind:string,value:string,source:string,observedAt:string|null}[]}} Fields of the row.
+ */
+export function audienceOf(segments,{title,tags,category=null,platform,observedAt=null,base=null}){
+ const undecided=segments?.undecided??'未定';
+ const library=base?.segment?{kind:'管理台标签',value:segments?segmentLabel(segments,base.segment):base.segment,source:'剧本库 #'+base.id,observedAt:null}:null;
+ if(base?.segment&&base.segmentBy==='person')return {audience_segment:base.segment,audience_source:'person',audience_evidence:[library]};
+ const guess=segments?guessSegment(segments,{title,tags,category}):null;
+ if(guess)return {audience_segment:guess.segment,audience_source:'system',audience_evidence:[{kind:'平台标签',value:guess.words.join('、'),source:platform,observedAt},...library?[library]:[]]};
+ if(library)return {audience_segment:base.segment,audience_source:'system',audience_evidence:[library]};
+ return {audience_segment:undecided,audience_source:'system',audience_evidence:[]};
+}
+
+/**
  * Build one day's candidate lists from what the sources answered. Pure: the same inputs give the same rows.
- * @param {{hits:object[]|null,books:object[]|null,library:object[],spend:Map<string,{fen:number,through:string|null}>|null,douyin:Map<string,{views:number|null,delta:number|null,date:string}>|null,previous:Map<string,object>,now:number}} input
+ * @param {{hits:object[]|null,books:object[]|null,library:object[],spend:Map<string,{fen:number,through:string|null}>|null,douyin:Map<string,{views:number|null,delta:number|null,date:string}>|null,previous:Map<string,object>,now:number,segments?:object|null}} input
  *   `hits` the 爆款选片 board's items (null when the station did not answer), `books` Fanqie board rows `{position,work}`,
  *   `library` script rows with their origin, `spend` a drama's total spend by `dramaKey` of its title (`spendMap`), `douyin` the daily curve's
- *   latest point by work id, `previous` the last list's rows by key (for 抖音日增 before the curve exists).
+ *   latest point by work id, `previous` the last list's rows by key (for 抖音日增 before the curve exists), `segments` the
+ *   audience groups (segments.mjs) every row is placed in. `spend_split` (the share of spend by channel) stays null until
+ *   per-channel spend reaches the export database.
  * @returns {{rows:{line:string,key:string,title:string,data:object}[],gaps:string[]}} Rows in each line's order, and what was missing.
  */
-export function buildCandidates({hits,books,library,spend,douyin,previous=new Map(),now}){
+export function buildCandidates({hits,books,library,spend,douyin,previous=new Map(),now,segments=null}){
  const gaps=[],base=libraryIndex(library),rows=[];
  if(!hits)gaps.push('hits');
  if(!books)gaps.push('books');
@@ -89,7 +111,9 @@ export function buildCandidates({hits,books,library,spend,douyin,previous=new Ma
    collection:num(evaluation?.collection?.value),completion:evaluation?.completion??null,sink:num(evaluation?.sink?.score),directions:(evaluation?.sink?.directions??[]).slice(0,4),
    qualified:!!evaluation?.qualified,unmet:(evaluation?.unmet??[]).slice(0,6),fanqieIp:ip,
    douyin:check?{state:check.state,topic:check.topicName??null,views:curve?num(curve.views):num(check.viewCount),delta,checkedAt:check.checkedAt??null,curve:!!curve}:null,
-   spend:spendOf(work.title),job:item.job?.state??null,base:base(work.id,work.title)}});
+   spend:spendOf(work.title),job:item.job?.state??null,base:base(work.id,work.title),
+   ...audienceOf(segments,{title:work.title,tags:work.tags??[],platform:'红果',observedAt:work.observedAt??null,base:base(work.id,work.title)}),
+   spend_split:null,spend_split_note:'消耗数据里没有',...formFields(work.tags??[])}});
  }
  dramas.sort((a,b)=>(a.data.fanqieIp==='confirmed')-(b.data.fanqieIp==='confirmed')||b.data.qualified-a.data.qualified||(b.data.douyin?.delta??-1)-(a.data.douyin?.delta??-1)
   ||(b.data.collection??-1)-(a.data.collection??-1)||a.title.localeCompare(b.title));
@@ -105,14 +129,18 @@ export function buildCandidates({hits,books,library,spend,douyin,previous=new Ma
   seen.set(work.id,{line:'B',key:'B:'+work.id,title:work.title,data:{workId:work.id,url:work.sourceUrl??null,boards:[work.board],category:work.category??null,tags:(work.tags??[]).slice(0,8),
    words:num(work.wordCount),serial:work.serialStatus??null,readers,rank:num(item.position),
    readersDelta:(()=>{const before=previous.get('B:'+work.id)?.data?.readers;return readers!==null&&num(before)!==null?readers-before:null;})(),
-   base:base(work.id,work.title)}});
+   base:base(work.id,work.title),
+   ...audienceOf(segments,{title:work.title,tags:[...(work.tags??[]),work.board].filter(Boolean),category:work.category??null,platform:'番茄',observedAt:work.observedAt??null,base:base(work.id,work.title)}),
+   spend_split:null,spend_split_note:'消耗数据里没有',form:null,form_note:null}});
  }
  rows.push(...[...seen.values()].sort((a,b)=>(b.data.readers??-1)-(a.data.readers??-1)||a.title.localeCompare(b.title)).slice(0,PER_LINE));
  // C 线: bases in the library, by the original drama's spend, then heat; one reworked in the last 30 days waits.
  const bases=library.filter(row=>BASE_KINDS.includes(row.kind)&&!row.archived&&!(row.lastChildAt&&now-row.lastChildAt<REWORK_MS)).map(row=>{
   const total=spendOf(row.drama_title??row.title);
   return {line:'C',key:'C:'+row.id,title:row.title,data:{scriptId:row.id,kind:row.kind,status:row.status,episodes:num(row.episodes),platform:row.drama_platform??row.platform??null,
-   genre:row.genre??[],audience:row.audience??[],spend:total??(num(row.spend_fen)!==null?{fen:row.spend_fen,through:row.spend_through??null}:null),heat:num(row.heat),lastChildAt:row.lastChildAt??null}};
+   genre:row.genre??[],audience:row.audience??[],spend:total??(num(row.spend_fen)!==null?{fen:row.spend_fen,through:row.spend_through??null}:null),heat:num(row.heat),lastChildAt:row.lastChildAt??null,
+   ...audienceOf(segments,{title:[row.title,row.drama_title].filter(Boolean).join(' '),tags:[...(row.genre??[]),...(row.audience??[])],platform:'剧本库',base:{id:row.id,segment:row.segment??null,segmentBy:row.segmentBy??null}}),
+   spend_split:null,spend_split_note:'消耗数据里没有',form:null,form_note:null}};
  }).filter(row=>row.data.spend||row.data.heat);
  bases.sort((a,b)=>(b.data.spend?.fen??-1)-(a.data.spend?.fen??-1)||(a.data.heat??1e9)-(b.data.heat??1e9)||a.data.scriptId-b.data.scriptId);
  rows.push(...bases.slice(0,PER_LINE));
@@ -184,13 +212,16 @@ export function takeCandidate(db,{day,key,actor,task,now}){
  */
 export function libraryRows(db,{heat=new Map()}={}){
  const tags=new Map();
- for(const row of db.prepare("SELECT script_id,kind,value FROM script_tags WHERE kind IN ('genre','audience')").all()){
-  const entry=tags.get(row.script_id)??{genre:[],audience:[]};entry[row.kind].push(row.value);tags.set(row.script_id,entry);
+ for(const row of db.prepare("SELECT script_id,kind,value,by FROM script_tags WHERE kind IN ('genre','audience','segment')").all()){
+  const entry=tags.get(row.script_id)??{genre:[],audience:[],segment:null,segmentBy:null};
+  if(row.kind==='segment'){entry.segment=row.value;entry.segmentBy=row.by==='system'?'system':'person';}
+  else entry[row.kind].push(row.value);
+  tags.set(row.script_id,entry);
  }
  const shelved=new Set(db.prepare('SELECT drama FROM script_dramas WHERE archived_at IS NOT NULL').all().map(row=>row.drama));
  return db.prepare(`SELECT s.id,s.title,s.kind,s.status,s.work_id,s.platform,s.episodes,s.drama_key,o.drama_title,o.drama_work_id,o.drama_platform,o.spend_fen,o.spend_through,
   (SELECT MAX(c.created_at) FROM scripts c WHERE c.parent_id=s.id) last_child_at FROM scripts s LEFT JOIN script_origin o ON o.script_id=s.id`).all()
-  .map(row=>({...row,lastChildAt:row.last_child_at,archived:shelved.has(row.drama_key?'drama:'+row.drama_key:'script:'+row.id),heat:heat.get(row.drama_work_id??row.work_id)??heat.get(row.title)??null,...(tags.get(row.id)??{genre:[],audience:[]})}));
+  .map(row=>({...row,lastChildAt:row.last_child_at,archived:shelved.has(row.drama_key?'drama:'+row.drama_key:'script:'+row.id),heat:heat.get(row.drama_work_id??row.work_id)??heat.get(row.title)??null,...(tags.get(row.id)??{genre:[],audience:[],segment:null,segmentBy:null})}));
 }
 
 /**
@@ -219,12 +250,12 @@ const PER_BOARD=40;
 
 /**
  * Read the sources and store today's lists. Each source that fails is a gap; the list is still written.
- * @param {{state:import('node:sqlite').DatabaseSync,records:()=>import('node:sqlite').DatabaseSync,data:object|null,douyin?:(()=>Promise<Map<string,object>>)|null,now:number}} input
+ * @param {{state:import('node:sqlite').DatabaseSync,records:()=>import('node:sqlite').DatabaseSync,data:object|null,douyin?:(()=>Promise<Map<string,object>>)|null,now:number,segments?:object|null}} input
  *   Stores, the data station reader (`createDataSource`; read on its socket as CANDIDATE_VIEWER), the Douyin daily curve
- *   reader once the station has one, and the time.
+ *   reader once the station has one, the time, and the audience groups.
  * @returns {Promise<{day:string,rows:number,gaps:string[]}>} What was stored.
  */
-export async function collectCandidates({state,records,data,douyin=null,now}){
+export async function collectCandidates({state,records,data,douyin=null,now,segments=null}){
  const viewer=CANDIDATE_VIEWER,day=dayOf(now);
  const quiet=async(code,read)=>{try{return await read();}catch(error){console.error(JSON.stringify({level:'warn',code,reason:String(error?.code??error?.message??'').slice(0,60)}));return null;}};
  const station=data?.socket?data:null;
@@ -249,7 +280,7 @@ export async function collectCandidates({state,records,data,douyin=null,now}){
  const curve=douyin?await quiet('candidates_douyin_failed',douyin):null;
  const last=state.prepare('SELECT day FROM candidate_days WHERE day<? ORDER BY day DESC LIMIT 1').get(day)?.day;
  const previous=new Map(last?state.prepare('SELECT key,data_json FROM candidates WHERE day=?').all(last).map(row=>[row.key,{data:JSON.parse(row.data_json)}]):[]);
- const built=buildCandidates({hits,books,library:libraryRows(state,{heat}),spend,douyin:curve,previous,now});
+ const built=buildCandidates({hits,books,library:libraryRows(state,{heat}),spend,douyin:curve,previous,now,segments});
  if(!station)built.gaps.unshift('station');
  saveCandidates(state,{day,rows:built.rows,gaps:built.gaps,now});
  return {day,rows:built.rows.length,gaps:built.gaps};

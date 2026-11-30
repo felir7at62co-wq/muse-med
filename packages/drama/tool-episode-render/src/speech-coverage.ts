@@ -203,6 +203,7 @@ function compare(words: readonly SpeechCoverageWord[], cues: readonly SubtitleCu
   }
   const shifted = shiftedCueCandidates(words, cues, heard, printed, pairs)
   const claims = new Map<number, number>()
+  const shiftedCueIndexes = new Set<number>()
   for (const candidate of shifted) {
     for (const index of candidate.heard) claims.set(index, (claims.get(index) ?? 0) + 1)
   }
@@ -212,6 +213,7 @@ function compare(words: readonly SpeechCoverageWord[], cues: readonly SubtitleCu
     // timing evidence without pretending the displayed cue covered those words.
     candidate.heard.forEach(index => matchedHeard.add(index))
     candidate.printed.forEach(index => matchedPrinted.add(index))
+    for (const index of candidate.finding.cue_indexes) shiftedCueIndexes.add(index)
     add(candidate.finding)
   }
   const missing = (characters: readonly Character[], matched: ReadonlySet<number>, side: 'word' | 'cue') => {
@@ -237,15 +239,32 @@ function compare(words: readonly SpeechCoverageWord[], cues: readonly SubtitleCu
   missing(heard, matchedHeard, 'word'); missing(printed, matchedPrinted, 'cue')
   // SRT rounds cue edges to milliseconds; a half millisecond accounts for that rounding.
   const frameToleranceUs = 1_000_000 / fps + 500
+  const beyondFrame = (difference: number): boolean => Math.round(difference * 1_000_000) > frameToleranceUs
+  const cueCounts = new Map<string, number>()
+  for (const match of matches.values()) cueCounts.set(match.word_id, (cueCounts.get(match.word_id) ?? 0) + 1)
   for (const cue of cues) {
     const selected = [...matches.values()].filter(match => match.cue_index === cue.index)
-    if (selected.map(match => match.text).join('') !== textKey(cue.text) || selected.length === 0) continue
+    if (selected.length === 0) continue
     const selectedWords = new Map(selected.map(match => [match.word_id, match.text]))
     const spans = words.filter(word => selectedWords.has(word.id))
+    if (selected.map(match => match.text).join('') !== textKey(cue.text)) {
+      if (shiftedCueIndexes.has(cue.index)) continue
+      // A written-word disagreement need not erase the timing of other, fully matched words.
+      const anchored = spans.filter(word => cueCounts.get(word.id) === 1 && selectedWords.get(word.id) === textKey(word.text))
+      if (anchored.length < 2) continue
+      for (const word of anchored) {
+        const outside = [{ start: word.start_seconds, end: cue.startSeconds }, { start: cue.endSeconds, end: word.end_seconds }]
+        for (const { start, end } of outside) if (beyondFrame(end - start)) {
+          add({ kind: 'timing_mismatch', text: word.text, start_seconds: start, end_seconds: end,
+            word_ids: [word.id], cue_indexes: [cue.index] })
+        }
+      }
+      continue
+    }
     const start = Math.min(...spans.map(word => word.start_seconds)), end = Math.max(...spans.map(word => word.end_seconds))
     const wholeWords = spans.every(word => selectedWords.get(word.id) === textKey(word.text))
     const edgeDiffers = (measured: number, displayed: number) => wholeWords
-      ? Math.round(Math.abs(measured - displayed) * 1_000_000) > frameToleranceUs
+      ? beyondFrame(Math.abs(measured - displayed))
       : Math.round(measured * 1000) !== Math.round(displayed * 1000)
     if (edgeDiffers(start, cue.startSeconds) || edgeDiffers(end, cue.endSeconds)) {
       add({ kind: 'timing_mismatch', text: cue.text, start_seconds: Math.min(start, cue.startSeconds), end_seconds: Math.max(end, cue.endSeconds),

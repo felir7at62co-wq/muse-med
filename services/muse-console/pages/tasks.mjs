@@ -14,6 +14,7 @@ export const TASKS_CSS=`.cdl{display:flex;flex-direction:column;padding:4px 0 6p
 .cdp{flex:none;width:22px;text-align:right;font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}.cds{display:flex;gap:6px;flex-wrap:wrap;min-width:0}
 .cdf{display:flex;flex-direction:column;gap:1px;min-width:0;font-variant-numeric:tabular-nums}.cdf small{font-size:11px;color:var(--ink2)}.cdf b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cdf small.up{color:var(--green)}.cdf small.dn{color:var(--danger)}
 .cda{display:flex;justify-content:flex-end}.cda form{display:inline-flex}
+.cdg{display:flex;align-items:center;gap:8px;padding:8px 16px 4px;border-top:.5px solid var(--line);font-size:12px}.cdg b{font-weight:600}
 :root{--st1:#9db0ff;--st2:#7790f8;--st3:#5570e8;--st4:#3349b8}@media (prefers-color-scheme:dark){:root{--st1:#3b4fa8;--st2:#5169d6;--st3:#6e8bff;--st4:#a5b6ff}}
 .s0{--c:var(--line2)}.s1{--c:var(--st1)}.s2{--c:var(--st3)}.s3{--c:var(--st4)}.s4{--c:var(--green)}
 .stg{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}.stg i{width:8px;height:8px;border-radius:50%;background:var(--c);flex:none}.stg small{font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}
@@ -169,7 +170,7 @@ const yuan=fen=>fen===null||fen===undefined?'—':'¥'+big(Math.round(fen/100));
 const plus=value=>value===null||value===undefined?'':value<0?`<small class="dn">-${big(-value)}</small>`:`<small class="up">+${big(value)}</small>`;
 const fact=(label,value,extra='')=>`<span class="cdf"><small>${label}</small><b>${value}</b>${extra}</span>`;
 
-function candidatesView({base,csrf,candidates,mayBuild,building,nameOf,link,can}){
+function candidatesView({base,csrf,candidates,mayBuild,building,nameOf,link,can,segments}){
  const list=candidates??{day:null,days:[],gaps:[],lines:{}};
  const days=seg(list.days.slice(0,7).map(day=>({label:day.slice(5).replace('-','/'),on:day===list.day,href:link({view:'candidates',day})})),'哪天');
  const rebuild=mayBuild?`<form method="post" action="${escape(base+'/tasks/candidates/build')}">${hidden('csrf',csrf)}${hidden('back',link({view:'candidates',day:null}))}<button class="btn sm" type="submit"${building?' disabled':''}>${building?'在拼':'重拼'}</button></form>`:'';
@@ -178,17 +179,27 @@ function candidatesView({base,csrf,candidates,mayBuild,building,nameOf,link,can}
  const start=row=>`<span class="cda">${startOf(row)}</span>`;
  const startOf=row=>row.taken?`<span class="note">${escape(nameOf(row.taken.by))} 已开工${row.taken.task?` · <a class="t" href="${escape(base+'/tasks#t'+row.taken.task)}">去看</a>`:''}</span>`
   :can.create?`<form method="post" action="${escape(base+'/tasks/candidates/start')}">${hidden('csrf',csrf)}${hidden('day',list.day)}${hidden('key',row.key)}<button class="btn sm" type="submit">开工</button></form>`:'';
+ // 形态 (漫剧 carries the owner's 收藏虚高), and a 受众分组 the system guessed rather than a person chose.
+ const audienceChips=row=>(row.form?chip(row.form==='漫剧'?'orange':'gray',row.form+(row.form_note?' · '+row.form_note:'')):'')
+  +(row.audience_source==='system'&&row.audience_segment!==undecided?`<span class="note" title="${escape((row.audience_evidence??[]).map(item=>`${item.kind}：${item.value}`).join('；'))}">系统分</span>`:'');
  const title=(row,href)=>`<span class="cdn"><span class="cdp">${number(row.position)}</span>${href?`<a class="t" href="${escape(href)}" target="_blank" rel="noopener noreferrer"><b>${escape(row.title)}</b></a>`:`<b>${escape(row.title)}</b>`}</span>`;
- const lineA=row=>`<div class="cdr">${title(row,row.url)}<span class="cds">${row.qualified?chip('green','过线'):row.unmet?.length?`<span class="note" title="${escape(row.unmet.join('、'))}">${escape(row.unmet[0])}</span>`:''}${row.fanqieIp==='confirmed'?chip('orange','番茄 IP → B 线'):row.fanqieIp==='suspected'?chip('gray','疑似番茄 IP'):''}${row.completion==='completed'?chip('gray','完结'):''}</span>
-${fact('收藏',big(row.collection))}${fact('抖音',row.douyin?big(row.douyin.views):'—',plus(row.douyin?.delta))}${fact('下沉',row.sink===null?'—':number(row.sink))}${fact('累计消耗',yuan(row.spend?.fen))}${fact('剧本库',baseLink(row.base))}${start(row)}</div>`;
- const lineB=row=>`<div class="cdr">${title(row,row.url)}<span class="cds">${row.category?chip('gray',row.category):''}${row.serial?chip(row.serial.includes('完')?'green':'gray',row.serial):''}</span>
+ const lineA=row=>`<div class="cdr">${title(row,row.url)}<span class="cds">${audienceChips(row)}${row.qualified?chip('green','过线'):row.unmet?.length?`<span class="note" title="${escape(row.unmet.join('、'))}">${escape(row.unmet[0])}</span>`:''}${row.fanqieIp==='confirmed'?chip('orange','番茄 IP → B 线'):row.fanqieIp==='suspected'?chip('gray','疑似番茄 IP'):''}${row.completion==='completed'?chip('gray','完结'):''}</span>
+${fact('收藏',big(row.collection))}${fact('抖音',row.douyin?big(row.douyin.views):'—',plus(row.douyin?.delta))}${fact('下沉',row.sink===null?'—':number(row.sink))}${fact('累计消耗',yuan(row.spend?.fen),row.spend_split?`<small>微信系 ${number(row.spend_split.wechat_percent)}%</small>`:'<small title="消耗数据里没有">渠道 —</small>')}${fact('剧本库',baseLink(row.base))}${start(row)}</div>`;
+ const lineB=row=>`<div class="cdr">${title(row,row.url)}<span class="cds">${audienceChips(row)}${row.category?chip('gray',row.category):''}${row.serial?chip(row.serial.includes('完')?'green':'gray',row.serial):''}</span>
 ${fact('字数',big(row.words))}${fact('在读',big(row.readers),plus(row.readersDelta))}${fact('榜位',row.rank?'#'+number(row.rank):'—')}${fact('',' ')}${fact('剧本库',baseLink(row.base))}${start(row)}</div>`;
- const lineC=row=>`<div class="cdr">${title(row,base+'/scripts/'+row.scriptId)}<span class="cds">${[...(row.genre??[]),...(row.audience??[])].slice(0,3).map(tag=>chip('teal',tag)).join('')}</span>
+ const lineC=row=>`<div class="cdr">${title(row,base+'/scripts/'+row.scriptId)}<span class="cds">${audienceChips(row)}${[...(row.genre??[]),...(row.audience??[])].slice(0,3).map(tag=>chip('teal',tag)).join('')}</span>
 ${fact('集数',row.episodes?number(row.episodes):'—')}${fact('热度',row.heat?'#'+number(row.heat):'—')}${fact('累计消耗',yuan(row.spend?.fen))}${fact('',' ')}${fact('',' ')}${start(row)}</div>`;
  const render={A:lineA,B:lineB,C:lineC};
+ // Each line by 受众分组: the main groups in the file's order, then the others, then 未定 and any id the file no longer has.
+ const groups=segments?.segments??[],undecided=segments?.undecided??'未定';
+ const order=[...groups.filter(item=>item.main),...groups.filter(item=>!item.main)].map(item=>item.id);
+ const rank=id=>{const at=order.indexOf(id);return at>=0?at:id===undecided?order.length+1:order.length;};
+ const groupName=id=>{const found=groups.find(item=>item.id===id);return found?`${found.id} · ${found.name}`:id;};
  const sections=Object.entries(LINE_NAMES).map(([id,name])=>{
   const rows=list.lines[id]??[];
-  return `<div class="card cdl"><div class="cdh"><b>${name}</b><span class="note">${number(rows.length)}</span></div>${rows.length?rows.map(render[id]).join(''):'<p class="note" style="padding:10px 14px">今天没有</p>'}</div>`;
+  const byGroup=new Map();for(const row of rows){const key=row.audience_segment??undecided;if(!byGroup.has(key))byGroup.set(key,[]);byGroup.get(key).push(row);}
+  const parts=[...byGroup].sort(([a],[b])=>rank(a)-rank(b)).map(([key,items])=>`<div class="cdg"><b>${escape(groupName(key))}</b><span class="note">${number(items.length)}</span></div>${items.map(render[id]).join('')}`).join('');
+  return `<div class="card cdl"><div class="cdh"><b>${name}</b><span class="note">${number(rows.length)}</span></div>${rows.length?parts:'<p class="note" style="padding:10px 14px">今天没有</p>'}</div>`;
  }).join('');
  return `<div class="bar">${list.day?days:''}<span class="sp"></span>${gaps}${rebuild}</div>${list.day?sections:'<div class="card"><p class="note" style="padding:14px">还没有候选单，每天 08:30 自动拼。</p></div>'}`;
 }

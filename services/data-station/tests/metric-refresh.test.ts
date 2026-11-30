@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { DataRepository } from '../src/server/repository.ts';
 import { createApp } from '../src/server/app.ts';
@@ -75,6 +75,11 @@ describe('detail-page metric sources', () => {
     expect(await read('1834790')).toEqual([['cumulativePopularity', null], ['readOccurrences', null]]);
     await expect(read('1834791')).rejects.toThrow('identity');
   });
+
+  it('reads a removed Qimao book (HTTP 404) as nothing instead of a failure', async () => {
+    const source = createQimaoMetricSource({ ...options, fetch: async () => response('<html></html>', 'text/html; charset=utf-8', 404) });
+    expect(await source.read(work('qimao', '1834789', at(0)), AbortSignal.timeout(5_000))).toBeNull();
+  });
 });
 
 describe('scheduled metric refresh', () => {
@@ -96,8 +101,9 @@ describe('scheduled metric refresh', () => {
     void task(new AbortController().signal);
     return true;
   } };
-  const refresher = () => new MetricRefresher(repository, collections, { hongguo: source },
-    { batchSize: 3, intervalMs: 10 * 60_000, maxAgeMs: 72 * HOUR, retryMs: 6 * HOUR, requestIntervalMs: 0, now: () => now });
+  const refresher = (extra: { timeoutStreak?: number } = {}) => new MetricRefresher(repository, collections, { hongguo: source },
+    { batchSize: 3, intervalMs: 10 * 60_000, maxAgeMs: 72 * HOUR, retryMs: 6 * HOUR, requestIntervalMs: 0, now: () => now, ...extra });
+  const timeout = () => Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
   const ingest = (item: Work) => repository.ingestBatch({ platform: item.platform, observedAt: item.observedAt, coverage: '测试', works: [item] });
   const current = async (sourceId: string) => (await repository.getWork(`hongguo:${sourceId}`))!.work;
 
@@ -140,6 +146,37 @@ describe('scheduled metric refresh', () => {
     now += 6 * HOUR; reads = [];
     await job.request('hongguo'); await job.waitForIdle();
     expect(reads).toEqual([id(1), id(2)]);
+  });
+
+  it('puts works whose last reading failed after works never tried, so unreadable works do not fill every run', async () => {
+    const job = refresher(); await job.initialize();
+    readings.set(id(1), new Error('page changed'));
+    await job.request('hongguo'); await job.waitForIdle();
+    expect(reads).toEqual([id(1), id(2), id(5)]);
+    await ingest(work('hongguo', id(7), at(0)));
+    now += 6 * HOUR; reads = [];
+    await job.request('hongguo'); await job.waitForIdle();
+    expect(reads).toEqual([id(7), id(1), id(3)]);
+  });
+
+  it('stops a run after consecutive timeouts, names each failed work in the log and says so in the status', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const job = refresher({ timeoutStreak: 2 }); await job.initialize();
+      readings.set(id(1), timeout()); readings.set(id(2), timeout()); readings.set(id(5), timeout());
+      await job.request('hongguo'); await job.waitForIdle();
+      expect(reads).toEqual([id(1), id(2)]);
+      expect(errors.mock.calls.map(call => call[0])).toEqual([`[muse-data-web] hongguo metric reading failed (hongguo:${id(1)}):`,
+        `[muse-data-web] hongguo metric reading failed (hongguo:${id(2)}):`]);
+      const status = (await job.list()).find(item => item.platform === 'hongguo')!;
+      expect(status).toMatchObject({ state: 'failed', lastRunRefreshed: 0, lastRunFailed: 2 });
+      expect(status.message).toContain('连续 2 次超时，本轮提前结束');
+      reads = []; readings.set(id(1), new Error('page changed'));
+      readings.set(id(2), timeout()); readings.delete(id(5));
+      now += 6 * HOUR;
+      await job.request('hongguo'); await job.waitForIdle();
+      expect(reads).toEqual([id(5), id(1), id(2)]);
+    } finally { errors.mockRestore(); }
   });
 
   it('keeps refreshed metrics when discovery lists the work again without metrics, and records the listing as observed', async () => {

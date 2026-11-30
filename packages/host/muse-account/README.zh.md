@@ -73,7 +73,9 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 
 同一选项还提供 `museReleaseStore`，DS Bot 的转写放行在 Host 配置 `transcribeReleaseStore` 为 `service` 时用它读写：`list()` 从 `GET` `adminConsolePath` + `/releases` 按 `since` 一页页读完登录账号的全部放行记录；`append(row)` 经同一地址 `POST` 存一笔，返回管理台实际存下的那一笔，带 `seq`、`account` 和 `receivedAt`。管理台只许追加，记下每一笔是哪个账号发的、几点收到的；同一个 `id` 重发返回原来那一笔，所以重试安全，同一个 `id` 内容不同则为 `conflict`。连不上管理台时抛出客户端的失败码，DS Bot 拒绝那次放行相关的调用，本机不留待补发的记录。
 
-同一个开关还提供 `muse_script_hand_in`：把写好的剧本经 `POST` `adminConsolePath` + `/scripts` 交进管理台的剧本库，新剧本或 `scriptId` 那本的新一版。正文从发起会话工作目录里按集的 Markdown 文件读（符号链接不能指到外面，合计最多 7 MiB），不放进工具参数。出处必填 `kind`（转写、换梗、改编、精修、原创），另写从剧本库哪本哪一版改来（`parent`）、原剧（`drama`，数据站的 `workId` 让管理台在缺 `parent` 时推测并标「推测」）、做的 Bot、标签，只有本人说定稿才写 `final`。交之前经 `museSpend.ask` 让本人看一张卡（任何权限模式都问），上面是这些出处和集数、字数；聊天软件发来的、借这台 Muse 的别人、没人能点卡的地方都不交。谁能往哪本里交由管理台决定，它记下是谁交的，从不删；它的拒绝（`final_locked`、`claimed_by_other`、`claim_first`、`archived`、`claim_row_not_moved`、`parent` 或 `scriptId` 不存在、字段不对）都换成白话，超时时提示先去剧本库看一眼再决定要不要重交。
+同一个开关还提供 `muse_script_hand_in`：把写好的剧本经 `POST` `adminConsolePath` + `/scripts` 交进管理台的剧本库，新剧本或 `scriptId` 那本的新一版。正文从发起会话工作目录里按集的 Markdown 文件读（符号链接不能指到外面，合计最多 7 MiB），不放进工具参数。出处必填 `kind`（转写、换梗、改编、精修、原创），另写从剧本库哪本哪一版改来（`parent`）、原剧（`drama`，数据站的 `workId` 让管理台在缺 `parent` 时推测并标「推测」）、做的 Bot、标签（题材、受众和自定义标签，另有上线平台一个值 `hongguo` 或 `all`、授权一个值 `none`、`pending` 或 `granted`、受众分组一个甲到戊的编号（各组名字见管理台的候选答案），`clear` 清空这三项中的任一项），只有本人说定稿才写 `final`。新剧本的初稿（不写 `final`、不写 `scriptId`）不弹卡直接交，Bot 在定时任务里半夜也能交，记在这个账号名下、状态待查。定稿或给剧本库里已有的剧本加一版，要先经 `museSpend.ask` 让本人看一张卡（任何权限模式都问），上面是这些出处和集数、字数，点了才交。聊天软件发来的、借这台 Muse 的别人，初稿也不交；要卡的交稿在没人能点卡的地方不交。谁能往哪本里交由管理台决定，它记下是谁交的，从不删；它的拒绝（`final_locked`、`claimed_by_other`、`claim_first`、`archived`、`claim_row_not_moved`、`parent` 或 `scriptId` 不存在、字段不对）都换成白话，超时时提示先去剧本库看一眼再决定要不要重交。
+
+同一个开关还提供 `muse_script_fetch`：把剧本库里一本剧本的某一版存进发起会话的工作目录，给换梗、改编、精修当底子：`底子/<剧名>（剧本<编号>·第<版>版）/第N集.md`，每集一个文件，正文原样。它经管理台的 `scripts.read` 每次 20 集往后翻，第一页就定下版本，翻的过程中新存的版本不会混进来，并核对每集都到了且只到一次。能不能读和网页上一样。同一版已经在文件夹里就直接沿用；同名的其他内容留着不动，新文件夹换带编号的名字，写失败时删掉自己建的文件夹。结果是文件夹路径、集数、每集汉字数（最少、平均、最多和合计）以及以后交稿要写的 `parent`，从不包含正文。
 
 ### 账号授权的网页搜索
 
@@ -105,6 +107,8 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 
 开启 `generationTools` 且 `assetCard`（默认开启）时，再注册两个延迟加载工具，在聊天里画出资产卡：一部剧要用的所有图片放在一张卡上，按角色、场景、道具、海报分组。`muse_asset_card` 接收智能体从剧本里读出的资产（类别、名字、提示词，可选比例和项目内的参考图），保存在 `<project>/assets/asset-card.json`，`<project>` 是会话工作目录里的一个文件夹（不指定时就是工作目录本身）；再次调用时，同名同类别或带上之前结果里的 `id` 会修改那个资产并保留它的各版，`remove` 按 id 移除。新增或改过的资产会用与 `image_generate` 相同的网关报价免费询价，所以卡上在花钱前就显示价格。`muse_asset_generate` 为指定的每个资产各出一个新版本，不指定时为所有还没出、或上次失败的资产出图：先询价，把整次调用的价格交给 `museSpend` 规则一次（低于主人的门槛不问，达到门槛在花钱卡上问），每项以 `<request_id>-<n>` 提交，不等出图就返回；正在出图的资产会跳过，用同一个 `request_id` 重发会把原回执读回到同一个版本。该工具已登记到 `approval.allowMoneyAsks`。之后 Host 每隔 `generationPollMs` 跟进一次每个已提交的任务，最长 `assetCardFollowMs`，把出好的图按与 `generation_job` 保存相同的临时文件加硬链接步骤存为 `<project>/assets/<角色|场景|道具|海报>/<name>-v<n>.<ext>`，记下实际花费，并把第一个出好的版本设为正在用的版本；失败的任务，或跟进时间用完时仍在运行的任务，记为失败的版本并写明原因。DS Bot 里的卡片通过 `GET /api/muse-asset/card` 读取，通过 `GET /api/muse-asset/image` 显示已保存的图片（只限项目 `assets` 文件夹里的文件），通过 `POST /api/muse-asset/pick` 记录用户选定的版本；每个路由都带对话的 `sessionId`，并在该会话的工作目录里解析项目。从卡片发起出图会向对话发送一条点名 `muse_asset_generate`、带上资产 id 和新 `request_id` 的消息，所以每次花钱都经过一次有记录的工具调用。
 
+`tool-jubian` 提供 `jubianAssetSync`、且项目的 `project_config.json` 写了剧变项目（`jubian_script_id`）时，每个角色、场景和道具正在用的版本一变就存进那个项目的剧变素材库：第一个出好的版本，或用户选定的版本。Host 先把已保存的图片作为参考图上传（免费），再按资产类型 1、2、3 登记，名字是 `<name>-v<n>`，key 由项目、资产、版本和上传地址算出，所以重试不会登记两次；该版本记下 `jubian`，包括状态（`syncing`、`done`、带原因的 `failed`，或 `no-project`）、上传地址和资产 ID，`muse_asset_card` 为正在用的版本返回 `jubian_asset_id`。海报留在本机，因为剧变没有海报类型。登记失败时保留上传地址，用户再次选定该版本时用同一个 key 重试。开启 `consoleTools` 时，卡片的每次变化还会以用户本人的登录、每个 `generationPollMs` 一次 `POST /console/api/asset-cards` 的方式送到网页管理台：剧名（没有剧名时用文件夹名），每个资产的类别、名字、画面比例、正在用的版本和报价，以及每个版本的状态、花费、结果编号、原因和剧变状态。提示词、文件路径和任务 ID 留在本机，发送失败只记一条警告。
+
 <a id="video-batches"></a>
 ### 视频批次
 
@@ -127,7 +131,7 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 
 启用 `douyinDownloadTool: true` 后，延迟加载的 `douyin_download` 是唯一的抖音视频下载工具。它把当前 Muse 会话令牌放在 `X-Muse-Account-Token` 中，发送到 `baseUrl` 源站上 `douyinStationPath` 处的数据站；公网 `/data/` 代理会清空 `Authorization`，数据站拒绝带 `Origin` 的请求。请求不带 cookie、`Origin` 或请求人姓名，拒绝重定向，用 `douyinMaxReplyBytes` 限制完整 JSON 响应，并拒绝回显令牌的响应。数据站向 Muse 网关核对令牌，只放行成员名单中的账号，并把核对出的成员记为请求人。
 
-启用 `dataStation: true` 后，`museAccount` 远程方法 `dataBoards`、`dataPeriod`、`dataStock`、`dataRush`、`dataCollector` 为详情抽屉的数据页签提供数据站榜单、储备看板、立即转写和绿泡泡采集端状态，`dataWork` 为剧本页签的原作卡片读取单部作品的记录，`dataWorks` 为数据页签和 `data_station_search` 工具搜索数据站的全收录；它们用同一个账号令牌读取 `baseUrl` 源站上 `dataStationPath` 下的接口，不带 cookie 和 `Origin`。数据站以令牌对应的成员身份处理每个请求，所以立即转写记录的是该成员。看板的计数在数据站报告时包含北京时间当天零点后的成稿数；Bot 的转写活卡片读同一个看板。响应受 `dataMaxReplyBytes` 限制并逐项校验，回显令牌的响应会被拒绝，失败统一报告为固定的 `muse-data/<code>` 远程错误。同一设置还注册延迟加载的 `data_station_search` 工具：按剧名、作者、编号、简介和标签在单个或全部平台的全收录里搜索，每页 `dataSearchPageSize` 部，最近采到的在前，返回每部作品的数据站编号、集数或字数、平台指标、最近所在榜单和简介前 300 字；失败返回固定代码和处理提示。
+启用 `dataStation: true` 后，`museAccount` 远程方法 `dataBoards`、`dataPeriod`、`dataStock`、`dataRush`、`dataCollector` 为详情抽屉的数据页签提供数据站榜单、储备看板、立即转写和绿泡泡采集端状态，`dataWork` 为剧本页签的原作卡片读取单部作品的记录，`dataWorks` 为数据页签和 `data_station_search` 工具搜索数据站的全收录；它们用同一个账号令牌读取 `baseUrl` 源站上 `dataStationPath` 下的接口，不带 cookie 和 `Origin`。数据站以令牌对应的成员身份处理每个请求，所以立即转写记录的是该成员。看板的计数在数据站报告时包含北京时间当天零点后的成稿数；Bot 的转写活卡片读同一个看板。响应受 `dataMaxReplyBytes` 限制并逐项校验，回显令牌的响应会被拒绝，失败统一报告为固定的 `muse-data/<code>` 远程错误。同一设置还注册延迟加载的 `data_station_search` 工具：按剧名、作者、编号、简介和标签在单个或全部平台的全收录里搜索，每页 `dataSearchPageSize` 部，最近采到的在前，返回每部作品的数据站编号、集数或字数、平台指标、最近所在榜单和简介前 300 字；失败返回固定代码和处理提示。同一设置还注册延迟加载的 `data_station_novel` 工具：给出番茄或七猫的数据站编号，它把数据站最新的已校验原小说 TXT 存进会话工作区的 `原著/<书名>/<书名>.txt`，存之前按数据站公布的大小和 SHA-256 核对下载的字节。数据站没有版本或 `refresh` 为 true 时，它以成员身份让数据站开始下载，最多跟 30 秒，没下完就报告已下章数，由模型再调用一次。它从不覆盖文件：同样的正文直接沿用，同一本书的另一份正文换带编号的文件名。路径上的文件夹是符号链接时拒绝。存好后和数据站网页一样把这一版放进成员的原小说书架。TXT 旁边写一份 `目录.json`：书名、作者、数据站编号，以及每章的章号、标题、字数和在 TXT 里的起止行号。有数据站给的章节标题时按标题精确定位；没有时用前后都是空行的「第十二章」这类标题行，找不全已发布的章数就不写目录。正文从不进入工具结果。
 
 启用 `adminConsole` 后，`museAccount` 远程方法 `adminSystems`、`adminPeople`、`adminUsage`、`adminRecords` 从 `adminConsolePath` 的公司管理台读取公司服务、账号、用量和模型请求元数据。用量里对话只计 token、不算钱，付费的图片和视频生成按分计。请求把当前 Muse 会话令牌放在 `X-Muse-Account-Token` 中；该账号是否为管理员由账号网关判定，其他账号得到 `muse-admin/administrator-required`。这些方法不做任何修改，也不返回提示词、结果或凭据。
 
@@ -238,13 +242,13 @@ Host 自己报不出来的退出，例如系统因内存把它结束、收到信
 | `douyinMaxWaitSeconds` | 60 | `wait_seconds` 上限，范围 0–600。 |
 | `douyinPollIntervalMs` | 5,000 | 等待期间两次记录查询的间隔，范围 1,000–60,000 毫秒。 |
 | `douyinListLimit` | 300 | 一次查询请求的记录数，范围 1–500；数据站单页最多 500 条。 |
-| `dataStation` | `false` | 提供数据页签的数据站远程方法并注册 `data_station_search` 和 `data_station_requeue`（立即转写）；桌面默认启用。 |
+| `dataStation` | `false` | 提供数据页签的数据站远程方法并注册 `data_station_search`、`data_station_requeue`（立即转写）和 `data_station_novel`；桌面默认启用。 |
 | `dataStationPath` | `/data/api/muse-client/data` | 拼接到 `baseUrl` 源站的成员路由前缀，路径段规则与 `douyinStationPath` 相同。 |
 | `dataRequestTimeoutMs` | 20,000 | 一次数据站读取或立即转写及其完整响应的时限，范围 1,000–120,000 毫秒。 |
 | `dataMaxReplyBytes` | 8,388,608 | 一个榜单或储备看板完整 JSON 响应的上限，范围 1 KiB–32 MiB。 |
 | `dataSearchPageSize` | 10 | 一次 `data_station_search` 返回的作品数，范围 1–50。 |
 | `adminConsole` | `true` | 提供管理员的只读公司远程方法。 |
-| `consoleTools` | `false` | 提供 `muse_console_read` 和 `muse_console_change`：管理台的能力清单，以及要在卡片上由本人确认的两步改动；还有 `muse_script_hand_in`，本人在卡片上确认后把写好的剧本交进剧本库。 |
+| `consoleTools` | `false` | 提供 `muse_console_read` 和 `muse_console_change`：管理台的能力清单，以及要在卡片上由本人确认的两步改动；还有 `muse_script_hand_in`，把剧本交进剧本库（定稿或加一版要本人在卡片上确认，新剧本的初稿不弹卡）；以及 `muse_script_fetch`，把剧本库里一本剧本的某一版存进工作区。 |
 | `adminConsolePath` | `/console/api` | 拼接到 `baseUrl` 源站的管理台 JSON 路由前缀，路径段规则与 `douyinStationPath` 相同。 |
 | `adminRequestTimeoutMs` | 30,000 | 一次管理台读取及其完整响应的时限，范围 1,000–120,000 毫秒；也限制每次管理员修改请求。 |
 | `administrators` | `true` | 提供全权管理员的授予和收回，每次都用网关管理员口令确认。 |
@@ -332,7 +336,7 @@ Host 转写调用同时接受调用方取消信号与请求超时。取消会终
 
 #### What the model sees
 
-模型请求使用选定的账号提供方与模型。可选账号搜索通过原有 `web_search` 工具返回校验过的来源。启用 `douyinDownloadTool` 时，延迟加载的 [`douyin_download`](../../../docs/tool-catalog.zh.md#deepseek-aidsh-muse-account) schema 以中文描述数据站抖音下载；结果包含作品状态、公开存储地址和固定失败代码。启用 `dataStation` 时，延迟加载的 `data_station_search` schema 以中文描述全收录搜索；一页结果是最多 `dataSearchPageSize` 部作品的紧凑 JSON。本包不提供账号状态或知识库工具 schema。密码和 cookie 不进入工具参数及结果。模型图片预算超出时，已组合的图片卸载执行器会记录最早图片的占位文字；模型仍可重新读取原附件。启用 `connectors` 时，延迟加载的 `drama_spend_query`、`drama_script_search` 和 `drama_script_download` 用中文描述剧目消耗查询和剧壳剧本的搜索与下载，写明渠道和受众；结果是紧凑 JSON，`notes` 里写明时间段、取数时间、盘中和没读到的日子以及下一步，从不包含连接器 token 或签名链接。延迟加载的 `drama_shell_upload` 用中文描述剧壳上传；结果列出计划，或剧壳编号、传了、跳过和没传上的文件以及下一步，从不包含签名地址。
+模型请求使用选定的账号提供方与模型。可选账号搜索通过原有 `web_search` 工具返回校验过的来源。启用 `douyinDownloadTool` 时，延迟加载的 [`douyin_download`](../../../docs/tool-catalog.zh.md#deepseek-aidsh-muse-account) schema 以中文描述数据站抖音下载；结果包含作品状态、公开存储地址和固定失败代码。启用 `dataStation` 时，延迟加载的 `data_station_search` schema 以中文描述全收录搜索；一页结果是最多 `dataSearchPageSize` 部作品的紧凑 JSON。延迟加载的 `data_station_novel` schema 以中文描述取原小说；结果是工作区路径、章数和字数、范围、来源地址和下一步，从不包含正文。本包不提供账号状态或知识库工具 schema。密码和 cookie 不进入工具参数及结果。模型图片预算超出时，已组合的图片卸载执行器会记录最早图片的占位文字；模型仍可重新读取原附件。启用 `connectors` 时，延迟加载的 `drama_spend_query`、`drama_script_search` 和 `drama_script_download` 用中文描述剧目消耗查询和剧壳剧本的搜索与下载，写明渠道和受众；结果是紧凑 JSON，`notes` 里写明时间段、取数时间、盘中和没读到的日子以及下一步，从不包含连接器 token 或签名链接。延迟加载的 `drama_shell_upload` 用中文描述剧壳上传；结果列出计划，或剧壳编号、传了、跳过和没传上的文件以及下一步，从不包含签名地址。
 
 #### Token effect
 

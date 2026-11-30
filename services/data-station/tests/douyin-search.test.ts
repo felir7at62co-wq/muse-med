@@ -130,7 +130,7 @@ describe('Douyin search budget', () => {
     clock = HOUR;
     await budget.read('search/posts', {});
     await expect(budget.read('search/posts', {})).rejects.toMatchObject({ code: 'SEARCH_BUDGET', message: expect.stringContaining('每天 3 次') });
-    expect(budget.state()).toEqual({ perHour: 2, perDay: 3, stopped: false, lastHour: 1, lastDay: 3 });
+    expect(budget.state()).toMatchObject({ perHour: 2, perDay: 3, topicPerDay: 150, stopped: false, lastHour: 1, lastDay: 3, topicLastDay: 1 });
     clock = 24 * HOUR;
     await budget.read('search/posts', {});
     expect(reads).toEqual(['search/posts', 'search/users', 'video', 'hashtag', 'search/posts', 'search/posts']);
@@ -139,8 +139,8 @@ describe('Douyin search budget', () => {
   it('lets the administrator change limits and stop searches, saves the settings and restores them after a restart', async () => {
     const saved: unknown[] = [];
     const budget = new DouyinSearchBudget({ read: async () => ({}) }, { perHour: 6, perDay: 100, save: async settings => { saved.push(settings); } });
-    expect(await budget.configure({ perHour: 3, perDay: 30 })).toEqual({ perHour: 3, perDay: 30, stopped: false, lastHour: 0, lastDay: 0 });
-    expect(saved.at(-1)).toEqual({ perHour: 3, perDay: 30, stopped: false });
+    expect(await budget.configure({ perHour: 3, perDay: 30 })).toEqual({ perHour: 3, perDay: 30, topicPerDay: 150, stopped: false, lastHour: 0, lastDay: 0, topicLastDay: 0, accounts: [] });
+    expect(saved.at(-1)).toEqual({ perHour: 3, perDay: 30, topicPerDay: 150, stopped: false });
     await budget.configure({ stopped: true });
     await expect(budget.read('search/users', {})).rejects.toMatchObject({ status: 503, code: 'SEARCH_STOPPED' });
     await expect(budget.read('video', {})).resolves.toEqual({});
@@ -148,7 +148,7 @@ describe('Douyin search budget', () => {
     expect(budget.state().perHour).toBe(3);
     const restarted = new DouyinSearchBudget({ read: async () => ({}) }, { perHour: 6, perDay: 100 });
     restarted.restore(saved.at(-1) as Parameters<DouyinSearchBudget['restore']>[0]);
-    expect(restarted.state()).toEqual({ perHour: 3, perDay: 30, stopped: true, lastHour: 0, lastDay: 0 });
+    expect(restarted.state()).toEqual({ perHour: 3, perDay: 30, topicPerDay: 150, stopped: true, lastHour: 0, lastDay: 0, topicLastDay: 0, accounts: [] });
     // Settings saved before the managed account still restore; their pause is now kept with the account.
     restarted.restore({ perHour: 6, perDay: 100, stopped: false, pausedUntil: '2026-11-16T08:00:00.000Z', lastRiskAt: null } as Parameters<DouyinSearchBudget['restore']>[0]);
     await expect(restarted.read('search/posts', {})).resolves.toEqual({});
@@ -167,9 +167,9 @@ describe('Douyin search budget', () => {
         { method, headers: { 'test-user': user, 'content-type': 'application/json', origin: 'http://127.0.0.1:4317' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       expect((await call('member')).status).toBe(403);
       expect((await call('member', 'PUT', { stopped: true })).status).toBe(403);
-      expect(await (await call('admin')).json()).toEqual({ perHour: 6, perDay: 100, stopped: false, lastHour: 0, lastDay: 0 });
+      expect(await (await call('admin')).json()).toEqual({ perHour: 6, perDay: 100, topicPerDay: 150, stopped: false, lastHour: 0, lastDay: 0, topicLastDay: 0, accounts: [] });
       expect(await (await call('admin', 'PUT', { stopped: true, perHour: 4, perDay: 40 })).json()).toMatchObject({ perHour: 4, perDay: 40, stopped: true });
-      expect(await repository.douyinSearchSettings()).toEqual({ perHour: 4, perDay: 40, stopped: true });
+      expect(await repository.douyinSearchSettings()).toEqual({ perHour: 4, perDay: 40, topicPerDay: 150, stopped: true });
       expect((await call('admin', 'PUT', { perDay: 2 })).status).toBe(400);
       expect((await call('admin', 'PUT', { resume: true })).status).toBe(400);
       expect((await call('admin', 'PUT', { surprise: 1 })).status).toBe(400);
@@ -182,7 +182,9 @@ describe('Douyin search budget', () => {
   it('refuses invalid limits and reads them from configuration', () => {
     expect(() => new DouyinSearchBudget({ read: async () => ({}) }, { perHour: 0, perDay: 1 })).toThrow('Invalid');
     expect(() => new DouyinSearchBudget({ read: async () => ({}) }, { perHour: 5, perDay: 4 })).toThrow('Invalid');
-    expect(resolveConfig({}).douyinSearchBudget).toEqual({ perHour: 6, perDay: 100 });
+    expect(() => new DouyinSearchBudget({ read: async () => ({}) }, { perHour: 5, perDay: 5, topicPerDay: 0 })).toThrow('Invalid');
+    expect(resolveConfig({}).douyinSearchBudget).toEqual({ perHour: 6, perDay: 100, topicPerDay: 150 });
+    expect(resolveConfig({ MUSE_DATA_DOUYIN_TOPIC_PER_DAY: '300' }).douyinSearchBudget).toMatchObject({ topicPerDay: 300 });
     expect(resolveConfig({}).douyinIdentityPauseMs).toBe(6 * HOUR);
     expect(resolveConfig({ MUSE_DATA_DOUYIN_SEARCH_PER_HOUR: '20', MUSE_DATA_DOUYIN_SEARCH_PER_DAY: '200', MUSE_DATA_DOUYIN_SEARCH_PAUSE_MINUTES: '30' }))
       .toMatchObject({ douyinSearchBudget: { perHour: 20, perDay: 200 }, douyinIdentityPauseMs: 30 * 60_000 });

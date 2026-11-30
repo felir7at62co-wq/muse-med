@@ -46,7 +46,7 @@ it('does not assign one missed spoken word to two nearby shifted subtitle phrase
 })
 
 async function fixture(words: Word[] = [{ text: '做', start: 6.670, end: 6.910 }, { text: '饭', start: 6.910, end: 7.150 }]) {
-  const project = await mkdtemp(join(tmpdir(), 'muse-speech-coverage-'))
+  const project = await realpath(await mkdtemp(join(tmpdir(), 'muse-speech-coverage-')))
   onTestFinished(() => rm(project, { recursive: true, force: true }))
   const source = join(project, 'part4.mp4'), subtitleSrt = join(project, 'final.srt')
   const transcriptsPath = join(project, 'receipts.json')
@@ -124,6 +124,18 @@ it('retains one-character tail sounds and utterances outside the script as ASR c
   const f = await fixture([{ text: '做饭', start: 6.670, end: 7.150 }, { text: '啦', start: 7.2, end: 7.3 }, { text: '哼', start: 8, end: 8.2 }])
   const report = await reviewSpeechCoverage(f.input)
   expect(report.findings.map(item => item.text)).toEqual(['啦', '哼'])
+})
+
+it('reports an independently anchored late word even if the same cue has text disagreements', async () => {
+  const f = await fixture([
+    { text: '完', start: 6, end: 6.5 }, { text: '成', start: 6.5, end: 6.8 }, { text: '了', start: 6.8, end: 7.1 },
+  ])
+  await f.setCues([cue('达成了', 39.184, 40.000)])
+  const report = await reviewSpeechCoverage(f.input)
+  expect(report.findings).toContainEqual(expect.objectContaining({ kind: 'subtitle_without_recognition', text: '达' }))
+  expect(report.findings).toContainEqual(expect.objectContaining({ kind: 'timing_mismatch', text: '了',
+    start_seconds: 40, end_seconds: 40.284, cue_indexes: [1] }))
+  expect(report.listening_verified).toBe(false)
 })
 
 it('does not use a later repeated word to cover a subtitle in another time window', async () => {

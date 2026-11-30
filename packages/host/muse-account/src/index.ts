@@ -32,6 +32,7 @@ import { MuseAdminConsoleClient } from './admin-console.ts'
 import { MuseConsoleClient } from './console.ts'
 import { mountMuseConsoleTools } from './console-tools.ts'
 import { mountMuseReleaseStore } from './release-store.ts'
+import { mountMuseScriptFetch } from './script-fetch.ts'
 import { mountMuseScriptHandIn } from './script-hand-in.ts'
 import { MuseGenerationRecordsClient } from './generation-records.ts'
 import { MuseAdministratorsClient } from './administrators.ts'
@@ -40,6 +41,7 @@ import { EXIT_TRACE_FOLDER, FailureTraceConfig, mountFailureTrace } from './fail
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { mountMuseDouyinTools } from './douyin-tools.ts'
 import { mountMuseDataTools } from './data-tools.ts'
+import { mountMuseNovelTool, NOVEL_WAIT } from './novel-tools.ts'
 import { MuseNexusSpend } from './nexus.ts'
 import { readMuseSession } from './session.ts'
 import { MuseConnectorClient } from './connectors.ts'
@@ -223,7 +225,8 @@ export interface Config {
   readonly douyinListLimit: number
   /**
    * Offer the 数据 drawer tab's data-station reads and 立即转写, and register `data_station_search` over the station's whole
-   * collection and `data_station_requeue` for 立即转写, through the current private Muse login.
+   * collection, `data_station_requeue` for 立即转写 and `data_station_novel` for a fanqie or qimao book's original text, through
+   * the current private Muse login.
    */
   readonly dataStation: boolean
   /** Data-station member route prefix for desktop Muse, joined to the `baseUrl` origin. */
@@ -242,8 +245,9 @@ export interface Config {
   readonly adminRequestTimeoutMs: number
   /**
    * Offer `muse_console_read` and `muse_console_change`: the console's own ability list, and two-step changes that ask the
-   * person on a card; and `muse_script_hand_in`, which hands a finished script in to the script library after the person
-   * confirms it on a card. They carry the console's role rule, not a wider one.
+   * person on a card; `muse_script_hand_in`, which hands a script in to the script library (a final script or a new
+   * version after the person confirms it on a card, a new script's draft without one); and `muse_script_fetch`, which
+   * saves one version of a library script into the workspace. They carry the console's role rule, not a wider one.
    */
   readonly consoleTools: boolean
   /** Offer the list of the signed-in account's generation records from the company console's copy. */
@@ -516,7 +520,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         // The asset card serves its pictures and the person's choice of version through routes of the connection.
         if (config.assetCard) {
           scope.inject(['connection', 'sessionPersistence'], (cards) => {
-            mountMuseAssetCard(cards, generated.images, { pollMs: config.generationPollMs, followMs: config.assetCardFollowMs })
+            // With the console tools, each card change is shown on the web console's asset card page too.
+            const web = config.consoleTools ? new MuseConsoleClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
+              consolePath: config.adminConsolePath, requestTimeoutMs: config.adminRequestTimeoutMs }) : undefined
+            if (web !== undefined) cards.effect(() => () => { web.dispose() }, 'muse-account: stop asset card posts')
+            mountMuseAssetCard(cards, generated.images, { pollMs: config.generationPollMs, followMs: config.assetCardFollowMs,
+              ...(web === undefined ? {} : { publish: async (card) => { await web.putAssetCard(card) } }) })
           })
         }
       }).await()
@@ -605,6 +614,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       requestTimeoutMs: config.dataRequestTimeoutMs, maxReplyBytes: config.dataMaxReplyBytes })
     ctx.effect(() => () => { station.dispose() }, 'muse-account: stop data-station reads')
     mountMuseDataTools(ctx, station, { pageSize: config.dataSearchPageSize })
+    mountMuseNovelTool(ctx, station, NOVEL_WAIT)
     data = station
   }
   let admin: MuseAdminConsoleClient | undefined
@@ -620,6 +630,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ctx.effect(() => () => { console_.dispose() }, 'muse-account: stop console ability calls')
     mountMuseConsoleTools(ctx, console_)
     mountMuseScriptHandIn(ctx, console_)
+    mountMuseScriptFetch(ctx, console_)
     mountMuseReleaseStore(ctx, console_)
   }
   let generationRecords: MuseGenerationRecordsClient | undefined

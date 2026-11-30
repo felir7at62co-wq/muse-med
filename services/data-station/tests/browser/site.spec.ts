@@ -54,10 +54,11 @@ async function mockApi(page: Page, options: { role?: 'admin' | 'member'; downloa
   await servePage(page, { edit: options.editPage });
   let shelf: BookshelfItem[] = [];
   let intervalHours = 6;
-  let douyinSearch: DouyinSearchState = { perHour: 6, perDay: 100, stopped: false, lastHour: 2, lastDay: 40 };
+  let douyinSearch: DouyinSearchState = { perHour: 6, perDay: 100, topicPerDay: 150, stopped: false, lastHour: 2, lastDay: 40, topicLastDay: 12,
+    accounts: [{ account: 'identity-a', lastHour: 1, lastDay: 25, topicLastDay: 7 }, { account: 'identity-b', lastHour: 1, lastDay: 15, topicLastDay: 5 }] };
   const pausedUntil = '2026-11-13T12:00:00.000Z';
-  let pool: DouyinIdentityList = { manageable: true, pauseMinutes: 360, rotationPausedUntil: null,
-    identity: { id: 'identity-a', label: '小号 A', pausedUntil, login: 'live', lastCheckedAt: at, lastCheckNote: 'live', addedAt: at } };
+  let pool: DouyinIdentityList = { manageable: true, pauseMinutes: 360, rotationPausedUntil: null, maxIdentities: 10,
+    identities: [{ id: 'identity-a', label: '小号 A', pausedUntil, login: 'live', lastCheckedAt: at, lastCheckNote: 'live', addedAt: at }] };
   let shelfReads = 0;
   const role = options.role || 'admin';
   const requests: string[] = [];
@@ -77,7 +78,7 @@ async function mockApi(page: Page, options: { role?: 'admin' | 'member'; downloa
       if (role !== 'admin') return route.fulfill({ status: 403, body: '{"error":"只有管理员可以查看抖音搜索"}' });
       if (request.method() === 'PUT') {
         const change = JSON.parse(request.postData() || '{}');
-        douyinSearch = { ...douyinSearch, ...(change.perHour ? { perHour: change.perHour, perDay: change.perDay } : {}), ...(change.stopped === undefined ? {} : { stopped: change.stopped }) };
+        douyinSearch = { ...douyinSearch, ...(change.perHour ? { perHour: change.perHour, perDay: change.perDay, topicPerDay: change.topicPerDay } : {}), ...(change.stopped === undefined ? {} : { stopped: change.stopped }) };
       }
       return json(douyinSearch);
     }
@@ -86,22 +87,26 @@ async function mockApi(page: Page, options: { role?: 'admin' | 'member'; downloa
       // The pasted cookie must never come back: the fixture would fail a page that renders it.
       if (request.method() === 'POST') {
         const body = JSON.parse(request.postData() || '{}');
-        pool = { ...pool, identity: { id: 'identity-c', label: body.label ?? '抖音搜索小号', pausedUntil: null, login: 'unknown', lastCheckedAt: null, lastCheckNote: null, addedAt: at } };
+        pool = { ...pool, identities: [...pool.identities, { id: 'identity-c', label: body.label ?? '抖音搜索小号', pausedUntil: null, login: 'unknown', lastCheckedAt: null, lastCheckNote: null, addedAt: at }] };
         return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ...pool, added: { id: 'identity-c', expiresAt: null } }) });
-      }
-      if (request.method() === 'DELETE') {
-        const removed = pool.identity!.id;
-        pool = { ...pool, identity: null, rotationPausedUntil: pausedUntil };
-        return json({ ...pool, removed: { id: removed, dtk: 'deleted' } });
       }
       return json(pool);
     }
+    if (url.pathname.startsWith('/api/admin/douyin-identity/identity-') && request.method() === 'DELETE') {
+      const removed = decodeURIComponent(url.pathname.split('/').at(-1)!);
+      const identities = pool.identities.filter(identity => identity.id !== removed);
+      pool = { ...pool, identities, rotationPausedUntil: identities.length ? null : pausedUntil };
+      return json({ ...pool, removed: { id: removed, dtk: 'deleted' } });
+    }
     if (url.pathname === '/api/admin/douyin-identity/resume') {
-      pool = pool.identity === null ? { ...pool, rotationPausedUntil: null } : { ...pool, identity: { ...pool.identity, pausedUntil: null } };
+      const { id } = JSON.parse(request.postData() || '{}') as { id?: string };
+      pool = { ...pool, rotationPausedUntil: id ? pool.rotationPausedUntil : null,
+        identities: pool.identities.map(identity => !id || identity.id === id ? { ...identity, pausedUntil: null } : identity) };
       return json(pool);
     }
     if (url.pathname === '/api/admin/douyin-identity/check') {
-      pool = { ...pool, identity: { ...pool.identity!, login: 'live', lastCheckedAt: at, lastCheckNote: 'live' } };
+      const { id } = JSON.parse(request.postData() || '{}') as { id: string };
+      pool = { ...pool, identities: pool.identities.map(identity => identity.id === id ? { ...identity, login: 'live', lastCheckedAt: at, lastCheckNote: 'live' } : identity) };
       return json(pool);
     }
     if (url.pathname === '/api/hits/board') return json({ items: [] });
@@ -376,8 +381,11 @@ test('exports the current platform and board and exposes three independently sch
   await expect(search.getByTestId('douyin-search-state')).toHaveText('正常');
   await expect(search).toContainText('2 / 6 次');
   await expect(search).toContainText('40 / 100 次');
+  await expect(search).toContainText('12 / 150 次');
+  await expect(search.getByTestId('douyin-search-accounts')).toContainText('identity-b');
   await search.getByRole('spinbutton', { name: '每小时' }).fill('4');
-  await search.getByRole('spinbutton', { name: '每天' }).fill('60');
+  await search.getByRole('spinbutton', { name: '每天', exact: true }).fill('60');
+  await search.getByRole('spinbutton', { name: '话题每天' }).fill('120');
   await search.getByRole('button', { name: '保存上限' }).click();
   await expect(search).toContainText('2 / 4 次');
   await search.getByRole('button', { name: '暂停搜索' }).click();
@@ -406,15 +414,19 @@ test('exports the current platform and board and exposes three independently sch
   await accounts.getByRole('textbox', { name: /user-agent/ }).fill('Mozilla/5.0 (Macintosh) Chrome/157.0.0.0');
   await accounts.getByRole('textbox', { name: /备注/ }).fill('小号 C');
   await accounts.getByLabel('cookie', { exact: false }).fill('ttwid=1; sessionid=private-browser-cookie');
-  await accounts.getByRole('button', { name: '替换账号' }).click();
+  await accounts.getByRole('button', { name: '再登记一个号' }).click();
+  await expect(accounts.getByTestId('douyin-account-row')).toHaveCount(2);
   await expect(accounts).toContainText('小号 C');
   await expect(page.locator('body')).not.toContainText('private-browser-cookie');
   await accounts.getByRole('button', { name: '删除账号 小号 C' }).click();
   await accounts.getByRole('button', { name: '确认删除' }).click();
+  await expect(accounts.getByTestId('douyin-account-row')).toHaveCount(1);
+  await accounts.getByRole('button', { name: '删除账号 小号 A' }).click();
+  await accounts.getByRole('button', { name: '确认删除' }).click();
   await expect(accounts.getByTestId('douyin-account-none')).toBeVisible();
   await expect(accounts.getByTestId('douyin-rotation-paused')).toBeVisible();
   expect(requests).toContain('POST /api/admin/douyin-identity');
-  expect(requests).toContain('DELETE /api/admin/douyin-identity');
+  expect(requests).toContain('DELETE /api/admin/douyin-identity/identity-c');
   await accounts.screenshot({ path: 'artifacts/douyin-account-pool.png' });
 });
 

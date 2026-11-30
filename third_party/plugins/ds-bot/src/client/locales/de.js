@@ -1960,6 +1960,10 @@ export const DE = {
   "Exit full screen": "Vollbild beenden",
   "Card": "Karte",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
+  "In 剧变": "In 剧变 gespeichert",
+  "Saving to 剧变": "Wird in 剧变 gespeichert",
+  "Not saved to 剧变": "Nicht in 剧变 gespeichert",
+  "No 剧变 project": "Kein 剧变-Projekt",
   "Asset card": "Asset-Karte",
   "Characters": "Figuren",
   "Scenes": "Szenen",

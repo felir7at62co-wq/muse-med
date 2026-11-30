@@ -54,7 +54,8 @@ it.each([false, true])('refreshes legacy draft guidance in the same Agent; in-hi
     await ctx.loader.await()
     await send('继续生成剪映草稿。')
     const current = adapter.requests[1]!
-    expect(current.tools?.some(tool => tool.name === 'jianying_draft')).toBe(true)
+    expect(current.tools?.find(tool => tool.name === 'jianying_draft')?.description)
+      .toContain('rendered_output 填本次 resume=true 渲染返回的实际 MP4')
     expect(JSON.stringify(current.messages)).toContain(JSON.stringify(legacy).slice(1, -1))
     expect(systemText(current)).toContain('## 剪映草稿：当前原生入口')
     expect(systemText(current)).toContain('历史会话')
@@ -66,6 +67,8 @@ it.each([false, true])('refreshes legacy draft guidance in the same Agent; in-hi
     expect(systemText(current)).toContain('草稿里就不会有 BGM')
     expect(systemText(current)).toContain('配乐只管按集的这条路')
     expect(systemText(current)).toContain('按集导出而且用户要配乐时，先完成本集 BGM 再一起导入')
+    expect(systemText(current)).toContain('rendered_output 填为本次实际返回的 MP4 绝对路径')
+    expect(systemText(current)).toContain('项目内本集 02_剪映草稿')
     expect(systemText(current)).toContain('music_decision="none"')
     expect(systemText(current)).toContain('片尾音不算正文 BGM')
     expect(systemText(current)).toContain('不新增用户审批')

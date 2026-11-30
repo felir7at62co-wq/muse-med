@@ -1,4 +1,5 @@
 /** Data-station rankings, transcription stock and 立即转写, authorized by the signed-in Muse account. */
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { museGatewayOrigin } from './gateway.ts'
 import { readMuseSession } from './session.ts'
@@ -10,7 +11,7 @@ import type {
 /** Fixed failures; station response bodies and the account token are never retained. */
 export type MuseDataFailure =
   | 'sign-in-required' | 'team-access-required' | 'station-unavailable' | 'invalid-input' | 'invalid-response' | 'unconfirmed' | 'timeout' | 'unavailable'
-  | 'not-requeueable'
+  | 'not-requeueable' | 'not-found' | 'novel-not-offered' | 'novel-refused' | 'station-busy'
 
 /** Coded data-station failure. */
 export class MuseDataError extends Error {
@@ -81,6 +82,31 @@ const stock = z.object({
 })
 const rush = z.object({ workId, state: stage, lane: z.enum(['manual', 'new', 'backlog']) })
 const collector = z.object({ state: z.string().max(64), label, message: label })
+const NOVEL_WORK_ID = /^(?:fanqie|qimao):[0-9A-Za-z_-]{1,64}$/u
+const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/u)
+const instant = z.string().max(64)
+const novelArtifact = z.object({
+  id: z.uuid(), workId, platform: z.enum(['fanqie', 'qimao']), fileName: label, contentType: z.literal('text/plain'),
+  byteLength: count, sha256: sha256Hex, createdAt: instant, sourceUrl: label, directoryObservedAt: instant, chapterCount: count,
+  scope: z.enum(['complete-book', 'current-published-directory']),
+})
+const novelJob = z.object({
+  id: z.uuid(), workId, state: z.enum(['queued', 'running', 'ready', 'failed']), completedChapters: count, totalChapters: count,
+  createdAt: instant, updatedAt: instant, message: label, artifactId: z.uuid().nullable(),
+  errorCode: z.enum(['authorization_required', 'unavailable', 'invalid_source', 'storage_limit']).nullable(),
+})
+const novelState = z.object({ available: z.boolean(), job: novelJob.nullable(), artifact: novelArtifact.nullable() })
+const novelChapters = z.object({ chapters: z.array(z.object({ index: count, title: label, characters: count.nullish() })).max(20_000) })
+/** One immutable, verified original-novel version on the station; public metadata only. */
+export type MuseDataNovelArtifact = z.infer<typeof novelArtifact>
+/** One original-novel download job on the station. */
+export type MuseDataNovelJob = z.infer<typeof novelJob>
+/** A work's original-novel state: whether it can be fetched, its newest version and its latest job. */
+export type MuseDataNovelState = z.infer<typeof novelState>
+/** Largest original-novel file the station publishes (its `maxFileBytes` ceiling). */
+export const NOVEL_MAX_BYTES = 20 * 1024 * 1024
+/** The station's answer for a member route it does not open to desktop Muse. */
+const NOT_OFFERED = '接口不存在'
 
 function failure(code: number, write: boolean): MuseDataFailure {
   switch (code) {
@@ -176,12 +202,81 @@ export class MuseDataStationClient {
     return collector.parse(await this.exchange('/lvpaopao/status'))
   }
 
+  /**
+   * A fanqie or qimao work's original novel on the station: whether it can be fetched, its newest verified version, and the
+   * latest download job.
+   * @param id - Station work ID (`fanqie:<id>` or `qimao:<id>`).
+   * @returns The station's original-novel state.
+   */
+  async novel(id: string): Promise<MuseDataNovelState> {
+    if (!NOVEL_WORK_ID.test(id)) throw new MuseDataError('invalid-input')
+    return novelState.parse(await this.exchange(`/works/${encodeURIComponent(id)}/original`, undefined, true))
+  }
+
+  /**
+   * Ask the station to download a work's original novel as this member; a job already queued or running is reused.
+   * @param id - Station work ID (`fanqie:<id>` or `qimao:<id>`).
+   * @returns The state with the job the station queued.
+   */
+  async fetchNovel(id: string): Promise<MuseDataNovelState> {
+    if (!NOVEL_WORK_ID.test(id)) throw new MuseDataError('invalid-input')
+    return novelState.parse(await this.exchange(`/works/${encodeURIComponent(id)}/original/jobs`, '{}', true))
+  }
+
+  /**
+   * One original-novel download job.
+   * @param id - Job ID from the station.
+   * @returns The job's state and progress.
+   */
+  async novelJob(id: string): Promise<MuseDataNovelJob> {
+    if (!z.uuid().safeParse(id).success) throw new MuseDataError('invalid-input')
+    return novelJob.parse(await this.exchange(`/original-jobs/${encodeURIComponent(id)}`, undefined, true))
+  }
+
+  /**
+   * The text of one published original-novel version, checked against the size and SHA-256 the station published for it.
+   * @param artifact - The version, as the station's state names it.
+   * @returns The file's bytes, exactly as published.
+   */
+  async novelText(artifact: Pick<MuseDataNovelArtifact, 'id' | 'byteLength' | 'sha256'>): Promise<Uint8Array> {
+    if (artifact.byteLength > NOVEL_MAX_BYTES) throw new MuseDataError('invalid-response')
+    const { response } = await this.send(`/originals/${encodeURIComponent(artifact.id)}/download`, undefined, 'text/plain')
+    if (!response.ok || response.headers.get('content-type')?.split(';')[0]?.trim() !== 'text/plain') {
+      throw await this.refused(response, false, true)
+    }
+    const bytes = await this.readCapped(response, artifact.byteLength)
+    if (bytes.byteLength !== artifact.byteLength || createHash('sha256').update(bytes).digest('hex') !== artifact.sha256) {
+      throw new MuseDataError('invalid-response')
+    }
+    return bytes
+  }
+
+  /**
+   * The chapter titles of one published original-novel version, in order, from the station's verified manifest.
+   * @param artifactId - The version's ID.
+   * @returns One title per chapter.
+   */
+  async novelChapters(artifactId: string): Promise<string[]> {
+    if (!z.uuid().safeParse(artifactId).success) throw new MuseDataError('invalid-input')
+    const listed = novelChapters.parse(await this.exchange(`/originals/${encodeURIComponent(artifactId)}/chapters`, undefined, true))
+    return listed.chapters.map(chapter => chapter.title)
+  }
+
+  /**
+   * Put one verified original-novel version on this member's 原小说书架, as the station's page does after a download.
+   * @param artifactId - The version's ID.
+   */
+  async shelveNovel(artifactId: string): Promise<void> {
+    if (!z.uuid().safeParse(artifactId).success) throw new MuseDataError('invalid-input')
+    await this.exchange('/bookshelf/originals', JSON.stringify({ artifactId }), true)
+  }
+
   /** Abort requests still running. */
   dispose(): void {
     this.stop.abort()
   }
 
-  private async exchange(path: string, body?: string): Promise<unknown> {
+  private async send(path: string, body: string | undefined, accept: string): Promise<{ response: Response; token: string }> {
     let session
     try { session = await readMuseSession(this.options.sessionFile, this.origin) }
     catch (_error) { throw new MuseDataError('unavailable') }
@@ -189,20 +284,48 @@ export class MuseDataStationClient {
     const token = session.cookie.slice('__Host-muse='.length)
     const timeout = AbortSignal.timeout(this.options.requestTimeoutMs)
     const signal = AbortSignal.any([this.stop.signal, timeout])
-    let response: Response
     try {
       // Node fetch adds no Origin header; the station refuses account-token requests that carry one.
-      response = await (this.options.fetcher ?? fetch)(new URL(`${this.options.path}${path}`, this.origin), {
+      const response = await (this.options.fetcher ?? fetch)(new URL(`${this.options.path}${path}`, this.origin), {
         method: body === undefined ? 'GET' : 'POST', redirect: 'manual', signal,
-        headers: { 'x-muse-account-token': token, accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        headers: { 'x-muse-account-token': token, accept, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         ...(body === undefined ? {} : { body }),
       })
+      return { response, token }
     } catch (_error) {
       throw new MuseDataError(body !== undefined ? 'unconfirmed' : timeout.aborted ? 'timeout' : 'unavailable')
     }
-    if (!response.ok || response.headers.get('content-type')?.split(';')[0]?.trim() !== 'application/json') {
+  }
+
+  /**
+   * The failure a refused or mistyped reply stands for; its body is cancelled or read only for the station's short reason.
+   * @param response - The reply.
+   * @param write - Whether the request asked the station to do something.
+   * @param novel - Whether it was an original-novel route, whose 404, 422 and 429 answers carry their own meaning.
+   * @returns The coded failure.
+   */
+  private async refused(response: Response, write: boolean, novel: boolean): Promise<MuseDataError> {
+    if (response.ok) {
       await response.body?.cancel()
-      throw new MuseDataError(response.ok ? 'invalid-response' : failure(response.status, body !== undefined))
+      return new MuseDataError('invalid-response')
+    }
+    if (novel && response.status === 404) {
+      // The station answers both an unknown work and a route it keeps from desktop Muse with 404; only its reason tells them apart.
+      const reason = await this.readCapped(response, 4096).then((bytes) => {
+        try { return z.object({ error: z.string() }).parse(JSON.parse(new TextDecoder().decode(bytes))).error } catch (_error) { return '' }
+      }, () => '')
+      return new MuseDataError(reason === NOT_OFFERED ? 'novel-not-offered' : 'not-found')
+    }
+    await response.body?.cancel()
+    if (novel && response.status === 422) return new MuseDataError('novel-refused')
+    if (novel && response.status === 429) return new MuseDataError('station-busy')
+    return new MuseDataError(failure(response.status, write))
+  }
+
+  private async exchange(path: string, body?: string, novel = false): Promise<unknown> {
+    const { response, token } = await this.send(path, body, 'application/json')
+    if (!response.ok || response.headers.get('content-type')?.split(';')[0]?.trim() !== 'application/json') {
+      throw await this.refused(response, body !== undefined, novel)
     }
     const bytes = await this.readCapped(response)
     let text: string
@@ -215,7 +338,7 @@ export class MuseDataStationClient {
     return value
   }
 
-  private async readCapped(response: Response): Promise<Uint8Array> {
+  private async readCapped(response: Response, limit = this.options.maxReplyBytes): Promise<Uint8Array> {
     const reader = response.body?.getReader()
     if (reader === undefined) throw new MuseDataError('invalid-response')
     const parts: Uint8Array[] = []
@@ -224,7 +347,7 @@ export class MuseDataStationClient {
       const next = await reader.read()
       if (next.done) break
       total += next.value.byteLength
-      if (total > this.options.maxReplyBytes) {
+      if (total > limit) {
         await reader.cancel()
         throw new MuseDataError('invalid-response')
       }

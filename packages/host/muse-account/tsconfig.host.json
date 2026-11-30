@@ -45,6 +45,8 @@
     "src/administrators.ts",
     "src/data-station.ts",
     "src/data-tools.ts",
+    "src/novel-toc.ts",
+    "src/novel-tools.ts",
     "src/douyin-tools.ts",
     "src/generation.ts",
     "src/generation-types.ts",
@@ -59,6 +61,7 @@
     "src/shell-upload.ts",
     "src/console.ts",
     "src/console-tools.ts",
+    "src/script-fetch.ts",
     "src/script-hand-in.ts"
   ],
   "references": [

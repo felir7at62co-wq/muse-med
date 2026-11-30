@@ -297,8 +297,11 @@ export class NovelLibrary {
     await this.database.query('DELETE FROM novel_bookshelf WHERE user_id=$1 AND artifact_id=$2', [userId, artifactId]);
   }
 
-  /** Verifies both immutable manifest and TXT digest before returning any downloadable bytes. */
-  async read(id: string): Promise<{ artifact: NovelArtifact; bytes: Uint8Array } | null> {
+  /**
+   * Verifies both immutable manifest and TXT digest before returning any downloadable bytes.
+   * @returns The version, its TXT bytes and its verified chapter list: index, source title and the source's word count (null when the source gave none).
+   */
+  async read(id: string): Promise<{ artifact: NovelArtifact; bytes: Uint8Array; chapters: NovelChapterEntry[] } | null> {
     await this.initialize();
     if (!uuid.safeParse(id).success) return null;
     const row = (await this.database.query<{ payload: unknown; manifest_sha256: string }>('SELECT payload,manifest_sha256 FROM novel_artifacts WHERE id=$1', [id])).rows[0];
@@ -317,6 +320,9 @@ export class NovelLibrary {
       || manifest.chapters.some((chapter, index) => chapter.id !== manifest.directory.chapters[index]!.id
         || chapter.index !== index + 1 || chapter.fingerprint !== this.fingerprint(manifest.directory, manifest.directory.chapters[index]!))) throw new NovelFileError('原文清单与作品版本不一致');
     const bytes = await this.readBytes(`${id}.txt`, artifact.byteLength, artifact.sha256); this.text(bytes);
-    return { artifact, bytes };
+    return { artifact, bytes, chapters: manifest.directory.chapters.map(chapter => ({ index: chapter.index, title: chapter.title, characters: chapter.wordCount })) };
   }
 }
+
+/** One chapter of a verified original, in TXT order. */
+export interface NovelChapterEntry { index: number; title: string; characters: number | null }

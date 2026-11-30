@@ -19,7 +19,7 @@
 
 | 工具包 | 模型可见名称 | 依赖 | 写入／影响 | 随产品发布的别名 | 部署说明 |
 | --- | --- | --- | --- | --- | --- |
-| `@deepseek-ai/dsh-muse-account` | `data_station_requeue`, `data_station_search`, `douyin_download`, `drama_script_download`, `drama_script_search`, `drama_shell_upload`, `drama_spend_query`, `muse_feedback_download`, `muse_feedback_status`, `muse_feedback_submit` | `ctx.tools`、执行时已登录的 Muse 账号、douyin_download、data_station_search 与 data_station_requeue 所需的账号源站数据站、drama_spend_query、drama_script_search、drama_script_download 与 drama_shell_upload 所需的、在管理台网页上存好的连接器 token、drama_shell_upload 所需的主人确认卡 | `tool/call`、`tool/result`、向中心意见箱显式提交反馈、保存意见附件到工作目录、数据站上的抖音下载队列记录、以当前登录成员身份写入的数据站转写队列（立即转写）、drama_shell_upload 建的剧壳剧目和文件、上传文件夹里的 .剧壳上传.json 上传记录 | - | Muse 桌面端常驻提供反馈提交和本人回执查询。用户请求下载附件时可发现对应工具。下载沿用当前账号的意见箱权限，并需要可写的本地工作区。桌面端以延迟加载方式启用 douyin_download；它是唯一的抖音视频下载工具，在数据站排队下载，返回公开存储地址而非本地文件。启用 dataStation 时，data_station_search 和 data_station_requeue 同样延迟加载：前者搜索数据站的全收录，后者把红果短剧放回转写队列最前（立即转写），都以当前登录成员身份执行。启用 connectors 时，drama_spend_query、drama_script_search 和 drama_script_download 也延迟加载：它们通过网关读剧目投放消耗（消耗，nexus）和剧壳剧本库，网关带上每个人在管理台网页上存的 token 并记下每次调用；工具和结果里都没有 token。drama_shell_upload 在同一个开关下延迟加载：主人在确认卡上点一次后，用这个人自己的剧壳账号建剧（或往本组的一部剧里加文件），卡片写明是哪部剧、要传哪些文件和集号；文件直接传到剧壳的存储，按文件夹里的记录续传，不会建出第二部剧，从不删除。 |
+| `@deepseek-ai/dsh-muse-account` | `data_station_novel`, `data_station_requeue`, `data_station_search`, `douyin_download`, `drama_script_download`, `drama_script_search`, `drama_shell_upload`, `drama_spend_query`, `muse_feedback_download`, `muse_feedback_status`, `muse_feedback_submit` | `ctx.tools`、执行时已登录的 Muse 账号、douyin_download、data_station_search、data_station_requeue 与 data_station_novel 所需的账号源站数据站、drama_spend_query、drama_script_search、drama_script_download 与 drama_shell_upload 所需的、在管理台网页上存好的连接器 token、drama_shell_upload 所需的主人确认卡 | `tool/call`、`tool/result`、向中心意见箱显式提交反馈、保存意见附件到工作目录、数据站上的抖音下载队列记录、以当前登录成员身份写入的数据站转写队列（立即转写）、存进工作目录 原著/ 下的原小说 TXT、数据站的原文下载任务和原小说书架记录、drama_shell_upload 建的剧壳剧目和文件、上传文件夹里的 .剧壳上传.json 上传记录 | - | Muse 桌面端常驻提供反馈提交和本人回执查询。用户请求下载附件时可发现对应工具。下载沿用当前账号的意见箱权限，并需要可写的本地工作区。桌面端以延迟加载方式启用 douyin_download；它是唯一的抖音视频下载工具，在数据站排队下载，返回公开存储地址而非本地文件。启用 dataStation 时，data_station_search 和 data_station_requeue 同样延迟加载：前者搜索数据站的全收录，后者把红果短剧放回转写队列最前（立即转写），都以当前登录成员身份执行。data_station_novel 在同一个开关下延迟加载：把番茄或七猫小说经数据站校验过的原文存进工作目录，数据站没有时让它开始下载；结果里从不包含正文。启用 connectors 时，drama_spend_query、drama_script_search 和 drama_script_download 也延迟加载：它们通过网关读剧目投放消耗（消耗，nexus）和剧壳剧本库，网关带上每个人在管理台网页上存的 token 并记下每次调用；工具和结果里都没有 token。drama_shell_upload 在同一个开关下延迟加载：主人在确认卡上点一次后，用这个人自己的剧壳账号建剧（或往本组的一部剧里加文件），卡片写明是哪部剧、要传哪些文件和集号；文件直接传到剧壳的存储，按文件夹里的记录续传，不会建出第二部剧，从不删除。 |
 | `@deepseek-ai/dsh-plugin-manager` | `plugin_manager` | `ctx.tools`, `ctx.pluginManager`, `ctx.sandboxPolicy` | `tool/call`, `tool/result`, `user/message` | - | - |
 | `@deepseek-ai/dsh-plugin-market` | `plugin_market` | `ctx.tools`, `ctx.pluginMarket` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-mcp-resources` | `list_mcp_resource_templates`, `list_mcp_resources`, `read_mcp_resource` | `ctx.tools`, `ctx.mcpResources` | `tool/call`, `tool/result` | - | - |
@@ -76,6 +76,31 @@
 <a id="deepseek-aidsh-muse-account"></a>
 
 ## `@deepseek-ai/dsh-muse-account`
+
+### `data_station_novel`
+
+取原小说：把番茄或七猫小说的原文从数据站取下来，存进当前工作区的 原著/<书名>/<书名>.txt，使用当前登录的 Muse 账号。先用 data_station_search（platform 选 fanqie 或 qimao）找到书和它的 id。数据站已有校验过的版本就直接存；没有就让数据站开始下载，这一次调用会等一会儿，没下完就回下载进度，过两三分钟用同一个 id 再调用。存下的是整本一个 TXT，章节标题原样保留；旁边的 目录.json 写每章的标题、字数和在 TXT 里的起止行号，按行号读需要的章。返回路径、书名、作者、数据站编号、章数、字数、是完结整本还是连载到目前为止。正文不进上下文，要读用读文件的工具。有付费或锁定章节的书，来源可能不给，会说明原因。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "数据站编号，形如 fanqie:7276384138653862966 或 qimao:1234567。"
+    },
+    "refresh": {
+      "type": "boolean",
+      "description": "true 时让数据站重新从来源下载最新版（连载书更新了、或上次下载失败后重试）；默认用数据站已有的版本。"
+    }
+  },
+  "required": [
+    "id"
+  ]
+}
+```
+
+来源：[`packages/host/muse-account/src/novel-tools.ts`](../packages/host/muse-account/src/novel-tools.ts)
 
 ### `data_station_requeue`
 
@@ -435,7 +460,7 @@ Source: [`packages/host/muse-account/src/shell-upload.ts`](../packages/host/muse
 
 来源：[`packages/host/muse-account/src/feedback-tools.ts`](../packages/host/muse-account/src/feedback-tools.ts)
 
-Muse 桌面端常驻提供反馈提交和本人回执查询。用户请求下载附件时可发现对应工具。下载沿用当前账号的意见箱权限，并需要可写的本地工作区。桌面端以延迟加载方式启用 douyin_download；它是唯一的抖音视频下载工具，在数据站排队下载，返回公开存储地址而非本地文件。启用 dataStation 时，data_station_search 和 data_station_requeue 同样延迟加载：前者搜索数据站的全收录，后者把红果短剧放回转写队列最前（立即转写），都以当前登录成员身份执行。启用 connectors 时，drama_spend_query、drama_script_search 和 drama_script_download 也延迟加载：它们通过网关读剧目投放消耗（消耗，nexus）和剧壳剧本库，网关带上每个人在管理台网页上存的 token 并记下每次调用；工具和结果里都没有 token。drama_shell_upload 在同一个开关下延迟加载：主人在确认卡上点一次后，用这个人自己的剧壳账号建剧（或往本组的一部剧里加文件），卡片写明是哪部剧、要传哪些文件和集号；文件直接传到剧壳的存储，按文件夹里的记录续传，不会建出第二部剧，从不删除。
+Muse 桌面端常驻提供反馈提交和本人回执查询。用户请求下载附件时可发现对应工具。下载沿用当前账号的意见箱权限，并需要可写的本地工作区。桌面端以延迟加载方式启用 douyin_download；它是唯一的抖音视频下载工具，在数据站排队下载，返回公开存储地址而非本地文件。启用 dataStation 时，data_station_search 和 data_station_requeue 同样延迟加载：前者搜索数据站的全收录，后者把红果短剧放回转写队列最前（立即转写），都以当前登录成员身份执行。data_station_novel 在同一个开关下延迟加载：把番茄或七猫小说经数据站校验过的原文存进工作目录，数据站没有时让它开始下载；结果里从不包含正文。启用 connectors 时，drama_spend_query、drama_script_search 和 drama_script_download 也延迟加载：它们通过网关读剧目投放消耗（消耗，nexus）和剧壳剧本库，网关带上每个人在管理台网页上存的 token 并记下每次调用；工具和结果里都没有 token。drama_shell_upload 在同一个开关下延迟加载：主人在确认卡上点一次后，用这个人自己的剧壳账号建剧（或往本组的一部剧里加文件），卡片写明是哪部剧、要传哪些文件和集号；文件直接传到剧壳的存储，按文件夹里的记录续传，不会建出第二部剧，从不删除。
 
 <a id="deepseek-aidsh-plugin-manager"></a>
 
@@ -6364,7 +6389,7 @@ Source: [`packages/jubian/tool-jubian/src/index.ts`](../packages/jubian/tool-jub
   "properties": {
     "method": {
       "type": "string",
-      "description": "task=单个任务（含 cost 观测）；tasks=默认全部类型的项目任务分页（带查询范围、完整性与下一页）；sources=按 script_id 与 storyboard_id 只读查询已有成片来源，供下载、提取和复用；不生成；episode_downloads=按 script_id、episode_id 与本地 download_dir 只读逐集对账：每张卡的已核实来源对照 jubian_media download resume=true 留下的回执，给出已下载、缺下载、本地已变、无来源与待核，并列出未归属回执和名字对不上的文件；不按文件名计数；subtasks=分页对象 subtasks，按 subtasks.rows 展开合并任务，使用子结果 storyboard_id 归卡；无该字段时按原卡查 sources 核实归属；unresolved=只读本地账本，列出没有确定结果的写入（进程重启后先做这一步，按返回的 next 逐笔对账，不要换 key 重发）；image_generate=生成一张图片（计费）；image_generate_batch=校验后有界并发生成多张图片（逐项计费）；upscale=转高清（计费、异步）；retry=重试终止失败且未计费的任务。",
+      "description": "task=单个任务（含 cost 观测）；tasks=默认全部类型的项目任务分页（带查询范围、完整性与下一页）；带 parent_result_id 可跨页找该原片已有的转高清或去字幕任务；sources=按 script_id 与 storyboard_id 只读查询已有成片来源，供下载、提取和复用；不生成；episode_downloads=按 script_id、episode_id 与本地 download_dir 只读逐集对账：每张卡的已核实来源对照 jubian_media download resume=true 留下的回执，给出已下载、缺下载、本地已变、无来源与待核，并列出未归属回执和名字对不上的文件；不按文件名计数；subtasks=分页对象 subtasks，按 subtasks.rows 展开合并任务，使用子结果 storyboard_id 归卡；无该字段时按原卡查 sources 核实归属；unresolved=只读本地账本，列出没有确定结果的写入（进程重启后先做这一步，按返回的 next 逐笔对账，不要换 key 重发）；image_generate=生成一张图片（计费）；image_generate_batch=校验后有界并发生成多张图片（逐项计费）；upscale=转高清（计费、异步）；retry=重试终止失败且未计费的任务。",
       "enum": [
         "task",
         "tasks",
@@ -6401,6 +6426,10 @@ Source: [`packages/jubian/tool-jubian/src/index.ts`](../packages/jubian/tool-jub
     "task_type": {
       "type": "integer",
       "description": "仅 tasks 可选：按提供方正整数任务类型筛选，如 1=生成、10=去字幕、20=转高清；省略查询全部类型。"
+    },
+    "parent_result_id": {
+      "type": "integer",
+      "description": "仅 tasks 可选：原视频结果 ID。配合 task_type=20（转高清）或 10（去字幕），从第 1 页只读查找。"
     },
     "page_num": {
       "type": "number",

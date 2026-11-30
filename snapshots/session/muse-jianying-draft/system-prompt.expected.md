@@ -58,6 +58,8 @@ Verify your work by running the code or tests. Keep answers brief and factual.
 - **用户在剪辑卡片里剪过**（项目里有 exports/cut/epNN/cut.json，通常来自剪辑卡片的「导出剪映草稿」或一句「导出剪映草稿」）：传 cut_file，草稿按卡片里的剪辑出——片段的顺序、裁剪、音量、转场和字幕都以卡片的剪辑为准。这条路不读 editing/NN-timeline.json 的整集画面，也不收配乐：卡片没有配乐入口，草稿里就不会有 BGM。做完告诉用户草稿里没有配乐、要配乐得在剪映里自己加，不要假装配过。
 - **没有剪辑卡片**：按集导出时传 source、project、episodes 与 switches；episode_subtitles 字幕就绪后调 jianying_draft。单集 request_file 只用于人工字幕或旧请求。
 
+单集请求要让草稿默认播放与成片完全相同的混音时，先用 resume=true 正式渲染，再在请求中将 rendered_output 填为本次实际返回的 MP4 绝对路径。这时请求写 audio_mode="independent"，audio 用本次 drama_render prepare 返回的 render_preview.audio.master_path，videos、timeline、配乐和片尾复用实际成片的输入，subtitle_srt 取 render_preview.subtitle.path；drafts_dir 传项目内本集 02_剪映草稿 目录的绝对路径。原声、BGM 和片尾音仍分别保留供编辑。工具会核对同版成片与输入并回读保留的播放混音；仍须实机打开、播放和重开验收。
+
 原生工具失败时核查本次实际错误与当前打包资源，不静默退回旧脚本或另装依赖绕过。
 
 **配乐只管按集的这条路。** 按集导出而且用户要配乐时，先完成本集 BGM 再一起导入：重新读取 tweet-drama-background-render 的 references/story-bgm-selection.md，根据真实剧本、对白、剧情发展和采用画面用 bgm_match 选曲，drama_bgm 合成并核验纯音乐底轨，再调用 jianying_draft。生成纯音乐底轨不要求先渲染整集 MP4；保留视频原声。剧情不需换曲可沿用一首，相邻两集尽量不重复，源音乐至少衰减 10 dB，已衰减底轨导入增益不大于 1。回读实际 BGM 轨道、覆盖时间和音量，片尾音不算正文 BGM。旧 no_bgm 配置不是当前用户明确不要配乐；确实不加配乐时关闭 switches.music，单集请求写 music_decision="none" 和 decision_reason。缺配乐时保留候选并处理返回的提醒，不把草稿创建成功当作配乐完成，也不新增用户审批。

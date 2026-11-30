@@ -242,6 +242,21 @@ function cueProbes(project: string): StubHandler {
 }
 
 describe('drama_render subtitles', () => {
+
+  it('keeps source script text and reports equal-length recognition differences for listening', async () => {
+    const alignment = { shots: ALIGNMENT.shots.map(row => row.shot !== 1 ? row : {
+      ...row, script_text_differences: [{ line: 1, script: '第', recognized: '弟', start: 0.4, end: 0.6 }],
+    }) }
+    const { project, shots, plan, aligned, subtitle } = await cueProject(LINES, alignment)
+    const report = await runDramaRender({ method: 'subtitles', project, episode: 2, shots,
+      lines: plan, alignment: aligned, subtitleSrt: subtitle }, settingsWith(stubChannel([cueProbes(project)]).channel))
+
+    expect(report.ok).toBe(true)
+    expect(report.warnings).toContain('镜头 1 有 1 处转写与剧本文字不同。字幕保留剧本原文，请按对齐记录定位并核听实际发音。')
+    expect(report.not_checked).toContain('speech_alignment')
+    expect(await readFile(subtitle, 'utf8')).toContain('第一句')
+  })
+
   it('does not publish new cues as source-bound when alignment explicitly identifies another selected sound', async () => {
     const { project, shots, plan, aligned, subtitle } = await cueProject(LINES)
     const selectedAudio = join(project, 'media', 'p1-original.wav')

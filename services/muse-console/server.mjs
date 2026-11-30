@@ -32,7 +32,7 @@ import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,read
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
 import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource,dataViewer} from './sources.mjs';
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
-import {composeFeedback,fromMuse,maskedNote,FEEDBACK_REFUSALS} from './feedback-intake.mjs';
+import {composeFeedback,fromMuse,museSelfCheck,teamReflection,maskedNote,FEEDBACK_REFUSALS} from './feedback-intake.mjs';
 import {dataBoardBody,reserveBody,dataSettingsBody,topicsBody,stationDownBody} from './pages/data.mjs';
 import {accountsBody} from './pages/accounts.mjs';
 import {peopleSchema,overridesOf,withManagers,peopleLog} from './people.mjs';
@@ -40,13 +40,14 @@ import {createAlerts,alertBanner,ALERT_CSS} from './alerts.mjs';
 import {placementOf,tree,ROLE_ORDER} from './placement.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
  createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptTags,undoScriptTag,mayRegroup,regroupPeople,undoPeopleChange} from './actions.mjs';
+import {loadSegments} from './segments.mjs';
 import {candidatesSchema,candidatesOf,takeCandidate,collectCandidates,candidatesDue} from './candidates.mjs';
-import {originsSchema,tagsOf as scriptTagsOf,choicesOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,TAG_KINDS,CHOICE_KINDS} from './script-origins.mjs';
+import {originsSchema,tagsOf as scriptTagsOf,choicesOf,segmentOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,TAG_KINDS,CHOICE_KINDS,SEGMENT_KIND} from './script-origins.mjs';
 import {createConnectorSource,CONNECTORS} from './connectors.mjs';
 import {connectorsBody,callsBody} from './pages/connectors.mjs';
 import {computersBody} from './pages/computers.mjs';
 import {listProjects,projectDetail,assetPreviews} from './projects.mjs';
-import {projectsBody,projectBody,assetsBody,projectAssetsBody,charactersBody} from './pages/projects.mjs';
+import {projectsBody,projectBody,assetsBody,projectAssetsBody,charactersBody,projectHref} from './pages/projects.mjs';
 import {jubianConnected,jubianCopiedAt,jubianPeople,jubianProjects,jubianProject} from './jubian.mjs';
 import {jubianProjectsBody,jubianProjectBody,projectTabs} from './pages/jubian.mjs';
 import {createCharacterSource,CHARACTER_PREFIXES} from './characters.mjs';
@@ -59,6 +60,8 @@ import {createDownloadSource} from './download.mjs';
 import {createLiveBus,createWatcher,openStream,regionsOf,createFragmentCache,TOPICS} from './live.mjs';
 import {releasesSchema} from './releases.mjs';
 import {releasesBody,RELEASES_CSS} from './pages/releases.mjs';
+import {assetCardsSchema,assetCardsOf} from './asset-cards.mjs';
+import {assetCardsBody} from './pages/asset-cards.mjs';
 
 const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
@@ -67,11 +70,12 @@ const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS+FILTER_CSS+RELE
 const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
 // The script page's reader: the episode list follows the text (no other page needs a script).
 const READER_EPISODES=400,READER_CHARS=3_000_000;
-const READER=readFileSync(new URL('./assets/reader.js',import.meta.url)),COMPOSER=readFileSync(new URL('./assets/feedback.js',import.meta.url));
+const READER=readFileSync(new URL('./assets/reader.js',import.meta.url)),COMPOSER=readFileSync(new URL('./assets/feedback.js',import.meta.url)),FOLDS=readFileSync(new URL('./assets/accounts.js',import.meta.url));
 // Live updates (live.mjs): the page script, addressed by its content hash so a release never runs an old copy.
 const LIVE=readFileSync(new URL('./assets/live.js',import.meta.url)),LIVE_VERSION=createHash('sha256').update(LIVE).digest('hex').slice(0,10);
 // The download page is its own document: it runs the page's scripts, still from this site only, and stays out of search.
-const DOWNLOAD_HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+// The page's promotional videos play from the public object store, the one origin it may load media from.
+const DOWNLOAD_HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src https://muse.tos-cn-beijing.volces.com; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-robots-tag':'noindex, nofollow','cache-control':'no-store'};
 const DOWNLOAD_TYPES={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.woff2':'font/woff2','.json':'application/json; charset=utf-8'};
 /**
@@ -89,7 +93,7 @@ const downloadFile=(root,requested)=>{
 };
 const status=(code,http)=>Object.assign(Error(code),{status:http});
 /** Schemas of the state database. */
-export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema];
+export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema,assetCardsSchema];
 
 /**
  * Who is asking and what they may see.
@@ -145,11 +149,11 @@ function navOf(ctx){
 
 /**
  * Create the request handler.
- * @param {{config:object,prices:object,gateway:{viewer:Function},records:()=>import('node:sqlite').DatabaseSync,state:import('node:sqlite').DatabaseSync,org:object,secret:Buffer,sources?:object,library?:object|null,door?:object|null,now?:()=>number,live?:ReturnType<typeof createLiveBus>,stream?:object}} deps Configuration, stores and data sources; `live` is the bus the push streams listen to (main() feeds it from `createWatcher`), `stream` passes heartbeat, lifetime and timer seams to `openStream`.
+ * @param {{config:object,prices:object,gateway:{viewer:Function},records:()=>import('node:sqlite').DatabaseSync,state:import('node:sqlite').DatabaseSync,org:object,secret:Buffer,sources?:object,library?:object|null,door?:object|null,now?:()=>number,live?:ReturnType<typeof createLiveBus>,stream?:object,segments?:ReturnType<typeof loadSegments>}} deps Configuration, stores and data sources; `live` is the bus the push streams listen to (main() feeds it from `createWatcher`), `stream` passes heartbeat, lifetime and timer seams to `openStream`, `segments` the 受众分组 (default the configured or bundled file).
  * @returns {(req:import('node:http').IncomingMessage,res:import('node:http').ServerResponse)=>Promise<void>} Handler.
  */
-export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,now=Date.now,download=createDownloadSource(),live=createLiveBus(),stream={}}){
- const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live};
+export function createConsole({config,prices,gateway,records,state,org,secret,sources={},library=null,door=null,now=Date.now,download=createDownloadSource(),live=createLiveBus(),stream={},segments=loadSegments(config.segmentsFile??undefined)}){
+ const deps={config,prices,gateway,records,state,org,secret,sources,library,door,now,download,live,segments};
  const base=config.basePath;
  // The line at the top when something stops work: the viewer's broken connectors, and unpaid model lines for managers.
  const alerts=createAlerts({connectors:sources.connectors??null,records,now});
@@ -235,7 +239,24 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const weekStart=ms=>{const day=new Date(ms+8*3_600_000);const back=(day.getUTCDay()+6)%7;return Date.UTC(day.getUTCFullYear(),day.getUTCMonth(),day.getUTCDate()-back)-8*3_600_000;};
   const weeks=[];for(let index=5;index>=0;index--){const start=weekStart(ctx.now)-index*7*86_400_000;weeks.push({start,label:new Date(start+8*3_600_000).toISOString().slice(5,10).replace('-','/'),bug:0,suggestion:0});}
   for(const item of items){const at=Date.parse(item.createdAt),week=weeks.find(entry=>at>=entry.start&&at<entry.start+7*86_400_000);if(week&&(item.category==='bug'||item.category==='suggestion'))week[item.category]++;}
-  const mark=item=>item&&{...item,muse:fromMuse(item),masked:maskedNote(item)!==null};
+  // Who wrote an entry, as a person reads it: the account directory's name and short 部门 · 组 for the entry's owner (by
+  // account id, else by the gateway username); the bare username only when the directory does not know the person.
+  const placement=placementOf(ctx),known=new Set(ctx.names.members.map(member=>member.id));
+  const byUsername=new Map(ctx.names.members.filter(member=>member.username).map(member=>[member.username,member.id]));
+  const accountOf=(id,username)=>known.has(id)?id:byUsername.get(username)??null;
+  const personOf=(account,fallback)=>{
+   if(!account)return {name:fallback||'—',place:'',title:''};
+   const at=placement.of(account);
+   return {name:ctx.names.nameOf(account),place:[at.department?.name,at.group?.name].filter(Boolean).join(' · '),title:ctx.names.departmentOf(account)};
+  };
+  const mark=item=>{
+   if(!item)return item;
+   const reflection=teamReflection(item),selfCheck=museSelfCheck(item),muse=reflection||selfCheck||fromMuse(item);
+   const person=personOf(accountOf(item.ownerId,item.username),item.username);
+   const name=reflection?'改编主编 自省':selfCheck?'Muse 自查':muse?`Muse（代${person.name}）`:person.name;
+   return {...item,muse,masked:maskedNote(item)!==null,who:{...person,name},
+    history:(item.history??[]).map(entry=>({...entry,byName:personOf(accountOf(null,entry.by),entry.by).name}))};
+  };
   return {filter,counts,items:shown.slice(0,60).map(mark),selected:mark(selected),weeks,logo:base+'/assets/muse-logo.png',draft:randomBytes(12).toString('hex'),
    attachmentHref:sources.feedback.attachmentPath,notice:FEEDBACK_REFUSALS[params.get('e')]??null};
  }
@@ -290,10 +311,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const people=ctx.names.members.map(member=>{
    const status=quotaStatus({account:member.id,owner,...month}),name=member.name||member.username||member.id,at=placement.of(member.id);
    return {account:member.id,name,username:member.username??'',role:at.role,jobTitle:at.jobTitle,manager:at.manager,department:at.department,group:at.group,
+    place:[at.department?.name,at.group?.name].filter(Boolean).join(' · '),
     quotaFen:status.quotaFen,usedFen:status.usedFen,kind:status.kind,disabled:!!member.disabled,fixed:member.id===owner};
   }).sort((a,b)=>ROLE_ORDER.indexOf(a.role)-ROLE_ORDER.indexOf(b.role)||a.name.localeCompare(b.name,'zh-CN'));
-  // 未分组 is anyone in no console group (a Feishu department shown in its place is not a group); the owner needs none.
-  const loose={nogroup:person=>!person.fixed&&!person.disabled&&!person.group?.key,nodept:person=>!person.fixed&&!person.disabled&&!person.department,
+  // 未分组 is anyone the page shows under 未分组: in no console group and no Feishu department below the 部门. The owner needs none.
+  const loose={nogroup:person=>!person.fixed&&!person.disabled&&!person.group,nodept:person=>!person.fixed&&!person.disabled&&!person.department,
    unset:person=>!person.disabled&&person.kind==='unset',disabled:person=>person.disabled};
   const counts={people:people.filter(person=>!person.disabled).length,leads:people.filter(person=>person.role==='lead').length,
    departments:new Set(people.map(person=>person.department?.id).filter(Boolean)).size,
@@ -412,7 +434,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
  const costWord=ctx=>manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费';
  // Pictures come from the storage host the gateway signs for, so these pages allow https images.
- const picturePage=(res,ctx,{active,title,body})=>send(res,200,layout({banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png'}),undefined,
+ const picturePage=(res,ctx,{active,title,body,live=false})=>send(res,200,layout({banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',...live?{script:base+'/assets/live.js?v='+LIVE_VERSION}:{}}),undefined,
   {'content-security-policy':HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:")});
 
  // ---- 额度 ----
@@ -485,7 +507,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // 选题数据包: built once a day by main()'s timer, or now by an administrator; one build at a time.
  let candidateBuild=null;
  function buildCandidatesNow(){
-  candidateBuild??=collectCandidates({state,records,data:sources.data??null,now:now()})
+  candidateBuild??=collectCandidates({state,records,data:sources.data??null,now:now(),segments})
    .then(result=>{console.log(JSON.stringify({level:'info',code:'candidates_built',day:result.day,rows:result.rows,gaps:result.gaps}));return result;})
    .finally(()=>{candidateBuild=null;});
   return candidateBuild;
@@ -505,7 +527,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const body=tasksBody({base,csrf:formToken(secret,ctx.viewer.session),state:st,rows,tags,groups:place.groups,members:place.members,nameOf:ctx.names.nameOf,today:todayOf(ctx.now),
    can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups,scripts:true},me:ctx.me.id,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
    quota:st.view==='people'?quotasForPeople(ctx,monthQuotas):new Map(),candidates:st.view==='candidates'?candidatesOf(state,{day:/^\d{4}-\d{2}-\d{2}$/.test(params.get('day')??'')?params.get('day'):undefined}):null,
-   mayBuild:manages(ctx.scope),building:candidateBuild!==null,costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form});
+   mayBuild:manages(ctx.scope),building:candidateBuild!==null,segments,costWord:manages(ctx.scope)?'花费':ctx.scope.role==='lead'?'本组花费':'我的花费',notice,form});
   send(res,code,layout({banner:bannerOf(ctx),active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
  }
  // Where a task form goes back to: a task table address of this console, else the table itself.
@@ -593,7 +615,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    read=(async()=>{
     const {board}=await sources.data.boards(dataViewer(ctx),{platform:due.platform});
     const found=board?await sources.data.work(dataViewer(ctx),{id:due.workId,board}):null;
-    applyStationWork(state,{id,work:found?.work??null,now:Date.now()});
+    applyStationWork(state,{id,work:found?.work??null,now:Date.now(),segments});
    })().catch(error=>{if(!['signin','forbidden'].includes(error?.code))console.warn(JSON.stringify({level:'warn',code:'station_work_failed',script:id,reason:String(error?.code??error?.message??'').slice(0,60)}));})
     .finally(()=>stationReads.delete(id));
    stationReads.set(id,read);
@@ -632,7 +654,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     canEdit,csrf:formToken(secret,ctx.viewer.session),edit:canEdit&&part.version===found.script.current_version?edit:null,draft,notice,
     claim:claimShown(ctx,claim),mayClaim:!claim&&!archived,archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
     mayWithdraw:found.script.status==='final'&&mayWithdrawFinal(ctx),confirm,
-    origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),choices:choicesOf(state,found.script.id),tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf})}));
+    origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),choices:choicesOf(state,found.script.id),segment:segmentOf(state,found.script.id),segments,tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf})}));
  }
 
  // Saving an episode edited on the web, or 定稿, by someone who may change the script.
@@ -687,7 +709,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(tagPath[2])undoScriptTag(ctx,{id,entry:Number(form.get('entry')),restore:tagPath[2]==='restore'});
     else{
      // One form holds the tag kinds and the choice kinds; each one whose box was sent is set, and only a changed one is logged.
-     const kinds=TAG_KINDS.filter(kind=>form.has('values_'+kind)),choices=CHOICE_KINDS.filter(kind=>form.has('choice_'+kind));
+     const kinds=TAG_KINDS.filter(kind=>form.has('values_'+kind)),choices=[...CHOICE_KINDS,SEGMENT_KIND].filter(kind=>form.has('choice_'+kind));
      if(!kinds.length&&!choices.length)throw status('invalid_kind',400);
      transaction(state,()=>{
       for(const kind of kinds)setScriptTags(ctx,{id,kind,values:String(form.get('values_'+kind)).split(/[,，、;；\n]/)});
@@ -695,7 +717,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      });
     }
    }catch(error){
-    const notice={superseded:'这条改动之后又改过了，不能撤回；要回到那时，用「恢复」。',invalid_tags:'标签每个最多 20 个字，不能带逗号。',too_many_tags:'一类最多 12 个标签。',invalid_choice:'上线平台或授权选的值不对，没有保存。'}[error?.message];
+    const notice={superseded:'这条改动之后又改过了，不能撤回；要回到那时，用「恢复」。',invalid_tags:'标签每个最多 20 个字，不能带逗号。',too_many_tags:'一类最多 12 个标签。',invalid_choice:'上线平台或授权选的值不对，没有保存。',invalid_segment:'受众分组选的值不对，没有保存。'}[error?.message];
     if(!notice||![400,409].includes(error?.status))throw error;
     const found=getScript(state,id);if(!found)throw status('not_found',404);
     scriptPage(res,ctx,found,{notice,code:error.status});return;
@@ -774,6 +796,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/assets/muse-logo.png'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'image/png','cache-control':'public, max-age=86400'});res.end(LOGO);return;}
    if(url.pathname===base+'/assets/reader.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(READER);return;}
    if(url.pathname===base+'/assets/feedback.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(COMPOSER);return;}
+   if(url.pathname===base+'/assets/accounts.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(FOLDS);return;}
    if(url.pathname===base+'/assets/live.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===LIVE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(LIVE);return;}
    if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:''}));return;}
    if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,deps,headers:HEADERS});return;}
@@ -881,6 +904,17 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const [thumbs,fulls]=await Promise.all([signed(ctx,[...pictures,...strips],'thumb'),signed(ctx,pictures,'full')]);
     picturePage(res,ctx,{active:'projects',title:project.name,body:projectBody({base,project,kind,thumbs,fulls,costWord:costWord(ctx),nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,showAll})});return;
    }
+   if(path==='/asset-card'){
+    // Each person's asset card of one drama, as their Muse last sent it; pictures are signed for this viewer.
+    const project=(params.get('p')??'').trim().slice(0,100);
+    if(!project)throw status('not_found',404);
+    const cards=assetCardsOf(state,{project,scope:ctx.scope});
+    const refs=cards.flatMap(card=>card.items.flatMap(item=>{const made=item.versions.filter(v=>v.state==='done'&&v.ref);const shown=made.find(v=>v.n===item.picked)??made.at(-1);return shown?[shown.ref]:[];}));
+    const [thumbs,fulls]=await Promise.all([signed(ctx,refs,'thumb'),signed(ctx,refs,'full')]);
+    const body=()=>assetCardsBody({base,project,cards,thumbs,fulls,nameOf:ctx.names.nameOf,projectHref:(name,view)=>projectHref(base,name,view)});
+    if(params.has('part')){answerParts(res,ctx,url,body);return;}
+    picturePage(res,ctx,{active:'assets',title:project+' · 资产卡',body:body(),live:true});return;
+   }
    if(path==='/assets'&&params.get('tab')==='refs'&&sources.characters){
     const collection=Object.hasOwn(CHARACTER_PREFIXES,params.get('c')??'')?params.get('c'):'ancient',size=24,from=/^\d{1,6}$/.test(params.get('from')??'')?Number(params.get('from')):0;
     // A store that cannot be read is one line in the tab; the rest of the page and the other tab keep working.
@@ -947,7 +981,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const sort=['heat','finished','chars'].includes(params.get('sort'))?params.get('sort'):'finished',q=(params.get('q')??'').slice(0,100);
     const claimed=params.get('claimed')==='me',filters=libraryFilters(params);
     const listing=listScripts(state,{status:filter&&!['mine','archived'].includes(filter)?filter:undefined,mine:filter==='mine'?ctx.me.id:undefined,archived:filter==='archived'?'only':undefined,claimed:claimed?ctx.me.id:undefined,q:q||undefined,sort,cursor:params.get('cursor')??undefined,...filters});
-    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,next:listing.next,claimed,nameOf:ctx.names.nameOf,claimOf:claim=>claimShown(ctx,claim),title:claimed?'我的剧本':'剧本库',filters,options:libraryOptions(state)})});return;
+    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,next:listing.next,claimed,nameOf:ctx.names.nameOf,claimOf:claim=>claimShown(ctx,claim),title:claimed?'我的剧本':'剧本库',filters,options:libraryOptions(state),segments})});return;
    }
    const scriptPath=/^\/scripts\/(\d{1,9})(?:\/(download|\d{1,4}))?$/.exec(path);
    if(scriptPath){
@@ -1002,7 +1036,9 @@ async function main(){
  const collector=door?createCollector({door,db:state}):null;
  // One bus for the process; the watcher looks for changes every 5 seconds, once for every open page together.
  const live=createLiveBus(),watcher=createWatcher({records,state,org,bus:live});
- const app=createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,door,live});
+ // 受众分组: a broken segments file stops the start, like any other misconfiguration.
+ const segments=loadSegments(config.segmentsFile??undefined);
+ const app=createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,door,live,segments});
  const server=createServer(app);
  // 选题数据包 at 08:30 Beijing, checked every 10 minutes; a failed build is tried again at the next check.
  const candidates=()=>{if(!candidatesDue(state,Date.now()))return;app.buildCandidates().catch(error=>console.error(JSON.stringify({level:'error',code:'candidates_failed',reason:String(error?.message??'').slice(0,60)})));};
@@ -1021,7 +1057,7 @@ async function main(){
   // Dramas nobody has held for 30 days leave the list (owner 11-29).
   try{archiveStale(state,{now:Date.now()});}catch(error){console.error(JSON.stringify({level:'error',code:'script_archive_failed',reason:String(error?.message??'').slice(0,60)}));}
   // Origins and 受众 of scripts the sync added, from their own rows and platform.
-  try{backfillOrigins(state,Date.now());guessAll(state,Date.now());}catch(error){console.error(JSON.stringify({level:'error',code:'tag_guess_failed',reason:String(error?.message??'').slice(0,60)}));}
+  try{backfillOrigins(state,Date.now());guessAll(state,Date.now(),segments);}catch(error){console.error(JSON.stringify({level:'error',code:'tag_guess_failed',reason:String(error?.message??'').slice(0,60)}));}
   // Spend of each script's original drama, from the copy of the gateway's per-drama table.
   try{refreshDramaSpend(state,records(),Date.now());}catch(error){console.error(JSON.stringify({level:'error',code:'spend_refresh_failed',reason:String(error?.message??'').slice(0,60)}));}
  };

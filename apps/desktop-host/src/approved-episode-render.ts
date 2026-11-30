@@ -150,6 +150,9 @@ export class ConfiguredEpisodeRenderer implements ApprovedEpisodeRenderer {
     const sessions = new Map<string, EpisodeSourceQaAuthority['binding']>()
     const review = await captureEpisodeSourceReview(input.projectDir, String(input.episode).padStart(2, '0'), input.timelinePath,
       resolveSettings(config), async (binding) => {
+        if (binding.localRepair !== undefined) {
+          throw new Error('SOURCE_LOCAL_CLIP_BACKGROUND_UNAVAILABLE: 局部裁切的审核和正式渲染需要同一 Muse 制作会话。请在执行 drama_repair_clip 的会话运行 drama_render render。')
+        }
         const factory = this.options.sourceAuthority
         if (factory === undefined) throw new Error('Strict source review requires the original native Session authority')
         const existing = held?.get(binding.sessionId)

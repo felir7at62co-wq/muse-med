@@ -1,7 +1,7 @@
 import type { PGlite } from '@electric-sql/pglite';
 import type { Work } from '../shared/types.ts';
 import type {
-  DouyinAccount, DouyinMix, DouyinPage, DouyinPost, DouyinSearchSettings, DouyinSearchState, HongguoMatch,
+  DouyinAccount, DouyinAccountUsage, DouyinMix, DouyinPage, DouyinPost, DouyinSearchSettings, DouyinSearchState, HongguoMatch,
 } from '../shared/douyin-search.ts';
 
 /** A refused or failed Douyin search, carrying the HTTP status and the member-facing reason. */
@@ -126,58 +126,92 @@ export class DtkReader {
 const HOUR = 3_600_000;
 const beijingTime = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 
-/** Limits shared by every Douyin search the station makes. */
+/** Per-account limits of the station's Douyin reads. */
 export interface DouyinSearchBudgetOptions {
-  /** Searches allowed in any rolling hour. */
+  /** Searches one account may start in any rolling hour. */
   perHour: number;
-  /** Searches allowed in any rolling 24 hours. */
+  /** Searches one account may start in any rolling 24 hours. */
   perDay: number;
+  /** Topic play-count reads one account may make in any rolling 24 hours; default 150. */
+  topicPerDay?: number;
   now?: () => number;
   /** Receives the settings after every change, so they survive a restart. */
   save?: (settings: DouyinSearchSettings) => Promise<void>;
 }
 
+/** The DTK path of one topic's counts; read once a day per candidate, apart from searches. */
+export const TOPIC_PATH = 'hashtag';
+const DEFAULT_TOPIC_PER_DAY = 150;
+/** The account a read names in its `identity` query parameter, or DTK's own pool. */
+export const ROTATION = 'rotation';
+
 /**
- * Wraps a DTK reader so `search/*` reads, from members and from hit selection alike, stay within an hourly and a daily
- * budget. A page answered from the station's cache never reaches this budget. Other reads pass through unchanged.
- * The administrator can change the limits and stop every search; those settings are passed to `save`.
- * The search counts live in memory and start over when the station restarts.
+ * Whether a DTK path is one the station paces: searches and topic reads. Downloads and series reads are not.
+ * @param path Path under `/api/v1/douyin/`.
+ * @returns The kind of read, or null for a path this budget passes through.
+ */
+export function pacedRead(path: string): 'search' | 'topic' | null {
+  return path.startsWith('search/') ? 'search' : path === TOPIC_PATH ? 'topic' : null;
+}
+
+/**
+ * Wraps a DTK reader so searches (`search/*`) and topic reads (`hashtag`), from members, hit selection and the daily
+ * topic read alike, stay within each account's limits: searches per hour and per day, topic reads per day. The account is
+ * the read's `identity` query parameter, or DTK's own pool when the read names none. A page answered from the station's
+ * cache never reaches this budget; other reads pass through unchanged. The administrator can change the limits and stop
+ * every paced read; those settings are passed to `save`. The counts live in memory and start over when the station restarts.
  */
 export class DouyinSearchBudget {
-  #starts: number[] = [];
+  #reads = new Map<string, { at: number; kind: 'search' | 'topic' }[]>();
   #stopped = false;
   #perHour: number;
   #perDay: number;
+  #topicPerDay: number;
   readonly #now: () => number;
 
   constructor(readonly reader: Pick<DtkReader, 'read'>, readonly options: DouyinSearchBudgetOptions) {
-    DouyinSearchBudget.#check(options.perHour, options.perDay);
+    const topicPerDay = options.topicPerDay ?? DEFAULT_TOPIC_PER_DAY;
+    DouyinSearchBudget.#check(options.perHour, options.perDay, topicPerDay);
     this.#perHour = options.perHour;
     this.#perDay = options.perDay;
+    this.#topicPerDay = topicPerDay;
     this.#now = options.now ?? Date.now;
   }
 
-  static #check(perHour: number, perDay: number): void {
-    if (!Number.isInteger(perHour) || perHour < 1 || perHour > 600 || !Number.isInteger(perDay) || perDay < perHour || perDay > 10_000) throw new Error('Invalid Douyin search budget');
+  static #check(perHour: number, perDay: number, topicPerDay: number): void {
+    if (!Number.isInteger(perHour) || perHour < 1 || perHour > 600 || !Number.isInteger(perDay) || perDay < perHour || perDay > 10_000
+      || !Number.isInteger(topicPerDay) || topicPerDay < 1 || topicPerDay > 10_000) throw new Error('Invalid Douyin search budget');
   }
 
-  /** Restores settings saved before a restart. */
-  restore(saved: DouyinSearchSettings): void {
-    DouyinSearchBudget.#check(saved.perHour, saved.perDay);
+  /** Restores settings saved before a restart; settings saved before topic reads were paced keep the default topic limit. */
+  restore(saved: Omit<DouyinSearchSettings, 'topicPerDay'> & { topicPerDay?: number }): void {
+    const topicPerDay = saved.topicPerDay ?? this.#topicPerDay;
+    DouyinSearchBudget.#check(saved.perHour, saved.perDay, topicPerDay);
     this.#perHour = saved.perHour;
     this.#perDay = saved.perDay;
+    this.#topicPerDay = topicPerDay;
     this.#stopped = saved.stopped;
   }
 
   #settings(): DouyinSearchSettings {
-    return { perHour: this.#perHour, perDay: this.#perDay, stopped: this.#stopped };
+    return { perHour: this.#perHour, perDay: this.#perDay, topicPerDay: this.#topicPerDay, stopped: this.#stopped };
   }
 
-  /** Current limits, the stop switch and the searches started in the last hour and day. */
+  #usage(account: string, now = this.#now()): DouyinAccountUsage {
+    const reads = (this.#reads.get(account) ?? []).filter(read => now - read.at < 24 * HOUR);
+    if (reads.length) this.#reads.set(account, reads); else this.#reads.delete(account);
+    const searches = reads.filter(read => read.kind === 'search');
+    return { account, lastHour: searches.filter(read => now - read.at < HOUR).length, lastDay: searches.length,
+      topicLastDay: reads.length - searches.length };
+  }
+
+  /** Current limits, the stop switch, and the searches and topic reads of the last hour and day, in total and per account. */
   state(): DouyinSearchState {
     const now = this.#now();
-    this.#starts = this.#starts.filter(at => now - at < 24 * HOUR);
-    return { ...this.#settings(), lastHour: this.#starts.filter(at => now - at < HOUR).length, lastDay: this.#starts.length };
+    const accounts = [...this.#reads.keys()].map(account => this.#usage(account, now)).filter(usage => usage.lastDay + usage.topicLastDay > 0)
+      .sort((a, b) => a.account.localeCompare(b.account));
+    const sum = (key: 'lastHour' | 'lastDay' | 'topicLastDay') => accounts.reduce((total, usage) => total + usage[key], 0);
+    return { ...this.#settings(), lastHour: sum('lastHour'), lastDay: sum('lastDay'), topicLastDay: sum('topicLastDay'), accounts };
   }
 
   /**
@@ -185,11 +219,12 @@ export class DouyinSearchBudget {
    * @param change New limits or the stop switch.
    * @throws When the limits are out of range; nothing changes then.
    */
-  async configure(change: { perHour?: number; perDay?: number; stopped?: boolean }): Promise<DouyinSearchState> {
-    const perHour = change.perHour ?? this.#perHour, perDay = change.perDay ?? this.#perDay;
-    DouyinSearchBudget.#check(perHour, perDay);
+  async configure(change: { perHour?: number; perDay?: number; topicPerDay?: number; stopped?: boolean }): Promise<DouyinSearchState> {
+    const perHour = change.perHour ?? this.#perHour, perDay = change.perDay ?? this.#perDay, topicPerDay = change.topicPerDay ?? this.#topicPerDay;
+    DouyinSearchBudget.#check(perHour, perDay, topicPerDay);
     this.#perHour = perHour;
     this.#perDay = perDay;
+    this.#topicPerDay = topicPerDay;
     if (change.stopped !== undefined) this.#stopped = change.stopped;
     await this.options.save?.(this.#settings());
     return this.state();
@@ -204,18 +239,36 @@ export class DouyinSearchBudget {
   }
 
   /**
-   * Reads one DTK endpoint; a search is refused before it reaches DTK while over budget or stopped.
+   * Why one account may not make one more read of this kind now, or null when it may.
+   * @param account The account's DTK identity id, or `rotation`.
+   * @param kind A search or a topic read.
+   * @returns The refusal: the stop switch, or the account's hourly or daily limit.
+   */
+  refusal(account: string, kind: 'search' | 'topic'): DouyinSearchError | null {
+    const stopped = this.stopRefusal();
+    if (stopped !== null) return stopped;
+    const { lastHour, lastDay, topicLastDay } = this.#usage(account);
+    if (kind === 'topic') {
+      return topicLastDay >= this.#topicPerDay ? new DouyinSearchError(`抖音话题读取已达每个号每天 ${this.#topicPerDay} 次的上限，请明天再试`, 429, 'SEARCH_BUDGET') : null;
+    }
+    if (lastHour >= this.#perHour) return new DouyinSearchError(`抖音搜索已达每个号每小时 ${this.#perHour} 次的上限，请稍后再试`, 429, 'SEARCH_BUDGET');
+    if (lastDay >= this.#perDay) return new DouyinSearchError(`抖音搜索已达每个号每天 ${this.#perDay} 次的上限，请明天再试`, 429, 'SEARCH_BUDGET');
+    return null;
+  }
+
+  /**
+   * Reads one DTK endpoint; a search or topic read is refused before it reaches DTK while its account is over a limit or
+   * every read is stopped.
    * @param path Path under `/api/v1/douyin/`.
-   * @param query Query parameters for that endpoint.
+   * @param query Query parameters for that endpoint; `identity` names the account the read is counted against.
    */
   async read(path: string, query: Record<string, string>): Promise<unknown> {
-    if (!path.startsWith('search/')) return this.reader.read(path, query);
-    const { lastHour, lastDay } = this.state();
-    const stopped = this.stopRefusal();
-    if (stopped !== null) throw stopped;
-    if (lastHour >= this.#perHour) throw new DouyinSearchError(`抖音搜索已达每小时 ${this.#perHour} 次的上限，请稍后再试`, 429, 'SEARCH_BUDGET');
-    if (lastDay >= this.#perDay) throw new DouyinSearchError(`抖音搜索已达每天 ${this.#perDay} 次的上限，请明天再试`, 429, 'SEARCH_BUDGET');
-    this.#starts.push(this.#now());
+    const kind = pacedRead(path);
+    if (kind === null) return this.reader.read(path, query);
+    const account = query.identity ?? ROTATION;
+    const refused = this.refusal(account, kind);
+    if (refused !== null) throw refused;
+    this.#reads.set(account, [...this.#reads.get(account) ?? [], { at: this.#now(), kind }]);
     return this.reader.read(path, query);
   }
 }

@@ -71,7 +71,11 @@ Source reads use `videoSourcePageSize` (100), `videoSourcePageLimit` (20), `vide
 
 `jubian_video episode_downloads` reconciles one episode against local downloads without writing anything: it reads every project card page, keeps the cards of the given remote `episode_id`, queries each card's sources as above, and scans an absolute `download_dir` (subfolders included, links not followed) for the receipts `jubian_media download resume=true` writes. A file belongs to a card only when its receipt's `source_sha256` equals the SHA-256 of one of that card's verified source URLs; names never associate or count files. Each card is `downloaded`, `changed` (only receipts whose file is gone or altered), `not_downloaded`, `no_source` (a complete query found none) or `unknown`; the result also lists receipts no card of the episode claims and files whose names differ from their card's, which stay associated by receipt. `episodeDownloadCardLimit` (100, 1–500), `episodeDownloadScanEntryLimit` (5000, 1–100000) and `episodeDownloadScanDepth` (4, 0–16) bound the work; a reached bound or an incomplete source query sets `complete: false`, which never establishes a missing clip.
 
+Deployments can enable `historicalVideoSourceVerification` to record proof of an original Jubian source for the producing Session. In the same ordinary Session, run a complete native `jubian_video sources` read for the production card and use native `jubian_media download` with `resume: true` to fetch the verified original URL into the project. The Host verifies the exact original result, native download receipt, and current file bytes. A reused local copy can retain an already proved download in the owning Session. A fresh Session must establish its own proof. Content review remains required.
+
 Supply a managed `character_reference` only to `image_generate`. For callers that fill optional fields automatically, `task`, `tasks`, `subtasks`, `sources` and `unresolved` discard a placeholder object when all five identity strings are empty and `authorization_version` is `0` or `1`. A different reference on these reads is rejected before provider access.
+
+To find an existing upscale or subtitle-removal task, pass the original video result as `parent_result_id` with `task_type=20` or `task_type=10`, respectively. The read starts at page 1 and returns only exact matches across the pages it inspected. When `complete` is false, the match count can be partial. Read the task and its children to verify the episode, result and status before reusing a file.
 
 ### Conversation video selection
 
@@ -509,6 +513,10 @@ One valid grant permits exactly one Host-managed upload and one paid image gener
 
 While this authorization database is configured, the tool row fails closed on every other mutation. Catalog and project lookup, the named asset and task reads, and budget reads remain available; only the exact managed upload and its one managed `image_generate` may write. Casting confirmation, ordinary registration or upload, asset organization, storyboard/model/claim writes, batch generation, upscale, retry, and model-directed media download are rejected before provider access or local file writes.
 
+### The asset sync service for the asset card
+
+With the plugin loaded, the Host service `jubianAssetSync` (`src/asset-sync.ts`) lets another Host plugin put one image of a local drama project into that drama's 剧变 asset library; Muse's asset card in `@deepseek-ai/dsh-muse-account` uses it for the version a person picked. `upload` reads `jubian_script_id` from the project's `project_config.json`, answers `no-project` without one, refuses a file outside the project, and uploads the image as a reference exactly as `jubian_asset` `upload_reference` does (free; an alignment refusal comes back as `refused` with its guidance). `register` registers the uploaded URL as asset type 1 (character), 2 (scene) or 3 (prop) through the same ledger, idempotency key, receipt and readback as `jubian_asset` `register`, and enforces `assetNameMaxChars`. Neither step generates anything or spends money, so neither asks; 剧变 has no poster type, so posters are not offered.
+
 ### Writing safely: idempotency and the ledger
 
 Paid submissions and explicit library writes require a non-empty `idempotency_key`; `image_generate_batch` requires one on each item instead of at the top level. Free native preparation derives a stable preview fingerprint returned as `idempotencyKey` for later submission. No operation invents a fresh retry key after an ambiguous outcome, because that would bypass the first attempt’s record.
@@ -659,6 +667,7 @@ The package is built on three decisions:
 | [`src/native.ts`](src/native.ts) | The storyboard-native flow: the paged dual snapshot, the single `PUT`, task claiming and the atomic preview write |
 | [`src/storyboard-edit.ts`](src/storyboard-edit.ts) | Frozen existing-card edits, selection diagnostics and verified free saves |
 | [`src/reference.ts`](src/reference.ts) | The local reference upload: file reading, the optional `ffmpeg` re-encode, the frontend bundle read and the signed object `PUT` |
+| [`src/asset-sync.ts`](src/asset-sync.ts) | The `jubianAssetSync` Host service: one project image uploaded as a reference and registered as a character, scene or prop of the project named in `project_config.json` |
 | [`src/token.ts`](src/token.ts) | The `jubianToken` Remote namespace over the one credential reference, mounted beside the tools by `apply` |
 | [`src/image.ts`](src/image.ts) | The paid image route's pin — the `drama` settings row over this row's config, resolved per call — and the read-only `jubianImage` Remote namespace that lists the rows a person may pin |
 | [`src/character-reference-qa-authorization.ts`](src/character-reference-qa-authorization.ts) | Host-private append-only SQLite grants and the one-upload, one-generation state machine for isolated QA |

@@ -11,6 +11,7 @@ const productRoot = fileURLToPath(new URL('../skills/', import.meta.url))
 it('turns a whole 番茄 short novel into a 红果 IP drama at the shared platform length', async () => {
   const skill = await readFile(join(productRoot, 'novel-to-script', 'SKILL.md'), 'utf8')
   const section = skill.slice(skill.indexOf('## 番茄小说 IP 剧'), skill.indexOf('## 交付'))
+  expect(section).toMatch(/给原著写一张《受众卡》.*男频或女频.*改编后的受众要包含原著的读者.*可以多抓一类观众.*原著读者丢了就改回来/su)
   expect(section).toMatch(/短篇整本转：从开头写到结局，不挑段落.*普通改编不换梗/su)
   expect(section).toMatch(/每集 600–800 个汉字、不少于 45 秒（口径见 `screenplay-format` 写作品质「分集与篇幅」）/u)
   expect(section).toMatch(/分集表.*原文起止章节、本集事件和集尾钩子.*不按原文字数平均切/su)

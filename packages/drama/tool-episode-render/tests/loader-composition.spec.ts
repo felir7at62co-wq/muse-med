@@ -1,29 +1,45 @@
 /** Public render arguments through a Loader-owned tool registration. */
-import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { copyFile, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import Tools, { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
+import { fileSha256 } from '../src/cache.ts'
+import { localClipRepairBindingSchema } from '../src/local-clip-evidence.ts'
+import { sourceClockConformBindingSchema } from '../src/source-clock-conform.ts'
 import type { DramaRenderReport } from '../src/types.ts'
 import * as Render from '../src/index.ts'
 import * as Media from '../src/ffmpeg.ts'
-import { cleanup, decodeHandler, framemd5Line, placeholderHandler, probeHandler, probeJson, runContext,
+import { createMediaRunner, ffmpeg, ffprobe, hasFfmpeg } from './audio-ffmpeg-harness.ts'
+import * as AudioReview from '../src/content-listening-review.ts'
+import * as AudioPreflight from '../src/content-listening-preflight.ts'
+import * as ListeningAudio from '../src/content-listening-audio.ts'
+import { cleanup, decodeHandler, framemd5Line, placeholderHandler, probeHandler, probeJson, renderedPictureProbe, runContext,
   seekHandler, shippedEndingAsset, stubChannel, tempProject, writePlaceholder } from './harness.ts'
+import { parseShotScriptVoice } from '@deepseek-ai/dsh-tool-shot-script'
 
 /** Load the real renderer contribution through a private test-only Cordis config. */
-async function loadRenderer(ctx: Context, root: string): Promise<void> {
+async function loadRenderer(ctx: Context, root: string, agentConfig: Pick<Render.Config,
+  'enableLocalClipRepair' | 'enableContentListeningReview' | 'ffmpegPath' | 'ffprobePath'> = {}): Promise<void> {
   const config = join(root, 'cordis.yml')
   await writeFile(config, [
-    "- name: '@deepseek-ai/dsh-system-prompt'",
-    "- name: '@deepseek-ai/dsh-tools'",
+    ...(ctx.get('systemPrompt') === undefined ? ["- name: '@deepseek-ai/dsh-system-prompt'"] : []),
+    ...(ctx.get('tools') === undefined ? ["- name: '@deepseek-ai/dsh-tools'"] : []),
     "- name: '@deepseek-ai/dsh-tool-episode-render'",
     '  config:',
     '    preferNvenc: false',
+    ...Object.entries(agentConfig).map(([key, value]) => `    ${key}: ${JSON.stringify(value)}`),
     '',
   ].join('\n'))
   ctx.baseUrl = pathToFileURL(root).href + '/'
@@ -49,6 +65,82 @@ async function loadRenderer(ctx: Context, root: string): Promise<void> {
   await ctx.loader.await()
   for (const entry of ctx.loader.entries()) await entry.fiber?.await()
 }
+
+it.skipIf(!hasFfmpeg)('requires Session project authority and returns real clip and conform receipts through the Loader', async () => {
+  const root = await tempProject()
+  const ctx = new Context()
+  const runner = createMediaRunner()
+  const signal = new AbortController().signal
+  try {
+    const project = join(root, 'project')
+    await mkdir(project)
+    const original = join(project, 'original.mp4'), processed = join(project, 'processed.mp4')
+    const unrelated = join(root, 'outside-project.mp4')
+    const encode = async (args: readonly string[]) => {
+      const result = await runner.runCommand(ffmpeg, ['-n', '-v', 'error', ...args])
+      expect(result.code, result.stderr).toBe(0)
+    }
+    await encode(['-f', 'lavfi', '-i', 'testsrc2=size=128x96:rate=24:duration=2',
+      '-f', 'lavfi', '-i', 'sine=frequency=337:sample_rate=48000:duration=2',
+      '-c:v', 'libx264', '-qp', '0', '-c:a', 'aac', original])
+    await encode(['-i', original, '-vf', 'scale=256:192:flags=neighbor', '-c:v', 'libx264', '-qp', '0', '-an', processed])
+    await copyFile(original, unrelated)
+    const originalId = { path: original, sha256: await fileSha256(original) }
+    const processedId = { path: processed, sha256: await fileSha256(processed) }
+    await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+    await ctx.plugin(SandboxPolicy, { workspaceRoot: root, mode: 'workspace-write' })
+    const driver = await mountAgentLoopTestHarness(ctx)
+    await loadRenderer(ctx, root, { enableLocalClipRepair: true, ffmpegPath: ffmpeg, ffprobePath: ffprobe })
+    const toolNames = ['drama_repair_clip', 'drama_conform_clip'] as const
+    await expect.poll(() => toolNames.map(name => ctx.tools.get(name)?.name)).toEqual([...toolNames])
+    expect(ctx.tools.get('drama_restore_ending')).toBeUndefined()
+    const owner = await driver.create(SessionId('clip-loader-owner'), {}, { cwd: root })
+    const child = await ctx.agents.create({ sessionId: SessionId('clip-loader-child'),
+      meta: { origin: 'subagent', parentSession: owner.id, cwd: root } })
+    const cutArgs = { project: 'project', episode: 21, input: 'original.mp4', start_ms: 500, end_ms: 1500 }
+    const conformArgs = { project: 'project', episode: 21, original: 'original.mp4', processed: 'processed.mp4' }
+    const call = (name: string, args: Record<string, unknown>, agent = owner) => executeModelToolFixture(ctx, {
+      name, arguments: args, signal, callId: ToolCallId(name), agent,
+    })
+    const denied = async (name: string, args: Record<string, unknown>, detail: string, agent = owner) => {
+      const result = await call(name, args, agent)
+      expect(result.isError).toBe(true)
+      expect(JSON.stringify(result.content)).toContain(detail)
+    }
+    const tools = [['drama_repair_clip', cutArgs], ['drama_conform_clip', conformArgs]] as const
+    for (const [name, args] of tools) await denied(name, args, '普通 Muse 会话', child.agent)
+    owner.session.append('sandbox/mode', { mode: 'read-only' })
+    for (const [name, args] of tools) await denied(name, args, '仅可读取文件')
+    owner.session.append('sandbox/mode', { mode: 'workspace-write' })
+    await denied('drama_repair_clip', { ...cutArgs, input: unrelated }, '授权工作区')
+    await denied('drama_conform_clip', { ...conformArgs, processed: unrelated }, '必须是项目内的文件')
+    await denied('drama_conform_clip', { ...conformArgs, project: 'outside-project.mp4' }, '授权工作区')
+    await expect(readdir(join(project, 'editing'))).rejects.toHaveProperty('code', 'ENOENT')
+
+    const trimmed = await call('drama_repair_clip', cutArgs)
+    expect(trimmed.isError, JSON.stringify(trimmed.content)).toBe(false)
+    const trim = localClipRepairBindingSchema.parse(trimmed.value)
+    expect(trim).toMatchObject({ project, episode: '21', original: originalId, startMs: 500, endMs: 1500 })
+    expect(trimmed.meta).toMatchObject({ [TOOL_BODY_META_KEY]: trim })
+    const changed = await call('drama_conform_clip', conformArgs)
+    expect(changed.isError, JSON.stringify(changed.content)).toBe(false)
+    const conform = sourceClockConformBindingSchema.parse(changed.value)
+    expect(conform).toMatchObject({ project, episode: '21', original: originalId, processed: processedId,
+      clock: { originalRate: '24/1', originalFrames: 48, processedFrames: 48 }, audio: { sampleRate: 48_000 } })
+    expect(changed.meta).toMatchObject({ [TOOL_BODY_META_KEY]: conform })
+    for (const { output } of [trim, conform]) {
+      expect(await fileSha256(output.path)).toBe(output.sha256)
+      expect(await readdir(dirname(output.path))).toEqual(['clip.mp4'])
+    }
+    expect(await fileSha256(original)).toBe(originalId.sha256)
+    expect(await fileSha256(processed)).toBe(processedId.sha256)
+    expect(await fileSha256(unrelated)).toBe(originalId.sha256)
+  } finally {
+    await ctx.fiber.dispose()
+    await runner.dispose()
+    await cleanup(root)
+  }
+}, 45_000)
 
 /** Invoke the Loader-owned tool with public arguments and validate both schemas. */
 async function invoke(tool: ToolDefinition, args: Record<string, unknown>) {
@@ -106,10 +198,130 @@ it('prepares strict source-review projects through the Loader without leaking po
   }
 })
 
+it.each([false, true])('only exposes the provisioned audio tools (enabled: %s) and preserves read-only sessions', async (enabled) => {
+  const project = await tempProject(), ctx = new Context()
+  const media = vi.spyOn(Media, 'createMediaToolkit')
+  try {
+    await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+    await ctx.plugin(SandboxPolicy, { mode: 'read-only', workspaceRoot: project })
+    const harness = await mountAgentLoopTestHarness(ctx)
+    await loadRenderer(ctx, project, { enableContentListeningReview: enabled })
+    if (!enabled) {
+      expect(ctx.tools.get('drama_review_audio')).toBeUndefined()
+      return
+    }
+    await expect.poll(() => ctx.tools.get('drama_review_audio')?.name).toBe('drama_review_audio')
+    const review = ctx.tools.get('drama_review_audio')
+    if (review === undefined) throw new Error('Loader did not register the opted-in audio tool')
+    const agent = await harness.create(SessionId('episode-audio-permissions'), {}, { cwd: project })
+    const exec = { ...runContext(), agent }
+    const reviewArgs = { method: 'prepare', project, episode: 1, output: 'candidate.mp4' }
+    const before = await readdir(project)
+    await expect(review.execute(reviewArgs, runContext())).rejects.toThrow('当前 Muse 制作会话')
+    await expect(review.execute(reviewArgs, exec)).rejects.toThrow('当前会话仅可读取')
+    expect(await readdir(project)).toEqual(before)
+    expect(media).not.toHaveBeenCalled()
+  } finally {
+    media.mockRestore()
+    await ctx.fiber.dispose()
+    await cleanup(project)
+  }
+})
+
+it('routes an opted-in listening request with bounded local files and an explicitly provisioned transport', async () => {
+  const project = await realpath(await tempProject())
+  const unrelated = await realpath(await tempProject())
+  const projectAlias = join(unrelated, 'project-alias')
+  const ctx = new Context()
+  const prepare = vi.spyOn(ListeningAudio, 'prepareContentListeningAudio').mockResolvedValue({
+    status: 'prepared_for_review', listening_verified: false, grants_approval: false,
+    source_path: join(project, 'native.mp4'), source_sha256: 'a'.repeat(64), source_record_sha256: 'b'.repeat(64),
+    wav_path: join(project, 'voice.wav'), wav_sha256: 'c'.repeat(64), pcm_sha256: 'd'.repeat(64),
+    duration_us: 1_000_000, sample_count: 48000, sample_rate: 48000, channels: 2,
+    receipt_path: join(project, 'prepare.json'),
+  })
+  const status = vi.spyOn(AudioReview, 'readContentListeningAttempt').mockResolvedValue({
+    status: 'pending_provider', attempt_path: join(project, 'attempt.json'), source_sha256: 'a'.repeat(64),
+    provider: 'fixture', model: 'fixture', cost_status: 'pending_reconciliation',
+    listening_verified: false, grants_approval: false,
+  })
+  const preflight = vi.spyOn(AudioPreflight, 'preflightContentListening').mockRejectedValue(new Error('verified preflight route'))
+  const review = vi.spyOn(AudioReview, 'reviewContentListening').mockResolvedValue({
+    status: 'needs_review', mode: 'blind_dialogue', listening_verified: false, grants_approval: false,
+    source_sha256: 'a'.repeat(64), audio_sha256: 'b'.repeat(64), duration_us: 1_000_000,
+    provider: 'fixture', model: 'fixture', findings_count: 1, receipt_path: join(project, 'candidate.json'),
+    attempt_path: join(project, 'attempt.json'), cost_status: 'pending_reconciliation',
+  })
+  const request = vi.fn()
+  const transport = { configuredRoutes: () => [], request }
+  try {
+    const releaseTransport = ctx.provide('audioReviewTransport', transport)
+    await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+    await ctx.plugin(SandboxPolicy, { mode: 'read-only', workspaceRoot: project })
+    await symlink(project, projectAlias, 'junction')
+    const harness = await mountAgentLoopTestHarness(ctx)
+    await loadRenderer(ctx, project, { enableContentListeningReview: true })
+    await expect.poll(() => ctx.tools.get('drama_review_audio')?.name).toBe('drama_review_audio')
+    const tool = ctx.tools.get('drama_review_audio')
+    if (tool === undefined) throw new Error('Missing opted-in listening tool')
+    const agent = await harness.create(SessionId('episode-listening-routing'), {}, { cwd: project })
+    const exec = { ...runContext(), agent }
+    for (const name of ['native.mp4', 'attempt.json', 'prepare.json', 'display.srt', 'script.txt', 'dialogue.json', 'voice.wav']) {
+      await writeFile(join(project, name), name)
+    }
+    const args = { project: projectAlias, episode: 21, output: 'native.mp4' }
+    await expect(tool.execute({ ...args, method: 'review_status' }, exec)).rejects.toThrow('原听校尝试记录')
+    await expect(tool.execute({ ...args, method: 'review_status', attempt: 'attempt.json' }, exec))
+      .resolves.toMatchObject({ status: 'pending_provider', listening_verified: false, grants_approval: false })
+    expect(status).toHaveBeenCalledWith(expect.objectContaining({
+      project, projectAlias, output: join(project, 'native.mp4'), attemptPath: join(project, 'attempt.json'), episode: '21',
+    }))
+    agent.session.append('sandbox/mode', { mode: 'workspace-write' })
+    await expect(tool.execute({ ...args, method: 'prepare' }, exec))
+      .resolves.toMatchObject({ status: 'prepared_for_review', listening_verified: false, grants_approval: false })
+    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ output: join(project, 'native.mp4') }))
+    await expect(tool.execute({ ...args, episode: 0, method: 'preflight' }, exec)).rejects.toThrow('必须是正整数')
+    await expect(tool.execute({ ...args, project: unrelated, method: 'preflight' }, exec)).rejects.toThrow('当前授权工作区')
+    await expect(tool.execute({ ...args, output: '.', method: 'preflight' }, exec)).rejects.toThrow('实际存在的文件')
+    await expect(tool.execute({ ...args, method: 'preflight', attempt: 'attempt.json' }, exec)).rejects.toThrow('仅用于 review_status')
+    await expect(tool.execute({ ...args, method: 'preflight', preparation: 'prepare.json' }, exec)).rejects.toThrow('不需要听校配置')
+    await expect(tool.execute({ ...args, method: 'preflight' }, exec)).rejects.toThrow('verified preflight route')
+    await expect(tool.execute({ ...args, method: 'preflight', subtitle_srt: 'display.srt' }, exec)).rejects.toThrow('verified preflight route')
+    expect(preflight.mock.calls[0]?.[0]).not.toHaveProperty('subtitleSrt')
+    expect(preflight).toHaveBeenLastCalledWith(expect.objectContaining({ subtitleSrt: join(project, 'display.srt') }))
+    expect(review).not.toHaveBeenCalled()
+    const inputs = { ...args, method: 'review', preparation: 'prepare.json', subtitle_srt: 'display.srt', authored_dialogue: 'dialogue.json' }
+    const voice_context = { source_script: 'script.txt', references: [{ character_id: 'speaker', asset_id: 12, path: 'voice.wav' }] }
+    await expect(tool.execute({ ...inputs, mode: 'blind_dialogue', voice_context }, exec)).rejects.toThrow('盲听和声线上下文不能同用')
+    await expect(tool.execute({ ...inputs, mode: 'blind_dialogue' }, exec))
+      .resolves.toMatchObject({ status: 'needs_review', listening_verified: false, grants_approval: false })
+    expect(review).toHaveBeenLastCalledWith(expect.objectContaining({
+      mode: 'blind_dialogue', preparationPath: join(project, 'prepare.json'), transport,
+    }))
+    await expect(tool.execute({ ...inputs, voice_context }, exec)).resolves.toMatchObject({ status: 'needs_review' })
+    expect(review).toHaveBeenLastCalledWith(expect.objectContaining({
+      parseVoiceScript: parseShotScriptVoice, voiceContext: { source_script: join(project, 'script.txt'),
+        references: [{ character_id: 'speaker', asset_id: 12, path: join(project, 'voice.wav') }] },
+    }))
+    expect(request).not.toHaveBeenCalled()
+    releaseTransport()
+    await expect(tool.execute(inputs, exec)).resolves.toMatchObject({ status: 'needs_review' })
+    expect(review.mock.lastCall?.[0]).not.toHaveProperty('transport')
+  } finally {
+    prepare.mockRestore()
+    status.mockRestore()
+    preflight.mockRestore()
+    review.mockRestore()
+    await ctx.fiber.dispose()
+    await Promise.all([cleanup(project), cleanup(unrelated)])
+  }
+})
+
 it('keeps legacy bound-project working renders available but refuses unreviewed staging through the Loader', async () => {
   const root = await tempProject(), ctx = new Context()
   const output = join(root, 'exports', '01.mp4'), draft = join(root, '02_剪映草稿', 'legacy-draft')
   const channel = stubChannel([
+    renderedPictureProbe(),
     call => call.command === 'ffprobe' && call.args.at(-1)?.includes('.drama-render-')
       ? { stdout: probeJson({ durationSeconds: 3, video: { width: 480, height: 854, fps: 24 }, audio: {} }) } : undefined,
     probeHandler({
@@ -232,6 +444,7 @@ it('reads and writes mixed project-relative and absolute paths through all four 
   const output = join('exports', '成片 空格.mp4')
   const outputPath = join(project, output)
   const stub = stubChannel([
+    renderedPictureProbe(),
     probeHandler({
       [video]: { durationSeconds: 5, video: {}, audio: {} },
       [join(project, 'video', '01', 'shot_001.mp4')]: { durationSeconds: 5, video: {}, audio: {} },
@@ -294,8 +507,9 @@ it('reads and writes mixed project-relative and absolute paths through all four 
     const verified = await invoke(tool, { method: 'verify', project, episode: 1, output,
       timeline: join(project, timeline), subtitle_srt: join('editing', '01.srt') })
     expect(verified).toMatchObject({ ok: true, output: outputPath, written: [] })
-    expect(stub.calls.filter(call => call.command === 'ffprobe').map(call => call.args.at(-1)))
-      .toEqual(expect.arrayContaining([video, endingEffect, outputPath]))
+    const probed = stub.calls.filter(call => call.command === 'ffprobe').map(call => call.args.at(-1))
+    expect(probed).toEqual(expect.arrayContaining([video, endingEffect, outputPath]))
+    expect(probed).toContain(join(project, 'exports', '.render_cache', '01', 'subtitled.mp4'))
     expect(process.cwd()).toBe(cwd)
   } finally {
     mediaFactory.mockRestore()
@@ -311,6 +525,7 @@ it('exposes the selected 480p render inputs through Loader prepare, render and t
   const output = join(root, 'exports', 'candidate.mp4')
   const bgm = join(root, 'approved-bgm.wav')
   const stub = stubChannel([
+    renderedPictureProbe(),
     probeHandler({ [video]: { durationSeconds: 5, video: { width: 480, height: 854, fps: 24 }, audio: {} },
       [join(root, 'video', '23', 'shot_001.mp4')]: { durationSeconds: 5, video: { fps: 24 } },
       [output]: { durationSeconds: 5, video: { width: 480, height: 854, fps: 24 }, audio: {} } }),
@@ -339,7 +554,7 @@ it('exposes the selected 480p render inputs through Loader prepare, render and t
     expect(log).toContain(JSON.stringify(bgm))
     const mux = stub.calls.find(call => call.args.includes('-stream_loop'))
     expect(mux?.args).toContain(bgm)
-    expect(mux?.args.join(' ')).toContain('[2:a]atrim=0:5.000000,volume=0.24[a1]')
+    expect(mux?.args.join(' ')).toContain('[2:a]aresample=48000,asetpts=N/SR/TB,atrim=0:5.000000,volume=0.24[a1]')
     expect(await readFile(output, 'utf8')).toBe('media')
   } finally {
     mediaFactory.mockRestore()
@@ -354,6 +569,7 @@ it('carries project subtitle and gain snapshots through Loader prepare, ASS, mux
   const video = join(root, 'source.mp4')
   const output = join(root, 'exports', 'configured.mp4')
   const stub = stubChannel([
+    renderedPictureProbe(),
     probeHandler({ [video]: { durationSeconds: 5, video: { width: 480, height: 854, fps: 24 }, audio: {} },
       [join(root, 'video', '23', 'shot_001.mp4')]: { durationSeconds: 5, video: { fps: 24 } },
       [output]: { durationSeconds: 5, video: { width: 480, height: 854, fps: 24 }, audio: {} } }),
@@ -392,8 +608,8 @@ it('carries project subtitle and gain snapshots through Loader prepare, ASS, mux
     expect(ass).toContain('Style: Default,Project font,67.518,')
     expect(ass).toContain('0,2,40,40,41,1')
     const mux = stub.calls.find(call => call.args.includes('-stream_loop'))
-    expect(mux?.args.join(' ')).toContain('[1:a]apad,atrim=0:5.000000,volume=1[a0]')
-    expect(mux?.args.join(' ')).toContain('[2:a]atrim=0:5.000000,volume=0[a1]')
+    expect(mux?.args.join(' ')).toContain('[1:a]aresample=48000,asetpts=N/SR/TB,apad,atrim=end_sample=240000,volume=1[a0]')
+    expect(mux?.args.join(' ')).toContain('[2:a]aresample=48000,asetpts=N/SR/TB,atrim=0:5.000000,volume=0[a1]')
     const log = await readFile(join(cache, 'render.log'), 'utf8')
     expect(log).toContain('"font_family":"Project font"')
     expect(log).toContain('"master_gain":1,"bgm_gain":0')

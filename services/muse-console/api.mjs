@@ -21,6 +21,7 @@ import {recordsData} from './pagedata.mjs';
 import {answerMuse,storeOf,createMuseFeedback} from './muse-api.mjs';
 import {recordsQuery} from './muse-abilities.mjs';
 import {appendRelease,RELEASE_BODY_MAX} from './releases.mjs';
+import {putAssetCard,ASSET_CARD_BODY_MAX} from './asset-cards.mjs';
 
 const VERSION=2;
 const TOKEN=/^[A-Za-z0-9._~+/=-]{1,4096}$/;
@@ -45,15 +46,15 @@ export async function answerApi(req,res,{path,params,deps,headers}){
  // Muse's own interface: what this account may do, and its prepared changes. `museApi` owns those routes.
  const muse=path.startsWith('/muse/');
  if(!muse&&!Object.hasOwn(answers,name)){send(404,{error:'not_found'});return;}
- const posting=req.method==='POST'&&(name==='scripts'||name==='releases'),changing=muse&&req.method==='POST'&&(name==='muse/prepare'||name==='muse/commit');
- if(req.method!=='GET'&&!posting&&!changing){send(405,{error:'method_not_allowed'},{allow:muse||name==='scripts'||name==='releases'?'GET, POST':'GET'});return;}
+ const posting=req.method==='POST'&&(name==='scripts'||name==='releases'||name==='asset-cards'),changing=muse&&req.method==='POST'&&(name==='muse/prepare'||name==='muse/commit');
+ if(req.method!=='GET'&&!posting&&!changing){send(405,{error:'method_not_allowed'},{allow:muse||name==='scripts'||name==='releases'||name==='asset-cards'?'GET, POST':'GET'});return;}
  if(req.headers.origin!==undefined){send(403,{error:'origin_refused'});return;}
  const token=req.headers['x-muse-account-token'];
  if(typeof token!=='string'||!TOKEN.test(token)){send(401,{error:'sign_in_required'});return;}
  try{
   const viewer=await deps.gateway.viewer(deps.config.cookieName+'='+token);
   if(viewer.state==='anonymous'){send(401,{error:'sign_in_required'});return;}
-  if(!allow(deps,viewer.account.id,name==='releases'?'releases':'')){send(429,{error:'rate_limited'},{'retry-after':'60'});return;}
+  if(!allow(deps,viewer.account.id,name==='releases'||name==='asset-cards'?'releases':'')){send(429,{error:'rate_limited'},{'retry-after':'60'});return;}
   const ctx={...contextOf(viewer,deps),params};
   if(muse){
    // The body of `prepare` and `commit` is JSON; the inbox is reached with the viewer's own cookie.
@@ -73,6 +74,18 @@ export async function answerApi(req,res,{path,params,deps,headers}){
     throw error;
    }
    send(stored.created?201:200,{version:VERSION,at:ctx.now,row:stored.row});return;
+  }
+  if(posting&&name==='asset-cards'){
+   // An asset card from the Host, after each change: JSON only, at most 512 KB; it replaces this account's card of the drama.
+   if(!/^application\/json\b/i.test(req.headers['content-type']??''))throw Object.assign(Error('json_required'),{status:400});
+   const body=await readJson(req,ASSET_CARD_BODY_MAX);
+   let kept;
+   try{kept=putAssetCard(ctx.state,{account:ctx.me.id,body,now:ctx.now});}
+   catch(error){
+    if(error?.status===400&&error.field){send(400,{error:error.message,field:error.field});return;}
+    throw error;
+   }
+   send(200,{version:VERSION,at:ctx.now,card:kept});return;
   }
   if(posting){
    // Muse hands in a script: JSON only, at most 8 MB.

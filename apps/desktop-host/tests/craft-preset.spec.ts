@@ -219,6 +219,15 @@ it('gives the lean preset a data-first 换梗 skill and a refine skill that clea
   expect(retrope?.content).toMatch(/台词全部按新人物重写.*不沿用原句换几个词/su)
   // 2026-11-30 owner decisions: a self-made drama runs 800–1000 characters an episode and may re-split the original's episodes;
   // long series are outlined first, signature props are replaced, and the finished draft is measured against its base.
+  // 2026-11-30 owner: an adaptation keeps the original's audience; swaps stay within what that audience watches.
+  // Owner, later the same day: the new audience must contain the original's and may widen; losing it is not allowed.
+  expect(retrope?.content).toMatch(/\*\*受众只扩不丢\*\*：先定原剧是谁在看。新剧的受众必须包含原剧的受众.*可以多抓一类观众.*不能丢掉原受众/su)
+  expect(retrope?.content).toMatch(/## 2b\. 定受众，写《受众卡》.*投放消耗的渠道占比.*《受众画像库》.*证据不足/su)
+  expect(retrope?.content).toMatch(/换法先保住原剧受众.*城里豪门换成县城首富可以，换成只给年轻人看的校园恋爱或修仙宗门不行.*可以多抓一类观众/su)
+  expect(retrope?.content).toMatch(/给新剧写一张《受众卡》.*新剧的受众要包含原剧的受众.*退回第 3 步重换.*原剧那类观众不在新剧受众里了/su)
+  expect(retrope?.content).toMatch(/扩了受众的，在《换梗说明》里写清：多抓的是哪一类、靠哪些改动抓、会不会冲淡原受众的看点/u)
+  expect(retrope?.content).toMatch(/《换梗说明》：新旧两张受众卡/u)
+  expect(retrope?.content).toMatch(/先去剧本库找底子：`muse_console_read` 的 `scripts.list`.*正版优先，转写版其次.*`muse_script_fetch`.*`parent` 照它返回的写/su)
   expect(retrope?.content).toMatch(/时间统一写北京时间，工具给的是世界时.*就加 8 小时/su)
   expect(retrope?.content).toMatch(/超过 10 集时先按看点表写《分集大纲》.*约 10 集一份分给子代理/su)
   expect(retrope?.content).toMatch(/做自制剧时每集 800–1000 个汉字，集界可以和原集不同/u)
