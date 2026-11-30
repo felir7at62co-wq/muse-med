@@ -6,6 +6,7 @@
 
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { createHash } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
@@ -18,6 +19,7 @@ import {
   isSkillName,
   isUserInvocable,
   renderSkillContent,
+  type SkillCatalogSnapshot,
   type SkillInvocationSource,
   type SkillSummary,
 } from '@deepseek-ai/dsh-skill'
@@ -120,6 +122,14 @@ export interface Config {
      */
     arguments?: Record<string, string[]>
   }[]
+  /**
+   * Further discoveries a Session's first step makes when its first skill catalog comes back incomplete, before it
+   * refuses the step; 0 refuses at once. Sessions that start together can each change the catalog while another
+   * one reads it, so a short wait usually finds it complete. Defaults to 3.
+   */
+  initialCatalogRetries?: number
+  /** Milliseconds before the first further discovery, doubling before each next one. Defaults to 250. */
+  initialCatalogRetryDelayMs?: number
 }
 
 /** Validate and default the model-facing skill catalog configuration. */
@@ -134,6 +144,8 @@ export const Config: z<Config> = z.object({
   toolSkills: z.array(z.object({
     tools: z.array(z.string()).required(), skill: z.string().required(), arguments: z.dict(z.array(z.string())),
   })).default([]),
+  initialCatalogRetries: z.number().min(0).max(10).step(1).default(3),
+  initialCatalogRetryDelayMs: z.number().min(1).max(10_000).step(1).default(250),
 })
 
 /**
@@ -156,6 +168,13 @@ export function apply(ctx: Context, config: Config = {}): void | Promise<void> {
   if ([...taskSkills].some(name => name !== ANY_TASK_SKILL && !isSkillName(name))) throw new TypeError('tool-skill: invalid task skill name')
   const isTaskSkill = (name: string): boolean => taskSkills.has(ANY_TASK_SKILL) || taskSkills.has(name)
   const taskSkillLimit = config.taskSkillLimit ?? 1
+  const initialCatalogRetries = config.initialCatalogRetries ?? 3
+  const initialCatalogRetryDelayMs = config.initialCatalogRetryDelayMs ?? 250
+  if (!Number.isInteger(initialCatalogRetries) || initialCatalogRetries < 0 || initialCatalogRetries > 10) {
+    throw new Error('tool-skill: initialCatalogRetries must be an integer from 0 through 10')
+  }
+  assertPositiveInteger('initialCatalogRetryDelayMs', initialCatalogRetryDelayMs)
+  if (initialCatalogRetryDelayMs > 10_000) throw new Error('tool-skill: initialCatalogRetryDelayMs must not exceed 10000')
   assertPositiveInteger('taskSkillLimit', taskSkillLimit)
   if (taskSkillLimit > 16) throw new Error('tool-skill: taskSkillLimit must not exceed 16')
   const toolSkills = config.toolSkills ?? []
@@ -397,10 +416,18 @@ export function apply(ctx: Context, config: Config = {}): void | Promise<void> {
     const visibleTool = ctx.tools.get(skillTool.name, agent)
     if (visibleTool !== skillTool && visibleTool !== undefined && activeSkillTools.has(visibleTool)) return decision
     const toolVisible = visibleTool === skillTool
-    let snapshot = toolVisible
-      ? await ctx.skills.snapshot({ cwd: await ctx.workingDirectory.ensure(agent, signal), signal, scope: agent })
-      : { skills: [], complete: true }
+    const discover = async (): Promise<SkillCatalogSnapshot> =>
+      await ctx.skills.snapshot({ cwd: await ctx.workingDirectory.ensure(agent, signal), signal, scope: agent })
+    let snapshot: SkillCatalogSnapshot = toolVisible ? await discover() : { skills: [], complete: true }
     signal.throwIfAborted()
+    // A Session with no catalog yet cannot fall back to an earlier one, so its first step waits briefly and discovers
+    // again before refusing (feedback c14d4fcd: subagents started together refused their first step).
+    const firstCatalog = catalogHistory(agent).visibleDigest === undefined
+    for (let retry = 0; firstCatalog && !snapshot.complete && retry < initialCatalogRetries; retry += 1) {
+      await delay(initialCatalogRetryDelayMs * 2 ** retry, undefined, { signal })
+      snapshot = await discover()
+      signal.throwIfAborted()
+    }
     const currentTool = ctx.tools.get(skillTool.name, agent)
     if (currentTool !== skillTool) {
       if (currentTool !== undefined && activeSkillTools.has(currentTool)) return decision

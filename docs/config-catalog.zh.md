@@ -6200,7 +6200,7 @@ export type DramaShotReviewMode = 'strict' | 'advisory'
 ## `@deepseek-ai/dsh-tool-skill`
 
 - `inject`: `agents` · `tools` · `skills` · `workingDirectory` · `sessionProjections` · `systemPrompt`
-- `source`: [`packages/skill/tool-skill/src/index.ts:89`](../packages/skill/tool-skill/src/index.ts)
+- `source`: [`packages/skill/tool-skill/src/index.ts:91`](../packages/skill/tool-skill/src/index.ts)
 
 ```ts config-catalog
 /** Model-facing skill catalog configuration. */
@@ -6238,6 +6238,14 @@ export interface Config {
      */
     arguments?: Record<string, string[]>
   }[]
+  /**
+   * Further discoveries a Session's first step makes when its first skill catalog comes back incomplete, before it
+   * refuses the step; 0 refuses at once. Sessions that start together can each change the catalog while another
+   * one reads it, so a short wait usually finds it complete. Defaults to 3.
+   */
+  initialCatalogRetries?: number
+  /** Milliseconds before the first further discovery, doubling before each next one. Defaults to 250. */
+  initialCatalogRetryDelayMs?: number
 }
 
 /** Limits indexed by the exact provider source label. */

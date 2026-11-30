@@ -438,7 +438,7 @@ describe('dsh-tool-skill', () => {
 
   it('blocks a model request with an incomplete initial catalog and permits a retry after recovery', async () => {
     const home = await tempDir('tool-incomplete-prefix')
-    const ctx = await setup(home)
+    const ctx = await setup(home, { initialCatalogRetryDelayMs: 1 })
     let failing = true
     const provider = {
       name: 'recovering',
@@ -891,9 +891,60 @@ describe('dsh-tool-skill', () => {
     expect(catalogMessages(session)).toHaveLength(2)
   })
 
+  it('discovers again before refusing a first step whose catalog came back incomplete', async () => {
+    const home = await tempDir('tool-initial-retry')
+    const ctx = await setup(home, { initialCatalogRetryDelayMs: 1 })
+    let lists = 0
+    ctx.skills.registerProvider(() => ({
+      name: 'settling',
+      async list() { lists += 1; return { candidates: [], complete: lists > 2 } },
+      async get() { return undefined },
+    }))
+    ctx.skills.register({ name: 'readable-skill', description: 'Readable', source: 'runtime', content: 'Body.' })
+    const session = Session.create(SessionId('initial-retry'))
+    const agent = sessionAgent(session)
+    openMessageTurn(session)
+    await fireStep(ctx, agent, 1, 1)
+    expect(lists).toBe(3)
+    expect(catalogMessages(session)[0]?.data.source).toMatchObject({ entries: [{ name: 'readable-skill' }] })
+  })
+
+  // Feedback c14d4fcd: subagents dispatched together each change the catalog as they start (a market binding
+  // forwarded as a global invalidation), so every first discovery saw the catalog change twice and came back
+  // incomplete, and each new subagent stopped at its first step.
+  it.each([
+    { retries: 0, started: 0 },
+    { retries: 3, started: 8 },
+  ])('starts $started of 8 Sessions whose first steps run while each one changes the catalog, with $retries retries', async ({ retries, started }) => {
+    const home = await tempDir(`tool-concurrent-start-${retries}`)
+    const ctx = await setup(home, { initialCatalogRetries: retries, initialCatalogRetryDelayMs: 1 })
+    let changes = 16
+    let invalidate = (): void => {}
+    ctx.skills.registerProvider((control) => {
+      invalidate = control.invalidate
+      return {
+        name: 'forwarding',
+        async list() {
+          // One sibling change lands while this discovery is in flight.
+          if (changes > 0) { changes -= 1; await Promise.resolve(); invalidate() }
+          return []
+        },
+        async get() { return undefined },
+      }
+    })
+    ctx.skills.register({ name: 'readable-skill', description: 'Readable', source: 'runtime', content: 'Body.' })
+    const sessions = Array.from({ length: 8 }, (_, index) => Session.create(SessionId(`concurrent-start-${retries}-${index}`)))
+    for (const session of sessions) openMessageTurn(session)
+    const results = await Promise.allSettled(sessions.map((session, index) => composePrefixForAgent(ctx, sessionAgent(session, `concurrent-agent-${index}`))))
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(started)
+    for (const result of results) {
+      if (result.status === 'rejected') expect(String(result.reason)).toContain('Skill preparation did not complete')
+    }
+  })
+
   it('requires complete initial discovery even when one readable skill is known', async () => {
     const home = await tempDir('tool-partial-initial')
-    const ctx = await setup(home)
+    const ctx = await setup(home, { initialCatalogRetryDelayMs: 1 })
     let complete = false
     ctx.skills.registerProvider(() => ({
       name: 'partial',
