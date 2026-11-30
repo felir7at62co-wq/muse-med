@@ -58,6 +58,7 @@ Schedule 拥有任务存储与投递。Agent 工具和 Web UI 使用同一管理
 | `deliveryHistoryRecords` | `200` | 每个任务保留最新的 1–10,000 条回执。 |
 | `newSessionIntervalSeconds` | `60` | `new` 目标的最小投递间隔，范围 60–604,800 秒。 |
 | `heldRecheckSeconds` | `60` | 被暂缓的提醒再次询问目标前的等待，范围 1–86,400 秒。 |
+| `localTimeZone` | Host 进程的时区 | `after`、`at`、`every` 任务本身没有时区，它们的时间按这个 IANA 时区写出：工具的 `scheduledAtLocal` 和新建 Session 的标题。`localTimeZone()` 返回它；不认识的时区在加载时失败。 |
 
 [配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-schedule)定义全部字段。Remote `deliveryLimits()` 向 UI 提示提供实际的新 Session 投递间隔。
 

@@ -40,6 +40,8 @@ export interface ScheduleRuntimeLimits {
   readonly newSessionIntervalMs: number
   /** Wait before a held delivery checks its target again when no hold provider asked for a recheck sooner. */
   readonly heldRecheckMs: number
+  /** IANA zone that states the times of timing kinds without a zone of their own, as in created Session titles. */
+  readonly localTimeZone: string
 }
 
 
@@ -550,7 +552,7 @@ export class ScheduleRuntime {
     if (titles === undefined || titles.get(agent.session) !== undefined) return
     const { title } = task.record
     try {
-      titles.rename(agent.session, task.target.kind === 'new' ? `${title} · ${formatScheduleLocalTime(task.record, new Date().toISOString()).slice(0, 16).replace('T', ' ')}` : title)
+      titles.rename(agent.session, task.target.kind === 'new' ? `${title} · ${formatScheduleLocalTime(task.record, new Date().toISOString(), this.limits.localTimeZone).slice(0, 16).replace('T', ' ')}` : title)
     } catch (error: unknown) {
       this.ctx.logger.warn(`schedule: Session ${agent.id} was not named: ${String(error)}`)
     }

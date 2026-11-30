@@ -273,12 +273,17 @@ type ModelTask = ScheduleRecord & Pick<ScheduleCatalogEntry, 'target' | 'status'
   readonly lastDelivery?: Pick<ScheduleDeliveryReceipt, 'scheduledAt' | 'deliveredAt' | 'targetSessionId'>
 }
 
-/** Preserve timing, destination, and edit revision while withholding Host bookkeeping. */
-function modelTask(task: ScheduleCatalogEntry): ModelTask {
+/**
+ * Preserve timing, destination, and edit revision while withholding Host bookkeeping.
+ * @param task - Catalog entry to report.
+ * @param localTimeZone - Zone for timing kinds without one of their own (the Schedule service's `localTimeZone()`).
+ * @returns The task as the model reads it.
+ */
+function modelTask(task: ScheduleCatalogEntry, localTimeZone: string): ModelTask {
   const { involvedSessionIds: _involved, createdAt: _created, executionActive: _execution,
     deliveryFloorEndsAt: _floor, lastDelivery, ...record } = task
   return {
-    ...record, scheduledAtLocal: formatScheduleLocalTime(task, task.scheduledAt),
+    ...record, scheduledAtLocal: formatScheduleLocalTime(task, task.scheduledAt, localTimeZone),
     ...lastDelivery === undefined ? {} : { lastDelivery: {
       scheduledAt: lastDelivery.scheduledAt, deliveredAt: lastDelivery.deliveredAt, targetSessionId: lastDelivery.targetSessionId,
     } },
@@ -394,7 +399,7 @@ function registerScheduleTools(ctx: Context): void {
     execute(args, exec) {
       return runForCaller(exec, CREATE_ERRORS, agent => ctx.schedule.create({
         title: args.title, prompt: args.prompt, timing: { kind: 'rrule', rrule: args.rrule }, target: targetFor(agent, args.target),
-      }, agent.session.id, exec.signal).then(modelTask))
+      }, agent.session.id, exec.signal).then(task => modelTask(task, ctx.schedule.localTimeZone())))
     },
     presentCall: args => present('Create scheduled task', 'other', args.title),
   }))
@@ -419,7 +424,7 @@ function registerScheduleTools(ctx: Context): void {
         ...(active === undefined ? {} : { active }),
         ...(limit === undefined ? {} : { limit }),
         ...(offset === undefined ? {} : { offset }),
-      }).then(page => ({ ...page, items: page.items.map(modelTask) })))
+      }).then(page => ({ ...page, items: page.items.map(task => modelTask(task, ctx.schedule.localTimeZone())) })))
     },
     presentCall: () => present('List scheduled tasks', 'read'),
   }))
@@ -435,7 +440,7 @@ function registerScheduleTools(ctx: Context): void {
     isConcurrencySafe: () => true,
     execute(args, exec) {
       return runForCaller(exec, CALLER_ERRORS, () => ctx.schedule.view({ id: ScheduleId(args.id) })
-        .then(result => 'kind' in result ? modelTask(result) : result))
+        .then(result => 'kind' in result ? modelTask(result, ctx.schedule.localTimeZone()) : result))
     },
     presentCall: args => present('View scheduled task', 'read', args.id),
   }))
@@ -490,7 +495,7 @@ function registerScheduleTools(ctx: Context): void {
           request = { id, action: 'update', patch, ...expected }
         }
         return ctx.schedule.edit(request, agent.session.id, exec.signal)
-          .then(result => 'kind' in result ? modelTask(result) : result)
+          .then(result => 'kind' in result ? modelTask(result, ctx.schedule.localTimeZone()) : result)
       })
     },
     presentCall: args => present(args.action === 'delete' ? 'Delete scheduled task' : 'Edit scheduled task', 'other', args.id),

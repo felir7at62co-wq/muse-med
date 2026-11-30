@@ -3625,6 +3625,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [],
       },
       {
+        signature: 'localTimeZone(): string',
+        description: 'The zone that states the times of timing kinds without a zone of their own (`after`, `at`, `every`).',
+        parameters: [],
+        returns: 'The configured `localTimeZone`, or the Host process\'s own zone when the deployment states none.',
+      },
+      {
         signature: '@Remote(\'deliveryLimits\') deliveryLimits(): { readonly newSessionIntervalSeconds: number }',
         description: 'Read effective delivery limits without loading or activating a task.',
         parameters: [],

@@ -3887,7 +3887,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-schedule`
 
 - `inject`: `agents` · `sessions` · `storageDomain` · `sessionPersistence`
-- `source`: [`packages/schedule/schedule/src/index.ts:80`](../packages/schedule/schedule/src/index.ts)
+- `source`: [`packages/schedule/schedule/src/index.ts:81`](../packages/schedule/schedule/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the Host Schedule domain. */
@@ -3912,6 +3912,12 @@ export interface Config {
    * defaults to 60. A hold provider that releases sooner asks for a recheck itself.
    */
   heldRecheckSeconds?: number
+  /**
+   * IANA zone in which times of `after`, `at`, and `every` tasks are stated, as `scheduledAtLocal` and in created
+   * Session titles; those kinds have no zone of their own. Omission uses the Host process's own zone. An unknown
+   * zone fails the plugin at load.
+   */
+  localTimeZone?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-schedule -->

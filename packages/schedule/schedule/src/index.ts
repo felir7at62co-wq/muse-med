@@ -7,6 +7,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { RemoteError, TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
+import { Temporal } from '@js-temporal/polyfill'
 import { delegationDepthOf } from '@deepseek-ai/dsh-subagent'
 import { SessionId as toSessionId, type SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionActivity } from '@deepseek-ai/dsh-workspace'
@@ -98,6 +99,27 @@ export interface Config {
    * defaults to 60. A hold provider that releases sooner asks for a recheck itself.
    */
   heldRecheckSeconds?: number
+  /**
+   * IANA zone in which times of `after`, `at`, and `every` tasks are stated, as `scheduledAtLocal` and in created
+   * Session titles; those kinds have no zone of their own. Omission uses the Host process's own zone. An unknown
+   * zone fails the plugin at load.
+   */
+  localTimeZone?: string
+}
+
+/**
+ * Resolve the zone for timing kinds without one: the configured zone, else the Host process's own.
+ * @param configured - The deployment's `localTimeZone`, when it states one.
+ * @returns A canonical IANA zone id.
+ * @throws When the configured zone is not a zone Temporal knows.
+ */
+function resolveLocalTimeZone(configured: string | undefined): string {
+  const zone = configured ?? new Intl.DateTimeFormat().resolvedOptions().timeZone
+  try {
+    return Temporal.Now.zonedDateTimeISO(zone).timeZoneId
+  } catch (cause: unknown) {
+    throw new Error(`schedule: localTimeZone "${zone}" is not a known IANA time zone`, { cause })
+  }
 }
 
 /** Retained delivery-history window applied when the deployment states none. */
@@ -237,6 +259,7 @@ export class ScheduleService extends TypertRemoteService {
     newSessionIntervalSeconds: z.number().step(1).min(MIN_EVERY_INTERVAL_SECONDS).max(604_800)
       .default(DEFAULT_NEW_SESSION_INTERVAL_SECONDS),
     heldRecheckSeconds: z.number().step(1).min(1).max(86_400).default(DEFAULT_HELD_RECHECK_SECONDS),
+    localTimeZone: z.string(),
   })
 
   /** Resolved retention and admission limits shared with the runtime that appends acknowledgments. */
@@ -275,6 +298,7 @@ export class ScheduleService extends TypertRemoteService {
       },
       newSessionIntervalMs: (config.newSessionIntervalSeconds ?? DEFAULT_NEW_SESSION_INTERVAL_SECONDS) * 1_000,
       heldRecheckMs: (config.heldRecheckSeconds ?? DEFAULT_HELD_RECHECK_SECONDS) * 1_000,
+      localTimeZone: resolveLocalTimeZone(config.localTimeZone),
     }
     this.ready = ctx.storageDomain.open(scheduleDomain).then(async (domain) => {
       try {
@@ -383,6 +407,14 @@ export class ScheduleService extends TypertRemoteService {
   /** Recheck held reminders now, after a hold provider's state changed (for example the question was answered). */
   recheckHeld(): void {
     if (!this.stopping) this.runtime?.requestDrive()
+  }
+
+  /**
+   * The zone that states the times of timing kinds without a zone of their own (`after`, `at`, `every`).
+   * @returns The configured `localTimeZone`, or the Host process's own zone when the deployment states none.
+   */
+  localTimeZone(): string {
+    return this.limits.localTimeZone
   }
 
   /** Read effective delivery limits without loading or activating a task.

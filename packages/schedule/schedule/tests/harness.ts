@@ -117,12 +117,14 @@ export async function harness(options: {
   ctx.provide('sessionPersistence', { stat } as never)
   await options.beforeService?.(ctx, facility)
   let fiber: Context['fiber']
+  // Times of zoneless timing kinds are stated in UTC unless a case names a zone, so no case depends on the host's zone.
+  const config: Config = { localTimeZone: 'UTC', ...options.config }
   if (options.direct) {
-    const service = new ScheduleService(ctx, options.config ?? {})
+    const service = new ScheduleService(ctx, config)
     await service[Service.init]()
     fiber = ctx.fiber
   } else {
-    fiber = await ctx.plugin(ScheduleService, options.config)
+    fiber = await ctx.plugin(ScheduleService, config)
   }
   const resolveAgent = async (sessionId: SessionId): Promise<Agent> => {
     const controller = ctx.get('sessionController')

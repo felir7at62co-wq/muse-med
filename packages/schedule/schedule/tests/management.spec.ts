@@ -41,6 +41,16 @@ it.each([undefined, 90, 7200])('reports the effective new-Session delivery inter
   expect(test.stat).not.toHaveBeenCalled()
 })
 
+it('states zoneless times in the configured zone, the Host process zone by default, and refuses an unknown zone at load', async () => {
+  const configured = await harness({ config: { localTimeZone: 'Asia/Shanghai' } })
+  active.push(configured)
+  expect(configured.service.localTimeZone()).toBe('Asia/Shanghai')
+  const host = await harness({ config: { localTimeZone: undefined } })
+  active.push(host)
+  expect(host.service.localTimeZone()).toBe(new Intl.DateTimeFormat().resolvedOptions().timeZone)
+  await expect(harness({ direct: true, config: { localTimeZone: 'Mars/Olympus' } })).rejects.toThrow('localTimeZone "Mars/Olympus"')
+})
+
 it('manages Host tasks globally with Host-generated ids', async () => {
   const { service } = await setup()
   const created = await service.create({

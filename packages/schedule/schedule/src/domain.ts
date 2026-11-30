@@ -1306,14 +1306,16 @@ export function decodeRRuleScheduleRecord(value: unknown): RRuleScheduleRecord {
 }
 
 /**
- * Render an instant in the authoritative zone of any timing kind; elapsed and absolute rules use UTC.
+ * Render an instant in the authoritative zone of any timing kind. Delayed, absolute, and fixed-rate rules
+ * (`after`, `at`, `every`) have no zone of their own and use `localTimeZone`.
  * @param record - Timing record that owns the display zone.
  * @param instant - UTC instant to render with second precision.
+ * @param localTimeZone - IANA zone for timing kinds without one (the Schedule service's `localTimeZone()`).
  * @returns Local ISO date-time with its numeric offset.
  */
-export function formatScheduleLocalTime(record: ScheduleRecord, instant: string): string {
+export function formatScheduleLocalTime(record: ScheduleRecord, instant: string, localTimeZone: string): string {
   const timeZone = record.kind === 'rrule' ? readRecurrence(RRule.parse(record.rrule)).timeZone
-    : 'timeZone' in record ? record.timeZone : 'UTC'
+    : 'timeZone' in record ? record.timeZone : localTimeZone
   return Temporal.Instant.from(instant).toZonedDateTimeISO(timeZone)
     .toString({ timeZoneName: 'never', smallestUnit: 'second' })
 }

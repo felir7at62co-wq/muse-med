@@ -89,7 +89,7 @@ function reported<T extends ScheduleCatalogEntry>(task: T) {
   const { involvedSessionIds: _involved, createdAt: _created, executionActive: _execution,
     deliveryFloorEndsAt: _floor, lastDelivery, ...record } = task
   return {
-    ...record, scheduledAtLocal: formatScheduleLocalTime(task, task.scheduledAt),
+    ...record, scheduledAtLocal: formatScheduleLocalTime(task, task.scheduledAt, 'UTC'),
     ...lastDelivery === undefined ? {} : { lastDelivery: {
       scheduledAt: lastDelivery.scheduledAt, deliveredAt: lastDelivery.deliveredAt, targetSessionId: lastDelivery.targetSessionId,
     } },
@@ -556,6 +556,29 @@ describe('Schedule model tools', () => {
       expect(await call(test, 'schedule_list', {})).toMatchObject({ items: [rule] })
       expect(await call(test, 'schedule_edit', { id, action: 'update', title: 'Renamed' })).toMatchObject({ ...rule, title: 'Renamed' })
     })
+
+  // Feedback 6bfe5f14: an every task read +00:00 while an rrule task in Asia/Shanghai read +08:00.
+  it('states zoneless timing kinds in the configured local zone and zoned ones in their own', async () => {
+    const zoned = { ...RECORD_FIELDS, id: ScheduleId('zoned'), kind: 'daily', time: '01:00:00.000', timeZone: 'America/New_York' } satisfies ScheduleRecord
+    const rules = [
+      { ...RECORD_FIELDS, id: ScheduleId('every'), kind: 'every', everySeconds: 60 },
+      { ...RECORD_FIELDS, id: ScheduleId('after'), kind: 'after', afterSeconds: 3600 },
+      { ...RECORD_FIELDS, id: ScheduleId('at'), kind: 'at' },
+    ] satisfies ScheduleRecord[]
+    const test = await setup({
+      config: { localTimeZone: 'Asia/Shanghai' },
+      beforeService: (_ctx, facility) => seedTasks(facility, [...rules, zoned].map(rule => boundTask(SessionId('original'), rule))),
+    })
+    expect(test.service.localTimeZone()).toBe('Asia/Shanghai')
+    const { items } = await call(test, 'schedule_list', {}) as { items: { id: string; scheduledAt: string; scheduledAtLocal: string }[] }
+    for (const rule of rules) {
+      const item = items.find(entry => entry.id === rule.id)
+      expect(item?.scheduledAtLocal).toBe(formatScheduleLocalTime(rule, rule.scheduledAt, 'Asia/Shanghai'))
+      expect(item?.scheduledAtLocal).toMatch(/\+08:00$/)
+      expect(item?.scheduledAt).toBe(rule.scheduledAt)
+    }
+    expect(items.find(entry => entry.id === zoned.id)?.scheduledAtLocal).toMatch(/-0[45]:00$/)
+  })
 
   it('changes another Session task and keeps notification bookkeeping out of the model result', async () => {
     const test = await setup()

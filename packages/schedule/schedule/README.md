@@ -58,6 +58,7 @@ The service requires `agents`, `sessions`, `storageDomain`, and `sessionPersiste
 | `deliveryHistoryRecords` | `200` | Retain the newest 1–10,000 receipts per task. |
 | `newSessionIntervalSeconds` | `60` | Delivery floor for `new` targets, from 60 through 604,800 seconds. |
 | `heldRecheckSeconds` | `60` | Wait, from 1 through 86,400 seconds, before a held reminder checks its target again. |
+| `localTimeZone` | Host process zone | IANA zone that states times of `after`, `at`, and `every` tasks, which have no zone of their own: the tools' `scheduledAtLocal` and created Session titles. `localTimeZone()` returns it; an unknown zone fails at load. |
 
 The [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-schedule) defines all fields. Remote `deliveryLimits()` exposes the effective new-Session interval for UI hints.
 

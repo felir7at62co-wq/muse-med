@@ -54,13 +54,13 @@ describe('RRULE Schedule policy', () => {
 
   it('states an instant as wall time with its offset in the DTSTART zone', () => {
     const record = createRRuleScheduleRecord(ScheduleId('task'), 'Task', 'Prompt', daily, now)
-    expect(formatScheduleLocalTime(record, '2026-09-16T01:02:59.999Z')).toBe('2026-09-16T01:02:59+00:00')
+    expect(formatScheduleLocalTime(record, '2026-09-16T01:02:59.999Z', 'Asia/Tokyo')).toBe('2026-09-16T01:02:59+00:00')
     const zoned = rule('FREQ=DAILY', 'DTSTART;TZID=Asia/Shanghai:20260916T090000')
-    expect(formatScheduleLocalTime({ ...record, rrule: zoned }, '2026-09-16T16:30:00.000Z')).toBe('2026-09-17T00:30:00+08:00')
+    expect(formatScheduleLocalTime({ ...record, rrule: zoned }, '2026-09-16T16:30:00.000Z', 'UTC')).toBe('2026-09-17T00:30:00+08:00')
     // The offset distinguishes the two instants of a repeated wall time.
     const fallback = rule('FREQ=DAILY', 'DTSTART;TZID=America/New_York:20261101T013000')
-    expect(formatScheduleLocalTime({ ...record, rrule: fallback }, '2026-11-01T05:30:00.000Z')).toBe('2026-11-01T01:30:00-04:00')
-    expect(formatScheduleLocalTime({ ...record, rrule: fallback }, '2026-11-01T06:30:00.000Z')).toBe('2026-11-01T01:30:00-05:00')
+    expect(formatScheduleLocalTime({ ...record, rrule: fallback }, '2026-11-01T05:30:00.000Z', 'UTC')).toBe('2026-11-01T01:30:00-04:00')
+    expect(formatScheduleLocalTime({ ...record, rrule: fallback }, '2026-11-01T06:30:00.000Z', 'UTC')).toBe('2026-11-01T01:30:00-05:00')
   })
 
   it.each([Number.NaN, MIN_FOUR_DIGIT_YEAR_MS - 1, MAX_FOUR_DIGIT_YEAR_MS + 1])(

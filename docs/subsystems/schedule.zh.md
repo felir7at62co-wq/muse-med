@@ -170,6 +170,12 @@ holdDelivery(check: ScheduleHoldCheck): () => void
 /** Recheck held reminders now, after a hold provider's state changed (for example the question was answered). */
 recheckHeld(): void
 
+/**
+ * The zone that states the times of timing kinds without a zone of their own (`after`, `at`, `every`).
+ * @returns The configured `localTimeZone`, or the Host process's own zone when the deployment states none.
+ */
+localTimeZone(): string
+
 /** Read effective delivery limits without loading or activating a task.
  * @returns The configured minimum spacing between deliveries that each create a Session, in seconds.
  */
