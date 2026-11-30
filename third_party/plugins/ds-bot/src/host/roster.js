@@ -46,6 +46,17 @@ function cleanBrowserGrants(input) {
   return grants
 }
 
+// The most other folders of one drama a folder change names.
+const TWINS_SHOWN = 5
+
+/**
+ * The sentence that names other folders of the same drama, or ''.
+ * @param {string[] | undefined} twins Absolute paths (drama-twins.js).
+ * @returns {string} A sentence with a leading space, or ''.
+ */
+export const twinsText = twins => (twins === undefined || twins.length === 0 ? ''
+  : ` This drama already has ${twins.length === 1 ? 'a folder' : 'folders'} at ${twins.join(', ')}: work in ${twins.length === 1 ? 'it' : 'the one in use'} unless a second copy is wanted, or the episodes and source videos end up split and copied twice.`)
+
 export function install(rt) {
   const { ctx, defaults, state } = rt
 
@@ -417,7 +428,7 @@ export function install(rt) {
     if (change === undefined || mainBotId === undefined || mainBotId === bot.id || change.by === mainBotId || rt.botOf(mainBotId) === undefined) return
     const who = change.by === 'user' ? 'the user' : rt.botOf(change.by)?.name ?? 'another Bot'
     const to = bot.workDir ?? 'the team workspace'
-    const text = `${bot.name}'s working folder was changed by ${who}${change.from ? ` from ${change.from}` : ''} to ${to}.${change.empty ? ' That folder is empty: if work was expected there, check that it is the right one.' : ''} Tell the user if it matters.`
+    const text = `${bot.name}'s working folder was changed by ${who}${change.from ? ` from ${change.from}` : ''} to ${to}.${change.empty ? ' That folder is empty: if work was expected there, check that it is the right one.' : ''}${twinsText(change.twins)} Tell the user if it matters.`
     void rt.deliver({ toId: mainBotId, role: 'notice', note: 'Working folder changed', text })
       .catch((error) => {
         // An unloading plugin drops the notice with everything else it was doing; that is no fault to report.
@@ -546,7 +557,9 @@ export function install(rt) {
     // the Bot (who, when, from where; whether the new folder holds nothing) for list_bots and the Main Bot.
     if (moved) {
       const empty = workDir !== undefined && await readdir(workDir).then(names => names.every(name => name.startsWith('.')), () => false)
-      bot.folderChange = { by: actorId ?? 'user', at: Date.now(), ...(folderBefore ? { from: folderBefore } : {}), ...(empty ? { empty: true } : {}) }
+      // Feedback 4a7fc9b9: a second folder for a drama that already has one splits its work; the others are named.
+      const twins = workDir === undefined ? [] : (await rt.dramaTwins?.(workDir) ?? []).slice(0, TWINS_SHOWN)
+      bot.folderChange = { by: actorId ?? 'user', at: Date.now(), ...(folderBefore ? { from: folderBefore } : {}), ...(empty ? { empty: true } : {}), ...(twins.length > 0 ? { twins } : {}) }
     }
     await rt.save()
     // The system prompt reads the live profile every turn, but a Session with

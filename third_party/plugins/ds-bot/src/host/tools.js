@@ -17,6 +17,7 @@ import { isOpenPart, ownChatSessions, taskModelOf } from './threads.js'
 import { mentionSpans } from '../shared/mentions.js'
 import { plainToolSchema } from './tool-schema.js'
 import { QUOTE_LINES_MAX, readQuote } from './quote.js'
+import { twinsText } from './roster.js'
 import { answerSender } from './turns.js'
 import { checkShownView, showViewDescription, showViewParameters } from 'deep-view/core'
 
@@ -115,7 +116,7 @@ export function install(rt) {
     const retrying = failed === undefined || failed.answeredSince === true ? undefined : rt.autoRetry?.lineOf(bot.id)
     const lastError = failed === undefined ? '' : `\n  last_error: ${failed.code}${failed.status ? ` ${failed.status}` : ''} @ ${localTime(failed.at)}${failed.answeredSince === true ? ', answered again since' : ''}${retrying ? `; ${retrying}` : ''}`
     const change = bot.folderChange
-    const folderLine = change === undefined ? '' : `\n  folder changed ${localTime(change.at)} by ${change.by === 'user' ? 'the user' : rt.botOf(change.by)?.name ?? 'a Bot'}${change.from ? ` (was ${change.from})` : ''}${change.empty ? '; the folder was empty when set' : ''}`
+    const folderLine = change === undefined ? '' : `\n  folder changed ${localTime(change.at)} by ${change.by === 'user' ? 'the user' : rt.botOf(change.by)?.name ?? 'a Bot'}${change.from ? ` (was ${change.from})` : ''}${change.empty ? '; the folder was empty when set' : ''}${change.twins?.length ? `; the drama also has ${change.twins.join(', ')}` : ''}`
     const sessions = sessionsOf(bot, meta, detailed)
     const shells = (emptyShells.get(bot.id) ?? []).map(({ dir, hongguoId }) => `\n  workspace_empty_shell: true — ${dir} (Hongguo id ${hongguoId}) has no source video and no script yet`).join('')
     return `- ${bot.name}${tags ? ` (${tags})` : ''}${job}${now}${lastError}${folderLine}${sessions}${shells}`
@@ -796,7 +797,9 @@ export function install(rt) {
         })
         const alike = similarBotNames(bot)
         const apart = alike.length === 0 ? '' : ` Its name is close to ${alike.join(', ')}: messages and stop requests by name can reach the wrong one, so give them names that tell them apart (update_bot), or tell them apart by section and folder in list_bots.`
-        return `Created ${bot.name}${workDir ? `, working in ${workDir}` : ''}. It is greeting the user now.${apart}`
+        // Feedback 4a7fc9b9: a new Bot set up in a second folder for a drama is told apart the same way as a move.
+        const twins = workDir === undefined ? '' : twinsText((await rt.dramaTwins?.(workDir) ?? []).slice(0, 5))
+        return `Created ${bot.name}${workDir ? `, working in ${workDir}` : ''}. It is greeting the user now.${apart}${twins}`
       } catch (error) {
         return `Could not create the Bot: ${error.message}`
       }
@@ -846,7 +849,8 @@ export function install(rt) {
         if (!moving) return `Updated ${next.name}.`
         const folder = workDir ?? 'the team workspace'
         const empty = next.folderChange?.empty === true ? ` ${folder} is empty: check that it is the right folder before working there.` : ''
-        return bot.id === caller.id ? `Updated ${next.name}. From your next step on, you work in ${folder}.${empty}` : `Updated ${next.name}. It now works in ${folder}.${empty}`
+        const twins = twinsText(next.folderChange?.twins)
+        return bot.id === caller.id ? `Updated ${next.name}. From your next step on, you work in ${folder}.${empty}${twins}` : `Updated ${next.name}. It now works in ${folder}.${empty}${twins}`
       } catch (error) {
         return `Could not update the Bot: ${error.message}`
       }

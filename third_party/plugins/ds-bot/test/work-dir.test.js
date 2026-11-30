@@ -589,6 +589,28 @@ test('a folder move is recorded with who and when, warns when the folder is empt
   assert.match(textOf(notice), /Writer's working folder was changed by Writer from .*empty-drama to .*other-drama\. Tell the user if it matters\./)
 })
 
+// Feedback 4a7fc9b9: a second folder for a drama split its episodes from the standard one and copied the originals twice.
+test('a folder set for a drama that already has one names the other folder', async (t) => {
+  const env = await start()
+  t.after(env.stop)
+  const id = '7451234567890123456'
+  const standard = join(env.team, '转写生产', `霸总的小娇妻-${id}`)
+  mkdirSync(join(standard, '原片'), { recursive: true })
+  const second = join(env.team, `霸总的小娇妻${id}`)
+  mkdirSync(second)
+  writeFileSync(join(second, 'notes.md'), 'x\n')
+  const reply = await env.tool('update_bot', { bot: 'Writer', work_dir: second }, 'a')
+  assert.equal(reply, `Updated Writer. It now works in ${second}. This drama already has a folder at ${standard}: work in it unless a second copy is wanted, or the episodes and source videos end up split and copied twice.`)
+  assert.deepEqual(env.state().bots.b.folderChange.twins, [standard])
+  assert.match(await env.tool('list_bots', {}, 'a'), new RegExp(`folder changed [^\\n]* by Chief; the drama also has ${standard.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))
+  // The standard folder itself, and a folder with no other copy, name nothing.
+  assert.equal(await env.tool('update_bot', { bot: 'Writer', work_dir: standard }, 'a'), `Updated Writer. It now works in ${standard}. This drama already has a folder at ${second}: work in it unless a second copy is wanted, or the episodes and source videos end up split and copied twice.`)
+  const lone = join(env.team, 'lone-drama')
+  mkdirSync(lone)
+  writeFileSync(join(lone, 'notes.md'), 'x\n')
+  assert.equal(await env.tool('update_bot', { bot: 'Writer', work_dir: lone }, 'a'), `Updated Writer. It now works in ${lone}.`)
+})
+
 // #209: DSH 0.2.1 checks a Session's folder as it puts a model request together, before
 // agent/pre-step, and fails the turn when the folder and the one the Session was made in
 // are gone. Its documented way out is to change the Session's folder first.

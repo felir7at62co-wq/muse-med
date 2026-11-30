@@ -7,6 +7,7 @@ import { mkdir, readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { unquote } from './text.js'
+import { TWIN_DEPTH, dramaTwinsOf } from './drama-twins.js'
 
 const PICK_TIMEOUT_MS = 10 * 60_000
 // Muse: the most entries one level of the panel's file tree lists.
@@ -257,5 +258,12 @@ export function install(rt) {
     return { name: basename(root), root, path: relative(root, target), entries: all.slice(0, WORK_FILES_MAX), truncated: all.length > WORK_FILES_MAX }
   }
 
-  Object.assign(rt, { teamFolder, defaultTeamFolder, workDirOf, sessionFolder, isFolder, real, realBeyond, folderAt, cleanWorkDir, workFolder, inData, setTeamWorkspace, sessionsOfBot, approveFolder, folderEndpoint, partFolder, workFiles })
+  // Other folders of the drama a folder holds (drama-twins.js): under the team folder and the default one, and beside
+  // every Bot's own folder.
+  const dramaTwins = dir => dramaTwinsOf(dir, { roots: [
+    { path: teamFolder(), depth: TWIN_DEPTH },
+    { path: defaultTeamFolder(), depth: TWIN_DEPTH },
+    ...Object.values(state.bots ?? {}).flatMap(bot => (typeof bot.workDir === 'string' && bot.workDir !== '' ? [{ path: dirname(bot.workDir), depth: 1 }] : [])),
+  ] })
+  Object.assign(rt, { dramaTwins, teamFolder, defaultTeamFolder, workDirOf, sessionFolder, isFolder, real, realBeyond, folderAt, cleanWorkDir, workFolder, inData, setTeamWorkspace, sessionsOfBot, approveFolder, folderEndpoint, partFolder, workFiles })
 }
