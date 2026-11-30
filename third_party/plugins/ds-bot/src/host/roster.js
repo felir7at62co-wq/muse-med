@@ -419,7 +419,11 @@ export function install(rt) {
     const to = bot.workDir ?? 'the team workspace'
     const text = `${bot.name}'s working folder was changed by ${who}${change.from ? ` from ${change.from}` : ''} to ${to}.${change.empty ? ' That folder is empty: if work was expected there, check that it is the right one.' : ''} Tell the user if it matters.`
     void rt.deliver({ toId: mainBotId, role: 'notice', note: 'Working folder changed', text })
-      .catch(error => rt.warn('ds-bot: the folder notice for %s did not reach the Main Bot: %s', bot.name, error?.message ?? error))
+      .catch((error) => {
+        // An unloading plugin drops the notice with everything else it was doing; that is no fault to report.
+        if (ctx.fiber?.uid === null || /in inactive context/.test(String(error?.message ?? error))) return
+        rt.warn('ds-bot: the folder notice for %s did not reach the Main Bot: %s', bot.name, error?.message ?? error)
+      })
   }
 
   async function updateBot(id, patch, actorId, fromSessionId) {
