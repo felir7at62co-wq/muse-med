@@ -9,7 +9,8 @@
  * the person's own typing, answered on the card. A Bot's turn and a schedule's turn are answered on that same card,
  * except one: on the owner's account, a schedule whose record says the person made it themselves in Muse goes ahead
  * unasked, because nobody is watching to answer. A schedule a Bot or a chat app made or changed, or one nothing recorded
- * the maker of, asks the card, so where nobody answers nothing changes. Someone else using this Muse, a group's turn and a
+ * the maker of, asks the card, so where nobody answers nothing changes. A change the console itself lists without a card
+ * (`confirm: "none"`) goes ahead for every turn that may change at all. Someone else using this Muse, a group's turn and a
  * subagent's session read and change nothing.
  *
  * A change is prepared by the console first, then confirmed on the card in the person's own chat, then performed with the
@@ -185,6 +186,7 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
     name: CONSOLE_CHANGE_TOOL, deferLoading: true,
     description: '改网页管理台里的东西，用这台电脑上登录的 Muse 账号，权限跟这个人在网页上一样。'
       + '每一笔先在卡片上写明要改什么、改前改后、怎么撤回，本人点了才真的改；照一份清单改一两百条也只点一次卡。'
+      + '清单里 confirm 是 none 的（比如补剧本的来源、做法、上一版、受众、标签）不弹卡，按账号权限直接做，回包写明；是自己推断的就带上 infer:true，标成「Muse 推断」，人改过的不会被盖掉，以后能撤回。'
       + '能改的一律看 abilities 里 kind 是 change 的那些，那里列的就是现在真做得到的；清单里没有的名字会被拒。'
       + '定时任务：主人账号里本人在 Muse 里亲手建的那种没人看着，照预演直接做，回包写明做了什么；'
       + 'Bot、聊天软件建的或改过的、不知道谁建的，一律走卡，没人点就等于没改；要本人点审批卡的那种（额度大额）定时任务里都不做。'
@@ -226,6 +228,13 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
         // chat app answers into; a change only the person may approve is never made where they are not there.
         if (prepared.ownerOnly === true && who !== 'owner') {
           return { state: 'refused', guidance: '这一笔要本人自己点审批卡（金额大），定时任务里做不了。等本人在 Muse 里说。' + NOTHING_CHANGED }
+        }
+        if (item.confirm === 'none' && prepared.ownerOnly !== true) {
+          // A change the console asks no card for (such as filling in where a script came from): the account's role
+          // decides, the console records it, and what is marked as Muse's own guess can be undone.
+          const done = await client.commit(prepared.token)
+          return json({ state: 'done', do: doName, result: done.result, confirmed: 'without-card',
+            guidance: `这一笔管理台不要求弹卡，按账号权限直接做了：\n${prepared.card}\n管理台里已经记下这一笔，能撤回的照旧能撤回。` })
         }
         if (who === 'own-schedule') {
           // The owner's own schedule, made by them in Muse: nobody is watching, so there is no card to ask; the console

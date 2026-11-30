@@ -9,6 +9,11 @@
  * library script and version it was made from, how many episodes and characters, whether it is final, and its tags.
  * Only a yes sends it. A chat app's turn and someone else using this Muse send nothing either way. The console decides
  * who may add to which script, records who handed it in, and never deletes; this tool adds no permission of its own.
+ *
+ * Every script says where it came from (design `.artifacts/web-console/剧本来源溯源-设计-1130.md` §6): a new script's first
+ * version names its `source` (and, for a transcription or a novel conversion, the data-station `work`), one made from a
+ * library script names its `method` and `parent`, and a new version of a library script keeps that script's own. What is
+ * missing is refused before anything is read, telling Muse to ask the person.
  */
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
@@ -17,7 +22,7 @@ import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { MuseConsoleError } from './console.ts'
-import type { MuseConsoleClient, MuseConsoleFailure, MuseScriptHandIn } from './console.ts'
+import type { MuseConsoleClient, MuseConsoleFailure, MuseScriptHandIn, MuseScriptHandInSource } from './console.ts'
 import type { OwnerAsk } from './console-tools.ts'
 
 /** Tool name, also named to the approval service as a tool whose question is asked under every permission mode. */
@@ -28,16 +33,23 @@ const HAND_IN_MAX_BYTES = 7 * 1024 * 1024
 /** Most episodes one hand-in carries, as the console allows. */
 const HAND_IN_MAX_EPISODES = 2000
 
-const KINDS = { transcribe: '转写', swap: '换梗', adapt: '改编', refine: '精修', original: '原创' } as const
-type Kind = keyof typeof KINDS
-const MADE_FROM: readonly Kind[] = ['swap', 'adapt', 'refine']
-const TAG_KINDS = { genre: '题材', audience: '受众', custom: '标签' } as const
-/** 上线平台 and 授权: one value each; `clear` empties what the library holds. */
-const RELEASES = { hongguo: '只上红果', all: '全平台', clear: '清空' } as const
-const LICENSES = { none: '不需要', pending: '待办', granted: '已有', clear: '清空' } as const
-/** 受众分组 ids; what each group is called lives in the console, not here. */
-const SEGMENTS = { 甲: '甲', 乙: '乙', 丙: '丙', 丁: '丁', 戊: '戊', clear: '清空' } as const
-type Choice<T> = Exclude<keyof T, 'clear'> | null
+/** Sources a hand-in may name; 剧壳 and 剧变 scripts come in through their own imports, never through a hand-in. */
+const SOURCES = {
+  douyin_video: '抖音视频转剧本', hongguo_video: '红果视频转剧本', lvpaopao_video: '绿泡泡视频转剧本',
+  qimao_novel: '七猫小说转剧本', fanqie_novel: '番茄小说转剧本', original: '原创',
+} as const satisfies Record<MuseScriptHandInSource, string>
+/** Sources made from a data-station work, and that work's platform. */
+const WORK_PLATFORMS: Partial<Record<MuseScriptHandInSource, string>> = {
+  douyin_video: 'douyin', hongguo_video: 'hongguo', lvpaopao_video: 'lvpaopao', qimao_novel: 'qimao', fanqie_novel: 'fanqie',
+}
+/** The usual methods; Muse may name another when the work is something else. */
+const METHODS: Readonly<Record<string, string>> = { swap: '换梗', adapt: '改编', refine: '精修' }
+const TAG_KINDS = { audience: '受众', genre: '题材', custom: '标签' } as const
+/** The audiences the library uses most, offered as examples; any other audience is written as it is. */
+const AUDIENCES = ['熟龄女性·家庭婚姻', '熟龄女性·长辈归来', '熟龄男性·年代致富', '全年龄·甜宠豪门', '女频·古装宅斗'] as const
+/** Most characters of a method name. */
+const METHOD_CHARS = 20
+const ASK_PERSON = '看不出来就先问用户，不要猜：'
 
 const NOTHING_SENT = '什么都没交。'
 
@@ -52,7 +64,11 @@ const REFUSALS = {
   parent_not_found: 'parent 写的剧本或那一版不在剧本库里。用 muse_console_read do:"scripts.list" 找到原稿的编号和版本。',
   too_many_tags: '标签一类最多 12 个。',
   invalid_tags: '标签每个最多 20 个字，不能带逗号。',
-  invalid_choice: '上线平台只能是 hongguo、all，授权只能是 none、pending、granted，受众分组只能是甲、乙、丙、丁、戊。',
+  source_required: '剧本库要知道这本是从哪来的：写 source（原创，或哪个平台的视频、小说转的）。' + ASK_PERSON + '原创还是转写？',
+  invalid_source: 'source 只能是原创，或抖音、红果、绿泡泡视频转剧本，七猫、番茄小说转剧本；剧壳、剧变的剧本走它们自己的导入，不用交稿。',
+  invalid_method: '做法名最多 20 个字，不能带逗号。',
+  work_required: '转写和小说转剧本要写 work：原剧或原著在数据站的编号和名字。' + ASK_PERSON + '原剧是哪部？',
+  parent_required: '换梗、改编、精修要写 parent：在剧本库哪份剧本的哪一版上改的。' + ASK_PERSON + '是在哪份剧本上改的？',
 } as const satisfies Record<string, string>
 const FAILURES = {
   'sign-in-required': '这台电脑上的 Muse 登录没有了或过期了。请在 设置 → 账号 里登录后再交。',
@@ -123,14 +139,6 @@ function tagValues(kind: keyof typeof TAG_KINDS, values: unknown): string[] | un
   return clean
 }
 
-/** One 上线平台 or 授权 value as the library takes it: the value, null for `clear`, or nothing when not written. */
-function choice<K extends 'release' | 'license' | 'segment', T extends Record<string, string>>(key: K, table: T, value: unknown):
-Partial<Record<K, Choice<T>>> {
-  if (value === undefined) return {}
-  if (typeof value !== 'string' || !Object.hasOwn(table, value)) throw new HandInRefusal(REFUSALS.invalid_choice)
-  return { [key]: value === 'clear' ? null : value } as Partial<Record<K, Choice<T>>>
-}
-
 /**
  * The card the person answers: everything the library will record that they can check.
  * @param body - What will be sent.
@@ -139,14 +147,14 @@ Partial<Record<K, Choice<T>>> {
 function cardOf(body: MuseScriptHandIn): string {
   const chars = body.episodes.reduce((total, episode) => total + lengthOf(episode.content.trim()), 0)
   const orders = body.episodes.map(episode => episode.order).sort((a, b) => a - b)
-  const drama = body.drama === undefined ? '' : [body.drama.title, body.drama.platform, body.drama.workId].filter(Boolean).join(' · ')
-  const lines = [
-    `交到剧本库：${body.title}${body.scriptId === undefined ? '（新剧本）' : `（剧本 #${body.scriptId} 的新一版）`}`,
-    `出处：${KINDS[body.kind]}${drama ? `；原剧：${drama}` : ''}`,
-  ]
-  if (body.parent !== undefined) lines.push(`从剧本库 #${body.parent.scriptId} 第 ${body.parent.version} 版改来`)
-  else if (MADE_FROM.includes(body.kind)) {
-    lines.push(body.drama?.workId ? '没写从哪一版改来：管理台按原剧找最新的转写或正版，标「推测」' : '没写从哪一版改来，也没写原剧编号：剧本库里这份不连到原稿')
+  const lines = [`交到剧本库：${body.title}${body.scriptId === undefined ? '（新剧本）' : `（剧本 #${body.scriptId} 的新一版）`}`]
+  if (body.scriptId !== undefined) lines.push('来源、做法沿用这本剧本的')
+  if (body.source !== undefined) {
+    const work = body.work === undefined ? '' : `；原剧或原著：${[body.work.title, body.work.workId].filter(Boolean).join(' · ')}`
+    lines.push(`来源：${SOURCES[body.source]}${work}`)
+  }
+  if (body.method !== undefined && body.parent !== undefined) {
+    lines.push(`做法：${METHODS[body.method] ?? body.method}，在剧本库 #${body.parent.scriptId} 第 ${body.parent.version} 版上改的`)
   }
   lines.push(`${orders.length} 集（第 ${orders[0]}–${orders.at(-1)} 集），共 ${chars} 字${body.scope === 'episodes' ? '；只交了一部分集' : ''}`)
   lines.push(`状态：${body.status === 'final' ? '定稿（定了就锁住，要改得先撤回）' : '待查'}${body.bot ? `；做的 Bot：${body.bot}` : ''}`)
@@ -154,14 +162,42 @@ function cardOf(body: MuseScriptHandIn): string {
     const values = body.tags?.[kind as keyof typeof TAG_KINDS]
     return values === undefined || values.length === 0 ? [] : [`${label}：${values.join('、')}`]
   })
-  if (tags.length > 0) lines.push(`标签：${tags.join('；')}`)
-  const release = body.tags?.release, license = body.tags?.license
-  if (release !== undefined) lines.push(`上线平台：${RELEASES[release ?? 'clear']}`)
-  if (license !== undefined) lines.push(`授权：${LICENSES[license ?? 'clear']}`)
-  const segment = body.tags?.segment
-  if (segment !== undefined) lines.push(`受众分组：${SEGMENTS[segment ?? 'clear']}`)
+  if (tags.length > 0) lines.push(tags.join('；'))
   lines.push('交进去以后剧本库里不能删，只能再交新一版。')
   return lines.join('\n')
+}
+
+/**
+ * Where the script came from, checked as the library will: a new script's first version names its source (and the work
+ * for one made from a data-station work), one made from a library script names its method and parent, and a new version
+ * of a library script names neither.
+ */
+function originOf(args: {
+  scriptId?: number | undefined
+  source?: string | undefined
+  method?: string | undefined
+  work?: { workId?: string | undefined; title?: string | undefined } | undefined
+  parent?: { scriptId: number; version: number } | undefined
+}): Pick<MuseScriptHandIn, 'source' | 'work' | 'method' | 'parent'> {
+  if (args.scriptId !== undefined) return {}
+  const method = args.method?.trim() ?? ''
+  if (method !== '') {
+    if (lengthOf(method) > METHOD_CHARS || /[,，、;；\n]/u.test(method)) throw new HandInRefusal(`做法名最多 ${METHOD_CHARS} 个字，不能带逗号。`)
+    if (args.parent === undefined) throw new HandInRefusal(REFUSALS.parent_required)
+    return { method, parent: { scriptId: args.parent.scriptId, version: args.parent.version } }
+  }
+  if (args.source === undefined) throw new HandInRefusal(REFUSALS.source_required)
+  if (!Object.hasOwn(SOURCES, args.source)) throw new HandInRefusal(`source 只能是 ${Object.keys(SOURCES).join('、')}。`)
+  const source = args.source as MuseScriptHandInSource
+  const platform = WORK_PLATFORMS[source]
+  if (platform === undefined) return { source }
+  const workId = args.work?.workId?.trim() ?? ''
+  if (workId === '') throw new HandInRefusal(REFUSALS.work_required)
+  if (!new RegExp(`^${platform}:[0-9A-Za-z_-]{1,64}$`, 'u').test(workId)) {
+    throw new HandInRefusal(`${SOURCES[source]}的 work.workId 要是 ${platform}: 开头的数据站编号，如 ${platform}:7550544718799588376。`)
+  }
+  const title = args.work?.title?.trim()
+  return { source, work: { platform, workId, ...title ? { title } : {} } }
 }
 
 /**
@@ -176,15 +212,25 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient): 
     name: SCRIPT_HAND_IN_TOOL, deferLoading: true,
     description: '把写好的剧本交进网页管理台的剧本库（新剧本，或已有剧本的新一版），用这台电脑上登录的 Muse 账号。'
       + '正文从当前工作目录里按集的 Markdown 文件读，不要把正文写进参数。'
+      + '每本都要写清从哪来：新剧本没有做法的写 source（原创，或抖音、红果、绿泡泡视频转剧本，七猫、番茄小说转剧本；剧壳、剧变的剧本走导入，不用交稿），'
+      + '转写和小说转剧本再写 work（原剧或原著在数据站的编号和名字，小说用 data_station_novel 回来的 workId 和书名）；'
+      + '在剧本库某份剧本上做的写 method（换梗 swap、改编 adapt、精修 refine，别的做法直接写做法名）和 parent（那份的编号和版本，用 muse_console_read 的 scripts.list / scripts.read 找），这时不用写 source；'
+      + '给已有剧本加一版（scriptId）来源和做法都沿用那本的。用户拖进来的剧本看不出来的，先问用户：原创还是转写？原剧是哪部？在哪份上改的？'
+      + '我们自己的 Bot 知道就直接填。受众直接写受众（常用：' + AUDIENCES.join('、') + '，别的照实写），题材标签可以新建。'
       + '新剧本的初稿（不写 final、不写 scriptId）直接交进去，不弹卡，定时任务里半夜也能交；'
-      + '定稿（final:true）或给已有剧本加一版（scriptId）要本人在卡片上看一次：剧名、出处、原剧、从哪一版改来、集数字数、是否定稿、标签，点了才交。'
-      + '番茄小说改编的只上红果，tags 写 release: hongguo、license: pending（授权待办，上红果前必须有）。'
-      + '出处必写：kind 写转写 transcribe、换梗 swap、改编 adapt、精修 refine 或原创 original；换梗、改编、精修要写 parent（原稿在剧本库里的编号和版本，用 muse_console_read 的 scripts.list / scripts.read 找），'
-      + '找不到原稿时写 drama.workId（数据站编号，如 hongguo:123），管理台会按原剧推测。只有用户说了定稿才写 final:true。'
-      + '剧本库里不能删，交错了只能再交一版。聊天软件里发来的、借这台 Muse 的别人、没人能点卡的地方：一律不交。',
+      + '定稿（final:true）或给已有剧本加一版（scriptId）要本人在卡片上看一次，点了才交。'
+      + '只有用户说了定稿才写 final:true。剧本库里不能删，交错了只能再交一版。聊天软件里发来的、借这台 Muse 的别人、没人能点卡的地方：一律不交。',
     parameters: {
       title: { type: 'string', required: true, description: '剧名，1–200 字，和交付的文件一致。' },
-      kind: { type: 'string', required: true, enum: Object.keys(KINDS), description: 'transcribe 转写、swap 换梗、adapt 改编、refine 精修、original 原创。' },
+      source: { type: 'string', enum: Object.keys(SOURCES),
+        description: '新剧本第一版、没有做法时写：douyin_video、hongguo_video、lvpaopao_video 视频转剧本，qimao_novel、fanqie_novel 小说转剧本，original 原创。' },
+      work: { type: 'object', additionalProperties: false, description: '转写和小说转剧本的原剧或原著：{workId, title?}，workId 是数据站编号，如 hongguo:123、fanqie:7276384138653862966。', properties: {
+        workId: { type: 'string', required: true }, title: { type: 'string' },
+      } },
+      method: { type: 'string', description: '在剧本库某份剧本上做的：swap 换梗、adapt 改编、refine 精修，别的做法直接写做法名（最多 20 字）。' },
+      parent: { type: 'object', additionalProperties: false, description: '写了 method 时必写：在剧本库哪份的哪一版上做的，{scriptId, version}。', properties: {
+        scriptId: { type: 'integer', required: true }, version: { type: 'integer', required: true },
+      } },
       episodes: { type: 'array', required: true, description: '按集的 Markdown 源稿，路径相对当前工作目录。', items: {
         type: 'object', additionalProperties: false, properties: {
           order: { type: 'integer', required: true, description: '第几集，从 1 起。' },
@@ -192,26 +238,16 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient): 
           title: { type: 'string', description: '这一集的集名；不写就是「第 N 集」。' },
         },
       } },
-      parent: { type: 'object', additionalProperties: false, description: '换梗、改编、精修的原稿：{scriptId, version}，剧本库里的编号和版本。', properties: {
-        scriptId: { type: 'integer', required: true }, version: { type: 'integer', required: true },
-      } },
-      drama: { type: 'object', additionalProperties: false, description: '原剧：{title?, platform?, workId?}，workId 用数据站的编号，如 hongguo:123。转写必写。', properties: {
-        title: { type: 'string' }, platform: { type: 'string' }, workId: { type: 'string' },
-      } },
       bot: { type: 'string', description: '做这份的 Bot 名字，如「换梗1」。' },
       scriptId: { type: 'integer', description: '给剧本库里已有的这本加一版时写它的编号；新剧本不写。' },
       final: { type: 'boolean', description: '用户明确说定稿时才写 true；默认待查。' },
       scope: { type: 'string', enum: ['whole', 'episodes'], description: 'whole 整部（默认）；episodes 只交了一部分集。' },
       tags: { type: 'object', additionalProperties: false,
-        description: '{genre?, audience?, custom?, release?, license?, segment?}：题材、受众、标签每类最多 12 个，每个最多 20 字、不带逗号；'
-          + 'release 上线平台、license 授权、segment 受众分组各一个值，clear 清空。番茄小说改编的写 release: hongguo、license: pending。人在网页上改过的那一类交稿不会动它。',
+        description: '{audience?, genre?, custom?}：受众、题材、自定义标签，每类最多 12 个，每个最多 20 字、不带逗号，可以新建。'
+          + '受众直接写，常用的有' + AUDIENCES.join('、') + '。人在网页上改过的那一类交稿不会动它。',
         properties: {
-          genre: { type: 'array', items: { type: 'string' } }, audience: { type: 'array', items: { type: 'string' } },
+          audience: { type: 'array', items: { type: 'string' } }, genre: { type: 'array', items: { type: 'string' } },
           custom: { type: 'array', items: { type: 'string' } },
-          release: { type: 'string', enum: Object.keys(RELEASES), description: 'hongguo 只上红果（番茄 IP），all 全平台，clear 清空。' },
-          license: { type: 'string', enum: Object.keys(LICENSES), description: 'none 不需要，pending 待办（上红果前必须有），granted 已有，clear 清空。' },
-          segment: { type: 'string', enum: Object.keys(SEGMENTS),
-            description: '受众分组：甲、乙、丙、丁、戊之一（各组的名字在 muse_console_read 的 tasks.candidates 里），clear 清空；不写就空着。' },
         } },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
@@ -225,27 +261,19 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient): 
       if (gate === undefined) return { state: 'refused', guidance: '这里不能弹出确认，' + NOTHING_SENT }
       const cwd = exec.agent?.session.header.cwd
       if (cwd === undefined) return { state: 'failed', code: 'workspace-required', guidance: '需要在一个有工作目录的对话里交稿。' + NOTHING_SENT }
-      const kind = args.kind as Kind
       let body: MuseScriptHandIn
       try {
-        if (!Object.hasOwn(KINDS, kind)) throw new HandInRefusal('kind 只能是 transcribe、swap、adapt、refine、original。')
+        const origin = originOf(args)
         const title = args.title.trim()
         if (title === '' || lengthOf(title) > 200) throw new HandInRefusal('剧名要 1–200 字。')
         const episodes = Array.isArray(args.episodes) ? args.episodes as EpisodeArg[] : []
         if (episodes.length === 0 || episodes.length > HAND_IN_MAX_EPISODES) throw new HandInRefusal(`一次交 1–${HAND_IN_MAX_EPISODES} 集。`)
-        if (kind === 'transcribe' && !args.drama?.workId && !args.drama?.title) throw new HandInRefusal('转写要写原剧 drama（至少剧名或数据站编号）。')
-        const tags = args.tags === undefined ? undefined : {
-          ...Object.fromEntries(Object.keys(TAG_KINDS).flatMap((tagKind) => {
-            const values = tagValues(tagKind as keyof typeof TAG_KINDS, (args.tags as Record<string, unknown>)[tagKind])
-            return values === undefined ? [] : [[tagKind, values]]
-          })),
-          ...choice('release', RELEASES, args.tags.release), ...choice('license', LICENSES, args.tags.license),
-          ...choice('segment', SEGMENTS, args.tags.segment),
-        }
+        const tags = args.tags === undefined ? undefined : Object.fromEntries(Object.keys(TAG_KINDS).flatMap((tagKind) => {
+          const values = tagValues(tagKind as keyof typeof TAG_KINDS, (args.tags as Record<string, unknown>)[tagKind])
+          return values === undefined ? [] : [[tagKind, values]]
+        }))
         body = {
-          title, kind, episodes: await readEpisodes(cwd, episodes),
-          ...(args.parent === undefined ? {} : { parent: { scriptId: args.parent.scriptId, version: args.parent.version } }),
-          ...(args.drama === undefined ? {} : { drama: Object.fromEntries(Object.entries(args.drama).filter(([, value]) => typeof value === 'string' && value !== '')) }),
+          title, ...origin, episodes: await readEpisodes(cwd, episodes),
           ...(args.bot === undefined || args.bot === '' ? {} : { bot: args.bot }),
           ...(args.scriptId === undefined ? {} : { scriptId: args.scriptId }),
           status: args.final === true ? 'final' : 'checking',
@@ -268,7 +296,10 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient): 
         const parent = stored.parent === null ? '没连到原稿'
           : `从 #${stored.parent.scriptId} 第 ${stored.parent.version} 版来${stored.parent.inferred === true ? '（管理台按原剧推测的）' : ''}`
         return {
-          state: 'done', scriptId: stored.id, version: stored.version, created: stored.created, kind: stored.kind, status: body.status === 'final' ? 'final' : 'checking',
+          state: 'done', scriptId: stored.id, version: stored.version, created: stored.created,
+          ...typeof stored.lineage?.source === 'string' ? { source: stored.lineage.source } : {},
+          ...typeof stored.lineage?.method === 'string' ? { method: stored.lineage.method } : {},
+          status: body.status === 'final' ? 'final' : 'checking',
           confirmed: draft ? 'draft-without-card' : 'card',
           parent: stored.parent === null ? null
             : { scriptId: stored.parent.scriptId, version: stored.parent.version, inferred: stored.parent.inferred === true },

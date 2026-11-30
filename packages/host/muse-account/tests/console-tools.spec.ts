@@ -282,3 +282,20 @@ it('refuses a save with no workspace, and leaves nothing behind when the transfe
     expect(await readdir(cwd)).toEqual([])
   } finally { await rm(cwd, { recursive: true, force: true }) }
 })
+
+it('makes a change the console lists without a card straight away for every turn that may change, and none for a chat app', async () => {
+  for (const who of ['owner', 'own-schedule'] as const) {
+    const { ctx, client, ask } = await setup({ who, role: 'owner' })
+    client.abilities.mockResolvedValueOnce({ ...list, me: { ...list.me, role: 'owner' },
+      abilities: [...list.abilities, ability({ name: 'scripts.lineage', kind: 'change', asker: 'account', confirm: 'none' })] })
+    const outcome = text(await run(ctx, 'muse_console_change', { do: 'scripts.lineage', args: { id: 42, source: 'original', infer: true } }))
+    expect(outcome, who).toContain('"confirmed":"without-card"')
+    expect(ask).not.toHaveBeenCalled()
+    expect(client.commit).toHaveBeenCalledTimes(1)
+  }
+  const chat = await setup({ who: 'chat' })
+  chat.client.abilities.mockResolvedValueOnce({ ...list,
+    abilities: [...list.abilities, ability({ name: 'scripts.lineage', kind: 'change', asker: 'account', confirm: 'none' })] })
+  expect(text(await run(chat.ctx, 'muse_console_change', { do: 'scripts.lineage', args: { id: 42 } }))).toContain('refused')
+  expect(chat.client.commit).not.toHaveBeenCalled()
+})
