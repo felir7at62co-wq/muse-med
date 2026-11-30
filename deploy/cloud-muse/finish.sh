@@ -15,7 +15,7 @@ RELEASE_NAME=$(srv "basename \"\$(cat '$OPS/release.path' 2>/dev/null)\" 2>/dev/
 BLOCKS=$(srv "python3 - blocks" < "$REL_DIR/server/finish-queue.py")
 TOKENS=$(printf '%s' "$BLOCKS" | python3 -c 'import json,sys; print(" ".join(e["tokens"][0] for e in json.load(sys.stdin)["entries"] if e["tokens"]))')
 ANCESTRY=$( [ -n "$TOKENS" ] && mac_script ancestry.zsh "$S" $TOKENS || true)
-PLAN=$(python3 - "$S" "$RELEASE_NAME" "$BLOCKS" "$ANCESTRY" "$(printf '%s\n' "${SHIP[@]}")" "$(printf '%s\n' "${KEEP[@]}")" <<'PY'
+PLAN=$(python3 - "$S" "$RELEASE_NAME" "$BLOCKS" "$ANCESTRY" "$(printf '%s\n' ${SHIP[@]+"${SHIP[@]}"})" "$(printf '%s\n' ${KEEP[@]+"${KEEP[@]}"})" <<'PY'
 import json, sys
 s, release, blocks, ancestry, ship_txt, keep_txt = sys.argv[1:7]
 blocks = json.loads(blocks)

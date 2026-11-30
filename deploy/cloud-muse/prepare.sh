@@ -51,6 +51,6 @@ fi
 say "build and prepare on the server (follow: $OPS/logs/prepare-run.log)"
 # People use the server meanwhile. The disk has no scheduler that honours ionice, so its share is capped by bandwidth.
 LIMITS=(-p Nice=19 -p CPUWeight=20 -p CPUQuota=300% -p "'IOReadBandwidthMax=/opt 80M'" -p "'IOWriteBandwidthMax=/opt 60M'")
-run_unit "muse-cloud-prepare-$SHORT" "$OPS/logs/prepare-run.log" "$OPS/prepare.exit" "${LIMITS[@]}" /bin/bash "$OPS/server/prepare-server.sh" "$S" "${EXTRA[@]}" \
+run_unit "muse-cloud-prepare-$SHORT" "$OPS/logs/prepare-run.log" "$OPS/prepare.exit" "${LIMITS[@]}" /bin/bash "$OPS/server/prepare-server.sh" "$S" ${EXTRA[@]+"${EXTRA[@]}"} \
   && say "prepared. Review $OPS/carry.txt and $OPS/dump/compare.txt, then switch.sh $SHORT" \
   || die "prepare stopped; fix and rerun prepare.sh (finished stages are skipped)"
