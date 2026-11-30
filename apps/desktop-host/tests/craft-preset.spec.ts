@@ -240,6 +240,19 @@ it('gives the lean preset a data-first 换梗 skill and a refine skill that clea
   expect(refine?.content).toMatch(/无法判断时保留原标记/u)
 })
 
+// Owner decision 2026-11-30 20:04: a lead picks the next A-line drama whenever the group has a free Bot, reasons from the data
+// station's marks without hard-coded thresholds, checks the task table first and records a release.
+it('gives a lead a topic-picking skill driven by free capacity and the station marks', () => {
+  const skill = Craft.readCraftSkills().find(entry => entry.name === 'muse-topic-picking')
+  expect(skill?.description).toMatch(/主编给自己带的转写组挑下一部红果剧/u)
+  expect(skill?.content).toMatch(/有空闲名额.*就选下一部。不按固定数量/su)
+  expect(skill?.content).toMatch(/`douyinOverLine`.*`douyinRising`.*线是多少由数据站定，不在这里写死/su)
+  expect(skill?.content).toMatch(/每个剧种里按 `score` 从高到低看，不跨剧种比分/u)
+  expect(skill?.content).toMatch(/转 B 线.*不转视频/su)
+  expect(skill?.content).toMatch(/先在任务表查这部剧有没有人开工.*理由写一句.*`transcribe_release`/su)
+  expect(skill?.content).not.toMatch(/100 万|3000 万|14 天/u)
+})
+
 // Owner decision 2026-11-28 (「听得懂但不自己用」): a user's 「洗稿」 still selects 换梗, but Muse's own words are 换梗, 二创 or 改编.
 it('names 洗稿 only as the user word that selects the 换梗 skill', async () => {
   const skills = Craft.readCraftSkills()
