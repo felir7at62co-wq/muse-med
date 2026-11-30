@@ -453,24 +453,24 @@ test('scripts.lineage fills and corrects 来源, 做法, 上一版, 受众 and �
  }finally{await fixture.close();}
 });
 
-test('scripts.tags changes a script\'s tags through the page\'s own rule, logs each change and keeps the system off',async()=>{
+test('scripts.lineage changes 受众, 题材 and 标签 through the page\'s own rule, logs each change, keeps the system off, and undoes and restores',async()=>{
  const fixture=await readFixture();
  try{
   const state=fixture.state();
   const {id}=seedScript(state,{title:'标签剧'});
-  const ability=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}}).get('scripts.tags');
-  assert.equal(ability.kind,'change');
+  const abilities=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}});
+  assert.equal(abilities.has('scripts.tags'),false,'retired: scripts.lineage covers tags');
+  const ability=abilities.get('scripts.lineage');
   const claimer=fixture.contextOfViewer('u3'),outsider=fixture.contextOfViewer('u4');
-  const script=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}});
-  await script.get('scripts.claim').commit(claimer,await script.get('scripts.claim').plan(claimer,{id}));
+  await abilities.get('scripts.claim').commit(claimer,await abilities.get('scripts.claim').plan(claimer,{id}));
   // The system guessed an audience; whoever may change the script may change it, someone outside may not.
   systemGuess(state,{id,tags:{audience:['下沉熟龄']},now:1});
-  await assert.rejects(()=>ability.plan(outsider,{id,set:{genre:['甜宠']}}),error=>error.code==='forbidden');
-  const plan=await ability.plan(claimer,{id,set:{audience:['全年龄'],genre:['甜宠','萌宝']}});
-  assert.match(plan.card,/改剧本标签：标签剧/);
+  await assert.rejects(()=>ability.plan(outsider,{id,genre:['甜宠']}),error=>error.code==='forbidden');
+  const plan=await ability.plan(claimer,{id,audience:['全年龄'],genre:['甜宠','萌宝']});
+  assert.match(plan.card,/改：标签剧/);
   assert.match(plan.card,/受众：下沉熟龄 → 全年龄/);
   assert.match(plan.card,/题材：（空） → 甜宠、萌宝/);
-  // Nothing changes before the card is answered.
+  // Nothing changes before the commit.
   assert.deepEqual(tagsOf(state,id).audience.map(item=>item.value),['下沉熟龄']);
   await ability.commit(claimer,plan);
   const now=tagsOf(state,id);
@@ -480,21 +480,21 @@ test('scripts.tags changes a script\'s tags through the page\'s own rule, logs e
   systemGuess(state,{id,tags:{audience:['下沉熟龄'],genre:['都市']},now:2});
   assert.deepEqual(tagsOf(state,id).audience.map(item=>item.value),['全年龄']);
   assert.deepEqual(tagsOf(state,id).genre.map(item=>item.value),['甜宠','萌宝']);
-  // Each change is in the log; the newest one can be undone, and an undone one is refused a second time.
-  const log=tagLog(state,id);
-  const genre=log.find(row=>row.kind==='genre'&&row.actor==='u3');
+  // Each change is in the log; the newest one can be undone, an undone one is refused a second time, and any can be restored.
+  const genre=tagLog(state,id).find(row=>row.kind==='genre'&&row.actor==='u3');
   assert.ok(genre.canUndo);
   const undo=await ability.plan(claimer,{id,undo:genre.id});
-  assert.match(undo.card,/撤回剧本标签：标签剧/);
+  assert.match(undo.card,/撤回：标签剧/);
   await ability.commit(claimer,undo);
   assert.deepEqual(tagsOf(state,id).genre,[]);
   await assert.rejects(()=>ability.plan(claimer,{id,undo:genre.id}),error=>error.code==='conflict');
   const restore=await ability.plan(claimer,{id,restore:genre.id});
+  assert.match(restore.card,/恢复：标签剧\n题材恢复成：甜宠、萌宝/);
   await ability.commit(claimer,restore);
   assert.deepEqual(tagsOf(state,id).genre.map(item=>item.value),['甜宠','萌宝']);
-  // The page's refusals: a comma, too long a value, too many values, an unknown kind, or two actions at once.
-  for(const args of [{set:{genre:['甜宠,萌宝']}},{set:{genre:['长'.repeat(21)]}},{set:{genre:Array.from({length:13},(_,n)=>'题材'+n)}},
-   {set:{style:['x']}},{set:{}},{set:{genre:['x']},undo:genre.id},{}])
+  // The page's refusals: a comma, too long a value, too many values, nothing asked, or two actions at once.
+  for(const args of [{genre:['甜宠,萌宝']},{genre:['长'.repeat(21)]},{genre:Array.from({length:13},(_,n)=>'题材'+n)},
+   {},{genre:['x'],undo:genre.id},{undo:genre.id,restore:genre.id}])
    await assert.rejects(()=>ability.plan(claimer,{id,...args}),error=>error.code==='invalid',JSON.stringify(args));
   await assert.rejects(()=>ability.plan(claimer,{id,undo:999999}),error=>error.code==='not_found');
  } finally{fixture.close();}

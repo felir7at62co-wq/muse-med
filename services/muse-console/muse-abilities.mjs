@@ -26,7 +26,7 @@ import {getScript,getEpisodes,scriptStats} from './scripts.mjs';
 import {getTask,FIELDS,TAG_SETS,TAG_COLORS} from './tasks.mjs';
 import {transaction,recordChange} from './state.mjs';
 import {takeCandidate} from './candidates.mjs';
-import {cleanValues,tagsOf as scriptTagsOf,tagLog,checkTags,valueLabel,TAG_KINDS,TAG_KIND_LABELS,TAG_MAX,LINEAGE_LABELS} from './script-origins.mjs';
+import {tagLog,checkTags,valueLabel,TAG_KIND_LABELS,LINEAGE_LABELS} from './script-origins.mjs';
 
 /**
  * Every console page, form and JSON route, with the abilities Muse calls it by or why Muse cannot have one.
@@ -111,7 +111,7 @@ export const ROUTE_PATTERNS=Object.freeze([
  {pattern:/^\/tasks\/tags\/(?:(new)|(\d{1,9})\/(rename|color|move|drop))$/,ability:'tasks.tags'},
  {pattern:/^\/tasks\/(\d{1,9})(?:\/(delete|again))?$/,abilities:['tasks.edit','tasks.delete','tasks.again']},
  {pattern:/^\/scripts\/(\d{1,9})\/(claim|release|assign|archive|restore)$/,abilities:['scripts.claim','scripts.release','scripts.assign','scripts.shelve']},
- {pattern:/^\/scripts\/(\d{1,9})\/tags(?:\/(undo|restore))?$/,abilities:['scripts.tags','scripts.lineage']},
+ {pattern:/^\/scripts\/(\d{1,9})\/tags(?:\/(undo|restore))?$/,ability:'scripts.lineage'},
  {pattern:/^\/scripts\/(\d{1,9})\/unfinal$/,ability:'scripts.unfinal'},
  {pattern:/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/,abilities:['scripts.save','scripts.finalize']},
  {pattern:/^\/scripts\/(\d{1,9})(?:\/(download|\d{1,4}))?$/,abilities:['scripts.read','scripts.download']},
@@ -467,51 +467,6 @@ add({name:'scripts.save',kind:'change',title:'剧本：改一集',asker:'owner',
  },
  commit:async(ctx,plan)=>({...scriptActions.editScriptEpisode(ctx,{id:plan.id,order:plan.order,content:plan.content,version:plan.version})})});
 
-add({name:'scripts.tags',kind:'change',title:'剧本：改标签',asker:'owner',card:true,
- summary:'改一本剧本的题材、受众或自定义标签，谁能改剧本谁就能改，定稿了也能改（标签不是正文）。'
-  +'set 里写了哪一类就把那一类换成写的这些；人改过的那一类系统以后不再猜。每次改动记进标签记录，'
-  +'undo 填记录编号撤回一条（之后又改过就回 conflict），restore 填记录编号恢复到那时。现在的标签和记录用 scripts.read 看。',
- args:{id:'剧本编号',set:'{genre?:[], audience?:[], custom?:[]}：题材、受众、标签，每类最多 12 个，每个最多 20 字、不带逗号',
-  undo:'要撤回的标签记录编号，和 set、restore 三选一',restore:'要恢复到的标签记录编号'},
- plan:async(ctx,args)=>{
-  const found=dramaOf(ctx,args.id);
-  if(!scriptActions.canEditScript(ctx,found))throw fail('forbidden');
-  const id=found.script.id,title=found.script.title;
-  const chosen=['set','undo','restore'].filter(key=>args[key]!==undefined&&args[key]!==null);
-  if(chosen.length!==1)throw fail('invalid');
-  if(chosen[0]!=='set'){
-   const entry=Number(args[chosen[0]]);
-   const row=Number.isSafeInteger(entry)?tagLog(ctx.state,id,{limit:200}).find(item=>item.id===entry):undefined;
-   if(row===undefined)throw fail('not_found');
-   if(chosen[0]==='undo'&&!row.canUndo)throw fail('conflict');
-   const kind=TAG_KIND_LABELS[row.kind]??row.kind,shown=values=>values.length?values.join('、'):'（空）';
-   const card=chosen[0]==='undo'
-    ?[`撤回剧本标签：${title}`,`${kind}：${shown(row.after)} → ${shown(row.before)}`,'撤回也记进标签记录。']
-    :[`恢复剧本标签：${title}`,`${kind}恢复成：${shown(row.after)}`,'恢复也记进标签记录。'];
-   return {do:'scripts.tags',id,entry,restore:chosen[0]==='restore',card:card.join('\n')};
-  }
-  const asked=typeof args.set==='object'&&!Array.isArray(args.set)?args.set:null;
-  const kinds=asked===null?[]:Object.keys(asked);
-  if(kinds.length===0||kinds.some(kind=>!TAG_KINDS.includes(kind)))throw fail('invalid');
-  const now=scriptTagsOf(ctx.state,id),set={},lines=[];
-  for(const kind of kinds){
-   // The page's own cleaning: the same values, the same refusals, so the card shows what will be stored.
-   let values;
-   try{values=cleanValues(asked[kind]);}catch{throw fail('invalid');}
-   if(values.length>TAG_MAX)throw fail('invalid');
-   const before=now[kind].map(item=>item.value);
-   set[kind]=values;
-   lines.push(`${TAG_KIND_LABELS[kind]}：${before.length?before.join('、'):'（空）'} → ${values.length?values.join('、'):'（空）'}`);
-  }
-  return {do:'scripts.tags',id,set,card:[`改剧本标签：${title}`,...lines,'人改过的这一类，系统以后不再猜；改动记进标签记录，能撤回。'].join('\n')};
- },
- commit:async(ctx,plan)=>{
-  if(plan.entry!==undefined)return {...scriptActions.undoScriptTag(ctx,{id:plan.id,entry:plan.entry,restore:plan.restore})};
-  // Several kinds are one change, as the page's form saves them.
-  const done=transaction(ctx.state,()=>Object.fromEntries(Object.entries(plan.set).map(([kind,values])=>[kind,scriptActions.setScriptTags(ctx,{id:plan.id,kind,values})])));
-  return {tags:done};
- }});
-
 // 来源 · 做法 · 上一版 · 原剧 and 受众 · 题材 · 标签 in one change with no card (owner 11-30: Muse fills and corrects them, they
 // cost nothing, and every change is logged and can be taken back). The page's own rule and checks apply.
 const LINEAGE_ARGS=['source','work','method','parent','audience','genre','custom'];
@@ -522,21 +477,22 @@ add({name:'scripts.lineage',kind:'change',title:'剧本：补改来源、做法�
   +'和 `work`（数据站作品编号，比如 hongguo:7301928）；再做的版本写 `method`（换梗、改编、精修，或新的做法名，最多 20 字）和 `parent`（{scriptId, version}）。'
   +'`audience`、`genre`、`custom` 各是一组文字，写了就整组换掉（每类最多 12 个、每个最多 20 字、不带逗号）：受众直接写受众，比如 熟龄女性·家庭婚姻；题材可以新建。'
   +'看不准、是推断出来的，带 `infer: true`：记成「Muse 推断」，人改过的那一项不动（结果里 `kept`）。某项传 null 是清空。'
-  +'`undo` 填记录编号撤回一条（之后又改过就回 conflict）。现在的值和记录用 scripts.read 看（`madeFrom`、`tags`、`tagLog`）。',
+  +'`undo` 填记录编号撤回一条（之后又改过就回 conflict），`restore` 填记录编号恢复到那条改完的样子。现在的值和记录用 scripts.read 看（`madeFrom`、`tags`、`tagLog`）。',
  args:{id:'剧本编号',source:'来源，见上',work:'原剧的数据站作品编号',method:'做法名',parent:'{scriptId, version}：上一版',
-  audience:'受众文字列表',genre:'题材列表',custom:'自定义标签列表',infer:'true 表示这些是 Muse 推断的',undo:'要撤回的记录编号；和其余几项二选一'},
+  audience:'受众文字列表',genre:'题材列表',custom:'自定义标签列表',infer:'true 表示这些是 Muse 推断的',undo:'要撤回的记录编号',restore:'要恢复到的记录编号；undo、restore 和其余几项三选一'},
  plan:async(ctx,args)=>{
   const found=dramaOf(ctx,args.id);
   if(!scriptActions.canEditScript(ctx,found))throw fail('forbidden');
   const id=found.script.id,title=found.script.title,asked=LINEAGE_ARGS.filter(kind=>Object.hasOwn(args,kind)&&args[kind]!==undefined);
   if(args.infer!==undefined&&typeof args.infer!=='boolean')throw fail('invalid');
-  if(args.undo!==undefined&&args.undo!==null){
-   if(asked.length)throw fail('invalid');
-   const entry=Number(args.undo),row=Number.isSafeInteger(entry)?tagLog(ctx.state,id,{limit:200}).find(item=>item.id===entry):undefined;
+  const back=['undo','restore'].filter(key=>args[key]!==undefined&&args[key]!==null);
+  if(back.length){
+   if(asked.length||back.length>1)throw fail('invalid');
+   const restore=back[0]==='restore',entry=Number(args[back[0]]),row=Number.isSafeInteger(entry)?tagLog(ctx.state,id,{limit:200}).find(item=>item.id===entry):undefined;
    if(row===undefined)throw fail('not_found');
-   if(!row.canUndo)throw fail('conflict');
-   const shown=values=>values.length?values.map(value=>valueLabel(row.kind,value)).join('、'):'（空）';
-   return {do:'scripts.lineage',id,entry,card:[`撤回：${title}`,`${LINEAGE_ARG_LABELS[row.kind]??row.kind}：${shown(row.after)} → ${shown(row.before)}`].join('\n')};
+   if(!restore&&!row.canUndo)throw fail('conflict');
+   const shown=values=>values.length?values.map(value=>valueLabel(row.kind,value)).join('、'):'（空）',label=LINEAGE_ARG_LABELS[row.kind]??row.kind;
+   return {do:'scripts.lineage',id,entry,restore,card:(restore?[`恢复：${title}`,`${label}恢复成：${shown(row.after)}`]:[`撤回：${title}`,`${label}：${shown(row.after)} → ${shown(row.before)}`]).join('\n')};
   }
   if(!asked.length)throw fail('invalid');
   const set={},lines=[];
@@ -550,7 +506,7 @@ add({name:'scripts.lineage',kind:'change',title:'剧本：补改来源、做法�
   return {do:'scripts.lineage',id,set,infer:args.infer===true,card:[`${args.infer===true?'Muse 推断':'改'}：${title}`,...lines].join('\n')};
  },
  commit:async(ctx,plan)=>{
-  if(plan.entry!==undefined)return {...scriptActions.undoScriptTag(ctx,{id:plan.id,entry:plan.entry})};
+  if(plan.entry!==undefined)return {...scriptActions.undoScriptTag(ctx,{id:plan.id,entry:plan.entry,restore:plan.restore===true})};
   return {changed:scriptActions.setScriptKinds(ctx,{id:plan.id,set:plan.set,infer:plan.infer})};
  }});
 
