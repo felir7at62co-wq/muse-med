@@ -65,7 +65,8 @@ import type { VideoSourceOptions } from './video-sources.ts'
 import { createImageReferenceResolver, resolveImageReferenceScanOptions, unknownIdentityReference } from './image-continuity.ts'
 import type { ImageReferenceResolution, ImageReferenceScanOptions } from './image-continuity.ts'
 import type { CharacterReferenceQaGenerationPreparation } from './character-reference-qa-bridge.ts'
-import { allowedImageCatalogue, isFixedImagePriceUnit, type ImageRouteIdentity } from './image.ts'
+import { IMAGE_POLICY_RESTART_NOTE, allowedImageCatalogue, filterImageCatalogue, isFixedImagePriceUnit,
+  type ImageCatalogueFilter, type ImageRouteIdentity } from './image.ts'
 
 export { bodyHash, writeUnderLedger } from './write.ts'
 export type { WriteOutcome } from './write.ts'
@@ -321,13 +322,58 @@ function imageSelection(args: { image_model_id?: string; image_platform_id?: str
     ...(args.image_resolution === undefined ? {} : { resolution: args.image_resolution }) }
 }
 
+/** Whether a catalogue row carries every identifier the selection names. */
+function selectsRow(selection: ImageModelSelection, standardId: unknown, modelId: unknown, platformId: unknown): boolean {
+  return (selection.standardId === undefined || Number(standardId) === selection.standardId)
+    && (selection.modelId === undefined || modelId === selection.modelId)
+    && (selection.platformId === undefined || platformId === selection.platformId)
+}
+
+/**
+ * Refuse a selection only the deployment policy's left-out rows match, naming the config fields
+ * and the restart a change needs, instead of the resolver's bare missing-row failure.
+ */
+function refuseExcludedSelection(filter: ImageCatalogueFilter, selection: ImageModelSelection): void {
+  if (selection.standardId === undefined && selection.modelId === undefined && selection.platformId === undefined) return
+  const matched = filter.excluded.filter(row => selectsRow(selection, row.standard_id, row.model_id, row.platform_id))
+  // A restricted catalogue keeps only rows with their own id, so `standardId` needs no fallback here.
+  if (matched.length === 0 || readModels(filter.kept).some(row =>
+    selectsRow(selection, row.id, row.modelId, row.platformId))) return
+  const rows = matched.map(row => [['standardId', row.standard_id], ['modelId', row.model_id], ['platformId', row.platform_id]]
+    .filter(([, value]) => value !== null).map(([name, value]) => `${name}=${value}`).join(' ')
+    + ` (${row.excluded_by.join(', ')}: ${row.reason})`).join(' | ')
+  throw new JubianError('CONTRACT_CHANGED', `The selected image catalogue row is left out by this Muse's deployment config: ${rows}.`
+    + ` Pick a permitted row from jubian_catalog models task_type=2, or add this row to the config; ${IMAGE_POLICY_RESTART_NOTE}`)
+}
+
 /** Additional routes require a channel or row choice so model-only calls keep their existing route. */
 function imageSubmissionCatalogue(value: unknown, image: ImageMethodOptions | undefined,
   selection: ImageModelSelection): unknown {
+  const filter = filterImageCatalogue(value, image?.allowedStandardIds, image?.allowedRoutes)
+  refuseExcludedSelection(filter, selection)
   if (image?.allowedRoutes !== undefined && selection.platformId === undefined && selection.standardId === undefined) {
-    return allowedImageCatalogue(value, image.allowedStandardIds ?? [], undefined)
+    const narrowed = allowedImageCatalogue(value, image.allowedStandardIds ?? [], undefined)
+    const { modelId } = selection
+    if (modelId !== undefined && !readModels(narrowed).some(row => row.modelId === modelId)
+      && readModels(filter.kept).some(row => row.modelId === modelId)) {
+      throw new JubianError('CONTRACT_CHANGED', `${modelId} is permitted only through imageAllowedRoutes;`
+        + ' name image_platform_id or pin one catalogue row')
+    }
+    return narrowed
   }
-  return allowedImageCatalogue(value, image?.allowedStandardIds, image?.allowedRoutes)
+  return filter.kept
+}
+
+/**
+ * The image catalogue a read returns: the permitted rows, plus every row the deployment
+ * policy left out with the config fields that left it out.
+ */
+function imageCatalogueRead(value: unknown, allowedImageStandards: readonly number[] | undefined,
+  allowedImageRoutes: readonly ImageRouteIdentity[] | undefined): Record<string, unknown> {
+  const { kept, excluded } = filterImageCatalogue(value, allowedImageStandards, allowedImageRoutes)
+  if (excluded.length === 0) return { models: readModels(kept) }
+  return { models: readModels(kept), excluded_models: excluded,
+    excluded_note: `${excluded.length} catalogue rows are left out by this Muse's deployment config. ${IMAGE_POLICY_RESTART_NOTE}` }
 }
 
 /** The seams a method needs besides the provider transport, injectable for tests. */
@@ -897,8 +943,8 @@ export async function catalogMethod(client: JubianClient, args: MethodArgs,
         throw new JubianError('CONTRACT_CHANGED')
       }
       const result = await client.request({ method: 'GET', path: `/model/charge/getSelectList?taskType=${taskType}` })
-      return { models: readModels(taskType === 2
-        ? allowedImageCatalogue(result.data, allowedImageStandards, allowedImageRoutes) : result.data) }
+      return taskType === 2 ? imageCatalogueRead(result.data, allowedImageStandards, allowedImageRoutes)
+        : { models: readModels(result.data) }
     }
     case 'rate': {
       const standardId = need(args.standard_id)

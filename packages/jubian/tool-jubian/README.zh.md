@@ -93,6 +93,8 @@ Host 消费者可通过 `registerContextReviewer`，将纯同步建议追加到�
 
 `imageAllowedStandardIds` 按实时目录行 ID 限制生图目录、设置选项和单张／批量生图执行器。Muse 使用 `[76, 66, 86]`：两条 `gpt-image-2` 通道及 `gpt-image-2.5-sunburst-c`。被排除的行在付费请求前即校验失败；原来已记录的 key 仍可对账。不配置该限制的已有部署保留完整目录。
 
+受限时，`jubian_catalog` 读生图目录（`models`，`task_type=2`）还会返回 `excluded_models`（每条被滤掉的行一项，带 `excluded_by` 配置项和 `reason`）和 `excluded_note`。只选中被滤掉的行的提交，会在付费请求前带着同样的说明被拒。`imageAllowedStandardIds` 和 `imageAllowedRoutes` 在 Muse 启动时读取，改了要重启 Muse 才生效。
+
 ### 最小配置
 
 ```yaml

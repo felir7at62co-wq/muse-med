@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { JubianClient, JubianError, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, storyboardMethod, videoMethod } from '../src/methods.ts'
 import type { MethodArgs, MethodDeps } from '../src/methods.ts'
+import type { ExcludedImageRow } from '../src/image.ts'
 import * as Native from '../src/native.ts'
 import { bodyHash, requireArguments } from '../src/write.ts'
 import { buildImageRequest } from '@deepseek-ai/dsh-jubian-api'
@@ -419,11 +420,49 @@ describe('live image channel allowances', () => {
     const samePlatform = { ...duoRow, id: 1733, modelId: 'another-model' }
     const zeroPrice = { ...duoRow, id: 1734, unitPrice: 0 }
     const subCentPrice = { ...duoRow, id: 1735, unitPrice: 0.004 }
+    const noSpec = { ...duoRow, id: 1736, videoStandards: [] }
     const { client, calls } = imageProvider([legacyRow, stringId, ...additionalRows, blockedRow,
-      tokenRate, missingPrice, missingId, invalidId, sameModel, samePlatform, zeroPrice, subCentPrice, null, 'invalid row'])
-    await expect(catalogMethod(client, { method: 'models', task_type: 2 }, allowedStandardIds, allowedRoutes))
-      .resolves.toEqual({ models: [legacyRow, stringId, ...additionalRows] })
+      tokenRate, missingPrice, missingId, invalidId, sameModel, samePlatform, zeroPrice, subCentPrice, noSpec, null, 'invalid row'])
+    const read = await catalogMethod(client, { method: 'models', task_type: 2 }, allowedStandardIds, allowedRoutes)
+    expect(read.models).toEqual([legacyRow, stringId, ...additionalRows])
+    const both = ['imageAllowedStandardIds', 'imageAllowedRoutes']
+    const unlisted = 'neither the row id nor the model and platform pair is listed'
+    const noPrice = 'listed in imageAllowedRoutes, but the row states no per-image price of at least 0.01 CNY'
+    const noId = 'listed in imageAllowedRoutes, but the row has no positive integer id'
+    expect((read.excluded_models as ExcludedImageRow[]).map(row => [row.standard_id, row.excluded_by, row.reason])).toEqual([
+      [1723, both, unlisted],
+      [1730, ['imageAllowedRoutes'], noPrice],
+      [1731, ['imageAllowedRoutes'], noPrice],
+      [null, ['imageAllowedRoutes'], noId],
+      ['invalid', ['imageAllowedRoutes'], noId],
+      [1732, both, unlisted],
+      [1733, both, unlisted],
+      [1734, ['imageAllowedRoutes'], noPrice],
+      [1735, ['imageAllowedRoutes'], noPrice],
+      [1736, ['imageAllowedRoutes'], 'listed in imageAllowedRoutes, but the row has no supported 16:9 or 9:16 image specification'],
+      [null, both, 'the catalogue entry is not a readable row'],
+      [null, both, 'the catalogue entry is not a readable row'],
+    ])
+    expect(read.excluded_models).toContainEqual({ standard_id: 1723, model_id: 'midjourney-v7', platform_id: duo,
+      excluded_by: both, reason: unlisted })
+    expect(read.excluded_note).toBe('12 catalogue rows are left out by this Muse\'s deployment config. '
+      + 'imageAllowedStandardIds and imageAllowedRoutes are read when Muse starts; restart Muse after changing them.')
     expect(calls.map(call => call.method)).toEqual(['GET'])
+  })
+
+  it('names the config field alone when only imageAllowedStandardIds restricts the catalogue', async () => {
+    const { client } = imageProvider([legacyRow, duoRow])
+    const read = await catalogMethod(client, { method: 'models', task_type: 2 }, allowedStandardIds)
+    expect(read.models).toEqual([legacyRow])
+    expect(read.excluded_models).toEqual([{ standard_id: duoRow.id, model_id: duoRow.modelId, platform_id: duo,
+      excluded_by: ['imageAllowedStandardIds'], reason: 'the row id is not listed in imageAllowedStandardIds' }])
+  })
+
+  it('adds nothing to an unrestricted or fully permitted catalogue read', async () => {
+    const { client } = imageProvider([legacyRow, duoRow])
+    await expect(catalogMethod(client, { method: 'models', task_type: 2 })).resolves.toEqual({ models: [legacyRow, duoRow] })
+    await expect(catalogMethod(client, { method: 'models', task_type: 2 }, [86, 1721]))
+      .resolves.toEqual({ models: [legacyRow, duoRow] })
   })
 
   it.each(['image_generate', 'image_generate_batch'])('uses the live channel selectors and price in %s', async (method) => {
@@ -506,6 +545,51 @@ describe('live image channel allowances', () => {
       await expect(videoMethod(client, ledger, request, deps)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
     }
     expect(calls.every(call => call.method === 'GET')).toBe(true)
+    expect(await ledger.records()).toEqual([])
+  })
+
+  it.each(['image_generate', 'image_generate_batch'])('refuses a left-out row in %s naming the config field and the restart', async (method) => {
+    const { client, calls } = imageProvider([legacyRow, duoRow, blockedRow])
+    const deps: MethodDeps = imageDeps()
+    deps.image = { ...deps.image, allowedStandardIds, allowedRoutes }
+    const item = { ...image, image_model_id: blockedRow.modelId, image_platform_id: blockedRow.platformId }
+    const refusal = videoMethod(client, ledger, method === 'image_generate'
+      ? { method, script_id: 2708, ...item } : { method, script_id: 2708, items: [item] }, deps)
+    await expect(refusal).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+    await expect(refusal).rejects.toThrow(new RegExp('standardId=1723 modelId=midjourney-v7 platformId=' + duo
+      + ' \\(imageAllowedStandardIds, imageAllowedRoutes: neither the row id nor the model and platform pair is listed\\)'))
+    await expect(refusal).rejects.toThrow(/restart Muse after changing them/)
+    expect(calls.every(call => call.method === 'GET')).toBe(true)
+    expect(await ledger.records()).toEqual([])
+  })
+
+  it('refuses a saved row id the config leaves out before any paid request', async () => {
+    const { client, calls } = imageProvider([legacyRow, duoRow, blockedRow])
+    const deps: MethodDeps = imageDeps({ selection: { standardId: blockedRow.id } })
+    deps.image = { ...deps.image, allowedStandardIds, allowedRoutes }
+    await expect(videoMethod(client, ledger, { method: 'image_generate', script_id: 2708, ...image }, deps)).rejects.toThrow(
+      `The selected image catalogue row is left out by this Muse's deployment config: standardId=1723 modelId=midjourney-v7 platformId=${duo}`)
+    expect(calls.every(call => call.method === 'GET')).toBe(true)
+    expect(await ledger.records()).toEqual([])
+  })
+
+  it('submits when the selection matches a permitted row beside a left-out one', async () => {
+    const tokenRate = { ...duoRow, id: 1730, unit: '元/百万 tokens' }
+    const { client, calls } = imageProvider([legacyRow, duoRow, tokenRate])
+    const deps: MethodDeps = imageDeps()
+    deps.image = { ...deps.image, allowedStandardIds, allowedRoutes }
+    await videoMethod(client, ledger, { method: 'image_generate', script_id: 2708, ...image, ...selection }, deps)
+    const writes = calls.filter(call => call.method === 'POST')
+    expect(JSON.parse(String(writes[0]?.body?.modelConfig))).toMatchObject({ standardId: duoRow.id, platformId: duo })
+  })
+
+  it('refuses a model-only call for a route that needs a channel choice', async () => {
+    const { client } = imageProvider([legacyRow, duoRow, ...additionalRows])
+    const deps: MethodDeps = imageDeps()
+    deps.image = { ...deps.image, allowedStandardIds, allowedRoutes }
+    await expect(videoMethod(client, ledger, { method: 'image_generate', script_id: 2708, ...image,
+      image_model_id: 'qwen-image-3.0' }, deps)).rejects.toThrow(
+      'qwen-image-3.0 is permitted only through imageAllowedRoutes; name image_platform_id or pin one catalogue row')
     expect(await ledger.records()).toEqual([])
   })
 
