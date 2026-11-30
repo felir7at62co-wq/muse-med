@@ -24,6 +24,7 @@ with tarfile.open(sys.argv[1]) as t:
     if t.pax_headers.get('comment') != sys.argv[2]: sys.exit('STOP: the archive is not git archive of ' + sys.argv[2][:10])
     for m in t.getmembers():
         parts = m.name.split('/')
+        if m.isdir() and m.name in ('services', 'services/muse-accounts'): continue
         if m.name.startswith('/') or '..' in parts or parts[:2] != ['services', 'muse-accounts'] or 'node_modules' in parts or not (m.isfile() or m.isdir()):
             sys.exit('STOP: unexpected archive member ' + m.name[:120])
 PY
