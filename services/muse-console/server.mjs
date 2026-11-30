@@ -39,7 +39,7 @@ import {peopleSchema,overridesOf,withManagers,peopleLog} from './people.mjs';
 import {createAlerts,alertBanner,ALERT_CSS} from './alerts.mjs';
 import {placementOf,tree,ROLE_ORDER} from './placement.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
- createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptTags,undoScriptTag,mayRegroup,regroupPeople,undoPeopleChange} from './actions.mjs';
+ createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptKinds,undoScriptTag,mayRegroup,regroupPeople,undoPeopleChange} from './actions.mjs';
 import {loadSegments} from './segments.mjs';
 import {candidatesSchema,candidatesOf,takeCandidate,collectCandidates,candidatesDue} from './candidates.mjs';
 import {originsSchema,tagsOf as scriptTagsOf,tagLog,libraryOptions,stationDue,applyStationWork,guessAll,backfillOrigins,migrateLineage,TAG_KINDS,LINEAGE_KINDS} from './script-origins.mjs';
@@ -826,10 +826,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      const kinds=TAG_KINDS.filter(kind=>form.has('values_'+kind)),lineage=LINEAGE_KINDS.filter(kind=>form.has('lineage_'+kind));
      if(!kinds.length&&!lineage.length)throw status('invalid_kind',400);
      const typed=kind=>{const value=String(form.get('lineage_'+kind)).trim();if(!value)return null;if(kind!=='parent')return value;const match=/^#?(\d{1,9})\D+?(\d{1,6})$/.exec(value);return match?`${match[1]}@${match[2]}`:value;};
-     transaction(state,()=>{
-      for(const kind of kinds)setScriptTags(ctx,{id,kind,values:String(form.get('values_'+kind)).split(/[,，、;；\n]/)});
-      for(const kind of lineage)setScriptTags(ctx,{id,kind,values:typed(kind)});
-     });
+     setScriptKinds(ctx,{id,set:Object.fromEntries([...kinds.map(kind=>[kind,String(form.get('values_'+kind)).split(/[,，、;；\n]/)]),...lineage.map(kind=>[kind,typed(kind)])])});
     }
    }catch(error){
     const notice={superseded:'这条改动之后又改过了，不能撤回；要回到那时，用「恢复」。',invalid_tags:'标签每个最多 20 个字，不能带逗号。',too_many_tags:'一类最多 12 个标签。',invalid_source:'来源选的值不对，没有保存。',invalid_method:'做法最多 20 个字，不能带逗号，没有保存。',invalid_parent:'上一版要写成「剧本编号@第几版」，而且得是另一本已有的版本、不能是从这本改出来的，没有保存。',invalid_work:'原剧要写数据站的作品编号，比如 hongguo:7301928，没有保存。'}[error?.message];

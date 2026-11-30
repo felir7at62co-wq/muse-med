@@ -26,7 +26,7 @@ import {getScript,getEpisodes,scriptStats} from './scripts.mjs';
 import {getTask,FIELDS,TAG_SETS,TAG_COLORS} from './tasks.mjs';
 import {transaction,recordChange} from './state.mjs';
 import {takeCandidate} from './candidates.mjs';
-import {cleanValues,tagsOf as scriptTagsOf,tagLog,TAG_KINDS,TAG_KIND_LABELS,TAG_MAX} from './script-origins.mjs';
+import {cleanValues,tagsOf as scriptTagsOf,tagLog,checkTags,valueLabel,TAG_KINDS,TAG_KIND_LABELS,TAG_MAX,LINEAGE_LABELS} from './script-origins.mjs';
 
 /**
  * Every console page, form and JSON route, with the abilities Muse calls it by or why Muse cannot have one.
@@ -111,7 +111,7 @@ export const ROUTE_PATTERNS=Object.freeze([
  {pattern:/^\/tasks\/tags\/(?:(new)|(\d{1,9})\/(rename|color|move|drop))$/,ability:'tasks.tags'},
  {pattern:/^\/tasks\/(\d{1,9})(?:\/(delete|again))?$/,abilities:['tasks.edit','tasks.delete','tasks.again']},
  {pattern:/^\/scripts\/(\d{1,9})\/(claim|release|assign|archive|restore)$/,abilities:['scripts.claim','scripts.release','scripts.assign','scripts.shelve']},
- {pattern:/^\/scripts\/(\d{1,9})\/tags(?:\/(undo|restore))?$/,ability:'scripts.tags'},
+ {pattern:/^\/scripts\/(\d{1,9})\/tags(?:\/(undo|restore))?$/,abilities:['scripts.tags','scripts.lineage']},
  {pattern:/^\/scripts\/(\d{1,9})\/unfinal$/,ability:'scripts.unfinal'},
  {pattern:/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/,abilities:['scripts.save','scripts.finalize']},
  {pattern:/^\/scripts\/(\d{1,9})(?:\/(download|\d{1,4}))?$/,abilities:['scripts.read','scripts.download']},
@@ -510,6 +510,48 @@ add({name:'scripts.tags',kind:'change',title:'剧本：改标签',asker:'owner',
   // Several kinds are one change, as the page's form saves them.
   const done=transaction(ctx.state,()=>Object.fromEntries(Object.entries(plan.set).map(([kind,values])=>[kind,scriptActions.setScriptTags(ctx,{id:plan.id,kind,values})])));
   return {tags:done};
+ }});
+
+// 来源 · 做法 · 上一版 · 原剧 and 受众 · 题材 · 标签 in one change with no card (owner 11-30: Muse fills and corrects them, they
+// cost nothing, and every change is logged and can be taken back). The page's own rule and checks apply.
+const LINEAGE_ARGS=['source','work','method','parent','audience','genre','custom'];
+const LINEAGE_ARG_LABELS={...LINEAGE_LABELS,...TAG_KIND_LABELS};
+add({name:'scripts.lineage',kind:'change',title:'剧本：补改来源、做法、受众、标签',asker:'owner',card:false,
+ summary:'补或改一本剧本的来源、原剧、做法、上一版、受众、题材和自定义标签。不花钱，不弹卡；谁能改这本剧本谁就能改，定稿了也能改；每一项改动都进记录，能撤回。'
+  +'第一版写 `source`（douyin_video、hongguo_video、lvpaopao_video、qimao_novel、fanqie_novel、shell 剧壳导入、jubian 剧变导入、original 原创）'
+  +'和 `work`（数据站作品编号，比如 hongguo:7301928）；再做的版本写 `method`（换梗、改编、精修，或新的做法名，最多 20 字）和 `parent`（{scriptId, version}）。'
+  +'`audience`、`genre`、`custom` 各是一组文字，写了就整组换掉（每类最多 12 个、每个最多 20 字、不带逗号）：受众直接写受众，比如 熟龄女性·家庭婚姻；题材可以新建。'
+  +'看不准、是推断出来的，带 `infer: true`：记成「Muse 推断」，人改过的那一项不动（结果里 `kept`）。某项传 null 是清空。'
+  +'`undo` 填记录编号撤回一条（之后又改过就回 conflict）。现在的值和记录用 scripts.read 看（`madeFrom`、`tags`、`tagLog`）。',
+ args:{id:'剧本编号',source:'来源，见上',work:'原剧的数据站作品编号',method:'做法名',parent:'{scriptId, version}：上一版',
+  audience:'受众文字列表',genre:'题材列表',custom:'自定义标签列表',infer:'true 表示这些是 Muse 推断的',undo:'要撤回的记录编号；和其余几项二选一'},
+ plan:async(ctx,args)=>{
+  const found=dramaOf(ctx,args.id);
+  if(!scriptActions.canEditScript(ctx,found))throw fail('forbidden');
+  const id=found.script.id,title=found.script.title,asked=LINEAGE_ARGS.filter(kind=>Object.hasOwn(args,kind)&&args[kind]!==undefined);
+  if(args.infer!==undefined&&typeof args.infer!=='boolean')throw fail('invalid');
+  if(args.undo!==undefined&&args.undo!==null){
+   if(asked.length)throw fail('invalid');
+   const entry=Number(args.undo),row=Number.isSafeInteger(entry)?tagLog(ctx.state,id,{limit:200}).find(item=>item.id===entry):undefined;
+   if(row===undefined)throw fail('not_found');
+   if(!row.canUndo)throw fail('conflict');
+   const shown=values=>values.length?values.map(value=>valueLabel(row.kind,value)).join('、'):'（空）';
+   return {do:'scripts.lineage',id,entry,card:[`撤回：${title}`,`${LINEAGE_ARG_LABELS[row.kind]??row.kind}：${shown(row.after)} → ${shown(row.before)}`].join('\n')};
+  }
+  if(!asked.length)throw fail('invalid');
+  const set={},lines=[];
+  for(const kind of asked){
+   let checked;
+   try{checked=checkTags(ctx.state,{id,kind,values:args[kind]});}catch(error){if(error?.status===400)throw Object.assign(fail('invalid'),{reason:error.message});throw error;}
+   set[kind]=args[kind];
+   const shown=values=>values.length?values.map(value=>valueLabel(kind,value)).join('、'):'（空）';
+   lines.push(`${LINEAGE_ARG_LABELS[kind]}：${shown(checked.before)} → ${shown(checked.after)}`);
+  }
+  return {do:'scripts.lineage',id,set,infer:args.infer===true,card:[`${args.infer===true?'Muse 推断':'改'}：${title}`,...lines].join('\n')};
+ },
+ commit:async(ctx,plan)=>{
+  if(plan.entry!==undefined)return {...scriptActions.undoScriptTag(ctx,{id:plan.id,entry:plan.entry})};
+  return {changed:scriptActions.setScriptKinds(ctx,{id:plan.id,set:plan.set,infer:plan.infer})};
  }});
 
 // ---- 任务表 ----

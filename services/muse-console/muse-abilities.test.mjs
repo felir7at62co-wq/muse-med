@@ -17,7 +17,7 @@ import {createPrices} from './prices.mjs';
 import {openExport} from './export.mjs';
 import {openRecords} from './records.mjs';
 import {exportGenerations} from './generations.mjs';
-import {handIn} from './scripts.mjs';
+import {handIn,lineageReader} from './scripts.mjs';
 import {systemGuess,tagsOf,tagLog} from './script-origins.mjs';
 import {answers} from './answers.mjs';
 import {createConsole,STATE_SCHEMAS,contextOf} from './server.mjs';
@@ -413,6 +413,44 @@ test('a script change is planned from the drama and performed through the action
   await assert.rejects(()=>script.get('scripts.save').plan(claimer,{id,order:1,content:'定稿后再改',version:saved.version}),error=>error.code==='conflict');
   await assert.rejects(()=>script.get('scripts.unfinal').plan(claimer,{id}),error=>error.code==='forbidden');
  } finally{fixture.close();}
+});
+
+test('scripts.lineage fills and corrects 来源, 做法, 上一版, 受众 and 标签 without a card, logged and undoable; an inference never overrides a person',async()=>{
+ const fixture=await readFixture();
+ try{
+  const state=fixture.state();
+  const {id}=seedScript(state,{title:'来源剧'});
+  const base=seedScript(state,{title:'底子'}).id;
+  const abilities=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}});
+  const ability=abilities.get('scripts.lineage');
+  assert.equal(shown(ability).confirm,'none','no card: it costs nothing');
+  const claimer=fixture.contextOfViewer('u3'),outsider=fixture.contextOfViewer('u4');
+  // A script made from another belongs to that drama's claim, so the person holds both.
+  for(const which of [id,base])await abilities.get('scripts.claim').commit(claimer,await abilities.get('scripts.claim').plan(claimer,{id:which}));
+  await assert.rejects(()=>ability.plan(outsider,{id,method:'换梗'}),error=>error.code==='forbidden');
+  // Muse infers a 做法, a 上一版 and a 受众; they are marked and shown as such.
+  const plan=await ability.plan(claimer,{id,method:'swap',parent:{scriptId:base,version:1},audience:['熟龄女性·家庭婚姻'],genre:['婆媳'],infer:true});
+  assert.match(plan.card,/Muse 推断：来源剧/);
+  assert.match(plan.card,/做法：（空） → 换梗/);
+  assert.match(plan.card,new RegExp(`上一版：（空） → #${base} v1`));
+  await ability.commit(claimer,plan);
+  const facts=lineageReader(state)(id);
+  assert.deepEqual([facts.method.value,facts.method.inferred,facts.parent.id,facts.parent.inferred],['换梗',true,base,true]);
+  assert.deepEqual(tagsOf(state,id).audience.map(tag=>tag.value),['熟龄女性·家庭婚姻']);
+  // A person corrects the 做法; a later inference leaves it.
+  await ability.commit(claimer,await ability.plan(claimer,{id,method:'改编'}));
+  const kept=await ability.commit(claimer,await ability.plan(claimer,{id,method:'精修',infer:true}));
+  assert.equal(kept.changed.method.kept,true);
+  assert.equal(lineageReader(state)(id).method.value,'改编');
+  // 撤回 the inferred 上一版.
+  const entry=tagLog(state,id).find(row=>row.kind==='parent');
+  const undo=await ability.plan(claimer,{id,undo:entry.id});
+  assert.match(undo.card,new RegExp(`撤回：来源剧\\n上一版：#${base} v1 → （空）`));
+  await ability.commit(claimer,undo);
+  assert.equal(lineageReader(state)(id).parent,null);
+  for(const args of [{},{source:'video'},{parent:{scriptId:id,version:1}},{method:'换,梗'},{work:'not a work'},{genre:['x'],undo:entry.id},{method:'换梗',infer:'yes'}])
+   await assert.rejects(()=>ability.plan(claimer,{id,...args}),error=>error.code==='invalid',JSON.stringify(args));
+ }finally{await fixture.close();}
 });
 
 test('scripts.tags changes a script\'s tags through the page\'s own rule, logs each change and keeps the system off',async()=>{

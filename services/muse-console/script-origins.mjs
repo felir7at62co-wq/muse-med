@@ -321,6 +321,19 @@ export function setTags(db,{id,kind,values,actor,now,infer=false}){
 }
 
 /**
+ * The values one kind would hold after `setTags`, checked the same way and without writing.
+ * @param {import('node:sqlite').DatabaseSync} db Console state database.
+ * @param {{id:number,kind:string,values:unknown}} input Script, kind (a tag, choice or lineage kind) and the values.
+ * @returns {{before:string[],after:string[]}} What the kind holds now and what it would hold. Throws what `setTags` throws.
+ */
+export function checkTags(db,{id,kind,values}){
+ scriptExists(db,id);kindOk(kind);
+ const after=cleanFor(kind,values);
+ if(kind==='parent')parentOk(db,id,after[0]);
+ return {before:valuesOf(db,id,kind),after};
+}
+
+/**
  * 来源 and 做法 of a new script Muse handed in (scripts.mjs `handIn` `lineage`), as the account's.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
  * @param {{id:number,lineage:{source:string|null,method:string|null}|null,actor:string,now:number}} input Script, what `handIn` returned, who.
