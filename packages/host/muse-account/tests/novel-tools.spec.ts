@@ -19,7 +19,7 @@ afterEach(async () => {
 })
 
 const ID = 'fanqie:7276384138653862966'
-const TEXT = '第一章 回家\n\n她回家了。\n\n第二章 退婚\n\n门开了。\n'
+const TEXT = '\n第一章 回家\n\n她回家了。\n\n\n第二章 退婚\n\n门开了。\n'
 const bytes = new TextEncoder().encode(TEXT)
 const artifact = (patch: Partial<MuseDataNovelArtifact> = {}): MuseDataNovelArtifact => ({
   id: '11111111-1111-4111-8111-111111111111', workId: ID, platform: 'fanqie', fileName: '真千金:归来.txt',
@@ -40,6 +40,9 @@ async function fixture(options = { waitMs: 50, pollMs: 10 }) {
     novel: vi.fn<MuseNovelStation['novel']>(), fetchNovel: vi.fn<MuseNovelStation['fetchNovel']>(),
     novelJob: vi.fn<MuseNovelStation['novelJob']>(), novelText: vi.fn<MuseNovelStation['novelText']>(async () => bytes),
     shelveNovel: vi.fn<MuseNovelStation['shelveNovel']>(async () => {}),
+    novelChapters: vi.fn<MuseNovelStation['novelChapters']>(async () => { throw new MuseDataError('novel-not-offered') }),
+    work: vi.fn<MuseNovelStation['work']>(async () => ({ id: ID, sourceId: '7276384138653862966', platform: 'fanqie' as const, title: '真千金:归来',
+      tags: [], episodeCount: null, wordCount: 18, metrics: [], board: '新书榜', rank: 3, author: '某作者', observedAt: '2026-11-30T00:00:00.000Z' })),
   }
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => { mountMuseNovelTool(scope, station, options) } })
   await fiber.await()
@@ -68,22 +71,28 @@ it('saves a version the station already holds into the workspace and reports it 
   const f = await fixture()
   f.station.novel.mockResolvedValue(state({ artifact: artifact() }))
   const result = await f.call({ id: ` ${ID} ` })
-  expect(result).toMatchObject({ state: 'saved', path: join('原著', '真千金_归来', '真千金_归来.txt'), title: '真千金_归来', chapters: 2,
+  expect(result).toMatchObject({ state: 'saved', path: join('原著', '真千金_归来', '真千金_归来.txt'), title: '真千金:归来', chapters: 2,
     characters: Array.from(TEXT.replace(/\s/gu, '')).length, scope: '完结整本', version: artifact().id })
   expect(JSON.stringify(result)).not.toContain('她回家了')
+  expect(result).toMatchObject({ title: '真千金:归来', author: '某作者', workId: ID, toc: join('原著', '真千金_归来', '目录.json') })
+  // Without the station's titles the 第X章 headings place each chapter; the index names the lines to read.
+  expect(JSON.parse(await readFile(join(f.cwd, '原著', '真千金_归来', '目录.json'), 'utf8'))).toEqual({
+    book: { title: '真千金:归来', author: '某作者', workId: ID }, version: artifact().id, scope: 'complete-book', basis: 'headings',
+    chapters: [{ chapter: 1, title: '第一章 回家', characters: 5, startLine: 2, endLine: 4 },
+      { chapter: 2, title: '第二章 退婚', characters: 4, startLine: 7, endLine: 9 }] })
   expect(await readFile(join(f.cwd, '原著', '真千金_归来', '真千金_归来.txt'), 'utf8')).toBe(TEXT)
   expect(f.station.fetchNovel).not.toHaveBeenCalled()
   expect(f.station.shelveNovel).toHaveBeenCalledWith(artifact().id)
   // The same text again is the same file; another text of the same book gets a number and replaces nothing.
   expect(await f.call({ id: ID })).toMatchObject({ state: 'saved', alreadyThere: true })
-  const newer = new TextEncoder().encode(`${TEXT}第三章\n`)
+  const newer = new TextEncoder().encode(`${TEXT}\n第三章 回门\n\n她笑了。\n`)
   f.station.novel.mockResolvedValue(state({ artifact: artifact({ id: '33333333-3333-4333-8333-333333333333', byteLength: newer.byteLength,
     sha256: createHash('sha256').update(newer).digest('hex'), scope: 'current-published-directory', chapterCount: 3 }) }))
   f.station.novelText.mockResolvedValueOnce(newer)
   const serial = await f.call({ id: ID })
   expect(serial).toMatchObject({ state: 'saved', path: join('原著', '真千金_归来', '真千金_归来-2.txt'), chapters: 3 })
   expect(String(serial.scope)).toContain('连载中')
-  expect((await readdir(join(f.cwd, '原著', '真千金_归来'))).sort()).toEqual(['真千金_归来-2.txt', '真千金_归来.txt'])
+  expect((await readdir(join(f.cwd, '原著', '真千金_归来'))).sort()).toEqual(['目录-2.json', '目录.json', '真千金_归来-2.txt', '真千金_归来.txt'])
 })
 
 it('starts a download when the station has none, follows it, and saves the finished version', async () => {

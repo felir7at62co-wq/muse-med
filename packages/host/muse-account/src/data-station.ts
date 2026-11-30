@@ -96,6 +96,7 @@ const novelJob = z.object({
   errorCode: z.enum(['authorization_required', 'unavailable', 'invalid_source', 'storage_limit']).nullable(),
 })
 const novelState = z.object({ available: z.boolean(), job: novelJob.nullable(), artifact: novelArtifact.nullable() })
+const novelChapters = z.object({ chapters: z.array(z.object({ index: count, title: label, characters: count.nullish() })).max(20_000) })
 /** One immutable, verified original-novel version on the station; public metadata only. */
 export type MuseDataNovelArtifact = z.infer<typeof novelArtifact>
 /** One original-novel download job on the station. */
@@ -248,6 +249,17 @@ export class MuseDataStationClient {
       throw new MuseDataError('invalid-response')
     }
     return bytes
+  }
+
+  /**
+   * The chapter titles of one published original-novel version, in order, from the station's verified manifest.
+   * @param artifactId - The version's ID.
+   * @returns One title per chapter.
+   */
+  async novelChapters(artifactId: string): Promise<string[]> {
+    if (!z.uuid().safeParse(artifactId).success) throw new MuseDataError('invalid-input')
+    const listed = novelChapters.parse(await this.exchange(`/originals/${encodeURIComponent(artifactId)}/chapters`, undefined, true))
+    return listed.chapters.map(chapter => chapter.title)
   }
 
   /**

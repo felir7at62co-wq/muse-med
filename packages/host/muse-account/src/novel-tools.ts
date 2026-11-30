@@ -1,6 +1,6 @@
 /** `data_station_novel`: a fanqie or qimao book's original text from the data station, saved into the workspace as one TXT. */
 import { createHash } from 'node:crypto'
-import { lstat, mkdir, open, readFile, realpath, rm } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
@@ -11,9 +11,11 @@ import {
   type MuseDataStationClient,
 } from './data-station.ts'
 import { stationGuidance } from './data-tools.ts'
+import { novelToc } from './novel-toc.ts'
 
 /** The station calls the tool makes. */
-export type MuseNovelStation = Pick<MuseDataStationClient, 'novel' | 'fetchNovel' | 'novelJob' | 'novelText' | 'shelveNovel'>
+export type MuseNovelStation = Pick<MuseDataStationClient,
+  'novel' | 'fetchNovel' | 'novelJob' | 'novelText' | 'novelChapters' | 'shelveNovel' | 'work'>
 
 /** How long one call waits for a download it started or found running, and how often it looks. */
 export interface MuseNovelToolOptions {
@@ -50,8 +52,8 @@ function failed(error: unknown) {
   return { state: 'error' as const, code, guidance: failureGuidance[code] }
 }
 
-/** A book title as one folder or file name on every desktop system: no separators, reserved or control characters. */
-function safeName(title: string, id: string): string {
+/** A title as one folder or file name on every desktop system: no separators, reserved or control characters. */
+export function safeName(title: string, id: string): string {
   const cleaned = Array.from(title.replace(/[/\\:*?"<>|\p{Cc}]/gu, '_').trim().replace(/^\.+|[. ]+$/gu, '')).slice(0, TITLE_CHARS).join('')
   return cleaned === '' ? id.replace(':', '-') : cleaned
 }
@@ -59,29 +61,42 @@ function safeName(title: string, id: string): string {
 const sha256Of = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
 
 /**
+ * Make or reuse each folder of `parts` under the workspace root. A folder on the way that is a symbolic link or not a
+ * folder is refused, so nothing is written outside the workspace.
+ * @param root - The workspace root, already resolved.
+ * @param parts - Folder names, outermost first.
+ * @returns The innermost folder's path.
+ */
+export async function plainFolder(root: string, parts: readonly string[]): Promise<string> {
+  let directory = root
+  for (const part of parts) {
+    directory = join(directory, part)
+    const found = await lstat(directory).catch(() => undefined)
+    if (found === undefined) await mkdir(directory)
+    else if (!found.isDirectory() || found.isSymbolicLink()) throw new Error('Muse workspace: a folder on the way is not a plain folder')
+  }
+  return directory
+}
+
+/**
  * Write one book into `原著/<书名>/` under the workspace root. A folder on the way that is a symbolic link or not a folder is
  * refused. The same text already there is reused; another text of the same book gets a numbered name, so nothing is replaced.
  * @param root - The workspace root, already resolved.
  * @param name - The book's safe name.
  * @param bytes - The verified text.
- * @returns The path relative to the workspace and whether that exact text was already there.
+ * @returns The path relative to the workspace, its number suffix, and whether that exact text was already there.
  */
-async function writeBook(root: string, name: string, bytes: Uint8Array): Promise<{ path: string; existed: boolean }> {
-  let directory = root
-  for (const part of [NOVEL_FOLDER, name]) {
-    directory = join(directory, part)
-    const found = await lstat(directory).catch(() => undefined)
-    if (found === undefined) await mkdir(directory)
-    else if (!found.isDirectory() || found.isSymbolicLink()) throw new Error('Muse novel: a folder on the way is not a plain folder')
-  }
+async function writeBook(root: string, name: string, bytes: Uint8Array): Promise<{ path: string; suffix: string; existed: boolean }> {
+  const directory = await plainFolder(root, [NOVEL_FOLDER, name])
   const digest = sha256Of(bytes)
   for (let index = 1; index <= MAX_NAMES; index += 1) {
-    const file = index === 1 ? `${name}.txt` : `${name}-${index}.txt`
+    const suffix = index === 1 ? '' : `-${index}`
+    const file = `${name}${suffix}.txt`
     const target = join(directory, file)
     const found = await lstat(target).catch(() => undefined)
     if (found !== undefined) {
       if (found.isFile() && !found.isSymbolicLink() && found.size === bytes.byteLength && sha256Of(await readFile(target)) === digest) {
-        return { path: join(NOVEL_FOLDER, name, file), existed: true }
+        return { path: join(NOVEL_FOLDER, name, file), suffix, existed: true }
       }
       continue
     }
@@ -92,7 +107,7 @@ async function writeBook(root: string, name: string, bytes: Uint8Array): Promise
       throw error
     }
     await handle.close()
-    return { path: join(NOVEL_FOLDER, name, file), existed: false }
+    return { path: join(NOVEL_FOLDER, name, file), suffix, existed: false }
   }
   throw new Error('Muse novel: no free file name')
 }
@@ -124,6 +139,26 @@ export function mountMuseNovelTool(ctx: Context, station: MuseNovelStation, opti
     return current
   }
 
+  /**
+   * Write `目录.json` beside the TXT: the book, and each chapter's number, title, characters and line range. The station's own
+   * titles place chapters exactly; without them headings in the text are used, and an index that does not find every
+   * chapter is not written.
+   */
+  async function writeToc(root: string, name: string, suffix: string, text: string, artifact: MuseDataNovelArtifact,
+    book: { title: string; author: string | null; workId: string }): Promise<{ path: string } | null> {
+    const titles = await station.novelChapters(artifact.id).catch(() => null)
+    const toc = novelToc(text, artifact.chapterCount, titles) ?? (titles === null ? null : novelToc(text, artifact.chapterCount, null))
+    if (toc === null) return null
+    const path = join(NOVEL_FOLDER, name, `目录${suffix}.json`)
+    const target = join(root, path)
+    const found = await lstat(target).catch(() => undefined)
+    if (found !== undefined && (!found.isFile() || found.isSymbolicLink())) return null
+    // The index is derived from the TXT beside it, so writing it again for the same TXT replaces only an earlier copy of itself.
+    const index = { book, version: artifact.id, scope: artifact.scope, basis: toc.basis, chapters: toc.chapters }
+    await writeFile(target, `${JSON.stringify(index, null, 1)}\n`)
+    return { path }
+  }
+
   async function save(exec: ToolRunContext, root: string, id: string, artifact: MuseDataNovelArtifact, running: MuseDataNovelJob | null) {
     const bytes = await station.novelText(artifact)
     let text: string
@@ -133,13 +168,18 @@ export function mountMuseNovelTool(ctx: Context, station: MuseNovelStation, opti
     const written = await writeBook(root, name, bytes)
     // The station's page shelves a book after a verified download; the shelf is a convenience, so a refusal there changes nothing here.
     await station.shelveNovel(artifact.id).catch(() => {})
+    const work = await station.work(id).catch(() => null)
+    const book = { title: work?.title ?? name, author: work?.author ?? null, workId: id }
     const whole = artifact.scope === 'complete-book'
+    const toc = await writeToc(root, name, written.suffix, text, artifact, book)
     return {
-      state: 'saved' as const, path: written.path, title: name, chapters: artifact.chapterCount, characters: charactersOf(text),
+      state: 'saved' as const, path: written.path, ...book, chapters: artifact.chapterCount, characters: charactersOf(text),
+      toc: toc === null ? null : toc.path,
       bytes: artifact.byteLength, scope: whole ? '完结整本' : `连载中，到 ${artifact.directoryObservedAt} 已发布的章节`,
       source: artifact.sourceUrl, version: artifact.id, ...written.existed ? { alreadyThere: true } : {},
       ...running === null ? {} : { newerDownload: running.id },
       guidance: `原文已${written.existed ? '在' : '存进'}工作区：${written.path}，${artifact.chapterCount} 章。正文没有经过模型的上下文，要读用读文件的工具；`
+        + (toc === null ? '没能逐章定位，没有写章节目录；' : `章节目录在 ${toc.path}，每章有标题、字数和在 TXT 里的起止行号，按行号读需要的章；`)
         + (whole ? '这是完结的整本。' : '这本还在连载，存的是目前已发布的章节。')
         + (running === null ? '' : '数据站还有一次更新的下载在进行，下完后再调用一次能取到新版。'),
     }
@@ -147,10 +187,11 @@ export function mountMuseNovelTool(ctx: Context, station: MuseNovelStation, opti
 
   ctx.tools.register(defineTool({
     name: 'data_station_novel', deferLoading: true,
-    description: '把番茄或七猫小说的原文从数据站取下来，存进当前工作区的 原著/<书名>/<书名>.txt，使用当前登录的 Muse 账号。'
+    description: '取原小说：把番茄或七猫小说的原文从数据站取下来，存进当前工作区的 原著/<书名>/<书名>.txt，使用当前登录的 Muse 账号。'
       + '先用 data_station_search（platform 选 fanqie 或 qimao）找到书和它的 id。数据站已有校验过的版本就直接存；'
       + '没有就让数据站开始下载，这一次调用会等一会儿，没下完就回下载进度，过两三分钟用同一个 id 再调用。'
-      + '存下的是整本一个 TXT，章节标题原样保留；返回路径、章数、字数、是完结整本还是连载到目前为止。正文不进上下文，要读用读文件的工具。'
+      + '存下的是整本一个 TXT，章节标题原样保留；旁边的 目录.json 写每章的标题、字数和在 TXT 里的起止行号，按行号读需要的章。'
+      + '返回路径、书名、作者、数据站编号、章数、字数、是完结整本还是连载到目前为止。正文不进上下文，要读用读文件的工具。'
       + '有付费或锁定章节的书，来源可能不给，会说明原因。',
     parameters: {
       id: { type: 'string', required: true, description: '数据站编号，形如 fanqie:7276384138653862966 或 qimao:1234567。' },

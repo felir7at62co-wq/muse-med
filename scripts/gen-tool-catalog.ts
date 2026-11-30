@@ -288,7 +288,8 @@ const TOOL_PACKAGES: ToolPackage[] = [
       mountMuseDataTools(ctx, { works: offline, rush: offline },
         { pageSize: defaults.dataSearchPageSize })
       mountMuseNovelTool(ctx,
-        { novel: offline, fetchNovel: offline, novelJob: offline, novelText: offline, shelveNovel: offline }, NOVEL_WAIT)
+        { novel: offline, fetchNovel: offline, novelJob: offline, novelText: offline, novelChapters: offline, shelveNovel: offline,
+          work: offline }, NOVEL_WAIT)
       const gateway = () => Promise.reject(new Error('Catalog collection cannot reach the gateway connectors'))
       mountMuseConnectorTools(ctx, { query: gateway }, { shellSearch: gateway, shellScripts: gateway, shellFileUrl: gateway },
         { scriptDirectory: defaults.connectorScriptDirectory, maxScriptBytes: defaults.connectorMaxScriptBytes,

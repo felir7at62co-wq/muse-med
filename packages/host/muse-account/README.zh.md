@@ -75,6 +75,8 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 
 同一个开关还提供 `muse_script_hand_in`：把写好的剧本经 `POST` `adminConsolePath` + `/scripts` 交进管理台的剧本库，新剧本或 `scriptId` 那本的新一版。正文从发起会话工作目录里按集的 Markdown 文件读（符号链接不能指到外面，合计最多 7 MiB），不放进工具参数。出处必填 `kind`（转写、换梗、改编、精修、原创），另写从剧本库哪本哪一版改来（`parent`）、原剧（`drama`，数据站的 `workId` 让管理台在缺 `parent` 时推测并标「推测」）、做的 Bot、标签，只有本人说定稿才写 `final`。交之前经 `museSpend.ask` 让本人看一张卡（任何权限模式都问），上面是这些出处和集数、字数；聊天软件发来的、借这台 Muse 的别人、没人能点卡的地方都不交。谁能往哪本里交由管理台决定，它记下是谁交的，从不删；它的拒绝（`final_locked`、`claimed_by_other`、`claim_first`、`archived`、`claim_row_not_moved`、`parent` 或 `scriptId` 不存在、字段不对）都换成白话，超时时提示先去剧本库看一眼再决定要不要重交。
 
+同一个开关还提供 `muse_script_fetch`：把剧本库里一本剧本的某一版存进发起会话的工作目录，给换梗、改编、精修当底子：`底子/<剧名>（剧本<编号>·第<版>版）/第N集.md`，每集一个文件，正文原样。它经管理台的 `scripts.read` 每次 20 集往后翻，第一页就定下版本，翻的过程中新存的版本不会混进来，并核对每集都到了且只到一次。能不能读和网页上一样。同一版已经在文件夹里就直接沿用；同名的其他内容留着不动，新文件夹换带编号的名字，写失败时删掉自己建的文件夹。结果是文件夹路径、集数、每集汉字数（最少、平均、最多和合计）以及以后交稿要写的 `parent`，从不包含正文。
+
 ### 账号授权的网页搜索
 
 配置 `webSearch: true` 时，Muse Desktop 选择 `muse` 搜索提供方，`web_fetch` 继续使用现有 `http` 提供方。原有 `web_search` 工具使用已保存的 Muse 会话，把每条查询及可选结果数发送到同源 `/api/web/search` 接口。官方搜索 API Key 保留在服务器，不要求本地 `DEEPSEEK_API_KEY`、模型凭据或 DeepSeek Account 登录。非 Muse profile 保留各自配置的搜索提供方。
@@ -127,7 +129,7 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 
 启用 `douyinDownloadTool: true` 后，延迟加载的 `douyin_download` 是唯一的抖音视频下载工具。它把当前 Muse 会话令牌放在 `X-Muse-Account-Token` 中，发送到 `baseUrl` 源站上 `douyinStationPath` 处的数据站；公网 `/data/` 代理会清空 `Authorization`，数据站拒绝带 `Origin` 的请求。请求不带 cookie、`Origin` 或请求人姓名，拒绝重定向，用 `douyinMaxReplyBytes` 限制完整 JSON 响应，并拒绝回显令牌的响应。数据站向 Muse 网关核对令牌，只放行成员名单中的账号，并把核对出的成员记为请求人。
 
-启用 `dataStation: true` 后，`museAccount` 远程方法 `dataBoards`、`dataPeriod`、`dataStock`、`dataRush`、`dataCollector` 为详情抽屉的数据页签提供数据站榜单、储备看板、立即转写和绿泡泡采集端状态，`dataWork` 为剧本页签的原作卡片读取单部作品的记录，`dataWorks` 为数据页签和 `data_station_search` 工具搜索数据站的全收录；它们用同一个账号令牌读取 `baseUrl` 源站上 `dataStationPath` 下的接口，不带 cookie 和 `Origin`。数据站以令牌对应的成员身份处理每个请求，所以立即转写记录的是该成员。看板的计数在数据站报告时包含北京时间当天零点后的成稿数；Bot 的转写活卡片读同一个看板。响应受 `dataMaxReplyBytes` 限制并逐项校验，回显令牌的响应会被拒绝，失败统一报告为固定的 `muse-data/<code>` 远程错误。同一设置还注册延迟加载的 `data_station_search` 工具：按剧名、作者、编号、简介和标签在单个或全部平台的全收录里搜索，每页 `dataSearchPageSize` 部，最近采到的在前，返回每部作品的数据站编号、集数或字数、平台指标、最近所在榜单和简介前 300 字；失败返回固定代码和处理提示。同一设置还注册延迟加载的 `data_station_novel` 工具：给出番茄或七猫的数据站编号，它把数据站最新的已校验原小说 TXT 存进会话工作区的 `原著/<书名>/<书名>.txt`，存之前按数据站公布的大小和 SHA-256 核对下载的字节。数据站没有版本或 `refresh` 为 true 时，它以成员身份让数据站开始下载，最多跟 30 秒，没下完就报告已下章数，由模型再调用一次。它从不覆盖文件：同样的正文直接沿用，同一本书的另一份正文换带编号的文件名。路径上的文件夹是符号链接时拒绝。存好后和数据站网页一样把这一版放进成员的原小说书架。正文从不进入工具结果。
+启用 `dataStation: true` 后，`museAccount` 远程方法 `dataBoards`、`dataPeriod`、`dataStock`、`dataRush`、`dataCollector` 为详情抽屉的数据页签提供数据站榜单、储备看板、立即转写和绿泡泡采集端状态，`dataWork` 为剧本页签的原作卡片读取单部作品的记录，`dataWorks` 为数据页签和 `data_station_search` 工具搜索数据站的全收录；它们用同一个账号令牌读取 `baseUrl` 源站上 `dataStationPath` 下的接口，不带 cookie 和 `Origin`。数据站以令牌对应的成员身份处理每个请求，所以立即转写记录的是该成员。看板的计数在数据站报告时包含北京时间当天零点后的成稿数；Bot 的转写活卡片读同一个看板。响应受 `dataMaxReplyBytes` 限制并逐项校验，回显令牌的响应会被拒绝，失败统一报告为固定的 `muse-data/<code>` 远程错误。同一设置还注册延迟加载的 `data_station_search` 工具：按剧名、作者、编号、简介和标签在单个或全部平台的全收录里搜索，每页 `dataSearchPageSize` 部，最近采到的在前，返回每部作品的数据站编号、集数或字数、平台指标、最近所在榜单和简介前 300 字；失败返回固定代码和处理提示。同一设置还注册延迟加载的 `data_station_novel` 工具：给出番茄或七猫的数据站编号，它把数据站最新的已校验原小说 TXT 存进会话工作区的 `原著/<书名>/<书名>.txt`，存之前按数据站公布的大小和 SHA-256 核对下载的字节。数据站没有版本或 `refresh` 为 true 时，它以成员身份让数据站开始下载，最多跟 30 秒，没下完就报告已下章数，由模型再调用一次。它从不覆盖文件：同样的正文直接沿用，同一本书的另一份正文换带编号的文件名。路径上的文件夹是符号链接时拒绝。存好后和数据站网页一样把这一版放进成员的原小说书架。TXT 旁边写一份 `目录.json`：书名、作者、数据站编号，以及每章的章号、标题、字数和在 TXT 里的起止行号。有数据站给的章节标题时按标题精确定位；没有时用前后都是空行的「第十二章」这类标题行，找不全已发布的章数就不写目录。正文从不进入工具结果。
 
 启用 `adminConsole` 后，`museAccount` 远程方法 `adminSystems`、`adminPeople`、`adminUsage`、`adminRecords` 从 `adminConsolePath` 的公司管理台读取公司服务、账号、用量和模型请求元数据。用量里对话只计 token、不算钱，付费的图片和视频生成按分计。请求把当前 Muse 会话令牌放在 `X-Muse-Account-Token` 中；该账号是否为管理员由账号网关判定，其他账号得到 `muse-admin/administrator-required`。这些方法不做任何修改，也不返回提示词、结果或凭据。
 
@@ -244,7 +246,7 @@ Host 自己报不出来的退出，例如系统因内存把它结束、收到信
 | `dataMaxReplyBytes` | 8,388,608 | 一个榜单或储备看板完整 JSON 响应的上限，范围 1 KiB–32 MiB。 |
 | `dataSearchPageSize` | 10 | 一次 `data_station_search` 返回的作品数，范围 1–50。 |
 | `adminConsole` | `true` | 提供管理员的只读公司远程方法。 |
-| `consoleTools` | `false` | 提供 `muse_console_read` 和 `muse_console_change`：管理台的能力清单，以及要在卡片上由本人确认的两步改动；还有 `muse_script_hand_in`，本人在卡片上确认后把写好的剧本交进剧本库。 |
+| `consoleTools` | `false` | 提供 `muse_console_read` 和 `muse_console_change`：管理台的能力清单，以及要在卡片上由本人确认的两步改动；还有 `muse_script_hand_in`，本人在卡片上确认后把写好的剧本交进剧本库；以及 `muse_script_fetch`，把剧本库里一本剧本的某一版存进工作区。 |
 | `adminConsolePath` | `/console/api` | 拼接到 `baseUrl` 源站的管理台 JSON 路由前缀，路径段规则与 `douyinStationPath` 相同。 |
 | `adminRequestTimeoutMs` | 30,000 | 一次管理台读取及其完整响应的时限，范围 1,000–120,000 毫秒；也限制每次管理员修改请求。 |
 | `administrators` | `true` | 提供全权管理员的授予和收回，每次都用网关管理员口令确认。 |

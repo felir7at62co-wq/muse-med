@@ -3029,7 +3029,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:76`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:77`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3204,8 +3204,9 @@ export interface Config {
   readonly adminRequestTimeoutMs: number
   /**
    * Offer `muse_console_read` and `muse_console_change`: the console's own ability list, and two-step changes that ask the
-   * person on a card; and `muse_script_hand_in`, which hands a finished script in to the script library after the person
-   * confirms it on a card. They carry the console's role rule, not a wider one.
+   * person on a card; `muse_script_hand_in`, which hands a finished script in to the script library after the person
+   * confirms it on a card; and `muse_script_fetch`, which saves one version of a library script into the workspace. They
+   * carry the console's role rule, not a wider one.
    */
   readonly consoleTools: boolean
   /** Offer the list of the signed-in account's generation records from the company console's copy. */
