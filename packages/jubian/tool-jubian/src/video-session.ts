@@ -23,9 +23,8 @@ import './video-session-types.ts'
  */
 function unattendedMode(ctx: Pick<Context, 'get'>): boolean {
   const coordinator: unknown = (ctx.get as (name: string) => unknown)('sessionCoordinator')
-  if (coordinator === null || typeof coordinator !== 'object') return false
-  const mode: unknown = (coordinator as { mode?: unknown }).mode
-  return mode !== null && typeof mode === 'object' && (mode as { unattended?: unknown }).unattended === true
+  const mode: unknown = typeof coordinator === 'object' && coordinator !== null ? Reflect.get(coordinator, 'mode') : undefined
+  return typeof mode === 'object' && mode !== null && Reflect.get(mode, 'unattended') === true
 }
 declare module '@deepseek-ai/cordis' { interface Context { jubianVideoSelection: JubianVideoSelection } }
 
