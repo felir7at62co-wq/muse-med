@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { createRuntime } from '../index.js'
-import { BASIS, beijingTime, scanProgress, TOS_RECORD, tosEpisodes } from '../src/host/progress.js'
+import { BASIS, beijingTime, episodeName, scanProgress, TOS_RECORD, tosEpisodes } from '../src/host/progress.js'
 import { fakeContext } from './fake-ctx.js'
 
-// Muse: drama_progress (feedback a36e28b1, 01d2b33d). Every drama here is a temporary folder.
+// Muse: drama_progress (feedback a36e28b1, 01d2b33d, ab93c288). Every drama here is a temporary folder.
 const NOW = Date.parse('2026-11-30T02:00:00Z')
 const SCRIPT = '# 第1集\n\n1-1 夜 内 客厅\n\n人物：林夏\n\n林夏：（推门）我回来了，这一次不会再走。\n'
 const pad = n => String(n).padStart(4, '0')
@@ -54,12 +54,15 @@ test('counts each step per drama, takes TOS-moved videos as present, and adds th
     const [second, first] = result.dramas
     assert.deepEqual(first, {
       drama: '迷雾迷饺-7653082592249400382', path: a, hongguo_id: '7653082592249400382', episodes_total: 6,
-      source: { local: 3, in_tos: 3 },
-      raw: { count: 5, missing: '6' }, script: { count: 3, missing: '4–6' }, word: { count: 3, missing: '4–6' }, qa: { count: 3, missing: '4–6' },
+      source: { local: 3, in_tos: 3, patterns: { '原片/NNNN.mp4': 3 } },
+      raw: { count: 5, missing: '6', patterns: { 'transcript/raw/NNNN-vK.json': 5 } },
+      script: { count: 3, missing: '4–6', patterns: { 'episodes/第N集.md': 3 } },
+      word: { count: 3, missing: '4–6', patterns: { 'final/第N集.docx': 3 } },
+      qa: { count: 3, missing: '4–6', patterns: { 'qa/第N集-待核.md': 3 } },
       backlog: 2, backlog_episodes: '4–5',
     })
     assert.equal(second.backlog, 1)
-    assert.deepEqual(second.script, { count: 1, missing: '2' })
+    assert.deepEqual(second.script, { count: 1, missing: '2', patterns: { 'episodes/第N集.md': 1 } })
     assert.deepEqual(result.team, { dramas: 2, backlog: 3 })
     assert.equal(result.scan_changes, undefined)
     assert.equal(result.damaged, undefined)
@@ -79,7 +82,7 @@ test('a file moved away during the scan is skipped and listed apart from damage,
     assert.deepEqual(result.scan_changes, ['剧/原片/0002.mp4'])
     assert.equal(result.damaged, undefined)
     assert.equal(result.unreadable, undefined)
-    assert.deepEqual(result.dramas[0].source, { local: 2, in_tos: 0, missing: '2' })
+    assert.deepEqual(result.dramas[0].source, { local: 2, in_tos: 0, missing: '2', patterns: { '原片/NNNN.mp4': 2 } })
     assert.equal(result.dramas[0].script.count, 3)
   } finally {
     stop()
@@ -103,9 +106,9 @@ test('damaged files and read errors are listed apart, and a damaged step does no
     assert.deepEqual(result.damaged.map(item => item.path).sort(), ['剧/episodes/第3集.md', '剧/episodes/第4集.md', '剧/final/第2集.docx', '剧/transcript/raw/0003-v1.json'])
     assert.deepEqual(result.unreadable.map(item => [item.path, item.code]), [['剧/qa/第1集-待核.md', 'EACCES']])
     const [drama] = result.dramas
-    assert.deepEqual(drama.word, { count: 2, missing: '2–3' })
-    assert.deepEqual(drama.script, { count: 2, missing: '3–4' })
-    assert.deepEqual(drama.raw, { count: 3, missing: '3' })
+    assert.deepEqual(drama.word, { count: 2, missing: '2–3', patterns: { 'final/第N集.docx': 2 } })
+    assert.deepEqual(drama.script, { count: 2, missing: '3–4', patterns: { 'episodes/第N集.md': 2 } })
+    assert.deepEqual(drama.raw, { count: 3, missing: '3', patterns: { 'transcript/raw/NNNN-vK.json': 3 } })
     assert.equal(drama.backlog, 1)
     assert.equal(result.scan_changes, undefined)
   } finally {
@@ -124,8 +127,8 @@ test('one drama folder, a name filter, per-episode rows, and an inferred total w
     assert.equal(one.dramas[0].path, '.')
     assert.equal(one.dramas[0].total_inferred, true)
     assert.deepEqual(one.dramas[0].episodes, [
-      { n: 1, source: 'missing', raw: true, script: true, word: true, qa: true },
-      { n: 2, source: 'missing', raw: true, script: false, word: true, qa: true },
+      { n: 1, source: 'missing', raw: 'transcript/raw/NNNN-vK.json', script: 'episodes/第N集.md', word: 'final/第N集.docx', qa: 'qa/第N集-待核.md' },
+      { n: 2, source: 'missing', raw: 'transcript/raw/NNNN-vK.json', script: false, word: 'final/第N集.docx', qa: 'qa/第N集-待核.md' },
     ])
     const filtered = await scanProgress(root, { now: NOW, drama: '甲' })
     assert.deepEqual(filtered.dramas.map(item => item.drama), ['甲剧'])
@@ -206,8 +209,85 @@ test('raw counts by the JSON result only, and a zero-padded script name is the s
     put('剧/transcript/raw/0002-v1.json', '')
     put('剧/transcript/raw/0002-v2.json', JSON.stringify([{ text: '好' }]))
     const [drama] = (await scanProgress(root, { now: NOW })).dramas
-    assert.deepEqual(drama.raw, { count: 1, missing: '1' })
-    assert.deepEqual(drama.script, { count: 2 })
+    assert.deepEqual(drama.raw, { count: 1, missing: '1', patterns: { 'transcript/raw/NNNN-vK.json': 1 } })
+    assert.deepEqual(drama.script, { count: 2, patterns: { 'episodes/第N集.md': 2 } })
+  } finally {
+    stop()
+  }
+})
+
+test('episode names: 第N集, 000N, merged ranges and whole-drama files, with title prefixes and step tails', () => {
+  assert.deepEqual(episodeName('第003集'), { from: 3, to: 3, form: '第N集' })
+  assert.deepEqual(episodeName('0007'), { from: 7, to: 7, form: 'NNNN' })
+  assert.deepEqual(episodeName('0007-v2', '(?:-v\\d+)?'), { from: 7, to: 7, form: 'NNNN-vK' })
+  assert.deepEqual(episodeName('第1-5集'), { from: 1, to: 5, form: '第N-M集' })
+  assert.deepEqual(episodeName('第6至10集'), { from: 6, to: 10, form: '第N-M集' })
+  assert.deepEqual(episodeName('穿越80，我居然是大力士-全1-150集'), { from: 1, to: 150, form: '剧名-全N-M集' })
+  assert.deepEqual(episodeName('我好心收留亲戚之后-全82集'), { from: 1, to: 82, form: '剧名-全N集' })
+  assert.deepEqual(episodeName('被遗落的人生-全49集-r2', '(?:-全剧)?(?:-[vr]\\d+)?'), { from: 1, to: 49, form: '剧名-全N集-rK' })
+  assert.deepEqual(episodeName('第3集-待核', '-待核'), { from: 3, to: 3, form: '第N集-待核' })
+  assert.deepEqual(episodeName('请君入我怀-全62集-20261128', '(?:-全剧)?(?:-[vr]\\d+)?(?:-\\d{8})?'), { from: 1, to: 62, form: '剧名-全N集-YYYYMMDD' })
+  assert.deepEqual(episodeName('0042-clean-v1', '(?:-[a-z]+)?(?:-v\\d+)?'), { from: 42, to: 42, form: 'NNNN-clean-vK' })
+  for (const [stem, tail] of [['_旧版-3', ''], ['第3集-审看', '-待核'], ['第5-3集', ''], ['第3集-旧', ''], ['人物表', ''], ['0000', '']]) {
+    assert.equal(episodeName(stem, tail), undefined, stem)
+  }
+})
+
+test('other names count as named differently, not missing, and each row says which name it matched', async () => {
+  const { root, put, stop } = team()
+  try {
+    const d = '转写生产/换嫁憨夫-7710559026441899033'
+    // Episode 1–3 under other names, 4 under the standard names, 5 has only its video, in a patch download folder.
+    put(`${d}/hongguo-abc/换嫁憨夫-7710559026441899033/0001.mp4`, 'video')
+    put(`${d}/原片/第2集.mp4`, 'video')
+    put(`${d}/原片/0003/clip.mp4`, 'video')
+    put(`${d}/raw/0001-v1.json`, '[]')
+    put(`${d}/transcript/raw/0002.json`, '[]')
+    put(`${d}/transcript/raw/0003/第一版.json`, '[]')
+    put(`${d}/transcript/raw/0003-ocr.json`, '[]')
+    put(`${d}/episodes/0001.md`, SCRIPT)
+    put(`${d}/第2集.md`, SCRIPT)
+    put(`${d}/episodes/第3集/正文.md`, SCRIPT)
+    put(`${d}/final/第1-3集.docx`, 'PK\u0003\u0004docx')
+    put(`${d}/final/第3集-旧.docx`, 'PK\u0003\u0004docx')
+    put(`${d}/final/_旧版/第5集.docx`, 'PK\u0003\u0004docx')
+    put(`${d}/qa/0001-待核.md`, '无')
+    put(`${d}/qa/第2-3集-待核.md`, '无')
+    put(`${d}/qa/第2集-审看.md`, '无')
+    episode(put, d, 4)
+    put(`${d}/补片/hongguo-def/换嫁憨夫/0005.mp4`, 'video')
+    put(`${d}/原片/hongguo-abc/download-manifest.json`, '{}')
+    const result = await scanProgress(root, { now: NOW, episodes: true })
+    const [drama] = result.dramas
+    assert.equal(drama.episodes_total, 5)
+    assert.deepEqual(drama.source, { local: 5, in_tos: 0, named_differently: '1–3、5',
+      patterns: { '原片/NNNN.mp4': 1, 'hongguo-*/*/NNNN.mp4': 1, '原片/第N集.mp4': 1, '原片/NNNN/*.mp4': 1, '补片/*/*/NNNN.mp4': 1 } })
+    assert.deepEqual(drama.raw, { count: 4, missing: '5', named_differently: '1–3',
+      patterns: { 'transcript/raw/NNNN-vK.json': 1, 'raw/NNNN-vK.json': 1, 'transcript/raw/NNNN.json': 1, 'transcript/raw/NNNN/*.json': 1 } })
+    assert.deepEqual(drama.script, { count: 4, missing: '5', named_differently: '1–3',
+      patterns: { 'episodes/第N集.md': 1, 'episodes/NNNN.md': 1, '第N集.md': 1, 'episodes/第N集/*.md': 1 } })
+    assert.deepEqual(drama.word, { count: 4, missing: '5', named_differently: '1–3',
+      patterns: { 'final/第N集.docx': 1, 'final/第N-M集.docx': 3 }, unrecognized: { count: 1, names: [`${d}/final/第3集-旧.docx`] } })
+    assert.deepEqual(drama.qa, { count: 4, missing: '5', named_differently: '1–3',
+      patterns: { 'qa/第N集-待核.md': 1, 'qa/NNNN-待核.md': 1, 'qa/第N-M集-待核.md': 2 } })
+    assert.equal(drama.backlog, 0)
+    assert.deepEqual(drama.episodes[0], { n: 1, source: 'hongguo-*/*/NNNN.mp4', raw: 'raw/NNNN-vK.json', script: 'episodes/NNNN.md', word: 'final/第N-M集.docx', qa: 'qa/NNNN-待核.md' })
+    assert.deepEqual(drama.episodes[4], { n: 5, source: '补片/*/*/NNNN.mp4', raw: false, script: false, word: false, qa: false })
+    assert.equal(result.damaged, undefined)
+  } finally {
+    stop()
+  }
+})
+
+test('a broken merged file is damaged once, and a standard file of the same episode wins over it', async () => {
+  const { root, put, stop } = team()
+  try {
+    episode(put, '剧', 1)
+    episode(put, '剧', 2, { word: false })
+    put('剧/final/第1-2集.docx', '纯文本')
+    const result = await scanProgress(root, { now: NOW })
+    assert.deepEqual(result.damaged, [{ path: '剧/final/第1-2集.docx', reason: 'Word 文件不是 docx（不以 PK 开头）' }])
+    assert.deepEqual(result.dramas[0].word, { count: 1, missing: '2', patterns: { 'final/第N集.docx': 1 } })
   } finally {
     stop()
   }

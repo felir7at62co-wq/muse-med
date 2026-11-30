@@ -1,13 +1,16 @@
-// Muse: transcription progress (feedback a36e28b1, 01d2b33d). `drama_progress` lists, for each drama folder under a
-// directory, which episodes have their source video (in 原片/, or moved to TOS as `原片-已移到TOS.json` records), a raw
-// speech result (transcript/raw/), a script (episodes/第N集.md), a Word file (final/第N集.docx) and a review note
-// (qa/第N集-待核.md), and the backlog: episodes with a raw result and no script, per drama and for the whole team.
+// Muse: transcription progress (feedback a36e28b1, 01d2b33d, ab93c288). `drama_progress` lists, for each drama folder
+// under a directory, which episodes have their source video (in 原片/, or moved to TOS as `原片-已移到TOS.json`
+// records), a raw speech result (transcript/raw/), a script (episodes/第N集.md), a Word file (final/第N集.docx) and a
+// review note (qa/第N集-待核.md), and the backlog: episodes with a raw result and no script, per drama and for the whole
+// team. Each step also recognises the other names teams give these files (第N集 or 000N, per-episode subfolders, merged
+// files such as 第1-5集.docx, download folders); an episode found only under such a name is `named_differently`, not
+// missing, and every drama row and episode row says which name it matched.
 // It only lists folders, reads file sizes and reads the few bytes each judgement needs; it never writes, deletes or
 // reaches TOS. A file that disappears between the listing and its read (another process moved it) is skipped and
 // reported under `scan_changes`, apart from damaged files and read errors, so one moved file neither fails the scan
 // nor reads as a damaged folder.
 import * as nodeFs from 'node:fs/promises'
-import { basename, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { episodeText } from './releases.js'
 import { output } from './tools.js'
@@ -16,7 +19,7 @@ export const PROGRESS_TOOL = 'drama_progress'
 /** The record the TOS move leaves in a drama folder for the source videos it moved. */
 export const TOS_RECORD = '原片-已移到TOS.json'
 // A folder holding any of these is a drama folder.
-const DRAMA_MARKS = new Set(['原片', TOS_RECORD, 'episodes', 'transcript', 'final'])
+const DRAMA_MARKS = new Set(['原片', '源片', TOS_RECORD, 'episodes', 'transcript', 'final'])
 // Drama folders are looked for this many levels below the directory (team folder → 转写生产 → drama).
 const DISCOVER_DEPTH = 2
 const DRAMAS_MAX = 200
@@ -25,10 +28,14 @@ const RESULT_MAX = 200_000
 const READ_MAX = 4 * 1024 * 1024
 const HONGGUO_ID = /(?<!\d)\d{19}(?!\d)/u
 const SOURCE = /^(\d{1,4})\.(?:mp4|mov|m4v|mkv|webm|ts|flv)$/iu
-const RAW = /^(\d{1,4})-v\d+\.json$/iu
-const SCRIPT = /^第(\d{1,4})集\.md$/u
-const WORD = /^第(\d{1,4})集\.docx$/u
-const QA = /^第(\d{1,4})集-待核\.md$/u
+const VIDEO = /\.(?:mp4|mov|m4v|mkv|webm|ts|flv)$/iu
+// A merged file covers at most this many episodes; a wider range is not read as episode numbers.
+const RANGE_MAX = 500
+// Download folders (源片/, 补片/, download-cache/, hongguo-*/ in the drama folder or in 原片/) are searched this many
+// levels down for videos named by episode.
+const DOWNLOAD_FOLDERS = new Set(['源片', '补片', 'download-cache'])
+const DOWNLOAD_DEPTH = 3
+const UNRECOGNIZED_MAX = 5
 // A scene heading such as `3-1 夜 内 客厅`, the same rule the transcription desk applies.
 const SCENE = /^\s*#*\s*\d+\s*-\s*\d+\s+\S/u
 const SCRIPT_CHARS_MIN = 30
@@ -36,15 +43,60 @@ const BEIJING_MS = 8 * 3600_000
 
 /** The fixed counting rules, returned with every result so every reader counts the same way. */
 export const BASIS = Object.freeze({
-  source: '原片/NNNN.mp4 在本地算本地；不在本地但 原片-已移到TOS.json 记着这一集算「在 TOS」，不算缺；清单记着移之前就缺的算缺。',
-  raw: 'transcript/raw/ 下有本集任意一版语音识别结果 NNNN-vK.json 能解析算有（srt、txt 不单独计）；所有版本都为空或解析不了算损坏。',
-  script: 'episodes/第N集.md 不少于 30 字且有场次标题（如 3-1 夜 内 客厅）算有；文件在但不达标算损坏。和工作台 drama_status 同一判法。',
-  word: 'final/第N集.docx 以 PK 开头算有；不是算损坏。',
-  qa: 'qa/第N集-待核.md 在就算有。',
-  total: '总集数取本地原片和 TOS 清单里最大的集号；都没有时取所有文件里最大的集号，并标 total_inferred。',
+  names: '每样先认标准名，再认其他叫法：第N集 或 000N、按集分的子文件夹（第N集/ 或 000N/）、合并文件（第1-5集、全82集、全1-150集，可带剧名前缀）。只靠其他叫法认到的集记在 named_differently，不算缺；patterns 写每种叫法认到几集，逐集明细写这一集认到的叫法。_旧版、history、archive 这类旧稿文件夹不看。',
+  source: '标准：原片/NNNN.mp4。也认：原片/第N集.mp4、原片/<集>/ 里的视频、剧目录下的视频、源片/ 补片/ download-cache/ 和 hongguo-*/（剧目录下或 原片/ 下）下载文件夹里按集号命名的视频（往下三层）。都不在本地但 原片-已移到TOS.json 记着这一集算「在 TOS」，不算缺；清单记着移之前就缺的算缺。',
+  raw: '标准：transcript/raw/NNNN-vK.json。也认：没有版本号的 NNNN.json、带英文标记的 NNNN-clean-vK.json、剧目录下 raw/ 文件夹、按集分的子文件夹；名字带 ocr 的是字幕识别，不算。任意一版能解析算有（srt、txt 不单独计）；所有版本都为空或解析不了算损坏。',
+  script: '标准：episodes/第N集.md。也认 episodes/ 里的其他叫法和剧目录下的 第N集.md。不少于 30 字且有场次标题（如 3-1 夜 内 客厅）算有；文件在但不达标算损坏。和工作台 drama_status 同一判法。',
+  word: '标准：final/第N集.docx。也认 final/ 里的其他叫法（含合并文件，可带 -全剧、-v2、-r2、-20261128 这类后缀）和剧目录下的 第N集.docx。以 PK 开头算有；不是算损坏。',
+  qa: '标准：qa/第N集-待核.md。也认 qa/ 里的其他叫法和剧目录下的 第N集-待核.md；在就算有。',
+  missing: '缺 = 标准名和其他叫法都没找到这一集。',
+  unrecognized: '标准文件夹里属于这一样、但名字里认不出集号的文件，列前 5 个，不算进任何一集；有它说明还有一种叫法没收进来。',
+  total: '总集数取本地原片（所有叫法）和 TOS 清单里最大的集号；都没有时取所有文件里最大的集号，并标 total_inferred。',
   backlog: '积压 = 有 raw、没有正文的集数；team.backlog 是所有列出的剧之和。',
   scan_changes: '列出目录之后、读取之前不见了的文件（被别的进程移走），跳过不计，不算缺也不算损坏。',
 })
+
+// How each step is named. `standard` is the standard name without its extension; `tail` is what may follow the
+// episode in a name; `keep` says whether a file of the right extension belongs to the step at all.
+const STEPS = {
+  source: { folders: ['原片'], downloads: true, root: true, ext: VIDEO, tail: '', standard: '原片/NNNN', keep: () => true },
+  raw: { folders: ['transcript/raw', 'raw'], root: false, ext: /\.json$/iu, tail: '(?:-[a-z]+)?(?:-v\\d+)?', standard: 'transcript/raw/NNNN-vK', keep: name => !/ocr/iu.test(name) },
+  script: { folders: ['episodes'], root: true, ext: /\.md$/iu, tail: '', standard: 'episodes/第N集', keep: () => true },
+  word: { folders: ['final'], root: true, ext: /\.docx$/iu, tail: '(?:-全剧)?(?:-[vr]\\d+)?(?:-\\d{8})?', standard: 'final/第N集', keep: () => true },
+  qa: { folders: ['qa'], root: true, ext: /\.md$/iu, tail: '-待核', standard: 'qa/第N集-待核', keep: name => name.includes('待核') },
+}
+
+// Episode forms in a name stem, the merged ones first. A title prefix (`剧名-`) is allowed before 第…集 and 全…集
+// forms only, so a folder such as `_旧版-3` is never read as episode 3.
+const TITLE = '(?:(?<title>.+?)[-_—·\\s])?'
+const FORMS = [
+  { form: lead => `${lead}N-M集`, body: '(?<lead>第|全剧|全)0*(?<from>\\d{1,4})\\s*[-–—~至到]\\s*第?0*(?<to>\\d{1,4})集?' },
+  { form: () => '全N集', body: '全0*(?<to>\\d{1,4})集' },
+  { form: () => '第N集', body: '第0*(?<from>\\d{1,4})集' },
+]
+
+/**
+ * The episodes a file or folder name stands for.
+ * @param {string} stem The name without its extension.
+ * @param {string} [tail] A regular expression source for what may follow the episode, such as `-待核`.
+ * @returns {{ from: number, to: number, form: string } | undefined} The first and last episode, and the form the name
+ *   matched (`第N集`, `NNNN`, `第N-M集`, `全N集`, `全N-M集`, with `剧名-` before a titled name and the tail after, digits
+ *   written as K); undefined when the name holds no episode number.
+ */
+export function episodeName(stem, tail = '') {
+  const read = (match, form, from, to) => {
+    if (from < 1 || to < from || to - from >= RANGE_MAX) return undefined
+    return { from, to, form: `${match.groups.title === undefined ? '' : '剧名-'}${form}${match.groups.tail.replace(/\d{8}/gu, 'YYYYMMDD').replace(/\d+/gu, 'K')}` }
+  }
+  for (const { form, body } of FORMS) {
+    const match = new RegExp(`^${TITLE}${body}(?<tail>${tail})$`, 'u').exec(stem)
+    if (match === null) continue
+    const to = Number(match.groups.to ?? match.groups.from)
+    return read(match, form(match.groups.lead), match.groups.from === undefined ? 1 : Number(match.groups.from), to)
+  }
+  const bare = new RegExp(`^0*(?<from>\\d{1,4})(?<tail>${tail})$`, 'u').exec(stem)
+  return bare === null ? undefined : read(bare, 'NNNN', Number(bare.groups.from), Number(bare.groups.from))
+}
 
 /**
  * Episodes a TOS move record says were moved, and the ones it says were missing before the move.
@@ -152,32 +204,116 @@ function fit(result) {
 }
 
 async function scanDrama(dir, entries, { attempt, list, shown, scan, episodes, fs }) {
-  const has = name => entries.some(entry => entry.name === name)
   const damaged = (path, reason) => scan.damaged.push({ path: shown(path), reason })
-  // Numbered files of one subfolder; a subfolder the drama does not have is empty, not an error.
-  const numbered = async (sub, pattern) => {
-    const [first, second] = sub.split('/')
-    if (!has(first)) return []
-    if (second !== undefined) {
-      const parent = await list(join(dir, first))
-      if (!parent?.some(entry => entry.name === second)) return []
+  // Listings of the drama's subfolders by relative path; a subfolder the drama does not have is undefined, not an error.
+  const listings = new Map([['', entries]])
+  const sub = async rel => {
+    if (!listings.has(rel)) {
+      const cut = rel.lastIndexOf('/')
+      const parent = await sub(cut < 0 ? '' : rel.slice(0, cut))
+      const name = rel.slice(cut + 1)
+      listings.set(rel, parent?.some(entry => entry.name === name && !entry.isFile()) ? await list(join(dir, rel)) : undefined)
     }
-    const path = join(dir, sub)
-    const items = await list(path)
-    if (items === undefined) return []
-    return items.filter(item => item.isFile()).map(item => ({ match: pattern.exec(item.name), path: join(path, item.name) }))
-      .filter(item => item.match !== null).map(item => ({ number: Number(item.match[1]), path: item.path }))
+    return listings.get(rel)
   }
 
-  const local = new Set()
-  for (const file of await numbered('原片', SOURCE)) {
-    const info = await attempt(file.path, () => fs.stat(file.path))
-    if (info === undefined) continue
-    if (info.size > 0) local.add(file.number)
-    else damaged(file.path, '原片文件是空的')
+  // Every file that may hold a step of an episode, by episode, and the step's files whose names hold no episode.
+  const gather = async rules => {
+    const byEpisode = new Map()
+    const unrecognized = []
+    const add = (from, to, candidate) => {
+      for (let n = from; n <= to; n += 1) byEpisode.set(n, [...(byEpisode.get(n) ?? []), candidate])
+    }
+    const belongs = name => rules.ext.test(name) && rules.keep(name)
+    const consider = (name, where, path, report) => {
+      if (!belongs(name)) return
+      const ext = extname(name)
+      const read = episodeName(name.slice(0, -ext.length), rules.tail)
+      if (read === undefined) {
+        if (report) unrecognized.push(shown(path))
+        return
+      }
+      add(read.from, read.to, { label: `${where}${read.form}${ext.toLowerCase()}`, standard: `${where}${read.form}` === rules.standard, path })
+    }
+    for (const folder of rules.folders) {
+      for (const item of await sub(folder) ?? []) {
+        if (item.isFile()) consider(item.name, `${folder}/`, join(dir, folder, item.name), true)
+        else if (item.isDirectory()) {
+          // A per-episode subfolder (第N集/ or 000N/): every file of the step inside belongs to that episode. Other
+          // subfolders (_旧版, history, archive) hold earlier versions and are not read.
+          const read = episodeName(item.name)
+          if (read === undefined || read.from !== read.to) continue
+          for (const file of await sub(`${folder}/${item.name}`) ?? []) {
+            if (!file.isFile() || !belongs(file.name)) continue
+            add(read.from, read.from, { label: `${folder}/${read.form}/*${extname(file.name).toLowerCase()}`, standard: false, path: join(dir, folder, item.name, file.name) })
+          }
+        }
+      }
+    }
+    if (rules.root) for (const item of entries) if (item.isFile()) consider(item.name, '', join(dir, item.name), false)
+    if (rules.downloads) {
+      // Download folders keep the downloader's own layout, such as hongguo-<id>/<剧名>-<work_id>/0001.mp4.
+      const walk = async (rel, label, depth) => {
+        for (const item of await sub(rel) ?? []) {
+          const path = join(dir, rel, item.name)
+          if (item.isFile() && belongs(item.name)) {
+            const ext = extname(item.name)
+            const read = episodeName(item.name.slice(0, -ext.length))
+            if (read !== undefined && read.from === read.to) add(read.from, read.to, { label: `${label}${read.form}${ext.toLowerCase()}`, standard: false, path })
+          } else if (item.isDirectory() && !item.name.startsWith('.') && depth < DOWNLOAD_DEPTH) await walk(`${rel}/${item.name}`, `${label}*/`, depth + 1)
+        }
+      }
+      for (const item of entries) {
+        if (!item.isDirectory()) continue
+        if (DOWNLOAD_FOLDERS.has(item.name)) await walk(item.name, `${item.name}/`, 1)
+        else if (item.name.startsWith('hongguo-')) await walk(item.name, 'hongguo-*/', 1)
+      }
+      for (const item of await sub('原片') ?? []) {
+        if (item.isDirectory() && item.name.startsWith('hongguo-')) await walk(`原片/${item.name}`, '原片/hongguo-*/', 2)
+      }
+    }
+    return { byEpisode, unrecognized }
   }
+
+  // Judge one step: an episode has it when any of its files passes `check` (true), standard names first; a failing
+  // file (`check` gives the reason) is reported as damaged only when no file of that episode passes. `check` gives
+  // undefined for a file that vanished or could not be read, which `attempt` has already listed.
+  const judge = async (rules, check) => {
+    const { byEpisode, unrecognized } = await gather(rules)
+    const verdicts = new Map()
+    const verdict = path => {
+      if (!verdicts.has(path)) verdicts.set(path, check(path))
+      return verdicts.get(path)
+    }
+    const found = new Map()
+    const reported = new Set()
+    for (const [n, candidates] of [...byEpisode].sort(([a], [b]) => a - b)) {
+      const broken = []
+      for (const candidate of candidates.sort((a, b) => Number(b.standard) - Number(a.standard))) {
+        const result = await verdict(candidate.path)
+        if (result === true) {
+          found.set(n, candidate)
+          break
+        }
+        if (typeof result === 'string') broken.push([candidate.path, result])
+      }
+      if (found.has(n)) continue
+      for (const [path, reason] of broken) {
+        if (reported.has(path)) continue
+        reported.add(path)
+        damaged(path, reason)
+      }
+    }
+    return { found, unrecognized }
+  }
+
+  const stat = path => attempt(path, () => fs.stat(path))
+  const local = await judge(STEPS.source, async path => {
+    const info = await stat(path)
+    return info === undefined ? undefined : info.size > 0 ? true : '原片文件是空的'
+  })
   let tos = { moved: new Set(), missing: new Set() }
-  if (has(TOS_RECORD)) {
+  if (entries.some(entry => entry.name === TOS_RECORD)) {
     const path = join(dir, TOS_RECORD)
     const text = await attempt(path, () => readCapped(fs, path))
     if (text !== undefined) {
@@ -196,66 +332,65 @@ async function scanDrama(dir, entries, { attempt, list, shown, scan, episodes, f
     }
   }
 
-  const raw = new Set()
-  const rawFiles = await numbered('transcript/raw', RAW)
-  for (const number of new Set(rawFiles.map(file => file.number))) {
-    let fine = false
-    const broken = []
-    for (const file of rawFiles.filter(item => item.number === number)) {
-      const info = await attempt(file.path, () => fs.stat(file.path))
-      if (info === undefined) continue
-      if (info.size === 0) { broken.push([file.path, '语音识别结果是空的']); continue }
-      if (info.size > READ_MAX) { fine = true; continue }
-      const text = await attempt(file.path, () => fs.readFile(file.path, 'utf8'))
-      if (text === undefined) continue
-      try {
-        JSON.parse(text)
-      } catch (error) {
-        // An unparsable JSON result is damaged; another version of the same episode may still be fine.
-        broken.push([file.path, `语音识别结果 json 解析不了：${error?.message ?? error}`])
-        continue
-      }
-      fine = true
+  const raw = await judge(STEPS.raw, async path => {
+    const info = await stat(path)
+    if (info === undefined) return undefined
+    if (info.size === 0) return '语音识别结果是空的'
+    if (info.size > READ_MAX) return true
+    const text = await attempt(path, () => fs.readFile(path, 'utf8'))
+    if (text === undefined) return undefined
+    try {
+      JSON.parse(text)
+    } catch (error) {
+      // An unparsable JSON result is damaged; another version of the same episode may still be fine.
+      return `语音识别结果 json 解析不了：${error?.message ?? error}`
     }
-    if (fine) raw.add(number)
-    else for (const [path, reason] of broken) damaged(path, reason)
-  }
+    return true
+  })
 
-  const script = new Set()
-  for (const file of await numbered('episodes', SCRIPT)) {
-    const info = await attempt(file.path, () => fs.stat(file.path))
-    if (info === undefined) continue
+  const script = await judge(STEPS.script, async path => {
+    const info = await stat(path)
+    if (info === undefined) return undefined
     // A script larger than READ_MAX is not read and counts as written.
-    if (info.size > READ_MAX) { script.add(file.number); continue }
-    const text = await attempt(file.path, () => fs.readFile(file.path, 'utf8'))
-    if (text === undefined) continue
-    if (text.trim().length < SCRIPT_CHARS_MIN) damaged(file.path, `正文不到 ${SCRIPT_CHARS_MIN} 字`)
-    else if (!text.split('\n').some(line => SCENE.test(line))) damaged(file.path, '正文里没有场次标题')
-    else script.add(file.number)
-  }
+    if (info.size > READ_MAX) return true
+    const text = await attempt(path, () => fs.readFile(path, 'utf8'))
+    if (text === undefined) return undefined
+    if (text.trim().length < SCRIPT_CHARS_MIN) return `正文不到 ${SCRIPT_CHARS_MIN} 字`
+    return text.split('\n').some(line => SCENE.test(line)) ? true : '正文里没有场次标题'
+  })
 
-  const word = new Set()
-  for (const file of await numbered('final', WORD)) {
-    const head = await attempt(file.path, () => readHead(fs, file.path))
-    if (head === undefined) continue
-    if (head === 'PK') word.add(file.number)
-    else damaged(file.path, 'Word 文件不是 docx（不以 PK 开头）')
-  }
+  const word = await judge(STEPS.word, async path => {
+    const head = await attempt(path, () => readHead(fs, path))
+    return head === undefined ? undefined : head === 'PK' ? true : 'Word 文件不是 docx（不以 PK 开头）'
+  })
 
-  const qa = new Set()
-  for (const file of await numbered('qa', QA)) {
-    if (await attempt(file.path, () => fs.stat(file.path)) !== undefined) qa.add(file.number)
-  }
+  const qa = await judge(STEPS.qa, async path => ((await stat(path)) === undefined ? undefined : true))
 
-  const sourceTop = Math.max(0, ...local, ...tos.moved, ...tos.missing)
-  const anyTop = Math.max(0, sourceTop, ...raw, ...script, ...word, ...qa)
+  const numbers = step => [...step.found.keys()]
+  const sourceTop = Math.max(0, ...numbers(local), ...tos.moved, ...tos.missing)
+  const anyTop = Math.max(0, sourceTop, ...numbers(raw), ...numbers(script), ...numbers(word), ...numbers(qa))
   const total = sourceTop > 0 ? sourceTop : anyTop
   const all = Array.from({ length: total }, (_, index) => index + 1)
-  const inTos = all.filter(n => !local.has(n) && tos.moved.has(n))
-  const absent = set => all.filter(n => !set.has(n))
-  const sourceMissing = all.filter(n => !local.has(n) && !tos.moved.has(n))
-  const backlog = all.filter(n => raw.has(n) && !script.has(n))
-  const counts = (set, missing = absent(set)) => ({ count: set.size, ...(missing.length === 0 ? {} : { missing: episodeText(missing) }) })
+  const inTos = all.filter(n => !local.found.has(n) && tos.moved.has(n))
+  const sourceMissing = all.filter(n => !local.found.has(n) && !tos.moved.has(n))
+  const backlog = all.filter(n => raw.found.has(n) && !script.found.has(n))
+  // Names, counts per name (the standard name first), episodes found only under another name, and unread names.
+  const naming = step => {
+    const patterns = {}
+    const sorted = [...step.found.values()].sort((a, b) => Number(b.standard) - Number(a.standard))
+    for (const { label } of sorted) patterns[label] = (patterns[label] ?? 0) + 1
+    const named = [...step.found].filter(([, found]) => !found.standard).map(([n]) => n)
+    return {
+      ...(named.length === 0 ? {} : { named_differently: episodeText(named) }),
+      ...(step.found.size === 0 ? {} : { patterns }),
+      ...(step.unrecognized.length === 0 ? {} : { unrecognized: { count: step.unrecognized.length, names: step.unrecognized.slice(0, UNRECOGNIZED_MAX) } }),
+    }
+  }
+  const counts = step => {
+    const missing = all.filter(n => !step.found.has(n))
+    return { count: step.found.size, ...(missing.length === 0 ? {} : { missing: episodeText(missing) }), ...naming(step) }
+  }
+  const row = (step, n) => step.found.get(n)?.label ?? false
   const id = HONGGUO_ID.exec(basename(dir))?.[0] ?? tos.workId
   return {
     drama: basename(dir),
@@ -263,14 +398,16 @@ async function scanDrama(dir, entries, { attempt, list, shown, scan, episodes, f
     ...(id === undefined ? {} : { hongguo_id: id }),
     episodes_total: total,
     ...(sourceTop === 0 && total > 0 ? { total_inferred: true } : {}),
-    source: { local: local.size, in_tos: inTos.length, ...(sourceMissing.length === 0 ? {} : { missing: episodeText(sourceMissing) }) },
+    source: { local: local.found.size, in_tos: inTos.length, ...(sourceMissing.length === 0 ? {} : { missing: episodeText(sourceMissing) }), ...naming(local) },
     raw: counts(raw),
     script: counts(script),
     word: counts(word),
     qa: counts(qa),
     backlog: backlog.length,
     ...(backlog.length === 0 ? {} : { backlog_episodes: episodeText(backlog) }),
-    ...(episodes ? { episodes: all.map(n => ({ n, source: local.has(n) ? 'local' : tos.moved.has(n) ? 'tos' : 'missing', raw: raw.has(n), script: script.has(n), word: word.has(n), qa: qa.has(n) })) } : {}),
+    ...(episodes
+      ? { episodes: all.map(n => ({ n, source: row(local, n) || (tos.moved.has(n) ? 'tos' : 'missing'), raw: row(raw, n), script: row(script, n), word: row(word, n), qa: row(qa, n) })) }
+      : {}),
   }
 }
 
@@ -300,7 +437,7 @@ export function install(rt) {
   const now = () => rt.progressNow?.() ?? Date.now()
   rt.teamTools.push(defineTool({
     name: PROGRESS_TOOL,
-    description: 'Read-only progress of transcription dramas: for each drama folder under a directory (the team folder by default, or one drama folder), how many episodes have the source video (local in 原片/, or moved to TOS, which is not missing), a raw speech result (transcript/raw/), a script (episodes/第N集.md), a Word file (final/第N集.docx) and a review note (qa/第N集-待核.md), which episode numbers are missing, and the backlog (episodes with a raw result and no script) per drama and for the whole team. The result carries the sample time and the fixed counting rules. Files moved away during the scan are listed under scan_changes, apart from damaged files and read errors. Changes nothing.',
+    description: 'Read-only progress of transcription dramas: for each drama folder under a directory (the team folder by default, or one drama folder), how many episodes have the source video (local in 原片/, or moved to TOS, which is not missing), a raw speech result (transcript/raw/), a script (episodes/第N集.md), a Word file (final/第N集.docx) and a review note (qa/第N集-待核.md), which episode numbers are missing, and the backlog (episodes with a raw result and no script) per drama and for the whole team. Other file names count too (第N集 or 000N, per-episode subfolders, merged files such as 第1-5集.docx or 全82集.docx, download folders): episodes found only under another name are listed as named_differently, apart from missing, each step gives the names it matched (patterns), and per-episode rows give the matched name. The result carries the sample time and the fixed counting rules. Files moved away during the scan are listed under scan_changes, apart from damaged files and read errors. Changes nothing.',
     parameters: {
       directory: { type: 'string', description: 'The team folder, a folder of dramas, or one drama folder; relative paths start at the working folder. Omitted, the team folder' },
       drama: { type: 'string', description: 'Only drama folders whose name contains this text, such as a title or a Hongguo id' },
