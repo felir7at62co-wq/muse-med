@@ -1879,6 +1879,18 @@ const ZH = {
   "Exit full screen": "退出全屏",
   "Card": "卡片",
   // Muse: console pages (管理台) as cards, tool muse_console_card.
+  "Queued": "排队中",
+  "Uncertain": "不确定",
+  "Quota": "额度",
+  "Images": "出图",
+  "Videos": "出片",
+  "Last 30 days": "近 30 天",
+  "Running low": "快用完",
+  "Generation spend": "生成花费",
+  "Chat words": "对话字数",
+  "Jobs": "任务",
+  "Used this month": "本月已用",
+  "Episode {n}": "第 {n} 集",
   "Console": "管理台",
   "Open in the console": "在管理台打开",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.

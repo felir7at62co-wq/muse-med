@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { AttachmentId, IMAGE_RESULT_SCHEMA, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import { HarnessError, type ContentBlock } from '@deepseek-ai/dsh-llm'
 import { FsVersion } from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-attachment'
@@ -48,7 +48,10 @@ export interface Config {
   requireCompleteReview: boolean
   /** Keep legacy sampling and additionally expose video_source_review for complete source checks. */
   sourceReviewCompanion: boolean
-  /** Maximum images per observation batch. */
+  /**
+   * Maximum images per observation batch; a batch never holds more images than one message may carry
+   * (`maxImagesPerMessage`), and a Session whose model asked to drop images gets smaller batches from then on.
+   */
   reviewBatchFrames: number
   /**
    * Omit recorded frame images after `observe` and other seen occurrences after a successful reply. The newest
@@ -249,7 +252,7 @@ export interface Config {
 export const Config: Schema<Partial<Config>, Config> = Schema.object({
   requireCompleteReview: Schema.boolean().default(false),
   sourceReviewCompanion: Schema.boolean().default(false),
-  reviewBatchFrames: Schema.number().step(1).min(1).max(8).default(4),
+  reviewBatchFrames: Schema.number().step(1).min(1).max(16).default(4),
   offloadObservedFrames: Schema.boolean().default(false),
   reviewObserveNextBatch: Schema.boolean().default(false),
   reviewContactJpegQuality: Schema.number().step(1).min(1).max(100).default(90),
@@ -405,13 +408,26 @@ export function inspectionContent(value: VideoInspection): ContentBlock[] {
   return content
 }
 
+/**
+ * Refuse frame work before any decoding when the Session's model cannot read images, naming models of the same provider
+ * that can, so a whole-drama run stops at its first call instead of at the first request that carries a frame.
+ */
 async function imageRoute(ctx: Context, exec: ToolExecution): Promise<void> {
   const config = exec.agent?.session.requestHeader()?.config
   const provider = config?.provider ?? exec.agent?.options.provider, model = config?.model ?? exec.agent?.options.model
   const llm = ctx.get('llm')
   if (!llm || !provider || !model) throw new Error('Video sampling requires a resolved image-capable model route')
   const info = await llm.resolveModelInfo(provider, model, exec.signal)
-  if (!info.inputModalities?.includes('image')) throw new Error(`Model "${model}" does not accept images; select an image-capable model before sampling video`)
+  if (info.inputModalities?.includes('image')) return
+  let others: string[] = []
+  try {
+    others = (await llm.listModels(provider)).filter(item => item.inputModalities?.includes('image')).map(item => item.id).slice(0, 3)
+  } catch (error) {
+    // The refusal stands without suggestions; the provider's list is only a hint.
+    ctx.logger.debug('image-capable models could not be listed', error)
+  }
+  throw new HarnessError(`VIDEO_MODEL_NO_IMAGES: 当前模型 ${model} 不能看图片，看视频画面的工具都用不了，没有开始抽帧。`
+    + `请让用户在模型选择里换成能看图的模型${others.length ? `（例如 ${others.join('、')}）` : ''}再继续；整部转写不要先派分集代理。`, 'VIDEO_MODEL_NO_IMAGES')
 }
 
 /**

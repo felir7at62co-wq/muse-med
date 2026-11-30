@@ -1598,7 +1598,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         description: 'task=单个任务（含 cost 观测）；tasks=默认全部类型的项目任务分页（带查询范围、完整性与下一页）；'
           + '带 parent_result_id 可跨页找该原片已有的转高清或去字幕任务；'
           + 'sources=按 script_id 与 storyboard_id 只读查询已有成片来源，供下载、提取和复用；不生成；'
-          + 'episode_downloads=按 script_id、episode_id 与本地 download_dir 只读逐集对账：每张卡的已核实来源对照 jubian_media download resume=true 留下的回执，给出已下载、缺下载、本地已变、无来源与待核，并列出未归属回执和名字对不上的文件；不按文件名计数；'
+          + 'episode_downloads=按 script_id、episode_id 与本地 download_dir 只读逐集对账：每张卡的已核实来源对照 jubian_media download 下视频时默认留下的回执，给出已下载、缺下载、本地已变、无来源与待核，并列出未归属回执和名字对不上的文件；不按文件名计数；'
           + 'subtasks=分页对象 subtasks，按 subtasks.rows 展开合并任务，使用子结果 storyboard_id 归卡；无该字段时按原卡查 sources 核实归属；'
           + 'unresolved=只读本地账本，列出没有确定结果的写入（进程重启后先做这一步，按返回的 next 逐笔对账，不要换 key 重发）；'
           + 'image_generate=生成一张图片（计费）；image_generate_batch=校验后有界并发生成多张图片（逐项计费）；'
@@ -1698,10 +1698,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       media_url: { ...ARGS.media_url, required: true },
       media_kind: { ...ARGS.media_kind, required: true },
       output_path: { ...ARGS.output_path, required: true },
-      resume: { type: 'boolean', description: '续跑时设 true：同一 URL 的本地下载回执与字节通过核对后复用；旧文件缺证或已变化时另存候选。' },
+      resume: { type: 'boolean', description: '视频默认 true，其他媒体默认 false。为 true 时写入工具签发的本地下载回执（正式选源只认这份回执），同一 URL 的回执与字节通过核对后复用；旧文件缺证或已变化时另存候选，不覆盖。只在明确要覆盖时传 false。' },
     },
     output: historicalVideoSourceVerification ? { ...MEDIA_OUTPUT, preserveBodyMeta: true,
-      presentationMeta: (args, value) => args.resume === true && args.media_kind === 'video' && value.reused === false
+      presentationMeta: (args, value) => args.resume !== false && args.media_kind === 'video' && value.reused === false
         ? { path: value.path ?? null, bytes: value.bytes ?? null, source_sha256: value.source_sha256 ?? null,
           sha256: value.sha256 ?? null, download_receipt_path: value.download_receipt_path ?? null,
           kind: value.kind ?? null, media_type: value.media_type ?? null, reused: value.reused }

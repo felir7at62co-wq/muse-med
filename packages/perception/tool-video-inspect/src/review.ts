@@ -386,7 +386,7 @@ export async function applyCompleteReview(ctx: Context, config: Config, runtime:
       if (args.timestamps_seconds !== undefined && args.method !== 'scan') throw Error('VIDEO_REVIEW_TIMESTAMPS: 补看时间仅用于scan。')
       if (exec.agent === undefined) throw Error('Video observation requires an initiating Session')
       const session = exec.agent.session
-      const batchFrames = batchLimits.get(session.id) ?? config.reviewBatchFrames
+      const batchFrames = Math.min(batchLimits.get(session.id) ?? config.reviewBatchFrames, ctx.attachments.imageLimits.maxImagesPerMessage)
       sessions.set(session.id, session)
       const result = await runtime.track(exec, async (signal): Promise<ReviewResult> => {
         const policy = ctx.sandboxPolicy.resolve({ session })

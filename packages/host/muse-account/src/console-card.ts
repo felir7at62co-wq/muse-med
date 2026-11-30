@@ -11,13 +11,20 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
+import { MuseConsoleError } from './console.ts'
+import { generationResult } from './generation-tools.ts'
+import { personUsageCard, quotaCard, recordsCard, teamUsageCard } from './console-card-data.ts'
 import { readMuseSession } from './session.ts'
+
+const fieldsOf = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {})
 
 /** The tool that shows a console page as a card; its calls carry `{ kind, board, url, title }` for the chat. */
 export const CONSOLE_CARD_TOOL = 'muse_console_card'
 
 /** The console pages a card can show. */
-export const CONSOLE_BOARDS = ['tasks', 'candidates', 'scripts', 'my_scripts', 'script', 'feedback'] as const
+export const CONSOLE_BOARDS = ['tasks', 'candidates', 'scripts', 'my_scripts', 'script', 'feedback', 'usage', 'quota', 'records'] as const
+/** The boards a card draws from the console's figures, opening the full page in full screen. */
+export const FIGURE_BOARDS: ReadonlySet<ConsoleBoard> = new Set(['usage', 'quota', 'records'])
 /** One console page a card can show. */
 export type ConsoleBoard = typeof CONSOLE_BOARDS[number]
 
@@ -29,6 +36,12 @@ export interface ConsoleCardRequest {
   readonly version?: number | undefined
   readonly feedback_id?: string | undefined
   readonly task_row?: number | undefined
+  /** usage, records: the person, by full name; yourself when omitted. */
+  readonly person?: string | undefined
+  /** usage: today, 7d, month or last; records: today, 7d or 30d. */
+  readonly range?: string | undefined
+  /** records: image or video. */
+  readonly kind?: string | undefined
 }
 
 /** The person's saved login for the console's pages, for the desktop's own browser partition. */
@@ -66,6 +79,9 @@ export function consolePagePath(request: ConsoleCardRequest): string {
       const version = positive(request.version, 'version'), episode = positive(request.episode, 'episode')
       return `/scripts/${String(id)}${version === undefined ? '' : `?version=${String(version)}`}${episode === undefined ? '' : `#e${String(episode)}`}`
     }
+    case 'usage': return `/usage${request.range === undefined ? '' : `?range=${encodeURIComponent(request.range)}`}`
+    case 'quota': return '/quota'
+    case 'records': return `/records?${new URLSearchParams({ kind: request.kind ?? 'image', ...(request.range === undefined ? {} : { range: request.range }) })}`
     case 'feedback': {
       if (request.feedback_id === undefined) return '/feedback'
       if (!/^[0-9a-f]{32}$/u.test(request.feedback_id)) fail('feedback_id 是 32 位小写十六进制编号。')
@@ -77,6 +93,7 @@ export function consolePagePath(request: ConsoleCardRequest): string {
 /** The card's heading when the call names none. */
 const HEADINGS: Readonly<Record<ConsoleBoard, string>> = {
   tasks: '任务表', candidates: '候选单', scripts: '剧本库', my_scripts: '我的剧本', script: '剧本', feedback: '意见箱',
+  usage: '用量', quota: '额度', records: '生成记录',
 }
 
 /** Where the console's pages are and where the saved login lies. */
@@ -84,7 +101,12 @@ export interface ConsoleCardOptions {
   readonly origin: string
   readonly pagesPath: string
   readonly sessionFile: string
+  /** Read one console ability as the person, answering its `result`; the figure boards need it. */
+  readonly read: (ability: string, args: Record<string, unknown>) => Promise<unknown>
 }
+
+/** A failure the console answered for an ability: the person may not read it, or it is not offered to them. */
+const refusedAbility = (error: unknown): boolean => error instanceof MuseConsoleError && (error.code === 'forbidden' || error.code === 'not-found')
 
 /**
  * Register the card tool and provide the console login to the desktop glue.
@@ -105,7 +127,9 @@ export function mountMuseConsoleCard(ctx: Context, options: ConsoleCardOptions):
     description: 'Show the person a page of the team\'s web console (管理台) as a card in the chat. The card holds the live page signed in as the person, '
       + 'so they read it and act on it themselves under the console\'s own rules: tasks (任务表, optionally scrolled to task_row), candidates (候选单: '
       + 'dramas ready to start), scripts (剧本库), my_scripts (the scripts this person claimed), script (one script to read, optionally at an episode or '
-      + 'a version), feedback (意见箱, optionally one item by feedback_id). Show one when the person wants to see, check or work on one of these, or when '
+      + 'a version), feedback (意见箱, optionally one item by feedback_id), and three that the card draws as figures with the full page in full screen: '
+      + 'usage (用量: spend, chat words and generations over a range, for the person or, for a lead or administrator without person, everyone they see), '
+      + 'quota (额度: this month\'s quota, for leads and administrators) and records (生成记录: the newest image or video jobs). Show one when the person wants to see, check or work on one of these, or when '
       + 'seeing the page helps them decide; one card per page is enough. The card is for the person: to read the data yourself use muse_console_read, '
       + 'and to change something on their behalf use muse_console_change, which asks them where the console requires it. On the desktop the card holds '
       + 'the page itself; elsewhere it offers a link that opens it.',
@@ -116,19 +140,45 @@ export function mountMuseConsoleCard(ctx: Context, options: ConsoleCardOptions):
       version: { type: 'integer', description: 'board=script: an earlier version to read.' },
       feedback_id: { type: 'string', description: 'board=feedback: one item, its 32-character id.' },
       task_row: { type: 'integer', description: 'board=tasks: the row to scroll to.' },
+      person: { type: 'string', description: 'board=usage or records: the person, by full name; yourself when omitted (usage without person shows a lead or administrator everyone they see).' },
+      range: { type: 'string', description: 'board=usage: today, 7d, month (default) or last; board=records: today (default), 7d or 30d.' },
+      kind: { type: 'string', enum: ['image', 'video'], description: 'board=records: image (default) or video jobs.' },
       title: { type: 'string', description: 'Card heading; the page\'s own name when omitted.' },
     },
     output: {
       schema: { type: 'object', additionalProperties: true },
       render: (_args, result) => [{ type: 'text', text: JSON.stringify(result) }],
-      presentationMeta: (_args, result) => ({ kind: CONSOLE_CARD_TOOL, board: result['board'] ?? null, url: result['url'] ?? null, title: result['title'] ?? null }),
+      presentationMeta: (_args, result) => ({ kind: CONSOLE_CARD_TOOL, board: result['board'] ?? null, url: result['url'] ?? null, title: result['title'] ?? null,
+        ...(result['figures'] === undefined ? {} : { figures: result['figures'] }) }),
     },
-    execute: (args) => {
+    execute: async (args) => {
       const board = args.board
-      const path = consolePagePath({ ...args, board })
-      const title = args.title?.trim() || HEADINGS[board]
-      return Promise.resolve({ board, title: Array.from(title).slice(0, 60).join(''), url: `${options.origin}${options.pagesPath}${path}`,
-        shown: 'The card is in the chat; the person works in it directly.' })
+      let path = consolePagePath({ ...args, board })
+      const title = Array.from(args.title?.trim() || HEADINGS[board]).slice(0, 60).join('')
+      if (!FIGURE_BOARDS.has(board)) {
+        return { board, title, url: `${options.origin}${options.pagesPath}${path}`, shown: 'The card is in the chat; the person works in it directly.' }
+      }
+      const resultOf = async (ability: string, query: Record<string, unknown>): Promise<unknown> => fieldsOf(await options.read(ability, query))['result']
+      let figures: object
+      if (board === 'usage') {
+        const query = args.range === undefined ? {} : { range: args.range }
+        let team: unknown
+        if (args.person === undefined) {
+          try { team = await resultOf('usage.overview', query) } catch (error) { if (!refusedAbility(error)) throw error }
+        }
+        if (team === undefined) {
+          const person = personUsageCard(await resultOf('usage.person', { ...query, ...(args.person === undefined ? {} : { person: args.person }) }))
+          if (person.account) path = `/usage/person?${new URLSearchParams({ id: person.account, ...query })}`
+          figures = person
+        } else figures = teamUsageCard(team)
+      } else if (board === 'quota') {
+        figures = quotaCard(await resultOf('quota.view', {}))
+      } else {
+        figures = recordsCard(await resultOf('records.list', { kind: args.kind ?? 'image', ...(args.range === undefined ? {} : { range: args.range }),
+          ...(args.person === undefined ? {} : { person: args.person }), limit: 8 }))
+      }
+      return { board, title, url: `${options.origin}${options.pagesPath}${path}`, figures: generationResult(figures),
+        shown: 'The card shows these figures to the person; its full screen opens the console page.' }
     },
   })), `muse-account: ${CONSOLE_CARD_TOOL}`)
 }

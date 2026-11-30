@@ -75,7 +75,7 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 
 同一个开关还提供 `muse_script_hand_in`：把写好的剧本经 `POST` `adminConsolePath` + `/scripts` 交进管理台的剧本库，新剧本或 `scriptId` 那本的新一版。正文从发起会话工作目录里按集的 Markdown 文件读（符号链接不能指到外面，合计最多 7 MiB），不放进工具参数。出处必填 `kind`（转写、换梗、改编、精修、原创），另写从剧本库哪本哪一版改来（`parent`）、原剧（`drama`，数据站的 `workId` 让管理台在缺 `parent` 时推测并标「推测」）、做的 Bot、标签（题材、受众和自定义标签，另有上线平台一个值 `hongguo` 或 `all`、授权一个值 `none`、`pending` 或 `granted`、受众分组一个甲到戊的编号（各组名字见管理台的候选答案），`clear` 清空这三项中的任一项），只有本人说定稿才写 `final`。新剧本的初稿（不写 `final`、不写 `scriptId`）不弹卡直接交，Bot 在定时任务里半夜也能交，记在这个账号名下、状态待查。定稿或给剧本库里已有的剧本加一版，要先经 `museSpend.ask` 让本人看一张卡（任何权限模式都问），上面是这些出处和集数、字数，点了才交。聊天软件发来的、借这台 Muse 的别人，初稿也不交；要卡的交稿在没人能点卡的地方不交。谁能往哪本里交由管理台决定，它记下是谁交的，从不删；它的拒绝（`final_locked`、`claimed_by_other`、`claim_first`、`archived`、`claim_row_not_moved`、`parent` 或 `scriptId` 不存在、字段不对）都换成白话，超时时提示先去剧本库看一眼再决定要不要重交。
 
-同一个开关还提供 `muse_console_card`：把管理台的一页作为卡片放进聊天给用户看：任务表（`/tasks`，可带 `#t<行号>`）、候选单（`/tasks?view=candidates`）、剧本库、本人认领的剧本、某个剧本（`/scripts/<id>`，可带 `?version=<n>` 和 `#e<集号>`）或意见箱（可带 `?id=<编号>`），路径在 `baseUrl` 源站的 `consolePagesPath` 下。这个工具不读也不改任何东西，结果和展示字段只带页面地址和标题。DS Bot 在桌面端 `muse-console` 分区的 webview 里打开该页的嵌入版（`embed=card`），用户按管理台自己的规矩和登录直接操作；不在桌面端时卡片是一个链接。本包还提供 `museConsoleSession`（`origin`、`current()`），桌面 Host 从它取已保存的登录交给桌面主进程放进那个分区；登录不会进入工具结果或对话。
+同一个开关还提供 `muse_console_card`：把管理台的一页作为卡片放进聊天给用户看：任务表（`/tasks`，可带 `#t<行号>`）、候选单（`/tasks?view=candidates`）、剧本库、本人认领的剧本、某个剧本（`/scripts/<id>`，可带 `?version=<n>` 和 `#e<集号>`）或意见箱（可带 `?id=<编号>`），路径在 `baseUrl` 源站的 `consolePagesPath` 下。这个工具不读也不改任何东西，结果和展示字段只带页面地址和标题。DS Bot 在桌面端 `muse-console` 分区的 webview 里打开该页的嵌入版（`embed=card`），用户按管理台自己的规矩和登录直接操作；不在桌面端时卡片是一个链接。本包还提供 `museConsoleSession`（`origin`、`current()`），桌面 Host 从它取已保存的登录交给桌面主进程放进那个分区；登录不会进入工具结果或对话。有三块画成数字小卡而不是整页：`usage`（本人的用量；不填 `person` 时是组长或管理员能看到的总览，走 `usage.overview` 或 `usage.person`）、`quota`（`quota.view`）和 `records`（最新的出图或出片任务，`records.list`）。这三块由工具以用户本人身份读能力，在结果和展示字段里返回 `figures`（合计、每天花费的序列，以及最多八个人、额度持有人或任务；不含提示词），并给出整页地址供卡片全屏时打开；管理台拒绝时工具报失败。
 
 同一个开关还提供 `muse_script_fetch`：把剧本库里一本剧本的某一版存进发起会话的工作目录，给换梗、改编、精修当底子：`底子/<剧名>（剧本<编号>·第<版>版）/第N集.md`，每集一个文件，正文原样。它经管理台的 `scripts.read` 每次 20 集往后翻，第一页就定下版本，翻的过程中新存的版本不会混进来，并核对每集都到了且只到一次。能不能读和网页上一样。同一版已经在文件夹里就直接沿用；同名的其他内容留着不动，新文件夹换带编号的名字，写失败时删掉自己建的文件夹。结果是文件夹路径、集数、每集汉字数（最少、平均、最多和合计）以及以后交稿要写的 `parent`，从不包含正文。
 
@@ -188,6 +188,7 @@ Host 自己报不出来的退出，例如系统因内存把它结束、收到信
 | `baseUrl` | 必填 | HTTPS 网关源地址；本机回环网关可使用 HTTP。 |
 | `excludedModelPrefixes` | `[]` | 账号供应模型需要排除的模型名称前缀，忽略大小写；比较前会移除可选的提供方路径。不影响自定义提供方。 |
 | `excludedModels` | `[]` | 从账号目录排除的精确 `{ providerId, modelId }` 组合；不影响其他提供方的同 ID 模型或个人适配器。 |
+| `textOnlyModels` | `[]` | 不论网关目录怎么写，都按只收文字登记的精确 `{ providerId, modelId }` 组合：看图的工具在第一帧之前就拒绝它们，备用线路切换也不会把带图请求转给它们。Muse 桌面列出了剧变的 `deepseek-v4.1-flash-abliterated`：目录写它收图片，实际一收图片就拒绝。 |
 | `excludedProviderIds` | `[]` | 从目录排除的精确账号提供方 ID，须符合网关的小写标识语法；不影响个人适配器。 |
 | `hiddenProviderIds` | `[]` | 保持注册且可解析、但从模型选择器和新选定的账号默认模型中隐藏的精确账号提供方 ID，`visibleModels` 指定的模型除外。已保存的默认模型、Session 或 Bot 若指向被隐藏提供方上的模型，仍保留该模型及其路线；客户端只列出模型 ID，所有账号路线统一以中性显示名 `Muse` 注册。ID 须符合网关的小写标识语法；不影响个人适配器。 |
 | `visibleModels` | `[]` | 隐藏的账号提供方中仍可选择的精确 `{ providerId, modelId }` 组合。已排除的提供方和模型仍被排除；不影响其他提供方和个人适配器。 |

@@ -134,6 +134,8 @@ export interface MuseModelsOptions {
   readonly fetcher?: typeof fetch
   readonly excludedModelPrefixes?: readonly string[]
   readonly excludedModels?: readonly { providerId: string; modelId: string }[]
+  /** Provider/model pairs registered as text-only whatever the gateway catalog states. */
+  readonly textOnlyModels?: readonly { providerId: string; modelId: string }[]
   readonly excludedProviderIds?: readonly string[]
   readonly hiddenProviderIds?: readonly string[]
   readonly visibleModels?: readonly { providerId: string; modelId: string }[]
@@ -373,6 +375,9 @@ export class MuseModels {
       const allowedModels = provider.models.filter(model => !(this.options.excludedModelPrefixes ?? [])
         .some(prefix => modelName(model.id).toLowerCase().startsWith(prefix.toLowerCase()))
         && !(this.options.excludedModels ?? []).some(excluded => excluded.providerId === provider.id && excluded.modelId === model.id))
+        // A model the deployment knows to read text only is registered and offered to failover as text-only.
+        .map(model => (this.options.textOnlyModels ?? []).some(entry => entry.providerId === provider.id && entry.modelId === model.id)
+          ? { ...model, input: ['text' as const] } : model)
       if (!allowedModels.length) continue
       for (const model of allowedModels) {
         if (model.defaultReasoningEffort !== undefined) defaults.set(`${id}:${model.id}`, ReasoningEffortId(model.defaultReasoningEffort))

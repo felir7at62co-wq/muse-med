@@ -2008,14 +2008,36 @@ it.each(['size', 'duration', 'pixels', 'candidates', 'scan_bytes'])('fails expli
   }
 })
 
-it('rejects non-image routes and missing video inputs', async () => {
+it('rejects non-image routes, naming image-capable models of the provider, and missing video inputs', async () => {
   const h = await fixture()
   vi.spyOn(h.ctx.llm, 'resolveModelInfo').mockResolvedValue({ provider: 'synthetic', id: 'vision', name: 'vision', inputModalities: ['text'] })
+  vi.spyOn(h.ctx.llm, 'listModels').mockResolvedValue([{ provider: 'synthetic', id: 'text-only', name: 'text-only', inputModalities: ['text'] },
+    { provider: 'synthetic', id: 'seer', name: 'seer', inputModalities: ['text', 'image'] }])
   await h.run(h.call('scan'), undefined)
-  expect(JSON.stringify(h.results().at(-1))).toContain('image-capable')
+  const refused = JSON.stringify(h.results().at(-1))
+  expect(refused).toContain('VIDEO_MODEL_NO_IMAGES: 当前模型 vision 不能看图片')
+  expect(refused).toContain('（例如 seer）')
+  expect(refused).not.toContain('text-only')
+  vi.spyOn(h.ctx.llm, 'listModels').mockRejectedValue(new Error('catalog offline'))
+  await h.run(h.call('scan'), undefined)
+  expect(JSON.stringify(h.results().at(-1))).toContain('请让用户在模型选择里换成能看图的模型再继续')
   await rm(h.input)
   await h.run(h.call('scan'), undefined)
   expect(JSON.stringify(h.results().at(-1))).toContain('regular file')
+})
+
+it('never shows more frames in one batch than one message may carry images', async () => {
+  const imagesShown = async (cap: number | undefined) => {
+    const h = await fixture({ config: { reviewBatchFrames: 16 } })
+    if (cap !== undefined) {
+      Object.defineProperty(h.ctx.attachments, 'imageLimits', { value: { ...h.ctx.attachments.imageLimits, maxImagesPerMessage: cap }, configurable: true })
+    }
+    await h.run(h.call('scan'), undefined)
+    await h.run(h.call('next'), undefined)
+    return h.results().at(-1)!.content.filter(block => block.type === 'image').length
+  }
+  expect(await imagesShown(undefined)).toBeGreaterThan(1)
+  expect(await imagesShown(1)).toBe(1)
 })
 
 it('retains a pending scan when the source changes before scan completion', async () => {

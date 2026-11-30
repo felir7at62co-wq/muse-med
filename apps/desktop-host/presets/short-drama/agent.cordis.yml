@@ -254,6 +254,9 @@
     maxConcurrent: !!js Number(process.env.MUSE_VIDEO_SLOTS) || 0
     offloadObservedFrames: true
     reviewObserveNextBatch: true
+    # 12 frames a batch instead of 4: an episode of about 100 frames takes about 9 replies instead of 25–31. A batch never
+    # holds more images than one message may carry, and a model that asks to drop images gets smaller batches.
+    reviewBatchFrames: 12
     frameFormat: jpeg
     frameJpegQuality: 3
     ocrEngine: rapidocr

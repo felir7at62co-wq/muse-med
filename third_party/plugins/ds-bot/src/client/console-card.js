@@ -4,6 +4,7 @@
 // live page; the others fold to their heading and open again on a click. Outside the desktop the card offers a link instead.
 import { createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CONSOLE_TOOL, CONSOLE_WORKSPACE, consolePageOf, embeddedUrl } from './console-card-model.js'
+import { ConsoleFigures } from './console-figures.js'
 import { t } from './i18n.js'
 
 export { CONSOLE_TOOL }
@@ -75,29 +76,37 @@ export function ConsoleCard({ block, hold, callId, full, setFull, consoleSeats }
     hold(page !== undefined)
     return () => hold(false)
   }, [hold, page?.url])
+  // A small card (figures) shows its live page only in full screen; a page card shows it while it holds a seat.
+  const showPage = page?.figures === undefined ? live : full === true
   useEffect(() => {
-    if (page === undefined || browser === undefined || linkOnly || !live || box.current === null) return undefined
+    if (page === undefined || browser === undefined || linkOnly || !showPage || box.current === null) return undefined
     const id = String(callId ?? page.url)
-    consoleSeats?.take(id, () => setLive(false))
+    // A small card that loses its seat leaves full screen and shows its figures again; a page card folds and opens again later.
+    if (page.figures === undefined) consoleSeats?.take(id, () => setLive(false), () => setLive(true))
+    else consoleSeats?.take(id, () => leave.current?.(false))
     const stop = mountPage(box.current, { browser, url: page.url, refused: () => setLinkOnly(true), escape: () => leave.current?.(false) })
     return () => { consoleSeats?.leave(id); stop() }
-  }, [page?.url, live, browser, linkOnly])
+  }, [page?.url, showPage, browser, linkOnly])
   if (page === undefined) return null
   const title = page.title || t('Console')
   const outside = h('a', { className: 'bt-console-out', href: page.url, target: '_blank', rel: 'noopener noreferrer', title: t('Open in the console'), 'aria-label': t('Open in the console') }, h(OutIcon))
+  const link = h('a', { className: 'bt-console-btn', href: page.url, target: '_blank', rel: 'noopener noreferrer' }, h(OutIcon), t('Open in the console'))
+  const figures = page.figures === undefined ? null : h(ConsoleFigures, { board: page.board, figures: page.figures })
   if (browser === undefined || linkOnly) {
-    return h('div', { className: 'bt-console bt-console-link' },
-      h('b', null, title), h('span', { className: 'bt-console-sp' }),
-      h('a', { className: 'bt-console-btn', href: page.url, target: '_blank', rel: 'noopener noreferrer' }, h(OutIcon), t('Open in the console')))
+    if (figures === null) return h('div', { className: 'bt-console bt-console-link' }, h('b', null, title), h('span', { className: 'bt-console-sp' }), link)
+    return h('div', { className: 'bt-console' }, h('div', { className: 'bt-console-head' }, h('b', null, title), h('span', { className: 'bt-console-sp' }), link), figures)
   }
-  return h('div', { className: `bt-console${live ? '' : ' folded'}` },
+  if (figures !== null && !showPage) {
+    return h('div', { className: 'bt-console' }, h('div', { className: 'bt-console-head' }, h('b', null, title), h('span', { className: 'bt-console-sp' }), outside), figures)
+  }
+  return h('div', { className: `bt-console${showPage ? '' : ' folded'}` },
     h('div', { className: 'bt-console-head' }, h('b', null, title), h('span', { className: 'bt-console-sp' }),
-      live ? null : h('button', { type: 'button', className: 'bt-console-btn', onClick: () => setLive(true) }, t('Open')), outside),
-    live ? h('div', { ref: box, className: 'bt-console-body', style: full ? undefined : { height: `${HEIGHT}px` } }) : null)
+      showPage ? null : h('button', { type: 'button', className: 'bt-console-btn', onClick: () => setLive(true) }, t('Open')), outside),
+    showPage ? h('div', { ref: box, className: 'bt-console-body', style: full ? undefined : { height: `${HEIGHT}px` } }) : null)
 }
 
 export const CONSOLE_CARD_CSS = `
-.bt-console{border:.5px solid var(--bt-line-2);border-radius:16px;background:var(--bt-card);overflow:hidden;color:var(--bt-ink);font-size:13px;display:flex;flex-direction:column}
+.bt-console{border:.5px solid var(--bt-line-2);border-radius:16px;background:var(--bt-card);overflow:hidden;color:var(--bt-ink);font-size:13px;display:flex;flex-direction:column;container-type:inline-size}
 .bt-console-head{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 48px 0 16px;border-bottom:.5px solid var(--bt-line)}
 .bt-console.folded .bt-console-head{border-bottom:0}
 .bt-console-head b{font-size:14px;font-weight:600}

@@ -89,6 +89,16 @@ export interface Config {
     /** Exact model ID excluded only for the specified provider. */
     modelId: string
   }[]
+  /**
+   * Exact account provider/model pairs that read text only, whatever the gateway catalog states; image tools refuse them
+   * before their first frame and failover never moves an image request to them.
+   */
+  readonly textOnlyModels: {
+    /** Exact provider ID in the account gateway catalog. */
+    providerId: string
+    /** Exact model ID of that provider. */
+    modelId: string
+  }[]
   /** Exact provider IDs excluded from the account-supplied catalog; personal adapters are unaffected. */
   readonly excludedProviderIds: string[]
   /** Exact account provider IDs retained for saved Sessions but hidden from new model selections. */
@@ -314,6 +324,10 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   modelRefreshMs: Schema.number().step(1).min(10_000).max(3_600_000).default(60_000),
   excludedModelPrefixes: Schema.array(Schema.string()).default([]),
   excludedModels: Schema.array(Schema.object({
+    providerId: Schema.string().pattern(/^[a-z][a-z0-9-]{0,63}$/).required(),
+    modelId: Schema.string().min(1).max(200).required(),
+  })).default([]),
+  textOnlyModels: Schema.array(Schema.object({
     providerId: Schema.string().pattern(/^[a-z][a-z0-9-]{0,63}$/).required(),
     modelId: Schema.string().min(1).max(200).required(),
   })).default([]),
@@ -548,7 +562,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const asr = new MuseAsrClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.asrRequestTimeoutMs,
     uploadIdleTimeoutMs: config.asrUploadIdleTimeoutMs, queryTimeoutMs: config.asrQueryTimeoutMs })
   const models = new MuseModels(ctx, { baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.requestTimeoutMs,
-    excludedModelPrefixes: config.excludedModelPrefixes, excludedModels: config.excludedModels,
+    excludedModelPrefixes: config.excludedModelPrefixes, excludedModels: config.excludedModels, textOnlyModels: config.textOnlyModels,
     excludedProviderIds: config.excludedProviderIds, hiddenProviderIds: config.hiddenProviderIds,
     visibleModels: config.visibleModels,
     ...(config.modelRequestImageMaxBytes === undefined ? {} : { modelRequestImageMaxBytes: config.modelRequestImageMaxBytes }),
@@ -636,7 +650,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     mountMuseScriptHandIn(ctx, console_)
     mountMuseScriptFetch(ctx, console_)
     mountMuseReleaseStore(ctx, console_)
-    mountMuseConsoleCard(ctx, { origin: baseUrl, pagesPath: config.consolePagesPath, sessionFile: join(accountHome, 'session.json') })
+    mountMuseConsoleCard(ctx, { origin: baseUrl, pagesPath: config.consolePagesPath, sessionFile: join(accountHome, 'session.json'),
+      read: async (ability, args) => await console_.ability(ability, args) })
   }
   let generationRecords: MuseGenerationRecordsClient | undefined
   if (config.generationRecords) {

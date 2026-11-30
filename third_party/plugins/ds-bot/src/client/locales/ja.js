@@ -1928,6 +1928,18 @@ export const JA = {
   "Exit full screen": "全画面表示を終了",
   "Card": "カード",
   // Muse: console pages (管理台) as cards, tool muse_console_card.
+  "Queued": "待機中",
+  "Uncertain": "不明",
+  "Quota": "クォータ",
+  "Images": "画像",
+  "Videos": "動画",
+  "Last 30 days": "過去 30 日",
+  "Running low": "残りわずか",
+  "Generation spend": "生成の費用",
+  "Chat words": "会話の文字数",
+  "Jobs": "ジョブ",
+  "Used this month": "今月の使用額",
+  "Episode {n}": "第 {n} 話",
   "Console": "コンソール",
   "Open in the console": "コンソールで開く",
   // Muse: the asset card (全资产卡) of the tool muse_asset_card.
