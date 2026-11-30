@@ -100,6 +100,11 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 
 `audio_from` 指定工作目录里的一个视频，把它的声音配回只有一个视频产出的任务，例如没有声音的 `video_upscale` 结果。先用 FFprobe（`mediaFfprobePath`）检查声源是否有音频流，再用 FFmpeg（`mediaFfmpegPath`）以 `-shortest` 合并下载的画面和声源的第一条音频流：音频先直接复制，复制失败才编码为 AAC。两者都经托管子进程服务运行，受会话文件策略约束，并受 `mediaVerifyTimeoutMs`、`mediaCommandGraceMs` 和 `mediaCommandMaxOutputBytes` 限制；`workspace-write` 下没有沙箱提供者时以 `sandbox-unavailable` 失败。声源没有声音时保留无声视频，报告 `audio: source-has-no-audio`；两次合并都失败时保存无声视频并标记 `audio: failed`。
 
+<a id="asset-card"></a>
+### Asset card
+
+开启 `generationTools` 且 `assetCard`（默认开启）时，再注册两个延迟加载工具，在聊天里画出资产卡：一部剧要用的所有图片放在一张卡上，按角色、场景、道具、海报分组。`muse_asset_card` 接收智能体从剧本里读出的资产（类别、名字、提示词，可选比例和项目内的参考图），保存在 `<project>/assets/asset-card.json`，`<project>` 是会话工作目录里的一个文件夹（不指定时就是工作目录本身）；再次调用时，同名同类别或带上之前结果里的 `id` 会修改那个资产并保留它的各版，`remove` 按 id 移除。新增或改过的资产会用与 `image_generate` 相同的网关报价免费询价，所以卡上在花钱前就显示价格。`muse_asset_generate` 为指定的每个资产各出一个新版本，不指定时为所有还没出、或上次失败的资产出图：先询价，把整次调用的价格交给 `museSpend` 规则一次（低于主人的门槛不问，达到门槛在花钱卡上问），每项以 `<request_id>-<n>` 提交，不等出图就返回；正在出图的资产会跳过，用同一个 `request_id` 重发会把原回执读回到同一个版本。该工具已登记到 `approval.allowMoneyAsks`。之后 Host 每隔 `generationPollMs` 跟进一次每个已提交的任务，最长 `assetCardFollowMs`，把出好的图按与 `generation_job` 保存相同的临时文件加硬链接步骤存为 `<project>/assets/<角色|场景|道具|海报>/<name>-v<n>.<ext>`，记下实际花费，并把第一个出好的版本设为正在用的版本；失败的任务，或跟进时间用完时仍在运行的任务，记为失败的版本并写明原因。DS Bot 里的卡片通过 `GET /api/muse-asset/card` 读取，通过 `GET /api/muse-asset/image` 显示已保存的图片（只限项目 `assets` 文件夹里的文件），通过 `POST /api/muse-asset/pick` 记录用户选定的版本；每个路由都带对话的 `sessionId`，并在该会话的工作目录里解析项目。从卡片发起出图会向对话发送一条点名 `muse_asset_generate`、带上资产 id 和新 `request_id` 的消息，所以每次花钱都经过一次有记录的工具调用。
+
 <a id="video-batches"></a>
 ### 视频批次
 
@@ -197,6 +202,8 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 | `generationImageModel` | `muse-image` | 调用未指定模型时发送的生图模型。 |
 | `generationImageWaitMs` | 60,000 | `image_generate` 等待任务完成的时长，范围 0–600,000 毫秒；0 表示立即返回。 |
 | `generationPollMs` | 2,000 | 等待期间读取任务的间隔，范围 500–60,000 毫秒。 |
+| `assetCard` | `true` | 开启 `generationTools` 时，注册资产卡工具 `muse_asset_card`、`muse_asset_generate` 及其路由。 |
+| `assetCardFollowMs` | 1,800,000 | 资产卡跟进一张已提交图片的最长时间，超过后显示为没出成，范围 60,000–86,400,000 毫秒。 |
 | `generationMaxItems` | 24 | 一次生图调用最多提交的条数，范围 1–100。 |
 | `generationConcurrency` | 3 | 单次调用同时进行的上传、询价、提交和保存下载数，范围 1–8。 |
 | `generationDirectory` | `source/media/generated` | 会话工作目录内的默认保存目录，以斜杠分隔的路径段仅含字母、数字、下划线或连字符。 |
@@ -327,7 +334,7 @@ Host 转写调用同时接受调用方取消信号与请求超时。取消会终
 
 #### Token effect
 
-Muse 桌面启用 `feedbackTools` 时，模型请求包含提交和查询工具 schema，附件下载 schema 通过工具发现按需加载。反馈结果进入正常工具历史。反馈和媒体工具均关闭时，本包不增加工具 schema 或系统提示词文本。启用 `mediaTools` 注册四个延迟加载 schema，由发现机制控制请求准入，接受的结果进入正常工具历史。启用 `generationTools` 注册四个延迟加载 schema，加上 `videoGeneration` 时七个；每次调用只返回逐项任务编号和产出编号，保存返回相对路径和逐项代码，`generation_job` 列表每页最多 50 个短行，提示词开头最多 40 字，多行共有的提示只写一次。视频批次结果默认只逐行列出进行中或有问题的集，每集约 140 字节，其他集只写名字；完整视图 100 集不超过 16 KB；每次批次运行结束或中断，向对话注入一条通知。启用 `douyinDownloadTool` 注册一个延迟加载 schema；整部合集的结果列出每个返回剧集及其地址，因此最多 `douyinListLimit` 个作品条目进入工具历史。可选账号搜索沿用原有网页工具 schema，并将返回的来源追加到会话。失败记录不增加 schema、提示词文本或消息；摘要行只进入客户端的失败文字。
+Muse 桌面启用 `feedbackTools` 时，模型请求包含提交和查询工具 schema，附件下载 schema 通过工具发现按需加载。反馈结果进入正常工具历史。反馈和媒体工具均关闭时，本包不增加工具 schema 或系统提示词文本。启用 `mediaTools` 注册四个延迟加载 schema，由发现机制控制请求准入，接受的结果进入正常工具历史。启用 `generationTools` 注册四个延迟加载 schema，加上 `videoGeneration` 时七个；每次调用只返回逐项任务编号和产出编号，保存返回相对路径和逐项代码，`generation_job` 列表每页最多 50 个短行，提示词开头最多 40 字，多行共有的提示只写一次。视频批次结果默认只逐行列出进行中或有问题的集，每集约 140 字节，其他集只写名字；完整视图 100 集不超过 16 KB；每次批次运行结束或中断，向对话注入一条通知。启用 `douyinDownloadTool` 注册一个延迟加载 schema；整部合集的结果列出每个返回剧集及其地址，因此最多 `douyinListLimit` 个作品条目进入工具历史。可选账号搜索沿用原有网页工具 schema，并将返回的来源追加到会话。失败记录不增加 schema、提示词文本或消息；摘要行只进入客户端的失败文字。开启 `generationTools` 和 `assetCard` 时，工具发现还可加载两个延迟 schema（`muse_asset_card`、`muse_asset_generate`），结果是卡片的精简 JSON 摘要。
 
 #### KV Cache effect
 
@@ -346,6 +353,7 @@ Muse 桌面启用 `feedbackTools` 时，模型请求包含提交和查询工具 
 - **视频批次记录** — 批次文件留在运行它的 Host 的账号目录下，从不清理；待确认批次一直保留，直到 `video_batch stop` 丢弃。结束通知在空闲对话中等到下一轮才被读到。回读被网关拒绝时，镜头保持不确定，直到批次再次运行；网关从未收到的已写入请求在回读时成为该镜头的提交。任务以 `uncertain` 结束的镜头不会被批次再次读取，可用 `generation_job` 读取该任务。
 - **失败行的显示** — 最近调用这一行随 `api-session/error` 送出，Web 客户端把它存为 Session 快照的 `lastAgentError`；聊天界面的失败卡片取自日志里的 `turn/end`，目前还不显示这段文字。只有 Session 存储为每个 Session 保留文件夹时（JSONL 后端）才写记录文件，删除 Session 文件夹时记录随之删除。
 - **依赖数据站** — `douyin_download` 需要数据站在 `douyinStationPath` 下的账号令牌路由及其成员名单。缺少时每个操作都报告 `unavailable` 或 `team-access-required`，不会改用本地下载器。
+- **资产卡跟进** — Host 在内存里跟进已提交的资产图片；重启后在读取卡片或调用卡片工具时恢复跟进。正在用的版本只记在项目的卡片文件里，不同步到剧变项目资产。卡片没有音频类：Muse 没有配音或配乐合成能力来生成它。
 
 <a id="dev-note"></a>
 ### 开发备注

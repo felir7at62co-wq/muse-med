@@ -514,6 +514,58 @@ function submission(outcomes: readonly Submitted[], priced: ReadonlyArray<{ fen:
     guidance: guidance.filter(text => text !== '').join(' ') }
 }
 
+/** A downloaded output after its last step: the file to publish and what happened to its sound. */
+interface Finished {
+  readonly published: string
+  readonly audio?: 'restored' | 'source-has-no-audio' | 'failed' | undefined
+}
+
+/**
+ * Download a done job's outputs into `folder` as `<stem>.<ext>` (`<stem>-<n>.<ext>` for several outputs; `<n>.<ext>` without a
+ * stem). Each output is written to a temporary file in the same folder and hard-linked to its name only when complete, so an
+ * existing file is never replaced. An output that cannot be saved is reported with its code; a stop rejects.
+ * @param client - Gateway transport that signs the output links.
+ * @param options - Byte cap, deadline and concurrency of the downloads.
+ * @param root - Real folder the returned paths are relative to; `folder` lies inside it.
+ * @param folder - Real folder the files go into.
+ * @param job - The done job.
+ * @param stem - File name stem, or the output number when absent.
+ * @param signal - Stops the downloads; an output a stop interrupts is reported as unavailable.
+ * @param caller - The stop that rejects instead: the call this save belongs to.
+ * @param finish - Last step on each downloaded file, such as putting sound back; the download is published as it is when absent.
+ * @returns Each output's saved file or failure code, in output order.
+ */
+async function publishOutputs(client: Pick<MuseGenerationClient, 'media'>, options: MuseGenerationToolOptions, root: string, folder: string,
+  job: MuseGenerationJob, stem: string | undefined, signal: AbortSignal, caller: AbortSignal,
+  finish: (downloaded: string, muxed: string) => Promise<Finished> = downloaded => Promise.resolve({ published: downloaded }),
+): Promise<SavedFile[]> {
+  const links = await client.media(job.outputs.map(output => output.ref), signal)
+  return await pool(job.outputs, options.concurrency, async (output, index): Promise<SavedFile> => {
+    const signed = links[index]
+    try {
+      if (signed === undefined) throw new SaveError('unavailable')
+      if (!('url' in signed)) throw new SaveError(SIGNING_REFUSALS[signed.code] ?? 'unavailable')
+      const own = stem === undefined ? `${index + 1}` : job.outputs.length === 1 ? stem : `${stem}-${index + 1}`
+      const name = `${own}${extensionFor(signed.mime, output.type)}`
+      const final = join(folder, name)
+      if (await lstat(final).then(() => true, (_error: unknown) => false)) throw new SaveError('exists')
+      const nonce = randomUUID(), downloaded = join(folder, `.${name}.${nonce}.part`), muxed = join(folder, `.${nonce}.${name}`)
+      try {
+        let bytes = await download(signed, downloaded, options, signal)
+        const done = await finish(downloaded, muxed)
+        if (done.published !== downloaded) bytes = (await stat(done.published)).size
+        try { await hardLink(done.published, final) }
+        catch (error) { throw new SaveError(errorCode(error) === 'EEXIST' ? 'exists' : 'write-failed') }
+        return { index: index + 1, ref: output.ref, path: relative(root, final), bytes,
+          ...(done.audio === undefined ? {} : { audio: done.audio }) }
+      } finally { await Promise.all([removeTemporary(downloaded), removeTemporary(muxed)]) }
+    } catch (error) {
+      caller.throwIfAborted()
+      return { index: index + 1, ref: output.ref, code: error instanceof SaveError ? error.code : 'unavailable' }
+    }
+  })
+}
+
 /** Saved file of one output: its path relative to the working directory, its size and what happened to its sound. */
 export interface MuseGenerationSavedOutput {
   readonly index: number
@@ -556,6 +608,65 @@ export interface MuseGenerationSaved {
 
 /** Saves a done job into the calling conversation's working directory; it throws when the job, folder or file policy refuses. */
 export type MuseGenerationSaver = (exec: ToolRunContext, request: MuseGenerationSaveRequest) => Promise<MuseGenerationSaved>
+
+/** One image prompt: its references (result refs or working-folder files), aspect ratio, count and what it is for. */
+export interface MuseImageItem {
+  readonly prompt: string
+  readonly refs?: readonly string[] | undefined
+  readonly files?: readonly string[] | undefined
+  readonly ratio?: MuseGenerationRatio | undefined
+  readonly count?: number | undefined
+  readonly purpose?: 'asset' | 'shot' | 'poster' | 'other' | undefined
+  readonly episode?: number | undefined
+  readonly based_on?: string | undefined
+}
+
+/** One submitted image item: its request key and quote, and the job it became or the code it failed with. */
+export interface MuseImageSubmittedItem {
+  readonly index: number
+  readonly request_id: MuseGenerationRequestId
+  readonly fen: number | null
+  readonly job_id?: MuseGenerationJobId | undefined
+  readonly code?: string | undefined
+  readonly reason?: string | undefined
+}
+
+/** What one image submission did: the spending rule's refusal, or each item's outcome with the model-facing result. */
+export type MuseImageSubmission =
+  | { readonly state: 'not-confirmed'; readonly reason: string }
+  | { readonly state: 'submitted'; readonly items: readonly MuseImageSubmittedItem[]; readonly result: JsonValue }
+
+/** The prompts of one image request, with the model and the drama title recorded with the jobs. */
+export interface MuseImageRequest {
+  readonly model?: string | undefined
+  readonly project?: string | undefined
+  readonly items: readonly MuseImageItem[]
+}
+
+/** Image generation as `image_generate` does it, for another tool of this Host that keeps its own record of the images. */
+export interface MuseImageGeneration {
+  /** Quote each item, in order; null where the gateway gives no price. Nothing is submitted or charged. */
+  quote(exec: ToolRunContext, request: MuseImageRequest): Promise<Array<number | null>>
+  /** Quote, ask the owner's spending rule once for the whole request, then submit each item under `request_id`-n; it does not wait. */
+  submit(exec: ToolRunContext,
+    request: MuseImageRequest & { readonly label: string; readonly request_id: string }): Promise<MuseImageSubmission>
+  /** Read one job. */
+  job(id: MuseGenerationJobId, signal: AbortSignal): Promise<MuseGenerationJob>
+  /**
+   * Save a done job's outputs into the folders `segments` below the real folder `root`, named after `stem`; paths in the answer are
+   * relative to `root`. It runs under the unload guard of these tools, outside any tool call.
+   */
+  saveInto(root: string, segments: readonly string[], job: MuseGenerationJob, stem: string,
+    signal: AbortSignal): Promise<MuseGenerationSavedFile[]>
+  /** Most items one submission may carry. */
+  readonly maxItems: number
+}
+
+/** What the generation tools give the other tools of this Host. */
+export interface MuseGenerationTools {
+  readonly save: MuseGenerationSaver
+  readonly images: MuseImageGeneration
+}
 
 /** Where video is made while this Host's own video tools are off, in the agent's words. */
 const VIDEO_ELSEWHERE = '这里不出视频；出视频用剧变连接器的视频工具（jubian_video 等，用用户自己的剧变账号），工具报未连接时请用户到 设置 → 连接器 里连接剧变'
@@ -615,7 +726,7 @@ function withNotes(rows: readonly object[], notes: ReadonlyArray<readonly string
  */
 export function mountMuseGenerationTools(ctx: Context,
   client: Pick<MuseGenerationClient, 'quote' | 'submit' | 'job' | 'list' | 'media' | 'models' | 'quota'>, uploads: MuseGenerationUploads,
-  options: MuseGenerationToolOptions): MuseGenerationSaver {
+  options: MuseGenerationToolOptions): MuseGenerationTools {
   // Unload aborts active saves and waits until their downloads and child processes have settled.
   const stop = new AbortController()
   const saving = new Set<Promise<undefined>>()
@@ -661,13 +772,10 @@ export function mountMuseGenerationTools(ctx: Context,
     return { will_ask_card: preview.card, card_reason: preview.why }
   }
 
-  /** Upload local files, quote, confirm once for the whole call, then submit each item under its own key. */
-  async function run<K extends MuseGenerationKind>(exec: ToolRunContext, operation: K, label: string, requestId: string | undefined,
-    planned: readonly Planned<K>[], quoteOnly: boolean): Promise<JsonValue> {
-    if (planned.length === 0 || planned.length > options.maxItems) throw new MuseGenerationError('invalid-input', `一次最多 ${options.maxItems} 条。`)
-    const base = quoteOnly ? '' : requestKey(requestId)
-    // Uploads cost nothing and let the gateway price by the real input, such as a source video's length.
-    const bodies = await pool(planned, options.concurrency, async (item) => {
+  /** Upload the local files of each item into its request body; uploads cost nothing and let the gateway price by the real input. */
+  async function bodiesOf<K extends MuseGenerationKind>(exec: ToolRunContext,
+    planned: readonly Planned<K>[]): Promise<MuseGenerationRequests[K][]> {
+    return await pool(planned, options.concurrency, async (item) => {
       let body = item.body
       for (const file of item.files) {
         const ref = await uploads.upload(exec.agent?.session.header.cwd, file.path, file.kind, exec.signal)
@@ -677,19 +785,32 @@ export function mountMuseGenerationTools(ctx: Context,
       }
       return body
     })
+  }
+
+  /** Quote each body; nothing is submitted or charged. */
+  async function priceAll<K extends MuseGenerationKind>(exec: ToolRunContext, operation: K, bodies: readonly MuseGenerationRequests[K][]) {
     const quotes: MuseGenerationQuote[] = await pool(bodies, options.concurrency,
       async body => await client.quote(operation, body, exec.signal))
     const total = quotes.some(item => item.fen === null) ? null : quotes.reduce((sum, item) => sum + (item.fen ?? 0), 0)
     const priced = quotes.map((item, index) => ({ index: index + 1, fen: item.fen, ...(item.yuan == null ? {} : { yuan: item.yuan }),
       basis: item.basis, ...(item.model === undefined ? {} : { model: item.model }) }))
-    if (quoteOnly) {
-      return generationResult({ state: 'quote', fen: total, yuan: total === null ? null : (total / 100).toFixed(2), items: priced,
-        ...unpricedNote(priced, 'quote'), ...cardPreview(exec, total), ...quotaAfter(await readQuota(exec.signal), total) })
-    }
+    return { quotes, total, priced }
+  }
+
+  /**
+   * Upload, quote, confirm once for the whole call, then submit each item under its own key.
+   * @returns The spending rule's refusal, or each item's outcome with the quotes and whether the owner answered a card.
+   */
+  async function submitPlanned<K extends MuseGenerationKind>(exec: ToolRunContext, operation: K, label: string,
+    requestId: string | undefined, planned: readonly Planned<K>[]) {
+    if (planned.length === 0 || planned.length > options.maxItems) throw new MuseGenerationError('invalid-input', `一次最多 ${options.maxItems} 条。`)
+    const base = requestKey(requestId)
+    const bodies = await bodiesOf(exec, planned)
+    const { quotes, total, priced } = await priceAll(exec, operation, bodies)
     const models = [...new Set(quotes.flatMap(item => item.model === undefined ? [] : [item.model]))]
     const decision = await spend(exec, `${label}${models.length === 0 ? '' : `（${models.join('、')}）`}，共 ${planned.length} 条，报价 ${yuan(total)}。`,
       total)
-    if ('refused' in decision) return generationResult({ state: 'not-confirmed', reason: decision.refused, guidance: NOT_CONFIRMED })
+    if ('refused' in decision) return { refused: decision.refused }
     exec.signal.throwIfAborted()
     // Read live: a stop can come during any await below.
     const stopped = (): boolean => exec.signal.aborted
@@ -705,12 +826,28 @@ export function mountMuseGenerationTools(ctx: Context,
         return { index: index + 1, request_id: key, ...generationFailure(stopped() ? new MuseGenerationError('uncertain') : error) }
       }
     })
+    return { outcomes, priced, total, carded: decision.carded }
+  }
+
+  /** Upload local files, quote, confirm once for the whole call, then submit each item under its own key. */
+  async function run<K extends MuseGenerationKind>(exec: ToolRunContext, operation: K, label: string, requestId: string | undefined,
+    planned: readonly Planned<K>[], quoteOnly: boolean): Promise<JsonValue> {
+    if (quoteOnly) {
+      if (planned.length === 0 || planned.length > options.maxItems) throw new MuseGenerationError('invalid-input', `一次最多 ${options.maxItems} 条。`)
+      const { total, priced } = await priceAll(exec, operation, await bodiesOf(exec, planned))
+      return generationResult({ state: 'quote', fen: total, yuan: total === null ? null : (total / 100).toFixed(2), items: priced,
+        ...unpricedNote(priced, 'quote'), ...cardPreview(exec, total), ...quotaAfter(await readQuota(exec.signal), total) })
+    }
+    const submitted = await submitPlanned(exec, operation, label, requestId, planned)
+    if ('refused' in submitted) return generationResult({ state: 'not-confirmed', reason: submitted.refused, guidance: NOT_CONFIRMED })
+    const { outcomes, priced, total, carded } = submitted
+    const stopped = (): boolean => exec.signal.aborted
     let finished: Map<number, Settled> | undefined
     if (operation === 'image' && !stopped()) {
       try { finished = await settle(exec, outcomes, priced) }
       catch (error) { if (!stopped()) throw error }
     }
-    const result = submission(outcomes, priced, total, decision.carded, finished, options.imageWaitMs)
+    const result = submission(outcomes, priced, total, carded, finished, options.imageWaitMs)
     // A stop must not lose the receipts of items the gateway accepted and charged; the tool pipeline records a coded error.
     if (stopped()) throw new GenerationStopped(result)
     return generationResult(result)
@@ -796,34 +933,14 @@ export function mountMuseGenerationTools(ctx: Context,
     // Windows file names cannot hold ':', which a job ID may contain.
     const segments = relative(cwd, target).split(sep).filter(segment => segment !== '')
     const folder = await saveFolder(root, [...segments, ...(args.folder ?? [args.job_id.replaceAll(':', '_')])])
-    const links = await client.media(job.outputs.map(output => output.ref), signal)
-    const files = await pool(job.outputs, options.concurrency, async (output, index): Promise<SavedFile> => {
-      const signed = links[index]
-      try {
-        if (signed === undefined) throw new SaveError('unavailable')
-        if (!('url' in signed)) throw new SaveError(SIGNING_REFUSALS[signed.code] ?? 'unavailable')
-        const stem = args.stem === undefined ? `${index + 1}` : job.outputs.length === 1 ? args.stem : `${args.stem}-${index + 1}`
-        const name = `${stem}${extensionFor(signed.mime, output.type)}`
-        const final = join(folder, name)
-        if (await lstat(final).then(() => true, (_error: unknown) => false)) throw new SaveError('exists')
-        const nonce = randomUUID(), downloaded = join(folder, `.${name}.${nonce}.part`), muxed = join(folder, `.${nonce}.${name}`)
-        try {
-          let bytes = await download(signed, downloaded, options, signal), published = downloaded
-          let restored: 'restored' | 'failed' | undefined
-          if (typeof sound === 'object') {
-            restored = await restoreSound(place, sound.ffmpeg, downloaded, sound.audio, muxed, signal) ? 'restored' : 'failed'
-            if (restored === 'restored') { published = muxed; bytes = (await stat(muxed)).size }
-          }
-          try { await hardLink(published, final) }
-          catch (error) { throw new SaveError(errorCode(error) === 'EEXIST' ? 'exists' : 'write-failed') }
-          const state = restored ?? (sound === 'source-has-no-audio' ? sound : undefined)
-          return { index: index + 1, ref: output.ref, path: relative(root, final), bytes, ...(state === undefined ? {} : { audio: state }) }
-        } finally { await Promise.all([removeTemporary(downloaded), removeTemporary(muxed)]) }
-      } catch (error) {
-        exec.signal.throwIfAborted()
-        return { index: index + 1, ref: output.ref, code: error instanceof SaveError ? error.code : 'unavailable' }
+    const finish = typeof sound === 'object'
+      ? async (downloaded: string, muxed: string): Promise<Finished> => {
+        const restored = await restoreSound(place, sound.ffmpeg, downloaded, sound.audio, muxed, signal)
+        return restored ? { published: muxed, audio: 'restored' } : { published: downloaded, audio: 'failed' }
       }
-    })
+      : (downloaded: string): Promise<Finished> => Promise.resolve({ published: downloaded,
+        ...(sound === 'source-has-no-audio' ? { audio: sound } : {}) })
+    const files = await publishOutputs(client, options, root, folder, job, args.stem, signal, exec.signal, finish)
     const saved = files.filter(file => 'path' in file).length
     return { state: saved === 0 ? 'failed' : saved === files.length ? 'saved' : 'partial', job_id: job.job_id, files }
   }
@@ -903,6 +1020,41 @@ export function mountMuseGenerationTools(ctx: Context,
     }
   }
 
+  /** One image item as the gateway takes it, with the working-folder files that become its references. */
+  function imagePlanned(item: MuseImageItem, model: string | undefined, project: string | undefined): Planned<'image'> {
+    if (item.count !== undefined && (!Number.isInteger(item.count) || item.count < 1 || item.count > 4)) throw new MuseGenerationError('invalid-input', 'count 只能是 1–4。')
+    return { body: { prompt: item.prompt, ...(item.refs === undefined ? {} : { refs: refs(item.refs) }),
+      ...(item.ratio === undefined ? {} : { ratio: item.ratio }), ...(item.count === undefined ? {} : { count: item.count }),
+      ...(item.based_on === undefined ? {} : { based_on: generationRef(item.based_on) }),
+      ...(item.purpose === undefined ? {} : { purpose: item.purpose }), ...episodeTag(item.episode),
+      model: model ?? options.imageModel, ...generationProject(project) },
+    files: (item.files ?? []).map(path => ({ path, field: 'refs' as const, kind: 'image' as const })) }
+  }
+
+  const images: MuseImageGeneration = {
+    quote: async (exec, request) => {
+      const planned = request.items.map(item => imagePlanned(item, request.model, request.project))
+      if (planned.length === 0 || planned.length > options.maxItems) throw new MuseGenerationError('invalid-input', `一次最多 ${options.maxItems} 条。`)
+      return (await priceAll(exec, 'image', await bodiesOf(exec, planned))).priced.map(item => item.fen)
+    },
+    submit: async (exec, request) => {
+      const planned = request.items.map(item => imagePlanned(item, request.model, request.project))
+      const submitted = await submitPlanned(exec, 'image', request.label, request.request_id, planned)
+      if ('refused' in submitted) return { state: 'not-confirmed', reason: submitted.refused }
+      const items = submitted.outcomes.map(outcome => ({ index: outcome.index, request_id: outcome.request_id,
+        fen: submitted.priced[outcome.index - 1]?.fen ?? null,
+        ...('job_id' in outcome ? { job_id: outcome.job_id } : { code: outcome.code, ...(outcome.reason === undefined ? {} : { reason: outcome.reason }) }) }))
+      return { state: 'submitted', items, result: generationResult(submission(submitted.outcomes, submitted.priced, submitted.total, submitted.carded,
+        undefined, 0)) }
+    },
+    job: async (id, signal) => await client.job(id, signal),
+    saveInto: async (root, segments, job, stem, signal) => await guarded((async () => {
+      const both = AbortSignal.any([signal, stop.signal])
+      return await publishOutputs(client, options, root, await saveFolder(root, segments), job, stem, both, both)
+    })()),
+    maxItems: options.maxItems,
+  }
+
   ctx.tools.register(defineTool({
     name: 'image_generate', deferLoading: true,
     description: `Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. References are result refs from earlier jobs or image files in the working folder. Without model, ${options.imageModel} uses whichever channel currently works; a named model is used exactly. Returns one job per item with the quoted model and price, after waiting a short while for the jobs: a finished item carries its result refs, the model that actually made it, any channel change and the cost; generation_job reads the rest. quote:true prices the call without spending.${options.videoGeneration ? '' : ' Video is not made here: the 剧变 connector\'s video tools (jubian_video and the rest, with the person\'s own 剧变 account) make video.'}`,
@@ -922,15 +1074,7 @@ export function mountMuseGenerationTools(ctx: Context,
     presentCall: args => ({ card: 'generic', title: `${args.items.length} image prompt(s)`, kind: 'execute' }),
     async execute(args, exec) {
       return submitOrFail(exec.signal, async () => {
-        const planned = args.items.map((item) => {
-          if (item.count !== undefined && (!Number.isInteger(item.count) || item.count < 1 || item.count > 4)) throw new MuseGenerationError('invalid-input', 'count 只能是 1–4。')
-          return { body: { prompt: item.prompt, ...(item.refs === undefined ? {} : { refs: refs(item.refs) }),
-            ...(item.ratio === undefined ? {} : { ratio: item.ratio }), ...(item.count === undefined ? {} : { count: item.count }),
-            ...(item.based_on === undefined ? {} : { based_on: generationRef(item.based_on) }),
-            ...(item.purpose === undefined ? {} : { purpose: item.purpose }), ...episodeTag(item.episode),
-            model: args.model ?? options.imageModel, ...generationProject(args.project) },
-          files: (item.files ?? []).map(path => ({ path, field: 'refs' as const, kind: 'image' as const })) }
-        })
+        const planned = args.items.map(item => imagePlanned(item, args.model, args.project))
         return run(exec, 'image', '生图', args.request_id, planned, args.quote === true)
       })
     },
@@ -1083,5 +1227,5 @@ export function mountMuseGenerationTools(ctx: Context,
       scope.effect(() => approval.allowMoneyAsks(name), `muse-account: ${name} asks spending under every policy`)
     }
   })
-  return async (exec, request) => await guarded(saveJob(exec, request))
+  return { save: async (exec, request) => await guarded(saveJob(exec, request)), images }
 }

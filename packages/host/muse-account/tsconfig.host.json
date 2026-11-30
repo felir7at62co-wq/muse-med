@@ -7,6 +7,7 @@
   },
   "files": [
     "src/account.ts",
+    "src/asset-card.ts",
     "src/account-pin.ts",
     "src/account-details.ts",
     "src/account-history.ts",
@@ -107,6 +108,9 @@
     },
     {
       "path": "../../core/session"
+    },
+    {
+      "path": "../../session/session-persistence"
     },
     {
       "path": "../../feedback/command-feedback"

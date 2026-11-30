@@ -32,6 +32,7 @@ import { installHeaderNavigation } from './header-navigation.js'
 import { AssistantCell, TriggerCell, TurnProcessCell, Nothing, CellEmpty, TurnTailCell, ToolCell } from './cells.js'
 import { CARD_CSS, CARD_SLOT, EMPTY_CARDS, cardActions } from './bubble-cards.js'
 import { CUT_TOOL, CutCard } from './cut-card.js'
+import { ASSET_CARD_CSS, ASSET_TOOL, AssetCard } from './asset-card.js'
 import { SaveFileAction } from './file-save.js'
 import { fileMentionSource } from './mention-source.js'
 import { FailureCell, TURN_ERROR_CSS } from './turn-error.js'
@@ -1289,6 +1290,9 @@ export function apply(ctx) {
     () => installCompiledStyles(CARD_CSS, 'bubble-cards'),
     // The edit card (剪辑卡片) for the tool muse_cut_card; it sends its requests as messages of the conversation it is in.
     () => ctx.slots.inject(CARD_SLOT, () => ctx.slots.register({ name: CARD_SLOT, key: CUT_TOOL, inject: sessionId => ({ cutSession: sessionId, cutSend: text => actions.send?.(sessionId, text) }) }, CutCard)),
+    // The asset card (全资产卡) for the tool muse_asset_card; it asks the Bot for images with a message of the conversation it is in.
+    () => installCompiledStyles(ASSET_CARD_CSS, 'asset-card'),
+    () => ctx.slots.inject(CARD_SLOT, () => ctx.slots.register({ name: CARD_SLOT, key: ASSET_TOOL, inject: sessionId => ({ assetSession: sessionId, assetSend: text => actions.send?.(sessionId, text) }) }, AssetCard)),
     () => installCompiledStyles(TURN_ERROR_CSS, 'turn-errors'),
     () => installCompiledStyles(QUEUE_CSS, 'queue'),
     () => installCompiledStyles(ANNOTATION_CSS, 'text-annotation'),
