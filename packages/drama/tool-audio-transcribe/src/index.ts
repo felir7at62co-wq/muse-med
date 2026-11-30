@@ -8,8 +8,13 @@ import { releaseOnUserMessage } from '@deepseek-ai/dsh-tools/user-message-releas
 import { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import { finishAudioTranscription, probeMediaDuration, refreshAudioTranscriptions, startAudioTranscription, startAudioTranscriptionBatch, type AudioAccount } from './runner.ts'
 
-/** A release check's answer: the release id per input (inputs without one go ahead unstamped), or the refusal. */
-export type TranscribeReleaseVerdict = { go: true; releases: Readonly<Record<string, string>> } | { go: false; reason: string }
+/**
+ * A release check's answer: the release id per input (inputs without one go ahead unstamped) and, when the Host lets
+ * unreleased inputs go ahead, a sentence the caller must see; or the refusal.
+ */
+export type TranscribeReleaseVerdict =
+  | { go: true; releases: Readonly<Record<string, string>>; notice?: string }
+  | { go: false; reason: string }
 
 /**
  * The Host's transcription releases (DS Bot's `museTranscribeRelease` service): before `start`, says which release each
@@ -93,6 +98,7 @@ const resultProperties = {
   error_code: { type: 'string', description: '安全错误类别；provider_rate 是服务额度或提交频率限制，按等待秒数恢复；daily_quota 先处理账号日额度，sign-in-required 先登录，idempotency_conflict 先核对原任务，不直接重投。' },
   retry_after_seconds: { type: 'number', description: '服务端建议等待的秒数；等待后沿用原收据。' },
   polling_note: { type: 'string' },
+  release_notice: { type: 'string', description: '这次提交里有集没有转写放行、照常提交了（放行只提醒不拦）：先告诉安排工作的人，请有放行权的人补放行；改成拦截后，这样的提交会被拒绝。' },
   progress: { type: 'object', additionalProperties: false, properties: { completed_parts: { type: 'number', required: true }, total_parts: { type: 'number', required: true } } },
   timing_warnings: { type: 'array', description: '旧分段实际音轨长于计划范围；已核对音轨摘要和实际时长，保留原词与时间戳，边界可能重叠。', items: { type: 'object', additionalProperties: false, properties: { part_id: { type: 'string', required: true }, planned_seconds: { type: 'number', required: true }, staged_seconds: { type: 'number', required: true } } } },
   speaker_summary: { type: 'object', additionalProperties: false, description: '完成产物中实际说话人标签的覆盖；读取 output_json 做角色映射，不能把分组数量当人数。没有标签仅提示，不影响原转写使用。', properties: {
@@ -116,6 +122,7 @@ const batchResult = { type: 'object', additionalProperties: false, properties: {
   } },
   not_started: { type: 'array', items: { type: 'string' }, description: '本次未处理的输入；处理停止原因后，把同一 inputs 原样再次 start 即可继续。' },
   polling_note: { type: 'string' },
+  release_notice: resultProperties.release_notice,
 } } as const
 
 // Both branches are closed objects with disjoint required fields, so a result matches exactly one branch.
@@ -220,7 +227,9 @@ export function apply(ctx: Context, config: Config): void {
     },
     output: { schema: outputSchema, render: (_args, value): ContentBlock[] => {
       const results: readonly { status?: string; purpose?: string; error_code?: string }[] = 'items' in value ? value.items : [value]
+      const releaseNotice = 'release_notice' in value && typeof value.release_notice === 'string' ? value.release_notice : undefined
       return [
+        ...(releaseNotice === undefined ? [] : [{ type: 'text' as const, text: releaseNotice }]),
         ...(results.some(item => item.error_code === 'queue_full') ? [{ type: 'text' as const, text: 'Muse 转写队列已满，请稍后重试' }] : []),
         ...(results.some(item => item.status === 'silent' && item.purpose === 'screenplay') ? [{ type: 'text' as const, text: SILENT_SCREENPLAY_NOTE }] : []),
         ...('refreshed' in value ? [{ type: 'text' as const, text: refreshSummary(value) }]
@@ -244,12 +253,13 @@ export function apply(ctx: Context, config: Config): void {
         const verdict = gate === undefined ? undefined : await gate.check({ exec, project: resolve(project), inputs: sources })
         if (verdict !== undefined && !verdict.go) throw new Error(verdict.reason)
         const release = verdict === undefined ? undefined : (source: string) => verdict.releases[source]
+        const notice = verdict?.notice === undefined ? {} : { release_notice: verdict.notice }
         if (args.inputs !== undefined) {
-          return await startAudioTranscriptionBatch(project, args.inputs, args.language ?? 'zh', account, config, undefined, args.purpose,
-            exec.signal, pacing, release)
+          return { ...await startAudioTranscriptionBatch(project, args.inputs, args.language ?? 'zh', account, config, undefined, args.purpose,
+            exec.signal, pacing, release), ...notice }
         }
-        return await startAudioTranscription(project, single, args.language ?? 'zh', account, config, undefined, args.purpose,
-          exec.signal, pacing, release)
+        return { ...await startAudioTranscription(project, single, args.language ?? 'zh', account, config, undefined, args.purpose,
+          exec.signal, pacing, release), ...notice }
       }
       if (args.method === 'refresh') {
         if (args.receipts === undefined || args.receipts.length === 0) throw new ToolArgsError(['refresh requires receipts'])
