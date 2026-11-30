@@ -1,0 +1,21 @@
+- id: agent-default-model
+  config:
+    provider: failure-trace-fixture
+    model: failure-trace-model
+- id: llm-deepseek
+  disabled: true
+- id: session-persistence-jsonl
+  config:
+    root: './.sessions'
+    compression: none
+- id: tool-result-pruner
+  disabled: true
+- id: tool-web
+  disabled: true
+- insert:
+    - id: muse-failure-trace
+      name: '../../../../../packages/host/muse-account/src/failure-trace.ts'
+      config:
+        summaryCalls: 2
+    - id: failure-trace-fixture
+      name: './fixture.ts'

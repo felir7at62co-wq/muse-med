@@ -39,11 +39,14 @@
   en: 503046ea6d7e3d95
   zh: ac95467cc09f5831
 /deepseek-ai-dsh-muse-account/use-this-package/cloud-transcription:
-  en: 2050c0915afd99f9
-  zh: 4b99db4c744b47ff
+  en: 02e153b4cef653cc
+  zh: f309921c3bc409d4
+/deepseek-ai-dsh-muse-account/use-this-package/failure-traces:
+  en: 0041abe6f8a03e10
+  zh: df3c0a2049bf1e7d
 /deepseek-ai-dsh-muse-account/use-this-package/minimal-configuration:
-  en: fa5f6d332cc31ae2
-  zh: 1c22bcb6a16fc2e8
+  en: dbca45cd9c9b8bbb
+  zh: bad333281ac2abba
 /deepseek-ai-dsh-muse-account/use-this-package/desktop-access-from-the-website:
   en: b71274ee0cbd136b
   zh: 4243b2771dc0b6a4
@@ -63,14 +66,14 @@
   en: 3314fe987c7a256c
   zh: 13e2929ac62bae07
 /deepseek-ai-dsh-muse-account/model-experience/request-context-and-condition/token-effect:
-  en: 98a74755ff9f6707
-  zh: 12e68d88f44f6bd0
+  en: bddaf3efc9fa5ea8
+  zh: 821cd3f6a0c8680b
 /deepseek-ai-dsh-muse-account/model-experience/request-context-and-condition/kv-cache-effect:
   en: af02d51bc55cf4af
   zh: 619bb504dff069e6
 /deepseek-ai-dsh-muse-account/known-limitations-and-deferred-work:
-  en: 702597be061831d4
-  zh: 4f2eafc38585ba74
+  en: fcb7511b62379009
+  zh: 953da1ee31b14ab3
 /deepseek-ai-dsh-muse-account/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 8ec3e73528ddb1a6

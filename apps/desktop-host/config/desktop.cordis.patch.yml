@@ -270,6 +270,13 @@
           consecutiveRetryLimits: { PROMPT_USAGE_SHORTFALL: 1, INVALID_TOOL_ARGUMENTS: 2 }
           backoff: { initialDelayMs: 2000, maxDelayMs: 60000 }
         remoteAccess: true
+        # When a Bot fails, its newest 20 tool calls go to failure-traces/ in the Session folder (redacted, no message
+        # text), the failure text names the last 5 calls, and each Session keeps 20 traces for at most 14 days.
+        failureTrace:
+          calls: 20
+          summaryCalls: 5
+          maxFiles: 20
+          maxAgeDays: 14
         # Set only on the cloud host that serves its owner: sign-in and the computer-list connection accept that account only,
         # and the computer list shows the configured name instead of the server's host name.
         accountPinFile: !!js process.env.MUSE_ACCOUNT_PIN_FILE

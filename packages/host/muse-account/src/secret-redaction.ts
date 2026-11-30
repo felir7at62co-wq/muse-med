@@ -27,6 +27,29 @@ export function maskSecrets(text: string, tokens: readonly string[]): string {
   return result.replace(MUSE_COOKIE, `__Host-muse=${REDACTED_SECRET}`)
 }
 
+/** Credential names, matched anywhere in a name and in any letter case, whose assigned value a diagnostic never shows. */
+export const SECRET_NAME = /api[_-]?key|access[_-]?token|secret|password|authorization|cookie/iu
+const SECRET_ASSIGNMENT = new RegExp(`((?:${SECRET_NAME.source})\\s*[=:]\\s*)[^\\s,"'&<>]+`, 'giu')
+
+/**
+ * Remove credentials from one diagnostic text that leaves this Host: the given values, bearer tokens, `sk-` keys, the
+ * gateway cookie, values assigned to a {@link SECRET_NAME} name, and opaque runs of 32 or more characters.
+ * @param text - Diagnostic text.
+ * @param secrets - Known secret values; each of at least four characters is replaced, longest first.
+ * @returns The text with every match replaced by `[redacted]`.
+ */
+export function redactDiagnosticText(text: string, secrets: readonly string[]): string {
+  let result = text
+  for (const secret of [...secrets].sort((a, b) => b.length - a.length)) {
+    if (secret.length >= 4) result = result.split(secret).join('[redacted]')
+  }
+  return result
+    .replace(/\bBearer\s+[^\s"'<>]+/giu, 'Bearer [redacted]')
+    .replace(/\b(?:sk-|__Host-muse=)[A-Za-z0-9_.=-]+/gu, '[redacted]')
+    .replace(SECRET_ASSIGNMENT, '$1[redacted]')
+    .replace(/\b[A-Za-z0-9_=-]{32,}\b/gu, '[redacted]')
+}
+
 /** Mask every string of a JSON value; the same value comes back when nothing changed. */
 function maskValue(value: JsonValue, tokens: readonly string[]): JsonValue {
   if (typeof value === 'string') return maskSecrets(value, tokens)
@@ -91,10 +114,11 @@ function maskResult(result: ToolExecutionResult, tokens: readonly string[]): Too
  * keeps its last answer when a read fails.
  * @param ctx - Host context with the tool service.
  * @param options - The session file whose token is masked, and the reader of every stored key value.
+ * @returns The reader of every value masked at this moment, longest first, for other diagnostics of this Host.
  */
 export function mountMuseSecretRedaction(
   ctx: Context, options: { readonly sessionFile: string; readonly keys?: () => Promise<readonly string[]> },
-): void {
+): () => Promise<readonly string[]> {
   // Every token read since this Host started: one replaced by a new sign-in stays masked.
   const seen = new Set<string>()
   const stored = async (): Promise<readonly string[]> => {
@@ -147,4 +171,5 @@ export function mountMuseSecretRedaction(
     if (content === undefined && additionalContexts === undefined) return decision
     return { kind: 'accept', ...content === undefined ? (decision.content === undefined ? {} : { content: decision.content }) : { content }, ...contexts }
   }, { prepend: true })
+  return secrets
 }

@@ -6167,7 +6167,15 @@ export const EVENT_API: readonly EventApiEntry[] = [
     signature: '\'api-session/error\'(sessionId: SessionId, message: string): void',
     summary: 'One Agent failed outside a durable turn position.',
     description: 'One Agent failed outside a durable turn position.',
-    parameters: [{ name: 'sessionId', description: 'Agent and Session identity.' }, { name: 'message', description: 'user-safe failure chain.' }],
+    parameters: [{ name: 'sessionId', description: 'Agent and Session identity.' }, { name: 'message', description: 'user-safe failure text; for an Agent failure, as `api-session/error-message` composed it.' }],
+  },
+  {
+    name: 'api-session/error-message',
+    mode: 'waterfall',
+    signature: '\'api-session/error-message\'(payload: { agent: Agent; turn: number; step: number; error: unknown }, next: () => string): string',
+    summary: 'Compose the failure text of the `api-session/error` that one `agent/error` produces.',
+    description: 'Compose the failure text of the `api-session/error` that one `agent/error` produces. The innermost `next()` returns the failure chain; a listener appends Host diagnostics to the text `next()` returns. The text reaches the client only: it is not appended to the Session log and is not part of any model request.',
+    parameters: [{ name: 'payload', description: '.error - the failure, verbatim.' }, { name: 'next', description: 'the remaining listeners, ending in the failure chain text.' }],
   },
   {
     name: 'api-session/removed',

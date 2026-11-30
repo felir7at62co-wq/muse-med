@@ -3029,7 +3029,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:73`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:74`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3247,6 +3247,25 @@ export interface Config {
   readonly remoteAckTimeoutMs: number
   /** Maximum interval between automatic network reconnection attempts, in milliseconds. */
   readonly remoteReconnectMaxIntervalMs: number
+  /**
+   * Write a trace of the newest tool calls into the Session folder when an Agent fails, and name the last few calls in
+   * the failure text the client receives; `false` turns both off.
+   */
+  readonly failureTrace: false | FailureTraceConfig
+}
+
+/** Failure trace bounds and retention. */
+export interface FailureTraceConfig {
+  /** Newest tool calls of a Session one trace keeps. */
+  readonly calls: number
+  /** Newest calls the client failure line names; 0 omits the line. At most `calls`. */
+  readonly summaryCalls: number
+  /** Characters of one redacted argument summary. */
+  readonly argumentChars: number
+  /** Trace files kept per Session; the oldest beyond this are deleted after each write. */
+  readonly maxFiles: number
+  /** Days a trace file is kept; older ones are deleted after each write. */
+  readonly maxAgeDays: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-muse-account -->

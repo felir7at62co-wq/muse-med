@@ -1,7 +1,8 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import LocalAttachmentStore from '@deepseek-ai/dsh-attachment-local'
 import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
@@ -142,6 +143,45 @@ it('applies the configured retry policy to account model routes', async () => {
   await account(ctx).status({})
   expect(ctx.llm.providerRetryPolicy('muse-cloud-studio'))
     .toMatchObject({ mode: 'normal', maxRetries: 8, initialDelayMs: 2000, maxDelayMs: 60000, jitterRatio: 0.1 })
+})
+
+it('keeps failure traces off by default and, when configured, masks the stored sign-in token in written traces', async () => {
+  expect(Config({ baseUrl }).failureTrace).toBe(false)
+  expect(Config({ baseUrl, failureTrace: {} }).failureTrace)
+    .toEqual({ calls: 20, summaryCalls: 5, argumentChars: 160, maxFiles: 20, maxAgeDays: 14 })
+  for (const failureTrace of [{ calls: 0 }, { maxFiles: 0 }, { maxAgeDays: 0 }, { maxAgeDays: 1.5 }]) {
+    expect(() => Config({ baseUrl, failureTrace })).toThrow()
+  }
+  const { ctx, home, sessionFile } = await fixture()
+  const token = 'Tk9_Tk9_Tk9_Tk9_x'
+  await writeMuseSession(sessionFile, { baseUrl, username: 'alice', cookie: `__Host-muse=${token}` })
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json(catalog)))
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjectionRegistry)
+  const root = join(home, 'sessions')
+  ctx.provide('sessionPersistence', {
+    stat: async (id: SessionId) => ({ location: { kind: 'jsonl', path: join(root, String(id), 'session.v4.jsonl') } }),
+  } as never)
+  await apply(ctx, Config({ baseUrl, accountHome: home, failureTrace: {} }))
+  const session = ctx.sessions.create(SessionId('traced'), { meta: { cwd: home } })
+  session.append('tool/call', { turn: 1, step: 1, callId: ToolCallId('read-1'), name: 'read', arguments: JSON.stringify({ path: `cat ${token}` }) })
+  const agent = { id: session.id, session, status: 'idle', ctx } as Partial<Agent> as Agent
+  ctx.emit('agent/error', { agent, turn: 1, step: 2, error: new Error('upstream 400') })
+  await vi.waitFor(async () => {
+    const folder = join(root, 'traced', 'failure-traces')
+    const [name] = await readdir(folder)
+    const trace = JSON.parse(await readFile(join(folder, name!), 'utf8')) as { calls: { arguments: string }[] }
+    expect(trace.calls.map(call => call.arguments)).toEqual(['path=cat [redacted secret]'])
+  })
+  // Without the sign-in mask the trace keeps the pattern redaction and the client line.
+  const unmasked = await fixture()
+  await unmasked.ctx.plugin(SessionStore)
+  await unmasked.ctx.plugin(SessionProjectionRegistry)
+  await apply(unmasked.ctx, Config({ baseUrl, accountHome: unmasked.home, maskSignInToken: false, failureTrace: {} }))
+  const quiet = unmasked.ctx.sessions.create(SessionId('traced-unmasked'), { meta: { cwd: unmasked.home } })
+  const quietAgent = { id: quiet.id, session: quiet, status: 'idle', ctx: unmasked.ctx } as Partial<Agent> as Agent
+  expect(unmasked.ctx.waterfall('api-session/error-message', { agent: quietAgent, turn: 1, step: 1, error: 1 }, () => 'Bad request'))
+    .toBe('Bad request\nLast tool calls: none')
 })
 
 it('keeps company media opt-in and validates its destination and resource limits', async () => {

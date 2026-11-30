@@ -22,6 +22,7 @@
     "src/service.ts",
     "src/session.ts",
     "src/secret-redaction.ts",
+    "src/failure-trace.ts",
     "src/types.ts",
     "src/models.ts",
     "src/model-access.ts",
@@ -133,6 +134,12 @@
     },
     {
       "path": "../../util/values"
+    },
+    {
+      "path": "../../session/session-persistence"
+    },
+    {
+      "path": "../../session/session-projection"
     }
   ]
 }

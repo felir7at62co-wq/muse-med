@@ -1558,12 +1558,39 @@ One Agent failed outside a durable turn position.
  * One Agent failed outside a durable turn position.
  * @mode emit
  * @param sessionId - Agent and Session identity.
- * @param message - user-safe failure chain.
+ * @param message - user-safe failure text; for an Agent failure, as `api-session/error-message` composed it.
  */
 'api-session/error'(sessionId: SessionId, message: string): void
 ```
 
 Types: [SessionId](core.md)
+
+Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/session-controller/src/types.ts)
+
+<a id="api-sessionerror-message--waterfall"></a>
+
+#### `api-session/error-message` — waterfall
+
+Compose the failure text of the `api-session/error` that one `agent/error` produces. The innermost `next()` returns the failure chain; a listener appends Host diagnostics to the text `next()` returns. The text reaches the client only: it is not appended to the Session log and is not part of any model request.
+
+```ts cordis-catalog
+/**
+ * Compose the failure text of the `api-session/error` that one `agent/error` produces. The innermost `next()`
+ * returns the failure chain; a listener appends Host diagnostics to the text `next()` returns. The text reaches the
+ * client only: it is not appended to the Session log and is not part of any model request.
+ * @mode waterfall
+ * @param payload - the failure as `agent/error` reported it.
+ * @param payload.agent - the Agent whose turn failed.
+ * @param payload.turn - the turn in which the failure surfaced.
+ * @param payload.step - the step at which the failure surfaced.
+ * @param payload.error - the failure, verbatim.
+ * @param next - the remaining listeners, ending in the failure chain text.
+ * @returns the complete failure text the client receives.
+ */
+'api-session/error-message'(payload: { agent: Agent; turn: number; step: number; error: unknown }, next: () => string): string
+```
+
+Types: [Agent](core.md)
 
 Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/session-controller/src/types.ts)
 

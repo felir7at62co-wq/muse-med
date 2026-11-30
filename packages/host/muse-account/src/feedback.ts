@@ -6,6 +6,7 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { HarnessError, type Message } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session'
 import { z } from 'zod'
+import { redactDiagnosticText as redact } from './secret-redaction.ts'
 import { readMuseSession, type MuseStoredSession } from './session.ts'
 import type { MuseFeedbackId, MuseFeedbackReceipt, MuseFeedbackRequest, MuseFeedbackStatus } from './types.ts'
 
@@ -109,18 +110,6 @@ async function boundedBytes(response: Response, max: number, signal: AbortSignal
       chunks.push(chunk.value)
     }
   } finally { reader.releaseLock() }
-}
-
-function redact(text: string, secrets: readonly string[]): string {
-  let result = text
-  for (const secret of [...secrets].sort((a, b) => b.length - a.length)) {
-    if (secret.length >= 4) result = result.split(secret).join('[redacted]')
-  }
-  return result
-    .replace(/\bBearer\s+[^\s"'<>]+/giu, 'Bearer [redacted]')
-    .replace(/\b(?:sk-|__Host-muse=)[A-Za-z0-9_.=-]+/gu, '[redacted]')
-    .replace(/((?:api[_-]?key|access[_-]?token|secret|password|authorization|cookie)\s*[=:]\s*)[^\s,"'&<>]+/giu, '$1[redacted]')
-    .replace(/\b[A-Za-z0-9_=-]{32,}\b/gu, '[redacted]')
 }
 
 function visibleText(message: Message | undefined): string {

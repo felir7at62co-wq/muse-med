@@ -92,6 +92,37 @@ describe('SessionController facade', () => {
       .resolves.toMatchObject({ reason: 'idle' })
   })
 
+  it('sends the Agent failure text as api-session/error-message listeners compose it, until they are disposed', async () => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await mountAgentLoopTestDependencies(ctx)
+    await mountAgentLoopTestHarness(ctx)
+    const gateway: Partial<TypertGatewayService> = { getPendingRemoteEvents: () => [] }
+    ctx.provide('typertGateway', gateway as TypertGatewayService)
+    await createSessionTestController(ctx, defaults)
+    const session = ctx.sessions.create(SessionId('composed-failure'), { meta: { cwd: '/workspace' } })
+    const agent = { id: session.id, session, status: 'idle', ctx } as Partial<Agent> as Agent
+    const sent: string[] = []
+    ctx.on('api-session/error', (_sessionId, message) => { sent.push(message) })
+    const seen: unknown[] = []
+    const diagnostics = ctx.plugin({
+      apply: (scope: Context) => {
+        scope.on('api-session/error-message', ({ turn, step, error }, next) => {
+          seen.push({ turn, step, error })
+          return `${next()}\nhost diagnostic`
+        })
+      },
+    })
+    await diagnostics.await()
+    const failure = new Error('upstream refused')
+    ctx.emit('agent/error', { agent, turn: 3, step: 2, error: failure })
+    await diagnostics.dispose()
+    ctx.emit('agent/error', { agent, turn: 4, step: 1, error: failure })
+
+    expect(sent).toEqual(['upstream refused\nhost diagnostic', 'upstream refused'])
+    expect(seen).toEqual([{ turn: 3, step: 2, error: failure }])
+  })
+
   it('owns Host service methods and publishes Agent lifecycle projections', async () => {
     const ctx = new Context()
     onTestFinished(() => ctx.fiber.dispose())

@@ -155,6 +155,11 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 
 原生导入器完成校验和发布后，账号传输使用准确的文件占用和摘要，发送一次有时限、按账号归属验证的导入确认。普通读取、解码失败及不完整传输不发送确认。确认失败或丢失时不重试，云端继续使用较长保留期，不使已验证的本地文件失效。没有占用字段的旧服务器仍可使用。本地提交前切换账号和取消操作仍会拒绝交付；确认阶段不能回滚已经提交的本地文件。
 
+<a id="failure-traces"></a>
+### 失败记录
+
+启用 `failureTrace` 后，Agent 失败（例如上游返回 400）时会留下该 Session 最近几次工具调用的记录。Host 把每个 Session 的 `tool/call` 和 `tool/result` 折叠进一个仅 Host 可见的 projection，保留最近 `calls` 条：工具名、调用 id、不超过 `argumentChars` 个字符的参数摘要、结果文本块的字符数、结果是否失败，以及调用和结果的时间。摘要把顶层参数写成 `name=value`，去掉名称表明是凭据的参数值，去掉 bearer token、`sk-` 密钥、网关 cookie 和 32 个字符以上的不透明串，并在词边界截断；启用 `maskSignInToken` 时，写文件前还会遮掉保存的登录令牌和保存的密钥。每次 `agent/error` 时，Host 在 Session 文件夹里、JSONL 日志旁写入 `failure-traces/<失败时间>-t<轮次>s<步>.json`，内容是 Session id、失败时间、轮次、步、错误名称、代码、HTTP 状态和供应商请求 id，以及这些调用；失败消息、请求正文、消息文本和工具结果从不写入。每次写入后，Host 删除该 Session 超出最近 `maxFiles` 个的记录和早于 `maxAgeDays` 天的记录。`api-session/error` 发给客户端的失败文字多一行 `Last tool calls (UTC): read 08:00:01, bash 08:00:05 (failed), web_fetch 08:00:09 (no result)`，列出最近 `summaryCalls` 次调用，没有调用时为 `Last tool calls: none`；Session 日志、`turn/end` 原因和所有模型请求都不变。
+
 ### Minimal configuration
 
 桌面 Host 从 [`desktop.cordis.patch.yml`](../../../apps/desktop-host/config/desktop.cordis.patch.yml) 装载此配置行：
@@ -260,6 +265,7 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 | `remoteChunkBytes` | 32,768 | 需确认的数据段大小，可设为 1,024 至 32,768 字节。 |
 | `remoteAckTimeoutMs` | 15,000 | 握手和数据确认超时，可设为 1,000 至 120,000 毫秒。 |
 | `remoteReconnectMaxIntervalMs` | 60,000 | 网络断开后的最大重连间隔，可设为 1,000 至 300,000 毫秒。 |
+| `failureTrace` | `false` | [失败记录](#failure-traces)；设为对象即启用：`calls`（20，1 至 200）、`summaryCalls`（5，0 表示不加那一行，不超过 `calls`）、`argumentChars`（160，20 至 2,000）、`maxFiles`（20，1 至 1,000）和 `maxAgeDays`（14，1 至 3,650）。Muse 桌面设为 20 次调用、5 次摘要、20 个文件、14 天。 |
 
 [配置目录](../../../docs/config-catalog.zh.md)由插件 schema 生成。装载本插件前需挂载 `tools`、`llm`、`sessionProjections`、`agentDefaultModel` 和 `sessions`；桌面 Host 组合已提供这些必需服务。本包已包含在桌面 Host 配置中，不是独立应用启动入口。
 
@@ -321,7 +327,7 @@ Host 转写调用同时接受调用方取消信号与请求超时。取消会终
 
 #### Token effect
 
-Muse 桌面启用 `feedbackTools` 时，模型请求包含提交和查询工具 schema，附件下载 schema 通过工具发现按需加载。反馈结果进入正常工具历史。反馈和媒体工具均关闭时，本包不增加工具 schema 或系统提示词文本。启用 `mediaTools` 注册四个延迟加载 schema，由发现机制控制请求准入，接受的结果进入正常工具历史。启用 `generationTools` 注册四个延迟加载 schema，加上 `videoGeneration` 时七个；每次调用只返回逐项任务编号和产出编号，保存返回相对路径和逐项代码，`generation_job` 列表每页最多 50 个短行，提示词开头最多 40 字，多行共有的提示只写一次。视频批次结果默认只逐行列出进行中或有问题的集，每集约 140 字节，其他集只写名字；完整视图 100 集不超过 16 KB；每次批次运行结束或中断，向对话注入一条通知。启用 `douyinDownloadTool` 注册一个延迟加载 schema；整部合集的结果列出每个返回剧集及其地址，因此最多 `douyinListLimit` 个作品条目进入工具历史。可选账号搜索沿用原有网页工具 schema，并将返回的来源追加到会话。
+Muse 桌面启用 `feedbackTools` 时，模型请求包含提交和查询工具 schema，附件下载 schema 通过工具发现按需加载。反馈结果进入正常工具历史。反馈和媒体工具均关闭时，本包不增加工具 schema 或系统提示词文本。启用 `mediaTools` 注册四个延迟加载 schema，由发现机制控制请求准入，接受的结果进入正常工具历史。启用 `generationTools` 注册四个延迟加载 schema，加上 `videoGeneration` 时七个；每次调用只返回逐项任务编号和产出编号，保存返回相对路径和逐项代码，`generation_job` 列表每页最多 50 个短行，提示词开头最多 40 字，多行共有的提示只写一次。视频批次结果默认只逐行列出进行中或有问题的集，每集约 140 字节，其他集只写名字；完整视图 100 集不超过 16 KB；每次批次运行结束或中断，向对话注入一条通知。启用 `douyinDownloadTool` 注册一个延迟加载 schema；整部合集的结果列出每个返回剧集及其地址，因此最多 `douyinListLimit` 个作品条目进入工具历史。可选账号搜索沿用原有网页工具 schema，并将返回的来源追加到会话。失败记录不增加 schema、提示词文本或消息；摘要行只进入客户端的失败文字。
 
 #### KV Cache effect
 
@@ -338,6 +344,7 @@ Muse 桌面启用 `feedbackTools` 时，模型请求包含提交和查询工具 
 - **用量覆盖范围** — 账号历史中可能仍有旧版客户端上报的直连计数，这些是客户端上报，并非供应商账单。接入统计前的历史调用不会重建。
 - **已保存的生成结果** — `generation_job` 保存会把产出写入工作目录，但不会导入素材库，也不像公司媒体导入那样写来源回执；卡片通过网关签名链接预览产出。Host 在检查会话文件策略后用自身的文件系统调用写入保存的文件，而不是像公司媒体导入那样通过受限辅助进程写入，因此保存只支持 Host 本地文件系统上的工作目录；FFprobe 和 FFmpeg 在受限环境中运行。
 - **视频批次记录** — 批次文件留在运行它的 Host 的账号目录下，从不清理；待确认批次一直保留，直到 `video_batch stop` 丢弃。结束通知在空闲对话中等到下一轮才被读到。回读被网关拒绝时，镜头保持不确定，直到批次再次运行；网关从未收到的已写入请求在回读时成为该镜头的提交。任务以 `uncertain` 结束的镜头不会被批次再次读取，可用 `generation_job` 读取该任务。
+- **失败行的显示** — 最近调用这一行随 `api-session/error` 送出，Web 客户端把它存为 Session 快照的 `lastAgentError`；聊天界面的失败卡片取自日志里的 `turn/end`，目前还不显示这段文字。只有 Session 存储为每个 Session 保留文件夹时（JSONL 后端）才写记录文件，删除 Session 文件夹时记录随之删除。
 - **依赖数据站** — `douyin_download` 需要数据站在 `douyinStationPath` 下的账号令牌路由及其成员名单。缺少时每个操作都报告 `unavailable` 或 `team-access-required`，不会改用本地下载器。
 
 <a id="dev-note"></a>

@@ -35,6 +35,7 @@ import { mountMuseScriptHandIn } from './script-hand-in.ts'
 import { MuseGenerationRecordsClient } from './generation-records.ts'
 import { MuseAdministratorsClient } from './administrators.ts'
 import { mountMuseSecretRedaction } from './secret-redaction.ts'
+import { FailureTraceConfig, mountFailureTrace } from './failure-trace.ts'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { mountMuseDouyinTools } from './douyin-tools.ts'
 import { mountMuseDataTools } from './data-tools.ts'
@@ -284,10 +285,16 @@ export interface Config {
   readonly remoteAckTimeoutMs: number
   /** Maximum interval between automatic network reconnection attempts, in milliseconds. */
   readonly remoteReconnectMaxIntervalMs: number
+  /**
+   * Write a trace of the newest tool calls into the Session folder when an Agent fails, and name the last few calls in
+   * the failure text the client receives; `false` turns both off.
+   */
+  readonly failureTrace: false | FailureTraceConfig
 }
 
 /** Validate account endpoint configuration at plugin load. */
-export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'baseUrl'>>, Config> = Schema.object({
+export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'baseUrl' | 'failureTrace'>>
+  & { readonly failureTrace?: false | Partial<FailureTraceConfig> }, Config> = Schema.object({
   baseUrl: Schema.string().required(),
   modelRefreshMs: Schema.number().step(1).min(10_000).max(3_600_000).default(60_000),
   excludedModelPrefixes: Schema.array(Schema.string()).default([]),
@@ -386,6 +393,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   remoteChunkBytes: Schema.number().step(1).min(1024).max(32768).default(32768),
   remoteAckTimeoutMs: Schema.number().step(1).min(1000).max(120_000).default(15_000),
   remoteReconnectMaxIntervalMs: Schema.number().step(1).min(1000).max(300_000).default(60_000),
+  failureTrace: Schema.union([Schema.const(false), FailureTraceConfig]).default(false),
 })
 
 /**
@@ -399,8 +407,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const accountHome = config.accountHome ?? dshHomePath('muse-account')
   if (!isAbsolute(accountHome)) throw new Error('muse-account: accountHome must be absolute')
   if (config.accountPinFile !== undefined && !isAbsolute(config.accountPinFile)) throw new Error('muse-account: accountPinFile must be absolute')
+  let secrets: (() => Promise<readonly string[]>) | undefined
   if (config.maskSignInToken) {
-    mountMuseSecretRedaction(ctx, {
+    secrets = mountMuseSecretRedaction(ctx, {
       sessionFile: join(accountHome, 'session.json'),
       keys: async () => {
         const credentials = ctx.get('credentials')
@@ -411,6 +420,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       },
     })
   }
+  if (config.failureTrace !== false) await mountFailureTrace(ctx, config.failureTrace, secrets === undefined ? {} : { secrets })
   // Cross-field and unknown-key errors otherwise surface only in the background catalog refresh.
   if (config.modelRetryPolicy !== undefined) resolveRetryPolicy(config.modelRetryPolicy, 'muse-account: modelRetryPolicy')
   // The gateway lists an account's connected computers here; only a Host that connects to that list links to it.
