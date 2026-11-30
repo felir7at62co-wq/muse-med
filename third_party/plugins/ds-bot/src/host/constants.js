@@ -211,3 +211,6 @@ export const HISTORY_SCAN_PAGES = 10
 export const ASIDE_LIMIT = 'Answer cut off at the output limit.'
 
 export const STEER_CUT = 'ds-bot/steer'
+
+/** How often a Bot reports progress (feedback 1e3f7ba8), the first being the default; prompt.js renders each. */
+export const PROGRESS_MODES = ['milestones', 'final_only']

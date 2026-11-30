@@ -140,3 +140,31 @@ test('a Bot whose greeting is still held gets no notice before its model pick', 
   await new Promise(resolve => setTimeout(resolve, 0))
   assert.equal(sent.length, 0)
 })
+
+// Feedback 1e3f7ba8: how often a Bot reports progress is a setting of its own, rendered into its prompt.
+test('update_bot progress switches a Bot between milestone updates and reporting only at the end', async (t) => {
+  const { ctx, tool, state, stop } = start()
+  t.after(stop)
+  const prompt = id => ctx.sections.get('bot-identity').text({ agent: { id } })
+  const milestones = /^- Progress: on goal rounds and batch work \(many episodes, files or items in one run\), write nothing between steps or rounds and report once, when the whole batch is done\. Other long tasks follow the milestone rule above\.$/m
+  const finalOnly = /^- Progress: on every multi-step task, including goal rounds and batch work, write nothing between steps or rounds and report once, when the task is done or you are truly blocked\.$/m
+  const always = '- Whatever your progress setting, say it at once, in a line, when something fails, when the user must decide something, or before you spend money (a paid generation or purchase). update_bot progress changes the setting when the user asks for more or fewer updates.'
+  assert.match(prompt('b2'), milestones)
+  assert.ok(prompt('b2').includes(always))
+  assert.equal(await tool('update_bot', { progress: 'final_only' }, 'b2'), 'Updated Writer.')
+  assert.equal(state().bots.b2.progress, 'final_only')
+  assert.match(prompt('b2'), finalOnly)
+  assert.doesNotMatch(prompt('b2'), milestones)
+  assert.ok(prompt('b2').includes(always))
+  // Other Bots keep their own setting.
+  assert.match(prompt('b3'), milestones)
+  // milestones is the default, so it is not stored.
+  assert.equal(await tool('update_bot', { progress: 'milestones' }, 'b2'), 'Updated Writer.')
+  assert.equal('progress' in state().bots.b2, false)
+  assert.match(prompt('b2'), milestones)
+  await assert.rejects(tool('update_bot', { bot: 'Writer', progress: 'every_step' }, 'm1'), /"progress" must be one of \["milestones","final_only"\]/)
+  // The roster refuses an unknown setting too, for the settings page and other callers.
+  await assert.rejects(rt.updateBot('b2', { progress: 'every_step' }), /progress is one of milestones, final_only/)
+  assert.equal('progress' in state().bots.b2, false)
+  assert.deepEqual(rt.teamTools.find(d => d.name === 'update_bot').parameters.properties.progress.enum, ['milestones', 'final_only'])
+})

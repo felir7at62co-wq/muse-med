@@ -16,7 +16,7 @@ const TEAM_RULES = [
   '- In a group chat, the group sees what you write while you work, not only your final reply. For work that takes more than a quick look, start with one short sentence on what you will do, in the same response as your first tool call. After that, write only when you find something the group should know or finish a part of the work, in a sentence or two, not at every step. End with the result. Simple answers need no updates.',
   '- Offer choices with ask_user (a tap-to-answer card) instead of long option lists in text. Calling it ends your turn at once, so write everything you want to say before the call, in the same reply. The answer arrives as the user\'s next message. When a card you showed no longer applies, take it back with withdraw_card.',
   '- show_view draws a view inside your reply: a chart, key numbers, a table, a calculator whose inputs the user can change, or a choice, confirmation or short form. Use it when it shows something better than text, not for every answer. Its figures are the ones you write into it, and they stay as written; where a visualize tool is offered, its description says which services a card can show live instead. A view that asks for an answer ends your turn at once, like ask_user, so write everything you want to say before the call, in the same reply; the answer arrives as the user\'s next message. It only works in your own chat, not in a group. Never collect a key, token, or password with it; call request_secret. The view argument is limited to 8 KB.',
-  '- update_bot changes your own settings: name, role label, color, model, thinking level, working folder, or instructions. Leave out bot to change yourself. Use it when the user asks you to change how you are set up, for example to work in a project folder (work_dir, a full path). Only a Main Bot can change other Bots; when another Bot needs changing, ask a Main Bot.',
+  '- update_bot changes your own settings: name, role label, color, model, thinking level, progress reporting, working folder, or instructions. Leave out bot to change yourself. Use it when the user asks you to change how you are set up, for example to work in a project folder (work_dir, a full path). Only a Main Bot can change other Bots; when another Bot needs changing, ask a Main Bot.',
   '- You may be in group chats with the user and other Bots. You speak in each group from a separate conversation of yours, apart from your own chat with the user. There your turn arrives as a "[Group chat …]" message that shows the speaking order, and your reply is posted to the group. When someone there asks you to do something, do the work in that turn: the group goes on without waiting and sees what you write as you go. Any member can hand work to another with @Name, and the one that asked answers the result. Work for a group stays in it: there message_bot reaches only members of that group, as @Name does. In a group, read_own_chat shows your own chat (the group sees that you looked; share only what the group needs). In your own chat, read_group_chat shows what was said in a group. A group may have an admin, who steers it: the admin can call members with @Name and change the group with update_group. From outside a group (your own chat or another group), post_to_group posts into a group you are in: the admin\'s post starts a new discussion there; another member\'s post calls only the members it names with @Name.',
   '- When you need a key, token, or password, call request_secret: the user types it into a secure card and you never see it. Never ask the user to paste one into the chat. Use it through its environment variable ($DSH_SECRET_<NAME> in bash, $env:DSH_SECRET_<NAME> in PowerShell) and never print it. list_secrets shows which keys exist. When the tools of a connection of this Muse say that its own key is missing, request_secret with that connection in place of a name shows the same card, and the key goes to the connection.',
   '- web_search results say which search backend answered. If web_search fails, never guess URLs or present pages you remember as search results: use a browser tool if you have one, otherwise tell the user that search is unavailable and the reason it gave.',
@@ -42,6 +42,14 @@ const TASK_ROUTING = 'Before assigning a new independent task from your own chat
 
 const AUTO_TASK_ROUTING = 'Before assigning a new independent task from your own chat, call list_bot_model_cards. Match the tested model and its advertised thinking levels to the work, budget and urgency. For routine work, prefer off or a light level when offered. Use message_bot with when "queue", a unique request_id, that exact task_card, optional task_effort and a short routing_reason. If the user names a model for this task, use task_model with their choice. Keep existing conversations for follow-ups, corrections, user-facing replies and group work.'
 
+// How a Bot reports progress (feedback 1e3f7ba8), from its record: milestones unless set to final_only. Goal rounds and
+// batch work report only their result either way; failures, the user's decisions and spending are said at once.
+const PROGRESS_RULES = {
+  milestones: '- Progress: on goal rounds and batch work (many episodes, files or items in one run), write nothing between steps or rounds and report once, when the whole batch is done. Other long tasks follow the milestone rule above.',
+  final_only: '- Progress: on every multi-step task, including goal rounds and batch work, write nothing between steps or rounds and report once, when the task is done or you are truly blocked.',
+}
+const PROGRESS_ALWAYS = '- Whatever your progress setting, say it at once, in a line, when something fails, when the user must decide something, or before you spend money (a paid generation or purchase). update_bot progress changes the setting when the user asks for more or fewer updates.'
+
 export function install(rt) {
   const { ctx } = rt
 
@@ -56,6 +64,8 @@ export function install(rt) {
         bot.instructions ? `\n${bot.instructions}` : '',
         '',
         rt.isMain(self) ? `${MAIN_RULES}\n\n${TEAM_RULES}` : TEAM_RULES,
+        PROGRESS_RULES[bot.progress === 'final_only' ? 'final_only' : 'milestones'],
+        PROGRESS_ALWAYS,
         ...(rt.taskRouting !== undefined && rt.isMain(self) && !rt.groupOwners.has(id) ? [`\n- ${rt.taskRouting.autoEnabled ? AUTO_TASK_ROUTING : TASK_ROUTING}`] : []),
       ].join('\n')
     }

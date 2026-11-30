@@ -3,7 +3,7 @@
 import { openSessions } from './threads.js'
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
-import { MAX_AVATAR_IMAGE, ROOM_MAX_MEMBERS, ROOM_MODES, ROOM_NAME_MAX, ROOM_NOTICE_MAX, ROOM_TODO_MAX, ROOM_TODO_TEXT_MAX, SECTION_COLORS, SECTION_NAME_MAX } from './constants.js'
+import { MAX_AVATAR_IMAGE, PROGRESS_MODES, ROOM_MAX_MEMBERS, ROOM_MODES, ROOM_NAME_MAX, ROOM_NOTICE_MAX, ROOM_TODO_MAX, ROOM_TODO_TEXT_MAX, SECTION_COLORS, SECTION_NAME_MAX } from './constants.js'
 import { currentColor, isColor, normalize, unquote } from './text.js'
 import { nameProblem } from '../shared/mentions.js'
 
@@ -426,6 +426,10 @@ export function install(rt) {
       resolveSectionInput({ section: patch.section, sectionId: patch.sectionId }, { allowCreate: false })
     }
     const browserGrants = patch.browserGrants === undefined ? undefined : cleanBrowserGrants(patch.browserGrants)
+    // How often the Bot reports progress (feedback 1e3f7ba8): milestones is the default and is not stored.
+    if (patch.progress !== undefined && patch.progress !== null && !['', ...PROGRESS_MODES].includes(patch.progress)) {
+      throw new Error(`progress is one of ${PROGRESS_MODES.join(', ')}`)
+    }
     // Checked first, so a folder, model or level that does not pass leaves the rest
     // unchanged too.
     const moving = patch.workDir !== undefined
@@ -497,6 +501,10 @@ export function install(rt) {
       if (effortId === null) delete bot.effort
       else bot.effort = effortId
       modelChanged = true
+    }
+    if (patch.progress !== undefined) {
+      if (patch.progress === 'final_only') bot.progress = 'final_only'
+      else delete bot.progress
     }
     if (selectedMode === 'auto') delete bot.modelMode
     else if (pinned) bot.modelMode = 'manual'

@@ -937,7 +937,7 @@
     },
     {
       "name": "update_bot",
-      "description": "Change a Bot's name, role, color, profile picture, model, thinking level, working folder, or instructions. Every Bot may change itself; only a Main Bot may change another Bot.",
+      "description": "Change a Bot's name, role, color, profile picture, model, thinking level, progress reporting, working folder, or instructions. Every Bot may change itself; only a Main Bot may change another Bot.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -972,6 +972,14 @@
           "effort": {
             "type": "string",
             "description": "Thinking level for the Bot's model, as list_bot_models shows; an empty string returns to the model's default"
+          },
+          "progress": {
+            "type": "string",
+            "description": "How often the Bot reports while it works: milestones (the default) gives a line at key points of a long task, final_only reports only when the task is done or blocked. Goal rounds and batch work report only their result either way; failures, decisions for the user and spending are always said at once.",
+            "enum": [
+              "milestones",
+              "final_only"
+            ]
           },
           "work_dir": {
             "type": "string",
