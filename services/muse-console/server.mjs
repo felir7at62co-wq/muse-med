@@ -72,7 +72,8 @@ const READER=readFileSync(new URL('./assets/reader.js',import.meta.url)),COMPOSE
 // Live updates (live.mjs): the page script, addressed by its content hash so a release never runs an old copy.
 const LIVE=readFileSync(new URL('./assets/live.js',import.meta.url)),LIVE_VERSION=createHash('sha256').update(LIVE).digest('hex').slice(0,10);
 // The download page is its own document: it runs the page's scripts, still from this site only, and stays out of search.
-const DOWNLOAD_HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+// The page's promotional videos play from the public object store, the one origin it may load media from.
+const DOWNLOAD_HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src https://muse.tos-cn-beijing.volces.com; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-robots-tag':'noindex, nofollow','cache-control':'no-store'};
 const DOWNLOAD_TYPES={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.woff2':'font/woff2','.json':'application/json; charset=utf-8'};
 /**

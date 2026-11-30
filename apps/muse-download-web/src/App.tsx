@@ -5,11 +5,13 @@
  * itself holds no version, size or digest. When that answer is missing the page still renders and says so.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, Check, Clock, Copy, Menu, X } from 'lucide-react'
+import { ArrowRight, Check, Clock, Copy, Menu, Play, X } from 'lucide-react'
 import { ShaderBackdrop } from './background'
 import { copy } from './locales'
 import { PAGE_BASE, architectureOf, featuredTarget, fetchFeed, formatBytes, formatDay, targetName, visitorOf } from './manifest'
 import type { Feed, Release, Target, UserAgentHints, Visitor } from './manifest'
+import { PROMOS, promoLength, promoVideo } from './promos'
+import type { Promo } from './promos'
 
 const EASE = '[transition-timing-function:cubic-bezier(0.25,0.1,0.25,1)]'
 
@@ -146,6 +148,40 @@ function InstallCard({ title, steps, command, note, verify }: InstallCardProps):
         </div>
       )}
     </article>
+  )
+}
+
+/**
+ * One promotional video: its poster until the visitor presses play, then the browser's own player with sound. Nothing is
+ * fetched before that press, and a video the store cannot serve says so on the poster instead of showing a broken player.
+ */
+function PromoCard({ promo }: { promo: Promo }): React.JSX.Element {
+  const [playing, setPlaying] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const poster = `${PAGE_BASE}shots/promo-${promo.version}.jpg`
+  return (
+    <figure className="m-0">
+      <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-gray-200 bg-gray-900">
+        {playing && !failed
+          ? <video className="h-full w-full" src={promoVideo(promo)} poster={poster} controls autoPlay playsInline preload="none" onError={() => { setFailed(true) }} />
+          : (
+            <button type="button" className="group absolute inset-0 h-full w-full" onClick={() => { setPlaying(true) }} disabled={failed}
+              aria-label={copy.promoPlay(promo.title)}>
+              <img className="h-full w-full object-cover" src={poster} alt="" loading="lazy" />
+              {failed
+                ? <span className="absolute inset-x-4 bottom-4 rounded-lg bg-black/70 px-3 py-2 text-[12.5px] text-white">{copy.promoMissing}</span>
+                : <span className={`absolute left-1/2 top-1/2 grid h-14 w-14 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-white/95 text-[#F26522] shadow-[0_8px_30px_rgba(0,0,0,0.25)] transition-transform duration-500 ${EASE} group-hover:scale-110 sm:h-16 sm:w-16`}>
+                  <Play size={22} className="ml-1" fill="currentColor" aria-hidden="true" />
+                </span>}
+              <span className="absolute bottom-3 right-3 rounded-full bg-black/60 px-2 py-0.5 font-mono text-[11px] text-white">{promoLength(promo.seconds)}</span>
+            </button>
+          )}
+      </div>
+      <figcaption className="mt-3 flex items-baseline gap-2 text-[13px]">
+        <span className="font-medium text-gray-900">{copy.promoVersion(promo.version)}</span>
+        <span className="text-gray-500">{promo.title}</span>
+      </figcaption>
+    </figure>
   )
 }
 
@@ -317,6 +353,12 @@ export default function App(): React.JSX.Element {
                 <img className="aspect-[4/3] w-full rounded-2xl border border-gray-200 bg-gray-100 object-cover object-top" src={`${PAGE_BASE}shots/scripts.png`} alt={copy.shotList} loading="lazy" />
                 <figcaption className="mt-3 text-[12.5px] leading-relaxed text-gray-500">{copy.shotList}</figcaption>
               </figure>
+            </div>
+          </div>
+          <div className="mt-16 sm:mt-20 lg:mt-28">
+            <p className="mb-6 text-[15px] font-medium text-gray-900 sm:mb-8 sm:text-[17px]">{copy.promoHeading}</p>
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:gap-8">
+              {PROMOS.map(promo => <PromoCard key={promo.version} promo={promo} />)}
             </div>
           </div>
         </div>

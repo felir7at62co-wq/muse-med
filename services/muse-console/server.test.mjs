@@ -691,6 +691,7 @@ test('projects come from the recorded project of each generation; a project belo
   assert.ok(all.includes('¥0.80'),'administrators see everyone\'s money');
   const response=await app.get('c',page);
   assert.match(response.headers.get('content-security-policy'),/img-src 'self' https:/);
+  assert.doesNotMatch(response.headers.get('content-security-policy'),/media-src/,'only the download page may play media from elsewhere');
   assert.equal((await app.get('c','/console/project?p='+encodeURIComponent('丁的剧'))).status,404,'a project of people one does not see is not shown');
   assert.equal((await app.get('c','/console/project?p=nothing')).status,404);
   const assets=await (await app.get('c','/console/assets')).text();
@@ -1286,7 +1287,10 @@ test('the download page is public, runs only its own scripts and stays out of se
   const page=await app.get(null,'/console/download');
   assert.equal(page.status,200,'the page opens without signing in');
   assert.match(page.headers.get('content-security-policy'),/script-src 'self'/);
-  assert.doesNotMatch(page.headers.get('content-security-policy'),/unsafe-eval|https:/);
+  // Media may come from the public object store and nowhere else; scripts, styles, images and requests stay on this origin.
+  const policy=page.headers.get('content-security-policy');
+  assert.match(policy,/media-src https:\/\/muse\.tos-cn-beijing\.volces\.com;/);
+  assert.doesNotMatch(policy.replace('media-src https://muse.tos-cn-beijing.volces.com;',''),/unsafe-eval|https:/);
   assert.match(page.headers.get('x-robots-tag'),/noindex/);
   assert.match(await page.text(),/id="root"/);
   const data=await app.get(null,'/console/download/data.json');
