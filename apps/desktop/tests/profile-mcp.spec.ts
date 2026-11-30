@@ -146,6 +146,7 @@ it('retains shared resources and one drama budget namespace after the Desktop ho
         imageAllowedRoutes: [
           { modelId: 'gpt-image-2.5-sunburst-c', platformId: 'DUO_YUAN_TAN_SUO' },
           { modelId: 'seedream-5-5', platformId: 'FANG_ZHOU' },
+          { modelId: 'doubao-seedream-5-5-261028', platformId: 'FANG_ZHOU' },
           { modelId: 'midjourney-v8.2', platformId: 'DUO_YUAN_TAN_SUO' },
           { modelId: 'qwen-image-3.0', platformId: 'HH' },
           { modelId: 'qwen-image-3.0-pro', platformId: 'HH' },
