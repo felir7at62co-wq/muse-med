@@ -23,6 +23,7 @@ import { bindReviewEvents, reviewEventCurrent, reviewEventEvidence, reviewEventN
 import { reviewSpeech, type ReviewSpeech, type ReviewSpeechLink, type ReviewSpeechUnavailable } from './review-speech.ts'
 import { reviewBatchAfterOffload } from './review-batch.ts'
 import { buildVideoSourceTimeline, type VideoSourceTimeline } from './review-timeline.ts'
+import { frameMapSummary, relaidFrames, type FrameMapSummary } from './review-frame-map.ts'
 import { installSourceQaState } from './source-qa-state.ts'
 
 const parameters = z.object({ method: z.enum(['scan', 'next', 'revisit', 'observe', 'events', 'status', 'metadata', 'timeline', 'compare', 'close', 'reopen']).default('scan'),
@@ -338,7 +339,7 @@ export async function applyCompleteReview(ctx: Context, config: Config, runtime:
       review_id: { type: 'string', description: '本会话已保存的review_id；不按集号或其他来源回退。status和close可仅凭此ID操作保存状态。' },
       reason: { type: 'string', description: 'close或reopen的可选原因；不改变未查看、未记录帧。' },
       episode: { type: 'string', description: '首次scan时标记集号；省略则使用实际视频路径。' },
-      fresh_scan: { type: 'boolean', description: '仅在scan时使用；显式新建审看并重新扫描，旧观察留在会话历史中，新帧须重新查看和记录。' },
+      fresh_scan: { type: 'boolean', description: '仅在scan时使用；显式新建审看并重新扫描，旧观察留在会话历史中，新帧须重新查看和记录。新帧重新编号，结果的frame_map按原片时间给出旧帧号→新帧号；引用帧以原片时间为准。' },
       method: { type: 'string', enum: ['scan', 'next', 'revisit', 'observe', 'events', 'status', 'metadata', 'timeline', 'compare', 'close', 'reopen'], description: '默认scan；next查看下一批，revisit重显已记录原图，observe逐图记录，events保存动作事件表；status读取进度，timeline并列时间线，compare对照当前稿，metadata只读元数据。close结束当前来源后续跟进，不补记图片；reopen校验来源后恢复，不重新扫描。' },
       timeline_start_seconds: { type: 'number', description: 'timeline可选的来源开始秒数；仅选择核对材料，不改变全片扫描和观察进度。' },
       timeline_end_seconds: { type: 'number', description: 'timeline可选的来源结束秒数；局部材料不代表整集已核对。省略则到本集结尾。' },
@@ -575,6 +576,9 @@ export async function applyCompleteReview(ctx: Context, config: Config, runtime:
         const path = snapshot?.path ?? target.displayPath, source = ctx.fs.processPath(target)
         let review = reviewsOf(readReviews, session)[path]
         let cutDetection: CutDetection | undefined
+        let frameMap: FrameMapSummary | undefined
+        // A rescan replaces the saved review; its frames are numbered afresh, so the old numbers get a map by time.
+        const replaced = args.method === 'scan' && review !== undefined && review.frames.length > 0 ? review : undefined
         if (args.method === 'metadata' || args.method === 'scan' && (args.fresh_scan === true || review === undefined || review.source_version !== info.version || !review.scan_complete)) {
           const metadata = await probeVideo(ctx, config.ffprobePath, source, policy, signal,
             { timeoutMs: config.commandTimeoutMs, graceMs: config.graceMs }, 'video')
@@ -604,6 +608,13 @@ export async function applyCompleteReview(ctx: Context, config: Config, runtime:
           review = { ...base, scan_complete: true, scanned_until: metadata.duration_seconds, frames }
           saveReview(readReviews, session, review)
           cutDetection = sparseCuts(frames, metadata.duration_seconds, config.reviewSparseCutsPerMinute)
+          if (replaced !== undefined && replaced.id !== review.id) {
+            const map = relaidFrames(replaced, review, config.reviewFrameMapToleranceSeconds)
+            const file = await ctx.fs.resolve(`.muse/video-observations/frame-maps/${review.id}.json`, { cwd: policy.workspaceRoot, signal })
+            await ctx.fs.writeText(file, `${JSON.stringify({ path: review.path, episode: review.episode, ...map }, null, 2)}\n`,
+              { kind: 'createIfAbsent' }, signal, policy)
+            frameMap = frameMapSummary(map, file.displayPath)
+          }
         }
         if (review === undefined) throw Error('VIDEO_REVIEW_REQUIRED: 先使用scan扫描当前完整视频。')
         if (review.source_version !== info.version) throw Error('VIDEO_REVIEW_SOURCE_CHANGED: 视频版本已变，请重新scan。')
@@ -787,7 +798,8 @@ export async function applyCompleteReview(ctx: Context, config: Config, runtime:
         if (prepKey !== undefined) await runtime.prep?.releaseFrames(prepKey, review.frames)
         const result = await describe(review, true)
         return { ...result, frames: result.frames.filter(frame => updated.has(frame.id)),
-          ...grids.length > 0 ? { frame_grids: grids } : {}, ...cutDetection === undefined ? {} : { cut_detection: cutDetection } }
+          ...grids.length > 0 ? { frame_grids: grids } : {}, ...cutDetection === undefined ? {} : { cut_detection: cutDetection },
+          ...frameMap === undefined ? {} : { frame_map: frameMap } }
       })
       return JSON.stringify(result)
     },

@@ -10,7 +10,8 @@ import { videoEpisodeFrames, videoEpisodeNumber } from '../src/video-episode-fra
 
 const cleanups: (() => Promise<unknown>)[] = []
 const signal = new AbortController().signal
-const limits = { videoEpisodeMaxFiles: 100, videoEpisodeMaxReports: 100, videoEpisodeMaxReportBytes: 1024 * 1024 }
+const limits = { videoEpisodeMaxFiles: 100, videoEpisodeMaxReports: 100, videoEpisodeMaxReportBytes: 1024 * 1024,
+  videoEpisodeReportAncestors: 3 }
 
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
 
@@ -82,4 +83,30 @@ it('finds the one folder whose name differs from the written one only in punctua
   await mkdir(join(f.root, '红果_婚礼上, 爸妈捡着垃圾来了'))
   await expect(videoEpisodeFrames(f.ctx.fs, f.root, join(f.root, '红果_婚礼上爸妈捡着垃圾来了'), [12], limits, signal))
     .rejects.toThrow('名称相近的目录有 2 个')
+})
+
+it('counts a report kept beside the drama by a sub-agent working in another workspace, whatever path form it wrote', async () => {
+  const f = await fixture()
+  const drama = join(f.root, '转写生产', '剧-7600000000000000001')
+  await mkdir(join(drama, '原片'), { recursive: true })
+  await mkdir(join(drama, '.muse', 'video-observations'), { recursive: true })
+  await mkdir(join(f.root, '别处', '.muse', 'video-observations'), { recursive: true })
+  for (const n of [1, 2, 3]) await writeFile(join(drama, '原片', `000${n}.mp4`), `video ${n}`)
+  const write = async (folder: string, name: string, path: string, video: string) => {
+    const version = (await f.ctx.fs.stat(await f.ctx.fs.resolve(join(drama, '原片', video), { cwd: f.root, signal }), signal))?.version
+    await writeFile(join(folder, '.muse', 'video-observations', name), JSON.stringify({ id: name, path, episode: video,
+      source_version: version, scan_complete: true, frames: [{ id: 'F00001', time: 0, observation: { visible: '人物走进门' } }] }))
+  }
+  // Episode 1 by absolute path and episode 2 by a path relative to the sub-agent's workspace (the drama folder).
+  await write(drama, 'sub-1.json', join(drama, '原片', '0001.mp4'), '0001.mp4')
+  await write(drama, 'sub-2.json', join('原片', '0002.mp4'), '0002.mp4')
+  // A report in an unrelated workspace does not count.
+  await write(join(f.root, '别处'), 'other-3.json', join(drama, '原片', '0003.mp4'), '0003.mp4')
+  const elsewhere = await mkdtemp(join(tmpdir(), 'video-episode-frames-session-'))
+  cleanups.push(() => rm(elsewhere, { recursive: true, force: true }))
+  const states = async (options = limits) => (await videoEpisodeFrames(f.ctx.fs, elsewhere, join(drama, '原片'), [1, 2, 3], options, signal))
+    .episodes.map(episode => [episode.episode, episode.state])
+  expect(await states()).toEqual([[1, 'complete'], [2, 'complete'], [3, 'not_viewed']])
+  // Without parent folders only the source folder itself and the Session workspace are read.
+  expect(await states({ ...limits, videoEpisodeReportAncestors: 0 })).toEqual([[1, 'not_viewed'], [2, 'not_viewed'], [3, 'not_viewed']])
 })

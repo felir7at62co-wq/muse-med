@@ -12,7 +12,8 @@ import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import BasicCompactionEngine, { type BasicCompactionConfig } from '@deepseek-ai/dsh-compaction-basic'
 import { CompactionId } from '@deepseek-ai/dsh-compaction'
-import { resolveConfig } from '../src/config.ts'
+import { resolveCompactSpec, resolveConfig, resolveTargetPolicy } from '../src/config.ts'
+import { selectPressureRange, type PressureSelectionFacts } from '../src/pressure.ts'
 import { summarizeWithLlm } from '../src/summarizer.ts'
 
 const contexts: Context[] = []
@@ -631,6 +632,39 @@ describe('final working-context admission', () => {
     const recovery = warn.mock.calls.map(([text]) => String(text)).find(text => text.startsWith('compaction recovery'))
     expect(recovery).toContain('compaction found no history range it could summarize')
     expect(recovery).toContain('above the continuation ceiling 16000')
+    expect(warn.mock.calls.some(([text]) => String(text).startsWith('best-effort compaction found no summarizable range: {'))).toBe(true)
+  })
+
+  describe('best-effort pressure selection', () => {
+    const selection = async () => {
+      const seed = shapedSeed([40_000, 4_000, 40_000, 4_000, 40_000, 4_000])
+      const { ctx, agent } = await harness({}, { seed, contextWindow: 1_000_000 })
+      const measurement = ctx.tokenMeter.measureWorkingContext(agent.session)
+      const policy = resolveTargetPolicy(resolveConfig({ retainTokens: 2_000, thresholdRatio: 0.45 }), { provider: 'mock', model: 'limited' })
+      return { ctx, agent, measurement, policy }
+    }
+
+    it('keeps the configured tail when inferred fixed content leaves no feasible tail', async () => {
+      const { ctx, agent, measurement, policy } = await selection()
+      // A threshold below the system prompt alone makes every tail infeasible.
+      const spec = { ...resolveCompactSpec(policy, 1_000_000, 0), thresholdTokens: 5 }
+      expect(selectPressureRange(agent.session, measurement, spec, ctx.tokenMeter)).toBeNull()
+      const range = selectPressureRange(agent.session, measurement, spec, ctx.tokenMeter, undefined, { bestEffort: true })
+      expect(range).toMatchObject({ partial: true })
+    })
+
+    it('reports the selection figures when no range fits the summary cap', async () => {
+      const { ctx, agent, measurement, policy } = await selection()
+      const spec = { ...resolveCompactSpec(policy, 1_000_000, 0), thresholdTokens: 5 }
+      const reports: PressureSelectionFacts[] = []
+      const range = selectPressureRange(agent.session, measurement, spec, ctx.tokenMeter, undefined,
+        { bestEffort: true, maxSelectedTokens: 1, onNoRange: (facts) => { reports.push(facts) } })
+      expect(range).toBeNull()
+      expect(reports).toHaveLength(1)
+      expect(reports[0]).toMatchObject({ thresholdTokens: 5, retainedBudget: 2_000, maxSelectedTokens: 1,
+        surfaceNodes: measurement.nodes.length })
+      expect(selectPressureRange(agent.session, measurement, spec, ctx.tokenMeter, undefined, { bestEffort: true })).not.toBeNull()
+    })
   })
 
   it('keeps a 375K session with an oldest entry above the summary cap working under a 240K ceiling', async () => {

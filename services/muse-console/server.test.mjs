@@ -906,6 +906,7 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
   hits:async(cookie,{filter='all',limit=200}={})=>{seen.push(['hits',filter,limit]);return {summary:{stock:5,addedToday:1,active:1,queued:2,failures:0},total:filter==='all'?9:1,items:[{work:{id:'hongguo:1',title:'<盛夏芬德拉>',tags:[],episodeCount:80},evaluation:{collection:{value:250000},douyin:{viewCount:34_000_000}},job:{state:'transcribing',progress:{episode:20,totalEpisodes:80,message:null},qualifiedAt:'2026-11-27T00:00:00Z',lastError:null,review:null},script:null}],generatedAt:'2026-11-28T10:00:00Z'};},
   settings:async()=>({intervalHours:6}),collectors:async()=>[{platform:'hongguo',state:'success',count:120,message:'',lastSuccessAt:'2026-11-28T09:00:00Z'}],
   saveSettings:async(viewer,settings,context)=>{seen.push(['save',viewer.session,viewer.role,settings.intervalHours,context.origin]);return settings;},collect:async(cookie,platform,context)=>{seen.push(['collect',platform,context.origin]);return {started:true};},
+  douyinAccounts:async()=>({identities:[],maxIdentities:3,rotationPausedUntil:null,manageable:true,pauseMinutes:360}),lvpaopao:async()=>null,
  };
  const app=await serve({data});
  try{
@@ -942,10 +943,82 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
  }finally{await app.close();}
 });
 
+test('设置 shows the Douyin accounts and the 绿泡泡 collector to administrators, passes their actions to the station, and keeps the cookie nowhere',async()=>{
+ const {SourceError}=await import('./sources.mjs');
+ const seen=[],COOKIE='sessionid=abcdefghijklmnopqrstuvwxyz0123',PNG=Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3]);
+ const accounts={identities:[
+  {id:'dtk_1',label:'搜索小号',pausedUntil:null,login:'live',lastCheckedAt:'2026-12-01T02:00:00Z',lastCheckNote:'live',addedAt:'x'},
+  {id:'dtk_2',label:'',pausedUntil:'2026-12-01T06:30:00Z',login:'unknown',lastCheckedAt:null,lastCheckNote:null,addedAt:'x'},
+  {id:'dtk_3',label:'<旧号>',pausedUntil:null,login:'expired',lastCheckedAt:'2026-11-30T02:00:00Z',lastCheckNote:'expired',addedAt:'x'}],maxIdentities:5,rotationPausedUntil:null,manageable:true,pauseMinutes:360};
+ const waiting={state:'waiting-login',label:'等待扫码登录',message:'微信掉登录了',needsHuman:true,lastHeartbeatAt:'2026-12-01T03:00:00Z',lastSuccessAt:'2026-11-30T01:00:00Z',nextSlot:null,
+  wechat:{running:true,loggedIn:false},pendingUploads:0,loginScreen:{capturedAt:'2026-12-01T03:00:10Z',kind:'qr'},runs:[],commands:[],alertsConfigured:false};
+ let refuse=null;
+ const data={settings:async()=>({intervalHours:6}),collectors:async()=>[],
+  douyinAccounts:async viewer=>{seen.push(['accounts',viewer.role]);return accounts;},lvpaopao:async()=>waiting,lvpaopaoScreen:async()=>PNG,
+  douyinAccount:async(viewer,change,context)=>{seen.push(['account',change,context.origin]);if(refuse)throw new SourceError('invalid',refuse);
+   return change.action==='add'?{...accounts,added:{id:'dtk_9',expiresAt:'2026-12-31T04:00:00Z'}}:change.action==='remove'?{...accounts,removed:{id:change.id,dtk:change.id==='dtk_3'?'unconfirmed':'deleted'}}:accounts;},
+  lvpaopaoCommand:async(viewer,action,context)=>{seen.push(['command',action,context.origin]);return {id:'c-1'};}};
+ const app=await serve({data});
+ try{
+  const page=await (await app.get('own','/console/data?view=settings')).text();
+  assert.match(page,/<b>搜索小号<\/b>[^]*?<span>正常<\/span>/);assert.match(page,/暂停到 12\/01 14:30/,'a pause in Beijing time');
+  assert.match(page,/<span class="bad">登录过期<\/span>/);assert.match(page,/&lt;旧号&gt;/);assert.doesNotMatch(page,/<旧号>/);
+  assert.match(page,/<b>dtk_2<\/b><\/span>[^]*?暂停到/,'an account without a label shows its id, and a pause comes before its login');
+  assert.equal((page.match(/name="action" value="check"/g)??[]).length,3);assert.equal((page.match(/name="action" value="resume"/g)??[]).length,1,'only the paused one');
+  assert.match(page,/<input type="password" name="cookie"/);
+  assert.match(page,/<span>没登录<\/span>/);assert.match(page,/src="\/console\/data\/lvpaopao\/screen\?at=2026-12-01T03%3A00%3A10Z"/);assert.match(page,/assets\/lvpaopao\.js/);
+  assert.match(page,/action="\/console\/data\/lvpaopao\/login"/);
+  const screen=await app.get('own','/console/data/lvpaopao/screen?at=x');
+  assert.equal(screen.status,200);assert.equal(screen.headers.get('content-type'),'image/png');assert.equal(screen.headers.get('cache-control'),'no-store');
+  assert.deepEqual(Buffer.from(await screen.arrayBuffer()),PNG);
+  for(const path of ['/console/data/lvpaopao/screen','/console/data?view=settings'])assert.equal((await app.get('c',path)).status,403,path);
+  for(const [path,fields] of [['/console/data/douyin',{action:'add',cookie:COOKIE}],['/console/data/lvpaopao/login',{}]])assert.equal((await app.post('c',path,fields)).status,403,'members may not');
+  assert.equal(seen.filter(item=>item[0]!=='accounts').length,0);
+
+  const added=await app.post('own','/console/data/douyin',{action:'add',cookie:' '+COOKIE+' ',ua:'',label:'小号 2'});
+  assert.equal(added.status,303);assert.equal(added.headers.get('location'),'/console/data?view=settings&n=added&until=2026-12-31T04%3A00%3A00Z#douyin');
+  assert.deepEqual(seen.at(-1),['account',{action:'add',cookie:COOKIE,userAgent:undefined,label:'小号 2'},PUBLIC]);
+  assert.match(await (await app.get('own','/console/data?view=settings&n=added&until=2026-12-31T04%3A00%3A00Z')).text(),/已登记，登录到 12\/31 12:00 过期/);
+  const huge=await app.post('own','/console/data/douyin',{action:'add',cookie:'a='+'%;'.repeat(8000)});
+  assert.equal(huge.status,303,'a 16 KB cookie line fits the form even form-encoded');
+  for(const [fields,where] of [[{action:'check',id:'dtk_1'},'n=checking'],[{action:'resume',id:'dtk_2'},'n=resumed'],[{action:'resume'},'n=resumed'],[{action:'remove',id:'dtk_1'},'n=removed'],[{action:'remove',id:'dtk_3'},'n=unconfirmed'],[{action:'repair'},'n=repaired']]){
+   const answer=await app.post('own','/console/data/douyin',fields);
+   assert.equal(answer.headers.get('location'),`/console/data?view=settings&${where}#douyin`,JSON.stringify(fields));
+  }
+  assert.deepEqual(seen.filter(item=>item[0]==='account').slice(2).map(item=>item[1]),[{action:'check',id:'dtk_1'},{action:'resume',id:'dtk_2'},{action:'resume',id:undefined},{action:'remove',id:'dtk_1'},{action:'remove',id:'dtk_3'},{action:'repair',id:undefined}]);
+  assert.match(await (await app.get('own','/console/data?view=settings&n=unconfirmed')).text(),/DTK 没确认删掉/);
+  assert.equal((await app.post('own','/console/data/douyin',{action:'drop'})).status,400);
+  refuse=400;
+  const bad=await app.post('own','/console/data/douyin',{action:'add',cookie:COOKIE});
+  assert.equal(bad.headers.get('location'),'/console/data?view=settings&a=add&e=400#douyin');
+  assert.match(await (await app.get('own','/console/data?view=settings&a=add&e=400')).text(),/<p class="notice bad" role="status">cookie 不对，或这个号没登录抖音，没有登记<\/p>/);
+  refuse=null;
+  const login=await app.post('own','/console/data/lvpaopao/login',{});
+  assert.equal(login.headers.get('location'),'/console/data?view=settings&n=login#lvpaopao');assert.deepEqual(seen.at(-1),['command','start-login',PUBLIC]);
+  const logged=app.state.prepare("SELECT kind,subject,after FROM changes WHERE kind IN ('data-douyin','data-lvpaopao')").all();
+  assert.equal(logged.length,9);assert.ok(logged.every(row=>!JSON.stringify(row).includes('sessionid')),'the cookie is not in the change log');
+  assert.deepEqual({...logged[0]},{kind:'data-douyin',subject:'dtk_9',after:'{"action":"add","label":"小号 2"}'});
+
+  // A station that cannot read the accounts or has no 绿泡泡 collector leaves the rest of 设置.
+  data.douyinAccounts=async()=>{throw new SourceError('forbidden',403);};data.lvpaopao=async()=>null;
+  const apart=await (await app.get('own','/console/data?view=settings')).text();
+  assert.match(apart,/数据站没给出账号状态/);assert.match(apart,/数据站没有绿泡泡采集端/);assert.match(apart,/立刻采一次|采集间隔/);
+  data.douyinAccounts=async()=>({identities:[],maxIdentities:5,rotationPausedUntil:'2026-12-01T06:30:00Z',manageable:false,pauseMinutes:360,damaged:true});
+  const damaged=await (await app.get('own','/console/data?view=settings')).text();
+  assert.match(damaged,/账号记录坏了/);assert.match(damaged,/value="repair"/);assert.doesNotMatch(damaged,/name="cookie"/,'no registering while the record is damaged');
+  data.douyinAccounts=async()=>({identities:[],maxIdentities:5,rotationPausedUntil:'2026-12-01T06:30:00Z',manageable:false,pauseMinutes:360});
+  const rotation=await (await app.get('own','/console/data?view=settings')).text();
+  assert.match(rotation,/<b>DTK 自带<\/b>[^]*?暂停到 12\/01 14:30/);assert.match(rotation,/没配 DTK 管理凭据/);assert.doesNotMatch(rotation,/name="cookie"/);
+  data.lvpaopaoScreen=async()=>null;
+  assert.equal((await app.get('own','/console/data/lvpaopao/screen')).status,404);
+  const script=await app.get('own','/console/assets/lvpaopao.js');assert.equal(script.status,200);assert.match(await script.text(),/data-refresh/);
+ }finally{await app.close();}
+});
+
 test('a data station that does not answer turns the 数据榜 pages into one notice, and leaves every other page as it is',async()=>{
  const {SourceError}=await import('./sources.mjs');
  const down=async()=>{throw new SourceError('unreachable');};
- const data={boards:down,days:down,day:down,work:down,themes:down,hits:down,settings:down,collectors:down,saveSettings:down,collect:down};
+ const data={boards:down,days:down,day:down,work:down,themes:down,hits:down,settings:down,collectors:down,saveSettings:down,collect:down,douyinAccounts:down,lvpaopao:down,lvpaopaoScreen:down};
  const app=await serve({data});
  try{
   for(const path of ['/console/data','/console/data?view=reserve','/console/data?view=topics']){
@@ -958,6 +1031,7 @@ test('a data station that does not answer turns the 数据榜 pages into one not
   assert.equal((await app.get('c','/console/data?view=settings')).status,403,'administrators only, station or not');
   assert.equal((await app.post('own','/console/data/settings',{hours:'2'})).status,503);
   assert.equal((await app.post('c','/console/data/collect',{platform:'hongguo'})).status,403);
+  assert.equal((await app.get('own','/console/data/lvpaopao/screen')).status,503);
   assert.equal((await app.get('c','/console/usage/person')).status,200,'the rest of the console is unaffected');
   assert.equal((await app.get('c','/console/scripts')).status,200);
  }finally{await app.close();}

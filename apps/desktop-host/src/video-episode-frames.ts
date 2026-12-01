@@ -1,5 +1,11 @@
-/** Per-episode frame-observation status of one source-video folder, read from durable `video_inspect` reports. */
-import type { FileSystem, FsTarget } from '@deepseek-ai/dsh-fs'
+/**
+ * Per-episode frame-observation status of one source-video folder, read from durable `video_inspect` reports. A report
+ * belongs to the video it names, not to the Session that wrote it: reports are looked for in the owning Session's
+ * workspace and beside the drama (the source folder and its parent folders, where a sub-agent working in the drama
+ * folder keeps them), and match a video by its resolved file and current version.
+ */
+import { dirname, join } from 'node:path'
+import type { FileSystem, FsTarget, FsTargetKey } from '@deepseek-ai/dsh-fs'
 import { z } from 'zod'
 
 /** Deployment bounds for scanning a source folder and the workspace's observation reports. */
@@ -10,6 +16,8 @@ export interface VideoEpisodeFrameLimits {
   videoEpisodeMaxReports: number
   /** Largest observation report read in full. */
   videoEpisodeMaxReportBytes: number
+  /** Parent folders above the source folder whose `.muse/video-observations` reports are read too. */
+  videoEpisodeReportAncestors: number
 }
 
 /**
@@ -84,30 +92,62 @@ async function videosIn(fs: VideoEpisodeFs, root: FsTarget, limits: VideoEpisode
   return videos
 }
 
-async function reportsFor(fs: VideoEpisodeFs, cwd: string, paths: ReadonlySet<string>, limits: VideoEpisodeFrameLimits,
-  signal: AbortSignal): Promise<Map<string, Report[]>> {
-  const result = new Map<string, Report[]>()
-  const folder = await fs.resolve('.muse/video-observations', { cwd, signal })
-  if ((await fs.stat(folder, signal))?.type !== 'directory') return result
-  const entries = (await fs.listDir(folder, signal)).filter(entry => entry.type === 'file' && entry.name.endsWith('.json'))
-  if (entries.length > limits.videoEpisodeMaxReports) {
-    throw failure('VIDEO_EPISODE_REPORT_LIMIT', `看帧报告超过 ${limits.videoEpisodeMaxReports} 份；请调高 videoEpisodeMaxReports 或归档旧报告。`)
+/**
+ * The folders whose `.muse/video-observations` reports may name this drama's videos, each once: the Session workspace,
+ * then the source folder and up to `videoEpisodeReportAncestors` folders above it.
+ * @returns Each folder that owns a `.muse` directory, with its report folder.
+ */
+async function reportFolders(fs: VideoEpisodeFs, cwd: string, root: FsTarget, limits: VideoEpisodeFrameLimits,
+  signal: AbortSignal): Promise<{ owner: string; folder: FsTarget }[]> {
+  const owners = [cwd]
+  for (let at = root.displayPath, level = 0; level <= limits.videoEpisodeReportAncestors; level += 1) {
+    owners.push(at)
+    const up = dirname(at)
+    if (up === at) break
+    at = up
   }
-  for (const entry of entries) {
-    signal.throwIfAborted()
-    const size = entry.size ?? (await fs.stat(entry.target, signal))?.size
-    if (size === undefined || size > limits.videoEpisodeMaxReportBytes) continue
-    const head = new TextDecoder().decode(await fs.readByteRange(entry.target, { offset: 0, length: Math.min(size, HEAD_BYTES) }, signal))
-    const literal = /"path"\s*:\s*("(?:[^"\\]|\\.)*")/u.exec(head)?.[1]
-    if (literal === undefined) continue
-    let path: unknown
-    try { path = JSON.parse(literal) } catch (error) { if (error instanceof SyntaxError) continue; throw error }
-    if (typeof path !== 'string' || !paths.has(path)) continue
-    let parsed: unknown
-    const text = await fs.readText(entry.target, signal)
-    try { parsed = JSON.parse(text) } catch (error) { if (error instanceof SyntaxError) continue; throw error }
-    const report = reportSchema.safeParse(parsed)
-    if (report.success) result.set(report.data.path, [...result.get(report.data.path) ?? [], report.data])
+  const seen = new Set<FsTargetKey>()
+  const found: { owner: string; folder: FsTarget }[] = []
+  for (const owner of owners) {
+    const folder = await fs.resolve(join(owner, '.muse', 'video-observations'), { cwd, signal })
+    if (seen.has(folder.targetKey)) continue
+    seen.add(folder.targetKey)
+    if ((await fs.stat(folder, signal))?.type === 'directory') found.push({ owner: (await fs.resolve(owner, { cwd, signal })).displayPath, folder })
+  }
+  return found
+}
+
+/**
+ * Reports naming the wanted videos, by video identity. A report's path is resolved against the folder that owns its
+ * `.muse` directory, which is the workspace of the Session that wrote it, so a relative or absolute path written from
+ * any workspace names the same file.
+ */
+async function reportsFor(fs: VideoEpisodeFs, cwd: string, root: FsTarget, wanted: ReadonlySet<FsTargetKey>,
+  limits: VideoEpisodeFrameLimits, signal: AbortSignal): Promise<Map<FsTargetKey, Report[]>> {
+  const result = new Map<FsTargetKey, Report[]>()
+  for (const { owner, folder } of await reportFolders(fs, cwd, root, limits, signal)) {
+    const entries = (await fs.listDir(folder, signal)).filter(entry => entry.type === 'file' && entry.name.endsWith('.json'))
+    if (entries.length > limits.videoEpisodeMaxReports) {
+      throw failure('VIDEO_EPISODE_REPORT_LIMIT', `${folder.displayPath} 里的看帧报告超过 ${limits.videoEpisodeMaxReports} 份；请调高 videoEpisodeMaxReports 或归档旧报告。`)
+    }
+    for (const entry of entries) {
+      signal.throwIfAborted()
+      const size = entry.size ?? (await fs.stat(entry.target, signal))?.size
+      if (size === undefined || size > limits.videoEpisodeMaxReportBytes) continue
+      const head = new TextDecoder().decode(await fs.readByteRange(entry.target, { offset: 0, length: Math.min(size, HEAD_BYTES) }, signal))
+      const literal = /"path"\s*:\s*("(?:[^"\\]|\\.)*")/u.exec(head)?.[1]
+      if (literal === undefined) continue
+      let path: unknown
+      try { path = JSON.parse(literal) } catch (error) { if (error instanceof SyntaxError) continue; throw error }
+      if (typeof path !== 'string' || path === '') continue
+      const video = (await fs.resolve(path, { cwd: owner, signal })).targetKey
+      if (!wanted.has(video)) continue
+      let parsed: unknown
+      const text = await fs.readText(entry.target, signal)
+      try { parsed = JSON.parse(text) } catch (error) { if (error instanceof SyntaxError) continue; throw error }
+      const report = reportSchema.safeParse(parsed)
+      if (report.success) result.set(video, [...result.get(video) ?? [], report.data])
+    }
   }
   return result
 }
@@ -149,10 +189,11 @@ async function sourceFolder(fs: VideoEpisodeFs, cwd: string, videoDir: string, s
 /**
  * Report, per requested episode, whether every detected frame of its source video was shown to the model and recorded.
  * @param fs - Host filesystem service of the owning Session.
- * @param cwd - Session workspace; reports are read from its `.muse/video-observations` folder.
+ * @param cwd - Session workspace; reports are read from its `.muse/video-observations` folder and from the same folder
+ * beside the drama (the source folder and its parents), whichever Session wrote them.
  * @param videoDir - Folder holding this drama's source videos, numbered by episode in their file names.
  * @param episodes - Episode numbers present in the delivered manuscript.
- * @param limits - Folder and report scan bounds; exceeding one fails instead of truncating.
+ * @param limits - Folder, report and parent-folder scan bounds; exceeding a count fails instead of truncating.
  * @param signal - Caller cancellation.
  * @returns Folder identity, numbered-video count and one state per requested episode.
  */
@@ -160,8 +201,11 @@ export async function videoEpisodeFrames(fs: VideoEpisodeFs, cwd: string, videoD
   limits: VideoEpisodeFrameLimits, signal: AbortSignal): Promise<VideoEpisodeFrames> {
   const root = await sourceFolder(fs, cwd, videoDir, signal)
   const videos = await videosIn(fs, root, limits, signal)
-  const wanted = new Set(episodes.flatMap(episode => videos.get(episode)?.length === 1 ? [videos.get(episode)?.[0]?.displayPath ?? ''] : []))
-  const reports = await reportsFor(fs, cwd, wanted, limits, signal)
+  const wanted = new Set(episodes.flatMap((episode) => {
+    const only = videos.get(episode)
+    return only?.length === 1 && only[0] !== undefined ? [only[0].targetKey] : []
+  }))
+  const reports = await reportsFor(fs, cwd, root, wanted, limits, signal)
   const statuses: EpisodeFrameStatus[] = []
   for (const episode of episodes) {
     const matches = videos.get(episode) ?? []
@@ -171,7 +215,7 @@ export async function videoEpisodeFrames(fs: VideoEpisodeFs, cwd: string, videoD
       continue
     }
     const version = (await fs.stat(video, signal))?.version
-    const all = reports.get(video.displayPath) ?? []
+    const all = reports.get(video.targetKey) ?? []
     const current = all.filter(report => report.source_version === version)
     const best = current.toSorted((a, b) => Number(b.scan_complete) - Number(a.scan_complete) || observed(b) - observed(a))[0]
     if (best === undefined) {

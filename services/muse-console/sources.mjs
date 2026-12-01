@@ -33,8 +33,9 @@ const sha=value=>createHash('sha256').update(String(value)).digest('hex');
  * @returns {(method:string,path:string,init?:{cookie?:string,body?:object,headers?:Record<string,string>,accept?:number[]})=>Promise<unknown>} Resolves the parsed body of a 200 answer (or of a status in `accept`), otherwise throws `SourceError`.
  */
 export function jsonCaller({origin,fetch:request,timeoutMs,headers:fixed={}}){
- return async(method,path,{cookie,body,headers={},accept=[200]}={})=>{
-  const init={method,headers:{accept:'application/json',...fixed,...headers,...cookie?{cookie}:{}},signal:AbortSignal.timeout(timeoutMs),redirect:'manual'};
+ // `wait` overrides the timeout for one slow call; `bytes` returns the answer's bytes instead of parsing JSON.
+ return async(method,path,{cookie,body,headers={},accept=[200],wait=timeoutMs,bytes=false}={})=>{
+  const init={method,headers:{accept:bytes?'*/*':'application/json',...fixed,...headers,...cookie?{cookie}:{}},signal:AbortSignal.timeout(wait),redirect:'manual'};
   if(body!==undefined){init.body=JSON.stringify(body);init.headers['content-type']='application/json';}
   let response;
   try{response=await request(origin+path,init);}
@@ -45,7 +46,7 @@ export function jsonCaller({origin,fetch:request,timeoutMs,headers:fixed={}}){
    try{const text=await response.text();const code=text.length<=2048?JSON.parse(text)?.code:null;detail=typeof code==='string'&&/^[a-z_]{1,40}$/.test(code)?code:null;}catch{/* not a JSON error answer: the status says enough */}
    throw new SourceError(reasonOf(response.status),response.status,detail);
   }
-  try{return await response.json();}
+  try{return bytes?Buffer.from(await response.arrayBuffer()):await response.json();}
   catch{throw new SourceError('bad_response',200);}
  };
 }
@@ -146,8 +147,8 @@ export function socketFetch(socketPath,{maxBytes=32*1024*1024}={}){
   const target=new URL(url);
   const sent=http.request({socketPath,path:target.pathname+target.search,method,headers:{...headers,host:'localhost'},signal},response=>{
    const chunks=[];let size=0,settled=false;
-   const answer=over=>{if(settled)return;settled=true;const text=over?null:Buffer.concat(chunks).toString('utf8');
-    resolve({status:response.statusCode??0,text:async()=>{if(text===null)throw Error('answer_too_large');return text;},json:async()=>{if(text===null)throw Error('answer_too_large');return JSON.parse(text);}});};
+   const answer=over=>{if(settled)return;settled=true;const all=over?null:Buffer.concat(chunks),whole=()=>{if(all===null)throw Error('answer_too_large');return all;};
+    resolve({status:response.statusCode??0,text:async()=>whole().toString('utf8'),json:async()=>JSON.parse(whole().toString('utf8')),arrayBuffer:async()=>whole()});};
    response.on('data',chunk=>{size+=chunk.length;if(size>maxBytes){answer(true);sent.destroy();return;}chunks.push(chunk);});
    response.on('end',()=>answer(false));
    response.on('error',error=>{if(!settled)reject(error);});
@@ -178,7 +179,7 @@ export const dataViewer=ctx=>({session:ctx.viewer.session,account:ctx.me.id,name
  * request was refused, goes to the station. Refusals and errors are never cached. A station that does not answer
  * (stopped, restarting) gives `SourceError` `unreachable` or `timeout`.
  * @param {{origin?:string,socketPath?:string|null,cookieName:string,fetch?:Function,timeoutMs?:number,ttlMs?:number,now?:()=>number,headers?:Record<string,string>}} options Station origin or socket, cookie name, test seams and optional fixed headers.
- * @returns {{socket:boolean,health:()=>Promise<object>,boards:Function,days:Function,day:Function,work:Function,douyinLatest:Function,douyinDaily:Function,themes:Function,hits:Function,collectors:Function,settings:Function,saveSettings:Function,collect:Function}} Data source. Each read and write takes the viewer (`dataViewer(ctx)`) first; the methods below document the rest.
+ * @returns {{socket:boolean,health:()=>Promise<object>,boards:Function,days:Function,day:Function,work:Function,douyinLatest:Function,douyinDaily:Function,themes:Function,hits:Function,collectors:Function,settings:Function,saveSettings:Function,collect:Function,douyinAccounts:Function,douyinAccount:Function,lvpaopao:Function,lvpaopaoScreen:Function,lvpaopaoCommand:Function}} Data source. Each read and write takes the viewer (`dataViewer(ctx)`) first; the methods below document the rest.
  */
 export function createDataSource({origin,socketPath=null,cookieName,fetch:request,timeoutMs=15_000,ttlMs=600_000,now=Date.now,headers}){
  const socket=!!socketPath;
@@ -341,6 +342,74 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
   async collect(viewer,platform,{origin:publicOrigin}){
    if(!PLATFORMS.includes(platform)||typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');
    return call('POST','/api/collectors/'+platform+'/run',{body:{},headers:writeHeaders(viewer,publicOrigin),accept:[200,202]});
+  },
+  /**
+   * The Douyin accounts the station searches with (administrators only): each account's label, pause and last login
+   * check. The station keeps no cookie, so none is ever in this answer.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @returns {Promise<{identities:object[],maxIdentities:number,rotationPausedUntil:string|null,manageable:boolean,pauseMinutes:number,damaged?:true}>} The station's `DouyinIdentityList`.
+   */
+  async douyinAccounts(viewer){
+   const body=await call('GET','/api/admin/douyin-identity',{headers:who(viewer)});
+   if(!record(body)||!Array.isArray(body.identities))throw new SourceError('bad_response',200);
+   return {...body,identities:body.identities.filter(item=>record(item)&&typeof item.id==='string')};
+  },
+  /**
+   * Change the Douyin accounts (administrators only). `add` passes the pasted cookie to the station once; it is not kept,
+   * returned or logged here. `check` waits for DTK's login check (up to 90 seconds at the station).
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @param {{action:'add'|'check'|'resume'|'remove'|'repair',id?:string,cookie?:string,userAgent?:string,label?:string}} change The action; `id` for check and remove (resume without one also lifts DTK's own rotation pause); cookie, optional user-agent and label for add.
+   * @param {{origin:string}} context The site's public origin, sent as `Origin` in origin mode (the socket needs none).
+   * @returns {Promise<object>} The station's new account list, with `added`, `removed` or `repaired` as it says.
+   */
+  async douyinAccount(viewer,{action,id,cookie,userAgent,label},{origin:publicOrigin}){
+   const idOK=typeof id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(id),text=(value,max)=>value===undefined||typeof value==='string'&&value.length<=max;
+   if(typeof publicOrigin!=='string'||!publicOrigin||!['add','check','resume','remove','repair'].includes(action)
+    ||(action==='check'||action==='remove')&&!idOK||action==='resume'&&id!==undefined&&!idOK
+    ||action==='add'&&(typeof cookie!=='string'||!cookie.trim()||!text(cookie,16_384)||!text(userAgent,1_024)||!text(label,100)))throw new SourceError('invalid');
+   const headers=writeHeaders(viewer,publicOrigin);
+   if(action==='add')return call('POST','/api/admin/douyin-identity',{body:{cookie,...userAgent?{userAgent}:{},...label?{label}:{}},headers,accept:[201],wait:120_000});
+   if(action==='check')return call('POST','/api/admin/douyin-identity/check',{body:{id},headers,wait:120_000});
+   if(action==='resume')return call('POST','/api/admin/douyin-identity/resume',{body:id===undefined?{}:{id},headers});
+   if(action==='remove')return call('DELETE','/api/admin/douyin-identity/'+encodeURIComponent(id),{headers,wait:60_000});
+   return call('POST','/api/admin/douyin-identity/reset',{body:{},headers});
+  },
+  /**
+   * The 绿泡泡 collector on the Mac (administrators only): its state, last heartbeat and success, WeChat's login, the
+   * login window screenshot it last uploaded and the commands still waiting for it.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @returns {Promise<object|null>} The station's `LvpaopaoAdminStatus`, or null when the station has no 绿泡泡 collector (404).
+   */
+  async lvpaopao(viewer){
+   let body;
+   try{body=await call('GET','/api/admin/lvpaopao',{headers:who(viewer)});}
+   catch(error){if(error.code==='not_found')return null;throw error;}
+   if(!record(body)||typeof body.state!=='string')throw new SourceError('bad_response',200);
+   return body;
+  },
+  /**
+   * The login window screenshot the 绿泡泡 collector last uploaded (administrators only).
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @returns {Promise<Buffer|null>} PNG bytes, or null when there is none now.
+   */
+  async lvpaopaoScreen(viewer){
+   try{
+    const png=await call('GET','/api/admin/lvpaopao/login-screen',{headers:who(viewer),bytes:true});
+    // Only a PNG is passed on to the page, whatever else answered.
+    return png.subarray(0,8).equals(Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]))?png:null;
+   }catch(error){if(error.code==='not_found')return null;throw error;}
+  },
+  /**
+   * Ask the 绿泡泡 collector to open WeChat's login window (administrators only); it takes the command at its next
+   * heartbeat and then uploads the screenshot.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @param {'start-login'|'collect-now'} action The command.
+   * @param {{origin:string}} context The site's public origin, sent as `Origin` in origin mode (the socket needs none).
+   * @returns {Promise<object>} The queued command.
+   */
+  async lvpaopaoCommand(viewer,action,{origin:publicOrigin}){
+   if(!['start-login','collect-now'].includes(action)||typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');
+   return call('POST','/api/admin/lvpaopao/commands',{body:{action},headers:writeHeaders(viewer,publicOrigin),accept:[200,202]});
   },
   /**
    * Attach the right Douyin topic to one reserve drama when search found none or the wrong one; the station reads its

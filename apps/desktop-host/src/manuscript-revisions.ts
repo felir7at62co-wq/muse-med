@@ -127,6 +127,8 @@ export interface Config {
   videoEpisodeMaxReports: number
   /** Largest frame-observation report read in full. */
   videoEpisodeMaxReportBytes: number
+  /** Parent folders above a declared source-video folder whose `.muse/video-observations` reports also count. */
+  videoEpisodeReportAncestors: number
   /** Spoken Chinese characters per second that `episode_check` uses for each episode's dialogue time. */
   episodeSpeechCharsPerSecond: number
   /** Length of the Chinese-character runs `episode_check` compares between a candidate and its source. */
@@ -186,6 +188,7 @@ export const Config: Schema<Partial<Config>, Config> = Schema.object({
   videoEpisodeMaxFiles: Schema.number().step(1).min(1).default(4000),
   videoEpisodeMaxReports: Schema.number().step(1).min(1).default(5000),
   videoEpisodeMaxReportBytes: Schema.number().step(1).min(1).default(16 * 1024 * 1024),
+  videoEpisodeReportAncestors: Schema.number().step(1).min(0).max(8).default(3),
   episodeSpeechCharsPerSecond: Schema.number().min(1).max(20).default(7),
   overlapShingleChars: Schema.number().step(1).min(2).max(32).default(8),
   overlapMinLineChars: Schema.number().step(1).min(1).default(6),

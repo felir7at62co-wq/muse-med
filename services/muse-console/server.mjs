@@ -23,7 +23,7 @@ import {recordsCsv,jobsCsv} from './answers.mjs';
 import {openState,formSecret,recordChange,transaction} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {scopeOf,manages,canSee,setLeadDepartment,sharesDepartment} from './access.mjs';
-import {formToken,readForm,MAX_EDIT_FORM_BYTES,MAX_FEEDBACK_FORM_BYTES} from './forms.mjs';
+import {formToken,readForm,MAX_FORM_BYTES,MAX_EDIT_FORM_BYTES,MAX_FEEDBACK_FORM_BYTES} from './forms.mjs';
 import {quotaSchema,setQuota,setDepartmentQuota,setGroupQuota,groupQuotas,quotasOf} from './quota.mjs';
 import {currentPeople,writeViewers,quotaTick,fileAge,syncFolders,monthQuotas} from './cycle.mjs';
 import {usageData,personData,recordsData,quotaData,callsData,routeHealth,quotaStatus} from './pagedata.mjs';
@@ -33,7 +33,7 @@ import {serverBody,SERVER_CSS} from './pages/server.mjs';
 import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource,dataViewer} from './sources.mjs';
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
 import {composeFeedback,fromMuse,museSelfCheck,teamReflection,maskedNote,FEEDBACK_REFUSALS} from './feedback-intake.mjs';
-import {dataBoardBody,reserveBody,dataSettingsBody,topicsBody,stationDownBody} from './pages/data.mjs';
+import {dataBoardBody,reserveBody,dataSettingsBody,settingsNotice,topicsBody,stationDownBody} from './pages/data.mjs';
 import {accountsBody} from './pages/accounts.mjs';
 import {peopleSchema,overridesOf,withManagers,peopleLog} from './people.mjs';
 import {createAlerts,alertBanner,ALERT_CSS} from './alerts.mjs';
@@ -74,7 +74,7 @@ const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS+FILTER_CSS+RELE
 const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
 // The script page's reader: the episode list follows the text (no other page needs a script).
 const READER_EPISODES=400,READER_CHARS=3_000_000;
-const READER=readFileSync(new URL('./assets/reader.js',import.meta.url)),COMPOSER=readFileSync(new URL('./assets/feedback.js',import.meta.url)),FOLDS=readFileSync(new URL('./assets/accounts.js',import.meta.url));
+const READER=readFileSync(new URL('./assets/reader.js',import.meta.url)),COMPOSER=readFileSync(new URL('./assets/feedback.js',import.meta.url)),LVPAOPAO=readFileSync(new URL('./assets/lvpaopao.js',import.meta.url)),FOLDS=readFileSync(new URL('./assets/accounts.js',import.meta.url));
 // Live updates (live.mjs): the page script, addressed by its content hash so a release never runs an old copy.
 const LIVE=readFileSync(new URL('./assets/live.js',import.meta.url)),LIVE_VERSION=createHash('sha256').update(LIVE).digest('hex').slice(0,10);
 const FEISHU_REFRESH=readFileSync(new URL('./feishu-task-refresh.mjs',import.meta.url));
@@ -798,6 +798,45 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   }
  }
 
+ /**
+  * 数据榜 · 设置 forms that act on the station for an administrator: the Douyin accounts (register, check, resume,
+  * remove, repair) and 「发起登录」 for the 绿泡泡 collector. The pasted cookie goes to the station once and is not kept,
+  * logged or shown here; the change log records the action and the account, never the cookie. A login check can take
+  * the station up to 90 seconds, so it runs after the redirect and the page shows its result on the next read.
+  * @param {import('node:http').IncomingMessage} req Request.
+  * @param {import('node:http').ServerResponse} res Response.
+  * @param {object} ctx Request context.
+  * @param {string} path `/data/douyin` or `/data/lvpaopao/login`.
+  * @returns {Promise<void>} Redirects back to 设置 with a notice.
+  */
+ async function stationAdminPost(req,res,ctx,path){
+  if(!manages(ctx.scope))throw status('administrator_required',403);
+  // A cookie line is up to 16 KB and grows when form-encoded.
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin,max:4*MAX_FORM_BYTES});
+  const viewer=dataViewer(ctx),origin={origin:config.publicOrigin},back=(query,anchor)=>redirect(res,base+'/data?'+new URLSearchParams({view:'settings',...query})+'#'+anchor);
+  if(path==='/data/lvpaopao/login'){
+   try{await sources.data.lvpaopaoCommand(viewer,'start-login',origin);}
+   catch(error){if(error?.name!=='SourceError')throw error;back({a:'login',e:error.code},'lvpaopao');return;}
+   recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'data-lvpaopao',subject:'start-login'});
+   back({n:'login'},'lvpaopao');return;
+  }
+  const action=String(form.get('action')??''),id=form.get('id')||undefined;
+  if(!['add','check','resume','remove','repair'].includes(action))throw status('invalid_action',400);
+  if(action==='check'){
+   sources.data.douyinAccount(viewer,{action,id},origin).catch(error=>console.error(JSON.stringify({level:'warn',code:'douyin_check_failed',reason:String(error?.code??'').slice(0,40)})));
+   recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'data-douyin',subject:id??null,after:{action}});
+   back({n:'checking'},'douyin');return;
+  }
+  let answer;
+  try{
+   answer=await sources.data.douyinAccount(viewer,action==='add'?{action,cookie:String(form.get('cookie')??'').trim(),userAgent:String(form.get('ua')??'').trim()||undefined,label:String(form.get('label')??'').trim()||undefined}:{action,id},origin);
+  }catch(error){if(error?.name!=='SourceError')throw error;back({a:action,e:String(error.status||error.code)},'douyin');return;}
+  const subject=action==='add'?answer?.added?.id??null:id??null;
+  recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'data-douyin',subject,after:{action,...action==='add'&&form.get('label')?{label:String(form.get('label')).trim().slice(0,100)}:{}}});
+  if(action==='add')back({n:'added',...typeof answer?.added?.expiresAt==='string'?{until:answer.added.expiresAt}:{}},'douyin');
+  else back({n:action==='remove'&&answer?.removed?.dtk!=='deleted'?'unconfirmed':{resume:'resumed',remove:'removed',repair:'repaired'}[action]},'douyin');
+ }
+
  async function handlePost(req,res,ctx,path){
   if(path.startsWith('/tasks/')){await tasksPost(req,res,ctx,path);return;}
   const claimPath=/^\/scripts\/(\d{1,9})\/(claim|release|assign|archive|restore)$/.exec(path);
@@ -848,6 +887,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(path==='/quota/members'){await membersPost(req,res,ctx);return;}
   if(path==='/feedback/new'&&sources.feedback){await feedbackNew(req,res,ctx);return;}
   if(path==='/admin/people'||path==='/admin/people/undo'){await accountsPost(req,res,ctx,path);return;}
+  if((path==='/data/douyin'||path==='/data/lvpaopao/login')&&sources.data){await stationAdminPost(req,res,ctx,path);return;}
   // Everyone keeps their own connector tokens; every other form is for the owner and full administrators.
   const own=sources.connectors&&(path==='/connectors/token'||path==='/connectors/delete');
   if(!own&&!manages(ctx.scope))throw status('administrator_required',403);
@@ -908,6 +948,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/assets/muse-logo.png'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'image/png','cache-control':'public, max-age=86400'});res.end(LOGO);return;}
    if(url.pathname===base+'/assets/reader.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(READER);return;}
    if(url.pathname===base+'/assets/feedback.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(COMPOSER);return;}
+   if(url.pathname===base+'/assets/lvpaopao.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(LVPAOPAO);return;}
    if(url.pathname===base+'/assets/accounts.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(FOLDS);return;}
    if(url.pathname===base+'/assets/live.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===LIVE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(LIVE);return;}
    if(feishuSchedule&&url.pathname===base+'/assets/feishu-task-refresh.mjs'&&req.method==='GET'){send(res,200,FEISHU_REFRESH,'text/javascript; charset=utf-8');return;}
@@ -1064,6 +1105,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(params.has('part')){answerParts(res,ctx,url,()=>body);return;}
     page(res,ctx,{active:'feedback',title:'意见箱',body});return;
    }
+   if(path==='/data/lvpaopao/screen'&&sources.data)try{
+    // WeChat's login window on the collector Mac, passed through from the station for the administrator who scans it.
+    if(!manages(ctx.scope))throw status('administrator_required',403);
+    const png=await sources.data.lvpaopaoScreen(dataViewer(ctx));
+    if(!png)throw status('not_found',404);
+    res.writeHead(200,{...HEADERS,'content-type':'image/png','cache-control':'no-store','content-length':png.length});res.end(png);return;
+   }catch(error){if(!stationDown(res,ctx,error))throw error;return;}
    if(path==='/data'&&sources.data)try{
     const view=params.get('view'),admin=manages(ctx.scope);
     if(view==='reserve'){
@@ -1087,8 +1135,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     }
     if(view==='settings'){
      if(!admin)throw status('administrator_required',403);
-     const [settings,collectors]=await Promise.all([sources.data.settings(dataViewer(ctx)),sources.data.collectors(dataViewer(ctx))]);
-     page(res,ctx,{active:'data',title:'数据榜设置',body:dataSettingsBody({base,csrf,settings,collectors,notice:params.get('done')==='1'?'已保存':params.get('done')==='2'?'已开始采集，过一会儿刷新':null})});return;
+     // The accounts and the 绿泡泡 collector are read on their own: one the station cannot answer leaves the rest of the page.
+     const apart=read=>read.catch(error=>{if(error?.name!=='SourceError'||['unreachable','timeout'].includes(error.code))throw error;return {error:error.code};});
+     const [settings,collectors,douyin,lvpaopao]=await Promise.all([sources.data.settings(dataViewer(ctx)),sources.data.collectors(dataViewer(ctx)),
+      apart(sources.data.douyinAccounts(dataViewer(ctx))),apart(sources.data.lvpaopao(dataViewer(ctx)))]);
+     const said=settingsNotice(params);
+     page(res,ctx,{active:'data',title:'数据榜设置',body:dataSettingsBody({base,csrf,settings,collectors,douyin,lvpaopao,notice:said?.text??null,bad:!!said?.bad})});return;
     }
     page(res,ctx,{active:'data',title:'数据榜',body:dataBoardBody({base,admin,...await dataBoardPage(ctx,params)})});return;
    }catch(error){if(!stationDown(res,ctx,error))throw error;return;}

@@ -1,6 +1,6 @@
 /** A prepared complete-review scan answers `scan` with the frames a live scan finds, without decoding in the call. */
-import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile } from 'node:fs/promises'
+import { isAbsolute, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as Media from '../src/media.ts'
 import { scanPreparingNotice } from '../src/review.ts'
@@ -39,7 +39,9 @@ async function scan(h: PrepFixture, file: string): Promise<Record<string, unknow
   expect(result.isError, JSON.stringify(result.content)).toBe(false)
   const text = typeof result.value === 'string' ? result.value : JSON.stringify(result.value)
   const { review_id: id } = JSON.parse(text) as { review_id: string }
-  return JSON.parse(text.replaceAll(id, '<review>')) as Record<string, unknown>
+  // A rescan's map to the frames it replaced names the earlier review; the frame map test below reads it.
+  const { frame_map: _map, ...rest } = JSON.parse(text.replaceAll(id, '<review>')) as Record<string, unknown>
+  return rest
 }
 
 it.each(['red-blue', 'eleven-seconds', 'rational-time-base'] as const)(
@@ -110,3 +112,26 @@ it('words the waiting time in seconds below a minute and a half, otherwise in mi
   expect(scanPreparingNotice(45)).toContain('约 45 秒')
   expect(scanPreparingNotice(180)).toContain('约 3 分钟')
 })
+
+it('a rescan maps every earlier frame number to the new frame at the same source time and archives the map', async () => {
+  interface Pair { from: string; to: string; from_seconds: number; to_seconds: number }
+  interface ScanResult { review_id: string; total: number; frame_map?: { file: string } }
+  const h = await setup(REVIEW)
+  const file = await clip(h, 'eleven-seconds')
+  await h.load({})
+  const read = (value: unknown) => JSON.parse(typeof value === 'string' ? value : JSON.stringify(value)) as ScanResult
+  const before = read((await h.call('video_inspect', { method: 'scan', file_path: file })).value)
+  expect(before).not.toHaveProperty('frame_map')
+  const after = read((await h.call('video_inspect', { method: 'scan', file_path: file, fresh_scan: true })).value)
+  expect(after.review_id).not.toBe(before.review_id)
+  expect(after.frame_map).toMatchObject({ from_review_id: before.review_id, source_changed: false, changed: [],
+    unchanged: before.total, unmatched: [] })
+  const archive = after.frame_map?.file ?? ''
+  expect(archive).toContain(`frame-maps/${after.review_id}.json`)
+  const archivePath = isAbsolute(archive) ? archive : join(h.root, archive)
+  const archived = JSON.parse(await readFile(archivePath, 'utf8')) as { to_review_id: string; pairs: Pair[] }
+  expect(archived.to_review_id).toBe(after.review_id)
+  expect(archived.pairs).toHaveLength(before.total)
+  // The earlier batch carries the decoded time of each shown frame and the rescan the planned time, within the tolerance.
+  expect(archived.pairs.filter(pair => pair.from !== pair.to || Math.abs(pair.from_seconds - pair.to_seconds) > 0.5)).toEqual([])
+}, 120_000)
