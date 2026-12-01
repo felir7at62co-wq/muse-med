@@ -10,8 +10,12 @@
  * except one: on the owner's account, a schedule whose record says the person made it themselves in Muse goes ahead
  * unasked, because nobody is watching to answer. A schedule a Bot or a chat app made or changed, or one nothing recorded
  * the maker of, asks the card, so where nobody answers nothing changes. A change the console itself lists without a card
- * (`confirm: "none"`) goes ahead for every turn that may change at all. Someone else using this Muse, a group's turn and a
- * subagent's session change nothing and read only the selection data the editor Bots choose from (`SELECTION_READS`).
+ * (`confirm: "none"`) goes ahead for every turn that may change at all. In this account's own Bot room (`room`: only its
+ * Bots are members, no chat app writes in, and the turn was called by lines the owner typed in Muse or by the Bots alone)
+ * a change that spends no money goes ahead under the account's role without a card, and one only the person may approve
+ * is refused with a pointer to the Bot's own chat, because a group cannot show a card (owner decision 2026-11-30).
+ * Someone else using this Muse, any other group's turn and a subagent's session change nothing and read only the
+ * selection data the editor Bots choose from (`SELECTION_READS`).
  *
  * A change is prepared by the console first, then confirmed on the card in the person's own chat, then performed with the
  * token preparation returned. The card is the spending rule's card, which is asked in every permission mode and refused
@@ -39,9 +43,10 @@ const RECORDS_MAX_NAMES = 50
 
 /**
  * Who a turn belongs to: the person's own typing (`owner`), a schedule they made themselves in Muse (`own-schedule`), any
- * other schedule of this account (`account`), a chat app (`chat`), or someone else (`elsewhere`).
+ * other schedule of this account (`account`), this account's own Bot room (`room`), a chat app (`chat`), or someone else
+ * (`elsewhere`).
  */
-export type ConsoleAsker = 'owner' | 'own-schedule' | 'account' | 'chat' | 'elsewhere'
+export type ConsoleAsker = 'owner' | 'own-schedule' | 'account' | 'room' | 'chat' | 'elsewhere'
 
 /**
  * Read-only selection data the editor Bots choose topics from: the candidate list, the data boards, the reserve and the
@@ -158,8 +163,9 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       + 'do 填 "abilities" 先列出这个账号能做的一切：剧本库、任务表、项目和资产、用量和记录、额度、意见箱、连接器、数据榜、我的电脑、服务器状态；做不了的写明原因。'
       + '其它 do 填清单里的一个能力名，args 填它要的参数。它只读，不改任何东西；要改东西用 muse_console_change。'
       + '金额一律是分，100 分 = 1 元。'
-      + '聊天软件里发来的也能看，看到的仍只是这个账号本来就能看的，不能外传给别处；借这台 Muse 的别人、群组里的、子代理开的会话什么都拿不到。'
-      + '注意：一轮里只要有一条别人借这台 Muse 发的、或群组里别人发的消息，整轮就不给，读取也一样；数据站的通知不挡读，只让这一轮只看不改。'
+      + '这个账号自己的 Bot 群聊和聊天软件里发来的也能看，看到的仍只是这个账号本来就能看的，不能外传给别处；'
+      + '借这台 Muse 的别人、别的群、子代理开的会话什么都拿不到。'
+      + '注意：一轮里只要有一条别人借这台 Muse 发的、或别的群里别人发的消息，整轮就不给，读取也一样；数据站的通知不挡读，只让这一轮只看不改。'
       + '例外：选题用的只读数据（tasks.candidates 候选单、data.boards 数据榜、data.reserve 储备、data.douyin 抖音逐日）在别的 Bot 转来的一轮里也能读。',
     parameters: {
       do: { type: 'string', required: true, description: 'abilities，或者能力清单里的一个名字，如 feedback.list、tasks.list、scripts.read。' },
@@ -198,7 +204,9 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       + '能改的一律看 abilities 里 kind 是 change 的那些，那里列的就是现在真做得到的；清单里没有的名字会被拒。'
       + '定时任务：主人账号里本人在 Muse 里亲手建的那种没人看着，照预演直接做，回包写明做了什么；'
       + 'Bot、聊天软件建的或改过的、不知道谁建的，一律走卡，没人点就等于没改；要本人点审批卡的那种（额度大额）定时任务里都不做。'
-      + 'Bot 发起的、聊天软件里发起的、群组里的、借这台 Muse 的别人：一律不改，回一句要本人在 Muse 里说。',
+      + '这个账号自己的 Bot 群聊（成员全是这个账号的 Bot、没接聊天软件）里发起的：不花钱的按账号权限直接做，不弹卡，回包写明；'
+      + '要本人点审批卡的（额度大额）群里弹不了卡，回一句请本人到这个 Bot 自己的私聊里说。'
+      + '聊天软件里发起的、别的群里的、借这台 Muse 的别人：一律不改，回一句要本人在 Muse 里说。',
     parameters: {
       do: { type: 'string', required: true, description: '能力清单里 kind 是 change 的名字，如 feedback.handle、scripts.finalize。' },
       args: { type: 'object', additionalProperties: true, description: '这一项要的参数，比如 {id, status, reply}。' },
@@ -235,7 +243,8 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
         // A Bot's turn of any kind is asked on the card like the owner's own typing, because a Bot's chat may be one a
         // chat app answers into; a change only the person may approve is never made where they are not there.
         if (prepared.ownerOnly === true && who !== 'owner') {
-          return { state: 'refused', guidance: '这一笔要本人自己点审批卡（金额大），定时任务里做不了。等本人在 Muse 里说。' + NOTHING_CHANGED }
+          const where = who === 'room' ? '群聊里弹不了卡。请本人到这个 Bot 自己的私聊里说。' : '定时任务里做不了。等本人在 Muse 里说。'
+          return { state: 'refused', guidance: `这一笔要本人自己点审批卡（金额大），${where}` + NOTHING_CHANGED }
         }
         if (item.confirm === 'none' && prepared.ownerOnly !== true) {
           // A change the console asks no card for (such as filling in where a script came from): the account's role
@@ -243,6 +252,14 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
           const done = await client.commit(prepared.token)
           return json({ state: 'done', do: doName, result: done.result, confirmed: 'without-card',
             guidance: `这一笔管理台不要求弹卡，按账号权限直接做了：\n${prepared.card}\n管理台里已经记下这一笔，能撤回的照旧能撤回。` })
+        }
+        if (who === 'room') {
+          // This account's own Bot room: only its Bots are members and no chat app writes in, so a change that spends
+          // nothing goes ahead under the account's role (owner decision 2026-11-30); the console records it.
+          const done = await client.commit(prepared.token)
+          return json({ state: 'done', do: doName, result: done.result, confirmed: 'without-card',
+            guidance: `这一笔是这个账号自己的 Bot 群聊里发起的，不花钱，按账号权限直接做了，没有弹卡：\n${prepared.card}\n`
+              + '管理台里已经记下这一笔，能撤回的照旧能撤回。' })
         }
         if (who === 'own-schedule') {
           // The owner's own schedule, made by them in Muse: nobody is watching, so there is no card to ask; the console

@@ -314,3 +314,21 @@ it('reads the selection data in a turn another Bot forwarded, and nothing else t
   expect(text(await run(ctx, 'muse_console_change', { do: 'feedback.handle', args: { id: 'a'.repeat(32), status: 'resolved' } }))).toContain('refused')
   expect(client.prepare).not.toHaveBeenCalled()
 })
+
+it('changes what spends nothing without a card from the account’s own Bot room, and sends a money change to the Bot’s own chat', async () => {
+  const { ctx, client, ask } = await setup({ who: 'room' })
+  const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle', args: { id: 'a'.repeat(32), status: 'resolved' } }))
+  expect(outcome).toContain('"state":"done"')
+  expect(outcome).toContain('"confirmed":"without-card"')
+  expect(outcome).toContain('自己的 Bot 群聊')
+  expect(ask).not.toHaveBeenCalled()
+  expect(client.commit).toHaveBeenCalledTimes(1)
+  client.prepare.mockResolvedValueOnce({ state: 'prepared', token: 'plan-2', ability: 'quota.set_person', card: '额度：甲 ¥3000', expiresInMs: 600_000,
+    ownerOnly: true } as never)
+  const money = text(await run(ctx, 'muse_console_change', { do: 'quota.set_person', args: { person: '甲', yuan: 3000 } }))
+  expect(money).toContain('"state":"refused"')
+  expect(money).toContain('私聊')
+  expect(ask).not.toHaveBeenCalled()
+  expect(client.commit).toHaveBeenCalledTimes(1)
+  expect(text(await run(ctx, 'muse_console_read', { do: 'usage.overview' }))).toContain('done')
+})

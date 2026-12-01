@@ -216,3 +216,11 @@ it('hands a new script\'s draft in without a card, on the account\'s own turns a
     expect(client.handIn).not.toHaveBeenCalled()
   }
 })
+
+it('hands a draft in without a card from the account’s own Bot room', async () => {
+  const cwd = await workspace()
+  const { ctx, client, ask } = await setup({ who: 'room' })
+  expect(text(await run(ctx, refine, cwd))).toContain('"confirmed":"draft-without-card"')
+  expect(ask).not.toHaveBeenCalled()
+  expect(client.handIn).toHaveBeenCalledTimes(1)
+})
