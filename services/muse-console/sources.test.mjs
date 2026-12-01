@@ -113,6 +113,41 @@ test('the data board\'s other reads and the two administrator writes ask the sta
  await assert.rejects(source.saveSettings(V('v'),{intervalHours:0},{origin:'https://muse.test'}),{code:'invalid'});
 });
 
+test('the Douyin accounts and the 绿泡泡 collector are read and changed with the station\'s administrator routes',async()=>{
+ const list={identities:[{id:'dtk_1',label:'小号'},'junk',{label:'no id'}],maxIdentities:5,rotationPausedUntil:null,manageable:true,pauseMinutes:360};
+ const png=Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,7,7]);
+ let screen=png,collector=true;
+ const {fetch,calls}=fake(({url,init})=>{
+  if(url.pathname==='/api/admin/douyin-identity'&&init.method==='POST')return json({...list,added:{id:'dtk_2',expiresAt:null}},201);
+  if(url.pathname.startsWith('/api/admin/douyin-identity'))return json(init.method==='DELETE'?{...list,removed:{id:'dtk_1',dtk:'deleted'}}:list);
+  if(url.pathname==='/api/admin/lvpaopao')return collector?json({state:'ok',label:'正常'}):json({error:'x'},404);
+  if(url.pathname==='/api/admin/lvpaopao/login-screen')return screen?new Response(screen,{status:200,headers:{'content-type':'image/png'}}):json({error:'x'},404);
+  if(url.pathname==='/api/admin/lvpaopao/commands')return json({id:'c-1'},202);
+  return json({error:'x'},404);
+ });
+ const source=createDataSource({origin:'http://s',cookieName:'c',fetch}),site={origin:'https://muse.test'};
+ assert.deepEqual((await source.douyinAccounts(V('v'))).identities,[{id:'dtk_1',label:'小号'}],'rows without an id are dropped');
+ assert.equal((await source.douyinAccount(V('v'),{action:'add',cookie:'sessionid=xyz',label:'小号 2'},site)).added.id,'dtk_2');
+ assert.equal(calls.at(-1).init.body,'{"cookie":"sessionid=xyz","label":"小号 2"}','no empty user-agent is sent');assert.equal(calls.at(-1).init.headers.origin,'https://muse.test');
+ await source.douyinAccount(V('v'),{action:'check',id:'dtk_1'},site);assert.equal(calls.at(-1).url.pathname,'/api/admin/douyin-identity/check');assert.equal(calls.at(-1).init.body,'{"id":"dtk_1"}');
+ await source.douyinAccount(V('v'),{action:'resume'},site);assert.equal(calls.at(-1).init.body,'{}','no id lifts every pause');
+ assert.equal((await source.douyinAccount(V('v'),{action:'remove',id:'dtk_1'},site)).removed.dtk,'deleted');
+ assert.equal(calls.at(-1).init.method,'DELETE');assert.equal(calls.at(-1).url.pathname,'/api/admin/douyin-identity/dtk_1');
+ await source.douyinAccount(V('v'),{action:'repair'},site);assert.equal(calls.at(-1).url.pathname,'/api/admin/douyin-identity/reset');
+ const sent=calls.length;
+ for(const change of [{action:'add',cookie:''},{action:'add',cookie:'x'.repeat(16_385)},{action:'add',cookie:'a=b',label:'x'.repeat(101)},{action:'check'},{action:'remove',id:'../x'},{action:'resume',id:'a b'},{action:'drop'}])
+  await assert.rejects(source.douyinAccount(V('v'),change,site),{code:'invalid'},JSON.stringify(change).slice(0,60));
+ await assert.rejects(source.douyinAccount(V('v'),{action:'repair'},{origin:''}),{code:'invalid'});
+ assert.equal(calls.length,sent,'nothing invalid reaches the station');
+ assert.equal((await source.lvpaopao(V('v'))).state,'ok');
+ assert.deepEqual(await source.lvpaopaoScreen(V('v')),png);
+ screen=Buffer.from('<html>');assert.equal(await source.lvpaopaoScreen(V('v')),null,'only a PNG is passed on');
+ screen=null;assert.equal(await source.lvpaopaoScreen(V('v')),null);
+ collector=false;assert.equal(await source.lvpaopao(V('v')),null,'no collector on the station');
+ assert.deepEqual(await source.lvpaopaoCommand(V('v'),'start-login',site),{id:'c-1'});assert.equal(calls.at(-1).init.body,'{"action":"start-login"}');
+ await assert.rejects(source.lvpaopaoCommand(V('v'),'reboot',site),{code:'invalid'});
+});
+
 test('a refused viewer loses cached access; missing period becomes an empty view',async()=>{
  const flip={refuse:false};
  const {fetch,calls}=fake(({url})=>flip.refuse?json({},401):url.pathname==='/api/boards'?json({boards:['b'],defaultBoard:'b'}):json({items:[]}));
@@ -144,6 +179,7 @@ test('on the station socket the console names the viewer and role, sends no cook
   if(req.url==='/api/health')return reply({app:'muse-data-web',auth:'console'});
   if(req.url.startsWith('/api/boards?'))return reply({boards:['热榜'],defaultBoard:null});
   if(req.url==='/api/collectors')return reply(['x'.repeat(2000)]);
+  if(req.url==='/api/admin/lvpaopao/login-screen'){res.writeHead(200,{'content-type':'image/png'});res.end(Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0xff,0xfe,0x80]));return;}
   reply({intervalHours:3});
  });});
  await new Promise(done=>server.listen(path,done));
@@ -165,6 +201,7 @@ test('on the station socket the console names the viewer and role, sends no cook
   assert.equal(seen.at(-1).method,'PUT');assert.equal(seen.at(-1).headers.origin,undefined,'no Origin on the socket');assert.equal(seen.at(-1).body,'{"intervalHours":3}');
   assert.equal(seen.at(-1).headers['x-muse-console-role'],'owner');
   assert.deepEqual(await source.health(),{app:'muse-data-web',auth:'console'});
+  assert.deepEqual([...await source.lvpaopaoScreen(owner)].slice(8),[0xff,0xfe,0x80],'bytes that are not UTF-8 come through the socket unchanged');
   for(const bad of [{...viewer,role:'staff'},{...viewer,account:'a b'},null])await assert.rejects(source.boards(bad,{platform:'qimao'}),{code:'signin'});
   const small=createDataSource({socketPath:path,cookieName:'c',fetch:(await import('./sources.mjs')).socketFetch(path,{maxBytes:100})});
   await assert.rejects(small.collectors(owner),{code:'bad_response'},'an answer over the limit is not read');

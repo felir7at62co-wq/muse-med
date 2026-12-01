@@ -40,7 +40,20 @@ export const DATA_CSS=`.dy{display:flex;flex-direction:column;gap:4px;margin-top
 .tp{grid-template-columns:minmax(120px,1fr) minmax(130px,.9fr) 90px 132px 76px 64px;min-width:700px;min-height:48px}
 .wl2{display:flex;flex-direction:column;gap:6px;font-size:12px;min-width:0}.wl2 span{display:flex;align-items:center;gap:8px;min-width:0}.wl2 b{font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wl2 i{font-style:normal;color:var(--ink2);font-variant-numeric:tabular-nums;min-width:22px;text-align:right}
-@media (max-width:760px){.xp{grid-template-columns:1fr}.stats.s3{grid-template-columns:1fr 1fr}.dirs{grid-template-columns:1fr 1fr}}`;
+.st2{font-size:12px;color:var(--ink2);font-weight:500;margin:18px 0 6px 2px}
+.acc{grid-template-columns:16px minmax(160px,1.4fr) 150px 130px minmax(190px,auto);min-width:720px}
+.lvp{grid-template-columns:16px minmax(180px,1.6fr) 130px 130px 90px;min-width:600px}
+.acc .bad,.lvp .bad,.bar2 .err{color:var(--danger)}.acts{display:flex;gap:6px;justify-content:flex-end;align-items:center;flex-wrap:wrap}.acts form{display:inline}
+.acts details{position:relative}.acts summary{list-style:none}.acts summary::-webkit-details-marker{display:none}
+.acts details[open]>form{position:absolute;right:0;top:32px;z-index:2;padding:6px;border-radius:12px;background:var(--card);box-shadow:var(--shadow);border:.5px solid var(--rim)}
+.btn.danger{background:var(--danger);color:#fff}
+.af{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.4fr) minmax(0,1fr) auto;gap:8px;padding:12px 16px;border-top:.5px solid var(--line)}
+.af input{min-width:0;height:34px;padding:0 12px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}
+.bar2{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 16px;border-top:.5px solid var(--line)}
+.qr{margin:0;padding:0 16px 16px;display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.qr img{display:block;max-width:min(100%,360px);height:auto;border-radius:10px;border:.5px solid var(--line2);background:#fff}
+.notice.bad{background:color-mix(in srgb,var(--danger) 12%,transparent)}
+@media (max-width:760px){.xp{grid-template-columns:1fr}.stats.s3{grid-template-columns:1fr 1fr}.dirs{grid-template-columns:1fr 1fr}.af{grid-template-columns:1fr}}`;
 
 const PLATFORMS=[['hongguo','红果'],['lvpaopao','绿泡泡'],['fanqie','番茄'],['qimao','七猫'],['douyin','抖音']];
 const PERIODS=[['day','日榜'],['week','周榜'],['month','月榜']];
@@ -169,11 +182,12 @@ export function reserveBody({base,admin,board,filter,total,scripts}){
 
 const COLLECTOR_STATES={idle:['off','等着'],running:['run','在采'],success:['ok','正常'],failed:['bad','失败'],not_configured:['off','没配']};
 /**
- * 设置 (administrators): the collection interval and each platform's collector with 「立刻采一次」.
- * @param {{base:string,csrf:string,settings:{intervalHours:number},collectors:object[],notice:string|null}} data Station settings and collectors.
+ * 设置 (administrators): the collection interval, each platform's collector with 「立刻采一次」, the Douyin accounts and the
+ * 绿泡泡 collector on the Mac.
+ * @param {{base:string,csrf:string,settings:{intervalHours:number},collectors:object[],notice:string|null,bad?:boolean,douyin:object|null,lvpaopao:object|null}} data Station settings, collectors, the Douyin account list and the 绿泡泡 collector status (`{error}` when one could not be read; 绿泡泡 null when the station has none), and a notice (`bad` for a failure).
  * @returns {string} Page body.
  */
-export function dataSettingsBody({base,csrf,settings,collectors,notice}){
+export function dataSettingsBody({base,csrf,settings,collectors,notice,bad=false,douyin,lvpaopao}){
  const name=Object.fromEntries(PLATFORMS);
  const hidden=`<input type="hidden" name="csrf" value="${escape(csrf)}">`;
  const lines=collectors.map(item=>{const [state,word]=COLLECTOR_STATES[item.state]??['off',item.state];return `<div class="row col5"><span class="dot ${state}"></span><span class="two"><b>${escape(name[item.platform]??item.platform)}</b><span${state==='bad'?' class="err"':''}>${escape([word,item.message].filter(Boolean).join(' · '))}</span></span>
@@ -181,9 +195,87 @@ export function dataSettingsBody({base,csrf,settings,collectors,notice}){
 <span style="text-align:right"><form method="post" action="${escape(base+'/data/collect')}">${hidden}<input type="hidden" name="platform" value="${escape(item.platform)}"><button class="btn ghost sm" type="submit">立刻采一次</button></form></span></div>`;}).join('');
  const hours=[1,2,6,12,24];
  return `<style>${DATA_CSS}</style><div class="head"><h1>数据榜</h1>${viewsSeg(base,'settings',true)}</div>
-${notice?`<p class="notice" role="status">${escape(notice)}</p>`:''}
+${notice?`<p class="notice${bad?' bad':''}" role="status">${escape(notice)}</p>`:''}
 <div class="card"><form class="qf2" method="post" action="${escape(base+'/data/settings')}">${hidden}<b style="font-weight:500">采集间隔</b><select name="hours" aria-label="采集间隔">${[...new Set([...hours,settings.intervalHours])].sort((a,b)=>a-b).map(value=>`<option value="${value}"${value===settings.intervalHours?' selected':''}>${value===24?'每天':value+' 小时'}</option>`).join('')}</select><button class="btn dark sm" type="submit">保存</button></form></div>
-<div class="card"><div class="tw"><div class="row col5 th"><span></span><span>采集</span><span>作品</span><span>上次成功</span><span></span></div>${lines||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有采集</span></div>'}</div></div>`;
+<div class="card"><div class="tw"><div class="row col5 th"><span></span><span>采集</span><span>作品</span><span>上次成功</span><span></span></div>${lines||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有采集</span></div>'}</div></div>
+${douyinCard({base,hidden,douyin})}
+${lvpaopaoCard({base,hidden,lvpaopao})}`;
+}
+
+const DONE={added:'已登记',checking:'在查登录，过一会儿刷新',resumed:'已解除暂停',removed:'已删除',repaired:'记录已修复，请重新登记',
+ unconfirmed:'数据站不再用这个号；DTK 没确认删掉，请运维在 DTK 控制台核对',login:'已通知 Mac，二维码出来后会显示在下面'};
+const FAILED={add:{400:'cookie 不对，或这个号没登录抖音，没有登记',409:'没登记上：号满了或记录坏了'},remove:{404:'没有这个号'},resume:{404:'没有这个号'},
+ repair:{409:'记录是好的，不用修'}};
+/**
+ * The notice 设置 shows after one of its forms: `done=1|2` for the interval and 「立刻采一次」, `n=<what>` for an
+ * account or 绿泡泡 action that went through, `a=<action>&e=<status or code>` for one the station refused.
+ * @param {URLSearchParams} params Query of the 设置 page.
+ * @returns {{text:string,bad:boolean}|null} Notice, or null.
+ */
+export function settingsNotice(params){
+ if(params.get('done')==='1')return {text:'已保存',bad:false};
+ if(params.get('done')==='2')return {text:'已开始采集，过一会儿刷新',bad:false};
+ const done=DONE[params.get('n')];
+ if(done)return {text:params.get('n')==='added'&&params.get('until')?`${done}，登录到 ${at(params.get('until'))} 过期`:done,bad:false};
+ const error=params.get('e');
+ if(!error)return null;
+ const text=FAILED[params.get('a')]?.[error]??(error==='503'||error==='unavailable'?'数据站没配好 DTK，现在做不了':['timeout','504','unreachable'].includes(error)?'数据站太久没回，过一会儿刷新看看':'没做成，稍后再试');
+ return {text,bad:true};
+}
+
+// Beijing month-day and minute of an ISO time, for pauses and checks.
+const at=iso=>{const ms=Date.parse(iso??'');return Number.isFinite(ms)?new Date(ms).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'—';};
+const noRow=text=>`<div class="row" style="grid-template-columns:1fr"><span class="note">${escape(text)}</span></div>`;
+const postButton=(action,hidden,fields,label,kind='ghost')=>`<form method="post" action="${escape(action)}">${hidden}${Object.entries(fields).map(([name,value])=>`<input type="hidden" name="${escape(name)}" value="${escape(value)}">`).join('')}<button class="btn ${kind} sm" type="submit">${escape(label)}</button></form>`;
+/**
+ * The Douyin accounts the station searches with: each one's state, last login check and actions, and the form that
+ * registers one more. The cookie box is a password field that is never filled back in.
+ * @param {{base:string,hidden:string,douyin:object|{error:string}|null}} data Form token and the station's account list (`{error}` when it could not be read).
+ * @returns {string} Section.
+ */
+function douyinCard({base,hidden,douyin}){
+ const action=base+'/data/douyin',head='<h2 class="st2" id="douyin">抖音账号</h2>';
+ if(!douyin||douyin.error)return `${head}<div class="card">${noRow('数据站没给出账号状态，稍后刷新')}</div>`;
+ const list=douyin.identities,full=list.length>=douyin.maxIdentities,canAdd=douyin.manageable&&!douyin.damaged&&!full;
+ const rows=list.map(item=>{
+  const [state,word]=item.pausedUntil?['warn','暂停到 '+at(item.pausedUntil)]:item.login==='expired'?['bad','登录过期']:item.login==='live'?['ok','正常']:['off','未检查'];
+  const remove=`<details><summary class="btn ghost sm">删除</summary>${postButton(action,hidden,{action:'remove',id:item.id},'确认删除','danger')}</details>`;
+  return `<div class="row acc" data-key="${escape(item.id)}"><span class="dot ${state}"></span><span class="two"><b>${escape(item.label||item.id)}</b>${item.label?`<span class="note">${escape(item.id)}</span>`:''}</span>
+<span${state==='bad'?' class="bad"':''}>${escape(word)}</span><span class="tm"${item.lastCheckNote?` title="${escape(item.lastCheckNote)}"`:''}>${escape(item.lastCheckedAt?at(item.lastCheckedAt):'—')}</span>
+<span class="acts">${item.pausedUntil?postButton(action,hidden,{action:'resume',id:item.id},'解除暂停'):''}${douyin.manageable&&!douyin.damaged?postButton(action,hidden,{action:'check',id:item.id},'检查登录'):''}${douyin.damaged?'':remove}</span></div>`;
+ }).join('');
+ // With no account registered, searches use DTK's own rotation, which can be paused too.
+ const rotation=!list.length&&!douyin.damaged?`<div class="row acc"><span class="dot ${douyin.rotationPausedUntil?'warn':'off'}"></span><span class="two"><b>DTK 自带</b></span><span>${escape(douyin.rotationPausedUntil?'暂停到 '+at(douyin.rotationPausedUntil):'在用')}</span><span class="tm">—</span>
+<span class="acts">${douyin.rotationPausedUntil?postButton(action,hidden,{action:'resume'},'解除暂停'):''}</span></div>`:'';
+ const damaged=douyin.damaged?`<div class="bar2"><span class="err">账号记录坏了，搜索停着</span>${postButton(action,hidden,{action:'repair'},'修复记录','dark')}</div>`:'';
+ const add=canAdd?`<form class="af" method="post" action="${escape(action)}">${hidden}<input type="hidden" name="action" value="add">
+<input type="password" name="cookie" autocomplete="off" spellcheck="false" required maxlength="16384" placeholder="cookie" aria-label="cookie">
+<input type="text" name="ua" autocomplete="off" spellcheck="false" maxlength="1024" placeholder="user-agent（可不填）" aria-label="user-agent">
+<input type="text" name="label" autocomplete="off" maxlength="100" placeholder="备注（可不填）" aria-label="备注">
+<button class="btn dark" type="submit">登记</button></form>`
+  :!douyin.manageable?'<div class="bar2"><span class="note">数据站没配 DTK 管理凭据：能删，不能登记和检查</span></div>':'';
+ return `${head}<div class="card">${damaged}<div class="tw"><div class="row acc th"><span></span><span>账号</span><span>状态</span><span>上次检查</span><span></span></div>${rows||rotation||noRow('没有账号')}</div>${add}</div>`;
+}
+
+const WECHAT=wechat=>!wechat?'—':!wechat.running?'没开':wechat.loggedIn===null?'开着':wechat.loggedIn?'已登录':'没登录';
+/**
+ * The 绿泡泡 collector on the Mac: its state, heartbeat, last success and WeChat, the button that opens WeChat's login
+ * window there, and the login window screenshot it uploads while it waits for a scan.
+ * @param {{base:string,hidden:string,lvpaopao:object|{error:string}|null}} data Form token and the station's collector status (null: no collector on the station).
+ * @returns {string} Section.
+ */
+function lvpaopaoCard({base,hidden,lvpaopao}){
+ const head='<h2 class="st2" id="lvpaopao">绿泡泡采集</h2>';
+ if(lvpaopao===null)return `${head}<div class="card">${noRow('数据站没有绿泡泡采集端')}</div>`;
+ if(!lvpaopao||lvpaopao.error)return `${head}<div class="card">${noRow('数据站没给出采集端状态，稍后刷新')}</div>`;
+ const status=lvpaopao,state=status.needsHuman?'bad':status.state==='collecting'?'run':status.state==='ok'?'ok':'off';
+ const waiting=(status.commands??[]).some(command=>command?.action==='start-login');
+ const button=status.state==='not_configured'?'':`<div class="bar2">${waiting?'<span class="note">等 Mac 接手</span>':postButton(base+'/data/lvpaopao/login',hidden,{},'发起登录',status.needsHuman?'dark':'ghost')}</div>`;
+ const screen=status.loginScreen?.capturedAt?`<figure class="qr"><img src="${escape(base+'/data/lvpaopao/screen?at='+encodeURIComponent(status.loginScreen.capturedAt))}" alt="Mac 上微信的登录窗口" data-refresh="20"><figcaption class="note">${escape(at(status.loginScreen.capturedAt))}</figcaption></figure>
+<script src="${escape(base+'/assets/lvpaopao.js')}" defer></script>`:'';
+ return `${head}<div class="card"><div class="tw"><div class="row lvp th"><span></span><span>状态</span><span>心跳</span><span>上次成功</span><span>微信</span></div>
+<div class="row lvp"><span class="dot ${state}"></span><span class="two"><b>${escape(status.label??status.state)}</b>${status.message?`<span class="note${state==='bad'?' bad':''}">${escape(status.message)}</span>`:''}</span>
+<span class="tm">${escape(at(status.lastHeartbeatAt))}</span><span class="tm">${escape(at(status.lastSuccessAt))}</span><span>${escape(WECHAT(status.wechat))}</span></div></div>${button}${screen}</div>`;
 }
 
 // Whether a topic rose or fell over the window: a fraction of its first day with heat.
