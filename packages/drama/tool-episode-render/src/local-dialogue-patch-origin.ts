@@ -1,4 +1,4 @@
-/** Current ordinary Session authority for a locally repaired source. */
+/** Ordinary-Session authority for a locally repaired source, carried across Sessions by the Host receipt ledger. */
 import { isAbsolute, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-session-projection'
@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { localDialoguePatchBindingSchema } from './local-dialogue-patch.ts'
 import { measuredPronunciationCovers, type OfflinePronunciationVerifier } from './offline-pronunciation-evidence.ts'
 import { episodeNumberOf } from './paths.ts'
+import { mirrorIssuedReceipts, type IssuedReceiptLedger } from './issued-receipts.ts'
 import { isLocalDialoguePatchOutput, type LocalDialoguePatchSourceBinding } from './source-qa.ts'
 
 const tool = 'drama_patch_dialogue'
@@ -82,11 +83,12 @@ function matchesCall(args: z.infer<typeof call>, result: z.infer<typeof receipt>
 /**
  * Register the private native-output projection and bind it to the trusted Jubian source service.
  * @param ctx - Host context that owns the session projections and video source service.
- * @param readPronunciation - Reader for pronunciation evidence issued in the active session.
+ * @param readPronunciation - Reader for pronunciation evidence a real check issued.
+ * @param ledger - Host record of repairs issued in any ordinary Session, consulted when this Session has none.
  * @returns A verifier for locally repaired dialogue sources.
  */
 export async function createLocalDialogueSourceVerifier(ctx: Context,
-  readPronunciation: OfflinePronunciationVerifier): Promise<LocalDialogueSourceVerifier> {
+  readPronunciation: OfflinePronunciationVerifier, ledger?: IssuedReceiptLedger): Promise<LocalDialogueSourceVerifier> {
   const projection = await ctx.sessionProjections.register({ key: 'episodeLocalDialoguePatch', stateVersion: 1, stateSchema,
     init: (_header, inheritedEventCount) => ({ inheritedEventCount, pending: {}, issued: {} }),
     apply: (state, event) => {
@@ -109,12 +111,17 @@ export async function createLocalDialogueSourceVerifier(ctx: Context,
       if (!parsed.success) return next
       const result = parsed.data[TOOL_BODY_META_KEY]
       if (!matchesCall(args, result)) return next
-      const output = pathKey(result.output.path)
-      return { ...next, issued: recent(state.issued, output, Object.hasOwn(state.issued, output) ? false as const : result) }
+      // A repeated repair to the same output replaces the earlier one; the output hash decides which bytes are bound.
+      return { ...next, issued: recent<State['issued'][string]>(state.issued, pathKey(result.output.path), result) }
     },
   })
 
-  const readResult = (session: NonNullable<Session>, output: string) => projection.stateOf(session).issued[pathKey(output)]
+  mirrorIssuedReceipts(ctx, ledger, 'episodeLocalDialoguePatch',
+    session => session.header.origin === 'subagent' ? {} : projection.stateOf(session).issued)
+  const readResult = (session: NonNullable<Session>, output: string) => {
+    const local = projection.stateOf(session).issued[pathKey(output)]
+    return local || ledger?.read('episodeLocalDialoguePatch', pathKey(output), receipt)
+  }
   return async (session, binding, signal) => {
     signal.throwIfAborted()
     if (session === undefined || session.header.origin === 'subagent'
@@ -160,6 +167,6 @@ export async function createLocalDialogueSourceVerifier(ctx: Context,
       }
     }))
     signal.throwIfAborted()
-    if (readResult(session, binding.output) !== native) throw Error('SOURCE_DIALOGUE_PATCH: 核验期间修音回执变化。')
+    if (JSON.stringify(readResult(session, binding.output)) !== JSON.stringify(native)) throw Error('SOURCE_DIALOGUE_PATCH: 核验期间修音回执变化。')
   }
 }

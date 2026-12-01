@@ -4,6 +4,7 @@ import type {} from '@deepseek-ai/dsh-session-projection'
 import type { VideoSourceQaVerifier } from '@deepseek-ai/dsh-tool-video-inspect/source-qa'
 import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { z } from 'zod'
+import { mirrorIssuedReceipts, type IssuedReceiptLedger } from './issued-receipts.ts'
 
 const tool = 'audio_transcribe'
 const id = z.uuidv4()
@@ -94,9 +95,10 @@ function matchesRequest(args: z.infer<typeof call>, result: z.infer<typeof recei
 /**
  * Await the native evidence projection before exposing an invocation-local reader.
  * @param ctx - Host context that owns the native tool projection.
- * @returns A reader for pronunciation evidence issued in the current session.
+ * @param ledger - Host record of evidence issued in any ordinary Session, consulted when this Session has none.
+ * @returns A reader for pronunciation evidence a real check issued.
  */
-export async function createOfflinePronunciationVerifier(ctx: Context): Promise<OfflinePronunciationVerifier> {
+export async function createOfflinePronunciationVerifier(ctx: Context, ledger?: IssuedReceiptLedger): Promise<OfflinePronunciationVerifier> {
   const projection = await ctx.sessionProjections.register({ key: 'episodeOfflinePronunciation', stateVersion: 1, stateSchema,
     init: (_header, inheritedEventCount) => ({ inheritedEventCount, pending: {}, results: {} }),
     apply: (state, event) => {
@@ -120,11 +122,15 @@ export async function createOfflinePronunciationVerifier(ctx: Context): Promise<
       return { ...next, results }
     },
   })
+  mirrorIssuedReceipts(ctx, ledger, 'episodeOfflinePronunciation',
+    session => session.header.origin === 'subagent' ? {} : projection.stateOf(session).results)
   return (session, evidenceId, signal) => {
     signal.throwIfAborted()
-    const results = session !== undefined && session.header.origin !== 'subagent' && id.safeParse(evidenceId).success
+    const valid = id.safeParse(evidenceId).success
+    const results = session !== undefined && session.header.origin !== 'subagent' && valid
       ? projection.stateOf(session).results : undefined
-    const result = results !== undefined && Object.hasOwn(results, evidenceId) ? results[evidenceId] : undefined
+    const result = (results !== undefined && Object.hasOwn(results, evidenceId) ? results[evidenceId] : undefined)
+      ?? (valid ? ledger?.read('episodeOfflinePronunciation', evidenceId, evidence) : undefined)
     if (result === undefined) throw new Error('OFFLINE_PRONUNCIATION_SESSION: 请引用当前普通 Muse 会话刚用 audio_transcribe pronunciation 得到的检测编号。')
     return structuredClone(result)
   }

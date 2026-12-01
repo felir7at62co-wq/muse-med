@@ -58,6 +58,7 @@ import { registerContentListeningTool } from './content-listening-tool.ts'
 import { createOfflinePronunciationVerifier, type OfflinePronunciationVerifier } from './offline-pronunciation-evidence.ts'
 import { createLocalDialogueSourceVerifier, type LocalDialogueSourceVerifier } from './local-dialogue-patch-origin.ts'
 import { installOfflineWordEvidence, type OfflineWordReceiptVerifier } from './offline-word-evidence.ts'
+import { openIssuedReceiptLedger } from './issued-receipts.ts'
 
 export type { MediaCommandOutcome, ProcessChannel, RenderSettings } from './types.ts'
 export { prepareStagedEpisodeAudio, stagedEpisodeEndingAssets } from './prepare.ts'
@@ -1159,16 +1160,18 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.inject(['tools', 'fs', 'sandboxPolicy', 'sessionProjections'], async (scope) => {
     const verify = await createVideoSourceQaVerifier(scope)
     const contentReview = await createContentReviewVerifier(scope)
-    const offlineWords = await installOfflineWordEvidence(scope)
+    // Receipts issued in any Session stay usable after redispatch, worker reuse or a long run.
+    const ledger = await openIssuedReceiptLedger(scope)
+    const offlineWords = await installOfflineWordEvidence(scope, ledger)
     let dialogue: {
       pronunciation: OfflinePronunciationVerifier
       verify: LocalDialogueSourceVerifier
     } | undefined
     if (config.enableLocalDialoguePatch === true) {
-      const pronunciation = await createOfflinePronunciationVerifier(scope)
-      dialogue = { pronunciation, verify: await createLocalDialogueSourceVerifier(scope, pronunciation) }
+      const pronunciation = await createOfflinePronunciationVerifier(scope, ledger)
+      dialogue = { pronunciation, verify: await createLocalDialogueSourceVerifier(scope, pronunciation, ledger) }
     }
-    const verifyLocalClip = config.enableLocalClipRepair === true ? await createLocalClipRepairVerifier(scope) : undefined
+    const verifyLocalClip = config.enableLocalClipRepair === true ? await createLocalClipRepairVerifier(scope, ledger) : undefined
     scope.fiber.assertActive()
     if (verifyLocalClip !== undefined) registerLocalClipTool(scope, settings)
     if (dialogue !== undefined) registerLocalDialoguePatchTool(scope, settings, dialogue.pronunciation)

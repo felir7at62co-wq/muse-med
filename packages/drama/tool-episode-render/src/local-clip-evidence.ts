@@ -1,10 +1,11 @@
-/** Bind selected local clip bytes to the ordinary Session that produced them. */
+/** Bind selected local clip bytes to the real drama_repair_clip execution that produced them. */
 import type { Context } from '@deepseek-ai/cordis'
 import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import type { VideoSourceQaVerifier } from '@deepseek-ai/dsh-tool-video-inspect/source-qa'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-tool-executor-ptc/types'
 import { z } from 'zod'
+import { mirrorIssuedReceipts, type IssuedReceiptLedger } from './issued-receipts.ts'
 
 const media = z.strictObject({ path: z.string().min(1), sha256: z.hash('sha256') })
 
@@ -45,9 +46,10 @@ function sameRepair(left: LocalClipRepairBinding, right: LocalClipRepairBinding)
 /**
  * Register the projection that attests completed local media edits.
  * @param ctx - Owner scope with the Session projection registry.
+ * @param ledger - Host record of repairs issued in any Session, consulted when this Session has none.
  * @returns A verifier for exact inputs and outputs of a completed ordinary tool execution.
  */
-export async function createLocalClipRepairVerifier(ctx: Context): Promise<(
+export async function createLocalClipRepairVerifier(ctx: Context, ledger?: IssuedReceiptLedger): Promise<(
   session: Session, repair: LocalClipRepairBinding, signal: AbortSignal,
 ) => void> {
   const projection = await ctx.sessionProjections.register<'episodeLocalClipRepair', State>({
@@ -77,9 +79,12 @@ export async function createLocalClipRepairVerifier(ctx: Context): Promise<(
       return { ...state, pending, repairs: { ...state.repairs, [key(parsed.data.output.path)]: parsed.data } }
     },
   })
+  mirrorIssuedReceipts(ctx, ledger, 'episodeLocalClipRepair', session => projection.stateOf(session).repairs)
   return (session, repair, signal) => {
     signal.throwIfAborted()
-    const existing = session === undefined ? undefined : projection.stateOf(session).repairs[key(repair.output.path)]
+    const output = key(repair.output.path)
+    const existing = (session === undefined ? undefined : projection.stateOf(session).repairs[output])
+      ?? ledger?.read('episodeLocalClipRepair', output, localClipRepairBindingSchema)
     if (existing === undefined || !sameRepair(existing, repair)) {
       throw new Error('SOURCE_LOCAL_CLIP: 请在当前 Muse 会话运行 drama_repair_clip，并引用本次工具真实回执。')
     }
