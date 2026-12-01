@@ -104,7 +104,8 @@
     "src/host/drama-twins.js",
     "test/drama-twins.test.js",
     "test/feedback-2bed4a6f.test.js",
-    "test/stylesheet-parse.test.js"
+    "test/stylesheet-parse.test.js",
+    "test/feedback-c1267d1c.test.js"
   ],
   "modifiedFiles": [
     "README.md",
@@ -521,7 +522,8 @@
     "Held schedules (feedback 2bed4a6f): DSH's schedule service now skips the further rounds of a recurring task held longer than `heldSkipMinutes`; DS Bot passes `onSkipped` to `holdDelivery` and tells the Main Bot of the first skip of a hold (not when the held chat is the Main Bot's own), naming the task, the chat, how long and why, and the way out (answer or close the card, or resume the task); list_team_schedules and Settings → Scheduled tasks say how long a task has been held and how many rounds it skipped (`Held for {duration} · {count} rounds skipped`)",
     "Settings look like DS Bot 0.4.2 again (owner 12-01 「ui适配还是有问题」): a comment the 0.4.2 style merge had cut open left prose in SHELL_CSS whose apostrophe made the browser drop the rules after it, the sub-tab row (.bt-anchor) among them; the Appearance, Providers, Shortcuts and Agent preset sheets the merge left uninstalled are installed (index.js); .bt-advanced, .bt-set-number and .bt-collapse-chevron are back in upstream's order against .bt-set-row, .bt-input and .bt-chevron; the 0.4.2 strings the Muse client shows are translated (zh, de, es, fr, ja, ko). test/stylesheet-parse.test.js reads every client stylesheet the way a CSS tokenizer does and checks every exported sheet is installed",
     "No Settings walkthrough (owner 12-01 「把更新版本后的指引删掉」): DS Bot 0.4.2's walkthrough, which started by itself on the first Settings open after updating, is removed with its Guide buttons, About's replay row, `settings-tour.js` and its styles",
-    "The left column's layout changes by dragging its edge alone (owner 12-01 「把左侧边栏的这个ui入口删掉吧，就靠拖动改动左侧边栏的布局好了」 and 「去掉侧边栏和会话的这两个ui」): the column's round collapse buttons and the top-left switch are gone in a window wide enough for a column, and so is the shell's title-row seat by the macOS traffic lights (its sidebar opener and New conversation, `[data-shell-leading]`); the shell's sidebar shortcut moves the column between open and the rail instead of hiding it (`frame-layout.js` `switchColumn`), a column saved hidden comes back as the rail, and a column the layout still hides keeps a zero-width edge to drag. Narrower than RAIL_MIN_WINDOW the top-left switch (or on macOS the shell's opener) stays, the way the column comes out as a drawer"
+    "The left column's layout changes by dragging its edge alone (owner 12-01 「把左侧边栏的这个ui入口删掉吧，就靠拖动改动左侧边栏的布局好了」 and 「去掉侧边栏和会话的这两个ui」): the column's round collapse buttons and the top-left switch are gone in a window wide enough for a column, and so is the shell's title-row seat by the macOS traffic lights (its sidebar opener and New conversation, `[data-shell-leading]`); the shell's sidebar shortcut moves the column between open and the rail instead of hiding it (`frame-layout.js` `switchColumn`), a column saved hidden comes back as the rail, and a column the layout still hides keeps a zero-width edge to drag. Narrower than RAIL_MIN_WINDOW the top-left switch (or on macOS the shell's opener) stays, the way the column comes out as a drawer",
+    "Failed subagent runs (feedback c1267d1c): a run that ends without a complete result carries one diagnosis line, its stop reason, last step and the files it wrote, read from the child's Session while it is loaded (`turns.js` `diagnosisLine`), and counts against its Bot (`subagentFailures`, shown in list_bots); the team tool `read_subagent_results` reads every unread run result of the Bot's work at once, oldest first, up to 100 per call, and marks them read (`handoffs.js` `unreadSubResults`); the status points to it while results wait"
   ],
   "removedUpstreamFiles": [
     "src/client/agent-new.js",

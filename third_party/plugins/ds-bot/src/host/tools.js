@@ -117,9 +117,11 @@ export function install(rt) {
     const lastError = failed === undefined ? '' : `\n  last_error: ${failed.code}${failed.status ? ` ${failed.status}` : ''} @ ${localTime(failed.at)}${failed.answeredSince === true ? ', answered again since' : ''}${retrying ? `; ${retrying}` : ''}`
     const change = bot.folderChange
     const folderLine = change === undefined ? '' : `\n  folder changed ${localTime(change.at)} by ${change.by === 'user' ? 'the user' : rt.botOf(change.by)?.name ?? 'a Bot'}${change.from ? ` (was ${change.from})` : ''}${change.empty ? '; the folder was empty when set' : ''}${change.twins?.length ? `; the drama also has ${change.twins.join(', ')}` : ''}`
+    const failures = bot.subagentFailures
+    const failureLine = failures?.count ? `\n  subagent_failures: ${failures.count} ended without a complete result, last ${localTime(failures.at)} (${failures.reason}); read_subagent_results reads what came back` : ''
     const sessions = sessionsOf(bot, meta, detailed)
     const shells = (emptyShells.get(bot.id) ?? []).map(({ dir, hongguoId }) => `\n  workspace_empty_shell: true — ${dir} (Hongguo id ${hongguoId}) has no source video and no script yet`).join('')
-    return `- ${bot.name}${tags ? ` (${tags})` : ''}${job}${now}${lastError}${folderLine}${sessions}${shells}`
+    return `- ${bot.name}${tags ? ` (${tags})` : ''}${job}${now}${lastError}${folderLine}${failureLine}${sessions}${shells}`
   }
   // The working folders of each listed Bot that are empty drama shells (empty-shell.js), by Bot id.
   const emptyShellsOf = async (bots, meta) => {
@@ -202,6 +204,26 @@ export function install(rt) {
     if (bot !== undefined && !room.members.includes(bot.id)) return { error: `${bot.name} is not in group "${room.name}". Members: ${members.map(member => member.name).join(', ')}` }
     return { bots: bot ? [bot] : members, rooms: [room] }
   }
+
+  // Feedback c1267d1c: about 50 subagent results piled up unread, each waiting for its own settlement notice.
+  rt.teamTools.push(defineTool({
+    name: 'read_subagent_results',
+    description: 'Read, at once, every result of your subagent runs that came back for your work and that you have not read yet, oldest first; each is marked read. A run that ended without a complete result says why, its last step and the files it wrote. Use it when your status shows results ready or runs that ended without a complete result.',
+    parameters: {
+      limit: { type: 'integer', description: 'Most results to read in this call, 1 to 100 (default 50); the rest stay for the next call' },
+    },
+    output,
+    async execute(args, exec) {
+      await rt.load()
+      const bot = rt.botOf(rt.selfOf(exec.agent?.id))
+      if (bot === undefined) return 'Only Bots on the team have subagent results to read.'
+      const limit = Number.isSafeInteger(args.limit) ? Math.max(1, Math.min(100, args.limit)) : 50
+      const { results, more } = rt.unreadSubResults?.(bot.id, { limit }) ?? { results: [], more: 0 }
+      if (results.length === 0) return 'No unread subagent results.'
+      const parts = results.map((result, at) => `### ${at + 1}. ${result.name}${result.incomplete ? ' — ended without a complete result' : ''} (${localTime(result.at)})\n${result.text}${result.whole ? '' : '\n[only the start of this result was kept]'}`)
+      return `${results.length} subagent result(s), now marked read${more > 0 ? `; ${more} more remain, call again to read them` : ''}:\n\n${parts.join('\n\n')}`
+    },
+  }))
 
   rt.teamTools.push(defineTool({
     name: 'list_bots',

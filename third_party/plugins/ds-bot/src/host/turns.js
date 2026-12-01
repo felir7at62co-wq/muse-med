@@ -142,6 +142,16 @@ const SUBAGENT_TOOLS = new Set(['subagent', 'subagent_fork'])
 // A settled child's closing text, or why it ended without one. A child that did
 // not finish says so: output it left behind can be partial, so the reason it
 // ended is part of its result.
+// The tools whose calls write a file, for a failed run's diagnosis.
+const WRITING_TOOLS = new Set(['write', 'edit', 'str_replace_editor', 'notebook_edit'])
+
+/**
+ * One line on why a subagent run ended without a complete result (feedback c1267d1c).
+ * @param {{ reason: string, last?: { tool: string, target?: string }, files: string[], steps: boolean }} diagnosis
+ * @returns {string} The line that follows the run's own ending text.
+ */
+export const diagnosisLine = diagnosis => `Diagnosis: ${diagnosis.reason}; last step: ${diagnosis.last ? `${diagnosis.last.tool}${diagnosis.last.target ? ` ${diagnosis.last.target}` : ''}` : diagnosis.steps ? 'none' : 'not available (its Session was already closed)'}; files written: ${diagnosis.files.length > 0 ? diagnosis.files.join(', ') : 'none'}.`
+
 export const runEndText = (text, reason = '') => {
   if (text === '') return `subagent ended${reason === '' ? '' : ` (${reason})`} without a closing message.`
   return reason === '' || reason === 'completed' ? text : `subagent ended (${reason}) before it finished. What it had written:\n${text}`
@@ -1417,13 +1427,44 @@ export function install(rt) {
   })
   // A settled run closes its sub-work: its closing text joins the results of
   // the work it hung under.
+  // Feedback c1267d1c: runs that ended without a result said only that, and about 50 piled up unread. A run that
+  // ended without a complete result carries one line on why, its last step and the files it wrote, read from the
+  // child's own Session while it is still loaded, and counts against its Bot (list_bots).
   ctx.on('subagent/end', (info) => {
     if (typeof info?.id !== 'string') return
     const reason = typeof info.stopReason === 'string' ? info.stopReason : ''
     const text = textOf(info.lastAssistantMessage)
     const incomplete = (reason !== '' && reason !== 'completed') || text === ''
-    rt.settleSubWork?.(typeof info.runId === 'string' ? info.runId : info.id, runEndText(text, reason), info.id, incomplete)
+    const diagnosis = incomplete ? subagentDiagnosis(info.id, reason) : undefined
+    const body = diagnosis === undefined ? runEndText(text, reason) : `${runEndText(text, reason)}\n${diagnosisLine(diagnosis)}`
+    rt.settleSubWork?.(typeof info.runId === 'string' ? info.runId : info.id, body, info.id, incomplete)
+    if (diagnosis !== undefined) noteSubagentFailed(info.parentSessionId ?? subagentParent.get(info.id), diagnosis)
   })
+  const subagentDiagnosis = (childId, reason) => {
+    let messages = []
+    try { messages = ctx.get?.('agents')?.get?.(childId)?.session?.deriveMessages?.() ?? [] } catch { messages = [] } // A child already gone leaves no steps to read.
+    let last
+    const files = new Set()
+    for (const message of messages) {
+      if (message?.role !== 'assistant' || !Array.isArray(message.content)) continue
+      for (const block of message.content) {
+        if (block?.type !== 'tool-call') continue
+        let args = {}
+        try { args = JSON.parse(block.arguments || '{}') ?? {} } catch { args = {} } // A malformed call still names its tool.
+        const target = [args.file_path, args.path, args.command, args.url].find(value => typeof value === 'string' && value !== '')
+        last = { tool: block.name, ...(target ? { target: target.replace(/\s+/g, ' ').slice(0, 120) } : {}) }
+        if (WRITING_TOOLS.has(block.name) && typeof (args.file_path ?? args.path) === 'string') files.add(args.file_path ?? args.path)
+      }
+    }
+    return { reason: reason === '' ? 'ended without a closing message' : reason, ...(last ? { last } : {}), files: [...files].slice(-8), steps: messages.length > 0 }
+  }
+  const noteSubagentFailed = (parentId, diagnosis) => {
+    const bot = parentId === undefined ? undefined : rt.botOf(rt.selfOf(parentId))
+    if (bot === undefined) return
+    const before = bot.subagentFailures ?? { count: 0 }
+    bot.subagentFailures = { count: before.count + 1, at: Date.now(), reason: diagnosis.reason }
+    void rt.save().catch(() => {})
+  }
   ctx.on('tools/result', (exec, result) => {
     if (!SUBAGENT_TOOLS.has(exec?.name) || result?.isError || typeof result?.value?.subagentId !== 'string') return
     const description = exec.arguments?.description

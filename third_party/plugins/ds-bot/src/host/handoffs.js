@@ -502,7 +502,8 @@ export function install(rt) {
       }).join(', ')
       const summary = on.length > 0 ? `waiting for ${on.join(' and ')} to hand back work${forName}`
         : childRuns.length > 0 ? `waiting to take up work${forName}` : `about to go on with work${forName}, whose results came back`
-      lines.push(detail === '' ? summary : `${summary} (${detail})`)
+      const unread = childRuns.some(run => run.state === 'returned' || run.state === 'ended') ? '; read_subagent_results reads what came back' : ''
+      lines.push(detail === '' ? summary : `${summary} (${detail}${unread})`)
     }
     for (const { kind, sessionId, askedAt, overdue } of rt.userWaitsOf?.(botId) ?? []) {
       const timing = askedAt === null ? '' : ` (${forHowLong(askedAt)}${overdue ? ', answer overdue' : ''})`
@@ -522,5 +523,28 @@ export function install(rt) {
     return lines.join('; ')
   }
 
-  Object.assign(rt, { workOf, openWork, closeWork, dropWork, takenWork: taken, lateWork, answerMissed, ownsWork: owns, waitsWork: waits, holdWork: hold, workAsker: askedBy, answerText, upstreamOf, sameWork, forgetBotWork: forgetBot, statusOf, waitingView, settleSubWork, subWorkRun, nameSubWork, runsLeft, closeRuns, abandonWork, abandonedWork: takeAbandoned })
+  // Feedback c1267d1c: the subagent runs a Bot's work handed on that came back and that its turns have not read yet,
+  // oldest first, each read and taken off the work's open list here. A result whose settlement notice comes later
+  // finds nothing left to take.
+  function unreadSubResults(botId, { limit = 50 } = {}) {
+    const found = []
+    for (const [workId, work] of Object.entries(works())) {
+      if (work.to !== botId) continue
+      const open = new Set(work.open)
+      for (const result of work.results ?? []) {
+        if (result.child === undefined || !open.has(result.id)) continue
+        found.push({ workId, result })
+      }
+    }
+    found.sort((a, b) => (a.result.at ?? 0) - (b.result.at ?? 0))
+    const shown = found.slice(0, limit)
+    const out = shown.map(({ workId, result }) => {
+      const { text, whole } = resultText(result)
+      taken(workId, result.id)
+      return { id: result.id, name: result.name ?? 'subagent', at: result.at, incomplete: result.incomplete === true, text, whole }
+    })
+    return { results: out, more: found.length - shown.length }
+  }
+
+  Object.assign(rt, { workOf, openWork, closeWork, unreadSubResults, dropWork, takenWork: taken, lateWork, answerMissed, ownsWork: owns, waitsWork: waits, holdWork: hold, workAsker: askedBy, answerText, upstreamOf, sameWork, forgetBotWork: forgetBot, statusOf, waitingView, settleSubWork, subWorkRun, nameSubWork, runsLeft, closeRuns, abandonWork, abandonedWork: takeAbandoned })
 }
