@@ -504,338 +504,35 @@ test('Settings search opens as a palette from the rail or ⌘K, finds settings, 
   })
 })
 
-test('SettingsTour auto-runs once on first open, catches Escape before Settings, and replays from About and per-section header', async () => {
-  const code = await loadBundle("export { SettingsDialog } from './src/client/settings.js'; export { TOUR_SEEN_KEY, placeCard, stepsForTour } from './src/client/settings-tour.js'")
-  await withGlobals(async (listeners) => {
-    const store = new Map()
-    globalThis.window.localStorage = {
-      getItem: key => (store.has(key) ? store.get(key) : null),
-      setItem: (key, val) => { store.set(key, String(val)) },
-    }
-    const harness = makeStatefulReact()
-    const mod = { exports: {} }
-    new Function('module', 'exports', 'require', code)(mod, mod.exports, id => (
-      id === '@deepseek-ai/dsh-client-ui-primitives' ? primitivesStub : id === 'react-dom' ? { createPortal: el => el } : harness.React
-    ))
-    const { SettingsDialog, TOUR_SEEN_KEY, placeCard, stepsForTour } = mod.exports
-
-    let closed = 0
-    const opened = []
-    let currentPage = 'general'
-    const actions = {
-      openSettings: (page, id) => { opened.push([page, id ?? null]); currentPage = page },
-      closeSettings: () => { closed += 1 },
-      providers: () => Promise.resolve({ available: true, providers: [], revision: 1 }),
-      deepseekServices: () => Promise.resolve(null),
-      folders: () => Promise.resolve({ team: '/work' }),
-      schedules: () => Promise.resolve({ available: true, tasks: [] }),
-      diagnostics: () => Promise.resolve({ entries: [], total: 0, markdown: '' }),
-      repoStars: () => Promise.resolve(null),
-      setPrefs: () => Promise.resolve(),
-    }
-    const draw = () => harness.render(harness.React.createElement(SettingsDialog, {
-      page: currentPage, id: null, roster: baseRoster, actions, useUpdate: sel => sel({}),
-    }))
-
-    // First open: full walkthrough starts automatically with a top-right Close (×) button.
-    let tree = draw()
-    let tourLayer = findAll(tree, n => n.props?.className === 'bt-tour-layer')[0]
-    assert.ok(tourLayer, 'full walkthrough should auto-start on first open')
-    assert.equal(tourLayer.props['data-tour-mode'], 'full')
-    assert.equal(tourLayer.props['data-tour-step'], 'search')
-    const tourCloseBtn = findAll(tourLayer, n => n.type === 'button' && n.props?.className === 'bt-tour-close')[0]
-    assert.ok(tourCloseBtn, 'tour card must expose a crisp × close button')
-    assert.equal(tourCloseBtn.props['aria-label'], 'Close')
-
-    // Next advances step and navigates to Models.
-    const nextBtn = () => findAll(tree, n => n.type === 'button' && n.props?.className === 'bt-send bt-soft-sm')[0]
-    nextBtn().props.onClick()
-    tree = draw()
-    assert.equal(currentPage, 'models')
-    tree = draw()
-    tourLayer = findAll(tree, n => n.props?.className === 'bt-tour-layer')[0]
-    assert.equal(tourLayer.props['data-tour-step'], 'provider-list')
-
-    // Pressing Escape dismisses the walkthrough (priority 1) WITHOUT closing Settings and marks seen.
-    for (const fn of Array.from(listeners)) fn({ key: 'Escape', isComposing: false, keyCode: 27, preventDefault() {}, stopPropagation() {} })
-    assert.equal(closed, 0, 'Escape while tour is active must not close Settings')
-    assert.equal(store.get(TOUR_SEEN_KEY), '1', 'dismissing full tour persists seen flag')
-    tree = draw()
-    assert.equal(findAll(tree, n => n.props?.className === 'bt-tour-layer').length, 0)
-
-    // Re-mounting Settings on General does NOT auto-start a second time.
-    harness.unmount()
-    currentPage = 'general'
-    tree = draw()
-    assert.equal(findAll(tree, n => n.props?.className === 'bt-tour-layer').length, 0)
-
-    // Per-section header Guide button launches that section's focused walkthrough.
-    const headerGuide = findAll(tree, n => n.type === 'button' && typeof n.props?.className === 'string' && n.props.className.includes('bt-tour-trigger'))[0]
-    assert.ok(headerGuide, 'General page should have header Guide button')
-    headerGuide.props.onClick()
-    tree = draw()
-    tourLayer = findAll(tree, n => n.props?.className === 'bt-tour-layer')[0]
-    assert.ok(tourLayer)
-    assert.equal(tourLayer.props['data-tour-mode'], 'general')
-    assert.equal(tourLayer.props['data-tour-step'], 'default-model')
-
-    // About page exposes Settings guide replay row that starts the full walkthrough again.
-    harness.unmount()
-    currentPage = 'about'
-    tree = draw()
-    const aboutStart = findAll(tree, n => n.type === 'button' && textOf(n).includes('Start'))[0]
-    assert.ok(aboutStart, 'About page should have Start button for Settings guide')
-    aboutStart.props.onClick()
-    tree = draw()
-    assert.equal(currentPage, 'overview')
-    tree = draw()
-    tourLayer = findAll(tree, n => n.props?.className === 'bt-tour-layer')[0]
-    assert.ok(tourLayer)
-    assert.equal(tourLayer.props['data-tour-mode'], 'full')
-
-    // Smart card placement keeps popover inside dialog bounds on desktop and mobile.
-    const railPos = placeCard({ left: 10, top: 16, width: 192, height: 32, dialogW: 1100, dialogH: 780 }, 304, 140)
-    assert.ok(railPos.left > 202, 'left-rail target places card to the right')
-    const belowPos = placeCard({ left: 240, top: 80, width: 500, height: 100, dialogW: 1100, dialogH: 780 }, 304, 140)
-    assert.ok(belowPos.top >= 190, 'upper content target places card below')
-    const abovePos = placeCard({ left: 240, top: 600, width: 500, height: 120, dialogW: 1100, dialogH: 780 }, 304, 140)
-    assert.ok(abovePos.top <= 450, 'bottom content target places card above')
-    const mobilePos = placeCard({ left: 16, top: 120, width: 340, height: 80, dialogW: 390, dialogH: 844 }, 304, 140)
-    assert.equal(mobilePos.bottom, 12, 'mobile target near top docks card at bottom')
-
-    // Every data-tour target referenced by settings-tour.js exists in client source.
-    const clientDir = join(repoRoot, 'ds-bot/src/client')
-    const allClientSource = readdirSync(clientDir).filter(f => f.endsWith('.js') && f !== 'settings-tour.js').map(f => readFileSync(join(clientDir, f), 'utf8')).join('\n')
-    const modes = ['full', 'general', 'appearance', 'models', 'local-agents', 'bots', 'groups', 'schedules', 'connectors', 'im', 'computer', 'browser', 'capabilities', 'secrets', 'usage']
-    for (const mode of modes) {
-      for (const step of stepsForTour(mode, { hasProviders: true, hasAdvancedModels: true })) {
-        const present = allClientSource.includes(`'${step.target}'`) || allClientSource.includes(`"${step.target}"`)
-        assert.ok(present, `tour target "${step.target}" (${mode}) must exist in client source`)
-      }
-    }
-
-    harness.unmount()
-  })
-})
-
-test('SettingsTour replays from step 0 without unmounting, ends when search opens, and avoids snap-back', async () => {
-  const code = await loadBundle("export { SettingsDialog } from './src/client/settings.js'; export { SettingsTour, TOUR_SEEN_KEY } from './src/client/settings-tour.js'")
+// Owner 12-01: 「把更新版本后的指引删掉」. DS Bot 0.4.2's Settings walkthrough started by itself on the first open after
+// the update; Muse has no walkthrough at all: nothing starts on open, no page has a Guide button, About has no replay.
+test('Settings starts no walkthrough and offers none, on any page or in About', async () => {
+  const code = await loadBundle("export { SettingsDialog } from './src/client/settings.js'")
   await withGlobals(async () => {
     const store = new Map()
-    globalThis.window.localStorage = {
-      getItem: key => (store.has(key) ? store.get(key) : null),
-      setItem: (key, val) => { store.set(key, String(val)) },
-    }
+    globalThis.window.localStorage = { getItem: key => (store.has(key) ? store.get(key) : null), setItem: (key, val) => { store.set(key, String(val)) } }
     const harness = makeStatefulReact()
     const mod = { exports: {} }
     new Function('module', 'exports', 'require', code)(mod, mod.exports, id => (
       id === '@deepseek-ai/dsh-client-ui-primitives' ? primitivesStub : id === 'react-dom' ? { createPortal: el => el } : harness.React
     ))
-    const { SettingsDialog, SettingsTour, TOUR_SEEN_KEY } = mod.exports
-
-    let currentPage = 'general'
-    const opened = []
+    const { SettingsDialog } = mod.exports
     const actions = {
-      openSettings: (page, id) => { opened.push([page, id ?? null]); currentPage = page },
-      closeSettings() {},
+      openSettings: () => {}, closeSettings: () => {},
       providers: () => Promise.resolve({ available: true, providers: [], revision: 1 }),
-      deepseekServices: () => Promise.resolve(null),
-      folders: () => Promise.resolve({ team: '/work' }),
+      deepseekServices: () => Promise.resolve(null), folders: () => Promise.resolve({ team: '/work' }),
       schedules: () => Promise.resolve({ available: true, tasks: [] }),
       diagnostics: () => Promise.resolve({ entries: [], total: 0, markdown: '' }),
-      repoStars: () => Promise.resolve(null),
-      setPrefs: () => Promise.resolve(),
+      repoStars: () => Promise.resolve(null), setPrefs: () => Promise.resolve(),
     }
-    const draw = () => harness.render(harness.React.createElement(SettingsDialog, {
-      page: currentPage, id: null, roster: baseRoster, actions, useUpdate: sel => sel({}),
-    }))
-
-    // First-run full tour starts on step 0 (search).
-    let tree = draw()
-    assert.equal(findAll(tree, n => n.props?.className === 'bt-tour-layer')[0].props['data-tour-step'], 'search')
-
-    // The search step's target opens the search palette; the walkthrough ends there (and is
-    // marked seen) so the field takes the keyboard.
-    const searchButton = findAll(tree, n => n.type === 'button' && n.props?.['data-tour'] === 'search')[0]
-    assert.ok(searchButton, '[data-tour="search"] must be the rail search button')
-    searchButton.props.onClick()
-    tree = draw()
-    assert.equal(findAll(tree, n => n.props?.className === 'bt-tour-layer').length, 0, 'opening search ends the walkthrough')
-    assert.equal(store.get(TOUR_SEEN_KEY), '1', 'opening search during the full walkthrough marks it seen')
-    const searchInput = () => findAll(tree, n => n.type === 'input' && n.props?.className === 'bt-set-search-input')[0]
-    searchInput().props.onChange({ target: { value: '微信' } })
-    tree = draw()
-    assert.equal(findAll(tree, n => n.type === 'button' && n.props?.className === 'bt-set-search-hit').length, 1)
-
-    // Picking a hit goes to IM and stays there.
-    searchInput().props.onKeyDown({ key: 'Enter', isComposing: false, preventDefault() {}, stopPropagation() {} })
-    tree = draw()
-    tree = draw()
-    assert.equal(currentPage, 'im', 'picking IM search hit must not snap back')
-
-    // Replay the same section guide without unmounting: advance, skip, then start again → must start at step 0.
-    currentPage = 'general'
-    tree = draw()
-    const guideBtn = () => findAll(tree, n => n.type === 'button' && typeof n.props?.className === 'string' && n.props.className.includes('bt-tour-trigger'))[0]
-    guideBtn().props.onClick()
-    tree = draw()
-    assert.equal(findAll(tree, n => n.props?.className === 'bt-tour-layer')[0].props['data-tour-step'], 'default-model')
-    findAll(tree, n => n.type === 'button' && n.props?.className === 'bt-send bt-soft-sm')[0].props.onClick()
-    tree = draw()
-    assert.equal(findAll(tree, n => n.props?.className === 'bt-tour-layer')[0].props['data-tour-step'], 'locations')
-    findAll(tree, n => n.type === 'button' && n.props?.className === 'bt-tour-skip')[0].props.onClick()
-    tree = draw()
-    assert.equal(findAll(tree, n => n.props?.className === 'bt-tour-layer').length, 0)
-    guideBtn().props.onClick()
-    tree = draw()
-    assert.equal(findAll(tree, n => n.props?.className === 'bt-tour-layer')[0].props['data-tour-step'], 'default-model', 'replaying dismissed section guide must start at step 0')
-
-    // Replay full guide from About without unmounting: advance to Models, skip, start again → must start at step 0 (search).
-    currentPage = 'about'
-    tree = draw()
-    const startFull = () => findAll(tree, n => n.type === 'button' && textOf(n).includes('Start'))[0]
-    startFull().props.onClick()
-    tree = draw()
-    tree = draw()
-    assert.equal(currentPage, 'overview')
-    assert.equal(findAll(tree, n => n.props?.className === 'bt-tour-layer')[0].props['data-tour-step'], 'search')
-    findAll(tree, n => n.type === 'button' && n.props?.className === 'bt-send bt-soft-sm')[0].props.onClick()
-    tree = draw()
-    tree = draw()
-    assert.equal(findAll(tree, n => n.props?.className === 'bt-tour-layer')[0].props['data-tour-step'], 'provider-list')
-    findAll(tree, n => n.type === 'button' && n.props?.className === 'bt-tour-skip')[0].props.onClick()
-    tree = draw()
-    currentPage = 'about'
-    tree = draw()
-    startFull().props.onClick()
-    tree = draw()
-    tree = draw()
-    assert.equal(currentPage, 'overview')
-    assert.equal(findAll(tree, n => n.props?.className === 'bt-tour-layer')[0].props['data-tour-step'], 'search', 'replaying dismissed full guide must start at step 0')
-    harness.unmount()
-
-    // Standalone SettingsTour: changing currentPage externally must not snap back; schedules tour falls back to open-plugins when new-task is absent.
-    const navCalls = []
-    let standalonePage = 'overview'
-    const openPluginsEl = {
-      getBoundingClientRect: () => ({ left: 400, top: 260, right: 520, bottom: 292, width: 120, height: 32 }),
-      closest: () => null,
-      scrollIntoView() {},
-    }
-    const dialogEl = {
-      getBoundingClientRect: () => ({ left: 0, top: 0, right: 1100, bottom: 780, width: 1100, height: 780 }),
-      querySelector: sel => (sel === '[data-tour="open-plugins"]' ? openPluginsEl : null),
-      addEventListener() {},
-      removeEventListener() {},
-    }
-    const drawStandalone = (tour) => harness.render(harness.React.createElement(SettingsTour, {
-      tour,
-      currentPage: standalonePage,
-      dialogRef: { current: dialogEl },
-      hasProviders: true,
-      hasAdvancedModels: false,
-      onNavigate: p => { navCalls.push(p); standalonePage = p },
-      onDismiss() {},
-    }))
-    drawStandalone({ mode: 'full', nonce: 1 })
-    assert.deepEqual(navCalls, [])
-    standalonePage = 'im'
-    drawStandalone({ mode: 'full', nonce: 1 })
-    assert.deepEqual(navCalls, [], 'external page change while staying on step 0 must not snap back')
-
-    standalonePage = 'schedules'
-    drawStandalone({ mode: 'schedules', nonce: 2 })
-    const fallbackTree = drawStandalone({ mode: 'schedules', nonce: 2 })
-    const schedLayer = findAll(fallbackTree, n => n.props?.className === 'bt-tour-layer')[0]
-    assert.equal(schedLayer.props['data-tour-step'], 'open-plugins')
-    assert.equal(schedLayer.props['aria-label'], 'Turn on scheduled tasks')
-    assert.equal(findAll(fallbackTree, n => n.props?.className === 'bt-tour-spot').length, 1)
-    harness.unmount()
-  })
-})
-
-test('SettingsTour scrolls off-screen targets into view before clipping, tracks async mounts, and guards Arrow keys', async () => {
-  const code = await loadBundle("export { SettingsTour, measureSpotlight } from './src/client/settings-tour.js'")
-  await withGlobals(async (listeners) => {
-    const observers = []
-    const prevMO = globalThis.MutationObserver
-    const prevRaf = globalThis.requestAnimationFrame
-    globalThis.MutationObserver = class {
-      constructor(cb) { this.cb = cb; observers.push(this) }
-      observe() {}
-      disconnect() {}
-    }
-    globalThis.requestAnimationFrame = fn => { fn(); return 1 }
-    globalThis.window.innerWidth = 390
-    try {
-      const harness = makeStatefulReact()
-      const mod = { exports: {} }
-      new Function('module', 'exports', 'require', code)(mod, mod.exports, id => (
-        id === '@deepseek-ai/dsh-client-ui-primitives' ? primitivesStub : id === 'react-dom' ? { createPortal: el => el } : harness.React
-      ))
-      const { SettingsTour, measureSpotlight } = mod.exports
-
-      // Simulate a scrolled-off-screen target inside .bt-settings-scroll (below bottom edge 780).
-      let targetTop = 920
-      let scrolledCalls = 0
-      let mounted = false
-      const scrollBox = { getBoundingClientRect: () => ({ left: 212, top: 80, right: 1100, bottom: 780, width: 888, height: 700 }) }
-      const targetEl = {
-        getBoundingClientRect: () => ({ left: 240, top: targetTop, right: 1060, bottom: targetTop + 90, width: 820, height: 90 }),
-        closest: sel => (sel === '.bt-settings-scroll' ? scrollBox : null),
-        scrollIntoView: () => { scrolledCalls += 1; targetTop = 520 },
-      }
-      const dialogEl = {
-        getBoundingClientRect: () => ({ left: 0, top: 0, right: 1100, bottom: 780, width: 1100, height: 780 }),
-        querySelector: sel => (mounted && sel === '[data-tour="default-model"]' ? targetEl : null),
-        addEventListener() {},
-        removeEventListener() {},
-      }
-      const dialogRef = { current: dialogEl }
-      const renderTour = () => harness.render(harness.React.createElement(SettingsTour, {
-        tour: { mode: 'general', nonce: 1 },
-        currentPage: 'general',
-        dialogRef,
-        hasProviders: true,
-        hasAdvancedModels: false,
-        onNavigate() {},
-        onDismiss() {},
-      }))
-
-      // First render while target is not yet mounted (async page) → mobile fallback stays bounded left & right.
-      let tree = renderTour()
-      const fallbackCard = findAll(tree, n => n.props?.className === 'bt-tour-card')[0]
-      assert.deepEqual(fallbackCard.props.style, { left: 12, right: 12, bottom: 12 })
-
-      // Target mounts off-screen → MutationObserver triggers sync → scrollIntoView runs BEFORE clipping → spotlight locks on.
-      mounted = true
-      assert.ok(observers.length >= 1)
-      observers[observers.length - 1].cb([{ target: dialogEl }])
-      tree = renderTour()
-      assert.equal(scrolledCalls, 1, 'off-screen target must be scrolled into view before clipping')
-      const spotNode = findAll(tree, n => n.props?.className === 'bt-tour-spot')[0]
-      assert.ok(spotNode, 'spotlight must appear after off-screen target scrolls into view')
-      assert.equal(spotNode.props.style.top, 514)
-
-      // Clip check: a tall target extending above scrollBox.top (80) clips at clipTop + 2 (82).
-      targetTop = 40
-      const clipped = measureSpotlight(dialogEl, 'default-model')
-      assert.equal(clipped.top, 82)
-
-      // ArrowRight with Ctrl/Meta or inside an INPUT must NOT advance step; plain ArrowRight DOES advance.
-      for (const fn of Array.from(listeners)) fn({ key: 'ArrowRight', ctrlKey: true, preventDefault() {} })
-      for (const fn of Array.from(listeners)) fn({ key: 'ArrowRight', target: { tagName: 'INPUT' }, preventDefault() {} })
-      tree = renderTour()
-      assert.equal(findAll(tree, n => n.props?.className === 'bt-tour-layer')[0].props['data-tour-step'], 'default-model')
-
-      for (const fn of Array.from(listeners)) fn({ key: 'ArrowRight', preventDefault() {} })
-      tree = renderTour()
-      assert.equal(findAll(tree, n => n.props?.className === 'bt-tour-layer')[0].props['data-tour-step'], 'locations')
+    for (const page of ['overview', 'general', 'models', 'bots', 'connectors', 'computer', 'about']) {
       harness.unmount()
-    } finally {
-      globalThis.MutationObserver = prevMO
-      globalThis.requestAnimationFrame = prevRaf
+      const tree = harness.render(harness.React.createElement(SettingsDialog, { page, id: null, roster: baseRoster, actions, useUpdate: sel => sel({}) }))
+      assert.equal(findAll(tree, n => typeof n.props?.className === 'string' && n.props.className.includes('bt-tour')).length, 0, `no walkthrough on ${page}`)
+      assert.equal(findAll(tree, n => n.type === 'button' && /^(Guide|Start)$/.test(textOf(n).trim())).length, 0, `no Guide or Start button on ${page}`)
     }
+    assert.equal(store.size, 0, 'nothing records a walkthrough as seen')
+    harness.unmount()
   })
 })
 

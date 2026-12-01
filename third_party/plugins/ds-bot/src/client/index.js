@@ -7,6 +7,10 @@ import { themeCss, shellTokens, registry, registerShape, registerTheme, allTheme
 import { readSkinSurfaceVars, writeSkinSurfaceVars } from './skin.js'
 import { MENTION_ORIGIN, currentPart } from './text.js'
 import { SHELL_CSS, CONVERSATION_CSS, botOwnCss, installStyles, installCompiledStyles } from './styles.js'
+import { PROVIDERS_CSS } from './providers-page.js'
+import { AGENT_PRESET_CSS } from './agent-preset-menu.js'
+import { APPEARANCE_PAGE_CSS } from './appearance-page.js'
+import { SHORTCUTS_PAGE_CSS } from './shortcuts-page.js'
 import { lookOf } from './mark.js'
 import { MUSE_BRAND_CSS } from './muse-brand.js'
 import { ACCOUNT_CSS } from './account-page.js'
@@ -1225,12 +1229,15 @@ export function apply(ctx) {
   const SHELL_SHEETS = [
     [SHELL_CSS, 'shell'],
     [SIDEBAR_CSS + MUSE_BRAND_CSS + ACCOUNT_CSS + FILES_TREE_CSS + FILE_VIEW_CSS + TERMINAL_CSS + BACKGROUND_CSS, 'sidebar'],
-    [SECRET_CSS + CONNECTOR_CSS + CONNECTORS_PAGE_CSS, 'secrets'],
+    [SECRET_CSS + CONNECTOR_CSS + CONNECTORS_PAGE_CSS + PROVIDERS_CSS, 'secrets'],
     [LEARNING_CSS, 'learning'],
+    [AGENT_PRESET_CSS, 'agent-presets'],
     [MODEL_CSS + FOLDER_CSS + BOT_SETTINGS_CSS + AGENT_CARDS_CSS + GROUP_SETTINGS_CSS + AVATAR_LIBRARY_CSS, 'models'],
     [USAGE_CSS, 'usage'],
     [APPROVAL_CSS, 'approvals'],
     [SCHEDULE_CSS, 'schedules'],
+    [APPEARANCE_PAGE_CSS, 'appearance-page'],
+    [SHORTCUTS_PAGE_CSS, 'shortcuts-page'],
     [FEEDBACK_CSS, 'feedback'],
     [ABOUT_CSS, 'about'],
     [MEMBER_CSS, 'members'],

@@ -1,6 +1,6 @@
 import { Component, createElement as h, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isMainOf } from './sources.js'
-import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChatsIcon, ClockIcon, CloseIcon, CompassIcon, ConnectorIcon, GlobeIcon, InfoIcon, KeyboardIcon, MonitorIcon, OverviewIcon, PaletteIcon, PlusIcon, ResumeIcon, SearchIcon, SparkIcon, SlidersIcon, TerminalIcon, UnreadIcon, SETTINGS_ICONS } from './icons.js'
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChatsIcon, ClockIcon, CloseIcon, ConnectorIcon, GlobeIcon, InfoIcon, KeyboardIcon, MonitorIcon, OverviewIcon, PaletteIcon, PlusIcon, ResumeIcon, SearchIcon, SparkIcon, SlidersIcon, TerminalIcon, UnreadIcon, SETTINGS_ICONS } from './icons.js'
 import { IconArchiveOutlineMedium, IconSettingsOutlineMedium, IconUserOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
 import { AdminStar, BotAvatar, RoomAvatar } from './mark.js'
 import { settingsOwnsKeyboard, useEscape } from './overlay-hooks.js'
@@ -22,7 +22,6 @@ import { FeedbackIcon, FeedbackPage } from './feedback.js'
 import { AboutPage } from './about.js'
 import { ProvidersPage } from './providers-page.js'
 import { LocalAgentsPage } from './local-agents-page.js'
-import { SettingsTour, canAutoStartTour, hasSectionTour, markTourSeen } from './settings-tour.js'
 import { FolderMenu } from './folder-menu.js'
 import { ModelMenu } from './model-menu.js'
 import { isLocalRoute } from './agent-routes.js'
@@ -392,15 +391,10 @@ export function SettingsDialog({ page, id, roster, actions, useUpdate, leaving =
   const [error, setError] = useState('')
   const [palette, setPalette] = useState(false)
   const [advancedToken, setAdvancedToken] = useState(0)
-  const [tour, setTour] = useState(() => (!leaving && (!page || page === 'overview' || page === 'general' || page === 'guide') && !id && canAutoStartTour() ? { mode: 'full', nonce: 1 } : null))
   const dialogRef = useRef(null)
   const scrollRef = useRef(null)
-  const tourNonceRef = useRef(1)
-  const tourRef = useRef(tour)
-  tourRef.current = tour
   const update = useUpdate?.(value => value) ?? {}
   const close = useCallback(() => {
-    if (tourRef.current?.mode === 'full') markTourSeen()
     actions.closeSettings()
   }, [actions])
   const onEscape = useCallback(() => {
@@ -408,23 +402,11 @@ export function SettingsDialog({ page, id, roster, actions, useUpdate, leaving =
     close()
   }, [palette, close])
   useEscape(onEscape, !leaving)
-  // Search sits over the page; a walkthrough under way ends when the user opens it, since
-  // the walkthrough keeps the keyboard to its own card.
   const paletteRef = useRef(palette)
   paletteRef.current = palette
-  const startTour = useCallback((mode) => {
-    setPalette(false)
-    tourNonceRef.current += 1
-    setTour({ mode, nonce: tourNonceRef.current })
-  }, [])
-  const dismissTour = useCallback(() => {
-    if (tourRef.current?.mode === 'full') markTourSeen()
-    setTour(null)
-  }, [])
   const openPalette = useCallback(() => {
-    if (tourRef.current) dismissTour()
     setPalette(true)
-  }, [dismissTour])
+  }, [])
   // ⌘K on a Mac, Ctrl+K elsewhere, toggles search from anywhere in Settings. Ctrl+K on a
   // Mac stays the text fields' delete-to-end.
   useEffect(() => {
@@ -451,10 +433,6 @@ export function SettingsDialog({ page, id, roster, actions, useUpdate, leaving =
     if (nextId === undefined) actions.openSettings(nextPage)
     else actions.openSettings(nextPage, nextId)
   }, [actions])
-  const navigateForTour = useCallback((nextPage) => {
-    setPalette(false)
-    go(nextPage)
-  }, [go])
   const [narrowNav, setNarrowNav] = useState(() => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 768px)').matches : false))
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined
@@ -512,7 +490,6 @@ export function SettingsDialog({ page, id, roster, actions, useUpdate, leaving =
   const pickHit = (hit) => {
     if (!hit) return
     setPalette(false)
-    if (tourRef.current) dismissTour()
     if (hit.expandAdvanced) setAdvancedToken(token => token + 1)
     if (hit.page === 'dsh') go('dsh', hit.dshId)
     else go(hit.page, hit.target)
@@ -555,12 +532,6 @@ export function SettingsDialog({ page, id, roster, actions, useUpdate, leaving =
   const request = part => requests.current.parts[part]
   useEffect(() => { setError('') }, [pageKey])
   useEffect(() => { if (shown !== 'general' && advancedToken !== 0) setAdvancedToken(0) }, [shown])
-  // A section guide runs while its domain stays open.
-  useEffect(() => {
-    if (!tour || tour.mode === 'full') return
-    const owner = groups.find(group => group.pages.some(([key]) => key === tour.mode))
-    if (section || owner?.id !== activeGroup?.id || depth > 0) setTour(null)
-  }, [tour, shown, section, depth])
 
   // Opening a part scrolls to it, the first part to the top; a page's own data can still
   // arrive and move it, so the jump repeats once the page has settled unless the user
@@ -667,8 +638,6 @@ export function SettingsDialog({ page, id, roster, actions, useUpdate, leaving =
   const topGroups = groups.filter(group => group.section === 'top')
   const mainGroups = groups.filter(group => group.section === 'main')
   const lastGroups = groups.filter(group => group.section === 'last')
-  const guideKey = activePart ?? shown
-  const showSectionGuide = !section && depth === 0 && !usageFocus && hasSectionTour(guideKey)
 
   // Phone width: Overview's list of pages, in the rail's order.
   const homeGroups = [
@@ -697,7 +666,7 @@ export function SettingsDialog({ page, id, roster, actions, useUpdate, leaving =
       case 'capabilities': return h(CapabilitiesPage, { roster, actions, run })
       case 'secrets': return h(SecretsPage, { roster, actions, run, Section: SetSection })
       case 'feedback': return h(FeedbackPage, { actions, run, Section: SetSection, Row: SetRow })
-      case 'about': return h(AboutPage, { useUpdate, actions, run, Section: SetSection, Row: SetRow, Switch, onStartTour: () => startTour('full'), inlineFeedback: false })
+      case 'about': return h(AboutPage, { useUpdate, actions, run, Section: SetSection, Row: SetRow, Switch, inlineFeedback: false })
       default: return null
     }
   }
@@ -778,12 +747,7 @@ export function SettingsDialog({ page, id, roster, actions, useUpdate, leaving =
           back ? h('button', { type: 'button', className: 'bt-icon-btn', 'aria-label': back, title: back, onClick: goBack }, h(ChevronLeftIcon)) : null,
           h('h2', { key: (creatingBot ? 'new' : null) ?? room?.id ?? section?.id ?? (advanced ? 'advanced' : activeGroup.id) }, room?.name ?? label),
           h('div', { className: 'bt-settings-head-end' },
-            dsh ? h('div', { className: 'bt-settings-actions' }, dsh.renderSlot('settings.action', {})) : null,
-            showSectionGuide ? h('button', {
-              type: 'button',
-              className: 'bt-soft bt-soft-sm bt-with-icon bt-tour-trigger',
-              onClick: () => startTour(guideKey),
-            }, h(CompassIcon), t('Guide')) : null)),
+            dsh ? h('div', { className: 'bt-settings-actions' }, dsh.renderSlot('settings.action', {})) : null)),
         parts ? h('nav', {
           ref: anchors.box,
           className: 'bt-settings-anchors',
@@ -809,14 +773,5 @@ export function SettingsDialog({ page, id, roster, actions, useUpdate, leaving =
         onPick: pickHit,
         onClose: () => setPalette(false),
         returnFocus: true,
-      }) : null,
-      leaving ? null : h(SettingsTour, {
-        tour,
-        currentPage: activePart ?? shown,
-        dialogRef,
-        hasProviders,
-        hasAdvancedModels: hasSection(dsh, 'models'),
-        onNavigate: navigateForTour,
-        onDismiss: dismissTour,
-      })))
+      }) : null))
 }

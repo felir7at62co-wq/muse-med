@@ -3,7 +3,6 @@
 import { createElement as h, useEffect, useState } from 'react'
 import { whenText } from './feedback.js'
 import { hostText, t } from './i18n.js'
-import { CompassIcon } from './icons.js'
 import { SPRING_POP } from './motion.js'
 import { BotMark } from './mark.js'
 import { MAIN_LOOK } from './characters.js'
@@ -60,7 +59,7 @@ function dshHint(dsh, shown) {
 
 const linkProps = href => ({ className: 'bt-soft bt-soft-sm bt-about-link', href, target: '_blank', rel: 'noopener noreferrer' })
 
-export function AboutPage({ useUpdate, actions, run, Section, Row, Switch = null, onStartTour = null, inlineFeedback = false }) {
+export function AboutPage({ useUpdate, actions, run, Section, Row, Switch = null, inlineFeedback = false }) {
   const update = useUpdate(value => value) ?? {}
   const [checking, setChecking] = useState(false)
   // The whale hops when the page opens, after a check, and when an update is in.
@@ -122,7 +121,6 @@ export function AboutPage({ useUpdate, actions, run, Section, Row, Switch = null
         : null,
       dsh?.current ? h(Row, { label: 'DeepSeek Harness', hint: dshHint(dsh, dshShown) }, dshControl) : null) : null,
     h(Section, { key: 'links', title: t('Links') },
-      onStartTour ? h(Row, { label: t('Settings guide') }, h('button', { type: 'button', className: 'bt-soft bt-soft-sm bt-with-icon', onClick: onStartTour }, h(CompassIcon), t('Start'))) : null,
       !checks ? null : typeof actions.openReleaseNotes === 'function'
         ? h(Row, { label: t('Release notes') }, h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => actions.openReleaseNotes({ current: update.current ?? null, notesUrl: update.notesUrl ?? null }) }, t('Open')))
         : update.notesUrl ? h(Row, { label: t('Release notes') }, h('a', linkProps(update.notesUrl), t('Open'))) : null,

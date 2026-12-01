@@ -103,7 +103,8 @@
     "src/host/quote.js",
     "src/host/drama-twins.js",
     "test/drama-twins.test.js",
-    "test/feedback-2bed4a6f.test.js"
+    "test/feedback-2bed4a6f.test.js",
+    "test/stylesheet-parse.test.js"
   ],
   "modifiedFiles": [
     "README.md",
@@ -155,7 +156,6 @@
     "src/client/settings-overview.js",
     "src/client/settings-palette.js",
     "src/client/settings-shell.js",
-    "src/client/settings-tour.js",
     "src/client/settings.js",
     "src/client/side-model.js",
     "src/client/sidebar.js",
@@ -518,7 +518,9 @@
     "Quoted lines in message_bot (`src/host/quote.js`, feedback d5a01694): `quote` { path, start_line, end_line?, contains? } reads the lines when the message is sent (a relative path from the sender's working folder) and puts them after the message word for word in a fence, naming the file and range; a file that cannot be read, a range past its end, lines without `contains`, more than 200 lines or 20,000 characters, and a private Bot's file (`privacy.js` `pathClosedTo`) fail the call with what to fix and send nothing. A repeat of a named request returns its first receipt without reading the file again",
     "Other folders of the same drama (`src/host/drama-twins.js`, feedback 4a7fc9b9): when a Bot's working folder is set (create_bot, update_bot), the folders that already hold that drama — the same 19-digit Hongguo id in the folder name, or, without one, the same name where the other folder holds drama work — under the team folder and the default one (three levels deep) and beside every Bot's folder are named in the reply, in the Main Bot's folder notice and in list_bots (`folderChange.twins`). Nothing is moved",
     "Unavailable Muse models in the model picker (`src/client/model-menu.js` `offeredModels`): a managed model that muse-account lists unselectable with a description starting 「暂不可用」 (the gateway marked it unavailable: its balance ran out or its supplier has no channel) and that no other route offers is shown as one greyed, disabled row with that reason beside its name, in the model menu and the first-run model chips; the Bot already on it keeps an enabled, checked row. Other unselectable routes stay hidden as before",
-    "Held schedules (feedback 2bed4a6f): DSH's schedule service now skips the further rounds of a recurring task held longer than `heldSkipMinutes`; DS Bot passes `onSkipped` to `holdDelivery` and tells the Main Bot of the first skip of a hold (not when the held chat is the Main Bot's own), naming the task, the chat, how long and why, and the way out (answer or close the card, or resume the task); list_team_schedules and Settings → Scheduled tasks say how long a task has been held and how many rounds it skipped (`Held for {duration} · {count} rounds skipped`)"
+    "Held schedules (feedback 2bed4a6f): DSH's schedule service now skips the further rounds of a recurring task held longer than `heldSkipMinutes`; DS Bot passes `onSkipped` to `holdDelivery` and tells the Main Bot of the first skip of a hold (not when the held chat is the Main Bot's own), naming the task, the chat, how long and why, and the way out (answer or close the card, or resume the task); list_team_schedules and Settings → Scheduled tasks say how long a task has been held and how many rounds it skipped (`Held for {duration} · {count} rounds skipped`)",
+    "Settings look like DS Bot 0.4.2 again (owner 12-01 「ui适配还是有问题」): a comment the 0.4.2 style merge had cut open left prose in SHELL_CSS whose apostrophe made the browser drop the rules after it, the sub-tab row (.bt-anchor) among them; the Appearance, Providers, Shortcuts and Agent preset sheets the merge left uninstalled are installed (index.js); .bt-advanced, .bt-set-number and .bt-collapse-chevron are back in upstream's order against .bt-set-row, .bt-input and .bt-chevron; the 0.4.2 strings the Muse client shows are translated (zh, de, es, fr, ja, ko). test/stylesheet-parse.test.js reads every client stylesheet the way a CSS tokenizer does and checks every exported sheet is installed",
+    "No Settings walkthrough (owner 12-01 「把更新版本后的指引删掉」): DS Bot 0.4.2's walkthrough, which started by itself on the first Settings open after updating, is removed with its Guide buttons, About's replay row, `settings-tour.js` and its styles"
   ],
   "removedUpstreamFiles": [
     "src/client/agent-new.js",
@@ -663,6 +665,8 @@
     "test/usage-chart.test.js",
     "A file in the Files tool's tree opens as a tab of the Bot panel's strip, beside side chats and terminals (`fileTabs`, drawer tab `file:<key>`), and the Bot tab goes back to the tree: Markdown as the chat draws it, text and code as written, a Word file's paragraphs and tables as `office.js docx read` gives them (run in a child process on a private copy, its declared unpacked size checked first), images; other documents, and a file the tab shows only the beginning of, open in DSH's file preview in the right column (`openFullPreview`). The tab's paperclip puts the path into the message box. The host's `files-read` reads only inside the conversation's working folder: no hidden or parent segments, the real path inside the folder's, and the opened file still the one the path leads to",
     "File tabs belong to the Bot (`fileTabs[botId]`), not to the conversation part the panel follows: they read, preview and quote through the Bot's current part, so they keep working after the chat goes on in a new part, and opening the same file of the same folder again shows its tab. A tab keeps the working folder's real path (`root`, from `files-list`); `files-read` with an `expectedRoot` that is no longer the folder answers `moved` without reading, and the tab says the folder changed. `files-list` and `files-read` accept every part of a Bot or group conversation (`partFolder`), an earlier group segment reading its group's folder. Following another part of the same Bot or group keeps the drawer's tab, and the paperclip brings the Bot's chat on screen before it puts the path into its message box",
-    "Terminal tabs belong to the Bot too (`terminalTabs[botId]`, through `tabOwnerOf` like file tabs): after the chat goes on in a new part they stay on the strip, each terminal running in the part it started in, and a terminal's card and strip title come from the Host's list of that part (`useTerminalsIn`, which the background panel shares). Before, a part change left them, still held, under the earlier subject and off the strip"
+    "Terminal tabs belong to the Bot too (`terminalTabs[botId]`, through `tabOwnerOf` like file tabs): after the chat goes on in a new part they stay on the strip, each terminal running in the part it started in, and a terminal's card and strip title come from the Host's list of that part (`useTerminalsIn`, which the background panel shares). Before, a part change left them, still held, under the earlier subject and off the strip",
+    "src/client/settings-tour.js",
+    "test/browser/settings-tour.test.js"
   ]
 }
