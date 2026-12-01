@@ -386,12 +386,20 @@ export class BasicCompactionEngine extends CompactionEngine {
     let result: CompactionResult | null = null
     let attempts = 0
     for (let attempt = 0; attempt <= spec.compactionRetries; attempt += 1) {
+      const bestEffort = recovery?.bestEffort === true
       const range = selectPressureRange(agent.session, measurement, spec, meter, recovery?.protectedNodes, {
-        bestEffort: recovery?.bestEffort === true,
+        bestEffort,
         // The summary request carries the selected messages, tool declarations and its own output reservation.
+        // Best effort keeps a policy-sized floor because an anchor far above the node prices inflates that estimate.
         ...(spec.continueCeilingTokens === undefined ? {} : {
-          maxSelectedTokens: spec.continueCeilingTokens - spec.maxTokens - (measurement.totalTokens - measurement.surfaceTokens),
+          maxSelectedTokens: Math.max(
+            spec.continueCeilingTokens - spec.maxTokens - (measurement.totalTokens - measurement.surfaceTokens),
+            bestEffort ? Math.floor((spec.continueCeilingTokens - spec.maxTokens) * spec.thresholdRatio) : -Infinity,
+          ),
         }),
+        onNoRange: (facts) => {
+          this.ctx.logger.warn(`best-effort compaction found no summarizable range: ${JSON.stringify(facts)}`)
+        },
       })
       if (range === null) {
         if (requireBelowThreshold) {

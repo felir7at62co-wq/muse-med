@@ -26,6 +26,21 @@ export interface PressureRangeOptions {
   readonly bestEffort?: boolean
   /** Upper bound for the selected messages, so the summary request stays under a provider's real limit. */
   readonly maxSelectedTokens?: number
+  /** Receives the selection figures when a best-effort selection finds no range. */
+  readonly onNoRange?: (facts: PressureSelectionFacts) => void
+}
+
+/** Figures behind a best-effort selection that found no summarizable range. */
+export interface PressureSelectionFacts {
+  readonly totalTokens: number
+  readonly surfaceTokens: number
+  readonly fixedTokens: number
+  readonly systemTokens: number
+  readonly thresholdTokens: number
+  readonly retainedBudget: number
+  readonly protectedTailTokens: number
+  readonly maxSelectedTokens: number | null
+  readonly surfaceNodes: number
 }
 
 /**
@@ -58,7 +73,10 @@ export function selectPressureRange(
     content: frameSummary([{ type: 'text', text: 'x' }]),
     source: { kind: 'user' },
   }))
-  const retainedBudget = Math.min(spec.retainTokens, spec.thresholdTokens - fixedTokens - minimumCheckpointTokens - 1)
+  const feasibleBudget = Math.min(spec.retainTokens, spec.thresholdTokens - fixedTokens - minimumCheckpointTokens - 1)
+  // Fixed content is inferred as the measured total minus the surface prices, so a provider anchor far above the
+  // per-node estimates can leave no feasible tail. Best effort then keeps the configured tail and summarizes older history.
+  const retainedBudget = feasibleBudget < 0 && options.bestEffort === true ? spec.retainTokens : feasibleBudget
   if (retainedBudget < 0) return null
   const protectedStart = measurement.nodes.findIndex((node, index) => (
     !(hasSystemHead && index === 0) && protectedNodes?.has(node.seq)
@@ -86,7 +104,14 @@ export function selectPressureRange(
     if (measurement.totalTokens - selectedTokens + minimumCheckpointTokens < spec.thresholdTokens) return range
     fallback ??= range
   }
-  return fallback !== undefined && options.bestEffort === true ? { ...fallback, partial: true } : null
+  if (options.bestEffort !== true) return null
+  if (fallback !== undefined) return { ...fallback, partial: true }
+  options.onNoRange?.({
+    totalTokens: measurement.totalTokens, surfaceTokens: measurement.surfaceTokens, fixedTokens, systemTokens,
+    thresholdTokens: spec.thresholdTokens, retainedBudget, protectedTailTokens: minimumRetention,
+    maxSelectedTokens: cap ?? null, surfaceNodes: measurement.nodes.length,
+  })
+  return null
 }
 
 /**
