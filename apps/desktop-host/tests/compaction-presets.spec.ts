@@ -37,14 +37,14 @@ function hostDefaultsConfig(): BasicCompactionConfig {
 function assertUnifiedPolicy(config: BasicCompactionConfig): void {
   const resolved = resolveConfig(config)
   for (const [provider, model, window, output, threshold] of [
-    ['muse-cloud-deepseek-official', 'deepseek-v4.1-flash-261017', 1_000_000, 393_216, 200_000],
-    ['muse-cloud-volcengine-ark', 'glm-5.3-flash-260828', 475_000, 128_000, 200_000],
-    ['muse-cloud-yunying', 'gpt-6.1-sol', 1_050_000, 128_000, 200_000],
-    ['muse-cloud-yunying', 'gemini-3.1-pro', 1_048_576, 65_536, 200_000],
-    ['personal', 'small', 8_192, 2_048, 3_380],
+    ['muse-cloud-deepseek-official', 'deepseek-v4.1-flash-261017', 1_000_000, 393_216, 470_000],
+    ['muse-cloud-volcengine-ark', 'glm-5.3-flash-260828', 475_000, 128_000, 223_250],
+    ['muse-cloud-yunying', 'gpt-6.1-sol', 1_050_000, 128_000, 470_000],
+    ['muse-cloud-yunying', 'gemini-3.1-pro', 1_048_576, 65_536, 470_000],
+    ['personal', 'small', 8_192, 2_048, 3_257],
   ] as const) {
     const policy = resolveTargetPolicy(resolved, { provider, model })
-    expect(policy).toMatchObject({ adaptiveBudget: true, workingTokenLimit: 200_000, thresholdRatio: 0.45 })
+    expect(policy).toMatchObject({ adaptiveBudget: true, workingTokenLimit: 470_000, thresholdRatio: 0.47 })
     const spec = resolveCompactSpec(policy, window, output)
     expect(spec.contextWindow).toBe(window)
     expect(spec.thresholdTokens).toBe(threshold)

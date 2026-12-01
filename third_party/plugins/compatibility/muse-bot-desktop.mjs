@@ -10,6 +10,7 @@ export const museBotDesktopCompatibility = Object.freeze({
   updateCheck: false,
   mainName: 'Muse',
   mainRole: '主理人',
+  checkTokens: 470000,
   settings: 'DS Bot settings dialog; the host settings shell stays off',
   webSearch: 'Muse profile unchanged; upstream search bundle omitted',
   runtime: 'native Cordis plugin in the existing Muse Host',
@@ -28,7 +29,7 @@ export function applyMuseBotDesktopCompatibility(directory) {
   }
   const patch = load(readFileSync(join(directory, 'cordis.patch.yml'), 'utf8'))
   const expected = [
-    { insert: [{ id: 'bot', name: 'ds-bot', config: { agentPreset: 'short-drama-v2', updateCheck: false, mainName: 'Muse', mainRole: '主理人', cardMediaHosts: ['https://muse.tos-cn-beijing.volces.com'], codeMode: { enabled: false } } }] },
+    { insert: [{ id: 'bot', name: 'ds-bot', config: { agentPreset: 'short-drama-v2', updateCheck: false, mainName: 'Muse', mainRole: '主理人', cardMediaHosts: ['https://muse.tos-cn-beijing.volces.com'], codeMode: { enabled: false }, checkTokens: 470000 } }] },
     { id: 'ui-settings-general', disabled: true },
     { id: 'agent-notes', disabled: true },
     { id: 'ui-settings-agent-notes', disabled: true },

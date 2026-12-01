@@ -50,6 +50,16 @@ test('rejects a bundle that puts Bot conversations on another preset', () => {
   })
 })
 
+test('Bot Sessions condense from Muse\'s 470K compaction line, not DS Bot\'s 380K default', () => {
+  assert.equal(museBotDesktopCompatibility.checkTokens, 470000)
+  assert.match(readFileSync(join(source, 'cordis.patch.yml'), 'utf8'), /^ {8}checkTokens: 470000$/mu)
+  staged(directory => {
+    const path = join(directory, 'cordis.patch.yml')
+    writeFileSync(path, readFileSync(path, 'utf8').replace(/^ {8}checkTokens: 470000\n/mu, ''))
+    assert.throws(() => applyMuseBotDesktopCompatibility(directory), /preserve the Muse profile services/u)
+  })
+})
+
 test('rejects a bundle that turns the upstream update check back on', () => {
   staged(directory => {
     const path = join(directory, 'cordis.patch.yml')
