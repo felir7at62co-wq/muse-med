@@ -160,20 +160,20 @@ export type WatchObservation =
  * @returns The child's failure class, or `provider_failure` when no failed child can be read.
  */
 async function failedChildReason(client: JubianClient, taskId: number, signal: AbortSignal): Promise<GenerationFailureCode> {
-  let data: unknown
+  let page: Record<string, unknown> | undefined
   try {
-    data = (await client.request({ method: 'POST', path: '/admin/aigc/video/task/sub/list?pageNum=1&pageSize=1000',
-      body: { aigcVideoTaskId: taskId }, signal })).data
+    page = record((await client.request({ method: 'POST', path: '/admin/aigc/video/task/sub/list?pageNum=1&pageSize=1000',
+      body: { aigcVideoTaskId: taskId }, signal })).data)
   } catch (error) {
     // The task is already known to have failed; an unreadable child page only leaves its class unknown.
     if (signal.aborted) throw error
     return 'provider_failure'
   }
-  const rows = record(data)?.rows
-  const failed = Array.isArray(rows) ? rows.find((row: unknown) => {
+  const rows: unknown[] = Array.isArray(page?.rows) ? page.rows : []
+  const failed = rows.find((row) => {
     const value = record(row)
     return value !== undefined && terminalOutcome(typeof value.taskStatus === 'string' ? value.taskStatus : '') === 'failed'
-  }) : undefined
+  })
   return failed === undefined ? 'provider_failure' : readVideoFailure(failed)
 }
 

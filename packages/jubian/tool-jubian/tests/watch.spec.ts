@@ -23,6 +23,7 @@ function provider(read: (path: string) => unknown) {
   } })
   return { client, calls }
 }
+const href = (url: RequestInfo | URL) => typeof url === 'string' ? url : url instanceof URL ? url.href : url.url
 const hooks: ReturnType<typeof watchJob>[] = []
 afterEach(async () => {
   for (const hook of hooks.splice(0)) { hook.cancel(); await hook.done }
@@ -273,7 +274,7 @@ describe('jubian watcher', () => {
   })
 
   it('still reports a failed operation when its child page cannot be read', async () => {
-    const client = new JubianClient({ credential: async () => 'test-token', fetch: async url => String(url).includes('/sub/list')
+    const client = new JubianClient({ credential: async () => 'test-token', fetch: async url => href(url).includes('/sub/list')
       ? new Response('unavailable', { status: 502 }) : new Response(JSON.stringify({ code: 200, data: task('failed') })) })
     expect(await observeWatchTask(client, args, new AbortController().signal))
       .toEqual({ status: 'failed', detail: 'provider operation failed (provider_failure)', reason: 'provider_failure' })
@@ -282,7 +283,7 @@ describe('jubian watcher', () => {
   it('stops reading the failure class when the observation is cancelled', async () => {
     const controller = new AbortController()
     const client = new JubianClient({ credential: async () => 'test-token', fetch: async (url) => {
-      if (!String(url).includes('/sub/list')) return new Response(JSON.stringify({ code: 200, data: task('failed') }))
+      if (!href(url).includes('/sub/list')) return new Response(JSON.stringify({ code: 200, data: task('failed') }))
       controller.abort(new Error('cancelled'))
       throw new Error('aborted')
     } })
