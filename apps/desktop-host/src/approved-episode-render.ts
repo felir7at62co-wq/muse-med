@@ -669,8 +669,10 @@ export function apply(ctx: Context, config: z.infer<typeof Config>): Promise<voi
         const wait = AbortSignal.any([signal, activation.signal, AbortSignal.timeout(10_000)])
         wait.throwIfAborted()
         const interrupted = Promise.withResolvers<never>()
-        const cancel = () => interrupted.reject(signal.aborted ? signal.reason : activation.signal.aborted ? activation.signal.reason
-          : new Error('SOURCE_QA_HOST_UNAVAILABLE: source authority was not mounted within 10 seconds'))
+        const cancel = () => {
+          interrupted.reject(signal.aborted ? signal.reason : activation.signal.aborted ? activation.signal.reason
+            : new Error('SOURCE_QA_HOST_UNAVAILABLE: source authority was not mounted within 10 seconds'))
+        }
         wait.addEventListener('abort', cancel, { once: true })
         try {
           const factory = await Promise.race([sourceReady.promise, interrupted.promise])

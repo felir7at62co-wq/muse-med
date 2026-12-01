@@ -1166,14 +1166,16 @@ export function apply(ctx: Context, config: Config = {}): void {
     readonly contentReview: Awaited<ReturnType<typeof createContentReviewVerifier>> } | undefined
   let nextScope = Promise.withResolvers<NonNullable<typeof sourceQaScope>>()
   const lifetime = new AbortController()
-  ctx.effect(() => () => lifetime.abort(new Error('SOURCE_QA_HOST_UNAVAILABLE: 渲染宿主已卸载。')))
+  ctx.effect(() => () => { lifetime.abort(new Error('SOURCE_QA_HOST_UNAVAILABLE: 渲染宿主已卸载。')) })
   const readScope = async (signal: AbortSignal, detail = 'SOURCE_QA_HOST_UNAVAILABLE: 当前会话缺少源片复验服务') => {
     if (sourceQaScope) return sourceQaScope
     const wait = AbortSignal.any([signal, lifetime.signal, AbortSignal.timeout(1500)])
     wait.throwIfAborted()
     const ended = Promise.withResolvers<never>()
-    const cancel = () => ended.reject(signal.aborted ? signal.reason : lifetime.signal.aborted ? lifetime.signal.reason
-      : Error(detail + '，等待服务挂载超时。'))
+    const cancel = () => {
+      ended.reject(signal.aborted ? signal.reason : lifetime.signal.aborted ? lifetime.signal.reason
+        : Error(detail + '，等待服务挂载超时。'))
+    }
     wait.addEventListener('abort', cancel, { once: true })
     try { return await Promise.race([nextScope.promise, ended.promise]) }
     finally { wait.removeEventListener('abort', cancel) }
@@ -1358,7 +1360,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         signal.throwIfAborted()
       }, async (receipt) => {
         const scope = await readScope(exec.signal, '当前会话无法复验本地转写记录')
-        scope.offlineWords(session, AbortSignal.any([exec.signal, scope.signal]))(receipt)
+        await scope.offlineWords(session, AbortSignal.any([exec.signal, scope.signal]))(receipt)
       })
       return coverage === undefined ? report : { ...report, speech_coverage: toolSpeechCoverage(coverage) }
     },

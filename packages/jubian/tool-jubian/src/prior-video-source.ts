@@ -202,7 +202,7 @@ export async function createHistoricalVideoSourceVerifier(ctx: Context): Promise
     const key = sourceKey(input)
     const local = projection.stateOf(session)
     let state = local
-    let reload = async () => projection.stateOf(session)
+    let reload: () => State | Promise<State> = () => projection.stateOf(session)
     const card = JSON.stringify([input.scriptId, input.storyboardId])
     if (!local.queried[card]) {
       const registry = ctx.get('workspaceRegistry')
@@ -240,7 +240,7 @@ export async function createHistoricalVideoSourceVerifier(ctx: Context): Promise
           const source = candidate?.originals[key]
           if (!source) continue
           const keyForDownload = downloadKey(input.sourcePath, source.originalUrlSha256)
-          const download = candidate?.downloads[keyForDownload]
+          const download = candidate.downloads[keyForDownload]
           if (!download) continue
           const prior = state.downloads[keyForDownload]
           if (state !== local && (state.originals[key]?.originalUrlSha256 !== source.originalUrlSha256

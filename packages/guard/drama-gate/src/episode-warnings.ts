@@ -72,7 +72,8 @@ export async function recordEpisodeWarnings(scope: Scope, raw: unknown, gateNote
   const result = row(raw)
   if (result.script_id !== undefined && number(result.script_id) !== scope.script
     || result.episode !== undefined && number(result.episode) !== String(Number(scope.episode))) return
-  const notes = [...new Set([...(Array.isArray(result.warnings) ? result.warnings : []), gateNote]
+  const warnings: readonly unknown[] = Array.isArray(result.warnings) ? result.warnings : []
+  const notes = [...new Set([...warnings, gateNote]
     .filter((item): item is string => typeof item === 'string' && item.trim().length > 0).map(item => item.trim()))]
   if (!notes.length || await scriptOwner(scope.project) !== scope.script) return
   if (scope.packageSha && await packageHash(scope.project, scope.episode, scope.script) !== scope.packageSha) return

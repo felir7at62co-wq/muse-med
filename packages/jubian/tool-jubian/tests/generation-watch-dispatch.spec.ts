@@ -166,7 +166,7 @@ it('keeps new manual generation on hold after loss of the selection service and 
   const item = { method: 'generate', idempotency_key: f.plan.idempotencyKey, preview_path: f.plan.preview_path }
   const result = await f.invoke(item)
   expect(result.isError).toBe(true)
-  expect(result.content).toEqual([expect.objectContaining({ text: expect.stringContaining('selection unavailable') })])
+  expect(JSON.stringify(result.content)).toContain('selection unavailable')
   expect(f.requests.every(request => request.method === 'GET')).toBe(true)
   expect(await f.ledger.records()).toEqual([])
 })

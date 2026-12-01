@@ -152,7 +152,9 @@ it('requires unique project membership and agreeing project and receipt identiti
   await expect(check()).resolves.toMatchObject({ path: f.sourcePath })
   f.start('jubian_video', lookup, second)({ [TOOL_BODY_META_KEY]: { historical_video_sources: [originalFact] } })
   await expect(check()).resolves.toMatchObject({ path: f.sourcePath })
-  const other = (overrides: object) => f.start('jubian_media', downloadArgs, second)({ [TOOL_BODY_META_KEY]: { ...f.receipt, ...overrides } })
+  const other = (overrides: object) => {
+    f.start('jubian_media', downloadArgs, second)({ [TOOL_BODY_META_KEY]: { ...f.receipt, ...overrides } })
+  }
   other({ bytes: f.receipt.bytes + 1 })
   await expect(check()).rejects.toThrow('HISTORICAL_VIDEO_SOURCE_CHANGED')
   other({ sha256: 'sha256:' + '7'.repeat(64) })

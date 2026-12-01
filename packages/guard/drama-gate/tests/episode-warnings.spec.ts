@@ -84,7 +84,7 @@ it('publishes one immutable record per notice across duplicate and concurrent na
   for (const file of files) {
     const bytes = await readFile(join(f.journal, file))
     expect(file).toBe(digest(bytes) + '.json')
-    const note = JSON.parse(bytes.toString())
+    const note = JSON.parse(bytes.toString()) as { readonly warnings: readonly string[] }
     expect(note).toMatchObject({ package_sha256: f.scope.packageSha, output_sha256: sha })
     notes.push(...note.warnings)
   }

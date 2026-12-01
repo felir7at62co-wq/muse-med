@@ -95,6 +95,12 @@ export function revise(task: CoordinationTask, changes: Partial<Assignment>): Co
   return { ...task, attempts: [...task.attempts.slice(0, -1), { ...latest(task), ...changes }] }
 }
 
+function reportFields(task: CoordinationTask, attempt: Assignment): Omit<ReportTask, 'report'> {
+  return { id: task.id, title: task.title, revision: attempt.revision, sessionId: attempt.sessionId,
+    cwd: attempt.cwd, status: attempt.status, issue: attempt.issue,
+    ...(attempt.warnings === undefined ? {} : { warnings: attempt.warnings }) }
+}
+
 /**
  * Project a task onto Main's routing row for its latest revision.
  * @param task - Validated task record.
@@ -102,9 +108,7 @@ export function revise(task: CoordinationTask, changes: Partial<Assignment>): Co
  */
 export function routingTask(task: CoordinationTask): RoutingTask {
   const attempt = latest(task)
-  return { id: task.id, title: task.title, revision: attempt.revision, sessionId: attempt.sessionId,
-    cwd: attempt.cwd, status: attempt.status, issue: attempt.issue,
-    ...(attempt.warnings === undefined ? {} : { warnings: attempt.warnings }),
+  return { ...reportFields(task, attempt),
     report: attempt.report === null ? null
       : { outcome: attempt.report.outcome, summary: attempt.report.summary, fileCount: attempt.report.files.length },
     ...(attempt.attention === undefined ? {} : { attention: attempt.attention }) }
@@ -117,9 +121,7 @@ export function routingTask(task: CoordinationTask): RoutingTask {
  */
 export function reportTask(task: CoordinationTask): ReportTask {
   const attempt = latest(task)
-  return { id: task.id, title: task.title, revision: attempt.revision, sessionId: attempt.sessionId,
-    cwd: attempt.cwd, status: attempt.status, issue: attempt.issue,
-    ...(attempt.warnings === undefined ? {} : { warnings: attempt.warnings }),
+  return { ...reportFields(task, attempt),
     report: attempt.report === null ? null : { ...attempt.report, files: attempt.report.files.map(file => ({
       path: file.path, ...(file.description === undefined ? {} : { description: file.description }),
     })) } }
