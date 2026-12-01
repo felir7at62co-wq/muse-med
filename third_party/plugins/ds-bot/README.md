@@ -169,7 +169,7 @@ When Muse account settings are available, the Main Bot’s setup card offers Mus
 
 Background work appears as small bubbles around the avatar in Bot and group chat details. A bubble expands over the details view to show progress, the next scheduled run, or available actions. Finished tasks fade out of the details. Bot details include the Bot’s other open conversations. Group details cover the group’s own conversation and each member’s conversation in that group. Stop ends the selected job, command, terminal, or open turn. Pause and Resume control future scheduled deliveries. A run that has already started continues. Use Bot or group settings to add a scheduled task.
 
-When a Bot is waiting for a subagent, its status distinguishes an active run, a result ready for the Bot to read, an incomplete ending, and activity the host cannot confirm. A failed run reports the last tool it attempted and the file writes confirmed by its own tool results. The Bot's context menu can give up an outstanding wait and tell the Bot to proceed with the missing answer recorded.
+When a Bot is waiting for a subagent, its status distinguishes an active run, a result ready for the Bot to read, an incomplete ending, and activity the host cannot confirm. The Bot's context menu can give up an outstanding wait and tell the Bot to proceed with the missing answer recorded.
 
 ## Memory
 
