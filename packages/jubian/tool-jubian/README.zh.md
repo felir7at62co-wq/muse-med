@@ -304,7 +304,7 @@ inherited process environment (read-only, highest)
 
 生成通知在生产者缺席时仍保留正文、来源元数据与消息身份。本插件不激活已归档的 DS Bot。带旧群组分配的记录保留待核实；来源元数据不能决定其他通知接收者。
 
-原生视频提交支持交接文件里的 `video_tasks/<文件名>.storyboard-native.prepared.json`。路径以绝对 `project_dir` 为准，省略时使用提交会话所属工作区。单包和批量提交均沿用准备阶段的原预览指纹。
+原生视频提交支持交接文件里的 `video_tasks/<文件名>.storyboard-native.prepared.json`。路径以绝对 `project_dir` 为准，省略时使用提交会话所属工作区。普通无界面命令行会话未启用工作区登记和生成观察时，`project/video_tasks/<文件名>.storyboard-native.prepared.json` 和相对的 `project_dir` 均从会话工作目录定位。同批预览必须属于同一项目。单包和批量提交均沿用准备阶段的原预览指纹。
 
 启用 `generationWatch` 后，原生 `submit_video`、`submit_video_batch` 及 `generate` 的原生提交阶段在派发前登记原预览 key。可信工具体结果记录原 Session、模型与推理级别、工作目录和带版本的工作区成员关系；工具返回 `generation_watch_id`。Host 观察已有提供方任务，缺少回执时按原 key 只读对账。新视频 PUT 共用账本写锁，并在派发前持久记录发送栅栏。只有已结束的初次派发提供可信未发送证据，才允许显式更正的同 key 后继记录；旧回执保持原样。结果不明不授权重发。
 

@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { modelSelectionProjectionDefinition } from '@deepseek-ai/dsh-agent'
@@ -43,7 +43,12 @@ import { bodyHash } from '../src/write.ts'
 
 const selection = { provider: 'mock', model: 'mock' }
 
-async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEffortId; sessionVideoSelection?: boolean } = {}) {
+async function host(options: {
+  recorded?: boolean
+  reasoningEffort?: ReasoningEffortId
+  sessionVideoSelection?: boolean
+  generationWatch?: boolean
+} = {}) {
   const root = await mkdtemp(join(tmpdir(), 'muse-watch-dispatch-'))
   const resources: { ctx?: Context; restoreTransport?: () => void } = {}
   onTestFinished(async () => {
@@ -90,7 +95,7 @@ async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEf
     { id: 'loop', name: 'cordis:loop', config: { agents: [] } },
     { id: 'controller', name: 'cordis:controller' },
     { id: 'jubian', name: 'cordis:jubian', config: { baseUrl: 'https://watch-dispatch.invalid', workspaceSecrets: false,
-      ledgerRoot: join(root, 'ledger'), generationWatch: true, watchPollIntervalMs: 60_000, watchTimeoutMs: 60_000,
+      ledgerRoot: join(root, 'ledger'), generationWatch: options.generationWatch ?? true, watchPollIntervalMs: 60_000, watchTimeoutMs: 60_000,
       videoBatchMaxItems: 2, ...options.sessionVideoSelection ? { sessionVideoSelection: true,
         defaultVideoModel: { modelId: model.modelId, platformId: model.platformId, resolution: model.resolution } } : {} } },
   ], builtins: { prompt: SystemPrompt, tools: Tools, 'native-executor': NativeExecutor, credentials: MemoryCredentials, llm: Llm, sessions: SessionStore,
@@ -348,6 +353,54 @@ it('requires a canonical project and regular file when there is no workspace aut
   await f.ownedFiber.dispose()
   const result = await f.invoke({ ...args, project_dir: f.root })
   expect(JSON.stringify(result.content)).toContain('original native Session')
+  expect(f.requests.every(row => row.method === 'GET')).toBe(true)
+})
+
+it('replays the original preview and key from a native headless Session directory without a second paid send', async () => {
+  const f = await host({ generationWatch: false })
+  await f.ownedFiber.dispose()
+  vi.spyOn(f.ctx.workingDirectory, 'get').mockReturnValue(dirname(f.root))
+  const file = relative(f.root, f.plan.preview_path)
+  const item = { preview_path: './' + join(basename(f.root), file), idempotency_key: f.plan.idempotencyKey }
+  const submitted = await f.invoke({ method: 'submit_video', project_dir: basename(f.root), ...item })
+  expect(submitted.isError, JSON.stringify(submitted.content)).toBe(false)
+  const batch = await f.invoke({ method: 'submit_video_batch', video_previews: [item] })
+  expect(batch.isError, JSON.stringify(batch.content)).toBe(false)
+  await f.directoryFiber.dispose()
+  const alias = await f.invoke({ method: 'generate', ...item, preview_path: file })
+  expect(alias.isError, JSON.stringify(alias.content)).toBe(false)
+  expect(await f.ledger.records()).toHaveLength(1)
+  expect(f.requests.every(row => row.method === 'GET')).toBe(true)
+})
+
+it('refuses headless paths with an ambiguous directory, an unrelated project or an untrusted caller', async () => {
+  const f = await host({ generationWatch: false })
+  await f.ownedFiber.dispose()
+  const session = async () => ({ sessionDirectory: f.root })
+  const file = relative(f.root, f.plan.preview_path)
+  const item = { preview_path: file, idempotency_key: f.plan.idempotencyKey }
+  const args = { method: 'submit_video', ...item }
+  for (const project_dir of ['C:project', '\\project']) {
+    await expect(resolveVideoSubmitPaths({ ...args, project_dir }, session)).rejects.toThrow('absolute project_dir')
+  }
+  for (const prefix of ['../', './other/./', 'other//', 'C:project/', '\\project/']) {
+    await expect(resolveVideoSubmitPaths({ ...args, preview_path: prefix + file }, session)).rejects.toThrow('project video_tasks')
+  }
+  await expect(resolveVideoSubmitPaths(args, async () => ({ sessionDirectory: '.' }))).rejects.toThrow('absolute Session working directory')
+  await expect(resolveVideoSubmitPaths({ method: 'submit_video_batch', video_previews: [item,
+    { ...item, preview_path: 'different/' + file }] }, session)).rejects.toThrow('project video_tasks')
+  const unbound = await f.invoke(args, false)
+  expect(unbound.error?.message).toContain('absolute project_dir')
+  const { agent } = await f.ctx.agents.create({ sessionId: SessionId('headless-child'),
+    meta: { cwd: f.root, origin: 'subagent', parentSession: f.agent.id } })
+  const child = await executeToolFixture(f.ctx, { name: 'jubian_storyboard', arguments: args,
+    callId: ToolCallId('unowned-child'), signal: new AbortController().signal, agent })
+  expect(child.error?.message).toContain('absolute project_dir')
+  await f.directoryFiber.dispose()
+  const empty = await f.ctx.agentLoop.create(SessionId('headless-without-directory'), selection)
+  const missing = await executeToolFixture(f.ctx, { name: 'jubian_storyboard', arguments: args,
+    callId: ToolCallId('unlocated-session'), signal: new AbortController().signal, agent: empty })
+  expect(missing.error?.message).toContain('absolute project_dir')
   expect(f.requests.every(row => row.method === 'GET')).toBe(true)
 })
 

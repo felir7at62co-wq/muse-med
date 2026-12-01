@@ -1365,7 +1365,11 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       let previewOwner: GenerationWorkspaceIdentity | undefined
       const args = historyReadOnly ? requested : await resolveVideoSubmitPaths(requested, async () => {
         const authority = ctx.get('generationWorkspaceAuthority')
-        if (!authority) return undefined
+        if (!authority) {
+          if (config.generationWatch || !agent || agent.session.header.origin === 'subagent') return undefined
+          const directory = ctx.get('workingDirectory')?.get(agent.session) ?? agent.session.header.cwd
+          return directory ? { sessionDirectory: directory } : undefined
+        }
         previewOwner = agent && await authority.capture(agent.session.id, exec.signal)
         if (!previewOwner) throw new Error('Relative video previews require a Session with an owned workspace')
         return previewOwner.workspacePath
