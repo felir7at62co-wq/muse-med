@@ -228,9 +228,12 @@ export async function applyCompleteReview(ctx: Context, config: Config,
 
   ctx.on('llm/stream', async function* (options, next) {
     const session = options.sessionId === undefined ? undefined : sessions.get(options.sessionId)
-    const model = session === undefined || !isAgentLoopRequest(options) ? undefined
-      : await llm.resolveModelInfo(options.provider, options.model, options.signal)
-    if (session && isAgentLoopRequest(options)) withheldRequests.delete(session)
+    let admitsFrameImages = false
+    if (session !== undefined && isAgentLoopRequest(options)) {
+      withheldRequests.delete(session)
+      const model = await llm.resolveModelInfo(options.provider, options.model, options.signal)
+      admitsFrameImages = model.inputModalities?.includes('image') === true
+    }
     const delivered = new Map<string, string>()
     const requestStart: number = session?.seq ?? 0
     const retained: { label: string | undefined; attachment: string }[] = []
@@ -247,7 +250,7 @@ export async function applyCompleteReview(ctx: Context, config: Config,
         }
       }
     }
-    const admitted = session === undefined || !model?.inputModalities?.includes('image') ? []
+    const admitted = session === undefined || !admitsFrameImages ? []
       : Object.values(reviewsOf(readReviews, session)).flatMap(review => review.frames
         .filter(frame => !frame.exposed && frame.refused_request_seq === undefined && frame.image !== undefined
           && delivered.get(`${review.id}/${frame.id}`) === frame.image.attachmentId)
@@ -255,7 +258,7 @@ export async function applyCompleteReview(ctx: Context, config: Config,
     const retainedPending = retained.map(image => admitted.some(frame => `${frame.review}/${frame.frame}` === image.label
       && frame.image === image.attachment) ? image.label : undefined)
     const recordRefusal = () => {
-      if (!active || !session || options.signal?.aborted || !model?.inputModalities?.includes('image')) return
+      if (!active || !session || options.signal?.aborted || !admitsFrameImages) return
       const refused = new Set<string>()
       const sourceImages = new Map<string, string>()
       for (const review of Object.values(reviewsOf(readReviews, session))) {

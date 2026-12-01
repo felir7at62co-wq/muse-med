@@ -91,7 +91,8 @@
 | `event:turn/end` | event | `0f8512903d94f57a4748fa1a2092e64342856796684e6b8343db685b192745ce` | [`{ type: "turn/end" }`](#persistence-type-sha256-0f8512903d94f57a4748fa1a2092e64342856796684e6b8343db685b192745ce) |
 | `event:turn/start` | event | `aa0957eca50aeb28bcd2e6930b95809926edacb550c8c340ba526ba6b861b3d8` | [`{ type: "turn/start" }`](#persistence-type-sha256-aa0957eca50aeb28bcd2e6930b95809926edacb550c8c340ba526ba6b861b3d8) |
 | `event:user/message` | event | `27484ff65e01149b0baead1bb7f0e34ac41076d02d50454f77f394fced668e2b` | [`{ type: "user/message" }`](#persistence-type-sha256-27484ff65e01149b0baead1bb7f0e34ac41076d02d50454f77f394fced668e2b) |
-| `event:video/review` | event | `1494cebd6a70f38c07d1b10fbfa12b2e6e373b564b44548772324383f887aacc` | [`{ type: "video/review" }`](#persistence-type-sha256-1494cebd6a70f38c07d1b10fbfa12b2e6e373b564b44548772324383f887aacc) |
+| `event:video-review/refused-images` | event | `f6a966a09f645e4dbe255597ffe4131abb46a80ee6853181cfeb19ebc292aa24` | [`{ type: "video-review/refused-images" }`](#persistence-type-sha256-f6a966a09f645e4dbe255597ffe4131abb46a80ee6853181cfeb19ebc292aa24) |
+| `event:video/review` | event | `118ded7e4483464445b0ba68aee96fe9f1091e8c13b8c18d480d95e90bd1f763` | [`{ type: "video/review" }`](#persistence-type-sha256-118ded7e4483464445b0ba68aee96fe9f1091e8c13b8c18d480d95e90bd1f763) |
 | `event:web/deepseek-search-llm-request` | event | `0c556c9b9f2a96238a6b9bbb99e748206cbff2ed6203041c9571f04ae5802f52` | [`{ type: "web/deepseek-search-llm-request" }`](#persistence-type-sha256-0c556c9b9f2a96238a6b9bbb99e748206cbff2ed6203041c9571f04ae5802f52) |
 | `event:working-directory/change` | event | `124aa62078ca3311353b39cc3bf6c75da281338be6bbf672f8b361d828cddca3` | [`{ type: "working-directory/change" }`](#persistence-type-sha256-124aa62078ca3311353b39cc3bf6c75da281338be6bbf672f8b361d828cddca3) |
 | `event:workspace/changes` | event | `e308ccf867a5398e316e0af8cb6ce238a8d33a63b9b384c8250a686786285f72` | [`{ type: "workspace/changes" }`](#persistence-type-sha256-e308ccf867a5398e316e0af8cb6ce238a8d33a63b9b384c8250a686786285f72) |
@@ -1430,7 +1431,23 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }
 ```
 
-来源：[`packages/perception/tool-video-inspect/src/review-state.ts:57`](../packages/perception/tool-video-inspect/src/review-state.ts)
+来源：[`packages/perception/tool-video-inspect/src/review-state.ts:58`](../packages/perception/tool-video-inspect/src/review-state.ts)
+
+### `video-review/*`
+
+<a id="video-reviewrefused-images--log-only"></a>
+
+#### `video-review/refused-images` — log-only
+
+```ts persistence-catalog
+/**
+ * Withhold a reviewed source's refused image occurrences from later requests.
+ * @messageProjection
+ */
+'video-review/refused-images': SessionEventMap['image/offload']
+```
+
+来源：[`packages/perception/tool-video-inspect/src/frame-images.ts:22`](../packages/perception/tool-video-inspect/src/frame-images.ts)
 
 ### `web/*`
 
@@ -3424,6 +3441,14 @@ SHA-256: `de25352d2dc4196309bd84b5bac6319f6d5c898ea0e82bb5ae66c5738d0d426f`
 
 `"user/message"`
 
+<a id="persistence-type-sha256-ebf92dbb35cb14d95bec6dad991cef1cfe950938af7553484a50519192bfcc38"></a>
+
+### `"video-review/refused-images"`
+
+SHA-256: `ebf92dbb35cb14d95bec6dad991cef1cfe950938af7553484a50519192bfcc38`
+
+`"video-review/refused-images"`
+
 <a id="persistence-type-sha256-1d77201e9587ac01c08665e7378e5a6a762bd9194b8f8d2c10e0ef7d669a3c6c"></a>
 
 ### `"video/review"`
@@ -5236,7 +5261,7 @@ SHA-256: `cf037f096a7bafb2d86f8805602fa462c99d4b22306e74e7d61042215093805c`
 
 [`ReviewEvent`](#persistence-type-sha256-76c16732f0fdf1feba15d52dce1e945286db5a553765a7688f914b2cba3fec9f) 的数组。
 
-<a id="persistence-type-sha256-664ea8453928485ec8460670888dcd462cccafbebd8c09f3075121a02e3cea4b"></a>
+<a id="persistence-type-sha256-91a83ff95eb56970922447f355b5148ec842966a822a738202e3d09c938237c4"></a>
 
 <a id="persistence-type-packagesperceptiontool-video-inspectsrcreview-statetsreviewframe"></a>
 
@@ -5244,9 +5269,9 @@ SHA-256: `cf037f096a7bafb2d86f8805602fa462c99d4b22306e74e7d61042215093805c`
 
 ### `ReviewFrame`
 
-SHA-256: `664ea8453928485ec8460670888dcd462cccafbebd8c09f3075121a02e3cea4b`
+SHA-256: `91a83ff95eb56970922447f355b5148ec842966a822a738202e3d09c938237c4`
 
-来源：[`packages/perception/tool-video-inspect/src/review-state.ts:45`](../packages/perception/tool-video-inspect/src/review-state.ts)
+来源：[`packages/perception/tool-video-inspect/src/review-state.ts:46`](../packages/perception/tool-video-inspect/src/review-state.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -5257,15 +5282,16 @@ SHA-256: `664ea8453928485ec8460670888dcd462cccafbebd8c09f3075121a02e3cea4b`
 | `image` | 可选 | [`{ attachmentId, bytes, height, mediaType, … }`](#persistence-type-sha256-b14ed9d0940f30765ddd59b7fd792c0c60ac0297d7c67318ad7bead8013e047c) |
 | `observation` | 可选 | [`{ change, character_checks?, uncertainty, visible }`](#persistence-type-sha256-440692058aa72fd4c1f602722c96d3965e33f45a0ef12a7d88521cefb79197e7) |
 | `reasons` | 必需 | [`string[]`](#persistence-type-sha256-93c33d9687613293f8c95d46c4d922fe9ceae83b84c384beff5c3315abe005f2) |
+| `refused_request_seq` | 可选 | `number` |
 | `time` | 必需 | `number` |
 
-<a id="persistence-type-sha256-2448ec88a5534b084591088b52855884165e7b686145790981a1ab3ca74a0622"></a>
+<a id="persistence-type-sha256-7cc3a55aa090b4668debbaa818e752a2fbfe02f3b4749a9aac88fd5e480bd462"></a>
 
 ### `ReviewFrame[]`
 
-SHA-256: `2448ec88a5534b084591088b52855884165e7b686145790981a1ab3ca74a0622`
+SHA-256: `7cc3a55aa090b4668debbaa818e752a2fbfe02f3b4749a9aac88fd5e480bd462`
 
-[`ReviewFrame`](#persistence-type-sha256-664ea8453928485ec8460670888dcd462cccafbebd8c09f3075121a02e3cea4b) 的数组。
+[`ReviewFrame`](#persistence-type-sha256-91a83ff95eb56970922447f355b5148ec842966a822a738202e3d09c938237c4) 的数组。
 
 <a id="persistence-type-sha256-eac7cba484f1152ed8d32305e3a4cb080bfacca292dfdb5aaae125398d958642"></a>
 
@@ -6174,7 +6200,7 @@ SHA-256: `cde73a202de8f63d89ce64c6863669306d0ea0ec03f42e85191dcaca06da8828`
 
 [`UserMessage`](#persistence-type-sha256-43b02ad01f42ca47c484444207c7e43c8cebf3a3f2dc0ddf89465784f7d61ce2) 的数组。
 
-<a id="persistence-type-sha256-afe7156c94000f331be6ea3ac16ac608b99ca33c6abb352a84a79441869ea42a"></a>
+<a id="persistence-type-sha256-48a46edd1805d24106a28806088cd81339543a4e108dd9c2527f4baaffcdb566"></a>
 
 <a id="persistence-type-packagesperceptiontool-video-inspectsrcreview-statetsvideoreview"></a>
 
@@ -6182,9 +6208,9 @@ SHA-256: `cde73a202de8f63d89ce64c6863669306d0ea0ec03f42e85191dcaca06da8828`
 
 ### `VideoReview`
 
-SHA-256: `afe7156c94000f331be6ea3ac16ac608b99ca33c6abb352a84a79441869ea42a`
+SHA-256: `48a46edd1805d24106a28806088cd81339543a4e108dd9c2527f4baaffcdb566`
 
-来源：[`packages/perception/tool-video-inspect/src/review-state.ts:47`](../packages/perception/tool-video-inspect/src/review-state.ts)
+来源：[`packages/perception/tool-video-inspect/src/review-state.ts:48`](../packages/perception/tool-video-inspect/src/review-state.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -6192,7 +6218,7 @@ SHA-256: `afe7156c94000f331be6ea3ac16ac608b99ca33c6abb352a84a79441869ea42a`
 | `episode` | 必需 | `string` |
 | `event_groups` | 可选 | [`ReviewEvent[]`](#persistence-type-sha256-cf037f096a7bafb2d86f8805602fa462c99d4b22306e74e7d61042215093805c) |
 | `follow_up` | 可选 | [`{ reason?, status }`](#persistence-type-sha256-8a6f5e3a5b07811520774425ac2dbd89aaaa035f8c155686a9ca212fd5a03848) |
-| `frames` | 必需 | [`ReviewFrame[]`](#persistence-type-sha256-2448ec88a5534b084591088b52855884165e7b686145790981a1ab3ca74a0622) |
+| `frames` | 必需 | [`ReviewFrame[]`](#persistence-type-sha256-7cc3a55aa090b4668debbaa818e752a2fbfe02f3b4749a9aac88fd5e480bd462) |
 | `id` | 必需 | `string` |
 | `path` | 必需 | `string` |
 | `scan_complete` | 必需 | `boolean` |
@@ -6507,17 +6533,6 @@ SHA-256: `50cf02d875f8a1f1411f4a6fbcffab9120ccef5f74a47331fbf29480e5f68f48`
 - `"fork"`
 - `"fresh"`
 
-<a id="persistence-type-sha256-5d39856585b9a9211145824c4cbec575ea9d9473a1534725b49f294e15f183ea"></a>
-
-### `union (2 variants)`
-
-SHA-256: `5d39856585b9a9211145824c4cbec575ea9d9473a1534725b49f294e15f183ea`
-
-| kind | form 属性 | 其他必需字段 | 完整定义 |
-|---|---|---|---|
-| `start` | 未声明 | `review`: [`VideoReview`](#persistence-type-sha256-afe7156c94000f331be6ea3ac16ac608b99ca33c6abb352a84a79441869ea42a) | [`{ kind: "start" }`](#persistence-type-sha256-d59137e063c0df708f986da987e6158383cb04cd5c179d90d92851f926d40abb) |
-| `update` | 未声明 | `frame_count`: `number`; `frames`: [`ReviewFrame[]`](#persistence-type-sha256-2448ec88a5534b084591088b52855884165e7b686145790981a1ab3ca74a0622); `id`: `string`; `path`: `string`; `scan_complete`: `boolean`; `scanned_until`: `number` | [`{ kind: "update" }`](#persistence-type-sha256-cd78721627d25b1f3c4f7143c811e4981265cc8a02a9628b24b133224313bdee) |
-
 <a id="persistence-type-sha256-6fdf65305cedfa59762ff497c9893db130beea522363c039f3a492e9df971e2a"></a>
 
 ### `union (2 variants)`
@@ -6539,6 +6554,17 @@ SHA-256: `824a4aad44a54e245c67196817d67946734a2dc0eee0b0b6834a5b2a6ef352ce`
 |---|---|---|---|
 | `owner` | 未声明 | 无 | [`{ kind: "owner" }`](#persistence-type-sha256-deebfc7c62177ea840f23c6362b8615bc78ffa93377dd5d243c04e541c413af5) |
 | `share-viewer` | 未声明 | `actor`: [`{ displayName?, providerId, subjectId, tenantId }`](#persistence-type-sha256-0a92c5bdfa06c2e2615b777728f3aa95f408d43b9012e7b754568311251db623); `shareId`: `string` | [`ShareViewerPrincipal`](#persistence-type-sha256-4d60dddaa65d3da8d4cd014d85ce3d2c2875664dd0433e331d8e9d395289686b) |
+
+<a id="persistence-type-sha256-d558cf577f4beb8e3d316723329026be26389f159e3c642c3ce2e73e507b6542"></a>
+
+### `union (2 variants)`
+
+SHA-256: `d558cf577f4beb8e3d316723329026be26389f159e3c642c3ce2e73e507b6542`
+
+| kind | form 属性 | 其他必需字段 | 完整定义 |
+|---|---|---|---|
+| `start` | 未声明 | `review`: [`VideoReview`](#persistence-type-sha256-48a46edd1805d24106a28806088cd81339543a4e108dd9c2527f4baaffcdb566) | [`{ kind: "start" }`](#persistence-type-sha256-fae51fc5ec47c344185f9aa4675b879ef9f752c07ca853519439c39215b60a8b) |
+| `update` | 未声明 | `frame_count`: `number`; `frames`: [`ReviewFrame[]`](#persistence-type-sha256-7cc3a55aa090b4668debbaa818e752a2fbfe02f3b4749a9aac88fd5e480bd462); `id`: `string`; `path`: `string`; `scan_complete`: `boolean`; `scanned_until`: `number` | [`{ kind: "update" }`](#persistence-type-sha256-5081531f521a70298e614c0b4b5992bb81868adf7702c4cc53c3f653d18f0478) |
 
 <a id="persistence-type-sha256-5776e5553ff2dfe3f5bc202dbb1e7c9f93e35a531aebb7764c23b2b6153b2ccc"></a>
 
@@ -8864,18 +8890,18 @@ SHA-256: `9e8ee2aab8848eb1086bc95e19447e25c68bc04e28d46eb6ca553760874b9627`
 | `kind` | 必需 | `"session-activity"` |
 | `sections` | 必需 | [`ContextSnapshotSection[]`](#persistence-type-sha256-c748fb42c80a120038a8c587af80ec39924803c401364db11c8974d5bf6d0262) |
 
-<a id="persistence-type-sha256-d59137e063c0df708f986da987e6158383cb04cd5c179d90d92851f926d40abb"></a>
+<a id="persistence-type-sha256-fae51fc5ec47c344185f9aa4675b879ef9f752c07ca853519439c39215b60a8b"></a>
 
 ### `{ kind: "start" }`
 
-SHA-256: `d59137e063c0df708f986da987e6158383cb04cd5c179d90d92851f926d40abb`
+SHA-256: `fae51fc5ec47c344185f9aa4675b879ef9f752c07ca853519439c39215b60a8b`
 
-来源：[`packages/perception/tool-video-inspect/src/review-state.ts:57`](../packages/perception/tool-video-inspect/src/review-state.ts)
+来源：[`packages/perception/tool-video-inspect/src/review-state.ts:58`](../packages/perception/tool-video-inspect/src/review-state.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
 | `kind` | 必需 | `"start"` |
-| `review` | 必需 | [`VideoReview`](#persistence-type-sha256-afe7156c94000f331be6ea3ac16ac608b99ca33c6abb352a84a79441869ea42a) |
+| `review` | 必需 | [`VideoReview`](#persistence-type-sha256-48a46edd1805d24106a28806088cd81339543a4e108dd9c2527f4baaffcdb566) |
 
 <a id="persistence-type-sha256-1d76406cbb2ddadb0dbbb51e9d8bc6cf678fed455cf8eb512f36f7c86d37a62f"></a>
 
@@ -9225,20 +9251,20 @@ SHA-256: `8fcb0b44a575e998665c053643d1ab04c82f39253ebd190ac0c975b78e40b543`
 |---|---|---|
 | `kind` | 必需 | `"tool-registry"` |
 
-<a id="persistence-type-sha256-cd78721627d25b1f3c4f7143c811e4981265cc8a02a9628b24b133224313bdee"></a>
+<a id="persistence-type-sha256-5081531f521a70298e614c0b4b5992bb81868adf7702c4cc53c3f653d18f0478"></a>
 
 ### `{ kind: "update" }`
 
-SHA-256: `cd78721627d25b1f3c4f7143c811e4981265cc8a02a9628b24b133224313bdee`
+SHA-256: `5081531f521a70298e614c0b4b5992bb81868adf7702c4cc53c3f653d18f0478`
 
-来源：[`packages/perception/tool-video-inspect/src/review-state.ts:60`](../packages/perception/tool-video-inspect/src/review-state.ts)
+来源：[`packages/perception/tool-video-inspect/src/review-state.ts:61`](../packages/perception/tool-video-inspect/src/review-state.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
 | `event_groups` | 可选 | [`ReviewEvent[]`](#persistence-type-sha256-cf037f096a7bafb2d86f8805602fa462c99d4b22306e74e7d61042215093805c) |
 | `follow_up` | 可选 | [`{ reason?, status }`](#persistence-type-sha256-8a6f5e3a5b07811520774425ac2dbd89aaaa035f8c155686a9ca212fd5a03848) |
 | `frame_count` | 必需 | `number` |
-| `frames` | 必需 | [`ReviewFrame[]`](#persistence-type-sha256-2448ec88a5534b084591088b52855884165e7b686145790981a1ab3ca74a0622) |
+| `frames` | 必需 | [`ReviewFrame[]`](#persistence-type-sha256-7cc3a55aa090b4668debbaa818e752a2fbfe02f3b4749a9aac88fd5e480bd462) |
 | `id` | 必需 | `string` |
 | `kind` | 必需 | `"update"` |
 | `path` | 必需 | `string` |
@@ -10978,17 +11004,33 @@ SHA-256: `27484ff65e01149b0baead1bb7f0e34ac41076d02d50454f77f394fced668e2b`
 | `time` | 必需 | `number` |
 | `type` | 必需 | `"user/message"` |
 
-<a id="persistence-type-sha256-1494cebd6a70f38c07d1b10fbfa12b2e6e373b564b44548772324383f887aacc"></a>
+<a id="persistence-type-sha256-f6a966a09f645e4dbe255597ffe4131abb46a80ee6853181cfeb19ebc292aa24"></a>
+
+<a id="persistence-type-eventvideo-reviewrefused-images"></a>
+
+### `{ type: "video-review/refused-images" }`
+
+SHA-256: `f6a966a09f645e4dbe255597ffe4131abb46a80ee6853181cfeb19ebc292aa24`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `data` | 必需 | [`{ notice?, targets }`](#persistence-type-sha256-0fd784b6519f636d65ab619b547d310aeb8cee61782c5f5a910b7c3a4a527fa4) |
+| `ignorable` | 可选 | `true` |
+| `seq` | 必需 | `number` |
+| `time` | 必需 | `number` |
+| `type` | 必需 | `"video-review/refused-images"` |
+
+<a id="persistence-type-sha256-118ded7e4483464445b0ba68aee96fe9f1091e8c13b8c18d480d95e90bd1f763"></a>
 
 <a id="persistence-type-eventvideoreview"></a>
 
 ### `{ type: "video/review" }`
 
-SHA-256: `1494cebd6a70f38c07d1b10fbfa12b2e6e373b564b44548772324383f887aacc`
+SHA-256: `118ded7e4483464445b0ba68aee96fe9f1091e8c13b8c18d480d95e90bd1f763`
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
-| `data` | 必需 | [`union (2 variants)`](#persistence-type-sha256-5d39856585b9a9211145824c4cbec575ea9d9473a1534725b49f294e15f183ea) |
+| `data` | 必需 | [`union (2 variants)`](#persistence-type-sha256-d558cf577f4beb8e3d316723329026be26389f159e3c642c3ce2e73e507b6542) |
 | `ignorable` | 可选 | `true` |
 | `seq` | 必需 | `number` |
 | `time` | 必需 | `number` |
