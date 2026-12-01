@@ -8,12 +8,56 @@ import { expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { exportScreenplayDocx, resolveEpisodeLayout } from '../src/screenplay-docx.ts'
 import { validateVideoDelivery, verifyWordBody } from '../src/video-delivery.ts'
+import { assertScreenplayBody } from '../src/screenplay-body.ts'
 import { sha256 } from '@deepseek-ai/dsh-screenplay-project'
 import { resolvePrimaryRuntime } from '@deepseek-ai/dsh-tool-workspace-dependencies'
 import { acceptedVideo } from './fixtures/video-delivery/accepted-video.ts'
 
 const deliveryConfig = { source: process.env.MUSE_TEST_PRIMARY_RUNTIME ?? 'unused', maxProjectBytes: 1000000, maxInputBytes: 10000, timeoutMs: 30000 }
 const publication = vi.hoisted(() => ({ blockedWord: undefined as string | undefined, receiptAtFailure: '' }))
+
+it('requires corroborating shell syntax and preserves narrative, quoted commands and fenced screen text', () => {
+  const command = "python3 - <<'PY'"
+  expect(() => { assertScreenplayBody(['甲：继续吃饭。EOF', '', command].join('\n'), '055.md') }).toThrow(/055\.md.*1.*3/u)
+  const story = ['甲：我学的是 Python，知道 EOF 的意思。', command, 'print(42)', 'PY', '甲：继续吃饭。EOF',
+    '乙：屏幕上写着 python3。', 'cat <<EOF', '配置', 'EOF', command, 'print(42)', 'PY',
+    '~~~~sh', '甲：继续吃饭。EOF', command, '~~~', '乙：换行。EOT', command, '~~~~']
+  expect(() => { assertScreenplayBody(story.join('\n'), '055.md') }).not.toThrow()
+})
+
+it.skipIf(!process.env.MUSE_TEST_PRIMARY_RUNTIME)('rejects an EP55 heredoc spill before publishing or replacing Word, including generic advisory delivery', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'word-body-spill-'))
+  try {
+    const input = join(root, 'ep55.md'), output = join(root, 'ep55.docx')
+    const config = { ...deliveryConfig, reviewMode: 'advisory' as const }
+    const signal = new AbortController().signal
+    const command = "python3 - <<'EOF'"
+    const clean = ['第55集', '甲：Python 报 EOF，程序还没写完。', '▲屏幕显示操作示例。', '```sh',
+      '台词。EOF', command, 'print(42)', 'EOF', '```', 'cat <<EOF', '配置', 'EOF', command, 'print(42)', 'EOF'].join('\n')
+    await writeFile(input, clean)
+    await exportScreenplayDocx({ inputs: [input], output }, config, signal)
+    await verifyWordBody(output, [clean], config, signal)
+    await validateVideoDelivery([output], config, signal)
+    const original = await readFile(output)
+    const polluted = ['第55集', '甲：继续吃饭。EOF', '', command, 'from pathlib import Path', 'print(Path.cwd())', 'EOF'].join('\r\n')
+    await writeFile(input, polluted)
+    await expect(exportScreenplayDocx({ inputs: [input], output, overwrite: true }, config, signal))
+      .rejects.toThrow(/screenplay_script_residue.*ep55\.md.*2.*4/u)
+    expect(await readFile(output)).toEqual(original)
+    const fresh = join(root, 'fresh.docx')
+    await expect(exportScreenplayDocx({ inputs: [input], output: fresh }, deliveryConfig, signal)).rejects.toThrow('screenplay_script_residue')
+    await expect(readFile(fresh)).rejects.toMatchObject({ code: 'ENOENT' })
+    const runtime = await resolvePrimaryRuntime(config.source)
+    await promisify(execFile)(runtime.python, ['-c', [
+      'from docx import Document', 'from pathlib import Path', 'import sys', 'doc = Document()',
+      'for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():',
+      '    if line.strip(): doc.add_paragraph(line)',
+      'doc.save(sys.argv[2])',
+    ].join('\n'), input, fresh], { windowsHide: true })
+    await expect(verifyWordBody(fresh, [polluted], config, signal)).rejects.toThrow('screenplay_script_residue')
+    await expect(validateVideoDelivery([fresh], config, signal)).rejects.toThrow('screenplay_script_residue')
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
 
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>()
