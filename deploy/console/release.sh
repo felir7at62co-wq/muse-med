@@ -7,7 +7,7 @@
 #   release.sh check             service state, answer codes and the last log lines
 #   release.sh watch [minutes]   every 3 minutes: release, state, restarts, error lines since the start, public answer
 #   release.sh connectors-on | connectors-off   flip the 连接器 page on the server, restart
-# Run it on the machine that holds this repository. It needs ssh and git; the server needs nothing new.
+# Run it on the machine that holds this repository. It needs ssh and git; the server uses flock and sha256sum.
 #
 # Settings (environment):
 #   MUSE_RELEASE_SERVER   ssh destination of the server, as root (default root@118.196.56.250)
@@ -37,53 +37,94 @@ else
 fi
 remote(){ "${SSH[@]}" "bash -s" ; }
 
+commit_of(){ git -C "$REPO" rev-parse --verify --end-of-options "$1^{commit}"; }
 name_of(){ echo "20261127-console-$(git -C "$REPO" rev-parse --short=10 "$1")"; }
 
+release_lock(){
+ cat <<EOS
+mkdir -p $STAGE
+exec 9>$STAGE/.release.lock
+flock -w 60 -x 9 || { echo 'another console release action holds the lock' >&2; exit 1; }
+EOS
+}
+
+health_check(){
+ cat <<'EOS'
+wait_for_console(){
+ local code=000 active=unknown i
+ for i in 1 2 3 4 5 6 7 8 9 10; do
+  code=$(curl -s --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:19460/console/scripts) || code=000
+  if active=$(systemctl is-active muse-console) && [ "$active" = active ] && [ "$code" = 401 ]; then
+   echo "active=$active local=$code"
+   return 0
+  fi
+  sleep 1
+ done
+ echo "console health check failed: active=$active local=$code" >&2
+ return 1
+}
+EOS
+}
+
 stage(){
- local sha="$1" name download="${DOWNLOAD_DIR:-$REPO/tmp/muse-download-web}"; name="$(name_of "$sha")"
+ local sha name staged download="${DOWNLOAD_DIR:-$REPO/tmp/muse-download-web}"
+ sha="$(commit_of "$1")"; name="$(name_of "$sha")"; staged="$STAGE/$sha"
  test -f "$download/index.html" || { echo "no download page at $download: run pnpm --filter @deepseek-ai/dsh-muse-download-web run build at the same commit first" >&2; exit 2; }
  echo "release $name"
  git -C "$REPO" archive --format=tar "$sha" services/muse-console | "${SSH[@]}" "bash -c 'set -e; d=/opt/muse/console/releases/$name; if [ -e \$d ]; then cat >/dev/null; echo exists; exit 0; fi; mkdir -p \$d.tmp; tar -x -C \$d.tmp --strip-components=2; find \$d.tmp \( -name \"*.test.mjs\" -o -name muse-feedback-cli.mjs \) -delete; chown -R root:root \$d.tmp; chmod -R u=rwX,go=rX \$d.tmp; mv \$d.tmp \$d; echo copied'"
  tar -C "$download" -cf - . | "${SSH[@]}" "bash -c 'set -e; d=/opt/muse/console/releases/$name; if [ -e \$d/download-web ]; then cat >/dev/null; echo download-exists; exit 0; fi; mkdir \$d/download-web.tmp; tar -x -C \$d/download-web.tmp; chown -R root:root \$d/download-web.tmp; chmod -R u=rwX,go=rX \$d/download-web.tmp; mv \$d/download-web.tmp \$d/download-web; echo download-copied'"
  # Stage config and units next to each other; nothing here is active until switch.
- { echo "set -euo pipefail; mkdir -p $STAGE"
-   echo "cat > $STAGE/console.env <<'EOF'"
+ { echo "set -euo pipefail"
+   release_lock
+   echo "mkdir -p $staged; cd $staged; rm -f verified-commit"
+   echo "cat > console.env <<'EOF'"
    sed "s/^MUSE_CONSOLE_CONNECTORS=.*/MUSE_CONSOLE_CONNECTORS=${CONNECTORS:-true}/" "$HERE/console.env" | grep -v '^MUSE_CONSOLE_\(SHELL_IMPORT_ROOT\|DOWNLOAD_ROOT\|DATA_SOCKET\)='
    echo "MUSE_CONSOLE_SHELL_IMPORT_ROOT=${SHELL_IMPORT_ROOT:-/var/lib/muse-shell-import}"
    echo "MUSE_CONSOLE_DOWNLOAD_ROOT=/opt/muse/console/current/download-web"
    echo "MUSE_CONSOLE_DATA_SOCKET=${DATA_SOCKET:-/run/muse-data/station.sock}"
    echo "EOF"
-   if [ -n "${ROLES_FILE:-}" ]; then echo "cat > $STAGE/roles.json <<'EOF'"; cat "$ROLES_FILE"; echo "EOF"
-   else echo "cp /etc/muse-console/roles.json $STAGE/roles.json"; fi
-   echo "cat > $STAGE/20-console-v2.conf <<'EOF'"; cat "$HERE/20-console-v2.conf"; echo "EOF"
+   if [ -n "${ROLES_FILE:-}" ]; then echo "cat > roles.json <<'EOF'"; cat "$ROLES_FILE"; echo "EOF"
+   else echo "cp /etc/muse-console/roles.json roles.json"; fi
+   echo "cat > 20-console-v2.conf <<'EOF'"; cat "$HERE/20-console-v2.conf"; echo "EOF"
    for unit in muse-console-scripts-copy.service muse-console-scripts-copy.timer muse-console-export.service; do
-    echo "cat > $STAGE/$unit <<'EOF'"; git -C "$REPO" show "$sha:services/muse-console/deploy/$unit"; echo "EOF"
+    echo "cat > $unit <<'EOF'"; git -C "$REPO" show "$sha:services/muse-console/deploy/$unit"; echo "EOF"
    done
-   echo "chmod 0640 $STAGE/console.env $STAGE/roles.json; chgrp muse-console $STAGE/console.env $STAGE/roles.json; chmod 0750 $STAGE; chgrp muse-console $STAGE"
-   echo "node=/opt/muse/runtime/node/bin/node; \$node --check /opt/muse/console/releases/$name/server.mjs && echo syntax-ok"
+   echo "chmod 0640 console.env roles.json; chgrp muse-console console.env roles.json; chmod 0750 $staged; chgrp muse-console $staged"
+   echo "node=/opt/muse/runtime/node/bin/node; \$node --check /opt/muse/console/releases/$name/server.mjs; echo syntax-ok"
    # Load the config the way systemd will (original env file, then the new one) as muse-console; prints only ok or the
    # error, never values.
-   echo "install -o root -g muse-console -m 0640 $STAGE/roles.json /etc/muse-console/.roles.check.json"
-   echo "sed 's#^MUSE_CONSOLE_ROLES_FILE=.*#MUSE_CONSOLE_ROLES_FILE=/etc/muse-console/.roles.check.json#' $STAGE/console.env > $STAGE/console.check.env"
-   echo "systemd-run --quiet --wait --pipe --collect -p User=muse-console -p Group=muse-console -p EnvironmentFile=/etc/muse/console.env -p EnvironmentFile=$STAGE/console.check.env --working-directory=/opt/muse/console/releases/$name \$node -e \"import('./config.mjs').then(m=>{const c=m.loadConfig();console.log('config-ok',c.basePath,c.port,c.scriptsRoot,'enforced='+c.quotaEnforced,'connectors='+c.connectors,'shell='+!!c.shellImportRoot,'download='+!!c.downloadRoot,'data='+(c.dataSocket?'socket':c.dataOrigin?'origin':'none'))}).catch(e=>{console.log('config-error',e.message);process.exit(1)})\" || true"
-   echo "rm -f $STAGE/console.check.env /etc/muse-console/.roles.check.json"
+   echo 'roles_check=$(mktemp /etc/muse-console/.roles.check.XXXXXXXX)'
+   echo 'trap '\''rm -f console.check.env "$roles_check"'\'' EXIT'
+   echo 'install -o root -g muse-console -m 0640 roles.json "$roles_check"'
+   echo 'sed "s#^MUSE_CONSOLE_ROLES_FILE=.*#MUSE_CONSOLE_ROLES_FILE=$roles_check#" console.env > console.check.env'
+   echo "systemd-run --quiet --wait --pipe --collect -p User=muse-console -p Group=muse-console -p EnvironmentFile=/etc/muse/console.env -p EnvironmentFile=$staged/console.check.env --working-directory=/opt/muse/console/releases/$name \$node -e \"import('./config.mjs').then(m=>{m.loadConfig();console.log('config-ok')}).catch(()=>{console.error('config-error');process.exitCode=1})\""
+   echo "sha256sum console.env roles.json 20-console-v2.conf muse-console-scripts-copy.service muse-console-scripts-copy.timer muse-console-export.service > checksums"
+   echo "printf '%s\\n' '$sha' > verified-commit"
    echo "echo \"live now: \$(readlink /opt/muse/console/current)\""
  } | remote
 }
 
 switch(){
- local sha="$1" name; name="$(name_of "$sha")"
+ local sha name staged
+ sha="$(commit_of "$1")"; name="$(name_of "$sha")"; staged="$STAGE/$sha"
  cat <<EOS | remote
 set -euo pipefail
+$(release_lock)
+$(health_check)
+if [ ! -f "$staged/verified-commit" ] || [ "\$(cat "$staged/verified-commit")" != "$sha" ] ||
+   ! (cd "$staged" && sha256sum --check --status checksums); then
+ echo "no verified staging for $sha; run stage $sha before switching" >&2
+ exit 1
+fi
 test -d /opt/muse/console/releases/$name
 prev=\$(readlink /opt/muse/console/current); echo "\$prev" > $STAGE/previous; echo "previous \$prev"
 install -d -o muse-console -g muse-console -m 0700 /var/lib/muse-console/state
 install -d -o muse-console -g muse-gateway -m 2750 /var/lib/muse-console/quota /var/lib/muse-console/access
-install -o root -g muse-console -m 0640 $STAGE/console.env /etc/muse-console/console.env
-install -o root -g muse-console -m 0640 $STAGE/roles.json /etc/muse-console/roles.json
+install -o root -g muse-console -m 0640 $staged/console.env /etc/muse-console/console.env
+install -o root -g muse-console -m 0640 $staged/roles.json /etc/muse-console/roles.json
 install -d -m 0755 /etc/systemd/system/muse-console.service.d
-install -m 0644 $STAGE/20-console-v2.conf /etc/systemd/system/muse-console.service.d/20-console-v2.conf
-install -m 0644 $STAGE/muse-console-scripts-copy.service $STAGE/muse-console-scripts-copy.timer /etc/systemd/system/
+install -m 0644 $staged/20-console-v2.conf /etc/systemd/system/muse-console.service.d/20-console-v2.conf
+install -m 0644 $staged/muse-console-scripts-copy.service $staged/muse-console-scripts-copy.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl start muse-console-scripts-copy.service && echo scripts-copied \$(ls /var/lib/muse-console/scripts | wc -l) || echo scripts-copy-failed
 systemctl enable --now muse-console-scripts-copy.timer >/dev/null 2>&1 && echo timer-on || echo timer-failed
@@ -91,12 +132,11 @@ systemctl enable --now muse-console-scripts-copy.timer >/dev/null 2>&1 && echo t
 ln -sfn releases/$name /opt/muse/console/current.new && mv -T /opt/muse/console/current.new /opt/muse/console/current
 unit=\$(systemctl show -p FragmentPath --value muse-console-export.service); echo "\$unit" > $STAGE/export-unit-path
 [ -f $STAGE/muse-console-export.service.previous ] || cp "\$unit" $STAGE/muse-console-export.service.previous
-install -m 0644 $STAGE/muse-console-export.service "\$unit"
+install -m 0644 $staged/muse-console-export.service "\$unit"
 systemctl daemon-reload
 systemctl start muse-console-export.service && echo export-ran || echo export-failed
 systemctl restart muse-console
-for i in 1 2 3 4 5 6 7 8 9 10; do code=\$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:19460/console/scripts || true); [ "\$code" = 401 ] && break; sleep 1; done
-echo "active=\$(systemctl is-active muse-console) local=\$code"
+wait_for_console
 EOS
 }
 
@@ -104,22 +144,26 @@ EOS
 rollback(){
  cat <<EOS | remote
 set -euo pipefail
+$(release_lock)
+$(health_check)
 prev=\$(cat $STAGE/previous); test -d "/opt/muse/console/\$prev"
 ln -sfn "\$prev" /opt/muse/console/current.new && mv -T /opt/muse/console/current.new /opt/muse/console/current
 systemctl restart muse-console
-for i in 1 2 3 4 5 6 7 8 9 10; do code=\$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:19460/console/scripts || true); [ "\$code" = 401 ] && break; sleep 1; done
-echo "rolled back to \$prev active=\$(systemctl is-active muse-console) local=\$code"
+wait_for_console
+echo "rolled back to \$prev"
 EOS
 }
 
 connectors(){
  cat <<EOS | remote
 set -euo pipefail
+$(release_lock)
+$(health_check)
 sed -i 's/^MUSE_CONSOLE_CONNECTORS=.*/MUSE_CONSOLE_CONNECTORS=$1/' /etc/muse-console/console.env
 grep -q '^MUSE_CONSOLE_CONNECTORS=' /etc/muse-console/console.env || echo 'MUSE_CONSOLE_CONNECTORS=$1' >> /etc/muse-console/console.env
 systemctl restart muse-console
-for i in 1 2 3 4 5 6 7 8 9 10; do code=\$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:19460/console/scripts || true); [ "\$code" = 401 ] && break; sleep 1; done
-echo "active=\$(systemctl is-active muse-console) connectors=$1 local=\$code"
+wait_for_console
+echo "connectors=$1"
 EOS
 }
 
