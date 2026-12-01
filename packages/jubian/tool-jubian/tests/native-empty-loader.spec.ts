@@ -135,7 +135,7 @@ it('reports cross-page task duplication before a selection PUT through the Loade
   }
 })
 
-it('saves the replacement image channel pair and freezes it for generation through the Loader', async () => {
+it('binds, prepares, and submits the channel pair through the Loader when the parent only returns its group ID', async () => {
   const baseUrl = 'https://replacement.invalid/prod-api'
   const assetUrl = 'https://media.example/replacement.jpg'
   const latestChannel = { extAssetId: 'external-new-asset', extGroupId: 'external-new-group' }
@@ -150,6 +150,8 @@ it('saves the replacement image channel pair and freezes it for generation throu
   let storyboard: Record<string, unknown> = { id: 1, scriptId: 2708, isGenerate: 0,
     storyboardMaterialList: [oldMaterial], modelConfig: JSON.stringify({ ...config, materialList: [oldMaterial] }) }
   const writes: Record<string, unknown>[] = []
+  const task = { id: 41, scriptId: 2708, storyboardId: 1, taskType: 1, taskStatus: 'submit' }
+  let parentReads = 0
   const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const address = new URL(input instanceof Request ? input.url : input.toString())
     if (address.origin !== new URL(baseUrl).origin) throw new Error('Unexpected network origin')
@@ -157,19 +159,29 @@ it('saves the replacement image channel pair and freezes it for generation throu
     if (init?.method === 'PUT' && address.pathname.endsWith('/aigc/storyboard')) {
       if (typeof init.body !== 'string') throw new Error('Expected a JSON selection request')
       const body = JSON.parse(init.body) as Record<string, unknown>
-      if (body.isGenerate !== 0) throw new Error('Only a selection save may write')
       writes.push(body)
       storyboard = body
       return answer(storyboard)
     }
+    const submitted = writes.some(body => body.isGenerate === 1)
+    if (init?.method === 'POST' && address.pathname.endsWith('/admin/aigc/video/task/sub/list') && submitted) {
+      return answer({ total: 1, rows: [{ id: 42, aigcVideoTaskId: task.id, storyboardId: 1, taskStatus: task.taskStatus,
+        imageMaterials: storyboard.storyboardMaterialList, modelConfig: storyboard.modelConfig }] })
+    }
     if (init?.method !== 'GET') throw new Error('Unexpected provider write')
     if (address.pathname.endsWith('/aigc/storyboard/1')) return answer(storyboard)
-    if (address.pathname.endsWith('/aigc/asset/81285')) return answer({ id: 81285, scriptId: 2708, assetUrl })
+    if (address.pathname.endsWith('/aigc/asset/81285')) {
+      parentReads++
+      return answer({ id: 81285, scriptId: 2708, assetUrl, extGroupId: latestChannel.extGroupId })
+    }
     if (address.pathname.endsWith('/aigc/material/list')) return answer({ total: 1, rows: [
       { id: 22, assetId: 81285, scriptId: 2708, hsAssetId: 'replacement-image', assetUrl,
         assetName: 'Replacement Lead', hsAssetStatus: 'Active', isUsed: 1, ...latestChannel },
     ] })
-    if (address.pathname.endsWith('/admin/aigc/video/task/list')) return answer({ total: 0, rows: [] })
+    if (address.pathname.endsWith('/admin/aigc/video/task/list')) {
+      return answer(submitted ? { total: 1, rows: [task] } : { total: 0, rows: [] })
+    }
+    if (address.pathname.endsWith('/admin/aigc/video/task/41') && submitted) return answer(task)
     if (address.pathname.endsWith('/model/charge/getSelectList')) return answer([
       { ...config, id: 11, genTypes: [{ id: 7, type: 3 }],
         videoStandards: [{ id: 91, ratio: '9:16', resolution: '720p', genNum: 1 }] },
@@ -180,12 +192,13 @@ it('saves the replacement image channel pair and freezes it for generation throu
   const { ctx, home, ledgerRoot } = await mountedNativeTools({ baseUrl })
   try {
     await writeFile(join(home, 'project_config.json'), JSON.stringify({ jubian_script_id: 2708 }))
-    const adapter = new MockAdapter([
+    const steps = [
       toolCallResponse('replace-image', 'jubian_storyboard', { method: 'select_assets',
         storyboard_id: 1, idempotency_key: 'replace-image', selections: [{ material_key: 'lead', asset_id: 81285 }] }),
       toolCallResponse('prepare-replacement', 'jubian_storyboard', { method: 'prepare_video', project_dir: home, storyboard_id: 1 }),
       textResponse('Replacement saved and prepared for review.'),
-    ])
+    ]
+    const adapter = new MockAdapter(steps)
     ctx.llm.registerAdapter(['mock'], adapter)
     const agent = await ctx.agentLoop.create(SessionId('replacement-channel-owner'),
       { provider: 'mock', model: 'mock' }, { cwd: home })
@@ -197,7 +210,10 @@ it('saves the replacement image channel pair and freezes it for generation throu
     for (const result of results) expect(result.data.message.isError, JSON.stringify(result.data)).toBe(false)
     const preparedResult = results[1]?.data.message.content[0]
     if (preparedResult?.type !== 'text') throw new Error('Expected prepared replacement result')
-    const { preview_path: previewPath } = JSON.parse(preparedResult.text) as { preview_path: string }
+    const { preview_path: previewPath, idempotencyKey } = JSON.parse(preparedResult.text) as {
+      preview_path: string
+      idempotencyKey: string
+    }
     const { payload } = JSON.parse(await readFile(previewPath, 'utf8')) as { payload: Record<string, unknown> }
 
     expect(writes).toHaveLength(1)
@@ -207,9 +223,32 @@ it('saves the replacement image channel pair and freezes it for generation throu
     expect(payload).toMatchObject({ isGenerate: 1, storyboardMaterialList: [replacement] })
     const preparedConfig = JSON.parse(String(payload.modelConfig)) as Record<string, unknown>
     expect(preparedConfig.materialList).toMatchObject([replacement])
-    const records = await new JubianLedger({ root: ledgerRoot }).records()
+    const ledger = new JubianLedger({ root: ledgerRoot })
+    const records = await ledger.records()
     expect(records).toHaveLength(1)
     expect(records[0]).toMatchObject({ method: 'storyboard_select_assets', outcome: 'accepted', quoted_amount: null })
+
+    await writeFile(join(ledgerRoot, 'authorization.json'), JSON.stringify({ version: 1,
+      projects: { '2708': { limit: '0.50', unit: 'CNY', note: 'Offline fixture' } } }))
+    steps.push(toolCallResponse('submit-replacement', 'jubian_storyboard', { method: 'submit_video',
+      preview_path: previewPath, idempotency_key: idempotencyKey,
+      estimated_cost_cny: '0.50', estimate_basis: 'Offline provider fixture' }),
+    textResponse('Mock provider accepted the generation.'))
+    const readsBeforeSubmit = parentReads
+    agent.followup(createUserMessage({ source: { kind: 'user' },
+      content: [{ type: 'text', text: 'I approve submitting the prepared video and its charge now.' }] }))
+    await agent.whenIdle()
+    const submittedResult = agent.session.snapshotEvents().filter(event => event.type === 'tool/result').at(-1)
+    expect(submittedResult?.data.message.isError, JSON.stringify(submittedResult?.data.message)).toBe(false)
+    const submittedContent = submittedResult?.data.message.content[0]
+    if (submittedContent?.type !== 'text') throw new Error('Expected the submission result')
+    expect(JSON.parse(submittedContent.text)).toMatchObject({ status: 'submitted', put_sent: true, task_id: '41' })
+    expect(parentReads).toBeGreaterThan(readsBeforeSubmit)
+    expect(writes).toHaveLength(2)
+    expect(writes[1]).toMatchObject({ isGenerate: 1, storyboardMaterialList: [replacement] })
+    const submittedConfig = JSON.parse(String(writes[1]?.modelConfig)) as Record<string, unknown>
+    expect(submittedConfig.materialList).toMatchObject([replacement])
+    expect(await ledger.find(idempotencyKey)).toMatchObject({ method: 'storyboard_native_submit', outcome: 'accepted' })
   } finally {
     await ctx.fiber.dispose()
   }
