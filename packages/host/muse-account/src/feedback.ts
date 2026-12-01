@@ -1,4 +1,5 @@
 /** Explicit desktop submissions to the same authenticated Muse opinion inbox as the website. */
+import { arch, platform, release } from 'node:os'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
@@ -30,6 +31,8 @@ export interface MuseFeedbackOptions {
   /** @returns Local authentication values used only for redaction. */
   readonly secrets: () => Promise<readonly string[]>
   readonly fetcher?: typeof fetch
+  /** Operating system line reported with every submission; defaults to this Host's platform, release and architecture. */
+  readonly system?: string
 }
 
 const CATEGORIES = new Set(['task-result', 'instruction-following', 'product-interaction', 'service-stability', 'resource-cost', 'security-privacy-permission', 'other'])
@@ -96,7 +99,7 @@ export class MuseFeedbackClient {
     const title = scrub(request.title ?? (request.target.kind === 'message' ? 'Muse Desktop · Message feedback' : 'Muse Desktop · Task feedback'))
     const body = [
       `Source: Muse Desktop\nTarget: ${request.target.kind}\nSession: ${request.sessionId}`,
-      ...(request.kind === undefined ? [] : [`Product version: ${process.env.DSH_CLIENT_PRODUCT_VERSION ?? 'unavailable'}\nBuild version: ${process.env.DSH_CLIENT_VERSION ?? 'unavailable'}`]),
+      `Product version: ${process.env.DSH_CLIENT_PRODUCT_VERSION || 'unavailable'}\nBuild version: ${process.env.DSH_CLIENT_VERSION || 'unavailable'}\nSystem: ${this.options.system ?? `${platform()} ${release()} (${arch()})`}`,
       ...(request.target.kind === 'message' ? [`Message: ${request.target.messageId}\nRating: ${request.target.rating}`] : []),
       `Category: ${request.category ?? request.kind ?? 'unspecified'}\nFeedback:\n${scrub(request.text?.trim() ?? '')}`,
       ...(request.includeDiagnostics ? [

@@ -176,7 +176,9 @@ it('reads an owner-scoped receipt through the real default HTTP transport', asyn
 })
 
 it('accepts only a matching durable receipt and preserves seven-category and message identity without automatic excerpts', async () => {
-  const { client, seen } = await fixture()
+  vi.stubEnv('DSH_CLIENT_PRODUCT_VERSION', '1.3.6'); vi.stubEnv('DSH_CLIENT_VERSION', '0.9.0')
+  const { options, seen } = await fixture()
+  const client = new MuseFeedbackClient({ ...options, system: 'win32 10.0.26100 (x64)' })
   expect(await client.submit(request)).toEqual({ id: 'a'.repeat(32), revision: 1 })
   const sent = bodyOf(seen[0])
   expect(sent).toContain('instruction-following'); expect(sent).toContain(messageId); expect(sent).toContain('Wrong animal')
@@ -186,6 +188,10 @@ it('accepts only a matching durable receipt and preserves seven-category and mes
       "body": "Source: Muse Desktop
     Target: message
     Session: session-one
+
+    Product version: 1.3.6
+    Build version: 0.9.0
+    System: win32 10.0.26100 (x64)
 
     Message: answer-one
     Rating: negative
@@ -225,6 +231,8 @@ it('records task target without pretending that the unselected transcript was at
   await client.submit({ ...request, target: { kind: 'session' }, category: 'resource-cost' })
   const sent = bodyOf(seen[0])
   expect(sent).toContain('Target: session'); expect(sent).toContain('resource-cost')
+  // Dialog submissions carry the version too, so users never have to be asked which build they run.
+  expect(sent).toContain('Product version: unavailable'); expect(sent).toContain('Build version: unavailable'); expect(sent).toMatch(/System: \S+ \S+ \(\S+\)/u)
   expect(sent).not.toContain('The cat speaks.'); expect(sent).not.toContain('Message:')
 })
 
