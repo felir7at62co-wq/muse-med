@@ -36,7 +36,7 @@ export function createModelAvailability({now=Date.now,windowMs=5*60_000,threshol
  return {
   /** Record one finished request from its metadata row (`route`, `requested_model`, `client_status`, `done`, `upstream_status`, `upstream_error`). */
   observe(record){
-   const route=record?.route,id=record?.requested_model;if(typeof route!=='string'||typeof id!=='string')return;
+   const route=record?.route,id=record?.answered_model??record?.requested_model;if(typeof route!=='string'||typeof id!=='string')return;
    if(record.client_status===200&&record.done===true){models.delete(key(route,id));return;}
    const reason=routeRefusal(record.upstream_status,record.upstream_error);if(!reason)return;
    const at=now(),entry=models.get(key(route,id))??{refusals:[]};

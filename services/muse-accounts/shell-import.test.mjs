@@ -137,6 +137,7 @@ async function fake(t){
   const url=new URL(req.url,'http://x');state.hits.set(url.pathname,(state.hits.get(url.pathname)??0)+1);
   const chunks=[];for await(const chunk of req)chunks.push(chunk);const body=chunks.length?JSON.parse(Buffer.concat(chunks).toString('utf8')):undefined;
   const json=(status,value)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(value));};
+  await state.beforeReply?.(url.pathname);
   if(url.pathname.startsWith('/storage/')){res.writeHead(200);res.end(state.blobs[url.pathname.split('/').pop()]);return;}
   if(url.pathname.startsWith('/nexus/')){
    if(req.headers.authorization!=='Bearer '+state.nexusToken)return json(200,{code:401,msg:'认证失败'});
@@ -173,8 +174,12 @@ async function setup(t){
  let clock=Date.parse('2026-11-28T06:00:00Z');
  const job=createShellImport({store,upstreams,secure:()=>true,account:OWNER,root,db,spendDb,pauseMs:0,now:()=>clock,sleep:async()=>{}});
  const another=options=>createShellImport({store,upstreams,secure:()=>true,account:OWNER,root,db,spendDb,pauseMs:0,now:()=>clock,sleep:async()=>{},...options});
+ const replace=async(connector,value)=>{
+  const writer=await openConnectorStore({dir:join(dir,'connectors'),keyFile});
+  try{writer.save(OWNER,connector,value,{state:'ready'});}finally{await writer.close();}
+ };
  t.after(async()=>{db.close();spendDb.close();await store.close();await rm(dir,{recursive:true,force:true});});
- return {state,base,store,db,spendDb,root,job,another,advance:ms=>{clock+=ms;}};
+ return {state,base,store,db,spendDb,root,job,another,replace,advance:ms=>{clock+=ms;}};
 }
 
 test('a run imports high-spend dramas whose title matches one 剧壳 drama, and logs why the others were skipped',async t=>{
@@ -239,6 +244,51 @@ test('a run waits for both connectors, stops at a 401 and marks the connector ex
  assert.equal(f.store.state(OWNER,'drama-shell').state,'expired');
  assert.equal(f.state.hits.get('/shell/dramas'),1,'one refused search, no retry');
  assert.equal((await f.job.run()).result,'not-ready:drama-shell:expired');
+});
+
+test('a late 剧壳 authorization refusal leaves the replacement credential ready',async t=>{
+ const f=await setup(t),entered=Promise.withResolvers(),resume=Promise.withResolvers();
+ f.state.beforeReply=async path=>{if(path==='/shell/dramas'){entered.resolve();await resume.promise;}};
+ const old=f.job.run();
+ await entered.promise;
+ try{
+  await f.replace('drama-shell','fixture-shell-replacement');
+  f.state.shellToken='fixture-shell-replacement';
+ }finally{resume.resolve();}
+ const result=await old;
+ assert.equal(f.store.state(OWNER,'drama-shell').state,'ready');
+ assert.equal(result.result,'credential-changed');
+ assert.equal((await f.job.run()).result,'ok');
+ assert.equal(existsSync(join(f.root,'剧壳-1539')),true);
+});
+
+test('a cumulative spend reply from a replaced Nexus credential preserves the last complete spend table',async t=>{
+ const f=await setup(t);
+ await f.job.run();
+ const published=f.spendDb.prepare('SELECT * FROM drama_spend ORDER BY drama_title').all();
+ f.state.spend=[];
+ const entered=Promise.withResolvers(),resume=Promise.withResolvers();
+ f.state.beforeReply=async path=>{if(path.startsWith('/nexus/')){entered.resolve();await resume.promise;}};
+ const old=f.job.run();
+ await entered.promise;
+ try{await f.replace('nexus','fixture-nexus-replacement');}finally{resume.resolve();}
+ const result=await old;
+ assert.deepEqual(f.spendDb.prepare('SELECT * FROM drama_spend ORDER BY drama_title').all(),published);
+ assert.equal(result.result,'credential-changed');
+});
+
+test('a signed script download that finishes after the credential changes does not write the script',async t=>{
+ const f=await setup(t),entered=Promise.withResolvers(),resume=Promise.withResolvers();
+ f.state.spend=f.state.spend.slice(0,1);
+ f.state.files[1539]=f.state.files[1539].slice(0,1);
+ f.state.beforeReply=async path=>{if(path==='/storage/7001'){entered.resolve();await resume.promise;}};
+ const old=f.job.run();
+ await entered.promise;
+ try{await f.replace('drama-shell','fixture-shell-replacement');}finally{resume.resolve();}
+ const result=await old;
+ assert.deepEqual(f.db.prepare('SELECT * FROM shell_imports').all(),[]);
+ assert.equal(existsSync(join(f.root,'剧壳-1539')),false);
+ assert.equal(result.result,'credential-changed');
 });
 
 test('a run refuses connectors whose plain http the owner did not allow, and a stale build folder is cleaned',async t=>{

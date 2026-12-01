@@ -2,8 +2,8 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { JubianClient } from '@deepseek-ai/dsh-jubian'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
-import { readTaskPage, readSubtaskPage, terminalOutcome, VIDEO_TASK_TYPES } from '@deepseek-ai/dsh-jubian-api'
-import type { VideoSubtask } from '@deepseek-ai/dsh-jubian-api'
+import { readTaskPage, readSubtaskPage, readVideoFailure, terminalOutcome, VIDEO_TASK_TYPES } from '@deepseek-ai/dsh-jubian-api'
+import type { GenerationFailureCode, VideoSubtask } from '@deepseek-ai/dsh-jubian-api'
 import type { JobHooks, JobOutcome } from '@deepseek-ai/dsh-jobs'
 
 declare module '@deepseek-ai/dsh-jobs' {
@@ -149,8 +149,35 @@ function currentOutput(row: VideoSubtask, raw: Record<string, unknown>, stage: W
 
 /** A terminal observation of an exact provider task and its current outputs. */
 export type WatchObservation =
-  | { status: 'failed'; detail: string }
+  | { status: 'failed'; detail: string; reason: GenerationFailureCode }
   | { status: 'succeeded'; outputs: (Pick<VideoSubtask, 'subtask_id' | 'first_result_id' | 'parent_result_id' | 'resolution'> & { video_url: string })[] }
+
+/**
+ * Classify a failed task from its first failed child with the same parent ID on one read-only page.
+ * @param client - Credential-aware provider transport.
+ * @param taskId - The failed operation.
+ * @param signal - Cancellation for the provider read.
+ * @returns The child's failure class, or `provider_failure` when no failed child can be read.
+ */
+async function failedChildReason(client: JubianClient, taskId: number, signal: AbortSignal): Promise<GenerationFailureCode> {
+  let page: Record<string, unknown> | undefined
+  try {
+    page = record((await client.request({ method: 'POST', path: '/admin/aigc/video/task/sub/list?pageNum=1&pageSize=1000',
+      body: { aigcVideoTaskId: taskId }, signal })).data)
+  } catch (error) {
+    // The task is already known to have failed; an unreadable child page only leaves its class unknown.
+    if (signal.aborted) throw error
+    return 'provider_failure'
+  }
+  const rows: unknown[] = Array.isArray(page?.rows) ? page.rows : []
+  const failed = rows.find((row) => {
+    const value = record(row)
+    const parent = value?.aigcVideoTaskId
+    return (parent === taskId || parent === String(taskId))
+      && typeof value?.taskStatus === 'string' && terminalOutcome(value.taskStatus) === 'failed'
+  })
+  return failed === undefined ? 'provider_failure' : readVideoFailure(failed)
+}
 
 /**
  * Read a task and its complete child list without modifying provider state.
@@ -164,7 +191,10 @@ export async function observeWatchTask(client: JubianClient, args: WatchArgs, si
   const task = readTaskPage(response.data)
   if (task.task_id !== args.task_id || task.task_type === null || VIDEO_TASK_TYPES[task.task_type] !== args.stage) return
   const status = terminalOutcome(task.status ?? '')
-  if (status === 'failed') return { status: 'failed', detail: `provider operation ${task.status}` }
+  if (status === 'failed') {
+    const reason = await failedChildReason(client, args.task_id, signal)
+    return { status: 'failed', detail: `provider operation ${task.status} (${reason})`, reason }
+  }
   if (status !== 'succeeded') return
   const rows: (VideoSubtask & { video_url: string })[] = []
   const seen = new Set<number>()
@@ -186,7 +216,8 @@ export async function observeWatchTask(client: JubianClient, args: WatchArgs, si
       if (row.parent_task_id !== args.task_id || seen.has(row.subtask_id)) return
       seen.add(row.subtask_id)
       if (terminalOutcome(row.status ?? '') === 'failed') {
-        return { status: 'failed', detail: `provider child ${row.subtask_id} ${row.status}` }
+        const reason = readVideoFailure(listed[index])
+        return { status: 'failed', detail: `provider child ${row.subtask_id} ${row.status} (${reason})`, reason }
       }
       if (!row.video_url || terminalOutcome(row.status ?? '') !== 'succeeded'
         || !currentOutput(row, listed[index] as Record<string, unknown>, args.stage)) return
@@ -200,7 +231,7 @@ export async function observeWatchTask(client: JubianClient, args: WatchArgs, si
 }
 
 function watchOutcome(args: WatchArgs, observation: WatchObservation): JobOutcome {
-  if (observation.status === 'failed') return observation
+  if (observation.status === 'failed') return { status: 'failed', detail: observation.detail }
   return { status: 'completed', detail: `${args.stage} operation verified; review required`, result: JSON.stringify({
     ...args, ...observation,
     next: 'Review every output with frame/audio inspection and verify delivery resolution. Provider completion is not visual QA; subtitle removal still needs visual review. Do not repeat paid operations automatically.',

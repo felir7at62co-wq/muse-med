@@ -12,6 +12,8 @@ export const TASKS_CSS=`.cdl{display:flex;flex-direction:column;padding:4px 0 6p
 .cdr{display:grid;grid-template-columns:minmax(200px,1.5fr) minmax(110px,1fr) repeat(4,84px) minmax(110px,.9fr) 92px;gap:12px;align-items:center;padding:8px 16px;border-top:.5px solid var(--line);min-width:1000px}
 .cdl{overflow-x:auto}.cdn{display:flex;align-items:center;gap:10px;min-width:0}.cdn b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cdn a{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cdp{flex:none;width:22px;text-align:right;font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}.cds{display:flex;gap:6px;flex-wrap:wrap;min-width:0}
+.cdx{grid-column:1/-1;display:flex;gap:10px;align-items:baseline;min-width:0;margin-top:-2px;font-size:12px;color:var(--ink2)}.cdx>span:first-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+.cd-audience{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
 .cdf{display:flex;flex-direction:column;gap:1px;min-width:0;font-variant-numeric:tabular-nums}.cdf small{font-size:11px;color:var(--ink2)}.cdf b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cdf small.up{color:var(--green)}.cdf small.dn{color:var(--danger)}
 .cda{display:flex;justify-content:flex-end}.cda form{display:inline-flex}
 .cdg{display:flex;align-items:center;gap:8px;padding:8px 16px 4px;border-top:.5px solid var(--line);font-size:12px}.cdg b{font-weight:600}
@@ -167,7 +169,7 @@ const LINE_NAMES={A:'A 线 · 自制剧',B:'B 线 · 番茄小说',C:'C 线 · �
 // A 线 with the station's 主编选题 marks is grouped by 剧种, each ranked on its own; a confirmed Fanqie IP comes last.
 const GENRE_ORDER=['真人','漫剧','AI','剧种不明','转 B 线（番茄 IP）'];
 const genreKey=row=>row.marks?.line==='B'||row.fanqieIp==='confirmed'?'转 B 线（番茄 IP）':row.dramaGenre??'剧种不明';
-const GAP_WORDS={station:'数据站没接上',hits:'爆款选片没读到',books:'番茄书榜没读到',spend:'没有消耗数据',douyin:'抖音逐日播放还没有，日增按两天读数算'};
+const GAP_WORDS={station:'数据站没接上',hits:'爆款选片没读到',books:'番茄书榜没读到',spend:'没有消耗数据',douyin:'抖音逐日播放还没有，日增按两天读数算',douyin_clips:'部分剧的抖音切片未读到'};
 const big=value=>value===null||value===undefined?'—':value>=1e8?(value/1e8).toFixed(1).replace(/\.0$/,'')+'亿':value>=1e4?(value/1e4).toFixed(1).replace(/\.0$/,'')+'万':number(value);
 const yuan=fen=>fen===null||fen===undefined?'—':'¥'+big(Math.round(fen/100));
 const plus=value=>value===null||value===undefined?'':value<0?`<small class="dn">-${big(-value)}</small>`:`<small class="up">+${big(value)}</small>`;
@@ -191,8 +193,10 @@ function candidatesView({base,csrf,candidates,mayBuild,building,nameOf,link,can,
  const marked=row=>row.marks?(row.audience_segment&&row.audience_segment!==undecided?chip('teal',row.audience_segment):'')+(row.marks.isNew?chip('green','新剧'):'')+(row.marks.douyinOverLine?chip('red','日增过百万'):'')
   +(row.marks.modern===true?chip('gray','现代'):'')+(row.marks.score!==null?`<span class="note" title="只在同一剧种里比">分 ${number(row.marks.score)}</span>`:''):'';
  const collected=row=>row.marks?.collectionAdjusted!==null&&row.marks?.collectionAdjusted!==undefined&&row.dramaGenre==='漫剧'?fact('收藏',big(row.marks.collectionAdjusted),`<small title="原收藏 ${escape(number(row.collection))}">打五折</small>`):fact('收藏',big(row.collection));
+ // 抖音切片 as the daily build saw them: clips, their likes and hot comments, and 「观众在说」 in one line under the row.
+ const clipsLine=clips=>clips?`<span class="cdx"><span>抖音切片 ${number(clips.count)} · 总赞 ${big(clips.likes)} · 热评 ${number(clips.comments)}</span>${clips.audience?`<span class="cd-audience" title="${escape(clips.audience.text)}">观众在说：${escape(clips.audience.text)}</span>${clips.audience.stale?'<span class="note">已过期</span>':''}`:''}</span>`:'';
  const lineA=row=>`<div class="cdr">${title(row,row.url)}<span class="cds">${marked(row)}${audienceChips(row)}${row.qualified?chip('green','过线'):row.unmet?.length?`<span class="note" title="${escape(row.unmet.join('、'))}">${escape(row.unmet[0])}</span>`:''}${row.fanqieIp==='confirmed'&&!row.marks?chip('orange','番茄 IP → B 线'):row.fanqieIp==='suspected'?chip('gray','疑似番茄 IP'):''}${row.completion==='completed'?chip('gray','完结'):''}</span>
-${collected(row)}${fact('抖音',row.douyin?big(row.douyin.views):'—',plus(row.douyin?.delta??row.marks?.douyinGain)+(row.douyin?.rising||row.marks?.douyinRising?'<small class="up">在涨</small>':''))}${fact('下沉',row.sink===null?'—':number(row.sink))}${fact('累计消耗',yuan(row.spend?.fen),row.spend_split?`<small>微信系 ${number(row.spend_split.wechat_percent)}%</small>`:'<small title="消耗数据里没有">渠道 —</small>')}${fact('剧本库',baseLink(row.base))}${start(row)}</div>`;
+${collected(row)}${fact('抖音',row.douyin?big(row.douyin.views):'—',plus(row.douyin?.delta??row.marks?.douyinGain)+(row.douyin?.rising||row.marks?.douyinRising?'<small class="up">在涨</small>':''))}${fact('下沉',row.sink===null?'—':number(row.sink))}${fact('累计消耗',yuan(row.spend?.fen),row.spend_split?`<small>微信系 ${number(row.spend_split.wechat_percent)}%</small>`:'<small title="消耗数据里没有">渠道 —</small>')}${fact('剧本库',baseLink(row.base))}${start(row)}${clipsLine(row.clips)}</div>`;
  const lineB=row=>`<div class="cdr">${title(row,row.url)}<span class="cds">${audienceChips(row)}${row.category?chip('gray',row.category):''}${row.serial?chip(row.serial.includes('完')?'green':'gray',row.serial):''}</span>
 ${fact('字数',big(row.words))}${fact('在读',big(row.readers),plus(row.readersDelta))}${fact('榜位',row.rank?'#'+number(row.rank):'—')}${fact('',' ')}${fact('剧本库',baseLink(row.base))}${start(row)}</div>`;
  const lineC=row=>`<div class="cdr">${title(row,base+'/scripts/'+row.scriptId)}<span class="cds">${audienceChips(row)}${[...(row.genre??[]),...(row.audience??[])].slice(0,3).map(tag=>chip('teal',tag)).join('')}</span>

@@ -12,6 +12,7 @@ const REASONS={
  connector_not_configured:'连接器服务还没配置好，请联系管理员',
  connector_not_connected:'还没连接，请到 设置 → 连接器 填写 token',
  connector_expired:'token 已过期，请到 设置 → 连接器 重新连接',
+ connector_changed:'连接凭证已变更，请重新读取操作状态',
  connector_upstream_failed:'对方服务暂时连不上，请稍后再试',
  rate_limited:'查询太频繁，请稍后再试',
  invalid_request:'请求参数不对',
@@ -87,6 +88,13 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
  const {store,upstreams,now}=connectors,account=session.id;
  const live=()=>currentSession()?.token===session.token;
  const url=new URL(req.url,'http://localhost'),parts=path.split('/').slice(4).map(part=>{try{return decodeURIComponent(part);}catch(error){return '\u0000';}});
+ const connector=parts[0],revision=CONNECTORS.includes(connector)?store.revision(account,connector):null;
+ const sameCredential=()=>store.revision(account,connector)===revision;
+ const current=()=>{
+  if(!live()){res.destroy();return false;}
+  if(!sameCredential()){fail(409,'connector_changed');return false;}
+  return true;
+ };
  // Bounded fixed windows per account: `read` across every read and token save, `write` across the 剧壳 upload calls.
  const allow=(kind='read')=>{const {limit,accounts}=connectors.rates[kind],time=now(),entry=accounts.get(account);
   if(!entry||time-entry.start>=60000){if(accounts.size>=10000)for(const [key,value]of accounts)if(time-value.start>=60000)accounts.delete(key);accounts.set(account,{start:time,count:1});return true;}
@@ -94,6 +102,7 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
  const record=(connector,endpoint,query,started,result,extra={})=>{try{store.record({account,connector,endpoint,query,at:started,result,ms:Math.round(now()-started),...extra});}catch(error){console.error('[muse-connectors] call record failed:',String(error?.message??error).slice(0,200));}};
  // Use the saved token for one upstream read; a 401 marks the token expired and is never retried.
  async function use(connector,endpoint,query,read){
+  if(!current())return;
   if(!connectors.secure(connector)){send(503,{code:'connector_not_configured',reason:PLAINTEXT_REFUSED});return;}
   const state=store.state(account,connector);
   if(state.state==='none'){fail(409,'connector_not_connected');return;}
@@ -104,14 +113,15 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
   if(token===null){fail(409,'connector_not_connected');return;}
   try{
    const result=await read(token);
-   if(!live()){res.destroy();return;}
-   if(state.state!=='ready')store.setState(account,connector,'ready');
    record(connector,endpoint,query,started,'ok',{rows:result.rows??null,bytes:result.bytes??null});
+   if(!current())return;
+   if(state.state!=='ready')store.setState(account,connector,'ready');
    return result;
   }catch(error){
    const kind=error instanceof ConnectorUpstreamError?error.kind:'failed';
-   if(kind==='unauthorized'){store.setState(account,connector,'expired','对方说 token 无效或已过期');record(connector,endpoint,query,started,'unauthorized');fail(409,'connector_expired');return;}
-   record(connector,endpoint,query,started,'failed');
+   record(connector,endpoint,query,started,kind==='unauthorized'?'unauthorized':'failed');
+   if(!current())return;
+   if(kind==='unauthorized'){store.setState(account,connector,'expired','对方说 token 无效或已过期');fail(409,'connector_expired');return;}
    if(kind==='not_found')fail(404,'not_found');else fail(502,'connector_upstream_failed');
   }
  }
@@ -121,8 +131,7 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
    send(200,{connectors:store.states(account)});return true;
   }
   // 剧壳 upload control calls (create, presign, register, multipart) live in their own module and go through use().
-  if(await shellWriteRoute({req,parts,use,send,fail,write:upstreams.shellWrite,manageable:connectors.manageable,creates:connectors.creates,account,now}))return true;
-  const connector=parts[0];
+  if(connector==='drama-shell'&&await shellWriteRoute({req,parts,use,send,fail,write:upstreams.shellWrite,manageable:connectors.manageable,creates:connectors.creates,account,revision,now}))return true;
   if(parts.length===2&&parts[1]==='token'&&CONNECTORS.includes(connector)){
    // A 剧壳 can_manage yes belongs to the token that earned it.
    const forgetManageable=()=>{for(const key of connectors.manageable.keys())if(key.startsWith(account+'|'))connectors.manageable.delete(key);};
@@ -159,6 +168,7 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
    let project;
    if(chunks.length){try{project=JSON.parse(Buffer.concat(chunks).toString('utf8'))?.project;}catch(error){fail(400,'invalid_request');return true;}}
    if(project!==undefined&&project!==null&&(!Number.isSafeInteger(project)||project<1)){fail(400,'invalid_request');return true;}
+   if(!current())return true;
    const state=store.state(account,'jubian').state;
    if(state==='none'){fail(409,'connector_not_connected');return true;}
    if(state==='expired'){fail(409,'connector_expired');return true;}
@@ -170,7 +180,7 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
   if(connector==='nexus'&&parts[1]==='day'&&parts.length===2){
    const date=url.searchParams.get('date')??'',today=beijingDay(now());
    if(!DAY.test(date)||Number.isNaN(Date.parse(date+'T00:00:00Z'))||date>today||date<'2020-01-01'){fail(400,'invalid_request');return true;}
-   const key=account+'|'+date,ttl=date===today?connectors.todayCacheMs:connectors.pastCacheMs,cached=connectors.days.get(key);
+   const key=account+'|'+revision+'|'+date,ttl=date===today?connectors.todayCacheMs:connectors.pastCacheMs,cached=connectors.days.get(key);
    if(cached&&now()-cached.fetched_at<ttl){
     // A saved token whose last test only failed to connect still owns its cached days; only a missing or expired token is refused.
     const latest=store.state(account,'nexus').state;
@@ -192,6 +202,7 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
     send(200,{...value,cached:false});return true;
    }
    const shared=await pending;
+   if(!current())return true;
    if(!shared){const latest=store.state(account,'nexus').state;fail(latest==='expired'?409:latest==='none'?409:502,latest==='expired'?'connector_expired':latest==='none'?'connector_not_connected':'connector_upstream_failed');return true;}
    const value=connectors.days.get(key);
    if(value)send(200,{...value,cached:false});else fail(502,'connector_upstream_failed');
@@ -209,7 +220,9 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
    const result=await use('drama-shell','drama-shell/scripts',{drama_id:drama},async token=>{const read=await upstreams.shell.scripts(token,drama);return {...read,rows:read.value.items.length};});
    if(!result)return true;
    // Only script files this person just listed may be linked: a file id alone does not say what the file is.
-   let ids=connectors.scriptIds.get(account);if(!ids){ids=new Map();connectors.scriptIds.set(account,ids);}
+   let listing=connectors.scriptIds.get(account);
+   if(listing?.revision!==revision){listing={revision,ids:new Map()};connectors.scriptIds.set(account,listing);}
+   const {ids}=listing;
    const until=now()+3600000;for(const item of result.value.items)ids.set(String(item.id),until);
    for(const [id,expires]of ids)if(expires<now()||ids.size>5000)ids.delete(id);
    send(200,result.value);return true;
@@ -217,7 +230,7 @@ export async function connectorRoute(req,res,{path,session,currentSession,connec
   if(connector==='drama-shell'&&parts[1]==='files'&&parts[3]==='url'&&parts.length===4){
    const file=parts[2];
    if(!/^[A-Za-z0-9_-]{1,64}$/.test(file)){fail(400,'invalid_request');return true;}
-   const listed=connectors.scriptIds.get(account)?.get(file);
+   const listing=connectors.scriptIds.get(account),listed=listing?.revision===revision?listing.ids.get(file):undefined;
    if(!listed||listed<now()){fail(403,'forbidden');return true;}
    const result=await use('drama-shell','drama-shell/file-url',{file_id:file},async token=>({...await upstreams.shell.fileUrl(token,file),rows:1}));
    if(result)send(200,result.value);return true;

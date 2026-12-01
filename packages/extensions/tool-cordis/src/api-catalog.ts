@@ -8579,12 +8579,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {\n    onPayload?: (payload: unknown, route: {\n        provider: string;\n        model: string;\n    }, images?: readonly {\n        attachmentId: string;\n        variantId: string;\n        sha256: string;\n        bytes: number;\n        width: number;\n        height: number;\n        representation: \'base64\';\n    }[]) => unknown;\n    requireImageInput?: boolean;\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: RequestMessage[];\n    system?: string;\n    tools?: ToolSchema[];\n    toolHistory?: ToolHistory;\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    purpose?: Purpose;\n    responseFormat?: {\n        readonly type: \'json_object\';\n    };\n}',
   },
   {
+    name: 'GenerationFailureCode',
+    declaration: 'export type GenerationFailureCode = (typeof GENERATION_FAILURE_CODES)[number];',
+  },
+  {
     name: 'GenerationPackState',
     declaration: 'export type GenerationPackState = \'queued\' | \'generating\' | \'done\' | \'failed\' | \'unconfirmed\';',
   },
   {
     name: 'GenerationPackStatus',
-    declaration: 'export interface GenerationPackStatus {\n    readonly key: string;\n    readonly storyboardId: number | null;\n    readonly taskId: number | null;\n    readonly state: GenerationPackState;\n    readonly updatedAt: number;\n    readonly reason?: string;\n}',
+    declaration: 'export interface GenerationPackStatus {\n    readonly key: string;\n    readonly storyboardId: number | null;\n    readonly taskId: number | null;\n    readonly state: GenerationPackState;\n    readonly updatedAt: number;\n    readonly reason?: string;\n    readonly reasonCode?: GenerationFailureCode;\n}',
   },
   {
     name: 'GenerationStatusQuery',

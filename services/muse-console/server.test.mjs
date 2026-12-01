@@ -339,15 +339,17 @@ test('the 候选 view lists the day\'s candidates by line; a lead starts one int
  const app=await serve();
  try{
   const day=new Date(Date.now()+8*3_600_000).toISOString().slice(0,10);
-  saveCandidates(app.state,{day,gaps:['douyin'],now:Date.now(),rows:[
-   {line:'A',key:'A:hongguo:1',title:'<新剧>',data:{workId:'hongguo:1',url:'https://hongguo.test/1',qualified:true,unmet:[],fanqieIp:'none',collection:123456,douyin:{state:'pass',views:61_000_000,delta:12_000_000},sink:3,spend:{fen:500_000_00,through:'2026-11-29'},base:null,episodes:80}},
+  saveCandidates(app.state,{day,gaps:['douyin','douyin_clips'],now:Date.now(),rows:[
+   {line:'A',key:'A:hongguo:1',title:'<新剧>',data:{workId:'hongguo:1',url:'https://hongguo.test/1',qualified:true,unmet:[],fanqieIp:'none',collection:123456,douyin:{state:'pass',views:61_000_000,delta:12_000_000},sink:3,spend:{fen:500_000_00,through:'2026-11-29'},base:null,episodes:80,clips:{count:23,likes:410_000,comments:60,audience:{text:'爽点在<打脸>。',stale:false}}}},
    {line:'B',key:'B:fq:1',title:'书一',data:{workId:'fq:1',url:'https://fanqie.test/1',category:'都市',words:30000,serial:'已完结',readers:9000,readersDelta:300,rank:2,base:null}}]});
   const page=await (await app.get('own','/console/tasks?view=candidates')).text();
   assert.match(page,/aria-current="page"[^>]*>候选<|>候选<\/a>/);
   assert.match(page,/<b>&lt;新剧&gt;<\/b>/);
   assert.match(page,/<small>抖音<\/small><b>6100万<\/b><small class="up">\+1200万<\/small>/);
   assert.match(page,/<small>累计消耗<\/small><b>¥50万<\/b>/);
+  assert.match(page,/<span class="cdx"><span>抖音切片 23 · 总赞 41万 · 热评 60<\/span><span class="cd-audience" title="爽点在&lt;打脸&gt;。">观众在说：爽点在&lt;打脸&gt;。<\/span><\/span>/);
   assert.match(page,/抖音逐日播放还没有/);
+  assert.match(page,/<p class="note">抖音逐日播放还没有，日增按两天读数算 · 部分剧的抖音切片未读到<\/p>/);
   assert.match(page,/action="\/console\/tasks\/candidates\/build"/,'managers may rebuild');
   const member=await (await app.get('c','/console/tasks?view=candidates')).text();
   assert.doesNotMatch(member,/candidates\/build/);
@@ -450,6 +452,21 @@ test('feedback lists escape text and offer the change form only to managers',asy
   assert.match(member,/&lt;管理员&gt; · 计划做 · 经 Muse/);
   assert.match(member,/管理员 · 归档<\/li>/);
   assert.equal(member.match(/经 Muse/g)?.length,1);
+ }finally{await app.close();}
+});
+
+test('the feedback page masks mobile numbers in directory names, placements and tooltips',async()=>{
+ const app=await serve();
+ try{
+  const members=answer.members.map(member=>member.id==='u3'?{...member,name:'<丙> 138-1234-5678',
+   departmentPaths:[[{id:'d11',name:'制作区'},{id:'d12',name:'素材组 13912345678'}]]}:member);
+  app.org.update({...answer,members},Date.now());
+  const response=await app.get('adm','/console/feedback');
+  assert.equal(response.status,200);
+  const page=await response.text();
+  assert.match(page,/&lt;丙&gt; 138\*{4}5678/);
+  assert.match(page,/title="制作区 \/ 素材组 139\*{4}5678"/);
+  assert.doesNotMatch(page,/138-1234-5678|13912345678/);
  }finally{await app.close();}
 });
 
@@ -907,6 +924,10 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
   settings:async()=>({intervalHours:6}),collectors:async()=>[{platform:'hongguo',state:'success',count:120,message:'',lastSuccessAt:'2026-11-28T09:00:00Z'}],
   saveSettings:async(viewer,settings,context)=>{seen.push(['save',viewer.session,viewer.role,settings.intervalHours,context.origin]);return settings;},collect:async(cookie,platform,context)=>{seen.push(['collect',platform,context.origin]);return {started:true};},
   douyinAccounts:async()=>({identities:[],maxIdentities:3,rotationPausedUntil:null,manageable:true,pauseMinutes:360}),lvpaopao:async()=>null,
+  douyinClips:async(viewer,{id})=>{seen.push(['clips',id]);return {workId:id,collectedAt:'2026-12-01T01:40:00Z',nextDueAt:null,note:null,
+   clips:[{clipId:'a',url:'https://www.douyin.com/video/1',title:'<她当场撕了婚书>',authorName:'某某短剧',publishedAt:'2026-11-28T04:00:00Z',latest:{likes:123_000,comments:3410,shares:2100},history:[{likes:123_000},{likes:100_000}]},
+    {clipId:'b',url:'javascript:alert(1)',title:'第二条',authorName:'',publishedAt:null,latest:{likes:9000,comments:null,shares:12},history:[{likes:9000}]}],
+   comments:[{clipId:'a',text:'女主这一巴掌<b>打得太爽了</b>',likes:8812,postedAt:'2026-11-29T02:00:00Z'}],audience:{text:'爽点在打脸。',writtenBy:'主编',writtenAt:'2026-11-30T02:00:00Z',stale:true}};},
  };
  const app=await serve({data});
  try{
@@ -924,7 +945,13 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
   assert.match(board,/href="\/console\/data\?platform=hongguo&amp;board=%E7%83%AD%E6%92%AD%E6%A6%9C&amp;period=day&amp;date=2026-11-27"/,'one day back');
   assert.doesNotMatch(board,/转写<\/button>|立即转写/,'no transcription button (owner 11-27)');
   const opened=await (await app.get('c','/console/data?open=hongguo%3A1')).text();
-  assert.match(opened,/aria-label="近 30 天名次"/);assert.match(opened,/最高名次<\/span><span>#1/);assert.match(opened,/href="https:\/\/example.test\/hongguo:1"/);
+  assert.match(opened,/aria-label="近 30 天名次"/);
+  assert.match(opened,/<b>抖音切片<\/b><span class="note">2 条 · 12\/01 09:40<\/span>/);
+  assert.ok(opened.indexOf('&lt;她当场撕了婚书&gt;')<opened.indexOf('第二条'),'by likes, and escaped');assert.match(opened,/@某某短剧 · 11-28/);
+  assert.match(opened,/赞 12.3万<small class="up">\+2.3万<\/small>/,'what it gained since the oldest reading');
+  assert.match(opened,/href="https:\/\/www.douyin.com\/video\/1"/);assert.doesNotMatch(opened,/javascript:/,'only an https link goes out');
+  assert.match(opened,/女主这一巴掌&lt;b&gt;打得太爽了&lt;\/b&gt;/);assert.match(opened,/<b>观众在说<\/b><span class="old">已过期<\/span>/);
+  assert.deepEqual(seen.filter(item=>item[0]==='clips'),[['clips','hongguo:1']],'only for the opened row');assert.match(opened,/最高名次<\/span><span>#1/);assert.match(opened,/href="https:\/\/example.test\/hongguo:1"/);
   const reserve=await (await app.get('c','/console/data?view=reserve')).text();
   assert.match(reserve,/储备<\/span><span class="sv big">9/);assert.match(reserve,/有剧本<\/span><span class="sv">5/);assert.match(reserve,/20\/80/);assert.match(reserve,/25万/);assert.match(reserve,/3,400万/);assert.doesNotMatch(reserve,/<button/);
   assert.match(reserve,/href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本/,'our copy, linked');
@@ -939,7 +966,7 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
   assert.equal((await app.post('own','/console/data/settings',{hours:'2'})).status,303);
   assert.equal((await app.post('own','/console/data/collect',{platform:'hongguo'})).status,303);
   assert.deepEqual(seen.filter(Array.isArray).filter(item=>item[0]==='hits'),[['hits','all',200],['hits','failed',200],['hits','all',1]]);
-  assert.deepEqual(seen.filter(Array.isArray).filter(item=>item[0]!=='hits'),[['save','own','owner',2,PUBLIC],['collect','hongguo',PUBLIC]],'writes carry the site\'s origin for the station\'s own check');
+  assert.deepEqual(seen.filter(Array.isArray).filter(item=>!['hits','clips'].includes(item[0])),[['save','own','owner',2,PUBLIC],['collect','hongguo',PUBLIC]],'writes carry the site\'s origin for the station\'s own check');
  }finally{await app.close();}
 });
 
@@ -995,6 +1022,11 @@ test('设置 shows the Douyin accounts and the 绿泡泡 collector to administra
   refuse=null;
   const login=await app.post('own','/console/data/lvpaopao/login',{});
   assert.equal(login.headers.get('location'),'/console/data?view=settings&n=login#lvpaopao');assert.deepEqual(seen.at(-1),['command','start-login',PUBLIC]);
+  data.lvpaopao=async()=>({...waiting,loginScreen:null,commands:[{action:'start-login'}]});
+  const beforeFirstScreen=await (await app.get('own',login.headers.get('location'))).text();
+  assert.match(beforeFirstScreen,/等 Mac 接手/);
+  assert.match(beforeFirstScreen,/<figure class="qr" hidden><img [^>]*data-source="\/console\/data\/lvpaopao\/screen"[^>]*data-refresh="20"/);
+  assert.match(beforeFirstScreen,/assets\/lvpaopao\.js\?v=2/);
   const logged=app.state.prepare("SELECT kind,subject,after FROM changes WHERE kind IN ('data-douyin','data-lvpaopao')").all();
   assert.equal(logged.length,9);assert.ok(logged.every(row=>!JSON.stringify(row).includes('sessionid')),'the cookie is not in the change log');
   assert.deepEqual({...logged[0]},{kind:'data-douyin',subject:'dtk_9',after:'{"action":"add","label":"小号 2"}'});
@@ -1012,6 +1044,22 @@ test('设置 shows the Douyin accounts and the 绿泡泡 collector to administra
   data.lvpaopaoScreen=async()=>null;
   assert.equal((await app.get('own','/console/data/lvpaopao/screen')).status,404);
   const script=await app.get('own','/console/assets/lvpaopao.js');assert.equal(script.status,200);assert.match(await script.text(),/data-refresh/);
+ }finally{await app.close();}
+});
+
+test('a collector status timeout still leaves the data board settings available',async()=>{
+ const {SourceError}=await import('./sources.mjs');
+ const data={settings:async()=>({intervalHours:6}),collectors:async()=>[],
+  douyinAccounts:async()=>({identities:[],maxIdentities:5,manageable:true}),
+  lvpaopao:async()=>{throw new SourceError('timeout');}};
+ const app=await serve({data});
+ try{
+  const page=await app.get('own','/console/data?view=settings');
+  assert.equal(page.status,200);
+  const body=await page.text();
+  assert.match(body,/采集间隔/);
+  assert.match(body,/抖音账号/);
+  assert.match(body,/数据站没给出采集端状态/);
  }finally{await app.close();}
 });
 
@@ -1513,7 +1561,7 @@ test('the sidebar has three blocks, the work, people and money, and settings, an
   const html=await (await app.get('own','/console/usage')).text();
   const nav=/<div class="nav">([^]*?)<\/div>/.exec(html)[1];
   const blocks=nav.split('<hr>').map(block=>[...block.matchAll(/<svg[^>]*>([^]*?)<\/svg>([^<]+)</g)].map(match=>match[2]));
-  assert.deepEqual(blocks,[['剧本库','我的剧本','任务表','项目','资产库','意见箱','放行记录'],['账号','用量','额度','生成记录'],['连接器','我的电脑','服务器状态','下载 Muse']]);
+  assert.deepEqual(blocks,[['剧本库','我的剧本','任务表','项目','资产库','意见箱','放行记录'],['额度','账号','用量','生成记录'],['连接器','我的电脑','服务器状态','下载 Muse']]);
   const icons=[...nav.matchAll(/<svg[^>]*>([^]*?)<\/svg>/g)].map(match=>match[1]);
   assert.equal(new Set(icons).size,icons.length,'every item has its own icon');
   const member=await (await app.get('c','/console/usage/person')).text();

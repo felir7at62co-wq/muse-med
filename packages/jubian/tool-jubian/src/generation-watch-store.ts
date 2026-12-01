@@ -2,6 +2,7 @@
 import { mkdir, readFile, readdir, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { GENERATION_FAILURE_CODES } from '@deepseek-ai/dsh-jubian-api'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { z } from 'zod'
 import { generationSessionBindingSchema } from './generation-binding.ts'
@@ -20,9 +21,11 @@ const outputSchema = z.object({
 const outcomeSchema = z.object({
   status: z.enum(['succeeded', 'failed', 'unverified']),
   detail: z.string(),
+  reason: z.enum(GENERATION_FAILURE_CODES).optional(),
   outputs: z.array(outputSchema).min(1).optional(),
 }).strict().refine(value => (value.status === 'succeeded') === (value.outputs !== undefined),
   'Only a verified successful operation has output records')
+  .refine(value => value.reason === undefined || value.status === 'failed', 'Only a failed operation has a failure class')
 
 const packSchema = z.object({
   previewPath: z.string().refine(value => isAbsolute(value)),

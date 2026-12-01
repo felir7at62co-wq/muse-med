@@ -7,6 +7,7 @@
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
+import type { GenerationFailureCode } from '@deepseek-ai/dsh-jubian-api'
 import { GenerationWatchStore, type GenerationWatchPack, type GenerationWatchRun } from './generation-watch-store.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -35,8 +36,10 @@ export interface GenerationPackStatus {
   readonly state: GenerationPackState
   /** When Muse last wrote this package's record, in milliseconds since the epoch. */
   readonly updatedAt: number
-  /** The record's detail for `failed` and `unconfirmed`. */
+  /** For `failed`, a Chinese sentence for the user naming why 剧变 failed it; for `unconfirmed`, the record's detail. */
   readonly reason?: string
+  /** For `failed`, the class 剧变's failure message was sorted into; a record without one counts as `provider_failure`. */
+  readonly reasonCode?: GenerationFailureCode
 }
 
 /** Which packages to read. Name at least one filter; a package must match every filter given. */
@@ -61,16 +64,27 @@ const PREVIEW_NAME = /^storyboard-([1-9]\d*)-[^/\\]*\.storyboard-native\.prepare
 const KEY = /^[a-f0-9]{64}$/u
 const HELD_FOR_REVIEW = 'The watch record is held for review; reconcile the original key before anything else.'
 
+/** User-facing text per failure class; 剧变's own message is classified, never shown. */
+const FAILURE_TEXT: Record<GenerationFailureCode, string> = {
+  content_refused: '剧变的安全审核拒绝了这条内容；改写提示词或换参考图后再提交，不要原样重提。',
+  insufficient_credits: '剧变账户额度不足；处理额度后再提交。',
+  reference_limit: '参考图超过了所选模型的上限；减少参考图后再提交。',
+  provider_failure: '剧变报告生成失败，没有给出可以归类的原因；先在剧变任务记录里核对，再决定是否重提。',
+}
+
 function storyboardOf(pack: GenerationWatchPack): number | null {
   if (pack.storyboardId !== undefined) return pack.storyboardId
   const id = Number(PREVIEW_NAME.exec(basename(pack.previewPath))?.[1])
   return Number.isSafeInteger(id) ? id : null
 }
 
-function stateOf(run: GenerationWatchRun, pack: GenerationWatchPack): Pick<GenerationPackStatus, 'state' | 'reason'> {
+function stateOf(run: GenerationWatchRun, pack: GenerationWatchPack): Pick<GenerationPackStatus, 'state' | 'reason' | 'reasonCode'> {
   switch (pack.outcome?.status) {
     case 'succeeded': return { state: 'done' }
-    case 'failed': return { state: 'failed', reason: pack.outcome.detail }
+    case 'failed': {
+      const reasonCode = pack.outcome.reason ?? 'provider_failure'
+      return { state: 'failed', reason: FAILURE_TEXT[reasonCode], reasonCode }
+    }
     case 'unverified': return { state: 'unconfirmed', reason: pack.outcome.detail }
     case undefined:
       if (run.reviewRequired === true) return { state: 'unconfirmed', reason: HELD_FOR_REVIEW }

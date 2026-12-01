@@ -9,6 +9,7 @@
  */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isSeriesAssetEpisode, manifestAssetCategory, normalizedEpisode } from './naming.ts'
 
 /** One manifest entry named in the prompt but not mentioned. */
 export interface UnmentionedAsset {
@@ -60,25 +61,34 @@ function baseName(name: string): string {
 }
 
 function entries(document: unknown): Entry[] | undefined {
-  if (document === null || typeof document !== 'object' || !Array.isArray((document as { items?: unknown }).items)) return undefined
-  return ((document as { items: unknown[] }).items).flatMap((item): Entry[] => {
+  if (document === null || typeof document !== 'object') return undefined
+  const { items, assets } = document as Record<string, unknown>
+  const rows = Array.isArray(items) ? items : assets
+  if (!Array.isArray(rows)) return undefined
+  return rows.flatMap((item): Entry[] => {
     if (item === null || typeof item !== 'object') return []
     const row = item as Record<string, unknown>
-    if (typeof row.name !== 'string' || typeof row.type !== 'string') return []
+    if (typeof row.name !== 'string' || (typeof row.type !== 'string' && typeof row.type !== 'number')) return []
+    const type = String(row.type)
     const aliases = Array.isArray(row.aliases) ? row.aliases.filter((alias): alias is string => typeof alias === 'string') : []
     const names = [...new Set([row.name, baseName(row.name), ...aliases].map(name => name.trim())
       .filter(name => name.length >= MIN_NAME_LENGTH))]
     const episodes = Array.isArray(row.episodes)
       ? row.episodes.filter((episode): episode is number | string => typeof episode === 'number' || typeof episode === 'string')
       : []
-    const group = typeof row.character_id === 'string' && row.character_id !== '' ? `character:${row.character_id}` : `${row.type}:${baseName(row.name)}`
-    return names.length === 0 ? [] : [{ group, name: row.name, type: row.type, names, episodes }]
+    const group = typeof row.character_id === 'string' && row.character_id !== '' ? `character:${row.character_id}` : `${manifestAssetCategory(type) ?? type}:${baseName(row.name)}`
+    return names.length === 0 ? [] : [{ group, name: row.name, type, names, episodes }]
   })
 }
 
 function appliesTo(entry: Entry, episode: number | null | undefined): boolean {
   return episode === null || episode === undefined || entry.episodes.length === 0
-    || entry.episodes.includes('all') || entry.episodes.includes(episode)
+    || entry.episodes.some((value) => {
+      if (isSeriesAssetEpisode(value)) return true
+      if (typeof value === 'number') return value === episode
+      const normalized = normalizedEpisode(value)
+      return normalized !== null && Number(normalized) === episode
+    })
 }
 
 /**
@@ -114,16 +124,18 @@ export async function reviewAssetReferences(projectRoot: string, prompt: string,
   }
   const offEpisode: OffEpisodeAsset[] = []
   for (const name of new Set(mentioned)) {
-    const matches = rows.filter(row => row.type === 'scene' && row.names.includes(name))
+    const matches = rows.filter(row => manifestAssetCategory(row.type) === '场景' && row.names.includes(name))
     if (matches.length > 0 && !matches.some(row => appliesTo(row, episode))) {
       const [first] = matches as [Entry]
       offEpisode.push({ name, type: first.type, episodes: first.episodes })
     }
   }
+  const episodeNote = episode === undefined || episode === null ? '缺少卡片集号，请人工核对场景适用集数。' : ''
   if (unmentioned.length === 0 && offEpisode.length === 0) {
-    return { status: 'ok', unmentioned, off_episode: offEpisode, message: '正文提到的已登记资产均已 @，@ 的场景属于本集。' }
+    return { status: 'ok', unmentioned, off_episode: offEpisode, message: episodeNote === ''
+      ? '正文提到的已登记资产均已 @，@ 的场景属于本集。' : `正文提到的已登记资产均已 @。${episodeNote}` }
   }
   return { status: 'review', unmentioned, off_episode: offEpisode,
     message: '提醒（不拦截）：unmentioned 是正文提到但没有 @ 的已登记资产，生成时会缺参考图；off_episode 是 @ 了但只登记在其他集的场景。'
-      + '提交前逐项核对：确需参考图就补 @ 并 select_assets 回读，场景用错就换成本集场景；确认无误的记入本集待核说明。' }
+      + '提交前逐项核对：确需参考图就补 @ 并 select_assets 回读，场景用错就换成本集场景；确认无误的记入本集待核说明。' + episodeNote }
 }

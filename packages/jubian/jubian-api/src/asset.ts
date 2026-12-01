@@ -22,12 +22,41 @@ export interface AssetRow { asset_id: number; name: string | null; asset_type: n
 /** One asset with its local-upload flag and remote status. */
 export interface AssetDetail extends AssetRow { is_local: boolean; status: string | null }
 
+/** Failure classes a provider generation message is sorted into; the message itself is never kept. */
+export const GENERATION_FAILURE_CODES = ['reference_limit', 'content_refused', 'insufficient_credits', 'provider_failure'] as const
+
+/** Why the provider reported a generation as failed. */
+export type GenerationFailureCode = (typeof GENERATION_FAILURE_CODES)[number]
+
+/**
+ * Read the reference-image ceiling a failure message names.
+ * @param message - Provider failure text, read only here.
+ * @returns The ceiling when the message states one as a safe positive integer, otherwise null.
+ */
+function referenceCeiling(message: string): number | null {
+  const maximum = /最多输入([1-9][0-9]*)张图/.exec(message)
+  const limit = maximum === null ? null : Number(maximum[1])
+  return limit !== null && Number.isSafeInteger(limit) ? limit : null
+}
+
+/**
+ * Sort one provider failure message into a stable class without copying the message.
+ * @param message - The provider's `resultMsg` for a failed image or video result, or an empty string.
+ * @returns The matching class; text that matches no known pattern is `provider_failure`.
+ */
+export function classifyGenerationFailure(message: string): GenerationFailureCode {
+  if (referenceCeiling(message) !== null) return 'reference_limit'
+  if (/request was rejected by the safety system/i.test(message)) return 'content_refused'
+  if (/用户额度不足|余额不足|insufficient (?:credits|balance|quota)/iu.test(message)) return 'insufficient_credits'
+  return 'provider_failure'
+}
+
 /** Provider image task facts; failure text is classified without copying remote messages. */
 export interface ImageGeneration {
   status: 'pending' | 'succeeded' | 'failed' | 'unknown'
   task_id: number | null
   result_id: number | null
-  error_code: 'reference_limit' | 'content_refused' | 'insufficient_credits' | 'provider_failure' | null
+  error_code: GenerationFailureCode | null
   max_reference_images: number | null
 }
 
@@ -45,16 +74,10 @@ export function readImageGeneration(data: unknown): ImageGeneration | null {
     const status = state === 'failed' || state === 'succeeded' ? state
       : ['submit', 'waiting', 'pending', 'running', 'processing'].includes(state) ? 'pending' : 'unknown'
     const message = nullableText(row.resultMsg) ?? ''
-    const maximum = /最多输入([1-9][0-9]*)张图/.exec(message)
-    const limit = maximum === null ? null : Number(maximum[1])
-    const maxReferenceImages = status === 'failed' && limit !== null && Number.isSafeInteger(limit) ? limit : null
     return { status, task_id: row.taskId === undefined || row.taskId === null ? null : id(row.taskId),
       result_id: row.resultId === undefined || row.resultId === null ? null : id(row.resultId),
-      error_code: status === 'failed' ? maxReferenceImages !== null ? 'reference_limit'
-        : /request was rejected by the safety system/i.test(message) ? 'content_refused'
-          : /用户额度不足|余额不足|insufficient (?:credits|balance|quota)/iu.test(message)
-            ? 'insufficient_credits' : 'provider_failure' : null,
-      max_reference_images: maxReferenceImages }
+      error_code: status === 'failed' ? classifyGenerationFailure(message) : null,
+      max_reference_images: status === 'failed' ? referenceCeiling(message) : null }
   })
 }
 
@@ -79,6 +102,39 @@ export function readAssetList(data: unknown): { total: number; rows: AssetRow[] 
     const rows = rowsOf(data)
     return { total: totalOf(data, rows.length), rows: rows.map(row => ({ asset_id: id(row.id ?? row.assetId),
       name: nullableText(row.assetName ?? row.name), asset_type: typeof row.assetType === 'number' ? row.assetType : null })) }
+  })
+}
+
+/** One asset row as the asset list reports it, with the preview and status 剧变's own asset library shows. */
+export interface AssetListEntry extends AssetRow {
+  /** The asset's current media URL, for a preview. */
+  preview_url: string | null
+  /**
+   * Status derived as 剧变's page derives it: `hsAssetStatus`, else `Processing` while a hosting ID exists, else `Failed`
+   * when the row carries a failure reason.
+   */
+  status: string | null
+  /** Whether {@link status} marks the version failed. The provider's failure text is never kept. */
+  failed: boolean
+  /** Whether the asset was uploaded locally rather than generated. */
+  is_local: boolean
+}
+
+/**
+ * Read one page of the project's assets with each row's preview and status.
+ * @param data - Envelope `data` from `/aigc/asset/list`.
+ * @returns The page total and its rows; identity fields match {@link readAssetList}.
+ */
+export function readAssetListEntries(data: unknown): { total: number; rows: AssetListEntry[] } {
+  return readPayload('readAssetListEntries', data, () => {
+    const rows = rowsOf(data)
+    return { total: totalOf(data, rows.length), rows: rows.map((row) => {
+      const status = nullableText(row.hsAssetStatus)
+        ?? (row.hsAssetId ? 'Processing' : nullableText(row.failReason) !== null ? 'Failed' : null)
+      return { asset_id: id(row.id ?? row.assetId), name: nullableText(row.assetName ?? row.name),
+        asset_type: typeof row.assetType === 'number' ? row.assetType : null,
+        preview_url: nullableText(row.assetUrl), status, failed: status?.toLowerCase() === 'failed', is_local: flag(row.isLocal) }
+    }) }
   })
 }
 

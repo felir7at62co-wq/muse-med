@@ -64,19 +64,28 @@ export async function openConnectorStore({dir,keyFile,now=Date.now}){
   CREATE INDEX IF NOT EXISTS connector_calls_at ON connector_calls(at);`);
  const aad=(account,connector)=>Buffer.from(account+'\n'+connector,'utf8');
  const known=connector=>{if(!CONNECTORS.includes(connector))throw Error('unknown connector '+connector);};
- const row=(account,connector)=>tokens.prepare('SELECT * FROM connector_tokens WHERE account_id=? AND connector=?').get(account,connector);
+ const row=(account,connector)=>tokens.prepare('SELECT *,hex(iv) AS revision FROM connector_tokens WHERE account_id=? AND connector=?').get(account,connector);
  const view=(connector,item)=>item?{id:connector,state:item.state,checked_at:item.checked_at??null,reason:item.reason??null}:{id:connector,state:'none',checked_at:null,reason:null};
+ /** Read the token, revision and status from one SQLite row for an in-flight operation.
+  * @param {string} account Muse account id.
+  * @param {string} connector Connector id.
+  * @returns {{token:string,revision:string,state:string}|null} One saved credential, or null when none is saved.
+  */
+ function credential(account,connector){
+  known(connector);const item=row(account,connector);if(!item)return null;
+  const decipher=createDecipheriv('aes-256-gcm',key,item.iv);decipher.setAAD(aad(account,connector));decipher.setAuthTag(item.tag);
+  return {token:Buffer.concat([decipher.update(item.sealed),decipher.final()]).toString('utf8'),revision:item.revision,state:item.state};
+ }
  return {configured:true,
   /** @returns {object[]} One state per connector for this account. */
   states(account){return CONNECTORS.map(connector=>view(connector,row(account,connector)));},
   /** @returns {object} This connector's state for the account. */
   state(account,connector){known(connector);return view(connector,row(account,connector));},
+  /** @returns {string|null} Internal revision of the saved token, changed by save or removal and preserved by state updates. */
+  revision(account,connector){known(connector);return tokens.prepare('SELECT hex(iv) AS revision FROM connector_tokens WHERE account_id=? AND connector=?').get(account,connector)?.revision??null;},
+  credential,
   /** @returns {string|null} The account's plaintext token for one connector, or null when none is saved. */
-  token(account,connector){
-   known(connector);const item=row(account,connector);if(!item)return null;
-   const decipher=createDecipheriv('aes-256-gcm',key,item.iv);decipher.setAAD(aad(account,connector));decipher.setAuthTag(item.tag);
-   return Buffer.concat([decipher.update(item.sealed),decipher.final()]).toString('utf8');
-  },
+  token(account,connector){return credential(account,connector)?.token??null;},
   /** Seal and save one token with its first test result. */
   save(account,connector,token,{state,reason=null}){
    known(connector);if(!STATES.has(state))throw Error('invalid connector state');
@@ -91,6 +100,20 @@ export async function openConnectorStore({dir,keyFile,now=Date.now}){
   setState(account,connector,state,reason=null){
    known(connector);if(!STATES.has(state))throw Error('invalid connector state');
    tokens.prepare('UPDATE connector_tokens SET state=?,checked_at=?,reason=?,updated_at=? WHERE account_id=? AND connector=?').run(state,now(),reason,now(),account,connector);
+  },
+  /** Update the tested credential's state in the same SQL statement that checks its revision.
+   * @param {string} account Muse account id.
+   * @param {string} connector Connector id.
+   * @param {string} revision Revision read with the tested token.
+   * @param {string} state New token state.
+   * @param {string|null} reason The reason shown for that state.
+   * @returns {boolean} Whether the tested credential is still saved and was updated.
+   */
+  setStateIfRevision(account,connector,revision,state,reason=null){
+   known(connector);if(!STATES.has(state))throw Error('invalid connector state');
+   const time=now();
+   return tokens.prepare('UPDATE connector_tokens SET state=?,checked_at=?,reason=?,updated_at=? WHERE account_id=? AND connector=? AND hex(iv)=?')
+    .run(state,time,reason,time,account,connector,revision).changes===1;
   },
   /** @returns {Array<{account_id:string,state:string}>} Every account that saved a token for one connector, oldest save first. */
   holders(connector){known(connector);return tokens.prepare('SELECT account_id,state FROM connector_tokens WHERE connector=? ORDER BY updated_at,account_id').all(connector).map(item=>({account_id:item.account_id,state:item.state}));},

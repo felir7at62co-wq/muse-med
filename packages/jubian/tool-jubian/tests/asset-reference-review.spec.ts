@@ -54,7 +54,24 @@ describe('reviewAssetReferences', () => {
   it('ignores a mentioned scene registered only without its name and an unregistered mention', async () => {
     const root = await project({ items: [{ type: 'scene', name: '天台', episodes: [5] }, { type: 'scene', name: '天台', episodes: [3] }] })
     expect(await reviewAssetReferences(root, '@[天台](roof) @[路人](x)', () => 3)).toMatchObject({ status: 'ok' })
-    expect(await reviewAssetReferences(root, '@[天台](roof)', () => undefined)).toMatchObject({ status: 'ok' })
+    const unknown = await reviewAssetReferences(root, '@[天台](roof)', () => undefined)
+    expect(unknown).toMatchObject({ status: 'ok', off_episode: [] })
+    expect(unknown.message).toContain('缺少卡片集号')
+  })
+
+  it('accepts zero-padded episode numbers and series scopes from the project manifest', async () => {
+    const root = await project({ items: [
+      { type: 'scene', name: '天台', episodes: ['02'] },
+      { type: 'scene', name: '大厅', episodes: ['全剧'] },
+    ] })
+    const review = await reviewAssetReferences(root, '@[天台](roof) @[大厅](hall)', () => 2)
+    expect(review).toMatchObject({ status: 'ok', off_episode: [] })
+  })
+
+  it('checks scene applicability in a legacy assets array', async () => {
+    const root = await project({ assets: [{ type: '场景', name: '天台', episodes: ['05'] }] })
+    const review = await reviewAssetReferences(root, '@[天台](roof)', () => 2)
+    expect(review).toMatchObject({ status: 'review', off_episode: [{ name: '天台', type: '场景', episodes: ['05'] }] })
   })
 
   it.each([

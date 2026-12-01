@@ -9,9 +9,11 @@
  *
  * @module
  */
+import { createHash } from 'node:crypto'
+import type { BigIntStats } from 'node:fs'
 import { lstat, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
-import { inPrivateFolder, isInside, moveIntoProject, projectFingerprint, readProjectFile, writeFileSafely } from './muse-cut-files.ts'
+import { inPrivateFolder, isInside, moveIntoProject, projectFingerprint, readFileSafely, readProjectFile, writeFileSafely } from './muse-cut-files.ts'
 import { isStopOrTimeout, runMedia, type RunBounds } from './muse-cut-run.ts'
 import { cutPath, loadCut, type Cue, type CutState } from './muse-cut-state.ts'
 
@@ -282,8 +284,8 @@ export function concatInstruction(path: string): string {
 
 /**
  * Join the shot videos of an episode into the clean picture the card cuts: one file, their own sound, no burned subtitles.
- * It is made once and again only when a shot video is newer. ffmpeg writes it, and reads the list of the videos, in a new folder of
- * the host's own; it reads only mp4 or mov files from the disk, and the finished file is moved into the project.
+ * A cached picture is reused when its output and ordered source files still match the join receipt. ffmpeg writes it and reads
+ * the list of videos in a private Host folder. The finished picture is moved into the project before its receipt is saved.
  * @param project - Project root.
  * @param episode - Episode number.
  * @param videos - The shot videos in order.
@@ -292,16 +294,22 @@ export function concatInstruction(path: string): string {
  * @throws {MediaRunError} When ffmpeg fails, is stopped or takes too long.
  */
 export async function ensureSource(project: string, episode: number, videos: readonly string[], maker: SourceMaker): Promise<string> {
-  // Refused before anything is read or run: a name with a line break in it cannot be a line of the list.
-  for (const video of videos) concatInstruction(video)
+  const instructions = videos.map(concatInstruction)
   const target = join(cutDirectory(project, episode), 'source.mp4')
-  // A link in its place is not a joined picture, so it is made again, and the made file replaces the link.
-  const made = await lstat(target).then(info => (info.isFile() ? info.mtimeMs : 0), () => 0)
-  const newest = Math.max(...await Promise.all(videos.map(async video => (await stat(video)).mtimeMs)))
-  if (made > newest) return target
+  const receipt = join(cutDirectory(project, episode), 'source.identity')
+  const inputIdentity = async (): Promise<string> => JSON.stringify(await Promise.all(videos.map(async video =>
+    [video, pictureFileIdentity(await stat(video, { bigint: true }))])))
+  const inputs = await inputIdentity()
+  const joinIdentity = (output: BigIntStats): string => createHash('sha256')
+    .update(JSON.stringify([inputs, pictureFileIdentity(output)])).digest('hex')
+  const output = await lstat(target, { bigint: true }).catch(() => undefined)
+  if (output?.isFile() === true && output.size > 0n) {
+    const saved = await readFileSafely(project, receipt).catch(() => undefined)
+    if (saved?.toString('utf8') === joinIdentity(output)) return target
+  }
   return await inPrivateFolder(maker.privateBase, async (folder) => {
     const list = join(folder, 'source.txt')
-    await writeFile(list, `${videos.map(concatInstruction).join('\n')}\n`, { flag: 'wx' })
+    await writeFile(list, `${instructions.join('\n')}\n`, { flag: 'wx' })
     const head = ['-nostdin', '-hide_banner', '-n', '-protocol_whitelist', 'file', '-format_whitelist', 'concat,mov', '-f', 'concat', '-safe', '0', '-i', list]
     let joined = join(folder, 'copied.mp4')
     try {
@@ -312,9 +320,16 @@ export async function ensureSource(project: string, episode: number, videos: rea
       joined = join(folder, 'coded.mp4')
       await maker.run([...head, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', joined])
     }
+    if (await inputIdentity() !== inputs) throw new Error('拼接期间选中的镜头文件已变更，请重新打开剪辑卡。')
     await moveIntoProject(project, joined, target)
+    await writeFileSafely(project, receipt, joinIdentity(await lstat(target, { bigint: true })))
     return target
   })
+}
+
+/** Filesystem identity used to detect a replaced or edited input or output. */
+function pictureFileIdentity(info: BigIntStats): string[] {
+  return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].map(String)
 }
 
 /**

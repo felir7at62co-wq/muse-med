@@ -16,7 +16,7 @@ const source = [1, 2, 3, 4].map(n => speakingShot(n, '苏晚：我会好~好~享
 const base: Omit<ProductionPlan, 'version' | 'operation' | 'matches' | 'packages' | 'warnings' | 'fingerprint'> = {
   project_dir: '/project', script_id: 4908, script_name: 'Appearance test', episode: 1, episode_id: 102505,
   source_path: '/project/shots.txt', source_sha256: productionHash(source), source,
-  assets, choices: [], requirements: [], targets: [], model: { modelId: 'model', platformId: 'channel', standardId: 1,
+  assets, choices: [], requirements: [], targets: [], numbering: { prefix: 'EP01', start_index: 1, sort_offset: 0 }, model: { modelId: 'model', platformId: 'channel', standardId: 1,
     modelGenerationTypeId: 2, videoStandardId: 3, genType: 3, ratio: '16:9', resolution: '480p', maxDurationSeconds: 30, revision: 1 },
 }
 const requirements: ProductionRequirement[] = [1, 2, 3, 4].map(shot => ({ shot, kind: 'character', name: '苏晚', state: shot === 1 ? '红婚服' : '白中衣' }))

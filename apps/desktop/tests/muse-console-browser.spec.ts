@@ -1,6 +1,6 @@
 /** Console browser leases carry the person's console login in one in-memory partition and stay on the console origin. */
 import { EventEmitter } from 'node:events'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi, type Mock } from 'vitest'
 import type { DesktopBrowserReservation } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 
 type RequestDetails = { url: string; resourceType: string; webContentsId?: number }
@@ -8,13 +8,16 @@ type RequestListener = (details: RequestDetails, callback: (response: { cancel: 
 
 const electron = vi.hoisted(() => {
   const sessions = new Map<string, {
-    cookies: { set: ReturnType<typeof vi.fn>; remove: ReturnType<typeof vi.fn> }
+    cookies: { set: Mock<(details: object) => Promise<void>>; remove: Mock<(url: string, name: string) => Promise<void>> }
     beforeRequest?: RequestListener
   }>()
   const fromPartition = vi.fn((partition: string) => {
     let entry = sessions.get(partition)
     if (entry === undefined) {
-      entry = { cookies: { set: vi.fn(async () => {}), remove: vi.fn(async () => {}) } }
+      entry = { cookies: {
+        set: vi.fn<(details: object) => Promise<void>>(async () => {}),
+        remove: vi.fn<(url: string, name: string) => Promise<void>>(async () => {}),
+      } }
       sessions.set(partition, entry)
     }
     const owned = entry
@@ -128,6 +131,71 @@ it('leaves other workspaces without the login and without the origin pin', async
   const request = vi.fn()
   electron.sessions.get(other.partition)?.beforeRequest?.({ url: 'https://other.example/', resourceType: 'mainFrame' }, request)
   await expect.poll(() => request.mock.calls).toEqual([[{ cancel: false }]])
+})
+
+async function consoleRequest(partition: string, url = origin, resourceType = 'xhr') {
+  const listener = electron.sessions.get(partition)?.beforeRequest
+  if (listener === undefined) throw new Error('missing console request listener')
+  return await new Promise<boolean>((resolve) => { listener({ url, resourceType }, (answer) => { resolve(answer.cancel) }) })
+}
+
+it('refuses a reservation and blocks existing requests when a same-origin account switch cannot write its cookie', async () => {
+  const { browser, contents } = guests()
+  browser.setMuseConsoleSession(login)
+  const first = await browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE)
+  const operations = cookies(first.partition)
+  operations.set.mockRejectedValue(new Error('write failed'))
+  browser.setMuseConsoleSession({ origin, token: 'fixture-switched' })
+  await expect(browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE)).rejects.toThrow('console login')
+  expect(await consoleRequest(first.partition)).toBe(true)
+
+  operations.set.mockResolvedValue(undefined)
+  const next = await browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE)
+  expect(next.partition).toBe(first.partition)
+  expect(operations.set.mock.calls.at(-1)).toEqual([{ ...cookie, value: 'fixture-switched' }])
+  expect(await consoleRequest(next.partition)).toBe(false)
+})
+
+it('rejects a waiting reservation when the Host switches to another login', async () => {
+  const { browser, contents } = guests()
+  browser.setMuseConsoleSession(login)
+  const first = await browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE)
+  const started = Promise.withResolvers<undefined>()
+  const pending = Promise.withResolvers<undefined>()
+  cookies(first.partition).set.mockImplementationOnce(() => {
+    started.resolve(undefined)
+    return pending.promise
+  })
+  browser.setMuseConsoleSession({ origin, token: 'fixture-pending' })
+  const outcome = browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  await started.promise
+  browser.setMuseConsoleSession({ origin, token: 'fixture-latest' })
+  const blocked = await consoleRequest(first.partition).finally(() => { pending.resolve(undefined) })
+  const failure = await outcome
+  expect(failure instanceof Error ? failure.message : failure).toContain('console login')
+  expect(blocked).toBe(true)
+  const latest = await browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE)
+  expect(cookies(latest.partition).set.mock.calls.at(-1)).toEqual([{ ...cookie, value: 'fixture-latest' }])
+  expect(await consoleRequest(latest.partition)).toBe(false)
+})
+
+it('blocks console requests after sign-out even when clearing the cookie fails', async () => {
+  const { browser, contents } = guests()
+  browser.setMuseConsoleSession(login)
+  const first = await browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE)
+  cookies(first.partition).remove.mockRejectedValueOnce(new Error('remove failed'))
+  browser.setMuseConsoleSession(null)
+  await expect.poll(() => cookies(first.partition).remove.mock.calls.length).toBe(1)
+  expect(await consoleRequest(first.partition)).toBe(true)
+  await expect(browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE)).rejects.toThrow('not signed in')
+
+  browser.setMuseConsoleSession({ origin: 'https://moved.example', token: 'fixture-moved' })
+  const latest = await browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE, undefined, 'https://moved.example/console')
+  expect(cookies(first.partition).remove.mock.calls).toEqual([[origin, '__Host-muse'], [origin, '__Host-muse']])
+  expect(await consoleRequest(latest.partition, 'https://moved.example')).toBe(false)
 })
 
 it('keeps a console lease on the console origin and opens other http(s) links in the system browser', async () => {

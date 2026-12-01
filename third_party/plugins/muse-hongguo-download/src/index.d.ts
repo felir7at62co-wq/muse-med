@@ -45,7 +45,7 @@ export interface DownloadedEpisode {
 export interface DownloadFailure {
   ok: false; complete: false; code: string; message: string; sourceBackend?: 'v2';
   safeReason?: string; freeUsed?: number; freeLimit?: number;
-  /** For `operation_failed`: the engine's own Chinese diagnostic or a named system cause, when it is safe to show. */
+  /** For `operation_failed`: a recognized engine diagnostic or system cause. */
   cause?: string;
   upstreamCode?: number | string; sourceStage?: 'catalog' | 'video_model' | 'source_api'; retryable?: boolean;
   sourceFailures?: { source: 'web' | 'app' | 'api' | 'sdk' | 'openhongguo'; code: string; registrationFailure?: string }[];

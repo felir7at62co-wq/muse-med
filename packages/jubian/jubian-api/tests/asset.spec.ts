@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readAssetList, readAssetPage, readGeneratedImage, readImageGeneration, readMaterialList } from '../src/asset.ts'
+import { classifyGenerationFailure, readAssetList, readAssetListEntries, readAssetPage, readGeneratedImage, readImageGeneration, readMaterialList } from '../src/asset.ts'
 
 describe('readImageGeneration', () => {
   it('preserves terminal failure and original task identity without relaying remote messages', () => {
@@ -130,5 +130,25 @@ describe('readGeneratedImage', () => {
     expect(readGeneratedImage({ materialUrl: 'https://x/image.png', materialId: null }))
       .toEqual({ url: 'https://x/image.png', material_id: null })
     expect(() => readGeneratedImage({ assetUrl: '  ' })).toThrow()
+  })
+})
+
+describe('readAssetListEntries', () => {
+  it('keeps identity like readAssetList and adds preview, status and the local flag', () => {
+    const data = { total: 2, rows: [{ id: 1, assetName: 'a', assetType: 1, assetUrl: 'https://x/1.png', hsAssetStatus: 'failed', isLocal: true },
+      { assetId: 2, name: 'b', assetType: 'x', hsAssetId: 0, failReason: '' }] }
+    expect(readAssetListEntries(data)).toEqual({ total: 2, rows: [
+      { asset_id: 1, name: 'a', asset_type: 1, preview_url: 'https://x/1.png', status: 'failed', failed: true, is_local: true },
+      { asset_id: 2, name: 'b', asset_type: null, preview_url: null, status: null, failed: false, is_local: false }] })
+    expect(readAssetListEntries(data).rows.map(({ asset_id, name, asset_type }) => ({ asset_id, name, asset_type })))
+      .toEqual(readAssetList(data).rows)
+  })
+})
+
+describe('classifyGenerationFailure', () => {
+  it('sorts known provider messages and leaves the rest unclassified', () => {
+    expect(classifyGenerationFailure('最多输入5张图')).toBe('reference_limit')
+    expect(classifyGenerationFailure('余额不足')).toBe('insufficient_credits')
+    expect(classifyGenerationFailure('')).toBe('provider_failure')
   })
 })

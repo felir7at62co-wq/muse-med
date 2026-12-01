@@ -431,14 +431,20 @@ export function install(rt) {
     const groupOf = project => {
       const drama = dramaOf(project)
       let group = groups.find(entry => sameDrama(entry.drama, drama))
-      if (group === undefined) groups.push(group = { drama: { ...drama }, released: [], all: false, owed: new Set(), unnamed: 0, latest: undefined, last: '' })
+      if (group === undefined) groups.push(group = { drama: { ...drama }, released: [], all: false, owed: new Set(), unnamed: 0,
+        latest: undefined, lastAt: Number.NEGATIVE_INFINITY, lastIndex: -1 })
       if (group.drama.id === undefined && drama.id !== undefined) group.drama.id = drama.id
       return group
     }
-    for (const row of rows) {
+    for (const [index, row] of rows.entries()) {
       if (row.scope !== 'transcribe' || typeof row.project !== 'string') continue
       const group = groupOf(row.project)
-      if (String(row.at ?? '') > group.last) group.last = String(row.at ?? '')
+      const parsed = Date.parse(row.at)
+      const at = Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY
+      if (at >= group.lastAt) {
+        group.lastAt = at
+        group.lastIndex = index
+      }
     }
     for (const grant of live.filter(row => row.scope === 'transcribe' && typeof row.project === 'string')) {
       const group = groupOf(grant.project)
@@ -452,7 +458,8 @@ export function install(rt) {
       if (numbers.length === 0) group.unnamed += 1
       for (const number of row.still_owed_episodes === undefined ? numbers : episodeNumbers(row.still_owed_episodes)) group.owed.add(number)
     }
-    groups.sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : 0))
+    // The store appends oldest first and records time to the second. Break equal timestamps by append order.
+    groups.sort((a, b) => a.lastAt === b.lastAt ? b.lastIndex - a.lastIndex : b.lastAt - a.lastAt)
     const shelf = new Map()
     for (const grant of live.filter(row => row.scope === 'publish')) shelf.set(workKey(grant.workId), { work_id: grant.workId, released: true, latest_grant: grant.id })
     for (const row of owed.filter(entry => entry.scope === 'publish' && entry.work_id !== undefined)) {
@@ -480,7 +487,7 @@ export function install(rt) {
   // The tool is offered only where the Host turned releases on, so a Muse that never uses them shows no new tool.
   if (mode0 !== 'off') rt.teamTools.push(defineTool({
     name: RELEASE_TOOL,
-    description: 'Transcription releases: which episodes of which drama may be transcribed (paid speech recognition through audio_transcribe start), and which dramas may be put on the shelf (drama_publish). "grant" releases episodes (scope transcribe, the default) or a whole drama for the shelf (scope publish, with work_id); "revoke" withdraws a grant by its id and stops later submissions only; "list" alone gives one line per drama (released episodes, how many are still owed, the latest grant); "list" with project, or with detail, gives every grant, revocation and unreleased attempt of that drama (or of all, with detail), still owed apart from those a grant now covers, in pages; ask for detail one drama at a time; "settings" reads the mode and who may release, and only the person typing in Muse changes them. Only the person and the Bots on the release list may grant or revoke; the record names who did it and when.',
+    description: 'Transcription releases: which episodes of which drama may be transcribed (paid speech recognition through audio_transcribe start), and which dramas may be put on the shelf (drama_publish). "grant" releases episodes (scope transcribe, the default) or a whole drama for the shelf (scope publish, with work_id), and answers already, making nothing, when unrevoked grants cover all of it from the requested start time; "revoke" withdraws a grant by its id and stops later submissions only; "list" alone gives one line per drama (released episodes, how many are still owed, the latest grant); "list" with project, or with detail, gives every grant, revocation and unreleased attempt of that drama (or of all, with detail), still owed apart from those a grant now covers, in pages; ask for detail one drama at a time; "settings" reads the mode and who may release, and only the person typing in Muse changes them. Only the person and the Bots on the release list may grant or revoke; the record names who did it and when.',
     parameters: {
       action: { type: 'string', required: true, enum: ['grant', 'revoke', 'list', 'settings'], description: 'What to do' },
       project: { type: 'string', description: 'grant (transcribe): the drama folder, the project passed to audio_transcribe; list: narrow to one drama' },
@@ -492,6 +499,7 @@ export function install(rt) {
       note: { type: 'string', description: 'grant/revoke: one line on why' },
       mode: { type: 'string', enum: RELEASE_MODES, description: 'settings: off, warn (record unreleased calls, let them go ahead) or enforce (refuse them)' },
       releasers: { type: 'array', items: { type: 'string' }, description: 'settings: the Bot names that may release, replacing the list' },
+      force: { type: 'boolean', description: 'grant: make the grant even when unrevoked grants already cover all of it; without it such a grant answers already with those grants' },
       detail: { type: 'boolean', description: 'list: true for every grant and unreleased attempt, in pages; without it and without project, one line per drama' },
       page: { type: 'integer', description: `list with project or detail: the page, ${DETAIL_PAGE} rows per list per page; 1 by default` },
     },
@@ -523,7 +531,7 @@ export function install(rt) {
         const drama = root === undefined ? undefined : dramaOf(root)
         const relevant = rows.filter(row => drama === undefined
           || typeof row.project === 'string' && (row.project === root || sameDrama(dramaOf(row.project), drama)))
-        const { live, revoked, waiting } = standing(relevant, at)
+        const { live, waiting } = standing(relevant, at)
         const { owed, resolved } = attempts(relevant, live)
         // Without a drama or `detail`, one line per drama, so a coordinator's chat does not fill with every row.
         if (root === undefined && args.detail !== true) {
@@ -544,7 +552,8 @@ export function install(rt) {
         return JSON.stringify({ state: 'done', mode: mode(), sampled_at: beijing(at), page, page_size: DETAIL_PAGE,
           ...Object.fromEntries(Object.entries(sections).map(([key, section]) => [key, section.rows])),
           totals: Object.fromEntries(Object.entries(sections).map(([key, section]) => [key, section.total])),
-          revoked_grants: [...revoked.keys()].slice(0, DETAIL_PAGE), ...(more ? { next_page: page + 1 } : {}) })
+          revoked_grants: sections.revoked.rows.flatMap(row => typeof row.revokes === 'string' ? [row.revokes] : []),
+          ...(more ? { next_page: page + 1 } : {}) })
       }
       const actor = await actorOf(exec)
       if (actor === undefined) return JSON.stringify({ state: 'refused', reason: `只有 ${await releaserText()} 能放行或撤回。` })
@@ -569,8 +578,16 @@ export function install(rt) {
       }
       const common = { id: `r-${randomUUID().slice(0, 8)}`, at: beijing(at), action: 'grant', scope, ...(from === undefined ? {} : { from }), by, session: actor.session,
         ...(args.note ? { note: String(args.note).slice(0, 400) } : {}) }
+      const startsAt = from === undefined ? at : Date.parse(from)
+      const standingGrants = async () => standing(await records(), startsAt).live
+      const already = covering => JSON.stringify({ state: 'already', covered_by: covering.map(shown),
+        reason: `这些已经放行过了（${covering.map(row => row.id).join('、')}），没有再落一条；确实要再放行一次，带 force: true。` })
       if (scope === 'publish') {
         if (typeof args.work_id !== 'string' || !workKey(args.work_id)) return JSON.stringify({ state: 'refused', reason: '上架放行要写 work_id。' })
+        if (args.force !== true) {
+          const covering = (await standingGrants()).filter(row => row.scope === 'publish' && workKey(row.workId) === workKey(args.work_id))
+          if (covering.length > 0) return already(covering)
+        }
         const row = await append({ ...common, workId: args.work_id.trim(), ...(args.project === undefined ? {} : { project: await projectOf(exec, args.project), name: basename(await projectOf(exec, args.project)) }) })
         return JSON.stringify({ state: 'done', granted: shown(row) })
       }
@@ -583,6 +600,16 @@ export function install(rt) {
         return JSON.stringify({ state: 'refused', reason: `没有这个目录：${project}。project 填提交转写时 audio_transcribe 用的那个剧目录。` })
       }
       const drama = dramaOf(project)
+      if (args.force !== true) {
+        const sameDramaGrants = (await standingGrants()).filter(row => row.scope === 'transcribe' && typeof row.project === 'string'
+          && (row.project === project || sameDrama(dramaOf(row.project), drama)))
+        const wanted = episodes === 'all' ? undefined : episodeNumbers(episodes)
+        const covering = wanted === undefined
+          ? sameDramaGrants.filter(row => row.episodes === 'all')
+          : sameDramaGrants.filter(row => wanted.some(number => covers(row.episodes, number)))
+        const full = wanted === undefined ? covering.length > 0 : wanted.every(number => covering.some(row => covers(row.episodes, number)))
+        if (full) return already(covering)
+      }
       const hasSource = await stat(join(project, '原片')).then(entry => entry.isDirectory(), () => false)
         || await stat(join(project, '原片-已移到TOS.json')).then(entry => entry.isFile(), () => false)
       const row = await append({ ...common, project, name: drama.title || basename(project), ...(drama.id === undefined ? {} : { workId: `hongguo:${drama.id}` }), episodes })

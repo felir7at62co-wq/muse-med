@@ -1163,6 +1163,24 @@ describe('jubian_asset reads and the side-effecting GET', () => {
     expect(unreported.assets).toMatchObject({ total_verified: false, complete: false, has_more: null, next_page: 2 })
   })
 
+  it('lists each asset with its preview and status and groups same-name versions', async () => {
+    const { client } = stubClient(() => ({ total: 6, rows: [
+      { id: 7, assetName: '陆沉舟', assetType: 1, assetUrl: 'https://media.example/7.png', hsAssetStatus: 'Active', isLocal: 0 },
+      { id: 9, assetName: '陆沉舟', assetType: 1, assetUrl: null, failReason: 'remote text kept out' },
+      { id: 8, assetName: '陆沉舟', assetType: 1, assetUrl: 'https://media.example/8.png', hsAssetId: 'hs-8', isLocal: 1 },
+      { id: 10, assetName: '酒店大堂', assetType: 2 }, { id: 11, assetType: 3 }, { id: 12, assetType: 3 }] }))
+    const listed = await assetMethod(client, ledger, { method: 'list', script_id: 2708 })
+    expect(listed.assets).toMatchObject({ rows: [
+      { asset_id: 7, preview_url: 'https://media.example/7.png', status: 'Active', failed: false, is_local: false },
+      { asset_id: 9, preview_url: null, status: 'Failed', failed: true, is_local: false },
+      { asset_id: 8, preview_url: 'https://media.example/8.png', status: 'Processing', failed: false, is_local: true },
+      { asset_id: 10, preview_url: null, status: null, failed: false, is_local: false },
+      { asset_id: 11, name: null }, { asset_id: 12, name: null },
+    ], same_name: [{ name: '陆沉舟', asset_ids: [9, 8, 7] }] })
+    expect(JSON.stringify(listed)).not.toContain('remote text kept out')
+    expect(String(listed.guidance)).toContain('失败的版本不要选用')
+  })
+
   it('addresses asset and material endpoints, including the POST-shaped read', async () => {
     const cases: [MethodArgs, string, unknown][] = [
       [{ method: 'get', asset_id: 83749 }, '/aigc/asset/83749', { id: 83749, name: 'x', assetType: 1 }],
@@ -2475,7 +2493,7 @@ describe('jubian_storyboard', () => {
   })
 
   it('keeps the remote-only creation path when the session directory has no project configuration', async () => {
-    const { calls, client } = stubClient(() => 25)
+    const { calls, client } = stubClient(({ method }) => method === 'GET' ? { rows: [], total: 0 } : 25)
     await expect(storyboardMethod(client, ledger, { method: 'create_batch', script_id: 2708,
       storyboards: [{ idempotency_key: 'remote-batch', body: createBody }] },
     { creationWorkspaceDir: root })).resolves.toMatchObject({ returned: 1, errors: 0 })
@@ -2483,7 +2501,7 @@ describe('jubian_storyboard', () => {
       idempotency_key: 'remote-single', body: createBody },
     { creationWorkspaceDir: root })).resolves.toMatchObject({ outcome: 'accepted', data: 25 })
     expect(calls.map(call => [call.method, call.body?.scriptId, call.body?.isGenerate]))
-      .toEqual([['POST', 2708, 0], ['POST', 2708, 0]])
+      .toEqual([['GET', undefined, undefined], ['POST', 2708, 0], ['POST', 2708, 0]])
   })
 
   it('refuses the full creation batch when the workspace binding cannot be inspected', async () => {
@@ -2573,24 +2591,25 @@ describe('jubian_storyboard', () => {
     const bodyPath = join(root, 'batch-body.json')
     await writeFile(bodyPath, JSON.stringify(createBody))
     await ledger.begin({ idempotencyKey: 'conflict', method: 'asset_register', requestSha256: 'sha256:other' })
-    const { client, calls } = stubClient(() => 1)
+    const { client, calls } = stubClient(({ method }) => method === 'GET' ? { rows: [], total: 0 } : 1)
     const result = await storyboardMethod(client, ledger, { method: 'create_batch', script_id: 2708, project_dir: root,
       storyboards: [{ idempotency_key: 'file-create', body_path: bodyPath },
         { idempotency_key: 'conflict', body: { ...createBody, storyboardName: 'P2' } }] })
     expect(result).toMatchObject({ total: 2, returned: 1, errors: 1,
       results: [expect.objectContaining({ status: 'returned' }),
         expect.objectContaining({ status: 'error', outcome: 'not_sent', record_id: null })] })
-    expect(calls).toHaveLength(1)
-    expect(calls[0]?.body).toMatchObject({ ...createBody, isGenerate: 0 })
+    expect(calls.map(call => call.method)).toEqual(['GET', 'POST'])
+    expect(calls[1]?.body).toMatchObject({ ...createBody, isGenerate: 0 })
   })
 
   it('reports each failed batch item from its ledger intent', async () => {
     const card = { ...createBody, storyboardName: 'EP09-P2', sortOrder: 1 }
     const created = { id: 77, scriptId: 2708, episodeId: 9, storyboardName: card.storyboardName, sortOrder: 1,
       modelConfig: JSON.stringify(card.modelConfig) }
+    let posted = false
     const { client, calls } = stubClient(({ method, path }) => {
-      if (method === 'POST') return new Response(JSON.stringify({ code: 401, msg: 'provider detail text' }), { status: 200 })
-      if (path.includes('/list?')) return { rows: [created], total: 1 }
+      if (method === 'POST') { posted = true; return new Response(JSON.stringify({ code: 401, msg: 'provider detail text' }), { status: 200 }) }
+      if (path.includes('/list?')) return posted ? { rows: [created], total: 1 } : { rows: [], total: 0 }
       return { ...created, isGenerate: 1, storyboardMaterialList: [] }
     })
     const begin = vi.spyOn(ledger, 'beginChecked').mockRejectedValueOnce(new Error('Ledger unavailable'))
@@ -2647,15 +2666,17 @@ describe('jubian_storyboard', () => {
         ...(scenario === 'duplicate' || scenario === 'unknown-episode'
           ? [{ ...match, id: 43, episodeId: scenario === 'unknown-episode' ? null : match.episodeId }] : [])]
       const controller = new AbortController()
+      let posted = false
       const { client, calls } = stubClient(({ method, path, body: request }) => {
         if (method === 'POST') {
+          posted = true
           if (request?.storyboardName === body.storyboardName) {
             if (scenario === 'cancelled') controller.abort()
             throw new Error('response lost after creation')
           }
           return first.id
         }
-        if (path.includes('/list?')) return { rows, total: rows.length + Number(scenario === 'unavailable') }
+        if (path.includes('/list?')) return posted ? { rows, total: rows.length + Number(scenario === 'unavailable') } : { rows: [], total: 0 }
         const found = path.endsWith('/41') ? first : match
         const savedConfig = scenario === 'different' ? { prompt: 'A different card' } : found.modelConfig
         return { ...found, isGenerate: 1, storyboardMaterialList: [],
@@ -2709,11 +2730,28 @@ describe('jubian_storyboard', () => {
     const result = await storyboardMethod(client, ledger, args, deps)
     expect(peak).toBe(2)
     expect(result).toMatchObject({ total: 4, returned: 4, errors: 0 })
-    expect(calls).toHaveLength(4)
-    expect(calls.every(call => call.body?.isGenerate === 0)).toBe(true)
+    expect(calls.map(call => call.method)).toEqual(['GET', 'POST', 'POST', 'POST', 'POST'])
+    expect(calls.filter(call => call.method === 'POST').every(call => call.body?.isGenerate === 0)).toBe(true)
     await storyboardMethod(client, ledger, args, deps)
     expect(calls.filter(call => call.method === 'POST')).toHaveLength(4)
-    expect(calls.filter(call => call.method === 'GET')).toHaveLength(1)
+    expect(calls.filter(call => call.method === 'GET')).toHaveLength(2)
+  })
+
+  it.each([
+    ['EP09-P2', 'episode 9 「EP09-P2」 (next free: EP09-P4)'],
+    ['开场', 'episode 9 「开场」'],
+  ])('refuses a new card named like an existing card in its episode: %s', async (name, named) => {
+    const existing = [{ id: 31, episodeId: 9, storyboardName: name }, { id: 32, episodeId: 9, storyboardName: 'EP09-P3' },
+      { id: 33, episodeId: 10, storyboardName: 'EP09-P7' }, { id: 34, episodeId: 9, storyboardName: 'EP09-Px' },
+      { id: 35, episodeId: 9, storyboardName: '片头' }]
+      .map(row => ({ ...row, scriptId: 2708 }))
+    const { client, calls } = stubClient(() => ({ rows: existing, total: existing.length }))
+    await expect(storyboardMethod(client, ledger, { method: 'create_batch', script_id: 2708, storyboards: [
+      { idempotency_key: 'clash', body: { ...createBody, storyboardName: name } },
+      { idempotency_key: 'other-episode', body: { ...createBody, episodeId: 11, storyboardName: name } }] }))
+      .rejects.toThrow(`Storyboard name already used in its episode: ${named}; choose an unused name`)
+    expect(calls.map(call => call.method)).toEqual(['GET'])
+    expect(await ledger.records()).toEqual([])
   })
 
   it('checks every create body before writing any storyboard', async () => {

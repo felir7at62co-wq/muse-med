@@ -717,7 +717,11 @@ class Desk:
                     current.update(doneAt=done_at, measures=measured, parts=parts, watch=watch, done=done)
                     self.save(key, current)
             working = session in running or str(workspace) in busy_folders
-            self.judge(key, max(now if working else 0, last_event_ms(lines) / 1000, newest_write(workspace / name for name in DELIVERY)),
+            progress_paths = [workspace / name for name in DELIVERY]
+            worker_root = self.production.worker_cfg.get("stateRoot")
+            if worker_root:
+                progress_paths.append(Path(worker_root) / key / "records")
+            self.judge(key, max(now if working else 0, last_event_ms(lines) / 1000, newest_write(progress_paths)),
                        max(self.muse_read_since, started))
 
     def preparation_progress(self, desk):

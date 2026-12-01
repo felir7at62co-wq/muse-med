@@ -3,7 +3,9 @@ import { createElement as h, useState } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { TeamSidebar, SIDEBAR_CSS } from '../../../../../../third_party/plugins/ds-bot/src/client/sidebar.js'
 import { SHELL_CSS } from '../../../../../../third_party/plugins/ds-bot/src/client/styles.js'
-import { listedOpener } from '../../../../../../third_party/plugins/ds-bot/src/client/open-listed.js'
+import { FALLBACK_SIDEBAR_WIDTH, switchColumn } from '../../../../../../third_party/plugins/ds-bot/src/client/frame-layout.js'
+import { installFrameWatch } from '../../../../../../third_party/plugins/ds-bot/src/client/frame-watch.js'
+import { createSource } from '../../../../../../third_party/plugins/ds-bot/src/client/sources.js'
 
 export const inject = ['slots', 'layout', 'locale']
 
@@ -17,15 +19,29 @@ export function apply(ctx) {
     roomsById: {}, agentOf: {}, mainBotId: 'chief', mainBotIds: ['chief'], ready: true, exchangeTurns: {} }
   const sessions = { ids: [], byId: {} }
   const noStatus = new Map()
+  const frame = createSource({ viewport: window.innerWidth, sidebarWidth: FALLBACK_SIDEBAR_WIDTH, collapsedWidth: 0, collapsed: false })
+  const sidebarPref = createSource('open')
+  const ui = createSource({ unread: {}, leftDrawer: false })
   const note = (id) => { document.documentElement.dataset.fixtureBotSelected = id }
-  const landing = listedOpener({ list: { getSnapshot: () => sessions, subscribe: () => () => {} }, open: note })
-  const actions = { toggleSidebar: () => ctx.layout.toggleSidebar(), openSession: (id) => { landing.cancel(); note(id) },
-    prepareLanding: () => landing.guard(),
+  const actions = {
+    toggleSidebar: () => ctx.layout.toggleSidebar(),
+    toggleLeftHidden: () => {
+      const pref = sidebarPref.getSnapshot()
+      const next = switchColumn({ viewport: frame.getSnapshot().viewport, pref, shown: pref, drawer: ui.getSnapshot().leftDrawer })
+      sidebarPref.set(next.pref)
+      actions.setLeftDrawer(next.drawer)
+    },
+    setSidebarPref: pref => sidebarPref.set(pref),
+    setSidebarWidth: sidebarWidth => frame.set(state => ({ ...state, sidebarWidth })),
+    setLeftDrawer: leftDrawer => ui.set(state => ({ ...state, leftDrawer })),
+    openSession: note,
+    openInbox: () => note('inbox'),
     openPalette: () => note('search'), openSettings: () => note('settings'), openNewChat: () => note('new'),
-    prepareLanding: () => () => true, clearUnread() {}, landOn() {}, openMenu() {} }
+    clearUnread() {}, landOn() {}, openMenu() {},
+  }
   function Sidebar(props) {
     return h(TeamSidebar, { ...props, actions,
-      useRoster: select => select(roster), useUi: select => select({ unread: {} }),
+      useRoster: select => select(roster),
       useRegistry: select => select({}), useSessions: select => select(sessions),
       useSessionStatus: select => select(noStatus), useSessionRetainInfo: (_id, select) => select(undefined),
       useActivity: select => select({}), useWork: select => select({ approvals: [], rooms: {}, waiting: {} }),
@@ -34,21 +50,18 @@ export function apply(ctx) {
   }
   let releaseShell
   const activate = () => {
-    const releaseRail = ctx.layout.retainSidebarRail()
+    const releaseRail = ctx.layout.hideSidebarRail()
+    const stopWatching = installFrameWatch(frame)
     const style = document.createElement('style')
     style.dataset.plugin = '@fixture/bot-sidebar-rail'
-    // The current workspace seat is a max-content grid row; its occupant owns
-    // the bounded viewport used for scrolling its rows.
-    style.textContent = SHELL_CSS + SIDEBAR_CSS + '.bt-side:not(.bt-rail){height:100cqh;flex:none;box-sizing:border-box}'
+    style.textContent = SHELL_CSS + SIDEBAR_CSS
     document.head.append(style)
     const releaseSlot = ctx.slots.inject('sidebar.workspaces', () => ctx.slots.register({
       name: 'sidebar.workspaces', priority: -100,
+      inject: () => ({ hooks: { frame, sidebarPref, ui } }),
     }, Sidebar))
     releaseShell = () => {
-      const prior = landing.guard()
-      document.documentElement.dataset.fixtureLandingBeforeRelease = String(prior())
-      landing.cancel()
-      document.documentElement.dataset.fixtureLandingAfterRelease = String(prior())
+      stopWatching()
       releaseSlot(); style.remove(); releaseRail()
     }
   }

@@ -138,6 +138,7 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
   catch(error){log('call record failed: '+String(error?.message??error).slice(0,120));}
  };
  class Expired extends Error{}
+ class CredentialChanged extends Error{}
  // Every drama's cumulative spend for the web console; a 剧目 listed twice by nexus is summed.
  const saveSpend=(rows,through,at)=>{
   const byTitle=new Map();
@@ -154,23 +155,41 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
    spendDb.exec('COMMIT');
   }catch(error){spendDb.exec('ROLLBACK');log('spend table not saved: '+String(error?.message??error).slice(0,120));}
  };
- // One upstream call with the saved token; a 401 marks the connector expired and ends the run.
- async function call(connector,endpoint,query,read){
-  const started=now(),token=store.token(account,connector);
-  if(token===null)throw new Expired(connector);
-  try{const result=await read(token);record(connector,endpoint,query,started,'ok',{rows:result.rows??null,bytes:result.bytes??null});return result;}
-  catch(error){
-   if(error instanceof ConnectorUpstreamError&&error.kind==='unauthorized'){
-    record(connector,endpoint,query,started,'unauthorized');store.setState(account,connector,'expired','对方说 token 无效或已过期（剧壳导入任务）');throw new Expired(connector);
+ // One run joins Nexus and 剧壳 replies only while both credentials are still the ones admitted at its start.
+ function forCredentials(credentials){
+  function assertCurrent(){
+   for(const [connector,credential] of credentials){
+    if(store.revision(account,connector)!==credential.revision)throw new CredentialChanged();
    }
-   record(connector,endpoint,query,started,'failed');throw error;
   }
+  async function call(connector,endpoint,query,read){
+   assertCurrent();
+   const started=now(),credential=credentials.get(connector);
+   try{
+    const result=await read(credential.token);
+    assertCurrent();
+    record(connector,endpoint,query,started,'ok',{rows:result.rows??null,bytes:result.bytes??null});
+    return result;
+   }catch(error){
+    if(error instanceof ConnectorUpstreamError&&error.kind==='unauthorized'){
+     record(connector,endpoint,query,started,'unauthorized');
+     if(!store.setStateIfRevision(account,connector,credential.revision,'expired','对方说 token 无效或已过期（剧壳导入任务）'))throw new CredentialChanged();
+     assertCurrent();
+     throw new Expired(connector);
+    }
+    record(connector,endpoint,query,started,'failed');
+    if(error instanceof CredentialChanged)throw error;
+    assertCurrent();
+    throw error;
+   }
+  }
+  return {call,assertCurrent};
  }
  const skip=(drama,online,reason)=>{db.prepare('INSERT INTO shell_import_skips(drama,online,reason,at) VALUES(?,?,?,?)').run(drama,online||null,reason,now());
   db.prepare('DELETE FROM shell_import_skips WHERE at<?').run(now()-30*DAY_MS);};
 
  // Every 剧壳 drama whose normalized title equals `name`, over all pages of the search; null when there are more pages than allowed.
- async function exactMatches(name){
+ async function exactMatches(name,call){
   const exact=[],keyword=infoText(name);
   if(!keyword)return exact;
   for(let page=1;page<=maxSearchPages;page++){
@@ -182,11 +201,13 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
   return null;
  }
  const matchKey=group=>JSON.stringify([titleKey(group.drama),...group.onlines.map(titleKey)]);
- async function match(group){
+ async function match(group,scope){
+  scope.assertCurrent();
   const cachedKey=matchKey(group);
   const known=db.prepare('SELECT * FROM shell_matches WHERE name_key=?').get(cachedKey);
   if(known&&now()-known.checked_at<recheckMs)return known.shell_id?{id:known.shell_id,title:known.title,fresh:false}:{reason:known.reason,fresh:false};
   const remember=found=>{
+   scope.assertCurrent();
    db.prepare('INSERT INTO shell_matches(name_key,shell_id,title,reason,checked_at) VALUES(?,?,?,?,?) ON CONFLICT(name_key) DO UPDATE SET shell_id=excluded.shell_id,title=excluded.title,reason=excluded.reason,checked_at=excluded.checked_at')
     .run(cachedKey,found.id??null,found.title??null,found.reason??null,now());
    return {...found,fresh:true};
@@ -200,13 +221,13 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
   // The 剧目 decides when it matches one 剧壳 drama; otherwise every 上线剧名 that matches one must agree.
   const names=[...new Set([group.drama,...group.onlines].filter(Boolean))];
   if(group.drama){
-   const found=decide(group.drama,await exactMatches(group.drama));
+   const found=decide(group.drama,await exactMatches(group.drama,scope.call));
    if(found)return remember(found);
   }
   const byOnline=new Map();
   for(const name of names.filter(name=>name!==group.drama)){
    await sleep(pauseMs);
-   const found=decide(name,await exactMatches(name));
+   const found=decide(name,await exactMatches(name,scope.call));
    if(found)byOnline.set(found.id,found);
   }
   if(byOnline.size===1)return remember([...byOnline.values()][0]);
@@ -226,12 +247,13 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
 
  // Write one drama's folder atomically: a new folder is built under a `.` name the console skips, then swapped in.
  // The folder is named by the 剧壳 id, so a renamed drama keeps one folder; the console reads the title from 说明.json.
- async function write(shellId,info,episodes){
+ async function write(shellId,info,episodes,assertCurrent){
   const name='剧壳-'+safeName(shellId),folder=join(root,name),building=join(root,'.building-'+name+'-'+process.pid),old=join(root,'.old-'+name+'-'+process.pid);
   await rm(building,{recursive:true,force:true});await mkdir(building,{recursive:true,mode:0o750});
   for(const episode of episodes)await writeFile(join(building,`第${String(episode.number).padStart(3,'0')}集.md`),episode.content+'\n',{mode:0o640});
   await writeFile(join(building,'说明.json'),JSON.stringify(info,null,2)+'\n',{mode:0o640});
   await rm(old,{recursive:true,force:true});
+  try{assertCurrent();}catch(error){await rm(building,{recursive:true,force:true});throw error;}
   try{await rename(folder,old);}catch(error){if(error?.code!=='ENOENT')throw error;}
   await rename(building,folder);
   await rm(old,{recursive:true,force:true});
@@ -243,16 +265,17 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
  // A previous outcome may only be reused while its folder is still there: an earlier run retires a folder it no longer
  // imports, and the console reads only folders, so reusing the record without rewriting would hide the drama for good.
  const folderExists=async shellId=>stat(join(root,'剧壳-'+safeName(shellId))).then(entry=>entry.isDirectory(),()=>false);
- async function importOne(group,found,through,previous){
-  const listed=await call('drama-shell','import/shell-scripts',{drama_id:found.id},async token=>{const value=await upstreams.shell.scripts(token,found.id);return {...value,rows:value.value.items.length};});
+ async function importOne(group,found,through,previous,scope){
+  const listed=await scope.call('drama-shell','import/shell-scripts',{drama_id:found.id},async token=>{const value=await upstreams.shell.scripts(token,found.id);return {...value,rows:value.value.items.length};});
   const files=listed.value.items,listing=listingOf(files);
   // A daily check of an unchanged list keeps the previous outcome without downloading anything. Only a list where 剧壳 gives every
   // file's md5 is trusted: without it a file rewritten in place under the same id, name and size would look unchanged.
   const trusted=files.length>0&&files.every(file=>typeof file.md5==='string'&&file.md5.length>0);
   const intact=await folderExists(found.id);
+  scope.assertCurrent();
   if(intact&&trusted&&previous?.listing===listing)return previous.skipped?{skipped:previous.skipped,listing}:{unchanged:true,listing};
   try{
-   const outcome=await importFiles(group,found,through,files,intact);
+   const outcome=await importFiles(group,found,through,files,intact,scope);
    return {...outcome,listing};
   }catch(error){
    // A file that cannot be read stays unreadable until its bytes change, so its listing waits for the daily check;
@@ -261,7 +284,7 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
    throw error;
   }
  }
- async function importFiles(group,found,through,files,intact){
+ async function importFiles(group,found,through,files,intact,scope){
   if(!files.length)return {skipped:'剧壳里没有剧本文件'};
   const scripts=files.filter(file=>!SYNOPSIS.test(file.name)),synopses=files.filter(file=>SYNOPSIS.test(file.name)&&!unreadableReason(file.name));
   if(!scripts.length)return {skipped:'剧壳里只有简介，没有剧本'};
@@ -269,8 +292,8 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
   if(unreadable)return {skipped:`剧本「${infoText(unreadable.name).slice(0,60)}」${unreadableReason(unreadable.name)}`};
   const read=[];
   for(const file of [...scripts,...synopses.slice(0,1)]){
-   const link=await call('drama-shell','import/shell-file-url',{drama_id:found.id,file_id:String(file.id)},async token=>await upstreams.shell.fileUrl(token,String(file.id)));
-   const bytes=await download(link.value.url);
+   const link=await scope.call('drama-shell','import/shell-file-url',{drama_id:found.id,file_id:String(file.id)},async token=>await upstreams.shell.fileUrl(token,String(file.id)));
+   const bytes=await download(link.value.url).finally(scope.assertCurrent);
    // 剧壳 lists the md5 of the file it stores; bytes that do not match it are not that file, so they are never written.
    const digest=typeof file.md5==='string'&&/^[0-9a-f]{32}$/iu.test(file.md5)?file.md5.toLowerCase():null;
    if(digest&&createHash('md5').update(bytes).digest('hex')!==digest)throw new ScriptTextError('下载内容与剧壳的校验值不一致');
@@ -291,7 +314,7 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
    ...drama?{originalTitle:drama}:{},...online?{onlineTitle:online}:{},shellTitle:infoText(found.title),
    episodesSplit:plan.split,spendYuan:group.total,spendThrough:through,importedAt:new Date(time).toISOString(),
    ...synopsisText?{synopsis:synopsisText}:{},
-   files:read.slice(0,MAX_LISTED_FILES).map(item=>({name:infoText(item.file.name)||'未命名',sha256:item.sha256,bytes:item.bytes.length}))},plan.episodes);
+   files:read.slice(0,MAX_LISTED_FILES).map(item=>({name:infoText(item.file.name)||'未命名',sha256:item.sha256,bytes:item.bytes.length}))},plan.episodes,scope.assertCurrent);
   const insert=db.prepare('INSERT OR IGNORE INTO shell_imports(shell_id,sha256,title,file_name,imported_at) VALUES(?,?,?,?,?)');
   for(const item of read)if(!item.synopsis)insert.run(found.id,item.sha256,found.title,item.file.name,time);
   return {imported:true,episodes:plan.episodes.length};
@@ -299,13 +322,14 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
 
  // Folders this run did not keep (written under earlier rules, matched another way since, or skipped now) move aside under a `.retired-`
  // name the console skips; nothing is deleted.
- async function retireStale(keep){
+ async function retireStale(keep,assertCurrent){
   const names=new Set([...keep].map(id=>'剧壳-'+safeName(id))),stamp=new Date(now()+8*3600000).toISOString().replace(/[-:T]/g,'').slice(0,14);
   let entries=[];
   try{entries=await readdir(root,{withFileTypes:true});}catch(error){if(error?.code==='ENOENT')return 0;throw error;}
   let moved=0;
   for(const entry of entries){
    if(!entry.isDirectory()||!entry.name.startsWith('剧壳-')||names.has(entry.name))continue;
+   assertCurrent();
    await rename(join(root,entry.name),join(root,`.retired-${entry.name}-${stamp}`));moved++;
   }
   return moved;
@@ -315,16 +339,20 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
   const started=now(),run=db.prepare('INSERT INTO shell_import_runs(at) VALUES(?)').run(started).lastInsertRowid;
   const finish=(result,counts={})=>{db.prepare('UPDATE shell_import_runs SET finished_at=?,result=?,considered=?,imported=?,skipped=? WHERE id=?')
    .run(now(),result,counts.considered??null,counts.imported??null,counts.skipped??null,run);return {result,...counts};};
-  for(const connector of ['nexus','drama-shell']){
-   if(!secure(connector))return finish('plaintext-not-allowed');
-   const state=store.state(account,connector).state;
-   if(state!=='ready')return finish('not-ready:'+connector+':'+state);
-  }
   const counts={considered:0,imported:0,unchanged:0,skipped:0},kinds=new Map();
   const skipped=reason=>{counts.skipped++;const kind=reasonKind(reason??'');kinds.set(kind,(kinds.get(kind)??0)+1);};
   try{
+   const credentials=new Map();
+   for(const connector of ['nexus','drama-shell']){
+    if(!secure(connector))return finish('plaintext-not-allowed');
+    const credential=store.credential(account,connector);
+    if(credential?.state!=='ready')return finish('not-ready:'+connector+':'+(credential?.state??'none'));
+    credentials.set(connector,credential);
+   }
+   const scope=forCredentials(credentials);
    const to=beijingDay(started-DAY_MS);
-   const spend=await call('nexus','import/nexus-cumulative',{from:'2020-01-01',to},async token=>{const value=await upstreams.nexus.cumulative(token,{from:'2020-01-01',to});return {...value,rows:value.value.rows.length};});
+   const spend=await scope.call('nexus','import/nexus-cumulative',{from:'2020-01-01',to},async token=>{const value=await upstreams.nexus.cumulative(token,{from:'2020-01-01',to});return {...value,rows:value.value.rows.length};});
+   scope.assertCurrent();
    if(spendDb)saveSpend(spend.value.rows,to,now());
    const groups=groupSpendRows(spend.value.rows).filter(group=>group.total>=threshold).sort((a,b)=>b.total-a.total);
    counts.considered=groups.length;
@@ -334,10 +362,10 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
     // Dramas are searched one at a time with a pause after each one that reached 剧壳; a cached match makes no call.
     if(searched)await sleep(pauseMs);
     let found;
-    try{found=await match(group);searched=found.fresh;}
+    try{found=await match(group,scope);searched=found.fresh;}
     catch(error){
      searched=true;
-     if(error instanceof Expired)throw error;
+     if(error instanceof Expired||error instanceof CredentialChanged)throw error;
      failedSearches.add(group);
      skipped('搜索剧壳失败');skip(group.drama,group.online,'搜索剧壳失败');log(`search failed for one drama: ${String(error?.message??error).slice(0,120)}`);continue;
     }
@@ -366,11 +394,11 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
     first=false;
     const check=(reason,listing=null)=>db.prepare('INSERT INTO shell_checks(shell_id,checked_at,skipped,listing) VALUES(?,?,?,?) ON CONFLICT(shell_id) DO UPDATE SET checked_at=excluded.checked_at,skipped=excluded.skipped,listing=excluded.listing').run(found.id,now(),reason,listing);
     try{
-     const result=await importOne(group,found,to,checked);
+     const result=await importOne(group,found,to,checked,scope);
      check(result.skipped??null,result.listing);
      if(result.imported){counts.imported++;keep.add(found.id);}else if(result.unchanged){counts.unchanged++;keep.add(found.id);}else{skipped(result.skipped);skip(group.drama,group.online,result.skipped);}
     }catch(error){
-     if(error instanceof Expired)throw error;
+     if(error instanceof Expired||error instanceof CredentialChanged)throw error;
      const reason=error instanceof ScriptTextError?error.reason:'取剧本失败';
      skipped(reason);
      // An unreadable file stays unreadable until it changes, so it waits for the daily check; a download that failed or did
@@ -382,13 +410,14 @@ export function createShellImport({store,upstreams,secure,account,root,db,spendD
    }
    // A run that read no drama, or could not search one, cannot say which folder it no longer imports: it keeps them all.
    if(groups.length>0&&failedSearches.size===0){
-    const retired=await retireStale(keep);
+    const retired=await retireStale(keep,scope.assertCurrent);
     if(retired)log(`retired ${retired} folder(s) no longer imported under the current rules`);
    }
    log(`run done: ${counts.considered} over threshold, ${counts.imported} imported, ${counts.unchanged} unchanged, ${counts.skipped} skipped`);
    if(kinds.size)log('skipped by reason: '+JSON.stringify(Object.fromEntries([...kinds].sort((a,b)=>b[1]-a[1]))));
    return finish('ok',counts);
   }catch(error){
+   if(error instanceof CredentialChanged)return finish('credential-changed',counts);
    if(error instanceof Expired)return finish('expired:'+error.message,counts);
    log('run failed: '+String(error?.message??error).slice(0,160));
    return finish('failed',counts);

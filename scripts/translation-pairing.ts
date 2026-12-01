@@ -140,6 +140,8 @@ const UPSTREAM_PLUGIN_DIRECTORIES = [
   'third_party/plugins/dsh-ffmpeg/',
   'third_party/plugins/dsh-skill-mcp-panel/',
   'third_party/plugins/muse-hongguo-search/',
+  // The Android app: upstream DS Bot's phone app (mobile/, link/) at a pinned revision.
+  'third_party/muse-android/',
   ...embeddedPluginSourcePrefixes,
 ]
 

@@ -133,7 +133,7 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 
 启用 `douyinDownloadTool: true` 后，延迟加载的 `douyin_download` 是唯一的抖音视频下载工具。它把当前 Muse 会话令牌放在 `X-Muse-Account-Token` 中，发送到 `baseUrl` 源站上 `douyinStationPath` 处的数据站；公网 `/data/` 代理会清空 `Authorization`，数据站拒绝带 `Origin` 的请求。请求不带 cookie、`Origin` 或请求人姓名，拒绝重定向，用 `douyinMaxReplyBytes` 限制完整 JSON 响应，并拒绝回显令牌的响应。数据站向 Muse 网关核对令牌，只放行成员名单中的账号，并把核对出的成员记为请求人。
 
-启用 `dataStation: true` 后，`museAccount` 远程方法 `dataBoards`、`dataPeriod`、`dataStock`、`dataRush`、`dataCollector` 为详情抽屉的数据页签提供数据站榜单、储备看板、立即转写和绿泡泡采集端状态，`dataWork` 为剧本页签的原作卡片读取单部作品的记录，`dataWorks` 为数据页签和 `data_station_search` 工具搜索数据站的全收录；它们用同一个账号令牌读取 `baseUrl` 源站上 `dataStationPath` 下的接口，不带 cookie 和 `Origin`。数据站以令牌对应的成员身份处理每个请求，所以立即转写记录的是该成员。看板的计数在数据站报告时包含北京时间当天零点后的成稿数；Bot 的转写活卡片读同一个看板。响应受 `dataMaxReplyBytes` 限制并逐项校验，回显令牌的响应会被拒绝，失败统一报告为固定的 `muse-data/<code>` 远程错误。同一设置还注册延迟加载的 `data_station_search` 工具：按剧名、作者、编号、简介和标签在单个或全部平台的全收录里搜索，每页 `dataSearchPageSize` 部，最近采到的在前，返回每部作品的数据站编号、集数或字数、平台指标、最近所在榜单和简介前 300 字；失败返回固定代码和处理提示。延迟加载的 `data_station_douyin_curve` 工具读一部剧的抖音话题每日播放量，来自数据站每天北京时间早上的读数：按 `days`（默认 14，最多 90）返回每天的播放量和比前一天多的播放量；数据站没读到的那天不列出，也不补数；最近 3 天每天都在涨时 `rising` 为 true。曲线为空时说明是还没找到话题还是没读到；数据站还没开放这条路由时照实说明。同一设置还注册延迟加载的 `data_station_novel` 工具：给出番茄或七猫的数据站编号，它把数据站最新的已校验原小说 TXT 存进会话工作区的 `原著/<书名>/<书名>.txt`，存之前按数据站公布的大小和 SHA-256 核对下载的字节。数据站没有版本或 `refresh` 为 true 时，它以成员身份让数据站开始下载，最多跟 30 秒，没下完就报告已下章数，由模型再调用一次。它从不覆盖文件：同样的正文直接沿用，同一本书的另一份正文换带编号的文件名。路径上的文件夹是符号链接时拒绝。存好后和数据站网页一样把这一版放进成员的原小说书架。TXT 旁边写一份 `目录.json`：书名、作者、数据站编号，以及每章的章号、标题、字数和在 TXT 里的起止行号。有数据站给的章节标题时按标题精确定位；没有时用前后都是空行的「第十二章」这类标题行，找不全已发布的章数就不写目录。正文从不进入工具结果。
+启用 `dataStation: true` 后，`museAccount` 远程方法 `dataBoards`、`dataPeriod`、`dataStock`、`dataRush`、`dataCollector` 为详情抽屉的数据页签提供数据站榜单、储备看板、立即转写和绿泡泡采集端状态，`dataWork` 为剧本页签的原作卡片读取单部作品的记录，`dataWorks` 为数据页签和 `data_station_search` 工具搜索数据站的全收录；它们用同一个账号令牌读取 `baseUrl` 源站上 `dataStationPath` 下的接口，不带 cookie 和 `Origin`。数据站以令牌对应的成员身份处理每个请求，所以立即转写记录的是该成员。看板的计数在数据站报告时包含北京时间当天零点后的成稿数；Bot 的转写活卡片读同一个看板。响应受 `dataMaxReplyBytes` 限制并逐项校验，回显令牌的响应会被拒绝，失败统一报告为固定的 `muse-data/<code>` 远程错误。同一设置还注册延迟加载的 `data_station_search` 工具：按剧名、作者、编号、简介和标签在单个或全部平台的全收录里搜索，每页 `dataSearchPageSize` 部，最近采到的在前，返回每部作品的数据站编号、集数或字数、平台指标、最近所在榜单和简介前 300 字；失败返回固定代码和处理提示。延迟加载的 `data_station_douyin_curve` 工具读一部剧的抖音话题每日播放量，来自数据站每天北京时间早上的读数：按 `days`（默认 14，最多 90）返回每天的播放量和比前一天多的播放量；数据站没读到的那天不列出，也不补数；最近 3 天每天都在涨时 `rising` 为 true。曲线为空时说明是还没找到话题还是没读到；数据站还没开放这条路由时照实说明。延迟加载的 `data_station_douyin_clips` 工具读一部剧的抖音切片和热评，来自数据站为候选和储备剧收集的记录：每条切片的链接、标题、作者昵称、发布时间、认出是这部剧的规则（`topic`、`series` 或 `title`）、最新点赞、评论、分享、收藏数，以及比最近 `readings`（默认 6，最多 30）次读数里最早一次多了多少赞；点赞最多的 `comments`（默认 30，最多 100）条热评的文字、点赞数和时间，不含评论人；以及这部剧存下的观众摘要，之后又有新评论时 `stale` 为 true。给了 `audience_summary` 就先以成员身份存下这段摘要再读。回读失败时返回已确认保存的 `saved_audience`。点赞增长需要两个不同时刻的读数。工具说明指向 `douyin_download` 下切片视频，视频存到 TOS，不留在本机。同一设置还注册延迟加载的 `data_station_novel` 工具：给出番茄或七猫的数据站编号，它把数据站最新的已校验原小说 TXT 存进会话工作区的 `原著/<书名>/<书名>.txt`，存之前按数据站公布的大小和 SHA-256 核对下载的字节。数据站没有版本或 `refresh` 为 true 时，它以成员身份让数据站开始下载，最多跟 30 秒，没下完就报告已下章数，由模型再调用一次。它从不覆盖文件：同样的正文直接沿用，同一本书的另一份正文换带编号的文件名。路径上的文件夹是符号链接时拒绝。存好后和数据站网页一样把这一版放进成员的原小说书架。TXT 旁边写一份 `目录.json`：书名、作者、数据站编号，以及每章的章号、标题、字数和在 TXT 里的起止行号。有数据站给的章节标题时按标题精确定位；没有时用前后都是空行的「第十二章」这类标题行，找不全已发布的章数就不写目录。正文从不进入工具结果。
 
 启用 `adminConsole` 后，`museAccount` 远程方法 `adminSystems`、`adminPeople`、`adminUsage`、`adminRecords` 从 `adminConsolePath` 的公司管理台读取公司服务、账号、用量和模型请求元数据。用量里对话只计 token、不算钱，付费的图片和视频生成按分计。请求把当前 Muse 会话令牌放在 `X-Muse-Account-Token` 中；该账号是否为管理员由账号网关判定，其他账号得到 `muse-admin/administrator-required`。这些方法不做任何修改，也不返回提示词、结果或凭据。
 
@@ -245,7 +245,7 @@ Host 自己报不出来的退出，例如系统因内存把它结束、收到信
 | `douyinMaxWaitSeconds` | 60 | `wait_seconds` 上限，范围 0–600。 |
 | `douyinPollIntervalMs` | 5,000 | 等待期间两次记录查询的间隔，范围 1,000–60,000 毫秒。 |
 | `douyinListLimit` | 300 | 一次查询请求的记录数，范围 1–500；数据站单页最多 500 条。 |
-| `dataStation` | `false` | 提供数据页签的数据站远程方法并注册 `data_station_search`、`data_station_requeue`（立即转写）、`data_station_douyin_curve` 和 `data_station_novel`；桌面默认启用。 |
+| `dataStation` | `false` | 提供数据页签的数据站远程方法并注册 `data_station_search`、`data_station_requeue`（立即转写）、`data_station_douyin_curve`、`data_station_douyin_clips` 和 `data_station_novel`；桌面默认启用。 |
 | `dataStationPath` | `/data/api/muse-client/data` | 拼接到 `baseUrl` 源站的成员路由前缀，路径段规则与 `douyinStationPath` 相同。 |
 | `dataRequestTimeoutMs` | 20,000 | 一次数据站读取或立即转写及其完整响应的时限，范围 1,000–120,000 毫秒。 |
 | `dataMaxReplyBytes` | 8,388,608 | 一个榜单或储备看板完整 JSON 响应的上限，范围 1 KiB–32 MiB。 |
@@ -278,7 +278,7 @@ Host 自己报不出来的退出，例如系统因内存把它结束、收到信
 | `asrUploadIdleTimeoutMs` | 30,000 | 上传期间，网络传输未读取新的音频字节或收到回复的超时毫秒数，可设为 1,000 至 1,800,000；仍受总时限约束。 |
 | `asrQueryTimeoutMs` | 10,000 | 单次状态查询及读取响应的时限，可设为 1,000 至 30,000 毫秒，且不得超过总时限。 |
 | `remoteAccess` | `false` | 启用账号绑定的桌面连接；Muse 桌面默认启用。需要桥接、Connection 和 Web server 提供者。 |
-| `remoteDeviceName` | 未设置 | 账号电脑列表里显示的电脑名称，1 至 80 个字符，不含控制字符；未设置时使用操作系统主机名。Muse 桌面端通过 `MUSE_DESKTOP_DEVICE_NAME` 设为电脑名称，开发版另加「开发版」和源码目录名。 |
+| `remoteDeviceName` | 未设置 | 账号电脑列表里显示的电脑名称，1 至 80 个字符，不含控制字符；未设置时使用操作系统主机名。Muse 桌面端通过 `MUSE_DESKTOP_DEVICE_NAME` 设为电脑名称。开发版缩短名称时为「开发版」和源码目录名留出空间。 |
 | `remoteChunkBytes` | 32,768 | 需确认的数据段大小，可设为 1,024 至 32,768 字节。 |
 | `remoteAckTimeoutMs` | 15,000 | 握手和数据确认超时，可设为 1,000 至 120,000 毫秒。 |
 | `remoteReconnectMaxIntervalMs` | 60,000 | 网络断开后的最大重连间隔，可设为 1,000 至 300,000 毫秒。 |

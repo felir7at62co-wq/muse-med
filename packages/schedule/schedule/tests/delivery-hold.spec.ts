@@ -176,6 +176,23 @@ it('never skips a one-shot reminder, however long it is held', async () => {
   expect(test.runtime.heldDelivery(ScheduleId('once'))?.skipped).toBeUndefined()
 })
 
+it('advances other held reminders for the same Session when saving one skipped round fails', async () => {
+  const blocked = createEveryScheduleRecord(ScheduleId('blocked'), 'First check', 1_800, Date.now() - 1_800_000, 'First')
+  const peer = createEveryScheduleRecord(ScheduleId('peer'), 'Second check', 1_800, Date.now() - 1_800_000, 'Second')
+  const tasks = [boundTask(TARGET, blocked), boundTask(TARGET, peer)]
+  const skips: ScheduleSkippedDelivery[] = []
+  const test = await setup(tasks, () => 'waiting for an answer', skip => skips.push(skip))
+  test.runtime.requestDrive()
+  await vi.advanceTimersByTimeAsync(0)
+  test.commit.mockRejectedValueOnce(new Error('the first skip could not be saved'))
+
+  await vi.advanceTimersByTimeAsync(60 * 60_000)
+  expect(test.agent.followup).not.toHaveBeenCalled()
+  expect(tasks[0]!.record.scheduledAt).toBe(blocked.scheduledAt)
+  expect(Date.parse(tasks[1]!.record.scheduledAt)).toBeGreaterThan(Date.now())
+  expect(skips.map(skip => skip.id)).toEqual([peer.id])
+})
+
 it('a released task is delivered at its next due round although its target still holds, and is held again after', async () => {
   const tasks = [due('resumed')]
   const test = await setup(tasks, () => 'waiting for an answer')

@@ -1,0 +1,14 @@
+# Drop-in for muse-data-web.service, installed as /etc/systemd/system/muse-data-web.service.d/dtk-admin.conf. Not live
+# yet: it turns on registering and checking Douyin accounts on the 「抖音账号」 page.
+#
+# The file it names holds a DTK login {"username": "...", "password": "..."} of a DTK account with the operator role or
+# above, owned root:muse-data-web, mode 0640 (the station refuses any other mode). Create it so nobody sees the
+# password, for example a DTK account of its own with a random password written straight into DTK and the file:
+#   umask 077; p=$(openssl rand -base64 30 | tr -d '\n')
+#   printf '%s\n' "$p" | docker exec -i muse-dtk-api-1 dtk users create muse-data-station --role operator --stdin
+#   printf '{"username":"muse-data-station","password":"%s"}' "$p" > /srv/muse-data-web/access/dtk-admin.json
+#   unset p; chown root:muse-data-web /srv/muse-data-web/access/dtk-admin.json; chmod 0640 /srv/muse-data-web/access/dtk-admin.json
+# A wrong mode or JSON stops the station at start (the error names the file, never its content); a wrong password shows
+# only when the page first registers an account. Undo: delete this drop-in, systemctl daemon-reload, restart.
+[Service]
+Environment=MUSE_DATA_DTK_ADMIN_FILE=/srv/muse-data-web/access/dtk-admin.json

@@ -271,22 +271,27 @@ export class ScheduleRuntime {
    * @returns Members that remain due after a failure; the timer skips them until the next drive request.
    */
   private async deliverDue(group: readonly ScheduleTask[], batch: boolean): Promise<readonly ScheduleId[]> {
-    let admitted = group
-    const committed = new Set<ScheduleId>()
-    try {
-      const candidates: ScheduleTask[] = []
-      for (const member of group) {
+    const candidates: ScheduleTask[] = []
+    const failed: ScheduleId[] = []
+    for (const member of group) {
+      try {
         if (this.nextAdmissionAt(member) > Date.now() || await this.recoverOutstandingExecution(member)) continue
         if (await this.holding(member)) continue
         candidates.push(member)
+      } catch (error: unknown) {
+        this.ctx.logger.warn(`schedule: admission failed for reminder "${member.record.id}": ${String(error)}`)
+        if (Date.parse(member.record.scheduledAt) <= Date.now()) failed.push(member.record.id)
       }
-      // The check precedes target resolution, so a target made future by clock rollback creates no Session.
-      const checkedAt = Date.now()
-      admitted = candidates.filter(member => Date.parse(member.record.scheduledAt) <= checkedAt)
-      const first = admitted[0]
-      if (first === undefined) return []
+    }
+    // The check precedes target resolution, so a target made future by clock rollback creates no Session.
+    const checkedAt = Date.now()
+    let admitted = candidates.filter(member => Date.parse(member.record.scheduledAt) <= checkedAt)
+    const first = admitted[0]
+    if (first === undefined) return failed
+    const committed = new Set<ScheduleId>()
+    try {
       const target = await this.resolveTarget(first)
-      if (this.stopping) return []
+      if (this.stopping) return failed
       const now = Date.now()
       // Session restoration can span a wall-clock rollback; future members keep their timer obligation.
       admitted = admitted.filter(member => Date.parse(member.record.scheduledAt) <= now)
@@ -295,7 +300,7 @@ export class ScheduleRuntime {
           ? resolveRecurringOccurrence(task.record, now) : { occurrenceAt: task.record.scheduledAt },
       }))
       const single = deliveries[0]
-      if (single === undefined) return []
+      if (single === undefined) return failed
       const text = batch
         ? renderRecurringReminderBatchFraming(deliveries.map(({ task, occurrence }) => ({
           record: task.record, occurrenceAt: occurrence.occurrenceAt,
@@ -314,14 +319,14 @@ export class ScheduleRuntime {
       } finally {
         this.settle(held, committed, sent.execution)
       }
-      return []
+      return failed
     } catch (error: unknown) {
       // Successful commits and targets made future by clock rollback keep their timer obligation.
       const pending = admitted.filter(member => !committed.has(member.record.id))
       const failedAt = Date.now()
       const ids = pending.map(member => member.record.id)
       this.ctx.logger.warn(`schedule: reminders ${JSON.stringify(ids)} were not acknowledged: ${String(error)}`)
-      return pending.filter(member => Date.parse(member.record.scheduledAt) <= failedAt).map(member => member.record.id)
+      return [...failed, ...pending.filter(member => Date.parse(member.record.scheduledAt) <= failedAt).map(member => member.record.id)]
     }
   }
 
@@ -344,6 +349,8 @@ export class ScheduleRuntime {
         this.ctx.logger.warn(`schedule: the delivery hold check for task "${id}" failed, so it is delivered: ${String(error)}`)
       }
     }
+    const now = Date.now()
+    if (Date.parse(task.record.scheduledAt) > now) return true
     const current = this.held.get(id)
     if (reason === undefined) {
       if (current !== undefined) {
@@ -353,11 +360,10 @@ export class ScheduleRuntime {
       return false
     }
     if (current?.reason !== reason) {
-      this.held.set(id, { reason, since: new Date(Date.now()).toISOString() })
+      this.held.set(id, { reason, since: new Date(now).toISOString() })
       this.changed()
       return true
     }
-    const now = Date.now()
     if (task.target.kind === 'new' || !isRecurringScheduleRecord(task.record) || now - Date.parse(current.since) < this.limits.heldSkipMs) return true
     const occurrence = resolveRecurringOccurrence(task.record, now)
     const scheduledAt = occurrence.nextScheduledAt ?? occurrence.occurrenceAt

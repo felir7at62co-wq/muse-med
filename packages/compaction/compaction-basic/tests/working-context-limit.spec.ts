@@ -576,8 +576,10 @@ describe('final working-context admission', () => {
   }, { seed: [], contextWindow: 400_000 })
 
   it('stops at the safe input budget and names the protected entry that keeps the request above it', async () => {
-    const { agent, adapter } = await oversizedInput({ capacityReportEntries: 1 })
+    const { ctx, agent, adapter } = await oversizedInput({ capacityReportEntries: 1 })
+    const warn = vi.spyOn(ctx.logger, 'warn')
     await send(agent, `OVERSIZED_NEW_INPUT; ${'X'.repeat(1_900_000)}`)
+    expect(warn.mock.calls.some(([text]) => String(text).startsWith('best-effort compaction found no summarizable range: {'))).toBe(true)
     expect(adapter.requests).toHaveLength(0)
     const reason = lastReason(agent)
     expect(reason).toMatchObject({ kind: 'error', error: { code: 'WORKING_CONTEXT_LIMIT' } })
@@ -608,33 +610,6 @@ describe('final working-context admission', () => {
     expect(lastReason(agent)).toEqual({ kind: 'completed' })
   })
 
-  it('keeps the summary input within the continuation ceiling minus its output reservation', async () => {
-    const { ctx, agent, adapter } = await retained498K({ continueCeilingTokens: 300_000 })
-    await send(agent, '继续下一段内容。')
-    expect(adapter.summaries.length).toBeGreaterThan(0)
-    for (const summary of adapter.summaries) {
-      const input = ctx.tokenMeter.estimateMessage(createUserMessage({
-        content: [{ type: 'text', text: JSON.stringify(summary.messages) }], source: { kind: 'user' },
-      }))
-      expect(input).toBeLessThanOrEqual(300_000)
-    }
-    expect(adapter.requests).toHaveLength(1)
-    expect(lastReason(agent)).toEqual({ kind: 'completed' })
-  })
-
-  it('continues with the logged cause when the continuation ceiling leaves no room for any summary input', async () => {
-    const { ctx, agent, adapter } = await retained498K({ continueCeilingTokens: 16_000 })
-    const warn = vi.spyOn(ctx.logger, 'warn')
-    await send(agent, '继续下一段内容。')
-    expect(adapter.summaries).toHaveLength(0)
-    expect(adapter.requests).toHaveLength(1)
-    expect(lastReason(agent)).toEqual({ kind: 'completed' })
-    const recovery = warn.mock.calls.map(([text]) => String(text)).find(text => text.startsWith('compaction recovery'))
-    expect(recovery).toContain('compaction found no history range it could summarize')
-    expect(recovery).toContain('above the continuation ceiling 16000')
-    expect(warn.mock.calls.some(([text]) => String(text).startsWith('best-effort compaction found no summarizable range: {'))).toBe(true)
-  })
-
   describe('best-effort pressure selection', () => {
     const selection = async () => {
       const seed = shapedSeed([40_000, 4_000, 40_000, 4_000, 40_000, 4_000])
@@ -653,26 +628,64 @@ describe('final working-context admission', () => {
       expect(range).toMatchObject({ partial: true })
     })
 
-    it('reports the selection figures when no range fits the summary cap', async () => {
+    it('reports the selection figures when protected entries leave no summarizable range', async () => {
       const { ctx, agent, measurement, policy } = await selection()
       const spec = { ...resolveCompactSpec(policy, 1_000_000, 0), thresholdTokens: 5 }
       const reports: PressureSelectionFacts[] = []
-      const range = selectPressureRange(agent.session, measurement, spec, ctx.tokenMeter, undefined,
-        { bestEffort: true, maxSelectedTokens: 1, onNoRange: (facts) => { reports.push(facts) } })
+      const everything = new Set(measurement.nodes.map(node => node.seq))
+      const range = selectPressureRange(agent.session, measurement, spec, ctx.tokenMeter, everything,
+        { bestEffort: true, onNoRange: (facts) => { reports.push(facts) } })
       expect(range).toBeNull()
       expect(reports).toHaveLength(1)
-      expect(reports[0]).toMatchObject({ thresholdTokens: 5, retainedBudget: 2_000, maxSelectedTokens: 1,
-        surfaceNodes: measurement.nodes.length })
+      expect(reports[0]).toMatchObject({ thresholdTokens: 5, retainedBudget: 2_000, surfaceNodes: measurement.nodes.length })
       expect(selectPressureRange(agent.session, measurement, spec, ctx.tokenMeter, undefined, { bestEffort: true })).not.toBeNull()
     })
   })
 
-  it('keeps a 375K session with an oldest entry above the summary cap working under a 240K ceiling', async () => {
+  it('compacts a divisible history using the smaller configured summary model', async () => {
+    const { agent, adapter } = await harness({
+      adaptiveBudget: true, thresholdRatio: 0.8, headroomTokens: 0, retainTokens: 0,
+      workingTokenLimit: 3_100, continueCeilingTokens: 3_400, maxTokens: 64,
+      summarizationProvider: 'mock', summarizationModel: 'windowed-summary', modelPolicies: [],
+    }, { contextWindow: 10_000, seed: shapedSeed([4_000, 800, 4_000, 800, 4_000, 800, 4_000, 800]) })
+    await send(agent, 'Continue after the older history.')
+    expect(adapter.summaries).toHaveLength(1)
+    expect(adapter.summaries[0]?.model).toBe('windowed-summary')
+    expect(JSON.stringify(adapter.summaries[0]?.messages)).toContain('SHAPED_1;')
+    expect(JSON.stringify(adapter.summaries[0]?.messages)).not.toContain('SHAPED_4;')
+    expect(adapter.requests).toHaveLength(1)
+    const request = JSON.stringify(adapter.requests[0]?.messages)
+    expect(request).toContain('CHECKPOINT: KEEP_POLICY')
+    expect(request).toContain('SHAPED_4;')
+    expect(request).toContain('Continue after the older history.')
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'assistant/attempt')).toHaveLength(0)
+    expect(lastReason(agent)).toEqual({ kind: 'completed' })
+  })
+
+  it('compacts a large provider-anchored history in step pressure before any working-budget attempt', async () => {
+    // Cloud sessions stopped compacting when a summary-input cap blocked this step-pressure selection.
+    const { ctx, agent, adapter } = await harness({ adaptiveBudget: true,
+      thresholdRatio: 0.45, headroomTokens: 16_384, retainTokens: 65_536, maxTokens: 16_384,
+      workingTokenLimit: 200_000, continueCeilingTokens: 240_000, recoveryRegrowthTokens: 32_768, modelPolicies: [],
+    }, { seed: historySeed(true, undefined, 360_000, 200_000), contextWindow: 1_000_000, maxTokens: 393_216 })
+    const warn = vi.spyOn(ctx.logger, 'warn')
+    await send(agent, '继续下一段内容。')
+    const events = agent.session.snapshotEvents()
+    expect(events.some(event => event.type === 'compaction/summary')).toBe(true)
+    expect(events.filter(event => event.type === 'assistant/attempt')).toHaveLength(0)
+    expect(warn.mock.calls.some(([text]) => String(text).startsWith('pressure compaction has no balanced range'))).toBe(false)
+    expect(adapter.requests).toHaveLength(1)
+    expect(lastReason(agent)).toEqual({ kind: 'completed' })
+  })
+
+  it('compacts a 375K session with an older message above its 240K continuation ceiling', async () => {
     const { agent, adapter } = await harness({ adaptiveBudget: true,
       thresholdRatio: 0.45, headroomTokens: 16_384, retainTokens: 65_536, maxTokens: 16_384,
       workingTokenLimit: 200_000, continueCeilingTokens: 240_000, recoveryRegrowthTokens: 32_768, modelPolicies: [],
     }, { seed: shapedSeed([960_000, 4_000, 100_000, 100_000, 160_000, 160_000]), contextWindow: 1_000_000, maxTokens: 393_216 })
     await send(agent, '继续下一段内容。')
+    expect(adapter.summaries).toHaveLength(1)
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'compaction/summary')).toHaveLength(1)
     expect(adapter.requests).toHaveLength(1)
     expect(lastReason(agent)).toEqual({ kind: 'completed' })
   })

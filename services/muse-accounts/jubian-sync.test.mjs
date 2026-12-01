@@ -19,6 +19,7 @@ function fake(){
  const users={'tok-a':7,'tok-b':8};
  const fetch=async(url,init)=>{
   const text=String(url);state.sent.push({url:text,method:init.method,authorization:init.headers?.authorization??null});
+  await state.beforeReply?.(text);
   if(!text.startsWith(BASE)){return new Response(state.file,{status:200});}
   const path=text.slice(BASE.length),query=new URL(text).searchParams,user=users[init.headers.authorization?.slice(7)];
   const json=value=>new Response(JSON.stringify(value),{status:200,headers:{'content-type':'application/json'}});
@@ -50,7 +51,11 @@ async function setup(t,options={}){
  const db=await openJubianDb(join(dir,'connectors'));t.after(()=>db.close());
  const root=join(dir,'imports'),logs=[];
  const sync=createJubianSync({store,reads,db,root,now,log:line=>logs.push(line),...options});
- return {store,db,sync,root,upstream,logs,tick:ms=>{clock+=ms;},now};
+ const replace=async()=>{
+  const writer=await openConnectorStore({dir:join(dir,'connectors'),keyFile,now});
+  try{writer.save(A,'jubian','tok-b',{state:'ready'});}finally{await writer.close();}
+ };
+ return {store,db,sync,root,upstream,logs,replace,tick:ms=>{clock+=ms;},now};
 }
 
 test('a people round reads each person with their own token, using only allowed GETs', async t=>{
@@ -101,6 +106,35 @@ test('a refused balance row falls back to the available amount; a lapsed token m
  // An expired person is skipped on the next round.
  const before=upstream.state.sent.length;await sync.people();
  assert.ok(upstream.state.sent.slice(before).every(request=>request.authorization==='Bearer tok-a'));
+});
+
+for(const refuses of [false,true])test(`a late ${refuses?'refusal':'identity reply'} from a replaced token leaves the new 剧变 login ready`,async t=>{
+ const f=await setup(t),entered=Promise.withResolvers(),resume=Promise.withResolvers();
+ f.upstream.state.beforeReply=async url=>{if(url.endsWith('/getInfo')){entered.resolve();await resume.promise;}};
+ const old=f.sync.people();
+ await entered.promise;
+ try{
+  await f.replace();
+  if(refuses)f.upstream.state.expired.add(7);
+ }finally{resume.resolve();}
+ const outcome=await old;
+ assert.equal(f.store.state(A,'jubian').state,'ready');
+ assert.equal(f.db.prepare('SELECT jubian_user_id FROM jubian_people WHERE account_id=?').get(A).jubian_user_id,null);
+ assert.deepEqual(outcome.outcomes,['credential-changed','ok']);
+ assert.deepEqual((await f.sync.people()).outcomes,['ok','ok']);
+ assert.equal(f.db.prepare('SELECT jubian_user_id FROM jubian_people WHERE account_id=?').get(A).jubian_user_id,8);
+});
+
+test('a signed manuscript download that finishes after the credential changes is left for a later round',async t=>{
+ const f=await setup(t),entered=Promise.withResolvers(),resume=Promise.withResolvers();
+ f.upstream.state.beforeReply=async url=>{if(!url.startsWith(BASE)){entered.resolve();await resume.promise;}};
+ const old=f.sync.manuscripts();
+ await entered.promise;
+ try{await f.replace();}finally{resume.resolve();}
+ const result=await old;
+ assert.deepEqual(await readdir(f.root),[]);
+ assert.equal(f.db.prepare('SELECT checked_at FROM jubian_manuscripts WHERE manuscript_id=12').get().checked_at,null);
+ assert.equal(result.waiting,1);
 });
 
 test('a 5xx stops the round and pauses the sync', async t=>{

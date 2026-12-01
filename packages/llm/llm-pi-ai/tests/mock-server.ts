@@ -67,7 +67,7 @@ export async function mockServer(script: {
   namedEvents?: boolean
   body?: string
   delayMs?: number
-  /** Keep the SSE response open after its scripted events until the client disconnects. */
+  /** Keep the response open after its scripted data until the client disconnects. */
   holdOpen?: boolean
   headers?: Record<string, string>
 }[]): Promise<MockServer> {
@@ -97,7 +97,8 @@ export async function mockServer(script: {
       const behavior = script.shift() ?? { status: 500, body: 'script exhausted' }
       if (behavior.status !== undefined && behavior.status !== 200) {
         response.writeHead(behavior.status, { 'content-type': 'application/json', ...behavior.headers })
-        response.end(behavior.body ?? '{}')
+        if (behavior.holdOpen) response.write(behavior.body ?? '{}')
+        else response.end(behavior.body ?? '{}')
         return
       }
       if (behavior.body !== undefined) {

@@ -2,13 +2,18 @@
 (() => {
  const observer=document.currentScript;
  const base=new URL('./',observer.src),computerName=observer.dataset.name||'当前电脑';
+ // A small bubble at the right, just under DS Bot's own header: it names the computer and opens the computer list in a new tab,
+ // and it never moves the page or covers DS Bot's header and controls (no body padding, no full-width bar).
  const style=document.createElement('style');
- style.textContent='body{padding-top:36px!important;box-sizing:border-box}#muse-desktop-context{box-sizing:border-box;position:fixed;z-index:1000;top:0;left:0;right:0;height:36px;display:flex;gap:12px;justify-content:space-between;align-items:center;padding:0 16px;border-bottom:1px solid var(--dsw-alias-border-l3,#ddd);background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#191919);font:13px system-ui,sans-serif}#muse-desktop-context span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#muse-desktop-context a{color:inherit;white-space:nowrap}#muse-desktop-context a:focus-visible{outline:2px solid currentColor;outline-offset:3px}';
+ style.textContent='#muse-desktop-context{box-sizing:border-box;position:fixed;z-index:1000;top:48px;right:12px;max-width:min(180px,calc(100vw - 24px));height:28px;display:inline-flex;align-items:center;padding:0 12px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12));border-radius:999px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-secondary,#555);font:12px/1 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}#muse-desktop-context:hover{color:var(--dsw-alias-label-primary,#191919);border-color:var(--dsw-alias-border-l3,rgba(0,0,0,.24))}@media (prefers-color-scheme:dark){#muse-desktop-context{background:var(--dsw-alias-bg-base,#1e1e1e);color:var(--dsw-alias-label-secondary,#bbb);border-color:var(--dsw-alias-border-l2,rgba(255,255,255,.16))}}';
  document.head.append(style);
- const banner=document.createElement('nav');banner.id='muse-desktop-context';banner.setAttribute('aria-label','当前电脑');
- const name=document.createElement('span');name.textContent='电脑：'+computerName;
- function switchLink(){const link=document.createElement('a');link.href='/computers'+(new URL(location.href).searchParams.get('mobile')==='1'?'?mobile=1':'');link.target='_blank';link.rel='noopener';link.textContent='切换电脑';link.title='打开电脑列表，保留当前会话';link.style.color='inherit';return link;}
- banner.append(name,switchLink());document.body.append(banner);
+ function switchLink(label='切换电脑'){const link=document.createElement('a');link.href='/computers'+(new URL(location.href).searchParams.get('mobile')==='1'?'?mobile=1':'');link.target='_blank';link.rel='noopener';link.textContent=label;link.style.color='inherit';return link;}
+ const bubble=switchLink(computerName);bubble.id='muse-desktop-context';bubble.title='切换电脑';bubble.setAttribute('aria-label','切换电脑：'+computerName);bubble.style.color='';
+ document.body.append(bubble);
+ // DS Bot renders its header after this script; keep the bubble 8px under it as it appears or changes height.
+ function place(){const header=document.querySelector('#root header');const bottom=header?Math.max(0,header.getBoundingClientRect().bottom):40;bubble.style.top=Math.round(bottom+8)+'px';}
+ const watch=new MutationObserver(place);watch.observe(document.body,{childList:true,subtree:true});addEventListener('resize',place);place();
+ setTimeout(()=>watch.disconnect(),30000);
  let pending, timer, stopped = false, dialog;
  function dismiss() { if (dialog) { dialog.close(); dialog.remove(); dialog = undefined; } }
  function notice(message, expired = false) {

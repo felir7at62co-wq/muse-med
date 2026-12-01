@@ -4,6 +4,7 @@ import { stableSha256 } from '@deepseek-ai/dsh-jubian-api'
 import { ToolArgsError } from '@deepseek-ai/dsh-tools'
 import { materialFieldLabel } from './assets.ts'
 import { MIN_CONTENT_SECONDS, packEpisode } from './episode.ts'
+import { packageCard } from './production-numbering.ts'
 import { DEFAULT_SPEECH_CHARS_PER_SECOND, parseShotScript } from './script.ts'
 import type { CompiledShot, ParsedShot, ShotIssue } from './types.ts'
 import type { ProductionAsset, ProductionChoice, ProductionKind, ProductionMatch, ProductionPlan,
@@ -256,7 +257,7 @@ export function buildProductionPlan(input: Omit<ProductionPlan, 'version' | 'ope
   if (ceiling === null) warnings.push({ code: 'model_duration_unknown', shot: null,
     message: '当前模型没有可核实的时长上限；先保留每个完整镜头为独立草稿包，不借用其他模型上限，也不宣称可提交。Muse核实能力后自主调整分包。' })
   warnings.push(...issues.map(issue => ({ code: issue.code, shot: issue.shot, message: issue.message })))
-  const packages = packed.map(task => ({ index: task.index, name: `EP${String(input.episode).padStart(2, '0')}-P${task.index}`,
+  const packages = packed.map(task => ({ index: task.index, ...packageCard(input.numbering, task.index),
     shots: task.shots, duration: task.submitSeconds, prompt: task.prompt,
     images: task.materialBindings.map(binding => ({ asset_id: Number(binding.asset_id), material_key: binding.material_key })),
     voices: [...new Set(matches.filter(item => task.shots.includes(item.shot) && item.kind === 'voice')

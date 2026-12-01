@@ -28,9 +28,8 @@ export interface CompactionPolicyConfig {
    * Optional positive best-effort bound. When a working-budget recovery misses
    * `workingTokenLimit` and the request is at or above the lower of this bound
    * and the calibrated safe input budget, recovery summarizes the largest
-   * feasible older range once even when that cannot reach the target. It also
-   * caps summary input at this bound minus the summary output cap and tool
-   * declarations. It never stops a turn; only the safe input budget does.
+   * feasible older range once even when that cannot reach the target. It never
+   * stops a turn; only the safe input budget does.
    */
   continueCeilingTokens?: number
   /**

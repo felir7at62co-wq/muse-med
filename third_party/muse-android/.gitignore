@@ -1,0 +1,5 @@
+# Local build, install and test-gateway files (scripts/*.sh and the local gateway write them here).
+/npm-*.log
+/npm-ok.txt
+/build-*
+/.local-gateway-stop

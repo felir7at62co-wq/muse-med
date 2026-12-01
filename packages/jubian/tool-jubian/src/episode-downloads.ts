@@ -62,7 +62,7 @@ export interface EpisodeCardDownload {
   storyboard_id: number
   name: string | null
   /** downloaded: a verified local file; changed: only receipts whose file is gone or altered; not_downloaded: sources exist, no receipt;
-   * no_source: a complete source query found none; unknown: the source query was incomplete, pending or failed. */
+   * no_source: a complete source query found none; unknown: incomplete source or receipt evidence. */
   status: 'downloaded' | 'changed' | 'not_downloaded' | 'no_source' | 'unknown'
   sources: { task_id: number; subtask_id: number; downloaded: boolean }[]
   sources_complete: boolean
@@ -164,9 +164,10 @@ export async function reconcileEpisodeDownloads(client: JubianClient,
       sources.push({ task_id: source.task_id, subtask_id: source.subtask_id, downloaded: matches.some(match => match.file === 'verified') })
     }
     const status: EpisodeCardDownload['status'] = files.some(file => file.file === 'verified') ? 'downloaded'
-      : files.length > 0 ? 'changed'
-        : sources.length > 0 ? 'not_downloaded'
-          : found.status === 'none_found' && found.complete ? 'no_source' : 'unknown'
+      : !found.complete || (!scan.complete && sources.length > 0) ? 'unknown'
+        : files.length > 0 ? 'changed'
+          : sources.length > 0 ? 'not_downloaded'
+            : found.status === 'none_found' ? 'no_source' : 'unknown'
     results.push({ storyboard_id: storyboardId, name, status, sources, sources_complete: found.complete, files })
   }
   const count = (status: EpisodeCardDownload['status']) => results.filter(card => card.status === status).map(card => card.storyboard_id)

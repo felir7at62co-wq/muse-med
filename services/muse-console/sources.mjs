@@ -179,7 +179,7 @@ export const dataViewer=ctx=>({session:ctx.viewer.session,account:ctx.me.id,name
  * request was refused, goes to the station. Refusals and errors are never cached. A station that does not answer
  * (stopped, restarting) gives `SourceError` `unreachable` or `timeout`.
  * @param {{origin?:string,socketPath?:string|null,cookieName:string,fetch?:Function,timeoutMs?:number,ttlMs?:number,now?:()=>number,headers?:Record<string,string>}} options Station origin or socket, cookie name, test seams and optional fixed headers.
- * @returns {{socket:boolean,health:()=>Promise<object>,boards:Function,days:Function,day:Function,work:Function,douyinLatest:Function,douyinDaily:Function,themes:Function,hits:Function,collectors:Function,settings:Function,saveSettings:Function,collect:Function,douyinAccounts:Function,douyinAccount:Function,lvpaopao:Function,lvpaopaoScreen:Function,lvpaopaoCommand:Function}} Data source. Each read and write takes the viewer (`dataViewer(ctx)`) first; the methods below document the rest.
+ * @returns {{socket:boolean,health:()=>Promise<object>,boards:Function,days:Function,day:Function,work:Function,douyinLatest:Function,douyinDaily:Function,themes:Function,hits:Function,collectors:Function,settings:Function,saveSettings:Function,collect:Function,douyinAccounts:Function,douyinAccount:Function,lvpaopao:Function,lvpaopaoScreen:Function,lvpaopaoCommand:Function,douyinClips:Function}} Data source. Each read and write takes the viewer (`dataViewer(ctx)`) first; the methods below document the rest.
  */
 export function createDataSource({origin,socketPath=null,cookieName,fetch:request,timeoutMs=15_000,ttlMs=600_000,now=Date.now,headers}){
  const socket=!!socketPath;
@@ -267,7 +267,7 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
    * 抖音逐日: every drama's newest daily reading of its Douyin topic, with the day's gain and whether it is rising
    * (station `GET /api/douyin-topic/latest`, read once a Beijing day by the station).
    * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
-   * @returns {Promise<{status:object,items:{workId:string,day:string,viewCount:number|null,gain:number|null,rising:boolean}[]}|null>} The readings, or null when the station has no daily reader (503) yet.
+   * @returns {Promise<{status:object,items:{workId:string,hashtagId:string,day:string,viewCount:number|null,gain:number|null,rising:boolean}[]}|null>} The readings, or null when the station has no daily reader (503) yet.
    */
   async douyinLatest(viewer){
    try{const body=await read(viewer,'/api/douyin-topic/latest');if(!record(body)||!Array.isArray(body.items))throw new SourceError('bad_response',200);return body;}
@@ -283,6 +283,22 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
    if(typeof id!=='string'||!/^[A-Za-z0-9:_.-]{1,200}$/.test(id)||!Number.isInteger(days)||days<1||days>365)throw new SourceError('invalid');
    try{const body=await read(viewer,'/api/works/'+encodeURIComponent(id)+'/douyin-topic/daily?'+new URLSearchParams({days:String(days)}));if(!record(body)||!Array.isArray(body.points))throw new SourceError('bad_response',200);return body;}
    catch(error){if(error.code==='not_found'||error.upstream===503)return null;throw error;}
+  },
+  /**
+   * One drama's Douyin clips (newest numbers and recent readings), its hot comments (text only, most-liked first) and
+   * the 「观众在说」 note a Bot wrote. Any member may read it.
+   * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
+   * @param {{id:string,readings?:number,comments?:number}} query Work id, readings per clip (1–60, default 8) and comments (1–200, default 30).
+   * @returns {Promise<{workId:string,collectedAt:string|null,nextDueAt:string|null,note:string|null,clips:object[],comments:object[],audience:object|null}|null>} The station's `DramaClips` with malformed clips and comments dropped, or null when the station does not collect clips (503) or has no such work (404).
+   */
+  async douyinClips(viewer,{id,readings=8,comments=30}){
+   if(typeof id!=='string'||!/^[A-Za-z0-9:_.-]{1,200}$/.test(id)||!Number.isInteger(readings)||readings<1||readings>60||!Number.isInteger(comments)||comments<1||comments>200)throw new SourceError('invalid');
+   let body;
+   try{body=await read(viewer,'/api/works/'+encodeURIComponent(id)+'/douyin-clips?'+new URLSearchParams({readings:String(readings),comments:String(comments)}));}
+   catch(error){if(error.code==='not_found'||error.upstream===503)return null;throw error;}
+   if(!record(body)||!Array.isArray(body.clips)||!Array.isArray(body.comments))throw new SourceError('bad_response',200);
+   return {...body,clips:body.clips.filter(clip=>record(clip)&&typeof clip.clipId==='string'&&typeof clip.title==='string'),
+    comments:body.comments.filter(comment=>record(comment)&&typeof comment.text==='string'),audience:record(body.audience)&&typeof body.audience.text==='string'?body.audience:null};
   },
   /**
    * 题材: each topic's summed heat over the collected days of a window ending at the board's latest day.

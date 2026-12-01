@@ -41,3 +41,32 @@
 PGlite 必须只有一个写进程；不能让两份服务或蓝绿实例共享同一 `.data/live`。未来升级先停止数据站并等待 worker、子进程和数据库完全关闭，检查自有锁，再对自有状态做一致性备份。先在独立目录检查新包，在服务停止期间移动真实状态目录并替换稳定 `app`，最后只启动数据站；不要以符号链接替代 `.data`，不要在旧服务未退出时重开数据库。
 
 保留旧发布清单、包和状态备份。恢复须先核对数据兼容性，不自动降级或覆盖已更新数据库；发现残留锁先检查拥有者，不能仅按时间删除。整个流程不包含旧站、Muse 或已有 dry-run 的停止、重启、清理脚本。
+
+## 用脚本发版（`data-station-release.sh`）
+
+线上数据站从 11-30 起都是用这个脚本发的。脚本在发版用的电脑上跑（脚本用 `shasum`，按 macOS 写的）。服务器上的每一步都经一条事先开好、以 root 登录服务器的 SSH 主连接执行。脚本不读、不复制、不打印 `access/server.env`、密钥、token、cookie 或数据库文件；仓库里也没有这些，只写它们在服务器上的位置。
+
+**先准备**
+- 开 SSH 主连接：`ssh -M -S ~/.ssh/muse-server-control -fN root@<服务器>`。服务器默认 `root@118.196.56.250`；换服务器设 `MUSE_SERVER`，主连接另放别处设 `MUSE_SSH_MASTER`。主连接没开时脚本直接停，不会另找钥匙或换路子连。
+- 本机要有 Node、pnpm、tar、Python 3。打包会在 `.claude/worktrees/data-station-pack` 建一个干净的 worktree，可用 `DATA_STATION_PACK_WORKTREE` 改位置。
+
+**只换代码（平常发版用这条）**
+1. `services/data-station/deploy/data-station-release.sh pack <提交>`：在干净 worktree 里构建并打包这个提交。
+2. `… stage-code <提交>`：把包传到服务器，核对归档 SHA-256，在临时目录解包并检查服务端入口的语法。通过后才发布到 `/srv/muse-data-web/app-new-<提交>`。已有暂存目录只有在文件内容、目录和链接目标与本次包一致时才可复用。
+3. `… switch-code <提交>`：停服务，确认旧进程退出后换代码。状态目录 `.data` 在同一文件系统内随发布目录移动。旧代码留在 `app-old-live-<时间>`。启动后，要同时确认服务为 `active` 且 `/api/health` 返回 200，命令才成功。
+4. `… check`：看服务状态、health、管理台 socket、几个接口和最近 10 分钟的错误行数。
+5. 出问题时 `… rollback-code`：停服务，把上一次 `switch-code` 之前的代码换回来，再启动。
+
+`stage`、`switch`、`rollback` 是 11-30 切到管理台模式时用的整套版本：同时装 unit、`console-mode.conf` 和 tmpfiles。`rollback` 会连管理台模式一起撤掉，平常不要用。
+
+服务器用 util-linux 的 `flock` 串行执行解包暂存、切换和回滚。切换和回滚在停服务前校验待用代码的入口及所需的暂存配置。换目录途中失败时，脚本尝试把操作前的代码和 `.data` 恢复到 `app`，保持服务停止，并以非零状态退出。恢复也失败时，错误会写出仍可找到的状态目录。目录已换好但启动或健康检查失败时，命令同样以非零状态退出，保留启动错误或最后一次探测结果。
+
+本地可运行 `python3 services/data-station/deploy/test_data_station_release.py`。测试用假 `ssh` 捕获脚本，在临时目录模拟服务器状态、服务管理和健康检查。
+
+**什么时候重启**：避开北京时间 06:00–07:00。那时在读抖音话题，被重启打断的那一轮当天不会补读。数据站、管理台和云上 Muse 的发版，都要主人点头才做。
+
+**附加配置（drop-in）**：都装在 `/etc/systemd/system/muse-data-web.service.d/`。装完 `systemctl daemon-reload` 再重启；撤回就删掉文件，同样 reload 加重启。`server.env` 始终不动。
+- `console-mode.conf.example`：管理台模式，11-30 起在线上。
+- `no-station-events.conf.example`：关掉推给云上 Muse 的储备事件，11-30 20:42 起在线上。
+- `dtk-admin.conf.example`：让「抖音账号」页能登记和检查账号，还没上线。它要一个 DTK 登录文件，文件里写了怎么建、谁也看不到密码。
+- `douyin-clips.conf.example`：开抖音切片和热评收集，还没上线。要等第二个抖音号登记好再开。

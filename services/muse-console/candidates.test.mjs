@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {scriptsSchema,handIn,setOrigin} from './scripts.mjs';
 import {originsSchema,setTags} from './script-origins.mjs';
+import {createTask,tasksSchema} from './tasks.mjs';
 import {candidatesSchema,buildCandidates,saveCandidates,candidatesOf,takeCandidate,libraryRows,spendMap,candidatesDue,collectCandidates,dayOf,KEEP_DAYS} from './candidates.mjs';
 
 const ep=[{order:1,title:'第1集',content:'正文'}];
 const now=Date.UTC(2026,10,30,1,0);
-function fresh(){const db=new DatabaseSync(':memory:');scriptsSchema(db);originsSchema(db);candidatesSchema(db);return db;}
+function fresh(){const db=new DatabaseSync(':memory:');scriptsSchema(db);originsSchema(db);tasksSchema(db);candidatesSchema(db);return db;}
 const hit=(id,title,over={})=>({work:{id,sourceId:id,title,sourceUrl:'https://hongguo.test/'+id,tags:['都市'],episodeCount:80,board:'热播榜',observedAt:'2026-11-30T00:00:00Z'},
  evaluation:{qualified:false,unmet:['收藏不够'],collection:{value:100000},completion:'completed',sink:{score:3,directions:['熟龄']},ip:{level:'none'},
   douyin:{state:'pass',topicName:title,viewCount:60_000_000,checkedAt:'2026-11-30T00:00:00Z'},...over},job:null,script:null});
@@ -51,11 +52,17 @@ test('a base reworked in the last 30 days leaves the C line',()=>{
 });
 
 test('Douyin daily growth is two readings apart when the station read again, or the curve once it exists',()=>{
- const previous=new Map([['A:w',{data:{douyin:{views:50_000_000,checkedAt:'2026-11-29T00:00:00Z'}}}],['B:b',{data:{readers:400}}]]);
- const build=(check,curve=null)=>buildCandidates({now,library:[],previous,spend:null,douyin:curve,books:[book('b','书',500)],hits:[hit('w','剧',{douyin:{state:'pass',topicName:'剧',viewCount:62_000_000,checkedAt:check}})]}).rows;
+ const old={views:50_000_000,checkedAt:'2026-11-29T00:00:00Z'};
+ const previous=new Map([['A:w',{data:{douyin:{...old,hashtagId:'101'}}}],['B:b',{data:{readers:400}}]]);
+ const build=(check,curve=null,hashtagId='101')=>buildCandidates({now,library:[],previous,spend:null,douyin:curve,books:[book('b','书',500)],hits:[hit('w','剧',{douyin:{state:'pass',hashtagId,topicName:'剧',viewCount:62_000_000,checkedAt:check}})]}).rows;
  assert.equal(build('2026-11-30T00:00:00Z')[0].data.douyin.delta,12_000_000);
  assert.equal(build('2026-11-29T00:00:00Z')[0].data.douyin.delta,null,'the same reading twice says nothing about a day');
- assert.deepEqual(build('x',new Map([['w',{views:70_000_000,delta:3_000_000,date:'2026-11-30'}]]))[0].data.douyin,{state:'pass',topic:'剧',views:70_000_000,delta:3_000_000,checkedAt:'x',curve:true,rising:false});
+ assert.equal(build('2026-11-30T00:00:00Z',null,'901')[0].data.douyin.delta,null,'different topics do not share growth');
+ assert.equal(build('2026-11-30T00:00:00Z',new Map())[0].data.douyin.delta,null,'a daily gap stays empty');
+ assert.deepEqual(build('x',new Map([['w',{hashtagId:'101',views:70_000_000,delta:3_000_000,date:'2026-11-30'}]]))[0].data.douyin,{state:'pass',hashtagId:'101',topic:'剧',views:70_000_000,delta:3_000_000,checkedAt:'x',curve:true,rising:false});
+ assert.equal(build('x',new Map([['w',{hashtagId:'901',views:70_000_000,delta:3_000_000,date:'2026-11-30'}]]))[0].data.douyin.topic,null);
+ previous.set('A:w',{data:{douyin:old}});
+ assert.equal(build('2026-11-30T00:00:00Z')[0].data.douyin.delta,null,'older lists without a topic id have no comparable reading');
  assert.equal(build('x').find(row=>row.line==='B').data.readersDelta,100);
 });
 
@@ -63,14 +70,15 @@ test('a day is stored once, keeps who started what, and old days go',()=>{
  const db=fresh();
  const rows=[{line:'A',key:'A:1',title:'一',data:{workId:'1'}},{line:'A',key:'A:2',title:'二',data:{workId:'2'}},{line:'C',key:'C:5',title:'五',data:{scriptId:5}}];
  saveCandidates(db,{day:'2026-11-30',rows,gaps:['spend'],now});
- assert.deepEqual(takeCandidate(db,{day:'2026-11-30',key:'A:2',actor:'u2',task:7,now}),{title:'二',line:'A',data:{workId:'2'}});
+ const {id:task}=createTask(db,{actor:'u2',fields:{title:'二'},now});
+ assert.deepEqual(takeCandidate(db,{day:'2026-11-30',key:'A:2',actor:'u2',task,now}),{title:'二',line:'A',data:{workId:'2'}});
  assert.throws(()=>takeCandidate(db,{day:'2026-11-30',key:'A:2',actor:'u3',task:8,now}),/taken/);
  assert.throws(()=>takeCandidate(db,{day:'2026-11-30',key:'A:9',actor:'u3',task:8,now}),/not_found/);
  saveCandidates(db,{day:'2026-11-30',rows:[rows[1],rows[0]],gaps:[],now:now+1});
  const list=candidatesOf(db);
  assert.equal(list.day,'2026-11-30');
  assert.deepEqual(list.gaps,[]);
- assert.deepEqual(list.lines.A.map(row=>[row.position,row.title,row.taken?.task??null]),[[1,'二',7],[2,'一',null]],'a rebuild keeps the start');
+ assert.deepEqual(list.lines.A.map(row=>[row.position,row.title,row.taken?.task??null]),[[1,'二',task],[2,'一',null]],'a rebuild keeps the start');
  assert.deepEqual(list.lines.C,[]);
  assert.deepEqual(Object.keys(candidatesOf(db,{line:'A'}).lines),['A']);
  saveCandidates(db,{day:dayOf(now+(KEEP_DAYS+1)*86_400_000),rows:[],gaps:[],now:now+(KEEP_DAYS+1)*86_400_000});
@@ -124,6 +132,37 @@ test('the station\'s daily Douyin reading gives 抖音日增 and 在涨; a stati
  assert.deepEqual([row.douyin.views,row.douyin.delta,row.douyin.rising,row.douyin.curve],[90_000_000,4_000_000,true,true]);
  const unread=await collectCandidates({state:db,records,data:{...base,douyinLatest:async()=>null},now:now+1});
  assert.ok(unread.gaps.includes('douyin'),'503 from the station is still a gap');
+});
+
+test('each A 线 drama carries its Douyin clip numbers and 「观众在说」 from the station; nothing while the station does not collect clips',async()=>{
+ const db=fresh(),records=()=>new DatabaseSync(':memory:'),asked=[];
+ const base={socket:true,hits:async()=>({items:[hit('w','剧'),hit('v','剧二')],total:2}),boards:async(viewer,{platform,board})=>platform==='fanqie'&&!board?{boards:[],view:null}:{view:{items:[]}}};
+ const clip=likes=>({clipId:'c'+likes,title:'t',latest:{likes}});
+ const data={...base,douyinClips:async(viewer,query)=>{asked.push([viewer.account,query.id,query.comments]);return query.id==='w'?{clips:[clip(1000),clip(250),{clipId:'x',title:'t',latest:null}],comments:[{text:'a'},{text:'b'}],audience:{text:'爽点在打脸。',stale:true}}:{clips:[],comments:[],audience:null};}};
+ await collectCandidates({state:db,records,data,now});
+ const rows=candidatesOf(db).lines.A;
+ assert.deepEqual(rows.find(row=>row.workId==='w').clips,{count:3,likes:1250,comments:2,audience:{text:'爽点在打脸。',stale:true}});
+ assert.equal(rows.find(row=>row.workId==='v').clips,undefined,'a drama without clips gets no line');
+ assert.deepEqual(asked.map(item=>item[0]),['console-candidates','console-candidates']);
+ await collectCandidates({state:db,records,data:{...base,douyinClips:async()=>null},now:now+86_400_000});
+ assert.ok(candidatesOf(db).lines.A.every(row=>row.clips===undefined));
+});
+
+test('a failed clip read leaves a gap and preserves the other works’ clip summaries',async()=>{
+ const db=fresh(),records=()=>new DatabaseSync(':memory:'),asked=[];
+ const data={socket:true,hits:async()=>({items:[hit('w','剧'),hit('v','剧二')],total:2}),
+  boards:async(_viewer,{platform,board})=>platform==='fanqie'&&!board?{boards:[],view:null}:{view:{items:[]}},
+  douyinClips:async(_viewer,{id})=>{
+   asked.push(id);
+   if(asked.length===1)throw Object.assign(new Error('failed clip read'),{code:'timeout'});
+   return {clips:[{clipId:'c',title:'切片',latest:{likes:7}}],comments:[],audience:null};
+  }};
+ const result=await collectCandidates({state:db,records,data,now});
+ assert.equal(asked.length,2);
+ assert.ok(result.gaps.includes('douyin_clips'));
+ const rows=candidatesOf(db).lines.A;
+ assert.equal(rows.find(row=>row.workId===asked[0]).clips,undefined);
+ assert.deepEqual(rows.find(row=>row.workId===asked[1]).clips,{count:1,likes:7,comments:0,audience:null});
 });
 
 test('with the station\'s 主编选题 marks A 线 goes by 剧种, each by its own score; a confirmed Fanqie IP goes last; old evaluations keep the old order',()=>{

@@ -159,6 +159,18 @@ test('an upstream invalid request keeps the provider reason in the server record
  assert.doesNotMatch(JSON.stringify(f.records),/PRIVATE_|Bearer/);
 });
 
+test('a supplier credential is redacted before diagnostic fields are clipped',async t=>{
+ const prefix='a'.repeat(108)+' ';
+ const f=await relay(t,'cloud',res=>{
+  res.writeHead(400,{'content-type':'application/json'});
+  res.end(JSON.stringify({error:{message:prefix+'PRIVATE_PROVIDER_KEY',code:'invalid_request_error'}}));
+ });
+ const response=await f.post(JSON.stringify({model:'catalog-model',messages:[],stream:true}));
+ assert.equal(response.status,400);await response.text();
+ const record=await f.recorded;
+ assert.equal(record.upstream_error.message===prefix+'<redacted>',true);
+});
+
 test('a supplier UUID key is never recorded when reused as the valid client correlation id',async()=>{
  const {metadata,records}=fixture();metadata.forwarded({model:'wire-model',bytes:10,stream:true,secret:client});
  await observed([Buffer.from(event({id:client,model:'reflected-'+client,choices:[{index:0,finish_reason:'reason-'+client}]})+'data: [DONE]\n\n')],metadata);

@@ -51,10 +51,12 @@ export class DesktopBrowserGuests {
   private consoleOrigin: string | undefined
   /** In-memory partition shared by console leases in this process, created on first console acquire. */
   private consolePartition: string | undefined
-  /** Origin whose cookie the console partition currently holds. */
+  /** Origin whose cookie the console partition may hold after an installation attempt. */
   private consoleCookieOrigin: string | undefined
-  /** Serialized cookie writes; always settles. */
-  private consoleCookieWrites: Promise<void> = Promise.resolve()
+  /** Login whose cookie was installed successfully. */
+  private consoleCookieSession: DesktopMuseConsoleSession | undefined
+  /** The last queued cookie update, shared by reservations for that same login. */
+  private consoleCookieWrite: { readonly login: DesktopMuseConsoleSession | null; readonly done: Promise<void> } | undefined
   private readonly taskGuests = new DesktopDouyinTaskGuests(
     (workspace, url) => this.storagePartition(workspace, url),
     url => this.allowedNavigation(url),
@@ -132,10 +134,18 @@ export class DesktopBrowserGuests {
    * @param sessionId - owning Session identity.
    * @param initialUrl - requested first page; console leases require one on the console origin when given.
    * @returns opaque lease and the partition approved for it.
+   * @throws {Error} If the console login changes or fails to install before a reservation is issued.
    */
   async reserve(owner: WebContents, workspace: unknown, sessionId?: unknown, initialUrl?: unknown): Promise<DesktopBrowserReservation> {
+    const login = this.consoleSession
     const reservation = this.acquire(owner, workspace, sessionId, initialUrl)
-    if (workspace === MUSE_CONSOLE_BROWSER_WORKSPACE) await this.consoleCookieWrites
+    if (workspace === MUSE_CONSOLE_BROWSER_WORKSPACE) {
+      await this.writeConsoleCookie(reservation.partition, login)
+      if (login !== this.consoleSession || login !== this.consoleCookieSession) {
+        this.leases.delete(reservation.lease)
+        throw new Error('desktop browser: the console login changed or could not be installed; reopen the card')
+      }
+    }
     return reservation
   }
 
@@ -144,9 +154,10 @@ export class DesktopBrowserGuests {
    * @param next - Login from the Host, or null when signed out or the Host ended.
    */
   setMuseConsoleSession(next: DesktopMuseConsoleSession | null): void {
-    this.consoleSession = next
+    if (next?.origin === this.consoleSession?.origin && next?.token === this.consoleSession?.token) return
+    this.consoleSession = next === null ? null : { ...next }
     if (next !== null) this.consoleOrigin = next.origin
-    if (this.consolePartition !== undefined) this.writeConsoleCookie(this.consolePartition)
+    if (this.consolePartition !== undefined) void this.writeConsoleCookie(this.consolePartition, this.consoleSession)
   }
 
   private acquireConsole(owner: WebContents, sessionId: string | undefined, initialUrl: string | undefined): DesktopBrowserReservation {
@@ -159,7 +170,6 @@ export class DesktopBrowserGuests {
       partition = `muse-console-${randomUUID()}`
       this.configureSession(session.fromPartition(partition), true)
       this.consolePartition = partition
-      this.writeConsoleCookie(partition)
     }
     const lease = randomUUID() as DesktopBrowserLeaseId
     this.leases.set(lease, {
@@ -168,24 +178,33 @@ export class DesktopBrowserGuests {
     return { lease, partition }
   }
 
-  /** Queue the console partition's cookie update to the login known when the write runs. */
-  private writeConsoleCookie(partition: string): void {
-    this.consoleCookieWrites = this.consoleCookieWrites.then(async () => {
+  /** Serialize writes and leave the cookie unverified until the current login has been installed. */
+  private writeConsoleCookie(partition: string, next: DesktopMuseConsoleSession | null): Promise<void> {
+    const pending = this.consoleCookieWrite
+    if (pending !== undefined && pending.login === next) return pending.done
+    if (this.consoleCookieSession === next) return Promise.resolve()
+    const done = (pending?.done ?? Promise.resolve()).then(async () => {
+      if (this.consoleSession !== next) return
+      this.consoleCookieSession = undefined
       const cookies = session.fromPartition(partition).cookies
-      const next = this.consoleSession
       const held = this.consoleCookieOrigin
       if (held !== undefined && held !== next?.origin) {
         await cookies.remove(held, MUSE_CONSOLE_COOKIE)
         this.consoleCookieOrigin = undefined
       }
-      if (next === null) return
+      if (next === null || this.consoleSession !== next) return
+      this.consoleCookieOrigin = next.origin
       await cookies.set({
         url: next.origin, name: MUSE_CONSOLE_COOKIE, value: next.token, secure: true, httpOnly: true, sameSite: 'strict', path: '/',
       })
-      this.consoleCookieOrigin = next.origin
+      this.consoleCookieSession = next
     }).catch(() => {
       console.warn('desktop browser: the console login could not be updated')
+    }).finally(() => {
+      if (this.consoleCookieWrite?.done === done) this.consoleCookieWrite = undefined
     })
+    this.consoleCookieWrite = { login: next, done }
+    return done
   }
 
   /**
@@ -365,8 +384,10 @@ export class DesktopBrowserGuests {
     browserSession.webRequest.onBeforeRequest((details, callback) => {
       const url = new URL(details.url)
       const network = ['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol)
+      const consoleReady = () => !consolePinned || this.consoleCookieSession === this.consoleSession
       const denied = network
         ? url.username !== '' || url.password !== '' || this.isApplicationHost(url)
+          || !consoleReady()
           || (consolePinned && details.resourceType === 'mainFrame' && url.origin !== this.consoleOrigin)
         : !['about:', 'data:', 'blob:'].includes(url.protocol)
       if (denied) {
@@ -375,7 +396,7 @@ export class DesktopBrowserGuests {
       }
       void this.downloads.blocksRequest(details.url, details.webContentsId).then(
         (cancel) => {
-          callback({ cancel })
+          callback({ cancel: cancel || (network && !consoleReady()) })
         },
         () => {
           callback({ cancel: true })

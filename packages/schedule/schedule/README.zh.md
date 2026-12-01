@@ -79,7 +79,7 @@ RRULE 时间规则使用 `{ kind: "rrule", rrule: "DTSTART:…\nRRULE:…" }`。
 
 `deleteInactive()` 通过一次领域批量写入移除全部已结束任务，保留活动和已暂停任务。它返回删除数量；没有已结束任务时不执行写入。非空批量写入成功后发出 `schedule/changed`，不通知 Agent。批量写入被拒绝时也发出该事件，且不返回数量；正常失败保留全部行，`unknown-state` 失败则可能已移除行，并隔离领域直到重新打开。
 
-`holdDelivery(check, { onSkipped })` 注册一个投递暂缓检查并返回其清理函数，由调用方通过 `ctx.effect()` 持有。定时投递在解析目标之前，用目标 Session id 逐个询问检查；第一个返回的原因让这次提醒暂缓。被暂缓的提醒保留其触发时刻和回执，`catalog()` 与 `view()` 显示 `deliveryHeld: { reason, since }`；所有检查都放行后才投递：提供方调用 `recheckHeld()` 时、暂缓被清理时，或等满 `heldRecheckSeconds` 后。检查只读取提供方已持有的状态，暂缓不会激活任何 Session。检查抛错时放行并记录警告。立即运行和 `new` 目标不会被暂缓。循环任务被暂缓超过 `heldSkipMinutes` 后，之后每一轮到点都跳过：触发时刻往后移、不投递，跳过写入日志并计入 `deliveryHeld.skipped`，凡是其检查正暂缓该 Session 的提供方都会经 `onSkipped` 收到通知；一次性提醒永远不跳过。恢复任务（`active: true`）会清掉它的暂缓，即使目标仍给出原因，下一轮到点也照常投递。
+`holdDelivery(check, { onSkipped })` 注册一个投递暂缓检查并返回其清理函数，由调用方通过 `ctx.effect()` 持有。定时投递在解析目标之前，用目标 Session id 逐个询问检查；第一个返回的原因让这次提醒暂缓。被暂缓的提醒保留其触发时刻和回执，`catalog()` 与 `view()` 显示 `deliveryHeld: { reason, since }`；所有检查都放行后才投递：提供方调用 `recheckHeld()` 时、暂缓被清理时，或等满 `heldRecheckSeconds` 后。检查只读取提供方已持有的状态，暂缓不会激活任何 Session。检查抛错时放行并记录警告。立即运行和 `new` 目标不会被暂缓。循环任务被暂缓超过 `heldSkipMinutes` 后，之后每一轮到点都跳过：触发时刻往后移、不投递，跳过写入日志并计入 `deliveryHeld.skipped`，凡是其检查正暂缓该 Session 的提供方都会经 `onSkipped` 收到通知；一次性提醒永远不跳过。跳过记录写入失败会针对该任务记录警告，同一 Session 的其他任务继续接受检查。恢复任务（`active: true`）会清掉它的暂缓，即使目标仍给出原因，下一轮到点也照常投递。
 
 <a id="storage-format"></a>
 ### 存储格式与升级

@@ -1,0 +1,7 @@
+# Drop-in for muse-data-web.service, installed as /etc/systemd/system/muse-data-web.service.d/douyin-clips.conf. Not
+# live yet: it turns on collecting Douyin clips and hot comments of candidate and reserve dramas (docs/hit-transcription.md,
+# 抖音切片和热评). Turn it on only after a second Douyin account is registered: collection spends the same per-account
+# search budget as members' searches. Readings are archived to TOS when server.env names the TOS file.
+# Undo: delete this drop-in, systemctl daemon-reload, restart; collected data stays.
+[Service]
+Environment=MUSE_DATA_DOUYIN_CLIPS=1

@@ -588,6 +588,28 @@ describe('PiAiAdapter provider routing', () => {
     expect(policy.retryableCodes).not.toContain(code)
   })
 
+  it('classifies an oversized HTTP error without waiting for the provider to close it', { timeout: 15_000 }, async () => {
+    const server = await mockServer([{
+      status: 413,
+      body: 'x'.repeat(128 * 1024),
+      headers: { 'x-request-id': 'large-response' },
+      holdOpen: true,
+    }])
+    const ctx = await harness(server.url, { streamIdleTimeoutMs: 8_000 })
+
+    const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
+
+    expect(result.finish).toEqual({
+      kind: 'error',
+      failure: {
+        code: 'REQUEST_TOO_LARGE', message: 'Provider refused the request as too large',
+        status: 413, requestId: 'large-response',
+      },
+    })
+    await server.responseClosed
+    expect(server.requests).toHaveLength(1)
+  })
+
   it.each([
     ['content_filter', 'CONTENT_FILTER', false],
     ['network_error', 'TRANSPORT', true],

@@ -140,12 +140,6 @@ export async function exportScreenplayDocx(input: ScreenplayDocxInput, config: C
     size += stat.size
   }
   if (size > config.maxInputBytes) throw new Error('Markdown inputs exceed the export size limit')
-  const contaminated: string[] = []
-  for (const path of input.inputs) {
-    const findings = scanScriptContamination(await readFile(path, { encoding: 'utf8', ...signal === undefined ? {} : { signal } }))
-    if (findings.length > 0) contaminated.push(describeScriptContamination(path, findings))
-  }
-  if (contaminated.length > 0) throw new Error(`script_contamination: 没有导出。${contaminated.join(' ')}`)
   if (input.overwrite !== true && await destinationInfo(input.output) !== undefined) {
     throw new Error('Word output already exists; choose a new versioned path')
   }
@@ -192,18 +186,28 @@ async function exportLocked(input: ScreenplayDocxInput, config: Config, episodeL
 async function convertWord(input: ScreenplayDocxInput, output: string, config: Config, episodeLayout: EpisodeLayout,
   signal: AbortSignal, approved: Awaited<ReturnType<typeof approveVideoMarkdown>>,
   verifyStoryEvidence?: StoryEvidenceVerifier): Promise<void> {
-  const pinned: { contents: string[]; hashes: string[] } | undefined = config.reviewMode === 'advisory'
-    ? { contents: [], hashes: [] } : undefined
-  if (pinned !== undefined) {
+  const contents = approved?.contents ?? []
+  const verifySavedInputs = config.reviewMode === 'advisory'
+  const sourceHashes: string[] = []
+  if (approved === undefined) {
+    const decoder = new TextDecoder('utf-8', { fatal: true })
     let bytes = 0
     for (const path of input.inputs) {
       const body = await readFile(path, { signal })
       bytes += body.length
       if (bytes > config.maxInputBytes) throw Error('Markdown inputs exceed the export size limit')
-      pinned.contents.push(new TextDecoder('utf-8', { fatal: true }).decode(body))
-      pinned.hashes.push(sha256(body))
+      contents.push(decoder.decode(body))
+      if (verifySavedInputs) sourceHashes.push(sha256(body))
     }
   }
+  const contaminated: string[] = []
+  for (const [index, path] of input.inputs.entries()) {
+    const text = contents[index]
+    if (text === undefined) throw Error(`Missing saved Markdown for ${path}`)
+    const findings = scanScriptContamination(text)
+    if (findings.length > 0) contaminated.push(describeScriptContamination(path, findings))
+  }
+  if (contaminated.length > 0) throw new Error(`script_contamination: 没有导出。${contaminated.join(' ')}`)
   const runtime = await resolvePrimaryRuntime(config.source)
   const script = await readFile(new URL('../skills/office-support/export_docx.py', import.meta.url), 'utf8')
   await new Promise<void>((resolveRun, reject) => {
@@ -218,14 +222,14 @@ async function convertWord(input: ScreenplayDocxInput, output: string, config: C
     })
     child.stdin?.on('error', () => { /* execFile reports process failure through its callback. */ })
     child.stdin?.end(JSON.stringify({ inputs: input.inputs, output, episode_layout: episodeLayout, max_input_bytes: config.maxInputBytes,
-      ...(pinned !== undefined ? { contents: pinned.contents } : approved === undefined ? {} : { contents: approved.contents }) }))
+      contents }))
   })
-  if (pinned !== undefined) {
+  if (verifySavedInputs) {
     const outputHash = sha256(await readFile(output, { signal }))
-    await verifyWordBody(output, pinned.contents, config, signal)
+    await verifyWordBody(output, contents, config, signal)
     if (sha256(await readFile(output, { signal })) !== outputHash) throw Error('video_delivery_changed: Word 文件在核对期间变更。')
     for (const [index, path] of input.inputs.entries()) {
-      if (sha256(await readFile(path, { signal })) !== pinned.hashes[index]) throw Error('source_changed: Markdown 文件在转换期间变更。')
+      if (sha256(await readFile(path, { signal })) !== sourceHashes[index]) throw Error('source_changed: Markdown 文件在转换期间变更。')
     }
   }
   if (approved !== undefined) {

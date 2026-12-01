@@ -553,6 +553,46 @@ describe('replacement image channel identity', () => {
     expect(() => buildSubjectSelection({ ...oneSubject(), storyboard: differentSubject })).toThrow('no confirmed material channel IDs')
   })
 
+  it('keeps an unchanged subject whose parent states only its saved extGroupId', () => {
+    const saved = buildSubjectSelection(replacement(newChannel)).payload
+    const input = oneSubject()
+    const groupOnly = (extGroupId: string) => ({ ...input, storyboard: saved,
+      parentAssets: [{ ...input.parentAssets[0], extGroupId }] })
+    expect(buildSubjectSelection(groupOnly(newChannel.extGroupId)).status).toBe('already_applied')
+    expect(() => buildSubjectSelection(groupOnly(oldChannel.extGroupId)))
+      .toThrow('no confirmed material channel IDs for material lead: the parent asset states another extGroupId than the saved pair')
+  })
+
+  it.each([
+    [{ extAssetId: 'only' }, {}, 'Incomplete material channel IDs: extAssetId is set without extGroupId'],
+    [{ extGroupId: 'only' }, newChannel, 'Incomplete material channel IDs: extGroupId is set without extAssetId'],
+    [newChannel, { ...newChannel, extGroupId: oldChannel.extGroupId },
+      'Conflicting material channel IDs on the selected subject and its parent: extGroupId'],
+    [{}, { extGroupId: newChannel.extGroupId },
+      'material lead: the saved material is another subject (assetId, materialAssetId, materialUrl differ)'],
+    [{ ...newChannel, extGroupId: 7 }, {}, 'Invalid material channel ID: extGroupId is not text'],
+  ])('names the channel field a refused selection is missing or disagrees on (%j, %j)', (subject, parent, message) => {
+    expect(() => buildSubjectSelection(replacement(subject, parent))).toThrow(message)
+  })
+
+  it('names the saved list that disagrees on the pair of an unchanged subject', () => {
+    const saved = buildSubjectSelection(replacement(newChannel)).payload
+    const [row] = saved.storyboardMaterialList as Record<string, unknown>[]
+    const config = JSON.parse(String(saved.modelConfig)) as Record<string, unknown>
+    const withConfig = (materialList: unknown[]) => ({ ...oneSubject(),
+      storyboard: { ...saved, modelConfig: { ...config, materialList } } })
+    expect(() => buildSubjectSelection(withConfig([{ ...row, extAssetId: oldChannel.extAssetId }])))
+      .toThrow('storyboardMaterialList and modelConfig.materialList disagree on extAssetId')
+    expect(() => buildSubjectSelection(withConfig([row, row]))).toThrow('modelConfig.materialList holds this key more than once')
+    const configOnly = { ...oneSubject(),
+      storyboard: { ...saved, storyboardMaterialList: [{ ...row, extAssetId: null, extGroupId: null }] } }
+    expect(() => buildSubjectSelection(configOnly)).toThrow('only modelConfig.materialList holds a pair')
+    expect(buildSubjectSelection(withConfig([])).status).toBe('ready')
+    const fresh = oneSubject()
+    expect(() => buildSubjectSelection({ ...fresh, parentAssets: [{ ...fresh.parentAssets[0], extGroupId: 'group-only' }] }))
+      .toThrow('the parent asset states extGroupId without extAssetId and no saved pair exists')
+  })
+
   it('recovers the saved pair for the same subject with a historical imageUrl field', () => {
     const saved = buildSubjectSelection(replacement(newChannel)).payload
     const [row] = saved.storyboardMaterialList as Record<string, unknown>[]

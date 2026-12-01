@@ -2116,6 +2116,7 @@ it('rejects extraction without a verified timestamp and invalid scan metadata', 
   await h.run(h.call('scan'), undefined)
   expect(JSON.stringify(h.results().at(-1))).toContain('source timestamp')
   expect(h.review().frames.every(frame => !frame.exposed)).toBe(true)
+  const saved = h.review()
   spy.mockImplementation(async (...args) => {
     const output = await media(...args)
     return args[1].some(argument => argument.includes('gte(scene,0)')) ? { ...output, bytes: Buffer.from('invalid metadata') } : output
@@ -2123,7 +2124,9 @@ it('rejects extraction without a verified timestamp and invalid scan metadata', 
   await appendFile(h.input, 'revision')
   await h.run(h.call('scan'), undefined)
   expect(JSON.stringify(h.results().at(-1))).toContain('VIDEO_SCAN_INCOMPLETE')
-  expect(h.review().scan_complete).toBe(false)
+  expect(h.review()).toEqual(saved)
+  await h.run(h.call('status'), undefined)
+  expect(JSON.stringify(h.results().at(-1))).toContain('VIDEO_REVIEW_SOURCE_CHANGED')
 })
 
 it('uses path labels when no episode name is supplied and denies execution without a Session', async () => {

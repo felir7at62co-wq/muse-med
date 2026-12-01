@@ -7,13 +7,15 @@
 
 /** File names of a team frame record: `第12集-逐帧记录.md` or `0012-逐帧记录.md`. */
 const RECORD_NAME = /^(?:第)?0*(\d{1,4})(?:集)?-逐帧记录\.md$/u
-const VIDEO_NAME = /([^\s/\\`'"（(：:，,]+\.(?:mp4|mov|m4v|mkv|webm|avi|flv|ts))/iu
+const VIDEO_NAME = /([^\s/\\`'"（(：:，,]+\.(?:mp4|mov|m4v|mkv|webm|avi|flv|ts))(?=$|[\s`'"）)，,｜|])/iu
+const DELIMITED_VIDEO_NAME = /[/\\：:`'"“]\s*([^/\\`'"”（(：:，,｜|]+?\.(?:mp4|mov|m4v|mkv|webm|avi|flv|ts))(?=$|[\s`'"”）)，,｜|])/iu
 const DURATION = /(?:总时长|时长|片长)[^\d\n]{0,6}(\d+(?:\.\d+)?)\s*(?:秒|s)/iu
 const BARE_DURATION = /(\d+\.\d+)\s*(?:秒|s)(?![a-z])/iu
 const CLOCK = /(?<!\d)(?:(\d{1,2}):)?(\d{1,2}):(\d{2}(?:\.\d+)?)(?!\d)/gu
 const SECONDS = /(?<![\d.:])(\d+(?:\.\d+)?)\s*s(?![a-z])/giu
 const BARE = /^[≈~约]?\s*(\d+(?:\.\d+)?)$/u
 const RANGE = /^[≈~约]?\s*(\d+(?:\.\d+)?)\s*s?\s*[–—~-]\s*[≈~约]?\s*(\d+(?:\.\d+)?)\s*s?$/u
+const TIME_COLUMN = /^(?:时间码|时间点|时间戳|时间|时码|time(?:code|stamp)?)(?:\s*[(（][^()（）]*[)）])?$/iu
 
 /** What one record says. */
 export interface TeamFrameRecord {
@@ -76,15 +78,22 @@ export function parseTeamFrameRecord(text: string): TeamFrameRecord {
   const separator = (line: string) => /^\s*\|[\s:|-]*-{3,}[\s:|-]*$/u.test(line)
   const times = new Set<number>()
   let rows = 0
+  let timeColumn = -1
   table.forEach((line, index) => {
-    if (separator(line) || separator(table[index + 1] ?? '')) return
-    rows += 1
+    if (separator(line)) return
     const cells = line.trim().replace(/^\||\|$/gu, '').split('|')
-    const first = timesIn(cells[0] ?? '')
-    for (const time of first.length > 0 ? first : timesIn(cells[1] ?? '')) if (Number.isFinite(time)) times.add(time)
+    if (separator(table[index + 1] ?? '')) {
+      timeColumn = cells.slice(0, 2).findIndex(cell => TIME_COLUMN.test(cell.trim()))
+      return
+    }
+    rows += 1
+    const primary = timesIn(cells[Math.max(0, timeColumn)] ?? '')
+    const rowTimes = timeColumn === -1 && primary.length === 0 ? timesIn(cells[1] ?? '') : primary
+    for (const time of rowTimes) if (Number.isFinite(time)) times.add(time)
   })
-  return { source: sourceLine === undefined ? undefined : VIDEO_NAME.exec(sourceLine)?.[1],
-    duration: stated === undefined ? undefined : Number(stated), times: [...times].sort((a, b) => a - b), rows }
+  return { source: sourceLine === undefined ? undefined
+    : DELIMITED_VIDEO_NAME.exec(sourceLine)?.[1]?.trim() ?? VIDEO_NAME.exec(sourceLine)?.[1],
+  duration: stated === undefined ? undefined : Number(stated), times: [...times].sort((a, b) => a - b), rows }
 }
 
 /**
@@ -98,6 +107,7 @@ export function teamRecordCoverage(record: TeamFrameRecord, bounds: TeamRecordBo
   const seconds = (value: number) => `${Number(value.toFixed(1))}`
   if (times.length === 0) return { complete: false, reason: '团队逐帧记录里读不到时间码' }
   if (duration === undefined) return { complete: false, reason: '团队逐帧记录没写原片时长' }
+  if (!Number.isFinite(duration) || duration <= 0) return { complete: false, reason: '团队逐帧记录填写的原片时长无效' }
   const first = times[0] ?? 0
   if (first > bounds.maxGapSeconds) return { complete: false, reason: `团队逐帧记录开头 ${seconds(first)} 秒没有帧` }
   for (let index = 1; index < times.length; index += 1) {
@@ -107,6 +117,7 @@ export function teamRecordCoverage(record: TeamFrameRecord, bounds: TeamRecordBo
     }
   }
   const last = times.at(-1) ?? 0
+  if (last > duration) return { complete: false, reason: `团队逐帧记录最后一帧在 ${seconds(last)} 秒，超过片长 ${seconds(duration)} 秒` }
   if (duration - last > bounds.tailSeconds) return { complete: false, reason: `团队逐帧记录最后一帧在 ${seconds(last)} 秒，片长 ${seconds(duration)} 秒` }
   return { complete: true }
 }

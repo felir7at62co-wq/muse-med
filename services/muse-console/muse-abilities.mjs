@@ -14,6 +14,7 @@
  * `x-muse-via: muse` to a change that came through this interface. That header marks the history entry only: the gateway
  * still decides who is an administrator and still limits writes.
  */
+import {feedbackPeople,withPeople} from './feedback-people.mjs';
 import {manages} from './access.mjs';
 import {SourceError,dataViewer} from './sources.mjs';
 import {characterImageUrl} from './characters.mjs';
@@ -25,7 +26,7 @@ import * as taskActions from './actions.mjs';
 import {getScript,getEpisodes,scriptStats} from './scripts.mjs';
 import {getTask,FIELDS,TAG_SETS,TAG_COLORS} from './tasks.mjs';
 import {transaction,recordChange} from './state.mjs';
-import {takeCandidate} from './candidates.mjs';
+import {candidateForStart,takeCandidate} from './candidates.mjs';
 import {tagLog,checkTags,valueLabel,TAG_KIND_LABELS,LINEAGE_LABELS} from './script-origins.mjs';
 
 /**
@@ -213,7 +214,7 @@ export function abilitiesFor(reach){
  add(twinRead('tasks/candidates',{name:'tasks.candidates',title:'任务表：候选',
   summary:'选题数据包：每天 08:30（北京）拼好的三条线候选单。A 线自制剧：红果爆款选片的剧，带收藏、抖音话题播放和日增、下沉分、完结没有、'
    +'是不是番茄 IP（confirmed 的去 B 线）、没过的条件、累计消耗；B 线番茄小说：书榜上的书，带字数、连载或完结、在读人数和日增；'
-   +'C 线换梗：剧本库里能当底子的正版和转写，带原剧累计消耗和热度，30 天内换过的不列。每行带剧本库有没有这部（`base`）、'
+   +'C 线换梗：剧本库里能当底子的正版和转写，带原剧累计消耗和热度，30 天内换过的不列。数据站收抖音切片后，A 线的行带 `clips`：切片条数、总赞、热评条数和「观众在说」（`audience.text`，`stale` 为真表示之后又有新评论）。每行带剧本库有没有这部（`base`）、'
    +'有没有人已经开工（`taken`）。每行还有受众：`audience_segment`（受众本身的文字，比如「熟龄女性·家庭婚姻」，或 `segments.undecided` 的「未定」；常用受众在 `segments.groups`，主力的 main 为 true）、'
    +'`audience_source`（system 系统猜的，person 人或 Muse 在剧本库里写的）、`audience_evidence`（每条 kind、value、source、observedAt）、'
    +'`form` 和 `form_note`（真人、AI 仿真人、漫剧；漫剧带「收藏虚高」）、'
@@ -605,10 +606,7 @@ add({name:'tasks.candidates.start',kind:'change',title:'任务表：候选开工
   const day=typeof args.day==='string'?args.day:'',key=typeof args.key==='string'?args.key:'';
   if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!key||key.length>200)throw fail('invalid');
   if(!ctx.rights?.create&&!(manages(ctx.scope)||ctx.leads.has(ctx.me.id)))throw fail('forbidden');
-  const found=ctx.state.prepare('SELECT line,title,data_json,taken_at FROM candidates WHERE day=? AND key=?').get(day,key);
-  if(!found)throw fail('not_found');
-  if(found.taken_at)throw fail('conflict');
-  const data=JSON.parse(found.data_json);
+  const found=candidateForStart(ctx.state,{day,key}),data=found.data;
   const fields={title:found.title,...data.scriptId?{script:String(data.scriptId)}:data.base?.id?{script:String(data.base.id)}:{},...data.episodes?{episodes:String(data.episodes)}:{}};
   const shown=Object.entries(fields).map(([field,value])=>`${fieldName(field)}：${value}`);
   return {do:'tasks.candidates.start',day,key,fields,card:[`候选开工：${found.title}（${found.line} 线，${day} 的候选）`,...shown,'建一行任务，候选标成已开工。'].join('\n')};
@@ -716,14 +714,18 @@ add({name:'tasks.tags',kind:'change',title:'任务表：改标签',asker:'owner'
  commit:async(ctx,plan)=>({...taskActions.changeTag(ctx,{action:plan.action,id:plan.id,set:plan.set,name:plan.name,color:plan.color,to:plan.to})})});
 
  add({name:'feedback.list',kind:'read',title:'意见箱：列表',asker:'account',
-  summary:'意见列表，管理员看全部，其他人只看自己的；只读。',
+  summary:'意见列表，管理员看全部，其他人只看自己的；只读。每条的 `who.name` 是写的人的名字（还有 `who.place` 部门 · 组），处理记录每项有 `byName`；说人时用名字，不要用账号编号。用户名里像手机号的部分已经打码。',
   args:{status:'unresolved，或 new、reviewing、planned、resolved、closed 之一；不填是全部',offset:'从第几条开始，默认 0',limit:'每页几条，1–100，默认 30'},
-  run:async(ctx,args)=>await ctx.feedback.list(ctx.viewer.session,
-   {status:typeof args.status==='string'?args.status:undefined,offset:typeof args.offset==='number'?args.offset:0,limit:typeof args.limit==='number'?args.limit:30})});
+  run:async(ctx,args)=>{
+   const answer=await ctx.feedback.list(ctx.viewer.session,
+    {status:typeof args.status==='string'?args.status:undefined,offset:typeof args.offset==='number'?args.offset:0,limit:typeof args.limit==='number'?args.limit:30});
+   const people=feedbackPeople(ctx);
+   return {...answer,items:(answer?.items??[]).map(item=>withPeople(people,item))};
+  }});
  add({name:'feedback.get',kind:'read',title:'意见箱：一条',asker:'account',
-  summary:'一条意见的正文、处理历史、附件信息；只读。管理员看全部，其他人只看自己的。',
+  summary:'一条意见的正文、处理历史、附件信息；只读。管理员看全部，其他人只看自己的。写的人在 `who.name`，处理记录每项有 `byName`。',
   args:{id:'32 位十六进制的意见编号'},
-  run:async(ctx,{id})=>await ctx.feedback.get(ctx.viewer.session,id)});
+  run:async(ctx,{id})=>withPeople(feedbackPeople(ctx),await ctx.feedback.get(ctx.viewer.session,id))});
  if(reach.manage){
   add({name:'feedback.handle',kind:'change',title:'意见箱：处理',asker:'owner',card:true,
    summary:'改状态并回复，或只改回复；可以顺手归档。只有管理员能做，每次都要本人在卡片上确认。',
@@ -739,8 +741,10 @@ add({name:'tasks.tags',kind:'change',title:'任务表：改标签',asker:'owner'
     return {do:'feedback.archive',id:item.id,revision:item.revision,archived:args.archived,
      card:[`${args.archived?'归档':'恢复'}意见：${item.title}`,`现在是 ${item.status}，第 ${item.revision} 版`].join('\n')};
    },
-   commit:async(ctx,plan)=>({item:await ctx.feedback.archive(ctx.viewer.session,plan.id,
-    {revision:plan.revision,archived:plan.archived},{origin:ctx.config.publicOrigin})})});
+   commit:async(ctx,plan)=>{
+    const item=await ctx.feedback.archive(ctx.viewer.session,plan.id,{revision:plan.revision,archived:plan.archived},{origin:ctx.config.publicOrigin});
+    return {item:withPeople(feedbackPeople(ctx),item)};
+   }});
  }
  for(const item of handedOver())add(item);
  return list;
@@ -785,16 +789,18 @@ async function planFeedback(ctx,args){
  * Perform a planned feedback change, then its archive if the plan asked for one.
  * @param {object} ctx Request context with `feedback`.
  * @param {object} plan A plan from `planFeedback`.
- * @returns {Promise<{item:object}>} The entry as it stands afterwards.
+ * @returns {Promise<{item:object}>} The entry as it stands afterwards, with the same identity display fields as the reads.
  */
 async function commitFeedback(ctx,plan){
  const options={origin:ctx.config.publicOrigin};
- if(plan.status===null&&plan.reply==='')return {item:await ctx.feedback.archive(ctx.viewer.session,plan.id,
-  {revision:plan.revision,archived:true},options)};
- const item=await ctx.feedback.update(ctx.viewer.session,plan.id,
-  {status:plan.status??plan.now,reply:plan.reply,revision:plan.revision},options);
- if(!plan.archive)return {item};
- return {item:await ctx.feedback.archive(ctx.viewer.session,plan.id,{revision:item.revision,archived:true},options)};
+ let item;
+ if(plan.status===null&&plan.reply===''){
+  item=await ctx.feedback.archive(ctx.viewer.session,plan.id,{revision:plan.revision,archived:true},options);
+ }else{
+  item=await ctx.feedback.update(ctx.viewer.session,plan.id,{status:plan.status??plan.now,reply:plan.reply,revision:plan.revision},options);
+  if(plan.archive)item=await ctx.feedback.archive(ctx.viewer.session,plan.id,{revision:item.revision,archived:true},options);
+ }
+ return {item:withPeople(feedbackPeople(ctx),item)};
 }
 
 /**

@@ -21330,7 +21330,7 @@ body[data-ds-dark-theme] .bt-set-palette{border-color:var(--bt-line-2)}
 button.bt-set-row{cursor:pointer}
 button.bt-set-row:hover{background:var(--bt-hover)}
 button.bt-set-row:hover .bt-chevron{transform:translateX(2px);color:var(--bt-ink-2)}
-.bt-set-card>*+*{border-top:.5px solid var(--bt-line)}
+.bt-set-card>:where(:nth-child(n+2 of :not(.bt-dsh-item:is(:empty,:has(>[data-slot]:empty))))){border-top:.5px solid var(--bt-line)}
 .bt-set-card>.bt-set-row:first-child,.bt-set-card>:first-child>.bt-set-row:first-child{border-top-left-radius:12px;border-top-right-radius:12px}
 .bt-set-card>.bt-set-row:last-child,.bt-set-card>:last-child>.bt-set-row:last-child{border-bottom-left-radius:12px;border-bottom-right-radius:12px}
 .bt-set-copy{flex:1;display:flex;flex-direction:column;gap:3px;min-width:0;overflow-wrap:break-word}
@@ -21948,7 +21948,7 @@ body[data-ds-dark-theme] .bt-scrim{background:rgba(0,0,0,.5)}
 /* DSH's General rows draw their own row inside DS Bot's card: the card's inset and
    rules apply, an empty row takes no line, and Appearance is already the section title. */
 .bt-dsh-item>[data-slot]>*{padding-left:16px;padding-right:16px;border-bottom-width:0}
-.bt-dsh-item:has(>[data-slot]:empty){display:none}
+.bt-dsh-item:is(:empty,:has(>[data-slot]:empty)){display:none}
 .bt-dsh-item[data-item=appearance]>[data-slot]>*>:first-child{display:none}
 /* Usage while another page is open: out of the flow, so it keeps its layout, and not
    rendered. */
@@ -22050,10 +22050,9 @@ body[data-ds-dark-theme] .bt-scrim{background:rgba(0,0,0,.5)}
    logo row stays, flattened to nothing. */
 html:not([data-windows-titlebar]) :not([class*="_collapsed"])>[class*="_logoRow"]{display:none!important}
 html[data-windows-titlebar] :not([class*="_collapsed"])>[class*="_logoRow"]{height:0!important;margin:0!important}
-/* Muse (owner 12-01): the column is laid out by dragging its edge alone. In a window wide enough for a column the
-   shell's title-row controls beside the macOS traffic lights (its sidebar opener and New conversation) do not show;
-   narrower, the opener stays as the way the column comes out as a drawer (sidebar.js), and New conversation stays in
-   the column's own top row. */
+/* On macOS the narrow drawer uses the shell opener beside the traffic lights.
+   Web and Windows use the Bot drawer opener. Docked columns resize at their edge. */
+html:not([data-platform=darwin]) [data-shell-leading]{display:none!important}
 @media (min-width:560px){[data-shell-leading]{display:none!important}}
 [data-shell-leading] button:not([data-sidebar-opener]){display:none!important}
 html[data-platform=darwin]:has([data-sidebar-opener]) .bt-title-toggle{display:none}
@@ -22284,7 +22283,12 @@ body[data-ds-dark-theme] .bt-theme-chip i{background:var(--da)}
 .bt-add{color:var(--bt-ink-2);margin-top:2px}
 .bt-add:hover,.bt-addlist .bt-option:hover{background:var(--bt-hover);color:var(--bt-ink)}
 .bt-addlist{display:flex;flex-direction:column;margin-top:4px;padding:4px;border:1px solid var(--bt-line);border-radius:10px;background:var(--bt-card);animation:bt-rise .16s ease-out}
-.bt-seg{position:relative;display:flex;gap:2px;padding:2px;border-radius:10px;background:var(--bt-hover)}
+.bt-seg{position:relative;display:flex;gap:2px;padding:2px;border-radius:10px;background:var(--bt-hover);min-width:0;max-width:100%;box-sizing:border-box}
+.bt-seg[data-layout=grid-2]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.bt-seg[data-layout=grid-3]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.bt-seg[data-layout=wrap]{flex-wrap:wrap}
+.bt-seg[data-layout=wrap]>button{flex:1 0 auto}
+.bt-seg[data-layout=stack]{flex-direction:column}
 .bt-motion-seg,.bt-look-seg{width:216px}
 /* A range input: the track fills with the accent up to the thumb (--bt-fill). */
 .bt-range{display:flex;align-items:center;gap:10px;width:216px;max-width:100%}
@@ -22297,11 +22301,12 @@ body[data-ds-dark-theme] .bt-theme-chip i{background:var(--da)}
 .bt-range input:focus-visible{outline:2px solid var(--bt-accent);outline-offset:2px;border-radius:999px}
 .bt-range output{flex:none;width:38px;text-align:right;font-size:13px;color:var(--bt-ink-2);font-variant-numeric:tabular-nums}
 .bt-seg button{position:relative;z-index:1;flex:1;height:30px;border:0;border-radius:8px;background:none;font:inherit;font-size:13px;color:var(--bt-ink-2);cursor:pointer;transition:background-color .15s ease,color .15s ease,box-shadow .15s ease,${spring(SPRING_TAP, "scale")}}
+.bt-seg:has(>.bt-thumb)>button{min-width:0;white-space:nowrap}
 .bt-seg button[aria-pressed=true]{background:var(--bt-card);color:var(--bt-ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}
 .bt-seg button:disabled{opacity:.4;cursor:default}
 .bt-seg button:active:not(:disabled){scale:.96}
 .bt-im-control .bt-seg button{white-space:nowrap;padding:0 10px}
-.bt-seg>.bt-thumb{top:2px;bottom:2px;border-radius:8px;background:var(--bt-card);box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.bt-seg>.bt-thumb{border-radius:8px;background:var(--bt-card);box-shadow:0 1px 3px rgba(0,0,0,.08)}
 .bt-seg[data-glide] button[aria-pressed=true]{background:transparent;box-shadow:none}
 @keyframes bt-rise{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.bt-addlist{animation:none}}
@@ -34558,7 +34563,11 @@ var COMPUTER_CSS = `
 .bt-cstep-shot img{display:block;max-height:40px;max-width:72px;object-fit:cover}
 .bt-cstep-shot-open{max-height:none;cursor:zoom-out}
 .bt-cstep-shot-open img{max-height:280px;max-width:480px}
-@container (max-width:440px){.bt-sel.bt-level-pick{width:100%;min-width:0;max-width:100%}}
+@container (max-width:440px){
+  .bt-set-row:has(>.bt-set-control>.bt-level-pick){flex-direction:column;align-items:stretch;gap:8px}
+  .bt-set-row:has(>.bt-set-control>.bt-level-pick)>.bt-set-copy{flex:none}
+  .bt-sel.bt-level-pick{width:100%;min-width:0;max-width:100%}
+}
 @media (max-width:768px){.bt-sel.bt-level-pick{width:100%;min-width:0;max-width:100%}}
 `;
 
@@ -52929,7 +52938,12 @@ var IM_CSS = `
 .bt-im-danger[data-confirm]{color:var(--bt-danger);background:var(--bt-danger-soft)}
 .bt-im-remove{justify-content:center;color:var(--bt-danger)}
 .bt-im-remove[data-confirm]{background:var(--bt-danger-soft)}
-@container (max-width:440px){.bt-im-control{flex:none;width:100%;justify-content:flex-start}.bt-im-field .bt-im-control>.bt-input,.bt-im-field .bt-im-control>.bt-im-secret,.bt-im-target{max-width:100%}}
+@container (max-width:440px){
+  .bt-im-form .bt-im-field{flex-direction:column;align-items:stretch;gap:8px}
+  .bt-im-field>.bt-set-copy{flex:none}
+  .bt-im-control{flex:none;width:100%;justify-content:flex-start}
+  .bt-im-field .bt-im-control>.bt-input,.bt-im-field .bt-im-control>.bt-im-secret,.bt-im-target{max-width:100%}
+}
 @media (max-width:768px){.bt-im-control{flex:none;width:100%;justify-content:flex-start}.bt-im-field .bt-im-control>.bt-input,.bt-im-field .bt-im-control>.bt-im-secret,.bt-im-target{max-width:100%}}
 @media (prefers-reduced-motion:reduce){.bt-im-dot,.bt-im-qr-blank::after,.bt-im-qr{animation:none}}
 `;
@@ -63070,7 +63084,7 @@ var import_react101 = require("react");
 var import_react_dom18 = require("react-dom");
 var DIALOG_EXIT_MS2 = 160;
 var MENU_EXIT_MS4 = 120;
-function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useActivity, useWork, useRegistry, useBrowserPages, useBrowserTabs, useBrowserHolds, useUpdate, useFrame, useSidebarPref, useSettingsShellHeld, actions, renderSlot }) {
+function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useActivity, useWork, useRegistry, useBrowserPages, useBrowserTabs, useBrowserHolds, useComputer, useUpdate, useFrame, useSidebarPref, useSettingsShellHeld, actions, renderSlot }) {
   const roster = useRoster((value) => value);
   const ui = useUi((value) => value);
   useRegistry((value) => value);
@@ -63120,12 +63134,12 @@ function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useActivity
     null,
     (0, import_react101.createElement)(NotificationWatcher, { key: "ds-bot:notifications", useSessions, useSessionStatus, useRoster, useWork, actions }),
     opening ? (0, import_react_dom18.createPortal)((0, import_react101.createElement)(OpeningCover, { model: opening, column: layout.column }), document.body) : null,
-    pane ? (0, import_react_dom18.createPortal)((0, import_react101.createElement)(BotPanel, { pane, terminals: ui.terminalTabs?.[tabOwner], files: ui.fileTabs?.[tabOwner], roomy: /^(terminal|file):/.test(String(ui.drawerTab ?? "")), leaving: shown === null, room: layout.room, overlay: layout.panel === "overlay", roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, renderSlot }), document.body) : null,
+    pane ? (0, import_react_dom18.createPortal)((0, import_react101.createElement)(BotPanel, { pane, terminals: ui.terminalTabs?.[tabOwner], files: ui.fileTabs?.[tabOwner], roomy: /^(terminal|file):/.test(String(ui.drawerTab ?? "")), leaving: shown === null, room: layout.room, overlay: layout.panel === "overlay", roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, useComputer, renderSlot }), document.body) : null,
     ui.newChat ? (0, import_react_dom18.createPortal)((0, import_react101.createElement)(NewChat, { key: `${ui.newChat}:${ui.newChatSection ?? ""}`, mode: ui.newChat, sectionId: ui.newChatSection ?? null, paneLeft: layout.column, roster, actions }), document.body) : null,
     ui.palette ? (0, import_react_dom18.createPortal)((0, import_react101.createElement)(CommandPalette, { key: ui.palette.token, start: ui.palette.query, token: ui.palette.token, roster, actions, useSessions }), document.body) : null,
     ui.groupSearch && roster.roomsById[ui.groupSearch.roomId] ? (0, import_react_dom18.createPortal)((0, import_react101.createElement)(GroupSearch, { key: ui.groupSearch.token, room: roster.roomsById[ui.groupSearch.roomId], roster, token: ui.groupSearch.token, actions }), document.body) : null,
     // The Inbox (inbox.js): a full page over the conversation, beside the left column.
-    ui.inbox === true && !ui.newChat ? (0, import_react_dom18.createPortal)((0, import_react101.createElement)(InboxPane, { paneLeft: layout.column, roster, actions, useSessions, useWork, useSessionStatus, useBrowserHolds, useBrowserTabs, useBrowserPages }), document.body) : null,
+    ui.inbox === true && !ui.newChat ? (0, import_react_dom18.createPortal)((0, import_react101.createElement)(InboxPane, { paneLeft: layout.column, roster, actions, useSessions, useWork, useComputer, useSessionStatus, useBrowserHolds, useBrowserTabs, useBrowserPages }), document.body) : null,
     ui.exchange ? (0, import_react_dom18.createPortal)((0, import_react101.createElement)(ExchangeDialog, { pair: ui.exchange, paneLeft: layout.column, roster, actions }), document.body) : null,
     ui.voice ? (0, import_react_dom18.createPortal)((0, import_react101.createElement)(VoiceMode, { key: ui.voice, sessionId: ui.voice, paneLeft: layout.column, roster, actions, useSessions, useSessionStatus }), document.body) : null,
     menu ? (0, import_react_dom18.createPortal)((0, import_react101.createElement)(ContextMenu, { key: `${menu.kind ?? ""}:${menu.id}:${menu.x}:${menu.y}`, menu, roster, actions, useWork, leaving: menuLeaving }), document.body) : null,

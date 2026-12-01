@@ -11,7 +11,7 @@ kind: "package-bundle"
 
 每次新转高清都读取 task_type 20 实时目录，请求与预算预留绑定同一模型、平台和计价行。单位为 `元/条` 的正数 `unitPrice` 生成向上取整到分的人民币预留。MediaKit 所列的 `元/分钟(1系数)` 以价格乘以所选规格的系数，再乘以源片开始计费的每一分钟。`AI_MEDIA_KIT / enhance-video-generative` 的 720p 或 1080p 子规格可直接提供 30 fps 每分钟单价。Muse 根据实时基准价和[官方分辨率系数](https://docs.volcengine.com/docs/intelligent-processing/video-tool-billing?lang=zh)核对此价格。由于提交请求未指定输出帧率，预算按最高支持帧率档预留。缺少价格、单位不受支持或系数无法读取时，仍须有既有的操作者批准估算；预算拒绝会分别报告 `price_missing`、`unit_unsupported` 或 `coefficient_unreadable`，让缺失的计价依据可见。无效价格或无法读取目录时停止提交。已有记录的键不会重复读取目录或发送付费请求。
 
-Muse 自有批量制作通过导出的 `productionRows`、`readProductionLibrary`、`productionCard` 和 `publishProductionCard` 复用原生免费写入；模型入口由[镜头脚本工具](../../drama/tool-shot-script/README.zh.md#muse-batch-production)负责。可读的旧卡片可以缺少集号或排序元数据，版本摘要保留其未设置状态，不修改原卡。仅当提示词已无图片标记时，图片选择才可显式为空；这只清除卡片引用，保留音频，不删除父资产。
+Muse 自有批量制作通过导出的 `productionRows`、`readProductionLibrary`、`productionCard` 和 `publishProductionCard` 复用原生免费写入；模型入口由[镜头脚本工具](../../drama/tool-shot-script/README.zh.md#muse-batch-production)负责。绑定素材前和最终回读时均核对卡名与排序，新卡用计划排序，编辑原卡沿用原排序。可读的旧卡片可以缺少集号或排序元数据，版本摘要保留其未设置状态，不修改原卡。仅当提示词已无图片标记时，图片选择才可显式为空；这只清除卡片引用，保留音频，不删除父资产。
 
 ## 概述
 
@@ -69,7 +69,7 @@ Muse 自有批量制作通过导出的 `productionRows`、`readProductionLibrary
 
 来源查询使用 `videoSourcePageSize`（100）、`videoSourcePageLimit`（20）、`videoSourceTaskLimit`（50）、`videoSourceResultLimit`（20），四项范围均为 1–100；`videoSourceMaxResultChars` 默认将完整结果限制为 12000 个 JSON 字符，范围 2048–1000000。达到限制时保留能容纳的已核实记录，删除整行而不截断 URL，并明确覆盖不完整。来源查询或缺少声线样本不会发起付费请求。新用户消息不再自动追加提取或复用提示；历史提示仍作为已保存的普通上下文保留。
 
-`jubian_video episode_downloads` 只读地把一集和本地下载对账：读完项目全部分镜卡分页，按给定的远端 `episode_id` 选出本集卡，逐卡按上文查询来源，再扫描绝对路径 `download_dir`（含子文件夹，不跟随链接）里 `jubian_media download resume=true` 留下的回执。只有回执的 `source_sha256` 等于该卡某个已核实来源 URL 的 SHA-256，文件才归这张卡；文件名不参与归属和计数。每张卡标为 `downloaded`、`changed`（只有文件已丢失或被改过的回执）、`not_downloaded`、`no_source`（完整查询未找到来源）或 `unknown`；结果还列出本集没有卡认领的回执，以及名字和所属卡对不上、但仍按回执归属的文件。`episodeDownloadCardLimit`（100，1–500）、`episodeDownloadScanEntryLimit`（5000，1–100000）和 `episodeDownloadScanDepth`（4，0–16）限制工作量；达到限制或来源查询不完整时 `complete: false`，不能据此判定缺片。
+`jubian_video episode_downloads` 只读地把一集和本地下载对账：读完项目全部分镜卡分页，按给定的远端 `episode_id` 选出本集卡，逐卡按上文查询来源，再扫描绝对路径 `download_dir`（含子文件夹，不跟随链接）里 `jubian_media download resume=true` 留下的回执。只有回执的 `source_sha256` 等于该卡某个已核实来源 URL 的 SHA-256，文件才归这张卡；文件名不参与归属和计数。每张卡标为 `downloaded`、`changed`（只有文件已丢失或被改过的回执）、`not_downloaded`、`no_source`（完整查询未找到来源）或 `unknown`（来源或回执覆盖不全，无法确认是否缺下载）；结果还列出本集没有卡认领的回执，以及名字和所属卡对不上、但仍按回执归属的文件。`episodeDownloadCardLimit`（100，1–500）、`episodeDownloadScanEntryLimit`（5000，1–100000）和 `episodeDownloadScanDepth`（4，0–16）限制工作量；达到限制或来源查询不完整时 `complete: false`，不能据此判定缺片。
 
 部署可以启用 `historicalVideoSourceVerification`，为制作会话记录剧变原片来源凭据。在同一个普通会话中，用原生 `jubian_video sources` 完整查询制作卡片，再用原生 `jubian_media download`（`resume: true`）把核实的原片下载到项目。Host 核对实际原始结果、原生下载回执和当前文件字节。原会话复用本地文件时可以沿用已核实的下载凭据。新会话需要建立自己的凭据。内容仍需审核。
 
@@ -177,7 +177,7 @@ Host 消费者可通过 `registerContextReviewer`，将纯同步建议追加到�
 
 原生视频准备及首次提交在规范引用前比较卡片保存的图片列表，包括渠道 ID。`IMAGE_REFERENCE_CONFLICT` 指出来源不一致，不代选来源，也不发送付费请求。用已有 `select_assets` 明确选择目标正式资产，回读两份列表一致后重新准备。这是身份一致性检查，不是审美评分或新增逐集审批要求。
 
-更换已使用渠道 ID 的图片时，`select_assets` 必须在保存前核实新图的 `extAssetId` 和 `extGroupId`。如果无法取得完整的 ID 对，刷新项目库存并核实新图版本后再试。如果已尝试生成且实际使用的渠道图片未经确认，按原提交 key 对账。
+更换已使用渠道 ID 的图片时，`select_assets` 必须在保存前核实新图的 `extAssetId` 和 `extGroupId`。如果无法取得完整的 ID 对，刷新项目库存并核实新图版本后再试。未更换的主体沿用卡上已保存的 ID 对；父资产只给出 `extGroupId` 时，只要这个组 ID 一致也照样沿用。每次拒绝都会说明是哪个素材 key、哪个渠道字段或哪份已保存列表有问题，并且不发送 PUT。如果已尝试生成且实际使用的渠道图片未经确认，按原提交 key 对账。
 
 一个账户目录可能把同一个 modelId 按平台列成多行，各自单价不同；`image_generate` 不会替你挑其中一行，所以目录里有多行 `gpt-image-2` 而没有锁定行时，请求体构造阶段就会失败，并列出每个候选行的 `platformId`、`standardId`、单价与单位。
 
@@ -247,7 +247,7 @@ inherited process environment (read-only, highest)
 | `jubian_find` | `scope`（`mine`、`pool`）、`mine` 的 `production_type`／`share_target_type` 过滤 | 只读，不产生费用 |
 | `jubian_claim` | `inspect`、`claim` | inspect 只读；claim 需要用户明确授权、`canClaim=1` 与幂等键 |
 | `jubian_snatch` | `ids`、`new_claimable` | 在明确授权的 UTC 时间窗口内后台有限认领 |
-| `jubian_asset` | `get`、`list`、`materials`、`generated_image` | 只读，不产生费用 |
+| `jubian_asset` | `get`、`list`、`materials`、`generated_image` | 只读，不产生费用；`list` 每行带 `preview_url`、`status`、`failed` 与 `is_local`，`same_name` 按 ID 从大到小列出本页重名的版本 |
 | | `confirm_casting` | 用 `GET` 改变远端状态；需要 `idempotency_key` |
 | | `remove` | 不可恢复地删除已检查的图片父资产；音频必须使用专门的删除方法 |
 | | `upload_reference` | 免费且不创建任务；向提供方对象存储写入一个对象 |
@@ -289,7 +289,7 @@ inherited process environment (read-only, highest)
 
 生成历史仅返回一条记录时仍按列表读取。历史响应为空或无法解析，并不证明没有任务：删除检查会读取完整项目任务清单和候选详情，并要求第二次完整清单保持一致。父记录没有明确分镜 ID 时，还须独立读取完整且不变的子结果清单，核验子结果、父任务、项目和分镜身份。完整批次的子结果可以属于多张卡；关联任务的全部子结果均保留在冻结证据中。父任务已完成不能覆盖子结果仍活动或状态未知的事实。仅排除明确的生图任务；归属缺失、分页不完整、总数或快照变化、扫描超限均拒绝预览，并指出卡号和核验失败原因。`storyboardDeleteTaskPageSize` 默认 100，`storyboardDeleteTaskPageLimit` 默认 20，均为 1–100 的整数，约束每次项目或子结果清单读取。子结果通过只读 POST 查询；这条补充核验路径不提交或删除任何内容。
 
-`create_batch` 接收一个项目的 `script_id` 和 `storyboards` 数组，每项独立 key，并提供 `body` 或 `body_path`。工具先读取并检查所有项，再以 `isGenerate=0` 并发 POST；`storyboardBatchConcurrency` 默认 4，范围 1–8；`storyboardBatchMaxItems` 默认 1000，范围 1–1000。结果逐项保留序号、名称、key 与账本结果：`outcome: "not_sent"` 表示账本中没有该 key 的发送意图，`outcome: "unknown"` 则带上可能已发送那次写入的 `record_id` 与 `response_sha256`，账本无法读取时另加 `ledger_error`。部分失败或结果不明时沿用原 key 对账，已成功项不重建。每条创建后回读，再选材和准备整批视频。
+`create_batch` 接收一个项目的 `script_id` 和 `storyboards` 数组，每项独立 key，并提供 `body` 或 `body_path`。工具先读取并检查所有项。账本里没有记录的项还要对照项目的分镜卡清单：同一集里已经有同名卡时整批拒绝，返回 `INVALID_ARGUMENT`，逐个列出撞名的卡，`…-P{n}` 这样的名字还给出下一个可用编号；已记录 key 的重放不读这份清单。之后再以 `isGenerate=0` 并发 POST；`storyboardBatchConcurrency` 默认 4，范围 1–8；`storyboardBatchMaxItems` 默认 1000，范围 1–1000。结果逐项保留序号、名称、key 与账本结果：`outcome: "not_sent"` 表示账本中没有该 key 的发送意图，`outcome: "unknown"` 则带上可能已发送那次写入的 `record_id` 与 `response_sha256`，账本无法读取时另加 `ledger_error`。部分失败或结果不明时沿用原 key 对账，已成功项不重建。每条创建后回读，再选材和准备整批视频。
 
 `create` 和 `create_batch` 在记账或发送前核对目标项目。优先读取显式 `project_dir` 的 `project_config.json`，否则在当前会话目录存在该文件时读取。每个请求体的项目 ID 须和传入的 `script_id` 一致。本地绑定无效或与目标项目不一致时，在写入前返回 `PROJECT_BINDING_INVALID`。会话没有本地绑定时，可直接指定远端项目 ID。
 
@@ -403,6 +403,8 @@ GET /aigc/assetFolder/tree?assetScopeType=2&rootCategoryType=1|2|3
 冻结预览所属项目的 `pipeline_state.json` 中，人工设为 `blocked` 的本集 `video_tasks` 记录会暂停新的付费视频提交。绑定的暂停记录在阶段元数据中保存剧变项目 `script_id` 和 `provider_episode_id`。Host 在登记新的任务观察前核对对应集，在预留费用前再次核对。状态文件无法读取，或命中的暂停记录缺少可核验的集 ID 时，新提交等待复核。免费准备、原键对账和媒体下载仍可进行。上游变更会保留暂停记录，等待操作者解除。
 
 配置 `promptRiskReview` 后，`edit_preview`、`edit_batch_preview` 和 `prepare_video` 在正常成功结果中返回 `prompt_risk_review`，扫描完整的拟写入或已保存提示词，包括否定清单、备注和引号内文字。每条命中包含 `storyboard_id`、`card_name`、`term`、以 UTF-16 计数的 `offset` 和保留完整 Unicode 字符的 `context`。`total_matches` 包含未展示的命中；共享 `maxMatches` 限制截断明细时，`truncated` 为真。报告不修改提示词、指纹、保存权限或提交权限。字面命中不等于内容违规，也不能确认原台词；Agent 须对照来源，首次保留原台词，仅在确认生成失败与该词有关后最小修改对应词语。修正后重新预览编辑、核对保存回读，再重新准备视频。没有命中不代表完整审核通过。Muse 在 Desktop Host 配置中提供词表，其他部署没有隐含词表。
+
+`prepare_video` 还会根据项目资产清单返回 `asset_reference_review`，提醒正文点名却漏加 `@` 的资产，以及只登记在其他集的已引用场景。缺少卡片集号时，请人工核对场景的适用集数。
 
 选材和预检会排除明确标记 `isUsed=0` 的未使用历史记录；待处理、状态未知或多个已使用记录仍视为歧义。身份、项目与 URL 校验照常执行。
 
@@ -521,7 +523,7 @@ pin the gpt-image-2 row (short-drama settings page, else imagePlatformId / image
 
 ### 剪辑卡的生成状态服务
 
-插件加载后，Host 服务 `jubianGenerationStatus`（`src/generation-status.ts`，类 `JubianGenerationStatus`）告诉别的 Host 插件每个已提交的视频包走到哪一步；Muse 的剪辑卡读它，不自己打开生成观察记录。`read({ projectDir, storyboardIds, keys })` 至少要给一个筛选条件，给了几个，包就要同时满足几个：项目的绝对路径（预览准备文件在它 `video_tasks` 文件夹里的包，经链接解析后比较）、剧变分镜卡 ID，或生成用的幂等 key。返回 `{ packages, unreadable }`。每个包带 `key`、`storyboardId`（取自记录，没有时取自预览文件名）、`taskId`、`state`、`updatedAt`（记录最后一次写入的时间，毫秒），`failed` 和 `unconfirmed` 时还带记录里的 `reason`。`queued` 表示已提交、还没认出剧变任务；`generating` 表示任务已认出、还没有结果；`done` 表示任务和每条子视频都已核实（之后还要下载和审片）；`failed` 表示剧变报告失败；`unconfirmed` 表示记录没能核实它（观察到期、匹配不唯一，或记录留待人工核对），只能按原 key 对账，绝不重提。包按最近更新排在前面；转到更正后批次的 key 按那个后来的批次报告，用新 key 重新生成的分镜卡每个 key 各占一条。没有记录的包不列出，`unreadable` 是读不出而被略过的记录数。无论 `generationWatch` 开没开，服务都读 `generationWatchRoot`；它不加锁、不改任何东西、不向剧变发请求、不花钱；剧变不给进度，所以也不报进度。
+插件加载后，Host 服务 `jubianGenerationStatus`（`src/generation-status.ts`，类 `JubianGenerationStatus`）告诉别的 Host 插件每个已提交的视频包走到哪一步；Muse 的剪辑卡读它，不自己打开生成观察记录。`read({ projectDir, storyboardIds, keys })` 至少要给一个筛选条件，给了几个，包就要同时满足几个：项目的绝对路径（预览准备文件在它 `video_tasks` 文件夹里的包，经链接解析后比较）、剧变分镜卡 ID，或生成用的幂等 key。返回 `{ packages, unreadable }`。每个包带 `key`、`storyboardId`（取自记录，没有时取自预览文件名）、`taskId`、`state`、`updatedAt`（记录最后一次写入的时间，毫秒），`unconfirmed` 时还带记录里的 `reason`。`failed` 的包带 `reasonCode`——`content_refused`、`insufficient_credits`、`reference_limit` 或 `provider_failure`（记下分类之前写的记录也算这一类）——以及本包按这一类写给用户的中文 `reason`。分类取自被观察任务下失败子结果的 `resultMsg`；剧变原文从不保存，也不展示。`queued` 表示已提交、还没认出剧变任务；`generating` 表示任务已认出、还没有结果；`done` 表示任务和每条子视频都已核实（之后还要下载和审片）；`failed` 表示剧变报告失败；`unconfirmed` 表示记录没能核实它（观察到期、匹配不唯一，或记录留待人工核对），只能按原 key 对账，绝不重提。包按最近更新排在前面；转到更正后批次的 key 按那个后来的批次报告，用新 key 重新生成的分镜卡每个 key 各占一条。没有记录的包不列出，`unreadable` 是读不出而被略过的记录数。无论 `generationWatch` 开没开，服务都读 `generationWatchRoot`；它不加锁、不改任何东西、不向剧变发请求、不花钱；剧变不给进度，所以也不报进度。
 
 ### 安全写入：幂等与账本
 

@@ -1004,7 +1004,7 @@ test('an unexpected failure names the engine\'s Chinese diagnostic or a known sy
   assert.deepEqual(safeError(Object.assign(new Error('EACCES: permission denied, open \'/private/out.mp4\''), { code: 'EACCES' })),
     { code: 'operation_failed', message: '红果下载操作失败：输出目录没有写入权限', cause: '输出目录没有写入权限' });
   assert.equal(safeError(new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo'), { code: 'ENOTFOUND' }) })).cause, '网络连接失败（域名解析失败）');
-  for (const hidden of ['PROCESSOR_PRIVATE', '下载 https://cdn.example/a.mp4?sign=abc 失败', 'token abcdef', '官网'.repeat(41), '', '12345']) {
+  for (const hidden of ['PROCESSOR_PRIVATE', '内部资料，示例人名一', '官网分集数据异常；内部资料，示例人名一', '下载 https://cdn.example/a.mp4?sign=abc 失败', 'token abcdef', '官网'.repeat(41), '', '12345']) {
     assert.deepEqual(safeError(new Error(hidden)), { code: 'operation_failed', message: '红果下载操作失败；请检查本地源配置、输出目录权限和网络' }, hidden);
   }
   assert.deepEqual(safeError('not an error'), { code: 'operation_failed', message: '红果下载操作失败；请检查本地源配置、输出目录权限和网络' });

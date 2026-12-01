@@ -63,7 +63,7 @@ export type VideoEpisodeFs = Pick<FileSystem, 'resolve' | 'stat' | 'listDir' | '
 const VIDEO_EXTENSION = /\.(?:mp4|mov|m4v|mkv|webm|avi|flv|ts)$/iu
 const MAX_DEPTH = 3
 const HEAD_BYTES = 4096
-const reportSchema = z.object({ path: z.string(), source_version: z.string(), scan_complete: z.boolean(),
+const reportSchema = z.object({ path: z.string().min(1), source_version: z.string(), scan_complete: z.boolean(),
   frames: z.array(z.object({ id: z.string(), observation: z.object({ visible: z.string() }).nullish() })) })
 type Report = z.infer<typeof reportSchema>
 
@@ -135,8 +135,7 @@ async function reportFolders(fs: VideoEpisodeFs, cwd: string, root: FsTarget, li
 
 /**
  * Reports naming the wanted videos, by video identity. A report's path is resolved against the folder that owns its
- * `.muse` directory, which is the workspace of the Session that wrote it, so a relative or absolute path written from
- * any workspace names the same file.
+ * `.muse` directory. The parsed report's top-level path identifies the video.
  */
 async function reportsFor(fs: VideoEpisodeFs, cwd: string, root: FsTarget, wanted: ReadonlySet<FsTargetKey>,
   limits: VideoEpisodeFrameLimits, signal: AbortSignal): Promise<Map<FsTargetKey, Report[]>> {
@@ -162,7 +161,9 @@ async function reportsFor(fs: VideoEpisodeFs, cwd: string, root: FsTarget, wante
       const text = await fs.readText(entry.target, signal)
       try { parsed = JSON.parse(text) } catch (error) { if (error instanceof SyntaxError) continue; throw error }
       const report = reportSchema.safeParse(parsed)
-      if (report.success) result.set(video, [...result.get(video) ?? [], report.data])
+      if (!report.success) continue
+      const reportVideo = report.data.path === path ? video : (await fs.resolve(report.data.path, { cwd: owner, signal })).targetKey
+      if (wanted.has(reportVideo)) result.set(reportVideo, [...result.get(reportVideo) ?? [], report.data])
     }
   }
   return result

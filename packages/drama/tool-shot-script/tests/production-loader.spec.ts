@@ -702,21 +702,83 @@ it('recognizes numeric-string inventory and active flags without losing usable r
   expect(fresh.package_index).toContainEqual(expect.objectContaining({ storyboard_id: 10000 }))
 })
 
-it('keeps same-name cards separate until Muse chooses an exact existing target', async () => {
+it('keeps updating its own card and never touches a same-name copy made elsewhere', async () => {
   const f = await fixture(), initial = await f.preview()
   expect(await f.call({ method: 'apply', plan_path: initial.plan_path })).toMatchObject({ saved: 1 })
   const original = f.cards.get(10000)
   if (!original) throw new Error('Missing published fixture card')
   f.cards.set(10001, { ...structuredClone(original), id: 10001 })
+  const report = await f.preview()
+  expect(report.package_index).toEqual([expect.objectContaining({ name: 'EP01-P1', storyboard_id: 10000, target_candidates: [10000] })])
+  const warnings = await f.call({ method: 'read', plan_path: report.plan_path, section: 'warnings' })
+  const message: unknown = expect.stringContaining('ID 10001')
+  expect(warnings.rows).toContainEqual(expect.objectContaining({ code: 'card_name_taken', message }))
+  expect(await f.call({ method: 'apply', plan_path: report.plan_path })).toMatchObject({ saved: 1 })
+  expect(f.cards.size).toBe(2)
+  expect(f.cards.get(10001)).toEqual({ ...original, id: 10001 })
+})
+
+it('keeps two of its own same-name cards separate until Muse chooses an exact target', async () => {
+  const f = await fixture(), initial = await f.preview()
+  expect(await f.call({ method: 'apply', plan_path: initial.plan_path })).toMatchObject({ saved: 1 })
+  const original = f.cards.get(10000)
+  if (!original) throw new Error('Missing published fixture card')
+  f.cards.set(10001, { ...structuredClone(original), id: 10001 })
+  const folder = join(f.root, '.muse', 'production')
+  await writeFile(join(folder, 'earlier.json'), JSON.stringify({ script_id: 4908, episode: 1 }))
+  await writeFile(join(folder, 'earlier.receipts.json'), JSON.stringify({ 1: { storyboard_id: 10001, snapshot_sha256: 'earlier' } }))
   const report = await f.preview(), before = f.calls.length
+  expect(report.package_index).toEqual([expect.objectContaining({ name: 'EP01-P1', target_candidates: [10000, 10001] })])
   expect((await f.call({ method: 'apply', plan_path: report.plan_path })).results)
     .toContainEqual(expect.objectContaining({ status: 'target_ambiguous' }))
   expect(f.calls.slice(before).every(call => call.method === 'GET')).toBe(true)
-  const chosen = await f.call({ method: 'update', plan_path: report.plan_path,
-    targets: [{ index: 1, storyboard_id: 10000 }] })
+  const chosen = await f.call({ method: 'update', plan_path: report.plan_path, targets: [{ index: 1, storyboard_id: 10000 }] })
   expect(await f.call({ method: 'apply', plan_path: chosen.plan_path })).toMatchObject({ saved: 1 })
-  expect(f.cards.size).toBe(2)
   expect(f.cards.get(10001)).toEqual({ ...original, id: 10001 })
+})
+
+it('numbers new cards after the episode cards Muse did not save and leaves those cards unchanged', async () => {
+  const f = await fixture()
+  const others = [...[1, 2, 3].map(n => ({ id: 20000 + n, scriptId: 4908, episodeId: 102505, storyboardName: `EP01-P${n}`, sortOrder: n - 1 })),
+    { id: 20009, scriptId: 4908, episodeId: 102505, storyboardName: '片尾', sortOrder: 7 }]
+  for (const card of others) f.cards.set(card.id, structuredClone(card))
+  const report = await f.preview()
+  expect(report.package_index).toEqual([expect.objectContaining({ name: 'EP01-P4', storyboard_id: null, target_candidates: [] })])
+  expect(await f.call({ method: 'apply', plan_path: report.plan_path })).toMatchObject({ saved: 1 })
+  const created = [...f.cards.values()].filter(card => card.storyboardName === 'EP01-P4')
+  expect(created).toEqual([expect.objectContaining({ episodeId: 102505, sortOrder: 8 })])
+  for (const card of others) expect(f.cards.get(card.id)).toEqual(card)
+  const again = await f.preview()
+  expect(again.package_index).toEqual([expect.objectContaining({ name: 'EP01-P4', storyboard_id: created[0]?.id })])
+})
+
+it('takes an explicit prefix and first number and never overwrites the card already holding that name', async () => {
+  const f = await fixture()
+  const holder = { id: 20002, scriptId: 4908, episodeId: 102505, storyboardName: 'S01-P2', sortOrder: 0 }
+  f.cards.set(holder.id, structuredClone(holder))
+  const report = await f.preview({ name_prefix: 'S01', start_index: 2 })
+  expect(report.package_index).toEqual([expect.objectContaining({ name: 'S01-P2', storyboard_id: null, target_candidates: [] })])
+  const warnings = await f.call({ method: 'read', plan_path: report.plan_path, section: 'warnings' })
+  expect(warnings.rows).toContainEqual(expect.objectContaining({ code: 'card_name_taken' }))
+  expect((await f.call({ method: 'apply', plan_path: report.plan_path })).results)
+    .toEqual([expect.objectContaining({ status: 'current_card_changed', paid_requests: 0 })])
+  expect([...f.cards.values()]).toEqual([holder])
+  const updated = await f.call({ method: 'update', plan_path: report.plan_path })
+  expect(updated.package_index).toEqual([expect.objectContaining({ name: 'S01-P2' })])
+  await expect(f.preview({ name_prefix: 'has space' })).rejects.toThrow('name_prefix')
+  await expect(f.preview({ start_index: 0 })).rejects.toThrow()
+})
+
+it('applies a plan saved before numbering was recorded with its original names and order', async () => {
+  const f = await fixture(), report = await f.preview()
+  const saved = JSON.parse(await readFile(String(report.plan_path), 'utf8')) as ProductionPlan & Record<string, unknown>
+  const { fingerprint: _fingerprint, numbering: _numbering, ...rest } = saved
+  const body = { ...rest, packages: saved.packages.map(({ sort_order: _sortOrder, ...pack }) => pack) }
+  const fingerprint = stableSha256(body)
+  const legacyPath = join(f.root, '.muse', 'production', `${fingerprint}.json`)
+  await writeFile(legacyPath, JSON.stringify({ ...body, fingerprint }))
+  expect(await f.call({ method: 'apply', plan_path: legacyPath })).toMatchObject({ saved: 1 })
+  expect([...f.cards.values()]).toEqual([expect.objectContaining({ storyboardName: 'EP01-P1', sortOrder: 0 })])
 })
 
 it.each([{ offset: -1 }, { limit: 0 }, { limit: 101 }])('rejects an invalid pagination request %j', async (args) => {

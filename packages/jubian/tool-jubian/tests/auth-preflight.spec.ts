@@ -31,7 +31,8 @@ it.each([
 ])('reports HTTP %i without claiming every failure is an expired login', async (status, code) => {
   const transport = vi.fn<typeof fetch>(async () => new Response('private remote text', { status }))
   const client = new JubianClient({ credential: async () => 'fixture', fetch: transport })
-  await expect(catalogMethod(client, { method: 'auth' })).rejects.toMatchObject({ code, detail: `HTTP ${status}` })
+  const detail = status === 401 ? 'HTTP 401; Jubian rejected the saved credential (凭证无效，请在设置里更新)' : `HTTP ${status}`
+  await expect(catalogMethod(client, { method: 'auth' })).rejects.toMatchObject({ code, detail })
   expect(transport).toHaveBeenCalledTimes(1)
 })
 

@@ -30,6 +30,20 @@ interface FixtureModule {
 const fixtureUrl = new URL('../../../services/muse-accounts/desktop-test-fixture.mjs', import.meta.url)
 const expectedPath = join(REPO_ROOT, 'apps/web/tests/expected/muse-multi-computer/navigation.json')
 
+// The computer bubble floats beside DS Bot's own controls: it must not cover the page header or any visible control.
+async function bubbleOverlaps(page: Page): Promise<string[]> {
+  return await page.evaluate(() => {
+    const bubble = document.getElementById('muse-desktop-context')!.getBoundingClientRect()
+    const hit = (rect: DOMRect): boolean => rect.width > 0 && rect.height > 0
+      && rect.left < bubble.right && rect.right > bubble.left && rect.top < bubble.bottom && rect.bottom > bubble.top
+    const controls = [...document.querySelectorAll('header, [role="banner"], button, a, input, textarea, [role="button"], [contenteditable="true"]')]
+      .filter(element => element.id !== 'muse-desktop-context' && !element.closest('#muse-desktop-context, dialog:not([open])'))
+      .filter((element) => { const style = getComputedStyle(element); return style.visibility !== 'hidden' && style.display !== 'none' })
+    return controls.filter(element => hit(element.getBoundingClientRect()))
+      .map(element => `${element.tagName.toLowerCase()} ${(element.getAttribute('aria-label') ?? element.textContent ?? '').trim().slice(0, 30)}`)
+  })
+}
+
 // Navigation expectations stay beside this browser test; no agent turn is needed to select a computer.
 describe.skipIf(webSnapshotMode() === 'record')('Muse multi-computer Web access', () => {
   let browser: Browser
@@ -75,6 +89,8 @@ describe.skipIf(webSnapshotMode() === 'record')('Muse multi-computer Web access'
     await picker.locator('form button').click()
     expect((await (await submitted).allHeaders()).origin).toBe(account.base)
     expect((await answered).status()).toBe(303)
+    // Sign-in lands on the Bot team page; the computer list is one link away.
+    await picker.goto(account.base + '/computers')
     for (const page of [picker]) {
       const tripwire = watchConsole(page)
       tripwires.push(tripwire)
@@ -115,20 +131,21 @@ describe.skipIf(webSnapshotMode() === 'record')('Muse multi-computer Web access'
       await page.goto(account.base + prefix)
       await page.locator('[data-composer-input][contenteditable="true"]').first().waitFor({ timeout: 30_000 })
       expect(await page.getByRole('dialog', { name: '预览版说明' }).count()).toBe(0)
-      expect(await page.locator('#muse-desktop-context').textContent()).toBe('电脑：' + expected.computers[index]! + expected.switchLabel)
-      expect(await page.locator('#muse-desktop-context a').getAttribute('target')).toBe('_blank')
+      expect(await page.locator('#muse-desktop-context').textContent()).toBe(expected.computers[index]!)
+      expect(await page.locator('#muse-desktop-context').getAttribute('aria-label')).toBe(expected.switchLabel + '：' + expected.computers[index]!)
+      expect(await page.locator('#muse-desktop-context').getAttribute('target')).toBe('_blank')
       navigation.push(await page.locator('#muse-desktop-context').ariaSnapshot())
       await expect.poll(() => frames.some(frame => frame.includes('"type":"item"')), { timeout: 10_000 }).toBe(true)
       expect(requests.some(path => path.startsWith(prefix + 'plugins/'))).toBe(true)
       expect(requests.filter(path => !path.startsWith(prefix))).toEqual([])
       await page.locator('[data-composer-input]').first().fill(`这份草稿属于电脑 ${index + 1}`)
       const geometry = await page.evaluate(() => ({
-        bannerBottom: document.getElementById('muse-desktop-context')!.getBoundingClientRect().bottom,
         rootTop: document.getElementById('root')!.getBoundingClientRect().top,
         overflow: document.body.scrollHeight - innerHeight,
       }))
-      expect(geometry.rootTop).toBeGreaterThanOrEqual(geometry.bannerBottom)
+      expect(geometry.rootTop).toBe(0)
       expect(geometry.overflow).toBeLessThanOrEqual(1)
+      expect(await bubbleOverlaps(page)).toEqual([])
     }
     const firstSessions = profiles[0]!.ctx.sessions.list()
     const secondSessions = profiles[1]!.ctx.sessions.list()
@@ -144,6 +161,7 @@ describe.skipIf(webSnapshotMode() === 'record')('Muse multi-computer Web access'
     await tabs[1]!.screenshot({ path: join(shotDir, '07-chat-dark.png') })
     await tabs[1]!.setViewportSize({ width: 390, height: 844 })
     expect(await tabs[1]!.locator('#muse-desktop-context').evaluate(element => element.getBoundingClientRect().right <= innerWidth)).toBe(true)
+    expect(await bubbleOverlaps(tabs[1]!)).toEqual([])
     await tabs[1]!.screenshot({ path: join(shotDir, '08-chat-mobile.png') })
     await tabs[1]!.setViewportSize({ width: 1280, height: 850 })
     expect(errors).toEqual([])
@@ -152,7 +170,7 @@ describe.skipIf(webSnapshotMode() === 'record')('Muse multi-computer Web access'
 
   it('opens the switch list without clearing the existing tab and its draft', async () => {
     const popup = tabs[0]!.waitForEvent('popup')
-    await tabs[0]!.locator('#muse-desktop-context a').click()
+    await tabs[0]!.locator('#muse-desktop-context').click()
     const switchPage = await popup
     await switchPage.getByRole('heading', { name: '选择电脑' }).waitFor()
     expect(new URL(switchPage.url()).pathname).toBe('/computers')

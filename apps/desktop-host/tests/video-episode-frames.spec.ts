@@ -143,3 +143,27 @@ it('keeps a complete video_inspect report over a team record for the same episod
   expect(first).toMatchObject({ episode: 1, state: 'complete', frames: 2, recorded: 2 })
   expect(first?.evidence).toBeUndefined()
 })
+
+it('uses the path in the parsed report to decide which episode it describes', async () => {
+  const f = await fixture()
+  const source = join(f.root, 'source')
+  const reportFolder = join(f.root, '.muse', 'video-observations')
+  await mkdir(source)
+  await mkdir(reportFolder, { recursive: true })
+  const first = join(source, 'episode-1.mp4')
+  const second = join(source, 'episode-2.mp4')
+  await writeFile(first, 'first episode')
+  await writeFile(second, 'second episode')
+  const info = await f.ctx.fs.stat(await f.ctx.fs.resolve(first, { cwd: f.root, signal }), signal)
+  expect(info).toBeDefined()
+  await writeFile(join(reportFolder, 'outside-report.json'), JSON.stringify({
+    note: { path: first },
+    path: second,
+    source_version: info?.version,
+    scan_complete: true,
+    frames: [{ id: 'F00001', observation: { visible: '一扇门' } }],
+  }))
+
+  const result = await videoEpisodeFrames(f.ctx.fs, f.root, source, [1, 2], limits, signal)
+  expect(result.episodes.map(entry => entry.state)).toEqual(['not_viewed', 'stale'])
+})

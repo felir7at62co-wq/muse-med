@@ -47,6 +47,7 @@ test('apply registers listeners and effects in a fixed order', (t) => {
     'on subagent/end',
     'on session/event',
     'on subagent/start',
+    'on session/event',
     'on subagent/end',
     'on tools/result',
     'effect ds-bot: automatic retries',

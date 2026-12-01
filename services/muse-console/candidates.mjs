@@ -101,7 +101,7 @@ export function audienceOf(segments,{title,tags,category=null,platform,observedA
 
 /**
  * Build one day's candidate lists from what the sources answered. Pure: the same inputs give the same rows.
- * @param {{hits:object[]|null,books:object[]|null,library:object[],spend:Map<string,{fen:number,through:string|null}>|null,douyin:Map<string,{views:number|null,delta:number|null,date:string}>|null,previous:Map<string,object>,now:number,segments?:object|null}} input
+ * @param {{hits:object[]|null,books:object[]|null,library:object[],spend:Map<string,{fen:number,through:string|null}>|null,douyin:Map<string,{hashtagId:string,views:number|null,delta:number|null,date:string}>|null,previous:Map<string,object>,now:number,segments?:object|null}} input
  *   `hits` the 爆款选片 board's items (null when the station did not answer), `books` Fanqie board rows `{position,work}`,
  *   `library` script rows with their origin, `spend` a drama's total spend by `dramaKey` of its title (`spendMap`), `douyin` the daily curve's
  *   latest point by work id, `previous` the last list's rows by key (for 抖音日增 before the curve exists), `segments` the
@@ -123,13 +123,16 @@ export function buildCandidates({hits,books,library,spend,douyin,previous=new Ma
   if(!work?.id||!work.title)continue;
   const check=evaluation?.douyin??null,key='A:'+work.id,before=previous.get(key)?.data?.douyin;
   const curve=douyin?.get(work.id)??null;
-  // Without the curve, a day's growth is two readings apart only when the station read the topic again in between.
-  const delta=curve?num(curve.delta):before&&check?.checkedAt&&before.checkedAt&&before.checkedAt!==check.checkedAt&&num(check.viewCount)!==null&&num(before.views)!==null?check.viewCount-before.views:null;
+  const hashtagId=curve?.hashtagId??check?.hashtagId??null;
+  const comparable=!douyin&&before&&!before.curve&&check?.hashtagId&&before.hashtagId===check.hashtagId
+   &&check.checkedAt&&before.checkedAt&&before.checkedAt!==check.checkedAt&&num(check.viewCount)!==null&&num(before.views)!==null;
+  const delta=curve?num(curve.delta):comparable?check.viewCount-before.views:null;
   const ip=evaluation?.ip?.level??'none';
   dramas.push({line:'A',key,title:work.title,data:{workId:work.id,url:work.sourceUrl??null,board:work.board??null,tags:(work.tags??[]).slice(0,8),episodes:num(work.episodeCount),
    collection:num(evaluation?.collection?.value),completion:evaluation?.completion??null,sink:num(evaluation?.sink?.score),directions:(evaluation?.sink?.directions??[]).slice(0,4),
    qualified:!!evaluation?.qualified,unmet:(evaluation?.unmet??[]).slice(0,6),fanqieIp:ip,
-   douyin:check||curve?{state:check?.state??'pass',topic:check?.topicName??null,views:curve?num(curve.views):num(check?.viewCount),delta,checkedAt:check?.checkedAt??null,curve:!!curve,rising:!!curve?.rising}:null,
+   douyin:check||curve?{state:check?.state??'pass',hashtagId,topic:hashtagId===(check?.hashtagId??null)?check?.topicName??null:null,
+    views:curve?num(curve.views):num(check?.viewCount),delta,checkedAt:check?.checkedAt??null,curve:!!curve,rising:!!curve?.rising}:null,
    spend:spendOf(work.title),job:item.job?.state??null,base:base(work.id,work.title),
    ...audienceOf(segments,{title:work.title,tags:work.tags??[],platform:'红果',observedAt:work.observedAt??null,base:base(work.id,work.title)}),
    spend_split:null,spend_split_note:'消耗数据里没有',...formFields(work.tags??[]),marks:marksOf(evaluation?.marks)}});
@@ -199,6 +202,11 @@ export function saveCandidates(db,{day,rows,gaps,now}){
  });
 }
 
+// Keep the last task link so undoing a deletion restores the mark while that task is still the linked one.
+const candidatesWithTask=`SELECT candidates.*,tasks.id AS active_task FROM candidates
+ LEFT JOIN tasks ON tasks.id=candidates.task_id AND tasks.deleted_at IS NULL`;
+const takenOf=row=>row.active_task===null||row.taken_at===null?null:{by:row.taken_by,at:row.taken_at,task:row.active_task};
+
 /**
  * The newest list on or before a day.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
@@ -210,25 +218,37 @@ export function candidatesOf(db,{day,line}={}){
  const chosen=day?db.prepare('SELECT day,built_at,gaps_json FROM candidate_days WHERE day<=? ORDER BY day DESC LIMIT 1').get(day):db.prepare('SELECT day,built_at,gaps_json FROM candidate_days ORDER BY day DESC LIMIT 1').get();
  const lines=Object.fromEntries(Object.keys(LINES).filter(id=>!line||id===line).map(id=>[id,[]]));
  if(!chosen)return {day:null,builtAt:null,gaps:[],days,lines};
- for(const row of db.prepare('SELECT * FROM candidates WHERE day=? ORDER BY line,position').all(chosen.day)){
+ for(const row of db.prepare(candidatesWithTask+' WHERE day=? ORDER BY line,position').all(chosen.day)){
   if(!lines[row.line])continue;
-  lines[row.line].push({position:row.position,key:row.key,title:row.title,...JSON.parse(row.data_json),taken:row.taken_at?{by:row.taken_by,at:row.taken_at,task:row.task_id}:null});
+  lines[row.line].push({position:row.position,key:row.key,title:row.title,...JSON.parse(row.data_json),taken:takenOf(row)});
  }
  return {day:chosen.day,builtAt:chosen.built_at,gaps:JSON.parse(chosen.gaps_json),days,lines};
 }
 
 /**
- * Mark a candidate started: the task row made from it.
+ * Read a candidate that has no active task. Recheck when recording the start.
+ * @param {import('node:sqlite').DatabaseSync} db Console state database.
+ * @param {{day:string,key:string}} input The list's day and the candidate.
+ * @returns {{title:string,line:string,data:object}} The candidate. Throws 404 if missing or 409 if it already has a live task.
+ */
+export function candidateForStart(db,{day,key}){
+ const row=db.prepare(candidatesWithTask+' WHERE day=? AND key=?').get(day,key);
+ if(!row)throw Object.assign(Error('not_found'),{code:'not_found',status:404});
+ const taken=takenOf(row);
+ if(taken)throw Object.assign(Error('taken'),{code:'conflict',status:409,taken:{by:taken.by,task:taken.task}});
+ return {title:row.title,line:row.line,data:JSON.parse(row.data_json)};
+}
+
+/**
+ * Link a candidate to its newly created task, inside the transaction that creates the task.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
  * @param {{day:string,key:string,actor:string,task:number,now:number}} input The list's day, the candidate, who, the new task row.
- * @returns {{title:string,line:string,data:object}} The candidate; throws 404 `not_found`, 409 `taken` when someone started it already.
+ * @returns {{title:string,line:string,data:object}} The candidate. Throws as in candidateForStart.
  */
 export function takeCandidate(db,{day,key,actor,task,now}){
- const row=db.prepare('SELECT * FROM candidates WHERE day=? AND key=?').get(day,key);
- if(!row)throw Object.assign(Error('not_found'),{status:404});
- if(row.taken_at)throw Object.assign(Error('taken'),{status:409,taken:{by:row.taken_by,task:row.task_id}});
+ const candidate=candidateForStart(db,{day,key});
  db.prepare('UPDATE candidates SET taken_by=?,taken_at=?,task_id=? WHERE day=? AND key=?').run(actor,now,task,day,key);
- return {title:row.title,line:row.line,data:JSON.parse(row.data_json)};
+ return candidate;
 }
 
 /**
@@ -275,6 +295,7 @@ export function spendMap(records){
 export const CANDIDATE_VIEWER=Object.freeze({account:'console-candidates',name:'选题数据包',username:'',role:'member'});
 /** Rows read from each Fanqie board. */
 const PER_BOARD=40;
+const CLIP_READ_CONCURRENCY=6;
 
 /**
  * Read the sources and store today's lists. Each source that fails is a gap; the list is still written.
@@ -308,13 +329,30 @@ export async function collectCandidates({state,records,data,douyin=null,now,segm
  // The station's own daily curve when it has one (视频线 第 7 项); a reader passed in otherwise.
  const daily=station?.douyinLatest?await quiet('candidates_douyin_failed',async()=>{
   const answer=await station.douyinLatest(viewer);
-  return answer&&new Map(answer.items.map(item=>[item.workId,{views:item.viewCount,delta:item.gain,date:item.day,rising:!!item.rising}]));
+  return answer&&new Map(answer.items.map(item=>[item.workId,{hashtagId:item.hashtagId,views:item.viewCount,delta:item.gain,date:item.day,rising:!!item.rising}]));
  }):null;
  const curve=daily??(douyin?await quiet('candidates_douyin_failed',douyin):null);
  const last=state.prepare('SELECT day FROM candidate_days WHERE day<? ORDER BY day DESC LIMIT 1').get(day)?.day;
  const previous=new Map(last?state.prepare('SELECT key,data_json FROM candidates WHERE day=?').all(last).map(row=>[row.key,{data:JSON.parse(row.data_json)}]):[]);
  const built=buildCandidates({hits,books,library:libraryRows(state,{heat}),spend,douyin:curve,previous,now,segments});
  if(!station)built.gaps.unshift('station');
+ if(station?.douyinClips){
+  const dramas=built.rows.filter(row=>row.line==='A'&&typeof row.data.workId==='string');
+  let clipReadFailed=false;
+  for(let start=0;start<dramas.length;start+=CLIP_READ_CONCURRENCY){
+   await Promise.all(dramas.slice(start,start+CLIP_READ_CONCURRENCY).map(async row=>{
+    const result=await quiet('candidates_clips_failed',async()=>({
+     answer:await station.douyinClips(viewer,{id:row.data.workId,readings:1,comments:200}),
+    }));
+    if(result===null){clipReadFailed=true;return;}
+    const {answer}=result;
+    if(!answer?.clips.length)return;
+    row.data.clips={count:answer.clips.length,likes:answer.clips.reduce((sum,clip)=>sum+(Number.isFinite(clip.latest?.likes)?clip.latest.likes:0),0),comments:answer.comments.length,
+     audience:answer.audience?{text:answer.audience.text.slice(0,300),stale:!!answer.audience.stale}:null};
+   }));
+  }
+  if(clipReadFailed)built.gaps.push('douyin_clips');
+ }
  saveCandidates(state,{day,rows:built.rows,gaps:built.gaps,now});
  return {day,rows:built.rows.length,gaps:built.gaps};
 }

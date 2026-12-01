@@ -216,6 +216,8 @@ test('when the provided store cannot be reached, the call is refused and says no
   const { run, check, stop } = await start({ mode: 'enforce', store: 'service', service })
   t.after(stop)
   await assert.rejects(check('b', [2]), /读取放行记录失败：连不上管理台。这次没有提交，也没有放行/)
+  await assert.rejects(run({ action: 'grant', project: '.', episodes: '2' }, 'c'), /读取放行记录失败：连不上管理台。这次没有提交，也没有放行/)
+  service.list = async () => []
   await assert.rejects(run({ action: 'grant', project: '.', episodes: '2' }, 'c'), /写入放行记录失败：管理台没有及时回答/)
 })
 
@@ -350,6 +352,8 @@ test('a summary keeps to sixty dramas and detail comes in pages of twenty', asyn
   const listed = await run({ action: 'list' }, 'b')
   assert.equal(listed.dramas.length, 60)
   assert.equal(listed.dramas_total, 66)
+  assert.deepEqual(listed.dramas.slice(0, 3).map(row => row.drama), ['迷雾迷饺', '剧65', '剧64'])
+  assert.equal(listed.dramas.some(row => row.drama === '剧1'), false)
   assert.ok(JSON.stringify(listed).length < 12_000, `summary is ${JSON.stringify(listed).length} characters`)
   const first = await run({ action: 'list', project: '.' }, 'b')
   assert.deepEqual([first.in_force.length, first.totals.in_force, first.next_page, first.page_size], [20, 25, 2, 20])
@@ -357,4 +361,65 @@ test('a summary keeps to sixty dramas and detail comes in pages of twenty', asyn
   assert.deepEqual([second.in_force.length, second.next_page], [5, undefined])
   const all = await run({ action: 'list', detail: true }, 'b')
   assert.deepEqual([all.in_force.length, all.totals.in_force], [20, 65 * 1 + 25])
+})
+
+test('a grant that unrevoked grants already cover answers already and writes nothing, unless forced or partly new', async (t) => {
+  const { run, records, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  const first = await run({ action: 'grant', project: '.', episodes: '1-12' }, 'c')
+  const again = await run({ action: 'grant', project: '.', episodes: '3-5,9' }, 'a', TYPED)
+  assert.equal(again.state, 'already')
+  assert.deepEqual(again.covered_by.map(row => row.id), [first.granted.id])
+  assert.match(again.reason, /force: true/)
+  assert.equal(records().length, 1)
+  assert.equal((await run({ action: 'grant', project: '.', episodes: '10-13' }, 'c')).state, 'done')
+  assert.equal((await run({ action: 'grant', project: '.', episodes: 'all' }, 'c')).state, 'done')
+  assert.equal((await run({ action: 'grant', project: '.', episodes: '1-12', force: true }, 'c')).state, 'done')
+  await run({ action: 'revoke', id: first.granted.id }, 'c')
+  assert.equal((await run({ action: 'grant', project: '.', episodes: 'all' }, 'c')).state, 'already')
+  const shelf = await run({ action: 'grant', scope: 'publish', work_id: '7653082592249400382' }, 'c')
+  assert.equal(shelf.state, 'done')
+  assert.equal((await run({ action: 'grant', scope: 'publish', work_id: 'hongguo:7653082592249400382' }, 'c')).state, 'already')
+  assert.equal(records().filter(row => row.action === 'grant').length, 5)
+})
+
+test('detail includes the grant ids withdrawn on each page', async (t) => {
+  const { run, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  const grants = []
+  for (let index = 1; index <= 21; index += 1) {
+    const { granted } = await run({ action: 'grant', project: '.', episodes: String(index) }, 'c')
+    grants.push(granted.id)
+    await run({ action: 'revoke', id: granted.id }, 'c')
+  }
+  const first = await run({ action: 'list', project: '.' }, 'b')
+  const last = await run({ action: 'list', project: '.', page: first.next_page }, 'b')
+  assert.deepEqual(first.revoked_grants, grants.slice(0, 20))
+  assert.deepEqual(last.revoked.map(row => row.revokes), grants.slice(20))
+  assert.deepEqual(last.revoked_grants, grants.slice(20))
+  assert.equal(last.next_page, undefined)
+})
+
+test('a still-waiting transcription grant does not cover a request that starts sooner', async (t) => {
+  const { run, check, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  const request = { action: 'grant', project: '.', episodes: '1-3' }
+  const later = await run({ ...request, from: '2026-11-30T12:00+08:00' }, 'c')
+  assert.equal(later.state, 'done')
+  assert.equal((await run({ ...request, from: '2026-11-30T13:00+08:00' }, 'c')).state, 'already')
+  assert.equal((await check('b', [2])).go, false)
+  assert.equal((await run(request, 'c')).state, 'done')
+  assert.equal((await check('b', [2])).go, true)
+})
+
+test('a still-waiting publish grant does not cover an earlier release', async (t) => {
+  const { run, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  const request = { action: 'grant', scope: 'publish', work_id: '7653082592249400382' }
+  assert.equal((await run({ ...request, from: '2026-11-30T13:00+08:00' }, 'c')).state, 'done')
+  const early = await run({ ...request, from: '2026-11-30T11:00+08:00' }, 'c')
+  assert.equal(early.state, 'done')
+  const duplicate = await run({ ...request, from: '2026-11-30T12:00+08:00' }, 'c')
+  assert.equal(duplicate.state, 'already')
+  assert.deepEqual(duplicate.covered_by.map(grant => grant.id), [early.granted.id])
 })

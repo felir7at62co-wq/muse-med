@@ -361,6 +361,20 @@ test('stop-chat ends a Bot own-chat turn, and answers false when nothing runs', 
   await stop()
 })
 
+test('send preserves a phone retry ID and gives independent sends their own IDs', async t => {
+  const { call, sent, stop } = start()
+  t.after(stop)
+  const { chief } = await team(call)
+  const before = sent.length
+  const payload = { sessionId: chief, text: 'look' }
+  for (const requestId of ['phone-send-1', 'phone-send-1', 'phone-send-2', undefined, undefined]) {
+    assert.equal((await call('send', { ...payload, requestId })).value, true)
+  }
+  const ids = sent.slice(before).map(entry => entry.prompt.requestId)
+  assert.deepEqual(ids.slice(0, 3), ['phone-send-1', 'phone-send-1', 'phone-send-2'])
+  assert.equal(new Set(ids).size, 4)
+})
+
 test('a phone stages photos one by one, then send puts them in one message with the text', async () => {
   const { call, sent, stop } = start()
   const { chief } = await team(call)

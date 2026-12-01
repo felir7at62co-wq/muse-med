@@ -53,9 +53,10 @@ test('an invalid request names a fixed reason the caller can act on, never the p
  assert.equal(modelFailure(429,JSON.stringify({error:{message:'Content Exists Risk'}})).error.reason,undefined);
 });
 
-test('the server-side refusal detail keeps the provider code, type and at most 120 message characters',async()=>{
- assert.deepEqual(upstreamRefusalDetail(JSON.stringify({error:{code:'invalid_parameter_error',type:'invalid_request_error',message:'The content field\n is   required. '+'x'.repeat(200)}})),
-  {code:'invalid_parameter_error',type:'invalid_request_error',message:('The content field is required. '+'x'.repeat(200)).slice(0,120)});
+test('the server-side refusal detail keeps fields intact for the redactor',async()=>{
+ const message='The content field\n is   required. '+'x'.repeat(200);
+ assert.deepEqual(upstreamRefusalDetail(JSON.stringify({error:{code:'invalid_parameter_error',type:'invalid_request_error',message}})),
+  {code:'invalid_parameter_error',type:'invalid_request_error',message});
  assert.deepEqual(upstreamRefusalDetail(JSON.stringify({error:{code:503,message:'No available channel'}})),{code:'503',type:null,message:'No available channel'});
  assert.deepEqual(upstreamRefusalDetail('<html> bad gateway </html>'),{code:null,type:null,message:'<html> bad gateway </html>'});
  assert.deepEqual(upstreamRefusalDetail(''),{code:null,type:null,message:null});

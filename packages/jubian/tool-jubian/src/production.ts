@@ -69,6 +69,8 @@ export interface ProductionCardInput {
   episode: number
   name: string
   index: number
+  /** Position among the episode's cards, written when the card is created. */
+  sort_order: number
   prompt: string
   model: Row
   storyboard_id: number | null
@@ -111,6 +113,7 @@ function matchesAudioReferences(expected: Row[], materials: Row[]): boolean {
 
 /** Save one production package and preserve existing audio without calling any paid generation method.
  * Missing storyboard audio display metadata requires exact corroboration from one saved model audio row.
+ * Readback confirms the requested card name and its planned order for a new card or its original order for an edit.
  * @param client - Authenticated transport.
  * @param ledger - Existing account-local storyboard ledger.
  * @param input - Frozen package and original expected card version.
@@ -122,6 +125,10 @@ export async function publishProductionCard(client: JubianClient, ledger: Jubian
   let id = input.storyboard_id
   let prompt = input.prompt
   let oldAudio: Row[] = []
+  let expectedSortOrder = String(input.sort_order)
+  const matchesTarget = (card: ReturnType<typeof readStoryboard>) => card.script_id === input.script_id
+    && card.snapshot.episodeId === input.episode_id && card.name === input.name
+    && String(card.snapshot.sortOrder) === expectedSortOrder
   const run = (args: Parameters<typeof storyboardMethod>[2]) => {
     signal.throwIfAborted()
     return storyboardMethod(client, ledger, args)
@@ -134,7 +141,7 @@ export async function publishProductionCard(client: JubianClient, ledger: Jubian
       next: '预览后出现了同集同名卡；update回读实际原卡，不重复创建。' }
     const result = await run({ method: 'create', idempotency_key: `${input.key}-create`, body: {
       scriptId: input.script_id, episodeId: input.episode_id, episodeCount: input.episode,
-      scriptName: input.script_name, storyboardName: input.name, sortOrder: input.index - 1,
+      scriptName: input.script_name, storyboardName: input.name, sortOrder: input.sort_order,
       isGenerate: 0, modelConfig: JSON.stringify(input.model),
     } })
     const data = result.data
@@ -152,6 +159,7 @@ export async function publishProductionCard(client: JubianClient, ledger: Jubian
     const current = await productionCard(client, id)
     if (input.expected_snapshot_sha256 !== current.sha256) return { status: 'current_card_changed', storyboard_id: id,
       paid_requests: 0, current: current.card, next: '原卡在预览后发生变化；保留用户和协作者当前版本，重新预览差异后再修改。' }
+    expectedSortOrder = String(current.card.snapshot.sortOrder)
     oldAudio = storyboardMaterials(current.card.snapshot).materials.filter(item => item.materialType === 'audio')
     if (oldAudio.length) prompt += '\n声音参考：' + oldAudio.map(item => `@[${String(item.fileName ?? item.materialName)}](${String(item.materialKey)})`).join('、')
     const preview = await run({ method: 'edit_preview', script_id: input.script_id, project_dir: input.project_dir,
@@ -163,9 +171,10 @@ export async function publishProductionCard(client: JubianClient, ledger: Jubian
     if (!['applied', 'needs_reselect', 'replayed'].includes(String(applied.status))) return { ...applied, storyboard_id: id }
   }
   const saved = await productionCard(client, id)
-  if (saved.card.script_id !== input.script_id || saved.card.snapshot.episodeId !== input.episode_id
-    || saved.card.model_config.prompt !== prompt || !matchesAudioReferences(oldAudio, storyboardMaterials(saved.card.snapshot).materials)) {
-    return { status: 'readback_mismatch', storyboard_id: id, paid_requests: 0, verified_readback: saved.card }
+  if (!matchesTarget(saved.card) || saved.card.model_config.prompt !== prompt
+    || !matchesAudioReferences(oldAudio, storyboardMaterials(saved.card.snapshot).materials)) {
+    return { status: 'readback_mismatch', storyboard_id: id, paid_requests: 0, verified_readback: saved.card,
+      next: '回读的项目、分集、卡名、排序、提示词或原音频有差异；先核对这张卡，再绑定素材。' }
   }
   const selection = await run({ method: 'select_assets', storyboard_id: id, selections: input.images,
     idempotency_key: `${input.key}-images` })
@@ -197,11 +206,12 @@ export async function publishProductionCard(client: JubianClient, ledger: Jubian
     .map((row, index) => corroborateAudioMetadata(row, expectedAudio[index], modelMaterials))
   const images = materials.filter(item => item.materialType === 'image')
   const imageIdentity = images.map(item => [Number(item.materialAssetId), String(item.materialKey)])
-  if (config.prompt !== prompt || modelFields.some(field => String(config[field]) !== String(input.model[field]))
+  if (!matchesTarget(after.card) || config.prompt !== prompt
+    || modelFields.some(field => String(config[field]) !== String(input.model[field]))
     || !matchesAudioReferences(expectedAudio, audio) || !matchesAudioReferences(expectedAudio, modelMaterials)
     || JSON.stringify(imageIdentity) !== JSON.stringify(input.images.map(item => [item.asset_id, item.material_key]))) {
     return { status: 'readback_mismatch', storyboard_id: id, paid_requests: 0, verified_readback: after.card,
-      next: '最终原卡与本次模型、提示词、图片或音频绑定不一致；保留原回执核对。' }
+      next: '最终回读的卡片身份、排序、模型、提示词或素材绑定有差异；保留原回执核对。' }
   }
   const bound = new Set(measured.filter(voice => expectedAudio.some(row => row.materialKey === `voice_${voice.asset_id}`
     && row.materialUrl === voice.url && Number(row.audioDuration) === voice.duration_seconds)).map(voice => voice.asset_id))

@@ -98,7 +98,7 @@ test('review evidence and catalog keep the complete authored input inside the bu
 })
 
 test('catalog summaries take priority over the full text of earlier Skills', () => {
-  const config = Config({ inputMaxChars: 4000 })
+  const config = Config({ inputMaxChars: 4234 })
   const job = { source: { sessionId: 's', turn: 1 }, lines: ['User: Keep the correction.'] }
   const first = { name: 'first-workflow', description: 'Use this workflow.', content: 'Keep evidence. '.repeat(54), owned: true }
   const second = { name: 'other-workflow', description: 'Other coverage. '.repeat(20), owned: false }

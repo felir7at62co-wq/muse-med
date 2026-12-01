@@ -129,3 +129,11 @@ test('a refusal of the forwarded body for its size reports how many bytes were f
  const error=JSON.parse(sent).error;
  assert.equal(error.code,'payload_too_large');assert.ok(error.request_bytes>=Buffer.byteLength(JSON.stringify(body)));
 });
+
+test('a refusal the owner\'s model chain moves on from comes back unwritten, for the next model to answer',async t=>{
+ stubUpstream(t,403,JSON.stringify({error:{code:'insufficient_user_quota',message:'用户额度不足'}}));
+ const {movesOn}=await import('./model-fallback.mjs');
+ const res=stubResponse();let wrote=false;res.writeHead=()=>{wrote=true;};res.end=()=>{wrote=true;};
+ const result=await forwardModel({config:settings,body:JSON.parse(replyBody),res,signal:new AbortController().signal,moveOn:movesOn});
+ assert.equal(result.movedOn,true);assert.equal(result.code,'insufficient_quota');assert.equal(result.status,403);assert.equal(wrote,false);
+});

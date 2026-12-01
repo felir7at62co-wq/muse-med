@@ -30,6 +30,7 @@ export function providerError(raw: unknown, status: number | undefined, headers?
   const refusal = providerRefusal(raw, status)
   let code: BuiltinLlmFailureCode
   if (status === 401 || status === 403 || ['authentication_error', 'permission_error'].includes(type)) code = 'AUTH'
+  else if (refusal?.code === 'CONTENT_FILTER') ({ code, message } = refusal)
   else if (isQuotaExceededError(detail) || status === 402) code = 'QUOTA'
   else if (status === 429 || type === 'rate_limit_error') code = 'RATE_LIMIT'
   else if (isContextWindowExceededError(detail)) code = 'CONTEXT_WINDOW_EXCEEDED'

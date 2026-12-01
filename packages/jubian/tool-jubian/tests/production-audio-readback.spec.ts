@@ -23,7 +23,7 @@ async function fixture(missing: 'omitted' | 'null') {
     modelGenerationTypeId: 2, videoStandardId: 3, genType: 3, ratio: '16:9', resolution: '480p', duration: 5, genNum: 1,
     materialList: [] }
   const input: ProductionCardInput = { project_dir: root, script_id: 4908, episode_id: 102505,
-    script_name: '声线回读', episode: 1, name: 'EP01-P1', index: 1, prompt: model.prompt, model,
+    script_name: '声线回读', episode: 1, name: 'EP01-P1', index: 1, sort_order: 0, prompt: model.prompt, model,
     storyboard_id: null, expected_snapshot_sha256: null, images: [], voices: [voice], key: 'original', page_size: 100, page_limit: 5 }
   const state = { card: {} as Row, audioReads: 0, finalRead: (card: Row) => card }
   const writes: { method: string; path: string; body: Row }[] = []

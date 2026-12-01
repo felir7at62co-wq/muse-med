@@ -20,6 +20,7 @@ import {exportGenerations} from './generations.mjs';
 import {handIn,lineageReader} from './scripts.mjs';
 import {systemGuess,tagsOf,tagLog} from './script-origins.mjs';
 import {answers} from './answers.mjs';
+import {candidatesOf,saveCandidates} from './candidates.mjs';
 import {createConsole,STATE_SCHEMAS,contextOf} from './server.mjs';
 import {openState,formSecret} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
@@ -41,7 +42,7 @@ const entry=overrides=>({id:'a'.repeat(32),ownerId:'u3',username:'员工',title:
  attachments:[{name:'a.png',type:'image/png',size:10}],history:[{at:'2026-11-28T01:00:00.000Z',by:'员工',status:'new',reply:''}],...overrides});
 
 // A gateway stub that records what Muse sent it.
-function inboxStub(){
+function inboxStub({scoped=false}={}){
  const calls=[];
  let record=entry();
  const server=createServer(async(req,res)=>{
@@ -50,8 +51,13 @@ function inboxStub(){
   const url=new URL(req.url,'http://gateway.invalid');
   calls.push({method:req.method,path:url.pathname,query:url.search,headers:req.headers,body:chunks.length?JSON.parse(Buffer.concat(chunks)):null});
   const send=value=>{res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(value));};
-  if(req.method==='GET'&&url.pathname==='/api/muse.feedback')return send({total:1,items:[record]});
-  if(req.method==='GET'&&url.pathname.startsWith('/api/muse.feedback/'))return send(record);
+  const actor=tokens[req.headers.cookie?.split('=')[1]];
+  const visible=!scoped||actor==='u0'||actor==='u1'||actor===record.ownerId;
+  if(req.method==='GET'&&url.pathname==='/api/muse.feedback')return send(visible?{total:1,items:[record]}:{total:0,items:[]});
+  if(req.method==='GET'&&url.pathname.startsWith('/api/muse.feedback/')){
+   if(visible&&url.pathname==='/api/muse.feedback/'+record.id)return send(record);
+   res.writeHead(404,{'content-type':'application/json'});res.end('{}');return;
+  }
   if(req.method==='PATCH'){
    const body=JSON.parse(Buffer.concat(chunks));
    if(body.revision!==record.revision){res.writeHead(409,{'content-type':'application/json'});res.end(JSON.stringify({error:'意见已变化'}));return;}
@@ -738,6 +744,31 @@ test('a candidate is started into a task row once, by whoever may add rows, and 
  } finally{fixture.close();}
 });
 
+test('a candidate can be started again after its task is undone',async()=>{
+ const fixture=await readFixture();
+ try{
+  const db=fixture.state(),lead=fixture.contextOfViewer('u2'),day='2026-11-30',key='A:42';
+  saveCandidates(db,{day,now:lead.now,gaps:[],rows:[{line:'A',key,title:'新剧',data:{episodes:80}}]});
+  const list=abilitiesFor({manage:false,readsScripts:true,role:'lead',sources:{}});
+  const start=list.get('tasks.candidates.start'),undo=list.get('tasks.undo');
+  const args={day,key},candidate=()=>candidatesOf(db,{day}).lines.A[0];
+  const first=await start.commit(lead,await start.plan(lead,args));
+  assert.equal(candidate().taken?.task,first.id);
+
+  const reversed=await undo.commit(lead,await undo.plan(lead,{batches:[first.batch]}));
+  assert.equal(candidate().taken,null);
+  await undo.commit(lead,await undo.plan(lead,{batches:[reversed.batch]}));
+  assert.equal(candidate().taken?.task,first.id);
+
+  await undo.commit(lead,await undo.plan(lead,{batches:[first.batch]}));
+  const second=await start.commit(lead,await start.plan(lead,args));
+  assert.notEqual(second.id,first.id);
+  assert.equal(candidate().taken?.task,second.id);
+  const live=db.prepare('SELECT id FROM tasks WHERE title=? AND deleted_at IS NULL').all('新剧');
+  assert.deepEqual(live.map(row=>row.id),[second.id]);
+ }finally{fixture.close();}
+});
+
 test('the table answers through the console context, not through a second permission rule',async()=>{
  const stub=inboxStub();await gatewayOf(stub);
  const app=await serve(stub);
@@ -763,4 +794,51 @@ test('assets.characters reads the reference library only when it is connected, a
  assert.deepEqual(asked,[['urban',{from:0,limit:24}]]);
  assert.equal(answer.items[0].image,'https://muse.tos-cn-beijing.volces.com/assets/reference/characters/stylized/urban/urban/a1/a1.png');
  assert.equal(answer.total,1);
+});
+
+test('feedback.list and feedback.get name the writer and each handling step for Muse, with mobile numbers masked',async()=>{
+ const fixture=await readFixture();
+ try{
+  const ctx=fixture.contextOfViewer('u2'),list=abilitiesFor({manage:false,readsScripts:false,role:'lead',sources:{}});
+  const item={id:'a'.repeat(32),ownerId:'u3',username:'13812345678',history:[{at:'t',by:'13812345678',status:'new'}]};
+  const read={...ctx,feedback:{list:async()=>({total:1,items:[item]}),get:async()=>item}};
+  const listed=await list.get('feedback.list').run(read,{});
+  assert.equal(listed.total,1);assert.equal(listed.items[0].who.name,'丙');assert.equal(listed.items[0].username,'138****5678');
+  const one=await list.get('feedback.get').run(read,{id:item.id});
+  assert.deepEqual([one.who.name,one.history[0].by,one.history[0].byName],['丙','138****5678','138****5678']);
+  assert.ok(!JSON.stringify([listed,one]).includes('12345678'));
+ }finally{fixture.close();}
+});
+
+test('feedback JSON keeps the names and masked identity fields after handle and archive',async()=>{
+ const stub=inboxStub({scoped:true});await gatewayOf(stub);
+ const app=await serve(stub);
+ try{
+  const item=entry({username:'acct+86 138-1234-5678',history:[{at:'2026-11-28T01:00:00.000Z',by:'acct+86 138-1234-5678',status:'new'},
+   {at:'2026-11-28T01:30:00.000Z',by:'139-2345-6789',status:'reviewing'}]});
+  stub.set(item);
+  const get='muse/abilities/feedback.get?id='+item.id,list='muse/abilities/feedback.list';
+  assert.equal((await app.call('tok-lead',list)).value.result.total,0);
+  assert.equal((await app.call('tok-lead',get)).status,404);
+  const own=(await app.call('tok-c',get)).value.result;
+  const shown=answer=>{
+   assert.equal(answer.who?.name,'员工');
+   assert.equal(answer.username,'acct+86 138****5678');
+   assert.equal(answer.history[0].byName,'员工');
+   assert.equal(answer.history[1].byName,'139****6789');
+   assert.ok(!JSON.stringify(answer).includes('1234-5678'));
+   assert.ok(!JSON.stringify(answer).includes('2345-6789'));
+  };
+  const post=(operation,body)=>app.call('tok-own','muse/'+operation,{method:'POST',body});
+  const handle=await post('prepare',{ability:'feedback.handle',id:item.id,status:'resolved',reply:'已处理'});
+  const handled=await post('commit',{token:handle.value.token});
+  assert.equal(handled.status,200);
+  shown(handled.value.result.item);
+  const archive=await post('prepare',{ability:'feedback.archive',id:item.id,archived:true,revision:handled.value.result.item.revision});
+  const archived=await post('commit',{token:archive.value.token});
+  assert.equal(archived.status,200);
+  shown(archived.value.result.item);
+  shown(own);
+  shown((await app.call('tok-own',list)).value.result.items[0]);
+ }finally{await app.close();stub.server.close();}
 });

@@ -2,15 +2,29 @@
 // Shift+Enter starts a new line; files come from the clip button, a paste or a drop, at most three of 2 MB each. The form
 // is sent as the same URL-encoded post the page makes without this script, with each file in base64, and the console
 // masks secrets before the entry reaches the gateway. A sent entry clears the box and the list is read again at once.
-// The list and the detail scroll on their own (pages/sources.mjs); the selected entry is kept in sight in the list.
+// The list and the detail scroll on their own (pages/sources.mjs); opening an entry leaves the list where it was.
 (()=>{
  'use strict';
- // The selected entry stays in sight inside its own scrolling list; on a narrow screen an opened entry shows its detail.
- const current=document.querySelector('.fi[aria-current=true]');
- if(current){
-  current.scrollIntoView({block:'nearest'});
-  if(new URLSearchParams(location.search).has('id')&&window.matchMedia('(max-width:900px)').matches)document.querySelector('.fd')?.scrollIntoView({block:'start'});
+ // Opening an entry, or saving its status, loads the page again. The list comes back exactly where it was instead of
+ // starting at the top and pulling the selected entry to its edge (owner 2026-12-01: the list jumped away). The position
+ // is kept for this tab only, for one minute, and used by the next load of this page. A first visit, or a link from
+ // elsewhere, keeps the selected entry in sight instead. On a narrow screen an opened entry shows its detail.
+ const list=document.querySelector('.fbl'),current=document.querySelector('.fi[aria-current=true]'),KEY='muse-feedback-list';
+ let kept=null;
+ try{kept=JSON.parse(sessionStorage.getItem(KEY)??'null');sessionStorage.removeItem(KEY);}catch{kept=null;/* no storage: the selected entry is kept in sight */}
+ const keep=(keys=false)=>{try{sessionStorage.setItem(KEY,JSON.stringify({path:location.pathname,top:list.scrollTop,keys,at:Date.now()}));}catch{/* no storage: the next load keeps the selected entry in sight */}};
+ if(list){
+  // A click on an entry in this tab, or Enter on a focused one (a link's Enter is a click with no pointer, detail 0);
+  // after Enter the entry gets the focus back, so the arrow and Tab keys go on from it.
+  list.addEventListener('click',event=>{if(event.target.closest('a.fi')&&event.button===0&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey)keep(event.detail===0);});
+  // The status form posts and comes back to the same entry; the input box sends without leaving the page.
+  document.addEventListener('submit',event=>{if(!event.target.matches('form[data-composer]'))keep();},true);
  }
+ if(list&&kept&&kept.path===location.pathname&&Date.now()-kept.at<60_000&&Number.isFinite(kept.top)){
+  list.scrollTop=kept.top;
+  if(kept.keys)current?.focus({preventScroll:true});
+ }else current?.scrollIntoView({block:'nearest'});
+ if(current&&new URLSearchParams(location.search).has('id')&&window.matchMedia('(max-width:900px)').matches)document.querySelector('.fd')?.scrollIntoView({block:'start'});
  const form=document.querySelector('form[data-composer]');
  if(!form||!window.fetch||!window.FileReader)return;
  const text=form.querySelector('textarea[name=text]'),picker=form.querySelector('input[type=file]'),chips=form.querySelector('.cmpf');

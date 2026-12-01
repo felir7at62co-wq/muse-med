@@ -1010,7 +1010,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-compaction-basic`
 
 - `inject`: `llm` · `tokenMeter` · `sessions`
-- `source`: [`packages/compaction/compaction-basic/src/types.ts:74`](../packages/compaction/compaction-basic/src/types.ts)
+- `source`: [`packages/compaction/compaction-basic/src/types.ts:73`](../packages/compaction/compaction-basic/src/types.ts)
 
 ```ts config-catalog
 /** Basic compaction configuration with an optional exact-target policy table. */
@@ -1039,9 +1039,8 @@ export interface CompactionPolicyConfig {
    * Optional positive best-effort bound. When a working-budget recovery misses
    * `workingTokenLimit` and the request is at or above the lower of this bound
    * and the calibrated safe input budget, recovery summarizes the largest
-   * feasible older range once even when that cannot reach the target. It also
-   * caps summary input at this bound minus the summary output cap and tool
-   * declarations. It never stops a turn; only the safe input budget does.
+   * feasible older range once even when that cannot reach the target. It never
+   * stops a turn; only the safe input budget does.
    */
   continueCeilingTokens?: number
   /**
@@ -4511,11 +4510,11 @@ export interface Config {
   customSkillDirs?: string[]
   /** Whether host-local skill roots are watched for catalog changes. */
   watch?: boolean
-  /** Whether Chokidar uses polling instead of native filesystem events; polling always watches through Chokidar. */
+  /** Use Chokidar polling. When omitted, polling is enabled for `auto` on macOS. */
   watchUsePolling?: boolean
   /**
-   * How an existing root is watched: `chokidar` opens one handle per root and per direct entry, `recursive` opens one
-   * native recursive handle per root, and `auto` (default) picks `recursive` on macOS and `chokidar` elsewhere.
+   * How an existing root is watched: `auto` (default) and `chokidar` use Chokidar. `recursive` requests one native
+   * recursive handle per root.
    */
   watchStrategy?: WatchStrategy
   /** Milliseconds a changed skill entry must remain stable before it is observed. */

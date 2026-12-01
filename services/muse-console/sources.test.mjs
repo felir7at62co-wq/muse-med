@@ -148,6 +148,19 @@ test('the Douyin accounts and the 绿泡泡 collector are read and changed with 
  await assert.rejects(source.lvpaopaoCommand(V('v'),'reboot',site),{code:'invalid'});
 });
 
+test('a drama\'s Douyin clips are read for any member; a station that does not collect them answers null',async()=>{
+ let on=true;
+ const {fetch,calls}=fake(({url})=>url.pathname==='/api/works/hongguo%3A1/douyin-clips'?(on?json({workId:'hongguo:1',collectedAt:null,nextDueAt:null,note:null,
+  clips:[{clipId:'1',title:'她撕了婚书',latest:{likes:5}},{title:'no id'},'x'],comments:[{text:'爽'},{likes:3}],audience:'bad'}):json({error:'x'},503)):json({error:'x'},404));
+ const source=createDataSource({origin:'http://s',cookieName:'c',fetch});
+ const answer=await source.douyinClips(V('v'),{id:'hongguo:1'});
+ assert.equal(calls[0].url.search,'?readings=8&comments=30');
+ assert.deepEqual([answer.clips.map(clip=>clip.clipId),answer.comments.map(comment=>comment.text),answer.audience],[['1'],['爽'],null],'malformed clips, comments and note are dropped');
+ assert.equal(await source.douyinClips(V('v'),{id:'hongguo:2'}),null,'no such work');
+ on=false;assert.equal(await createDataSource({origin:'http://s',cookieName:'c',fetch}).douyinClips(V('v'),{id:'hongguo:1'}),null,'collection is off');
+ for(const query of [{id:'a b'},{id:'x',readings:0},{id:'x',comments:201}])await assert.rejects(source.douyinClips(V('v'),query),{code:'invalid'});
+});
+
 test('a refused viewer loses cached access; missing period becomes an empty view',async()=>{
  const flip={refuse:false};
  const {fetch,calls}=fake(({url})=>flip.refuse?json({},401):url.pathname==='/api/boards'?json({boards:['b'],defaultBoard:'b'}):json({items:[]}));

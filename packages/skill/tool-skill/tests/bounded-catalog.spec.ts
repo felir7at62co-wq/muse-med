@@ -252,6 +252,23 @@ describe('conditional bounded catalog ownership', () => {
     expect(JSON.stringify(original.value)).not.toContain('only-other')
   })
 
+  it('retries first discovery before admitting the bounded directory tool', async () => {
+    const f = await fixture({ catalogSourceLimits: { 'muse-market': 2 }, initialCatalogRetryDelayMs: 1 })
+    f.add('first'); f.add('second'); f.add('third')
+    let discoveries = 0
+    f.ctx.skills.registerProvider(() => ({
+      name: 'settling',
+      async list() { return { candidates: [], complete: ++discoveries > 1 } },
+      async get() { return undefined },
+    }))
+
+    await run(f.agent)
+
+    expect(f.adapter.requests).toHaveLength(1)
+    expect(f.adapter.requests[0]?.tools?.map(tool => tool.name)).toContain('skill_catalog')
+    expect(catalog(f.agent).bounded).toBe(true)
+  })
+
   it('fails before the first model request on partial discovery and retains the previous bounded catalog later', async () => {
     const f = await fixture(); f.add('first'); f.add('second'); f.add('third')
     let complete = false, control!: SkillProviderControl

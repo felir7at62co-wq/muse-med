@@ -130,7 +130,10 @@ export class ApiSessionAgentController {
    * @param residency - idle Agent eviction policy.
    */
   constructor(private readonly ctx: Context, residency: AgentResidencyPolicy) {
-    this.residency = new AgentResidency(ctx, residency, sessionId => this.claims.has(sessionId))
+    this.residency = new AgentResidency(ctx, residency, (sessionId) => {
+      const agent = ctx.agents.get(sessionId)
+      return this.claims.has(sessionId) || (agent !== undefined && this.imageAdmissionChains.has(agent))
+    })
   }
 
   /**
@@ -257,14 +260,17 @@ export class ApiSessionAgentController {
   }
 
   /**
-   * Serialize image admission and model selection for one Agent.
+   * Serialize image admission and model selection and keep the Agent resident until the queue drains.
    * @param agent - live Agent that owns the serialization chain.
    * @param operation - asynchronous operation admitted after prior work settles.
    * @returns the operation result or rejection.
    */
   serializeImageAdmission<Value>(agent: Agent, operation: () => Promise<Value>): Promise<Value> {
     const result = (this.imageAdmissionChains.get(agent) ?? Promise.resolve()).then(operation)
-    this.imageAdmissionChains.set(agent, result.then(() => undefined, () => undefined))
+    const pending = result.then(() => undefined, () => undefined).finally(() => {
+      if (this.imageAdmissionChains.get(agent) === pending) this.imageAdmissionChains.delete(agent)
+    })
+    this.imageAdmissionChains.set(agent, pending)
     return result
   }
 

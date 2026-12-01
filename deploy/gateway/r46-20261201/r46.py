@@ -8,7 +8,7 @@ Root, on the server, except `local-trial`. Modes:
                  environment files; makes two probe accounts there
   stage-check    probe staging: r44/r45's checks, plus /register refused (GET and POST, no account made) and the start line
   stage-stop     stop staging and delete its state folder
-  activate       write the r46 drop-in, daemon-reload, restart once, health GET /login 200 from r46; on failure back to r45
+  activate       install the r46 drop-in, restart and check GET /login 200 and GET /register 403; on failure return to r45
   after          read-only: same process, restarts, journal errors, nginx status counts since activation
   undo [--dry-run]  remove the r46 drop-in and restart once onto r45 (registration open again)
   local-trial <muse-accounts dir> <node>   any machine: run that gateway on a free port in a temporary folder and probe it
@@ -33,6 +33,13 @@ CONSOLE = '/console'
 PORT, HOST, ORIGIN = 19389, 'muse.aigc-pipeline.cn', 'https://muse.aigc-pipeline.cn'
 SUNIT, SPORT, S = 'muse-r46-staging.service', 19400, Path('/var/lib/muse/staging-r46')
 STAGE_RECORD, STATE = OPS / 'stage-check.json', OPS / 'activation.json'
+STAGE_CHECKS = (
+    'login-page', 'login-look', 'sign-in-admin', 'sign-in-member', 'account-page',
+    'admin-redirect', 'admin-redirect-head', 'feedback-redirect', 'member-admin-refused',
+    'member-feedback-page', 'admin-usage-not-redirected', 'signed-out-admin-to-login',
+    'register-page-refused', 'register-form-refused', 'account-list-unchanged', 'start-log',
+    'no-crash-lines', 'live-untouched',
+)
 
 
 def show(prop, unit=UNIT): return subprocess.check_output(['systemctl', 'show', unit, '-p', prop, '--value'], text=True).strip()
@@ -105,8 +112,17 @@ def probe(port, sub, passwords, log_text):
     st, _, _ = request(port, 'GET', '/register'); steps['register-page-refused'] = st == 403; notes['register-page'] = st
     st, h, _ = request(port, 'POST', '/register', form={'username': 'probenew', 'password': 'probe-' + secrets.token_hex(8)})
     steps['register-form-refused'] = st == 403 and not h.get('set-cookie'); notes['register-form'] = st
-    st, _, _ = request(port, 'POST', '/login', form={'username': 'probenew', 'password': 'x' * 12})
-    steps['no-account-made'] = st != 303
+    st, _, body = request(port, 'GET', '/api/admin/accounts', cookie=a)
+    try:
+        accounts = json.loads(body)
+    except ValueError:
+        accounts = None
+    items = accounts.get('items') if isinstance(accounts, dict) else None
+    steps['account-list-unchanged'] = st == 200 and isinstance(items, list) and len(items) == 2 and all(
+        any(isinstance(row, dict) and row.get('username') == 'probe' + who for row in items)
+        for who in ('admin', 'member')
+    )
+    notes['account-list'] = st
     steps['start-log'] = all(s in log_text for s in ('[muse-connectors] ready', '[jubian-sync] on; manuscripts to ', f'pages go to {CONSOLE}', 'self-registration closed'))
     errors = [clean(l) for l in log_text.splitlines() if re.search(r'uncaught|unhandled|TypeError|ReferenceError|SyntaxError', l)]
     steps['no-crash-lines'] = not errors
@@ -196,6 +212,7 @@ def stage():
     if active(SUNIT) or S.exists(): sys.exit('STOP: staging is already set up; run stage-stop first')
     P = [p for p in problems_live() if 'drop-in' not in p]
     if P: sys.exit('STOP: ' + '; '.join(P))
+    STAGE_RECORD.unlink(missing_ok=True)
     key, passwords = make_state(S, NODE, NEW_SUB, user='muse-gateway')
     OPS.mkdir(mode=0o700, exist_ok=True)
     secret = OPS / 'staging-passwords.json'; secret.write_text(json.dumps(passwords)); secret.chmod(0o600)
@@ -203,11 +220,18 @@ def stage():
              'ProtectHome=yes', 'PrivateTmp=yes', 'NoNewPrivileges=yes', 'MemoryMax=2G', 'UMask=0077']
     env = [f'--setenv={k}={v}' for k, v in stage_env(S, key, SPORT).items()]
     subprocess.run(['systemd-run', '--quiet', '--unit', SUNIT, '--collect', *[f'-p{p}' for p in props], *env, NODE, f'{NEW_SUB}/gateway.mjs'], check=True)
-    print('staging started' if wait_up(SPORT) else 'staging did not answer GET /login within 60 s; see journalctl -u ' + SUNIT)
+    if not wait_up(SPORT):
+        sys.exit('staging did not answer GET /login within 60 s; see journalctl -u ' + SUNIT)
+    print('staging started')
+
+
+def failed_stage_checks(steps):
+    return [name for name in dict.fromkeys((*STAGE_CHECKS, *steps)) if steps.get(name) is not True]
 
 
 def stage_check():
     if not active(SUNIT): sys.exit('STOP: staging is not running; run stage first')
+    STAGE_RECORD.unlink(missing_ok=True)
     passwords = json.loads((OPS / 'staging-passwords.json').read_text())
     since = show('ActiveEnterTimestamp', SUNIT)
     steps, notes = probe(SPORT, NEW_SUB, passwords, journal(SUNIT, since))
@@ -215,7 +239,10 @@ def stage_check():
     rec = {'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'commit': COMMIT, 'steps': steps, 'notes': notes}
     STAGE_RECORD.write_text(json.dumps(rec, ensure_ascii=False) + '\n')
     print(json.dumps(rec, ensure_ascii=False))
-    print('stage-check: ' + ('all passed' if all(steps.values()) else 'FAILED ' + ' '.join(k for k, v in steps.items() if not v)))
+    failed = failed_stage_checks(steps)
+    if failed:
+        sys.exit('stage-check failed: ' + ', '.join(failed))
+    print('stage-check: all passed')
 
 
 def stage_stop():
@@ -239,7 +266,12 @@ def health(expected, timeout=150, kill_after=25):
             os.kill(int(pid), signal.SIGKILL); forced = True
         if st == 'active' and pid not in ('0', old) and cwd(pid) == expected:
             last = login_status(PORT)
-            if last == 200: return {'pid': int(pid), 'downSeconds': round(time.monotonic() - started), 'forced': forced}
+            if last == 200:
+                if expected == NEW_SUB:
+                    registration_status, _, _ = request(PORT, 'GET', '/register')
+                    if registration_status != 403:
+                        raise RuntimeError(f'r46 registration check expected HTTP 403, received {registration_status}')
+                return {'pid': int(pid), 'downSeconds': round(time.monotonic() - started), 'forced': forced}
         time.sleep(1)
     raise RuntimeError(f'health did not recover within {timeout} s, last HTTP {last}')
 
@@ -262,9 +294,14 @@ def start_summary(text):
 def activate():
     P = problems_live()
     if active(SUNIT) or S.exists(): P.append('staging is still set up; run stage-stop first')
-    try: rec = json.loads(STAGE_RECORD.read_text())
-    except (OSError, ValueError): rec = None; P.append('no stage-check record; run stage and stage-check first')
-    if rec and (rec.get('commit') != COMMIT or not all(rec.get('steps', {}).values())): P.append('the stage-check record is for another commit or did not pass')
+    try:
+        rec = json.loads(STAGE_RECORD.read_text())
+    except (OSError, ValueError):
+        P.append('no readable stage-check record; run stage and stage-check first')
+    else:
+        steps = rec.get('steps') if isinstance(rec, dict) and rec.get('commit') == COMMIT else None
+        if not isinstance(steps, dict) or failed_stage_checks(steps):
+            P.append('the stage-check record is for another commit or does not confirm every check passed')
     if P: sys.exit('STOP: ' + '; '.join(P))
     t, epoch = time.strftime('%Y-%m-%d %H:%M:%S'), int(time.time())
     OURS.write_text(dropin()); OURS.chmod(0o644); reload()

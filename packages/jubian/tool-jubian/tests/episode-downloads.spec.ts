@@ -96,10 +96,12 @@ describe('per-episode download reconciliation', () => {
 
   it('reports a bounded scan and an unchecked card instead of absence', async () => {
     await saved(join(root, 'a', 'b'), 'ep1_p1.mp4', URLS[101]!)
+    await saved(root, 'ep1_p2.mp4', URLS[102]!)
     const result = await reconcileEpisodeDownloads(fixture().client, { script_id: SCRIPT, episode_id: EPISODE, download_dir: root },
       resolveVideoSourceOptions(), { cardLimit: 2, scanEntryLimit: 100, scanDepth: 1 })
     expect(result).toMatchObject({ complete: false, coverage: { receipt_scan: 'bounded', cards_bounded: true },
-      summary: { cards: 5, cards_checked: 2, downloaded: 0, not_downloaded: [101, 102] } })
+      summary: { cards: 5, cards_checked: 2, downloaded: 1, not_downloaded: [], unknown: [101] },
+      cards: [{ storyboard_id: 101, status: 'unknown' }, { storyboard_id: 102, status: 'downloaded' }] })
   })
 
   it('runs as the read-only jubian_video episode_downloads method and refuses a relative or missing folder', async () => {

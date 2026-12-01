@@ -38,6 +38,9 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
   douyinSearchBudget: { perHour: number; perDay: number; topicPerDay: number };
   /** The daily topic reading: Beijing start hour, spacing between reads and the days of growth that count as rising. */
   douyinTopicDaily: { hour: number; intervalMs: number; risingDays: number };
+  /** Douyin clips and hot comments of candidate and reserve dramas; absent leaves collection off. */
+  douyinClips?: { startHour: number; endHour: number; intervalMs: number; searchCount: number; commentClips: number; commentCount: number;
+    hotEveryDays: number; otherEveryDays: number };
   /** The pause that follows Douyin asking the search account to verify, and the search-page cache lifetime. */
   douyinIdentityPauseMs: number; douyinSearchCacheMs: number;
   /** Douyin → TOS downloads; enabled when both DTK and `tosEnvFile` are set. */
@@ -117,6 +120,15 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
     MUSE_DATA_DOUYIN_TOPIC_DAILY_HOUR: z.coerce.number().int().min(0).max(23).default(6),
     MUSE_DATA_DOUYIN_TOPIC_DAILY_INTERVAL_SECONDS: z.coerce.number().int().min(0).max(600).default(20),
     MUSE_DATA_DOUYIN_TOPIC_RISING_DAYS: z.coerce.number().int().min(1).max(30).default(3),
+    MUSE_DATA_DOUYIN_CLIPS: z.enum(['0', '1']).default('0'),
+    MUSE_DATA_DOUYIN_CLIPS_START_HOUR: z.coerce.number().int().min(0).max(23).default(9),
+    MUSE_DATA_DOUYIN_CLIPS_END_HOUR: z.coerce.number().int().min(1).max(24).default(22),
+    MUSE_DATA_DOUYIN_CLIPS_INTERVAL_SECONDS: z.coerce.number().int().min(0).max(600).default(20),
+    MUSE_DATA_DOUYIN_CLIPS_SEARCH_COUNT: z.coerce.number().int().min(1).max(50).default(20),
+    MUSE_DATA_DOUYIN_CLIPS_COMMENT_CLIPS: z.coerce.number().int().min(0).max(10).default(3),
+    MUSE_DATA_DOUYIN_CLIPS_COMMENT_COUNT: z.coerce.number().int().min(1).max(50).default(20),
+    MUSE_DATA_DOUYIN_CLIPS_HOT_DAYS: z.coerce.number().int().min(1).max(60).default(2),
+    MUSE_DATA_DOUYIN_CLIPS_OTHER_DAYS: z.coerce.number().int().min(1).max(90).default(7),
     MUSE_DATA_DOUYIN_SEARCH_PAUSE_MINUTES: z.coerce.number().int().min(1).max(10_080).default(360),
     MUSE_DATA_DOUYIN_SEARCH_CACHE_HOURS: z.coerce.number().int().min(1).max(168).default(24),
     MUSE_DATA_TOS_ENV_FILE: z.string().optional(),
@@ -199,6 +211,12 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
     topicPerDay: config.MUSE_DATA_DOUYIN_TOPIC_PER_DAY };
   const douyinTopicDaily = { hour: config.MUSE_DATA_DOUYIN_TOPIC_DAILY_HOUR, intervalMs: config.MUSE_DATA_DOUYIN_TOPIC_DAILY_INTERVAL_SECONDS * 1000,
     risingDays: config.MUSE_DATA_DOUYIN_TOPIC_RISING_DAYS };
+  if (config.MUSE_DATA_DOUYIN_CLIPS_START_HOUR >= config.MUSE_DATA_DOUYIN_CLIPS_END_HOUR) throw new Error('MUSE_DATA_DOUYIN_CLIPS_START_HOUR must be before MUSE_DATA_DOUYIN_CLIPS_END_HOUR');
+  const douyinClips = config.MUSE_DATA_DOUYIN_CLIPS === '0' ? {} : { douyinClips: { startHour: config.MUSE_DATA_DOUYIN_CLIPS_START_HOUR,
+    endHour: config.MUSE_DATA_DOUYIN_CLIPS_END_HOUR, intervalMs: config.MUSE_DATA_DOUYIN_CLIPS_INTERVAL_SECONDS * 1000,
+    searchCount: config.MUSE_DATA_DOUYIN_CLIPS_SEARCH_COUNT, commentClips: config.MUSE_DATA_DOUYIN_CLIPS_COMMENT_CLIPS,
+    commentCount: config.MUSE_DATA_DOUYIN_CLIPS_COMMENT_COUNT, hotEveryDays: config.MUSE_DATA_DOUYIN_CLIPS_HOT_DAYS,
+    otherEveryDays: config.MUSE_DATA_DOUYIN_CLIPS_OTHER_DAYS } };
   const douyinSearch = config.MUSE_DATA_DTK_ORIGIN === undefined ? {} : { dtkOrigin: dtkOrigin(config.MUSE_DATA_DTK_ORIGIN), dtkKeyFile: config.MUSE_DATA_DTK_KEY_FILE,
     ...(config.MUSE_DATA_DTK_ADMIN_FILE === undefined ? {} : { dtkAdminFile: config.MUSE_DATA_DTK_ADMIN_FILE }) };
   return { hostname: config.MUSE_DATA_HOST, port: config.MUSE_DATA_PORT, dataDirectory: directory, seedDemo: config.MUSE_DATA_SEED_DEMO === '1', staticRoot: resolve(root, 'dist'), autoCollect: config.MUSE_DATA_AUTO_COLLECT === '1', intervalMs: config.MUSE_DATA_INTERVAL_HOURS * 3_600_000,
@@ -223,7 +241,7 @@ export function resolveConfig(env: NodeJS.ProcessEnv = process.env, projectRoot 
     discoveryMaxRetries: config.MUSE_DATA_DISCOVERY_MAX_RETRIES, discoveryResumeDelayMs: config.MUSE_DATA_DISCOVERY_RESUME_DELAY_MS,
     metricRefreshBatch: config.MUSE_DATA_METRIC_REFRESH_BATCH, metricRefreshIntervalMs: config.MUSE_DATA_METRIC_REFRESH_INTERVAL_MINUTES * 60_000,
     metricRefreshMaxAgeMs: config.MUSE_DATA_METRIC_REFRESH_MAX_AGE_HOURS * 3_600_000, metricRefreshRetryMs: config.MUSE_DATA_METRIC_REFRESH_RETRY_HOURS * 3_600_000,
-    metricRefreshRequestIntervalMs: config.MUSE_DATA_METRIC_REFRESH_REQUEST_INTERVAL_MS, ...douyinSearch, douyinSearchBudget, douyinTopicDaily,
+    metricRefreshRequestIntervalMs: config.MUSE_DATA_METRIC_REFRESH_REQUEST_INTERVAL_MS, ...douyinSearch, douyinSearchBudget, douyinTopicDaily, ...douyinClips,
     douyinIdentityPauseMs: config.MUSE_DATA_DOUYIN_SEARCH_PAUSE_MINUTES * 60_000,
     douyinSearchCacheMs: config.MUSE_DATA_DOUYIN_SEARCH_CACHE_HOURS * 3_600_000,
     douyinDownload, ...(config.MUSE_DATA_TOS_ENV_FILE ? { tosEnvFile: config.MUSE_DATA_TOS_ENV_FILE } : {}),

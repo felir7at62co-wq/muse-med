@@ -28,6 +28,7 @@ async function upstream(t){
    if(auth!=='Bearer '+state.nexusToken||state.expiredDates.has(body?.dateStart))return json(200,{code:401,msg:'认证失败 private-upstream-text'});
    if(url.pathname==='/nexus/getInfo')return json(200,{code:200,user:{userName:'u'}});
    if(url.pathname==='/nexus/finder/dramaExpend/list'){
+    if(state.beforeNexusList){await state.beforeNexusList();if(auth!=='Bearer '+state.nexusToken)return json(200,{code:401});}
     const page=Number(url.searchParams.get('pageNum')),size=Number(url.searchParams.get('pageSize'));
     return json(200,{code:200,total:rows.length,rows:rows.slice((page-1)*size,page*size)});
    }
@@ -90,6 +91,27 @@ test('a key file holds 32 bytes as raw, hex or base64',async t=>{
  await chmod(handed,0o444);await assert.rejects(readConnectorKey(handed,{CREDENTIALS_DIRECTORY:credentials}),/group or others/);
 });
 
+test('a state update racing a second SQLite writer changes only the credential it checked',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'muse-connector-state-')),keyFile=join(dir,'fixture-key');
+ await writeFile(keyFile,Buffer.alloc(32,7),{mode:0o600});
+ const writer=await openConnectorStore({dir,keyFile});
+ let replace;
+ const reader=await openConnectorStore({dir,keyFile,now:()=>{replace?.();return 1000;}});
+ t.after(async()=>{await reader.close();await writer.close();await rm(dir,{recursive:true,force:true});});
+ writer.save(ACCOUNT,'nexus','fixture-original',{state:'ready'});
+ const original=reader.credential(ACCOUNT,'nexus').revision;
+ replace=()=>writer.save(ACCOUNT,'nexus','fixture-replacement',{state:'ready'});
+ assert.equal(reader.setStateIfRevision(ACCOUNT,'nexus',original,'expired'),false);
+ replace=undefined;
+ const current=reader.credential(ACCOUNT,'nexus').revision;
+ assert.equal(writer.state(ACCOUNT,'nexus').state,'ready');
+ assert.equal(reader.setStateIfRevision(ACCOUNT,'nexus',current,'expired'),true);
+ assert.equal(writer.state(ACCOUNT,'nexus').state,'expired');
+ writer.remove(ACCOUNT,'nexus');
+ assert.equal(reader.setStateIfRevision(ACCOUNT,'nexus',current,'ready'),false);
+ assert.equal(writer.state(ACCOUNT,'nexus').state,'none');
+});
+
 test('a nexus token is sealed, tested, used for paged day reads with a summary check, cached and recorded without the token',async t=>{
  const f=await gateway(t),yesterday=beijing(Date.now()-DAY_MS);
  assert.deepEqual((await f.call('/api/muse/connectors')).body.connectors.map(item=>[item.id,item.state]),[['nexus','none'],['drama-shell','none'],['jubian','none']]);
@@ -125,6 +147,34 @@ test('an upstream 401 marks the token expired, stops further calls and is record
  const right=await f.put('nexus','tok-nexus');assert.equal(right.body.state,'ready');
  assert.equal((await f.call('/api/muse/connectors/nexus/token',{method:'DELETE'})).body.state,'none');
  assert.equal((await f.call('/api/muse/connectors/nexus/day?date='+day)).body.code,'connector_not_connected');
+});
+
+test('saving a replacement Nexus credential starts a fresh day cache',async t=>{
+ const f=await gateway(t),day='/api/muse/connectors/nexus/day?date='+beijing(Date.now()-DAY_MS);
+ await f.put('nexus',f.up.state.nexusToken);
+ assert.equal((await f.call(day)).body.cached,false);
+ assert.equal((await f.call(day)).body.cached,true);
+ f.up.state.nexusToken='fixture-nexus-replacement';
+ assert.equal((await f.put('nexus',f.up.state.nexusToken)).body.state,'ready');
+ assert.equal((await f.call(day)).body.cached,false);
+ assert.equal((await f.call(day)).body.cached,true);
+});
+
+test('a late Nexus refusal leaves a saved replacement credential ready',async t=>{
+ const f=await gateway(t),day='/api/muse/connectors/nexus/day?date='+beijing(Date.now()-DAY_MS);
+ const entered=Promise.withResolvers(),resume=Promise.withResolvers();
+ t.after(()=>resume.resolve());
+ f.up.state.beforeNexusList=async()=>{entered.resolve();await resume.promise;};
+ await f.put('nexus',f.up.state.nexusToken);
+ const old=f.call(day);
+ await entered.promise;
+ try{
+  f.up.state.nexusToken='fixture-nexus-replacement';
+  assert.equal((await f.put('nexus',f.up.state.nexusToken)).body.state,'ready');
+ }finally{resume.resolve();}
+ assert.equal((await old).status,409);
+ assert.equal(f.store.state(ACCOUNT,'nexus').state,'ready');
+ assert.equal((await f.call(day)).status,200);
 });
 
 test('剧壳 search and script lists map fixed fields, and links are given only for script files the person just listed',async t=>{

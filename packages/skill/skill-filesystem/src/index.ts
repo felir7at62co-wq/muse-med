@@ -70,11 +70,11 @@ export interface Config {
   customSkillDirs?: string[]
   /** Whether host-local skill roots are watched for catalog changes. */
   watch?: boolean
-  /** Whether Chokidar uses polling instead of native filesystem events; polling always watches through Chokidar. */
+  /** Use Chokidar polling. When omitted, polling is enabled for `auto` on macOS. */
   watchUsePolling?: boolean
   /**
-   * How an existing root is watched: `chokidar` opens one handle per root and per direct entry, `recursive` opens one
-   * native recursive handle per root, and `auto` (default) picks `recursive` on macOS and `chokidar` elsewhere.
+   * How an existing root is watched: `auto` (default) and `chokidar` use Chokidar. `recursive` requests one native
+   * recursive handle per root.
    */
   watchStrategy?: WatchStrategy
   /** Milliseconds a changed skill entry must remain stable before it is observed. */
@@ -104,7 +104,7 @@ export const Config: Schema<Config> = z.object({
   agentsHome: z.string(),
   customSkillDirs: z.array(z.string()).default([]),
   watch: z.boolean().default(true),
-  watchUsePolling: z.boolean().default(false),
+  watchUsePolling: z.boolean(),
   watchStrategy: z.union([z.const('auto'), z.const('chokidar'), z.const('recursive')]).default('auto'),
   watchStabilityThresholdMs: z.number().default(DEFAULT_WATCH_STABILITY_THRESHOLD_MS),
   watchPollIntervalMs: z.number().default(DEFAULT_WATCH_POLL_INTERVAL_MS),
@@ -778,12 +778,13 @@ function resolveWatchConfig(config: Config): ResolvedWatchConfig {
   assertPositiveInteger('watchStabilityThresholdMs', stabilityThresholdMs)
   assertPositiveInteger('watchPollIntervalMs', pollIntervalMs)
   assertPositiveInteger('watchMaxProjects', maxProjects)
-  const usePolling = config.watchUsePolling ?? false
   const strategy = config.watchStrategy ?? 'auto'
+  // macOS native events can miss skill file writes or directory entry changes.
+  const usePolling = config.watchUsePolling ?? (strategy === 'auto' && process.platform === 'darwin')
   return {
     enabled: config.watch ?? true,
     usePolling,
-    recursive: !usePolling && (strategy === 'recursive' || (strategy === 'auto' && process.platform === 'darwin')),
+    recursive: !usePolling && strategy === 'recursive',
     stabilityThresholdMs,
     pollIntervalMs,
     maxProjects,

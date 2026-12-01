@@ -101,6 +101,18 @@ const topicCurve = z.object({
   points: z.array(z.object({ day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u), viewCount: count.nullable(), postCount: count.nullable(),
     measuredAt: label, gain: z.number().int().nullable() })).max(400),
 })
+const clipReading = z.object({ measuredAt: label, likes: count.nullable(), comments: count.nullable(), shares: count.nullable(),
+  saves: count.nullable() })
+const douyinClips = z.object({
+  workId, collectedAt: label.nullable(), nextDueAt: label.nullable(), note: label.nullable(),
+  clips: z.array(z.object({ platform: label, clipId: label, url: z.string().max(2000), title: z.string().max(2000), authorName: label,
+    publishedAt: label.nullable(), durationMs: count.nullable(), coverUrl: z.string().max(2000).nullable(), matchedBy: z.enum(['topic', 'series', 'title']),
+    firstSeenAt: label, latest: clipReading.nullable(), history: z.array(clipReading).max(60) })).max(500),
+  comments: z.array(z.object({ clipId: label, text: z.string().max(1000), likes: count.nullable(), replies: count.nullable(),
+    postedAt: label.nullable(), measuredAt: label })).max(200),
+  audience: z.object({ text: z.string().max(1000), writtenBy: label, writtenAt: label, stale: z.boolean() }).nullable(),
+})
+const audienceNote = z.object({ text: z.string().max(1000), writtenBy: label, writtenAt: label, stale: z.boolean() })
 const novelChapters = z.object({ chapters: z.array(z.object({ index: count, title: label, characters: count.nullish() })).max(20_000) })
 /** One immutable, verified original-novel version on the station; public metadata only. */
 export type MuseDataNovelArtifact = z.infer<typeof novelArtifact>
@@ -113,6 +125,10 @@ export type MuseDataNovelState = z.infer<typeof novelState>
  * `gain` is the views gained since the day before, null when that day has no reading.
  */
 export type MuseDataTopicCurve = z.infer<typeof topicCurve>
+/** One drama's Douyin clips with recent readings, hot comments and the audience note kept for it. */
+export type MuseDataDouyinClips = z.infer<typeof douyinClips>
+/** A saved audience note. */
+export type MuseDataAudienceNote = z.infer<typeof audienceNote>
 /** Largest original-novel file the station publishes (its `maxFileBytes` ceiling). */
 export const NOVEL_MAX_BYTES = 20 * 1024 * 1024
 /** The station's answer for a member route it does not open to desktop Muse. */
@@ -200,6 +216,32 @@ export class MuseDataStationClient {
     if (!WORK_ID.test(id) || !Number.isSafeInteger(days) || days < 1 || days > 365) throw new MuseDataError('invalid-input')
     // The station's 404 tells an unknown work from a route it keeps from desktop Muse, as for the original-novel routes.
     return topicCurve.parse(await this.exchange(`/works/${encodeURIComponent(id)}/douyin-topic/daily?days=${days}`, undefined, true))
+  }
+
+  /**
+   * One drama's Douyin clips, their recent readings, its hot comments and the audience note kept for it.
+   * @param id - Station work ID.
+   * @param readings - Readings per clip, 1–60.
+   * @param comments - Hot comments, most-liked first, 1–200.
+   * @returns What the station holds; `not-found` for an unknown work, `novel-not-offered` while the station does not open the route.
+   */
+  async douyinClips(id: string, readings: number, comments: number): Promise<MuseDataDouyinClips> {
+    const within = (value: number, most: number) => Number.isSafeInteger(value) && value >= 1 && value <= most
+    if (!WORK_ID.test(id) || !within(readings, 60) || !within(comments, 200)) {
+      throw new MuseDataError('invalid-input')
+    }
+    return douyinClips.parse(await this.exchange(`/works/${encodeURIComponent(id)}/douyin-clips?readings=${readings}&comments=${comments}`, undefined, true))
+  }
+
+  /**
+   * Keep a short summary of what the audience says about one drama, as this member.
+   * @param id - Station work ID.
+   * @param text - The summary, 1–1000 characters.
+   * @returns The saved note.
+   */
+  async saveAudience(id: string, text: string): Promise<MuseDataAudienceNote> {
+    if (!WORK_ID.test(id) || text.trim() === '' || text.length > 1000) throw new MuseDataError('invalid-input')
+    return audienceNote.parse(await this.exchange(`/works/${encodeURIComponent(id)}/douyin-audience`, JSON.stringify({ text: text.trim() }), true))
   }
 
   /**

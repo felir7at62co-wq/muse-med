@@ -42,7 +42,7 @@ async function fixture() {
   const source = actionShot(1, ['时长：2秒'])
   const plan = buildProductionPlan({ project_dir: root, source_path: join(root, 'shots.txt'), source,
     source_sha256: productionHash(source), script_id: 4908, script_name: 'Source fixture', episode: 1, episode_id: 102505,
-    assets: [], requirements: [], choices: [], targets: [], model: { modelId: 'model', platformId: 'channel',
+    assets: [], requirements: [], choices: [], targets: [], numbering: { prefix: 'EP01', start_index: 1, sort_offset: 0 }, model: { modelId: 'model', platformId: 'channel',
       standardId: 1, modelGenerationTypeId: 2, videoStandardId: 3, genType: 3, ratio: '9:16',
       resolution: '480p', maxDurationSeconds: 30, revision: 1 } }, 8, 2)
   const card: ProductionSourceCard = { sha256: 'e'.repeat(64), card: { script_id: 4908,

@@ -117,7 +117,7 @@ export class DouyinTopicDaily {
   readonly #now: () => number;
   readonly #sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   #timer: ReturnType<typeof setInterval> | null = null;
-  #running: Promise<void> | null = null;
+  #running: Promise<boolean> | null = null;
   readonly #stop = new AbortController();
 
   /**
@@ -157,6 +157,7 @@ export class DouyinTopicDaily {
    * `retryMs` after a run a refusal stopped, reading only the dramas still unread that day.
    */
   start(): void {
+    if (this.#timer || this.#stop.signal.aborted) return;
     const check = () => { void this.due().catch((error: unknown) => {
       console.error('[muse-data-web] douyin topic daily run failed:', error instanceof Error ? error.message : 'Error');
     }); };
@@ -173,7 +174,8 @@ export class DouyinTopicDaily {
   }
 
   /**
-   * Starts today's run when it is due: none ran today, or the last one was stopped by a refusal `retryMs` ago.
+   * Starts today's run when it is due, resumes an unfinished run after an interruption, or retries a refused run
+   * after `retryMs`.
    * @returns Whether a run started.
    */
   async due(): Promise<boolean> {
@@ -181,14 +183,18 @@ export class DouyinTopicDaily {
     const now = this.#now();
     const hour = new Date(now + BEIJING_MS).getUTCHours();
     if (hour < this.options.hour) return false;
-    const today = beijingDay(now);
+    this.#running = this.#runDue(beijingDay(now), now);
+    try { return await this.#running; }
+    finally { this.#running = null; }
+  }
+
+  async #runDue(today: string, now: number): Promise<boolean> {
     const last = await this.status();
-    if (last.day === today) {
-      const ended = Date.parse(last.finishedAt ?? last.startedAt ?? '');
-      if (last.stoppedBecause === null || !(now - ended >= (this.options.retryMs ?? 30 * 60_000))) return false;
+    if (this.#stop.signal.aborted) return false;
+    if (last.day === today && last.finishedAt !== null) {
+      if (last.stoppedBecause === null || !(now - Date.parse(last.finishedAt) >= (this.options.retryMs ?? 30 * 60_000))) return false;
     }
-    this.#running = this.run(today).finally(() => { this.#running = null; });
-    await this.#running;
+    await this.run(today);
     return true;
   }
 
@@ -197,9 +203,11 @@ export class DouyinTopicDaily {
    * @param day - The Beijing date the readings belong to.
    */
   async run(day: string): Promise<void> {
+    const signal = this.#stop.signal;
     const startedAt = new Date(this.#now()).toISOString();
     const watched = [...(await this.topics()).entries()]
       .filter((entry): entry is [string, DouyinTopicCheck & { hashtagId: string }] => typeof entry[1].hashtagId === 'string' && entry[1].hashtagId !== '');
+    signal.throwIfAborted();
     const status: DouyinTopicDailyStatus = { day, startedAt, finishedAt: null, watched: watched.length, read: 0, failed: 0, stoppedBecause: null };
     await this.#save(status);
     const done = new Set((await this.database.query<{ work_id: string }>('SELECT work_id FROM douyin_topic_daily WHERE day=$1', [day])).rows.map(row => row.work_id));
@@ -210,15 +218,17 @@ export class DouyinTopicDaily {
     const order = watched.filter(([workId]) => !done.has(workId))
       .sort(([a], [b]) => Number(rising.has(b)) - Number(rising.has(a)) || (heat.get(b) ?? -1) - (heat.get(a) ?? -1) || a.localeCompare(b));
     for (const [index, [workId, check]] of order.entries()) {
-      if (index) await this.#sleep(this.options.intervalMs, this.#stop.signal);
+      if (index) await this.#sleep(this.options.intervalMs, signal);
       try {
+        signal.throwIfAborted();
         const reading = await readHashtag(this.reader, check.hashtagId);
+        signal.throwIfAborted();
         await this.database.query(`INSERT INTO douyin_topic_daily(work_id,day,hashtag_id,view_count,post_count,measured_at) VALUES($1,$2,$3,$4,$5,$6)
           ON CONFLICT(work_id,day) DO UPDATE SET hashtag_id=EXCLUDED.hashtag_id,view_count=EXCLUDED.view_count,post_count=EXCLUDED.post_count,measured_at=EXCLUDED.measured_at`,
         [workId, day, check.hashtagId, reading.viewCount, reading.postCount, new Date(this.#now()).toISOString()]);
         status.read++;
       } catch (error) {
-        if (this.#stop.signal.aborted) throw error;
+        if (signal.aborted) throw error;
         if (error instanceof DouyinSearchError && error.code !== undefined && STOPPING.has(error.code)) { status.stoppedBecause = error.message; break; }
         status.failed++;
         console.error(`[muse-data-web] douyin topic daily reading failed (${workId}):`, error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : 'Error');
@@ -231,21 +241,21 @@ export class DouyinTopicDaily {
   }
 
   /**
-   * One drama's daily readings of the last `days` Beijing days, oldest first; a day without a reading has no point.
+   * Daily readings of the drama's current topic, oldest first. A day without a reading of that topic has no point.
    * @param workId - The drama.
    * @param days - How many days back from today, 1–365.
    * @returns The curve, with its topic from the last topic check.
    */
   async curve(workId: string, days: number): Promise<DouyinTopicCurve> {
+    const check = (await this.topics()).get(workId);
+    const topic = { workId, hashtagId: check?.hashtagId ?? null, topicName: check?.topicName ?? null };
+    if (topic.hashtagId === null) return { ...topic, points: [] };
     const since = beijingDay(this.#now() - (days - 1) * DAY_MS);
     const rows = (await this.database.query<{ day: string; view_count: string | number | null; post_count: string | number | null; measured_at: Date | string }>(
-      'SELECT day,view_count,post_count,measured_at FROM douyin_topic_daily WHERE work_id=$1 AND day>=$2 ORDER BY day', [workId, since])).rows;
+      'SELECT day,view_count,post_count,measured_at FROM douyin_topic_daily WHERE work_id=$1 AND day>=$2 AND hashtag_id=$3 ORDER BY day',
+      [workId, previousDay(since), topic.hashtagId])).rows;
     const byDay = new Map(rows.map(row => [row.day, row.view_count === null ? null : Number(row.view_count)]));
-    const before = (await this.database.query<{ view_count: string | number | null }>('SELECT view_count FROM douyin_topic_daily WHERE work_id=$1 AND day=$2',
-      [workId, previousDay(since)])).rows[0];
-    if (before) byDay.set(previousDay(since), before.view_count === null ? null : Number(before.view_count));
-    const check = (await this.topics()).get(workId);
-    return { workId, hashtagId: check?.hashtagId ?? null, topicName: check?.topicName ?? null, points: rows.map(row => {
+    return { ...topic, points: rows.filter(row => row.day >= since).map(row => {
       const views = row.view_count === null ? null : Number(row.view_count);
       const previous = byDay.get(previousDay(row.day));
       return { day: row.day, viewCount: views, postCount: row.post_count === null ? null : Number(row.post_count),
@@ -254,16 +264,19 @@ export class DouyinTopicDaily {
   }
 
   /**
-   * The newest reading of every drama read in the last `risingDays + 1` days before today, with its gain and whether it
-   * is rising; today's run has not always happened yet, so the window reaches one day further back.
-   * @returns One entry per drama.
+   * The newest reading of each drama's current topic, with its gain and whether it is rising. The window reaches
+   * `risingDays + 1` days before today to cover a day whose run has yet to start.
+   * @returns One entry per drama with a reading of its current topic in the window.
    */
   async latest(): Promise<DouyinTopicLatest[]> {
     const since = beijingDay(this.#now() - (this.options.risingDays + 1) * DAY_MS);
+    const topics = await this.topics();
     const rows = (await this.database.query<{ work_id: string; day: string; hashtag_id: string; view_count: string | number | null }>(
       'SELECT work_id,day,hashtag_id,view_count FROM douyin_topic_daily WHERE day>=$1 ORDER BY work_id,day', [since])).rows;
     const grouped = new Map<string, typeof rows>();
-    for (const row of rows) grouped.set(row.work_id, [...grouped.get(row.work_id) ?? [], row]);
+    for (const row of rows) {
+      if (topics.get(row.work_id)?.hashtagId === row.hashtag_id) grouped.set(row.work_id, [...grouped.get(row.work_id) ?? [], row]);
+    }
     return [...grouped.entries()].map(([workId, list]) => {
       const views = new Map(list.map(row => [row.day, row.view_count === null ? null : Number(row.view_count)]));
       const last = list.at(-1)!;

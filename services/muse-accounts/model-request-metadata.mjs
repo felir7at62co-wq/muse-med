@@ -82,7 +82,7 @@ function metadataParser({stream,accept,done,truncated}){
  * Optional fields appear only when they apply: `model_supplier` and `supplier_attempts` for supplier routing,
  * `connect_retries` and `connect_retry_error_code` after a pre-connection retry, `upstream_request_id` when the supplier of the final attempt names its request
  * (剧变's `X-Oneapi-Request-Id`, the key of its per-call charge log; with supplier routing each attempt in `supplier_attempts` keeps the id its own supplier sent), and `upstream_error` after an upstream refusal:
- * the provider's own `code`, `type` and first 120 characters of `message`, with every supplier key replaced by `<redacted>`.
+ * the provider's own `code`, `type` and `message`, with known credentials replaced by `<redacted>` before whitespace normalization and truncation.
  * That field is provider-controlled text for the server log only; the usage ledger and client replies never carry it.
  * @param {object} options Client header, public route, private sensitive tokens and optional synchronous metadata sink.
  * @returns {object} Observation operations; all records are built from a fixed allowlist.
@@ -154,6 +154,15 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
    if(attempt)attempt.upstream_status=record.upstream_status;
   },
   client(code){record.client_status=status(code);},
+  /** Record a model of the owner's chain that was passed over, and clear its refusal so the next model reports its own. */
+  modelFallback({model,upstreamStatus,code}){
+   record.model_fallbacks??=[];
+   if(record.model_fallbacks.length<16)record.model_fallbacks.push({model:safe(model,MODEL),upstream_status:status(upstreamStatus),code:typeof code==='string'&&/^[a-z_]{1,40}$/.test(code)?code:null,
+    ...record.upstream_request_id?{upstream_request_id:record.upstream_request_id}:{}});
+   record.upstream_status=null;delete record.upstream_request_id;delete record.upstream_error;record.error_kind=null;record.error_code=null;record.client_status=null;
+  },
+  /** The public model that answers instead of the requested one (a later chain model, or the chain's head for a retired model). */
+  answeredBy(model){record.answered_model=safe(model,MODEL);},
   upstreamRequestId(value){
    const id=safe(value,UPSTREAM_REQUEST_ID);if(id===null)return;
    record.upstream_request_id=id;
@@ -165,7 +174,7 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
    const text=(value,limit)=>{
     if(typeof value!=='string'||!value.length)return null;
     let result=value;for(const secret of secrets)result=result.split(secret).join('<redacted>');
-    return result.slice(0,limit);
+    return result.replace(/\s+/g,' ').trim().slice(0,limit)||null;
    };
    record.upstream_error={code:text(detail.code,64),type:text(detail.type,64),message:text(detail.message,120),...detail.oversized===true?{oversized:true}:{}};
   },

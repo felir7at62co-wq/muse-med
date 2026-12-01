@@ -366,21 +366,23 @@ export function connectionFailureCode(error: unknown): string | undefined {
   return undefined
 }
 
-/** Error bodies longer than this are not read for a refusal; the status still classifies them. */
+/** Largest error body forwarded to the SDK or inspected for a structured refusal. */
 const REFUSAL_BODY_BYTES = 64 * 1024
 
 /**
- * Read a content-check or request-size refusal from a copy of an error response, leaving the
- * original body for the SDK. Bodies over {@link REFUSAL_BODY_BYTES} or not JSON name none.
+ * Inspect an error response for a content-check or request-size refusal. Preserve the original
+ * response within the byte limit. Above the limit, discard both streams and give the SDK the status and headers.
  */
-async function providerRefusalOf(response: Response): Promise<ProviderRefusal | undefined> {
-  if (response.ok) return undefined
+async function inspectProviderError(response: Response): Promise<{
+  response: Response
+  refusal: ProviderRefusal | undefined
+}> {
   let raw: unknown
+  let size = 0
   const reader = response.clone().body?.getReader()
   try {
     const decoder = new TextDecoder()
     let text = ''
-    let size = 0
     for (let read = await reader?.read(); read !== undefined && !read.done; read = await reader?.read()) {
       size += read.value.byteLength
       if (size > REFUSAL_BODY_BYTES) break
@@ -390,9 +392,16 @@ async function providerRefusalOf(response: Response): Promise<ProviderRefusal | 
   } catch (_unreadable) {
     // An unreadable or non-JSON body names no refusal; the status still classifies the failure.
   } finally {
-    await reader?.cancel().catch(() => undefined)
+    // A tee's cancellation can wait for the other branch. The SDK receives its response only after this returns.
+    if (size > REFUSAL_BODY_BYTES) void response.body?.cancel().catch(() => undefined)
+    void reader?.cancel().catch(() => undefined)
   }
-  return providerRefusal(raw, response.status)
+  return {
+    response: size > REFUSAL_BODY_BYTES
+      ? new Response(null, { status: response.status, statusText: response.statusText, headers: response.headers })
+      : response,
+    refusal: providerRefusal(raw, response.status),
+  }
 }
 
 /** Select the structured response facts allowed to outlive the SDK request. */
@@ -668,9 +677,11 @@ export class PiAiAdapter extends LlmAdapter {
         if (transportCode !== undefined) responseFacts = { transportCode }
         throw error
       }
-      const refusal = await providerRefusalOf(response)
+      const failure = response.ok ? undefined : await inspectProviderError(response)
+      const refusal = failure?.refusal
       responseFacts = { ...providerResponseFacts(response), ...refusal === undefined ? {} : { refusal } }
-      return model.api === 'openai-completions' ? completeCompletionsResponse(response) : response
+      const boundedResponse = failure?.response ?? response
+      return model.api === 'openai-completions' ? completeCompletionsResponse(boundedResponse) : boundedResponse
     }
 
     const consumer = new AbortController()

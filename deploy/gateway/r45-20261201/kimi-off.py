@@ -28,6 +28,7 @@ R45_DROPIN = r45.OURS.name                                            # eighteen
 OURS = r45.D / 'zzzzzzzzzzzzzzzzzzz-kimi-off-20261201.conf'          # nineteen z: sorts after r45's
 SUNIT, SPORT, MPORT, S = 'muse-kimi-off-staging.service', 19398, 19399, Path('/var/lib/muse/staging-kimi-off')
 STAGE_RECORD, STATE = OPS / 'kimi-off-stage-check.json', OPS / 'kimi-off-activation.json'
+MODEL_STAGE_CHECKS = ('public-model-list', 'abliterated-text-only', 'live-untouched')
 
 
 def problems_live():
@@ -51,6 +52,7 @@ def stage():
     if r45.active(SUNIT) or S.exists(): sys.exit('STOP: staging is already set up; run stage-stop first')
     P = [p for p in problems_live() if 'drop-in' not in p]
     if P: sys.exit('STOP: ' + '; '.join(P))
+    STAGE_RECORD.unlink(missing_ok=True)
     key, passwords = r45.make_state(S, r45.NODE, r45.NEW_SUB, user='muse-gateway')
     both = ['text', 'image']
     native = {'version': 2, 'revision': 0, 'metadataRevision': 0, 'credentials': {'SYNTHETIC': 'synthetic-staging-key-not-real'},
@@ -81,27 +83,36 @@ def providers(port, cookie):
 
 def stage_check():
     if not r45.active(SUNIT): sys.exit('STOP: staging is not running; run stage first')
+    STAGE_RECORD.unlink(missing_ok=True)
     passwords = json.loads((OPS / 'kimi-off-staging-passwords.json').read_text())
     since = r45.show('ActiveEnterTimestamp', SUNIT)
     steps, notes = r45.probe(SPORT, r45.NEW_SUB, passwords, r45.journal(SUNIT, since))
     st, h, _ = r45.request(SPORT, 'POST', '/login', form={'username': 'probemember', 'password': passwords['member']})
     cookie = h.get('set-cookie', '').split(';')[0] if st == 303 else ''
     status, body = providers(SPORT, cookie) if cookie else (None, b'')
-    try: catalog = json.loads(body)
-    except ValueError: catalog = {}
-    groups = catalog.get('providers') if isinstance(catalog, dict) else catalog
-    groups = list(groups.values()) if isinstance(groups, dict) else (groups or [])
-    models = [m for p in groups if isinstance(p, dict) for m in p.get('models', [])]
-    ids = [m.get('id') for m in models]
-    notes['providers'] = {'status': status, 'ids': ids, 'inputs': {m.get('id'): m.get('input') for m in models}}
-    steps['list-is-four'] = status == 200 and len(ids) == 4
-    steps['no-kimi'] = status == 200 and not any('kimi' in (i or '') for i in ids)
-    steps['abliterated-text-only'] = any(m.get('input') == ['text'] for m in models if 'abliterated' in (m.get('id') or '') or 'abliterated' in (m.get('name') or ''))
+    try:
+        catalog = json.loads(body)
+    except ValueError:
+        catalog = None
+    groups = catalog.get('providers') if isinstance(catalog, dict) else None
+    group = groups[0] if isinstance(groups, list) and len(groups) == 1 else None
+    route = group.get('id') if isinstance(group, dict) else None
+    models = group.get('models') if isinstance(group, dict) else None
+    if not isinstance(models, list) or not all(isinstance(model, dict) and isinstance(model.get('id'), str) for model in models):
+        models = []
+    ids = [model['id'] for model in models]
+    inputs = {model['id']: model.get('input') for model in models}
+    notes['providers'] = {'status': status, 'route': route, 'ids': ids, 'inputs': inputs}
+    steps['public-model-list'] = status == 200 and route == 'jubian' and ids == IDS.split(',')
+    steps['abliterated-text-only'] = inputs.get(r45.TEXT_ONLY) == ['text']
     steps['live-untouched'] = r45.cwd(r45.show('MainPID')) == r45.NEW_SUB
     rec = {'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'steps': steps, 'notes': notes}
     STAGE_RECORD.write_text(json.dumps(rec, ensure_ascii=False) + '\n')
     print(json.dumps(rec, ensure_ascii=False))
-    print('stage-check: ' + ('all passed' if all(steps.values()) else 'FAILED ' + ' '.join(k for k, v in steps.items() if not v)))
+    failed = [step for step, passed in steps.items() if not passed]
+    if failed:
+        sys.exit('stage-check failed: ' + ', '.join(failed))
+    print('stage-check: all passed')
 
 
 def stage_stop():
@@ -120,9 +131,15 @@ def dropin():
 def activate():
     P = problems_live()
     if r45.active(SUNIT) or S.exists(): P.append('staging is still set up; run stage-stop first')
-    try: rec = json.loads(STAGE_RECORD.read_text())
-    except (OSError, ValueError): rec = None; P.append('no stage-check record; run stage and stage-check first')
-    if rec and not all(rec.get('steps', {}).values()): P.append('the stage-check record did not pass')
+    try:
+        rec = json.loads(STAGE_RECORD.read_text())
+    except (OSError, ValueError):
+        P.append('no readable stage-check record; run stage and stage-check first')
+    else:
+        steps = rec.get('steps') if isinstance(rec, dict) else None
+        if (not isinstance(steps, dict) or any(steps.get(step) is not True for step in MODEL_STAGE_CHECKS)
+                or any(passed is not True for passed in steps.values())):
+            P.append('the stage-check record does not confirm every check passed; run stage and stage-check again')
     if P: sys.exit('STOP: ' + '; '.join(P))
     t, epoch = time.strftime('%Y-%m-%d %H:%M:%S'), int(time.time())
     OURS.write_text(dropin()); OURS.chmod(0o644); r45.reload()
