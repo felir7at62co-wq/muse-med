@@ -91,6 +91,27 @@ test('a key file holds 32 bytes as raw, hex or base64',async t=>{
  await chmod(handed,0o444);await assert.rejects(readConnectorKey(handed,{CREDENTIALS_DIRECTORY:credentials}),/group or others/);
 });
 
+test('a state update racing a second SQLite writer changes only the credential it checked',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'muse-connector-state-')),keyFile=join(dir,'fixture-key');
+ await writeFile(keyFile,Buffer.alloc(32,7),{mode:0o600});
+ const writer=await openConnectorStore({dir,keyFile});
+ let replace;
+ const reader=await openConnectorStore({dir,keyFile,now:()=>{replace?.();return 1000;}});
+ t.after(async()=>{await reader.close();await writer.close();await rm(dir,{recursive:true,force:true});});
+ writer.save(ACCOUNT,'nexus','fixture-original',{state:'ready'});
+ const original=reader.credential(ACCOUNT,'nexus').revision;
+ replace=()=>writer.save(ACCOUNT,'nexus','fixture-replacement',{state:'ready'});
+ assert.equal(reader.setStateIfRevision(ACCOUNT,'nexus',original,'expired'),false);
+ replace=undefined;
+ const current=reader.credential(ACCOUNT,'nexus').revision;
+ assert.equal(writer.state(ACCOUNT,'nexus').state,'ready');
+ assert.equal(reader.setStateIfRevision(ACCOUNT,'nexus',current,'expired'),true);
+ assert.equal(writer.state(ACCOUNT,'nexus').state,'expired');
+ writer.remove(ACCOUNT,'nexus');
+ assert.equal(reader.setStateIfRevision(ACCOUNT,'nexus',current,'ready'),false);
+ assert.equal(writer.state(ACCOUNT,'nexus').state,'none');
+});
+
 test('a nexus token is sealed, tested, used for paged day reads with a summary check, cached and recorded without the token',async t=>{
  const f=await gateway(t),yesterday=beijing(Date.now()-DAY_MS);
  assert.deepEqual((await f.call('/api/muse/connectors')).body.connectors.map(item=>[item.id,item.state]),[['nexus','none'],['drama-shell','none'],['jubian','none']]);

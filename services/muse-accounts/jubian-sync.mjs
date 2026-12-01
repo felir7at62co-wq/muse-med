@@ -75,33 +75,48 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
  manuscriptRecheckMs=7*DAY_MS,backoffMs=30*MINUTE,now=Date.now,log=()=>{}}){
  class Stop extends Error{constructor(reason){super(reason);this.reason=reason;}}
  class Expired extends Error{}
+ class CredentialChanged extends Error{}
  let pausedUntil=0,timers=[],chain=Promise.resolve();
  const lastRefresh=new Map();
  // Rounds and refreshes run one after another, so two never read 剧变 for the same person at once.
  const serial=work=>{const turn=chain.then(work);chain=turn.catch(()=>{});return turn;};
 
- // One read with one person's token, recorded; returns null for a refusal that only skips this item.
+ // One person's round uses a single saved credential for every read, including signed downloads.
  function person(account){
-  let calls=0;
-  const token=()=>{const value=store.token(account,'jubian');if(value===null)throw new Expired();return value;};
+  let credential,calls=0;
+  const assertCurrent=()=>{
+   if(credential===undefined)credential=store.credential(account,'jubian');
+   if(!credential||store.revision(account,'jubian')!==credential.revision)throw new CredentialChanged();
+  };
   async function call(endpoint,query,read,{optional=false}={}){
+   assertCurrent();
    if(now()<pausedUntil)throw new Stop('paused');
    if(calls>=maxCallsPerPerson)throw new Stop('budget');
    calls++;
    const started=now();
    const record=(result,extra={})=>{try{store.record({account,connector:'jubian',endpoint,query:{job:'jubian-sync',...query},at:started,result,ms:Math.round(now()-started),...extra});}
     catch(error){log('call record failed: '+String(error?.message??error).slice(0,120));}};
-   try{const result=await read(token());record('ok',{rows:result.rows??null,bytes:result.bytes??null});return result;}
+   try{
+    const result=await read(credential.token);
+    assertCurrent();
+    record('ok',{rows:result.rows??null,bytes:result.bytes??null});
+    return result;
+   }
    catch(error){
-    if(error instanceof Expired)throw error;
-    if(error instanceof ConnectorUpstreamError&&error.kind==='unauthorized'){record('unauthorized');store.setState(account,'jubian','expired','对方说 token 无效或已过期（剧变同步）');throw new Expired();}
+    if(error instanceof ConnectorUpstreamError&&error.kind==='unauthorized'){
+     record('unauthorized');
+     if(!store.setStateIfRevision(account,'jubian',credential.revision,'expired','对方说 token 无效或已过期（剧变同步）'))throw new CredentialChanged();
+     throw new Expired();
+    }
     record('failed');
+    if(error instanceof CredentialChanged)throw error;
+    assertCurrent();
     if(error instanceof ConnectorUpstreamError&&(error.status===429||error.status>=500)){pausedUntil=now()+backoffMs;throw new Stop('upstream-busy');}
     if(optional)return null;
     throw error;
    }
   }
-  return {call,get calls(){return calls;}};
+  return {call,assertCurrent,get calls(){return calls;}};
  }
  const usable=account=>{const state=store.state(account,'jubian').state;return state==='ready'||state==='failed';};
 
@@ -140,6 +155,7 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
  async function detail(who,scriptId){
   const storyboards=await readAll(who,'jubian/project-detail',scriptId,(token,page)=>reads.storyboards(token,scriptId,page,100));
   const episodes=await readAll(who,'jubian/project-detail',scriptId,(token,page)=>reads.episodes(token,scriptId,page,100));
+  who.assertCurrent();
   db.exec('BEGIN');
   try{
    if(storyboards.complete)db.prepare('DELETE FROM jubian_storyboards WHERE script_id=?').run(scriptId);
@@ -158,6 +174,7 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
   const before=db.prepare('SELECT storyboard_total,task_total,active_at,detail_at FROM jubian_projects WHERE script_id=?').get(scriptId)??{};
   const boards=await who.call('jubian/project-probe',{script_id:scriptId,kind:'storyboards'},async token=>{const value=await reads.storyboards(token,scriptId,1,1);return {...value,rows:value.value.rows.length};});
   const first=await who.call('jubian/project-probe',{script_id:scriptId,kind:'tasks'},async token=>{const value=await reads.tasks(token,scriptId,1,20);return {...value,rows:value.value.rows.length};});
+  who.assertCurrent();
   const taskTotal=first.value.total,boardTotal=boards.value.total;
   let saved=saveTasks(scriptId,first.value.rows),fresh=saved.fresh,cost=saved.cost,latest=saved.latest;
   const arrived=taskTotal!==null&&before.task_total!==null&&before.task_total!==undefined?taskTotal-before.task_total:0;
@@ -191,7 +208,7 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
     upsertPerson(account,{total:balance.total,remaining:balance.remaining,withheld:balance.withheld,available:balance.available,balance_source:balance.source,
      company:balance.company,main_dept:balance.main_dept,second_dept:balance.second_dept,balance_reason:null,balance_at:now()});
    }catch(error){
-    if(error instanceof Expired||error instanceof Stop)throw error;
+    if(error instanceof Expired||error instanceof Stop||error instanceof CredentialChanged)throw error;
     upsertPerson(account,{balance_reason:error?.code===403?'剧变没给这个账号看余额的权限':'读余额失败'});
    }
    // Every project the token sees.
@@ -201,6 +218,7 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
     total=result.value.total;listed.push(...result.value.rows);
     if(!result.value.rows.length||total===null||listed.length>=total){complete=true;break;}
    }
+   who.assertCurrent();
    db.exec('BEGIN');
    try{
     const upsert=db.prepare(`INSERT INTO jubian_projects(script_id,name,manuscript_name,manuscript_id,episode_count,creator_id,creator_name,created_at,updated_at,listed_at) VALUES(?,?,?,?,?,?,?,?,?,?)
@@ -220,12 +238,13 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
    for(const item of candidates){
     if(item.script_id===asked)continue;
     if(item.probed_at!==null&&now()-item.probed_at<probeFreshMs)continue;
-    try{await probe(who,item.script_id);}catch(error){if(error instanceof Expired||error instanceof Stop)throw error;log(`probe failed for project ${item.script_id}: ${String(error?.message??error).slice(0,80)}`);}
+    try{await probe(who,item.script_id);}catch(error){if(error instanceof Expired||error instanceof Stop||error instanceof CredentialChanged)throw error;log(`probe failed for project ${item.script_id}: ${String(error?.message??error).slice(0,80)}`);}
    }
    if(asked!==null)await probe(who,asked,{deep:true});
    upsertPerson(account,{synced_at:now()});
    return finish('ok');
   }catch(error){
+   if(error instanceof CredentialChanged)return finish('credential-changed');
    if(error instanceof Expired){upsertPerson(account,{reason:'token 已过期'});return finish('expired');}
    if(error instanceof Stop){if(error.reason!=='budget')upsertPerson(account,{reason:'剧变暂时忙，稍后再同步'});else upsertPerson(account,{synced_at:now()});return finish(error.reason);}
    upsertPerson(account,{reason:'同步失败'});
@@ -248,12 +267,13 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
  }
 
  // Write one manuscript's folder atomically, like the 剧壳 import: built under a `.` name the console skips, then swapped in.
- async function write(manuscriptId,info,episodes){
+ async function write(manuscriptId,info,episodes,assertCurrent){
   const name='剧变-'+safeName(String(manuscriptId)),folder=join(root,name),building=join(root,'.building-'+name+'-'+process.pid),old=join(root,'.old-'+name+'-'+process.pid);
   await rm(building,{recursive:true,force:true});await mkdir(building,{recursive:true,mode:0o750});
   for(const episode of episodes)await writeFile(join(building,`第${String(episode.number).padStart(3,'0')}集.md`),episode.content+'\n',{mode:0o640});
   await writeFile(join(building,'说明.json'),JSON.stringify(info,null,2)+'\n',{mode:0o640});
   await rm(old,{recursive:true,force:true});
+  try{assertCurrent();}catch(error){await rm(building,{recursive:true,force:true});throw error;}
   try{await rename(folder,old);}catch(error){if(error?.code!=='ENOENT')throw error;}
   await rename(building,folder);
   await rm(old,{recursive:true,force:true});
@@ -282,7 +302,7 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
   // Field names follow the console's import contract (.artifacts/web-console/剧壳导入-剧本库字段.md), with source "jubian".
   await write(item.manuscript_id,{title,status:'final',source:'jubian',kind:'official',jubianId:String(item.manuscript_id),originalTitle:title,
    ...item.episode_count!==null?{episodesTotal:item.episode_count}:{},episodesSplit:plan.split,importedAt:new Date(now()).toISOString(),
-   projects:projectsOf(item.manuscript_id,item.name),files:[{name:infoText(name)||'未命名',sha256,bytes:bytes.length}]},plan.episodes);
+   projects:projectsOf(item.manuscript_id,item.name),files:[{name:infoText(name)||'未命名',sha256,bytes:bytes.length}]},plan.episodes,who.assertCurrent);
   return {imported:true,file_name:name,sha256,bytes:bytes.length,episodes:plan.episodes.length};
  }
 
@@ -310,7 +330,7 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
       seen+=result.value.rows.length;
       if(!result.value.rows.length||result.value.total===null||seen>=result.value.total)break;
      }
-    }catch(error){if(error instanceof Stop&&error.reason!=='budget')throw error;if(!(error instanceof Expired)&&!(error instanceof Stop))log('manuscript list failed: '+String(error?.message??error).slice(0,120));}
+    }catch(error){if(error instanceof Stop&&error.reason!=='budget')throw error;if(!(error instanceof Expired)&&!(error instanceof Stop)&&!(error instanceof CredentialChanged))log('manuscript list failed: '+String(error?.message??error).slice(0,120));}
    }
    counts.listed=readers.size;
    // New manuscripts first, then those whose 剧变 update time changed, then weekly rechecks, oldest check first.
@@ -323,13 +343,14 @@ export function createJubianSync({store,reads,db,secure=()=>true,root,peopleInte
     if(!usable(item.account)){counts.waiting++;continue;}
     try{
      const result=await importOne(who,item);
+     if(!result.imported)who.assertCurrent();
      db.prepare(`UPDATE jubian_manuscripts SET file_name=coalesce(?,file_name),sha256=coalesce(?,sha256),bytes=coalesce(?,bytes),checked_update=?,checked_at=?,skipped=?,
       imported_at=coalesce(?,imported_at),episodes=coalesce(?,episodes) WHERE manuscript_id=?`)
       .run(result.file_name??null,result.sha256??null,result.bytes??null,item.updated_at,now(),result.skipped??null,result.imported?now():null,result.episodes??null,item.manuscript_id);
      if(result.imported)counts.imported++;else if(result.unchanged)counts.unchanged++;else counts.skipped++;
     }catch(error){
      if(error instanceof Stop&&error.reason!=='budget')throw error;
-     if(error instanceof Stop||error instanceof Expired){counts.waiting++;continue;}
+     if(error instanceof Stop||error instanceof Expired||error instanceof CredentialChanged){counts.waiting++;continue;}
      counts.skipped++;
      log(`manuscript ${item.manuscript_id} failed: ${String(error?.message??error).slice(0,80)}`);
     }
