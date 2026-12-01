@@ -213,7 +213,7 @@ it('replays the fully populated 7315 no-reference create request through transpo
   const platformId = 'FANG_ZHOU'
   const writes: Record<string, unknown>[] = []
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    const url = String(input)
+    const url = input instanceof Request ? input.url : input.toString()
     let data: unknown
     if (url.includes('getSelectList')) data = [{ id: 66, modelId, platformId, unitPrice: 1, unit: '张',
       genTypes: [{ id: 97, type: 3 }],
