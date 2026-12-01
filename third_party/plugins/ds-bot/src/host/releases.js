@@ -24,6 +24,7 @@ import { appendFile, readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { whoAsked } from './company.js'
+import { otherWorkspaces, scanProgress } from './progress.js'
 import { output } from './tools.js'
 
 export const RELEASE_TOOL = 'transcribe_release'
@@ -38,6 +39,8 @@ const SLIP_BYTES_MAX = 512 * 1024
 // A summary lists at most this many dramas, newest activity first; a detail answer pages each of its lists by this size.
 const SUMMARY_MAX = 60
 const DETAIL_PAGE = 20
+// Changes of the team hold kept with it, newest last.
+const GATE_LOG_MAX = 50
 const PUBLISH_SUFFIX = '__drama_publish'
 
 const invalid = message => Object.assign(new Error(message), { code: 'bot/invalid' })
@@ -186,6 +189,20 @@ export function install(rt) {
   const prefs = () => rt.state.prefs?.transcribeRelease ?? {}
   const mode = () => (RELEASE_MODES.includes(prefs().mode) ? prefs().mode : mode0)
   const botName = botId => rt.botOf(botId)?.name ?? botId
+  // The team-wide hold (停批): open unless a releaser set hold, kept in the settings with its recent changes so a new chat,
+  // another Bot or a restart reads the same state.
+  const gate = () => (prefs().gate?.state === 'hold' ? prefs().gate : { state: 'open', ...(prefs().gate ?? {}) })
+  const lasted = since => {
+    const minutes = Math.max(0, Math.round((now() - Date.parse(since)) / 60_000))
+    return minutes < 60 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`
+  }
+  const gateShown = () => {
+    const current = gate()
+    return { state: current.state, ...(current.at === undefined ? {} : { since: current.at, for: lasted(current.at), by: current.by }),
+      ...(current.reason === undefined ? {} : { reason: current.reason }) }
+  }
+  // The most episodes one drama may have with a raw result and no script once a submission goes ahead; unset, no limit.
+  const backlogCap = () => (Number.isSafeInteger(prefs().backlogCap) && prefs().backlogCap > 0 ? prefs().backlogCap : undefined)
 
   const storeKind = rt.config?.transcribeReleaseStore ?? 'file'
   if (!RELEASE_STORES.includes(storeKind)) throw new Error(`ds-bot: transcribeReleaseStore must be one of ${RELEASE_STORES.join(', ')}, not ${storeKind}`)
@@ -331,6 +348,22 @@ export function install(rt) {
    *   release each input goes ahead under (`owner` for the person's own turn) and, under `warn`, what went ahead without
    *   one; or why the call is refused.
    */
+  // The drama's backlog now and if these episodes go ahead: episodes with a raw result and no script in any copy of the
+  // drama. Undefined when the folders cannot be read in full, so missing data never blocks a submission.
+  async function backlogOf(root, numbers) {
+    const result = await scanProgress(root, { episodes: true, others: otherWorkspaces(rt), now: now() })
+    if (result.state !== 'done' || result.note !== undefined || result.dramas_not_listed !== undefined) return undefined
+    const raw = new Set(), script = new Set()
+    for (const row of result.dramas) {
+      for (const episode of row.episodes ?? []) {
+        if (episode.raw) raw.add(episode.n)
+        if (episode.script) script.add(episode.n)
+      }
+    }
+    const before = [...raw].filter(number => !script.has(number))
+    return { before: before.length, after: new Set([...before, ...numbers.filter(number => !script.has(number))]).size }
+  }
+
   async function checkTranscription({ exec, project, inputs }) {
     if (mode() === 'off') return { go: true, releases: {} }
     if (whoAsked(rt, exec) === 'owner') return { go: true, releases: Object.fromEntries(inputs.map(input => [input, 'owner'])) }
@@ -338,6 +371,23 @@ export function install(rt) {
     if (botId === undefined) return { go: true, releases: {} }
     const root = await realOf(project)
     const drama = dramaOf(root)
+    const name = drama.title || basename(root)
+    // The team hold and the drama's backlog limit come before the grants: under enforce they refuse even a released
+    // episode; under warn the call goes ahead and the Bot is told.
+    const held = []
+    const current = gate()
+    if (current.state === 'hold') {
+      held.push(`全队停批中：${current.by ?? '?'} 于 ${current.at} 定的${current.reason === undefined ? '' : `（${current.reason}）`}，已停 ${lasted(current.at)}；恢复要 ${await releaserText()} 用 ${RELEASE_TOOL} 把 gate 改回 open。`)
+    }
+    const cap = backlogCap()
+    if (cap !== undefined) {
+      const counted = await backlogOf(root, inputs.map(episodeOf).filter(number => number !== undefined))
+      if (counted !== undefined && counted.after > cap && counted.after > counted.before) {
+        held.push(`《${name}》积压（有 raw、没正文）现在 ${counted.before} 集，这次提交后会到 ${counted.after} 集，超过每部剧 ${cap} 集的上限；先把正文写上来，再提交新的 ASR。`)
+      }
+    }
+    if (held.length > 0 && mode() === 'enforce') return { go: false, reason: held.join('') }
+    const heldNotice = held.length === 0 ? '' : `${held.join('')}现在是提醒档：这次照常提交了。`
     const rows = await records()
     const at = now()
     const { live, revoked, waiting } = standing(rows, at)
@@ -349,8 +399,7 @@ export function install(rt) {
       if (grant === undefined) missing.push({ input, number })
       else releases[input] = grant.id
     }
-    if (missing.length === 0) return { go: true, releases }
-    const name = drama.title || basename(root)
+    if (missing.length === 0) return { go: true, releases, ...(heldNotice === '' ? {} : { notice: heldNotice }) }
     const numbers = missing.map(item => item.number).filter(number => number !== undefined)
     const unnamed = missing.filter(item => item.number === undefined).map(item => basename(item.input))
     const which = [numbers.length > 0 && `第 ${episodeText(numbers)} 集`, unnamed.length > 0 && `${unnamed.join('、')}（文件名里没有集号）`].filter(Boolean).join('和')
@@ -368,7 +417,7 @@ export function install(rt) {
     if (mode() === 'warn') {
       await append({ id: `u-${randomUUID().slice(0, 8)}`, at: beijing(at), action: 'unreleased', scope: 'transcribe', project: root, name,
         episodes: episodeText(numbers), by: { kind: 'bot', botId, name: botName(botId) }, session: exec.agent?.id, note: reason })
-      return { go: true, releases, notice: `${reason}现在是提醒档：这次照常提交了，已记为未放行；改成拦截档后，这样的提交会被拒绝。` }
+      return { go: true, releases, notice: `${heldNotice}${reason}现在是提醒档：这次照常提交了，已记为未放行；改成拦截档后，这样的提交会被拒绝。` }
     }
     return { go: false, reason }
   }
@@ -487,16 +536,18 @@ export function install(rt) {
   // The tool is offered only where the Host turned releases on, so a Muse that never uses them shows no new tool.
   if (mode0 !== 'off') rt.teamTools.push(defineTool({
     name: RELEASE_TOOL,
-    description: 'Transcription releases: which episodes of which drama may be transcribed (paid speech recognition through audio_transcribe start), and which dramas may be put on the shelf (drama_publish). "grant" releases episodes (scope transcribe, the default) or a whole drama for the shelf (scope publish, with work_id), and answers already, making nothing, when unrevoked grants cover all of it from the requested start time; "revoke" withdraws a grant by its id and stops later submissions only; "list" alone gives one line per drama (released episodes, how many are still owed, the latest grant); "list" with project, or with detail, gives every grant, revocation and unreleased attempt of that drama (or of all, with detail), still owed apart from those a grant now covers, in pages; ask for detail one drama at a time; "settings" reads the mode and who may release, and only the person typing in Muse changes them. Only the person and the Bots on the release list may grant or revoke; the record names who did it and when.',
+    description: 'Transcription releases: which episodes of which drama may be transcribed (paid speech recognition through audio_transcribe start), and which dramas may be put on the shelf (drama_publish). "grant" releases episodes (scope transcribe, the default) or a whole drama for the shelf (scope publish, with work_id), and answers already, making nothing, when unrevoked grants cover all of it from the requested start time; "revoke" withdraws a grant by its id and stops later submissions only; "list" alone gives one line per drama (released episodes, how many are still owed, the latest grant); "list" with project, or with detail, gives every grant, revocation and unreleased attempt of that drama (or of all, with detail), still owed apart from those a grant now covers, in pages; ask for detail one drama at a time; "gate" reads the team-wide hold (停批) with its recent changes, and with gate open or hold (hold needs a note giving the reason) sets it: under enforce a hold refuses every transcription submission from a Bot, released or not, until it is open again; "settings" reads the mode, who may release and the per-drama backlog limit (episodes with a raw result and no script; a submission that would push a drama past it is refused under enforce), and only the person typing in Muse changes them. "list" also shows the current hold. Only the person and the Bots on the release list may grant or revoke; the record names who did it and when.',
     parameters: {
-      action: { type: 'string', required: true, enum: ['grant', 'revoke', 'list', 'settings'], description: 'What to do' },
+      action: { type: 'string', required: true, enum: ['grant', 'revoke', 'list', 'gate', 'settings'], description: 'What to do' },
       project: { type: 'string', description: 'grant (transcribe): the drama folder, the project passed to audio_transcribe; list: narrow to one drama' },
       episodes: { type: 'string', description: 'grant (transcribe): episodes such as 1-12,15, or all' },
       scope: { type: 'string', enum: ['transcribe', 'publish'], description: 'grant: transcribe (default) or publish' },
       work_id: { type: 'string', description: 'grant (publish): the work id drama_publish takes, such as hongguo:7653082592249400382' },
       from: { type: 'string', description: 'grant: when the release starts, ISO time with zone such as 2026-11-30T10:00+08:00; omitted, at once' },
       id: { type: 'string', description: 'revoke: the grant id' },
-      note: { type: 'string', description: 'grant/revoke: one line on why' },
+      note: { type: 'string', description: 'grant/revoke/gate: one line on why' },
+      gate: { type: 'string', enum: ['open', 'hold'], description: 'gate: open to let submissions go ahead, hold to stop them all; omitted, gate only reads' },
+      backlog_cap: { type: 'integer', description: 'settings: the most episodes one drama may have with a raw result and no script after a submission; 0 removes the limit' },
       mode: { type: 'string', enum: RELEASE_MODES, description: 'settings: off, warn (record unreleased calls, let them go ahead) or enforce (refuse them)' },
       releasers: { type: 'array', items: { type: 'string' }, description: 'settings: the Bot names that may release, replacing the list' },
       force: { type: 'boolean', description: 'grant: make the grant even when unrevoked grants already cover all of it; without it such a grant answers already with those grants' },
@@ -508,11 +559,16 @@ export function install(rt) {
       await rt.load()
       const at = now()
       if (args.action === 'settings') {
-        const change = args.mode !== undefined || args.releasers !== undefined
+        const change = args.mode !== undefined || args.releasers !== undefined || args.backlog_cap !== undefined
         if (change) {
           if (whoAsked(rt, exec) !== 'owner') return JSON.stringify({ state: 'refused', reason: '只有主理人在 Muse 里亲手打字时能改放行设置。' })
           const next = { ...prefs() }
           if (args.mode !== undefined) next.mode = args.mode
+          if (args.backlog_cap !== undefined) {
+            if (!Number.isSafeInteger(args.backlog_cap) || args.backlog_cap < 0 || args.backlog_cap > 1000) return JSON.stringify({ state: 'refused', reason: 'backlog_cap 要写 0 到 1000 的整数，0 表示不限。' })
+            if (args.backlog_cap === 0) delete next.backlogCap
+            else next.backlogCap = args.backlog_cap
+          }
           if (args.releasers !== undefined) {
             const bots = Object.values(rt.state.bots ?? {})
             const unknown = args.releasers.filter(name => !bots.some(bot => bot.name === name || bot.id === name))
@@ -523,7 +579,8 @@ export function install(rt) {
           rt.state.prefs.transcribeRelease = next
           await rt.save()
         }
-        return JSON.stringify({ state: 'done', mode: mode(), releasers: (await releasers()).map(botName), person_always: true })
+        return JSON.stringify({ state: 'done', mode: mode(), releasers: (await releasers()).map(botName), person_always: true,
+          backlog_cap: backlogCap() ?? 'none', gate: gateShown() })
       }
       if (args.action === 'list') {
         const rows = await records()
@@ -535,7 +592,7 @@ export function install(rt) {
         const { owed, resolved } = attempts(relevant, live)
         // Without a drama or `detail`, one line per drama, so a coordinator's chat does not fill with every row.
         if (root === undefined && args.detail !== true) {
-          return JSON.stringify({ state: 'done', mode: mode(), sampled_at: beijing(at), ...summary(relevant, live, owed),
+          return JSON.stringify({ state: 'done', mode: mode(), gate: gateShown(), sampled_at: beijing(at), ...summary(relevant, live, owed),
             next: '要看某部剧的每条放行和未放行记录：list 带上 project（那部剧的目录）；要看全部明细：list 加 detail: true，用 page 翻页。' })
         }
         const page = Number.isSafeInteger(args.page) && args.page > 0 ? args.page : 1
@@ -549,14 +606,29 @@ export function install(rt) {
           unreleased_owed: paged(owed), unreleased_resolved: paged(resolved),
         }
         const more = Object.values(sections).some(section => section.total > page * DETAIL_PAGE)
-        return JSON.stringify({ state: 'done', mode: mode(), sampled_at: beijing(at), page, page_size: DETAIL_PAGE,
+        return JSON.stringify({ state: 'done', mode: mode(), gate: gateShown(), sampled_at: beijing(at), page, page_size: DETAIL_PAGE,
           ...Object.fromEntries(Object.entries(sections).map(([key, section]) => [key, section.rows])),
           totals: Object.fromEntries(Object.entries(sections).map(([key, section]) => [key, section.total])),
           revoked_grants: sections.revoked.rows.flatMap(row => typeof row.revokes === 'string' ? [row.revokes] : []),
           ...(more ? { next_page: page + 1 } : {}) })
       }
+      if (args.action === 'gate' && args.gate === undefined) {
+        return JSON.stringify({ state: 'done', gate: gateShown(), changes: (prefs().gateLog ?? []).slice(-DETAIL_PAGE).reverse() })
+      }
       const actor = await actorOf(exec)
-      if (actor === undefined) return JSON.stringify({ state: 'refused', reason: `只有 ${await releaserText()} 能放行或撤回。` })
+      if (actor === undefined) return JSON.stringify({ state: 'refused', reason: `只有 ${await releaserText()} 能放行、撤回、停批或恢复。` })
+      if (args.action === 'gate') {
+        if (!['open', 'hold'].includes(args.gate)) return JSON.stringify({ state: 'refused', reason: 'gate 只能是 open 或 hold。' })
+        const reason = typeof args.note === 'string' && args.note.trim() ? args.note.trim().slice(0, 400) : undefined
+        if (args.gate === 'hold' && reason === undefined) return JSON.stringify({ state: 'refused', reason: '停批要在 note 里写理由，例如「积压 26，超过 20」。' })
+        const previous = gate().state
+        if (previous === args.gate) return JSON.stringify({ state: 'already', gate: gateShown() })
+        const entry = { state: args.gate, at: beijing(at), by: actor.name, ...(reason === undefined ? {} : { reason }) }
+        rt.state.prefs ??= {}
+        rt.state.prefs.transcribeRelease = { ...prefs(), gate: entry, gateLog: [...(prefs().gateLog ?? []), entry].slice(-GATE_LOG_MAX) }
+        await rt.save()
+        return JSON.stringify({ state: 'done', previous, gate: gateShown() })
+      }
       const by = { kind: actor.kind, name: actor.name, ...(actor.botId === undefined ? {} : { botId: actor.botId }), ...(actor.via === undefined ? {} : { via: actor.via }) }
       if (args.action === 'revoke') {
         const rows = await records()

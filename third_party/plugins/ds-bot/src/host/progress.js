@@ -546,6 +546,18 @@ async function readHead(fs, path) {
 }
 
 /**
+ * Where copies of a drama may sit besides a scanned directory: the team folder, DS Bot's own default workspace, and
+ * every Bot's, group's and group member's own working folder. Entries may be undefined or missing on disk; `scanProgress`
+ * skips those.
+ * @param {object} rt The DS Bot runtime.
+ * @returns {Array<string | undefined>} The candidate folders.
+ */
+export function otherWorkspaces(rt) {
+  return [rt.teamFolder?.(), rt.defaultTeamFolder?.(), ...Object.values(rt.state?.bots ?? {}).map(bot => bot.workDir),
+    ...Object.values(rt.state?.rooms ?? {}).flatMap(room => [room.workDir, ...Object.values(room.memberDirs ?? {})])]
+}
+
+/**
  * Offer `drama_progress` to every Bot.
  * @param {object} rt The DS Bot runtime.
  * @returns {void}
@@ -569,10 +581,7 @@ export function install(rt) {
       }
       const root = given === undefined ? rt.teamFolder?.() : isAbsolute(given) ? given : resolve(cwd, given)
       if (typeof root !== 'string') return JSON.stringify({ state: 'refused', reason: '没有团队文件夹，请用 directory 给出要看的目录。' })
-      // Where copies of a drama turn up besides the scanned directory: the team folder, DS Bot's own default workspace,
-      // and every Bot's, group's and group member's own working folder.
-      const others = [rt.teamFolder?.(), rt.defaultTeamFolder?.(), ...Object.values(rt.state?.bots ?? {}).map(bot => bot.workDir),
-        ...Object.values(rt.state?.rooms ?? {}).flatMap(room => [room.workDir, ...Object.values(room.memberDirs ?? {})])]
+      const others = otherWorkspaces(rt)
       return JSON.stringify(await scanProgress(root, { drama: args.drama, episodes: args.episodes === true, others, allOthers: given === undefined, now: now() }))
     },
   }))
