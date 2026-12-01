@@ -219,7 +219,7 @@ function lastReason(agent: Agent) {
   return agent.session.snapshotEvents().findLast(event => event.type === 'turn/end')?.data.reason
 }
 
-describe('published Muse 200K policy through real loop and JSONL', () => {
+describe('published Muse 470K policy through real loop and JSONL', () => {
   it.each([
     { chars: 15_900, admitted: true },
     { chars: 28_000, admitted: false },
@@ -251,24 +251,28 @@ describe('published Muse 200K policy through real loop and JSONL', () => {
   })
 
   it('uses the same policy for the ordinary session, Bot and product defaults', async () => {
-    expect(policy).toEqual({ adaptiveBudget: true, workingTokenLimit: 200_000,
-      thresholdRatio: 0.45, headroomTokens: 16_384, retainTokens: 65_536, maxTokens: 16_384,
-      continueCeilingTokens: 240_000, recoveryRegrowthTokens: 32_768 })
+    expect(policy).toEqual({ adaptiveBudget: true, workingTokenLimit: 470_000,
+      thresholdRatio: 0.47, headroomTokens: 16_384, retainTokens: 65_536, maxTokens: 16_384,
+      continueCeilingTokens: 540_000, recoveryRegrowthTokens: 32_768 })
     expect(await readPolicy('apps/desktop-host/presets/standard/agent.cordis.yml')).toEqual(policy)
     expect(await readPolicy('apps/desktop-host/presets/bot-coordinator/agent.cordis.yml')).toEqual(policy)
   })
 
   for (const route of routes) {
     const spec = resolveCompactSpec(resolveTargetPolicy(resolveConfig(policy), route), route.window, route.output)
-    it(`${route.model} remains uncompressed just below ${spec.thresholdTokens}`, async () => {
-      const h = await harness(route, spec.thresholdTokens - 2_000)
-      expect(h.ctx.tokenMeter.measure(h.agent.session).totalTokens).toBe(spec.thresholdTokens - 2_000)
-      await run(h.agent)
-      expect(h.adapter.summaries).toHaveLength(0)
-      expect(h.adapter.ordinary).toHaveLength(2)
-      expect(h.executions).toBe(1)
-      expect(lastReason(h.agent)).toEqual({ kind: 'completed' })
-    })
+    for (const tokens of [250_000, spec.thresholdTokens - 2_000]) {
+      it(`${route.model} remains uncompressed at ${tokens}, below ${spec.thresholdTokens}, without a working-budget attempt`, async () => {
+        const h = await harness(route, tokens)
+        expect(h.ctx.tokenMeter.measure(h.agent.session).totalTokens).toBe(tokens)
+        await run(h.agent)
+        expect(h.adapter.summaries).toHaveLength(0)
+        expect(h.adapter.ordinary).toHaveLength(2)
+        expect(h.executions).toBe(1)
+        expect(h.agent.session.snapshotEvents().filter(event => event.type === 'assistant/attempt'
+          && JSON.stringify(event.data).includes('WORKING_CONTEXT_LIMIT'))).toHaveLength(0)
+        expect(lastReason(h.agent)).toEqual({ kind: 'completed' })
+      })
+    }
 
     for (const tokens of [spec.thresholdTokens + 2_000, 475_100]) {
       it(`${route.model} compacts ${tokens} and resumes the persisted replacement`, async () => {
@@ -337,25 +341,25 @@ describe('published Muse 200K policy through real loop and JSONL', () => {
     expect(h.adapter.ordinary).toHaveLength(2)
   })
 
-  it('compacts old history under the 200K limit while retaining a large new input and tool pairs', async () => {
+  it('compacts old history under the 470K limit while retaining a large new input and tool pairs', async () => {
     const h = await harness(routes[0], 20_000)
     const prefix = 'CURRENT_PROTECTED_INPUT: '
-    const input = prefix + '新'.repeat((190_000 - 8) * 4 - prefix.length)
+    const input = prefix + '新'.repeat((460_000 - 8) * 4 - prefix.length)
     const requestPrices: number[] = []
     h.adapter.onOrdinary = () => { requestPrices.push(h.ctx.tokenMeter.measureWorkingContext(h.agent.session).totalTokens) }
     await run(h.agent, input)
     expect(lastReason(h.agent)).toEqual({ kind: 'completed' })
     expect(h.adapter.summaries.length).toBeGreaterThanOrEqual(1)
     expect(h.adapter.ordinary).toHaveLength(2)
-    expect(requestPrices[0]).toBeGreaterThan(185_000)
-    expect(requestPrices[0]).toBeLessThan(200_000)
+    expect(requestPrices[0]).toBeGreaterThan(455_000)
+    expect(requestPrices[0]).toBeLessThan(470_000)
     expect(h.adapter.ordinary[0]?.messages.some(message => message.content.some(block => block.type === 'text' && block.text === input))).toBe(true)
     expect(JSON.stringify(h.adapter.ordinary[0]?.messages)).not.toContain('OLD_CHINESE_HISTORY')
     const resumed = h.adapter.ordinary[1]
     expect(JSON.stringify(resumed?.messages)).toContain('CURRENT_TOOL_RESULT')
     expect(JSON.stringify(resumed?.messages)).toContain('review-once')
     expect(h.executions).toBe(1)
-    process.stdout.write(`${JSON.stringify({ model: routes[0].model, protectedInputTokens: 190_000,
+    process.stdout.write(`${JSON.stringify({ model: routes[0].model, protectedInputTokens: 460_000,
       recoveredRequestTokens: requestPrices[0], finalKind: lastReason(h.agent)?.kind, toolExecutions: h.executions })}\n`)
   })
 

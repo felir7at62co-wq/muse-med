@@ -72,8 +72,8 @@ export async function apply(ctx) {
   assert.ok(policy)
   const selectedPolicy = { ...policy, ...(policy.modelPolicies ?? []).find(row => row.provider === 'muse-cloud-yunying' && row.model === 'gpt-6-sol') }
   assert.equal(selectedPolicy.adaptiveBudget, true)
-  assert.equal(selectedPolicy.workingTokenLimit, 200000)
-  assert.equal(selectedPolicy.thresholdRatio, 0.45)
+  assert.equal(selectedPolicy.workingTokenLimit, 470000)
+  assert.equal(selectedPolicy.thresholdRatio, 0.47)
   assert.equal(selectedPolicy.headroomTokens, 16384)
   assert.equal(selectedPolicy.maxTokens, 16384)
   const pressureThreshold = Math.min(128000 * selectedPolicy.thresholdRatio, 128000 - 32768 - selectedPolicy.headroomTokens, selectedPolicy.workingTokenLimit)
