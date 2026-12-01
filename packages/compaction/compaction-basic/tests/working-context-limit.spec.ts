@@ -151,6 +151,30 @@ function historySeed(
   return session.snapshotEvents()
 }
 
+/** One turn per user/assistant pair; each entry is the character count of that message, oldest first. */
+function shapedSeed(chars: readonly number[], model = 'limited'): readonly SessionEvent[] {
+  const session = Session.create(SessionId('budget-shaped'))
+  for (let index = 0; index < chars.length; index += 2) {
+    const turn = index / 2 + 1
+    session.append('turn/start', { turn })
+    if (turn === 1) session.append('system/message', { turn, step: 1,
+      message: createSystemMessage('You are an AI agent powered by DeepSeek Harness.'),
+    }, { surfaceOp: 'append' })
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: `SHAPED_${String(turn)}; ${'H'.repeat(chars[index] ?? 0)}` }], source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    session.append('step/start', { turn, step: 1 })
+    if (turn === 1) session.append('request/header', { header: { config: { provider: 'mock', model } }, reason: 'initial' })
+    session.append('assistant/message', { turn, step: 1, stream: [], message: createMessage({
+      role: 'assistant', content: [{ type: 'text', text: `answer ${'A'.repeat(chars[index + 1] ?? 0)}` }],
+      source: { kind: 'model', provider: 'mock', model },
+    }) }, { surfaceOp: 'append' })
+    session.append('step/end', { turn, step: 1 })
+    session.append('turn/end', { turn, reason: { kind: 'completed' } })
+  }
+  return session.snapshotEvents()
+}
+
 interface FixtureOptions {
   seed?: readonly SessionEvent[]
   model?: string
@@ -535,35 +559,37 @@ describe('final working-context admission', () => {
     expect(lastReason(agent)).toEqual({ kind: 'completed' })
   })
 
-  it('stops at the continuation ceiling and names the largest context entries', async () => {
-    const { agent, adapter } = await retained498K({ continueCeilingTokens: 450_000, capacityReportEntries: 2 })
+  it('continues above the continuation ceiling while below the safe input budget', async () => {
+    const { ctx, agent, adapter } = await retained498K({ continueCeilingTokens: 450_000 })
     adapter.summaryMode = 'error'
+    const warn = vi.spyOn(ctx.logger, 'warn')
     await send(agent, '继续下一段内容。')
-    expect(adapter.requests).toHaveLength(0)
-    const reason = lastReason(agent)
-    expect(reason).toMatchObject({ kind: 'error', error: { code: 'WORKING_CONTEXT_LIMIT' } })
-    const message = JSON.stringify(reason)
-    expect(message).toContain('the continuation limit is 450000')
-    expect(message).toMatch(/Largest context entries: seq \d+ ~\d+ tokens.*, seq \d+ ~\d+ tokens/)
+    expect(adapter.requests).toHaveLength(1)
+    expect(lastReason(agent)).toEqual({ kind: 'completed' })
+    expect(warn.mock.calls.some(([text]) => String(text).includes('above the continuation ceiling 450000'))).toBe(true)
   })
 
-  it('marks a protected new input that alone keeps the request above the continuation ceiling', async () => {
-    const { agent, adapter } = await harness({ thresholdRatio: 0.45, continueCeilingTokens: 400_000, capacityReportEntries: 1,
-      modelPolicies: [{ provider: 'mock', model: 'limited', workingTokenLimit: 300_000 }],
-    }, { seed: [], contextWindow: 1_000_000 })
+  // A protected input above the model's own safe budget is the only shape that stops the turn.
+  const oversizedInput = (extra: BasicCompactionConfig) => harness({ thresholdRatio: 0.45, continueCeilingTokens: 240_000, ...extra,
+    modelPolicies: [{ provider: 'mock', model: 'limited', workingTokenLimit: 200_000 }],
+  }, { seed: [], contextWindow: 400_000 })
+
+  it('stops at the safe input budget and names the protected entry that keeps the request above it', async () => {
+    const { agent, adapter } = await oversizedInput({ capacityReportEntries: 1 })
     await send(agent, `OVERSIZED_NEW_INPUT; ${'X'.repeat(1_900_000)}`)
     expect(adapter.requests).toHaveLength(0)
     const reason = lastReason(agent)
     expect(reason).toMatchObject({ kind: 'error', error: { code: 'WORKING_CONTEXT_LIMIT' } })
-    expect(JSON.stringify(reason)).toMatch(/Largest context entries: seq \d+ ~\d+ tokens \(protected\)\./)
+    const message = JSON.stringify(reason)
+    expect(message).toMatch(/the model's safe input budget is \d+\./)
+    expect(message).toMatch(/Largest context entries: seq \d+ ~\d+ tokens \(protected\)\./)
   })
 
   it('names no entries when the capacity report is disabled', async () => {
-    const { agent, adapter } = await retained498K({ continueCeilingTokens: 450_000, capacityReportEntries: 0 })
-    adapter.summaryMode = 'error'
-    await send(agent, '继续下一段内容。')
+    const { agent } = await oversizedInput({ capacityReportEntries: 0 })
+    await send(agent, `OVERSIZED_NEW_INPUT; ${'X'.repeat(1_900_000)}`)
     const message = JSON.stringify(lastReason(agent))
-    expect(message).toContain('the continuation limit is 450000')
+    expect(message).toContain("the model's safe input budget is")
     expect(message).not.toContain('Largest context entries')
   })
 
@@ -595,16 +621,26 @@ describe('final working-context admission', () => {
     expect(lastReason(agent)).toEqual({ kind: 'completed' })
   })
 
-  it('stops with the cause when the continuation ceiling leaves no room for any summary input', async () => {
+  it('continues with the logged cause when the continuation ceiling leaves no room for any summary input', async () => {
     const { ctx, agent, adapter } = await retained498K({ continueCeilingTokens: 16_000 })
     const warn = vi.spyOn(ctx.logger, 'warn')
     await send(agent, '继续下一段内容。')
     expect(adapter.summaries).toHaveLength(0)
-    expect(adapter.requests).toHaveLength(0)
-    const message = JSON.stringify(lastReason(agent))
-    expect(message).toContain('Compaction found no history range it could summarize')
-    expect(message).toContain('the continuation limit is 16000')
-    expect(warn.mock.calls.some(([text]) => String(text).startsWith('compaction recovery stopped the turn'))).toBe(true)
+    expect(adapter.requests).toHaveLength(1)
+    expect(lastReason(agent)).toEqual({ kind: 'completed' })
+    const recovery = warn.mock.calls.map(([text]) => String(text)).find(text => text.startsWith('compaction recovery'))
+    expect(recovery).toContain('compaction found no history range it could summarize')
+    expect(recovery).toContain('above the continuation ceiling 16000')
+  })
+
+  it('keeps a 375K session with an oldest entry above the summary cap working under a 240K ceiling', async () => {
+    const { agent, adapter } = await harness({ adaptiveBudget: true,
+      thresholdRatio: 0.45, headroomTokens: 16_384, retainTokens: 65_536, maxTokens: 16_384,
+      workingTokenLimit: 200_000, continueCeilingTokens: 240_000, recoveryRegrowthTokens: 32_768, modelPolicies: [],
+    }, { seed: shapedSeed([960_000, 4_000, 100_000, 100_000, 160_000, 160_000]), contextWindow: 1_000_000, maxTokens: 393_216 })
+    await send(agent, '继续下一段内容。')
+    expect(adapter.requests).toHaveLength(1)
+    expect(lastReason(agent)).toEqual({ kind: 'completed' })
   })
 
   it('continues retained context below a continuation ceiling under the safe budget', async () => {

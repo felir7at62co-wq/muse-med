@@ -25,14 +25,12 @@ export interface CompactionPolicyConfig {
    */
   workingTokenLimit?: number
   /**
-   * Optional positive hard ceiling for continuing with retained context after a
-   * working-budget recovery misses `workingTokenLimit`. The continuation bound is
-   * the lower of this ceiling and the calibrated safe input budget; at or above
-   * it the request stops with a capacity error. Set it below a provider's real
-   * request rejection line when the declared context window is larger. It also
-   * caps summary input at this ceiling minus the summary output cap and tool
-   * declarations, and a recovery at or above the bound summarizes the largest
-   * feasible older range once even when that cannot reach the target.
+   * Optional positive best-effort bound. When a working-budget recovery misses
+   * `workingTokenLimit` and the request is at or above the lower of this bound
+   * and the calibrated safe input budget, recovery summarizes the largest
+   * feasible older range once even when that cannot reach the target. It also
+   * caps summary input at this bound minus the summary output cap and tool
+   * declarations. It never stops a turn; only the safe input budget does.
    */
   continueCeilingTokens?: number
   /**

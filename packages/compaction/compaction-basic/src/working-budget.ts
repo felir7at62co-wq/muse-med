@@ -25,7 +25,7 @@ interface WorkingRequest {
   protectedNodes: readonly SessionSeq[]
   limit?: number
   safeInputBudget?: number
-  /** Retained-context continuation bound: the safe input budget clamped by `continueCeilingTokens`. */
+  /** Best-effort bound: the safe input budget clamped by `continueCeilingTokens`; it never stops a turn on its own. */
   continueBudget?: number
   attempts: number
   pending: boolean
@@ -43,14 +43,14 @@ interface MissedRecovery {
 interface CapacityFacts {
   readonly outcome: string
   readonly measured: number
-  readonly continueBudget: number
+  readonly safeInputBudget: number
   readonly largest: readonly { readonly seq: number; readonly tokens: number; readonly protected: boolean }[]
 }
 
 function capacityMessage(facts: CapacityFacts): string {
   const base = 'The request exceeds the model\'s estimated safe input budget and could not be reduced.'
   const parts = facts.largest.map(entry => `seq ${String(entry.seq)} ~${String(entry.tokens)} tokens${entry.protected ? ' (protected)' : ''}`)
-  return `${base} Compaction ${facts.outcome}; working context is about ${String(facts.measured)} tokens; the continuation limit is ${String(facts.continueBudget)}.`
+  return `${base} Compaction ${facts.outcome}; working context is about ${String(facts.measured)} tokens; the model's safe input budget is ${String(facts.safeInputBudget)}.`
     + (parts.length === 0 ? '' : ` Largest context entries: ${parts.join(', ')}.`)
     + ' Existing work is retained; reduce these entries or start a new session part before continuing.'
 }
@@ -93,13 +93,13 @@ export function registerWorkingBudget(
   // Keyed by the turn's phase signal, so a missed recovery is forgotten when the turn ends.
   const missedRecoveries = new WeakMap<AbortSignal, MissedRecovery>()
   const capacityFacts = (
-    agent: Agent, request: WorkingRequest, outcome: string, measured: number, continueBudget: number,
+    agent: Agent, request: WorkingRequest, outcome: string, measured: number, safeInputBudget: number,
   ): CapacityFacts => {
     const protectedSeqs = new Set(request.protectedNodes)
     const largest = [...ctx.tokenMeter.measureWorkingContext(agent.session).nodes]
       .sort((left, right) => right.tokens - left.tokens).slice(0, config.capacityReportEntries)
       .map(node => ({ seq: node.seq, tokens: node.tokens, protected: protectedSeqs.has(node.seq) }))
-    return { outcome, measured, continueBudget, largest }
+    return { outcome, measured, safeInputBudget, largest }
   }
   const pending = new Map<AbortSignal, Agent>()
   let active = true
@@ -169,21 +169,22 @@ export function registerWorkingBudget(
             workingTokenLimit: effectiveLimit, workingContextTokens: measured,
           })
         }
-        const belowContinueBudget = request.continueBudget !== undefined && measured < request.continueBudget
+        // Only the model's safe input budget stops a turn; continueCeilingTokens selects best-effort summaries.
+        const belowSafeBudget = request.safeInputBudget !== undefined && measured < request.safeInputBudget
         const missed = missedRecoveries.get(signal)
         // A recovery that already missed its target this turn is not repeated on every later step:
         // the request continues until the context grows by recoveryRegrowthTokens past that attempt.
         const withinMissedRecovery = missed !== undefined && policy.recoveryRegrowthTokens !== undefined
           && missed.limit === effectiveLimit && measured < missed.measured + policy.recoveryRegrowthTokens
-        if (measured < effectiveLimit || ((request.useExistingContext || withinMissedRecovery) && belowContinueBudget)) {
+        if (measured < effectiveLimit || ((request.useExistingContext || withinMissedRecovery) && belowSafeBudget)) {
           yield* next()
           return
         }
         if (request.attempts >= policy.maxOverflowRetries) {
-          if (belowContinueBudget) { yield* next(); return }
-          if (request.continueBudget === undefined) throw stopped('unavailable')
+          if (belowSafeBudget) { yield* next(); return }
+          if (request.safeInputBudget === undefined) throw stopped('unavailable')
           throw capacityStop(capacityFacts(request.agent, request, 'was not attempted (recovery retries are used up)',
-            measured, request.continueBudget))
+            measured, request.safeInputBudget))
         }
         request.protectedNodes = request.agent.session.surface.nodes.filter(seq => !request.previousNodes.has(seq))
         request.pending = true
@@ -259,18 +260,19 @@ export function registerWorkingBudget(
         }
         if (measured < limit) return { kind: 'retry' }
         const facts = `compaction ${outcome}; ${String(measured)} estimated tokens, target ${String(limit)}`
-        if (request.continueBudget !== undefined && measured < request.continueBudget) {
+        if (request.safeInputBudget !== undefined && measured < request.safeInputBudget) {
           request.useExistingContext = true
           missedRecoveries.set(signal, { limit, measured })
-          ctx.logger.warn(`compaction recovery ${summaryFailed ? 'failed' : 'did not reach its target'} (${facts}); `
-            + `continuing with retained context below the continuation limit ${String(request.continueBudget)}`)
+          const ceiling = request.continueBudget !== undefined && measured >= request.continueBudget
+            ? `; above the continuation ceiling ${String(request.continueBudget)}` : ''
+          ctx.logger.warn(`compaction recovery ${summaryFailed ? 'failed' : 'did not reach its target'} (${facts}${ceiling}); `
+            + `continuing with retained context below the safe input budget ${String(request.safeInputBudget)}`)
           return { kind: 'retry' }
         }
-        if (request.safeInputBudget === undefined || request.continueBudget === undefined) throw stopped('unavailable')
-        // Below the model's own budget, the continuation ceiling is the binding limit even when summarization failed.
-        ctx.logger.warn(`compaction recovery stopped the turn (${facts}); continuation limit ${String(request.continueBudget)}`)
-        if (summaryFailed && measured >= request.safeInputBudget) throw stopped('summary')
-        throw capacityStop(capacityFacts(agent, request, outcome, measured, request.continueBudget))
+        if (request.safeInputBudget === undefined) throw stopped('unavailable')
+        ctx.logger.warn(`compaction recovery stopped the turn (${facts}); safe input budget ${String(request.safeInputBudget)}`)
+        if (summaryFailed) throw stopped('summary')
+        throw capacityStop(capacityFacts(agent, request, outcome, measured, request.safeInputBudget))
       } catch (error: unknown) {
         request.terminal = true
         signal.throwIfAborted()
