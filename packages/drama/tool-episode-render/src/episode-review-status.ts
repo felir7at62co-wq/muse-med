@@ -17,7 +17,12 @@ export interface EpisodeReviewState {
   readonly repair_subtitle?: string
 }
 
-/** Create the episode-local report directory without following links out of the project. */
+/**
+ * Create or reopen the episode-local review directory.
+ * @param project - Actual local project root.
+ * @param episode - Zero-padded episode number used in the project.
+ * @returns A verified directory below that root.
+ */
 export async function episodeReviewDirectory(project: string, episode: string): Promise<string> {
   if (!/^\d{2,}$/u.test(episode)) throw Error('无效集号。')
   let path = project
@@ -32,7 +37,11 @@ export async function episodeReviewDirectory(project: string, episode: string): 
   return path
 }
 
-/** Retain the current verdict for precisely one master version. */
+/**
+ * Retain the current verdict for precisely one master version.
+ * @param project - Actual local project root.
+ * @param state - Episode identity, working-master digest and review evidence.
+ */
 export async function recordEpisodeReview(project: string, state: EpisodeReviewState): Promise<void> {
   if (!/^[a-f0-9]{64}$/u.test(state.sha256)) throw Error('无效母版摘要。')
   const directory = await episodeReviewDirectory(project, state.episode)
@@ -48,7 +57,13 @@ function firstOverlap(cues: readonly SubtitleCue[]): readonly [SubtitleCue, Subt
   return undefined
 }
 
-/** Shift only a uniquely recognized complete cue with real word boundaries from a single clip; keep other cues and all text. */
+/**
+ * Shift uniquely recognized cues using word boundaries from a single source clip.
+ * @param cues - Existing display cues, in their original order.
+ * @param coverage - Word evidence from the selected audio.
+ * @param findings - Bound timing differences eligible for correction.
+ * @returns A candidate SRT with the original text, or undefined when no safe correction remains.
+ */
 export function localTimingCorrection(cues: readonly SubtitleCue[], coverage: Pick<SpeechCoverageReport, 'words'>,
   findings: readonly SpeechCoverageFinding[]): string | undefined {
   const corrections = new Map<number, SubtitleCue>()
