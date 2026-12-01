@@ -7,7 +7,7 @@ import {escape,yuan,time,pill} from '../html.mjs';
 import {SERVICES,serviceName} from '../credit-data.mjs';
 
 /** Classes this body adds to the console stylesheet. */
-export const CREDIT_CSS=`.crow{grid-template-columns:minmax(200px,1.6fr) repeat(4,minmax(84px,.7fr)) minmax(70px,.6fr);min-width:720px}
+export const CREDIT_CSS=`.crow{grid-template-columns:minmax(200px,1.6fr) repeat(5,minmax(84px,.7fr)) minmax(70px,.6fr);min-width:800px}
 .crow.on{background:color-mix(in srgb,var(--card) 92%,var(--ink))}.crow .num.off{color:var(--ink2);font-weight:400}.crow .num.bad{color:var(--danger)}
 .crow a.cn{color:inherit;text-decoration:none;display:flex;flex-direction:column;gap:2px;min-width:0}.crow a.cn b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.crow.person a.cn b{font-weight:500}
 .crow a.cn span{font-size:12px;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -82,8 +82,8 @@ export function creditBody({base,csrf,data,notice=null,done=null,newId,values=nu
   const sub=row.kind==='person'?'':splitText(data.splits.get(row.id)??[]);
   const days=row.kind==='person'?(row.daysLeft===null?'—':row.daysLeft>=365?'一年以上':row.daysLeft+' 天'):'';
   const line=`<div class="row crow ${row.kind}${focused?' on':''}"><a class="cn" style="padding-left:${row.depth*18}px" href="${escape(row.kind==='company'?base+'/quota':href(row))}"${focused?' aria-current="true"':''}><b>${escape(row.label)}</b>${sub?`<span>${escape(sub)}</span>`:''}</a>
-<span class="num${row.wallet.given?'':' off'}">${fen(row.wallet.given)}</span><span class="num${row.wallet.spent?'':' off'}">${fen(row.wallet.spent)}</span><span class="num${row.wallet.held?'':' off'}">${fen(row.wallet.held)}</span>
-<span class="num${row.wallet.left!==null&&row.wallet.left<=0?' bad':''}">${fen(row.wallet.left)}</span><span class="num off" title="照最近 7 天的花法还能撑几天">${escape(days)}</span></div>`;
+<span class="num${row.wallet.left!==null&&row.wallet.left<=0?' bad':''}">${fen(row.wallet.left)}</span><span class="num${row.wallet.spent?'':' off'}">${fen(row.wallet.spent)}</span><span class="num${row.wallet.held?'':' off'}">${fen(row.wallet.held)}</span>
+<span class="num${row.wallet.received?'':' off'}">${fen(row.kind==='company'?null:row.wallet.received)}</span><span class="num${row.wallet.given?'':' off'}">${fen(row.wallet.given)}</span><span class="num off" title="照最近 7 天的花法还能撑几天">${escape(days)}</span></div>`;
   return line+(focused?panel({base,csrf,focus:data.focus,row,newId:newId(),quick:data.quick,values}):'');
  });
  const orphan=data.focus&&!data.rows.some(row=>row.id===data.focus.id)?`<div class="card">${panel({base,csrf,focus:data.focus,row:null,newId:newId(),quick:[],values})}</div>`:'';
@@ -91,7 +91,7 @@ export function creditBody({base,csrf,data,notice=null,done=null,newId,values=nu
  return `<div class="head"><h1>额度</h1>${data.mode?pill(state,label):''}<span class="sp"></span></div>
 ${MODE_TEXT[data.mode]?`<p class="note cmode">${escape(MODE_TEXT[data.mode])}</p>`:''}
 ${message}
-${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:`<div class="card"><div class="tw"><div class="row crow th"><span>${data.hasCompany?'公司 · 部门 · 组 · 人':'组 · 人'}</span><span class="num">发出</span><span class="num">已花</span><span class="num">占着</span><span class="num">剩</span><span class="num">能撑</span></div>
+${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:`<div class="card"><div class="tw"><div class="row crow th"><span>${data.hasCompany?'公司 · 部门 · 组 · 人':'组 · 人'}</span><span class="num">剩</span><span class="num">已花</span><span class="num">占着</span><span class="num">收到</span><span class="num">发出</span><span class="num">能撑</span></div>
 ${lines.join('')||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有可看的</span></div>'}</div></div>`}
 ${orphan}`;
 }
