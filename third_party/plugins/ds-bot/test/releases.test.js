@@ -399,3 +399,27 @@ test('detail includes the grant ids withdrawn on each page', async (t) => {
   assert.deepEqual(last.revoked_grants, grants.slice(20))
   assert.equal(last.next_page, undefined)
 })
+
+test('a still-waiting transcription grant does not cover a request that starts sooner', async (t) => {
+  const { run, check, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  const request = { action: 'grant', project: '.', episodes: '1-3' }
+  const later = await run({ ...request, from: '2026-11-30T12:00+08:00' }, 'c')
+  assert.equal(later.state, 'done')
+  assert.equal((await run({ ...request, from: '2026-11-30T13:00+08:00' }, 'c')).state, 'already')
+  assert.equal((await check('b', [2])).go, false)
+  assert.equal((await run(request, 'c')).state, 'done')
+  assert.equal((await check('b', [2])).go, true)
+})
+
+test('a still-waiting publish grant does not cover an earlier release', async (t) => {
+  const { run, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  const request = { action: 'grant', scope: 'publish', work_id: '7653082592249400382' }
+  assert.equal((await run({ ...request, from: '2026-11-30T13:00+08:00' }, 'c')).state, 'done')
+  const early = await run({ ...request, from: '2026-11-30T11:00+08:00' }, 'c')
+  assert.equal(early.state, 'done')
+  const duplicate = await run({ ...request, from: '2026-11-30T12:00+08:00' }, 'c')
+  assert.equal(duplicate.state, 'already')
+  assert.deepEqual(duplicate.covered_by.map(grant => grant.id), [early.granted.id])
+})

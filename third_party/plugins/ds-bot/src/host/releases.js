@@ -487,7 +487,7 @@ export function install(rt) {
   // The tool is offered only where the Host turned releases on, so a Muse that never uses them shows no new tool.
   if (mode0 !== 'off') rt.teamTools.push(defineTool({
     name: RELEASE_TOOL,
-    description: 'Transcription releases: which episodes of which drama may be transcribed (paid speech recognition through audio_transcribe start), and which dramas may be put on the shelf (drama_publish). "grant" releases episodes (scope transcribe, the default) or a whole drama for the shelf (scope publish, with work_id), and answers already, making nothing, when unrevoked grants cover all of it; "revoke" withdraws a grant by its id and stops later submissions only; "list" alone gives one line per drama (released episodes, how many are still owed, the latest grant); "list" with project, or with detail, gives every grant, revocation and unreleased attempt of that drama (or of all, with detail), still owed apart from those a grant now covers, in pages; ask for detail one drama at a time; "settings" reads the mode and who may release, and only the person typing in Muse changes them. Only the person and the Bots on the release list may grant or revoke; the record names who did it and when.',
+    description: 'Transcription releases: which episodes of which drama may be transcribed (paid speech recognition through audio_transcribe start), and which dramas may be put on the shelf (drama_publish). "grant" releases episodes (scope transcribe, the default) or a whole drama for the shelf (scope publish, with work_id), and answers already, making nothing, when unrevoked grants cover all of it from the requested start time; "revoke" withdraws a grant by its id and stops later submissions only; "list" alone gives one line per drama (released episodes, how many are still owed, the latest grant); "list" with project, or with detail, gives every grant, revocation and unreleased attempt of that drama (or of all, with detail), still owed apart from those a grant now covers, in pages; ask for detail one drama at a time; "settings" reads the mode and who may release, and only the person typing in Muse changes them. Only the person and the Bots on the release list may grant or revoke; the record names who did it and when.',
     parameters: {
       action: { type: 'string', required: true, enum: ['grant', 'revoke', 'list', 'settings'], description: 'What to do' },
       project: { type: 'string', description: 'grant (transcribe): the drama folder, the project passed to audio_transcribe; list: narrow to one drama' },
@@ -578,13 +578,8 @@ export function install(rt) {
       }
       const common = { id: `r-${randomUUID().slice(0, 8)}`, at: beijing(at), action: 'grant', scope, ...(from === undefined ? {} : { from }), by, session: actor.session,
         ...(args.note ? { note: String(args.note).slice(0, 400) } : {}) }
-      // A grant that an unrevoked grant already covers in full is not made again (two chats releasing the same batch seconds
-      // apart), unless the caller says force; the answer names the grants that cover it.
-      const standingGrants = async () => {
-        const rows = await records()
-        const revokedIds = new Set(rows.filter(row => row.action === 'revoke').map(row => row.revokes))
-        return rows.filter(row => row.action === 'grant' && !revokedIds.has(row.id))
-      }
+      const startsAt = from === undefined ? at : Date.parse(from)
+      const standingGrants = async () => standing(await records(), startsAt).live
       const already = covering => JSON.stringify({ state: 'already', covered_by: covering.map(shown),
         reason: `这些已经放行过了（${covering.map(row => row.id).join('、')}），没有再落一条；确实要再放行一次，带 force: true。` })
       if (scope === 'publish') {
