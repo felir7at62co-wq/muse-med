@@ -126,6 +126,8 @@ export interface Approval {
   reason: string
   detail?: { text?: string; code?: string }
   answerable?: boolean
+  /** Muse: the request spends money (approval.requestMoney); only the owner's own Muse answers it. */
+  money?: true
 }
 
 export interface SecretRequest {
