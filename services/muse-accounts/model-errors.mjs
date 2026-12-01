@@ -7,11 +7,45 @@ const messages={
  output_limit_exceeded:'Upstream invalid_request: output token limit exceeded. 请联系管理员检查输出上限。',
  invalid_request_error:'Upstream invalid_request. 请联系管理员检查模型参数。',
  upstream_error:'Upstream server error. 模型服务暂不可用，请稍后重试。',
+ model_unavailable:'Upstream model unavailable. 供应商暂时没有这个模型的通道，请换一个模型。',
 };
+// A provider's content check refusing the input; 剧变's flash channels answer 400 `data_inspection_failed` "Input image [1] data may contain inappropriate content".
+const contentRefusal=/content exists risk|\bcontent[\s_-]*(?:risk|filter|policy|moderation)\b|\b(?:sensitive|unsafe|moderation)\b|data_inspection_failed|inappropriate content|内容(?:安全|审核|违规)|敏感/i;
+// A provider or its host refusing the request body's size; 剧变's abliterated channel answers 400 "Request Entity Too Large FUNCTION_PAYLOAD_TOO_LARGE".
+const sizeRefusal=/\b(?:request entity|payload|request body|body) too large\b|\bfunction_payload_too_large\b|failed to buffer the request body|请求体?(?:过大|太大)/i;
+const MIB=1024*1024;
+
+/** Public failure for a content-check refusal: `reason` says whether an image, the text or the input as a whole was refused,
+ * and `image_index` is the provider's zero-based count of the refused image when it names one; no provider text is kept.
+ * @param {string} detail The provider's code, type and message joined.
+ * @returns {object} `{code:'content_filter', reason, image_index?, message}`.
+ */
+function contentFilter(detail){
+ const named=/\bimage\s*\[(\d{1,4})\]/i.exec(detail)?.[1];
+ const reason=/\bimages?\b|图片|图像/i.test(detail)?'image':/\binput text\b|\btext data\b|文本|文字/i.test(detail)?'text':'input';
+ const index=reason==='image'&&named!==undefined?Number(named):undefined;
+ const what=reason==='image'?(index===undefined?'请求里的图片':`请求里的第 ${index+1} 张图片`):reason==='text'?'请求里的文字':'这次请求的内容';
+ return {code:'content_filter',reason,...index===undefined?{}:{image_index:index},
+  message:`Upstream content filter refused the input. 供应商内容审核拒收了${what}；原样重发不会过：去掉或换掉最近读进来的图片、改写敏感描写，或换一个模型。`};
+}
+
+/** Public failure for a request body that is over a size limit.
+ * @param {object} size What is known about the size.
+ * @param {number} [size.requestBytes] Bytes of the refused request, when known.
+ * @param {number} [size.limitBytes] The limit it went over, when known; the gateway's own limit is always known, a provider's is not.
+ * @returns {object} `{code:'payload_too_large', request_bytes?, limit_bytes?, message}`.
+ */
+export function payloadTooLarge({requestBytes,limitBytes}={}){
+ const known=value=>Number.isSafeInteger(value)&&value>0;
+ const mib=value=>(value%MIB===0?String(value/MIB):(value/MIB).toFixed(1))+' MB';
+ const what=known(limitBytes)?(known(requestBytes)?`请求 ${mib(requestBytes)}，超过 ${mib(limitBytes)} 上限`:`请求超过 ${mib(limitBytes)} 上限`)
+  :known(requestBytes)?`请求 ${mib(requestBytes)}，超过了供应商的请求大小上限`:'请求超过了供应商的请求大小上限';
+ return {code:'payload_too_large',...known(requestBytes)?{request_bytes:requestBytes}:{},...known(limitBytes)?{limit_bytes:limitBytes}:{},
+  message:`Payload too large. ${what}；原样重发不会过：去掉或压缩会话里的图片、精简上下文，或重开会话后重试。`};
+}
+
 // Fixed `invalid_request_error` categories, checked in this order; each names what the caller can change.
 const invalidRequestReasons=[
- ['content_risk',/content exists risk|\bcontent[\s_-]*(?:risk|filter|policy|moderation)\b|\b(?:sensitive|unsafe|moderation)\b|data_inspection_failed|内容(?:安全|审核|违规)|敏感/i,
-  'Upstream invalid_request: the provider\'s content check refused this request. 内容没通过供应商的内容审核；改写相关内容后重试，或换一个模型。'],
  ['empty_content',/\bcontent\b.{0,40}\b(?:required|empty|null|missing)\b|\b(?:empty|null|missing)\b.{0,20}\bcontent\b|内容(?:为空|不能为空)/i,
   'Upstream invalid_request: a message has empty content. 有一条消息内容为空，供应商拒收；补上内容或去掉这条消息后重试。'],
  ['tool_sequence',/\btool[\s_-]*calls?\b|\btool_call_id\b|\btool (?:message|result)s?\b|\bfunction[\s_-]*call/i,
@@ -23,20 +57,25 @@ const invalidRequestReasons=[
 ];
 
 /** Classify a bounded provider refusal into a fixed public code and message.
- * An `invalid_request_error` also carries `reason` (`content_risk`, `empty_content`, `tool_sequence`, `image` or `parameter`)
- * and that reason's fixed message when the provider's code, type, param or message names one; otherwise the generic message.
+ * A 4xx that would be `invalid_request_error` is `payload_too_large` for a 413 or a size refusal, and `content_filter` for a
+ * content-check refusal (see contentFilter); otherwise it also carries `reason` (`empty_content`, `tool_sequence`, `image` or
+ * `parameter`) and that reason's fixed message when the provider's code, type, param or message names one, else the generic message.
  * @param {number} status Provider HTTP status.
  * @param {string} body Complete response body, or empty for an oversized or malformed response.
+ * @param {object} [request] What the gateway knows about the refused request.
+ * @param {number} [request.requestBytes] Bytes forwarded to the provider, reported by `payload_too_large`.
  * @returns {object} OpenAI-compatible error containing no provider-controlled text.
  */
-export function modelFailure(status,body){
+export function modelFailure(status,body,{requestBytes}={}){
  let parsed;try{parsed=JSON.parse(body);}catch{parsed=undefined;}
  const error=parsed?.error??parsed;
  const fields=error&&typeof error==='object'?['code','type','message'].map(key=>typeof error[key]==='string'?error[key]:''):[];
  const detail=fields.join(' '),tags=fields.slice(0,2);
  let code='upstream_error';
+ // 剧变 (new-api) answers a model it has no channel for with 503 `model_not_found` "No available channel for model …"; retrying cannot help.
+ if(status>=400&&(tags.includes('model_not_found')||/\bno available channel\b/i.test(detail)))code='model_unavailable';
  // 剧变 (new-api) answers an exhausted upstream balance with 403 `insufficient_user_quota`; that is a supplier balance, not a credential failure.
- if((status===401||status===403)&&(tags.some(tag=>['insufficient_quota','insufficient_user_quota','insufficient_balance'].includes(tag))||/余额不足|额度不足/.test(detail)))code='insufficient_quota';
+ else if((status===401||status===403)&&(tags.some(tag=>['insufficient_quota','insufficient_user_quota','insufficient_balance'].includes(tag))||/余额不足|额度不足/.test(detail)))code='insufficient_quota';
  else if(status===401||status===403)code='authentication_error';
  else if(status>=400&&status<500){
   // Moonshot (Kimi) behind 剧变 answers an empty supplier account with 429 `exceeded_current_quota_error` and "credit balance is running low".
@@ -50,6 +89,8 @@ export function modelFailure(status,body){
   else code=status===429?'rate_limit_exceeded':'invalid_request_error';
  }
  if(code==='invalid_request_error'){
+  if(status===413||sizeRefusal.test(detail))return {error:payloadTooLarge({requestBytes})};
+  if(contentRefusal.test(detail))return {error:contentFilter(detail)};
   const param=error&&typeof error==='object'&&typeof error.param==='string'&&error.param.length?'param '+error.param:'';
   const found=invalidRequestReasons.find(([,pattern])=>pattern.test(detail+' '+param));
   if(found)return {error:{code,reason:found[0],message:found[2]}};
@@ -72,18 +113,19 @@ export function upstreamRefusalDetail(body){
 
 /** Consume at most 64 KiB of an upstream refusal for classification and the server-side detail.
  * @param {import('node:http').IncomingMessage} response Provider response.
+ * @param {object} [request] What the gateway knows about the refused request (see modelFailure).
  * @returns {Promise<{failure:object,detail:object}>} Fixed public failure and the provider's own fields; an oversized body is
  * unclassified and its detail is `{code:null,type:null,message:null,oversized:true}`.
  */
-export async function readModelRefusal(response){
+export async function readModelRefusal(response,request){
  const chunks=[];let size=0;
  for await(const chunk of response){
   size+=chunk.length;
-  if(size>65536)return {failure:modelFailure(response.statusCode,''),detail:{code:null,type:null,message:null,oversized:true}};
+  if(size>65536)return {failure:modelFailure(response.statusCode,'',request),detail:{code:null,type:null,message:null,oversized:true}};
   chunks.push(chunk);
  }
  const body=Buffer.concat(chunks).toString('utf8');
- return {failure:modelFailure(response.statusCode,body),detail:upstreamRefusalDetail(body)};
+ return {failure:modelFailure(response.statusCode,body,request),detail:upstreamRefusalDetail(body)};
 }
 
 /** Consume at most 64 KiB of an upstream refusal for classification.

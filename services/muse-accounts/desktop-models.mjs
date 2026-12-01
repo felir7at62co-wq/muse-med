@@ -2,29 +2,41 @@ import {publicModelCatalog,publicModelMetadata,neutralModelNames,PUBLIC_PROVIDER
 const NO_ROLES=new Map();
 import {forwardMeteredModel} from './model-usage.mjs';
 /** Account-authenticated Desktop access to the website's current model catalog. */
-import {AUTH_MARK,AUTH_MISSING,AUTH_SESSION,forwardModel,resolveModelReasoning} from './model-relay.mjs';
+import {AUTH_MARK,AUTH_MISSING,AUTH_SESSION,REQUEST_LIMIT_BYTES,forwardModel,resolveModelReasoning} from './model-relay.mjs';
+import {payloadTooLarge} from './model-errors.mjs';
 import {createModelKeyPool,ModelKeyPoolError,resolveModelKeyPoolPolicy} from './model-key-pool.mjs';
 import {scheduleSessionExpiry} from './session-expiry.mjs';
-import {createModelRequestMetadata,validatedModelClientId} from './model-request-metadata.mjs';
+import {createModelRequestMetadata,logModelRequestMetadata,validatedModelClientId} from './model-request-metadata.mjs';
 
-/** Client text for a supplier that refuses for lack of money: the company's supplier balance, never the person's quota. */
-export const UPSTREAM_UNAVAILABLE_MESSAGE='供应商暂时不可用，请稍后再试';
 /** `Retry-After` seconds of that answer. A balance is not topped up within a client's backoff, so the hour exceeds every retry
  * policy's longest wait (Desktop's is 60 s): the policy stops at once and the client moves to another route instead of retrying. */
 export const UPSTREAM_UNAVAILABLE_RETRY_AFTER_S=3600;
-// Hold a 4xx head until its body is known so a supplier's 402 or insufficient-quota refusal leaves as 503 `upstream_unavailable`; every other answer passes unchanged.
-function holdSupplierRefusals(res){
+/** Model the client is told to switch to when a supplier refuses another model for the whole route. */
+export const UPSTREAM_UNAVAILABLE_SUGGESTED_MODEL='deepseek-v4.1-flash';
+/** Client text for a model its supplier refuses for every account: which model, why, and what to use instead.
+ * @param {string} model Public model id the client asked for.
+ * @param {'quota'|'no_channel'} reason The company's supplier balance ran out, or the supplier has no channel for the model.
+ * @returns {string} A message naming the model and suggesting `UPSTREAM_UNAVAILABLE_SUGGESTED_MODEL` (or another model, for that one).
+ */
+export function upstreamUnavailableMessage(model,reason){
+ const what=reason==='no_channel'?`剧变暂时没有 ${model} 的通道`:`公司在剧变的 ${model} 额度用完了`;
+ return what+(model===UPSTREAM_UNAVAILABLE_SUGGESTED_MODEL?'，请稍后再试或换一个模型':`，请换 ${UPSTREAM_UNAVAILABLE_SUGGESTED_MODEL} 再试`);
+}
+// Hold a 4xx or 502 head until its body is known so a supplier's 402, insufficient-quota or no-channel refusal leaves as 503
+// `upstream_unavailable` naming the model and the reason; every other answer passes unchanged.
+function holdSupplierRefusals(res,model){
  const writeHead=res.writeHead,write=res.write,end=res.end,own={writeHead:Object.hasOwn(res,'writeHead'),write:Object.hasOwn(res,'write'),end:Object.hasOwn(res,'end')};let held;
- res.writeHead=function(status,...rest){if(!held&&status>=400&&status<500){held={status,rest};return this;}return writeHead.call(this,status,...rest);};
+ res.writeHead=function(status,...rest){if(!held&&(status>=400&&status<500||status===502)){held={status,rest};return this;}return writeHead.call(this,status,...rest);};
  res.write=function(...args){if(held){const {status,rest}=held;held=undefined;writeHead.call(this,status,...rest);}return write.apply(this,args);};
  res.end=function(chunk,...rest){
   if(held){
    const {status,rest:head}=held;held=undefined;let code;
    try{code=JSON.parse(Buffer.isBuffer(chunk)?chunk.toString('utf8'):String(chunk??'')).error?.code;}catch(error){void error;/* A non-JSON refusal keeps its own status. */}
-   if(status===402||code==='insufficient_quota'){
+   const reason=status===402||code==='insufficient_quota'&&status<500?'quota':code==='model_unavailable'?'no_channel':undefined;
+   if(reason){
     const headers=Object.fromEntries(Object.entries(head.find(value=>value&&typeof value==='object')??{}).filter(([name])=>name.toLowerCase()!=='retry-after'));
     writeHead.call(this,503,{...headers,'content-type':'application/json','cache-control':'no-store','retry-after':String(UPSTREAM_UNAVAILABLE_RETRY_AFTER_S)});
-    return end.call(this,JSON.stringify({error:{code:'upstream_unavailable',message:UPSTREAM_UNAVAILABLE_MESSAGE}}),...rest.filter(value=>typeof value==='function'));
+    return end.call(this,JSON.stringify({error:{code:'upstream_unavailable',reason,model,message:upstreamUnavailableMessage(model,reason)}}),...rest.filter(value=>typeof value==='function'));
    }
    writeHead.call(this,status,...head);
   }
@@ -40,17 +52,19 @@ function holdSupplierRefusals(res){
  * @param {string} [modelCatalog] Public catalog policy: `selected` (default) or `all`.
  * @param {readonly string[]} [publicIds] Ids the `selected` policy publishes, in display order.
  * @param {Map<string,string>} [publicRoles] Role lines published as each model's `description`.
+ * @param {object} [availability] `createModelAvailability`; a model it marks carries `unavailable` and a description saying so.
  * @returns {object} Public provider and model capabilities.
  */
-export function desktopModelCatalog(globalModels,modelConfig,flashRouting,modelCatalog='selected',publicIds=PUBLIC_MODEL_IDS,publicRoles=NO_ROLES){
+export function desktopModelCatalog(globalModels,modelConfig,flashRouting,modelCatalog='selected',publicIds=PUBLIC_MODEL_IDS,publicRoles=NO_ROLES,availability){
  const directory=globalModels?.metadata(),published=publicModelMetadata(directory,modelCatalog,publicIds,publicRoles);
- const meta=neutralModelNames(flashRouting?flashRouting.catalog(directory,published):published);const providers=[];
+ const named=neutralModelNames(flashRouting?flashRouting.catalog(directory,published):published),meta=availability?availability.annotate(named):named;const providers=[];
  for(const [id,provider] of Object.entries(meta?.providers??{})){
   providers.push({id,name:provider.displayName||id,models:provider.models.map(model=>({
    id:model.id,name:model.name||model.id,contextWindow:model.contextWindow,maxTokens:model.maxTokens,
    input:model.input??['text'],reasoningEfforts:model.reasoningEfforts??false,
    ...model.defaultReasoningEffort===undefined?{}:{defaultReasoningEffort:model.defaultReasoningEffort},
    ...typeof model.description==='string'?{description:model.description}:{},
+   ...model.unavailable?{unavailable:model.unavailable}:{},
   }))});
  }
  if(meta?.deepseek){const p=meta.deepseek;providers.push({id:'deepseek-official',name:PUBLIC_PROVIDER_NAME,models:p.models.map(m=>({
@@ -68,23 +82,25 @@ export function desktopModelCatalog(globalModels,modelConfig,flashRouting,modelC
  * @returns {object} Request handling and stream cancellation operations.
  * @throws {Error} The public catalog policy is invalid.
  */
-export function createDesktopModels({globalModels,flashRouting,modelCatalog='selected',publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=NO_ROLES,modelConfig,forward=forwardModel,now=Date.now,keyPoolPolicy=resolveModelKeyPoolPolicy(),keyPool,metadataSink,usageLedger,modelUsage}){
+export function createDesktopModels({globalModels,flashRouting,modelCatalog='selected',publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=NO_ROLES,modelConfig,forward=forwardModel,now=Date.now,keyPoolPolicy=resolveModelKeyPoolPolicy(),keyPool,metadataSink,usageLedger,modelUsage,availability}){
  publicModelCatalog(modelCatalog);
  const active=new Map();
+ // Every finished request also feeds the availability marks; the journal line is written as before.
+ const sink=availability?record=>{availability.observe(record);(metadataSink??logModelRequestMetadata)(record);}:metadataSink;
  const poolKeys=()=>globalModels?.credentialPool?.('zhipu-official')??[];
  const pool=keyPool??createModelKeyPool({keys:poolKeys,...keyPoolPolicy});
  const pooled=id=>id==='zhipu-official'&&poolKeys().length>0;
  const revoke=token=>{for(const item of active.get(token)??[])item.controller.abort();};
  return {revoke,close(){for(const token of active.keys())revoke(token);if(!keyPool)pool.close();},async handle(req,res,session,path){
   let metadata;
-  const fail=(status,message,headers={},code)=>{metadata?.client(status);metadata?.failed('request_rejected');if(res.headersSent){res.destroy();return;}res.writeHead(status,{'content-type':'application/json','cache-control':'no-store',...headers});res.end(JSON.stringify({error:code?{code,message}:{message}}));};
+  const fail=(status,message,headers={},code,error)=>{metadata?.client(status);metadata?.failed('request_rejected');if(res.headersSent){res.destroy();return;}res.writeHead(status,{'content-type':'application/json','cache-control':'no-store',...headers});res.end(JSON.stringify({error:error??(code?{code,message}:{message})}));};
   if(path==='/api/desktop-models/providers'&&req.method==='GET'){
-   const catalog=desktopModelCatalog(globalModels,modelConfig,flashRouting,modelCatalog,publicModelIds,publicModelRoles);
+   const catalog=desktopModelCatalog(globalModels,modelConfig,flashRouting,modelCatalog,publicModelIds,publicModelRoles,availability);
    res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(catalog));return;
   }
   const route=/^\/api\/desktop-models\/([a-z][a-z0-9-]{0,63})\/chat\/completions$/.exec(path)?.[1];
   if(!route||req.method!=='POST'){fail(404,'模型接口不存在');return;}
-  metadata=createModelRequestMetadata({clientId:req.headers?.['x-muse-client-request-id'],route,sink:metadataSink,sensitiveTokens:[session.token]});
+  metadata=createModelRequestMetadata({clientId:req.headers?.['x-muse-client-request-id'],route,sink,sensitiveTokens:[session.token]});
   res.setHeader('x-muse-server-request-id',metadata.serverRequestId);
   const controller=new AbortController(),item={accountId:session.id,controller};
   const items=active.get(session.token)??new Set();active.set(session.token,items);items.add(item);
@@ -95,7 +111,7 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
    if(usageLedger)try{usageTicket=await usageLedger.begin({accountId:session.id,requestId:metadata.serverRequestId,clientRequestId:validatedModelClientId(req.headers?.['x-muse-client-request-id']),channel:'desktop-relay',route});}
    catch(error){fail(503,'用量记录暂不可用；本次未调用模型，请稍后重试');return;}
    // Chat is unlimited for every account (owner 2026-11-28); the quota stop list guards paid generation only.
-   let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;metadata.ingress(size);if(size>24*1024*1024){fail(413,'上下文过大');return;}chunks.push(chunk);}
+   let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;metadata.ingress(size);if(size>REQUEST_LIMIT_BYTES){fail(413,'',{},undefined,payloadTooLarge({limitBytes:REQUEST_LIMIT_BYTES}));return;}chunks.push(chunk);}
    metadata.ingress(size,true);
    let body;try{body=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{fail(400,'请求格式错误');return;}
    if(!body||typeof body.model!=='string'||!Array.isArray(body.messages)){fail(400,'请选择 Muse 模型');return;}
@@ -105,7 +121,7 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
    let config=flash?.config??globalModels?.resolve(route,body.model);
    if(!globalModels&&route==='muse-shared'&&body.model==='muse-shared')config=modelConfig?.private();
    if(!config){fail(400,'模型已撤回或不属于此供应商，请刷新模型列表');return;}
-   metadata.request(body.model);
+   metadata.request(body.model);const requested=body.model;
    if(!flash&&!config.apiKey){fail(503,'管理员尚未配置该模型凭据',{[AUTH_MARK]:AUTH_MISSING});return;}
    for(const key of ['max_tokens','max_completion_tokens'])if(body[key]!==undefined&&(!Number.isSafeInteger(body[key])||body[key]<1)){fail(400,'输出上限无效');return;}
    if(controller.signal.aborted){fail(401,'Muse 登录已失效',{[AUTH_MARK]:AUTH_SESSION});return;}
@@ -120,7 +136,7 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
    for(const key of ['max_tokens','max_completion_tokens'])if(body[key]!==undefined)body[key]=Math.min(body[key],config.maxTokens);
    if(body.max_tokens===undefined&&body.max_completion_tokens===undefined)body.max_tokens=config.maxTokens;
    if(now()>=session.expiry){controller.abort();fail(401,'Muse 登录已失效',{[AUTH_MARK]:AUTH_SESSION});return;}
-   const release=holdSupplierRefusals(res);
+   const release=holdSupplierRefusals(res,requested);
    try{
     await forwardMeteredModel({ledger:modelUsage,accountId:session.id,provider:route,model:config.model,entry:'desktop',
      forward:flash?request=>flash.forward({req,accountId:session.id,body:request.body,res,signal:request.signal,metadata,forward:options=>forward({...options,usage:request.usage})}):forward,

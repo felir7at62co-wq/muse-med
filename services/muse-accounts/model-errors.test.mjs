@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Readable} from 'node:stream';
-import {modelFailure,readModelFailure,readModelRefusal,upstreamRefusalDetail} from './model-errors.mjs';
+import {modelFailure,readModelFailure,readModelRefusal,payloadTooLarge,upstreamRefusalDetail} from './model-errors.mjs';
 
 test('provider refusals preserve distinct recovery codes without echoing private diagnostics',()=>{
  const cases=[
@@ -39,7 +39,6 @@ test('a 403 that reports an exhausted upstream balance is a quota failure, not a
 test('an invalid request names a fixed reason the caller can act on, never the provider text',()=>{
  const cases=[
   [{message:'The content field is a required field.',type:'invalid_request_error',code:'invalid_parameter_error'},'empty_content'],
-  [{message:'Content Exists Risk',type:'invalid_request_error'},'content_risk'],
   [{message:'An assistant message with tool_calls must be followed by tool messages'},'tool_sequence'],
   [{message:'Image format not supported'},'image'],
   [{message:'Range of n should be [1, 1]',param:'n',code:'integer_below_min_value'},'parameter'],
@@ -64,4 +63,48 @@ test('the server-side refusal detail keeps the provider code, type and at most 1
  assert.deepEqual((await readModelRefusal(big)).detail,{code:null,type:null,message:null,oversized:true});
  const ordinary=Readable.from([Buffer.from('{"error":{"message":"The content field is a required field."}}')]);ordinary.statusCode=400;
  const read=await readModelRefusal(ordinary);assert.equal(read.failure.error.reason,'empty_content');assert.equal(read.detail.message,'The content field is a required field.');
+});
+
+test('a supplier with no channel for the model is model_unavailable, which retrying cannot fix',()=>{
+ const body=JSON.stringify({error:{code:'model_not_found',type:'new_api_error',message:'No available channel for model kimi-k3.1-pro under group default (distributor)'}});
+ assert.equal(modelFailure(503,body).error.code,'model_unavailable');assert.equal(modelFailure(404,body).error.code,'model_unavailable');
+ assert.equal(modelFailure(503,JSON.stringify({error:{message:'no available channel for this model'}})).error.code,'model_unavailable');
+ assert.equal(modelFailure(503,JSON.stringify({error:{code:'upstream_error',message:'busy'}})).error.code,'upstream_error');
+ assert.ok(!modelFailure(503,body).error.message.includes('kimi'),'the provider text is never echoed');
+});
+
+test('a content-check refusal is content_filter naming an image, the text or the input, never the provider text',()=>{
+ const suffix='；原样重发不会过：去掉或换掉最近读进来的图片、改写敏感描写，或换一个模型。';
+ const cases=[
+  [{code:'data_inspection_failed',type:'data_inspection_failed',message:'An error occurred in model serving, error message is: [Input image [1] data may contain inappropriate content.]'},
+   {reason:'image',image_index:1,message:'Upstream content filter refused the input. 供应商内容审核拒收了请求里的第 2 张图片'+suffix}],
+  [{code:'data_inspection_failed',type:'data_inspection_failed',message:'Input image data may contain inappropriate content.'},
+   {reason:'image',message:'Upstream content filter refused the input. 供应商内容审核拒收了请求里的图片'+suffix}],
+  [{code:'data_inspection_failed',type:'data_inspection_failed',message:'Input text data may contain inappropriate content.'},
+   {reason:'text',message:'Upstream content filter refused the input. 供应商内容审核拒收了请求里的文字'+suffix}],
+  [{code:'data_inspection_failed',type:'data_inspection_failed',message:'An error occurred in model serving, error message is: [Input data may contain inappropriate content.]'},
+   {reason:'input',message:'Upstream content filter refused the input. 供应商内容审核拒收了这次请求的内容'+suffix}],
+  [{message:'Content Exists Risk',type:'invalid_request_error'},{reason:'input',message:'Upstream content filter refused the input. 供应商内容审核拒收了这次请求的内容'+suffix}],
+ ];
+ for(const [error,expected]of cases){
+  const failure=modelFailure(400,JSON.stringify({error:{...error,message:error.message+' synthetic-private-text'}}));
+  assert.deepEqual(failure,{error:{code:'content_filter',...expected}});
+  assert.doesNotMatch(JSON.stringify(failure),/synthetic-private-text|inappropriate|Content Exists/);
+ }
+ assert.equal(modelFailure(429,JSON.stringify({error:{message:'Content Exists Risk'}})).error.code,'rate_limit_exceeded','only a refusal that would be invalid_request_error');
+});
+
+test('a request over a size limit is payload_too_large, naming the size and the limit the gateway knows',async()=>{
+ const advice='；原样重发不会过：去掉或压缩会话里的图片、精简上下文，或重开会话后重试。';
+ const vercel=JSON.stringify({error:{code:'upstream_rejected_request',type:'invalid_request_error',message:'Upstream rejected the request: Request Entity Too Large FUNCTION_PAYLOAD_TOO_LARGE fra1::synthetic-private-text'}});
+ assert.deepEqual(modelFailure(400,vercel,{requestBytes:8105772}),
+  {error:{code:'payload_too_large',request_bytes:8105772,message:'Payload too large. 请求 7.7 MB，超过了供应商的请求大小上限'+advice}});
+ assert.deepEqual(modelFailure(413,''),{error:{code:'payload_too_large',message:'Payload too large. 请求超过了供应商的请求大小上限'+advice}});
+ assert.equal(modelFailure(400,JSON.stringify({error:{message:'payload too large'}})).error.code,'payload_too_large');
+ assert.deepEqual(payloadTooLarge({limitBytes:24*1024*1024}),
+  {code:'payload_too_large',limit_bytes:25165824,message:'Payload too large. 请求超过 24 MB 上限'+advice});
+ assert.deepEqual(payloadTooLarge({requestBytes:1.5*1024*1024,limitBytes:1024*1024}),
+  {code:'payload_too_large',request_bytes:1572864,limit_bytes:1048576,message:'Payload too large. 请求 1.5 MB，超过 1 MB 上限'+advice});
+ const read=Readable.from([Buffer.from(vercel)]);read.statusCode=400;
+ assert.equal((await readModelRefusal(read,{requestBytes:42})).failure.error.request_bytes,42);
 });

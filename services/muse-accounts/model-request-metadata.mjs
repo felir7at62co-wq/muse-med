@@ -23,7 +23,12 @@ const ERROR_CODES=new Set(['ABORT_ERR','ECONNRESET','ECONNREFUSED','ETIMEDOUT','
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const count=value=>Number.isSafeInteger(value)&&value>=0;
 const status=value=>Number.isInteger(value)&&value>=100&&value<=599?value:null;
-const defaultSink=record=>console.info('[muse-model-metadata]',JSON.stringify(record));
+/** Default metadata sink: one `[muse-model-metadata]` journal line per finished request.
+ * @param {object} record Finished metadata row.
+ * @returns {void}
+ */
+export const logModelRequestMetadata=record=>console.info('[muse-model-metadata]',JSON.stringify(record));
+const defaultSink=logModelRequestMetadata;
 
 /** Validate a client UUID without retaining an invalid header value.
  * @param {unknown} value One HTTP header value; arrays and combined repeated headers are rejected.

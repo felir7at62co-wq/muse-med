@@ -12,7 +12,7 @@ import {dirname} from 'node:path';
 import {pipeline} from 'node:stream/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import {Readable} from 'node:stream';
-import {readModelRefusal,modelFailure} from './model-errors.mjs';
+import {readModelRefusal,modelFailure,payloadTooLarge} from './model-errors.mjs';
 import {createModelKeyPool,resolveModelKeyPoolPolicy,ModelKeyPoolError} from './model-key-pool.mjs';
 import {closeModelUpstream,modelSseBytes,toolCallFinishBytes} from './model-sse.mjs';
 import {createModelRequestMetadata,observeModelResponseBytes,validatedModelClientId} from './model-request-metadata.mjs';
@@ -121,6 +121,8 @@ export async function fetchPublicModelListing(url,init){
 }
 /** Response header naming which credential check a refusal failed, so a client can say which one to fix.
  * Only a gateway answer carries it; a supplied `x-muse-auth` on the request never reaches this header. */
+/** Largest chat request body the relays accept; a larger one is refused with 413 `payload_too_large` naming this limit. */
+export const REQUEST_LIMIT_BYTES=24*1024*1024;
 export const AUTH_MARK='x-muse-auth';
 /** `AUTH_MARK` value: the supplier refused the credential this gateway holds; the person's sign-in is unrelated. */
 export const AUTH_UPSTREAM='upstream';
@@ -180,7 +182,7 @@ export async function forwardModel({config,body,res,signal,queueMs,metadata,usag
   if(response.statusCode<200||response.statusCode>=300){
    metadata?.failed('upstream_http');metadata?.client(response.statusCode>=400&&response.statusCode<500?response.statusCode:502);
    console.error('[muse-model-relay] upstream status',response.statusCode);
-   const {failure,detail}=await readModelRefusal(response);metadata?.upstreamError(detail);
+   const {failure,detail}=await readModelRefusal(response,{requestBytes:Buffer.byteLength(serialized)});metadata?.upstreamError(detail);
    const retryAfter=response.headers['retry-after'];
    res.writeHead(response.statusCode>=400&&response.statusCode<500?response.statusCode:502,{'content-type':'application/json','cache-control':'no-store',...timings,
     // A 401 or 403 that names an exhausted balance is a supplier account fault, not a refused credential.
@@ -241,7 +243,7 @@ export function createModelRelay({config,globalModels,flashRouting,modelCatalog=
   const metadata=completionRoute&&req.method==='POST'?createModelRequestMetadata({clientId:req.headers['x-muse-client-request-id'],route:completionRoute[1]??'muse-shared',sink:metadataSink,
    sensitiveTokens:[typeof req.headers.authorization==='string'?req.headers.authorization.replace(/^Bearer /,''):undefined]}):undefined;
   if(metadata)res.setHeader('x-muse-server-request-id',metadata.serverRequestId);
-  const fail=(status,message,headers={})=>{metadata?.client(status);metadata?.failed('request_rejected');if(res.headersSent){res.destroy();return;}res.writeHead(status,{'content-type':'application/json','cache-control':'no-store',...headers});res.end(JSON.stringify({error:{message}}));};
+  const fail=(status,message,headers={},error)=>{metadata?.client(status);metadata?.failed('request_rejected');if(res.headersSent){res.destroy();return;}res.writeHead(status,{'content-type':'application/json','cache-control':'no-store',...headers});res.end(JSON.stringify({error:error??{message}}));};
   let controllers,controller,abort,id,lease,queueMs,usageTicket;
   try{
    const token=req.headers.authorization?.replace(/^Bearer /,'');id=token?.split('.')[0];
@@ -258,7 +260,7 @@ export function createModelRelay({config,globalModels,flashRouting,modelCatalog=
    catch(error){fail(503,'用量记录暂不可用；本次未调用模型，请稍后重试');return;}
    controllers=active.get(id)||new Set();active.set(id,controllers);
    controller=new AbortController();controllers.add(controller);abort=()=>controller.abort();req.on('aborted',abort);res.on('close',abort);
-   let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;metadata?.ingress(size);if(size>24*1024*1024){fail(413,'上下文过大');return;}chunks.push(chunk);}
+   let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;metadata?.ingress(size);if(size>REQUEST_LIMIT_BYTES){fail(413,'',{},payloadTooLarge({limitBytes:REQUEST_LIMIT_BYTES}));return;}chunks.push(chunk);}
    metadata?.ingress(size,true);
    let body;try{body=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{fail(400,'请求格式错误');return;}
    if(!body||typeof body.model!=='string'||!Array.isArray(body.messages)){fail(400,'请选择管理员配置的统一模型');return;}
