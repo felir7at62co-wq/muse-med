@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Pressable, StyleSheet, Text, View, SectionList, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
-import type { Agent, Bot, Room } from '../connection.ts'
+import type { Bot, Room } from '../connection.ts'
 import { useTeam } from '../team/context.tsx'
 import { roomHasPending } from '../nav/pending.ts'
 import { botMarkState, botPreviewKind, hasUnreadBotReply } from '../team/mark-state.ts'
@@ -9,12 +9,12 @@ import { getLang, t } from '../ui/i18n.ts'
 import { radius, type as typeScale, useTheme } from '../ui/tokens.ts'
 import { Avatar, RoomAvatar } from '../ui/marks.tsx'
 import { MarksShown } from '../ui/avatar/LiveMark.tsx'
-import { FishLogo, PinMarkIcon } from '../ui/icons.tsx'
+import { PinMarkIcon } from '../ui/icons.tsx'
 import { roomTitle, workPhrase, type WorkDetail } from '../ui/phrases.ts'
 import { teamListEmptyMessage } from '../nav/team-list-empty.ts'
 import { cleanPreview } from './chat/settled.ts'
 
-export interface ChatTarget { kind: 'bot' | 'room' | 'agent'; id: string; focus?: string }
+export interface ChatTarget { kind: 'bot' | 'room'; id: string; focus?: string }
 
 // The drawer's team list, laid out like the desktop sidebar (sidebar.js): every Main
 // Bot as a tile on top, then the other Bots and groups as rows, pinned first, then
@@ -48,7 +48,6 @@ export function TeamList({ onOpen, query = '', current }: { onOpen: (target: Cha
   }, [needle])
   const lang = getLang()
   const mainList = bots.filter(bot => mains.has(bot.id) && bot.hidden !== true && (needle === '' || (bot.name ?? '').toLowerCase().includes(needle)))
-  const agentList = (Array.isArray(team?.agents) ? team.agents : []).filter(agent => needle === '' || agentName(agent).toLowerCase().includes(needle))
   const workRooms = team?.work?.rooms ?? {}
   const approvals = (Array.isArray(team?.work?.approvals) ? team.work.approvals : []).filter(a => a?.answerable !== false)
 
@@ -64,7 +63,7 @@ export function TeamList({ onOpen, query = '', current }: { onOpen: (target: Cha
       .sort((a, b) => Number(Boolean(b.item.pinned)) - Number(Boolean(a.item.pinned)) || (b.item.lastAt ?? b.item.createdAt ?? 0) - (a.item.lastAt ?? a.item.createdAt ?? 0))
   }, [bots, team?.rooms, team?.mainBotIds, needle, lang])
 
-  const emptyMessage = teamListEmptyMessage(team !== null, needle, mainList.length + agentList.length + entries.length)
+  const emptyMessage = teamListEmptyMessage(team !== null, needle, mainList.length + entries.length)
 
   const preview = (bot: Bot): string | undefined => {
     const line = botPreviewKind(team, bot)
@@ -99,7 +98,7 @@ export function TeamList({ onOpen, query = '', current }: { onOpen: (target: Cha
         viewabilityConfig={viewability}
         onScroll={onScroll}
         scrollEventThrottle={100}
-        ListHeaderComponent={mainList.length > 0 || agentList.length > 0 ? (
+        ListHeaderComponent={mainList.length > 0 ? (
           <View onLayout={event => { headerHeight.current = event.nativeEvent.layout.height; syncHeaderInView() }}>
           {mainList.length > 0 ? <MarksShown.Provider value={shown && headerInView}><View style={styles.tiles}>
             {mainList.map(main => {
@@ -114,7 +113,6 @@ export function TeamList({ onOpen, query = '', current }: { onOpen: (target: Cha
               )
             })}
           </View></MarksShown.Provider> : null}
-          {agentList.map(agent => <AgentRow key={agent.id} agent={agent} p={p} selected={current === agent.id} onPress={() => onOpen({ kind: 'agent', id: agent.id })} />)}
           </View>
         ) : undefined}
         renderItem={({ item: entry }) => {
@@ -154,20 +152,6 @@ function BotRow({ bot, p, dark, mains, state, shown, preview, unread, selected, 
   )
 }
 
-export const agentName = (agent: Agent) => agent.name ?? 'DSH Agent'
-
-// The DSH Agent's row: DSH's own mark, as the desktop sidebar shows it.
-function AgentRow({ agent, p, selected, onPress }: { agent: Agent; p: ReturnType<typeof useTheme>['p']; selected?: boolean; onPress: () => void }) {
-  return (
-    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.row, (pressed || selected) && { backgroundColor: p.hover }]}>
-      <View style={[styles.agentMark, { backgroundColor: p.hover }]}><FishLogo size={22} /></View>
-      <View style={styles.rowBody}>
-        <Text style={[typeScale.rowName, { color: p.ink }]} numberOfLines={1}>{agentName(agent)}</Text>
-      </View>
-    </Pressable>
-  )
-}
-
 function RoomRow({ room, bots, p, dark, waiting, preview, unread, working, selected, onPress }: {
   room: Room; bots: Bot[]; p: ReturnType<typeof useTheme>['p']; dark: boolean
   waiting: boolean; preview?: string; unread?: boolean; working: boolean; selected?: boolean; onPress: () => void
@@ -199,7 +183,6 @@ const styles = StyleSheet.create({
   tag: { marginTop: 3, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, maxWidth: '100%' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingVertical: 6, paddingHorizontal: 10, marginHorizontal: 8, borderRadius: 10 },
   rowBody: { flex: 1, minWidth: 0 },
-  agentMark: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   waitDot: { position: 'absolute', bottom: -2, right: -2, width: 18, height: 18, borderRadius: 9, borderWidth: 3, alignItems: 'center', justifyContent: 'center' },
   waitIn: { width: 12, height: 12, borderRadius: 6, alignItems: 'center', justifyContent: 'center' },

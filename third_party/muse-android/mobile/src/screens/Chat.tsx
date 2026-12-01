@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import * as Haptics from 'expo-haptics'
 import { downloadFile } from '../team/file-download'
 import { shareFile } from '../team/share-file'
-import type { Agent, Approval, Bot, Question, Room } from '../connection.ts'
+import type { Approval, Bot, Question, Room } from '../connection.ts'
 import { createChatCache, createChatHistory, refreshChatHistory, roomHeadPart } from '../team/chat-cache.ts'
 import { connectorCanConnectOnMobile } from '../team/connectors.ts'
 import { onPrefsChange, peekPrefs, readPrefs } from '../store.ts'
@@ -17,7 +17,7 @@ import { messageClock, t } from '../ui/i18n.ts'
 import { ErrorBoundary } from '../ui/error-boundary.tsx'
 import { shadow, useTheme } from '../ui/tokens.ts'
 import { Avatar, RoomAvatar } from '../ui/marks.tsx'
-import { ArrowDownIcon, FishLogo } from '../ui/icons.tsx'
+import { ArrowDownIcon } from '../ui/icons.tsx'
 import { roomTitle, workPhrase } from '../ui/phrases.ts'
 import { ActionRow, Dock, ViewJumpStrip } from './chat/dock.tsx'
 import { splitChatViews, viewFocusKey, viewReminderLabel } from './chat/inline-views.ts'
@@ -75,26 +75,11 @@ function keepScrollOffset(key: string, offset: number): void {
 // A chat read started before the chat is on screen: on launch the last chat is asked
 // for while the team state is still on its way, and the chat takes that answer.
 const reads = new Map<string, Promise<ChatPage>>()
-type ChatKind = 'bot' | 'room' | 'agent'
-const CHAT_READS = { bot: ['chat', 'botId'], room: ['room-chat', 'roomId'], agent: ['agent-chat', 'agentId'] } as const
+type ChatKind = 'bot' | 'room'
+const CHAT_READS = { bot: ['chat', 'botId'], room: ['room-chat', 'roomId'] } as const
 const readChat = (call: (endpoint: string, payload?: unknown) => Promise<unknown>, kind: ChatKind, id: string, cursor?: unknown) => {
   const [endpoint, field] = CHAT_READS[kind]
   return call(endpoint, { [field]: id, ...(cursor === undefined ? {} : { cursor }), steps: true }) as Promise<ChatPage>
-}
-// The Session a message to a DSH Agent goes to: its newest, or a new one when all are archived.
-// One pending Session per Agent, so two quick sends to an empty Agent chat share it.
-const agentSessions = new Map<string, Promise<string>>()
-
-function agentSession(call: (endpoint: string, payload?: unknown) => Promise<unknown>, agentId: string) {
-  const pending = agentSessions.get(agentId)
-  if (pending !== undefined) return pending
-  const next = (async () => {
-    const newest = (await readChat(call, 'agent', agentId)).sessionId
-    return newest ?? ((await call('agent-session', { agentId })) as { sessionId: string }).sessionId
-  })()
-  agentSessions.set(agentId, next)
-  void next.then(() => agentSessions.delete(agentId), () => agentSessions.delete(agentId))
-  return next
 }
 export function prefetchChat(call: (endpoint: string, payload?: unknown) => Promise<unknown>, computerId: string, target: { kind: ChatKind; id: string }) {
   const key = `${computerId}:${target.kind}:${target.id}`
@@ -106,8 +91,7 @@ export function prefetchChat(call: (endpoint: string, payload?: unknown) => Prom
 
 // Messages the phone sent that the chat has not shown back yet, per chat. They live
 // outside the screen so a send keeps going, and stays visible, across chat switches.
-// `agentId` with no `sessionId`: a DSH Agent whose Sessions are all archived.
-interface Outgoing { item: ChatItem; photos: Photo[]; sessionId: string; agentId?: string; known?: Set<string> }
+interface Outgoing { item: ChatItem; photos: Photo[]; sessionId: string; known?: Set<string> }
 const outbox = new Map<string, Outgoing[]>()
 const outboxListeners = new Set<() => void>()
 const EMPTY: Outgoing[] = []
@@ -127,13 +111,13 @@ const sameMessage = (item: ChatItem, sent: ChatItem) =>
 // The shared chat body for both shells: an inverted list (newest at the bottom, older
 // pages load as it scrolls up), the pending dock and the composer. `header` is the
 // shell's own (back row or pill).
-export function ChatView({ bot, room, agent, focus, focusToken, header, onMissing }: { bot?: Bot; room?: Room; agent?: Agent; focus?: string; focusToken?: unknown; header: React.ReactNode; onMissing?: () => void }) {
+export function ChatView({ bot, room, focus, focusToken, header, onMissing }: { bot?: Bot; room?: Room; focus?: string; focusToken?: unknown; header: React.ReactNode; onMissing?: () => void }) {
   const navigation = useNavigation<any>()
   const { team, call, refresh: refreshTeam, computer, hello } = useTeam()
   const { p, dark } = useTheme()
   const insets = useSafeAreaInsets()
-  const kind: ChatKind = room !== undefined ? 'room' : agent !== undefined ? 'agent' : 'bot'
-  const id = bot?.id ?? room?.id ?? agent?.id ?? ''
+  const kind: ChatKind = room !== undefined ? 'room' : 'bot'
+  const id = bot?.id ?? room?.id ?? ''
   const chatKey = `${computer?.hostDeviceId ?? ''}:${kind}:${id}`
   const [prefs, setPrefs] = useState(peekPrefs)
   useEffect(() => {
@@ -168,8 +152,6 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
   const restoredForRef = useRef<string | null>(null)
   const prevPageItemsLenRef = useRef(0)
   const prevSigRef = useRef('')
-  // A DSH Agent's chat is one Session; a new one starts over, older pages and all.
-  const shownSession = useRef<string | undefined>(cached?.page?.sessionId)
 
   useEffect(() => {
     prevSigRef.current = ''
@@ -200,11 +182,7 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
         const sig = `${next.sessionId ?? ''}:${botCount}:${lastBot?.id ?? lastBot?.seq ?? ''}:${lastBot?.text?.length ?? ''}`
         if (prevSigRef.current !== '' && prevSigRef.current !== sig) bumpMarkdownImageCache()
         prevSigRef.current = sig
-        const restart = kind === 'agent' && shownSession.current !== next.sessionId
-        shownSession.current = next.sessionId
-        const refreshed = restart
-          ? createChatHistory(next.cursor, undefined)
-          : refreshChatHistory(history.current, next.cursor, room === undefined ? undefined : roomHeadPart(next.cursor))
+        const refreshed = refreshChatHistory(history.current, next.cursor, room === undefined ? undefined : roomHeadPart(next.cursor))
         const resetHistory = refreshed !== history.current
         history.current = refreshed
         if (resetHistory) setLoadingOlder(false)
@@ -237,7 +215,6 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
     const kept = pages.get(chatKey)
     setPageState({ key: chatKey, page: kept?.page ?? null, older: kept?.older ?? [] })
     history.current = createChatHistory(kept?.cursor, room === undefined ? undefined : roomHeadPart(kept?.page.cursor))
-    shownSession.current = kept?.page?.sessionId
     setLoadingOlder(false)
     setGone(false)
     const saved = scrollOffsets.get(chatKey) ?? 0
@@ -289,7 +266,7 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
     }
   }, [call, id, kind, chatKey])
 
-  const sessionId = page?.sessionId ?? bot?.sessionId ?? room?.id ?? (agent !== undefined ? agent.sessions.at(-1) ?? '' : id)
+  const sessionId = page?.sessionId ?? bot?.sessionId ?? room?.id ?? id
   const questions = questionsForChat(team, { room, sessionId })
   const shownViews = useMemo(
     () => viewsForChat(team, { room, sessionId }),
@@ -328,8 +305,7 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
   const browserHold = handoff !== undefined && handoff.callId !== undefined ? { callId: handoff.callId, reason: handoff.reason, note: handoff.note } : undefined
   const btw = ((team as { btwCards?: Record<string, { id: string; partId?: string; question?: string; answer?: string; failure?: string }[]> } | null)?.btwCards?.[bot?.id ?? ''] ?? []).filter(card => card.partId === undefined || card.partId === sessionId)
   const roomWork = room !== undefined ? (team?.work?.rooms?.[room.id] ?? []) : []
-  const agentWork = agent !== undefined ? team?.work?.agents?.[agent.id] : undefined
-  const running = doing !== undefined || roomWork.length > 0 || agentWork !== undefined
+  const running = doing !== undefined || roomWork.length > 0
   const doingBot = bot ?? (roomWork[0] !== undefined ? team?.bots?.find(b => b.id === roomWork[0].botId) : undefined)
   const doingText = doing !== undefined ? workPhrase(doing) : roomWork[0] !== undefined ? `${doingBot?.name ?? ''} · ${workPhrase(roomWork[0])}` : ''
   const flat = team?.prefs?.layout === 'flat'
@@ -443,8 +419,7 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
     try {
       const images: string[] = []
       for (const photo of entry.photos) images.push(((await call('stage-image', { mediaType: photo.mediaType, data: photo.data })) as { id: string }).id)
-      const target = entry.sessionId !== '' || entry.agentId === undefined ? entry.sessionId : await agentSession(call, entry.agentId)
-      await call('send', { sessionId: target, text: entry.item.text ?? '', requestId: localId, ...(images.length > 0 ? { images } : {}) })
+      await call('send', { sessionId: entry.sessionId, text: entry.item.text ?? '', requestId: localId, ...(images.length > 0 ? { images } : {}) })
       // What the chat already holds, so only a new row of the same text counts as this one.
       const kept = pages.get(key)
       const all = [...(kept?.older ?? []), ...(kept?.page.items ?? [])]
@@ -461,7 +436,7 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
   latestKey.current = chatKey
   const send = async (text: string, photos: Photo[]) => {
     const localId = `${Date.now()}-${Math.random().toString(36).slice(2)}`
-    const entry: Outgoing = { item: { kind: 'user', text, local: 'sending', localId, time: Date.now(), ...(photos.length > 0 ? { localImages: photos.map(photo => photo.uri) } : {}) }, photos, sessionId, ...(agent !== undefined ? { agentId: agent.id } : {}) }
+    const entry: Outgoing = { item: { kind: 'user', text, local: 'sending', localId, time: Date.now(), ...(photos.length > 0 ? { localImages: photos.map(photo => photo.uri) } : {}) }, photos, sessionId }
     setOutbox(chatKey, list => [...list, entry])
     // Once the new row is laid out, bring the latest messages into view.
     setTimeout(() => list.current?.scrollToOffset({ offset: 0, animated: true }), 60)
@@ -477,7 +452,6 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
   const stop = () => {
     if (room !== undefined) void call('stop-room-work', { roomId: room.id }).catch(() => {})
     else if (bot !== undefined) void call('stop-chat', { botId: bot.id }).catch(() => {})
-    else if (agent !== undefined) void call('stop-agent', { agentId: agent.id }).catch(() => {})
   }
 
   // Chronological rows (oldest first) with stable keys and the desktop's time stamps.
@@ -652,7 +626,7 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
                 ListHeaderComponent={<Streaming key={sessionId} sessionId={sessionId} p={p} flat={flat} maxWidth={botMax} inRoom={inRoom} />}
                 ListFooterComponent={loadingOlder ? <ActivityIndicator style={{ marginVertical: 12 }} color={p.ink3} /> : undefined}
               />}
-        {empty && !gone ? <EmptyChat bot={bot} room={room} agent={agent} bots={team?.bots ?? []} p={p} dark={dark} /> : null}
+        {empty && !gone ? <EmptyChat bot={bot} room={room} bots={team?.bots ?? []} p={p} dark={dark} /> : null}
         {awayFromLatest || unreadBelow > 0 ? (
           <Pressable accessibilityRole="button" accessibilityLabel={t('Latest messages')}
             onPress={() => { setUnreadBelow(0); keepScrollOffset(chatKey, 0); list.current?.scrollToOffset({ offset: 0, animated: true }) }}
@@ -676,7 +650,7 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
       <Dock questions={questions} sessionId={sessionId} approvals={approvals} learning={learning} secrets={secrets} connectorRequests={connectorRequests} mailRequests={mailRequests} botName={bot?.name} onOpenConnector={connectorId => { if (connectorCanConnectOnMobile(connectorId)) navigation.navigate('Settings', { screen: 'Connectors', params: { focusId: connectorId }, initial: false }) }} btw={btw} handoff={browserHold} views={dockViews} onViewSettled={handleViewSettled} call={call} p={p} expanded={expandedKey} onExpand={setExpandedKey} />
       {fileError ? <Text style={[type.small, { color: p.danger, textAlign: 'center', marginBottom: 4 }]} accessibilityRole="alert">{fileError}</Text> : null}
       {page !== null && loadError !== null ? <Text style={[type.small, { color: p.danger, textAlign: 'center', marginBottom: 4, marginHorizontal: 16 }]} accessibilityRole="alert">{loadError}</Text> : null}
-      <Composer key={chatKey} chatKey={chatKey} name={bot?.name ?? (room && roomTitle(room)) ?? agent?.name ?? ''} running={running} canStop={canStop} canAttach={hello?.capabilities?.includes('send-images') === true} sends={sends} onSend={send} onStop={stop} p={p} />
+      <Composer key={chatKey} chatKey={chatKey} name={bot?.name ?? (room && roomTitle(room)) ?? ''} running={running} canStop={canStop} canAttach={hello?.capabilities?.includes('send-images') === true} sends={sends} onSend={send} onStop={stop} p={p} />
       <Actions visible={menuText !== null} text={menuText ?? ''} p={p}
         onClose={() => setMenuText(null)}
         onSelect={() => { setReaderTitle(null); setReaderText(menuText); setMenuText(null) }} />
@@ -698,11 +672,11 @@ export function ChatView({ bot, room, agent, focus, focusToken, header, onMissin
 }
 
 // A chat with nothing in it yet: who it is with, large, where the messages will be.
-function EmptyChat({ bot, room, agent, bots, p, dark }: { bot?: Bot; room?: Room; agent?: Agent; bots: Bot[]; p: ReturnType<typeof useTheme>['p']; dark: boolean }) {
+function EmptyChat({ bot, room, bots, p, dark }: { bot?: Bot; room?: Room; bots: Bot[]; p: ReturnType<typeof useTheme>['p']; dark: boolean }) {
   return (
     <View pointerEvents="none" style={styles.empty}>
-      {bot !== undefined ? <Avatar bot={bot} dark={dark} size={64} ring={p.main} /> : room !== undefined ? <RoomAvatar room={room} bots={bots} dark={dark} size={64} ring={p.main} /> : agent !== undefined ? <FishLogo size={56} /> : null}
-      <Text style={[type.settingsRow, { color: p.ink, fontWeight: '600', marginTop: 12 }]} numberOfLines={1}>{bot?.name ?? (room && roomTitle(room)) ?? agent?.name ?? ''}</Text>
+      {bot !== undefined ? <Avatar bot={bot} dark={dark} size={64} ring={p.main} /> : room !== undefined ? <RoomAvatar room={room} bots={bots} dark={dark} size={64} ring={p.main} /> : null}
+      <Text style={[type.settingsRow, { color: p.ink, fontWeight: '600', marginTop: 12 }]} numberOfLines={1}>{bot?.name ?? (room && roomTitle(room)) ?? ''}</Text>
       {bot?.role ? <Text style={[type.small, { color: p.ink3, marginTop: 2 }]} numberOfLines={1}>{bot.role}</Text> : null}
       <Text style={[type.caption, { color: p.ink3, marginTop: 10 }]}>{t('No messages yet')}</Text>
     </View>

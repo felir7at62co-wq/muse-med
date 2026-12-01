@@ -105,8 +105,9 @@ test('activeChatTarget resolves launch fallback and clears when another screen i
   openChat(fresh, { kind: 'room', id: 'r-1' })
   assert.deepEqual(activeChatTarget(fresh.getState(), 'b-chief'), { kind: 'room', id: 'r-1' })
 
-  openChat(fresh, { kind: 'agent', id: 'a-1' })
-  assert.deepEqual(activeChatTarget(fresh.getState(), 'b-chief'), { kind: 'agent', id: 'a-1' })
+  // Muse shows no plain-session chat: an older build's saved one counts as the Main Bot.
+  fresh.dispatch(CommonActions.navigate('Chat', { kind: 'agent', id: 'a-1' }))
+  assert.deepEqual(activeChatTarget(fresh.getState(), 'b-chief'), { kind: 'bot', id: 'b-chief' })
 
   fresh.dispatch(CommonActions.navigate('Needs'))
   assert.equal(activeChatTarget(fresh.getState(), 'b-chief'), undefined)
