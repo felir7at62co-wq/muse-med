@@ -245,6 +245,9 @@ it.each(['prepare_video', 'generate'])('%s synchronizes an existing card without
 it('opening the model menu or checking a duration never commits the deployment default during unattended recovery', async () => {
   const f = await fixture(defaults)
   f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+  const prompt = await f.ctx.systemPrompt.assemble({ agent: f.agent })
+  expect(prompt.contexts.find(context => context.name === 'jubian:video-selection')?.text).toContain('分镜已保存')
+  await f.service.reconcile(f.agent, { method: 'submit_video', idempotency_key: 'a'.repeat(64) })
   const controller = new AbortController()
   const watch = f.service.watch(f.agent, controller.signal)[Symbol.asyncIterator]()
   expect(await watch.next()).toMatchObject({ value: null })
@@ -556,6 +559,8 @@ it('describes an unselected conversation and exposes no implicit deployment defa
 })
 it('refuses explicit model selection when conversation selection is disabled', async () => {
   const f = await fixture(undefined, false)
+  const assembled = await f.ctx.systemPrompt.assemble({ agent: f.agent })
+  expect(assembled.contexts.some(item => item.name === 'jubian:video-selection' && item.text.length > 0)).toBe(false)
   await expect(f.service.select(f.agent, 'any', 0)).rejects.toThrow('未启用')
   expect(f.requests).toEqual([])
 })

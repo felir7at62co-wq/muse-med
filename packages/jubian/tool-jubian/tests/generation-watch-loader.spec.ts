@@ -765,6 +765,21 @@ it('passes an auxiliary model stream without a Session identity through the nati
   expect(h.calls.filter(call => call.method === 'PUT')).toEqual([])
 })
 
+it.each(['model-unavailable', 'different-project'] as const)('leaves an unattended continuation parked for %s', async (reason) => {
+  const f = await parkedNativeDelivery()
+  f.host.provide('sessionCoordinator', { mode: { unattended: true } })
+  if (reason === 'model-unavailable') {
+    const current = vi.spyOn(f.agent.model, 'current').mockReturnValue(undefined)
+    onTestFinished(() => { current.mockRestore() })
+  } else {
+    const unrelated = join(f.h.root, 'another-episode')
+    await mkdir(unrelated)
+    await f.host.workingDirectory.set(f.agent, unrelated)
+  }
+  expect(await f.deliver(f.saved.sessionId, f.notice, new AbortController().signal, undefined, undefined, f.saved)).toBe('pending')
+  expect(f.h.calls.filter(call => call.method === 'PUT')).toEqual([])
+})
+
 it('resumes an attested original watch using the current model in the same unattended project', async () => {
   const f = await parkedNativeDelivery()
   f.host.provide('sessionCoordinator', { mode: { unattended: true } })

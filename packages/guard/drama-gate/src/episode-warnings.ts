@@ -41,7 +41,13 @@ async function packageHash(project: string, episode: string, script: string): Pr
   return hash(bytes)
 }
 
-/** Capture the package revision before dispatch; an unscoped call contributes no warnings. */
+/**
+ * Capture the episode package revision before dispatch.
+ * @param raw - Tool arguments with episode or episode_number.
+ * @param projectPath - Identified project root.
+ * @param workspace - Workspace that contains the project.
+ * @returns The verified project and episode identity when available.
+ */
 export async function captureWarningScope(raw: unknown, projectPath: string | undefined,
   workspace: string | undefined): Promise<Scope | undefined> {
   if (!projectPath || !workspace) return undefined
@@ -56,7 +62,12 @@ export async function captureWarningScope(raw: unknown, projectPath: string | un
   return { project, episode, script, ...(packageSha === undefined ? {} : { packageSha }) }
 }
 
-/** Atomically add one immutable record per warning. Parallel workers need no shared read/modify/write state. */
+/**
+ * Atomically save one immutable record per warning.
+ * @param scope - Verified project and episode identity captured before dispatch.
+ * @param raw - Result from the registered tool.
+ * @param gateNote - Additional notice issued by the workflow guard for this call.
+ */
 export async function recordEpisodeWarnings(scope: Scope, raw: unknown, gateNote?: string): Promise<void> {
   const result = row(raw)
   if (result.script_id !== undefined && number(result.script_id) !== scope.script

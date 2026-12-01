@@ -1136,6 +1136,25 @@ describe('submit_video', () => {
     expect(await ledger.records()).toHaveLength(1)
     expect(await readFile(previewPath, 'utf8')).toBe(frozen)
   })
+  it.each([false, true])('keeps channel fallback evidence on a matched provider receipt, upstream=%s', async (upstream) => {
+    const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {},
+      subjectPage: () => ({ total: SUBJECT_ROWS.length, rows: SUBJECT_ROWS.map(row => row.assetId === 81285
+        ? { ...row, extAssetId: 'known-lead', extGroupId: 'known-group' } : row) }) }
+    const { previewPath, idempotencyKey } = await prepared(provider)
+    const preview = JSON.parse(await readFile(previewPath, 'utf8')) as NativeVideoPreview
+    const recordTask = (payload: Record<string, unknown>) => {
+      provider.tasks.push({ id: 335343, scriptId: 2708, storyboardId: 916953, taskType: 1 })
+      const rows = payload.storyboardMaterialList as Record<string, unknown>[]
+      provider.subtasks['335343'] = [childOf(payload, { imageMaterials: rows.map(({ extAssetId: _asset, ...row }) => row) })]
+    }
+    if (upstream) recordTask(preview.payload)
+    else provider.onPut = recordTask
+    const result = await submitVideoMethod(clientFor(provider), ledger, { preview_path: previewPath, idempotency_key: idempotencyKey })
+    expect(result).toMatchObject({ status: upstream ? 'already_submitted' : 'submitted',
+      task_id: '335343', warnings: [expect.stringContaining('通道')] })
+    expect(putCalls(provider)).toHaveLength(upstream ? 0 : 1)
+  })
+
   it.each([100, 101, 266])('submits and replays with a null episode id and %i foreign-episode tasks', async (count) => {
     const provider: FakeProvider = { calls: [], storyboard: { ...STORYBOARD, episodeId: null, episodeCount: 76 },
       tasks: Array.from({ length: count }, (_, index) => ({ id: 100000 + index, scriptId: 2708,

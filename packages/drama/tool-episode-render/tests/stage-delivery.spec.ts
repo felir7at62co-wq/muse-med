@@ -815,6 +815,10 @@ describe('stageEpisodeDelivery', () => {
     expect(report.warnings).toContainEqual(expect.stringContaining('缺少本集选源审核'))
     expect(report.warnings.filter(item => item === '本集道具待看')).toHaveLength(1)
     expect(report.delivery_package).toBeUndefined()
+    await expect(stageDeliveryForSession({ ...f.input, settings: { ...f.input.settings, unattendedReview: false } }, f.draft))
+      .rejects.toThrow(/选源审核/u)
+    await expect(stageDeliveryForSession({ ...f.input, settings: { ...f.input.settings, unattendedReview: true } }, ''))
+      .rejects.toThrow()
     await expectNoDelivery(f)
   })
 

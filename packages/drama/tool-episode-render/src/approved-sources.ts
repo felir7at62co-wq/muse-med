@@ -13,7 +13,11 @@ import { approvedDialoguePatchSchema, isLocalDialoguePatchOutput, verifySourceQa
 /** Missing editorial coverage on this episode. A preview may remain pending, while formal staging still requires full coverage. */
 export class PendingEpisodeSourceReview extends Error {}
 
-/** Find a deferred source review even when an enclosing stage adds episode repair context. */
+/**
+ * Find a pending source review even after a staging operation adds repair context.
+ * @param value - Failure reported by the source or staging operation.
+ * @returns The pending review if the failure or its immediate cause carries one.
+ */
 export function pendingEpisodeSourceReview(value: unknown): PendingEpisodeSourceReview | undefined {
   if (value instanceof PendingEpisodeSourceReview) return value
   return value instanceof Error && value.cause instanceof PendingEpisodeSourceReview ? value.cause : undefined

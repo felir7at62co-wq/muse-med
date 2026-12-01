@@ -401,6 +401,30 @@ it('restores a known interrupted continuation once per startup with a new durabl
   expect(f.fetch).not.toHaveBeenCalled()
 })
 
+it.each(['unknown', 'interrupted'] as const)('retains restart receipts and only retries an interrupted notice: %s', async (outcome) => {
+  const f = await fixture()
+  const notice = { ...createGenerationWatchNotice('Verified original'), deliveredAt: 1 }
+  const previous = { ...createGenerationWatchNotice('Earlier restart'), deliveredAt: 2 }
+  await f.store.create({ ...f.run, packs: [{ ...f.packs[0]!, outcome: { status: 'failed', detail: 'Confirmed failure' } }],
+    notice, recoveryNotice: createGenerationWatchNotice('Initial recovery'), reviewRequired: true, recoveryExhausted: true,
+    restartNotices: [previous] })
+  f.deliver.mockResolvedValue(outcome)
+  const runtime = f.runtime()
+  runtime.start()
+  await vi.waitFor(async () => { expect((await f.store.load(id))?.restartNotices?.[1]?.deliveredAt).toBeDefined() }, { timeout: 5000 })
+  await runtime.close()
+  const saved = await f.store.load(id)
+  expect(saved?.restartNotices).toHaveLength(2)
+  expect(saved?.reviewRequired).toBe(true)
+  expect(saved?.recoveryExhausted).toBe(outcome === 'interrupted' ? true : undefined)
+  expect(saved?.restartNotices?.[0]).toEqual(previous)
+  expect(f.deliver).toHaveBeenCalledOnce()
+  if (!saved) throw new Error('Missing durable checkpoint')
+  await expect(f.store.put({ ...saved, restartNotices: [{ ...previous, text: 'Altered receipt' }] }))
+    .rejects.toThrow('Generation restart notice identity or delivery receipt changed')
+  expect(f.fetch).not.toHaveBeenCalled()
+})
+
 it('preserves verified packs while timing out an unresolved sibling', async () => {
   const f = await fixture()
   vi.mocked(reconcileRecordedVideo).mockResolvedValue(undefined)

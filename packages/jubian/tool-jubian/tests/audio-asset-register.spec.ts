@@ -682,6 +682,14 @@ it('keeps acquisition account/network failure scoped without sending registratio
   expect(f.requests.filter(row => row.startsWith('POST'))).toEqual([])
 })
 
+it('reports the deleted slot ID on a coordination outage without creating or reusing a voice', async () => {
+  const f = await fixture({ pages: () => ({ total: 1, rows: [sharedAsset(13, 'adult', { delFlag: '1' })] }) })
+  const coordinator: VoiceCoordinator = { async request() { throw new VoiceCoordinationUnavailableError('network') } }
+  expect(await registerAudioAsset(f.client, f.ledger, sharedArgs, limits, coordinator)).toMatchObject({
+    status: 'voice_reference_pending', reason_code: 'asset-deleted', pending_asset_id: 13, submission_attempted: false })
+  expect(f.requests.filter(row => row.startsWith('POST'))).toEqual([])
+})
+
 it('retains the created receipt and original key when post-send voice liveness remains unverified', async () => {
   const f = await fixture({
     pages: read => ({ total: read === 1 ? 0 : 1, rows: read === 1 ? [] : [sharedAsset(7, 'adult', { assetName: readyAsset.name })] }),

@@ -22,7 +22,8 @@ import { MemoryCredentials } from '../../../credentials/credentials/tests/memory
 import * as JsonlSessionPersistence from '../../../session/session-persistence-jsonl/src/index.ts'
 import { configurationFixture } from '../../../settings/settings/tests/configuration-fixture.ts'
 import * as Jubian from '../src/index.ts'
-import { GenerationWatchStore } from '../src/generation-watch-store.ts'
+import { GenerationWatchStore, GenerationWatchOwnershipConflict } from '../src/generation-watch-store.ts'
+import * as Binding from '../src/generation-binding.ts'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import Storage from '@deepseek-ai/dsh-storage'
@@ -118,8 +119,9 @@ async function host(options: { recorded?: boolean; missingSelection?: boolean; r
     name: 'jubian_storyboard', arguments: args, signal: new AbortController().signal, ...(owned ? { agent } : {}) })
   const ledger = new JubianLedger({ root: join(root, 'ledger') })
   const store = new GenerationWatchStore(join(root, 'jubian', 'generation-watches'))
+  const coordinator = { mode: { unattended: true } }
   if (options.missingSelection) {
-    current.provide('sessionCoordinator', { mode: { unattended: true } })
+    current.provide('sessionCoordinator', coordinator)
     const [selectionFiber] = current.registry.get(Jubian.JubianVideoSelection)?.fibers ?? []
     if (!selectionFiber) throw new Error('Missing model selection plugin fixture')
     await selectionFiber.dispose()
@@ -137,7 +139,7 @@ async function host(options: { recorded?: boolean; missingSelection?: boolean; r
     await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
       projects: { 2708: { limit: '10', unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
   }
-  return { ctx: current, root, requests, agent, store, ledger, plan, invoke, workspace, directoryFiber, board, model }
+  return { ctx: current, root, requests, agent, store, ledger, plan, invoke, workspace, directoryFiber, board, model, coordinator }
 }
 
 it.each([false, true])('uses the saved card model when the model service is absent, recorded=%s', async (recorded) => {
@@ -156,6 +158,53 @@ it('holds a new charge for a changed provider channel when the selection service
   expect(result.isError).toBe(true)
   expect(f.requests.filter(request => request.method === 'PUT')).toEqual([])
   expect(await f.ledger.records()).toEqual([])
+})
+
+it('keeps new manual generation on hold after loss of the selection service and permits original-key queries', async () => {
+  const f = await host({ recorded: false, missingSelection: true })
+  f.coordinator.mode.unattended = false
+  const item = { method: 'generate', idempotency_key: f.plan.idempotencyKey, preview_path: f.plan.preview_path }
+  const result = await f.invoke(item)
+  expect(result.isError).toBe(true)
+  expect(result.content).toEqual([expect.objectContaining({ text: expect.stringContaining('selection unavailable') })])
+  expect(f.requests.every(request => request.method === 'GET')).toBe(true)
+  expect(await f.ledger.records()).toEqual([])
+})
+
+it.each(['absent-parent', 'different-directory', 'moved-preview'] as const)(
+  'preserves the original key and sends no paid PUT for delegated work with %s', async (condition) => {
+    const f = await host({ recorded: false })
+    f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+    const cwd = condition === 'different-directory' ? join(f.root, 'other-project') : f.root
+    if (cwd !== f.root) await mkdir(cwd)
+    const parentSession = condition === 'absent-parent' ? SessionId('missing-production-owner') : f.agent.id
+    const { agent } = await f.ctx.agents.create({ sessionId: SessionId('secondary-child-worker'), agentOptions: selection,
+      meta: { cwd, origin: 'subagent', parentSession, delegationDepth: 1 } })
+    if (condition === 'moved-preview') {
+      const probe = vi.spyOn(Binding, 'containsGenerationPath')
+        .mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValue(false)
+      onTestFinished(() => { probe.mockRestore() })
+    }
+    const receipt = await executeToolFixture(f.ctx, { callId: ToolCallId('delegated-ownership-drift'), name: 'jubian_storyboard',
+      arguments: { method: 'submit_video', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey },
+      signal: new AbortController().signal, agent })
+    if (condition !== 'moved-preview') {
+      expect(receipt.value).toMatchObject({ idempotency_key: f.plan.idempotencyKey, paid_request_pending: true })
+    }
+    expect(f.requests.every(request => request.method === 'GET')).toBe(true)
+    expect(await f.store.listAll()).toEqual([])
+  })
+
+it('hands off an already claimed watch key without a new reservation in an unattended workspace', async () => {
+  const f = await host()
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+  const enrollment = vi.spyOn(GenerationWatchRuntime.prototype, 'enroll').mockRejectedValueOnce(new GenerationWatchOwnershipConflict())
+  onTestFinished(() => { enrollment.mockRestore() })
+  const result = await f.invoke({ method: 'submit_video', idempotency_key: f.plan.idempotencyKey, preview_path: f.plan.preview_path })
+  expect(result.isError).toBe(false)
+  expect(result.value).toMatchObject({ replayed: true, put_sent: false, warnings: [expect.stringContaining('只读交接')] })
+  expect(f.requests.every(request => request.method === 'GET')).toBe(true)
+  expect(await f.ledger.records()).toHaveLength(1)
 })
 
 it('dispatches a registered delegated worker in its parent project once without taking over its watch', async () => {

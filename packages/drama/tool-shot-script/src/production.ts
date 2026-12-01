@@ -124,10 +124,19 @@ function frozenSelectors(model: ProductionPlan['model']) {
   return selectors
 }
 
-/** Recover a model only from an intact production preview for the same project, script bytes and episode. */
+/**
+ * Recover an exact video specification from an intact preview for the current script and episode.
+ * @param script - Current script path used to verify source identity and bytes.
+ * @param project - Explicit project root, otherwise inferred from the script.
+ * @param episode - Real episode number from the call.
+ * @param catalogue - Reads the current account's available video specifications.
+ * @param previous - Already verified preview from the exact path passed to update or apply.
+ * @returns The unique live specification and its frozen provenance, or null if unavailable.
+ */
 export async function frozenStoryboardSelection(script: string, project: string | undefined, episode: number | undefined,
   catalogue: () => Promise<VideoModelOption[]>, previous?: ProductionPlan): Promise<(SessionVideoSelection & {
     frozen: ProductionPlan['model']
+    maxDurationSeconds: number
   }) | null> {
   if (episode === undefined) return null
   const bound = await projectConfig(script, project)
@@ -162,7 +171,7 @@ export async function frozenStoryboardSelection(script: string, project: string 
     && option.ratios.includes(model.ratio) && option.genTypes.includes(model.genType))
   const hit = live[0]
   if (!hit || live.length !== 1 || hit.maxDurationSeconds === null) return null
-  return { ...hit, revision: model.revision, frozen: model }
+  return { ...hit, maxDurationSeconds: hit.maxDurationSeconds, revision: model.revision, frozen: model }
 }
 
 function view(plan: ProductionPlan, path: string, args: ProductionArgs): Record<string, JsonValue> {
@@ -411,6 +420,11 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
             try {
               const selectors = frozenSelectors(plan.model)
               if (restored) {
+                if (pack.duration > restored.maxDurationSeconds) {
+                  results.push({ index: pack.index, name: pack.name, status: 'model_duration_conflict', paid_requests: 0,
+                    next: '当前模型能力低于本包原定时长，用 update 对此包重新分镜后再回读。其他包继续。' })
+                  continue
+                }
                 const expected = { ...selectors, duration: pack.duration, genNum: 1 }
                 const live = resolveVideoModel(catalogue, expected)
                 if (stableSha256(live) !== stableSha256(expected)) throw Error('冻结预览的计费规格已变化，请只复核本包。')

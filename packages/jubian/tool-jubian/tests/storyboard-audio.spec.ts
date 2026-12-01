@@ -1031,6 +1031,22 @@ it('warns on an absent provider flag and signed URL rotation for an exact same-p
   expect(await apply(plan)).toMatchObject({ status: 'applied', warnings: [expect.any(String)] })
 })
 
+it.each([null, 'http://cdn.example/voice.mp3', 'https://user:pw@cdn.example/voice.mp3', 'bad-url'])(
+  'refuses unsafe or absent media locations as a rotated signature: %s', async (assetUrl) => {
+    await voices([phasedCharacter])
+    assets.set(77, { id: 77, scriptId: 2708, assetType: 4, assetName: '周海生声音', assetUrl, delFlag: 0 })
+    await expect(preview([adultReference])).rejects.toThrow()
+    expect(writes()).toEqual([])
+  })
+
+it('reconciles a signed URL rotation after preview without replacing the saved audio edit intent', async () => {
+  await voices([phasedCharacter])
+  const plan = await preview([adultReference])
+  assets.set(77, { id: 77, scriptId: 2708, assetType: 4, assetName: '周海生声音', delFlag: 0,
+    assetUrl: `${voice.materialUrl}?Signature=fresh` })
+  expect(await apply(plan)).toMatchObject({ status: 'applied', warnings: [expect.stringContaining('签名')] })
+})
+
 it.each(['pending', null])('requires explicit active detail on a phased voice with flag %s before preview', async (delFlag) => {
   await voices([phasedCharacter])
   assets.set(77, { id: 77, scriptId: 2708, assetType: 4, assetName: '周海生声音', assetUrl: voice.materialUrl, delFlag })

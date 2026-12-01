@@ -425,7 +425,11 @@ function operationProject(call: GateCall, workspaceRoot: string, workshopRoot: s
   return undefined
 }
 
-/** Resolve the existing project and workspace of a production call that explicitly identifies its episode. */
+/**
+ * Resolve the project and workspace of a production call that explicitly identifies its episode.
+ * @param call - Tool, arguments, directory and file reader from the active execution.
+ * @returns The resolved locations when the call identifies an episode and a project.
+ */
 export function warningProject(call: GateCall): { project: string; workspace: string } | undefined {
   const args = record(call.arguments), workspace = workspaceRoot(call)
   if (!workspace || !args || (args.episode === undefined && args.episode_number === undefined)

@@ -9,6 +9,13 @@ import {
   responseRecords, storyboardMaterials,
 } from '../src/native.ts'
 
+it('treats a malformed historical provider episode axis as unknown only on the readback path', () => {
+  const warnings = new Set<string>()
+  expect(nativeEpisodeScope({ episodeId: 0, episodeCount: '3' }, warnings)).toEqual({ episodeId: null, episodeCount: 3 })
+  expect(warnings.size).toBe(1)
+  expect(() => nativeEpisodeScope({ episodeId: 0 })).toThrow()
+})
+
 const URL_LEAD = 'https://jubian-aigc.tos-cn-beijing.volces.com/prod/lead.jpg'
 const URL_GUEST = 'https://jubian-aigc.tos-cn-beijing.volces.com/prod/guest.jpg'
 const PROMPT = '雨夜街头 @[陆沉舟](lead) 与 @[苏晚](guest)'

@@ -72,3 +72,9 @@ it('keeps a report file description only when the worker declared one', () => {
     { path: '/worker/plain.md' },
   ])
 })
+
+it('returns workspace warnings in the report card after the task has been persisted', () => {
+  const warning = 'Workspace attachment failed during the original dispatch.'
+  const task = schema.parse(record({ ...ordinary, warnings: [warning] }))
+  expect(reportTask(task).warnings).toEqual([warning])
+})

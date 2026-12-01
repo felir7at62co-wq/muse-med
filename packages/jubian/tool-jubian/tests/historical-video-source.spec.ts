@@ -4,8 +4,8 @@ import * as files from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
-import SessionStore, { type SessionEventMap } from '@deepseek-ai/dsh-session'
+import { createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import SessionStore, { SessionId, SessionLogOffset, type Session, type SessionEventMap } from '@deepseek-ai/dsh-session'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
@@ -28,7 +28,11 @@ async function fixture() {
   onTestFinished(() => ctx.fiber.dispose())
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjections)
-  const verify = await createHistoricalVideoSourceVerifier(ctx)
+  const available = Promise.withResolvers<Awaited<ReturnType<typeof createHistoricalVideoSourceVerifier>>>()
+  await ctx.plugin({ name: 'historical-source-injection', inject: ['sessionProjections'], async apply(scope: Context) {
+    available.resolve(await createHistoricalVideoSourceVerifier(scope))
+  } }).await()
+  const verify = await available.promise
   const projectDir = await files.realpath(root)
   const sourcePath = join(projectDir, 'original.mp4')
   const receiptPath = join(projectDir, 'original-receipt.json')
@@ -39,12 +43,12 @@ async function fixture() {
   await Promise.all([files.writeFile(sourcePath, bytes), files.writeFile(receiptPath, JSON.stringify(saved))])
   const session = ctx.sessions.create()
   let step = 0
-  const start = (name: string, args: string | Readonly<Record<string, string | number | boolean>>) => {
+  const start = (name: string, args: string | Readonly<Record<string, string | number | boolean>>, owner = session) => {
     const callId = ToolCallId(`source-proof-${String(++step)}`)
     const address = { turn: 1, step }
-    session.append('tool/call', { ...address, callId, name, arguments: typeof args === 'string' ? args : JSON.stringify(args) })
+    owner.append('tool/call', { ...address, callId, name, arguments: typeof args === 'string' ? args : JSON.stringify(args) })
     return (meta?: SessionEventMap['tool/result']['meta'], isError = false) => {
-      session.append('tool/result', { ...address, message: createToolResultMessage({ callId, isError, content: [] }),
+      owner.append('tool/result', { ...address, message: createToolResultMessage({ callId, isError, content: [] }),
         ...(meta === undefined ? {} : { meta }) }, { surfaceOp: 'append' })
     }
   }
@@ -98,6 +102,65 @@ it('adopts another registered worker’s original and fresh download only within
   await expect(f.verify(outside, f.input, signal)).rejects.toThrow('HISTORICAL_VIDEO_SOURCE_RESULT')
   await files.writeFile(f.sourcePath, 'changed bytes')
   await expect(f.verify(worker, f.input, signal)).rejects.toThrow('HISTORICAL_VIDEO_SOURCE_CHANGED')
+})
+
+it('requires unique project membership and agreeing project and receipt identities across native and archived workers', async () => {
+  const f = await fixture(), receiver = f.ctx.sessions.create(), second = f.ctx.sessions.create()
+  const child = f.ctx.sessions.create(undefined, { meta: { origin: 'subagent', parentSession: receiver.id } })
+  const expired = SessionId('expired'), closed = SessionId('closed'), signal = new AbortController().signal
+  const root = { id: 'a', path: f.input.projectDir, sessionIds: [expired, child.id, closed, receiver.id, second.id] }
+  let ambiguous = false, listed = true, missing = true, stale = false
+  f.ctx.provide('workspaceRegistry', { list: () => ambiguous ? [root, root] : [root], get: () => listed ? root : undefined } as never)
+  f.ctx.provide('sessionQuery', { async inspectSession(id: string, inspect: (session: Session) => unknown) {
+    if (id === expired) throw Object.assign(Error('Archive unavailable'), { code: missing ? 'SESSION_QUERY_SESSION_NOT_FOUND' : 'IO' })
+    if (stale) f.start('jubian_video', lookup, receiver)
+    return inspect(f.session)
+  } } as never)
+  const config = join(f.input.projectDir, 'project_config.json')
+  const check = () => f.verify(receiver, f.input, signal)
+  f.markSource()
+  f.markDownload()
+  f.start('jubian_media', downloadArgs)({})
+  f.session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [] }), { surfaceOp: 'append' })
+  const events = f.session.snapshotEvents()
+  const fork = f.ctx.sessions.create(undefined, {
+    seed: events, inheritedEventCount: SessionLogOffset(events.length), meta: { isSeeded: true },
+  })
+  await expect(f.verify(fork, f.input, signal)).rejects.toThrow('HISTORICAL_VIDEO_SOURCE_RESULT')
+  await expect(check()).rejects.toThrow('HISTORICAL_VIDEO_SOURCE_RESULT')
+  for (const raw of ['{', '{}', '{"script_id":"invalid"}', '{"script_id":101,"jubian_script_id":102}']) {
+    await files.writeFile(config, raw)
+    await expect(check()).rejects.toThrow('HISTORICAL_VIDEO_SOURCE_RESULT')
+  }
+  await files.writeFile(config, '\uFEFF{"script_id":"101"}')
+  root.path = tmpdir()
+  await expect(check()).resolves.toMatchObject({ path: f.sourcePath })
+  const foreign = await files.mkdtemp(join(tmpdir(), 'historical-source-other-'))
+  onTestFinished(() => files.rm(foreign, { recursive: true, force: true }))
+  root.path = foreign
+  await expect(check()).rejects.toThrow('HISTORICAL_VIDEO_SOURCE_RESULT')
+  root.path = f.input.projectDir
+  ambiguous = true
+  await expect(check()).rejects.toThrow('HISTORICAL_VIDEO_SOURCE_RESULT')
+  ambiguous = false
+  listed = false
+  await expect(check()).rejects.toThrow('HISTORICAL_VIDEO_SOURCE_RESULT')
+  listed = true
+  missing = false
+  await expect(check()).rejects.toThrow('Archive unavailable')
+  missing = true
+  await expect(check()).resolves.toMatchObject({ path: f.sourcePath })
+  f.start('jubian_video', lookup, second)({ [TOOL_BODY_META_KEY]: { historical_video_sources: [originalFact] } })
+  await expect(check()).resolves.toMatchObject({ path: f.sourcePath })
+  const other = (overrides: object) => f.start('jubian_media', downloadArgs, second)({ [TOOL_BODY_META_KEY]: { ...f.receipt, ...overrides } })
+  other({ bytes: f.receipt.bytes + 1 })
+  await expect(check()).rejects.toThrow('HISTORICAL_VIDEO_SOURCE_CHANGED')
+  other({ sha256: 'sha256:' + '7'.repeat(64) })
+  await expect(check()).rejects.toThrow('HISTORICAL_VIDEO_SOURCE_CHANGED')
+  other({})
+  await expect(check()).resolves.toMatchObject({ sha256: hash(Buffer.from('000000106674797069736f6d00000000', 'hex')) })
+  stale = true
+  await expect(check()).rejects.toThrow('HISTORICAL_VIDEO_SOURCE_CHANGED')
 })
 
 it.each([

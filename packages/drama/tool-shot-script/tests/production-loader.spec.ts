@@ -185,6 +185,9 @@ it('isolates different episodes, changed scripts and incompatible catalogue rows
   expect((await f.run(worker, { ...args, episode: 1 })).duration_budget?.selection).toBeNull()
   expect(await f.call({ method: 'apply', plan_path: path }, false, worker)).toMatchObject({ status: 'model_selection_changed' })
   expect(f.cards.size).toBe(0)
+  vi.mocked(f.service.catalogue).mockResolvedValue(live.map(option => ({ ...option, maxDurationSeconds: 4 })))
+  expect(await f.call({ method: 'apply', plan_path: path }, false, worker)).toMatchObject({ saved: 0,
+    results: [{ status: 'model_duration_conflict', paid_requests: 0 }] })
 })
 
 it('reads only uniquely verifiable stored model choices, even with competing, damaged or unsupported previews', async () => {

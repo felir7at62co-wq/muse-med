@@ -156,6 +156,8 @@ describe('jubian watcher', () => {
   })
 
   it.each([
+    ['invalid total', () => ({ total: '1', rows: [child()] })],
+    ['total disappears after first page', (page: number) => ({ ...page === 1 ? { total: 2 } : {}, rows: [child(50 + page)] })],
     ['changed total', (page: number) => ({ total: page === 1 ? 2 : 3, rows: [child(page === 1 ? 51 : 52)] })],
     ['repeated child', () => ({ total: 2, rows: [child()] })],
     ['empty incomplete page', () => ({ total: 2, rows: [] })],

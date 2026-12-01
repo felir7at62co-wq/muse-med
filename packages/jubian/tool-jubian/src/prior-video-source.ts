@@ -1,8 +1,9 @@
-/** Verify an original provider generation against a fresh native download in the same ordinary Session. */
+/** Verify an original provider generation against a fresh native download from its project. */
 import { createHash } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
 import { lstat, open, realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { MEDIA_LIMITS } from '@deepseek-ai/dsh-jubian-api'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
@@ -19,6 +20,8 @@ declare module '@deepseek-ai/cordis' {
 }
 
 const id = z.number().int().positive()
+const projectId = z.union([id, z.string().regex(/^[1-9]\d*$/u).transform(Number).pipe(id)])
+const projectConfig = z.object({ script_id: projectId.optional(), jubian_script_id: projectId.optional() })
 const digest = z.hash('sha256')
 const path = z.string().min(1).max(32767).refine(isAbsolute)
 const identity = z.object({ scriptId: id, episodeId: id, storyboardId: id, taskId: id, subtaskId: id, firstResultId: id })
@@ -182,7 +185,7 @@ export interface HistoricalVideoSourceVerifier {
 /**
  * Install original generation evidence read by the local repair and source approval flows.
  * @param ctx - Scope owning the Session projection registry.
- * @returns The same-Session source verifier.
+ * @returns A verifier for the native source history and its current on-disk bytes.
  */
 export async function createHistoricalVideoSourceVerifier(ctx: Context): Promise<HistoricalVideoSourceVerifier> {
   const projection = await ctx.sessionProjections.register({
@@ -203,15 +206,21 @@ export async function createHistoricalVideoSourceVerifier(ctx: Context): Promise
     const card = JSON.stringify([input.scriptId, input.storyboardId])
     if (!local.queried[card]) {
       const registry = ctx.get('workspaceRegistry')
-      const workspace = registry?.list().find(item => item.sessionIds.includes(session.id))
+      const memberships = registry?.list().filter(item => item.sessionIds.includes(session.id))
+      const workspace = memberships?.length === 1 ? memberships[0] : undefined
       const projectRoot = workspace && await realpath(input.projectDir)
       const workspaceRoot = workspace && await realpath(workspace.path)
       if (workspace && workspaceRoot && projectRoot && (samePath(workspaceRoot, projectRoot) || contained(workspaceRoot, projectRoot))) {
         const config = await readEpisodeBytes(resolve(input.projectDir, 'project_config.json'), 1024 * 1024, signal)
-        let ownerId: unknown
+        let ownerId: number | undefined
         if (config) {
-          try { ownerId = z.object({ jubian_script_id: id }).safeParse(JSON.parse(config.toString('utf8'))).data?.jubian_script_id }
-          catch { /* Invalid project identity cannot transfer an original. */ }
+          try {
+            const parsed = projectConfig.safeParse(JSON.parse(config.toString('utf8').replace(/^\uFEFF/u, '')))
+            if (parsed.success) {
+              const ids = new Set([parsed.data.script_id, parsed.data.jubian_script_id].filter(value => value !== undefined))
+              if (ids.size === 1) ownerId = ids.values().next().value
+            }
+          } catch { /* Invalid project identity cannot transfer an original. */ }
         }
         if (ownerId === input.scriptId) for (const worker of workspace.sessionIds) {
           if (worker === session.id) continue
@@ -219,13 +228,23 @@ export async function createHistoricalVideoSourceVerifier(ctx: Context): Promise
             const members = registry?.get(workspace.id)?.sessionIds
             if (!members?.includes(session.id) || !members.includes(worker)) return undefined
             const inspect = (saved: Session) => saved.header.origin === 'subagent' ? undefined : projection.stateOf(saved)
-            const live = ctx.sessions.get(worker)
-            return live === undefined ? ctx.get('sessionQuery')?.inspectSession(worker, inspect, signal) : inspect(live)
+            const live = ctx.get('sessions')?.get(worker)
+            if (live !== undefined) return inspect(live)
+            try { return await ctx.get('sessionQuery')?.inspectSession(worker, inspect, signal) }
+            catch (error) {
+              if (error instanceof Error && 'code' in error && error.code === 'SESSION_QUERY_SESSION_NOT_FOUND') return undefined
+              throw error
+            }
           }
           const candidate = await read()
           const source = candidate?.originals[key]
-          if (!source || !candidate?.downloads[downloadKey(input.sourcePath, source.originalUrlSha256)]) continue
-          if (state !== local && state.originals[key]?.originalUrlSha256 !== source.originalUrlSha256) {
+          if (!source) continue
+          const keyForDownload = downloadKey(input.sourcePath, source.originalUrlSha256)
+          const download = candidate?.downloads[keyForDownload]
+          if (!download) continue
+          const prior = state.downloads[keyForDownload]
+          if (state !== local && (state.originals[key]?.originalUrlSha256 !== source.originalUrlSha256
+            || prior?.sha256 !== download.sha256 || prior.bytes !== download.bytes)) {
             throw Error('HISTORICAL_VIDEO_SOURCE_CHANGED: 原片来源在不同工作会话中冲突，请重查本集同卡。')
           }
           state = candidate
@@ -260,8 +279,9 @@ export async function createHistoricalVideoSourceVerifier(ctx: Context): Promise
         || saved.data.bytes !== observed.bytes || saved.data.source_sha256 !== observed.source_sha256) throw changed()
       const sha256 = await currentDigest(mediaPath, observed.bytes, signal)
       const current = await reload()
-      if (sha256 === undefined || `sha256:${sha256}` !== observed.sha256 || JSON.stringify(current.originals[key]) !== JSON.stringify(original)
-        || JSON.stringify(current.downloads[sourceKeyForDownload]) !== JSON.stringify(observed)) throw changed()
+      const sameReceipt = state === local ? Object.is : isDeepStrictEqual
+      if (sha256 === undefined || `sha256:${sha256}` !== observed.sha256 || !sameReceipt(current.originals[key], original)
+        || !sameReceipt(current.downloads[sourceKeyForDownload], observed)) throw changed()
       signal.throwIfAborted()
       return { path: mediaPath, sha256, receiptPath, urlSha256: observed.source_sha256 }
     } catch {

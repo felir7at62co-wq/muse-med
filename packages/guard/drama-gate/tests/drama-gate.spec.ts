@@ -2,13 +2,13 @@ import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { executeModelToolFixture, executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
+import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import * as DramaGate from '@deepseek-ai/dsh-guard-drama'
 import type { Config } from '@deepseek-ai/dsh-guard-drama'
 import { WORKSPACE } from './harness.ts'
@@ -50,6 +50,7 @@ async function harness(names: readonly string[], config: Config = {}): Promise<{
         file_path: { type: 'string' },
         content: { type: 'string' },
         script_id: { type: 'number' },
+        episode: { type: 'number' },
         project_dir: { type: 'string' },
       },
       async execute() {
@@ -68,6 +69,8 @@ describe('the gate intercepts real dispatch', () => {
       const workspace = await mkdtemp(join(tmpdir(), 'drama-gate-refresh-'))
       directories.push(workspace)
       await writeFile(join(workspace, 'project_config.json'), JSON.stringify({ jubian_script_id: 6943 }))
+      await mkdir(join(workspace, 'episode_packages', '26'), { recursive: true })
+      await writeFile(join(workspace, 'episode_packages', '26', 'package.json'), '{"episode":26}')
       if (mode === 'stale') {
         await mkdir(join(workspace, '_probe'))
         await writeFile(join(workspace, '_probe', 'asset-reconcile.json'), JSON.stringify({
@@ -99,14 +102,46 @@ describe('the gate intercepts real dispatch', () => {
           return [{ type: 'text', text: 'candidate refresh result' }]
         } }))
       const result = await executeToolFixture(ctx, { signal, callId: ToolCallId('recover-6943'), name: 'jubian_video',
-        arguments: { method: 'image_generate', script_id: 6943, idempotency_key: 'original' } })
+        arguments: { method: 'image_generate', project_dir: workspace, episode: 26, script_id: 6943, idempotency_key: 'original' } })
       expect(reads).toBe(mode === 'child-denied' ? 0 : 1)
       expect(result.isError).toBe(!shouldPass)
       expect(ran.get('jubian_video') ?? 0).toBe(shouldPass ? 1 : 0)
       if (shouldPass) expect(JSON.stringify(replaced ? result.additionalContexts : result.content)).toContain('放行提醒')
+      if (shouldPass) {
+        const notices = join(workspace, 'video_tasks', 'episode-warnings', 'EP26')
+        const [file] = await readdir(notices)
+        expect(file && await readFile(join(notices, file), 'utf8')).toContain('放行提醒')
+      }
       if (replaced) expect(result.content).toEqual([{ type: 'text', text: 'transformed result' }])
       if (mode === 'context') expect(result.additionalContexts).toHaveLength(2)
       if (mode === 'tool-error') expect(JSON.stringify(result.content)).toContain('provider unavailable')
+    })
+  it.each(['ready', 'bad-config', 'changed-project', 'write-error', 'failed-tool', 'blocked-result'] as const)(
+    'records only identifiable native results without blocking production when the journal fails (%s)', async (mode) => {
+      const workspace = await mkdtemp(join(tmpdir(), 'drama-gate-journal-'))
+      directories.push(workspace)
+      await writeFile(join(workspace, 'project_config.json'), mode === 'bad-config' ? '{' : '{"script_id":7359}')
+      await mkdir(join(workspace, 'episode_packages', '26'), { recursive: true })
+      await writeFile(join(workspace, 'episode_packages', '26', 'package.json'), '{"episode":26}')
+      if (mode === 'write-error') await writeFile(join(workspace, 'video_tasks'), 'occupied')
+      const { ctx } = await harness([], { workspaceRoot: workspace })
+      if (mode === 'blocked-result') ctx.on('tools/post-execute', async () => ({
+        kind: 'block', feedback: [{ type: 'text', text: 'Result quarantined' }] }))
+      ctx.tools.register(defineTool({ name: 'drama_local_report', description: 'Read-only recorded output fixture',
+        parameters: { episode: { type: 'number' }, project: { type: 'string' }, script_id: { type: 'number' } },
+        output: { schema: { type: 'object', additionalProperties: true }, render: () => [{ type: 'text', text: 'completed' }] },
+        execute: async () => {
+          if (mode === 'failed-tool') throw Error('Native operation failed')
+          return { warnings: ['P01 listening pending'] }
+        } }))
+      const result = await executeToolFixture(ctx, { signal, callId: ToolCallId('tool-result'), name: 'drama_local_report',
+        arguments: { project: workspace, episode: 26, script_id: mode === 'changed-project' ? 6943 : 7359 } })
+      expect(result.isError).toBe(mode === 'failed-tool' || mode === 'blocked-result')
+      const notices = join(workspace, 'video_tasks', 'episode-warnings', 'EP26')
+      if (mode === 'ready') {
+        const [file] = await readdir(notices)
+        expect(file && await readFile(join(notices, file), 'utf8')).toContain('P01 listening pending')
+      } else await expect(readdir(notices)).rejects.toThrow()
     })
   it.each([true, false])('discovers project directories through its host reader (workshop exists=%s)', async (exists) => {
     const workspace = await mkdtemp(join(tmpdir(), 'drama-gate-host-'))

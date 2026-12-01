@@ -127,6 +127,39 @@ describe('unattended Main Session', () => {
     await test.main.whenIdle()
   })
 
+  it('retains an assignment if another export starts during the final worker availability check', async () => {
+    const test = await fixture({ redispatchLimit: 0 }, reporting('completed', '完成'))
+    const worker = await test.makeAgent('late-export')
+    const query = test.ctx.sessionQuery, read = query.readSession.bind(query)
+    const done = Promise.withResolvers<JobOutcome>()
+    const spy = vi.spyOn(query, 'readSession').mockImplementation(async (...args) => {
+      const snapshot = await read(...args)
+      if (args[0] === worker.id && test.service.list(test.main.id).some(job => latest(job).queuedForWorker)) {
+        spy.mockRestore()
+        test.ctx.jobs.start({ owner: worker.id, kind: 'bash', label: 'export already started',
+          run: () => ({ done: done.promise, cancel() { done.resolve({ status: 'killed' }) } }) })
+      }
+      return snapshot
+    })
+    onTestFinished(() => { spy.mockRestore(); done.resolve({ status: 'completed' }) })
+    const queued = await test.service.dispatch(test.main, { ...request, sessionId: worker.id })
+    expect(latest(queued)).toMatchObject({ queuedForWorker: true, status: 'dispatching' })
+    done.resolve({ status: 'completed' })
+    await waitTask(test, item => item.id === queued.id && latest(item).notifiedStatus === 'completed')
+    expect(await forwarded(test, worker.id)).toHaveLength(1)
+  })
+
+  it('reuses the existing workspace attachment when dispatching to an idle named worker', async () => {
+    const test = await fixture({ redispatchLimit: 0 }, reporting('completed', '完成'))
+    const worker = await test.makeAgent('registered-worker', 'short-drama', test.root)
+    const workspace = await test.ctx.workspaceRegistry.create(test.root)
+    await workspace.attachSession(worker.id)
+    const task = await test.service.dispatch(test.main, { ...request, sessionId: worker.id })
+    await waitTask(test, item => item.id === task.id && latest(item).notifiedStatus === 'completed')
+    expect(workspace.sessionIds.filter(id => id === worker.id)).toEqual([worker.id])
+    expect(await forwarded(test, worker.id)).toHaveLength(1)
+  })
+
   it('replaces an archived worker in its original project without reactivating the archived session', async () => {
     const test = await fixture({ redispatchLimit: 0 }, reporting('completed', '已处理'))
     const archived = await test.makeAgent('archived-worker', 'short-drama', test.root)

@@ -1237,7 +1237,7 @@ export class SessionCoordinator extends TypertRemoteService {
       try {
         const registry = this.ctx.workspaceRegistry
         const workspace = registry.list().find(candidate => candidate.path === cwd) ?? await registry.create(cwd)
-        if (!workspace.sessionIds.includes(worker.id)) await workspace.attachSession(worker.id)
+        await workspace.attachSession(worker.id)
       } catch (error) {
         warnings.push(`工作区登记或加入失败（${String(error)}）。继续本目录的免费工作；需工作区凭据的操作等待重新登记。`)
       }

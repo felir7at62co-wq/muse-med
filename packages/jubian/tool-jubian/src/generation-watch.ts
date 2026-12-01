@@ -286,7 +286,6 @@ export class GenerationWatchRuntime {
   private async tick(): Promise<void> {
     const runs = await this.activeRuns(run => this.canResumeInterruption(run))
     for (const run of runs) {
-      if ((run.notice?.deliveredAt !== undefined || run.reviewRequired) && !this.canResumeInterruption(run)) continue
       if (this.controller.signal.aborted) return
       const admittedAt = Date.now()
       if (this.dispatching.has(run.id) || (run.nextPollAt ?? 0) > admittedAt) continue
@@ -322,18 +321,17 @@ export class GenerationWatchRuntime {
     }
   }
 
-  private canResumeInterruption(run: GenerationWatchRun): boolean {
+  private canResumeInterruption(run: GenerationWatchRun): run is GenerationWatchRun & { notice: GenerationWatchNotice } {
     if (!run.recoveryExhausted || !run.reviewRequired || run.notice?.deliveredAt === undefined || run.groupOrigin) return false
     const last = run.restartNotices?.at(-1)
     // At most one fresh continuation per Host startup, with the same receipt reused while pending.
     return last && last.deliveredAt === undefined ? true : (last?.deliveredAt ?? run.notice.deliveredAt) < this.startedAt
   }
 
-  private async resumeInterrupted(run: GenerationWatchRun): Promise<void> {
+  private async resumeInterrupted(run: GenerationWatchRun & { notice: GenerationWatchNotice }): Promise<void> {
     const notices = [...run.restartNotices ?? []]
     let notice = notices.at(-1)
     if (!notice || notice.deliveredAt !== undefined) {
-      if (!run.notice) throw new Error('Interrupted continuation has no original notice')
       notice = createGenerationWatchNotice(recoveryText(run.notice))
       notices.push(notice)
       await this.options.store.put({ ...run, restartNotices: notices })

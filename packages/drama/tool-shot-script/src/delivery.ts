@@ -64,7 +64,12 @@ interface FoundConfig {
   document: unknown
 }
 
-/** The project config an explicit `project` names, else the nearest one at or above the script. */
+/**
+ * Locate the project configuration that owns a script.
+ * @param scriptPath - Script whose nearest owning project should be located.
+ * @param project - Explicit local project root, when supplied.
+ * @returns Configuration path and parsed document when available.
+ */
 export async function projectConfig(scriptPath: string, project?: string): Promise<FoundConfig | undefined> {
   if (project !== undefined) {
     const path = join(resolve(project), PROJECT_CONFIG)

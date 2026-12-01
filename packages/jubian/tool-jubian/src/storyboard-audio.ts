@@ -113,8 +113,8 @@ function readbackSnapshot(board: Row, expected: Row): Row {
 // CDN authorization can rotate without changing the reviewed asset. Preserve the origin,
 // path and all other query parameters, including object versions or audio transforms.
 function sameAudioSource(first: unknown, second: unknown): boolean {
-  if (first === second) return true
   if (typeof first !== 'string' || typeof second !== 'string') return false
+  if (first === second) return true
   const signatureFields = ['Expires', 'Signature', 'Key-Pair-Id', 'X-Amz-Algorithm', 'X-Amz-Credential',
     'X-Amz-Date', 'X-Amz-Expires', 'X-Amz-Security-Token', 'X-Amz-Signature', 'X-Amz-SignedHeaders']
   const canonical = (raw: string): string | undefined => {

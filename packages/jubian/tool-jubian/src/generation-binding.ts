@@ -287,6 +287,14 @@ export async function captureGenerationSessionBinding(
   return lease === undefined ? undefined : { binding, lease }
 }
 
+/**
+ * Read an ordinary Session's current model, directory and durable workspace membership.
+ * @param ctx - Native Host providing the current owners.
+ * @param agent - Agent whose saved request and directory are inspected.
+ * @param signal - Cancellation of workspace membership lookup.
+ * @param review - Include archived membership when the workspace supports read-only review.
+ * @returns Captured identity or undefined when the Session has no verifiable binding.
+ */
 export async function captureGenerationBinding(ctx: Context, agent: Agent, signal: AbortSignal,
   review = false): Promise<GenerationSessionBinding | undefined> {
   const authority = ctx.get('generationWorkspaceAuthority'), directory = ctx.get('workingDirectory')

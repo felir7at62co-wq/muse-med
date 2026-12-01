@@ -4,6 +4,7 @@ import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { pendingEpisodeSourceReview } from './approved-sources.ts'
 import { stageEpisodeDelivery } from './stage-delivery.ts'
+import type { DramaRenderReport } from './types.ts'
 import { verifyEpisode } from './verify.ts'
 
 async function scopedBytes(project: string, path: string, limit: number): Promise<Buffer | undefined> {
@@ -31,7 +32,13 @@ function scriptId(value: unknown): string | undefined {
   return /^[1-9]\d*$/u.test(String(value)) ? String(value) : undefined
 }
 
-/** Return only reminders from the active project and episode, binding any media-specific reminders to the actual staged bytes. */
+/**
+ * Read the active episode's persisted warnings, binding media-specific entries to the staged output.
+ * @param project - Root of the episode's project.
+ * @param episode - Zero-padded episode number.
+ * @param sha256 - Verified hash of the output when a delivery package exists.
+ * @returns Unique warnings for the identified project, episode and version.
+ */
 export async function currentEpisodeWarnings(project: string, episode: string, sha256?: string): Promise<string[]> {
   if (!/^\d{2,}$/u.test(episode)) return []
   const directory = resolve(project, 'video_tasks', 'episode-warnings', 'EP' + episode)
@@ -48,13 +55,24 @@ export async function currentEpisodeWarnings(project: string, episode: string, s
     if (!note || !Array.isArray(note.warnings) || ![episode, String(Number(episode))].includes(String(note.episode))
       || !ids.has(scriptId(note.script_id)) || ['sha256', 'output_sha256'].some(key => key in note && note[key] !== sha256)
       || 'package_sha256' in note && note.package_sha256 !== packageSha) continue
-    for (const warning of note.warnings) if (typeof warning === 'string' && warning.trim()) warnings.add(warning.trim())
+    for (const warning of note.warnings) {
+      if (typeof warning !== 'string') continue
+      const text = warning.trim()
+      if (text) warnings.add(text)
+    }
   }
   return [...warnings]
 }
 
-/** Stage through the regular verifier and keep only missing editorial coverage as a working preview in unattended sessions. */
-export async function stageDeliveryForSession(...[input, draft]: Parameters<typeof stageEpisodeDelivery>) {
+/**
+ * Stage the current episode and carry unresolved editorial choices into its unattended preview.
+ * @param input - Episode paths, verified inputs, and active review settings.
+ * @param draft - Path of the draft being staged.
+ * @returns Delivery or preview report with warnings tied to this episode and output.
+ */
+export async function stageDeliveryForSession(
+  input: Parameters<typeof stageEpisodeDelivery>[0], draft: string,
+): Promise<DramaRenderReport> {
   const report = await stageEpisodeDelivery(input, draft).catch(async (error: unknown) => {
     const pending = pendingEpisodeSourceReview(error)
     if (input.settings.unattendedReview !== true || pending === undefined) throw error
