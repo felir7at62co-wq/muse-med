@@ -35,6 +35,8 @@ CASES = {
     "workers": ("接单丢回包或丢账本后跨会话接手可能重付", "本地独立进程、真实账本；注入丢包、账本丢失和远端暂不可见",
                 [(NATIVE, "reconciles a lost PUT response with a null episode id without sending again"),
                  (WORKERS, "shares the original key between single and batch paid entrypoints in different processes"),
+                 (DISPATCH, "reads the recorded pack of a mixed batch while unreadable pause state bars new payment"),
+                 (DISPATCH, "holds only the new package when the recovered reservation consumes the budget"),
                  *((DISPATCH, title) for title in HANDOFFS)]),
 }
 
