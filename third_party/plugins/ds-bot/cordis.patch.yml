@@ -15,6 +15,10 @@
         # Programmatic tool calling stays off: Muse turns it on through its own preset.
         codeMode:
           enabled: false
+        # One compaction line for every model: 470K tokens (owner, 12-01). DS Bot switches the
+        # backend's automatic compaction off for Bot Sessions and condenses them itself from its
+        # check line; at the end of a turn past 470K the steward condenses or moves on.
+        checkTokens: 470000
 
 # DS Bot's settings shell holds the sidebar's settings seat (src/client/settings-shell.js)
 # and draws the host's settings pages in its own Settings dialog. Only the entry that

@@ -157,10 +157,10 @@
       name: '@deepseek-ai/dsh-compaction-basic'
       config:
         adaptiveBudget: true
-        workingTokenLimit: 200000
-        continueCeilingTokens: 240000
+        workingTokenLimit: 470000
+        continueCeilingTokens: 540000
         recoveryRegrowthTokens: 32768
-        thresholdRatio: 0.45
+        thresholdRatio: 0.47
         headroomTokens: 16384
         retainTokens: 65536
         maxTokens: 16384

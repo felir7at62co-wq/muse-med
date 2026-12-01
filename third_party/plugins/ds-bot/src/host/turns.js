@@ -150,12 +150,7 @@ const WRITING_TOOLS = new Set(['write', 'edit', 'str_replace_editor', 'notebook_
  * @param {{ reason: string, last?: { tool: string, target?: string }, files: string[], steps: boolean }} diagnosis
  * @returns {string} The line that follows the run's own ending text.
  */
-export const diagnosisLine = (diagnosis) => {
-  const step = diagnosis.last ? `${diagnosis.last.tool}${diagnosis.last.target ? ` ${diagnosis.last.target}` : ''}`
-    : diagnosis.steps ? 'none' : 'unavailable'
-  const files = diagnosis.files.length > 0 ? diagnosis.files.join(', ') : diagnosis.steps ? 'none confirmed' : 'unavailable'
-  return `Diagnosis: ${diagnosis.reason}; last step: ${step}; files written: ${files}.`
-}
+export const diagnosisLine = diagnosis => `Diagnosis: ${diagnosis.reason}; last step: ${diagnosis.last ? `${diagnosis.last.tool}${diagnosis.last.target ? ` ${diagnosis.last.target}` : ''}` : diagnosis.steps ? 'none' : 'not available (its Session was already closed)'}; files written: ${diagnosis.files.length > 0 ? diagnosis.files.join(', ') : 'none'}.`
 
 export const runEndText = (text, reason = '') => {
   if (text === '') return `subagent ended${reason === '' ? '' : ` (${reason})`} without a closing message.`
@@ -1429,58 +1424,47 @@ export function install(rt) {
   // notice comes back, and its closing message joins that work's results. A child
   // can be sent more to do once it settled, and that is a fresh run on the same
   // child id. The lifecycle carries the run and its direct parent's Session.
-  const runDiagnostics = new Map()
   ctx.on('subagent/start', function (info) {
     const id = info?.parentSessionId ?? carrierKeyOf(this)?.session?.id
     const entry = id === undefined ? undefined : live.get(id)
     const work = rt.workOf?.(entry?.info)
     const self = id === undefined ? undefined : rt.selfOf(id)
-    if (info?.local === true && typeof info.id === 'string' && typeof info.runId === 'string' && self !== undefined && rt.botOf(self) !== undefined) {
-      runDiagnostics.set(info.id, { runId: info.runId, last: undefined, pending: new Map(), files: new Set() })
-    }
     if (work === undefined || self === undefined || !rt.chatOwners.has(id) || typeof info?.id !== 'string' || typeof info?.runId !== 'string' || !rt.ownsWork?.(self, work)) return
     rt.openWork?.(info.runId, { from: self, parent: work, name: 'subagent', child: info.id, session: id })
   })
-  ctx.on('session/event', (session, event) => {
-    const run = runDiagnostics.get(session.id)
-    if (run === undefined) return
-    if (event.type === 'tool/result') {
-      const result = event.data.message
-      const path = run.pending.get(result.toolCallId)
-      run.pending.delete(result.toolCallId)
-      if (path !== undefined && result.isError !== true) run.files.add(path)
-      return
-    }
-    if (event.type !== 'assistant/message') return
-    for (const block of event.data.message.content) {
-      if (block.type !== 'tool-call') continue
-      let args = {}
-      try { args = JSON.parse(block.arguments || '{}') ?? {} } catch { args = {} } // A malformed call still names its tool.
-      const target = [args.file_path, args.path, args.command, args.url].find(value => typeof value === 'string' && value !== '')
-      run.last = { tool: block.name, ...(target ? { target: target.replace(/\s+/g, ' ').slice(0, 120) } : {}) }
-      const path = args.file_path ?? args.path
-      if (WRITING_TOOLS.has(block.name) && (block.name !== 'str_replace_editor' || args.command !== 'view') && typeof path === 'string' && path !== '') {
-        run.pending.set(block.id, path)
-      }
-    }
-  })
   // A settled run closes its sub-work: its closing text joins the results of
   // the work it hung under.
-  // A failed run reports its own final tool call and acknowledged writes.
+  // Feedback c1267d1c: runs that ended without a result said only that, and about 50 piled up unread. A run that
+  // ended without a complete result carries one line on why, its last step and the files it wrote, read from the
+  // child's own Session while it is still loaded, and counts against its Bot (list_bots).
   ctx.on('subagent/end', (info) => {
     if (typeof info?.id !== 'string') return
-    const tracked = runDiagnostics.get(info.id)
-    const run = tracked?.runId === info.runId ? tracked : undefined
-    if (run !== undefined) runDiagnostics.delete(info.id)
     const reason = typeof info.stopReason === 'string' ? info.stopReason : ''
     const text = textOf(info.lastAssistantMessage)
     const incomplete = (reason !== '' && reason !== 'completed') || text === ''
-    const diagnosis = incomplete ? { reason: reason || 'ended without a closing message',
-      last: run?.last, files: run === undefined ? [] : [...run.files].slice(-8), steps: run !== undefined } : undefined
+    const diagnosis = incomplete ? subagentDiagnosis(info.id, reason) : undefined
     const body = diagnosis === undefined ? runEndText(text, reason) : `${runEndText(text, reason)}\n${diagnosisLine(diagnosis)}`
     rt.settleSubWork?.(typeof info.runId === 'string' ? info.runId : info.id, body, info.id, incomplete)
     if (diagnosis !== undefined) noteSubagentFailed(info.parentSessionId ?? subagentParent.get(info.id), diagnosis)
   })
+  const subagentDiagnosis = (childId, reason) => {
+    let messages = []
+    try { messages = ctx.get?.('agents')?.get?.(childId)?.session?.deriveMessages?.() ?? [] } catch { messages = [] } // A child already gone leaves no steps to read.
+    let last
+    const files = new Set()
+    for (const message of messages) {
+      if (message?.role !== 'assistant' || !Array.isArray(message.content)) continue
+      for (const block of message.content) {
+        if (block?.type !== 'tool-call') continue
+        let args = {}
+        try { args = JSON.parse(block.arguments || '{}') ?? {} } catch { args = {} } // A malformed call still names its tool.
+        const target = [args.file_path, args.path, args.command, args.url].find(value => typeof value === 'string' && value !== '')
+        last = { tool: block.name, ...(target ? { target: target.replace(/\s+/g, ' ').slice(0, 120) } : {}) }
+        if (WRITING_TOOLS.has(block.name) && typeof (args.file_path ?? args.path) === 'string') files.add(args.file_path ?? args.path)
+      }
+    }
+    return { reason: reason === '' ? 'ended without a closing message' : reason, ...(last ? { last } : {}), files: [...files].slice(-8), steps: messages.length > 0 }
+  }
   const noteSubagentFailed = (parentId, diagnosis) => {
     const bot = parentId === undefined ? undefined : rt.botOf(rt.selfOf(parentId))
     if (bot === undefined) return

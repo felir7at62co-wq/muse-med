@@ -63,6 +63,9 @@ export function parseAudioMetadata(result){
 export function createAsrService(options){
  const {root,storage,providerKind='standard',storageKind='tos',maxQueuedJobs=20,maxPendingUploadsPerAccount=4,pollIntervalMs=5000,queryBackoffMaxMs=60000,queryBlockedRetryMs=300000,terminalQueryConfirmations=3,maxProcessingSeconds=21600,autoStart=true,probe=probeAudio,now=Date.now,maxAudioBytes,maxDurationSeconds,maxDailySeconds,maxDailyJobs,maxActiveJobs,retentionSeconds}=options;
  const pool=resolveAsrResources(options),{maxConcurrentJobs}=pool;
+ // Called once a job finished with audio the provider processed (complete or silent), after its receipt is durable; the money ledger charges it.
+ const onSettled=typeof options.onSettled==='function'?options.onSettled:undefined;
+ const settled=(account,job)=>{if(!onSettled)return;try{onSettled(account,{id:job.id,duration:job.duration,serviceVersion:job.serviceVersion??(job.providerKind==='flash'?'flash':'standard-v1'),status:job.status});}catch(error){void error;console.error('MUSE ASR charge was not recorded');}};
  const resources=new Map(pool.resources.map(row=>[row.poolId,row])),groups=new Map(pool.quotaGroups.map(row=>[row.id,row]));
  if(!root||pool.resources.some(row=>row.serviceVersion!=='flash')&&!storage||![maxAudioBytes,maxDurationSeconds,maxDailySeconds,maxDailyJobs,maxActiveJobs,retentionSeconds,maxConcurrentJobs,maxQueuedJobs,maxPendingUploadsPerAccount,pollIntervalMs,terminalQueryConfirmations,maxProcessingSeconds].every(n=>Number.isSafeInteger(n)&&n>0)||maxActiveJobs!==1||!['tos','gateway'].includes(storageKind))throw Error('Invalid ASR gateway configuration');
  if(!['standard','flash'].includes(providerKind)||pool.resources.some(row=>row.serviceVersion==='flash'?typeof row.provider?.recognize!=='function':typeof row.provider?.submit!=='function'||typeof row.provider?.query!=='function'))throw Error('Invalid ASR resource provider configuration');
@@ -260,9 +263,9 @@ export function createAsrService(options){
   }
   delete job.terminalQuery;
   if(result.status==='processing'){if(job.processingTimedOutAtMs===undefined)job.status='processing';job.providerQueued=result.queued===true;delete job.failureCode;delete job.providerFailure;await save(account,key,job);return publicJob(job);}
-  if(result.status==='silent'){job.status='silent';delete job.failureCode;delete job.providerFailure;await save(account,key,job);await cleanup(job,account,key);return publicJob(job);}
+  if(result.status==='silent'){job.status='silent';delete job.failureCode;delete job.providerFailure;await save(account,key,job);settled(account,job);await cleanup(job,account,key);return publicJob(job);}
   if(result.status!=='complete'||!Array.isArray(result.segments)||!result.segments.length)throw Error('Invalid ASR provider result');
-  job.status='complete';job.segments=result.segments;delete job.failureCode;delete job.providerFailure;await save(account,key,job);await cleanup(job,account,key);return publicJob(job);
+  job.status='complete';job.segments=result.segments;delete job.failureCode;delete job.providerFailure;await save(account,key,job);settled(account,job);await cleanup(job,account,key);return publicJob(job);
  }
  function recordProviderFailure(job,error){
   job.failureCode=error instanceof AsrProviderError?error.code:'provider_unavailable';

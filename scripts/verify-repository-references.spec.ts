@@ -84,13 +84,19 @@ describe('maintained repository reference policy', () => {
     const commit = 'e'.repeat(40)
     const commits = new Set([commit])
     // Each kept release names the commit it built, in its own dated folder.
-    for (const folder of ['r40-20261127', 'r41-20261128', 'r41.1-20261128', 'r42-20261128', 'r43-20261128', 'r44-20261201', 'r45-20261201', 'r46-20261201', 'r47-20261201']) {
+    for (const folder of ['r40-20261127', 'r41-20261128', 'r41.1-20261128', 'r42-20261128', 'r43-20261128', 'r44-20261201', 'r45-20261201', 'r46-20261201', 'r47-20261201', 'r48-20261201', 'r49-20261201']) {
       expect(findRepositoryReferences(`deploy/gateway/${folder}/build.sh`, `C=${commit}`, commits)).toEqual([])
     }
     // The exclusion is the directory, not the release number: another date of the same release is checked.
     for (const file of ['deploy/gateway/README.md', 'deploy/gateway/r43-20261129/build.sh', 'deploy/gateway/r41.2-20261128/build.sh']) {
       expect(findRepositoryReferences(file, `C=${commit}`, commits)).toEqual([{ file, line: 1, kind: 'commit-hash' }])
     }
+  })
+  it('retains the commits that 体验测试 requests name, and checks a file of the same name elsewhere', () => {
+    const commit = 'f'.repeat(40)
+    const commits = new Set([commit])
+    expect(findRepositoryReferences('体验测试/待测/T-20261201-01-全流程从零.md', `main ${commit}`, commits)).toEqual([])
+    expect(findRepositoryReferences('docs/体验测试/说明.md', `main ${commit}`, commits)).toEqual([{ file: 'docs/体验测试/说明.md', line: 1, kind: 'commit-hash' }])
   })
   const numericCommit = String(6_344_383)
 
