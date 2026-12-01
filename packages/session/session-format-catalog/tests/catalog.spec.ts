@@ -16,14 +16,15 @@ function deepFreeze<T>(value: T): T {
 }
 
 describe('first-party Session format catalog', () => {
-  it('supplies every required current message interpreter and validates its durable references', () => {
+  it.each(['image/offload', 'video-review/refused-images'])('supplies the current interpreter for %s and validates its durable references', (type) => {
     expect(currentSessionMessageProjections.map(projection => projection.type).sort())
       .toEqual([...MESSAGE_PROJECTION_EVENT_TYPES].sort())
     const session = Session.create(SessionId('projection-catalog'))
     session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'no image' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
     const artifact = {
       header: { ...session.header, delegationDepth: 0 }, inheritedEventCount: 0,
-      events: [...session.snapshotEvents() as unknown as SessionFormatEvent[], { type: 'image/offload', seq: 1, time: 0, data: { targets: [{ seq: 0, imageIndexes: [0] }] } }],
+      events: [...session.snapshotEvents() as unknown as SessionFormatEvent[],
+        { type, seq: 1, time: 0, data: { targets: [{ seq: 0, imageIndexes: [0] }] } }],
     }
     expect(() => { validateInstalledCurrentSessionArtifact(artifact) }).toThrow(/image index 0 does not exist/)
   })

@@ -1,9 +1,8 @@
 /** Retained frame-image occurrences in input messages, and planned omission of frame images the model has already seen. */
 import type { Context } from '@deepseek-ai/cordis'
-import { imageOffloadProjection } from '@deepseek-ai/dsh-compaction-image-offload/projection'
+import { refusedFrameProjection } from '@deepseek-ai/dsh-compaction-image-offload/projection'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import { SessionSeq, type Session, type SessionEventMap as RecordedEvents } from '@deepseek-ai/dsh-session'
-import type { SessionMessageProjection } from '@deepseek-ai/dsh-session/surface'
+import { SessionSeq, type Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { z } from 'zod'
 
@@ -12,24 +11,6 @@ const occurrenceSchema = z.object({ seq: z.number().int().nonnegative(), index: 
   /** Present when the image came in a Host-injected user message rather than a tool result. */
   host: z.literal(true).optional() })
 const stateSchema = z.record(z.string(), z.array(occurrenceSchema))
-
-declare module '@deepseek-ai/dsh-session/types' {
-  interface SessionEventMap {
-    /**
-     * Withhold a reviewed source's refused image occurrences from later requests.
-     * @messageProjection
-     */
-    'video-review/refused-images': RecordedEvents['image/offload']
-  }
-}
-
-const refusedFrameProjection: SessionMessageProjection<'video-review/refused-images'> = {
-  type: 'video-review/refused-images',
-  shared: true,
-  project(event, context) {
-    return imageOffloadProjection.project({ ...event, type: 'image/offload' }, context)
-  },
-}
 
 /** Install refusal replay even in profiles that do not offload images to save tokens.
  * @param ctx - Review plugin owning this message projection.

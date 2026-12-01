@@ -112,7 +112,7 @@ async function verifyVideoEvidence(ctx: Context, session: Session | undefined,
     const containsProject = async (path: string) => ctx.fs.contains(await ctx.fs.resolve(path, { cwd: workspaceRoot, signal }), project)
     if (!await containsProject(workspaceRoot) || !ctx.fs.contains(project, source)) throw Error('SOURCE_QA_SESSION: 视频必须属于接手工作区和本项目。')
     const id = SessionId(binding.sessionId)
-    const live = ctx.sessions.get(id)
+    const live = ctx.get('sessions')?.get(id)
     const saved = live === undefined ? await ctx.get('sessionQuery')?.inspectSession(id, readOwner, signal) : readOwner(live)
     if (saved === undefined || saved.delegated || !await containsProject(saved.workspace)) throw Error('SOURCE_QA_SESSION: 找不到同项目的原始审看会话。')
     return saved

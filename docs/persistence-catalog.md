@@ -693,7 +693,7 @@ Source: [`packages/experimental/hook-protocol/src/types.ts:31`](../packages/expe
 }
 ```
 
-Source: [`packages/compaction/compaction-image-offload/src/projection.ts:25`](../packages/compaction/compaction-image-offload/src/projection.ts)
+Source: [`packages/compaction/compaction-image-offload/src/projection.ts:26`](../packages/compaction/compaction-image-offload/src/projection.ts)
 
 ### `job/*`
 
@@ -1445,7 +1445,7 @@ Source: [`packages/perception/tool-video-inspect/src/review-state.ts:58`](../pac
 'video-review/refused-images': RecordedEvents['image/offload']
 ```
 
-Source: [`packages/perception/tool-video-inspect/src/frame-images.ts:22`](../packages/perception/tool-video-inspect/src/frame-images.ts)
+Source: [`packages/compaction/compaction-image-offload/src/projection.ts:38`](../packages/compaction/compaction-image-offload/src/projection.ts)
 
 ### `web/*`
 
@@ -4318,7 +4318,7 @@ One of:
 
 SHA-256: `1cde1bedde79c5e8a56aee9c05c8e0a579cf5bc611deb85b93fa331a16ca978f`
 
-Sources: [`packages/compaction/compaction-image-offload/src/projection.ts:9`](../packages/compaction/compaction-image-offload/src/projection.ts)
+Sources: [`packages/compaction/compaction-image-offload/src/projection.ts:10`](../packages/compaction/compaction-image-offload/src/projection.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -9548,7 +9548,7 @@ Sources: [`packages/core/agent/src/types.ts:132`](../packages/core/agent/src/typ
 
 SHA-256: `0fd784b6519f636d65ab619b547d310aeb8cee61782c5f5a910b7c3a4a527fa4`
 
-Sources: [`packages/compaction/compaction-image-offload/src/projection.ts:25`](../packages/compaction/compaction-image-offload/src/projection.ts)
+Sources: [`packages/compaction/compaction-image-offload/src/projection.ts:26`](../packages/compaction/compaction-image-offload/src/projection.ts)
 
 | Property | Presence | Type |
 |---|---|---|
