@@ -31,10 +31,10 @@ export function cookieValue(header,name){
  * administrator flag only decides whether the organization view can be read with this viewer's cookie; console roles
  * come from the roles file. The organization view totals a day's usage with several scans on the gateway's only
  * thread, so it is read at most every `organizationMs`, by one request at a time, and handed to `onOrganization`.
- * @param {{origin:string,cookieName:string,onOrganization?:(answer:object,at:number)=>void,fetch?:typeof fetch,timeoutMs?:number,cacheMs?:number,organizationMs?:number,now?:()=>number}} options Loopback gateway origin, session cookie name, organization sink and test seams.
- * @returns {{viewer(cookieHeader:string|undefined,options?:{fresh?:boolean}):Promise<object>}} Viewer resolver.
+ * @param {{origin:string,cookieName:string,publicOrigin?:string|null,onOrganization?:(answer:object,at:number)=>void,fetch?:typeof fetch,timeoutMs?:number,cacheMs?:number,organizationMs?:number,now?:()=>number}} options Loopback gateway origin, session cookie name, the public origin a write names as its `origin` header, organization sink and test seams.
+ * @returns {{viewer(cookieHeader:string|undefined,options?:{fresh?:boolean}):Promise<object>,credit(session:string,path:string,options?:{method?:'GET'|'POST',body?:object}):Promise<{status:number,body:any}>}} Viewer resolver and the money-ledger call.
  */
-export function createGatewayReader({origin,cookieName,onOrganization=()=>{},fetch:request=globalThis.fetch,timeoutMs=15_000,cacheMs=30_000,organizationMs=300_000,now=Date.now}){
+export function createGatewayReader({origin,cookieName,publicOrigin=null,onOrganization=()=>{},fetch:request=globalThis.fetch,timeoutMs=15_000,cacheMs=30_000,organizationMs=300_000,now=Date.now}){
  const cache=new Map();
  let organizationReadAt=Number.NEGATIVE_INFINITY,reading=null;
  async function get(path,value){
@@ -85,5 +85,24 @@ export function createGatewayReader({origin,cookieName,onOrganization=()=>{},fet
   if(found.gatewayAdmin)refreshOrganization(value);
   return {...found,session:value};
  }
- return {viewer};
+ /**
+  * One call to the gateway's money ledger (`/api/muse/credit/*`) as the viewer, with their own session cookie. A refusal
+  * comes back as its status with the gateway's `{code, reason}` body; an unreachable gateway throws 502.
+  * @param {string} session The viewer's session cookie value.
+  * @param {string} path Path with query, under `/api/muse/credit/`.
+  * @param {{method?:'GET'|'POST',body?:object}} [options] A POST sends the JSON body with the public origin.
+  * @returns {Promise<{status:number,body:any}>} Status and parsed body (null when it is not JSON).
+  */
+ async function credit(session,path,{method='GET',body}={}){
+  if(!path.startsWith('/api/muse/credit/'))throw Error('credit_path');
+  const headers={cookie:cookieName+'='+session,accept:'application/json'};
+  if(method==='POST'){headers['content-type']='application/json';if(publicOrigin)headers.origin=publicOrigin;}
+  let response;
+  try{response=await request(origin+path,{method,headers,...method==='POST'?{body:JSON.stringify(body)}:{},signal:AbortSignal.timeout(timeoutMs),redirect:'manual'});}
+  catch(error){throw Object.assign(Error(error?.name==='TimeoutError'?'gateway_timeout':'gateway_unreachable'),{status:502});}
+  let parsed=null;
+  try{parsed=await response.json();}catch{await response.body?.cancel().catch(()=>{});}
+  return {status:response.status,body:parsed};
+ }
+ return {viewer,credit};
 }

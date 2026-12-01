@@ -145,6 +145,7 @@ export function loadConfig(env=process.env){
   organizationFile:absolutePath(env,'MUSE_CONSOLE_ORGANIZATION_FILE'),
   stopListFile:optionalPath(env,'MUSE_CONSOLE_STOP_LIST_FILE'),
   viewersFile:optionalPath(env,'MUSE_CONSOLE_VIEWERS_FILE'),
+  moneyTreeFile:optionalPath(env,'MUSE_CONSOLE_MONEY_TREE_FILE'),
   patrolSocket:optionalPath(env,'MUSE_CONSOLE_PATROL_SOCKET'),
   scriptsRoot:optionalPath(env,'MUSE_CONSOLE_SCRIPTS_ROOT'),
   shellImportRoot:optionalPath(env,'MUSE_CONSOLE_SHELL_IMPORT_ROOT'),
