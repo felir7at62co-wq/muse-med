@@ -1518,6 +1518,13 @@ describe('DeepSeekAdapter against a mock server', () => {
     expect(providerError('<html>413 Request Entity Too Large</html>', 413).code).toBe('REQUEST_TOO_LARGE')
   })
 
+  it('preserves explicit content refusal when provider prose mentions context capacity', () => {
+    const error = { code: 'content_filter', reason: 'image', image_index: 0, message: 'context_length_exceeded' }
+    expect(providerError({ error }, 400).failure).toEqual({
+      code: 'CONTENT_FILTER', message: 'Provider content check refused the request (image 1)', status: 400,
+    })
+  })
+
   it('distinguishes terminal quota exhaustion from transient HTTP 429 throttling', () => {
     expect(providerError({ error: { code: 'insufficient_quota', message: 'account credits exhausted' } }, 429).code)
       .toBe(QUOTA_EXCEEDED_CODE)
