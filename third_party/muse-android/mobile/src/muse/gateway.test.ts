@@ -122,6 +122,32 @@ test('a refused session tells the app to sign in again', async () => {
   stop()
 })
 
+test('an already cancelled RPC never sends the write', async () => {
+  answers.push(json({ ok: true, value: true }))
+  const link = new client.GatewayClient('d1')
+  await assert.rejects(link.rpc('bot', { endpoint: 'send', payload: {} }, { signal: AbortSignal.abort() }), { code: 'RPC_ABORTED' })
+  assert.equal(calls.length, 0)
+})
+
+test('closing a computer link stops its unfinished call without signing out the new link', async () => {
+  const started = Promise.withResolvers<void>()
+  const reply = Promise.withResolvers<Response>()
+  let signal: AbortSignal | null | undefined
+  globalThis.fetch = async (_url, init) => { signal = init?.signal; started.resolve(); return reply.promise }
+  const old = new client.GatewayClient('old')
+  let refusals = 0
+  const off = session.onSignedOut(() => { refusals++ })
+  try {
+    const read = old.rpc('bot', { endpoint: 'state' })
+    await started.promise
+    await old.close()
+    reply.resolve(signInPage()())
+    await assert.rejects(read, { code: 'CLIENT_CLOSED' })
+    assert.equal(signal?.aborted, true)
+    assert.equal(refusals, 0)
+  } finally { off() }
+})
+
 test('the gateway sending the phone to its sign-in page counts as a refused session', async () => {
   let signedOut = 0
   const stop = session.onSignedOut(() => { signedOut += 1 })
@@ -261,6 +287,35 @@ test('the live feed opens, passes events on, reads again and asks for the team a
     assert.equal(closed, 1)
   } finally {
     ;(globalThis as any).XMLHttpRequest = realXhr
+  }
+})
+
+test('an error starting the first feed rejects connect', async () => {
+  const realXhr = globalThis.XMLHttpRequest
+  class UnavailableXhr extends FakeXhr {
+    override open() { throw new Error('network unavailable') }
+  }
+  Object.assign(globalThis, { XMLHttpRequest: UnavailableXhr })
+  try {
+    const link = new client.GatewayClient('d1')
+    await assert.rejects(link.connect(), /network unavailable/u)
+    await assert.rejects(link.rpc('bot', { endpoint: 'state' }), { code: 'CLIENT_CLOSED' })
+  } finally {
+    globalThis.XMLHttpRequest = realXhr
+  }
+})
+
+test('closing a link while waiting for the first feed settles connect', { timeout: 2000 }, async () => {
+  const realXhr = globalThis.XMLHttpRequest
+  Object.assign(globalThis, { XMLHttpRequest: FakeXhr })
+  try {
+    const link = new client.GatewayClient('d1')
+    const opened = link.connect()
+    await flush()
+    await link.close()
+    await assert.rejects(opened, { code: 'CLIENT_CLOSED' })
+  } finally {
+    globalThis.XMLHttpRequest = realXhr
   }
 })
 

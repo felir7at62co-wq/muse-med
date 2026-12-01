@@ -95,8 +95,20 @@ export class GatewayClient implements LinkClient {
   }
 
   /** Opens the live feed; resolves once the computer answers the first read. */
-  connect(): Promise<void> {
-    return new Promise<void>((resolve, reject) => { void this.read(resolve, reject) })
+  async connect(): Promise<void> {
+    if (this.closed) throw new GatewayError('CLIENT_CLOSED', 'link closed')
+    let off: (() => void) | undefined
+    try {
+      await new Promise<void>((resolve, reject) => {
+        off = this.onClose(() => reject(new GatewayError('CLIENT_CLOSED', 'link closed')))
+        void this.read(resolve, reject).catch(reject)
+      })
+    } catch (error) {
+      await this.close()
+      throw error
+    } finally {
+      off?.()
+    }
   }
 
   async rpc<TResult = unknown, TParams = unknown>(method: string, params: TParams, options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<TResult> {
@@ -140,33 +152,44 @@ export class GatewayClient implements LinkClient {
   }
 
   private async post(endpoint: string, payload: unknown, options: { signal?: AbortSignal; timeoutMs?: number }): Promise<unknown> {
+    if (this.closed) throw new GatewayError('CLIENT_CLOSED', 'link closed')
+    if (options.signal?.aborted) throw new GatewayError('RPC_ABORTED', `${endpoint} aborted`)
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? RPC_TIMEOUT_MS)
     const onAbort = () => controller.abort()
     options.signal?.addEventListener('abort', onAbort, { once: true })
-    let response: Response
+    const off = this.onClose(onAbort)
     try {
-      response = await fetch(`${this.base}/api/bot`, {
+      const response = await fetch(`${this.base}/api/bot`, {
         method: 'POST',
         credentials: 'include',
         headers: await museHeaders({ 'content-type': 'application/json' }),
         body: JSON.stringify({ endpoint, payload: payload ?? {} }),
         signal: controller.signal,
       })
+      if (this.closed) throw new GatewayError('CLIENT_CLOSED', 'link closed')
+      if (refusedSession(response.status, response.url)) {
+        notifySignedOut()
+        throw gatewayFailure(401)
+      }
+      if (!response.ok) throw gatewayFailure(response.status)
+      return await response.json()
     } catch (error) {
+      if (error instanceof GatewayError) throw error
+      if (this.closed) throw new GatewayError('CLIENT_CLOSED', 'link closed')
       if (options.signal?.aborted) throw new GatewayError('RPC_ABORTED', `${endpoint} aborted`)
       if (controller.signal.aborted) throw new GatewayError('RPC_TIMEOUT', `${endpoint} timed out`)
+      if (error instanceof SyntaxError) throw error
       throw Object.assign(gatewayFailure(0), { cause: error })
     } finally {
+      off()
       clearTimeout(timer)
       options.signal?.removeEventListener('abort', onAbort)
     }
-    if (refusedSession(response.status, response.url)) {
-      notifySignedOut()
-      throw gatewayFailure(401)
-    }
-    if (!response.ok) throw gatewayFailure(response.status)
-    return response.json()
+  }
+
+  private nextRead(delay: number): void {
+    setTimeout(() => { void this.read().catch(() => this.close()) }, delay)
   }
 
   // One feed read. `opened`/`failed` settle connect() for the first read only.
@@ -201,14 +224,14 @@ export class GatewayClient implements LinkClient {
       this.feed = null
       if (error === null) {
         this.failures = 0
-        setTimeout(() => { void this.read() }, Math.max(0, FEED_MIN_GAP_MS - (Date.now() - startedAt)))
+        this.nextRead(Math.max(0, FEED_MIN_GAP_MS - (Date.now() - startedAt)))
         return
       }
       if (error.code === 'AUTH_EXPIRED') notifySignedOut()
-      if (!started && failed !== undefined) { failed(error); this.closed = true; return }
+      if (!started && failed !== undefined) { failed(error); return }
       this.failures += 1
       if (error.code === 'AUTH_EXPIRED' || error.code === 'COMPUTER_UNKNOWN' || this.failures >= FEED_FAILURES) { void this.close(); return }
-      setTimeout(() => { void this.read() }, 1000 * this.failures)
+      this.nextRead(1000 * this.failures)
     }
     xhr.open('GET', `${this.base}/api/bot/feed`)
     xhr.withCredentials = true
