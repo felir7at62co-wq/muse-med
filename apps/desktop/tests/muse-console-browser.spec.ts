@@ -1,6 +1,6 @@
 /** Console browser leases carry the person's console login in one in-memory partition and stay on the console origin. */
 import { EventEmitter } from 'node:events'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi, type Mock } from 'vitest'
 import type { DesktopBrowserReservation } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
 
 type RequestDetails = { url: string; resourceType: string; webContentsId?: number }
@@ -8,13 +8,16 @@ type RequestListener = (details: RequestDetails, callback: (response: { cancel: 
 
 const electron = vi.hoisted(() => {
   const sessions = new Map<string, {
-    cookies: { set: ReturnType<typeof vi.fn>; remove: ReturnType<typeof vi.fn> }
+    cookies: { set: Mock<(details: object) => Promise<void>>; remove: Mock<(url: string, name: string) => Promise<void>> }
     beforeRequest?: RequestListener
   }>()
   const fromPartition = vi.fn((partition: string) => {
     let entry = sessions.get(partition)
     if (entry === undefined) {
-      entry = { cookies: { set: vi.fn(async () => {}), remove: vi.fn(async () => {}) } }
+      entry = { cookies: {
+        set: vi.fn<(details: object) => Promise<void>>(async () => {}),
+        remove: vi.fn<(url: string, name: string) => Promise<void>>(async () => {}),
+      } }
       sessions.set(partition, entry)
     }
     const owned = entry
@@ -133,7 +136,7 @@ it('leaves other workspaces without the login and without the origin pin', async
 async function consoleRequest(partition: string, url = origin, resourceType = 'xhr') {
   const listener = electron.sessions.get(partition)?.beforeRequest
   if (listener === undefined) throw new Error('missing console request listener')
-  return await new Promise<boolean>(resolve => listener({ url, resourceType }, answer => resolve(answer.cancel)))
+  return await new Promise<boolean>((resolve) => { listener({ url, resourceType }, (answer) => { resolve(answer.cancel) }) })
 }
 
 it('refuses a reservation and blocks existing requests when a same-origin account switch cannot write its cookie', async () => {
@@ -170,8 +173,9 @@ it('rejects a waiting reservation when the Host switches to another login', asyn
   )
   await started.promise
   browser.setMuseConsoleSession({ origin, token: 'fixture-latest' })
-  const blocked = await consoleRequest(first.partition).finally(() => pending.resolve(undefined))
-  expect(await outcome).toMatchObject({ message: expect.stringContaining('console login') })
+  const blocked = await consoleRequest(first.partition).finally(() => { pending.resolve(undefined) })
+  const failure = await outcome
+  expect(failure instanceof Error ? failure.message : failure).toContain('console login')
   expect(blocked).toBe(true)
   const latest = await browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE)
   expect(cookies(latest.partition).set.mock.calls.at(-1)).toEqual([{ ...cookie, value: 'fixture-latest' }])
