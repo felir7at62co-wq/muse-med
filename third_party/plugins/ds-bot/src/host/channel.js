@@ -774,6 +774,8 @@ export function install(rt) {
           await rt.load()
           await rt.sendUser({
             sessionId: body.sessionId,
+            // The phone reuses this ID when retrying a send with an unconfirmed reply.
+            requestId: typeof body.requestId === 'string' && body.requestId.trim() !== '' ? body.requestId : undefined,
             content: [
               ...(text === '' ? [] : [{ type: 'text', text }]),
               ...images.map(({ mediaType, data }) => ({ type: 'image', mediaType, data })),
