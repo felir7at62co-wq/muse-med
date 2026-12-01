@@ -3,11 +3,12 @@
     "Rates checked 2026-11-22 PT. Supplier peak charges matched test-account debits. Supplier prices are published rates.",
     "Streaming measured 2026-11-22 PT from an isolated test host directly to suppliers with short text, thinking off, 64 output tokens maximum and no retries. P95 is the observed maximum. Use these timings for the sampled short requests.",
     "Quality uses five paired synthetic Chinese Muse tasks with thinking off and up to 1024 output tokens. Predeclared checks contribute 80 points and one blinded editorial review contributes 20. Use the case scores as pilot evidence.",
-    "In a separate thinking-on continuity audit, 0/3 produced an answer at 1536 output tokens. At 4096, 0/2 produced an answer (one exhausted the cap and one timed out).",
-    "The added candidates use historical tool or stream receipts and account-sample rates. The short-request latency and screenplay pilot above apply to the DeepSeek routes."
+    "In a separate thinking-on continuity audit, 0/3 produced an answer at 1536 output tokens. At 4096, 0/2 produced an answer (one exhausted the cap and one timed out)."
   ],
   "models": {
-    "muse-cloud-deepseek-flash-auto/deepseek-v4.1-flash": {
+    "muse-cloud-jubian/deepseek-v4.1-flash-1017": {
+      "finding": "Every sampled request on both channels answered as deepseek-v4.1-flash-1017. In the five-task screenplay pilot it scored 81 and 83, highest on scoped rewriting and continuity audit and lowest on the episode hook.",
+      "verification": "Measured 2026-11-22 PT through the earlier Flash routes; this exact route has not been measured separately.",
       "channels": [
         {
           "wireModel": "deepseek-v4.1-flash",
@@ -113,199 +114,10 @@
             }
           }
         }
-      ],
-      "finding": "In this pilot Flash tied for scoped rewriting and scored higher on continuity audit, source fidelity and the episode hook. The gateway selects Flash suppliers. Consider both routes for budget and timing."
-    },
-    "muse-cloud-jubian-pro/deepseek-v4-pro": {
-      "channels": [
-        {
-          "wireModel": "deepseek-v4-pro",
-          "price": {
-            "sources": [
-              "https://gw.jubianai.net/api/pricing"
-            ],
-            "schedule": "Peak weekdays 09:00–12:00 and 14:00–18:00 Beijing time.",
-            "windows": [
-              {
-                "period": "peak",
-                "input": 9,
-                "cachedInput": 0.3,
-                "output": 27
-              },
-              {
-                "period": "off-peak",
-                "input": 4.5,
-                "cachedInput": 0.15,
-                "output": 13.5
-              }
-            ],
-            "sampleDebit": {
-              "tier": "peak",
-              "attempts": 16,
-              "amountCny": 0.00576
-            }
-          },
-          "stream": {
-            "successful": 16,
-            "attempts": 16,
-            "firstTextMs": {
-              "p50": 897,
-              "p95": 1541
-            },
-            "completeMs": {
-              "p50": 995,
-              "p95": 1635
-            },
-            "reportedModel": "deepseek-v4-pro",
-            "identityResponses": 16
-          },
-          "screenplay": {
-            "score": 78,
-            "scored": 5,
-            "tasks": 5,
-            "caseScores": {
-              "scoped rewrite": 100,
-              "continuity audit": 80,
-              "source-to-script fidelity": 60,
-              "episode hook": 55,
-              "continuation between locked episodes": 95
-            }
-          }
-        }
-      ],
-      "finding": "In this pilot Pro was strongest for continuation between locked episodes (95 vs Flash 75/70). Prefer it when a draft must reconcile multiple fixed episodes and pass a precise state forward."
-    },
-    "muse-cloud-jubian-tested/claude-haiku-5-5": {
-      "guidance": "Best suited to bounded text classification, structured extraction and short summaries.",
-      "verification": "Supplier text tool call and subsequent answer passed on November 20; November 22 account sample recorded successful streams with this request model. The tool probe did not record the returned model identifier. This route uses supplier-default thinking. Comparative screenplay scores are pending.",
-      "channels": [
-        {
-          "wireModel": "claude-haiku-5-5",
-          "price": {
-            "basis": "account-sample",
-            "sources": [
-              "https://gw.jubianai.net/api/log/token",
-              "https://platform.claude.com/docs/en/models/haiku-5-5/overview"
-            ],
-            "schedule": "Derived from November 22 supplier test-account debits. Use these rates as an account sample.",
-            "windows": [
-              {
-                "period": "observed",
-                "input": 0.17,
-                "cachedInput": 0.017,
-                "output": 0.85
-              }
-            ]
-          },
-          "historicalSample": {
-            "successfulRows": 2,
-            "firstResponseMs": [
-              2974,
-              3128
-            ],
-            "observedOn": "2026-11-22 PT"
-          }
-        }
       ]
     },
-    "muse-cloud-jubian-tested/claude-sonnet-5-5": {
-      "guidance": "Consider for writing, analysis and routine coding when this model’s style or tool behavior fits the brief.",
-      "verification": "Supplier text tool call and subsequent answer passed on November 20; November 22 account sample recorded successful streams with this request model. The tool probe did not record the returned model identifier. This route uses supplier-default thinking. Comparative screenplay scores are pending.",
-      "channels": [
-        {
-          "wireModel": "claude-sonnet-5-5",
-          "price": {
-            "basis": "account-sample",
-            "sources": [
-              "https://gw.jubianai.net/api/log/token",
-              "https://platform.claude.com/docs/en/models/sonnet-5-5/overview"
-            ],
-            "schedule": "Derived from November 22 supplier test-account debits. Use these rates as an account sample.",
-            "windows": [
-              {
-                "period": "observed",
-                "input": 3.4,
-                "cachedInput": 0.17,
-                "output": 17
-              }
-            ]
-          },
-          "historicalSample": {
-            "successfulRows": 2,
-            "firstResponseMs": [
-              3656,
-              4441
-            ],
-            "observedOn": "2026-11-22 PT"
-          }
-        }
-      ]
-    },
-    "muse-cloud-jubian-tested/claude-opus-5-5": {
-      "guidance": "Consider for evidence synthesis, extended editing and complex text or code tasks.",
-      "verification": "Supplier text tool call and subsequent answer passed on November 20; November 22 account sample recorded successful streams with this request model. The tool probe did not record the returned model identifier. This route uses supplier-default thinking. Comparative screenplay scores are pending.",
-      "channels": [
-        {
-          "wireModel": "claude-opus-5-5",
-          "price": {
-            "basis": "account-sample",
-            "sources": [
-              "https://gw.jubianai.net/api/log/token",
-              "https://platform.claude.com/docs/en/models/opus-5-5/overview"
-            ],
-            "schedule": "Derived from November 22 supplier test-account debits. Use these rates as an account sample.",
-            "windows": [
-              {
-                "period": "observed",
-                "input": 6.8,
-                "cachedInput": 0.34,
-                "output": 34
-              }
-            ]
-          },
-          "historicalSample": {
-            "successfulRows": 2,
-            "firstResponseMs": [
-              3812,
-              4730
-            ],
-            "observedOn": "2026-11-22 PT"
-          }
-        }
-      ]
-    },
-    "muse-cloud-jubian-tested/claude-fable-5-2": {
-      "guidance": "Consider for unusually difficult multistep text reasoning when the added cost fits the task.",
-      "verification": "Supplier text tool call and subsequent answer passed on November 20; November 22 account sample recorded successful streams with this request model. The tool probe did not record the returned model identifier. This route uses supplier-default thinking. Comparative screenplay scores are pending.",
-      "channels": [
-        {
-          "wireModel": "claude-fable-5-2",
-          "price": {
-            "basis": "account-sample",
-            "sources": [
-              "https://gw.jubianai.net/api/log/token",
-              "https://platform.claude.com/docs/en/models/fable-5-2/overview"
-            ],
-            "schedule": "Derived from November 22 supplier test-account debits. Use these rates as an account sample.",
-            "windows": [
-              {
-                "period": "observed",
-                "input": 13.6,
-                "cachedInput": null,
-                "output": 68
-              }
-            ]
-          },
-          "historicalSample": {
-            "successfulRows": 2,
-            "firstResponseMs": [
-              1449,
-              2121
-            ],
-            "observedOn": "2026-11-22 PT"
-          }
-        }
-      ]
+    "muse-cloud-jubian/gemini-4-argon": {
+      "verification": "Chosen on 2026-12-01 as the most stable model and the strongest for writing and editing. No price, latency or screenplay measurements exist for this route yet."
     }
   },
   "pricingCheckedOn": "2026-11-22 PT",

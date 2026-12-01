@@ -100,8 +100,8 @@ Options go in the profile's `cordis.patch.yml`, under the `bot` entry. All of th
     taskRouting:                    # optional Main Bot routing for independent tasks
       enabled: true
       mode: auto                    # automatic assignment in this profile
-      flash: muse-cloud-deepseek-flash-auto/deepseek-v4.1-flash
-      pro: muse-cloud-jubian-pro/deepseek-v4-pro
+      flash: muse-cloud-jubian/deepseek-v4.1-flash-1017   # routine card; this is the default
+      pro: muse-cloud-jubian/gemini-4-argon               # advanced card; this is the default
 ```
 
 The chooser groups Muse account models by their maker. Personal model configurations keep their provider names in the chooser.

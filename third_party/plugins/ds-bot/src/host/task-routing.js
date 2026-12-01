@@ -5,12 +5,12 @@ import evidence from './task-model-evidence.json' with { type: 'json' }
 
 const CARDS = {
   routine: {
-    ref: 'muse-cloud-deepseek-flash-auto/deepseek-v4.1-flash',
-    guidance: 'Use for extraction, formatting, summarizing and routine instructions with clear acceptance criteria.',
+    ref: 'muse-cloud-jubian/deepseek-v4.1-flash-1017',
+    guidance: 'The default general model. Use for extraction, formatting, summarizing and routine instructions with clear acceptance criteria.',
   },
   advanced: {
-    ref: 'muse-cloud-jubian-pro/deepseek-v4-pro',
-    guidance: 'Consider for difficult reasoning, reconciling sources and writing review where errors would be costly.',
+    ref: 'muse-cloud-jubian/gemini-4-argon',
+    guidance: 'The most stable model and the strongest at writing. Consider for writing and editing, difficult reasoning and reconciling sources where errors would be costly.',
   },
 }
 

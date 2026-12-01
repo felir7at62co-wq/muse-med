@@ -206,26 +206,27 @@ test('Main Bot sees dated route-specific prices, latency, success counts and adv
   const { tool, stop } = await boot(home, team(), {
     taskRouting: { enabled: true },
     modelCatalog: {
-      'muse-cloud-deepseek-flash-auto': [{
-        id: 'deepseek-v4.1-flash', inputModalities: ['text'], context: { contextWindow: 128000 }, defaultMaxTokens: 8192,
+      'muse-cloud-jubian': [{
+        id: 'deepseek-v4.1-flash-1017', inputModalities: ['text'], context: { contextWindow: 128000 }, defaultMaxTokens: 8192,
         reasoning: { efforts: [{ id: 'off' }, { id: 'high' }], defaultEffort: 'high' },
-      }],
-      'muse-cloud-jubian-pro': [{ id: 'deepseek-v4-pro', inputModalities: ['text'] }],
+      }, { id: 'gemini-4-argon', inputModalities: ['text'] }],
     },
   })
   t.after(async () => { await stop(); cleanup(home) })
   const cards = await tool('list_bot_model_cards', {}, 'a')
-  assert.match(cards, /routine: muse-cloud-deepseek-flash-auto\/deepseek-v4\.1-flash.*Context: 128000 tokens\. Default output budget: 8192 tokens\. Advertised thinking: off, high \(default high\)/)
+  assert.match(cards, /routine: muse-cloud-jubian\/deepseek-v4\.1-flash-1017\. The default general model\..*Context: 128000 tokens\. Default output budget: 8192 tokens\. Advertised thinking: off, high \(default high\)/)
   assert.match(cards, /Channel 1 \(deepseek-v4\.1-flash\).*peak 1\.2\/0\.024\/4\.8.*Peak rate matched 16 account debits/)
   assert.match(cards, /Streaming 16\/16 successful\. First text p50\/p95 533\/1354 ms, completion 581\/1440 ms\. Response reported deepseek-v4\.1-flash-1017 in 16\/16 requests/)
   assert.match(cards, /Channel 2 \(deepseek-v4\.1-flash-1017\).*peak 2\/0\.04\/8/)
-  assert.match(cards, /Channel 1 \(deepseek-v4-pro\).*peak 9\/0\.3\/27/)
+  // The advanced card has no measurements and says so.
+  assert.match(cards, /advanced: muse-cloud-jubian\/gemini-4-argon\. The most stable model.*\nChosen on 2026-12-01.*No price, latency or screenplay measurements/)
+  assert.doesNotMatch(cards, /deepseek-v4-pro|flash-auto|claude-/)
   assert.doesNotMatch(cards, /Jubian|Bailian/)
   assert.match(cards, /Rates checked 2026-11-22 PT/)
   assert.match(cards, /short text, thinking off, 64 output tokens maximum and no retries/)
-  assert.match(cards, /The gateway selects Flash suppliers/)
-  assert.equal([...cards.matchAll(/Screenplay quality \d+\/100 across 5\/5 scored tasks/g)].length, 3)
-  assert.match(cards, /Screenplay quality 78\/100.*continuation between locked episodes 95/)
+  assert.match(cards, /Every sampled request on both channels answered as deepseek-v4\.1-flash-1017/)
+  assert.match(cards, /this exact route has not been measured separately/)
+  assert.equal([...cards.matchAll(/Screenplay quality \d+\/100 across 5\/5 scored tasks/g)].length, 2)
   assert.match(cards, /five paired synthetic Chinese Muse tasks with thinking off/)
   assert.match(cards, /0\/3 produced an answer at 1536 output tokens/)
 })
@@ -267,11 +268,13 @@ test('a task model selection failure delivers nothing and leaves its request fre
 })
 
 const autoTaskRouting = { enabled: true, mode: 'auto' }
-const pilotFlash = 'muse-cloud-deepseek-flash-auto/deepseek-v4.1-flash'
-const pilotPro = 'muse-cloud-jubian-pro/deepseek-v4-pro'
+const pilotFlash = 'muse-cloud-jubian/deepseek-v4.1-flash-1017'
+const pilotPro = 'muse-cloud-jubian/gemini-4-argon'
 const pilotCatalog = {
-  'muse-cloud-deepseek-flash-auto': [{ id: 'deepseek-v4.1-flash', reasoning: { efforts: [{ id: 'off' }, { id: 'low' }] } }],
-  'muse-cloud-jubian-pro': [{ id: 'deepseek-v4-pro', reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] } }],
+  'muse-cloud-jubian': [
+    { id: 'deepseek-v4.1-flash-1017', reasoning: { efforts: [{ id: 'off' }, { id: 'low' }] } },
+    { id: 'gemini-4-argon', reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] } },
+  ],
   'muse-cloud-pilot-unverified': [{ id: 'unknown', reasoning: { efforts: [{ id: 'high' }] } }],
 }
 const pilotAssignment = {
@@ -298,13 +301,13 @@ test('the automatic mode uses a tested live card and thinking level and records 
   const { ctx, rt, agentOf, tool, stop, selections } = await boot(home, team(), { taskRouting: autoTaskRouting, modelCatalog: pilotCatalog })
   t.after(async () => { await stop(); cleanup(home) })
   const cards = await tool('list_bot_model_cards', {}, 'a')
-  assert.match(cards, /deepseek-v4-pro.*Advertised thinking: low, high/)
+  assert.match(cards, /gemini-4-argon.*Advertised thinking: low, high/)
   assert.doesNotMatch(cards, /pilot-unverified/)
   assert.match(ctx.sections.get('bot-identity').text({ agent: { id: 'a' } }), /that exact task_card, optional task_effort/)
   const receipt = await tool('message_bot', pilotAssignment, 'a')
-  assert.match(receipt, /task session s1.*Selected model: muse-cloud-jubian-pro\/deepseek-v4-pro.*Thinking: high/)
+  assert.match(receipt, /task session s1.*Selected model: muse-cloud-jubian\/gemini-4-argon.*Thinking: high/)
   assert.deepEqual(selections, [
-    { sessionId: 's1', provider: 'muse-cloud-jubian-pro', model: 'deepseek-v4-pro', reasoningEffort: 'high', saveDefault: false },
+    { sessionId: 's1', provider: 'muse-cloud-jubian', model: 'gemini-4-argon', reasoningEffort: 'high', saveDefault: false },
   ])
   assert.equal(rt.botOf('b').openParts[0].taskModel, pilotPro)
   assert.equal(rt.botOf('b').openParts[0].taskEffort, 'high')
@@ -336,29 +339,33 @@ test('Auto defaults an unspecified queue to the routine card, and rejects unveri
   assert.equal(selections.length, 1)
 })
 
-test('Auto selects a verified third card and leaves non-configurable thinking on the provider default', async (t) => {
+test('Auto offers only the configured cards and leaves non-configurable thinking on the provider default', async (t) => {
   const home = tempHome()
   const sonnet = 'muse-cloud-jubian-tested/claude-sonnet-5-5'
   const { agentOf, tool, stop, selections } = await boot(home, team(), {
     taskRouting: autoTaskRouting,
-    modelCatalog: { ...pilotCatalog, 'muse-cloud-jubian-tested': [{ id: 'claude-sonnet-5-5' }] },
+    modelCatalog: {
+      'muse-cloud-jubian': [{ id: 'deepseek-v4.1-flash-1017' }, { id: 'gemini-4-argon' }],
+      'muse-cloud-jubian-tested': [{ id: 'claude-sonnet-5-5' }],
+    },
   })
   t.after(async () => { await stop(); cleanup(home) })
+  // A catalog model with no card is not offered.
   const cards = await tool('list_bot_model_cards', {}, 'a')
-  assert.match(cards, /muse-cloud-jubian-tested\/claude-sonnet-5-5/)
-  assert.match(cards, /Account-sample CNY per 1M tokens/)
-  const sonnetArgs = { ...pilotAssignment, task_card: sonnet }
-  assert.match(await tool('message_bot', sonnetArgs, 'a'), /does not advertise thinking levels/)
-  const { task_effort: _effort, ...defaults } = sonnetArgs
-  assert.match(await tool('message_bot', defaults, 'a'), /claude-sonnet-5-5.*Thinking: provider default/)
-  assert.deepEqual(selections.map(selection => [selection.model, selection.reasoningEffort]), [['claude-sonnet-5-5', undefined]])
+  assert.doesNotMatch(cards, /claude-sonnet-5-5/)
+  assert.match(await tool('message_bot', { ...pilotAssignment, request_id: 'no-card', task_card: sonnet }, 'a'), /Choose an available tested route/)
+  const argonArgs = { ...pilotAssignment, task_card: pilotPro }
+  assert.match(await tool('message_bot', argonArgs, 'a'), /does not advertise thinking levels/)
+  const { task_effort: _effort, ...defaults } = argonArgs
+  assert.match(await tool('message_bot', defaults, 'a'), /gemini-4-argon.*Thinking: provider default/)
+  assert.deepEqual(selections.map(selection => [selection.model, selection.reasoningEffort]), [['gemini-4-argon', undefined]])
   assert.equal(agentOf('b').calls.length, 0)
 })
 
 test('an unavailable automatic card does not deliver to the Worker’s normal chat', async (t) => {
   const home = tempHome()
   const { agentOf, tool, stop, selections } = await boot(home, team(), {
-    taskRouting: autoTaskRouting, modelCatalog: pilotCatalog, unavailable: ['muse-cloud-jubian-pro'],
+    taskRouting: autoTaskRouting, modelCatalog: pilotCatalog, unavailable: ['muse-cloud-jubian'],
   })
   t.after(async () => { await stop(); cleanup(home) })
   assert.match(await tool('message_bot', pilotAssignment, 'a'), /is unavailable/)
@@ -373,9 +380,9 @@ test('the Worker’s manual model and thinking take precedence except for an exp
   const { agentOf, tool, stop, selections } = await boot(home, seed, { taskRouting: autoTaskRouting, modelCatalog: pilotCatalog })
   t.after(async () => { await stop(); cleanup(home) })
   assert.match(await tool('message_bot', pilotAssignment, 'a'), /deepseek-v4\.1-flash.*Thinking: off.*manual model setting/)
-  assert.match(await tool('message_bot', { ...pilotAssignment, request_id: 'user-picked-pro', task_model: pilotPro }, 'a'), /deepseek-v4-pro.*Thinking: high/)
+  assert.match(await tool('message_bot', { ...pilotAssignment, request_id: 'user-picked-pro', task_model: pilotPro }, 'a'), /gemini-4-argon.*Thinking: high/)
   assert.deepEqual(selections.map(selection => [selection.model, selection.reasoningEffort]), [
-    ['deepseek-v4.1-flash', 'off'], ['deepseek-v4-pro', 'high'],
+    ['deepseek-v4.1-flash-1017', 'off'], ['gemini-4-argon', 'high'],
   ])
   assert.equal(agentOf('b').calls.length, 0)
 })
@@ -390,7 +397,7 @@ test('an automatic task resumes after restart on the same Session, model and thi
   assert.equal(second.rt.botOf('b').openParts[0].taskEffort, 'high')
   assert.equal(await second.tool('message_bot', pilotAssignment, 'a'), receipt)
   for (let retry = 0; retry < 100 && second.agentOf('s1').calls.length === 0; retry += 1) await delay(50)
-  assert.deepEqual(second.agentOf('s1').calls[0][2], { provider: 'muse-cloud-jubian-pro', model: 'deepseek-v4-pro', reasoningEffort: 'high' })
+  assert.deepEqual(second.agentOf('s1').calls[0][2], { provider: 'muse-cloud-jubian', model: 'gemini-4-argon', reasoningEffort: 'high' })
   assert.equal(freshSends(second.agentOf('s1')).length, 0)
   assert.equal(second.agentOf('b').calls.length, 0)
   assert.equal(second.selections.length, 0)
