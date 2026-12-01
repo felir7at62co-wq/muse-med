@@ -35,7 +35,9 @@ const SLIP = /^放行.*\.md$/u
 const SIGNER = /(?:签发|照发)\s*[：:]\s*\**\s*([^\s（(｜|*，,。、；;]+)/gu
 const SLIP_DEPTH = 2
 const SLIP_BYTES_MAX = 512 * 1024
-const LIST_MAX = 50
+// A summary lists at most this many dramas, newest activity first; a detail answer pages each of its lists by this size.
+const SUMMARY_MAX = 60
+const DETAIL_PAGE = 20
 const PUBLISH_SUFFIX = '__drama_publish'
 
 const invalid = message => Object.assign(new Error(message), { code: 'bot/invalid' })
@@ -404,6 +406,71 @@ export function install(rt) {
     return reason === undefined ? decision : { kind: 'deny', reason }
   })
 
+  // Unreleased attempts against the grants in force, a later grant included: one they cover in full is resolved, and stays
+  // in the record marked with those grants; what no grant covers is still owed.
+  function attempts(rows, live) {
+    const owed = [], resolved = []
+    for (const row of rows.filter(entry => entry.action === 'unreleased')) {
+      const grants = row.scope === 'publish'
+        ? live.filter(grant => grant.scope === 'publish' && row.workId !== undefined && workKey(grant.workId) === workKey(row.workId))
+        : live.filter(grant => grant.scope === 'transcribe' && typeof grant.project === 'string' && typeof row.project === 'string'
+          && (grant.project === row.project || sameDrama(dramaOf(grant.project), dramaOf(row.project))))
+      const numbers = episodeNumbers(row.episodes)
+      const left = row.scope === 'publish' ? (grants.length > 0 ? [] : [0]) : numbers.filter(number => !grants.some(grant => covers(grant.episodes, number)))
+      const by = grants.filter(grant => row.scope === 'publish' || numbers.some(number => covers(grant.episodes, number))).map(grant => grant.id)
+      if ((row.scope === 'publish' || numbers.length > 0) && left.length === 0) resolved.push({ ...shown(row), resolved_by: by })
+      else owed.push({ ...shown(row), ...(numbers.length > 0 && left.length < numbers.length ? { still_owed_episodes: episodeText(left), partly_resolved_by: by } : {}) })
+    }
+    return { owed, resolved }
+  }
+
+  // One line per drama: its title and work id, the episodes released now, how many episodes are still owed, and its
+  // latest grant; publish releases by work id. At most SUMMARY_MAX dramas, newest activity first.
+  function summary(rows, live, owed) {
+    const groups = []
+    const groupOf = project => {
+      const drama = dramaOf(project)
+      let group = groups.find(entry => sameDrama(entry.drama, drama))
+      if (group === undefined) groups.push(group = { drama: { ...drama }, released: [], all: false, owed: new Set(), unnamed: 0, latest: undefined, last: '' })
+      if (group.drama.id === undefined && drama.id !== undefined) group.drama.id = drama.id
+      return group
+    }
+    for (const row of rows) {
+      if (row.scope !== 'transcribe' || typeof row.project !== 'string') continue
+      const group = groupOf(row.project)
+      if (String(row.at ?? '') > group.last) group.last = String(row.at ?? '')
+    }
+    for (const grant of live.filter(row => row.scope === 'transcribe' && typeof row.project === 'string')) {
+      const group = groupOf(grant.project)
+      if (grant.episodes === 'all') group.all = true
+      else group.released.push(...episodeNumbers(grant.episodes))
+      group.latest = { id: grant.id, at: grant.at, by: grant.by?.name }
+    }
+    for (const row of owed.filter(entry => entry.scope === 'transcribe' && typeof entry.project === 'string')) {
+      const group = groupOf(row.project)
+      const numbers = episodeNumbers(row.episodes)
+      if (numbers.length === 0) group.unnamed += 1
+      for (const number of row.still_owed_episodes === undefined ? numbers : episodeNumbers(row.still_owed_episodes)) group.owed.add(number)
+    }
+    groups.sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : 0))
+    const shelf = new Map()
+    for (const grant of live.filter(row => row.scope === 'publish')) shelf.set(workKey(grant.workId), { work_id: grant.workId, released: true, latest_grant: grant.id })
+    for (const row of owed.filter(entry => entry.scope === 'publish' && entry.work_id !== undefined)) {
+      const key = workKey(row.work_id)
+      if (!shelf.has(key)) shelf.set(key, { work_id: row.work_id, released: false, owed: 0 })
+      shelf.get(key).owed = (shelf.get(key).owed ?? 0) + 1
+    }
+    return {
+      dramas: groups.slice(0, SUMMARY_MAX).map(group => ({
+        drama: group.drama.title, ...(group.drama.id === undefined ? {} : { work_id: `hongguo:${group.drama.id}` }),
+        released: group.all ? 'all' : group.released.length === 0 ? '' : episodeText(group.released),
+        owed: group.owed.size + group.unnamed, ...(group.latest === undefined ? {} : { latest_grant: group.latest }),
+      })),
+      dramas_total: groups.length,
+      ...(shelf.size === 0 ? {} : { shelf: [...shelf.values()].slice(0, SUMMARY_MAX) }),
+    }
+  }
+
   const shown = row => ({ id: row.id, at: row.at, action: row.action, scope: row.scope, ...(row.name === undefined ? {} : { drama: row.name }),
     ...(row.project === undefined ? {} : { project: row.project }), ...(row.workId === undefined ? {} : { work_id: row.workId }),
     ...(row.episodes === undefined ? {} : { episodes: Array.isArray(row.episodes) ? episodeText(row.episodes.flatMap(([from, to]) => Array.from({ length: to - from + 1 }, (_, index) => from + index))) : row.episodes }),
@@ -413,7 +480,7 @@ export function install(rt) {
   // The tool is offered only where the Host turned releases on, so a Muse that never uses them shows no new tool.
   if (mode0 !== 'off') rt.teamTools.push(defineTool({
     name: RELEASE_TOOL,
-    description: 'Transcription releases: which episodes of which drama may be transcribed (paid speech recognition through audio_transcribe start), and which dramas may be put on the shelf (drama_publish). "grant" releases episodes (scope transcribe, the default) or a whole drama for the shelf (scope publish, with work_id); "revoke" withdraws a grant by its id and stops later submissions only; "list" shows the grants in force, revocations, and unreleased attempts split into those still owed and those a grant in force now covers (with its id); "settings" reads the mode and who may release, and only the person typing in Muse changes them. Only the person and the Bots on the release list may grant or revoke; the record names who did it and when.',
+    description: 'Transcription releases: which episodes of which drama may be transcribed (paid speech recognition through audio_transcribe start), and which dramas may be put on the shelf (drama_publish). "grant" releases episodes (scope transcribe, the default) or a whole drama for the shelf (scope publish, with work_id); "revoke" withdraws a grant by its id and stops later submissions only; "list" alone gives one line per drama (released episodes, how many are still owed, the latest grant); "list" with project, or with detail, gives every grant, revocation and unreleased attempt of that drama (or of all, with detail), still owed apart from those a grant now covers, in pages; ask for detail one drama at a time; "settings" reads the mode and who may release, and only the person typing in Muse changes them. Only the person and the Bots on the release list may grant or revoke; the record names who did it and when.',
     parameters: {
       action: { type: 'string', required: true, enum: ['grant', 'revoke', 'list', 'settings'], description: 'What to do' },
       project: { type: 'string', description: 'grant (transcribe): the drama folder, the project passed to audio_transcribe; list: narrow to one drama' },
@@ -425,6 +492,8 @@ export function install(rt) {
       note: { type: 'string', description: 'grant/revoke: one line on why' },
       mode: { type: 'string', enum: RELEASE_MODES, description: 'settings: off, warn (record unreleased calls, let them go ahead) or enforce (refuse them)' },
       releasers: { type: 'array', items: { type: 'string' }, description: 'settings: the Bot names that may release, replacing the list' },
+      detail: { type: 'boolean', description: 'list: true for every grant and unreleased attempt, in pages; without it and without project, one line per drama' },
+      page: { type: 'integer', description: `list with project or detail: the page, ${DETAIL_PAGE} rows per list per page; 1 by default` },
     },
     output,
     async execute(args, exec) {
@@ -455,24 +524,27 @@ export function install(rt) {
         const relevant = rows.filter(row => drama === undefined
           || typeof row.project === 'string' && (row.project === root || sameDrama(dramaOf(row.project), drama)))
         const { live, revoked, waiting } = standing(relevant, at)
-        // An unreleased attempt is resolved once grants in force cover all of it, a later grant included; it stays in the
-        // record, marked with the grants that cover it. What no grant covers is still owed.
-        const owed = [], resolved = []
-        for (const row of relevant.filter(entry => entry.action === 'unreleased')) {
-          const grants = row.scope === 'publish'
-            ? live.filter(grant => grant.scope === 'publish' && row.workId !== undefined && workKey(grant.workId) === workKey(row.workId))
-            : live.filter(grant => grant.scope === 'transcribe' && typeof grant.project === 'string' && typeof row.project === 'string'
-              && (grant.project === row.project || sameDrama(dramaOf(grant.project), dramaOf(row.project))))
-          const numbers = episodeNumbers(row.episodes)
-          const left = row.scope === 'publish' ? (grants.length > 0 ? [] : [0]) : numbers.filter(number => !grants.some(grant => covers(grant.episodes, number)))
-          const by = grants.filter(grant => row.scope === 'publish' || numbers.some(number => covers(grant.episodes, number))).map(grant => grant.id)
-          if ((row.scope === 'publish' || numbers.length > 0) && left.length === 0) resolved.push({ ...shown(row), resolved_by: by })
-          else owed.push({ ...shown(row), ...(numbers.length > 0 && left.length < numbers.length ? { still_owed_episodes: episodeText(left), partly_resolved_by: by } : {}) })
+        const { owed, resolved } = attempts(relevant, live)
+        // Without a drama or `detail`, one line per drama, so a coordinator's chat does not fill with every row.
+        if (root === undefined && args.detail !== true) {
+          return JSON.stringify({ state: 'done', mode: mode(), sampled_at: beijing(at), ...summary(relevant, live, owed),
+            next: '要看某部剧的每条放行和未放行记录：list 带上 project（那部剧的目录）；要看全部明细：list 加 detail: true，用 page 翻页。' })
         }
-        return JSON.stringify({ state: 'done', mode: mode(), sampled_at: beijing(at), in_force: live.map(shown), not_yet: waiting.map(shown),
-          revoked: relevant.filter(row => row.action === 'revoke').slice(-LIST_MAX).map(shown),
-          unreleased_owed: owed.slice(-LIST_MAX), unreleased_resolved: resolved.slice(-LIST_MAX),
-          revoked_grants: [...revoked.keys()] })
+        const page = Number.isSafeInteger(args.page) && args.page > 0 ? args.page : 1
+        const paged = list => {
+          const start = (page - 1) * DETAIL_PAGE
+          return { rows: list.slice(start, start + DETAIL_PAGE), total: list.length }
+        }
+        const sections = {
+          in_force: paged(live.map(shown)), not_yet: paged(waiting.map(shown)),
+          revoked: paged(relevant.filter(row => row.action === 'revoke').map(shown)),
+          unreleased_owed: paged(owed), unreleased_resolved: paged(resolved),
+        }
+        const more = Object.values(sections).some(section => section.total > page * DETAIL_PAGE)
+        return JSON.stringify({ state: 'done', mode: mode(), sampled_at: beijing(at), page, page_size: DETAIL_PAGE,
+          ...Object.fromEntries(Object.entries(sections).map(([key, section]) => [key, section.rows])),
+          totals: Object.fromEntries(Object.entries(sections).map(([key, section]) => [key, section.total])),
+          revoked_grants: [...revoked.keys()].slice(0, DETAIL_PAGE), ...(more ? { next_page: page + 1 } : {}) })
       }
       const actor = await actorOf(exec)
       if (actor === undefined) return JSON.stringify({ state: 'refused', reason: `只有 ${await releaserText()} 能放行或撤回。` })

@@ -303,7 +303,7 @@ test('an unreleased attempt a later grant covers is listed as resolved by it, ke
   await rt.transcribeRelease.checkPublish(exec('b', [{ role: 'user', source: { kind: 'schedule' }, content: [] }], { name: 'mcp__desk__drama_publish', arguments: { work_id: 'hongguo:7653082592249400382' } }))
   // Narrowed to the drama folder, the publish attempt (which names no folder) is not listed.
   assert.equal((await run({ action: 'list', project: '.' }, 'b')).unreleased_owed.length, 2)
-  assert.equal((await run({ action: 'list' }, 'b')).unreleased_owed.length, 3)
+  assert.equal((await run({ action: 'list', detail: true }, 'b')).unreleased_owed.length, 3)
   const granted = await run({ action: 'grant', project: '.', episodes: '1-12' }, 'c')
   const shelf = await run({ action: 'grant', scope: 'publish', work_id: '7653082592249400382' }, 'c')
   const after = await run({ action: 'list', project: '.' }, 'b')
@@ -311,8 +311,50 @@ test('an unreleased attempt a later grant covers is listed as resolved by it, ke
   assert.deepEqual(resolved.find(([what]) => what === '9'), ['9', [granted.granted.id]])
   assert.deepEqual(after.unreleased_owed.map(row => [row.episodes, row.still_owed_episodes, row.partly_resolved_by]), [['11–14', '13–14', [granted.granted.id]]])
   // The publish attempt has no drama folder of its own; it is resolved by a publish grant for the same work.
-  const listAll = await run({ action: 'list' }, 'b')
+  const listAll = await run({ action: 'list', detail: true }, 'b')
   assert.deepEqual(listAll.unreleased_resolved.filter(row => row.scope === 'publish').map(row => row.resolved_by), [[shelf.granted.id]])
   // Nothing is deleted: the attempts are all still in the record.
   assert.equal(listAll.unreleased_owed.length + listAll.unreleased_resolved.length, 3)
+})
+
+test('list alone answers one line per drama: what is released, how much is still owed, and the latest grant', async (t) => {
+  const { rt, run, exec, stop } = await start({ mode: 'warn' })
+  t.after(stop)
+  const root = mkdtempSync(join(tmpdir(), 'ds-bot-summary-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const desk = join(root, '转写生产', '妻子的三个闺蜜都离婚了-7710161887211883545')
+  const workspace = join(root, 'home', 'bot', 'workspace', '妻子的三个闺蜜都离婚了')
+  for (const dir of [desk, workspace]) mkdirSync(join(dir, '原片'), { recursive: true })
+  const submit = (project, numbers) => rt.transcribeRelease.checkTranscription({ exec: exec('b'), project, inputs: numbers.map(n => join(project, '原片', `${String(n).padStart(4, '0')}.mp4`)) })
+  await submit(workspace, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+  const granted = await run({ action: 'grant', project: desk, episodes: '1-5' }, 'c')
+  const listed = await run({ action: 'list' }, 'b')
+  assert.equal(listed.dramas_total, 1, 'both folders are one drama')
+  const line = listed.dramas.find(row => row.drama === '妻子的三个闺蜜都离婚了')
+  assert.deepEqual(line, { drama: '妻子的三个闺蜜都离婚了', work_id: 'hongguo:7710161887211883545', released: '1–5', owed: 5,
+    latest_grant: { id: granted.granted.id, at: '2026-11-30T10:00:00+08:00', by: '主编1' } })
+  assert.equal('in_force' in listed, false, 'no rows without a drama or detail')
+  assert.match(listed.next, /list 带上 project/)
+  assert.match(listed.sampled_at, /\+08:00$/)
+})
+
+test('a summary keeps to sixty dramas and detail comes in pages of twenty', async (t) => {
+  const { run, drama, stop } = await start({ mode: 'warn' })
+  t.after(stop)
+  for (let index = 1; index <= 65; index += 1) {
+    const folder = join(drama, '..', `剧${index}`)
+    mkdirSync(join(folder, '原片'), { recursive: true })
+    await run({ action: 'grant', project: folder, episodes: '1-3' }, 'c')
+  }
+  for (let index = 1; index <= 25; index += 1) await run({ action: 'grant', project: '.', episodes: String(index) }, 'c')
+  const listed = await run({ action: 'list' }, 'b')
+  assert.equal(listed.dramas.length, 60)
+  assert.equal(listed.dramas_total, 66)
+  assert.ok(JSON.stringify(listed).length < 12_000, `summary is ${JSON.stringify(listed).length} characters`)
+  const first = await run({ action: 'list', project: '.' }, 'b')
+  assert.deepEqual([first.in_force.length, first.totals.in_force, first.next_page, first.page_size], [20, 25, 2, 20])
+  const second = await run({ action: 'list', project: '.', page: 2 }, 'b')
+  assert.deepEqual([second.in_force.length, second.next_page], [5, undefined])
+  const all = await run({ action: 'list', detail: true }, 'b')
+  assert.deepEqual([all.in_force.length, all.totals.in_force], [20, 65 * 1 + 25])
 })
