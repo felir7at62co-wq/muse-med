@@ -37,7 +37,7 @@ import { JUBIAN_TOKEN_REF, configuredJubianClient, JubianLedger,
   readProjectBudget, updateProjectBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 import { museVoiceCoordinator } from './voice-coordination.ts'
 import { budgetApproval, budgetCents, JubianBudgets } from './budget.ts'
-import { assertNewNativeDispatchAllowed, reconcileRecordedVideo, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
+import { assertNewNativeDispatchAllowed, reconcileMixedVideoBatch, reconcileRecordedVideo, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
 import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, storyboardMethod, videoMethod } from './methods.ts'
 import type { ImageMethodOptions, MethodArgs } from './methods.ts'
 import { manuscriptMethod, type ManuscriptArgs } from './manuscript.ts'
@@ -1358,21 +1358,24 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     },
     output: storyboardOutput(generationBindings),
     execute: async (args, exec) => {
-      requireArguments('jubian_storyboard', args)
-      const historyReadOnly = client.isHistoryReadOnly()
-      if (!historyReadOnly && config.sessionVideoSelection && ['prepare_video', 'generate', 'submit_video', 'submit_video_batch'].includes(args.method)) {
-        if (!exec.agent) throw new Error('Video generation requires a conversation-owned model selection')
-        const service = ctx.get('jubianVideoSelection')
-        if (!service) throw new Error('Video model selection unavailable')
-        await service.reconcile(exec.agent, args)
-      }
-      const agent = exec.agent
-      const service = config.sessionVideoSelection ? ctx.get('jubianVideoSelection') : undefined
-      const assertVideoModel = agent && service ? (model: Record<string, unknown>) =>{  service.assertCurrent(agent, model) } : undefined
-      const selectionVideoModel = args.method === 'select_assets' && agent
-        ? service?.selectionFor(agent.session) ?? undefined
-        : undefined
       return await guarded('jubian_storyboard', async (input) => {
+        const historyReadOnly = client.isHistoryReadOnly()
+        if (!historyReadOnly && (config.generationWatch || config.sessionVideoSelection) && args.method === 'submit_video_batch') {
+          const recovered = await reconcileMixedVideoBatch(client, ledger, args.video_previews, videoBatch, exec.signal)
+          if (recovered) return { ...recovered }
+        }
+        if (!historyReadOnly && config.sessionVideoSelection && ['prepare_video', 'generate', 'submit_video', 'submit_video_batch'].includes(args.method)) {
+          if (!exec.agent) throw new Error('Video generation requires a conversation-owned model selection')
+          const service = ctx.get('jubianVideoSelection')
+          if (!service) throw new Error('Video model selection unavailable')
+          await service.reconcile(exec.agent, args)
+        }
+        const agent = exec.agent
+        const service = config.sessionVideoSelection ? ctx.get('jubianVideoSelection') : undefined
+        const assertVideoModel = agent && service ? (model: Record<string, unknown>) =>{  service.assertCurrent(agent, model) } : undefined
+        const selectionVideoModel = args.method === 'select_assets' && agent
+          ? service?.selectionFor(agent.session) ?? undefined
+          : undefined
         let dispatchSignal = exec.signal
         const creationWorkspaceDir = input.method === 'create' || input.method === 'create_batch'
           ? agent && ctx.get('workingDirectory')?.get(agent.session)

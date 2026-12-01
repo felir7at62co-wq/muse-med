@@ -66,6 +66,7 @@ async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEf
     if (method !== 'GET') throw new Error('Offline dispatch fixture rejects unexpected writes')
     let data: unknown
     if (path === '/aigc/storyboard/1') data = board
+    else if (path === '/aigc/storyboard/2') data = { ...board, id: 2, storyboardName: 'EP09-P2' }
     else if (path === '/model/charge/getSelectList') data = [{ id: 11, standardId: 11,
       modelId: model.modelId, platformId: model.platformId, genTypes: [{ id: 7, type: 3 }],
       videoStandards: [{ id: 91, ratio: '9:16', resolution: '720p', genNum: 1 }] }]
@@ -132,6 +133,25 @@ async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEf
   }
   return { ctx: current, root, requests, agent, store, ledger, plan, invoke, workspace, directoryFiber }
 }
+
+it('reads the recorded pack of a mixed batch while unreadable pause state bars new payment', async () => {
+  const f = await host()
+  const second = await f.invoke({ method: 'prepare_video', storyboard_id: 2, project_dir: f.root }, false)
+  expect(second.isError).toBe(false)
+  const secondPlan = second.value as typeof f.plan
+  await writeFile(join(f.root, 'pipeline_state.json'), '{')
+  const before = await f.ledger.records()
+  const result = await f.invoke({ method: 'submit_video_batch', video_previews: [f.plan, secondPlan].map(plan =>
+    ({ preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey })) })
+  expect(result.isError).toBe(false)
+  expect(result.value).toMatchObject({ total: 2, results: [
+    { idempotency_key: f.plan.idempotencyKey, replayed: true, put_sent: false },
+    { idempotency_key: secondPlan.idempotencyKey, recorded: false, put_sent: false },
+  ] })
+  expect(await f.ledger.records()).toEqual(before)
+  expect(await f.store.listActive()).toEqual([])
+  expect(f.requests.filter(request => request.method === 'PUT')).toEqual([])
+})
 
 it('keeps the original watch on replay without reviving an archived group', async () => {
   const f = await host()
