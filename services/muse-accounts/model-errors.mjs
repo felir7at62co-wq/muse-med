@@ -98,17 +98,17 @@ export function modelFailure(status,body,{requestBytes}={}){
  return {error:{code,message:messages[code]}};
 }
 
-/** The provider's own refusal fields for the server-side metadata row only: `code`, `type` and the first 120 characters of
- * `message`, whitespace collapsed; a body that is not a JSON error contributes its first 120 characters as `message`.
+/** Extract refusal fields for the server-side metadata observer to redact and clip.
+ * A body that is not a JSON error supplies the message.
  * @param {string} body Complete response body.
  * @returns {{code:string|null,type:string|null,message:string|null}} Provider-controlled text that must never reach a client.
  */
 export function upstreamRefusalDetail(body){
  let parsed;try{parsed=JSON.parse(body);}catch{parsed=undefined;}
  const error=parsed?.error??parsed;
- const text=(value,limit)=>typeof value==='number'&&Number.isFinite(value)?String(value):typeof value==='string'&&value.trim().length?value.replace(/\s+/g,' ').trim().slice(0,limit):null;
- if(error&&typeof error==='object'&&!Array.isArray(error))return {code:text(error.code,64),type:text(error.type,64),message:text(error.message,120)};
- return {code:null,type:null,message:text(body,120)};
+ const text=value=>typeof value==='number'&&Number.isFinite(value)?String(value):typeof value==='string'&&value.trim().length?value:null;
+ if(error&&typeof error==='object'&&!Array.isArray(error))return {code:text(error.code),type:text(error.type),message:text(error.message)};
+ return {code:null,type:null,message:text(body)};
 }
 
 /** Consume at most 64 KiB of an upstream refusal for classification and the server-side detail.

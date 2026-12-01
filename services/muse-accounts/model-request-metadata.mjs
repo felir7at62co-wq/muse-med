@@ -82,7 +82,7 @@ function metadataParser({stream,accept,done,truncated}){
  * Optional fields appear only when they apply: `model_supplier` and `supplier_attempts` for supplier routing,
  * `connect_retries` and `connect_retry_error_code` after a pre-connection retry, `upstream_request_id` when the supplier of the final attempt names its request
  * (剧变's `X-Oneapi-Request-Id`, the key of its per-call charge log; with supplier routing each attempt in `supplier_attempts` keeps the id its own supplier sent), and `upstream_error` after an upstream refusal:
- * the provider's own `code`, `type` and first 120 characters of `message`, with every supplier key replaced by `<redacted>`.
+ * the provider's own `code`, `type` and `message`, with known credentials replaced by `<redacted>` before whitespace normalization and truncation.
  * That field is provider-controlled text for the server log only; the usage ledger and client replies never carry it.
  * @param {object} options Client header, public route, private sensitive tokens and optional synchronous metadata sink.
  * @returns {object} Observation operations; all records are built from a fixed allowlist.
@@ -165,7 +165,7 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
    const text=(value,limit)=>{
     if(typeof value!=='string'||!value.length)return null;
     let result=value;for(const secret of secrets)result=result.split(secret).join('<redacted>');
-    return result.slice(0,limit);
+    return result.replace(/\s+/g,' ').trim().slice(0,limit)||null;
    };
    record.upstream_error={code:text(detail.code,64),type:text(detail.type,64),message:text(detail.message,120),...detail.oversized===true?{oversized:true}:{}};
   },
