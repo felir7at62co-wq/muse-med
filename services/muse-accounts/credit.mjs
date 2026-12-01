@@ -108,19 +108,20 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
 
  /** Queue the highest reminder step a person newly reached, and the owner's runway warning. */
  function remind(id){
-  const steps=isOwner(id)?OWNER_STEPS:STEPS;let reached;
-  for(const step of steps){const notice=store.reach({account:id,step});if(notice)reached=notice;}
-  const wallet=store.wallet('p:'+id);
-  if(isOwner(id)&&wallet&&wallet.available>0&&now()-runwayCheckedAt>=RUNWAY_CHECK_MS){
+  const wallet=store.wallet('p:'+id);if(!wallet||wallet.received===0)return;
+  const used=(wallet.spent+wallet.held)*100/wallet.received;let reached;
+  for(const step of isOwner(id)?OWNER_STEPS:STEPS)if(used>=step){const notice=store.reach({account:id,step});if(notice)reached=notice;}
+  if(isOwner(id)&&wallet.available>0&&now()-runwayCheckedAt>=RUNWAY_CHECK_MS){
    runwayCheckedAt=now();
-   const since=now()-RUNWAY_DAYS*86400000,spent=store.totals({accounts:[id],by:'account',from:since})[0]?.micros??0;
+   const day=ms=>new Date(ms+28800000).toISOString().slice(0,10);
+   const spent=store.spending({account:id,from:day(now()-RUNWAY_DAYS*86400000),to:day(now())}).byDay.reduce((sum,row)=>sum+row.micros,0);
    if(spent>0&&wallet.available/(spent/RUNWAY_DAYS)<RUNWAY_DAYS){const notice=store.reach({account:id,step:RUNWAY_STEP});if(notice&&!reached)reached={...notice,runway:true};}
   }
   if(!reached)return;
-  const used=wallet.spent+wallet.held,left=wallet.available,name=nameOf(id);
+  const usedMicros=wallet.spent+wallet.held,left=wallet.available,name=nameOf(id);
   const text=reached.runway?`${name}，照这三天的花法，你的额度撑不过 ${RUNWAY_DAYS} 天了（还剩 ${yuanText(left)}）。生产机器人花的也在里面，用完就会停。加额度：${link(id)}`
    :reached.step===100?`${name} 的额度用完了（共 ${yuanText(wallet.received)}）。模型、出图、出视频、转写都先停了，加了额度就能接着用。加额度：${link(id)}`
-   :`${name} 的额度已用到 ${reached.step}%（已用 ${yuanText(used)}，共 ${yuanText(wallet.received)}，还剩 ${yuanText(left)}）。明细和加额度：${link(id)}`;
+   :`${name} 的额度已用到 ${reached.step}%（已用 ${yuanText(usedMicros)}，共 ${yuanText(wallet.received)}，还剩 ${yuanText(left)}）。明细和加额度：${link(id)}`;
   const lead=groupOf(id);
   const recipients=[...new Set([id,...lead&&lead!==id&&reached.step>=80?[lead]:[]])];
   Promise.resolve().then(()=>notify({accounts:recipients,text})).then(()=>store.noticeState(reached.id,'sent'),()=>store.noticeState(reached.id,'failed'));

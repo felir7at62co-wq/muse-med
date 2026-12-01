@@ -53,9 +53,9 @@ export function createCreditHttp({credit,store,accounts,now=Date.now}){
  async function route(req,res,path,session){
   const url=new URL(req.url,'http://gateway'),params=url.searchParams,viewer=session.id;
   if(path==='/api/muse/credit/me'&&req.method==='GET'){
-   const me=credit.me(viewer),since=now()-7*DAY;
-   const kinds=store.totals({accounts:[viewer],by:'kind'}).map(row=>({kind:row.key,calls:row.calls,fen:row.micros/FEN,held_fen:row.held/FEN}));
-   const week=store.totals({accounts:[viewer],by:'account',from:since})[0]?.micros??0;
+   const me=credit.me(viewer),day=ms=>new Date(ms+28800000).toISOString().slice(0,10);
+   const kinds=store.spending({account:viewer}).byKind.map(row=>({kind:row.kind,calls:row.calls,fen:row.micros/FEN}));
+   const week=store.spending({account:viewer,from:day(now()-6*DAY),to:day(now())}).byDay.reduce((sum,row)=>sum+row.micros,0);
    const daily=week/7,left=me.left_fen*FEN;
    reply(res,200,{...me,spent_micros:undefined,held_micros:undefined,received_micros:undefined,by_kind:kinds,week_fen:week/FEN,days_left:daily>0?Math.max(0,Math.floor(left/daily)):null});return;
   }

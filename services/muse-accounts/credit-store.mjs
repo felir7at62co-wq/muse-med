@@ -71,12 +71,16 @@ export function createCreditStore(db,{now=Date.now}={}){
     ${LABELS.map(name=>name+' TEXT').join(',')},created_at INTEGER NOT NULL,settled_at INTEGER,updated_at INTEGER NOT NULL);
    CREATE INDEX charges_account_time ON charges(account,created_at);CREATE INDEX charges_updated ON charges(updated_at);CREATE INDEX charges_state ON charges(state);
    CREATE TABLE notices(id INTEGER PRIMARY KEY,account TEXT NOT NULL,step INTEGER NOT NULL,received INTEGER NOT NULL,at INTEGER NOT NULL,state TEXT NOT NULL,UNIQUE(account,step,received));
+   CREATE TABLE daily(account TEXT NOT NULL,day TEXT NOT NULL,kind TEXT NOT NULL,micros INTEGER NOT NULL DEFAULT 0,calls INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(account,day,kind));
    PRAGMA user_version=${SCHEMA_VERSION};COMMIT;`);
  }
  db.exec('PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;');
  const getWallet=db.prepare('SELECT * FROM wallets WHERE id=?');
  const getCharge=db.prepare('SELECT * FROM charges WHERE key=?');
  const ensure=id=>{if(!WALLET.test(id))throw new CreditError('invalid_wallet');db.prepare('INSERT OR IGNORE INTO wallets(id,kind,updated_at) VALUES(?,?,?)').run(id,kindOf(id),now());};
+ // Running per-person totals by Beijing day and kind, so balance views never scan charges.
+ const dayOf=ms=>new Date(Number(ms)+28800000).toISOString().slice(0,10);
+ const tally=(account,createdAt,kind,delta,calls)=>{if(delta===0&&calls===0)return;db.prepare('INSERT INTO daily(account,day,kind,micros,calls) VALUES(?,?,?,?,?) ON CONFLICT(account,day,kind) DO UPDATE SET micros=micros+excluded.micros,calls=calls+excluded.calls').run(account,dayOf(createdAt),kind,delta,calls);};
  const move=(id,column,delta)=>db.prepare(`UPDATE wallets SET ${column}=${column}+?,updated_at=? WHERE id=?`).run(delta,now(),id);
  const view=row=>row?{id:row.id,kind:row.kind,received:Number(row.received),given:Number(row.given),spent:Number(row.spent),held:Number(row.held),
   available:row.id==='company'?null:Number(row.received)-Number(row.given)-Number(row.spent)-Number(row.held)}:null;
@@ -153,14 +157,14 @@ export function createCreditStore(db,{now=Date.now}={}){
      ensure('p:'+account);
      db.prepare(`INSERT INTO charges(key,account,kind,state,held,micros,units_json,${LABELS.join(',')},created_at,settled_at,updated_at) VALUES(?,?,?,?,0,?,?,${LABELS.map(()=>'?').join(',')},?,?,?)`)
       .run(key,account,kind,state,amount,JSON.stringify(units??{}),...LABELS.map(name=>values[name]),time,time,time);
-     move('p:'+account,'spent',amount);return {moved:amount,micros:amount,account};
+     move('p:'+account,'spent',amount);tally(account,time,kind,amount,1);return {moved:amount,micros:amount,account};
     }
     const wallet='p:'+row.account,before=row.micros===null?0:Number(row.micros);
     if(row.state==='exact'||row.state==='released'||(row.state==='estimated'&&state==='estimated'))return {moved:0,micros:before,account:row.account};
     db.prepare(`UPDATE charges SET state=?,held=0,micros=?,${units?'units_json=?,':''}${set.map(name=>name+'=?,').join('')}settled_at=COALESCE(settled_at,?),updated_at=? WHERE key=?`)
      .run(state,amount,...units?[JSON.stringify(units)]:[],...set.map(name=>values[name]),time,time,key);
     if(row.state==='held')move(wallet,'held',-Number(row.held));
-    move(wallet,'spent',amount-before);
+    move(wallet,'spent',amount-before);tally(row.account,row.created_at,row.kind,amount-before,row.state==='held'?1:0);
     return {moved:amount-before,micros:amount,account:row.account};
    });
   },
@@ -197,9 +201,9 @@ export function createCreditStore(db,{now=Date.now}={}){
    const column={account:'account',kind:'kind',model:'COALESCE(model_answered,model_requested)',bot:'COALESCE(bot_name,bot_id)',day:"strftime('%Y-%m-%d',(created_at+28800000)/1000,'unixepoch')",group_id:'group_id',dept_id:'dept_id'}[by];
    if(!column)throw new CreditError('invalid_group_by');
    if(accounts&&(!Array.isArray(accounts)||accounts.length>5000))throw new CreditError('invalid_accounts');
-   const filter=accounts?` AND account IN (SELECT value FROM json_each(?))`:'';
+   const one=accounts?.length===1,filter=one?' AND account=?':accounts?` AND account IN (SELECT value FROM json_each(?))`:'';
    return db.prepare(`SELECT ${column} AS key,count(*) calls,COALESCE(sum(micros),0) micros,sum(held) held,sum(CASE WHEN state='estimated' THEN 1 ELSE 0 END) estimated
-     FROM charges WHERE created_at>=? AND created_at<?${filter} GROUP BY 1 ORDER BY micros+held DESC LIMIT 500`).all(from,to,...accounts?[JSON.stringify(accounts)]:[])
+     FROM charges WHERE created_at>=? AND created_at<?${filter} GROUP BY 1 ORDER BY micros+held DESC LIMIT 500`).all(from,to,...one?[accounts[0]]:accounts?[JSON.stringify(accounts)]:[])
     .map(row=>({key:row.key??null,calls:Number(row.calls),micros:Number(row.micros),held:Number(row.held),estimated:Number(row.estimated)}));
   },
   /**
@@ -268,6 +272,17 @@ export function createCreditStore(db,{now=Date.now}={}){
   },
   /** Charges still held, oldest first (calls the gateway lost track of, for example across a restart). @param {number} olderThan ms timestamp. @returns {object[]} Charges. */
   staleHolds(olderThan){return db.prepare("SELECT * FROM charges WHERE state='held' AND created_at<? ORDER BY created_at LIMIT 500").all(olderThan).map(chargeView);},
+  /**
+   * One person's spending from the running daily totals.
+   * @param {object} input `{account, from?, to?}` Beijing days `YYYY-MM-DD` (inclusive).
+   * @returns {{byKind:Array<{kind:string,calls:number,micros:number}>,byDay:Array<{day:string,micros:number}>}} Totals.
+   */
+  spending({account,from='0000-00-00',to='9999-99-99'}){
+   checkAccount(account);
+   const byKind=db.prepare('SELECT kind,sum(calls) calls,sum(micros) micros FROM daily WHERE account=? AND day>=? AND day<=? GROUP BY kind ORDER BY micros DESC').all(account,from,to).map(row=>({kind:row.kind,calls:Number(row.calls),micros:Number(row.micros)}));
+   const byDay=db.prepare('SELECT day,sum(micros) micros FROM daily WHERE account=? AND day>=? AND day<=? GROUP BY day ORDER BY day').all(account,from,to).map(row=>({day:row.day,micros:Number(row.micros)}));
+   return {byKind,byDay};
+  },
   /** Close the database. @returns {void} */
   close(){db.close();},
  };

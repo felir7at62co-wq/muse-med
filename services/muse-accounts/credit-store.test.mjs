@@ -98,3 +98,12 @@ test('totals group charges by service, model and Bot',()=>{
  assert.deepEqual(s.totals({by:'day'}).map(row=>row.key),['2026-12-01']);
  assert.equal(s.charges({account:'ann'}).length,2);
 });
+
+test('running daily totals follow charges, corrections and releases without scanning charges',()=>{
+ const clock={t:Date.UTC(2026,11,1,4)},s=store(clock);
+ s.hold({key:'chat:1',account:'ann',kind:'chat',micros:100});s.settle({key:'chat:1',micros:40});
+ s.settle({key:'chat:1',micros:30,state:'exact'});
+ s.hold({key:'gen:1',account:'ann',kind:'video',micros:500});s.release('gen:1');
+ s.settle({key:'asr:1',micros:7,account:'ann',kind:'asr'});
+ assert.deepEqual(s.spending({account:'ann'}),{byKind:[{kind:'chat',calls:1,micros:30},{kind:'asr',calls:1,micros:7}],byDay:[{day:'2026-12-01',micros:37}]});
+});
