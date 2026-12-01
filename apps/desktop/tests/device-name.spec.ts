@@ -30,5 +30,16 @@ it('falls back to the host name, and leaves the name to the account plugin when 
 it('removes control characters and fits the gateway limit of 80 characters', () => {
   const name = desktopDeviceName({ platform: 'win32', readComputerName: fail, readHostname: () => `A\tB${'x'.repeat(100)}`,
     developmentCheckout: '/repo/checkout' })
-  expect(name).toBe('AB' + 'x'.repeat(78))
+  const suffix = ' · 开发版 · checkout'
+  expect(name).toBe(`AB${'x'.repeat(78 - suffix.length)}${suffix}`)
+})
+
+it('keeps the development label and checkout when a long computer name is shortened', () => {
+  const mac = { platform: 'darwin' as const, readComputerName: () => '🎞️'.repeat(40), readHostname: fail }
+  const first = desktopDeviceName({ ...mac, developmentCheckout: '/repo/storyboard' })
+  const second = desktopDeviceName({ ...mac, developmentCheckout: '/repo/editing' })
+  expect(first).toMatch(/ · 开发版 · storyboard$/u)
+  expect(second).toMatch(/ · 开发版 · editing$/u)
+  expect(first?.length).toBeLessThanOrEqual(80)
+  expect(first?.isWellFormed()).toBe(true)
 })

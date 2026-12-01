@@ -5,6 +5,8 @@ import { basename } from 'node:path'
 
 /** Name length the account gateway accepts, in UTF-16 code units. */
 const MAX_NAME_LENGTH = 80
+const DEVELOPMENT_LABEL = ' · 开发版'
+const CHECKOUT_SEPARATOR = ' · '
 
 /** Platform facts and readers that name this installation. */
 export interface DesktopDeviceNameSource {
@@ -30,11 +32,12 @@ export function desktopDeviceName(source: DesktopDeviceNameSource): string | und
   const base = clean(read(source.platform === 'darwin' ? source.readComputerName : source.readHostname))
     ?? clean(read(source.readHostname))
   if (base === undefined) return undefined
-  if (source.developmentCheckout === undefined) return base.slice(0, MAX_NAME_LENGTH)
-  const marked = `${base} · 开发版`
+  if (source.developmentCheckout === undefined) return clipName(base, MAX_NAME_LENGTH)
   const folder = clean(basename(source.developmentCheckout))
-  const name = folder === undefined ? marked : `${marked} · ${folder}`
-  return name.slice(0, MAX_NAME_LENGTH)
+  const maxFolderLength = MAX_NAME_LENGTH - DEVELOPMENT_LABEL.length - CHECKOUT_SEPARATOR.length - 2
+  const suffix = folder === undefined ? DEVELOPMENT_LABEL
+    : `${DEVELOPMENT_LABEL}${CHECKOUT_SEPARATOR}${clipName(folder, maxFolderLength)}`
+  return `${clipName(base, MAX_NAME_LENGTH - suffix.length)}${suffix}`
 }
 
 /**
@@ -49,6 +52,10 @@ export function readDesktopDeviceName(developmentCheckout?: string): string | un
     readHostname: hostname,
     ...(developmentCheckout === undefined ? {} : { developmentCheckout }),
   })
+}
+
+function clipName(text: string, maxLength: number): string {
+  return text.slice(0, maxLength).replace(/[\ud800-\udbff]$/u, '').trimEnd()
 }
 
 function read(reader: () => string): string | undefined {
