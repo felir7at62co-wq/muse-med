@@ -645,15 +645,16 @@ export async function applyCompleteReview(ctx: Context, config: Config, runtime:
             if (prepared.kind === 'frames') frames = prepared.frames
           }
           const ffmpeg = await ctx.subprocess.resolveExecutable(config.ffmpegPath, undefined, signal)
-          // The new review replaces the previous one only once a slot is held, so a busy or cancelled wait leaves it in place.
+          // A replacement keeps the earlier review current until its frame map has been written.
           frames ??= await runtime.capacity(exec, signal, (media) => {
-            saveReview(readReviews, session, base)
+            if (replaced === undefined) saveReview(readReviews, session, base)
             return scanReviewFrames(ctx, source, metadata.duration_seconds, ffmpeg, config, policy, media,
-              (end, frames) => { saveReview(readReviews, session, { ...base, scanned_until: end, frames }) })
+              (end, partial) => {
+                if (replaced === undefined) saveReview(readReviews, session, { ...base, scanned_until: end, frames: partial })
+              })
           })
           if ((await ctx.fs.stat(target, signal))?.version !== info.version) throw Error('VIDEO_REVIEW_SOURCE_CHANGED: source changed while scanning')
           review = { ...base, scan_complete: true, scanned_until: metadata.duration_seconds, frames }
-          saveReview(readReviews, session, review)
           cutDetection = sparseCuts(frames, metadata.duration_seconds, config.reviewSparseCutsPerMinute)
           if (replaced !== undefined && replaced.id !== review.id) {
             const map = relaidFrames(replaced, review, config.reviewFrameMapToleranceSeconds)
@@ -662,6 +663,8 @@ export async function applyCompleteReview(ctx: Context, config: Config, runtime:
               { kind: 'createIfAbsent' }, signal, policy)
             frameMap = frameMapSummary(map, file.displayPath)
           }
+          signal.throwIfAborted()
+          saveReview(readReviews, session, review)
         }
         if (review === undefined) throw Error('VIDEO_REVIEW_REQUIRED: 先使用scan扫描当前完整视频。')
         if (review.source_version !== info.version) throw Error('VIDEO_REVIEW_SOURCE_CHANGED: 视频版本已变，请重新scan。')

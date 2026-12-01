@@ -1,5 +1,5 @@
 /** A prepared complete-review scan answers `scan` with the frames a live scan finds, without decoding in the call. */
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as Media from '../src/media.ts'
@@ -134,4 +134,28 @@ it('a rescan maps every earlier frame number to the new frame at the same source
   expect(archived.pairs).toHaveLength(before.total)
   // The earlier batch carries the decoded time of each shown frame and the rescan the planned time, within the tolerance.
   expect(archived.pairs.filter(pair => pair.from !== pair.to || Math.abs(pair.from_seconds - pair.to_seconds) > 0.5)).toEqual([])
+}, 120_000)
+
+it('keeps the earlier review as the rescan source when its frame map cannot be written', async () => {
+  const h = await setup(REVIEW)
+  const file = await clip(h, 'red-blue')
+  await h.load({})
+  const read = (value: unknown) => JSON.parse(String(value)) as { review_id: string; frame_map?: { from_review_id: string } }
+  const original = await h.call('video_inspect', { method: 'scan', file_path: file })
+  expect(original.isError).toBe(false)
+  const previous = read(original.value)
+  const observations = join(h.root, '.muse', 'video-observations')
+  await mkdir(observations, { recursive: true })
+  const mapDirectory = join(observations, 'frame-maps')
+  await writeFile(mapDirectory, 'This file prevents a frame map from being written.')
+
+  const failed = await h.call('video_inspect', { method: 'scan', file_path: file, fresh_scan: true })
+  expect(failed.isError).toBe(true)
+  const status = await h.call('video_inspect', { method: 'status', file_path: file })
+  expect(read(status.value).review_id).toBe(previous.review_id)
+
+  await unlink(mapDirectory)
+  const retried = await h.call('video_inspect', { method: 'scan', file_path: file, fresh_scan: true })
+  expect(retried.isError).toBe(false)
+  expect(read(retried.value).frame_map?.from_review_id).toBe(previous.review_id)
 }, 120_000)
