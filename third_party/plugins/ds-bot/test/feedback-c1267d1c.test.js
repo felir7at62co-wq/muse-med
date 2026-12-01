@@ -13,19 +13,18 @@ test('the diagnosis line names why, the last step and the files written', () => 
   assert.equal(diagnosisLine({ reason: 'max-turns', last: { tool: 'write', target: 'episodes/第3集.md' }, files: ['episodes/第3集.md'], steps: true }),
     'Diagnosis: max-turns; last step: write episodes/第3集.md; files written: episodes/第3集.md.')
   assert.equal(diagnosisLine({ reason: 'ended without a closing message', files: [], steps: true }),
-    'Diagnosis: ended without a closing message; last step: none; files written: none.')
+    'Diagnosis: ended without a closing message; last step: none; files written: none confirmed.')
   assert.equal(diagnosisLine({ reason: 'error', files: [], steps: false }),
-    'Diagnosis: error; last step: not available (its Session was already closed); files written: none.')
+    'Diagnosis: error; last step: unavailable; files written: unavailable.')
 })
 
-function turnsHost(childMessages) {
+function turnsHost() {
   const listeners = new Map()
   const settled = []
   const bots = { b: { id: 'b', name: 'Writer' } }
   const rt = {
     ctx: {
       on: (name, fn) => { listeners.set(name, [...(listeners.get(name) ?? []), fn]) },
-      get: name => (name === 'agents' ? { get: id => (id === 'child-1' ? { session: { deriveMessages: () => childMessages } } : undefined) } : undefined),
     },
     state: { exchangeTurns: {}, questions: {}, mainBotIds: ['a'] },
     isBotSession: () => true,
@@ -43,27 +42,59 @@ function turnsHost(childMessages) {
     settleSubWork: (id, text, child, incomplete) => { settled.push({ id, text, child, incomplete }) },
   }
   installTurns(rt)
-  const end = info => (listeners.get('subagent/end') ?? []).forEach(fn => fn.call({}, info))
-  return { rt, bots, settled, end }
+  const emit = (name, ...args) => (listeners.get(name) ?? []).forEach(fn => fn.call({}, ...args))
+  return { rt, bots, settled, start: info => emit('subagent/start', info), end: info => emit('subagent/end', info),
+    event: (id, event) => emit('session/event', { id }, event) }
 }
 
 const call = (name, args) => ({ type: 'tool-call', id: `c-${name}`, name, arguments: JSON.stringify(args) })
+const assistant = (...content) => ({ role: 'assistant', content })
+const assistantEvent = message => ({ type: 'assistant/message', data: { message } })
+const resultEvent = (toolCallId, isError = false) => ({ type: 'tool/result', data: { message: { toolCallId, isError } } })
+
+test('a continued run lists only the writes its results confirmed during that run', () => {
+  const first = { id: 'child-1', runId: 'first', parentSessionId: 'b', local: true }
+  const second = { ...first, runId: 'second' }
+  const oldCall = { ...call('write', { file_path: 'previous.md' }), id: 'old' }
+  const savedCall = { ...call('write', { file_path: 'saved.md' }), id: 'saved' }
+  const failedCall = { ...call('write', { file_path: 'denied.md' }), id: 'denied' }
+  const pendingCall = { ...call('write', { file_path: 'pending.md' }), id: 'pending' }
+  const view = call('str_replace_editor', { command: 'view', path: 'reference.md' })
+  const previous = assistant(oldCall)
+  const current = assistant(savedCall, failedCall, view, pendingCall)
+  const { start, event, end, settled } = turnsHost()
+
+  start(first)
+  event(first.id, assistantEvent(previous))
+  event(first.id, resultEvent(oldCall.id))
+  end({ ...first, stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'done' }] })
+  start(second)
+  event(second.id, assistantEvent(current))
+  event(second.id, resultEvent(savedCall.id))
+  event(second.id, resultEvent(failedCall.id, true))
+  event(second.id, resultEvent(view.id))
+  end({ ...second, stopReason: 'cancelled', lastAssistantMessage: [] })
+
+  assert.match(settled[1].text, /last step: write pending\.md; files written: saved\.md\.$/)
+})
 
 test('a run that ends without a complete result carries its diagnosis and counts against its Bot', () => {
-  const { bots, settled, end } = turnsHost([
-    { role: 'user', content: [{ type: 'text', text: 'transcribe episodes 3-4' }] },
-    { role: 'assistant', content: [call('read', { file_path: 'raw/3.json' })] },
-    { role: 'assistant', content: [call('write', { file_path: 'episodes/第3集.md' }), call('bash', { command: 'python check.py   --ep 4' })] },
-  ])
-  end({ id: 'child-1', runId: 'run-1', parentSessionId: 'b', stopReason: 'max-turns', lastAssistantMessage: [] })
+  const { bots, settled, start, event, end } = turnsHost()
+  const run = { id: 'child-1', runId: 'run-1', parentSessionId: 'b', local: true }
+  const write = call('write', { file_path: 'episodes/第3集.md' })
+  start(run)
+  event(run.id, assistantEvent(assistant(call('read', { file_path: 'raw/3.json' }))))
+  event(run.id, assistantEvent(assistant(write, call('bash', { command: 'python check.py   --ep 4' }))))
+  event(run.id, resultEvent(write.id))
+  end({ ...run, stopReason: 'max-turns', lastAssistantMessage: [] })
   assert.equal(settled.length, 1)
   assert.equal(settled[0].incomplete, true)
   assert.match(settled[0].text, /^subagent ended \(max-turns\) without a closing message\.\nDiagnosis: max-turns; last step: bash python check\.py --ep 4; files written: episodes\/第3集\.md\.$/)
   assert.equal(bots.b.subagentFailures.count, 1)
   assert.equal(bots.b.subagentFailures.reason, 'max-turns')
-  // A child whose Session is gone still gets a diagnosis, and a complete run gets none.
+  // An external run has no local steps, and a complete run needs no diagnosis.
   end({ id: 'child-2', runId: 'run-2', parentSessionId: 'b', stopReason: 'error', lastAssistantMessage: [] })
-  assert.match(settled[1].text, /Diagnosis: error; last step: not available \(its Session was already closed\); files written: none\.$/)
+  assert.match(settled[1].text, /Diagnosis: error; last step: unavailable; files written: unavailable\.$/)
   assert.equal(bots.b.subagentFailures.count, 2)
   end({ id: 'child-1', runId: 'run-3', parentSessionId: 'b', stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'done: 第3集' }] })
   assert.equal(settled[2].text, 'done: 第3集')
