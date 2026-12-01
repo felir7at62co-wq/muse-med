@@ -532,3 +532,19 @@ it('does not start another supplier after the user cancels a streaming request',
   expect(agent.session.snapshotEvents().find(event => event.type === 'turn/end')?.data.reason)
     .toMatchObject({ kind: 'aborted' })
 })
+
+it.each([false, true])('ends the turn on the money ledger\'s 402 without a retry or another supplier (retry registered: %s)',
+  async (retryBeforeModels) => {
+    const reason = '你的额度用完了，先停一下；找组长 王五 加，加完就能接着用'
+    const { ctx, agent, server } = await harness([
+      { status: 402, body: JSON.stringify({ error: { message: reason, type: 'quota_exhausted', code: 'quota_exhausted',
+        quota_kind: 'used_up', left_fen: 0, lead_name: '王五' } }) },
+      { events: textEvents },
+    ], { retryBeforeModels })
+    await send(ctx, agent)
+
+    expect(server.paths).toEqual(['/api/desktop-models/alpha/chat/completions'])
+    expect(agent.model.current()).toMatchObject({ provider: 'muse-cloud-alpha', model: 'writer' })
+    expect(agent.session.snapshotEvents().find(event => event.type === 'turn/end')?.data.reason)
+      .toMatchObject({ kind: 'error', error: { code: 'MUSE_QUOTA_EXHAUSTED', message: reason, status: 402 } })
+  })

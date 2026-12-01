@@ -160,7 +160,7 @@ it('says which items were refused before submission, what the accepted ones cost
   f.client.submit.mockResolvedValueOnce(receipt('job-1', 'b-1')).mockRejectedValueOnce(quota).mockRejectedValueOnce(quota)
   const partial = await f.call('image_generate', { request_id: 'b', items: [{ prompt: 'a' }, { prompt: 'b' }, { prompt: 'c' }] })
   expect(partial).toMatchObject({ state: 'partial', accepted: 1, of: 3, fen: 30, accepted_fen: 10, not_submitted: [2, 3],
-    failures: { 'quota-exhausted': expect.stringContaining('quota is used up') as string },
+    failures: { 'quota-exhausted': expect.stringContaining('money for paid work is used up') as string },
     jobs: [{ job_id: 'job-1' }, { index: 2, code: 'quota-exhausted', reason: '本月额度已用完' }, { index: 3, code: 'quota-exhausted' }] })
   expect((partial.jobs as object[]).some(item => 'guidance' in item)).toBe(false)
   expect(String(partial.guidance)).toContain('without charging them again')
@@ -502,6 +502,11 @@ it('names this month\'s quota with the models, what a quote would leave of it, a
   spender.client.submit.mockRejectedValue(new MuseGenerationError('quota-exhausted', '本月额度已用完', undefined, undefined, undefined, { limit_fen: 50_000, left_fen: 0 }))
   expect(await spender.call('image_generate', { request_id: 'q', items: [{ prompt: 'a' }] })).toMatchObject({ state: 'failed',
     jobs: [{ code: 'quota-exhausted', quota_limit_fen: 50_000, quota_left_fen: 0 }] })
+  // The money ledger names what is left and what the call needed, without a monthly limit.
+  spender.client.submit.mockRejectedValue(new MuseGenerationError('quota-exhausted', '这一单要 ¥0.40，你只剩 ¥0.10；找组长 王五 加', undefined, undefined, undefined, { left_fen: 10, need_fen: 40 }))
+  const ledger = await spender.call('image_generate', { request_id: 'r', items: [{ prompt: 'a' }] })
+  expect(ledger).toMatchObject({ state: 'failed', jobs: [{ code: 'quota-exhausted', reason: '这一单要 ¥0.40，你只剩 ¥0.10；找组长 王五 加', quota_left_fen: 10, quota_need_fen: 40 }] })
+  expect(JSON.stringify(ledger)).not.toContain('quota_limit_fen')
 })
 
 it('names the 剧变 connector for video and leaves the video models out while this Host makes no video', async () => {

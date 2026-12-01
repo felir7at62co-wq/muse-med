@@ -29,8 +29,11 @@ const PAUSED_CODES = new Set(['TURN_PAUSED_LOOP', 'TURN_PAUSED_SWITCH_LIMIT'])
 
 // The sentence for one failure. `status` is the HTTP status, when the host has it.
 // `muse` marks a Muse account route, whose credential is the Muse sign-in rather than a key.
-export function failureText(code, { name, provider, status, muse = false }) {
+// `message` is the failure's own text, shown only for the Muse gateway's money refusal, whose Chinese sentence names
+// who can add money (muse-account `MUSE_QUOTA_EXHAUSTED`).
+export function failureText(code, { name, provider, status, muse = false, message = '' }) {
   switch (code) {
+    case 'MUSE_QUOTA_EXHAUSTED': return message || t('This turn failed.')
     case 'MISSING_CREDENTIAL': return muse
       ? t('Your Muse sign-in has expired, or you are not signed in. Sign in to Muse again, then retry.')
       : t("{name}'s model has no API key yet.", { name })
@@ -196,7 +199,7 @@ export function FailureCell({ node, sessionId, useRoster, useTurnClock, actions 
   const blocked = bot?.blocked?.code === data.code ? bot.blocked : undefined
   const provider = blocked?.provider ?? host?.provider ?? providerOf(bot, roster)
   const muse = isManagedRoute(provider)
-  const text = failureText(data.code, { name: bot?.name ?? t('This Bot'), provider: providerName(roster, provider, bot?.model ?? bot?.appliedModel), status: data.status ?? blocked?.status, muse })
+  const text = failureText(data.code, { name: bot?.name ?? t('This Bot'), provider: providerName(roster, provider, bot?.model ?? bot?.appliedModel), status: data.status ?? blocked?.status, muse, message: data.message })
   const facts = failureFacts(data, blocked)
   const current = bot !== undefined && currentPart(bot) === sessionId && !later
   // The key route never takes the account's credential, so a sign-in alone leaves the Bot

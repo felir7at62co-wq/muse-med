@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest'
 import { LlmError, ProviderRequestId, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
-import { safeMuseModelStream } from '../src/model-errors.ts'
+import { MUSE_QUOTA_EXHAUSTED, safeMuseModelStream } from '../src/model-errors.ts'
 import type { UnknownMuseModelFailure } from '../src/model-errors.ts'
 
 const ignore = (): void => {}
@@ -231,4 +231,34 @@ it('names the refused image or the size limit from the adapter ending, and nothi
   const policy = resolveRetryPolicy(undefined, 'fixture')
   if (policy.mode !== 'normal') throw new Error('Expected bounded provider retry policy')
   expect(policy.retryableCodes).not.toContain('REQUEST_TOO_LARGE')
+})
+
+it('keeps the account gateway\'s money-ledger sentence for its 402 and fixed text for anything unlike it', async () => {
+  const finish = async (code: string, message: string, status?: number) => {
+    async function* source(): AsyncGenerator<StreamChunk> {
+      yield { type: 'finish', reason: { kind: 'error', failure: { code, message, ...(status === undefined ? {} : { status }) } } }
+    }
+    const [chunk] = await collect(safeMuseModelStream(source, ignore))
+    return chunk?.type === 'finish' && chunk.reason.kind === 'error' ? chunk.reason.failure : undefined
+  }
+  const sentence = '你的额度用完了，先停一下；找组长 王五 加，加完就能接着用'
+  expect(await finish('QUOTA', `402 ${sentence}`, 402)).toEqual({ code: MUSE_QUOTA_EXHAUSTED, message: sentence, status: 402 })
+  const object = JSON.stringify({ message: sentence, type: 'quota_exhausted', code: 'quota_exhausted', left_fen: 0 })
+  expect(await finish('QUOTA', `402: ${object}`, 402)).toEqual({ code: MUSE_QUOTA_EXHAUSTED, message: sentence, status: 402 })
+  const fixed = '你的额度不够了，这次没有调用模型；请找组长或管理员加额度后再试'
+  for (const message of ['402 Payment Required', `402 ${'额度'.repeat(101)}`, '402 额度\n用完了',
+    `402: ${JSON.stringify({ message: sentence, code: 'insufficient_quota' })}`, '402: {"message":']) {
+    expect(await finish('QUOTA', message, 402)).toEqual({ code: MUSE_QUOTA_EXHAUSTED, message: fixed, status: 402 })
+  }
+  // A quota failure without the gateway's status keeps its own category and fixed text.
+  expect(await finish('QUOTA', `429 ${sentence}`, 429)).toEqual({ code: 'QUOTA', status: 429,
+    message: 'Upstream quota exhausted. Please contact the Muse administrator.' })
+  async function* thrown(): AsyncGenerator<StreamChunk> {
+    throw new LlmError(`402 ${sentence}`, 'QUOTA', { status: 402 })
+  }
+  await expect(collect(safeMuseModelStream(thrown, ignore))).rejects
+    .toMatchObject({ failure: { code: MUSE_QUOTA_EXHAUSTED, message: sentence, status: 402 } })
+  const policy = resolveRetryPolicy(undefined, 'fixture')
+  if (policy.mode !== 'normal') throw new Error('Expected bounded provider retry policy')
+  expect(policy.retryableCodes).not.toContain(MUSE_QUOTA_EXHAUSTED)
 })

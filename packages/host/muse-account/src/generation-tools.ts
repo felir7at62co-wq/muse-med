@@ -96,7 +96,7 @@ class SaveError extends Error {
 const SIGNING_REFUSALS: Readonly<Record<string, SaveCode>> = { gone: 'gone', forbidden: 'forbidden', not_found: 'not-found' }
 
 const GUIDANCE: Readonly<Partial<Record<MuseGenerationFailure | SaveCode, string>>> = {
-  'quota-exhausted': 'This person\'s generation quota is used up. Nothing was submitted. An administrator can add quota in the web console; quota_left_fen, when given, is what is left this month.',
+  'quota-exhausted': 'This person\'s money for paid work is used up or not enough for this call. Nothing was submitted or charged. reason, when given, says who can add money; quota_left_fen, when given, is what is left, and quota_need_fen what this call needed. Submitting again under a new request_id or with another model is refused the same way: every model is paid from the same money.',
   'upstream-unavailable': 'The supplier is unavailable; this is not the person\'s quota. Nothing was submitted.',
   uncertain: 'Acceptance is unknown, and it may already have been charged. Call again with the same request_id and identical arguments to read the original receipt; never use a new request_id for the same work. If the gateway answers the repeat the same way, find the job with generation_job list (newest first, filtered by kind and time) instead of submitting again.',
   'request-conflict': 'This request_id was already used with different arguments. If an earlier call with it may have been accepted, find that job first with generation_job list (newest first, filtered by kind and time); do not submit the same work under a new request_id, which can charge twice.',
@@ -156,7 +156,9 @@ export function generationFailure(error: unknown): {
     ...(gateway?.retryAfter === undefined ? {} : { retryAfter: gateway.retryAfter }),
     ...(gateway?.hint === undefined ? {} : { hint: gateway.hint }),
     ...(gateway?.alternatives === undefined ? {} : { alternatives: gateway.alternatives }),
-    ...(gateway?.quota === undefined ? {} : { quota_limit_fen: gateway.quota.limit_fen, quota_left_fen: gateway.quota.left_fen }),
+    ...(gateway?.quota?.limit_fen === undefined ? {} : { quota_limit_fen: gateway.quota.limit_fen }),
+    ...(gateway?.quota === undefined ? {} : { quota_left_fen: gateway.quota.left_fen }),
+    ...(gateway?.quota?.need_fen === undefined ? {} : { quota_need_fen: gateway.quota.need_fen }),
     guidance: (GUIDANCE[code] ?? 'The operation did not complete. Report this code without inventing a result.') + choice }
 }
 

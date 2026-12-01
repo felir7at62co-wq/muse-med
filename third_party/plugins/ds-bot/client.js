@@ -60787,8 +60787,10 @@ var SIGNED_OUT = /* @__PURE__ */ new Set(["ACCOUNT_SIGN_IN_REQUIRED", "ACCOUNT_S
 var KEY_CODES = /* @__PURE__ */ new Set(["MISSING_CREDENTIAL", "INVALID_CREDENTIAL", "AUTH"]);
 var CREDENTIAL_CODES = /* @__PURE__ */ new Set([...KEY_CODES, ...SIGNED_OUT]);
 var PAUSED_CODES = /* @__PURE__ */ new Set(["TURN_PAUSED_LOOP", "TURN_PAUSED_SWITCH_LIMIT"]);
-function failureText2(code, { name, provider, status, muse = false }) {
+function failureText2(code, { name, provider, status, muse = false, message = "" }) {
   switch (code) {
+    case "MUSE_QUOTA_EXHAUSTED":
+      return message || t("This turn failed.");
     case "MISSING_CREDENTIAL":
       return muse ? t("Your Muse sign-in has expired, or you are not signed in. Sign in to Muse again, then retry.") : t("{name}'s model has no API key yet.", { name });
     case "INVALID_CREDENTIAL":
@@ -60943,7 +60945,7 @@ function FailureCell({ node, sessionId, useRoster, useTurnClock, actions }) {
   const blocked = bot?.blocked?.code === data.code ? bot.blocked : void 0;
   const provider = blocked?.provider ?? host?.provider ?? providerOf2(bot, roster);
   const muse = isManagedRoute(provider);
-  const text = failureText2(data.code, { name: bot?.name ?? t("This Bot"), provider: providerName(roster, provider, bot?.model ?? bot?.appliedModel), status: data.status ?? blocked?.status, muse });
+  const text = failureText2(data.code, { name: bot?.name ?? t("This Bot"), provider: providerName(roster, provider, bot?.model ?? bot?.appliedModel), status: data.status ?? blocked?.status, muse, message: data.message });
   const facts = failureFacts(data, blocked);
   const current2 = bot !== void 0 && currentPart(bot) === sessionId && !later;
   const moveToAccount = () => {
