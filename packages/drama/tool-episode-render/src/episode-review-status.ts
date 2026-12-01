@@ -25,7 +25,7 @@ export async function episodeReviewDirectory(project: string, episode: string): 
     path = join(path, part)
     try { await mkdir(path) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
     const info = await lstat(path)
-    if (!info.isDirectory() || info.isSymbolicLink() || relative(await realpath(dirname(path)), await realpath(path)) !== part) {
+    if (!info.isDirectory() || relative(await realpath(dirname(path)), await realpath(path)) !== part) {
       throw Error('逐集复核目录发生重定向。')
     }
   }
@@ -39,36 +39,50 @@ export async function recordEpisodeReview(project: string, state: EpisodeReviewS
   await writeFileAtomic(resolve(directory, state.sha256 + '.json'), JSON.stringify({ version: 1, ...state }, null, 2) + '\n', { mode: 0o600 })
 }
 
+function firstOverlap(cues: readonly SubtitleCue[]): readonly [SubtitleCue, SubtitleCue] | undefined {
+  let previous: SubtitleCue | undefined
+  for (const cue of cues) {
+    if (previous !== undefined && cue.startSeconds < previous.endSeconds) return [previous, cue]
+    previous = cue
+  }
+  return undefined
+}
+
 /** Shift only a uniquely recognized complete cue with real word boundaries from a single clip; keep other cues and all text. */
-export function localTimingCorrection(cues: readonly SubtitleCue[], coverage: SpeechCoverageReport,
+export function localTimingCorrection(cues: readonly SubtitleCue[], coverage: Pick<SpeechCoverageReport, 'words'>,
   findings: readonly SpeechCoverageFinding[]): string | undefined {
   const corrections = new Map<number, SubtitleCue>()
   for (const finding of findings) {
     if (finding.kind !== 'timing_mismatch' || finding.cue_indexes.length !== 1 || finding.word_ids.length === 0) continue
     const cue = cues.find(item => item.index === finding.cue_indexes[0])
     if (cue === undefined || findings.filter(item => item.kind === 'timing_mismatch' && item.cue_indexes.includes(cue.index)).length !== 1) continue
-    const first = coverage.words.findIndex(word => word.id === finding.word_ids[0])
-    if (first < 0) continue
+    const firstWord = coverage.words.find(word => word.id === finding.word_ids[0])
+    if (firstWord === undefined) continue
+    const first = coverage.words.indexOf(firstWord)
     const words = coverage.words.slice(first, first + finding.word_ids.length)
-    const firstWord = words[0], lastWord = words.at(-1)
-    if (firstWord === undefined || lastWord === undefined || words.length !== finding.word_ids.length
-      || words.some((word, index) => word.id !== finding.word_ids[index]
-      || word.clip_index !== words[0]?.clip_index || (index > 0 && word.start_seconds < (words[index - 1]?.end_seconds ?? 0)))) continue
+    if (words.length !== finding.word_ids.length) continue
+    let endSeconds = firstWord.start_seconds
+    const aligned = words.every((word, index) => {
+      const valid = word.id === finding.word_ids[index] && word.clip_index === firstWord.clip_index && word.start_seconds >= endSeconds
+      endSeconds = word.end_seconds
+      return valid
+    })
+    if (!aligned) continue
     if (speechCoverageTextKey(words.map(word => word.text).join('')) !== speechCoverageTextKey(cue.text)) continue
     const tokens = words.map(word => speechCoverageTextKey(word.text))
-    const duplicate = coverage.words.some((word, index) => index !== first && word.clip_index === words[0]?.clip_index
-      && tokens.every((token, offset) => token === speechCoverageTextKey(coverage.words[index + offset]?.text ?? '')))
+    const duplicate = coverage.words.some((word, index) => index !== first && word.clip_index === firstWord.clip_index
+      && index + tokens.length <= coverage.words.length && coverage.words.slice(index, index + tokens.length).every(
+      (next, offset) => next.clip_index === firstWord.clip_index && tokens[offset] === speechCoverageTextKey(next.text)))
     if (duplicate) continue
-    const startSeconds = firstWord.start_seconds, endSeconds = lastWord.end_seconds
+    const startSeconds = firstWord.start_seconds
     if (Math.round(startSeconds * 1000) >= Math.round(endSeconds * 1000)) continue
     corrections.set(cue.index, { ...cue, startSeconds, endSeconds })
   }
   while (corrections.size > 0) {
     const corrected = cues.map(cue => corrections.get(cue.index) ?? cue)
-    const overlap = corrected.findIndex((cue, index) => index > 0 && cue.startSeconds < (corrected[index - 1]?.endSeconds ?? 0))
-    if (overlap < 0) return formatSrtDocument(corrected)
-    const right = corrected[overlap], left = corrected[overlap - 1]
-    if (right === undefined || left === undefined) break
+    const overlap = firstOverlap(corrected)
+    if (overlap === undefined) return formatSrtDocument(corrected)
+    const [left, right] = overlap
     if (!corrections.has(right.index) && !corrections.has(left.index)) break
     corrections.delete(left.index)
     corrections.delete(right.index)

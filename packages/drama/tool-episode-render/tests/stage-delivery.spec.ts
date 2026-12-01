@@ -12,6 +12,7 @@ import { verifySelectedSourceReviews } from '../src/approved-sources.ts'
 import { LISTENING_PENDING } from '../src/content-review.ts'
 import { summarizeSourceQa } from '../src/source-qa.ts'
 import { reviewSpeechCoverage } from '../src/speech-coverage.ts'
+import * as speechComparison from '../src/speech-coverage.ts'
 import { requirePairedPictureShot, stageEpisodeDelivery } from '../src/stage-delivery.ts'
 import { writeSubtitleClock } from '../src/subtitle-clock.ts'
 import { readTimeline } from '../src/timeline.ts'
@@ -770,7 +771,70 @@ describe('stageEpisodeDelivery', () => {
     expect(reused.warnings).toContain(pendingWarning)
     expect(reused.summary.warnings).toBe(first.summary.warnings)
     expect(await readFile(f.receipt, 'utf8')).toBe(receipt)
+    await unlink(f.video)
+    const released = await stageEpisodeDelivery({ ...f.input, settings: unattended.settings }, f.draft)
+    expect(released.delivery_package?.reused).toBe(false)
+    expect(JSON.parse(await readFile(f.receipt, 'utf8'))).not.toHaveProperty('content_review.pending')
   })
+
+  it.each(['wrong source', 'unavailable evidence', 'generic failure', 'untyped failure'] as const)(
+    'identifies only actionable source failures when unattended: %s', async (kind) => {
+      const f = await fixture(undefined, { explicitVisual: false, text: '现在做饭', requireSpeechCoverage: kind === 'unavailable evidence' })
+      const report = join(f.project, '_probe/delivery-config/episode-reviews/26', f.sha256 + '.json')
+      if (kind === 'unavailable evidence') {
+        const delivery = await legacyDelivery(f, true)
+        await writePlaceholder(join(f.project, 'project_config.json'), JSON.stringify({ jubian_script_id: 5933, project_bible: { delivery } }))
+      } else if (kind === 'wrong source') await changeJson(f.paths.sources, (row) => {
+        (row.shots as { sha256: string }[])[0]!.sha256 = 'b'.repeat(64)
+      })
+      else storage.beforeRead = async (path) => { if (path === f.paths.sources) throw kind === 'generic failure' ? Error('disk') : 'storage' }
+      const attempt = stageEpisodeDelivery({ ...f.input, settings: { ...f.input.settings, unattendedReview: true } }, f.draft)
+      await expect(attempt).rejects.toBeDefined()
+      if (kind === 'unavailable evidence' || kind === 'wrong source') {
+        expect(JSON.parse(await readFile(report, 'utf8'))).toHaveProperty('status', kind === 'wrong source' ? 'repair_required' : 'needs_review')
+      } else await expect(readFile(report)).rejects.toMatchObject({ code: 'ENOENT' })
+    })
+
+  it.each(['subtitle', 'stale film', 'non error'] as const)('records confirmed film defects for the current version: %s', async (kind) => {
+    const f = await reviewedFixture(true, true)
+    const film = join(f.project, '_probe/delivery-config/film-reviews.json')
+    const report = join(f.project, '_probe/delivery-config/episode-reviews/26', f.sha256 + '.json')
+    if (kind === 'subtitle' || kind === 'stale film') await changeJson(film, (row) => {
+      const films = row.films as Record<string, Record<string, unknown>>
+      films['26']![kind === 'subtitle' ? 'subtitle' : 'sha256'] = 'invalid'
+    })
+    else storage.beforeRead = async (path) => { if (path === film) throw 'storage' }
+    const input = { ...f.input, settings: { ...f.input.settings, unattendedReview: true } }
+    await expect(stageEpisodeDelivery(input, f.draft)).rejects.toBeDefined()
+    if (kind === 'subtitle') expect(JSON.parse(await readFile(report, 'utf8'))).toHaveProperty('status', 'repair_required')
+    else await expect(readFile(report)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it.each(['source changed', 'words changed', 'no improvement', 'new discrepancy', 'incomplete', 'strict subset', 'ambiguous cue'] as const)(
+    'retains a repair only when rechecking the same evidence removes findings: %s', async (kind) => {
+      const f = await reviewedFixture(true, true)
+      const raw = join(f.project, 'transcript/raw/reviewed-v1.json')
+      await writeFile(raw, JSON.stringify([{ start: 1.575, end: 2.575, words: [{ start: 1.575, end: 2.575, text: '现在做饭' }] }]))
+      const original = speechComparison.reviewSpeechCoverage
+      const baseline = await original({ project: f.project, timeline: await readTimeline(f.input.timelinePath),
+        sources: new Map([[1,f.audio]]), subtitleSrt: f.input.subtitleSrt, transcriptsPath: f.input.transcriptsPath })
+      const known = { ...baseline.findings[0]!, kind: 'recognized_without_subtitle' as const, text: '啊', id: 'extra' }
+      const stub = vi.spyOn(speechComparison,'reviewSpeechCoverage').mockImplementation(async (input) => {
+        const result = await original(input)
+        if (input.subtitleSrt === f.input.subtitleSrt) return { ...result, findings: kind === 'ambiguous cue'
+          ? [baseline.findings[0]!, baseline.findings[0]!] : [...result.findings, known] }
+        if (kind === 'source changed') return { ...result, sources: [] }
+        if (kind === 'words changed') return { ...result, words: [] }
+        if (kind === 'no improvement') return { ...result, findings: [...baseline.findings, known] }
+        if (kind === 'incomplete') return { ...result, evidence_complete: false }
+        return { ...result, findings: [kind === 'new discrepancy' ? { ...known, text:'新' } : known] }
+      })
+      try {
+        const input = { ...f.input, settings: { ...f.input.settings, unattendedReview: true } }
+        await expect(stageEpisodeDelivery(input, f.draft)).rejects.toThrow(
+          kind === 'strict subset' ? '已自动局修并复验' : '请核对并局修')
+      } finally { stub.mockRestore() }
+    })
 
   it('rechecks content evidence after staging bytes and preserves the source when review changes', async () => {
     const f = await reviewedFixture(true, true)
@@ -1090,6 +1154,7 @@ describe('stageEpisodeDelivery', () => {
       if (kind === 'stale keep') await writePlaceholder(wordsPath, (await readFile(wordsPath, 'utf8')) + '\n')
     }
     const attempt = stageEpisodeDelivery({ ...f.input, ...(kind === 'missing transcript map' ? {} : { transcriptsPath }),
+      ...(kind === 'renderer overlay' ? { settings: { ...f.input.settings, unattendedReview: true } } : {}),
       ...(decisionsPath === undefined ? {} : { decisionsPath }),
     }, f.draft)
     if (error !== undefined) {
@@ -1170,6 +1235,14 @@ describe('stageEpisodeDelivery', () => {
     expect(report).toMatchObject({ method: 'stage_delivery', ok: false, written: [] })
     expect(report.delivery_package).toBeUndefined()
     expect(await readdir(f.project)).not.toContain('01_可交付视频')
+    const unattended = { ...f.input, settings: { ...f.input.settings, unattendedReview: true } }
+    expect((await stageEpisodeDelivery(unattended, f.draft)).ok).toBe(false)
+    const saved = join(f.project, '_probe/delivery-config/episode-reviews/26', f.sha256 + '.json')
+    expect(JSON.parse(await readFile(saved, 'utf8'))).toMatchObject({ status: 'repair_required' })
+    await unlink(saved)
+    await writeFile(f.input.output, 'different bound bytes')
+    expect((await stageEpisodeDelivery(unattended, f.draft)).ok).toBe(false)
+    await expect(readFile(saved)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it.each(['short episode', 'missing draft', 'non-mp4 work', 'outside timeline', 'upload as work'] as const)
