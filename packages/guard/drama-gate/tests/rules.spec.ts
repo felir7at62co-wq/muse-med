@@ -641,6 +641,24 @@ describe('a project reconcile before creating a paid asset', () => {
     expect(reason(generate({ reader }))).toContain('门禁无法核对它引用的资产')
   })
 
+  it('binds a script id to a project one grouping folder below the workshop', () => {
+    const nested = join(WORKSHOP, 'projects', '7315_chuxiye')
+    const reader = fakeReader({
+      [join(nested, 'project_config.json')]: PROJECT_CONFIG_TEXT,
+      [join(nested, '_probe', 'asset-reconcile.json')]: JSON.stringify(report()),
+    }, { [WORKSHOP]: ['projects'], [join(WORKSHOP, 'projects')]: ['7315_chuxiye', 'other'] })
+    expect(generate({ reader })).toEqual({ kind: 'allow' })
+  })
+
+  it('refuses a script id that a direct and a grouped project both declare', () => {
+    const nested = join(WORKSHOP, 'projects', 'copy')
+    const reader = fakeReader({
+      [PROJECT_CONFIG]: PROJECT_CONFIG_TEXT, [RECONCILE]: JSON.stringify(report()),
+      [join(nested, 'project_config.json')]: PROJECT_CONFIG_TEXT,
+    }, { [WORKSHOP]: ['demo-drama', 'projects'], [join(WORKSHOP, 'projects')]: ['copy'] })
+    expect(reason(generate({ reader }))).toContain('门禁无法核对它引用的资产')
+  })
+
   it('refuses an ambiguous script id declared by both the workspace root and a child project', () => {
     const reader = fakeReader({
       [join(WORKSPACE, 'project_config.json')]: PROJECT_CONFIG_TEXT,

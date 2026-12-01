@@ -385,7 +385,7 @@ function calledMethod(call: GateCall): string | undefined {
  * one project's evidence from authorizing another project's operation.
  * @param call - The pending call and its readers.
  * @param workspaceRoot - The session's verified workspace root.
- * @param workshopRoot - Directory holding the drama projects.
+ * @param workshopRoot - Directory holding the drama projects, directly or in one grouping folder.
  * @returns The project root, or undefined when the call does not identify one.
  */
 function operationProject(call: GateCall, workspaceRoot: string, workshopRoot: string): string | undefined {
@@ -400,9 +400,14 @@ function operationProject(call: GateCall, workspaceRoot: string, workshopRoot: s
   if (args?.['script_id'] !== undefined && Number.isFinite(wanted)) {
     const matches: string[] = []
     if (projectScriptId(join(workspaceRoot, PROJECT_CONFIG), call.reader) === wanted) matches.push(workspaceRoot)
+    // Projects sit directly in the workshop or one grouping level below it (e.g. `short-drama/projects/<name>`).
     for (const name of call.reader.listDirectoryNames(workshopRoot)) {
       const candidate = resolve(workshopRoot, name)
       if (projectScriptId(join(candidate, PROJECT_CONFIG), call.reader) === wanted) matches.push(candidate)
+      for (const nested of call.reader.listDirectoryNames(candidate)) {
+        const inner = resolve(candidate, nested)
+        if (projectScriptId(join(inner, PROJECT_CONFIG), call.reader) === wanted) matches.push(inner)
+      }
     }
     if (matches.length === 1) return matches[0]
   }
