@@ -897,10 +897,9 @@ body[data-ds-dark-theme] .bt-scrim{background:rgba(0,0,0,.5)}
    logo row stays, flattened to nothing. */
 html:not([data-windows-titlebar]) :not([class*="_collapsed"])>[class*="_logoRow"]{display:none!important}
 html[data-windows-titlebar] :not([class*="_collapsed"])>[class*="_logoRow"]{height:0!important;margin:0!important}
-/* Muse (owner 12-01): the column is laid out by dragging its edge alone. In a window wide enough for a column the
-   shell's title-row controls beside the macOS traffic lights (its sidebar opener and New conversation) do not show;
-   narrower, the opener stays as the way the column comes out as a drawer (sidebar.js), and New conversation stays in
-   the column's own top row. */
+/* On macOS the narrow drawer uses the shell opener beside the traffic lights.
+   Web and Windows use the Bot drawer opener. Docked columns resize at their edge. */
+html:not([data-platform=darwin]) [data-shell-leading]{display:none!important}
 @media (min-width:560px){[data-shell-leading]{display:none!important}}
 [data-shell-leading] button:not([data-sidebar-opener]){display:none!important}
 html[data-platform=darwin]:has([data-sidebar-opener]) .bt-title-toggle{display:none}
