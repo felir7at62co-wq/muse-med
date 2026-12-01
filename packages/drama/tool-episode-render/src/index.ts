@@ -76,6 +76,19 @@ export type { PreparedSubtitleClockInputs } from './prepare.ts'
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'tool-episode-render'
 
+declare module '@deepseek-ai/dsh-session/types' {
+  interface SessionEventMap {
+    /** A pending episode verification can resume at the original registered render operation. */
+    'drama-render/verification-state': {
+      project: string
+      episode: string
+      callId: string
+      status: 'waiting' | 'resumed' | 'cancelled'
+      detail: string
+    }
+  }
+}
+
 /** The tool registry this plugin contributes `drama_render` to. */
 export const inject = ['tools']
 
@@ -1164,21 +1177,21 @@ export function apply(ctx: Context, config: Config = {}): void {
     readonly offlineWords: Awaited<ReturnType<typeof installOfflineWordEvidence>>
     readonly signal: AbortSignal
     readonly contentReview: Awaited<ReturnType<typeof createContentReviewVerifier>> } | undefined
-  let nextScope = Promise.withResolvers<NonNullable<typeof sourceQaScope>>()
+  type ProofScope = NonNullable<typeof sourceQaScope>
+  const waiters = new Set<(scope: ProofScope) => void>()
   const lifetime = new AbortController()
   ctx.effect(() => () => { lifetime.abort(new Error('SOURCE_QA_HOST_UNAVAILABLE: 渲染宿主已卸载。')) })
-  const readScope = async (signal: AbortSignal, detail = 'SOURCE_QA_HOST_UNAVAILABLE: 当前会话缺少源片复验服务') => {
+  const readScope = async (signal: AbortSignal, unattended: boolean, detail: string) => {
     if (sourceQaScope) return sourceQaScope
-    const wait = AbortSignal.any([signal, lifetime.signal, AbortSignal.timeout(1500)])
+    const wait = AbortSignal.any([signal, lifetime.signal, ...(unattended ? [] : [AbortSignal.timeout(1500)])])
     wait.throwIfAborted()
-    const ended = Promise.withResolvers<never>()
-    const cancel = () => {
-      ended.reject(signal.aborted ? signal.reason : lifetime.signal.aborted ? lifetime.signal.reason
-        : Error(detail + '，等待服务挂载超时。'))
-    }
+    const gate = Promise.withResolvers<ProofScope>()
+    const cancel = () => { gate.reject(signal.aborted ? signal.reason : lifetime.signal.aborted ? lifetime.signal.reason
+      : Error(detail + '，等待服务挂载超时。')) }
+    waiters.add(gate.resolve)
     wait.addEventListener('abort', cancel, { once: true })
-    try { return await Promise.race([nextScope.promise, ended.promise]) }
-    finally { wait.removeEventListener('abort', cancel) }
+    try { return await gate.promise }
+    finally { waiters.delete(gate.resolve); wait.removeEventListener('abort', cancel) }
   }
   ctx.inject(['tools', 'fs', 'sandboxPolicy', 'sessionProjections'], async (scope) => {
     const verify = await createVideoSourceQaVerifier(scope)
@@ -1215,12 +1228,11 @@ export function apply(ctx: Context, config: Config = {}): void {
         ...(dialogue === undefined ? {} : { verifyDialogue: dialogue.verify }),
         ...(verifyLocalClip === undefined ? {} : { verifyLocalClip }) }
       sourceQaScope = binding
-      nextScope.resolve(binding)
+      for (const resume of waiters) resume(binding)
       return () => {
         owner.abort(Error('SOURCE_QA_HOST_UNAVAILABLE: 源片复验服务已卸载。'))
         // Cordis finishes this injected scope before activating its replacement.
         sourceQaScope = undefined
-        nextScope = Promise.withResolvers<NonNullable<typeof binding>>()
       }
     })
   })
@@ -1325,6 +1337,32 @@ export function apply(ctx: Context, config: Config = {}): void {
       mix_profile, start_seconds, duration_seconds, intended_use, bgm_generation,
       speech_transcripts, speech_decisions, ...args }, exec) => {
       const session = exec.agent?.session
+      const unattended = unattendedReviewMode(ctx)
+      const withProof = async (detail: string, verify: (scope: ProofScope, signal: AbortSignal) => void | Promise<void>) => {
+        const state = (status: 'waiting' | 'resumed' | 'cancelled') => {
+          ctx.logger.info('EP%s %s: %s (%s)', args.episode, detail, status, exec.callId)
+          session?.append('drama-render/verification-state', {
+            project: resolve(args.project), episode: String(args.episode), callId: exec.callId, status, detail,
+          })
+        }
+        for (;;) {
+          const waiting = unattended && sourceQaScope === undefined
+          if (waiting) state('waiting')
+          let scope: ProofScope
+          try { scope = await readScope(exec.signal, unattended, detail) }
+          catch (error) { if (waiting) state('cancelled'); throw error }
+          if (waiting) state('resumed')
+          const signal = AbortSignal.any([exec.signal, lifetime.signal, scope.signal])
+          try {
+            signal.throwIfAborted()
+            await verify(scope, signal)
+            signal.throwIfAborted()
+            return
+          } catch (error) {
+            if (!unattended || !scope.signal.aborted || exec.signal.aborted || lifetime.signal.aborted) throw error
+          }
+        }
+      }
       const { speech_coverage: coverage, ...report } = await runDramaRender({
         ...args,
         ...(subtitle_srt === undefined ? {} : { subtitleSrt: subtitle_srt }),
@@ -1340,28 +1378,21 @@ export function apply(ctx: Context, config: Config = {}): void {
         ...(last_shot === undefined ? {} : { lastShot: last_shot }),
         ...(ending_audio === undefined ? {} : { endingAudio: ending_audio }),
         ...(ending_effect === undefined ? {} : { endingEffect: ending_effect }),
-      }, unattendedReviewMode(ctx) ? { ...settings, unattendedReview: true } : settings, async (binding) => {
-        const scope = await readScope(exec.signal)
-        const signal = AbortSignal.any([exec.signal, scope.signal])
-        if (binding.localDialoguePatch !== undefined) {
-          if (scope.verifyDialogue === undefined) throw Error('SOURCE_DIALOGUE_PATCH: 当前 Muse 未启用同一会话的修音源片复验。')
-          await scope.verifyDialogue(session, binding.localDialoguePatch, signal)
-        }
-        if (binding.localRepair !== undefined) {
-          if (scope.verifyLocalClip === undefined) throw Error('SOURCE_LOCAL_CLIP: 当前 Muse 未启用局部裁切的源片复验。')
-          scope.verifyLocalClip(session, binding.localRepair, signal)
-        }
-        await scope.verify(session, binding, signal)
-        signal.throwIfAborted()
-      }, undefined, undefined, undefined, async (binding) => {
-        const scope = await readScope(exec.signal, 'CONTENT_REVIEW_HOST: 缺少实际观察记录服务')
-        const signal = AbortSignal.any([exec.signal, scope.signal])
-        await scope.contentReview(session, signal)(binding)
-        signal.throwIfAborted()
-      }, async (receipt) => {
-        const scope = await readScope(exec.signal, '当前会话无法复验本地转写记录')
-        await scope.offlineWords(session, AbortSignal.any([exec.signal, scope.signal]))(receipt)
-      })
+      }, unattended ? { ...settings, unattendedReview: true } : settings, binding => withProof(
+        'SOURCE_QA_HOST_UNAVAILABLE: 当前会话缺少源片复验服务', async (scope, signal) => {
+          if (binding.localDialoguePatch !== undefined) {
+            if (scope.verifyDialogue === undefined) throw Error('SOURCE_DIALOGUE_PATCH: 当前 Muse 未启用同一会话的修音源片复验。')
+            await scope.verifyDialogue(session, binding.localDialoguePatch, signal)
+          }
+          if (binding.localRepair !== undefined) {
+            if (scope.verifyLocalClip === undefined) throw Error('SOURCE_LOCAL_CLIP: 当前 Muse 未启用局部裁切的源片复验。')
+            scope.verifyLocalClip(session, binding.localRepair, signal)
+          }
+          await scope.verify(session, binding, signal)
+        }),
+      undefined, undefined, undefined,
+      binding => withProof('CONTENT_REVIEW_HOST: 缺少实际观察记录服务', (scope, signal) => scope.contentReview(session, signal)(binding)),
+      receipt => withProof('当前会话无法复验本地转写记录', async (scope, signal) => { await scope.offlineWords(session, signal)(receipt) }))
       return coverage === undefined ? report : { ...report, speech_coverage: toolSpeechCoverage(coverage) }
     },
   }))

@@ -1137,6 +1137,24 @@ Promise<RecordedVideoReconciliation | undefined> {
 }
 
 /**
+ * Recover provider candidates when an independent send checkpoint survives loss of the paid ledger.
+ * @param client - Provider client used only for reads.
+ * @param item - Original key and frozen preview.
+ * @param signal - Cancellation for provider reads.
+ * @returns Read-only evidence. Missing before-task IDs cannot establish a unique original charge.
+ */
+export async function reconcileFencedVideo(client: JubianClient, item: Pick<VideoBatchItem, 'preview_path' | 'idempotency_key'>,
+  signal: AbortSignal): Promise<Record<string, unknown>> {
+  const { preview, preview_path } = await batchPreview(item)
+  const tasks = await listAllVideoTasks(client, preview.scriptId, { signal })
+  const rows = await hydrateRelated(client, tasks, preview.scriptId, preview.storyboardId, nativeEpisodeScope(preview.payload), signal)
+  return { replayed: true, status: 'reconcile_required', outcome: 'unknown', put_sent: false, task_id: null,
+    idempotency_key: item.idempotency_key, storyboard_id: preview.storyboardId, preview_path,
+    candidates: conflictEvidence(rows, expectationOf(preview, [])),
+    next: '原键保有独立发送记录，付费账本缺失。保留该键只读查询，候选记录须核实归属。' }
+}
+
+/**
  * Reconcile a frozen native-video preview and submit at most one charged storyboard PUT for its key.
  * @param client - Authenticated transport for live reads and the optional submission.
  * @param ledger - Write ledger used to reserve the charge and prevent a repeated PUT.
@@ -1467,6 +1485,29 @@ export function videoBatchReport(claims: Record<string, unknown>[]): VideoBatchR
 }
 
 /**
+ * Verify the original batch shape and project before dispatching any independent subset.
+ * @param raw - Caller-approved list of frozen previews.
+ * @param maxItems - Deployment limit on total items.
+ * @returns Validated frozen previews in input order.
+ */
+export async function readVideoBatchPreviews(raw: VideoBatchItem[] | undefined, maxItems: number): Promise<FrozenBatchItem[]> {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > maxItems) {
+    throw new JubianError('INVALID_ARGUMENT', 'video batch items must fit the configured item limit')
+  }
+  const items = await Promise.all(raw.map(batchPreview))
+  const keys = items.map(item => item.idempotency_key)
+  const boards = items.map(item => item.preview.storyboardId)
+  const first = items[0] as FrozenBatchItem
+  const root = projectRootOfPreview(first.preview_path)
+  if (new Set(keys).size !== items.length || new Set(boards).size !== items.length
+    || items.some(item => item.preview.scriptId !== first.preview.scriptId
+      || projectRootOfPreview(item.preview_path) !== root)) {
+    throw new JubianError('INVALID_ARGUMENT', 'video batch needs distinct keys and storyboards in one project')
+  }
+  return items
+}
+
+/**
  * Preflight every approved preview and the aggregate project budget, then submit distinct storyboards concurrently.
  * Any failed preflight or budget check sends zero PUTs. Every accepted item keeps its own original key;
  * ambiguous writes and shared task IDs require read-only reconciliation and never cause a batch resend.
@@ -1485,20 +1526,9 @@ export async function submitVideoBatchMethod(client: JubianClient, ledger: Jubia
   beforeSend?: (key: string) => Promise<void>, warnings?: Set<string>):
 Promise<VideoBatchReport> {
   client.assertHistoryWritable()
-  const raw = args.items
-  if (!Array.isArray(raw) || raw.length < 1 || raw.length > options.maxItems) {
-    throw new JubianError('INVALID_ARGUMENT', 'video batch items must fit the configured item limit')
-  }
-  const items = await Promise.all(raw.map(batchPreview))
+  const items = await readVideoBatchPreviews(args.items, options.maxItems)
   const keys = items.map(item => item.idempotency_key)
-  const boards = items.map(item => item.preview.storyboardId)
   const first = items[0] as FrozenBatchItem
-  const root = projectRootOfPreview(first.preview_path)
-  if (new Set(keys).size !== items.length || new Set(boards).size !== items.length
-    || items.some(item => item.preview.scriptId !== first.preview.scriptId
-      || projectRootOfPreview(item.preview_path) !== root)) {
-    throw new JubianError('INVALID_ARGUMENT', 'video batch needs distinct keys and storyboards in one project')
-  }
   const limitedRead = readLimiter(options.concurrency)
   const recorded = await Promise.all(keys.map(key => ledger.find(key)))
   recorded.forEach((entry, index) => {

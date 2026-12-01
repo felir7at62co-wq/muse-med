@@ -1,7 +1,7 @@
 /** Ordinary Host routing preserves the original watch and never repeats an unknown paid submission. */
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { modelSelectionProjectionDefinition } from '@deepseek-ai/dsh-agent'
@@ -67,6 +67,7 @@ async function host(options: { recorded?: boolean; missingSelection?: boolean; r
     if (method !== 'GET') throw new Error('Offline dispatch fixture rejects unexpected writes')
     let data: unknown
     if (path === '/aigc/storyboard/1') data = board
+    else if (path === '/aigc/storyboard/2') data = { ...board, id: 2, storyboardName: 'EP09-P2' }
     else if (path === '/model/charge/getSelectList') data = [{ id: 11, standardId: 11,
       modelId: model.modelId, platformId: model.platformId, genTypes: [{ id: 7, type: 3 }],
       videoStandards: [{ id: 91, ratio: '9:16', resolution: '720p', genNum: 1 }] }]
@@ -220,7 +221,12 @@ it('dispatches a registered delegated worker in its parent project once without 
   expect(first.value).toMatchObject({ warnings: [expect.stringContaining('父会话工作区')] })
   expect((await invoke()).isError).toBe(false)
   expect(f.requests.filter(request => request.method === 'PUT')).toHaveLength(1)
-  expect(await f.store.listAll()).toEqual([])
+  const [fence] = await f.store.listAll()
+  expect(fence).toMatchObject({ dispatchOnly: true, sessionId: agent.id, packs: [{ key: f.plan.idempotencyKey }] })
+  expect(await f.store.listActive()).toEqual([])
+  if (!fence) throw new Error('Missing delegated send fence')
+  await expect(f.store.fenceDelegatedSend(agent.id, fence.packs[0]!, new AbortController().signal))
+    .rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
   expect(await f.ledger.records()).toHaveLength(1)
 })
 
@@ -239,6 +245,89 @@ it.each([false, true])('hands off a disputed unattended batch by its exact origi
     { idempotency_key: f.plan.idempotencyKey, put_sent: false, ...recorded ? { replayed: true } : { paid_request_pending: true } },
   ] })
   expect(f.requests.every(request => request.method === 'GET')).toBe(true)
+})
+
+it.each(['parent-child', 'child-child', 'child-parent'] as const)(
+  'retains the independent paid send fence after loss of the ledger during %s handoff', async (handoff) => {
+    const f = await host({ recorded: false })
+    f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+    const createChild = async (id: string) => (await f.ctx.agents.create({ sessionId: SessionId(id), agentOptions: selection,
+      meta: { cwd: f.root, origin: 'subagent', parentSession: f.agent.id, delegationDepth: 1 } })).agent
+    const firstChild = await createChild('delegated-fence-first'), nextChild = await createChild('delegated-fence-next')
+    const args = { method: 'submit_video', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
+    const child = (agent: typeof firstChild, arguments_: Record<string, unknown>) =>
+      executeToolFixture(f.ctx, { callId: ToolCallId(`fence-${agent.id}-${f.requests.length}`), name: 'jubian_storyboard',
+        arguments: arguments_, signal: new AbortController().signal, agent })
+    const first = handoff === 'parent-child' ? await f.invoke(args) : await child(firstChild, args)
+    expect(first.isError, JSON.stringify(first.content)).toBe(false)
+    expect(await f.ledger.find(f.plan.idempotencyKey)).toBeDefined()
+    for (const name of await readdir(f.ledger.root)) {
+      if (name.endsWith('.ndjson')) await rm(join(f.ledger.root, name))
+    }
+    expect(await f.ledger.find(f.plan.idempotencyKey)).toMatchObject({ retained_video_reservation: true, outcome: null, quoted_amount: '1.00' })
+    const replay = handoff === 'child-parent' ? await f.invoke(args) : await child(nextChild, args)
+    expect(replay.value).toMatchObject({ idempotency_key: f.plan.idempotencyKey, status: 'reconcile_required', put_sent: false })
+    const originalPuts = f.requests.filter(request => request.method === 'PUT').length
+    expect(originalPuts).toBe(1)
+    expect(await f.ledger.records()).toHaveLength(1)
+    const prepared = await f.invoke({ method: 'prepare_video', project_dir: f.root, storyboard_id: 2 })
+    const next = prepared.value as { preview_path: string; idempotencyKey: string }
+    expect(next.idempotencyKey).not.toBe(f.plan.idempotencyKey)
+    const batch = { method: 'submit_video_batch', video_previews: [
+      { preview_path: next.preview_path, idempotency_key: next.idempotencyKey },
+      { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey },
+    ] }
+    const independent = handoff === 'child-parent' ? await f.invoke(batch) : await child(nextChild, batch)
+    expect(independent.isError, JSON.stringify(independent.content)).toBe(false)
+    expect(independent.value).toMatchObject({ total: 2, results: [
+      { idempotency_key: next.idempotencyKey, put_sent: true },
+      { idempotency_key: f.plan.idempotencyKey, put_sent: false },
+    ] })
+    expect(await f.ledger.records()).toHaveLength(2)
+    const repeatedBatch = handoff === 'child-parent' ? await f.invoke(batch) : await child(nextChild, batch)
+    expect(repeatedBatch.isError, JSON.stringify(repeatedBatch.content)).toBe(false)
+    const independentPuts = f.requests.filter(request => request.method === 'PUT').length - originalPuts
+    expect(independentPuts).toBe(1)
+    const evidencePath = process.env.MUSE_ACCEPTANCE_WORKER_RESULT
+    if (evidencePath) await writeFile(evidencePath, JSON.stringify({ direction: handoff, original_puts: originalPuts,
+      new_package_puts: independentPuts }))
+  })
+
+it('keeps a legacy send with no primary or retained reservation on read-only provider queries', async () => {
+  const f = await host({ recorded: false })
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+  const item = { method: 'submit_video', idempotency_key: f.plan.idempotencyKey, preview_path: f.plan.preview_path }
+  await f.invoke(item)
+  for (const file of await f.ledger.files()) {
+    await rm(file)
+    await rm(join(f.ledger.root, 'video-reservations', basename(file)))
+  }
+  const count = f.requests.length
+  const held = await f.invoke(item)
+  expect(held.value).toMatchObject({ put_sent: false, status: 'reconcile_required', candidates: [], idempotency_key: f.plan.idempotencyKey })
+  expect(f.requests.slice(count).some(request => request.path === '/admin/aigc/video/task/list')).toBe(true)
+  expect(f.requests.filter(request => request.method === 'PUT')).toHaveLength(1)
+  expect(await f.ledger.records()).toEqual([])
+})
+
+it('holds only the new package when the recovered reservation consumes the budget', async () => {
+  const f = await host({ recorded: false })
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+  const original = { idempotency_key: f.plan.idempotencyKey, preview_path: f.plan.preview_path }
+  await f.invoke({ method: 'submit_video', ...original })
+  for (const file of await f.ledger.files()) await rm(file)
+  await writeFile(join(f.ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
+    projects: { 2708: { limit: '1', unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
+  const prepared = await f.invoke({ method: 'prepare_video', project_dir: f.root, storyboard_id: 2 })
+  const next = prepared.value as { preview_path: string; idempotencyKey: string }
+  const result = await f.invoke({ method: 'submit_video_batch', video_previews: [
+    original, { preview_path: next.preview_path, idempotency_key: next.idempotencyKey },
+  ] })
+  expect(JSON.stringify(result.value)).toContain('独立分包未完成')
+  expect(result.value).toMatchObject({ total: 2,
+    results: [{ idempotency_key: original.idempotency_key, put_sent: false }, { idempotency_key: next.idempotencyKey, status: 'reconcile_required' }] })
+  expect(f.requests.filter(request => request.method === 'PUT')).toHaveLength(1)
+  expect(await f.ledger.records()).toMatchObject([{ quoted_amount: '1.00', retained_video_reservation: true }])
 })
 
 it('keeps the original watch on replay without reviving an archived group', async () => {
@@ -434,7 +523,10 @@ it('keeps the repeated-dispatch fence when its paid ledger disappears after enro
   const decorated = vi.spyOn(GenerationWatchRuntime.prototype, 'enroll').mockImplementation(async function (this: GenerationWatchRuntime, ...args) {
     const result = await enroll.apply(this, args)
     if (!result.initial) for (const name of await readdir(f.ledger.root)) {
-      if (name.endsWith('.ndjson')) await rm(join(f.ledger.root, name))
+      if (name.endsWith('.ndjson')) {
+        await rm(join(f.ledger.root, name))
+        await rm(join(f.ledger.root, 'video-reservations', name))
+      }
     }
     return result
   })

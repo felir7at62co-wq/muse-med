@@ -67,9 +67,19 @@ export interface GenerationWorkspaceLease {
 
 /** Workspace owner capability supplied only by a process with exclusive durable ownership. */
 export interface GenerationWorkspaceAuthority {
-  /** Read-only membership for rendering reviewed artifacts, including archived Sessions. */
+  /**
+   * Look up the workspace that owns a Session's review artifacts, including archived Sessions.
+   * @param sessionId - Session whose review artifacts will be read.
+   * @param signal - Cancels the membership lookup.
+   * @returns Verified membership, or undefined when an owner cannot be established.
+   */
   captureReview?(sessionId: SessionId, signal: AbortSignal): Promise<GenerationWorkspaceIdentity | undefined>
-  /** Hold original membership for readback without consuming a paid generation lease. */
+  /**
+   * Hold the verified workspace membership while reading review artifacts.
+   * @param identity - Workspace and Session membership recorded for this review.
+   * @param signal - Cancels the read-only lease.
+   * @returns A revocable lease scoped to the original review workspace.
+   */
   acquireReview?(identity: GenerationWorkspaceIdentity, signal: AbortSignal): Promise<GenerationWorkspaceLease>
   /**
    * Capture exact non-archived ownership, or return undefined for an unowned Session.

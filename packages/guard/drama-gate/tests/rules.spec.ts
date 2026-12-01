@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { join } from 'node:path'
 import { evaluateCall } from '@deepseek-ai/dsh-guard-drama'
 import type { GateCall, GateDecision, GateReader } from '@deepseek-ai/dsh-guard-drama'
+import { warningProject } from '../src/rules.ts'
 import {
   ALL_ON, MATCHED, PROJECT, PROJECT_CONFIG, PROJECT_CONFIG_TEXT, PROMPTS, RECONCILE, SCRIPT_ID, WORKSHOP, WORKSPACE,
   block, call, fakeReader, han, matchedJson, projectReader,
@@ -18,6 +19,11 @@ function reason(decision: GateDecision): string {
   expect(decision.kind).toBe('deny')
   return decision.kind === 'deny' ? decision.reason : ''
 }
+
+it('leaves episode warnings unassigned when no project in the workspace matches the call', () => {
+  expect(warningProject(call({ toolName: 'drama_render', arguments: { episode: 26, script_id: 999 }, reader: fakeReader() })))
+    .toBeUndefined()
+})
 
 /** One `jubian_*` write method plus the argument object that omits its key. */
 const WRITES: [string, string, Record<string, unknown>][] = [

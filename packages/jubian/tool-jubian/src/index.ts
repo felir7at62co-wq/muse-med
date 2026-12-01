@@ -37,7 +37,7 @@ import { JUBIAN_TOKEN_REF, configuredJubianClient, JubianLedger,
   readProjectBudget, updateProjectBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 import { museVoiceCoordinator } from './voice-coordination.ts'
 import { budgetApproval, budgetCents, JubianBudgets } from './budget.ts'
-import { assertNewNativeDispatchAllowed, reconcileRecordedVideo, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
+import { assertNewNativeDispatchAllowed, reconcileFencedVideo, reconcileRecordedVideo, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
 import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, storyboardMethod, videoMethod } from './methods.ts'
 import type { ImageMethodOptions, MethodArgs } from './methods.ts'
 import { manuscriptMethod, type ManuscriptArgs } from './manuscript.ts'
@@ -56,7 +56,7 @@ import { ASSET_CATEGORIES, resolveNaming } from './naming.ts'
 import type { Naming } from './naming.ts'
 import { organizeMethod } from './organize.ts'
 import { modelMethod } from './model-settings.ts'
-import { resolveVideoBatchOptions, videoBatchReport } from './native.ts'
+import { readVideoBatchPreviews, resolveVideoBatchOptions, videoBatchReport } from './native.ts'
 import { JubianToken } from './token.ts'
 import { JubianVideoSelection, assertSavedVideoModel, readSavedVideoModel, unattendedMode } from './video-session.ts'
 export { JubianVideoSelection } from './video-session.ts'
@@ -822,6 +822,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     intervalMs: watchConfig.watchPollIntervalMs })
   if (recovery.settings) await ctx.plugin(JubianEpisodeDelivery, episodeDelivery).await()
   let generationWatch: GenerationWatchRuntime | undefined
+  const watchStore = new GenerationWatchStore(config.generationWatchRoot ?? join(home, 'jubian', 'generation-watches'))
   if (config.generationWatch !== undefined && typeof config.generationWatch !== 'boolean') {
     throw new TypeError('generationWatch must be a boolean')
   }
@@ -830,7 +831,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     const deliver = createNativeGenerationDelivery(scope, projection, generationSessionBindings)
     scope.effect(() => {
       const watch = new GenerationWatchRuntime({ ...watchConfig, client, ledger,
-        store: new GenerationWatchStore(config.generationWatchRoot ?? join(home, 'jubian', 'generation-watches')),
+        store: watchStore,
         deliver,
         withoutInitiator: operation => scope.agents.withoutInitiator(operation),
         warn: (message, error) => { scope.logger.warn(message, error) },
@@ -1385,7 +1386,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       const selectionVideoModel = args.method === 'select_assets' && agent
         ? service?.selectionFor(agent.session) ?? undefined
         : undefined
-      return await guarded('jubian_storyboard', async (input) => {
+      const dispatchInput = async (input: MethodArgs): Promise<Record<string, unknown>> => {
         let dispatchSignal = exec.signal
         const creationWorkspaceDir = input.method === 'create' || input.method === 'create_batch'
           ? agent && ctx.get('workingDirectory')?.get(agent.session)
@@ -1422,17 +1423,47 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             previewPath: resolve(item.preview_path), key: requireKey(item.idempotency_key) }))
           : [{ previewPath: await resolvePreviewPath(input), key: requireKey(input.idempotency_key) }]
         if (packs.length === 0 || packs.length > videoBatch.maxItems) return await dispatch()
-        const replayPacks = async (reason: string) => {
+        const replayPacks = async (reason: string, fences?: ReadonlySet<string>, subset = packs): Promise<Record<string, unknown>> => {
           warnings.add(reason)
           const receipts = []
-          for (const pack of packs) {
-            const item = await reconcileRecordedVideo(client, ledger,
-              { preview_path: pack.previewPath, idempotency_key: pack.key }, exec.signal)
+          for (const pack of subset) {
+            const input = { preview_path: pack.previewPath, idempotency_key: pack.key }
+            const item = await reconcileRecordedVideo(client, ledger, input, exec.signal)
+              ?? (fences?.has(pack.key) ? await reconcileFencedVideo(client, input, exec.signal) : undefined)
             receipts.push(item === undefined ? { idempotency_key: pack.key, status: 'pending', paid_request_pending: true, put_sent: false }
               : { ...item, put_sent: false })
           }
           return method === 'submit_video' ? { ...receipts[0], warnings: [...warnings] }
             : { ...videoBatchReport(receipts), put_sent: false, warnings: [...warnings] }
+        }
+        if (unattendedMode(ctx)) {
+          const records = await Promise.all(packs.map(pack => ledger.find(pack.key)))
+          const missing = new Set(packs.filter((_, index) => {
+            const record = records[index]
+            return record === undefined || record.retained_video_reservation
+          }).map(pack => pack.key))
+          const fences = await watchStore.fencedKeys([...missing], exec.signal)
+          if (fences.size) {
+            const reason = '原键的独立发送记录仍在，正按原分包只读对账；其他未提交分包可独立继续。'
+            if (method !== 'submit_video_batch') return replayPacks(reason, fences)
+            const originalBatch = need(input.video_previews, 'video_previews')
+            await readVideoBatchPreviews(originalBatch, videoBatch.maxItems)
+            const held = packs.filter(pack => fences.has(pack.key) || !missing.has(pack.key))
+            const previous = await replayPacks(reason, fences, held)
+            if (held.length === packs.length) return previous
+            const fresh = originalBatch.filter(item => missing.has(item.idempotency_key) && !fences.has(item.idempotency_key))
+            let current: Record<string, unknown>
+            try {
+              current = await dispatchInput({ ...input, video_previews: fresh })
+            } catch (error) {
+              warnings.add(`独立分包未完成：${String(error)}`)
+              current = { results: fresh.map(item => ({ idempotency_key: item.idempotency_key, status: 'reconcile_required' })) }
+            }
+            const receipts = [...previous.results as Record<string, unknown>[], ...current.results as Record<string, unknown>[]]
+            const order = new Map(packs.map((pack, index) => [pack.key, index]))
+            receipts.sort((a, b) => Number(order.get(String(a.idempotency_key))) - Number(order.get(String(b.idempotency_key))))
+            return { ...current, ...videoBatchReport(receipts), warnings: [...warnings] }
+          }
         }
         const owner = await sessionController.resolveAgent(agent.session.id)
         if ('error' in owner) {
@@ -1464,6 +1495,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
                 if (!pack || !await containsGenerationPath(authority.binding.workingDirectory, pack.previewPath)) {
                   throw new Error('原始分包已离开父会话项目，保留原键核对。')
                 }
+                authority.lease.assertCurrent()
+                dispatchSignal.throwIfAborted()
+                await watchStore.fenceDelegatedSend(agent.id, pack, dispatchSignal)
                 authority.lease.assertCurrent()
                 dispatchSignal.throwIfAborted()
               })
@@ -1516,7 +1550,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             return result
           }
         } finally { captured.lease.release() }
-      })(args)
+      }
+      return await guarded('jubian_storyboard', dispatchInput)(args)
     },
   }))
 

@@ -89,6 +89,22 @@ Workspace owner capability supplied only by a process with exclusive durable own
 
 ```ts cordis-catalog
 /**
+ * Look up the workspace that owns a Session's review artifacts, including archived Sessions.
+ * @param sessionId - Session whose review artifacts will be read.
+ * @param signal - Cancels the membership lookup.
+ * @returns Verified membership, or undefined when an owner cannot be established.
+ */
+captureReview?(sessionId: SessionId, signal: AbortSignal): Promise<GenerationWorkspaceIdentity | undefined>
+
+/**
+ * Hold the verified workspace membership while reading review artifacts.
+ * @param identity - Workspace and Session membership recorded for this review.
+ * @param signal - Cancels the read-only lease.
+ * @returns A revocable lease scoped to the original review workspace.
+ */
+acquireReview?(identity: GenerationWorkspaceIdentity, signal: AbortSignal): Promise<GenerationWorkspaceLease>
+
+/**
  * Capture exact non-archived ownership, or return undefined for an unowned Session.
  * @param sessionId - Native Session whose owner is requested.
  * @param signal - Cancellation during capture.
@@ -159,6 +175,37 @@ hasActiveWork(): boolean
 ```
 
 Source: [`packages/jubian/tool-jubian/src/episode-delivery-service.ts`](../../packages/jubian/tool-jubian/src/episode-delivery-service.ts)
+
+<a id="ctxjubiangenerationsessionbindings--generationsessionbindings"></a>
+
+### `ctx.jubianGenerationSessionBindings` — `GenerationSessionBindings`
+
+Plugin-owned execution guards shared only by one live Agent and exact recorded binding.
+
+```ts cordis-catalog
+/**
+ * Retain the original execution guards without competing with this Agent's continuation.
+ * Each reference has independent cancellation; the last release frees the underlying guards.
+ * Ownership revocation or plugin disposal invalidates every reference.
+ * @param agent - Exact live ordinary Agent.
+ * @param binding - Unchanged recorded workspace, model and directory identity.
+ * @param signal - Lifetime of this reference, independent of other callers.
+ * @returns A caller-owned reference, or undefined when an owner capability is absent.
+ */
+async acquire(agent: Agent, binding: GenerationSessionBinding, signal: AbortSignal): Promise<GenerationExecutionLease | undefined>
+
+/**
+ * Capture and retain this Agent's exact submission selection.
+ * @param agent - Ordinary Agent executing the native submission.
+ * @param signal - Lifetime of this submission reference.
+ * @returns Original binding and its reference, or undefined without owner capabilities.
+ */
+async capture(agent: Agent, signal: AbortSignal): Promise<{ binding: GenerationSessionBinding; lease: GenerationExecutionLease } | undefined>
+```
+
+Types: [Agent](core.zh.md)
+
+Source: [`packages/jubian/tool-jubian/src/generation-binding.ts`](../../packages/jubian/tool-jubian/src/generation-binding.ts)
 
 <a id="ctxjubianhistoricalvideosource--historicalvideosourceverifier"></a>
 
@@ -347,16 +394,18 @@ async ask(agent: Agent, args: { reason: string; method: string; duration_seconds
  * Validate the current user choice at the new paid reservation.
  * @param agent - Owning conversation.
  * @param saved - Frozen provider model configuration.
+ * @param warnings - Notices returned with the original tool call.
  */
-assertCurrent(agent: Agent, saved: Record<string, unknown>): void
+assertCurrent(agent: Agent, saved: Record<string, unknown>, warnings?: Set<string>): void
 
 /**
  * Synchronize only an addressed board before preview; paid previews must match the current choice.
  * @param agent - Calling conversation.
  * @param args - Existing storyboard tool arguments.
+ * @param warnings - Notices from using a verified saved model.
  * @returns Resolves before the normal executor may continue.
  */
-async reconcile(agent: Agent, args: Record<string, unknown>): Promise<void>
+async reconcile(agent: Agent, args: Record<string, unknown>, warnings?: Set<string>): Promise<void>
 ```
 
 Types: [Agent](core.zh.md) · [Session](session.zh.md)

@@ -9,7 +9,7 @@
  * never sends a second request.
  */
 import { appendFile, mkdir, readdir, readFile } from 'node:fs/promises'
-import { isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { withLedgerQueue } from './claim-queue.ts'
 /** Per-process suffix for record identities created in the same millisecond. */
 let recordCounter = 0
@@ -43,6 +43,8 @@ export type JubianLedgerMethod =
 
 /** A durable record of one write attempt. */
 export interface JubianLedgerRecord {
+  /** Read-time provenance when the primary intent line is missing and its independent video reservation survives. */
+  retained_video_reservation?: true
   /** Monotonic per-process record identity. */
   record_id: string
   /** Set on the intent line; the settle line repeats it. */
@@ -193,6 +195,7 @@ function foldState(lines: Record<string, unknown>[]): FoldedLedgerRecord {
         throw new Error('Jubian ledger: invalid video preview path')
       }
       record = {
+        ...(line.retained_video_reservation === true ? { retained_video_reservation: true } : {}),
         record_id: String(line.record_id), idempotency_key: String(line.idempotency_key),
         method: line.method as JubianLedgerMethod,
         script_id: typeof line.script_id === 'number' ? line.script_id : null,
@@ -290,10 +293,8 @@ export class JubianLedger {
 
   private async linesFor(idempotencyKey: string): Promise<Record<string, unknown>[]> {
     const matches: Record<string, unknown>[] = []
-    for (const file of await this.files()) {
-      for (const line of (await readFile(file, 'utf8')).split('\n')) {
-        if (!line.trim()) continue
-        const parsed = JSON.parse(line) as Record<string, unknown>
+    for (const file of await this.recoveryFiles()) {
+      for (const parsed of await this.journalRows(file)) {
         if (parsed.idempotency_key === idempotencyKey) matches.push(parsed)
       }
     }
@@ -353,7 +354,7 @@ export class JubianLedger {
       const now = new Date()
       const records = inputs.map(input => this.intentRecord(input, now))
       await mkdir(this.root, { recursive: true })
-      await appendFile(this.fileFor(now), records.map(record => `${JSON.stringify({ phase: 'begin', ...record })}\n`).join(''), 'utf8')
+      await this.appendIntents(records, now)
       return records
     })
   }
@@ -374,8 +375,35 @@ export class JubianLedger {
     const now = new Date()
     const record = this.intentRecord(input, now)
     await mkdir(this.root, { recursive: true })
-    await appendFile(this.fileFor(now), `${JSON.stringify({ phase: 'begin', ...record })}\n`, 'utf8')
+    await this.appendIntents([record], now)
     return { replayed: false, record }
+  }
+
+  private async appendIntents(records: JubianLedgerRecord[], now: Date): Promise<void> {
+    const lines = (rows: JubianLedgerRecord[]) => rows.map(record => JSON.stringify({ phase: 'begin', ...record })).join('\n') + '\n'
+    await appendFile(this.fileFor(now), lines(records), 'utf8')
+    const videos = records.filter(record => record.method === 'storyboard_native_submit')
+    if (videos.length) {
+      const root = join(this.root, 'video-reservations')
+      await mkdir(root, { recursive: true })
+      await appendFile(join(root, `${now.toISOString().slice(0, 10)}.ndjson`), lines(videos), 'utf8')
+    }
+  }
+
+  // Read the independently retained video reservations first. The normal journal supplies
+  // settlements. If it disappears the original key, pre-dispatch task IDs and budget survive.
+  private async recoveryFiles(): Promise<string[]> {
+    return [...await this.listFiles(join(this.root, 'video-reservations')), ...await this.files()]
+  }
+
+  private async journalRows(file: string): Promise<Record<string, unknown>[]> {
+    const retained = dirname(file) === join(this.root, 'video-reservations')
+    return (await readFile(file, 'utf8')).split('\n').filter(line => line.trim()).map((line) => {
+      const row = JSON.parse(line) as Record<string, unknown>
+      // Infer provenance from the file opened here, never from a caller-supplied field.
+      row.retained_video_reservation = retained
+      return row
+    })
   }
 
   /**
@@ -504,9 +532,13 @@ export class JubianLedger {
    * @returns Absolute paths of the per-day NDJSON files.
    */
   async files(): Promise<string[]> {
+    return this.listFiles(this.root)
+  }
+
+  private async listFiles(directory: string): Promise<string[]> {
     try {
-      const names = await readdir(this.root)
-      return names.filter(name => name.endsWith('.ndjson')).sort().map(name => join(this.root, name))
+      const names = await readdir(directory)
+      return names.filter(name => name.endsWith('.ndjson')).sort().map(name => join(directory, name))
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
       throw error
@@ -540,10 +572,8 @@ export class JubianLedger {
    */
   async records(): Promise<JubianLedgerRecord[]> {
     const byKey = new Map<string, Record<string, unknown>[]>()
-    for (const file of await this.files()) {
-      for (const line of (await readFile(file, 'utf8')).split('\n')) {
-        if (!line.trim()) continue
-        const parsed = JSON.parse(line) as Record<string, unknown>
+    for (const file of await this.recoveryFiles()) {
+      for (const parsed of await this.journalRows(file)) {
         const key = String(parsed.idempotency_key)
         const lines = byKey.get(key) ?? []
         lines.push(parsed)
