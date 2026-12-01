@@ -83,7 +83,7 @@ skill 可以是被扫描根目录顶层的目录 bundle `<name>/SKILL.md`，也�
 | `bundledSkillDir` | — | 配置后按 rank 600 扫描的随包提供的 skill 根目录 |
 | `excludedBundledSkills` | `[]` | 从随包根目录中排除的技能名。工作区、自定义目录和用户目录仍可提供同名技能。 |
 
-`watchStrategy` 决定现有根目录的监视方式：`auto`（默认）在 macOS 上每个根只开一个原生递归句柄，其他平台使用 Chokidar；`chokidar` 与 `recursive` 强制其中一种。其余 `watch*` 字段用于调节监视行为——轮询、稳定窗口、间隔、项目上限与符号链接跟随。生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-skill-filesystem)完整列出了所有字段，是这些字段的真源。
+`watchStrategy` 决定现有根目录的监视方式。`auto`（默认）使用 Chokidar，在 macOS 上用轮询，其他平台用原生事件。`chokidar` 使用原生事件。可通过 `watchUsePolling` 显式指定是否轮询。`recursive` 显式启用原生递归监视，在 macOS 上可能漏掉外部编辑。其余 `watch*` 字段用于调节监视行为——轮询、稳定窗口、间隔、项目上限与符号链接跟随。生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-skill-filesystem)完整列出了所有字段，是这些字段的真源。
 
 ### 变更检测
 
@@ -119,7 +119,7 @@ skill 可以是被扫描根目录顶层的目录 bundle `<name>/SKILL.md`，也�
 
 ### 监视与失效
 
-在 macOS 上，现有根目录由一个原生递归 `fs.watch` 句柄监视，因为每关闭一个 macOS 句柄都会重建进程共享的 FSEvents 流，每个 skill 目录一个句柄会让释放耗时数秒；上报的路径在静默 `watchStabilityThresholdMs` 后才计入，直属条目含符号链接或启用 `watchUsePolling` 的根改用 Chokidar。其他平台上，现有根目录由 Chokidar 以深度 1 监视；不存在的根会从最近的现有祖先开始，借助 `fs.watchFile` 每次沿一个缺失路径段跟踪。相关事件——直属 bundle 添加/移除、平铺 `.md` 添加/移除、直接 `SKILL.md` 添加/移除/变更——会在每个微任务批次合并为一次提供方失效，资源子树下的变更则被忽略。监视管理器受 `watchMaxProjects` 限制，会记录启动失败并重试，并在释放时关闭所有句柄。第一方 `write`/`edit` 变更通过 `fs/observed` 事件同步失效。
+Chokidar 以深度 1 监视现有根目录。选用 `recursive` 时，一个原生 `fs.watch` 句柄监视一个现有根目录，路径静默 `watchStabilityThresholdMs` 后才上报。需要跟随直属符号链接或启用了 `watchUsePolling` 的根目录使用 Chokidar。根目录缺失时，从最近的现有祖先开始，借助 `fs.watchFile` 逐段跟踪缺失路径。相关事件——直属 bundle 添加/移除、平铺 `.md` 添加/移除、直接 `SKILL.md` 添加/移除/变更——会在每个微任务批次合并为一次提供方失效，资源子树下的变更则被忽略。监视管理器受 `watchMaxProjects` 限制，会记录启动失败并重试，并在释放时关闭所有句柄。第一方 `write`/`edit` 变更通过 `fs/observed` 事件同步失效。
 
 </details>
 
