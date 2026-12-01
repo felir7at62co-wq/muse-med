@@ -205,7 +205,8 @@ export class GenerationWatchRuntime {
               report = await operation(async (key) => {
                 if (!keys.includes(key)) throw new GenerationWatchOwnershipConflict()
                 dispatchState.fenced = true
-                await this.options.store.markDispatchStarted(id, key)
+                const intent = await this.options.ledger.find(key)
+                await this.options.store.markDispatchStarted(id, key, intent?.script_id ?? undefined)
               })
             } catch (error) { failures.push(error) }
             try {

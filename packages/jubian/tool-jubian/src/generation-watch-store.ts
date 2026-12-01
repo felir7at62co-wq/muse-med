@@ -82,6 +82,7 @@ const indexedRunSchema = z.object({
   packs: z.array(z.object({ key: runId, previewPath: z.string().refine(isAbsolute) }).strict()).min(1),
   binding: generationSessionBindingSchema.optional(),
   startedKeys: z.array(runId),
+  paidProjects: z.record(runId, positiveId).optional(),
   dispatchOnly: z.literal(true).optional(),
   noSend: z.boolean(),
   dispatchFinished: z.boolean(),
@@ -238,15 +239,16 @@ export class GenerationWatchStore {
    * @param sessionId - Registered worker submitting in its verified parent workspace.
    * @param pack - Frozen preview and original idempotency key.
    * @param signal - Submission lifetime.
+   * @param scriptId - Billing project from the reserved native intent.
    */
   async fenceDelegatedSend(sessionId: SessionId, pack: Pick<GenerationWatchPack, 'key' | 'previewPath'>,
-    signal: AbortSignal): Promise<void> {
+    signal: AbortSignal, scriptId?: number): Promise<void> {
     const id = createHash('sha256').update(JSON.stringify(['delegated', sessionId, pack.key])).digest('hex')
     const now = Date.now()
     const claimed = await this.claimAndCreate({ id, sessionId, createdAt: now, deadlineAt: now, packs: [pack],
       dispatchOnly: true }, signal)
     if (!claimed) throw new GenerationWatchOwnershipConflict()
-    await this.markDispatchStarted(id, pack.key)
+    await this.markDispatchStarted(id, pack.key, scriptId)
   }
 
   /**
@@ -265,6 +267,36 @@ export class GenerationWatchStore {
         return owner !== undefined && !(index.runs[owner.runId] as OwnershipIndex['runs'][string]).noSend
       }))
     }, { signal })
+  }
+
+  /**
+   * Find sends charged to this project that have lost both their primary and retained reservation.
+   * @param scriptId - Exact provider project whose budget a fresh operation would consume.
+   * @param records - Current budget ledger, including its retained video reservations.
+   * @param legacyProject - Verify the frozen preview when an older checkpoint omitted its billing project.
+   * @returns Original unpriced keys. Independent billing projects keep their own availability.
+   */
+  async unpricedVideoKeys(scriptId: number, records: readonly { idempotency_key: string }[],
+    legacyProject: (key: string, previewPath: string) => Promise<number | undefined>): Promise<string[]> {
+    // The atomic index, not each per-run checkpoint, owns startedKeys. A budget check
+    // reads one snapshot; it need not reopen every past episode's files on every charge.
+    let index: OwnershipIndex
+    try { index = ownershipV2Schema.parse(JSON.parse(await readFile(join(this.root, 'ownership.v2.json'), 'utf8'))) }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    }
+    this.validateIndex(index)
+    const known = new Set(records.map(record => record.idempotency_key))
+    const keys: string[] = []
+    for (const [key, owner] of Object.entries(index.keys)) {
+      const entry = index.runs[owner.runId] as OwnershipIndex['runs'][string]
+      if (known.has(key) || !entry.startedKeys.includes(key)) continue
+      const saved = entry.paidProjects?.[key], project = saved ?? await legacyProject(key, owner.previewPath)
+      if (saved === undefined && project !== undefined) await this.markDispatchStarted(owner.runId, key, project)
+      if (project === scriptId) keys.push(key)
+    }
+    return keys
   }
 
   private async readIndex(): Promise<OwnershipIndex> {
@@ -395,13 +427,19 @@ export class GenerationWatchStore {
    * Record a transport fence before one enrolled key can issue its paid request.
    * @param id - Active run whose normal submission owns the key.
    * @param key - Exact enrolled key about to be sent.
+   * @param scriptId - Billing project captured from the reservation before transport.
    */
-  async markDispatchStarted(id: string, key: string): Promise<void> {
+  async markDispatchStarted(id: string, key: string, scriptId?: number): Promise<void> {
     await this.updateDispatch(id, (entry) => {
       if (entry.noSend || entry.successor !== undefined || !entry.packs.some(pack => pack.key === key)) {
         throw new GenerationWatchOwnershipConflict()
       }
       if (!entry.startedKeys.includes(key)) entry.startedKeys.push(key)
+      if (scriptId !== undefined) {
+        const projects = entry.paidProjects ??= {}
+        if (projects[key] !== undefined && projects[key] !== scriptId) throw new GenerationWatchOwnershipConflict()
+        projects[key] = scriptId
+      }
     })
   }
 

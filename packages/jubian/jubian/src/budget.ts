@@ -261,6 +261,7 @@ export async function checkBudget(input: {
   }
   const limitCents = centsOf(entry.limit) as number
   const summary = summarise(records, scriptId)
+  if (input.ledger.unpricedVideoKeys) summary.unquoted.push(...await input.ledger.unpricedVideoKeys(scriptId, records))
   const base = { limitCents, settledCents: summary.settled, reservedCents: summary.reserved }
   if (summary.unattributed.length > 0) {
     return { status: 'refused', ...base,

@@ -729,8 +729,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   ctx.on('webserver/index-inject', (table) => {
     table.push({ kind: 'global', name: EPISODE_UI_CONFIG_GLOBAL, value: episodeUi })
   })
+  const watchStore = new GenerationWatchStore(config.generationWatchRoot ?? join(home, 'jubian', 'generation-watches'))
   const ledger = new JubianLedger({ root: config.ledgerRoot ?? join(home, 'jubian', 'ledger'),
-    defaultLimitCents: () => seriesBudgetLimit(ctx) })
+    defaultLimitCents: () => seriesBudgetLimit(ctx),
+    unpricedVideoKeys: (scriptId, records) => watchStore.unpricedVideoKeys(scriptId, records, async (key, previewPath) => {
+      try {
+        const [item] = await readVideoBatchPreviews([{ preview_path: previewPath, idempotency_key: key }], 1)
+        return (item as NonNullable<typeof item>).preview.scriptId
+      } catch { return undefined }
+    }) })
   const qaCharacterReferenceStore = await openCharacterReferenceQaAuthorizationStore({
     ...(config.characterReferenceQaAuthorizationDataRoot === undefined
       ? {} : { dataRoot: config.characterReferenceQaAuthorizationDataRoot }),
@@ -822,7 +829,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     intervalMs: watchConfig.watchPollIntervalMs })
   if (recovery.settings) await ctx.plugin(JubianEpisodeDelivery, episodeDelivery).await()
   let generationWatch: GenerationWatchRuntime | undefined
-  const watchStore = new GenerationWatchStore(config.generationWatchRoot ?? join(home, 'jubian', 'generation-watches'))
   if (config.generationWatch !== undefined && typeof config.generationWatch !== 'boolean') {
     throw new TypeError('generationWatch must be a boolean')
   }
@@ -1449,6 +1455,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             const originalBatch = need(input.video_previews, 'video_previews')
             await readVideoBatchPreviews(originalBatch, videoBatch.maxItems)
             const held = packs.filter(pack => fences.has(pack.key) || !missing.has(pack.key))
+            if (held.length < packs.length && packs.some((pack, index) => fences.has(pack.key) && !records[index])) {
+              return replayPacks('原键的收费预留金额暂时无法核实；同批独立分包已完成免费预览核对，待恢复该笔预留后再核算剩余额度。', fences)
+            }
             const previous = await replayPacks(reason, fences, held)
             if (held.length === packs.length) return previous
             const fresh = originalBatch.filter(item => missing.has(item.idempotency_key) && !fences.has(item.idempotency_key))
@@ -1497,7 +1506,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
                 }
                 authority.lease.assertCurrent()
                 dispatchSignal.throwIfAborted()
-                await watchStore.fenceDelegatedSend(agent.id, pack, dispatchSignal)
+                const reserved = await ledger.find(key)
+                await watchStore.fenceDelegatedSend(agent.id, pack, dispatchSignal, reserved?.script_id ?? undefined)
                 authority.lease.assertCurrent()
                 dispatchSignal.throwIfAborted()
               })

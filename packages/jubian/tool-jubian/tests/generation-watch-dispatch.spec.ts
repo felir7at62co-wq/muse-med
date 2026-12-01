@@ -42,8 +42,18 @@ import { bodyHash } from '../src/write.ts'
 
 const selection = { provider: 'mock', model: 'mock' }
 
-async function host(options: { recorded?: boolean; missingSelection?: boolean; reasoningEffort?: ReasoningEffortId } = {}) {
+async function host(options: {
+  recorded?: boolean
+  missingSelection?: boolean
+  reasoningEffort?: ReasoningEffortId
+  projectId?: number
+  sharedWatch?: string
+  sharedLedger?: string
+} = {}) {
   const root = await mkdtemp(join(tmpdir(), 'muse-watch-dispatch-'))
+  const scriptId = options.projectId ?? 2708
+  const ledgerRoot = options.sharedLedger ?? join(root, 'ledger')
+  const watchRoot = options.sharedWatch ?? join(root, 'jubian', 'generation-watches')
   const resources: { ctx?: Context; restoreTransport?: () => void } = {}
   onTestFinished(async () => {
     try { await resources.ctx?.fiber.dispose() }
@@ -54,7 +64,7 @@ async function host(options: { recorded?: boolean; missingSelection?: boolean; r
   const model = { platformId: 'YU_DIAN', modelId: 'doubao-seedance-2-0-260128', standardId: 11, genType: 3,
     modelGenerationTypeId: 7, videoStandardId: 91, duration: 8, ratio: '9:16', resolution: '720p', genNum: 1,
     materialList: [], backupModelList: [], prompt: '@[Lead](lead) waits quietly in the courtyard without dialogue.' }
-  const board = { id: 1, scriptId: 2708, episodeId: 9, isGenerate: 0, storyboardName: 'EP09-P1',
+  const board = { id: 1, scriptId, episodeId: 9, isGenerate: 0, storyboardName: 'EP09-P1',
     modelConfig: JSON.stringify(model), storyboardMaterialList: [{ assetId: 'asset-lead', materialAssetId: 81285,
       fileName: 'Lead', materialKey: 'lead', materialType: 'image', materialUrl: imageUrl, sortOrder: 1 }] }
   const requests: { method: string; path: string }[] = []
@@ -71,15 +81,15 @@ async function host(options: { recorded?: boolean; missingSelection?: boolean; r
     else if (path === '/model/charge/getSelectList') data = [{ id: 11, standardId: 11,
       modelId: model.modelId, platformId: model.platformId, genTypes: [{ id: 7, type: 3 }],
       videoStandards: [{ id: 91, ratio: '9:16', resolution: '720p', genNum: 1 }] }]
-    else if (path === '/aigc/asset/81285') data = { id: 81285, scriptId: 2708, assetUrl: imageUrl, name: 'Lead' }
-    else if (path === '/aigc/material/list') data = { total: 1, rows: [{ id: 1, scriptId: 2708,
+    else if (path === '/aigc/asset/81285') data = { id: 81285, scriptId, assetUrl: imageUrl, name: 'Lead' }
+    else if (path === '/aigc/material/list') data = { total: 1, rows: [{ id: 1, scriptId,
       assetId: 81285, hsAssetId: 'asset-lead', assetUrl: imageUrl, assetName: 'Lead', hsAssetStatus: 'Active', isUsed: 1 }] }
     else if (path === '/admin/aigc/video/task/list') data = { total: 0, rows: [] }
     else throw new Error(`Unexpected offline route: ${method} ${path}`)
     return Response.json({ code: 200, data })
   })
   resources.restoreTransport = () => { transport.mockRestore() }
-  await writeFile(join(root, 'project_config.json'), JSON.stringify({ jubian_script_id: 2708 }))
+  await writeFile(join(root, 'project_config.json'), JSON.stringify({ jubian_script_id: scriptId }))
   const configured = await configurationFixture({ hmr: false, rows: [
     { id: 'prompt', name: 'cordis:prompt' }, { id: 'tools', name: 'cordis:tools' },
     { id: 'native', name: 'cordis:native-executor' },
@@ -90,7 +100,7 @@ async function host(options: { recorded?: boolean; missingSelection?: boolean; r
     { id: 'loop', name: 'cordis:loop', config: { agents: [] } },
     { id: 'controller', name: 'cordis:controller' },
     { id: 'jubian', name: 'cordis:jubian', config: { baseUrl: 'https://watch-dispatch.invalid', workspaceSecrets: false,
-      ledgerRoot: join(root, 'ledger'), generationWatch: true, watchPollIntervalMs: 60_000, watchTimeoutMs: 60_000,
+      ledgerRoot, generationWatchRoot: watchRoot, generationWatch: true, watchPollIntervalMs: 60_000, watchTimeoutMs: 60_000,
       videoBatchMaxItems: 2, sessionVideoSelection: options.missingSelection === true } },
   ], builtins: { prompt: SystemPrompt, tools: Tools, 'native-executor': NativeExecutor, credentials: MemoryCredentials, llm: Llm, sessions: SessionStore,
     projections: SessionProjections, agents: AgentRegistry, loop: AgentLoop, persistence: JsonlSessionPersistence,
@@ -118,8 +128,8 @@ async function host(options: { recorded?: boolean; missingSelection?: boolean; r
   await workspace.attachSession(agent.id)
   const invoke = (args: Record<string, unknown>, owned = true) => executeToolFixture(current, { callId: ToolCallId(`dispatch-${requests.length}`),
     name: 'jubian_storyboard', arguments: args, signal: new AbortController().signal, ...(owned ? { agent } : {}) })
-  const ledger = new JubianLedger({ root: join(root, 'ledger') })
-  const store = new GenerationWatchStore(join(root, 'jubian', 'generation-watches'))
+  const ledger = new JubianLedger({ root: ledgerRoot })
+  const store = new GenerationWatchStore(watchRoot)
   const coordinator = { mode: { unattended: true } }
   if (options.missingSelection) {
     current.provide('sessionCoordinator', coordinator)
@@ -133,12 +143,12 @@ async function host(options: { recorded?: boolean; missingSelection?: boolean; r
   const plan = prepared.value as { preview_path: string; idempotencyKey: string }
   const frozen = JSON.parse(await readFile(plan.preview_path, 'utf8')) as { payload: Record<string, unknown> }
   if (options.recorded !== false) {
-    await ledger.begin({ idempotencyKey: plan.idempotencyKey, scriptId: 2708, method: 'storyboard_native_submit', requestSha256: bodyHash(frozen.payload) })
+    await ledger.begin({ idempotencyKey: plan.idempotencyKey, scriptId, method: 'storyboard_native_submit', requestSha256: bodyHash(frozen.payload) })
     await ledger.settle(plan.idempotencyKey, { outcome: 'unknown', httpStatus: null, applicationCode: null, responseSha256: null })
   } else {
     await mkdir(ledger.root, { recursive: true })
     await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
-      projects: { 2708: { limit: '10', unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
+      projects: { [scriptId]: { limit: '10', unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
   }
   return { ctx: current, root, requests, agent, store, ledger, plan, invoke, workspace, directoryFiber, board, model, coordinator }
 }
@@ -298,16 +308,56 @@ it('keeps a legacy send with no primary or retained reservation on read-only pro
   f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
   const item = { method: 'submit_video', idempotency_key: f.plan.idempotencyKey, preview_path: f.plan.preview_path }
   await f.invoke(item)
+  const copies = new Map<string, string>()
   for (const file of await f.ledger.files()) {
+    const retained = join(f.ledger.root, 'video-reservations', basename(file))
+    copies.set(retained, await readFile(retained, 'utf8'))
     await rm(file)
-    await rm(join(f.ledger.root, 'video-reservations', basename(file)))
+    await rm(retained)
   }
+  const watchIndex = join(f.root, 'jubian', 'generation-watches', 'ownership.v2.json')
+  const legacy = JSON.parse(await readFile(watchIndex, 'utf8')) as { runs: Record<string, { paidProjects?: Record<string, number> }> }
+  const [oldRun] = Object.values(legacy.runs)
+  expect(oldRun?.paidProjects).toMatchObject({ [f.plan.idempotencyKey]: 2708 })
+  if (!oldRun) throw new Error('Missing paid send checkpoint')
+  delete oldRun.paidProjects
+  await writeFile(watchIndex, JSON.stringify(legacy))
+  // Another historical checkpoint lacks both its project ID and readable original preview.
+  // It cannot be charged against either identified project in this test.
+  await f.store.fenceDelegatedSend(SessionId('unattributed-archive'), { key: 'f'.repeat(64),
+    previewPath: join(f.root, 'unavailable-archive', 'preview.json') }, new AbortController().signal)
+  const second = await f.invoke({ method: 'prepare_video', project_dir: f.root, storyboard_id: 2 })
+  const next = second.value as { preview_path: string; idempotencyKey: string }
+  const separate = { method: 'submit_video', preview_path: next.preview_path, idempotency_key: next.idempotencyKey }
+  const unfunded = await f.invoke(separate)
+  expect(unfunded.isError).toBe(true)
+  expect(JSON.stringify(unfunded.content)).toContain('花费未知')
+  expect(await readFile(watchIndex, 'utf8')).toContain(`"${f.plan.idempotencyKey}":2708`)
   const count = f.requests.length
   const held = await f.invoke(item)
   expect(held.value).toMatchObject({ put_sent: false, status: 'reconcile_required', candidates: [], idempotency_key: f.plan.idempotencyKey })
   expect(f.requests.slice(count).some(request => request.path === '/admin/aigc/video/task/list')).toBe(true)
+  const mixed = await f.invoke({ method: 'submit_video_batch', video_previews: [
+    { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey },
+    { preview_path: next.preview_path, idempotency_key: next.idempotencyKey },
+  ] })
+  expect(mixed.value).toMatchObject({ total: 2, results: [
+    { idempotency_key: f.plan.idempotencyKey, status: 'reconcile_required', put_sent: false },
+    { idempotency_key: next.idempotencyKey, paid_request_pending: true, put_sent: false },
+  ] })
+  expect(JSON.stringify(mixed.value)).toContain('待恢复该笔预留')
   expect(f.requests.filter(request => request.method === 'PUT')).toHaveLength(1)
   expect(await f.ledger.records()).toEqual([])
+  for (const [file, content] of copies) await writeFile(file, content)
+  const restored = await f.invoke(separate)
+  expect(restored.isError, JSON.stringify(restored.content)).toBe(false)
+  expect(f.requests.filter(request => request.method === 'PUT')).toHaveLength(2)
+  for (const file of copies.keys()) await rm(file)
+  const other = await host({ recorded: false, projectId: 2709, sharedLedger: f.ledger.root,
+    sharedWatch: join(f.root, 'jubian', 'generation-watches') })
+  const independent = await other.invoke({ method: 'submit_video', preview_path: other.plan.preview_path, idempotency_key: other.plan.idempotencyKey })
+  expect(independent.isError, JSON.stringify(independent.content)).toBe(false)
+  expect(other.requests.filter(request => request.method === 'PUT')).toHaveLength(1)
 })
 
 it('holds only the new package when the recovered reservation consumes the budget', async () => {
@@ -526,6 +576,8 @@ it('keeps the repeated-dispatch fence when its paid ledger disappears after enro
       if (name.endsWith('.ndjson')) {
         await rm(join(f.ledger.root, name))
         await rm(join(f.ledger.root, 'video-reservations', name))
+        // A legacy v1-only watch cannot show the later per-project send metadata.
+        await rm(join(f.root, 'jubian', 'generation-watches', 'ownership.v2.json'))
       }
     }
     return result

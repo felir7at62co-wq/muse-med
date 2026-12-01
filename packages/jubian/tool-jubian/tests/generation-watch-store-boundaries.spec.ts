@@ -124,6 +124,24 @@ it('fences invalid and repeated dispatches and preserves original inputs on repl
   expect(disk.runs[f.run.id]!.startedKeys).toEqual([f.pack.key])
 })
 
+it('keeps historical sends attributable only to their verified billing project', async () => {
+  const f = await fixture()
+  expect(await f.store.unpricedVideoKeys(12, [], vi.fn())).toEqual([])
+  await f.store.claimAndCreate(f.run)
+  await f.store.markDispatchStarted(f.run.id, f.pack.key)
+  const legacy = vi.fn<(key: string, path: string) => Promise<number | undefined>>()
+    .mockResolvedValueOnce(undefined).mockResolvedValueOnce(12)
+  expect(await f.store.unpricedVideoKeys(13, [], legacy)).toEqual([])
+  expect(await f.store.unpricedVideoKeys(12, [], legacy)).toEqual([f.pack.key])
+  expect(await f.store.unpricedVideoKeys(12, [{ idempotency_key: f.pack.key }], legacy)).toEqual([])
+  expect(await f.store.unpricedVideoKeys(13, [], legacy)).toEqual([])
+  expect(legacy).toHaveBeenCalledTimes(2)
+  await f.store.markDispatchStarted(f.run.id, f.pack.key, 12)
+  await expect(f.store.markDispatchStarted(f.run.id, f.pack.key, 13)).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+  await writeFile(join(f.root, 'ownership.v2.json'), '{broken')
+  await expect(f.store.unpricedVideoKeys(12, [], legacy)).rejects.toBeInstanceOf(SyntaxError)
+})
+
 it('rejects paid dispatch and updates of a retired no-send invocation', async () => {
   const f = await fixture()
   await f.store.claimAndCreate(f.run)

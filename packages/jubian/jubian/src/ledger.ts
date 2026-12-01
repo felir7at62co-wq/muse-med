@@ -147,6 +147,8 @@ export interface JubianLedgerOptions {
   root: string
   /** Per-project CNY cap from the local app's current automatic series setting; absent keeps manual authorization. */
   defaultLimitCents?: () => number | undefined
+  /** Host-owned send evidence whose amount is missing from both payment journals. */
+  unpricedVideoKeys?: (scriptId: number, records: readonly JubianLedgerRecord[]) => Promise<string[]>
 }
 
 /** One folded record and the recovery events that affect future transitions. */
@@ -272,10 +274,13 @@ export class JubianLedger {
   readonly root: string
   /** Read at each paid claim, so a Settings edit affects the next request. */
   readonly defaultLimitCents: (() => number | undefined) | undefined
+  /** Look up unpriced sends in this project's independent Host checkpoints before a new charge. */
+  readonly unpricedVideoKeys: JubianLedgerOptions['unpricedVideoKeys']
 
   constructor(options: JubianLedgerOptions) {
     this.root = resolve(options.root)
     this.defaultLimitCents = options.defaultLimitCents
+    this.unpricedVideoKeys = options.unpricedVideoKeys
   }
 
   private fileFor(now: Date): string {

@@ -1997,7 +1997,7 @@ export interface TransientErrorResumeConfig {
 ## `@deepseek-ai/dsh-guard-drama`
 
 - `inject`: `tools`
-- `source`: [`packages/guard/drama-gate/src/index.ts:47`](../packages/guard/drama-gate/src/index.ts)
+- `source`: [`packages/guard/drama-gate/src/index.ts:50`](../packages/guard/drama-gate/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config, validated by the same-named schemastery schema plus the load-time checks in `apply`. */
@@ -5137,7 +5137,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-drama-assets`
 
 - `inject`: `tools` · `credentials`
-- `source`: [`packages/drama/tool-drama-assets/src/index.ts:52`](../packages/drama/tool-drama-assets/src/index.ts)
+- `source`: [`packages/drama/tool-drama-assets/src/index.ts:53`](../packages/drama/tool-drama-assets/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -5217,7 +5217,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-episode-render`
 
 - `inject`: `tools`
-- `source`: [`packages/drama/tool-episode-render/src/index.ts:100`](../packages/drama/tool-episode-render/src/index.ts)
+- `source`: [`packages/drama/tool-episode-render/src/index.ts:121`](../packages/drama/tool-episode-render/src/index.ts)
 
 ```ts config-catalog
 /**
