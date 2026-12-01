@@ -141,3 +141,20 @@ test('logout and session expiry close live websockets',async()=>{
  const second=await connect();await new Promise(r=>second.socket.once('close',r));assert.equal((await fetch(base+'/',{headers:{cookie:second.cookie},redirect:'manual'})).status,303);
  }finally{for(const s of sockets)s.destroy();for(const s of [server,upstream].filter(Boolean)){s.closeAllConnections();await new Promise(r=>s.close(r));}await rm(dir,{recursive:true,force:true});}
 });
+
+test('MUSE_SELF_REGISTRATION=closed refuses /register while existing accounts still sign in with their password',async t=>{
+ const origin='https://muse.test';
+ const {createAccountServer}=await import('./gateway.mjs'),{resolveSelfRegistration}=await import('./auth-policy.mjs');
+ assert.equal(resolveSelfRegistration(undefined),true);assert.equal(resolveSelfRegistration('open'),true);assert.equal(resolveSelfRegistration('closed'),false);
+ assert.throws(()=>resolveSelfRegistration('false'),/MUSE_SELF_REGISTRATION/);
+ const dir=await mkdtemp(join(tmpdir(),'muse-no-register-'));const store=await openStore(join(dir,'accounts.json'));await store.create('alice','password');
+ const server=createAccountServer({store,runtime:{ensure:()=>{throw Error('No workspace backend needed');}},publicOrigin:origin,selfRegistration:false});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ t.after(async()=>{server.closeAllConnections();await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});});
+ const base='http://127.0.0.1:'+server.address().port,req=(path,init={})=>fetch(base+path,{redirect:'manual',...init});
+ assert.equal((await req('/register')).status,403);
+ const refused=await req('/register',{method:'POST',headers:{origin},body:'username=newuser&password=pw'});
+ assert.equal(refused.status,403);assert.equal(refused.headers.get('set-cookie'),null);assert.equal(store.list().length,1);
+ const signedIn=await req('/login',{method:'POST',headers:{origin},body:'username=alice&password=password'});
+ assert.equal(signedIn.status,303);assert.match(signedIn.headers.get('set-cookie')??'',/=/);
+});

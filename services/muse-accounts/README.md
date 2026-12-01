@@ -35,6 +35,8 @@ Usage records live in the private directory `MUSE_USAGE_ROOT`, by default `usage
 
 This directory and `../../integrations/localminidrama` started from the source of the production gateway release `20261123-r35-jubian-models`, with LF line endings. `bot-cloud-ledger.js` is the Bot cloud ledger that production loads from its shared `third_party` tree, and `bot-coordination.mjs` imports it from this directory. The account organization coordinator, Feishu-only policy, workbench, account data, usage ledger, company CLI, production fees and native Jubian admission here are the production implementations. Build later gateway releases from this source with the release drivers in `deploy/gateway`.
 
+Self-registration: `MUSE_SELF_REGISTRATION=closed` makes the `/register` page and form answer 403, so nobody can create a password account on their own (production since 2026-12-01). Feishu login, which creates an account on a member's first sign-in, and password login for existing accounts are unchanged. Unset or `open` keeps registration.
+
 Switches that need no secret, configuration file or server change are on by default. The others stay off until an operator configures them; the owner keeps the Flash split and the open catalog off:
 
 | Setting | Absent | Change |
