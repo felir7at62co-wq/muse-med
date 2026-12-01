@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process'
 import { createEvolutionStore } from '../src/store.js'
 import { Config } from '../src/config.js'
 import { mountEvolutionTools } from '../src/tools.js'
-import { parseReview } from '../src/reviewer.js'
+import { REVIEW_SYSTEM, parseReview } from '../src/reviewer.js'
 import { parseFeedback, feedbackIdentity, feedbackFailure, validateFeedbackRecord } from '../src/feedback.js'
 
 const candidate = (overrides = {}) => ({ kind: 'suggestion', title: 'Summarize verification results',
@@ -90,6 +90,11 @@ test('feedback rejects malformed evidence, transcript excerpts, private location
   assert.deepEqual(feedbackFailure({ code: 'private-server-diagnostic' }), { state: 'unknown', code: 'unavailable' })
 })
 
+test('the reviewer is told to write product feedback in Chinese for the inbox owner', () => {
+  assert.match(REVIEW_SYSTEM, /Write title, observed, expected, steps and acceptance in plain Simplified Chinese/)
+  assert.match(REVIEW_SYSTEM, /"title":"简短中文标题"/)
+})
+
 test('exact normalized content identity excludes Session and evidence position but binds the complete sent summary', () => {
   const first = feedbackIdentity(candidate(), 'first-session')
   const second = feedbackIdentity(candidate({ evidenceRefs: [1] }), 'second-session')
@@ -97,7 +102,9 @@ test('exact normalized content identity excludes Session and evidence position b
   assert.equal(first.requestId, second.requestId)
   assert.notEqual(first.request.sessionId, second.request.sessionId)
   assert.equal(first.request.includeDiagnostics, false)
-  assert.match(first.request.text, /not independently reproduced/)
+  assert.match(first.request.text, /^Origin: Muse automatic idle review\n\n状态：仅为候选，未经独立复现。/)
+  assert.match(first.request.text, /\n\n现象：.+\n\n期望：.+\n\n观察到的步骤：\n- .+\n\n验收检查：\n- /)
+  assert.match(feedbackIdentity(candidate({ steps: [] }), 'first-session').request.text, /观察到的步骤：\n- 不清楚；没有核实过复现步骤。/)
   assert.doesNotMatch(first.request.text, /PRIVATE|evidenceRefs|first-session/)
   assert.notEqual(first.hash, feedbackIdentity(candidate({ expected: 'A different observable result.' }), 'first-session').hash)
 })
