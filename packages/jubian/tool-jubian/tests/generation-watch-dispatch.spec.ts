@@ -293,6 +293,20 @@ it.each(['submit_video', 'generate', 'submit_video_batch'])('replays a project-r
   expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(1)
 })
 
+it('keeps the historical batch refusal ahead of resolving project-relative previews', async () => {
+  const f = await host({ recorded: false, sessionVideoSelection: true })
+  vi.stubEnv('MUSE_JUBIAN_HISTORY_READ_ONLY', '1')
+  const requestsBefore = f.requests.length
+  const result = await f.invoke({ method: 'submit_video_batch', video_previews: [{
+    preview_path: relative(f.root, f.plan.preview_path), idempotency_key: f.plan.idempotencyKey,
+  }] }, false)
+  expect(result.isError).toBe(true)
+  expect(result.error?.message).toContain('历史素材只读验证')
+  expect(f.requests).toHaveLength(requestsBefore)
+  expect(await f.store.listAll()).toEqual([])
+  expect(await f.ledger.records()).toEqual([])
+})
+
 it('rejects an unowned, escaped, mismatched or mixed-project relative submit before sending', async () => {
   const f = await host({ recorded: false })
   const item = { preview_path: relative(f.root, f.plan.preview_path), idempotency_key: f.plan.idempotencyKey }
