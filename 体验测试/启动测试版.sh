@@ -33,6 +33,16 @@ for i in {1..40}; do
   if ! pgrep -f "Muse Dev.app" >/dev/null && ! lsof -nP -iTCP:9222 -sTCP:LISTEN >/dev/null 2>&1; then break; fi
   sleep 1
 done
+# 旧实例有时收到退出信号也不退（12-02 遇到过），那就强制关掉；新实例要用同一个端口。
+if pgrep -f "Muse Dev.app/Contents/MacOS/Electron" >/dev/null; then
+  pkill -KILL -f "Muse Dev.app/Contents/MacOS/Electron" 2>/dev/null
+  sleep 3
+fi
+if lsof -nP -iTCP:9222 -sTCP:LISTEN >/dev/null 2>&1; then
+  printf '旧测试版关不掉：端口 9222 还被占着，main %s，%s\n' "$sha" "$(when)" > "$out/测试版.txt"
+  echo "旧的 Muse Dev 关不掉（端口 9222 还被占着），没有开新的。"
+  exit 1
+fi
 
 {
   echo "===== $(when) main $sha"

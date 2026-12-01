@@ -13,6 +13,8 @@ import type { Bot } from '../../connection.ts'
 import type { LearningProposal } from './learning.ts'
 import { initialShimmerOpacity, startShimmerLoop } from './shimmer.ts'
 import { agentEditRows, lineDiff } from '../../../../ds-bot/src/client/learning-card-model.js'
+import { MoneyCard } from '../../muse/MoneyCard.tsx'
+import { MONEY_CARD_TITLE } from '../../muse/money.ts'
 
 type Call = (endpoint: string, payload?: unknown) => Promise<unknown>
 
@@ -62,7 +64,12 @@ export function Dock({ question, questions, sessionId, questionSessionId, viewSe
   const questionEntries = questions ?? (question !== undefined ? [{ sessionId: questionSessionId ?? sessionId, question }] : [])
   const viewEntries = views ?? (view !== undefined ? [{ sessionId: viewSessionId ?? sessionId, view }] : [])
   for (const proposal of learning) cards.push({ key: `learning-${proposal.id}`, title: proposal.kind === 'agents' ? t('AGENTS.md update') : `${t(proposal.action === 'update' ? 'Skill update' : 'New skill')} · ${proposal.name}`, needs: true, order: 0, body: <LearningCard proposal={proposal} call={call} p={p} /> })
-  for (const approval of approvals) cards.push({ key: `approval-${approval.id}`, title: approval.tool ?? t('Approval'), needs: true, order: 0, body: <ApprovalCard approval={approval} call={call} p={p} bare /> })
+  for (const approval of approvals) {
+    cards.push(approval.money === true
+      // Muse: a card that spends money has its own look.
+      ? { key: `approval-${approval.id}`, title: MONEY_CARD_TITLE, needs: true, order: 0, body: <MoneyCard approval={approval} call={call} p={p} /> }
+      : { key: `approval-${approval.id}`, title: approval.tool ?? t('Approval'), needs: true, order: 0, body: <ApprovalCard approval={approval} call={call} p={p} bare /> })
+  }
   for (const entry of questionEntries) {
     const title = entry.question.question ?? t('Question')
     cards.push({

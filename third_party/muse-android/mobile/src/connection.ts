@@ -112,6 +112,8 @@ export interface InboxItem {
   limit?: number
   count?: number
   proposal?: 'skill' | 'agents'
+  /** Muse: an approval that spends money; `text` is its cost line. */
+  money?: true
 }
 
 export interface Approval {
@@ -126,6 +128,8 @@ export interface Approval {
   reason: string
   detail?: { text?: string; code?: string }
   answerable?: boolean
+  /** Muse: the request spends money (approval.requestMoney); only the owner's own Muse answers it. */
+  money?: true
 }
 
 export interface SecretRequest {
