@@ -276,3 +276,15 @@ it.skipIf(!process.env.MUSE_TEST_PRIMARY_RUNTIME)('accepts a directory alias for
     await expect(validateVideoDelivery([output], deliveryConfig, new AbortController().signal)).rejects.toThrow('video_delivery_project')
   } finally { await rm(root, { recursive: true, force: true }) }
 })
+
+it('refuses to export Markdown that carries writing-process leftovers, naming each file and line, before writing anything', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'contaminated-docx-'))
+  try {
+    const clean = join(root, '第1集.md'), dirty = join(root, '第2集.md'), output = join(root, 'final', '剧本.docx')
+    await writeFile(clean, '第1集\n1-1 门口 日 外\n人物：甲\n▲甲来到门口。\n')
+    await writeFile(dirty, '第2集\n2-1 客厅 日 内\n人物：甲\n▲甲坐下。\nEOF\npython\n')
+    await expect(exportScreenplayDocx({ inputs: [clean, dirty], output }, deliveryConfig))
+      .rejects.toThrow(/script_contamination: 没有导出。.*第2集\.md 里有写稿过程留下的非剧本内容，共 2 行：第5–6行/u)
+    await expect(readFile(output)).rejects.toThrow()
+  } finally { await rm(root, { recursive: true, force: true }) }
+})

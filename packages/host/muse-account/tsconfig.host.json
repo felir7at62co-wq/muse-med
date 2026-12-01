@@ -64,7 +64,8 @@
     "src/console.ts",
     "src/console-tools.ts",
     "src/script-fetch.ts",
-    "src/script-hand-in.ts"
+    "src/script-hand-in.ts",
+    "src/script-contamination.ts"
   ],
   "references": [
     {

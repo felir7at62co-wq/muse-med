@@ -36,6 +36,10 @@
       "types": "./lib/types/desktop-bridge.d.ts",
       "default": "./lib/types/desktop-bridge.js"
     },
+    "./script-contamination": {
+      "types": "./lib/types/script-contamination.d.ts",
+      "default": "./lib/types/script-contamination.js"
+    },
     "./locale/*.json": "./locale/*.json"
   },
   "files": [
