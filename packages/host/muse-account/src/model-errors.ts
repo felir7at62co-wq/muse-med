@@ -2,13 +2,24 @@
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { LlmFailure, StreamChunk } from '@deepseek-ai/dsh-llm'
 
+/** 剧变's content check refused the request; `part` names what it refused, such as 「（第 2 张图）」. */
+function contentRefused(part: string): string {
+  return `剧变内容审核拒收${part}；原样重发不会过：去掉或换掉最近读进来的图、改写敏感描写，或换模型`
+}
+
+/** The request size was refused; `what` says by whom and how large, such as 「请求超过 24 MB 上限」. */
+function tooLarge(what: string): string {
+  return `${what}；原样重发不会过：去掉或压缩最近读进来的图和文件，或先压缩上下文再试`
+}
+
 const messages = {
   AUTH: 'Upstream authentication failed. Please contact the Muse administrator.',
   QUOTA: 'Upstream quota exhausted. Please contact the Muse administrator.',
   RATE_LIMIT: 'Upstream rate limit exceeded. Please retry later.',
   CONTEXT_WINDOW_EXCEEDED: 'Upstream context window exceeded. Please reduce the request context.',
   INVALID_REQUEST: 'Upstream rejected the model request. Please check the model parameters.',
-  CONTENT_FILTER: 'Upstream content safety refused this request. Repeating the same request will not resolve the refusal.',
+  CONTENT_FILTER: contentRefused(''),
+  REQUEST_TOO_LARGE: tooLarge('请求太大，被拒收'),
   SERVER: 'Upstream model service failed. Please retry later.',
   TIMEOUT: 'Upstream model request timed out. Please retry later.',
   TRANSPORT: 'Upstream model connection interrupted. Please retry later.',
@@ -74,8 +85,63 @@ function fixedMessage(failure: LlmFailure, code: FixedCode): string {
     : `Could not connect to the Muse model server (${connection}). Check this computer's network or proxy, then retry.`
 }
 
+/** A model id or route as the gateway writes it in its own refusal: plain characters only, never free text. */
+const MODEL_ID = '[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}'
+/**
+ * The account gateway's own two refusals for a model its route cannot serve (`upstream_unavailable`): the company's
+ * balance there ran out, or the supplier has no channel for it. Each names the model and a model to use instead.
+ */
+const GATEWAY_UNAVAILABLE = [
+  { pattern: new RegExp(`^(?:503 )?公司在剧变的 (${MODEL_ID}) 额度用完了，请换 (${MODEL_ID}) 再试$`, 'u'),
+    words: (model: string, instead: string) => `公司在剧变的 ${model} 额度用完了，请换 ${instead} 再试` },
+  { pattern: new RegExp(`^(?:503 )?剧变暂时没有 (${MODEL_ID}) 的通道，请换 (${MODEL_ID}) 再试$`, 'u'),
+    words: (model: string, instead: string) => `剧变暂时没有 ${model} 的通道，请换 ${instead} 再试` },
+] as const
+
+/**
+ * The gateway's named refusal for an unavailable model, rebuilt from its two ids only; any other text gives undefined.
+ * @param failure - The failure as the adapter reported it.
+ * @returns Words naming the model and the model to use instead, or undefined.
+ */
+function unavailableModel(failure: LlmFailure): string | undefined {
+  if (failure.status !== 503) return undefined
+  for (const known of GATEWAY_UNAVAILABLE) {
+    const found = known.pattern.exec(failure.message.trim())
+    if (found?.[1] !== undefined && found[2] !== undefined) return known.words(found[1], found[2])
+  }
+  return undefined
+}
+
+/** Adapter-built refusal endings (`providerRefusal` in `@deepseek-ai/dsh-llm`); they hold no supplier text. */
+const REFUSED_IMAGE = / \(image (\d{1,4})\)$/u
+const REFUSED_TEXT = / \(text\)$/u
+const SIZE_STATED = / \((limit|request) (\d{1,15}) bytes\)$/u
+
+function megabytes(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${Math.round(bytes / 1024 / 1024 * 10) / 10} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`
+}
+
+/**
+ * Which part the content check refused, or the size limit the gateway stated, from the adapter's fixed ending.
+ * @param failure - The failure as the adapter reported it.
+ * @param code - Its fixed code.
+ * @returns The fixed words with that part or limit, or undefined when the ending names neither.
+ */
+function refusalWords(failure: LlmFailure, code: FixedCode): string | undefined {
+  if (code === 'CONTENT_FILTER') {
+    const image = REFUSED_IMAGE.exec(failure.message)?.[1]
+    if (image !== undefined) return contentRefused(`（第 ${Number(image)} 张图）`)
+    return REFUSED_TEXT.test(failure.message) ? contentRefused('（文字）') : undefined
+  }
+  const stated = code === 'REQUEST_TOO_LARGE' ? SIZE_STATED.exec(failure.message) : null
+  if (stated?.[2] === undefined) return undefined
+  const size = megabytes(Number(stated[2]))
+  return tooLarge(stated[1] === 'limit' ? `请求超过 ${size} 上限，模型网关拒收` : `请求 ${size}，超过了供应商的请求大小上限`)
+}
+
 function safeFailure(failure: LlmFailure, code: FixedCode): LlmFailure {
-  return { code, message: fixedMessage(failure, code),
+  const named = code === 'SERVER' ? unavailableModel(failure) : refusalWords(failure, code)
+  return { code, message: named ?? fixedMessage(failure, code),
     ...(failure.status === undefined ? {} : { status: failure.status }),
     ...(failure.providerRetryAfterMs === undefined ? {} : { providerRetryAfterMs: failure.providerRetryAfterMs }),
     ...(code === 'IMAGE_OFFLOAD_REQUIRED' && failure.offloadImages !== undefined ? { offloadImages: failure.offloadImages } : {}),

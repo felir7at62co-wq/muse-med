@@ -43,6 +43,7 @@ import {
   LlmAdapter,
   LlmError,
   ProviderRequestId,
+  providerRefusal,
   ReasoningEffortId,
 } from '@deepseek-ai/dsh-llm'
 import type {
@@ -56,6 +57,7 @@ import type {
   LlmProviderInfo,
   LlmResolvedModelInfo,
   PreparedAdapterCall,
+  ProviderRefusal,
   ReasoningEffortId as ReasoningEffortIdType,
   ResolvedRetryPolicy,
   StreamChunk,
@@ -364,6 +366,35 @@ export function connectionFailureCode(error: unknown): string | undefined {
   return undefined
 }
 
+/** Error bodies longer than this are not read for a refusal; the status still classifies them. */
+const REFUSAL_BODY_BYTES = 64 * 1024
+
+/**
+ * Read a content-check or request-size refusal from a copy of an error response, leaving the
+ * original body for the SDK. Bodies over {@link REFUSAL_BODY_BYTES} or not JSON name none.
+ */
+async function providerRefusalOf(response: Response): Promise<ProviderRefusal | undefined> {
+  if (response.ok) return undefined
+  let raw: unknown
+  const reader = response.clone().body?.getReader()
+  try {
+    const decoder = new TextDecoder()
+    let text = ''
+    let size = 0
+    for (let read = await reader?.read(); read !== undefined && !read.done; read = await reader?.read()) {
+      size += read.value.byteLength
+      if (size > REFUSAL_BODY_BYTES) break
+      text += decoder.decode(read.value, { stream: true })
+    }
+    if (size <= REFUSAL_BODY_BYTES) raw = JSON.parse(text + decoder.decode())
+  } catch (_unreadable) {
+    // An unreadable or non-JSON body names no refusal; the status still classifies the failure.
+  } finally {
+    await reader?.cancel().catch(() => undefined)
+  }
+  return providerRefusal(raw, response.status)
+}
+
 /** Select the structured response facts allowed to outlive the SDK request. */
 function providerResponseFacts(response: Response): ProviderResponseFacts {
   const retryAfter = providerRetryAfterMs(response.headers)
@@ -637,7 +668,8 @@ export class PiAiAdapter extends LlmAdapter {
         if (transportCode !== undefined) responseFacts = { transportCode }
         throw error
       }
-      responseFacts = providerResponseFacts(response)
+      const refusal = await providerRefusalOf(response)
+      responseFacts = { ...providerResponseFacts(response), ...refusal === undefined ? {} : { refusal } }
       return model.api === 'openai-completions' ? completeCompletionsResponse(response) : response
     }
 

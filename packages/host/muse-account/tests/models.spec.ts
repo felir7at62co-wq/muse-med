@@ -157,6 +157,24 @@ it('shows the account role line beside a model, never sends it to the route, and
   expect((await ctx.llm.listModels('muse-cloud-studio'))[0]).not.toHaveProperty('description')
 })
 
+it('offers no new choice of a model the gateway marks unavailable, keeps it callable, and offers it again once cleared', async () => {
+  const gateway = await mockServer([{ events: textEvents }])
+  await login('alice', gateway.url)
+  let marked = true
+  models = new MuseModels(ctx, { baseUrl: gateway.url, sessionFile: sessionFile(), requestTimeoutMs: 1000,
+    fetcher: async () => Response.json({ providers: catalog.providers.map(provider => ({ ...provider,
+      models: provider.models.map(model => (marked ? { ...model, description: '暂不可用：剧变没有该模型通道',
+        unavailable: { reason: 'no_channel', since: '2026-11-30T15:00:00.000Z', until: '2026-11-30T16:00:00.000Z' } } : model)) })) }) })
+  await models.refresh()
+  expect(await ctx.llm.listModels('muse-cloud-studio')).toMatchObject([{ id: 'writer', selectable: false, description: '暂不可用：剧变没有该模型通道' }])
+  // A Session already on it still reaches the route; the mark is never sent there.
+  expect((await assemble(ctx, { provider: 'muse-cloud-studio', model: 'writer', messages: [] })).finish).toEqual({ kind: 'stop' })
+  expect(JSON.stringify(gateway.requests)).not.toContain('no_channel')
+  marked = false
+  await models.refresh()
+  expect((await ctx.llm.listModels('muse-cloud-studio'))[0]).not.toHaveProperty('selectable')
+})
+
 it('adds Muse models beside a personal adapter and removes only Muse on logout', async () => {
   models = new MuseModels(ctx, { baseUrl, sessionFile: sessionFile(), requestTimeoutMs: 1000,
     fetcher: async () => Response.json(catalog) })

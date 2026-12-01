@@ -28,7 +28,7 @@ it.each(['max-tokens', 'tool-calls'] as const)('preserves %s recovery and contin
 })
 
 it.each(['CONTEXT_WINDOW_EXCEEDED', 'EMPTY_RESPONSE', 'TRANSPORT', 'SERVER', 'TIMEOUT', 'QUOTA', 'INVALID_REQUEST',
-  'INVALID_TOOL_ARGUMENTS', 'MALFORMED_RESPONSE'])(
+  'REQUEST_TOO_LARGE', 'INVALID_TOOL_ARGUMENTS', 'MALFORMED_RESPONSE'])(
   'preserves the %s category used by compaction and retry without retaining diagnostics', async (code) => {
     async function* source(): AsyncGenerator<StreamChunk> {
       yield { type: 'finish', reason: { kind: 'error', failure: {
@@ -153,7 +153,7 @@ it('reports a content refusal without exposing supplier text or enabling retries
         "reason": {
           "failure": {
             "code": "CONTENT_FILTER",
-            "message": "Upstream content safety refused this request. Repeating the same request will not resolve the refusal.",
+            "message": "剧变内容审核拒收；原样重发不会过：去掉或换掉最近读进来的图、改写敏感描写，或换模型",
           },
           "kind": "error",
         },
@@ -178,4 +178,57 @@ it('says the model server could not be reached, with the connection code, when t
   }
   expect(await collect(safeMuseModelStream(dropped, ignore))).toEqual([{ type: 'finish', reason: { kind: 'error',
     failure: { code: 'TRANSPORT', message: 'Upstream model connection interrupted. Please retry later.' } } }])
+})
+
+it('names the model the account gateway says its route cannot serve, rebuilt from the two ids only', async () => {
+  const finish = async (message: string, status = 503) => {
+    async function* source(): AsyncGenerator<StreamChunk> {
+      yield { type: 'finish', reason: { kind: 'error', failure: { code: 'SERVER', message, status, providerRetryAfterMs: 3_600_000 } } }
+    }
+    const [chunk] = await collect(safeMuseModelStream(source, ignore))
+    return chunk?.type === 'finish' && chunk.reason.kind === 'error' ? chunk.reason.failure : undefined
+  }
+  expect(await finish('503 公司在剧变的 gpt-6-astra 额度用完了，请换 deepseek-v4.1-flash 再试')).toEqual({
+    code: 'SERVER', message: '公司在剧变的 gpt-6-astra 额度用完了，请换 deepseek-v4.1-flash 再试', status: 503, providerRetryAfterMs: 3_600_000 })
+  expect((await finish('剧变暂时没有 claude-sonnet-5-5 的通道，请换 deepseek-v4.1-flash 再试'))?.message)
+    .toBe('剧变暂时没有 claude-sonnet-5-5 的通道，请换 deepseek-v4.1-flash 再试')
+  // Anything else keeps the fixed text: another status, other words, or an id carrying more than an id.
+  for (const [message, status] of [
+    ['503 公司在剧变的 gpt-6-astra 额度用完了，请换 deepseek-v4.1-flash 再试', 502],
+    ['503 供应商暂时不可用，请稍后再试', 503],
+    ['503 公司在剧变的 gpt 请访问 http://x 额度用完了，请换 deepseek-v4.1-flash 再试', 503],
+  ] as const) expect((await finish(message, status))?.message).toBe('Upstream model service failed. Please retry later.')
+  // A thrown failure is named the same way.
+  async function* thrown(): AsyncGenerator<StreamChunk> {
+    throw new LlmError('503 剧变暂时没有 writer 的通道，请换 deepseek-v4.1-flash 再试', 'SERVER', { status: 503 })
+  }
+  await expect(collect(safeMuseModelStream(thrown, ignore))).rejects.toMatchObject({ failure: { message: '剧变暂时没有 writer 的通道，请换 deepseek-v4.1-flash 再试' } })
+})
+
+it('names the refused image or the size limit from the adapter ending, and nothing else', async () => {
+  const message = async (code: string, text: string) => {
+    async function* source(): AsyncGenerator<StreamChunk> {
+      yield { type: 'finish', reason: { kind: 'error', failure: { code, message: text, status: 400 } } }
+    }
+    const [chunk] = await collect(safeMuseModelStream(source, ignore))
+    return chunk?.type === 'finish' && chunk.reason.kind === 'error' ? chunk.reason.failure.message : undefined
+  }
+  expect(await message('CONTENT_FILTER', 'Provider content check refused the request (image 3)'))
+    .toBe('剧变内容审核拒收（第 3 张图）；原样重发不会过：去掉或换掉最近读进来的图、改写敏感描写，或换模型')
+  expect(await message('CONTENT_FILTER', 'Provider content check refused the request (text)'))
+    .toBe('剧变内容审核拒收（文字）；原样重发不会过：去掉或换掉最近读进来的图、改写敏感描写，或换模型')
+  expect(await message('CONTENT_FILTER', 'Provider content check refused the request (input)'))
+    .toBe('剧变内容审核拒收；原样重发不会过：去掉或换掉最近读进来的图、改写敏感描写，或换模型')
+  expect(await message('REQUEST_TOO_LARGE', 'Provider refused the request as too large (limit 16777216 bytes)'))
+    .toBe('请求超过 16 MB 上限，模型网关拒收；原样重发不会过：去掉或压缩最近读进来的图和文件，或先压缩上下文再试')
+  expect(await message('REQUEST_TOO_LARGE', 'Provider refused the request as too large (request 8074035 bytes)'))
+    .toBe('请求 7.7 MB，超过了供应商的请求大小上限；原样重发不会过：去掉或压缩最近读进来的图和文件，或先压缩上下文再试')
+  expect(await message('REQUEST_TOO_LARGE', '413 Request Entity Too Large'))
+    .toBe('请求太大，被拒收；原样重发不会过：去掉或压缩最近读进来的图和文件，或先压缩上下文再试')
+  // An image ending on another code keeps that code's fixed text.
+  expect(await message('INVALID_REQUEST', 'Provider content check refused the request (image 3)'))
+    .toBe('Upstream rejected the model request. Please check the model parameters.')
+  const policy = resolveRetryPolicy(undefined, 'fixture')
+  if (policy.mode !== 'normal') throw new Error('Expected bounded provider retry policy')
+  expect(policy.retryableCodes).not.toContain('REQUEST_TOO_LARGE')
 })

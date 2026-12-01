@@ -3,11 +3,12 @@
  *
  * The episodes are read from Markdown files in the calling Session's working folder, so the script's text never passes
  * through a tool argument the model writes. A draft of a new script (not final, no `scriptId`) is handed in without a card,
- * so a Bot can hand one in on a schedule at night (owner decision 2026-11-30): the account's own turns and schedules
- * only. A final script, or a new version of a script already in the library, first shows the person one card (DS Bot's
+ * so a Bot can hand one in on a schedule at night (owner decision 2026-11-30): the account's own turns, its schedules and
+ * its own Bot room only. A final script, or a new version of a script already in the library, first shows the person one card (DS Bot's
  * `museSpend.ask`, asked under every permission mode): the title, what kind of work it is, the drama it came from, the
  * library script and version it was made from, how many episodes and characters, whether it is final, and its tags.
- * Only a yes sends it. A chat app's turn and someone else using this Muse send nothing either way. The console decides
+ * Only a yes sends it; a group cannot show that card, so from the Bot room it is asked in the Bot's own chat instead.
+ * A chat app's turn and someone else using this Muse send nothing either way. The console decides
  * who may add to which script, records who handed it in, and never deletes; this tool adds no permission of its own.
  *
  * Every script says where it came from (design `.artifacts/web-console/剧本来源溯源-设计-1130.md` §6): a new script's first
@@ -217,7 +218,7 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient): 
       + '在剧本库某份剧本上做的写 method（换梗 swap、改编 adapt、精修 refine，别的做法直接写做法名）和 parent（那份的编号和版本，用 muse_console_read 的 scripts.list / scripts.read 找），这时不用写 source；'
       + '给已有剧本加一版（scriptId）来源和做法都沿用那本的。用户拖进来的剧本看不出来的，先问用户：原创还是转写？原剧是哪部？在哪份上改的？'
       + '我们自己的 Bot 知道就直接填。受众直接写受众（常用：' + AUDIENCES.join('、') + '，别的照实写），题材标签可以新建。'
-      + '新剧本的初稿（不写 final、不写 scriptId）直接交进去，不弹卡，定时任务里半夜也能交；'
+      + '新剧本的初稿（不写 final、不写 scriptId）直接交进去，不弹卡，定时任务里半夜、这个账号自己的 Bot 群聊里也能交；定稿和新一版群里弹不了卡，要到 Bot 自己的私聊里交；'
       + '定稿（final:true）或给已有剧本加一版（scriptId）要本人在卡片上看一次，点了才交。'
       + '只有用户说了定稿才写 final:true。剧本库里不能删，交错了只能再交一版。聊天软件里发来的、借这台 Muse 的别人、没人能点卡的地方：一律不交。',
     parameters: {

@@ -10,7 +10,7 @@
 
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, EMPTY_RESPONSE_CODE, isContextWindowExceededError, isQuotaExceededError, LlmError, QUOTA_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
-import type { BuiltinLlmFailureCode, FinishReason, LlmFailure, StreamChunk, TokenUsage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { BuiltinLlmFailureCode, FinishReason, LlmFailure, ProviderRefusal, StreamChunk, TokenUsage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow'
 import type { AssistantMessage, AssistantMessageEvent, Usage as PiUsage } from '@earendil-works/pi-ai'
 import { toPiReplayState } from './replay.ts'
@@ -49,6 +49,8 @@ export interface ProviderResponseFacts extends Pick<LlmFailure, 'status' | 'prov
    * it classifies the failure as `TRANSPORT` and is appended to its message instead of persisting as a field.
    */
   readonly transportCode?: string
+  /** A content-check or request-size refusal named by the error body; its code and fixed message replace pi-ai's text. */
+  readonly refusal?: ProviderRefusal
 }
 
 // pi-ai's SDK-backed providers render an HTTP failure as `<status> <body>`
@@ -90,14 +92,15 @@ function classifyPiAiError(message: string, status?: number, authReason?: Provid
   if (status === 429) return isQuotaExceededError(message) ? QUOTA_EXCEEDED_CODE : 'RATE_LIMIT'
   if (status !== undefined && status >= 500 && status <= 599) return 'SERVER'
   if (status === 402) return QUOTA_EXCEEDED_CODE
-  if (status === 400 || status === 413) return 'INVALID_REQUEST'
+  if (status === 413) return 'REQUEST_TOO_LARGE'
+  if (status === 400) return 'INVALID_REQUEST'
   const statusSource = LEADING_HTTP_STATUS.exec(message)?.[0] ?? message
   if (/\b(?:401|403)\b/.test(statusSource)) return 'AUTH'
   if (isQuotaExceededError(message)) return QUOTA_EXCEEDED_CODE
   if (/\b429\b/.test(statusSource) || /rate.?limit/i.test(message)) return 'RATE_LIMIT'
   // A rejected request body (gateway or provider size cap): resending the
-  // same request cannot succeed, so it is invalid, not transient.
-  if (/\b413\b/.test(statusSource) || /failed to buffer the request body:\s*length limit exceeded|payload too large|request body too large/i.test(message)) return 'INVALID_REQUEST'
+  // same request cannot succeed, so it is not transient.
+  if (/\b413\b/.test(statusSource) || /failed to buffer the request body:\s*length limit exceeded|payload too large|request body too large/i.test(message)) return 'REQUEST_TOO_LARGE'
   if (/\b400\b/.test(statusSource) || /invalid.?request/i.test(message)) return 'INVALID_REQUEST'
   if (/\b5\d\d\b/.test(statusSource)) return 'SERVER'
   if (/\btime(?:d)?\s*out\b|timeout/i.test(message)) return 'TIMEOUT'
@@ -137,7 +140,11 @@ export function mapStopReason(
   contextWindow?: number,
   providerFailure?: ProviderResponseFacts,
 ): FinishReason {
-  const { authReason, transportCode, ...retained } = providerFailure ?? {}
+  const { authReason, transportCode, refusal, ...retained } = providerFailure ?? {}
+  // A content check refuses whatever the request says; overflow wording in it must not start compaction.
+  if (message.stopReason === 'error' && refusal?.code === 'CONTENT_FILTER') {
+    return { kind: 'error', failure: { message: refusal.message, code: refusal.code, ...retained } }
+  }
   const piAiOverflow = (message.stopReason !== 'stop' || message.content.length === 0)
     && isContextOverflow(message, contextWindow)
   const harnessOverflow = message.stopReason === 'error'
@@ -183,6 +190,7 @@ export function mapStopReason(
       failure: { message: message.errorMessage ?? 'pi-ai stream aborted', code: 'ABORTED' satisfies BuiltinLlmFailureCode },
     }
     case 'error': {
+      if (refusal !== undefined) return { kind: 'error', failure: { message: refusal.message, code: refusal.code, ...retained } }
       const text = message.errorMessage ?? 'pi-ai stream error'
       return {
         kind: 'error',

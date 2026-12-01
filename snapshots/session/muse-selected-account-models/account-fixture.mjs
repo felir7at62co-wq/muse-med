@@ -397,7 +397,7 @@ export async function apply(ctx) {
       const finish = attempts[0].data.stream.find(entry => entry.type === 'chunk' && entry.chunk.type === 'finish')
       assert.deepEqual(finish?.chunk.reason, { kind: 'error', failure: {
         code: 'CONTENT_FILTER',
-        message: 'Upstream content safety refused this request. Repeating the same request will not resolve the refusal.',
+        message: '剧变内容审核拒收；原样重发不会过：去掉或换掉最近读进来的图、改写敏感描写，或换模型',
       } })
       assert.deepEqual(event.data.reason, { kind: 'error', error: finish.chunk.reason.failure })
       const serialized = JSON.stringify(events)

@@ -1507,6 +1507,15 @@ describe('DeepSeekAdapter against a mock server', () => {
     expect(providerError({ error: { message: 'invalid input: temperature exceeds maximum allowed value' } }, 400).code)
       .toBe('INVALID_REQUEST')
     expect(providerError({ error: { code: 'context_length_exceeded' } }, 413).code).toBe('CONTEXT_WINDOW_EXCEEDED')
+    // A content check or size refusal keeps its own code and a fixed message without the provider text.
+    expect(providerError({ error: { code: 'content_filter', reason: 'image', image_index: 1, message: 'Secret' } }, 400).failure)
+      .toEqual({ code: 'CONTENT_FILTER', message: 'Provider content check refused the request (image 2)', status: 400 })
+    expect(providerError({ error: { code: 'invalid_request_error', type: 'invalid_request_error', reason: 'content_risk', message: 'Secret' } }, 400).code)
+      .toBe('CONTENT_FILTER')
+    expect(providerError({ error: { code: 'payload_too_large', limit_bytes: 1048576 } }, 413).failure)
+      .toEqual({ code: 'REQUEST_TOO_LARGE', message: 'Provider refused the request as too large (limit 1048576 bytes)', status: 413 })
+    expect(providerError({ error: { code: 'payload_too_large', request_bytes: 8100000 } }, 400).code).toBe('REQUEST_TOO_LARGE')
+    expect(providerError('<html>413 Request Entity Too Large</html>', 413).code).toBe('REQUEST_TOO_LARGE')
   })
 
   it('distinguishes terminal quota exhaustion from transient HTTP 429 throttling', () => {
