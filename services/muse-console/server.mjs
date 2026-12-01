@@ -148,7 +148,8 @@ function navOf(ctx){
  return [
   [...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库'),item('mine','/scripts?claimed=me','我的剧本')]:[],item('tasks',admin&&ctx.feishuSchedule?FEISHU_TASK_PATH:'/tasks','任务表'),item('projects','/projects','项目'),item('assets','/assets','资产库'),
    ...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],item('releases','/releases','放行记录'),...ctx.sources.market?[item('skills','/skills','技能市场')]:[]],
-  [...admin?[item('accounts','/admin','账号')]:[],item('usage',member?'/usage/person':'/usage',member?'我的用量':'用量'),...member?[]:[item('quota','/quota','额度')],item('records','/records','生成记录')],
+  // 额度 directly above 账号 (owner 12-01).
+  [...member?[]:[item('quota','/quota','额度')],...admin?[item('accounts','/admin','账号')]:[],item('usage',member?'/usage/person':'/usage',member?'我的用量':'用量'),item('records','/records','生成记录')],
   // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely. The installer download
   // page is a page of its own, full screen in a new tab, for everyone (owner 11-29).
   [...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[],ctx.sources.computers?item('computers','/computers','我的电脑'):{id:'computers',href:'/computers',label:'我的电脑'},
