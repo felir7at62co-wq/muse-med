@@ -55,10 +55,19 @@ export interface ProductionWarning {
   message: string
 }
 
+/** How a plan names its cards: `{prefix}-P{start_index + index - 1}`, sorted at `sort_offset + index - 1`. */
+export interface ProductionNumbering {
+  prefix: string
+  start_index: number
+  sort_offset: number
+}
+
 /** One independently publishable card, preserving whole authored shots. */
 export interface ProductionPackage {
   index: number
   name: string
+  /** The card's position among the episode's cards. */
+  sort_order: number
   shots: number[]
   duration: number
   prompt: string
@@ -85,6 +94,7 @@ export interface ProductionPlan {
   requirements: ProductionRequirement[]
   choices: ProductionChoice[]
   targets: { index: number; storyboard_id: number | null }[]
+  numbering: ProductionNumbering
   assets: ProductionAsset[]
   matches: ProductionMatch[]
   packages: ProductionPackage[]

@@ -12,11 +12,12 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
 import { buildProductionPlan, outdatedOffscreenPropPackages, productionHash, requirementKey } from './production-plan.ts'
 import { productionMetadata } from './production-metadata.ts'
+import { productionNumbering, productionOwnCards } from './production-numbering.ts'
 import { reviewPresentationMeta } from './session-video.ts'
 import { DEFAULT_SPEECH_CHARS_PER_SECOND, parseShotScript } from './script.ts'
 import { productionManifestPath, publishProductionManifest } from './production-manifest.ts'
 import type { ProductionManifestResult } from './production-manifest.ts'
-import type { ProductionChoice, ProductionPlan, ProductionRequirement } from './production-types.ts'
+import type { ProductionChoice, ProductionNumbering, ProductionPlan, ProductionRequirement } from './production-types.ts'
 
 /** Deployment limits and the same account ledger root used by the native Jubian tools. */
 export interface ProductionConfig {
@@ -63,12 +64,15 @@ const assetSchema = z.object({ asset_id: z.number().int().positive(), name: z.st
 const planSchema = z.object({ version: z.literal(1), operation: z.literal('muse_production'), project_dir: z.string(),
   script_id: z.number().int().positive(), script_name: z.string(), episode: z.number().int().positive(),
   episode_id: z.number().int().positive(), source_path: z.string(), source_sha256: z.string(), source: z.string(),
-  requirements: z.array(requirementSchema), choices: z.array(choiceSchema), targets: z.array(targetSchema), assets: z.array(assetSchema),
+  requirements: z.array(requirementSchema), choices: z.array(choiceSchema), targets: z.array(targetSchema),
+  numbering: z.object({ prefix: z.string().min(1), start_index: z.number().int().positive(), sort_offset: z.number().int().nonnegative() })
+    .strict().optional(), assets: z.array(assetSchema),
   matches: z.array(requirementSchema.extend({
     candidates: z.array(assetSchema.extend({ reasons: z.array(z.string()), compatible: z.boolean() })),
     candidate_count: z.number(), candidates_truncated: z.boolean(), selected_asset_id: z.number().nullable(),
     selection_basis: z.enum(['explicit', 'unique_metadata', 'unresolved', 'omitted']), review_required: z.literal(true) })),
-  packages: z.array(z.object({ index: z.number(), name: z.string(), shots: z.array(z.number()), duration: z.number(), prompt: z.string(),
+  packages: z.array(z.object({ index: z.number(), name: z.string(), sort_order: z.number().int().nonnegative().optional(),
+    shots: z.array(z.number()), duration: z.number(), prompt: z.string(),
     images: z.array(z.object({ asset_id: z.number(), material_key: z.string() })), voices: z.array(assetSchema),
     storyboard_id: z.number().nullable(), expected_snapshot_sha256: z.string().nullable(), current_assets: z.array(z.object({
       material_key: z.string(), name: z.string(), asset_id: z.number().nullable(), kind: z.string(), url: z.string().nullable() })),
@@ -89,6 +93,8 @@ interface ProductionArgs {
   requirements?: ProductionRequirement[]
   choices?: ProductionChoice[]
   targets?: { index: number; storyboard_id: number | null }[]
+  name_prefix?: string
+  start_index?: number
   section?: 'matches' | 'packages' | 'warnings' | 'assets'
   offset?: number
   limit?: number
@@ -101,7 +107,9 @@ async function loadPlan(path: string): Promise<ProductionPlan> {
   if (stableSha256(body) !== fingerprint) throw new Error('本地制作方案已被外部修改；用 update 重新生成可回读的方案。')
   const actual = await realpath(path), root = await realpath(join(plan.project_dir, '.muse', 'production'))
   if (dirname(actual) !== root || !relative(root, actual).endsWith(`${fingerprint}.json`)) throw new Error('制作方案路径与其项目或版本不一致。')
-  return plan
+  // Plans saved before numbering was recorded named packages `EP{nn}-P{index}` and sorted them from 0.
+  const numbering: ProductionNumbering = plan.numbering ?? { prefix: `EP${String(plan.episode).padStart(2, '0')}`, start_index: 1, sort_offset: 0 }
+  return { ...plan, numbering, packages: plan.packages.map(pack => ({ ...pack, sort_order: pack.sort_order ?? pack.index - 1 })) }
 }
 
 function seal(plan: ProductionPlan): ProductionPlan {
@@ -187,10 +195,16 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
     for (const choice of args.choices ?? []) decisions.set(requirementKey(choice), choice)
     const requirements = new Map((previous?.requirements ?? []).map(item => [requirementKey(item), item]))
     for (const item of args.requirements ?? []) requirements.set(requirementKey(item), item)
+    const boards = await productionRows(client, project.jubian_script_id, 'storyboard', config.pageSize, config.pageLimit, signal)
+    const episodeId = Number(episodeTarget.id)
+    const { cards: own, numbering: applied } = await productionOwnCards(root, project.jubian_script_id, episode)
+    const others = boards.filter(row => Number(row.episodeId) === episodeId && !own.has(Number(row.id)))
+    const numbering = productionNumbering({ episode, others, namePrefix: args.name_prefix, startIndex: args.start_index,
+      previous: (previous?.episode === episode ? previous.numbering : undefined) ?? applied })
     const inputPlan = { project_dir: root, script_id: remote.script_id, script_name: remote.name ?? '',
       episode, episode_id: Number(episodeTarget.id), source_path: script, source_sha256: productionHash(bytes),
       source, requirements: [...requirements.values()], choices: [...decisions.values()],
-      targets: args.targets ?? previous?.targets ?? [], assets,
+      targets: args.targets ?? previous?.targets ?? [], numbering, assets,
       model: { ...selectors, maxDurationSeconds: selection.maxDurationSeconds, revision: selection.revision } }
     let plan = buildProductionPlan(inputPlan, config.candidateLimit, actionShotSeconds, speechCharsPerSecond)
     let manifest: unknown
@@ -204,12 +218,15 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
       config.candidateLimit, actionShotSeconds, speechCharsPerSecond)
     plan.requirements = [...requirements.values()]
     if (plan.packages.length > config.maxPackages) throw new Error('制作范围超过部署的视频包上限；按分集缩小本次范围。')
-    const boards = await productionRows(client, plan.script_id, 'storyboard', config.pageSize, config.pageLimit, signal)
     const usedTargets = new Set<number>()
     for (const pack of plan.packages) {
       const override = plan.targets.find(item => item.index === pack.index)
+      const named = boards.filter(row => Number(row.episodeId) === plan.episode_id && row.storyboardName === pack.name)
+      const taken = override ? [] : named.filter(row => !own.has(Number(row.id)))
+      if (taken.length) plan.warnings.push({ code: 'card_name_taken', shot: null, message: `${pack.name}已是本集另一张卡`
+        + `（ID ${taken.map(row => String(row.id)).join('、')}）的名字，不会覆盖它。用start_index换起始号重新预览，或用targets明确选卡。` })
       const existing = override ? override.storyboard_id === null ? [] : boards.filter(row => Number(row.id) === override.storyboard_id)
-        : boards.filter(row => Number(row.episodeId) === plan.episode_id && row.storyboardName === pack.name)
+        : named.filter(row => own.has(Number(row.id)))
       if (override?.storyboard_id && !existing.length) throw new Error(`${pack.name}选择的原卡不在当前项目库存中。`)
       if (existing.some(row => row.episodeId !== undefined && row.episodeId !== null && Number(row.episodeId) !== plan.episode_id)) throw new Error(`${pack.name}选择的原卡属于另一集。`)
       pack.target_candidates = existing.map(row => Number(row.id))
@@ -240,7 +257,7 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
   ctx.effect(() => ctx.tools.register(defineTool({ name: 'muse_production',
     description: 'Muse自有批量制作：preview读取完整分镜脚本、当前会话视频模型和剧变库存，按完整镜头自动分包，逐镜给出人物／服装、场景、道具、音频候选和依据；保存本地方案，不写剧变、不收费。'
       + 'read分页查看matches/packages/warnings；update只提交要调整的逐镜choices或requirements，刷新库存与模型后重新预览。'
-      + 'apply将方案免费批量写入剧变并真实回读，已有同名同集卡原位更新；不提交生成。所有创作、匹配和时长问题为提示，不要求清零，也不需要用户逐包批准。'
+      + 'apply将方案免费批量写入剧变并真实回读，本工具以前保存的同集同名卡原位更新；不提交生成。本集其他卡不覆盖：新包默认接在它们后面编号和排序（如已有EP05-P1到P3时从EP05-P4起）。所有创作、匹配和时长问题为提示，不要求清零，也不需要用户逐包批准。'
       + '预览结果须实际交回你看图／听音核对，不能在同一脚本里直接把未审候选连到apply。保留用户当前稿、原台词、说话人和换装节点；不要用一个全局人物映射覆盖不同镜头。'
       + '缺声线看voice_follow_up：按已有制作授权先生成首个清晰讲话包，再核对和抽取、上传登记共享声线；换装不换声线时期。',
     parameters: {
@@ -259,7 +276,9 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
         type: 'object', additionalProperties: false, properties: { shot: { type: 'integer', required: true },
           kind: { type: 'string', required: true, enum: ['character', 'scene', 'prop', 'voice'] }, name: { type: 'string', required: true },
           asset_id: { required: true, oneOf: [{ type: 'integer' }, { type: 'null' }] } } } },
-      targets: { type: 'array', description: '可选原卡选择：index是方案包序号，storyboard_id是实际原卡ID；null明确新建。默认复用同集同名唯一原卡，重名时按target_candidates核对，不猜、不重复建卡。', items: {
+      name_prefix: { type: 'string', description: '可选卡名前缀，默认EP加两位集号；包名为「前缀-P号」。' },
+      start_index: { type: 'integer', description: '可选首包的P号；默认接在本集其他卡之后，update沿用上次方案的编号。' },
+      targets: { type: 'array', description: '可选原卡选择：index是方案包序号，storyboard_id是实际原卡ID；null明确新建。默认复用本工具先前保存的同集同名原卡，重名时按target_candidates核对，不猜、不重复建卡。', items: {
         type: 'object', additionalProperties: false, properties: { index: { type: 'integer', required: true },
           storyboard_id: { required: true, oneOf: [{ type: 'integer' }, { type: 'null' }] } } } },
       section: { type: 'string', enum: ['matches', 'packages', 'warnings', 'assets'] }, offset: { type: 'integer' }, limit: { type: 'integer' },
@@ -275,6 +294,8 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
       if (request.requirements) request.requirements = z.array(requirementSchema).parse(request.requirements)
       if (request.choices) request.choices = z.array(choiceSchema).parse(request.choices)
       if (request.targets) request.targets = z.array(targetSchema).parse(request.targets)
+      if (request.name_prefix !== undefined) request.name_prefix = z.string().regex(/^\S{1,40}$/u, 'name_prefix须为1–40个非空白字符。').parse(request.name_prefix)
+      if (request.start_index !== undefined) request.start_index = z.number().int().min(1).max(999).parse(request.start_index)
       const path = request.plan_path ?? ''
       if (request.method !== 'preview' && !path) throw new Error('read、update和apply需要上次返回的plan_path。')
       if (request.method === 'preview') {

@@ -69,6 +69,8 @@ export interface ProductionCardInput {
   episode: number
   name: string
   index: number
+  /** Position among the episode's cards, written when the card is created. */
+  sort_order: number
   prompt: string
   model: Row
   storyboard_id: number | null
@@ -134,7 +136,7 @@ export async function publishProductionCard(client: JubianClient, ledger: Jubian
       next: '预览后出现了同集同名卡；update回读实际原卡，不重复创建。' }
     const result = await run({ method: 'create', idempotency_key: `${input.key}-create`, body: {
       scriptId: input.script_id, episodeId: input.episode_id, episodeCount: input.episode,
-      scriptName: input.script_name, storyboardName: input.name, sortOrder: input.index - 1,
+      scriptName: input.script_name, storyboardName: input.name, sortOrder: input.sort_order,
       isGenerate: 0, modelConfig: JSON.stringify(input.model),
     } })
     const data = result.data

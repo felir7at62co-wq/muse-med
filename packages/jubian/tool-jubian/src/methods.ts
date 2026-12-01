@@ -44,7 +44,7 @@ import type { ReferenceUploadDeps } from './reference.ts'
 import { bodyHash, estimatedCostReservation, need, recordedWriteBudget, requireKey, writeUnderLedger } from './write.ts'
 import { storyboardEditMethod } from './storyboard-edit.ts'
 import { storyboardCreateReadback } from './storyboard-create-readback.ts'
-import { defaultProjectInventoryLimits } from './project-inventory.ts'
+import { defaultProjectInventoryLimits, productionRows } from './project-inventory.ts'
 import type { PromptRiskReviewOptions } from './prompt-risk.ts'
 import { storyboardDeleteMethod } from './storyboard-delete.ts'
 import { resolveDeletionTaskScanOptions } from './storyboard-delete-tasks.ts'
@@ -1672,6 +1672,48 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
 }
 
 /** Reject existing card IDs and unverified material bindings before creation. */
+/**
+ * Refuse new cards whose name is already used in their episode, so a batch never adds a second card of the same name.
+ * Items whose key already has a ledger record, or whose record cannot be read, are left to the ledger write.
+ * @param client - Authenticated transport for the read-only inventory.
+ * @param ledger - Ledger that tells replays from new sends.
+ * @param scriptId - Project the batch writes to.
+ * @param items - Validated batch items.
+ * @param limits - Inventory page bounds.
+ * @param signal - Cancellation for the inventory read.
+ * @throws {JubianError} `INVALID_ARGUMENT` naming each clash and the next free `-P` number where the name has one.
+ */
+async function refuseNameClashes(client: JubianClient, ledger: JubianLedger, scriptId: number,
+  items: readonly { key: string; body: Record<string, unknown> }[], limits: { pageSize: number; pageLimit: number },
+  signal: AbortSignal | undefined): Promise<void> {
+  const fresh: (typeof items)[number][] = []
+  for (const item of items) {
+    let recorded: boolean
+    try { recorded = await ledger.find(item.key) !== undefined } catch (error) {
+      // An unreadable ledger fails this item on its own write below, which reports `error`; no clash check is needed for it.
+      void error
+      continue
+    }
+    if (!recorded) fresh.push(item)
+  }
+  if (!fresh.length) return
+  const boards = await productionRows(client, scriptId, 'storyboard', limits.pageSize, limits.pageLimit, signal)
+  const clashes = fresh.flatMap((item) => {
+    const episode = Number(item.body.episodeId), name = String(item.body.storyboardName)
+    const names = boards.filter(row => Number(row.episodeId) === episode).map(row => String(row.storyboardName))
+    if (!names.includes(name)) return []
+    const numbered = /-P\d+$/u.exec(name)
+    if (numbered === null) return [`episode ${episode} 「${name}」`]
+    const prefix = name.slice(0, numbered.index + 2), used = [...names, ...fresh.map(other => String(other.body.storyboardName))]
+      .map(other => other.startsWith(prefix) ? Number(other.slice(prefix.length)) : 0).filter(Number.isSafeInteger)
+    return [`episode ${episode} 「${name}」 (next free: ${prefix}${Math.max(0, ...used) + 1})`]
+  })
+  if (clashes.length) {
+    throw new JubianError('INVALID_ARGUMENT', `Storyboard name already used in its episode: ${clashes.join(', ')}; `
+      + 'choose an unused name, or edit the existing card with edit_preview → edit_apply')
+  }
+}
+
 function assertNewStoryboard(body: Record<string, unknown>): void {
   for (const field of ['id', 'storyboardId']) {
     if (body[field] !== undefined && body[field] !== null && body[field] !== '' && body[field] !== 0) {
@@ -1786,6 +1828,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         }
         prepared.push({ key, body: { ...body, isGenerate: 0 } })
       }
+      await refuseNameClashes(client, ledger, scriptId, prepared, deps.projectInventoryLimits ?? defaultProjectInventoryLimits, deps.signal)
       const results: Record<string, unknown>[] = Array.from({ length: prepared.length }, () => ({}))
       const runBatch = async (operation: (item: (typeof prepared)[number], index: number) => Promise<void>) => {
         let cursor = 0

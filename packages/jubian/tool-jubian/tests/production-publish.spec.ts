@@ -21,7 +21,7 @@ async function fixture() {
   const model = { prompt: '正文', modelId: 'model', platformId: 'channel', standardId: 1,
     modelGenerationTypeId: 2, videoStandardId: 3, genType: 3, ratio: '16:9', resolution: '480p', duration: 5, genNum: 1 }
   const input: ProductionCardInput = { project_dir: root, script_id: 4908, episode_id: 102505,
-    script_name: '恢复测试', episode: 1, name: 'EP01-P1', index: 1, prompt: model.prompt, model,
+    script_name: '恢复测试', episode: 1, name: 'EP01-P1', index: 1, sort_order: 0, prompt: model.prompt, model,
     storyboard_id: 11, expected_snapshot_sha256: null, images: [], voices: [], key: 'original', page_size: 100, page_limit: 5 }
   const state = { card: { id: 11, scriptId: 4908, episodeId: 102505, isGenerate: 0, storyboardName: input.name,
     modelConfig: JSON.stringify(model), storyboardMaterialList: [] as Record<string, unknown>[] },
