@@ -567,6 +567,44 @@ describe('final working-context admission', () => {
     expect(message).not.toContain('Largest context entries')
   })
 
+  it('summarizes older history once when a protected input keeps every range above the target', async () => {
+    const { ctx, agent, adapter } = await retained498K({})
+    const warn = vi.spyOn(ctx.logger, 'warn')
+    await send(agent, `OVERSIZED_NEW_INPUT; ${'X'.repeat(2_000_000)}`)
+    // Step pressure summarizes the history first; the protected input then keeps the request above the target,
+    // so recovery summarizes the remaining older history once, partially, and continues below the safe budget.
+    expect(adapter.summaries).toHaveLength(2)
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'compaction/summary')).toHaveLength(2)
+    expect(adapter.requests).toHaveLength(1)
+    expect(JSON.stringify(adapter.requests[0]?.messages)).toContain('OVERSIZED_NEW_INPUT')
+    expect(warn.mock.calls.some(([message]) => String(message).includes('compaction summarized part of the history'))).toBe(true)
+    expect(lastReason(agent)).toEqual({ kind: 'completed' })
+  })
+
+  it('keeps the summary input within the continuation ceiling minus its output reservation', async () => {
+    const { ctx, agent, adapter } = await retained498K({ continueCeilingTokens: 300_000 })
+    await send(agent, '继续下一段内容。')
+    expect(adapter.summaries.length).toBeGreaterThan(0)
+    for (const summary of adapter.summaries) {
+      const input = summary.messages.reduce((total, message) => total + ctx.tokenMeter.estimateMessage(message), 0)
+      expect(input).toBeLessThanOrEqual(300_000)
+    }
+    expect(adapter.requests).toHaveLength(1)
+    expect(lastReason(agent)).toEqual({ kind: 'completed' })
+  })
+
+  it('stops with the cause when the continuation ceiling leaves no room for any summary input', async () => {
+    const { ctx, agent, adapter } = await retained498K({ continueCeilingTokens: 16_000 })
+    const warn = vi.spyOn(ctx.logger, 'warn')
+    await send(agent, '继续下一段内容。')
+    expect(adapter.summaries).toHaveLength(0)
+    expect(adapter.requests).toHaveLength(0)
+    const message = JSON.stringify(lastReason(agent))
+    expect(message).toContain('Compaction found no history range it could summarize')
+    expect(message).toContain('the continuation limit is 16000')
+    expect(warn.mock.calls.some(([text]) => String(text).startsWith('compaction recovery stopped the turn'))).toBe(true)
+  })
+
   it('continues retained context below a continuation ceiling under the safe budget', async () => {
     const { agent, adapter } = await retained498K({ continueCeilingTokens: 550_000 })
     adapter.summaryMode = 'error'

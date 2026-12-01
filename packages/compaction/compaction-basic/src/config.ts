@@ -236,6 +236,8 @@ export function resolveCompactSpec(
     adaptiveBudget: policy.adaptiveBudget,
     thresholdRatio: policy.thresholdRatio,
     ...(policy.workingTokenLimit === undefined ? {} : { workingTokenLimit: policy.workingTokenLimit }),
+    ...(policy.continueCeilingTokens === undefined ? {} : { continueCeilingTokens: policy.continueCeilingTokens }),
+    ...(policy.recoveryRegrowthTokens === undefined ? {} : { recoveryRegrowthTokens: policy.recoveryRegrowthTokens }),
     thresholdTokens,
     retainTokens,
     summarizationProvider: policy.summarizationProvider,

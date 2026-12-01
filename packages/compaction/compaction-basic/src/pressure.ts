@@ -16,6 +16,16 @@ import type { ResolvedCompactSpec } from './types.ts'
 export interface PressureRange {
   readonly start: SessionSeq
   readonly end: SessionSeq
+  /** Set when replacing the range reduces the request but cannot bring it below the pressure threshold. */
+  readonly partial?: true
+}
+
+/** Optional selection rules for working-budget recovery and capped summary input. */
+export interface PressureRangeOptions {
+  /** Accept the largest useful range even when no range reaches the threshold. */
+  readonly bestEffort?: boolean
+  /** Upper bound for the selected messages, so the summary request stays under a provider's real limit. */
+  readonly maxSelectedTokens?: number
 }
 
 /**
@@ -27,7 +37,8 @@ export interface PressureRange {
  * @param spec - routed pressure threshold and configured retention budget.
  * @param meter - singleton estimator for checkpoint framing.
  * @param protectedNodes - current-step inputs whose earliest position and complete tail must remain verbatim.
- * @returns a feasible balanced range, or null when no useful replacement fits.
+ * @param options - best-effort acceptance and a cap on the selected summary input.
+ * @returns a feasible balanced range, a partial range under `bestEffort`, or null when no useful replacement fits.
  */
 export function selectPressureRange(
   session: Session,
@@ -35,6 +46,7 @@ export function selectPressureRange(
   spec: ResolvedCompactSpec,
   meter: TokenMeter,
   protectedNodes?: ReadonlySet<SessionSeq>,
+  options: PressureRangeOptions = {},
 ): PressureRange | null {
   const head = measurement.nodes[0]
   // Positional node seqs always refer to committed log events.
@@ -53,16 +65,28 @@ export function selectPressureRange(
   ))
   const minimumRetention = protectedStart < 0 ? 0
     : measurement.nodes.slice(protectedStart).reduce((total, node) => total + node.tokens, 0)
-  for (const retention of [Math.max(retainedBudget, minimumRetention), minimumRetention]) {
-    const range = selectCompactableRange(session, measurement, retention)
-    if (range === null) continue
+  const selectedTokensOf = (range: PressureRange): number => {
     const start = measurement.nodes.findIndex(node => node.seq === range.start)
     const end = measurement.nodes.findIndex(node => node.seq === range.end)
-    const selectedTokens = measurement.nodes.slice(start, end + 1).reduce((total, node) => total + node.tokens, 0)
-    if (selectedTokens > minimumCheckpointTokens
-      && measurement.totalTokens - selectedTokens + minimumCheckpointTokens < spec.thresholdTokens) return range
+    return measurement.nodes.slice(start, end + 1).reduce((total, node) => total + node.tokens, 0)
   }
-  return null
+  const cap = options.maxSelectedTokens
+  let fallback: PressureRange | undefined
+  for (const retention of [Math.max(retainedBudget, minimumRetention), minimumRetention]) {
+    let range = selectCompactableRange(session, measurement, retention)
+    if (range === null) continue
+    let selectedTokens = selectedTokensOf(range)
+    if (cap !== undefined && selectedTokens > cap) {
+      // Retain more of the tail so only the older part, within the cap, is summarized.
+      range = selectCompactableRange(session, measurement, measurement.surfaceTokens - systemTokens - cap)
+      if (range === null) continue
+      selectedTokens = selectedTokensOf(range)
+    }
+    if (selectedTokens <= minimumCheckpointTokens) continue
+    if (measurement.totalTokens - selectedTokens + minimumCheckpointTokens < spec.thresholdTokens) return range
+    fallback ??= range
+  }
+  return fallback !== undefined && options.bestEffort === true ? { ...fallback, partial: true } : null
 }
 
 /**
