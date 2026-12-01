@@ -1,0 +1,6 @@
+# Drop-in for muse-data-web.service, installed as /etc/systemd/system/muse-data-web.service.d/no-station-events.conf.
+# Live since 2026-11-30 20:42 (the owner switched off the 储备 push to cloud Muse, which never had its route). It
+# removes both variables the station reads from server.env, so server.env stays as it is; the station refuses to start
+# with only one of the two set. Undo: delete this file, systemctl daemon-reload, restart.
+[Service]
+UnsetEnvironment=MUSE_DATA_STATION_EVENTS_URL MUSE_DATA_STATION_EVENTS_SECRET_FILE
