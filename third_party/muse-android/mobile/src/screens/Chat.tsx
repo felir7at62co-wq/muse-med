@@ -23,6 +23,7 @@ import { ActionRow, Dock, ViewJumpStrip } from './chat/dock.tsx'
 import { splitChatViews, viewFocusKey, viewReminderLabel } from './chat/inline-views.ts'
 import { learningForChat } from './chat/learning.ts'
 import { Composer, type Photo } from './chat/composer.tsx'
+import { echoedSends } from './chat/outbox-match.ts'
 import { Actions, Item, keysOf, PhotoViewer, PhotoViewerCtx, type ChatItem, type FileRef, type ImageRef } from './chat/items.tsx'
 import { bumpMarkdownImageCache } from './chat/markdown.tsx'
 import { isComputerHandoff } from '../../../ds-bot/src/client/mark-states.js'
@@ -104,9 +105,6 @@ function setOutbox(key: string, update: (list: Outgoing[]) => Outgoing[]) {
 const subscribeOutbox = (listener: () => void) => { outboxListeners.add(listener); return () => { outboxListeners.delete(listener) } }
 
 // The same message as the phone sent: the text the computer keeps (trimmed) and as many photos.
-const sameMessage = (item: ChatItem, sent: ChatItem) =>
-  item.kind === 'user' && (item.text ?? '').trim() === (sent.text ?? '').trim()
-  && (item.imageRefs?.length ?? item.images ?? 0) === (sent.localImages?.length ?? 0)
 
 // The shared chat body for both shells: an inverted list (newest at the bottom, older
 // pages load as it scrolls up), the pending dock and the composer. `header` is the
@@ -415,16 +413,15 @@ export function ChatView({ bot, room, focus, focusToken, header, onMissing }: { 
   const deliver = useCallback(async (key: string, entry: Outgoing) => {
     const localId = entry.item.localId!
     const mark = (local: ChatItem['local'], known?: Set<string>) => setOutbox(key, list => list.map(o => o.item.localId === localId ? { ...o, item: { ...o.item, local }, known: known ?? o.known } : o))
-    mark('sending')
+    // Muse: the rows the chat holds before the message goes out (kept across retries). Its echo
+    // is a later row, even one the live feed brings before the send call answers.
+    const kept = pages.get(key)
+    const before = [...(kept?.older ?? []), ...(kept?.page.items ?? [])]
+    mark('sending', entry.known ?? new Set(keysOf(before)))
     try {
       const images: string[] = []
       for (const photo of entry.photos) images.push(((await call('stage-image', { mediaType: photo.mediaType, data: photo.data })) as { id: string }).id)
       await call('send', { sessionId: entry.sessionId, text: entry.item.text ?? '', requestId: localId, ...(images.length > 0 ? { images } : {}) })
-      // What the chat already holds, so only a new row of the same text counts as this one.
-      const kept = pages.get(key)
-      const all = [...(kept?.older ?? []), ...(kept?.page.items ?? [])]
-      const keys = keysOf(all)
-      mark('sending', new Set(all.map((item, index) => keys[index])))
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
       if (key === latestKey.current) void latest.current(generation.current)
     } catch (failure) {
@@ -456,11 +453,10 @@ export function ChatView({ bot, room, focus, focusToken, header, onMissing }: { 
 
   // Chronological rows (oldest first) with stable keys and the desktop's time stamps.
   const items = useMemo(() => [...older, ...(page?.items ?? [])], [page, older])
-  // A sent message leaves the outbox once the chat shows a new row with its text.
+  // A sent message leaves the outbox once the chat shows its own new row (chat/outbox-match.ts).
   useEffect(() => {
     if (pending.length === 0) return
-    const keys = keysOf(items)
-    const shown = pending.filter(o => o.known !== undefined && items.some((item, index) => !o.known!.has(keys[index]) && sameMessage(item, o.item)))
+    const shown = echoedSends(pending, items, keysOf(items))
     if (shown.length > 0) setOutbox(chatKey, list => list.filter(o => !shown.includes(o)))
   }, [items, pending, chatKey])
   const rows = useMemo<Row[]>(() => {

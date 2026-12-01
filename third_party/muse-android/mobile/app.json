@@ -30,7 +30,7 @@
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#171616",
-        "foregroundImage": "./assets/muse/icon.png"
+        "foregroundImage": "./assets/muse/icon-foreground.png"
       },
       "predictiveBackGestureEnabled": false,
       "package": "cn.aigcpipeline.muse",
@@ -43,6 +43,7 @@
       "expo-secure-store",
       "./plugins/android-release-signing.js",
       "./plugins/android-native.js",
+      "./plugins/muse-splash.js",
       [
         "expo-build-properties",
         {

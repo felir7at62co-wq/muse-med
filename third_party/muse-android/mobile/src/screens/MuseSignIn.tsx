@@ -10,7 +10,7 @@ import { clearSession, hasSession } from '../muse/session.ts'
 import type { SavedComputer } from '../store.ts'
 import { radius, type as typeScale, useTheme } from '../ui/tokens.ts'
 
-const LOGO = require('../../assets/muse/icon.png')
+const LOGO = require('../../assets/muse/splash-logo.png')
 
 type Phase =
   | { kind: 'checking' }
@@ -176,8 +176,8 @@ export function MuseSignIn({ autoPick, onPicked, onCancel }: { autoPick: boolean
 
 const styles = StyleSheet.create({
   center: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  logo: { width: 88, height: 88, borderRadius: 22 },
-  logoSmall: { width: 48, height: 48, borderRadius: 12, marginBottom: 20 },
+  logo: { width: 64, height: 64 },
+  logoSmall: { width: 40, height: 40, marginBottom: 20 },
   code: { fontSize: 34, lineHeight: 42, fontWeight: '600', letterSpacing: 6, fontVariant: ['tabular-nums'] },
   actions: { alignSelf: 'stretch', marginTop: 28, gap: 10 },
   button: { minHeight: 48, borderRadius: radius.pill, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center' },

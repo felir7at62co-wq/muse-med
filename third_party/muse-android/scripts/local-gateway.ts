@@ -55,7 +55,12 @@ const computer = http.createServer(async (request, response) => {
     try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { body = {} }
     let answer: unknown
     try {
-      answer = { ok: true, value: await demo.call(String(body.endpoint ?? ''), body.payload ?? {}) }
+      let value = await demo.call(String(body.endpoint ?? ''), body.payload ?? {})
+      // A Muse computer also lists its plain-session chat, 「Muse 会话」 (DS Bot's agent); the app shows none.
+      if (body.endpoint === 'state' && value !== null && typeof value === 'object' && !('unchanged' in value)) {
+        value = { ...value, agents: [{ id: 'a-muse', name: 'Muse 会话', sessions: ['s-muse'] }] }
+      }
+      answer = { ok: true, value }
     } catch (error) {
       answer = { ok: false, error: { code: (error as { code?: string }).code ?? 'bot/failed', message: (error as Error).message } }
     }
