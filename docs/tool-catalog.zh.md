@@ -7394,7 +7394,7 @@ Source: [`packages/drama/tool-shot-script/src/index.ts`](../packages/drama/tool-
 
 ### `muse_production`
 
-Muse自有批量制作：preview读取完整分镜脚本、当前会话视频模型和剧变库存，按完整镜头自动分包，逐镜给出人物／服装、场景、道具、音频候选和依据；保存本地方案，不写剧变、不收费。read分页查看matches/packages/warnings；update只提交要调整的逐镜choices或requirements，刷新库存与模型后重新预览。apply将方案免费批量写入剧变并真实回读，已有同名同集卡原位更新；不提交生成。所有创作、匹配和时长问题为提示，不要求清零，也不需要用户逐包批准。预览结果须实际交回你看图／听音核对，不能在同一脚本里直接把未审候选连到apply。保留用户当前稿、原台词、说话人和换装节点；不要用一个全局人物映射覆盖不同镜头。缺声线看voice_follow_up：按已有制作授权先生成首个清晰讲话包，再核对和抽取、上传登记共享声线；换装不换声线时期。
+Muse自有批量制作：preview读取完整分镜脚本、当前会话视频模型和剧变库存，按完整镜头自动分包，逐镜给出人物／服装、场景、道具、音频候选和依据；保存本地方案，不写剧变、不收费。read分页查看matches/packages/warnings；update只提交要调整的逐镜choices或requirements，刷新库存与模型后重新预览。apply将方案免费批量写入剧变并真实回读，本工具以前保存的同集同名卡原位更新；不提交生成。本集其他卡不覆盖：新包默认接在它们后面编号和排序（如已有EP05-P1到P3时从EP05-P4起）。所有创作、匹配和时长问题为提示，不要求清零，也不需要用户逐包批准。预览结果须实际交回你看图／听音核对，不能在同一脚本里直接把未审候选连到apply。保留用户当前稿、原台词、说话人和换装节点；不要用一个全局人物映射覆盖不同镜头。缺声线看voice_follow_up：按已有制作授权先生成首个清晰讲话包，再核对和抽取、上传登记共享声线；换装不换声线时期。
 
 ```json
 {
@@ -7519,9 +7519,17 @@ Muse自有批量制作：preview读取完整分镜脚本、当前会话视频模
         ]
       }
     },
+    "name_prefix": {
+      "type": "string",
+      "description": "可选卡名前缀，默认EP加两位集号；包名为「前缀-P号」。"
+    },
+    "start_index": {
+      "type": "integer",
+      "description": "可选首包的P号；默认接在本集其他卡之后，update沿用上次方案的编号。"
+    },
     "targets": {
       "type": "array",
-      "description": "可选原卡选择：index是方案包序号，storyboard_id是实际原卡ID；null明确新建。默认复用同集同名唯一原卡，重名时按target_candidates核对，不猜、不重复建卡。",
+      "description": "可选原卡选择：index是方案包序号，storyboard_id是实际原卡ID；null明确新建。默认复用本工具先前保存的同集同名原卡，重名时按target_candidates核对，不猜、不重复建卡。",
       "items": {
         "type": "object",
         "additionalProperties": false,
