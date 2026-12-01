@@ -46,6 +46,14 @@ export async function clearSession(): Promise<void> {
   await SecureStore.deleteItemAsync(SESSION, LOCAL)
 }
 
+/** Ends the phone session at the gateway and clears its local record after confirmation. */
+export async function signOut(): Promise<void> {
+  const response = await museFetch('/logout', { method: 'POST' })
+  if (!response.ok && !refusedSession(response.status, response.url)) throw new Error(`logout ${response.status}`)
+  await clearSession()
+  notifySignedOut()
+}
+
 const signedOutListeners = new Set<() => void>()
 
 /**

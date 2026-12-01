@@ -164,6 +164,25 @@ test('a confirmed sign-in keeps the gateway session', async () => {
   assert.equal(await login.checkSignIn(attempt), 'expired')
 })
 
+test('signing out ends the phone session at the gateway before clearing it', async () => {
+  await session.saveSession(null) // React Native can hold the cookie in its own jar.
+  let signedOut = 0
+  const stop = session.onSignedOut(() => { signedOut += 1 })
+  try {
+    answers.push(json({}, 503))
+    await assert.rejects(session.signOut())
+    assert.equal(await session.hasSession(), true)
+    assert.equal(signedOut, 0)
+    answers.push(signInPage())
+    await session.signOut()
+    assert.deepEqual(calls.map(call => [call.method, new URL(call.url).pathname]), [['POST', '/logout'], ['POST', '/logout']])
+    assert.equal(await session.hasSession(), false)
+    assert.equal(signedOut, 1)
+  } finally {
+    stop()
+  }
+})
+
 test('the computer list puts online computers first and maps them for the team link', async () => {
   answers.push(json({ devices: [
     { id: 'old', name: '外出 Mac', state: 'offline', lastSeenAt: '2026-11-29T01:00:00Z' },

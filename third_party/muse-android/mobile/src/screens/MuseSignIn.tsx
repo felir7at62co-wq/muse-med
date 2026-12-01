@@ -6,7 +6,7 @@ import { ActivityIndicator, AppState, Image, Linking, Pressable, ScrollView, Sty
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { cancelSignIn, checkSignIn, SignInError, startSignIn, type SignInAttempt } from '../muse/login.ts'
 import { DevicesError, listMuseComputers, savedComputerOf, type MuseComputer } from '../muse/devices.ts'
-import { clearSession, hasSession } from '../muse/session.ts'
+import { clearSession, hasSession, signOut } from '../muse/session.ts'
 import type { SavedComputer } from '../store.ts'
 import { radius, type as typeScale, useTheme } from '../ui/tokens.ts'
 
@@ -100,7 +100,19 @@ export function MuseSignIn({ autoPick, onPicked, onCancel }: { autoPick: boolean
     setPhase({ kind: 'signin' })
   }, [attempt])
 
-  const signOut = useCallback(() => { void clearSession().then(() => setPhase({ kind: 'signin' })) }, [])
+  const endSession = async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await signOut()
+      if (alive.current) setPhase({ kind: 'signin' })
+    } catch {
+      if (alive.current) setPhase(previous => previous.kind === 'computers'
+        ? { ...previous, error: '退出登录未完成，请检查网络后重试。' } : previous)
+    } finally {
+      if (alive.current) setBusy(false)
+    }
+  }
 
   const button = (label: string, onPress: () => void, primary = true) => (
     <Pressable accessibilityRole="button" disabled={busy} onPress={onPress}
@@ -145,7 +157,7 @@ export function MuseSignIn({ autoPick, onPicked, onCancel }: { autoPick: boolean
           ? <Text style={[typeScale.settingsRow, { color: p.ink2 }]}>还没有登录着 Muse 的电脑</Text>
           : null}
         {phase.computers.map(item => (
-          <Pressable key={item.id} accessibilityRole="button" disabled={!item.online} onPress={() => onPicked(savedComputerOf(item))}
+          <Pressable key={item.id} accessibilityRole="button" disabled={busy || !item.online} onPress={() => onPicked(savedComputerOf(item))}
             style={({ pressed }) => [styles.row, { borderColor: p.line, backgroundColor: pressed ? p.hover : 'transparent', opacity: item.online ? 1 : 0.4 }]}>
             <View style={[styles.dot, { backgroundColor: item.online ? p.green : p.ink3 }]} />
             <Text style={[typeScale.settingsRow, { color: p.ink, flex: 1 }]} numberOfLines={1}>{item.name}</Text>
@@ -155,11 +167,11 @@ export function MuseSignIn({ autoPick, onPicked, onCancel }: { autoPick: boolean
         <View style={styles.actions}>{button('刷新', () => { setPhase({ kind: 'checking' }); void loadComputers(false) }, false)}</View>
         <View style={styles.footer}>
           {onCancel !== undefined ? (
-            <Pressable accessibilityRole="button" onPress={onCancel} hitSlop={8} style={styles.link}>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={onCancel} hitSlop={8} style={styles.link}>
               <Text style={[typeScale.settingsRow, { color: p.ink2 }]}>返回</Text>
             </Pressable>
           ) : <View />}
-          <Pressable accessibilityRole="button" onPress={signOut} hitSlop={8} style={styles.link}>
+          <Pressable accessibilityRole="button" disabled={busy} onPress={() => { void endSession() }} hitSlop={8} style={styles.link}>
             <Text style={[typeScale.settingsRow, { color: p.ink3 }]}>退出登录</Text>
           </Pressable>
         </View>
