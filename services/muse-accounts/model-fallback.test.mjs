@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createModelFallback,forwardAlongChain,movesOn,resolveModelFallback} from './model-fallback.mjs';
+import {createModelFallback,forwardAlongChain,movesOn,requestSnapshot,resolveModelFallback} from './model-fallback.mjs';
 import {createModelRequestMetadata} from './model-request-metadata.mjs';
 
 const CHAIN='deepseek-v4.1-flash-1017,deepseek-v4.1-flash,deepseek-v4-flash,gemini-4-argon,gemini-4-carbon,gemini-4-hydrogen';
@@ -117,4 +117,15 @@ test('the Desktop relay moves down the owner\'s chain, says which model answered
  assert.deepEqual(listed.map(model=>model.id),['a','b','c','old']);
  assert.equal(listed.find(model=>model.id==='old').unavailable.reason,'retired');
  assert.equal(listed.find(model=>model.id==='a').unavailable,undefined);
+});
+
+test('a later model starts from the request as sent, sharing its messages instead of copying them',()=>{
+ const messages=[{role:'user',content:'x'.repeat(1000)}];
+ const body={model:'a',messages,stream:true,reasoning_effort:'high'};
+ const fresh=requestSnapshot(body);
+ body.model='upstream-a';body.max_tokens=8192;delete body.reasoning_effort;body.thinking={type:'disabled'};
+ const next=fresh();
+ assert.deepEqual(next,{model:'a',messages,stream:true,reasoning_effort:'high'});
+ assert.equal(next.messages,messages,'messages are shared, not copied');
+ next.model='b';assert.equal(fresh().model,'a','each later model gets its own copy of the rewritten fields');
 });

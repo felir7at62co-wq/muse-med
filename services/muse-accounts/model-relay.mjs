@@ -1,7 +1,7 @@
 import {publicModelCatalog,publicModelMetadata,neutralModelNames,PUBLIC_MODEL_IDS} from './public-model-catalog.mjs';
 import {observeModelUsageBytes} from './model-usage-stream.mjs';
 import {forwardMeteredModel} from './model-usage.mjs';
-import {forwardAlongChain,movesOn} from './model-fallback.mjs';
+import {forwardAlongChain,movesOn,requestSnapshot} from './model-fallback.mjs';
 // Vendor credentials stay in the gateway's private data directory, never in a tenant mount.
 import http from 'node:http';
 import https from 'node:https';
@@ -287,7 +287,7 @@ export function createModelRelay({config,globalModels,flashRouting,modelCatalog=
    }
    controller.signal.throwIfAborted();
    const requested=body.model,plan=route&&!flash?fallback?.plan(route,requested,body,{metadata:globalModels?.metadata()}):undefined;
-   const original=plan?structuredClone(body):undefined;
+   const original=plan?requestSnapshot(body):undefined;
    const shape=(settings,target)=>{
     target.model=settings.model;
     for(const key of ['max_tokens','max_completion_tokens'])if(target[key]!==undefined)target[key]=Math.min(target[key],settings.maxTokens);
@@ -309,7 +309,7 @@ export function createModelRelay({config,globalModels,flashRouting,modelCatalog=
      // only a supplier's refusal from forwardModel moves on to the next model.
      if(index===0&&!plan.retired)return send(current,candidate.route,body,last?undefined:movesOn);
      const settings=candidate.route==='zhipu-official'&&poolKeys().length?undefined:globalModels?.resolve(candidate.route,candidate.id);
-     const target=structuredClone(original);target.model=settings?.model;
+     const target=original();target.model=settings?.model;
      let usable=!!settings?.apiKey;
      if(usable)try{resolveModelReasoning(settings,target);}catch{delete target.reasoning_effort;delete target.thinking;try{resolveModelReasoning(settings,target);}catch{usable=false;}}
      if(!usable){if(last){fail(503,'模型暂时都不可用，请稍后重试');return;}return {movedOn:true,code:'not_configured',status:null};}
