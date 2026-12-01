@@ -288,13 +288,15 @@ export function buildSubjectSelection(input: SubjectSelectionInput): SubjectSele
         const savedPairAgrees = configRows.length === 0
           || (configRows.length === 1 && configRow !== undefined && matchesSubject(configRow)
             && stableJson(previousIds ?? null) === stableJson(configIds[0] ?? null))
-        if (!matchesSubject(previous) || !savedPairAgrees) {
-          throw new JubianError('CONTRACT_CHANGED', 'Replacement subject has no confirmed material channel IDs')
-        }
-        channelIds = previousIds
+        // An unconfirmed saved pair may belong to the previous image: drop it rather than block the selection.
+        if (matchesSubject(previous) && savedPairAgrees) channelIds = previousIds
       }
     }
-    const material: Record<string, unknown> = { ...previous, ...channelIds }
+    const material: Record<string, unknown> = { ...previous }
+    // Never carry a stale or partial pair forward; write only the pair confirmed for this subject.
+    delete material.extAssetId
+    delete material.extGroupId
+    Object.assign(material, channelIds)
     material.assetId = trusted
     if ('hsAssetId' in material) material.hsAssetId = trusted
     material.materialAssetId = row.assetId
