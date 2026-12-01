@@ -1008,7 +1008,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-compaction-basic`
 
 - `inject`: `llm` · `tokenMeter` · `sessions`
-- `source`: [`packages/compaction/compaction-basic/src/types.ts:74`](../packages/compaction/compaction-basic/src/types.ts)
+- `source`: [`packages/compaction/compaction-basic/src/types.ts:73`](../packages/compaction/compaction-basic/src/types.ts)
 
 ```ts config-catalog
 /** Basic compaction configuration with an optional exact-target policy table. */
@@ -1037,9 +1037,8 @@ export interface CompactionPolicyConfig {
    * Optional positive best-effort bound. When a working-budget recovery misses
    * `workingTokenLimit` and the request is at or above the lower of this bound
    * and the calibrated safe input budget, recovery summarizes the largest
-   * feasible older range once even when that cannot reach the target. It also
-   * caps summary input at this bound minus the summary output cap and tool
-   * declarations. It never stops a turn; only the safe input budget does.
+   * feasible older range once even when that cannot reach the target. It never
+   * stops a turn; only the safe input budget does.
    */
   continueCeilingTokens?: number
   /**

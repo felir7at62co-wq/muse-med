@@ -24,8 +24,6 @@ export interface PressureRange {
 export interface PressureRangeOptions {
   /** Accept the largest useful range even when no range reaches the threshold. */
   readonly bestEffort?: boolean
-  /** Upper bound for the selected messages, so the summary request stays under a provider's real limit. */
-  readonly maxSelectedTokens?: number
   /** Receives the selection figures when a best-effort selection finds no range. */
   readonly onNoRange?: (facts: PressureSelectionFacts) => void
 }
@@ -39,7 +37,6 @@ export interface PressureSelectionFacts {
   readonly thresholdTokens: number
   readonly retainedBudget: number
   readonly protectedTailTokens: number
-  readonly maxSelectedTokens: number | null
   readonly surfaceNodes: number
 }
 
@@ -52,7 +49,7 @@ export interface PressureSelectionFacts {
  * @param spec - routed pressure threshold and configured retention budget.
  * @param meter - singleton estimator for checkpoint framing.
  * @param protectedNodes - current-step inputs whose earliest position and complete tail must remain verbatim.
- * @param options - best-effort acceptance and a cap on the selected summary input.
+ * @param options - best-effort acceptance and the no-range report.
  * @returns a feasible balanced range, a partial range under `bestEffort`, or null when no useful replacement fits.
  */
 export function selectPressureRange(
@@ -88,18 +85,11 @@ export function selectPressureRange(
     const end = measurement.nodes.findIndex(node => node.seq === range.end)
     return measurement.nodes.slice(start, end + 1).reduce((total, node) => total + node.tokens, 0)
   }
-  const cap = options.maxSelectedTokens
   let fallback: PressureRange | undefined
   for (const retention of [Math.max(retainedBudget, minimumRetention), minimumRetention]) {
-    let range = selectCompactableRange(session, measurement, retention)
+    const range = selectCompactableRange(session, measurement, retention)
     if (range === null) continue
-    let selectedTokens = selectedTokensOf(range)
-    if (cap !== undefined && selectedTokens > cap) {
-      // Retain more of the tail so only the older part, within the cap, is summarized.
-      range = selectCompactableRange(session, measurement, measurement.surfaceTokens - systemTokens - cap)
-      if (range === null) continue
-      selectedTokens = selectedTokensOf(range)
-    }
+    const selectedTokens = selectedTokensOf(range)
     if (selectedTokens <= minimumCheckpointTokens) continue
     if (measurement.totalTokens - selectedTokens + minimumCheckpointTokens < spec.thresholdTokens) return range
     fallback ??= range
@@ -109,7 +99,7 @@ export function selectPressureRange(
   options.onNoRange?.({
     totalTokens: measurement.totalTokens, surfaceTokens: measurement.surfaceTokens, fixedTokens, systemTokens,
     thresholdTokens: spec.thresholdTokens, retainedBudget, protectedTailTokens: minimumRetention,
-    maxSelectedTokens: cap ?? null, surfaceNodes: measurement.nodes.length,
+    surfaceNodes: measurement.nodes.length,
   })
   return null
 }
