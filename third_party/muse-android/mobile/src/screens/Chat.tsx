@@ -23,7 +23,7 @@ import { ActionRow, Dock, ViewJumpStrip } from './chat/dock.tsx'
 import { splitChatViews, viewFocusKey, viewReminderLabel } from './chat/inline-views.ts'
 import { learningForChat } from './chat/learning.ts'
 import { Composer, type Photo } from './chat/composer.tsx'
-import { reconcileOutbox } from './chat/outbox-match.ts'
+import { reconcileOutbox } from '../muse/outbox-match.ts'
 import { Actions, Item, keysOf, PhotoViewer, PhotoViewerCtx, type ChatItem, type FileRef, type ImageRef } from './chat/items.tsx'
 import { bumpMarkdownImageCache } from './chat/markdown.tsx'
 import { isComputerHandoff } from '../../../ds-bot/src/client/mark-states.js'
@@ -453,7 +453,7 @@ export function ChatView({ bot, room, focus, focusToken, header, onMissing }: { 
 
   // Chronological rows (oldest first) with stable keys and the desktop's time stamps.
   const items = useMemo(() => [...older, ...(page?.items ?? [])], [page, older])
-  // A sent message leaves the outbox once the chat shows its own new row (chat/outbox-match.ts).
+  // A sent message leaves the outbox once the chat shows its own new row (muse/outbox-match.ts).
   useEffect(() => {
     if (pending.length === 0) return
     const keys = keysOf(items)

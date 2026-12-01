@@ -4,7 +4,7 @@
 // before sending: through the gateway the echo often arrives on the live feed before the
 // send call answers). Each row answers for one sent message only, oldest first, so two
 // quick sends of the same text each wait for their own row.
-import type { ChatItem } from './items.tsx'
+import type { ChatItem } from '../screens/chat/items.tsx'
 
 /** A message on its way, as the chat's outbox keeps it. */
 export interface PendingSend { item: ChatItem; known?: Set<string> }

@@ -4,9 +4,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, AppState, Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { cancelSignIn, checkSignIn, SignInError, startSignIn, type SignInAttempt } from '../muse/login.ts'
-import { DevicesError, listMuseComputers, savedComputerOf, type MuseComputer } from '../muse/devices.ts'
-import { clearSession, hasSession, signOut } from '../muse/session.ts'
+import { cancelSignIn, checkSignIn, SignInError, startSignIn, type SignInAttempt } from './login.ts'
+import { DevicesError, listMuseComputers, savedComputerOf, type MuseComputer } from './devices.ts'
+import { clearSession, hasSession, signOut } from './session.ts'
 import type { SavedComputer } from '../store.ts'
 import { radius, type as typeScale, useTheme } from '../ui/tokens.ts'
 

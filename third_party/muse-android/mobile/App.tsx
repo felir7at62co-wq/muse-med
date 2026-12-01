@@ -21,7 +21,7 @@ import { ErrorBoundary } from './src/ui/error-boundary.tsx'
 import { avatarClock, noteInput } from './src/ui/avatar/host.ts'
 import { palette, ThemeContext, useTheme } from './src/ui/tokens.ts'
 // Muse: Feishu sign-in and 「我的电脑」 in place of DS Bot's pairing page.
-import { MuseSignIn } from './src/screens/MuseSignIn.tsx'
+import { MuseSignIn } from './src/muse/MuseSignIn.tsx'
 import { onSignedOut } from './src/muse/session.ts'
 import ShellB from './src/nav/ShellB.tsx'
 import { BrowserSession } from './src/team/BrowserSession'

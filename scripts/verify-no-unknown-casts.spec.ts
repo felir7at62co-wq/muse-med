@@ -347,6 +347,18 @@ describe('unknown assertion source discovery', () => {
     expect(verifyNoUnknownCasts(root)).toBe(0)
   })
 
+  it('excludes the Android app\'s pinned upstream source while checking Muse\'s own app code', () => {
+    const root = fixture()
+    for (const file of ['third_party/muse-android/mobile/src/team/seen.ts', 'third_party/muse-android/link/src/keys.ts', 'third_party/muse-android/ds-bot/src/client/inks.ts']) {
+      write(root, file, assertion)
+    }
+    git(root, 'add', '.')
+    expect(scanUnknownCasts(root)).toEqual([])
+    const owned = ['third_party/muse-android/mobile/src/muse/session.ts', 'third_party/muse-android/scripts/sync-ds-bot.mts']
+    for (const file of owned) write(root, file, assertion)
+    expect(scanUnknownCasts(root).map(cast => cast.file)).toEqual(owned.toSorted())
+  })
+
   it.each([
     ['dsh-feishu', 'tests'], ['dsh-im', 'tests'],
   ])('excludes only the pinned %s source directory while checking owned adapters and neighboring plugins', (plugin, upstreamTests) => {

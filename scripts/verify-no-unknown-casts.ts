@@ -121,7 +121,16 @@ function isSource(file: string): boolean {
     // These exact source snapshots are pinned in sources.json; owned sibling adapters remain scanned.
     && !file.startsWith('third_party/plugins/dsh-feishu/')
     && !file.startsWith('third_party/plugins/dsh-im/')
+    && !pinnedAndroidAppSource(file)
     && !file.startsWith('.agents/notes/archived/')
+}
+
+// The Android app keeps upstream DS Bot's phone app and link client (mobile/, link/) at the revision
+// MUSE_SOURCE.json names, and copies of the DS Bot client files they import (ds-bot/); Muse's own
+// code beside them (mobile/src/muse/, scripts/) remains scanned.
+function pinnedAndroidAppSource(file: string): boolean {
+  return ['third_party/muse-android/mobile/', 'third_party/muse-android/link/', 'third_party/muse-android/ds-bot/'].some(prefix => file.startsWith(prefix))
+    && !file.startsWith('third_party/muse-android/mobile/src/muse/')
 }
 
 /**
