@@ -741,8 +741,10 @@ add({name:'tasks.tags',kind:'change',title:'任务表：改标签',asker:'owner'
     return {do:'feedback.archive',id:item.id,revision:item.revision,archived:args.archived,
      card:[`${args.archived?'归档':'恢复'}意见：${item.title}`,`现在是 ${item.status}，第 ${item.revision} 版`].join('\n')};
    },
-   commit:async(ctx,plan)=>({item:await ctx.feedback.archive(ctx.viewer.session,plan.id,
-    {revision:plan.revision,archived:plan.archived},{origin:ctx.config.publicOrigin})})});
+   commit:async(ctx,plan)=>{
+    const item=await ctx.feedback.archive(ctx.viewer.session,plan.id,{revision:plan.revision,archived:plan.archived},{origin:ctx.config.publicOrigin});
+    return {item:withPeople(feedbackPeople(ctx),item)};
+   }});
  }
  for(const item of handedOver())add(item);
  return list;
@@ -787,16 +789,18 @@ async function planFeedback(ctx,args){
  * Perform a planned feedback change, then its archive if the plan asked for one.
  * @param {object} ctx Request context with `feedback`.
  * @param {object} plan A plan from `planFeedback`.
- * @returns {Promise<{item:object}>} The entry as it stands afterwards.
+ * @returns {Promise<{item:object}>} The entry as it stands afterwards, with the same identity display fields as the reads.
  */
 async function commitFeedback(ctx,plan){
  const options={origin:ctx.config.publicOrigin};
- if(plan.status===null&&plan.reply==='')return {item:await ctx.feedback.archive(ctx.viewer.session,plan.id,
-  {revision:plan.revision,archived:true},options)};
- const item=await ctx.feedback.update(ctx.viewer.session,plan.id,
-  {status:plan.status??plan.now,reply:plan.reply,revision:plan.revision},options);
- if(!plan.archive)return {item};
- return {item:await ctx.feedback.archive(ctx.viewer.session,plan.id,{revision:item.revision,archived:true},options)};
+ let item;
+ if(plan.status===null&&plan.reply===''){
+  item=await ctx.feedback.archive(ctx.viewer.session,plan.id,{revision:plan.revision,archived:true},options);
+ }else{
+  item=await ctx.feedback.update(ctx.viewer.session,plan.id,{status:plan.status??plan.now,reply:plan.reply,revision:plan.revision},options);
+  if(plan.archive)item=await ctx.feedback.archive(ctx.viewer.session,plan.id,{revision:item.revision,archived:true},options);
+ }
+ return {item:withPeople(feedbackPeople(ctx),item)};
 }
 
 /**

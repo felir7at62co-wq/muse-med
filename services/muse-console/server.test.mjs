@@ -455,6 +455,21 @@ test('feedback lists escape text and offer the change form only to managers',asy
  }finally{await app.close();}
 });
 
+test('the feedback page masks mobile numbers in directory names, placements and tooltips',async()=>{
+ const app=await serve();
+ try{
+  const members=answer.members.map(member=>member.id==='u3'?{...member,name:'<丙> 138-1234-5678',
+   departmentPaths:[[{id:'d11',name:'制作区'},{id:'d12',name:'素材组 13912345678'}]]}:member);
+  app.org.update({...answer,members},Date.now());
+  const response=await app.get('adm','/console/feedback');
+  assert.equal(response.status,200);
+  const page=await response.text();
+  assert.match(page,/&lt;丙&gt; 138\*{4}5678/);
+  assert.match(page,/title="制作区 \/ 素材组 139\*{4}5678"/);
+  assert.doesNotMatch(page,/138-1234-5678|13912345678/);
+ }finally{await app.close();}
+});
+
 test('gateway reader identifies viewers and refreshes the organization copy in the background for gateway administrators',async()=>{
  assert.equal(cookieValue('a=1; __Host-muse=tok_1','__Host-muse'),'tok_1');
  assert.equal(cookieValue('__Host-muse=bad value','__Host-muse'),null);

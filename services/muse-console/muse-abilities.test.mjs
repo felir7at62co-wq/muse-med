@@ -42,7 +42,7 @@ const entry=overrides=>({id:'a'.repeat(32),ownerId:'u3',username:'员工',title:
  attachments:[{name:'a.png',type:'image/png',size:10}],history:[{at:'2026-11-28T01:00:00.000Z',by:'员工',status:'new',reply:''}],...overrides});
 
 // A gateway stub that records what Muse sent it.
-function inboxStub(){
+function inboxStub({scoped=false}={}){
  const calls=[];
  let record=entry();
  const server=createServer(async(req,res)=>{
@@ -51,8 +51,13 @@ function inboxStub(){
   const url=new URL(req.url,'http://gateway.invalid');
   calls.push({method:req.method,path:url.pathname,query:url.search,headers:req.headers,body:chunks.length?JSON.parse(Buffer.concat(chunks)):null});
   const send=value=>{res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(value));};
-  if(req.method==='GET'&&url.pathname==='/api/muse.feedback')return send({total:1,items:[record]});
-  if(req.method==='GET'&&url.pathname.startsWith('/api/muse.feedback/'))return send(record);
+  const actor=tokens[req.headers.cookie?.split('=')[1]];
+  const visible=!scoped||actor==='u0'||actor==='u1'||actor===record.ownerId;
+  if(req.method==='GET'&&url.pathname==='/api/muse.feedback')return send(visible?{total:1,items:[record]}:{total:0,items:[]});
+  if(req.method==='GET'&&url.pathname.startsWith('/api/muse.feedback/')){
+   if(visible&&url.pathname==='/api/muse.feedback/'+record.id)return send(record);
+   res.writeHead(404,{'content-type':'application/json'});res.end('{}');return;
+  }
   if(req.method==='PATCH'){
    const body=JSON.parse(Buffer.concat(chunks));
    if(body.revision!==record.revision){res.writeHead(409,{'content-type':'application/json'});res.end(JSON.stringify({error:'意见已变化'}));return;}
@@ -803,4 +808,37 @@ test('feedback.list and feedback.get name the writer and each handling step for 
   assert.deepEqual([one.who.name,one.history[0].by,one.history[0].byName],['丙','138****5678','138****5678']);
   assert.ok(!JSON.stringify([listed,one]).includes('12345678'));
  }finally{fixture.close();}
+});
+
+test('feedback JSON keeps the names and masked identity fields after handle and archive',async()=>{
+ const stub=inboxStub({scoped:true});await gatewayOf(stub);
+ const app=await serve(stub);
+ try{
+  const item=entry({username:'acct+86 138-1234-5678',history:[{at:'2026-11-28T01:00:00.000Z',by:'acct+86 138-1234-5678',status:'new'},
+   {at:'2026-11-28T01:30:00.000Z',by:'139-2345-6789',status:'reviewing'}]});
+  stub.set(item);
+  const get='muse/abilities/feedback.get?id='+item.id,list='muse/abilities/feedback.list';
+  assert.equal((await app.call('tok-lead',list)).value.result.total,0);
+  assert.equal((await app.call('tok-lead',get)).status,404);
+  const own=(await app.call('tok-c',get)).value.result;
+  const shown=answer=>{
+   assert.equal(answer.who?.name,'员工');
+   assert.equal(answer.username,'acct+86 138****5678');
+   assert.equal(answer.history[0].byName,'员工');
+   assert.equal(answer.history[1].byName,'139****6789');
+   assert.ok(!JSON.stringify(answer).includes('1234-5678'));
+   assert.ok(!JSON.stringify(answer).includes('2345-6789'));
+  };
+  const post=(operation,body)=>app.call('tok-own','muse/'+operation,{method:'POST',body});
+  const handle=await post('prepare',{ability:'feedback.handle',id:item.id,status:'resolved',reply:'已处理'});
+  const handled=await post('commit',{token:handle.value.token});
+  assert.equal(handled.status,200);
+  shown(handled.value.result.item);
+  const archive=await post('prepare',{ability:'feedback.archive',id:item.id,archived:true,revision:handled.value.result.item.revision});
+  const archived=await post('commit',{token:archive.value.token});
+  assert.equal(archived.status,200);
+  shown(archived.value.result.item);
+  shown(own);
+  shown((await app.call('tok-own',list)).value.result.items[0]);
+ }finally{await app.close();stub.server.close();}
 });

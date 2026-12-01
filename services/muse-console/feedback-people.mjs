@@ -6,15 +6,15 @@
  */
 import {placementOf} from './placement.mjs';
 
-// A mainland mobile number inside a username: three digits, the middle four masked, the last four.
-const MOBILE=/(?<!\d)(1[3-9]\d)\d{4}(\d{4})(?!\d)/g;
+// Mainland mobile numbers may include a country code and spaces or hyphens between groups.
+const MOBILE=/(?<!\d)((?:(?:\+?86|0086)[ \u00a0\u202f-]?)?1[3-9]\d)[ \u00a0\u202f-]?\d{4}[ \u00a0\u202f-]?(\d{4})(?!\d)/g;
 
 /**
- * A username as it may be shown: a mobile number in it keeps its first three and last four digits.
- * @param {unknown} username Gateway username.
- * @returns {string} The username with any mobile number masked, or '' for a value that is not a string.
+ * An identity label as it may be shown, with the middle four digits of a mobile number masked.
+ * @param {unknown} label Gateway username, directory name or placement label.
+ * @returns {string} The label with mobile numbers masked, or an empty string for a value that is not a string.
  */
-export const maskUsername=username=>typeof username==='string'?username.replace(MOBILE,'$1****$2'):'';
+export const maskUsername=label=>typeof label==='string'?label.replace(MOBILE,'$1****$2'):'';
 
 /**
  * A reader of people for feedback entries in one request.
@@ -28,14 +28,15 @@ export function feedbackPeople(ctx){
   const account=known.has(accountId)?accountId:byUsername.get(username)??null;
   if(!account)return {account:null,name:maskUsername(username)||'—',place:'',title:''};
   const at=placement.of(account);
-  return {account,name:maskUsername(ctx.names.nameOf(account)),place:[at.department?.name,at.group?.name].filter(Boolean).join(' · '),title:ctx.names.departmentOf(account)};
+  return {account,name:maskUsername(ctx.names.nameOf(account)),place:[at.department?.name,at.group?.name].filter(Boolean).map(maskUsername).join(' · '),
+   title:maskUsername(ctx.names.departmentOf(account))};
  };
  return {person,name:username=>person(null,username).name};
 }
 
 /**
  * A feedback entry as the console passes it on: `who` names its writer, each history entry gets `byName`, and the
- * usernames in it have any mobile number masked. The gateway account id stays as it is.
+ * identity fields have mobile numbers masked. The submit step uses the writer's account identity.
  * @param {ReturnType<typeof feedbackPeople>} people Reader from `feedbackPeople`.
  * @param {object} item The gateway's feedback entry.
  * @returns {object} The entry with names.
@@ -44,5 +45,9 @@ export function withPeople(people,item){
  if(!item||typeof item!=='object')return item;
  const who=people.person(item.ownerId,item.username);
  return {...item,username:maskUsername(item.username),who:{name:who.name,place:who.place,title:who.title},
-  history:Array.isArray(item.history)?item.history.map(entry=>entry&&typeof entry==='object'?{...entry,by:maskUsername(entry.by),byName:people.name(entry.by)}:entry):item.history};
+  history:Array.isArray(item.history)?item.history.map((entry,index)=>{
+   if(!entry||typeof entry!=='object')return entry;
+   const submitted=index===0&&typeof item.createdAt==='string'&&entry.at===item.createdAt&&entry.by===item.username&&entry.status==='new';
+   return {...entry,by:maskUsername(entry.by),byName:submitted?who.name:people.name(entry.by)};
+  }):item.history};
 }
