@@ -6,6 +6,7 @@ import type { VideoSourceQaVerifier } from '@deepseek-ai/dsh-tool-video-inspect/
 import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { z } from 'zod'
 import { sourceClockConformBindingSchema, type SourceClockConformBinding } from './source-clock-conform.ts'
+import { mirrorIssuedReceipts, type IssuedReceiptLedger } from './issued-receipts.ts'
 
 export { sourceClockConformBindingSchema, type SourceClockConformBinding } from './source-clock-conform.ts'
 
@@ -37,9 +38,10 @@ function ptcKey(value: { rootCallId: string; parentCallId: string; subCallId: st
 /**
  * Establish the current Session's trusted source-clock conform evidence.
  * @param ctx - The Host scope carrying the Session projection registry.
+ * @param ledger - Host record of edits issued in any ordinary Session, consulted when this Session has none.
  * @returns A verifier for one exact, completed native or PTC tool result.
  */
-export async function createSourceClockConformVerifier(ctx: Context): Promise<(
+export async function createSourceClockConformVerifier(ctx: Context, ledger?: IssuedReceiptLedger): Promise<(
   session: Session, binding: SourceClockConformBinding, signal: AbortSignal,
 ) => void> {
   const projection = await ctx.sessionProjections.register<'episodeSourceClockConform', State>({
@@ -65,11 +67,14 @@ export async function createSourceClockConformVerifier(ctx: Context): Promise<(
       return { ...state, pending, edits: { ...state.edits, [pathKey(checked.data.output.path)]: checked.data } }
     },
   })
+  mirrorIssuedReceipts(ctx, ledger, 'episodeSourceClockConform',
+    session => session.header.origin === 'subagent' ? {} : projection.stateOf(session).edits)
   return (session, binding, signal) => {
     signal.throwIfAborted()
     const edits = session === undefined || session.header.origin === 'subagent' ? undefined : projection.stateOf(session).edits
     const key = pathKey(binding.output.path)
-    const saved = edits !== undefined && Object.hasOwn(edits, key) ? edits[key] : undefined
+    const saved = (edits !== undefined && Object.hasOwn(edits, key) ? edits[key] : undefined)
+      ?? ledger?.read(session, 'episodeSourceClockConform', key, sourceClockConformBindingSchema)
     if (saved === undefined || receipt(saved) !== receipt(binding)) {
       throw new Error('SOURCE_CLOCK_SESSION: 请在当前普通 Muse 会话运行 drama_conform_clip，并引用本次工具真实回执。')
     }

@@ -56,6 +56,7 @@ export function isLocalDialoguePatchOutput(project: string, output: string): boo
 
 /** Exact local artifacts whose successful execution the Host must establish. */
 export interface SourceQaEvidenceBinding {
+  readonly project?: string
   readonly mediaPath: string
   readonly mediaSha256: string
   readonly ocrPath: string
@@ -395,7 +396,7 @@ async function evidence(project: string, value: unknown, expectedMedia: string, 
   }
   const { duration, start, end } = inspectOcr(ocr.value)
   inspectReport(inspection.value, ocr.value, duration)
-  const binding: SourceQaEvidenceBinding = { mediaPath: media, mediaSha256: expectedSha256,
+  const binding: SourceQaEvidenceBinding = { project, mediaPath: media, mediaSha256: expectedSha256,
     ocrPath: ocr.path, ocrSha256: ocr.sha256, inspectionPath: inspection.path, inspectionSha256: inspection.sha256,
     sessionId: text(value.inspection.session_id, '审看会话'), reviewId: text(value.inspection.review_id, '审看ID'),
     ...(localDialoguePatch === undefined ? {} : { localDialoguePatch }), ...(localRepair === undefined ? {} : { localRepair }) }

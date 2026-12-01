@@ -5,7 +5,7 @@ import { z } from 'zod'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import { isAgentLoopRequest, IMAGE_OFFLOAD_REQUIRED_CODE } from '@deepseek-ai/dsh-llm'
+import { isAgentLoopRequest, IMAGE_OFFLOAD_REQUIRED_CODE, LlmError } from '@deepseek-ai/dsh-llm'
 import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { probeVideo, runMedia } from './media.ts'
 import { scanReviewFrames } from './review-scan.ts'
@@ -35,12 +35,17 @@ const parameters = z.object({ method: z.enum(['scan', 'next', 'revisit', 'observ
 
 function taskResult(review: VideoReview, limit: number, batch = false) {
   const pending = review.frames.filter(frame => frame.observation === undefined)
-  const selected = (pending.length ? pending : review.frames).filter(frame => !batch || frame.image !== undefined).slice(0, limit)
+  const refused = pending.filter(frame => frame.refused_request_seq !== undefined)
+  const selected = (pending.length ? pending : review.frames)
+    .filter(frame => !batch || frame.image !== undefined && frame.refused_request_seq === undefined).slice(0, limit)
   return { review_id: review.id, episode: review.episode, path: review.path, source_version: review.source_version,
     follow_up: review.follow_up ?? { status: 'active' as const },
     scan_complete: review.scan_complete, scanned_until: review.scanned_until, duration: review.duration,
     total: review.frames.length, recorded: review.frames.length - pending.length, pending: pending.length,
     complete: pendingReview(review) === 0,
+    ...refused.length ? { refused_sample_count: refused.length, refused_samples: refused.slice(0, 100).map(frame => ({
+      frame_id: frame.id, time_seconds: frame.time, request_seq: frame.refused_request_seq,
+    })) } : {},
     event_groups: (review.event_groups ?? []).map(event => ({ ...event, evidence_current: reviewEventCurrent(event, review.frames),
       evidence_source: 'model_authored_observations', evidence: reviewEventEvidence(event, review.frames) })),
     ...review.transcript_reference === undefined ? {} : { transcript_reference: review.transcript_reference },
@@ -48,9 +53,9 @@ function taskResult(review: VideoReview, limit: number, batch = false) {
     frames: selected.map((frame) => {
       const { image, decode: _decode, ...data } = frame
       return { ...data, ...batch && image !== undefined ? { image } : {},
-        status: frame.observation !== undefined ? '已记录' : frame.exposed ? '待记录' : '待查看' }
+        status: frame.observation !== undefined ? '已记录' : frame.refused_request_seq !== undefined ? '请求批次被拒，待人工核对' : frame.exposed ? '待记录' : '待查看' }
     }),
-    next: review.follow_up?.status === 'closed' ? 'closed' : !review.scan_complete ? 'scan' : pending.length ? 'next' : 'complete',
+    next: review.follow_up?.status === 'closed' ? 'closed' : !review.scan_complete ? 'scan' : pending.length > refused.length ? 'next' : refused.length ? 'human_review' : 'complete',
     notice: review.follow_up?.status === 'closed' ? '已结束本视频的后续跟进；原扫描、观察和证据缺口保留，不自动继续。'
       : '逐张记录画面中可见的人物、位置、动作、神态或道具，以及相对前后画面的变化；不清楚的内容写入uncertainty并定点补看。'
       + '图片进入模型请求不代表语义判断正确。待查看或未记录帧是当前视频的证据缺口，不代表已完成；不拦截Word导出或present。'
@@ -184,7 +189,8 @@ export async function applyCompleteReview(ctx: Context, config: Config,
     throw Error('Complete video observation requires sessionProjections and llm')
   }
   const readReviews = await installReviewState(ctx)
-  const readFrameImages = config.offloadObservedFrames ? await installFrameImageState(ctx) : undefined
+  const frameHistory = await installFrameImageState(ctx)
+  const readFrameImages = config.offloadObservedFrames ? frameHistory : undefined
   const readSourceQa = await installSourceQaState(ctx)
   const sessions = new Map<SessionId, Session>()
   const batchLimits = new Map<SessionId, number>()
@@ -216,23 +222,46 @@ export async function applyCompleteReview(ctx: Context, config: Config,
     }
     const admitted = session === undefined || !model?.inputModalities?.includes('image') ? []
       : Object.values(reviewsOf(readReviews, session)).flatMap(review => review.frames
-        .filter(frame => !frame.exposed && frame.image !== undefined
+        .filter(frame => !frame.exposed && frame.refused_request_seq === undefined && frame.image !== undefined
           && delivered.get(`${review.id}/${frame.id}`) === frame.image.attachmentId)
         .map(frame => ({ path: review.path, review: review.id, frame: frame.id, image: frame.image?.attachmentId })))
     const retainedPending = retained.map(image => admitted.some(frame => `${frame.review}/${frame.frame}` === image.label
       && frame.image === image.attachment) ? image.label : undefined)
-    let successful = false
-    for await (const chunk of next()) {
-      if (chunk.type === 'finish') {
-        successful = chunk.reason.kind === 'stop' || chunk.reason.kind === 'tool-calls'
-        if (chunk.reason.kind === 'error' && chunk.reason.failure.code === IMAGE_OFFLOAD_REQUIRED_CODE
-          && chunk.reason.failure.offloadImages !== undefined && session !== undefined) {
-          const current = batchLimits.get(session.id) ?? config.reviewBatchFrames
-          const reduced = reviewBatchAfterOffload(retainedPending, chunk.reason.failure.offloadImages, current)
-          if (reduced < current) batchLimits.set(session.id, reduced)
-        }
+    const recordRefusal = () => {
+      if (!active || !session || options.signal?.aborted || !model?.inputModalities?.includes('image')) return
+      const refused = new Set<string>()
+      for (const review of Object.values(reviewsOf(readReviews, session))) {
+        const frames = review.frames.map((frame) => {
+          const label = `${review.id}/${frame.id}`
+          if (frame.image === undefined || frame.observation !== undefined || frame.refused_request_seq !== undefined
+            || delivered.get(label) !== frame.image.attachmentId) return frame
+          refused.add(label)
+          return { ...frame, refused_request_seq: requestStart }
+        })
+        if (frames.some((frame, index) => frame !== review.frames[index])) saveReview(readReviews, session, { ...review, frames })
       }
-      yield chunk
+      if (refused.size && ctx.sessions.messageProjections.some(item => item.type === 'image/offload')) {
+        offloadFrameImages(session, frameHistory, label => refused.has(label), '此请求批次被内容审核拒绝，相关帧未审，留待人工核对。')
+      }
+    }
+    let successful = false
+    try {
+      for await (const chunk of next()) {
+        if (chunk.type === 'finish') {
+          if (chunk.reason.kind === 'error' && chunk.reason.failure.code === 'CONTENT_FILTER') recordRefusal()
+          successful = chunk.reason.kind === 'stop' || chunk.reason.kind === 'tool-calls'
+          if (chunk.reason.kind === 'error' && chunk.reason.failure.code === IMAGE_OFFLOAD_REQUIRED_CODE
+            && chunk.reason.failure.offloadImages !== undefined && session !== undefined) {
+            const current = batchLimits.get(session.id) ?? config.reviewBatchFrames
+            const reduced = reviewBatchAfterOffload(retainedPending, chunk.reason.failure.offloadImages, current)
+            if (reduced < current) batchLimits.set(session.id, reduced)
+          }
+        }
+        yield chunk
+      }
+    } catch (error) {
+      if (error instanceof LlmError && error.failure.code === 'CONTENT_FILTER') recordRefusal()
+      throw error
     }
     if (!active || !successful || options.signal?.aborted || session === undefined) return
     if (readFrameImages !== undefined && isAgentLoopRequest(options)) {
@@ -632,7 +661,7 @@ export async function applyCompleteReview(ctx: Context, config: Config,
           if (notes.size !== args.observations.length) throw Error('Duplicate observation frame_id')
           for (const [id, note] of notes) {
             const frame = review.frames.find(frame => frame.id === id)
-            if (!frame?.exposed) throw Error(`VIDEO_FRAME_NOT_VIEWED: ${id}尚未进入成功的图像模型请求。`)
+            if (!frame?.exposed || frame.refused_request_seq !== undefined) throw Error(`VIDEO_FRAME_NOT_VIEWED: ${id}尚未进入成功的图像模型请求。`)
             if (/^(已查看|看完了|同上|已记录|无变化|same|viewed)[。.!\s]*$/iu.test(note.visible)) throw Error('请记录具体画面内容，不能只确认已查看。')
           }
           review = { ...review, frames: review.frames.map((frame) => {
@@ -672,7 +701,8 @@ export async function applyCompleteReview(ctx: Context, config: Config,
         if (args.method === 'status') return describe(review)
         if (!review.scan_complete) throw Error('VIDEO_SCAN_INCOMPLETE: 请先完成scan。')
         await imageRoute(ctx, { ...exec, signal })
-        const next = review.frames.filter(frame => frame.observation === undefined).slice(0, batchFrames)
+        const next = review.frames.filter(frame => frame.observation === undefined && frame.refused_request_seq === undefined)
+          .slice(0, batchFrames)
         const updated = new Map<string, (typeof review.frames)[number]>()
         const ffmpeg = await ctx.subprocess.resolveExecutable(config.ffmpegPath, undefined, signal)
         for (const frame of next) {

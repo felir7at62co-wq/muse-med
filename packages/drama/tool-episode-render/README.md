@@ -11,6 +11,8 @@ English | [中文](README.zh.md)
 
 Turn selected shot videos into a delivered episode without hand-written FFmpeg commands. `drama_render` measures each line's times from the shot that speaks it, prepares inputs, renders the medium-specific delivery style, and checks measurable output properties. `drama_video` records reversible user bans for exact video versions and exposes their labels and reasons. A ban needs no review evidence; neither an unbanned version nor a successful technical check means content approval.
 
+A replacement worker can reuse native offline word timing, pronunciation and local-edit receipts for the same project. Source adoption reads the original review Session and checks the current source, report and OCR. A replacement soundtrack invalidates the affected clip and its dependent final output.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)
@@ -192,7 +194,7 @@ Long-line fitting accepts only word edges that round to the cue's exact SRT mill
 
 Call `speech_coverage` with `shots`, `timeline`, final displayed `subtitle_srt`, and `speech_transcripts` to compare every existing same-source timed word, including one- or two-character and script-extraneous speech. The read-only report distinguishes recognized words without subtitles, subtitles without corresponding recognition, and time mismatches. Complete cues matched to whole words tolerate up to one delivery frame at each edge plus SRT millisecond rounding. Source bytes, transcript receipts and raw results must match. The operation uses existing ASR evidence and makes no provider calls.
 
-The mapping may cite an `audio_transcribe offline` receipt issued in the current Session. `align_subtitles.py --speech-transcripts` can use its exact recognized-word file to build a subtitle candidate, and strict coverage independently verifies the native issuance and current source and transcript digests. A local result with no reliable words leaves the clip pending, even if the script declares no dialogue.
+The mapping may cite an `audio_transcribe offline` receipt issued by this Host for the project. `align_subtitles.py --speech-transcripts` can use its exact recognized-word file to build a subtitle candidate, and strict coverage independently verifies the native issuance and current source and transcript digests. A local result with no reliable words leaves the clip pending, even if the script declares no dialogue.
 
 When a cue partially overlaps an exact phrase in the same clip, a nearby edge word outside the cue can produce one timing mismatch with the measured word IDs. The overlap matches stay unchanged. A word already matched to another cue, an ambiguous claim, or a gap over 300 ms next to the missed word keeps the findings separate.
 

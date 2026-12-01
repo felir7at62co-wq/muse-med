@@ -1,10 +1,11 @@
-/** Bind local word timing to the exact media and receipt issued in this Session. */
+/** Bind local word timing to the exact media and receipt a real transcription issued, in this or an earlier Session. */
 import { isAbsolute, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type { VideoObservationVerifier } from '@deepseek-ai/dsh-tool-video-inspect'
 import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { z } from 'zod'
+import { mirrorIssuedReceipts, type IssuedReceiptLedger } from './issued-receipts.ts'
 
 const path = z.string().min(1).max(32767).refine(isAbsolute)
 const digest = z.hash('sha256')
@@ -52,9 +53,10 @@ function append<T>(record: Record<string, T>, key: string, value: T, limit: numb
 /**
  * Build a verifier from this Host's bounded native tool history.
  * @param ctx - Host context that owns the session projections.
- * @returns A session-bound verifier factory for native word timing receipts.
+ * @param ledger - Host record of receipts issued in any Session, consulted when this Session has none.
+ * @returns A verifier factory for native word timing receipts.
  */
-export async function installOfflineWordEvidence(ctx: Context): Promise<
+export async function installOfflineWordEvidence(ctx: Context, ledger?: IssuedReceiptLedger): Promise<
   (session: Session, signal: AbortSignal) => OfflineWordReceiptVerifier> {
   const projection = await ctx.sessionProjections.register({ key: 'episodeOfflineWordEvidence', stateVersion: 1, stateSchema,
     init: (_header, inheritedEventCount) => ({ inheritedEventCount, pending: {}, receipts: {} }),
@@ -77,9 +79,12 @@ export async function installOfflineWordEvidence(ctx: Context): Promise<
       return { ...next, receipts: append(state.receipts, pathKey(receipt.receipt), receipt, 128) }
     },
   })
+  mirrorIssuedReceipts(ctx, ledger, 'episodeOfflineWordEvidence', session => projection.stateOf(session).receipts)
   return (session, signal) => (receipt) => {
     signal.throwIfAborted()
-    const current = session === undefined ? undefined : projection.stateOf(session).receipts[pathKey(receipt.receipt)]
+    const key = pathKey(receipt.receipt)
+    const current = (session === undefined ? undefined : projection.stateOf(session).receipts[key])
+      ?? ledger?.read(session, 'episodeOfflineWordEvidence', key, offlineWordReceipt)
     if (current === undefined || JSON.stringify(current) !== JSON.stringify(receipt)) {
       throw new Error('当前会话缺少此声音的实际本地转写回执，请用 audio_transcribe offline 对当前文件重新转写。')
     }

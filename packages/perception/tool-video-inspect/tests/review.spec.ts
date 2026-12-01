@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
-import { basename, join, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
@@ -34,7 +34,7 @@ import { applyCompleteReview } from '../src/review.ts'
 import { compareReviewDraft } from '../src/review-compare.ts'
 import { z } from 'zod'
 
-type Plan = { name: string; args: object } | (() => { name: string; args: object }) | 'fail' | 'offload' | 'offload-throw' | undefined
+type Plan = { name: string; args: object } | (() => { name: string; args: object }) | 'fail' | 'refusal' | 'offload' | 'offload-throw' | undefined
 class Model extends LlmAdapter {
   plans: Plan[] = []
   requests: GenerateOptions[] = []
@@ -44,6 +44,7 @@ class Model extends LlmAdapter {
     const next = this.plans.shift(), plan = typeof next === 'function' ? next() : next
     if (plan === 'offload-throw') throw new LlmError('Synthetic image budget', IMAGE_OFFLOAD_REQUIRED_CODE, { offloadImages: 1 })
     if (plan === 'offload') { yield { type: 'finish', reason: { kind: 'error', failure: { code: IMAGE_OFFLOAD_REQUIRED_CODE, message: 'Synthetic image budget', offloadImages: 1 } } }; return }
+    if (plan === 'refusal') { yield { type: 'finish', reason: { kind: 'error', failure: { code: 'CONTENT_FILTER', message: 'Request refused' } } }; return }
     if (plan === 'fail') { yield { type: 'finish', reason: { kind: 'error', failure: { code: 'FIXTURE', message: 'Synthetic failure' } } }; return }
     if (plan === undefined) { yield { type: 'finish', reason: { kind: 'stop' } }; return }
     yield { type: 'block-start', index: 0, blockType: 'tool-call' }
@@ -140,6 +141,25 @@ async function fixture(options: {
   return { ctx, readReviews, verifySourceQa, root, config, manuscript, handle, input, plugin, agent, adapter,
     run, call, review, record, results, reviewTool }
 }
+
+it('retains observations, marks the refused request batch unreviewed and continues with independent frames', async () => {
+  const h = await fixture({ offload: true, config: { reviewBatchFrames: 1, offloadObservedFrames: true } })
+  await h.run(h.call('scan'), h.record, h.call('next'), 'refusal', undefined)
+  const first = h.review().frames.find(frame => frame.observation !== undefined)!
+  const refused = h.review().frames.filter(frame => frame.refused_request_seq !== undefined)
+  expect(refused).toHaveLength(1)
+  expect(refused[0]!.observation).toBeUndefined()
+  expect(h.review().frames.find(frame => frame.id === first.id)?.observation).toEqual(first.observation)
+  await h.run(h.call('status', { review_id: h.review().id }), undefined)
+  const result = h.results().at(-1)!.content[0]
+  if (result?.type !== 'text') throw Error('Missing saved progress')
+  expect(JSON.parse(result.text)).toMatchObject({ complete: false, refused_sample_count: 1,
+    refused_samples: [{ frame_id: refused[0]!.id, time_seconds: refused[0]!.time }] })
+  await h.run(h.call('next'), undefined)
+  const frames = h.results().at(-1)!.content.filter(block => block.type === 'text' && block.text.startsWith('VIDEO_FRAME '))
+  expect(frames.length).toBeGreaterThan(0)
+  expect(frames.every(block => block.type === 'text' && !block.text.includes('/' + refused[0]!.id + ' '))).toBe(true)
+}, 60_000)
 
 function reportPath(h: Awaited<ReturnType<typeof fixture>>): string {
   const block = h.results().at(-1)!.content.find(block => block.type === 'text')!
@@ -272,6 +292,11 @@ it.each([{ ptc: false, companion: false }, { ptc: true, companion: false }, { pt
       sessionId: observed.observation_session_id, reviewId: h.review().id }
     const verify = (value = binding) => h.verifySourceQa(h.agent.session, value, new AbortController().signal)
     await expect(verify()).resolves.toBeUndefined()
+    const nextWorker = h.ctx.sessions.create(SessionId('review-handoff'), { meta: { cwd: h.root } })
+    const transfer = { ...binding, project: h.root }
+    await expect(h.verifySourceQa(nextWorker, transfer, new AbortController().signal)).resolves.toBeUndefined()
+    await expect(h.verifySourceQa(nextWorker, { ...transfer, mediaPath: copy }, new AbortController().signal)).rejects.toThrow('SOURCE_QA_REVIEW')
+    await expect(h.verifySourceQa(nextWorker, { ...transfer, project: dirname(h.root) }, new AbortController().signal)).rejects.toThrow('SOURCE_QA_SESSION')
     if (process.platform === 'win32') {
       await expect(verify({ ...binding, mediaPath: binding.mediaPath.toUpperCase(), ocrPath: binding.ocrPath.toUpperCase(),
         inspectionPath: binding.inspectionPath.toUpperCase() })).resolves.toBeUndefined()

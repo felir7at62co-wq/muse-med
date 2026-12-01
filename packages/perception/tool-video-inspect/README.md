@@ -11,6 +11,8 @@ English | [中文](README.zh.md)
 
 `video_inspect` probes local video or returns a bounded set of decoded frames to an image-capable model. `video_ocr` recognizes visible text from bounded local frame batches without invoking a model or cloud speech service. Both preserve source presentation timestamps and version evidence.
 
+When an image request returns CONTENT_FILTER, status retains completed observations and reports the frame IDs, timestamps and request sequence of the rejected batch. Continue independent frames with next. Rejected samples stay unreviewed and formal completion requires resolving those gaps.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)

@@ -2,13 +2,15 @@
 import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import type { Session } from '@deepseek-ai/dsh-session'
+import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
 import { hasReviewUncertainty, installReviewState, pendingReview, reviewEvidenceJson, reviewsOf, type VideoReviewReader } from './review-state.ts'
 import { installSourceQaState, sourceQaOwnsReview, sourceQaStateOf, type SourceQaStateReader } from './source-qa-state.ts'
 
 /** Exact video and observation files already hashed by a Host consumer. */
 export interface VideoObservationEvidenceBinding {
+  /** Host-validated project for replaying an issuing Session's evidence after worker handoff. */
+  readonly project?: string
   /** Current video, in the same Host filesystem. */
   readonly mediaPath: string
   /** SHA-256 independently checked by the caller against the current media bytes. */
@@ -86,9 +88,7 @@ async function verifyVideoEvidence(ctx: Context, session: Session | undefined,
   binding: VideoObservationEvidenceBinding, signal: AbortSignal, readReviews: VideoReviewReader,
   readSourceQa: SourceQaStateReader,
   ocrBinding?: Pick<VideoSourceQaEvidenceBinding, 'ocrPath' | 'ocrSha256'>): Promise<void> {
-  if (session === undefined || binding.sessionId !== session.id) throw Error(ocrBinding === undefined
-    ? 'SOURCE_QA_SESSION: 需当前会话实际完整审看记录，不能借用其他会话认可。'
-    : 'SOURCE_QA_SESSION: 需当前会话实际OCR和完整审看记录，不能借用其他会话认可。')
+  if (session === undefined) throw Error('SOURCE_QA_SESSION: 需要发起核验的会话。')
   signal.throwIfAborted()
   const policy = ctx.sandboxPolicy.resolve({ session })
   const source = await ctx.fs.resolve(binding.mediaPath, { cwd: policy.workspaceRoot, signal })
@@ -97,8 +97,29 @@ async function verifyVideoEvidence(ctx: Context, session: Session | undefined,
     try { return (await ctx.fs.resolve(file, { cwd: policy.workspaceRoot, signal })).targetKey === target.targetKey }
     catch { signal.throwIfAborted(); return false }
   }
+  const readOwner = (owner: Session) => ({
+    workspace: ctx.sandboxPolicy.resolve({ session: owner }).workspaceRoot,
+    delegated: owner.header.origin === 'subagent',
+    reviews: Object.values(reviewsOf(readReviews, owner)).filter(row => row.id === binding.reviewId)
+      .map(row => ({ row, owned: sourceQaOwnsReview(readSourceQa, owner, row.id, row.path) })),
+    issuance: sourceQaStateOf(readSourceQa, owner),
+  })
+  const capture = async () => {
+    if (session.id === binding.sessionId) return readOwner(session)
+    if (binding.project === undefined || session.header.origin === 'subagent') throw Error('SOURCE_QA_SESSION: 需要已核实的项目和原始审看会话。')
+    const { workspaceRoot } = policy
+    const project = await ctx.fs.resolve(binding.project, { cwd: workspaceRoot, signal })
+    const containsProject = async (path: string) => ctx.fs.contains(await ctx.fs.resolve(path, { cwd: workspaceRoot, signal }), project)
+    if (!await containsProject(workspaceRoot) || !ctx.fs.contains(project, source)) throw Error('SOURCE_QA_SESSION: 视频必须属于接手工作区和本项目。')
+    const id = SessionId(binding.sessionId)
+    const live = ctx.sessions.get(id)
+    const saved = live === undefined ? await ctx.get('sessionQuery')?.inspectSession(id, readOwner, signal) : readOwner(live)
+    if (saved === undefined || saved.delegated || !await containsProject(saved.workspace)) throw Error('SOURCE_QA_SESSION: 找不到同项目的原始审看会话。')
+    return saved
+  }
+  const owner = await capture()
   let review: ReturnType<typeof reviewsOf>[string] | undefined
-  for (const candidate of Object.values(reviewsOf(readReviews, session))) {
+  for (const { row: candidate } of owner.reviews) {
     if (candidate.id === binding.reviewId && await sameTarget(candidate.path, source)) { review = candidate; break }
   }
   if (review === undefined || review.id !== binding.reviewId || pendingReview(review) !== 0 || review.frames.length === 0
@@ -106,7 +127,7 @@ async function verifyVideoEvidence(ctx: Context, session: Session | undefined,
       || frame.observation === undefined || hasReviewUncertainty(frame.observation.uncertainty))) {
     throw Error(`SOURCE_QA_REVIEW: 当前视频仍需${reviewTool}完整scan、next实际看图及observe；缺口可通过scan.timestamps_seconds免费补看。`)
   }
-  if (!sourceQaOwnsReview(readSourceQa, session, review.id, review.path)) {
+  if (!owner.reviews.some(entry => entry.row === review && entry.owned)) {
     throw Error('SOURCE_QA_SESSION: 源片审看来自继承会话，当前会话须重新扫描并实际审看。')
   }
   const captured = JSON.stringify(review)
@@ -123,7 +144,7 @@ async function verifyVideoEvidence(ctx: Context, session: Session | undefined,
   const ocr = ocrBinding === undefined ? undefined : await read(ocrBinding.ocrPath, ocrBinding.ocrSha256)
   const inspection = await read(binding.inspectionPath, binding.inspectionSha256)
   if (new TextDecoder('utf-8', { fatal: true }).decode(inspection.bytes) !== reviewEvidenceJson(review)) throw Error('SOURCE_QA_REVIEW: 报告不是当前会话的准确完整观察记录。')
-  const issuance = sourceQaStateOf(readSourceQa, session)
+  const issuance = owner.issuance
   const pending = (names: readonly string[]) => [...Object.values(issuance.native), ...Object.values(issuance.nested)]
     .some(name => names.includes(name))
   const pendingMessage = ocrBinding === undefined
@@ -142,7 +163,7 @@ async function verifyVideoEvidence(ctx: Context, session: Session | undefined,
   }
   let inspected = false
   for (const [file, issued] of Object.entries(issuance.reviews)) {
-    if (issued.review_id === review.id && issued.source_version === review.source_version && issued.session_id === session.id
+    if (issued.review_id === review.id && issued.source_version === review.source_version && issued.session_id === binding.sessionId
       && issued.sha256 === binding.inspectionSha256 && await sameTarget(file, inspection.target)
       && await sameTarget(issued.path, source)) { inspected = true; break }
   }
@@ -151,7 +172,7 @@ async function verifyVideoEvidence(ctx: Context, session: Session | undefined,
     throw Error(`SOURCE_QA_REVIEW: 报告路径不是当前会话成功${reviewTool}完整审看输出。`)
   }
   if ((await ctx.fs.stat(source, signal))?.version !== review.source_version
-    || JSON.stringify(reviewsOf(readReviews, session)[review.path]) !== captured) throw Error('SOURCE_QA_CHANGED: 核验期间源片或观察记录变化。')
+    || !(await capture()).reviews.some(entry => entry.owned && JSON.stringify(entry.row) === captured)) throw Error('SOURCE_QA_CHANGED: 核验期间源片或观察记录变化。')
   if (ocrBinding !== undefined) {
     for (const frame of review.frames) {
       const check = frame.observation?.character_checks?.find(item => item.status !== 'match')

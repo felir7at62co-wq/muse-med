@@ -32,6 +32,7 @@ export const characterChecksSchema = z.array(z.object({
 /** Persisted frame, encoded image reference and optional grounded observation. */
 export const reviewFrameSchema = z.object({ id: z.string(), time: z.number(), reasons: z.array(z.string()),
   decode: z.object({ start_seconds: z.number().nonnegative(), frame_index: z.number().int().nonnegative() }).optional(),
+  refused_request_seq: z.number().int().nonnegative().optional(),
   image: imageSchema.optional(), decoded_time: z.number().optional(), exposed: z.boolean().default(false),
   observation: z.object({ visible: z.string().min(8), change: z.string().min(2), uncertainty: z.string(),
     character_checks: characterChecksSchema.optional() }).optional() })
