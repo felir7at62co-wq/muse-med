@@ -20,6 +20,7 @@
  * and that conclusion is what authorizes a paid PUT.
  */
 import { recordedVideoPreview, recoveryProject } from './video-recovery-project.ts'
+import { unsentVideoReceipt } from './video-preflight-receipt.ts'
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
 import { promptRiskReview } from './prompt-risk.ts'
 import type { PromptRiskReviewOptions } from './prompt-risk.ts'
@@ -1526,7 +1527,9 @@ Promise<VideoBatchReport> {
       item.preview.storyboardId, nativeEpisodeScope(item.preview.payload))
     const existing = classifyExistingNativeMatches(related, expectationOf(item.preview, []))
     if (existing.status !== 'none') {
-      throw new JubianError('CONTRACT_CHANGED', `Storyboard ${item.preview.storyboardId} has a prior or ambiguous task`)
+      const receipt = unsentVideoReceipt(keys, 'prior_or_ambiguous_task',
+        `请只读核对分镜 ${item.preview.storyboardId} 的历史任务归属。`)
+      throw new JubianError('CONTRACT_CHANGED', `Storyboard ${item.preview.storyboardId} has a prior or ambiguous task\n${receipt}`)
     }
     const legacyRecord = await recordedLegacyKey(ledger, item.preview)
     if (legacyRecord !== null) throw new JubianError('CONTRACT_CHANGED',

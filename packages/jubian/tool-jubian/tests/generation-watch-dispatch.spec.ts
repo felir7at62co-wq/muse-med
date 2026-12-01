@@ -134,8 +134,63 @@ async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEf
     await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
       projects: { 2708: { limit: '10', unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
   }
-  return { ctx: current, root, requests, agent, store, ledger, plan, invoke, workspace, directoryFiber, ownedFiber }
+  return { ctx: current, root, requests, agent, store, ledger, plan, invoke, workspace, directoryFiber, ownedFiber, board }
 }
+
+it('reports the unpaid two-card rework preflight and its single-card follow-ups without a PUT', async () => {
+  // Replay of the EP02 P4/P6 receipts: two new frozen previews on cards with completed old videos.
+  // IDs, assets, previews and dialogue are local substitutes. The old tasks contain no proof of either new key.
+  const f = await host({ recorded: false })
+  const transport = vi.mocked(fetch), previous = transport.getMockImplementation()!
+  const sample = JSON.parse(await readFile(new URL('./fixtures/rework-unsent-preflight.json', import.meta.url), 'utf8')) as {
+    previousTasks: Array<{ id: number; storyboardId: number; subtaskId: number }>
+    checkpoint: { startedKeys: string[]; noSend: boolean; dispatchFinished: boolean }
+    outcomes: Array<{ status: string; detail: string }>
+  }
+  const past = sample.previousTasks.map(task => ({ ...task, scriptId: 2708, taskType: 1 }))
+  let exposeHistory = false
+  transport.mockImplementation(async (input, init) => {
+    const path = new URL(input instanceof Request ? input.url : input.toString()).pathname
+    if (path === '/aigc/storyboard/2') return Response.json({ code: 200, data: { ...f.board, id: 2, storyboardName: 'EP09-P2' } })
+    if (exposeHistory && path === '/admin/aigc/video/task/list') return Response.json({ code: 200, data: { total: 2, rows: past } })
+    if (exposeHistory && path === '/admin/aigc/video/task/sub/list') {
+      const body = JSON.parse(init?.body as string) as { aigcVideoTaskId: string | number }
+      const task = past.find(row => row.id === Number(body.aigcVideoTaskId))!
+      return Response.json({ code: 200, data: { total: 1, rows: [
+        { id: task.subtaskId, aigcVideoTaskId: task.id, storyboardId: task.storyboardId, status: 2 },
+      ] } })
+    }
+    const history = past.find(task => path === `/admin/aigc/video/task/${task.id}`)
+    if (exposeHistory && history) return Response.json({ code: 200, data: history })
+    return previous(input, init)
+  })
+  const other = await f.invoke({ method: 'prepare_video', storyboard_id: 2, project_dir: f.root }, false)
+  expect(other.isError, JSON.stringify(other.content)).toBe(false)
+  const plans = [f.plan, other.value as typeof f.plan]
+  const items = plans.map(plan => ({ preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }))
+  exposeHistory = true
+  const batch = await f.invoke({ method: 'submit_video_batch', video_previews: items })
+  expect(batch.isError).toBe(true)
+  expect(batch.error?.message).toContain('"reason":"prior_or_ambiguous_task"')
+  const [run] = await f.store.listAll()
+  expect(await f.store.hasNoSend(run!.id)).toBe(true)
+  const originalPacks = run!.packs
+  expect(originalPacks.map(pack => pack.outcome)).toEqual(sample.outcomes)
+  const indexPath = join(f.root, 'jubian', 'generation-watches', 'ownership.v2.json')
+  const index = JSON.parse(await readFile(indexPath, 'utf8')) as { runs: Record<string, unknown> }
+  expect(index.runs[run!.id]).toMatchObject(sample.checkpoint)
+  for (const item of items) {
+    const single = await f.invoke({ method: 'submit_video', ...item })
+    expect(single.isError).toBe(true)
+    expect(JSON.parse(single.error!.message.split('\n').at(-1)!)).toMatchObject({
+      status: 'not_sent', put_sent: false, reason: 'previous_preflight_unsent',
+      results: [{ idempotency_key: item.idempotency_key, task_id: null }],
+    })
+  }
+  expect((await f.store.load(run!.id))?.packs).toEqual(originalPacks)
+  expect(await f.ledger.records()).toEqual([])
+  expect(f.requests.filter(row => row.method === 'PUT')).toEqual([])
+})
 
 it('keeps the original watch on replay without reviving an archived group', async () => {
   const f = await host()
