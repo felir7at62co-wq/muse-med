@@ -275,6 +275,7 @@ export function spendMap(records){
 export const CANDIDATE_VIEWER=Object.freeze({account:'console-candidates',name:'选题数据包',username:'',role:'member'});
 /** Rows read from each Fanqie board. */
 const PER_BOARD=40;
+const CLIP_READ_CONCURRENCY=6;
 
 /**
  * Read the sources and store today's lists. Each source that fails is a gap; the list is still written.
@@ -315,17 +316,23 @@ export async function collectCandidates({state,records,data,douyin=null,now,segm
  const previous=new Map(last?state.prepare('SELECT key,data_json FROM candidates WHERE day=?').all(last).map(row=>[row.key,{data:JSON.parse(row.data_json)}]):[]);
  const built=buildCandidates({hits,books,library:libraryRows(state,{heat}),spend,douyin:curve,previous,now,segments});
  if(!station)built.gaps.unshift('station');
- // 抖音切片 for each A 线 drama: how many clips, their likes and the hot comments kept, and 「观众在说」 when a Bot wrote one.
- // Nothing is added while the station does not collect clips.
- if(station?.douyinClips)await quiet('candidates_clips_failed',async()=>{
-  for(const row of built.rows){
-   if(row.line!=='A'||typeof row.data.workId!=='string')continue;
-   const answer=await station.douyinClips(viewer,{id:row.data.workId,readings:1,comments:200});
-   if(!answer?.clips.length)continue;
-   row.data.clips={count:answer.clips.length,likes:answer.clips.reduce((sum,clip)=>sum+(Number.isFinite(clip.latest?.likes)?clip.latest.likes:0),0),comments:answer.comments.length,
-    audience:answer.audience?{text:answer.audience.text.slice(0,300),stale:!!answer.audience.stale}:null};
+ if(station?.douyinClips){
+  const dramas=built.rows.filter(row=>row.line==='A'&&typeof row.data.workId==='string');
+  let clipReadFailed=false;
+  for(let start=0;start<dramas.length;start+=CLIP_READ_CONCURRENCY){
+   await Promise.all(dramas.slice(start,start+CLIP_READ_CONCURRENCY).map(async row=>{
+    const result=await quiet('candidates_clips_failed',async()=>({
+     answer:await station.douyinClips(viewer,{id:row.data.workId,readings:1,comments:200}),
+    }));
+    if(result===null){clipReadFailed=true;return;}
+    const {answer}=result;
+    if(!answer?.clips.length)return;
+    row.data.clips={count:answer.clips.length,likes:answer.clips.reduce((sum,clip)=>sum+(Number.isFinite(clip.latest?.likes)?clip.latest.likes:0),0),comments:answer.comments.length,
+     audience:answer.audience?{text:answer.audience.text.slice(0,300),stale:!!answer.audience.stale}:null};
+   }));
   }
- });
+  if(clipReadFailed)built.gaps.push('douyin_clips');
+ }
  saveCandidates(state,{day,rows:built.rows,gaps:built.gaps,now});
  return {day,rows:built.rows.length,gaps:built.gaps};
 }

@@ -140,6 +140,23 @@ test('each A 线 drama carries its Douyin clip numbers and 「观众在说」 fr
  assert.ok(candidatesOf(db).lines.A.every(row=>row.clips===undefined));
 });
 
+test('a failed clip read leaves a gap and preserves the other works’ clip summaries',async()=>{
+ const db=fresh(),records=()=>new DatabaseSync(':memory:'),asked=[];
+ const data={socket:true,hits:async()=>({items:[hit('w','剧'),hit('v','剧二')],total:2}),
+  boards:async(_viewer,{platform,board})=>platform==='fanqie'&&!board?{boards:[],view:null}:{view:{items:[]}},
+  douyinClips:async(_viewer,{id})=>{
+   asked.push(id);
+   if(asked.length===1)throw Object.assign(new Error('failed clip read'),{code:'timeout'});
+   return {clips:[{clipId:'c',title:'切片',latest:{likes:7}}],comments:[],audience:null};
+  }};
+ const result=await collectCandidates({state:db,records,data,now});
+ assert.equal(asked.length,2);
+ assert.ok(result.gaps.includes('douyin_clips'));
+ const rows=candidatesOf(db).lines.A;
+ assert.equal(rows.find(row=>row.workId===asked[0]).clips,undefined);
+ assert.deepEqual(rows.find(row=>row.workId===asked[1]).clips,{count:1,likes:7,comments:0,audience:null});
+});
+
 test('with the station\'s 主编选题 marks A 线 goes by 剧种, each by its own score; a confirmed Fanqie IP goes last; old evaluations keep the old order',()=>{
  const hit=(id,marks,extra={})=>({work:{id:'hongguo:'+id,title:'剧'+id,tags:[]},evaluation:{qualified:true,collection:{value:1000},...marks===undefined?{}:{marks},...extra}});
  const {rows}=buildCandidates({now:Date.now(),library:[],spend:null,douyin:null,books:[],hits:[

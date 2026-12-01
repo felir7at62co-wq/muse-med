@@ -339,7 +339,7 @@ test('the 候选 view lists the day\'s candidates by line; a lead starts one int
  const app=await serve();
  try{
   const day=new Date(Date.now()+8*3_600_000).toISOString().slice(0,10);
-  saveCandidates(app.state,{day,gaps:['douyin'],now:Date.now(),rows:[
+  saveCandidates(app.state,{day,gaps:['douyin','douyin_clips'],now:Date.now(),rows:[
    {line:'A',key:'A:hongguo:1',title:'<新剧>',data:{workId:'hongguo:1',url:'https://hongguo.test/1',qualified:true,unmet:[],fanqieIp:'none',collection:123456,douyin:{state:'pass',views:61_000_000,delta:12_000_000},sink:3,spend:{fen:500_000_00,through:'2026-11-29'},base:null,episodes:80,clips:{count:23,likes:410_000,comments:60,audience:{text:'爽点在<打脸>。',stale:false}}}},
    {line:'B',key:'B:fq:1',title:'书一',data:{workId:'fq:1',url:'https://fanqie.test/1',category:'都市',words:30000,serial:'已完结',readers:9000,readersDelta:300,rank:2,base:null}}]});
   const page=await (await app.get('own','/console/tasks?view=candidates')).text();
@@ -347,8 +347,9 @@ test('the 候选 view lists the day\'s candidates by line; a lead starts one int
   assert.match(page,/<b>&lt;新剧&gt;<\/b>/);
   assert.match(page,/<small>抖音<\/small><b>6100万<\/b><small class="up">\+1200万<\/small>/);
   assert.match(page,/<small>累计消耗<\/small><b>¥50万<\/b>/);
-  assert.match(page,/<span class="cdx"><span>抖音切片 23 · 总赞 41万 · 热评 60<\/span><span class="cda" title="爽点在&lt;打脸&gt;。">观众在说：爽点在&lt;打脸&gt;。<\/span><\/span>/);
+  assert.match(page,/<span class="cdx"><span>抖音切片 23 · 总赞 41万 · 热评 60<\/span><span class="cd-audience" title="爽点在&lt;打脸&gt;。">观众在说：爽点在&lt;打脸&gt;。<\/span><\/span>/);
   assert.match(page,/抖音逐日播放还没有/);
+  assert.match(page,/<p class="note">抖音逐日播放还没有，日增按两天读数算 · 部分剧的抖音切片未读到<\/p>/);
   assert.match(page,/action="\/console\/tasks\/candidates\/build"/,'managers may rebuild');
   const member=await (await app.get('c','/console/tasks?view=candidates')).text();
   assert.doesNotMatch(member,/candidates\/build/);
