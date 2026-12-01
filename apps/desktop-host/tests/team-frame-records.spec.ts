@@ -44,3 +44,20 @@ it('names the first stretch without frames, a missing duration and a record with
   expect(teamRecordCoverage(parseTeamFrameRecord(header + rows(['开场', '结尾'])), bounds))
     .toEqual({ complete: false, reason: '团队逐帧记录里读不到时间码' })
 })
+
+it('uses the labeled timestamp column instead of the frame ordinal', () => {
+  const record = parseTeamFrameRecord([
+    '- 来源：剧 001.mp4，时长 9 秒', '| 序号 | 时间码 | 画面 |', '|---|---|---|',
+    '| 1 | 00:00 | 开场 |', '| 2 | 00:04 | 车窗 |', '| 3 | 00:08 | 片尾 |',
+  ].join('\n'))
+  expect(record).toMatchObject({ source: '剧 001.mp4', times: [0, 4, 8] })
+  expect(teamRecordCoverage(record, bounds)).toEqual({ complete: true })
+})
+
+it('rejects frame timestamps later than the stated end of the video', () => {
+  const record = parseTeamFrameRecord([
+    '- 来源：原片/0001.mp4，时长 5 秒', '| 时间 | 画面 |', '|---|---|',
+    '| 00:00 | 开场 |', '| 00:04 | 车窗 |', '| 00:08 | 片尾 |',
+  ].join('\n'))
+  expect(teamRecordCoverage(record, bounds)).toMatchObject({ complete: false })
+})
