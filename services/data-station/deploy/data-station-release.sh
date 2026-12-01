@@ -34,6 +34,105 @@ remote(){ "${SSHIN[@]}" "bash -s"; }
 master(){ ssh -S "$MASTER" -O check "$HOST" >/dev/null 2>&1 || { echo "the SSH master connection ($MASTER) is not running; open it first (see deploy/README.md)" >&2; exit 3; }; }
 short(){ git -C "$R" rev-parse --short=10 "$1"; }
 
+# All four operations hold the same lock from preflight through the final health check.
+release_remote(){
+ {
+  printf 'set -euo pipefail\nBASE=%q\nSTAGE=%q\nRELEASE_NAME=%q\n' "$BASE" "$STAGE" "${1:-}"
+  cat <<'EOS'
+exec 9>"$BASE/.release.lock"
+flock -n 9 || { echo 'release-lock-unavailable' >&2; exit 1; }
+
+real_directory(){ [ -d "$1" ] && [ ! -L "$1" ]; }
+missing_path(){ [ ! -e "$1" ] && [ ! -L "$1" ]; }
+
+check_swap(){
+ local incoming=$1 retired=$2 device directory
+ if ! real_directory "$BASE/app" || ! real_directory "$BASE/app/.data" || ! real_directory "$incoming" ||
+    ! missing_path "$incoming/.data" || ! missing_path "$retired"; then
+  printf 'swap-preflight-failed app=%s incoming=%s retired=%s\n' "$BASE/app" "$incoming" "$retired" >&2
+  return 1
+ fi
+ device=$(stat -c '%d' -- "$BASE")
+ for directory in "$BASE/app" "$BASE/app/.data" "$incoming"; do
+  if [ "$(stat -c '%d' -- "$directory")" != "$device" ]; then
+   printf 'swap-filesystem-mismatch path=%s\n' "$directory" >&2
+   return 1
+  fi
+ done
+}
+
+stop_service(){
+ local i state result
+ systemctl stop muse-data-web
+ for i in $(seq 1 70); do
+  state=$(systemctl show -p ActiveState --value muse-data-web)
+  case "$state" in inactive|failed) break;; esac
+  sleep 1
+ done
+ case "$state" in inactive|failed) ;; *) printf 'still-running active=%s\n' "$state" >&2; return 1;; esac
+ if pgrep -f -- "$BASE/app/dist-server/main[.]js" >/dev/null; then
+  echo 'process-left' >&2
+  return 1
+ else
+  result=$?
+ fi
+ if [ "$result" -ne 1 ]; then
+  printf 'process-check-failed status=%s\n' "$result" >&2
+  return 1
+ fi
+}
+
+restore_app(){
+ local incoming=$1 retired=$2
+ if ! missing_path "$BASE/app"; then
+  mv -T -- "$BASE/app" "$incoming" || return 1
+ fi
+ if real_directory "$incoming/.data"; then
+  mv -T -- "$incoming/.data" "$retired/.data" || return 1
+ fi
+ real_directory "$retired/.data" && mv -T -- "$retired" "$BASE/app"
+}
+
+recover_swap(){
+ local result=$1 incoming=$2 retired=$3 directory
+ if missing_path "$retired" || restore_app "$incoming" "$retired"; then
+  printf 'swap-failed app=%s service-stopped\n' "$BASE/app" >&2
+ else
+  printf 'swap-recovery-failed app=%s incoming=%s retired=%s service-stopped\n' "$BASE/app" "$incoming" "$retired" >&2
+  for directory in "$BASE/app" "$incoming" "$retired"; do
+   if real_directory "$directory/.data"; then printf 'state-directory=%s\n' "$directory/.data" >&2; fi
+  done
+ fi
+ exit "$result"
+}
+
+# Publish the replacement app only after it contains the live state.
+swap_app() (
+ local incoming=$1 retired=$2
+ trap 'recover_swap "$?" "$incoming" "$retired"' EXIT
+ trap 'exit 1' HUP INT TERM
+ mv -T -- "$BASE/app" "$retired"
+ mv -T -- "$retired/.data" "$incoming/.data"
+ mv -T -- "$incoming" "$BASE/app"
+ trap - EXIT HUP INT TERM
+)
+
+wait_healthy(){
+ local prefix=${1:-} i active=unknown code=000
+ for i in $(seq 1 120); do
+  if ! code=$(curl -s --max-time 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:19617/api/health); then code=000; fi
+  if ! active=$(systemctl show -p ActiveState --value muse-data-web); then active=unknown; fi
+  if [ "$active" = active ] && [ "$code" = 200 ]; then break; fi
+  sleep 1
+ done
+ printf '%sactive=%s health=%s\n' "$prefix" "$active" "$code"
+ [ "$active" = active ] && [ "$code" = 200 ]
+}
+EOS
+  cat
+ } | remote
+}
+
 pack(){
  local sha; sha="$(git -C "$R" rev-parse "$1")"
  [ -d "$PACKWT" ] || git -C "$R" worktree add --detach "$PACKWT" "$sha" >/dev/null
@@ -80,49 +179,40 @@ stage(){
 
 switch(){
  master; local name; name="$(short "$1")"
- cat <<EOS | remote
-set -euo pipefail
-test -d $BASE/app-new-$name
-ts=\$(date -u +%Y%m%dT%H%M%SZ); echo "\$ts" > $STAGE/switched-at
-systemctl stop muse-data-web
-for i in \$(seq 1 70); do systemctl is-active -q muse-data-web || break; sleep 1; done
-systemctl is-active -q muse-data-web && { echo still-running; exit 1; }
-pgrep -f "$BASE/app/dist-server/main.js" >/dev/null && { echo process-left; exit 1; }
-# Swap the code; the state directory moves with a rename on the same disk, nothing is copied.
-mv $BASE/app $BASE/app-old-live-\$ts
-mv $BASE/app-new-$name $BASE/app
-mv $BASE/app-old-live-\$ts/.data $BASE/app/.data
-echo "$BASE/app-old-live-\$ts" > $STAGE/previous-app
-install -o root -g muse-data-web -m 0640 $STAGE/console-mode.env $BASE/access/console-mode.env
-install -m 0644 $STAGE/muse-data-web.service /etc/systemd/system/muse-data-web.service
+ cat <<'EOS' | release_remote "$name"
+ts=$(date -u +%Y%m%dT%H%M%SZ)
+incoming="$BASE/app-new-$RELEASE_NAME"
+retired="$BASE/app-old-live-$ts"
+check_swap "$incoming" "$retired"
+stop_service
+swap_app "$incoming" "$retired"
+printf '%s\n' "$retired" > "$STAGE/previous-app"
+printf '%s\n' "$ts" > "$STAGE/switched-at"
+install -o root -g muse-data-web -m 0640 "$STAGE/console-mode.env" "$BASE/access/console-mode.env"
+install -m 0644 "$STAGE/muse-data-web.service" /etc/systemd/system/muse-data-web.service
 install -d -m 0755 /etc/systemd/system/muse-data-web.service.d
-install -m 0644 $STAGE/console-mode.conf /etc/systemd/system/muse-data-web.service.d/console-mode.conf
-install -m 0644 $STAGE/muse-data.tmpfiles.conf /etc/tmpfiles.d/muse-data.conf
+install -m 0644 "$STAGE/console-mode.conf" /etc/systemd/system/muse-data-web.service.d/console-mode.conf
+install -m 0644 "$STAGE/muse-data.tmpfiles.conf" /etc/tmpfiles.d/muse-data.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/muse-data.conf
 systemctl daemon-reload
 systemctl start muse-data-web
-for i in \$(seq 1 120); do code=\$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:19617/api/health || true); [ "\$code" = 200 ] && break; sleep 1; done
-echo "active=\$(systemctl is-active muse-data-web) health=\$code"
+wait_healthy
 EOS
 }
 
 rollback(){
  master
- cat <<'EOS' | sed "s#@BASE@#$BASE#g;s#@STAGE@#$STAGE#g" | remote
-set -euo pipefail
-prev=$(cat @STAGE@/previous-app); test -d "$prev"
-ts=$(date -u +%Y%m%dT%H%M%SZ)
-systemctl stop muse-data-web
-for i in $(seq 1 70); do systemctl is-active -q muse-data-web || break; sleep 1; done
-mv @BASE@/app @BASE@/app-failed-$ts
-mv "$prev" @BASE@/app
-mv @BASE@/app-failed-$ts/.data @BASE@/app/.data
+ cat <<'EOS' | release_remote
+incoming=$(cat "$STAGE/previous-app")
+retired="$BASE/app-failed-$(date -u +%Y%m%dT%H%M%SZ)"
+check_swap "$incoming" "$retired"
+stop_service
+swap_app "$incoming" "$retired"
 rm -f /etc/systemd/system/muse-data-web.service.d/console-mode.conf
-install -m 0644 @STAGE@/muse-data-web.service.previous /etc/systemd/system/muse-data-web.service
+install -m 0644 "$STAGE/muse-data-web.service.previous" /etc/systemd/system/muse-data-web.service
 systemctl daemon-reload
 systemctl start muse-data-web
-for i in $(seq 1 120); do code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:19617/api/health || true); [ "$code" = 200 ] && break; sleep 1; done
-echo "rolled back active=$(systemctl is-active muse-data-web) health=$code"
+wait_healthy 'rolled back '
 EOS
 }
 
@@ -142,41 +232,30 @@ stage_code(){
 
 switch_code(){
  master; local name; name="$(short "$1")"
- cat <<EOS | remote
-set -euo pipefail
-test -d $BASE/app-new-$name
-mkdir -p $STAGE
-ts=\$(date -u +%Y%m%dT%H%M%SZ)
-systemctl stop muse-data-web
-for i in \$(seq 1 70); do systemctl is-active -q muse-data-web || break; sleep 1; done
-systemctl is-active -q muse-data-web && { echo still-running; exit 1; }
-pgrep -f "$BASE/app/dist-server/main.js" >/dev/null && { echo process-left; exit 1; }
-mv $BASE/app $BASE/app-old-live-\$ts
-mv $BASE/app-new-$name $BASE/app
-mv $BASE/app-old-live-\$ts/.data $BASE/app/.data
-echo "$BASE/app-old-live-\$ts" > $STAGE/previous-app-code
+ cat <<'EOS' | release_remote "$name"
+incoming="$BASE/app-new-$RELEASE_NAME"
+retired="$BASE/app-old-live-$(date -u +%Y%m%dT%H%M%SZ)"
+check_swap "$incoming" "$retired"
+mkdir -p "$STAGE"
+stop_service
+swap_app "$incoming" "$retired"
+printf '%s\n' "$retired" > "$STAGE/previous-app-code"
 systemctl start muse-data-web
-for i in \$(seq 1 120); do code=\$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:19617/api/health || true); [ "\$code" = 200 ] && break; sleep 1; done
-echo "active=\$(systemctl is-active muse-data-web) health=\$code"
+wait_healthy
 EOS
 }
 
 rollback_code(){
  master
- cat <<'EOS' | sed "s#@BASE@#$BASE#g;s#@STAGE@#$STAGE#g" | remote
-set -euo pipefail
-prev=$(cat @STAGE@/previous-app-code); test -d "$prev"
-ts=$(date -u +%Y%m%dT%H%M%SZ)
-systemctl stop muse-data-web
-for i in $(seq 1 70); do systemctl is-active -q muse-data-web || break; sleep 1; done
-systemctl is-active -q muse-data-web && { echo still-running; exit 1; }
-mv @BASE@/app @BASE@/app-failed-$ts
-mv "$prev" @BASE@/app
-mv @BASE@/app-failed-$ts/.data @BASE@/app/.data
-rm -f @STAGE@/previous-app-code
+ cat <<'EOS' | release_remote
+incoming=$(cat "$STAGE/previous-app-code")
+retired="$BASE/app-failed-$(date -u +%Y%m%dT%H%M%SZ)"
+check_swap "$incoming" "$retired"
+stop_service
+swap_app "$incoming" "$retired"
+rm -f "$STAGE/previous-app-code"
 systemctl start muse-data-web
-for i in $(seq 1 120); do code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:19617/api/health || true); [ "$code" = 200 ] && break; sleep 1; done
-echo "code rolled back active=$(systemctl is-active muse-data-web) health=$code"
+wait_healthy 'code rolled back '
 EOS
 }
 
