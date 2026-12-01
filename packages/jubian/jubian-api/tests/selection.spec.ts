@@ -436,6 +436,10 @@ describe('replacement image channel identity', () => {
     { source: 'active subject', subject: newChannel, parent: {} },
     { source: 'parent asset', subject: {}, parent: newChannel },
     { source: 'both sources', subject: newChannel, parent: newChannel },
+    { source: 'active subject with matching parent group ID', subject: newChannel,
+      parent: { extGroupId: newChannel.extGroupId } },
+    { source: 'active subject with matching parent asset ID', subject: newChannel,
+      parent: { extAssetId: newChannel.extAssetId } },
   ])('replaces the pair from $source in both lists under the same material key', ({ subject, parent }) => {
     const input = replacement(subject, parent)
     const plan = buildSubjectSelection(input)
@@ -472,7 +476,10 @@ describe('replacement image channel identity', () => {
   it.each([
     { reason: 'only one field', subject: { extAssetId: newChannel.extAssetId }, parent: {} },
     { reason: 'split fields', subject: { extAssetId: newChannel.extAssetId }, parent: { extGroupId: newChannel.extGroupId } },
+    { reason: 'only the parent group ID', subject: {}, parent: { extGroupId: newChannel.extGroupId } },
     { reason: 'partial subject and complete parent', subject: { extAssetId: newChannel.extAssetId }, parent: newChannel },
+    { reason: 'conflicting parent group ID', subject: newChannel, parent: { extGroupId: oldChannel.extGroupId } },
+    { reason: 'conflicting parent asset ID', subject: newChannel, parent: { extAssetId: oldChannel.extAssetId } },
     { reason: 'conflicting complete pairs', subject: newChannel, parent: oldChannel },
     { reason: 'only the previous image has a pair', subject: {}, parent: {} },
   ])('refuses replacement when the new pair is unverified ($reason)', ({ subject, parent }) => {
