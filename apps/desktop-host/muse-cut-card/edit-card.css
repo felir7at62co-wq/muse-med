@@ -7417,6 +7417,30 @@ select {
   flex: 1;
   min-height: 0;
 }
+@container card (min-width:561px) {
+  .ec-full .ec-body {
+    grid-template-columns: minmax(180px, 28fr) minmax(0, 48fr) minmax(200px, 24fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .ec-full .ec-panel {
+    height: auto;
+    min-height: 0;
+  }
+  .ec-full .ec-stagecol {
+    container-type: size;
+    min-width: 0;
+    min-height: 0;
+  }
+  .ec-full .ec-stage {
+    width: min(100cqw, calc((100cqh - 40px) * var(--ar,.5625)));
+  }
+  .ec-full .ec-sub {
+    font-size: max(17px, 3.95cqh);
+  }
+  .ec-full .ec-wide .ec-sub {
+    font-size: max(14px, 4.9cqh);
+  }
+}
 .ec-eps {
   display: flex;
   gap: 3px;
@@ -8217,6 +8241,11 @@ select {
 }
 .ec-full .ec-tl {
   height: min(42vh, 380px);
+}
+@container card (min-width:561px) {
+  .ec-full .ec-tl {
+    height: 264px;
+  }
 }
 .ec-tl > .cc-timeline {
   flex: 1;

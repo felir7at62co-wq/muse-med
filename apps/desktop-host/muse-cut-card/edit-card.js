@@ -24415,16 +24415,17 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
       };
       const key = (event) => {
         if (event.key === "Escape") {
+          event.preventDefault();
           setOpen(false);
           box.current?.querySelector("button")?.focus();
         }
       };
       box.current?.ownerDocument.addEventListener("pointerdown", away);
-      box.current?.ownerDocument.addEventListener("keydown", key);
+      box.current?.ownerDocument.addEventListener("keydown", key, true);
       box.current?.querySelector("[role=menuitem]")?.focus();
       return () => {
         box.current?.ownerDocument.removeEventListener("pointerdown", away);
-        box.current?.ownerDocument.removeEventListener("keydown", key);
+        box.current?.ownerDocument.removeEventListener("keydown", key, true);
       };
     }, [open]);
     const pick = (kind) => {
@@ -25542,7 +25543,7 @@ body { background: var(--cc-bg); color-scheme: var(--cc-color-scheme); }
     (0, import_react25.useEffect)(() => {
       if (setting.full !== true) return void 0;
       const onKey = (event) => {
-        if (event.key === "Escape") host.leaveFull?.();
+        if (event.key === "Escape" && !event.defaultPrevented) host.leaveFull?.();
       };
       document.addEventListener("keydown", onKey);
       return () => {
