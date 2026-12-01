@@ -257,6 +257,18 @@ it('gives a lead a topic-picking skill driven by free capacity and the station m
   expect(skill?.content).not.toMatch(/100 万|3000 万|14 天/u)
 })
 
+// 2026-12-02 experience test of stage 1: a user's free-form topic request came back with ad spend as heat and no
+// episode length. Every candidate now names where its heat comes from, where to watch the original, the platform and
+// per-episode time, and the rights.
+it('lets any user ask for a topic and get candidates they can check', () => {
+  const skill = Craft.readCraftSkills().find(entry => entry.name === 'muse-topic-picking')
+  expect(skill?.description).toMatch(/用户让你从最近火的剧或小说里挑一个来做新短剧/u)
+  expect(skill?.content).toMatch(/哪个平台、哪个榜单第几名.*以及是哪天的数。投放消耗是花了多少钱，不是有多少人看/su)
+  expect(skill?.content).toMatch(/剧名、平台和数据站编号/u)
+  expect(skill?.content).toMatch(/番茄小说 IP 改编只上红果，每集至少 45 秒、600–800 字；其他平台每集 1 分钟以上/u)
+  expect(skill?.content).toMatch(/查不到就写「版权未知」/u)
+})
+
 // Owner decision 2026-11-28 (「听得懂但不自己用」): a user's 「洗稿」 still selects 换梗, but Muse's own words are 换梗, 二创 or 改编.
 it('names 洗稿 only as the user word that selects the 换梗 skill', async () => {
   const skills = Craft.readCraftSkills()
