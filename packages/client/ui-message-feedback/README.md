@@ -27,7 +27,7 @@ Collect feedback on a completed answer or the current task through one dialog. U
 
 Mount this plugin alongside `ui-conversation` and `ui-commands`; the Like/Dislike pair appears between copy and branch in each completed answer's action row. The composer Feedback action and, with `session-log-export`, the Session Header's Feedback action open the same dialog. Seven categories and a description are optional. A recorded rating stays visible without hover; clicking it retracts the local rating. A bare `/feedback` opens the Session dialog; `/feedback <text>` retains the separate Host command path.
 
-On Muse Desktop, Submit sends the draft, category, and task or message identifiers to the Muse inbox. Diagnostics are unchecked by default; selecting the option adds bounded excerpts of the recent request and related answer. They exclude full logs, tool arguments and results, thinking, and attachments. A server-confirmed receipt raises “Submitted to the Muse inbox”; the local log keeps only that receipt marker and category. Retracting a local rating does not delete a submitted inbox record.
+On Muse Desktop, Submit sends the draft, category, task or message identifiers, product and build versions, and operating system to the Muse inbox. Diagnostics are unchecked by default; selecting the option adds bounded excerpts of the recent request and related answer. They exclude full logs, tool arguments and results, thinking, and attachments. A server-confirmed receipt raises “Submitted to the Muse inbox”; the local log keeps only that receipt marker and category. Retracting a local rating does not delete a submitted inbox record.
 
 ### Failures
 
