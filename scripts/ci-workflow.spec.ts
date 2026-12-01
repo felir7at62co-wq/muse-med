@@ -16,6 +16,20 @@ const runnerPrivatePnpmDestination = /^\$\{\{ runner\.temp \}\}\/setup-pnpm-\$\{
 const nativeWindowsPnpmDestination = '${{ runner.temp }}/setup-pnpm-js-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}'
 
 describe('CI workflow', () => {
+  it('installs the locked Bot dependencies before bundling Web fixtures', () => {
+    const job = workflowJob(loadWorkflow('.github/workflows/ci.yml'), 'node-24-consumers')
+    if (!Array.isArray(job.steps)) throw new TypeError('The snapshot job must define steps')
+    const steps = job.steps.filter(isRecord)
+    const install = steps.findIndex(step => step.name === 'Install locked Bot test dependencies')
+    const consumers = steps.findIndex(step => step.run === 'pnpm run check:ci:consumers')
+    expect(install).toBeGreaterThanOrEqual(0)
+    expect(consumers).toBeGreaterThan(install)
+    expect(steps[install]?.run).toBe('npm ci --prefix third_party/plugins/ds-bot --ignore-scripts --legacy-peer-deps --no-audit --no-fund')
+    expect(steps[install]).not.toHaveProperty('if')
+    expect(steps[install]).not.toHaveProperty('continue-on-error')
+    expect(existsSync(join(root, 'third_party/plugins/ds-bot/package-lock.json'))).toBe(true)
+  })
+
   it.each([['ci.yml', 'node-24-consumers', 'pnpm run check:ci:consumers'],
     ['ci-windows.yml', 'windows-build', 'pnpm run check:ci:windows-blocking']])(
     'checks browser poll cancellation after the Host build in %s', (file, jobName, command) => {
