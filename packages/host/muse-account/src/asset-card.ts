@@ -67,17 +67,23 @@ export interface AssetVersion {
 }
 
 /**
- * Where a version stands in the drama's 剧变 asset library: `syncing` while it is uploaded and registered, `done` once
- * registered (`status` is the readback, `verified` when it was read back exactly), `failed` with the reason, and
- * `no-project` when the project names no 剧变 project.
+ * Where a version stands in the drama's 剧变 asset library: `syncing` while it is uploaded, published and reviewed by 剧变
+ * (`status` is `hosting` while 剧变's review or cast flag is not there yet), `done` once storyboard cards and videos can use it,
+ * `failed` with the reason, and `no-project` when the project names no 剧变 project. Records written before publication
+ * existed mark `done` once registered and carry no `material_id`.
  */
 export interface AssetJubian {
   readonly state: 'syncing' | 'done' | 'failed' | 'no-project'
-  /** The uploaded image, kept so a retry registers the same image under the same key. */
+  /** The uploaded image, kept so a retry publishes the same image under the same key. */
   readonly url?: string | undefined
   readonly status?: string | undefined
   readonly script_id?: number | undefined
+  /** The 剧变 image asset; later versions of the same item become versions of this asset. */
   readonly asset_id?: string | null | undefined
+  /** The version's ID in that asset's version list. */
+  readonly material_id?: number | null | undefined
+  /** The version's 剧变 hosting ID, which storyboard cards reference. */
+  readonly hs_asset_id?: string | null | undefined
   readonly reason?: string | undefined
 }
 
@@ -85,6 +91,23 @@ export interface AssetJubian {
 export interface AssetSyncService {
   upload(request: AssetSyncUploadRequest): Promise<AssetSyncUploaded>
   register(request: AssetSyncRegisterRequest): Promise<AssetSyncRegistered>
+  publish(request: AssetSyncPublishRequest): Promise<AssetSyncPublished>
+}
+
+/** One uploaded image to publish, optionally as a new version of an existing 剧变 asset. */
+export interface AssetSyncPublishRequest extends AssetSyncRegisterRequest {
+  readonly parentAssetId?: number | undefined
+  readonly signal?: AbortSignal | undefined
+}
+
+/** Where a publication stands: `matchable`, `hosting` while 剧变 reviews, or `refused` with the reason. */
+export interface AssetSyncPublished {
+  readonly state: 'matchable' | 'hosting' | 'refused'
+  readonly scriptId: number
+  readonly assetId: number | null
+  readonly materialId: number | null
+  readonly hsAssetId: string | null
+  readonly reason?: string | undefined
 }
 
 /** One image of the project to upload. */
@@ -248,10 +271,12 @@ const JUBIAN_STATES = ['syncing', 'done', 'failed', 'no-project'] as const
 /** A version's 剧变 record as the file holds it; one that cannot be read is left out, so the next pick registers again. */
 function jubianFrom(value: unknown): AssetJubian | undefined {
   if (!isObject(value) || !JUBIAN_STATES.includes(value['state'] as AssetJubian['state'])) return undefined
-  const script = value['script_id'], asset = value['asset_id']
+  const script = value['script_id'], asset = value['asset_id'], material = value['material_id'], hosted = value['hs_asset_id']
   return { state: value['state'] as AssetJubian['state'], ...optional('url', optionalString(value['url'])),
     ...optional('status', optionalString(value['status'])), ...(typeof script === 'number' ? { script_id: script } : {}),
-    ...(typeof asset === 'string' || asset === null ? { asset_id: asset } : {}), ...optional('reason', optionalString(value['reason'])) }
+    ...(typeof asset === 'string' || asset === null ? { asset_id: asset } : {}),
+    ...(typeof material === 'number' || material === null ? { material_id: material } : {}),
+    ...(typeof hosted === 'string' || hosted === null ? { hs_asset_id: hosted } : {}), ...optional('reason', optionalString(value['reason'])) }
 }
 
 function optional<K extends string, V>(key: K, value: V | undefined): { [P in K]?: V } {
@@ -389,13 +414,16 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
 
   /**
    * Put the version in use of one asset into the drama's 剧变 asset library, when `tool-jubian` provides `jubianAssetSync` and the
-   * asset is a character, scene or prop. Upload and registration are free. The uploaded URL is kept on the version first, so a retry
-   * registers the same image under the same key. When the person picks another version meanwhile, that one follows.
+   * asset is a character, scene or prop, so storyboard cards and videos can use it. Upload and publication are free. The uploaded
+   * URL is kept on the version first, so a retry publishes the same image under the same key. The first version published makes
+   * the 剧变 asset; later versions of the same asset become its versions there. When the person picks another version meanwhile,
+   * that one follows.
    * @param project - The project folder.
    * @param id - The asset.
    * @param again - Whether a version whose last try failed, or whose project named no 剧变 project, is tried again.
+   * @param resume - Whether a version left `syncing`, as by a Host restart, is continued.
    */
-  const syncPicked = (project: string, id: string, again: boolean): void => {
+  const syncPicked = (project: string, id: string, again: boolean, resume = false): void => {
     const sync = ctx.get('jubianAssetSync') as AssetSyncService | undefined
     if (sync === undefined) return
     own(`sync\0${project}\0${id}`, async () => {
@@ -406,7 +434,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         const version = item?.versions.find(each => each.n === item.picked && each.state === 'done')
         if (item === undefined || version?.file === undefined || item.category === 'poster' || stopped()) return
         const was = version.jubian?.state
-        if (was === 'done' || was === 'syncing' || (!retry && (was === 'failed' || was === 'no-project'))) return
+        if (was === 'done' || (was === 'syncing' && !resume) || (!retry && (was === 'failed' || was === 'no-project'))) return
         retry = false
         await syncVersion(sync, project, item, version, version.file)
         const after = (await inTurn(project, async () => await load(project)))?.items.find(each => each.id === id)
@@ -427,10 +455,27 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         url = uploaded.url
         await set({ state: 'syncing', url })
       }
-      const key = `muse-asset-${createHash('sha256').update(`${project}\0${item.id}\0${String(version.n)}\0${url}`).digest('hex').slice(0, 32)}`
-      const done = await sync.register({ projectDir: project, kind: item.category as 'character' | 'scene' | 'prop',
-        name: `${item.name}-v${String(version.n)}`, url, key })
-      await set({ state: 'done', url, status: done.status, script_id: done.scriptId, asset_id: done.assetId })
+      // Another version of this asset already in 剧变 is the asset this image joins as a version.
+      const parent = item.versions.map(each => each.n === version.n ? undefined : each.jubian)
+        .filter(each => each?.state === 'done' && typeof each.material_id === 'number' && typeof each.asset_id === 'string')
+        .map(each => Number(each?.asset_id)).find(each => Number.isSafeInteger(each) && each > 0)
+      const name = item.name.includes('｜') ? item.name : `全剧｜${CATEGORY_WORDS[item.category]}｜${item.name}`
+      const key = `muse-asset-publish-${createHash('sha256').update(`${project}\0${item.id}\0${String(version.n)}\0${url}\0${String(parent ?? '')}`).digest('hex').slice(0, 32)}`
+      const deadline = Date.now() + options.followMs
+      for (;;) {
+        const published = await sync.publish({ projectDir: project, kind: item.category as 'character' | 'scene' | 'prop', name, url, key,
+          ...(parent === undefined ? {} : { parentAssetId: parent }), signal: stop.signal })
+        const ids = { url, script_id: published.scriptId, asset_id: published.assetId === null ? null : String(published.assetId),
+          material_id: published.materialId, hs_asset_id: published.hsAssetId }
+        if (published.state === 'matchable') { await set({ state: 'done', status: 'matchable', ...ids }); return }
+        if (published.state === 'refused') { await set({ state: 'failed', ...ids, ...optional('reason', published.reason) }); return }
+        if (Date.now() >= deadline) {
+          await set({ state: 'failed', ...ids, reason: `剧变过了 ${Math.round(options.followMs / 60_000)} 分钟还没审核完这张图；在资产卡上再存一次即可接着查，不会重复写入` })
+          return
+        }
+        await set({ state: 'syncing', status: 'hosting', ...ids, ...optional('reason', published.reason) })
+        await sleep(options.pollMs, undefined, { signal: stop.signal })
+      }
     } catch (error) {
       if (stopped()) return
       await set({ state: 'failed', ...optional('url', url), reason: messageOf(error) })
@@ -492,7 +537,9 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
       }
       // A version in use that was never put into 剧变, as one picked before this Host could, goes now.
       const picked = item.versions.find(version => version.n === item.picked && version.state === 'done')
-      if (picked !== undefined && picked.jubian === undefined && item.category !== 'poster') syncPicked(project, item.id, false)
+      if (picked !== undefined && item.category !== 'poster' && (picked.jubian === undefined || picked.jubian.state === 'syncing')) {
+        syncPicked(project, item.id, false, picked.jubian !== undefined)
+      }
     }
   }
 
@@ -521,7 +568,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
     description: 'Show the asset card in the chat: every image asset of a drama (characters, scenes, props, posters) grouped by kind, with each asset\'s versions, the version in use, what each cost and a quote for the ones not made. The person can generate all, make another version of one, choose the version in use and quote an asset into the chat from the card. '
       + 'Call it with the assets taken from the script; each item needs a category, a name and the prompt the image is made from. Calling again with the same name and category (or id) changes that asset and keeps its versions; new names are added; remove takes ids away. '
       + 'The card is kept in assets/asset-card.json of the project; images are saved as assets/<kind>/<name>-v<n>.<ext>, and image in the result is the file of the version in use, to use as the reference for later shots. '
-      + 'When the project\'s project_config.json names a 剧变 project, the version in use of each character, scene and prop is also put into that project\'s 剧变 asset library (free), and jubian_asset_id in the result is its asset ID there. '
+      + 'When the project\'s project_config.json names a 剧变 project, the version in use of each character, scene and prop is also published into that project\'s 剧变 asset library (free), ready for storyboard cards and videos once 剧变 has reviewed it; later versions of the same asset become versions of the same 剧变 asset, and jubian_asset_id in the result is its asset ID there. '
       + 'The title also names the card in the web console, where the team sees it. Calling it changes nothing that costs money; muse_asset_generate makes the images.',
     parameters: {
       project: { type: 'string', description: 'Drama project folder in the workspace; the workspace when omitted.' },

@@ -65,6 +65,7 @@ import type { HistoricalVideoSourceEvidence, VideoSourceOptions } from './video-
 import { createImageReferenceResolver, resolveImageReferenceScanOptions, unknownIdentityReference } from './image-continuity.ts'
 import type { ImageReferenceResolution, ImageReferenceScanOptions } from './image-continuity.ts'
 import type { CharacterReferenceQaGenerationPreparation } from './character-reference-qa-bridge.ts'
+import { publishAssetMethod, type AssetPublishItem, type AssetPublishMethodOptions } from './asset-publish.ts'
 import { IMAGE_POLICY_RESTART_NOTE, allowedImageCatalogue, filterImageCatalogue, isFixedImagePriceUnit,
   type ImageCatalogueFilter, type ImageRouteIdentity } from './image.ts'
 
@@ -123,6 +124,8 @@ export interface MethodArgs {
   voice_period_id?: string
   /** `jubian_asset register`: the existing image or audio URL the new asset will reference. */
   asset_url?: string
+  /** `jubian_asset publish_batch`: uploaded images, each with its own key. */
+  publications?: AssetPublishItem[]
   prompt?: string
   /** `image_generate_batch`: independently keyed image requests for one project. */
   items?: ImageBatchItem[]
@@ -414,6 +417,8 @@ export interface MethodDeps {
   audioReferenceScan?: AudioReferenceScanOptions
   /** Resolved complete inventory limits for uploaded image registration. */
   assetRegistrationScan?: AssetRegistrationScanOptions
+  /** Publication of uploaded images: review timing, inventory bounds and batch limits; names use the asset-name ceiling. */
+  publish?: Omit<AssetPublishMethodOptions, 'checkName' | 'scan'>
   /** Local reference upload: transport, re-encode, clock and `ffmpeg` path. */
   reference?: ReferenceUploadDeps
   /** Paid image generation: the pinned catalogue row and the post-write readback budget. */
@@ -1123,6 +1128,13 @@ export async function assetMethod(client: JubianClient, ledger: JubianLedger,
       return { ...result,
         next: '删除不可恢复：该父资产及其媒体版本已被移除，引用它的镜头匹配与已生成视频不会因此重建。'
           + '如果只是想取消"正式选用"，那不该调用它。' }
+    }
+    case 'publish': case 'publish_batch': {
+      const publish = deps.publish
+      if (publish === undefined) throw new JubianError('INVALID_ARGUMENT', 'publish 没有配置；这个部署不能发布上传的图片')
+      return await publishAssetMethod(client, ledger, { ...args, method: args.method === 'publish' ? 'publish' : 'publish_batch' }, { ...publish,
+        scan: deps.assetRegistrationScan ?? resolveAssetRegistrationScanOptions(),
+        checkName: (name) => { requireAssetNameLength(name, deps.assetNameLimit, 'asset_name') } })
     }
     case 'register': {
       requireKey(args.idempotency_key)
