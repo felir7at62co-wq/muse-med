@@ -325,21 +325,41 @@ export function buildSubjectSelection(input: SubjectSelectionInput): SubjectSele
     const existing = existingByKey.get(key) ?? []
     if (existing.length > 1) invalid()
     const previous = existing[0] ?? {}
-    let channelIds = resolveMaterialChannelIds(row, asset)
+    // The asset endpoint states `extGroupId` alone; without a subject pair that group is checked against the saved pair.
+    const parentValues = materialChannelValues(asset)
+    const parentGroupOnly = readMaterialChannelIds(row) === undefined && parentValues.extAssetId === undefined
+      && parentValues.extGroupId !== undefined
+    let channelIds = parentGroupOnly ? undefined : resolveMaterialChannelIds(row, asset)
     if (channelIds === undefined) {
       const previousIds = readMaterialChannelIds(previous)
       const configRows = configMaterials.filter(material => wireText(material.materialKey) === key)
       const [configRow] = configRows
       const configIds = configRows.map(readMaterialChannelIds)
-      if (previousIds !== undefined || configIds.some(ids => ids !== undefined)) {
-        const matchesSubject = (reference: Record<string, unknown>) => wireText(reference.assetId) === wireText(trusted)
-          && wireText(reference.materialAssetId) === parentKey
-          && httpUrl(reference.materialUrl ?? reference.imageUrl) === officialUrl
-        const savedPairAgrees = configRows.length === 0
-          || (configRows.length === 1 && configRow !== undefined && matchesSubject(configRow)
-            && stableJson(previousIds ?? null) === stableJson(configIds[0] ?? null))
-        if (!matchesSubject(previous) || !savedPairAgrees) {
-          throw new JubianError('CONTRACT_CHANGED', 'Replacement subject has no confirmed material channel IDs')
+      if (previousIds !== undefined || configIds.some(ids => ids !== undefined) || parentGroupOnly) {
+        const subjectFields = (reference: Record<string, unknown>) => [
+          ...(wireText(reference.assetId) === wireText(trusted) ? [] : ['assetId']),
+          ...(wireText(reference.materialAssetId) === parentKey ? [] : ['materialAssetId']),
+          ...(httpUrl(reference.materialUrl ?? reference.imageUrl) === officialUrl ? [] : ['materialUrl']),
+        ]
+        const unconfirmed = (reason: string) => new JubianError('CONTRACT_CHANGED',
+          `Replacement subject has no confirmed material channel IDs for material ${key}: ${reason}; no PUT sent`)
+        const savedFields = subjectFields(previous)
+        if (previousIds === undefined) {
+          throw unconfirmed(parentGroupOnly ? 'the parent asset states extGroupId without extAssetId and no saved pair exists'
+            : 'only modelConfig.materialList holds a pair')
+        }
+        if (savedFields.length) throw unconfirmed(`the saved material is another subject (${savedFields.join(', ')} differ)`)
+        if (configRows.length > 1) throw unconfirmed('modelConfig.materialList holds this key more than once')
+        if (configRow !== undefined) {
+          const configFields = subjectFields(configRow)
+          if (configFields.length) throw unconfirmed(`modelConfig.materialList names another subject (${configFields.join(', ')} differ)`)
+          const differing = (['extAssetId', 'extGroupId'] as const).filter(field => configIds[0]?.[field] !== previousIds[field])
+          if (differing.length) {
+            throw unconfirmed(`storyboardMaterialList and modelConfig.materialList disagree on ${differing.join(', ')}`)
+          }
+        }
+        if (parentGroupOnly && parentValues.extGroupId !== previousIds.extGroupId) {
+          throw unconfirmed('the parent asset states another extGroupId than the saved pair')
         }
         channelIds = previousIds
       }

@@ -6,9 +6,9 @@ export interface MaterialChannelIds {
   extGroupId: string
 }
 
-function optionalId(value: unknown): string | undefined {
+function optionalId(value: unknown, field: keyof MaterialChannelIds): string | undefined {
   if (value === undefined || value === null) return undefined
-  if (typeof value !== 'string') throw new JubianError('CONTRACT_CHANGED', 'Invalid material channel ID')
+  if (typeof value !== 'string') throw new JubianError('CONTRACT_CHANGED', `Invalid material channel ID: ${field} is not text`)
   return value.trim() || undefined
 }
 
@@ -19,7 +19,7 @@ function optionalId(value: unknown): string | undefined {
  * @throws {JubianError} When a supplied ID is not a string.
  */
 export function materialChannelValues(row: Record<string, unknown>): Partial<MaterialChannelIds> {
-  const extAssetId = optionalId(row.extAssetId), extGroupId = optionalId(row.extGroupId)
+  const extAssetId = optionalId(row.extAssetId, 'extAssetId'), extGroupId = optionalId(row.extGroupId, 'extGroupId')
   return { ...(extAssetId === undefined ? {} : { extAssetId }), ...(extGroupId === undefined ? {} : { extGroupId }) }
 }
 
@@ -33,7 +33,9 @@ export function readMaterialChannelIds(row: Record<string, unknown>): MaterialCh
   const { extAssetId, extGroupId } = materialChannelValues(row)
   if (extAssetId === undefined && extGroupId === undefined) return undefined
   if (extAssetId === undefined || extGroupId === undefined) {
-    throw new JubianError('CONTRACT_CHANGED', 'Incomplete material channel IDs')
+    throw new JubianError('CONTRACT_CHANGED', extAssetId === undefined
+      ? 'Incomplete material channel IDs: extGroupId is set without extAssetId'
+      : 'Incomplete material channel IDs: extAssetId is set without extGroupId')
   }
   return { extAssetId, extGroupId }
 }
@@ -56,9 +58,10 @@ export function resolveMaterialChannelIds(subject: Record<string, unknown>,
   const subjectIds = readMaterialChannelIds(subject)
   if (subjectIds === undefined) return readMaterialChannelIds(parent)
   const parentValues = materialChannelValues(parent)
-  if ((parentValues.extAssetId !== undefined && parentValues.extAssetId !== subjectIds.extAssetId)
-    || (parentValues.extGroupId !== undefined && parentValues.extGroupId !== subjectIds.extGroupId)) {
-    throw new JubianError('CONTRACT_CHANGED', 'Conflicting material channel IDs on the selected subject and its parent')
+  const conflicts = (['extAssetId', 'extGroupId'] as const)
+    .filter(field => parentValues[field] !== undefined && parentValues[field] !== subjectIds[field])
+  if (conflicts.length) {
+    throw new JubianError('CONTRACT_CHANGED', `Conflicting material channel IDs on the selected subject and its parent: ${conflicts.join(', ')}`)
   }
   return subjectIds
 }
