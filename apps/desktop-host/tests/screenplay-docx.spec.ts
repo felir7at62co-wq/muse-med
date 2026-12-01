@@ -13,17 +13,32 @@ import { resolvePrimaryRuntime } from '@deepseek-ai/dsh-tool-workspace-dependenc
 import { acceptedVideo } from './fixtures/video-delivery/accepted-video.ts'
 
 const deliveryConfig = { source: process.env.MUSE_TEST_PRIMARY_RUNTIME ?? 'unused', maxProjectBytes: 1000000, maxInputBytes: 10000, timeoutMs: 30000 }
-const publication = vi.hoisted(() => ({ blockedWord: undefined as string | undefined, receiptAtFailure: '' }))
+const publication = vi.hoisted(() => ({
+  blockedWord: undefined as string | undefined,
+  receiptAtFailure: '',
+  sourceEdit: undefined as { directory: string; input: string; markdown: string } | undefined,
+}))
 
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>()
-  return { ...fs, rename: async (...args: Parameters<typeof fs.rename>) => {
-    if (args[1] === publication.blockedWord) {
-      publication.receiptAtFailure = await fs.readFile(`${publication.blockedWord}.screenplay.json`, 'utf8')
-      throw Error('simulated failure committing the Word file')
-    }
-    return fs.rename(...args)
-  } }
+  return {
+    ...fs,
+    mkdir: async (...args: Parameters<typeof fs.mkdir>) => {
+      const edit = publication.sourceEdit
+      if (edit?.directory === args[0]) {
+        publication.sourceEdit = undefined
+        await fs.writeFile(edit.input, edit.markdown)
+      }
+      return fs.mkdir(...args)
+    },
+    rename: async (...args: Parameters<typeof fs.rename>) => {
+      if (args[1] === publication.blockedWord) {
+        publication.receiptAtFailure = await fs.readFile(`${publication.blockedWord}.screenplay.json`, 'utf8')
+        throw Error('simulated failure committing the Word file')
+      }
+      return fs.rename(...args)
+    },
+  }
 })
 
 
@@ -277,14 +292,26 @@ it.skipIf(!process.env.MUSE_TEST_PRIMARY_RUNTIME)('accepts a directory alias for
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
-it('refuses to export Markdown that carries writing-process leftovers, naming each file and line, before writing anything', async () => {
+it('refuses to export Markdown with writing-process leftovers and names the file and lines', async () => {
   const root = await mkdtemp(join(tmpdir(), 'contaminated-docx-'))
   try {
-    const clean = join(root, '第1集.md'), dirty = join(root, '第2集.md'), output = join(root, 'final', '剧本.docx')
+    const directory = join(root, 'final'), output = join(directory, '剧本.docx')
+    const clean = join(root, '第1集.md'), dirty = join(root, '第2集.md')
+    const draft = '第2集\n2-1 客厅 日 内\n人物：甲\n▲甲坐下。\n'
+    const withLeftovers = `${draft}EOF\npython\n`
+    const expected = /script_contamination: 没有导出。.*第2集\.md 里有写稿过程留下的非剧本内容，共 2 行：第5–6行/u
     await writeFile(clean, '第1集\n1-1 门口 日 外\n人物：甲\n▲甲来到门口。\n')
-    await writeFile(dirty, '第2集\n2-1 客厅 日 内\n人物：甲\n▲甲坐下。\nEOF\npython\n')
-    await expect(exportScreenplayDocx({ inputs: [clean, dirty], output }, deliveryConfig))
-      .rejects.toThrow(/script_contamination: 没有导出。.*第2集\.md 里有写稿过程留下的非剧本内容，共 2 行：第5–6行/u)
+    await writeFile(dirty, withLeftovers)
+    await expect(exportScreenplayDocx({ inputs: [clean, dirty], output }, deliveryConfig)).rejects.toThrow(expected)
     await expect(readFile(output)).rejects.toThrow()
-  } finally { await rm(root, { recursive: true, force: true }) }
+
+    await writeFile(dirty, draft)
+    publication.sourceEdit = { directory, input: dirty, markdown: withLeftovers }
+    await expect(exportScreenplayDocx({ inputs: [clean, dirty], output }, deliveryConfig)).rejects.toThrow(expected)
+    expect(publication.sourceEdit).toBeUndefined()
+    await expect(readFile(output)).rejects.toThrow()
+  } finally {
+    publication.sourceEdit = undefined
+    await rm(root, { recursive: true, force: true })
+  }
 })
