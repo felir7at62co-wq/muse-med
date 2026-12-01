@@ -153,7 +153,7 @@ export type WatchObservation =
   | { status: 'succeeded'; outputs: (Pick<VideoSubtask, 'subtask_id' | 'first_result_id' | 'parent_result_id' | 'resolution'> & { video_url: string })[] }
 
 /**
- * Classify a failed task from its first failed child on one read-only page.
+ * Classify a failed task from its first failed child with the same parent ID on one read-only page.
  * @param client - Credential-aware provider transport.
  * @param taskId - The failed operation.
  * @param signal - Cancellation for the provider read.
@@ -172,7 +172,9 @@ async function failedChildReason(client: JubianClient, taskId: number, signal: A
   const rows: unknown[] = Array.isArray(page?.rows) ? page.rows : []
   const failed = rows.find((row) => {
     const value = record(row)
-    return value !== undefined && terminalOutcome(typeof value.taskStatus === 'string' ? value.taskStatus : '') === 'failed'
+    const parent = value?.aigcVideoTaskId
+    return (parent === taskId || parent === String(taskId))
+      && typeof value?.taskStatus === 'string' && terminalOutcome(value.taskStatus) === 'failed'
   })
   return failed === undefined ? 'provider_failure' : readVideoFailure(failed)
 }

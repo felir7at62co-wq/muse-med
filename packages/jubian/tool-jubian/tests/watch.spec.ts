@@ -266,6 +266,15 @@ describe('jubian watcher', () => {
     expect(JSON.stringify(result)).not.toContain('safety system')
   })
 
+  it('uses a failed child of the observed operation when another task appears on the same page', async () => {
+    const unrelated = { ...child(51, 'failed'), aigcVideoTaskId: 41,
+      resultList: [{ resultStatus: 'failed', resultMsg: 'Insufficient credits' }] }
+    const own = { ...child(52, 'failed'), aigcVideoTaskId: '42',
+      resultList: [{ resultStatus: 'failed', resultMsg: 'Your request was rejected by the safety system.' }] }
+    const { client } = provider(path => path.includes('/sub/list') ? { total: 2, rows: [unrelated, own] } : task('failed'))
+    expect(await observeWatchTask(client, args, new AbortController().signal)).toMatchObject({ reason: 'content_refused' })
+  })
+
   it('counts a failed operation whose listed children name no failure as unclassified', async () => {
     const { client } = provider(path => path.includes('/sub/list') ? { total: 3, rows: [null, { id: 53, taskStatus: 3 }, child(54)] }
       : task('failed'))

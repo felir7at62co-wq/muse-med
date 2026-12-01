@@ -23,7 +23,7 @@ async function fixture() {
   const input: ProductionCardInput = { project_dir: root, script_id: 4908, episode_id: 102505,
     script_name: '恢复测试', episode: 1, name: 'EP01-P1', index: 1, sort_order: 0, prompt: model.prompt, model,
     storyboard_id: 11, expected_snapshot_sha256: null, images: [], voices: [], key: 'original', page_size: 100, page_limit: 5 }
-  const state = { card: { id: 11, scriptId: 4908, episodeId: 102505, isGenerate: 0, storyboardName: input.name,
+  const state = { card: { id: 11, scriptId: 4908, episodeId: 102505, isGenerate: 0, storyboardName: input.name, sortOrder: input.sort_order,
     modelConfig: JSON.stringify(model), storyboardMaterialList: [] as Record<string, unknown>[] },
   listed: [] as Record<string, unknown>[] }
   const client = new JubianClient({ baseUrl: 'https://publish.invalid', credential: async () => 'offline', fetch: async (request) => {
@@ -74,6 +74,14 @@ it('accepts a numeric creation ID and refuses mismatched project or prompt readb
   f.state.card.scriptId = 999
   expect(await f.publish()).toMatchObject({ status: 'readback_mismatch' })
   expect(commands.run).toHaveBeenCalledTimes(1)
+})
+
+it.each([{ storyboardName: 'EP01-P4' }, { sortOrder: 7 }])('stops before applying bindings when the created card changes %o', async (changes) => {
+  const f = await fixture()
+  f.input.storyboard_id = null
+  Object.assign(f.state.card, changes)
+  expect(await f.publish()).toMatchObject({ status: 'readback_mismatch', storyboard_id: 11, paid_requests: 0 })
+  expect(commands.run.mock.calls.map(call => call[2].method)).toEqual(['create'])
 })
 
 it('retains the current card on stale expected snapshots', async () => {

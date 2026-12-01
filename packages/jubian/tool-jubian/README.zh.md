@@ -11,7 +11,7 @@ kind: "package-bundle"
 
 每次新转高清都读取 task_type 20 实时目录，请求与预算预留绑定同一模型、平台和计价行。单位为 `元/条` 的正数 `unitPrice` 生成向上取整到分的人民币预留。MediaKit 所列的 `元/分钟(1系数)` 以价格乘以所选规格的系数，再乘以源片开始计费的每一分钟。`AI_MEDIA_KIT / enhance-video-generative` 的 720p 或 1080p 子规格可直接提供 30 fps 每分钟单价。Muse 根据实时基准价和[官方分辨率系数](https://docs.volcengine.com/docs/intelligent-processing/video-tool-billing?lang=zh)核对此价格。由于提交请求未指定输出帧率，预算按最高支持帧率档预留。缺少价格、单位不受支持或系数无法读取时，仍须有既有的操作者批准估算；预算拒绝会分别报告 `price_missing`、`unit_unsupported` 或 `coefficient_unreadable`，让缺失的计价依据可见。无效价格或无法读取目录时停止提交。已有记录的键不会重复读取目录或发送付费请求。
 
-Muse 自有批量制作通过导出的 `productionRows`、`readProductionLibrary`、`productionCard` 和 `publishProductionCard` 复用原生免费写入；模型入口由[镜头脚本工具](../../drama/tool-shot-script/README.zh.md#muse-batch-production)负责。可读的旧卡片可以缺少集号或排序元数据，版本摘要保留其未设置状态，不修改原卡。仅当提示词已无图片标记时，图片选择才可显式为空；这只清除卡片引用，保留音频，不删除父资产。
+Muse 自有批量制作通过导出的 `productionRows`、`readProductionLibrary`、`productionCard` 和 `publishProductionCard` 复用原生免费写入；模型入口由[镜头脚本工具](../../drama/tool-shot-script/README.zh.md#muse-batch-production)负责。绑定素材前和最终回读时均核对卡名与排序，新卡用计划排序，编辑原卡沿用原排序。可读的旧卡片可以缺少集号或排序元数据，版本摘要保留其未设置状态，不修改原卡。仅当提示词已无图片标记时，图片选择才可显式为空；这只清除卡片引用，保留音频，不删除父资产。
 
 ## 概述
 
@@ -521,7 +521,7 @@ pin the gpt-image-2 row (short-drama settings page, else imagePlatformId / image
 
 ### 剪辑卡的生成状态服务
 
-插件加载后，Host 服务 `jubianGenerationStatus`（`src/generation-status.ts`，类 `JubianGenerationStatus`）告诉别的 Host 插件每个已提交的视频包走到哪一步；Muse 的剪辑卡读它，不自己打开生成观察记录。`read({ projectDir, storyboardIds, keys })` 至少要给一个筛选条件，给了几个，包就要同时满足几个：项目的绝对路径（预览准备文件在它 `video_tasks` 文件夹里的包，经链接解析后比较）、剧变分镜卡 ID，或生成用的幂等 key。返回 `{ packages, unreadable }`。每个包带 `key`、`storyboardId`（取自记录，没有时取自预览文件名）、`taskId`、`state`、`updatedAt`（记录最后一次写入的时间，毫秒），`unconfirmed` 时还带记录里的 `reason`。`failed` 的包带 `reasonCode`——`content_refused`、`insufficient_credits`、`reference_limit` 或 `provider_failure`（记下分类之前写的记录也算这一类）——以及本包按这一类写给用户的中文 `reason`。分类取自剧变在失败子结果上显示的 `resultMsg`；剧变原文从不保存，也不展示。`queued` 表示已提交、还没认出剧变任务；`generating` 表示任务已认出、还没有结果；`done` 表示任务和每条子视频都已核实（之后还要下载和审片）；`failed` 表示剧变报告失败；`unconfirmed` 表示记录没能核实它（观察到期、匹配不唯一，或记录留待人工核对），只能按原 key 对账，绝不重提。包按最近更新排在前面；转到更正后批次的 key 按那个后来的批次报告，用新 key 重新生成的分镜卡每个 key 各占一条。没有记录的包不列出，`unreadable` 是读不出而被略过的记录数。无论 `generationWatch` 开没开，服务都读 `generationWatchRoot`；它不加锁、不改任何东西、不向剧变发请求、不花钱；剧变不给进度，所以也不报进度。
+插件加载后，Host 服务 `jubianGenerationStatus`（`src/generation-status.ts`，类 `JubianGenerationStatus`）告诉别的 Host 插件每个已提交的视频包走到哪一步；Muse 的剪辑卡读它，不自己打开生成观察记录。`read({ projectDir, storyboardIds, keys })` 至少要给一个筛选条件，给了几个，包就要同时满足几个：项目的绝对路径（预览准备文件在它 `video_tasks` 文件夹里的包，经链接解析后比较）、剧变分镜卡 ID，或生成用的幂等 key。返回 `{ packages, unreadable }`。每个包带 `key`、`storyboardId`（取自记录，没有时取自预览文件名）、`taskId`、`state`、`updatedAt`（记录最后一次写入的时间，毫秒），`unconfirmed` 时还带记录里的 `reason`。`failed` 的包带 `reasonCode`——`content_refused`、`insufficient_credits`、`reference_limit` 或 `provider_failure`（记下分类之前写的记录也算这一类）——以及本包按这一类写给用户的中文 `reason`。分类取自被观察任务下失败子结果的 `resultMsg`；剧变原文从不保存，也不展示。`queued` 表示已提交、还没认出剧变任务；`generating` 表示任务已认出、还没有结果；`done` 表示任务和每条子视频都已核实（之后还要下载和审片）；`failed` 表示剧变报告失败；`unconfirmed` 表示记录没能核实它（观察到期、匹配不唯一，或记录留待人工核对），只能按原 key 对账，绝不重提。包按最近更新排在前面；转到更正后批次的 key 按那个后来的批次报告，用新 key 重新生成的分镜卡每个 key 各占一条。没有记录的包不列出，`unreadable` 是读不出而被略过的记录数。无论 `generationWatch` 开没开，服务都读 `generationWatchRoot`；它不加锁、不改任何东西、不向剧变发请求、不花钱；剧变不给进度，所以也不报进度。
 
 ### 安全写入：幂等与账本
 
