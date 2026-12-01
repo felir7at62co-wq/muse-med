@@ -43,7 +43,7 @@ export type JubianLedgerMethod =
 
 /** A durable record of one write attempt. */
 export interface JubianLedgerRecord {
-  /** Read-time provenance when the primary intent line is missing and its independent video reservation survives. */
+  /** Set on read when a missing daily intent is recovered from the separate video reservation. */
   retained_video_reservation?: true
   /** Monotonic per-process record identity. */
   record_id: string
