@@ -46,7 +46,7 @@ Image requests set `skipAssetReferenceTemplate: true` so the provider is asked t
 
 The selected image specification supplies the provider's `quality` value without changing the prompt or art direction. A missing, null or empty catalogue quality retains the empty provider field; malformed values fail before request construction. A quality selection does not establish visual acceptance.
 
-`readImageGeneration(data)` reads the generated-image endpoint's task/result identity and state independently of image availability. It classifies reference-limit, content-refusal and other provider failures without returning remote error text. URL-only legacy replies return null. `buildImageRequest` refuses more than five reference images on KU_AI before a billable request is constructed.
+`readImageGeneration(data)` reads the generated-image endpoint's task/result identity and state independently of image availability. It classifies reference-limit, content-refusal, insufficient-credit and other provider failures through `classifyGenerationFailure(message)` without returning remote error text. `readVideoFailure(row)` applies the same classes to the `resultMsg` on a failed video child result. URL-only legacy replies return null. `buildImageRequest` refuses more than five reference images on KU_AI before a billable request is constructed.
 
 `readGeneratedImage(data)` accepts one object or a one-row list. A multi-row list is ambiguous without a verified task identity and is rejected instead of selecting provider order. The tool readback checks the requested parent; its read-only `generated_image` method selects a unique highest task ID when several attempts exist.
 

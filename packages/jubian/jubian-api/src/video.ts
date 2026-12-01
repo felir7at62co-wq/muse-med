@@ -6,6 +6,7 @@
  * charge: only a definitive provider receipt can settle billing, so these fields
  * are evidence for a human, not authorization for a program.
  */
+import { classifyGenerationFailure, type GenerationFailureCode } from './asset.ts'
 import { readPayload } from './reading.ts'
 import { SEEDVR2_UPSCALE_MODEL } from './upscale.ts'
 import { wireObject as object, wireRows as rowsOf, wireTotal as totalOf, wirePositiveId as id, wireNullableText as nullableText } from './wire.ts'
@@ -233,6 +234,18 @@ export function readTaskList(data: unknown): { total: number; rows: VideoTask[] 
     const rows = rowsOf(data)
     return { total: totalOf(data, rows.length), rows: rows.map(task) }
   })
+}
+
+/**
+ * Classify why one listed child result failed, from the provider message on its result entry.
+ * @param row - One raw row of `/admin/aigc/video/task/sub/list`.
+ * @returns The failure class; a row without a message is `provider_failure`.
+ */
+export function readVideoFailure(row: unknown): GenerationFailureCode {
+  const value = object(row)
+  const first: unknown = Array.isArray(value.resultList) ? value.resultList[0] : undefined
+  const result = first !== null && typeof first === 'object' && !Array.isArray(first) ? first as Record<string, unknown> : {}
+  return classifyGenerationFailure(nullableText(result.resultMsg ?? value.resultMsg) ?? '')
 }
 
 /**

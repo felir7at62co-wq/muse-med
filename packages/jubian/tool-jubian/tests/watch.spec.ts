@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { JubianClient } from '@deepseek-ai/dsh-jubian'
 import type { JubianRequest, JubianResponse } from '@deepseek-ai/dsh-jubian'
-import { observe, watchJob, resolveLeaseWait, resolveWatchConfig, watchArgs, withLeaseWait } from '../src/watch.ts'
+import { observe, observeWatchTask, watchJob, resolveLeaseWait, resolveWatchConfig, watchArgs, withLeaseWait } from '../src/watch.ts'
 import type { WatchArgs } from '../src/watch.ts'
 
 const args = { task_id: 42, stage: 'upscale' as const }
@@ -252,9 +252,41 @@ describe('jubian watcher', () => {
   })
 
   it.each(['failed', 'no_all_failed', 'cancelled', 'expired'])('reports known provider failure %s without retries', async (status) => {
-    const { client, calls } = provider(() => task(status))
-    expect(await start(client).done).toMatchObject({ status: 'failed', detail: `provider operation ${status}` })
-    expect(calls).toHaveLength(1)
+    const { client, calls } = provider(path => path.includes('/sub/list') ? { total: 0 } : task(status))
+    expect(await start(client).done).toMatchObject({ status: 'failed', detail: `provider operation ${status} (provider_failure)` })
+    expect(calls.map(call => call.path.split('?')[0])).toEqual(['/admin/aigc/video/task/42', '/admin/aigc/video/task/sub/list'])
+  })
+
+  it('classifies a failed operation from its failed child without copying the provider message', async () => {
+    const refused = { ...child(52, 'failed'), resultList: [{ resultStatus: 'failed', resultMsg: 'Your request was rejected by the safety system.' }] }
+    const { client } = provider(path => path.includes('/sub/list') ? { total: 2, rows: [child(51), refused] } : task('failed'))
+    const result = await observeWatchTask(client, args, new AbortController().signal)
+    expect(result).toEqual({ status: 'failed', detail: 'provider operation failed (content_refused)', reason: 'content_refused' })
+    expect(JSON.stringify(result)).not.toContain('safety system')
+  })
+
+  it('counts a failed operation whose listed children name no failure as unclassified', async () => {
+    const { client } = provider(path => path.includes('/sub/list') ? { total: 3, rows: [null, { id: 53, taskStatus: 3 }, child(54)] }
+      : task('failed'))
+    expect(await observeWatchTask(client, args, new AbortController().signal))
+      .toEqual({ status: 'failed', detail: 'provider operation failed (provider_failure)', reason: 'provider_failure' })
+  })
+
+  it('still reports a failed operation when its child page cannot be read', async () => {
+    const client = new JubianClient({ credential: async () => 'test-token', fetch: async url => String(url).includes('/sub/list')
+      ? new Response('unavailable', { status: 502 }) : new Response(JSON.stringify({ code: 200, data: task('failed') })) })
+    expect(await observeWatchTask(client, args, new AbortController().signal))
+      .toEqual({ status: 'failed', detail: 'provider operation failed (provider_failure)', reason: 'provider_failure' })
+  })
+
+  it('stops reading the failure class when the observation is cancelled', async () => {
+    const controller = new AbortController()
+    const client = new JubianClient({ credential: async () => 'test-token', fetch: async (url) => {
+      if (!String(url).includes('/sub/list')) return new Response(JSON.stringify({ code: 200, data: task('failed') }))
+      controller.abort(new Error('cancelled'))
+      throw new Error('aborted')
+    } })
+    await expect(observeWatchTask(client, args, controller.signal)).rejects.toBeDefined()
   })
 
   it('cannot borrow an old version success for a newest URL with missing current status', async () => {
@@ -270,7 +302,7 @@ describe('jubian watcher', () => {
   it('reports an owned failed child', async () => {
     const { client } = provider(path => path.includes('/sub/list')
       ? { total: 1, rows: [child(51, 'failed')] } : task())
-    expect(await start(client).done).toMatchObject({ status: 'failed', detail: 'provider child 51 failed' })
+    expect(await start(client).done).toMatchObject({ status: 'failed', detail: 'provider child 51 failed (provider_failure)' })
   })
 
   it('cancels the polling timer idempotently without another provider request', async () => {

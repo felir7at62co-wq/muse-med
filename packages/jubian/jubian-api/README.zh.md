@@ -46,7 +46,7 @@ kind: "package-reference"
 
 提供方的 `quality` 值取自选中的图片规格，不改变提示词或画风。目录质量缺失、为 null 或空字符串时保留空的提供方字段；格式错误的值在构造请求前失败。质量档位不代表视觉验收通过。
 
-`readImageGeneration(data)` 独立读取生成图接口中的任务与结果身份、状态，不以图片 URL 是否存在替代状态。它将参考图上限、内容拒绝与其他供应商失败分类，不返回远端错误原文。仅含 URL 的旧回复返回 null。`buildImageRequest` 在构造付费请求前拒绝 KU_AI 超过五张参考图的参数。
+`readImageGeneration(data)` 独立读取生成图接口中的任务与结果身份、状态，不以图片 URL 是否存在替代状态。它通过 `classifyGenerationFailure(message)` 将参考图上限、内容拒绝、额度不足与其他供应商失败分类，不返回远端错误原文。`readVideoFailure(row)` 对失败视频子结果上的 `resultMsg` 使用同一分类。仅含 URL 的旧回复返回 null。`buildImageRequest` 在构造付费请求前拒绝 KU_AI 超过五张参考图的参数。
 
 `readGeneratedImage(data)` 接受单个对象或仅有一行的列表。多行缺少已核实任务身份时属于歧义，不能按提供方行序选择。工具回读会核对所请求的父资产；只读的 `generated_image` 方法在多个任务并存时，仅选择任务 ID 唯一最大的记录。
 

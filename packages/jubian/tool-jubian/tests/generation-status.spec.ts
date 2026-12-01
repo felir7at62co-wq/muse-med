@@ -46,7 +46,7 @@ async function service(root: string): Promise<JubianGenerationStatus> {
 it('reports each recorded state of a project, newest first, without touching the network', async () => {
   const root = await folder('jubian-status-'), project = await folder('jubian-status-project-')
   const other = join(project, 'elsewhere')
-  const [queued, generating, done, failed, expired, held, foreign] = [hex('q'), hex('g'), hex('d'), hex('f'), hex('e'), hex('h'), hex('x')]
+  const [queued, generating, done, failed, refused, expired, held, foreign] = [hex('q'), hex('g'), hex('d'), hex('f'), hex('r'), hex('e'), hex('h'), hex('x')]
   const fetch = vi.spyOn(globalThis, 'fetch')
   onTestFinished(() => { fetch.mockRestore() })
   await mkdir(join(project, 'video_tasks'))
@@ -55,6 +55,8 @@ it('reports each recorded state of a project, newest first, without touching the
     { key: generating, previewPath: preview(project, 12, generating), taskId: 501 },
     { key: done, previewPath: preview(project, 13, done), taskId: 502, outcome: { status: 'succeeded', detail: 'ok', outputs: [output] } },
     { key: failed, previewPath: preview(project, 14, failed), taskId: 503, outcome: { status: 'failed', detail: 'Provider task failed' } },
+    { key: refused, previewPath: preview(project, 17, refused), taskId: 505,
+      outcome: { status: 'failed', detail: 'provider child 9 failed (content_refused)', reason: 'content_refused' } },
     { key: expired, previewPath: preview(project, 15, expired), outcome: { status: 'unverified', detail: 'Observation expired' } },
   ] }, 100)
   await record(root, { id: hex('run-2'), createdAt: 2, reviewRequired: true,
@@ -69,11 +71,22 @@ it('reports each recorded state of a project, newest first, without touching the
       { key: queued, storyboardId: 11, taskId: null, state: 'queued' },
       { key: generating, storyboardId: 12, taskId: 501, state: 'generating' },
       { key: done, storyboardId: 13, taskId: 502, state: 'done' },
-      { key: failed, storyboardId: 14, taskId: 503, state: 'failed', reason: 'Provider task failed' },
+      { key: failed, storyboardId: 14, taskId: 503, state: 'failed', reasonCode: 'provider_failure',
+        reason: '剧变报告生成失败，没有给出可以归类的原因；先在剧变任务记录里核对，再决定是否重提。' },
+      { key: refused, storyboardId: 17, taskId: 505, state: 'failed', reasonCode: 'content_refused',
+        reason: '剧变的安全审核拒绝了这条内容；改写提示词或换参考图后再提交，不要原样重提。' },
       { key: expired, storyboardId: 15, taskId: null, state: 'unconfirmed', reason: 'Observation expired' },
     ].sort((left, right) => left.key.localeCompare(right.key)).map(pack => ({ ...pack, updatedAt: 100_000 })),
   ] })
   expect(fetch).not.toHaveBeenCalled()
+})
+
+it('leaves out a record that gives a failure class to an outcome that did not fail', async () => {
+  const root = await folder('jubian-status-'), project = await folder('jubian-status-project-')
+  const key = hex('c')
+  await record(root, { id: hex('classed'), createdAt: 1, packs: [{ key, previewPath: preview(project, 31, key),
+    outcome: { status: 'unverified', detail: 'Observation expired', reason: 'content_refused' } }] }, 100)
+  expect(await (await service(root)).read({ keys: [key] })).toEqual({ packages: [], unreadable: 1 })
 })
 
 it('filters by storyboard and key together, follows a key into its later run, and counts unreadable records', async () => {
