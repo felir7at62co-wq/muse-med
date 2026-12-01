@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { imageOffloadProjection } from '@deepseek-ai/dsh-compaction-image-offload/projection'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import { SessionSeq, type Session } from '@deepseek-ai/dsh-session'
+import { SessionSeq, type Session, type SessionEventMap as RecordedEvents } from '@deepseek-ai/dsh-session'
 import type { SessionMessageProjection } from '@deepseek-ai/dsh-session/surface'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { z } from 'zod'
@@ -19,7 +19,7 @@ declare module '@deepseek-ai/dsh-session/types' {
      * Withhold a reviewed source's refused image occurrences from later requests.
      * @messageProjection
      */
-    'video-review/refused-images': SessionEventMap['image/offload']
+    'video-review/refused-images': RecordedEvents['image/offload']
   }
 }
 

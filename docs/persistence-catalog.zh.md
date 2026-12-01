@@ -1444,7 +1444,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
  * Withhold a reviewed source's refused image occurrences from later requests.
  * @messageProjection
  */
-'video-review/refused-images': SessionEventMap['image/offload']
+'video-review/refused-images': RecordedEvents['image/offload']
 ```
 
 来源：[`packages/perception/tool-video-inspect/src/frame-images.ts:22`](../packages/perception/tool-video-inspect/src/frame-images.ts)
