@@ -114,3 +114,7 @@ r45（2026-12-01）保留之前所有的 drop-in，在 r44 的后面加一个：
 r46（2026-12-01 12:23，主人 11:31 批准）关掉自助注册：把 r45 复制一份，换上这个提交的 `services/muse-accounts`，在 kimi-off 后面加一个二十个 z 的 drop-in，设 `MUSE_SELF_REGISTRATION=closed`，`/register` 回 403。飞书登录和已有账号的密码登录不变，r45 和 kimi-off 的 drop-in 照旧生效。服务器脚本在 [`r46-20261201/`](r46-20261201/)，用法和 r45 一样；试跑单元是 `muse-r46-staging.service`，监听 `127.0.0.1:19400`，拒绝注册后会核对账号列表，确认该次尝试没有创建账号。切换前必须有与构建提交一致的试跑记录，且账号列表等所有检查均通过。服务重启后核对 `/login` 返回 200、`/register` 返回 403。`r46.py undo` 删掉 drop-in，重启一次回到 r45。
 
 - `disable-two.py`（root）在 2026-12-01 12:49 按主人（12:46）的话停用了两个自助注册的账号：董佳琪（`a95fd033c16b7eb1`）和董佳棋（`d08c05d2e818f757`）。做法是停网关，以主人的账号 `ylk` 的身份用网关自己的 `store.setDisabled` 打上停用标记，对比全部 572 个账号（只有这两个变了，变的只有 `disabled` 和 `revision`），再启动网关（停了 13 秒）。停用前的账号文件留在 `/root/accounts-before-disable-20261201T124900.json`。网关停用账号不记审计日志，这一条就是记录；要恢复，用同样的办法把标记改成 `false`。 账号更新无法通过校验时，脚本会恢复原账号文件。停用校验和网关恢复均通过后才写成功记录。
+
+## r47 发布脚本
+
+r47（2026-12-01 18:30，主人 18:24 批准）按主人定的顺序公开六个模型，并把它们串成一条链：把 r46 复制一份，换上这个提交的 `services/muse-accounts`；`make-models-1201.py write` 在 `models-1128` 基础上建出 `models-1201`（给 `jubian` 线路加上 `deepseek-v4.1-flash-1017` 和 `gemini-4-argon`/`carbon`/`hydrogen`，钥匙只在进程里复制，从不打印）；在 r46 后面加一个二十一个 z 的 drop-in，写入新目录的 `EnvironmentFile`、`MUSE_PUBLIC_MODEL_IDS`、`MUSE_PUBLIC_MODEL_ROLES`、`MUSE_MODEL_FALLBACK_CHAIN` 和 `MUSE_RETIRED_MODEL_IDS`。服务器脚本在 [`r47-20261201/`](r47-20261201/)，用法和 r46 一样；试跑（`127.0.0.1:19401`）用假的模型目录，检查成员看到的清单：先是按顺序、带用途说明的六个，再是标成暂不可用的已下架模型。`after` 还按请求的模型统计实际由谁回答、跳过了哪些。`r47.py undo` 删掉 drop-in，重启一次回到 r46（旧清单和 `models-1128`）。
