@@ -21,7 +21,7 @@ import { centsOf, JubianError, readProjectBudget } from '@deepseek-ai/dsh-jubian
 import { authenticationMethod } from './auth.ts'
 import {
   MODEL_TASK_TYPES as TASKS, FAILED_STATUSES, SUCCESS_STATUSES, buildImageRequest, buildSubtitleEraseRequest,
-  buildVideoUpscaleRequest, downloadMedia, readAssetList, readAssetPage, readEpisodes, readGeneratedImage,
+  buildVideoUpscaleRequest, downloadMedia, readAssetListEntries, readAssetPage, readEpisodes, readGeneratedImage,
   readImageDisplayPrice, readImageGeneration, readMaterialList, readModels, readScript, readStoryboard, readStoryboardPage, readSubtaskPage,
   readTaskList, readTaskPage, readSubtitleTaskId, readUpscaleTaskId, needsUpscale, requestedImageStyle, resolveImageModel,
   resolveProjectImageStyle,
@@ -1004,12 +1004,18 @@ export async function assetMethod(client: JubianClient, ledger: JubianLedger,
       const scriptId = need(args.script_id)
       const { num, size } = pageSelection(args)
       const result = await client.request({ method: 'GET', path: `/aigc/asset/list?scriptId=${scriptId}&${page(args)}` })
-      const assets = readAssetList(result.data)
+      const assets = readAssetListEntries(result.data)
       const evidence = videoPageEvidence(result.data, assets.total, assets.rows.length, num, size)
-      return { assets: { ...assets, ...evidence },
+      const byName = new Map<string, number[]>()
+      for (const row of assets.rows) if (row.name !== null) byName.set(row.name, [...byName.get(row.name) ?? [], row.asset_id])
+      const sameName = [...byName].filter(([, ids]) => ids.length > 1)
+        .map(([name, ids]) => ({ name, asset_ids: ids.toSorted((left, right) => right - left) }))
+      return { assets: { ...assets, ...evidence, same_name: sameName },
         guidance: 'assets.rows 仅是本页。total_verified 与 complete 说明这一页是否读到了提供方报告的全部资产；'
           + '返回数量少于 total 时先读下一页，不能把本页没有的资产当作不存在。'
-          + '这里只列资产身份与类别，不看图片、也不核对名字是否合规；后者用 jubian_organize。' }
+          + '每行带 preview_url（预览地址）、status 与 failed（剧变标为失败的版本）、is_local（本地上传）。'
+          + 'same_name 列出本页重名的几条，asset_ids 按 ID 从大到小；看预览和状态区分版本，失败的版本不要选用。'
+          + '名字是否合规用 jubian_organize 核对。' }
     }
     case 'materials': {
       const scriptId = need(args.script_id)

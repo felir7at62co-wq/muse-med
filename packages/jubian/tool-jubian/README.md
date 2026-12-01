@@ -245,7 +245,7 @@ The registered tools are the whole model-facing surface. This package publishes 
 | `jubian_find` | `scope` (`mine`, `pool`), `mine` filters `production_type` / `share_target_type` | Read-only, no charge |
 | `jubian_claim` | `inspect`, `claim` | Inspect is read-only; claim requires explicit user authorization, `canClaim=1`, and an idempotency key |
 | `jubian_snatch` | `ids`, `new_claimable` | Bounded background claim job within an explicitly authorized UTC window |
-| `jubian_asset` | `get`, `list`, `materials`, `generated_image` | Read-only, no charge |
+| `jubian_asset` | `get`, `list`, `materials`, `generated_image` | Read-only, no charge; `list` rows carry `preview_url`, `status`, `failed` and `is_local`, and `same_name` groups same-name versions on the page by descending ID |
 | | `confirm_casting` | Changes provider state through a `GET`; needs `idempotency_key` |
 | | `remove` | Deletes an inspected image parent irrecoverably; audio requires dedicated deletion methods |
 | | `upload_reference` | Free and task-free; writes one object into the provider's bucket |

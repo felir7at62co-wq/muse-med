@@ -48,6 +48,8 @@ The selected image specification supplies the provider's `quality` value without
 
 `readImageGeneration(data)` reads the generated-image endpoint's task/result identity and state independently of image availability. It classifies reference-limit, content-refusal, insufficient-credit and other provider failures through `classifyGenerationFailure(message)` without returning remote error text. `readVideoFailure(row)` applies the same classes to the `resultMsg` on a failed video child result. URL-only legacy replies return null. `buildImageRequest` refuses more than five reference images on KU_AI before a billable request is constructed.
 
+`readAssetListEntries(data)` reads the asset list with the same identity fields as `readAssetList` plus `preview_url` (`assetUrl`), `is_local`, and `status` derived as 剧变's page derives it: `hsAssetStatus`, else `Processing` while a hosting ID exists, else `Failed` when the row carries a failure reason. `failed` marks that last state; the reason text is not kept.
+
 `readGeneratedImage(data)` accepts one object or a one-row list. A multi-row list is ambiguous without a verified task identity and is rejected instead of selecting provider order. The tool readback checks the requested parent; its read-only `generated_image` method selects a unique highest task ID when several attempts exist.
 
 Readers take the `data` field of a Jubian response envelope, through `JubianResponse.data`; `readStoryboardPage(data, scriptId)` additionally checks each row against the requested project. It returns bounded identity rows without requiring generation settings, preserves missing totals and episode bindings as null, and accepts empty pages. The transport returns that field untouched, and this library is what gives it a type.

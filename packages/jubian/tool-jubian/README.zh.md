@@ -247,7 +247,7 @@ inherited process environment (read-only, highest)
 | `jubian_find` | `scope`（`mine`、`pool`）、`mine` 的 `production_type`／`share_target_type` 过滤 | 只读，不产生费用 |
 | `jubian_claim` | `inspect`、`claim` | inspect 只读；claim 需要用户明确授权、`canClaim=1` 与幂等键 |
 | `jubian_snatch` | `ids`、`new_claimable` | 在明确授权的 UTC 时间窗口内后台有限认领 |
-| `jubian_asset` | `get`、`list`、`materials`、`generated_image` | 只读，不产生费用 |
+| `jubian_asset` | `get`、`list`、`materials`、`generated_image` | 只读，不产生费用；`list` 每行带 `preview_url`、`status`、`failed` 与 `is_local`，`same_name` 按 ID 从大到小列出本页重名的版本 |
 | | `confirm_casting` | 用 `GET` 改变远端状态；需要 `idempotency_key` |
 | | `remove` | 不可恢复地删除已检查的图片父资产；音频必须使用专门的删除方法 |
 | | `upload_reference` | 免费且不创建任务；向提供方对象存储写入一个对象 |

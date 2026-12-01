@@ -14,11 +14,11 @@ export { MANUSCRIPT_PRODUCER_TYPES, MANUSCRIPT_SCRIPT_FORMATS, MANUSCRIPT_TAG_CA
 export type { BindableManuscript, BindableManuscriptQuery, ManuscriptDetail, ManuscriptFileInfo,
   ManuscriptOwner, ManuscriptTag, ManuscriptTagCategory, ManuscriptTagOptions,
   ManuscriptUploadFile, ManuscriptUploadInput } from './manuscript.ts'
-export { GENERATION_FAILURE_CODES, classifyGenerationFailure, readAssetList, readAssetPage, readGeneratedImage, readImageGeneration,
-  readMaterialList } from './asset.ts'
+export { GENERATION_FAILURE_CODES, classifyGenerationFailure, readAssetList, readAssetListEntries, readAssetPage, readGeneratedImage,
+  readImageGeneration, readMaterialList } from './asset.ts'
 export { resolveMaterialChannelIds } from './material-channel.ts'
 export type { GenerationFailureCode, ImageGeneration } from './asset.ts'
-export type { AssetDetail, AssetRow, MaterialRow } from './asset.ts'
+export type { AssetDetail, AssetListEntry, AssetRow, MaterialRow } from './asset.ts'
 export { findFolder, findFolderById, readFolderTree } from './folder.ts'
 export type { FolderNode } from './folder.ts'
 export { RESOLUTION_ORDER, VIDEO_TASK_TYPES, needsUpscale, readSubtaskPage, readTaskList, readTaskPage, readVideoFailure,

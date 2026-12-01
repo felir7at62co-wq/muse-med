@@ -105,6 +105,39 @@ export function readAssetList(data: unknown): { total: number; rows: AssetRow[] 
   })
 }
 
+/** One asset row as the asset list reports it, with the preview and status 剧变's own asset library shows. */
+export interface AssetListEntry extends AssetRow {
+  /** The asset's current media URL, for a preview. */
+  preview_url: string | null
+  /**
+   * Status derived as 剧变's page derives it: `hsAssetStatus`, else `Processing` while a hosting ID exists, else `Failed`
+   * when the row carries a failure reason.
+   */
+  status: string | null
+  /** Whether {@link status} marks the version failed. The provider's failure text is never kept. */
+  failed: boolean
+  /** Whether the asset was uploaded locally rather than generated. */
+  is_local: boolean
+}
+
+/**
+ * Read one page of the project's assets with each row's preview and status.
+ * @param data - Envelope `data` from `/aigc/asset/list`.
+ * @returns The page total and its rows; identity fields match {@link readAssetList}.
+ */
+export function readAssetListEntries(data: unknown): { total: number; rows: AssetListEntry[] } {
+  return readPayload('readAssetListEntries', data, () => {
+    const rows = rowsOf(data)
+    return { total: totalOf(data, rows.length), rows: rows.map((row) => {
+      const status = nullableText(row.hsAssetStatus)
+        ?? (row.hsAssetId ? 'Processing' : nullableText(row.failReason) !== null ? 'Failed' : null)
+      return { asset_id: id(row.id ?? row.assetId), name: nullableText(row.assetName ?? row.name),
+        asset_type: typeof row.assetType === 'number' ? row.assetType : null,
+        preview_url: nullableText(row.assetUrl), status, failed: status?.toLowerCase() === 'failed', is_local: flag(row.isLocal) }
+    }) }
+  })
+}
+
 /**
  * Read one asset, keeping the flags an admission rule needs.
  * @param data - Envelope `data` from `/aigc/asset/{assetId}`.

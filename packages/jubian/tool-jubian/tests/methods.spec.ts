@@ -1163,6 +1163,24 @@ describe('jubian_asset reads and the side-effecting GET', () => {
     expect(unreported.assets).toMatchObject({ total_verified: false, complete: false, has_more: null, next_page: 2 })
   })
 
+  it('lists each asset with its preview and status and groups same-name versions', async () => {
+    const { client } = stubClient(() => ({ total: 6, rows: [
+      { id: 7, assetName: '陆沉舟', assetType: 1, assetUrl: 'https://media.example/7.png', hsAssetStatus: 'Active', isLocal: 0 },
+      { id: 9, assetName: '陆沉舟', assetType: 1, assetUrl: null, failReason: 'remote text kept out' },
+      { id: 8, assetName: '陆沉舟', assetType: 1, assetUrl: 'https://media.example/8.png', hsAssetId: 'hs-8', isLocal: 1 },
+      { id: 10, assetName: '酒店大堂', assetType: 2 }, { id: 11, assetType: 3 }, { id: 12, assetType: 3 }] }))
+    const listed = await assetMethod(client, ledger, { method: 'list', script_id: 2708 })
+    expect(listed.assets).toMatchObject({ rows: [
+      { asset_id: 7, preview_url: 'https://media.example/7.png', status: 'Active', failed: false, is_local: false },
+      { asset_id: 9, preview_url: null, status: 'Failed', failed: true, is_local: false },
+      { asset_id: 8, preview_url: 'https://media.example/8.png', status: 'Processing', failed: false, is_local: true },
+      { asset_id: 10, preview_url: null, status: null, failed: false, is_local: false },
+      { asset_id: 11, name: null }, { asset_id: 12, name: null },
+    ], same_name: [{ name: '陆沉舟', asset_ids: [9, 8, 7] }] })
+    expect(JSON.stringify(listed)).not.toContain('remote text kept out')
+    expect(String(listed.guidance)).toContain('失败的版本不要选用')
+  })
+
   it('addresses asset and material endpoints, including the POST-shaped read', async () => {
     const cases: [MethodArgs, string, unknown][] = [
       [{ method: 'get', asset_id: 83749 }, '/aigc/asset/83749', { id: 83749, name: 'x', assetType: 1 }],
