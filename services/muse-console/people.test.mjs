@@ -345,3 +345,25 @@ test('设为组长 keeps the person in 全部, in the group they are in, first w
   assert.ok(shown<5,`未分组 ${shown} is only the people with no group`);
  }finally{await app.close();}
 });
+
+test('a feedback entry names its writer and each step of its handling by the account directory, and never shows a mobile number in full',async()=>{
+ const {feedbackPeople,withPeople,maskUsername}=await import('./feedback-people.mjs');
+ const app=await serve();
+ try{
+  const people=feedbackPeople(app.ctxOf('own'));
+  const entry=(ownerId,username,by=[])=>withPeople(people,{id:'x',ownerId,username,history:by.map(name=>({at:'t',by:name,status:'new'}))});
+  const known=entry('u3','c',['c','a']);
+  assert.deepEqual(known.who,{name:'<丙>',place:'一组 · 组长乙组',title:'企业（根部门） / 一组'},'by the gateway account id');
+  assert.deepEqual(known.history.map(step=>step.byName),['<丙>','管理员甲'],'each step by the username that made it');
+  assert.equal(entry(undefined,'d').who.name,'丁','by the username when the id is not in the directory');
+  assert.equal(entry('0123456789abcdef','feishu_0123456789abcdef').who.name,'feishu_0123456789abcdef','an account the directory does not know keeps its id');
+  const phone=entry('fedcba9876543210','13812345678',['13912345678']);
+  assert.equal(phone.who.name,'138****5678');assert.equal(phone.username,'138****5678');
+  assert.deepEqual([phone.history[0].by,phone.history[0].byName],['139****5678','139****5678']);
+  assert.ok(!JSON.stringify(phone).includes('12345678'),'no mobile number is left whole anywhere in the entry');
+  assert.equal(phone.ownerId,'fedcba9876543210','the account id stays');
+  for(const [given,shown] of [['user13812345678','user138****5678'],['1381234567','1381234567'],['138123456789','138123456789'],['ylk','ylk'],[null,'']])
+   assert.equal(maskUsername(given),shown,String(given));
+  assert.equal(withPeople(people,null),null);
+ }finally{await app.close();}
+});

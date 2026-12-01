@@ -764,3 +764,17 @@ test('assets.characters reads the reference library only when it is connected, a
  assert.equal(answer.items[0].image,'https://muse.tos-cn-beijing.volces.com/assets/reference/characters/stylized/urban/urban/a1/a1.png');
  assert.equal(answer.total,1);
 });
+
+test('feedback.list and feedback.get name the writer and each handling step for Muse, with mobile numbers masked',async()=>{
+ const fixture=await readFixture();
+ try{
+  const ctx=fixture.contextOfViewer('u2'),list=abilitiesFor({manage:false,readsScripts:false,role:'lead',sources:{}});
+  const item={id:'a'.repeat(32),ownerId:'u3',username:'13812345678',history:[{at:'t',by:'13812345678',status:'new'}]};
+  const read={...ctx,feedback:{list:async()=>({total:1,items:[item]}),get:async()=>item}};
+  const listed=await list.get('feedback.list').run(read,{});
+  assert.equal(listed.total,1);assert.equal(listed.items[0].who.name,'丙');assert.equal(listed.items[0].username,'138****5678');
+  const one=await list.get('feedback.get').run(read,{id:item.id});
+  assert.deepEqual([one.who.name,one.history[0].by,one.history[0].byName],['丙','138****5678','138****5678']);
+  assert.ok(!JSON.stringify([listed,one]).includes('12345678'));
+ }finally{fixture.close();}
+});

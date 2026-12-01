@@ -14,6 +14,7 @@
  * `x-muse-via: muse` to a change that came through this interface. That header marks the history entry only: the gateway
  * still decides who is an administrator and still limits writes.
  */
+import {feedbackPeople,withPeople} from './feedback-people.mjs';
 import {manages} from './access.mjs';
 import {SourceError,dataViewer} from './sources.mjs';
 import {characterImageUrl} from './characters.mjs';
@@ -716,14 +717,18 @@ add({name:'tasks.tags',kind:'change',title:'任务表：改标签',asker:'owner'
  commit:async(ctx,plan)=>({...taskActions.changeTag(ctx,{action:plan.action,id:plan.id,set:plan.set,name:plan.name,color:plan.color,to:plan.to})})});
 
  add({name:'feedback.list',kind:'read',title:'意见箱：列表',asker:'account',
-  summary:'意见列表，管理员看全部，其他人只看自己的；只读。',
+  summary:'意见列表，管理员看全部，其他人只看自己的；只读。每条的 `who.name` 是写的人的名字（还有 `who.place` 部门 · 组），处理记录每项有 `byName`；说人时用名字，不要用账号编号。用户名里像手机号的部分已经打码。',
   args:{status:'unresolved，或 new、reviewing、planned、resolved、closed 之一；不填是全部',offset:'从第几条开始，默认 0',limit:'每页几条，1–100，默认 30'},
-  run:async(ctx,args)=>await ctx.feedback.list(ctx.viewer.session,
-   {status:typeof args.status==='string'?args.status:undefined,offset:typeof args.offset==='number'?args.offset:0,limit:typeof args.limit==='number'?args.limit:30})});
+  run:async(ctx,args)=>{
+   const answer=await ctx.feedback.list(ctx.viewer.session,
+    {status:typeof args.status==='string'?args.status:undefined,offset:typeof args.offset==='number'?args.offset:0,limit:typeof args.limit==='number'?args.limit:30});
+   const people=feedbackPeople(ctx);
+   return {...answer,items:(answer?.items??[]).map(item=>withPeople(people,item))};
+  }});
  add({name:'feedback.get',kind:'read',title:'意见箱：一条',asker:'account',
-  summary:'一条意见的正文、处理历史、附件信息；只读。管理员看全部，其他人只看自己的。',
+  summary:'一条意见的正文、处理历史、附件信息；只读。管理员看全部，其他人只看自己的。写的人在 `who.name`，处理记录每项有 `byName`。',
   args:{id:'32 位十六进制的意见编号'},
-  run:async(ctx,{id})=>await ctx.feedback.get(ctx.viewer.session,id)});
+  run:async(ctx,{id})=>withPeople(feedbackPeople(ctx),await ctx.feedback.get(ctx.viewer.session,id))});
  if(reach.manage){
   add({name:'feedback.handle',kind:'change',title:'意见箱：处理',asker:'owner',card:true,
    summary:'改状态并回复，或只改回复；可以顺手归档。只有管理员能做，每次都要本人在卡片上确认。',
