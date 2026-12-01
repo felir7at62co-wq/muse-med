@@ -25,6 +25,10 @@ import { historicalJubianRequest, jubianHistoryReadOnly, refuseJubianHistoryRequ
 /** Default provider origin; the path after it is the caller's. */
 export const JUBIAN_DEFAULT_BASE_URL = 'https://web.jubianai.net/prod-api'
 
+/** User-facing sentence for a credential that cannot authenticate; the model relays it as written. */
+const CREDENTIAL_INVALID_ZH = '凭证无效，请在设置里更新'
+/** Detail for a 401 from Jubian: the saved credential reached the provider and was refused. */
+const CREDENTIAL_REJECTED = `Jubian rejected the saved credential (${CREDENTIAL_INVALID_ZH})`
 const DEFAULT_TIMEOUT_MS = 30000
 const MAX_TIMEOUT_MS = 60000
 const DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -319,7 +323,8 @@ export class JubianClient {
     } catch (error) { throw networkFailure(error, signal, timeout) }
     if (!response.ok) {
       await response.body?.cancel().catch(() => {})
-      throw new JubianError(codeForHttpStatus(response.status), `HTTP ${response.status}`,
+      const code = codeForHttpStatus(response.status)
+      throw new JubianError(code, code === 'AUTHENTICATION_REQUIRED' ? `HTTP ${response.status}; ${CREDENTIAL_REJECTED}` : `HTTP ${response.status}`,
         { httpStatus: response.status, applicationCode: null, responseSha256: null })
     }
     const bytes = await this.readBounded(response, signal, timeout)
@@ -341,7 +346,8 @@ export class JubianClient {
       if (failure !== null) {
         const balance = failure === 'CONTRACT_CHANGED' && namesBalanceRefusal(parsed)
         throw new JubianError(balance ? 'INSUFFICIENT_BALANCE' : failure, failure === 'CONTRACT_CHANGED' && !balance
-          ? `unmapped envelope code ${reading.code}, ${describeRejection(parsed)}` : undefined,
+          ? `unmapped envelope code ${reading.code}, ${describeRejection(parsed)}`
+          : failure === 'AUTHENTICATION_REQUIRED' ? CREDENTIAL_REJECTED : undefined,
         responseEvidence)
       }
     }
@@ -353,9 +359,9 @@ export class JubianClient {
     let stored: string
     try { stored = await this.credential() } catch { throw new JubianError('AUTHENTICATION_REQUIRED', 'the local credential store could not be read') }
     const trimmed = trimBearerToken(stored)
-    if (!trimmed) throw new JubianError('AUTHENTICATION_REQUIRED', 'no Jubian token is stored')
+    if (!trimmed) throw new JubianError('AUTHENTICATION_REQUIRED', `no Jubian token is stored (${CREDENTIAL_INVALID_ZH})`)
     if (!isUsableBearerToken(trimmed)) {
-      throw new JubianError('AUTHENTICATION_REQUIRED', 'the stored value cannot be used as a bearer token; save the token again')
+      throw new JubianError('AUTHENTICATION_REQUIRED', `the stored value cannot be used as a bearer token (${CREDENTIAL_INVALID_ZH})`)
     }
     return trimmed
   }

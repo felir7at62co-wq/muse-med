@@ -5,6 +5,7 @@ import { JubianError } from '../src/error.ts'
 // What a caller is told when no usable token is there: where the user saves one.
 const SIGN_IN = 'Jubian login is unavailable or expired. The user saves a token under Settings → 剧变 (Jubian), '
   + 'or types it into a card in the chat where a request_secret tool takes the connection "jubian"'
+const REJECTED = 'Jubian rejected the saved credential (凭证无效，请在设置里更新)'
 
 const TOKEN = 'eyJhbGci.payload.sig'
 
@@ -101,18 +102,18 @@ describe('JubianClient.request', () => {
   })
 
   it.each([
-    [401, 'AUTHENTICATION_REQUIRED', SIGN_IN],
-    [403, 'PERMISSION_DENIED', 'Jubian account cannot access this resource'],
-    [429, 'RATE_LIMITED', 'Jubian rate limit reached'],
-    [502, 'NETWORK_ERROR', 'Jubian request failed'],
-  ])('reports HTTP %i without response text or another attempt', async (status, code, message) => {
+    [401, 'AUTHENTICATION_REQUIRED', SIGN_IN, `; ${REJECTED}`],
+    [403, 'PERMISSION_DENIED', 'Jubian account cannot access this resource', ''],
+    [429, 'RATE_LIMITED', 'Jubian rate limit reached', ''],
+    [502, 'NETWORK_ERROR', 'Jubian request failed', ''],
+  ])('reports HTTP %i without response text or another attempt', async (status, code, message, suffix) => {
     let calls = 0
     const response = new Response(`provider secret ${TOKEN}`, { status, statusText: `secret ${TOKEN}` })
     const thrown = await client(async () => { calls++; return response })
       .request({ method: 'PUT', path: `/secret?token=${TOKEN}`, body: { isGenerate: 1 } })
       .catch((error: unknown) => error)
     expect(thrown).toBeInstanceOf(JubianError)
-    expect(thrown).toMatchObject({ code, message: `${message}: HTTP ${status}` })
+    expect(thrown).toMatchObject({ code, message: `${message}: HTTP ${status}${suffix}` })
     expect((thrown as Error).cause).toBeUndefined()
     expect(response.bodyUsed).toBe(true)
     expect(calls).toBe(1)
@@ -248,12 +249,20 @@ describe('JubianClient.request', () => {
   it('names which leg of sign-in failed, and never the stored value', async () => {
     const empty = client(async () => jsonResponse({ code: 200, data: null }), async () => '')
     await expect(empty.request({ method: 'GET', path: '/x' })).rejects.toMatchObject({
-      code: 'AUTHENTICATION_REQUIRED', message: `${SIGN_IN}: no Jubian token is stored`,
+      code: 'AUTHENTICATION_REQUIRED', message: `${SIGN_IN}: no Jubian token is stored (凭证无效，请在设置里更新)`,
     })
     const unusable = client(async () => jsonResponse({ code: 200, data: null }), async () => `${TOKEN} trailing`)
     await expect(unusable.request({ method: 'GET', path: '/x' })).rejects.toMatchObject({
-      code: 'AUTHENTICATION_REQUIRED', message: `${SIGN_IN}: the stored value cannot be used as a bearer token; save the token again`,
+      code: 'AUTHENTICATION_REQUIRED', message: `${SIGN_IN}: the stored value cannot be used as a bearer token (凭证无效，请在设置里更新)`,
     })
+  })
+
+  it('says a placeholder credential the provider refused is invalid, without the provider text', async () => {
+    const placeholder = client(async () => jsonResponse({ code: 401, msg: '认证失败，无法访问系统资源' }), async () => 'YOUR_TOKEN')
+    const thrown = await placeholder.request({ method: 'GET', path: '/x' }).catch((error: unknown) => error)
+    expect(thrown).toMatchObject({ code: 'AUTHENTICATION_REQUIRED', message: `${SIGN_IN}: ${REJECTED}`,
+      responseEvidence: { httpStatus: 200, applicationCode: 401 } })
+    expect((thrown as Error).message).not.toContain('认证失败')
   })
   it('rejects an empty successful response and retains its transport evidence', async () => {
     const message: unknown = expect.stringContaining('0 bytes')
