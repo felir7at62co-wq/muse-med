@@ -52,14 +52,14 @@ PGlite 必须只有一个写进程；不能让两份服务或蓝绿实例共享�
 
 **只换代码（平常发版用这条）**
 1. `services/data-station/deploy/data-station-release.sh pack <提交>`：在干净 worktree 里构建并打包这个提交。
-2. `… stage-code <提交>`：把包传到服务器，在线上旁边解成 `/srv/muse-data-web/app-new-<提交>`，并核对 SHA-256 和语法。线上什么都不变。
+2. `… stage-code <提交>`：把包传到服务器，核对归档 SHA-256，在临时目录解包并检查服务端入口的语法。通过后才发布到 `/srv/muse-data-web/app-new-<提交>`。已有暂存目录只有在文件内容、目录和链接目标与本次包一致时才可复用。
 3. `… switch-code <提交>`：停服务，确认旧进程退出后换代码。状态目录 `.data` 在同一文件系统内随发布目录移动。旧代码留在 `app-old-live-<时间>`。启动后，要同时确认服务为 `active` 且 `/api/health` 返回 200，命令才成功。
 4. `… check`：看服务状态、health、管理台 socket、几个接口和最近 10 分钟的错误行数。
 5. 出问题时 `… rollback-code`：停服务，把上一次 `switch-code` 之前的代码换回来，再启动。
 
 `stage`、`switch`、`rollback` 是 11-30 切到管理台模式时用的整套版本：同时装 unit、`console-mode.conf` 和 tmpfiles。`rollback` 会连管理台模式一起撤掉，平常不要用。
 
-切换和回滚在服务器上用 util-linux 的 `flock` 获取同一把发布锁。换目录途中失败时，脚本尝试把操作前的代码和 `.data` 恢复到 `app`，保持服务停止，并以非零状态退出。恢复也失败时，错误会写出仍可找到的状态目录。目录已换好但启动或健康检查失败时，命令同样以非零状态退出，保留启动错误或最后一次探测结果。
+服务器用 util-linux 的 `flock` 串行执行解包暂存、切换和回滚。切换和回滚在停服务前校验待用代码的入口及所需的暂存配置。换目录途中失败时，脚本尝试把操作前的代码和 `.data` 恢复到 `app`，保持服务停止，并以非零状态退出。恢复也失败时，错误会写出仍可找到的状态目录。目录已换好但启动或健康检查失败时，命令同样以非零状态退出，保留启动错误或最后一次探测结果。
 
 本地可运行 `python3 services/data-station/deploy/test_data_station_release.py`。测试用假 `ssh` 捕获脚本，在临时目录模拟服务器状态、服务管理和健康检查。
 

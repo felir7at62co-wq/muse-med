@@ -1,12 +1,15 @@
 """Exercise the release CLI with fake SSH and a synthetic server tree."""
 
+import hashlib
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -14,7 +17,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 STAMP = '20261201T000000Z'
 HOST = 'root@release-fixture.invalid'
-FILE_COMMANDS = ('ssh', 'mv', 'install', 'systemd-tmpfiles', 'stat')
+FILE_COMMANDS = ('ssh', 'mv', 'install', 'systemd-tmpfiles', 'stat', 'sha256sum')
 SHELL_COMMANDS = {
     'systemctl': '''
 printf '%s\\n' "$1" >> "$RELEASE_FIXTURE/service.log"
@@ -39,8 +42,13 @@ exit "$RELEASE_CURL_STATUS"
     'seq': "printf '1\\n2\\n'\n",
     'sleep': 'exit 0\n',
     'date': f"printf '%s\\n' '{STAMP}'\n",
+    'chown': 'exit 0\n',
+    'systemd-analyze': 'exit 0\n',
 }
 MODES = ('switch', 'switch-code', 'rollback', 'rollback-code')
+STAGE_MODES = ('stage', 'stage-code')
+SERVER = Path('dist-server/main.js')
+CONFIG_FILES = ('console-mode.env', 'muse-data-web.service', 'console-mode.conf', 'muse-data.tmpfiles.conf')
 
 
 def fake_command(name, args):
@@ -52,6 +60,10 @@ def fake_command(name, args):
         return result
 
     if name == 'ssh':
+        upload = re.fullmatch(r'cat > /srv/muse-data-web/releases/(console-[0-9a-f]+\.tar\.gz)', args[-1])
+        if args[-2] == HOST and upload:
+            (root / 'station' / 'releases' / upload[1]).write_bytes(sys.stdin.buffer.read())
+            return 0
         if args[-2:] == [HOST, 'bash -s']:
             payload = sys.stdin.read()
             (root / 'payload.sh').write_text(payload)
@@ -81,12 +93,23 @@ def fake_command(name, args):
         path(args[-1])
     elif name == 'stat':
         print(path(args[-1]).stat().st_dev)
+    elif name == 'sha256sum':
+        expected, filename = sys.stdin.read().strip().split(maxsplit=1)
+        if hashlib.sha256(path(filename).read_bytes()).hexdigest() != expected:
+            return 1
     else:
         raise ValueError(f'unexpected fixture command: {name}')
     return 0
 
 
 class ReleaseTests(unittest.TestCase):
+    def make_app(self, directory, entry='valid', asset='matching asset'):
+        directory.mkdir()
+        (directory / 'asset.txt').write_text(asset)
+        if entry != 'missing':
+            (directory / SERVER).parent.mkdir()
+            (directory / SERVER).write_text('export {}\n' if entry == 'valid' else 'const = ;\n')
+
     def run_cli(self, args, env):
         command = ['/bin/bash', str(HERE / 'data-station-release.sh'), *args]
         with subprocess.Popen(command, cwd=HERE, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -108,7 +131,7 @@ class ReleaseTests(unittest.TestCase):
         root = Path(tmp.name).resolve()
         binary = root / 'bin'
         base, stage = root / 'station', root / 'stage'
-        for folder in (binary, base / 'app' / '.data' / 'live', base / 'access', stage,
+        for folder in (binary, base / 'app' / '.data' / 'live', base / 'access', base / 'releases', base / 'runtime', stage,
                        root / 'system' / 'muse-data-web.service.d', root / 'tmpfiles'):
             folder.mkdir(parents=True)
         for command in (*FILE_COMMANDS, *SHELL_COMMANDS):
@@ -117,20 +140,40 @@ class ReleaseTests(unittest.TestCase):
                       if command in FILE_COMMANDS else SHELL_COMMANDS[command])
             shim.write_text('#!/bin/bash\n' + script)
             shim.chmod(0o700)
+        node = shutil.which('node')
+        self.assertIsNotNone(node, 'Node is required for the offline syntax check')
+        (base / 'runtime' / 'node').symlink_to(node)
         full = not mode.endswith('-code')
         rolling_back = mode.startswith('rollback')
-        revision = subprocess.check_output(['git', 'rev-parse', '--short=10', 'HEAD'], cwd=HERE, text=True).strip()
+        staging = mode in STAGE_MODES
+        commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=HERE, text=True).strip()
+        revision = subprocess.check_output(['git', 'rev-parse', '--short=10', commit], cwd=HERE, text=True).strip()
         incoming = base / ('app-old-live-20261130T000000Z' if rolling_back else f'app-new-{revision}')
-        incoming.mkdir()
-        (incoming / 'version').write_text('incoming')
+        if staging:
+            pack = root / 'pack' / 'services' / 'data-station' / 'artifacts' / 'cloud-release-fixture'
+            pack.mkdir(parents=True)
+            self.make_app(root / 'packed-app', options.pop('pack_entry', 'valid'))
+            (pack / 'manifest.json').write_text(f'{{"sourceCommit":"{commit}"}}')
+            with tarfile.open(pack / 'muse-data-web-fixture.tar.gz', 'w:gz') as archive:
+                archive.add(root / 'packed-app', arcname='app')
+            existing_asset = options.pop('existing_asset', None)
+            if existing_asset is not None:
+                self.make_app(incoming, asset=existing_asset)
+        else:
+            self.make_app(incoming, options.pop('incoming_entry', 'valid'))
+            (incoming / 'version').write_text('incoming')
         (base / 'app' / 'version').write_text('current')
         state = base / 'app' / '.data' / 'live' / 'fixture-state'
         state.write_text('same database bytes')
         original_inode = state.stat().st_ino
         (root / 'service-state').write_text('active')
         (root / 'system' / 'muse-data-web.service.d' / 'console-mode.conf').write_text('fixture mode')
-        for file in ('muse-data-web.service', 'muse-data-web.service.previous', 'console-mode.env', 'console-mode.conf', 'muse-data.tmpfiles.conf'):
-            (stage / file).write_text('fixture configuration')
+        (root / 'system' / 'muse-data-web.service').write_text('fixture live unit')
+        missing_config = options.pop('missing_config', None)
+        if not staging:
+            for file in (*CONFIG_FILES, 'muse-data-web.service.previous'):
+                if file != missing_config:
+                    (stage / file).write_text('fixture configuration')
         marker = stage / ('previous-app' if full else 'previous-app-code')
         if rolling_back:
             marker.write_text(str(incoming))
@@ -138,6 +181,7 @@ class ReleaseTests(unittest.TestCase):
             (incoming / '.data').mkdir()
         env = {'PATH': str(binary) + os.pathsep + os.defpath,
                'MUSE_SERVER': HOST, 'MUSE_SSH_MASTER': str(root / 'fake-master'), 'RELEASE_FIXTURE': str(root),
+               'DATA_STATION_PACK_WORKTREE': str(root / 'pack'),
                'RELEASE_AFTER_STOP': 'inactive', 'RELEASE_AFTER_START': 'active', 'RELEASE_PROCESS_STATUS': '1',
                'RELEASE_HEALTH': '200', 'RELEASE_CURL_STATUS': '0', 'RELEASE_FAIL_MOVES': '', 'RELEASE_LOCK_STATUS': '0'}
         env.update({f'RELEASE_{key.upper()}': str(value) for key, value in options.items()})
@@ -145,6 +189,44 @@ class ReleaseTests(unittest.TestCase):
         result = self.run_cli(args, env)
         self.assertTrue((root / 'payload.sh').is_file(), result.stderr)
         return result, root, incoming, marker, state, original_inode
+
+    def test_stage_rejects_missing_or_invalid_entry_before_publishing(self):
+        for mode in STAGE_MODES:
+            for entry in ('missing', 'invalid'):
+                with self.subTest(mode=mode, entry=entry):
+                    result, root, incoming, *_ = self.exercise(mode, pack_entry=entry)
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertFalse(incoming.exists())
+                    self.assertFalse((root / 'stage' / 'muse-data-web.service').exists())
+
+    def test_stage_reuses_only_an_identical_tree(self):
+        for mode in STAGE_MODES:
+            for asset, valid in (('foreign asset', False), ('matching asset', True), (None, True)):
+                with self.subTest(mode=mode, asset=asset):
+                    result, _, incoming, *_ = self.exercise(mode, existing_asset=asset)
+                    self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
+                    self.assertEqual((incoming / 'asset.txt').read_text(), asset or 'matching asset')
+
+    def test_full_release_refuses_missing_config_before_stopping(self):
+        for mode, files in (('switch', CONFIG_FILES), ('rollback', ('muse-data-web.service.previous',))):
+            for file in files:
+                with self.subTest(mode=mode, file=file):
+                    result, root, _, _, state, inode = self.exercise(mode, missing_config=file)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(file, result.stderr)
+                    self.assertFalse((root / 'service.log').exists())
+                    self.assertFalse((root / 'move-count').exists())
+                    self.assertEqual(state.stat().st_ino, inode)
+
+    def test_swap_refuses_missing_or_invalid_entry_before_stopping(self):
+        for mode in MODES:
+            for entry in ('missing', 'invalid'):
+                with self.subTest(mode=mode, entry=entry):
+                    result, root, _, _, state, inode = self.exercise(mode, incoming_entry=entry)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse((root / 'service.log').exists())
+                    self.assertFalse((root / 'move-count').exists())
+                    self.assertEqual(state.stat().st_ino, inode)
 
     def test_health_failure_returns_nonzero(self):
         for mode in MODES:

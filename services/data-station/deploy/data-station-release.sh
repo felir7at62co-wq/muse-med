@@ -34,16 +34,32 @@ remote(){ "${SSHIN[@]}" "bash -s"; }
 master(){ ssh -S "$MASTER" -O check "$HOST" >/dev/null 2>&1 || { echo "the SSH master connection ($MASTER) is not running; open it first (see deploy/README.md)" >&2; exit 3; }; }
 short(){ git -C "$R" rev-parse --short=10 "$1"; }
 
-# All four operations hold the same lock from preflight through the final health check.
+# Serialize the remote unpack, directory checks, swaps, and final health checks.
 release_remote(){
  {
-  printf 'set -euo pipefail\nBASE=%q\nSTAGE=%q\nRELEASE_NAME=%q\n' "$BASE" "$STAGE" "${1:-}"
+  printf 'set -euo pipefail\nBASE=%q\nSTAGE=%q\nRELEASE_NAME=%q\nRELEASE_SUM=%q\n' "$BASE" "$STAGE" "${1:-}" "${2:-}"
   cat <<'EOS'
 exec 9>"$BASE/.release.lock"
 flock -n 9 || { echo 'release-lock-unavailable' >&2; exit 1; }
 
 real_directory(){ [ -d "$1" ] && [ ! -L "$1" ]; }
 missing_path(){ [ ! -e "$1" ] && [ ! -L "$1" ]; }
+
+require_release_files(){
+ local file
+ for file in "$@"; do
+  if [ ! -f "$file" ] || [ ! -r "$file" ] || [ ! -s "$file" ]; then
+   printf 'release-file-unavailable path=%s\n' "$file" >&2
+   return 1
+  fi
+ done
+}
+
+check_server_entry(){
+ local entry="$1/dist-server/main.js"
+ require_release_files "$entry"
+ "$BASE/runtime/node" --check "$entry"
+}
 
 check_swap(){
  local incoming=$1 retired=$2 device directory
@@ -59,6 +75,7 @@ check_swap(){
    return 1
   fi
  done
+ check_server_entry "$incoming"
 }
 
 stop_service(){
@@ -148,17 +165,40 @@ pack(){
 
 latest_pack(){ ls -td "$PACKWT/services/data-station/artifacts"/cloud-release-* | head -1; }
 
-stage(){
- master; local name; name="$(short "$1")"
- local dir; dir="$(latest_pack)"; test -n "$dir" || { echo "no pack; run pack first" >&2; exit 2; }
- local tarball manifest; tarball="$(ls "$dir"/muse-data-web-*.tar.gz | head -1)"; manifest="$dir/manifest.json"
- grep -q "$(git -C "$R" rev-parse "$1")" "$manifest" || { echo "the pack is not of $1" >&2; exit 2; }
- local sum; sum="$(shasum -a 256 "$tarball" | cut -d' ' -f1)"
+stage_release(){
+ master
+ local revision=$1 mode=$2 name dir tarball sum
+ name="$(short "$revision")"
+ dir="$(latest_pack)"; test -n "$dir" || { echo "no pack; run pack first" >&2; exit 2; }
+ tarball="$(ls "$dir"/muse-data-web-*.tar.gz | head -1)"
+ grep -q "$(git -C "$R" rev-parse "$revision")" "$dir/manifest.json" || { echo "the pack is not of $revision" >&2; exit 2; }
+ sum="$(shasum -a 256 "$tarball" | cut -d' ' -f1)"
  "${SSHIN[@]}" "cat > $BASE/releases/console-$name.tar.gz" < "$tarball"
- { echo "set -euo pipefail"
-   echo "echo '$sum  $BASE/releases/console-$name.tar.gz' | sha256sum -c -"
-   echo "d=$BASE/app-new-$name; if [ -e \$d ]; then echo staged-exists; else mkdir \$d.tmp; tar --no-same-owner --no-same-permissions --strip-components=1 -xzf $BASE/releases/console-$name.tar.gz -C \$d.tmp; chown -R root:root \$d.tmp; chmod -R u=rwX,go=rX \$d.tmp; mv \$d.tmp \$d; echo staged; fi"
-   echo "test -f \$d/dist-server/main.js && $BASE/runtime/node --check \$d/dist-server/main.js && echo syntax-ok"
+ {
+  cat <<'EOS'
+archive="$BASE/releases/console-$RELEASE_NAME.tar.gz"
+incoming="$BASE/app-new-$RELEASE_NAME"
+printf '%s  %s\n' "$RELEASE_SUM" "$archive" | sha256sum -c -
+(
+ scratch=$(mktemp -d "$BASE/.app-stage-$RELEASE_NAME.XXXXXXXX")
+ trap 'rm -rf -- "$scratch"' EXIT
+ tar --no-same-owner --no-same-permissions --strip-components=1 -xzf "$archive" -C "$scratch"
+ check_server_entry "$scratch"
+ echo syntax-ok
+ if missing_path "$incoming"; then
+  chown -R root:root "$scratch"
+  chmod -R u=rwX,go=rX "$scratch"
+  mv -T -- "$scratch" "$incoming"
+  echo staged
+ elif real_directory "$incoming" && diff -qr --no-dereference -- "$scratch" "$incoming" >/dev/null; then
+  echo staged-exists
+ else
+  printf 'staged-app-mismatch path=%s\n' "$incoming" >&2
+  exit 1
+ fi
+)
+EOS
+  if [ "$mode" = full ]; then
    echo "mkdir -p $STAGE"
    # Console mode and the Douyin search settings, in a file of our own; server.env is not touched.
    echo "cat > $STAGE/console-mode.env <<'EOF'"
@@ -167,15 +207,19 @@ stage(){
    echo "MUSE_DATA_DOUYIN_SEARCH_CACHE_HOURS=24"
    echo "MUSE_DATA_DOUYIN_SEARCH_PAUSE_MINUTES=360"
    echo "EOF"
-   echo "cat > $STAGE/muse-data-web.service <<'EOF'"; git -C "$R" show "$1:services/data-station/deploy/muse-data-web.service"; echo "EOF"
+   echo "cat > $STAGE/muse-data-web.service <<'EOF'"; git -C "$R" show "$revision:services/data-station/deploy/muse-data-web.service"; echo "EOF"
    echo "cat > $STAGE/console-mode.conf <<'EOF'"
-   git -C "$R" show "$1:services/data-station/deploy/console-mode.conf.example" | grep -v '^#'
+   git -C "$R" show "$revision:services/data-station/deploy/console-mode.conf.example" | grep -v '^#'
    echo "EOF"
-   echo "cat > $STAGE/muse-data.tmpfiles.conf <<'EOF'"; git -C "$R" show "$1:services/data-station/deploy/muse-data.tmpfiles.conf.example"; echo "EOF"
+   echo "cat > $STAGE/muse-data.tmpfiles.conf <<'EOF'"; git -C "$R" show "$revision:services/data-station/deploy/muse-data.tmpfiles.conf.example"; echo "EOF"
    echo "systemd-analyze verify $STAGE/muse-data-web.service 2>&1 | grep -v 'Unknown key' | tail -3 || true"
    echo "cp -n /etc/systemd/system/muse-data-web.service $STAGE/muse-data-web.service.previous; echo previous-unit-kept"
- } | remote
+  fi
+ } | release_remote "$name" "$sum"
 }
+
+stage(){ stage_release "$1" full; }
+stage_code(){ stage_release "$1" code; }
 
 switch(){
  master; local name; name="$(short "$1")"
@@ -183,6 +227,7 @@ switch(){
 ts=$(date -u +%Y%m%dT%H%M%SZ)
 incoming="$BASE/app-new-$RELEASE_NAME"
 retired="$BASE/app-old-live-$ts"
+require_release_files "$STAGE/console-mode.env" "$STAGE/muse-data-web.service" "$STAGE/console-mode.conf" "$STAGE/muse-data.tmpfiles.conf"
 check_swap "$incoming" "$retired"
 stop_service
 swap_app "$incoming" "$retired"
@@ -203,6 +248,7 @@ EOS
 rollback(){
  master
  cat <<'EOS' | release_remote
+require_release_files "$STAGE/previous-app" "$STAGE/muse-data-web.service.previous"
 incoming=$(cat "$STAGE/previous-app")
 retired="$BASE/app-failed-$(date -u +%Y%m%dT%H%M%SZ)"
 check_swap "$incoming" "$retired"
@@ -214,20 +260,6 @@ systemctl daemon-reload
 systemctl start muse-data-web
 wait_healthy 'rolled back '
 EOS
-}
-
-stage_code(){
- master; local name; name="$(short "$1")"
- local dir; dir="$(latest_pack)"; test -n "$dir" || { echo "no pack; run pack first" >&2; exit 2; }
- local tarball manifest; tarball="$(ls "$dir"/muse-data-web-*.tar.gz | head -1)"; manifest="$dir/manifest.json"
- grep -q "$(git -C "$R" rev-parse "$1")" "$manifest" || { echo "the pack is not of $1" >&2; exit 2; }
- local sum; sum="$(shasum -a 256 "$tarball" | cut -d' ' -f1)"
- "${SSHIN[@]}" "cat > $BASE/releases/console-$name.tar.gz" < "$tarball"
- { echo "set -euo pipefail"
-   echo "echo '$sum  $BASE/releases/console-$name.tar.gz' | sha256sum -c -"
-   echo "d=$BASE/app-new-$name; if [ -e \$d ]; then echo staged-exists; else mkdir \$d.tmp; tar --no-same-owner --no-same-permissions --strip-components=1 -xzf $BASE/releases/console-$name.tar.gz -C \$d.tmp; chown -R root:root \$d.tmp; chmod -R u=rwX,go=rX \$d.tmp; mv \$d.tmp \$d; echo staged; fi"
-   echo "test -f \$d/dist-server/main.js && $BASE/runtime/node --check \$d/dist-server/main.js && echo syntax-ok"
- } | remote
 }
 
 switch_code(){
@@ -248,6 +280,7 @@ EOS
 rollback_code(){
  master
  cat <<'EOS' | release_remote
+require_release_files "$STAGE/previous-app-code"
 incoming=$(cat "$STAGE/previous-app-code")
 retired="$BASE/app-failed-$(date -u +%Y%m%dT%H%M%SZ)"
 check_swap "$incoming" "$retired"
