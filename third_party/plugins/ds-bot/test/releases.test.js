@@ -352,6 +352,8 @@ test('a summary keeps to sixty dramas and detail comes in pages of twenty', asyn
   const listed = await run({ action: 'list' }, 'b')
   assert.equal(listed.dramas.length, 60)
   assert.equal(listed.dramas_total, 66)
+  assert.deepEqual(listed.dramas.slice(0, 3).map(row => row.drama), ['迷雾迷饺', '剧65', '剧64'])
+  assert.equal(listed.dramas.some(row => row.drama === '剧1'), false)
   assert.ok(JSON.stringify(listed).length < 12_000, `summary is ${JSON.stringify(listed).length} characters`)
   const first = await run({ action: 'list', project: '.' }, 'b')
   assert.deepEqual([first.in_force.length, first.totals.in_force, first.next_page, first.page_size], [20, 25, 2, 20])
@@ -379,4 +381,21 @@ test('a grant that unrevoked grants already cover answers already and writes not
   assert.equal(shelf.state, 'done')
   assert.equal((await run({ action: 'grant', scope: 'publish', work_id: 'hongguo:7653082592249400382' }, 'c')).state, 'already')
   assert.equal(records().filter(row => row.action === 'grant').length, 5)
+})
+
+test('detail includes the grant ids withdrawn on each page', async (t) => {
+  const { run, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  const grants = []
+  for (let index = 1; index <= 21; index += 1) {
+    const { granted } = await run({ action: 'grant', project: '.', episodes: String(index) }, 'c')
+    grants.push(granted.id)
+    await run({ action: 'revoke', id: granted.id }, 'c')
+  }
+  const first = await run({ action: 'list', project: '.' }, 'b')
+  const last = await run({ action: 'list', project: '.', page: first.next_page }, 'b')
+  assert.deepEqual(first.revoked_grants, grants.slice(0, 20))
+  assert.deepEqual(last.revoked.map(row => row.revokes), grants.slice(20))
+  assert.deepEqual(last.revoked_grants, grants.slice(20))
+  assert.equal(last.next_page, undefined)
 })

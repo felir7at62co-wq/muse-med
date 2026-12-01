@@ -431,14 +431,20 @@ export function install(rt) {
     const groupOf = project => {
       const drama = dramaOf(project)
       let group = groups.find(entry => sameDrama(entry.drama, drama))
-      if (group === undefined) groups.push(group = { drama: { ...drama }, released: [], all: false, owed: new Set(), unnamed: 0, latest: undefined, last: '' })
+      if (group === undefined) groups.push(group = { drama: { ...drama }, released: [], all: false, owed: new Set(), unnamed: 0,
+        latest: undefined, lastAt: Number.NEGATIVE_INFINITY, lastIndex: -1 })
       if (group.drama.id === undefined && drama.id !== undefined) group.drama.id = drama.id
       return group
     }
-    for (const row of rows) {
+    for (const [index, row] of rows.entries()) {
       if (row.scope !== 'transcribe' || typeof row.project !== 'string') continue
       const group = groupOf(row.project)
-      if (String(row.at ?? '') > group.last) group.last = String(row.at ?? '')
+      const parsed = Date.parse(row.at)
+      const at = Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY
+      if (at >= group.lastAt) {
+        group.lastAt = at
+        group.lastIndex = index
+      }
     }
     for (const grant of live.filter(row => row.scope === 'transcribe' && typeof row.project === 'string')) {
       const group = groupOf(grant.project)
@@ -452,7 +458,8 @@ export function install(rt) {
       if (numbers.length === 0) group.unnamed += 1
       for (const number of row.still_owed_episodes === undefined ? numbers : episodeNumbers(row.still_owed_episodes)) group.owed.add(number)
     }
-    groups.sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : 0))
+    // The store appends oldest first and records time to the second. Break equal timestamps by append order.
+    groups.sort((a, b) => a.lastAt === b.lastAt ? b.lastIndex - a.lastIndex : b.lastAt - a.lastAt)
     const shelf = new Map()
     for (const grant of live.filter(row => row.scope === 'publish')) shelf.set(workKey(grant.workId), { work_id: grant.workId, released: true, latest_grant: grant.id })
     for (const row of owed.filter(entry => entry.scope === 'publish' && entry.work_id !== undefined)) {
@@ -524,7 +531,7 @@ export function install(rt) {
         const drama = root === undefined ? undefined : dramaOf(root)
         const relevant = rows.filter(row => drama === undefined
           || typeof row.project === 'string' && (row.project === root || sameDrama(dramaOf(row.project), drama)))
-        const { live, revoked, waiting } = standing(relevant, at)
+        const { live, waiting } = standing(relevant, at)
         const { owed, resolved } = attempts(relevant, live)
         // Without a drama or `detail`, one line per drama, so a coordinator's chat does not fill with every row.
         if (root === undefined && args.detail !== true) {
@@ -545,7 +552,8 @@ export function install(rt) {
         return JSON.stringify({ state: 'done', mode: mode(), sampled_at: beijing(at), page, page_size: DETAIL_PAGE,
           ...Object.fromEntries(Object.entries(sections).map(([key, section]) => [key, section.rows])),
           totals: Object.fromEntries(Object.entries(sections).map(([key, section]) => [key, section.total])),
-          revoked_grants: [...revoked.keys()].slice(0, DETAIL_PAGE), ...(more ? { next_page: page + 1 } : {}) })
+          revoked_grants: sections.revoked.rows.flatMap(row => typeof row.revokes === 'string' ? [row.revokes] : []),
+          ...(more ? { next_page: page + 1 } : {}) })
       }
       const actor = await actorOf(exec)
       if (actor === undefined) return JSON.stringify({ state: 'refused', reason: `只有 ${await releaserText()} 能放行或撤回。` })
