@@ -1132,11 +1132,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(view==='settings'){
      if(!admin)throw status('administrator_required',403);
      // The accounts and the 绿泡泡 collector are read on their own: one the station cannot answer leaves the rest of the page.
-     const apart=read=>read.catch(error=>{if(error?.name!=='SourceError'||['unreachable','timeout'].includes(error.code))throw error;return {error:error.code};});
+     const apart=read=>read.catch(error=>{if(error?.name!=='SourceError')throw error;return {error:error.code};});
      const [settings,collectors,douyin,lvpaopao]=await Promise.all([sources.data.settings(dataViewer(ctx)),sources.data.collectors(dataViewer(ctx)),
       apart(sources.data.douyinAccounts(dataViewer(ctx))),apart(sources.data.lvpaopao(dataViewer(ctx)))]);
      const said=settingsNotice(params);
-     page(res,ctx,{active:'data',title:'数据榜设置',body:dataSettingsBody({base,csrf,settings,collectors,douyin,lvpaopao,notice:said?.text??null,bad:!!said?.bad})});return;
+     page(res,ctx,{active:'data',title:'数据榜设置',body:dataSettingsBody({base,csrf,settings,collectors,douyin,lvpaopao,loginRequested:params.get('n')==='login',notice:said?.text??null,bad:!!said?.bad})});return;
     }
     page(res,ctx,{active:'data',title:'数据榜',body:dataBoardBody({base,admin,...await dataBoardPage(ctx,params)})});return;
    }catch(error){if(!stationDown(res,ctx,error))throw error;return;}

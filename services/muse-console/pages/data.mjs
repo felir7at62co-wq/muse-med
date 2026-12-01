@@ -56,7 +56,7 @@ export const DATA_CSS=`.dy{display:flex;flex-direction:column;gap:4px;margin-top
 .af input{min-width:0;height:34px;padding:0 12px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}
 .bar2{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 16px;border-top:.5px solid var(--line)}
 .qr{margin:0;padding:0 16px 16px;display:flex;flex-direction:column;gap:6px;align-items:flex-start}
-.qr img{display:block;max-width:min(100%,360px);height:auto;border-radius:10px;border:.5px solid var(--line2);background:#fff}
+.qr[hidden]{display:none}.qr img{display:block;max-width:min(100%,360px);height:auto;border-radius:10px;border:.5px solid var(--line2);background:#fff}
 .notice.bad{background:color-mix(in srgb,var(--danger) 12%,transparent)}
 @media (max-width:760px){.xp{grid-template-columns:1fr}.stats.s3{grid-template-columns:1fr 1fr}.dirs{grid-template-columns:1fr 1fr}.af{grid-template-columns:1fr}}`;
 
@@ -213,10 +213,10 @@ const COLLECTOR_STATES={idle:['off','等着'],running:['run','在采'],success:[
 /**
  * 设置 (administrators): the collection interval, each platform's collector with 「立刻采一次」, the Douyin accounts and the
  * 绿泡泡 collector on the Mac.
- * @param {{base:string,csrf:string,settings:{intervalHours:number},collectors:object[],notice:string|null,bad?:boolean,douyin:object|null,lvpaopao:object|null}} data Station settings, collectors, the Douyin account list and the 绿泡泡 collector status (`{error}` when one could not be read; 绿泡泡 null when the station has none), and a notice (`bad` for a failure).
+ * @param {{base:string,csrf:string,settings:{intervalHours:number},collectors:object[],notice:string|null,bad?:boolean,douyin:object|null,lvpaopao:object|null,loginRequested?:boolean}} data Station settings, collectors, the Douyin account list and the 绿泡泡 collector status (`{error}` when one could not be read; 绿泡泡 null when the station has none), whether a login was just requested, and a notice (`bad` for a failure).
  * @returns {string} Page body.
  */
-export function dataSettingsBody({base,csrf,settings,collectors,notice,bad=false,douyin,lvpaopao}){
+export function dataSettingsBody({base,csrf,settings,collectors,notice,bad=false,douyin,lvpaopao,loginRequested=false}){
  const name=Object.fromEntries(PLATFORMS);
  const hidden=`<input type="hidden" name="csrf" value="${escape(csrf)}">`;
  const lines=collectors.map(item=>{const [state,word]=COLLECTOR_STATES[item.state]??['off',item.state];return `<div class="row col5"><span class="dot ${state}"></span><span class="two"><b>${escape(name[item.platform]??item.platform)}</b><span${state==='bad'?' class="err"':''}>${escape([word,item.message].filter(Boolean).join(' · '))}</span></span>
@@ -228,7 +228,7 @@ ${notice?`<p class="notice${bad?' bad':''}" role="status">${escape(notice)}</p>`
 <div class="card"><form class="qf2" method="post" action="${escape(base+'/data/settings')}">${hidden}<b style="font-weight:500">采集间隔</b><select name="hours" aria-label="采集间隔">${[...new Set([...hours,settings.intervalHours])].sort((a,b)=>a-b).map(value=>`<option value="${value}"${value===settings.intervalHours?' selected':''}>${value===24?'每天':value+' 小时'}</option>`).join('')}</select><button class="btn dark sm" type="submit">保存</button></form></div>
 <div class="card"><div class="tw"><div class="row col5 th"><span></span><span>采集</span><span>作品</span><span>上次成功</span><span></span></div>${lines||'<div class="row" style="grid-template-columns:1fr"><span class="note">没有采集</span></div>'}</div></div>
 ${douyinCard({base,hidden,douyin})}
-${lvpaopaoCard({base,hidden,lvpaopao})}`;
+${lvpaopaoCard({base,hidden,lvpaopao,loginRequested})}`;
 }
 
 const DONE={added:'已登记',checking:'在查登录，过一会儿刷新',resumed:'已解除暂停',removed:'已删除',repaired:'记录已修复，请重新登记',
@@ -290,18 +290,23 @@ const WECHAT=wechat=>!wechat?'—':!wechat.running?'没开':wechat.loggedIn===nu
 /**
  * The 绿泡泡 collector on the Mac: its state, heartbeat, last success and WeChat, the button that opens WeChat's login
  * window there, and the login window screenshot it uploads while it waits for a scan.
- * @param {{base:string,hidden:string,lvpaopao:object|{error:string}|null}} data Form token and the station's collector status (null: no collector on the station).
+ * @param {{base:string,hidden:string,lvpaopao:object|{error:string}|null,loginRequested:boolean}} data Form token, collector status (null when absent), and whether a login was just requested.
  * @returns {string} Section.
  */
-function lvpaopaoCard({base,hidden,lvpaopao}){
+function lvpaopaoCard({base,hidden,lvpaopao,loginRequested}){
  const head='<h2 class="st2" id="lvpaopao">绿泡泡采集</h2>';
  if(lvpaopao===null)return `${head}<div class="card">${noRow('数据站没有绿泡泡采集端')}</div>`;
  if(!lvpaopao||lvpaopao.error)return `${head}<div class="card">${noRow('数据站没给出采集端状态，稍后刷新')}</div>`;
  const status=lvpaopao,state=status.needsHuman?'bad':status.state==='collecting'?'run':status.state==='ok'?'ok':'off';
  const waiting=(status.commands??[]).some(command=>command?.action==='start-login');
  const button=status.state==='not_configured'?'':`<div class="bar2">${waiting?'<span class="note">等 Mac 接手</span>':postButton(base+'/data/lvpaopao/login',hidden,{},'发起登录',status.needsHuman?'dark':'ghost')}</div>`;
- const screen=status.loginScreen?.capturedAt?`<figure class="qr"><img src="${escape(base+'/data/lvpaopao/screen?at='+encodeURIComponent(status.loginScreen.capturedAt))}" alt="Mac 上微信的登录窗口" data-refresh="20"><figcaption class="note">${escape(at(status.loginScreen.capturedAt))}</figcaption></figure>
-<script src="${escape(base+'/assets/lvpaopao.js')}" defer></script>`:'';
+ const capturedAt=status.loginScreen?.capturedAt;
+ const watch=status.state!=='not_configured'&&(waiting||status.state==='waiting-login'||(loginRequested&&status.wechat?.loggedIn!==true));
+ const screenUrl=base+'/data/lvpaopao/screen';
+ const source=capturedAt?`src="${escape(screenUrl+'?at='+encodeURIComponent(capturedAt))}" `:'';
+ const caption=capturedAt?`<figcaption class="note">${escape(at(capturedAt))}</figcaption>`:'';
+ const screen=capturedAt||watch?`<figure class="qr"${capturedAt?'':' hidden'}><img ${source}data-source="${escape(screenUrl)}" alt="Mac 上微信的登录窗口" data-refresh="20">${caption}</figure>
+<script src="${escape(base+'/assets/lvpaopao.js?v=2')}" defer></script>`:'';
  return `${head}<div class="card"><div class="tw"><div class="row lvp th"><span></span><span>状态</span><span>心跳</span><span>上次成功</span><span>微信</span></div>
 <div class="row lvp"><span class="dot ${state}"></span><span class="two"><b>${escape(status.label??status.state)}</b>${status.message?`<span class="note${state==='bad'?' bad':''}">${escape(status.message)}</span>`:''}</span>
 <span class="tm">${escape(at(status.lastHeartbeatAt))}</span><span class="tm">${escape(at(status.lastSuccessAt))}</span><span>${escape(WECHAT(status.wechat))}</span></div></div>${button}${screen}</div>`;

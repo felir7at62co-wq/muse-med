@@ -1007,6 +1007,11 @@ test('设置 shows the Douyin accounts and the 绿泡泡 collector to administra
   refuse=null;
   const login=await app.post('own','/console/data/lvpaopao/login',{});
   assert.equal(login.headers.get('location'),'/console/data?view=settings&n=login#lvpaopao');assert.deepEqual(seen.at(-1),['command','start-login',PUBLIC]);
+  data.lvpaopao=async()=>({...waiting,loginScreen:null,commands:[{action:'start-login'}]});
+  const beforeFirstScreen=await (await app.get('own',login.headers.get('location'))).text();
+  assert.match(beforeFirstScreen,/等 Mac 接手/);
+  assert.match(beforeFirstScreen,/<figure class="qr" hidden><img [^>]*data-source="\/console\/data\/lvpaopao\/screen"[^>]*data-refresh="20"/);
+  assert.match(beforeFirstScreen,/assets\/lvpaopao\.js\?v=2/);
   const logged=app.state.prepare("SELECT kind,subject,after FROM changes WHERE kind IN ('data-douyin','data-lvpaopao')").all();
   assert.equal(logged.length,9);assert.ok(logged.every(row=>!JSON.stringify(row).includes('sessionid')),'the cookie is not in the change log');
   assert.deepEqual({...logged[0]},{kind:'data-douyin',subject:'dtk_9',after:'{"action":"add","label":"小号 2"}'});
@@ -1024,6 +1029,22 @@ test('设置 shows the Douyin accounts and the 绿泡泡 collector to administra
   data.lvpaopaoScreen=async()=>null;
   assert.equal((await app.get('own','/console/data/lvpaopao/screen')).status,404);
   const script=await app.get('own','/console/assets/lvpaopao.js');assert.equal(script.status,200);assert.match(await script.text(),/data-refresh/);
+ }finally{await app.close();}
+});
+
+test('a collector status timeout still leaves the data board settings available',async()=>{
+ const {SourceError}=await import('./sources.mjs');
+ const data={settings:async()=>({intervalHours:6}),collectors:async()=>[],
+  douyinAccounts:async()=>({identities:[],maxIdentities:5,manageable:true}),
+  lvpaopao:async()=>{throw new SourceError('timeout');}};
+ const app=await serve({data});
+ try{
+  const page=await app.get('own','/console/data?view=settings');
+  assert.equal(page.status,200);
+  const body=await page.text();
+  assert.match(body,/采集间隔/);
+  assert.match(body,/抖音账号/);
+  assert.match(body,/数据站没给出采集端状态/);
  }finally{await app.close();}
 });
 
