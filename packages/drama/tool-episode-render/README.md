@@ -11,8 +11,6 @@ English | [中文](README.zh.md)
 
 Turn selected shot videos into a delivered episode without hand-written FFmpeg commands. `drama_render` measures each line's times from the shot that speaks it, prepares inputs, renders the medium-specific delivery style, and checks measurable output properties. `drama_video` records reversible user bans for exact video versions and exposes their labels and reasons. A ban needs no review evidence; neither an unbanned version nor a successful technical check means content approval.
 
-A replacement worker can reuse native offline word timing, pronunciation and local-edit receipts for the same project. Source adoption reads the original review Session and checks the current source, report and OCR. A replacement soundtrack invalidates the affected clip and its dependent final output.
-
 ## Table of Contents
 
 - [Use this package](#use-this-package)
@@ -28,6 +26,8 @@ A replacement worker can reuse native offline word timing, pronunciation and loc
 ## Use this package
 
 Mount the plugin as one row of a short-drama preset; basic methods need the tool registry, and `ffmpeg` plus `ffprobe` on `PATH`. Strict source review also needs the current Host filesystem, sandbox policy, and Session projections. Missing review services stop strict rendering with `SOURCE_QA_HOST_UNAVAILABLE`; they do not disable basic methods.
+
+A replacement worker can reuse native offline word timing, pronunciation and local-edit receipts for the same project. Source adoption reads the original review Session and checks the current source, report and OCR. A replacement soundtrack invalidates the affected clip and its dependent final output.
 
 ```yaml
 - id: tool-episode-render
