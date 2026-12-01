@@ -23,7 +23,7 @@ import { ActionRow, Dock, ViewJumpStrip } from './chat/dock.tsx'
 import { splitChatViews, viewFocusKey, viewReminderLabel } from './chat/inline-views.ts'
 import { learningForChat } from './chat/learning.ts'
 import { Composer, type Photo } from './chat/composer.tsx'
-import { echoedSends } from './chat/outbox-match.ts'
+import { reconcileOutbox } from './chat/outbox-match.ts'
 import { Actions, Item, keysOf, PhotoViewer, PhotoViewerCtx, type ChatItem, type FileRef, type ImageRef } from './chat/items.tsx'
 import { bumpMarkdownImageCache } from './chat/markdown.tsx'
 import { isComputerHandoff } from '../../../ds-bot/src/client/mark-states.js'
@@ -98,13 +98,13 @@ const outboxListeners = new Set<() => void>()
 const EMPTY: Outgoing[] = []
 const outboxOf = (key: string) => outbox.get(key) ?? EMPTY
 function setOutbox(key: string, update: (list: Outgoing[]) => Outgoing[]) {
-  const next = update(outboxOf(key))
+  const previous = outboxOf(key)
+  const next = update(previous)
+  if (next === previous) return
   if (next.length === 0) outbox.delete(key); else outbox.set(key, next)
   for (const listener of outboxListeners) listener()
 }
 const subscribeOutbox = (listener: () => void) => { outboxListeners.add(listener); return () => { outboxListeners.delete(listener) } }
-
-// The same message as the phone sent: the text the computer keeps (trimmed) and as many photos.
 
 // The shared chat body for both shells: an inverted list (newest at the bottom, older
 // pages load as it scrolls up), the pending dock and the composer. `header` is the
@@ -456,8 +456,8 @@ export function ChatView({ bot, room, focus, focusToken, header, onMissing }: { 
   // A sent message leaves the outbox once the chat shows its own new row (chat/outbox-match.ts).
   useEffect(() => {
     if (pending.length === 0) return
-    const shown = echoedSends(pending, items, keysOf(items))
-    if (shown.length > 0) setOutbox(chatKey, list => list.filter(o => !shown.includes(o)))
+    const keys = keysOf(items)
+    setOutbox(chatKey, list => reconcileOutbox(list, items, keys))
   }, [items, pending, chatKey])
   const rows = useMemo<Row[]>(() => {
     const all = [...items, ...pending.map(o => o.item)]

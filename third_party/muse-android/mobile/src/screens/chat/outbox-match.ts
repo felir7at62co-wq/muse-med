@@ -15,21 +15,23 @@ export const sameMessage = (row: ChatItem, sent: ChatItem): boolean =>
   && (row.imageRefs?.length ?? row.images ?? 0) === (sent.localImages?.length ?? 0)
 
 /**
- * The sent messages the chat now shows.
+ * Removes pending sends once their echo is visible. Each matched key stays excluded from
+ * the remaining sends, including when the next refresh shows the same rows.
  * @param pending - The outbox, oldest first.
  * @param rows - The chat's rows, oldest first.
  * @param keys - Each row's stable key (items.tsx keysOf), in the same order.
- * @returns The outbox entries whose echo is among the rows.
+ * @returns The remaining outbox, or the original array when no echo was found.
  */
-export function echoedSends<T extends PendingSend>(pending: readonly T[], rows: readonly ChatItem[], keys: readonly string[]): T[] {
-  const taken = new Set<number>()
-  const echoed: T[] = []
-  for (const sent of pending) {
-    if (sent.known === undefined) continue
-    const index = rows.findIndex((row, at) => !taken.has(at) && !sent.known!.has(keys[at]) && sameMessage(row, sent.item))
-    if (index < 0) continue
-    taken.add(index)
-    echoed.push(sent)
-  }
-  return echoed
+export function reconcileOutbox<T extends PendingSend>(pending: T[], rows: readonly ChatItem[], keys: readonly string[]): T[] {
+  const matched = new Set<string>()
+  const remaining = pending.filter(sent => {
+    const known = sent.known
+    if (known === undefined) return true
+    const index = rows.findIndex((row, at) => !matched.has(keys[at]) && !known.has(keys[at]) && sameMessage(row, sent.item))
+    if (index < 0) return true
+    matched.add(keys[index])
+    return false
+  })
+  if (matched.size === 0) return pending
+  return remaining.map(sent => sent.known === undefined ? sent : { ...sent, known: new Set([...sent.known, ...matched]) })
 }
