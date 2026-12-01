@@ -41220,8 +41220,16 @@ body[data-bt-layout=flat] .bt-msg[data-cards]{max-width:calc(var(--bt-flat-w) * 
 .bt-card-block{position:relative;width:100%}
 .bt-card-full{position:absolute;top:8px;right:8px;z-index:2;display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:8px;background:var(--bt-glass-bg);color:var(--bt-ink-2);cursor:pointer;box-shadow:0 0 0 .5px var(--bt-glass-rim)}
 .bt-card-full:hover{color:var(--bt-ink);background:var(--bt-hover)}
-.bt-card-block.full{position:fixed;inset:0;width:auto;height:auto;box-sizing:border-box;z-index:900;display:flex;flex-direction:column;padding:12px;background:var(--bt-main);overflow:hidden}
-.bt-card-block.full .bt-card-full{top:20px;right:20px}
+.bt-card-block.full{--bt-card-band:0px;position:fixed;inset:0;width:auto;height:auto;box-sizing:border-box;z-index:900;display:flex;flex-direction:column;padding:calc(12px + var(--bt-card-band)) 12px 12px;background:var(--bt-main);overflow:hidden;-webkit-app-region:no-drag;app-region:no-drag}
+.bt-card-block.full .bt-card-full{top:calc(20px + var(--bt-card-band));right:20px;-webkit-app-region:no-drag;app-region:no-drag}
+/* The window's drag region is built from the page's boxes in document order, whatever is drawn on top: the full block
+   clears it over its own box, and the drag rows mounted after the block stand down while it is up. On macOS the block
+   keeps a drag band of its own where the traffic lights sit (they are at y 18); on Windows it starts below the caption
+   row, so the window's own buttons and caption drag stay. */
+body[data-bt-card-full] :is([data-window-drag],[data-window-drag] *,.bt-head,.bt-head *){-webkit-app-region:initial!important;app-region:initial!important}
+html[data-platform=darwin]:not([data-fullscreen]) .bt-card-block.full{--bt-card-band:28px}
+html[data-platform=darwin]:not([data-fullscreen]) .bt-card-block.full::before{content:"";position:absolute;inset:0 0 auto;height:calc(12px + var(--bt-card-band));-webkit-app-region:drag;app-region:drag}
+html[data-windows-titlebar]:not([data-fullscreen]) .bt-card-block.full{top:var(--dsh-windows-titlebar-height,0px)}
 .bt-card-block.full>.bt-card-block-body,.bt-card-block.full>.bt-card-block-body>div{flex:1;min-height:0;height:100%}
 .bt-card-block.full .bt-cut-frame{height:100%!important}
 body[data-bt-card-full]{overflow:hidden}

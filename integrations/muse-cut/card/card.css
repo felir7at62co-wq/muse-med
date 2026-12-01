@@ -35,6 +35,17 @@
 /* Full screen: the card fills its frame, which fills the window; the picture and the panels take the height the timeline leaves. */
 .ec-full{height:100vh;border-radius:14px}
 .ec-full .ec-body{--ec-H:max(240px,calc(100vh - 190px - min(42vh,380px)));flex:1;min-height:0}
+/* Wide full screen is laid out as OpenChatCut's editor is: the pick and subtitle columns take the shares of the width that its
+   library (28%) and chat (24%) take, and the picture fills the box between them at its own aspect, as high as the timeline leaves.
+   The subtitle line and the watermark grow with the picture. */
+@container card (min-width:561px){
+  .ec-full .ec-body{grid-template-columns:minmax(180px,28fr) minmax(0,48fr) minmax(200px,24fr);grid-template-rows:minmax(0,1fr)}
+  .ec-full .ec-panel{height:auto;min-height:0}
+  .ec-full .ec-stagecol{container-type:size;min-width:0;min-height:0}
+  .ec-full .ec-stage{width:min(100cqw,calc((100cqh - 40px) * var(--ar,.5625)))}
+  .ec-full .ec-sub{font-size:max(17px,3.95cqh)}
+  .ec-full .ec-wide .ec-sub{font-size:max(14px,4.9cqh)}
+}
 .ec-eps{display:flex;gap:3px;overflow-x:auto;scrollbar-width:none;min-width:0;padding-right:14px;-webkit-mask:linear-gradient(90deg,#000 calc(100% - 16px),transparent);mask:linear-gradient(90deg,#000 calc(100% - 16px),transparent)}
 .ec-ep{position:relative;flex:none;min-width:34px;height:30px;padding:0 8px;border-radius:9px;font-weight:600;font-size:13px;color:var(--ec-ink2);font-variant-numeric:tabular-nums}
 .ec-ep:hover{background:var(--ec-hover)}.ec-ep.on{background:var(--ec-ink);color:var(--ec-main)}.ec-ep.wait{color:var(--ec-ink3)}
@@ -153,6 +164,8 @@
   --cc-tl-track:var(--ec-card);--cc-tl-side-panel:var(--ec-card);--cc-track-video:var(--ec-ink3);--cc-track-audio-a1:var(--ec-sfx);
   --cc-track-audio-a2:var(--ec-bgm);--cc-track-caption:var(--ec-sub);background:var(--ec-card)}
 .ec-full .ec-tl{height:min(42vh,380px)}
+/* Wide full screen: the timeline is as high as its rows and its scroll bar, and the rest of the height goes to the picture. */
+@container card (min-width:561px){.ec-full .ec-tl{height:264px}}
 .ec-tl>.cc-timeline{flex:1;min-height:0;border-left:0!important}
 .ec-tl>.cc-timeline:focus-visible{outline:none}
 .ec-tl .cc-timeline-toolbar{min-height:36px!important;background:var(--ec-card);border-bottom:1px solid var(--ec-line)}

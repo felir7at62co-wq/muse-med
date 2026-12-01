@@ -234,13 +234,14 @@ function ExportMenu({ t, draft, busy, blocked, onPick }: { t: Translate; draft: 
   useEffect(() => {
     if (!open) return undefined
     const away = (event: PointerEvent): void => { if (box.current !== null && !box.current.contains(event.target as Node)) setOpen(false) }
-    const key = (event: KeyboardEvent): void => { if (event.key === 'Escape') { setOpen(false); box.current?.querySelector('button')?.focus() } }
+    // Esc closes the menu only: it is heard first, while the key goes down, so full screen stays.
+    const key = (event: KeyboardEvent): void => { if (event.key === 'Escape') { event.preventDefault(); setOpen(false); box.current?.querySelector('button')?.focus() } }
     box.current?.ownerDocument.addEventListener('pointerdown', away)
-    box.current?.ownerDocument.addEventListener('keydown', key)
+    box.current?.ownerDocument.addEventListener('keydown', key, true)
     box.current?.querySelector<HTMLButtonElement>('[role=menuitem]')?.focus()
     return () => {
       box.current?.ownerDocument.removeEventListener('pointerdown', away)
-      box.current?.ownerDocument.removeEventListener('keydown', key)
+      box.current?.ownerDocument.removeEventListener('keydown', key, true)
     }
   }, [open])
   const pick = (kind: ExportKind): void => { setOpen(false); onPick(kind) }
@@ -879,7 +880,7 @@ export function Card({ episodes, host, setting = {} }: { episodes: readonly Epis
   // Esc leaves full screen from inside the frame, where the page's own handler cannot hear it.
   useEffect(() => {
     if (setting.full !== true) return undefined
-    const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') host.leaveFull?.() }
+    const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape' && !event.defaultPrevented) host.leaveFull?.() }
     document.addEventListener('keydown', onKey)
     return () => { document.removeEventListener('keydown', onKey) }
   }, [setting.full])

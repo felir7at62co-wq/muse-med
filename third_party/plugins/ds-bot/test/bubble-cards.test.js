@@ -1,6 +1,7 @@
 // A card another plugin draws for a tool call is part of the bubble of the words it goes with.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -168,4 +169,17 @@ test('which bubble a card joins', (t) => {
   assert.notEqual(source.getSnapshot(), held, 'another element is another box, however alike')
   actions.noteWords('s', '1:3', null)
   assert.deepEqual([...cardsOf(source.getSnapshot(), 's', '1:3')], [])
+})
+
+// Electron builds the window's drag region from the page's boxes in document order and ignores what is drawn on top,
+// so a card filling the window has to clear the drag rows under it, or its top controls move the window.
+test('a card in full screen takes clicks over the window drag rows, and keeps the window movable and its buttons free', () => {
+  const source = readFileSync(join(PLUGIN, 'src/client/bubble-cards.js'), 'utf8')
+  const css = /export const CARD_CSS = `([\s\S]*?)`/.exec(source)[1].replace(/\/\*[\s\S]*?\*\//g, ' ')
+  const rule = (selector) => new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\{([^}]*)\\}`).exec(css)?.[1] ?? ''
+  assert.match(rule('.bt-card-block.full'), /-webkit-app-region:no-drag/)
+  assert.match(rule('.bt-card-block.full .bt-card-full'), /-webkit-app-region:no-drag/)
+  assert.match(rule('body[data-bt-card-full] :is([data-window-drag],[data-window-drag] *,.bt-head,.bt-head *)'), /-webkit-app-region:initial!important/)
+  assert.match(rule('html[data-platform=darwin]:not([data-fullscreen]) .bt-card-block.full::before'), /-webkit-app-region:drag/)
+  assert.match(rule('html[data-windows-titlebar]:not([data-fullscreen]) .bt-card-block.full'), /top:var\(--dsh-windows-titlebar-height/)
 })
