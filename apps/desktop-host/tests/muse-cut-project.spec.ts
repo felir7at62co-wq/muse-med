@@ -173,13 +173,40 @@ it('joins by copying, codes again when a copy fails, escapes quotes in the list,
     expect(args[args.indexOf('-i') + 1]?.startsWith(privateBase)).toBe(true)
     expect(args.at(-1)?.startsWith(privateBase)).toBe(true)
   }
-  expect(await readdir(cutDirectory(root, 1))).toEqual(['source.mp4'])
+  expect(await readdir(cutDirectory(root, 1))).toEqual(['source.identity', 'source.mp4'])
   expect(await readdir(privateBase)).toEqual([])
   const later = new Date(Date.now() + 60_000)
   await utimes(videos[0] ?? '', later, later)
   await ensureSource(root, 1, videos, maker(async (args) => { seen.push([...args]); await writeFile(args.at(-1) ?? '', 'again') }))
   expect(await readFile(target, 'utf8')).toBe('again')
   expect((await stat(target)).isFile()).toBe(true)
+})
+
+it('rebuilds the episode preview when its selected shot changes to an older file', async () => {
+  const root = await project()
+  const shot = join(root, 'video', '01', 'shot_001.mp4')
+  const replacement = join(root, 'video', '01', 'earlier.mp4')
+  await writeFile(replacement, 'replacement')
+  const earlier = new Date('2020-01-01')
+  await utimes(replacement, earlier, earlier)
+  const lists: string[] = []
+  const sourceMaker = maker(async (args) => {
+    const list = await readFile(args[args.indexOf('-i') + 1] ?? '', 'utf8')
+    lists.push(list)
+    await writeFile(args.at(-1) ?? '', list)
+  })
+  const [original] = await listEpisodes(root, sourceMaker)
+  expect(original?.source).toBeDefined()
+  expect(lists[0]).toContain('shot_001.mp4')
+  await rm(shot)
+  await writeFile(join(root, 'editing', '01-sources.json'), JSON.stringify({ shots: [
+    { shot: 1, video: 'video/01/earlier.mp4' },
+  ] }))
+  const [changed] = await listEpisodes(root, sourceMaker)
+  expect(changed?.source).toBe(original?.source)
+  expect(await readFile(changed?.source ?? '', 'utf8')).toContain('earlier.mp4')
+  await listEpisodes(root, sourceMaker)
+  expect(lists).toHaveLength(2)
 })
 
 it('writes a Windows path with forward slashes and keeps a backslash that is part of a POSIX name', () => {

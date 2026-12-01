@@ -464,6 +464,23 @@ class StallTest(DeskCase):
         row = self.desk.status({"work_id": KEY})
         self.assertEqual((row["state"], row["lease"]), ("ready", "held"))
 
+    def test_a_native_episode_worker_record_keeps_a_ready_drama_on_the_desk(self):
+        worker = self.root / "worker"
+        self.desk.production.worker_cfg["stateRoot"] = str(worker)
+        self.desk.claim({"work_id": KEY, "bot": "转写1"})
+        self.assertEqual(self.ready(KEY)["state"], "ready")
+        moment = time.time()
+        self.desk.watch_once()
+        moment += self.cfg["stallSeconds"] + 60
+        record = worker / KEY / "records" / "0002.json"
+        record.parent.mkdir(parents=True)
+        record.write_text('{"status":"candidate-ready"}', encoding="utf-8")
+        os.utime(record, (moment - 60, moment - 60))
+        with self.at(moment):
+            self.desk.watch_once()
+        self.assertEqual(self.attention(), [])
+        self.assertEqual(self.desk.status({"work_id": KEY})["state"], "ready")
+
     def test_a_preparation_that_moves_or_waits_out_its_retry_is_not_stalled(self):
         stall = self.cfg["stallSeconds"]
         worker = self.root / "worker"
