@@ -709,10 +709,13 @@ test('a candidate is started into a task row once, by whoever may add rows, and 
   const lists=abilitiesFor({manage:false,readsScripts:true,role:'lead',sources:{}});
   await assert.rejects(()=>abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}})
    .get('tasks.candidates.start').plan(member,{day,key:'c:42'}),error=>error.code==='forbidden');
+  // No card (owner 2026-12-01): the account's role decides, and the row's batch is what tasks.undo takes back.
+  assert.equal(shown(lists.get('tasks.candidates.start')).confirm,'none');
   const plan=await lists.get('tasks.candidates.start').plan(lead,{day,key:'c:42'});
   assert.match(plan.card,/候选开工：盛夏芬德拉（A 线/);
   assert.match(plan.card,/剧集：80/);
   const row=await lists.get('tasks.candidates.start').commit(lead,plan);
+  assert.ok(Number.isSafeInteger(row.batch));
   const taken=db.prepare('SELECT taken_by,task_id FROM candidates WHERE day=? AND key=?').get(day,'c:42');
   assert.deepEqual({...taken},{taken_by:'u2',task_id:Number(row.id)});
   assert.equal(db.prepare('SELECT title FROM tasks WHERE id=?').get(Number(row.id)).title,'盛夏芬德拉');
