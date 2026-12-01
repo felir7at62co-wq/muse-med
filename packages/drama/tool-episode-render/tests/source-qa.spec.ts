@@ -51,7 +51,7 @@ it('accepts a fully inspected unchanged original without unnecessary before/afte
   expect(qa.sha256).toMatch(/^[a-f0-9]{64}$/u)
   expect(qa.files).toHaveLength(3)
   expect(verifier).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-    mediaPath: await realpath(f.input.videoPath), mediaSha256: f.input.videoSha256, reviewId: 'review-selected' }))
+    mediaPath: await realpath(f.input.videoPath), mediaSha256: f.input.videoSha256, reviewId: 'review-selected' }), f.input.project)
 })
 
 it('accepts an omitted text decision list when complete OCR found no text', async () => {
@@ -177,7 +177,7 @@ it('validates unmodified staged copies against original identities without treat
   const stagedResult = await verifySourceQa({ ...f.input, project, verifier, staged })
   expect(stagedResult).toEqual(original)
   expect(verifier).toHaveBeenLastCalledWith(expect.objectContaining({ mediaPath: files[0]!.originalPath,
-    ocrPath: files[1]!.originalPath, inspectionPath: files[2]!.originalPath }))
+    ocrPath: files[1]!.originalPath, inspectionPath: files[2]!.originalPath }), project)
   await expect(verifySourceQa({ ...f.input, project, staged, verifier: async () => { throw Error('Session not authorized') } }))
     .rejects.toThrow('Session not authorized')
   await writeFile(files[0]!.stagedPath, 'replacement media bytes')

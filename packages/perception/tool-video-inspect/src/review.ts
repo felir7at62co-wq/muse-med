@@ -9,7 +9,7 @@ import { isAgentLoopRequest, IMAGE_OFFLOAD_REQUIRED_CODE, LlmError } from '@deep
 import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { probeVideo, runMedia } from './media.ts'
 import { scanReviewFrames } from './review-scan.ts'
-import { installFrameImageState, offloadFrameImages } from './frame-images.ts'
+import { installFrameImageState, installRefusedFrameProjection, offloadFrameImages } from './frame-images.ts'
 import { installReviewState, reviewsOf, saveReview, reviewImage, pendingReview, hasReviewUncertainty, reviewEvidenceJson,
   characterChecksSchema, reviewFrameSchema, VideoReviewId, type VideoReview } from './review-state.ts'
 import type { Config } from './index.ts'
@@ -33,9 +33,27 @@ const parameters = z.object({ method: z.enum(['scan', 'next', 'revisit', 'observ
     change: z.string().trim().min(2).max(1000), uncertainty: z.string().trim().max(1000).default(''),
     character_checks: characterChecksSchema.optional() })).optional() })
 
+function refusedIntervals(frames: VideoReview['frames']) {
+  const intervals: { request_seq: number; first_sample_seconds: number; last_sample_seconds: number; samples: number }[] = []
+  let previous: (typeof intervals)[number] | undefined
+  for (const frame of [...frames].sort((a, b) => a.time - b.time)) {
+    const seq = frame.refused_request_seq
+    if (seq === undefined || frame.observation !== undefined) { previous = undefined; continue }
+    if (previous?.request_seq === seq) {
+      previous.last_sample_seconds = frame.time
+      previous.samples++
+    } else {
+      previous = { request_seq: seq, first_sample_seconds: frame.time, last_sample_seconds: frame.time, samples: 1 }
+      intervals.push(previous)
+    }
+  }
+  return intervals
+}
+
 function taskResult(review: VideoReview, limit: number, batch = false) {
   const pending = review.frames.filter(frame => frame.observation === undefined)
   const refused = pending.filter(frame => frame.refused_request_seq !== undefined)
+  const intervals = refused.length ? refusedIntervals(review.frames) : []
   const selected = (pending.length ? pending : review.frames)
     .filter(frame => !batch || frame.image !== undefined && frame.refused_request_seq === undefined).slice(0, limit)
   return { review_id: review.id, episode: review.episode, path: review.path, source_version: review.source_version,
@@ -43,9 +61,10 @@ function taskResult(review: VideoReview, limit: number, batch = false) {
     scan_complete: review.scan_complete, scanned_until: review.scanned_until, duration: review.duration,
     total: review.frames.length, recorded: review.frames.length - pending.length, pending: pending.length,
     complete: pendingReview(review) === 0,
-    ...refused.length ? { refused_sample_count: refused.length, refused_samples: refused.slice(0, 100).map(frame => ({
-      frame_id: frame.id, time_seconds: frame.time, request_seq: frame.refused_request_seq,
-    })) } : {},
+    ...refused.length ? { refused_sample_count: refused.length, refused_interval_count: intervals.length,
+      refused_intervals: intervals.slice(0, 100), refused_samples: refused.slice(0, 100).map(frame => ({
+        frame_id: frame.id, time_seconds: frame.time, request_seq: frame.refused_request_seq,
+      })) } : {},
     event_groups: (review.event_groups ?? []).map(event => ({ ...event, evidence_current: reviewEventCurrent(event, review.frames),
       evidence_source: 'model_authored_observations', evidence: reviewEventEvidence(event, review.frames) })),
     ...review.transcript_reference === undefined ? {} : { transcript_reference: review.transcript_reference },
@@ -189,21 +208,29 @@ export async function applyCompleteReview(ctx: Context, config: Config,
     throw Error('Complete video observation requires sessionProjections and llm')
   }
   const readReviews = await installReviewState(ctx)
+  installRefusedFrameProjection(ctx)
   const frameHistory = await installFrameImageState(ctx)
   const readFrameImages = config.offloadObservedFrames ? frameHistory : undefined
   const readSourceQa = await installSourceQaState(ctx)
   const sessions = new Map<SessionId, Session>()
   const batchLimits = new Map<SessionId, number>()
+  const withheldRequests = new WeakMap<Session, string>()
   const removedNotice = frameRemovedNotice(toolName)
   let active = true
   ctx.on('session/event', (session) => { sessions.set(session.id, session) })
   ctx.on('session/disposed', (session) => { sessions.delete(session.id); batchLimits.delete(session.id) })
   ctx.effect(() => () => { active = false; sessions.clear(); batchLimits.clear() })
+  ctx.on('agent/request-error', async ({ agent, provider, failure, signal }, next) => {
+    if (failure.code !== 'CONTENT_FILTER' || signal.aborted || withheldRequests.get(agent.session) !== provider) return next()
+    withheldRequests.delete(agent.session)
+    return { kind: 'retry' }
+  })
 
   ctx.on('llm/stream', async function* (options, next) {
     const session = options.sessionId === undefined ? undefined : sessions.get(options.sessionId)
     const model = session === undefined || !isAgentLoopRequest(options) ? undefined
       : await llm.resolveModelInfo(options.provider, options.model, options.signal)
+    if (model && session) withheldRequests.delete(session)
     const delivered = new Map<string, string>()
     const requestStart: number = session?.seq ?? 0
     const retained: { label: string | undefined; attachment: string }[] = []
@@ -230,18 +257,22 @@ export async function applyCompleteReview(ctx: Context, config: Config,
     const recordRefusal = () => {
       if (!active || !session || options.signal?.aborted || !model?.inputModalities?.includes('image')) return
       const refused = new Set<string>()
+      const sourceImages = new Map<string, string>()
       for (const review of Object.values(reviewsOf(readReviews, session))) {
         const frames = review.frames.map((frame) => {
           const label = `${review.id}/${frame.id}`
-          if (frame.image === undefined || frame.observation !== undefined || frame.refused_request_seq !== undefined
-            || delivered.get(label) !== frame.image.attachmentId) return frame
+          if (frame.image === undefined || delivered.get(label) !== frame.image.attachmentId) return frame
+          sourceImages.set(label, frame.image.attachmentId)
+          if (frame.observation !== undefined || frame.refused_request_seq !== undefined) return frame
           refused.add(label)
           return { ...frame, refused_request_seq: requestStart }
         })
         if (frames.some((frame, index) => frame !== review.frames[index])) saveReview(readReviews, session, { ...review, frames })
       }
-      if (refused.size && ctx.sessions.messageProjections.some(item => item.type === 'image/offload')) {
-        offloadFrameImages(session, frameHistory, label => refused.has(label), '此请求批次被内容审核拒绝，相关帧未审，留待人工核对。')
+      if (refused.size && retained.every(image => image.label !== undefined && sourceImages.get(image.label) === image.attachment)) {
+        const withheld = offloadFrameImages(session, frameHistory, label => sourceImages.has(label),
+          '此批次被内容审核拒绝；保留已有记录，未审样本留待人工核对。调用 next 继续其他样本。', 'video-review/refused-images')
+        if (withheld >= retained.length) withheldRequests.set(session, options.provider)
       }
     }
     let successful = false
