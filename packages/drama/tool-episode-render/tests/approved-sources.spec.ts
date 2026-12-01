@@ -2,7 +2,7 @@ import { dirname, join } from 'node:path'
 import { appendFile, copyFile, mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
-import { PendingEpisodeSourceReview, verifySelectedSourceReviews } from '../src/approved-sources.ts'
+import { pendingEpisodeSourceReview, PendingEpisodeSourceReview, verifySelectedSourceReviews } from '../src/approved-sources.ts'
 import { createSourceQaStagedAccess, verifySourceQa, type SourceQaEvidenceBinding } from '../src/source-qa.ts'
 import * as Cache from '../src/cache.ts'
 import { episodePaths } from '../src/paths.ts'
@@ -14,6 +14,14 @@ import { sourceQaFixture, verifiedSourceQaFixture } from './source-qa-fixture.ts
 const projects: string[] = []
 const fileSha256 = Cache.fileSha256
 afterEach(async () => { await Promise.all(projects.splice(0).map(cleanup)) })
+
+it('recovers the original editorial review from a staging error without converting other failures', () => {
+  const pending = new PendingEpisodeSourceReview('P2 still needs review')
+  expect(pendingEpisodeSourceReview(pending)).toBe(pending)
+  expect(pendingEpisodeSourceReview(new Error('staging did not finish', { cause: pending }))).toBe(pending)
+  expect(pendingEpisodeSourceReview(new Error('input storage is unavailable'))).toBeUndefined()
+  expect(pendingEpisodeSourceReview({ cause: pending })).toBeUndefined()
+})
 
 it('requires both original downloads and current repaired-MOV evidence for a local dialogue repair', async () => {
   const project = await realpath(await tempProject()); projects.push(project)

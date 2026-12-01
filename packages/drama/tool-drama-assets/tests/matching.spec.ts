@@ -352,6 +352,17 @@ it('matches verified parents from a fully read legacy manifest', async () => {
   expect(result.matches.map(row => row.selected_asset_id)).toEqual([11, 12, 13])
   expect(result.warnings?.[0]).toContain('assets 键下')
 })
+it('blocks reuse before any provider read when a legacy manifest also contains an unreadable row', async () => {
+  const root = await project()
+  await edit(root, 'assets_manifest.json', (doc) => {
+    doc.assets = [...doc.items, null]
+    Reflect.deleteProperty(doc, 'items')
+  })
+  const { result, calls } = await preview(root)
+  expect(result.status).toBe('blocked')
+  expect(result.issues.map(issue => issue.code)).toEqual(['MANIFEST_UNREADABLE'])
+  expect(calls).toEqual([])
+})
 it('blocks invalid and duplicated requirements before remote reads', async () => {
   const root = await project([character, character])
   const { result, calls } = await preview(root)

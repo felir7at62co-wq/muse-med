@@ -802,6 +802,23 @@ describe('stageEpisodeDelivery', () => {
     await expectNoDelivery(separate)
   })
 
+  it('keeps a partial selection pending only while each separate audio track has an approved source', async () => {
+    const f = await reviewedFixture(true, true)
+    const packageFile = join(f.project, 'episode_packages', '26', 'package.json')
+    await changeJson(packageFile, (row) => { row.video_tasks = [{ shots: [1] }, { shots: [2] }, { shots: [3] }] })
+    const rows = [{ shot: 1, package: 1, video: f.shot, audio: f.audio }]
+    const review = () => verifySelectedSourceReviews(f.paths, rows, true, true)
+    await expect(review()).rejects.toBeInstanceOf(PendingEpisodeSourceReview)
+    await changeJson(f.reviewPath, (row) => { row.status = 'unverified' })
+    await expect(review()).rejects.toThrow('待核 P2、P3。 独立原声音频缺少已审核的来源。')
+    rows[0]!.package = 2
+    await expect(review()).rejects.toThrow('待核 P1、P3。 独立原声音频缺少已审核的来源。')
+    await changeJson(packageFile, (row) => { row.video_tasks = [{ shots: [1] }] })
+    rows[0] = { shot: 1, package: 1, video: f.shot, audio: f.shot }
+    await expect(review()).rejects.toBeInstanceOf(PendingEpisodeSourceReview)
+    await expectNoDelivery(f)
+  })
+
   it('returns the working preview and scoped warnings when same-track editorial approval is missing', async () => {
     const f = await fixture()
     await writePlaceholder(join(f.project, 'project_config.json'), JSON.stringify({
@@ -1300,6 +1317,99 @@ describe('stageEpisodeDelivery', () => {
     expect(result.warnings).toContain('已按同集同字节成片和当前输入摘要恢复来源回执。')
     expect(await readSourceRecord(path)).toEqual(saved)
   })
+
+  it('keeps a preview outside the real project out of source-record recovery', async () => {
+    const f = await fixture(), target = sourceRecordPathFor(f.paths.output)
+    await unlink(target)
+    storage.realpathAlias = (path, canonical) => path === f.paths.output ? join(dirname(f.project), 'elsewhere.mp4') : canonical
+    await expect(stageEpisodeDelivery(f.input, f.draft)).rejects.toThrow('缺少完整的单集续跑来源回执')
+    await expect(readSourceRecord(target)).resolves.toBeUndefined()
+  })
+
+  it('ignores malformed, stale and misattributed siblings while recovering a byte-identical earlier render', async () => {
+    const f = await fixture(), target = sourceRecordPathFor(f.paths.output)
+    const saved = (await readSourceRecord(target))!, directory = dirname(target)
+    await unlink(target)
+    await writePlaceholder(join(directory, 'broken.source-record.json'), '{')
+    const wrong = (name: string, change: Record<string, unknown>) =>
+      writePlaceholder(join(directory, name + '.source-record.json'), JSON.stringify({ ...saved, ...change }))
+    await wrong('non-array', { input_files: { length: 1 } })
+    await wrong('empty-files', { input_files: [] })
+    await wrong('null-entry', { input_files: [null] })
+    await wrong('invalid-entry', { input_files: [{ path: 55 }] })
+    await wrong('invalid-output', { output: { ...saved.output, path: null } })
+    await wrong('external', { output: { ...saved.output, path: join(dirname(f.project), 'external.mp4') } })
+    await wrong('misnamed', { output: { ...saved.output, path: join(directory, 'another.mp4') } })
+    const missing = join(directory, 'removed.mp4')
+    await writeSourceRecord(sourceRecordPathFor(missing), { ...saved, output: { ...saved.output, path: missing } })
+    const supplemental = join(f.project, 'supplemental.wav')
+    await writePlaceholder(supplemental, 'actual audio bytes')
+    const unrelated = { path: join(dirname(f.project), 'unrelated.wav'), sha256: null }
+    for (const [name, fact] of Object.entries({
+      relative: { path: 'music.wav', sha256: null }, external: unrelated,
+      'bad-hash': { path: supplemental, sha256: 'not-a-digest' }, stale: { path: supplemental, sha256: 'a'.repeat(64) },
+    })) await wrong('file-' + name, { input_files: [...saved.input_files!, fact] })
+    await expect(stageEpisodeDelivery(f.input, f.draft)).rejects.toThrow('缺少完整的单集续跑来源回执')
+    await expect(readSourceRecord(target)).resolves.toBeUndefined()
+    const earlier = join(directory, 'earlier.mp4')
+    await writePlaceholder(earlier, 'verified render bytes')
+    await writeSourceRecord(sourceRecordPathFor(earlier), { ...saved, output: { ...saved.output, path: earlier } })
+    await writeSourceRecord(join(directory, 'identical.source-record.json'), saved)
+    const result = await stageEpisodeDelivery(f.input, f.draft)
+    expect(result.warnings).toContain('已按同集同字节成片和当前输入摘要恢复来源回执。')
+    await expect(readSourceRecord(target)).resolves.toEqual(saved)
+  })
+
+  it.each(['input files', 'render settings', 'consumed bytes'] as const)(
+    'keeps a missing sidecar unresolved when same-byte render witnesses disagree about %s', async (difference) => {
+      const f = await fixture(), target = sourceRecordPathFor(f.paths.output)
+      const saved = (await readSourceRecord(target))!
+      await writeSourceRecord(join(dirname(target), 'one.source-record.json'), saved)
+      const disputed = difference === 'input files'
+        ? { ...saved, input_files: [...saved.input_files!, { path: join(f.project, 'unused.wav'), sha256: null }] }
+        : difference === 'render settings' ? { ...saved, delivery_inputs: { ...saved.delivery_inputs!, subtitle_display: 'overlay' as const } }
+          : { ...saved, inputs: [...saved.inputs, 'b'.repeat(64)] }
+      await writeSourceRecord(join(dirname(target), 'two.source-record.json'), disputed)
+      await unlink(target)
+      await expect(stageEpisodeDelivery(f.input, f.draft)).rejects.toThrow('相互冲突的来源回执')
+      await expect(readSourceRecord(target)).resolves.toBeUndefined()
+      await expectNoDelivery(f)
+    })
+
+  it.each(['preview changed', 'concurrent valid sidecar', 'storage failure'] as const)(
+    'publishes a recovered record atomically and clears temporary files after %s', async (event) => {
+      const f = await fixture(), target = sourceRecordPathFor(f.paths.output)
+      const witness = join(dirname(target), 'retained.source-record.json'), saved = (await readSourceRecord(target))!
+      await writeSourceRecord(witness, saved)
+      await unlink(target)
+      if (event === 'preview changed') {
+        storage.afterRead = async (path) => {
+          if (path === witness) await appendFile(f.paths.output, 'changed after candidate scan')
+        }
+        await expect(stageEpisodeDelivery(f.input, f.draft)).rejects.toThrow('恢复来源回执期间成片已变化')
+      } else {
+        storage.beforeLink = async (_source, destination) => {
+          if (destination !== target) return
+          if (event === 'storage failure') throw Object.assign(new Error('read-only storage'), { code: 'EROFS' })
+          await writeSourceRecord(target, { ...saved, rendered_at: 'concurrent verified render' })
+        }
+        if (event === 'storage failure') {
+          await expect(stageEpisodeDelivery(f.input, f.draft)).rejects.toMatchObject({ code: 'EROFS' })
+        } else {
+          await expect(stageEpisodeDelivery(f.input, f.draft)).resolves.toMatchObject({ delivery_package: { status: 'candidate' } })
+          await expect(readSourceRecord(target)).resolves.toMatchObject({ rendered_at: 'concurrent verified render' })
+        }
+      }
+      if (event !== 'concurrent valid sidecar') {
+        await expect(readSourceRecord(target)).resolves.toBeUndefined()
+        if (event === 'preview changed') {
+          expect(await readFile(f.paths.output, 'utf8')).toBe('verified render byteschanged after candidate scan')
+          expect(await readdir(f.project)).not.toContain('01_可交付视频')
+          expect(await readdir(f.project)).not.toContain('成片与草稿回执.json')
+        } else await expectNoDelivery(f)
+      }
+      expect((await readdir(dirname(target))).filter(name => name.startsWith('.source-recovery-'))).toEqual([])
+    })
 
   it('propagates storage access errors instead of treating an unreadable source record as absent', async () => {
     const f = await fixture(), source = sourceRecordPathFor(f.paths.output)

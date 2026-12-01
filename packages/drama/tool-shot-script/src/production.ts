@@ -1,7 +1,7 @@
 /** Muse-owned local packaging, candidate review and free batch publication. */
 import { readFile, readdir, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { JUBIAN_TOKEN_REF, JubianLedger, configuredJubianClient } from '@deepseek-ai/dsh-jubian'
@@ -143,6 +143,7 @@ export async function frozenStoryboardSelection(script: string, project: string 
   const pid = z.object({ jubian_script_id: z.number().int().positive() }).safeParse(bound?.document)
   if (!bound || !pid.success) return null
   const root = await realpath(dirname(bound.path)), source = await realpath(script)
+  if (!source.startsWith(join(root, sep))) return null
   const digest = productionHash(await readFile(source))
   const dir = join(root, '.muse', 'production')
   const plans: ProductionPlan[] = []
@@ -159,8 +160,16 @@ export async function frozenStoryboardSelection(script: string, project: string 
       }
     }
   }
-  const matches = plans.filter(p => p.script_id === pid.data.jubian_script_id && p.episode === episode
-    && resolve(p.project_dir) === root && resolve(p.source_path) === source && p.source_sha256 === digest)
+  const matches: ProductionPlan[] = []
+  for (const plan of plans) {
+    if (plan.script_id !== pid.data.jubian_script_id || plan.episode !== episode || plan.source_sha256 !== digest) continue
+    try {
+      const [savedRoot, savedSource] = await Promise.all([realpath(plan.project_dir), realpath(plan.source_path)])
+      if (savedRoot === root && savedSource === source) matches.push(plan)
+    } catch {
+      // A removed script or directory alias cannot establish the identity of this preview.
+    }
+  }
   const first = matches[0]
   if (!first) return null
   const key = (p: ProductionPlan) => stableSha256(frozenSelectors(p.model))

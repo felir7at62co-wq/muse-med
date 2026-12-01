@@ -1,6 +1,6 @@
 /** Real Loader, session model and native free-write paths with an offline Jubian server. */
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import { copyFile, mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
@@ -168,6 +168,32 @@ it('keeps free script checks running and declines a configured default when an u
   await expect(f.preview()).rejects.toThrow('冻结预览')
   expect(f.calls.some(call => call.method !== 'GET')).toBe(false)
   expect(initialize).not.toHaveBeenCalled()
+})
+
+it('recovers a preview written through a project directory alias while rejecting different or unavailable source paths', async () => {
+  const f = await fixture()
+  const scratch = await tempDir(); disposers.push(() => cleanup(scratch))
+  const alias = join(scratch, 'project')
+  await symlink(f.root, alias, 'junction')
+  const before = await f.preview({ project_dir: alias, script: join(alias, 'shots.txt') })
+  const saved = JSON.parse(await readFile(String(before.plan_path), 'utf8')) as ProductionPlan
+  const select = (plan: ProductionPlan) => frozenStoryboardSelection(f.script, f.root, 1, () => f.service.catalogue(), plan)
+  await writeFile(join(scratch, 'other.txt'), f.source)
+  expect(await select({ ...saved, source_path: join(scratch, 'other.txt') })).toBeNull()
+  expect(await select({ ...saved, source_path: join(scratch, 'missing.txt') })).toBeNull()
+  expect(await select({ ...saved, project_dir: scratch })).toBeNull()
+  expect(await frozenStoryboardSelection(join(scratch, 'other.txt'), f.root, 1, () => f.service.catalogue(),
+    { ...saved, source_path: join(scratch, 'other.txt') })).toBeNull()
+
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } } as never)
+  const worker = await f.create('worker-frozen-alias')
+  const initialize = vi.spyOn(f.service, 'initialize')
+  const shot = await f.run(worker, { method: 'validate', project: f.root, script: f.script, episode: 1 })
+  expect(shot.duration_budget?.selection?.model_id).toBe(saved.model.modelId)
+  const updated = await f.call({ method: 'update', plan_path: before.plan_path }, false, worker)
+  expect(updated.model).toEqual(before.model)
+  expect(initialize).not.toHaveBeenCalled()
+  expect(f.calls.every(call => call.method === 'GET')).toBe(true)
 })
 
 it('isolates different episodes, changed scripts and incompatible catalogue rows on cold resume', async () => {

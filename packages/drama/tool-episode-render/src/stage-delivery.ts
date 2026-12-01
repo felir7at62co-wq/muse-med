@@ -492,12 +492,13 @@ async function recoverSourceRecord(input: VerifyInput): Promise<boolean> {
     const witness = resolve(directory, file.name)
     const row = await readSourceRecord(witness).catch(() => undefined)
     const files = row?.input_files, render = row?.delivery_inputs
-    if (!row || row.episode !== input.episode || row.output.sha256 !== outputHash || !render || !files?.length
+    if (!row || row.episode !== input.episode || row.output.sha256 !== outputHash || !render || !list(files) || !files.length
+      || !files.every(fact => object(fact) && typeof fact.path === 'string')
       || !Array.isArray(render.videos) || !render.videos.length || !Array.isArray(row.inputs) || !row.inputs.every(digest)
       || !files.some(item => item.path === input.timelinePath && item.sha256 === render.timeline_sha256)
       || !files.some(item => item.path === input.subtitleSrt && item.sha256 === render.subtitle_sha256)) continue
-    if (row.output.path !== input.output && (sourceRecordPathFor(row.output.path) !== witness
-      || !inside(input.project, row.output.path) || await localDigest(row.output.path, true) !== outputHash)) continue
+    if (row.output.path !== input.output && (typeof row.output.path !== 'string' || !inside(input.project, row.output.path)
+      || sourceRecordPathFor(row.output.path) !== witness || await localDigest(row.output.path, true) !== outputHash)) continue
     let current = true
     for (const fact of files) {
       if (!isAbsolute(fact.path) || !inside(input.project, fact.path) || (fact.sha256 !== null && !digest(fact.sha256))

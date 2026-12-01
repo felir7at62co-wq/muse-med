@@ -305,7 +305,8 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
     if (approvedPackages.some(pack => !selected.has(pack)) || (delivering && selected.size !== packageCount)) {
       const missing = Array.from({ length: packageCount }, (_, index) => index + 1).filter(pack => !selected.has(pack))
       const message = `EP${paths.episode} 选源没有覆盖本集编译分包和已审核包，待核 P${missing.join('、P')}。`
-      if (rows.some(row => hasSeparateAudio(paths.project, row) && reviews.get(row.package ?? 0)?.row.status !== 'approved')) {
+      const approved = new Set<number | undefined>(approvedPackages)
+      if (rows.some(row => hasSeparateAudio(paths.project, row) && !approved.has(row.package))) {
         throw new Error(message + ' 独立原声音频缺少已审核的来源。')
       }
       throw new PendingEpisodeSourceReview(message)
