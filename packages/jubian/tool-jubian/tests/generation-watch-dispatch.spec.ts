@@ -1,8 +1,8 @@
 /** Ordinary Host routing preserves the original watch and never repeats an unknown paid submission. */
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, relative } from 'node:path'
+import { basename, dirname, join, relative, sep } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { modelSelectionProjectionDefinition } from '@deepseek-ai/dsh-agent'
@@ -32,7 +32,7 @@ import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
 import * as WorkspaceOwned from '../../../../apps/desktop-host/src/workspace-owned-storage.ts'
 import { acquireGenerationSessionBinding, captureGenerationSessionBinding, generationWorkspaceIdentitySchema } from '../src/generation-binding.ts'
-import { projectPreviewPath, resolveVideoSubmitPaths } from '../src/video-submit-paths.ts'
+import { projectPreviewPath, resolveVideoSubmitPaths, sameFrozenPreview } from '../src/video-submit-paths.ts'
 import { ReactLoopAgent } from '../../../core/agent-loop/src/agent.ts'
 import { inboxProjectionDefinition } from '../../../core/agent-loop/src/inbox.ts'
 import { GenerationWatchRuntime } from '../src/generation-watch.ts'
@@ -285,12 +285,13 @@ it('keeps an inferred preview path out of explicit-path submission metadata', as
 it.each(['submit_video', 'generate', 'submit_video_batch'])('replays a project-relative %s by its original file and key', async (method) => {
   const f = await host({ recorded: false, sessionVideoSelection: true })
   const original = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }
+  const physical = { ...original, preview_path: await realpath(original.preview_path) }
   const item = { ...original, preview_path: relative(f.root, f.plan.preview_path) }
   const submit = (preview: typeof item) => method === 'submit_video_batch' ? { method, project_dir: f.root, video_previews: [preview] } : { method, ...preview }
   const first = await f.invoke(submit(item))
   expect(first.isError, JSON.stringify(first.content)).toBe(false)
   expect(first.meta).toMatchObject({ [TOOL_BODY_META_KEY]: { submission: method === 'submit_video_batch'
-    ? { method, video_previews: [original] } : { method, ...original } } })
+    ? { method, video_previews: [physical] } : { method, ...physical } } })
   const replay = await f.invoke(submit(original))
   expect(replay.isError, JSON.stringify(replay.content)).toBe(false)
   expect(await f.store.listAll()).toHaveLength(1)
@@ -310,6 +311,32 @@ it('keeps the historical batch refusal ahead of resolving project-relative previ
   expect(f.requests).toHaveLength(requestsBefore)
   expect(await f.store.listAll()).toEqual([])
   expect(await f.ledger.records()).toEqual([])
+})
+
+it.each([true, false])('keeps the original watch spelling on replay (canonical first: %s)', async (canonicalFirst) => {
+  const f = await host({ recorded: false })
+  const key = f.plan.idempotencyKey
+  const physical = await realpath(f.plan.preview_path)
+  // Windows runners can have a real 8.3 temp prefix. Exercise the same comparison on POSIX.
+  const alternate = physical !== f.plan.preview_path ? f.plan.preview_path : dirname(physical) + sep + '.' + sep + basename(physical)
+  const [stored, requested] = canonicalFirst ? [physical, alternate] : [alternate, physical]
+  const run = (previewPath: string) => ({ id: 'a'.repeat(64), sessionId: f.agent.id, createdAt: 1, deadlineAt: 2, packs: [{ previewPath, key }] })
+  expect(await f.store.claimAndCreate(run(stored))).toBe(true)
+  expect(await f.store.claimAndCreate(run(requested))).toBe(false)
+  expect((await f.store.load(run(stored).id))?.packs).toEqual([{ previewPath: stored, key }])
+
+  const copy = join(f.root, 'other-project-preview.json')
+  await copyFile(physical, copy)
+  await expect(f.store.claimAndCreate(run(copy))).rejects.toThrow('inputs changed')
+  expect(await sameFrozenPreview(stored, requested, 'f'.repeat(64))).toBe(false)
+  const junction = join(f.root, 'linked-previews')
+  await symlink(dirname(physical), junction, 'junction')
+  const linked = join(junction, basename(physical))
+  expect(await sameFrozenPreview(linked, physical, key)).toBe(false)
+  expect(await sameFrozenPreview(physical, linked, key)).toBe(false)
+  await writeFile(physical, '{}')
+  await expect(f.store.claimAndCreate(run(requested))).rejects.toThrow('inputs changed')
+  expect(f.requests.every(row => row.method === 'GET')).toBe(true)
 })
 
 it('rejects an unowned, escaped, mismatched or mixed-project relative submit before sending', async () => {

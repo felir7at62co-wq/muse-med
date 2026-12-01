@@ -1,6 +1,7 @@
 /** Project-relative paths to the original, frozen video previews used by paid submissions. */
-import { lstat, realpath } from 'node:fs/promises'
-import { dirname, isAbsolute, join, normalize, parse, relative, resolve, sep, win32 } from 'node:path'
+import { lstat, readFile, realpath } from 'node:fs/promises'
+import { dirname, format, isAbsolute, join, normalize, parse, relative, resolve, sep, win32 } from 'node:path'
+import { validateNativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
 import type { MethodArgs } from './methods.ts'
 
 /**
@@ -29,6 +30,37 @@ function fullyQualified(path: string): boolean {
   return isAbsolute(path) && parse(normalize(path)).root === parse(resolve(path)).root
 }
 
+/** Verify the named entry and all its ancestors without mistaking a Windows short name for a link. */
+async function originalEntry(path: string) {
+  // Strip a trailing separator while retaining named ancestors, including those before "..".
+  let current = format(parse(path))
+  const entry = await lstat(current)
+  let component = entry
+  for (;;) {
+    if (component.isSymbolicLink()) return undefined
+    const parent = dirname(current)
+    if (parent === current) return entry
+    current = parent
+    component = await lstat(current)
+  }
+}
+
+/**
+ * Verify two spellings of the same stored, unchanged preview before reusing its watch.
+ * @param stored - Absolute path retained by the original watch.
+ * @param supplied - Absolute path of the incoming request for the same key.
+ * @param key - Original frozen fingerprint.
+ * @returns Whether both unlinked paths still point to the same valid preview and fingerprint.
+ */
+export async function sameFrozenPreview(stored: string, supplied: string, key: string): Promise<boolean> {
+  try {
+    const physical = await realpath(stored)
+    if (relative(physical, await realpath(supplied)) !== '') return false
+    if (!(await originalEntry(stored))?.isFile() || !(await originalEntry(supplied))?.isFile()) return false
+    return validateNativeVideoPreview(JSON.parse(await readFile(physical, 'utf8'))).idempotencyKey === key
+  } catch { return false }
+}
+
 /**
  * Give model selection, submission, and its recovery watch the same original file.
  * @param args - Validated storyboard arguments with original preview fingerprints.
@@ -53,7 +85,7 @@ export async function resolveVideoSubmitPaths<T extends Pick<MethodArgs, 'method
     project = resolve(directory, project)
   }
   const root = await realpath(project)
-  if (relative(resolve(project), root) !== '') throw new Error('Relative video previews require the original project directory')
+  if (!await originalEntry(project)) throw new Error('Relative video previews require the original project directory')
   if (owner !== undefined) {
     const fromOwner = relative(await realpath(owner), root)
     if (fromOwner === '..' || fromOwner.startsWith('..' + sep) || isAbsolute(fromOwner)) throw new Error('Video preview project is outside the owned workspace')
@@ -62,10 +94,11 @@ export async function resolveVideoSubmitPaths<T extends Pick<MethodArgs, 'method
   const resolveFile = async (path: string): Promise<string> => {
     const file = fullyQualified(path) ? resolve(path)
       : projectPreviewPath(root, path) ?? (directory && nestedSessionPreview(directory, path))
-    if (!file || relative(prepared, dirname(file)) !== '') throw new Error('Video preview must be inside the project video_tasks directory')
-    const physical = await realpath(file)
-    if (relative(file, physical) !== '' || !(await lstat(file)).isFile()) throw new Error('Video preview must be an original regular file')
-    return physical
+    if (!file) throw new Error('Video preview must be inside the project video_tasks directory')
+    const parent = await realpath(dirname(file)).catch(() => undefined)
+    if (!parent || relative(prepared, parent) !== '') throw new Error('Video preview must be inside the project video_tasks directory')
+    if (!(await originalEntry(file))?.isFile()) throw new Error('Video preview must be an original regular file')
+    return realpath(file)
   }
   if (single !== undefined) return { ...args, preview_path: await resolveFile(single) }
   return { ...args, video_previews: await Promise.all(batch.map(async item => ({
