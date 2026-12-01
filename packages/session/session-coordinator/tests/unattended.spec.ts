@@ -11,7 +11,7 @@ import type { JobId, JobOutcome } from '@deepseek-ai/dsh-jobs'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import Coordinator, { type Config } from '../src/index.ts'
-import { latest } from '../src/ledger.ts'
+import { latest, revise } from '../src/ledger.ts'
 import { mainSessionPrompt } from '../src/prompt.ts'
 import type { CoordinationTask, CoordinationTaskId, DispatchRequest } from '../src/types.ts'
 import { setup, textResponse } from './fixture.ts'
@@ -194,6 +194,71 @@ describe('unattended Main Session', () => {
     const done = await waitTask(test, item => item.id === task.id && latest(item).notifiedStatus === 'completed')
     expect(latest(done).videoKey).toBe('pinned-720')
     expect(await receipts(test, task.id)).toContain('保留原选择 pinned-720')
+  })
+
+  it.each([
+    'current', 'legacy', 'untrusted', 'workspace-only', 'video-only', 'ordinary', 'wrong-video', 'earlier-warning',
+  ] as const)('restores the owner warnings once across a failed accepted write (%s)', async (version) => {
+    const config = { unattended: true, redispatchLimit: 0 }
+    const test = await fixture(config)
+    const hasWorkspaceWarning = !['video-only', 'ordinary', 'wrong-video'].includes(version)
+    const hasVideoWarning = !['workspace-only', 'ordinary'].includes(version)
+    if (hasVideoWarning) test.main.session.append('jubian/video-selection', { selection: { key: 'pinned-720', modelId: 'model', modelName: 'Model',
+      platformId: 'platform', standardId: 1, resolution: '720p', genTypes: [1], ratios: ['16:9'], maxDurationSeconds: null, revision: 1 } })
+    const registry = vi.spyOn(test.ctx.workspaceRegistry, 'create')
+    if (hasWorkspaceWarning) registry.mockRejectedValueOnce(new Error('registry offline'))
+    const flush = test.ctx.sessions.flush.bind(test.ctx.sessions)
+    const checkpoint = vi.spyOn(test.ctx.sessions, 'flush').mockImplementation(async (session) => {
+      const result = await flush(session)
+      const dispatch = test.service.list(test.main.id).find(job => latest(job).sessionId === session.id)
+      if (dispatch && latest(dispatch).status === 'dispatching') test.pool.failNextWrites = Infinity
+      return result
+    })
+    onTestFinished(() => { registry.mockRestore(); checkpoint.mockRestore(); test.pool.failNextWrites = 0 })
+    await expect(test.service.dispatch(test.main, { ...request, cwd: test.root })).rejects.toThrow('injected write failure')
+    const [intent] = test.service.list(test.main.id)
+    if (!intent) throw Error('Missing persisted dispatch intent')
+    expect(latest(intent).status).toBe('dispatching')
+    const worker = test.ctx.agents.get(latest(intent).sessionId)
+    if (!worker) throw Error('Worker not available')
+    await worker.whenIdle()
+    await test.fiber.dispose()
+    checkpoint.mockRestore()
+    test.pool.failNextWrites = 0
+    if (version !== 'current') {
+      const table = test.pool.media.get('muse_coordination')?.tables.get('tasks')
+      if (!table) throw Error('Missing durable task storage')
+      let briefId = latest(intent).briefId
+      if (version === 'untrusted') {
+        const original = worker.session.snapshotEvents().find(event => event.type === 'user/message' && event.data.id === briefId)
+        if (original?.type !== 'user/message') throw Error('Missing worker brief')
+        const copy = createUserMessage({ source: { kind: 'user' }, content: original.data.content })
+        briefId = copy.id
+        worker.session.append('user/message', copy, { surfaceOp: 'append' })
+        await test.ctx.sessions.flush(worker.session)
+      }
+      table.set(intent.id, revise(intent, { briefId, warnings: version === 'earlier-warning' ? ['已有提醒'] : undefined,
+        ...(version === 'wrong-video' ? { videoKey: 'other-selection' } : {}) }))
+    } else {
+      expect(latest(intent).warnings).toHaveLength(2)
+    }
+    await test.ctx.plugin(Coordinator, config)
+    const done = await waitTask(test, item => item.id === intent.id && latest(item).notifiedStatus !== null)
+    const warnings = latest(done).warnings ?? []
+    const ownerReceipt = await receipts(test, intent.id)
+    const expected: [string, boolean][] = [
+      ['registry offline', hasWorkspaceWarning && version !== 'untrusted'],
+      ['保留原选择 pinned-720', hasVideoWarning && version !== 'untrusted' && version !== 'wrong-video'],
+      ['已有提醒', version === 'earlier-warning'],
+    ]
+    expect(warnings).toHaveLength(expected.filter(([, displayed]) => displayed).length)
+    for (const [text, displayed] of expected) {
+      expect(warnings.filter(warning => warning.includes(text))).toHaveLength(displayed ? 1 : 0)
+      expect(ownerReceipt.includes(text)).toBe(displayed)
+    }
+    const history = await test.ctx.sessionQuery.readSession(worker.id)
+    expect(history.events.filter(event => event.type === 'user/message' && event.data.id === latest(intent).briefId)).toHaveLength(1)
+    expect((await forwarded(test, worker.id)).filter(message => latest(intent).forwardedIds.includes(message.id))).toHaveLength(1)
   })
 
   it('rejects a worker that actually opened another directory before delivering the verified user request', async () => {

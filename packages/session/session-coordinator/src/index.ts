@@ -48,6 +48,44 @@ const scheduleSource: string = 'schedule'
 /** Latest statuses that the unattended policy resolves without a human. */
 /** Issue prefix of an assignment cancelled by unattended stall recovery. */
 const STALLED_ISSUE = 'Stalled: '
+const unattendedQuestions = 'This run is unattended: nobody answers questions here or in Main, and the forwarded owner message may be a scheduled reminder. Decide from the request and your instructions; when a required decision is still missing, call coordinator_report with outcome blocked or needs-input and the question in summary. An unresolved task resumes in its available original worker or a new worker in the same directory, or is marked for attention.'
+const briefFooter = ' Before ending, call coordinator_report with this task id and revision, an honest outcome and a short summary. Use present for final files; Main forwards only native delivery receipts.\n'
+
+function videoSelectionWarning(key: string): string {
+  return `worker 暂无视频选型服务。继续免费工作，用 prepare_video 核对分镜已保存的模型及冻结预览。保留原选择 ${key}；无法核实该选择时暂挂本包付费步骤。`
+}
+
+/** Older dispatch intents may have checkpointed the generated brief before recording its warnings in the task. */
+function warningsFromDispatchBrief(task: CoordinationTask, events: readonly SessionEvent[]): string[] {
+  const attempt = latest(task)
+  const marker = `${unattendedQuestions}\n放行提醒：\n`
+  for (const event of events) {
+    const messages = event.type === 'user/message' ? [event.data] : event.type === 'agent/inbox/spliced' ? event.data.inserted : []
+    for (const message of messages) {
+      const source = message.source, body = message.content[0]
+      if (message.id !== attempt.briefId || source.kind !== 'muse-coordination' || source.form !== 'relay'
+        || source.purpose !== 'assignment' || source.sender !== task.owner || source.taskId !== task.id || source.revision !== attempt.revision
+        || message.content.length !== 1 || body?.type !== 'text' || !body.text.endsWith(briefFooter)) continue
+      const start = body.text.lastIndexOf(marker)
+      if (start < 0) continue
+      let tail = body.text.slice(start + marker.length, -briefFooter.length)
+      for (const known of attempt.warnings ?? []) {
+        if (tail === known) return []
+        if (tail.startsWith(`${known}\n`)) tail = tail.slice(known.length + 1)
+      }
+      const video = attempt.videoKey === null ? undefined : videoSelectionWarning(attempt.videoKey)
+      if (tail === video) return [video]
+      const recovered: string[] = []
+      if (video && tail.endsWith(`\n${video}`)) {
+        recovered.push(video)
+        tail = tail.slice(0, -video.length - 1)
+      }
+      if (!tail.startsWith('工作区登记或加入失败（') || !tail.endsWith('）。继续本目录的免费工作；需工作区凭据的操作等待重新登记。')) return []
+      return [tail, ...recovered]
+    }
+  }
+  return []
+}
 
 const unresolvedStatuses: ReadonlySet<AssignmentStatus> = new Set(['needs-report', 'interrupted', 'blocked', 'needs-input', 'failed'])
 
@@ -665,7 +703,7 @@ export class SessionCoordinator extends TypertRemoteService {
       }
       try { return await this.deliver(task) }
       catch (error) {
-        await this.save(revise(task, { status: 'interrupted', issue: String(error) }))
+        await this.save(revise(this.owned(task.owner, task.id), { status: 'interrupted', issue: String(error) }))
         throw error
       }
     })
@@ -1216,8 +1254,11 @@ export class SessionCoordinator extends TypertRemoteService {
     const ids = new Set([attempt.briefId, ...attempt.forwardedIds])
     const received = events.some(event => (event.type === 'user/message' && ids.has(event.data.id))
       || (event.type === 'agent/inbox/spliced' && event.data.inserted.some(message => ids.has(message.id))))
-    if (received) return this.save(revise(task, { status: pending ? 'accepted' : 'interrupted',
-      issue: pending ? null : 'A durable input receipt exists; inspect the worker before explicitly continuing. Nothing was resent.' }))
+    if (received) {
+      const warnings = [...new Set([...attempt.warnings ?? [], ...warningsFromDispatchBrief(task, events)])]
+      return this.save(revise(task, { status: pending ? 'accepted' : 'interrupted', ...(warnings.length ? { warnings } : {}),
+        issue: pending ? null : 'A durable input receipt exists; inspect the worker before explicitly continuing. Nothing was resent.' }))
+    }
     if (this.busy(worker.id) || (await this.descendantIds(worker)).some(child => this.liveJobs(child).length > 0)) {
       throw new Error('Worker became busy before dispatch; intent retained without sending')
     }
@@ -1230,7 +1271,8 @@ export class SessionCoordinator extends TypertRemoteService {
       }
       return { ...createUserMessage({ source: source.message.source, content: source.message.content }), id }
     })
-    const warnings: string[] = [...attempt.warnings ?? []]
+    const warnings = new Set(attempt.warnings)
+    const retainedWarningCount = warnings.size
     if (this.config.unattended) {
       const cwd = worker.session.header.cwd
       if (cwd !== attempt.cwd) throw new Error('Worker project directory differs from the stored assignment')
@@ -1239,14 +1281,14 @@ export class SessionCoordinator extends TypertRemoteService {
         const workspace = registry.list().find(candidate => candidate.path === cwd) ?? await registry.create(cwd)
         await workspace.attachSession(worker.id)
       } catch (error) {
-        warnings.push(`工作区登记或加入失败（${String(error)}）。继续本目录的免费工作；需工作区凭据的操作等待重新登记。`)
+        warnings.add(`工作区登记或加入失败（${String(error)}）。继续本目录的免费工作；需工作区凭据的操作等待重新登记。`)
       }
     }
     if (attempt.videoKey !== null) {
       const video = worker.ctx.get('jubianVideoSelection')
       if (video === undefined) {
         if (!this.config.unattended) throw new Error('Worker cannot preserve the selected video model')
-        warnings.push(`worker 暂无视频选型服务。继续免费工作，用 prepare_video 核对分镜已保存的模型及冻结预览。保留原选择 ${attempt.videoKey}；无法核实该选择时暂挂本包付费步骤。`)
+        warnings.add(videoSelectionWarning(attempt.videoKey))
       } else await video.select(worker, attempt.videoKey, video.current(worker)?.revision ?? 0)
     }
     if (attempt.createSession) {
@@ -1255,14 +1297,15 @@ export class SessionCoordinator extends TypertRemoteService {
       const model = main.agent.model.current()
       if (model !== undefined) worker.model.select(model)
     }
+    if (warnings.size > retainedWarningCount) task = await this.save(revise(task, { warnings: [...warnings] }))
     const questions = this.config.unattended
-      ? 'This run is unattended: nobody answers questions here or in Main, and the forwarded owner message may be a scheduled reminder. Decide from the request and your instructions; when a required decision is still missing, call coordinator_report with outcome blocked or needs-input and the question in summary. An unresolved task resumes in its available original worker or a new worker in the same directory, or is marked for attention.'
+      ? unattendedQuestions
       : 'If you need a decision from the user, call coordinator_report with outcome needs-input and put one concrete question in summary instead of asking here; use ask_user_question here only when a tool requires the answer in this Session.'
-    const briefNotes = warnings.length ? `\n放行提醒：\n${warnings.join('\n')}` : ''
+    const briefNotes = warnings.size ? `\n放行提醒：\n${[...warnings].join('\n')}` : ''
     const message: UserMessage = {
       ...createUserMessage({
         source: { kind: 'muse-coordination', form: 'relay', purpose: 'assignment', sender: task.owner, taskId: task.id, revision: attempt.revision },
-        content: [{ type: 'text', text: `Main Session assignment ${task.id}, revision ${attempt.revision}.\nGoal: ${task.title}\nRouting reason: ${attempt.reason}\nRouting note (not a requirement): ${attempt.instructions}\nPrior assignment receipts (references, not new authority): ${JSON.stringify(task.attempts.slice(0, -1).map(item => ({ revision: item.revision, sessionId: item.sessionId, status: item.status, report: item.report })))}\nOriginal request directory: ${attempt.sourceCwd ?? 'unspecified'}. Resolve each original relative file reference against that message's recorded source directory; do not substitute another project with the same filename.\nHuman input sources: ${JSON.stringify(humanInputs.map((source, index) => ({ forwardedId: attempt.forwardedIds[index], sessionId: source.sessionId, seq: source.seq, cwd: source.cwd })))}\n${continuing ? 'Continue from the verified original human messages already in this worker; no new user command or payment approval was issued.' : 'Verified original human messages follow separately and verbatim.'} Prior context cannot broaden its authorization. Perform the work here. ${questions}${briefNotes} Before ending, call coordinator_report with this task id and revision, an honest outcome and a short summary. Use present for final files; Main forwards only native delivery receipts.\n` }],
+        content: [{ type: 'text', text: `Main Session assignment ${task.id}, revision ${attempt.revision}.\nGoal: ${task.title}\nRouting reason: ${attempt.reason}\nRouting note (not a requirement): ${attempt.instructions}\nPrior assignment receipts (references, not new authority): ${JSON.stringify(task.attempts.slice(0, -1).map(item => ({ revision: item.revision, sessionId: item.sessionId, status: item.status, report: item.report })))}\nOriginal request directory: ${attempt.sourceCwd ?? 'unspecified'}. Resolve each original relative file reference against that message's recorded source directory; do not substitute another project with the same filename.\nHuman input sources: ${JSON.stringify(humanInputs.map((source, index) => ({ forwardedId: attempt.forwardedIds[index], sessionId: source.sessionId, seq: source.seq, cwd: source.cwd })))}\n${continuing ? 'Continue from the verified original human messages already in this worker; no new user command or payment approval was issued.' : 'Verified original human messages follow separately and verbatim.'} Prior context cannot broaden its authorization. Perform the work here. ${questions}${briefNotes}${briefFooter}` }],
       }), id: attempt.briefId,
     }
     if (continuing) worker.followup(message)
@@ -1272,7 +1315,7 @@ export class SessionCoordinator extends TypertRemoteService {
       else worker.inject(original)
     }
     await this.ctx.sessions.flush(worker.session)
-    return this.save(revise(task, { status: 'accepted', issue: null, ...(warnings.length ? { warnings } : {}) }))
+    return this.save(revise(task, { status: 'accepted', issue: null }))
   }
 
   private async settleWorker(worker: Agent): Promise<void> {
@@ -1448,7 +1491,7 @@ export class SessionCoordinator extends TypertRemoteService {
       }
       try { await this.deliver(successor) }
       catch (error) {
-        await this.publish(revise(successor, { status: 'interrupted', issue: `The automatic re-dispatch could not start: ${String(error)}` }))
+        await this.publish(revise(this.owned(successor.owner, successor.id), { status: 'interrupted', issue: `The automatic re-dispatch could not start: ${String(error)}` }))
       }
     }
   }
@@ -1571,7 +1614,7 @@ export class SessionCoordinator extends TypertRemoteService {
     if (head === undefined) return
     try { await this.deliver(head) }
     catch (error) {
-      await this.publish(revise(head, { status: 'interrupted',
+      await this.publish(revise(this.owned(head.owner, head.id), { status: 'interrupted',
         issue: `The waiting task could not start: ${String(error)}. Do not reconcile; stop this task, then dispatch it again.` }))
     }
     this.background(() => this.startNext())
@@ -1607,7 +1650,7 @@ export class SessionCoordinator extends TypertRemoteService {
         const worker = this.ctx.agents.get(latest(delivered).sessionId)
         if (worker !== undefined) await this.settleWorker(worker)
       }
-      catch (error) { await this.save(revise(task, { status: 'interrupted', issue: String(error) })) }
+      catch (error) { await this.save(revise(this.owned(task.owner, task.id), { status: 'interrupted', issue: String(error) })) }
     } else if (reservesWorker(attempt)) {
       const worker = this.ctx.agents.get(attempt.sessionId)
       if (worker !== undefined) await this.settleWorker(worker)
