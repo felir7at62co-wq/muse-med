@@ -1,7 +1,7 @@
 /** Durable ordinary-Session routing, receipts, cancellation, and recovery. */
 import { randomUUID, createHash } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
+import { mkdir, realpath } from 'node:fs/promises'
+import { isAbsolute, join, resolve } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
@@ -33,6 +33,22 @@ import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { Assignment, AssignmentStatus, CoordinationTask, CoordinationTaskId, CoordinationReport, DispatchRequest, ReconcileRequest, RoutingMode, RoutingTaskList, WorkerReport } from './types.ts'
 import { ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import type { ToolExecution, ToolGuardDenial } from '@deepseek-ai/dsh-tools'
+
+/**
+ * Compare two directories by identity rather than spelling. A worker created in a registered Workspace
+ * stores the canonical path, which on Windows can differ from the requested one (8.3 short names, case).
+ * @param left - One directory.
+ * @param right - The other directory.
+ * @returns Whether both name the same directory.
+ */
+async function sameDirectory(left: string, right: string): Promise<boolean> {
+  if (left === right) return true
+  // realpath returns the on-disk spelling (long names, actual case); a missing folder compares as resolved.
+  const canonical = async (path: string): Promise<string> => {
+    try { return await realpath(path) } catch { return resolve(path) }
+  }
+  return await canonical(left) === await canonical(right)
+}
 
 const reconciliationInputSchema = zod.object({
   humanId: zod.string().nullable(),
@@ -621,17 +637,21 @@ export class SessionCoordinator extends TypertRemoteService {
       if (previous !== undefined && reservesWorker(latest(previous))) throw new Error('Stop or settle the current assignment before revising it')
       const id = previous?.id ?? brandString<CoordinationTaskId>(`task-${randomUUID()}`)
       const folder = this.taskFolder(id)
-      if (folder !== undefined && request.cwd !== undefined && request.cwd !== folder) {
+      if (folder !== undefined && request.cwd !== undefined && !await sameDirectory(request.cwd, folder)) {
         throw new ToolArgsError(['Each task works in its own folder; omit cwd'])
       }
       const target = request.sessionId ?? SessionId(`session-${randomUUID()}`)
       const createSession = request.sessionId === undefined
       const targetHeader = createSession ? undefined : await this.requireReusable(target, main.id, 'Target is busy; create a fresh Session instead')
-      if (folder !== undefined && targetHeader !== undefined && targetHeader.cwd !== folder) {
+      if (folder !== undefined && targetHeader !== undefined
+        && (targetHeader.cwd === undefined || !await sameDirectory(targetHeader.cwd, folder))) {
         throw new ToolArgsError(['Each task works in its own folder; reuse only a worker of this task, or omit session_id'])
       }
       const cwd = targetHeader?.cwd ?? folder ?? request.cwd ?? main.session.header.cwd
-      if (targetHeader !== undefined && request.cwd !== undefined && request.cwd !== targetHeader.cwd) throw new Error('Existing worker directory cannot be changed by dispatch')
+      if (targetHeader !== undefined && request.cwd !== undefined
+        && (targetHeader.cwd === undefined || !await sameDirectory(request.cwd, targetHeader.cwd))) {
+        throw new Error('Existing worker directory cannot be changed by dispatch')
+      }
       if (cwd === undefined) throw new Error('A worker requires an explicit working directory')
       if ([...this.table.entries()].some(([, task]) => latest(task).sessionId === target && reservesWorker(latest(task)))) {
         throw new Error('Worker already has an unsettled task; create a fresh Session')

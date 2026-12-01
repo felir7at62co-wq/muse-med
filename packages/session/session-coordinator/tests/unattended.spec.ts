@@ -1,5 +1,5 @@
 /** Unattended routing through the native loop: automatic re-dispatch, attention marks, schedule input and task folders. */
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -414,7 +414,8 @@ describe('task folders', () => {
     expect(latest(a).cwd).toBe(join(taskRoot, a.id))
     expect(latest(b).cwd).toBe(join(taskRoot, b.id))
     expect((await stat(latest(a).cwd)).isDirectory()).toBe(true)
-    expect(test.ctx.agents.get(latest(a).sessionId)?.session.header.cwd).toBe(latest(a).cwd)
+    // The worker joins the Workspace registered for its folder, which stores the canonical spelling.
+    expect(test.ctx.agents.get(latest(a).sessionId)?.session.header.cwd).toBe(await realpath(latest(a).cwd))
     await expect(test.service.dispatch(test.main, { ...request, key: 'drama-3', cwd: taskRoot })).rejects.toThrow('own folder; omit cwd')
     await waitTask(test, item => item.id === a.id && latest(item).status === 'needs-report')
     await expect(test.service.dispatch(test.main, { ...request, key: 'drama-4', sessionId: latest(a).sessionId }))
