@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, realpath, rename, symlink, truncate, unlink } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath, rename, symlink, truncate, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fileSha256 } from '../src/cache.ts'
@@ -712,6 +712,36 @@ describe('stageEpisodeDelivery', () => {
     const f = await reviewedFixture(true, true)
     const { contentReviewVerifier: _verifier, ...input } = f.input
     await expect(stageEpisodeDelivery(input, f.draft)).rejects.toThrow('真实观察和试听')
+    await expectNoDelivery(f)
+  })
+
+  it('stages a timestamped ASR discrepancy, then releases the exact same bytes after evidence is corrected', async () => {
+    const f = await reviewedFixture(true, true)
+    const words = join(f.project, 'transcript/raw/reviewed-v1.json')
+    const original = await readFile(words, 'utf8')
+    const report = join(f.project, '_probe/delivery-config/episode-reviews/26', f.sha256 + '.json')
+    const input = { ...f.input, settings: { ...f.input.settings, unattendedReview: true } }
+    await writeFile(words, original.replace('现在做饭', '现在做饭啦'))
+    const staged = await stageEpisodeDelivery(input, f.draft)
+    expect(staged.warnings).toContainEqual(expect.stringContaining('1.000–2.000 秒「啦」'))
+    expect(JSON.parse(await readFile(report, 'utf8'))).toMatchObject({ status: 'needs_review', sha256: f.sha256 })
+    await writeFile(words, original)
+    expect((await stageEpisodeDelivery(input, f.draft)).delivery_package?.reused).toBe(true)
+    expect(JSON.parse(await readFile(report, 'utf8'))).toMatchObject({ status: 'verified', pending: [] })
+  })
+
+  it('repairs and rechecks only an early cue, preserves the master and excludes the affected version from delivery', async () => {
+    const f = await reviewedFixture(true, true)
+    const words = join(f.project, 'transcript/raw/reviewed-v1.json')
+    await writeFile(words, JSON.stringify([{ start: 1.575, end: 2.575, words: [{ start: 1.575, end: 2.575, text: '现在做饭' }] }]))
+    const before = await readFile(f.input.subtitleSrt, 'utf8')
+    const input = { ...f.input, settings: { ...f.input.settings, unattendedReview: true } }
+    await expect(stageEpisodeDelivery(input, f.draft)).rejects.toThrow('已自动局修并复验字幕候选')
+    const report = JSON.parse(await readFile(join(f.project, '_probe/delivery-config/episode-reviews/26', f.sha256 + '.json'), 'utf8')) as { status: string; repair_subtitle: string }
+    expect(report.status).toBe('repair_required')
+    expect(await readFile(report.repair_subtitle, 'utf8')).toContain('00:00:01,575 --> 00:00:02,575')
+    expect(await readFile(f.input.subtitleSrt, 'utf8')).toBe(before)
+    expect(await fileSha256(f.input.output)).toBe(f.sha256)
     await expectNoDelivery(f)
   })
 

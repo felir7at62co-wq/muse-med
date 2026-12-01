@@ -64,8 +64,7 @@ export interface ContentReviewReceipt {
 }
 
 /**
- * Unattended runs may defer at most this many picture findings per episode. More means the episode needs repair,
- * not a longer list for the person who reviews the finished drama.
+ * More than this many open picture findings raises a prominent review warning on the candidate.
  */
 export const UNATTENDED_PICTURE_PENDING_LIMIT = 3
 
@@ -269,8 +268,8 @@ export async function verifyEpisodeContentReview(input: {
     }
   }
   if (picturePending.size > UNATTENDED_PICTURE_PENDING_LIMIT) {
-    fail(`无人值守：本集画面类待核 ${picturePending.size} 项，超过上限 ${UNATTENDED_PICTURE_PENDING_LIMIT} 项。`
-      + `请先局部修复或返工受影响的包并复审，再归档。待核清单：${[...picturePending].join('；')}`)
+    pending.push(`无人值守：本集画面类待核 ${picturePending.size} 项，超过上限 ${UNATTENDED_PICTURE_PENDING_LIMIT} 项。`
+      + '已列为集中复核，影响正式交付，其他集可继续。')
   }
   if (unattended && !listened) pending.unshift(LISTENING_PENDING)
   for (const file of files) if (await fileSha256(file.path) !== file.sha256) fail('核验期间内容证据已变化。')
