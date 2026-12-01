@@ -507,6 +507,74 @@ describe('final working-context admission', () => {
     expect(lastReason(agent)).toEqual({ kind: 'completed' })
   })
 
+  const retained498K = (extra: BasicCompactionConfig) => harness({ adaptiveBudget: true,
+    thresholdRatio: 0.45, headroomTokens: 16_384, retainTokens: 65_536, maxTokens: 16_384,
+    modelPolicies: [{ provider: 'mock', model: 'limited', workingTokenLimit: 475_000 }], ...extra,
+  }, { seed: historySeed(true, undefined, undefined, 498_000), contextWindow: 1_000_000, maxTokens: 393_216 })
+
+  // Each step above the target runs one step-pressure summary and one working-budget recovery. A recovery
+  // clears the pressure path's failed-selection suppression, so without a regrowth margin both repeat on
+  // every step. With the margin, recovery runs once; the pressure path retries once and then stays suppressed.
+  it.each([
+    { margin: undefined, summaries: 6, recoveries: 3 },
+    { margin: 1, summaries: 6, recoveries: 3 },
+    { margin: 32_768, summaries: 3, recoveries: 1 },
+  ])('repeats a missed recovery on later steps of one turn only past the regrowth margin $margin', async ({ margin, summaries, recoveries }) => {
+    const { ctx, agent, adapter } = await retained498K(margin === undefined ? {} : { recoveryRegrowthTokens: margin })
+    ctx.effect(() => ctx.tools.register(defineContentToolFixture({
+      name: 'work', description: 'Perform the prepared work.', parameters: {},
+      async execute() { return [{ type: 'text', text: 'SMALL_TOOL_RESULT' }] },
+    })))
+    adapter.summaryMode = 'error'
+    const warn = vi.spyOn(ctx.logger, 'warn')
+    adapter.replies = ['tool', 'tool', 'text']
+    await send(agent, '继续下一段内容。')
+    expect(adapter.requests).toHaveLength(3)
+    expect(adapter.summaries).toHaveLength(summaries)
+    expect(warn.mock.calls.filter(([message]) => String(message).startsWith('compaction recovery'))).toHaveLength(recoveries)
+    expect(lastReason(agent)).toEqual({ kind: 'completed' })
+  })
+
+  it('stops at the continuation ceiling and names the largest context entries', async () => {
+    const { agent, adapter } = await retained498K({ continueCeilingTokens: 450_000, capacityReportEntries: 2 })
+    adapter.summaryMode = 'error'
+    await send(agent, '继续下一段内容。')
+    expect(adapter.requests).toHaveLength(0)
+    const reason = lastReason(agent)
+    expect(reason).toMatchObject({ kind: 'error', error: { code: 'WORKING_CONTEXT_LIMIT' } })
+    const message = JSON.stringify(reason)
+    expect(message).toContain('the continuation limit is 450000')
+    expect(message).toMatch(/Largest context entries: seq \d+ ~\d+ tokens.*, seq \d+ ~\d+ tokens/)
+  })
+
+  it('marks a protected new input that alone keeps the request above the continuation ceiling', async () => {
+    const { agent, adapter } = await harness({ thresholdRatio: 0.45, continueCeilingTokens: 400_000, capacityReportEntries: 1,
+      modelPolicies: [{ provider: 'mock', model: 'limited', workingTokenLimit: 300_000 }],
+    }, { seed: [], contextWindow: 1_000_000 })
+    await send(agent, `OVERSIZED_NEW_INPUT; ${'X'.repeat(1_900_000)}`)
+    expect(adapter.requests).toHaveLength(0)
+    const reason = lastReason(agent)
+    expect(reason).toMatchObject({ kind: 'error', error: { code: 'WORKING_CONTEXT_LIMIT' } })
+    expect(JSON.stringify(reason)).toMatch(/Largest context entries: seq \d+ ~\d+ tokens \(protected\)\./)
+  })
+
+  it('names no entries when the capacity report is disabled', async () => {
+    const { agent, adapter } = await retained498K({ continueCeilingTokens: 450_000, capacityReportEntries: 0 })
+    adapter.summaryMode = 'error'
+    await send(agent, '继续下一段内容。')
+    const message = JSON.stringify(lastReason(agent))
+    expect(message).toContain('the continuation limit is 450000')
+    expect(message).not.toContain('Largest context entries')
+  })
+
+  it('continues retained context below a continuation ceiling under the safe budget', async () => {
+    const { agent, adapter } = await retained498K({ continueCeilingTokens: 550_000 })
+    adapter.summaryMode = 'error'
+    await send(agent, '继续下一段内容。')
+    expect(adapter.requests).toHaveLength(1)
+    expect(lastReason(agent)).toEqual({ kind: 'completed' })
+  })
+
   it('retries a transient summary failure before retaining the 498K context', async () => {
     const { agent, adapter } = await harness({ adaptiveBudget: true,
       thresholdRatio: 0.45, headroomTokens: 16_384, retainTokens: 65_536, maxTokens: 16_384,

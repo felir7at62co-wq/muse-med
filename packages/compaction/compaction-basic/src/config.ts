@@ -35,6 +35,8 @@ const POLICY_CONFIG_KEYS = [
   'maxTokens',
   'compactionRetries',
   'maxOverflowRetries',
+  'continueCeilingTokens',
+  'recoveryRegrowthTokens',
 ] as const
 
 /** Complete public top-level configuration key set. */
@@ -42,6 +44,7 @@ const BASIC_COMPACT_CONFIG_KEYS: ReadonlySet<string> = new Set([
   ...POLICY_CONFIG_KEYS,
   'modelPolicies',
   'auto',
+  'capacityReportEntries',
 ])
 
 /** Complete exact-target override key set. */
@@ -73,6 +76,9 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
   if (config.auto !== undefined && typeof config.auto !== 'boolean') {
     throw new Error('BasicCompactionConfig: auto must be a boolean')
   }
+  if (config.capacityReportEntries !== undefined) {
+    assertNonNegativeInteger('BasicCompactionConfig.capacityReportEntries', config.capacityReportEntries)
+  }
 
   const headroomTokens = config.headroomTokens ?? 65_536
   const maxTokens = config.maxTokens ?? headroomTokens
@@ -101,6 +107,8 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
     adaptiveBudget: config.adaptiveBudget ?? false,
     thresholdRatio,
     ...(config.workingTokenLimit === undefined ? {} : { workingTokenLimit: config.workingTokenLimit }),
+    ...(config.continueCeilingTokens === undefined ? {} : { continueCeilingTokens: config.continueCeilingTokens }),
+    ...(config.recoveryRegrowthTokens === undefined ? {} : { recoveryRegrowthTokens: config.recoveryRegrowthTokens }),
     headroomTokens,
     ...retention,
     summarizationProvider: config.summarizationProvider ?? '',
@@ -110,6 +118,7 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
     maxOverflowRetries: config.maxOverflowRetries ?? 1,
     modelPolicies,
     auto: config.auto ?? true,
+    capacityReportEntries: config.capacityReportEntries ?? 3,
   })
 }
 
@@ -130,11 +139,15 @@ export function resolveTargetPolicy(
     ? { retainRatio: config.retainRatio }
     : { retainTokens: config.retainTokens }
   const workingTokenLimit = override?.workingTokenLimit ?? config.workingTokenLimit
+  const continueCeilingTokens = override?.continueCeilingTokens ?? config.continueCeilingTokens
+  const recoveryRegrowthTokens = override?.recoveryRegrowthTokens ?? config.recoveryRegrowthTokens
   return deepFreeze({
     target: { provider: target.provider, model: target.model },
     adaptiveBudget: override?.adaptiveBudget ?? config.adaptiveBudget,
     thresholdRatio: override?.thresholdRatio ?? config.thresholdRatio,
     ...(workingTokenLimit === undefined ? {} : { workingTokenLimit }),
+    ...(continueCeilingTokens === undefined ? {} : { continueCeilingTokens }),
+    ...(recoveryRegrowthTokens === undefined ? {} : { recoveryRegrowthTokens }),
     headroomTokens: override?.headroomTokens ?? config.headroomTokens,
     ...resolveRetention(override ?? {}, inheritedRetention),
     summarizationProvider: override?.summarizationProvider ?? config.summarizationProvider,
@@ -310,6 +323,12 @@ function validatePolicy(
   const maxOverflowRetries = config.maxOverflowRetries
   if (thresholdRatio !== undefined) assertRatio(`${name}.thresholdRatio`, thresholdRatio)
   if (workingTokenLimit !== undefined) assertPositiveInteger(`${name}.workingTokenLimit`, workingTokenLimit)
+  if (config.continueCeilingTokens !== undefined) {
+    assertPositiveInteger(`${name}.continueCeilingTokens`, config.continueCeilingTokens)
+  }
+  if (config.recoveryRegrowthTokens !== undefined) {
+    assertNonNegativeInteger(`${name}.recoveryRegrowthTokens`, config.recoveryRegrowthTokens)
+  }
   if (headroomTokens !== undefined) assertNonNegativeInteger(`${name}.headroomTokens`, headroomTokens)
   if (retainRatio !== undefined) assertRatio(`${name}.retainRatio`, retainRatio)
   if (retainTokens !== undefined) assertNonNegativeInteger(`${name}.retainTokens`, retainTokens)

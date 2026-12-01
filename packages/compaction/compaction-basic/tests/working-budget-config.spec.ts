@@ -85,6 +85,31 @@ describe('estimated working budget configuration', () => {
   })
 })
 
+describe('retained-context continuation configuration', () => {
+  it('inherits the continuation ceiling and regrowth margin and lets an exact target override them', () => {
+    const config = resolveConfig({
+      continueCeilingTokens: 240_000, recoveryRegrowthTokens: 32_768,
+      modelPolicies: [{ ...target, continueCeilingTokens: 300_000, recoveryRegrowthTokens: 0 }],
+    })
+    expect(config.capacityReportEntries).toBe(3)
+    expect(resolveTargetPolicy(config, target)).toMatchObject({ continueCeilingTokens: 300_000, recoveryRegrowthTokens: 0 })
+    expect(resolveTargetPolicy(config, { ...target, model: 'other' }))
+      .toMatchObject({ continueCeilingTokens: 240_000, recoveryRegrowthTokens: 32_768 })
+    expect(resolveTargetPolicy(resolveConfig({}), target)).not.toHaveProperty('continueCeilingTokens')
+    expect(resolveTargetPolicy(resolveConfig({}), target)).not.toHaveProperty('recoveryRegrowthTokens')
+  })
+
+  it.each([
+    [{ continueCeilingTokens: 0 }, /continueCeilingTokens/],
+    [{ continueCeilingTokens: 1.5 }, /continueCeilingTokens/],
+    [{ recoveryRegrowthTokens: -1 }, /recoveryRegrowthTokens/],
+    [{ capacityReportEntries: 2.5 }, /capacityReportEntries/],
+    [{ modelPolicies: [{ ...target, continueCeilingTokens: -5 }] }, /continueCeilingTokens/],
+  ] as [BasicCompactionConfig, RegExp][])('rejects an invalid continuation setting %#', (config, message) => {
+    expect(() => resolveConfig(config)).toThrow(message)
+  })
+})
+
 describe('adaptive common desktop policy', () => {
   const config = resolveConfig({
     adaptiveBudget: true, workingTokenLimit: 475_000, thresholdRatio: 0.45,

@@ -330,6 +330,7 @@ describe('compact configuration and defaults', () => {
       maxOverflowRetries: 1,
       modelPolicies: [],
       auto: true,
+      capacityReportEntries: 3,
     })
     expect(Object.isFrozen(resolved)).toBe(true)
   })

@@ -178,6 +178,8 @@
       config:
         adaptiveBudget: true
         workingTokenLimit: 200000
+        continueCeilingTokens: 240000
+        recoveryRegrowthTokens: 32768
         thresholdRatio: 0.45
         headroomTokens: 16384
         retainTokens: 65536

@@ -1010,7 +1010,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-compaction-basic`
 
 - `inject`: `llm` · `tokenMeter` · `sessions`
-- `source`: [`packages/compaction/compaction-basic/src/types.ts:58`](../packages/compaction/compaction-basic/src/types.ts)
+- `source`: [`packages/compaction/compaction-basic/src/types.ts:73`](../packages/compaction/compaction-basic/src/types.ts)
 
 ```ts config-catalog
 /** Basic compaction configuration with an optional exact-target policy table. */
@@ -1019,6 +1019,8 @@ export interface BasicCompactionConfig extends CompactionPolicyConfig {
   modelPolicies?: ModelCompactPolicyConfig[]
   /** Enable automatic pressure, working-budget checks and overflow recovery. Defaults to `true`. */
   auto?: boolean
+  /** Number of largest context entries a working-budget capacity error names. Non-negative integer; defaults to `3`. */
+  capacityReportEntries?: number
 }
 
 /** Policy fields shared by the default policy and exact model overrides. */
@@ -1033,6 +1035,21 @@ export interface CompactionPolicyConfig {
    * budget without changing model capacity.
    */
   workingTokenLimit?: number
+  /**
+   * Optional positive hard ceiling for continuing with retained context after a
+   * working-budget recovery misses `workingTokenLimit`. The continuation bound is
+   * the lower of this ceiling and the calibrated safe input budget; at or above
+   * it the request stops with a capacity error. Set it below a provider's real
+   * request rejection line when the declared context window is larger.
+   */
+  continueCeilingTokens?: number
+  /**
+   * Optional non-negative token margin. After a working-budget recovery misses its
+   * target in a turn, later requests of the same turn continue without another
+   * recovery until the working context grows by this margin past that attempt.
+   * Unset repeats recovery on every request above the target.
+   */
+  recoveryRegrowthTokens?: number
   /** Additional pressure headroom beyond the routed output reservation. Non-negative integer; defaults to `65536`. */
   headroomTokens?: number
   /**
