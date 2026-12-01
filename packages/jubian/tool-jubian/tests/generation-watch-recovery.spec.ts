@@ -412,14 +412,14 @@ it('reconciles an already claimed task and records the original provider failure
     budget: { status: 'not_rechecked', reason: '', project_accounting: null,
       this_submission: { reservation: { status: 'unavailable' }, provider_billing: 'not_observed' } },
     idempotency_key: key, preview_path: f.packs[0]!.previewPath })
-  vi.mocked(observeWatchTask).mockResolvedValue({ status: 'failed', detail: 'Original provider task failed' })
+  vi.mocked(observeWatchTask).mockResolvedValue({ status: 'failed', detail: 'Original provider task failed', reason: 'content_refused' })
   await f.store.create(f.run)
   const runtime = f.runtime()
   runtime.start()
   await vi.waitFor(async () => { expect((await f.store.load(id))?.notice?.deliveredAt).toBeDefined() })
   await runtime.close()
   expect((await f.store.load(id))?.packs[0]).toMatchObject({ taskId: 42,
-    outcome: { status: 'failed', detail: 'Original provider task failed' } })
+    outcome: { status: 'failed', detail: 'Original provider task failed', reason: 'content_refused' } })
   expect(f.fetch).not.toHaveBeenCalled()
 })
 
