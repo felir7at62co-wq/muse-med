@@ -74,10 +74,13 @@ export function install(rt) {
     // still reviewing is not the user's yet; one this window cannot answer is another's.
     for (const approval of rt.approvalsView?.() ?? []) {
       if (approval.answerable === false || approval.review?.status === 'reviewing') continue
-      const code = clip(approval.detail?.code)
-      const note = clip(approval.detail?.text)
+      // Muse: a money card's reason says what it costs and why it is asked (spend.js); that is its line here.
+      const money = approval.money === true
+      const code = clip(money ? approval.reason : approval.detail?.code)
+      const note = money ? '' : clip(approval.detail?.text)
       add('approval', approval.id, approval.at, approval, {
         tool: String(approval.tool ?? ''),
+        ...(money ? { money: true } : {}),
         ...(code ? { text: code } : {}),
         ...(note ? { note } : {}),
         ...(approval.taskId !== undefined ? { taskId: approval.taskId } : {}),

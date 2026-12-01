@@ -74,24 +74,49 @@ test('an approval waits in the inbox until it is answered; a DSH Agent one is no
   assert.equal(rt.inboxView().items.some(item => item.kind === 'approval'), false)
 })
 
-test('a money approval stays on DSH\'s card and waits in the inbox, pointing to the Bot\'s chat, until that card answers', async (t) => {
-  const { ctx, rt } = openHost(t)
+test('a money approval in a Bot\'s own chat races DSH\'s card, and only the owner\'s own Muse answers it', async (t) => {
+  const { ctx, rt, call } = openHost(t)
   await rt.load()
-  // The inbox source registers once every module has installed.
-  await new Promise(resolve => setTimeout(resolve, 5))
   const chain = ctx.listeners.get('approval/request')
   const request = (req, last, i = 0) => (i < chain.length ? chain[i](req, () => request(req, last, i + 1)) : last())
-  let answer
-  const outcome = request({ agent: { id: 'writer', session: { id: 'writer' } }, toolName: 'image_generate', reason: 'Spends ¥2.40', callId: 'call-9', money: true, signal: new AbortController().signal }, () => new Promise((resolve) => { answer = resolve }))
-  await new Promise(resolve => setImmediate(resolve))
+  const ask = (sessionId, card) => request(
+    { agent: { id: sessionId, session: { id: sessionId } }, toolName: 'image_generate', reason: 'Spends ¥2.40', callId: 'call-9', money: true, signal: new AbortController().signal },
+    () => new Promise((resolve) => { card.answer = resolve }),
+  )
+  const settled = () => new Promise(resolve => setImmediate(resolve))
+
+  const dsh = {}
+  const outcome = ask('writer', dsh)
+  await settled()
+  const [card] = rt.approvalsView()
+  assert.deepEqual([card.money, card.botId, card.sessionId, card.reason, card.answerable], [true, 'writer', 'writer', 'Spends ¥2.40', true])
   const item = rt.inboxView().items.find(entry => entry.kind === 'approval')
-  assert.ok(item, 'the money approval is listed')
-  assert.deepEqual([item.id, item.group, item.botId, item.sessionId, item.text], ['approval:money:call-9', 'decide', 'writer', 'writer', 'Spends ¥2.40'])
-  // DS Bot does not answer it itself: only DSH's card does.
-  assert.equal(rt.approvalsView().length, 0)
-  answer('allowed-once')
+  assert.deepEqual([item.id, item.group, item.money, item.text], [`approval:${card.id}`, 'decide', true, 'Spends ¥2.40'])
+  // A chat app, a paired device or a Remote method cannot answer it.
+  assert.throws(() => rt.answerApproval(card.id, 'allow'), { code: 'bot/refused' })
+  assert.equal((await rt.channelCall('approval-answer', { id: card.id, choice: 'allow' })).error?.code, 'bot/refused')
+  assert.equal(rt.approvalsView().length, 1)
+  // The api/bot route, which serves the owner's own Muse page and the Muse app, can.
+  assert.equal((await call('approval-answer', { id: card.id, choice: 'allow' })).ok, true)
   assert.equal(await outcome, 'allowed-once')
+  assert.equal(rt.approvalsView().length, 0)
   assert.equal(rt.inboxView().items.some(entry => entry.kind === 'approval'), false)
+
+  // DSH's own card, answered first, settles it too.
+  const again = {}
+  const second = ask('writer', again)
+  await settled()
+  again.answer('rejected')
+  assert.equal(await second, 'rejected')
+  assert.equal(rt.approvalsView().length, 0)
+
+  // In a group, whose chat others answer from, it stays on DSH's card alone.
+  const group = {}
+  const third = ask('desk-writer', group)
+  await settled()
+  assert.equal(rt.approvalsView().length, 0)
+  group.answer('rejected')
+  assert.equal(await third, 'rejected')
 })
 
 test('a learning proposal is a suggestion, and a source can add its own items', async (t) => {

@@ -148,7 +148,8 @@ export function remoteState(state, { browser = false } = {}) {
     let changed = false
     const approvals = []
     for (const entry of next.work.approvals) {
-      if (browser && entry?.botId === undefined) {
+      // Muse: a money card is answered only in the owner's own Muse (approvals.js), never from a paired device.
+      if ((browser && entry?.botId === undefined) || entry?.money === true) {
         changed = true
         continue
       }

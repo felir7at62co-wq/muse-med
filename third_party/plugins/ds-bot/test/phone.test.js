@@ -10,6 +10,7 @@ import { RelayTransport, RpcClient, SecureTransport, deviceIdFor, generateKeyPai
 const relay = await import('../../link/server/server.ts').catch(() => null)
 const NO_RELAY = relay === null && 'upstream relay server sources are not vendored'
 import { fakeContext } from './fake-ctx.js'
+import { remoteState } from '../src/host/phone.js'
 import { DEFAULT_SERVER } from '../src/host/phone.js'
 
 const TEAM = {
@@ -158,4 +159,11 @@ test('a bare Server host means the link path; a dead Server shows why', { skip: 
   await desk.call('phone-set', { on: false })
   await desk.call('phone-set', { server: '' })
   assert.equal((await desk.call('state', {})).value.phone.server, DEFAULT_SERVER)
+})
+
+// Muse: a money card is answered only in the owner's own Muse (approvals.js), never from a paired phone or browser.
+test('a paired device never gets a money card', () => {
+  const state = { work: { approvals: [{ id: 'ask', botId: 'b1' }, { id: 'pay', botId: 'b1', money: true }] } }
+  assert.deepEqual(remoteState(state).work.approvals.map(entry => entry.id), ['ask'])
+  assert.deepEqual(remoteState(state, { browser: true }).work.approvals.map(entry => entry.id), ['ask'])
 })

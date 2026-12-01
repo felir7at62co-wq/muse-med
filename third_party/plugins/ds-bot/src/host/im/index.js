@@ -1576,7 +1576,9 @@ export function install(rt) {
         await sendCard(conn, cardKey, [{ chatKey: origin.chatKey, chat: origin.chat }], cardText.question(bot.name, question), buttons)
       }
       // Approvals: one card per open approval id, resent to chats whose earlier send dropped.
+      // Muse: a money card is answered only in the owner's own Muse (approvals.js), so no chat gets one.
       for (const entry of rt.approvalsView?.() ?? []) {
+        if (entry.money === true) continue
         const cardKey = `a:${entry.id}`
         const bot = rt.botOf(entry.botId)
         const origin = originOf(entry.roomId !== undefined ? (rt.roomOf(entry.roomId)?.sessionId ?? entry.roomId) : chatOfBot(entry.botId))
@@ -2382,6 +2384,7 @@ export function install(rt) {
 
   rt.onApproval((kind, data) => {
     if (kind === 'open') {
+      if (data.money === true) return
       void (async () => {
         const sessionId = data.roomId !== undefined ? (rt.roomOf(data.roomId)?.sessionId ?? data.roomId) : chatOfBot(data.botId)
         const origin = originOf(sessionId)
