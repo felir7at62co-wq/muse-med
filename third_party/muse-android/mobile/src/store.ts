@@ -1,4 +1,6 @@
 import * as SecureStore from './storage'
+import { isGatewayComputer } from './muse/devices.ts'
+import { hasSession, MUSE_ORIGIN } from './muse/session.ts'
 import { deviceIdFor, generateKeyPair, randomToken, type DeviceIdentity, type PairingOffer } from '../../link/src/index.ts'
 
 export interface PhoneIdentity extends DeviceIdentity {
@@ -57,7 +59,7 @@ const COMPUTERS = 'dsbot.computers'
 const PREFS = 'dsbot.prefs'
 
 // The older single-computer key migrates into the list on first read.
-export async function listComputers(): Promise<ComputerList> {
+async function readComputerList(): Promise<ComputerList> {
   const saved = await read(COMPUTERS) as ComputerList | undefined
   if (saved !== undefined && Array.isArray(saved.computers)) return saved
   const single = await readLegacy()
@@ -67,6 +69,28 @@ export async function listComputers(): Promise<ComputerList> {
   await SecureStore.setItemAsync(COMPUTERS, JSON.stringify(list), LOCAL)
   await SecureStore.deleteItemAsync(COMPUTER, LOCAL)
   return list
+}
+
+function retainComputers(list: ComputerList, computers: StoredComputer[]): ComputerList {
+  const activeId = computers.some(item => item.hostDeviceId === list.activeId) ? list.activeId : computers[0]?.hostDeviceId ?? null
+  return { activeId, computers }
+}
+
+/** Returns paired computers and the gateway computers this signed-in build can restore. */
+export async function listComputers(): Promise<ComputerList> {
+  const list = await readComputerList()
+  if (!list.computers.some(isGatewayComputer)) return list
+  const signedIn = await hasSession()
+  return retainComputers(list, list.computers.filter(item => !isGatewayComputer(item) || (signedIn && item.server === MUSE_ORIGIN)))
+}
+
+/** New gateway sign-ins start with their own computer selection. Relay pairings survive. */
+export async function forgetGatewayComputers(): Promise<void> {
+  const list = await readComputerList()
+  const computers = list.computers.filter(item => !isGatewayComputer(item))
+  if (computers.length !== list.computers.length) {
+    await SecureStore.setItemAsync(COMPUTERS, JSON.stringify(retainComputers(list, computers)), LOCAL)
+  }
 }
 
 export async function addComputer(offer: PairingOffer): Promise<SavedComputer> {

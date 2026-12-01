@@ -18,7 +18,7 @@ const realFetch = globalThis.fetch
 before(async () => {
   hooks = registerHooks({
     resolve(specifier, context, nextResolve) {
-      if (specifier === '../storage') return { url: 'mock:muse-storage', shortCircuit: true }
+      if (specifier === '../storage' || specifier === './storage') return { url: 'mock:muse-storage', shortCircuit: true }
       return nextResolve(specifier, context)
     },
     load(url, context, nextLoad) {
@@ -222,6 +222,29 @@ test('the computer list puts online computers first and maps them for the team l
   assert.equal(devices.isGatewayComputer(saved), true)
   answers.push(json({}, 401))
   await assert.rejects(devices.listMuseComputers(), { code: 'signed-out' })
+})
+
+test('restoring gateway computers follows the signed-in account and current build', async () => {
+  const store = await import('../store.ts')
+  const computer = (id: string) => ({ id, name: id, online: true, lastSeenAt: null })
+  const oldAccount = computer('old-account')
+  const current = computer('current')
+  const other = computer('also-mine')
+  const relay = { hostDeviceId: 'paired', server: 'wss://relay.test', hostKey: 'paired-key', name: 'paired', addedAt: 1 }
+  const formerBuild = { ...devices.savedComputerOf(computer('former-build')), server: 'https://old-build.test', addedAt: 1 }
+  const previous = { ...devices.savedComputerOf(oldAccount), addedAt: 1 }
+  storage.set('dsbot.computers', JSON.stringify({ activeId: oldAccount.id, computers: [previous, formerBuild, relay] }))
+  assert.deepEqual((await store.listComputers()).computers.map(item => item.hostDeviceId), ['paired'])
+  await session.saveSession(null)
+  assert.deepEqual((await store.listComputers()).computers.map(item => item.hostDeviceId), ['old-account', 'paired'])
+  const attempt = { id: 'a1', secret: 's1', code: 'C', expiresAt: Date.now() + 60_000, pollIntervalMs: 2000, authorizeUrl: '' }
+  answers.push(json({ state: 'signed-in' }))
+  assert.equal(await login.checkSignIn(attempt), 'signed-in')
+  assert.deepEqual((await store.listComputers()).computers.map(item => item.hostDeviceId), ['paired'])
+  await store.rememberComputer(devices.savedComputerOf(current))
+  await store.rememberComputer(devices.savedComputerOf(other))
+  assert.deepEqual((await store.listComputers()).computers.map(item => item.hostDeviceId), ['paired', 'current', 'also-mine'])
+  assert.equal((await store.loadComputer())?.hostDeviceId, other.id)
 })
 
 // A stand-in for React Native's XMLHttpRequest: the test plays the computer.

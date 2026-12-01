@@ -3,6 +3,7 @@
 // attempt, opens its authorize page in the phone's browser (Feishu, which can hand over to the
 // Feishu app), shows the attempt's code, and checks the attempt until the person has
 // confirmed that code on the gateway's page. The gateway then answers with its session.
+import { forgetGatewayComputers } from '../store.ts'
 import { MUSE_ORIGIN, museFetch, saveSession } from './session.ts'
 
 /** A pending sign-in. `secret` stays on the phone; `code` is what the person compares. */
@@ -76,6 +77,7 @@ export async function checkSignIn(attempt: SignInAttempt): Promise<SignInState> 
   if (response.status === 410 || body?.state === 'expired') return 'expired'
   if (body?.state === 'cancelled') return 'cancelled'
   if (response.ok && body?.state === 'signed-in') {
+    await forgetGatewayComputers()
     await saveSession(response.headers.get('set-cookie'))
     return 'signed-in'
   }
