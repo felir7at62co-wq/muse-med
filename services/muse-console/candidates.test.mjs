@@ -52,11 +52,17 @@ test('a base reworked in the last 30 days leaves the C line',()=>{
 });
 
 test('Douyin daily growth is two readings apart when the station read again, or the curve once it exists',()=>{
- const previous=new Map([['A:w',{data:{douyin:{views:50_000_000,checkedAt:'2026-11-29T00:00:00Z'}}}],['B:b',{data:{readers:400}}]]);
- const build=(check,curve=null)=>buildCandidates({now,library:[],previous,spend:null,douyin:curve,books:[book('b','书',500)],hits:[hit('w','剧',{douyin:{state:'pass',topicName:'剧',viewCount:62_000_000,checkedAt:check}})]}).rows;
+ const old={views:50_000_000,checkedAt:'2026-11-29T00:00:00Z'};
+ const previous=new Map([['A:w',{data:{douyin:{...old,hashtagId:'101'}}}],['B:b',{data:{readers:400}}]]);
+ const build=(check,curve=null,hashtagId='101')=>buildCandidates({now,library:[],previous,spend:null,douyin:curve,books:[book('b','书',500)],hits:[hit('w','剧',{douyin:{state:'pass',hashtagId,topicName:'剧',viewCount:62_000_000,checkedAt:check}})]}).rows;
  assert.equal(build('2026-11-30T00:00:00Z')[0].data.douyin.delta,12_000_000);
  assert.equal(build('2026-11-29T00:00:00Z')[0].data.douyin.delta,null,'the same reading twice says nothing about a day');
- assert.deepEqual(build('x',new Map([['w',{views:70_000_000,delta:3_000_000,date:'2026-11-30'}]]))[0].data.douyin,{state:'pass',topic:'剧',views:70_000_000,delta:3_000_000,checkedAt:'x',curve:true,rising:false});
+ assert.equal(build('2026-11-30T00:00:00Z',null,'901')[0].data.douyin.delta,null,'different topics do not share growth');
+ assert.equal(build('2026-11-30T00:00:00Z',new Map())[0].data.douyin.delta,null,'a daily gap stays empty');
+ assert.deepEqual(build('x',new Map([['w',{hashtagId:'101',views:70_000_000,delta:3_000_000,date:'2026-11-30'}]]))[0].data.douyin,{state:'pass',hashtagId:'101',topic:'剧',views:70_000_000,delta:3_000_000,checkedAt:'x',curve:true,rising:false});
+ assert.equal(build('x',new Map([['w',{hashtagId:'901',views:70_000_000,delta:3_000_000,date:'2026-11-30'}]]))[0].data.douyin.topic,null);
+ previous.set('A:w',{data:{douyin:old}});
+ assert.equal(build('2026-11-30T00:00:00Z')[0].data.douyin.delta,null,'older lists without a topic id have no comparable reading');
  assert.equal(build('x').find(row=>row.line==='B').data.readersDelta,100);
 });
 

@@ -101,7 +101,7 @@ export function audienceOf(segments,{title,tags,category=null,platform,observedA
 
 /**
  * Build one day's candidate lists from what the sources answered. Pure: the same inputs give the same rows.
- * @param {{hits:object[]|null,books:object[]|null,library:object[],spend:Map<string,{fen:number,through:string|null}>|null,douyin:Map<string,{views:number|null,delta:number|null,date:string}>|null,previous:Map<string,object>,now:number,segments?:object|null}} input
+ * @param {{hits:object[]|null,books:object[]|null,library:object[],spend:Map<string,{fen:number,through:string|null}>|null,douyin:Map<string,{hashtagId:string,views:number|null,delta:number|null,date:string}>|null,previous:Map<string,object>,now:number,segments?:object|null}} input
  *   `hits` the 爆款选片 board's items (null when the station did not answer), `books` Fanqie board rows `{position,work}`,
  *   `library` script rows with their origin, `spend` a drama's total spend by `dramaKey` of its title (`spendMap`), `douyin` the daily curve's
  *   latest point by work id, `previous` the last list's rows by key (for 抖音日增 before the curve exists), `segments` the
@@ -123,13 +123,16 @@ export function buildCandidates({hits,books,library,spend,douyin,previous=new Ma
   if(!work?.id||!work.title)continue;
   const check=evaluation?.douyin??null,key='A:'+work.id,before=previous.get(key)?.data?.douyin;
   const curve=douyin?.get(work.id)??null;
-  // Without the curve, a day's growth is two readings apart only when the station read the topic again in between.
-  const delta=curve?num(curve.delta):before&&check?.checkedAt&&before.checkedAt&&before.checkedAt!==check.checkedAt&&num(check.viewCount)!==null&&num(before.views)!==null?check.viewCount-before.views:null;
+  const hashtagId=curve?.hashtagId??check?.hashtagId??null;
+  const comparable=!douyin&&before&&!before.curve&&check?.hashtagId&&before.hashtagId===check.hashtagId
+   &&check.checkedAt&&before.checkedAt&&before.checkedAt!==check.checkedAt&&num(check.viewCount)!==null&&num(before.views)!==null;
+  const delta=curve?num(curve.delta):comparable?check.viewCount-before.views:null;
   const ip=evaluation?.ip?.level??'none';
   dramas.push({line:'A',key,title:work.title,data:{workId:work.id,url:work.sourceUrl??null,board:work.board??null,tags:(work.tags??[]).slice(0,8),episodes:num(work.episodeCount),
    collection:num(evaluation?.collection?.value),completion:evaluation?.completion??null,sink:num(evaluation?.sink?.score),directions:(evaluation?.sink?.directions??[]).slice(0,4),
    qualified:!!evaluation?.qualified,unmet:(evaluation?.unmet??[]).slice(0,6),fanqieIp:ip,
-   douyin:check||curve?{state:check?.state??'pass',topic:check?.topicName??null,views:curve?num(curve.views):num(check?.viewCount),delta,checkedAt:check?.checkedAt??null,curve:!!curve,rising:!!curve?.rising}:null,
+   douyin:check||curve?{state:check?.state??'pass',hashtagId,topic:hashtagId===(check?.hashtagId??null)?check?.topicName??null:null,
+    views:curve?num(curve.views):num(check?.viewCount),delta,checkedAt:check?.checkedAt??null,curve:!!curve,rising:!!curve?.rising}:null,
    spend:spendOf(work.title),job:item.job?.state??null,base:base(work.id,work.title),
    ...audienceOf(segments,{title:work.title,tags:work.tags??[],platform:'红果',observedAt:work.observedAt??null,base:base(work.id,work.title)}),
    spend_split:null,spend_split_note:'消耗数据里没有',...formFields(work.tags??[]),marks:marksOf(evaluation?.marks)}});
@@ -326,7 +329,7 @@ export async function collectCandidates({state,records,data,douyin=null,now,segm
  // The station's own daily curve when it has one (视频线 第 7 项); a reader passed in otherwise.
  const daily=station?.douyinLatest?await quiet('candidates_douyin_failed',async()=>{
   const answer=await station.douyinLatest(viewer);
-  return answer&&new Map(answer.items.map(item=>[item.workId,{views:item.viewCount,delta:item.gain,date:item.day,rising:!!item.rising}]));
+  return answer&&new Map(answer.items.map(item=>[item.workId,{hashtagId:item.hashtagId,views:item.viewCount,delta:item.gain,date:item.day,rising:!!item.rising}]));
  }):null;
  const curve=daily??(douyin?await quiet('candidates_douyin_failed',douyin):null);
  const last=state.prepare('SELECT day FROM candidate_days WHERE day<? ORDER BY day DESC LIMIT 1').get(day)?.day;

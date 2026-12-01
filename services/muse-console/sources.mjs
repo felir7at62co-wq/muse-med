@@ -267,7 +267,7 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
    * 抖音逐日: every drama's newest daily reading of its Douyin topic, with the day's gain and whether it is rising
    * (station `GET /api/douyin-topic/latest`, read once a Beijing day by the station).
    * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
-   * @returns {Promise<{status:object,items:{workId:string,day:string,viewCount:number|null,gain:number|null,rising:boolean}[]}|null>} The readings, or null when the station has no daily reader (503) yet.
+   * @returns {Promise<{status:object,items:{workId:string,hashtagId:string,day:string,viewCount:number|null,gain:number|null,rising:boolean}[]}|null>} The readings, or null when the station has no daily reader (503) yet.
    */
   async douyinLatest(viewer){
    try{const body=await read(viewer,'/api/douyin-topic/latest');if(!record(body)||!Array.isArray(body.items))throw new SourceError('bad_response',200);return body;}

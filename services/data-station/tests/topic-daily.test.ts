@@ -120,6 +120,51 @@ describe('daily Douyin topic readings', () => {
     } finally { logs.mockRestore(); }
   });
 
+  it('resumes an unfinished day once and skips dramas already read', async () => {
+    let sleeping!: () => void;
+    const slept = new Promise<void>(resolve => { sleeping = resolve; });
+    const interrupted = daily({ sleep: async (_ms, signal) => new Promise<void>((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      sleeping();
+    }) });
+    await interrupted.initialize();
+    const running = interrupted.due();
+    const stopped = expect(running).rejects.toThrow('Douyin topic daily reading stopped');
+    await slept;
+    await interrupted.dispose();
+    await stopped;
+    expect(reads).toEqual(['102']);
+    expect((await interrupted.status()).finishedAt).toBeNull();
+
+    const resumed = daily();
+    expect(await Promise.all([resumed.due(), resumed.due()])).toEqual([true, false]);
+    expect(reads).toEqual(['102', '103', '101']);
+    expect(await resumed.status()).toMatchObject({ watched: 3, read: 2, finishedAt: expect.any(String) });
+    expect(await resumed.due()).toBe(false);
+  });
+
+  it('uses the current topic for the curve and growth after a topic correction', async () => {
+    const job = daily(); await job.initialize();
+    await job.due();
+    topics.set('hongguo:1', check('901'));
+    expect(await job.curve('hongguo:1', 30)).toMatchObject({ hashtagId: '901', points: [] });
+    expect((await job.latest()).find(item => item.workId === 'hongguo:1')).toBeUndefined();
+
+    clock = start + DAY;
+    views.set('901', 90_000);
+    await job.due();
+    expect(await job.curve('hongguo:1', 30)).toMatchObject({ hashtagId: '901', points: [{ day: '2026-12-02', gain: null }] });
+    expect((await job.latest()).find(item => item.workId === 'hongguo:1')).toMatchObject({ hashtagId: '901', gain: null, rising: false });
+
+    clock = start + 2 * DAY;
+    views.set('901', 90_020);
+    await job.due();
+    expect(await job.curve('hongguo:1', 1)).toMatchObject({ points: [{ day: '2026-12-03', gain: 20 }] });
+    expect((await job.latest()).find(item => item.workId === 'hongguo:1')).toMatchObject({ gain: 20, rising: false });
+    expect((await database.query('SELECT hashtag_id FROM douyin_topic_daily WHERE work_id=$1 ORDER BY day', ['hongguo:1'])).rows)
+      .toEqual([{ hashtag_id: '101' }, { hashtag_id: '901' }, { hashtag_id: '901' }]);
+  });
+
   it('serves the curve and the newest readings to members and desktop Muse', async () => {
     const job = daily(); await job.initialize();
     const logs = vi.spyOn(console, 'log').mockImplementation(() => {});
