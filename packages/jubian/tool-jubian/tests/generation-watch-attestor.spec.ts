@@ -107,7 +107,7 @@ it('withholds the model recorded by a persisted subagent Session', async () => {
   expect(verifyHost).not.toHaveBeenCalled()
 })
 
-it.each(['malformed arguments', 'mismatched binding model'] as const)(
+it.each(['malformed arguments', 'mismatched binding model', 'wrong relative project', 'missing relative binding'] as const)(
   'keeps persisted submission evidence untrusted for %s', async (fault) => {
     const { Context } = await import('@deepseek-ai/cordis')
     const persistencePlugin = await import('@deepseek-ai/dsh-session-persistence-jsonl')
@@ -116,7 +116,8 @@ it.each(['malformed arguments', 'mismatched binding model'] as const)(
     try {
       await mkdir(join(root, 'video_tasks'))
       await writeFile(join(root, 'project_config.json'), '{"jubian_script_id":1}')
-      const previewPath = join(root, 'video_tasks', 'preview.json')
+      const relativePath = join('video_tasks', 'storyboard-1-abcdef.storyboard-native.prepared.json')
+      const previewPath = join(root, relativePath)
       await writeFile(previewPath, '{}')
       const key = 'b'.repeat(64), runId = 'a'.repeat(64)
       const ledger = new JubianLedger({ root: join(root, 'ledger') })
@@ -130,7 +131,10 @@ it.each(['malformed arguments', 'mismatched binding model'] as const)(
         const owner = { key, runId, sessionId, previewPath }
         const args = { method: 'submit_video', idempotency_key: key, preview_path: previewPath }
         const malformed = negative && fault === 'malformed arguments'
-        const argumentsText = malformed ? '{"method":' : JSON.stringify(args)
+        const relative = fault === 'wrong relative project' || fault === 'missing relative binding'
+        const rejected = malformed || (negative && relative)
+        const argumentsText = malformed ? '{"method":' : JSON.stringify(relative ? { ...args, preview_path: relativePath,
+          ...negative && fault === 'wrong relative project' ? { project_dir: join(root, 'other') } : {} } : args)
         const binding = generationSessionBindingSchema.parse({ version: 1, authorityId: randomUUID(),
           workspaceId: 'recorded-workspace', workspaceCreatedAt: '2026-11-13T00:00:00.000Z',
           workspacePath: root, membershipEpoch: randomUUID(), sessionId, workingDirectory: root,
@@ -146,7 +150,7 @@ it.each(['malformed arguments', 'mismatched binding model'] as const)(
         session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({ callId,
           content: [{ type: 'text', text: malformed ? 'Invalid JSON arguments' : 'Recorded submission' }], isError: malformed }),
         ...(malformed ? {} : { meta: { [TOOL_BODY_META_KEY]: { generationWatchId: runId, submission: args,
-          binding: { ...binding, model: { provider: binding.model.provider, model: binding.model.model } } } } }) },
+          ...negative && fault === 'missing relative binding' ? {} : { binding } } } }) },
         { surfaceOp: 'append' })
         session.append('step/end', { turn: 1, step: 1 })
         session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
@@ -158,11 +162,11 @@ it.each(['malformed arguments', 'mismatched binding model'] as const)(
           const call = events.find(event => event.type === 'tool/call')
           expect(call?.type === 'tool/call' && call.data.arguments).toBe(argumentsText)
           expect(recordedSubmissionModel(events, reader.inheritedEventCount, owner))
-            .toEqual(malformed ? undefined : { provider: 'fixture', model: 'fixture' })
+            .toEqual(rejected ? undefined : { provider: 'fixture', model: 'fixture' })
           expect(recordedSubmissionBinding(events, reader.inheritedEventCount, owner)).toEqual(negative ? undefined : binding)
         } finally { await reader.close() }
         const attest = createGenerationWatchOwnerAttestor(ctx.sessionPersistence, ledger, async () => true)
-        expect(await attest(owner, root)).toBe(!malformed)
+        expect(await attest(owner, root)).toBe(!rejected)
       }
     } finally {
       await ctx.fiber.dispose()

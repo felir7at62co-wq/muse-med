@@ -1,6 +1,6 @@
 /** Read-only proof of an original video submitter from durable Host records. */
 import { realpath } from 'node:fs/promises'
-import { isAbsolute } from 'node:path'
+import { isAbsolute, relative } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { JubianLedger } from '@deepseek-ai/dsh-jubian'
 import type { ModelSelection } from '@deepseek-ai/dsh-agent'
@@ -12,6 +12,7 @@ import type { GenerationWatchOwnerAttestor, GenerationWatchStore, GenerationWatc
 import { recordedVideoPreview, recoveryProject } from './video-recovery-project.ts'
 import { generationSessionBindingSchema } from './generation-binding.ts'
 import type { GenerationSessionBinding } from './generation-binding.ts'
+import { projectPreviewPath } from './video-submit-paths.ts'
 
 /** Read-only persistence methods required by the Host attestor. */
 export interface GenerationWatchSessionReader {
@@ -36,50 +37,63 @@ export interface GenerationWatchSessionReader {
 /** Host proof that the current native runtime and exact workspace own this Session. */
 export type GenerationWatchHostVerifier = (id: SessionId, header: SessionHeader, projectDir: string, workDir: string) => Promise<boolean>
 
-const fields = z.object({ method: z.string(), preview_path: z.string().optional(), idempotency_key: z.string().optional(),
+const fields = z.object({ method: z.string(), project_dir: z.string().optional(),
+  preview_path: z.string().optional(), idempotency_key: z.string().optional(),
   video_previews: z.array(z.object({ preview_path: z.string(), idempotency_key: z.string() })).optional() })
 const nested = z.object({ type: z.enum(['tool/ptc-dispatch-start', 'tool/ptc-dispatch']),
   data: z.object({ subCallId: z.string(), name: z.string(), arguments: z.unknown(),
     isError: z.boolean().optional(), meta: z.unknown().optional() }) })
 
-function matches(value: unknown, owner: GenerationWatchVerifiedOwner): boolean {
+function matches(value: unknown, owner: GenerationWatchVerifiedOwner, workspace?: string): boolean {
   const parsed = fields.safeParse(value)
   if (!parsed.success) return false
   const args = parsed.data
+  const samePath = (path: string | undefined) => {
+    if (path === owner.previewPath) return true
+    const requested = path && workspace && projectPreviewPath(args.project_dir ?? workspace, path)
+    return !!requested && relative(requested, owner.previewPath) === ''
+  }
   if (args.method === 'submit_video_batch') return args.video_previews?.some(item =>
-    item.idempotency_key === owner.key && item.preview_path === owner.previewPath) === true
+    item.idempotency_key === owner.key && samePath(item.preview_path)) === true
   return (args.method === 'submit_video' || args.method === 'generate')
-    && args.idempotency_key === owner.key && args.preview_path === owner.previewPath
+    && args.idempotency_key === owner.key && samePath(args.preview_path)
 }
 
-function namesRun(meta: unknown, owner: GenerationWatchVerifiedOwner): boolean {
+function namesRun(meta: unknown, owner: GenerationWatchVerifiedOwner, request: unknown): boolean {
   const envelope = z.object({ [TOOL_BODY_META_KEY]: z.object({ generationWatchId: z.string(), submission: fields }) }).safeParse(meta)
   return envelope.success && envelope.data[TOOL_BODY_META_KEY].generationWatchId === owner.runId
     && matches(envelope.data[TOOL_BODY_META_KEY].submission, owner)
+    && matches(request, owner, bodyBinding(meta).binding?.workspacePath)
 }
 
 function submitted(events: readonly SessionEvent[], inherited: number, header: SessionHeader,
   owner: GenerationWatchVerifiedOwner): string | undefined {
   if (header.origin === 'subagent' || header.id !== owner.sessionId) return undefined
   let cwd = header.cwd
-  const direct = new Map<string, string>(), starts = new Map<string, string>(), found = new Set<string>()
+  const direct = new Map<string, { cwd: string; args: unknown }>(), starts = new Map<string, { cwd: string; args: unknown }>()
+  const found = new Set<string>()
   let recordedModel = false
   for (const event of events) {
     if (event.type === 'working-directory/change') cwd = event.data.cwd
     if (event.type === 'model/selection' || event.type === 'request/header') recordedModel = true
     if (event.seq < inherited) continue
-    if (event.type === 'tool/call' && event.data.name === 'jubian_storyboard') {
-      try { if (cwd !== undefined && matches(JSON.parse(event.data.arguments), owner)) direct.set(event.data.callId, cwd) }
+    if (event.type === 'tool/call' && event.data.name === 'jubian_storyboard' && cwd !== undefined) {
+      try { direct.set(event.data.callId, { cwd, args: JSON.parse(event.data.arguments) }) }
       catch { direct.delete(event.data.callId) }
     }
-    if (event.type === 'tool/result' && cwd !== undefined && direct.get(event.data.message.toolCallId) === cwd
-      && event.data.message.isError !== true && namesRun(event.data.meta, owner)) found.add(cwd)
+    if (event.type === 'tool/result') {
+      const call = direct.get(event.data.message.toolCallId)
+      if (call && call.cwd === cwd && event.data.message.isError !== true && namesRun(event.data.meta, owner, call.args)) found.add(cwd)
+    }
     const ptc = nested.safeParse(event)
     if (!ptc.success || ptc.data.data.name !== 'jubian_storyboard') continue
     const { data } = ptc.data
-    if (ptc.data.type === 'tool/ptc-dispatch-start' && cwd !== undefined && matches(data.arguments, owner)) starts.set(data.subCallId, cwd)
-    else if (cwd !== undefined && starts.get(data.subCallId) === cwd && matches(data.arguments, owner)
-      && data.isError === false && namesRun(data.meta, owner)) found.add(cwd)
+    if (ptc.data.type === 'tool/ptc-dispatch-start' && cwd !== undefined) starts.set(data.subCallId, { cwd, args: data.arguments })
+    else {
+      const start = starts.get(data.subCallId)
+      if (start && start.cwd === cwd && data.isError === false && namesRun(data.meta, owner, start.args)
+        && namesRun(data.meta, owner, data.arguments)) found.add(cwd)
+    }
   }
   return recordedModel && cwd !== undefined && found.size === 1 && found.has(cwd) ? cwd : undefined
 }
@@ -108,7 +122,7 @@ function recordedSubmission(events: readonly SessionEvent[], inherited: number,
     arguments: unknown
     name: string
   }
-  const direct = new Map<string, Route>(), ptc = new Map<string, DispatchStart>(), rootCalls = new Set<string>()
+  const direct = new Map<string, { route: Route; args: unknown }>(), ptc = new Map<string, DispatchStart>(), rootCalls = new Set<string>()
   const found: { route: Route; rootKey: string; rootId: string; subKey?: string; subId?: string; binding?: GenerationSessionBinding }[] = []
   const unscopedRootIds = new Set<string>(), unscopedSubIds = new Set<string>(), invalidDispatches = new Set<string>()
   const advertised = new Map<string, number>(), calls = new Map<string, number>(), results = new Map<string, number>()
@@ -153,7 +167,7 @@ function recordedSubmission(events: readonly SessionEvent[], inherited: number,
       if (!route || route.name !== event.data.name || route.arguments !== event.data.arguments) continue
       rootCalls.add(key)
       if (event.data.name === 'jubian_storyboard') {
-        try { if (matches(JSON.parse(event.data.arguments), owner)) direct.set(key, route) }
+        try { direct.set(key, { route, args: JSON.parse(event.data.arguments) }) }
         catch { direct.delete(key) }
       }
     }
@@ -164,9 +178,9 @@ function recordedSubmission(events: readonly SessionEvent[], inherited: number,
       }
       const key = scoped(event.data.turn, event.data.step, event.data.message.toolCallId)
       count(results, key)
-      const route = direct.get(key)
-      if (route && event.data.message.isError !== true && namesRun(event.data.meta, owner)) {
-        found.push({ route, rootKey: key, rootId: event.data.message.toolCallId, ...bodyBinding(event.data.meta) })
+      const call = direct.get(key)
+      if (call && event.data.message.isError !== true && namesRun(event.data.meta, owner, call.args)) {
+        found.push({ route: call.route, rootKey: key, rootId: event.data.message.toolCallId, ...bodyBinding(event.data.meta) })
       }
     }
     const nestedEvent = nestedWithRoot.safeParse(event)
@@ -191,8 +205,7 @@ function recordedSubmission(events: readonly SessionEvent[], inherited: number,
         && start.name === data.name && isDeepStrictEqual(start.arguments, data.arguments)
         && roots.get(rootKey) === start.route && rootCalls.has(rootKey)
       if (!valid) invalidDispatches.add(subKey)
-      if (valid && data.name === 'jubian_storyboard' && matches(data.arguments, owner)
-        && data.isError === false && namesRun(data.meta, owner)) {
+      if (valid && data.name === 'jubian_storyboard' && data.isError === false && namesRun(data.meta, owner, data.arguments)) {
         found.push({ route: start.route, rootKey, rootId: data.rootCallId, subKey, subId: data.subCallId, ...bodyBinding(data.meta) })
       }
     }

@@ -57,6 +57,7 @@ import type { Naming } from './naming.ts'
 import { organizeMethod } from './organize.ts'
 import { modelMethod } from './model-settings.ts'
 import { resolveVideoBatchOptions } from './native.ts'
+import { resolveVideoSubmitPaths } from './video-submit-paths.ts'
 import { JubianToken } from './token.ts'
 import { JubianVideoSelection } from './video-session.ts'
 export { JubianVideoSelection } from './video-session.ts'
@@ -79,7 +80,7 @@ import { resolveWatchConfig, watchArgs, watchJob } from './watch.ts'
 import { GenerationWatchRuntime } from './generation-watch.ts'
 import { GenerationWatchOwnershipConflict, GenerationWatchStore } from './generation-watch-store.ts'
 import { GenerationSessionBindings, GenerationWorkspaceBusy } from './generation-binding.ts'
-import type { GenerationSessionBinding } from './generation-binding.ts'
+import type { GenerationSessionBinding, GenerationWorkspaceIdentity } from './generation-binding.ts'
 import { registerGenerationWatchDelivery } from './generation-watch-delivery.ts'
 import { createNativeGenerationDelivery } from './generation-watch-native-delivery.ts'
 import { resolveVideoSourceOptions } from './video-sources.ts'
@@ -1357,16 +1358,24 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       ...VIDEO_ESTIMATE_ARGS,
     },
     output: storyboardOutput(generationBindings),
-    execute: async (args, exec) => {
-      requireArguments('jubian_storyboard', args)
+    execute: async (requested, exec) => {
+      requireArguments('jubian_storyboard', requested)
       const historyReadOnly = client.isHistoryReadOnly()
+      const agent = exec.agent
+      let previewOwner: GenerationWorkspaceIdentity | undefined
+      const args = historyReadOnly ? requested : await resolveVideoSubmitPaths(requested, async () => {
+        const authority = ctx.get('generationWorkspaceAuthority')
+        if (!authority) return undefined
+        previewOwner = agent && await authority.capture(agent.session.id, exec.signal)
+        if (!previewOwner) throw new Error('Relative video previews require a Session with an owned workspace')
+        return previewOwner.workspacePath
+      })
       if (!historyReadOnly && config.sessionVideoSelection && ['prepare_video', 'generate', 'submit_video', 'submit_video_batch'].includes(args.method)) {
         if (!exec.agent) throw new Error('Video generation requires a conversation-owned model selection')
         const service = ctx.get('jubianVideoSelection')
         if (!service) throw new Error('Video model selection unavailable')
         await service.reconcile(exec.agent, args)
       }
-      const agent = exec.agent
       const service = config.sessionVideoSelection ? ctx.get('jubianVideoSelection') : undefined
       const assertVideoModel = agent && service ? (model: Record<string, unknown>) =>{  service.assertCurrent(agent, model) } : undefined
       const selectionVideoModel = args.method === 'select_assets' && agent
@@ -1410,6 +1419,11 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         try {
           captured = await generationSessionBindings.capture(agent, exec.signal)
           if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
+          if (previewOwner && (captured.binding.authorityId !== previewOwner.authorityId
+            || captured.binding.workspaceId !== previewOwner.workspaceId
+            || captured.binding.membershipEpoch !== previewOwner.membershipEpoch)) {
+            throw new Error('Video preview workspace membership changed before submission')
+          }
           dispatchSignal = AbortSignal.any([exec.signal, captured.lease.signal])
           captured.lease.assertCurrent()
           await assertNewNativeDispatchAllowed(ledger, packs)
@@ -1439,7 +1453,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           captured.lease.assertCurrent()
           const result = { ...report, generation_watch_id: enrollment.id }
           if (enrollment.initial) {
-            generationBindings.set(args, { binding: captured.binding,
+            generationBindings.set(requested, { binding: captured.binding,
               submission: method === 'submit_video_batch'
                 ? { method: input.method, video_previews: (input.video_previews as NonNullable<MethodArgs['video_previews']>).map(item => ({
                   preview_path: item.preview_path, idempotency_key: item.idempotency_key })) }
