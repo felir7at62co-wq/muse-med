@@ -45,10 +45,17 @@ function displayGroupOf(model) {
 
 // Managed models are offered by model id: a route hidden from new selections is not
 // offered, and an id served by several visible routes is one row, on the route the Bot
-// runs on, else the default model's route, else the first listed. Rows of other
+// runs on, else the default model's route, else the first listed. A model the gateway
+// marked unavailable (muse-account lists it unselectable, its description starting
+// 「暂不可用」) and that no other route offers stays as one row marked `unavailable`, which
+// the menus draw greyed with that reason, so it is seen and not picked. Rows of other
 // providers are never merged.
+const UNAVAILABLE = /^暂不可用/u
 export function offeredModels(models, { current, defaultModel } = {}) {
-  const list = (models ?? []).filter(model => !isManagedModel(model) || model.selectable !== false)
+  const all = models ?? []
+  const offeredIds = new Set(all.filter(model => isManagedModel(model) && model.selectable !== false).map(modelIdOf))
+  const markedOut = model => model.selectable === false && UNAVAILABLE.test(model.description ?? '') && !offeredIds.has(modelIdOf(model))
+  const list = all.filter(model => !isManagedModel(model) || model.selectable !== false || markedOut(model))
   const rank = model => (model.ref === current ? 0 : model.ref === defaultModel ? 1 : 2)
   const best = new Map()
   for (const model of list) {
@@ -57,6 +64,7 @@ export function offeredModels(models, { current, defaultModel } = {}) {
     if (held === undefined || rank(model) < rank(held)) best.set(modelIdOf(model), model)
   }
   return list.filter(model => !isManagedModel(model) || best.get(modelIdOf(model)) === model)
+    .map(model => (isManagedModel(model) && model.selectable === false ? { ...model, unavailable: true } : model))
 }
 
 export function groupModels(models, preference) {
@@ -338,9 +346,12 @@ export function ModelGroupList({ groups, current, currentId, defaultModel, onPic
           h(Caret), h('span', { className: 'bt-menu-label' }, name)),
       open ? list.map(model => h('button', {
         key: model.ref, type: 'button', role: 'menuitemradio', 'aria-checked': model.ref === current, title: titleOf(model),
+        // An unavailable model is not picked anew; the Bot already on it keeps its row.
+        disabled: model.unavailable === true && model.ref !== current, 'data-unavailable': model.unavailable ? '' : undefined,
         onClick: () => onPick(model.ref),
       },
       h('span', { className: 'bt-menu-label' }, nameOf(model)),
+      model.unavailable && model.description ? h('span', { className: 'bt-menu-hint bt-model-why' }, model.description) : null,
       model.ref === defaultModel ? h('span', { className: 'bt-menu-hint' }, t('Default')) : null,
       h('span', { className: 'bt-model-tick', 'aria-hidden': true }, model.ref === current ? h(CheckIcon) : null))) : null)
   })
@@ -646,7 +657,7 @@ export function ModelChoiceDock({ sessionId, useRoster, actions }) {
         ...groupModels(usable, { defaultModel: roster.defaultModel }).map(([name, list]) => h('div', { key: groupIdOf(list), className: 'bt-model-choice-group', role: 'group', 'aria-label': name },
           h('div', { className: 'bt-model-choice-provider', 'aria-hidden': true }, name),
           h('div', { className: 'bt-model-choice-chips' }, list.map(model => h('button', {
-            key: model.ref, type: 'button', className: 'bt-model-chip', disabled: busy !== '', 'aria-busy': busy === model.ref || undefined,
+            key: model.ref, type: 'button', className: 'bt-model-chip', disabled: busy !== '' || model.unavailable === true, 'aria-busy': busy === model.ref || undefined,
             'aria-label': `${model.name} · ${name}`,
             title: model.ref === roster.defaultModel ? `${titleOf(model)} · ${t('Harness default')}` : titleOf(model),
             onClick: () => pick(model.ref),
@@ -735,6 +746,8 @@ function SignInHost({ entry, actions }) {
 }
 
 export const MODEL_CSS = `
+[role=menuitemradio][data-unavailable]:disabled{opacity:.5;cursor:default}
+.bt-model-why{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bt-model-trigger{display:inline-flex;align-items:center;gap:8px;max-width:100%;min-width:0;height:auto;min-height:32px;padding:4px 8px 4px 10px;border:0;border-radius:8px;background:var(--bt-hover);color:var(--bt-ink);font:inherit;text-align:left;cursor:pointer;transition:background-color .12s ease}
 .bt-model-trigger:hover,.bt-model-trigger[aria-expanded=true]{background:var(--bt-active)}
 .bt-model-trigger:focus-visible{outline:2px solid var(--bt-accent);outline-offset:1px}

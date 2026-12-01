@@ -26895,8 +26895,12 @@ function displayGroupOf(model) {
   const provider = providerOf(model);
   return { id: provider, name: model.providerName ?? provider, managed: false };
 }
+var UNAVAILABLE = /^暂不可用/u;
 function offeredModels(models, { current: current2, defaultModel } = {}) {
-  const list = (models ?? []).filter((model) => !isManagedModel(model) || model.selectable !== false);
+  const all = models ?? [];
+  const offeredIds = new Set(all.filter((model) => isManagedModel(model) && model.selectable !== false).map(modelIdOf));
+  const markedOut = (model) => model.selectable === false && UNAVAILABLE.test(model.description ?? "") && !offeredIds.has(modelIdOf(model));
+  const list = all.filter((model) => !isManagedModel(model) || model.selectable !== false || markedOut(model));
   const rank = (model) => model.ref === current2 ? 0 : model.ref === defaultModel ? 1 : 2;
   const best = /* @__PURE__ */ new Map();
   for (const model of list) {
@@ -26904,7 +26908,7 @@ function offeredModels(models, { current: current2, defaultModel } = {}) {
     const held = best.get(modelIdOf(model));
     if (held === void 0 || rank(model) < rank(held)) best.set(modelIdOf(model), model);
   }
-  return list.filter((model) => !isManagedModel(model) || best.get(modelIdOf(model)) === model);
+  return list.filter((model) => !isManagedModel(model) || best.get(modelIdOf(model)) === model).map((model) => isManagedModel(model) && model.selectable === false ? { ...model, unavailable: true } : model);
 }
 function groupModels(models, preference) {
   const groups = /* @__PURE__ */ new Map();
@@ -27194,9 +27198,13 @@ function ModelGroupList({ groups, current: current2, currentId, defaultModel, on
           role: "menuitemradio",
           "aria-checked": model.ref === current2,
           title: titleOf(model),
+          // An unavailable model is not picked anew; the Bot already on it keeps its row.
+          disabled: model.unavailable === true && model.ref !== current2,
+          "data-unavailable": model.unavailable ? "" : void 0,
           onClick: () => onPick(model.ref)
         },
         (0, import_react20.createElement)("span", { className: "bt-menu-label" }, nameOf(model)),
+        model.unavailable && model.description ? (0, import_react20.createElement)("span", { className: "bt-menu-hint bt-model-why" }, model.description) : null,
         model.ref === defaultModel ? (0, import_react20.createElement)("span", { className: "bt-menu-hint" }, t("Default")) : null,
         (0, import_react20.createElement)("span", { className: "bt-model-tick", "aria-hidden": true }, model.ref === current2 ? (0, import_react20.createElement)(CheckIcon) : null)
       )) : null
@@ -27541,7 +27549,7 @@ function ModelChoiceDock({ sessionId, useRoster, actions }) {
         key: model.ref,
         type: "button",
         className: "bt-model-chip",
-        disabled: busy !== "",
+        disabled: busy !== "" || model.unavailable === true,
         "aria-busy": busy === model.ref || void 0,
         "aria-label": `${model.name} · ${name}`,
         title: model.ref === roster.defaultModel ? `${titleOf(model)} · ${t("Harness default")}` : titleOf(model),
@@ -27640,6 +27648,8 @@ function SignInHost({ entry, actions }) {
   });
 }
 var MODEL_CSS = `
+[role=menuitemradio][data-unavailable]:disabled{opacity:.5;cursor:default}
+.bt-model-why{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bt-model-trigger{display:inline-flex;align-items:center;gap:8px;max-width:100%;min-width:0;height:auto;min-height:32px;padding:4px 8px 4px 10px;border:0;border-radius:8px;background:var(--bt-hover);color:var(--bt-ink);font:inherit;text-align:left;cursor:pointer;transition:background-color .12s ease}
 .bt-model-trigger:hover,.bt-model-trigger[aria-expanded=true]{background:var(--bt-active)}
 .bt-model-trigger:focus-visible{outline:2px solid var(--bt-accent);outline-offset:1px}

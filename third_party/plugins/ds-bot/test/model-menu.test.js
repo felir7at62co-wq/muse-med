@@ -313,6 +313,29 @@ const headingOf = (tree, label) => inside(tree, node => node.props?.role === 'me
 const modelNames = tree => Array.from(inside(tree, node => node.props?.role === 'menuitemradio'), node => node.children[0].children[0])
 const modelRows = tree => Array.from(inside(tree, node => node.props?.role === 'menuitemradio'))
 
+// The gateway marks a model unavailable (its company balance ran out, or its supplier has no channel): muse-account
+// lists it unselectable with the reason, and the picker shows it greyed with that reason instead of hiding it.
+test('a model the gateway marked unavailable is shown greyed with its reason, and cannot be picked anew', () => {
+  const row = (route, id, extra = {}) => ({ ref: `muse-cloud-${route}/${id}`, provider: `muse-cloud-${route}`, id, name: id, ...extra })
+  const out = row('jubian-pro', 'deepseek-v4-pro', { selectable: false, description: '暂不可用：公司在剧变的额度用完了' })
+  const hidden = row('yunying', 'gpt-6-sol', { selectable: false, description: '写作' })
+  const flash = row('ark', 'deepseek-v4.1-flash-261017')
+  // The same id still offered by another route: that route is the row, and the marked one is not shown.
+  const offeredElsewhere = row('ark', 'deepseek-v4-pro')
+  const refsOf = groups => Array.from(groups, ([name, list]) => [name, Array.from(list, model => [model.ref, model.unavailable === true])])
+  assert.deepEqual(refsOf(groupModels([flash, out, hidden])), [['DeepSeek', [[flash.ref, false], [out.ref, true]]]])
+  assert.deepEqual(refsOf(groupModels([flash, out, offeredElsewhere])), [['DeepSeek', [[flash.ref, false], [offeredElsewhere.ref, false]]]])
+  const rowsFor = current => modelRows(ModelRows({ roster: { models: [flash, out] }, current, onPick: () => {} }))
+  const marked = rowsFor(flash.ref)[1]
+  assert.equal(marked.props.disabled, true)
+  assert.match(JSON.stringify(marked.children), /暂不可用：公司在剧变的额度用完了/)
+  assert.equal(rowsFor(flash.ref)[0].props.disabled, false)
+  // The Bot already on it keeps an enabled, checked row.
+  const kept = rowsFor(out.ref)[1]
+  assert.equal(kept.props.disabled, false)
+  assert.equal(kept.props['aria-checked'], true)
+})
+
 test('only the provider of the current model is open when the menu opens', () => {
   const tree = menuRows('relay/k3')
   assert.deepEqual(['DeepSeek', 'Ollama', 'Relay'].map(label => headingOf(tree, label).props['aria-expanded']), [false, false, true])
