@@ -64,12 +64,13 @@ export function parseMoneyTree(value){
 
 /**
  * Money rules.
- * @param {object} options `{store, pricing, prices?, mode, tree?, organization?, accounts, notify?, link?, deptLevel?, now?}`: `mode` and `tree` are
+ * @param {object} options `{store, pricing, prices?, mode, tree?, organization?, accounts, notify?, link?, deptLevel?, openingBefore?, now?}`: `mode` and `tree` are
  * getters (see `watchedJson`); `organization` has `getSnapshot()` (the gateway's Feishu sync); `accounts` has `get(id)`, `list()` and `ownerId`;
- * `notify({accounts, text})` delivers a reminder; `link(account)` is the page a reminder points to.
+ * `notify({accounts, text})` delivers a reminder; `link(account)` is the page a reminder points to; `openingBefore` (ms) gives an account created
+ * before it the opening grant on its first paid call if the batch (`opening`) has not reached it yet.
  * @returns {object} Call hooks (`chatBegin`, `chatAttempt`, `chatFinish`, `genHold`, `genSettle`, `check`, `asrSettle`, `searchCharge`), reads (`me`, `canSee`, `scope`), `transfer`, `opening`, `mode`.
  */
-export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',deptLevel=1,now=Date.now}){
+export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',deptLevel=1,openingBefore=NaN,now=Date.now}){
  const mode=()=>CREDIT_MODES.includes(modeOf())?modeOf():'off';
  const tree=()=>{const value=treeOf();return value&&now()-value.generatedAt<=3600000?value:undefined;};
  const account=id=>accounts.get(id);
@@ -151,6 +152,21 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   }
   return false;
  }
+ /** Give one account its opening grant (booked through its department when known); false when it does not qualify or already had it. */
+ function openOne(item,before){
+  if(!item||item.disabled||!(Date.parse(item.createdAt)<before))return false;
+  const micros=OPENING_YUAN*MICROS_PER_YUAN,dept=deptOf(item.id),to='p:'+item.id;
+  const legs=dept?[{from:'company',to:'d:'+dept,micros},{from:'d:'+dept,to,micros}]:[{from:'company',to,micros}];
+  try{return !store.transfer({requestKey:'opening:'+item.id,legs,actor:'system',via:'opening',reason:'开户一次性额度'}).repeated;}
+  catch(error){if(error?.code==='request_conflict')return false;throw error;}
+ }
+ const openingChecked=new Set();
+ /** Before a refusal could be for "unallocated", make sure a qualifying account has had its opening grant. */
+ function ensureOpened(id){
+  if(!Number.isFinite(openingBefore)||openingChecked.has(id))return;
+  openingChecked.add(id);
+  if((store.wallet('p:'+id)?.received??0)===0)openOne(account(id),openingBefore);
+ }
  function chatEstimate(model,bytes,maxTokens){
   const input=Math.ceil(Math.max(0,bytes)/3),output=Number.isSafeInteger(maxTokens)&&maxTokens>0?maxTokens:8192;
   const price=pricing?.tokenYuan(model,{input,cached:0,output});
@@ -167,6 +183,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    */
   chatBegin({account:id,requestId,model,bytes,maxTokens,labels={}}){
    const current=mode();if(current==='off')return null;
+   ensureOpened(id);
    const result=store.hold({key:chatKey(requestId),account:id,kind:'chat',micros:chatEstimate(model,bytes,maxTokens),need:'positive',enforce:current==='enforce',
     labels:{...labels,...placeLabels(id),model_requested:model}});
    return result.ok?null:refusal(id,result);
@@ -204,6 +221,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    */
   genHold({account:id,requestId,kind,model,quoteFen,labels={}}){
    const current=mode();if(current==='off')return null;
+   ensureOpened(id);
    const micros=Number.isSafeInteger(quoteFen)&&quoteFen>0?quoteFen*FEN:0;
    const result=store.hold({key:'gen:'+id+':'+requestId,account:id,kind,micros,need:micros?'full':'positive',enforce:current==='enforce',labels:{...labels,...placeLabels(id),model_requested:model}});
    return result.ok?null:refusal(id,result,micros);
@@ -228,6 +246,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   /** Refuse a new paid call (transcription, search) when nothing is left. @param {string} id Account. @returns {object|null} Refusal or null. */
   check(id){
    if(mode()!=='enforce')return null;
+   ensureOpened(id);
    const wallet=store.wallet('p:'+id),result={available:wallet?.available??0,refusal:!wallet||wallet.received===0?'unallocated':wallet.available<=0?'used_up':undefined};
    return result.refusal?refusal(id,result):null;
   },
@@ -291,14 +310,8 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    * @returns {{granted:number,skipped:number}} New grants and accounts already granted or not qualifying.
    */
   opening({before}){
-   let granted=0,skipped=0;const micros=OPENING_YUAN*MICROS_PER_YUAN;
-   for(const item of accounts.list()){
-    if(item.disabled||!(Date.parse(item.createdAt)<before)){skipped++;continue;}
-    const dept=deptOf(item.id),to='p:'+item.id;
-    const legs=dept?[{from:'company',to:'d:'+dept,micros},{from:'d:'+dept,to,micros}]:[{from:'company',to,micros}];
-    try{if(store.transfer({requestKey:'opening:'+item.id,legs,actor:'system',via:'opening',reason:'开户一次性额度'}).repeated)skipped++;else granted++;}
-    catch(error){if(error?.code==='request_conflict')skipped++;else throw error;}
-   }
+   let granted=0,skipped=0;
+   for(const item of accounts.list()){if(openOne(item,before))granted++;else skipped++;}
    return {granted,skipped};
   },
  };

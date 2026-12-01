@@ -4,6 +4,7 @@ import {dirname,join} from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {openGenStore,codePointPrefix,GEN_STATES,GEN_KINDS} from './gen-store.mjs';
 import {createGenPricing} from './gen-pricing.mjs';
+import {creditLabels} from './credit-labels.mjs';
 import {createJubianGen,JubianGenError,outcomeUnknown} from './jubian-gen.mjs';
 
 /** Logical image model: requests without a model walk the configured channel chain. */
@@ -179,10 +180,10 @@ function sniffImage(bytes){
 }
 
 /** Create the relay over opened parts. Parts that are missing turn their routes into 503 `gen_not_configured`.
- * @param {object} options `{store, jubian?, tos?, mediakit?, pricing, stopList?, viewers?, models?, thumbs?, now?, random?, limits?}`.
+ * @param {object} options `{store, jubian?, tos?, mediakit?, pricing, stopList?, credit?, viewers?, models?, thumbs?, now?, random?, limits?}`; `credit` (credit.mjs) holds each job's quote before the job exists and settles it when the job ends.
  * @returns {object} `handle(req, res, {path, session, currentSession})`, `start()`, `stopAdmission()`, `close()`, `status()`.
  */
-export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewers,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={}}){
+export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={}}){
  const limits={imageTotal:8,imagePerAccount:3,submitTotal:8,submitPerAccount:3,pollsInFlight:20,pollMs:10000,pollJitterMs:2000,queueTotal:400,queuePerAccount:40,pollTracked:5000,
   rateEntries:20000,scanLimit:2000,storageAttempts:3,storageRetryMs:2000,tickMs:1000,videoDeadlineMs:3*3600000,mediakitDeadlineMs:8*3600000,closeWaitMs:5000,catalogTtlMs:3600000,...overrides};
  const imageQueue=[],submitQueue=[],activeImage=new Map(),activeSubmit=new Map(),pending=new Map(),polls=new Map(),inflight=new Set(),rates=new Map(),health=new Map();
@@ -373,6 +374,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
  const scrub=params=>{const {prompt,...rest}=params;void prompt;return JSON.stringify(rest);};
  function finish(row,params,fields){
   const ok=store.update(row.id,{...fields,params_json:scrub(params),finished_at:now()},['running','queued']);
+  if(ok&&credit)try{credit.genSettle(row,fields);}catch(error){console.error(`[muse-credit] job ${row.id} charge was not settled: ${String(error?.code??error?.message??'error').slice(0,80)}`);}
   if(ok&&fields.status!=='done')console.error(`[muse-gen] job ${row.id} ${row.kind} ${fields.status} ${fields.error_kind??''}`.trim());
   return ok;
  }
@@ -618,6 +620,9 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
   const stop=await stopList?.check(session.id);if(stop)throw new HttpError(402,'quota_exhausted',stop.reason,{...Number.isSafeInteger(stop.limitFen)?{limit_fen:stop.limitFen,left_fen:Math.max(0,stop.limitFen-stop.usedFen)}:{},...quotaLabels(stop)});
   admit(kind,session.id);
   if(currentSession&&currentSession()?.token!==session.token)throw new HttpError(401,'account_session_expired','登录已失效，请重新登录');
+  // The quote is held in the money ledger with no await before the job row exists; the same request_id holds once.
+  const refused=credit?.genHold({account:session.id,requestId:job.requestId,kind,model:job.model,quoteFen:job.quote.fen,labels:{...creditLabels(req.headers),...job.project?{project:String(job.project).slice(0,40)}:{}}});
+  if(refused)throw new HttpError(402,'quota_exhausted',refused.reason,{left_fen:refused.left_fen,quota_kind:refused.quota_kind,...refused.need_fen===undefined?{}:{need_fen:refused.need_fen},...refused.lead_name?{lead_name:refused.lead_name}:{}});
   const id='gj_'+hex(),time=now();
   const inserted=store.insert({id,account_id:session.id,request_id:job.requestId,params_hash:hash,kind,provider:job.provider,model:job.model,status:'queued',project:job.project??null,purpose:job.purpose,episode:job.episode,
    prompt_preview:job.prompt===undefined?null:codePointPrefix(job.prompt,120),prompt_head:job.prompt===undefined?null:codePointPrefix(job.prompt,500),units_json:JSON.stringify(job.units),
@@ -808,11 +813,11 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
 }
 
 /** Open the relay from the environment: database, 剧变 client, TOS and MediaKit (each optional), prices; then recover jobs.
- * @param {object} options `{env, accountFile, globalModels, stopList, viewers, tosModule:{createTosClient, loadTosConfig}, mediaKitModule:{createMediaKit, loadMediaKitConfig}, now?}`.
+ * @param {object} options `{env, accountFile, globalModels, stopList, credit?, viewers, tosModule:{createTosClient, loadTosConfig}, mediaKitModule:{createMediaKit, loadMediaKitConfig}, now?}`.
  * @returns {Promise<object>} Started relay.
  * @throws {Error} Invalid settings, model table or database.
  */
-export async function openGenRelay({env=process.env,accountFile,globalModels,stopList,viewers,tosModule,mediaKitModule,now=Date.now}){
+export async function openGenRelay({env=process.env,accountFile,globalModels,stopList,credit,viewers,tosModule,mediaKitModule,now=Date.now}){
  const config=resolveGenConfig(env,{accountFile});
  const models=validateGenModels(applyGenUnavailable(config.modelsFile?JSON.parse(await readFile(config.modelsFile,'utf8')):DEFAULT_GEN_MODELS,config.unavailable??new Map()));
  // Storage and MediaKit are optional parts: bad or missing settings turn their routes off instead of stopping the gateway.
@@ -825,7 +830,7 @@ export async function openGenRelay({env=process.env,accountFile,globalModels,sto
  try{
   // The keyless price list is fetched only when 剧变 is configured; startup waits at most 3 s for it.
   if(jubian.configured())await Promise.race([pricing.ready(),delay(3000)]);
-  const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewers,models,thumbs:config.thumbs,now});
+  const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,models,thumbs:config.thumbs,now});
   const recovered=relay.start();
   console.log(`[muse-gen] ready: storage ${tos?'on':'off'}, MediaKit ${mediakit?'on':'off'}, 剧变 ${jubian.configured()?'on':'off'}; recovered ${recovered.queued} queued, ${recovered.polling} polling, ${recovered.uncertain} uncertain`);
   return relay;

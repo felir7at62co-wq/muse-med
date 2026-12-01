@@ -5,6 +5,7 @@ import {forwardAlongChain,movesOn,requestSnapshot} from './model-fallback.mjs';
 /** Account-authenticated Desktop access to the website's current model catalog. */
 import {AUTH_MARK,AUTH_MISSING,AUTH_SESSION,REQUEST_LIMIT_BYTES,forwardModel,resolveModelReasoning} from './model-relay.mjs';
 import {payloadTooLarge} from './model-errors.mjs';
+import {creditLabels,quotaErrorBody} from './credit-labels.mjs';
 import {createModelKeyPool,ModelKeyPoolError,resolveModelKeyPoolPolicy} from './model-key-pool.mjs';
 import {scheduleSessionExpiry} from './session-expiry.mjs';
 import {createModelRequestMetadata,logModelRequestMetadata,validatedModelClientId} from './model-request-metadata.mjs';
@@ -83,7 +84,7 @@ export function desktopModelCatalog(globalModels,modelConfig,flashRouting,modelC
  * @returns {object} Request handling and stream cancellation operations.
  * @throws {Error} The public catalog policy is invalid.
  */
-export function createDesktopModels({globalModels,flashRouting,modelCatalog='selected',publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=NO_ROLES,modelConfig,forward=forwardModel,now=Date.now,keyPoolPolicy=resolveModelKeyPoolPolicy(),keyPool,metadataSink,usageLedger,modelUsage,availability,fallback}){
+export function createDesktopModels({globalModels,flashRouting,modelCatalog='selected',publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=NO_ROLES,modelConfig,forward=forwardModel,now=Date.now,keyPoolPolicy=resolveModelKeyPoolPolicy(),keyPool,metadataSink,usageLedger,modelUsage,availability,fallback,credit}){
  publicModelCatalog(modelCatalog);
  const active=new Map();
  // Every finished request also feeds the availability marks; the journal line is written as before.
@@ -107,13 +108,12 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
   const items=active.get(session.token)??new Set();active.set(session.token,items);items.add(item);
   const abort=()=>controller.abort();req.on('aborted',abort);res.on('close',abort);
   const cancelExpiry=scheduleSessionExpiry(session.expiry,abort,{now});
-  let lease,queueMs,usageTicket;
+  let lease,queueMs,usageTicket,bodyBytes=0,charged=false;
   try{
    if(usageLedger)try{usageTicket=await usageLedger.begin({accountId:session.id,requestId:metadata.serverRequestId,clientRequestId:validatedModelClientId(req.headers?.['x-muse-client-request-id']),channel:'desktop-relay',route});}
    catch(error){fail(503,'用量记录暂不可用；本次未调用模型，请稍后重试');return;}
-   // Chat is unlimited for every account (owner 2026-11-28); the quota stop list guards paid generation only.
    let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;metadata.ingress(size);if(size>REQUEST_LIMIT_BYTES){fail(413,'',{},undefined,payloadTooLarge({limitBytes:REQUEST_LIMIT_BYTES}));return;}chunks.push(chunk);}
-   metadata.ingress(size,true);
+   metadata.ingress(size,true);bodyBytes=size;
    let body;try{body=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{fail(400,'请求格式错误');return;}
    if(!body||typeof body.model!=='string'||!Array.isArray(body.messages)){fail(400,'请选择 Muse 模型');return;}
    const isFlash=flashRouting?.matches(route,body.model);
@@ -144,6 +144,10 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
     shape(config,body);
    }
    if(now()>=session.expiry){controller.abort();fail(401,'Muse 登录已失效',{[AUTH_MARK]:AUTH_SESSION});return;}
+   // The money ledger holds this request's upper cost before any model sees it; a refusal is final (no model of the chain is tried).
+   const refused=credit?.chatBegin({account:session.id,requestId:metadata.serverRequestId,model:requested,bytes:size,maxTokens:body.max_tokens??body.max_completion_tokens,labels:creditLabels(req.headers)});
+   if(refused){fail(402,refused.reason,{},undefined,quotaErrorBody(refused));return;}
+   charged=!!credit;
    const release=holdSupplierRefusals(res,requested);
    const send=(settings,provider,target,moveOn)=>forwardMeteredModel({ledger:modelUsage,accountId:session.id,provider,model:settings.model,entry:'desktop',
     forward:flash?request=>flash.forward({req,accountId:session.id,body:request.body,res,signal:request.signal,metadata,forward:options=>forward({...options,usage:request.usage})}):options=>forward({...options,...moveOn?{moveOn}:{}}),
@@ -165,12 +169,14 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
       if(usable)try{resolveModelReasoning(settings,target);}catch{delete target.reasoning_effort;delete target.thinking;try{resolveModelReasoning(settings,target);}catch{usable=false;}}
       if(!usable){if(last){fail(503,'模型暂时都不可用，请稍后重试');return;}return {movedOn:true,code:'not_configured',status:null};}
       shape(settings,target);metadata.answeredBy(candidate.id);res.setHeader('x-muse-model-answered',candidate.id);
+      credit?.chatAttempt({requestId:metadata.serverRequestId,model:candidate.id,bytes:size,maxTokens:target.max_tokens??target.max_completion_tokens});
       return send(settings,candidate.route,target,last?undefined:movesOn);
      }});
    }finally{release();}
   }catch(error){metadata.failed(controller.signal.aborted?'cancelled':'transport',error);if(error instanceof ModelKeyPoolError&&!controller.signal.aborted)fail(503,'模型请求正在排队，请稍后重试',{'retry-after':'1'});else fail(controller.signal.aborted?401:502,controller.signal.aborted?'Muse 登录已失效或请求已取消':'模型服务暂不可用，请稍后重试');}
   finally{
    const record=metadata.finish(res.statusCode);lease?.release();cancelExpiry();req.off('aborted',abort);res.off('close',abort);items.delete(item);if(!items.size)active.delete(session.token);
+   if(charged)try{credit.chatFinish({requestId:metadata.serverRequestId,bytes:bodyBytes,record});}catch(error){console.error('[muse-credit] Desktop charge was not settled: '+String(error?.code??error?.message??'error').slice(0,80));}
    if(usageTicket)try{await usageLedger.finish(usageTicket,record);}catch(error){console.error('[muse-usage] Desktop result remains unconfirmed; inspect the usage ledger.');}
   }
  }};

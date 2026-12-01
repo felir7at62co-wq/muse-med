@@ -146,3 +146,14 @@ test('mode and money-tree files are validated',()=>{
  assert.throws(()=>parseMode({mode:'on'}));
  assert.throws(()=>parseMoneyTree({version:1,generated_at:1,groups:{'bad id':[]}}));
 });
+
+test('an account created before the opening cutoff gets its grant on its first paid call, a newcomer does not',()=>{
+ const clock={t:Date.UTC(2026,11,1,4)},store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>clock.t});
+ const accounts={ownerId:'owner',get:id=>people.find(item=>item.id===id),list:()=>people};
+ const credit=createCredit({store,pricing,mode:()=>'enforce',organization,accounts,openingBefore:Date.UTC(2026,11,1),now:()=>clock.t});
+ assert.equal(credit.chatBegin({account:'ann',requestId:'o1',model:'m',bytes:30,maxTokens:10}),null);
+ assert.equal(store.wallet('p:ann').received,5000*Y);
+ assert.deepEqual(store.transfers({wallet:'p:ann'}).map(item=>[item.from,item.to,item.via]),[['d:od-sales','p:ann','opening']]);
+ assert.equal(credit.chatBegin({account:'new',requestId:'o2',model:'m',bytes:30,maxTokens:10}).quota_kind,'unallocated');
+ assert.deepEqual(credit.opening({before:Date.UTC(2026,11,1)}),{granted:4,skipped:3});
+});
