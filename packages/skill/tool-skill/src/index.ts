@@ -191,7 +191,20 @@ export function apply(ctx: Context, config: Config = {}): void | Promise<void> {
     throw new RangeError(`tool-skill: toolSkills requires ${demand} task skills for one tool, more than taskSkillLimit ${taskSkillLimit} keeps in effect`)
   }
   const limited = Object.keys(limits).length > 0
-  const prepared = new WeakMap<Agent, WeakMap<AbortSignal, { enabled: boolean }>>()
+  const prepared = new WeakMap<Agent, WeakMap<AbortSignal, { enabled: boolean; retries: number }>>()
+  const discoverCatalog = async (
+    load: () => Promise<SkillCatalogSnapshot>, signal: AbortSignal, retries: number,
+  ): Promise<{ snapshot: SkillCatalogSnapshot; retries: number }> => {
+    let snapshot = await load()
+    signal.throwIfAborted()
+    while (!snapshot.complete && retries > 0) {
+      await delay(initialCatalogRetryDelayMs * 2 ** (initialCatalogRetries - retries), undefined, { signal })
+      retries -= 1
+      snapshot = await load()
+      signal.throwIfAborted()
+    }
+    return { snapshot, retries }
+  }
 
   const skillTool = defineTool({
     name: 'skill',
@@ -342,14 +355,17 @@ export function apply(ctx: Context, config: Config = {}): void | Promise<void> {
   })
   if (limited) ctx.tools.register(directoryTool, { when: async ({ agent, signal }) => {
     if (ctx.tools.get(skillTool.name, agent) !== skillTool) return false
-    const snapshot = await ctx.skills.snapshot({ cwd: ctx.workingDirectory.get(agent.session), signal, scope: agent })
-    signal.throwIfAborted()
+    const history = catalogHistory(agent)
+    const { snapshot, retries } = await discoverCatalog(
+      () => ctx.skills.snapshot({ cwd: ctx.workingDirectory.get(agent.session), signal, scope: agent }),
+      signal, history.visibleDigest === undefined ? initialCatalogRetries : 0,
+    )
     const enabled = snapshot.complete
       ? needsCatalogSelection(snapshot.skills.filter(isModelInvocable), limits)
-      : catalogHistory(agent).visibleBounded === true
+      : history.visibleBounded === true
     let admissions = prepared.get(agent)
     if (admissions === undefined) { admissions = new WeakMap(); prepared.set(agent, admissions) }
-    admissions.set(signal, { enabled })
+    admissions.set(signal, { enabled, retries })
     return enabled
   } })
 
@@ -416,18 +432,14 @@ export function apply(ctx: Context, config: Config = {}): void | Promise<void> {
     const visibleTool = ctx.tools.get(skillTool.name, agent)
     if (visibleTool !== skillTool && visibleTool !== undefined && activeSkillTools.has(visibleTool)) return decision
     const toolVisible = visibleTool === skillTool
-    const discover = async (): Promise<SkillCatalogSnapshot> =>
-      await ctx.skills.snapshot({ cwd: await ctx.workingDirectory.ensure(agent, signal), signal, scope: agent })
-    let snapshot: SkillCatalogSnapshot = toolVisible ? await discover() : { skills: [], complete: true }
-    signal.throwIfAborted()
-    // A Session with no catalog yet cannot fall back to an earlier one, so its first step waits briefly and discovers
-    // again before refusing (feedback c14d4fcd: subagents started together refused their first step).
-    const firstCatalog = catalogHistory(agent).visibleDigest === undefined
-    for (let retry = 0; firstCatalog && !snapshot.complete && retry < initialCatalogRetries; retry += 1) {
-      await delay(initialCatalogRetryDelayMs * 2 ** retry, undefined, { signal })
-      snapshot = await discover()
-      signal.throwIfAborted()
-    }
+    const admissions = prepared.get(agent)
+    const admission = admissions?.get(signal)
+    // With a directory tool, admission owns first-discovery retries before fixing the step's tool set.
+    const retries = admission?.retries ?? (catalogHistory(agent).visibleDigest === undefined ? initialCatalogRetries : 0)
+    let snapshot: SkillCatalogSnapshot = toolVisible ? (await discoverCatalog(
+      async () => ctx.skills.snapshot({ cwd: await ctx.workingDirectory.ensure(agent, signal), signal, scope: agent }),
+      signal, retries,
+    )).snapshot : { skills: [], complete: true }
     const currentTool = ctx.tools.get(skillTool.name, agent)
     if (currentTool !== skillTool) {
       if (currentTool !== undefined && activeSkillTools.has(currentTool)) return decision
@@ -442,9 +454,8 @@ export function apply(ctx: Context, config: Config = {}): void | Promise<void> {
     }
     const eligible = snapshot.skills.filter(isModelInvocable)
     const bounded = limited && needsCatalogSelection(eligible, limits)
-    const admissions = prepared.get(agent)
-    if (bounded || admissions?.has(signal)) {
-      const admission = admissions?.get(signal); admissions?.delete(signal)
+    if (bounded || admission !== undefined) {
+      admissions?.delete(signal)
       if (admission?.enabled !== bounded
         || bounded && ctx.tools.get(directoryTool.name, agent) !== directoryTool) {
         throw new Error('Skill catalog changed while preparing its directory access; retry before sending a model request.')
