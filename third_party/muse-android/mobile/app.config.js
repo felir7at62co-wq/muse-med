@@ -17,7 +17,7 @@ const appleTeamId = (process.env.DS_BOT_APPLE_TEAM_ID ?? '').trim()
 
 // Muse: a test build for a gateway on this computer (EXPO_PUBLIC_MUSE_ORIGIN=http://localhost:…)
 // talks plain HTTP over `adb reverse`; every other build keeps Android's HTTPS-only default.
-const localGateway = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/u.test((process.env.EXPO_PUBLIC_MUSE_ORIGIN ?? '').trim())
+const localGateway = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/*$/u.test((process.env.EXPO_PUBLIC_MUSE_ORIGIN ?? '').trim())
 
 function withCleartext(plugins) {
   if (!localGateway) return plugins

@@ -21,16 +21,29 @@ fi
 export JAVA_HOME
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export EXPO_NO_TELEMETRY=1
-if [ -n "${MUSE_ORIGIN:-}" ]; then export EXPO_PUBLIC_MUSE_ORIGIN="$MUSE_ORIGIN"; fi
+export EXPO_NO_DOTENV=1
+gateway_origin=${MUSE_ORIGIN:-${EXPO_PUBLIC_MUSE_ORIGIN:-}}
+if [ -n "$gateway_origin" ]; then
+  export EXPO_PUBLIC_MUSE_ORIGIN="$gateway_origin"
+else
+  unset EXPO_PUBLIC_MUSE_ORIGIN
+fi
 [ -x "$JAVA_HOME/bin/java" ] || { echo "build-apk: no JDK 17 at JAVA_HOME" >&2; exit 1; }
 [ -d "$ANDROID_HOME/platforms" ] || { echo "build-apk: no Android SDK at ANDROID_HOME" >&2; exit 1; }
 
 node "$here/scripts/sync-ds-bot.mjs" --check
 cd "$here/mobile"
-# MUSE_SKIP_PREBUILD=1 keeps the android/ project of the last build, so a rerun after a failed
-# download keeps the native compile work already done.
-if [ "${MUSE_SKIP_PREBUILD:-}" != 1 ] || [ ! -d android ]; then
+# A retry can keep native build work only after a successful prebuild with these inputs.
+native_assets=$(find assets plugins -type f)
+native_files=$({ printf '%s\n' app.config.js app.json package.json package-lock.json; printf '%s' "$native_assets"; } | LC_ALL=C sort)
+native_hashes=$(printf '%s\n' "$native_files" | sed 's#^#third_party/muse-android/mobile/#' |
+  git -C "$repo" hash-object --no-filters --stdin-paths)
+native_key=$(printf '%s\n' "$gateway_origin" "$native_files" "$native_hashes" | git hash-object --stdin)
+prebuild_stamp=android/.muse-prebuild
+if [ "${MUSE_SKIP_PREBUILD:-}" != 1 ] || [ ! -f "$prebuild_stamp" ] || [ "$(cat "$prebuild_stamp")" != "$native_key" ]; then
+  rm -f "$prebuild_stamp"
   npx expo prebuild -p android --clean --no-install
+  printf '%s\n' "$native_key" > "$prebuild_stamp"
 fi
 cd android
 # Repository connections from China drop now and then (a TLS handshake cut short); Gradle
@@ -41,7 +54,10 @@ cd android
 # its own process, which does not see -D options given to the wrapper.
 # Drop the settings of an earlier run (also one glued to the end of the last line), and start
 # on a new line: the generated file does not end with one.
-sed -i '' -e 's/systemProp\..*$//' -e '/^$/d' gradle.properties
+sed -i '' -E \
+  -e 's/systemProp\.org\.gradle\.internal\.(http\.(connection|socket)Timeout|repository\.(max\.retries|initial\.backoff))=.*$//' \
+  -e 's/systemProp\.(https?\.proxy(Host|Port)|http\.nonProxyHosts)=.*$//' \
+  -e '/^$/d' gradle.properties
 echo >> gradle.properties
 cat >> gradle.properties <<PROPS
 systemProp.org.gradle.internal.http.connectionTimeout=60000
@@ -61,11 +77,11 @@ PROPS
 fi
 ./gradlew --no-daemon -Dorg.gradle.workers.max=2 assembleRelease
 
-version=$(node -p "require('$here/mobile/package.json').version")
+version=$(node -p 'require(process.argv[1]).version' "$here/mobile/package.json")
 kind=test
 if [ -n "${DSBOT_ANDROID_KEYSTORE:-}" ]; then kind=release; fi
 target=company
-if [ -n "${MUSE_ORIGIN:-}" ]; then target=local; fi
+if [ -n "$gateway_origin" ]; then target=local; fi
 out="${MUSE_APK_OUT:-$repo/.artifacts/mobile-app/apk}"
 mkdir -p "$out"
 apk="$out/Muse-$version-$kind-$target.apk"
