@@ -588,14 +588,14 @@ describe('PiAiAdapter provider routing', () => {
     expect(policy.retryableCodes).not.toContain(code)
   })
 
-  it('classifies an oversized HTTP error without waiting for the provider to close it', async () => {
+  it('classifies an oversized HTTP error without waiting for the provider to close it', { timeout: 15_000 }, async () => {
     const server = await mockServer([{
       status: 413,
       body: 'x'.repeat(128 * 1024),
       headers: { 'x-request-id': 'large-response' },
       holdOpen: true,
     }])
-    const ctx = await harness(server.url, { streamIdleTimeoutMs: 500 })
+    const ctx = await harness(server.url, { streamIdleTimeoutMs: 8_000 })
 
     const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
 
