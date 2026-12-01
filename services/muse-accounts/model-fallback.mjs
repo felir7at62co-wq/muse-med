@@ -88,6 +88,19 @@ export function createModelFallback(chain,retired=[]){
  };
 }
 
+// The request fields a model attempt rewrites (model, output limit, reasoning); everything else, messages included, is shared.
+const SHAPED=['model','max_tokens','max_completion_tokens','reasoning_effort','thinking'];
+
+/** Remember what a model attempt will rewrite, so a later model starts from the request as the client sent it without
+ * copying its messages (a chat body is often megabytes).
+ * @param {object} body The parsed request body, before any attempt shapes it.
+ * @returns {() => object} A fresh body for the next model: the shared fields plus the remembered ones.
+ */
+export function requestSnapshot(body){
+ const saved=Object.fromEntries(SHAPED.filter(key=>Object.hasOwn(body,key)).map(key=>[key,structuredClone(body[key])]));
+ return ()=>{const copy={...body};for(const key of SHAPED)delete copy[key];return Object.assign(copy,structuredClone(saved));};
+}
+
 /** Try candidates in order until one answers; a refusal `movesOn` accepts, or a connection failure, moves to the next one
  * while no response byte has been written. The last candidate always writes its own answer.
  * @param {object} options Candidates and the per-candidate attempt.

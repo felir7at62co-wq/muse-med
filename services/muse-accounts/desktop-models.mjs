@@ -1,7 +1,7 @@
 import {publicModelCatalog,publicModelMetadata,neutralModelNames,PUBLIC_PROVIDER_NAME,PUBLIC_MODEL_IDS} from './public-model-catalog.mjs';
 const NO_ROLES=new Map();
 import {forwardMeteredModel} from './model-usage.mjs';
-import {forwardAlongChain,movesOn} from './model-fallback.mjs';
+import {forwardAlongChain,movesOn,requestSnapshot} from './model-fallback.mjs';
 /** Account-authenticated Desktop access to the website's current model catalog. */
 import {AUTH_MARK,AUTH_MISSING,AUTH_SESSION,REQUEST_LIMIT_BYTES,forwardModel,resolveModelReasoning} from './model-relay.mjs';
 import {payloadTooLarge} from './model-errors.mjs';
@@ -133,7 +133,7 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
     config={...current,apiKey:lease.key};
    }
    const plan=flash?undefined:fallback?.plan(route,requested,body,{metadata:globalModels?.metadata(),availability});
-   const original=plan?structuredClone(body):undefined;
+   const original=plan?requestSnapshot(body):undefined;
    const shape=(settings,target)=>{
     target.model=settings.model;
     for(const key of ['max_tokens','max_completion_tokens'])if(target[key]!==undefined)target[key]=Math.min(target[key],settings.maxTokens);
@@ -160,7 +160,7 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
       // only a supplier's refusal from forwardModel moves on to the next model.
       if(index===0&&!plan.retired)return send(config,candidate.route,body,last?undefined:movesOn);
       const settings=pooled(candidate.route)?undefined:globalModels?.resolve(candidate.route,candidate.id);
-      const target=structuredClone(original);target.model=settings?.model;
+      const target=original();target.model=settings?.model;
       let usable=!!settings?.apiKey;
       if(usable)try{resolveModelReasoning(settings,target);}catch{delete target.reasoning_effort;delete target.thinking;try{resolveModelReasoning(settings,target);}catch{usable=false;}}
       if(!usable){if(last){fail(503,'模型暂时都不可用，请稍后重试');return;}return {movedOn:true,code:'not_configured',status:null};}
