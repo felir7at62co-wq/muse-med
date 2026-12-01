@@ -112,3 +112,5 @@ r45（2026-12-01）保留之前所有的 drop-in，在 r44 的后面加一个：
 ## r46 发布脚本
 
 r46（2026-12-01 12:23，主人 11:31 批准）关掉自助注册：把 r45 复制一份，换上这个提交的 `services/muse-accounts`，在 kimi-off 后面加一个二十个 z 的 drop-in，设 `MUSE_SELF_REGISTRATION=closed`，`/register` 回 403。飞书登录和已有账号的密码登录不变，r45 和 kimi-off 的 drop-in 照旧生效。服务器脚本在 [`r46-20261201/`](r46-20261201/)，用法和 r45 一样；试跑单元是 `muse-r46-staging.service`，监听 `127.0.0.1:19400`，另外检查 `/register` 被拒且没建出账号。`r46.py undo` 删掉 drop-in，重启一次回到 r45。
+
+- `disable-two.py`（root）在 2026-12-01 12:49 按主人（12:46）的话停用了两个自助注册的账号：董佳琪（`a95fd033c16b7eb1`）和董佳棋（`d08c05d2e818f757`）。做法是停网关，以主人的账号 `ylk` 的身份用网关自己的 `store.setDisabled` 打上停用标记，对比全部 572 个账号（只有这两个变了，变的只有 `disabled` 和 `revision`），再启动网关（停了 13 秒）。停用前的账号文件留在 `/root/accounts-before-disable-20261201T124900.json`。网关停用账号不记审计日志，这一条就是记录；要恢复，用同样的办法把标记改成 `false`。
