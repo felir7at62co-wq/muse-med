@@ -586,7 +586,9 @@ describe('final working-context admission', () => {
     await send(agent, '继续下一段内容。')
     expect(adapter.summaries.length).toBeGreaterThan(0)
     for (const summary of adapter.summaries) {
-      const input = summary.messages.reduce((total, message) => total + ctx.tokenMeter.estimateMessage(message), 0)
+      const input = ctx.tokenMeter.estimateMessage(createUserMessage({
+        content: [{ type: 'text', text: JSON.stringify(summary.messages) }], source: { kind: 'user' },
+      }))
       expect(input).toBeLessThanOrEqual(300_000)
     }
     expect(adapter.requests).toHaveLength(1)
