@@ -159,6 +159,10 @@ test('a money approval nobody answers is never taken as a yes', async (t) => {
     .then(() => { settled = true })
   await new Promise(resolve => setTimeout(resolve, 50))
   assert.equal(settled, false)
-  // No path answers it for the user: the open question tools and an unanswered card leave it waiting.
-  assert.equal(rt.approvalsView().length, 0)
+  // It waits for the owner's own answer: listed as a money card, and an answer from anywhere else is refused.
+  const listed = rt.approvalsView()
+  assert.deepEqual(listed.map(entry => entry.money), [true])
+  assert.throws(() => rt.answerApproval(listed[0].id, 'allow'), /spends money/)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(settled, false)
 })
