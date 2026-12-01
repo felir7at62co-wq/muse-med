@@ -2,7 +2,7 @@
   "initial": [
     {
       "name": "ask_user",
-      "description": "Show the user a short multiple-choice question card in the chat (the user can also type their own answer). Calling it ends your turn; the chosen answer arrives later as the user's next message.",
+      "description": "Show the user a short multiple-choice question card in the chat (the user can also type their own answer). With then \"wait\" (the default) calling it ends your turn, and the answer arrives as the user's next message. With then \"continue\" your turn goes on, the card stays open until the user answers it or you take it back with withdraw_card, and the answer arrives as a new message whenever the user gives it. One question card can be open in a chat at a time.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -50,6 +50,14 @@
           "allowCustom": {
             "type": "boolean",
             "description": "Also offer a field for an answer in the user's own words"
+          },
+          "then": {
+            "type": "string",
+            "description": "\"wait\" (the default) ends your turn here; \"continue\" keeps your turn going while the card stays open",
+            "enum": [
+              "wait",
+              "continue"
+            ]
           }
         },
         "required": [
