@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 export const name = 'native-episode-ownership-fixture'
 const image = 'https://jubian-aigc.tos-cn-beijing.volces.com/fixture/episode-owner.png'
+const channel = { extAssetId: 'episode-owner-channel-asset', extGroupId: 'episode-owner-channel-group' }
 const model = { standardId: 61, modelId: 'doubao-seedance-2-5-260628', platformId: 'FANG_ZHOU',
   genType: 3, modelGenerationTypeId: 71, videoStandardId: 337, duration: 4,
   ratio: '16:9', resolution: '480p', genNum: 1, prompt: '@[Existing CG actor](lead)' }
@@ -16,7 +17,7 @@ export function episodeOwnershipInputs(storyboardId) {
       isGenerate: 1, storyboardName: `Episode ownership ${storyboardId}`, modelConfig: JSON.stringify(model),
       storyboardMaterialList: [material] },
     assets: [{ id: 11, scriptId: 2708, assetUrl: image, hsAssetId: 'asset-existing', hsAssetStatus: 'Active',
-      isUsed: 1, official: true, asset_status: 'confirmed' }],
+      isUsed: 1, official: true, asset_status: 'confirmed', ...channel }],
     models: [{ ...model, id: 61, genTypes: [{ id: 71, type: 3 }],
       videoStandards: [{ id: 337, ratio: '16:9', resolution: '480p', genNum: 1 }] }] }
 }
@@ -51,10 +52,11 @@ export function createEpisodeOwnershipTransport(root) {
       storyboards.set(916953, payload)
       data = null
     } else if (path === '/aigc/asset/11' && method === 'GET') {
-      data = { id: 11, scriptId: 2708, assetType: 1, assetName: 'Existing CG actor', assetUrl: image }
+      data = { id: 11, scriptId: 2708, assetType: 1, assetName: 'Existing CG actor', assetUrl: image,
+        extGroupId: channel.extGroupId }
     } else if (path === '/aigc/material/list' && method === 'GET') {
       data = { total: 1, rows: [{ id: 111, assetId: 11, scriptId: 2708, assetName: 'Existing CG actor',
-        hsAssetId: 'asset-existing', hsAssetStatus: 'Active', isUsed: 1, materialType: 1, assetUrl: image }] }
+        hsAssetId: 'asset-existing', hsAssetStatus: 'Active', isUsed: 1, materialType: 1, assetUrl: image, ...channel }] }
     } else if (path === '/admin/aigc/video/task/list' && method === 'GET') {
       const rows = [...history, ...(paidPuts[916953] ? [{ id: 500000, scriptId: 2708,
         episodeId: 401, episodeCount: 1, taskType: 1, storyboardId: 916953 }] : [])]
