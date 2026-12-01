@@ -130,10 +130,13 @@ describe('resolveShots', () => {
 
   it.each([
     { fps: 24, container: 6.08, start: 0, frames: 145, expected: 6_041_667 },
-    { fps: 60, container: 6.08, start: 0, frames: 145, expected: 6_080_000 },
+    { fps: 60, container: 6.08, start: 0, frames: 145, expected: 6_041_667 },
+    { fps: 60, container: 6.141667, start: 0, frames: 145, expected: 6_041_667 },
+    { fps: 60, container: 6.141668, start: 0, frames: 145, expected: 6_141_668 },
     { fps: 24, container: 6.08, start: 0.1, frames: 145, expected: 6_080_000 },
     { fps: 24, container: 6.08, start: 0, frames: 144, expected: 6_080_000 },
     { fps: 24, container: 6.3, start: 0, frames: 145, expected: 6_300_000 },
+    { fps: 60, container: 6.3, start: 0, frames: 145, expected: 6_300_000 },
   ])('uses whole picture frames only for a proven short mux tail ($fps fps, $container s, start $start, $frames frames)',
     async ({ fps, container, start, frames, expected }) => {
       const video = 'p1.mp4'
@@ -144,6 +147,16 @@ describe('resolveShots', () => {
       } })]), project, [{ shot: 1, video, audio: video }], fps)
       expect(shots[0]?.durationUs).toBe(expected)
     })
+
+  it('times 24 fps provider shots by picture on a 60 fps delivery so later cuts stay on their sound', async () => {
+    // EP21 provider shots: 481, 385 and 529 frames at 24 fps, with AAC 22–38 ms longer than the picture.
+    const files = { 'p1.mp4': [481, 20.064], 'p2.mp4': [385, 16.064], 'p3.mp4': [529, 22.08] } as const
+    const shots = await resolveShots(toolkit([probeHandler(Object.fromEntries(Object.entries(files).map(([name, [frames, container]]) =>
+      [join(project, name), { durationSeconds: container, audio: {},
+        video: { fps: 24, startSeconds: 0, durationSeconds: Number((frames / 24).toFixed(6)), frameCount: frames } }])))]),
+    project, Object.keys(files).map((video, index) => ({ shot: index + 1, video, audio: video })), 60)
+    expect(shots.map(shot => shot.durationUs)).toEqual([20_041_667, 16_041_666, 22_041_667])
+  })
 
   it('rounds each absolute cut once so a Jianying boundary does not advance to the next frame', async () => {
     const video = 'p1.mp4'

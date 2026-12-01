@@ -224,6 +224,9 @@ function imageModelRow(catalogue: unknown, selection: ImageModelSelection): Reco
     + ` or with the tool config fields imagePlatformId/imageStandardId. Candidates: ${candidates}`)
 }
 
+/** Volcengine Seedream 5.5 rows that publish a 1.5K tier: the display name and the full provider model ID. */
+const SEEDREAM_15K_MODEL_IDS = new Set(['seedream-5-5', 'doubao-seedream-5-5-261028'])
+
 /**
  * Resolve the supported image selectors from a live `taskType=2` catalogue.
  * @param catalogue - Envelope `data` already read from `/model/charge/getSelectList?taskType=2`.
@@ -239,7 +242,7 @@ export function resolveImageModel(catalogue: unknown, selection: ImageModelSelec
   return readPayload('resolveImageModel', catalogue, () => {
     const model = imageModelRow(catalogue, selection)
     const strictDimensions = model.modelId === IMAGE_MODEL_ID
-    const resolutions = model.modelId === 'seedream-5-5' && model.platformId === 'FANG_ZHOU'
+    const resolutions = SEEDREAM_15K_MODEL_IDS.has(String(model.modelId)) && model.platformId === 'FANG_ZHOU'
       ? ['1K', '1.5K', '2K', '4K'] : ['1K', '2K', '4K']
     const standards = rows(model.videoStandards).filter(row => row.ratio === ratio
       && (selection.videoStandardId === undefined || Number(row.id) === selection.videoStandardId)

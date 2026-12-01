@@ -76,6 +76,18 @@ describe('resolveImageModel', () => {
     expect(() => resolveImageModel([{ ...catalogue[0]!, platformId: 'OTHER' }], { standardId: 42 }, '9:16')).toThrow('9:16')
   })
 
+  it('treats the full Volcengine Seedream 5.5 model ID like its display name', () => {
+    const catalogue = [{ ...CATALOGUE[0]!, modelId: 'doubao-seedream-5-5-261028', platformId: 'FANG_ZHOU', videoStandards: [
+      { id: 465, ratio: '16:9', resolution: '1.5K' }, { id: 466, ratio: '9:16', resolution: '1.5K' },
+    ] }]
+    const payload = buildImageRequest({ scriptId: 1, assetName: 'test', assetType: 1, prompt: 'ready', references: [], aspectRatio: '9:16' },
+      catalogue, { standardId: 42 })
+    expect(JSON.parse(String(payload.modelConfig))).toMatchObject({ modelId: 'doubao-seedream-5-5-261028', platformId: 'FANG_ZHOU',
+      videoStandardId: 466, resolution: '1.5K', ratio: '9:16' })
+    expect(() => resolveImageModel([{ ...catalogue[0]!, modelId: 'doubao-seedream-5-5-999999' }], { standardId: 42 })).toThrow()
+    expect(() => resolveImageModel([{ ...catalogue[0]!, platformId: 'OTHER' }], { standardId: 42 })).toThrow()
+  })
+
   it('refuses 9:16 when the selected model row has no matching specification', () => {
     const landscapeOnly = [{ ...CATALOGUE[0]!, videoStandards: [CATALOGUE[0]!.videoStandards[1]] }]
     expect(() => resolveImageModel(landscapeOnly, {}, '9:16')).toThrow(/9:16/u)

@@ -421,6 +421,10 @@ export interface RenderClipReport {
   readonly shot: number
   /** Absolute path of the source video on the episode timeline; empty when the method resolved none. */
   readonly source: string
+  /** SHA-256 of the selected picture declared by the prepared sources manifest for source review. */
+  readonly source_sha256?: string
+  /** Explicit video_tasks package number of the selected source, when mapped for source review. */
+  readonly package?: number
   /** Microseconds from the episode start to this clip's first frame. */
   readonly start_us: number
   /** Microseconds this clip occupies. */
