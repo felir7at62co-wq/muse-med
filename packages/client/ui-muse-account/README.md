@@ -45,6 +45,10 @@ In Muse Desktop this plugin also provides delivery for the existing message and 
 
 The sidebar shows one account button beside connection and update status. The expanded button includes its label; the collapsed button uses a compact icon with a tooltip.
 
+Send “看榜单数据” (view rankings) to display the first three entries from the latest Hongguo daily ranking. The card opens on Overall hits and can switch to Animated series hits in place. The full ranking opens in the Muse Web console for the selected board and recorded date. To enable the card, set the optional Host field `dataBoardUrl` to an HTTPS or loopback HTTP page without URL credentials. The Desktop profile uses `/console/data` on the Muse Web origin (`MUSE_BASE_URL`).
+
+Ask to open a feature by name to get an action in the conversation. One request can offer several destinations in order. Desktop cards follow the registered main panels, Settings pages, workspace tabs and owner-supplied navigation actions. The optional `consoleUrl` enables links to Muse Web pages on that origin, including the script library, production tasks, projects, assets, usage and feedback. Links open their destination in a separate tab, where Muse Web enforces access. Administrator cards require a verified Muse administrator identity. After an account change in Settings, the cards wait for verification of the current account.
+
 -----
 
 <a id="understand-the-implementation"></a>

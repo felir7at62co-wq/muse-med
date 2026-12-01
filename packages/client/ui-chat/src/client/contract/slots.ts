@@ -395,7 +395,7 @@ export type ChatFlowSlotProps =
 export type ChatViewSlotProps =
   PropsRuntime<'conversation.view'>
   & PropsRenderSlots<
-    'conversation.chat.flow' | 'conversation.chat.text-interaction' | 'conversation.chat.pinned' | 'conversation.chat.markdown.fence'
+    'conversation.chat.flow' | 'conversation.chat.text-interaction' | 'conversation.chat.pinned' | 'conversation.chat.footer' | 'conversation.chat.markdown.fence'
     | 'conversation.chat.markdown.resource-link'
   >
   & PropsStore<ChatStore>
@@ -443,6 +443,9 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 
     /** Session contributions above the scrolling Chat rows. */
     'conversation.chat.pinned': { kind: 'list'; scope: 'session' }
+
+    /** Session-local cards after the Chat rows, inside the transcript scroll area. */
+    'conversation.chat.footer': { kind: 'list'; scope: 'session' }
 
     /** Ordered Chat rows and local echoes with viewport-bound visibility hooks. */
     'conversation.chat.flow': {

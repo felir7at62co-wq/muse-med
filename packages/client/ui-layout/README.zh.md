@@ -37,6 +37,8 @@ kind: "package-reference"
 
 全局面板占据 root 作用域的 `main` keyed slot；`conversation` 是为会话界面保留的 key。`ctx.layout.selectPanel(id)` 选中已注册面板，`null` 则选中会话界面，但不改变当前会话。Plugins 页面是默认组合中的一个全局面板。
 
+功能可通过 `ctx.effect(() => ctx.layout.registerFeatureEntry(entry))` 提供额外的打开入口。每个入口包含唯一 ID、本地化标题、无状态的别名正则和已有的打开操作。消费方通过 `ctx.layout.featureEntries` 订阅入口列表。注销入口会将其移除，并使原有的打开回调失效。
+
 root 作用域的单一 `shell.bottom` slot 横跨三列下方的整行。占用方控制自身高度与显隐；三列按该高度缩短，空内容不预留空间。切换主面板时保留底部组件。列宽拖拽手柄止于底部内容上方，`shell.overlay` 仍覆盖整个框架。默认组合不占用此 slot。
 
 <a id="window-chrome-seat"></a>

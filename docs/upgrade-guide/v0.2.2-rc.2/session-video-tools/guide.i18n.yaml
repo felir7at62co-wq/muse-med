@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/session-video-tools/guide.md
 /:
-  en: bf106a5e5d2ea129
-  zh: a42d2f03ad31f802
-/session-video-workspace-composition:
-  en: d8b944bd6176dcab
-  zh: 5ef70177a306172d
-/session-video-workspace-composition/change:
-  en: 0b3e6bc78ab56d67
-  zh: ceebc88d5d00577d
-/session-video-workspace-composition/migration:
-  en: 85c6b694fc851eb5
-  zh: bf9fe8b85e9824a4
+  en: c07b5a66f6d68856
+  zh: 8dc1dd43e2c2c3f6
+/session-video-cards-and-composition:
+  en: 2b5d3578cfb233bc
+  zh: 44d6c3b2b012a65a
+/session-video-cards-and-composition/change:
+  en: 88d70d09f092267a
+  zh: 6d4c7cfdaf9d677d
+/session-video-cards-and-composition/migration:
+  en: 30cf143dc4aa46ff
+  zh: 536f9ad70c08ed70

@@ -71,36 +71,30 @@ async function fixture(enabled = false) {
     return () => { references.delete(source.name); referenceReleased(source.name) }
   })
   ctx.provide('inputTriggers', { registerSource })
-  const openResource = vi.fn()
-  ctx.provide('sidebarRight', { openResource })
-  const registerTab = vi.fn<typeof ctx.sidebarRightTabs.register>(() => () => {})
   const registerResource = vi.fn<typeof ctx.resources.register>(() => () => {})
-  ctx.provide('sidebarRightTabs', { register: registerTab })
   ctx.provide('resources', { register: registerResource })
   const form = stubConfigForm<{ enabled: boolean }>()
   ctx.provide('configForms', { get: (entry: string) => { expect(entry).toBe(SETTINGS_ENTRY); return form.scope } })
-  const tabInfo = () => { throw Error('Registration fixture does not render a Sidebar tab') }
+  const unusedNodeHook = () => { throw Error('The registration fixture does not render Chat nodes') }
   ctx.slots.register({ name: 'root', children: {
     'settings.general.item': { kind: 'list', scope: 'root' },
-    'conversation.chat.pinned': { kind: 'list', scope: 'session' },
+    'conversation.chat.footer': { kind: 'list', scope: 'session' },
     'conversation.input.dock': { kind: 'list', scope: 'session' },
     'conversation.chat.markdown.resource-link': { kind: 'hoc', scope: 'session', inline: true },
     'conversation.session.header.utilities': { kind: 'list', scope: 'session' },
     'deliverables.video': { kind: 'chain', scope: 'session' },
-    'conversation.chat.turnTail': { kind: 'list', scope: 'session' },
-    'sidebar.right.pane.tab': { kind: 'keyed', scope: 'session', inject: { hooks: { tabInfo } } },
-    'sidebar.right.pane.tab.title': { kind: 'keyed', scope: 'session', inject: { hooks: { tabInfo } } },
+    'conversation.chat.node': { kind: 'keyed', scope: 'session',
+      inject: { hooks: { turnData: unusedNodeHook, disclosure: unusedNodeHook, groupAction: unusedNodeHook } } },
     'conversation.user.text.node': { kind: 'keyed', scope: 'session' },
-  } }, ({ renderSlot }: PropsRenderSlots<'settings.general.item' | 'conversation.chat.pinned' | 'conversation.input.dock'
-    | 'conversation.chat.markdown.resource-link' | 'conversation.session.header.utilities' | 'deliverables.video' | 'conversation.chat.turnTail'
-    | 'sidebar.right.pane.tab' | 'sidebar.right.pane.tab.title' | 'conversation.user.text.node'>) => renderSlot('settings.general.item', {}))
+  } }, ({ renderSlot }: PropsRenderSlots<'settings.general.item' | 'conversation.chat.footer' | 'conversation.input.dock'
+    | 'conversation.chat.markdown.resource-link' | 'conversation.session.header.utilities' | 'deliverables.video' | 'conversation.chat.node'
+    | 'conversation.user.text.node'>) => renderSlot('settings.general.item', {}))
   const remote = new VideoRemote(ctx)
-  return { ctx, locale, sessions, form, remote, references, referenceReleased, registerSource, openResource,
-    registerTab, registerResource }
+  return { ctx, locale, sessions, form, remote, references, referenceReleased, registerSource, registerResource }
 }
 
 it('retains the selected-video codec across accepted presentation changes until the plugin unloads', async () => {
-  const { ctx, form, remote, references, referenceReleased, registerSource, openResource } = await fixture(true)
+  const { ctx, form, remote, references, referenceReleased, registerSource } = await fixture(true)
   const dispose = await apply(ctx)
   await waitFor(() => { expect(ctx.slots.entries('conversation.session.header.utilities')).toHaveLength(1) })
   const selected = references.get(VIDEO_REFERENCE_SOURCE)
@@ -109,7 +103,6 @@ it('retains the selected-video codec across accepted presentation changes until 
   const sessionId = inventory([]).sessionId, item = source(), signal = new AbortController().signal
   const ref = videoWorkspaceAddress(sessionId, { kind: 'source', sourceId: item.id, sourceVersion: 'v1' })
   expect(selected.openReference?.({ sessionId }, { ref })).toBe(true)
-  expect(openResource).toHaveBeenCalledOnce()
   act(() => { form.publish({ status: 'ready', writable: true, value: { enabled: false } }) })
   await waitFor(() => { expect(ctx.slots.entries('conversation.session.header.utilities')).toHaveLength(0) })
   expect(references.get(VIDEO_REFERENCE_SOURCE)).toBe(selected)
@@ -117,7 +110,6 @@ it('retains the selected-video codec across accepted presentation changes until 
   expect(registerSource).toHaveBeenCalledTimes(2)
   expect(referenceReleased).not.toHaveBeenCalled()
   expect(selected.openReference?.({ sessionId }, { ref })).toBe(false)
-  expect(openResource).toHaveBeenCalledOnce()
   expect(await selected.codec.serialize(ref, signal)).toContain('"source_version": "v1"')
   expect(await reviewMode.codec.serialize(VIDEO_REVIEW_REFERENCE, signal)).toBe(VIDEO_REVIEW_REQUEST)
   expect(reviewMode.codec.clipboardText(VIDEO_REVIEW_REFERENCE)).toBe(ctx.locale.bind(NS)('readOnlyReview'))
@@ -152,7 +144,7 @@ it('keeps settings mounted while disabling and remounting every optional contrib
   const injected = Reflect.apply(overlay.inject, undefined, [id]) as Partial<VideoInjected>
   if (!injected.detectShots) throw Error('Workspace detection is incomplete')
   const delivered = ctx.slots.entries('deliverables.video')[0]
-  const generated = ctx.slots.entries('conversation.chat.turnTail')[0]
+  const generated = ctx.slots.entries('conversation.chat.node')[0]
   if (!delivered?.select || !delivered.inject || !generated?.inject) throw Error('Video playback contributions are incomplete')
   // Registry entries erase the named chain's input type.
   const select = delivered.select as (props: Pick<PropsRuntime<'deliverables.video'>,
@@ -163,7 +155,7 @@ it('keeps settings mounted while disabling and remounting every optional contrib
   const controller = new AbortController()
   expect(injected.pixelsPerSecond).toBe(64)
   expect(await injected.detectShots(id, source().id, 'v1', controller.signal)).toEqual(analysis(source()))
-  expect(remote.operations.detect).toHaveBeenCalledExactlyOnceWith(id, source().id, 'v1', controller.signal)
+  expect(remote.operations.detect).toHaveBeenCalledExactlyOnceWith(id, source().id, 'v1', expect.any(AbortSignal))
   const detectionFailure = new RemoteError('gateway/internal', 'Unavailable detector', {})
   remote.operations.detect.mockResolvedValueOnce({ ok: false, error: detectionFailure })
   await expect(injected.detectShots(id, source().id, 'v1', controller.signal)).rejects.toBe(detectionFailure)
@@ -173,8 +165,8 @@ it('keeps settings mounted while disabling and remounting every optional contrib
   await expect(settings.setEnabled(false)).rejects.toThrow('Session video setting was refused')
   expect(ctx.slots.entries('conversation.session.header.utilities')).toHaveLength(1)
   await settings.setEnabled(false)
-  for (const slot of ['conversation.session.header.utilities', 'conversation.chat.pinned', 'conversation.input.dock', 'deliverables.video',
-    'conversation.chat.turnTail', 'conversation.chat.markdown.resource-link'] as const) {
+  for (const slot of ['conversation.session.header.utilities', 'conversation.chat.footer', 'conversation.input.dock', 'deliverables.video',
+    'conversation.chat.node', 'conversation.chat.markdown.resource-link'] as const) {
     expect(ctx.slots.entries(slot)).toHaveLength(0)
   }
   expect(ctx.uiConversation.headerPresentations.getSnapshot()).toBeUndefined()
@@ -204,8 +196,8 @@ it('releases the generated namespace when initialization fails', async () => {
 it('reports a failed optional scope and allows a later accepted setting to retry it', async () => {
   const { ctx, form, remote } = await fixture(true)
   const error = vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
-  const registration = vi.spyOn(ctx.sidebarRightTabs, 'register')
-    .mockImplementationOnce(() => { throw Error('Video tab owner unavailable') })
+  const registration = vi.spyOn(ctx.resources, 'register')
+    .mockImplementationOnce(() => { throw Error('Video resource owner unavailable') })
   const dispose = await apply(ctx)
   await waitFor(() => { expect(error).toHaveBeenCalled() })
   expect(ctx.slots.entries('conversation.session.header.utilities')).toHaveLength(0)
@@ -217,64 +209,50 @@ it('reports a failed optional scope and allows a later accepted setting to retry
   expect(remote.disposed).toHaveBeenCalledOnce()
 })
 
-it('routes native workspace titles, valid advice links and local menu actions through their owning conversation', async () => {
-  const { ctx, locale, openResource, registerTab } = await fixture(true)
+it('routes all navigation to one active card per conversation without a sidebar service', async () => {
+  const { ctx, references } = await fixture(true)
   const dispose = await apply(ctx)
   await waitFor(() => { expect(ctx.slots.entries('conversation.session.header.utilities')).toHaveLength(1) })
-  const definition = registerTab.mock.calls[0]?.[0]
-  if (definition === undefined) throw Error('Video tab definition is unavailable')
   const sessionId = inventory([]).sessionId, item = source()
-  const address = videoWorkspaceAddress(sessionId, { kind: 'source', sourceId: item.id, sourceVersion: 'v1' })
-  expect(definition.canOpen?.('sidebar://session-video')).toBe(true)
-  expect(definition.canOpen?.(address)).toBe(true)
-  expect(definition.canOpen?.('dsh-resource://other/item')).toBe(false)
-  const t = locale.bind(NS)
-  expect(definition.title(address)).toBe(t('library'))
-  expect(definition.guide?.[0]?.title()).toBe(t('library'))
-  const title = ctx.slots.entries('sidebar.right.pane.tab.title')[0]
-  if (title === undefined) throw Error('Video title component is unavailable')
-  const titleProps = { sessionId, t, useTabInfo: () => ({ tab: { navigation: { address } } }),
-    useResource: () => ({ value: inventory([item]) }) }
-  expect(Reflect.apply(title.component as () => string, undefined, [titleProps])).toBe(item.label)
-  expect(Reflect.apply(title.component as () => string, undefined, [{ ...titleProps, useResource: () => ({}) }])).toBe(t('library'))
-  expect(Reflect.apply(title.component as () => string, undefined, [{ ...titleProps,
-    useTabInfo: () => ({ tab: { navigation: { address: 'invalid' } } }) }])).toBe(t('library'))
+  const target = { kind: 'source' as const, sourceId: item.id, sourceVersion: 'v1' }
+  const address = videoWorkspaceAddress(sessionId, target)
   const header = ctx.slots.entries('conversation.session.header.utilities')[0]
-  if (header?.inject === undefined) throw Error('Video actions are unavailable')
+  const footer = ctx.slots.entries('conversation.chat.footer')[0]
+  if (header?.inject === undefined || footer?.inject === undefined) throw Error('Video card actions are unavailable')
   const actions = Reflect.apply(header.inject, undefined, [sessionId]) as VideoInjected
-  actions.openWorkspace()
-  actions.openWorkspace('float')
+  const other = Reflect.apply(footer.inject, undefined, [shotSessionId]) as VideoInjected
+  const snapshot = actions.hooks.videoCard
+  actions.openWorkspace('footer')
+  expect(snapshot.getSnapshot()).toEqual({ placement: 'footer', revision: 1, navigation: null })
   const currentShot = shot(item)
-  actions.openWorkspace('sidebar', currentShot, 'compare')
-  actions.openWorkspace('sidebar', undefined, 'compare')
-  expect(openResource.mock.calls.slice(-4)).toEqual([
-    [videoWorkspaceAddress(sessionId), { kind: 'session-video', destination: 'sidebar' }],
-    [videoWorkspaceAddress(sessionId), { kind: 'session-video', destination: 'float' }],
-    [videoWorkspaceAddress(sessionId), { kind: 'session-video', destination: 'sidebar',
-      params: { sessionId, target: currentShot, compareVersions: true } }],
-    [videoWorkspaceAddress(sessionId), { kind: 'session-video', destination: 'sidebar' }],
-  ])
+  actions.openWorkspace('delivered:4:0', { sessionId, target: currentShot, compareVersions: true })
+  expect(snapshot.getSnapshot()).toEqual({ placement: 'delivered:4:0', revision: 2,
+    navigation: { sessionId, target: currentShot, compareVersions: true } })
+  actions.closeWorkspace('footer')
+  expect(snapshot.getSnapshot()?.placement).toBe('delivered:4:0')
+  expect(other.hooks.videoCard.getSnapshot()).toBeNull()
+  actions.closeWorkspace('delivered:4:0')
+  expect(snapshot.getSnapshot()).toBeNull()
   expect(ctx.slots.entries('conversation.input.dock').map(entry => entry.options.id)).toEqual(['muse-video-scope'])
   const adviceEntry = ctx.slots.entries('conversation.chat.markdown.resource-link')[0]
   if (adviceEntry?.inject === undefined) throw Error('Video advice actions are unavailable')
   const advice = Reflect.apply(adviceEntry.inject, undefined, [sessionId]) as VideoSuggestionLinkInjected
-  openResource.mockClear()
-  advice.openAdvice({ sessionId: inventory([]).sessionId, target: currentShot, seekSeconds: 5 })
-  expect(openResource).toHaveBeenCalledExactlyOnceWith(videoWorkspaceAddress(sessionId), {
-    kind: 'session-video', destination: 'sidebar', params: { sessionId, target: currentShot, seekSeconds: 5 },
-  })
-  advice.openAdvice({ sessionId: shotSessionId, target: currentShot, seekSeconds: 5 })
-  expect(openResource).toHaveBeenCalledOnce()
+  const foreign = { sessionId: shotSessionId, target: currentShot, seekSeconds: 5 }
+  advice.openAdvice(foreign)
+  expect(snapshot.getSnapshot()).toEqual({ placement: 'footer', revision: 3, navigation: foreign })
+  expect(other.hooks.videoCard.getSnapshot()).toBeNull()
   const entries = ctx.slots.entries('conversation.user.text.node')
   const selection = entries.find(entry => entry.options.key === 'muse-video-selection')
   const review = entries.find(entry => entry.options.key === 'muse-video-review')
   if (selection?.inject === undefined || review === undefined) throw Error('Video text contributions are unavailable')
   const selected = Reflect.apply(selection.inject, undefined, [sessionId]) as VideoSelectionTextInjected
-  openResource.mockClear()
   selected.openVideoSelection('invalid')
   selected.openVideoSelection(address.replace(String(sessionId), 'another-conversation'))
+  expect(snapshot.getSnapshot()?.revision).toBe(3)
   selected.openVideoSelection(address)
-  expect(openResource).toHaveBeenCalledExactlyOnceWith(address, { kind: 'session-video', destination: 'sidebar' })
+  expect(snapshot.getSnapshot()).toEqual({ placement: 'footer', revision: 4, navigation: { sessionId, target } })
+  expect(references.get(VIDEO_REFERENCE_SOURCE)?.openReference?.({ sessionId }, { ref: address })).toBe(true)
+  expect(snapshot.getSnapshot()).toEqual({ placement: 'footer', revision: 5, navigation: { sessionId, target } })
   expect(Reflect.apply(review.component as () => null, undefined, [])).toBeNull()
   await dispose()
 })

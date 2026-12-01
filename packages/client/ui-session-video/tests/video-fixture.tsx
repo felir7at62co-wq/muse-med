@@ -10,16 +10,23 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createVideoStore } from '../src/client/store.ts'
 import { VideoHeader } from '../src/client/VideoHeader.tsx'
-import { DeliveredVideoCard, GeneratedVideoCards } from '../src/client/InlineVideoCard.tsx'
+import { DeliveredVideoCard, GeneratedVideoCards, GenerationProgressCard, VideoViewRequestCard } from '../src/client/InlineVideoCard.tsx'
 import { VideoComposerScope } from '../src/client/VideoComposerScope.tsx'
-import type { VideoInjected } from '../src/client/face.ts'
+import type { VideoCardRequest, VideoInjected } from '../src/client/face.ts'
+import type { GeneratedVideoNode, GenerationProgressNode } from '../src/client/generated-video-node.ts'
+import type { VideoViewRequestNode } from '../src/client/video-view-request.ts'
 import { NS, en, zh } from '../src/client/locales.ts'
 import type { OwnerOf } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ResourceSnapshot } from '@deepseek-ai/dsh-client-resources/client'
+import type { JubianProjectLatestClip } from '@deepseek-ai/dsh-tool-jubian/types'
+import { ConversationVideoCard } from '../src/client/ConversationVideoCard.tsx'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {
     'test.video.delivered': { kind: 'list'; scope: 'session'; owner: OwnerOf<'deliverables.video'> }
+    'test.video.generated': { kind: 'list'; scope: 'session'; owner: { node: GeneratedVideoNode } }
+    'test.video.progress': { kind: 'list'; scope: 'session'; owner: { node: GenerationProgressNode } }
+    'test.video.view-request': { kind: 'list'; scope: 'session'; owner: { node: VideoViewRequestNode } }
   }
 }
 
@@ -58,6 +65,8 @@ export function inventory(sources: SessionVideoSource[], issues: string[] = []):
 export async function fixture(items: SessionVideoSource[] = [source()]) {
   const runtime = await SlotTestRuntime.create()
   const animations = Object.getOwnPropertyDescriptor(Element.prototype, 'getAnimations')
+  const scroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
+  const scrollIntoView = vi.fn<Element['scrollIntoView']>()
   const retained: { reference?: SessionReference } = {}
   onTestFinished(async () => {
     retained.reference?.release()
@@ -65,11 +74,14 @@ export async function fixture(items: SessionVideoSource[] = [source()]) {
     vi.restoreAllMocks(); vi.unstubAllGlobals()
     if (animations) Object.defineProperty(Element.prototype, 'getAnimations', animations)
     else Reflect.deleteProperty(Element.prototype, 'getAnimations')
+    if (scroll) Object.defineProperty(Element.prototype, 'scrollIntoView', scroll)
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
   })
   Object.defineProperty(Element.prototype, 'getAnimations', { configurable: true, value: () => [] })
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView })
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
-  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
+  const playMedia = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
   const locale = new LocaleRuntime(runtime.ctx)
   runtime.ctx.provide('locale', locale)
   runtime.slots.installLocale(locale)
@@ -95,14 +107,28 @@ export async function fixture(items: SessionVideoSource[] = [source()]) {
   })
   const store = createVideoStore()
   const resource = createSnapshotStore<ResourceSnapshot<SessionVideoInventory>>({ status: 'live', value: inventory(items), failure: undefined })
-  runtime.slots.provideRoot({ keyedHooks: { resource: () => resource } })
-  const openWorkspace = vi.fn<VideoInjected['openWorkspace']>(), refreshVideos = vi.fn(), addTargetReference = vi.fn().mockReturnValue(true),
+  const projectClip = createSnapshotStore<ResourceSnapshot<readonly JubianProjectLatestClip[]>>({
+    status: 'loading', value: undefined, failure: undefined,
+  })
+  const readResource = vi.fn((address: string) => address.startsWith('dsh-resource://jubian-project-latest/') ? projectClip : resource)
+  runtime.slots.provideRoot({ keyedHooks: { resource: readResource } })
+  const videoCard = createSnapshotStore<VideoCardRequest | null>(null)
+  let revision = 0
+  const openWorkspace = vi.fn<VideoInjected['openWorkspace']>((placement, navigation = null) => {
+    videoCard.set({ placement, revision: ++revision, navigation })
+  })
+  const closeWorkspace: VideoInjected['closeWorkspace'] = (placement) => {
+    if (videoCard.getSnapshot()?.placement === placement) videoCard.set(null)
+  }
+  const refreshVideos = vi.fn(), addTargetReference = vi.fn().mockReturnValue(true),
     removeTargetReference = vi.fn().mockReturnValue(true)
-  const injected = { detectShots, pixelsPerSecond: 48, openWorkspace, refreshVideos, addTargetReference, removeTargetReference,
+  const injected = { hooks: { videoCard }, detectShots, pixelsPerSecond: 48, openWorkspace, closeWorkspace,
+    refreshVideos, addTargetReference, removeTargetReference,
     setReviewMode: vi.fn().mockReturnValue(true), addVideoAttachment: vi.fn().mockReturnValue(true) }
   await runtime.declare({ 'conversation.session.header.utilities': { kind: 'list', scope: 'session' },
-    'test.video.delivered': { kind: 'list', scope: 'session' }, 'conversation.chat.turnTail': { kind: 'list', scope: 'session' },
-    'conversation.input.dock': { kind: 'list', scope: 'session' } })
+    'test.video.delivered': { kind: 'list', scope: 'session' }, 'test.video.generated': { kind: 'list', scope: 'session' },
+    'test.video.view-request': { kind: 'list', scope: 'session' }, 'test.video.progress': { kind: 'list', scope: 'session' },
+    'conversation.input.dock': { kind: 'list', scope: 'session' }, 'conversation.chat.footer': { kind: 'list', scope: 'session' } })
   await runtime.mount({ inject: ['slots'], apply(ctx) {
     ctx.slots.register({ name: 'test.video.delivered', id: 'owner',
       children: { 'deliverables.video': { kind: 'chain', scope: 'session' } } },
@@ -111,11 +137,18 @@ export async function fixture(items: SessionVideoSource[] = [source()]) {
       inject: () => injected }, VideoHeader)
     ctx.slots.register({ name: 'deliverables.video', store, locale: NS, select: () => true,
       inject: () => injected }, DeliveredVideoCard)
-    ctx.slots.register({ name: 'conversation.chat.turnTail', id: 'generated', store, locale: NS,
+    ctx.slots.register({ name: 'test.video.generated', id: 'generated', store, locale: NS,
       inject: () => injected }, GeneratedVideoCards)
+    ctx.slots.register({ name: 'test.video.progress', id: 'progress', store, locale: NS,
+      inject: () => injected }, GenerationProgressCard)
+    ctx.slots.register({ name: 'test.video.view-request', id: 'view-request', store, locale: NS,
+      inject: () => injected }, VideoViewRequestCard)
     ctx.slots.register({ name: 'conversation.input.dock', id: 'video-scope', store, locale: NS }, VideoComposerScope)
+    ctx.slots.register({ name: 'conversation.chat.footer', id: 'video-footer', store, locale: NS,
+      inject: () => injected }, ConversationVideoCard)
   } })
   const panel = runtime.renderSlot('conversation.session.header.utilities', { activeView: null, selectView: vi.fn() }, { session: reference })
   const instance = runtime.storeOf('conversation.session.header.utilities', reference) as ReturnType<typeof store.create>
-  return { runtime, panel, reference, instance, detectShots, inputActions, input, openWorkspace, resource, chat }
+  return { runtime, panel, reference, instance, detectShots, inputActions, input, openWorkspace, resource, chat,
+    projectClip, readResource, playMedia, scrollIntoView, refreshVideos, addVideoAttachment: injected.addVideoAttachment }
 }

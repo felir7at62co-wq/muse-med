@@ -2,6 +2,7 @@
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -11,6 +12,7 @@ const state = vi.hoisted(() => ({
   target: 'mac-arm64' as 'mac-arm64' | 'mac-x64' | 'win-x64',
   pnpm: '11.7.0' as string | undefined,
   failure: undefined as 'electron' | 'primary' | 'cli' | undefined,
+  downloadElectron: vi.fn<typeof import('@electron/get').downloadArtifact>(async () => 'electron.zip'),
   preparePrimary: vi.fn(),
   extractElectron: vi.fn(),
   commandLink: vi.fn(),
@@ -22,7 +24,7 @@ vi.mock('../scripts/desktop-build-paths.mjs', async importOriginal => ({
     runtime: join(state.root, 'runtime'), electron: join(state.root, 'electron'), downloads: join(state.root, 'downloads'),
   }),
 }))
-vi.mock('@electron/get', () => ({ downloadArtifact: async () => 'electron.zip' }))
+vi.mock('@electron/get', () => ({ downloadArtifact: state.downloadElectron }))
 vi.mock('extract-zip', () => ({ default: state.extractElectron }))
 vi.mock('node:child_process', async importOriginal => ({
   ...await importOriginal<typeof import('node:child_process')>(),
@@ -79,10 +81,24 @@ afterEach(async () => {
 it.each(['mac-arm64', 'mac-x64', 'win-x64'] as const)('prepares %s with one pnpm distribution and its CLI resources', async (target) => {
   state.target = target
   const windows = target === 'win-x64'
+  const platform = windows ? 'win32' : 'darwin'
+  const arch = target === 'mac-arm64' ? 'arm64' : 'x64'
+  const require = createRequire(import.meta.url)
+  const { version } = require('electron/package.json') as { version: string }
+  const checksums = require('electron/checksums.json') as Record<string, string>
+  const archive = `electron-v${version}-${platform}-${arch}.zip`
   if (windows) process.argv.push('--defer-primary-runtime-smoke')
   const runtime = join(state.root, 'runtime')
   mkdirSync(join(runtime, 'pnpm'), { recursive: true })
   await import('../scripts/prepare-runtime.ts')
+  expect(checksums[archive]).toMatch(/^[0-9a-f]{64}$/)
+  expect(state.downloadElectron).toHaveBeenCalledOnce()
+  const download = state.downloadElectron.mock.lastCall?.[0]
+  expect(download).toMatchObject({
+    version, platform, arch, artifactName: 'electron', cacheRoot: join(state.root, 'downloads'),
+  })
+  expect(download?.checksums?.[archive]).toBe(checksums[archive])
+  expect(download?.unsafelyDisableChecksums).toBeUndefined()
   expect(existsSync(join(runtime, 'pnpm'))).toBe(false)
   expect(existsSync(join(runtime, 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'))).toBe(true)
   expect(existsSync(join(runtime, 'bin', 'node'))).toBe(true)
@@ -94,7 +110,7 @@ it.each(['mac-arm64', 'mac-x64', 'win-x64'] as const)('prepares %s with one pnpm
   })
   expect(state.preparePrimary).toHaveBeenCalledWith({ deferSmoke: windows })
   if (windows) expect(state.commandLink).not.toHaveBeenCalled()
-  else expect(state.commandLink).toHaveBeenCalledWith(join(runtime, 'cli'), target === 'mac-arm64' ? 'arm64' : 'x64', '12.0')
+  else expect(state.commandLink).toHaveBeenCalledWith(join(runtime, 'cli'), arch, '12.0')
 })
 
 it.each([

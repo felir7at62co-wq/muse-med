@@ -38,7 +38,7 @@ kind: "package-reference"
 
 用户内容保留原生右对齐气泡。可选界面插件拥有额外的气泡颜色或圆角样式。Assistant 回复采用敞开的全宽正文，不添加气泡底色或内边距。推理与工具过程行保留各自的展示。原生图片、操作、流式节点身份、代码滚动及宽表扩展保持可用。
 
-会话作用域的 `conversation.chat.pinned` 列表在 Chat 框架内、裁剪的聊天记录区域上方渲染。贡献接收原生会话、Chat 与输入数据。共用列表以及 `data-chat-frame` / `data-chat-scroll` DOM 锚点不承载特定功能逻辑。
+会话作用域的 `conversation.chat.pinned` 列表在 Chat 框架内、裁剪的聊天记录区域上方渲染。会话作用域的 `conversation.chat.footer` 列表在聊天记录滚动区内、Chat 消息行之后渲染。贡献接收原生会话、Chat 与输入数据。列表以及 `data-chat-frame` / `data-chat-scroll` DOM 锚点不承载特定功能逻辑。
 
 <a id="reference-previews"></a>
 ## 引用预览

@@ -1,6 +1,6 @@
 /** Workspace browsing retains observed analyses and retries failed observations. */
 import { expect, it } from 'vitest'
-import { createVideoStore } from '../src/client/store.ts'
+import { createVideoStore, videoView } from '../src/client/store.ts'
 import { source, analysis } from './video-fixture.tsx'
 
 it('keeps completed source observations when retrying only the failed analyses', () => {
@@ -13,5 +13,5 @@ it('keeps completed source observations when retrying only the failed analyses',
   if (!observedShot) throw Error('The fixture has no observed shot')
   state.actions.selectShot({ sourceId: first.id, shotId: observedShot.id, time: 1 })
   state.actions.select(second.id)
-  expect(state.getSnapshot()).toMatchObject({ selected: second.id, selectedShot: null })
+  expect(videoView(state.getSnapshot())).toMatchObject({ selected: second.id, selectedShot: null })
 })

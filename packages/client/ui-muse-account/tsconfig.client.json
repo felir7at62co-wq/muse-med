@@ -19,6 +19,21 @@
       "path": "../../client/locale/tsconfig.client.json"
     },
     {
+      "path": "../resources"
+    },
+    {
+      "path": "../store"
+    },
+    {
+      "path": "../ui-chat/tsconfig.client.json"
+    },
+    {
+      "path": "../ui-conversation/tsconfig.client.json"
+    },
+    {
+      "path": "../ui-layout"
+    },
+    {
       "path": "../../client/ui-primitives"
     },
     {
@@ -28,10 +43,19 @@
       "path": "../../client/ui-settings/tsconfig.client.json"
     },
     {
+      "path": "../ui-sidebar"
+    },
+    {
+      "path": "../ui-sidebar-right"
+    },
+    {
       "path": "../../client/ui-slots"
     },
     {
       "path": "../../host/muse-account/tsconfig.host.json"
+    },
+    {
+      "path": "../../core/session"
     },
     {
       "path": "../ui-message-feedback"
@@ -43,6 +67,11 @@
     "src/client/index.ts",
     "src/client/mount.ts",
     "src/client/locales.ts",
+    "src/client/console-feature-pages.ts",
+    "src/client/feature-local-navigation.ts",
+    "src/client/feature-page-request.ts",
+    "src/client/data-board-resource.ts",
+    "src/client/FeaturePageCard.tsx",
     "src/client/MuseAccountLauncher.tsx",
     "src/client/MuseAccountOnboarding.tsx",
     "src/client/MuseAccountDetails.tsx",

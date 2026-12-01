@@ -167,6 +167,35 @@ describe('ui-settings-general apply', () => {
     expect(close).toHaveBeenCalledOnce()
   })
 
+  it('opens only registered settings sections and retires navigation with the shell', async ({ mock, start }) => {
+    const { c } = await client(mock, start)
+    const navigation = c.ctx.get('settingsNavigation')!
+    const entry = c.ctx.slots.entries('sidebar.settings')[0]!
+    const store = (entry.store as ReturnType<typeof createSettingsShellStore>).create()
+    expect(navigation.hasSection('general')).toBe(true)
+    expect(navigation.open()).toBe(true)
+    expect(store.getSnapshot()).toEqual({ open: true, activeId: undefined })
+    store.actions.close()
+
+    expect(navigation.hasSection('dynamic-settings')).toBe(false)
+    expect(navigation.open('dynamic-settings')).toBe(false)
+    expect(store.getSnapshot().open).toBe(false)
+    const dispose = c.ctx.slots.register({ name: 'settings.section', id: 'dynamic-settings' }, () => null)
+    try {
+      expect(navigation.hasSection('dynamic-settings')).toBe(true)
+      expect(navigation.open('dynamic-settings')).toBe(true)
+      expect(store.getSnapshot()).toEqual({ open: true, activeId: 'dynamic-settings' })
+    } finally { dispose() }
+    expect(navigation.open('dynamic-settings')).toBe(false)
+    expect(navigation.open('general')).toBe(true)
+    expect(store.getSnapshot()).toEqual({ open: true, activeId: 'general' })
+
+    await c.reload(SELF)
+    expect(navigation.hasSection('general')).toBe(false)
+    expect(navigation.open()).toBe(false)
+    expect(c.ctx.get('settingsNavigation')?.hasSection('general')).toBe(true)
+  })
+
   it('fills the five seats of the shell it declares, with the locale-following General label', async ({ mock, start }) => {
     const { c } = await client(mock, start)
     expect(c.ctx.locale.getSnapshot().active).toBe('zh')

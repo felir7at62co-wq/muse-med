@@ -1,12 +1,12 @@
 - region "Conversation videos":
   - heading "Conversation videos" [level=2]
+  - button "Collapse video card"
   - combobox "Choose episode":
     - option "All episodes"
     - option "Episode 31"
     - option "Episode 33" [selected]
     - option "Unassigned"
   - button "Video selection" [expanded]: production-second.mp4
-  - button "Float video preview"
   - group "Video selection":
     - paragraph: Play changes the preview. Check a video to add it to chat.
     - text: 2 selected in chat
@@ -14,7 +14,6 @@
     - 'checkbox "Select video: production-second.mp4" [checked]'
     - text: "Select video: production-second.mp4"
     - 'button "Switch video: production-second.mp4" [pressed]': production-second.mp4 Previewing
-  - text: Muse production-second.mp4
   - button "Play"
   - group "Timeline zoom":
     - button "Zoom out timeline"
@@ -28,7 +27,6 @@
   - text: Previewing Current video
   - button "Add current video to chat" [disabled]: Added to chat
   - button "Review selected videos"
-  - paragraph: Choose a video or segment, then describe your changes in chat.
   - text: 2 selected in chat
   - button "Clear selection"
   - text: Episode 31 · production-first.mp4

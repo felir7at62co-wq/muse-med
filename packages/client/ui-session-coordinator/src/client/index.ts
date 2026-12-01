@@ -1,7 +1,7 @@
 /** Retained Main Session navigation and owner-only Remote registrations. */
 import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import { fileAddressFor } from '@deepseek-ai/dsh-util-workspace-path'
-import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
+import type { LayoutFeatureEntryId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { TaskToast, type TaskNotice, type TaskToastInjected } from './TaskToast.tsx'
 import type { Context } from '@deepseek-ai/cordis'
@@ -34,7 +34,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 }
 
 /** Browser prerequisites before mounting the generated coordinator Remote. */
-export const inject = ['slots', 'locale', 'remote', 'resources', 'uiWorkspace', 'remoteAccess', 'conversation', 'uiConversation', 'sidebarRight']
+export const inject = ['slots', 'locale', 'remote', 'resources', 'uiWorkspace', 'remoteAccess', 'conversation', 'uiConversation', 'sidebarRight', 'layout']
 
 /**
  * Mount retained Main Session navigation and transient action feedback.
@@ -45,6 +45,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const disposeRemote = await ctx.remote.$mount(remote)
   const fiber = ctx.inject(['remote.sessionCoordinator', 'remote.session'], (scope) => {
     scope.effect(() => scope.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'coordination: dictionaries')
+    const t = scope.locale.bind(NS)
     const lifetime = new AbortController()
     scope.effect(() => () => { lifetime.abort() })
     let mainId: SessionId | null = null
@@ -81,20 +82,54 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     const notice = createSnapshotStore<TaskNotice | null>(null)
     let noticeSeq = 0
     const showNotice = (key: CoordinationKey, success: boolean): void => { notice.set({ seq: ++noticeSeq, key, success }) }
-    scope.remoteAccess.whenAccess('sessionCoordinator/openMain', () => followInitialMain(
-      lifetime.signal,
-      follow => scope.on('connection/reset', follow),
-      signal => scope.uiWorkspace.openInitialSession(async (navigation) => {
-        const result = await scope.remote.sessionCoordinator.openMain()
-        if (navigation.aborted) return undefined
-        if (!result.ok) { showNotice('failedMain', false); return undefined }
+    const openMain = (signal = lifetime.signal): Promise<void> => openRetainedMain(
+      signal,
+      () => scope.remote.sessionCoordinator.openMain(),
+      (id) => {
         identityEpoch++
-        rememberMain(result.value)
+        rememberMain(id)
         mainIdKnown = true
-        return result.value
-      }, signal),
-      (error) => { console.warn('Initial Main Session unavailable:', error); showNotice('failedMain', false) },
-    ))
+        scope.uiWorkspace.openSession(id)
+      },
+      () => { showNotice('failedMain', false) },
+    )
+    scope.remoteAccess.whenAccess('sessionCoordinator/openMain', () => {
+      const access = new AbortController()
+      const signal = AbortSignal.any([lifetime.signal, access.signal])
+      let pending = false
+      const disposeFeature = scope.layout.registerFeatureEntry({
+        id: 'main-session' as LayoutFeatureEntryId,
+        title: () => t('mainEntry'),
+        aliases: /(?:Muse(?:Med)?\s*)?(?:主会话|主对话)|\b(?:Muse(?:Med)?\s+)?main (?:session|conversation|chat)\b/iu,
+        open: () => {
+          if (signal.aborted || pending) return
+          pending = true
+          void openMain(signal).catch((error: unknown) => {
+            console.warn('Main Session unavailable:', error)
+            showNotice('failedMain', false)
+          }).finally(() => { pending = false })
+        },
+      })
+      const disposeInitial = followInitialMain(
+        signal,
+        follow => scope.on('connection/reset', follow),
+        attempt => scope.uiWorkspace.openInitialSession(async (navigation) => {
+          const result = await scope.remote.sessionCoordinator.openMain()
+          if (navigation.aborted) return undefined
+          if (!result.ok) { showNotice('failedMain', false); return undefined }
+          identityEpoch++
+          rememberMain(result.value)
+          mainIdKnown = true
+          return result.value
+        }, attempt),
+        (error) => { console.warn('Initial Main Session unavailable:', error); showNotice('failedMain', false) },
+      )
+      return () => {
+        access.abort()
+        disposeInitial()
+        disposeFeature()
+      }
+    })
     scope.remoteAccess.whenAccess('sessionCoordinator/watchMain', () => {
       let reader: AbortController | undefined
       const removeFilter = scope.uiWorkspace.registerBlankSessionFilter(id => mainIdKnown && id !== mainId)
@@ -133,17 +168,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     }, TaskToast))
     scope.slots.inject('sidebar.workspaces.entry', () => scope.slots.register({
       name: 'sidebar.workspaces.entry', id: 'muse-main-session', locale: NS,
-      inject: () => ({ openMain: (): Promise<void> => openRetainedMain(
-        lifetime.signal,
-        () => scope.remote.sessionCoordinator.openMain(),
-        (id) => {
-          identityEpoch++
-          rememberMain(id)
-          mainIdKnown = true
-          scope.uiWorkspace.openSession(id)
-        },
-        () => { showNotice('failedMain', false) },
-      ) }),
+      inject: () => ({ openMain }),
     }, MainEntry))
   })
   try { await fiber.await() } catch (error) { await fiber.dispose(); await disposeRemote(); throw error }

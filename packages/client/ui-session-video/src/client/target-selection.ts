@@ -34,15 +34,6 @@ export interface VideoWorkspaceNavigation {
   readonly editSuggestion?: string
   /** A returned shot opens at an aligned comparison position. */
   readonly compareVersions?: true
-  /** Presentation-only moves retain the navigation already applied to this workspace. */
-  readonly retainedNavigationKey?: string
-}
-
-declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
-  interface SidebarRightResourceParamsMap {
-    /** Source-local navigation carried by video advice links. */
-    'session-video': VideoWorkspaceNavigation
-  }
 }
 
 /** One recorded source version, optionally narrowed to its original cut coordinates. */

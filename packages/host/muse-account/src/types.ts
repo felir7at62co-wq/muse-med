@@ -274,6 +274,27 @@ export interface MuseFeedbackStatus extends MuseFeedbackReceipt {
   readonly updatedAt: string
 }
 
+/** Opaque work identifier assigned by the Data Station. */
+export type MuseDataBoardWorkId = Branded<'MuseDataBoardWorkId'>
+
+/** Hongguo daily boards selectable in the Data Board card. */
+export type MuseDataBoardChoice = 'comprehensive' | 'comic'
+
+/** Select one supported Hongguo daily board. */
+export interface MuseDataBoardRankingRequest {
+  readonly board: MuseDataBoardChoice
+}
+
+/** Live Data Station ranking preview and its observation date. */
+export interface MuseDataBoardPreview {
+  /** Published board name, or an empty string if the platform has no collected board. */
+  readonly boardName: string
+  /** Latest collected Beijing calendar date, or null before the first observation. */
+  readonly date: string | null
+  /** Up to three entries in official display order. Null fields were unavailable at the source. */
+  readonly rows: readonly { readonly id: MuseDataBoardWorkId; readonly position: number | null; readonly title: string | null }[]
+}
+
 /** Request to read the stored account or confirm it with the MUSE gateway. */
 export interface MuseAccountStatusRequest {
   /** Confirm the stored cookie with the gateway when true. */
@@ -311,6 +332,8 @@ export interface MuseAccountLoginResult {
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
+    'muse-data-board/sign-in-required': {}
+    'muse-data-board/unavailable': {}
     'muse-feedback/sign-in-required': {}
     'muse-feedback/account-changed': {}
     'muse-feedback/unconfirmed': {}

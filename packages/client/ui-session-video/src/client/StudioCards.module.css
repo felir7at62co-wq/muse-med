@@ -76,8 +76,7 @@
   background: var(--dsw-alias-bg-base);
 }
 
-:global([data-assistant-body]:has([data-muse-suggestion]):not(:has([data-muse-suggestion-card])))::before,
-.revisionAvatar {
+:global([data-assistant-body]:has([data-muse-suggestion]):not(:has([data-muse-suggestion-card])))::before {
   width: 30px;
   height: 30px;
   flex: 0 0 30px;
@@ -93,22 +92,11 @@
 
 .revision {
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
   min-width: 0;
-}
-
-.revisionBody {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  max-width: 100%;
-  padding: 12px 14px;
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-lg);
-  background: var(--dsw-alias-bg-base);
-  color: var(--dsw-alias-label-primary);
+  padding: 2px 4px;
 }
 
 .revisionTitle {
@@ -122,18 +110,11 @@
   overflow-wrap: anywhere;
 }
 
-.revisionControls {
+.revisionChoices {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
-}
-
-.revisionChoices {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -147,33 +128,4 @@
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: start;
-}
-
-.revisionThumbnail {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: 1 1 128px;
-  width: 160px;
-  min-width: 0;
-  max-width: 160px;
-  aspect-ratio: 16 / 9;
-  overflow: hidden;
-  border-radius: var(--dsw-radius-sm);
-  background: var(--dsw-alias-video-shelf-bg);
-  color: var(--dsw-alias-video-shelf-label);
-}
-
-.revisionThumbnail > video {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.revisionThumbnail > svg {
-  width: 20px;
-  height: 20px;
 }

@@ -289,6 +289,7 @@ export function ChatView({
                 cwd, openFile: requestOpenFile, inspectCall, forkAt, loadImage,
               }, { hookContext: flowContext })}
             </MarkdownDelegateProvider>
+            {renderSlot('conversation.chat.footer', {})}
             <div ref={interactionSurfaceRef} className={css.textInteraction} data-text-interaction-surface=""
               aria-hidden={textInteraction.active === null}>
               {textInteraction.active !== null && renderSlot('conversation.chat.text-interaction', {

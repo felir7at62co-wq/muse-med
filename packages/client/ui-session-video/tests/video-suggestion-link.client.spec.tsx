@@ -33,7 +33,10 @@ async function fixture(address: string, available = true) {
   await runtime.root.declare({ [key]: { kind: 'hoc', scope: 'session', inline: true } },
     ({ renderSlot, SessionProvider }) => <SessionProvider session={session}>
       <MarkdownDelegateProvider openResourceLink={openResourceLink}>
-        {renderSlot(key, { address, host: 'session-video' }, { entryKey: 'session-video', children: <a href={address}>Original link</a> })}
+        {renderSlot(key, { address, host: 'session-video' }, { entryKey: 'session-video', children: <>
+          <a href={address}>Original link</a>
+          <span>Adjacent text</span>
+        </> })}
       </MarkdownDelegateProvider>
     </SessionProvider>)
   await runtime.mount({ inject: ['slots'], apply: (ctx) => {
@@ -43,11 +46,11 @@ async function fixture(address: string, available = true) {
   return { view: runtime.renderRoot(), openResourceLink, openAdvice }
 }
 
-it('shows the exact time and separate draft action and delegates only their own addresses', async () => {
+it('routes the exact time and draft to distinct actions in the conversation card', async () => {
   const range = { ...shot(source()), startSeconds: 12.2, endSeconds: 15 }
   const inspect = videoWorkspaceAddress(sessionId, range)
   const address = `${inspect}&suggestion=Raise%20the%20brightness.`
-  const { view, openResourceLink } = await fixture(address)
+  const { view, openResourceLink, openAdvice } = await fixture(address)
   const locate = view.getByRole('link', { name: '00:12.20–00:15' })
   const draft = view.getByRole('link', { name: 'Use this suggestion in chat' })
   expect(locate.getAttribute('title')).toContain(source().label)
@@ -56,7 +59,9 @@ it('shows the exact time and separate draft action and delegates only their own 
   expect(openResourceLink).not.toHaveBeenCalled()
   fireEvent.click(locate)
   fireEvent.click(draft)
-  expect(openResourceLink.mock.calls).toEqual([[inspect], [address]])
+  expect(openResourceLink).not.toHaveBeenCalled()
+  expect(openAdvice.mock.calls).toEqual([[{ sessionId, target: range }],
+    [{ sessionId, target: range, editSuggestion: 'Raise the brightness.' }]])
 })
 
 it('shows the problem, source requirement and change with distinct seek and draft actions', async () => {
@@ -82,23 +87,40 @@ it.each([true, false])('keeps whole-video advice visible while its inventory is 
   const item = source()
   const inspect = videoWorkspaceAddress(sessionId, whole(item))
   const address = `${inspect}&suggestion=Adjust%20the%20color.`
-  const { view, openResourceLink } = await fixture(address, available)
+  const { view, openAdvice, openResourceLink } = await fixture(address, available)
   const draft = view.getByRole('link', { name: 'Use this suggestion in chat' })
   expect(view.queryByRole('link', { name: item.label })?.getAttribute('href')).toBe(available ? inspect : undefined)
   view.container.addEventListener('click', (event) => { event.preventDefault() }, { once: true })
   fireEvent.click(draft, { ctrlKey: true })
-  expect(openResourceLink).not.toHaveBeenCalled()
+  expect(openAdvice).not.toHaveBeenCalled()
   fireEvent.click(draft)
-  expect(openResourceLink).toHaveBeenCalledExactlyOnceWith(address)
+  expect(openResourceLink).not.toHaveBeenCalled()
+  expect(openAdvice).toHaveBeenCalledExactlyOnceWith({ sessionId, target: whole(item), editSuggestion: 'Adjust the color.' })
 })
 
-it('leaves ordinary and foreign links in their existing Markdown presentation', async () => {
+it('retains ordinary and foreign link text and opens them through the local card', async () => {
   for (const address of [videoWorkspaceAddress(sessionId, shot(source())),
     `${videoWorkspaceAddress(SessionId('another-chat'), shot(source()))}&suggestion=Adjust%20color`]) {
-    const { view, openResourceLink } = await fixture(address)
-    expect(view.getByRole('link', { name: 'Original link' }).getAttribute('href')).toBe(address)
+    const { view, openResourceLink, openAdvice } = await fixture(address)
+    const link = view.getByRole('link', { name: 'Original link' })
+    expect(link.getAttribute('href')).toBe(address)
     expect(view.queryByRole('link', { name: 'Use this suggestion in chat' })).toBeNull()
+    fireEvent.click(view.getByText('Adjacent text'))
+    expect(openAdvice).not.toHaveBeenCalled()
+    fireEvent.click(link)
+    expect(openAdvice).toHaveBeenCalledOnce()
     expect(openResourceLink).not.toHaveBeenCalled()
     view.unmount()
   }
+})
+
+it('leaves an unrecognized video address as an ordinary link', async () => {
+  const address = 'dsh-resource://session-video/no-session'
+  const { view, openAdvice } = await fixture(address)
+  const link = view.getByRole('link', { name: 'Original link' })
+  expect(link.getAttribute('href')).toBe(address)
+  expect(view.queryByRole('link', { name: 'Use this suggestion in chat' })).toBeNull()
+  link.addEventListener('click', (event) => { event.preventDefault() }, { once: true })
+  fireEvent.click(link)
+  expect(openAdvice).not.toHaveBeenCalled()
 })

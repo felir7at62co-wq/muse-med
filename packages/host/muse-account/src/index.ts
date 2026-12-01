@@ -23,6 +23,7 @@ import { MuseMediaClient } from './media.ts'
 import { MuseMediaImporter } from './media-import.ts'
 import { mountMuseMediaTools } from './media-tools.ts'
 import { MuseDouyinStationClient } from './douyin-station.ts'
+import { MuseDataBoardClient } from './data-board.ts'
 import { mountMuseDouyinTools } from './douyin-tools.ts'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-client-connection'
@@ -332,8 +333,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const mediaPostprocess = new MuseMediaPostprocessClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
     requestTimeoutMs: config.requestTimeoutMs })
   const browserLogin = new MuseBrowserLogin({ baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.requestTimeoutMs })
+  const dataBoard = new MuseDataBoardClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.requestTimeoutMs })
   ctx.effect(() => () => browserLogin.dispose(), 'muse-account: browser login')
+  ctx.effect(() => () => dataBoard.dispose(), 'muse-account: settle data board reads')
   const service = ctx.plugin(MuseAccountService, { controller, browserLogin, asr, models, feedback, voiceSlots, mediaPostprocess,
-    ...(remote === undefined ? {} : { remote }) })
+    dataBoard, ...(remote === undefined ? {} : { remote }) })
   await service.await()
 }

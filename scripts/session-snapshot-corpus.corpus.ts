@@ -27,6 +27,8 @@ const snapshotAdapters = [
   'apps/web/tests/code-language.snapshot.ts',
   'apps/web/tests/message-feedback-protocol.snapshot.ts',
   'apps/web/tests/minimal-preset.snapshot.ts',
+  'apps/web/tests/muse-data-board-card.snapshot.ts',
+  'apps/web/tests/muse-project-video-progress.snapshot.ts',
   'apps/web/tests/preset-migration.snapshot.ts',
   'apps/web/tests/session-video-inline.snapshot.ts',
   'apps/web/tests/subagent-fork-schedule.snapshot.ts',

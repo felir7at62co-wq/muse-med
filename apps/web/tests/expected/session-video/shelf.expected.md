@@ -1,13 +1,13 @@
 - region "Conversation videos":
   - heading "Conversation videos" [level=2]
+  - button "Collapse video card"
   - combobox "Choose episode":
     - option "All episodes" [selected]
     - option "Episode 31"
     - option "Episode 33"
     - option "Unassigned"
   - button "Video selection": three-shots.mp4
-  - button "Float video preview"
-  - text: Video segment 2 · {{clock}}–{{clock}} Muse three-shots.mp4
+  - text: Video segment 2 · {{clock}}–{{clock}}
   - button "Play"
   - group "Timeline zoom":
     - button "Zoom out timeline"
@@ -21,4 +21,3 @@
   - button "Whole video"
   - button "Add selected segment": Add to chat
   - button "Review selected videos"
-  - paragraph: Choose a video or segment, then describe your changes in chat.

@@ -33,6 +33,7 @@ export interface VideoSelectionData {
   readonly items: readonly {
     readonly label: string
     readonly reviewLink: string
+    readonly remoteUrl?: string
     readonly startSeconds?: number
     readonly endSeconds?: number
   }[]
@@ -62,6 +63,7 @@ export function parseVideoSelectionData(text: string): VideoSelectionData | null
   if (sessionId === undefined || parsed.data.some(item => parseVideoReference(item.review_link)?.sessionId !== sessionId)
     || new Set(parsed.data.map(item => item.review_link)).size !== parsed.data.length) return null
   return { sessionId, items: parsed.data.map(item => ({ label: item.label, reviewLink: item.review_link,
+    ...(item.remote_url === null ? {} : { remoteUrl: item.remote_url }),
     ...(item.start_seconds === undefined ? {} : { startSeconds: item.start_seconds }),
     ...(item.end_seconds === undefined ? {} : { endSeconds: item.end_seconds }) })) }
 }

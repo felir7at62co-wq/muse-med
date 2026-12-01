@@ -6,26 +6,27 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-deliverables/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
-import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-resources/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { IconPlayOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import remote from '@deepseek-ai/dsh-session-video/remote'
 import { createVideoStore } from './store.ts'
 import { NS, en, zh, ja, es, fr, de, ru, pt } from './locales.ts'
 import { VideoHeader } from './VideoHeader.tsx'
-import { DeliveredVideoCard, GeneratedVideoCards } from './InlineVideoCard.tsx'
+import { DeliveredVideoCard, GeneratedVideoCards, GenerationProgressCard, VideoViewRequestCard } from './InlineVideoCard.tsx'
+import { generatedVideoDefinition, generationProgressDefinition } from './generated-video-node.ts'
+import { viewRequestDefinition } from './video-view-request.ts'
 import { VideoSuggestionLink, type VideoSuggestionLinkInjected } from './VideoSuggestionLink.tsx'
-import type { VideoInjected } from './face.ts'
+import type { VideoCardRequest, VideoInjected } from './face.ts'
 import { readSessionVideoConfig, SETTINGS_ENTRY } from '../config.ts'
 import { PresentationRuntime } from './presentation-runtime.ts'
 import { PresentationSetting } from './PresentationSetting.tsx'
-import { VideoWorkspace } from './VideoWorkspace.tsx'
+import { ConversationVideoCard } from './ConversationVideoCard.tsx'
 import { createVideoResources } from './resource-provider.ts'
-import { parseVideoWorkspaceAddress, videoWorkspaceAddress } from './target-selection.ts'
+import { createVideoAnalysisBroker } from './analysis-broker.ts'
+import { parseVideoWorkspaceAddress, videoWorkspaceAddress, type VideoWorkspaceNavigation } from './target-selection.ts'
 import {
   createVideoReferenceSource, createVideoReviewReferenceSource, VIDEO_REFERENCE_SOURCE,
   VIDEO_REVIEW_REFERENCE_SOURCE, VIDEO_REVIEW_REFERENCE,
@@ -38,10 +39,7 @@ export { createVideoStore } from './store.ts'
 
 /** Services required before the generated Remote namespace mounts. */
 export const inject = ['slots', 'locale', 'remote', 'configForms', 'uiConversation', 'conversation', 'inputTriggers',
-  'sidebarRight', 'sidebarRightTabs', 'resources', 'sessions']
-
-const WORKSPACE_ID = '@deepseek-ai/dsh-client-ui-session-video/workspace'
-const WORKSPACE_KIND = 'session-video'
+  'resources', 'sessions']
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
   interface SessionReferenceSourceMap {
@@ -50,30 +48,24 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
   }
 }
 
-function VideoWorkspaceTitle({ t, sessionId, useTabInfo, useResource }:
-PropsRuntime<'sidebar.right.pane.tab.title'> & PropsLocale<'sessionVideo'>): string {
-  const navigation = parseVideoWorkspaceAddress(useTabInfo().tab.navigation.address)
-  const inventory = useResource<'session-video'>(videoWorkspaceAddress(sessionId)).value
-  const source = inventory?.sources.find(source => source.id === navigation?.target?.sourceId)
-  return source?.label ?? t('library')
-}
-
 /** Mount source queries, native video navigation, and delivery cards.
  * @param ctx - Browser plugin scope with native slots and locale.
  * @returns Disposer for all registrations and the generated Remote namespace.
  */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const disposeRemote = await ctx.remote.$mount(remote)
-  const plugin = ctx.inject(['slots', 'locale', 'remote.sessionVideo', 'inputTriggers', 'sidebarRight'], (scope) => {
+  const plugin = ctx.inject(['slots', 'locale', 'remote.sessionVideo', 'inputTriggers'], (scope) => {
     scope.effect(() => scope.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'session-video: dictionaries')
     const config = readSessionVideoConfig()
     const form = scope.configForms.get<{ enabled: boolean }>(SETTINGS_ENTRY)
     const t = scope.locale.bind(NS)
+    let revealReference: ((navigation: VideoWorkspaceNavigation) => void) | undefined
     scope.effect(() => scope.inputTriggers.registerSource(createVideoReferenceSource(
       (sessionId, signal) => scope.remote.sessionVideo.list(sessionId, signal),
       (address) => {
-        if (!(form.getSnapshot().value?.enabled ?? config.enabled)) return false
-        scope.sidebarRight.openResource(address, { kind: WORKSPACE_KIND, destination: 'sidebar' })
+        const navigation = parseVideoWorkspaceAddress(address)
+        if (!(form.getSnapshot().value?.enabled ?? config.enabled) || revealReference === undefined || navigation === null) return false
+        revealReference(navigation)
         return true
       },
       { invalid: () => t('referenceInvalid'), stale: () => t('referenceStale') },
@@ -83,17 +75,18 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     })), 'session-video: read-only review references')
     const runtime = new PresentationRuntime(async () => {
       const childScope = scope.inject(['slots', 'remote.sessionVideo', 'uiConversation', 'conversation',
-        'sidebarRight', 'sidebarRightTabs', 'resources', 'sessions'], (child) => {
+        'resources', 'sessions'], (child) => {
         const sessions = child.sessions
         const store = createVideoStore()
-        const operations = {
-          pixelsPerSecond: config.pixelsPerSecond,
-          detectShots: async (id, source, version, signal) => {
-            const result = await child.remote.sessionVideo.detect(id, source, version, signal)
-            if (!result.ok) throw result.error
-            return result.value
-          },
-        } satisfies Pick<VideoInjected, 'pixelsPerSecond' | 'detectShots'>
+        const analysis = createVideoAnalysisBroker(async (id, source, version, signal) => {
+          const result = await child.remote.sessionVideo.detect(id, source, version, signal)
+          if (!result.ok) throw result.error
+          return result.value
+        })
+        child.effect(() => () => analysis.dispose(), 'session-video: serialized visual analysis')
+        const operations: Pick<VideoInjected, 'pixelsPerSecond' | 'detectShots'> = {
+          pixelsPerSecond: config.pixelsPerSecond, detectShots: analysis.detect,
+        }
         const resources = createVideoResources((sessionId, signal) => {
           const reference = sessions.retain(sessionId, { source: 'sessionVideoWorkspace', signal })
           return {
@@ -119,31 +112,23 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
           name: 'conversation.user.text.node', key: 'muse-video-selection', locale: NS,
           inject: (sessionId: SessionId): VideoSelectionTextInjected => ({
             openVideoSelection: (address) => {
-              if (parseVideoWorkspaceAddress(address)?.sessionId !== sessionId) return
-              child.sidebarRight.openResource(address, { kind: WORKSPACE_KIND, destination: 'sidebar' })
+              const navigation = parseVideoWorkspaceAddress(address)
+              if (navigation?.sessionId === sessionId) injected(sessionId).openWorkspace('footer', navigation)
             },
           }),
         }, VideoSelectionText))
-        child.effect(() => child.sidebarRightTabs.register({
-          id: WORKSPACE_ID, kind: WORKSPACE_KIND, priority: 'builtin', keepMounted: true,
-          patterns: ['dsh-resource://session-video/**'],
-          canOpen: address => address === 'sidebar://session-video' || parseVideoWorkspaceAddress(address) !== null,
-          title: () => t('library'),
-          guide: [{ id: 'videos', order: 25, title: () => t('library'), icon: IconPlayOutlineRegular }],
-        }), 'session-video: workspace tab')
         const faces = new Map<SessionId, VideoInjected>()
-        child.effect(() => () => { faces.clear() }, 'session-video: workspace callbacks')
         const injected = (sessionId: SessionId): VideoInjected => {
           const previous = faces.get(sessionId)
           if (previous !== undefined) return previous
+          const videoCard = createSnapshotStore<VideoCardRequest | null>(null)
+          let revision = 0
           const value: VideoInjected = {
             ...operations,
-            openWorkspace: (destination = 'sidebar', target, intent) => {
-              const compare = intent === 'compare' && target?.kind === 'shot'
-              child.sidebarRight.openResource(videoWorkspaceAddress(sessionId, compare ? undefined : target), {
-                kind: WORKSPACE_KIND, destination,
-                ...(compare ? { params: { sessionId, target, compareVersions: true } } : {}),
-              })
+            hooks: { videoCard },
+            openWorkspace: (placement, navigation = null) => { videoCard.set({ placement, revision: ++revision, navigation }) },
+            closeWorkspace: (placement) => {
+              if (videoCard.getSnapshot()?.placement === placement) videoCard.set(null)
             },
             refreshVideos: () => { resources.refresh(sessionId) },
             addVideoAttachment: () => {
@@ -181,18 +166,19 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
           faces.set(sessionId, value)
           return value
         }
+        child.effect(() => {
+          revealReference = (navigation) => { injected(navigation.sessionId).openWorkspace('footer', navigation) }
+          return () => { revealReference = undefined; faces.clear() }
+        }, 'session-video: conversation card navigation')
         child.slots.inject('conversation.session.header.utilities', () => child.slots.register({
           name: 'conversation.session.header.utilities', id: 'muse-session-video-menu', locale: NS, store, inject: injected,
         }, VideoHeader))
         child.slots.inject('conversation.input.dock', () => child.slots.register({
           name: 'conversation.input.dock', id: 'muse-video-scope', order: 30, locale: NS, store,
         }, VideoComposerScope))
-        child.slots.inject('sidebar.right.pane.tab', () => child.slots.register({
-          name: 'sidebar.right.pane.tab', key: WORKSPACE_ID, locale: NS, store, inject: injected,
-        }, VideoWorkspace))
-        child.slots.inject('sidebar.right.pane.tab.title', () => child.slots.register({
-          name: 'sidebar.right.pane.tab.title', key: WORKSPACE_ID, locale: NS,
-        }, VideoWorkspaceTitle))
+        child.slots.inject('conversation.chat.footer', () => child.slots.register({
+          name: 'conversation.chat.footer', id: 'muse-session-video', locale: NS, store, inject: injected,
+        }, ConversationVideoCard))
         child.slots.inject('deliverables.video', () => child.slots.register({
           name: 'deliverables.video', select: () => true, locale: NS, store, inject: injected,
         }, DeliveredVideoCard))
@@ -200,16 +186,22 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
           name: 'conversation.chat.markdown.resource-link', key: 'session-video', id: 'muse-video-suggestion', locale: NS,
           inject: (sessionId: SessionId): VideoSuggestionLinkInjected => ({
             openAdvice: (navigation) => {
-              if (navigation.sessionId !== sessionId) return
-              child.sidebarRight.openResource(videoWorkspaceAddress(sessionId), {
-                kind: WORKSPACE_KIND, destination: 'sidebar', params: navigation,
-              })
+              injected(sessionId).openWorkspace('footer', navigation)
             },
           }),
         }, VideoSuggestionLink))
-        child.slots.inject('conversation.chat.turnTail', () => child.slots.register({
-          name: 'conversation.chat.turnTail', id: 'muse-generated-video', locale: NS, store, inject: injected,
+        child.uiConversation.events.register(generatedVideoDefinition)
+        child.uiConversation.events.register(generationProgressDefinition)
+        child.uiConversation.events.register(viewRequestDefinition)
+        child.slots.inject('conversation.chat.node', () => child.slots.register({
+          name: 'conversation.chat.node', key: 'muse-generated-video', locale: NS, store, inject: injected,
         }, GeneratedVideoCards))
+        child.slots.inject('conversation.chat.node', () => child.slots.register({
+          name: 'conversation.chat.node', key: 'muse-video-generation-progress', locale: NS, store, inject: injected,
+        }, GenerationProgressCard))
+        child.slots.inject('conversation.chat.node', () => child.slots.register({
+          name: 'conversation.chat.node', key: 'muse-video-view-request', locale: NS, store, inject: injected,
+        }, VideoViewRequestCard))
       })
       try { await childScope.await() } catch (error) { await childScope.dispose(); throw error }
       return { dispose: () => childScope.dispose() }

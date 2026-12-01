@@ -1,6 +1,5 @@
 /** Settled Agent advice opens the same recorded interval or prepares a draft. */
 import type { HocShare, PropsLocale, PropsRuntime, SlotMap } from '@deepseek-ai/dsh-client-ui-slots'
-import { useMarkdownDelegate } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MouseEvent } from 'react'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import { parseVideoWorkspaceAddress, videoWorkspaceAddress, type VideoWorkspaceNavigation } from './target-selection.ts'
@@ -29,21 +28,31 @@ function timecode(seconds: number): string {
  * @returns An interval link and draft action when the advice is actionable, otherwise the ordinary anchor.
  */
 export function VideoSuggestionLink({ address, sessionId, children, useResource, openAdvice, t }: VideoSuggestionLinkProps) {
-  const { openResourceLink } = useMarkdownDelegate()
   const navigation = parseVideoWorkspaceAddress(address)
-  if (navigation?.sessionId !== sessionId || navigation.target === undefined || navigation.editSuggestion === undefined
-    || openResourceLink === undefined) return children
+  if (navigation === null) return children
+  if (navigation.sessionId !== sessionId || navigation.target === undefined || navigation.editSuggestion === undefined) {
+    return <span onClickCapture={(event) => {
+      if (!(event.target instanceof Element) || event.target.closest('a')?.getAttribute('href') !== address) return
+      activate(() => { event.stopPropagation(); openAdvice(navigation) })(event)
+    }}>{children}</span>
+  }
   const exact = { ...navigation, target: navigation.target, editSuggestion: navigation.editSuggestion }
-  return <SuggestionActions address={address} navigation={exact} useResource={useResource} t={t}
-    openResourceLink={openResourceLink} openAdvice={openAdvice} />
+  return <SuggestionActions address={address} navigation={exact} useResource={useResource} t={t} openAdvice={openAdvice} />
 }
 
 type VideoSuggestion = VideoWorkspaceNavigation & Required<Pick<VideoWorkspaceNavigation, 'target' | 'editSuggestion'>>
 
-function SuggestionActions({ address, navigation, useResource, t, openResourceLink, openAdvice }:
+function activate(open: () => void): (event: MouseEvent<HTMLElement>) => void {
+  return (event) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    open()
+  }
+}
+
+function SuggestionActions({ address, navigation, useResource, t, openAdvice }:
 Pick<VideoSuggestionLinkProps, 'address' | 'useResource' | 't' | 'openAdvice'> & {
   readonly navigation: VideoSuggestion
-  readonly openResourceLink: (address: string) => void
 }) {
   const { sessionId, target, editSuggestion, issue, seekSeconds } = navigation
   const sources = useResource<'session-video'>(videoWorkspaceAddress(sessionId)).value?.sources ?? []
@@ -51,11 +60,7 @@ Pick<VideoSuggestionLinkProps, 'address' | 'useResource' | 't' | 'openAdvice'> &
   const scope = source === undefined ? undefined : videoSelectionLabel(source, target, t, sources)
   const interval = target.kind === 'shot' ? `${timecode(target.startSeconds)}–${timecode(target.endSeconds)}` : source?.label
   const inspect = videoWorkspaceAddress(sessionId, target, seekSeconds)
-  const activation = (open: () => void) => (event: MouseEvent<HTMLAnchorElement>) => {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-    event.preventDefault()
-    open()
-  }
+  const inspectNavigation = { sessionId, target, ...(seekSeconds === undefined ? {} : { seekSeconds }) }
   if (issue !== undefined && seekSeconds !== undefined) {
     return <span className={`${css.suggestion} ${css.adviceCard}`} data-muse-suggestion data-muse-suggestion-card
       role="group" aria-label={t('shotAdvice')}>
@@ -63,18 +68,18 @@ Pick<VideoSuggestionLinkProps, 'address' | 'useResource' | 't' | 'openAdvice'> &
         <span className={css.adviceAvatar} aria-hidden="true" />
         <span className={css.adviceBrand}>{t('brand')}</span>
         <a href={inspect} className={css.timeLink} title={scope}
-          onClick={activation(() => { openAdvice({ sessionId, target, seekSeconds }) })}>{timecode(seekSeconds)}</a>
+          onClick={activate(() => { openAdvice(inspectNavigation) })}>{timecode(seekSeconds)}</a>
       </span>
       <strong className={css.adviceProblem}>{issue.problem}</strong>
       <span className={css.adviceDetail}><span className={css.adviceLabel}>{t('adviceBasis')}</span><span>{issue.basis}</span></span>
       <span className={css.adviceDetail}><span className={css.adviceLabel}>{t('adviceChange')}</span><span>{editSuggestion}</span></span>
-      <a href={address} className={css.suggestionAction} onClick={activation(() => { openAdvice(navigation) })}>{t('bringSuggestion')}</a>
+      <a href={address} className={css.suggestionAction} onClick={activate(() => { openAdvice(navigation) })}>{t('bringSuggestion')}</a>
     </span>
   }
   return <span className={css.suggestion} data-muse-suggestion>
     {interval !== undefined && <a href={inspect} className={css.timeLink} title={scope}
-      onClick={activation(() => { openResourceLink(inspect) })}>{interval}</a>}
+      onClick={activate(() => { openAdvice(inspectNavigation) })}>{interval}</a>}
     <a href={address} className={css.suggestionAction} title={editSuggestion}
-      onClick={activation(() => { openResourceLink(address) })}>{t('bringSuggestion')}</a>
+      onClick={activate(() => { openAdvice(navigation) })}>{t('bringSuggestion')}</a>
   </span>
 }

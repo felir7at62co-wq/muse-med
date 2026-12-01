@@ -12,6 +12,8 @@
     "snapshots/session/working-budget-oracle.ts",
     "snapshots/session/muse-video-novel-ocr-capability/evidence.ts",
     "apps/web/tests/muse-main-display-cards.e2e.ts",
+    "apps/web/tests/muse-data-board-card.snapshot.ts",
+    "apps/web/tests/muse-project-video-progress.snapshot.ts",
     "apps/web/tests/muse-session-coordinator.e2e.ts",
     "snapshots/replay-diagnostics.ts",
     "snapshots/session/muse-session-product/budget.ts",

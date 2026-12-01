@@ -18,12 +18,13 @@ import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
 import { StaticRemoteAccess, usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
-import { RemoteError, type RemoteResult, type TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
+import { RemoteError, type RemoteResult, type TypertRemoteContribution, type TypertRemoteMap } from '@deepseek-ai/dsh-typert-protocol'
+import type {} from '@deepseek-ai/dsh-tool-jubian/remote'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ConnectionGeneration } from '@deepseek-ai/dsh-client-connection/client'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { ResourceRegistry } from '@deepseek-ai/dsh-client-resources/src/client/resources.ts'
-import type { VideoArtifactSha256, VideoRecoveryDigest, VideoRecoveryReview, VideoRecoveryStatus } from '../src/types.ts'
+import type { JubianProjectLatestClip, VideoArtifactSha256, VideoRecoveryDigest, VideoRecoveryReview, VideoRecoveryStatus } from '../src/types.ts'
 import type { RecoveryClient } from '../src/client/recovery-directory.ts'
 import type { RecoveryToastInjected } from '../src/client/VideoRecoverySection.tsx'
 import { JubianTokenSection } from '../src/client/JubianTokenSection.tsx'
@@ -57,6 +58,7 @@ async function bench(face: {
     $mount: mount,
     get jubianVideoRecovery(): unknown { const value: unknown = ctx.get('remote.jubianVideoRecovery'); return value },
     get jubianEpisodeDelivery(): unknown { const value: unknown = ctx.get('remote.jubianEpisodeDelivery'); return value },
+    get jubianProjectProgress(): unknown { const value: unknown = ctx.get('remote.jubianProjectProgress'); return value },
     get jubianToken(): unknown {
       const namespace: unknown = ctx.get('remote.jubianToken')
       return namespace
@@ -74,9 +76,69 @@ async function bench(face: {
 function declare(slots: SlotRegistry): () => void {
   return slots.register({
     name: 'root',
-    children: { 'settings.section': { kind: 'list', scope: 'root' }, 'shell.overlay': { kind: 'list', scope: 'root' } },
+    children: { 'settings.section': { kind: 'list', scope: 'root' }, 'shell.overlay': { kind: 'list', scope: 'root' },
+      'conversation.chat.node': { kind: 'keyed', scope: 'session' } },
   } as never, () => null)
 }
+
+it('mounts the configured project card and scopes its resources to the validated request', async () => {
+  const { ctx, slots } = await bench()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  declare(slots)
+  const resources = new ResourceRegistry(ctx)
+  ctx.provide('resources', resources)
+  const register = vi.fn()
+  ctx.provide('uiConversation', { events: { register } } as never)
+  const read = vi.fn<TypertRemoteMap['jubianProjectProgress/read']>()
+  ctx.provide('remote.jubianProjectProgress', { read })
+  const projectPageUrl = 'https://jubian.example/script/detail'
+  const dispose = await mountJubianTokenSettings(ctx, REMOTE, 1000, projectPageUrl)
+  onTestFinished(dispose)
+  expect(register).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'jubian-project-progress' }))
+  const [entry] = slots.entries('conversation.chat.node')
+  expect(entry?.options).toMatchObject({ key: 'jubian-project-progress' })
+  expect(entry?.inject?.()).toEqual({ projectPageUrl })
+
+  const clip: JubianProjectLatestClip = { projectId: 4543, storyboardId: 21, taskId: 302, subtaskId: 101,
+    name: 'Night lights', playbackUrl: 'https://jubian-aigc.tos-cn-beijing.volces.com/night.mp4' }
+  const summary = { projectId: 4543, name: 'Test project', completed: 5, generating: 2, failed: 1, latestCompleted: clip }
+  const sample = async (address: string) => {
+    const source = resources.source(address)
+    const release = source.subscribe(() => {})
+    try {
+      await vi.waitFor(() => { expect(['live', 'failed']).toContain(source.getSnapshot().status) })
+      return source.getSnapshot()
+    } finally { release() }
+  }
+
+  read.mockResolvedValueOnce({ ok: true, value: summary })
+  expect(await sample('dsh-resource://jubian-project-progress/4543/turn')).toMatchObject({ status: 'live', value: summary })
+  expect(read).toHaveBeenLastCalledWith({ projectId: 4543 }, expect.any(AbortSignal))
+
+  read.mockResolvedValueOnce({ ok: true, value: { ...summary, completedClips: [clip] } })
+  expect(await sample('dsh-resource://jubian-project-latest/4543/explicit-list')).toMatchObject({ status: 'live', value: [clip] })
+  expect(read).toHaveBeenLastCalledWith({ projectId: 4543, includeCompletedClips: true }, expect.any(AbortSignal))
+
+  read.mockResolvedValueOnce({ ok: true, value: summary })
+  expect(await sample('dsh-resource://jubian-project-latest/4543/fallback')).toMatchObject({ status: 'live', value: [clip] })
+  read.mockResolvedValueOnce({ ok: true, value: { ...summary, latestCompleted: null } })
+  expect(await sample('dsh-resource://jubian-project-latest/4543/empty')).toMatchObject({ status: 'live', value: [] })
+
+  read.mockResolvedValueOnce({ ok: false, error: new RemoteError('jubian-project-progress/authentication', 'Sign in', {}) })
+  expect(await sample('dsh-resource://jubian-project-latest/4543/authentication')).toMatchObject({
+    status: 'failed', failure: { code: 'jubian-project-progress/authentication' },
+  })
+  read.mockRejectedValueOnce(new Error('Private provider failure'))
+  expect(await sample('dsh-resource://jubian-project-progress/4543/disconnected')).toMatchObject({
+    status: 'failed', failure: { code: 'gateway/internal', message: 'Jubian project progress unavailable' },
+  })
+  expect(await sample('dsh-resource://jubian-project-progress/invalid/turn')).toMatchObject({
+    status: 'failed', failure: { code: 'gateway/bad-request' },
+  })
+  expect(read).toHaveBeenCalledTimes(6)
+  await dispose()
+  expect(slots.entries('conversation.chat.node')).toHaveLength(0)
+})
 
 /** The face one registration handed its component. */
 function injectedOf(slots: SlotRegistry): JubianTokenInjected {

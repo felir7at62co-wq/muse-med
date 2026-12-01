@@ -799,10 +799,14 @@ export type HeaderPresentation = 'standard' | 'floating'
 - `source`: [`packages/client/ui-muse-account/src/feedback-config.ts:5`](../packages/client/ui-muse-account/src/feedback-config.ts)
 
 ```ts config-catalog
-/** Product-owned feedback destination. */
+/** Product-owned pages opened without appending account credentials. */
 export interface FeedbackConfig {
   /** HTTPS or exact loopback HTTP page opened without appending account credentials. */
   feedbackUrl: string
+  /** Destination for the conversation's Data Board card when available. */
+  dataBoardUrl?: string
+  /** Muse Web Console URL whose origin serves the configured product pages. */
+  consoleUrl?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-muse-account -->
@@ -2971,7 +2975,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:54`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:55`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -5471,13 +5475,15 @@ export type CompletionDelivery = 'quiet' | 'wakeup'
 ## `@deepseek-ai/dsh-tool-jubian`
 
 - `inject`: `tools` · `credentials`
-- `source`: [`packages/jubian/tool-jubian/src/index.ts:106`](../packages/jubian/tool-jubian/src/index.ts)
+- `source`: [`packages/jubian/tool-jubian/src/index.ts:107`](../packages/jubian/tool-jubian/src/index.ts)
 
 ```ts config-catalog
 /** Where the tool row keeps its ledger and which origin it calls. */
 export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDeliveryConfig {
   /** Opt in to same-Session original video proof for local dialogue repairs. Defaults to false. */
   historicalVideoSourceVerification?: boolean
+  /** Optional HTTPS or loopback project page base for the conversation action. */
+  projectPageUrl?: string
   /** Browser pending-episode polling interval; integer 100..60000ms, default 1000. */
   episodePollIntervalMs?: number
   /** Rows per read-only existing-video history page; integer 1..100, default 100. */

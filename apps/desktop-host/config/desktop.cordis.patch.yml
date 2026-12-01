@@ -180,6 +180,7 @@
     - id: tool-jubian
       name: '@deepseek-ai/dsh-tool-jubian'
       config:
+        projectPageUrl: !!js process.env.JUBIAN_PROJECT_PAGE_URL || 'https://web.jubianai.net/script/detail'
         mediaKitPostprocess: true
         videoRecoverySettings: true
         imagePlatformId: KU_AI
@@ -264,6 +265,8 @@
       name: '@deepseek-ai/dsh-client-ui-muse-account'
       config:
         feedbackUrl: !!js new URL('/feedback', process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn').href
+        dataBoardUrl: !!js new URL('/console/data', process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn').href
+        consoleUrl: !!js new URL('/console', process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn').href
 
 - insert:
     - id: tool-discovery

@@ -44,6 +44,8 @@ kind: "package-reference"
 
 设置界面会注册进本包声明的 slot 类型。外壳（`sidebar.settings` 占位方、导航、界面框架）位于 ui-settings-general；功能页面注册 `settings.section` 贡献；「插件」分区承载 `settings.plugins.tab` 页面；首次使用引导步骤注册 `settings.onboarding`。跨命名空间的表面（schema 内省、已服务命名空间目录、`hasDocument`）通过 `ctx.configForms.describe()` 读同一面镜像。
 
+设置入口之外的功能可通过可选的 `settingsNavigation` 服务在当前会话中打开已注册的分区。外壳不可用时不提供此服务。若分区已不再注册，`open(sectionId)` 返回 `false`，不改变对话框状态。
+
 `SettingsOnboardingOwnerProps` 向引导贡献方提供必需的 `onVisible()` 回调。外壳提供稳定、幂等的 Settings 关闭操作。可见弹窗应通过稳定的 callback ref，在 DOM 挂载时、绘制前调用它，避免两个弹窗同时可交互；步骤在加载或判断期间不渲染内容时，不得调用它。
 
 要自定义页面的导航图标，使用 `ctx.slots.inject('settings.section.icon', ...)`，并以与其 `settings.section` 贡献相同的 `id` 注册图标组件。不匹配的 id 不会渲染，图标的 `label` 选项不会显示。组件接收以像素为单位的 `size` 和 `active`；外壳负责按钮、标签和装饰性图标容器。没有匹配的图标注册时，外壳渲染默认图标。释放图标贡献后恢复该默认图标。

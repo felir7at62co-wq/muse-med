@@ -25,6 +25,8 @@
   "exclude": [
     "tests/character-library.e2e.ts",
     "tests/muse-main-display-cards.e2e.ts",
+    "tests/muse-data-board-card.snapshot.ts",
+    "tests/muse-project-video-progress.snapshot.ts",
     "tests/muse-session-coordinator.e2e.ts",
     "tests/pwa-manifest.e2e.ts",
     "tests/muse-skill-market.e2e.ts",

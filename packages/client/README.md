@@ -55,7 +55,7 @@ The kernel packages boot and serve the page; the UI feature packages present it.
 | [`ui-workspace/`](ui-workspace/README.md) | Provides workspace selection and creation surfaces | — |
 | [`ui-conversation/`](ui-conversation/README.md) | Presents the active conversation and its input surface | — |
 | [`ui-chat/`](ui-chat/README.md) | Projects and renders the Chat conversation target | — |
-| [`ui-session-video/`](ui-session-video/README.md) | Collects conversation videos into one curtain with a shot timeline and draft-edit actions | — |
+| [`ui-session-video/`](ui-session-video/README.md) | Provides the video director in Chat with a shot timeline and draft-edit actions | — |
 | [`ui-muse-account/`](ui-muse-account/README.md) | Muse account sign-in and status in Desktop Settings | — |
 | [`ui-muse-market/`](ui-muse-market/README.md) | Manages local Skill releases and optional cloud publication | — |
 | [`ui-settings-agent-notes/`](ui-settings-agent-notes/README.md) | Agent Notes Settings section: browse, search, and edit notes in place | — |

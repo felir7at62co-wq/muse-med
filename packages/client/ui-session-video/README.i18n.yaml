@@ -3,23 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-session-video/README.md
 /:
-  en: de2e7288d492ed97
-  zh: 171ac89c3c4a4534
+  en: 1c0621c77a9e8dd2
+  zh: 1f4f1fc84182e3a8
 /deepseek-ai-dsh-client-ui-session-video:
   en: 5975ddfb05253476
   zh: 4e7b4cc65df1b1ab
 /deepseek-ai-dsh-client-ui-session-video/summary:
-  en: 8bf825ea906eacf1
-  zh: 608d2b703e6ba7da
+  en: 1ed43c64a23611e4
+  zh: 0524fed7becc1527
 /deepseek-ai-dsh-client-ui-session-video/table-of-contents:
   en: d152484eb41ac6b4
   zh: ce40cab8e7534137
 /deepseek-ai-dsh-client-ui-session-video/use-this-package:
-  en: ff77c1295233fc4e
-  zh: 9c4f0c31d25a9217
+  en: ae1af58be41dcd25
+  zh: bbb544abcf19171c
 /deepseek-ai-dsh-client-ui-session-video/understand-the-implementation:
-  en: d09f76ae4637350d
-  zh: e1d4c846647a35a1
+  en: d275e23036bf090a
+  zh: 92f03f6bd98684de
 /deepseek-ai-dsh-client-ui-session-video/further-exploration:
   en: bb8788e866685672
   zh: 24c8a9e64c9fbd2c

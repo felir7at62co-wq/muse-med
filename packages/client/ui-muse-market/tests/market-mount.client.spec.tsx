@@ -85,7 +85,8 @@ it('uses declared traced namespaces in a plugin scope and keeps local operations
   const ctx = new Context(), calls: string[] = []
   onTestFinished(async () => { await ctx.fiber.dispose() })
   await ctx.plugin(SlotRegistry).await()
-  ctx.provide('locale', new LocaleRuntime(ctx)); ctx.provide('layout', { selectPanel: () => {} })
+  ctx.provide('locale', new LocaleRuntime(ctx))
+  ctx.provide('layout', { selectPanel: () => {}, registerFeatureEntry: () => () => {} })
   ctx.slots.register({ name: 'root', children: {
     main: { kind: 'keyed', scope: 'root' }, 'sidebar.panellist': { kind: 'list', scope: 'root' },
     'settings.section': { kind: 'list', scope: 'root' }, 'shell.overlay': { kind: 'list', scope: 'root' },
@@ -132,7 +133,8 @@ it('releases the mounted namespaces when UI initialization fails', async () => {
   const ctx = new Context(), locale = new LocaleRuntime(ctx)
   onTestFinished(async () => { await ctx.fiber.dispose() })
   await ctx.plugin(SlotRegistry).await()
-  ctx.provide('locale', locale); ctx.provide('layout', { selectPanel: () => {} })
+  ctx.provide('locale', locale)
+  ctx.provide('layout', { selectPanel: () => {}, registerFeatureEntry: () => () => {} })
   await ctx.plugin((scope) => { new TracedRemote(scope, []) })
   const registration = vi.spyOn(locale, 'register').mockImplementation(() => { throw new Error('Locale initialization failed') })
   onTestFinished(() => { registration.mockRestore() })

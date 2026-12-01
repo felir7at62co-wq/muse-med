@@ -10,7 +10,7 @@ import { readApprovedVideoSourceMetadata, verifyApprovedVideoSource, publishAppr
 import { readApprovedEpisodePlan, assertApprovedEpisodePlan } from '../src/approved-episode-plan.ts'
 import { createVideoRecoveryFixture } from './fixtures/video-recovery-service.ts'
 import { createEpisodeDeliveryFixture } from './fixtures/episode-delivery.ts'
-import { hashEpisodeFile, assertEpisodeFileVersion, readEpisodeBytes } from '../src/episode-delivery.ts'
+import { EpisodeJournalReplacementError, hashEpisodeFile, assertEpisodeFileVersion, readEpisodeBytes } from '../src/episode-delivery.ts'
 
 vi.mock('node:fs/promises', async original => ({ ...await original<typeof import('node:fs/promises')>() }))
 
@@ -39,6 +39,31 @@ it('returns exact raw bounded metadata and honours cancellation before IO', asyn
   const controller = new AbortController(); controller.abort(new Error('cancelled local read'))
   await expect(readEpisodeBytes(f.path, 100, controller.signal)).rejects.toThrow('cancelled local read')
   await expect(hashEpisodeFile(f.path, controller.signal)).rejects.toThrow('cancelled local read')
+})
+
+it('rejects a bounded file replacement when distinct inode values round to the same number', async () => {
+  const f = await fixture(), lstat = files.lstat, open = files.open
+  const priorInode = 1n << 60n, replacementInode = priorInode + 1n
+  const before = vi.spyOn(files, 'lstat').mockImplementation(async (...args) => {
+    const info = await lstat(...args)
+    if (args[0] === f.path && info) info.ino = typeof info.ino === 'bigint' ? priorInode : Number(priorInode)
+    return info
+  })
+  onTestFinished(() => { before.mockRestore() })
+  const opened = vi.spyOn(files, 'open').mockImplementation(async (...args) => {
+    const handle = await open(...args)
+    if (args[0] === f.path) {
+      const stat = handle.stat.bind(handle)
+      Object.defineProperty(handle, 'stat', { value: async (options?: Parameters<typeof stat>[0]) => {
+        const info = await stat(options)
+        info.ino = typeof info.ino === 'bigint' ? replacementInode : Number(replacementInode)
+        return info
+      } })
+    }
+    return handle
+  })
+  onTestFinished(() => { opened.mockRestore() })
+  await expect(readEpisodeBytes(f.path, 100, f.signal)).rejects.toBeInstanceOf(EpisodeJournalReplacementError)
 })
 
 it('rejects directories and symlinks and detects a replaced current file version', async () => {

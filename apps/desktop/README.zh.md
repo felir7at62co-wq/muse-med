@@ -344,7 +344,7 @@ pnpm run package:desktop:win:x64
 
 macOS arm64 命令要求 Apple Silicon。macOS x64 命令可以在 Intel macOS 或带 Rosetta 的 Apple Silicon 上运行。Windows x64 命令要求 Windows x64。Linux 不是受支持的 Desktop 发布目标。
 
-每个目标都在 `apps/desktop/.desktop-build/targets/<target>/` 下持有自己的打包输入、已准备运行时、包集合、dsh 依赖树、pnpm 准备状态、未打包应用、更新元数据和最终产物。Electron 归档缓存继续由 `.desktop-build/downloads` 共享，因为每个归档文件名都包含版本、平台和架构，并且在解包前经过验证。目标构建绝不读取其他目标的可变准备状态。
+每个目标都在 `apps/desktop/.desktop-build/targets/<target>/` 下持有自己的打包输入、已准备运行时、包集合、dsh 依赖树、pnpm 准备状态、未打包应用、更新元数据和最终产物。各目标共享 `.desktop-build/downloads` 下的 Electron 归档缓存。解包前，打包流程使用已安装 Electron npm 包附带的 SHA-256 校验清单验证指定版本、平台和架构的归档。目标构建绝不读取其他目标的可变准备状态。
 
 Mac unsigned CI 从 Muse v1.2.0 已发布、经大小和 SHA-256 锁定的源码归档[预热媒体原始源码](scripts/prewarm_macos_media_sources.py)。它按当前媒体与字幕锁逐一验证原件，填充两个 FFmpeg 缓存位置，并拒绝不安全的归档成员或被修改的现有缓存。它不导入旧构建配方或可执行文件；正常打包继续执行当前准备流程和 smoke 检查。[工作流](../../.github/workflows/muse-desktop.yml)在获取资源前测试此程序，并随打包诊断保留源码缓存收据。
 

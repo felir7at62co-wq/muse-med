@@ -79,6 +79,8 @@ Muse 自有批量制作通过导出的 `productionRows`、`readProductionLibrary
 
 通过当前会话聊天框菜单选择视频模型和分辨率。
 
+配置 `projectPageUrl` 后，询问指定剧变项目的出片进度可查看已核实的镜头数量和项目入口。Muse Desktop 打开剧变官方分镜页面，通过 `id` 查询参数传入项目编号。`jubianProjectProgress.read` 使用已有剧变凭证进行只读查询，每张当前分镜只统计一次。原始生成曾完成的分镜在后续重试时仍计为已完成，没有完成记录的分镜使用最近一次已识别的生成状态。清单读取不完整时返回错误，不显示零计数。会话跟进时传入 `includeCompletedClips`，可从已核实任务、分镜和媒体地址的近期成功结果中选择。可选结果按从新到旧排列，受 `videoSourceTaskLimit` 和 `videoSourceResultLimit` 限制。
+
 配置 `sessionVideoSelection: true` 会增加会话视频模型／分辨率菜单与 `jubian_video_model` 提问工具。菜单沿用语言模型选择器的不透明、受窗口高度限制的样式：“模型／分辨率”入口进入同一面板内的可滚动列表，按通道分组并标记当前选择。会话聊天框挂载时提前读取账号模型目录；打开菜单时保留已有选项并刷新，重叠读取共用一个请求。只有尚无目录数据时才在已打开的菜单内部显示加载提示，聊天框与按钮位置保持稳定。可选 `defaultVideoModel` 用 `modelId`、`platformId` 和 `resolution` 指定未保存选择的会话默认值；Muse 配置为 FZ_HUAN_CHANG 通道的 Seedance 2.5（`doubao-seedance-2.5`）、480p。该通道的短模型 ID 保留已核实的 Seedance 时长限制，不改写目录身份。读取选择工具或准备新生成时，核对实时目录并只记录一次默认值，已有选择始终保留；默认值不可用时报告错误，用户仍可明确选择其他可用规格。读取项目不替用户选模型，也不修改项目默认值。用户确认后记录 `jubian/video-selection`，在下一个正常模型步骤前注入带来源的上下文消息；不会单独发起模型请求或替换系统提示词。动态上下文在压缩或恢复后重建最新选择。
 
 没有已存选择的全新子代理，在创建时记录父级当前视频选择，并使用自己的修订序号。继承对话的子代理保留已有选择，不重复追加事件；子代理已有选择不会被替换。父级切换只影响新建子代理，子代理后续选择不会修改父级。父级未选择时，子代理沿用正常的配置默认值流程。这些记录和上下文注入不读取目录，也不发起付费请求。
@@ -601,6 +603,8 @@ Settings 恢复入口同时挂载经过认证的独立 `jubianEpisodeDelivery` �
 Settings 子区域只在明确发起检查后执行成本较高的就绪检查。历史查找在所选项目和集数内有界读取本地意图与状态记录，返回原任务和摘要、记录状态、不可读记录数及是否截断。已处理条目数不包括为判断截断而最多额外读取的一个名称；稳定读取记录失败时，按预留字节保守扣除额度。记录状态为 null 时仍保留合法原身份，不授予恢复权限。查找不核验源媒体。选择原记录后才查询其当前状态，界面不会自动挑选最新记录。连接或响应丢失后仍保留原目标，重新连接后须取得新鲜状态才可继续。已有可恢复发布物可以在不重新检查源文件就绪情况的条件下补回执。
 
 私有版本一的意图、状态、取消和交付记录保存在已捕获项目的 `.muse/episode-delivery/<attempt>/` 内。准备发布的元数据把输出绑定到实际已完成的执行。发布拒绝覆盖已有不同字节；恢复可以在不还原已丢失源文件的情况下，为字节相符的已有输出补回执并保留 inode。无效或矛盾记录会拒绝恢复。这些记录与片段审批及直接复制回执分开，技术检查不代表创作验收通过。
+
+日志读取在读取前比较完整的设备和文件标识。即使不同的 Windows 文件标识在转换为 JavaScript 数值后相同，仍可识别日志已被替换。
 
 `episodeDeliveryMetadataMaxBytes` 限制单个编辑元数据读取，`episodeDeliveryRecordBytes` 限制单个持久化记录，`episodeDeliveryLockWaitMs` 限制锁争用等待。历史查找还通过 `episodeDeliveryHistoryScanLimit`、`episodeDeliveryHistoryResultLimit` 和 `episodeDeliveryHistoryMetadataMaxBytes`，分别限制访问条目数、返回身份数及元数据总字节数。Host 校验 `episodePollIntervalMs` 并在启动时投影给浏览器；该间隔只控制待完成任务的状态轮询，可在工具插件行配置，默认 1000 毫秒，接受 100–60000 毫秒内的整数。插件在注册 effect 前校验这些字段；默认值及限制以[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-tool-jubian)为准。
 

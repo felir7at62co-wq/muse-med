@@ -92,7 +92,7 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   // Endpoint readers and builders share JubianError with their callers; option data stays on the same peer.
   '@deepseek-ai/dsh-jubian-api': [
     'AUTOMATIC_ERASE_MODEL', 'FAILED_STATUSES', 'MANUSCRIPT_PRODUCER_TYPES', 'MANUSCRIPT_SCRIPT_FORMATS', 'MANUSCRIPT_TAG_CATEGORIES',
-    'MEDIA_LIMITS', 'MODEL_TASK_TYPES', 'SUCCESS_STATUSES', 'VIDEO_TASK_TYPES',
+    'MEDIA_ALLOWED_ORIGINS', 'MEDIA_LIMITS', 'MODEL_TASK_TYPES', 'SUCCESS_STATUSES', 'VIDEO_TASK_TYPES',
     'alignedReferenceSize', 'assertImageReferenceConsistency', 'buildBindableManuscriptsRequest', 'buildDocumentObjectKey',
     'buildImageRequest', 'buildManuscriptDetailRequest', 'buildManuscriptFileRequest', 'buildManuscriptProjectCheckRequest',
     'buildManuscriptStartProduceRequest', 'buildManuscriptTagOptionsRequest', 'buildManuscriptUploadRequest', 'buildNativeVideoPreview',

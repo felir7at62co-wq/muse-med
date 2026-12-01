@@ -3,8 +3,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionVideoShotId, SessionVideoSourceId } from '@deepseek-ai/dsh-session-video/types'
 import { videoShotScopeLabel } from './selection-labels.ts'
-import type { VideoStore } from './store.ts'
-import { videoWorkspaceAddress } from './target-selection.ts'
+import { videoView, type VideoStore } from './store.ts'
+import { videoWorkspaceAddress, type VideoEpisodeFilter } from './target-selection.ts'
 import { assembleTimeline, authoredShots } from './timeline.ts'
 import { videoEditions } from './video-editions.ts'
 import type {} from './resource-provider.ts'
@@ -12,11 +12,15 @@ import css from './VideoComposerScope.module.css'
 
 type VideoComposerScopeProps = PropsRuntime<'conversation.input.dock'> & PropsStore<VideoStore> & PropsLocale<'sessionVideo'>
 
-function SelectedShotScope({ sessionId, useResource, useStore, sourceId, shotId, t }:
-VideoComposerScopeProps & { readonly sourceId: SessionVideoSourceId; readonly shotId: SessionVideoShotId }) {
+type SelectedShotScopeProps = VideoComposerScopeProps & {
+  readonly sourceId: SessionVideoSourceId
+  readonly shotId: SessionVideoShotId
+  readonly episode: VideoEpisodeFilter
+}
+
+function SelectedShotScope({ sessionId, useResource, useStore, sourceId, shotId, episode, t }: SelectedShotScopeProps) {
   const inventory = useResource<'session-video'>(videoWorkspaceAddress(sessionId))
   const analysis = useStore(state => state.analyses[sourceId])
-  const episode = useStore(state => state.selectedEpisode)
   const sources = inventory.value?.sources
   const source = sources?.find(item => item.id === sourceId)
   if (sources === undefined || source === undefined || source.playbackUrl === null) return null
@@ -33,12 +37,13 @@ VideoComposerScopeProps & { readonly sourceId: SessionVideoSourceId; readonly sh
   </div>
 }
 
-/** Keep the selected shot visible above a draft even when its video panel is collapsed.
+/** Keep the most recently selected shot visible above the draft.
  * @param props - Conversation store, current inventory and locale bindings.
  * @returns Current available shot context without mutating the draft.
  */
 export function VideoComposerScope(props: VideoComposerScopeProps) {
-  const sourceId = props.useStore(state => state.selected)
-  const shotId = props.useStore(state => state.selectedShot)
-  return sourceId === null || shotId === null ? null : <SelectedShotScope {...props} sourceId={sourceId} shotId={shotId} />
+  const { selected: sourceId, selectedShot: shotId, selectedEpisode: episode } =
+    props.useStore(state => videoView(state, state.composerPlacement))
+  return sourceId === null || shotId === null ? null
+    : <SelectedShotScope {...props} sourceId={sourceId} shotId={shotId} episode={episode} />
 }

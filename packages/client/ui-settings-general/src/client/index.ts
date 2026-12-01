@@ -21,7 +21,7 @@ import { closeTopModal } from '@deepseek-ai/dsh-client-ui-primitives'
 // Type-only: the settings slot declarations plus the ctx.configForms Context
 // merge. Cross-plugin collaboration goes through the service, never a value
 // import (client bundle purity gate).
-import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
+import type { SettingsNavigation, SettingsSectionId } from '@deepseek-ai/dsh-client-ui-settings/client'
 // Type-only: pulls ctx.locale into this program.
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -233,6 +233,18 @@ export function apply(ctx: ClientContext): void {
       const shellHandle = createSettingsShellStore()
       const shellInstance = shellHandle.create()
       const shellStore: typeof shellHandle = { ...shellHandle, create: () => shellInstance }
+      let active = true
+      const hasSection = (id: SettingsSectionId): boolean => active
+        && ctx.slots.entries('settings.section').some(entry => entry.options.id === id)
+      const navigation: SettingsNavigation = {
+        hasSection,
+        open: (id) => {
+          if (!active || (id !== undefined && !hasSection(id))) return false
+          if (id === undefined) shellInstance.actions.open()
+          else shellInstance.actions.openSection(id)
+          return true
+        },
+      }
       const disposeCommand = ctx.shortcuts.register({
         id: 'settings.open' as ShortcutCommandId, label: () => t('shortcut.open'), aliases: ['settings', 'preferences'],
         defaults: {
@@ -247,7 +259,7 @@ export function apply(ctx: ClientContext): void {
           if (modal !== null && modal !== 'settings') return { status: 'blocked', reason: 'modal' }
           return { status: 'handled', run: () => {
             if (modal === 'settings') closeTopModal(document)
-            else shellInstance.actions.open()
+            else navigation.open()
           } }
         },
       })
@@ -268,7 +280,13 @@ export function apply(ctx: ClientContext): void {
         },
         inject: shellInjected,
       }, SettingsRoot)
-      return () => { disposeCommand(); disposeSlot() }
+      const disposeNavigation = ctx.reflect.provide('settingsNavigation', navigation)
+      return () => {
+        active = false
+        void disposeNavigation()
+        disposeCommand()
+        disposeSlot()
+      }
     }))
 
   ctx.slots.inject('settings.trigger', () =>
