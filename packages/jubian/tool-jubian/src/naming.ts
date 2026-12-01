@@ -40,6 +40,31 @@ export function categoryOfType(value: number | null): AssetCategory | null {
   return ASSET_CATEGORIES.find(category => ASSET_CATEGORY_TYPES[category] === value) ?? null
 }
 
+/** Category aliases used by project asset manifests. */
+const MANIFEST_ASSET_CATEGORIES = new Map<string, AssetCategory>([
+  ['character', '角色'], ['角色', '角色'], ['1', '角色'],
+  ['scene', '场景'], ['场景', '场景'], ['2', '场景'],
+  ['prop', '道具'], ['道具', '道具'], ['3', '道具'],
+])
+
+/**
+ * Resolve the category named by an asset manifest.
+ * @param type - The English name, Chinese name, or provider category number.
+ * @returns The category, or null for an unrecognized value.
+ */
+export function manifestAssetCategory(type: string): AssetCategory | null {
+  return MANIFEST_ASSET_CATEGORIES.get(type.trim().toLowerCase()) ?? null
+}
+
+/**
+ * Check whether a manifest says an asset serves the whole series.
+ * @param episode - One entry in the asset's episode list.
+ * @returns Whether the entry applies to every episode.
+ */
+export function isSeriesAssetEpisode(episode: string | number): boolean {
+  return ['all', '*', DEFAULT_SERIES_LABEL].includes(String(episode).trim().toLowerCase())
+}
+
 /** Prefixes that name a category in a legacy asset name. */
 const CATEGORY_PREFIXES: readonly (readonly [RegExp, AssetCategory])[] = [
   [/^(scene|场景)[_-]/i, '场景'],

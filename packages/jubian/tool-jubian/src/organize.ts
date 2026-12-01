@@ -21,7 +21,7 @@ import { JubianError, describePayload } from '@deepseek-ai/dsh-jubian'
 import { readAssetList, readFolderTree, readMaterialList, readTaskList } from '@deepseek-ai/dsh-jubian-api'
 import type { AssetRow, FolderNode, MaterialRow } from '@deepseek-ai/dsh-jubian-api'
 import { ASSET_CATEGORIES, ASSET_CATEGORY_TYPES, auditAssetName, carriedEpisode, categoryOfType,
-  declaredCategory, normalizedEpisode } from './naming.ts'
+  declaredCategory, isSeriesAssetEpisode, manifestAssetCategory, normalizedEpisode } from './naming.ts'
 import type { AssetCategory, Naming } from './naming.ts'
 import { ASSET_SCOPES } from './folders.ts'
 import { need } from './write.ts'
@@ -32,23 +32,8 @@ const PAGE_SIZE = 1000
 /** Where the index lands inside the project directory unless configured otherwise. */
 const DEFAULT_INDEX_PATH = join('_probe', 'asset-index.md')
 
-/**
- * Manifest `type` spellings that belong to one category, in every spelling the
- * pipeline and the provider write: the two language words, and the provider's
- * own category number, which is the same three categories this convention names.
- */
-const TYPE_ALIASES: Record<string, AssetCategory> = {
-  character: '角色', 角色: '角色',
-  scene: '场景', 场景: '场景',
-  prop: '道具', 道具: '道具',
-  '1': '角色', '2': '场景', '3': '道具',
-}
-
 /** The accepted `type` spellings, as a failure that rejected one names them. */
 const TYPE_SPELLINGS = 'character/角色、scene/场景、prop/道具，或类别号 1/2/3'
-
-/** Episode entries that declare an asset serves every episode; `drama_shot` reads the same ones. */
-const ALL_EPISODES = new Set(['all', '*', '全剧'])
 
 /** Everything the organization view takes from outside the transport. */
 export interface OrganizeOptions {
@@ -193,7 +178,7 @@ async function readManifest(projectDir: string, seriesLabel: string): Promise<Ma
         `${path} 的${position}缺少 name（该条目的键 [${Object.keys(record).join(', ')}]）`)
     }
     const declared = text(record.type)
-    const category = TYPE_ALIASES[declared.toLowerCase()] ?? null
+    const category = manifestAssetCategory(declared)
     if (category === null) {
       throw new JubianError('CONTRACT_CHANGED', declared
         ? `${path} 的${position}（${name}）的 type="${declared}" 不是 ${TYPE_SPELLINGS}`
@@ -206,7 +191,7 @@ async function readManifest(projectDir: string, seriesLabel: string): Promise<Ma
         if (!episode) continue
         // An all-episodes entry declares a series master: it names no single
         // episode, so the row lands in the series bucket like one that declares none.
-        if (ALL_EPISODES.has(episode.toLowerCase()) || episode === seriesLabel) continue
+        if (isSeriesAssetEpisode(episode) || episode === seriesLabel) continue
         const normalized = normalizedEpisode(episode)
         if (normalized === null) {
           throw new JubianError('CONTRACT_CHANGED',
