@@ -604,6 +604,8 @@ Settings 子区域只在明确发起检查后执行成本较高的就绪检查�
 
 私有版本一的意图、状态、取消和交付记录保存在已捕获项目的 `.muse/episode-delivery/<attempt>/` 内。准备发布的元数据把输出绑定到实际已完成的执行。发布拒绝覆盖已有不同字节；恢复可以在不还原已丢失源文件的情况下，为字节相符的已有输出补回执并保留 inode。无效或矛盾记录会拒绝恢复。这些记录与片段审批及直接复制回执分开，技术检查不代表创作验收通过。
 
+日志读取在读取前比较完整的设备和文件标识。即使不同的 Windows 文件标识在转换为 JavaScript 数值后相同，仍可识别日志已被替换。
+
 `episodeDeliveryMetadataMaxBytes` 限制单个编辑元数据读取，`episodeDeliveryRecordBytes` 限制单个持久化记录，`episodeDeliveryLockWaitMs` 限制锁争用等待。历史查找还通过 `episodeDeliveryHistoryScanLimit`、`episodeDeliveryHistoryResultLimit` 和 `episodeDeliveryHistoryMetadataMaxBytes`，分别限制访问条目数、返回身份数及元数据总字节数。Host 校验 `episodePollIntervalMs` 并在启动时投影给浏览器；该间隔只控制待完成任务的状态轮询，可在工具插件行配置，默认 1000 毫秒，接受 100–60000 毫秒内的整数。插件在注册 effect 前校验这些字段；默认值及限制以[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-tool-jubian)为准。
 
 <a id="episode-execution-library"></a>

@@ -1,5 +1,5 @@
 /** Immutable episode identities, strict execution records and mutable state observations. */
-import { constants, type Stats } from 'node:fs'
+import { constants, type BigIntStats } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import { readEpisodeDigest } from './episode-digest.ts'
@@ -203,7 +203,7 @@ export const executionDrainSchema = z.discriminatedUnion('result', [
   z.strictObject({ ...drainBase, result: z.enum(['cancelled', 'failed']) }),
 ])
 
-async function readEpisodeHandle(file: FileHandle, opened: Stats, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
+async function readEpisodeHandle(file: FileHandle, opened: BigIntStats, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
   const buffer = Buffer.alloc(maxBytes + 1)
   let count = 0
   while (count < buffer.length) {
@@ -212,8 +212,8 @@ async function readEpisodeHandle(file: FileHandle, opened: Stats, maxBytes: numb
     if (read.bytesRead === 0) break
     count += read.bytesRead
   }
-  const after = await file.stat()
-  if (count > maxBytes || count !== opened.size || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs) {
+  const after = await file.stat({ bigint: true })
+  if (count > maxBytes || BigInt(count) !== opened.size || after.size !== opened.size || after.mtimeNs !== opened.mtimeNs) {
     throw new Error('Episode journal changed or exceeded its budget')
   }
   signal?.throwIfAborted()
@@ -228,7 +228,7 @@ export class EpisodeJournalReplacementError extends Error {
 }
 
 /**
- * Read exact bounded regular bytes without treating invalid files as absent.
+ * Read exact bounded regular bytes and detect replacement using full-width file identifiers.
  * @param path - Captured local journal path.
  * @param maxBytes - Positive validated record budget.
  * @param signal - Operation cancellation; cleanup still closes the descriptor.
@@ -237,14 +237,14 @@ export class EpisodeJournalReplacementError extends Error {
 export async function readEpisodeBytes(path: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer | undefined> {
   signal?.throwIfAborted()
   let before
-  try { before = await lstat(path) } catch (error) {
+  try { before = await lstat(path, { bigint: true }) } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
     throw error
   }
   if (!before.isFile() || before.size > maxBytes) throw new Error('Episode journal must be a bounded regular file')
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
   try {
-    const opened = await file.stat()
+    const opened = await file.stat({ bigint: true })
     if (!opened.isFile() || opened.size > maxBytes) {
       throw new Error('Episode journal changed while opening')
     }
@@ -280,7 +280,7 @@ export async function readEpisodeStateSnapshot(path: string, maxBytes: number, s
       throw error
     }
     try {
-      const opened = await file.stat()
+      const opened = await file.stat({ bigint: true })
       if (!opened.isFile() || opened.size > maxBytes) throw new Error('Episode state must be a bounded regular file')
       bytes = await readEpisodeHandle(file, opened, maxBytes, signal)
     } finally { await file.close() }

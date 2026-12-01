@@ -601,6 +601,8 @@ The Settings subsection runs expensive readiness only after an explicit check. H
 
 Private version-one intent, state, cancellation and delivery records live under `.muse/episode-delivery/<attempt>/` in the captured project. Prepared publication metadata binds the output to its actual completed execution. Publication refuses occupied different bytes; recovery can repair a matching output's missing receipt while preserving its inode and without restoring lost source files. Invalid or contradictory records refuse recovery. These records remain separate from clip approvals and direct-copy receipts, and their technical checks do not establish creative acceptance.
 
+The protected journal reader compares full-width device and file identifiers before reading, so Windows file IDs that differ beyond JavaScript number precision still distinguish a replaced journal.
+
 `episodeDeliveryMetadataMaxBytes` bounds each editing metadata read, `episodeDeliveryRecordBytes` bounds each durable record, and `episodeDeliveryLockWaitMs` bounds contention waits. History also bounds visited entries, returned identities and aggregate metadata bytes through `episodeDeliveryHistoryScanLimit`, `episodeDeliveryHistoryResultLimit` and `episodeDeliveryHistoryMetadataMaxBytes`. The Host validates `episodePollIntervalMs` and projects it to the browser at boot; this interval controls only pending-status polling and is configurable in the tool row, with a default of 1000 ms and integer limits of 100–60000 ms. The plugin validates these fields before registering effects; the [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-tool-jubian) owns their defaults and limits.
 
 <a id="episode-execution-library"></a>
