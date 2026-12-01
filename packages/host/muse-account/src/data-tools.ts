@@ -20,6 +20,8 @@ const MAX_PAGE = 100_000
 const MAX_CURVE_DAYS = 90
 /** Days of growth in a row that the curve tool calls rising; the station's daily reading uses the same default. */
 const RISING_DAYS = 3
+const MAX_CLIP_COMMENTS = 100
+const MAX_CLIP_READINGS = 30
 
 /** What each station failure means for the member, shared by the data-station tools; a tool overrides lines about its own arguments. */
 export const stationGuidance: Record<MuseDataFailure, string> = {
@@ -60,12 +62,13 @@ function listed(work: MuseDataWorks['items'][number]) {
 /**
  * Register `data_station_search`, which finds dramas and source novels in the data station's whole collection,
  * `data_station_requeue`, which puts a Hongguo drama back at the front of the transcription queue as the signed-in member,
- * and `data_station_douyin_curve`, which reads one drama's daily Douyin topic play counts.
+ * `data_station_douyin_curve`, which reads one drama's daily Douyin topic play counts, and `data_station_douyin_clips`,
+ * which reads a drama's Douyin clips and hot comments and keeps the audience summary a Bot writes from them.
  * @param ctx - Context with the owning tool registry.
  * @param client - Account-token station transport owned by the plugin.
  * @param options - Validated result size.
  */
-export function mountMuseDataTools(ctx: Context, client: Pick<MuseDataStationClient, 'works' | 'rush' | 'douyinCurve'>, options: MuseDataToolOptions): void {
+export function mountMuseDataTools(ctx: Context, client: Pick<MuseDataStationClient, 'works' | 'rush' | 'douyinCurve' | 'douyinClips' | 'saveAudience'>, options: MuseDataToolOptions): void {
   ctx.tools.register(defineTool({
     name: 'data_station_search', deferLoading: true,
     description: '在数据站的全收录里找剧和原著：红果短剧、抖音、绿泡泡的短剧和番茄、七猫的小说，使用当前登录的 Muse 账号。'
@@ -139,6 +142,54 @@ export function mountMuseDataTools(ctx: Context, client: Pick<MuseDataStationCli
         const result = failed(error)
         if (result.code === 'novel-not-offered') return { ...result, guidance: '数据站还没有向 Muse 开放抖音每日曲线，要等数据站下一次发版。' }
         if (result.code === 'invalid-input') return { ...result, guidance: `id 形如 hongguo:7550544718799588376，days 是 1 到 ${MAX_CURVE_DAYS} 的整数。` }
+        return result
+      }
+    },
+  }))
+  ctx.tools.register(defineTool({
+    name: 'data_station_douyin_clips', deferLoading: true,
+    description: '读一部剧在抖音上的切片和热评，来自数据站按剧名定期收集的记录，使用当前登录的 Muse 账号。'
+      + '切片：链接、标题、作者昵称、发布时间、怎么认出是这部剧的（topic 带本剧话题、series 合集同名、title 文案含完整剧名），以及最新点赞、评论、分享、收藏数和最近几次读数，看涨势。'
+      + '热评：点赞最多的几条切片下的热门评论，文字、点赞数和时间；不含评论人。'
+      + 'audience 是之前写下的「观众在说」摘要，stale 为 true 表示之后又收到了新评论。需要时读热评自己写三到五句，'
+      + '用 audience_summary 存回，供选题和改编复用。要某条切片的视频做转写时，用 douyin_download 下载它的 clipId，视频存到 TOS，不留在本机。'
+      + '只有候选和储备里的剧才收集；新进的剧当天收，热剧两天一次，其他每周一次。先用 data_station_search 拿到作品 id。',
+    parameters: {
+      id: { type: 'string', required: true, description: '数据站编号，形如 hongguo:7550544718799588376。' },
+      comments: { type: 'integer', description: `返回几条热评，点赞多的在前，1 到 ${MAX_CLIP_COMMENTS}，默认 30。` },
+      readings: { type: 'integer', description: `每条切片返回最近几次读数，1 到 ${MAX_CLIP_READINGS}，默认 6。` },
+      audience_summary: { type: 'string', description: '要存的「观众在说」摘要，三到五句，最多 1000 字；先存再返回最新记录。不存就不填。' },
+    },
+    output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    presentCall: args => ({ card: 'generic', title: args.id, kind: args.audience_summary === undefined ? 'read' : 'execute' }),
+    async execute(args) {
+      try {
+        const id = args.id.trim()
+        const comments = args.comments ?? 30
+        const readings = args.readings ?? 6
+        if (!Number.isSafeInteger(comments) || comments < 1 || comments > MAX_CLIP_COMMENTS
+          || !Number.isSafeInteger(readings) || readings < 1 || readings > MAX_CLIP_READINGS) throw new MuseDataError('invalid-input')
+        const summary = args.audience_summary?.trim()
+        if (summary !== undefined && summary !== '') await client.saveAudience(id, summary)
+        const found = await client.douyinClips(id, readings, comments)
+        const clips = found.clips.map((clip) => {
+          const oldest = clip.history.at(-1)
+          const latest = clip.latest
+          const gained = oldest !== undefined && oldest !== latest && latest !== null && latest.likes !== null && oldest.likes !== null
+            ? { likesGained: latest.likes - oldest.likes, since: oldest.measuredAt } : {}
+          return { clipId: clip.clipId, url: clip.url, title: clip.title, author: clip.authorName, publishedAt: clip.publishedAt,
+            matchedBy: clip.matchedBy, likes: latest?.likes ?? null, comments: latest?.comments ?? null, shares: latest?.shares ?? null,
+            saves: latest?.saves ?? null, readAt: latest?.measuredAt ?? null, ...gained }
+        })
+        return { state: 'ok' as const, id: found.workId, collectedAt: found.collectedAt, nextDueAt: found.nextDueAt, clips,
+          comments: found.comments.map(({ clipId, text, likes, postedAt }) => ({ clipId, text, likes, postedAt })),
+          audience: found.audience,
+          ...found.collectedAt === null ? { guidance: '数据站还没收集这部剧的切片：只收候选和储备里的剧，新进的剧当天收。' }
+            : clips.length === 0 ? { guidance: found.note ?? '上次收集没有认出这部剧的切片。' } : {} }
+      } catch (error) {
+        const result = failed(error)
+        if (result.code === 'novel-not-offered') return { ...result, guidance: '数据站还没有向 Muse 开放抖音切片，要等数据站下一次发版。' }
+        if (result.code === 'invalid-input') return { ...result, guidance: `id 形如 hongguo:7550544718799588376；comments 是 1 到 ${MAX_CLIP_COMMENTS}，readings 是 1 到 ${MAX_CLIP_READINGS}，audience_summary 最多 1000 字。` }
         return result
       }
     },

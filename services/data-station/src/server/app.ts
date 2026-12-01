@@ -32,6 +32,8 @@ import { withMuseSiteBar } from './muse-site-bar.ts';
 import { boardDirectory, buildPageBootstrap, withPageBootstrap, withScripts } from './page-bootstrap.ts';
 import { registerHitRoutes, type HitRouteOptions } from './hits/routes.ts';
 import type { DouyinTopicDaily } from './hits/topic-daily.ts';
+import type { DouyinClipCollector } from './hits/douyin-clips.ts';
+import { registerClipRoutes } from './hits/clip-routes.ts';
 import type { ServiceIdentity } from './hits/service-auth.ts';
 import { registerLvpaopaoRoutes } from './lvpaopao/routes.ts';
 import type { LvpaopaoStore } from './lvpaopao/store.ts';
@@ -75,6 +77,9 @@ const DESKTOP_DATA_ROUTES: readonly { method: 'GET' | 'POST'; path: RegExp }[] =
   // The daily Douyin topic curve of one drama, and every drama's newest reading.
   { method: 'GET', path: /^\/api\/works\/[^/]+\/douyin-topic\/daily$/ },
   { method: 'GET', path: /^\/api\/douyin-topic\/latest$/ },
+  // A drama's Douyin clips and hot comments, and the audience summary a Bot keeps for it.
+  { method: 'GET', path: /^\/api\/works\/[^/]+\/douyin-clips$/ },
+  { method: 'POST', path: /^\/api\/works\/[^/]+\/douyin-audience$/ },
   { method: 'GET', path: /^\/api\/hits\/jobs\/[^/]+\/events$/ },
   { method: 'GET', path: /^\/api\/scripts\/[^/]+\/download$/ },
   // Original novels for Muse's 取原小说: status and versions, a download job and its progress, the verified TXT, and the member's own shelf.
@@ -152,6 +157,8 @@ export function createApp(options: {
   hits?: Pick<HitRouteOptions, 'store' | 'selector'>;
   /** The daily Douyin topic readings; absent answers 503. */
   douyinTopicDaily?: Pick<DouyinTopicDaily, 'curve' | 'latest' | 'status'>;
+  /** Douyin clips and hot comments per drama; absent answers its routes with 503. */
+  douyinClips?: Pick<DouyinClipCollector, 'clips' | 'saveAudience' | 'status'>;
   /** Service identity of the transcription worker; without it `/api/service/*` answers 404. */
   service?: ServiceIdentity;
   /** Desktop Muse sign-in by the member's own account token (`X-Muse-Account-Token`); without it `/api/muse-client/*` answers 404. */
@@ -492,6 +499,8 @@ export function createApp(options: {
   const legacyDesktopRush = (request: Request): boolean => surface !== 'console' && desktopMembers.has(request.headers.get(DESKTOP_MEMBER_HEADER) ?? '');
   if (options.hits) registerHitRoutes(app, { ...options.hits, repository: options.repository, ...(options.scripts ? { scripts: options.scripts } : {}), identity, legacyDesktopRush, ...(options.service ? { service: options.service } : {}) });
   if (options.novels) registerNovelRoutes(app, { ...options.novels, identity, getWork: id => options.repository.getWork(id) });
+  if (options.douyinClips) registerClipRoutes(app, { clips: options.douyinClips, repository: options.repository, identity });
+  else for (const path of ['/api/works/:id/douyin-clips', '/api/douyin-clips/status']) app.get(path, c => c.json({ error: '抖音切片收集尚未开启' }, 503));
   if (options.lvpaopao) registerLvpaopaoRoutes(app, { store: options.lvpaopao.store, identity });
   registerDouyinSearchRoutes(app, { service: options.douyinSearch, identity,
     ...(options.accountIdentity ? { client: async (request: Request) => { const result = await options.accountIdentity!(request); return result && 'id' in result ? result : null; } } : {}) });

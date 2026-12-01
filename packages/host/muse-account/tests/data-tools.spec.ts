@@ -25,12 +25,17 @@ async function fixture(pageSize = 10) {
   const works = vi.fn<MuseDataStationClient['works']>()
   const rush = vi.fn<MuseDataStationClient['rush']>()
   const douyinCurve = vi.fn<MuseDataStationClient['douyinCurve']>()
-  const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => { mountMuseDataTools(scope, { works, rush, douyinCurve }, { pageSize }) } })
+  const douyinClips = vi.fn<MuseDataStationClient['douyinClips']>()
+  const saveAudience = vi.fn<MuseDataStationClient['saveAudience']>()
+  const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
+    mountMuseDataTools(scope, { works, rush, douyinCurve, douyinClips, saveAudience }, { pageSize })
+  } })
   await fiber.await()
   let next = 0
   const run = async (name: string, args: object) => (await executeToolFixture(ctx, {
     name, arguments: args, callId: ToolCallId(`data-${++next}`), signal: new AbortController().signal })).value
-  return { ctx, fiber, works, rush, douyinCurve,
+  return { ctx, fiber, works, rush, douyinCurve, douyinClips, saveAudience,
+    clips: async (args: object) => await run('data_station_douyin_clips', args),
     call: async (args: object) => await run('data_station_search', args),
     requeue: async (args: object) => await run('data_station_requeue', args),
     curve: async (args: object) => await run('data_station_douyin_curve', args) }
@@ -39,7 +44,8 @@ async function fixture(pageSize = 10) {
 it('registers deferred Chinese search and requeue tools, presents their calls and removes them on unload', async () => {
   const f = await fixture(15)
   const [schema] = f.ctx.tools.schemas()
-  expect(f.ctx.tools.schemas().map(row => row.name)).toEqual(['data_station_search', 'data_station_requeue', 'data_station_douyin_curve'])
+  expect(f.ctx.tools.schemas().map(row => row.name)).toEqual(['data_station_search', 'data_station_requeue', 'data_station_douyin_curve',
+    'data_station_douyin_clips'])
   expect(f.ctx.tools.schemas().every(row => row.deferLoading)).toBe(true)
   expect(schema?.deferLoading).toBe(true)
   expect(schema?.description).toContain('全收录')
@@ -137,4 +143,33 @@ it('reads one drama\'s daily Douyin curve with gains and gaps, says whether it i
   f.douyinCurve.mockRejectedValueOnce(new MuseDataError('not-found'))
   expect(await f.curve({ id: 'hongguo:9' })).toMatchObject({ state: 'error', code: 'not-found' })
   expect(f.ctx.tools.get('data_station_douyin_curve')?.presentCall?.({ id: 'hongguo:1' })).toEqual({ card: 'generic', title: 'hongguo:1', kind: 'read' })
+})
+
+it('reads a drama\'s Douyin clips with their gains and hot comments, saves an audience summary first, and explains empty results', async () => {
+  const f = await fixture()
+  const reading = (measuredAt: string, likes: number) => ({ measuredAt, likes, comments: 5, shares: 2, saves: 1 })
+  const clip = { platform: 'douyin', clipId: '11', url: 'https://www.douyin.com/video/11', title: '她当场撕了婚书', authorName: '作者11',
+    publishedAt: '2026-11-28T10:00:00Z', durationMs: 60_000, coverUrl: null, matchedBy: 'topic' as const, firstSeenAt: '2026-12-01T02:00:00.000Z',
+    latest: reading('2026-12-08T02:00:00.000Z', 1800), history: [reading('2026-12-08T02:00:00.000Z', 1800), reading('2026-12-01T02:00:00.000Z', 1200)] }
+  const audience = { text: '爽点在打脸。', writtenBy: '主编Bot', writtenAt: '2026-12-08T03:00:00.000Z', stale: false }
+  f.douyinClips.mockResolvedValueOnce({ workId: 'hongguo:1', collectedAt: '2026-12-08T02:00:00.000Z', nextDueAt: '2026-12-15T02:00:00.000Z', note: null,
+    clips: [clip], comments: [{ clipId: '11', text: '女主这一巴掌太爽了', likes: 80, replies: 3, postedAt: '2026-11-29T01:00:00Z', measuredAt: '2026-12-08T02:00:00.000Z' }],
+    audience })
+  f.saveAudience.mockResolvedValueOnce(audience)
+  expect(await f.clips({ id: ' hongguo:1 ', comments: 10, audience_summary: ' 爽点在打脸。 ' })).toEqual({ state: 'ok', id: 'hongguo:1',
+    collectedAt: '2026-12-08T02:00:00.000Z', nextDueAt: '2026-12-15T02:00:00.000Z',
+    clips: [{ clipId: '11', url: 'https://www.douyin.com/video/11', title: '她当场撕了婚书', author: '作者11', publishedAt: '2026-11-28T10:00:00Z',
+      matchedBy: 'topic', likes: 1800, comments: 5, shares: 2, saves: 1, readAt: '2026-12-08T02:00:00.000Z', likesGained: 600, since: '2026-12-01T02:00:00.000Z' }],
+    comments: [{ clipId: '11', text: '女主这一巴掌太爽了', likes: 80, postedAt: '2026-11-29T01:00:00Z' }], audience })
+  expect(f.saveAudience).toHaveBeenLastCalledWith('hongguo:1', '爽点在打脸。')
+  expect(f.douyinClips).toHaveBeenLastCalledWith('hongguo:1', 6, 10)
+  f.douyinClips.mockResolvedValueOnce({ workId: 'hongguo:2', collectedAt: null, nextDueAt: null, note: null, clips: [], comments: [], audience: null })
+  expect(await f.clips({ id: 'hongguo:2' })).toMatchObject({ clips: [], guidance: '数据站还没收集这部剧的切片：只收候选和储备里的剧，新进的剧当天收。' })
+  f.douyinClips.mockResolvedValueOnce({ workId: 'hongguo:3', collectedAt: '2026-12-08T02:00:00.000Z', nextDueAt: null, note: '搜索结果里没有认得出的切片',
+    clips: [], comments: [], audience: null })
+  expect(await f.clips({ id: 'hongguo:3' })).toMatchObject({ guidance: '搜索结果里没有认得出的切片' })
+  expect(await f.clips({ id: 'hongguo:1', comments: 101 })).toMatchObject({ state: 'error', code: 'invalid-input' })
+  f.douyinClips.mockRejectedValueOnce(new MuseDataError('novel-not-offered'))
+  expect(await f.clips({ id: 'hongguo:1' })).toEqual({ state: 'error', code: 'novel-not-offered', guidance: '数据站还没有向 Muse 开放抖音切片，要等数据站下一次发版。' })
+  expect(f.ctx.tools.get('data_station_douyin_clips')?.presentCall?.({ id: 'hongguo:1', audience_summary: 'x' })).toEqual({ card: 'generic', title: 'hongguo:1', kind: 'execute' })
 })

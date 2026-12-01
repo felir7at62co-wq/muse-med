@@ -9,11 +9,14 @@
   en: 8578d3ecd3382486
   zh: 1c0e6cb4ba2ed637
 /tool-schema-catalog/tool-package-map:
-  en: 8e5d1f58887eedbf
-  zh: 5e847bc51fded9ca
+  en: 1da385f48fb45674
+  zh: 7062e3ff61ac6c45
 /tool-schema-catalog/deepseek-ai-dsh-muse-account:
   en: 08c09d3279885ad6
   zh: 08c09d3279885ad6
+/tool-schema-catalog/deepseek-ai-dsh-muse-account/data-station-douyin-clips:
+  en: 92e5fdb559d90d7e
+  zh: 92e5fdb559d90d7e
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/data-station-douyin-curve:
   en: ab9827b9e1d4ab2e
   zh: 621cfe0949dc4ff9
@@ -48,8 +51,8 @@
   en: 65cb53ead3d79365
   zh: 6364366516248ae2
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/muse-feedback-submit:
-  en: 03bff06ff2ec6e26
-  zh: 963f98ea6dc4d480
+  en: 13e2d26e9837c6f9
+  zh: 6c5c4583cc2e3d58
 /tool-schema-catalog/deepseek-ai-dsh-plugin-manager:
   en: e0143916bb634762
   zh: e0143916bb634762
