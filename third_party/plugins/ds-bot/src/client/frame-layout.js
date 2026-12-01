@@ -89,19 +89,18 @@ export function dragColumn(x, viewport) {
   return { left: docks ? 'open' : 'drawer', width: Math.round(Math.max(SIDEBAR_MIN, Math.min(x, high))) }
 }
 
-// The top-left switch hides the whole column and brings back the one it hid.
-export const toggledPref = (pref, shown) => (pref === 'hidden' ? shown : 'hidden')
-
 /**
- * What the column's switch does. In a window narrower than RAIL_MIN_WINDOW, where no column
- * shows, it floats the column over the chat as a drawer and puts it away again without
- * changing the preference; a column hidden earlier comes back as that drawer at the first
- * press. Elsewhere it hides the column and brings back the one it hid (toggledPref).
+ * What the column's switch (the shell's sidebar shortcut, or the narrow window's top-left button) does.
+ * In a window narrower than RAIL_MIN_WINDOW, where no column shows, it floats the column over the chat
+ * as a drawer and puts it away again without changing the preference; a column hidden earlier comes back
+ * as that drawer at the first press. Elsewhere it moves the column between open and the rail, so the
+ * column never leaves the window and its edge can always be dragged (owner 12-01: the layout changes by
+ * dragging the edge alone); a column hidden before that comes back as the one it hid.
  * @param {{viewport: number, pref: 'open'|'rail'|'hidden', shown: 'open'|'rail', drawer: boolean}} now
  * @returns {{pref: 'open'|'rail'|'hidden', drawer: boolean}}
  */
 export function switchColumn({ viewport, pref, shown, drawer }) {
-  if (viewport >= RAIL_MIN_WINDOW) return { pref: toggledPref(pref, shown), drawer: false }
+  if (viewport >= RAIL_MIN_WINDOW) return { pref: pref === 'open' ? 'rail' : pref === 'rail' ? 'open' : shown, drawer: false }
   if (pref === 'hidden') return { pref: shown, drawer: true }
   return { pref, drawer: !drawer }
 }
@@ -117,14 +116,14 @@ export const userSidebarToggle = ({ before, after, requested = false, sinceResiz
   before.collapsed !== after.collapsed && !requested && sinceResize >= RESIZE_SETTLE_MS
   && (before.viewport < DSH_NARROW) === (after.viewport < DSH_NARROW)
 
-// The user's column survives restarts: `pref` is 'open' by default, 'rail' after
-// a drag down to it, 'hidden' after the switch; `shown` is what the switch brings
-// back; `width` is the open column's.
+// The user's column survives restarts: `pref` is 'open' by default, 'rail' after a drag down to
+// it; `shown` is the column last shown; `width` is the open column's. A column saved hidden, from
+// before the layout changed by dragging alone, comes back as the rail.
 const PREFS = ['open', 'rail', 'hidden']
 export function readSidebar(storage = globalThis.localStorage) {
   try {
     const saved = JSON.parse(storage.getItem(STORAGE.sidebar) ?? 'null')
-    const pref = PREFS.includes(saved?.pref) ? saved.pref : 'open'
+    const pref = saved?.pref === 'hidden' ? 'rail' : PREFS.includes(saved?.pref) ? saved.pref : 'open'
     const shown = saved?.shown === 'rail' ? 'rail' : 'open'
     const width = Number.isFinite(saved?.width) ? Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, saved.width)) : FALLBACK_SIDEBAR_WIDTH
     return { pref, shown, width }

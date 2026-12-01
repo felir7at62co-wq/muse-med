@@ -611,8 +611,8 @@ export function apply(ctx) {
     },
     selectPanel: (id) => { ctx.layout.selectPanel(id) },
     toggleSidebar: () => { ctx.layout.toggleSidebar() },
-    // The left column's own preference: 'open', 'rail' or 'hidden'. The switch
-    // remembers the shown one it hid; a drag sets the open column's width.
+    // The left column's own preference: 'open' or 'rail' (a 'hidden' one only from before the layout
+    // changed by dragging alone, read back as the rail); a drag sets the open column's width.
     setSidebarPref: (pref) => {
       const next = pref === 'rail' || pref === 'hidden' ? pref : 'open'
       sidebarSaved = { ...sidebarSaved, pref: next, ...(next === 'hidden' ? {} : { shown: next }) }

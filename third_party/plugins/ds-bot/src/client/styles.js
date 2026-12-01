@@ -383,6 +383,9 @@ html[data-windows-titlebar] .bt-leftcol,html[data-platform=darwin] .bt-leftcol{b
 html[data-bt-collapsing] [class*="_frame"]:has(>[class*="_sidebarCol"]){transition:none!important}
 .bt-leftcol[data-left=drawer]{max-width:100vw;background:var(--bt-sidebar);box-shadow:8px 0 24px rgba(0,0,0,.14)}
 .bt-leftcol[data-left=drawer]>.bt-leftcol-grip{right:0}
+/* A hidden column keeps only its edge at the window's left, to drag it back. */
+.bt-leftcol[data-left=hidden]{background:none;border-right:none;animation:none}
+.bt-leftcol[data-left=hidden]>.bt-leftcol-grip{right:-8px;width:8px}
 .bt-leftcol>.bt-side{width:100%}
 .bt-leftcol-foot{display:flex;align-items:center;gap:9px;padding-top:8px;flex:none}
 .bt-rail{align-items:center;gap:6px;padding:0}
@@ -894,10 +897,13 @@ body[data-ds-dark-theme] .bt-scrim{background:rgba(0,0,0,.5)}
    logo row stays, flattened to nothing. */
 html:not([data-windows-titlebar]) :not([class*="_collapsed"])>[class*="_logoRow"]{display:none!important}
 html[data-windows-titlebar] :not([class*="_collapsed"])>[class*="_logoRow"]{height:0!important;margin:0!important}
-html[data-windows-titlebar] .bt-side-collapse{display:none}
-/* Muse: on a macOS window the shell's title-row opener stands beside the rail and over a hidden column, so it is the
-   switch there (sidebar.js) and our round ones hide; the wide column covers that opener and keeps its own switch. */
-html[data-platform=darwin]:has([data-sidebar-opener]) :is(.bt-rail .bt-side-collapse,.bt-title-toggle){display:none}
+/* Muse (owner 12-01): the column is laid out by dragging its edge alone. In a window wide enough for a column the
+   shell's title-row controls beside the macOS traffic lights (its sidebar opener and New conversation) do not show;
+   narrower, the opener stays as the way the column comes out as a drawer (sidebar.js), and New conversation stays in
+   the column's own top row. */
+@media (min-width:560px){[data-shell-leading]{display:none!important}}
+[data-shell-leading] button:not([data-sidebar-opener]){display:none!important}
+html[data-platform=darwin]:has([data-sidebar-opener]) .bt-title-toggle{display:none}
 /* The sidebar switch is always the team view's own, so the shell's is hidden wherever it
    sits: in the logo row, or in the top strip of a macOS desktop window. The strip stays,
    as the window's drag area. Left showing, the shell's toggle expands the shell sidebar

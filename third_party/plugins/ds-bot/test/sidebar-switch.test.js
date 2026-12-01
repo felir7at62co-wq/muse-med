@@ -329,7 +329,7 @@ function shell({ platform, collapsed }) {
         <div class="x_logoRow">${collapsed ? '' : '<button class="x_brand x_wide"></button>'}${darwin ? '' : toggle}</div>
       <button class="bt-title-toggle"></button>
         <div class="x_newSession"></div>
-        <div class="team">${collapsed ? '' : '<div class="bt-side-top"><button class="bt-round bt-side-collapse"></button></div>'}</div>
+        <div class="team">${collapsed ? '' : '<div class="bt-side-top"></div>'}</div>
         <div class="x_footArea"><span class="bt-foot-account"></span></div>
       </div>
     </div></body></html>`
@@ -340,7 +340,7 @@ function shell({ platform, collapsed }) {
     }
     return false
   }
-  const switches = [...document.querySelectorAll('.x_toggle, .bt-side-collapse, .bt-title-toggle')].filter(node => !hidden(node))
+  const switches = [...document.querySelectorAll('.x_toggle, .bt-title-toggle')].filter(node => !hidden(node))
   return { document, hidden, switches }
 }
 
@@ -388,20 +388,29 @@ test('the team view\'s own switches keep the places they had on every platform',
     for (const collapsed of [false, true]) {
       const { document, hidden } = shell({ platform, collapsed })
       const title = document.querySelector('.bt-title-toggle')
-      assert.equal(hidden(title), false, `${platform} title-band switch`)
-      const side = document.querySelector('.bt-side-collapse')
-      // The column's top row exists while it is open; under a title bar the band's switch replaces it.
-      if (side !== null) assert.equal(hidden(side), titlebar, `${platform} column switch`)
+      assert.equal(hidden(title), false, `${platform} title-band switch, ${titlebar ? 'title bar' : 'no title bar'}`)
     }
   }
 })
 
-test('off a Windows title bar the column\'s top row and the floating switch are never hidden by style', () => {
+test('off a Windows title bar the floating switch is never hidden by style', () => {
   for (const platform of ['web', 'mac']) {
     const { document, hidden } = shell({ platform, collapsed: false })
-    assert.equal(hidden(document.querySelector('.bt-side-collapse')), false, platform)
     assert.equal(hidden(document.querySelector('.bt-title-toggle')), false, platform)
   }
+})
+
+// Owner 12-01: 「去掉侧边栏和会话的这两个ui」. In a macOS window the shell's title-row seat by the traffic lights held
+// its sidebar opener and New conversation once the column was collapsed. Wide enough for a column the seat does not
+// show; narrower, only its opener stays, the way the column comes out as a drawer.
+test('the shell\'s title-row controls show only in a window too narrow for a column, and then only the opener', () => {
+  const css = `${SHELL_CSS}\n${SIDEBAR_CSS}`
+  assert.match(css, /@media \(min-width:560px\)\{\[data-shell-leading\]\{display:none!important\}\}/)
+  const { document } = new JSDOM(`<!doctype html><html data-platform="darwin"><body><div data-shell-leading><span><button data-sidebar-opener></button></span><span><button class="x_newchat"></button></span></div></body></html>`).window
+  const plain = rulesOf(css).filter(rule => /display:none/.test(rule.body))
+  const gone = node => plain.some(rule => { try { return node.matches(rule.selector) } catch { return false } })
+  assert.equal(gone(document.querySelector('.x_newchat')), true)
+  assert.equal(gone(document.querySelector('[data-sidebar-opener]')), false)
 })
 
 test('what the team view replaces in the shell sidebar stays out of sight', () => {
@@ -441,38 +450,44 @@ test('the Bot view hides the shell\'s collapsed rail instead of overriding the f
   assert.deepEqual(frameGridRules(), [])
 })
 
-test('the column\'s top row hides it, on the rail too, and its edge is a drag grip', () => {
-  viewport.innerWidth = 1280
-  const calls = []
+// Owner 12-01: 「把左侧边栏的这个ui入口删掉吧，就靠拖动改动左侧边栏的布局好了」. The column has no switch of its own:
+// its edge drags it between open widths and the rail, and a column the shell's shortcut hid keeps that edge.
+test('the column has no switch, its edge is a drag grip, and a hidden column keeps its edge in a wide window', () => {
   const roster = { bots: [], rooms: [], agents: [], byId: {}, ready: true }
   const props = pref => ({
     wide: false,
     useRoster: pick => pick(roster), useUi: pick => pick({ unread: {} }), useRegistry: pick => pick({}),
     useSessions: pick => pick({ ids: [], byId: {} }), useUpdate: () => ({}),
     useSidebarPref: pick => pick(pref),
-    actions: { toggleLeftHidden: () => calls.push('toggle'), toggleSidebar: () => {} },
+    actions: { toggleLeftHidden: () => {}, toggleSidebar: () => {} },
   })
   const find = (node, match) => {
     if (Array.isArray(node)) return node.map(child => find(child, match)).find(Boolean)
     if (!node || typeof node !== 'object') return undefined
     return match(node) ? node : find(node.props?.children, match)
   }
-  const collapse = node => node.type === 'button' && node.props['aria-label'] === 'Collapse sidebar'
+  const switchButton = node => node.type === 'button' && /^(Collapse|Expand) sidebar$/.test(node.props['aria-label'] ?? '')
+  viewport.innerWidth = 1280
   for (const pref of ['open', 'rail']) {
     const tree = TeamSidebar(props(pref))
-    const button = find(tree, collapse)
-    assert.ok(button?.props.className.split(' ').includes('bt-side-collapse'), pref)
-    button.props.onClick()
+    assert.equal(find(tree, switchButton), undefined, pref)
     const column = find(tree, node => node.type?.name === 'LeftColumn')
     assert.equal(column.props.mode, pref)
     assert.equal(typeof column.props.onGrip, 'function')
+    assert.equal(find(tree, node => node.type?.name === 'TitleToggle').props.narrow, false)
   }
-  assert.deepEqual(calls, ['toggle', 'toggle'])
-  // Hidden, there is no column at all; the floating switch brings it back.
   const hidden = TeamSidebar(props('hidden'))
-  assert.equal(find(hidden, node => node.type?.name === 'LeftColumn'), undefined)
-  const toggle = find(hidden, node => node.type?.name === 'TitleToggle')
-  assert.equal(toggle.props.hidden, true)
+  const edge = find(hidden, node => node.type?.name === 'LeftColumn')
+  assert.deepEqual([edge.props.mode, edge.props.width, typeof edge.props.onGrip], ['hidden', 0, 'function'])
+  assert.equal(find(hidden, node => node.type?.name === 'TitleToggle').props.narrow, false)
+  assert.match(SHELL_CSS, /\.bt-leftcol\[data-left=hidden\]>\.bt-leftcol-grip\{right:-8px;width:8px\}/)
+  // Too narrow for a column: no column, and the top-left switch brings it out as a drawer.
+  viewport.innerWidth = 400
+  const narrow = TeamSidebar(props('hidden'))
+  assert.equal(find(narrow, node => node.type?.name === 'LeftColumn'), undefined)
+  const toggle = find(narrow, node => node.type?.name === 'TitleToggle')
+  assert.deepEqual([toggle.props.hidden, toggle.props.narrow], [true, true])
+  viewport.innerWidth = 1280
   // Reduced motion disables both the column slide and the conversation margin transition.
   assert.match(SHELL_CSS, /@media\s*\(prefers-reduced-motion:reduce\)\{\.bt-leftcol\{animation:none\}\.bt-leftcol\[data-leaving\],\[class\*="_centerCol"\]\{transition:none\}\}/)
 })

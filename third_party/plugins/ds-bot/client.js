@@ -21474,6 +21474,9 @@ html[data-windows-titlebar] .bt-leftcol,html[data-platform=darwin] .bt-leftcol{b
 html[data-bt-collapsing] [class*="_frame"]:has(>[class*="_sidebarCol"]){transition:none!important}
 .bt-leftcol[data-left=drawer]{max-width:100vw;background:var(--bt-sidebar);box-shadow:8px 0 24px rgba(0,0,0,.14)}
 .bt-leftcol[data-left=drawer]>.bt-leftcol-grip{right:0}
+/* A hidden column keeps only its edge at the window's left, to drag it back. */
+.bt-leftcol[data-left=hidden]{background:none;border-right:none;animation:none}
+.bt-leftcol[data-left=hidden]>.bt-leftcol-grip{right:-8px;width:8px}
 .bt-leftcol>.bt-side{width:100%}
 .bt-leftcol-foot{display:flex;align-items:center;gap:9px;padding-top:8px;flex:none}
 .bt-rail{align-items:center;gap:6px;padding:0}
@@ -21985,10 +21988,13 @@ body[data-ds-dark-theme] .bt-scrim{background:rgba(0,0,0,.5)}
    logo row stays, flattened to nothing. */
 html:not([data-windows-titlebar]) :not([class*="_collapsed"])>[class*="_logoRow"]{display:none!important}
 html[data-windows-titlebar] :not([class*="_collapsed"])>[class*="_logoRow"]{height:0!important;margin:0!important}
-html[data-windows-titlebar] .bt-side-collapse{display:none}
-/* Muse: on a macOS window the shell's title-row opener stands beside the rail and over a hidden column, so it is the
-   switch there (sidebar.js) and our round ones hide; the wide column covers that opener and keeps its own switch. */
-html[data-platform=darwin]:has([data-sidebar-opener]) :is(.bt-rail .bt-side-collapse,.bt-title-toggle){display:none}
+/* Muse (owner 12-01): the column is laid out by dragging its edge alone. In a window wide enough for a column the
+   shell's title-row controls beside the macOS traffic lights (its sidebar opener and New conversation) do not show;
+   narrower, the opener stays as the way the column comes out as a drawer (sidebar.js), and New conversation stays in
+   the column's own top row. */
+@media (min-width:560px){[data-shell-leading]{display:none!important}}
+[data-shell-leading] button:not([data-sidebar-opener]){display:none!important}
+html[data-platform=darwin]:has([data-sidebar-opener]) .bt-title-toggle{display:none}
 /* The sidebar switch is always the team view's own, so the shell's is hidden wherever it
    sits: in the logo row, or in the top strip of a macOS desktop window. The strip stays,
    as the window's drag area. Left showing, the shell's toggle expands the shell sidebar
@@ -29991,9 +29997,8 @@ function dragColumn(x, viewport) {
   const high = docks ? Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, viewport - OPEN_CHAT)) : SIDEBAR_MAX;
   return { left: docks ? "open" : "drawer", width: Math.round(Math.max(SIDEBAR_MIN, Math.min(x, high))) };
 }
-var toggledPref = (pref, shown) => pref === "hidden" ? shown : "hidden";
 function switchColumn({ viewport, pref, shown, drawer }) {
-  if (viewport >= RAIL_MIN_WINDOW) return { pref: toggledPref(pref, shown), drawer: false };
+  if (viewport >= RAIL_MIN_WINDOW) return { pref: pref === "open" ? "rail" : pref === "rail" ? "open" : shown, drawer: false };
   if (pref === "hidden") return { pref: shown, drawer: true };
   return { pref, drawer: !drawer };
 }
@@ -30003,7 +30008,7 @@ var PREFS = ["open", "rail", "hidden"];
 function readSidebar(storage = globalThis.localStorage) {
   try {
     const saved = JSON.parse(storage.getItem(STORAGE.sidebar) ?? "null");
-    const pref = PREFS.includes(saved?.pref) ? saved.pref : "open";
+    const pref = saved?.pref === "hidden" ? "rail" : PREFS.includes(saved?.pref) ? saved.pref : "open";
     const shown = saved?.shown === "rail" ? "rail" : "open";
     const width = Number.isFinite(saved?.width) ? Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, saved.width)) : FALLBACK_SIDEBAR_WIDTH;
     return { pref, shown, width };
@@ -46361,8 +46366,8 @@ function LeftColumn({ mode, width, onGrip, leaving, children }) {
     (0, import_react61.createElement)("div", { className: "bt-leftcol-grip", role: "separator", "aria-orientation": "vertical", "aria-label": t("Resize sidebar"), title: t("Resize sidebar"), onPointerDown: onGrip })
   ), document.body);
 }
-function TitleToggle({ hidden, onToggle }) {
-  if (typeof document === "undefined") return null;
+function TitleToggle({ hidden, narrow, onToggle }) {
+  if (typeof document === "undefined" || !narrow) return null;
   const titlebar = document.documentElement.hasAttribute("data-windows-titlebar");
   if (!titlebar && !hidden) return null;
   const label = t(hidden ? "Expand sidebar" : "Collapse sidebar");
@@ -46747,13 +46752,11 @@ function TeamSidebar(props) {
     (0, import_react61.createElement)(UpdateButton, { useUpdate: props.useUpdate, actions }),
     (0, import_react61.createElement)("button", { type: "button", className: "bt-round", "aria-label": t("New section"), title: t("New section"), onClick: createNewSection }, (0, import_react61.createElement)(FolderIcon)),
     (0, import_react61.createElement)("button", { type: "button", className: "bt-round", "aria-label": t("Search"), title: t("Search"), onClick: () => actions.openPalette() }, (0, import_react61.createElement)(SearchIcon)),
-    (0, import_react61.createElement)("button", { type: "button", className: "bt-round", "aria-label": t("New…"), title: t("New…"), onClick: () => actions.openNewChat("new") }, (0, import_react61.createElement)(PlusIcon)),
-    (0, import_react61.createElement)("button", { type: "button", className: "bt-round bt-side-collapse", "aria-label": t("Collapse sidebar"), title: t("Collapse sidebar"), onClick: onToggle }, (0, import_react61.createElement)(SidebarIcon))
+    (0, import_react61.createElement)("button", { type: "button", className: "bt-round", "aria-label": t("New…"), title: t("New…"), onClick: () => actions.openNewChat("new") }, (0, import_react61.createElement)(PlusIcon))
   ) : (0, import_react61.createElement)(
     "div",
     { className: "bt-rail-top" },
     (0, import_react61.createElement)(UpdateButton, { useUpdate: props.useUpdate, actions }),
-    (0, import_react61.createElement)("button", { type: "button", className: "bt-round bt-side-collapse", "aria-label": t("Collapse sidebar"), title: t("Collapse sidebar"), onClick: onToggle }, (0, import_react61.createElement)(SidebarIcon)),
     mainRows,
     noMain,
     (0, import_react61.createElement)("span", { className: "bt-rail-sep", "aria-hidden": true })
@@ -46814,9 +46817,11 @@ function TeamSidebar(props) {
   return (0, import_react61.createElement)(
     import_react61.Fragment,
     null,
-    (0, import_react61.createElement)(TitleToggle, { hidden: mode === "hidden", onToggle }),
+    (0, import_react61.createElement)(TitleToggle, { hidden: mode === "hidden", narrow: frameSnap.viewport < RAIL_MIN_WINDOW, onToggle }),
     failureInChat ? (0, import_react_dom12.createPortal)((0, import_react61.createElement)("div", { className: "bt-boot-surface" }, noMain), document.body) : null,
-    shown === "hidden" ? null : (0, import_react61.createElement)(LeftColumn, { mode: shown, width: ourWidth, onGrip: startDrag, leaving }, content)
+    // A column the shell's shortcut hid in a wide window keeps its edge at the window's left: dragging it
+    // brings the column back, to the rail or open, the one way its layout changes.
+    shown !== "hidden" ? (0, import_react61.createElement)(LeftColumn, { mode: shown, width: ourWidth, onGrip: startDrag, leaving }, content) : frameSnap.viewport >= RAIL_MIN_WINDOW ? (0, import_react61.createElement)(LeftColumn, { mode: "hidden", width: 0, onGrip: startDrag, leaving: false }, null) : null
   );
 }
 function UpdateButton({ useUpdate, actions }) {
@@ -64849,8 +64854,8 @@ function apply(ctx) {
     toggleSidebar: () => {
       ctx.layout.toggleSidebar();
     },
-    // The left column's own preference: 'open', 'rail' or 'hidden'. The switch
-    // remembers the shown one it hid; a drag sets the open column's width.
+    // The left column's own preference: 'open' or 'rail' (a 'hidden' one only from before the layout
+    // changed by dragging alone, read back as the rail); a drag sets the open column's width.
     setSidebarPref: (pref) => {
       const next = pref === "rail" || pref === "hidden" ? pref : "open";
       sidebarSaved = { ...sidebarSaved, pref: next, ...next === "hidden" ? {} : { shown: next } };

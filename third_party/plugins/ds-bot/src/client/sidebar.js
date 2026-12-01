@@ -355,12 +355,13 @@ function LeftColumn({ mode, width, onGrip, leaving, children }) {
     h('div', { className: 'bt-leftcol-grip', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': t('Resize sidebar'), title: t('Resize sidebar'), onPointerDown: onGrip })), document.body)
 }
 
-// The top-left switch hides the whole column and brings it back. Under a
-// Windows title bar it takes the shell's own place in the title band; elsewhere
-// it shows only while the column is hidden, since the column's own top row
-// carries it otherwise.
-function TitleToggle({ hidden, onToggle }) {
-  if (typeof document === 'undefined') return null
+// Owner 12-01: the column's width and its rail are set by dragging its edge alone, so a window
+// wide enough for a column has no switch. Narrower than RAIL_MIN_WINDOW no column shows, and
+// this top-left switch is how the column comes out as a drawer. Under a Windows title bar it
+// takes the shell's own place in the title band; elsewhere it shows only while the column is
+// hidden.
+function TitleToggle({ hidden, narrow, onToggle }) {
+  if (typeof document === 'undefined' || !narrow) return null
   const titlebar = document.documentElement.hasAttribute('data-windows-titlebar')
   if (!titlebar && !hidden) return null
   const label = t(hidden ? 'Expand sidebar' : 'Collapse sidebar')
@@ -765,11 +766,9 @@ export function TeamSidebar(props) {
         h(UpdateButton, { useUpdate: props.useUpdate, actions }),
         h('button', { type: 'button', className: 'bt-round', 'aria-label': t('New section'), title: t('New section'), onClick: createNewSection }, h(FolderIcon)),
         h('button', { type: 'button', className: 'bt-round', 'aria-label': t('Search'), title: t('Search'), onClick: () => actions.openPalette() }, h(SearchIcon)),
-        h('button', { type: 'button', className: 'bt-round', 'aria-label': t('New…'), title: t('New…'), onClick: () => actions.openNewChat('new') }, h(PlusIcon)),
-        h('button', { type: 'button', className: 'bt-round bt-side-collapse', 'aria-label': t('Collapse sidebar'), title: t('Collapse sidebar'), onClick: onToggle }, h(SidebarIcon)))
+        h('button', { type: 'button', className: 'bt-round', 'aria-label': t('New…'), title: t('New…'), onClick: () => actions.openNewChat('new') }, h(PlusIcon)))
     : h('div', { className: 'bt-rail-top' },
         h(UpdateButton, { useUpdate: props.useUpdate, actions }),
-        h('button', { type: 'button', className: 'bt-round bt-side-collapse', 'aria-label': t('Collapse sidebar'), title: t('Collapse sidebar'), onClick: onToggle }, h(SidebarIcon)),
         mainRows,
         noMain,
         h('span', { className: 'bt-rail-sep', 'aria-hidden': true }))
@@ -818,9 +817,12 @@ export function TeamSidebar(props) {
       wideContent && roster.centralMembers ? h(CentralMembers, { useUi, actions }) : null),
     foot)
   return h(Fragment, null,
-    h(TitleToggle, { hidden: mode === 'hidden', onToggle }),
+    h(TitleToggle, { hidden: mode === 'hidden', narrow: frameSnap.viewport < RAIL_MIN_WINDOW, onToggle }),
     failureInChat ? createPortal(h('div', { className: 'bt-boot-surface' }, noMain), document.body) : null,
-    shown === 'hidden' ? null : h(LeftColumn, { mode: shown, width: ourWidth, onGrip: startDrag, leaving }, content))
+    // A column the shell's shortcut hid in a wide window keeps its edge at the window's left: dragging it
+    // brings the column back, to the rail or open, the one way its layout changes.
+    shown !== 'hidden' ? h(LeftColumn, { mode: shown, width: ourWidth, onGrip: startDrag, leaving }, content)
+      : frameSnap.viewport >= RAIL_MIN_WINDOW ? h(LeftColumn, { mode: 'hidden', width: 0, onGrip: startDrag, leaving: false }, null) : null)
 }
 
 // The update button at the sidebar's top right: a cloud while a newer DS Bot —

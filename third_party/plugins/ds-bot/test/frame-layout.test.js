@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   RAIL_WIDTH, RAIL_SNAP, SIDEBAR_MIN, SIDEBAR_MAX, MIN_CHAT, OPEN_CHAT, RAIL_MIN_WINDOW, FALLBACK_SIDEBAR_WIDTH,
-  frameLayout, dragColumn, toggledPref, switchColumn, trackRoom, nextCollapsedWidth, userSidebarToggle, readSidebar, writeSidebar,
+  frameLayout, dragColumn, switchColumn, trackRoom, nextCollapsedWidth, userSidebarToggle, readSidebar, writeSidebar,
 } from '../src/client/frame-layout.js'
 import { createSource } from '../src/client/sources.js'
 import { teamActions } from '../src/client/team-actions.js'
@@ -106,11 +106,14 @@ test('a hidden column takes no room, and a panel shows or covers beside nothing'
   assert.deepEqual(at(600, 280, { pref: 'hidden', panel: details(true) }), { left: 'hidden', panel: 'overlay', column: 0, room: 600 })
 })
 
-test('the switch hides the column and brings back the one it hid', () => {
-  assert.equal(toggledPref('open', 'open'), 'hidden')
-  assert.equal(toggledPref('rail', 'rail'), 'hidden')
-  assert.equal(toggledPref('hidden', 'rail'), 'rail')
-  assert.equal(toggledPref('hidden', 'open'), 'open')
+// Owner 12-01: the column's layout changes by dragging its edge alone, so in a window wide enough for a
+// column the switch never takes it out of the window: it moves it between open and the rail.
+test('in a window wide enough for a column the switch moves it between open and the rail, never hiding it', () => {
+  for (const viewport of [RAIL_MIN_WINDOW, 1280]) {
+    assert.deepEqual(switchColumn({ viewport, pref: 'open', shown: 'open', drawer: false }), { pref: 'rail', drawer: false })
+    assert.deepEqual(switchColumn({ viewport, pref: 'rail', shown: 'rail', drawer: false }), { pref: 'open', drawer: false })
+    assert.deepEqual(switchColumn({ viewport, pref: 'hidden', shown: 'rail', drawer: false }), { pref: 'rail', drawer: false })
+  }
 })
 
 // Muse: in a window too narrow for any column the switch floats the drawer and puts it away,
@@ -123,8 +126,8 @@ test('in a phone-width window the switch floats the column, even one hidden earl
     const back = switchColumn({ viewport: 390, pref: 'hidden', shown, drawer: false })
     assert.deepEqual(back, { pref: shown, drawer: true })
     assert.equal(at(390, 280, { pref: back.pref, drawer: back.drawer }).left, 'drawer')
-    // A window wide enough for a column hides it and brings it back as before, with no drawer.
-    assert.deepEqual(switchColumn({ viewport: RAIL_MIN_WINDOW, pref: shown, shown, drawer: true }), { pref: 'hidden', drawer: false })
+    // A window wide enough for a column has no drawer: the switch moves the column between open and the rail.
+    assert.deepEqual(switchColumn({ viewport: RAIL_MIN_WINDOW, pref: shown, shown, drawer: true }), { pref: shown === 'open' ? 'rail' : 'open', drawer: false })
     assert.deepEqual(switchColumn({ viewport: 1280, pref: 'hidden', shown, drawer: false }), { pref: shown, drawer: false })
   }
 })
@@ -153,8 +156,11 @@ test('the saved column reads back, and anything unknown falls back to the open d
   const store = new Map()
   const storage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) }
   assert.deepEqual(readSidebar(storage), { pref: 'open', shown: 'open', width: FALLBACK_SIDEBAR_WIDTH })
-  writeSidebar({ pref: 'hidden', shown: 'rail', width: 350 }, storage)
-  assert.deepEqual(readSidebar(storage), { pref: 'hidden', shown: 'rail', width: 350 })
+  writeSidebar({ pref: 'rail', shown: 'rail', width: 350 }, storage)
+  assert.deepEqual(readSidebar(storage), { pref: 'rail', shown: 'rail', width: 350 })
+  // A column saved hidden comes back as the rail: nothing hides it any more, and the rail's edge drags it open.
+  writeSidebar({ pref: 'hidden', shown: 'open', width: 350 }, storage)
+  assert.deepEqual(readSidebar(storage), { pref: 'rail', shown: 'open', width: 350 })
   writeSidebar({ pref: 'odd', shown: 'odd', width: 9999 }, storage)
   assert.deepEqual(readSidebar(storage), { pref: 'open', shown: 'open', width: SIDEBAR_MAX })
   store.set('ds-bot:sidebar', 'rail')
