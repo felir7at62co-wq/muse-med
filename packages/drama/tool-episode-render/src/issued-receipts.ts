@@ -105,7 +105,7 @@ export async function openIssuedReceiptLedger(ctx: Context): Promise<IssuedRecei
         tail = tail.then(async () => {
           await table.delete(id)
           if (pending.get(id) === false) pending.delete(id)
-        }).catch(error => ctx.logger.warn('Could not persist an invalidated production receipt', error))
+        }).catch((error: unknown) => { ctx.logger.warn('Could not persist an invalidated production receipt', error) })
         return
       }
       const scope = z.object({ project: z.string() }).safeParse(value)
@@ -119,7 +119,7 @@ export async function openIssuedReceiptLedger(ctx: Context): Promise<IssuedRecei
         await table.put(id, row)
         if (pending.get(id) === row) pending.delete(id)
         await prune()
-      }).catch((error) => {
+      }).catch((error: unknown) => {
         if (pending.get(id) === row) pending.delete(id)
         ctx.logger.warn('Could not persist a production receipt', error)
       })

@@ -4,7 +4,7 @@ import * as ImageOffload from '@deepseek-ai/dsh-compaction-image-offload'
 import { LlmAdapter, ToolCallId, createToolResultMessage, createUserMessage, type ContentBlock, type ImageBlock, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { installFrameImageState, offloadFrameImages } from '../src/frame-images.ts'
+import { installFrameImageState, installRefusedFrameProjection, offloadFrameImages } from '../src/frame-images.ts'
 
 class IdleModel extends LlmAdapter {
   override async resolveModel(provider: string, id: string) { return { provider, id, name: id, inputModalities: ['text', 'image'] as const } }
@@ -41,6 +41,7 @@ describe('retained frame image occurrences', () => {
     const empty = new Context()
     contexts.push(empty)
     await expect(installFrameImageState(empty)).rejects.toThrow('requires sessionProjections')
+    expect(() => { installRefusedFrameProjection(empty) }).toThrow('Video review requires sessions')
   })
 
   it('records only labelled images that are not yet offloaded, counting every image position', async () => {

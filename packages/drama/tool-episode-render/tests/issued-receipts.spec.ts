@@ -43,24 +43,24 @@ it('reopens host-issued clip evidence on disk for another worker and rejects a c
       message: createToolResultMessage({ callId, isError: false, content: [] }),
       meta: { [TOOL_BODY_META_KEY]: media } }, { surfaceOp: 'append' })
     const handoff = first.ctx.sessions.create(SessionId('handoff'), { meta: { cwd: project } })
-    expect(() => first.verify(handoff, media, signal)).not.toThrow()
+    expect(() => { first.verify(handoff, media, signal) }).not.toThrow()
   } finally { await first.ctx.fiber.dispose() }
   const second = await start()
   try {
     const worker = second.ctx.sessions.create(SessionId('new-worker'), { meta: { cwd: project } })
     const outsider = second.ctx.sessions.create(SessionId('other-project'), { meta: { cwd: other } })
     const child = second.ctx.sessions.create(SessionId('subagent'), { meta: { cwd: project, origin: 'subagent' } })
-    expect(() => second.verify(worker, media, signal)).not.toThrow()
-    for (const scope of [outsider, child, undefined]) expect(() => second.verify(scope, media, signal)).toThrow('SOURCE_LOCAL_CLIP')
+    expect(() => { second.verify(worker, media, signal) }).not.toThrow()
+    for (const scope of [outsider, child, undefined]) expect(() => { second.verify(scope, media, signal) }).toThrow('SOURCE_LOCAL_CLIP')
     for (const changed of [{ ...media, episode: '35' }, { ...media, output: { ...media.output, sha256: 'd'.repeat(64) } }]) {
-      expect(() => second.verify(worker, changed, signal)).toThrow('SOURCE_LOCAL_CLIP')
+      expect(() => { second.verify(worker, changed, signal) }).toThrow('SOURCE_LOCAL_CLIP')
     }
     const key = process.platform === 'win32' ? media.output.path.toLowerCase() : media.output.path
     expect(second.ledger.read(worker, 'episodeLocalClipRepair', key, z.string())).toBeUndefined()
     second.ledger.record(outsider, 'episodeLocalClipRepair', key, false)
-    expect(() => second.verify(worker, media, signal)).not.toThrow()
+    expect(() => { second.verify(worker, media, signal) }).not.toThrow()
     second.ledger.record(worker, 'episodeLocalClipRepair', key, false)
-    expect(() => second.verify(worker, media, signal)).toThrow('SOURCE_LOCAL_CLIP')
+    expect(() => { second.verify(worker, media, signal) }).toThrow('SOURCE_LOCAL_CLIP')
   } finally { await second.ctx.fiber.dispose() }
 })
 
@@ -85,27 +85,27 @@ it('serializes replacement and revocation, evicts oldest first and contains stor
   const ledger = (await openIssuedReceiptLedger(ctx))!
   const row = { project, generation: 1 }, updated = { project, generation: 2 }, schema = z.object({ generation: z.number() })
   const read = (key: string) => ledger.read(session, 'receipt', key, schema)
-  const record = (key: string, value: unknown) => ledger.record(session, 'receipt', key, value)
+  const record = (key: string, value: unknown) => { ledger.record(session, 'receipt', key, value) }
   record('missing', false)
   for (const value of ['text', { project: 'relative' }, { project: join(project, 'missing') }]) record('invalid', value)
   expect(read('invalid')).toBeUndefined()
   record('one', row)
   record('one', false)
   record('one', updated)
-  await vi.waitFor(() => expect(rows.size).toBe(1))
+  await vi.waitFor(() => { expect(rows.size).toBe(1) })
   expect(read('one')).toEqual({ generation: 2 })
   rows.set('old', { ...row, recordedAt: 0, value: row })
   overflow = true
   record('two', row)
-  await vi.waitFor(() => expect(table.deleteMany).toHaveBeenCalledWith(['old']))
+  await vi.waitFor(() => { expect(table.deleteMany).toHaveBeenCalledWith(['old']) })
   overflow = false
   table.put.mockRejectedValueOnce(new Error('storage offline'))
   record('failed', row)
-  await vi.waitFor(() => expect(read('failed')).toBeUndefined())
+  await vi.waitFor(() => { expect(read('failed')).toBeUndefined() })
   table.put.mockRejectedValueOnce(new Error('first write failed'))
   record('replaced', row)
   record('replaced', updated)
-  await vi.waitFor(() => expect(rows.size).toBe(3))
+  await vi.waitFor(() => { expect(rows.size).toBe(3) })
   table.delete.mockRejectedValueOnce(new Error('storage offline'))
   record('two', false)
   record('two', false)

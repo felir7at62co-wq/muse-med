@@ -26,6 +26,7 @@ import { LlmError, IMAGE_OFFLOAD_REQUIRED_CODE, projectOffloadedImages } from '@
 import * as Present from '@deepseek-ai/dsh-tool-present'
 import { runMedia } from '../src/media.ts'
 import * as Media from '../src/media.ts'
+import * as FrameImages from '../src/frame-images.ts'
 import sharp from 'sharp'
 import { FsVersion } from '@deepseek-ai/dsh-fs'
 import { scanReviewFrames, appearanceCandidates } from '../src/review-scan.ts'
@@ -180,6 +181,23 @@ it('keeps an entire refused batch outstanding and propagates unrelated refusals'
     refused_intervals: [{ first_sample_seconds: Math.min(...frames.map(f => f.time)),
       last_sample_seconds: Math.max(...frames.map(f => f.time)), samples: frames.length }] })
   expect(frames.every(frame => frame.observation === undefined)).toBe(true)
+  await h.run(h.call('status'), 'refusal', undefined)
+  expect(h.review().frames).toEqual(frames)
+}, 60_000)
+
+it.each(['foreign', 'unavailable-history'] as const)('does not retry a refused request without a complete image handoff (%s)', async (kind) => {
+  const h = await fixture({ config: { reviewBatchFrames: 1 } })
+  await h.run(h.call('scan'), undefined)
+  const frame = h.review().frames.find(candidate => candidate.image !== undefined)
+  if (!frame?.image) throw Error('Expected extracted frame')
+  if (kind === 'unavailable-history') vi.spyOn(FrameImages, 'offloadFrameImages').mockReturnValueOnce(0)
+  h.adapter.plans = ['refusal', h.call('next'), undefined]
+  h.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Review this source.' },
+    ...kind === 'foreign' ? [{ type: 'image' as const, attachment: frame.image }] : []] }))
+  await h.agent.whenIdle()
+  expect(h.results()).toHaveLength(1)
+  expect(h.review().frames.filter(frame => frame.refused_request_seq !== undefined)).toHaveLength(1)
+  expect(h.adapter.plans[0]).toEqual(h.call('next'))
 }, 60_000)
 
 function reportPath(h: Awaited<ReturnType<typeof fixture>>): string {
@@ -2476,12 +2494,14 @@ it('does not attribute unrelated image requests or their budget failures to an e
   const { sessionId: _session, ...request } = h.adapter.requests[0]!
   const image = reviewImage(h.review().frames[0]!)
   if (image === undefined) throw Error('Expected extracted image')
-  h.adapter.plans = ['offload']
   const messages = [createUserMessage({ source: { kind: 'user' }, content: [
     { type: 'text', text: 'Unrelated image request.' }, { type: 'image', attachment: image },
   ] }), createAssistantMessage({ source: { provider: 'synthetic', model: 'vision' },
     content: [{ type: 'image', attachment: image }] })]
-  for await (const chunk of h.ctx.llm.stream({ ...request, messages })) { void chunk }
+  for (const failure of ['offload', 'refusal'] as const) {
+    h.adapter.plans = [failure]
+    for await (const chunk of h.ctx.llm.stream({ ...request, messages })) { void chunk }
+  }
   await h.run(h.call('next'), undefined)
   expect(h.results().at(-1)!.content.filter(block => block.type === 'image')).toHaveLength(2)
 })

@@ -5,7 +5,7 @@ import { z } from 'zod'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import { isAgentLoopRequest, IMAGE_OFFLOAD_REQUIRED_CODE, LlmError } from '@deepseek-ai/dsh-llm'
+import { isAgentLoopRequest, IMAGE_OFFLOAD_REQUIRED_CODE } from '@deepseek-ai/dsh-llm'
 import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { probeVideo, runMedia } from './media.ts'
 import { scanReviewFrames } from './review-scan.ts'
@@ -230,7 +230,7 @@ export async function applyCompleteReview(ctx: Context, config: Config,
     const session = options.sessionId === undefined ? undefined : sessions.get(options.sessionId)
     const model = session === undefined || !isAgentLoopRequest(options) ? undefined
       : await llm.resolveModelInfo(options.provider, options.model, options.signal)
-    if (model && session) withheldRequests.delete(session)
+    if (session && isAgentLoopRequest(options)) withheldRequests.delete(session)
     const delivered = new Map<string, string>()
     const requestStart: number = session?.seq ?? 0
     const retained: { label: string | undefined; attachment: string }[] = []
@@ -276,23 +276,19 @@ export async function applyCompleteReview(ctx: Context, config: Config,
       }
     }
     let successful = false
-    try {
-      for await (const chunk of next()) {
-        if (chunk.type === 'finish') {
-          if (chunk.reason.kind === 'error' && chunk.reason.failure.code === 'CONTENT_FILTER') recordRefusal()
-          successful = chunk.reason.kind === 'stop' || chunk.reason.kind === 'tool-calls'
-          if (chunk.reason.kind === 'error' && chunk.reason.failure.code === IMAGE_OFFLOAD_REQUIRED_CODE
-            && chunk.reason.failure.offloadImages !== undefined && session !== undefined) {
-            const current = batchLimits.get(session.id) ?? config.reviewBatchFrames
-            const reduced = reviewBatchAfterOffload(retainedPending, chunk.reason.failure.offloadImages, current)
-            if (reduced < current) batchLimits.set(session.id, reduced)
-          }
+    // The LLM service normalizes both thrown adapter failures and provider finish errors here.
+    for await (const chunk of next()) {
+      if (chunk.type === 'finish') {
+        if (chunk.reason.kind === 'error' && chunk.reason.failure.code === 'CONTENT_FILTER') recordRefusal()
+        successful = chunk.reason.kind === 'stop' || chunk.reason.kind === 'tool-calls'
+        if (chunk.reason.kind === 'error' && chunk.reason.failure.code === IMAGE_OFFLOAD_REQUIRED_CODE
+          && chunk.reason.failure.offloadImages !== undefined && session !== undefined) {
+          const current = batchLimits.get(session.id) ?? config.reviewBatchFrames
+          const reduced = reviewBatchAfterOffload(retainedPending, chunk.reason.failure.offloadImages, current)
+          if (reduced < current) batchLimits.set(session.id, reduced)
         }
-        yield chunk
       }
-    } catch (error) {
-      if (error instanceof LlmError && error.failure.code === 'CONTENT_FILTER') recordRefusal()
-      throw error
+      yield chunk
     }
     if (!active || !successful || options.signal?.aborted || session === undefined) return
     if (readFrameImages !== undefined && isAgentLoopRequest(options)) {
