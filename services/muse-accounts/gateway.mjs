@@ -100,12 +100,15 @@ function page(title,body,auth=false,context={}){
  const active=context.active??(title==='模型用量'?'usage':title.includes('管理员')||title.includes('模型配置')?'users':title==='选择电脑'?'computers':'account');
  return renderSitePage({title,body,auth,active,admin:context.admin??(active==='users'||active==='usage'),username:context.username,mainClass:'site-panel'});
 }
-function loginPage(register=false,desktopLogin,feishuEnabled=false,feishuAppType,consent){
+function loginPage(register=false,desktopLogin,feishuEnabled=false,feishuAppType,consent,{selfRegistration,devOnlyAdmin}){
  const continuation=desktopLogin?`?desktop_login=${encodeURIComponent(desktopLogin)}`:'';
  const passwordForm=`<form action="/${register?'register':'login'}" method="post">${desktopLogin?`<input type="hidden" name="desktop_login" value="${escape(desktopLogin)}">`:''}<label>用户名<input name="username" autocomplete="username" minlength="2" maxlength="32" required${feishuEnabled?'':' autofocus'}></label><label>密码<input name="password" type="password" autocomplete="${register?'new-password':'current-password'}" maxlength="128" required></label><button>${register?'注册并进入工作间':'进入工作间 →'}</button></form>`;
  const issuerConsent=consent?.feeIssuer?`<fieldset><legend>费用确认设备</legend><p>${escape(consent.feeIssuer.deviceName)}</p><small>${escape(consent.feeIssuer.fingerprint)}</small><label><input style="width:auto" type="checkbox" name="fee_issuer_consent" value="approve" required>允许此设备逐次请求付费确认；仍须每笔确认，不会立即扣费，也不授予无限额度。</label></fieldset>`:'';
  const feishuAction=consent?`<p>请核对 MUSE 中的设备码：<strong>${escape(consent.code)}</strong>。仅在你本人发起登录时授权。</p><form action="/auth/feishu/start" method="post"><input type="hidden" name="desktop_login" value="${escape(desktopLogin)}"><input type="hidden" name="desktop_intent" value="${escape(consent.intent)}">${issuerConsent}<button class="feishu-login">使用飞书授权并登录此设备</button></form>`:`<p><a class="feishu-login" href="/auth/feishu/start${continuation}">使用飞书登录</a></p>`;
- const legacy=feishuEnabled?'':passwordForm+`<p>${register?`已有账号？<a href="/login${continuation}">登录</a>`:`<a href="/register${continuation}">免费注册个人工作间</a>`}</p>`;
+ const accountLink=register?`<p>已有账号？<a href="/login${continuation}">登录</a></p>`
+  :devOnlyAdmin?'<p>开发验证环境 · 管理员登录</p>'
+  :selfRegistration?`<p><a href="/register${continuation}">免费注册个人工作间</a></p>`:'';
+ const legacy=feishuEnabled?'':passwordForm+accountLink;
  return page('MUSE',`<img src="/assets/muse-logo.png" alt="MUSE" width="56" height="56"><h1>MUSE</h1><p>让灵感成形，让故事发生。</p>${feishuEnabled?`${feishuAction}<small>飞书授权后即可使用，无需另设 MUSE 密码。${feishuAppType==='custom'?'仅限本企业应用可用范围内的成员。':''}</small>`:''}${legacy}<small>每个账号拥有独立的文档与会话。</small>`,true);
 }
 /** Read `MUSE_CONSOLE_PAGES`, the console's path on this site, to which `/admin` and an administrator's `/feedback` page redirect.
@@ -188,7 +191,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
  function headers(req,backend){const h={...req.headers};for(const k of Object.keys(h))if(['cookie','authorization','host','forwarded','x-real-ip'].includes(k)||k.startsWith('x-forwarded-')||k.startsWith('x-muse-')||k==='x-account-id')delete h[k];h.host=backend.target.host;h.cookie=backend.cookie;if(h.origin)h.origin=backend.target.origin;return h;}
  function fetchHeaders(req,b){const h=headers(req,b);for(const k of ['connection','upgrade','keep-alive','transfer-encoding','te','trailer','proxy-authorization','proxy-authenticate','content-length'])delete h[k];return h;}
  function responseHeaders(h,target){const result={...h};delete result['set-cookie'];if(result.location){const u=new URL(result.location,target);if(u.origin===target.origin)result.location=u.pathname+u.search+u.hash;}return result;}
- const renderLoginPage=(register,continuation,consent)=>loginPage(register,continuation,!!feishuLoginOptions.config,feishuLoginOptions.config?.appType,consent);
+ const renderLoginPage=(register,continuation,consent)=>loginPage(register,continuation,!!feishuLoginOptions.config,feishuLoginOptions.config?.appType,consent,{selfRegistration,devOnlyAdmin});
  const desktopLogin=createDesktopLogin({...desktopLoginOptions,publicOrigin,store,sessionStore,sessionTtlMs,cookieName,session,originOK,rate,form,reply,html,page,loginPage:renderLoginPage,escape,feishuEnabled:!!feishuLoginOptions.config,feeIssuers:productionFees,now});
  const feishuLogin=createFeishuLogin({...feishuLoginOptions,publicOrigin,environment,store,session,sessionStore,sessionTtlMs,cookieName,originOK,rate,form,reply,page,returnPath:desktopLogin.returnPath,desktopConsent:desktopLogin,now,allowAccount:account=>!devOnlyAdmin||account.admin});
  const workbenchLogin=createWorkbenchLogin({clients:workbenchClients,publicOrigin,session,sessionStore,store,now,rate,form,reply,page,escape,cookieName});
@@ -210,7 +213,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   }
   if(path==='/register'&&devOnlyAdmin){reply(res,403,'开发环境仅供管理员使用');return;}
   if(path==='/register'&&!selfRegistration){reply(res,403,'不开放自助注册，请使用飞书登录或联系管理员');return;}
-  if(['/login','/register'].includes(path)&&req.method==='GET'){const requested=new URL(req.url,publicOrigin).searchParams.get('desktop_login'),continuation=desktopLogin.returnPath(requested)==='/'?undefined:requested;let content=devOnlyAdmin?renderLoginPage(false,continuation).replace('<a href="/register">免费注册个人工作间</a>','开发验证环境 · 管理员登录'):renderLoginPage(path==='/register',continuation);if(environment==='development')content=content.replace('<h1>MUSE</h1>','<h1>MUSE</h1><div class="eyebrow">开发验证环境</div>');html(res,200,content);return;}
+  if(['/login','/register'].includes(path)&&req.method==='GET'){const requested=new URL(req.url,publicOrigin).searchParams.get('desktop_login'),continuation=desktopLogin.returnPath(requested)==='/'?undefined:requested;let content=renderLoginPage(path==='/register',continuation);if(environment==='development')content=content.replace('<h1>MUSE</h1>','<h1>MUSE</h1><div class="eyebrow">开发验证环境</div>');html(res,200,content);return;}
   if(['/spider.png','/favicon.ico'].includes(path)&&req.method==='GET'){if(logoPath)reply(res,200,await readFile(logoPath),{'content-type':'image/png'});else reply(res,204);return;}
   if(['/login','/register'].includes(path)&&req.method==='POST'){
    if(!originOK(req,true)){reply(res,403);return;}if(!rate(req,path,path==='/login'?10:5)){reply(res,429,'请稍后再试',{'retry-after':'60'});return;}

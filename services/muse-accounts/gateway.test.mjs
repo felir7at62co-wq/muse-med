@@ -152,6 +152,8 @@ test('MUSE_SELF_REGISTRATION=closed refuses /register while existing accounts st
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  t.after(async()=>{server.closeAllConnections();await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});});
  const base='http://127.0.0.1:'+server.address().port,req=(path,init={})=>fetch(base+path,{redirect:'manual',...init});
+ const login=await req('/login');assert.equal(login.status,200);
+ const markup=await login.text();assert.match(markup,/name="password"/);assert.doesNotMatch(markup,/href="\/register/);
  assert.equal((await req('/register')).status,403);
  const refused=await req('/register',{method:'POST',headers:{origin},body:'username=newuser&password=pw'});
  assert.equal(refused.status,403);assert.equal(refused.headers.get('set-cookie'),null);assert.equal(store.list().length,1);

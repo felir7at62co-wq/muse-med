@@ -35,7 +35,7 @@ kind: "package-reference"
 
 本目录与 `../../integrations/localminidrama` 以正式网关发布版 `20261123-r35-jubian-models` 的源码为起点，统一为 LF 换行。`bot-cloud-ledger.js` 是正式环境从共享 `third_party` 目录加载的 Bot 云端账本，`bot-coordination.mjs` 改为从本目录导入它。这里的账号组织协调器、仅飞书登录策略、工作台、账号数据、用量账本、公司 CLI、制作费用和剧变原生准入均为正式实现。后续网关发布使用 `deploy/gateway` 下的发布脚本从此源码构建。
 
-自助注册：`MUSE_SELF_REGISTRATION=closed` 时 `/register` 的页面和表单都回 403，没人能自己建密码账号（正式环境自 2026-12-01 起）。飞书登录（成员第一次登录时建账号）和已有账号的密码登录不变。不设或设为 `open` 时保留注册。
+自助注册：`MUSE_SELF_REGISTRATION=closed` 时 `/register` 的页面和表单都回 403，没人能自己建密码账号（正式环境自 2026-12-01 起）。登录页会隐藏注册入口。飞书登录（成员第一次登录时建账号）和已有账号的密码登录不变。不设或设为 `open` 时保留注册。
 
 不需要密钥、配置文件或服务器改动的开关默认开启。其余开关在运维人员配置前保持关闭；负责人决定 Flash 分流和开放目录保持关闭：
 
