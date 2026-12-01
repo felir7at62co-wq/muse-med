@@ -74,6 +74,7 @@ const sourceBindingSchema = z.object({ source_manifest: videoSourceManifestSchem
 const frameStateSchema = z.enum(['complete', 'incomplete', 'stale', 'not_viewed', 'no_video', 'ambiguous_video', 'unchecked'])
 const videoEpisodeSchema = z.object({ episode: z.number().int().positive(), frames: frameStateSchema,
   frame_count: z.number().int().nonnegative().optional(), recorded: z.number().int().nonnegative().optional(),
+  frame_evidence: z.literal('team_record').optional(), frame_note: z.string().optional(),
   scenes: z.number().int().nonnegative(), action_lines: z.number().int().nonnegative(),
   dialogue_lines: z.number().int().nonnegative(), format_errors: z.number().int().nonnegative(),
   warnings: z.number().int().nonnegative() })
@@ -597,13 +598,19 @@ const FRAME_STATE_TEXT: Record<z.infer<typeof frameStateSchema>, string> = {
   no_video: '原片目录里找不到这一集', ambiguous_video: '原片目录里这一集有多个文件', unchecked: '未核对画面',
 }
 
+/** Incomplete team frame records the label names one by one. */
+const TEAM_NOTES_SHOWN = 3
+
 function frameGaps(check: VideoCheck): string[] {
   if (check.video_dir === null) return ['交付登记没有给出 video_dir（本剧原片目录），画面未核对']
   const states = Object.keys(FRAME_STATE_TEXT).filter((state): state is z.infer<typeof frameStateSchema> => state !== 'complete')
-  return states.flatMap((state) => {
-    const episodes = check.episodes.filter(episode => episode.frames === state).map(episode => episode.episode)
+  // An incomplete team record says where its frames stop covering the video; the first few are named one by one.
+  const noted = check.episodes.filter(episode => episode.frames === 'incomplete' && episode.frame_note !== undefined)
+  return [...states.flatMap((state) => {
+    const episodes = check.episodes.filter(episode => episode.frames === state && !noted.includes(episode)).map(episode => episode.episode)
     return episodes.length === 0 ? [] : [`第${episodeRanges(episodes)}集${FRAME_STATE_TEXT[state]}`]
-  })
+  }), ...noted.slice(0, TEAM_NOTES_SHOWN).map(episode => `第${episode.episode}集${episode.frame_note}`),
+  ...noted.length > TEAM_NOTES_SHOWN ? [`另有 ${noted.length - TEAM_NOTES_SHOWN} 集团队逐帧记录不完整（见 video_check）`] : []]
 }
 
 function formatGaps(check: VideoCheck): string[] {
@@ -614,7 +621,10 @@ function formatGaps(check: VideoCheck): string[] {
 
 function videoLabel(check: VideoCheck): string {
   const gaps = [...formatGaps(check), ...frameGaps(check)]
-  return gaps.length > 0 ? gaps.join('，') : `第${episodeRanges(check.episodes.map(episode => episode.episode))}集画面已逐帧记录`
+  if (gaps.length > 0) return gaps.join('，')
+  const team = check.episodes.filter(episode => episode.frame_evidence === 'team_record').map(episode => episode.episode)
+  return `第${episodeRanges(check.episodes.map(episode => episode.episode))}集画面已逐帧记录`
+    + (team.length === 0 ? '' : `（第${episodeRanges(team)}集按团队逐帧记录，未经工具核验）`)
 }
 /** Writing-process leftovers in a file about to be delivered, as the shared hand-in and Word-export scan finds them. */
 function contaminationProblem(path: string, current: ManuscriptDocument): Error | undefined {
@@ -793,6 +803,8 @@ export class ManuscriptDelivery {
         return { episode: episode.episode, frames: status?.state ?? 'unchecked',
           ...status?.frames === undefined ? {} : { frame_count: status.frames },
           ...status?.recorded === undefined ? {} : { recorded: status.recorded },
+          ...status?.evidence === undefined ? {} : { frame_evidence: status.evidence },
+          ...status?.note === undefined ? {} : { frame_note: status.note },
           scenes: episode.scenes, action_lines: episode.action_lines, dialogue_lines: episode.dialogue_lines,
           format_errors: episode.error_count, warnings: episode.warning_count }
       }),
@@ -1060,9 +1072,12 @@ export class ManuscriptDelivery {
     if (check.video_dir === null || this.options.episodeFrames === undefined) return frameGaps(check)
     try {
       const frames = await this.options.episodeFrames(session, check.video_dir, check.episodes.map(episode => episode.episode), signal)
-      const states = new Map(frames.episodes.map(episode => [episode.episode, episode.state]))
-      return frameGaps({ ...check, episodes: check.episodes.map(episode => ({ ...episode,
-        frames: states.get(episode.episode) ?? 'unchecked' })) })
+      const statuses = new Map(frames.episodes.map(episode => [episode.episode, episode]))
+      return frameGaps({ ...check, episodes: check.episodes.map(({ frame_evidence: _evidence, frame_note: _note, ...episode }) => {
+        const status = statuses.get(episode.episode)
+        return { ...episode, frames: status?.state ?? 'unchecked', ...status?.evidence === undefined ? {} : { frame_evidence: status.evidence },
+          ...status?.note === undefined ? {} : { frame_note: status.note } }
+      }) })
     } catch (error) {
       signal.throwIfAborted()
       if (!(error instanceof Error)) throw error
