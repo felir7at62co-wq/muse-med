@@ -2,6 +2,10 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { type Context } from '@deepseek-ai/cordis'
+import Group from '@deepseek-ai/cordis-plugin-group'
+import Loader from '@deepseek-ai/cordis-plugin-loader'
+import AgentPresets from '@deepseek-ai/dsh-agent-preset-registry'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { DomainFacility, type Domain } from '@deepseek-ai/dsh-storage-domain'
 import { workspaceDomainSpec } from '@deepseek-ai/dsh-workspace'
@@ -123,6 +127,31 @@ it('does not lend a source in a sibling project to the selected project', async 
   await mkdir(sibling)
   const authority = await h.factory(h.agent.id, sibling, new AbortController().signal)
   await expect(authority.verify(h.binding, new AbortController().signal)).rejects.toThrow('SOURCE_QA_PROJECT')
+  authority.release()
+})
+
+it.each(['preset', 'missing', 'host'] as const)('loads local repair verification from its owner (%s)', async (owner) => {
+  const h = await fixture(), signal = new AbortController().signal
+  await h.ctx.plugin(Loader)
+  h.ctx.loader.builtins.group = Group
+  const selected = vi.fn(async () => { throw Error('selected repair verifier') })
+  const other = vi.fn(async () => { throw Error('unrelated host verifier') })
+  h.ctx.provide('episodeLocalSourceVerification', other)
+  h.ctx.loader.builtins.repair = { apply(scope: Context) { scope.provide('episodeLocalSourceVerification', selected) } }
+  if (owner !== 'host') {
+    await h.ctx.plugin(AgentPresets, { default: 'reviewer' })
+    await h.ctx.agentPresets.register({ id: 'reviewer', plugins: [{ name: 'cordis:group', group: true,
+      isolate: { episodeLocalSourceVerification: true }, config: owner === 'preset' ? [{ name: 'cordis:repair' }] : [] }] })
+    await h.ctx.agentPresets.mount(h.agent.ctx, 'reviewer')
+  }
+  const authority = await h.factory(h.agent.id, h.project, signal)
+  const evidence = { ...h.binding, localRepair: { project: h.project, episode: '01', startMs: 0, endMs: 3000,
+    durationSeconds: 3, original: { path: h.binding.mediaPath, sha256: '0'.repeat(64) },
+    output: { path: h.binding.mediaPath, sha256: '1'.repeat(64) } } }
+  const expected = { preset: 'selected repair verifier', missing: 'SOURCE_QA_HOST_UNAVAILABLE', host: 'unrelated host verifier' }
+  await expect(authority.verify(evidence, signal)).rejects.toThrow(expected[owner])
+  expect(selected).toHaveBeenCalledTimes(owner === 'preset' ? 1 : 0)
+  expect(other).toHaveBeenCalledTimes(owner === 'host' ? 1 : 0)
   authority.release()
 })
 

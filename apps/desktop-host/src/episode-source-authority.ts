@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
+import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-fs'
@@ -233,7 +234,9 @@ export async function createEpisodeSourceAuthorityResolver(ctx: Context): Promis
             }
           }
           if (evidence.localRepair || evidence.localDialoguePatch) {
-            const verifyLocal = ctx.get('episodeLocalSourceVerification')
+            const presets = ctx.get('agentPresets')
+            const composed = agent.session.header.agentPreset !== undefined || presets?.composedPreset(agent.ctx) !== undefined
+            const verifyLocal = composed ? presets?.serviceFor(agent, 'episodeLocalSourceVerification') : ctx.get('episodeLocalSourceVerification')
             if (!verifyLocal) throw Error('SOURCE_QA_HOST_UNAVAILABLE: 等待局部剪辑、修音回执核验服务。')
             await verifyLocal(agent.session, evidence, verifying)
           }

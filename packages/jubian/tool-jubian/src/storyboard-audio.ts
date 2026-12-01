@@ -190,7 +190,7 @@ function identityText(value: unknown, field: string): string {
   if (typeof value !== 'string' || !value.trim()) invalid(`${field} must be a nonempty stable ID`)
   return value
 }
-async function voiceFingerprint(root: string, scriptId: number, binding: AudioBinding, warnings?: Set<string>): Promise<string> {
+async function readVoiceProfile(root: string, scriptId: number, binding: AudioBinding): Promise<Row> {
   const characters = (await projectCharacters(root, scriptId, true)).filter(row => row.character_id === binding.character_id)
   if (characters.length !== 1) refuse('Voice reference requires one exact stable character identity')
   const character = object(characters[0])
@@ -208,13 +208,15 @@ async function voiceFingerprint(root: string, scriptId: number, binding: AudioBi
   if (profile.reference_audio_asset_id !== binding.asset_id || !sameAudioSource(profile.reference_audio, binding.url)) {
     refuse('Audio asset ID and URL differ from the current character voice period')
   }
-  if (profile.reference_audio !== binding.url) warnings?.add('角色时期的参考音频与当前 URL 仅签名不同，已核对同一资产。')
+  return profile
+}
+function voiceFingerprint(profile: Row, binding: AudioBinding): string {
   return stableSha256({ ...profile, reference_audio: binding.url })
 }
 async function verifyVoiceIdentities(root: string, scriptId: number, bindings: AudioBinding[]): Promise<void> {
   for (const binding of bindings) {
     if (binding.character_id !== undefined
-      && await voiceFingerprint(root, scriptId, binding) !== binding.voice_profile_fingerprint) {
+      && voiceFingerprint(await readVoiceProfile(root, scriptId, binding), binding) !== binding.voice_profile_fingerprint) {
       refuse('Character voice period changed since audio preview; preview again')
     }
   }
@@ -243,9 +245,14 @@ async function audioReferences(client: JubianClient, root: string, scriptId: num
     return material
   })
   const warnings = new Set<string>()
-  await verifyBindings(client, scriptId, bindings, warnings, audio)
+  const profiles = new Map<AudioBinding, Row>()
   for (const binding of bindings) {
-    if (binding.character_id !== undefined) binding.voice_profile_fingerprint = await voiceFingerprint(root, scriptId, binding, warnings)
+    if (binding.character_id !== undefined) profiles.set(binding, await readVoiceProfile(root, scriptId, binding))
+  }
+  await verifyBindings(client, scriptId, bindings, warnings, audio)
+  for (const [binding, profile] of profiles) {
+    if (profile.reference_audio !== binding.url) warnings.add('角色时期的参考音频与当前 URL 仅签名不同，已核对同一资产。')
+    binding.voice_profile_fingerprint = voiceFingerprint(profile, binding)
   }
   await verifyIdentityDeclarations(root, scriptId, audio, bindings)
   await verifyVoiceIdentities(root, scriptId, bindings)
