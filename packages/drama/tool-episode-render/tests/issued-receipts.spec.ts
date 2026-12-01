@@ -10,9 +10,9 @@ import Storage from '@deepseek-ai/dsh-storage'
 import * as Domain from '@deepseek-ai/dsh-storage-domain'
 import * as Json from '@deepseek-ai/dsh-storage-json'
 import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
-import { it, expect, onTestFinished } from 'vitest'
+import { it, expect, onTestFinished, vi } from 'vitest'
 import { z } from 'zod'
-import { openIssuedReceiptLedger } from '../src/issued-receipts.ts'
+import { ISSUED_RECEIPT_LIMIT, mirrorIssuedReceipts, openIssuedReceiptLedger } from '../src/issued-receipts.ts'
 import { createLocalClipRepairVerifier } from '../src/local-clip-evidence.ts'
 
 it('reopens host-issued clip evidence on disk for another worker and rejects a changed clip, episode or project', async () => {
@@ -62,4 +62,61 @@ it('reopens host-issued clip evidence on disk for another worker and rejects a c
     second.ledger.record(worker, 'episodeLocalClipRepair', key, false)
     expect(() => second.verify(worker, media, signal)).toThrow('SOURCE_LOCAL_CLIP')
   } finally { await second.ctx.fiber.dispose() }
+})
+
+it('serializes replacement and revocation, evicts oldest first and contains storage or projection failures', async () => {
+  const project = await mkdtemp(join(tmpdir(), 'muse-ledger-'))
+  onTestFinished(() => rm(project, { recursive: true, force: true }))
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin(SandboxPolicy, { mode: 'workspace-write', workspaceRoot: project })
+  const session = ctx.sessions.create(SessionId('ledger-worker'), { meta: { cwd: project } })
+  const rows = new Map<string, { recordedAt: number; project: string; value: unknown }>()
+  let overflow = false
+  const table = {
+    get size() { return overflow ? ISSUED_RECEIPT_LIMIT + 1 : rows.size },
+    entries: () => rows.entries(), get: (key: string) => rows.get(key),
+    put: vi.fn(async (key: string, row: { recordedAt: number; project: string; value: unknown }) => { rows.set(key, row) }),
+    delete: vi.fn(async (key: string) => { rows.delete(key) }),
+    deleteMany: vi.fn(async (keys: string[]) => { for (const key of keys) rows.delete(key) }),
+  }
+  ctx.provide('storageDomain', { open: async () => ({ table: () => table, close: async () => {} }) } as never)
+  const ledger = (await openIssuedReceiptLedger(ctx))!
+  const row = { project, generation: 1 }, updated = { project, generation: 2 }, schema = z.object({ generation: z.number() })
+  const read = (key: string) => ledger.read(session, 'receipt', key, schema)
+  const record = (key: string, value: unknown) => ledger.record(session, 'receipt', key, value)
+  record('missing', false)
+  for (const value of ['text', { project: 'relative' }, { project: join(project, 'missing') }]) record('invalid', value)
+  expect(read('invalid')).toBeUndefined()
+  record('one', row)
+  record('one', false)
+  record('one', updated)
+  await vi.waitFor(() => expect(rows.size).toBe(1))
+  expect(read('one')).toEqual({ generation: 2 })
+  rows.set('old', { ...row, recordedAt: 0, value: row })
+  overflow = true
+  record('two', row)
+  await vi.waitFor(() => expect(table.deleteMany).toHaveBeenCalledWith(['old']))
+  overflow = false
+  table.put.mockRejectedValueOnce(new Error('storage offline'))
+  record('failed', row)
+  await vi.waitFor(() => expect(read('failed')).toBeUndefined())
+  table.put.mockRejectedValueOnce(new Error('first write failed'))
+  record('replaced', row)
+  record('replaced', updated)
+  await vi.waitFor(() => expect(rows.size).toBe(3))
+  table.delete.mockRejectedValueOnce(new Error('storage offline'))
+  record('two', false)
+  record('two', false)
+  expect(read('two')).toBeUndefined()
+  const snapshot = { one: updated }
+  const mirror = vi.fn().mockImplementationOnce(() => { throw Error('projection unavailable') })
+    .mockReturnValueOnce(snapshot).mockReturnValueOnce(snapshot).mockReturnValue({ ...snapshot })
+  mirrorIssuedReceipts(ctx, undefined, 'unused', mirror)
+  mirrorIssuedReceipts(ctx, ledger, 'receipt', mirror)
+  for (const call of ['a', 'b', 'c', 'd']) session.append('tool/call', {
+    callId: ToolCallId(call), turn: 2, step: 1, name: 'probe', arguments: '{}',
+  })
+  expect(mirror).toHaveBeenCalledTimes(4)
 })

@@ -23,7 +23,7 @@ const receipt = localDialoguePatchBindingSchema.extend({
 const resultMeta = z.object({ [TOOL_BODY_META_KEY]: receipt })
 const stateSchema = z.object({ inheritedEventCount: z.number().int().nonnegative(),
   pending: z.record(z.string(), z.union([call, z.literal(false)])),
-  issued: z.record(z.string(), z.union([receipt, z.literal(false)])) })
+  issued: z.record(z.string(), z.union([receipt, z.literal(false)])), conflicts: z.record(z.string(), z.string()) })
 const sourceReceipt = z.object({ path: z.string().refine(isAbsolute), sha256: z.hash('sha256'),
   receiptPath: z.string().refine(isAbsolute), urlSha256: z.hash('sha256') })
 
@@ -89,8 +89,8 @@ function matchesCall(args: z.infer<typeof call>, result: z.infer<typeof receipt>
  */
 export async function createLocalDialogueSourceVerifier(ctx: Context,
   readPronunciation: OfflinePronunciationVerifier, ledger?: IssuedReceiptLedger): Promise<LocalDialogueSourceVerifier> {
-  const projection = await ctx.sessionProjections.register({ key: 'episodeLocalDialoguePatch', stateVersion: 1, stateSchema,
-    init: (_header, inheritedEventCount) => ({ inheritedEventCount, pending: {}, issued: {} }),
+  const projection = await ctx.sessionProjections.register({ key: 'episodeLocalDialoguePatch', stateVersion: 2, stateSchema,
+    init: (_header, inheritedEventCount) => ({ inheritedEventCount, pending: {}, issued: {}, conflicts: {} }),
     apply: (state, event) => {
       if (event.seq < state.inheritedEventCount) return state
       if (event.type === 'tool/call' && event.data.name === tool) {
@@ -112,7 +112,11 @@ export async function createLocalDialogueSourceVerifier(ctx: Context,
       const result = parsed.data[TOOL_BODY_META_KEY]
       if (!matchesCall(args, result)) return next
       const output = pathKey(result.output.path)
-      return { ...next, issued: recent(state.issued, output, Object.hasOwn(state.issued, output) ? false as const : result) }
+      const prior = state.issued[output]
+      const previousSha = prior === false ? state.conflicts[output] : prior?.output.sha256
+      if (previousSha === result.output.sha256) return { ...next, issued: recent<State['issued'][string]>(state.issued, output, false),
+        conflicts: recent(state.conflicts, output, result.output.sha256) }
+      return { ...next, issued: recent<State['issued'][string]>(state.issued, output, result) }
     },
   })
 

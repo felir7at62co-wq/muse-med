@@ -119,7 +119,10 @@ export async function openIssuedReceiptLedger(ctx: Context): Promise<IssuedRecei
         await table.put(id, row)
         if (pending.get(id) === row) pending.delete(id)
         await prune()
-      }).catch(error => ctx.logger.warn('Could not persist a production receipt', error))
+      }).catch((error) => {
+        if (pending.get(id) === row) pending.delete(id)
+        ctx.logger.warn('Could not persist a production receipt', error)
+      })
     },
     read(session, kind, key, schema) {
       const id = recordId(kind, key)

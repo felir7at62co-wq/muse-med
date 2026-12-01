@@ -54,6 +54,7 @@ import { createContentReviewVerifier, unattendedReviewMode, type ContentReviewVe
 import { registerLocalDialoguePatchTool } from './local-dialogue-patch-tool.ts'
 import { registerLocalClipTool } from './local-clip-tool.ts'
 import { createLocalClipRepairVerifier } from './local-clip-evidence.ts'
+import { createSourceClockConformVerifier } from './source-clock-conform-evidence.ts'
 import { registerContentListeningTool } from './content-listening-tool.ts'
 import { createOfflinePronunciationVerifier, type OfflinePronunciationVerifier } from './offline-pronunciation-evidence.ts'
 import { createLocalDialogueSourceVerifier, type LocalDialogueSourceVerifier } from './local-dialogue-patch-origin.ts'
@@ -1172,6 +1173,8 @@ export function apply(ctx: Context, config: Config = {}): void {
       dialogue = { pronunciation, verify: await createLocalDialogueSourceVerifier(scope, pronunciation, ledger) }
     }
     const verifyLocalClip = config.enableLocalClipRepair === true ? await createLocalClipRepairVerifier(scope, ledger) : undefined
+    // Mount the conform projection alongside its tool so issued clocks also survive worker replacement.
+    if (verifyLocalClip !== undefined) await createSourceClockConformVerifier(scope, ledger)
     scope.fiber.assertActive()
     if (verifyLocalClip !== undefined) registerLocalClipTool(scope, settings)
     if (dialogue !== undefined) registerLocalDialoguePatchTool(scope, settings, dialogue.pronunciation)

@@ -212,4 +212,12 @@ it('adopts only the exact local repair and its two independently verified origin
   })
   await expect(verify(session, binding, signal)).rejects.toThrow('核验期间修音回执变化')
   await expect(verify(session, binding, signal)).rejects.toThrow('修音回执不符')
+  const replacementSha = '8'.repeat(64)
+  issue(session, 'repaired-again', args, { ...proof, output: { ...proof.output, sha256: replacementSha } }, false, nativeTool)
+  await expect(verify(session, binding, signal)).rejects.toThrow('修音回执不符')
+  const revised = { ...binding, sha256: replacementSha }
+  await expect(verify(session, revised, signal)).rejects.toThrow('复测读音')
+  read.mockImplementation((_session, id) => id === recheckEvidenceId
+    ? { ...after, source: { path: output, sha256: replacementSha } } : pronunciation)
+  await expect(verify(session, revised, signal)).resolves.toBeUndefined()
 })
