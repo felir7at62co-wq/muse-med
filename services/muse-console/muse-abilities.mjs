@@ -49,6 +49,7 @@ export const ROUTES={
  '/quota/people':{ability:'quota.set_person'},
  '/quota/groups':{ability:'quota.set_group'},
  '/quota/members':{ability:'quota.set_person'},
+ '/quota/transfer':{never:'加额度和收回由网关的额度账本管，Muse 用自己的额度工具转，不走网页表单。'},
  '/quota/department':{ability:'quota.set_department'},
  '/leads':{ability:'quota.set_lead'},
  '/server':{ability:'server.status'},

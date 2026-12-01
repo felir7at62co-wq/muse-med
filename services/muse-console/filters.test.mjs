@@ -160,25 +160,9 @@ test('用量 narrows its figures, 按部门 and models to the chosen people, wit
  }finally{await app.close();}
 });
 
-test('额度 lists only the chosen groups and people',async()=>{
+test('the 额度 interface answer narrows to the chosen groups and people',async()=>{
  const app=await serve();
  try{
-  const groupNames=html=>[...html.matchAll(/<span class="two"><b>([^<]+)<\/b><span>[^<]+ · \d+ 人<\/span>/g)].map(match=>match[1]);
-  assert.deepEqual(groupNames(await app.page('u0','/console/quota')).sort(),['丙组','甲组']);
-  const second=await app.page('u0','/console/quota?dept=p2');
-  assert.deepEqual(groupNames(second),['丙组']);
-  assert.match(second,/本月生成花费 · 今天 ¥12\.00<\/span><span class="sv big">¥12\.00</,'the month and today are the chosen people\'s: 丙, 丁 and 戊');assert.match(second,/戊/,'戊, outside groups with a quota, is in 二部');
-  assert.match(second,/<b class="nm">戊<\/b><span title="企业（根部门） \/ 二部 \/ 美术组">二部 · 美术组<\/span>/,'short 部门 · 组 under the name');
-  assert.doesNotMatch(await app.page('u0','/console/quota?dept=p1'),/<b class="nm">戊<\/b>/);
-  assert.doesNotMatch(second,/aria-label="时间"/,'额度 has no time range');
-  // A group opened under a person filter lists that person; opening keeps the filter.
-  const one=await app.page('u0','/console/quota?person=uD&open=uC');
-  assert.equal(one.match(/class="row qm"/g)?.length,1);assert.match(one,/<b class="nm">丁<\/b>/);
-  assert.match(one,/href="\/console\/quota\?person=uD"[^>]*aria-expanded="true"/,'closing the group keeps the filter');
-  assert.match(one,/<input type="hidden" name="open" value="uC">/);
-  // A lead's view narrows their own rows, and the interface answers the same.
-  const lead=await app.page('uA','/console/quota?person=uB');
-  assert.match(lead,/<b class="nm">乙<\/b>/);assert.doesNotMatch(lead,/<b class="nm">甲<\/b>/);
   const json=await app.api('u0','quota?dept=p2');
   assert.deepEqual(json.groups.map(group=>group.name),['丙组']);assert.deepEqual(json.others.map(row=>row.account),['uE']);
   assert.deepEqual(json.filter,{range:null,dept:'p2',group:'',person:''});

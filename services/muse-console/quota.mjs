@@ -227,10 +227,10 @@ export function stopListDocument(db,{states,unallocated=[],now,enforced=true,lea
  // `reason` is shown to the person as it is by the gateway (r39 and later); `kind` and `lead_name` are for clients.
  const blocked=[...stopped.map(state=>{
   const lead=leadOf(state.account);
-  return {account:state.account,quota_fen:state.quotaFen,used_fen:state.usedFen,since:sinceOf(state.account),reason:`这个月的生成额度用完了，生图、生视频先停，聊天照常；${lead?'找组长 '+lead+' 加':'找主人或管理员加'}`,kind:'used_up',...lead?{lead_name:lead}:{}};
+  return {account:state.account,quota_fen:state.quotaFen,used_fen:state.usedFen,since:sinceOf(state.account),reason:`生成额度用完了，生图、生视频先停；${lead?'找组长 '+lead+' 加':'找主人或管理员加'}`,kind:'used_up',...lead?{lead_name:lead}:{}};
  }),...unset.map(account=>{
   const lead=leadOf(account);
-  return {account,since:sinceOf(account),reason:`你还没有生成额度，生图、生视频先停，聊天照常；${lead?'找组长 '+lead+' 分':'找主人或管理员分'}`,kind:'unallocated',...lead?{lead_name:lead}:{}};
+  return {account,since:sinceOf(account),reason:`你还没有生成额度，生图、生视频先停；${lead?'找组长 '+lead+' 分':'找主人或管理员分'}`,kind:'unallocated',...lead?{lead_name:lead}:{}};
  })].sort((a,b)=>a.account<b.account?-1:1);
  const quotas={};
  for(const state of [...listed].sort((x,y)=>x.account<y.account?-1:1))quotas[state.account]={quota_fen:state.quotaFen,used_fen:state.usedFen,unpriced:state.unpriced};
@@ -240,10 +240,10 @@ export function stopListDocument(db,{states,unallocated=[],now,enforced=true,lea
 const yuanText=fen=>'¥'+(fen/100).toLocaleString('en-US',{minimumFractionDigits:fen%100?2:0,maximumFractionDigits:2});
 
 /**
- * Queue reminders for quota steps reached this month: each step once per person per month, to the person, their leads
+ * Queue reminders for quota steps reached: each step once per person per period, to the person, their leads
  * and the owner. Texts are fixed templates and carry no conversation content.
  * @param {import('node:sqlite').DatabaseSync} db State database.
- * @param {{states:ReturnType<typeof quotaStates>,nameOf:(id:string)=>string,leadsOf:(id:string)=>string[],owner:string,linkOf:(id:string)=>string,enforced:boolean,now:number}} input States, names, recipients, a link every recipient can open (the person's usage page) and whether the gateway enforces the stop list.
+ * @param {{states:ReturnType<typeof quotaStates>,nameOf:(id:string)=>string,leadsOf:(id:string)=>string[],owner:string,linkOf:(id:string)=>string,enforced:boolean,now:number}} input States, names, recipients, a link every recipient can open (the quota page opened on the person) and whether the gateway enforces the stop list.
  * @returns {number} Reminders queued.
  */
 export function queueQuotaNotices(db,{states,nameOf,leadsOf,owner,linkOf,enforced,now}){
@@ -257,9 +257,9 @@ export function queueQuotaNotices(db,{states,nameOf,leadsOf,owner,linkOf,enforce
   const link=linkOf(state.account);
   const text=state.step===100
    ?(enforced
-    ?`${nameOf(state.account)} 本月生成额度 ${yuanText(state.quotaFen)} 已用完（已用 ${used}，主要花在${kind}）。网关已停用生图和生视频，聊天照常；主人或管理员加额度后恢复。明细：${link}`
-    :`${nameOf(state.account)} 本月生成额度 ${yuanText(state.quotaFen)} 已用完（已用 ${used}，主要花在${kind}）。现在只提醒，不会停用。明细：${link}`)
-   :`${nameOf(state.account)} 本月生成额度 ${yuanText(state.quotaFen)} 已用到 ${state.step}%（已用 ${used}，主要花在${kind}）。明细：${link}`;
+    ?`${nameOf(state.account)} 生成额度 ${yuanText(state.quotaFen)} 已用完（已用 ${used}，主要花在${kind}）。网关已停用生图和生视频；主人或管理员加额度后恢复。明细：${link}`
+    :`${nameOf(state.account)} 生成额度 ${yuanText(state.quotaFen)} 已用完（已用 ${used}，主要花在${kind}）。现在只提醒，不会停用。明细：${link}`)
+   :`${nameOf(state.account)} 生成额度 ${yuanText(state.quotaFen)} 已用到 ${state.step}%（已用 ${used}，主要花在${kind}）。明细：${link}`;
   const recipients=[...new Set([state.account,...leadsOf(state.account),owner])];
   for(const step of STEPS.filter(value=>value<=state.step))
    if(step===state.step)queued+=Number(insert.run(now,'quota',state.account,period,step,text,JSON.stringify(recipients),'pending').changes);

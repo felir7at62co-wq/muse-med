@@ -26,8 +26,10 @@ import {scopeOf,manages,canSee,setLeadDepartment,sharesDepartment} from './acces
 import {formToken,readForm,MAX_FORM_BYTES,MAX_EDIT_FORM_BYTES,MAX_FEEDBACK_FORM_BYTES} from './forms.mjs';
 import {quotaSchema,setQuota,setDepartmentQuota,setGroupQuota,groupQuotas,quotasOf} from './quota.mjs';
 import {currentPeople,writeViewers,quotaTick,fileAge,syncFolders,monthQuotas} from './cycle.mjs';
-import {usageData,personData,recordsData,quotaData,callsData,routeHealth,quotaStatus} from './pagedata.mjs';
-import {usageBody,personBody,adminQuotaBody,leadQuotaBody,USAGE_CSS} from './pages/usage.mjs';
+import {usageData,personData,recordsData,callsData,routeHealth,quotaStatus} from './pagedata.mjs';
+import {usageBody,personBody,USAGE_CSS} from './pages/usage.mjs';
+import {creditBody,CREDIT_CSS} from './pages/credit.mjs';
+import {creditData,fenOfYuan,walletId} from './credit-data.mjs';
 import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,readCounts,readBreakdowns,readRestarts} from './patrol.mjs';
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
 import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource,dataViewer} from './sources.mjs';
@@ -70,7 +72,7 @@ import {feishuScheduleHrefForScript,readFeishuScriptDraft} from './feishu-v2-scr
 
 const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
-const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS+FILTER_CSS+RELEASES_CSS;
+const CSS=USAGE_CSS+CREDIT_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS+FILTER_CSS+RELEASES_CSS;
 // Read once at load: the formal Muse spider, used as it is (never redrawn or recoloured).
 const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
 // The script page's reader: the episode list follows the text (no other page needs a script).
@@ -540,14 +542,29 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   {'content-security-policy':HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:")});
 
  // ---- 额度 ----
- function quotaPage(res,ctx,{params=new URLSearchParams(),notice=null,values=null,code=200}={}){
-  const filter=filterOf(ctx,params),data=quotaData(ctx,params,{filter}),csrf=formToken(secret,ctx.viewer.session);
-  const open=params.get('open'),href=changes=>base+'/quota?'+new URLSearchParams({...filter.query(changes),...Object.hasOwn(changes,'open')?(changes.open?{open:changes.open}:{}):open?{open}:{}});
-  const bar=filterBar(filter,{action:base+'/quota',href,keep:[['open',open]]});
-  const body=data.view==='lead'?leadQuotaBody({base,csrf,...data,personHref,notice,values,bar})
-   :adminQuotaBody({base,csrf,...data,open,href,bar,stopListAgeMs:fileAge(config.stopListFile,ctx.now)?.ageMs??null,nameOf:ctx.names.nameOf,personHref,notice})
-    +(data.ownGroup?leadQuotaBody({base,csrf,...data.ownGroup,personHref,notice:null,values,section:true}):'');
+ // The money ledger as the viewer sees it (credit-data.mjs): the gateway answers only what their role reaches, with their own session.
+ async function quotaPage(res,ctx,{params=new URLSearchParams(),notice=null,done=null,values=null,code=200}={}){
+  if(ctx.scope.role==='member')throw status('administrator_required',403);
+  const data=await creditData({read:path=>gateway.credit(ctx.viewer.session,path),params,names:ctx.names,viewer:{id:ctx.me.id,admin:manages(ctx.scope)},now:ctx.now});
+  const body=creditBody({base,csrf:formToken(secret,ctx.viewer.session),data,notice,done,values,newId:()=>randomBytes(16).toString('hex')});
   send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'quota',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'额度',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
+ }
+ // 加额度 and 收回: the gateway decides who may move which money, so the form only carries the wallets and the amount; its Chinese refusal is shown as written.
+ async function transferPost(req,res,ctx){
+  if(ctx.scope.role==='member')throw status('administrator_required',403);
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+  const op=form.get('op')==='take'?'take':'give',quick=form.get('quick');
+  const at=/^(who|wallet)=[A-Za-z0-9_.:-]{1,96}$/.test(form.get('at')??'')?form.get('at'):'';
+  const from=form.get(op+'_from'),to=form.get(op+'_to'),requestId=form.get('request_id')??'';
+  const fen=fenOfYuan(quick??form.get('yuan'));
+  const params=new URLSearchParams(at);
+  const values={yuan:(form.get('yuan')??'').slice(0,20),reason:(form.get('reason')??'').slice(0,100)};
+  if(!walletId(from)||!walletId(to)||from===to||!/^[A-Za-z0-9_-]{8,64}$/.test(requestId))throw status('invalid_transfer',400);
+  if(fen===null){await quotaPage(res,ctx,{params,notice:'金额要写成数字，最多两位小数。',values,code:400});return;}
+  const reason=(form.get('reason')??'').trim().slice(0,100);
+  const result=await gateway.credit(ctx.viewer.session,'/api/muse/credit/transfer',{method:'POST',body:{request_id:requestId,from,to,fen,...reason?{reason}:{},via:'console'}});
+  if(result.status===200||result.status===201){redirect(res,base+'/quota?'+new URLSearchParams({...Object.fromEntries(params),done:op,yuan:(fen/100).toFixed(2)}));return;}
+  await quotaPage(res,ctx,{params,notice:result.body?.reason??'额度服务没有回答，请稍后再试',values,code:result.status>=400&&result.status<600?result.status:502});
  }
  // A lead shares out their group's amount: every changed share is saved, or none when they pass the group's amount.
  async function membersPost(req,res,ctx){
@@ -586,7 +603,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(state.isTransaction)state.exec('ROLLBACK');
    if(error?.status!==400)throw error;
    const yuanText=fen=>'¥'+(fen/100).toLocaleString('en-US',{maximumFractionDigits:2});
-   quotaPage(res,ctx,{notice:error.message==='over_pool'?`分出去的比本组额度多了 ${yuanText(error.over)}，没有保存。`:'金额要写成数字，最多两位小数，没有保存。',values,code:400});return;
+   await quotaPage(res,ctx,{notice:error.message==='over_pool'?`分出去的比本组额度多了 ${yuanText(error.over)}，没有保存。`:'金额要写成数字，最多两位小数，没有保存。',values,code:400});return;
   }
   quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});
   redirect(res,base+'/quota');
@@ -882,6 +899,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const script=/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/.exec(path);
   if(script){await scriptPost(req,res,ctx,script);return;}
   if(path==='/quota/members'){await membersPost(req,res,ctx);return;}
+  if(path==='/quota/transfer'){await transferPost(req,res,ctx);return;}
   if(path==='/feedback/new'&&sources.feedback){await feedbackNew(req,res,ctx);return;}
   if(path==='/admin/people'||path==='/admin/people/undo'){await accountsPost(req,res,ctx,path);return;}
   if((path==='/data/douyin'||path==='/data/lvpaopao/login')&&sources.data){await stationAdminPost(req,res,ctx,path);return;}
@@ -916,7 +934,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      const added=form.get('add');if(added&&members.has(added)&&yuanOf(form.get('add_yuan'))!==null)setQuota(state,{account:added,fen:yuanOf(form.get('add_yuan')),actor:ctx.me.id,now:ctx.now});
     }
     state.exec('COMMIT');
-   }catch(error){if(state.isTransaction)state.exec('ROLLBACK');if(error?.status!==400)throw error;quotaPage(res,ctx,{notice:'金额要写成数字，最多两位小数，没有保存。',code:400});return;}
+   }catch(error){if(state.isTransaction)state.exec('ROLLBACK');if(error?.status!==400)throw error;await quotaPage(res,ctx,{notice:'金额要写成数字，最多两位小数，没有保存。',code:400});return;}
    tick();redirect(res,base+'/quota');return;
   }
   if(path==='/quota/person'){setQuota(state,{account:form.get('account')??'',fen:amount(),actor:ctx.me.id,now:ctx.now});quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});redirect(res,base+'/quota');return;}
@@ -1016,7 +1034,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(params.has('part')){answerParts(res,ctx,url,body);return;}
     page(res,ctx,{active:'records',title:'生成记录',body:body(null)});return;
    }
-   if(path==='/quota'){quotaPage(res,ctx,{params});return;}
+   if(path==='/quota'){
+    const done=['give','take'].includes(params.get('done'))&&/^\d{1,9}(\.\d{1,2})?$/.test(params.get('yuan')??'')?{op:params.get('done'),yuan:params.get('yuan')}:null;
+    await quotaPage(res,ctx,{params,done});return;
+   }
    if(path==='/server'){page(res,ctx,{active:'server',title:'服务器状态',body:serverBody(await serverPage(ctx))});return;}
    if(path==='/connectors'&&sources.connectors){
     const focus=CONNECTORS.some(item=>item.id===params.get('c'))?params.get('c'):null,code=params.get('e');
@@ -1204,7 +1225,7 @@ async function main(){
  const state=openState(config.stateDb,{schemas:STATE_SCHEMAS});
  const org=createOrganizationStore({path:config.organizationFile});
  const viewers=()=>{try{writeViewers({config,org,state,now:Date.now()});}catch(error){console.error(JSON.stringify({level:'error',code:'viewers_write_failed',reason:String(error?.message??'').slice(0,60)}));}};
- const gateway=createGatewayReader({origin:config.gatewayOrigin,cookieName:config.cookieName,onOrganization:(answer,at)=>{org.update(answer,at);viewers();}});
+ const gateway=createGatewayReader({origin:config.gatewayOrigin,cookieName:config.cookieName,publicOrigin:config.publicOrigin,onOrganization:(answer,at)=>{org.update(answer,at);viewers();}});
  let db=null;
  const records=()=>db??=openRecords(config.exportDb);
  const sources={
