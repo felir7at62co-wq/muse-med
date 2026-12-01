@@ -120,9 +120,13 @@ it('gives video transcription its own length figure and keeps one appearance men
   // The shared method still refuses to invent length targets for other work, but video transcription has the owner's figure.
   expect(quality).toMatch(/视频转写未另行约定时成稿约每分钟 600 个汉字（含对白和▲行，见 `video-to-screenplay`）。/u)
   expect(quality).toMatch(/其余任务未要求字数或时长时按情节节奏安排，不自行建立长度指标或字数表/u)
-  // 2026-11-30 owner standard: a 番茄 IP drama for 红果 runs 600–800 characters and at least 45 seconds an episode, a self-made
-  // drama for every platform 800–1000 characters and about one to one and a half minutes; a transcript keeps its own figure.
-  expect(quality).toMatch(/番茄小说 IP 剧只上红果，每集 600–800 字、不少于 45 秒；自制剧各平台都上，每集 800–1000 字、约 1 分到 1 分半/u)
+  // 2026-11-30 owner standard, with the 12-01 timing: a 番茄 IP drama for 红果 runs at least 45 seconds and 600–800 characters an
+  // episode, everything else at least one minute, a self-made drama 800–1000 characters; a transcript keeps its own figure.
+  expect(quality).toMatch(/番茄小说 IP 剧只上红果，每集不少于 45 秒、600–800 字；其他一律每集 1 分钟以上，自制剧各平台都上，每集 800–1000 字/u)
+  // 2026-12-01 owner standard: some camera sense where the emotion is, the opposite of AI-sounding lines, and what a hook is.
+  expect(quality).toMatch(/要有一点镜头感，但不是通篇。短剧靠画面表达情绪/u)
+  expect(quality).toMatch(/「AI 味」的反面就是这样的句子：看得到画面，同时带情绪、有看点，比如擦边的、冲突的、戏剧性的。忠实转写不在此列/u)
+  expect(quality).toMatch(/集尾钩子要吸引人：可以是高潮、悬念，或下一个冲突来临的节点/u)
   expect(quality).toMatch(/平台口径用于小说转剧本、换梗和改编的成稿，不用于忠实转写：转写稿照原片分集照实写紧/u)
   expect(quality).toMatch(/同一人物的长相、衣着只在首次出场或发生变化时写一次，不随镜头切换重复/u)
 })
