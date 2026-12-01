@@ -1,0 +1,35 @@
+# Muse composition. The browser half is discovered through the package's dsh.client
+# manifest and ./client export.
+- insert:
+    # Every Bot conversation runs on Muse's short-drama-v2 preset, so the production prompt,
+    # skills and tools are the same in every Bot. Muse ships its own updates.
+    - id: bot
+      name: ds-bot
+      config:
+        agentPreset: short-drama-v2
+        updateCheck: false
+        mainName: Muse
+        mainRole: 主理人
+        # Where generated images and videos are kept; a card that shows them loads from here alone.
+        cardMediaHosts: [https://muse.tos-cn-beijing.volces.com]
+        # Programmatic tool calling stays off: Muse turns it on through its own preset.
+        codeMode:
+          enabled: false
+        # One compaction line for every model: 470K tokens (owner, 12-01). DS Bot switches the
+        # backend's automatic compaction off for Bot Sessions and condenses them itself from its
+        # check line; at the end of a turn past 470K the steward condenses or moves on.
+        checkTokens: 470000
+
+# DS Bot's settings shell holds the sidebar's settings seat (src/client/settings-shell.js)
+# and draws the host's settings pages in its own Settings dialog. Only the entry that
+# declares the seat's child slots may render them, so the host's own shell stays off.
+- id: ui-settings-general
+  disabled: true
+
+# Muse leaves out the Agent Notes settings page and the service behind it: it browses the
+# repository's own engineering notes, which no Bot reads.
+- id: agent-notes
+  disabled: true
+
+- id: ui-settings-agent-notes
+  disabled: true

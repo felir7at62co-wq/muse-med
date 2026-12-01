@@ -1,0 +1,10 @@
+[Unit]
+Description=Move delivered dramas' raw videos and media to TOS every hour
+
+[Timer]
+OnCalendar=*-*-* *:17:00
+AccuracySec=1min
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

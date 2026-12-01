@@ -1,0 +1,438 @@
+# Electron reuses the authenticated Web composition on an OS-assigned loopback port.
+
+# The product speaks for itself: the harness identity line would tell every agent it
+# is powered by the upstream harness, and a model repeats that to the team. The base
+# bundle's own persona prefix is restated because a patch replaces the whole config.
+- id: system-prompt
+  config:
+    personaPrefix: ''
+    includeHarnessIdentity: false
+
+# Unattended whole-series goals resume after a model outage that outlasts provider retries.
+# Prompt-usage validation failures stop after the model's bounded recovery.
+- id: goal-round-driver
+  config:
+    transientErrorResume: { maxAttempts: 3, delayMs: 120000, codes: [SERVER, TIMEOUT, TRANSPORT, STREAM_CLOSED] }
+
+# New tasks use one unified creative Agent; legacy preset ids remain recoverable.
+- id: agent-preset-registry
+  config:
+    default: short-drama-v2
+    selectablePresets: [short-drama, short-drama-v2]
+    allowUserDefault: false
+
+# IM lives in the Bot workspace (Settings → IM). The earlier IM robot and the Feishu settings
+# page stay installed, because account remote access is packaged with them, but neither is
+# mounted. Their saved bots, credentials and chat bindings stay on disk.
+- id: feishu-channel
+  disabled: true
+- id: feishu
+  disabled: true
+
+# The bundled MCP panel (`skill-mcp-panel`) owns MCP connections and their Settings page and
+# provides the `mcpManager` service itself. The base manager provides the same service name and
+# could not start beside it, so it is not mounted.
+- id: mcp-manager
+  disabled: true
+
+# The generative-card tool (`visualize`, package `@nagi-ovo/dsh-visualize`) is archived since 2026-11-28:
+# Muse makes the episode itself, and the chat's main surface becomes the edit card. The package stays
+# installed and its code and tests stay in the repository, but neither row is mounted, so no session
+# offers the tool, its skill or its cards; DS Bot's own `show_view` stays. To bring it back, remove these
+# two rows and put `visualize` back in the tool lists below (see third_party/plugins/dsh-visualize/README.md).
+- id: dsh-visualize
+  disabled: true
+- id: dsh-visualize-bridge
+  disabled: true
+
+- id: sandbox-policy
+  config:
+    mode: danger-full-access
+    workspaceRoot: !!js process.cwd()
+
+- id: approval
+  config:
+    policy: never
+
+# The upstream preset registry is the engine, and the product declares every preset itself: the
+# composition directories under `presets/` become six rows through the adapter in src/index.ts, which
+# knows the runtime directory holding them. The product therefore imports none of the base bundle's
+# DSH user modes, and those shipped rows are disabled below because a deployment upgrade must not
+# shadow a product preset of the same id.
+# The base bundle ships one row per native coding mode. The product replaces all four ids with its
+# own adapted compositions under `presets/`, so leaving these active would both shadow those rows
+# and mount a second filesystem skill provider — the shipped `cordis`, `standard`, and `ptc`
+# definitions carry their own row, and the last two select default roots, which only the Host
+# provider may do.
+- id: preset-cordis
+  disabled: true
+
+- id: preset-minimal
+  disabled: true
+
+- id: preset-ptc
+  disabled: true
+
+- id: preset-standard
+  disabled: true
+
+# All product agents inherit this Host provider. The runtime supplies its real bundled path.
+- id: skill-filesystem
+  disabled: false
+  config:
+    includeDefaultRoots: false
+    includeProjectRoots: true
+    excludedBundledSkills:
+      - jubian-project-upload
+      - jubian-snatch
+      - tweet-drama-background-render
+      - tweet-drama-core
+      - tweet-drama-delivery
+      - tweet-drama-draft-build
+      - tweet-drama-early-shot-script
+      - tweet-drama-key-manager
+      - tweet-drama-project-bible
+      - tweet-drama-project-inspect
+      - tweet-drama-shot-asset-match
+      - tweet-drama-voice-continuity
+
+# These optional settings providers are not part of the Muse product.
+- id: agent-notes
+  disabled: true
+
+- id: ui-settings-agent-notes
+  disabled: true
+
+# The dedicated Main Session entry and the short-drama-v2 default do not require a chooser.
+- id: ui-agent-preset
+  disabled: true
+
+- id: entry-customization
+  disabled: true
+
+- id: ui-permission
+  disabled: false
+
+- id: ui-settings-models
+  config:
+    welcomeNotice: false
+
+- id: ui-plan
+  disabled: true
+
+- id: ui-plugin-manager
+  disabled: true
+
+- id: ui-settings-plugins
+  disabled: true
+
+- id: ui-settings-plugin-inventory
+  disabled: true
+
+- id: web-startup
+  disabled: false
+
+# Muse search uses the account gateway; anonymous page fetching keeps its HTTP provider.
+- id: web
+  config:
+    searchProvider: muse
+    fetchProvider: http
+
+# Muse feedback is delivered explicitly to its account inbox.
+- id: session-log-deepseek
+  disabled: true
+
+- id: webserver
+  disabled: false
+  config:
+    host: 127.0.0.1
+    port: 0
+    compression: gzip
+    compressionLevel: 1
+    compressionThresholdBytes: 1024
+
+- id: web-runtime
+  disabled: false
+  config:
+    openBrowser: false
+    printUrl: false
+    surfaceContext: false
+    trustedHosts: []
+
+- id: client-hmr
+  disabled: true
+
+- id: open-in-app
+  disabled: false
+
+- id: ui-open-in-app
+  disabled: false
+
+- id: directory-picker
+  disabled: true
+
+- id: connection
+  inject:
+    - credentials
+  config: {}
+
+- insert:
+    # Jubian is an optional production channel: its tools are found only
+    # by a search that names 剧变, and they need the token saved under Settings → Connectors. It
+    # also publishes the Remote services that connection reads, so it belongs on the Host
+    # rather than inside one agent preset.
+    - id: tool-jubian
+      name: '@deepseek-ai/dsh-tool-jubian'
+      config:
+        videoRecoverySettings: true
+        imagePlatformId: KU_AI
+        imageAllowedStandardIds: [76, 66, 86]
+        promptRiskReview:
+          terms: [国旗, 国徽, 党旗, 党徽, 军旗, 军徽, 政治标语, 领袖画像, 共产主义红色象征, 露骨色情, 血腥伤害, 极端主义标识]
+          contextChars: 24
+          maxMatches: 100
+        generationWatch: true
+
+    - id: ui-muse-data
+      name: '@deepseek-ai/dsh-client-ui-muse-data'
+
+    - id: muse-market
+      name: '@deepseek-ai/dsh-muse-market'
+
+    - id: muse-market-activation
+      name: '@deepseek-ai/dsh-muse-market/activation'
+
+    - id: muse-market-cloud
+      name: '@deepseek-ai/dsh-muse-market/cloud'
+      config:
+        baseUrl: !!js process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn'
+
+    - id: ui-muse-market
+      name: '@deepseek-ai/dsh-client-ui-muse-market'
+
+    - id: muse-lvpaopao-bridge
+      name: muse-lvpaopao/bridge
+
+    # Windows x64 carries the reviewed driver payload in Desktop resources.
+    - id: computer-use
+      disabled: !!js process.platform !== 'win32' || process.arch !== 'x64'
+      name: '@deepseek-ai/dsh-computer-use'
+
+    - id: muse-computer-use
+      disabled: !!js process.platform !== 'win32' || process.arch !== 'x64'
+      name: '@deepseek-ai/dsh-desktop-host/computer-use'
+      config:
+        command: !!js process.env.MUSE_COMPUTER_USE_EXECUTABLE
+        args: [mcp]
+
+    - id: directory-picker-native
+      name: '@deepseek-ai/dsh-host-directory-picker-native'
+
+    - id: ui-directory-picker-native
+      name: '@deepseek-ai/dsh-client-ui-directory-picker-native'
+
+    # Account credentials travel through the authenticated Settings Remote call.
+    - id: muse-desktop-bridge
+      name: '@wenbin_wb/dsh-bridge/remote'
+
+    - id: muse-account
+      name: '@deepseek-ai/dsh-muse-account'
+      inject: [tools, llm, sessions, sessionProjections, agentDefaultModel, museDesktopBridge, connection, webServer]
+      config:
+        baseUrl: !!js process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn'
+        webSearch: true
+        feedbackTools: true
+        # The console's own ability list, and two-step changes the person confirms on a card.
+        consoleTools: true
+        mediaTools: true
+        # Douyin videos are downloaded only by the data station under this account origin.
+        douyinDownloadTool: true
+        # The 数据 drawer tab reads rankings and the 储备看板 as the signed-in member.
+        dataStation: true
+        # Connectors 消耗 and 剧壳: tokens are saved on the web console and kept by the gateway; Bots read through it.
+        connectors: true
+        # Paid image, video, upscale and subtitle-erase generation through the account gateway, charged per person.
+        generationTools: true
+        # The 剧变 token the connector stores as a named reference is masked in tool results like the sign-in token.
+        maskCredentialRefs: [JUBIANAI_ADMIN_TOKEN, JUBIANAI_TOKEN]
+        mediaNodePath: !!js process.execPath
+        mediaFfmpegPath: !!js process.env.DSH_FFMPEG_PATH || 'ffmpeg'
+        mediaFfprobePath: !!js process.env.DSH_FFPROBE_PATH || 'ffprobe'
+        excludedModelPrefixes: []
+        requestTimeoutMs: 60000
+        # Keep the outage budget. A prompt-usage shortfall gets one recovery before a consecutive
+        # shortfall ends the step. A reply whose tool arguments are not valid JSON is requested
+        # again at most twice in a row; no tool from it has run.
+        modelRetryPolicy:
+          mode: normal
+          maxRetries: 8
+          retryableCodes: [EMPTY_RESPONSE, INVALID_TOOL_ARGUMENTS, RATE_LIMIT, SERVER, TIMEOUT, TRANSPORT, PROMPT_USAGE_SHORTFALL]
+          consecutiveRetryLimits: { PROMPT_USAGE_SHORTFALL: 1, INVALID_TOOL_ARGUMENTS: 2 }
+          backoff: { initialDelayMs: 2000, maxDelayMs: 60000 }
+        remoteAccess: true
+        # 剧变's abliterated DeepSeek Flash was listed with image input but rejects every image (feedback 转写一整天, 11-30);
+        # video tools then refuse it before the first frame and name image-capable models instead of failing on a 400.
+        textOnlyModels:
+          - providerId: jubian
+            modelId: deepseek-v4.1-flash-abliterated
+        # When a Bot fails, its newest 20 tool calls go to failure-traces/ in the Session folder (redacted, no message
+        # text), the failure text names the last 5 calls, and each Session keeps 20 traces for at most 14 days. Every
+        # 5 seconds the running tool calls and memory go to muse-account/exit-traces/, so an exit Muse cannot report
+        # itself (killed for memory, a crash) leaves an exit trace at the next start.
+        failureTrace:
+          calls: 20
+          summaryCalls: 5
+          maxFiles: 20
+          maxAgeDays: 14
+        # Set only on the cloud host that serves its owner: sign-in and the computer-list connection accept that account only,
+        # and the computer list shows the configured name instead of the server's host name.
+        accountPinFile: !!js process.env.MUSE_ACCOUNT_PIN_FILE
+        remoteDeviceName: !!js process.env.MUSE_DESKTOP_DEVICE_NAME
+
+    - id: session-video
+      name: '@deepseek-ai/dsh-session-video'
+      config:
+        ffmpegPath: !!js process.env.DSH_FFMPEG_PATH || 'ffmpeg'
+        ffprobePath: !!js process.env.DSH_FFPROBE_PATH || 'ffprobe'
+
+    - id: ui-muse-account
+      name: '@deepseek-ai/dsh-client-ui-muse-account'
+      config:
+        feedbackUrl: !!js new URL('/feedback', process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn').href
+
+- insert:
+    - id: tool-discovery
+      name: '@deepseek-ai/dsh-tool-discovery'
+      config:
+        alwaysLoad: [read, read_image, write, edit, glob, grep, bash, pwsh, skill, present, ask_user_question, show_view, muse_feedback_submit, muse_feedback_status, todo_write, todo_update, job_output, job_list, job_kill, schedule_create, schedule_list, schedule_edit, schedule_view, create_goal, get_goal, update_goal, subagent, subagent_fork, send_message, interrupt_agent, list_agents, list_subagent_models, workflow, exit_plan_mode, web_search, web_fetch, video_inspect, hongguo_download, muse_cut_card, muse_cut_export, muse_cut_version]
+        excludeFromSearch: [ask_user_question, show_view]
+        maxResults: 8
+        maxDescriptionChars: 320
+        maxResultChars: 6000
+        k1: 1.2
+        b: 0.75
+        keywords:
+          muse_feedback_download: [意见箱日志, 意见附件, 下载日志, 下载意见附件]
+          muse_console_read: [管理台, 网页管理台, 剧本库, 任务表, 我的任务, 项目和资产, 资产库, 我的用量, 用量管理, 额度, 生成记录, 意见箱, 处理意见, 连接器记录, 我的电脑, 服务器状态, 数据榜, 人员, 我在管理台能做什么]
+          muse_script_hand_in: [交剧本, 交稿, 交到剧本库, 存进剧本库, 剧本入库, 交精修稿, 交换梗稿, 交改编稿]
+          muse_script_fetch: [取剧本, 拿底子, 找底子, 剧本正文, 整本剧本, 下载剧本, 剧本库取稿, 换梗底子, 改编底子]
+          muse_console_change: [改管理台, 改剧本标签, 定稿, 认领剧本, 分派任务, 改任务, 撤回, 处理意见, 回复意见, 归档意见, 改额度, 删连接器]
+          jubian_find: [剧变剧本, 剧变项目, 剧变可认领剧本]
+          jubian_project: [剧变建项目, 剧变项目回执, 剧变分享项目]
+          jubian_manuscript: [剧变稿件, 剧变上传剧本]
+          jubian_asset: [剧变素材, 剧变角色素材, 剧变场景素材]
+          jubian_storyboard: [剧变视频卡, 剧变分镜卡, 剧变去字幕]
+          jubian_video: [剧变出片, 剧变视频生成, 剧变视频任务, 生视频, 出片, 视频生成, 镜头视频, 首帧, 批量出片, 按集出片]
+          jubian_catalog: [剧变模型, 剧变报价, 剧变分集列表]
+          jubian_budget: [剧变预算, 剧变项目预算, 剧变项目额度, 剧变剩余额度, 项目总预算, 项目额度, 剩余额度, 额度查询, 预算调整, 花了多少钱]
+          jubian_media: [剧变超分, 剧变擦字幕]
+          drama_project: [项目圣经, 本地项目圣经, 人物关系, 修改画幅]
+          drama_shot: [写镜头脚本, 校验分镜, 本地镜头预算]
+          drama_character_reference_project: [角色参考项目, 人物参考项目]
+          drama_character_references: [角色参考图, 人物参考图, 角色三视图]
+          drama_character_reference_view: [查看角色参考图, 预览人物参考图]
+          mcp__muse-computer__list_windows: [操作电脑, 操作软件, 查找窗口, 桌面操作, 点击按钮, 帮我操作, computer use]
+          mcp__muse-computer__launch_app: [打开软件, 启动应用, 打开程序, launch app]
+          mcp__muse-computer__get_window_state: [查看窗口, 查看屏幕, 屏幕截图, 看界面]
+          video_inspect: [抽帧, 看视频, 查看画面, 切镜, 运镜, 动作观察]
+          video_contact_sheet: [视频接触表, 缩略图总览, 视频画面总览, 拼图预览]
+          audio_transcribe: [语音识别, 台词转写, 音频转文字, 听视频]
+          video_ocr: [字幕识别, 画面文字, 提取字幕]
+          manuscript_revision: [稿件版本, 原稿对照, 修改对比, 剧本差异, 精修核对, 重复剧情, 重复剧集, 剧情衔接, 跨集衔接, 前后矛盾, 连续性审校]
+          source_recover: [恢复来源, 原始工具结果, 回读历史工具, 完整读取]
+          skill_catalog: [技能目录, 技能清单, 查找技能, 搜索技能]
+          drama_render: [剪辑, 成片, 渲染, 合成视频, 交付检查, 台词覆盖, 字幕布局]
+          drama_draft_dir: [剪映目录, 剪映草稿目录, 草稿位置, 草稿路径]
+          jianying_draft: [剪映草稿, 可编辑草稿, 创建剪映草稿, 导出剪映, 剪映工程]
+          bgm_match: [配乐, 背景音乐, 音乐库, 曲库, 选曲]
+          drama_bgm: [配乐, 背景音乐, 配乐合成, 合成音乐床, 混合音乐]
+          lvpaopao: [绿泡泡, 短剧选材, 剧目下载, 绿泡泡后台下载, 绿泡泡恢复下载, 绿泡泡下载进度, 绿泡泡取消下载]
+          fanqie_search: [番茄小说, 搜小说, 搜书, 书名, 作者]
+          fanqie_download_info: [番茄小说, 小说详情, 目录, 章节]
+          fanqie_download: [番茄小说, 下载小说, 全文下载, 下载全书]
+          qimao_rankings: [七猫小说, 七猫榜单, 七猫排行, 小说选材]
+          qimao_search: [七猫小说, 七猫搜书, 七猫搜索, 书名, 作者]
+          qimao_detail: [七猫详情, 七猫数据, 人气票, 次阅读, 金选, 小说详情]
+          source_snapshot: [选材快照, 数据采集, 榜单观测, 快照对比, 导入旧数据]
+          source_report: [选材日报, 选材报告, 数据报告, 指标缺失, 覆盖率]
+          work_mapping: [作品关系, 作品映射, 同名作品, 同IP, 改编关系, 续作核验, 人工确认]
+          data_station_search: [数据站, 全收录, 找剧, 搜剧, 数据榜, 剧目数据, 原著数据, 小说数据, 红果数据, 番茄数据, 七猫数据, 数据站编号]
+          data_station_novel: [原著, 原小说, 取原文, 下载原文, 小说原文, 番茄原文, 七猫原文, 小说转剧本]
+          data_station_requeue: [立即转写, 重新排队, 再转一次, 待处理, 转写失败, 储备看板]
+          data_station_douyin_curve: [抖音曲线, 话题播放, 播放曲线, 日增, 抖音热度, 话题走势]
+          data_station_douyin_clips: [抖音切片, 切片, 热评, 抖音评论, 观众评论, 观众在说, 观众反馈, 受众分析]
+          drama_spend_query: [剧目消耗, 投放消耗, 渠道消耗, 视频号消耗, 巨量消耗, 腾讯ADQ, 消耗连接器, nexus]
+          drama_script_search: [剧壳, 剧壳找剧, 剧壳剧本, 剧壳资源]
+          drama_script_download: [剧壳下载, 下载剧壳剧本, 剧本下到工作区]
+          drama_shell_upload: [剧壳上传, 上传到剧壳, 传剧壳, 剧壳建剧, 成片上传, 交付剧壳]
+          muse_media_data: [抖音数据, 抖音作品数据, 抖音链接数据, 抖音播放量, 抖音点赞, 抖音评论数, 抖音互动数据]
+          douyin_download: [抖音下载, 下载视频, 下载抖音视频, 抖音合集下载, 抖音下载进度, 抖音下载额度, 数据站下载]
+          hongguo_search: [红果搜索, 搜红果短剧, 按剧名找短剧, 红果剧集编号, 抖音短剧剧名]
+          hongguo_download: [红果下载, 下载红果短剧, 下载短剧全集, 抖音短剧下载, 抖音完整短剧]
+          hongguo_download_info: [红果分集目录, 红果集数, 核对红果剧集]
+          hongguo_download_task: [红果下载任务, 红果下载进度, 红果后台下载, 恢复红果下载, 取消红果下载]
+          screenplay_export_docx: [Word, docx, 导出剧本, 剧本文档]
+          load_workspace_dependencies: [Word, docx, Office, 文档处理, 工作间依赖]
+          muse_skill_evolution: [技能进化, 技能学习, 经验复盘, 技能提案, 技能版本, 撤回技能]
+          image_generate: [生图, 出图, 批量生图, 资产图, 海报, 角色图, 场景图, 道具图, 参考图]
+          video_upscale: [画质提升, 超分, 高清, 转高清, 放大视频]
+          subtitle_erase: [字幕擦除, 去字幕, 擦字幕]
+          generation_job: [生成进度, 生成记录, 任务状态, 我生成的, 出图结果]
+
+        capabilities:
+          - id: jubian
+            title: 剧变（出视频）
+            description: 出视频用剧变：镜头视频、按集出片都在这里提交，用用户自己的剧变账号。用户点名剧变、或项目本来就在剧变上时，也在这里查项目与素材、出图、去字幕和超分。工具报未连接时，请用户到 设置 → 连接器 里连接剧变。
+            tools: ['jubian_*']
+          - id: generation
+            title: 生图与视频处理
+            description: 生图、画质提升（转高清）、字幕擦除，按人记账；查看生成任务和结果。这里不出视频，出视频用剧变。
+            tools: [image_generate, video_upscale, subtitle_erase, generation_job, image_contact_sheet]
+          - id: interaction
+            title: 对话交互与反馈
+            description: 展示交互卡片、收集选择与表单，提交和查询产品反馈，下载有权查看的意见附件。
+            tools: [ask_user_question, show_view, muse_feedback_submit, muse_feedback_status, muse_feedback_download]
+          - id: console
+            title: 网页管理台
+            description: 用这个人自己的 Muse 登录读写网页管理台，权限跟他在网页上一样：剧本库、任务表和认领、项目和资产、用量和记录、额度、意见箱、连接器、数据榜、我的电脑、服务器状态。先问「我能做什么」；改东西会在卡片上问本人。
+            tools: [muse_console_read, muse_console_change, muse_script_hand_in, muse_script_fetch]
+          - id: workspace
+            title: 文件与工作间
+            description: 查找、读取、编辑项目文件并交付文档。
+            tools: [read, read_image, write, edit, apply_patch, glob, grep, bash, pwsh, skill, present, working_directory]
+          - id: video-understanding
+            title: 视频理解与转写
+            description: 查看视频画面、抽帧、识别对白和字幕。
+            tools: [video_inspect, video_contact_sheet, audio_transcribe, video_ocr]
+          - id: screenplay
+            title: 剧本与分镜
+            description: 整理剧本、编写镜头脚本并对照来源证据。
+            tools: [drama_project, drama_shot, 'manuscript_*', video_inspect]
+          - id: assets
+            title: 本地项目角色参考
+            description: 按既有项目读取角色目录、检索候选并查看参考图。
+            tools: ['drama_character_*']
+          - id: editing-delivery
+            title: 剪辑配乐与交付
+            description: 导出 Word 剧本、处理 Office 文档、创建剪映草稿、查找草稿目录、匹配配乐与整理成片。
+            tools: [screenplay_export_docx, load_workspace_dependencies, office_convert, office_recalculate, office_render, jianying_draft, drama_draft_dir, drama_render, drama_video, drama_bgm, bgm_match]
+          - id: data-sourcing
+            title: 数据选材与下载
+            description: 在数据站全收录里找剧和原著，查各剧的投放消耗（消耗连接器），在剧壳里找剧并下剧本，采集红果、七猫与抖音公开数据，保存观测快照、比较指标、人工核验作品关系并生成选材报告，搜索和下载小说、剧目及视频素材。
+            tools: [data_station_search, data_station_requeue, data_station_novel, data_station_douyin_curve, data_station_douyin_clips, drama_spend_query, drama_script_search, drama_script_download, drama_shell_upload, 'hongguo_*', 'douyin_*', muse_media_data, 'fanqie_*', 'qimao_*', source_snapshot, source_report, work_mapping, lvpaopao]
+          - id: knowledge
+            title: 技能、MCP 与项目资料
+            description: 管理学习技能与版本，读取已连接的 MCP 资源与项目资料。
+            tools: [source_recover, skill_catalog, read_mcp_resource, list_mcp_resources, list_mcp_resource_templates, muse_skill_evolution]
+          - id: coordination
+            title: 子任务与跟进
+            description: 委派子任务、查看执行状态、管理后台工作并安排定时跟进。
+            tools: ['subagent*', send_message, interrupt_agent, wait_agent, list_agents, 'job_*', 'schedule_*', create_goal, get_goal, update_goal, 'todo_*', workflow, exit_plan_mode, ask_user_question]
+          - id: computer-use
+            title: 电脑与软件操作
+            description: 查看本机应用窗口与截图，根据任务点击、输入和滚动，再读取实际结果。
+            tools: ['mcp__muse-computer__*']
+          - id: research
+            title: 搜索与技术分析
+            description: 搜索网页资料、读取网页和分析技术问题。
+            tools: ['web_*', 'reverse_*']

@@ -1,0 +1,694 @@
+/** Muse Desktop account service, session-authorized models, and cloud speech access. */
+
+import type { Context } from '@deepseek-ai/cordis'
+import Schema from '@deepseek-ai/schemastery'
+import { RetryPolicySchema, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
+import type { RetryPolicyConfig } from '@deepseek-ai/dsh-llm'
+import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
+import { isAbsolute, join } from 'node:path'
+import { MuseAccountController } from './account.ts'
+import { MuseBrowserLogin } from './browser-login.ts'
+import { MuseAsrClient } from './asr.ts'
+import { MuseVoiceSlotsClient } from './voice-slots.ts'
+import { MuseModels } from './models.ts'
+import { createMuseAccountGateway, museGatewayOrigin } from './gateway.ts'
+import { MuseAccountService } from './service.ts'
+import { MuseFeedbackClient, feedbackSecrets } from './feedback.ts'
+import { mountMuseFeedbackTools } from './feedback-tools.ts'
+import { MuseDesktopRemote } from './desktop-remote.ts'
+import { mountMuseActivity } from './activity.ts'
+import { mountMuseWebSearch } from './web-search.ts'
+import { MuseMediaClient } from './media.ts'
+import { MuseMediaImporter } from './media-import.ts'
+import { mountMuseMediaTools } from './media-tools.ts'
+import { MuseGenerationClient } from './generation.ts'
+import { mountMuseGenerationTools, MuseGenerationUploads } from './generation-tools.ts'
+import { mountMuseAssetCard } from './asset-card.ts'
+import { MuseVideoBatches } from './video-batch.ts'
+import { mountMuseVideoTools, tellInterruptedVideoBatches, videoBatchNotifier } from './video-tools.ts'
+import { MuseDouyinStationClient } from './douyin-station.ts'
+import { MuseDataStationClient } from './data-station.ts'
+import { MuseAdminConsoleClient } from './admin-console.ts'
+import { MuseConsoleClient } from './console.ts'
+import { mountMuseConsoleTools } from './console-tools.ts'
+import { mountMuseReleaseStore } from './release-store.ts'
+import { mountMuseConsoleCard } from './console-card.ts'
+import { mountMuseScriptFetch } from './script-fetch.ts'
+import { mountMuseScriptHandIn } from './script-hand-in.ts'
+import { MuseGenerationRecordsClient } from './generation-records.ts'
+import { MuseAdministratorsClient } from './administrators.ts'
+import { mountMuseSecretRedaction } from './secret-redaction.ts'
+import { EXIT_TRACE_FOLDER, FailureTraceConfig, mountFailureTrace } from './failure-trace.ts'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
+import { mountMuseDouyinTools } from './douyin-tools.ts'
+import { mountMuseDataTools } from './data-tools.ts'
+import { mountMuseNovelTool, NOVEL_WAIT } from './novel-tools.ts'
+import { MuseNexusSpend } from './nexus.ts'
+import { readMuseSession } from './session.ts'
+import { MuseConnectorClient } from './connectors.ts'
+import { mountMuseConnectorTools } from './connector-tools.ts'
+import { mountMuseShellUploadTool } from './shell-upload.ts'
+import type {} from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-client-connection'
+import { bindUrlHost, normalizeBindAddress } from '@deepseek-ai/dsh-host-webserver'
+
+export { MuseAccountService } from './service.ts'
+export { MuseAccountController } from './account.ts'
+export { MuseAsrClient, MuseAsrError, parseMuseAsrMetadata } from './asr.ts'
+export { MuseVoiceSlotsClient, MuseVoiceSlotError } from './voice-slots.ts'
+export type { MuseVoiceLeaseId, MuseVoiceSlotRequest, MuseVoiceSlotsOptions } from './voice-slots.ts'
+export type { MuseAsrJob, MuseAsrSegment, MuseAsrPurpose, MuseAsrMetadata } from './asr.ts'
+export { createMuseAccountGateway, museGatewayOrigin } from './gateway.ts'
+/** Host-only origin-bound credential reader; callers own the configured origin and private session-file path. */
+export { readMuseSession } from './session.ts'
+export type * from './types.ts'
+export { mountMuseFeedbackTools } from './feedback-tools.ts'
+export type { MuseDouyinToolOptions } from './douyin-tools.ts'
+export type { MuseDataToolOptions } from './data-tools.ts'
+export { MuseGenerationError } from './generation.ts'
+export type * from './generation-types.ts'
+
+/** Cordis plugin name used by Loader diagnostics. */
+export const name = 'muse-account'
+
+/** Registries, Session model state and default selection used by account-authorized requests. */
+export const inject = ['tools', 'llm', 'sessionProjections', 'agentDefaultModel', 'sessions']
+
+/** Product-configured gateway and optional account storage directory. */
+export interface Config {
+  /** MUSE website origin serving account-authorized services. */
+  readonly baseUrl: string
+  /** Interval for refreshing the account model catalog, in milliseconds. */
+  readonly modelRefreshMs: number
+  /** Model ID prefixes excluded from the account-supplied catalog. */
+  readonly excludedModelPrefixes: string[]
+  /** Exact account provider/model pairs hidden from the selectable catalog. */
+  readonly excludedModels: {
+    /** Exact provider ID in the account gateway catalog. */
+    providerId: string
+    /** Exact model ID excluded only for the specified provider. */
+    modelId: string
+  }[]
+  /**
+   * Exact account provider/model pairs that read text only, whatever the gateway catalog states; image tools refuse them
+   * before their first frame and failover never moves an image request to them.
+   */
+  readonly textOnlyModels: {
+    /** Exact provider ID in the account gateway catalog. */
+    providerId: string
+    /** Exact model ID of that provider. */
+    modelId: string
+  }[]
+  /** Exact provider IDs excluded from the account-supplied catalog; personal adapters are unaffected. */
+  readonly excludedProviderIds: string[]
+  /** Exact account provider IDs retained for saved Sessions but hidden from new model selections. */
+  readonly hiddenProviderIds: string[]
+  /** Exact provider/model pairs selectable within otherwise hidden account providers. */
+  readonly visibleModels: {
+    /** Exact provider ID in the account gateway catalog. */
+    providerId: string
+    /** Exact model ID selectable only for the specified provider. */
+    modelId: string
+  }[]
+  /** Product-private account directory; omission selects the active DSH home. */
+  readonly accountHome?: string
+  /** Absolute file holding the only account id this host accepts; read at each sign-in and connection. Omission accepts any account. */
+  readonly accountPinFile?: string
+  /** Timeout for account gateway requests in milliseconds. */
+  readonly requestTimeoutMs: number
+  /** Register account-authorized search when a web service is present. Muse Desktop enables it. */
+  readonly webSearch: boolean
+  /** Maximum lifetime of one account-authorized web search, in milliseconds. */
+  readonly searchRequestTimeoutMs: number
+  /** Optional base64 image-byte budget per model request; omission keeps the adapter default. */
+  readonly modelRequestImageMaxBytes?: number
+  /** Optional provider retry policy for every account model route; omission keeps the adapter default. */
+  readonly modelRetryPolicy?: RetryPolicyConfig
+  /** Total time ceiling for a transcription request, including an upload and the gateway response. */
+  readonly asrRequestTimeoutMs: number
+  /** Time allowed without upload progress or a gateway reply, in milliseconds. */
+  readonly asrUploadIdleTimeoutMs: number
+  /** Maximum time for one transcription status request, in milliseconds. */
+  readonly asrQueryTimeoutMs: number
+  /** Maximum visible characters in each optional related request and answer excerpt. */
+  readonly feedbackExcerptChars: number
+  /** Register feedback submission, owner-scoped status, and attachment download tools. */
+  readonly feedbackTools: boolean
+  /** Register deferred company media tools using the current private Muse login. */
+  readonly mediaTools: boolean
+  /**
+   * Register paid image, upscale and subtitle-erase tools and the job query, relayed by the gateway with the current
+   * private Muse login.
+   */
+  readonly generationTools: boolean
+  /**
+   * With `generationTools`, also register video batches by episode, each Bot's video settings and the batch query. Off by
+   * default: video is made through the 剧变 connector, and the image tools say so.
+   */
+  readonly videoGeneration: boolean
+  /** Deadline for one generation quote, submission, query or signing request and its complete reply. */
+  readonly generationRequestTimeoutMs: number
+  /** Deadline for one direct upload of a reference image or source video to company storage. */
+  readonly generationUploadTimeoutMs: number
+  /** Maximum complete JSON reply accepted from the generation endpoints. */
+  readonly generationMaxReplyBytes: number
+  /** Largest reference image uploaded for generation; the gateway enforces its own limit too. */
+  readonly generationMaxImageBytes: number
+  /** Largest source video uploaded for upscale or subtitle erase; the gateway enforces its own limit too. */
+  readonly generationMaxVideoBytes: number
+  /** Image model used when a call names none; `muse-image` is the gateway's logical model that walks its channel chain. */
+  readonly generationImageModel: string
+  /** How long `image_generate` waits for its jobs to finish before returning the ones still running; 0 returns at once. */
+  readonly generationImageWaitMs: number
+  /** Interval between job reads while `image_generate` waits. */
+  readonly generationPollMs: number
+  /** Most items one image call may submit. */
+  readonly generationMaxItems: number
+  /** Uploads, quotes, submissions and saved downloads in flight at once for one call. */
+  readonly generationConcurrency: number
+  /**
+   * Slash-separated folder inside the initiating Session's working directory under which `generation_job` save writes
+   * `<job_id>/<n>.<ext>` when the call names no `dir`.
+   */
+  readonly generationDirectory: string
+  /**
+   * With `generationTools`, also register the asset card (`muse_asset_card`, `muse_asset_generate`) and its routes when the Host
+   * has a connection and stored Sessions.
+   */
+  readonly assetCard: boolean
+  /** How long the asset card follows a submitted image before it shows the image as not made. */
+  readonly assetCardFollowMs: number
+  /** Largest generated output one save downloads. */
+  readonly generationMaxDownloadBytes: number
+  /** Deadline for downloading one generated output. */
+  readonly generationDownloadTimeoutMs: number
+  /** Most episodes in one video batch. */
+  readonly videoBatchMaxEpisodes: number
+  /** Most shots in one video batch. */
+  readonly videoBatchMaxShots: number
+  /** Shots of one video batch submitted and not yet finished at once. */
+  readonly videoBatchConcurrency: number
+  /** Pause between two reads of a video batch's in-flight jobs, in milliseconds. */
+  readonly videoBatchPollMs: number
+  /** Fraction by which a video batch's spending may pass its estimate before the batch stops, such as 0.2 for 20%. */
+  readonly videoBatchOverrun: number
+  /** Deadline for a company media metadata or receipt request. */
+  readonly mediaRequestTimeoutMs: number
+  /** Deadline for one account-owned media stream and its consumer. */
+  readonly mediaFileTimeoutMs: number
+  /** Deadline for local import, including complete media decoding, and for each FFprobe or FFmpeg run of a generation save. */
+  readonly mediaVerifyTimeoutMs: number
+  /** Maximum complete JSON reply accepted from the company media service. */
+  readonly mediaMaxReplyBytes: number
+  /** Maximum bytes in one imported media file. */
+  readonly mediaMaxFileBytes: number
+  /** Relative destination directory inside the initiating Session workspace. */
+  readonly mediaDirectory: string
+  /** Node executable used only for the confined private binary-file helper. */
+  readonly mediaNodePath: string
+  /** FFmpeg executable used for complete local media decoding and for putting sound back into a saved generated video. */
+  readonly mediaFfmpegPath: string
+  /** FFprobe executable used to verify local media dimensions and duration and to find a sound source's audio stream. */
+  readonly mediaFfprobePath: string
+  /** Grace period for termination of the import helper, FFprobe, FFmpeg and their descendants. */
+  readonly mediaCommandGraceMs: number
+  /** Maximum complete helper report and child diagnostics, in bytes. */
+  readonly mediaCommandMaxOutputBytes: number
+  /** Maximum width multiplied by height accepted for imported media. */
+  readonly mediaMaxPixels: number
+  /** Maximum complete video duration accepted by the local importer. */
+  readonly mediaMaxDurationSeconds: number
+  /** Register `douyin_download`, which queues Douyin works on the data station with the current private Muse login. */
+  readonly douyinDownloadTool: boolean
+  /** Data-station Douyin route prefix joined to the `baseUrl` origin. */
+  readonly douyinStationPath: string
+  /** Deadline for one data-station request and its complete reply. */
+  readonly douyinRequestTimeoutMs: number
+  /** Deadline for reading one `v.douyin.com` share link's redirect. */
+  readonly douyinLinkTimeoutMs: number
+  /** Maximum complete JSON reply accepted from the data station. */
+  readonly douyinMaxReplyBytes: number
+  /** Largest `wait_seconds` one tool call may spend waiting for downloads. */
+  readonly douyinMaxWaitSeconds: number
+  /** Pause between record queries while a tool call waits. */
+  readonly douyinPollIntervalMs: number
+  /** Records requested by one query; the station serves at most 500 and queues at most its own series limit. */
+  readonly douyinListLimit: number
+  /**
+   * Offer the 数据 drawer tab's data-station reads and 立即转写, and register `data_station_search` over the station's whole
+   * collection, `data_station_requeue` for 立即转写 and `data_station_novel` for a fanqie or qimao book's original text, through
+   * the current private Muse login.
+   */
+  readonly dataStation: boolean
+  /** Data-station member route prefix for desktop Muse, joined to the `baseUrl` origin. */
+  readonly dataStationPath: string
+  /** Deadline for one data-station read or 立即转写 and its complete reply. */
+  readonly dataRequestTimeoutMs: number
+  /** Maximum complete JSON reply accepted for one ranking or 储备看板 page. */
+  readonly dataMaxReplyBytes: number
+  /** Works one `data_station_search` call returns per page. */
+  readonly dataSearchPageSize: number
+  /** Offer administrators read-only company systems, people, spend and generation records through the current private Muse login. */
+  readonly adminConsole: boolean
+  /** Company-console JSON route prefix joined to the `baseUrl` origin. */
+  readonly adminConsolePath: string
+  /** Path of the web console's pages on the gateway origin, which `muse_console_card` shows; with `consoleTools`. */
+  readonly consolePagesPath: string
+  /** Deadline for one company-console read and its complete reply. */
+  readonly adminRequestTimeoutMs: number
+  /**
+   * Offer `muse_console_read` and `muse_console_change`: the console's own ability list, and two-step changes that ask the
+   * person on a card; `muse_script_hand_in`, which hands a script in to the script library (a final script or a new
+   * version after the person confirms it on a card, a new script's draft without one); and `muse_script_fetch`, which
+   * saves one version of a library script into the workspace. They carry the console's role rule, not a wider one.
+   */
+  readonly consoleTools: boolean
+  /** Offer the list of the signed-in account's generation records from the company console's copy. */
+  readonly generationRecords: boolean
+  /**
+   * Offer the gateway's connectors (消耗, 剧壳): their states for Settings → Connectors and the deferred
+   * `drama_spend_query`, `drama_script_search`, `drama_script_download` and `drama_shell_upload` tools. Tokens stay on the gateway.
+   */
+  readonly connectors: boolean
+  /** Deadline for one connector read and its complete reply. */
+  readonly connectorRequestTimeoutMs: number
+  /** Largest complete JSON reply accepted for one connector read, such as one day of drama spend. */
+  readonly connectorMaxReplyBytes: number
+  /** How long a cached settled day of drama spend is used before the gateway is asked again. */
+  readonly nexusSettledTtlMs: number
+  /** Most days one `drama_spend_query` call asks the gateway for. */
+  readonly nexusFetchDaysPerQuery: number
+  /** Slash-separated folder inside the Session working directory that `drama_script_download` saves scripts under, one folder per drama. */
+  readonly connectorScriptDirectory: string
+  /** Largest script file one download accepts. */
+  readonly connectorMaxScriptBytes: number
+  /** Most script files one download saves. */
+  readonly connectorMaxScriptFiles: number
+  /** Deadline for downloading one script file. */
+  readonly connectorDownloadTimeoutMs: number
+  /** Parts of one large file that `drama_shell_upload` sends to storage at once. */
+  readonly connectorUploadPartConcurrency: number
+  /** Deadline of one `drama_shell_upload` PUT to storage: a whole small file or one 5 MiB part. */
+  readonly connectorUploadPutTimeoutMs: number
+  /** Offer administrators full-administrator grants and removals, each confirmed with the gateway's administrator password. */
+  readonly administrators: boolean
+  /** Replace the stored Muse sign-in token and stored keys in every tool result before it is logged or sent to a model. */
+  readonly maskSignInToken: boolean
+  /** Credential references whose stored values are masked too beside API-key records, provider keys and secret environment values. */
+  readonly maskCredentialRefs: string[]
+  /** Minimum interval between best-effort human-task activity reports for the same login. */
+  readonly activityReportIntervalMs: number
+  /** Maximum lifetime of one best-effort activity request, independent of model or task work. */
+  readonly activityRequestTimeoutMs: number
+  /** Enable the product's account-bound desktop connector; requires its three Host providers. */
+  readonly remoteAccess: boolean
+  /** Computer name shown in the account's computer list; omission uses the operating-system host name. */
+  readonly remoteDeviceName?: string
+  /** Largest acknowledged chunk forwarded over the desktop connection, in bytes. */
+  readonly remoteChunkBytes: number
+  /** Deadline for a handshake or chunk acknowledgement, in milliseconds. */
+  readonly remoteAckTimeoutMs: number
+  /** Maximum interval between automatic network reconnection attempts, in milliseconds. */
+  readonly remoteReconnectMaxIntervalMs: number
+  /**
+   * Write a trace of the newest tool calls into the Session folder when an Agent fails, and name the last few calls in
+   * the failure text the client receives; keep exit traces in `exit-traces` of the account home; `false` turns all off.
+   */
+  readonly failureTrace: false | FailureTraceConfig
+}
+
+/** Validate account endpoint configuration at plugin load. */
+export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'baseUrl' | 'failureTrace'>>
+  & { readonly failureTrace?: false | Partial<FailureTraceConfig> }, Config> = Schema.object({
+  baseUrl: Schema.string().required(),
+  modelRefreshMs: Schema.number().step(1).min(10_000).max(3_600_000).default(60_000),
+  excludedModelPrefixes: Schema.array(Schema.string()).default([]),
+  excludedModels: Schema.array(Schema.object({
+    providerId: Schema.string().pattern(/^[a-z][a-z0-9-]{0,63}$/).required(),
+    modelId: Schema.string().min(1).max(200).required(),
+  })).default([]),
+  textOnlyModels: Schema.array(Schema.object({
+    providerId: Schema.string().pattern(/^[a-z][a-z0-9-]{0,63}$/).required(),
+    modelId: Schema.string().min(1).max(200).required(),
+  })).default([]),
+  excludedProviderIds: Schema.array(Schema.string().pattern(/^[a-z][a-z0-9-]{0,63}$/)).default([]),
+  hiddenProviderIds: Schema.array(Schema.string().pattern(/^[a-z][a-z0-9-]{0,63}$/)).default([]),
+  visibleModels: Schema.array(Schema.object({
+    providerId: Schema.string().pattern(/^[a-z][a-z0-9-]{0,63}$/).required(),
+    modelId: Schema.string().min(1).max(200).required(),
+  })).default([]),
+  accountHome: Schema.string(),
+  accountPinFile: Schema.string(),
+  requestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(15_000),
+  webSearch: Schema.boolean().default(false),
+  searchRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(60_000),
+  modelRequestImageMaxBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
+  modelRetryPolicy: RetryPolicySchema,
+  asrRequestTimeoutMs: Schema.number().step(1).min(10_000).max(1_800_000).default(300_000),
+  asrUploadIdleTimeoutMs: Schema.number().step(1).min(1_000).max(1_800_000).default(30_000),
+  asrQueryTimeoutMs: Schema.number().step(1).min(1_000).max(30_000).default(10_000),
+  feedbackExcerptChars: Schema.number().step(1).min(100).max(1_200).default(1_000),
+  feedbackTools: Schema.boolean().default(false),
+  mediaTools: Schema.boolean().default(false),
+  generationTools: Schema.boolean().default(false),
+  videoGeneration: Schema.boolean().default(false),
+  generationRequestTimeoutMs: Schema.number().step(1).min(1_000).max(300_000).default(60_000),
+  generationUploadTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
+  generationMaxReplyBytes: Schema.number().step(1).min(1024).max(16_777_216).default(1_048_576),
+  generationMaxImageBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(20_971_520),
+  generationMaxVideoBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(2_147_483_648),
+  generationImageWaitMs: Schema.number().step(1).min(0).max(600_000).default(60_000),
+  generationPollMs: Schema.number().step(1).min(500).max(60_000).default(2_000),
+  generationImageModel: Schema.string().pattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u).default('muse-image'),
+  generationMaxItems: Schema.number().step(1).min(1).max(100).default(24),
+  generationConcurrency: Schema.number().step(1).min(1).max(8).default(3),
+  generationDirectory: Schema.string().pattern(/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/u).default('source/media/generated'),
+  assetCard: Schema.boolean().default(true),
+  assetCardFollowMs: Schema.number().step(1).min(60_000).max(86_400_000).default(1_800_000),
+  generationMaxDownloadBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(2_147_483_648),
+  generationDownloadTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
+  videoBatchMaxEpisodes: Schema.number().step(1).min(1).max(1_000).default(100),
+  videoBatchMaxShots: Schema.number().step(1).min(1).max(5_000).default(500),
+  videoBatchConcurrency: Schema.number().step(1).min(1).max(32).default(4),
+  videoBatchPollMs: Schema.number().step(1).min(1_000).max(600_000).default(15_000),
+  videoBatchOverrun: Schema.number().min(0).max(10).default(0.2),
+  mediaRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(60_000),
+  mediaFileTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
+  mediaVerifyTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
+  mediaMaxReplyBytes: Schema.number().step(1).min(1024).max(16_777_216).default(1_048_576),
+  mediaMaxFileBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(536_870_912),
+  mediaDirectory: Schema.string().pattern(/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/u).default('source/media/company'),
+  mediaNodePath: Schema.string().min(1).default('node'),
+  mediaFfmpegPath: Schema.string().min(1).default('ffmpeg'),
+  mediaFfprobePath: Schema.string().min(1).default('ffprobe'),
+  mediaCommandGraceMs: Schema.number().step(1).min(100).max(30_000).default(1_000),
+  mediaCommandMaxOutputBytes: Schema.number().step(1).min(1024).max(1_048_576).default(65_536),
+  mediaMaxPixels: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(67_108_864),
+  mediaMaxDurationSeconds: Schema.number().min(1).max(86_400).default(7_200),
+  douyinDownloadTool: Schema.boolean().default(false),
+  douyinStationPath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/data/api/muse-client/douyin'),
+  douyinRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(15_000),
+  douyinLinkTimeoutMs: Schema.number().step(1).min(1_000).max(60_000).default(10_000),
+  douyinMaxReplyBytes: Schema.number().step(1).min(1024).max(16_777_216).default(1_048_576),
+  douyinMaxWaitSeconds: Schema.number().step(1).min(0).max(600).default(60),
+  douyinPollIntervalMs: Schema.number().step(1).min(1_000).max(60_000).default(5_000),
+  douyinListLimit: Schema.number().step(1).min(1).max(500).default(300),
+  dataStation: Schema.boolean().default(false),
+  dataStationPath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/data/api/muse-client/data'),
+  dataRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(20_000),
+  dataMaxReplyBytes: Schema.number().step(1).min(1024).max(33_554_432).default(8_388_608),
+  dataSearchPageSize: Schema.number().step(1).min(1).max(50).default(10),
+  adminConsole: Schema.boolean().default(true),
+  adminConsolePath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/console/api'),
+  consolePagesPath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/console'),
+  adminRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(30_000),
+  consoleTools: Schema.boolean().default(false),
+  generationRecords: Schema.boolean().default(true),
+  connectors: Schema.boolean().default(false),
+  connectorRequestTimeoutMs: Schema.number().step(1).min(1_000).max(300_000).default(60_000),
+  connectorMaxReplyBytes: Schema.number().step(1).min(1024).max(67_108_864).default(16_777_216),
+  nexusSettledTtlMs: Schema.number().step(1).min(0).max(2_592_000_000).default(86_400_000),
+  nexusFetchDaysPerQuery: Schema.number().step(1).min(1).max(92).default(31),
+  connectorScriptDirectory: Schema.string().pattern(/^[^/\\.][^/\\]*(?:\/[^/\\.][^/\\]*)*$/u).default('剧本库/剧壳'),
+  connectorMaxScriptBytes: Schema.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(52_428_800),
+  connectorMaxScriptFiles: Schema.number().step(1).min(1).max(2000).default(300),
+  connectorDownloadTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(300_000),
+  connectorUploadPartConcurrency: Schema.number().step(1).min(1).max(8).default(3),
+  connectorUploadPutTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(600_000),
+  administrators: Schema.boolean().default(true),
+  maskSignInToken: Schema.boolean().default(true),
+  maskCredentialRefs: Schema.array(Schema.string().pattern(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/u)).default([]),
+  activityReportIntervalMs: Schema.number().step(1).min(1_000).max(3_600_000).default(30_000),
+  activityRequestTimeoutMs: Schema.number().step(1).min(100).max(30_000).default(5_000),
+  remoteAccess: Schema.boolean().default(false),
+  remoteDeviceName: Schema.string().pattern(/^(?=.*\S)[^\x00-\x1f\x7f]{1,80}$/u),
+  remoteChunkBytes: Schema.number().step(1).min(1024).max(32768).default(32768),
+  remoteAckTimeoutMs: Schema.number().step(1).min(1000).max(120_000).default(15_000),
+  remoteReconnectMaxIntervalMs: Schema.number().step(1).min(1000).max(300_000).default(60_000),
+  failureTrace: Schema.union([Schema.const(false), FailureTraceConfig]).default(false),
+})
+
+/**
+ * Mount the Host account service with account-authorized models, speech and feedback.
+ * @param ctx - Product Host context.
+ * @param config - Gateway origin and optional product-home storage directory.
+ * @returns Completion after the account service has activated.
+ */
+export async function apply(ctx: Context, config: Config): Promise<void> {
+  const baseUrl = museGatewayOrigin(config.baseUrl)
+  const accountHome = config.accountHome ?? dshHomePath('muse-account')
+  if (!isAbsolute(accountHome)) throw new Error('muse-account: accountHome must be absolute')
+  if (config.accountPinFile !== undefined && !isAbsolute(config.accountPinFile)) throw new Error('muse-account: accountPinFile must be absolute')
+  let secrets: (() => Promise<readonly string[]>) | undefined
+  if (config.maskSignInToken) {
+    secrets = mountMuseSecretRedaction(ctx, {
+      sessionFile: join(accountHome, 'session.json'),
+      keys: async () => {
+        const credentials = ctx.get('credentials')
+        const named = credentials === undefined
+          ? []
+          : await Promise.all(config.maskCredentialRefs.map(async ref => (await credentials.resolve(credentialRef(ref)))?.value))
+        return [...await feedbackSecrets(ctx), ...named.filter(value => value !== undefined)]
+      },
+    })
+  }
+  if (config.failureTrace !== false) {
+    await mountFailureTrace(ctx, config.failureTrace, { exitFolder: join(accountHome, EXIT_TRACE_FOLDER),
+      ...secrets === undefined ? {} : { secrets } })
+  }
+  // Cross-field and unknown-key errors otherwise surface only in the background catalog refresh.
+  if (config.modelRetryPolicy !== undefined) resolveRetryPolicy(config.modelRetryPolicy, 'muse-account: modelRetryPolicy')
+  // The gateway lists an account's connected computers here; only a Host that connects to that list links to it.
+  const computersPage = config.remoteAccess ? { computersUrl: new URL('/computers', baseUrl).href } : {}
+  const controller = new MuseAccountController({
+    baseUrl,
+    sessionFile: join(accountHome, 'session.json'),
+    gateway: createMuseAccountGateway(baseUrl, config.requestTimeoutMs),
+    ...(config.accountPinFile === undefined ? {} : { accountPinFile: config.accountPinFile }),
+    ...computersPage,
+  })
+  mountMuseActivity(ctx, { baseUrl, sessionFile: join(accountHome, 'session.json'),
+    reportIntervalMs: config.activityReportIntervalMs, requestTimeoutMs: config.activityRequestTimeoutMs })
+  if (config.webSearch) {
+    mountMuseWebSearch(ctx, { baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.searchRequestTimeoutMs })
+  }
+  if (config.mediaTools) {
+    if (ctx.get('fs') === undefined || ctx.get('subprocess') === undefined || ctx.get('sandboxPolicy') === undefined) {
+      throw Error('muse-account: mediaTools requires fs, subprocess and sandboxPolicy providers')
+    }
+    const mediaDependencies = ['fs', 'subprocess', 'sandboxPolicy', 'tools']
+    if (ctx.get('sandbox') !== undefined) mediaDependencies.push('sandbox')
+    await ctx.inject(mediaDependencies, (scope) => {
+      const media = new MuseMediaClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
+        requestTimeoutMs: config.mediaRequestTimeoutMs, fileTimeoutMs: config.mediaFileTimeoutMs,
+        maxReplyBytes: config.mediaMaxReplyBytes, maxFileBytes: config.mediaMaxFileBytes })
+      const importer = new MuseMediaImporter(scope, media, { directory: config.mediaDirectory, nodePath: config.mediaNodePath,
+        ffmpegPath: config.mediaFfmpegPath, ffprobePath: config.mediaFfprobePath, timeoutMs: config.mediaVerifyTimeoutMs,
+        graceMs: config.mediaCommandGraceMs, maxBytes: config.mediaMaxFileBytes, maxOutputBytes: config.mediaCommandMaxOutputBytes,
+        maxPixels: config.mediaMaxPixels, maxDurationSeconds: config.mediaMaxDurationSeconds })
+      scope.effect(() => async () => { await importer.dispose(); await media.dispose() }, 'muse-account: settle company media')
+      mountMuseMediaTools(scope, media, importer)
+    }).await()
+  }
+  let generation: MuseGenerationClient | undefined
+  let videoBatches: MuseVideoBatches | undefined
+  if (config.generationTools) {
+    // Saving results checks the Session's file policy, and putting sound back runs FFmpeg through the subprocess service.
+    if (ctx.get('subprocess') === undefined || ctx.get('sandboxPolicy') === undefined) {
+      throw Error('muse-account: generationTools requires subprocess and sandboxPolicy providers')
+    }
+    const client = new MuseGenerationClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
+      requestTimeoutMs: config.generationRequestTimeoutMs, uploadTimeoutMs: config.generationUploadTimeoutMs,
+      maxReplyBytes: config.generationMaxReplyBytes, maxImageBytes: config.generationMaxImageBytes,
+      maxVideoBytes: config.generationMaxVideoBytes })
+    generation = client
+    const uploads = new MuseGenerationUploads(client)
+    // Batches run in the background of this plugin scope; a batch still running when it unloads becomes interrupted.
+    const batches = config.videoGeneration ? new MuseVideoBatches({ client, folder: join(accountHome, 'generation', 'batches'),
+      maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots, concurrency: config.videoBatchConcurrency,
+      pollMs: config.videoBatchPollMs, overrun: config.videoBatchOverrun,
+      upload: async (cwd, path, signal) => await uploads.upload(cwd, path, 'image', signal),
+      notify: videoBatchNotifier(ctx),
+      detach: async (operation) => {
+        const agents = ctx.get('agents')
+        await (agents === undefined ? operation() : agents.withoutInitiator(operation))
+      },
+      warn: (message, error) => { ctx.logger.warn(message, error) } }) : undefined
+    if (batches !== undefined) {
+      await batches.load()
+      videoBatches = batches
+      ctx.effect(() => async () => { await batches.dispose() }, 'muse-account: interrupt video batches')
+      await tellInterruptedVideoBatches(ctx, batches)
+    }
+    const generationDependencies = ['subprocess', 'sandboxPolicy', 'tools']
+    if (ctx.get('sandbox') !== undefined) generationDependencies.push('sandbox')
+    try {
+      await ctx.inject(generationDependencies, (scope) => {
+        const generated = mountMuseGenerationTools(scope, client, uploads, { imageModel: config.generationImageModel,
+          imageWaitMs: config.generationImageWaitMs, pollMs: config.generationPollMs,
+          maxItems: config.generationMaxItems, concurrency: config.generationConcurrency,
+          directory: config.generationDirectory, maxDownloadBytes: config.generationMaxDownloadBytes,
+          downloadTimeoutMs: config.generationDownloadTimeoutMs, ffmpegPath: config.mediaFfmpegPath, ffprobePath: config.mediaFfprobePath,
+          commandTimeoutMs: config.mediaVerifyTimeoutMs, graceMs: config.mediaCommandGraceMs,
+          maxOutputBytes: config.mediaCommandMaxOutputBytes, videoGeneration: batches !== undefined })
+        if (batches !== undefined) {
+          mountMuseVideoTools(scope, batches, { maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots },
+            generated.save)
+        }
+        // The asset card serves its pictures and the person's choice of version through routes of the connection.
+        if (config.assetCard) {
+          scope.inject(['connection', 'sessionPersistence'], (cards) => {
+            // With the console tools, each card change is shown on the web console's asset card page too.
+            const web = config.consoleTools ? new MuseConsoleClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
+              consolePath: config.adminConsolePath, requestTimeoutMs: config.adminRequestTimeoutMs }) : undefined
+            if (web !== undefined) cards.effect(() => () => { web.dispose() }, 'muse-account: stop asset card posts')
+            mountMuseAssetCard(cards, generated.images, { pollMs: config.generationPollMs, followMs: config.assetCardFollowMs,
+              ...(web === undefined ? {} : { publish: async (card) => { await web.putAssetCard(card) } }) })
+          })
+        }
+      }).await()
+    } catch (error) {
+      // Another plugin can own a tool name such as image_generate; sign-in, models and speech must not depend on these tools.
+      ctx.logger.warn('Muse generation tools are unavailable in this Host; account sign-in and models are unaffected.', error)
+    }
+  }
+  if (config.douyinDownloadTool) {
+    const station = new MuseDouyinStationClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), path: config.douyinStationPath,
+      requestTimeoutMs: config.douyinRequestTimeoutMs, linkTimeoutMs: config.douyinLinkTimeoutMs,
+      maxReplyBytes: config.douyinMaxReplyBytes, listLimit: config.douyinListLimit })
+    ctx.effect(() => () => station.dispose(), 'muse-account: settle data-station Douyin requests')
+    mountMuseDouyinTools(ctx, station, { maxWaitSeconds: config.douyinMaxWaitSeconds, pollIntervalMs: config.douyinPollIntervalMs })
+  }
+  const asr = new MuseAsrClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.asrRequestTimeoutMs,
+    uploadIdleTimeoutMs: config.asrUploadIdleTimeoutMs, queryTimeoutMs: config.asrQueryTimeoutMs })
+  const models = new MuseModels(ctx, { baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.requestTimeoutMs,
+    excludedModelPrefixes: config.excludedModelPrefixes, excludedModels: config.excludedModels, textOnlyModels: config.textOnlyModels,
+    excludedProviderIds: config.excludedProviderIds, hiddenProviderIds: config.hiddenProviderIds,
+    visibleModels: config.visibleModels,
+    ...(config.modelRequestImageMaxBytes === undefined ? {} : { modelRequestImageMaxBytes: config.modelRequestImageMaxBytes }),
+    ...(config.modelRetryPolicy === undefined ? {} : { modelRetryPolicy: config.modelRetryPolicy }) })
+  let remote: MuseDesktopRemote | undefined
+  if (config.remoteAccess) {
+    const bridge = ctx.get('museDesktopBridge')
+    const connection = ctx.get('connection')
+    const webServer = ctx.get('webServer')
+    if (bridge === undefined || connection === undefined || webServer === undefined) {
+      throw Error('muse-account: remoteAccess requires museDesktopBridge, connection and webServer providers')
+    }
+    remote = new MuseDesktopRemote({
+      baseUrl, sessionFile: join(accountHome, 'session.json'), deviceFile: join(accountHome, 'desktop-device.json'), bridge,
+      chunkBytes: config.remoteChunkBytes, ackTimeoutMs: config.remoteAckTimeoutMs,
+      reconnectMaxIntervalMs: config.remoteReconnectMaxIntervalMs,
+      ...(config.remoteDeviceName === undefined ? {} : { deviceName: config.remoteDeviceName }),
+      admit: session => controller.admits(session),
+      localAuthorization: async () => {
+        const port = webServer.port
+        if (port === undefined) throw Error('muse-account: local Host is not listening')
+        // Connect where the Host listens: loopback on a desktop, a private network address on a cloud host.
+        if (webServer.protocol !== 'http:') throw Error('muse-account: remoteAccess requires a plain HTTP local Host')
+        const urlHost = bindUrlHost(webServer.host)
+        if (urlHost === undefined) throw Error('muse-account: the local Host address cannot be named in a URL')
+        const bootstrap = connection.authenticatedUrl(`http://${urlHost}:${port}`)
+        const response = await fetch(bootstrap, { redirect: 'manual', signal: AbortSignal.timeout(config.requestTimeoutMs) })
+        const cookie = response.headers.getSetCookie().map(header => header.split(';', 1)[0]).join('; ')
+        await response.body?.cancel()
+        if (response.status >= 400 || cookie.length === 0) throw Error('muse-account: local Host authorization failed')
+        return { host: normalizeBindAddress(webServer.host), port, cookie }
+      },
+      onState: (state) => {
+        if (state !== 'rejected') return
+        ctx.logger.warn('Muse desktop connection was rejected; verify your account and connected computer.')
+        ctx.emit('muse-account/desktop-refused')
+      },
+    })
+    const owned = remote
+    ctx.effect(() => () => owned.dispose(), 'muse-account: desktop connection')
+  }
+  ctx.effect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let closed = false
+    const refresh = async (): Promise<void> => {
+      try { await models.refresh() } catch (_error) { ctx.logger.warn('Muse model catalog is unavailable; open account settings to retry.') }
+      try { await remote?.refresh() } catch (_error) { ctx.logger.warn('Muse desktop connection is unavailable; open account settings to retry.') }
+      if (!closed) { timer = setTimeout(() => { void refresh() }, config.modelRefreshMs); timer.unref() }
+    }
+    void refresh()
+    return async () => { closed = true; clearTimeout(timer); await models.dispose() }
+  })
+  const feedback = new MuseFeedbackClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
+    requestTimeoutMs: config.requestTimeoutMs, excerptChars: config.feedbackExcerptChars,
+    readMessages: request => ctx.sessions.get(request.sessionId)?.deriveMessages(),
+    secrets: () => feedbackSecrets(ctx) })
+  if (config.feedbackTools) mountMuseFeedbackTools(ctx, feedback,
+    { timeoutMs: config.requestTimeoutMs, graceMs: config.mediaCommandGraceMs })
+  const voiceSlots = new MuseVoiceSlotsClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
+    requestTimeoutMs: config.requestTimeoutMs })
+  const browserLogin = new MuseBrowserLogin({ baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.requestTimeoutMs,
+    ...(config.accountPinFile === undefined ? {} : { accountPinFile: config.accountPinFile }), ...computersPage })
+  ctx.effect(() => () => browserLogin.dispose(), 'muse-account: browser login')
+  let data: MuseDataStationClient | undefined
+  if (config.dataStation) {
+    const station = new MuseDataStationClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), path: config.dataStationPath,
+      requestTimeoutMs: config.dataRequestTimeoutMs, maxReplyBytes: config.dataMaxReplyBytes })
+    ctx.effect(() => () => { station.dispose() }, 'muse-account: stop data-station reads')
+    mountMuseDataTools(ctx, station, { pageSize: config.dataSearchPageSize })
+    mountMuseNovelTool(ctx, station, NOVEL_WAIT)
+    data = station
+  }
+  let admin: MuseAdminConsoleClient | undefined
+  if (config.adminConsole) {
+    const company = new MuseAdminConsoleClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), path: config.adminConsolePath,
+      requestTimeoutMs: config.adminRequestTimeoutMs })
+    ctx.effect(() => () => { company.dispose() }, 'muse-account: stop company-console reads')
+    admin = company
+  }
+  if (config.consoleTools) {
+    const console_ = new MuseConsoleClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), consolePath: config.adminConsolePath,
+      requestTimeoutMs: config.adminRequestTimeoutMs })
+    ctx.effect(() => () => { console_.dispose() }, 'muse-account: stop console ability calls')
+    mountMuseConsoleTools(ctx, console_)
+    mountMuseScriptHandIn(ctx, console_)
+    mountMuseScriptFetch(ctx, console_)
+    mountMuseReleaseStore(ctx, console_)
+    mountMuseConsoleCard(ctx, { origin: baseUrl, pagesPath: config.consolePagesPath, sessionFile: join(accountHome, 'session.json'),
+      read: async (ability, args) => await console_.ability(ability, args) })
+  }
+  let generationRecords: MuseGenerationRecordsClient | undefined
+  if (config.generationRecords) {
+    const reads = new MuseGenerationRecordsClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
+      consolePath: config.adminConsolePath, requestTimeoutMs: config.adminRequestTimeoutMs })
+    ctx.effect(() => () => { reads.dispose() }, 'muse-account: stop generation reads')
+    generationRecords = reads
+  }
+  let connectors: MuseConnectorClient | undefined
+  if (config.connectors) {
+    const client = new MuseConnectorClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
+      requestTimeoutMs: config.connectorRequestTimeoutMs, maxReplyBytes: config.connectorMaxReplyBytes })
+    ctx.effect(() => () => { client.dispose() }, 'muse-account: stop connector reads')
+    const sessionFile = join(accountHome, 'session.json')
+    const spend = new MuseNexusSpend(client, { directory: join(accountHome, 'connectors', 'nexus'), settledTtlMs: config.nexusSettledTtlMs,
+      fetchDaysPerQuery: config.nexusFetchDaysPerQuery,
+      account: async () => { const session = await readMuseSession(sessionFile, baseUrl); return session === null ? null : `${baseUrl}\n${session.username}` } })
+    // A sign-in, sign-out or switch of account drops every cached day, so the next person starts empty.
+    ctx.on('muse-account/session-changed', () => { spend.clear().catch((error: unknown) => { ctx.logger.warn('Muse drama spend cache could not be cleared', error) }) })
+    mountMuseConnectorTools(ctx, spend, client, {
+      scriptDirectory: config.connectorScriptDirectory, maxScriptBytes: config.connectorMaxScriptBytes,
+      maxScriptFiles: config.connectorMaxScriptFiles, downloadTimeoutMs: config.connectorDownloadTimeoutMs })
+    mountMuseShellUploadTool(ctx, client,
+      { partConcurrency: config.connectorUploadPartConcurrency, putTimeoutMs: config.connectorUploadPutTimeoutMs })
+    connectors = client
+  }
+  let administrators: MuseAdministratorsClient | undefined
+  if (config.administrators) {
+    const roles = new MuseAdministratorsClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.adminRequestTimeoutMs })
+    ctx.effect(() => () => { roles.dispose() }, 'muse-account: stop administrator changes')
+    administrators = roles
+  }
+  const service = ctx.plugin(MuseAccountService, { controller, loginIdentity: () => controller.loginIdentity(),
+    browserLogin, asr, models, feedback, voiceSlots,
+    ...(remote === undefined ? {} : { remote }), ...(data === undefined ? {} : { data }), ...(admin === undefined ? {} : { admin }),
+    ...(administrators === undefined ? {} : { administrators }), ...(generationRecords === undefined ? {} : { generationRecords }),
+    ...(generation === undefined ? {} : { generation }), ...(videoBatches === undefined ? {} : { videoBatches }),
+    ...(connectors === undefined ? {} : { connectors }) })
+  await service.await()
+}

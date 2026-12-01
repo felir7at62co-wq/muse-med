@@ -1,0 +1,37 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "extends": ["./.oxlintrc.json"],
+  "options": {
+    "typeAware": false
+  },
+  "ignorePatterns": [
+    "**/lib/**",
+    "**/node_modules/**",
+    "**/.sessions/**",
+    ".claude/**",
+    "**/.doc-typecheck-*/**",
+    "**/.node-next-types-*/**",
+    "website/.generated/**",
+    "vendor/**",
+    "third_party/openchatcut-card/**",
+    "third_party/muse-android/**",
+    "apps/desktop-host/muse-cut-card/**",
+    "third_party/plugins/dsh-plugin-subscriptions/**",
+    "third_party/plugins/dsh-codex-subscription/**",
+    "third_party/plugins/deep-view/**",
+    "third_party/plugins/dsh-visualize/**",
+    "third_party/plugins/dsh-ffmpeg/**",
+    "third_party/plugins/dsh-bridge/**",
+    "third_party/plugins/dsh-feishu/**",
+    "third_party/plugins/dsh-im/**",
+    "third_party/plugins/ds-bot/**",
+    "third_party/plugins/dsh-skill-mcp-panel/**",
+    "third_party/plugins/dshmarket/**",
+    "third_party/plugins/muse-hongguo-search/**",
+    "native/**",
+    "**/*.js",
+    "**/*.mjs",
+    "**/*.config.ts",
+    "packages/client/tsdown.client.ts"
+  ]
+}

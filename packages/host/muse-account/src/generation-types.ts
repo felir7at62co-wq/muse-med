@@ -1,0 +1,423 @@
+/** Account-authorized generation requests, job receipts and result references relayed by the Muse gateway. */
+import type { Branded } from '@deepseek-ai/dsh-brand'
+import type { MuseVideoModelView, MuseVideoPriceView } from './types.ts'
+
+/** Gateway-owned generation job identity; it is never the supplier's task ID. */
+export type MuseGenerationJobId = Branded<'MuseGenerationJobId'>
+
+/** Stable submission key; the gateway answers the same key with identical content with the original receipt. */
+export type MuseGenerationRequestId = Branded<'MuseGenerationRequestId'>
+
+/** Opaque storage reference for an uploaded input or a generated output; it is never a URL. */
+export type MuseGenerationRef = Branded<'MuseGenerationRef'>
+
+/** Paid operations relayed by the gateway. */
+export type MuseGenerationKind = 'image' | 'video' | 'upscale' | 'erase'
+
+/** Job lifecycle; `uncertain` means the gateway could not confirm whether the supplier accepted the job. */
+export type MuseGenerationState = 'queued' | 'running' | 'done' | 'failed' | 'canceled' | 'uncertain'
+
+/** Media kind of one uploaded input or generated output. */
+export type MuseGenerationMediaType = 'image' | 'video'
+
+/** Money in fen as far as it is known; `fen` is null while the price is unknown, never 0 for unknown. */
+export interface MuseGenerationCost {
+  readonly fen: number | null
+  /** The same amount in yuan with two decimals, as text. */
+  readonly yuan?: string | null | undefined
+  readonly state: 'exact' | 'estimated' | 'unpriced'
+  /** How the price was worked out, for example the model and its token counts. */
+  readonly basis?: string | undefined
+}
+
+/** One generated file, identified only by its reference. */
+export interface MuseGenerationOutput {
+  readonly ref: MuseGenerationRef
+  readonly type: MuseGenerationMediaType
+  readonly w?: number | undefined
+  readonly h?: number | undefined
+  /** Duration in seconds for video. */
+  readonly sec?: number | undefined
+}
+
+/** Account-owned job as reported by the gateway. */
+export interface MuseGenerationJob {
+  readonly job_id: MuseGenerationJobId
+  readonly request_id?: MuseGenerationRequestId | undefined
+  readonly kind: MuseGenerationKind
+  readonly state: MuseGenerationState
+  /** Fraction from 0 to 1, present only when the supplier reports progress. */
+  readonly progress?: number | undefined
+  /** `hint` names the logical image model after a named image model's supplier failed; `alternatives` lists other video models. */
+  readonly error?: {
+    readonly kind: string
+    readonly text: string
+    readonly hint?: string | undefined
+    readonly alternatives?: readonly MuseGenerationAlternative[] | undefined
+  } | undefined
+  readonly outputs: readonly MuseGenerationOutput[]
+  /** Stored head of the prompt (one job) or its preview (list rows). */
+  readonly prompt?: string | undefined
+  readonly model?: string | null | undefined
+  readonly project?: string | null | undefined
+  readonly purpose?: MuseGenerationPurpose | null | undefined
+  readonly episode?: number | null | undefined
+  readonly cost?: MuseGenerationCost | undefined
+  /** Channels tried before the one that produced the result. */
+  /** `possible_double_charge` marks an attempt whose supplier may have charged although it gave no result. */
+  readonly attempts?: ReadonlyArray<{
+    readonly model: string
+    readonly error_kind: string
+    readonly possible_double_charge?: boolean | undefined
+  }> | undefined
+  readonly started_at?: string | null | undefined
+  readonly finished_at?: string | null | undefined
+}
+
+/** Submission acknowledgement; a receipt for a reused key is the original job. */
+export interface MuseGenerationReceipt {
+  readonly job_id: MuseGenerationJobId
+  readonly request_id: MuseGenerationRequestId
+  readonly state: MuseGenerationState
+}
+
+/** Price the gateway expects for one submission. */
+export interface MuseGenerationQuote {
+  readonly fen: number | null
+  readonly yuan?: string | null | undefined
+  readonly basis: string
+  /** The model the gateway will try first. */
+  readonly model?: string | undefined
+}
+
+/** Aspect ratios a generation request may name; suppliers may support a subset. */
+export type MuseGenerationRatio = '1:1' | '2:3' | '3:2' | '3:4' | '4:3' | '9:16' | '16:9' | '21:9'
+
+/** Normalized rectangle with each value in 0..1, measured from the top-left corner. */
+export interface MuseGenerationRegion {
+  readonly x: number
+  readonly y: number
+  readonly w: number
+  readonly h: number
+}
+
+/** Inputs shared by every submission. */
+/** What a generated result is for, recorded with the job so the console can tell asset images from shots and posters. */
+export type MuseGenerationPurpose = 'asset' | 'shot' | 'poster' | 'other'
+
+/** Inputs shared by every submission. Every field is part of the request a key is bound to. */
+interface MuseGenerationCommon {
+  /** Drama title recorded with the job; the gateway does not verify it. */
+  readonly project?: string
+  readonly model?: string
+  readonly purpose?: MuseGenerationPurpose
+  /** Episode number, 1–10000. */
+  readonly episode?: number
+}
+
+/** One image prompt; `count` asks for several images from the same prompt. */
+export interface MuseImageRequest extends MuseGenerationCommon {
+  readonly prompt: string
+  readonly refs?: readonly MuseGenerationRef[]
+  readonly ratio?: MuseGenerationRatio
+  readonly count?: number
+  /** Earlier output this request revises. */
+  readonly based_on?: MuseGenerationRef
+}
+
+/** One video clip. */
+export interface MuseVideoRequest extends MuseGenerationCommon {
+  readonly prompt: string
+  readonly refs?: readonly MuseGenerationRef[]
+  readonly first_frame?: MuseGenerationRef
+  readonly ratio?: MuseGenerationRatio
+  readonly duration_sec?: number
+  readonly resolution?: string
+  readonly audio?: boolean
+  readonly based_on?: MuseGenerationRef
+}
+
+/** Video upscale of one stored source. */
+export interface MuseUpscaleRequest extends MuseGenerationCommon {
+  readonly source: MuseGenerationRef
+  readonly resolution?: string
+}
+
+/** Burned-in subtitle removal from one stored source; omission of `region` asks the supplier to find the text. */
+export interface MuseEraseRequest extends MuseGenerationCommon {
+  readonly source: MuseGenerationRef
+  readonly region?: MuseGenerationRegion
+}
+
+/** Request body by operation. */
+export interface MuseGenerationRequests {
+  readonly image: MuseImageRequest
+  readonly video: MuseVideoRequest
+  readonly upscale: MuseUpscaleRequest
+  readonly erase: MuseEraseRequest
+}
+
+/** Filters for the caller's own job list; the gateway decides whether `who` may be read. */
+export interface MuseGenerationListQuery {
+  readonly state?: MuseGenerationState
+  readonly kind?: MuseGenerationKind
+  readonly from?: string
+  readonly to?: string
+  readonly cursor?: string
+  readonly q?: string
+  readonly who?: string
+  readonly project?: string
+  readonly limit?: number
+}
+
+/** One list page; a page may hold fewer rows than asked while `next` continues the search. */
+export interface MuseGenerationPage {
+  readonly items: readonly MuseGenerationJob[]
+  readonly next: string | null
+  /** The time range the gateway actually searched. */
+  readonly window?: { readonly from: string; readonly to: string } | undefined
+}
+
+/** How a model is priced; `yuan_per_unit` is null while the price is unknown. */
+export type MuseGenerationPrice = MuseVideoPriceView
+
+/** One exact model the person may name, with its options and its status from the latest real call. */
+export interface MuseGenerationModel extends MuseVideoModelView {
+  /** Present on a model the gateway lists but never runs, with the reason it gives. */
+  readonly unavailable?: { readonly reason: string } | undefined
+}
+
+/** Exact models of one kind; images also have a logical model that walks its channel chain. */
+export interface MuseGenerationModelFamily {
+  readonly logical?: {
+    readonly id: string
+    readonly chain: readonly string[]
+    /** The channel that last succeeded; the chain starts there. */
+    readonly current?: string | null | undefined
+    readonly cooldown_min?: number | undefined
+  } | undefined
+  readonly models: readonly MuseGenerationModel[]
+}
+
+/** Another model usable now, offered after the named video model's supplier failed. */
+export interface MuseGenerationAlternative {
+  readonly id: string
+  readonly price?: MuseGenerationPrice | undefined
+  readonly status?: 'available' | 'failing' | 'unknown' | undefined
+}
+
+/** One batch entry for a video price estimate. */
+export interface MuseVideoEstimateItem {
+  readonly model: string
+  readonly resolution?: string
+  readonly ratio?: MuseGenerationRatio
+  readonly duration_sec: number
+  readonly shots: number
+}
+
+/** Total and per-item video price; null where a price cannot be worked out. */
+export interface MuseVideoEstimate {
+  readonly fen: number | null
+  readonly yuan?: string | null | undefined
+  readonly basis: string
+  readonly items: ReadonlyArray<{ readonly fen: number | null; readonly yuan?: string | null | undefined; readonly basis: string }>
+}
+
+/**
+ * A Bot's saved video defaults. `seconds: 'script'` takes each shot's own length from its shot script; a number gives
+ * every shot without its own length that many seconds.
+ */
+export interface MuseVideoSettings {
+  readonly model: string
+  readonly resolution?: string | undefined
+  readonly ratio?: MuseGenerationRatio | undefined
+  readonly seconds: 'script' | number
+  readonly audio?: boolean | undefined
+  /** ISO 8601 time of the last save. */
+  readonly saved_at: string
+}
+
+/** Host-owned identity of one video batch: `vb` and 10 lowercase hexadecimal digits. */
+export type MuseVideoBatchId = Branded<'MuseVideoBatchId'>
+
+/** Batch lifecycle; `awaiting` is a quoted plan nobody confirmed yet, `interrupted` a running batch the Host stopped. */
+export type MuseVideoBatchState = 'awaiting' | 'running' | 'stopped' | 'done' | 'interrupted'
+
+/** One shot's progress; `queued` is not submitted yet and `uncertain` may have been accepted. */
+export type MuseVideoShotState = 'queued' | 'running' | 'done' | 'failed' | 'uncertain'
+
+/** Why a batch stopped submitting. */
+export type MuseVideoBatchStopReason = 'failed' | 'uncertain' | 'over-estimate' | 'stopped-by-person' | 'interrupted'
+
+/** Parameters every shot of a batch is submitted with; null leaves the choice to the model. */
+export interface MuseVideoBatchParams {
+  readonly model: string
+  readonly resolution: string | null
+  readonly ratio: MuseGenerationRatio | null
+  readonly audio: boolean | null
+}
+
+/** Why and where a batch stopped, with the gateway's own sentence and the models it offers instead. */
+export interface MuseVideoBatchStop {
+  readonly reason: MuseVideoBatchStopReason
+  readonly episode?: string | undefined
+  readonly shot?: string | undefined
+  readonly job_id?: MuseGenerationJobId | undefined
+  readonly text?: string | undefined
+  readonly hint?: string | undefined
+  readonly alternatives?: readonly MuseGenerationAlternative[] | undefined
+  /** For a failed shot, what it cost in fen as the gateway reported it: 0 when nothing was charged, null when unknown. */
+  readonly cost_fen?: number | null | undefined
+}
+
+/** Shot counts by progress, with the seconds they add up to. */
+export interface MuseVideoBatchCounts {
+  readonly shots: number
+  readonly seconds: number
+  readonly done: number
+  readonly running: number
+  readonly queued: number
+  readonly failed: number
+  readonly uncertain: number
+}
+
+/** One episode of a batch; `estimate_fen` is null while any of its shots cannot be priced. */
+export interface MuseVideoBatchEpisode extends MuseVideoBatchCounts {
+  readonly episode: string
+  readonly estimate_fen: number | null
+  readonly spent_fen: number
+}
+
+/** One shot of an episode, identified by its label and its place in the batch. */
+export interface MuseVideoBatchShot {
+  readonly shot: string
+  readonly seq: number
+  readonly state: MuseVideoShotState
+  readonly job_id?: MuseGenerationJobId | undefined
+  readonly seconds: number
+  readonly outputs?: ReadonlyArray<{ readonly ref: MuseGenerationRef; readonly sec?: number | undefined }> | undefined
+  /** Actual cost when the gateway reported one. */
+  readonly cost_fen?: number | undefined
+  /** Known cost of this shot's earlier failed attempts, present when it is above 0. */
+  readonly earlier_fen?: number | undefined
+  /** Set on every uncertain shot: the gateway may have accepted and charged it although its result is not known. */
+  readonly possibly_charged?: true | undefined
+}
+
+/** A batch's estimate and the spending line it stops at. */
+export interface MuseVideoBatchEstimate {
+  readonly fen: number | null
+  readonly yuan: string | null
+  readonly state: 'estimated' | 'unpriced'
+  /** Spending, counting the estimate of shots in flight, past which the batch stops; null without an estimate. */
+  readonly stop_at_fen?: number | null | undefined
+  /** `off-unpriced` when the batch has no estimate, so spending never stops it. */
+  readonly guard?: 'on' | 'off-unpriced' | undefined
+}
+
+/**
+ * Read model of one batch for tools and cards: identifiers and references only, never a link.
+ * `spent.state` is `final` once nothing is in flight and every done shot is exactly priced.
+ * `totals.possibly_charged` counts the uncertain shots, each of which may already have been charged.
+ */
+export interface MuseVideoBatchView {
+  readonly batch_id: MuseVideoBatchId
+  readonly state: MuseVideoBatchState
+  readonly project: string | null
+  readonly params: MuseVideoBatchParams
+  readonly episodes: readonly MuseVideoBatchEpisode[]
+  readonly totals: MuseVideoBatchCounts & { readonly episodes: number; readonly possibly_charged: number }
+  readonly estimate: MuseVideoBatchEstimate
+  readonly spent: { readonly fen: number; readonly yuan: string; readonly state: 'final' | 'running' | 'partly-unpriced' }
+  readonly stop?: MuseVideoBatchStop | undefined
+  readonly started_at: string
+  readonly finished_at: string | null
+  /** Present only when one episode was asked for. */
+  readonly shots?: readonly MuseVideoBatchShot[] | undefined
+}
+
+/** Scalar changes for starting or recomputing an awaiting batch; episode labels bound a range in plan order. */
+export interface MuseVideoBatchEdits {
+  readonly model?: string | undefined
+  readonly resolution?: string | undefined
+  readonly ratio?: MuseGenerationRatio | undefined
+  readonly audio?: boolean | undefined
+  readonly from_episode?: string | undefined
+  readonly to_episode?: string | undefined
+}
+
+/** The signed-in person's generation quota this month, as the gateway's stop list last reported it. */
+export interface MuseGenerationQuota {
+  readonly month: string | null
+  /** Null when no quota is set for this person or no stop list is loaded. */
+  readonly limit_fen: number | null
+  readonly used_fen: number | null
+  readonly left_fen: number | null
+  /** Calls without a price this month; `used_fen` does not count them. */
+  readonly unpriced: number | null
+  /**
+   * Whether the console enforces quotas now; false means no quota information to show and nothing is stopped for it, and
+   * null means the gateway does not say.
+   */
+  readonly enforced: boolean | null
+  readonly blocked: boolean
+  readonly reason?: string | undefined
+  readonly as_of: string | null
+  /** The stop list is older than the gateway accepts; nobody is stopped meanwhile. */
+  readonly stale: boolean
+}
+
+/** Models each operation offers. */
+export interface MuseGenerationModels {
+  readonly image: MuseGenerationModelFamily
+  readonly video: MuseGenerationModelFamily
+  /** Null while the gateway has no upscale supplier configured. */
+  readonly upscale: { readonly resolutions?: readonly string[] | undefined; readonly price?: MuseGenerationPrice | undefined } | null
+  /** Null while the gateway has no subtitle-erase supplier configured. */
+  readonly erase: { readonly price?: MuseGenerationPrice | undefined } | null
+}
+
+/** Bounded failures without response bodies, signed links or credentials. */
+export type MuseGenerationFailure =
+  | 'sign-in-required' | 'quota-exhausted' | 'upstream-unavailable' | 'request-conflict' | 'rate-limited' | 'invalid-input'
+  | 'forbidden' | 'not-found' | 'not-ready' | 'gone' | 'uncertain' | 'server-not-configured' | 'invalid-response'
+  | 'unavailable' | 'upload-failed' | 'file-too-large'
+
+/** Origin-bound private session and explicit transport limits supplied by the product. */
+export interface MuseGenerationOptions {
+  readonly baseUrl: string
+  readonly sessionFile: string
+  /** Deadline for one JSON request and its complete reply. */
+  readonly requestTimeoutMs: number
+  /** Deadline for one direct storage upload. */
+  readonly uploadTimeoutMs: number
+  /** Maximum complete JSON reply accepted from the gateway. */
+  readonly maxReplyBytes: number
+  /** Largest image the gateway accepts for upload. */
+  readonly maxImageBytes: number
+  /** Largest video the gateway accepts for upload. */
+  readonly maxVideoBytes: number
+  readonly fetcher?: typeof fetch
+}
+
+/** Short-lived signed link for one stored file; Host-internal, never returned to a model. */
+export interface MuseGenerationMediaLink {
+  readonly ref: MuseGenerationRef
+  readonly url: string
+  readonly expires_at: number
+  readonly kind: MuseGenerationMediaType
+  readonly mime?: string
+  readonly bytes?: number
+  readonly width?: number
+  readonly height?: number
+  readonly duration_sec?: number
+  /** False when a reduced picture was asked but storage returned the full file. */
+  readonly thumb?: boolean
+}
+
+/** An output the gateway gives no link for: its code, and its sentence for the reader where it gave one. */
+export interface MuseGenerationMediaRefusal {
+  readonly ref: MuseGenerationRef
+  readonly code: string
+  readonly reason?: string
+}

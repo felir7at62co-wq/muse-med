@@ -1,0 +1,196 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/jubian/tool-jubian/README.md
+/:
+  en: 072e74263f793e0f
+  zh: 236322477f8170b2
+/deepseek-ai-dsh-tool-jubian:
+  en: 752e2110703730fa
+  zh: 13d0090f049cd4e0
+/deepseek-ai-dsh-tool-jubian/summary:
+  en: b9912a4e73e37122
+  zh: 2988547382ee303c
+/deepseek-ai-dsh-tool-jubian/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 09388d293f9be9cb
+/deepseek-ai-dsh-tool-jubian/use-this-package:
+  en: bbff250eba0f1b89
+  zh: 0a618f05cc88ee2b
+/deepseek-ai-dsh-tool-jubian/use-this-package/upload-a-screenplay-and-create-a-project:
+  en: 7574f7623678380f
+  zh: 8b4c309e9bc44cf9
+/deepseek-ai-dsh-tool-jubian/use-this-package/share-an-existing-project:
+  en: c64b54adca702d57
+  zh: 7461a972262a5692
+/deepseek-ai-dsh-tool-jubian/use-this-package/when-to-choose-it:
+  en: 3e727cc488c745d7
+  zh: f206150acd568066
+/deepseek-ai-dsh-tool-jubian/use-this-package/extract-or-reuse-existing-video:
+  en: 05d2096cc4024533
+  zh: 92261e3ac811e461
+/deepseek-ai-dsh-tool-jubian/use-this-package/conversation-video-selection:
+  en: 238f5f32810209f4
+  zh: 7dbb166f853ccf58
+/deepseek-ai-dsh-tool-jubian/use-this-package/minimal-configuration:
+  en: 1e70811b8bebefc2
+  zh: b3ac47d9571989d2
+/deepseek-ai-dsh-tool-jubian/use-this-package/credential:
+  en: 94922876847fd5e4
+  zh: be4c63fa7e88b47a
+/deepseek-ai-dsh-tool-jubian/use-this-package/the-token-settings-page:
+  en: d5f382e6442c459d
+  zh: 3d1bc3ed43a1c390
+/deepseek-ai-dsh-tool-jubian/use-this-package/the-image-route-remote-namespace:
+  en: 49f1e6ef203989a3
+  zh: d0ddbdec1df58443
+/deepseek-ai-dsh-tool-jubian/use-this-package/the-tools:
+  en: 983fb6b81033844d
+  zh: 27ed79c156719d55
+/deepseek-ai-dsh-tool-jubian/use-this-package/account-pool-claims:
+  en: 68c5994090adba15
+  zh: fe026f16ce38818a
+/deepseek-ai-dsh-tool-jubian/use-this-package/background-operation-watching:
+  en: 78cf48e08e58adca
+  zh: c5306bf7d02c1be4
+/deepseek-ai-dsh-tool-jubian/use-this-package/the-naming-convention:
+  en: 125e1a08a1111b0a
+  zh: d4c9994038a450a7
+/deepseek-ai-dsh-tool-jubian/use-this-package/organizing-the-asset-library:
+  en: 0142059a94a84e4a
+  zh: 2a128bb535442382
+/deepseek-ai-dsh-tool-jubian/use-this-package/the-organization-index:
+  en: 73ab25fa2c4aca85
+  zh: 0880269dc38bfb90
+/deepseek-ai-dsh-tool-jubian/use-this-package/scoped-model-settings:
+  en: 920f1843f5d61420
+  zh: 31086c4a275ff7c0
+/deepseek-ai-dsh-tool-jubian/use-this-package/the-storyboard-native-video-channel:
+  en: 812764c1582a9c8b
+  zh: a0698d8fb5be2b97
+/deepseek-ai-dsh-tool-jubian/use-this-package/the-paid-image-route:
+  en: cb5c977cbbc65111
+  zh: afd0220788d13d23
+/deepseek-ai-dsh-tool-jubian/use-this-package/project-private-references-from-the-user-s-own-uploads:
+  en: 91ec6a3106f39dd7
+  zh: 538923e3dc671ab7
+/deepseek-ai-dsh-tool-jubian/use-this-package/isolated-qa-managed-character-references:
+  en: e83c96e27f2c8c5a
+  zh: a942b86cceb0340f
+/deepseek-ai-dsh-tool-jubian/use-this-package/the-asset-sync-service-for-the-asset-card:
+  en: f69080d0a69be2af
+  zh: 41a4ffe089e253f7
+/deepseek-ai-dsh-tool-jubian/use-this-package/the-generation-status-service-for-the-cut-card:
+  en: ffe6452ea5a593f4
+  zh: ca1deb2bce34c67b
+/deepseek-ai-dsh-tool-jubian/use-this-package/writing-safely-idempotency-and-the-ledger:
+  en: 1c1d2835c2a57f5f
+  zh: 93a34631118751b7
+/deepseek-ai-dsh-tool-jubian/use-this-package/errors:
+  en: c0038fc4c33e72e8
+  zh: 561ab97bdbada1c4
+/deepseek-ai-dsh-tool-jubian/use-this-package/submitting-an-asynchronous-stage:
+  en: 53d4f694936a692b
+  zh: 256af4ac3cbe8934
+/deepseek-ai-dsh-tool-jubian/use-this-package/original-key-video-recovery:
+  en: aa5f1d70e72e5801
+  zh: b1fdfb02ea72d408
+/deepseek-ai-dsh-tool-jubian/use-this-package/approved-episode-export:
+  en: e2bf9752c8fb7c80
+  zh: 3f473e2637564554
+/deepseek-ai-dsh-tool-jubian/use-this-package/episode-execution-library:
+  en: aa67cfd6bed7ec68
+  zh: 09b7d178a42c2da6
+/deepseek-ai-dsh-tool-jubian/understand-the-implementation:
+  en: 41ae6086baaae02a
+  zh: 620346fc81d49f2a
+/deepseek-ai-dsh-tool-jubian/understand-the-implementation/design-philosophy:
+  en: 5a7e4097a1f2914e
+  zh: 608766ed812a23e1
+/deepseek-ai-dsh-tool-jubian/understand-the-implementation/source-map:
+  en: 052ffbe1352cacb5
+  zh: 72fa1f019d3543ba
+/deepseek-ai-dsh-tool-jubian/understand-the-implementation/write-path:
+  en: 8b1abfab4fd2ab43
+  zh: aa6192bac93c483c
+/deepseek-ai-dsh-tool-jubian/understand-the-implementation/read-path:
+  en: 95db0b6eeaac5855
+  zh: 1ed44bd3534258e2
+/deepseek-ai-dsh-tool-jubian/further-exploration:
+  en: afb17577de1d2f20
+  zh: 591422117435c1f7
+/deepseek-ai-dsh-tool-jubian/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-tool-jubian/model-experience/tool-schemas:
+  en: 3039bc5e7a796b21
+  zh: 6b7a9eaf69c9ea53
+/deepseek-ai-dsh-tool-jubian/model-experience/tool-schemas/what-the-model-sees:
+  en: df55723f4f24ba09
+  zh: 677631e4c0e88cb4
+/deepseek-ai-dsh-tool-jubian/model-experience/tool-schemas/token-effect:
+  en: 53f93298e492adec
+  zh: 731a14162038662d
+/deepseek-ai-dsh-tool-jubian/model-experience/tool-schemas/kv-cache-effect:
+  en: 7f37c107420608bd
+  zh: 37f8453f9f3d37ac
+/deepseek-ai-dsh-tool-jubian/model-experience/idempotency-contract-in-the-descriptions:
+  en: 229c20287d043ecc
+  zh: 9ee966cba6cfe083
+/deepseek-ai-dsh-tool-jubian/model-experience/idempotency-contract-in-the-descriptions/what-the-model-sees:
+  en: caaeed824f19aabf
+  zh: f776081904b0698d
+/deepseek-ai-dsh-tool-jubian/model-experience/idempotency-contract-in-the-descriptions/token-effect:
+  en: 197b637f5d250a92
+  zh: 62685aad8634b1dd
+/deepseek-ai-dsh-tool-jubian/model-experience/idempotency-contract-in-the-descriptions/kv-cache-effect:
+  en: ca25e1f0662c6dde
+  zh: c761930a38761bb5
+/deepseek-ai-dsh-tool-jubian/model-experience/cost-and-side-effect-warnings-in-the-descriptions:
+  en: 1f599bf22ff37488
+  zh: ca204f52727dee3a
+/deepseek-ai-dsh-tool-jubian/model-experience/cost-and-side-effect-warnings-in-the-descriptions/what-the-model-sees:
+  en: ba90a3dee8955382
+  zh: f255a54e9b9667ae
+/deepseek-ai-dsh-tool-jubian/model-experience/cost-and-side-effect-warnings-in-the-descriptions/token-effect:
+  en: a113deabfa0a6cdf
+  zh: a5c6c3f348f0ab0d
+/deepseek-ai-dsh-tool-jubian/model-experience/cost-and-side-effect-warnings-in-the-descriptions/kv-cache-effect:
+  en: ec082afee1b69ec0
+  zh: 13a327a4b7f4ab3a
+/deepseek-ai-dsh-tool-jubian/model-experience/tool-results:
+  en: beaabb79f229692a
+  zh: 8573891441963be4
+/deepseek-ai-dsh-tool-jubian/model-experience/tool-results/what-the-model-sees:
+  en: 968b80d047303f39
+  zh: ef80bc76445e56fe
+/deepseek-ai-dsh-tool-jubian/model-experience/tool-results/token-effect:
+  en: bda68a7c9f665e40
+  zh: c9568abb42576229
+/deepseek-ai-dsh-tool-jubian/model-experience/tool-results/kv-cache-effect:
+  en: 9e7698e0c09e15db
+  zh: e44c135924eb2d0b
+/deepseek-ai-dsh-tool-jubian/model-experience/failures:
+  en: 9399595c521b8895
+  zh: 903da9e5b06f051b
+/deepseek-ai-dsh-tool-jubian/model-experience/failures/what-the-model-sees:
+  en: 94b48390053f911b
+  zh: 0b5066763c05f4f0
+/deepseek-ai-dsh-tool-jubian/model-experience/failures/token-effect:
+  en: c59fa0b454727695
+  zh: b8bc91e4998cb53c
+/deepseek-ai-dsh-tool-jubian/model-experience/failures/kv-cache-effect:
+  en: 4c29fa07e83d79f5
+  zh: 537e382d22728304
+/deepseek-ai-dsh-tool-jubian/known-limitations-and-deferred-work:
+  en: 046cb3fda44993c4
+  zh: bbf6541f737f3c72
+/deepseek-ai-dsh-tool-jubian/known-limitations-and-deferred-work/dev-note:
+  en: 64ee46559b704be8
+  zh: 29e47b77c4e476e1
+/deepseek-ai-dsh-tool-jubian/known-limitations-and-deferred-work/dev-note/future-a-pre-flight-cost-estimate-for-paid-writes:
+  en: a6714448a8fc840c
+  zh: 04c9356833f60b36
+/deepseek-ai-dsh-tool-jubian/known-limitations-and-deferred-work/dev-note/future-a-reconciliation-read-over-the-ledger:
+  en: 56dc349795d8f454
+  zh: fbce93269f395c6e

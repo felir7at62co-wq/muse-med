@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-09-23-muse-med-independent-desktop.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-09-23-muse-med-independent-desktop.md
+/agent-note-isolate-the-muse-med-desktop-product-and-its-production-preset:
+  en: b06af2f43c73cfc7
+  zh: 922f82407157d54a
+/agent-note-isolate-the-muse-med-desktop-product-and-its-production-preset/problem:
+  en: 29ec98fceea7738f
+  zh: 4536511a8febc3a6
+/agent-note-isolate-the-muse-med-desktop-product-and-its-production-preset/decision:
+  en: 62db36de87a7b1d7
+  zh: 39d4c0fb6bf81e08
+/agent-note-isolate-the-muse-med-desktop-product-and-its-production-preset/alternatives-considered:
+  en: 9ce2c359fbef0073
+  zh: ebae0efdd5832a07
+/agent-note-isolate-the-muse-med-desktop-product-and-its-production-preset/consequences:
+  en: 9c9ab26facfc8b8e
+  zh: 6cc2d64d699b0796

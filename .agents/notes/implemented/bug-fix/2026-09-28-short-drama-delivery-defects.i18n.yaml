@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-09-28-short-drama-delivery-defects.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-09-28-short-drama-delivery-defects.md
+/agent-note-the-2026-09-28-delivery-review-s-four-short-drama-defects:
+  en: 86a4dbfbac412d7b
+  zh: 86a8a5ec71769347
+/agent-note-the-2026-09-28-delivery-review-s-four-short-drama-defects/problem:
+  en: 01e0d7fb9dba59f3
+  zh: 99308333bf362b8c
+/agent-note-the-2026-09-28-delivery-review-s-four-short-drama-defects/decision:
+  en: fc4b674fa8243266
+  zh: 0db0aaf30537bb0b
+/agent-note-the-2026-09-28-delivery-review-s-four-short-drama-defects/alternatives-considered:
+  en: 3c1a24a8b581173e
+  zh: f258540a0e290110
+/agent-note-the-2026-09-28-delivery-review-s-four-short-drama-defects/consequences:
+  en: 9ffc1bac2f7ad1fb
+  zh: 8b59075f0df4899a
+/agent-note-the-2026-09-28-delivery-review-s-four-short-drama-defects/verification:
+  en: 9d311639e1053293
+  zh: 12f4406e2673219c

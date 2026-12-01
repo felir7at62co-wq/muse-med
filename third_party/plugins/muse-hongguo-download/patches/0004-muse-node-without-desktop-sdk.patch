@@ -1,0 +1,90 @@
+--- a/src/native/app-source.js
++++ b/src/native/app-source.js
+@@ -13 +12,0 @@
+-const sdkPlayback = require('./sdk-playback');
+@@ -819 +818,3 @@
+-    const sdkResult = await sdkPlayback.resolveSdkPlayback(vid, {
++    const resolve = globalThis.__museHongguoSdkPlayback;
++    if (typeof resolve !== 'function') return null;
++    const sdkResult = await resolve(vid, {
+@@ -821,3 +822 @@
+-        priority: options.sdkPriority === true,
+-        batchVids: options.sdkBatchVids,
+-        fresh: options.sdkFresh === true,
++        sdkPriority: options.sdkPriority === true, sdkBatchVids: options.sdkBatchVids, sdkFresh: options.sdkFresh === true,
+@@ -825 +823,0 @@
+-    throwIfAborted(options.signal);
+--- a/src/native/hongguo.js
++++ b/src/native/hongguo.js
+@@ -997,0 +998,6 @@
++  if (code.startsWith('SDK_')) {
++    const sdkMessages = { SDK_TIMEOUT: '本机 SDK 取源超时，可重试', SDK_HELPER_FAILED: '本机 SDK 取源进程失败，可重试',
++      SDK_SPAWN_FAILED: '本机 SDK 执行文件无法启动', SDK_INVALID_RESPONSE: '本机 SDK 返回数据无法解析',
++      SDK_UNAVAILABLE: '本机没有可用的 SDK 取源组件' };
++    return { source, code, message: Object.hasOwn(sdkMessages, code) ? sdkMessages[code] : '本机 SDK 取源失败' };
++  }
+@@ -1060,3 +1066,3 @@
+-  // Per-provider timeout budgets prevent stalled early providers from exhausting the 30s outer deadline.
+-  // SDK retains 20s to accommodate Windows PyInstaller/Unicorn cold-start on first episode.
+-  const providerBudgets = { openhongguo: 9000, sdk: 20000, app: 12000, web: 8000 };
++  // Per-provider timeout budgets prevent stalled early providers from exhausting the outer deadline.
++  // SDK keeps 60s: the local helper needs 11-15s per episode, and Muse may publish its own budget.
++  const providerBudgets = { openhongguo: 9000, sdk: globalThis.__museHongguoProviderBudgets?.sdk || 60000, app: 12000, web: 8000 };
+@@ -1080 +1086 @@
+-          return result;
++          if (result?.url) return result;
+@@ -1104,0 +1111,3 @@
++          if (error.code === 'DEVICE_REJECTED' && !attemptSignal.aborted) {
++            throw unavailableSources([{ source: 'openhongguo', code: 'DEVICE_REJECTED', message: '设备被拒绝' }], quality);
++          }
+--- a/src/native/openhongguo-source.js
++++ b/src/native/openhongguo-source.js
+@@ -7 +7 @@
+-const { throwIfAborted, withAbort } = require('./request-signal');
++const { abortError, throwIfAborted } = require('./request-signal');
+@@ -12,0 +13,14 @@
++let activeSignal;
++let pendingLookup = Promise.resolve();
++
++async function withAbort(promise, signal) {
++    try {
++        const result = await promise;
++        throwIfAborted(signal);
++        return result;
++    } catch (error) {
++        throwIfAborted(signal);
++        throw error;
++    }
++}
++
+@@ -34 +48 @@
+-  loadSdk = () => import('openhongguo'),
++  loadSdk = () => import('./openhongguo/index.js'),
+@@ -43,2 +57,2 @@
+-        .then(({ createClient, fileProfileStore }) => createClient({
+-          profile: fileProfileStore(getProfilePath()),
++        .then(({ createClient, memoryProfileStore }) => createClient({
++          profile: memoryProfileStore(),
+@@ -205 +219 @@
+-  async function resolve(vid, options = {}) {
++  async function resolveOne(vid, options = {}) {
+@@ -243,0 +258,19 @@
++  function resolve(vid, options = {}) {
++    let started = false;
++    let rejectWaiting;
++    const cancelled = new Promise((resolve, reject) => { rejectWaiting = reject; });
++    const cancelWaiting = () => { if (!started) rejectWaiting(abortError(options.signal)); };
++    options.signal?.addEventListener('abort', cancelWaiting, { once: true });
++    const task = pendingLookup.then(async () => {
++      started = true;
++      options.signal?.removeEventListener('abort', cancelWaiting);
++      throwIfAborted(options.signal);
++      activeSignal = options.signal;
++      try { return await resolveOne(vid, { ...options, signal: activeSignal }); }
++      finally { activeSignal = undefined; }
++    });
++    pendingLookup = task.catch(() => {});
++    if (options.signal?.aborted) cancelWaiting();
++    return Promise.race([task, cancelled]);
++  }
++

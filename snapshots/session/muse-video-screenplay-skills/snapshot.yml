@@ -1,0 +1,11 @@
+version: 1
+# Retired guide bodies are pinned in legacy-skills/SOURCES.json and enabled only inside this fixture workspace.
+scenario: muse-video-screenplay-skills
+profile: headless
+composition: muse-editing-skill
+recording: authored
+header:
+  class: muse-editing-skill
+workspace:
+  setup: muse-editing-skill
+writerOutput: true

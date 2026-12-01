@@ -1,0 +1,54 @@
+{
+  "darwin:en-US": {
+    "menu": [
+      {"label": "About Muse", "role": "about"},
+      {"type": "separator"}
+    ],
+    "options": {
+      "applicationName": "Muse",
+      "applicationVersion": "1.0.0",
+      "version": "abcdef0",
+      "copyright": "",
+      "iconPath": "<app icon>"
+    }
+  },
+  "darwin:zh-CN": {
+    "menu": [
+      {"label": "关于 Muse", "role": "about"},
+      {"type": "separator"}
+    ],
+    "options": {
+      "applicationName": "Muse",
+      "applicationVersion": "1.0.0-beta.1",
+      "version": "abcdef0",
+      "copyright": "",
+      "iconPath": "<app icon>"
+    }
+  },
+  "win32:zh-CN": {
+    "menu": [
+      {"label": "关于 Muse"},
+      {"type": "separator"}
+    ],
+    "options": {
+      "applicationName": "Muse",
+      "applicationVersion": "1.0.0",
+      "version": "abcdef0",
+      "copyright": "",
+      "iconPath": "<app icon>"
+    }
+  },
+  "win32:en-US": {
+    "menu": [
+      {"label": "About Muse"},
+      {"type": "separator"}
+    ],
+    "options": {
+      "applicationName": "Muse",
+      "applicationVersion": "1.0.0-beta.1",
+      "version": "abcdef0",
+      "copyright": "",
+      "iconPath": "<app icon>"
+    }
+  }
+}

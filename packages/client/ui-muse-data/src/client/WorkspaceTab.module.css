@@ -1,0 +1,23 @@
+.workspaceTab {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  overflow: auto;
+  color: var(--dsw-alias-label-primary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+}
+.workspaceFolder { display: flex; align-items: center; gap: 10px; max-width: 100%; }
+.workspaceIcon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-markdown-tag);
+}
+.workspaceDetails { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.workspaceDetails strong { font-weight: 500; }
+.workspacePath { color: var(--dsw-alias-label-secondary); user-select: text; }

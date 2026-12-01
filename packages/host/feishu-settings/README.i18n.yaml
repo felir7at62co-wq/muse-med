@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/host/feishu-settings/README.md
+/:
+  en: 87cd955b46d15bda
+  zh: 4bb26d75356e4815
+/deepseek-ai-dsh-feishu-settings:
+  en: 21d82010b67eceb4
+  zh: f75679c00e671933
+/deepseek-ai-dsh-feishu-settings/summary:
+  en: 6d790b26fc494e51
+  zh: 21cd60c9e3b36ba0
+/deepseek-ai-dsh-feishu-settings/table-of-contents:
+  en: f8b6c34bbcbdf7a6
+  zh: c5cad1415ab68e5a
+/deepseek-ai-dsh-feishu-settings/storing-credentials:
+  en: 4e67d220bfc43a8a
+  zh: d9fef3547bf344d2
+/deepseek-ai-dsh-feishu-settings/registration:
+  en: f1543c653409142f
+  zh: 8103cf6f8e543b50
+/deepseek-ai-dsh-feishu-settings/restart-sequence:
+  en: 3c0c3082dad3a9f2
+  zh: d5fc66d80588763c
+/deepseek-ai-dsh-feishu-settings/understand-the-implementation:
+  en: 8fa66b075e46edba
+  zh: 48782b36af77fb52
+/deepseek-ai-dsh-feishu-settings/model-experience:
+  en: 3b37efe6fdca44a8
+  zh: 25d717fd8a680af7
+/deepseek-ai-dsh-feishu-settings/model-experience/kv-cache-effect:
+  en: 779fade3fd3492c4
+  zh: 2e81aa527b4c1f7b
+/deepseek-ai-dsh-feishu-settings/known-limitations-and-deferred-work:
+  en: 1e477465a10ac1b9
+  zh: 5ef8e7abd161cae5
+/deepseek-ai-dsh-feishu-settings/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 8ec3e73528ddb1a6

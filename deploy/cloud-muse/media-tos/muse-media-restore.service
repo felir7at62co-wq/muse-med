@@ -1,0 +1,15 @@
+[Unit]
+Description=Fetch requested raw episode videos back from TOS into 转写生产/<drama>/原片
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=/srv/muse-workbenches/config/jingliu/service.env
+WorkingDirectory=/srv/muse-workbenches/current/jingliu
+ExecStart=/usr/bin/flock -w 600 /run/muse-raw-to-tos.lock /srv/muse-workbenches/runtime/jingliu/bin/python -I /opt/muse/raw-to-tos/raw_to_tos.py serve
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=4h
+StandardOutput=append:/var/log/muse-media-restore.log
+StandardError=append:/var/log/muse-media-restore.log

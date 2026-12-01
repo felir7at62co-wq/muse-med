@@ -1,0 +1,91 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write apps/desktop/README.md
+/muse-desktop:
+  en: 75689124fd0491c5
+  zh: 9da81c554bde6503
+/muse-desktop/summary:
+  en: 152214b0c60490b5
+  zh: bb55d7a9d36ddb98
+/muse-desktop/table-of-contents:
+  en: 127ea90553cb6af7
+  zh: 7b1c5aec8558c684
+/muse-desktop/application-overview:
+  en: 12bb0568403d94c3
+  zh: e7cf1e1d32714325
+/muse-desktop/terminal-command:
+  en: 5f2d25a1d8472647
+  zh: 2acb5c5d7d1917e2
+/muse-desktop/closing-the-window-and-quitting:
+  en: 84e687d7e5533d36
+  zh: be1298cba9940d16
+/muse-desktop/key-technical-decisions:
+  en: fab9b5e3ee69367b
+  zh: a91982455452a30c
+/muse-desktop/key-technical-decisions/bundled-workspace-dependencies:
+  en: fbf70a30f460491f
+  zh: aa03a53094bda101
+/muse-desktop/bundled-command-runtime:
+  en: 72a17219edaaf28a
+  zh: e91c96f0040bacd9
+/muse-desktop/installation-ownership:
+  en: 5288391bd042220a
+  zh: 900a23db8b123d24
+/muse-desktop/installation-ownership/short-drama-resources-and-limits:
+  en: 9afd050c33b669fd
+  zh: 88a83df173773767
+/muse-desktop/installation-ownership/runtime-and-plugin-activation:
+  en: 5c6998519d768095
+  zh: e16a094799eae142
+/muse-desktop/installation-ownership/host-environment:
+  en: 63302fe3d9be440a
+  zh: 760e4c9f482e03cf
+/muse-desktop/develop:
+  en: 092b66625b2843ba
+  zh: b4c8c27384428a9e
+/muse-desktop/develop/startup-onboarding:
+  en: 06fa9c7d776280de
+  zh: 7e7ba3e9fae83708
+/muse-desktop/package:
+  en: 4cd8a8da6977928d
+  zh: 9f624855a2edac37
+/muse-desktop/package/release-versions:
+  en: 21707b6fb47e05ff
+  zh: 44e2401fc427e453
+/muse-desktop/package/resuming-a-failed-run:
+  en: 548a53cda22d92c5
+  zh: 062a662b6ecdb8a0
+/muse-desktop/package/runtime-file-selection:
+  en: 0d03a4d986166106
+  zh: a1ed2e42cb087ecb
+/muse-desktop/package/unsigned-installers:
+  en: a519f3d5bf152624
+  zh: 29122fcf68800506
+/muse-desktop/package/windows-installer-interface:
+  en: 3aeba55580d4c0d7
+  zh: 2a14fd5ea472d726
+/muse-desktop/package/windows-ev-signing:
+  en: 67ce5a22d029c969
+  zh: 4129236adbe47010
+/muse-desktop/updates:
+  en: 7f2e64e12cb81428
+  zh: df29f66249875018
+/muse-desktop/updates/local-desktop-settings:
+  en: 5680de3e5131e3b8
+  zh: 45b99d2a20b9c56f
+/muse-desktop/updates/mandatory-update-policy:
+  en: 84a95845b359f21c
+  zh: b6bc9d9e60d71dbd
+/muse-desktop/updates/local-updater-qualification:
+  en: 0d428d55dbf8fe02
+  zh: 9f101954243521df
+/muse-desktop/low-level-development-overrides:
+  en: 8264b135871e8978
+  zh: 0939aafb1b2961fc
+/muse-desktop/known-limitations:
+  en: 5574dd4fef5e9ed9
+  zh: b87c6fddb0b18cb0
+/muse-desktop/dev-note:
+  en: 6ceea6338a4621ac
+  zh: a95b680e3ea23a7c

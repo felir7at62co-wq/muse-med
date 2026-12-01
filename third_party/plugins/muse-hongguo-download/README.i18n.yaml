@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write third_party/plugins/muse-hongguo-download/README.md
+/:
+  en: bc43ba1c6af1ead0
+  zh: 4d52fe37b483ad8e
+/muse-hongguo-download:
+  en: bc87fc3ce3ee1f6e
+  zh: cbaf106d2adb1e4e
+/muse-hongguo-download/use:
+  en: 1e7ef1fed8a72dc9
+  zh: e391d52c4f525232
+/muse-hongguo-download/download-tasks:
+  en: 9bd36a51ebdd4015
+  zh: 1ec5e3f2adbbb909
+/muse-hongguo-download/merge-episodes:
+  en: 576f291a3f953473
+  zh: ff554997d8a49c62
+/muse-hongguo-download/model-experience:
+  en: cf66572510b0036c
+  zh: 49dda64fe4228b72
+/muse-hongguo-download/known-limitations-and-deferred-work:
+  en: 951d85c3623a1a21
+  zh: 07622d630cf50732

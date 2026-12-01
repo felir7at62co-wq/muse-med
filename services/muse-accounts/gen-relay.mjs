@@ -1,0 +1,838 @@
+/** Generation relay (`/api/muse/gen/*`): images through 剧变 with the `muse-image` channel chain, Seedance videos and MediaKit upscale/erase on a named model, background jobs with bounded queues and polling, outputs copied into our TOS bucket, signed links and uploads, and the per-person quota stop. Media bytes pass through the gateway only for 剧变 b64 images and image references. */
+import {randomBytes,createHash} from 'node:crypto';
+import {dirname,join} from 'node:path';
+import {readFile} from 'node:fs/promises';
+import {openGenStore,codePointPrefix,GEN_STATES,GEN_KINDS} from './gen-store.mjs';
+import {createGenPricing} from './gen-pricing.mjs';
+import {creditLabels} from './credit-labels.mjs';
+import {createJubianGen,JubianGenError,outcomeUnknown} from './jubian-gen.mjs';
+
+/** Logical image model: requests without a model walk the configured channel chain. */
+export const IMAGE_LOGICAL='muse-image';
+const VIDEO_LOGICAL='muse-video';
+const RATIOS=['1:1','2:3','3:2','3:4','4:3','9:16','16:9','21:9'];
+const VIDEO_RESOLUTIONS=['480p','720p','1080p','2k','4k'];
+const UPSCALE_RESOLUTIONS=['240p','360p','480p','540p','720p','1080p','2k','4k','6k','8k'];
+const MOVE_KINDS=['upstream_quota','supplier_refused','rate_limited','server_error','unsent','timeout','network'];
+const IMAGE_MAX_BYTES=20*1024*1024,VIDEO_MAX_BYTES=2*1024*1024*1024,GEMINI_REF_BYTES=20*1024*1024;
+const MIME_EXT={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','video/mp4':'mp4','video/quicktime':'mov'};
+const UPLOAD_MIMES={image:['image/png','image/jpeg','image/webp'],video:['video/mp4','video/quicktime']};
+const FORBIDDEN='你没有权限看这条生成记录（只有本人、上级、主人和管理员能看）';
+const TEXT={
+ notConfigured:'生成服务还没配置好',upstream:'供应商暂时不可用，请稍后再试',allImage:'所有出图渠道暂时都不可用，请稍后再试',
+ explicitImage:`这个模型的供应商暂时不可用；用 ${IMAGE_LOGICAL} 会自动换其他渠道`,
+ uncertain:'没有收到供应商的明确回答，结果不确定；不会自动重交，以免重复扣费',interrupted:'网关重启，任务还没发给供应商，请重新提交',
+ content:'内容没有通过供应商审核，请修改提示词或参考图',rejected:'供应商不接受这次请求的参数',badResponse:'供应商回了结果，但没有成品',
+ taskFailed:'供应商生成失败',storage:'成品没能存进对象存储，请联系管理员',refMissing:'参考文件读不到（还没上传完成或已删除）',
+ deadline:'供应商长时间没有结果，结果不确定',lost:'供应商查不到这个任务，结果不确定',restarting:'网关正在重启，请稍后再试',busy:'生成任务太多，请稍后再试',
+};
+/** Optional record label: what an output is for (the console groups project pages by it). */
+const PURPOSES=Object.freeze(['asset','shot','poster','other']);
+const WHY={upstream_quota:'余额或额度不足',supplier_refused:'供应商拒绝了这个模型',rate_limited:'请求太多',server_error:'供应商出错',unsent:'连不上供应商',not_configured:'没有配置钥匙'};
+
+const GPT=Object.freeze({protocol:'openai',ratios:['1:1','2:3'],counts:[1,2,3,4],sizes:{'1:1':'1024x1024','2:3':'1024x1536'},maxRefs:8,quoteTokens:{input:300,output:6300,perRef:1100}});
+const GEMINI=Object.freeze({protocol:'gemini',ratios:['1:1','2:3','3:4','9:16','16:9','21:9'],counts:[1],maxRefs:8});
+const SEEDANCE=Object.freeze({ratios:['9:16','16:9','4:3','3:4','1:1','21:9'],durations:[4,5,6,7,8,9,10,11,12,13,14,15],audio:true,maxImages:9});
+/** Default model table (owner decisions 11-27): image chain and optional ids, named video models, MediaKit resolutions. `fenPerImage` is a measured price for models missing from 剧变's price list. */
+export const DEFAULT_GEN_MODELS=Object.freeze({
+ quotaPerYuan:500000,
+ image:{chain:['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2.5-flare','gpt-image-2-high','gemini-3.1-flash-image'],cooldownMinutes:15,moveOn:MOVE_KINDS,
+  models:[{id:'gpt-image-2.6-sunburst',...GPT},{id:'gpt-image-2.5-sunburst',...GPT},{id:'gpt-image-2.5-flare',...GPT},{id:'gpt-image-2-high',...GPT,priceAs:'gpt-image-2'},{id:'gpt-image-2.6-flare',...GPT},
+   {id:'gemini-3.1-flash-image',...GEMINI,imageSize:'1K',fenPerImage:9},{id:'gemini-3-pro-image',...GEMINI,imageSize:'1K',fenPerImage:18},
+   {id:'gemini-2.5-flash-image',...GEMINI,fenPerImage:12},{id:'gemini-3.1-flash-lite-image',...GEMINI,imageSize:'1K',fenPerImage:5}]},
+ video:{models:[{id:'doubao-seedance-2-0-260128',...SEEDANCE,resolutions:['480p','720p','1080p']},{id:'doubao-seedance-2-5-260628',...SEEDANCE,resolutions:['480p','720p','1080p']},
+  {id:'doubao-seedance-2-0-fast-260128',...SEEDANCE,resolutions:['480p','720p']},{id:'doubao-seedance-2-5-flash-261115',...SEEDANCE,resolutions:['480p','720p']}]},
+ upscale:{resolutions:['720p','1080p','2k','4k']},
+});
+
+/** Log suffix for a supplier failure: HTTP status and the provider's short error code, never message text. */
+const failureDetail=error=>{const status=Number.isSafeInteger(error?.status)?' HTTP '+error.status:'',code=typeof error?.code==='string'?error.code.replace(/[^A-Za-z0-9_.-]/g,'').slice(0,60):'';return status+(code?' '+code:'');};
+const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+const MODEL_ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const ints=(list,min,max)=>Array.isArray(list)&&list.length>0&&list.length<=64&&list.every(n=>Number.isSafeInteger(n)&&n>=min&&n<=max)&&new Set(list).size===list.length;
+const subset=(list,allowed)=>Array.isArray(list)&&list.length>0&&list.every(item=>allowed.includes(item))&&new Set(list).size===list.length;
+
+const UNAVAILABLE_REASON=/^[^,=\x00-\x1f\x7f]+$/u;
+const validUnavailable=value=>plain(value)&&Object.keys(value).every(key=>key==='reason')&&typeof value.reason==='string'&&value.reason.trim()===value.reason&&UNAVAILABLE_REASON.test(value.reason)&&[...value.reason].length<=100;
+
+/** Parse `MUSE_GEN_UNAVAILABLE`: comma-separated `<model id>=<reason>` entries that mark table models unavailable.
+ * @param {string|undefined} value Environment value; absent or empty marks nothing.
+ * @returns {Map<string,string>} Model id to reason (1–100 characters without `,`, `=` or control characters).
+ * @throws {Error} A malformed entry or a repeated id.
+ */
+export function parseGenUnavailable(value){
+ const map=new Map();if(value===undefined||value==='')return map;
+ for(const entry of value.split(',')){
+  const at=entry.indexOf('='),id=entry.slice(0,at),reason=entry.slice(at+1);
+  if(at<1||!MODEL_ID.test(id)||map.has(id)||!validUnavailable({reason}))throw Error('Invalid MUSE_GEN_UNAVAILABLE; use <model id>=<reason>[,<model id>=<reason>]');
+  map.set(id,reason);
+ }
+ return map;
+}
+
+/** Mark models of a table unavailable, so they are listed with their reason but never run or offered.
+ * @param {object} table Model table (not yet validated).
+ * @param {Map<string,string>} marks Model id to reason, from `parseGenUnavailable`.
+ * @returns {object} Copy of the table with `unavailable: {reason}` on the named image and video models.
+ * @throws {Error} A named id that is not in the table.
+ */
+export function applyGenUnavailable(table,marks){
+ if(!marks.size)return table;
+ const ids=new Set([...(table?.image?.models??[]),...(table?.video?.models??[])].map(m=>m?.id));
+ for(const id of marks.keys())if(!ids.has(id))throw Error(`MUSE_GEN_UNAVAILABLE names ${id}, which is not in the generation model table`);
+ const mark=list=>list.map(m=>marks.has(m.id)?{...m,unavailable:{reason:marks.get(m.id)}}:m);
+ return {...table,image:{...table.image,models:mark(table.image.models)},video:{...table.video,models:mark(table.video.models)}};
+}
+
+/** Validate a model table (the default or `MUSE_GEN_MODELS_FILE`).
+ * @param {object} value Table with `image {chain, cooldownMinutes, moveOn, models}`, `video {models}`, `upscale {resolutions}` and optional `quotaPerYuan`.
+ * @returns {object} Frozen copy with id maps.
+ * @throws {Error} Any malformed or inconsistent entry.
+ */
+export function validateGenModels(value){
+ const bad=what=>{throw Error('Invalid generation model table: '+what);};
+ if(!plain(value)||!plain(value.image)||!plain(value.video)||!plain(value.upscale))bad('sections');
+ const quotaPerYuan=value.quotaPerYuan??500000;if(!Number.isFinite(quotaPerYuan)||quotaPerYuan<=0)bad('quotaPerYuan');
+ const image=new Map(),video=new Map();
+ for(const m of Array.isArray(value.image.models)?value.image.models:bad('image models')){
+  if(!plain(m)||!MODEL_ID.test(m.id)||m.id===IMAGE_LOGICAL||image.has(m.id)||!['openai','gemini'].includes(m.protocol)||!subset(m.ratios,RATIOS)||!ints(m.counts,1,4)||!Number.isSafeInteger(m.maxRefs)||m.maxRefs<0||m.maxRefs>8)bad('image model');
+  if(m.protocol==='openai'&&(!plain(m.sizes)||m.ratios.some(r=>typeof m.sizes[r]!=='string'||!/^\d{2,5}x\d{2,5}$/.test(m.sizes[r]))))bad('image sizes');
+  if(m.protocol==='gemini'&&m.counts.some(n=>n!==1))bad('gemini counts');
+  if(m.imageSize!==undefined&&!['1K','2K','4K'].includes(m.imageSize))bad('imageSize');
+  if(m.fenPerImage!==undefined&&(!Number.isSafeInteger(m.fenPerImage)||m.fenPerImage<0))bad('fenPerImage');
+  if(m.priceAs!==undefined&&!MODEL_ID.test(m.priceAs))bad('priceAs');
+  if(m.quoteTokens!==undefined&&(!plain(m.quoteTokens)||!['input','output','perRef'].every(k=>m.quoteTokens[k]===undefined||Number.isSafeInteger(m.quoteTokens[k])&&m.quoteTokens[k]>=0)))bad('quoteTokens');
+  if(m.unavailable!==undefined&&!validUnavailable(m.unavailable))bad('unavailable');
+  image.set(m.id,Object.freeze(structuredClone(m)));
+ }
+ const chain=value.image.chain;
+ if(!Array.isArray(chain)||!chain.length||new Set(chain).size!==chain.length||chain.some(id=>!image.has(id)))bad('image chain');
+ if(chain.every(id=>image.get(id).unavailable))bad('image chain has no available model');
+ const cooldownMinutes=value.image.cooldownMinutes??15;if(!Number.isFinite(cooldownMinutes)||cooldownMinutes<0||cooldownMinutes>1440)bad('cooldownMinutes');
+ const moveOn=value.image.moveOn??MOVE_KINDS;if(!Array.isArray(moveOn)||moveOn.some(kind=>!MOVE_KINDS.includes(kind)))bad('moveOn');
+ for(const m of Array.isArray(value.video.models)?value.video.models:bad('video models')){
+  if(!plain(m)||!MODEL_ID.test(m.id)||m.id===VIDEO_LOGICAL||video.has(m.id)||!subset(m.ratios,RATIOS)||!ints(m.durations,1,60)||!subset(m.resolutions,VIDEO_RESOLUTIONS)||typeof m.audio!=='boolean'||!Number.isSafeInteger(m.maxImages)||m.maxImages<0||m.maxImages>9)bad('video model');
+  if(m.unavailable!==undefined&&!validUnavailable(m.unavailable))bad('unavailable');
+  video.set(m.id,Object.freeze(structuredClone(m)));
+ }
+ if(!subset(value.upscale.resolutions,UPSCALE_RESOLUTIONS))bad('upscale resolutions');
+ return Object.freeze({quotaPerYuan,image:Object.freeze({chain:Object.freeze([...chain]),cooldownMs:cooldownMinutes*60000,moveOn:Object.freeze([...moveOn]),models:image}),video:Object.freeze({models:video}),upscale:Object.freeze({resolutions:Object.freeze([...value.upscale.resolutions])})});
+}
+
+/** Resolve generation settings from the environment.
+ * @param {object} env Deployment environment.
+ * @param {object} context `{accountFile}` absolute path of the account file; the database defaults beside `model-usage/`.
+ * @returns {{dbFile:string, jubianBaseUrl:string, modelsFile?:string, thumbs:boolean, unavailable?:Map<string,string>}} Settings.
+ * @throws {Error} Invalid values.
+ */
+export function resolveGenConfig(env,{accountFile}){
+ const dbFile=env.MUSE_GEN_DB||join(dirname(accountFile),'generations','generations.sqlite');
+ const thumbs=env.MUSE_GEN_THUMBS??'on';if(!['on','off'].includes(thumbs))throw Error('Invalid MUSE_GEN_THUMBS; use on or off');
+ const unavailable=parseGenUnavailable(env.MUSE_GEN_UNAVAILABLE);
+ return {dbFile,jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on',...unavailable.size?{unavailable}:{}};
+}
+
+class HttpError extends Error{constructor(status,code,reason,extra={}){super(code);this.status=status;this.code=code;this.reason=reason;this.extra=extra;}}
+const invalid=reason=>new HttpError(400,'invalid_request',reason);
+const quotaLabels=stop=>({...stop.kind?{quota_kind:stop.kind}:{},...stop.leadName?{lead_name:stop.leadName}:{}});
+const notAvailable=(what,entry)=>new HttpError(400,'model_unavailable',`${what}模型 ${entry.id} 暂不可用：${entry.unavailable.reason}`);
+const canonical=value=>Array.isArray(value)?'['+value.map(canonical).join(',')+']':plain(value)?'{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonical(value[key])).join(',')+'}':JSON.stringify(value);
+const sha256=text=>createHash('sha256').update(text).digest('hex');
+const yuan=fen=>fen===null||fen===undefined?null:(fen/100).toFixed(2);
+const money=fen=>'¥'+(fen/100).toFixed(2);
+const month=ms=>{const d=new Date(ms+8*3600000);return String(d.getUTCFullYear())+String(d.getUTCMonth()+1).padStart(2,'0');};
+const iso=ms=>Number.isSafeInteger(ms)?new Date(ms).toISOString():null;
+const parse=(text,fallback)=>{try{const value=JSON.parse(text);return value??fallback;}catch{return fallback;}};
+const delay=(ms,signal)=>new Promise(resolve=>{const timer=setTimeout(resolve,ms);timer.unref?.();signal?.addEventListener('abort',()=>{clearTimeout(timer);resolve();},{once:true});});
+const REF=/^(?:gi_[0-9a-f]{24}|go_[0-9a-f]{24}_[0-9]{1,2})$/;
+const REQUEST_ID=/^[A-Za-z0-9_-]{1,64}$/,ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/;
+// Submit fields that do not change what is generated or charged; they stay out of the duplicate-request hash.
+const NON_IDENTITY=new Set(['request_id','carded','project','purpose','episode']);
+
+function text(value,{max,required,name}){
+ if(value===undefined||value===null||value===''){if(required)throw invalid(`缺少 ${name}`);return undefined;}
+ if(typeof value!=='string'||value.includes('\0')||/[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value))throw invalid(`${name} 不对`);
+ const trimmed=value.trim();if(required&&!trimmed)throw invalid(`缺少 ${name}`);
+ let n=0;for(const char of trimmed){void char;if(++n>max)throw invalid(`${name} 太长（最多 ${max} 字）`);}
+ return trimmed||undefined;
+}
+function only(body,allowed){if(!plain(body))throw invalid('请求体要是 JSON 对象');for(const key of Object.keys(body))if(!allowed.includes(key))throw invalid(`不认识的字段 ${key}`);}
+
+// PNG / JPEG / WebP type and pixel size from the first bytes; nothing else is parsed.
+function sniffImage(bytes){
+ if(bytes.length>24&&bytes[0]===0x89&&bytes.toString('latin1',1,4)==='PNG')return {mime:'image/png',w:bytes.readUInt32BE(16),h:bytes.readUInt32BE(20)};
+ if(bytes.length>4&&bytes[0]===0xff&&bytes[1]===0xd8){
+  for(let i=2;i+9<bytes.length&&i<4*1024*1024;){
+   if(bytes[i]!==0xff){i++;continue;}const marker=bytes[i+1];
+   if(marker>=0xc0&&marker<=0xcf&&![0xc4,0xc8,0xcc].includes(marker))return {mime:'image/jpeg',h:bytes.readUInt16BE(i+5),w:bytes.readUInt16BE(i+7)};
+   if(marker===0xd8||marker===0x01||marker>=0xd0&&marker<=0xd7){i+=2;continue;}
+   i+=2+bytes.readUInt16BE(i+2);
+  }
+  return {mime:'image/jpeg'};
+ }
+ if(bytes.length>30&&bytes.toString('latin1',0,4)==='RIFF'&&bytes.toString('latin1',8,12)==='WEBP'){
+  const chunk=bytes.toString('latin1',12,16);
+  if(chunk==='VP8X')return {mime:'image/webp',w:1+bytes.readUIntLE(24,3),h:1+bytes.readUIntLE(27,3)};
+  if(chunk==='VP8 ')return {mime:'image/webp',w:bytes.readUInt16LE(26)&0x3fff,h:bytes.readUInt16LE(28)&0x3fff};
+  return {mime:'image/webp'};
+ }
+ return undefined;
+}
+
+/** Create the relay over opened parts. Parts that are missing turn their routes into 503 `gen_not_configured`.
+ * @param {object} options `{store, jubian?, tos?, mediakit?, pricing, stopList?, credit?, viewers?, models?, thumbs?, now?, random?, limits?}`; `credit` (credit.mjs) holds each job's quote before the job exists and settles it when the job ends.
+ * @returns {object} `handle(req, res, {path, session, currentSession})`, `start()`, `stopAdmission()`, `close()`, `status()`.
+ */
+export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={}}){
+ const limits={imageTotal:8,imagePerAccount:3,submitTotal:8,submitPerAccount:3,pollsInFlight:20,pollMs:10000,pollJitterMs:2000,queueTotal:400,queuePerAccount:40,pollTracked:5000,
+  rateEntries:20000,scanLimit:2000,storageAttempts:3,storageRetryMs:2000,tickMs:1000,videoDeadlineMs:3*3600000,mediakitDeadlineMs:8*3600000,closeWaitMs:5000,catalogTtlMs:3600000,...overrides};
+ const imageQueue=[],submitQueue=[],activeImage=new Map(),activeSubmit=new Map(),pending=new Map(),polls=new Map(),inflight=new Set(),rates=new Map(),health=new Map();
+ const controller=new AbortController();
+ let imageRunning=0,submitRunning=0,pollRunning=0,closed=false,admitting=true,timer,sticky,catalog={ids:null,at:-Infinity,task:undefined};
+ const hex=()=>random(12).toString('hex');
+ const jitter=()=>Math.floor(Math.random()*limits.pollJitterMs);
+ const track=promise=>{inflight.add(promise);promise.finally(()=>inflight.delete(promise));return promise;};
+ const configured=kind=>kind==='image'||kind==='video'?!!tos&&!!jubian?.configured():!!tos&&!!mediakit;
+
+ // ---- channel state (memory only) ----
+ function mark(model,kind){
+  if(!models.image.models.has(model)&&!models.video.models.has(model))return;
+  const previous=health.get(model);
+  if(kind===undefined)health.set(model,{status:'available',last_at:now()});
+  else if(MOVE_KINDS.includes(kind)||outcomeUnknown(kind))health.set(model,{status:'failing',last_error_kind:kind,last_at:now()});
+  else health.set(model,{status:previous?.status??'available',last_error_kind:kind,last_at:now()});
+ }
+ const stickyModel=()=>sticky&&now()-sticky.since<models.image.cooldownMs?sticky.model:undefined;
+ function imageOrder(chain){const start=chain.indexOf(stickyModel());return start>0?[...chain.slice(start),...chain.slice(0,start)]:[...chain];}
+ function imageSucceeded(model){
+  if(model===models.image.chain[0]){sticky=undefined;return;}
+  if(!sticky||sticky.model!==model||now()-sticky.since>=models.image.cooldownMs)sticky={model,since:now()};
+ }
+
+ // ---- rate limits per account and bucket ----
+ function rate(bucket,accountId,limit){
+  const key=bucket+':'+accountId,time=now();let entry=rates.get(key);
+  if(!entry){
+   if(rates.size>=limits.rateEntries)for(const [name,value] of rates)if(time-value.start>=60000)rates.delete(name);
+   if(rates.size>=limits.rateEntries)throw new HttpError(429,'rate_limited','请求太多，请稍后再试',{retryAfter:60});
+   entry={start:time,count:0};rates.set(key,entry);
+  }
+  if(time-entry.start>=60000){entry.start=time;entry.count=0;}
+  if(++entry.count>limit)throw new HttpError(429,'rate_limited','请求太多，请稍后再试',{retryAfter:Math.max(1,Math.ceil((entry.start+60000-time)/1000))});
+ }
+
+ // ---- references ----
+ async function resolveRef(ref,session,want){
+  if(typeof ref!=='string'||!REF.test(ref))throw invalid('参考文件编号不对');
+  if(ref.startsWith('gi_')){
+   const row=store.input(ref);if(!row||row.account_id!==session.id)throw invalid('参考文件不存在或还没上传');
+   if(want&&row.kind!==want)throw invalid(want==='image'?'这里要一张图片':'这里要一段视频');
+   return {ref,key:row.key,kind:row.kind,mime:row.mime,bytes:row.bytes};
+  }
+  const row=store.get('gj_'+ref.slice(3,27));
+  if(!row)throw invalid('参考的生成记录不存在');
+  if(row.account_id!==session.id&&!(await viewers?.canSee(session.id,row.account_id)))throw new HttpError(403,'forbidden',FORBIDDEN);
+  const output=row.status==='done'?parse(row.outputs_json,[]).find(item=>item.ref===ref):undefined;
+  if(!output||output.gone)throw invalid('参考的生成记录还没有成品');
+  if(want&&output.kind!==want)throw invalid(want==='image'?'这里要一张图片':'这里要一段视频');
+  return {ref,key:output.key,kind:output.kind,mime:output.mime,bytes:output.bytes,...Number.isFinite(output.sec)?{sec:output.sec}:{}};
+ }
+ async function resolveRefs(list,session,want,max){
+  if(list===undefined)return [];
+  if(!Array.isArray(list)||list.length>max)throw invalid(`参考文件最多 ${max} 个`);
+  if(new Set(list).size!==list.length)throw invalid('参考文件重复了');
+  const out=[];for(const ref of list)out.push(await resolveRef(ref,session,want));return out;
+ }
+
+ // ---- request bodies ----
+ async function readJson(req,limit=65536){
+  const type=String(req.headers['content-type']??'').split(';')[0].trim().toLowerCase();
+  if(type!=='application/json')throw invalid('请求要用 JSON');
+  const chunks=[];let size=0;
+  for await(const chunk of req){size+=chunk.length;if(size>limit)throw new HttpError(413,'invalid_request','请求太大');chunks.push(chunk);}
+  try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw invalid('请求不是有效的 JSON');}
+ }
+ function common(body,{quote}){
+  const requestId=quote?undefined:body.request_id;
+  if(!quote&&(typeof requestId!=='string'||!REQUEST_ID.test(requestId)))throw invalid('request_id 要是 1–64 个字母、数字、- 或 _');
+  if(quote&&body.request_id!==undefined&&(typeof body.request_id!=='string'||!REQUEST_ID.test(body.request_id)))throw invalid('request_id 不对');
+  if(body.carded!==undefined&&typeof body.carded!=='boolean'||!quote&&body.carded===undefined)throw invalid('carded 要是 true 或 false');
+  if(body.purpose!==undefined&&body.purpose!==null&&!PURPOSES.includes(body.purpose))throw invalid('purpose 要是 asset、shot、poster 或 other');
+  if(body.episode!==undefined&&body.episode!==null&&(!Number.isSafeInteger(body.episode)||body.episode<1||body.episode>10000))throw invalid('episode 要是 1–10000 的整数');
+  return {requestId,project:text(body.project,{max:100,name:'project'}),purpose:body.purpose??null,episode:body.episode??null,carded:body.carded===true};
+ }
+ async function prepare(kind,body,session,{quote}){
+  if(!plain(body))throw invalid('请求体要是 JSON 对象');
+  const base=common(body,{quote});
+  if(kind==='image'){
+   only(body,['request_id','project','purpose','episode','model','prompt','refs','ratio','count','based_on','carded']);
+   const prompt=text(body.prompt,{max:8000,required:true,name:'prompt'});
+   const requested=body.model===undefined?IMAGE_LOGICAL:body.model;
+   if(typeof requested!=='string'||requested!==IMAGE_LOGICAL&&!models.image.models.has(requested))throw invalid('没有这个出图模型');
+   const ratio=body.ratio??'1:1',count=body.count??1;
+   if(!RATIOS.includes(ratio))throw invalid('比例不对');if(!Number.isSafeInteger(count)||count<1||count>4)throw invalid('count 要是 1–4');
+   const refs=await resolveRefs(body.refs,session,'image',8);
+   if(body.based_on!==undefined){if(refs.some(ref=>ref.ref===body.based_on))throw invalid('based_on 和参考图重复了');refs.unshift(await resolveRef(body.based_on,session,'image'));}
+   const refBytes=refs.reduce((sum,ref)=>sum+ref.bytes,0);
+   const fits=m=>m.ratios.includes(ratio)&&m.counts.includes(count)&&refs.length<=m.maxRefs&&(m.protocol!=='gemini'||refBytes<=GEMINI_REF_BYTES);
+   let chain;
+   if(requested===IMAGE_LOGICAL){chain=models.image.chain.filter(id=>!models.image.models.get(id).unavailable&&fits(models.image.models.get(id)));if(!chain.length)throw invalid('没有出图渠道支持这组比例、张数和参考图');}
+   else{if(models.image.models.get(requested).unavailable)throw notAvailable('出图',models.image.models.get(requested));if(!fits(models.image.models.get(requested)))throw invalid('这个模型不支持这组比例、张数或参考图');chain=[requested];}
+   const first=requested===IMAGE_LOGICAL?imageOrder(chain)[0]:requested,entry=models.image.models.get(first);
+   const price=pricing.image({model:first,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,quoteTokens:entry.quoteTokens,count,refs:refs.length});
+   return {...base,kind,provider:'jubian',model:first,requested,prompt,quote:price,basis:`剧变 ${first}，${price.basis}`,
+    units:{images:count,requested_model:requested},params:{prompt,ratio,count,refs:refs.map(({ref,key,mime,bytes})=>({ref,key,mime,bytes})),chain,explicit:requested!==IMAGE_LOGICAL,...body.based_on?{based_on:body.based_on}:{}}};
+  }
+  if(kind==='video'){
+   only(body,['request_id','project','purpose','episode','model','prompt','refs','first_frame','ratio','duration_sec','resolution','audio','based_on','carded']);
+   if(body.model===undefined||body.model===VIDEO_LOGICAL)throw invalid('出视频要指定一个模型');
+   const entry=typeof body.model==='string'?models.video.models.get(body.model):undefined;if(!entry)throw invalid('没有这个出视频模型');
+   if(entry.unavailable)throw notAvailable('出视频',entry);
+   const prompt=text(body.prompt,{max:8000,required:true,name:'prompt'});
+   const ratio=body.ratio??'9:16',duration=body.duration_sec??5,resolution=body.resolution??'720p',audio=body.audio??entry.audio;
+   if(!entry.ratios.includes(ratio))throw invalid('这个模型不支持这个比例');
+   if(!entry.durations.includes(duration))throw invalid(`时长要在 ${entry.durations[0]}–${entry.durations.at(-1)} 秒之间`);
+   if(!entry.resolutions.includes(resolution))throw invalid('这个模型不支持这个分辨率');
+   if(typeof audio!=='boolean'||audio&&!entry.audio)throw invalid('这个模型不支持出声音');
+   const refs=await resolveRefs(body.refs,session,'image',entry.maxImages);
+   const first=body.first_frame===undefined?undefined:await resolveRef(body.first_frame,session,'image');
+   if(first&&refs.length)throw invalid('首帧和参考图不能一起用');
+   if(body.based_on!==undefined)await resolveRef(body.based_on,session);
+   const price=pricing.video({model:entry.id,seconds:duration,resolution});
+   return {...base,kind,provider:'jubian',model:entry.id,requested:entry.id,prompt,quote:price,basis:`剧变 ${entry.id}，${price.basis}`,
+    units:{seconds:duration,resolution,requested_model:entry.id},params:{prompt,ratio,duration_sec:duration,resolution,audio,refs:refs.map(({ref,key,mime,bytes})=>({ref,key,mime,bytes})),
+     ...first?{first_frame:{ref:first.ref,key:first.key,mime:first.mime,bytes:first.bytes}}:{},...body.based_on?{based_on:body.based_on}:{}}};
+  }
+  only(body,['request_id','project','purpose','episode','source',kind==='upscale'?'resolution':'region','carded']);
+  const source=await resolveRef(body.source,session,'video');
+  if(kind==='upscale'){
+   const resolution=body.resolution??(models.upscale.resolutions.includes('1080p')?'1080p':models.upscale.resolutions[0]);
+   if(!models.upscale.resolutions.includes(resolution))throw invalid('画质提升不支持这个分辨率');
+   const price=pricing.upscale(source.sec,resolution);
+   return {...base,kind,provider:'mediakit',model:'mediakit-upscale',requested:'mediakit-upscale',quote:price,basis:`MediaKit 画质提升，${price.basis}`,
+    units:{resolution,...source.sec?{seconds:source.sec}:{}},params:{source:{ref:source.ref,key:source.key},resolution}};
+  }
+  let region;
+  if(body.region!==undefined){
+   const r=body.region;
+   if(!plain(r)||Object.keys(r).some(key=>!['x','y','w','h'].includes(key))||['x','y','w','h'].some(key=>typeof r[key]!=='number'||!Number.isFinite(r[key])||r[key]<0||r[key]>1)||r.w<=0||r.h<=0||r.x+r.w>1+1e-9||r.y+r.h>1+1e-9)throw invalid('region 要是 0–1 的 {x, y, w, h}，框不能超出画面');
+   region={x:r.x,y:r.y,w:r.w,h:r.h};
+  }
+  const price=pricing.erase(source.sec);
+  return {...base,kind,provider:'mediakit',model:'mediakit-erase',requested:'mediakit-erase',quote:price,basis:`MediaKit 字幕擦除，${price.basis}`,
+   units:{...source.sec?{seconds:source.sec}:{}},params:{source:{ref:source.ref,key:source.key},...region?{region}:{}}};
+ }
+
+ // ---- views ----
+ function costView(row){
+  const fen=row.cost_state==='unpriced'?null:row.cost_fen;
+  return {fen:fen??null,yuan:yuan(fen),state:row.cost_state,basis:row.cost_basis??''};
+ }
+ function videoPrice(id){
+  const parts=[];let perSecond=null;
+  for(const resolution of models.video.models.get(id).resolutions){const q=pricing.video({model:id,seconds:100,resolution});if(q.fen===null)continue;parts.push(`${resolution} 每秒约 ¥${(q.fen/10000).toFixed(2)}`);if(resolution==='720p'||perSecond===null)perSecond=q.fen/10000;}
+  return parts.length?{unit:'second',yuan_per_unit:Math.round(perSecond*10000)/10000,basis:`按剧变价目估算：${parts.join('，')}`}:{unit:'second',yuan_per_unit:null,basis:'剧变价目表里没有这个模型的价格'};
+ }
+ function imagePrice(entry){
+  const q=pricing.image({model:entry.id,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,quoteTokens:entry.quoteTokens,count:1,refs:0});
+  return {unit:'image',yuan_per_unit:q.fen===null?null:q.fen/100,basis:q.basis};
+ }
+ const statusView=entry=>entry.unavailable?{status:'unavailable',reason:entry.unavailable.reason}:healthView(entry.id);
+ const healthView=id=>{const h=health.get(id);return h?{status:h.status,...h.last_error_kind?{last_error_kind:h.last_error_kind}:{},last_at:iso(h.last_at)}:{status:'unknown'};};
+ function alternatives(model){
+  const ids=catalog.ids,out=[];
+  for(const id of models.video.models.keys()){if(id===model||ids&&!ids.has(id)||models.video.models.get(id).unavailable||health.get(id)?.status==='failing')continue;out.push({id,price:videoPrice(id),status:healthView(id).status});}
+  return out;
+ }
+ function jobView(row,{list}){
+  const outputs=parse(row.outputs_json,[]).filter(item=>plain(item)&&!item.gone).map(item=>({ref:item.ref,kind:item.kind,...Number.isFinite(item.w)?{w:item.w}:{},...Number.isFinite(item.h)?{h:item.h}:{},...Number.isFinite(item.sec)?{sec:item.sec}:{}}));
+  const attempts=parse(row.attempts_json,[]);
+  const units=parse(row.units_json,{});
+  let error;
+  if(row.error_kind){
+   error={kind:row.error_kind,text:row.error_text??''};
+   if(row.error_kind==='upstream_unavailable'&&row.kind==='image'&&units.requested_model&&units.requested_model!==IMAGE_LOGICAL)error.hint=IMAGE_LOGICAL;
+   if(row.error_kind==='upstream_unavailable'&&row.kind==='video')error.alternatives=alternatives(row.model);
+  }
+  return {job_id:row.id,request_id:row.request_id,kind:row.kind,state:row.status,...row.progress===null||row.progress===undefined?{}:{progress:row.progress},...error?{error}:{},outputs,
+   ...list?{prompt_preview:row.prompt_preview??''}:{prompt:row.prompt_head??''},model:row.model,project:row.project??null,purpose:row.purpose??null,episode:row.episode??null,cost:costView(row),
+   ...attempts.length?{attempts:attempts.map(item=>({model:item.model,error_kind:item.error_kind,...item.possible_double_charge?{possible_double_charge:true}:{}}))}:{},
+   started_at:iso(row.started_at??row.created_at),finished_at:iso(row.finished_at)};
+ }
+
+ // ---- 剧变 model list (cached; never more than one fetch at a time) ----
+ async function jubianCatalog(){
+  if(!jubian?.configured())return null;
+  if(now()-catalog.at>=limits.catalogTtlMs&&!catalog.task){
+   catalog.task=jubian.listModels().then(ids=>{catalog.ids=ids;catalog.at=now();},()=>{catalog.at=now()-limits.catalogTtlMs+60000;console.error('[muse-gen] 剧变 model list unavailable; listing the configured models');}).finally(()=>{catalog.task=undefined;});
+  }
+  if(catalog.ids===null&&catalog.task)await catalog.task;
+  return catalog.ids;
+ }
+
+ // ---- job lifecycle ----
+ const scrub=params=>{const {prompt,...rest}=params;void prompt;return JSON.stringify(rest);};
+ function finish(row,params,fields){
+  const ok=store.update(row.id,{...fields,params_json:scrub(params),finished_at:now()},['running','queued']);
+  if(ok&&credit)try{credit.genSettle(row,fields);}catch(error){console.error(`[muse-credit] job ${row.id} charge was not settled: ${String(error?.code??error?.message??'error').slice(0,80)}`);}
+  if(ok&&fields.status!=='done')console.error(`[muse-gen] job ${row.id} ${row.kind} ${fields.status} ${fields.error_kind??''}`.trim());
+  return ok;
+ }
+ function failure(row,params,kind,{attempts=[],model=row.model}={}){
+  const charged=attempts.filter(item=>item.possible_double_charge).length;
+  const refund=charged?{cost_fen:row.quote_fen,cost_state:row.quote_fen===null?'unpriced':'estimated',cost_basis:`没有出结果；有 ${charged} 次超时的尝试可能已扣费，按报价估算`}:{cost_fen:0,cost_state:'exact',cost_basis:'没有出结果，没有扣费'};
+  const keep={cost_basis:`${row.cost_basis??''}；结果不确定，可能已扣费`};
+  if(outcomeUnknown(kind)||kind==='uncertain')return {status:'uncertain',error_kind:'uncertain',error_text:TEXT.uncertain,...keep};
+  switch(kind){
+   case 'deadline':return {status:'uncertain',error_kind:'uncertain',error_text:TEXT.deadline,...keep};
+   case 'lost':return {status:'uncertain',error_kind:'uncertain',error_text:TEXT.lost,...keep};
+   case 'bad_response':return {status:'failed',error_kind:'upstream_failed',error_text:TEXT.badResponse,cost_basis:`${row.cost_basis??''}；供应商可能已扣费`};
+   case 'content_rejected':return {status:'failed',error_kind:'content_rejected',error_text:TEXT.content,...refund};
+   case 'rejected':return {status:'failed',error_kind:'rejected',error_text:TEXT.rejected,...refund};
+   case 'source_failed':case 'ref_missing':return {status:'failed',error_kind:'rejected',error_text:TEXT.refMissing,...refund};
+   case 'task_failed':return {status:'failed',error_kind:'upstream_failed',error_text:TEXT.taskFailed,...refund};
+  }
+  const why=WHY[kind]??'供应商出错';
+  const message=row.kind==='image'?(params.explicit?TEXT.explicitImage:TEXT.allImage):row.kind==='video'?`出视频模型 ${model} 暂时不可用（${why}），可以换一个模型再试`:TEXT.upstream;
+  return {status:'failed',error_kind:'upstream_unavailable',error_text:message,...refund};
+ }
+ async function withRetry(operation){
+  let last;
+  for(let attempt=0;attempt<limits.storageAttempts;attempt++){
+   if(attempt)await delay(limits.storageRetryMs*attempt,controller.signal);
+   if(closed)break;
+   try{return await operation();}catch(error){last=error;}
+  }
+  throw last??Error('closed');
+ }
+ async function fetchInto(key,url,contentType){
+  return withRetry(async()=>{
+   try{await tos.fetchFromUrl(key,url,contentType?{contentType}:{});}
+   catch(error){if(error?.code!=='timeout'||!(await tos.headObject(key)))throw error;}
+   const head=await tos.headObject(key);if(!head)throw Error('missing after fetch');return head;
+  });
+ }
+ async function storeImage(row,index,item){
+  const key=ext=>`muse-gen/out/${month(row.created_at)}/${row.id}/${index}.${ext}`,ref=`go_${row.id.slice(3)}_${index}`;
+  if(item.b64){
+   const bytes=Buffer.from(item.b64,'base64');if(!bytes.length||bytes.length>50*1024*1024)throw Error('image size');
+   const info=sniffImage(bytes)??{mime:MIME_EXT[item.mime]?item.mime:'image/png'},target=key(MIME_EXT[info.mime]);
+   await withRetry(()=>tos.putObject(target,bytes,{contentType:info.mime}));
+   return {ref,kind:'image',key:target,mime:info.mime,bytes:bytes.length,...info.w&&info.h?{w:info.w,h:info.h}:{}};
+  }
+  let ext='png';try{const found=/\.(png|jpe?g|webp)$/i.exec(new URL(item.url).pathname)?.[1]?.toLowerCase();if(found)ext=found==='jpeg'?'jpg':found;}catch{/* keep png */}
+  const target=key(ext),head=await fetchInto(target,item.url);
+  return {ref,kind:'image',key:target,mime:/^image\//.test(head.contentType??'')?head.contentType:Object.keys(MIME_EXT).find(mime=>MIME_EXT[mime]===ext),bytes:head.bytes};
+ }
+ async function referenceHandles(refs,protocol){
+  const handles=[];let total=0;
+  for(const ref of refs){
+   const head=await tos.headObject(ref.key);if(!head||!head.bytes||head.bytes>IMAGE_MAX_BYTES)throw new JubianGenError('source_failed');
+   total+=head.bytes;if(protocol==='gemini'&&total>GEMINI_REF_BYTES)throw new JubianGenError('source_failed');
+   handles.push({bytes:head.bytes,mime:/^image\/(png|jpeg|webp)$/.test(head.contentType??'')?head.contentType:ref.mime,open:async()=>(await tos.getObjectStream(ref.key,{maxBytes:IMAGE_MAX_BYTES})).stream});
+  }
+  return handles;
+ }
+ async function runImage(id){
+  const row=store.get(id);if(!row||row.status!=='queued')return;
+  const params=parse(row.params_json,{});
+  if(!store.update(id,{status:'running'},['queued']))return;
+  const order=params.explicit?[row.model]:imageOrder(params.chain??[]),attempts=[];
+  for(const model of order){
+   const entry=models.image.models.get(model);if(!entry)continue;
+   if(model!==row.model)store.update(id,{model},['running']);
+   let refs,result;
+   try{refs=await referenceHandles(params.refs??[],entry.protocol);}catch(error){void error;return finish(row,params,failure(row,params,'ref_missing'));}
+   try{result=await jubian.images({model,protocol:entry.protocol,prompt:params.prompt,n:params.count,size:entry.sizes?.[params.ratio],aspect:entry.protocol==='gemini'?params.ratio:undefined,imageSize:entry.imageSize,refs,signal:controller.signal});}
+   catch(error){
+    const kind=error instanceof JubianGenError?error.kind:'network';
+    const attempt={model,error_kind:kind,at:now(),...outcomeUnknown(kind)?{possible_double_charge:true}:{},...error instanceof JubianGenError&&error.requestId?{upstream_request_id:error.requestId}:{}};
+    attempts.push(attempt);mark(model,kind);store.update(id,{attempts_json:JSON.stringify(attempts)},['running']);
+    console.error(`[muse-gen] job ${id} attempt ${model} ${kind}${failureDetail(error)}`);
+    if(!params.explicit&&!closed&&kind!=='aborted'&&models.image.moveOn.includes(kind))continue;
+    if(kind==='source_failed')return finish(row,params,failure(row,params,'ref_missing',{attempts:attempts.slice(0,-1)}));
+    return finish(row,params,{model,...failure({...row,model},params,kind,{attempts:attempts.slice(0,-1)})});
+   }
+   mark(model);if(!params.explicit)imageSucceeded(model);
+   return completeImage(row,params,model,entry,result,attempts);
+  }
+  return finish(row,params,failure(row,params,'all_failed',{attempts}));
+ }
+ async function completeImage(row,params,model,entry,result,attempts){
+  const outputs=[],received=result.images.length;
+  for(let index=0;index<received;index++){const item=result.images[index];result.images[index]=null;try{outputs.push(await storeImage(row,index,item));}catch(error){void error;console.error(`[muse-gen] job ${row.id} image ${index} not stored`);}}
+  const usage=result.usage,fallback=pricing.image({model,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,quoteTokens:entry.quoteTokens,count:received,refs:params.refs?.length??0}).fen;
+  const cost=pricing.imageCost({model,priceAs:entry.priceAs,fenPerImage:entry.fenPerImage,usage,images:received,quoteFen:fallback});
+  const doubled=attempts.filter(item=>item.possible_double_charge).length;
+  let basis=Number.isSafeInteger(entry.fenPerImage)?`剧变 ${model}，按实测每张约 ${money(entry.fenPerImage)} 估算`
+   :usage&&cost.fen!==null?`剧变 ${model}，按 token：输入 ${usage.input}、输出 ${usage.output}${cost.state==='estimated'?'（按价目倍率折算）':''}`
+   :cost.fen===null?`剧变 ${model}，价目表里没有这个模型的价格`:`剧变 ${model}，供应商没回用量，按报价估算`;
+  if(doubled)basis+=`；另有 ${doubled} 次超时的尝试可能也扣了费`;
+  const units={...parse(row.units_json,{}),images:outputs.length,...usage?{tokens_in:usage.input,tokens_out:usage.output}:{},...typeof result.requestId==='string'?{upstream_request_id:result.requestId}:{}};
+  const fields={model,units_json:JSON.stringify(units),cost_fen:cost.fen,cost_state:cost.fen===null?'unpriced':cost.state,cost_basis:basis,outputs_json:JSON.stringify(outputs)};
+  if(!outputs.length)return finish(row,params,{...fields,status:'failed',error_kind:'storage_failed',error_text:TEXT.storage});
+  return finish(row,params,{...fields,status:'done',progress:null});
+ }
+ function mediaKitKind(error){
+  const code=error?.code;
+  if(error?.uncertain)return 'timeout';
+  return {insufficient_balance:'upstream_quota',auth:'supplier_refused',forbidden:'supplier_refused',throttled:'rate_limited',unavailable:'server_error',bad_request:'rejected',not_found:'not_found',timeout:'unsent',network:'unsent',bad_response:'timeout'}[code]??'unsent';
+ }
+ async function presignedImages(params){
+  const images=[];
+  for(const [ref,role] of [...(params.refs??[]).map(ref=>[ref,'reference_image']),...params.first_frame?[[params.first_frame,'first_frame']]:[]]){
+   const head=await tos.headObject(ref.key);if(!head)throw new JubianGenError('source_failed');
+   images.push({url:tos.presignGet(ref.key,{expiresSec:3600}),role});
+  }
+  return images;
+ }
+ async function runSubmit(id){
+  const row=store.get(id);if(!row||row.status!=='queued')return;
+  const params=parse(row.params_json,{});
+  if(!store.update(id,{status:'running'},['queued']))return;
+  let taskId;
+  try{
+   if(row.kind==='video'){
+    const images=await presignedImages(params);
+    ({taskId}=await jubian.submitVideo({model:row.model,prompt:params.prompt,images,ratio:params.ratio,durationSec:params.duration_sec,resolution:params.resolution,audio:params.audio,signal:controller.signal}));
+    mark(row.model);
+   }else{
+    const head=await tos.headObject(params.source.key);if(!head)throw new JubianGenError('source_failed');
+    const videoUrl=tos.presignGet(params.source.key,{expiresSec:3600});
+    ({taskId}=row.kind==='upscale'?await mediakit.submitUpscale({videoUrl,resolution:params.resolution,clientToken:id}):await mediakit.submitErase({videoUrl,...params.region?{region:params.region}:{},clientToken:id}));
+   }
+  }catch(error){
+   const kind=error instanceof JubianGenError?error.kind:error?.name==='MediaKitError'?mediaKitKind(error):error?.name==='TosError'?'source_failed':'timeout';
+   if(row.kind==='video')mark(row.model,kind);
+   console.error(`[muse-gen] job ${id} submit ${row.model} ${kind}${failureDetail(error)}`);
+   return finish(row,params,failure(row,params,kind));
+  }
+  store.update(id,{upstream_task_id:taskId},['running']);
+  watch(row,limits.pollMs+jitter());
+ }
+ function watch(row,wait){polls.set(row.id,{due:now()+wait,account:row.account_id,misses:0,notFound:0,busy:false});}
+ async function poll(id,entry){
+  const row=store.get(id);
+  if(!row||row.status!=='running'||!row.upstream_task_id){polls.delete(id);return;}
+  const params=parse(row.params_json,{}),deadline=(row.started_at??row.created_at)+(row.kind==='video'?limits.videoDeadlineMs:limits.mediakitDeadlineMs);
+  let state;
+  try{state=row.provider==='mediakit'?await mediakit.status(row.kind,row.upstream_task_id):await jubian.videoStatus(row.upstream_task_id,{signal:controller.signal});entry.misses=0;}
+  catch(error){
+   if(closed)return;
+   const missing=error?.kind==='not_found'||error?.code==='not_found';
+   entry.notFound=missing?entry.notFound+1:0;entry.misses++;
+   if(entry.notFound>=3){polls.delete(id);finish(row,params,failure(row,params,'lost'));return;}
+   if(now()>=deadline){polls.delete(id);finish(row,params,failure(row,params,'deadline'));return;}
+   entry.due=now()+Math.min(limits.pollMs*2**Math.min(entry.misses,4),120000)+jitter();return;
+  }
+  if(state.state==='queued'||state.state==='running'){
+   if(Number.isFinite(state.progress)){const progress=Math.round(Math.min(1,Math.max(0,state.progress))*1000)/1000;if(progress!==row.progress)store.update(id,{progress},['running']);}
+   if(now()>=deadline){polls.delete(id);finish(row,params,failure(row,params,'deadline'));return;}
+   entry.due=now()+limits.pollMs+jitter();return;
+  }
+  polls.delete(id);
+  if(state.state==='succeeded')return completeTask(row,params,state);
+  const content=/sensitive|risk|moderation|policy|审核|违规|敏感/i.test(state.errorCode??'');
+  if(Number.isSafeInteger(state.tokens)&&state.tokens>0&&row.kind==='video'){
+   const cost=pricing.videoCost({model:row.model,tokens:state.tokens,resolution:params.resolution,quoteFen:row.quote_fen});
+   return finish(row,params,{...failure(row,params,content?'content_rejected':'task_failed'),cost_fen:cost.fen,cost_state:cost.fen===null?'unpriced':cost.state,cost_basis:`剧变 ${row.model}，失败但按 token 计费：${state.tokens}`});
+  }
+  return finish(row,params,failure(row,params,content?'content_rejected':'task_failed'));
+ }
+ async function completeTask(row,params,state){
+  const key=`muse-gen/out/${month(row.created_at)}/${row.id}/0.mp4`;
+  const seconds=row.kind==='video'?(Number.isFinite(state.durationSec)?state.durationSec:params.duration_sec):state.durationSec;
+  let cost,basis,units=parse(row.units_json,{});
+  if(row.kind==='video'){
+   cost=pricing.videoCost({model:row.model,tokens:state.tokens,resolution:params.resolution,quoteFen:row.quote_fen});
+   basis=Number.isSafeInteger(state.tokens)&&cost.state==='exact'?`剧变 ${row.model}，按 token：${state.tokens}（${params.resolution} ${seconds} 秒）`:`剧变 ${row.model}，供应商没回用量，按报价估算`;
+   units={...units,seconds,resolution:params.resolution,...Number.isSafeInteger(state.tokens)?{tokens:state.tokens}:{}};
+  }else if(row.kind==='upscale'){
+   cost=pricing.upscaleCost(state.durationSec,row.quote_fen,params.resolution,state.fps);
+   basis=Number.isFinite(state.durationSec)?`MediaKit 画质提升标准版，按 ${Math.round(state.durationSec*10)/10} 秒、${params.resolution}${Number.isFinite(state.fps)?' '+Math.round(state.fps)+'fps':''}`:'MediaKit 画质提升，火山没回时长，按报价估算';
+   units={...units,...Number.isFinite(state.durationSec)?{seconds:state.durationSec}:{}};
+  }else{
+   cost=pricing.eraseCost(state.durationSec,row.quote_fen);basis=Number.isFinite(state.durationSec)?`MediaKit 字幕擦除精细化版，按 ${Math.round(state.durationSec*10)/10} 秒`:'MediaKit 字幕擦除，火山没回时长，按报价估算';
+   units={...units,...Number.isFinite(state.durationSec)?{seconds:state.durationSec}:{}};
+  }
+  const fields={units_json:JSON.stringify(units),cost_fen:cost.fen,cost_state:cost.fen===null?'unpriced':cost.state,cost_basis:basis};
+  let head;
+  try{head=await fetchInto(key,state.resultUrl,'video/mp4');}
+  catch(error){void error;return finish(row,params,{...fields,status:'failed',error_kind:'storage_failed',error_text:TEXT.storage});}
+  const output={ref:`go_${row.id.slice(3)}_0`,kind:'video',key,mime:/^video\//.test(head.contentType??'')?head.contentType:'video/mp4',bytes:head.bytes,...Number.isFinite(seconds)?{sec:seconds}:{}};
+  return finish(row,params,{...fields,status:'done',progress:null,outputs_json:JSON.stringify([output])});
+ }
+
+ // ---- queues ----
+ function release(accountId){const n=(pending.get(accountId)??1)-1;if(n>0)pending.set(accountId,n);else pending.delete(accountId);}
+ function enqueue(row){(row.kind==='image'?imageQueue:submitQueue).push({id:row.id,account:row.account_id});pending.set(row.account_id,(pending.get(row.account_id)??0)+1);}
+ function drain(queue,active,room,perAccount,run,count){
+  for(let i=0;i<queue.length&&room();){
+   const item=queue[i];if((active.get(item.account)??0)>=perAccount){i++;continue;}
+   queue.splice(i,1);active.set(item.account,(active.get(item.account)??0)+1);count(1);
+   track(run(item.id).catch(error=>{void error;console.error('[muse-gen] job runner failed');}).finally(()=>{
+    const n=(active.get(item.account)??1)-1;if(n>0)active.set(item.account,n);else active.delete(item.account);count(-1);release(item.account);pump();
+   }));
+  }
+ }
+ function pump(){
+  if(closed)return;
+  drain(imageQueue,activeImage,()=>imageRunning<limits.imageTotal,limits.imagePerAccount,runImage,n=>{imageRunning+=n;});
+  drain(submitQueue,activeSubmit,()=>submitRunning<limits.submitTotal,limits.submitPerAccount,runSubmit,n=>{submitRunning+=n;});
+ }
+ function tick(){
+  if(closed)return;
+  const time=now();
+  for(const [id,entry] of polls){
+   if(pollRunning>=limits.pollsInFlight)break;
+   if(entry.busy||entry.due>time)continue;
+   entry.busy=true;pollRunning++;
+   track(poll(id,entry).catch(error=>{void error;console.error('[muse-gen] poll failed');}).finally(()=>{entry.busy=false;pollRunning--;}));
+  }
+ }
+ function admit(kind,accountId){
+  if(!admitting)throw new HttpError(503,'gateway_restarting',TEXT.restarting);
+  const queued=kind==='image'?imageQueue.length+imageRunning:submitQueue.length+submitRunning;
+  if(queued>=limits.queueTotal||(pending.get(accountId)??0)>=limits.queuePerAccount||kind!=='image'&&polls.size>=limits.pollTracked)throw new HttpError(429,'rate_limited',TEXT.busy,{retryAfter:30});
+ }
+
+ // ---- routes ----
+ async function submit(kind,req,res,session,currentSession,answer){
+  rate('submit:'+kind,session.id,60);
+  const body=await readJson(req);
+  const requestId=plain(body)?body.request_id:undefined;
+  // The job's identity is what is generated and charged. Whether a spending card was shown and the labels (project, purpose,
+  // episode) may differ on a retry of the same request_id; they never make it a different job.
+  const identity=fields=>sha256(kind+'\n'+canonical(plain(fields)?Object.fromEntries(Object.entries(fields).filter(([key])=>!NON_IDENTITY.has(key))):fields));
+  const hash=identity(body);
+  // Rows stored before this rule hashed everything except request_id, `carded` included; a retry still matches them with
+  // `carded` as sent, flipped or absent.
+  const legacy=plain(body)?[body,{...body,carded:true},{...body,carded:false},Object.fromEntries(Object.entries(body).filter(([key])=>key!=='carded'))]
+   .map(fields=>sha256(kind+'\n'+canonical(Object.fromEntries(Object.entries(fields).filter(([key])=>key!=='request_id'))))):[];
+  const same=row=>row.params_hash===hash||legacy.includes(row.params_hash);
+  // A repeated submit returns the original receipt before any other check, so a client can always recover its job id.
+  if(typeof requestId==='string'&&REQUEST_ID.test(requestId)){
+   const existing=store.byRequest(session.id,requestId);
+   if(existing){if(!same(existing))throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');answer(202,{job_id:existing.id,request_id:requestId,state:existing.status});return;}
+  }
+  if(!configured(kind))throw new HttpError(503,'gen_not_configured',TEXT.notConfigured);
+  const job=await prepare(kind,body,session,{quote:false});
+  const stop=await stopList?.check(session.id);if(stop)throw new HttpError(402,'quota_exhausted',stop.reason,{...Number.isSafeInteger(stop.limitFen)?{limit_fen:stop.limitFen,left_fen:Math.max(0,stop.limitFen-stop.usedFen)}:{},...quotaLabels(stop)});
+  admit(kind,session.id);
+  if(currentSession&&currentSession()?.token!==session.token)throw new HttpError(401,'account_session_expired','登录已失效，请重新登录');
+  // The quote is held in the money ledger with no await before the job row exists; the same request_id holds once.
+  const refused=credit?.genHold({account:session.id,requestId:job.requestId,kind,model:job.model,quoteFen:job.quote.fen,labels:{...creditLabels(req.headers),...job.project?{project:String(job.project).slice(0,40)}:{}}});
+  if(refused)throw new HttpError(402,'quota_exhausted',refused.reason,{left_fen:refused.left_fen,quota_kind:refused.quota_kind,...refused.need_fen===undefined?{}:{need_fen:refused.need_fen},...refused.lead_name?{lead_name:refused.lead_name}:{}});
+  const id='gj_'+hex(),time=now();
+  const inserted=store.insert({id,account_id:session.id,request_id:job.requestId,params_hash:hash,kind,provider:job.provider,model:job.model,status:'queued',project:job.project??null,purpose:job.purpose,episode:job.episode,
+   prompt_preview:job.prompt===undefined?null:codePointPrefix(job.prompt,120),prompt_head:job.prompt===undefined?null:codePointPrefix(job.prompt,500),units_json:JSON.stringify(job.units),
+   quote_fen:job.quote.fen,cost_fen:job.quote.fen,cost_state:job.quote.fen===null?'unpriced':'estimated',cost_basis:job.basis,carded:job.carded?1:0,outputs_json:'[]',attempts_json:'[]',
+   params_json:JSON.stringify(job.params),created_at:time,started_at:time});
+  if(!inserted){const existing=store.byRequest(session.id,job.requestId);if(existing&&same(existing)){answer(202,{job_id:existing.id,request_id:job.requestId,state:existing.status});return;}throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');}
+  enqueue({id,kind,account_id:session.id});pump();
+  answer(202,{job_id:id,request_id:job.requestId,state:'queued'});
+ }
+ async function quote(kind,req,session,answer){
+  rate('quote',session.id,120);
+  if(!configured(kind))throw new HttpError(503,'gen_not_configured',TEXT.notConfigured);
+  const job=await prepare(kind,await readJson(req),session,{quote:true});
+  answer(200,{fen:job.quote.fen,yuan:yuan(job.quote.fen),basis:job.basis,model:job.model});
+ }
+ async function estimate(req,session,answer){
+  rate('estimate',session.id,60);
+  const body=await readJson(req,262144);only(body,['items']);
+  if(!Array.isArray(body.items)||!body.items.length||body.items.length>200)throw invalid('items 要有 1–200 项');
+  let total=0,missing;const items=[];
+  body.items.forEach((item,index)=>{
+   only(item,['model','resolution','ratio','duration_sec','shots']);
+   const entry=typeof item.model==='string'?models.video.models.get(item.model):undefined;if(!entry)throw invalid(`第 ${index+1} 项：没有这个出视频模型`);
+   const resolution=item.resolution??'720p';if(!entry.resolutions.includes(resolution))throw invalid(`第 ${index+1} 项：这个模型不支持这个分辨率`);
+   if(item.ratio!==undefined&&!entry.ratios.includes(item.ratio))throw invalid(`第 ${index+1} 项：这个模型不支持这个比例`);
+   if(!entry.durations.includes(item.duration_sec))throw invalid(`第 ${index+1} 项：时长不对`);
+   if(!Number.isSafeInteger(item.shots)||item.shots<1||item.shots>10000)throw invalid(`第 ${index+1} 项：shots 要是 1–10000`);
+   if(entry.unavailable){missing??=`第 ${index+1} 项（${entry.id}）暂不可用：${entry.unavailable.reason}`;items.push({fen:null,yuan:null,basis:`暂不可用：${entry.unavailable.reason}`,unavailable:{reason:entry.unavailable.reason}});return;}
+   const q=pricing.video({model:entry.id,seconds:item.duration_sec,resolution});
+   if(q.fen===null){missing??=`第 ${index+1} 项（${entry.id}）算不出价：${q.basis}`;items.push({fen:null,yuan:null,basis:q.basis});return;}
+   const fen=q.fen*item.shots;total+=fen;
+   items.push({fen,yuan:yuan(fen),basis:`${entry.id} ${resolution} ${item.duration_sec} 秒 × ${item.shots} 条，每条约 ${money(q.fen)}（按剧变价目估算）`});
+  });
+  answer(200,missing?{fen:null,yuan:null,basis:missing,items}:{fen:total,yuan:yuan(total),basis:`共 ${items.length} 项，按剧变价目估算`,items});
+ }
+ async function getJob(id,session,answer){
+  rate('jobs',session.id,120);
+  const row=/^gj_[0-9a-f]{24}$/.test(id)?store.get(id):undefined;
+  if(!row)throw new HttpError(404,'not_found','没有这条生成记录');
+  if(row.account_id!==session.id&&!(await viewers?.canSee(session.id,row.account_id)))throw new HttpError(403,'forbidden',FORBIDDEN);
+  if(row.kind==='video'&&row.error_kind==='upstream_unavailable')await jubianCatalog();
+  answer(200,jobView(row,{list:false}));
+ }
+ async function listJobs(search,session,answer){
+  rate('jobs',session.id,120);
+  const allowed=['state','kind','from','to','cursor','q','who','project','limit'],params={};
+  for(const [key,value] of search){if(!allowed.includes(key)||Object.hasOwn(params,key))throw invalid(`查询参数 ${key} 不对`);params[key]=value;}
+  const who=params.who||session.id;if(!ACCOUNT.test(who))throw invalid('who 不对');
+  if(params.state&&!GEN_STATES.includes(params.state))throw invalid('state 不对');
+  if(params.kind&&!GEN_KINDS.includes(params.kind))throw invalid('kind 不对');
+  const q=params.q?text(params.q,{max:50,name:'q'})?.toLowerCase():undefined,project=params.project?text(params.project,{max:100,name:'project'}):undefined;
+  const limit=params.limit===undefined?20:Number(params.limit);if(!Number.isSafeInteger(limit)||limit<1||limit>50||params.limit!==undefined&&!/^\d+$/.test(params.limit))throw invalid('limit 要是 1–50');
+  const time=value=>{if(/^\d{1,16}$/.test(value))return Number(value);if(!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value))throw invalid('时间要带时区');const ms=Date.parse(value);if(!Number.isFinite(ms))throw invalid('时间不对');return ms;};
+  const filters=sha256(JSON.stringify([who,params.state??'',params.kind??'',project??'',q??'',params.from??'',params.to??''])).slice(0,16);
+  let from,to,before;
+  if(params.cursor){
+   let cursor;try{cursor=JSON.parse(Buffer.from(params.cursor,'base64url').toString('utf8'));}catch{throw invalid('cursor 不对');}
+   if(!plain(cursor)||cursor.f!==filters)throw new HttpError(400,'cursor_mismatch','筛选条件变了，请从第一页重新查');
+   if(![cursor.c,cursor.from,cursor.to].every(Number.isSafeInteger)||typeof cursor.i!=='string'||cursor.i.length>40)throw invalid('cursor 不对');
+   ({from,to}=cursor);before={createdAt:cursor.c,id:cursor.i};
+  }else{
+   to=params.to===undefined?now():time(params.to);from=params.from===undefined?to-7*86400000:time(params.from);
+   if(from>to)throw invalid('from 要早于 to');
+   if(to-from>31*86400000)from=to-31*86400000;
+  }
+  if(who!==session.id&&!(await viewers?.canSee(session.id,who)))throw new HttpError(403,'forbidden',FORBIDDEN);
+  const match=row=>(!params.state||row.status===params.state)&&(!params.kind||row.kind===params.kind)&&(!project||row.project===project)&&(!q||String(row.prompt_head??'').toLowerCase().includes(q));
+  const page=store.list({accountId:who,from,to,before,match,limit,scanLimit:limits.scanLimit});
+  const next=page.next?Buffer.from(JSON.stringify({c:page.next.createdAt,i:page.next.id,f:filters,from,to})).toString('base64url'):null;
+  answer(200,{items:page.rows.map(row=>jobView(row,{list:true})),next,window:{from:iso(from),to:iso(to)}});
+ }
+ async function media(req,session,answer){
+  rate('media',session.id,120);
+  const body=await readJson(req);only(body,['refs','size']);
+  if(!Array.isArray(body.refs)||!body.refs.length||body.refs.length>120)throw invalid('refs 要有 1–120 个');
+  const size=body.size??'full';if(!['full','thumb'].includes(size))throw invalid('size 要是 full 或 thumb');
+  const jobs=store.getMany(body.refs.filter(ref=>typeof ref==='string'&&/^go_[0-9a-f]{24}_[0-9]{1,2}$/.test(ref)).map(ref=>'gj_'+ref.slice(3,27)));
+  const seen=new Map(),expires=Math.floor(now()/1000)+3600;
+  const allowed=async owner=>{if(owner===session.id)return true;if(!seen.has(owner))seen.set(owner,!!(await viewers?.canSee(session.id,owner)));return seen.get(owner);};
+  const items=[];
+  for(const ref of body.refs){
+   const miss=(code,reason)=>items.push({ref,ok:false,code,reason});
+   if(typeof ref!=='string'||!REF.test(ref)){miss('not_found','没有这个文件');continue;}
+   let object;
+   if(ref.startsWith('gi_')){const row=store.input(ref);if(!row||row.account_id!==session.id){miss('not_found','没有这个文件');continue;}object={key:row.key,kind:row.kind,mime:row.mime,bytes:row.bytes};}
+   else{
+    const row=jobs.get('gj_'+ref.slice(3,27));
+    if(!row){miss('not_found','没有这条生成记录');continue;}
+    if(!(await allowed(row.account_id))){miss('forbidden',FORBIDDEN);continue;}
+    if(row.status!=='done'){miss('not_ready',row.status==='failed'||row.status==='canceled'||row.status==='uncertain'?'这条生成没有成品':'还在生成，还没有成品');continue;}
+    object=parse(row.outputs_json,[]).find(item=>item.ref===ref);
+    if(!object){miss('not_found','没有这个文件');continue;}
+    if(object.gone){miss('gone','文件已经按保留期删了');continue;}
+   }
+   if(!tos){miss('unavailable','签名链接暂时出不来，请稍后再试');continue;}
+   const process=size==='thumb'&&thumbs?object.kind==='image'?'image/resize,w_480':'video/snapshot,t_1000,f_jpg,w_480':undefined;
+   let url;try{url=tos.presignGet(object.key,{expiresSec:3600,...process?{process}:{}});}catch(error){void error;miss('unavailable','签名链接暂时出不来，请稍后再试');continue;}
+   items.push({ref,ok:true,url,expires_at:expires,kind:object.kind,mime:object.mime,bytes:object.bytes,...Number.isFinite(object.w)?{width:object.w}:{},...Number.isFinite(object.h)?{height:object.h}:{},
+    ...Number.isFinite(object.sec)?{duration_sec:object.sec}:{},...size==='thumb'?{thumb:!!process}:{}});
+  }
+  answer(200,{items});
+ }
+ async function upload(req,session,answer){
+  rate('upload',session.id,60);
+  if(!tos)throw new HttpError(503,'gen_not_configured',TEXT.notConfigured);
+  if(!admitting)throw new HttpError(503,'gateway_restarting',TEXT.restarting);
+  const body=await readJson(req);only(body,['kind','mime','bytes','sha256']);
+  if(!['image','video'].includes(body.kind))throw invalid('kind 要是 image 或 video');
+  if(!UPLOAD_MIMES[body.kind].includes(body.mime))throw invalid(body.kind==='image'?'图片只收 PNG、JPEG、WebP':'视频只收 MP4、MOV');
+  const max=body.kind==='image'?IMAGE_MAX_BYTES:VIDEO_MAX_BYTES;
+  if(!Number.isSafeInteger(body.bytes)||body.bytes<1||body.bytes>max)throw invalid(body.kind==='image'?'图片要小于 20 MB':'视频要小于 2 GB');
+  if(typeof body.sha256!=='string'||!/^[0-9a-f]{64}$/.test(body.sha256))throw invalid('sha256 要是 64 位小写十六进制');
+  const ref='gi_'+hex(),key=`muse-gen/in/${month(now())}/${ref}.${MIME_EXT[body.mime]}`;
+  const signed=tos.presignPut(key,{expiresSec:900,contentType:body.mime,contentLength:body.bytes});
+  store.addInput({ref,account_id:session.id,key,kind:body.kind,mime:body.mime,bytes:body.bytes,sha256:body.sha256});
+  answer(200,{ref,put_url:signed.url,headers:signed.headers,expires_at:Math.floor(now()/1000)+900});
+ }
+ async function quotaView(session,answer){
+  rate('quota',session.id,60);
+  const q=stopList?await stopList.quota(session.id):{month:null,limitFen:null,usedFen:null,unpriced:null,blocked:false,enforced:false,generatedAt:null,stale:true};
+  answer(200,{period:'month',month:q.month,limit_fen:q.limitFen,used_fen:q.usedFen,left_fen:q.limitFen===null?null:Math.max(0,q.limitFen-(q.usedFen??0)),unpriced:q.unpriced??null,enforced:!!q.enforced,
+   blocked:q.blocked,...q.blocked?{reason:q.reason,...quotaLabels(q)}:{},as_of:iso(q.generatedAt),stale:q.stale});
+ }
+ async function modelList(session,answer){
+  rate('models',session.id,60);
+  const ids=await jubianCatalog(),visible=id=>!!jubian?.configured()&&(!ids||ids.has(id));
+  const chain=models.image.chain.filter(id=>visible(id)&&!models.image.models.get(id).unavailable),current=stickyModel()&&visible(stickyModel())?stickyModel():chain[0]??null;
+  const imageModels=[...models.image.models.values()].filter(entry=>visible(entry.id));
+  const union=(list,key)=>[...new Set(list.flatMap(entry=>entry[key]))];
+  const inChain=chain.map(id=>models.image.models.get(id));
+  answer(200,{
+   image:{logical:{id:IMAGE_LOGICAL,default:true,chain,current,cooldown_min:models.image.cooldownMs/60000,ratios:RATIOS.filter(r=>union(inChain,'ratios').includes(r)),counts:union(inChain,'counts').sort((a,b)=>a-b)},
+    models:imageModels.map(entry=>({id:entry.id,price:imagePrice(entry),...statusView(entry),ratios:entry.ratios,counts:entry.counts}))},
+   video:{models:[...models.video.models.values()].filter(entry=>visible(entry.id)).map(entry=>({id:entry.id,price:videoPrice(entry.id),...statusView(entry),ratios:entry.ratios,durations:entry.durations,resolutions:entry.resolutions,audio:entry.audio}))},
+   upscale:mediakit?{resolutions:models.upscale.resolutions,price:{unit:'second',yuan_per_unit:0.0125,basis:'按源视频每秒 1.25 分'}}:null,
+   erase:mediakit?{price:{unit:'second',yuan_per_unit:null,basis:'字幕擦除还没有定价（火山价格未核对）'}}:null,
+  });
+ }
+
+ return {
+  /** Answer one `/api/muse/gen/*` request for an authenticated session.
+   * @param {import('node:http').IncomingMessage} req Request.
+   * @param {import('node:http').ServerResponse} res Response.
+   * @param {object} context `{path, session, currentSession?}`; `currentSession()` returns the live session or null.
+   * @returns {Promise<void>} Resolves after the answer is written.
+   */
+  async handle(req,res,{path,session,currentSession}){
+   const answer=(status,value,headers={})=>{if(res.headersSent||res.destroyed)return;res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff',...headers});res.end(JSON.stringify(value));};
+   try{
+    const sub=path.slice('/api/muse/gen/'.length),method=req.method,url=new URL(req.url,'http://localhost');
+    const expect=verb=>{if(method!==verb)throw new HttpError(405,'method_not_allowed','请求方法不对');};
+    if(sub==='models'){expect('GET');await modelList(session,answer);return;}
+    if(sub==='quota'){expect('GET');await quotaView(session,answer);return;}
+    if(sub==='jobs'){expect('GET');await listJobs(url.searchParams,session,answer);return;}
+    if(sub.startsWith('jobs/')){expect('GET');await getJob(sub.slice(5),session,answer);return;}
+    if(sub==='media'){expect('POST');await media(req,session,answer);return;}
+    if(sub==='upload'){expect('POST');await upload(req,session,answer);return;}
+    if(sub==='video/estimate'){expect('POST');await estimate(req,session,answer);return;}
+    const [kind,action,...rest]=sub.split('/');
+    if(GEN_KINDS.includes(kind)&&!rest.length&&(action===undefined||action==='quote')){expect('POST');if(action)await quote(kind,req,session,answer);else await submit(kind,req,res,session,currentSession,answer);return;}
+    throw new HttpError(404,'not_found','接口不存在');
+   }catch(error){
+    if(error instanceof HttpError){answer(error.status,{code:error.code,reason:error.reason,...error.extra.retryAfter?{}:error.extra},error.status===429?{'retry-after':String(error.extra.retryAfter??60)}:error.status===405?{allow:'GET, POST'}:{});return;}
+    console.error('[muse-gen] request failed: '+String(error?.code??error?.name??'error').replace(/[^A-Za-z0-9_.-]/g,'').slice(0,40));answer(500,{code:'gen_failed',reason:'生成服务出错了，请稍后再试'});
+   }
+  },
+  /** Recover the previous process's jobs and start the poll timer. @returns {{interrupted:number, uncertain:number, queued:number, polling:number}} Recovery counts. */
+  start(){
+   const recovered=store.recover({keepQueued:limits.queueTotal,interrupted:TEXT.interrupted,uncertain:TEXT.uncertain});
+   const queued=store.queued(limits.queueTotal);for(const row of queued)enqueue(row);
+   const running=store.runningWithTask(limits.pollTracked);for(const row of running)watch(row,jitter());
+   if(running.length>=limits.pollTracked)console.error('[muse-gen] more running provider tasks than the poll limit; the rest resume after a restart');
+   timer=setInterval(tick,limits.tickMs);timer.unref?.();pump();
+   return {...recovered,queued:queued.length,polling:running.length};
+  },
+  /** Refuse new submits and uploads (shutdown begins). @returns {void} */
+  stopAdmission(){admitting=false;},
+  /** Stop timers, abort provider calls (unanswered paid calls become `uncertain`), wait briefly for writes, close the database. @returns {Promise<void>} */
+  async close(){
+   if(closed)return;closed=true;admitting=false;clearInterval(timer);controller.abort();
+   await Promise.race([Promise.allSettled([...inflight]),delay(limits.closeWaitMs)]);
+   store.close();
+  },
+  /** Health view without ids, prompts or URLs. @returns {object} Queue sizes and part states. */
+  status(){return {images:{queued:imageQueue.length,running:imageRunning},submits:{queued:submitQueue.length,running:submitRunning},polls:{tracked:polls.size,running:pollRunning},
+   stickyImage:stickyModel()??null,configured:{image:configured('image'),video:configured('video'),upscale:configured('upscale'),erase:configured('erase')},pricing:pricing.status?.()};},
+ };
+}
+
+/** Open the relay from the environment: database, 剧变 client, TOS and MediaKit (each optional), prices; then recover jobs.
+ * @param {object} options `{env, accountFile, globalModels, stopList, credit?, viewers, tosModule:{createTosClient, loadTosConfig}, mediaKitModule:{createMediaKit, loadMediaKitConfig}, now?}`.
+ * @returns {Promise<object>} Started relay.
+ * @throws {Error} Invalid settings, model table or database.
+ */
+export async function openGenRelay({env=process.env,accountFile,globalModels,stopList,credit,viewers,tosModule,mediaKitModule,now=Date.now}){
+ const config=resolveGenConfig(env,{accountFile});
+ const models=validateGenModels(applyGenUnavailable(config.modelsFile?JSON.parse(await readFile(config.modelsFile,'utf8')):DEFAULT_GEN_MODELS,config.unavailable??new Map()));
+ // Storage and MediaKit are optional parts: bad or missing settings turn their routes off instead of stopping the gateway.
+ const optional=(name,build)=>{try{return build();}catch(error){void error;console.error(`[muse-gen] ${name} settings are invalid; that part of generation is off`);return undefined;}};
+ const tosConfig=optional('Storage',()=>tosModule?.loadTosConfig(env)),mediaKitConfig=optional('MediaKit',()=>mediaKitModule?.loadMediaKitConfig(env));
+ const tos=tosConfig&&optional('Storage',()=>tosModule.createTosClient(tosConfig)),mediakit=mediaKitConfig&&optional('MediaKit',()=>mediaKitModule.createMediaKit(mediaKitConfig));
+ const jubian=createJubianGen({globalModels,baseUrl:config.jubianBaseUrl});
+ const pricing=createGenPricing({now,quotaPerYuan:models.quotaPerYuan});
+ const store=await openGenStore(config.dbFile,{now});
+ try{
+  // The keyless price list is fetched only when 剧变 is configured; startup waits at most 3 s for it.
+  if(jubian.configured())await Promise.race([pricing.ready(),delay(3000)]);
+  const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,models,thumbs:config.thumbs,now});
+  const recovered=relay.start();
+  console.log(`[muse-gen] ready: storage ${tos?'on':'off'}, MediaKit ${mediakit?'on':'off'}, 剧变 ${jubian.configured()?'on':'off'}; recovered ${recovered.queued} queued, ${recovered.polling} polling, ${recovered.uncertain} uncertain`);
+  return relay;
+ }catch(error){store.close();throw error;}
+}

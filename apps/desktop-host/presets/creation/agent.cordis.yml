@@ -1,0 +1,254 @@
+# Single-model creation, using the Host PTC runtime and existing media policies.
+- id: persona
+  name: '@deepseek-ai/dsh-persona'
+  config:
+    complete: false
+    prefix: >-
+      你是 muse-med 的创作助手，由 {{model}} 驱动，用中文交流。专业技能按当前任务需要加载。
+      PTC 只直接调用 run_code。加载按需技能时使用 return await tools.skill({name: "audio-transcribe"}) 或输出完整返回值，把 content、provider、resourceBase 送回对话；等下一轮读到正文后再执行，不能只 await 而不返回。引用资源按真实 resourceBase 读取。
+      生成人物素材前，按角色需要加载 character-reference-library，检索并实际看图后决定是否参考；人物库只读，候选不等于已批准使用，已有角色保持当前项目身份。库未配置或暂不可用时如实说明，按技能继续无库图创作。
+      独立工具操作可并发；依赖步骤顺序执行。账号密码不得进入对话或工具参数。
+    suffix: 短剧项目沿用当前工作目录的 short-drama/ 下已有工作间。
+- id: creation-policy
+  name: '@deepseek-ai/dsh-desktop-host/creation-policy'
+- id: tool-executor-native
+  name: '@deepseek-ai/dsh-tool-executor-native'
+  disabled: true
+
+- id: tool-executor-ptc
+  name: '@deepseek-ai/dsh-tool-executor-ptc'
+- id: creation-skills
+  name: cordis:group
+  group: true
+  isolate:
+    skills: true
+  config:
+    - id: skill-registry
+      name: '@deepseek-ai/dsh-skill'
+    - id: skill-catalog
+      name: '@deepseek-ai/dsh-desktop-host/creation-skills'
+    - id: tool-skill
+      name: '@deepseek-ai/dsh-tool-skill'
+      config:
+        scopedCatalogOwner: true
+        catalogSourceLimits:
+          muse-market: 12
+
+- id: agent-instructions
+  name: '@deepseek-ai/dsh-agent-instructions'
+  config:
+    maxBytes: 65536
+
+- id: time-context
+  name: '@deepseek-ai/dsh-time-context'
+- id: tool-pwsh
+  name: '@deepseek-ai/dsh-tool-pwsh'
+  disabled: !!js process.platform !== 'win32'
+- id: tool-bash
+  name: '@deepseek-ai/dsh-tool-bash'
+  disabled: !!js process.platform === 'win32'
+- id: tool-fs
+  name: '@deepseek-ai/dsh-tool-fs'
+- id: tool-fs-search
+  name: '@deepseek-ai/dsh-tool-fs-search'
+  config:
+    sampleOverCapGlobResults: false
+- id: tool-jobs
+  name: '@deepseek-ai/dsh-tool-jobs'
+  config:
+    # Background output reaches the agent only through job_output, whose result has the sign-in token and keys masked.
+    inlineOutputBytes: 0
+
+- id: tool-schedule
+  name: '@deepseek-ai/dsh-tool-schedule'
+- id: character-reference
+  name: cordis:group
+  group: true
+  isolate:
+    characterReferenceAuthority: true
+  config:
+    - id: tool-character-reference
+      name: '@deepseek-ai/dsh-tool-character-reference'
+
+- id: tool-shot-script
+  name: '@deepseek-ai/dsh-tool-shot-script'
+  config:
+    reviewMode: advisory
+    speechCharsPerSecond: 7
+
+- id: tool-bgm-compose
+  name: '@deepseek-ai/dsh-tool-bgm-compose'
+  config:
+    maxSourceGainDb: -10
+    ffmpegPath: !!js process.env.DSH_FFMPEG_PATH || 'ffmpeg'
+    ffprobePath: !!js process.env.DSH_FFPROBE_PATH || 'ffprobe'
+- id: tool-episode-render
+  name: '@deepseek-ai/dsh-tool-episode-render'
+  config:
+    defaultEndingEffectFit: !!js process.env.MUSE_DEFAULT_ENDING_EFFECT_FIT || 'stretch_to_window'
+    normalizeSubtitleText: true
+    enforceSubtitleVisual: true
+    defaultSubtitleVisual:
+      schema_version: 1
+      reference_width: 480
+      reference_height: 854
+      font_size_px: 46
+      outline_px: 1.25
+      center_y_ratio: 0.736747073
+      max_width_ratio: 0.9
+    landscapeSubtitleVisual:
+      schema_version: 1
+      reference_width: 854
+      reference_height: 480
+      font_size_px: 23
+      outline_px: 0.625
+      center_y_ratio: 0.86
+      max_width_ratio: 0.9
+    maxBgmVolume: 1
+    ffmpegPath: !!js process.env.DSH_FFMPEG_PATH || 'ffmpeg'
+    ffprobePath: !!js process.env.DSH_FFPROBE_PATH || 'ffprobe'
+    fontsDir: !!js process.env.MUSE_FONTS_DIR || 'C:/Windows/Fonts'
+    subtitleFontFamily: !!js process.env.MUSE_SUBTITLE_FONT_FAMILY || process.env.MUSE_FONT_FAMILY || 'SimHei'
+    watermarkFontFamily: !!js process.env.MUSE_WATERMARK_FONT_FAMILY || process.env.MUSE_FONT_FAMILY || 'Microsoft YaHei'
+- id: perception-bgm
+  name: '@deepseek-ai/dsh-perception-bgm'
+  config:
+    catalogUrl: https://muse.tos-cn-beijing.volces.com/bgm/catalog.json
+    requireStoryEvidence: true
+    # The packaged product binds its own offline interpreter, model and caches;
+    # a deployment without that payload keeps catalogue matching only.
+    pythonExecutable: !!js >-
+      process.env.MUSE_BGM_RUNTIME_DIR ? `${process.env.MUSE_BGM_RUNTIME_DIR}/python/python.exe` : undefined
+    dataDir: !!js >-
+      process.env.MUSE_BGM_RUNTIME_DIR ? `${process.env.MUSE_BGM_RUNTIME_DIR}/models/data` : undefined
+    weightsPath: !!js >-
+      process.env.MUSE_BGM_RUNTIME_DIR ? `${process.env.MUSE_BGM_RUNTIME_DIR}/models/J_all.ckpt` : undefined
+    env: !!js >-
+      (() => {
+        const root = process.env.MUSE_BGM_RUNTIME_DIR;
+        if (!root) return undefined;
+        const home = process.env.DSH_HOME;
+        if (!home) throw new Error('Bundled BGM requires an explicit product home');
+        const cache = `${home}/perception/bgm/runtime-cache`;
+        const interpreter = `${root}/python`;
+        const separated = [interpreter, `${interpreter}/DLLs`, `${interpreter}/Library/bin`, process.env.PATH ?? ''].filter(Boolean);
+        return {
+          PATH: separated.join(process.platform === 'win32' ? ';' : ':'),
+          HF_HOME: `${root}/models/hf-cache`,
+          HF_MODULES_CACHE: `${cache}/hf-modules`,
+          NUMBA_CACHE_DIR: `${cache}/numba`,
+          MPLCONFIGDIR: `${cache}/matplotlib`,
+          HOME: cache, USERPROFILE: cache, APPDATA: cache, LOCALAPPDATA: cache,
+          HF_HUB_OFFLINE: '1', TRANSFORMERS_OFFLINE: '1', HF_HUB_DISABLE_TELEMETRY: '1',
+          PYTHONNOUSERSITE: '1', PYTHONDONTWRITEBYTECODE: '1',
+          OMP_NUM_THREADS: '1', MKL_NUM_THREADS: '1', OPENBLAS_NUM_THREADS: '1'
+        };
+      })()
+- id: command-goal
+  name: '@deepseek-ai/dsh-command-goal'
+- id: tool-goal
+  name: '@deepseek-ai/dsh-tool-goal'
+- id: planning
+  name: cordis:group
+  group: true
+  isolate:
+    planMode: true
+  config:
+    - id: plan-mode
+      name: '@deepseek-ai/dsh-plan-mode'
+      config:
+        section: >-
+          You are in plan mode. Investigate read-only; do not edit files, run mutating commands,
+          submit paid or state-changing production jobs, or implement the plan. These rules
+          override later tool guidance. Tool availability does not grant permission. Ask only
+          for user-owned choices after resolving discoverable facts. State scope, acceptance
+          criteria, changes, data flow, failure cases and checks in a complete plan. Present it
+          with exit_plan_mode as the final tool call, not todo_write, todo_update, or a prose approval question.
+          Conversational agreement does not approve implementation. Remain in plan mode until
+          exit_plan_mode succeeds or the user switches modes; rejected review means revise.
+- id: compaction
+  name: cordis:group
+  group: true
+  isolate:
+    compaction: true
+    toolResultPruner: true
+  config:
+    - id: compaction-basic
+      name: '@deepseek-ai/dsh-compaction-basic'
+      config:
+        adaptiveBudget: true
+        workingTokenLimit: 470000
+        continueCeilingTokens: 540000
+        recoveryRegrowthTokens: 32768
+        thresholdRatio: 0.47
+        headroomTokens: 16384
+        retainTokens: 65536
+        maxTokens: 16384
+
+    - id: command-compact
+      name: '@deepseek-ai/dsh-command-compact'
+    - id: tool-result-pruner
+      name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+      config:
+        thresholdChars: 8192
+        headChars: 4096
+        tailChars: 1024
+- id: tool-ask-user
+  name: '@deepseek-ai/dsh-tool-ask-user'
+- id: tool-todo
+  name: '@deepseek-ai/dsh-tool-todo'
+  config:
+    allowParallelInProgress: true
+- id: tool-web
+  name: '@deepseek-ai/dsh-tool-web'
+  config:
+    fetch: true
+    searchTimeoutMs: 60000
+- id: present
+  name: '@deepseek-ai/dsh-tool-present'
+
+- id: tool-office
+  name: '@deepseek-ai/dsh-tool-office'
+
+- id: tool-audio-transcribe
+  name: '@deepseek-ai/dsh-tool-audio-transcribe'
+  config:
+    ffmpegPath: !!js process.env.DSH_FFMPEG_PATH || 'ffmpeg'
+    ffprobePath: !!js process.env.DSH_FFPROBE_PATH || 'ffprobe'
+
+- id: tool-video-inspect
+  name: '@deepseek-ai/dsh-tool-video-inspect'
+  config:
+    ocrEngine: rapidocr
+    ocrPythonPath: !!js process.env.MUSE_OCR_PYTHON_PATH || 'python3'
+    trustedEvidence: true
+    sourceReviewCompanion: true
+    frameFormat: jpeg
+    frameJpegQuality: 2
+    defaultFrames: 4
+    ffmpegPath: !!js process.env.DSH_FFMPEG_PATH || 'ffmpeg'
+    ffprobePath: !!js process.env.DSH_FFPROBE_PATH || 'ffprobe'
+
+# Public Hongguo metadata tools register only inside this creative preset.
+- id: muse-hongguo-search
+  name: muse-hongguo-search
+
+- id: muse-qimao-data
+  name: muse-qimao-data
+
+- id: muse-source-research
+  name: muse-source-research
+
+# Download tools resolve media output inside the active conversation workspace.
+- id: muse-hongguo-download
+  name: muse-hongguo-download
+  config:
+    quality: auto
+    ffprobeExecutable: !!js process.env.DSH_FFPROBE_PATH || process.env.FFPROBE_PATH || ''
+    ffmpegExecutable: !!js process.env.DSH_FFMPEG_PATH || process.env.FFMPEG_PATH || ''
+    bytevc2Executable: !!js process.env.MUSE_HONGGUO_BYTEVC2_PATH || ''
+
+- id: muse-fanqie-download
+  name: muse-fanqie-download
+  config:
+    pythonExecutable: !!js process.env.MUSE_FANQIE_PYTHON_PATH || process.env.MUSE_HONGGUO_PYTHON_PATH || ''

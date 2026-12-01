@@ -1,0 +1,15 @@
+version: 1
+scenario: muse-video-catalogue-mismatch
+profile: headless
+composition: muse-video-catalogue-mismatch
+recording: authored
+header:
+  class: muse-video-catalogue-mismatch
+  pin: true
+  systemPromptSource: muse-image-material-readback
+  toolSchemasSource: muse-image-material-readback
+writerOutput: true
+workspace:
+  final: true
+environment:
+  JUBIANAI_ADMIN_TOKEN: offline-video-catalogue-mismatch-fixture

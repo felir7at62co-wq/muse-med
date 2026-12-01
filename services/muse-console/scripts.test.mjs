@@ -1,0 +1,500 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,mkdirSync,writeFileSync,symlinkSync,rmSync,utimesSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {DatabaseSync} from 'node:sqlite';
+import {restoreDrama,archiveDrama,archiveOfScript,archiveStale,claimOfScript,claimKeyOf,claimScript,releaseClaim,assignClaim,unfinalizeScript,parseInfo,parseReadme,parseShellInfo,dramaKey,originRecordOf,setOrigin,refreshDramaSpend,handIn,charsPerMinute,LOW_DENSITY,createFolderLibrary,scriptsSchema,addVersion,listScripts,getEpisodes,getScript,scriptStats,copyFolderLibrary,pythonJsonDumps,episodesSha256,editEpisode,finalizeScript,changedOrders,stateOf,lineageReader} from './scripts.mjs';
+import {scriptsBody,scriptBody} from './pages/scripts.mjs';
+import {syncFolders} from './cycle.mjs';
+
+const tmp=()=>mkdtempSync(join(tmpdir(),'muse-scripts-'));
+const good={title:'盛夏',platform:'hongguo',workId:'hongguo:1',episodesTotal:30,episodesDone:30,durationSeconds:3600,chars:36000,status:'final',by:'转写1',finalizedAt:'2026-11-20T10:00:00Z',extra:1};
+
+test('parseInfo validates the contract and ignores unknown keys',()=>{
+ const info=parseInfo(JSON.stringify(good));
+ assert.equal(info.title,'盛夏');assert.equal('extra' in info,false);
+ assert.equal(parseInfo(JSON.stringify({title:'a',platform:'x',status:'final'})).chars,null);
+ assert.equal(parseInfo('nope'),null);assert.equal(parseInfo('[]'),null);
+ assert.equal(parseInfo(JSON.stringify({...good,status:'done'})),null);
+ assert.equal(parseInfo(JSON.stringify({...good,chars:'5'})),null);
+ assert.equal(parseInfo(JSON.stringify({...good,title:''})),null);
+ assert.equal(parseInfo(JSON.stringify({...good,finalizedAt:'yesterday'})),null);
+ assert.equal(parseInfo(JSON.stringify({...good,by:'x'.repeat(20000)})),null);
+ assert.equal(parseInfo(JSON.stringify({platform:'x',status:'final'})),null);
+});
+
+test('charsPerMinute and the density threshold',()=>{
+ assert.equal(charsPerMinute({chars:600,durationSeconds:60}),600);
+ assert.equal(charsPerMinute({chars:600,durationSeconds:0}),null);
+ assert.equal(charsPerMinute({chars:600}),null);
+ assert.equal(LOW_DENSITY,450);
+});
+
+function folders(){
+ const root=tmp();
+ mkdirSync(join(root,'盛夏'));writeFileSync(join(root,'盛夏','说明.json'),JSON.stringify(good));
+ writeFileSync(join(root,'盛夏','第001集.md'),'甲'.repeat(10));writeFileSync(join(root,'盛夏','第002集.md'),'乙'.repeat(5));writeFileSync(join(root,'盛夏','第004集.md'),'丙');
+ writeFileSync(join(root,'盛夏','第005集.md'),'x'.repeat(200*1024+1));
+ mkdirSync(join(root,'无说明'));writeFileSync(join(root,'无说明','第001集.md'),'x');
+ mkdirSync(join(root,'.hidden'));mkdirSync(join(root,'空'));
+ writeFileSync(join(root,'file.txt'),'x');
+ const outside=tmp();mkdirSync(join(outside,'外'));symlinkSync(join(outside,'外'),join(root,'链接'));
+ symlinkSync('/etc/hostname',join(root,'盛夏','第003集.md'));
+ return {root,outside};
+}
+
+test('folder library lists first level only, caches, and reads episodes safely',()=>{
+ const {root,outside}=folders();
+ try{
+  let clock=1000;
+  const lib=createFolderLibrary({root,now:()=>clock,ttlMs:600000});
+  const rows=lib.list();
+  assert.deepEqual(rows.map(row=>row.folder).sort(),['无说明','盛夏','空'].sort());
+  assert.equal(rows.find(row=>row.folder==='无说明').info,null);
+  assert.equal(rows.find(row=>row.folder==='盛夏').info.status,'final');
+  mkdirSync(join(root,'新剧'));
+  assert.equal(lib.list().length,3);
+  clock+=600001;assert.equal(lib.list().length,4);
+  assert.deepEqual(lib.orders('盛夏'),[1,2,4]);
+  const page=lib.episodes('盛夏',2,20);
+  assert.deepEqual(page.map(item=>item.order),[2,4]);
+  assert.equal(page[0].chars,5);
+  assert.equal(lib.episodes('..',1,5),null);assert.equal(lib.episodes('链接',1,5),null);assert.equal(lib.episodes('.hidden',1,5),null);
+  assert.equal(lib.episodes('盛夏',1,1).length,1);
+  assert.equal(createFolderLibrary({root,maxDramas:1}).list().length,1);
+ }finally{rmSync(root,{recursive:true,force:true});rmSync(outside,{recursive:true,force:true});}
+});
+
+const eps=[{order:2,title:'二',content:'bb'},{order:1,title:'一',content:'aaa'}];
+function store(){const dir=tmp(),db=new DatabaseSync(join(dir,'s.sqlite'));scriptsSchema(db);return {dir,db};}
+
+test('addVersion is idempotent, versions on change and keeps explicit numbers',()=>{
+ const {dir,db}=store();
+ try{
+  const meta={title:'甲',platform:'hongguo',workId:'hongguo:9',status:'final',durationSeconds:60};
+  const a=addVersion(db,{scriptKey:'k1',meta,episodes:eps,submittedBy:'u',submittedAt:10,source:'folder'});
+  assert.deepEqual(a,{id:1,version:1,created:true});
+  assert.deepEqual(addVersion(db,{scriptKey:'k1',meta,episodes:[...eps].reverse(),submittedAt:20}),{id:1,version:1,created:false});
+  const b=addVersion(db,{scriptKey:'k1',meta,episodes:[...eps,{order:3,title:'三',content:'c'}],submittedAt:30});
+  assert.equal(b.version,2);
+  const row=getScript(db,1);
+  assert.equal(row.script.episodes,3);assert.equal(row.script.chars,6);assert.equal(row.script.current_version,2);assert.equal(row.versions.length,2);assert.equal(row.script.cpm,6);
+  assert.equal(getEpisodes(db,1,1,0,20).episodes.length,2);
+  assert.equal(getEpisodes(db,1,null,2,1).episodes[0].order,2);
+  assert.equal(getEpisodes(db,1,9,0,1),null);assert.equal(getEpisodes(db,7,1,0,1),null);
+  assert.deepEqual(addVersion(db,{scriptKey:'k2',meta:{title:'乙'},episodes:eps,submittedAt:5,number:4}),{id:2,version:4,created:true});
+  assert.equal(addVersion(db,{scriptKey:'k2',meta:{title:'乙'},episodes:eps,submittedAt:5,number:4}).created,false);
+  assert.throws(()=>addVersion(db,{scriptKey:'k2',meta:{title:'乙'},episodes:[eps[0]],submittedAt:5,number:4}),/other content/);
+  assert.throws(()=>addVersion(db,{scriptKey:'k3',meta:{title:'x'},episodes:[],submittedAt:1}),/non-empty/);
+  assert.equal(db.prepare('SELECT count(*) n FROM scripts').get().n,2);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('listScripts filters, sorts, pages and stats',()=>{
+ const {dir,db}=store();
+ try{
+  const add=(key,title,status,chars,at,work)=>addVersion(db,{scriptKey:key,meta:{title,status,workId:work,durationSeconds:60},episodes:[{order:1,title:'t',content:'x'.repeat(chars)}],submittedAt:at});
+  add('a','甲 100%','final',600,1,'h:1');add('b','乙','transcribing',300,3,'h:2');add('c','丙','final',900,2,'h:3');
+  assert.deepEqual(listScripts(db,{sort:'finished'}).rows.map(r=>r.title),['乙','丙','甲 100%']);
+  assert.deepEqual(listScripts(db,{sort:'chars'}).rows.map(r=>r.title),['丙','甲 100%','乙']);
+  assert.deepEqual(listScripts(db,{sort:'heat',heat:new Map([['h:3',1],['甲 100%',2]])}).rows.map(r=>r.title),['丙','甲 100%','乙']);
+  assert.deepEqual(listScripts(db,{status:['final']}).rows.length,2);
+  assert.deepEqual(listScripts(db,{q:'%'}).rows.map(r=>r.title),['甲 100%']);
+  assert.deepEqual(listScripts(db,{q:'h:2'}).rows.map(r=>r.title),['乙']);
+  const first=listScripts(db,{limit:2,sort:'chars'});assert.equal(first.rows.length,2);
+  assert.deepEqual(listScripts(db,{limit:2,sort:'chars',cursor:first.next}).rows.map(r=>r.title),['乙']);
+  const stats=scriptStats(db);
+  assert.equal(stats.final,2);assert.equal(stats.episodes,3);assert.equal(stats.chars,1800);assert.equal(stats.medianCpm,600);assert.equal(stats.lowDensity,1);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('copyFolderLibrary copies once and leaves folders alone',()=>{
+ const {root,outside}=folders(),{dir,db}=store();
+ try{
+  const lib=createFolderLibrary({root});
+  const first=copyFolderLibrary(db,lib);
+  assert.deepEqual(first,{copied:2,skipped:0,empty:1});
+  assert.deepEqual(copyFolderLibrary(db,createFolderLibrary({root})),{copied:0,skipped:2,empty:1});
+  const row=db.prepare("SELECT * FROM scripts WHERE script_key='folder:盛夏'").get();
+  assert.equal(row.source,'folder');assert.equal(row.episodes,3);assert.equal(row.platform,'hongguo');assert.equal(row.current_version,1);
+  assert.equal(db.prepare("SELECT status FROM scripts WHERE script_key='folder:无说明'").get().status,'missing');
+ }finally{db.close();rmSync(root,{recursive:true,force:true});rmSync(outside,{recursive:true,force:true});rmSync(dir,{recursive:true,force:true});}
+});
+
+test('pythonJsonDumps matches known Python output byte for byte',()=>{
+ assert.equal(pythonJsonDumps({b:1,a:[true,null,'x']}),'{"a":[true,null,"x"],"b":1}');
+ assert.equal(pythonJsonDumps('a"b\\c\n\t\r\b\f\x01\x1f\x7f/中文😀'),'"a\\"b\\\\c\\n\\t\\r\\b\\f\\u0001\\u001f\x7f/中文😀"');
+ assert.equal(pythonJsonDumps({'😀':1,'\uffff':2,'z':3}),'{"z":3,"\uffff":2,"😀":1}');
+ assert.throws(()=>pythonJsonDumps(1.5));
+ assert.equal(episodesSha256([{order:2,title:'b',content:'y'},{order:1,title:'a',content:'x'}]),episodesSha256([{order:1,title:'a',content:'x'},{order:2,title:'b',content:'y'}]));
+});
+
+test('pythonJsonDumps agrees with python3 when available',t=>{
+ let version;
+ try{version=execFileSync('python3',['-I','--version'],{encoding:'utf8'});}catch{t.skip('no python3');return;}
+ const samples=[[{order:2,title:'二\u0000"',content:'行1\n行2\t\\ \u007f   😀 é'},{order:1,title:'',content:'a/b'}],{z:[1,{y:null,'😀':true,'￿':0,'a':-5}],'é':'\u0001'}];
+ for(const sample of samples){
+  const out=execFileSync('python3',['-I','-c','import json,sys;print(json.dumps(json.loads(sys.stdin.read()),ensure_ascii=False,sort_keys=True,separators=(",",":")),end="")'],{input:JSON.stringify(sample),encoding:'utf8'});
+  assert.equal(pythonJsonDumps(sample),out);
+ }
+});
+
+test('pages escape values and show warnings',()=>{
+ const {dir,db}=store();
+ try{
+  addVersion(db,{scriptKey:'a',meta:{title:'<b>薄</b>',platform:'douyin',status:'final',durationSeconds:600,episodesTotal:2},episodes:[{order:1,title:'<i>',content:'<script>x'}],submittedAt:1700000000000,submittedBy:'<u>'});
+  const {rows}=listScripts(db,{});
+  const html=scriptsBody({base:'/console',rows,stats:scriptStats(db),heat:new Map([['<b>薄</b>',3]])});
+  assert.ok(!html.includes('<b>薄</b>'));assert.ok(html.includes('&lt;b&gt;薄'));assert.ok(html.includes('偏薄'));assert.ok(html.includes('#3'));assert.ok(html.includes('/console/scripts/1/download'));
+  assert.ok(!/<script/i.test(html));
+  const one=getScript(db,1),page=getEpisodes(db,1,null,0,20);
+  const detail=scriptBody({base:'/console',script:one.script,versions:one.versions,version:page.version,episodes:page.episodes});
+  assert.ok(!detail.includes('<i>'));assert.deepEqual(detail.match(/<script[^>]*>/gi),['<script src="/console/assets/reader.js" defer>'],'no inline script; only the reader, loaded from the console');assert.ok(detail.includes('&lt;u&gt;'));
+  assert.match(detail,/<section class="ep" id="e1" data-ep="1"><h2>[\s\S]*?<\/h2><div class="text">&lt;script&gt;x<\/div><\/section>/,'the text reads straight down, one section per episode');
+  assert.match(detail,/<nav class="rlist" aria-label="集数"><span class="ind" hidden><\/span><a href="#e1" data-ep="1">/,'the list beside it links to each episode');
+  assert.ok(html.includes('&lt;u&gt;'),'the list names who handed the script in');
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+const README='# 盛夏芬德拉\n\n- hongguo 编号：hongguo:7550544718799588376\n- 完成集数：82 集（全剧）\n- 转写 Bot：转写1\n- 入库日期：2026-11-26\n- 说明：按集定稿的分场剧本。\n';
+
+test('a cloud library folder with README.md and unpadded episode names is listed as final and read in order',()=>{
+ const root=tmp();
+ try{
+  mkdirSync(join(root,'盛夏芬德拉'));writeFileSync(join(root,'盛夏芬德拉','README.md'),README);
+  for(const name of ['第1集.md','第2集.md','第10集.md','第9集.md','第002集.md','第0集.md'])writeFileSync(join(root,'盛夏芬德拉',name),name);
+  const lib=createFolderLibrary({root});
+  const [row]=lib.list();
+  assert.deepEqual({title:row.info.title,platform:row.info.platform,workId:row.info.workId,episodesDone:row.info.episodesDone,episodesTotal:row.info.episodesTotal,by:row.info.by,status:row.info.status},
+   {title:'盛夏芬德拉',platform:'hongguo',workId:'hongguo:7550544718799588376',episodesDone:82,episodesTotal:82,by:'转写1',status:'final'});
+  assert.equal(Date.parse(row.info.finalizedAt),Date.parse('2026-11-25T16:00:00Z'));
+  assert.deepEqual(lib.orders('盛夏芬德拉'),[1,2,9,10]);
+  assert.deepEqual(lib.episodes('盛夏芬德拉',0,20).map(item=>item.content),['第1集.md','第002集.md','第9集.md','第10集.md'],'the padded name wins when both exist');
+  const before=row.mtime;
+  utimesSync(join(root,'盛夏芬德拉','第9集.md'),new Date(before+60_000),new Date(before+60_000));
+  assert.ok(createFolderLibrary({root}).list()[0].mtime>before,'rewriting an episode in place counts as a change');
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('parseReadme falls back to the folder name and leaves unknown fields empty',()=>{
+ const info=parseReadme('没有标题的说明\n- 完成集数：12 集\n',"家里家外");
+ assert.deepEqual([info.title,info.platform,info.workId,info.episodesDone,info.episodesTotal,info.by,info.finalizedAt,info.status],['家里家外',null,null,12,null,null,null,'final']);
+});
+
+const SHELL={title:'盛夏芬德拉',status:'final',source:'shell',kind:'official',shellId:'shell-77',originalTitle:'《盛夏 芬德拉》',onlineTitle:'盛夏芬德拉',spendYuan:612345.5,spendThrough:'2026-11-27',importedAt:'2026-11-28T06:00:00Z',episodesSplit:false,files:[{name:'盛夏.docx',sha256:'a'.repeat(64),bytes:1234}],extra:1};
+
+test('the 剧壳 import 说明.json follows its contract',()=>{
+ const info=parseShellInfo(JSON.stringify(SHELL));
+ assert.equal(info.shellId,'shell-77');assert.equal(info.spendYuan,612345.5);assert.equal(info.episodesSplit,false);assert.equal(info.extra,undefined);
+ for(const bad of [{...SHELL,kind:'transcription'},{...SHELL,source:'剧壳导入'},{...SHELL,shellId:''},{...SHELL,spendThrough:'昨天'},{...SHELL,files:[{name:'x',sha256:'zz',bytes:1}]},{...SHELL,episodesSplit:'no'}])
+  assert.equal(parseShellInfo(JSON.stringify(bad)),null,JSON.stringify(bad).slice(0,60));
+ assert.equal(dramaKey('《盛夏 芬德拉》'),dramaKey('盛夏芬德拉'));assert.equal(dramaKey('ＡＢ・c！'),'abc');assert.equal(dramaKey('  '),null);
+});
+
+test('an imported official script comes first and gathers the transcriptions of the same drama',()=>{
+ const {dir,db}=store(),shellRoot=tmp(),root=tmp();
+ try{
+  mkdirSync(join(root,'盛夏芬德拉'));writeFileSync(join(root,'盛夏芬德拉','README.md'),'# 盛夏芬德拉\n');writeFileSync(join(root,'盛夏芬德拉','第1集.md'),'转写的第一集');
+  mkdirSync(join(root,'另一部'));writeFileSync(join(root,'另一部','第1集.md'),'别的剧');
+  syncFolders({state:db,library:createFolderLibrary({root}),addVersion});
+  mkdirSync(join(shellRoot,'任意名字'));writeFileSync(join(shellRoot,'任意名字','说明.json'),JSON.stringify(SHELL));
+  writeFileSync(join(shellRoot,'任意名字','第001集.md'),'正版全文'.repeat(70000));
+  mkdirSync(join(shellRoot,'没有说明'));writeFileSync(join(shellRoot,'没有说明','第1集.md'),'x');
+  mkdirSync(join(shellRoot,'.写到一半'));writeFileSync(join(shellRoot,'.写到一半','说明.json'),JSON.stringify({...SHELL,shellId:'half'}));writeFileSync(join(shellRoot,'.写到一半','第1集.md'),'x');
+  const shell=createFolderLibrary({root:shellRoot,shell:true});
+  assert.equal(syncFolders({state:db,library:shell,addVersion,shell:true}).read,1,'only folders with a valid 说明.json, never hidden ones');
+  const official=db.prepare("SELECT * FROM scripts WHERE script_key='shell:shell-77'").get();
+  assert.equal(official.kind,'shell');assert.ok(official.chars>200*1024/3,'an unsplit script over 200 KB is read whole');
+  const listed=listScripts(db,{}).rows;
+  assert.deepEqual(listed.map(row=>row.title),['盛夏芬德拉','另一部'],'official first; its transcription is left out of the list');
+  assert.equal(listScripts(db,{all:true}).rows.length,3);
+  const one=getScript(db,official.id);
+  assert.deepEqual(one.related.map(item=>item.title),['盛夏芬德拉']);assert.equal(one.script.origin.shellId,'shell-77');
+  const transcription=listScripts(db,{all:true}).rows.find(row=>row.kind!=='shell'&&row.title==='盛夏芬德拉');
+  assert.deepEqual(getScript(db,transcription.id).related.map(item=>item.id),[official.id]);
+  const page=scriptBody({base:'/console',script:one.script,versions:one.versions,version:1,episodes:[],related:one.related});
+  assert.match(page,/正版/);assert.match(page,/累计消耗 <b>¥612,346<\/b> · 截至 2026-11-27/);assert.match(page,/未分集/);assert.match(page,/转写版/);
+  assert.ok(page.includes('/console/scripts/'+transcription.id));assert.match(page,/剧目 <b>《盛夏 芬德拉》<\/b>/,'剧目 written differently from the title is shown');assert.doesNotMatch(page,/上线剧名 <b>/,'上线剧名 equal to the title is not repeated');
+  rmSync(join(shellRoot,'任意名字'),{recursive:true});mkdirSync(join(shellRoot,'改了名'));writeFileSync(join(shellRoot,'改了名','说明.json'),JSON.stringify({...SHELL,spendYuan:700000}));writeFileSync(join(shellRoot,'改了名','第001集.md'),'新的正版');
+  syncFolders({state:db,library:createFolderLibrary({root:shellRoot,shell:true}),addVersion,shell:true});
+  assert.equal(db.prepare("SELECT count(*) n FROM scripts WHERE kind='shell'").get().n,1,'the same shellId in another folder is the same script');
+  assert.equal(db.prepare("SELECT current_version v FROM scripts WHERE script_key='shell:shell-77'").get().v,2);
+ }finally{db.close();for(const path of [dir,shellRoot,root])rmSync(path,{recursive:true,force:true});}
+});
+
+const JUBIAN={title:'盛夏芬德拉',status:'final',source:'jubian',kind:'official',jubianId:'12',originalTitle:'盛夏芬德拉',episodesTotal:2,episodesSplit:true,importedAt:'2026-11-30T02:00:00Z',
+ projects:[{id:9,name:'盛夏芬德拉-正式'}],files:[{name:'盛夏.txt',sha256:'b'.repeat(64),bytes:20}]};
+
+test('the 剧变 sync 说明.json needs its own id and keeps its projects',()=>{
+ const info=parseShellInfo(JSON.stringify(JUBIAN));
+ assert.equal(info.source,'jubian');assert.equal(info.jubianId,'12');assert.deepEqual(info.projects,[{id:9,name:'盛夏芬德拉-正式'}]);assert.equal(info.shellId,undefined);
+ for(const bad of [{...JUBIAN,jubianId:undefined,shellId:'12'},{...JUBIAN,source:'剧变'},{...JUBIAN,projects:[{id:0,name:'x'}]},{...JUBIAN,projects:'x'}])
+  assert.equal(parseShellInfo(JSON.stringify(bad)),null,JSON.stringify(bad).slice(0,60));
+});
+
+test('a 剧变 script is official, comes after the 剧壳 one of the same drama, and each page lists the other',()=>{
+ const {dir,db}=store(),importRoot=tmp(),root=tmp();
+ try{
+  mkdirSync(join(root,'盛夏芬德拉'));writeFileSync(join(root,'盛夏芬德拉','README.md'),'# 盛夏芬德拉\n');writeFileSync(join(root,'盛夏芬德拉','第1集.md'),'转写的第一集');
+  syncFolders({state:db,library:createFolderLibrary({root}),addVersion});
+  mkdirSync(join(importRoot,'剧变-12'));writeFileSync(join(importRoot,'剧变-12','说明.json'),JSON.stringify(JUBIAN));
+  writeFileSync(join(importRoot,'剧变-12','第001集.md'),'剧变第一集');writeFileSync(join(importRoot,'剧变-12','第002集.md'),'剧变第二集');
+  syncFolders({state:db,library:createFolderLibrary({root:importRoot,shell:true}),addVersion,shell:true});
+  const fromJubian=db.prepare("SELECT * FROM scripts WHERE script_key='jubian:12'").get();
+  assert.equal(fromJubian.kind,'jubian');assert.equal(fromJubian.status,'final');assert.equal(fromJubian.episodes,2);
+  assert.equal(db.prepare("SELECT made_by_bot FROM script_origin WHERE script_id=?").get(fromJubian.id).made_by_bot,'剧变');
+  // Alone, the 剧变 script is the drama's official script and gathers its transcription.
+  assert.deepEqual(listScripts(db,{}).rows.map(row=>row.kind),['jubian']);
+  mkdirSync(join(importRoot,'剧壳-77'));writeFileSync(join(importRoot,'剧壳-77','说明.json'),JSON.stringify(SHELL));writeFileSync(join(importRoot,'剧壳-77','第001集.md'),'正版全文');
+  syncFolders({state:db,library:createFolderLibrary({root:importRoot,shell:true}),addVersion,shell:true});
+  const fromShell=db.prepare("SELECT id FROM scripts WHERE script_key='shell:shell-77'").get();
+  assert.deepEqual(listScripts(db,{}).rows.map(row=>row.kind),['shell','jubian'],'both officials stay, 剧壳 first; the transcription is left out');
+  const jubianPage=getScript(db,fromJubian.id),shellPage=getScript(db,fromShell.id);
+  assert.deepEqual(jubianPage.related.map(item=>item.kind),['shell','transcribe']);
+  assert.deepEqual(shellPage.related.map(item=>item.kind),['jubian','transcribe']);
+  const transcription=listScripts(db,{all:true}).rows.find(row=>row.kind==='transcribe');
+  assert.deepEqual(getScript(db,transcription.id).related.map(item=>item.id),[fromShell.id],'a transcription points at the 剧壳 official script');
+  const page=scriptBody({base:'/console',script:jubianPage.script,versions:jubianPage.versions,version:1,episodes:[],related:jubianPage.related});
+  assert.match(page,/正版/);assert.match(page,/剧变/);assert.match(page,/项目 <b>盛夏芬德拉-正式<\/b>/);assert.match(page,/转写版/);assert.doesNotMatch(page,/剧壳导入/);
+  assert.ok(page.includes('/console/scripts/'+fromShell.id));
+ }finally{db.close();for(const path of [dir,importRoot,root])rmSync(path,{recursive:true,force:true});}
+});
+
+test('an unchanged library is not read again on the next pass',()=>{
+ const {dir,db}=store(),root=tmp();
+ try{
+  mkdirSync(join(root,'甲'));writeFileSync(join(root,'甲','README.md'),'# 甲\n');writeFileSync(join(root,'甲','第1集.md'),'一');
+  // Numeric seconds keep the sub-millisecond part a Date would drop; the folder and its files all get the same fractional time.
+  const fractional=1_900_000_000.1234567;
+  for(const path of [join(root,'甲','README.md'),join(root,'甲','第1集.md'),join(root,'甲')])utimesSync(path,fractional,fractional);
+  assert.equal(syncFolders({state:db,library:createFolderLibrary({root}),addVersion}).read,1);
+  assert.equal(syncFolders({state:db,library:createFolderLibrary({root}),addVersion}).read,0,'a fractional file time does not count as a change');
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});rmSync(root,{recursive:true,force:true});}
+});
+
+test('the folder sync records where a transcription came from; a script with nothing known is 出处不明',()=>{
+ const {dir,db}=store(),root=tmp();
+ try{
+  mkdirSync(join(root,'盛夏芬德拉'));writeFileSync(join(root,'盛夏芬德拉','README.md'),README);writeFileSync(join(root,'盛夏芬德拉','第1集.md'),'一');
+  syncFolders({state:db,library:createFolderLibrary({root}),addVersion,now:5});
+  const id=db.prepare("SELECT id FROM scripts WHERE script_key='folder:盛夏芬德拉'").get().id;
+  const {origin}=originRecordOf(db,id);
+  assert.deepEqual([origin.drama_work_id,origin.drama_platform,origin.made_by_bot,origin.state],['hongguo:7550544718799588376','hongguo','转写1','known']);
+  assert.equal(db.prepare('SELECT kind FROM scripts WHERE id=?').get(id).kind,'transcribe');
+  const bare=addVersion(db,{scriptKey:'x',meta:{title:'无名'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1});
+  assert.equal(setOrigin(db,bare.id,{},6).state,'unknown');
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});rmSync(root,{recursive:true,force:true});}
+});
+
+test('each script takes the spend of its original drama, a 换梗 by the drama it came from, not its new title',()=>{
+ const {dir,db}=store(),records=new DatabaseSync(':memory:');
+ try{
+  records.exec('CREATE TABLE drama_spend(drama_title TEXT PRIMARY KEY,online_title TEXT,spend_fen INTEGER,spend_through TEXT,fetched_at INTEGER)');
+  records.prepare('INSERT INTO drama_spend VALUES(?,?,?,?,?)').run('《盛夏 芬德拉》','盛夏芬德拉',61234550,'2026-11-27',1000);
+  records.prepare('INSERT INTO drama_spend VALUES(?,?,?,?,?)').run('新剧名',null,999,'2026-11-27',1000);
+  const ep=[{order:1,content:'x'}],who={account:'u1',accountName:'甲',group:'一组',canEditAny:false,now:1};
+  const base=handIn(db,{...who,body:{title:'盛夏芬德拉',kind:'transcribe',drama:{title:'盛夏芬德拉',workId:'hongguo:1'},episodes:ep}});
+  const swap=handIn(db,{...who,body:{title:'新剧名',kind:'swap',drama:{title:'盛夏芬德拉',workId:'hongguo:1'},episodes:ep}});
+  const bare=handIn(db,{...who,body:{title:'新剧名',kind:'original',episodes:ep}});
+  assert.deepEqual(refreshDramaSpend(db,records,5),{matched:3,updated:3});
+  const spend=id=>originRecordOf(db,id).origin.spend_fen;
+  assert.equal(spend(base.id),61234550);assert.equal(spend(swap.id),61234550,'换梗 counts the drama it came from');
+  assert.equal(spend(bare.id),999,'without a recorded drama the title is used');
+  assert.deepEqual(refreshDramaSpend(db,records,6),{matched:3,updated:0},'the same fetch is not written twice');
+ }finally{db.close();records.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('an episode edited on the web is the next version, says which episode changed, and refuses a stale save',()=>{
+ const {dir,db}=store();
+ try{
+  const first=addVersion(db,{scriptKey:'k',meta:{title:'灶上有名',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'第1集',content:'一'},{order:2,title:'第2集',content:'二'}],submittedBy:'转写1',submittedAt:1,source:'folder'});
+  assert.throws(()=>editEpisode(db,{id:first.id,order:2,content:'新的二',baseVersion:0,account:'u3',name:'丙',now:2}),{message:'version_changed',status:409},'a version the editor did not see is never overwritten');
+  assert.throws(()=>editEpisode(db,{id:first.id,order:2,content:' \r\n ',baseVersion:1,account:'u3',name:'丙',now:2}),{status:400});
+  assert.throws(()=>editEpisode(db,{id:first.id,order:9,content:'x',baseVersion:1,account:'u3',name:'丙',now:2}),{status:404});
+  const saved=editEpisode(db,{id:first.id,order:2,content:'新的\r\n二',baseVersion:1,account:'u3',name:'丙',now:2});
+  assert.deepEqual(saved,{version:2,created:true});
+  assert.deepEqual(editEpisode(db,{id:first.id,order:2,content:'新的\n二',baseVersion:2,account:'u3',name:'丙',now:3}),{version:2,created:false},'the same text adds no version');
+  const {script,versions}=getScript(db,first.id);
+  assert.deepEqual(versions.map(version=>[version.number,version.source,version.account,version.changed]),[[2,'web','u3',[2]],[1,'folder',null,null]]);
+  assert.equal(getEpisodes(db,first.id,null,0,20).episodes[1].content,'新的\n二','line breaks are stored as \\n');
+  assert.equal(getEpisodes(db,first.id,1,0,20).episodes[1].content,'二','the text before stays in the older version');
+  assert.deepEqual([script.title,script.kind,script.status],['灶上有名','transcribe','checking'],'an edit keeps the title, kind and status');
+  assert.deepEqual(changedOrders([{order:1,title:'a',content:'x'},{order:2,title:'b',content:'y'}],[{order:2,title:'b',content:'z'},{order:3,title:'c',content:'w'}]),[1,2,3]);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('定稿 on the web holds against the folder, keeps web edits, and 我的 and 改编中 filter the list',()=>{
+ const {dir,db}=store(),root=tmp();
+ try{
+  mkdirSync(join(root,'灶上有名'));writeFileSync(join(root,'灶上有名','说明.json'),JSON.stringify({...good,title:'灶上有名',status:'transcribing'}));
+  writeFileSync(join(root,'灶上有名','第001集.md'),'一');writeFileSync(join(root,'灶上有名','第002集.md'),'二');
+  utimesSync(join(root,'灶上有名'),1000,1000);
+  syncFolders({state:db,library:createFolderLibrary({root}),addVersion});
+  const id=db.prepare("SELECT id FROM scripts WHERE script_key='folder:灶上有名'").get().id;
+  editEpisode(db,{id,order:2,content:'人改过的二',baseVersion:1,account:'u3',name:'丙',now:2});
+  assert.throws(()=>finalizeScript(db,{id,account:'u3',now:3,version:1}),{status:409},'定稿 is for the version the person saw');
+  assert.deepEqual(finalizeScript(db,{id,account:'u3',now:3,version:2}),{changed:true});
+  assert.deepEqual(finalizeScript(db,{id,account:'u3',now:4,version:2}),{changed:false});
+  // The Bot adds an episode and rewrites episode 2; its description still says transcribing.
+  writeFileSync(join(root,'灶上有名','第002集.md'),'Bot 又改的二');writeFileSync(join(root,'灶上有名','第003集.md'),'三');utimesSync(join(root,'灶上有名'),2000,2000);
+  syncFolders({state:db,library:createFolderLibrary({root}),addVersion});
+  const after=getEpisodes(db,id,null,0,20).episodes.map(episode=>episode.content);
+  assert.deepEqual(after,['一','人改过的二','三'],'the folder brings new episodes and does not drop the web edit');
+  assert.equal(db.prepare('SELECT status FROM scripts WHERE id=?').get(id).status,'final','a person\'s 定稿 is not lowered by the folder');
+  assert.deepEqual(getScript(db,id).versions[0].changed,[3]);
+  // Another sync of the same folder adds nothing.
+  utimesSync(join(root,'灶上有名'),3000,3000);syncFolders({state:db,library:createFolderLibrary({root}),addVersion});
+  assert.equal(getScript(db,id).versions.length,3);
+  const swap=handIn(db,{body:{title:'人间烟火小厨娘',kind:'swap',status:'checking',parent:{scriptId:id,version:1},episodes:[{order:1,content:'换过梗的一'}]},account:'u4',accountName:'丁',group:'一组',canEditAny:false,now:5});
+  const missing=addVersion(db,{scriptKey:'folder:无说明',meta:{title:'无说明',status:'missing'},episodes:[{order:1,title:'',content:'x'}],submittedAt:6,source:'folder'});
+  assert.throws(()=>finalizeScript(db,{id:missing.id,account:'u3',now:7,version:1}),{status:409},'a folder without its description cannot be marked final');
+  assert.equal(stateOf({status:'checking',kind:'swap'}),'adapting');assert.equal(stateOf({status:'final',kind:'swap'}),'final');
+  const titles=options=>listScripts(db,options).rows.map(row=>row.title);
+  assert.deepEqual(titles({status:'adapting'}),['人间烟火小厨娘']);
+  assert.deepEqual(titles({status:'checking'}),[],'a draft made from another script is 改编中, not 待查');
+  assert.deepEqual(titles({mine:'u3'}),['灶上有名'],'what I saved a version of is mine');
+  assert.deepEqual(titles({mine:'u4'}),['人间烟火小厨娘'],'what I handed in is mine');
+  assert.deepEqual(getScript(db,id).children.map(child=>[child.id,child.kind,child.version]),[[swap.id,'swap',1]],'the original lists the scripts made from it');
+  // 定稿 is final (owner 11-29): Muse's later draft is refused, even an administrator's, until 定稿 is withdrawn.
+  assert.throws(()=>handIn(db,{body:{title:'灶上有名',kind:'refine',status:'checking',scriptId:id,episodes:[{order:1,content:'精修的一'}]},account:'u1',accountName:'管理员甲',group:null,canEditAny:true,now:8}),{status:409,message:'final_locked'});
+  unfinalizeScript(db,{id,account:'u1',now:8});
+  handIn(db,{body:{title:'灶上有名',kind:'refine',status:'checking',scriptId:id,episodes:[{order:1,content:'精修的一'}]},account:'u1',accountName:'管理员甲',group:null,canEditAny:true,now:9});
+  assert.deepEqual(Object.values(db.prepare('SELECT status,final_at FROM scripts WHERE id=?').get(id)),['checking',null]);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});rmSync(root,{recursive:true,force:true});}
+});
+
+test('a console change stays over every later folder copy, also when the folder is only read again',()=>{
+ const {dir,db}=store(),root=tmp();
+ try{
+  const folder=join(root,'盛夏');mkdirSync(folder);writeFileSync(join(folder,'说明.json'),JSON.stringify({...good,status:'transcribing'}));
+  writeFileSync(join(folder,'第001集.md'),'一');writeFileSync(join(folder,'第002集.md'),'二');utimesSync(folder,1000,1000);
+  const sync=at=>{utimesSync(folder,at,at);syncFolders({state:db,library:createFolderLibrary({root}),addVersion});};
+  sync(1000);
+  const id=db.prepare("SELECT id FROM scripts WHERE script_key='folder:盛夏'").get().id;
+  editEpisode(db,{id,order:2,content:'网页改的二',baseVersion:1,account:'u1',name:'管理员甲',now:2});
+  writeFileSync(join(folder,'第003集.md'),'三');sync(2000);
+  writeFileSync(join(folder,'第004集.md'),'四');sync(3000);
+  const texts=()=>getEpisodes(db,id,null,0,20).episodes.map(episode=>episode.content);
+  assert.deepEqual(texts(),['一','网页改的二','三','四'],'two folder changes later the edit is still there');
+  writeFileSync(join(folder,'说明.json'),JSON.stringify({...good,status:'transcribing',chars:99}));sync(4000);
+  sync(5000);
+  assert.deepEqual(texts(),['一','网页改的二','三','四'],'reading the folder again changes nothing');
+  assert.equal(getScript(db,id).versions[0].changed.includes(2),false,'no version takes episode 2 back');
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});rmSync(root,{recursive:true,force:true});}
+});
+
+test('a parent the server guessed is marked, and a version someone else hands in keeps who made the script',()=>{
+ const {dir,db}=store();
+ try{
+  const original=addVersion(db,{scriptKey:'folder:原剧',meta:{title:'原剧',workId:'hongguo:9',kind:'transcribe'},episodes:[{order:1,title:'',content:'原'}],submittedAt:1,source:'folder'});
+  const swap=handIn(db,{body:{title:'换梗版',kind:'swap',status:'checking',drama:{workId:'hongguo:9'},episodes:[{order:1,content:'换'}]},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:2});
+  assert.equal(swap.parent.inferred,true);
+  assert.deepEqual(getScript(db,swap.id).lineage.map(item=>[item.id,item.inferred]),[[original.id,true]]);
+  assert.deepEqual(getScript(db,original.id).children.map(item=>[item.id,item.inferred]),[[swap.id,true]]);
+  const one=getScript(db,swap.id);
+  const page=scriptBody({base:'/console',script:one.script,versions:one.versions,version:1,episodes:[],lineage:one.lineage,children:one.children,origin:one.originRecord,facts:lineageReader(db)(swap.id),lineageOf:lineageReader(db)});
+  assert.match(page,/<span>上一版<\/span><span><a href="\/console\/scripts\/\d+\?version=1">原剧 v1<\/a> <span class="tg c-gray">推测<\/span>/);
+  handIn(db,{body:{title:'换梗版',kind:'swap',status:'checking',scriptId:swap.id,episodes:[{order:1,content:'管理员改的'}]},account:'u1',accountName:'管理员甲',group:null,canEditAny:true,now:3});
+  assert.deepEqual([getScript(db,swap.id).originRecord.made_by_account,getScript(db,swap.id).originRecord.group_name],['u3','一组'],'the maker and group stay');
+ }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('spend matches a drama\'s 剧目 before another drama\'s 上线剧名',()=>{
+ const {dir,db}=store(),records=new DatabaseSync(':memory:');
+ try{
+  records.exec('CREATE TABLE drama_spend(drama_title TEXT,online_title TEXT,spend_fen INTEGER,spend_through TEXT,fetched_at INTEGER)');
+  records.prepare('INSERT INTO drama_spend VALUES(?,?,?,?,?)').run('风雪夜归人','归途',100,'2026-11-27',5);
+  records.prepare('INSERT INTO drama_spend VALUES(?,?,?,?,?)').run('归途','另一个名字',900,'2026-11-27',5);
+  const {id}=addVersion(db,{scriptKey:'x',meta:{title:'归途'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1});
+  setOrigin(db,id,{drama_title:'归途'},1);
+  refreshDramaSpend(db,records,6);
+  assert.equal(originRecordOf(db,id).origin.spend_fen,900,'the drama named 归途, not the one only shown as 归途');
+ }finally{db.close();records.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('a drama is claimed once: its official script, transcriptions and what was made from them share the claim, and nobody else writes to them',()=>{
+ const {db}=store(),eps=[{order:1,title:'一',content:'a'},{order:2,title:'二',content:'b'}];
+ const {id}=addVersion(db,{scriptKey:'k1',meta:{title:'《盛夏》',status:'checking',kind:'transcribe'},episodes:eps,submittedBy:'u2',account:'u2',submittedAt:10,source:'folder'});
+ const copy=addVersion(db,{scriptKey:'k2',meta:{title:'盛夏',status:'checking',kind:'transcribe'},episodes:eps,submittedAt:11,source:'folder'}).id;
+ assert.equal(claimOfScript(db,id),null);
+ assert.equal(claimKeyOf(db,id),claimKeyOf(db,copy),'two transcriptions of one drama are one claim');
+ assert.deepEqual(claimScript(db,{id,account:'u3',now:20}),{changed:true,claim:{account:'u3',at:20}});
+ assert.deepEqual(claimScript(db,{id:copy,account:'u3',now:21}),{changed:false,claim:{account:'u3',at:20}},'claiming any script of the drama again changes nothing');
+ assert.throws(()=>claimScript(db,{id:copy,account:'u2',now:22}),error=>error.message==='claimed_by_other'&&error.status===409&&error.claim.account==='u3');
+ // A 换梗 made from it belongs to the same drama, so it is the claimant's as well.
+ const swap=handIn(db,{body:{title:'人间烟火',kind:'swap',status:'checking',parent:{scriptId:id,version:1},episodes:[{order:1,content:'换梗'}]},account:'u3',accountName:'丙',now:22});
+ assert.equal(claimKeyOf(db,swap.id),claimKeyOf(db,id));assert.equal(claimOfScript(db,swap.id).account,'u3');
+ assert.throws(()=>handIn(db,{body:{title:'别人的换梗',kind:'swap',parent:{scriptId:copy,version:1},episodes:[{order:1,content:'x'}]},account:'u2',accountName:'乙',now:22}),{status:409,message:'claimed_by_other'},'nobody else starts on a claimed drama');
+ assert.throws(()=>handIn(db,{body:{title:'盛夏',kind:'transcribe',episodes:[{order:1,content:'x'}]},account:'u2',accountName:'乙',now:22}),{status:409,message:'claimed_by_other'},'not even a fresh transcription under its title');
+ // Writes: the maker is no exception (owner 11-29); a lead, administrator or the owner (force) still writes.
+ assert.throws(()=>editEpisode(db,{id,order:1,content:'改过',baseVersion:1,account:'u2',name:'乙',now:23}),{message:'claimed_by_other',status:409},'its maker is refused');
+ assert.equal(editEpisode(db,{id,order:1,content:'改过',baseVersion:1,account:'u3',name:'丙',now:23}).version,2,'the claimant edits');
+ assert.equal(editEpisode(db,{id,order:1,content:'管理员改',baseVersion:2,account:'u2',name:'乙',now:24,force:true}).version,3,'a lead or administrator may still write');
+ assert.equal(handIn(db,{body:{title:'人间烟火',kind:'swap',status:'checking',scriptId:swap.id,episodes:[{order:1,content:'第二版'}]},account:'u3',accountName:'丙',now:24}).version,2,'the claimant hands in its versions');
+ assert.throws(()=>finalizeScript(db,{id,account:'u2',now:25,version:3}),{message:'claimed_by_other'});
+ assert.deepEqual(finalizeScript(db,{id,account:'u3',now:25,version:3}),{changed:true});
+ // 定稿 locks it for everyone, the claimant and administrators included, until it is withdrawn.
+ assert.throws(()=>editEpisode(db,{id,order:2,content:'定稿后改',baseVersion:3,account:'u3',name:'丙',now:26}),{status:409,message:'final_locked'});
+ assert.throws(()=>editEpisode(db,{id,order:2,content:'定稿后改',baseVersion:3,account:'u2',name:'乙',now:26,force:true}),{message:'final_locked'});
+ assert.throws(()=>handIn(db,{body:{title:'《盛夏》',kind:'transcribe',scriptId:id,episodes:[{order:1,content:'x'}]},account:'u3',accountName:'丙',now:26,canEditAny:true}),{status:409,message:'final_locked'});
+ assert.deepEqual(unfinalizeScript(db,{id,account:'u2',now:27}),{changed:true});
+ assert.equal(editEpisode(db,{id,order:2,content:'撤回后改',baseVersion:3,account:'u3',name:'丙',now:28}).version,4,'withdrawn, it is worked on again');
+ // Handing it on and taking it away, for the whole drama.
+ assert.deepEqual(assignClaim(db,{id:copy,to:'u4',now:29}),{changed:true,claim:{account:'u4',at:29}});
+ assert.equal(claimOfScript(db,swap.id).account,'u4');
+ assert.throws(()=>releaseClaim(db,{id,account:'u2',now:31}),{message:'claimed_by_other'});
+ assert.deepEqual(releaseClaim(db,{id,account:'u2',now:31,force:true}).claim,{account:'u4',at:29},'a lead takes it back');
+ assert.equal(claimOfScript(db,swap.id),null);
+ assert.deepEqual(releaseClaim(db,{id,account:'u2',now:31}),{changed:false,claim:null});
+ // 我的剧本: every script of the dramas I claimed, transcriptions included.
+ claimScript(db,{id,account:'u5',now:30});
+ assert.deepEqual(listScripts(db,{claimed:'u5'}).rows.map(row=>row.id).sort(),[id,copy,swap.id].sort());
+ assert.deepEqual(listScripts(db,{claimed:'u3'}).rows,[],'someone who claimed nothing gets nothing');
+ assert.ok(listScripts(db,{all:true}).rows.every(row=>row.claim?.account==='u5'),'the list says who is on each script');
+});
+
+test('claims an earlier build kept on each row move to their drama once, and a row whose claim is dropped is named',()=>{
+ const {db}=store();
+ // The earlier build's columns on the current tables, as an upgraded database has them.
+ db.exec('ALTER TABLE scripts ADD COLUMN claim_account TEXT;ALTER TABLE scripts ADD COLUMN claim_at INTEGER');
+ const add=db.prepare('INSERT INTO scripts(script_key,title,status,created_at,updated_at,drama_key,parent_id,claim_account,claim_at) VALUES(?,?,?,?,?,?,?,?,?)');
+ add.run('folder:a','盛夏','checking',1,1,'盛夏',null,'u2',5);
+ const root=Number(db.prepare("SELECT id FROM scripts WHERE script_key='folder:a'").get().id);
+ add.run('folder:a2','盛夏 第二版','checking',2,2,'盛夏',root,'u3',6);
+ const warns=[],warn=console.warn;console.warn=message=>warns.push(String(message));
+ try{scriptsSchema(db);}finally{console.warn=warn;}
+ assert.deepEqual(db.prepare('SELECT drama,account,claimed_at FROM script_claims').all().map(row=>({...row})),[ {drama:'drama:盛夏',account:'u2',claimed_at:5} ],'the drama keeps the first row\'s claim');
+ assert.deepEqual(db.prepare('SELECT claim_account FROM scripts').all().map(row=>row.claim_account),[null,null]);
+ assert.equal(warns.length,1,'the dropped claim is named once');
+ assert.match(warns[0],/"code":"claim_merge_dropped"/);
+ assert.match(warns[0],/"kept":"u2"/);
+ assert.match(warns[0],/"dropped":"u3"/);
+});
+
+test('a drama nobody holds is archived after 30 days, counted again from a release or a restore, and stays searchable',()=>{
+ const {db}=store(),day=86_400_000,eps=[{order:1,title:'一',content:'a'}];
+ const {id}=addVersion(db,{scriptKey:'k1',meta:{title:'冷门剧',status:'checking',kind:'transcribe'},episodes:eps,submittedAt:0,source:'folder'});
+ const hot=addVersion(db,{scriptKey:'k2',meta:{title:'热门剧',status:'checking',kind:'transcribe'},episodes:eps,submittedAt:0,source:'folder'}).id;
+ claimScript(db,{id:hot,account:'u3',now:day});
+ assert.equal(archiveStale(db,{now:29*day}),0,'not yet');
+ assert.equal(archiveStale(db,{now:30*day}),1,'30 days after it entered the library');
+ assert.deepEqual(archiveOfScript(db,id),{at:30*day,by:'system'});assert.equal(archiveOfScript(db,hot),null,'a held drama is never archived');
+ assert.deepEqual(listScripts(db,{}).rows.map(row=>row.id),[hot],'archived leaves the list');
+ assert.deepEqual(listScripts(db,{q:'冷门'}).rows.map(row=>[row.id,row.archived]),[[id,true]],'a search still finds it, marked');
+ assert.deepEqual(listScripts(db,{archived:'only'}).rows.map(row=>row.id),[id]);
+ assert.throws(()=>claimScript(db,{id,account:'u4',now:31*day}),{status:409,message:'archived'},'restored first');
+ assert.deepEqual(restoreDrama(db,{id,now:40*day}),{changed:true});
+ assert.equal(archiveStale(db,{now:69*day}),0,'a restore starts its 30 days again');
+ assert.equal(archiveStale(db,{now:70*day}),1);
+ restoreDrama(db,{id,now:70*day});
+ // A release starts the 30 days again too; a held drama cannot be archived by hand.
+ releaseClaim(db,{id:hot,account:'u3',now:50*day});
+ assert.equal(archiveStale(db,{now:79*day}),0);assert.equal(archiveStale(db,{now:80*day}),1,'30 days after it was given up');
+ claimScript(db,{id,account:'u4',now:81*day});
+ assert.throws(()=>archiveDrama(db,{id,actor:'u2',now:81*day}),{status:409,message:'claimed'});
+ releaseClaim(db,{id,account:'u4',now:82*day});
+ assert.deepEqual(archiveDrama(db,{id,actor:'u2',now:82*day}),{changed:true},'a lead archives a free drama by hand');
+ assert.deepEqual(archiveOfScript(db,id),{at:82*day,by:'u2'});
+});

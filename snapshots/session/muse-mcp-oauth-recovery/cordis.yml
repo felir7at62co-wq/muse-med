@@ -1,0 +1,14 @@
+- id: sandbox
+  config:
+    runnerCommand: [snapshot-unused-runner]
+    runnerFailureSignatures: [snapshot-unused-runner-failure]
+
+- id: tool-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- id: typert-loader
+  disabled: true
+- insert:
+    - id: oauth-recovery-fixture
+      name: ./oauth-fixture.mjs

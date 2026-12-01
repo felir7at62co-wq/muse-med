@@ -1,0 +1,250 @@
+/** Load the real revision plugin and verify its private artifacts before moving them out of the user workspace. */
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+import { importSnapshotModule, importSnapshotPackage } from '../muse-fixture-import.mjs'
+
+const revisions = await importSnapshotModule(
+  new URL('../../../apps/desktop-host/src/manuscript-revisions.ts', import.meta.url),
+  new URL('../../../apps/desktop-host/lib/manuscript-revisions.js', import.meta.url),
+)
+const present = await importSnapshotPackage('@deepseek-ai/dsh-tool-present',
+  new URL('../../../apps/desktop-host/package.json', import.meta.url))
+const video = await importSnapshotPackage('@deepseek-ai/dsh-tool-video-inspect',
+  new URL('../../../apps/desktop-host/package.json', import.meta.url))
+const { FsVersion } = await importSnapshotPackage('@deepseek-ai/dsh-fs',
+  new URL('../../../apps/desktop-host/package.json', import.meta.url))
+export const name = 'manuscript-fixture'
+export const inject = ['tools', 'fs', 'attachments', 'sandboxPolicy', 'sessionProjections']
+export async function apply(ctx, { correctionTool = 'bash' } = {}) {
+  assert.ok(correctionTool === 'bash' || correctionTool === 'pwsh', 'correctionTool must be bash or pwsh')
+  await ctx.plugin(video, { requireCompleteReview: true })
+  // Retired-tool input covers revision retention and present baselines without continuity declarations.
+  await ctx.plugin(revisions, { continuityDeliveryChecks: false })
+  await ctx.plugin(present)
+  const originalStat = ctx.fs.stat.bind(ctx.fs)
+  ctx.effect(() => {
+    ctx.fs.stat = async (target, signal) => {
+      const info = await originalStat(target, signal)
+      const name = basename(target.displayPath)
+      return info && ['manuscript-source.mp4', 'manuscript-asr.json'].includes(name)
+        ? { ...info, version: FsVersion(`snapshot-${name}`) } : info
+    }
+    return () => { ctx.fs.stat = originalStat }
+  })
+  let owner
+  ctx.on('agent/created', async ({ agent }) => {
+    owner = agent
+    const cwd = await realpath(agent.session.header.cwd), sourceDirectory = join(cwd, '.muse', 'video-source-fixture')
+    await mkdir(sourceDirectory, { recursive: true })
+    const path = join(sourceDirectory, 'manuscript-source.mp4'), transcript = join(sourceDirectory, 'manuscript-asr.json')
+    await writeFile(path, 'Deterministic source identity; the material reader does not invoke a decoder.\n')
+    const text = JSON.stringify([{ start: 0, end: 1, text: '我不会走。', speaker_id: '1' },
+      { start: 1, end: 2, text: '你必需留下。', speaker_id: '2' }])
+    await writeFile(transcript, text)
+    const image = await ctx.attachments.saveImage({ mediaType: 'image/png',
+      data: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWNgZGIGAAAOAAeCcsnOAAAAAElFTkSuQmCC', 'base64') })
+    const frames = [{ id: 'F00001', time: 1.5, reasons: ['opening'], image, exposed: true,
+      observation: { visible: '测试用单像素图像只用于核对缓存图片回灌通路。', change: '没有人物动作语义结论。', uncertainty: '' } }]
+    agent.session.append('video/review', { kind: 'start', review: { id: video.VideoReviewId('manuscript-source-review'),
+      episode: '第1集', path, source_version: 'snapshot-manuscript-source.mp4', duration: 2, scanned_until: 2, scan_complete: true,
+      frames, event_groups: [{ event_id: 'fixture-cache-event', frame_ids: ['F00001'], actor: '',
+        action: '仅验证既有事件引用的缓存图返回顺序。', object: '', before: '', after: '', uncertainty: '单像素测试不认证动作。',
+        start_seconds: 1.5, end_seconds: 1.5,
+        observation_digest: 'f5466b6f5eaf34c6d02886ba2bcc64507a55d5b85bed57f27be58ceccda1a33d' }],
+    } })
+  })
+  ctx.effect(() => {
+    const original = globalThis.fetch
+    globalThis.fetch = async () => { throw Error('Manuscript snapshot refuses network access') }
+    return () => { globalThis.fetch = original }
+  })
+  let finalized = false
+  ctx.on('agent/turn-stopping', async ({ agent }) => {
+    if (agent !== owner || finalized) return
+    finalized = true
+    assert.ok(owner, 'The shipped headless profile must create a real Agent')
+    const cwd = await realpath(owner.session.header.cwd)
+    const ledgerDirectory = join(cwd, '.muse', 'manuscript-revisions')
+    const ledgerBytes = await readFile(join(ledgerDirectory, 'ledger.json'))
+    const ledger = JSON.parse(ledgerBytes)
+    const review = ledger.reviews[owner.id]
+    const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+    for (const [field, name] of [['baseline', 'baseline.md'], ['revised', 'user-returned.md']]) {
+      assert.equal(review[field].path, await realpath(join(cwd, 'documents', name)))
+      assert.equal(review[field].sha256, hash(await readFile(review[field].path)))
+      assert.equal(review[field].text, await readFile(review[field].path, 'utf8'))
+    }
+    assert.deepEqual(review.allowed, [])
+    const delivered = ledger.baselines.find(document => document.path === join(cwd, 'documents', 'candidate.md'))
+    assert.ok(delivered, 'Successful present must snapshot the actual protected candidate')
+    assert.equal(delivered.sha256, hash(await readFile(delivered.path)))
+    const events = owner.session.snapshotEvents()
+    const sourceNotices = owner.session.deriveMessages().filter(message => message.role === 'user'
+      && message.source.kind === 'muse-manuscript' && message.content.some(block => block.type === 'text'
+        && block.text.startsWith('{"manuscript_video_evidence":')))
+    assert.ok(sourceNotices.length >= 2, 'Actual changed manuscript versions return source materials into logged model context')
+    const candidateSource = sourceNotices.find(message => JSON.parse(message.content.find(block => block.type === 'text'
+      && block.text.startsWith('{"manuscript_video_evidence":')).text)
+      .manuscript_video_evidence.receipt.path === join(cwd, 'documents', 'candidate.md'))
+    assert.ok(candidateSource, 'The source comparison must belong to the actual saved candidate, not the earlier returned document')
+    assert.equal(candidateSource.content[0].type, 'text')
+    assert.ok(candidateSource.content[0].text.startsWith('第1集当前结尾：'), 'The ending cue precedes structured source materials')
+    assert.ok(candidateSource.content[0].text.includes('未找到【下集钩子】标识'))
+    const firstSource = JSON.parse(candidateSource.content.find(block => block.type === 'text'
+      && block.text.startsWith('{"manuscript_video_evidence":')).text).manuscript_video_evidence
+    assert.equal(firstSource.semantic_assessment, 'not_performed')
+    assert.equal(firstSource.format_reference, undefined, 'Automatic source refresh uses the ending cue, not the full format reference')
+    assert.equal(firstSource.presentation_evidence.semantic_assessment, 'not_performed')
+    const readRevision = firstSource.scenes[0].read_source_revision
+    assert.equal(readRevision.status, 'compared')
+    assert.equal(readRevision.relationship, 'current_task_read_source_candidate')
+    assert.equal(readRevision.adopted_authorization, 'not_inferred')
+    assert.equal(readRevision.comparison_source.read_call_id, 'call_manuscript_source_read')
+    const returnedText = await readFile(join(cwd, 'documents', 'user-returned.md'), 'utf8')
+    assert.equal(readRevision.comparison_source.read_text_sha256, hash(returnedText.trimEnd()))
+    const lineOf = (text, line) => text.split('\n').indexOf(line) + 1
+    const covers = (ranges, line) => ranges.some(([first, last]) => first <= line && line <= last)
+    assert.ok(readRevision.hunks.some(hunk => covers(hunk.source_lines, lineOf(returnedText, '秦明枝：这一次，我替自己作主。'))))
+    const sourcePackets = candidateSource.content.filter(block => block.type === 'text' && block.text.startsWith('{"manuscript_source_packet":'))
+      .map(block => JSON.parse(block.text).manuscript_source_packet)
+    const sourceIndex = JSON.parse(candidateSource.content.find(block => block.type === 'text'
+      && block.text.startsWith('{"manuscript_video_source":')).text).manuscript_video_source
+    assert.equal(sourceIndex.presentation_version, 'source-and-line-temporal-packet-refs-v8')
+    assert.equal(sourceIndex.document_sha256, firstSource.receipt.sha256)
+    assert.ok(sourceIndex.dialogue_lines.unmatched_lines.includes(6),
+      'An ASR character difference remains unmatched rather than becoming a corrected-name anchor')
+    const initialWrite = events.find(event => event.type === 'tool/call' && event.data.callId === 'call_manuscript_write_bad')
+    const initialText = JSON.parse(initialWrite.data.arguments).content
+    assert.equal(hash(initialText), sourceIndex.document_sha256)
+    assert.ok(covers(readRevision.hunks.flatMap(hunk => hunk.current_lines), lineOf(initialText, '秦明枝：我不会走。')))
+    const sampling = Object.entries(sourceIndex.changed_visual_line_sampling)
+    assert.ok(sampling.some(([, lines]) => lines.length > 0), 'Changed visual line candidates stay visible in the logged source return')
+    for (const [status, lines] of sampling) {
+      assert.ok(['temporal_samples_not_action_verification', 'no_distinct_cached_sample_after_shared_selection',
+        'no_literal_time_candidate', 'no_available_cached_sample', 'not_selected_within_shared_image_allowance'].includes(status))
+      for (const entry of lines) {
+        const line = typeof entry === 'number' ? entry : entry.line
+        assert.ok(/^▲|^[^：:]+[（(][^）)]+[）)][：:]/u.test(initialText.split('\n')[line - 1]), 'Sampling names actual action or parenthetical lines')
+      }
+    }
+    assert.ok(!JSON.stringify(candidateSource.content.filter(block => block.type === 'text' && block.text.startsWith('{')))
+      .includes('秦明枝：我不会走。'), 'Source references do not quote the saved draft')
+    const sourceTail = sourcePackets.find(packet => packet.time_candidate.relation === 'source_tail_not_aligned_to_draft_ending')
+    assert.ok(sourceTail)
+    assert.deepEqual(sourceTail.actual_current_lines, [])
+    assert.equal(sourceTail.origin, 'source_timeline')
+    assert.ok(sourceTail.candidate_current_lines.some(line => line.line === 7),
+      'An existing event can relate tail images to same-scene literal candidates without asserting ending alignment')
+    assert.ok(sourceTail.previous_text.hunks.some(hunk => hunk.basis === 'complete_read_source_difference'))
+    assert.deepEqual(sourceTail.event_refs.map(event => event.event_id), ['fixture-cache-event'])
+    assert.ok(!candidateSource.content.some(block => block.type === 'text'
+      && block.text.startsWith('{"manuscript_prior_event_interpretations":')), 'Event notes stay in video_inspect results')
+    const originalRows = sourcePackets.flatMap(packet => packet.original_asr)
+    assert.equal(new Set(originalRows.map(row => row.segment_id)).size, originalRows.length)
+    assert.ok(sourcePackets.every(packet => packet.document_sha256 === firstSource.receipt.sha256))
+    assert.ok(sourcePackets.every(packet => firstSource.scenes.some(scene => scene.manuscript?.current.id === packet.scene_id)))
+    assert.ok(candidateSource.content.filter(block => block.type === 'text' && block.text.startsWith('VIDEO_FRAME '))
+      .every(block => block.text.startsWith(`VIDEO_FRAME ${firstSource.scenes[0].source.review_id}/`)))
+    assert.equal(sourceIndex.transcript_resolution.kind, 'successful_read_candidate')
+    assert.ok(sourceIndex.transcript.path.endsWith('.json'))
+    assert.ok(candidateSource.content.some(block => block.type === 'image'), 'The candidate source return carries the cached image block')
+    assert.equal(sourceNotices[0].content.some(block => block.type === 'image'), true,
+      'A cached source-tail image is available before ASR without claiming alignment to manuscript lines')
+    const initialSourcePackets = sourceNotices[0].content
+      .filter(block => block.type === 'text' && block.text.startsWith('{"manuscript_source_packet":'))
+      .map(block => JSON.parse(block.text).manuscript_source_packet)
+    assert.ok(initialSourcePackets.every(packet => packet.origin === 'source_timeline' && packet.actual_current_lines.length === 0))
+    assert.equal(firstSource.image_delivery, 'cached_blocks_returned_not_admission_or_understanding')
+    for (const id of ['call_work_bind', 'call_work_scene', 'call_work_audit']) {
+      const result = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === id)
+      assert.equal(result?.data.message.isError, true)
+      assert.deepEqual(result.data.message.content, [{ type: 'text', text: 'Error: unknown tool "manuscript_work"' }])
+    }
+    const correction = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'call_manuscript_correct')
+    assert.equal(correction?.data.message.isError, false,
+      `The real shell correction must succeed: ${JSON.stringify(correction?.data.message)}`)
+    const advisory = events.filter(event => event.type === 'user/message' && event.data.source.kind === 'muse-manuscript'
+      && event.data.content.some(block => block.type === 'text' && block.text.includes('采用稿或来源出现新版本')))
+    assert.equal(advisory.length, 0, 'Retired work bindings must not inject manuscript context')
+    await assert.rejects(realpath(join(cwd, '.muse', 'manuscript-work')), { code: 'ENOENT' },
+      'Retired calls must not create a work ledger')
+    const shell = events.find(event => event.type === 'tool/call' && event.data.callId === 'call_manuscript_correct')
+    assert.equal(shell?.data.name, correctionTool)
+    assert.ok(sourceNotices.some(message => message.content.some(block => block.type === 'text'
+      && block.text.startsWith('{"manuscript_video_evidence":')
+      && JSON.parse(block.text).manuscript_video_evidence.receipt.sha256
+        === delivered.sha256)), 'Shell writes retain saved-draft source materials')
+    assert.equal(events.filter(event => event.type === 'system/message').length, 1, 'Revision context must not replace the system prompt')
+    const compare = events.find(event => event.type === 'tool/call' && event.data.callId === 'call_manuscript_compare')
+    assert.ok(compare)
+    const forwarded = events.find(event => event.type === 'user/message' && event.data.source.kind === 'muse-manuscript'
+      && event.data.content.some(block => block.type === 'text' && block.text.includes('mc_')))
+    assert.ok(forwarded, 'The real compare must forward the actual diff into logged model context')
+    assert.ok(forwarded.seq > compare.seq)
+    const compareResult = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'call_manuscript_compare')
+    assert.ok(compareResult)
+    assert.deepEqual(forwarded.data.content, compareResult.data.message.content, 'Deferred model context must contain the exact real comparison result')
+    const results = events.filter(event => event.type === 'tool/result').map(event => event.data.message)
+    for (const id of ['call_manuscript_bad_review', 'call_manuscript_bad_present']) {
+      const denied = results.find(message => message.toolCallId === id)
+      assert.equal(denied?.isError, false)
+    }
+    for (const id of ['call_manuscript_compare', 'call_manuscript_good_review', 'call_manuscript_present']) {
+      assert.equal(results.find(message => message.toolCallId === id)?.isError, false)
+    }
+    const finalSource = sourceNotices.map(message => JSON.parse(message.content.find(block => block.type === 'text'
+      && block.text.startsWith('{"manuscript_video_evidence":')).text).manuscript_video_evidence)
+      .findLast(report => report.receipt.path === join(cwd, 'documents', 'candidate.md'))
+    assert.ok(finalSource, 'The corrected candidate retains ordinary source evidence without a work binding')
+    assert.equal(finalSource.format_reference, undefined)
+    const presentation = finalSource.presentation_evidence.episodes[0]
+    const finalText = await readFile(join(cwd, 'documents', 'candidate.md'), 'utf8')
+    assert.equal(presentation.ending.marker_status, 'not_found')
+    assert.equal(presentation.ending.marker_count, 0)
+    assert.equal(presentation.ending.suspense_assessment, 'not_performed')
+    for (const line of presentation.action_lines) assert.ok(finalText.split('\n')[line - 1].startsWith('▲'))
+    const lastAction = presentation.ending.last_material_locations.action
+    assert.ok(lastAction === null || finalText.split('\n')[lastAction.line - 1].startsWith('▲'))
+    for (const [id, attribution] of [['call_guidance_write', 'current_model_tool_mutation'],
+      ['call_guidance_read', 'document_read_authorship_unknown']]) {
+      const result = results.find(message => message.toolCallId === id)
+      assert.equal(result?.isError, false, 'Guidance inspection must not reject a successful read or write')
+      const block = result.content.find(block => block.type === 'text' && block.text.startsWith('{"manuscript_guidance":'))
+      assert.ok(block, 'The actual tool result must log the scoped guidance advisory')
+      const report = JSON.parse(block.text).manuscript_guidance
+      assert.equal(report.attribution, attribution)
+      assert.equal(report.authority_assessment, 'not_performed')
+      assert.equal(report.total, 1)
+      assert.ok(report.findings.every(finding => finding.user_basis === 'no_literal_user_text_found'))
+    }
+    assert.equal(await readFile(join(cwd, 'documents', '写作规范.md'), 'utf8'), '不合并台词。\n每句对白必须带括注。\n')
+    const guidanceRead = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'call_guidance_read')
+    const finalPresent = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'call_manuscript_present')
+    assert.ok(finalPresent.seq > guidanceRead.seq, 'Delivery remains available after guidance candidates are reported')
+    assert.equal(events.filter(event => event.type === 'deliverables/presented').length, 2)
+    const probe = { realSession: true, comparisonLoggedFromTool: true, systemMessageCount: 1,
+      revertedCandidateRejected: false, revertedDeliveryRejected: false, correctedCandidateAccepted: true,
+      correctedDeliveryAccepted: true, userReturnedFilePreserved: true, privateLedgerVerified: true,
+      restartVerifiedByThisScenario: false, shellWriteSourceMaterialsLogged: true, retiredWorkToolUnavailable: true,
+      noWorkLedgerCreated: true, noWorkBindingContextReturned: true, currentTaskReadCandidateUsed: true,
+      guidanceWriteAccepted: true, guidanceReadAttributed: true, guidanceUnsourcedCandidateVisible: true,
+      guidanceDidNotBlockDelivery: true,
+      savedDraftSourceMaterialsLogged: true, cachedSourceImageReturned: true,
+      successfulAsrReadCandidateUsed: true, explicitTranscriptReferenceRequired: false,
+      completeReadSourceDiffLogged: true, readSourceAdoptionNotInferred: true,
+      endingAndActionLocationsReturned: true,
+      missingEndingMarkerDidNotBlockDelivery: true, changedVisualLineSamplesBoundToCurrentDraft: true,
+      endingCuePrecedesStructuredSourceEvidence: true, sourceTailImagesNotClaimedAsChangedLineCoverage: true }
+    await writeFile(join(cwd, '_probe.json'), JSON.stringify(probe, null, 2) + '\n')
+    // Retain the genuine private ledger bytes under the harness-owned runtime directory. The
+    // workspace oracle remains portable without rewriting Session ids, absolute paths, or hashes.
+    const destination = join(process.env.DSH_HOME, '.runtime-ledgers')
+    await mkdir(destination, { recursive: true, mode: 0o700 })
+    await rename(ledgerDirectory, join(destination, 'manuscript-revisions'))
+    await rm(join(cwd, '.muse', 'video-source-fixture'), { recursive: true })
+    assert.equal(hash(await readFile(join(destination, 'manuscript-revisions', 'ledger.json'))), hash(ledgerBytes))
+    await rmdir(join(cwd, '.muse'))
+  })
+}

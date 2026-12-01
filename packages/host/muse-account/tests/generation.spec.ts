@@ -1,0 +1,215 @@
+/** Generation transport: login cookie, fixed refusals, uncertain submissions, direct uploads and signed links. */
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { afterEach, expect, it } from 'vitest'
+import { MuseGenerationClient } from '../src/generation.ts'
+import type { MuseGenerationJobId, MuseGenerationRef, MuseGenerationRequestId } from '../src/generation-types.ts'
+import { writeMuseSession } from '../src/session.ts'
+
+const dirs: string[] = []
+afterEach(async () => { await Promise.all(dirs.splice(0).map(path => rm(path, { recursive: true, force: true }))) })
+
+interface Seen { readonly url: string; readonly init: RequestInit }
+
+async function fixture(reply: (url: string, init: RequestInit) => Response | Promise<Response>, signedIn = true) {
+  const dir = await mkdtemp(join(tmpdir(), 'muse-generation-'))
+  dirs.push(dir)
+  const baseUrl = 'https://muse.test', sessionFile = join(dir, 'session.json')
+  if (signedIn) await writeMuseSession(sessionFile, { baseUrl, cookie: '__Host-muse=secret-session', username: 'alice' })
+  const seen: Seen[] = []
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = input instanceof URL ? input.href : typeof input === 'string' ? input : input.url
+    seen.push({ url, init: init ?? {} })
+    return await reply(url, init ?? {})
+  }
+  const client = new MuseGenerationClient({ baseUrl, sessionFile, requestTimeoutMs: 2000, uploadTimeoutMs: 2000, maxReplyBytes: 65_536,
+    maxImageBytes: 16, maxVideoBytes: 1024, fetcher })
+  return { client, seen }
+}
+
+const key = brandString<MuseGenerationRequestId>('batch-1')
+const ref = (value: string) => brandString<MuseGenerationRef>(value)
+
+it('submits with the login cookie, the request key and the card flag, and returns the receipt only', async () => {
+  const { client, seen } = await fixture(() => Response.json({ job_id: 'job-1', request_id: 'batch-1', state: 'queued', supplier_task: 'x' }))
+  const receipt = await client.submit('image', key, { prompt: '白底道具图', ratio: '3:4' }, true)
+  expect(receipt).toEqual({ job_id: 'job-1', request_id: 'batch-1', state: 'queued' })
+  expect(seen[0]!.url).toBe('https://muse.test/api/muse/gen/image')
+  const headers = new Headers(seen[0]!.init.headers)
+  expect(headers.get('cookie')).toBe('__Host-muse=secret-session')
+  expect(headers.get('origin')).toBe('https://muse.test')
+  expect(JSON.parse(seen[0]!.init.body as string)).toEqual({ request_id: 'batch-1', prompt: '白底道具图', ratio: '3:4', carded: true })
+  expect(JSON.stringify(receipt)).not.toContain('secret-session')
+})
+
+it('maps named refusals and keeps the gateway sentence only for codes it owns', async () => {
+  const quota = await fixture(() => Response.json({ code: 'quota_exhausted', reason: '本月额度已用完' }, { status: 402 }))
+  await expect(quota.client.submit('video', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'quota-exhausted', reason: '本月额度已用完' })
+  const upstream = await fixture(() => Response.json({ code: 'upstream_unavailable', reason: '供应商暂时不可用' }, { status: 503 }))
+  await expect(upstream.client.submit('video', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'upstream-unavailable' })
+  const conflict = await fixture(() => Response.json({ code: 'request_conflict' }, { status: 409 }))
+  // On a paid submission a conflict over the key means an earlier submission may stand, so acceptance is unknown.
+  await expect(conflict.client.submit('image', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'uncertain' })
+  const unknown = await fixture(() => Response.json({ code: 'internal', reason: 'stack trace secret' }, { status: 400 }))
+  await expect(unknown.client.quote('image', { prompt: 'p' })).rejects.toMatchObject({ code: 'invalid-input', reason: undefined })
+  const limited = await fixture(() => new Response('{}', { status: 429, headers: { 'retry-after': '7' } }))
+  await expect(limited.client.job(brandString<MuseGenerationJobId>('job-1'))).rejects.toMatchObject({ code: 'rate-limited', retryAfter: 7 })
+  const proxy = await fixture(() => new Response('<html>Not Found</html>', { status: 404 }))
+  await expect(proxy.client.job(brandString<MuseGenerationJobId>('job-1'))).rejects.toMatchObject({ code: 'server-not-configured' })
+})
+
+it('keeps the default model hint after a named model failed, and reads quotes, costs and models with their basis', async () => {
+  const named = await fixture(() => Response.json({ code: 'upstream_unavailable', reason: '这个模型的供应商暂时不可用', hint: 'muse-image' }, { status: 503 }))
+  await expect(named.client.submit('image', key, { prompt: 'p', model: 'gemini-3.1-flash-image' }, false))
+    .rejects.toMatchObject({ code: 'upstream-unavailable', hint: 'muse-image' })
+  const priced = await fixture(url => url.endsWith('/quote')
+    ? Response.json({ fen: 45, yuan: '0.45', basis: '按张', model: 'gpt-image-2.6' })
+    : url.endsWith('/models')
+      ? Response.json({ image: { logical: { id: 'muse-image', chain: ['gpt-image-2.6', 'gpt-image-2.5'], current: 'gpt-image-2.6' },
+        models: [{ id: 'gpt-image-2.6', price: { unit: 'image', yuan_per_unit: 0.45, basis: '按张' }, status: 'available' }] },
+      video: { models: [{ id: 'seedance-2.0', price: { unit: 'second', yuan_per_unit: 1, basis: '按秒' }, status: 'available' }] }, upscale: {}, erase: {} })
+      : Response.json({ job_id: 'job-3', kind: 'image', state: 'done', model: 'gpt-image-2.5',
+        outputs: [{ ref: 'out-3', kind: 'image' }], cost: { fen: 40, yuan: '0.40', state: 'exact', basis: '按张' },
+        attempts: [{ model: 'gpt-image-2.6', error_kind: 'upstream' }] }))
+  const video = await fixture(() => Response.json({ code: 'upstream_unavailable', reason: 'seedance-2.0 的供应商额度不足',
+    alternatives: [{ id: 'seedance-2.5', price: { unit: 'second', yuan_per_unit: 1.2, basis: '按秒' }, status: 'available' }] }, { status: 503 }))
+  await expect(video.client.submit('video', key, { prompt: 'p', model: 'seedance-2.0' }, true))
+    .rejects.toMatchObject({ code: 'upstream-unavailable', alternatives: [{ id: 'seedance-2.5' }] })
+  expect(await priced.client.quote('image', { prompt: 'p' })).toEqual({ fen: 45, yuan: '0.45', basis: '按张', model: 'gpt-image-2.6' })
+  expect((await priced.client.models()).image.logical?.current).toBe('gpt-image-2.6')
+  expect(await priced.client.job(brandString<MuseGenerationJobId>('job-3'))).toMatchObject({ model: 'gpt-image-2.5',
+    outputs: [{ ref: 'out-3', type: 'image' }], cost: { yuan: '0.40', basis: '按张' }, attempts: [{ model: 'gpt-image-2.6' }] })
+})
+
+it('reports a paid submission whose acceptance cannot be confirmed as uncertain, but a failed read as unavailable', async () => {
+  const broken = await fixture(() => new Response('oops', { status: 502 }))
+  await expect(broken.client.submit('image', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'uncertain' })
+  await expect(broken.client.job(brandString<MuseGenerationJobId>('job-1'))).rejects.toMatchObject({ code: 'unavailable' })
+  const offline = await fixture(() => { throw new TypeError('network down') })
+  await expect(offline.client.submit('erase', key, { source: ref('in-1') }, false)).rejects.toMatchObject({ code: 'uncertain' })
+  await expect(offline.client.list({})).rejects.toMatchObject({ code: 'unavailable' })
+  const garbled = await fixture(() => Response.json({ accepted: true }))
+  await expect(garbled.client.submit('image', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'uncertain' })
+})
+
+it('requires a current login before any request', async () => {
+  const { client, seen } = await fixture(() => Response.json({}), false)
+  await expect(client.quote('image', { prompt: 'p' })).rejects.toMatchObject({ code: 'sign-in-required' })
+  expect(seen).toEqual([])
+  const expired = await fixture(() => new Response(null, { status: 401 }))
+  await expect(expired.client.job(brandString<MuseGenerationJobId>('job-1'))).rejects.toMatchObject({ code: 'sign-in-required' })
+})
+
+it('uploads straight to storage without the login cookie and returns only the reference', async () => {
+  const { client, seen } = await fixture(url => url.endsWith('/api/muse/gen/upload')
+    ? Response.json({ ref: 'in-7', put_url: 'https://muse.tos.test/muse-gen/in/x.png?sig=abc', headers: { 'content-type': 'image/png' }, expires_at: 1 })
+    : new Response(null, { status: 200 }))
+  const result = await client.upload({ kind: 'image', mime: 'image/png', sha256: 'a'.repeat(64), body: new Blob(['pixels']) })
+  expect(result).toBe('in-7')
+  expect(seen.map(item => item.url)).toEqual(['https://muse.test/api/muse/gen/upload', 'https://muse.tos.test/muse-gen/in/x.png?sig=abc'])
+  expect(JSON.parse(seen[0]!.init.body as string)).toEqual({ kind: 'image', mime: 'image/png', bytes: 6, sha256: 'a'.repeat(64) })
+  expect(new Headers(seen[1]!.init.headers).get('cookie')).toBeNull()
+  expect(seen[1]!.init.method).toBe('PUT')
+})
+
+it('refuses oversized files before asking for a signature and hides a failed storage write', async () => {
+  const big = await fixture(() => Response.json({}))
+  await expect(big.client.upload({ kind: 'image', mime: 'image/png', sha256: 'a'.repeat(64), body: new Blob(['x'.repeat(17)]) }))
+    .rejects.toMatchObject({ code: 'file-too-large' })
+  expect(big.seen).toEqual([])
+  const denied = await fixture(url => url.endsWith('/upload')
+    ? Response.json({ ref: 'in-8', put_url: 'https://muse.tos.test/in/y.png?sig=secret-signature', expires_at: 1 })
+    : new Response('AccessDenied secret-signature', { status: 403 }))
+  const error = await denied.client.upload({ kind: 'image', mime: 'image/png', sha256: 'a'.repeat(64), body: new Blob(['ok']) }).catch((caught: unknown) => caught)
+  expect(error).toMatchObject({ code: 'upload-failed' })
+  expect(JSON.stringify(error)).not.toContain('secret-signature')
+  const http = await fixture(() => Response.json({ ref: 'in-9', put_url: 'http://plain.test/in.png', expires_at: 1 }))
+  await expect(http.client.upload({ kind: 'image', mime: 'image/png', sha256: 'a'.repeat(64), body: new Blob(['ok']) }))
+    .rejects.toMatchObject({ code: 'invalid-response' })
+})
+
+it('pages jobs with scalar filters and shows the stored prompt preview as the prompt', async () => {
+  const { client, seen } = await fixture(() => Response.json({
+    items: [{ job_id: 'job-2', kind: 'image', state: 'done', outputs: [{ ref: 'out-1', kind: 'image', w: 1024, h: 1536 }],
+      prompt_preview: '白底', cost: { fen: null, state: 'unpriced' } }], next: 'c2', window: { from: '2026-11-20T00:00:00+08:00', to: '2026-11-27T00:00:00+08:00' } }))
+  const page = await client.list({ state: 'done', kind: 'image', q: '白底', limit: 20 })
+  expect(new URL(seen[0]!.url).search).toBe('?state=done&kind=image&q=%E7%99%BD%E5%BA%95&limit=20')
+  expect(page).toEqual({ next: 'c2', window: { from: '2026-11-20T00:00:00+08:00', to: '2026-11-27T00:00:00+08:00' }, items: [{ job_id: 'job-2', kind: 'image', state: 'done',
+    outputs: [{ ref: 'out-1', type: 'image', w: 1024, h: 1536 }], prompt: '白底', cost: { fen: null, state: 'unpriced' } }] })
+})
+
+it('asks for small images where a card wants them, and keeps the output\'s size and the gateway\'s sentence', async () => {
+  const { client, seen } = await fixture(() => Response.json({ items: [
+    { ref: 'out-1', ok: true, url: 'https://muse.tos.test/out/1.mp4?sig=1', expires_at: 9, kind: 'video',
+      width: 720, height: 1280, duration_sec: 5 },
+    { ref: 'out-2', ok: false, code: 'forbidden', reason: '你没有权限看这条生成记录' },
+  ] }))
+  expect(await client.media([ref('out-1'), ref('out-2')], undefined, 'thumb')).toEqual([
+    { ref: 'out-1', url: 'https://muse.tos.test/out/1.mp4?sig=1', expires_at: 9, kind: 'video',
+      width: 720, height: 1280, duration_sec: 5 },
+    { ref: 'out-2', code: 'forbidden', reason: '你没有权限看这条生成记录' }])
+  expect(JSON.parse(seen[0]!.init.body as string)).toEqual({ refs: ['out-1', 'out-2'], size: 'thumb' })
+})
+
+it('signs links in the order asked and refuses a reply that does not match the references', async () => {
+  const ok = await fixture(() => Response.json({ items: [
+    { ref: 'out-1', ok: true, url: 'https://muse.tos.test/out/1.png?sig=1', expires_at: 9, kind: 'image' },
+    { ref: 'out-2', ok: false, code: 'gone' },
+  ] }))
+  expect(await ok.client.media([ref('out-1'), ref('out-2')])).toEqual([
+    { ref: 'out-1', url: 'https://muse.tos.test/out/1.png?sig=1', expires_at: 9, kind: 'image' }, { ref: 'out-2', code: 'gone' }])
+  const swapped = await fixture(() => Response.json({ items: [{ ref: 'out-2', ok: false, code: 'gone' }, { ref: 'out-1', ok: false, code: 'gone' }] }))
+  await expect(swapped.client.media([ref('out-1'), ref('out-2')])).rejects.toMatchObject({ code: 'invalid-response' })
+})
+
+it('reads running and project-less jobs with nulls, keeps error alternatives, and treats a restarting gateway as unavailable', async () => {
+  const failedJob = await fixture(() => Response.json({ job_id: 'gj_1', request_id: 'r1', kind: 'video', state: 'failed', outputs: [], prompt: '',
+    model: 'seedance-2.0', project: null, started_at: '2026-11-27T01:00:00.000Z', finished_at: null,
+    error: { kind: 'upstream_unavailable', text: '额度不足', alternatives: [{ id: 'seedance-2.5', status: 'available' }] },
+    attempts: [{ model: 'seedance-2.0', error_kind: 'timeout', possible_double_charge: true }] }))
+  expect(await failedJob.client.job(brandString<MuseGenerationJobId>('gj_1'))).toMatchObject({ project: null, finished_at: null,
+    error: { alternatives: [{ id: 'seedance-2.5' }] }, attempts: [{ possible_double_charge: true }] })
+  const restarting = await fixture(() => Response.json({ code: 'gateway_restarting', reason: '网关正在重启，请稍后再试' }, { status: 503 }))
+  await expect(restarting.client.submit('image', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'unavailable' })
+  const bare = await fixture(() => Response.json({ image: { models: [] }, video: { models: [] }, upscale: null, erase: null }))
+  expect(await bare.client.models()).toMatchObject({ upscale: null, erase: null })
+})
+
+it('reads this month\'s quota, reads a gateway without the quota route as not knowing, and keeps the quota a refusal names', async () => {
+  const read = await fixture(() => Response.json({ period: 'month', month: '2026-11', limit_fen: 50_000, used_fen: 38_000, left_fen: 12_000,
+    unpriced: null, enforced: true, blocked: false, as_of: '2026-11-27T12:00:00.000Z', stale: false }))
+  expect(await read.client.quota()).toEqual({ month: '2026-11', limit_fen: 50_000, used_fen: 38_000, left_fen: 12_000, unpriced: null,
+    enforced: true, blocked: false, as_of: '2026-11-27T12:00:00.000Z', stale: false })
+  const unset = await fixture(() => Response.json({ period: 'month', month: null, limit_fen: null, used_fen: null, left_fen: null, blocked: false,
+    as_of: null, stale: true }))
+  expect(await unset.client.quota()).toMatchObject({ limit_fen: null, enforced: null, unpriced: null, stale: true })
+  const older = await fixture(() => Response.json({ code: 'not_found' }, { status: 404 }))
+  expect(await older.client.quota()).toBeUndefined()
+  const spent = await fixture(() => Response.json({ code: 'quota_exhausted', reason: '本月额度已用完', limit_fen: 50_000, left_fen: 0 }, { status: 402 }))
+  await expect(spent.client.submit('image', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'quota-exhausted',
+    quota: { limit_fen: 50_000, left_fen: 0 } })
+})
+
+it('keeps the gateway\'s sentence for a model it does not run, and the reason on the model list', async () => {
+  const refused = await fixture(() => Response.json({ code: 'model_unavailable', reason: '视频模型 seedance-2.0 暂不可用：视频生成暂不提供，请用剧变连接器' }, { status: 400 }))
+  await expect(refused.client.submit('video', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'invalid-input',
+    reason: '视频模型 seedance-2.0 暂不可用：视频生成暂不提供，请用剧变连接器' })
+  const listed = await fixture(() => Response.json({ image: { models: [] }, upscale: null, erase: null,
+    video: { models: [{ id: 'seedance-2.0', unavailable: { reason: '视频生成暂不提供，请用剧变连接器' } }] } }))
+  expect((await listed.client.models()).video.models[0]).toEqual({ id: 'seedance-2.0', unavailable: { reason: '视频生成暂不提供，请用剧变连接器' } })
+})
+
+it('reports a paid submission whose key conflicts or whose 2xx receipt cannot be read as possibly accepted', async () => {
+  const conflict = await fixture(() => Response.json({ code: 'request_conflict', reason: '这个 request_id 已经用过，参数不一样' }, { status: 409 }))
+  await expect(conflict.client.submit('image', key, { prompt: 'p' }, true)).rejects.toMatchObject({ code: 'uncertain',
+    reason: '这个 request_id 已经用过，参数不一样' })
+  const unreadable = await fixture(() => new Response('{"job_id":', { status: 202, headers: { 'content-type': 'application/json' } }))
+  await expect(unreadable.client.submit('image', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'uncertain' })
+  const broken = await fixture(() => new Response(new ReadableStream({ start(controller) { controller.error(new TypeError('connection reset')) } }),
+    { status: 202, headers: { 'content-type': 'application/json' } }))
+  await expect(broken.client.submit('image', key, { prompt: 'p' }, false)).rejects.toMatchObject({ code: 'uncertain' })
+  const read = await fixture(() => new Response('{"job_id":', { status: 200, headers: { 'content-type': 'application/json' } }))
+  await expect(read.client.job(brandString<MuseGenerationJobId>('job-1'))).rejects.toMatchObject({ code: 'invalid-response' })
+})

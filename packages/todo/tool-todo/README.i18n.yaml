@@ -1,0 +1,91 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/todo/tool-todo/README.md
+/:
+  en: a44ed2349f7a361a
+  zh: 2f72470c74786e2f
+/deepseek-ai-dsh-tool-todo:
+  en: 06114b7b88112609
+  zh: a53c75adeeecf917
+/deepseek-ai-dsh-tool-todo/summary:
+  en: 7495bd03dbd4c808
+  zh: e974e922437d4a97
+/deepseek-ai-dsh-tool-todo/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 09388d293f9be9cb
+/deepseek-ai-dsh-tool-todo/use-this-package:
+  en: d10c650faab8695d
+  zh: 6018b5a53501d88b
+/deepseek-ai-dsh-tool-todo/use-this-package/when-to-choose-it:
+  en: 062f43cc2e83ff62
+  zh: fc746722aa6393bc
+/deepseek-ai-dsh-tool-todo/use-this-package/minimal-configuration:
+  en: 02ee43b537f8ab85
+  zh: a20116a4fcc36a33
+/deepseek-ai-dsh-tool-todo/use-this-package/what-each-call-does:
+  en: 799c53422cf51874
+  zh: a06786454289e1f0
+/deepseek-ai-dsh-tool-todo/use-this-package/single-owner:
+  en: f051cbd97dab2436
+  zh: 18976a8affed8cab
+/deepseek-ai-dsh-tool-todo/understand-the-implementation:
+  en: 8d94a7381bca3fa9
+  zh: f4bd2866fff6fa8d
+/deepseek-ai-dsh-tool-todo/understand-the-implementation/design-philosophy:
+  en: d0a4136de1d26e56
+  zh: e22a5317af41abf2
+/deepseek-ai-dsh-tool-todo/understand-the-implementation/source-map:
+  en: 51328ad8c7fcbfd0
+  zh: 2614ec42b61ff3ef
+/deepseek-ai-dsh-tool-todo/understand-the-implementation/export-shape:
+  en: 35b4f6c718e60dab
+  zh: 9bffe86c88a7ad6d
+/deepseek-ai-dsh-tool-todo/understand-the-implementation/session-projection:
+  en: cf640b47e3a47f6e
+  zh: 36106513a79de078
+/deepseek-ai-dsh-tool-todo/understand-the-implementation/call-mechanics:
+  en: 195468be79dfa673
+  zh: ea74d72a98f44ed2
+/deepseek-ai-dsh-tool-todo/further-exploration:
+  en: f9d1a464f2bfe870
+  zh: 1dc5594a07019d5b
+/deepseek-ai-dsh-tool-todo/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-tool-todo/model-experience/tool-schema:
+  en: e4c7376d4f29dbd5
+  zh: 6b7a9eaf69c9ea53
+/deepseek-ai-dsh-tool-todo/model-experience/tool-schema/what-the-model-sees:
+  en: a3b126c97a2b1e8d
+  zh: 6bd85aaf3394985a
+/deepseek-ai-dsh-tool-todo/model-experience/tool-schema/token-effect:
+  en: a0a8f5ec3db0f500
+  zh: eac37a524c6e777e
+/deepseek-ai-dsh-tool-todo/model-experience/tool-schema/kv-cache-effect:
+  en: b385b04c94496e5b
+  zh: 3a361ac90ef5f037
+/deepseek-ai-dsh-tool-todo/model-experience/tool-call-history-and-result:
+  en: 9717b983b6a857e3
+  zh: 611a2dadf7c0c706
+/deepseek-ai-dsh-tool-todo/model-experience/tool-call-history-and-result/what-the-model-sees:
+  en: a47f31b6dfffe05e
+  zh: 53fff3b8fbf8c85e
+/deepseek-ai-dsh-tool-todo/model-experience/tool-call-history-and-result/what-the-model-sees/completion-reminder:
+  en: a98fd71a31a73b9e
+  zh: dbfce8f80996bf94
+/deepseek-ai-dsh-tool-todo/model-experience/tool-call-history-and-result/token-effect:
+  en: ec4d365a9e3bbc19
+  zh: 30fec8f0032f4b4f
+/deepseek-ai-dsh-tool-todo/model-experience/tool-call-history-and-result/kv-cache-effect:
+  en: f5d5f97a153f7c70
+  zh: a5411047e008a0c1
+/deepseek-ai-dsh-tool-todo/known-limitations-and-deferred-work:
+  en: 3bc6e5f7a217ae4d
+  zh: bbf9b137b02a4922
+/deepseek-ai-dsh-tool-todo/known-limitations-and-deferred-work/dev-note:
+  en: ac1d08360a93382b
+  zh: 703a65fbcc38edc7
+/deepseek-ai-dsh-tool-todo/known-limitations-and-deferred-work/dev-note/future-cross-agent-and-shared-lists:
+  en: 5c342ee9fb8926a5
+  zh: 66194e19068ddb85

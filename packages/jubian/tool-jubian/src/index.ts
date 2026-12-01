@@ -1,0 +1,1717 @@
+/**
+ * Jubian tools: one plugin row any DSH preset can mount.
+ *
+ * The tool descriptions carry the facts a model cannot infer from the schema:
+ * which methods really cost money, which one changes provider state through a
+ * GET verb, and that a timeout never means "safe to retry".
+ *
+ * Every write method requires the caller's `idempotency_key`. The key is never
+ * generated here: a generated key would let a retry after an ambiguous outcome
+ * bypass the record of the first attempt, which is the only thing standing
+ * between a timeout and a second charge.
+ *
+ * The row mounts {@link JubianToken} beside the tools. The same credential the
+ * tools resolve is the one a person edits in Web Settings, so the page that
+ * writes it belongs to the package that consumes it rather than to a generic
+ * configuration surface that can write any reference.
+ */
+import { homedir } from 'node:os'
+import { deletionInspectionReason } from './storyboard-delete.ts'
+import { resolveDeletionTaskScanOptions } from './storyboard-delete-tasks.ts'
+import { STORYBOARD_WRITE_REMINDER } from './storyboard-edit.ts'
+import { resolvePromptRiskReview } from './prompt-risk.ts'
+import type { PromptRiskReviewConfig } from './prompt-risk.ts'
+import { audioDeletionInspectionReason, resolveAudioReferenceScanOptions } from './audio-asset-delete.ts'
+import { resolveAssetRegistrationScanOptions } from './asset-register.ts'
+import { join, resolve } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import type { CharacterReferenceAuthority } from '@deepseek-ai/dsh-tool-character-reference'
+import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
+import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { releaseOnUserMessage } from '@deepseek-ai/dsh-tools/user-message-release'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { JUBIAN_TOKEN_REF, JubianError, configuredJubianClient, JubianLedger, readProjectBudget, updateProjectBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
+import { museVoiceCoordinator } from './voice-coordination.ts'
+import { budgetApproval, budgetCents, JubianBudgets } from './budget.ts'
+import { assertNewNativeDispatchAllowed, reconcileRecordedVideo, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
+import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, storyboardMethod, videoMethod } from './methods.ts'
+import type { ImageMethodOptions, MethodArgs } from './methods.ts'
+import { manuscriptMethod, type ManuscriptArgs } from './manuscript.ts'
+import { projectMethod, type ProjectArgs } from './project.ts'
+import { projectShareMethod, type ProjectShareArgs } from './project-share.ts'
+import { defaultProjectInventoryLimits } from './project-inventory.ts'
+import { findMethod } from './find.ts'
+import type { FindArgs } from './find.ts'
+import { claimMethod, claimWatchArgs, claimWatchJob, resolveClaimWatchConfig } from './claim.ts'
+import type { ClaimArgs, ClaimWatchArgs, ClaimWatchConfig } from './claim.ts'
+import { seriesBudgetLimit } from './budget-settings.ts'
+import { JubianImageRoutes, pinnedImageSelection } from './image.ts'
+import { resolveImageReferenceScanOptions } from './image-continuity.ts'
+import type { ImageRouteConfig } from './image.ts'
+import { ASSET_CATEGORIES, resolveAssetNameLimit, resolveNaming } from './naming.ts'
+import { ASSET_SYNC_SERVICE, jubianAssetSync } from './asset-sync.ts'
+import type { Naming } from './naming.ts'
+import { organizeMethod } from './organize.ts'
+import { modelMethod } from './model-settings.ts'
+import { resolveVideoBatchOptions } from './native.ts'
+import { JubianToken } from './token.ts'
+import { JubianVideoSelection } from './video-session.ts'
+export { JubianVideoSelection } from './video-session.ts'
+export { productionRows, readProductionLibrary, productionCard, publishProductionCard } from './production.ts'
+export type { ProductionLibraryEntry, ProductionCardInput } from './production.ts'
+export type { VideoModelOption, SessionVideoSelection } from './video-session-types.ts'
+import { need, requireArguments, requireKey } from './write.ts'
+import {
+  CHARACTER_REFERENCE_PRIVATE_ENVIRONMENT,
+  openCharacterReferenceQaAuthorizationStore,
+} from './character-reference-qa-authorization.ts'
+import { createCharacterReferenceQaBridge } from './character-reference-qa-bridge.ts'
+import { authorizeProjectPrivateCharacterReference } from './character-reference-private-authorize.ts'
+import type { UserQuestionService } from '@deepseek-ai/dsh-user-questions'
+import type {
+  CharacterReferenceQaGenerationRequest,
+  CharacterReferenceQaUploadRequest,
+} from './character-reference-qa-bridge.ts'
+import { resolveLeaseWait, resolveWatchConfig, watchArgs, watchJob, withLeaseWait } from './watch.ts'
+import { GenerationWatchRuntime } from './generation-watch.ts'
+import { GenerationWatchOwnershipConflict, GenerationWatchStore } from './generation-watch-store.ts'
+import { GenerationSessionBindings, GenerationWorkspaceBusy } from './generation-binding.ts'
+import type { GenerationSessionBinding } from './generation-binding.ts'
+import { registerGenerationWatchDelivery } from './generation-watch-delivery.ts'
+import { createNativeGenerationDelivery } from './generation-watch-native-delivery.ts'
+import { resolveVideoSourceOptions } from './video-sources.ts'
+import { resolveEpisodeDownloadOptions } from './episode-downloads.ts'
+import type { HistoricalVideoSourceEvidence } from './video-sources.ts'
+import { createHistoricalVideoSourceVerifier } from './prior-video-source.ts'
+export type { HistoricalVideoSourceIdentity } from './video-sources.ts'
+export type { HistoricalVideoSourceReceipt, HistoricalVideoSourceVerifier } from './prior-video-source.ts'
+import { mountVideoRecovery, resolveVideoRecovery, type VideoRecoveryConfig } from './video-recovery-config.ts'
+export { JubianVideoRecovery, ApprovedSourceCancelled, ApprovedSourceCancellationError } from './video-recovery-service.ts'
+import { EPISODE_UI_CONFIG_GLOBAL, EpisodeUiConfig } from './episode-ui-config.ts'
+import type {} from '@deepseek-ai/dsh-host-webserver'
+import { JubianEpisodeDelivery, resolveEpisodeDelivery, type EpisodeDeliveryConfig } from './episode-delivery-service.ts'
+export { JubianEpisodeDelivery } from './episode-delivery-service.ts'
+import { JubianGenerationStatus } from './generation-status.ts'
+export { JubianGenerationStatus } from './generation-status.ts'
+export type { GenerationPackState, GenerationPackStatus, GenerationStatusQuery, GenerationStatusRead } from './generation-status.ts'
+export type { JubianEpisodeDeliveryOptions } from './episode-delivery-service.ts'
+
+export { JubianToken } from './token.ts'
+export { JubianImageRoutes, pinnedImageSelection } from './image.ts'
+export type { ImageRouteConfig } from './image.ts'
+
+export const name = 'tool-jubian'
+export const inject = ['tools', 'credentials']
+
+/** Where the tool row keeps its ledger and which origin it calls. */
+export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDeliveryConfig {
+  /** Opt in to recording read-only original video sources for same-Session proof. Defaults to false. */
+  historicalVideoSourceVerification?: boolean
+  /** Browser pending-episode polling interval; integer 100..60000ms, default 1000. */
+  episodePollIntervalMs?: number
+  /** Rows per read-only existing-video history page; integer 1..100, default 100. */
+  videoSourcePageSize?: number
+  /** Maximum pages per existing-video history scan; integer 1..100, default 20. */
+  videoSourcePageLimit?: number
+  /** Maximum task details inspected for existing video; integer 1..100, default 50. */
+  videoSourceTaskLimit?: number
+  /** Maximum verified video sources returned per inspection; integer 1..100, default 20. */
+  videoSourceResultLimit?: number
+  /** Maximum JSON characters in one source result; integer 2048..1000000, default 12000. */
+  videoSourceMaxResultChars?: number
+  /** Maximum cards of one episode reconciled against local downloads; integer 1..500, default 100. */
+  episodeDownloadCardLimit?: number
+  /** Maximum folder entries visited for download receipts; integer 1..100000, default 5000. */
+  episodeDownloadScanEntryLimit?: number
+  /** Maximum folder depth searched for download receipts; integer 0..16, default 4. */
+  episodeDownloadScanDepth?: number
+  /** Optional literal-term findings in free edit previews and video preparation; never blocks execution. */
+  promptRiskReview?: PromptRiskReviewConfig
+  /** Enable conversation-owned video choices; defaults to false outside Muse. */
+  sessionVideoSelection?: boolean
+  /** Initial live specification for sessions without a saved video choice; never replaces an existing selection. */
+  defaultVideoModel?: {
+    /** Exact live catalogue model identifier. */
+    modelId: string
+    /** Provider channel containing the initial specification. */
+    platformId: string
+    /** Supported resolution of the initial specification. */
+    resolution: string
+  }
+  /** Directory holding the write ledger; defaults to `<DSH_HOME>/jubian/ledger`. */
+  ledgerRoot?: string
+  /** Repository-external append-only authorization database for explicitly scoped isolated QA reference use. */
+  characterReferenceQaAuthorizationDatabasePath?: string
+  /** Owner-private root that must contain the isolated QA authorization database and SQLite sidecars. */
+  characterReferenceQaAuthorizationDataRoot?: string
+  /** Origin override; defaults to the client's own default base URL. */
+  baseUrl?: string
+  /** Maximum bytes read for a local screenplay document upload; positive integer, default 33554432. */
+  documentUploadMaxBytes?: number
+  /** Total document-upload timeout including destination discovery; positive integer milliseconds, default 120000. */
+  documentUploadTimeoutMs?: number
+  /** Rows per project/share inventory page; integer 1..1000, default 100. */
+  projectSharePageSize?: number
+  /** Maximum pages per project/share inventory; integer 1..100, default 20. */
+  projectSharePageLimit?: number
+  /** Maximum selectable directory entries; integer 1..100000, default 10000. */
+  projectShareMaxDirectoryItems?: number
+  /** Maximum bytes in a frozen share preview; integer 1024..33554432, default 2097152. */
+  projectShareMaxPreviewBytes?: number
+  /** Maximum JSON characters returned for share queries; integer 2048..1000000, default 24000. */
+  projectShareMaxResultChars?: number
+  /** Per-call abort budget in milliseconds. */
+  timeoutMs?: number
+  /** Watch polling interval in milliseconds; integer 1..60000, default 15000. */
+  watchPollIntervalMs?: number
+  /** Watch deadline in milliseconds; integer 1..86400000, default 1800000. */
+  watchTimeoutMs?: number
+  /**
+   * How long a paid submission waits for a workspace lease another holder keeps
+   * before failing, in milliseconds; integer 0..600000, default 60000, `0` disables the wait.
+   */
+  leaseWaitMs?: number
+  /** Delay between lease attempts in milliseconds; integer 100..60000, default 2000. */
+  leasePollMs?: number
+  /** Keep native video submissions under Host observation across session idle and Host restart. */
+  generationWatch?: boolean
+  /** Private directory holding unfinished generation watches and completion notices. */
+  generationWatchRoot?: string
+  /** Pool claim watcher interval in milliseconds; integer 1000..60000, default 5000. */
+  claimPollIntervalMs?: number
+  /** Maximum authorized claim window in milliseconds; integer 1000..86400000, default 7200000. */
+  claimMaxWindowMs?: number
+  /** Maximum lead time before a claim window starts, in milliseconds; default 86400000. */
+  claimMaxLeadMs?: number
+  /** Pool rows per scan request; integer 1..1000, default 300. */
+  claimScanPageSize?: number
+  /** Maximum pages per complete pool scan; integer 1..100, default 50. */
+  claimScanPageLimit?: number
+  /** Maximum distinct IDs one claim job may submit; integer 1..100, default 100. */
+  claimMaxItems?: number
+  /**
+   * Whether the workspace's own pipeline secret file may stand in for a missing
+   * credential-store value; defaults to true.
+   */
+  workspaceSecrets?: boolean
+  /**
+   * How long `image_generate` waits for an active parent or a verified active
+   * unselected image candidate before reporting a timeout, in milliseconds;
+   * defaults to 180000, because a measured asset took one to two minutes.
+   */
+  imageActiveTimeoutMs?: number
+  /** Delay between the readback polls above, in milliseconds; defaults to 3000. */
+  imageActivePollMs?: number
+  /** Maximum concurrent paid image requests in one batch; integer 1..8, default 3. */
+  imageBatchConcurrency?: number
+  /** Maximum image requests accepted in one batch; integer 1..100, default 12. */
+  imageBatchMaxItems?: number
+  /** Rows per page when resolving a character's adopted image; integer 1..1000, default 1000. */
+  imageReferencePageSize?: number
+  /** Maximum pages per complete adopted-image scan; integer 1..100, default 100. */
+  imageReferencePageLimit?: number
+  /** Rows per image-registration inventory page; integer 1..1000, default 1000. */
+  assetRegistrationPageSize?: number
+  /** Maximum pages per complete image-registration inventory; integer 1..100, default 100. */
+  assetRegistrationPageLimit?: number
+  /** Maximum concurrent storyboard PUTs after a whole-batch preflight; integer 1..8, default 3. */
+  videoBatchConcurrency?: number
+  /** Maximum distinct storyboard previews in one paid batch; integer 1..100, default 100. */
+  videoBatchMaxItems?: number
+  /** Maximum concurrent free storyboard POSTs; integer 1..8, default 4. */
+  storyboardBatchConcurrency?: number
+  /** Maximum prepared storyboard bodies per call; integer 1..1000, default 1000. */
+  storyboardBatchMaxItems?: number
+  /** Rows per deletion fallback project-task or child page; integer 1..100, default 100. */
+  storyboardDeleteTaskPageSize?: number
+  /** Maximum pages per complete deletion fallback project or child snapshot; integer 1..100, default 20. */
+  storyboardDeleteTaskPageLimit?: number
+  /** Rows per page during audio registration and card-reference inspection; integer 1..1000, default 1000. */
+  audioReferencePageSize?: number
+  /** Maximum pages in complete audio inventory/reference scans; integer 1..100, default 100. */
+  audioReferencePageLimit?: number
+  /**
+   * Refuse a provider response body larger than this many bytes; integer 1..33554432, default 2097152.
+   * A complete inventory read on a large project can exceed the default, and the scan fails rather than
+   * returning a partial one; raise it there instead of lowering the page size until the scan covers the project.
+   */
+  maxResponseBytes?: number
+  /**
+   * Separator between the segments of a composed asset name; defaults to `｜`.
+   * Applies only to names this row composes from an `episode` argument — a caller
+   * that passes no episode keeps its own `asset_name` and `task_name` verbatim.
+   */
+  nameSeparator?: string
+  /**
+   * Episode token of an asset that serves the whole series; defaults to `全剧`.
+   * A caller passes exactly this value as `episode` to place an asset outside any
+   * one episode.
+   */
+  seriesLabel?: string
+  /**
+   * Where `jubian_organize` writes its index, relative to the project directory;
+   * defaults to `_probe/asset-index.md`.
+   */
+  assetIndexPath?: string
+  /**
+   * Longest asset or folder name this deployment accepts, counted in UTF-16
+   * characters, within 1..200. Absent enforces no ceiling: the provider truncates
+   * an over-long name inside its own database without telling the tool, and no
+   * measured provider limit exists here, so a Host that needs the check sets it.
+   * The checked writes are `jubian_asset` `register` and `image_generate`, and
+   * `jubian_asset` `rename` and `create_folder`.
+   */
+  assetNameMaxChars?: number
+}
+
+/** The one sentence every write method's description carries. */
+const WRITE_NOTE = '写方法必须提供 idempotency_key（批量方法在每个项目里提供）：同一请求的同一个 key 不会重复发送，重复调用会返回既有记录（replayed=true）；不同请求不能复用 key。'
+  + '超时或结果未知时不要换 key 重试——先用同一个 key 再调一次。'
+
+export { workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
+
+/** Arguments shared by more than one tool; each tool lists only what it accepts. */
+const VIDEO_ESTIMATE_ARGS = {
+  estimated_cost_cny: { type: 'string', description: '本次/本包预计费用（人民币十进制字符串）。生图仅在目录行没有按张价格时用它预留（有按张价格时忽略）；视频按每包估算。由 Agent 按项目所选模型的实时目录价格、用量或同规格已结算费用估算；不是让用户填写，也不改变每项目默认4000元额度。' },
+  estimate_basis: { type: 'string', description: '本次/本包估价依据：模型/平台、价格单位、用量假设或同规格实际费用。提供估价时必填；估算不是实际结算金额，回执会标明这是估价。' },
+} as const
+
+const ARGS = {
+  idempotency_key: { type: 'string', description: `写方法必填；读方法忽略。${WRITE_NOTE}` },
+  task_type: { type: 'number', description: 'models 必填：1=视频，2=图片，10=去字幕，20=转高清。' },
+  standard_id: { type: 'number', description: 'rate 必填：models 返回的模型计价行 id/standardId，不是 videoStandards 中的 videoStandardId。' },
+  script_id: { type: 'number', description: '剧变项目 ID（scriptId）。erase_subtitle 与 upscale 从任务行读取它，'
+    + '不必单独提供；其余方法按上面的必填说明传入。' },
+  page_num: { type: 'number', description: '页码，默认 1。' },
+  page_size: { type: 'number', description: '每页条数，默认 20，上限 1000。' },
+  asset_id: { type: 'number', description: 'get / generated_image 必填：主体资产 ID。' },
+  material_id: { type: 'number', description: 'confirm_casting 必填：生成材质 ID（不是父资产、不是任务 ID）。' },
+  storyboard_id: { type: 'number', description: '分镜 ID。' },
+  task_id: { type: 'number', description: 'task / subtasks 必填：视频任务 ID。' },
+  asset_name: { type: 'string',
+    description: '普通 image_generate 与 rename 必填：资产名；Host 托管人物库参考生图可省略，以已核验角色名为准。'
+      + '给了 episode 时这里只写资产自己的名字（如 `红包`），插件按规范补齐前缀与类别段；'
+      + '不给 episode 时原样发送。rename 发送的就是最终的完整名称。' },
+  asset_type: { type: 'number', enum: [1, 2, 3],
+    description: 'image_generate 的资产类别号：1=角色，2=场景，3=道具。'
+      + '给了 asset_category 时可以不传（插件按类别推导）；两个都给时必须一致。'
+      + '场景与道具必须传 2/3——一律传 1 会把它们建进控制台的角色库。' },
+  prompt: { type: 'string', description: 'image_generate 必填：图片提示词。' },
+  items: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
+    idempotency_key: { type: 'string', required: true,
+      description: '本项独立的幂等键；批次顶层不使用 idempotency_key。未知结果必须用本项原 key 对账。' },
+    asset_name: { type: 'string', required: true, description: '本项资产名；episode 与 asset_category 可组成规范名称。' },
+    asset_type: { type: 'number', enum: [1, 2, 3], description: '1=角色，2=场景，3=道具；与 asset_category 二选一。' },
+    asset_category: { type: 'string', enum: [...ASSET_CATEGORIES], description: '资产类别；给 episode 时必填。' },
+    episode: { type: 'string', description: '集号或全剧；按规范组合资产名。' },
+    prompt: { type: 'string', required: true, description: '本项图片提示词。' },
+    image_style: { type: 'string', enum: ['live_action', 'anime', 'realistic_3d'],
+      description: '本项风格：真人用 live_action，2D/3D动漫用 anime，3D 写实用 realistic_3d。省略时读提示词首行声明，再读项目设置。' },
+    image_spec_id: { type: 'integer', description: '本项可选：模型 videoStandards 中的精确 id；同画幅/分辨率有多条规格时指定。' },
+    image_model_id: { type: 'string', description: '本项可选的 task_type=2 实时目录精确 modelId；省略沿用已选默认生图模型。' },
+    image_resolution: { type: 'string', description: '本项可选的目录分辨率，如 1K、2K、4K。' },
+    image_platform_id: { type: 'string', description: '本项可选的实时通道 platformId；切换前核对授权、价格与旧任务。' },
+    image_aspect_ratio: { type: 'string', enum: ['16:9', '9:16'], description: '本项图片画幅；省略时沿用批次 image_aspect_ratio。' },
+    references: { type: 'array', items: { type: 'string' }, description: '本项有序参考图 HTTPS URL；角色重生成省略时继承本项目该父资产唯一已采用图片，显式 [] 表示不用参考。新建同一人物的换装或状态资产时，显式引用已认可的人脸图，不凭同名推断身份。' },
+    parent_asset_id: { type: 'number', description: '可选：重生成的父资产 ID；省略则新建。' },
+  } }, description: 'image_generate_batch 必填：同一 script_id 下各不相同的资产请求；每项独立 key，整批先校验后并发执行。' },
+  image_style: { type: 'string', enum: ['live_action', 'anime', 'realistic_3d'],
+    description: 'image_generate 的风格：真人用 live_action，2D/3D动漫用 anime，3D 写实用 realistic_3d。省略时先识别提示词首行声明（可带“项目风格：”），再读取项目风格；项目未保存风格时默认真人。与首行冲突或无法继承项目风格时不提交收费请求。image_generate_batch 仅接受每项 items.image_style。' },
+  image_spec_id: { type: 'integer', description: 'image_generate 可选或 image_generate_batch 默认：所选模型 videoStandards 的精确 id，不能把模型计价行 id 当成此规格 id。' },
+  image_model_id: { type: 'string', description: 'image_generate 可选或 image_generate_batch 默认：task_type=2 实时目录中的精确 modelId；显式选模型时重新匹配其通道，不套用其他模型的默认通道。' },
+  image_resolution: { type: 'string', description: 'image_generate 可选或 image_generate_batch 默认：所选模型目录支持的分辨率，如 1K、2K、4K；批次每项可覆盖。' },
+  image_platform_id: { type: 'string', description: 'image_generate 可选或 image_generate_batch 默认：实时目录中的指定 platformId；省略时使用设置或部署已选通道。切换前核对价格、授权和上一笔结果；超时或未知结果不能直接换通道重投。' },
+  image_aspect_ratio: { type: 'string', enum: ['16:9', '9:16'],
+    description: 'image_generate 可选或 image_generate_batch 默认：图片画幅；批次每项可覆盖，全部省略时保持 16:9。按所选通道的实时规格目录选择对应 videoStandardId，同画幅和分辨率重复时可用 image_spec_id 指定目录规格。' },
+  references: { type: 'array', items: { type: 'string' },
+    description: 'image_generate 可选：有序参考图 HTTPS URL，顺序即生成顺序。角色重生成省略时继承本项目该父资产唯一已采用图片；显式 [] 表示不用参考。新建同一人物的换装或状态资产时，显式引用已认可的人脸图，不凭同名推断身份。' },
+  character_reference: { type: 'object', additionalProperties: false,
+    description: '仅用于 Host 托管的人物库参考图：提供授权、项目角色、Catalog 与 SHA 身份；不接受路径、TOS key 或 URL。上传成功后，image_generate 还须带回 managed_reference_id。',
+    properties: {
+      authorization_id: { type: 'string', required: true },
+      authorization_version: { type: 'integer', required: true },
+      character_id: { type: 'string', required: true },
+      catalog_asset_id: { type: 'string', required: true },
+      image_sha256: { type: 'string', required: true },
+      managed_reference_id: { type: 'string', description: 'upload_character_reference 返回的 Host 私有上传关联；image_generate 必填。' },
+    } },
+  parent_asset_id: { type: 'number', description: 'image_generate 可选：仅在用户明确要求替换现有资产时提供，此时重生成（PUT）；不给则新建候选资产（POST）。旧资产的 Active 材质不能证明本次生成成功。' },
+  asset_url: { type: 'string',
+    description: 'register 必填：这条新资产要引用的图片 HTTPS 地址（通常是原资产的 materialUrl）。'
+      + 'register 按它新建资产，不生成新图。' },
+  content_duration_ms: { type: 'number', description: 'prepare_video / generate 准备阶段可选：内容时长交叉校验，等于已保存卡时长减 1 秒后的毫秒数；不用于修改时长。' },
+  model_id: { type: 'string', description: 'erase_subtitle 必填、upscale 可选：相应任务类型实时目录的精确 modelId。已知去字幕模型包括 quzimuToB（区域性）或 '
+    + 'ark-erase-video-subtitle-pro（自动）。去字幕省略模型会报错；转高清省略模型时使用 MediaKit，SeedVR2 等其他模型须显式指定。' },
+  task_name: { type: 'string', description: 'erase_subtitle 可选：任务名，省略时按「<源任务名>-去字幕」生成。' },
+  first_result_id: { type: 'number', description: 'erase_subtitle 必填：源视频 firstResultId。' },
+  parent_result_id: { type: 'number', description: 'erase_subtitle 必填：源视频 parentResultId。' },
+  video_url: { type: 'string', description: 'erase_subtitle 必填：源视频 HTTPS URL。' },
+  duration: { type: 'number', description: 'erase_subtitle 必填：源视频秒数。' },
+  video_width: { type: 'number', description: 'erase_subtitle 必填：画面宽度。' },
+  video_height: { type: 'number', description: 'erase_subtitle 必填：画面高度。' },
+  subtitle_box: { type: 'object', additionalProperties: true,
+    description: 'erase_subtitle 可选：{zimuLeft,zimuTop,zimuWidth,zimuHeight}。'
+      + '省略时按画面尺寸推导提供方默认比例——通常不要传，工作台的预览坐标无法由调用方复现。' },
+  body: { type: 'object', additionalProperties: true,
+    description: 'create 与 body_path 二选一。创建字段：scriptId=当前项目远端 ID；episodeId=jubian_catalog episodes 返回的真实分集 ID（不是集号）；'
+      + 'episodeCount=显示集号；scriptName=项目名；storyboardName=包名，如 EP01-P1；sortOrder=从 0 开始的包序号；isGenerate=0。'
+      + '视频模型、平台、比例、分辨率和风格沿用当前项目；每包 duration 按镜头内容计算，不能照抄项目默认时长。'
+      + 'modelConfig 是 JSON 字符串：包含完整包 prompt、duration（整数秒，含收束）、modelId、platformId、ratio、resolution、genType、genNum=1、'
+      + 'standardId、modelGenerationTypeId、videoStandardId；模型与选择器取当前 jubian_catalog models(task_type=1)，不要抄历史 ID。'
+      + '提示词必须写入 modelConfig.prompt，不能只放顶层 prompt；用到的已有素材在对应镜头的画面、动作或声音描述中内联使用 `@[素材名称](material_key)`，后续镜头再次提及时继续引用，不能只在顶部集中列出。'
+      + '只引用本包实际用到的现有素材，不为补引用新增资产，不把标记插入原文对白。图片 selections 按正文图片 key 首次出现的顺序去重后各绑定一次，正文重复引用不重复绑定；音频用 audio_preview/audio_apply，不混入图片 selections。'
+      + 'get 的 model_config.prompt 是保存的提示词，material_keys 来自已绑定素材；新分镜 material_keys 为空不代表提示词为空。'
+      + '新建的 storyboardMaterialList 和 modelConfig.materialList 必须省略或为空，禁止自填素材身份、名称或 URL；主体素材后续用 select_assets 核验写入，音频用 audio_preview/audio_apply；新建不要复制旧记录的 id、任务列表或账号字段。创建后从响应取 ID 并 get 回读核对提示词，再继续下一批；无需用户先手工创建样本。' },
+  body_path: { type: 'string',
+    description: 'create 与 body 二选一：按 body 的字段说明生成并检查的本地 UTF-8 JSON 文件路径；一包一份请求体。' },
+  media_url: { type: 'string', description: 'media 必填：剧变 CDN 上的媒体 URL（来自其他方法的返回值）。' },
+  media_kind: { type: 'string', enum: ['image', 'video'], description: 'media 必填：要下载的是图片还是视频。' },
+  output_path: { type: 'string', description: 'media 必填：期望落盘的本地绝对路径。扩展名与实际格式不一致时会修正；后续使用返回的 path。' },
+  delivery_resolution: { type: 'string',
+    description: 'subtasks 可选但强烈建议：本次要交付的分辨率，如 1080p。给定后每行都会得到 '
+      + 'needs_upscale：低于该分辨率的结果为 true，否则为 false，无法判断时为 null。'
+      + 'true 仅提示实际分辨率低于交付尺寸，不是内容不可用判定，也不构成付费义务。' },
+  image_path: { type: 'string',
+    description: 'upload_reference 必填：本地参考图路径（jpg/jpeg/png/webp）。' },
+  project_dir: { type: 'string',
+    description: 'prepare_video / generate 准备阶段必填、submit_video 可选：项目目录，必须含 project_config.json，'
+      + '且其 jubian_script_id 必须等于实时 scriptId。' },
+  preview_path: { type: 'string',
+    description: 'submit_video / generate 提交阶段：准备结果返回的 preview_path，不要猜测或手写文件名；新 generate 不带此项时仅准备预览。' },
+  video_previews: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
+    ...VIDEO_ESTIMATE_ARGS,
+    preview_path: { type: 'string', required: true, description: '本项 prepare_video 返回的预览文件。' },
+    idempotency_key: { type: 'string', required: true, description: '本项 preview 自带的 fingerprint；重放保持原 key。' },
+  } }, description: 'submit_video_batch 必填：本次提交清单中同项目不同分镜的预览；先逐项预检与总预算预约，再有界并行提交。' },
+  selections: { type: 'array',
+    items: { type: 'object', additionalProperties: false, properties: {
+      material_key: { type: 'string', required: true,
+        description: '提示词里 @[名称](key) 的 key。' },
+      asset_id: { type: 'number', required: true,
+        description: '主体设定行的父资产 ID（materials 返回的 asset_id）。' },
+    } },
+    description: 'select_assets 必填：有序的 (material_key, 父 asset_id) 列表，'
+      + '每个图片 key 仅传一次，顺序与正文内联引用的图片 key 首次出现顺序一致；不要求包首素材清单。已有音频参考自动保留，不传作图片 selections。' },
+  episode: { type: 'string',
+    description: '可选：集号（`5` 与 `05` 都规范成 `EP05`）或配置的跨集母版标记（默认「全剧」）。'
+      + '给了它，资产名会按规范组合成 `EP05｜角色｜陆沉舟`，处理任务名会加上 `EP05-P3-` 这样的可排序前缀；'
+      + '不给就完全按调用方原样使用 asset_name / task_name。' },
+  asset_category: { type: 'string', enum: [...ASSET_CATEGORIES],
+    description: '资产类别。与 episode 同时给出时决定资产名里的类别段，'
+      + '并决定 image_generate 的 assetType（角色=1、场景=2、道具=3）——'
+      + '场景与道具必须传对应类别，否则资产会落进控制台的角色库。' },
+  package_number: { type: 'string',
+    description: 'erase_subtitle / upscale 可选：本集内的包号，配合 episode 生成 `EP05-P3` 前缀。' },
+  folder_name: { type: 'string', description: 'create_folder 必填：文件夹名，例如 `EP05`。' },
+  parent_id: { type: 'number',
+    description: 'create_folder 可选：父文件夹 ID；省略则建在该类别库的根下'
+      + '（根自己的 ID 就是 root_category_type 的数字）。' },
+  asset_scope_type: { type: 'number', enum: [1, 2],
+    description: 'create_folder / move 必填：1=团队资产，2=个人资产。资产在哪个库就在哪个库建夹与移动。' },
+  root_category_type: { type: 'number', enum: [1, 2, 3],
+    description: 'create_folder / move 必填：1=角色库，2=场景库，3=道具库。'
+      + 'move 只用它在本地读文件夹树做前置校验，请求体仍与前端一致（不发这个字段）。' },
+  material_ids: { type: 'array', items: { type: 'number' },
+    description: 'move 必填：要移动的材质行 ID（素材列表里每行的 id，不是父 asset_id）。' },
+  target_folder_id: { type: 'number',
+    description: 'move 必填：目标文件夹 ID；要放回库根目录就传该库的 root_category_type 数字。' },
+} as const
+
+/** One canonical value, as the tool registry requires it to be losslessly JSON. */
+type ToolValue = Record<string, JsonValue>
+
+/** One shared output contract: a canonical JSON object rendered as pretty text. */
+const OUTPUT = {
+  schema: { type: 'object', additionalProperties: true },
+  render: (_args: unknown, value: Record<string, unknown>): ContentBlock[] =>
+    [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+} as const
+
+/** Read coverage belongs to the current response, rather than to remembered earlier pages. */
+const VIDEO_PAGE_FIELDS = {
+  queried_at: { type: 'string', required: true },
+  page_num: { type: 'integer', required: true }, page_size: { type: 'integer', required: true },
+  returned: { type: 'integer', required: true },
+  total_verified: { type: 'boolean', required: true, description: '提供方返回有效数值 total；不是独立核验全部历史。' },
+  complete: { type: 'boolean', required: true, description: '仅本次响应覆盖相应查询范围全部结果时为 true；末页不代表已读过前页。' },
+  has_more: { required: true, oneOf: [{ type: 'boolean' }, { type: 'null' }] },
+  next_page: { required: true, oneOf: [{ type: 'integer' }, { type: 'null' }] },
+} as const
+
+/** Verified media identities and bounded coverage for extraction; never a generation decision. */
+const VIDEO_SOURCES_SCHEMA = {
+  type: 'object', additionalProperties: true, properties: {
+    script_id: { type: 'integer', required: true }, storyboard_id: { type: 'integer', required: true },
+    queried_at: { type: 'string', required: true }, complete: { type: 'boolean', required: true },
+    status: { type: 'string', required: true, enum: ['available', 'pending', 'none_found', 'unknown'] },
+    sources: { type: 'array', required: true, items: { type: 'object', additionalProperties: true, properties: {
+      task_id: { type: 'integer', required: true }, subtask_id: { type: 'integer', required: true },
+      first_result_id: { required: true, oneOf: [{ type: 'integer' }, { type: 'null' }] },
+      video_url: { type: 'string', required: true }, status: { type: 'string', required: true },
+    } } },
+    issues: { type: 'array', items: { type: 'string' }, required: true }, next: { type: 'string', required: true },
+  },
+} as const
+
+/** Existing storyboard results retain the original key when serializer changes require reconciliation. */
+type GenerationPresentation = {
+  binding: GenerationSessionBinding
+  submission: { method: string; video_previews: { preview_path: string; idempotency_key: string }[] }
+    | { method: string; preview_path: string; idempotency_key: string } | undefined
+}
+
+/** Shorten an internal identity for one model-visible receipt; the full ids stay in the private checkpoint. */
+function briefIdentity(value: string): string {
+  return value.length > 16 ? `${value.slice(0, 12)}…` : value
+}
+
+/**
+ * Reconciliation receipt for a paid submission refused by another Session's generation watch.
+ * @param error - Refusal naming whatever conflicting keys, owner and checkpoint file it observed.
+ * @param requested - Exact original keys this invocation asked to submit.
+ * @returns A no-send receipt naming the read-only route instead of a hard failure.
+ */
+function ownershipConflictReceipt(error: GenerationWatchOwnershipConflict,
+  requested: readonly string[]): Record<string, unknown> {
+  const { detail } = error
+  return {
+    put_sent: false,
+    status: 'reconcile_required',
+    conflicting_keys: [...(detail.keys.length > 0 ? detail.keys : requested)],
+    ...(detail.owner === undefined ? {} : { owner_session: briefIdentity(detail.owner.sessionId),
+      owner_run: briefIdentity(detail.owner.runId) }),
+    ...(detail.file === undefined ? {} : { unreadable_watch: detail.file }),
+    reconcile_with: 'jubian_storyboard reconcile_video',
+    next: '另一会话正在观察这些原始 key 的生成结果，本次未发出任何付费 PUT。'
+      + '先用 jubian_storyboard reconcile_video，传项目目录与每项原始 key 只读核对原任务与已有产物，不要换 key 重提。'
+      + '该会话的续跑结束后，再决定是否需要提交新的生成。',
+  }
+}
+
+const storyboardOutput = (generationBindings: WeakMap<object, GenerationPresentation>) => ({
+  schema: { type: 'object', additionalProperties: true, properties: {
+    verified_free: { type: 'boolean', enum: [true], description: '本次仅免费去字幕请求已核实零价，或原 key 已有已核实的零价凭据；完成状态须另行回读。' },
+    existing_video_sources: VIDEO_SOURCES_SCHEMA,
+    original_idempotency_key: { type: 'string',
+      description: '旧提示词格式或素材顺序已有记录时返回一个已知旧 key；outcome 属于旧 key，不代表本次精确格式已生成。保留原 preview 只读对账，不能用新 key 再付费。' },
+    prompt_risk_review: { type: 'object', additionalProperties: false,
+      description: '写卡预览或生成准备的字面命中提示，不拦截；逐处对照剧本核实原台词，修正自行描述后保存回读并重新准备。',
+      properties: {
+        mode: { type: 'string', enum: ['advisory'], required: true },
+        total_matches: { type: 'integer', required: true },
+        matches: { type: 'array', required: true, items: { type: 'object', additionalProperties: false,
+          properties: {
+            storyboard_id: { type: 'integer', required: true },
+            card_name: { oneOf: [{ type: 'string' }, { type: 'null' }], required: true },
+            term: { type: 'string', required: true },
+            offset: { type: 'integer', required: true, description: '完整提示词中的 UTF-16 起始位置，从 0 计数。' },
+            context: { type: 'string', required: true },
+          } } },
+        truncated: { type: 'boolean', required: true }, next: { type: 'string', required: true },
+      } },
+  } },
+  render: OUTPUT.render,
+  preserveBodyMeta: true,
+  presentationMeta: (args: unknown, value: Record<string, unknown>) => {
+    if (typeof value.generation_watch_id !== 'string') return undefined
+    const captured = args !== null && typeof args === 'object' ? generationBindings.get(args) : undefined
+    if (captured?.submission === undefined) return undefined
+    const { binding, submission } = captured
+    const { reasoningEffort } = binding.model
+    const bindingMetadata = { ...binding, model: { provider: binding.model.provider, model: binding.model.model,
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort }) } }
+    return { generationWatchId: value.generation_watch_id, binding: bindingMetadata, submission }
+  },
+} as const)
+
+/** Video methods keep their existing result fields; subtask reads expose the paged rows to PTC callers. */
+const VIDEO_OUTPUT = {
+  schema: { type: 'object', additionalProperties: true, properties: {
+    sources: VIDEO_SOURCES_SCHEMA,
+    tasks: { type: 'object', additionalProperties: true, properties: {
+      ...VIDEO_PAGE_FIELDS,
+      scope: { type: 'object', additionalProperties: false, required: true,
+        description: '本次总数与完整性对应的查询范围。task_type=null 表示不按类型筛选。', properties: {
+          script_id: { type: 'integer', required: true },
+          task_type: { required: true, oneOf: [{ type: 'integer' }, { type: 'null' }] },
+          parent_result_id: { type: 'integer', description: '本次查找历史处理任务所用的原视频结果 ID。' },
+        } },
+      pages_read: { type: 'integer', description: '按原视频结果查找时实际读取的页数。' },
+      project_complete: { type: 'boolean', required: true,
+        description: '仅本次未按任务类型筛选且完整读到提供方项目列表时为 true；不保证提供方保留全部历史。' },
+      total: { type: 'number', required: true },
+      rows: { type: 'array', required: true, items: { type: 'object', additionalProperties: true } },
+    } },
+    subtasks: { type: 'object', additionalProperties: false,
+      description: 'method=subtasks 的分页对象；子结果数组位于 subtasks.rows。',
+      properties: {
+        ...VIDEO_PAGE_FIELDS,
+        total: { type: 'number', required: true, description: '提供方报告的子结果总数；不是数组。' },
+        rows: { type: 'array', required: true, description: '本页子结果；逐项核对 parent_task_id、status 和 video_url。',
+          items: { type: 'object', additionalProperties: true, properties: {
+            subtask_id: { type: 'number', required: true },
+            parent_task_id: { required: true, oneOf: [{ type: 'number' }, { type: 'null' }],
+              description: '所属父任务；下载前必须与查询的 task_id 一致。' },
+            storyboard_id: { type: 'integer', description: '子结果关联的原分镜卡 ID；供应商未提供可用身份时省略。' },
+            status: { required: true, oneOf: [{ type: 'string' }, { type: 'null' }],
+              description: '提供方子结果状态；保留未知值，不能仅凭 URL 判成功。' },
+            video_url: { required: true, oneOf: [{ type: 'string' }, { type: 'null' }],
+              description: '当前成片 URL；本任务子结果成功且 URL 非空时才可交 jubian_media download。' },
+          } } },
+      } },
+    guidance: { type: 'string' },
+  } },
+  render: OUTPUT.render,
+} as const
+
+const MEDIA_OUTPUT = {
+  ...OUTPUT,
+  schema: { type: 'object', additionalProperties: true, properties: {
+    download_receipt_path: { type: 'string', description: '续跑下载回执的本地路径，包含精确源 URL 的 SHA-256 和保存文件的身份，不保存源 URL。' },
+    source_sha256: { type: 'string', description: '续跑下载所用完整源 URL 的 SHA-256（64 位十六进制），供匹配回执。' },
+  } },
+} as const
+
+/**
+ * Adapt one domain method to the tool registry.
+ *
+ * The registry types arguments from the authored parameter spec and requires a
+ * losslessly-JSON return value. Domain methods use different argument types;
+ * this adapter converts the registry's JSON argument bag and provider-valued
+ * result at this one seam, after the required-argument check.
+ *
+ * The required-argument check runs here, before dispatch, so a call missing an
+ * argument its method cannot run without fails without a request, a ledger line
+ * or any provider state change.
+ * @param tool - Registered tool name, which keys {@link REQUIRED_ARGUMENTS}.
+ * @param run - The domain method, given the argument bag its own signature declares.
+ * @returns An execute function for `defineTool`.
+ */
+// oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- Distinct domain types adapt unknown registry input.
+function guarded<A = MethodArgs>(
+  tool: string,
+  run: (args: A) => Promise<Record<string, unknown>>,
+): (args: unknown) => Promise<ToolValue> {
+  return async (args: unknown) => {
+    requireArguments(tool, args as { method?: string } & Record<string, unknown>)
+    return await run(args as A) as ToolValue
+  }
+}
+
+const QA_READ_METHODS = {
+  jubian_asset: new Set(['get', 'list', 'materials', 'generated_image']),
+  jubian_video: new Set(['task', 'tasks', 'subtasks', 'sources', 'episode_downloads', 'unresolved']),
+} as const
+
+function videoOperationArguments(input: MethodArgs): MethodArgs {
+  const { character_reference: reference, ...readArgs } = input
+  if (reference === undefined || input.method === 'image_generate') return input
+  if (!QA_READ_METHODS.jubian_video.has(input.method)
+    || (reference.authorization_version !== 0 && reference.authorization_version !== 1)
+    || reference.authorization_id !== '' || reference.character_id !== ''
+    || reference.catalog_asset_id !== '' || reference.image_sha256 !== '' || reference.managed_reference_id !== '') {
+    throw new Error('Managed character references are supported only by image_generate.')
+  }
+  return readArgs
+}
+
+function methodArgument(args: Record<string, unknown>): string | undefined {
+  const method = args['method']
+  return typeof method === 'string' ? method : undefined
+}
+
+function hasManagedCharacterReference(args: Record<string, unknown>): boolean {
+  const reference = args['character_reference']
+  return reference !== null && typeof reference === 'object' && !Array.isArray(reference)
+}
+
+/**
+ * Restrict a Host with the isolated QA authorization store to the exact reference workflow.
+ * @param tool - Registered Jubian tool name.
+ * @param args - Model-supplied tool arguments before method dispatch.
+ */
+function assertCharacterReferenceQaOperation(tool: string, args: unknown): void {
+  if (tool === 'jubian_catalog' || tool === 'jubian_find') return
+  const denied = 'Isolated character-reference QA allows only read operations and the exact Host-managed reference upload and generation.'
+  if (args === null || typeof args !== 'object' || Array.isArray(args)) throw new Error(denied)
+  const input = args as Record<string, unknown>
+  const method = methodArgument(input)
+  if (tool === 'jubian_budget' && method === undefined
+    && input['action'] === 'read') return
+  if (tool === 'jubian_asset' && method !== undefined) {
+    if (QA_READ_METHODS.jubian_asset.has(method)) return
+    if (method === 'upload_character_reference' && hasManagedCharacterReference(input)) return
+  }
+  if (tool === 'jubian_video' && method !== undefined) {
+    if (QA_READ_METHODS.jubian_video.has(method)) return
+    if (method === 'image_generate' && hasManagedCharacterReference(input)) return
+  }
+  throw new Error(denied)
+}
+
+function characterReferenceUploadRequest(args: MethodArgs): CharacterReferenceQaUploadRequest {
+  const reference = need(args.character_reference, 'character_reference')
+  return {
+    authorizationId: need(reference.authorization_id, 'character_reference.authorization_id'),
+    authorizationVersion: need(reference.authorization_version, 'character_reference.authorization_version'),
+    scriptId: need(args.script_id, 'script_id'),
+    characterId: need(reference.character_id, 'character_reference.character_id'),
+    catalogAssetId: need(reference.catalog_asset_id, 'character_reference.catalog_asset_id'),
+    imageSha256: need(reference.image_sha256, 'character_reference.image_sha256'),
+    idempotencyKey: requireKey(args.idempotency_key),
+  }
+}
+
+function characterReferenceGenerationRequest(args: MethodArgs): CharacterReferenceQaGenerationRequest {
+  const reference = need(args.character_reference, 'character_reference')
+  const upload = characterReferenceUploadRequest(args)
+  return {
+    ...upload,
+    managedReferenceId: need(reference.managed_reference_id,
+      'character_reference.managed_reference_id'),
+  }
+}
+
+interface CharacterReferencePresetRegistry {
+  serviceFor(
+    agent: { readonly ctx: Context },
+    name: 'characterReferenceAuthority',
+  ): CharacterReferenceAuthority | undefined
+}
+
+function characterReferenceAuthorityFor(
+  ctx: Context,
+  agent: { readonly ctx: Context },
+): CharacterReferenceAuthority | undefined {
+  const presets: CharacterReferencePresetRegistry | undefined = ctx.get('agentPresets')
+  return presets === undefined
+    ? ctx.get('characterReferenceAuthority')
+    : presets.serviceFor(agent, 'characterReferenceAuthority')
+}
+
+/**
+ * Install the Jubian tools and their token, image-route and project-budget Remote namespaces.
+ * @param ctx - Host context carrying `tools` and `credentials`.
+ * @param config - Optional ledger location, origin, timeout and image-route values.
+ */
+export async function apply(ctx: Context, config: Config = {}): Promise<void> {
+  if (config.historicalVideoSourceVerification !== undefined && typeof config.historicalVideoSourceVerification !== 'boolean') {
+    throw new TypeError('historicalVideoSourceVerification must be a boolean')
+  }
+  const historicalVideoSourceVerification = config.historicalVideoSourceVerification === true
+  const historicalVideoSources = new WeakMap<object, readonly HistoricalVideoSourceEvidence[]>()
+  if (historicalVideoSourceVerification) ctx.inject(['sessionProjections'], async (scope) => {
+    const verify = await createHistoricalVideoSourceVerifier(scope)
+    scope.fiber.assertActive()
+    scope.effect(() => scope.provide('jubianHistoricalVideoSource', verify))
+  })
+  const generationBindings = new WeakMap<object, GenerationPresentation>()
+  const generationSessionBindings = new GenerationSessionBindings(ctx)
+  const episodeUi = EpisodeUiConfig.parse({ episodePollIntervalMs: config.episodePollIntervalMs })
+  if (config.sessionVideoSelection !== undefined && typeof config.sessionVideoSelection !== 'boolean') {
+    throw new Error('sessionVideoSelection must be a boolean')
+  }
+  const initialVideo: unknown = config.defaultVideoModel
+  if (initialVideo !== undefined && (config.sessionVideoSelection !== true
+    || initialVideo === null || typeof initialVideo !== 'object' || Array.isArray(initialVideo)
+    || !('modelId' in initialVideo) || !('platformId' in initialVideo) || !('resolution' in initialVideo)
+    || [initialVideo.modelId, initialVideo.platformId, initialVideo.resolution]
+      .some(value => typeof value !== 'string' || value.trim() === ''))) {
+    throw new Error('defaultVideoModel requires sessionVideoSelection and nonempty modelId, platformId and resolution')
+  }
+  if (config.imageAllowedStandardIds !== undefined && (!Array.isArray(config.imageAllowedStandardIds)
+    || config.imageAllowedStandardIds.length === 0 || config.imageAllowedStandardIds.some(id => !Number.isSafeInteger(id) || id < 1)
+    || new Set(config.imageAllowedStandardIds).size !== config.imageAllowedStandardIds.length)) {
+    throw new Error('imageAllowedStandardIds must contain distinct positive catalogue row IDs')
+  }
+  const allowedRoutes = config.imageAllowedRoutes
+  if (allowedRoutes !== undefined && (!Array.isArray(allowedRoutes) || allowedRoutes.length === 0
+    || allowedRoutes.some((route: unknown) => route === null || typeof route !== 'object' || Array.isArray(route)
+      || !('modelId' in route) || !('platformId' in route)
+      || [route.modelId, route.platformId].some(id => typeof id !== 'string' || !id || id !== id.trim()))
+    || new Set(allowedRoutes.map(route => JSON.stringify([route.modelId, route.platformId]))).size !== allowedRoutes.length)) {
+    throw new Error('imageAllowedRoutes must contain distinct modelId and platformId pairs')
+  }
+  const documentUploadOptions = { maxBytes: config.documentUploadMaxBytes ?? 32 * 1024 * 1024,
+    timeoutMs: config.documentUploadTimeoutMs ?? 120000 }
+  if (!Number.isSafeInteger(documentUploadOptions.maxBytes) || documentUploadOptions.maxBytes < 1) {
+    throw new Error('documentUploadMaxBytes must be a positive safe integer')
+  }
+  if (!Number.isSafeInteger(documentUploadOptions.timeoutMs) || documentUploadOptions.timeoutMs < 1
+    || documentUploadOptions.timeoutMs > 2147483647) {
+    throw new Error('documentUploadTimeoutMs must be a positive integer within 1..2147483647')
+  }
+  const watchConfig = resolveWatchConfig(config)
+  const leaseWait = resolveLeaseWait(config)
+  const projectShare = {
+    pageSize: config.projectSharePageSize ?? defaultProjectInventoryLimits.pageSize,
+    pageLimit: config.projectSharePageLimit ?? defaultProjectInventoryLimits.pageLimit,
+    maxDirectoryItems: config.projectShareMaxDirectoryItems ?? 10000,
+    maxPreviewBytes: config.projectShareMaxPreviewBytes ?? 2097152,
+    maxResultChars: config.projectShareMaxResultChars ?? 24000,
+  }
+  for (const [field, lower, upper] of [
+    ['pageSize', 1, 1000], ['pageLimit', 1, 100], ['maxDirectoryItems', 1, 100000],
+    ['maxPreviewBytes', 1024, 33554432], ['maxResultChars', 2048, 1000000],
+  ] as const) {
+    if (!Number.isSafeInteger(projectShare[field]) || projectShare[field] < lower || projectShare[field] > upper) {
+      throw new Error(`projectShare.${field} must be an integer within ${lower}..${upper}`)
+    }
+  }
+  const recovery = resolveVideoRecovery(config, watchConfig.watchTimeoutMs, process.env.DSH_FFMPEG_PATH)
+  const episodeDelivery = resolveEpisodeDelivery(config)
+  const claimConfig: ClaimWatchConfig = resolveClaimWatchConfig(config)
+  const imageBatch = resolveImageBatchOptions(config)
+  const imageReferenceScan = resolveImageReferenceScanOptions(config)
+  const videoBatch = resolveVideoBatchOptions(config)
+  const storyboardBatch = resolveStoryboardBatchOptions(config)
+  const deletionTaskScan = resolveDeletionTaskScanOptions(config)
+  const promptRiskReview = resolvePromptRiskReview(config.promptRiskReview)
+  const audioReferenceScan = resolveAudioReferenceScanOptions(config)
+  const assetRegistrationScan = resolveAssetRegistrationScanOptions(config)
+  const assetNameLimit = resolveAssetNameLimit(config)
+  const videoSources = resolveVideoSourceOptions(config)
+  const episodeDownloads = resolveEpisodeDownloadOptions(config)
+  ctx.plugin(JubianToken)
+  const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
+  // Resolved once, here, so a blank separator or series label fails the mount
+  // rather than composing a name no reader can split.
+  const naming: Naming = resolveNaming(
+    { ...(config.nameSeparator === undefined ? {} : { separator: config.nameSeparator }),
+      ...(config.seriesLabel === undefined ? {} : { seriesLabel: config.seriesLabel }) })
+  ctx.on('webserver/index-inject', (table) => {
+    table.push({ kind: 'global', name: EPISODE_UI_CONFIG_GLOBAL, value: episodeUi })
+  })
+  const ledger = new JubianLedger({ root: config.ledgerRoot ?? join(home, 'jubian', 'ledger'),
+    defaultLimitCents: () => seriesBudgetLimit(ctx) })
+  const qaCharacterReferenceStore = await openCharacterReferenceQaAuthorizationStore({
+    ...(config.characterReferenceQaAuthorizationDataRoot === undefined
+      ? {} : { dataRoot: config.characterReferenceQaAuthorizationDataRoot }),
+    ...(config.characterReferenceQaAuthorizationDatabasePath === undefined
+      ? {} : { databasePath: config.characterReferenceQaAuthorizationDatabasePath }),
+  })
+  let privateCharacterReferenceStorePromise: ReturnType<typeof openCharacterReferenceQaAuthorizationStore> | undefined
+  const privateCharacterReferenceStore = async () => {
+    privateCharacterReferenceStorePromise ??= openCharacterReferenceQaAuthorizationStore({
+      dataRoot: join(home, 'jubian', 'character-reference-private'),
+      databasePath: join(home, 'jubian', 'character-reference-private', 'authorizations.sqlite'),
+      environment: CHARACTER_REFERENCE_PRIVATE_ENVIRONMENT,
+    })
+    const store = await privateCharacterReferenceStorePromise
+    if (store === undefined) throw new Error('Project-private character-reference ledger is unavailable.')
+    return store
+  }
+  const projectPrivateOwnerIdentity = async (session: { readonly id: string }): Promise<string> => {
+    const account: MuseAccountService | undefined = ctx.get('museAccount')
+    if (account === undefined) throw new Error('Project-private reference use requires a signed-in Muse account.')
+    const status = await account.status({ verify: true })
+    if (status.state !== 'signed-in' || !status.verified || !status.username.trim()) {
+      throw new Error('Project-private reference use requires a verified, signed-in Muse account.')
+    }
+    return JSON.stringify([status.username.trim().toLocaleLowerCase('en-US'), session.id])
+  }
+  ctx.effect(() => async () => {
+    qaCharacterReferenceStore?.close()
+    if (privateCharacterReferenceStorePromise !== undefined) {
+      // Failed initialization owns no open database; successful initialization must close before disposal settles.
+      const store = await privateCharacterReferenceStorePromise.catch(() => undefined)
+      store?.close()
+    }
+  })
+  const characterReferenceBridge = async (agent: { readonly ctx: Context }) => {
+    const authority = characterReferenceAuthorityFor(ctx, agent)
+    if (authority === undefined) {
+      throw new Error('Managed character-reference use is not configured in this Host.')
+    }
+    const store = qaCharacterReferenceStore ?? await privateCharacterReferenceStore()
+    return createCharacterReferenceQaBridge({ authority, store, client,
+      ...(qaCharacterReferenceStore === undefined ? { ownerIdentity: projectPrivateOwnerIdentity } : {}) })
+  }
+  const registerJubianTool = (definition: ToolDefinition): (() => void) => {
+    if (qaCharacterReferenceStore === undefined) return ctx.tools.register(definition)
+    return ctx.tools.register({
+      ...definition,
+      execute: async (args, exec) => {
+        assertCharacterReferenceQaOperation(definition.name, args)
+        return await definition.execute(args, exec)
+      },
+    })
+  }
+  ctx.plugin(JubianBudgets, { ledger })
+  ctx.effect(() => registerJubianTool(defineTool({
+    name: 'jubian_budget',
+    description: '读取剧变项目的项目总预算（项目额度）：已结算、在途占用、剩余额度与精确 revision；仅在用户明确给出金额后保存新的项目总预算。额度不足时用 ask_user_question（id=jubian-budget-<script_id>）确认新总额度，然后复用该回答。写入与设置页共享同一份授权并立即生效；不访问提供方、不产生费用。',
+    parameters: {
+      action: { type: 'string', required: true, enum: ['read', 'update'] },
+      script_id: { type: 'integer', required: true, description: 'Exact Jubian project ID.' },
+      project_dir: { type: 'string', description: 'Update requires the existing absolute project directory bound to this script_id.' },
+      limit_cny: { type: 'string', description: 'Update only: user-approved total budget in yuan, at most two decimal places; this is not an increment.' },
+      expected_revision: { type: 'string', description: 'Update only: exact revision returned by read. Stale writes do not change the authorization.' },
+    },
+    output: { schema: { type: 'object', additionalProperties: true },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    execute: async (args, exec) => {
+      if (args.action === 'read') return { ...await readProjectBudget(ledger, args.script_id) }
+      if (!exec.agent || !args.project_dir || !args.limit_cny || !args.expected_revision) {
+        throw new Error('Budget update requires a live agent, project_dir, approved limit_cny and expected_revision.')
+      }
+      const binding = await validateProjectBinding(args.project_dir, args.script_id)
+      const cents = budgetCents(args.limit_cny)
+      const cwd = exec.agent.session.header.cwd
+      const sessionProject = cwd !== undefined && (process.platform === 'win32'
+        ? resolve(cwd).toLowerCase() === binding.project_root.toLowerCase() : resolve(cwd) === binding.project_root)
+      const authorization = budgetApproval(exec.agent.session.deriveMessages(), exec.agent.session.id,
+        args.script_id, cents, sessionProject)
+      exec.signal.throwIfAborted()
+      return { ...await updateProjectBudget(ledger, { script_id: args.script_id, limit_cents: cents,
+        expected_revision: args.expected_revision, authorization }) }
+    },
+  })))
+  const storedCredential = async () => (await ctx.credentials.resolve(credentialRef(JUBIAN_TOKEN_REF)))?.value ?? ''
+  const client = configuredJubianClient(storedCredential, config, process.cwd())
+  // Muse's asset card puts the image a person chose into the drama's 剧变 asset library through this service; free, no card.
+  ctx.effect(() => ctx.provide(ASSET_SYNC_SERVICE, jubianAssetSync({ client, ledger, scan: assetRegistrationScan,
+    ...(assetNameLimit === undefined ? {} : { nameLimit: assetNameLimit }) })), 'tool-jubian: asset sync for the asset card')
+  await mountVideoRecovery(ctx, recovery, { ledger,
+    settingsPath: join(home, 'jubian', 'video-recovery.json'),
+    clientForProject: directory => configuredJubianClient(storedCredential, config, directory),
+    intervalMs: watchConfig.watchPollIntervalMs })
+  if (recovery.settings) await ctx.plugin(JubianEpisodeDelivery, episodeDelivery).await()
+  const generationWatchRoot = config.generationWatchRoot ?? join(home, 'jubian', 'generation-watches')
+  // Host views such as the cut card read package states here instead of opening the watch records themselves.
+  ctx.plugin(JubianGenerationStatus, { root: generationWatchRoot })
+  let generationWatch: GenerationWatchRuntime | undefined
+  if (config.generationWatch !== undefined && typeof config.generationWatch !== 'boolean') {
+    throw new TypeError('generationWatch must be a boolean')
+  }
+  if (config.generationWatch) ctx.inject(['agents', 'agentLoop', 'tools', 'sessionProjections', 'sessionController', 'sessions', 'sessionPersistence'], async (scope) => {
+    const projection = await registerGenerationWatchDelivery(scope)
+    const deliver = createNativeGenerationDelivery(scope, projection, generationSessionBindings)
+    scope.effect(() => {
+      const watch = new GenerationWatchRuntime({ ...watchConfig, client, ledger,
+        store: new GenerationWatchStore(generationWatchRoot),
+        deliver,
+        withoutInitiator: operation => scope.agents.withoutInitiator(operation),
+        warn: (message, error) => { scope.logger.warn(message, error) },
+      })
+      generationWatch = watch
+      watch.start()
+      return async () => {
+        generationWatch = undefined
+        await watch.close()
+      }
+    })
+  })
+  const voiceCoordinator = museVoiceCoordinator(ctx, async () => {
+    const stored = await storedCredential()
+    return stored.trim() || config.workspaceSecrets === false ? stored : await workspacePipelineToken(process.cwd())
+  })
+  // The rows a Settings page may pick between. It shares the transport above, so
+  // the token that authorizes the read stays in this process.
+  const imageCataloguePolicy = {
+    ...(config.imageAllowedStandardIds === undefined ? {} : { allowedStandardIds: config.imageAllowedStandardIds }),
+    ...(allowedRoutes === undefined ? {} : { allowedRoutes }),
+  }
+  ctx.plugin(JubianImageRoutes, { client, ...imageCataloguePolicy })
+  ctx.plugin(JubianVideoSelection, { client, ledger, enabled: config.sessionVideoSelection ?? false,
+    ...(config.defaultVideoModel === undefined ? {} : { defaultModel: config.defaultVideoModel }) })
+  if (config.sessionVideoSelection) {
+    ctx.effect(() => registerJubianTool(defineTool({
+      name: 'jubian_video_model',
+      description: '读取或请用户选择本会话的视频模型与分辨率。选择后追加上下文，不修改项目默认值。卡片配置不一致时按会话选择同步；切换后视频包超出时长上限时，汇总本批受影响卡并用 duration_conflict 询问保留模型重新拆包或更换可容纳原包的模型，不截断对白。读取时可初始化部署默认值，已有选择优先；选择问题未获回答时不切换模型，不提交计费生成。',
+      parameters: { method: { type: 'string', enum: ['read', 'choose', 'duration_conflict'], required: true },
+        reason: { type: 'string', description: 'choose/duration_conflict 必填：向用户解释选择或超限影响。' },
+        duration_seconds: { type: 'number', description: '本批需保留的最长视频包秒数，用于筛选已知可容纳它的模型。' } },
+      output: OUTPUT,
+      execute: async (args, exec) => {
+        if (!exec.agent) throw new Error('Video model selection requires a conversation')
+        const service = ctx.get('jubianVideoSelection')
+        if (!service) throw new Error('Video model selection unavailable')
+        if (args.method === 'read') return { selection: await service.initialize(exec.agent), models: await service.catalogue() }
+        if (!args.reason) throw new Error('Explain the model choice to the user')
+        return await service.ask(exec.agent, { method: args.method, reason: args.reason,
+          ...(args.duration_seconds === undefined ? {} : { duration_seconds: args.duration_seconds }) }, exec.signal)
+      },
+    })))
+  }
+  ctx.on('tools/pre-execute', async (exec, next) => {
+    if (exec.name === 'jubian_storyboard') {
+      const reason = deletionInspectionReason(exec.arguments)
+      if (reason) return { kind: 'deny' as const, reason }
+    }
+    if (exec.name === 'jubian_asset') {
+      const reason = audioDeletionInspectionReason(exec.arguments)
+      if (reason) return { kind: 'deny' as const, reason }
+    }
+    return await next()
+  })
+  // Which row the paid image route buys from, and how long its readback may take:
+  // deployment-varying values, so they live in config and in the settings document
+  // rather than in a constant. Both are read per call, because the settings page
+  // can repin the route while this row stays loaded; an unpinned catalogue leaves
+  // `resolveImageModel` to accept it only while it offers exactly one
+  // `gpt-image-2` row.
+  const image = (): ImageMethodOptions => ({
+    selection: pinnedImageSelection(ctx, config),
+    ...imageCataloguePolicy,
+    ...(config.imageActiveTimeoutMs === undefined ? {} : { activeTimeoutMs: config.imageActiveTimeoutMs }),
+    ...(config.imageActivePollMs === undefined ? {} : { pollIntervalMs: config.imageActivePollMs }),
+  })
+
+  ctx.effect(() => registerJubianTool(defineTool({
+    name: 'jubian_manuscript',
+    description: '剧变项目制作接入：上传 Word/TXT 对象、登记已有 Word 稿件、由已登记稿件创建手动制作项目。options/get/file/bindable 读取所需表单选项和精确稿件身份。上传对象不等于登记稿件；稿件 ID 不等于制作项目 ID。版权、来源和团队按实际信息填写。上传、登记、创建均需原 idempotency_key，结果未知时用 jubian_project.operation 查询原回执，不换 key 重发；受理与回读核实分别报告。',
+    parameters: {
+      method: { type: 'string', required: true,
+        enum: ['options', 'bindable', 'get', 'file', 'upload_document', 'register', 'start_produce'] },
+      manuscript_id: { type: 'integer', description: '已存在的稿件 ID，用于 get/file/start_produce；与项目 script_id 不同。' },
+      name: { type: 'string', description: 'bindable 的名称检索。' },
+      page_num: ARGS.page_num, page_size: ARGS.page_size,
+      owner: { type: 'string', enum: ['produce', 'editor'], description: 'register 必填：选择账号实际使用的生产侧或编辑侧已有稿件入口。' },
+      document_path: { type: 'string', description: 'upload_document 必填，同时提供 idempotency_key：本地 DOC/DOCX/UTF-8 TXT 绝对路径；返回 URL、object_key 和文件哈希。稿件登记只接受 Word。' },
+      metadata: { type: 'object', additionalProperties: false,
+        description: 'register 的真实稿件信息。先 options 读取当前标签。两份 Word 分别是剧本稿和原文文件，不自动将同一文件冒充原文。',
+        properties: {
+          scriptName: { type: 'string', required: true },
+          scriptFormat: { type: 'integer', required: true, enum: [1, 2, 3, 4] },
+          creationType: { type: 'integer', required: true, description: '当前 creationType 标签 ID。' },
+          sourceScriptName: { type: 'string', description: '迭代/换梗所依据的原本名称。' },
+          producerType: { type: 'integer', required: true, enum: [1, 2], description: '真实制作团队，当前选项见 options。' },
+          episodeCount: { type: 'integer', required: true },
+          genreTagIds: { type: 'array', required: true, items: { type: 'integer' } },
+          eraTagId: { type: 'integer', required: true }, audienceTagId: { type: 'integer', required: true },
+          hasCopyright: { type: 'string', required: true, enum: ['0', '1'], description: '用户实际提供的版权声明；不因上传就推断有版权。' },
+          copyrightOwner: { type: 'string' }, assignLeaderId: { type: 'integer' },
+          manuscriptFile: { type: 'object', required: true, additionalProperties: false,
+            properties: { name: { type: 'string', required: true }, url: { type: 'string', required: true },
+              objectKey: { type: 'string', required: true } } },
+          originalFile: { type: 'object', required: true, additionalProperties: false,
+            properties: { name: { type: 'string', required: true }, url: { type: 'string', required: true },
+              objectKey: { type: 'string', required: true } } },
+        } },
+      project: { type: 'object', additionalProperties: false, description: 'start_produce 的手动项目表单；内外 manuscriptId 必须一致。',
+        properties: { scriptName: { type: 'string', required: true }, createType: { type: 'integer', required: true, enum: [1] },
+          productionType: { type: 'integer', required: true, enum: [0, 1] }, produceType: { type: 'integer', required: true, enum: [1] },
+          manuscriptId: { type: 'integer', required: true }, scriptStyle: { type: 'integer' },
+          episodeCount: { type: 'integer' }, storyboardCountPerEpisode: { type: 'integer' },
+          globalConfig: { type: 'object', additionalProperties: true } } },
+      idempotency_key: ARGS.idempotency_key,
+    },
+    output: OUTPUT,
+    execute: (args, exec) => guarded<ManuscriptArgs>('jubian_manuscript', input =>
+      manuscriptMethod(client, ledger, input, { ...documentUploadOptions, signal: exec.signal }))(args),
+  })))
+
+  ctx.effect(() => registerJubianTool(defineTool({
+    name: 'jubian_project',
+    description: '创建、查询与分享剧变项目。create 创建手动项目；get 读取项目身份及稿件绑定；operation 用原 key 查询原业务回执。share_targets 查询真实用户/部门，shares 查询提供方可见分享，share_preview 冻结具体接收人与保留对象，share_apply 在用户确认后提交原预览并回读。分享不创建公开链接；目标类型不是读写权限；复杂/不完整既有分享停止提交。内容项目绑定真实 manuscript_id；start_produce 本身创建绑定项目，不重复 create。所有写入保留原 key，未知不换 key 重发；创建不自动解析或生成。',
+    parameters: {
+      method: { type: 'string', required: true, enum: ['operation', 'get', 'create', 'share_targets', 'shares', 'share_preview', 'share_apply'] },
+      script_id: ARGS.script_id,
+      manuscript_id: { type: 'integer', description: '内容项目绑定的剧变稿件 ID；与项目 script_id 不同。' },
+      script_name: { type: 'string', description: 'create 使用的项目名称。' },
+      production_type: { type: 'integer', enum: [0, 1], description: 'create 必填：0=分镜工作台，1=画布工作台。' },
+      produce_type: { type: 'integer', enum: [1, 2], description: 'create 必填：1=剧本内容（必填 manuscript_id），2=前贴素材；按用户实际用途选择。' },
+      script_style: { type: 'integer', description: '分镜工作台 create 必填：使用剧变的风格代码。' },
+      episode_count: { type: 'integer', description: '分镜工作台 create 必填：项目集数。' },
+      storyboard_count_per_episode: { type: 'integer', description: '分镜工作台 create 必填：每集初始分镜数。' },
+      global_config: { type: 'object', additionalProperties: true, description: '已选择的项目设置；保留真实目录中的模型参数，不自动发起生成。' },
+      share_type: { type: 'integer', enum: [1, 2], description: '分享接收人类型：1=部门，2=用户；每次预览只选一类。' },
+      share_target_type: { type: 'integer', enum: [1, 2], description: '分享项目目标：1=漫剧视频，2=无限画布；不是只读或编辑权限。' },
+      user_ids: { type: 'array', items: { type: 'integer' }, description: '从 share_targets 取得并由用户选定的接收人 ID，不按姓名猜测。' },
+      department_id: { type: 'integer', description: '从 share_targets 取得的单个明确部门 ID；不得猜全员部门。' },
+      query: { type: 'string', description: 'share_targets 的用户或部门名称筛选；同名保留各自 ID。' },
+      preview_id: { type: 'string', description: 'share_preview 返回的原预览 ID。' },
+      preview_fingerprint: { type: 'string', description: 'share_preview 返回的原预览指纹，不自行构造。' },
+      confirm: { type: 'boolean', description: 'share_apply 必须在用户确认具体项目、接收人与分享范围后设为 true。' },
+      idempotency_key: ARGS.idempotency_key,
+    },
+    output: OUTPUT,
+    execute: (args, exec) => guarded<ProjectArgs | ProjectShareArgs>('jubian_project', (input) => {
+      switch (input.method) {
+        case 'share_targets': case 'shares': case 'share_preview': case 'share_apply':
+          return projectShareMethod(client, ledger, input, projectShare, exec.signal)
+        default: return projectMethod(client, ledger, input)
+      }
+    })(args),
+  })))
+
+  registerJubianTool(defineTool({
+    name: 'jubian_catalog',
+    description: '剧变（Jubian）目录与项目只读查询：当前登录连通性、账户视频/生图/去字幕/转高清模型目录与报价、剧本、分集。全部只读，不产生费用。登录后先用 auth 验证 Muse 实际使用的凭据；网页登录不自动更新 Muse 中保存的 Token。401 表示认证被拒，403 仅说明无权访问，网络或响应格式错误均不证明登录过期；不要反复要求重登或自动重试生成。',
+    parameters: {
+      method: { type: 'string', required: true, enum: ['auth', 'models', 'rate', 'script', 'episodes'],
+        description: 'auth=免费单次读取本人项目列表并丢弃内容，只核对当前 Muse 凭据可读，不验证指定项目权限或付费生成；models=账户模型目录；rate=单个计价标准；script=剧本身份；episodes=分集列表。' },
+      task_type: ARGS.task_type, standard_id: ARGS.standard_id, script_id: ARGS.script_id,
+      page_num: ARGS.page_num, page_size: ARGS.page_size,
+    },
+    output: OUTPUT,
+    execute: guarded('jubian_catalog', args => catalogMethod(client, args, imageCataloguePolicy.allowedStandardIds,
+      imageCataloguePolicy.allowedRoutes)),
+  }))
+
+  registerJubianTool(defineTool({
+    name: 'jubian_find',
+    description: '按名称查询剧变（Jubian）剧本。只读免费，不改远端状态、不写账本、不检查预算、不重试，无需 idempotency_key。'
+      + '按名称查询时从 page_num 连续翻页，直到覆盖 total、遇到空页或达到 scan_page_limit。'
+      + 'complete=false 表示未覆盖 total，不能当作没有更多结果；scanned_pages 为实际请求页数，returned 为返回的匹配数。'
+      + 'truncated=true 表示匹配列表被输出上限截断，扫描本身可能完整。'
+      + '匹配行含 script_id、script_name、manuscript_name、episode_count、status；'
+      + 'mine 另有 script_style，pool 另有 can_claim、claim_leader_name、claim_member_name，不含 script_style。'
+      + '响应无法识别时抛出 CONTRACT_CHANGED，不按空结果处理。',
+    parameters: {
+      scope: { type: 'string', required: true, enum: ['mine', 'pool'],
+        description: 'mine=自己名下的画布项目；pool=可认领的剧本池。' },
+      name: { type: 'string',
+        description: '名称子串，同时匹配 scriptName 与 manuscriptName；去首尾空白、合并连续空白、忽略大小写。'
+          + '不支持拼音、别名或模糊匹配，空白字符串被拒绝；省略时只列起始页。' },
+      page_num: { type: 'number',
+        description: '起始页，默认 1，必须为正整数；complete 按此起点核算到 total。' },
+      page_size: { type: 'number',
+        description: '每次请求条数，默认 20，整数范围 1..1000；不限制整次扫描的页数。' },
+      status: { type: 'string',
+        description: '仅 pool：提供方状态过滤值，原样转发，不解释或校验状态名（如 returned、claimed、pending_leader_claim）；mine 拒绝此参数。' },
+      production_type: { type: 'number',
+        description: '仅 mine：整数编码，原样转发为 productionType，不解释业务取值，无默认值；漫剧项目传 0。pool 拒绝此参数。' },
+      share_target_type: { type: 'number',
+        description: '仅 mine：整数编码，原样转发为 shareTargetType，不解释业务取值，无默认值；漫剧项目传 1。pool 拒绝此参数。' },
+    },
+    output: OUTPUT,
+    execute: guarded<FindArgs>('jubian_find', args => findMethod(client, args)),
+  }))
+
+  registerJubianTool(defineTool({
+    name: 'jubian_claim',
+    description: '剧变剧本池单本操作：inspect 只读；claim 会真实认领，必须有用户对该 ID 的明确授权与当前账号 canClaim=1。'
+      + '按 viewRole 选择认领端点；写前记账。未知结果只读对账，不换 key 重投。',
+    parameters: {
+      method: { type: 'string', required: true, enum: ['inspect', 'claim'],
+        description: 'inspect=只读查看该 ID 对当前账号是否可领；claim=经用户明确授权后认领一次。' },
+      script_id: { type: 'integer', required: true, description: '用户明确授权查看或认领的剧本池 ID。' },
+      idempotency_key: { type: 'string', description: 'claim 必填；复核同一笔时保持原 key。inspect 不需要。' },
+      authorization_basis: { type: 'string',
+        description: 'claim 必填：简述用户原话中对这个 ID 的明确认领授权；不能由查询结果或代理自己推定。inspect 不需要。' },
+    },
+    output: OUTPUT,
+    execute: guarded<ClaimArgs>('jubian_claim', args => claimMethod(client, ledger, args, claimConfig)),
+  }))
+
+  registerJubianTool(defineTool({
+    name: 'jubian_snatch',
+    description: '剧变剧本池有界后台认领。只有用户明确授权目标范围和 UTC 时间窗口才启动；'
+      + '每本仅在当前账号 canClaim=1 时尝试一次。返回 job_id，用 job_output 查看；'
+      + 'job_kill 只停后续尝试，已提交认领不会撤销，进程重启不恢复。未知结果先只读对账，不换 key 重投。',
+    parameters: {
+      scope: { type: 'string', required: true, enum: ['ids', 'new_claimable'],
+        description: 'ids=仅指定 ID；new_claimable=与作业启动时完整池子基线比较，只取新增且 canClaim=1 的剧本。两种范围均需用户明确授权。' },
+      script_ids: { type: 'array', items: { type: 'integer' },
+        description: 'scope=ids 必填：用户授权的正整数 ID 列表，不能重复；new_claimable 时必须省略。' },
+      start_at: { type: 'string', required: true, description: '开始时间，UTC ISO 格式，例如 2026-09-28T12:00:00.000Z。' },
+      end_at: { type: 'string', required: true, description: '结束时间，UTC ISO 格式；必须晚于开始且在部署窗口上限内。' },
+      idempotency_prefix: { type: 'string', required: true,
+        description: '本次授权窗口唯一非空前缀；每本的 ledger key 是 <前缀>/<script_id>。恢复核对时复用原前缀。' },
+      authorization_basis: { type: 'string', required: true,
+        description: '简述用户原话中对本次目标范围和时间窗口的明确授权；不能把查询结果当成授权。' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true }, render: OUTPUT.render,
+    },
+    execute: (args: ClaimWatchArgs, exec) => {
+      const input = claimWatchArgs(args, claimConfig)
+      const jobs = ctx.get('jobs')
+      if (!jobs) throw new Error('jubian_snatch requires a jobs provider and job controller')
+      if (!exec.agent) throw new Error('jubian_snatch requires an owning Agent for completion delivery')
+      const job_id = jobs.start({ kind: 'jubianClaim', owner: exec.agent.id,
+        label: `Jubian pool claim ${input.scope} until ${input.end_at}`,
+        run: () => claimWatchJob(client, ledger, input, claimConfig) })
+      return Promise.resolve({ job_id, scope: input.scope, status: 'running' as const,
+        start_at: input.start_at, end_at: input.end_at })
+    },
+  }))
+
+  if (qaCharacterReferenceStore === undefined) ctx.effect(() => ctx.tools.register(defineTool({
+    name: 'jubian_character_reference_authorize',
+    description: '仅当你本人委托生成并亲自上传一张 pending_review 人物图时使用。Host 重读当前项目、角色和图片 SHA，直接向当前 Muse 用户询问来源及一次项目内参考生图权利；Agent 的回答或提示词不构成授权。批准后返回一次性授权 ID；不批准发布、正式绑定、他人或跨项目复用。随后用 jubian_asset.upload_character_reference 托管上传，生图仍受项目预算与幂等账本限制。',
+    parameters: {
+      script_id: { type: 'integer', required: true, description: '当前 Host 项目的剧变 ID。' },
+      character_id: { type: 'string', required: true, description: '当前项目登记的精确角色 ID。' },
+      catalog_asset_id: { type: 'string', required: true, description: '已检索并看图的精确 Catalog ID。' },
+      image_sha256: { type: 'string', required: true, description: '看图工具返回的完整原图 SHA-256。' },
+    },
+    output: OUTPUT,
+    execute: async (args, exec) => {
+      const agent = exec.agent
+      if (!agent) throw new Error('Project-private reference authorization requires a live Muse Agent.')
+      const authority = characterReferenceAuthorityFor(ctx, agent)
+      const questions: UserQuestionService | undefined = ctx.get('userQuestions')
+      if (authority === undefined || questions === undefined) {
+        throw new Error('Project-private authorization requires current-project authority and a live user-question UI.')
+      }
+      return await authorizeProjectPrivateCharacterReference({
+        authority,
+        store: await privateCharacterReferenceStore(),
+        questions: { ask: async request => await questions.ask({
+          questions: request.questions,
+          agent,
+          ...(request.signal === undefined ? {} : { signal: request.signal }),
+        }) },
+        agent,
+        ownerId: await projectPrivateOwnerIdentity(agent.session),
+        verifyOwner: async () => await projectPrivateOwnerIdentity(agent.session),
+        request: {
+          scriptId: args.script_id,
+          characterId: args.character_id,
+          catalogAssetId: args.catalog_asset_id,
+          imageSha256: args.image_sha256,
+        },
+        signal: exec.signal,
+      })
+    },
+  })))
+
+  registerJubianTool(defineTool({
+    name: 'jubian_asset',
+    description: '剧变（Jubian）主体设定与资产的查询、确认出演与删除。get/list/materials/generated_image 只读。'
+      + '只读结果字段：get=asset；list=assets.rows；materials=materials.rows；generated_image=image.url/material_id；多条结果无已知 task_id 时返回候选待核。'
+      + '生成任务未就绪或失败时 image=null，generation.status 区分 pending/failed/unknown，并保留原 task_id/result_id；'
+      + 'error_code=reference_limit 时先减少参考图，content_refused 时不要原样重复提交，insufficient_credits 时请用户处理剧变生图通道额度；未知或等待中只续读原任务。'
+      + '**confirm_casting 有副作用**：它用 GET 动词改变了远端状态，会使该材质被本次制作采用。'
+      + '它同样需要 idempotency_key，且不要重试。'
+      + '**remove 会不可恢复地删除一个父资产**（`DELETE /aigc/asset/removeAsset/{id}`，带 scriptId 与 isParent=1）：'
+      + '资产与其媒体版本会被移除，引用它的镜头匹配与已生成视频不会因此重建。'
+      + '**如果只是想取消"正式选用"，不要用 remove** —— 那是一个不同的动作。'
+      + '**create_folder / move / rename 会改变控制台里的组织方式**（都在 `/aigc/*` 上真实写入）：'
+      + 'create_folder 建一个类别库里的文件夹，同名同级已存在时直接报告、不发请求；'
+      + 'move 把材质行移进文件夹，目标文件夹不在该库里时同样只报告；'
+      + 'rename 改资产的显示名称。三者都需要 idempotency_key，都不改图片、不改 id、不换类别。'
+      + '**批量改名或搬家前必须先取得用户明确同意**：这些是用户已经在控制台里看到的名字和位置。'
+      + '**upload_character_reference 是受控人物库上传**：普通 Muse 用户先调用 jubian_character_reference_authorize，在界面确认本人上传与本项目生图权利；Host 再重读当前项目角色与 Catalog 原图，核对一次性授权和 SHA 后上传；'
+      + '它不接受 Agent 路径、TOS key 或 URL，返回的 managed_reference_id 只可用于同一授权的一次 image_generate；'
+      + 'pending_review 图及其衍生结果不得自动 confirm_casting、正式绑定、发布或跨项目复用。'
+      + '**upload_reference 免费**：把本地参考图（jpg/jpeg/png/webp）按剧变前端自身的上传配置送到它的对象存储，'
+      + '返回 HTTPS material_url —— gpt-image-2 的参考图只接受 URL。两条边必须是 16 的倍数：已合规的文件原样上传，'
+      + '不合规时调用本机 ffmpeg 重编码（可用 DSH_JUBIAN_FFMPEG/FFMPEG_PATH 指定二进制）；'
+      + '本机找不到 ffmpeg 时返回 alignment_required 并给出应有的尺寸，绝不上传不合规的图片。'
+      + 'upload_audio 上传已裁好的 PCM WAV 声音参考，按真实样本验证不超过15秒；通常保留同角色2秒清晰独白。'
+      + '返回 audio materialUrl 和实测时长，不创建父资产或生成任务。'
+      + 'register 支持 asset_type=4，把已上传音频登记到当前剧本音频类别；audio_list/audio_get 核对真实身份和地址，缺失时长不冒充实测。'
+      + '音频删除用 audio_delete_preview 核对身份和全部当前角色/分镜引用；audio_delete_apply 需要 checked_audio_asset_id 和 fingerprint，仍被引用时拒绝。'
+      + '删除音频不可恢复，不取消生成任务或退费。加载 tweet-drama-voice-continuity 技能制作和复用声线样本。' + WRITE_NOTE,
+    parameters: {
+      method: { type: 'string', required: true,
+        enum: ['get', 'list', 'materials', 'generated_image', 'confirm_casting', 'register', 'remove', 'upload_reference', 'upload_character_reference', 'upload_audio',
+          'create_folder', 'move', 'rename', 'audio_list', 'audio_get', 'audio_delete_preview', 'audio_delete_apply'],
+        description: 'get=单个资产（含 is_local/status）；list=项目资产分页；materials=主体设定材质；'
+          + 'generated_image=该资产的生成图 URL；confirm_casting=确认出演（有副作用）；'
+          + 'register=按指定类别登记已有图片或音频（有副作用、不生成）；'
+          + 'remove=删除已检查的图片父资产，拒绝音频（不可恢复）；upload_reference=上传本地参考图并取回 material_url（免费）；'
+          + 'upload_character_reference=按 Host 授权上传精确人物库原图，不回传 URL；upload_audio=上传短 PCM WAV 声音参考（免费）；'
+          + 'create_folder=在某个类别库里建文件夹；move=把资产移动进文件夹；rename=给资产改名；'
+          + 'audio_list/audio_get=只读当前剧本音频资产；audio_delete_preview=检查音频删除目标与引用；audio_delete_apply=删除已检查且无当前引用的音频资产（不可恢复）。' },
+      script_id: ARGS.script_id, asset_id: ARGS.asset_id, material_id: ARGS.material_id,
+      task_id: { type: 'number', description: 'generated_image 可选：已知的原生图任务 ID；只匹配该任务，不能根据 ID 大小推断最新。' },
+      page_num: ARGS.page_num, page_size: ARGS.page_size, idempotency_key: ARGS.idempotency_key,
+      image_path: ARGS.image_path,
+      character_reference: ARGS.character_reference,
+      audio_path: { type: 'string', description: 'upload_audio 必填：已裁剪的 PCM WAV 文件，最长15秒；默认用角色首次清晰独白的2秒样本。' },
+      folder_name: ARGS.folder_name, parent_id: ARGS.parent_id,
+      asset_scope_type: ARGS.asset_scope_type, root_category_type: ARGS.root_category_type,
+      material_ids: ARGS.material_ids, target_folder_id: ARGS.target_folder_id,
+      asset_name: ARGS.asset_name, episode: ARGS.episode, asset_category: ARGS.asset_category,
+      asset_type: { type: 'number', enum: [1, 2, 3, 4], description: 'register 必填：1=角色，2=场景，3=道具，4=音频；音频使用 upload_audio 返回的地址。' },
+      asset_url: { type: 'string', description: 'register 必填：已有图片或音频 HTTPS 地址；只登记，不生成新媒体。' },
+      character_id: { type: 'string', description: 'register 新分期角色音频必须提供稳定角色 ID，并同时提供 voice_period_id；仅未分期旧音频可省略两者。完整音频库已有同角色/时期条目时复用，不重复登记。' },
+      voice_period_id: { type: 'string', description: 'register 新分期角色音频必须提供明确人生时期 ID，如 child/adult；与 character_id 组成共享声线位置。仅未分期旧音频可省略两者，自动登记标签不能手写进 asset_name。' },
+      project_dir: ARGS.project_dir, preview_path: ARGS.preview_path,
+      checked_audio_asset_id: { type: 'integer', description: 'audio_delete_apply 必填：已核对预览名称、URL、引用和用户删除范围的精确音频资产 ID。' },
+      delete_reason: { type: 'string', description: 'audio_delete_preview 必填：删除该音频的具体原因。' },
+      authorization_basis: { type: 'string', description: 'audio_delete_preview 必填：用户对该音频删除范围的授权。' },
+    },
+    output: OUTPUT,
+    execute: async (args, exec) => await guarded('jubian_asset', async (input) => {
+      if (input.method === 'upload_character_reference') {
+        if (!exec.agent) throw new Error('Managed character-reference upload requires the current Agent Session.')
+        const bridge = await characterReferenceBridge(exec.agent)
+        return await bridge.upload(exec.agent.session, characterReferenceUploadRequest(input), exec.signal)
+      }
+      return await assetMethod(client, ledger, input, { naming, audioReferenceScan, assetRegistrationScan, voiceCoordinator,
+        ...(assetNameLimit === undefined ? {} : { assetNameLimit }) })
+    })(args),
+  }))
+
+  registerJubianTool(defineTool({
+    name: 'jubian_organize',
+    description: '只读、免费的资产组织视图：把剧变项目按「集数 → 类别」列出'
+      + '（每集用到哪些角色/场景/道具，各自的 asset_id、material_id 与状态），'
+      + '并做两份审计——不符合 `EP{两位集数}｜{类别}｜{名称}` 规范的远端名称，'
+      + '以及 assetType 与自身名字或清单声明不一致的资产（历史遗留的类别错放）。'
+      + '同时读出个人资产库里每个类别的文件夹树。'
+      + '**它只读：不重命名、不移动、不改动任何远端资产**，结果同时写一份本地索引文件。'
+      + '要改，用 jubian_asset 的 create_folder / move / rename，且批量操作前先取得用户同意。',
+    parameters: {
+      method: { type: 'string', required: true, enum: ['index'],
+        description: 'index=按集数与类别输出组织视图，并写本地索引文件。' },
+      script_id: { ...ARGS.script_id, required: true }, project_dir: { ...ARGS.project_dir, required: true },
+    },
+    output: OUTPUT,
+    execute: guarded('jubian_organize', args => organizeMethod(client, args, {
+      naming,
+      ...(config.assetIndexPath === undefined ? {} : { indexPath: config.assetIndexPath }),
+    })),
+  }))
+
+  registerJubianTool(defineTool({
+    name: 'jubian_model',
+    description: '免费配置现有分镜的视频模型与分辨率。preview 只读实时目录和分镜，按明确范围写本地冻结计划，'
+      + '返回每项 before/after 与 fingerprint；不 PUT、不生成。scope=storyboards 使用远端 storyboard_ids，'
+      + 'episodes 使用远端 episode_ids（不是集号），project 仅包含当前项目已有分镜。'
+      + '仅查询分镜用 jubian_storyboard list/get；preview 用于修改设置预览，不用它探测空项目，也不更换项目绑定来排错。'
+      + 'apply 必须先取得用户对范围和配置的同意，使用 preview_path 与 idempotency_key=fingerprint。'
+      + '写前校验全部目标、成员和目录，每项再即时回读；只改 modelConfig 模型字段，所有 PUT 强制 isGenerate=0，'
+      + '保留提示词、资产身份和顺序、非模型设置，回读核验。未提供的设置保留，不会默认切换模型；'
+      + '更换模型未指定 platformId 时要求目录唯一匹配，否则拒绝。项目未来默认值和已生成媒体不变。'
+      + '错误或超时立即停止剩余项并逐项报告；同一计划不会重发或续写，先回读对账，不要换 key 盲目重试。',
+    parameters: {
+      method: { type: 'string', required: true, enum: ['preview', 'apply'],
+        description: 'preview=只读预览并落冻结计划；apply=应用用户批准的计划（免费，不生成）。' },
+      project_dir: { type: 'string', required: true, description: '含 project_config.json 的项目目录。' },
+      script_id: { type: 'number', required: true, description: '必须与 project_config.json 及所有目标一致的远端项目 ID。' },
+      scope: { type: 'string', enum: ['storyboards', 'episodes', 'project'], description: 'preview 必填：已有分镜的明确范围。' },
+      storyboard_ids: { type: 'array', items: { type: 'number' }, description: 'storyboards 范围必填：精确远端分镜 ID，不能重复。' },
+      episode_ids: { type: 'array', items: { type: 'number' }, description: 'episodes 范围必填：精确远端 episodeId，不是显示集号。' },
+      changes: { type: 'object', additionalProperties: false, description: 'preview 必填：至少一项。未指定字段保留，目录中不支持或不唯一时拒绝。',
+        properties: {
+          modelId: { type: 'string', description: '账户视频目录中的精确模型 ID，不接受别名或默认替换。' },
+          platformId: { type: 'string', description: '明确指定的平台；换模型时省略则要求唯一匹配。' },
+          ratio: { type: 'string', description: '目录支持的比例，例如 9:16。' },
+          resolution: { type: 'string', description: '目录支持的分辨率，例如 720p、1080p。' },
+          genType: { type: 'number', description: '目录支持的生成类型。' },
+          duration: { type: 'number', description: '当前所选模型的正整数秒数：已知 SD2.0 为4–15秒，SD2.5 为4–30秒；其他目录模型按其能力选时长，不套用 Seedance 上限。按每包内容确定，不必填满上限。未提供时保留各分镜已存时长；未保存时长的分镜必须按该包内容补齐，不能为探测随意填数。' },
+          genNum: { type: 'number', description: '目录支持的生成数量。' },
+        } },
+      preview_path: { type: 'string', description: 'apply 必填：preview 返回的冻结计划路径。' },
+      idempotency_key: { type: 'string', description: 'apply 必填：必须等于计划 fingerprint；同计划永不重发。' },
+    },
+    output: OUTPUT,
+    execute: guarded('jubian_model', args => modelMethod(client, ledger, args)),
+  }))
+
+  registerJubianTool(defineTool({
+    name: 'jubian_storyboard',
+    description: '剧变（Jubian）分镜查询、原位修改与提交。list/get/create/save/edit 免费（写入强制 isGenerate=0）。'
+      + '返回字段：get 的已存提示词在 storyboard.model_config.prompt，分集 ID 在 storyboard.snapshot.episodeId；'
+      + 'create_batch 的逐项回执在 results，data 保留供应商原值，数字 data 即新卡 ID，不要假定 data.id 存在。'
+      + '写镜头脚本或视频包提示词，先按剧情、对白、表演与节奏确定内容分包，再 list/get 当前项目和分集的已有视频卡并原位填写。'
+      + '用户已给定提示词并要求原样或只替换资产占位时，仅机械替换已核实的占位，保留其余文字、格式、时态、服装和台词；按原参考图映射绑定，不追加人物或用途描述，不因正文提到姓名扩绑未出演的人。'
+      + '已有卡数量不决定包数，多余空卡保留不用，不为填满空卡拆包；已有卡不足或用户明确要求新增时，才 create/create_batch。'
+      + '单卡用 edit_preview，多卡用 edit_batch_preview 查看 before/after，再 edit_apply；保持分镜 ID，不因本地新建视频包、秒数或提示词变化重复建卡。'
+      + STORYBOARD_WRITE_REMINDER + '单卡与批量预览均返回此提醒，由 Agent 自主检查后保存。'
+      + '配置词表时，写卡预览与 prepare_video 的 prompt_risk_review 返回命中词、卡号和上下文，仅提示、不拦截。'
+      + '命中须对照剧本来源区分原台词与自行描述；修正后重新预览、保存并核对真实回读，生成前重新 prepare_video。'
+      + '支持修复 episode_id、duration 与提示词；修改素材标记后 needs_reselect，重新 select_assets 再准备视频。'
+      + 'delete_preview 只读检查精确目标，delete_apply 不可恢复地删除已检查的卡；删除 Hook 要求核对项目、内容与生成记录是否在用户授权范围。'
+      + 'list 按当前 script_id 分页查询分镜 ID 与分集归属，空列表正常，不需要模型设置、本地项目文件或用户手工样本。'
+      + '**submit_video 及 generate 的提交阶段会真实计费且不可撤销；erase_subtitle 按实时目录计价**。'
+      + 'generate 是原生生成通道的兼容入口：新调用不带 preview_path 时按 prepare_video 免费准备，'
+      + '必须给 storyboard_id 与 project_dir；用户最新请求若为只预览或先看，到此展示结果，不沿用此前制作授权付费提交。'
+      + '本次请求包含已授权生成时，核对预览后再带 preview_path、预览 idempotencyKey 原值作为 idempotency_key，以及估价提交，等同 submit_video。'
+      + '旧 storyboard_generate key 只读返回原账本结果，不重新准备、不重投；unknown 不代表失败，不可换 key 重试。'
+      + '**主体视频的唯一正常通道是 select_assets(isGenerate=0) → prepare_video → submit_video**：'
+      + '每镜用到的已有角色、场景、道具、音频，均在相应画面、动作或声音描述处内联引用 `@[素材名称](material_key)` 并明确用途；后续镜头再次提及时继续引用，不以顶部素材清单代替，不引用未用素材，不为补引用新增资产，不修改原文对白。名称/key与实际查询和绑定一致。'
+      + 'select_assets 的图片素材按正文 key 首次出现的顺序去重后选一次，重复内联引用不重复绑定。选定资产写进分镜，永远强制 isGenerate=0（免费），PUT 后回读身份/URL/名称/顺序；'
+      + 'prepare_video 读取实时分镜、主体设定与模型目录；启用会话选择时先免费同步本次卡的模型/分辨率，保留比例、时长、提示词与素材，回读后准备预览；无会话选择的部署保留已存模型，'
+      + '缺少数字 materialAssetId 时只从唯一匹配的正式主体素材读取父资产；映射不明则提示人工核对，绝不把 asset-... 用作数字父资产 ID。'
+      + '按精确模型 ID 解析当前目录；不支持、匹配不唯一或超过该模型时长上限时拒绝，不自动换模型，'
+      + '同步完成后的预览准备仅在 <project_dir>/video_tasks/ 原子写一份 *.storyboard-native.prepared.json，不创建任务、不收费；'
+      + 'submit_video 的 idempotency_key 必须等于该 preview 自带的 idempotencyKey（指纹），'
+      + 'PUT 前做远端任务全量双快照对账，确认无冲突后最多执行一次 PUT /aigc/storyboard（isGenerate=1），'
+      + '随后第二次快照回读每个子项的 assetId/materialName/imageUrl 与顺序；'
+      + '身份缺失是终态 subject_identity_lost，超时/5xx/连接中断/缺 task ID 只进入对账状态，绝不自动二次 PUT。'
+      + '启用会话选择时，生成模型与分辨率以当前会话为准，不跟随 project_settings；未启用时沿用已存设置；已知型号按已记录范围校验，其他型号接受正整数秒、上限保持未知，不借用 15/30 秒上限，也不因上限未知自行停工或换模型。'
+      + 'Agent 按 models 当前价格与用量提供每包 estimated_cost_cny 和 estimate_basis，在项目默认预算内分配，不让用户手填单次估价。'
+      + 'submit_video_batch 先核查本次提交清单中的全部 preview 与总预算，任一失败则零 PUT；'
+      + '全部通过后同轮有界并行提交不同分镜，按各项原 key 对账；未知结果不重投。'
+      + '**禁止 direct POST /admin/aigc/video/task/create**（任务 335470 因此丢失主体身份）；'
+      + 'storyboard PUT 创建的 335343 保留了全部七项身份。'
+      + '**erase_subtitle 必填 task_id、model_id 与画面尺寸**（script_id 从任务行读取）：'
+      + '源身份从父任务与子结果读，擦除矩形按提供方的默认比例从画面尺寸推导，'
+      + '不需要也不应该由调用方画框。model_id 没有默认值，'
+      + '省略会在发任何请求之前报 INVALID_ARGUMENT，不会静默替你挑一个模型。'
+      + '实时目录唯一匹配火山 ark-erase-video-subtitle-pro / AI_MEDIA_KIT / 67 / 0 元/条时，按 0.00 CNY 记账且不占项目额度，仍按原 key 防重；其他零价不推断为免费。'
+      + '只允许免费时须传 only_if_verified_free=true，省略估算字段；本次核价不通过就不提交。'
+      + '它与转高清一样是异步的，提交后不要干等——先做别的，之后用 subtasks 回读判断。' + WRITE_NOTE,
+    parameters: {
+      method: { type: 'string', required: true,
+        enum: ['list', 'get', 'create', 'create_batch', 'save', 'edit_preview', 'edit_batch_preview', 'edit_apply', 'generate', 'select_assets', 'prepare_video', 'submit_video',
+          'submit_video_batch', 'reconcile_video', 'erase_subtitle', 'delete_preview', 'delete_apply', 'audio_preview', 'audio_apply'],
+        description: 'list=按 script_id 分页读已有分镜；get=读分镜（含 model_config 与素材键）；create=按 body 字段说明新建；create_batch=整批预检后并行免费创建分镜；'
+          + 'save=仅将现卡存为不生成，不写新提示词；edit_preview/edit_batch_preview=原位修改单卡/多卡预览并提醒写入前检查；edit_apply=应用预览（免费）；generate=兼容入口，无预览仅准备、有预览按原 key 提交（计费）；'
+          + 'select_assets=写入选定资产（免费，强制 isGenerate=0）；'
+          + 'prepare_video=免费同步本会话模型后准备并落 preview；submit_video=按 preview 提交一次（计费、异步）；'
+          + 'submit_video_batch=整包预检后并行提交多个独立分镜（逐项计费、异步）；'
+          + 'reconcile_video=按project_dir和原idempotency_key只读恢复已有意图，缺证据保持unknown，绝不新建key或重发生成PUT；'
+          + 'delete_preview=检查删除目标；delete_apply=按检查结果删除卡（不可恢复）；'
+          + 'erase_subtitle=去字幕（按实时目录计价、异步）；audio_preview=预览原卡音频引用替换；audio_apply=应用并真实回读（免费，不新建、不生成）；'
+          + '只有 status=applied 且 verified_readback=true 才可报告音频绑定完成，accepted 不代表完成。' },
+      storyboard_id: ARGS.storyboard_id, content_duration_ms: ARGS.content_duration_ms,
+      page_num: ARGS.page_num, page_size: ARGS.page_size,
+      task_id: ARGS.task_id, script_id: ARGS.script_id,
+      model_id: ARGS.model_id, task_name: ARGS.task_name,
+      platform_id: { type: 'string', description: '去字幕可选：task_type=10 目录的精确 platformId。' },
+      erase_mode: { type: 'string', enum: ['automatic', 'region'], description: '新列出的去字幕模型须显式选自动或区域擦除；已知模型省略时沿用原路由。' },
+      only_if_verified_free: { type: 'boolean', description: '仅用于去字幕。为 true 时禁止估算，提交前必须核实本次实时目录精确匹配已知免费路线；无证明时不发送，即使项目仍有预算。' },
+      episode: ARGS.episode, package_number: ARGS.package_number,
+      video_width: ARGS.video_width, video_height: ARGS.video_height, subtitle_box: ARGS.subtitle_box,
+      storyboards: { type: 'array', description: 'create_batch 必填：仅已有视频卡不足或用户明确要求新增时使用；先写好并检查全部包的提示词与 body，再一次传入整批。每项独立 key、body 或 body_path；默认最多 1000 项，并发 4 项提交，无需等待逐项完成。字段见 body。',
+        items: { type: 'object', additionalProperties: false, properties: {
+          idempotency_key: { type: 'string', required: true, description: '本项固定重放键；不得重复。' },
+          body: ARGS.body, body_path: ARGS.body_path,
+        } } },
+      body: ARGS.body, body_path: ARGS.body_path,
+      idempotency_key: { ...ARGS.idempotency_key,
+        description: `generate 不带预览时可省略；提交须原样使用预览返回的 idempotencyKey（指纹），旧操作对账使用原 key。${WRITE_NOTE}` },
+      prompt: { type: 'string', description: 'audio_preview 必填：完整新提示词，保留原图片素材标记及其顺序；音频标签不能为空，同一 key 的重复标签须一致，首次出现顺序与 audio_references 一致。' },
+      audio_references: { type: 'array', description: 'audio_preview 必填：最终完整、有序的音频引用列表；每项须有非空 fileName 或 materialName；[] 明确移除全部声音引用，保留原图片。', items: {
+        type: 'object', additionalProperties: false, properties: {
+          materialType: { type: 'string', enum: ['audio'], required: true },
+          materialKey: { type: 'string', required: true }, materialUrl: { type: 'string', required: true },
+          fileName: { type: 'string', description: '音频保存与回读使用的名称；缺失或空白时从非空 materialName 补齐。' },
+          materialName: { type: 'string', description: '可选显示名；保留在模型配置中，音频关系表使用 fileName。' },
+          sortOrder: { type: 'integer', required: true, description: '从 1 开始的音频组内连续顺序。' },
+          audioDuration: { type: 'number', description: '实测秒数，大于0且不超过15；未知时省略，不按文件名猜测。' },
+          audio_asset_id: { type: 'integer', description: '已登记的真实音频资产 ID；工具复验同项目、类别4与URL，字段不伪造图片父资产 ID。' },
+          character_id: { type: 'string', description: '可选本地稳定角色 ID；提供后须与当前项目该角色声线的资产 ID、URL 精确一致，不发送给视频提供方。' },
+          voice_period_id: { type: 'string', description: '同角色的明确人生时期 ID，如 child/adult；角色有分期声线时必须提供，不能回退或混用。须同时提供 character_id。' },
+        },
+      } },
+      expected_fingerprint: { type: 'string', description: 'audio_apply 必填：已检查的 audio_preview fingerprint；idempotency_key 必须相同。' },
+      changes: { type: 'object', additionalProperties: false, description: 'edit_preview 必填：仅修改提供的字段，其余原样保留；duration 是所选模型实际请求的整数秒。', properties: {
+        prompt: { type: 'string', description: '新的完整包提示词；已有素材按所在镜头内联引用，不以顶部素材清单代替；素材标记或首次出现顺序改变后须重新选源。' },
+        duration: { type: 'integer', description: '正整数秒；SD2.0 为4–15秒，SD2.5 为4–30秒，其他目录模型按各自能力与镜头内容确定。' },
+        modelId: { type: 'string' }, platformId: { type: 'string' }, ratio: { type: 'string' }, resolution: { type: 'string' },
+        genType: { type: 'integer' }, genNum: { type: 'integer' }, name: { type: 'string' },
+        episode_id: { type: 'integer', description: '项目内的远端分集 ID；先读 episodes，不是集号。' },
+        sort_order: { type: 'integer' },
+      } },
+      edits: { type: 'array', description: 'edit_batch_preview 必填：全部改动检查后一次传入；每项 storyboard_id 与 changes，分镜 ID 不重复。',
+        items: { type: 'object', additionalProperties: false, properties: {
+          storyboard_id: { type: 'integer', required: true }, changes: { type: 'object', required: true, additionalProperties: true },
+        } } },
+      storyboard_ids: { type: 'array', items: { type: 'integer' }, description: 'delete_preview 必填：精确远端分镜 ID，不能重复；只能是用户授权清理的范围。' },
+      checked_storyboard_ids: { type: 'array', items: { type: 'integer' }, description: 'delete_apply 必填：逐张核对 preview 内容后的完整目标 ID 列表；idempotency_key 使用 fingerprint。' },
+      delete_reason: { type: 'string', description: 'delete_preview 必填：具体删除原因，如这些 ID 是已被正式包替代的测试卡。' },
+      authorization_basis: { type: 'string', description: 'delete_preview 必填：用户对本次精确范围的删除授权；不明确时 ask_user。' },
+      include_generated_media: { type: 'boolean', description: 'delete_preview 可选，默认 false；只有用户明确授权删除关联生成媒体时为 true，运行中的任务仍不能删除。' },
+      selections: ARGS.selections,
+      project_dir: { ...ARGS.project_dir,
+        description: 'audio_preview / audio_apply 必填；prepare_video / generate 准备阶段必填、submit_video 可选：项目目录须含 project_config.json，且 jubian_script_id 必须等于实时 scriptId。' },
+      preview_path: { ...ARGS.preview_path,
+        description: 'audio_apply 必填：audio_preview 返回的 preview_path；submit_video / generate 提交阶段使用 prepare_video 返回的路径。原样传入，不猜测或手写文件名；新 generate 不带此项时仅准备预览。' },
+      video_previews: ARGS.video_previews,
+      ...VIDEO_ESTIMATE_ARGS,
+    },
+    output: storyboardOutput(generationBindings),
+    execute: async (args, exec) => {
+      requireArguments('jubian_storyboard', args)
+      const historyReadOnly = client.isHistoryReadOnly()
+      if (!historyReadOnly && config.sessionVideoSelection && ['prepare_video', 'generate', 'submit_video', 'submit_video_batch'].includes(args.method)) {
+        if (!exec.agent) throw new Error('Video generation requires a conversation-owned model selection')
+        const service = ctx.get('jubianVideoSelection')
+        if (!service) throw new Error('Video model selection unavailable')
+        await service.reconcile(exec.agent, args)
+      }
+      const agent = exec.agent
+      const service = config.sessionVideoSelection ? ctx.get('jubianVideoSelection') : undefined
+      const assertVideoModel = agent && service ? (model: Record<string, unknown>) =>{  service.assertCurrent(agent, model) } : undefined
+      const selectionVideoModel = args.method === 'select_assets' && agent
+        ? service?.selectionFor(agent.session) ?? undefined
+        : undefined
+      return await guarded('jubian_storyboard', async (input) => {
+        let dispatchSignal = exec.signal
+        const creationWorkspaceDir = input.method === 'create' || input.method === 'create_batch'
+          ? agent && ctx.get('workingDirectory')?.get(agent.session)
+          : undefined
+        const dispatch = async (beforeVideoSend?: (key: string) => Promise<void>) => {
+          const result = await storyboardMethod(client, ledger, input, {
+            naming, videoBatch, storyboardBatch, deletionTaskScan, videoSources, signal: dispatchSignal, creationWorkspaceDir,
+            projectInventoryLimits: projectShare,
+            ...(beforeVideoSend === undefined ? {} : { beforeVideoSend }),
+            ...(promptRiskReview ? { promptRiskReview } : {}),
+            ...(assertVideoModel ? { assertVideoModel } : {}),
+            ...(selectionVideoModel ? { selectionVideoModel } : {}),
+          })
+          // Only this Host's successful watch enrollment may issue these identities.
+          const { generation_watch_id: _watchId, generation_watch_group_exchange_id: _groupId, ...safe } = result
+          return safe
+        }
+        if (historyReadOnly || !config.generationWatch || !agent) return await dispatch()
+        const method = input.method === 'generate' ? await resolveGenerateMethod(ledger, input) : input.method
+        if (method !== 'submit_video' && method !== 'submit_video_batch') return await dispatch()
+        const watch = generationWatch
+        const sessionController = ctx.get('sessionController')
+        if (!watch || !sessionController) throw new Error('Generation watch requires the Host Session controller and persistence')
+        const owner = await sessionController.resolveAgent(agent.session.id)
+        if ('error' in owner) throw new Error('Submit paid video from the ordinary owning Muse session so it can resume after restart.')
+        exec.signal.throwIfAborted()
+        const packs = method === 'submit_video_batch'
+          ? need(input.video_previews, 'video_previews').map(item => ({
+            previewPath: resolve(item.preview_path), key: requireKey(item.idempotency_key) }))
+          : [{ previewPath: await resolvePreviewPath(input), key: requireKey(input.idempotency_key) }]
+        if (packs.length === 0 || packs.length > videoBatch.maxItems) return await dispatch()
+        // A workspace another holder keeps is usually an automatic continuation that ends on
+        // its own, so wait for it within a bound instead of failing the first attempt. Every
+        // attempt releases what it took, so the next one starts from the same state.
+        const keyNames = packs.slice(0, 3).map(pack => pack.key.slice(0, 12)).join(', ')
+        const holder = `a paid video submission for key ${keyNames}${packs.length > 3 ? ` and ${String(packs.length - 3)} more` : ''}`
+        const acquire = async (): Promise<{
+          captured: NonNullable<Awaited<ReturnType<GenerationSessionBindings['capture']>>>
+          enrollment: Awaited<ReturnType<GenerationWatchRuntime['enroll']>>
+        }> => {
+          const captured = await generationSessionBindings.capture(agent, exec.signal, holder)
+          if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
+          try {
+            dispatchSignal = AbortSignal.any([exec.signal, captured.lease.signal])
+            captured.lease.assertCurrent()
+            await assertNewNativeDispatchAllowed(ledger, packs)
+            captured.lease.assertCurrent()
+            const enrollment = await watch.enroll(agent.session.id, packs, undefined, captured.binding)
+            return { captured, enrollment }
+          } catch (error) {
+            captured.lease.release()
+            throw error
+          }
+        }
+        let captured: Awaited<ReturnType<GenerationSessionBindings['capture']>>
+        let enrollment: Awaited<ReturnType<GenerationWatchRuntime['enroll']>>
+        let leaseWaitedMs = 0
+        try {
+          const admitted = await withLeaseWait(acquire, leaseWait, exec.signal,
+            error => error instanceof GenerationWorkspaceBusy)
+          captured = admitted.value.captured
+          enrollment = admitted.value.enrollment
+          leaseWaitedMs = admitted.waitedMs
+        } catch (error) {
+          if (!(error instanceof GenerationWatchOwnershipConflict) && !(error instanceof GenerationWorkspaceBusy)) throw error
+          const original = method === 'submit_video' ? packs[0] : undefined
+          let reconcileFailure: unknown
+          if (original !== undefined) {
+            try {
+              const evidence = await reconcileRecordedVideo(client, ledger,
+                { preview_path: original.previewPath, idempotency_key: original.key }, exec.signal)
+              if (evidence !== undefined) return { ...evidence, put_sent: false }
+            } catch (failure) {
+              reconcileFailure = failure
+            }
+          }
+          if (error instanceof GenerationWatchOwnershipConflict) {
+            return ownershipConflictReceipt(error, packs.map(pack => pack.key))
+          }
+          // Keep the occupancy that stopped the dispatch as the reported failure and add why the
+          // read-only reconcile could not answer, so a reconcile fault never hides the original cause.
+          // Only the failure category is quoted: provider text and file paths stay out of it.
+          const reconcileNote = reconcileFailure === undefined ? ''
+            : `。只读对账本身也失败了（${reconcileFailure instanceof JubianError ? reconcileFailure.code
+              : reconcileFailure instanceof Error ? reconcileFailure.name : typeof reconcileFailure}），`
+              + '这不代表原任务已提交或未提交，请先用 jubian_storyboard reconcile_video 核对'
+          throw new Error(error.message + `。本次未发出生成 PUT，也没有产生费用（已等待 ${String(Math.round(leaseWait.leaseWaitMs / 1000))} 秒，占用方仍未释放）。`
+            + '已有意图请用 jubian_storyboard reconcile_video，传项目目录与每项原始 key 只读核对；'
+            + '新任务请等上面列出的占用方结束后，用同一个 key 重新提交。' + reconcileNote, { cause: error })
+        }
+        try {
+          captured.lease.assertCurrent()
+          const submit = (beforeSend: (key: string) => Promise<void>) => dispatch(async (key) => {
+            captured.lease.assertCurrent()
+            await beforeSend(key)
+            captured.lease.assertCurrent()
+          })
+          const report = enrollment.initial ? await watch.executeDispatch(enrollment.id, submit) : await dispatch(() =>
+            Promise.reject(new Error('The original video dispatch is already owned; reconcile its original key instead of submitting again')))
+          captured.lease.assertCurrent()
+          const result = { ...report, generation_watch_id: enrollment.id,
+            ...(leaseWaitedMs > 0 ? { lease_wait_ms: leaseWaitedMs } : {}) }
+          if (enrollment.initial) {
+            generationBindings.set(args, { binding: captured.binding,
+              submission: method === 'submit_video_batch'
+                ? { method: input.method, video_previews: (input.video_previews as NonNullable<MethodArgs['video_previews']>).map(item => ({
+                  preview_path: item.preview_path, idempotency_key: item.idempotency_key })) }
+                : input.preview_path === undefined ? undefined
+                  : { method: input.method, preview_path: input.preview_path, idempotency_key: input.idempotency_key as string } })
+            return result
+          } else {
+            return result
+          }
+        } finally { captured.lease.release() }
+      })(args)
+    },
+  }))
+
+  registerJubianTool(defineTool({
+    name: 'jubian_video',
+    description: '剧变（Jubian）视频任务查询与图片生成。task/tasks/subtasks/sources/episode_downloads 只读'
+      + '。提取或复用已有视频时，先 sources(script_id,storyboard_id) 查询原卡已生成来源；返回原任务、成片、运行状态与查询完整性，不要求与当前模型配置一致。'
+      + '任务分页只说明本页状态，complete=false 或 unknown 不能推断没有成片；缺声线不等于授权重新生成。'
+      + 'tasks 默认不按任务类型筛选；显式 task_type 只查该类型，total_verified/complete 仅对应返回的 scope，'
+      + '筛选结果为空不能推断项目没有任务。project_complete 仅表示本次读全未按类型筛选的提供方列表。'
+      + '（subtasks 用 POST 承载查询体，仍然只读）。subtasks 返回分页对象：用 result.subtasks.rows 读取数组，'
+      + 'result.subtasks.total 读取总数；不要直接对 result.subtasks 取 length 或按数组遍历。'
+      + '费用报告分列提交估算、账本占账与任务行 real_cost；本地 settled/reserved 按报价或估算占账，不是供应商账单。'
+      + 'ASR 等未返回费用时保持未知，不填零，也不把已知任务行合计称为整集官方总实扣。'
+      + '逐项核对 parent_task_id 等于查询 task_id、status 为 succeeded/completed 且 video_url 非空后，'
+      + '把该 video_url 交 jubian_media download。运行中继续读原任务，失败则停止空轮询并报告；不能只凭 URL 判成功。'
+      + '**image_generate 会真实计费且不可撤销**：生成或重生成一张主体资产图；'
+      + '使用人物库参考图时只传 upload_character_reference 返回的 managed_reference_id 及同一组授权身份；'
+      + 'Host 会重读当前项目、角色、Catalog 原图、SHA、授权版本和一次性范围，再私下注入参考 URL。'
+      + '本人上传图的逐项目自授权只允许一次项目私有参考生图；结果仍须人工验收，不得自动 confirm_casting、正式绑定、发布或跨项目复用。'
+      + '仅当用户明确要求替换现有资产时给 parent_asset_id 做重生成（PUT）；否则新建候选资产（POST）。'
+      + '它只在同一个 idempotency_key 下发送一次；新建后核实新父资产的生成图，才返回 material_id 与 image_url。'
+      + '重生成旧资产时不以其旧 Active 状态或旧材质认领新图，回显 requested_parent_asset_id 并保持未核实，须只读核对该资产最新任务与新材质。候选图须先审图再确认出演。'
+      + '返回里的 asset_status 说明回读结论：active 或 generated 才是拿到图（此时才可落盘/审核）；'
+      + 'generation_status 明确区分未提交、已提交待完成、成功、失败及待对账；返回原 idempotency_key 与父资产 ID。'
+      + 'timeout 表示受理后尚未核实可用图片，不要换 key 重投，稍后用精确资产的 jubian_asset generated_image 续读；'
+      + 'failed 表示提供方判失败，先核对实际费用与原因，不自动换 key；unverified 表示本次新图尚未证实，不能用同名资产或旧材质代替。'
+      + '**image_generate_batch 会真实计费且不可撤销**：短剧门禁在整批开始前核对项目资产对账证据。'
+      + '工具先检查同一项目的全部图片提示词与资产身份，再一次读取实时目录核对全部所选通道。'
+      + '顶层 image_model_id/image_platform_id/image_spec_id/image_resolution/image_aspect_ratio 是批次默认，每项可覆盖；'
+      + '单项切换到不同模型时重新匹配通道和规格，切换到不同通道时重新匹配规格；重复相同选择保留规格，画幅与分辨率仍沿用批次默认。'
+      + '随后按配置的并发上限逐项提交计费请求，'
+      + '全部提交返回后再并发回读图像；慢轮询不会占用提交槽。每项独立 idempotency_key、预算占用与账本记录；'
+      + '返回顺序与 items 一致；每项 status=returned 只表示调用返回，是否拿到图仍看 asset_status=active/generated；generated 仍须审图后确认出演。'
+      + '逐项给出 outcome、回读状态和错误。任何一项超时或结果未知都先按原 key 对账，不能换 key 重投。'
+      + '返回的 quote 是提交前快照：逐项目录单价与单位、计划数量、可预留金额（目录没有按张价格时为 unknown，不是 0）、'
+      + '批次合计，以及项目额度上限与剩余；报价计算不发送付费请求。'
+      + '目录行没有按张价格时，image_generate 与 image_generate_batch 可用 estimated_cost_cny + estimate_basis 作为预留，回执标明这是估价及依据；有按张价格时忽略估价。'
+      + '账户目录里 gpt-image-2 可能有多行（不同平台、不同单价）；'
+      + '插件不替你挑平台：没有锁定行而目录多于一行时，请求体构造阶段就会报错并列出全部候选行'
+      + '（platformId、standardId、单价）。省略本次模型时沿用设置或部署配置；本次模型、通道和规格可显式提供。'
+      + '按项目已有选择、用户任务和授权预算选择精确模型与通道；使用 image_model_id/image_platform_id 显式提交。只有无法确定用户偏好时再询问。'
+      + '**upscale 会真实计费**：从 task_type=20 实时目录选择高清模型与输出规格，未指定模型时默认 MediaKit，SeedVR2 等其他模型用 model_id 显式指定；具体价格以当前目录为准。'
+      + '仿真人剧默认使用原片，不自动转高清。'
+      + 'SD2.5 默认使用原片，不自动提交或等待高清；任何模型都不能仅因 needs_upscale=true 自动付费。'
+      + '仅在用户明确要求或授权具体高清处理时调用 upscale（包括 SD2.5）。'
+      + '普通导出尺寸与真实源分辨率须分别如实报告；本地缩放不等于恢复源画质。'
+      + '1080p 是高清目标档位，不承诺精确 1080×1920；实际宽高以输出文件探测为准，不能仅凭档位宣称精确像素或画质改善。'
+      + '它是异步的，实测要十几分钟，提交后立刻返回、绝不等待——先做别的，'
+      + '之后用 subtasks 回读 hd_count / last_task_type / resolution 判断是否转好。'
+      + '**retry 是服务端状态变更**：只在父子任务全部终止失败、没有结果 URL、也没有真实费用时才会发出；'
+      + '重试响应异常时不要盲目重提，先回读父任务与生成子素材。'
+      + WRITE_NOTE,
+    parameters: {
+      method: { type: 'string', required: true,
+        enum: ['task', 'tasks', 'subtasks', 'sources', 'episode_downloads', 'unresolved', 'image_generate', 'image_generate_batch', 'upscale', 'retry'],
+        description: 'task=单个任务（含 cost 观测）；tasks=默认全部类型的项目任务分页（带查询范围、完整性与下一页）；'
+          + '带 parent_result_id 可跨页找该原片已有的转高清或去字幕任务；'
+          + 'sources=按 script_id 与 storyboard_id 只读查询已有成片来源，供下载、提取和复用；不生成；'
+          + 'episode_downloads=按 script_id、episode_id 与本地 download_dir 只读逐集对账：每张卡的已核实来源对照 jubian_media download 下视频时默认留下的回执，给出已下载、缺下载、本地已变、无来源与待核，并列出未归属回执和名字对不上的文件；不按文件名计数；'
+          + 'subtasks=分页对象 subtasks，按 subtasks.rows 展开合并任务，使用子结果 storyboard_id 归卡；无该字段时按原卡查 sources 核实归属；'
+          + 'unresolved=只读本地账本，列出没有确定结果的写入（进程重启后先做这一步，按返回的 next 逐笔对账，不要换 key 重发）；'
+          + 'image_generate=生成一张图片（计费）；image_generate_batch=校验后有界并发生成多张图片（逐项计费）；'
+          + 'upscale=转高清（计费、异步）；retry=重试终止失败且未计费的任务。' },
+      task_id: ARGS.task_id, script_id: ARGS.script_id, storyboard_id: ARGS.storyboard_id,
+      episode_id: { type: 'integer', description: 'episode_downloads 必填：项目内的远端分集 ID；先读 jubian_catalog episodes，不是集号。' },
+      download_dir: { type: 'string', description: 'episode_downloads 必填：本集下载所在的本地绝对路径，读取其中（含子文件夹）的下载回执。' },
+      task_type: { type: 'integer', description: '仅 tasks 可选：按提供方正整数任务类型筛选，如 1=生成、10=去字幕、20=转高清；省略查询全部类型。' },
+      parent_result_id: { type: 'integer', description: '仅 tasks 可选：原视频结果 ID。配合 task_type=20（转高清）或 10（去字幕），从第 1 页只读查找。' },
+      page_num: ARGS.page_num, page_size: ARGS.page_size,
+      delivery_resolution: ARGS.delivery_resolution,
+      asset_name: ARGS.asset_name, asset_type: ARGS.asset_type, prompt: ARGS.prompt,
+      items: ARGS.items,
+      image_style: ARGS.image_style,
+      image_spec_id: ARGS.image_spec_id, image_model_id: ARGS.image_model_id, image_resolution: ARGS.image_resolution,
+      image_platform_id: ARGS.image_platform_id,
+      image_aspect_ratio: ARGS.image_aspect_ratio,
+      references: ARGS.references, character_reference: ARGS.character_reference,
+      parent_asset_id: ARGS.parent_asset_id,
+      episode: ARGS.episode, asset_category: ARGS.asset_category, package_number: ARGS.package_number,
+      task_name: ARGS.task_name,
+      model_id: ARGS.model_id,
+      platform_id: { type: 'string', description: 'upscale 可选：task_type=20 实时目录中的精确 platformId。' },
+      resolution: { type: 'string', description: 'upscale 可选：所选高清模型目录中的输出分辨率，默认1080p。' },
+      ...VIDEO_ESTIMATE_ARGS,
+      idempotency_key: ARGS.idempotency_key,
+    },
+    output: historicalVideoSourceVerification ? { ...VIDEO_OUTPUT, preserveBodyMeta: true,
+      presentationMeta: (args) => {
+        const rows = historicalVideoSources.get(args)
+        return rows === undefined ? undefined : { historical_video_sources: rows.map(row => ({ ...row })) }
+      } } : VIDEO_OUTPUT,
+    execute: async (args, exec) => await guarded('jubian_video', async (received) => {
+      const input = videoOperationArguments(received)
+      if (historicalVideoSourceVerification && input.method === 'sources') historicalVideoSources.delete(args)
+      const characterReferenceGeneration = input.character_reference === undefined
+        ? undefined
+        : await (async () => {
+          if (!exec.agent) throw new Error('Managed character-reference generation requires the current Agent Session.')
+          const bridge = await characterReferenceBridge(exec.agent)
+          return await bridge.prepareGeneration(exec.agent.session,
+            characterReferenceGenerationRequest(input), exec.signal)
+        })()
+      // A user message ends only the image readback wait; the accepted paid request keeps generating.
+      using release = releaseOnUserMessage(ctx, exec.agent)
+      return await videoMethod(client, ledger, input, { image: image(), imageBatch, imageReferenceScan, videoSources, episodeDownloads,
+        signal: exec.signal, release: release.signal, naming,
+        ...(historicalVideoSourceVerification && input.method === 'sources'
+          ? { recordHistoricalVideoSources: (rows) => { historicalVideoSources.set(args, rows) } } : {}),
+        ...(characterReferenceGeneration === undefined ? {} : { characterReferenceGeneration }) })
+    })(args),
+  }))
+
+  registerJubianTool(defineTool({
+    name: 'jubian_watch',
+    description: '只读后台观察已受理的剧变操作，立即返回 job_id；task_id 必须是本次生成/转高清/去字幕操作的任务 ID，'
+      + '不是源视频任务 ID。只读同一任务及其完整子结果，严格核对身份、阶段和成功状态；旧 URL 或 hdCount 不代表本次完成。'
+      + '完成后由 jobs 通知，用 job_output 取结果；job_kill 只停观察，不取消提供方操作。进程重启不恢复，超时失败不重投收费请求。'
+      + '提供方完成不等于视觉审核通过：结果仍需抽帧、音频和交付分辨率检查。',
+    parameters: {
+      task_id: { type: 'integer', required: true,
+        description: '已受理的本次操作任务 ID（正安全整数），不是源任务 ID。' },
+      stage: { type: 'string', required: true, enum: ['generate', 'upscale', 'erase_subtitle'],
+        description: '本次操作的阶段，必须与任务类型及全部输出一致。' },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: false, properties: {
+        job_id: { type: 'string', required: true }, task_id: { type: 'integer', required: true },
+        stage: { type: 'string', enum: ['generate', 'upscale', 'erase_subtitle'], required: true },
+        status: { type: 'string', enum: ['running'], required: true },
+      } },
+      render: OUTPUT.render,
+    },
+    // The tool contract types `execute` as returning a promise; this body itself
+    // only starts a job and returns its id.
+    execute: (args, exec) => {
+      const input = watchArgs(args)
+      const jobs = ctx.get('jobs')
+      if (!jobs) throw new Error('jubian_watch requires a jobs provider and job controller; other Jubian tools remain available')
+      if (!exec.agent) throw new Error('jubian_watch requires an owning Agent for completion delivery')
+      const job_id = jobs.start({ kind: 'jubian', owner: exec.agent.id,
+        label: `Jubian ${input.stage} operation ${input.task_id}`,
+        run: () => watchJob(client, input, watchConfig) })
+      return Promise.resolve({ job_id, ...input, status: 'running' as const })
+    },
+  }))
+
+  registerJubianTool(defineTool({
+    name: 'jubian_media',
+    description: '把剧变（Jubian）CDN 上的媒体下载到本地文件，返回本地路径、字节数与 sha256。'
+      + '不产生费用、不需要凭证（该 CDN 是公开的）。'
+      + '下载后请用你自己的看图工具（如 read_image）或抽帧工具读取该路径——'
+      + '本工具不会把图片或视频内容放进返回值。',
+    parameters: {
+      method: { type: 'string', required: true, enum: ['download'],
+        description: 'download=从 media_url 下载到本地，按实际格式修正扩展名；读取返回的 path。' },
+      media_url: { ...ARGS.media_url, required: true },
+      media_kind: { ...ARGS.media_kind, required: true },
+      output_path: { ...ARGS.output_path, required: true },
+      resume: { type: 'boolean', description: '视频默认 true，其他媒体默认 false。为 true 时写入工具签发的本地下载回执（正式选源只认这份回执），同一 URL 的回执与字节通过核对后复用；旧文件缺证或已变化时另存候选，不覆盖。只在明确要覆盖时传 false。' },
+    },
+    output: historicalVideoSourceVerification ? { ...MEDIA_OUTPUT, preserveBodyMeta: true,
+      presentationMeta: (args, value) => args.resume !== false && args.media_kind === 'video' && value.reused === false
+        ? { path: value.path ?? null, bytes: value.bytes ?? null, source_sha256: value.source_sha256 ?? null,
+          sha256: value.sha256 ?? null, download_receipt_path: value.download_receipt_path ?? null,
+          kind: value.kind ?? null, media_type: value.media_type ?? null, reused: value.reused }
+        : undefined } : MEDIA_OUTPUT,
+    execute: (args, exec) => guarded('jubian_media', input => mediaMethod(input, exec.signal))(args),
+  }))
+}

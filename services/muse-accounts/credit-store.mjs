@@ -1,0 +1,289 @@
+/**
+ * Money ledger of the gateway: one private SQLite file (`credit.sqlite`) with wallets, transfers between wallets and one
+ * charge per paid call. Every operation is synchronous (`node:sqlite`), so a caller can check, hold and record in one step
+ * with no other request in between.
+ *
+ * Amounts are whole micro-yuan (1 元 = 1,000,000). A wallet's available money is `received − given − spent − held`;
+ * the `company` wallet has no limit. Wallet ids: `company`, `d:<department>`, `g:<group lead>`, `p:<account>`.
+ * A charge is keyed by its request (`chat:<server request id>`, `gen:<job id>`, `asr:<receipt id>`, `search:<id>`):
+ * holding, settling and releasing the same key again never moves money twice. Transfers are keyed by their request key
+ * and never change once written.
+ */
+import {DatabaseSync} from 'node:sqlite';
+import {mkdir,lstat,open} from 'node:fs/promises';
+import {dirname,isAbsolute} from 'node:path';
+
+const SCHEMA_VERSION=1;
+/** Micro-yuan in one 元. */
+export const MICROS_PER_YUAN=1_000_000;
+/** Charge kinds. */
+export const CHARGE_KINDS=Object.freeze(['chat','image','video','upscale','erase','asr','search']);
+/** Charge states: `held` before the call ends, `estimated` priced from list prices or a quote, `exact` matched with the supplier's own charge, `released` nothing charged. */
+export const CHARGE_STATES=Object.freeze(['held','estimated','exact','released']);
+const WALLET=/^(?:company|[dgp]:[A-Za-z0-9_.:-]{1,96})$/;
+const KEY=/^[a-z]{2,8}:[A-Za-z0-9_.:-]{1,160}$/;
+const LABEL=/^[^\x00-\x1f\x7f]{1,200}$/;
+const MAX_MICROS=1_000_000*MICROS_PER_YUAN;
+const LABELS=['model_requested','model_answered','provider','price_version','basis','bot_id','bot_name','session_key','batch_id','project','group_id','dept_id','upstream_request_id'];
+
+/** Ledger failure with a fixed public code. */
+export class CreditError extends Error{
+ /** @param {string} code Public error code. @param {number} [status] HTTP status. */
+ constructor(code,status=400){super(code);this.code=code;this.status=status;}
+}
+
+const micros=(value,name)=>{if(!Number.isSafeInteger(value)||value<0||value>MAX_MICROS)throw new CreditError('invalid_'+name);return value;};
+const label=value=>typeof value==='string'&&LABEL.test(value)?value:null;
+const kindOf=id=>id==='company'?'company':{d:'dept',g:'group',p:'person'}[id[0]];
+
+/**
+ * Open the ledger, creating its private directory (0700) and file (0600) when missing.
+ * @param {string} file Absolute database path, for example `<accounts dir>/credit/credit.sqlite`.
+ * @param {object} [options] `{now}` clock in ms.
+ * @returns {Promise<ReturnType<typeof createCreditStore>>} Ledger operations.
+ * @throws {Error} A relative path, a linked directory or file, or a schema newer than this gateway.
+ */
+export async function openCreditStore(file,{now=Date.now}={}){
+ if(!isAbsolute(file))throw Error('Credit ledger path must be absolute');
+ await mkdir(dirname(file),{recursive:true,mode:0o700});
+ const dir=await lstat(dirname(file));if(!dir.isDirectory()||dir.isSymbolicLink())throw Error('Credit ledger directory must be a real directory');
+ const handle=await open(file,'a',0o600);await handle.close();
+ const info=await lstat(file);if(!info.isFile()||info.isSymbolicLink()||info.nlink!==1)throw Error('Credit ledger file must be a private regular file');
+ return createCreditStore(new DatabaseSync(file),{now});
+}
+
+/**
+ * Ledger operations over an open database (tests pass `new DatabaseSync(':memory:')`).
+ * @param {DatabaseSync} db Database.
+ * @param {object} [options] `{now}` clock in ms.
+ * @returns {object} Wallet, charge, transfer and notice operations plus `close`.
+ */
+export function createCreditStore(db,{now=Date.now}={}){
+ const version=db.prepare('PRAGMA user_version').get().user_version;
+ if(version>SCHEMA_VERSION)throw Error('Credit ledger schema is newer than this gateway');
+ if(version===0){
+  db.exec(`BEGIN IMMEDIATE;
+   CREATE TABLE wallets(id TEXT PRIMARY KEY,kind TEXT NOT NULL,received INTEGER NOT NULL DEFAULT 0,given INTEGER NOT NULL DEFAULT 0,spent INTEGER NOT NULL DEFAULT 0,held INTEGER NOT NULL DEFAULT 0,updated_at INTEGER NOT NULL);
+   CREATE TABLE transfers(seq INTEGER PRIMARY KEY AUTOINCREMENT,request_key TEXT NOT NULL,leg INTEGER NOT NULL,from_id TEXT NOT NULL,to_id TEXT NOT NULL,micros INTEGER NOT NULL CHECK(micros>0),
+    actor TEXT NOT NULL,via TEXT NOT NULL,reason TEXT,created_at INTEGER NOT NULL,UNIQUE(request_key,leg));
+   CREATE INDEX transfers_to ON transfers(to_id,seq);CREATE INDEX transfers_from ON transfers(from_id,seq);
+   CREATE TABLE charges(key TEXT PRIMARY KEY,account TEXT NOT NULL,kind TEXT NOT NULL,state TEXT NOT NULL,held INTEGER NOT NULL DEFAULT 0,micros INTEGER,units_json TEXT NOT NULL DEFAULT '{}',
+    ${LABELS.map(name=>name+' TEXT').join(',')},created_at INTEGER NOT NULL,settled_at INTEGER,updated_at INTEGER NOT NULL);
+   CREATE INDEX charges_account_time ON charges(account,created_at);CREATE INDEX charges_updated ON charges(updated_at);CREATE INDEX charges_state ON charges(state);
+   CREATE TABLE notices(id INTEGER PRIMARY KEY,account TEXT NOT NULL,step INTEGER NOT NULL,received INTEGER NOT NULL,at INTEGER NOT NULL,state TEXT NOT NULL,UNIQUE(account,step,received));
+   CREATE TABLE daily(account TEXT NOT NULL,day TEXT NOT NULL,kind TEXT NOT NULL,micros INTEGER NOT NULL DEFAULT 0,calls INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(account,day,kind));
+   PRAGMA user_version=${SCHEMA_VERSION};COMMIT;`);
+ }
+ db.exec('PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;');
+ const getWallet=db.prepare('SELECT * FROM wallets WHERE id=?');
+ const getCharge=db.prepare('SELECT * FROM charges WHERE key=?');
+ const ensure=id=>{if(!WALLET.test(id))throw new CreditError('invalid_wallet');db.prepare('INSERT OR IGNORE INTO wallets(id,kind,updated_at) VALUES(?,?,?)').run(id,kindOf(id),now());};
+ // Running per-person totals by Beijing day and kind, so balance views never scan charges.
+ const dayOf=ms=>new Date(Number(ms)+28800000).toISOString().slice(0,10);
+ const tally=(account,createdAt,kind,delta,calls)=>{if(delta===0&&calls===0)return;db.prepare('INSERT INTO daily(account,day,kind,micros,calls) VALUES(?,?,?,?,?) ON CONFLICT(account,day,kind) DO UPDATE SET micros=micros+excluded.micros,calls=calls+excluded.calls').run(account,dayOf(createdAt),kind,delta,calls);};
+ const move=(id,column,delta)=>db.prepare(`UPDATE wallets SET ${column}=${column}+?,updated_at=? WHERE id=?`).run(delta,now(),id);
+ const view=row=>row?{id:row.id,kind:row.kind,received:Number(row.received),given:Number(row.given),spent:Number(row.spent),held:Number(row.held),
+  available:row.id==='company'?null:Number(row.received)-Number(row.given)-Number(row.spent)-Number(row.held)}:null;
+ const chargeView=row=>row?{...Object.fromEntries(LABELS.map(name=>[name,row[name]??null])),key:row.key,account:row.account,kind:row.kind,state:row.state,held:Number(row.held),
+  micros:row.micros===null?null:Number(row.micros),units:JSON.parse(row.units_json),createdAt:Number(row.created_at),settledAt:row.settled_at===null?null:Number(row.settled_at)}:null;
+ function atomic(work){db.exec('BEGIN IMMEDIATE');try{const result=work();db.exec('COMMIT');return result;}catch(error){db.exec('ROLLBACK');throw error;}}
+ const cleanLabels=labels=>Object.fromEntries(LABELS.map(name=>[name,label(labels?.[name])]));
+ const checkKey=key=>{if(typeof key!=='string'||!KEY.test(key))throw new CreditError('invalid_key');return key;};
+ const checkAccount=account=>{if(typeof account!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(account))throw new CreditError('invalid_account');return account;};
+
+ return {
+  /** One wallet with its available money (`null` for the company), or null when it never held money.
+   * @param {string} id Wallet id.
+   * @returns {object|null} `{id, kind, received, given, spent, held, available}`.
+   */
+  wallet(id){return view(getWallet.get(id));},
+  /** Wallets by id prefix (`p:`, `g:`, `d:`), newest change first.
+   * @param {string} prefix Prefix.
+   * @returns {object[]} Wallets.
+   */
+  wallets(prefix){return db.prepare('SELECT * FROM wallets WHERE id>=? AND id<? ORDER BY id').all(prefix,prefix+'￿').map(view);},
+  /**
+   * Hold money for one paid call before it starts. Refuses only when `enforce` is set: `unallocated` when the person
+   * never received money, `used_up` when nothing is left (any call), `not_enough` when `need` is `full` and the hold is
+   * more than what is left. A key already held or settled answers `{ok:true, repeated:true}` and moves nothing.
+   * @param {object} input `{key, account, kind, micros, need:'positive'|'full', enforce, units?, labels?}`.
+   * @returns {{ok:boolean,repeated?:boolean,refusal?:'unallocated'|'used_up'|'not_enough',available:number,received:number}} Outcome and the person's money after it.
+   */
+  hold({key,account,kind,micros:amount,need='positive',enforce=false,units={},labels={}}){
+   checkKey(key);checkAccount(account);micros(amount,'amount');if(!CHARGE_KINDS.includes(kind))throw new CreditError('invalid_kind');
+   return atomic(()=>{
+    const id='p:'+account;ensure(id);
+    const current=view(getWallet.get(id));
+    if(getCharge.get(key))return {ok:true,repeated:true,available:current.available,received:current.received};
+    if(enforce){
+     const refusal=current.received===0?'unallocated':current.available<=0?'used_up':need==='full'&&amount>current.available?'not_enough':undefined;
+     if(refusal)return {ok:false,refusal,available:current.available,received:current.received};
+    }
+    const time=now(),values=cleanLabels(labels);
+    db.prepare(`INSERT INTO charges(key,account,kind,state,held,micros,units_json,${LABELS.join(',')},created_at,updated_at) VALUES(?,?,?,'held',?,NULL,?,${LABELS.map(()=>'?').join(',')},?,?)`)
+     .run(key,account,kind,amount,JSON.stringify(units),...LABELS.map(name=>values[name]),time,time);
+    move(id,'held',amount);
+    return {ok:true,available:current.available-amount,received:current.received};
+   });
+  },
+  /** Change the amount held for a call that is still running (another model of the chain answers it). A settled or unknown key is left alone.
+   * @param {string} key Charge key.
+   * @param {number} amount New hold in micro-yuan.
+   * @param {object} [labels] Labels to update (for example `model_answered`).
+   * @returns {boolean} True when the hold changed.
+   */
+  rehold(key,amount,labels={}){
+   checkKey(key);micros(amount,'amount');
+   return atomic(()=>{
+    const row=getCharge.get(key);if(!row||row.state!=='held')return false;
+    const values=cleanLabels(labels),set=LABELS.filter(name=>values[name]!==null);
+    db.prepare(`UPDATE charges SET held=?,${set.map(name=>name+'=?,').join('')}updated_at=? WHERE key=?`).run(amount,...set.map(name=>values[name]),now(),key);
+    move('p:'+row.account,'held',amount-Number(row.held));return true;
+   });
+  },
+  /**
+   * Charge a call: the hold (if any) is replaced by the amount. Settling a settled key again changes only `exact`
+   * corrections of an `estimated` charge (the difference moves); the same amount again moves nothing. A key that was
+   * never held is recorded directly for `account`.
+   * @param {object} input `{key, micros, state:'estimated'|'exact', account?, kind?, units?, labels?}`.
+   * @returns {{moved:number,micros:number,account:string}|null} Money moved by this call, or null for an unknown key without `account`.
+   */
+  settle({key,micros:amount,state='estimated',account,kind,units,labels={}}){
+   checkKey(key);micros(amount,'amount');if(state!=='estimated'&&state!=='exact')throw new CreditError('invalid_state');
+   return atomic(()=>{
+    let row=getCharge.get(key);const time=now(),values=cleanLabels(labels),set=LABELS.filter(name=>values[name]!==null);
+    if(!row){
+     if(account===undefined)return null;checkAccount(account);if(!CHARGE_KINDS.includes(kind))throw new CreditError('invalid_kind');
+     ensure('p:'+account);
+     db.prepare(`INSERT INTO charges(key,account,kind,state,held,micros,units_json,${LABELS.join(',')},created_at,settled_at,updated_at) VALUES(?,?,?,?,0,?,?,${LABELS.map(()=>'?').join(',')},?,?,?)`)
+      .run(key,account,kind,state,amount,JSON.stringify(units??{}),...LABELS.map(name=>values[name]),time,time,time);
+     move('p:'+account,'spent',amount);tally(account,time,kind,amount,1);return {moved:amount,micros:amount,account};
+    }
+    const wallet='p:'+row.account,before=row.micros===null?0:Number(row.micros);
+    if(row.state==='exact'||row.state==='released'||(row.state==='estimated'&&state==='estimated'))return {moved:0,micros:before,account:row.account};
+    db.prepare(`UPDATE charges SET state=?,held=0,micros=?,${units?'units_json=?,':''}${set.map(name=>name+'=?,').join('')}settled_at=COALESCE(settled_at,?),updated_at=? WHERE key=?`)
+     .run(state,amount,...units?[JSON.stringify(units)]:[],...set.map(name=>values[name]),time,time,key);
+    if(row.state==='held')move(wallet,'held',-Number(row.held));
+    move(wallet,'spent',amount-before);tally(row.account,row.created_at,row.kind,amount-before,row.state==='held'?1:0);
+    return {moved:amount-before,micros:amount,account:row.account};
+   });
+  },
+  /** Release a held call that charged nothing (failed before the supplier charged, or stopped). Only a held key changes.
+   * @param {string} key Charge key.
+   * @returns {boolean} True when money was released.
+   */
+  release(key){
+   checkKey(key);
+   return atomic(()=>{
+    const row=getCharge.get(key);if(!row||row.state!=='held')return false;
+    db.prepare("UPDATE charges SET state='released',held=0,micros=0,settled_at=?,updated_at=? WHERE key=?").run(now(),now(),key);
+    move('p:'+row.account,'held',-Number(row.held));return true;
+   });
+  },
+  /** One charge. @param {string} key Charge key. @returns {object|null} Charge. */
+  charge(key){return chargeView(getCharge.get(key));},
+  /**
+   * Charges of one person, newest first.
+   * @param {object} input `{account, from, to, limit?, before?}` (ms range; `before` is the `createdAt` cursor).
+   * @returns {object[]} Charges.
+   */
+  charges({account,from=0,to=Number.MAX_SAFE_INTEGER,limit=50,before=Number.MAX_SAFE_INTEGER}){
+   checkAccount(account);
+   return db.prepare('SELECT * FROM charges WHERE account=? AND created_at>=? AND created_at<? AND created_at<? ORDER BY created_at DESC,key DESC LIMIT ?')
+    .all(account,from,to,before,Math.min(Math.max(limit,1),200)).map(chargeView);
+  },
+  /**
+   * Totals of settled and held money in a range, grouped by one column.
+   * @param {object} input `{accounts?:string[], by:'account'|'kind'|'model'|'bot'|'day'|'group_id'|'dept_id', from, to}` (accounts null for everyone).
+   * @returns {Array<{key:string|null,calls:number,micros:number,held:number,estimated:number}>} Rows, largest first.
+   */
+  totals({accounts=null,by,from=0,to=Number.MAX_SAFE_INTEGER}){
+   const column={account:'account',kind:'kind',model:'COALESCE(model_answered,model_requested)',bot:'COALESCE(bot_name,bot_id)',day:"strftime('%Y-%m-%d',(created_at+28800000)/1000,'unixepoch')",group_id:'group_id',dept_id:'dept_id'}[by];
+   if(!column)throw new CreditError('invalid_group_by');
+   if(accounts&&(!Array.isArray(accounts)||accounts.length>5000))throw new CreditError('invalid_accounts');
+   const one=accounts?.length===1,filter=one?' AND account=?':accounts?` AND account IN (SELECT value FROM json_each(?))`:'';
+   return db.prepare(`SELECT ${column} AS key,count(*) calls,COALESCE(sum(micros),0) micros,sum(held) held,sum(CASE WHEN state='estimated' THEN 1 ELSE 0 END) estimated
+     FROM charges WHERE created_at>=? AND created_at<?${filter} GROUP BY 1 ORDER BY micros+held DESC LIMIT 500`).all(from,to,...one?[accounts[0]]:accounts?[JSON.stringify(accounts)]:[])
+    .map(row=>({key:row.key??null,calls:Number(row.calls),micros:Number(row.micros),held:Number(row.held),estimated:Number(row.estimated)}));
+  },
+  /**
+   * Move money down (or back up) the tree in one or more legs written together. The same `requestKey` again with the
+   * same legs answers `{repeated:true}`; different legs are a conflict. Every leg except one from `company` needs that much
+   * available in its source wallet.
+   * @param {object} input `{requestKey, legs:[{from,to,micros}], actor, via:'console'|'muse'|'system'|'opening', reason?}`.
+   * @returns {{repeated:boolean,legs:object[]}} The legs as written.
+   * @throws {CreditError} `not_enough` (409), `request_conflict` (409) or invalid input.
+   */
+  transfer({requestKey,legs,actor,via,reason=null}){
+   if(typeof requestKey!=='string'||!/^[A-Za-z0-9_.:-]{1,160}$/.test(requestKey))throw new CreditError('invalid_request_id');
+   if(!Array.isArray(legs)||!legs.length||legs.length>4)throw new CreditError('invalid_legs');
+   for(const leg of legs){if(!WALLET.test(leg?.from)||!WALLET.test(leg?.to)||leg.from===leg.to)throw new CreditError('invalid_wallet');micros(leg.micros,'amount');if(leg.micros===0)throw new CreditError('invalid_amount');}
+   if(typeof actor!=='string'||!actor||!['console','muse','system','opening'].includes(via))throw new CreditError('invalid_actor');
+   const note=reason===null?null:label(String(reason).slice(0,100));
+   return atomic(()=>{
+    const existing=db.prepare('SELECT * FROM transfers WHERE request_key=? ORDER BY leg').all(requestKey);
+    if(existing.length){
+     const same=existing.length===legs.length&&existing.every((row,index)=>row.from_id===legs[index].from&&row.to_id===legs[index].to&&Number(row.micros)===legs[index].micros);
+     if(!same)throw new CreditError('request_conflict',409);
+     return {repeated:true,legs:existing.map(row=>({from:row.from_id,to:row.to_id,micros:Number(row.micros)}))};
+    }
+    const time=now();
+    legs.forEach((leg,index)=>{
+     ensure(leg.from);ensure(leg.to);
+     if(leg.from!=='company'){const source=view(getWallet.get(leg.from));if(source.available<leg.micros)throw new CreditError('not_enough',409);}
+     db.prepare('INSERT INTO transfers(request_key,leg,from_id,to_id,micros,actor,via,reason,created_at) VALUES(?,?,?,?,?,?,?,?,?)').run(requestKey,index,leg.from,leg.to,leg.micros,actor,via,note,time);
+     move(leg.from,'given',leg.micros);move(leg.to,'received',leg.micros);
+    });
+    return {repeated:false,legs:legs.map(({from,to,micros:amount})=>({from,to,micros:amount}))};
+   });
+  },
+  /** Transfers into or out of a wallet, newest first.
+   * @param {object} input `{wallet, limit?}`.
+   * @returns {object[]} `{seq, requestKey, leg, from, to, micros, actor, via, reason, at}`.
+   */
+  transfers({wallet,limit=50}){
+   if(!WALLET.test(wallet))throw new CreditError('invalid_wallet');
+   return db.prepare('SELECT * FROM transfers WHERE from_id=? OR to_id=? ORDER BY seq DESC LIMIT ?').all(wallet,wallet,Math.min(Math.max(limit,1),200))
+    .map(row=>({seq:Number(row.seq),requestKey:row.request_key,leg:Number(row.leg),from:row.from_id,to:row.to_id,micros:Number(row.micros),actor:row.actor,via:row.via,reason:row.reason,at:Number(row.created_at)}));
+  },
+  /** Transfers made with a request key prefix (for example `opening:`), to check a batch. @param {string} prefix Prefix. @returns {number} Count. */
+  countTransfers(prefix){return Number(db.prepare('SELECT count(DISTINCT request_key) n FROM transfers WHERE request_key>=? AND request_key<?').get(prefix,prefix+'￿').n);},
+  /**
+   * Record that a person reached a reminder step for the money they have received so far; a step is recorded once per
+   * received total, so it can fire again after a top-up.
+   * @param {object} input `{account, step}`.
+   * @returns {{id:number,account:string,step:number,spent:number,received:number}|null} The new notice, or null when already recorded or not reached.
+   */
+  reach({account,step}){
+   checkAccount(account);
+   return atomic(()=>{
+    const wallet=view(getWallet.get('p:'+account));if(!wallet||wallet.received===0)return null;
+    const used=wallet.spent+wallet.held;if(used*100<wallet.received*step)return null;
+    const result=db.prepare('INSERT OR IGNORE INTO notices(account,step,received,at,state) VALUES(?,?,?,?,?)').run(account,step,wallet.received,now(),'pending');
+    return result.changes?{id:Number(result.lastInsertRowid),account,step,spent:wallet.spent,received:wallet.received}:null;
+   });
+  },
+  /** Mark a notice delivered or failed. @param {number} id Notice id. @param {'sent'|'failed'} state New state. @returns {void} */
+  noticeState(id,state){db.prepare('UPDATE notices SET state=? WHERE id=?').run(state,id);},
+  /** Newest notices. @param {object} [input] `{account?, limit?}`. @returns {object[]} Notices. */
+  notices({account=null,limit=50}={}){
+   const rows=account?db.prepare('SELECT * FROM notices WHERE account=? ORDER BY id DESC LIMIT ?').all(account,limit):db.prepare('SELECT * FROM notices ORDER BY id DESC LIMIT ?').all(limit);
+   return rows.map(row=>({id:Number(row.id),account:row.account,step:Number(row.step),received:Number(row.received),at:Number(row.at),state:row.state}));
+  },
+  /** Charges still held, oldest first (calls the gateway lost track of, for example across a restart). @param {number} olderThan ms timestamp. @returns {object[]} Charges. */
+  staleHolds(olderThan){return db.prepare("SELECT * FROM charges WHERE state='held' AND created_at<? ORDER BY created_at LIMIT 500").all(olderThan).map(chargeView);},
+  /**
+   * One person's spending from the running daily totals.
+   * @param {object} input `{account, from?, to?}` Beijing days `YYYY-MM-DD` (inclusive).
+   * @returns {{byKind:Array<{kind:string,calls:number,micros:number}>,byDay:Array<{day:string,micros:number}>}} Totals.
+   */
+  spending({account,from='0000-00-00',to='9999-99-99'}){
+   checkAccount(account);
+   const byKind=db.prepare('SELECT kind,sum(calls) calls,sum(micros) micros FROM daily WHERE account=? AND day>=? AND day<=? GROUP BY kind ORDER BY micros DESC').all(account,from,to).map(row=>({kind:row.kind,calls:Number(row.calls),micros:Number(row.micros)}));
+   const byDay=db.prepare('SELECT day,sum(micros) micros FROM daily WHERE account=? AND day>=? AND day<=? GROUP BY day ORDER BY day').all(account,from,to).map(row=>({day:row.day,micros:Number(row.micros)}));
+   return {byKind,byDay};
+  },
+  /** Close the database. @returns {void} */
+  close(){db.close();},
+ };
+}

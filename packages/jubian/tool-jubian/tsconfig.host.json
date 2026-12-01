@@ -1,0 +1,160 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
+  },
+  "files": [
+    "src/asset-sync.ts",
+    "src/episode-downloads.ts",
+    "src/index.ts",
+    "src/auth.ts",
+    "src/document-upload.ts",
+    "src/manuscript.ts",
+    "src/project.ts",
+    "src/project-share.ts",
+    "src/project-inventory.ts",
+    "src/project-operation.ts",
+    "src/budget-settings.ts",
+    "src/budget.ts",
+    "src/claim.ts",
+    "src/folders.ts",
+    "src/find.ts",
+    "src/image.ts",
+    "src/image-continuity.ts",
+    "src/methods.ts",
+    "src/media-download.ts",
+    "src/upscale-price.ts",
+    "src/subtitle-price.ts",
+    "src/model-settings.ts",
+    "src/storyboard-edit.ts",
+    "src/storyboard-create-readback.ts",
+    "src/storyboard-delete.ts",
+    "src/storyboard-delete-tasks.ts",
+    "src/storyboard-audio.ts",
+    "src/audio-readback.ts",
+    "src/audio-asset-read.ts",
+    "src/audio-asset-register.ts",
+    "src/asset-register.ts",
+    "src/asset-register-receipt.ts",
+    "src/voice-slot.ts",
+    "src/voice-coordination.ts",
+    "src/audio-operation-lock.ts",
+    "src/audio-asset-delete.ts",
+    "src/character-reference-qa-authorization.ts",
+    "src/character-reference-qa-bridge.ts",
+    "src/character-reference-private-authorize.ts",
+    "src/json-file.ts",
+    "src/prepared-file.ts",
+    "src/prompt-risk.ts",
+    "src/reselection.ts",
+    "src/asset-reference-review.ts",
+    "src/naming.ts",
+    "src/native.ts",
+    "src/organize.ts",
+    "src/reference.ts",
+    "src/token.ts",
+    "src/types.ts",
+    "src/write.ts",
+    "src/watch.ts",
+    "src/generation-watch.ts",
+    "src/generation-binding.ts",
+    "src/generation-watch-native-delivery.ts",
+    "src/generation-watch-store.ts",
+    "src/generation-status.ts",
+    "src/generation-watch-attestor.ts",
+    "src/generation-watch-delivery.ts",
+    "src/video-session.ts",
+    "src/video-session-types.ts",
+    "src/video-sources.ts",
+    "src/prior-video-source.ts",
+    "src/production.ts",
+    "src/video-recovery-project.ts",
+    "src/video-recovery.ts",
+    "src/video-media-check.ts",
+    "src/video-recovery-service.ts",
+    "src/video-recovery-config.ts",
+    "src/episode-delivery.ts",
+    "src/episode-digest.ts",
+    "src/episode-delivery-job.ts",
+    "src/episode-file-hash.ts",
+    "src/episode-execution.ts",
+    "src/approved-episode-plan.ts",
+    "src/episode-delivery-service.ts",
+    "src/episode-ui-config.ts"
+  ],
+  "references": [
+    { "path": "../../core/agent-loop" },
+    { "path": "../../workspace/workspace" },
+    {
+      "path": "../../host/webserver"
+    },
+    {
+      "path": "../../api/session-controller/tsconfig.host.json"
+    },
+    {
+      "path": "../../host/muse-account/tsconfig.host.json"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../core/tools"
+    },
+    {
+      "path": "../../credentials/credentials"
+    },
+    {
+      "path": "../../llm/llm"
+    },
+    {
+      "path": "../../jobs/jobs"
+    },
+    {
+      "path": "../../settings/settings"
+    },
+    {
+      "path": "../../typert/protocol"
+    },
+    {
+      "path": "../../util/values"
+    },
+    {
+      "path": "../jubian"
+    },
+    {
+      "path": "../jubian-api"
+    },
+    {
+      "path": "../../util/atomic-write"
+    },
+    {
+      "path": "../../core/agent"
+    },
+    {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../../drama/tool-character-reference"
+    },
+    {
+      "path": "../../session/session-projection"
+    },
+    {
+      "path": "../../core/system-prompt"
+    },
+    {
+      "path": "../../interaction/user-questions"
+    },
+    {
+      "path": "../../subprocess/subprocess"
+    },
+    {
+      "path": "../../session/working-directory"
+    },
+    {
+      "path": "../../util/brand"
+    }
+  ]
+}

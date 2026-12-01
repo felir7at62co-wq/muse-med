@@ -1,0 +1,12 @@
+{
+  "upstream": "https://github.com/Fei-Craft/DS-Bot",
+  "revision": "4a31316bb5c45aa7408c7157d09fd5ad26f7ee50",
+  "version": "0.4.2",
+  "license": "Apache-2.0",
+  "sourceDirectories": [
+    "mobile",
+    "link/src",
+    "ds-bot/src/client/avatar"
+  ],
+  "notes": "Upstream DS Bot phone app at the revision Muse's DS Bot plugin (third_party/plugins/ds-bot) was merged from, so the app and the computer speak the same phone API. The app imports DS Bot client files from ../ds-bot: the avatar engine comes from upstream here; every other file is Muse's own copy, kept equal to third_party/plugins/ds-bot by scripts/sync-ds-bot.mjs."
+}

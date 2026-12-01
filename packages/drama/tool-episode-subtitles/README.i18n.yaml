@@ -1,0 +1,49 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/drama/tool-episode-subtitles/README.md
+/:
+  en: 5ce42bc00b799900
+  zh: 5137eebe5d899498
+/deepseek-ai-dsh-tool-episode-subtitles:
+  en: aabe350808cb8c68
+  zh: ce695d977cd188a7
+/deepseek-ai-dsh-tool-episode-subtitles/summary:
+  en: 7deeb2baec892f10
+  zh: 22797c89fe5a2d11
+/deepseek-ai-dsh-tool-episode-subtitles/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: f0f7f88fe2f53b05
+/deepseek-ai-dsh-tool-episode-subtitles/use-this-package:
+  en: cf662c3420c58caf
+  zh: 05ad0b2c3257acbf
+/deepseek-ai-dsh-tool-episode-subtitles/use-this-package/methods-and-files:
+  en: e5df6f5f87ca4159
+  zh: 23930b67b8158477
+/deepseek-ai-dsh-tool-episode-subtitles/understand-the-implementation:
+  en: 28617e2bf75f3c65
+  zh: ddd4606483821538
+/deepseek-ai-dsh-tool-episode-subtitles/further-exploration:
+  en: 7224bac4abd1c18e
+  zh: 06f57b7a93ed031c
+/deepseek-ai-dsh-tool-episode-subtitles/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-tool-episode-subtitles/model-experience/the-episode-subtitles-tool-schema:
+  en: 0eeb2b74a4e2926a
+  zh: ce252b17bf672c1d
+/deepseek-ai-dsh-tool-episode-subtitles/model-experience/the-episode-subtitles-tool-schema/what-the-model-sees:
+  en: fc7c6c20e55d9573
+  zh: 7d5380a9c7a7182e
+/deepseek-ai-dsh-tool-episode-subtitles/model-experience/the-episode-subtitles-tool-schema/token-effect:
+  en: 6727ad8de10d5953
+  zh: ff897a67609d90de
+/deepseek-ai-dsh-tool-episode-subtitles/model-experience/the-episode-subtitles-tool-schema/kv-cache-effect:
+  en: dd43dc0469d4522b
+  zh: cbd09eeac77fb61d
+/deepseek-ai-dsh-tool-episode-subtitles/known-limitations-and-deferred-work:
+  en: 8e7376cdc90836a7
+  zh: 6bf40cc314ae7cd7
+/deepseek-ai-dsh-tool-episode-subtitles/known-limitations-and-deferred-work/dev-note:
+  en: 295bdc2ebeb651a3
+  zh: 5aeb7af53ae735d7

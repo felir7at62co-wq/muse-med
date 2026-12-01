@@ -1,0 +1,69 @@
+<main class="chat">
+  <div class="corner"><button type="button" id="restart">重看</button><button type="button" id="showList" aria-expanded="false" aria-controls="dev" aria-label="开发者：剪辑表">{ }</button></div>
+  <div class="row me"><div class="bubble">第 106 集开头两条，出视频</div></div>
+  <div class="row wide">
+    <section class="card" aria-label="剪辑">
+      <p class="says">开头两条，都在这里。</p>
+      <header class="top">
+        <h1>第 106 集</h1>
+        <div class="group">
+          <button class="btn icon" id="undo" type="button" aria-label="撤销" title="撤销"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.500 4 4 7.500 7.500 11"/><path d="M4 7.500h7.200a4.300 4.300 0 0 1 0 8.600H8"/></svg></button>
+          <button class="btn icon" id="redo" type="button" aria-label="重做" title="重做"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.500 4 16 7.500 12.500 11"/><path d="M16 7.500H8.800a4.300 4.300 0 0 0 0 8.600H12"/></svg></button>
+        </div>
+      </header>
+      <div class="view" id="view">
+        <div class="pics">
+          <div class="pic old" id="old" hidden><video playsinline muted preload="auto"></video><span class="badge used" id="oldNo"></span></div>
+          <div class="pic main" id="pic">
+            <video class="seq" playsinline preload="auto"></video><video class="seq" playsinline preload="auto"></video><video class="look" playsinline preload="auto"></video>
+            <span class="badge" id="lookNo" hidden></span>
+            <button class="out" id="out" type="button" aria-label="回到剪辑" title="回到剪辑" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5.500 5.500 9 9M14.500 5.500l-9 9"/></svg></button>
+          </div>
+        </div>
+        <div class="shelf" id="shelf" role="listbox" aria-label="这个镜头的各版"></div>
+      </div>
+      <div class="transport">
+        <span class="clock"><b id="now">0:00.0</b> / <span id="total">0:00.0</span></span>
+        <button class="playing" id="play" type="button" aria-label="播放全片"></button>
+        <div class="side">
+          <button class="btn single" id="single" type="button" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2.500"/><path class="solid" d="M8.300 7.300v5.400l4.200-2.700z"/></svg><span>单镜</span></button>
+          <button class="btn" id="compare" type="button" aria-pressed="false" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.500" width="6" height="11" rx="1.500"/><rect x="11" y="4.500" width="6" height="11" rx="1.500"/></svg><span>对比</span></button>
+          <button class="btn use" id="adopt" type="button" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4.500 10.500 3.600 3.500 7.400-8"/></svg><span>采用</span></button>
+        </div>
+      </div>
+      <div class="tools" role="toolbar" aria-label="剪辑">
+        <div class="group">
+          <button class="btn" id="split" type="button" title="分割"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14"/><path d="M6.500 6.500 3 10l3.500 3.500M13.500 6.500 17 10l-3.500 3.500"/></svg><span>分割</span></button>
+          <button class="btn" id="join" type="button" title="合并"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.500 10H8M17.500 10H12"/><path d="M5 7l3 3-3 3M15 7l-3 3 3 3"/></svg><span>合并</span></button>
+          <button class="btn" id="remove" type="button" title="删除"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5.500h12M8 5.500V4h4v1.500M5.500 5.500l.7 9.300A1.300 1.300 0 0 0 7.500 16h5a1.300 1.300 0 0 0 1.300-1.200l.7-9.300M8.500 8.500v4.500M11.500 8.500v4.500"/></svg><span>删除</span></button>
+          <button class="btn" id="mute" type="button" title="静音" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 8v4h2.500L10 15V5L6.500 8z"/><path d="m13 8 4 4M17 8l-4 4"/></svg><span>静音</span></button>
+        </div>
+        <div class="group">
+          <button class="pill black" id="cite" type="button">引用</button>
+          <button class="pill white" id="again" type="button">再出一版</button>
+        </div>
+      </div>
+      <div class="strip" id="strip">
+        <div class="lane" id="lane">
+          <div class="ruler" id="ruler"></div>
+          <div class="track" id="track" role="listbox" aria-multiselectable="true" aria-label="镜头"></div>
+          <div class="marks" id="marks"></div>
+          <div class="head" id="head"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <div id="talk" role="log" aria-label="对话"></div>
+  <div class="dev" id="dev" hidden><pre id="json"></pre><small>MuseCut</small></div>
+</main>
+<form class="dock" id="composer" autocomplete="off">
+  <div class="box">
+    <div class="rail" id="rail" hidden></div>
+    <div class="line">
+      <span class="plus" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></svg></span>
+      <textarea id="wish" rows="1" placeholder="给 Muse 发消息" aria-label="给 Muse 发消息"></textarea>
+      <button id="send" type="submit" aria-label="发送" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4.500M5.200 9.300 10 4.500l4.800 4.800"/></svg></button>
+    </div>
+  </div>
+</form>
+<div class="sr" id="say" role="status" aria-live="polite"></div>

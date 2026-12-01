@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/muse-jingliu-workshop-removed/guide.md
+/:
+  en: c53c9155d369fda4
+  zh: a9b580c3050dfb5e
+/muse-removes-jingliu-and-script-workshop:
+  en: d520c5ab32075781
+  zh: e4a87c13b293fc1a
+/muse-removes-jingliu-and-script-workshop/change:
+  en: 015ffcd51fb40020
+  zh: 18241bb46303fd3c
+/muse-removes-jingliu-and-script-workshop/migration:
+  en: 7551bb2a1f68bffd
+  zh: 7bcd3d3f40ba7af0

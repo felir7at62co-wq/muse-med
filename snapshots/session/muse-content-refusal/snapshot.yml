@@ -1,0 +1,12 @@
+version: 1
+scenario: muse-content-refusal
+profile: headless
+composition: muse-selected-account-models
+recording: authored
+header:
+  class: muse-selected-account-models
+writerOutput: true
+environment:
+  DSH_SNAPSHOT_CONTENT_REFUSAL: "true"
+workspace:
+  final: true

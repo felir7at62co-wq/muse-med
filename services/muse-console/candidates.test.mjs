@@ -1,0 +1,182 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {scriptsSchema,handIn,setOrigin} from './scripts.mjs';
+import {originsSchema,setTags} from './script-origins.mjs';
+import {createTask,tasksSchema} from './tasks.mjs';
+import {candidatesSchema,buildCandidates,saveCandidates,candidatesOf,takeCandidate,libraryRows,spendMap,candidatesDue,collectCandidates,dayOf,KEEP_DAYS} from './candidates.mjs';
+
+const ep=[{order:1,title:'第1集',content:'正文'}];
+const now=Date.UTC(2026,10,30,1,0);
+function fresh(){const db=new DatabaseSync(':memory:');scriptsSchema(db);originsSchema(db);tasksSchema(db);candidatesSchema(db);return db;}
+const hit=(id,title,over={})=>({work:{id,sourceId:id,title,sourceUrl:'https://hongguo.test/'+id,tags:['都市'],episodeCount:80,board:'热播榜',observedAt:'2026-11-30T00:00:00Z'},
+ evaluation:{qualified:false,unmet:['收藏不够'],collection:{value:100000},completion:'completed',sink:{score:3,directions:['熟龄']},ip:{level:'none'},
+  douyin:{state:'pass',topicName:title,viewCount:60_000_000,checkedAt:'2026-11-30T00:00:00Z'},...over},job:null,script:null});
+const book=(id,title,readers,board='都市新书榜')=>({position:1,work:{id,title,sourceUrl:'https://fanqie.test/'+id,category:'都市',tags:[],wordCount:30000,serialStatus:'已完结',metrics:[{key:'currentReaders',value:readers}],board}});
+
+test('A puts qualified dramas first and sends confirmed Fanqie IP to the end; B keeps each book once by readers; C lists bases with spend or heat',()=>{
+ const db=fresh();
+ const shell=handIn(db,{body:{title:'盛夏芬德拉',kind:'transcribe',drama:{title:'盛夏芬德拉',platform:'hongguo',workId:'hongguo:1'},episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:1});
+ const quiet=handIn(db,{body:{title:'无人问',kind:'transcribe',drama:{title:'无人问',platform:'hongguo'},episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:1});
+ setOrigin(db,shell.id,{spend_fen:2_000_000},2);
+ setTags(db,{id:shell.id,kind:'genre',values:['都市'],actor:'u3',now:2});
+ const library=libraryRows(db,{heat:new Map([['hongguo:1',3]])});
+ const {rows,gaps}=buildCandidates({now,library,previous:new Map(),douyin:null,
+  spend:new Map([['盛夏芬德拉',{fen:5_000_000,through:'2026-11-29'}]]),
+  hits:[hit('hongguo:9','番茄改的',{qualified:true,ip:{level:'confirmed'}}),hit('hongguo:1','盛夏芬德拉'),hit('hongguo:2','新剧',{qualified:true,unmet:[]})],
+  books:[book('fq:1','书一',500),book('fq:2','书二',900),book('fq:1','书一',500,'都市阅读榜')]});
+ assert.deepEqual(gaps,['douyin']);
+ const a=rows.filter(row=>row.line==='A');
+ assert.deepEqual(a.map(row=>row.title),['新剧','盛夏芬德拉','番茄改的']);
+ assert.equal(a[1].data.base.id,shell.id,'the library already has this drama');
+ assert.deepEqual(a[1].data.spend,{fen:5_000_000,through:'2026-11-29'});
+ assert.equal(a[0].data.base,null);
+ const b=rows.filter(row=>row.line==='B');
+ assert.deepEqual(b.map(row=>row.title),['书二','书一']);
+ assert.deepEqual(b[1].data.boards,['都市新书榜','都市阅读榜']);
+ const c=rows.filter(row=>row.line==='C');
+ assert.deepEqual(c.map(row=>row.data.scriptId),[shell.id],'a base with neither spend nor heat waits');
+ assert.ok(!c.some(row=>row.data.scriptId===quiet.id));
+ assert.equal(c[0].data.heat,3);
+ assert.deepEqual(c[0].data.genre,['都市']);
+});
+
+test('a base reworked in the last 30 days leaves the C line',()=>{
+ const db=fresh();
+ const base=handIn(db,{body:{title:'甲',kind:'transcribe',drama:{title:'甲'},episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:1});
+ setOrigin(db,base.id,{spend_fen:100},1);
+ handIn(db,{body:{title:'甲换梗',kind:'swap',parent:{scriptId:base.id,version:1},episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:now-5*86_400_000});
+ const c=libraryRows=>buildCandidates({now,library:libraryRows,hits:[],books:[],spend:null,douyin:null}).rows.filter(row=>row.line==='C');
+ assert.deepEqual(c(libraryRows(db)),[]);
+ assert.equal(c(libraryRows(db).map(row=>({...row,lastChildAt:now-31*86_400_000}))).length,1);
+});
+
+test('Douyin daily growth is two readings apart when the station read again, or the curve once it exists',()=>{
+ const old={views:50_000_000,checkedAt:'2026-11-29T00:00:00Z'};
+ const previous=new Map([['A:w',{data:{douyin:{...old,hashtagId:'101'}}}],['B:b',{data:{readers:400}}]]);
+ const build=(check,curve=null,hashtagId='101')=>buildCandidates({now,library:[],previous,spend:null,douyin:curve,books:[book('b','书',500)],hits:[hit('w','剧',{douyin:{state:'pass',hashtagId,topicName:'剧',viewCount:62_000_000,checkedAt:check}})]}).rows;
+ assert.equal(build('2026-11-30T00:00:00Z')[0].data.douyin.delta,12_000_000);
+ assert.equal(build('2026-11-29T00:00:00Z')[0].data.douyin.delta,null,'the same reading twice says nothing about a day');
+ assert.equal(build('2026-11-30T00:00:00Z',null,'901')[0].data.douyin.delta,null,'different topics do not share growth');
+ assert.equal(build('2026-11-30T00:00:00Z',new Map())[0].data.douyin.delta,null,'a daily gap stays empty');
+ assert.deepEqual(build('x',new Map([['w',{hashtagId:'101',views:70_000_000,delta:3_000_000,date:'2026-11-30'}]]))[0].data.douyin,{state:'pass',hashtagId:'101',topic:'剧',views:70_000_000,delta:3_000_000,checkedAt:'x',curve:true,rising:false});
+ assert.equal(build('x',new Map([['w',{hashtagId:'901',views:70_000_000,delta:3_000_000,date:'2026-11-30'}]]))[0].data.douyin.topic,null);
+ previous.set('A:w',{data:{douyin:old}});
+ assert.equal(build('2026-11-30T00:00:00Z')[0].data.douyin.delta,null,'older lists without a topic id have no comparable reading');
+ assert.equal(build('x').find(row=>row.line==='B').data.readersDelta,100);
+});
+
+test('a day is stored once, keeps who started what, and old days go',()=>{
+ const db=fresh();
+ const rows=[{line:'A',key:'A:1',title:'一',data:{workId:'1'}},{line:'A',key:'A:2',title:'二',data:{workId:'2'}},{line:'C',key:'C:5',title:'五',data:{scriptId:5}}];
+ saveCandidates(db,{day:'2026-11-30',rows,gaps:['spend'],now});
+ const {id:task}=createTask(db,{actor:'u2',fields:{title:'二'},now});
+ assert.deepEqual(takeCandidate(db,{day:'2026-11-30',key:'A:2',actor:'u2',task,now}),{title:'二',line:'A',data:{workId:'2'}});
+ assert.throws(()=>takeCandidate(db,{day:'2026-11-30',key:'A:2',actor:'u3',task:8,now}),/taken/);
+ assert.throws(()=>takeCandidate(db,{day:'2026-11-30',key:'A:9',actor:'u3',task:8,now}),/not_found/);
+ saveCandidates(db,{day:'2026-11-30',rows:[rows[1],rows[0]],gaps:[],now:now+1});
+ const list=candidatesOf(db);
+ assert.equal(list.day,'2026-11-30');
+ assert.deepEqual(list.gaps,[]);
+ assert.deepEqual(list.lines.A.map(row=>[row.position,row.title,row.taken?.task??null]),[[1,'二',task],[2,'一',null]],'a rebuild keeps the start');
+ assert.deepEqual(list.lines.C,[]);
+ assert.deepEqual(Object.keys(candidatesOf(db,{line:'A'}).lines),['A']);
+ saveCandidates(db,{day:dayOf(now+(KEEP_DAYS+1)*86_400_000),rows:[],gaps:[],now:now+(KEEP_DAYS+1)*86_400_000});
+ assert.deepEqual(candidatesOf(db).days,[dayOf(now+(KEEP_DAYS+1)*86_400_000)]);
+ assert.equal(candidatesOf(db,{day:'2026-11-30'}).day,null);
+});
+
+test('the list is due from 08:30 Beijing once a day',()=>{
+ const db=fresh();
+ assert.equal(candidatesDue(db,Date.UTC(2026,10,30,0,29)),false);
+ assert.equal(candidatesDue(db,Date.UTC(2026,10,30,0,30)),true);
+ saveCandidates(db,{day:'2026-11-30',rows:[],gaps:[],now});
+ assert.equal(candidatesDue(db,Date.UTC(2026,10,30,5,0)),false);
+ assert.equal(candidatesDue(db,Date.UTC(2026,11,1,0,31)),true);
+});
+
+test('spend comes from the export copy of drama_spend by 剧目, then by 上线剧名',()=>{
+ const records=new DatabaseSync(':memory:');
+ assert.equal(spendMap(records),null);
+ records.exec('CREATE TABLE drama_spend(drama_title TEXT,online_title TEXT,spend_fen INTEGER,spend_through TEXT,fetched_at INTEGER)');
+ records.prepare('INSERT INTO drama_spend VALUES(?,?,?,?,?)').run('甲 剧','乙',100,'2026-11-29',1);
+ records.prepare('INSERT INTO drama_spend VALUES(?,?,?,?,?)').run('乙','丙',200,'2026-11-29',1);
+ const map=spendMap(records);
+ assert.deepEqual(map.get('甲剧'),{fen:100,through:'2026-11-29'});
+ assert.equal(map.get('乙').fen,200,'a 剧目 wins over another drama\'s 上线剧名');
+ assert.equal(map.get('丙').fen,200);
+});
+
+test('collecting reads the station as the console itself, writes the gaps, and needs the socket',async()=>{
+ const db=fresh(),records=()=>new DatabaseSync(':memory:');
+ const asked=[];
+ const data={socket:true,
+  hits:async(viewer,query)=>{asked.push(['hits',viewer.account,query.page]);return {items:[hit('w','剧')],total:1};},
+  boards:async(viewer,{platform,board})=>{asked.push(['boards',platform,board??null]);if(platform==='fanqie'&&!board)return {boards:['都市新书榜'],view:null};return platform==='fanqie'?{view:{items:[book('b','书',5)]}}:{view:{items:[{position:4,work:{id:'w',title:'剧'}}]}};}};
+ const result=await collectCandidates({state:db,records,data,now});
+ assert.deepEqual(result,{day:'2026-11-30',rows:2,gaps:['spend','douyin']});
+ assert.deepEqual(asked,[['hits','console-candidates',1],['boards','fanqie',null],['boards','fanqie','都市新书榜'],['boards','hongguo',null]]);
+ const offline=await collectCandidates({state:db,records,data:{socket:false},now:now+1});
+ assert.deepEqual(offline.gaps,['station','hits','books','spend','douyin']);
+ const failing=await collectCandidates({state:db,records,data:{socket:true,hits:async()=>{throw Object.assign(Error('x'),{code:'timeout'});},boards:async()=>{throw Error('down');}},now:now+2});
+ assert.deepEqual(failing.gaps,['hits','books','spend','douyin']);
+});
+
+test('the station\'s daily Douyin reading gives 抖音日增 and 在涨; a station without one leaves the gap',async()=>{
+ const db=fresh(),records=()=>new DatabaseSync(':memory:');
+ const base={socket:true,hits:async()=>({items:[hit('w','剧')],total:1}),boards:async(viewer,{platform,board})=>platform==='fanqie'&&!board?{boards:[],view:null}:{view:{items:[]}}};
+ const withDaily={...base,douyinLatest:async viewer=>{assert.equal(viewer.account,'console-candidates');return {status:{},items:[{workId:'w',day:'2026-11-30',viewCount:90_000_000,gain:4_000_000,rising:true}]};}};
+ const result=await collectCandidates({state:db,records,data:withDaily,now});
+ assert.ok(!result.gaps.includes('douyin'));
+ const row=candidatesOf(db).lines.A[0];
+ assert.deepEqual([row.douyin.views,row.douyin.delta,row.douyin.rising,row.douyin.curve],[90_000_000,4_000_000,true,true]);
+ const unread=await collectCandidates({state:db,records,data:{...base,douyinLatest:async()=>null},now:now+1});
+ assert.ok(unread.gaps.includes('douyin'),'503 from the station is still a gap');
+});
+
+test('each A 线 drama carries its Douyin clip numbers and 「观众在说」 from the station; nothing while the station does not collect clips',async()=>{
+ const db=fresh(),records=()=>new DatabaseSync(':memory:'),asked=[];
+ const base={socket:true,hits:async()=>({items:[hit('w','剧'),hit('v','剧二')],total:2}),boards:async(viewer,{platform,board})=>platform==='fanqie'&&!board?{boards:[],view:null}:{view:{items:[]}}};
+ const clip=likes=>({clipId:'c'+likes,title:'t',latest:{likes}});
+ const data={...base,douyinClips:async(viewer,query)=>{asked.push([viewer.account,query.id,query.comments]);return query.id==='w'?{clips:[clip(1000),clip(250),{clipId:'x',title:'t',latest:null}],comments:[{text:'a'},{text:'b'}],audience:{text:'爽点在打脸。',stale:true}}:{clips:[],comments:[],audience:null};}};
+ await collectCandidates({state:db,records,data,now});
+ const rows=candidatesOf(db).lines.A;
+ assert.deepEqual(rows.find(row=>row.workId==='w').clips,{count:3,likes:1250,comments:2,audience:{text:'爽点在打脸。',stale:true}});
+ assert.equal(rows.find(row=>row.workId==='v').clips,undefined,'a drama without clips gets no line');
+ assert.deepEqual(asked.map(item=>item[0]),['console-candidates','console-candidates']);
+ await collectCandidates({state:db,records,data:{...base,douyinClips:async()=>null},now:now+86_400_000});
+ assert.ok(candidatesOf(db).lines.A.every(row=>row.clips===undefined));
+});
+
+test('a failed clip read leaves a gap and preserves the other works’ clip summaries',async()=>{
+ const db=fresh(),records=()=>new DatabaseSync(':memory:'),asked=[];
+ const data={socket:true,hits:async()=>({items:[hit('w','剧'),hit('v','剧二')],total:2}),
+  boards:async(_viewer,{platform,board})=>platform==='fanqie'&&!board?{boards:[],view:null}:{view:{items:[]}},
+  douyinClips:async(_viewer,{id})=>{
+   asked.push(id);
+   if(asked.length===1)throw Object.assign(new Error('failed clip read'),{code:'timeout'});
+   return {clips:[{clipId:'c',title:'切片',latest:{likes:7}}],comments:[],audience:null};
+  }};
+ const result=await collectCandidates({state:db,records,data,now});
+ assert.equal(asked.length,2);
+ assert.ok(result.gaps.includes('douyin_clips'));
+ const rows=candidatesOf(db).lines.A;
+ assert.equal(rows.find(row=>row.workId===asked[0]).clips,undefined);
+ assert.deepEqual(rows.find(row=>row.workId===asked[1]).clips,{count:1,likes:7,comments:0,audience:null});
+});
+
+test('with the station\'s 主编选题 marks A 线 goes by 剧种, each by its own score; a confirmed Fanqie IP goes last; old evaluations keep the old order',()=>{
+ const hit=(id,marks,extra={})=>({work:{id:'hongguo:'+id,title:'剧'+id,tags:[]},evaluation:{qualified:true,collection:{value:1000},...marks===undefined?{}:{marks},...extra}});
+ const {rows}=buildCandidates({now:Date.now(),library:[],spend:null,douyin:null,books:[],hits:[
+  hit(1,{line:'A',genre:'漫剧',score:30,collectionAdjusted:500,isNew:true}),hit(2,{line:'A',genre:'真人',score:5}),hit(3,{line:'A',genre:'真人',score:11,douyinOverLine:true,modern:true}),
+  hit(4,{line:'B',genre:'真人',score:99}),hit(5,{line:'A',genre:'AI',score:1}),hit(6,undefined),hit(7,{genre:'bogus',score:'x',douyinGain:'1'})]});
+ const a=rows.filter(row=>row.line==='A');
+ assert.deepEqual(a.map(row=>[row.title,row.data.dramaGenre]),[['剧3','真人'],['剧2','真人'],['剧1','漫剧'],['剧5','AI'],['剧6',null],['剧7',null],['剧4','真人']],
+  '真人 by score, then 漫剧, AI and the unmarked; the IP last');
+ assert.deepEqual(a[0].data.marks,{line:'A',genre:'真人',isNew:false,firstSeenAt:null,douyinGain:null,douyinOverLine:true,douyinRising:false,collectionAdjusted:null,modern:true,score:11});
+ assert.equal(a.find(row=>row.title==='剧6').data.marks,null,'an older evaluation has no marks');
+ assert.deepEqual(a.find(row=>row.title==='剧7').data.marks,{line:'A',genre:null,isNew:false,firstSeenAt:null,douyinGain:null,douyinOverLine:false,douyinRising:false,collectionAdjusted:null,modern:null,score:null},'each field is checked');
+ // No marks anywhere: qualified first, then 抖音 growth and 收藏, as before.
+ const old=buildCandidates({now:Date.now(),library:[],spend:null,douyin:null,books:[],hits:[hit(8,undefined,{qualified:false}),hit(9,undefined)]}).rows;
+ assert.deepEqual(old.map(row=>row.title),['剧9','剧8']);
+});

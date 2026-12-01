@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-09-24-desktop-feishu-bridge-opt-in.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-09-24-desktop-feishu-bridge-opt-in.md
+/agent-note-make-the-bundled-feishu-bridge-an-explicit-opt-in:
+  en: d02b6b24cda3e9f8
+  zh: 7041df0e589a6754
+/agent-note-make-the-bundled-feishu-bridge-an-explicit-opt-in/problem:
+  en: 945a0a6d871dca4a
+  zh: 83a40976602aa121
+/agent-note-make-the-bundled-feishu-bridge-an-explicit-opt-in/decision:
+  en: 61ac0c557a29e481
+  zh: f2651e5ded639cf4
+/agent-note-make-the-bundled-feishu-bridge-an-explicit-opt-in/alternatives-considered:
+  en: d8744559d0af4b03
+  zh: 1e73d4d42b79f243
+/agent-note-make-the-bundled-feishu-bridge-an-explicit-opt-in/consequences:
+  en: ce3c6bc77db9c1aa
+  zh: d121a8de74a6edc6

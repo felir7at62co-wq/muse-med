@@ -1,0 +1,79 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/perception/tool-video-inspect/README.md
+/:
+  en: 72e4156f07839ed2
+  zh: 2edfb4050cd8b8b2
+/deepseek-ai-dsh-tool-video-inspect:
+  en: 38f2d3aa2b875353
+  zh: fbf02e9565317673
+/deepseek-ai-dsh-tool-video-inspect/summary:
+  en: f45299d638ce9d64
+  zh: 40332cbf23682483
+/deepseek-ai-dsh-tool-video-inspect/table-of-contents:
+  en: a440c3eca6422a79
+  zh: b1dbab00189814be
+/deepseek-ai-dsh-tool-video-inspect/use-this-package:
+  en: 208bf8a211029a79
+  zh: ebd086ba449e4703
+/deepseek-ai-dsh-tool-video-inspect/execution-and-storage:
+  en: d82a2032c2fd0e36
+  zh: e5947db29a4b5bc8
+/deepseek-ai-dsh-tool-video-inspect/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-video-inspect-tool:
+  en: 167e93c1788aca02
+  zh: 0c726724bca89a00
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-video-inspect-tool/what-the-model-sees:
+  en: 662161d7d1d9eb7c
+  zh: d24ecd92559fe97b
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-video-inspect-tool/token-effect:
+  en: 77c6f8f17620e9dc
+  zh: 4282a0ce30df92d8
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-video-inspect-tool/kv-cache-effect:
+  en: ff68a46580c44b1b
+  zh: ea06518a31fc0662
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-video-ocr-tool:
+  en: 491828bd2db20323
+  zh: 7843099c779419e4
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-video-ocr-tool/what-the-model-sees:
+  en: 05f7d04abb6eeefa
+  zh: d71154d00e80e160
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-video-ocr-tool/token-effect:
+  en: d4a8fb2775d4a55b
+  zh: 77fc84e5cd342374
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-video-ocr-tool/kv-cache-effect:
+  en: 4232abfecc74e1ab
+  zh: 48dac49156c371d6
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-drama-prep-tool:
+  en: d9ee7ab8891e1300
+  zh: 958ece938fa3071e
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-drama-prep-tool/what-the-model-sees:
+  en: f3d77c976d6c6ff7
+  zh: a03cfcad5c031740
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-drama-prep-tool/token-effect:
+  en: c0d94cd3babbafb1
+  zh: 1c8fbbb70ead8bff
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-drama-prep-tool/kv-cache-effect:
+  en: 18b673397d3202fa
+  zh: 278d8d9046cfabf6
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-image-contact-sheet-tool:
+  en: 8357c2256a6699d0
+  zh: afb94d5804cd6068
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-image-contact-sheet-tool/what-the-model-sees:
+  en: b3dacebe19b531bc
+  zh: 655ddd1233d83231
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-image-contact-sheet-tool/token-effect:
+  en: 1a8463625da08c1e
+  zh: c944c349198f3df2
+/deepseek-ai-dsh-tool-video-inspect/model-experience/the-image-contact-sheet-tool/kv-cache-effect:
+  en: 20f39b734c9dae9b
+  zh: a8a8287757436dbf
+/deepseek-ai-dsh-tool-video-inspect/known-limitations-and-deferred-work:
+  en: cae85ec67a87ce7f
+  zh: 8e6ed3ba52389410
+/deepseek-ai-dsh-tool-video-inspect/known-limitations-and-deferred-work/dev-note:
+  en: 97ce504aefb8bdbc
+  zh: 51f43403a3db8aca

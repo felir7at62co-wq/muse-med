@@ -1,0 +1,392 @@
+---
+description: "部署并验证 Muse 账号网关、云端知识库和按账号隔离的语音转写。"
+kind: "package-reference"
+---
+
+# Muse accounts gateway
+
+[English](README.md) | 中文
+
+## Summary
+
+单独部署的 Muse 账号网关支持飞书登录、个人分组和 Token 用量查询，并提供按账号隔离的语音转写、按管理员授权阅读参考资料，以及私有剧本保存。桌面端和工作区包不启动它，也不保存火山或 TOS 凭据。
+
+## 管理员账号概览
+
+`admin: true` 的账号可从 `/account` → 管理账户，或直接进入 `/admin`，查看账号状态、绑定的飞书姓名与组织标识、最近登录和主动任务活动，以及桌面连接数量。在线账号按多台电脑去重，连接不表示有人正在操作。注册账号包含历史与测试账号；飞书绑定人数只统计已验证绑定的账号。今日与近七天使用按北京时间及最近一次主动任务事件统计，不包含停用账号；启用上报之前的历史活动无法还原。普通账号不能进入该页；查看这些信息不读取私人会话和稿件。设了 `MUSE_CONSOLE_PAGES`（管理台在本站的路径，例如 `/console`）时，`GET /admin` 和管理员的 `GET /feedback` 回 302，分别跳到 `<路径>/admin` 和 `<路径>/feedback`；其他 `/admin/…` 页面、所有 POST 和接口、普通账号的 `/feedback` 提交页都不变。值不是这样的路径时网关不启动。
+
+<a id="account-details"></a>
+## 个人分组与 Token 用量
+
+登录后，`/account` 展示当前账号的 Muse 分组、已同步的飞书部门路径和 Token 用量。管理员通过 `/admin` 中的**编辑分组**入口分配最多 20 个含说明的分组，清空名称可移除该分组。Muse 分组仅用于信息展示，不授予管理员或飞书权限。分组变更保留账号 ID、登录 revision、密码与会话。
+
+`GET /api/muse/profile` 返回版本 1 的当前账号安全资料、已分配分组和账号级部门路径，独立于 Token 存储。接口不接受查询参数，不能选择其他账号。提供的组织快照必须包含当前账号的完整成员关系路径；同步不可用或不完整时返回 `organization.status: "unavailable"`。未提供快照时，每个已绑定身份都必须具有可用且已验证的组织记录。响应不暴露凭据或其他用户，也不根据 Muse 分组或角色推断部门。使用已同步的组织快照时，`organization` 在已知时还包含 `jobTitle`、`managerName`、`managerOpenId`（上级在同一飞书应用中的 open_id）和 `managerAccountId`（在该应用和企业中绑定这个 open_id 的唯一 Muse 账号）。管理员的 `GET /api/workbench?scope=organization` 为每个成员给出同样四个字段，未知时为 `null`。
+
+`GET /api/muse/usage` 只返回当前登录账号经中转的请求及供应商回报的 token 数，按 UTC 日期分页（游标）；管理员通过 `GET /api/admin/usage` 读取选定账号或全部账号。缺失的计数保持为空，合计只计入已回报的值。Muse 客户端会先请求 `GET /api/muse.account/details`，本网关不提供该接口，返回 404 后客户端改读 `/api/muse/profile` 和 `/api/muse/usage`。
+
+用量查询在一个独立线程上读取记录文件，只保留所请求的一页和累计合计。过去 UTC 日期的合计会保留到网关重启。相同的并发查询共用一次读取；等待同一查询的客户端全部断开后，查询停止。每个登录账号同一时间只能运行一个未读记录超过 100,000 条的查询，整个网关最多同时运行四个；超出时，或不同查询总数超过 16 个时，返回 `429` `usage_busy` 和 `Retry-After`。短暂的初始额度之后，读取最多占四分之一的时间、每秒最多 4,000 个文件；有预留或结算正在写入时，每条记录最多等待 100 毫秒。全账号查询最多覆盖 `MUSE_USAGE_ALL_ACCOUNTS_DAYS` 天，默认 7；更长的区间会立即返回 `400` `usage_range_too_long`，`maxDays` 给出上限，未指定日期时覆盖这么多天。单账号查询只受 `MUSE_USAGE_QUERY_DAYS` 限制。打开 `/admin` 不读取合计；点击**查询用量**读取当前 UTC 日期，也可另选区间。
+
+桌面端和云端中转在响应结束后记录供应商回报的用量。桌面端从不直接调用供应商，因此网关不接受客户端上报用量，也不存在 `POST /api/muse.account/usage`。
+
+用量记录保存在私有目录 `MUSE_USAGE_ROOT`，默认是账号文件旁的 `usage`；`MUSE_USAGE_QUERY_DAYS` 限定单次查询的天数，默认 366。供管理员查看的逐次模型用量（账号、模型、结果和供应商回报的 token 数）保存在 SQLite 文件 `MUSE_MODEL_USAGE_FILE`，默认是账号文件旁的 `model-usage/requests.sqlite`。两者都放在发布目录之外并跨部署保留，各由一个网关进程写入。记录不含消息、生成内容、账号 Cookie 或供应商凭据。供应商未回报用量时会留下缺口，因此这些合计不是供应商账单。
+
+<a id="production-source"></a>
+## 生产源码
+
+本目录与 `../../integrations/localminidrama` 以正式网关发布版 `20261123-r35-jubian-models` 的源码为起点，统一为 LF 换行。`bot-cloud-ledger.js` 是正式环境从共享 `third_party` 目录加载的 Bot 云端账本，`bot-coordination.mjs` 改为从本目录导入它。这里的账号组织协调器、仅飞书登录策略、工作台、账号数据、用量账本、公司 CLI、制作费用和剧变原生准入均为正式实现。后续网关发布使用 `deploy/gateway` 下的发布脚本从此源码构建。
+
+自助注册：`MUSE_SELF_REGISTRATION=closed` 时 `/register` 的页面和表单都回 403，没人能自己建密码账号（正式环境自 2026-12-01 起）。登录页会隐藏注册入口。飞书登录（成员第一次登录时建账号）和已有账号的密码登录不变。不设或设为 `open` 时保留注册。
+
+不需要密钥、配置文件或服务器改动的开关默认开启。其余开关在运维人员配置前保持关闭；负责人决定 Flash 分流和开放目录保持关闭：
+
+| 设置 | 未设置时 | 修改方式 |
+|---|---|---|
+| `MUSE_DEEPSEEK_FLASH_ROUTING` | `deepseek-official` 使用其配置的供应商，网关不做故障切换 | [DeepSeek Flash 供应商路由](#deepseek-flash-supplier-routing) |
+| `MUSE_PUBLIC_MODEL_CATALOG` | `selected`：只公开 `MUSE_PUBLIC_MODEL_IDS` 里的公司模型，没设时用 [`public-model-catalog.mjs`](public-model-catalog.mjs) 中的 `PUBLIC_MODEL_IDS` | `all`：公开除内部 `jubian-gpt` 改路目标外的所有已配置供应商；其他值会阻止启动 |
+| `MUSE_WORKBENCH_LOGIN_CONFIG` | 关闭：`/workbench-login` 和 `/api/workbench-login/*` 返回 404 | 需要各工作台的服务端密钥；见[工作台登录](#workbench-sign-in) |
+| 飞书登录 `organizationSync` | 开启：登录时申请三项通讯录权限并保存用户所在部门 | 设为 `false` 关闭；见[飞书登录](#feishu-login) |
+| `MUSE_VOICE_SLOTS_DIR` | 开启：使用账号文件旁的 `voice-slots` | 改为其他绝对私密目录，或设为空以关闭[共享声线登记](#shared-voice-registration) |
+| `MUSE_BOT_TEAM_DB` | 开启：使用账号文件旁的 `bot-team.sqlite` | 改为其他私密 SQLite 文件，或设为空以关闭 Bot 团队账本 |
+| `MUSE_WEB_SEARCH_ORDER` | `deepseek,gpt,claude`：`/api/web/search` 先用 DeepSeek 自己的搜索接口，再通过剧变搜索（先 `gpt` 后 `claude`，用 `jubian` 路由的钥匙）；没有钥匙的来源跳过，所以没有 DeepSeek 钥匙时仍走剧变，一把能用的钥匙都没有时回 503 `web_search_unavailable` | 逗号分隔，最多三个，从 `deepseek`、`gpt`、`claude` 里选，按顺序试 |
+| `MUSE_WEB_SEARCH_DEEPSEEK_CREDENTIAL` | `MUSE_DEEPSEEK_RECOVERY_API_KEY`：DeepSeek 搜索用模型目录里网关最早直连 DeepSeek 官方时的钥匙；目录里没有这把时，用指向 `api.deepseek.com` 的 `deepseek-native` 或 `deepseek-official` 路由的钥匙 | 模型目录里一个凭据的名字，比如没有路由在用的那一个；它只发给 `api.deepseek.com`，有别的地址的路由也用这把钥匙时不用 |
+| `MUSE_FEISHU_ORGANIZATION_SYNC` | 由飞书登录配置里的 `organizationSync` 决定 | `off`：登录时不申请通讯录权限，和以前的正式环境一样；`on`：强制申请；其他值会阻止启动。后台组织同步不受影响 |
+| `MUSE_QUOTA_BLOCKED_FILE` | 开启：生成提交查 `/var/lib/muse-console/quota/blocked.json`，名单上的账号回 402 `quota_exhausted`；聊天不限量，从不查这个名单；文件不存在时谁也不拦；`MUSE_QUOTA_STALE_OPEN` 为 `on`（默认）时，超过 10 分钟没更新的名单不生效 | 改成其他路径；`MUSE_QUOTA_STALE_OPEN=off` 时过期名单照样生效 |
+| （无） | 开启：供应商回 402，或回 401/403 且说明余额用尽（`insufficient_user_quota`、余额不足、额度不足）时，聊天回 503 `upstream_unavailable` 并带 `Retry-After: 3600`，不再原样转出供应商的状态码；一小时比客户端重试策略最长的等待还长，所以桌面端马上停止重试，有别的路由能用这个模型时换过去。供应商说没有这个模型的通道（`model_not_found` 或「No available channel」）时也一样回 503。回复里写明 `reason`（`quota` 或 `no_channel`）和请求的 `model`，提示语写明是哪个模型、为什么，并建议换 `deepseek-v4.1-flash`。网关还在内存里记这两种拒绝：一个模型 5 分钟内被拒 2 次、中间没有成功，`/api/desktop-models/providers` 就给它加 `unavailable: {reason, since, until}`，description 前面加「暂不可用：…」；任何账号成功一次就去掉，否则最后一次拒绝后 10 分钟去掉，网关重启也清空 | 不能配置 |
+| `MUSE_MODEL_CONNECT_RETRIES`、`MUSE_MODEL_CONNECT_RETRY_DELAY_MS`、`MUSE_MODEL_DNS_CACHE_MS` | 开启：模型请求在发出任何字节前连接失败时，250 毫秒后重试一次；供应商地址缓存 30 秒 | `MUSE_MODEL_CONNECT_RETRIES=0` 关闭重试，`MUSE_MODEL_DNS_CACHE_MS=0` 关闭缓存；`MUSE_MODEL_CONNECT_RETRY_DELAY_MS` 设等待时间（0 表示立刻重试） |
+| `MUSE_GEN_DB` | 开启：启动时在账号文件旁建 `generations/generations.sqlite`（目录 0700，文件 0600），并拉取剧变的公开价目；对象存储的变量配好之前，出图和出视频接口回 503 `gen_not_configured`（它们还用模型目录里的剧变钥匙）；画质提升和擦字幕还需要 MediaKit 的变量 | 改成其他数据库路径 |
+| 市场策略 `web` | `bots-and-skills`：正式环境的 Bot 与 Skill 页面 | `skills` 需要构建好的市场浏览器模块，且目录服务在 `/me` 中返回 `accountId`；见 [Skill 市场代理](#skill-market-proxy) |
+
+`deployment/` 下的补丁工具只接受已退役的 `20261117-r24-native-company` 和 `20261117-r25-account-profile` 输入。
+
+<a id="muse-feedback-api"></a>
+## 意见箱
+
+已登录账号可以在 `/feedback` 页面或通过 `POST /api/muse.feedback` 提交问题或建议，并通过 `GET /api/muse.feedback` 或 `GET /api/muse.feedback/<id>` 读取本人记录。管理员可查看全部记录、导出或归档意见，并在核对 revision 后更新状态与回复。从 r43 起，管理台替 Muse 用户处理意见时会用请求头 `x-muse-via: muse` 标记这类改动，只认这一个值：对应的处理历史多记 `via: "muse"`，`/feedback` 页面在回复或归档说明旁边显示「经 Muse」。要等管理台开始发这个头、并且 r43 的 nginx 配置把公网请求里的这个头清掉，标记才会出现；这两半到位之前没有人会带它。从 r43 起别的请求都不带 `via`；这个头不给任何权限，就算被冒充，也只是把一条本来就有权写的历史记错标签，管理员检查、同源检查和写入限流都不变。从公网进来的请求，由 nginx 把这个头清掉。提交和处理须通过同源校验。收到用户反馈后，先评估再决定是否改动代码或发布版本。
+
+网页用一个输入框提交意见，可选附上最多三个文件，每个不超过 2 MiB。第一行用作标题。页面加载提交脚本后启用「发送意见」。网页和 Agent 提交的意见均进入「待解决」。`GET /api/muse.feedback` 的 `status=unresolved` 筛选包含状态为 `new`、`reviewing` 或 `planned` 的记录。「已解决」和「已关闭」使用各自的精确状态筛选。更新状态时填写存储状态值。列表默认包含已归档记录，可通过 `view=active` 或 `view=archived` 缩小查询范围。
+
+在 API 中，`attachments` 的每一项包含 `name` 和 Base64 编码的 `data`。网关根据文件签名识别 PNG、JPEG 和 WebP，其他文件使用 `application/octet-stream`。意见提交者和管理员可以通过 `GET /api/muse.feedback/<id>/attachments/<index>` 下载原始文件，附件序号从 0 开始。响应提供经清理的文件名。
+
+客户端可附带长度为 1–128 个 ASCII 字符的 `requestId`，以字母或数字开头，其余字符仅限字母、数字、`.`、`_`、`:` 或 `-`。同一账号以相同编号和相同标题、正文、类别、规范化附件重复提交时，返回 HTTP 201 和原记录，包含后来更新的状态与 revision。相同编号用于不同内容时返回 HTTP 409。网关将编号与内容的 SHA-256 指纹随记录原子保存，重启后仍可在核对每日提交限额前识别重复请求。不带编号的客户端逐次创建独立意见。客户端决定是否重试结果不明的提交，重试时须沿用原编号和内容。一个意见箱目录仅由一个网关进程写入。
+
+启动时，`record.json` 缺失或无效、写的是别的 id、缺少必需字段，或者与更早一条记录的提交编号重复的记录会被跳过，并记一行 `[muse-feedback] skipped damaged record <id>: <原因>`。被跳过的记录文件原样保留，其余记录照常提供。目录或文件读不了时，网关仍然停止启动。
+
+<a id="skill-market-proxy"></a>
+## Skill 市场代理
+
+`MUSE_MARKET_CONFIG` 启用 `/market`、同源网页资源和 `/api/market/v1/*`；省略时这些路由返回 HTTP 404。将它设为发布目录之外、绝对路径且仅所有者可读的普通 JSON 文件。网关将市场请求转发给单独配置的回环目录服务，不启动工作区 Agent。[市场包](../../packages/host/muse-market/README.zh.md) 定义发布物校验、审核、下载和本地安装。
+
+`upstream`、`secretFile`、`archiveBytes` 和 `requestTimeoutMs` 必填。`jsonRequestBytes`（默认 16384）、`jsonResponseBytes`（默认 64 MiB）和 `requestRatePerMinute`（默认 120）可选；`web` 也可选：`"bots-and-skills"`（默认）提供正式环境的 Bot 与 Skill 页面，`"skills"` 提供下文所述的 Skill 页面，后者需要发布目录旁有构建好的市场包浏览器模块，并且目录服务在 `/me` 中返回 `accountId`。`MUSE_MARKET_CONFIG` 为相对路径、出现未知字段或无效值时，启动失败：
+
+```json
+{
+  "upstream": "http://127.0.0.1:8921/",
+  "secretFile": "/etc/muse/market-gateway-secret",
+  "archiveBytes": 16777216,
+  "jsonRequestBytes": 65536,
+  "jsonResponseBytes": 4194304,
+  "requestTimeoutMs": 30000,
+  "requestRatePerMinute": 120
+}
+```
+
+`upstream` 只允许不含凭据、路径、查询参数或片段的 HTTP 回环源地址。原始请求路径和查询参数始终发往配置的主机与端口；含歧义的源目标会被拒绝。`secretFile` 为绝对路径、仅所有者可读且不是符号链接的普通文件，保存与目录服务共享的 32–256 字符 URL 安全密钥。浏览器凭据和权限标头会被移除；网关使用自己的共享 Bearer 凭据，并填写当前账号的 `id`、`username` 和 `admin`。密钥不进入浏览器或桌面端。
+
+`archiveBytes` 限制每次完整 ZIP 上传或下载；`jsonRequestBytes` 和 `jsonResponseBytes` 分别限制每次完整 JSON 请求与响应。字节限额均为不超过 64 MiB 的正整数。完整目录响应可能包含多条记录，必须整体满足 `jsonResponseBytes`；目录服务的单记录 `recordBytes` 是独立存储限额。`requestTimeoutMs` 为不超过 300000 的正整数，使用同一个截止时间覆盖邀请请求正文缓冲、上游传输和响应完成。`requestRatePerMinute` 为不超过 10000 的正整数，沿用网关按 IP 进行的准入控制。请求超限返回 413，上游响应超限返回 502，超过时限返回 504。若已发送部分响应，则关闭流，不把截断内容作为成功响应完成。关闭服务时停止新的准入、取消所属上游请求，并等待其连接清理。
+
+目录浏览向公众开放。身份、私有目录、下载和写入要求当前 Muse Cookie；写入还要求与配置一致的同源 `Origin`。邀请发布者另外要求当前管理员权限，以及目标账号已存在且未停用。每次请求重新检查登录有效性、账号 revision 和停用状态。网页写请求在 `x-muse-market-account` 中携带真实身份接口返回的账号 ID；若与当前登录不符，网关在联系目录服务前返回 409。该字段只作前置匹配，不提供身份或管理员权限，代理转发前会移除它。不带该标头的既有调用者保留原准入行为。撤权会影响下一次准入，不承诺取消目录服务已经接收的工作。伪造浏览器管理员标头不能获得权限。
+
+网页支持公开搜索、当前账号的发布、ZIP 私有草稿上传、独立提交审核及按 revision 审核。每次目录响应最多 100 条；按名称或发布编号搜索不表示完整目录。身份接口返回当前 `accountId`、发布团队和管理员能力。服务器接受原始字节并返回已校验元数据之前，所选 ZIP 只显示文件名与大小；浏览器不解析或改写包。原上传编号、账号、团队及不可变字节会在当前页内存中跨标签切换、结果不明、退出登录及同账号重新登录保留；其他账号不能复用。只有显式放弃或关闭站点才释放它，刷新页面或离开当前页也会丢失这份内存恢复状态。登录链接在另一个标签页打开，让市场页可保留结果不明的上传。审核结果不明时，网页读取原发布物及其 revision，不会自动使用新 revision 再次写入。
+
+`/market/config.json` 只公开当前代理策略的 `archiveBytes`、`jsonRequestBytes`、`jsonResponseBytes` 和 `requestTimeoutMs`。`/market/protocol.js` 提供市场包共享云端值解析器对应的独立浏览器构建；网关网页资源须与匹配的正常包构建一起交付。保存 Blob 前，下载会检查发布元数据、完整 ZIP 字节数、摘要标头及 WebCrypto SHA-256。网页下载不安装 Skill，也不改变默认选择。私有结果绑定当前账号和权限代次；退出、权限丢失或身份变化会阻止较早的异步回复恢复私有卡片、草稿正文或成功提示。网页提供中英文文案，以及浅色、深色和跟随系统主题。
+
+组合服务的调用者可向 `createAccountServer` 传入空的 `httpServer`。它可先监听回环端口零，让调用者取得实际源地址。工厂拒绝已有 request 或 upgrade 处理器的服务器，将自己的处理器挂到同一实例，并负责关闭清理。省略时仍创建新服务器。
+
+<a id="feishu-login"></a>
+## 飞书登录
+
+将 `MUSE_FEISHU_LOGIN_CONFIG` 设为发布目录之外、绝对路径且仅所有者可读的普通 JSON 文件；省略时关闭飞书入口。企业内部使用配置 `appType: "custom"`，并在飞书后台将应用可用范围设为允许登录的企业成员。已有机器人应用可增加网页能力；企业自建应用不开放给其他企业或飞书个人版用户。`appType: "store"` 仅适用于另行发布的商店应用，其安装与可用范围仍由飞书控制。开启网页应用能力，将重定向 URL 精确设为公开源地址加 `/auth/feishu/callback`。基础登录不申请手机号、邮箱、通讯录、消息或 `offline_access` 权限。复用已有应用时，飞书可能显示用户此前已授予的权限；Muse 保存已验证登录身份和明确启用的部门同步结果，不持久保存飞书令牌。
+
+```json
+{
+  "appType": "custom",
+  "appId": "cli_REPLACE_WITH_APP_ID",
+  "appSecret": "REPLACE_WITH_PRIVATE_APP_SECRET",
+  "redirectUri": "https://muse.aigc-pipeline.cn/auth/feishu/callback"
+}
+```
+
+`organizationSync` 默认为 `true`：登录时申请 `contact:contact.base:readonly`、`contact:user.department:readonly` 和 `contact:user.department_path:readonly`，并通过[飞书官方 Contact v3 用户接口](https://open.feishu.cn/document/server-docs/contact-v3/user/get)读取当前用户。发布前须在飞书应用中开通并发布这些用户身份权限，或把 `organizationSync` 设为 `false`：此时登录不申请这些权限，也不保存部门记录；已有用户在下次登录后看到部门。回调只在本次请求中使用临时用户令牌，不保存令牌。身份验证完成后，部门查询单独受 `requestTimeoutMs` 限制，查询超时记录为部门不可用，登录继续。服务关闭或回调连接断开仍会取消整个登录，阻止账号或会话提交。账号记录保存部门 ID、名称、格式化部门路径、上级部门 ID 和同步时间。缺少权限及同步不可用均有明确状态，不会覆盖成功登录；旧记录未同步时提示重新登录。部门信息是上次登录的同步快照，不是实时组织目录；租户标识不等于组织名称。
+
+`tokenEndpointVersion` 默认为 `"v3"`；`"v2"` 显式选择固定的 v2 端点以兼容。Muse 不自动回退，也不复用换取失败的授权码；选择版本后须从全新授权开始验证。[授权码文档](https://open.feishu.cn/document/authentication-management/access-token/obtain-oauth-code) 描述了 PKCE 搭配 v2 的方式；[SDK issue #230](https://github.com/larksuite/oapi-sdk-go/issues/230) 报告了 v3 返回 `20049`、v2 对照成功的情况，这不代表官方确认。
+
+可选策略字段为 `requestTimeoutMs`（默认 15000，范围 1000–60000）、`attemptTtlMs`（300000，范围 60000–600000）、`maxAttempts`（1000，范围 1–10000）和 `requestRatePerMinute`（60，范围 1–1000）。OAuth 使用 PKCE S256、一次性 state 和绑定浏览器的临时 Cookie；换取令牌失败不会重试。仅含已启用飞书授权表单的页面在 CSP `form-action` 中加入固定的 `https://accounts.feishu.cn` Origin 以允许 OAuth 跳转；其他页面仍只允许同源。反向代理不能把回调查询参数写入访问日志，因为其中含授权码和 state。Nginx 可使用精确的 `location = /auth/feishu/callback`，配置 `access_log off` 并沿用网关代理设置。令牌和应用密钥只留在服务器，不进入账号记录、桌面凭据、模型上下文或界面。失败诊断仅含阶段、固定错误分类、HTTP 状态、数值供应商错误码和耗时，不包含响应正文、身份或凭据。
+
+启用飞书后只显示飞书登录入口，登录和注册页面不渲染用户名、密码或注册表单。旧 POST 接口与账号数据继续兼容，未配置飞书的网关保留原有页面。普通飞书用户无需注册 Muse 用户名、设置密码或绑定账号。`GET /auth/feishu/start` 发起网页登录；`POST /auth/feishu/bind` 仍仅供已认证账号页发起明确的同源绑定，以衔接既有账号。绑定保留原 Muse ID、管理员标记、密码与工作区；新身份创建不带密码的普通账号。姓名与邮箱不合并账号。为所有者启用登录前，应在已认证的原 `ylk` 管理员会话中绑定其已验证飞书身份；首次登录顺序不能授予管理员权限。
+
+隔离本地验收仅在 `MUSE_ENVIRONMENT=development`，或两个库工厂均接收明确的开发环境时，允许 `http://localhost:<port>/auth/feishu/callback` 或 `http://127.0.0.1:<port>/auth/feishu/callback`。登记回调必须与公开 Origin 精确匹配。正式环境仍要求 HTTPS；其他 HTTP 主机、用户信息与回调查询参数均拒绝。Secure、HttpOnly、`__Host-` Cookie 与 OAuth 校验保持启用。监听仅限回环地址，并使用独立账号与会话文件；不得转接正式回调或复用正式环境可写数据。真实供应商授权与浏览器 Cookie 行为须在本地验证。
+
+`POST /api/muse.activity` 仅接受已登录同源客户端的 `{ "activity": "task-start" }`，为当前账号记录服务器时间。桌面端上报用户主动发起的轮次，排除子代理、自动目标、模型重试和目录刷新；不携带任务内容与本地路径。这是尽力上报的使用统计元数据，不是全部用户操作的审计；离线或请求失败时不重试、不补传。`MUSE_ACTIVITY_RATE_PER_MINUTE` 配置每账号／IP 每分钟最多接收次数（默认 120，范围 1–10000）。账号存储读取版本 1 和 2，变更时写入版本 2；切换或回滚网关前须遵循[账号升级指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-feishu-accounts/guide.zh.md)。
+
+<a id="shared-voice-registration"></a>
+<a id="workbench-sign-in"></a>
+## 工作台登录
+
+剧本工坊（`script-workshop`）和镜流（`jingliu`）分别注册客户端。将 `MUSE_WORKBENCH_LOGIN_CONFIG` 指向仅文件所有者可读写的 JSON 配置文件绝对路径。以工作台标识为键，值为含 `callbackUri`（固定 HTTPS 回调地址，本机测试可用数字回环地址的 HTTP）和 `serverSecret`（生成 32 字节随机值后用 base64url 编码）的对象。未配置文件时网关关闭此组接口。每个工作台后端仅持有自己的密钥。
+
+浏览器登录时，工作台后端创建本地登录请求，生成随机 state 与 verifier，携带自己的 bearer 密钥向 `/api/workbench-login/start` 发送 JSON 格式的 POST 请求 `{audience, challenge, state}`。state 和 challenge 都为 43 个 base64url 字符，challenge 由 verifier 的 SHA-256 摘要编码而成。后端将浏览器引向返回的 `authorizeUrl`。用户在 Muse 确认当前账号后，Muse 跳回登记的地址，携带 `state` 以及 `code` 或 `error=access_denied`。每个登录请求十分钟后过期。工作台接收回调时核对发起登录的浏览器和 state。
+
+桌面登录时，Muse 宿主使用自己的网关会话和完整 Muse Origin 向 `/api/workbench-login/grant` 发送 POST 请求 `{audience, challenge}`，随后将收到的 `{code, expiresIn}` 交给工作台。两种登录方式均由工作台后端携带自己的 bearer 密钥，向 `/api/workbench-login/redeem` 发送 JSON 格式的 POST 请求 `{audience, code, verifier}` 兑换身份。授权码有效期 60 秒，仅可兑换一次，兑换时检查原 Muse 会话、账号和权限版本仍有效。返回值为 `{issuer, sub, username}`。工作台核对预先配置的 issuer，将本地会话关联到稳定的 `(issuer, sub)`，并负责本地会话的有效期和撤销。
+
+登录请求和授权码保存在单个网关进程内。重启后需重新发起登录。完整登录流程应路由至同一实例。代理和应用日志应排除回调查询参数、授权请求正文和凭据。
+
+## 共享声线登记
+
+POST /api/jubian/voice-slots 的状态保存在 MUSE_VOICE_SLOTS_DIR，路径必须是不可变发布目录之外的绝对私密持久目录；默认使用账号文件旁的 voice-slots，设为空值则关闭该接口。MUSE_VOICE_SLOTS_LEASE_MS、MUSE_VOICE_SLOTS_LOCK_WAIT_MS、MUSE_VOICE_SLOTS_LOCK_POLL_MS 和 MUSE_VOICE_SLOTS_TIMEOUT_MS 分别配置认领到期、锁等待／轮询及供应商核验超时。接口要求有效的 Muse Cookie 或 Bearer 会话、同源写请求和私密 X-Jubian-Token。每项操作通过固定源地址核验精确剧变项目访问权；ready／complete 还要求 delFlag=0 且无冲突删除标记，并核对真实音频资产、规范人物／时期标签及 HTTPS 地址。供应商凭据不持久化、不返回。
+
+操作为 acquire、start、complete、abandon 与 read，键包含项目／人物／人生时期及原登记操作。排他文件系统锁在多个网关进程间串行化写入。只有尚未开始的认领会到期，持久化 submitted 操作不会放行第二次创建。完成后保留精确资产 ID，不悄悄更换。未知结果沿原操作对账。遗留锁目录须确认写进程已停止后由运维核查，不能删除 submitted 回执，不能把登录过期当成重新创建许可。接口关闭时返回 503。服务协调参与的新 Muse 客户端，不阻止剧变网页或旧客户端写入，也不自动删除资产。
+
+替换已就绪声线前，须独立核验精确旧资产所属项目、槽位及明确删除状态，仅成功的 data:null 不能释放槽位。新操作接收仅向其所有者返回的 replaces_asset_id 许可，start 再次核验删除状态。当前回执改变前，原账号／key 已通过 retired-<hash>.json 持久化关闭。未使用的替代登记预留在到期或放弃后仍保留此许可，重新预留时再次核验删除状态。备份整个 MUSE_VOICE_SLOTS_DIR，包含已退役回执；参见[升级指南](../../docs/upgrade-guide/v0.2.2-rc.2/deleted-voice-replacement/guide.zh.md)。不要通过移除 submitted 或已退役回执来解除登记阻塞。
+
+## 生成转发
+
+`/api/muse/gen/*` 为已登录账号运行花钱的出图、出视频、画质提升和字幕擦除任务（Bearer 会话或 Cookie；写请求需要公开 Origin）。请求和回答都是 JSON，带 `cache-control: no-store`；出错一律是 `{code, reason}`，`reason` 是客户端照原话显示的中文短句。每个账号每分钟的上限：`POST /api/muse/gen/{image|video|upscale|erase}` 各 60 次，立即回 `202 {job_id, request_id, state}`；`POST /api/muse/gen/{kind}/quote` 120 次、`POST /api/muse/gen/video/estimate` 60 次（最多 200 项），只报价，不记录、不花钱；`GET /api/muse/gen/jobs/{id}` 和 `GET /api/muse/gen/jobs` 合计 120 次；`POST /api/muse/gen/media` 120 次（1–120 个结果编号，每个对象一条签名链接，最长一小时）；`POST /api/muse/gen/upload` 60 次（一条 15 分钟有效的签名 PUT，图片不超过 20 MB，视频不超过 2 GB）；`GET /api/muse/gen/models` 60 次。
+
+同一个 `request_id` 加同样的请求体，回原来那张回执；`carded` 和 `project`、`purpose`、`episode` 这几个标签不算请求体不同，只改了它们的重试也拿到原来那张回执。其他不同回 409 `request_conflict`。任何提交之前，停用名单上的账号收到 402 `quota_exhausted` 和名单里的原因。不点名模型的出图请求用 `muse-image`：按配置的渠道链，遇到供应商拒绝、余额不足、429、5xx、连接失败或超时就换下一个渠道（超时的那次记 `possible_double_charge`），内容或参数被拒不换；冷却时间内先试上次成功的渠道。点名的出图模型和所有出视频模型都不换：供应商出错时任务以 `upstream_unavailable` 结束（出图附 `hint`，出视频附带价格的 `alternatives`）。花钱的调用拿不到明确回答就记 `uncertain`，绝不重交。重启后，还没发出的排队任务重新运行，供应商任务继续查进度，没得到回答的调用记 `uncertain`。成品复制进 TOS，键为 `muse-gen/out/<年月>/<任务>/<序号>.<扩展名>`（剧变的 base64 图从内存写入，地址类结果由 TOS 服务端拉取）；上传放在 `muse-gen/in/<年月>/<编号>.<扩展名>`。记录只存提示词前 500 个字，不进日志。提交可以带标签 `project`（最多 100 字）、`purpose`（`asset`、`shot`、`poster` 或 `other`）和 `episode`（1–10000）；网关原样记录，并在任务里返回。`MUSE_GEN_UNAVAILABLE` 不替换模型表也能把模型标为不可用：用逗号分隔的 `<模型 id>=<原因>`（原因最多 100 字，不含 `,`、`=` 和控制字符），效果和在 `MUSE_GEN_MODELS_FILE` 的模型上写 `unavailable: {reason}` 相同。`/models` 列出不可用的模型时带 `status: "unavailable"` 和原因；点名它的提交回 400 `model_unavailable`，`/video/estimate` 对它报不可用而不报价，出图渠道链跳过它，也从不把它作为备选。写了模型表里没有的 id 时，生成部分在启动时关闭，网关其余部分照常运行。供应商那一次失败时，日志记任务、模型、失败类别、HTTP 状态和供应商的简短错误码，不记错误原文。
+
+价格取自剧变免钥匙的公开 `/api/pricing`，缓存一小时：有计费公式的按回报用量精确结算，只有倍率的行和模型表里实测的 `fenPerImage` 记为估算，MediaKit 画质提升按标准版每输出分钟 0.75 元乘分辨率和帧率系数，字幕擦除（精细化版）每分钟视频 1 元（火山公开价，12-01）。算不出的价格是 `null`，不记 0。剧变钥匙用模型目录里 `jubian` 供应商的凭据（与联网搜索相同）；`MUSE_GEN_JUBIAN_BASE_URL` 可替换 `https://gw.jubianai.net`。`MUSE_GEN_DB` 默认是账号文件旁的 `generations/generations.sqlite`（目录 0700，文件 0600，WAL；管理台按 `updated_at` 只读复制）。`MUSE_GEN_MODELS_FILE` 替换内置模型表（出图渠道链、冷却时间、换渠道的错误类别、出视频模型、画质提升分辨率），`MUSE_GEN_THUMBS=off` 时回原文件而不是 TOS 缩略图。对象存储读镜流的 `FW_TOS_ACCESS_KEY_ID`、`FW_TOS_ACCESS_KEY_SECRET`、`FW_TOS_BUCKET`、`FW_TOS_REGION`、`FW_TOS_ENDPOINT` 和 `FW_TOS_PUBLIC_ENDPOINT`；MediaKit 读 `FW_MEDIAKIT_API_KEY`、`FW_MEDIAKIT_RESOLUTION`、`FW_MEDIAKIT_SCENE` 和 `FW_MEDIAKIT_BASE_URL`。缺哪一部分，对应接口回 503 `gen_not_configured`；生成部分启动失败时，网关其余部分照常运行。
+
+管理台写停用名单 `MUSE_QUOTA_BLOCKED_FILE`（默认 `/var/lib/muse-console/quota/blocked.json`）和查看名单 `MUSE_GEN_VIEWERS_FILE`（默认 `/var/lib/muse-console/access/viewers.json`）；网关按修改时间最多每 30 秒重读一次。停用名单坏了保留上一份好的；超过十分钟没更新，在 `MUSE_QUOTA_STALE_OPEN=on`（默认）时当作空名单，设为 `off` 时继续生效。名单里可选的 `quotas`（`{<账号>: {quota_fen, used_fen}}`，本期设了额度的每个人）供 `GET /api/muse/gen/quota`（每分钟 60 次）使用，回答已登录本人的 `{period, month, limit_fen, used_fen, left_fen, unpriced, enforced, blocked, reason?, as_of, stale}`：没设额度或没有名单时金额为 null，`left_fen` 最小为 0，`used_fen` 比最新的任务晚一个管理台复制周期。`unpriced` 是没定价的调用次数，`used_fen` 不含它们；当前名单带 `quotas` 时 `enforced` 为 true，管理台只在拦截开着时写 `quotas`。`quotas` 每项里不认识的键一律忽略。名单里有本人的金额时，生成提交的 402 `quota_exhausted` 也带上 `limit_fen` 和 `left_fen`。停用项的 `reason` 原样显示；可选的 `kind`（`unallocated` 或 `used_up`）和 `lead_name`（最多 40 字）以 `quota_kind`、`lead_name` 出现在这个 402 和额度接口里，两者的其他取值一律忽略。聊天从不查这份名单，改由额度账本限制（见「额度账本」）。供应商因为没钱拒绝（402 或额度不足的回答）时改回 503 `{error: {code: "upstream_unavailable"}}`，不说成个人额度。看别人的记录、任务和媒体要过查看名单（`all`，或 `sees[看的人]`）；名单缺失、损坏或超过一小时没更新时只认本人。
+
+## 额度账本
+
+每一笔花钱的调用都受同一本个人账限制（主人 12-01）：两个模型转发里的聊天，出图、出视频、画质提升、字幕擦除任务，转写和联网搜索。`MUSE_CREDIT_DB`（默认是账号文件旁的 `credit/credit.sqlite`，目录 0700，文件 0600，WAL；设为空则关闭账本）记钱包（`company`、`d:<飞书部门>`、`g:<组长>`、`p:<账号>`）、划拨和每次调用一笔扣费，单位是百万分之一元。开关文件 `MUSE_CREDIT_MODE_FILE`（默认 `credit/mode.json`，内容 `{"mode":"off"|"record"|"enforce"}`，最多每 30 秒重读一次；文件不存在就是 `off`）不用重启就能切换：`record` 只记不拦，`enforce` 还会拦。
+
+付钱的永远是会话所属的账号；`x-muse-bot-id`、`x-muse-bot-name`（百分号编码）、`x-muse-session`、`x-muse-batch` 和 `x-muse-project` 只给报表打标签。聊天请求在任何模型看到之前先占住它的上限花费（输入字节数 ÷ 3 加输出上限，按所请求模型的剧变价），剩的钱要大于 0；主人的模型链换到下一个模型时重新估占用；请求结束后按实测用量、以实际回答的模型价格扣，回答了但没有用量的按输入估算扣，没有任何供应商回答的整笔退回。出图、出视频等任务在任务行建立之前、中间不等待，整笔占住报价（同一个 `request_id` 只占一次），结束时按实际花费结算，没花钱或被取消就退回，结果不明（`uncertain`）时继续占着。转写和搜索在开始前检查，没钱了就拦；转写完成后按核实过的时长和服务扣（每小时：`flash` 4.5 元、`standard-v1` 2.3 元、`standard-v2` 0.8 元），搜索按来源扣（`deepseek` 每次 0.005 元，其余未定价、记 0）；`MUSE_CREDIT_PRICES_FILE` 可替换这些默认价。拦截回 402 `quota_exhausted`，发生在调用任何供应商之前，带一句说清找谁加钱的中文 `reason`、`quota_kind`（`unallocated`、`used_up`、`not_enough`）、`left_fen`，知道时还带 `need_fen` 和 `lead_name`；聊天把这些放在 OpenAI 格式的 `error` 对象里，模型链遇到它不会往下换。聊天请求没有结束的占用，30 分钟后退回。
+
+钱只能经 `POST /api/muse/credit/transfer` `{request_id, from, to, fen, reason?, via}` 移动（每分钟 60 次；同一个 `request_id` 只给一次）：主人和管理员能动任何钱，包括给自己；管理台钱款名单文件 `MUSE_MONEY_TREE_FILE`（`{version:1, generated_at, groups:{组长:[账号]}, departments:{编号:{heads:[账号]}}, names?}`，超过一小时不用）里的部门负责人，能把部门的钱分给本部门的组和人，也能收回；组长能把组里的钱分给组员，也能收回。从公司给某人或某组的钱，记账时经过收钱一方所在的飞书部门（根以下第 `MUSE_CREDIT_DEPT_LEVEL` 级，默认 1）。在 `MUSE_CREDIT_OPENING_BEFORE`（ISO 时间）之前建的账号，一次性开户 5000 元：在第一次花钱的调用时，或在启动后 2 分钟和 10 分钟的批量里；之后新建的账号不会自动拿到。`GET /api/muse/credit/{me,summary,charges,wallets,transfers,notices}` 按看的人能看到的范围读钱（单位分）：主人和管理员看全部，部门负责人看本部门，组长看本组，其他人只看自己。用到 80%、95% 和 100% 时（主人另外在 50% 和「照最近三天的花法三天内会用完」时）发提醒，用登录用的飞书应用私信本人，80% 起也发给他的组长；发送失败记日志，提醒留在账本里。
+
+## 连接器
+
+`/api/muse/connectors*` 为已登录账号（Bearer 会话或 Cookie；写操作需要公开 Origin）保存本人的消耗（`nexus`，短剧投放消耗）和剧壳（`drama-shell`，剧壳剧本库）token，并用它做一组固定的读取。回复里不会有 token 或对方的原文；错误是 `{code, reason}`，`reason` 是中文：409 `connector_not_connected` 或 `connector_expired`，502 `connector_upstream_failed`，429 `rate_limited`，503 `connector_not_configured`，400 `invalid_request`，403 `forbidden`，404 `not_found`。
+
+- `GET /api/muse/connectors` 回 `{connectors: [{id, state: none|ready|expired|failed, checked_at, reason}]}`。`PUT /api/muse/connectors/{nexus|drama-shell}/token` 带 `{token}`（最多 8 KiB，`Bearer ` 前缀会去掉），先用它试一次（nexus `getInfo`，剧壳 `GET /dramas?page_size=1`），连同结果保存，回新的状态；`DELETE` 删除。
+- `GET .../nexus/day?date=YYYY-MM-DD` 按页读出一个北京日期里每部剧的消耗，并和 nexus 自己的 `/summary` 核对：`{date, rows: [{drama, online, type, total, sphd, sphmp, sphgx, adq, jl}], summary: {matches, detail_total, summary_total}, fetched_at, intraday, cached}`。每个人的结果按保存的 token 缓存，今天的保留 `MUSE_NEXUS_TODAY_CACHE_MS`（默认 10 分钟），之前日期的保留 `MUSE_NEXUS_PAST_CACHE_MS`（默认 6 小时）。保存或移除 token 后，用原 token 获取的按天缓存、剧本列表和管理权限均失效。连接器请求尚未结束时，若对应 token 已变更，请求返回 409 `connector_changed`。重试写操作前请先读取操作状态。
+- `GET .../drama-shell/search?keyword=&page=`、`.../drama-shell/dramas/{id}/scripts`（只列剧本文件）和 `.../drama-shell/files/{id}/url`（签名直链）。只有同一个人一小时内列出过的剧本文件才给直链。
+- 对方回 401，或 nexus 回 HTTP 200 加 `code: 401`，就把 token 标为 `expired`；之后的读取直接回 `connector_expired`，不再调对方，直到本人重新保存 token。每人每分钟最多 `MUSE_CONNECTOR_READS_PER_MINUTE`（默认 60）次读取和保存，另外最多 `MUSE_CONNECTOR_WRITES_PER_MINUTE`（默认 300）次剧壳上传调用（`drama-shell/me|create|drama|files|presign|register|instant|multipart-*`）；调对方超过 `MUSE_CONNECTOR_TIMEOUT_MS`（默认 30000）就超时。
+
+token 用 AES-256-GCM 封存在 `tokens.sqlite`，并绑定账号和连接器；32 字节的钥匙（原始字节、64 位十六进制或 base64）从 `MUSE_CONNECTOR_KEY_FILE` 读，这个普通文件要网关用户能读、同组和其他人不能读，例如用 systemd `LoadCredential=` 传入；在 `$CREDENTIALS_DIRECTORY` 里，systemd 的 ACL 掩码显示成的同组可读位不算违规。没有可用的钥匙时，所有连接器路由都回 503。每次碰到对方或命中按天缓存的读取、每次 token 测试，都在 `calls.sqlite` 的 `connector_calls` 里加一行（`id, account_id, connector, endpoint, query_json, at, result: ok|unauthorized|failed, rows, bytes, ms, cached`，按 `at` 建索引），不记 token，也不记回复内容。这两个文件和剧壳上传用的 `creates.sqlite` 都是 0600，放在 `MUSE_CONNECTORS_DIR`（默认是账号文件旁的 `connectors`，0700）。`MUSE_NEXUS_BASE` 和 `MUSE_DRAMA_SHELL_BASE` 覆盖 `https://nexus.tjhaozew.top/prod-api` 与 `https://drama-web.jubianai.net/api/v1`。地址不是 `https:` 时，连接器不会发出 token，除非 `MUSE_CONNECTOR_PLAINTEXT_ALLOWED`（逗号分隔的连接器 id，只在主人点头后设置）列出了它；否则它的读取和保存在调对方之前就回 503 `connector_not_configured`，启动日志会列出被拒的连接器。启动时，地址是 http 的连接器会向自己地址的 https 形式发一次不带任何凭据的 GET，并校验证书；拿回 JSON 时，这个连接器在本次运行里改走 https，日志会写明。
+
+**剧壳上传**（`connectors-shell-write.mjs`）：`GET …/drama-shell/me`（本人在剧壳里的 `name`、`role` 和 `team`；剧壳在这里不给组）、`PUT …/drama-shell/creates/{请求号}`（建一部剧：`title`、`episode_count`，可选 `paid_episode`、`drama_type` `anime|live_comic|digital_human`、`market` `domestic|overseas`、`age_group`；回 `{request_id, created, drama}`）、`GET …/drama-shell/creates/{请求号}`（`{request_id, state: none|uncertain|created, drama_id}`，不调剧壳）、`GET …/dramas/{id}`（带 `writable`）和 `…/dramas/{id}/files`，以及 `POST …/dramas/{id}/files` 和它的 `/presign`、`/instant`、`/multipart/init|complete|abort`。只放行这些控制类调用，跟读接口走同一套 token、明文、过期、限频和记录规则；文件内容从本人的 Muse 直接传到剧壳签好的存储地址。请求号由调用方定（16–64 个 `A-Za-z0-9_-`），网关在建剧请求发给剧壳之前先把它记进 `creates.sqlite`：同一个请求号加同样的字段，回它建好的那部剧；字段不同回 400；剧壳没给回答的（超时、连接断了、5xx、回答读不懂），不再发，回 409 `create_uncertain`。只有剧壳明确拒绝的，或者还没离开网关就停下的，请求号才放开。往一部剧里写，要么这部剧是本人通过这些接口建的（不管剧壳报的 `can_manage` 是什么），要么剧壳回 `can_manage`（本人所在的组；确认过的 10 分钟内不再问，本人保存或删除 token 时作废），否则回 403 `forbidden`。没有删除、改名和编辑。记录里的名字是 `drama-shell/me|create|drama|files|presign|register|instant|multipart-init|multipart-complete|multipart-abort`。
+
+**剧壳导入**（`shell-import.mjs`，独立的命令；[`shell-import-timer.py`](../../deploy/gateway/shell-import/shell-import-timer.py) 把它装成 systemd 定时器，以网关用户每 4 小时跑一次）：用 `MUSE_SHELL_IMPORT_ACCOUNT` 存着的 token，只在这个账号的消耗和剧壳两个连接器都是 `ready`、也允许发送 token 时才跑。一次按页取每部剧从 2020-01-01 到昨天的消耗；取到的行数比消耗系统自己报的总数少时，这一轮算失败，保留上一份表。每个剧目的累计消耗（剧目、上线剧名、分、截至昨天、取数时间）存进连接器目录旁的 `drama_spend.sqlite`（表 `drama_spend`，0600，每轮整表换新）给管理台复制。同一个剧目的几行算一部剧，消耗加在一起；不低于 `MUSE_SHELL_IMPORT_THRESHOLD`（默认 500000 元）的剧目，按统一写法后的剧名在剧壳搜索的所有页里（最多 10 页）正好对上一部才算：先用剧目，再用它的上线剧名，几个上线剧名必须对上同一部剧壳的剧。一个名字有几部完全同名的、几个上线剧名对上不同的剧，或者剧壳里同一部剧被两个剧目对上，都跳过。剧本文件名显示是读不了的格式（老 `.doc`、`.pdf`）时，什么都不下载就跳过这部剧。其余的用剧壳签的链接下载，按文件开头的字节来读：是 zip 就当 docx 读，名字是 `.docx`、`.txt`、`.md` 的其他文件当文字读。只在不用猜的时候才分集：一模一样的文件只算一份；一份整部剧本按「第N集」那几行、以及整行只有「N集」的行（「09集」）分开，前面的分集大纲（集号第一次往回走之前的那串标题，每行「第N集」后面有字、之间只有空行）连同开头的内容放进第一集，一集的提要标题紧挨着这一集的正文标题时并成一集，别的重复标题或者缺了某一集的标题都跳过这部剧；几份整部剧本只有在各管不同的集、中间不缺集时才拼在一起；分集文件各算一集，集号用剧壳标的，没标就用文件里那一个集标题；同一集有两个不同的文件（通常是初稿和修改稿）时跳过这部剧。分好的集和 `说明.json`（管理台的导入字段，不含控制字符；`spendThrough` 是取数的最后一天）写进 `MUSE_SHELL_IMPORT_ROOT/剧壳-<编号>/`：先写在 `.` 开头的名字下再换上去，文件 0640。每次跳过和原因都记在连接器目录旁的 `shell-imports.sqlite`，每一轮还在日志里按原因数一遍跳过的部数（不写剧名）；那里也记着文件哈希，文件没变的剧不再写。匹配结果和文件检查（包括跳过的）一天内复用；`SHELL_IMPORT_RULES` 变了时，下一轮把它们忘掉，每部剧重新检查。每天的复查先列这部剧的文件，剧壳列出的编号、文件名、大小和 md5 都没变时，沿用上一次的结果，什么都不下载；有文件没给 md5 时，重新下载比对。每一轮最多复查 `MUSE_SHELL_IMPORT_MAX_RECHECKS`（默认 10）部到期的剧，先查最久没查的，这样复查分摊到一天的几轮里。一轮跑完后，这一轮没导入、也没保留的 `剧壳-<编号>` 文件夹（旧规则写的、后来对上了别的剧，或者这次跳过的）挪成 `.retired-剧壳-<编号>-<北京时间>`，管理台不读这种名字；搜索或下载失败的剧保留原来的文件夹。有一部剧搜索失败时只跳过这一部，这一轮接着跑。剧一部一部处理，每部真的去剧壳搜过的剧之后、搜索的页和页之间停 `MUSE_SHELL_IMPORT_PAUSE_MS`（默认 1500 毫秒）。调用记成 `import/nexus-cumulative|shell-search|shell-scripts|shell-file-url`；对方回 401 就把那个连接器标成已过期，这一轮结束。退出码 0 是跑完或跳过，1 是失败，2 是配置不对。 每轮固定使用开始时读取的消耗和剧壳凭证版本。等待回执或签名下载期间，任一凭证变更都会丢弃迟到的结果，本轮以 `credential-changed` 结束。
+
+**剧变同步**（`jubian-reads.mjs` 和 `jubian-sync.mjs`，在网关进程里跑，`MUSE_JUBIAN_SYNC=on` 才开）：剧变的 token 就是本人的剧变网页登录，能转账、能出片。网关拿它只发 `JUBIAN_READ_PATHS` 列出的固定 `GET`：`/getInfo`、`/quota/account/listUser`、`/quota/account/userAvailable`、`/aigc/script/list`、`/aigc/episode/list`、`/aigc/storyboard/list`、`/admin/aigc/video/task/list`、`/script/center/pool/list|detail/{id}|manuscriptFile/{id}`。每个请求发出前都按这张表整条比对，不跟随跳转，回复最多 8 MB。全网关的剧变请求排成一队：同一时间只有一个，两个请求开始之间至少隔 `MUSE_JUBIAN_MIN_INTERVAL_MS`（默认 1000 毫秒）。`MUSE_JUBIAN_BASE` 覆盖 `https://web.jubianai.net/prod-api`，必须是 https。保存剧变 token 时先读一次 `/getInfo` 测试，测试通过就马上给这个人同步一轮。同步每 30 分钟一轮，挨个读每个存了剧变 token 的人：先读身份和余额（累计、剩余、预扣，可用 = 剩余 − 预扣；没有权限读那一行时改读单个可用额），再读这个 token 看得到的全部项目，然后挑最近更新的 20 个项目读分镜数、任务数和最新任务（25 分钟内别人刚读过的项目不再读）。分镜或任务涨了、或者有了新任务，项目就算在动，并重新读它的分镜和分集。每 4 小时一轮读剧本中心：连上的人看得到的稿件都收成定稿，写进 `MUSE_JUBIAN_IMPORT_ROOT/剧变-<稿件id>/`，格式和剧壳导入一样，`说明.json` 里 `source` 是 `jubian`。稿件的剧变更新时间没变就不下载（每周复查一次）；下载下来的文件哈希没变就不重写；每轮最多下载 20 份。稿件文件用剧变给的 https 地址下载，不带 token，也不跟随跳转。每人每轮最多 60 个请求。结果存在连接器目录旁的 `jubian.sqlite`（0600），给管理台复制。调用记成 `jubian/me|balance|projects|project-probe|project-detail|manuscripts|manuscript-file`。对方回 401 就把这个人的剧变连接标成已过期；回 429 或 5xx，这一轮停下，暂停 30 分钟。`POST /api/muse/connectors/jubian/refresh`（可带 `{"project": 剧变项目id}`）只给本人马上同步一轮，每人每两分钟最多一次，回 202；带了项目、而这个人看得到它时，这个项目的分镜、分集和任务也一起读。 每个人的一轮同步固定使用同一凭证版本，签名稿件下载也在此范围内。换证后丢弃旧请求的迟到回执。401 只会把实际发送的凭证版本标为过期。
+
+## Release inputs
+
+网关开始监听后，启动日志报告实际回环端口。隔离部署检查可设置 `MUSE_PORT=0`，由操作系统分配可用端口。
+
+网关需要 Node 22 或更新版本，以及账号、模型、知识库路由使用的发布根目录 DSH 依赖。云端工作区模式和管理员运行时上下文还需要对应版本的 `muse-runtime` 与 `global` 发布目录；桌面工作区模式不启动云端 Agent。复制进每个新的不可变发布目录后，在本目录运行 `npm ci --omit=dev`；`package-lock.json` 锁定 TOS SDK 和 WebSocket 传输依赖。启用 ASR 时，服务器必须具备 `ffprobe`。账号数据库、知识库文件、凭据和 ASR 任务账本不得复制进发布树。
+
+### 桌面端浏览器登录
+
+`POST /api/desktop-login/start` 签发私密兑换密钥、公开授权网址与核对码。客户端提交 `provider=feishu` 且网关启用飞书时，返回的入口网址直接跳转到飞书官方授权 UI，不先展示 Muse 登录页。未提供该字段的请求继续返回原授权网址，兼容旧桌面版本。OAuth 保留 PKCE 与绑定浏览器的单次 state，随后返回 MUSE 设备确认页。用户核对桌面端显示的设备码并以同源 POST 确认后，设备才能登录；含 `desktop_login` 的 GET 不会批准设备。未配置飞书的网关保留密码登录和明确的设备确认。原有 `/desktop-login` 飞书表单继续兼容：同源 POST 消耗与独立 HttpOnly 浏览器随机 Cookie 绑定的单次表单凭据，回调只能批准该仍待完成的请求，无需再次确认。`POST /api/desktop-login/check` 必须携带原始私密密钥，仅兑换一次授权，通过 `Set-Cookie` 签发独立桌面会话。`POST /api/desktop-login/cancel` 取消尚未兑换的请求。密钥不进入 URL，首次签发后也不再出现在响应正文；授权和状态响应禁止缓存。取消、到期或刷新授权页会使待完成的飞书设备同意失效。兑换前退出网页登录、重置密码或撤销账号会使授权失效；兑换完成后，网页与桌面端分别退出。
+
+请求仅存在内存中，十分钟后到期，每进程最多1,000个；告知桌面端的轮询间隔为两秒。工厂参数 `desktopLoginOptions` 可配置 `ttlMs`、`maxAttempts` 与 `pollIntervalMs`。网关重启会清除待完成授权，单次兑换的结果丢失时需要重新登录。兑换后沿用既有的持久化会话策略。网关与桌面改动须配套部署；不需要注册操作系统 URL 协议或启动本地回调监听器。
+
+### 账号会话
+
+网关会把 `MUSE_ACCOUNTS_FILE` 解析为绝对路径，并默认将登录会话写入同目录的 `sessions.json`；也可用 `MUSE_SESSIONS_FILE` 指定另一个绝对路径。两个文件都应位于不可变发布目录之外、不会暴露给用户的同一私有持久化目录。会话写入复用账号存储的仅所有者可访问目录和 0600 原子文件机制。文件只包含 token 的 SHA-256 摘要、账号 ID、账号 revision 与到期时间，不包含 bearer token 或 cookie 明文。一个会话文件只能由一个网关进程使用。
+
+`MUSE_SESSION_TTL_MS` 配置新签发会话的有效期，范围为 60,000 毫秒至 7,776,000,000 毫秒（90 天）。默认值为 2,592,000,000 毫秒（30 天），用于覆盖桌面端隔日恢复，同时保持有限期而非永久登录。已签发会话保留签发时记录的到期时间。启动时不恢复已过期记录，并从文件中清理。退出登录、修改或重置密码，以及每次启用或禁用账号导致的 revision 变化，都会撤销受影响记录。
+
+会话文件不存在是有效状态，网关以空会话启动，因此未增加新配置的部署仍可沿用原账号配置。旧网关进程中仅存于内存的会话无法重建，所以首次上线可能要求现有用户登录一次。启用持久化后签发的会话可跨后续网关重启和发布指针切换恢复。升级和回滚都应保留会话文件，且不得在开发与生产环境之间复制会话数据。
+
+服务从 `MUSE_ASR_CONFIG` 指向的私有 JSON 文件读取配置。省略此变量即关闭 ASR，已登录的 ASR 请求返回 503。Linux 上该文件须为权限 0600 的普通文件，包含以下字段：
+
+| 字段 | 用途 |
+|---|---|
+| `appId`、`accessToken` | 旧单应用的服务器专用凭据。使用资源池时，以 `defaultPoolId` 保留原应用；若同时提供顶层 `appId`，它必须与该资源一致。 |
+| `providerKind` | 旧单资源默认值：`standard`（1.0）或 `flash`；显式资源分别声明版本。 |
+| `resources`、`quotaGroups`、`defaultPoolId` | 资源声明 `poolId`、`appId`、私密 `accessToken`、`quotaGroup`、`maxConcurrentJobs` 及对应 `serviceVersion`／`resourceId`。组声明 `id`、共享 `maxConcurrentJobs` 及可选日额度；默认资源处理未提供用途的请求并保留旧归属。 |
+| `routes` | 用途映射：`{ "subtitles": "flash", "screenplay": "standard-v2" }`；兼容时显式选择 `standard-v1`。混合池须使用这些服务类型并提供对应资源。 |
+| `speakerDiarization`, `speakerDiarizationVersion`, `speakerLongAudioSeconds` | 剧本标准转写默认启用说话人分离，使用版本 `200`，以 180 秒区分短、长音频模式。可显式关闭或选择 `300`，后者不发送仅适用于 `200` 的模式。保留 `speaker_id`、`additions.speaker_id` 和实际 AUC `additions.speaker` 字段，别名冲突会使结果失败；编号区分同一任务内的声音，不能直接确定角色姓名。 |
+| 组 `submitQps`、`queryQps` | 标准版提交与查询的独立频率，各默认 10；合计不超过 20 QPS。提交间隔从写入持久回执后开始计算。这两个值不表示在途任务数。 |
+| 组 `rollingAudioWindowSeconds`、`maxRollingAudioSeconds` | 可选且成对配置的组时长上限，覆盖所有账号与版本。标准版部署使用 1,800 秒／1,800,000 音频秒，对应官方半小时提交 500 小时限制。 |
+| `legacyAppId` | 用于迁移无资源字段收据的原应用 ID，默认取保留的顶层 `appId`。显式资源池存在旧收据时必须提供此归属，并与默认应用一致。 |
+| `maxConcurrentJobs`、`maxQueuedJobs` | 全局工作线程上限与真实等待容量（默认 20）。旧线程默认 5 且不能超过 5；资源池按组与应用／服务组合计算容量，显式全局上限不得更大。标准版名额保留到完成，包括未知结果；连续确认终止失败时释放名额，不重提原任务。提供方排队超时 `55001011` 属于终止失败。等待队列满时返回 429。 |
+| `requestRatePerMinute` | 每账号／IP 每分钟共享的 ASR 提交／状态请求上限，默认 60；须覆盖并发客户端轮询需求，不改变提供方提交／查询 QPS。 |
+| `maxPendingUploadsPerAccount` | 每账号未完成上传上限（默认 4）；请求等待前次账号上传与额度预约后才暂存，超过上限返回 429。 |
+| `storageKind`、`gatewayStorage` | 标准版存储：`tos`（旧默认）或显式 `gateway`。网关需要独立的绝对私有 `root`、路径严格为 `/api/asr/audio/` 的 HTTPS `baseURL` 及至少 32 UTF-8 字节的服务器私密 `secret`；极速版均不需要。 |
+| `accessKeyId`、`secretAccessKey` | 服务器私密 TOS 凭据，仅标准版 `storageKind: tos` 需要。 |
+| `bucket`、`region`、`endpoint`、`prefix` | 使用 TOS 时的私有桶、匹配区域的官方端点及以 `/` 结尾的临时前缀。 |
+| `root` | 发布树外的私有绝对路径，保存按账号隔离的任务收据和短期暂存音频。 |
+| `ffprobePath` | 服务器 `ffprobe`，核验真实编码和时长以执行限额。 |
+| `timeoutMs`、`signedUrlTtlSeconds`、`pollIntervalMs` | 提供方／验证超时；覆盖媒体时长加一小时且不超过七天的签名期限；标准版查询间隔默认 5,000 毫秒，允许 1,000–60,000 毫秒。 |
+| `queryBackoffMaxMs`、`queryBlockedRetryMs` | 标准查询失败从 `pollIntervalMs` 指数退避，默认上限 60,000 毫秒；已知 lifetime 额度及 HTTP 401／403 默认间隔 300,000 毫秒。两项均为不超过一天的正整数毫秒，前者不得小于查询间隔，后者不得小于前者。 |
+| `maxAudioBytes`、`maxDurationSeconds` | 上传大小与时长上限；极速版逐请求另限 100,000,000 字节／7,200 秒，标准版时长不超过 18,000 秒。混合池可使用较长的标准版时长，同时保留极速版限制。 |
+| `terminalQueryConfirmations` | 标准任务连续返回相同明确终止状态的确认次数，默认3次；随后失败并释放 worker。处理中或查询不可用会重置计数。 |
+| `maxProcessingSeconds` | 标准任务提交后超过此秒数仍在处理（默认 21,600 秒）即报告 `uncertain`：供应商可能已受理并计费，因此收据保留原任务 ID、不表示可以重新提交，工作线程继续查询原任务。巡检对既没有工作线程在跑、也不在排队等工作线程的已提交收据应用同一上限。 |
+| `maxDailySeconds`、`maxDailyJobs`、`maxActiveJobs` | 每账号计费上限；兼容字段 `maxActiveJobs` 保持 1，预约串行执行。已受理任务可按共享工作线程限制排队。 |
+| `retentionSeconds`、`sweepIntervalSeconds` | 音频留存覆盖媒体时长加一小时；标准版留存不得超过下载签名有效期。清理间隔至少 60 秒且不超过留存时间。 |
+
+标准版音频使用私有 TOS 或网关存储。TOS 上传前核验桶 ACL 与策略，只接受所有者授权及没有 Allow 语句的策略。对象使用私有 ACL，匿名 GET 必须返回 403，签名分段 GET 必须成功后才计费。预检失败留下失败收据，不提交提供方任务。网关存储在启动时检查私有目录，监听就绪后才恢复排队任务。
+
+网关存储在账号鉴权前处理 `/api/asr/audio/` 的签名 GET／HEAD，禁止无签名读取。HMAC 绑定对象 UUID、期限与内容摘要，有效签名支持单段 HTTP Range，替换内容使旧签名失效。完成、静音或留存到期删除暂存文件并保留收据；反向代理转发该路由时不得记录查询参数（`access_log off` 或只记录 URI）。签名 URL 是临时下载凭据，无须 TOS 账号或客户端上传凭据。
+
+账号鉴权 API 接受 `audio/mpeg` 与 `audio/wav`，计费前核验 MP3 或 16 kHz 单声道 PCM16 WAV。两个服务类型均持久排队，独立于提供方完成时间返回 202；排队显示为 `processing`。结果含以秒计的 `start`、`end`、`text` 及可选 `words`，省略空白词与零时长标点。极速版直接发送 base64 `audio.data`，不使用 URL 存储。启动恢复未提交的极速版工作；持久写入 `submitting` 后中断则转为 `uncertain`，不查询也不自动重提。无效响应仍保留未知，只有提交前失败允许重试上传。
+
+标准 1.0 与 2.0 工作线程只提交一次，随后查询原任务直到完成或静音。标准任务处于处理中或未知状态时，活动的恢复工作线程占用应用／服务／组并发名额，重启后会恢复原任务的工作线程；状态读取不额外查询提供方。留存到期删除音频，但留存到期本身不授权另起计费请求，也不释放仍未解决的标准任务工作线程名额。已经结束但结果未知的极速请求保留原收据和计费身份，没有活动或重启恢复的本地工作线程；没有本地工作线程不证明提供方完成、取消或退款。日额度与滚动音频额度仍按收据账本计算。修改容量前核查未解决的提供方任务。缺 `providerKind` 的旧收据保持标准 1.0 语义，须保留原存储与服务定义。每份账本只运行一个网关，多个部署须分配共享额度；`close()` 停止受理与轮询并等待自身操作完成，不取消提供方任务。 网关收到 `SIGTERM` 或 `SIGINT` 时先停止新 ASR 上传，自身响应结束前保留签名音频及状态读取，随后关闭 HTTP 与模型监听器；重复信号共享一次关闭。账本 Worker 故障及所持有的留存清理故障在资源释放后报告；客户端上传被拒绝本身不会导致关闭失败。服务管理器的停止超时须大于最长提供方超时加上传与清理时间，强制终止不能保留尚未返回的极速响应。 提供方状态码 `20000002` 返回 `queued: true`，进入 `20000001` 识别中后清除该标记。标准请求把中文映射为 `audio.language: "zh-CN"`，自动识别使用 `request.enable_auto_lang`。请求显式关闭语义顺滑（`enable_ddc: false`），保留语气词和重复表达；剧本说话人分离使用配置的长短非会议模式，声音编号不等于角色姓名。
+
+标准查询失败保留原收据，并持久保存连续失败次数与下次查询时间，重启后沿用。HTTP 429 明确指出 `qps` 或 `concurrency` 时，延后已声明共享额度组的查询；其他 429 只延后原应用／服务组合，防止一个耗尽额度的应用阻塞健康应用。提供方有效的 1–86,400 秒数字 `Retry-After` 优先于较短的配置间隔。缓存状态通过 `recovery.retry_after` 返回剩余秒数。`provider_diagnostic.quota_type` 仅保留识别出的额度名称（`qps`、`concurrency`、`audio_duration`、`audio_duration_saas`、`audio_duration_lifetime`、`text_words_lifetime`、`tokens_lifetime`），不返回提供方原始消息或正文；没有可识别额度消息的数字限制码保持未分类。已知 lifetime 额度返回 `recovery.next_action: "inspect_receipt"`，管理员须恢复原资源额度后才能恢复原任务；后台低频查询不表示额度会自行重置。鉴权错误也需要管理员检查。查询成功清除失败退避，不改变任务、应用、服务或计费预约。
+
+状态读取或留存清理会把已过期、尚未提交的等待任务标记为 `failed` 并带上 `retentionExpired`，删除其暂存音频、释放等待预约，无须等到工作线程空闲。收据保留原任务身份，返回 `inspect_receipt`，不自动重试上传。受理、调度与等待任务过期处理串行执行；已派发的工作线程仍负责自身任务与清理。
+
+网关启动时核验已有收据，并在内存中保留精简账本供受理和调度使用。收据原子替换成功后才更新内存账本；重启后仍以持久收据为准。留存清理仍会读取收据文件并报告无效数据，但无需清理的已完成收据不会进入受理队列。每份账本只运行一个网关，运行期间不要修改账本。
+
+极速版对客户端允许的 `zh` 和 `auto` 都使用提供方默认语言检测，不发送显式语言选项。标准版中文转剧本请求使用提供方默认中英模型以保留说话人分离能力；旧标准版请求保留原有语言参数。
+
+标准查询返回 45000006（来源音频下载失败）、45000092（任务不存在）或 55001010（任务超时）时，只有连续 terminalQueryConfirmations 次相同响应才记为 failed。保留原回执和任务 ID，已提交的失败 key 不再提交，已预留的计费额度仍保留；这不证明退款或实际收费结果。其他未知响应继续查询原任务。调度在每个账号内选择当前可用资源，避免被堵住的标准任务阻止该账号的快速转写。
+
+### ASR 应用资源池
+
+资源／组 ID 为稳定的小写 ASCII 标识；应用 ID 接受 ASCII 字母、数字、下划线与连字符，不允许前后空白。服务为 `flash`（`volc.bigasr.auc_turbo`）、`standard-v1`（`volc.bigasr.auc`）及 `standard-v2`（`volc.seedasr.auc`）。容量按 `(appId, resourceId)` 识别，同一组合的两个 key 须声明同组及同并发，key 不扩大组容量。只有供应商独立授予的资源组才扩大可用线程容量。标准版可在多个应用间共享一个保守资源组，该组上限与全局上限由部署显式配置；服务行数及 key 数量不证明独立的供应商额度。
+
+可选 `X-Muse-Asr-Purpose: subtitles|screenplay` 选择服务器路由：字幕用极速版，混合池剧本转写默认标准 2.0，可显式配置标准 1.0。未提供用途时保留旧客户端默认路由；每个幂等键永久保留原用途，包括未提供用途，改变则返回 409。路由变更只影响新键；等待容量与日额度独立，部署保留等待 30、每账号每天 1,000 任务／180,000 秒。组日额度按 UTC 日统一预约所有账号；滚动时长额度跨午夜计入未知计费及排队预约，在接受新计费收据前返回 `provider_rate`。
+
+预约优先使用有空位的应用／服务；调度轮流处理账号，在可用资源内保留等待顺序并执行资源／组／全局限制。只有尚无提交时间戳的排队请求可以在核验共享日额度和滚动预约后，转到原服务版本的空闲应用；重新绑定先持久化再向提供方发请求。用途、任务 ID、音频摘要和预约时间戳不变；提交中、处理中及未知任务始终保留原应用和服务。启动先核验全部归属，再给旧收据补缺失绑定，原字段、提供方类型与未提供用途不变；缺应用字段时要求 `legacyAppId` 与保留默认资源一致，旧单应用代码不能恢复新绑定。资源缺失或应用／组／服务／存储变更会拒绝启动。存在收据时保留定义；私有账本字段不改变已发布 Session 数据。
+
+响应保留旧状态值、可选 `queued: true` 和实际 `service_version`；带用途请求再增加 `purpose`。失败可报告 `provider_rejected`、`provider_unavailable` 或提交前的 `storage_unavailable`。可选 `provider_diagnostic` 只含校验过的操作、HTTP／提供方状态和固定原因 `timeout`、`transport`、`http`、`response`、`json`、`result` 或 `audio`；旧收据缺原因时仍省略。标准版提交或极速版识别收到 HTTP 429 时，`quota_type` 保留提供方明确返回且在白名单内的额度类型。仍须按原任务对账。`recovery` 说明支持的操作：查询原标准任务、等待当前极速响应、核查已结束的未知极速收据、使用结果，或用同 ID 恢复未提交上传；不授权再次付费提交。未知极速任务没有提供方查询能力，反复读取不变的服务器收据无法恢复丢失的同步响应。诊断不证明收费或退款；凭据、签名 URL、响应正文、原始异常与应用身份不进入响应。每个有收据的任务响应还带 `account_inflight`，即该账号尚未结束（含结果不明）的收据数；收据本身不保存这个字段。
+
+账号自己的音频仍在暂存、持久收据尚未写入时，查询返回 `preparing` 和恢复动作 `wait`。此临时响应不代表已向提供方提交，也不会跨网关重启保留；上传失败后仍可能返回 404。
+
+HTTP 拒绝保留 `error` 并增加 `error_code`：`queue_full`、`upload_busy`、`daily_quota`、`provider_rate`、`request_rate`、`server_draining`、`invalid_request` 或 `idempotency_conflict`。队列／上传上限与排空状态带 `Retry-After: 2`，滚动额度给出最早重试间隔；提交与查询共享每账号／IP 每分钟 `requestRatePerMinute` 次限制（默认 60），超出带 `Retry-After: 60`，日额度不提示立即重试。未受理上传在容量恢复后沿用原 ID；已受理或未知收据须对账，不以新 ID 重提。
+
+`GET /api/admin/asr/diagnostics` 只允许已登录且短时提升权限仍有效的管理员访问，并把访问写入管理员审计日志。审计持久化后重新核验授权；已取消的请求不读取诊断。响应禁止缓存，只包含内存聚合数量和配置上限：active、worker 与 waiting 占用，按服务版本和额度组汇总的使用量，标准版未解决任务的年龄桶，以及本次网关进程启动以来的 `queue_full` 类别。该接口不读取或修改收据，也不返回账号、任务、应用、音频、路径、提供方响应或凭据数据；网关重启后计数清零。
+
+凭据值不得进入 Git、systemd `Environment=`、桌面设置、日志或模型工具结果。开发环境和正式环境都通过 `MUSE_KB_VAULT` 与私有 `MUSE_KB_SECRET` 文件启用知识库机器端点。`MUSE_KB_DOCUMENT_GRANTS` 指向由管理员维护、位于可写共享 vault 和编辑器可写目录外的普通 JSON 文件；在 POSIX 上，用户组和其他用户不能写入该文件。未设置文件路径时，不授权任何共享文档。网关在检索或阅读前核对每份共享文档的完整 SHA-256。不能仅凭开发 vault 的文件数量或标题把它复制到正式环境。未配置知识库时机器端点不存在；启用后，未鉴权的 `/api/kb/mcp` 请求返回 401。
+
+启用知识库的网关启动前，须把 `MUSE_KB_USER_ROOT` 指向共享 vault 外已存在、仅所有者可访问的绝对目录。目录缺失、权限过宽或与共享 vault 重叠会阻止启动。已登录账号每次可用 `ingest_script` 提交 1–12 段复核后的 Markdown 剧本；请求上限为 2 MiB，单段上限为 400,000 字符。每段的标题、项目相对来源标识与不可变正文按稳定账号 ID 分开保存；结果逐项报告已写入、已存在或失败。账号可通过 `search`、`read` 和 `read_opening` 阅读自己的 `private/SRC-...` ID；其他账号和机器令牌不能读取这些私有 ID。Muse 召回使用目录、全文关键词和页面链接；MCP 端点不调用语义向量。此工具不上传视频二进制。桌面端使用前，服务器须完成部署和配置；只发布源码不会启用此功能。
+
+桌面模型调用复用网页版的账号会话和全局模型目录。`GET /api/desktop-models/providers` 返回公开元数据；`POST /api/desktop-models/:provider/chat/completions` 接受会话令牌作为 Bearer 凭据，并要求已配置的公开 Origin。上游密钥始终保留在服务器。私有目录中的 `zhipu-official` 凭据数组在桌面和云端工作间路由上都使用[共享模型 Key 资源池](#model-key-pools)。单个凭据及其他供应商对已认证请求不设置 Muse 自有的每账号或共享并发上限；Desktop 路由没有 Muse 模型请求频率限制。上游供应商限流与模型输出上限仍然有效。退出登录、账号撤销、会话过期与客户端取消会中止所属请求。由凭据检查造成的拒绝会带 `x-muse-auth`：`upstream` 表示供应商拒绝了网关自己的凭据，`session` 表示本人的 Muse 登录已结束，`missing` 表示这条路由还没配凭据。这个头说明哪一项检查失败，让桌面端照实报告：登录结束和未配凭据都不算供应商故障，因此也不按供应商故障重试；供应商以余额不足拒绝时仍是普通的供应商回答，不带这个头。其他回答都不带它。启动网关前删除已移除的环境设置 `MUSE_DESKTOP_MODEL_MAX_ACTIVE` 和 `MUSE_DESKTOP_MODEL_MAX_TOTAL`；存在这些设置会拒绝启动并给出迁移提示。
+
+全局目录中的各模型可将 `defaultReasoningEffort` 声明为其 `reasoningEfforts` 映射中已启用的键。两条转发路径只在请求未提供 `reasoning_effort` 时将默认档位映射成上游值；请求显式选择的受支持档位优先。未配置默认档位时保留提供方默认行为。GLM-5.3 请求通过 `clear_thinking: false` 在工具续接时保留思考，关闭该模型思考的请求会被拒绝。配置中的 `maxTokens` 为省略输出上限的请求提供默认值并限制更大的请求，显式更小的上限保持原值。直接编辑私有目录文件后须重启网关；管理员设置更新实时生效。
+
+上游拒绝通过固定的 `error.code` 与 `error.message` 区分认证、额度、限流、上下文、输出上限和无效参数。提供方内容审核的拒绝为 `content_filter`，`error.reason` 为 `image`、`text` 或 `input`；提供方点名图片时另带 `error.image_index`（提供方从 0 起的序号，只有数字）。413 或因请求体大小被拒为 `payload_too_large`，带 `error.request_bytes`（转发的字节数）；请求体超过 24 MiB 时中转自己以 413 `payload_too_large` 拒绝，带 `error.limit_bytes`。其他 `invalid_request_error` 在提供方指明原因时还带 `error.reason` 和该原因的固定文字：`empty_content`、`tool_sequence`（工具调用没有对应结果）、`image` 或 `parameter`。分类最多读取 64 KiB，提供方控制的诊断和凭据不会返回。仅提及额度而未说明耗尽，不会归为额度耗尽。上游 429 拒绝会保留经验证的整数 `Retry-After`。未知服务器失败返回通用错误；结束原因 `finish_reason: length` 仍报告输出截断。
+
+桌面端直连供应商已移除：网关从不向客户端发送供应商地址或密钥，`GET /api/desktop-models/access` 和 `/api/desktop-models/zhipu-official/leases` 不再存在。`MUSE_DESKTOP_MODEL_TRANSPORT` 取 `relay` 以外的值，或存在已移除的 `MUSE_ZHIPU_DIRECT_TOKEN_MS`、`MUSE_ZHIPU_DIRECT_REQUEST_MS`、`MUSE_ZHIPU_DIRECT_CHECK_MS`、`MUSE_ZHIPU_DIRECT_GRACE_MS` 和 `MUSE_USAGE_RATE_PER_MINUTE` 时，启动会拒绝并给出迁移提示；部署前删除这些设置。曾以 `direct` 运行的网关已把真实供应商密钥分发给所有已登录的桌面端，因此要在各供应商处轮换这些密钥：在此之前，网关之外的副本仍然有效。账号文件旁遗留的 `model-direct-leases.json` 不含密钥，可以删除。
+
+选定的 Muse 账号目录供应官方 DeepSeek Flash、V4 Pro，七个云映模型（包括 GLM-5.3-Flash），以及 [`selected-models.mjs`](selected-models.mjs) 定义的智谱官方 GLM-5.3-Flash 与 FlashX。DeepSeek 和智谱分别使用官方 Chat Completions 路由；云映路由沿用运营者现有 API 根地址。各路由使用独立的服务器凭据引用；用户登录 Muse 后无需填写供应商密钥。桌面端的自定义供应商与独立 Codex 订阅各自保留其凭据与目录。准备这份目录不会部署或启用它。
+
+对外公开的目录比这份目录更窄：`selected` 策略只列出 `MUSE_PUBLIC_MODEL_IDS` 里的条目（逗号分隔，1–64 个互不相同的条目，按显示顺序；每条是 `<路由>/<模型 id>`，或是 `jubian` 路由下的裸 id；路由按它第一次出现的顺序排列，第一个模型是默认），没设时是 `jubian` 下的 `deepseek-v4.1-flash`、`deepseek-v4.1-flash-abliterated` 和 `gpt-6-astra`，名称都是各自的 id；写错的值会让网关启动失败；`MUSE_PUBLIC_MODEL_ROLES` 给公开的模型写一行用途（`|` 分隔的 `<条目>=<用途>`，每条用途最多 80 字），作为该模型的 `description` 公开，客户端和 Muse 选模型时能看出每个模型用来做什么；`MUSE_TEXT_ONLY_MODELS`（逗号分隔，条目写法同上）里的模型不管目录写的输入类型是什么，都公开成只收文字，Muse 发请求前会去掉图片，不会再被上游以 400 拒绝；它从不列出原生 DeepSeek 部分，也不列出其他路由或 id。未列出的路由仍会处理请求，因此在目录移除它之前，用它保存的选择仍有回复。`missingPublicModels` 会报告目录缺少公开 id 中的哪几个；一个一个都没有的目录会公开空清单，所以切换发布前先运行它。`selected-models.mjs` 生成的路由对应云映和智谱，不再对外公开。
+
+模型链：`MUSE_MODEL_FALLBACK_CHAIN` 按主人定的顺序列出 2–16 个条目，写法同 `MUSE_PUBLIC_MODEL_IDS`。请求链里的某个模型时，如果供应商因为凭据、余额、通道、限流、内容审核或上下文长度拒绝，或回 5xx，或在回出任何内容前连接失败，就交给链里的下一个模型，一路往下；带图的请求跳过只收文字的模型，当前标为暂不可用的模型放到最后再试。由后面的模型回答时，回复带 `x-muse-model-answered: <模型>`，请求元数据在 `model_fallbacks` 里列出跳过的模型、在 `answered_model` 里写回答的模型；最后一个模型的拒绝照旧回给客户端。`MUSE_RETIRED_MODEL_IDS`（要先有模型链）列出从清单里撤下的模型：它们仍留在目录里，带 `unavailable: {reason: "retired"}`，这样已保存的会话还有可调用的模型；请求它们时由链的第一个模型起依次回答。不设时一切照旧。
+
+运行 `node services/muse-accounts/prepare-selected-models.mjs`，通过 `--source` 和 `--output` 提供绝对路径；输出必须位于仓库与分发目录之外。源文件是现有版本二私密模型目录（`MUSE_MODEL_CONFIG` 加 `.native`）；新输出的父目录必须已存在，且仅所有者可访问。DeepSeek 密钥从仅所有者可读的 `--deepseek-key-file` 或运营者进程的 `DEEPSEEK_API_KEY` 读取。单个独立智谱密钥可由运营者 `MUSE_ZHIPU_API_KEY` 提供，多个密钥可通过 JSON 数组环境变量 `MUSE_ZHIPU_API_KEYS` 提供；仅所有者可读的 `--zhipu-key-file` 支持每行一个密钥，单行仍保持单值行为。现有私有目录中的 `MUSE_ZHIPU_API_KEY` 同样可以是单值或数组。云映通常沿用唯一明确的现有端点和凭据，也可通过 `--yunying-base-url`、`--yunying-key-file` 或运营者 `MUSE_YUNYING_API_KEY` 覆盖。继承和覆盖始终保留已验证的云映来源站点；其他供应商的相同模型 ID 不授权复用凭据。命令以排他创建方式生成 0600 候选文件和原文件的精确 `.source-backup`，不修改源文件。已有输出会被拒绝；仅打印模型 ID、修订号及文件摘要，候选文件和备份不得提交或打包。
+
+部署前必须将当前源文件与收据的 `sourceSha256` 比对，保留私密备份，再原子替换服务器 `.native` 文件并重启网关。报告可用前，应核查登录后的目录并实测工具连续调用。回滚时还原精确私密备份并重启网关。此次替换会撤回其他全部共享模型；已有会话若选中了撤回模型，必须重新选择可用模型。选定容量和输出预算见[模型预算表](#selected-model-budgets)，上游限制仍然有效。准备的目录不添加并发上限。
+
+<a id="model-key-pools"></a>
+### 模型请求诊断
+
+两个模型中转入口将 `x-muse-client-request-id` 严格校验为 UUID，并为每次 HTTP 请求生成独立的 `server_request_id`，通过 `x-muse-server-request-id` 返回。诊断把这些标识关联到收到与转发的请求字节数、请求与实际模型 ID、HTTP 状态、长度受限的响应标识、提供方原始结束原因及可用的数值用量。客户端标识重复可能表示 SDK 重试，不代表同一次 HTTP 尝试。
+
+有界响应观察器保持转发字节不变，记录是否看到了 `[DONE]`、普通 EOF、取消或传输错误。元数据过大或格式无效时保持不可用，不作为语义核对成功。诊断不包含请求和响应正文、凭据、Cookie、完整标头或异常原文；例外是上游拒绝后的 `upstream_error`：提供方的 `code`、`type` 和 `message`，先将已知凭据替换为 `<redacted>`，再分别截断至 64、64 和 120 个字符，只留在服务器日志里，不进用量账本，也不回给客户端；供应商给出自己的请求编号时（剧变的 `X-Oneapi-Request-Id`，也是剧变逐条扣费记录的键），诊断记录（服务器日志里的 `[muse-model-metadata]` 行）把最后一次供应商尝试的编号记为 `upstream_request_id`，`supplier_attempts` 里每次尝试各记自己的编号；用量账本的结果把最后一次尝试的编号记为 `upstreamRequestId`；剧变出图任务完成时把它记在 `units_json` 的 `upstream_request_id` 里，剧变拒绝或回了不能用的结果时记在那次尝试的 `attempts_json` 条目里；不保存原始请求或 SSE 正文，不证明稿件质量，也不改变准入、重试与计费。网关改动的部署与桌面构建分别进行。
+
+### 模型上游连接
+
+模型转发和接口探测只把供应商主机解析为公网 IPv4 地址，并连接第一个结果。`MUSE_MODEL_DNS_CACHE_MS`（默认 30000，范围 0–300000；0 表示不复用）按主机复用已校验的结果；解析失败和非公网结果不缓存。解析失败在诊断 `error_code` 中保留解析器错误码，如 `EAI_AGAIN` 或 `ENOTFOUND`；非公网结果报告 `ERR_MUSE_NO_PUBLIC_IPV4`，不重试。
+
+新连接在解析、TCP 连接或 TLS 握手阶段失败、尚未发出任何请求字节时，网关等待 `MUSE_MODEL_CONNECT_RETRY_DELAY_MS`（默认 250，范围 0–5000）后重新解析主机并重试一次。`MUSE_MODEL_CONNECT_RETRIES`（默认 1，范围 0–1）设定重试次数。TLS 握手完成后、复用的长连接上、收到上游 HTTP 状态后或请求取消后的失败一律不重试，因为供应商可能已收到并计费。重试过的请求在诊断记录中增加 `connect_retries` 和 `connect_retry_error_code`。取值无效时网关启动失败。启用 DeepSeek Flash 供应商路由时，第一条线路的连接前失败改走另一条线路，不重试同一线路。
+
+### DeepSeek Flash 供应商路由
+
+将 `MUSE_DEEPSEEK_FLASH_ROUTING` 指向私有 JSON 文件，即可提供一个 DeepSeek V4.1 Flash 入口。`jubian` 和 `bailian` 各包含私有模型目录中的 `provider` 和准确的 `model`。剧变使用 `https://gw.jubianai.net` 与 `deepseek-v4.1-flash`，百炼使用阿里云百炼工作空间端点或 `https://dashscope.aliyuncs.com`，路径为 `/compatible-mode/v1`，模型为 `deepseek-v4.1-flash-1017`。两条线路各自需要可用凭据。统一入口公布两条线路共同支持的能力。
+
+```json
+{
+  "jubian": { "provider": "jubian-flash-upstream", "model": "deepseek-v4.1-flash" },
+  "bailian": { "provider": "alibaba-bailian", "model": "deepseek-v4.1-flash-1017" },
+  "hide": []
+}
+```
+
+桌面模型目录隐藏两条源线路及可选 `hide` 中列出的模型。网关把 64 位小写十六进制 `x-muse-model-session` 限定在已验证的账号内。旧客户端按账号固定线路。开始向客户端发送数据前遇到可重试故障，网关可以尝试另一条线路一次，对方接受后该会话固定到新线路。已接受的切换保存到账号文件旁的 `deepseek-flash-affinity.json`。会话路由标识留在网关。已向客户端发送的流不会触发供应商切换。
+
+用独立网关、账号存储与模型目录测试。在测试目录的 `jubian-pro` 供应商下添加 `deepseek-v4-pro`，即可使用 DS Bot 的默认 Pro 档案。Flash 环境变量与 DS Bot `taskRouting` 配置分别启用对应功能。
+
+### 剧变自动选模试点
+
+运行 `node services/muse-accounts/prepare-selected-models.mjs --source <私有目录文件> --output <私有试点文件> --append-jubian-tested <凭据引用>` 可以准备单独的原生模型目录。凭据引用须已在源目录中绑定到剧变供应商。命令保留源文件、凭据绑定、现有模型和默认选择。新增的 `jubian-tested` 线路将试点名单中的模型请求发往剧变。用独立网关和测试账号加载输出。在 DS Bot 配置中设置 `taskRouting.enabled: true` 和 `taskRouting.mode: auto` 即可启用自动派单。
+
+### 模型 Key 资源池
+
+智谱数组凭据让桌面和云端工作间请求共用一个网关并发池，由 `MUSE_ZHIPU_KEY_CONCURRENCY`（默认 20）、`MUSE_ZHIPU_QUEUE_LIMIT`（1000）和 `MUSE_ZHIPU_QUEUE_TIMEOUT_MS`（120000）配置。队列满或等待超时会在调用供应商前失败；领取结果不明时不会自动重试。
+
+流式中转原样转发字节，直到完整的 SSE `data: [DONE]` 事件，随后关闭上游响应和请求，并在下游发送完成后释放名额。仅收到 `finish_reason` 不会结束转发：后续工具调用片段、其他候选回复和用量仍然保留。支持分片 UTF-8 以及 LF、CRLF 和 CR 事件分隔符；最后一个 CR 立即结束事件，已收到的可选 LF 一并保留。不含 `[DONE]` 的流仍在普通 EOF 时结束；非流式 JSON 保持不变。已转发响应的 `Server-Timing` 字段仅包含耗时：`gateway-queue` 表示使用 Key 资源池时的名额等待时间，`upstream-headers` 表示从发送请求到收到上游 HTTP 响应头的时间，包含建连。这两项都不是模型首 token 延迟，也不包含请求内容、账号标识或凭据。
+
+## Desktop website access
+
+网关入口默认使用 `MUSE_WORKSPACE_MODE=desktop`。桌面安装通过 `/api/desktop/connect` 连接。没有有效登录的连接只完成握手，收到 `{"type":"rejected","reason":"login-invalid"}` 后以关闭码 1008 关闭，已发出的桌面端都会因此停止重连；其他 WebSocket 路径没有登录时仍回 401。`MUSE_DESKTOP_REFUSED_RATE_PER_MINUTE` 限制同一来源地址每分钟被拒的次数（默认 120，范围 1–10000），同一分钟内再连回 429 和 `Retry-After: 60`。浏览器登录后，`/` 在仅一台电脑在线时自动进入；多台或没有电脑在线时显示电脑选择页。`/computers` 始终打开选择页，显示账号所属电脑的名称、操作系统、在线状态和最近连接时间。普通浏览器访问不会启动云端 agent。显式设置 `MUSE_WORKSPACE_MODE=cloud` 可保留云端工作间；`createAccountServer` 库工厂为兼容现有调用者，仍保留该默认值。
+
+显式管理员账号上下文在独立口令提升权限后，使用 `MUSE_RUNTIME_SOCKET` 指定的既有运行时 broker（默认 `/run/muse-runtime/broker.sock`）。普通桌面接口既不启动云端工作间，也不延长其活动时间。每个管理员上下文仍绑定其登录、目标与到期时间；其他账号或后续登录不能复用该授权。这些上下文不会改变用户的桌面绑定。
+
+桌面用 Muse cookie 和安装 UUID 认证，并发送电脑名称和操作系统。不同安装可以同时连接。同一 UUID 重连时，仅替换该安装的旧连接。账号存储保留离线电脑，并兼容旧 `desktopDeviceId` 记录；旧客户端使用基于 UUID 的名称。电脑列表只显示当前已登录且在线的安装。重设密码、停用、退出与过期会撤销对应连接。浏览器退出仅关闭自己的观察，不会让单独登录的桌面退出。
+
+HTTP 上传、事件流、Range 响应和原生 `/api/remote.mux` 数据帧按段确认。浏览器取消仅移除本地代理，桥接不会重放请求或取消 Agent 轮次。桌面注入自己的私有 Host cookie，以及其 Host 监听地址的 Origin（桌面端为回环地址），保留 Host 信任校验。账号、模型、ASR、Wiki 和反馈接口仍由网关处理；设置与自定义模型提供者属于桌面。每个浏览器标签页通过 `/desktop/<installation-UUID>/` 请求资源、HTTP 接口和原生 WebSocket。网关检查账号归属，并在转发前去掉前缀。多台电脑在线时，未选择目标的请求以 `desktop-selection-required` 失败。工作区、文件和会话仍属于各自电脑。`desktopRelayOptions` 工厂参数配置传输限额与 `maxDevices`（默认每账号保留 20 台安装）。达到上限时，新安装替换最久没上线的那台离线安装；保留的安装都在线时拒绝新安装，网关日志记 `MUSE desktop registration failed for account <id>`。同时设置 `MUSE_OWNER_ACCOUNT_ID` 与 `MUSE_CLOUD_BOT_DEVICE_ID` 时，桥接只接受主人账号连接这台安装；其他账号在登记前被拒并记入日志，这台电脑不会进入其列表。
+
+桥接每隔 `heartbeatIntervalMs`（15 秒）向在线桌面发送 Ping；`heartbeatTimeoutMs`（30 秒）内没有 Pong 时，将桌面标为离线并关闭浏览器的观察连接。选择页与入口页面可见时每五秒查询状态。聊天页显示当前电脑；**切换电脑** 在新标签页打开选择页，保留当前标签页。另一台电脑在线时，断线标签页仍等待原来的 UUID。断线与登录过期提示会保留当前工作区和未发送内容；重连移除提示，不刷新页面。只有完整、未压缩的入口 GET 页面会加入观察脚本；HEAD、部分响应、压缩内容和事件流保留原始字节。本地 Host 响应或 WebSocket 升级失败只结束对应浏览器请求，桌面控制连接保持可用。
+
+手机入口使用所选电脑的 `/desktop/<installation-UUID>/?mobile=1` 地址。电脑选择与重连会保留手机模式及所选安装实例。相对 manifest、启动地址和作用域让添加到主屏幕的入口绑定这台电脑；媒体 Range 请求与 Bot 事件流使用同一个经过账号认证的挂载路径。
+
+桌面模式需要 TLS 反向代理把 WebSocket 转发到此进程。仅安装客户端不会切换已部署的网关。本地集成与 Chromium 测试验证了电脑选择、独立标签页、隔离、Range 播放、取消与撤权；生产手机登录和反向代理仍需要部署验证。
+
+浏览器表单页使用 `Referrer-Policy: same-origin`，使同源导航 POST 保留 Origin 供 CSRF 校验。跨源与 null 源写入仍被拒绝。仓库安装为该夹具提供 `ws`；独立网关部署仍安装此目录自身的依赖。从仓库根目录运行 `node --test services/muse-accounts/desktop-{devices,remote,tunnel}.test.mjs` 验证传输和存储；构建 Host、Client 与 Web 后，运行 `pnpm exec vitest run --config vitest.web.config.ts apps/web/tests/muse-multi-computer.e2e.ts` 检查登录、标签页、草稿和响应式页面。
+
+## Muse LLM Wiki
+
+Muse LLM Wiki 通过既有 `/api/kb/access` 接口复用当前 Muse 登录，不需要用户 API Key 或新的存储根目录。Muse 主模型通过 MCP 阅读原始资料并综合为相互链接的 Markdown；网关不运行第二个模型。检索使用目录、全文关键词和 Wiki 链接。网关启动忽略 `MUSE_KB_EMBEDDING_*`、`MUSE_KB_VECTORS` 和语义评分变量；既有向量文件仅作为归档保留，不会打开。兼容的 `search` 和 `ingest` 也不调用嵌入。
+
+| 范围 | 所有权与 ID |
+|---|---|
+| `private` | 默认范围，仅当前账号可用。原件使用 `private/SRC-...`，页面使用 `private/wiki/concepts/...`。 |
+| `project` | 当前账号与安全的 `project_id` 共同限定范围；ID 以 `project/<project_id>/` 开头。项目 ID 不能选择其他账号或磁盘目录。 |
+| `shared` | 沿用管理员按完整字节摘要维护的授权。原件 ID 仍为 `SRC-...`，页面 ID 仍为 `wiki/...`。 |
+
+使用 `wiki_capture_source` 保存 Markdown 原件并建立来源页提纲；重复入库返回既有不可变来源 ID。`ingest_script` 保留已复核剧本校验，并尝试建立相同的来源页，结果提示模型继续综合。提纲的状态是 `skeleton`，仅包含预览，不表示资料已完成分析。共享入库要求管理员账号；原件须获授权后才能阅读或总结。
+
+使用 `wiki_directory` 浏览 ID 和修订号，使用 `wiki_search` 进行全文匹配，使用 `wiki_read` 每次阅读 6,000 字符，并跟随 `next_start` 续读。共享范围的 `wiki_search` 和兼容的 `search` 对最大 4 MiB 的受支持文件匹配完整获授权正文。共享资料的开头阅读授权仍限制为 24,000 字符。私有与项目来源读取既有不可变来源包；`read` 和 `read_opening` 继续接受旧私有来源 ID，`read` 也接受私有 Wiki 页面 ID。`wiki_status` 返回账号、配置状态、私有或项目数量，以及通过校验的共享数量。
+
+阅读有关原件后使用 `wiki_write_page`，传入范围内的 `page_id`、标题、综合后的 Markdown、`expected_revision` 和 `citations: [{id, start, end}]`。引用偏移按 Unicode 字符计算；每个范围最多 6,000 字符，并且须指向可读取的原始资料。保存的引用包含原件完整 SHA-256；展示的摘录从当前仍获授权的原件重新生成。派生正文最多 100,000 字符。新页面的期望修订号为 0；既有页面使用读取或目录结果返回的修订号。既有的 `[[concepts/name]]`、`[[entities/name]]` 和 `[[sources/SRC-...]]` 支持带目录的链接导航；目标缺失或歧义会拒绝写入。先建立目标页面，再添加指向它的链接。
+
+`wiki_history` 列出不可变的编号修订；`wiki_read` 接受历史 `revision`。更新旧页面时，完整旧正文保存为修订 0。进程锁和修订号检查拒绝重叠或过期写入；重读当前页面并合并后再重试。若 Markdown 投影写入失败，已提交的修订仍为权威数据，写入结果返回 `projection_pending`。崩溃进程留下的锁须由管理员检查。`wiki_links` 返回向外链接、反向链接和引用，并标明截断数量。
+
+普通账号不能写入共享资料；兼容的 `ingest` 即使使用机器令牌，也要求管理员账号。管理员可依据获授权原件建立共享页，或更新当前完整字节已获全文阅读授权的既有页面。每次共享页面写入都返回 `grant_update_required` 和新摘要；管理员更新外部授权文件并重启网关后，账号才能读取新字节。共享历史修订仅在完整字节与当前授权摘要相符时可读。写入不会扩大账号权限。
+
+`wiki_migration_preview` 报告旧页面、已有原件和缺少提纲的来源，不重写原件、不移动数据、不建立授权，也不宣称已完成综合。既有来源 ID 和管理员授权继续有效。链接索引、解析、Unicode 标题归一化和来源页提纲改编自 `@zosmaai/pi-llm-wiki` 0.6.3；[锁定记录](wiki-upstream.json) 保存来源文件的精确摘要，[MIT 许可](wiki-upstream.LICENSE) 保留其版权声明。系统不加载 Pi 宿主钩子、QMD 或上游模型执行流程。
+
+保存原始资料前拒绝链接指向的存储目录；判断重复资料时核验原文字节。
+
+`wiki_record_project` 在当前账号私有 Wiki 登记计划或实际参与内容。稳定 `project_key`（最多 75 个 ASCII 字符）与 `contribution_id` 用于更新和重试；不同账号可以使用相同标识，记录仍相互隔离。工具保存不可变依据，写入带引用的参与详情并读回，再更新可浏览的项目概览。`synced` 确认两页都已同步；`partial` 表示详情已保存，须用同一记录重试概览。状态来自 Agent 汇报（`completion_basis: "agent-report"`），不独立核验产物。被外部修改的参与页保留，须先解决冲突。
+
+`wiki_project_portfolio` 分页返回参与项目和阶段状态统计，或某项目的工作摘要、状态与产物引用。普通账号会话仅查看本人记录。将 `MUSE_KB_PORTFOLIO_READERS` 指向管理员维护的外部 JSON 文件，内容为 `{ "version": 1, "accountIds": ["<16 字符账号 ID>"] }`，可授权指定、已启用的账号读取其他启用账号的参与记录。文件须为常规文件，位于两个 Wiki 根目录之外；POSIX 上不得允许组或其他用户写入。未设置时不授予跨账号权限；无效配置会停止启动。一般管理员和机器令牌不会自动获得组合权限。结果不返回原始资料、会话或其他私人 Wiki 页面；此授权不会把私有项目变成共享知识。
+
+<a id="selected-model-budgets"></a>
+## Selected model budgets
+
+`prepare-selected-models.mjs` 生成含十一款模型的私有目录，不执行部署。[GPT Sol](https://developers.openai.com/api/docs/models/gpt-6-sol) 与 [Astra](https://developers.openai.com/api/docs/models/gpt-6-astra) 使用 1,050,000 上下文与 128,000 输出 tokens；[Claude Opus 5.5/Fable 5.1 与 Sonnet 5.5](https://platform.claude.com/docs/en/models/overview) 使用 1,000,000 上下文与 128,000 输出 tokens。[Gemini 3.1 Pro](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-pro-preview) 使用 1,048,576 上下文与 65,536 输出 tokens；云映目录为该模型声明文本和图像输入。[GLM-5.3-Flash 与 FlashX](https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash) 标注 1M 上下文、128K 输出及文本和图像输入；目录分别声明 1,048,576 上下文与 128,000 输出上限。云映 Flash 沿用供应商默认思考档位；智谱官方 Flash 与 FlashX 默认使用 `max` 并开启思考。官方 [DeepSeek Flash/Pro](https://api-docs.deepseek.com/api/create-chat-completion/) 使用 1,048,576 上下文与 393,216 输出 tokens。GPT 与 DeepSeek 默认使用低思考档位。这些是模型规格，不保证云映开放了上游全部能力。部署前须验证所配置的接口；短回复不能证明完整上下文或最大输出容量。有限输出预算仍可能以 `max-tokens` 结束；部分输出保留在会话中，可继续生成。
+
+云端管理员模型发现复用本地设置的 pi-ai 列表解析器。已保存的目录无需调用供应商；显式接口探测固定公网 DNS 结果、拒绝跳转，使用草稿密钥或指定路由存储的凭据。发现只返回候选模型，不修改配置。管理员选择并保存后，账号目录才会包含它们。探测失败返回安全的字段诊断，并保留手动添加能力。
+
+## Verification and release
+
+在本目录运行 `node --test *.test.mjs`；测试中的提供方和 TOS 操作均由替身实现。真实提供方请求须另行获得付费集成检查授权。切流前保存现行服务单元和发布指针，保留上一不可变版本，并备份任务账本及账号状态，且不输出其内容。先发布开发版，再发布正式版。检查 `/login` 返回 200；配置好知识库后，未鉴权 `/api/kb/mcp` 返回 401；配置好 ASR 后，已登录账号 GET 一个随机 `/api/asr/jobs/:id` 返回 404，503 表示未启用。使用两个测试账号保存一段经复核的短剧本：所有者须能检索并阅读其 `private/SRC-...` ID，另一账号不能。再核验获授权的共享资料检索，并对一段另行批准的短音频执行真实 ASR，方可判定服务可用。检查失败时把服务单元切回上一版本；保留持久任务账本，以便继续查询已提交的任务 ID。回滚时不删除旧发布目录或临时 TOS 对象。
+
+`node verify-models-live.mjs <私有目录文件>` 只列出已配置的路由，不调用提供方。授权计费检查后，添加 `--run`，通过 Muse 安装的 pi-ai 序列化器验证工具调用及其续接，同时处理两个模型，每个请求限时 45 秒。探测请求 `max_tokens: 32768`；参数被接受和短续接成功不能说明模型可以输出这么多 token。条目带有 `upstreamModelId` 时，发往上游的是这个模型 ID。GLM-5.3 系列 ID 和 `deepseek-official` 路由上的所有模型，都按 DeepSeek 思考协议以 low 档位请求，与桌面端对这些路由的处理一致。工具选择默认使用 Muse 的自动选择；`--tool-choice=forced` 改为检查显式指定的函数。`--model=<id>` 选择 ID，`--exclude-model=<id>` 排除 ID。结果只包含固定的失败代码和 token 数；用量缺失时为 `null`，pi-ai 的全零默认用量也按缺失处理。探测不修改目录，不输出提供方诊断、思考文本、凭据、余额或费用。
+
+服务单元名分别是 `muse-dev-accounts.service` 与 `muse-accounts.service`。发布工具仅在源码和配置检查通过后，将各单元的工作目录设为新的不可变发布目录。持久账号、ASR 和 Wiki 数据保留在发布目录之外。本目录本身不会部署。
+
+## Provider basis
+
+[模型列表](https://docs.volcengine.com/docs/DoubaoVoice/model-list?lang=en) 标明标准 2.0 和极速版资源；[旧控制台鉴权](https://docs.volcengine.com/docs/DoubaoVoice/old-version-console-authentication-reference-example?lang=zh) 支持其应用／Access Token 鉴权。[说话人分离](https://docs.volcengine.com/docs/DoubaoVoice/speaker-separation?lang=zh) 文档确认标准 1.0／2.0 共用 v3 `/auc/bigmodel/submit` 与 `/query` 链路。[标准版限制](https://docs.volcengine.com/docs/DoubaoVoice/ProductOverview-6?lang=zh) 区分 20 QPS 与半小时提交 500 小时音频上限。[TOS 签名](https://docs.volcengine.com/docs/TorchObjectStorage/URLcontainsasignature?lang=en) 最长七天，[桶策略](https://docs.volcengine.com/docs/TorchObjectStorage/ManagingBucketPoliciesNodejsSDK?lang=en) 与 [ACL](https://docs.volcengine.com/docs/TorchObjectStorage/ManagingBucketACLsNodejsSDK?lang=zh) 均影响隐私；旧 `/api/v1/auc` 小模型接口不适用。测试模拟提供方调用，真实版本验收为另行授权的发布操作。

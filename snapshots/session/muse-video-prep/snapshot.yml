@@ -1,0 +1,11 @@
+version: 1
+writerOutput: true
+scenario: muse-video-prep
+profile: headless
+composition: muse-video-prep
+recording: authored
+header:
+  class: muse-video-prep
+  pin: true
+workspace:
+  final: true

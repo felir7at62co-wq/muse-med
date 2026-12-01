@@ -1,0 +1,13 @@
+version: 1
+scenario: muse-erase-estimate
+profile: headless
+composition: muse-erase-estimate
+recording: authored
+header:
+  class: muse-erase-estimate
+  pin: true
+writerOutput: true
+workspace:
+  final: true
+environment:
+  JUBIANAI_ADMIN_TOKEN: offline-erase-estimate-fixture

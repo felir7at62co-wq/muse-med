@@ -1,0 +1,156 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
+  },
+  "files": [
+    "src/account.ts",
+    "src/asset-card.ts",
+    "src/console-card.ts",
+    "src/console-card-data.ts",
+    "src/account-pin.ts",
+    "src/account-details.ts",
+    "src/account-history.ts",
+    "src/account-relay-details.ts",
+    "src/activity.ts",
+    "src/web-search.ts",
+    "src/browser-login.ts",
+    "src/asr.ts",
+    "src/voice-slots.ts",
+    "src/gateway.ts",
+    "src/index.ts",
+    "src/release-store.ts",
+    "src/service.ts",
+    "src/session.ts",
+    "src/secret-redaction.ts",
+    "src/failure-trace.ts",
+    "src/exit-trace.ts",
+    "src/types.ts",
+    "src/models.ts",
+    "src/model-access.ts",
+    "src/model-errors.ts",
+    "src/model-request-trace.ts",
+    "src/feedback.ts",
+    "src/feedback-tools.ts",
+    "src/feedback-file-helper.ts",
+    "src/desktop-bridge.ts",
+    "src/desktop-remote.ts",
+    "src/media.ts",
+    "src/media-types.ts",
+    "src/media-import.ts",
+    "src/media-file-helper.ts",
+    "src/media-tools.ts",
+    "src/douyin-station.ts",
+    "src/admin-console.ts",
+    "src/administrators.ts",
+    "src/data-station.ts",
+    "src/data-tools.ts",
+    "src/novel-toc.ts",
+    "src/novel-tools.ts",
+    "src/douyin-tools.ts",
+    "src/generation.ts",
+    "src/generation-types.ts",
+    "src/generation-notes.ts",
+    "src/generation-tools.ts",
+    "src/video-batch.ts",
+    "src/video-tools.ts",
+    "src/generation-records.ts",
+    "src/connectors.ts",
+    "src/nexus.ts",
+    "src/connector-tools.ts",
+    "src/shell-upload.ts",
+    "src/console.ts",
+    "src/console-tools.ts",
+    "src/script-fetch.ts",
+    "src/script-hand-in.ts",
+    "src/script-contamination.ts"
+  ],
+  "references": [
+    {
+      "path": "../../core/tools"
+    },
+    {
+      "path": "../../core/agent"
+    },
+    {
+      "path": "../../core/scope"
+    },
+    {
+      "path": "../../core/agent-default-model"
+    },
+    {
+      "path": "../../api/session-controller/tsconfig.host.json"
+    },
+    {
+      "path": "../../credentials/credentials"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../util/atomic-write"
+    },
+    {
+      "path": "../../util/home-paths"
+    },
+    {
+      "path": "../../web/web"
+    },
+    {
+      "path": "../../typert/protocol"
+    },
+    {
+      "path": "../../llm/llm"
+    },
+    {
+      "path": "../../llm/llm-pi-ai"
+    },
+    {
+      "path": "../../settings/settings"
+    },
+    {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../../session/session-persistence"
+    },
+    {
+      "path": "../../feedback/command-feedback"
+    },
+    {
+      "path": "../../util/brand"
+    },
+    {
+      "path": "../../client/connection/tsconfig.host.json"
+    },
+    {
+      "path": "../webserver"
+    },
+    {
+      "path": "../../subprocess/subprocess"
+    },
+    {
+      "path": "../../sandbox/sandbox"
+    },
+    {
+      "path": "../../sandbox/sandbox-policy"
+    },
+    {
+      "path": "../../fs/fs"
+    },
+    {
+      "path": "../../util/values"
+    },
+    {
+      "path": "../../session/session-persistence"
+    },
+    {
+      "path": "../../session/session-projection"
+    }
+  ]
+}

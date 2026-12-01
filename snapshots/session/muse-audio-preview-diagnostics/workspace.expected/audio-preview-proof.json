@@ -1,0 +1,10 @@
+{
+  "diagnostic": "prepare_video stage=preview_validation; paid_request_sent=false; Audio reference materialKey=\"voice\" fileName=<none>: sortOrder 2 must match its consecutive group position 1 and prompt key order",
+  "modelObservedError": true,
+  "providerReads": 4,
+  "paidRequests": 0,
+  "previewFiles": 0,
+  "ledgerRecords": 0,
+  "sourceProjectUnchanged": true,
+  "privateSourceUrlOmitted": true
+}

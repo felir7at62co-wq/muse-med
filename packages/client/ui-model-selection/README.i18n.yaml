@@ -1,0 +1,49 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/client/ui-model-selection/README.md
+/:
+  en: 55f768c20fd23902
+  zh: 6e49c16c52c4b850
+/deepseek-ai-dsh-client-ui-model-selection:
+  en: 4cb6feb12e46f3a0
+  zh: eea39dd76fe1fa8b
+/deepseek-ai-dsh-client-ui-model-selection/summary:
+  en: 31c2f7dfdfd9bc56
+  zh: ce68daf75348dc18
+/deepseek-ai-dsh-client-ui-model-selection/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 09388d293f9be9cb
+/deepseek-ai-dsh-client-ui-model-selection/use-this-package:
+  en: 0e2230da6a2214a1
+  zh: 0452e7556c9175f2
+/deepseek-ai-dsh-client-ui-model-selection/use-this-package/model-and-effort:
+  en: dc4f43c0951fcf80
+  zh: dac2b740ed2d9913
+/deepseek-ai-dsh-client-ui-model-selection/use-this-package/model-label-extensions:
+  en: 46e142fa7fb3c17b
+  zh: 789431c8c48de719
+/deepseek-ai-dsh-client-ui-model-selection/use-this-package/unroutable-sessions:
+  en: 7f20428c747ff052
+  zh: 975e6de728e02fa0
+/deepseek-ai-dsh-client-ui-model-selection/use-this-package/selection-failures:
+  en: 80fc237fa5c829f7
+  zh: ecff5c8526f45996
+/deepseek-ai-dsh-client-ui-model-selection/understand-the-implementation:
+  en: d4d0f7e7c70fd4c3
+  zh: 3032c96a7501f24b
+/deepseek-ai-dsh-client-ui-model-selection/further-exploration:
+  en: 14acd4692e923480
+  zh: ff89aed852aa0da8
+/deepseek-ai-dsh-client-ui-model-selection/model-experience:
+  en: 782f79ed910f426a
+  zh: 54a2e3e32a747544
+/deepseek-ai-dsh-client-ui-model-selection/model-experience/kv-cache-effect:
+  en: 68e54c00412a40d1
+  zh: 0ac96f57fd194d96
+/deepseek-ai-dsh-client-ui-model-selection/known-limitations-and-deferred-work:
+  en: 7003aff3aa57e40c
+  zh: 450d88a5e9332f05
+/deepseek-ai-dsh-client-ui-model-selection/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 3bb0c20c93f16f98

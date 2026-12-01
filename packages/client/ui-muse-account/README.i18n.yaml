@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/client/ui-muse-account/README.md
+/:
+  en: 9689cabbf4574f63
+  zh: e92f7f8a4958af74
+/deepseek-ai-dsh-client-ui-muse-account:
+  en: 679775b19b4ca96e
+  zh: 9f1bde1587bc18c9
+/deepseek-ai-dsh-client-ui-muse-account/summary:
+  en: 7de3678632a2cf25
+  zh: 64f69878de1580e8
+/deepseek-ai-dsh-client-ui-muse-account/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: dcf32144ec30a7bd
+/deepseek-ai-dsh-client-ui-muse-account/use-this-package:
+  en: c22a315ae76dfdb1
+  zh: ce7b8809a7869018
+/deepseek-ai-dsh-client-ui-muse-account/understand-the-implementation:
+  en: 9a929f064b0036a2
+  zh: f301a6502512075f
+/deepseek-ai-dsh-client-ui-muse-account/further-exploration:
+  en: 21505e3744696d56
+  zh: ba1307628f2ed149
+/deepseek-ai-dsh-client-ui-muse-account/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-client-ui-muse-account/model-experience/request-context-and-condition:
+  en: cd8530c72534ee6b
+  zh: 1534f1e2f2d1a6e5
+/deepseek-ai-dsh-client-ui-muse-account/model-experience/request-context-and-condition/what-the-model-sees:
+  en: ef789d2baf036767
+  zh: b44176a43bf74555
+/deepseek-ai-dsh-client-ui-muse-account/model-experience/request-context-and-condition/token-effect:
+  en: 6c6f9c2b073eb1e3
+  zh: 878e57fbacc45066
+/deepseek-ai-dsh-client-ui-muse-account/model-experience/request-context-and-condition/kv-cache-effect:
+  en: d0fc2855db9c9b05
+  zh: 967af840c20adb7c
+/deepseek-ai-dsh-client-ui-muse-account/known-limitations-and-deferred-work:
+  en: 79b57f17a2c34ce5
+  zh: 4db18c4b9860d86b
+/deepseek-ai-dsh-client-ui-muse-account/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 8ec3e73528ddb1a6

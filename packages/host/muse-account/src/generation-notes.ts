@@ -1,0 +1,119 @@
+/** Short Chinese lines that tell the agent which model really made a result, why the gateway changed channels, and the cost. */
+import type { MuseGenerationJob, MuseGenerationModels, MuseGenerationQuota } from './generation-types.ts'
+
+/** The gateway's channel-failure kinds, as the agent reads them. Unknown kinds read as a channel error. */
+const REASONS: Readonly<Record<string, string>> = {
+  upstream_quota: '余额不足', supplier_refused: '渠道拒绝', rate_limited: '请求太多', server_error: '渠道报错',
+  unsent: '连不上渠道', timeout: '超时', network: '网络中断', not_configured: '没有配置钥匙',
+}
+
+/**
+ * A channel-failure kind in the agent's words.
+ * @param kind - The gateway's failure kind.
+ * @returns For example 「余额不足」; an unknown or missing kind reads 「渠道报错」.
+ */
+export const reason = (kind: string | undefined): string => (kind === undefined ? undefined : REASONS[kind]) ?? '渠道报错'
+
+/**
+ * The line saying which channels the gateway tried for this job, or nothing when it tried only one. The gateway keeps the
+ * last channel it tried as the job's model, so a job that did not finish names that channel as the one it was on, not as
+ * the one that made a result.
+ * @param job - A job read from the gateway.
+ * @returns For a done job 「实际用 gpt-image-2.5（原 gpt-image-2.6 余额不足，harness 自动更换）」; for a failed one
+ * 「没有出图：试过 gpt-image-2.6 余额不足、gpt-image-2.5 渠道报错，都没有出结果」.
+ */
+export function switchNote(job: Pick<MuseGenerationJob, 'kind' | 'state' | 'model' | 'attempts'>): string | undefined {
+  const attempts = job.attempts ?? []
+  if (attempts.length === 0) return undefined
+  const before = attempts.map(attempt => `${attempt.model} ${reason(attempt.error_kind)}`).join('、')
+  const doubled = attempts.filter(attempt => attempt.possible_double_charge === true).length
+  const model = job.model ?? undefined
+  if (job.state === 'done' && model !== undefined) {
+    return `实际用 ${model}（原 ${before}，harness 自动更换${doubled === 0 ? '' : '，可能重复扣费'}）`
+  }
+  if ((job.state === 'queued' || job.state === 'running') && model !== undefined) return `正在用 ${model}（原 ${before}，harness 自动更换）`
+  const charged = doubled === 0 ? '' : `；其中 ${doubled} 次超时的尝试可能已扣费`
+  const moved = model !== undefined && model !== attempts.at(-1)?.model ? model : undefined
+  if (job.state === 'uncertain') return `结果不确定：先试过 ${before}${moved === undefined ? '' : `，harness 自动换到 ${moved}`}${charged}`
+  const after = moved === undefined ? '，都没有出结果' : `，harness 自动换到 ${moved} 后也没有出结果`
+  return `没有出${job.kind === 'image' ? '图' : '结果'}：试过 ${before}${after}${charged}`
+}
+
+const yuanText = (fen: number): string => (fen / 100).toFixed(2)
+
+/**
+ * The cost of this job in one line, or nothing when the gateway gave no cost.
+ * @param job - A job read from the gateway.
+ * @param quoted - The quote this job was submitted with, when the caller knows it.
+ * @returns For example 「本次花费 ¥0.60（按张），比报价 ¥0.40 多 ¥0.20」; an estimate or an unpriced job says so.
+ */
+export function costNote(job: Pick<MuseGenerationJob, 'cost'>, quoted?: number | null): string | undefined {
+  const { cost } = job
+  if (cost === undefined) return undefined
+  const basis = cost.basis === undefined || cost.basis === '' ? '' : `（${cost.basis}）`
+  const amount = cost.yuan ?? (cost.fen === null ? null : yuanText(cost.fen))
+  if (cost.state === 'unpriced' || amount === null) return `本次花费未定价${basis}`
+  if (cost.state !== 'exact') return `本次预计 ¥${amount}，还没结算${basis}`
+  const versus = quoted === undefined || quoted === null || cost.fen === null || cost.fen === quoted ? ''
+    : `，比报价 ¥${yuanText(quoted)} ${cost.fen > quoted ? '多' : '少'} ¥${yuanText(Math.abs(cost.fen - quoted))}`
+  return `本次花费 ¥${amount}${basis}${versus}`
+}
+
+/**
+ * Every note for one job: the channels tried, what a channel change means for the next images of the same set, what
+ * repeating a failed job's request does, and the cost.
+ * @param job - A job read from the gateway.
+ * @param imageModel - The image model sent when a call names none.
+ * @param quoted - The quote this job was submitted with, when the caller knows it.
+ * @returns The notes in reading order; empty when there is nothing to say.
+ */
+export function jobNotes(job: Pick<MuseGenerationJob, 'kind' | 'state' | 'model' | 'attempts' | 'cost'>, imageModel: string,
+  quoted?: number | null): string[] {
+  const switched = switchNote(job)
+  const follow = switched !== undefined && job.kind === 'image' && job.state === 'done'
+    ? `之后不点名模型的出图（用 ${imageModel}）会先从 ${String(job.model)} 开始，同一组图可能出自不同模型；`
+      + '要固定一个模型可以在 model 里点名，generation_job models 列出各模型现在的状态和价格'
+    : undefined
+  // The gateway answers a repeated request_id with the original record whatever its state, so a failed job is never redone under it.
+  const again = job.state === 'failed' || job.state === 'canceled'
+    ? '同一个 request_id 原样再发只会读回这条记录，不会重出；要重出，换一个新的 request_id'
+    : undefined
+  return [switched, follow, again, costNote(job, quoted)].filter((note): note is string => note !== undefined)
+}
+
+/**
+ * The image channel order, the models the gateway lists but does not run with their reason, and the models that failed
+ * recently, in short lines.
+ * @param models - The gateway's model lists.
+ * @returns The notes; empty when the gateway gave no logical image model and no failing model.
+ */
+export function modelNotes(models: MuseGenerationModels): string[] {
+  const notes: string[] = []
+  const { logical } = models.image
+  if (logical !== undefined) {
+    const current = logical.current ?? logical.chain[0]
+    const start = current === undefined ? '' : `，现在从 ${current} 开始`
+    const order = logical.chain.length === 0 ? '' : `，顺序 ${logical.chain.join(' → ')}`
+    notes.push(`出图默认 ${logical.id}${start}${order}`)
+  }
+  for (const model of [...models.image.models, ...models.video.models]) {
+    if (model.unavailable !== undefined) notes.push(`${model.id} 暂不可用：${model.unavailable.reason}`)
+    else if (model.status === 'failing') notes.push(`${model.id} 最近出错（${reason(model.last_error_kind)}）`)
+  }
+  return notes
+}
+
+/**
+ * This month's generation quota in one line, or nothing when there is no quota information: no quota set, or quotas not
+ * enforced yet. Amounts are approximate, because the console counts spending a minute or two behind the gateway.
+ * @param quota - The quota the gateway reported.
+ * @returns For example 「本月生成额度还剩约 ¥120.00（共 ¥500.00，已用约 ¥380.00，最近一两分钟的花费可能还没算进去）」.
+ */
+export function quotaNote(quota: MuseGenerationQuota): string | undefined {
+  const blocked = quota.blocked ? `现在已停用${quota.reason === undefined ? '' : `：${quota.reason}`}` : undefined
+  if (quota.limit_fen === null || quota.enforced !== true) return blocked
+  const unpriced = quota.unpriced === null || quota.unpriced === 0 ? '' : `；另有 ${quota.unpriced} 次未计价`
+  const stale = quota.stale ? '；额度名单已过期，现在不按额度拦' : ''
+  return `本月生成额度还剩约 ¥${yuanText(quota.left_fen ?? 0)}（共 ¥${yuanText(quota.limit_fen)}，已用约 ¥${yuanText(quota.used_fen ?? 0)}，`
+    + `最近一两分钟的花费可能还没算进去）${unpriced}${stale}${blocked === undefined ? '' : `；${blocked}`}`
+}

@@ -1,0 +1,76 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/jubian/jubian/README.md
+/:
+  en: be63514c5c9acb81
+  zh: cd04426fca84b8ab
+/deepseek-ai-dsh-jubian:
+  en: 6f6257920e815846
+  zh: 2eab397b3fee58f3
+/deepseek-ai-dsh-jubian/summary:
+  en: f8a0e774aaf23708
+  zh: b31d9c48a3374b83
+/deepseek-ai-dsh-jubian/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 725b47765ee8f30b
+/deepseek-ai-dsh-jubian/use-this-package:
+  en: e97b5e4cede8d6e7
+  zh: 64066d6ae092cfd5
+/deepseek-ai-dsh-jubian/use-this-package/when-to-choose-it:
+  en: 83c3f26167be89b3
+  zh: cf93d570f4750b37
+/deepseek-ai-dsh-jubian/use-this-package/sending-one-request:
+  en: 5ae82cd1be128a03
+  zh: 8274fbcd930e32e1
+/deepseek-ai-dsh-jubian/use-this-package/reading-every-envelope-layout-this-provider-sends:
+  en: e33272efa0bb11e7
+  zh: 35c1f2f344ac945e
+/deepseek-ai-dsh-jubian/use-this-package/repairing-a-stored-token:
+  en: f3596a59e7e87931
+  zh: 1746fedabd12a6ef
+/deepseek-ai-dsh-jubian/use-this-package/the-six-stable-failure-codes:
+  en: 880f75f8bff75b70
+  zh: 28e140e4d602eddf
+/deepseek-ai-dsh-jubian/use-this-package/capping-what-a-project-may-spend:
+  en: de66b120a051e623
+  zh: b7aaba8ca619c7d7
+/deepseek-ai-dsh-jubian/use-this-package/recording-a-write-in-two-phases:
+  en: f2273b99a5efe220
+  zh: 93767bd10f06c827
+/deepseek-ai-dsh-jubian/understand-the-implementation:
+  en: 21577aacda9008aa
+  zh: 62e3e64818d63e5b
+/deepseek-ai-dsh-jubian/understand-the-implementation/source-map:
+  en: 3c72adb481d2f442
+  zh: fa02c18603bf293d
+/deepseek-ai-dsh-jubian/understand-the-implementation/one-attempt-a-fixed-origin-and-a-byte-bound:
+  en: b88b5a66695c9738
+  zh: 0214fb9836179c46
+/deepseek-ai-dsh-jubian/understand-the-implementation/every-envelope-layout-in-one-return-value:
+  en: 81386e909ce22cbb
+  zh: 2cb226ddad9a930c
+/deepseek-ai-dsh-jubian/understand-the-implementation/safe-failure-diagnostics:
+  en: 74402a949688b35a
+  zh: 30ad086a401dd198
+/deepseek-ai-dsh-jubian/understand-the-implementation/dumping-responses-on-purpose:
+  en: 3d00da827436a946
+  zh: 8231c1cefbc41b49
+/deepseek-ai-dsh-jubian/understand-the-implementation/what-the-two-phase-ledger-buys:
+  en: 485dfeb01f0cc14c
+  zh: 37df13b270cac0d5
+/deepseek-ai-dsh-jubian/further-exploration:
+  en: ef553a74997e845b
+  zh: aa64df5a9027e783
+/deepseek-ai-dsh-jubian/model-experience:
+  en: a140b8a447dfa3a3
+  zh: 06205e15b1b6f024
+/deepseek-ai-dsh-jubian/model-experience/kv-cache-effect:
+  en: 9d373f3085328ff7
+  zh: ac7c7c2e7fffb8c0
+/deepseek-ai-dsh-jubian/known-limitations-and-deferred-work:
+  en: 89e2ea46ce1f7326
+  zh: d8d7a89bf59c6a5a
+/deepseek-ai-dsh-jubian/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: e88aeb617ffb74ea

@@ -1,0 +1,15 @@
+# Drop-in for muse-data-web.service in console mode, installed as
+# /etc/systemd/system/muse-data-web.service.d/console-mode.conf. Example only; nothing installs it.
+#
+# Console mode is set in an env file of its own, read after server.env (a later EnvironmentFile= wins), so server.env
+# stays as it is and rollback only removes this drop-in:
+#   MUSE_DATA_AUTHENTICATION=console
+#   MUSE_DATA_CONSOLE_SOCKET=/run/muse-data/station.sock
+#
+# The socket directory comes from tmpfiles.d (muse-data.tmpfiles.conf.example): owner muse-data-web, group
+# muse-console with the set-group-ID bit, mode 2750, so the socket the station creates there belongs to the group
+# muse-console and the station's 0660 lets only the console connect. A RuntimeDirectory= cannot do this: systemd
+# re-applies its owner and mode each time it starts a command, which undoes a chgrp made in ExecStartPre.
+[Service]
+EnvironmentFile=/srv/muse-data-web/access/console-mode.env
+ReadWritePaths=/run/muse-data

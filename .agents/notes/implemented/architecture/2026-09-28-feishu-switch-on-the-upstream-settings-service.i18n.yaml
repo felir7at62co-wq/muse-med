@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-09-28-feishu-switch-on-the-upstream-settings-service.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-09-28-feishu-switch-on-the-upstream-settings-service.md
+/agent-note-the-feishu-switch-on-the-upstream-settings-service:
+  en: f75f3f11272a82c2
+  zh: 4bb68789b3a9fb62
+/agent-note-the-feishu-switch-on-the-upstream-settings-service/problem:
+  en: 9c0e4b400c4934c2
+  zh: 5ec323cebd28c3c3
+/agent-note-the-feishu-switch-on-the-upstream-settings-service/decision:
+  en: 95eeeda513ea7f72
+  zh: 63aa9b43e75c4445
+/agent-note-the-feishu-switch-on-the-upstream-settings-service/alternatives-considered:
+  en: 885ee086f2d4238b
+  zh: b064f819e45b7d05
+/agent-note-the-feishu-switch-on-the-upstream-settings-service/consequences:
+  en: 951989cf3cd50496
+  zh: 9900912c170a492e

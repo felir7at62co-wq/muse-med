@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "operation": "storyboard_delete",
+  "script_id": 2708,
+  "delete_reason": "Clean the exact offline fixture targets",
+  "authorization_basis": "User authorized inspection of 701 and synthetic deletion attempt of 702 including linked media",
+  "include_generated_media": true,
+  "targets": [
+    {
+      "storyboard_id": 702,
+      "snapshot_hash": "d7ee9d6f6eab113312e0a593b8d3a153a3c2e98942954f7ff9e8bad6b3912da2",
+      "name": "Running child target",
+      "episode_id": 35,
+      "duration": 10,
+      "prompt": "Offline running generation",
+      "material_count": 0,
+      "tasks": [
+        {
+          "id": 20,
+          "status": "succeeded",
+          "result_id": null
+        },
+        {
+          "id": 200,
+          "status": "succeeded",
+          "result_id": null
+        },
+        {
+          "id": 201,
+          "status": "running",
+          "result_id": null
+        }
+      ],
+      "active_generation": true,
+      "unverified_generation": [],
+      "has_generated_media": true
+    }
+  ],
+  "fingerprint": "047a2244805713c4dc656b6c6ea866fb5f6c8ed47c0af18302b75d86217958e4"
+}

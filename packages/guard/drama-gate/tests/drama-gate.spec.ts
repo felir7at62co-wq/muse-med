@@ -1,0 +1,249 @@
+import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import { afterEach, describe, expect, it } from 'vitest'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import ToolRuntime from '@deepseek-ai/dsh-tools'
+import * as DramaGate from '@deepseek-ai/dsh-guard-drama'
+import type { Config } from '@deepseek-ai/dsh-guard-drama'
+import { WORKSPACE } from './harness.ts'
+
+/**
+ * Wiring suite for the drama gate: the plugin is mounted on a REAL tool registry
+ * and driven through `ctx.tools.execute`, so the cases prove the interceptor
+ * actually sits in the dispatch waterfall — a refused call never reaches the
+ * tool body, and an allowed one does.
+ */
+
+const signal = new AbortController().signal
+const contexts: Context[] = []
+const directories: string[] = []
+afterEach(async () => {
+  for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
+  for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true })
+})
+
+/** Whether each registered fixture body ran, keyed by tool name. */
+type Ran = Map<string, number>
+
+/** Mount SystemPrompt + the real tool registry + the gate, and register one counting fixture per name. */
+async function harness(names: readonly string[], config: Config = {}): Promise<{ ctx: Context; ran: Ran }> {
+  const ctx = new Context()
+  contexts.push(ctx)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  await ctx.plugin(NativeToolExecutor)
+  const ran: Ran = new Map()
+  for (const name of names) {
+    ctx.tools.register(defineContentToolFixture({
+      name,
+      description: `${name} fixture`,
+      parameters: {
+        method: { type: 'string' },
+        idempotency_key: { type: 'string' },
+        preview_path: { type: 'string' },
+        file_path: { type: 'string' },
+        content: { type: 'string' },
+        script_id: { type: 'number' },
+        project_dir: { type: 'string' },
+      },
+      async execute() {
+        ran.set(name, (ran.get(name) ?? 0) + 1)
+        return [{ type: 'text', text: 'ran' }]
+      },
+    }))
+  }
+  await ctx.plugin(DramaGate, config)
+  return { ctx, ran }
+}
+
+describe('the gate intercepts real dispatch', () => {
+  it.each([true, false])('discovers project directories through its host reader (workshop exists=%s)', async (exists) => {
+    const workspace = await mkdtemp(join(tmpdir(), 'drama-gate-host-'))
+    directories.push(workspace)
+    if (exists) {
+      const project = join(workspace, 'short-drama', 'selected')
+      await mkdir(project, { recursive: true })
+      await writeFile(join(workspace, 'short-drama', 'unrelated.txt'), 'not a directory')
+      await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: 42 }))
+      await writeFile(join(project, 'assets_manifest.json'), JSON.stringify({ assets: [{ official: true }] }))
+    }
+    const { ctx, ran } = await harness(['jubian_storyboard'], { workspaceRoot: workspace })
+    const result = await executeModelToolFixture(ctx, { signal, callId: ToolCallId('host-project-discovery'),
+      name: 'jubian_storyboard', arguments: { method: 'generate', preview_path: 'prepared.json', script_id: 42, idempotency_key: 'key' } })
+    expect(result.isError).toBe(!exists)
+    expect(ran.get('jubian_storyboard')).toBe(exists ? 1 : undefined)
+    if (!exists) expect(JSON.stringify(result.content)).toContain('门禁无法核对它引用的资产')
+  })
+  it('refuses a paid method without a key before the body runs', async () => {
+    const { ctx, ran } = await harness(['jubian_storyboard'])
+    const result = await executeModelToolFixture(ctx, {
+      signal,
+      callId: ToolCallId('c1'),
+      name: 'jubian_storyboard',
+      arguments: { method: 'generate', preview_path: 'prepared.json' },
+    })
+    expect(result.isError).toBe(true)
+    expect(result.content[0]).toMatchObject({ type: 'text' })
+    expect(ran.get('jubian_storyboard')).toBeUndefined()
+    expect(JSON.stringify(result.content)).toContain('必须带 idempotency_key')
+  })
+
+  it('lets an allowed call reach the body', async () => {
+    const { ctx, ran } = await harness(['jubian_storyboard'])
+    const result = await executeModelToolFixture(ctx, {
+      signal,
+      callId: ToolCallId('c2'),
+      name: 'jubian_storyboard',
+      arguments: { method: 'get' },
+    })
+    expect(result.isError).toBe(false)
+    expect(ran.get('jubian_storyboard')).toBe(1)
+  })
+
+  it('lets generate preparation and original-key replay reach the owning executor', async () => {
+    const { ctx, ran } = await harness(['jubian_storyboard'])
+    for (const [index, args] of [
+      { method: 'generate', project_dir: WORKSPACE },
+      { method: 'generate', idempotency_key: 'legacy-original' },
+    ].entries()) {
+      const result = await executeModelToolFixture(ctx, { signal, callId: ToolCallId(`generate-free-${index}`),
+        name: 'jubian_storyboard', arguments: args })
+      expect(result.isError).toBe(false)
+    }
+    expect(ran.get('jubian_storyboard')).toBe(2)
+  })
+
+  it('allows long slow narration in workshop writes', async () => {
+    // A dispatched call carries no session cwd here, so the configured root is what
+    // resolves the workshop-relative path the model wrote.
+    const { ctx, ran } = await harness(['write'], { workspaceRoot: WORKSPACE })
+    const result = await executeModelToolFixture(ctx, {
+      signal,
+      callId: ToolCallId('c3'),
+      name: 'write',
+      arguments: { file_path: 'short-drama/demo/prompts/01.txt', content: '【镜头1】\n时长：20秒\n旁白：他走了\n' },
+    })
+    expect(result.isError).toBe(false)
+    expect(ran.get('write')).toBe(1)
+  })
+
+  it('leaves an unrelated tool untouched', async () => {
+    const { ctx, ran } = await harness(['grep'])
+    const result = await executeModelToolFixture(ctx, {
+      signal,
+      callId: ToolCallId('c4'),
+      name: 'grep',
+      arguments: { method: 'generate' },
+    })
+    expect(result.isError).toBe(false)
+    expect(ran.get('grep')).toBe(1)
+  })
+
+  it('explains a retired MUSE tool name instead of returning a bare UNKNOWN_TOOL', async () => {
+    const { ctx } = await harness([])
+    const result = await executeModelToolFixture(ctx, {
+      signal,
+      callId: ToolCallId('c5'),
+      name: 'timeline',
+      arguments: {},
+    })
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result.content)).toContain('已下线的 MUSE 工具名')
+  })
+
+  it('refuses a paid asset creation while the project it names has no reconcile evidence', async () => {
+    // The configured root stands in for the session cwd a dispatched call lacks;
+    // `project_dir` is what binds the operation to one project.
+    const { ctx, ran } = await harness(['jubian_video'], { workspaceRoot: WORKSPACE })
+    const result = await executeModelToolFixture(ctx, {
+      signal,
+      callId: ToolCallId('c7'),
+      name: 'jubian_video',
+      arguments: {
+        method: 'image_generate', idempotency_key: 'k', project_dir: join(WORKSPACE, 'short-drama', 'demo'),
+      },
+    })
+    expect(result.isError).toBe(true)
+    expect(ran.get('jubian_video')).toBeUndefined()
+    expect(JSON.stringify(result.content)).toContain('asset_reconcile.py')
+  })
+
+  it('dispatches a paid asset creation when the workspace itself is the reconciled project', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'drama-gate-root-project-'))
+    directories.push(workspace)
+    await mkdir(join(workspace, '_probe'), { recursive: true })
+    await writeFile(join(workspace, 'project_config.json'), JSON.stringify({ jubian_script_id: 42 }))
+    await writeFile(join(workspace, '_probe', 'asset-reconcile.json'), JSON.stringify({
+      script_id: 42,
+      ran_at: new Date().toISOString(),
+      blocking: [],
+      ignored_without_note: [],
+      ready: true,
+    }))
+    const { ctx, ran } = await harness(['jubian_video'], { workspaceRoot: workspace })
+    const result = await executeModelToolFixture(ctx, {
+      signal,
+      callId: ToolCallId('root-project-image-generate'),
+      name: 'jubian_video',
+      arguments: { method: 'image_generate', script_id: 42, idempotency_key: 'k' },
+    })
+    expect(result.isError).toBe(false)
+    expect(ran.get('jubian_video')).toBe(1)
+  })
+
+  it('refuses a paid asset creation that names no project at all', async () => {
+    const { ctx, ran } = await harness(['jubian_video'], { workspaceRoot: WORKSPACE })
+    const result = await executeModelToolFixture(ctx, {
+      signal,
+      callId: ToolCallId('c8'),
+      name: 'jubian_video',
+      arguments: { method: 'image_generate', idempotency_key: 'k' },
+    })
+    expect(result.isError).toBe(true)
+    expect(ran.get('jubian_video')).toBeUndefined()
+    expect(JSON.stringify(result.content)).toContain('门禁无法核对它引用的资产')
+  })
+
+  it('honors a switch, letting the same call through when the rule is off', async () => {
+    const { ctx, ran } = await harness(['jubian_storyboard'], { idempotencyKey: false })
+    const result = await executeModelToolFixture(ctx, {
+      signal,
+      callId: ToolCallId('c6'),
+      name: 'jubian_storyboard',
+      arguments: { method: 'save', idempotency_key: 'k' },
+    })
+    expect(result.isError).toBe(false)
+    expect(ran.get('jubian_storyboard')).toBe(1)
+  })
+})
+
+describe('config validation', () => {
+  const BAD_CONFIGS: [string, Config][] = [
+    ['a workshopDir with a separator', { workshopDir: join('a', 'b') }],
+    ['an absolute workshopDir', { workshopDir: resolve('/drama') }],
+    ['a blank workshopDir', { workshopDir: '   ' }],
+    ['a parent workshopDir', { workshopDir: '..' }],
+    ['a relative workspaceRoot', { workspaceRoot: join('relative', 'root') }],
+    ['a relative projectRoot', { projectRoot: join('relative', 'root') }],
+  ]
+
+  it.each(BAD_CONFIGS)('rejects %s', async (_label, config) => {
+    const ctx = new Context()
+    contexts.push(ctx)
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(NativeToolExecutor)
+    await expect(ctx.plugin(DramaGate, config)).rejects.toThrow(/drama-gate:/)
+  })
+
+  it('accepts the shipped defaults and registers nothing model-facing', async () => {
+    const { ctx } = await harness([])
+    expect(ctx.tools.schemas()).toEqual([])
+  })
+})

@@ -1,0 +1,631 @@
+/** Authenticated Remote methods for MUSE account setup in Desktop Settings. */
+
+import type { Context } from '@deepseek-ai/cordis'
+import { principalOf, Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { MuseAccountController, MuseAccountInputError } from './account.ts'
+import { MuseGatewayError } from './gateway.ts'
+import type { MuseBrowserLogin } from './browser-login.ts'
+import type { MuseBrowserLoginAttempt, MuseBrowserLoginId, MuseBrowserLoginResult } from './types.ts'
+import { MuseAsrClient, type MuseAsrJob, type MuseAsrPurpose } from './asr.ts'
+import type { MuseModels } from './models.ts'
+import { MuseFeedbackError, type MuseFeedbackClient } from './feedback.ts'
+import type { MuseFeedbackRequest, MuseFeedbackReceipt } from './types.ts'
+import type { MuseDesktopRemote } from './desktop-remote.ts'
+import { MuseVoiceSlotError, type MuseVoiceSlotRequest, type MuseVoiceSlotsClient } from './voice-slots.ts'
+import { museDataFailure, type MuseDataStationClient } from './data-station.ts'
+import { MuseConnectorError, MUSE_CONNECTORS, type MuseConnectorClient, type MuseConnectorId } from './connectors.ts'
+import { MuseAdminError, museAdminFailure, type MuseAdminConsoleClient } from './admin-console.ts'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { museGenerationRecordsFailure, type MuseGenerationRecordsClient } from './generation-records.ts'
+import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
+import type { MuseGenerationJobId, MuseGenerationRatio, MuseGenerationRef } from './generation-types.ts'
+import { parseVideoBatchId, type MuseVideoBatches } from './video-batch.ts'
+import type {
+  MuseGenerationJobView, MuseGenerationMediaItem, MuseGenerationMediaSize, MuseGenerationRecords, MuseGenerationRecordsRequest,
+  MuseVideoBatchReading, MuseVideoEstimateEdits, MuseVideoModelView,
+} from './types.ts'
+import type { MuseAdminPeople, MuseAdminRecords, MuseAdminRecordsRequest, MuseAdminSystems, MuseAdminUsage, MuseAdminUsageRequest } from './types.ts'
+import { museAdministratorFailure, type MuseAdministratorsClient } from './administrators.ts'
+import type { MuseAdministratorChange, MuseAdministratorChangeRequest, MuseAdministratorConfirmRequest, MuseAdministratorConfirmation, MuseAdministrators } from './types.ts'
+import type { MuseDataBoards, MuseDataCollector, MuseDataPeriod, MuseDataPeriodRequest, MuseDataPlatform, MuseDataRush, MuseDataStock, MuseDataStockRequest, MuseDataWorkDetail, MuseDataWorks, MuseDataWorksRequest } from './types.ts'
+import type { MuseConnectorStates, MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
+
+/** Account operations implemented by the product-home controller. */
+type AccountOperations = Pick<MuseAccountController, 'status' | 'login' | 'logout' | 'details'>
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Private account service; voice coordination is Host-only. */
+    museAccount: MuseAccountService
+  }
+}
+
+/** The controller passed by the mounted product plugin. */
+export interface MuseAccountServiceOptions {
+  readonly controller: AccountOperations
+  /** Reads a private identifier of the saved login that changes whenever the saved session is replaced. */
+  readonly loginIdentity?: () => Promise<string>
+  readonly browserLogin?: Pick<MuseBrowserLogin, 'start' | 'check' | 'cancel'>
+  readonly asr?: MuseAsrClient
+  readonly models?: Pick<MuseModels, 'refresh'>
+  readonly feedback?: Pick<MuseFeedbackClient, 'submit'>
+  readonly remote?: Pick<MuseDesktopRemote, 'refresh' | 'pause'>
+  readonly voiceSlots?: Pick<MuseVoiceSlotsClient, 'request'>
+  /** Data-station reads and 立即转写 for the 数据 drawer tab; absent where the product does not offer it. */
+  readonly data?: Pick<MuseDataStationClient, 'boards' | 'period' | 'stock' | 'rush' | 'collector' | 'work' | 'works'>
+  /** Administrator reads of company systems, people, usage and model-request records; absent where the product does not offer them. */
+  readonly admin?: Pick<MuseAdminConsoleClient, 'systems' | 'people' | 'usage' | 'records'>
+  /** The list of the signed-in account's generations from the console's copy; absent where the product does not offer it. */
+  readonly generationRecords?: Pick<MuseGenerationRecordsClient, 'records'>
+  /** One generation job and links to its outputs from the gateway; absent where the product does not relay generation. */
+  readonly generation?: Pick<MuseGenerationClient, 'job' | 'media'>
+  /** Video batches of this Host, the video models and their estimates; absent where the product does not relay generation. */
+  readonly videoBatches?: Pick<MuseVideoBatches, 'view' | 'estimate' | 'models'>
+  /** Full administrator grants and removals; absent where the product does not offer them. */
+  readonly administrators?: Pick<MuseAdministratorsClient, 'list' | 'prepare' | 'confirm'>
+  /** The gateway's connectors (消耗, 剧壳); absent where the product does not offer them. */
+  readonly connectors?: Pick<MuseConnectorClient, 'states' | 'pageUrl'>
+}
+
+/** Ratios a video batch takes (the gateway's list). */
+const VIDEO_RATIOS: readonly MuseGenerationRatio[] = ['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9']
+
+/** A gateway job id or output reference from a caller: a short opaque token, or a fixed refusal. */
+function generationToken(value: string): string {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(value)) throw new MuseGenerationError('invalid-input')
+  return value
+}
+
+/** MUSE account Remote namespace. The Connection carrier authenticates every call. */
+export class MuseAccountService extends TypertRemoteService {
+  private readonly identity: MuseAccountServiceOptions['loginIdentity']
+  private readonly logger: Context['logger']
+  private readonly controller: AccountOperations
+  private readonly browserLogin: MuseAccountServiceOptions['browserLogin']
+  private readonly asr: MuseAsrClient | undefined
+  private readonly models: Pick<MuseModels, 'refresh'> | undefined
+  private readonly feedbackClient: Pick<MuseFeedbackClient, 'submit'> | undefined
+  private readonly remote: Pick<MuseDesktopRemote, 'refresh' | 'pause'> | undefined
+  private readonly voiceSlots: Pick<MuseVoiceSlotsClient, 'request'> | undefined
+  private readonly data: MuseAccountServiceOptions['data']
+  private readonly admin: MuseAccountServiceOptions['admin']
+  private readonly administrators: MuseAccountServiceOptions['administrators']
+  private readonly generationRecords: MuseAccountServiceOptions['generationRecords']
+  private readonly generation: MuseAccountServiceOptions['generation']
+  private readonly videoBatches: MuseAccountServiceOptions['videoBatches']
+  private readonly connectors: MuseAccountServiceOptions['connectors']
+
+  /**
+   * @param ctx - Host context owning the service.
+   * @param options - Product-home account operations.
+   */
+  constructor(ctx: Context, options: MuseAccountServiceOptions) {
+    super(ctx, 'museAccount')
+    this.identity = options.loginIdentity
+    this.logger = ctx.logger
+    this.controller = options.controller
+    this.browserLogin = options.browserLogin
+    this.asr = options.asr
+    this.models = options.models
+    this.feedbackClient = options.feedback
+    this.remote = options.remote
+    this.voiceSlots = options.voiceSlots
+    this.data = options.data
+    this.admin = options.admin
+    this.administrators = options.administrators
+    this.generationRecords = options.generationRecords
+    this.generation = options.generation
+    this.videoBatches = options.videoBatches
+    this.connectors = options.connectors
+    ctx.on('muse-account/desktop-refused', () => { void this.confirmLoginAfterRejection() })
+  }
+
+  /**
+   * Identify the saved Muse login for Host-side consumers that key state per login.
+   * @returns A private local identifier that changes when the saved Muse session is replaced.
+   */
+  async loginIdentity(): Promise<string> {
+    if (!this.identity) throw new MuseGatewayError('gateway-unavailable')
+    return await this.identity()
+  }
+
+  /**
+   * Coordinate a voice registration through the current private Muse account.
+   * This Host-only method is deliberately absent from the renderer's Remote interface.
+   * @param request - Exact original operation and project/person/life-period identifiers.
+   * @param jubianToken - Private provider token for project-access verification.
+   * @returns Wire response validated by the Jubian registration consumer.
+   */
+  async requestVoiceSlot(request: MuseVoiceSlotRequest, jubianToken: string): Promise<unknown> {
+    if (!this.voiceSlots) throw new MuseVoiceSlotError('not-configured')
+    return await this.voiceSlots.request(request, jubianToken)
+  }
+
+  /**
+   * The rankings one data-station platform publishes, as the signed-in member.
+   * @param platform - Data-station platform.
+   * @returns Ranking names and the station's default ranking.
+   */
+  @Remote('dataBoards')
+  async dataBoards(platform: MuseDataPlatform): Promise<MuseDataBoards> {
+    return await this.withData(data => data.boards(platform))
+  }
+
+  /**
+   * One data-station ranking for a day, week or month.
+   * @param request - Platform, ranking, period and optional Beijing date.
+   * @returns Ranked works with the platform's own metrics.
+   */
+  @Remote('dataPeriod')
+  async dataPeriod(request: MuseDataPeriodRequest): Promise<MuseDataPeriod> {
+    return await this.withData(data => data.period(request))
+  }
+
+  /**
+   * One page of the data station's 储备看板 (Hongguo dramas selected for transcription).
+   * @param request - Filter, optional title or ID search and page.
+   * @returns The board's counts and one page of dramas with their stage.
+   */
+  @Remote('dataStock')
+  async dataStock(request: MuseDataStockRequest): Promise<MuseDataStock> {
+    return await this.withData(data => data.stock(request))
+  }
+
+  /**
+   * Move one Hongguo drama to the front of the transcription queue; the station records the signed-in member as requester.
+   * @param workId - Station work ID (`hongguo:<series id>`).
+   * @returns The queued job.
+   */
+  @Remote('dataRush')
+  async dataRush(workId: string): Promise<MuseDataRush> {
+    return await this.withData(data => data.rush(workId))
+  }
+
+  /**
+   * One work as the data station last recorded it, such as a finalized script's original.
+   * @param id - Station work ID (`fanqie:<id>`, `hongguo:<id>`, …).
+   * @returns The work with its platform metrics, ranking and collection time.
+   */
+  @Remote('dataWork')
+  async dataWork(id: string): Promise<MuseDataWorkDetail> {
+    return await this.withData(data => data.work(id))
+  }
+
+  /**
+   * Search the data station's whole collection (全收录) as the signed-in member.
+   * @param request - Optional platform, optional words and page.
+   * @returns One page of matching works, newest observation first, and how many match.
+   */
+  @Remote('dataWorks')
+  async dataWorks(request: MuseDataWorksRequest): Promise<MuseDataWorks> {
+    return await this.withData(data => data.works(request))
+  }
+
+  /**
+   * The 绿泡泡 collector's connection to the data station.
+   * @returns Its state, label and message.
+   */
+  @Remote('dataCollector')
+  async dataCollector(): Promise<MuseDataCollector> {
+    return await this.withData(data => data.collector())
+  }
+
+  /**
+   * Whether this person's gateway connectors hold a working token, for Settings → Connectors. The tokens themselves stay on the gateway.
+   * @returns One state per connector, each with the web page where its token is saved.
+   */
+  @Remote('connectorStates')
+  async connectorStates(): Promise<MuseConnectorStates> {
+    if (!this.connectors) throw new RemoteError('muse-connector/unavailable', 'Muse connectors: unavailable', {})
+    const client = this.connectors
+    try {
+      const listed = new Map((await client.states()).map(entry => [entry.id, entry]))
+      return { connectors: MUSE_CONNECTORS.map((id: MuseConnectorId) => {
+        const entry = listed.get(id)
+        return { id, state: entry?.state ?? 'none', page: client.pageUrl(id), ...entry?.reason == null ? {} : { reason: entry.reason } }
+      }) }
+    } catch (error) {
+      const code = error instanceof MuseConnectorError ? error.code : 'unavailable'
+      throw new RemoteError(`muse-connector/${code}`, `Muse connectors: ${code}`, {})
+    }
+  }
+
+  private async withData<Result>(read: (data: NonNullable<MuseAccountServiceOptions['data']>) => Promise<Result>): Promise<Result> {
+    try {
+      if (!this.data) throw new RemoteError('muse-data/unavailable', 'MUSE data station: unavailable', {})
+      return await read(this.data)
+    } catch (error) {
+      if (error instanceof RemoteError) throw error
+      const code = museDataFailure(error).code
+      throw new RemoteError(`muse-data/${code}`, `MUSE data station: ${code}`, {})
+    }
+  }
+
+  /**
+   * Company services and model routes, as the signed-in administrator.
+   * @returns Service states and the last 24 hours of each model route.
+   */
+  @Remote('adminSystems')
+  async adminSystems(): Promise<MuseAdminSystems> {
+    return await this.withAdmin(admin => admin.systems())
+  }
+
+  /**
+   * Company accounts, as the signed-in administrator.
+   * @returns Accounts with their department and the leads who manage them.
+   */
+  @Remote('adminPeople')
+  async adminPeople(): Promise<MuseAdminPeople> {
+    return await this.withAdmin(admin => admin.people())
+  }
+
+  /**
+   * Usage, as the signed-in administrator: chat in tokens, paid generation in fen.
+   * @param request - Range.
+   * @returns Totals, one entry per day, one row per person and one per model.
+   */
+  @Remote('adminUsage')
+  async adminUsage(request: MuseAdminUsageRequest): Promise<MuseAdminUsage> {
+    return await this.withAdmin(admin => admin.usage(request))
+  }
+
+  /**
+   * One page of model requests without prompts or results, as the signed-in administrator.
+   * @param request - Range, optional filters and cursor.
+   * @returns Request metadata, newest first, and the next page's cursor.
+   */
+  @Remote('adminRecords')
+  async adminRecords(request: MuseAdminRecordsRequest): Promise<MuseAdminRecords> {
+    return await this.withAdmin(admin => admin.records(request))
+  }
+
+  /**
+   * Enabled full administrators and whether the gateway can change the role, as the signed-in administrator.
+   * @returns The list, the signed-in account, the owner account and availability.
+   */
+  @Remote('adminAdministrators')
+  async adminAdministrators(): Promise<MuseAdministrators> {
+    return await this.withAdministrators(administrators => administrators.list())
+  }
+
+  /**
+   * A one-time confirmation of one full administrator role change; nothing changes yet.
+   * @param request - The account, the role it should have, and the role the page showed.
+   * @returns The confirmation and the account it names.
+   */
+  @Remote('adminPrepareRole')
+  async adminPrepareRole(request: MuseAdministratorChangeRequest): Promise<MuseAdministratorConfirmation> {
+    return await this.withAdministrators(administrators => administrators.prepare(request))
+  }
+
+  /**
+   * Make a prepared role change with the administrator password, which is sent once and neither logged nor stored.
+   * @param request - The confirmation and the administrator password.
+   * @returns The account's role after the change.
+   */
+  @Remote('adminConfirmRole')
+  async adminConfirmRole(request: MuseAdministratorConfirmRequest): Promise<MuseAdministratorChange> {
+    return await this.withAdministrators(administrators => administrators.confirm(request))
+  }
+
+  /**
+   * One page of image and video generations the signed-in account may see, newest first. The console decides whose.
+   * @param request - Filters and the previous page's cursor.
+   * @returns Rows with output references only, the next page's cursor, and the time range read.
+   */
+  @Remote('generationJobs')
+  async generationJobs(request: MuseGenerationRecordsRequest): Promise<MuseGenerationRecords> {
+    return await this.withGenerations(this.generationRecords, records => records.records(request))
+  }
+
+  /**
+   * One generation job's live state, as the gateway reports it to the signed-in account.
+   * @param id - The job's id.
+   * @returns Its state, progress where the supplier gives one, error and output references.
+   */
+  @Remote('generationJob')
+  async generationJob(id: string): Promise<MuseGenerationJobView> {
+    return await this.withGenerations(this.generation, generation => generation.job(brandString<MuseGenerationJobId>(generationToken(id))))
+  }
+
+  /**
+   * Links to generation outputs, each for one file and valid at most an hour. They are for showing
+   * the outputs now and are never to be kept or shown to a model.
+   * @param refs - 1–120 output references.
+   * @param size - `thumb` for a small image or a frame, `full` for the file.
+   * @returns One item per reference, in order: a link, or the gateway's code and sentence.
+   */
+  @Remote('generationMedia')
+  async generationMedia(refs: readonly string[], size: MuseGenerationMediaSize): Promise<MuseGenerationMediaItem[]> {
+    return await this.withGenerations(this.generation,
+      generation => generation.media(refs.map(ref => brandString<MuseGenerationRef>(generationToken(ref))), undefined, size))
+  }
+
+  /**
+   * The video models the gateway offers, with their prices, status and choices.
+   * @returns The models, by id.
+   */
+  @Remote('videoModels')
+  async videoModels(): Promise<MuseVideoModelView[]> {
+    return await this.withGenerations(this.videoBatches, async batches => [...await batches.models()])
+  }
+
+  /**
+   * A new estimate for a video batch that awaits confirmation, with scalar edits; nothing is saved or asked.
+   * @param batchId - The awaiting batch, as `video_generate` with `quote` returned it.
+   * @param edits - Model, resolution, ratio, sound and an episode range.
+   * @returns The batch as it would be.
+   */
+  @Remote('videoEstimate')
+  async videoEstimate(batchId: string, edits: MuseVideoEstimateEdits): Promise<MuseVideoBatchReading> {
+    return await this.withGenerations(this.videoBatches, async (batches) => {
+      const ratio = edits.ratio === undefined ? undefined : VIDEO_RATIOS.find(choice => choice === edits.ratio)
+      if (edits.ratio !== undefined && ratio === undefined) {
+        throw new MuseGenerationError('invalid-input', `画幅只能是 ${VIDEO_RATIOS.join('、')}`)
+      }
+      return await batches.estimate(parseVideoBatchId(batchId), { ...edits, ratio })
+    })
+  }
+
+  /**
+   * One video batch of this Host: progress by episode, estimate and spending, and why it stopped; with an
+   * episode, that episode's shots and their output references.
+   * @param batchId - The batch.
+   * @param episode - An episode label, for its shots.
+   * @returns The batch, identifiers and references only.
+   */
+  @Remote('videoBatch')
+  async videoBatch(batchId: string, episode?: string): Promise<MuseVideoBatchReading> {
+    return await this.withGenerations(this.videoBatches, batches => Promise.resolve(batches.view(parseVideoBatchId(batchId), episode)))
+  }
+
+  private async withGenerations<Client, Result>(client: Client | undefined, read: (client: Client) => Promise<Result>): Promise<Result> {
+    // The saved login is the owner's: another person using this Muse does not read with it.
+    if (principalOf(this.ctx.invocation) !== undefined) throw new RemoteError('muse-gen/forbidden', 'MUSE generations: forbidden', {})
+    if (client === undefined) throw new RemoteError('muse-gen/not-offered', 'MUSE generations: not-offered', {})
+    try {
+      return await read(client)
+    } catch (error) {
+      const { code, reason } = error instanceof MuseGenerationError ? error : museGenerationRecordsFailure(error)
+      throw new RemoteError(`muse-gen/${code}`, `MUSE generations: ${code}`, reason === undefined ? {} : { reason })
+    }
+  }
+
+  private async withAdministrators<Result>(change: (administrators: NonNullable<MuseAccountServiceOptions['administrators']>) => Promise<Result>): Promise<Result> {
+    // The saved login is the owner's: another person using this Muse does not change roles with it.
+    if (principalOf(this.ctx.invocation) !== undefined) throw new RemoteError('muse-admin/administrator-required', 'MUSE administrators: administrator-required', {})
+    if (!this.administrators) throw new RemoteError('muse-admin/unavailable', 'MUSE administrators: unavailable', {})
+    try {
+      return await change(this.administrators)
+    } catch (error) {
+      const code = museAdministratorFailure(error).code
+      throw new RemoteError(`muse-admin/${code}`, `MUSE administrators: ${code}`, {})
+    }
+  }
+
+  private async withAdmin<Result>(read: (admin: NonNullable<MuseAccountServiceOptions['admin']>) => Promise<Result>): Promise<Result> {
+    try {
+      // The saved login is the owner's: another person using this Muse does not read the company with it.
+      if (principalOf(this.ctx.invocation) !== undefined) throw new MuseAdminError('administrator-required')
+      if (!this.admin) throw new RemoteError('muse-admin/unavailable', 'MUSE admin console: unavailable', {})
+      return await read(this.admin)
+    } catch (error) {
+      if (error instanceof RemoteError) throw error
+      const code = museAdminFailure(error).code
+      throw new RemoteError(`muse-admin/${code}`, `MUSE admin console: ${code}`, {})
+    }
+  }
+
+  /**
+   * Submit one explicitly authored remark to the signed-in Muse account's inbox.
+   * @param request - Target, category, note and optional related-excerpt choice.
+   * @returns A confirmed durable inbox receipt, without a cookie or transcript.
+   */
+  @Remote('feedback')
+  async feedback(request: MuseFeedbackRequest): Promise<MuseFeedbackReceipt> {
+    try {
+      if (!this.feedbackClient) throw new MuseFeedbackError('unavailable')
+      return await this.feedbackClient.submit(request)
+    } catch (error) {
+      const code = error instanceof MuseFeedbackError ? error.code : 'unavailable'
+      throw new RemoteError(`muse-feedback/${code}`, `MUSE feedback: ${code}`, {})
+    }
+  }
+
+  /**
+   * Submit audio through the current MUSE account; Host callers retain the job ID.
+   * @param file - Local audio created from the authorized media.
+   * @param id - Persisted idempotency UUID.
+   * @param sha256 - SHA-256 digest of the audio.
+   * @param language - Recognition language.
+   * @param purpose - Receipt-bound use; omit only for a legacy receipt without a purpose.
+   * @param signal - Cancellation of the local upload, without cancelling an accepted gateway task.
+   * @returns Account-scoped task status without session or provider credentials.
+   */
+  async submitAudio(file: string, id: string, sha256: string, language: 'zh' | 'auto', purpose?: MuseAsrPurpose, signal?: AbortSignal): Promise<MuseAsrJob> {
+    if (!this.asr) throw new Error('MUSE cloud transcription is unavailable in this Host')
+    return await this.asr.submit(file, id, sha256, language, purpose, signal)
+  }
+
+  /**
+   * Query a previously submitted transcription without making another paid submission.
+   * @param id - Persisted idempotency UUID.
+   * @param signal - Cancellation of this status request.
+   * @returns Task state and timed segments when complete.
+   */
+  async audioStatus(id: string, signal?: AbortSignal): Promise<MuseAsrJob> {
+    if (!this.asr) throw new Error('MUSE cloud transcription is unavailable in this Host')
+    return await this.asr.get(id, signal)
+  }
+
+  /**
+   * Read the saved identity for Host tools without refreshing Desktop consumers.
+   * @returns Current local account state without credentials.
+   */
+  async readLocalStatus(): Promise<MuseAccountStatus> {
+    try { return await this.controller.status() }
+    catch (error) { throw remoteFailure(error) }
+  }
+
+  /**
+   * Read the stored identity or confirm it with the gateway.
+   * @param request - Whether to verify the cookie online.
+   * @returns A browser-safe status without a cookie.
+   */
+  @Remote('status')
+  async status(request: MuseAccountStatusRequest): Promise<MuseAccountStatus> {
+    try {
+      const status = await this.controller.status(request)
+      this.accountChanged(status)
+      await this.refreshConsumers('status')
+      return status
+    } catch (error) {
+      throw remoteFailure(error)
+    }
+  }
+
+  /**
+   * Confirm the saved login once after the gateway refused the desktop connection.
+   * A login the gateway no longer accepts is removed and reported as expired, which also detaches the connection and announces
+   * the account change; a login it still accepts stays saved and the refused connection stays stopped until the next sign-in or restart.
+   * A failed confirmation is logged and leaves the saved login unchanged.
+   */
+  private async confirmLoginAfterRejection(): Promise<void> {
+    try { await this.status({ verify: true }) }
+    catch (error) { this.logger.warn('Muse login could not be confirmed after the desktop connection was refused', error) }
+  }
+
+  /**
+   * Read profile, assigned groups, and token usage for the saved Muse login.
+   * @param request - Usage period and page; omission of fields selects gateway defaults.
+   * @returns Validated current-account data without credentials or model content.
+   */
+  @Remote('details')
+  async details(request: MuseAccountDetailsRequest): Promise<MuseAccountDetails> {
+    try { return await this.controller.details(request) }
+    catch (error) { throw remoteFailure(error) }
+  }
+
+  /**
+   * Sign in using UI-submitted credentials; registration requires an explicit choice.
+   * @param request - Username, password and registration choice.
+   * @returns The confirmed account identity and actual outcome, without credentials; post-login refresh failures do not replace it.
+   */
+  @Remote('login')
+  async login(request: MuseAccountLoginRequest): Promise<MuseAccountLoginResult> {
+    try {
+      await this.browserLogin?.cancel()
+      const result = await this.controller.login(request)
+      this.accountChanged(result.status, true)
+      await this.refreshConsumers('login')
+      return result
+    } catch (error) {
+      throw remoteFailure(error)
+    }
+  }
+
+  /**
+   * End and forget the current account session.
+   * @returns Signed-out status after the gateway accepts the logout.
+   */
+  @Remote('logout')
+  async logout(): Promise<MuseAccountStatus> {
+    try {
+      await this.browserLogin?.cancel()
+      await this.remote?.pause()
+      const status = await this.controller.logout()
+      this.accountChanged(status, true)
+      await this.models?.refresh()
+      return status
+    } catch (error) {
+      throw remoteFailure(error)
+    }
+  }
+
+  private accountIdentity: string | undefined
+
+  private accountChanged(status: MuseAccountStatus, force = false): void {
+    const identity = status.state === 'signed-in' ? status.username : ''
+    if (!force && identity === this.accountIdentity) return
+    this.accountIdentity = identity
+    try { this.ctx.emit('muse-account/session-changed') }
+    catch (error) { this.logger.warn('Muse account observer failed', error) }
+  }
+
+  private async refreshConsumers(phase: 'status' | 'login'): Promise<void> {
+    const context = phase === 'status'
+      ? 'while reading account status; the saved account state remains authoritative.'
+      : 'after login; the saved account remains signed in.'
+    try { await this.remote?.refresh() }
+    catch (error) { this.logger.warn(`Muse desktop connection refresh failed ${context}`, error) }
+    try { await this.models?.refresh() }
+    catch (error) { this.logger.warn(`Muse model catalog refresh failed ${context}`, error) }
+  }
+
+  /**
+   * Start browser approval for this Desktop Host.
+   * @returns A browser approval URL and matching code, without its redemption secret.
+   */
+  @Remote('startBrowserLogin')
+  async startBrowserLogin(): Promise<MuseBrowserLoginAttempt> {
+    try {
+      if (this.browserLogin === undefined) throw new MuseGatewayError('gateway-unavailable')
+      return await this.browserLogin.start()
+    } catch (error) { throw remoteFailure(error) }
+  }
+
+  /**
+   * Complete an approved login and refresh account consumers.
+   * @param id - Attempt owned by this Host.
+   * @returns Pending or terminal browser-safe state after local session persistence.
+   */
+  @Remote('checkBrowserLogin')
+  async checkBrowserLogin(id: MuseBrowserLoginId): Promise<MuseBrowserLoginResult> {
+    try {
+      if (this.browserLogin === undefined) throw new MuseGatewayError('gateway-unavailable')
+      const result = await this.browserLogin.check(id)
+      if (result.state === 'signed-in') { this.accountChanged(result.status, true); await this.refreshConsumers('login') }
+      return result
+    } catch (error) { throw remoteFailure(error) }
+  }
+
+  /**
+   * Cancel an unredeemed approval and read the account after any already-running commit settles.
+   * @param id - Exact attempt to cancel.
+   * @returns Current local account state.
+   */
+  @Remote('cancelBrowserLogin')
+  async cancelBrowserLogin(id: MuseBrowserLoginId): Promise<MuseAccountStatus> {
+    try {
+      await this.browserLogin?.cancel(id)
+      return await this.controller.status()
+    } catch (error) { throw remoteFailure(error) }
+  }
+}
+
+/** Bound all failure text so an upstream response or file error cannot quote a secret. */
+function remoteFailure(error: unknown): RemoteError {
+  if (error instanceof MuseAccountInputError) {
+    return new RemoteError('muse-account/invalid-input', 'MUSE account fields are invalid', {})
+  }
+  if (error instanceof MuseGatewayError) {
+    switch (error.code) {
+      case 'invalid-credentials':
+      case 'username-taken':
+        return new RemoteError('muse-account/invalid-credentials', 'MUSE username or password was rejected', {})
+      case 'rate-limited':
+        return new RemoteError('muse-account/rate-limited', 'MUSE account requests are temporarily limited', {})
+      case 'registration-disabled':
+        return new RemoteError('muse-account/registration-disabled', 'MUSE registration is unavailable', {})
+      case 'account-not-allowed':
+        return new RemoteError('muse-account/account-not-allowed', 'MUSE account is not the one this host accepts', {})
+      case 'gateway-unavailable':
+        return new RemoteError('muse-account/gateway-unavailable', 'MUSE account gateway is unavailable', {})
+      case 'gateway-rejected':
+        return new RemoteError('muse-account/gateway-rejected', 'MUSE account gateway rejected the request', {})
+      case 'unsupported-period':
+        return new RemoteError('muse-account/unsupported-period', 'MUSE account usage period is unavailable', {})
+    }
+  }
+  return new RemoteError('muse-account/storage-failed', 'MUSE account session could not be read or updated', {})
+}

@@ -1,0 +1,1580 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdirSync,mkdtempSync,rmSync,readFileSync,writeFileSync,existsSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createServer} from 'node:http';
+import {openExport,rebuildDaily,COLUMNS} from './export.mjs';
+import {jubianSchema} from './jubian.mjs';
+import {generationsSchema} from './generations.mjs';
+import {openRecords} from './records.mjs';
+import {createPrices} from './prices.mjs';
+import {createConsole,STATE_SCHEMAS,contextOf} from './server.mjs';
+import {claimDrama,assignDrama,releaseDrama,shelveDrama,withdrawFinal,editScriptEpisode,createTaskRow,changeTag,canEditScript} from './actions.mjs';
+import {createGatewayReader,cookieValue} from './gateway.mjs';
+import {openState,formSecret,changes} from './state.mjs';
+import {createOrganizationStore} from './org.mjs';
+import {formToken} from './forms.mjs';
+import {setLeadDepartment,viewersDocument} from './access.mjs';
+import {writeViewers,quotaTick} from './cycle.mjs';
+import {setQuota,setDepartmentQuota,setGroupQuota} from './quota.mjs';
+import {loadConfig} from './config.mjs';
+import {callsSchema} from './connectors.mjs';
+import {SourceError} from './sources.mjs';
+import {handIn,addVersion,claimOfScript,getScript} from './scripts.mjs';
+import {backfillOrigins,guessAll} from './script-origins.mjs';
+import {listProjects,projectDetail} from './projects.mjs';
+import {createTask,saveTask,getTask} from './tasks.mjs';
+import {saveCandidates} from './candidates.mjs';
+
+const prices=createPrices({version:'t1',currency:'CNY',rows:[{provider:'deepseek-official',model:'*',inputMissPerMillion:1,inputHitPerMillion:0.02,outputPerMillion:4}]});
+const PUBLIC='https://muse.test';
+const answer={administrator:true,organization:{status:'ready',departments:[{id:'d1',name:'制作部 / 一组'},{id:'d2',name:'制作部 / 二组'}]},members:[
+ {id:'u0',name:'主人',username:'o',departmentPaths:[]},
+ {id:'u1',name:'管理员甲',username:'a',departmentPaths:[]},
+ {id:'u2',name:'组长乙',username:'b',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d1',name:'一组'}]]},
+ {id:'u3',name:'<丙>',username:'c',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d1',name:'一组'}]]},
+ {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
+const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
+
+async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,jobs=[],downloadRoot=null,download=null,jubian=false}={}){
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
+ const path=join(dir,'export.sqlite'),db=openExport(path);
+ const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
+ const now=Date.now(),base={provider:'deepseek-official',model:'m1',entry:'desktop',usage_state:'reported',outcome:'completed',http_status:200};
+ add({...base,id:'r1',account_id:'u3',started_at:now-3000,finished_at:now-2000,input_tokens:10_000_000,output_tokens:1_000_000});
+ add({...base,id:'r2',account_id:'u4',started_at:now-2000,finished_at:now-1000,input_tokens:1000,output_tokens:10});
+ add({...base,id:'r3',account_id:'u2',provider:'=cmd',started_at:now-900,outcome:'failed',http_status:402});
+ rebuildDaily(db,now-86_400_000);
+ // Paid generation is what counts toward quota (owner 11-28): u3 made one ¥20 image today.
+ generationsSchema(db);
+ db.prepare("INSERT INTO generations(id,account_id,kind,provider,model,status,cost_fen,cost_state,outputs_json,started_at,finished_at,updated_at) VALUES('gq','u3','image','jubian','gpt-image-2.6','done',2000,'exact','[]',?,?,?)").run(now-500,now-400,now-400);
+ const job=db.prepare("INSERT INTO generations(id,account_id,kind,provider,model,status,project,purpose,episode,prompt_preview,cost_fen,cost_state,outputs_json,started_at,finished_at,updated_at) VALUES(?,?,?,'jubian',?,?,?,?,?,?,?,'exact',?,?,?,?)");
+ for(const item of jobs)job.run(item.id,item.account,item.kind??'image',item.model??'gpt-image-2.6',item.status??'done',item.project??null,item.purpose??null,item.episode??null,item.prompt??'',item.fen??40,JSON.stringify(item.outputs??[]),now-item.ago,now-item.ago+1000,now-item.ago+1000);
+ db.prepare("INSERT INTO meta(key,value) VALUES('generations.exported_at',?)").run(String(now));
+ callsSchema(db);
+ const call=db.prepare('INSERT INTO connector_calls(id,account_id,connector,endpoint,query_json,at,result,rows,bytes,ms,cached) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
+ call.run('k1','u3','nexus','nexus/day','{"date":"2026-11-27"}',now-5000,'ok',12,300,40,0);call.run('k2','u4','drama-shell','drama-shell/search','{"keyword":"丁的剧"}',now-4000,'failed',null,null,900,0);
+ db.prepare("INSERT INTO meta(key,value) VALUES('calls.exported_at',?)").run(String(now));
+ if(jubian){
+  // 剧变 copy: 丙 (u3) and 丁 (u4) saved tokens; project 9 was made by 丙 and is seen by both, project 10 only by 丁.
+  jubianSchema(db);
+  const person=db.prepare('INSERT INTO jubian_people(account_id,jubian_user_id,nick_name,total,remaining,withheld,available,balance_source,synced_at) VALUES(?,?,?,?,?,?,?,?,?)');
+  person.run('u3',7,'丙在剧变',1000,400,50,350,'listUser',now-120_000);person.run('u4',8,'丁在剧变',null,null,null,12.5,'userAvailable',now-120_000);
+  const project=db.prepare('INSERT INTO jubian_projects(script_id,name,creator_id,storyboard_total,task_total,active_at,last_task_at,updated_at,probed_at,listed_at) VALUES(?,?,?,?,?,?,?,?,?,?)');
+  project.run(9,'<误入婚房>',7,2,3,now-3600_000,now-3600_000,now-3600_000,now-60_000,now);project.run(10,'丁的剧变项目',8,0,0,null,null,now-9*86_400_000,now-60_000,now);
+  const sees=db.prepare('INSERT INTO jubian_project_viewers(script_id,account_id,seen_at) VALUES(?,?,?)');sees.run(9,'u3',now);sees.run(9,'u4',now);sees.run(10,'u4',now);
+  const day=new Date(now+8*3600_000).toISOString().slice(0,10);
+  db.prepare('INSERT INTO jubian_project_days(script_id,day,storyboards,tasks,new_tasks,new_cost) VALUES(9,?,2,3,2,6.5)').run(day);
+  db.prepare("INSERT INTO jubian_episodes(episode_id,script_id,number,name,seen_at) VALUES(31,9,1,'第1集',?)").run(now);
+  db.prepare("INSERT INTO jubian_storyboards(storyboard_id,script_id,episode_id,name,sort,seen_at) VALUES(601,9,31,'EP1-P1',0,?)").run(now);
+  db.prepare("INSERT INTO jubian_tasks(task_id,script_id,name,status,real_cost,created_at,seen_at) VALUES(501,9,'镜头一','succeeded',2.5,?,?)").run(now-3600_000,now);
+  db.prepare("INSERT INTO meta(key,value) VALUES('jubian.copied_at',?)").run(String(now-30_000));
+ }
+ db.close();
+ const records=openRecords(path),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
+ const org=createOrganizationStore({path:join(dir,'org.json')});org.update(answer,now);
+ setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
+ const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},quotaEnforced:false,scriptsDepartments,
+  stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse',...(downloadRoot?{downloadRoot}:{})};
+ const gateway={viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous'};}};
+ const secret=formSecret(state);
+ const feedbackItem={id:'f'.repeat(32),status:'new',category:'bug',title:'<坏了>',body:'x',createdAt:new Date(now).toISOString(),revision:1,username:'c',
+  attachments:[{name:'diagnostic.log',type:'application/octet-stream',size:30,file:'0.bin'}],
+  history:[{at:new Date(now).toISOString(),by:'c',status:'new',reply:''},
+   {at:new Date(now).toISOString(),by:'<管理员>',status:'planned',reply:'先记着',via:'muse'},
+   {at:new Date(now).toISOString(),by:'管理员',status:'planned',reply:'',action:'archive'}]};
+ const created=[];
+ const feedback={list:async()=>({total:1+created.length,items:[...created.map(entry=>entry.item),feedbackItem]}),get:async()=>null,update:async()=>({ok:true,ownerId:'u3'}),
+  create:async(cookie,entry,context)=>{if(entry.requestId==='console-'+'9'.repeat(24))throw new SourceError('rate_limited',429);const item={id:String(created.length+1).padStart(32,'e'),ownerId:accounts[cookie],username:cookie,status:'new',revision:1,createdAt:new Date(now).toISOString(),attachments:[],history:[],...entry};created.push({cookie,entry,context,item});return item;},
+  attachmentPath:(id,index)=>`/api/muse.feedback/${id}/attachments/${index}`};
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,...download?{download}:{},sources:{feedback,...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{}}}));
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+server.address().port;
+ const get=(who,path,init={})=>fetch(origin+path,{...init,redirect:'manual',headers:{...init.headers,...who?{cookie:'__Host-muse='+who}:{}}});
+ const post=(who,path,fields,{token=formToken(secret,who),from=PUBLIC}={})=>get(who,path,{method:'POST',headers:{origin:from,'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({...fields,...token?{csrf:token}:{}}).toString()});
+ return {dir,config,state,org,records,get,post,created,secret,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
+}
+
+test('生成记录 switches between 语言, 图片 and 视频, each seeing the same people as the language list',async()=>{
+ const jobs=[{id:'i1',account:'u3',project:'<图>',episode:3,purpose:'shot',prompt:'<script>x</script> 近景',fen:40,ago:3000},
+  {id:'i2',account:'u4',project:'丁的剧',prompt:'丁的图',fen:50,ago:2500},
+  {id:'v1',account:'u3',kind:'video',model:'seedance-2.0',project:'<图>',episode:3,prompt:'推镜',fen:600,ago:2000},
+  {id:'v2',account:'u3',kind:'upscale',model:'real-esrgan',status:'failed',prompt:'提画质',fen:0,ago:1500},
+  {id:'v3',account:'u2',kind:'video',model:'seedance-2.0',prompt:'组长的片',fen:700,ago:1000}];
+ const app=await serve({jobs});
+ try{
+  const page=async(who,path)=>(await app.get(who,'/console/records'+path)).text();
+  const language=await page('own','?range=today');
+  assert.match(language,/aria-label="种类"/);assert.match(language,/=cmd/);assert.doesNotMatch(language,/class="row rec job"/,'language is unchanged');
+  const images=await page('own','?kind=image&range=today');
+  assert.match(images,/<a href="[^"]*kind=image[^"]*" aria-current="page">图片<\/a>/);
+  assert.match(images,/gpt-image-2\.6/);assert.match(images,/&lt;图&gt;/);assert.match(images,/第 3 集 · 镜头/);assert.match(images,/&lt;script&gt;x&lt;\/script&gt; 近景/);assert.doesNotMatch(images,/<script>x/);
+  assert.doesNotMatch(images,/seedance|real-esrgan/,'videos are not in the image list');
+  assert.match(images,/¥20\.00/,'the ¥20 image of the base fixture is listed');
+  const videos=await page('own','?kind=video&range=today');
+  assert.match(videos,/seedance-2\.0/);assert.match(videos,/画质提升/);assert.match(videos,/¥7\.00/);assert.doesNotMatch(videos,/gpt-image/);assert.match(videos,/class="pill p-bad"/);
+  // A member sees only their own jobs.
+  const mine=await page('c','?kind=image&range=today');
+  assert.match(mine,/&lt;图&gt;/);assert.doesNotMatch(mine,/丁的剧|丁的图/);
+  assert.doesNotMatch(await page('c','?kind=video&range=today'),/组长的片/);
+  assert.match(await page('d','?kind=image&range=today'),/丁的剧/);
+  // Filters combine: person, status, model and the person who may not be seen.
+  const failed=await page('own','?kind=video&range=today&status=failed');
+  assert.match(failed,/提画质/);assert.doesNotMatch(failed,/推镜/);
+  const one=await page('own','?kind=video&range=today&account=u2');
+  assert.match(one,/组长的片/);assert.doesNotMatch(one,/推镜/);
+  assert.match(await page('own','?kind=image&range=today&department=d2'),/丁的图/);
+  assert.doesNotMatch(await page('own','?kind=image&range=today&department=d2'),/&lt;图&gt;/);
+  assert.doesNotMatch(await page('c','?kind=image&range=today&account=u4'),/丁的图/);
+  assert.doesNotMatch(await page('own','?kind=image&range=today&model=nothing'),/class="row rec job"/);
+  // The switch keeps range and person, drops what belongs to one kind.
+  const switched=await page('own','?kind=image&range=7d&account=u3&model=gpt-image-2.6');
+  assert.match(switched,/href="[^"]*kind=video[^"]*"/);assert.doesNotMatch(switched.match(/<a href="[^"]*">视频<\/a>/)[0],/model=/);
+  assert.match(switched.match(/<a href="[^"]*">视频<\/a>/)[0],/range=7d/);
+  // The export follows the tab and never carries prompts.
+  const csv=await (await app.get('own','/console/records.csv?kind=video&range=today')).text();
+  assert.match(csv,/^时间,人,部门,项目,集,种类,模型/);assert.equal(csv.trim().split('\n').length,4);assert.doesNotMatch(csv,/推镜/);assert.match(csv,/画质提升/);
+  const own=await (await app.get('c','/console/records.csv?kind=image&range=today')).text();
+  assert.equal(own.trim().split('\n').length,3,'header and the member\'s two images');
+ }finally{await app.close();}
+});
+
+test('剧变 projects follow the scope, mark the active ones, open with storyboards and tasks, and ask the gateway for the viewer\'s own refresh',async()=>{
+ const asked=[];
+ const connectors={list:async()=>[],save:async()=>({}),remove:async()=>{},refreshJubian:async(cookie,options,context)=>{asked.push([cookie,options.project??null,context.origin]);return {started:true};}};
+ const app=await serve({jubian:true,connectors});
+ try{
+  const list=async who=>(await app.get(who,'/console/projects?src=jubian')).text();
+  const own=await list('own'),c=await list('c'),d=await list('d');
+  assert.ok(own.includes('&lt;误入婚房&gt;')&&own.includes('丁的剧变项目'),'the owner sees everyone\'s 剧变 projects');
+  assert.match(own,/可用 <b>¥350\.00<\/b>/);assert.match(own,/可用 <b>¥12\.50<\/b>/);
+  assert.ok(c.includes('&lt;误入婚房&gt;')&&!c.includes('丁的剧变项目'),'a member sees the projects they see on 剧变');
+  assert.ok(!c.includes('¥12.50'),'and only their own balance');
+  assert.ok(d.includes('&lt;误入婚房&gt;')&&d.includes('丁的剧变项目'));
+  assert.match(own,/aria-label="在动"/);assert.match(own,/aria-label="没动"/);
+  assert.match(own,/\+2 · ¥6\.50/);
+  assert.match(own,/data-live="jubian"/);
+  assert.match(await (await app.get('own','/console/projects')).text(),/aria-current="page">Muse<\/a>/,'the Muse tab shows once 剧变 is copied');
+  // Live regions come back alone.
+  const part=await (await app.get('c','/console/projects?src=jubian&part=people')).text();
+  assert.match(part,/^<div class="lvc" data-live-part="people"/);
+  const project=await (await app.get('c','/console/jubian/project?id=9')).text();
+  assert.match(project,/EP1-P1/);assert.match(project,/镜头一/);assert.doesNotMatch(project+own,/NaN/);assert.match(project,/<span class="sv big">2<\/span>/,'the storyboard total, not the list');assert.match(project,/¥2\.50/);assert.match(project,/第1集/);
+  assert.equal((await app.get('c','/console/jubian/project?id=10')).status,404,'a project nobody in scope sees does not open');
+  assert.equal((await app.get('c','/console/jubian/project?id=x')).status,404);
+  // Each open asks the gateway once per two minutes per viewer and project, with the viewer's own sign-in.
+  assert.deepEqual(asked.map(item=>[item[0],item[1]]),[['own',null],['c',null],['d',null],['c',9]]);
+  assert.ok(asked.every(item=>item[2]===PUBLIC));
+  await list('c');assert.equal(asked.length,4);
+ }finally{await app.close();}
+});
+
+test('without a 剧变 copy the projects page has no tabs and the 剧变 tab says it is not connected',async()=>{
+ const app=await serve();
+ try{
+  assert.doesNotMatch(await (await app.get('own','/console/projects')).text(),/>剧变<\/a>/);
+  assert.match(await (await app.get('own','/console/projects?src=jubian')).text(),/剧变还没接上/);
+ }finally{await app.close();}
+});
+
+test('members see only their own usage and records, and none of the management pages',async()=>{
+ const app=await serve();
+ try{
+  assert.equal((await app.get(null,'/console/usage')).status,401);
+  const root=await app.get('c','/console');assert.equal(root.status,302);assert.equal(root.headers.get('location'),'/console/usage/person');
+  const own=await (await app.get('c','/console/usage/person')).text();
+  assert.match(own,/&lt;丙&gt;/);assert.doesNotMatch(own,/>额度</);assert.match(own,/我的用量/);
+  assert.match(own,/<a href="\/computers">[^]*?我的电脑<\/a>/,'without the console page, 我的电脑 is the gateway\'s list');
+  assert.equal((await app.get('c','/console/usage/person?id=u4')).status,403);
+  for(const path of ['/console/quota','/console/server'])assert.equal((await app.get('c',path)).status,403);
+  const records=await (await app.get('c','/console/records?range=today')).text();
+  assert.match(records,/&lt;丙&gt;/);assert.doesNotMatch(records,/>丁</);assert.doesNotMatch(records,/=cmd/);
+  assert.match(await (await app.get('own','/console/records?range=today')).text(),/=cmd/);
+  const csv=await (await app.get('c','/console/records.csv?range=today&account=u4')).text();
+  assert.equal(csv.trim().split('\n').length,1);
+ }finally{await app.close();}
+});
+
+test('Muse\'s records export holds what the page\'s CSV button saves, for every role and filter',async()=>{
+ const app=await serve();
+ try{
+  // The page's CSV with the cookie, and the stream records.save reads with the same person's Muse token.
+  const lines=async response=>{assert.equal(response.status,200);return (await response.text()).replace(/^\ufeff/,'').trim().split('\n');};
+  const page=(who,query)=>app.get(who,'/console/records.csv?range=today'+query).then(lines);
+  const muse=(who,query)=>app.get(null,'/console/api/records/csv?range=today'+query,{headers:{'x-muse-account-token':who}});
+  const cases=[['',''],['&account=u4','&person=丁'],['&account=u3','&person=<丙>'],['&account=u3','&person=c'],['&department=d1','&department=制作部 / 一组'],['&department=d2','&department=d2']];
+  for(const who of Object.keys(accounts)){
+   for(const [byId,byName] of cases){
+    const want=await page(who,byId);
+    assert.deepEqual(await lines(await muse(who,byName)),want,`${who} ${byName}`);
+    assert.deepEqual(await lines(await muse(who,byId)),want,`${who} ${byId}`);
+   }
+  }
+  // The filters narrow: a member's export of someone else is the header alone, and an administrator's of one person
+  // holds that person's rows only.
+  assert.equal((await lines(await muse('c','&person=丁'))).length,1);
+  const one=await lines(await muse('own','&person=丁'));
+  assert.equal(one.length,2);assert.match(one[1],/丁/);
+  assert.ok((await lines(await muse('own',''))).length>2);
+  // A name that fits nobody is refused before anything streams, as the ability refuses it; a part of one name fits it.
+  assert.equal((await muse('own','&person=没有这个人')).status,404);
+  assert.deepEqual(await lines(await muse('own','&person=组长')),await page('own','&account=u2'));
+  // The facts records.save answers count the same rows the file holds.
+  const facts=await (await app.get(null,'/console/api/muse/abilities/records.save?range=today&person='+encodeURIComponent('丁'),{headers:{'x-muse-account-token':'own'}})).json();
+  assert.equal(facts.result.rows,one.length-1);
+ }finally{await app.close();}
+});
+
+test('a lead sees the members of assigned departments; administrators see everyone and manage quotas',async()=>{
+ const app=await serve();
+ try{
+  const lead=await (await app.get('lead','/console/usage?range=today')).text();
+  assert.match(lead,/&lt;丙&gt;/);assert.doesNotMatch(lead,/>丁</);assert.match(lead,/组长/);
+  assert.equal((await app.get('lead','/console/usage/person?id=u3')).status,200);
+  assert.equal((await app.get('lead','/console/usage/person?id=u4')).status,403);
+  const admin=await (await app.get('adm','/console/usage?range=today')).text();
+  assert.match(admin,/&lt;丙&gt;/);assert.match(admin,/丁/);assert.match(admin,/>额度</);assert.match(admin,/服务器状态/);
+  const quota=await (await app.get('own','/console/quota')).text();
+  assert.match(quota,/各组本月额度/);assert.match(quota,/不在组里的人/);assert.match(quota,/name="csrf"/);assert.match(quota,/class="tag">只提醒</);
+ }finally{await app.close();}
+});
+
+test('quota forms need the site origin and the session token; a used-up quota lands on the stop list',async()=>{
+ const app=await serve();
+ try{
+  assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1'},{token:null})).status,403);
+  assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1'},{from:'https://evil.test'})).status,403);
+  assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1'},{token:formToken(Buffer.alloc(32),'own')})).status,403);
+  assert.equal((await app.post('c','/console/quota/person',{account:'u3',yuan:'100'})).status,403);
+  assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1.234'})).status,400);
+  const done=await app.post('own','/console/quota/person',{account:'u3',yuan:'1'});
+  assert.equal(done.status,303);assert.equal(done.headers.get('location'),'/console/quota');
+  assert.deepEqual(JSON.parse(readFileSync(app.config.stopListFile,'utf8')).blocked,[],'nobody is listed while the gateway does not enforce');
+  assert.equal(JSON.parse(readFileSync(app.config.stopListFile,'utf8')).quotas,undefined,'no remaining amounts are published while only reminding');
+  assert.equal(app.state.prepare('SELECT count(*) n FROM quota_stops').get().n,0,'no stop start is recorded before enforcement');
+  app.config.quotaEnforced=true;
+  assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1.00'})).status,303);
+  const blocked=JSON.parse(readFileSync(app.config.stopListFile,'utf8'));
+  // Enforced: the used-up quota, and everyone nobody gave a quota (the owner has no limit).
+  assert.deepEqual(blocked.blocked.map(item=>item.account+':'+item.kind),['u1:unallocated','u2:unallocated','u3:used_up','u4:unallocated']);
+  const own=blocked.blocked.find(item=>item.account==='u3');assert.equal(own.quota_fen,100);
+  assert.equal(own.reason,'这个月的生成额度用完了，生图、生视频先停，聊天照常；找组长 组长乙 加');assert.equal(own.lead_name,'组长乙');
+  assert.equal(blocked.blocked.find(item=>item.account==='u4').reason,'你还没有生成额度，生图、生视频先停，聊天照常；找主人或管理员分');
+  assert.deepEqual(Object.keys(blocked.quotas),['u3']);assert.equal(blocked.quotas.u3.quota_fen,100);assert.equal(typeof blocked.quotas.u3.unpriced,'number');
+  assert.equal(blocked.quotas.u3.used_fen,2000,'only the ¥20 image counts; u3\'s 11M chat tokens add nothing');
+  assert.equal(app.state.prepare('SELECT count(*) n FROM quota_stops').get().n,4);
+  app.config.quotaEnforced=false;assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1.00'})).status,303);
+  assert.equal(app.state.prepare('SELECT count(*) n FROM quota_stops').get().n,0,'turning enforcement off forgets start times');
+  app.config.quotaEnforced=true;assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:'1.00'})).status,303);
+  assert.equal(changes(app.state,{kinds:['quota']})[0].actor,'u0');
+  const quota=await (await app.get('adm','/console/quota')).text();
+  assert.match(quota,/已停/);assert.match(quota,/额度 ¥1 已用完/);
+  assert.equal((await app.post('own','/console/quota/person',{account:'u3',yuan:''})).status,303);
+  assert.equal(JSON.parse(readFileSync(app.config.stopListFile,'utf8')).blocked.find(item=>item.account==='u3').kind,'unallocated','a cleared quota leaves the person without one');
+ }finally{await app.close();}
+});
+
+test('lead assignments rewrite the viewers file the gateway reads',async()=>{
+ const app=await serve();
+ try{
+  writeViewers({config:app.config,org:app.org,state:app.state,now:1});
+  // 一组 (u2, u3) open each other's pictures; 二组's u4 shares only 制作部 above them and sees neither.
+  assert.deepEqual(JSON.parse(readFileSync(app.config.viewersFile,'utf8')),{version:1,generated_at:1,all:['u0','u1'],sees:{u2:['u3'],u3:['u2']}},'colleagues of one department, never of the department above');
+  assert.equal((await app.post('adm','/console/leads',{lead:'u4',department:'d1',action:'add'})).status,303);
+  const file=JSON.parse(readFileSync(app.config.viewersFile,'utf8'));
+  assert.deepEqual(file.sees,{u2:['u3'],u3:['u2'],u4:['u2','u3']},'a lead also opens the pictures of the department they lead');
+ }finally{await app.close();}
+});
+
+test('the company root never makes everyone colleagues, and a sub-department sees the department above it',()=>{
+ const root={id:'0',name:'企业（根部门）'},path=(...ids)=>[root,...ids.map(id=>({id,name:id}))];
+ const members=[{id:'a',departmentPaths:[path('杭州','AIGC','曾佳好组')]},{id:'b',departmentPaths:[path('杭州','AIGC','曾佳好组')]},
+  {id:'c',departmentPaths:[path('杭州','AIGC','另一组')]},{id:'d',departmentPaths:[path('杭州','AIGC')]},{id:'e',departmentPaths:[[root]]}];
+ const {sees}=viewersDocument({roles:{owner:'o',admins:[]},leads:new Map(),now:1,org:{members}});
+ assert.deepEqual(sees,{a:['b','d'],b:['a','d'],c:['d']},'only shared departments; d works in AIGC itself, so AIGC\'s sub-departments open d\'s pictures');
+ assert.equal(sees.e,undefined,'someone only under the root shares no department');
+});
+
+test('嵌入版: ?embed=card drops the sidebar and keeps doing so through a session cookie until ?embed=off',async()=>{
+ const app=await serve();
+ try{
+  const normal=await (await app.get('own','/console/tasks')).text();
+  assert.match(normal,/<nav class="side"/);assert.match(normal,/<body><div class="app">/);
+  const first=await app.get('own','/console/tasks?embed=card');
+  const cookie=first.headers.get('set-cookie');
+  assert.match(cookie,/^muse_console_embed=card; Path=\/console; SameSite=Lax; HttpOnly/);
+  const embedded=await first.text();
+  assert.doesNotMatch(embedded,/<nav class="side"/,'no sidebar');
+  assert.match(embedded,/<body class="embed"><div class="app">\s*<main class="main">/);
+  assert.match(embedded,/<h1>任务表<\/h1>/,'the page keeps its own title bar');
+  // Later pages of the same webview carry only the cookie, and stay embedded.
+  const later=await (await app.get(null,'/console/feedback',{headers:{cookie:`__Host-muse=own; ${cookie.split(';')[0]}`}})).text();
+  assert.match(later,/<body class="embed">/);
+  const off=await app.get(null,'/console/feedback?embed=off',{headers:{cookie:`__Host-muse=own; ${cookie.split(';')[0]}`}});
+  assert.match(off.headers.get('set-cookie'),/^muse_console_embed=; Path=\/console;.*Max-Age=0/);
+  assert.match(await off.text(),/<nav class="side"/);
+ }finally{await app.close();}
+});
+
+test('the 候选 view shows A 线 by 剧种 with the station\'s marks when it has them',async()=>{
+ const app=await serve();
+ try{
+  const day=new Date(Date.now()+8*3_600_000).toISOString().slice(0,10);
+  const marks=(genre,extra={})=>({line:'A',genre,isNew:false,firstSeenAt:null,douyinGain:null,douyinOverLine:false,douyinRising:false,collectionAdjusted:null,modern:null,score:1,...extra});
+  saveCandidates(app.state,{day,gaps:[],now:Date.now(),rows:[
+   {line:'A',key:'A:1',title:'真人剧',data:{workId:'1',qualified:true,unmet:[],fanqieIp:'none',collection:100,dramaGenre:'真人',audience_segment:'熟龄女性·家庭婚姻',audience_source:'system',marks:marks('真人',{isNew:true,douyinOverLine:true,douyinGain:1_500_000,modern:true,score:11})}},
+   {line:'A',key:'A:2',title:'漫剧剧',data:{workId:'2',qualified:true,unmet:[],fanqieIp:'none',collection:2000,dramaGenre:'漫剧',form:'漫剧',marks:marks('漫剧',{collectionAdjusted:1000})}},
+   {line:'A',key:'A:3',title:'番茄改编',data:{workId:'3',qualified:true,unmet:[],fanqieIp:'confirmed',collection:10,dramaGenre:'真人',marks:marks('真人',{line:'B'})}}]});
+  const page=await (await app.get('own','/console/tasks?view=candidates')).text();
+  const order=[...page.matchAll(/<div class="cdg"><b>([^<]+)<\/b>/g)].map(match=>match[1]);
+  assert.deepEqual(order,['真人','漫剧','转 B 线（番茄 IP）']);
+  assert.match(page,/<span class="tg c-teal">熟龄女性·家庭婚姻<\/span><span class="tg c-green">新剧<\/span><span class="tg c-red">日增过百万<\/span><span class="tg c-gray">现代<\/span><span class="note" title="只在同一剧种里比">分 11<\/span>/);
+  assert.match(page,/<small>抖音<\/small><b>—<\/b><small class="up">\+150万<\/small>/);
+  assert.match(page,/<small>收藏<\/small><b>1,000<\/b><small title="原收藏 2,000">打五折<\/small>/);
+ }finally{await app.close();}
+});
+
+test('the 候选 view lists the day\'s candidates by line; a lead starts one into a task row once; only managers rebuild',async()=>{
+ const app=await serve();
+ try{
+  const day=new Date(Date.now()+8*3_600_000).toISOString().slice(0,10);
+  saveCandidates(app.state,{day,gaps:['douyin','douyin_clips'],now:Date.now(),rows:[
+   {line:'A',key:'A:hongguo:1',title:'<新剧>',data:{workId:'hongguo:1',url:'https://hongguo.test/1',qualified:true,unmet:[],fanqieIp:'none',collection:123456,douyin:{state:'pass',views:61_000_000,delta:12_000_000},sink:3,spend:{fen:500_000_00,through:'2026-11-29'},base:null,episodes:80,clips:{count:23,likes:410_000,comments:60,audience:{text:'爽点在<打脸>。',stale:false}}}},
+   {line:'B',key:'B:fq:1',title:'书一',data:{workId:'fq:1',url:'https://fanqie.test/1',category:'都市',words:30000,serial:'已完结',readers:9000,readersDelta:300,rank:2,base:null}}]});
+  const page=await (await app.get('own','/console/tasks?view=candidates')).text();
+  assert.match(page,/aria-current="page"[^>]*>候选<|>候选<\/a>/);
+  assert.match(page,/<b>&lt;新剧&gt;<\/b>/);
+  assert.match(page,/<small>抖音<\/small><b>6100万<\/b><small class="up">\+1200万<\/small>/);
+  assert.match(page,/<small>累计消耗<\/small><b>¥50万<\/b>/);
+  assert.match(page,/<span class="cdx"><span>抖音切片 23 · 总赞 41万 · 热评 60<\/span><span class="cd-audience" title="爽点在&lt;打脸&gt;。">观众在说：爽点在&lt;打脸&gt;。<\/span><\/span>/);
+  assert.match(page,/抖音逐日播放还没有/);
+  assert.match(page,/<p class="note">抖音逐日播放还没有，日增按两天读数算 · 部分剧的抖音切片未读到<\/p>/);
+  assert.match(page,/action="\/console\/tasks\/candidates\/build"/,'managers may rebuild');
+  const member=await (await app.get('c','/console/tasks?view=candidates')).text();
+  assert.doesNotMatch(member,/candidates\/build/);
+  assert.equal((await app.post('c','/console/tasks/candidates/build',{})).status,403);
+  const started=await app.post('own','/console/tasks/candidates/start',{day,key:'A:hongguo:1'});
+  assert.equal(started.status,303);
+  const id=Number(/#t(\d+)$/.exec(started.headers.get('location'))[1]);
+  assert.equal(getTask(app.state,id).title,'<新剧>');
+  assert.equal(getTask(app.state,id).episodes,80);
+  const again=await app.post('own','/console/tasks/candidates/start',{day,key:'A:hongguo:1'});
+  assert.equal(again.status,409);
+  assert.match(await again.text(),/已经有人开工了/);
+  const answer=await (await app.get(null,'/console/api/tasks/candidates?line=A',{headers:{'x-muse-account-token':'c'}})).json();
+  assert.equal(answer.day,day);
+  assert.deepEqual(Object.keys(answer.lines),['A']);
+  assert.equal(answer.lines.A[0].taken.task,id);
+  assert.equal(typeof answer.lines.A[0].taken.name,'string');
+  const twin=await (await app.get(null,'/console/api/muse/abilities/tasks.candidates?line=A',{headers:{'x-muse-account-token':'c'}})).json();
+  assert.deepEqual(twin.result.lines,answer.lines);
+ }finally{await app.close();}
+});
+
+test('anyone signed in writes an entry from the input box; secrets are masked before it reaches the gateway',async()=>{
+ const app=await serve();
+ try{
+  const rid='a'.repeat(24),png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),Buffer.alloc(16)]).toString('base64');
+  const json={accept:'application/json'};
+  const sent=await app.get('c','/console/feedback/new',{method:'POST',headers:{...json,origin:PUBLIC,'content-type':'application/x-www-form-urlencoded'},
+   body:new URLSearchParams({csrf:formToken(app.secret,'c'),rid,category:'bug',text:'导出卡住了\ncookie: __Host-muse=abc123',
+    file0:Buffer.from('line 1\nAuthorization: Bearer abcdefghijklmnop\n').toString('base64'),name0:'app.log',file1:png,name1:'屏幕.png'}).toString()});
+  assert.equal(sent.status,201);
+  const {id}=await sent.json();
+  assert.match(id,/^e+1$/);
+  const [{cookie,entry,context}]=app.created;
+  assert.equal(cookie,'c','the gateway gets the viewer\'s own login');
+  assert.equal(context.origin,PUBLIC);
+  assert.equal(entry.requestId,'console-'+rid);
+  assert.equal(entry.title,'导出卡住了');
+  assert.equal(entry.body,'导出卡住了\ncookie: [已打码]\n\n〔已打码〕正文 1 处 · app.log 1 处');
+  assert.equal(Buffer.from(entry.attachments[0].data,'base64').toString(),'line 1\nAuthorization: [已打码]\n');
+  assert.equal(entry.attachments[1].name,'屏幕.png');
+  const change=app.state.prepare("SELECT actor,subject,after FROM changes WHERE kind='feedback-new'").get();
+  assert.deepEqual({...change,after:JSON.parse(change.after)},{actor:'u3',subject:id,after:{category:'bug',attachments:2,masked:2}});
+  // The list shows the new entry as a person's, with the masking mark.
+  const page=await (await app.get('c','/console/feedback?part=list')).text();
+  assert.match(page,/<span class="av"[^>]*>&lt;<\/span><span class="two"><b>导出卡住了<\/b>/);
+  // The writer is the directory's name and short 部门 · 组, never the gateway username.
+  assert.match(page,/<span title="[^"]*">&lt;丙&gt; · [^<]+<\/span>/);
+  assert.doesNotMatch(page,/<span>c<\/span>/);
+  assert.match(page,/aria-label="已打码"/);
+  // A refusal comes back as a code and words for the box; a page without the script is sent back with the code.
+  const refused=await app.get('c','/console/feedback/new',{method:'POST',headers:{...json,origin:PUBLIC,'content-type':'application/x-www-form-urlencoded'},
+   body:new URLSearchParams({csrf:formToken(app.secret,'c'),rid,category:'bug',text:'   '}).toString()});
+  assert.equal(refused.status,400);
+  assert.equal((await refused.json()).error,'feedback_text');
+  const busy=await app.post('c','/console/feedback/new',{rid:'9'.repeat(24),category:'other',text:'再来一条'});
+  assert.equal(busy.status,303);
+  assert.equal(busy.headers.get('location'),'/console/feedback?e=feedback_busy');
+  assert.match(await (await app.get('c','/console/feedback?e=feedback_busy')).text(),/<span class="cmpn" role="status">发得太频繁/);
+  const plain=await app.post('d','/console/feedback/new',{rid:'b'.repeat(24),category:'suggestion',text:'没有脚本也能发'});
+  assert.equal(plain.status,303);
+  assert.match(plain.headers.get('location'),/^\/console\/feedback\?id=e+2$/);
+  // Without the form token nothing is sent.
+  const forged=await app.post('c','/console/feedback/new',{rid:'c'.repeat(24),category:'bug',text:'x'},{token:null});
+  assert.equal(forged.status,403);
+  assert.equal(app.created.length,2);
+ }finally{await app.close();}
+});
+
+test('entries Muse wrote itself carry its spider in the list',async()=>{
+ const app=await serve();
+ try{
+  app.created.push({item:{id:'d'.repeat(32),status:'new',category:'bug',title:'Muse 报的',body:'Source: Muse Desktop\nTarget: session\nSession: s\n\nProduct version: 1\nBuild version: 1\n\nCategory: bug\nFeedback:\nx',requestId:'r-1',
+   createdAt:new Date().toISOString(),revision:1,username:'c',attachments:[],history:[]}});
+  const page=await (await app.get('c','/console/feedback?part=list')).text();
+  assert.match(page,/<img class="av mu" src="\/console\/assets\/muse-logo\.png" alt="Muse"><span class="two"><b>Muse 报的<\/b>/);
+  assert.equal(page.match(/class="av mu"/g).length,1);
+  assert.match(page,/Muse（代&lt;丙&gt;）/,'Muse wrote it for the account it runs under');
+  app.created.push({item:{id:'a'.repeat(32),status:'new',category:'other',title:'改编团队自省 · 11-30',body:'今天的自省',requestId:'r-3',createdAt:new Date().toISOString(),revision:1,username:'c',attachments:[],history:[]}});
+  app.created.push({item:{id:'b'.repeat(32),status:'new',category:'other',title:'转写队列卡了',body:'Source: Muse Desktop\nOrigin: Muse automatic idle review\nTarget: session\n\nCategory: other\nFeedback:\nx',requestId:'r-2',
+   createdAt:new Date().toISOString(),revision:1,username:'nobody-known',attachments:[],history:[]}});
+  const later=await (await app.get('own','/console/feedback?part=list')).text();
+  assert.match(later,/Muse 自查/);
+  assert.match(later,/改编主编 自省/);
+  assert.equal(later.match(/class="av mu"/g).length,3,'all three carry the spider');
+ }finally{await app.close();}
+});
+
+test('feedback lists escape text and offer the change form only to managers',async()=>{
+ const app=await serve();
+ try{
+  const member=await (await app.get('c','/console/feedback')).text();
+  assert.match(member,/&lt;坏了&gt;/);assert.doesNotMatch(member,/action="\/console\/feedback\/update"/);
+  assert.match(member,/<a href="\/api\/muse\.feedback\/f{32}\/attachments\/0" title="diagnostic\.log"><span>diagnostic\.log<\/span><small class="note">30 B<\/small><\/a>/,'a diagnostic log is linked by name');
+  assert.match(member,/action="\/console\/feedback\/new"/,'everyone has the input box');
+  const admin=await (await app.get('adm','/console/feedback')).text();
+  assert.match(admin,/action="\/console\/feedback\/update"/);
+  // The handling record names each step; only the one made through Muse says so, and a name is escaped like the rest.
+  assert.match(member,/处理记录/);
+  assert.match(member,/&lt;管理员&gt; · 计划做 · 经 Muse/);
+  assert.match(member,/管理员 · 归档<\/li>/);
+  assert.equal(member.match(/经 Muse/g)?.length,1);
+ }finally{await app.close();}
+});
+
+test('the feedback page masks mobile numbers in directory names, placements and tooltips',async()=>{
+ const app=await serve();
+ try{
+  const members=answer.members.map(member=>member.id==='u3'?{...member,name:'<丙> 138-1234-5678',
+   departmentPaths:[[{id:'d11',name:'制作区'},{id:'d12',name:'素材组 13912345678'}]]}:member);
+  app.org.update({...answer,members},Date.now());
+  const response=await app.get('adm','/console/feedback');
+  assert.equal(response.status,200);
+  const page=await response.text();
+  assert.match(page,/&lt;丙&gt; 138\*{4}5678/);
+  assert.match(page,/title="制作区 \/ 素材组 139\*{4}5678"/);
+  assert.doesNotMatch(page,/138-1234-5678|13912345678/);
+ }finally{await app.close();}
+});
+
+test('gateway reader identifies viewers and refreshes the organization copy in the background for gateway administrators',async()=>{
+ assert.equal(cookieValue('a=1; __Host-muse=tok_1','__Host-muse'),'tok_1');
+ assert.equal(cookieValue('__Host-muse=bad value','__Host-muse'),null);
+ let workbench=0,copies=0,time=0;
+ const reader=createGatewayReader({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',now:()=>time,onOrganization:()=>copies++,fetch:async(url,{headers})=>{
+  const who=headers.cookie.slice('__Host-muse='.length),path=new URL(url).pathname;
+  if(path==='/api/workbench'){workbench++;return new Response(JSON.stringify({administrator:true,members:[]}),{status:200});}
+  if(who==='gone')return new Response(null,{status:401});
+  return new Response(JSON.stringify({accountId:who,username:who,admin:who==='a'}),{status:200});
+ }});
+ assert.deepEqual(await reader.viewer(undefined),{state:'anonymous'});
+ assert.equal((await reader.viewer('__Host-muse=gone')).state,'anonymous');
+ const member=await reader.viewer('__Host-muse=m');
+ assert.deepEqual([member.state,member.gatewayAdmin,member.session],['signed-in',false,'m']);
+ await reader.viewer('__Host-muse=a');await new Promise(resolve=>setTimeout(resolve,5));
+ await reader.viewer('__Host-muse=a');await new Promise(resolve=>setTimeout(resolve,5));
+ assert.deepEqual([workbench,copies],[1,1]);
+ time=301_000;await reader.viewer('__Host-muse=a');await new Promise(resolve=>setTimeout(resolve,5));
+ assert.equal(workbench,2);
+ const broken=createGatewayReader({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',fetch:async()=>new Response(null,{status:500})});
+ await assert.rejects(broken.viewer('__Host-muse=z'),/gateway_identity_unavailable/);
+});
+
+test('quota reminders are queued once per step per month to the person, their lead and the owner',async()=>{
+ const app=await serve();
+ try{
+  setQuota(app.state,{account:'u3',fen:1000,actor:'u0',now:Date.now()});
+  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,prices,enforced:true,now:Date.now()});
+  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,prices,enforced:true,now:Date.now()});
+  const rows=app.state.prepare("SELECT step,recipients,text FROM notices WHERE kind='quota' AND state='pending'").all();
+  assert.equal(rows.length,1);assert.equal(rows[0].step,100);
+  assert.deepEqual(JSON.parse(rows[0].recipients),['u3','u2','u0']);assert.match(rows[0].text,/网关已停用/);assert.match(rows[0].text,/\/console\/usage\/person\?id=u3/);
+  app.state.exec('DELETE FROM notices');
+  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,prices,enforced:false,now:Date.now()});
+  const soft=app.state.prepare("SELECT text FROM notices WHERE kind='quota' AND account='u3' AND state='pending'").get();
+  assert.match(soft.text,/只提醒，不会停用/);assert.doesNotMatch(soft.text,/加额度后恢复/);
+ }finally{await app.close();}
+});
+
+test('the stop sentence names the direct manager first and the tick reports accounts the list leaves out',async()=>{
+ const app=await serve();
+ try{
+  setQuota(app.state,{account:'u3',fen:1000,actor:'u0',now:Date.now()});
+  const blocked=()=>JSON.parse(readFileSync(app.config.stopListFile,'utf8')).blocked.find(item=>item.account==='u3');
+  assert.deepEqual(quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,prices,enforced:true,now:Date.now()}).skipped,[]);
+  assert.equal(blocked().lead_name,'组长乙');
+  app.org.update({...answer,members:[...answer.members.map(member=>member.id==='u3'?{...member,managerAccountId:'u4'}:member),{id:'bad id!',name:'坏',departmentPaths:[[{id:'d1',name:'一组'}]]}]},Date.now());
+  setDepartmentQuota(app.state,{department:'d1',fen:500,actor:'u0',now:Date.now()});
+  const tick=quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,prices,enforced:true,now:Date.now()});
+  assert.deepEqual(tick.skipped,['bad id!']);
+  assert.equal(blocked().lead_name,'丁');
+ }finally{await app.close();}
+});
+
+test('the script library is open to everyone signed in, and its sidebar entry with it (owner 11-29)',async()=>{
+ const app=await serve();
+ try{
+  for(const who of ['c','d','lead','own','adm']){
+   assert.equal((await app.get(who,'/console/scripts')).status,200,who);
+   assert.match(await (await app.get(who,'/console/usage/person')).text(),/剧本库/,who);
+  }
+  assert.equal((await app.get('d','/console/scripts/1')).status,404,'an unknown script is not found');
+ }finally{await app.close();}
+});
+
+test('everyone keeps their own connector tokens through the gateway and sees only their own calls unless they see everyone',async()=>{
+ const saved=[],connectors={list:async()=>[{id:'nexus',state:saved.length?'ready':'none',checkedAt:null,reason:null},{id:'drama-shell',state:'none',checkedAt:null,reason:null}],
+  save:async(session,id,token,{origin})=>{if(token==='nope')throw new SourceError('rejected',400);if(token==='later')throw new SourceError('unavailable',503,'connector_not_configured');saved.push({session,id,token,origin});return {id,state:'ready'};},remove:async(session,id)=>{saved.push({session,id,removed:true});}};
+ const app=await serve({connectors});
+ try{
+  const page=await (await app.get('c','/console/connectors?c=nexus')).text();
+  assert.match(page,/连接器/);assert.match(page,/class="card cc on" id="nexus"/);
+  const done=await app.post('c','/console/connectors/token',{connector:'nexus',token:'secret-1'});
+  assert.equal(done.status,303);assert.equal(done.headers.get('location'),'/console/connectors?c=nexus#nexus');
+  assert.deepEqual(saved[0],{session:'c',id:'nexus',token:'secret-1',origin:PUBLIC});
+  assert.ok(!JSON.stringify(changes(app.state,{kinds:['connector']})).includes('secret-1'),'the change record has no token');
+  const refused=await app.post('c','/console/connectors/token',{connector:'nexus',token:'nope'});
+  assert.equal(refused.headers.get('location'),'/console/connectors?c=nexus&e=rejected#nexus');
+  assert.match(await (await app.get('c','/console/connectors?c=nexus&e=rejected')).text(),/网关不收这个 token/);
+  assert.equal((await app.post('c','/console/connectors/token',{connector:'nexus',token:'later'})).headers.get('location'),'/console/connectors?c=nexus&e=connector_not_configured#nexus','the gateway\'s own code is kept');
+  assert.match(await (await app.get('c','/console/connectors?c=nexus&e=connector_not_configured')).text(),/连接器服务还没配置好/);
+  assert.doesNotMatch(await (await app.get('c','/console/connectors?c=nexus&e=%3Cb%3E')).text(),/class="bad"/,'a parameter that is not a code shows nothing');
+  assert.match(await (await app.get('c','/console/connectors?c=nexus&e=made_up')).text(),/<span class="bad">网关暂时没有响应<\/span>/,'an unknown code shows a fixed text, never the parameter');
+  assert.equal((await app.post('c','/console/connectors/token',{connector:'nexus',token:'x'},{from:'https://evil.test'})).status,403);
+  assert.equal((await app.post('c','/console/connectors/token',{connector:'nexus',token:'x'},{token:'forged'})).status,403);
+  assert.equal((await app.post('c','/console/connectors/token',{connector:'other',token:'x'})).status,400);
+  assert.equal((await app.post('c','/console/connectors/delete',{connector:'nexus'})).status,303);assert.equal(saved.at(-1).removed,true);
+  assert.equal((await app.post('c','/console/quota/person',{account:'u3',yuan:'1'})).status,403,'other forms stay with administrators');
+  const own=await (await app.get('c','/console/connectors/calls')).text();
+  assert.match(own,/2026-11-27/);assert.doesNotMatch(own,/丁的剧/);assert.doesNotMatch(own,/<select name="who"/);
+  assert.equal((await app.get('c','/console/connectors/calls?who=u4')).status,403);
+  const lead=await (await app.get('lead','/console/connectors/calls')).text();
+  assert.match(lead,/2026-11-27/);assert.doesNotMatch(lead,/丁的剧/);assert.match(lead,/<select name="who"/);
+  const all=await (await app.get('own','/console/connectors/calls')).text();
+  assert.match(all,/丁的剧/);assert.match(all,/<select name="who"/);
+ }finally{await app.close();}
+ const off=await serve();
+ try{
+  assert.equal((await off.get('c','/console/connectors')).status,404);
+  assert.doesNotMatch(await (await off.get('c','/console/usage/person')).text(),/连接器/);
+ }finally{await off.close();}
+});
+
+test('the console shows the formal Muse spider, a byte copy of the app logo, to anyone',async()=>{
+ const app=await serve();
+ try{
+  const logo=await app.get(null,'/console/assets/muse-logo.png');
+  assert.equal(logo.status,200);assert.equal(logo.headers.get('content-type'),'image/png');
+  const bytes=Buffer.from(await logo.arrayBuffer()),original=new URL('../../apps/web/public/muse-med-logo.png',import.meta.url);
+  if(existsSync(original))assert.ok(bytes.equals(readFileSync(original)),'never redrawn or recoloured: the same bytes as the app logo');
+  assert.match(await (await app.get('c','/console/usage/person')).text(),/<img class="logo" src="\/console\/assets\/muse-logo.png"/);
+ }finally{await app.close();}
+});
+
+test('the data station is only read through the site itself or loopback, since reads carry the viewer\'s session',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-config-'));
+ try{
+  writeFileSync(join(dir,'roles.json'),JSON.stringify({owner:'u0',admins:['u1']}));writeFileSync(join(dir,'services.json'),'[]');
+  const env={MUSE_CONSOLE_PORT:'19460',MUSE_CONSOLE_GATEWAY_ORIGIN:'http://127.0.0.1:19389',MUSE_CONSOLE_PUBLIC_ORIGIN:'https://muse.test',MUSE_CONSOLE_EXPORT_DB:'/x/e',MUSE_CONSOLE_STATE_DB:'/x/s',
+   MUSE_CONSOLE_ORGANIZATION_FILE:'/x/o',MUSE_CONSOLE_PRICES_FILE:'/x/p',MUSE_CONSOLE_SERVICES_FILE:join(dir,'services.json'),MUSE_CONSOLE_ROLES_FILE:join(dir,'roles.json')};
+  assert.equal(loadConfig(env).dataOrigin,null);
+  assert.equal(loadConfig(env).downloadRoot,null,'no download page unless a release carries one');
+  assert.equal(loadConfig({...env,MUSE_CONSOLE_DOWNLOAD_ROOT:'/opt/muse/console/current/download-web'}).downloadRoot,'/opt/muse/console/current/download-web');
+  assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_DOWNLOAD_ROOT:'download-web'}),/MUSE_CONSOLE_DOWNLOAD_ROOT must be an absolute path/);
+  assert.equal(loadConfig({...env,MUSE_CONSOLE_DATA_ORIGIN:'https://muse.test'}).dataOrigin,'https://muse.test');
+  assert.equal(loadConfig({...env,MUSE_CONSOLE_DATA_ORIGIN:'http://127.0.0.1:19617'}).dataOrigin,'http://127.0.0.1:19617');
+  for(const bad of ['https://evil.test','https://muse.test/data','http://muse.test'])assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_DATA_ORIGIN:bad}),/MUSE_CONSOLE_DATA_ORIGIN/);
+  assert.equal(loadConfig(env).dataSocket,null);
+  assert.equal(loadConfig({...env,MUSE_CONSOLE_DATA_SOCKET:'/run/muse-data/station.sock',MUSE_CONSOLE_DATA_ORIGIN:'https://muse.test'}).dataSocket,'/run/muse-data/station.sock','the socket and the fallback origin may both be set');
+  for(const bad of ['run/station.sock','/run/'+'x'.repeat(100)])assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_DATA_SOCKET:bad}),/MUSE_CONSOLE_DATA_SOCKET/);
+  assert.deepEqual(loadConfig(env).roles,{owner:'u0',admins:['u1']});
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('the sidebar stays in the window with the person at its foot, and people show their full name over their department',async()=>{
+ const app=await serve();
+ try{
+  app.org.update({...answer,members:answer.members.map(member=>member.id==='u3'?{...member,departmentPaths:[[{id:'0',name:'企业（根部门）'},{id:'d0',name:'制作部'},{id:'d1',name:'一组'}]]}:member)},Date.now());
+  const html=await (await app.get('own','/console/usage?range=today')).text();
+  assert.match(html,/\.side\{[^}]*position:sticky;top:0;[^}]*height:100vh/,'the sidebar stays in the window while the page scrolls');
+  assert.match(html,/\.nav\{[^}]*overflow-y:auto/,'only the menu scrolls when the window is short');
+  assert.doesNotMatch(html,/\.nav\{[^}]*overscroll-behavior:contain/,'a menu that fits does not hold the page\'s scrolling');
+  assert.match(html,/<div class="nav">[^]*?<\/div>\s*<div class="foot">/,'the person sits under the menu, outside the part that scrolls');
+  // 用量 lists people under their 部门 and 组 (owner 11-29), so the department line under each name is on 生成记录.
+  assert.match(html,/<b>按部门<\/b>[^]*?<details class="pl"[^>]*><summary class="line">[^]*?<b>制作部<\/b>[^]*?<b>组长乙组<\/b>[^]*?<b>&lt;丙&gt;<\/b>/,'丙 sits under 制作部, in 组长乙\'s group');
+  const records=await (await app.get('own','/console/records?range=today')).text();
+  assert.match(records,/<span class="two"><b class="nm">&lt;丙&gt;<\/b><span title="企业（根部门） \/ 制作部 \/ 一组">制作部 · 组长乙组<\/span><\/span>/,'the full name on its own line, the short 部门 · 组 under it, the whole path on hover');
+ }finally{await app.close();}
+});
+
+test('whoever made a script, their lead and administrators edit an episode on the web and mark it final; others only read',async()=>{
+ const app=await serve();
+ try{
+  const mine=handIn(app.state,{body:{title:'人间烟火小厨娘',kind:'adapt',status:'checking',episodes:[{order:1,content:'第一集原文'},{order:2,content:'第二集原文'}]},account:'u3',accountName:'<丙>',group:'一组',canEditAny:false,now:Date.now()});
+  const bots=addVersion(app.state,{scriptKey:'folder:灶上有名',meta:{title:'灶上有名',status:'transcribing',kind:'transcribe'},episodes:[{order:1,title:'第1集',content:'转写'}],submittedBy:'转写1',submittedAt:Date.now(),source:'folder'});
+  const page=async(who,path)=>(await app.get(who,path)).text();
+  const here='/console/scripts/'+mine.id;
+  const own=await page('c',here);
+  assert.match(own,/改这一集/);assert.match(own,new RegExp(`<form method="post" action="${here}/final">`));assert.match(own,/改编中/);
+  for(const who of ['lead','adm'])assert.match(await page(who,here),/改这一集/,who+' may change it');
+  const other=await page('d',here);
+  assert.doesNotMatch(other,/改这一集|\/final"/,'someone else only reads and downloads');
+  assert.doesNotMatch(await page('d',here+'?edit=1'),/<textarea/,'the edit form is only for people who may change it');
+  assert.doesNotMatch(await page('c','/console/scripts/'+bots.id),/改这一集/,'a transcription by a Bot is changed by administrators');
+  const form=await page('c',here+'?edit=2');
+  assert.match(form,/<section class="ep" id="e2" data-ep="2"><h2>[^]*?<\/h2><form class="edit"/);assert.match(form,/<textarea name="content"[^>]*>\n第二集原文<\/textarea>/);assert.match(form,/存成 v2/);assert.match(form,/name="version" value="1"/);
+  // A long episode needs more than the 16 KB other forms get.
+  const long='改过的第二集。'.repeat(500);
+  assert.equal((await app.post('d',here+'/episodes/2',{content:long,version:'1'})).status,403);
+  assert.equal((await app.post('c',here+'/episodes/2',{content:long,version:'1'},{token:''})).status,403,'no session token, no change');
+  const saved=await app.post('c',here+'/episodes/2',{content:long,version:'1',from:'0'});
+  assert.equal(saved.status,303);assert.equal(saved.headers.get('location'),here+'#e2');
+  const after=await page('c',here);
+  assert.match(after,/v2<\/a>/);assert.match(after,/&lt;丙&gt; · 网页 · 第 2 集/);assert.ok(after.includes(long.slice(0,70)));
+  // Saving over a version that moved on shows the form again with what was typed, not an error page, even when the
+  // edited episode is past the first page of episodes.
+  const stale=await app.post('lead',here+'/episodes/1',{content:'组长改的第一集',version:'1',from:'21'});
+  assert.equal(stale.status,409);
+  const again=await stale.text();
+  assert.match(again,/有了新版本/);assert.match(again,/组长改的第一集<\/textarea>/);assert.match(again,/name="version" value="2"/);
+  const ask=await app.post('c',here+'/final',{version:'2'});
+  assert.equal(ask.status,200,'定稿 asks once more before it sets anything');
+  assert.match(await ask.text(),/定成定稿 v2？/);
+  assert.equal((await app.post('c',here+'/final',{version:'1',confirm:'1'})).status,409,'a 定稿 made on an older version is refused');
+  assert.match(await (await app.post('c',here+'/final',{version:'1',confirm:'1'})).text(),/有了新版本，没有定稿/);
+  assert.equal((await app.post('c',here+'/final',{version:'2',confirm:'1'})).status,303);
+  const final=await page('c',here);
+  assert.doesNotMatch(final,/\/final"/);assert.match(final,/定稿/);
+  assert.doesNotMatch(final,/>撤回定稿<\/button>/,'only a lead, administrator or the owner may withdraw it');
+  // 定稿 locks it (owner 11-29): no 改这一集, a save is refused with what was typed kept, and only a lead, an
+  // administrator or the owner withdraws it, after which it is worked on again.
+  const locked=await page('c',here);
+  assert.doesNotMatch(locked,/改这一集/);assert.match(locked,/<span title="定稿了，不能直接改[^"]*"><span class="pill/,'定稿 shows by its tag, with the rest on hover');
+  const refused=await app.post('c',here+'/episodes/2',{version:'2',content:'定稿后又改的第 2 集'});
+  assert.equal(refused.status,409);
+  const kept=await refused.text();assert.match(kept,/已经定稿，没有存/);assert.match(kept,/定稿后又改的第 2 集<\/textarea>/);
+  assert.match(await page('lead',here),/>撤回定稿<\/button>/);
+  assert.equal((await app.post('c',here+'/unfinal',{})).status,403,'a member cannot withdraw');
+  assert.equal((await app.post('lead',here+'/unfinal',{})).status,303);
+  const withdrawn=await page('lead',here);
+  assert.doesNotMatch(withdrawn,/p-ok"><i aria-hidden="true"><\/i>定稿/,'withdrawn');assert.doesNotMatch(withdrawn,/>撤回定稿<\/button>/);
+  assert.equal((await app.post('c',here+'/episodes/2',{version:'2',content:'撤回后改的第 2 集'})).status,303,'withdrawn, it is worked on again');
+  // 「我的」 lists what the viewer made or saved a version of.
+  const list=await page('c','/console/scripts?status=mine');
+  assert.ok(list.includes('人间烟火小厨娘'));assert.ok(!list.includes('灶上有名'));assert.match(list,/aria-current="page">我的</);
+  assert.ok(!(await page('d','/console/scripts?status=mine')).includes('人间烟火小厨娘'));
+ }finally{await app.close();}
+});
+
+test('every sidebar link stays in the console, 账号 included, so no tab asks for a computer',async()=>{
+ const app=await serve({computers:{list:async()=>[]}});
+ try{
+  for(const who of ['c','lead','own']){
+   const html=await (await app.get(who,'/console/usage/person')).text();
+   const nav=html.slice(html.indexOf('<div class="nav">'),html.indexOf('<div class="foot">'));
+   const links=[...nav.matchAll(/<a href="([^"]+)"/g)].map(match=>match[1]);
+   assert.ok(links.length>=4,who);
+   assert.deepEqual(links.filter(href=>!href.startsWith('/console/')),[],who+': '+links.join(' '));
+   assert.ok(links.includes('/console/computers'),'我的电脑 is a console page');
+   if(who==='own')assert.ok(links.includes('/console/admin'),'账号 is a console page');
+  }
+ }finally{await app.close();}
+});
+
+test('我的电脑 lists the account\'s connected computers, the cloud Muse first, each with 进入 for remote use',async()=>{
+ const seen=[];
+ const devices=[{id:'11111111-1111-4111-8111-111111111111',name:'工作室 Mac Studio',platform:'darwin',lastSeenAt:1,online:true},{id:'22222222-2222-4222-8222-222222222222',name:'云上 Muse',platform:'linux',lastSeenAt:2,online:true},
+  {id:'33333333-3333-4333-8333-333333333333',name:'<旧电脑>',platform:'win32',lastSeenAt:3,online:false}];
+ const app=await serve({computers:{list:async cookie=>{seen.push(cookie);return devices;}}});
+ try{
+  const html=await (await app.get('own','/console/computers')).text();
+  assert.deepEqual(seen,['own'],'read with the viewer\'s own session');
+  assert.ok(html.indexOf('云上 Muse')<html.indexOf('工作室 Mac Studio'),'the cloud Muse comes first');
+  assert.match(html,/href="\/desktop\/22222222-2222-4222-8222-222222222222\/">进入<\/a>/);
+  assert.doesNotMatch(html,/旧电脑/,'a computer that is not connected is not listed');
+  assert.match(html,/aria-current="page"><svg[^]*?我的电脑/);
+  const none=await serve({computers:{list:async()=>[]}});
+  try{assert.match(await (await none.get('c','/console/computers')).text(),/没有登录着的电脑/);}finally{await none.close();}
+  const down=await serve({computers:{list:async()=>{throw new SourceError('unreachable');}}});
+  try{assert.equal((await down.get('c','/console/computers')).status,502,'a gateway that does not answer is said, not shown as an empty list');}finally{await down.close();}
+ }finally{await app.close();}
+});
+
+test('projects come from the recorded project of each generation; a project belongs to its first maker\'s department, and money shows only for the people one sees',async()=>{
+ const ref=(n,i=0)=>`go_${String(n).padStart(24,'0')}_${i}`;
+ const jobs=[
+  {id:'j1',account:'u3',project:'人间烟火小厨娘',purpose:'asset',prompt:'白清枚 全身',fen:40,outputs:[{ref:ref(1),kind:'image'}],ago:9000},
+  {id:'j2',account:'u4',project:'人间烟火小厨娘',purpose:'asset',prompt:'小厨房 夜',fen:80,outputs:[{ref:ref(2),kind:'image'}],ago:8000},
+  {id:'j3',account:'u3',project:'人间烟火小厨娘',kind:'video',model:'seedance-2.0',episode:1,prompt:'第一集 镜头 3',fen:600,outputs:[{ref:ref(3),kind:'video',sec:12}],ago:7000},
+  {id:'j4',account:'u4',project:'丁的剧',purpose:'poster',prompt:'海报',fen:40,outputs:[{ref:ref(4),kind:'image'}],ago:6000},
+  {id:'j5',account:'u3',prompt:'没归项目',fen:40,outputs:[{ref:ref(5),kind:'image'}],ago:5000},
+  {id:'j6',account:'u3',project:'<坏名字>',purpose:'asset',status:'failed',prompt:'失败的',fen:0,ago:4000}];
+ const asked=[];
+ const media={sign:async(cookie,refs,size,context)=>{asked.push([cookie,size,refs.length,context?.origin]);return new Map(refs.filter(item=>item!==ref(2)).map(item=>[item,{url:'https://tos.test/'+item+'?'+size,kind:'image'}]));}};
+ const app=await serve({jobs,media});
+ try{
+  const list=async who=>(await app.get(who,'/console/projects')).text();
+  const own=await list('own'),member=await list('c'),other=await list('d'),lead=await list('lead');
+  for(const html of [own,member,lead])assert.ok(html.includes('人间烟火小厨娘'));
+  assert.ok(other.includes('丁的剧')&&!other.includes('人间烟火小厨娘'),'丁 made pictures for 一组\'s project, but it belongs to 一组: working on it opens nothing (owner 11-28)');
+  assert.ok(!member.includes('丁的剧'),'a member sees only the projects they worked on');
+  assert.ok(own.includes('未归项目')&&!member.includes('未归项目'),'what was made without a project is for administrators');
+  assert.ok(own.includes('&lt;坏名字&gt;'),'names are escaped');
+  assert.match(member,/我的花费/);assert.match(lead,/本组花费/);assert.match(own,/>花费</);
+  const page='/console/project?p='+encodeURIComponent('人间烟火小厨娘');
+  const mine=await (await app.get('c',page)).text();
+  assert.match(mine,/<span class="steps"[^>]*aria-label="做到 出片"/,'a made video puts the project at 出片');
+  assert.ok(mine.includes('https://tos.test/'+ref(1)+'?thumb'),'pictures are the gateway\'s signed links');
+  assert.ok(mine.includes('https://tos.test/'+ref(1)+'?full'),'a picture opens the file itself');
+  assert.match(mine,/<span class="pic" role="img" aria-label="小厨房 夜">/,'an output the gateway does not sign shows as an empty frame');
+  assert.match(mine,/第1集/);assert.match(mine,/12 秒/);
+  assert.match(mine,/<span class="num mask">—<\/span>/,'丁\'s money is hidden from 丙');
+  assert.ok(!mine.includes('¥0.80'),'丁\'s ¥0.80 is not shown to 丙');
+  const all=await (await app.get('own',page)).text();
+  assert.ok(all.includes('¥0.80'),'administrators see everyone\'s money');
+  const response=await app.get('c',page);
+  assert.match(response.headers.get('content-security-policy'),/img-src 'self' https:/);
+  assert.doesNotMatch(response.headers.get('content-security-policy'),/media-src/,'only the download page may play media from elsewhere');
+  assert.equal((await app.get('c','/console/project?p='+encodeURIComponent('丁的剧'))).status,404,'a project of people one does not see is not shown');
+  assert.equal((await app.get('c','/console/project?p=nothing')).status,404);
+  const assets=await (await app.get('c','/console/assets')).text();
+  assert.ok(assets.includes('人间烟火小厨娘')&&!assets.includes('丁的剧'));
+  // Someone the task table puts on a drama opens that one project from another department.
+  const {id:taskId}=createTask(app.state,{actor:'u2',fields:{title:'人间烟火小厨娘',group:'u2'},now:1});
+  saveTask(app.state,{id:taskId,version:1,actor:'u2',changes:{gens:['u4']},now:2});
+  const assigned=await list('d');
+  assert.ok(assigned.includes('人间烟火小厨娘')&&assigned.includes('丁的剧'),'丁 is on its task now');
+  assert.equal((await app.get('d',page)).status,200);
+  const projectAssets=await (await app.get('c','/console/assets?p='+encodeURIComponent('人间烟火小厨娘'))).text();
+  assert.match(projectAssets,/<details class="ad">/);assert.match(projectAssets,/白清枚 全身/);assert.match(projectAssets,/gpt-image-2.6/);
+  assert.ok(asked.every(([cookie])=>['c','own','d','lead'].includes(cookie)),'links are asked for with the viewer\'s own session');
+  assert.ok(asked.length>0&&asked.every(([,,,origin])=>origin===PUBLIC),'links are asked for with the site\'s public Origin, which the gateway needs on every POST');
+  const down=await serve({jobs,media:{sign:async()=>{throw new SourceError('unreachable');}}});
+  try{const html=await (await down.get('c',page)).text();assert.match(html,/人间烟火小厨娘/);assert.match(html,/<span class="pic"/,'without links the page still shows, with empty frames');}finally{await down.close();}
+ }finally{await app.close();}
+});
+
+test('the task table: a lead adds and assigns rows of their group, members see their group, a stale save is refused with the form, and the record undoes',async()=>{
+ const app=await serve();
+ try{
+  const html=async(who,path)=>(await app.get(who,path)).text();
+  // u2 (组长乙) leads 一组: u2 and u3. u4 is in no group. The owner sees everything.
+  assert.match(await html('c','/console/tasks'),/<h1>任务表<\/h1>/);
+  assert.doesNotMatch(await html('c','/console/tasks'),/新建/,'a member does not add rows');
+  assert.match(await html('lead','/console/tasks'),/新建/);
+  assert.equal((await app.post('c','/console/tasks/new',{title:'偷偷加的',back:'/console/tasks'})).status,403);
+  const made=await app.post('lead','/console/tasks/new',{title:'人间烟火小厨娘',episodes:'80',back:'/console/tasks'});
+  assert.equal(made.status,303);
+  const id=Number(made.headers.get('location').match(/#t(\d+)$/)[1]);
+  const other=await app.post('own','/console/tasks/new',{title:'丁的剧',group:'',back:'/console/tasks'});
+  const otherId=Number(other.headers.get('location').match(/#t(\d+)$/)[1]);
+  const member=await html('c','/console/tasks?view=table');
+  assert.ok(member.includes('人间烟火小厨娘'),'a member sees their group\'s rows');
+  assert.ok(!member.includes('丁的剧'),'and not a row of no group they are on');
+  assert.ok(!member.includes(`href="/console/tasks?view=table&amp;open=${id}#t${id}"`),'a member opens no assign window');
+  assert.ok((await html('own','/console/tasks?view=table')).includes('丁的剧'));
+  // The lead opens the window: it floats right after the row.
+  const open=await html('lead',`/console/tasks?view=table&open=${id}`);
+  assert.match(open,new RegExp(`id="t${id}"[^]*?<dialog open class="pop"`));
+  assert.match(open,/name="version" value="1"/);
+  assert.match(open,/<input type="checkbox" name="gens" value="u3">/,'the group\'s people are offered');
+  const save=fields=>app.post('lead',`/console/tasks/${id}`,{back:'/console/tasks?view=table',...fields});
+  const first=await save({version:'1',title:'人间烟火小厨娘',editor:'u3',start:'2026-11-24',due:'2026-11-28',gens:'u3'});
+  assert.equal(first.status,303);assert.equal(first.headers.get('location'),`/console/tasks?view=table#t${id}`);
+  // A second editor still holding version 1 is refused and shown the row as it is now.
+  const stale=await app.post('own',`/console/tasks/${id}`,{back:'/console/tasks?view=table',version:'1',title:'人间烟火小厨娘',due:'2026-12-30'});
+  assert.equal(stale.status,409);
+  const again=await stale.text();
+  assert.match(again,/刚被组长乙改过/);assert.match(again,/<dialog open class="pop"/);assert.match(again,/name="due" value="2026-11-28"/);
+  assert.equal((await app.post('d',`/console/tasks/${id}`,{back:'/console/tasks',version:'2',title:'x'})).status,403,'someone outside the group cannot change it');
+  assert.equal((await save({version:'2',title:'人间烟火小厨娘',due:'2026-11-20',start:'2026-11-24'})).status,400,'a due day before the start is refused');
+  // A new tag typed in the window is added and chosen.
+  assert.equal((await save({version:'2',title:'人间烟火小厨娘',editor:'u3',start:'2026-11-24',due:'2026-11-28',gens:'u3',new_style:'水墨',new_style_color:'teal'})).status,303);
+  const table=await html('lead','/console/tasks?view=table');
+  assert.match(table,/<span class="tg c-teal">水墨<\/span>/);
+  // The record: the lead's saves, undone one at a time.
+  const log=await html('lead',`/console/tasks?rail=log&rf=${id}`);
+  assert.match(log,/<aside class="rail card"/);assert.match(log,/编辑<\/span><span class="cv"><span class="note">空<\/span><i class="ar2" aria-hidden="true">→<\/i>&lt;丙&gt;/);
+  const batches=[...log.matchAll(/name="batches" value="([\d,]+)"/g)].map(match=>match[1]);
+  assert.ok(batches.length>=2);
+  assert.equal((await app.post('c','/console/tasks/undo',{batches:batches[0],back:'/console/tasks'})).status,403,'members only read the record');
+  assert.equal((await app.post('lead','/console/tasks/undo',{batches:batches[0],back:`/console/tasks?rail=log&rf=${id}`})).status,303);
+  assert.doesNotMatch(await html('lead','/console/tasks?view=table'),/水墨<\/span><\/span><span class="note"/,'the style save is undone');
+  assert.match(await html('lead',`/console/tasks?rail=log&rf=${id}`),/已撤回/);
+  // Tags: rename and delete with the rows moved, as the lead.
+  const tags=await html('lead','/console/tasks?rail=tags&set=style');
+  const tagId=Number(tags.match(/action="\/console\/tasks\/tags\/(\d+)\/rename"[^>]*><input type="hidden" name="csrf" value="[^"]+"><input type="hidden" name="back" value="[^"]*"><input type="text" name="name" value="水墨"/)[1]);
+  assert.equal((await app.post('lead',`/console/tasks/tags/${tagId}/rename`,{name:'水墨风',back:'/console/tasks?rail=tags&set=style'})).status,303);
+  assert.equal((await app.post('lead',`/console/tasks/tags/${tagId}/rename`,{name:'真人',back:'/console/tasks?rail=tags&set=style'})).status,409,'a name taken in the set');
+  assert.equal((await app.post('c',`/console/tasks/tags/${tagId}/drop`,{to:'',back:'/console/tasks'})).status,403);
+  assert.equal((await app.post('lead',`/console/tasks/tags/${tagId}/drop`,{to:'',back:'/console/tasks?rail=tags&set=style'})).status,303);
+  assert.doesNotMatch(await html('lead','/console/tasks?rail=tags&set=style'),/水墨风/);
+  // Delete the row, then bring it back from the record.
+  assert.equal((await app.post('lead',`/console/tasks/${id}/delete`,{back:'/console/tasks'})).status,303);
+  assert.ok(!(await html('lead','/console/tasks?view=table')).includes('人间烟火小厨娘'));
+  const gone=await html('lead','/console/tasks?rail=log');
+  const undoGone=gone.match(/删掉<\/span><span class="cv">这一行<\/span><\/div><\/div><div class="ha"><form method="post" action="\/console\/tasks\/undo"><input type="hidden" name="csrf" value="[^"]+"><input type="hidden" name="batches" value="(\d+)"/)[1];
+  await app.post('lead','/console/tasks/undo',{batches:undoGone,back:'/console/tasks'});
+  assert.ok((await html('lead','/console/tasks?view=table')).includes('人间烟火小厨娘'),'the row is back');
+  for(const view of ['timeline','board','people'])assert.equal((await app.get('own','/console/tasks'+(view==='timeline'?'':'?view='+view))).status,200,view);
+  // A lead cannot undo a batch of a row outside their group, however old.
+  const foreign=await html('own','/console/tasks?rail=log&rf='+otherId);
+  const foreignBatch=foreign.match(/name="batches" value="(\d+)"/)[1];
+  assert.equal((await app.post('lead','/console/tasks/undo',{batches:foreignBatch,back:'/console/tasks'})).status,403);
+  assert.equal((await app.post('lead','/console/tasks/undo',{batches:foreignBatch,back:'https://evil.test/'})).status,403);
+  const away=await app.post('own','/console/tasks/undo',{batches:'999999',back:'//evil.test/'});
+  assert.equal(away.headers.get('location'),'/console/tasks','an outside address to go back to is replaced by the table');
+  assert.ok(otherId>id);
+ }finally{await app.close();}
+});
+
+test('two levels: administrators give a group its amount, the lead shares it out within it, and everyone sees who gave theirs',async()=>{
+ const app=await serve();
+ try{
+  // u2 (组长乙) leads 一组: u2 and u3.
+  assert.match(await (await app.get('lead','/console/usage/person')).text(),/>额度</,'a lead has the quota page');
+  assert.equal((await app.post('lead','/console/quota/groups',{pool_u2:'1000'})).status,403,'a lead does not set the group\'s amount');
+  assert.equal((await app.post('own','/console/quota/groups',{pool_u2:'1.234'})).status,400);
+  assert.equal((await app.post('own','/console/quota/groups',{pool_u2:'100'})).status,303);
+  const lead=await (await app.get('lead','/console/quota')).text();
+  assert.match(lead,/本组额度<\/span><span class="sv big">¥100.00/);assert.match(lead,/name="q_u3"/);assert.match(lead,/name="q_u2"/);assert.doesNotMatch(lead,/name="q_u4"/);
+  assert.equal((await app.post('lead','/console/quota/members',{q_u2:'30',q_u3:'50'})).status,303);
+  assert.deepEqual(app.state.prepare('SELECT account,monthly_fen,group_lead FROM quotas ORDER BY account').all().map(row=>[row.account,row.monthly_fen,row.group_lead]),[['u2',3000,'u2'],['u3',5000,'u2']]);
+  const over=await app.post('lead','/console/quota/members',{q_u2:'30',q_u3:'80'});
+  assert.equal(over.status,400);
+  const page=await over.text();
+  assert.match(page,/分出去的比本组额度多了 ¥10，没有保存/);assert.match(page,/name="q_u3" inputmode="decimal" placeholder="—" value="80"/,'what was typed is shown again');
+  assert.equal(app.state.prepare("SELECT monthly_fen FROM quotas WHERE account='u3'").get().monthly_fen,5000,'nothing of a refused save is kept');
+  assert.equal((await app.post('lead','/console/quota/members',{q_u4:'10'})).status,403,'only the group\'s people');
+  assert.equal((await app.post('c','/console/quota/members',{q_u3:'10'})).status,403);
+  // 我的用量: who gave the quota, used and left; nobody gave u4 one; the owner has no limit.
+  const mine=await (await app.get('c','/console/usage/person')).text();
+  assert.match(mine,/本月生成额度 · 组长乙<\/span><span class="sv big">¥50.00/);assert.match(mine,/剩余<\/span><span class="sv">¥30.00/);
+  const none=await (await app.get('d','/console/usage/person')).text();
+  assert.match(none,/<span class="sv big bad">没分<\/span>/);assert.match(none,/主人或管理员还没给你分生成额度/);
+  assert.match(await (await app.get('own','/console/usage/person')).text(),/不设上限/);
+  // The administrators' page: the group with its amount, what was shared out and used.
+  const admin=await (await app.get('own','/console/quota?open=u2')).text();
+  assert.match(admin,/name="pool_u2" inputmode="decimal" placeholder="—" value="100"/);assert.match(admin,/<div class="row qm">/,'the opened group shows its people');
+  assert.match(admin,/组长乙组的本月额度：不限 → ¥100/,'the change record names the group');
+  // People outside groups get their quota on the same page.
+  assert.equal((await app.post('own','/console/quota/people',{add:'u4',add_yuan:'20'})).status,303);
+  assert.equal(app.state.prepare("SELECT monthly_fen FROM quotas WHERE account='u4'").get().monthly_fen,2000);
+ }finally{await app.close();}
+});
+
+test('a person who changes groups loses the share their old lead gave, and an administrator who leads a group shares it out as its lead',async()=>{
+ const app=await serve();
+ try{
+  // 组长乙 (u2) leads 一组 with 丙 (u3); the administrator 管理员甲 (u1) also leads 二组, where 丁 (u4) is.
+  assert.equal((await app.post('adm','/console/leads',{lead:'u1',department:'d2',action:'add'})).status,303);
+  assert.equal((await app.post('own','/console/quota/groups',{pool_u2:'100',pool_u1:'60'})).status,303);
+  assert.equal((await app.post('lead','/console/quota/members',{q_u3:'50'})).status,303);
+  const admin=await (await app.get('adm','/console/quota')).text();
+  assert.match(admin,/我带的组：/,'the administrator sees their own group\'s form');assert.match(admin,/name="q_u4"/);assert.doesNotMatch(admin,/name="q_u3"/,'only their own group');
+  assert.equal((await app.post('adm','/console/quota/members',{q_u4:'40'})).status,303);
+  assert.deepEqual({...app.state.prepare("SELECT monthly_fen,group_lead FROM quotas WHERE account='u4'").get()},{monthly_fen:4000,group_lead:'u1'});
+  assert.equal((await app.post('adm','/console/quota/members',{q_u3:'10'})).status,403,'not another group\'s people');
+  assert.equal((await app.post('own','/console/quota/members',{q_u3:'10'})).status,403,'the owner leads no group');
+  assert.doesNotMatch(await (await app.get('own','/console/quota')).text(),/我带的组：/);
+  // 丙 moves to 二组: 乙's share is cleared and goes back to 一组; in 二组 nobody has given 丙 one yet.
+  const moved=structuredClone(app.org.current());
+  moved.members.find(member=>member.id==='u3').departmentPaths=[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]];
+  app.org.update({administrator:true,organization:moved.organization,members:moved.members},Date.now());
+  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,enforced:false,now:Date.now()});
+  assert.equal(app.state.prepare("SELECT 1 FROM quotas WHERE account='u3'").get(),undefined);
+  assert.match(await (await app.get('own','/console/quota')).text(),/&lt;丙&gt; 换了组，组长乙组分的 ¥50 退回原组/);
+  assert.match(await (await app.get('own','/console/quota')).text(),/系统<\/span><\/div>/,'the change is the console\'s own');
+  assert.equal(app.state.prepare("SELECT coalesce(sum(monthly_fen),0) given FROM quotas WHERE group_lead='u2'").get().given,0,'the amount is back in 一组');
+  const newGroup=await (await app.get('adm','/console/quota')).text();
+  assert.match(newGroup,/name="q_u3" inputmode="decimal" placeholder="—" value=""/,'二组\'s lead gives 丙 a new share');
+  // A copy without the person clears nothing.
+  setQuota(app.state,{account:'u2',fen:2000,actor:'u2',now:Date.now(),group:'u2'});
+  app.org.update({administrator:true,organization:moved.organization,members:[]},Date.now());
+  quotaTick({config:app.config,org:app.org,state:app.state,records:app.records,enforced:false,now:Date.now()});
+  assert.equal(app.state.prepare("SELECT monthly_fen FROM quotas WHERE account='u2'").get().monthly_fen,2000);
+ }finally{await app.close();}
+});
+
+test('the data board reads the station with the viewer\'s sign-in: trend, our scripts, an opened row\'s 30 days, the reserve, and settings for administrators',async()=>{
+ const seen=[],work=(id,title,rank,extra={})=>({id,sourceId:id.split(':')[1],platform:'hongguo',title,tags:['都市'],topics:[{label:'逆袭'}],metrics:[{key:'heat',label:'热度',value:123456},{key:'fav',label:'收藏',value:9000}],rank,rankChange:null,sourceUrl:'https://example.test/'+id,...extra});
+ const dayView=(date,items)=>({platform:'hongguo',board:'热播榜',period:'day',date,start:date,end:date,days:[{date,observedAt:date+'T10:00:00Z'}],previous:{date:'x',observedAt:'x'},items});
+ const days=['2026-11-28','2026-11-27','2026-11-26'];
+ const ranks={'2026-11-26':[3,1],'2026-11-27':[2,null],'2026-11-28':[1,2]};
+ const viewOf=date=>dayView(date,[['hongguo:1','<盛夏芬德拉>'],['hongguo:2','新剧']].map(([id,title],index)=>({position:ranks[date][index],daysOnBoard:1,averageRank:null,bestRank:null,lastDate:date,work:work(id,title,ranks[date][index],{rankChange:index===0?1:null})})).filter(item=>item.position!==null));
+ const data={
+  boards:async(viewer,{platform,period,date,board})=>{seen.push(viewer.session);return {platform,board:'热播榜',boards:['热播榜','新剧榜'],view:viewOf(date??'2026-11-28')};},
+  days:async()=>days.map(date=>({date,observedAt:date+'T10:00:00Z'})),
+  day:async(cookie,{date})=>viewOf(date),
+  work:async(cookie,{id})=>({work:work(id,'x',1),observations:[{observedAt:'2026-11-26T02:00:00Z',rank:3},{observedAt:'2026-11-27T02:00:00Z',rank:2},{observedAt:'2026-11-28T02:00:00Z',rank:1}]}),
+  hits:async(cookie,{filter='all',limit=200}={})=>{seen.push(['hits',filter,limit]);return {summary:{stock:5,addedToday:1,active:1,queued:2,failures:0},total:filter==='all'?9:1,items:[{work:{id:'hongguo:1',title:'<盛夏芬德拉>',tags:[],episodeCount:80},evaluation:{collection:{value:250000},douyin:{viewCount:34_000_000}},job:{state:'transcribing',progress:{episode:20,totalEpisodes:80,message:null},qualifiedAt:'2026-11-27T00:00:00Z',lastError:null,review:null},script:null}],generatedAt:'2026-11-28T10:00:00Z'};},
+  settings:async()=>({intervalHours:6}),collectors:async()=>[{platform:'hongguo',state:'success',count:120,message:'',lastSuccessAt:'2026-11-28T09:00:00Z'}],
+  saveSettings:async(viewer,settings,context)=>{seen.push(['save',viewer.session,viewer.role,settings.intervalHours,context.origin]);return settings;},collect:async(cookie,platform,context)=>{seen.push(['collect',platform,context.origin]);return {started:true};},
+  douyinAccounts:async()=>({identities:[],maxIdentities:3,rotationPausedUntil:null,manageable:true,pauseMinutes:360}),lvpaopao:async()=>null,
+  douyinClips:async(viewer,{id})=>{seen.push(['clips',id]);return {workId:id,collectedAt:'2026-12-01T01:40:00Z',nextDueAt:null,note:null,
+   clips:[{clipId:'a',url:'https://www.douyin.com/video/1',title:'<她当场撕了婚书>',authorName:'某某短剧',publishedAt:'2026-11-28T04:00:00Z',latest:{likes:123_000,comments:3410,shares:2100},history:[{likes:123_000},{likes:100_000}]},
+    {clipId:'b',url:'javascript:alert(1)',title:'第二条',authorName:'',publishedAt:null,latest:{likes:9000,comments:null,shares:12},history:[{likes:9000}]}],
+   comments:[{clipId:'a',text:'女主这一巴掌<b>打得太爽了</b>',likes:8812,postedAt:'2026-11-29T02:00:00Z'}],audience:{text:'爽点在打脸。',writtenBy:'主编',writtenAt:'2026-11-30T02:00:00Z',stale:true}};},
+ };
+ const app=await serve({data});
+ try{
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'<盛夏芬德拉>',workId:'hongguo:1',status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  addVersion(app.state,{scriptKey:'web:换梗',meta:{title:'新剧换梗',workId:'hongguo:2',status:'checking',kind:'swap'},episodes:[{order:1,title:'',content:'y'}],submittedAt:2,source:'muse'});
+  const board=await (await app.get('c','/console/data')).text();
+  assert.deepEqual(seen,['c'],'read with the viewer\'s own session');
+  assert.match(board,/&lt;盛夏芬德拉&gt;/);assert.ok(!board.includes('<盛夏芬德拉>'));
+  assert.match(board,/aria-label="近 3 天名次 3、2、1"/,'the last collected days, oldest first');
+  assert.match(board,/<a class="t" href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本<\/span><\/a>/,'our script, linked');
+  assert.match(board,/<div class="row hov" id="w-hongguo:1"/,'a row is not a link, so the link to our script inside it is not nested');
+  assert.match(board,/<a class="open" href="[^"]*open=hongguo%3A1#w-hongguo%3A1" aria-expanded="false">&lt;盛夏芬德拉&gt;<\/a>/);
+  assert.match(board,/id="w-hongguo:2"[^]*?<span class="sd none"><i><\/i>没有<\/span>/,'an adaptation made from a drama is not our copy of it');
+  assert.match(board,/新上榜/);assert.match(board,/↑ 1/);assert.match(board,/12.3万/);
+  assert.match(board,/href="\/console\/data\?platform=hongguo&amp;board=%E7%83%AD%E6%92%AD%E6%A6%9C&amp;period=day&amp;date=2026-11-27"/,'one day back');
+  assert.doesNotMatch(board,/转写<\/button>|立即转写/,'no transcription button (owner 11-27)');
+  const opened=await (await app.get('c','/console/data?open=hongguo%3A1')).text();
+  assert.match(opened,/aria-label="近 30 天名次"/);
+  assert.match(opened,/<b>抖音切片<\/b><span class="note">2 条 · 12\/01 09:40<\/span>/);
+  assert.ok(opened.indexOf('&lt;她当场撕了婚书&gt;')<opened.indexOf('第二条'),'by likes, and escaped');assert.match(opened,/@某某短剧 · 11-28/);
+  assert.match(opened,/赞 12.3万<small class="up">\+2.3万<\/small>/,'what it gained since the oldest reading');
+  assert.match(opened,/href="https:\/\/www.douyin.com\/video\/1"/);assert.doesNotMatch(opened,/javascript:/,'only an https link goes out');
+  assert.match(opened,/女主这一巴掌&lt;b&gt;打得太爽了&lt;\/b&gt;/);assert.match(opened,/<b>观众在说<\/b><span class="old">已过期<\/span>/);
+  assert.deepEqual(seen.filter(item=>item[0]==='clips'),[['clips','hongguo:1']],'only for the opened row');assert.match(opened,/最高名次<\/span><span>#1/);assert.match(opened,/href="https:\/\/example.test\/hongguo:1"/);
+  const reserve=await (await app.get('c','/console/data?view=reserve')).text();
+  assert.match(reserve,/储备<\/span><span class="sv big">9/);assert.match(reserve,/有剧本<\/span><span class="sv">5/);assert.match(reserve,/20\/80/);assert.match(reserve,/25万/);assert.match(reserve,/3,400万/);assert.doesNotMatch(reserve,/<button/);
+  assert.match(reserve,/href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本/,'our copy, linked');
+  const failed=await (await app.get('c','/console/data?view=reserve&filter=failed')).text();
+  assert.match(failed,/储备<\/span><span class="sv big">9/,'the reserve\'s size does not shrink with the filter');
+  assert.doesNotMatch(failed,/列出前/);assert.match(reserve,/列出前 1 部，共 9 部/,'a longer reserve says how much is listed');
+  assert.equal((await app.get('c','/console/data?view=settings')).status,403,'settings are for administrators');
+  assert.doesNotMatch(await (await app.get('c','/console/data')).text(),/view=settings/);
+  const settings=await (await app.get('own','/console/data?view=settings')).text();
+  assert.match(settings,/<option value="6" selected>6 小时<\/option>/);assert.match(settings,/立刻采一次/);
+  assert.equal((await app.post('c','/console/data/settings',{hours:'2'})).status,403);
+  assert.equal((await app.post('own','/console/data/settings',{hours:'2'})).status,303);
+  assert.equal((await app.post('own','/console/data/collect',{platform:'hongguo'})).status,303);
+  assert.deepEqual(seen.filter(Array.isArray).filter(item=>item[0]==='hits'),[['hits','all',200],['hits','failed',200],['hits','all',1]]);
+  assert.deepEqual(seen.filter(Array.isArray).filter(item=>!['hits','clips'].includes(item[0])),[['save','own','owner',2,PUBLIC],['collect','hongguo',PUBLIC]],'writes carry the site\'s origin for the station\'s own check');
+ }finally{await app.close();}
+});
+
+test('设置 shows the Douyin accounts and the 绿泡泡 collector to administrators, passes their actions to the station, and keeps the cookie nowhere',async()=>{
+ const {SourceError}=await import('./sources.mjs');
+ const seen=[],COOKIE='sessionid=abcdefghijklmnopqrstuvwxyz0123',PNG=Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,1,2,3]);
+ const accounts={identities:[
+  {id:'dtk_1',label:'搜索小号',pausedUntil:null,login:'live',lastCheckedAt:'2026-12-01T02:00:00Z',lastCheckNote:'live',addedAt:'x'},
+  {id:'dtk_2',label:'',pausedUntil:'2026-12-01T06:30:00Z',login:'unknown',lastCheckedAt:null,lastCheckNote:null,addedAt:'x'},
+  {id:'dtk_3',label:'<旧号>',pausedUntil:null,login:'expired',lastCheckedAt:'2026-11-30T02:00:00Z',lastCheckNote:'expired',addedAt:'x'}],maxIdentities:5,rotationPausedUntil:null,manageable:true,pauseMinutes:360};
+ const waiting={state:'waiting-login',label:'等待扫码登录',message:'微信掉登录了',needsHuman:true,lastHeartbeatAt:'2026-12-01T03:00:00Z',lastSuccessAt:'2026-11-30T01:00:00Z',nextSlot:null,
+  wechat:{running:true,loggedIn:false},pendingUploads:0,loginScreen:{capturedAt:'2026-12-01T03:00:10Z',kind:'qr'},runs:[],commands:[],alertsConfigured:false};
+ let refuse=null;
+ const data={settings:async()=>({intervalHours:6}),collectors:async()=>[],
+  douyinAccounts:async viewer=>{seen.push(['accounts',viewer.role]);return accounts;},lvpaopao:async()=>waiting,lvpaopaoScreen:async()=>PNG,
+  douyinAccount:async(viewer,change,context)=>{seen.push(['account',change,context.origin]);if(refuse)throw new SourceError('invalid',refuse);
+   return change.action==='add'?{...accounts,added:{id:'dtk_9',expiresAt:'2026-12-31T04:00:00Z'}}:change.action==='remove'?{...accounts,removed:{id:change.id,dtk:change.id==='dtk_3'?'unconfirmed':'deleted'}}:accounts;},
+  lvpaopaoCommand:async(viewer,action,context)=>{seen.push(['command',action,context.origin]);return {id:'c-1'};}};
+ const app=await serve({data});
+ try{
+  const page=await (await app.get('own','/console/data?view=settings')).text();
+  assert.match(page,/<b>搜索小号<\/b>[^]*?<span>正常<\/span>/);assert.match(page,/暂停到 12\/01 14:30/,'a pause in Beijing time');
+  assert.match(page,/<span class="bad">登录过期<\/span>/);assert.match(page,/&lt;旧号&gt;/);assert.doesNotMatch(page,/<旧号>/);
+  assert.match(page,/<b>dtk_2<\/b><\/span>[^]*?暂停到/,'an account without a label shows its id, and a pause comes before its login');
+  assert.equal((page.match(/name="action" value="check"/g)??[]).length,3);assert.equal((page.match(/name="action" value="resume"/g)??[]).length,1,'only the paused one');
+  assert.match(page,/<input type="password" name="cookie"/);
+  assert.match(page,/<span>没登录<\/span>/);assert.match(page,/src="\/console\/data\/lvpaopao\/screen\?at=2026-12-01T03%3A00%3A10Z"/);assert.match(page,/assets\/lvpaopao\.js/);
+  assert.match(page,/action="\/console\/data\/lvpaopao\/login"/);
+  const screen=await app.get('own','/console/data/lvpaopao/screen?at=x');
+  assert.equal(screen.status,200);assert.equal(screen.headers.get('content-type'),'image/png');assert.equal(screen.headers.get('cache-control'),'no-store');
+  assert.deepEqual(Buffer.from(await screen.arrayBuffer()),PNG);
+  for(const path of ['/console/data/lvpaopao/screen','/console/data?view=settings'])assert.equal((await app.get('c',path)).status,403,path);
+  for(const [path,fields] of [['/console/data/douyin',{action:'add',cookie:COOKIE}],['/console/data/lvpaopao/login',{}]])assert.equal((await app.post('c',path,fields)).status,403,'members may not');
+  assert.equal(seen.filter(item=>item[0]!=='accounts').length,0);
+
+  const added=await app.post('own','/console/data/douyin',{action:'add',cookie:' '+COOKIE+' ',ua:'',label:'小号 2'});
+  assert.equal(added.status,303);assert.equal(added.headers.get('location'),'/console/data?view=settings&n=added&until=2026-12-31T04%3A00%3A00Z#douyin');
+  assert.deepEqual(seen.at(-1),['account',{action:'add',cookie:COOKIE,userAgent:undefined,label:'小号 2'},PUBLIC]);
+  assert.match(await (await app.get('own','/console/data?view=settings&n=added&until=2026-12-31T04%3A00%3A00Z')).text(),/已登记，登录到 12\/31 12:00 过期/);
+  const huge=await app.post('own','/console/data/douyin',{action:'add',cookie:'a='+'%;'.repeat(8000)});
+  assert.equal(huge.status,303,'a 16 KB cookie line fits the form even form-encoded');
+  for(const [fields,where] of [[{action:'check',id:'dtk_1'},'n=checking'],[{action:'resume',id:'dtk_2'},'n=resumed'],[{action:'resume'},'n=resumed'],[{action:'remove',id:'dtk_1'},'n=removed'],[{action:'remove',id:'dtk_3'},'n=unconfirmed'],[{action:'repair'},'n=repaired']]){
+   const answer=await app.post('own','/console/data/douyin',fields);
+   assert.equal(answer.headers.get('location'),`/console/data?view=settings&${where}#douyin`,JSON.stringify(fields));
+  }
+  assert.deepEqual(seen.filter(item=>item[0]==='account').slice(2).map(item=>item[1]),[{action:'check',id:'dtk_1'},{action:'resume',id:'dtk_2'},{action:'resume',id:undefined},{action:'remove',id:'dtk_1'},{action:'remove',id:'dtk_3'},{action:'repair',id:undefined}]);
+  assert.match(await (await app.get('own','/console/data?view=settings&n=unconfirmed')).text(),/DTK 没确认删掉/);
+  assert.equal((await app.post('own','/console/data/douyin',{action:'drop'})).status,400);
+  refuse=400;
+  const bad=await app.post('own','/console/data/douyin',{action:'add',cookie:COOKIE});
+  assert.equal(bad.headers.get('location'),'/console/data?view=settings&a=add&e=400#douyin');
+  assert.match(await (await app.get('own','/console/data?view=settings&a=add&e=400')).text(),/<p class="notice bad" role="status">cookie 不对，或这个号没登录抖音，没有登记<\/p>/);
+  refuse=null;
+  const login=await app.post('own','/console/data/lvpaopao/login',{});
+  assert.equal(login.headers.get('location'),'/console/data?view=settings&n=login#lvpaopao');assert.deepEqual(seen.at(-1),['command','start-login',PUBLIC]);
+  data.lvpaopao=async()=>({...waiting,loginScreen:null,commands:[{action:'start-login'}]});
+  const beforeFirstScreen=await (await app.get('own',login.headers.get('location'))).text();
+  assert.match(beforeFirstScreen,/等 Mac 接手/);
+  assert.match(beforeFirstScreen,/<figure class="qr" hidden><img [^>]*data-source="\/console\/data\/lvpaopao\/screen"[^>]*data-refresh="20"/);
+  assert.match(beforeFirstScreen,/assets\/lvpaopao\.js\?v=2/);
+  const logged=app.state.prepare("SELECT kind,subject,after FROM changes WHERE kind IN ('data-douyin','data-lvpaopao')").all();
+  assert.equal(logged.length,9);assert.ok(logged.every(row=>!JSON.stringify(row).includes('sessionid')),'the cookie is not in the change log');
+  assert.deepEqual({...logged[0]},{kind:'data-douyin',subject:'dtk_9',after:'{"action":"add","label":"小号 2"}'});
+
+  // A station that cannot read the accounts or has no 绿泡泡 collector leaves the rest of 设置.
+  data.douyinAccounts=async()=>{throw new SourceError('forbidden',403);};data.lvpaopao=async()=>null;
+  const apart=await (await app.get('own','/console/data?view=settings')).text();
+  assert.match(apart,/数据站没给出账号状态/);assert.match(apart,/数据站没有绿泡泡采集端/);assert.match(apart,/立刻采一次|采集间隔/);
+  data.douyinAccounts=async()=>({identities:[],maxIdentities:5,rotationPausedUntil:'2026-12-01T06:30:00Z',manageable:false,pauseMinutes:360,damaged:true});
+  const damaged=await (await app.get('own','/console/data?view=settings')).text();
+  assert.match(damaged,/账号记录坏了/);assert.match(damaged,/value="repair"/);assert.doesNotMatch(damaged,/name="cookie"/,'no registering while the record is damaged');
+  data.douyinAccounts=async()=>({identities:[],maxIdentities:5,rotationPausedUntil:'2026-12-01T06:30:00Z',manageable:false,pauseMinutes:360});
+  const rotation=await (await app.get('own','/console/data?view=settings')).text();
+  assert.match(rotation,/<b>DTK 自带<\/b>[^]*?暂停到 12\/01 14:30/);assert.match(rotation,/没配 DTK 管理凭据/);assert.doesNotMatch(rotation,/name="cookie"/);
+  data.lvpaopaoScreen=async()=>null;
+  assert.equal((await app.get('own','/console/data/lvpaopao/screen')).status,404);
+  const script=await app.get('own','/console/assets/lvpaopao.js');assert.equal(script.status,200);assert.match(await script.text(),/data-refresh/);
+ }finally{await app.close();}
+});
+
+test('a collector status timeout still leaves the data board settings available',async()=>{
+ const {SourceError}=await import('./sources.mjs');
+ const data={settings:async()=>({intervalHours:6}),collectors:async()=>[],
+  douyinAccounts:async()=>({identities:[],maxIdentities:5,manageable:true}),
+  lvpaopao:async()=>{throw new SourceError('timeout');}};
+ const app=await serve({data});
+ try{
+  const page=await app.get('own','/console/data?view=settings');
+  assert.equal(page.status,200);
+  const body=await page.text();
+  assert.match(body,/采集间隔/);
+  assert.match(body,/抖音账号/);
+  assert.match(body,/数据站没给出采集端状态/);
+ }finally{await app.close();}
+});
+
+test('a data station that does not answer turns the 数据榜 pages into one notice, and leaves every other page as it is',async()=>{
+ const {SourceError}=await import('./sources.mjs');
+ const down=async()=>{throw new SourceError('unreachable');};
+ const data={boards:down,days:down,day:down,work:down,themes:down,hits:down,settings:down,collectors:down,saveSettings:down,collect:down,douyinAccounts:down,lvpaopao:down,lvpaopaoScreen:down};
+ const app=await serve({data});
+ try{
+  for(const path of ['/console/data','/console/data?view=reserve','/console/data?view=topics']){
+   const answer=await app.get('c',path);
+   assert.equal(answer.status,503,path);
+   const page=await answer.text();
+   assert.match(page,/数据站后台在重启，稍后刷新/,path);assert.match(page,/href="\/console\/data"[^>]*aria-current="page"/,'the sidebar is there and marks 数据榜');
+  }
+  assert.equal((await app.get('own','/console/data?view=settings')).status,503);
+  assert.equal((await app.get('c','/console/data?view=settings')).status,403,'administrators only, station or not');
+  assert.equal((await app.post('own','/console/data/settings',{hours:'2'})).status,503);
+  assert.equal((await app.post('c','/console/data/collect',{platform:'hongguo'})).status,403);
+  assert.equal((await app.get('own','/console/data/lvpaopao/screen')).status,503);
+  assert.equal((await app.get('c','/console/usage/person')).status,200,'the rest of the console is unaffected');
+  assert.equal((await app.get('c','/console/scripts')).status,200);
+ }finally{await app.close();}
+});
+
+test('题材 sums the station\'s topics and shows them as the mockup does: the eight hottest, the heat-change plot, the sorted table and the opened topic\'s works',async()=>{
+ const asked=[],series=(base,step)=>['2026-11-22','2026-11-23','2026-11-24','2026-11-25','2026-11-26','2026-11-27','2026-11-28','2026-11-29'].map((date,i)=>({date,count:2,heat:base+step*i}));
+ const topic=(id,label,heat,change,since,works)=>({id,label,group:'plot',count:works.length,heat,change,since,series:series(heat-70,10),works});
+ const themes=[topic('revenge','复仇',900,0.2,'2026-11-22',[{id:'hongguo:1',title:'<盛夏芬德拉>',rank:1},{id:'hongguo:2',title:'好一个乖乖女',rank:3}]),
+  topic('rebirth','重生',800,-0.1,'2026-11-22',[{id:'hongguo:3',title:'重生八零',rank:2}]),
+  topic('urban','现代都市',700,null,null,[{id:'hongguo:4',title:'都市',rank:4}])];
+ const data={themes:async(viewer,query)=>{asked.push([viewer.session,query.platform,query.windowDays]);return {platform:query.platform,board:'热播榜',origin:'live',windowDays:query.windowDays,days:series(0,1).map(day=>day.date),
+  metric:{key:'heat',label:'热度'},themes,works:40,untagged:6,updatedAt:'2026-11-29T10:00:00Z',generatedAt:'2026-11-29T10:05:00Z'};}};
+ const app=await serve({data});
+ try{
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'<盛夏芬德拉>',workId:'hongguo:1',status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  const page=await (await app.get('c','/console/data?view=topics')).text();
+  assert.deepEqual(asked,[['c','hongguo',8]],'7 天 asks the station for eight calendar days');
+  assert.match(page,/<a href="\/console\/data\?view=topics" aria-current="page">题材<\/a>/,'题材 is one of the views');
+  assert.match(page,/<span class="l1"><b>复仇<\/b><span class="n">2 部<\/span>/,'the hottest topic first');
+  assert.match(page,/▲ 20%/);assert.match(page,/▼ 10%/);
+  assert.match(page,/aria-label="每个题材的热度和涨跌"/);
+  assert.match(page,/aria-expanded="false">复仇<\/a>/);
+  assert.match(page,/1 部<\/span><\/div>/,'one of the topic\'s works has a finished script');
+  assert.match(page,/6 部没有题材/,'works without a topic are said apart');
+  assert.match(page,/热度是每部剧的.*?热度加总/);
+  const opened=await (await app.get('c','/console/data?view=topics&open=revenge')).text();
+  assert.match(opened,/aria-expanded="true">复仇<\/a>/);assert.match(opened,/aria-label="热度走势"/);
+  assert.match(opened,/<i>1<\/i><b>&lt;盛夏芬德拉&gt;<\/b><a class="t" href="\/console\/scripts\/\d+">/,'the opened topic lists its works with our script');
+  const byChange=await (await app.get('c','/console/data?view=topics&sort=change')).text();
+  assert.ok(byChange.indexOf('<b>复仇</b>')<byChange.indexOf('<b>重生</b>')&&byChange.indexOf('<b>重生</b>')<byChange.indexOf('<b>现代都市</b>'));
+  const month=await (await app.get('c','/console/data?view=topics&win=30')).text();
+  assert.match(month,/数据榜 · 题材|30 天走势/);
+  assert.ok(asked.some(([,platform,days])=>platform==='hongguo'&&days===31),'30 天 asks for thirty-one days');
+ }finally{await app.close();}
+});
+
+test('账号 arranges everyone 部门 → 组 → 人 with role, 职位 and 上级 for the owner and administrators, and only them',async()=>{
+ const app=await serve();
+ try{
+  const page=await (await app.get('own','/console/admin')).text();
+  assert.match(page,/href="\/console\/admin"[^>]*aria-current="page"[^]*?账号<\/a>/,'the sidebar marks it');
+  for(const [name,role] of [['主人','主人'],['管理员甲','管理员'],['组长乙','组长'],['&lt;丙&gt;','组员'],['丁','组员']])
+   assert.match(page,new RegExp(`<b class="nm">${name}</b>[^]*?<span class="pill[^"]*">${role}<\\/span>`),`${name} is a ${role}`);
+  assert.equal((page.match(/class="row acc"/g)??[]).length,5);
+  // 制作部 holds everyone, so it tells nobody apart: 部门 starts below it, and the long path is not repeated per person.
+  const order=[...page.matchAll(/<summary class="dh"><i class="car" aria-hidden="true"><\/i>(?:<input[^>]*>)?<b>([^<]+)<\/b>/g)].map(match=>match[1]);
+  assert.deepEqual(order,['一组','二组','未分部门'],'bigger departments first, the unplaced last');
+  assert.doesNotMatch(page,/制作部 \/ 一组/);
+  assert.match(page,/<summary class="gh"><i class="car" aria-hidden="true"><\/i>(?:<input[^>]*>)?<b>[^<]+<\/b>[^]*?组长乙[^]*?&lt;丙&gt;/,'the lead\'s group lists its members');
+  assert.doesNotMatch(page,/<summary class="gh"><i class="car" aria-hidden="true"><\/i>(?:<input[^>]*>)?<b>未分组<\/b>/,'a department with nobody in a group names no group');
+  // Departments start open and groups shut; a narrowed list opens every group it shows.
+  assert.match(page,/<details class="card dep" data-key="d:[^"]*" open>/);
+  assert.match(page,/<details class="gb" data-key="[^"]*"><summary/);
+  assert.doesNotMatch(page,/<details class="gb"[^>]* open>/);
+  assert.match(await (await app.get('own','/console/admin?q=%E4%B8%99')).text(),/<details class="gb" data-key="[^"]*" open>/);
+  assert.match(page,/<script src="\/console\/assets\/accounts\.js" defer><\/script>/);
+  // Under a name: the short 部门 · 组, the sign-in name only on hover.
+  assert.match(page,/<span class="two" title="c"><b class="nm">&lt;丙&gt;<\/b><span>一组 · [^<]+<\/span><\/span>/);
+  const admin=await app.get('adm','/console/admin');assert.equal(admin.status,200,'an administrator sees it too');
+  assert.equal((await app.get('lead','/console/admin')).status,403);
+  assert.equal((await app.get('c','/console/admin')).status,403);
+  const rows=async query=>((await (await app.get('own','/console/admin?'+query)).text()).match(/class="row acc"/g)??[]).length;
+  assert.equal(await rows('q=%E4%B8%99'),1);
+  assert.equal(await rows('dept=d1'),2,'one department only');
+  assert.equal(await rows('role=lead'),1);
+  assert.equal(await rows('role=member&dept=d2'),1,'filters work together');
+  assert.equal(await rows('group=lead%3Au2'),2);
+  const unset=await (await app.get('own','/console/admin?state=unset')).text();
+  assert.match(unset,/没分额度/);
+ }finally{await app.close();}
+});
+
+test('我的剧本: one person claims a script, the library says who is doing it, and the claim can be handed on',async()=>{
+ const app=await serve();
+ try{
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'<盛夏芬德拉>',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  const list=await (await app.get('c','/console/scripts')).text();
+  assert.match(list,/href="\/console\/scripts\?claimed=me"[^>]*>[^]*?我的剧本<\/a>/,'the sidebar has 我的剧本');
+  const mine=await (await app.get('c','/console/scripts?claimed=me')).text();
+  assert.match(mine,/<h1>我的剧本<\/h1>/);assert.match(mine,/没有剧本/);
+  const page=await (await app.get('c','/console/scripts/1')).text();
+  assert.match(page,/data-claim="none"/);assert.doesNotMatch(page,/还没人认领/);assert.match(page,/action="\/console\/scripts\/1\/claim"[^]*?我来做/);
+  const claimed=await app.post('c','/console/scripts/1/claim',{});
+  assert.equal(claimed.status,303);
+  assert.match(await (await app.get('c','/console/scripts/1')).text(),/做这份：<\/b>.*?&lt;丙&gt;（你）/);
+  assert.match(await (await app.get('c','/console/scripts?claimed=me')).text(),/<a href="\/console\/scripts\/1">/,'it is in 我的剧本');
+  const other=await app.post('d','/console/scripts/1/claim',{});
+  assert.equal(other.status,409,'someone else cannot take it');
+  assert.match(await (await app.get('d','/console/scripts/1')).text(),/做这份：<\/b>.*?&lt;丙&gt;/);
+  assert.equal((await app.post('d','/console/scripts/1/release',{})).status,403,'and cannot release it');
+  assert.equal((await app.post('c','/console/scripts/1/release',{})).status,303,'its claimant can');
+  assert.match(await (await app.get('c','/console/scripts/1')).text(),/data-claim="none"/);
+  assert.equal((await app.post('lead','/console/scripts/1/assign',{to:'u4'})).status,403,'a lead cannot hand it outside their group');
+  assert.equal((await app.post('lead','/console/scripts/1/assign',{to:'u3'})).status,303,'a lead gives it to a member');
+  assert.match(await (await app.get('c','/console/scripts/1')).text(),/做这份：<\/b>.*?&lt;丙&gt;（你）/);
+  assert.equal((await app.post('c','/console/scripts/1/assign',{to:'u3'})).status,403,'only a lead or administrator hands it on');
+  assert.equal((await app.post('own','/console/scripts/1/assign',{to:''})).status,303,'the owner clears it');
+  assert.match(await (await app.get('c','/console/scripts/1')).text(),/data-claim="none"/);
+  // A web edit by someone other than the claimant is refused; the claimant edits.
+  assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,303);
+  assert.equal((await app.post('d','/console/scripts/1/episodes/1',{version:'1',content:'别人改的'})).status,403,'someone without edit rights is still refused');
+  assert.equal((await app.post('own','/console/scripts/1/episodes/1',{version:'1',content:'主人补的一集'})).status,303,'the owner writes over a claim');
+  assert.equal((await app.post('lead','/console/scripts/1/episodes/1',{version:'2',content:'组长补的一集'})).status,303,'the claimant\'s lead writes');
+  assert.match(await (await app.get('lead','/console/scripts/1')).text(),/做这份：<\/b>.*?&lt;丙&gt; <span class="note">一组<\/span>/,'the claim names the claimant\'s department');
+  // The claimant's group got a task row for the drama; claiming again adds none.
+  const rows=app.state.prepare('SELECT title,group_lead,script_id FROM tasks WHERE deleted_at IS NULL').all().map(row=>[row.title,row.group_lead,row.script_id]);
+  assert.deepEqual(rows,[['<盛夏芬德拉>','u2',1]]);
+  // Without a claim, only administrators and the owner change it; the rest claim first.
+  assert.equal((await app.post('c','/console/scripts/1/release',{})).status,303);
+  const free=await (await app.get('c','/console/scripts/1')).text();
+  assert.doesNotMatch(free,/改这一集/);assert.match(free,/title="认领以后就能改">我来做/);
+  assert.equal((await app.post('c','/console/scripts/1/episodes/1',{version:'3',content:'没认领就改'})).status,403);
+  // A lead archives a free drama; it leaves the list but a search finds it, and a lead restores it.
+  assert.equal((await app.post('c','/console/scripts/1/archive',{})).status,403,'a member does not archive');
+  assert.equal((await app.post('lead','/console/scripts/1/archive',{})).status,303);
+  assert.doesNotMatch(await (await app.get('c','/console/scripts')).text(),/盛夏芬德拉/,'archived leaves the list');
+  assert.match(await (await app.get('c','/console/scripts?q=%E7%9B%9B%E5%A4%8F')).text(),/已归档/,'a search still finds it');
+  assert.match(await (await app.get('c','/console/scripts?status=archived')).text(),/盛夏芬德拉/);
+  assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,409,'restored before anyone takes it');
+  assert.equal((await app.post('lead','/console/scripts/1/restore',{})).status,303);
+  assert.match(await (await app.get('c','/console/scripts')).text(),/盛夏芬德拉/);
+ }finally{await app.close();}
+});
+
+test('a lead shares out only their group: never the owner or an administrator, and a department amount stays a department amount',async()=>{
+ const app=await serve();
+ try{
+  setDepartmentQuota(app.state,{department:'d1',fen:50_000,actor:'u0',now:1});
+  setGroupQuota(app.state,{lead:'u2',fen:100_000,actor:'u0',now:1});
+  // The owner reaches the group through the organization, as a department assignment can put them there.
+  app.org.update({...answer,members:answer.members.map(member=>member.id==='u0'?{...member,departmentPaths:[[{id:'d0',name:'制作部'},{id:'d1',name:'一组'}]]}:member)},Date.now());
+  setLeadDepartment(app.state,{lead:'u2',department:'d1',assign:true,actor:'u0',now:2});
+  // What the page renders for people on the department's amount is the amount, not a personal share of this group.
+  assert.equal((await app.get('lead','/console/quota')).status,200);
+  assert.equal((await app.post('lead','/console/quota/members',{q_u2:'500',q_u3:'500'})).status,303);
+  assert.equal(app.state.prepare('SELECT count(*) n FROM quotas').get().n,0,'an amount left as it was writes nothing');
+  assert.equal((await app.post('lead','/console/quota/members',{q_u0:'0'})).status,403,'the owner is not the lead\'s to allocate');
+  assert.equal(app.state.prepare('SELECT count(*) n FROM quotas').get().n,0);
+  assert.equal((await app.post('lead','/console/quota/members',{q_u3:'600'})).status,303);
+  assert.deepEqual({...app.state.prepare('SELECT monthly_fen,group_lead FROM quotas WHERE account=?').get('u3')},{monthly_fen:60_000,group_lead:'u2'});
+ }finally{await app.close();}
+});
+
+test('the task table offers the library\'s titles to every lead, the library being open to everyone',async()=>{
+ const app=await serve();
+ try{
+  addVersion(app.state,{scriptKey:'folder:剧',meta:{title:'一组的剧',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  assert.match(await (await app.get('lead','/console/tasks?new=1')).text(),/name="script"/);
+  assert.equal((await app.post('lead','/console/tasks/new',{title:'一组的新剧',group:'u2',script:'1'})).status,303);
+ }finally{await app.close();}
+});
+
+test('a project page shows its script to everyone who opens the project',async()=>{
+ const jobs=[{id:'k1',account:'u4',project:'丁的剧',purpose:'asset',prompt:'海报',fen:40,outputs:[{ref:'go_'+'7'.padStart(24,'0')+'_0',kind:'image'}],ago:5000}];
+ const app=await serve({jobs});
+ try{
+  addVersion(app.state,{scriptKey:'folder:丁',meta:{title:'丁的剧',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  assert.match(await (await app.get('d','/console/projects')).text(),/剧本 v1/);
+  assert.match(await (await app.get('d','/console/project?p='+encodeURIComponent('丁的剧'))).text(),/\/console\/scripts\/\d/);
+ }finally{await app.close();}
+});
+
+test('the data board links 「我们」 to the library for everyone, and never changes the shared answer',async()=>{
+ const shared={platform:'hongguo',board:'热播榜',origin:'live',windowDays:8,days:['2026-11-28'],metric:{key:'heat',label:'热度'},works:2,untagged:0,updatedAt:'2026-11-28T10:00:00Z',generatedAt:'x',
+  themes:[{id:'revenge',label:'复仇',group:'plot',count:1,heat:9,change:null,since:null,series:[{date:'2026-11-28',count:1,heat:9}],works:[{id:'hongguo:1',title:'盛夏',rank:1}]}]};
+ const frozen=JSON.stringify(shared);
+ const work={id:'hongguo:1',sourceId:'1',platform:'hongguo',title:'盛夏',tags:[],topics:[],metrics:[],rank:1,rankChange:null};
+ const data={themes:async()=>shared,
+  boards:async()=>({platform:'hongguo',board:'热播榜',boards:['热播榜'],view:{date:'2026-11-28',start:'2026-11-28',end:'2026-11-28',days:[{date:'2026-11-28',observedAt:'2026-11-28T10:00:00Z'}],previous:null,items:[{position:1,work}]}}),
+  days:async()=>[{date:'2026-11-28',observedAt:'2026-11-28T10:00:00Z'}],day:async()=>null};
+ const app=await serve({data});
+ try{
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',workId:'hongguo:1',status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  const inside=await (await app.get('c','/console/data')).text(),outside=await (await app.get('d','/console/data')).text();
+  assert.match(inside,/<a class="t" href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本<\/span><\/a>/);
+  assert.match(outside,/<a class="t" href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本<\/span><\/a>/,'the library is open to everyone (owner 11-29)');
+  const topicInside=await (await app.get('c','/console/data?view=topics')).text();
+  assert.match(topicInside,/1 部<\/span><\/div>/,'题材: our finished scripts are counted');
+  await app.get('d','/console/data?view=topics');
+  assert.equal(JSON.stringify(shared),frozen,'the cached station answer is never changed by a viewer\'s page');
+ }finally{await app.close();}
+});
+
+test('actions refuse what the pages refuse, with a status, whoever calls them (the forms and Muse share them)',async()=>{
+ const app=await serve();
+ try{
+  addVersion(app.state,{scriptKey:'folder:x',meta:{title:'x剧',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  const ctx=who=>contextOf({state:'signed-in',account:{id:who,name:who},session:who},{config:app.config,state:app.state,org:app.org,records:()=>app.records,now:()=>Date.now()});
+  assert.throws(()=>editScriptEpisode(ctx('u3'),{id:1,order:1,content:'y',version:1}),{status:403},'an unclaimed script is claimed first');
+  assert.equal(claimDrama(ctx('u3'),{id:1}).changed,true);
+  assert.equal(editScriptEpisode(ctx('u3'),{id:1,order:1,content:'y',version:1}).version,2);
+  assert.throws(()=>releaseDrama(ctx('u4'),{id:1}),{status:403},'another group\'s member does not release it');
+  assert.throws(()=>shelveDrama(ctx('u3'),{id:1,archive:true}),{status:403});
+  assert.throws(()=>withdrawFinal(ctx('u3'),{id:1}),{status:403});
+  assert.throws(()=>createTaskRow(ctx('u3'),{fields:{title:'x'}}),{status:403},'members add no rows');
+  assert.throws(()=>changeTag(ctx('u3'),{action:'new',set:'style',name:'n',color:'blue'}),{status:403});
+  createTaskRow(ctx('u2'),{fields:{title:'组长加的',group:'u4'}});
+  assert.equal(app.state.prepare("SELECT group_lead FROM tasks WHERE title='组长加的'").get().group_lead,'u2','a lead\'s row is their own group\'s');
+  assert.throws(()=>editScriptEpisode(ctx('u3'),{id:99,order:1,content:'y',version:1}),{status:404});
+ }finally{await app.close();}
+});
+
+test('a drama handed to someone in another group takes its task row to that group, logged as who handed it on',async()=>{
+ const app=await serve();
+ try{
+  // 二组 needs a lead with members: 管理员甲 (u1) leads it, so 丁 (u4) is in 二组 and 丙 (u3) stays in 组长乙's 一组.
+  assert.equal((await app.post('own','/console/leads',{lead:'u1',department:'d2',action:'add'})).status,303);
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,303);
+  const row=()=>app.state.prepare('SELECT id,group_lead FROM tasks WHERE deleted_at IS NULL AND script_id=1').all().map(item=>({...item}));
+  assert.deepEqual(row().map(item=>item.group_lead),['u2'],'丙 took it: a row in 一组');
+  assert.equal((await app.post('own','/console/scripts/1/assign',{to:'u4'})).status,303,'the owner hands it to 丁 in 二组');
+  assert.deepEqual(row().map(item=>item.group_lead),['u1'],'the same row moved to 二组; no second row');
+  const moved=app.state.prepare("SELECT actor,field,before_json,after_json FROM task_log WHERE task_id=? AND kind='set' AND field='group'").all(row()[0].id).map(item=>({...item}));
+  assert.deepEqual(moved,[{actor:'u0',field:'group',before_json:'"u2"',after_json:'"u1"'}],'the move is in the log, with who made it');
+  assert.doesNotMatch(await (await app.get('lead','/console/tasks?view=table')).text(),/盛夏/,'一组 no longer lists it');
+  assert.match(await (await app.get('d','/console/tasks?view=table')).text(),/盛夏/,'二组 does');
+  const recorded=changes(app.state,{kinds:['script'],limit:200}).length;
+  assert.equal((await app.post('own','/console/scripts/1/assign',{to:'u4'})).status,303,'handing it to the person who already has it changes nothing');
+  assert.equal(changes(app.state,{kinds:['script'],limit:200}).length,recorded,'and records nothing');
+ }finally{await app.close();}
+});
+
+// A database whose first read of the live task rows shows `task` one version behind: a change that landed between the
+// read and the move.
+function staleTaskRows(db,task){
+ let stale=true;
+ return new Proxy(db,{get(target,key){
+  if(key==='prepare')return sql=>{
+   const stmt=target.prepare(sql);
+   if(!stale||sql!=='SELECT * FROM tasks WHERE deleted_at IS NULL ORDER BY id')return stmt;
+   return {all:(...args)=>{stale=false;return stmt.all(...args).map(row=>row.id===task?{...row,version:row.version-1}:row);},get:(...args)=>stmt.get(...args),run:(...args)=>stmt.run(...args)};
+  };
+  const value=Reflect.get(target,key,target);
+  return typeof value==='function'?value.bind(target):value;
+ }});
+}
+const ownerCtx=app=>contextOf({state:'signed-in',account:{id:'u0',name:'own'},gatewayAdmin:true,session:'own'},{config:app.config,state:app.state,org:app.org,now:()=>Date.now()});
+
+test('the claimant\'s own lead may change a script, and the script maker\'s lead may not',async()=>{
+ const app=await serve();
+ try{
+  // 戊 joins 二组 and 丁 leads it; 丙 of 一组 wrote the script, 戊 took it.
+  app.org.update({...answer,members:[...answer.members,{id:'u5',name:'戊',username:'e',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]},Date.now());
+  assert.equal((await app.post('own','/console/leads',{lead:'u4',department:'d2',action:'add'})).status,303);
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedBy:'u3',account:'u3',submittedAt:1,source:'folder'});
+  const viewer=id=>contextOf({state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:id},{config:app.config,state:app.state,org:app.org,now:()=>Date.now()});
+  await claimDrama(viewer('u5'),{id:1});
+  const found=()=>getScript(app.state,1);
+  assert.equal(canEditScript(viewer('u5'),found()),true,'the claimant may');
+  assert.equal(canEditScript(viewer('u4'),found()),true,'the claimant\'s own lead may');
+  assert.equal(canEditScript(viewer('u2'),found()),false,'the maker\'s lead (一组) may not');
+  assert.equal(canEditScript(viewer('u3'),found()),false,'the maker themself has no say');
+  assert.equal((await app.post('lead','/console/scripts/1/episodes/1',{version:'1',content:'一组组长改'})).status,403,'the maker\'s lead is refused on the web');
+  assert.equal((await app.post('d','/console/scripts/1/episodes/1',{version:'1',content:'二组组长改'})).status,303,'the claimant\'s lead saves');
+  assert.equal(getScript(app.state,1).script.current_version,2);
+ }finally{await app.close();}
+});
+
+test('a task row another change touched still follows its drama to the new group',async()=>{
+ const app=await serve();
+ try{
+  assert.equal((await app.post('own','/console/leads',{lead:'u1',department:'d2',action:'add'})).status,303);
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,303);
+  const id=app.state.prepare('SELECT id FROM tasks WHERE script_id=1 AND deleted_at IS NULL').get().id;
+  // 丙's row was read at one version; by the time the move runs, the row has moved on (another group, another edit).
+  await assignDrama({...ownerCtx(app),state:staleTaskRows(app.state,id)},{id:1,to:'u4'});
+  assert.deepEqual(app.state.prepare('SELECT group_lead FROM tasks WHERE id=?').all(id).map(row=>({...row})),[{group_lead:'u1'}],'the move ran again on the row as it was, and the row is in 二组');
+  assert.equal(app.state.prepare("SELECT actor FROM task_log WHERE task_id=? AND kind='set' AND field='group'").get(id).actor,'u0','logged as who handed it on');
+ }finally{await app.close();}
+});
+
+test('a row that cannot follow its drama takes the claim back, and trying again moves it',async()=>{
+ const app=await serve();
+ try{
+  assert.equal((await app.post('own','/console/leads',{lead:'u1',department:'d2',action:'add'})).status,303);
+  addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'盛夏',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,303);
+  const id=app.state.prepare('SELECT id FROM tasks WHERE script_id=1 AND deleted_at IS NULL').get().id;
+  const group=()=>app.state.prepare('SELECT group_lead FROM tasks WHERE id=?').all(id).map(row=>row.group_lead);
+  app.state.exec("CREATE TRIGGER block_move BEFORE UPDATE OF group_lead ON tasks BEGIN SELECT RAISE(ABORT,'blocked'); END");
+  assert.throws(()=>assignDrama(ownerCtx(app),{id:1,to:'u4'}),/blocked/,'the failure reaches the caller, it is not a warning');
+  assert.equal(claimOfScript(app.state,1)?.account,'u3','the claim was taken back with the move');
+  assert.deepEqual(group(),['u2'],'and the row stayed where it was');
+  app.state.exec('DROP TRIGGER block_move');
+  await assignDrama(ownerCtx(app),{id:1,to:'u4'});
+  assert.equal(claimOfScript(app.state,1)?.account,'u4');
+  assert.deepEqual(group(),['u1'],'the whole change ran again');
+ }finally{await app.close();}
+});
+
+test('the project list and the page agree on a project\'s first maker when two records start at once',async()=>{
+ const app=await serve({jobs:[
+  {id:'j1',account:'u3',project:'同刻项目',purpose:'asset',prompt:'a',outputs:[{ref:'r1',kind:'image'}],ago:5000},
+  {id:'j2',account:'u4',project:'同刻项目',purpose:'asset',prompt:'b',outputs:[{ref:'r2',kind:'image'}],ago:5000}]});
+ try{
+  const seen=[],scope={all:false,sees:new Set(['u3'])},opens=where=>({name,creator})=>{seen.push([where,name,creator]);return true;};
+  const listed=listProjects(app.records,{scope,state:app.state,opens:opens('list')});
+  const detail=projectDetail(app.records,'同刻项目',{scope,state:app.state,opens:opens('page')});
+  assert.ok(listed.projects.some(item=>item.name==='同刻项目'));
+  assert.ok(detail,'what the list shows, the page opens');
+  const creatorOf=where=>seen.filter(item=>item[0]===where&&item[1]==='同刻项目').at(-1)?.[2];
+  assert.equal(creatorOf('list'),'u3','the lower id of two records that started at once');
+  assert.equal(creatorOf('page'),'u3','the same maker on both');
+ }finally{await app.close();}
+});
+
+test('the asset library shows 人物参考 read-only, one collection at a time, and a store that is down leaves the rest working',async()=>{
+ const item=(id,collection)=>({id,collection,imageKey:'assets/reference/characters/stylized/'+collection+'/'+collection+'/'+id+'/'+id+'.png',style:'写实<风>',category:null,era:['古代'],gender:'女',appearance:['长发'],tags:['侠客']});
+ const asked=[];
+ const characters={page:async(collection,options)=>{asked.push([collection,options.from]);return {items:[item('a1',collection)],total:50,from:options.from,next:options.from+24,truncated:false};}};
+ const app=await serve({characters});
+ try{
+  const projects=await (await app.get('c','/console/assets')).text();
+  assert.match(projects,/href="\/console\/assets\?tab=refs"/);assert.deepEqual(asked,[],'the projects tab does not read the store');
+  const response=await app.get('c','/console/assets?tab=refs&c=urban&from=24');
+  const html=await response.text();
+  assert.deepEqual(asked,[['urban',24]]);
+  assert.match(html,/<details class="ad">/);assert.match(html,/https:\/\/muse\.tos-cn-beijing\.volces\.com\/assets\/reference\/characters\/stylized\/urban\/urban\/a1\/a1\.png/);
+  assert.match(html,/写实&lt;风&gt;/);assert.match(html,/上一页/);assert.match(html,/下一页/);assert.doesNotMatch(html,/<form/);
+  assert.match(response.headers.get('content-security-policy'),/img-src 'self' https:/);
+  await app.get('c','/console/assets?tab=refs&c=nope&from=x');assert.deepEqual(asked.at(-1),['ancient',0],'unknown input falls back');
+ }finally{await app.close();}
+ const down=await serve({characters:{page:async()=>{throw new SourceError('unreachable');}}});
+ try{
+  const html=await (await down.get('c','/console/assets?tab=refs')).text();
+  assert.match(html,/人物库暂时读不到/);assert.match(html,/资产库/);
+  assert.equal((await down.get('c','/console/assets')).status,200);
+ }finally{await down.close();}
+});
+
+test('tags on the web: whoever may change the script sets all three kinds in one form, and the record undoes; others only read',async()=>{
+ const app=await serve();
+ try{
+  addVersion(app.state,{scriptKey:'folder:签',meta:{title:'标签剧',platform:'lvpaopao',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
+  backfillOrigins(app.state,1);guessAll(app.state,1);
+  assert.match(await (await app.get('d','/console/scripts/1')).text(),/下沉熟龄<\/span><span class="sys">系统/,'受众 guessed from the platform');
+  assert.equal((await app.post('c','/console/scripts/1/tags',{values_genre:'甜宠',values_audience:'',values_custom:''})).status,403,'nobody holds it yet');
+  assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,303);
+  assert.equal((await app.post('c','/console/scripts/1/tags',{values_genre:'甜宠、萌宝',values_audience:'下沉熟龄',values_custom:'加急'})).status,303);
+  assert.equal((await app.post('d','/console/scripts/1/tags',{values_custom:'别人的'})).status,403);
+  const bad=await app.post('c','/console/scripts/1/tags',{values_genre:'太长'.repeat(11),values_custom:'加急'});
+  assert.equal(bad.status,400);assert.match(await bad.text(),/最多 20 个字/);
+  const page=await (await app.get('c','/console/scripts/1')).text();
+  assert.match(page,/甜宠[^]*?萌宝/);assert.doesNotMatch(page,/太长太长/,'a refused form changes no kind');
+  const entry=Number(/name="entry" value="(\d+)"><button class="btn ghost sm" type="submit">撤回/.exec(page)[1]);
+  assert.equal((await app.post('c','/console/scripts/1/tags/undo',{entry:String(entry)})).status,303);
+  assert.equal((await app.post('c','/console/scripts/1/tags/undo',{entry:String(entry)})).status,409,'an undone change is not undone twice');
+  assert.match(await (await app.get('c','/console/scripts?tag=甜宠')).text(),/<option value="甜宠" selected>/);
+ }finally{await app.close();}
+});
+
+test('来源 · 做法 on the web and in the answers: a hand-in states them, people correct them in one form, and 溯源 shows the family',async()=>{
+ const app=await serve();
+ try{
+  const api=(path,init={})=>app.get(null,'/console/api/'+path,{...init,headers:{'x-muse-account-token':'c',...init.headers}});
+  const hand=body=>api('scripts',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({episodes:[{order:1,content:'正文'}],...body})});
+  const refused=await hand({title:'无来源'});
+  assert.equal(refused.status,400);assert.match(await refused.text(),/source_required/);
+  const first=(await (await hand({title:'盛夏',source:'hongguo_video',work:{platform:'hongguo',workId:'hongguo:7',title:'盛夏芬德拉'}})).json()).script;
+  const made=(await (await hand({title:'夏夜回响',method:'swap',parent:{scriptId:first.id,version:1},tags:{audience:['熟龄女性·家庭婚姻']}})).json()).script;
+  const read=await (await api('script?id='+made.id)).json();
+  assert.deepEqual([read.madeFrom.method.value,read.madeFrom.method.by,read.madeFrom.origin.source,read.madeFrom.parent.id],['换梗','u3','hongguo_video',first.id]);
+  assert.deepEqual((await (await api('scripts?source=hongguo_video')).json()).rows.map(row=>row.id).sort(),[first.id,made.id].sort());
+  assert.deepEqual((await (await api('scripts?segment=甲')).json()).rows.map(row=>row.id),[made.id],'an older 受众分组 filter reads as the 受众');
+  const page=await (await app.get('c','/console/scripts/'+made.id)).text();
+  assert.match(page,/<h3>溯源<a href="\/console\/scripts\/\d+\/lineage">/);
+  assert.match(page,/<span class="tg aw">熟龄女性·家庭婚姻<\/span>/);
+  // The 来源 · 做法 form: only what changed is set; 上一版 may be typed 「#12 v1」.
+  assert.equal((await app.post('c',`/console/scripts/${made.id}/tags`,{lineage_source:'',lineage_work:'',lineage_method:'改编',lineage_parent:`#${first.id} v1`})).status,303);
+  const after=await (await api('script?id='+made.id)).json();
+  assert.deepEqual([after.madeFrom.method.value,after.madeFrom.parent.id],['改编',first.id]);
+  assert.deepEqual(after.tagLog.filter(entry=>entry.action==='set').map(entry=>entry.kind),['method']);
+  const bad=await app.post('c',`/console/scripts/${made.id}/tags`,{lineage_parent:`${made.id}@1`});
+  assert.equal(bad.status,400);assert.match(await bad.text(),/上一版要写成/);
+  assert.equal((await app.post('d',`/console/scripts/${made.id}/tags`,{lineage_method:'精修'})).status,403);
+  const graph=await app.get('d',`/console/scripts/${made.id}/lineage`);
+  assert.equal(graph.status,200);
+  const html=await graph.text();
+  assert.match(html,/<h1>溯源 · 盛夏<\/h1>/);assert.match(html,/<a class="gn here" href="\/console\/scripts\/\d+"/);
+  assert.equal((await app.get('d','/console/scripts/999/lineage')).status,404);
+ }finally{await app.close();}
+});
+
+test('the download page is public, runs only its own scripts and stays out of search',async()=>{
+ const outer=mkdtempSync(join(tmpdir(),'muse-download-page-')),root=join(outer,'build');
+ mkdirSync(root);
+ writeFileSync(join(root,'index.html'),'<!doctype html><html><body><div id="root"></div></body></html>');
+ mkdirSync(join(root,'assets'));
+ writeFileSync(join(root,'assets','app-1234.js'),'console.log(1)');
+ const entry={schemaVersion:1,target:'win-x64',version:'1.3.3',releasedAt:'2026-11-25T10:03:26.746Z',name:'muse-med-1.3.3-win-x64.exe',
+  size:695243081,sha256:'a'.repeat(64),url:'https://muse.tos-cn-beijing.volces.com/releases/1.3.3/win-x64/muse-med-1.3.3-win-x64.exe'};
+ const download={read:async()=>({releases:{'win-x64':entry},stale:false,readAt:'2026-11-29T00:00:00.000Z'})};
+ const app=await serve({downloadRoot:root,download});
+ try{
+  const page=await app.get(null,'/console/download');
+  assert.equal(page.status,200,'the page opens without signing in');
+  assert.match(page.headers.get('content-security-policy'),/script-src 'self'/);
+  // Media may come from the public object store and nowhere else; scripts, styles, images and requests stay on this origin.
+  const policy=page.headers.get('content-security-policy');
+  assert.match(policy,/media-src https:\/\/muse\.tos-cn-beijing\.volces\.com;/);
+  assert.doesNotMatch(policy.replace('media-src https://muse.tos-cn-beijing.volces.com;',''),/unsafe-eval|https:/);
+  assert.match(page.headers.get('x-robots-tag'),/noindex/);
+  assert.match(await page.text(),/id="root"/);
+  const data=await app.get(null,'/console/download/data.json');
+  assert.equal(data.status,200);
+  assert.match(data.headers.get('x-robots-tag'),/noindex/);
+  assert.equal((await data.json()).releases['win-x64'].version,'1.3.3');
+  const asset=await app.get(null,'/console/download/assets/app-1234.js');
+  assert.equal(asset.status,200);
+  assert.match(asset.headers.get('content-type'),/javascript/);
+  assert.equal((await app.get(null,'/console/download/assets/missing.js')).status,404);
+  writeFileSync(join(root,'..','secret.txt'),'outside');
+  for(const escape of ['/console/download/../secret.txt','/console/download/%2e%2e/secret.txt','/console/download/assets/..%2f..%2fsecret.js','/console/download/.env.json','/console/download/assets/app-1234.exe'])
+   assert.notEqual((await app.get(null,escape)).status,200,escape+' stays inside the built page');
+  assert.equal(asset.headers.get('cache-control'),'public, max-age=31536000, immutable');
+  assert.equal(page.headers.get('cache-control'),'no-store');
+  assert.equal((await app.get(null,'/console/download/data.json',{method:'POST'})).status,405);
+ }finally{await app.close();rmSync(outer,{recursive:true,force:true});}
+});
+
+test('every role finds 下载 Muse in the sidebar, opening the page in a new tab',async()=>{
+ const app=await serve();
+ try{
+  for(const who of Object.keys(accounts)){
+   const html=await (await app.get(who,'/console/records')).text();
+   const links=[...html.matchAll(/<a href="\/console\/download"([^>]*)>/g)];
+   assert.equal(links.length,1,who);
+   assert.match(links[0][1],/target="_blank" rel="noopener"/,who);
+   assert.match(html,/<a href="\/console\/download"[^>]*>.*?下载 Muse<\/a>/,who);
+  }
+  // Only that entry leaves the window: the console's own pages open where they are.
+  assert.equal([...(await (await app.get('own','/console/records')).text()).matchAll(/target="_blank"/g)].length,1);
+ }finally{await app.close();}
+});
+
+test('without a built page the download address says so instead of failing, and other pages still need sign-in',async()=>{
+ const app=await serve();
+ try{
+  const page=await app.get(null,'/console/download');
+  assert.equal(page.status,503);
+  assert.match(await page.text(),/下载页还没装到这个版本里/);
+  assert.equal((await app.get(null,'/console/usage')).status,401,'only the download page is public');
+ }finally{await app.close();}
+});
+
+test('a script page reads as three columns: the whole text in one go, the episode list beside it, and the reader script from the console',async()=>{
+ const app=await serve();
+ try{
+  addVersion(app.state,{scriptKey:'folder:长剧',meta:{title:'长剧',status:'checking',kind:'transcribe'},episodes:Array.from({length:25},(_,index)=>({order:index+1,title:`第${index+1}集`,content:'正文'+(index+1)})),submittedAt:1,source:'folder'});
+  const response=await app.get('c','/console/scripts/1');
+  const page=await response.text();
+  assert.equal((page.match(/<section class="ep"/g)??[]).length,25,'more than one old page of 20 episodes, without 更多');
+  assert.equal((page.match(/<a href="#e\d+" data-ep="\d+">/g)??[]).length,25);
+  assert.doesNotMatch(page,/>更多</);
+  assert.match(page,/<div class="reader"><details class="fold rinfo" open>[^]*?<details class="fold rnav" open>[^]*?<div class="rtext">/,'info, episodes, text, left to right');
+  assert.match(response.headers.get('content-security-policy'),/script-src 'self';/);
+  const script=await app.get('c','/console/assets/reader.js');
+  assert.equal(script.status,200);assert.match(script.headers.get('content-type'),/text\/javascript/);
+  assert.match(await script.text(),/prefers-reduced-motion/);
+ }finally{await app.close();}
+});
+
+test('every page carries the top line when the viewer\'s connector expired, and only then',async()=>{
+ const connectors={list:async session=>session==='c'?[{id:'nexus',state:'expired'}]:[{id:'nexus',state:'ready'}],calls:async()=>({rows:[]})};
+ const app=await serve({connectors});
+ try{
+  assert.match(await (await app.get('c','/console/usage/person')).text(),/<main class="main"><div class="alert" role="alert">[^]*?消耗连接器过期了/);
+  assert.doesNotMatch(await (await app.get('d','/console/usage/person')).text(),/class="alert"/);
+ }finally{await app.close();}
+});
+
+test('the sidebar has three blocks, the work, people and money, and settings, and no two items share an icon',async()=>{
+ const connectors={list:async()=>[],calls:async()=>({rows:[]})};
+ const app=await serve({connectors,computers:{list:async()=>[]}});
+ try{
+  const html=await (await app.get('own','/console/usage')).text();
+  const nav=/<div class="nav">([^]*?)<\/div>/.exec(html)[1];
+  const blocks=nav.split('<hr>').map(block=>[...block.matchAll(/<svg[^>]*>([^]*?)<\/svg>([^<]+)</g)].map(match=>match[2]));
+  assert.deepEqual(blocks,[['剧本库','我的剧本','任务表','项目','资产库','意见箱','放行记录'],['额度','账号','用量','生成记录'],['连接器','我的电脑','服务器状态','下载 Muse']]);
+  const icons=[...nav.matchAll(/<svg[^>]*>([^]*?)<\/svg>/g)].map(match=>match[1]);
+  assert.equal(new Set(icons).size,icons.length,'every item has its own icon');
+  const member=await (await app.get('c','/console/usage/person')).text();
+  assert.doesNotMatch(member,/>额度</,'a member has no quota page');assert.match(member,/我的用量/);
+ }finally{await app.close();}
+});
+
+test('账号 uses the shared 部门 → 组 → 人 filter, so one person can be picked out too',async()=>{
+ const app=await serve();
+ try{
+  const page=await (await app.get('own','/console/admin?person=u3')).text();
+  assert.equal((page.match(/class="row acc"/g)??[]).length,1);assert.match(page,/&lt;丙&gt;/);
+  assert.match(page,/<form class="fl" method="get" action="\/console\/admin">[^]*?<select name="dept"[^]*?<input type="search" name="q"/,'the shared bar, with the page\'s own search inside it');
+  assert.equal((await (await app.get('own','/console/admin?dept=d1&person=u4')).text()).match(/class="row acc"/g)?.length??0,2,'a person outside the chosen 部门 is dropped as stale');
+ }finally{await app.close();}
+});

@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write README.md
+/muse-med:
+  en: 85b193a171efb008
+  zh: 12406ee02bd28ebd
+/muse-med/developer-preview:
+  en: 81120da3bd868ca5
+  zh: d39c2829a0721924
+/muse-med/short-drama-workflow:
+  en: 2587ca4fd2a16efb
+  zh: 012cdc43798154cb
+/muse-med/run:
+  en: 4e0248e4c6474fc6
+  zh: eb2fb8d78c7d6bc0
+/muse-med/run/upstream-dsh-cli-from-npm:
+  en: c8ea3ca15f2c8468
+  zh: b9b7ac75a87411ef
+/muse-med/run/run-from-source:
+  en: 819e3f7c144d0d64
+  zh: de815f040975dba7
+/muse-med/run/muse-med-entry-points:
+  en: a61708b100b94ecd
+  zh: 8771428449d4cc93
+/muse-med/community-and-support:
+  en: 4955e67755a433c7
+  zh: 50f63c6b5aeae97e
+/muse-med/contributing:
+  en: cabc2d3e9f8898bd
+  zh: 83b6d238bae29ce3
+/muse-med/development:
+  en: 803ca2b11b497bed
+  zh: 8b4071eb0e7783ef
+/muse-med/upstream-citation:
+  en: 0352892c73883ed3
+  zh: 314ae99d7d91df60
+/muse-med/license:
+  en: 926995344fc1c72b
+  zh: c92fab5abf85932f

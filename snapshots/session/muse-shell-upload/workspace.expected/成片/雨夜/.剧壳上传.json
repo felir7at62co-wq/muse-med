@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "dramaId": "3001",
+  "create": null,
+  "files": {
+    "第1集.mp4": {
+      "dramaId": "3001",
+      "md5": "55af154b56dfdb7cba0568695f4dddfd",
+      "size": 7,
+      "fileId": 1
+    },
+    "第2集.mp4": {
+      "dramaId": "3001",
+      "md5": "a70cf16a5f4be496048ef26f09a9379a",
+      "size": 7,
+      "fileId": 2
+    },
+    "雨夜剧本.docx": {
+      "dramaId": "3001",
+      "md5": "3205c0ded576131ea255ad2bd38b0fb2",
+      "size": 6,
+      "fileId": 3
+    },
+    "海报/主角-林夏.png": {
+      "dramaId": "3001",
+      "md5": "13edbe8b95261c3a88680818cace44a4",
+      "size": 4,
+      "fileId": 4
+    }
+  }
+}

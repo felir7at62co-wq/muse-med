@@ -1,0 +1,58 @@
+/** Exact Host releases qualified by the private community-plugin build. */
+export const reviewedHostVersion = '0.2.2-rc.2'
+
+/** Vendor peers must admit the reviewed prereleases explicitly. */
+export const reviewedVendorVersions = Object.freeze({
+  '@deepseek-ai/cordis': '4.1.0',
+  '@deepseek-ai/cosmokit': '1.9.0',
+  '@deepseek-ai/cordis-plugin-group': '1.1.0',
+  '@deepseek-ai/cordis-plugin-hmr': '1.1.0',
+  '@deepseek-ai/cordis-plugin-include': '1.1.0',
+  '@deepseek-ai/cordis-plugin-loader': '1.1.0',
+  '@deepseek-ai/cordis-plugin-logger-console': '1.1.0',
+  '@deepseek-ai/schemastery': '3.19.0',
+  '@deepseek-ai/cordis-plugin-timer': '1.2.0',
+})
+
+/** Artifact metadata for the Host qualification and retired dependencies. */
+export const hostRuntimeCompatibility = Object.freeze({
+  hostVersion: reviewedHostVersion,
+  vendorVersions: reviewedVendorVersions,
+  retiredPackage: '@deepseek-ai/dsh-invariants',
+})
+
+/**
+ * Resolve the exact reviewed version for a first-party Host or vendor package.
+ * @param {string} name Package name in a retained manifest.
+ * @returns {string | undefined} Reviewed release, or absence for unrelated or retired packages.
+ */
+export function reviewedHostPackageVersion(name) {
+  if (name === '@deepseek-ai/dsh-invariants') return undefined
+  if (name === '@deepseek-ai/dsh' || name.startsWith('@deepseek-ai/dsh-')) return reviewedHostVersion
+  return reviewedVendorVersions[name]
+}
+
+/**
+ * Qualify a copied manifest without modifying its retained source object.
+ * The retired invariant service is omitted from artifacts;
+ * remaining peers explicitly admit the reviewed releases and runtime dependencies use exact pins.
+ * @param {object} source Manifest read from private staging.
+ * @returns {object} Qualified manifest retaining unrelated dependencies and resource exports.
+ */
+export function qualifyCommunityManifest(source) {
+  const manifest = structuredClone(source)
+  for (const section of ['dependencies', 'peerDependencies', 'devDependencies', 'optionalDependencies']) {
+    if (manifest[section]) delete manifest[section]['@deepseek-ai/dsh-invariants']
+  }
+  for (const [name, range] of Object.entries(manifest.peerDependencies ?? {})) {
+    const version = reviewedHostPackageVersion(name)
+    if (version && !range.split(' || ').includes(version)) manifest.peerDependencies[name] = `${range} || ${version}`
+  }
+  for (const section of ['dependencies', 'optionalDependencies']) {
+    for (const name of Object.keys(manifest[section] ?? {})) {
+      const version = reviewedHostPackageVersion(name)
+      if (version) manifest[section][name] = version
+    }
+  }
+  return manifest
+}

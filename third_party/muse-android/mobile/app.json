@@ -1,0 +1,59 @@
+{
+  "expo": {
+    "name": "Muse",
+    "slug": "muse",
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "name": "Muse",
+      "shortName": "Muse",
+      "themeColor": "#fcfcfc",
+      "favicon": "./assets/muse/icon.png"
+    },
+    "experiments": {
+      "baseUrl": "/web"
+    },
+    "orientation": "default",
+    "icon": "./assets/muse/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "io.github.fei2411.dsbot",
+      "infoPlist": {
+        "CFBundleLocalizations": [
+          "en",
+          "zh-Hans"
+        ],
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#171616",
+        "foregroundImage": "./assets/muse/icon-foreground.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "cn.aigcpipeline.muse",
+      "permissions": [
+        "android.permission.POST_NOTIFICATIONS"
+      ]
+    },
+    "scheme": "muse",
+    "plugins": [
+      "expo-secure-store",
+      "./plugins/android-release-signing.js",
+      "./plugins/android-native.js",
+      "./plugins/muse-splash.js",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "compileSdkVersion": 36,
+            "targetSdkVersion": 36,
+            "extraProguardRules": "-keep class com.google.mlkit.** { *; }\n-keep class com.google.android.gms.internal.mlkit_vision_barcode.** { *; }\n-keep class com.google.android.gms.internal.mlkit_vision_common.** { *; }\n-keep class com.google.android.odml.** { *; }\n-keep class io.github.fei2411.dsbot.system.** { *; }"
+          }
+        }
+      ]
+    ]
+  }
+}

@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write third_party/plugins/README.md
+/community-plugin-source-and-builds:
+  en: 0ed1821566cd541e
+  zh: d14d102b1af6f38a
+/community-plugin-source-and-builds/build:
+  en: c4c892eb5d6d27f6
+  zh: 0611402e1db291c2
+/community-plugin-source-and-builds/compatibility-and-desktop-integration:
+  en: b09e75fe38733964
+  zh: 1acabf5dcf0f7e53
+/community-plugin-source-and-builds/compatibility-and-desktop-integration/subscription-providers:
+  en: 80ebf12a6e68fced
+  zh: b49b95a767393cb1
+/community-plugin-source-and-builds/compatibility-and-desktop-integration/muse-remote-desktop-and-feishu:
+  en: 84c88b14b42a4f95
+  zh: 22dcff8e87a94c6b
+/community-plugin-source-and-builds/compatibility-and-desktop-integration/ordinary-session-cards:
+  en: 065aa735ea5eaa1c
+  zh: 30fc0351d86c6e5e
+/community-plugin-source-and-builds/compatibility-and-desktop-integration/muse-bot:
+  en: cebeaff5b359fc52
+  zh: 2a2a73908f8c4994
+/community-plugin-source-and-builds/compatibility-and-desktop-integration/hongguo-public-metadata:
+  en: 62cd7e2ff33d63ec
+  zh: 7daaac5455bfa978
+/community-plugin-source-and-builds/compatibility-and-desktop-integration/qimao-public-metadata:
+  en: f7a700fe2b4f5501
+  zh: 4acabe2fb456a58f
+/community-plugin-source-and-builds/compatibility-and-desktop-integration/selection-snapshots-and-reports:
+  en: bc6c866c7b0265d2
+  zh: 3e54a633315c0f67
+/community-plugin-source-and-builds/compatibility-and-desktop-integration/muse-local-tools:
+  en: 36f0ffd5e6e61b8f
+  zh: 65d515421f01e8f8
+/community-plugin-source-and-builds/licenses:
+  en: c3b3d30f0293f569
+  zh: 4e82b1878b25ec0a

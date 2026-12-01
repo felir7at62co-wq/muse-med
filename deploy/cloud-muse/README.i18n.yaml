@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write deploy/cloud-muse/README.md
+/cloud-muse-release-from-one-main-commit:
+  en: e328f63edb538b13
+  zh: a4dea86813b2f483
+/cloud-muse-release-from-one-main-commit/set-up-the-release:
+  en: 0b3f452a462e7733
+  zh: 902fa9d68e538605
+/cloud-muse-release-from-one-main-commit/prepare-switch-and-verify:
+  en: 41c99fd4d700b354
+  zh: 4ee70bf9c678d550
+/cloud-muse-release-from-one-main-commit/hongguo-downloads-on-the-cloud:
+  en: 16f43bc7d6ace74f
+  zh: befddf65d9346636
+/cloud-muse-release-from-one-main-commit/standing-settings:
+  en: d979def1cc59010c
+  zh: bc1d071740eaa2ca
+/cloud-muse-release-from-one-main-commit/keep-the-service-up-between-releases:
+  en: c10f64951be61405
+  zh: ca39cb498528c568
+/cloud-muse-release-from-one-main-commit/raw-videos-in-tos:
+  en: 1ba10596b2a824ce
+  zh: 45b00d6610dfcfb4
+/cloud-muse-release-from-one-main-commit/roll-back-and-clean-up:
+  en: ff3208c262903b0a
+  zh: 1ec7037774252249

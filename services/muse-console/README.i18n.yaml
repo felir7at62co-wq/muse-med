@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write services/muse-console/README.md
+/:
+  en: 62a418d91fe8c6d3
+  zh: 0aa5acbd5df20aa9
+/muse-console:
+  en: 246f2e81bcaccf35
+  zh: b6916c0bb2f7f5ef
+/muse-console/summary:
+  en: 232ed9166042824d
+  zh: 363e1cf8cea5992b
+/muse-console/pages:
+  en: 61e298de2c71ce97
+  zh: 38625a6795e2b06f
+/muse-console/roles:
+  en: e1a2ab40a01b6819
+  zh: 32b1246d85651592
+/muse-console/muse-interface:
+  en: 2097d94aa2842eb0
+  zh: 2c7bf6ce90591c68
+/muse-console/muse-interface/muse-abilities:
+  en: 38c22e3995e9e198
+  zh: e73773b4ab31dc7d
+/muse-console/muse-interface/the-inbox-command-on-one-person-s-own-computer:
+  en: 6af42ce18e55a068
+  zh: bf79b53e7dae1e00
+/muse-console/gateway-files:
+  en: 1b2b2e0916111b30
+  zh: 547c1f93664236e7
+/muse-console/data:
+  en: 5f015e145913c863
+  zh: 22fde5d41bc8a520
+/muse-console/configuration:
+  en: a6f89031170bbd40
+  zh: a943b8b43f3b10bf
+/muse-console/deployment:
+  en: 420f7368887b8979
+  zh: 0fe07f72dc67504a
+/muse-console/tests:
+  en: 815d7a864dbfd80b
+  zh: 55ec2ccbf34173d0

@@ -1,0 +1,88 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write services/muse-accounts/README.md
+/:
+  en: e793fbccd9343a9e
+  zh: e9112e21b7e21158
+/muse-accounts-gateway:
+  en: 571f370f730b486c
+  zh: 260ca06a52cf6ca9
+/muse-accounts-gateway/summary:
+  en: a980171b75021025
+  zh: 46b5cf3bf5a6d68c
+/muse-accounts-gateway/administrator-account-overview:
+  en: b41712009df48f88
+  zh: f61406c93f0626e9
+/muse-accounts-gateway/personal-groups-and-token-usage:
+  en: f768129c812a2b96
+  zh: 4b7746ce945e859a
+/muse-accounts-gateway/production-source:
+  en: 4fc31ac021ed50ba
+  zh: ef67b5f8879fb459
+/muse-accounts-gateway/feedback-inbox:
+  en: b09966e81923d8f3
+  zh: 5a8efd376ab08edb
+/muse-accounts-gateway/skill-market-proxy:
+  en: b9c44393cd65dd04
+  zh: daec6a3596b731b3
+/muse-accounts-gateway/feishu-login:
+  en: ada2cc41366dde69
+  zh: 63969d995f5c72f6
+/muse-accounts-gateway/workbench-sign-in:
+  en: 452eb05c89a6f177
+  zh: 335a6863423fb9cb
+/muse-accounts-gateway/shared-voice-registration:
+  en: 34565094c1692986
+  zh: 6cb31dfe6e6e83e8
+/muse-accounts-gateway/generation-relay:
+  en: 32d2237dd8e1377f
+  zh: d25fdc072e1fba26
+/muse-accounts-gateway/money-ledger:
+  en: f60f66c5f95d4613
+  zh: 7e0df432c02338a2
+/muse-accounts-gateway/connectors:
+  en: 77dbc161315b7fd1
+  zh: 59d5823de279262d
+/muse-accounts-gateway/release-inputs:
+  en: cc1c5f9f8891e2f9
+  zh: e99986fa909e9b88
+/muse-accounts-gateway/release-inputs/desktop-browser-sign-in:
+  en: fc1654f0ee713f42
+  zh: 5e58dbb2ae81e16b
+/muse-accounts-gateway/release-inputs/account-sessions:
+  en: f2aeb915b118c034
+  zh: a334b72ae8320d72
+/muse-accounts-gateway/release-inputs/asr-application-pools:
+  en: 462fea640c25f3b5
+  zh: 10f6c4b645209abd
+/muse-accounts-gateway/release-inputs/model-request-diagnostics:
+  en: 4a4e474180b01923
+  zh: 7225a449ffb7dd62
+/muse-accounts-gateway/release-inputs/model-upstream-connections:
+  en: 7664778af03b4bfd
+  zh: 475ff58e72ab327a
+/muse-accounts-gateway/release-inputs/deepseek-flash-supplier-routing:
+  en: 75addc44f17b7031
+  zh: 5487e87ac9e0707e
+/muse-accounts-gateway/release-inputs/jubian-automatic-model-pilot:
+  en: b3990d04c2bee1b4
+  zh: cc8f79f645100623
+/muse-accounts-gateway/release-inputs/model-key-pools:
+  en: 10e14583e3d4087d
+  zh: b4cb6fb5aaeed818
+/muse-accounts-gateway/desktop-website-access:
+  en: dcf0514aaa5dcc5b
+  zh: 9b2585c81014c0fa
+/muse-accounts-gateway/muse-llm-wiki:
+  en: 0d62ac1e79d43bba
+  zh: 03a9df2b47753589
+/muse-accounts-gateway/selected-model-budgets:
+  en: f3ca2d0de505b316
+  zh: b2be5267803ef0b5
+/muse-accounts-gateway/verification-and-release:
+  en: 7d7d0b7daf36fb1a
+  zh: 261c56bef08ef08b
+/muse-accounts-gateway/provider-basis:
+  en: 0f85a9c48873aeb1
+  zh: bdd87d426d0e31a9

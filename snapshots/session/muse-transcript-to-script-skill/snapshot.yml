@@ -1,0 +1,11 @@
+version: 1
+scenario: muse-transcript-to-script-skill
+profile: headless
+composition: muse-editing-skill
+recording: authored
+header:
+  class: muse-editing-skill
+workspace:
+  # Preserve the exact skill body returned by this retained V4 recording.
+  setup: muse-transcript-to-script-skill-legacy
+writerOutput: true

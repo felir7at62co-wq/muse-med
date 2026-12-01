@@ -1,0 +1,47 @@
+{
+  "hostVersion": "0.2.2-rc.2",
+  "repository": "https://github.com/jackotom/hongguo-drama",
+  "revision": "d71d6472056969493a2aedff05d5e8662369efbe",
+  "version": "8.5.0",
+  "license": "GPL-3.0",
+  "engineSha256": "5b3abfc5cf68e5104c4a2e9eabb965f74f59b3d858dc7ea686bab1dad527ff11",
+  "originalRuntimeIncluded": false,
+  "credentialFilesIncluded": false,
+  "sourceArchive": "upstream/source.tar.gz",
+  "sourceArchiveSha256": "9445aedc0076c1c76b4bdb577a78f52c84b42b2258d5f62a6925fda6bef535ea",
+  "localPatches": [
+    {
+      "file": "patches/0001-bytevc2-cenc.patch",
+      "sha256": "30ff86434a7ec54fe56edf71df1f43707f97beb9a0b9e0069bee34d08dd37bbc"
+    },
+    {
+      "file": "patches/0002-electron-main-only.patch",
+      "sha256": "31a89a720e764403af7e19d2d5f5d0fbf9af4321dcdb0e05704b1ecac4553b26"
+    },
+    {
+      "file": "patches/0003-public-fallback-probe-dimensions.patch",
+      "sha256": "8954351044ad3c627458a14e52a147ce6f1f0d343ef109420e62a43dd005ee42"
+    },
+    {
+      "file": "patches/0004-muse-node-without-desktop-sdk.patch",
+      "sha256": "2efa7af6b8501cb7a4587f017656dbe23a2a48d998a6aa65fbccedc2ae0fd4d0"
+    }
+  ],
+  "openhongguo": {
+    "version": "0.4.1",
+    "revision": "cac5dbc0e1150c0f93e309d8de68bb483f50f499",
+    "sourceArchive": "upstream/openhongguo-source.tar.gz",
+    "sourceArchiveSha256": "8d0499b1a707e81dc87f612eb1fd339811042231ca5a6c4751bc99ad5dd7ec22",
+    "runtimeFiles": {
+      "upstream/openhongguo/GO_LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "upstream/openhongguo/LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "upstream/openhongguo/README.md": "766bb88c6ba0f38cc35fcca13cdd8216eebc7a52f71a856372f616809bf572bc",
+      "upstream/openhongguo/dist/openhongguo.wasm": "f99ac1d4e00b9c81d1c139b84c1aff9e7e4b15d3e558feafb9fdcdc91e9d41d2",
+      "upstream/openhongguo/dist/wasm_exec.js": "45ce9dfe7211247544ab6f4268eb8cb5b6f3d5ae602dc3b51447b7eada99c229",
+      "upstream/openhongguo/index.d.ts": "1978791961fd737f7f00dfe26b45d3365a55d6e9448df84425340580d47c79b2",
+      "upstream/openhongguo/index.js": "3b3c63c78de86ce95288ed6b20f2a39d34e4b476994ff4768151bb34e313ff0c",
+      "upstream/openhongguo/package.json": "c44ac1c39dd3fe8863a443d69db880dac419c7087a8d447d20289d8f0b519300",
+      "upstream/openhongguo/types.d.ts": "f187684e5511a6fc469c3c2a4c8863df503266dd5b8b2345f0702cfa9d9d747c"
+    }
+  }
+}

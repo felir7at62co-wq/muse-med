@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-09-20-jubian-token-settings-page.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-09-20-jubian-token-settings-page.md
+/agent-note-the-jubian-admin-token-as-a-web-settings-page:
+  en: fbd54a1cfd818f30
+  zh: 4c67f69c932949f7
+/agent-note-the-jubian-admin-token-as-a-web-settings-page/problem:
+  en: 1d6d32a6481a22eb
+  zh: bcd2f884e1c184e0
+/agent-note-the-jubian-admin-token-as-a-web-settings-page/decision:
+  en: a3d8ee0b678216f4
+  zh: 3fa8754f14b6f218
+/agent-note-the-jubian-admin-token-as-a-web-settings-page/alternatives-considered:
+  en: 35b2cd970245f724
+  zh: 16fc60d037659e3d
+/agent-note-the-jubian-admin-token-as-a-web-settings-page/consequences:
+  en: 88e704e25efdc238
+  zh: 549218ac898f3540
+/agent-note-the-jubian-admin-token-as-a-web-settings-page/testing:
+  en: 8d2b171f5905b504
+  zh: 0ae0a6c37ff97313

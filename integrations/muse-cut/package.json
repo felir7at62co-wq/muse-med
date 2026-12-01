@@ -1,0 +1,8 @@
+{
+  "name": "muse-cut",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "cd ../.. && pnpm exec vitest run integrations/muse-cut/test"
+  }
+}

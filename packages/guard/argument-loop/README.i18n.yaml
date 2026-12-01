@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/guard/argument-loop/README.md
+/:
+  en: 280f64a08a985f2a
+  zh: 8c8856e708801f79
+/deepseek-ai-dsh-argument-loop:
+  en: 4431cbe988026923
+  zh: 55db5c735f2fa4c8
+/deepseek-ai-dsh-argument-loop/summary:
+  en: 70a1bf09c186e950
+  zh: 14aa7a8afbb4a6b5
+/deepseek-ai-dsh-argument-loop/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 205937b190ceb620
+/deepseek-ai-dsh-argument-loop/use-this-package:
+  en: eadcf98f7e592f61
+  zh: cc37601cc0d04e37
+/deepseek-ai-dsh-argument-loop/use-this-package/when-to-choose-it:
+  en: 60674aefd5e74a46
+  zh: 659a3e31a4a53b61
+/deepseek-ai-dsh-argument-loop/use-this-package/minimal-configuration:
+  en: 16920f2867773121
+  zh: b9d27727a6a0b520
+/deepseek-ai-dsh-argument-loop/use-this-package/after-a-stop:
+  en: 12cc6a12dad583de
+  zh: f2a13695d45e7e79
+/deepseek-ai-dsh-argument-loop/understand-the-implementation:
+  en: f0f7e4ac20353e09
+  zh: 84260b33acdc5552
+/deepseek-ai-dsh-argument-loop/further-exploration:
+  en: 44a59733e3ef6107
+  zh: e110b94c9ca8c019
+/deepseek-ai-dsh-argument-loop/model-experience:
+  en: 813cbb4527e38fb3
+  zh: 793f9910e15329af
+/deepseek-ai-dsh-argument-loop/model-experience/kv-cache-effect:
+  en: 495ca383399d64d9
+  zh: 4176417828aa4a43
+/deepseek-ai-dsh-argument-loop/known-limitations-and-deferred-work:
+  en: d57d552a14be5849
+  zh: b5c8d77cb3545fca
+/deepseek-ai-dsh-argument-loop/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: e88aeb617ffb74ea

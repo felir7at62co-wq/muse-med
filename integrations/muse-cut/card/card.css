@@ -1,0 +1,234 @@
+/* The edit card (A2). Colours are DS Bot's own, as the card design takes them (.artifacts/card-design/base.css); lanes are told apart by colour. */
+.ec{--ec-main:#fcfcfc;--ec-card:#fff;--ec-well:#f6f6f6;--ec-ink:#141414;--ec-ink2:rgba(20,20,20,.62);--ec-ink3:rgba(20,20,20,.38);--ec-line:rgba(20,20,20,.08);--ec-line2:rgba(20,20,20,.15);
+  --ec-hover:rgba(119,119,119,.11);--ec-active:rgba(119,119,119,.2);--ec-user:#070707;--ec-user-ink:#fcfcfc;--ec-accent:#4176e6;--ec-accent-soft:rgba(65,118,230,.12);--ec-done:#00a860;
+  --ec-danger:#c8202f;--ec-danger-soft:rgba(200,32,47,.09);--ec-pop:#fff;--ec-shadow:0 10px 30px rgba(0,0,0,.12),0 0 0 .5px rgba(0,0,0,.08);
+  --ec-bgm:#d98a1c;--ec-bgm-soft:rgba(217,138,28,.14);--ec-voice:#12998f;--ec-voice-soft:rgba(18,153,143,.14);--ec-voice2:#3c9a3f;--ec-sub:#4176e6;--ec-sub-soft:rgba(65,118,230,.13);
+  --ec-sfx:#c2410c;--ec-sfx-soft:rgba(194,65,12,.12);--ec-fx:#db2777;--ec-fx-soft:rgba(219,39,119,.12);
+  --ec-serif:"Zhuque Fangsong (technical preview)","朱雀仿宋","FangSong","STFangsong","Songti SC","Noto Serif CJK SC",serif;
+  container:card / inline-size;display:flex;flex-direction:column;width:100%;background:var(--ec-card);color:var(--ec-ink);border:1px solid var(--ec-line2);border-radius:20px;overflow:hidden;
+  font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+@media (prefers-color-scheme:dark){.ec{--ec-main:#141414;--ec-card:#1e1e20;--ec-well:#252528;--ec-ink:#f2f2f2;--ec-ink2:rgba(242,242,242,.62);--ec-ink3:rgba(242,242,242,.38);--ec-line:rgba(255,255,255,.07);--ec-line2:rgba(255,255,255,.15);
+  --ec-hover:rgba(160,160,160,.14);--ec-active:rgba(160,160,160,.22);--ec-user:#f2f2f2;--ec-user-ink:#141414;--ec-accent:#6e96f0;--ec-accent-soft:rgba(110,150,240,.16);--ec-done:#26c47a;
+  --ec-danger:#ff7a85;--ec-danger-soft:rgba(255,122,133,.12);--ec-pop:#2a2a2c;--ec-shadow:0 10px 30px rgba(0,0,0,.45),0 0 0 .5px rgba(255,255,255,.08);
+  --ec-bgm:#f0a83c;--ec-bgm-soft:rgba(240,168,60,.16);--ec-voice:#2fc4b8;--ec-voice-soft:rgba(47,196,184,.15);--ec-voice2:#66c35a;--ec-sub:#6e96f0;--ec-sub-soft:rgba(110,150,240,.16);
+  --ec-sfx:#fb8a4a;--ec-sfx-soft:rgba(251,138,74,.15);--ec-fx:#f472b6;--ec-fx-soft:rgba(244,114,182,.15)}}
+.ec *{box-sizing:border-box}
+:where(.ec button){font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+.ec button:disabled{opacity:.4;cursor:default}
+.ec button:focus-visible,.ec input:focus-visible{outline:2px solid var(--ec-accent);outline-offset:1px;border-radius:6px}
+.ec:focus{outline:none}
+.ec-g{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ec-gap{flex:1}
+.ec-ring{display:inline-block;border-radius:50%;background:conic-gradient(var(--ec-accent) calc(var(--p,0)*1%),var(--ec-line2) 0);-webkit-mask:radial-gradient(circle,transparent 40%,#000 44%);mask:radial-gradient(circle,transparent 40%,#000 44%)}
+.ec-spin{animation:ec-spin 1s linear infinite;--p:30}@keyframes ec-spin{to{transform:rotate(1turn)}}
+.ec-icon{width:28px;height:28px;border-radius:50%;display:inline-grid;place-items:center;color:var(--ec-ink2);flex:none}
+.ec-icon:not(:disabled):hover{background:var(--ec-hover);color:var(--ec-ink)}.ec-icon .ec-g{width:15px;height:15px}
+.ec-btn{height:28px;padding:0 11px;border-radius:999px;display:inline-flex;align-items:center;gap:5px;font-size:13px;white-space:nowrap}
+.ec-btn small{font-size:12px;color:var(--ec-ink3);font-variant-numeric:tabular-nums}
+.ec-quiet{background:var(--ec-well)}.ec-quiet:not(:disabled):hover{background:var(--ec-hover)}
+.ec-line-btn{border:1px solid var(--ec-line2)}.ec-line-btn:not(:disabled):hover{background:var(--ec-hover)}
+.ec-export{background:var(--ec-user);color:var(--ec-user-ink);padding:0 12px}.ec-export:not(:disabled):hover{opacity:.88}
+
+/* The strip on top: episodes, length, actions. */
+/* The page puts its full-screen button over the card's top right corner. */
+.ec-headbar{display:flex;align-items:center;gap:6px;padding:8px 46px 8px 12px;border-bottom:1px solid var(--ec-line)}
+/* Full screen: the card fills its frame, which fills the window; the picture and the panels take the height the timeline leaves. */
+.ec-full{height:100vh;border-radius:14px}
+.ec-full .ec-body{--ec-H:max(240px,calc(100vh - 190px - min(42vh,380px)));flex:1;min-height:0}
+/* Wide full screen is laid out as OpenChatCut's editor is: the pick and subtitle columns take the shares of the width that its
+   library (28%) and chat (24%) take, and the picture fills the box between them at its own aspect, as high as the timeline leaves.
+   The subtitle line and the watermark grow with the picture. */
+@container card (min-width:561px){
+  .ec-full .ec-body{grid-template-columns:minmax(180px,28fr) minmax(0,48fr) minmax(200px,24fr);grid-template-rows:minmax(0,1fr)}
+  .ec-full .ec-panel{height:auto;min-height:0}
+  .ec-full .ec-stagecol{container-type:size;min-width:0;min-height:0}
+  .ec-full .ec-stage{width:min(100cqw,calc((100cqh - 40px) * var(--ar,.5625)))}
+  .ec-full .ec-sub{font-size:max(17px,3.95cqh)}
+  .ec-full .ec-wide .ec-sub{font-size:max(14px,4.9cqh)}
+}
+.ec-eps{display:flex;gap:3px;overflow-x:auto;scrollbar-width:none;min-width:0;padding-right:14px;-webkit-mask:linear-gradient(90deg,#000 calc(100% - 16px),transparent);mask:linear-gradient(90deg,#000 calc(100% - 16px),transparent)}
+.ec-ep{position:relative;flex:none;min-width:34px;height:30px;padding:0 8px;border-radius:9px;font-weight:600;font-size:13px;color:var(--ec-ink2);font-variant-numeric:tabular-nums}
+.ec-ep:hover{background:var(--ec-hover)}.ec-ep.on{background:var(--ec-ink);color:var(--ec-main)}.ec-ep.wait{color:var(--ec-ink3)}
+.ec-st{position:absolute;right:2px;top:2px;width:9px;height:9px;display:grid;place-items:center}
+.ec-ok{width:6px;height:6px;border-radius:50%;background:var(--ec-done)}
+.ec-dur{color:var(--ec-ink3);font-size:13px;margin-left:4px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ec-menuwrap{position:relative}
+.ec-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;min-width:168px;padding:4px;border-radius:14px;background:var(--ec-pop);box-shadow:var(--ec-shadow);display:flex;flex-direction:column}
+.ec-menu button{display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;border-radius:10px;font-size:13px;text-align:left;white-space:nowrap}
+.ec-menu button:hover,.ec-menu button:focus-visible{background:var(--ec-hover);outline:none}
+.ec-result{display:flex;align-items:center;gap:8px;margin:8px 10px 0;padding:6px 6px 6px 12px;border-radius:12px;background:var(--ec-well);min-height:40px;font-size:13px}
+.ec-result-icon{color:var(--ec-done);display:grid;place-items:center}
+.ec-result-text{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.35}
+.ec-result-text b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ec-result-text small{color:var(--ec-ink3);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ec-result .ec-btn{background:var(--ec-card)}.ec-result .ec-btn:hover{background:var(--ec-hover)}
+.ec-running{color:var(--ec-ink2);padding-right:12px}.ec-failed{background:var(--ec-danger-soft)}
+.ec-warn{display:flex;align-items:center;gap:12px;margin:8px 10px 0;padding:6px 6px 6px 12px;border-radius:12px;background:var(--ec-bgm-soft);font-size:13px}.ec-warn span{flex:1}
+
+/* Three columns: pick | picture | subtitles. */
+.ec-body{display:grid;grid-template-columns:minmax(160px,1fr) auto minmax(170px,1.15fr);gap:10px;padding:10px;--ec-H:clamp(300px,52cqw,430px)}
+.ec-panel{display:flex;flex-direction:column;min-width:0;height:calc(var(--ec-H) + 40px);border-radius:14px;background:var(--ec-well);overflow:hidden}
+.ec-tabs{display:flex;gap:2px;padding:4px;border-bottom:1px solid var(--ec-line)}
+.ec-tabs button,.ec-ntabs button{flex:1;height:28px;border-radius:9px;font-size:13px;color:var(--ec-ink2);display:flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap}
+.ec-tabs button.on,.ec-ntabs button.on{background:var(--ec-card);color:var(--ec-ink);font-weight:600;box-shadow:0 0 0 1px var(--ec-line)}
+.ec-t-bgm .ec-g{color:var(--ec-bgm)}.ec-t-sfx .ec-g{color:var(--ec-sfx)}.ec-t-fx .ec-g{color:var(--ec-fx)}.ec-t-sub .ec-g{color:var(--ec-sub)}
+.ec-plist{flex:1;overflow:auto;padding:4px;scrollbar-width:thin;min-height:0}
+.ec-p-bgm{--c:var(--ec-bgm);--soft:var(--ec-bgm-soft)}.ec-p-sfx{--c:var(--ec-sfx);--soft:var(--ec-sfx-soft)}.ec-p-fx{--c:var(--ec-fx);--soft:var(--ec-fx-soft)}
+.ec-empty{display:block;width:100%;padding:10px;color:var(--ec-ink3);font-size:12px;text-align:left}.ec-empty b{display:block;margin-top:4px;color:var(--ec-accent);font-weight:500}
+.ec-failed-line{color:var(--ec-danger)}
+.ec-row{display:flex;align-items:center;gap:8px;width:100%;padding:4px 6px;border-radius:9px;font-size:13px}
+.ec-row:hover{background:var(--ec-hover)}.ec-row.on{background:var(--soft)}
+.ec-pv{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--ec-card);color:var(--c);box-shadow:0 0 0 1px var(--ec-line)}
+.ec-pv .ec-g{width:11px;height:11px;fill:currentColor}
+.ec-nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.ec-ln{color:var(--ec-ink3);font-size:12px;font-variant-numeric:tabular-nums}
+.ec-use{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;color:#fff;background:var(--c);flex:none}.ec-use .ec-g{width:12px;height:12px;stroke-width:2.4}
+.ec-grp{font-size:11px;color:var(--ec-ink3);padding:8px 8px 3px}
+.ec-chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:0 2px}
+.ec-chipb{display:flex;align-items:center;gap:6px;height:32px;padding:0 8px;border-radius:9px;background:var(--ec-card);box-shadow:0 0 0 1px var(--ec-line);font-size:13px;text-align:left;white-space:nowrap;overflow:hidden}
+.ec-chipb:not(:disabled):hover{box-shadow:0 0 0 1px var(--c)}
+.ec-chipb i{width:6px;height:6px;border-radius:50%;background:var(--c);flex:none}
+.ec-chipb.flash{background:var(--soft)}
+.ec-target{font-size:12px;color:var(--ec-ink3);padding:6px 10px;border-top:1px solid var(--ec-line)}
+.ec-mix{padding:6px 10px 8px;border-top:1px solid var(--ec-line);display:grid;gap:4px}
+.ec-mixr{display:grid;grid-template-columns:18px 1fr 26px;align-items:center;gap:8px;font-size:12px;color:var(--ec-ink3)}
+.ec-mixr span{text-align:right;font-variant-numeric:tabular-nums}
+.ec-mixr input{width:100%;height:4px;margin:0}
+.ec-mix-bgm .ec-g,.ec-mix-bgm input{color:var(--ec-bgm);accent-color:var(--ec-bgm)}.ec-mix-voice .ec-g,.ec-mix-voice input{color:var(--ec-voice);accent-color:var(--ec-voice)}
+
+/* The picture. */
+.ec-stagecol{display:flex;flex-direction:column;align-items:center;gap:6px}
+.ec-stagecol{justify-content:center}
+.ec-stage{container-type:size;position:relative;width:min(calc(var(--ec-H) * var(--ar,.5625)),40cqw);aspect-ratio:var(--ar,.5625);border-radius:12px;overflow:hidden;background:#000}
+.ec-stage::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:2;opacity:0;transition:opacity .2s;background:radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.6) 100%)}
+.ec-stage.ec-vig::after{opacity:1}
+.ec-shake{animation:ec-shake .18s linear infinite}@keyframes ec-shake{0%{transform:translate(0,0) scale(1.06)}25%{transform:translate(-1.5%,1%) scale(1.06)}50%{transform:translate(1.5%,-1%) scale(1.06)}75%{transform:translate(-1%,-1.5%) scale(1.06)}100%{transform:translate(0,0) scale(1.06)}}
+.ec-sub{position:absolute;left:6%;right:6%;top:73.7%;transform:translateY(-50%);text-align:center;color:#fff;font:600 17px/1.3 var(--ec-serif);text-shadow:0 0 3px #000,0 1px 2px #000;pointer-events:none;z-index:3}
+/* A landscape picture puts the line at 86% of its height, as the export does. */
+.ec-wide .ec-sub{top:86%;font-size:14px}
+.ec-mark{position:absolute;right:5%;bottom:5.7%;font-size:9px;line-height:1;color:#fff;z-index:3;pointer-events:none;white-space:nowrap;text-shadow:0 0 2px rgba(0,0,0,.5)}
+.ec-mark[hidden]{display:none}
+.ec-fxtag{position:absolute;left:8px;top:8px;z-index:3;font-size:11px;color:#fff;background:rgba(0,0,0,.5);border-radius:6px;padding:1px 6px;pointer-events:none}
+.ec-fxtag[hidden]{display:none}
+.ec-stagebtn{position:absolute;inset:0;z-index:4;display:grid;place-items:center;cursor:pointer}
+.ec-bigplay{width:52px;height:52px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.42);color:#fff;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.ec-bigplay .ec-g{width:22px;height:22px;fill:currentColor;stroke:none;margin-left:2px}
+.ec-transport{display:flex;align-items:center;gap:8px;height:34px;color:var(--ec-ink2)}
+.ec-play{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--ec-well);color:var(--ec-ink)}
+.ec-play .ec-g{width:13px;height:13px;fill:currentColor;stroke:currentColor;stroke-width:1.2}
+.ec-play:hover{background:var(--ec-hover)}
+.ec-time{font-size:13px;color:var(--ec-ink);font-variant-numeric:tabular-nums}.ec-time i{font-style:normal;color:var(--ec-ink3);margin:0 4px}
+
+/* The subtitle lines. */
+.ec-subhead{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 10px;border-bottom:1px solid var(--ec-line);color:var(--ec-sub);min-height:37px}
+.ec-cnt{color:var(--ec-ink3);font-size:12px}
+.ec-styletag{font-family:var(--ec-serif);font-size:12px;color:var(--ec-ink2);border:1px solid var(--ec-line2);border-radius:999px;padding:0 8px}
+.ec-line{display:grid;grid-template-columns:34px 1fr;gap:6px;padding:5px 6px;border-radius:8px;font-size:13.5px}
+.ec-line:hover{background:var(--ec-hover)}.ec-line.now{background:var(--ec-sub-soft)}
+.ec-lt{color:var(--ec-ink3);font-size:12px;padding-top:2px;text-align:left;font-variant-numeric:tabular-nums;align-self:start}.ec-lt:hover{color:var(--ec-accent)}
+.ec-lx{border-left:2px solid var(--rc);padding-left:7px;min-width:0}
+.ec-lx small{display:block;font-size:11px;color:var(--rc);font-weight:600;line-height:1.3}
+.ec-lx input{width:100%;font:inherit;color:var(--ec-ink);background:transparent;border:0;padding:0;outline:none}
+.ec-line.now .ec-lx input{font-weight:600}
+.ec-tline .ec-lx{border-left-style:dashed;border-left-color:var(--ec-sub)}
+.ec-tline .ec-lx small{color:var(--ec-sub)}
+/* The selected line opens its times, and a watermark its place and size. */
+.ec-ledit{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:4px}
+.ec-times{display:inline-flex;align-items:center;gap:2px;color:var(--ec-ink3)}.ec-times i{font-style:normal;font-size:12px}
+.ec-times input{width:58px;font:inherit;font-size:12px;font-variant-numeric:tabular-nums;color:var(--ec-ink);background:var(--ec-card);border:1px solid var(--ec-line2);border-radius:6px;padding:1px 6px}
+.ec-seg-choice{display:inline-flex;gap:2px;padding:2px;border-radius:8px;background:var(--ec-card);box-shadow:0 0 0 1px var(--ec-line)}
+.ec-seg-choice button{min-width:24px;height:22px;padding:0 6px;border-radius:6px;font-size:12px;color:var(--ec-ink2);display:grid;place-items:center}
+.ec-seg-choice button[aria-pressed=true]{background:var(--ec-sub-soft);color:var(--ec-ink)}
+.ec-corner{position:relative;display:block;width:14px;height:18px;border-radius:3px;box-shadow:inset 0 0 0 1px currentColor}
+.ec-corner::after{content:"";position:absolute;width:5px;height:3px;border-radius:1px;background:currentColor}
+.ec-bottom-right::after{right:2px;bottom:2px}.ec-bottom-left::after{left:2px;bottom:2px}.ec-top-right::after{right:2px;top:2px}.ec-top-left::after{left:2px;top:2px}
+
+/* The bar of the selected segment. */
+.ec-segbar{display:flex;align-items:center;gap:6px;padding:6px 10px;border-top:1px solid var(--ec-line);min-height:44px;flex-wrap:wrap}
+.ec-switches{display:inline-flex;gap:2px;margin-right:4px}
+.ec-switch{width:30px;height:28px;border-radius:8px;display:inline-grid;place-items:center;color:var(--ec-ink3)}
+.ec-switch:hover:not(:disabled){background:var(--ec-hover);color:var(--ec-ink)}
+.ec-switch[aria-pressed=true]{color:var(--ec-accent);background:var(--ec-accent-soft)}
+.ec-switch:disabled{opacity:.4;cursor:default}
+.ec-segn{font-weight:700;font-variant-numeric:tabular-nums}
+.ec-segd{color:var(--ec-ink3);font-variant-numeric:tabular-nums}
+.ec-fxc{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 4px 0 8px;border-radius:999px;font-size:12px;background:var(--ec-fx-soft);color:var(--ec-fx)}
+.ec-fxc button{width:16px;height:16px;display:grid;place-items:center}.ec-fxc .ec-g{width:11px;height:11px}
+
+/* The timeline is OpenChatCut's own, in the card's colours. Its picture (V1), sound-effect (A2) and music (A3) tracks keep all their
+   editing; the card adds rows for the text, the original sound and the effects (Lanes.tsx). Controls the export cannot follow are hidden. */
+.ec-tl{flex:none;height:310px;border-top:1px solid var(--ec-line);position:relative;display:flex;flex-direction:column;
+  --cc-bg:var(--ec-card);--cc-panel:var(--ec-card);--cc-panel-alt:var(--ec-well);--cc-inset:var(--ec-well);--cc-hover:var(--ec-hover);
+  --cc-border:var(--ec-line);--cc-border-light:var(--ec-line2);--cc-text:var(--ec-ink);--cc-text-muted:var(--ec-ink2);--cc-text-dim:var(--ec-ink3);
+  --cc-text-strong:var(--ec-ink);--cc-accent:var(--ec-accent);--cc-accent-deep:var(--ec-accent);--cc-on-accent:#fff;--cc-select:var(--ec-accent);
+  --cc-tl-track:var(--ec-card);--cc-tl-side-panel:var(--ec-card);--cc-track-video:var(--ec-ink3);--cc-track-audio-a1:var(--ec-sfx);
+  --cc-track-audio-a2:var(--ec-bgm);--cc-track-caption:var(--ec-sub);background:var(--ec-card)}
+.ec-full .ec-tl{height:min(42vh,380px)}
+/* Wide full screen: the timeline is as high as its rows and its scroll bar, and the rest of the height goes to the picture. */
+@container card (min-width:561px){.ec-full .ec-tl{height:264px}}
+.ec-tl>.cc-timeline{flex:1;min-height:0;border-left:0!important}
+.ec-tl>.cc-timeline:focus-visible{outline:none}
+.ec-tl .cc-timeline-toolbar{min-height:36px!important;background:var(--ec-card);border-bottom:1px solid var(--ec-line)}
+/* Pen draws keyframes, the microphone records voice-over, the aspect and caption switches and More belong to OpenChatCut's own
+   rendering; the card's transport sits under its picture. */
+.ec-tl .cc-track-create,.ec-tl [data-tip^="钢笔模式"],.ec-tl [data-tip^="Pen"],.ec-tl .cc-mic-group,.ec-tl .cc-aspect-select,.ec-tl .cc-caption-toggle,
+.ec-tl [data-tip="全屏预览"],.ec-tl [data-tip="Fullscreen preview"],.ec-tl .cc-timeline-more,.ec-tl .cc-timeline-transport{display:none!important}
+/* Track heads show only the lane icon; the clips on a track take its colour. */
+.ec-tl .cc-track-head>*,.ec-tl .cc-ruler-head>*{display:none!important}
+.ec-tl .cc-track-head{background:var(--ec-card)!important;border-right:0!important;display:grid!important;place-items:center;background-repeat:no-repeat!important;background-position:center!important;background-size:14px 14px!important}
+.ec-tl .cc-track-row[data-track=V1] .cc-track-head{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23888' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 4h11a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM7 4v12M13 4v12'/%3E%3C/svg%3E")!important}
+.ec-tl .cc-track-row[data-track=A2] .cc-track-head{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23e0682b' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M3 10h1.5M6 7v6M9 4v12M12 7v6M15 9v2'/%3E%3C/svg%3E")!important}
+.ec-tl .cc-track-row[data-track=A3] .cc-track-head{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23e0a02b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 15.5V5l8-1.5V14M8 15.5a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM16 14a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z'/%3E%3C/svg%3E")!important}
+.ec-tl .cc-track-row[data-track=A2]{--cc-clip-audio:var(--ec-sfx)}
+.ec-tl .cc-track-row[data-track=A3]{--cc-clip-audio:var(--ec-bgm)}
+.ec-tl .cc-muse-lane{display:flex}
+.ec-tl .cc-muse-lane-head{display:grid;place-items:start center;padding-top:2px;background:var(--ec-card);position:sticky;left:0;z-index:3}
+.ec-lane-icon{width:13px;height:13px}
+.ec-blk{position:absolute;top:2px;height:14px;border-radius:4px;font-size:10.5px;line-height:14px;padding:0 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Blocks are plain rectangles, told apart by their whole fill; a picked one is outlined all round. */
+.ec-cue-blk{background:color-mix(in srgb,var(--ec-sub) 34%,transparent);color:var(--ec-ink);cursor:pointer}
+/* The watermark rides on the text row's second line, in the same blue, its kind named in front. */
+.ec-tblk{top:19px;height:12px;line-height:12px;font-size:10px;background:color-mix(in srgb,var(--ec-ink3) 30%,transparent);color:var(--ec-ink2);cursor:pointer}
+.ec-tblk b{font-weight:600;color:var(--ec-ink);margin-right:4px}
+.ec-voice-blk{display:flex;align-items:center;gap:1px;padding:0 3px;background:var(--ec-voice-soft)}
+.ec-voice-blk i{flex:1;background:var(--ec-voice);opacity:.7;border-radius:1px;min-width:1px}
+/* A gap between picture clips: the export joins the clips, so the gap is hatched and, when there is room, says so. */
+.ec-tl .cc-track-row{position:relative}
+.ec-gap-hint{position:absolute;top:3px;bottom:3px;border-radius:6px;display:grid;place-items:center;overflow:hidden;white-space:nowrap;font-size:10.5px;color:var(--ec-ink3);
+  background:repeating-linear-gradient(135deg,var(--ec-line2) 0 1px,transparent 1px 7px);box-shadow:inset 0 0 0 1px var(--ec-line)}
+.ec-cue-blk,.ec-tblk{cursor:grab;touch-action:none}
+.ec-cue-blk:active,.ec-tblk:active{cursor:grabbing}
+.ec-fx-blk{background:color-mix(in srgb,var(--ec-fx) 32%,transparent);color:var(--ec-ink);font-weight:600;cursor:pointer}
+.ec-blk.on{box-shadow:0 0 0 1.5px var(--ec-ink)}
+/* A segment whose package is not made yet: a plain block on the picture track that says where the package stands. */
+.ec-wait-blk{position:absolute;top:3px;bottom:3px;border-radius:4px;display:flex;flex-direction:column;justify-content:flex-end;gap:1px;padding:0 8px 5px;overflow:hidden;white-space:nowrap;
+  pointer-events:none;z-index:2;background:var(--ec-well);color:var(--ec-ink2);font-size:11px;line-height:1.2}
+.ec-wait-blk b{font-weight:600;color:var(--ec-ink)}
+.ec-wait-blk small{font-size:10px;color:var(--ec-ink3)}
+.ec-wait-blk[data-state=failed],.ec-wait-blk[data-state=unconfirmed]{background:linear-gradient(var(--ec-danger-soft),var(--ec-danger-soft)),var(--ec-well)}
+.ec-wait-blk[data-state=failed] b,.ec-wait-blk[data-state=unconfirmed] b{color:var(--ec-danger,#ff7a85)}
+.ec-waitpic{position:absolute;inset:0;display:grid;place-items:center;background:var(--ec-stage,#000);color:rgba(255,255,255,.72);font-size:13px;z-index:1;pointer-events:none}
+.ec-waitpic[hidden]{display:none}
+.ec-tl .cc-timeline-clip{border-radius:4px!important}
+.ec-tl .cc-timeline-clip.is-selected{border-color:var(--ec-ink)!important;box-shadow:inset 0 0 0 1px var(--ec-ink)!important}
+
+.ec-making{display:grid;place-items:center;min-height:300px}
+.ec-bigwrap{position:relative;width:76px;height:76px;display:grid;place-items:center}
+.ec-big{position:absolute;inset:0;border-radius:50%;background:conic-gradient(var(--ec-accent) calc(var(--p,0)*1%),var(--ec-line) 0);-webkit-mask:radial-gradient(circle,transparent 31px,#000 32px);mask:radial-gradient(circle,transparent 31px,#000 32px)}
+.ec-bigwrap b{font-size:14px;font-weight:500;font-variant-numeric:tabular-nums}
+
+/* Narrow: the picture on top, four tabs under it switch one panel. */
+.ec-ntabs{display:none}
+@container card (max-width:560px){
+  .ec-body{grid-template-columns:1fr;grid-template-rows:auto auto 1fr;align-content:start;--ec-H:min(360px,96cqw);gap:8px;padding:8px}
+  .ec-stage{width:min(100%,calc(var(--ec-H) * var(--ar,.5625)))}
+  .ec-full .ec-body{--ec-H:min(42vh,96cqw)}
+  .ec-full .ec-panel{height:auto;min-height:220px}
+  .ec-stagecol{order:0}
+  .ec-ntabs{display:flex;order:1;gap:2px;padding:3px;border-radius:12px;background:var(--ec-well)}
+  .ec-panel{order:2;height:250px}
+  .ec-left .ec-tabs,.ec-right .ec-subhead{display:none}
+  .ec-body[data-nt="sub"] .ec-left{display:none}
+  .ec-body:not([data-nt="sub"]) .ec-right{display:none}
+  .ec-dur,.ec-line-btn span{display:none}
+}

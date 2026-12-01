@@ -1,0 +1,12 @@
+[Unit]
+Description=Pull the central cloud Muse up when it has stopped answering
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/muse/cloud/health/health.py
+User=root
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+TimeoutStartSec=300

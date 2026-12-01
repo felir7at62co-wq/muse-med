@@ -1,0 +1,12 @@
+--- a/src/native/hongguo.js
++++ b/src/native/hongguo.js
+@@ -362,2 +361,0 @@
+-    width: 360,
+-    height: 640,
+--- a/src/native/hongguo-public-fallback.test.cjs
++++ b/src/native/hongguo-public-fallback.test.cjs
+@@ -22,2 +22,2 @@
+-  assert.equal(result.width, 360);
+-  assert.equal(result.height, 640);
++  assert.equal(result.width, undefined);
++  assert.equal(result.height, undefined);

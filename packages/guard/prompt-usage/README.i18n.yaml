@@ -1,0 +1,49 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/guard/prompt-usage/README.md
+/:
+  en: a7c93422c58bf5a7
+  zh: 9517b2ecf0e5c396
+/deepseek-ai-dsh-prompt-usage:
+  en: 795f74f7a6ccc7e0
+  zh: 1ecc421a086d5af8
+/deepseek-ai-dsh-prompt-usage/summary:
+  en: 6dcff0afbdad20ef
+  zh: dddbd22fd86e7b2f
+/deepseek-ai-dsh-prompt-usage/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 205937b190ceb620
+/deepseek-ai-dsh-prompt-usage/use-this-package:
+  en: 4d82ee43a96fe968
+  zh: ad7b26a64b80899a
+/deepseek-ai-dsh-prompt-usage/use-this-package/when-to-choose-it:
+  en: c8d402b499fc2f04
+  zh: c89c3ce16e6fff60
+/deepseek-ai-dsh-prompt-usage/use-this-package/minimal-configuration:
+  en: 34ae23bf67351727
+  zh: 3d66f224347eca36
+/deepseek-ai-dsh-prompt-usage/use-this-package/required-retry-wiring:
+  en: ee45842a5992b8b6
+  zh: 421e9320f992982d
+/deepseek-ai-dsh-prompt-usage/use-this-package/choosing-thresholds:
+  en: 66046c79ab9f82cc
+  zh: 8293be3b290925ac
+/deepseek-ai-dsh-prompt-usage/understand-the-implementation:
+  en: a6a2b2f7dfa53c97
+  zh: dc61f17dbe3a1b98
+/deepseek-ai-dsh-prompt-usage/further-exploration:
+  en: 5e4106fb9187849a
+  zh: c46165ad4a44d1b6
+/deepseek-ai-dsh-prompt-usage/model-experience:
+  en: 4a54d71a57f7a16b
+  zh: ce050ff11df443c0
+/deepseek-ai-dsh-prompt-usage/model-experience/kv-cache-effect:
+  en: 2ff99ecfeb3e76c2
+  zh: 538500146dac26de
+/deepseek-ai-dsh-prompt-usage/known-limitations-and-deferred-work:
+  en: ae37913d9cab0f8f
+  zh: 78ad01df40847796
+/deepseek-ai-dsh-prompt-usage/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 4c879960b94cc733

@@ -1,0 +1,486 @@
+{
+  "dshmarket": {
+    "repository": "https://github.com/dsh-market/dsh-market",
+    "version": "1.47.0",
+    "commit": "a8401c46fb45d9d18a76b918fab6b56ab3c32ab1",
+    "license": "MIT"
+  },
+  "dsh-codex-subscription": {
+    "repository": "https://github.com/WSL043/dsh-codex-subscription",
+    "version": "2.1.5",
+    "commit": "257f7c719690321ee2963ec7f63e96c734712e36",
+    "license": "MIT",
+    "localModifications": {
+      "description": "Use the explicit Cordis internal/config fiber argument when configuring the subscription subagent backend.",
+      "files": {
+        "src/index.js": {
+          "upstreamSha256": "e8447866fe480a121ef8cc76788f3d230b2781c3b8b801b6bfb6aaf1c61d18d7",
+          "sha256": "5fcbf3d212f798b52eb670f66dfb4c8d482beefe282554397b7ade9bb4b41035"
+        }
+      }
+    },
+    "desktop": false
+  },
+  "dsh-plugin-subscriptions": {
+    "repository": "https://github.com/V1ki/dsh-plugin-subscriptions",
+    "version": "0.9.12",
+    "commit": "b8023110864494acefc6f5963c2a197d85dda20c",
+    "license": "MIT",
+    "localModifications": {
+      "description": "Synchronize the rekeyed-account forced-refresh regression with a shared store-read barrier.",
+      "files": {
+        "test/store.spec.ts": {
+          "upstreamSha256": "796b5d4d2d8fcfe9ed429c27f58e840f1fcb7e21e21285e48a1902a728461cf3",
+          "sha256": "36d50a7da6af7c57fdc2075b33ddd30529eb694e8fa9bd16f2364f581e05ee02"
+        }
+      }
+    }
+  },
+  "dsh-bridge": {
+    "repository": "https://github.com/wenbin-wb/dsh-bridge",
+    "version": "2.12.1",
+    "commit": "27a600d15e0be74ac152eaa64e82d19a07c612e5",
+    "license": "MIT"
+  },
+  "dsh-feishu": {
+    "repository": "https://github.com/PGZXB/dsh-feishu",
+    "version": "0.3.6",
+    "commit": "f10ef5f6efb5beb5bd5d10e3e31a8f68f48b6e75",
+    "license": "MIT",
+    "desktop": false
+  },
+  "dsh-ffmpeg": {
+    "repository": "https://github.com/STARDUSTLC666/dsh-ffmpeg",
+    "version": "0.4.3",
+    "commit": "dac4f507abc10a787a7479a07617acb4c3f511a8",
+    "license": "MIT"
+  },
+  "dsh-skill-mcp-panel": {
+    "repository": "https://github.com/Fishquito7/dsh-skill-mcp-panel",
+    "version": "2.3.5",
+    "commit": "ae3fb4a4b6d723c5e1ec0a3c933f80d19f686dc1",
+    "license": "MIT",
+    "localModifications": {
+      "description": "Own each OAuth flow and callback listener in the panel lifecycle, cancel and drain admitted work, redeem authorization codes once across concurrent polls, and reject unsafe skill import paths before writing payloads inside their staging directory. Preserve complete Skill files and resource bundles for panel Undo, restore exact paths and disabled state without overwriting conflicts, and retain originals after failed recovery. Report quick Skill migration from explicit per-item acknowledgements, retain failed selections and expose batch failure details without resubmission.",
+      "files": {
+        "src/mcp/gateway.ts": {
+          "upstreamSha256": "eb173c15272b291120fb172235a93aa78c4aa481273eca2968a8f77b245203fe",
+          "sha256": "9e87727fb389ad5b61ae8d3d1b69f3df2d97563a64d3d0223e276f3d0c47a2a4"
+        },
+        "src/oauth.ts": {
+          "upstreamSha256": "bc8295eefb0ad555d650571fe32e5721e4b719060b901fe72a78c9b5fc6e95fb",
+          "sha256": "4d4158f19443442766df9417df30afe5ae56d74dc4d0ea8e299e6f3803c8faef"
+        },
+        "README.md": {
+          "upstreamSha256": "7b8271254dfd1f0ac99653b5853816bd3f644580c42bfba20d1ee1aef25f6592",
+          "sha256": "33fcfc4323d8a89719e102e33924fceb5fb40ae72541eedaba5e7ec7e92188e0"
+        },
+        "README.en.md": {
+          "upstreamSha256": "b9d48f3bd71d8de20053140d1a2aad3972248a728c4c6a2338a1b8a91031a9fd",
+          "sha256": "e7ad797cedc21aed0b33d8de5c1a9eee848d615edc56137df7a3fc06e02b4658"
+        },
+        "src/skill-import.ts": {
+          "upstreamSha256": "b668b99b81add6e1ead9429172bda84bf6b0f598349d98bd2d11559e9fa37772",
+          "sha256": "110fdda03a8aaef4d3a855bfa322354d07dc663cadf11611e3594ffb3a11a794"
+        },
+        "src/cli-skill.ts": {
+          "upstreamSha256": "7bea9e663ead5886c2c31677dff6ee28cd81432da7cea9b70fdcf79e18302f11",
+          "sha256": "d04d8415b6fd83d587f3c82340184b79feb927fe82fc0982fd07318787c27a36"
+        },
+        "src/index.ts": {
+          "upstreamSha256": "f0bda90ca7933edbd1aa36c88014a8709e97e2b4336b38e2f2589d64c8078a8a",
+          "sha256": "5e088fdd9630c317d12c1911b00337fdeaebb3053620f283b71317c455cef460"
+        },
+        "test-skill-import.mjs": {
+          "upstreamSha256": "e7b65ec433aa0c328d98114a749e8b674810b62f60c41e27e2c8e26ca0ce211c",
+          "sha256": "c11ea2904e95f7dbbba327a8346d4ec853eedb7b4972cd16a3733608a8b8cc4c"
+        },
+        "src/client.ts": {
+          "upstreamSha256": "6ee6d76ac999b49d89d55d267978783c9b092640b34a27f8ff0845ac8fab33b8",
+          "sha256": "63e58ca3144e1ea2c1c0fa95ef36741df8e1c753665a5e33950e71a81df69934"
+        },
+        "test-panel-render.mjs": {
+          "upstreamSha256": "2adf41da2f15ab34b3e1c89b8d6cb2aeeb4436a0ca65b833da99c7e57387d5c6",
+          "sha256": "7a04f1503315e60aa75e90132bb7a8c4e137dc6d075103dfb0cd3701476a4de2"
+        },
+        "src/skill-recovery.ts": {
+          "sha256": "87eae7ccdd122b174b2d8f22638367d09447873090fe5155e3aac6a8a02d7a07"
+        },
+        "test-skill-undo.mjs": {
+          "sha256": "f84f9871f842cf8d43de41de0ec9c38a5539029370133eb7d83eda9b296a05fc"
+        }
+      }
+    }
+  },
+  "muse-hongguo-search": {
+    "repository": "https://github.com/felir7at62co-wq/muse-hongguo-serch",
+    "version": "0.1.0",
+    "archiveSha256": "9133f9aa523ef86d7abbf0d9ec8fcdf644c93f2c8f1c70bb3ad0f4a8d7f31dda",
+    "source": "recovered-v0.1.0-source",
+    "sourceNotes": [
+      "RECOVERY.md",
+      "SOURCES.md"
+    ],
+    "license": "MIT"
+  },
+  "dsh-im": {
+    "repository": "https://github.com/xmanrui/dsh-im",
+    "version": "5.1.0",
+    "commit": "ca949ee276cc8cfb5a60b4ebd8e2fb616959e136",
+    "license": "MIT"
+  },
+  "ds-bot": {
+    "repository": "https://github.com/Fei-Craft/DS-Bot",
+    "version": "0.4.2",
+    "commit": "4a31316bb5c45aa7408c7157d09fd5ad26f7ee50",
+    "license": "Apache-2.0"
+  },
+  "deep-view": {
+    "repository": "https://github.com/felir7at62co-wq/deep-view",
+    "upstreamRepository": "https://github.com/Fei2411/deep-view",
+    "version": "0.1.2",
+    "commit": "4c8bc4afae5296547ee4f243b82fa2e9258443d1",
+    "license": "Apache-2.0",
+    "localModifications": {
+      "description": "Use native root-session ownership, atomic pending records and stable answer delivery; retain input and show recoverable client failures; build client.js independent of an enclosing tsconfig.",
+      "files": {
+        "client.js": {
+          "upstreamSha256": "2e81d2d8e678dd969164fb347daff6cc60a0c3936d02e1d37a4a997aa12d1fce",
+          "sha256": "9f070f54871bfab7690860b4304efd408aba4cd64e031dede3e035280b40d91e"
+        },
+        "scripts/build-client.mjs": {
+          "upstreamSha256": "bcbf9d78ff6674c26b8be00b239dffc88858fe803143aa80a4c85ffc11e1b13c",
+          "sha256": "e015dfde0f1a617912fa4858c9def4333f6b0e9671ced574685f3f33fbc0fe53"
+        },
+        "index.js": {
+          "upstreamSha256": "d21ad135fa09f1815bce82aab3743de9031fd69c04a83f58643c0a847badedab",
+          "sha256": "c352761523cac29c71353c77184e98abfa7465ac9bc154ed23b71d7a1a5c4dba"
+        },
+        "package.json": {
+          "upstreamSha256": "b92009cd707600704570389005c9a528d0bf227410b96764a8fd9276008c9215",
+          "sha256": "5946ec40c81d14e3ec27842280b390f1c778d509b927c542c90d4075568b6be0"
+        },
+        "src/client/index.js": {
+          "upstreamSha256": "a47ee2f7efbe731d5b7b47704e893ac47fea5b97bec95eda0c63061005f0a90a",
+          "sha256": "20ae4627022d488164f13ddb56dbab8b170dd0e8b19a8e9d6712240f98a33e2c"
+        },
+        "src/client/tail.js": {
+          "upstreamSha256": "e2ba722a02050bb3f6ef1f13c771757a5a1ecc23e75c5a969dd8f64e62e582b3",
+          "sha256": "d25222fcbc2e98d6fada2683813df56ab329241318dcdb7ea4e9e46b773cae12"
+        },
+        "src/host/install.js": {
+          "upstreamSha256": "f93932cf8a8ff5108c2dc2c8df1f85417cd68bec5b6919747fad1670b3ff19fa",
+          "sha256": "501dc0206b9fddd98b6c69f4a43ad9557ef823b0b5671ffe3f40e5fc8c7244a0"
+        },
+        "src/host/pending.js": {
+          "upstreamSha256": "cb3fbf96070970e9f6c33e846a51ee710cf001420334b98ef6d6438187c25a4e",
+          "sha256": "28cc1b021177711cacd124332449131037c36c4bb794be43ff65341272690aa1"
+        },
+        "src/react/styles.js": {
+          "upstreamSha256": "312c3c294ed74af30e2783e355aba228efd6b3fb3a6665e03c00f223c8274118",
+          "sha256": "03bc86a593c94a21b690ec0279768beff48054580e74a53bccfe5d57b3a6f814"
+        },
+        "test/fake-ctx.js": {
+          "upstreamSha256": "ae595158ff0fee27eec9fe03e2d2c2bfb1c3de65b26c8bbaf302e981d408c867",
+          "sha256": "776deb6c5c16e3553c2c5e612cce47aa71e7e4365e58f642a348e90a63615fb5"
+        },
+        "test/harness-resolve.mjs": {
+          "upstreamSha256": "b4a472d330c560dae74197251adfa6092a27a26189a8a457f3d6a8df1b73d3c7",
+          "sha256": "13650c3244da832c1b0c8750064584d20c6070e3b5aec53770e947cc20b146c9"
+        },
+        "test/host.test.js": {
+          "upstreamSha256": "7ea106cb891ef448bc147fa0db2ea417d4ecc8797b5aefa2b189e5d4353b61ad",
+          "sha256": "aecfaad2fcbbca6062ac4235fa666aeac83993f8f572c71a843a72dbfaf7c70a"
+        },
+        "test/pending.test.js": {
+          "upstreamSha256": null,
+          "sha256": "0df1f7fb3566d526fa63f24ef283ccc6ca2a0b16e98cc1ce2fa2a6eb80673edd"
+        },
+        "test/render.test.js": {
+          "upstreamSha256": "0eedc0168749a6da5e016674c8c2d53bb07233ede04d76d73c675cc67dc342e9",
+          "sha256": "899ff46d9fb72f80a0180542e01ddda34ab3aaf310182610b4d08622ecdf237f"
+        }
+      }
+    }
+  },
+  "dsh-visualize": {
+    "repository": "https://github.com/felir7at62co-wq/dsh-visualize",
+    "upstreamRepository": "https://github.com/Nagi-ovo/dsh-visualize",
+    "version": "0.1.7",
+    "commit": "cf6b3a3f5a3f02b83a380890a5b672a350715344",
+    "license": "BSD-3-Clause",
+    "localModifications": {
+      "description": "Admit the reviewed Muse Host; isolate Session cards, preserve partial save receipts, parse Windows home aliases and retry bounded atomic rename sharing conflicts, bind native Client lifecycles and locale, protect frame and composer ownership, and render Desktop pages in place. Let a card follow live Host services it declared (and give a card that does a document that reaches no host and runs no script of the model's: a policy that runs only the plugin's own nonce-carrying scripts, which put the figures in by data-viz attributes): a registry and route in their own composition row, `dshViz.data` in the frame, gates and polling on the card's side, one recorded reading per source, who may have a source asked at every read, and later reads only of cards the Host recorded; and give frames the moving parts cards share, including images and videos of a source's outputs: links asked for by reference through the card and the Host, loaded only from the origins the source was recorded with; a source may say how long its answers keep per parameters and answer a card's browser half more than the recorded reading holds; and in such a card a form may ask for a tool the deployment lists, a press of it handed to the conversation by the one registered actor, only while the reader presses inside the frame; and in a card without live data a click on a link out goes to the card, which opens an https address in a new browser tab only while the reader clicks inside the frame.",
+      "files": {
+        "lib/client.js": {
+          "upstreamSha256": "80f8c71122db3bd59e13b544a6fa5b795134c1301c7acdb1dca7e2ff342e54e9",
+          "sha256": "ba13eebadc15e1a3bb095b165ec216486b408ec5f351b56d4a28fb4236f9afb5"
+        },
+        "lib/index.d.ts": {
+          "upstreamSha256": "b11dc6126ae2a51937fe9c2aa13f7490fbf07a92152ebb3f282410398425ca03",
+          "sha256": "b8e5d84f5d80add1f3df206987469c50cb66c62eb09524b56f8ce827a0087078"
+        },
+        "lib/index.js": {
+          "upstreamSha256": "00e961e047026887116be5b5097af4a933c023385700f787c50fbea00ca3a3d7",
+          "sha256": "7179fd667970b59b092887175b5b3c862722296d8ad5c99f291d1baaeb74ef64"
+        },
+        "package.json": {
+          "upstreamSha256": "8a174bf1598bd301666b358a517c0e000f7be615c16b64067b919b9572bdccb9",
+          "sha256": "03ef46df9e724f055345395505ac3a8581d15180b4247c775b7e789be313e127"
+        },
+        "pnpm-lock.yaml": {
+          "upstreamSha256": "2b21d7de7c93248f5a923303307f2b3aba17f1a438f706e1fd6514da60d2d5df",
+          "sha256": "78d90c6e4084fc58417c3b47ca1684f9b7e44a3cf9c81609ca3ec4f61efc40fd"
+        },
+        "src/client/StreamingPreview.tsx": {
+          "upstreamSha256": "3432ae6beea5765dcc0174c99a57c981ed2fe50c63a1ced99b35d0e99faeb006",
+          "sha256": "3b30bd38ff01eed7e423f732da523d020b16979eacf0c5921e0bff958c6bf64b"
+        },
+        "src/client/TurnCards.tsx": {
+          "upstreamSha256": "758dba0856a94568176a142dd915fcccfb6d1c63f21bdf155687795ae2259ec0",
+          "sha256": "f5960af7fac5f29c723fe49ed527caeff4f24da9b8ae99854373fe2ccd1acba3"
+        },
+        "src/client/VisualizeCard.tsx": {
+          "upstreamSha256": "bbe05e38b2bc903a2860fa9d361ee935eb3520e2ac61e8390323af0cae02bc60",
+          "sha256": "65bf2cf68a8f7c6cd2893b125f87d33b820cfdcd06d8ddafc0d6660e96b30b7f"
+        },
+        "src/client/index.tsx": {
+          "upstreamSha256": "181c1178eafaf7c6aba44a86ce5940c367af143f4540fae290aaec972e88e24e",
+          "sha256": "759d09832f78300804aaed5e856479fa37b2484ecad8b415d40c99e6c722ee50"
+        },
+        "src/client/prompt-bridge.ts": {
+          "upstreamSha256": "435a64345e7b6f6a814519bd3cf7cd02e29a8de51bfbb2cc14e97b0ecf88f689",
+          "sha256": "816bd96c76878691c25e965a6b93dc45ce34e0d788f362ddad038284c61122bf"
+        },
+        "src/client/settings-locale.ts": {
+          "upstreamSha256": "1ff2f3a9a375870faaf6cafb9434b8fdb50ebf628acc2a47e450a0ae2ac6b35f",
+          "sha256": "04c7599990febadc7fde12d14e0d89d2425cd7cf9250a720c8d6ea441176e309"
+        },
+        "src/client/settings.tsx": {
+          "upstreamSha256": "1e1da552b8fdc9d0c4d07b6793916cb9e6344b8b5ed8d81be58f15d7deebd139",
+          "sha256": "80f44ea0cfe8faff1d4523b27ca7dae9395b04760660f52d9ae6a69ae079ae20"
+        },
+        "src/storage.ts": {
+          "upstreamSha256": "4f3ff4878ca81a7f4c87e97a4ce8bd0ba6e96b008f3b19d21f4d9e82612e1e18",
+          "sha256": "32b34fb6d6ccfb87e0e9ac353cd88aaba3bafe1b6d0635cecedc28f170ac78de"
+        },
+        "src/tool.ts": {
+          "upstreamSha256": "403dfd8dab2fd4b724b0938e0dd77bcfc00190afde15b94114ff4720484319f4",
+          "sha256": "0aacdb5f9e1276ac4315932b07d97e85749ddae98097e86a5a6b03af2c1ffd51"
+        },
+        "tests/frame-height.spec.tsx": {
+          "upstreamSha256": null,
+          "sha256": "c8aae257492f3bed4f148f92b16609e7eb1e8080296f92aa104caf3e2a303ef6"
+        },
+        "tests/frame-images.spec.tsx": {
+          "upstreamSha256": "1de0ffb8023914a8bb506ccce20aa7cde28b14f33696fea21c41943719a6c969",
+          "sha256": "4e03261cb5951041456dc9effa76bb5cb2c443209d41730355f7c6c734b3c67a"
+        },
+        "tests/page-launcher.spec.tsx": {
+          "upstreamSha256": "d7604f98217ae6936ffbaff08774b18757967a816ffe231ec1c1cdf214cf4f93",
+          "sha256": "fa876e6bda1a66955750ca4eec8ef3913e2d881eeda63d261748229d237da71d"
+        },
+        "tests/prompt-bridge.spec.tsx": {
+          "upstreamSha256": "3814e0693775f1324bb47f5597482b464222051bd660a0df956e7c2c3b59b5e2",
+          "sha256": "16f070ba538088b0af9753e252662b86a75353637c5ee5821b6f0ed109266cae"
+        },
+        "tests/storage-commit.spec.ts": {
+          "upstreamSha256": null,
+          "sha256": "b1962649756b1cf1e36f27f76042c1fdc69c312c403e5eb5a8afb8d979659064"
+        },
+        "tests/storage.spec.ts": {
+          "upstreamSha256": "a56c830a0b9adfbc6944f0b2c8c4468ccebece02dfef8103d979b83d9e0e365e",
+          "sha256": "a5e01402a69e9d784fcb45b3fea5d63bf00c70e643fb7b9dad6908eef05108fe"
+        },
+        "tests/turn-cards.spec.tsx": {
+          "upstreamSha256": "e7e359b505b17cab121843fbe9979e0a39fc9e7c12e5c013a8646eaf989f1ef0",
+          "sha256": "674e074c47d7c49b324c4b3b81e9d9c281641593187f1b2e881a0d8b49bb314e"
+        },
+        "tests/tool.spec.ts": {
+          "upstreamSha256": "8947246170a19a9531096d234c83f7305a2e5a93023e2bbe75f15581b9e69514",
+          "sha256": "8de817a3e658d8ce6983516be51542310c5c372746d2f02781b4990595d681b3"
+        },
+        "tests/card-images.spec.ts": {
+          "upstreamSha256": "bd04d320a71f8cbb2d2e60a7549f328f5af432e6b524082f658c538e75ef915e",
+          "sha256": "025fd7737e460506988e05f92c37ba17bb95e4bf919c532c9a66bf2721535545"
+        },
+        "assets/visualize-skill.md": {
+          "upstreamSha256": "e2294e47193a1b192441543930f48108b3810c6a32070d8166ff8acf612752bf",
+          "sha256": "7fadb66a07e1f1b6fecb9540ee5686caae1a0e2f51c99c4d088dfa0e8c530391"
+        },
+        "cordis.patch.yml": {
+          "upstreamSha256": "7dc6a89a06c2dac315b7e2fabafb65b3aeda0ddbf94bd5e06000afc351ab5237",
+          "sha256": "57f224e8211db853e09bea2a43021f3fae5469855669b0855a8f85abc7f7d789"
+        },
+        "src/bridge.ts": {
+          "upstreamSha256": null,
+          "sha256": "1c3919f4d315000d98dae47157ab9bec8176bd1adbce5a5de985d7288a2a9861"
+        },
+        "src/client/data-bridge.ts": {
+          "upstreamSha256": null,
+          "sha256": "6e4d881c5d5a1fd1f0d668815c86f3e404f902794666910e0711f01496c2c575"
+        },
+        "src/client/data-feed.ts": {
+          "upstreamSha256": null,
+          "sha256": "34289e086264599352313bb0d5436a2a5026c2b2b95be3d1bc8d90201a6ac5ec"
+        },
+        "src/data-protocol.ts": {
+          "upstreamSha256": null,
+          "sha256": "d5b2c17759daee19bccf727e7bff0d0dc1a03d59ccdd2850e1d9fcaf0733dc0a"
+        },
+        "src/fragment.ts": {
+          "upstreamSha256": "c2cbb16e0bfd8007c348d4bb8a9472078d9776b4360d9f3f30153a8eb3a75a1c",
+          "sha256": "a6e6a58e7c5b8634177b4197388860689ced04673f6cd5d29c95b8e859ea8e17"
+        },
+        "src/index.ts": {
+          "upstreamSha256": "c54cff730cdde17c71dccdda1d21ccbb6badb54af646ca44a15bfa7ca0beafb8",
+          "sha256": "3831cc1238666ef5969869c758937e67648f6d2ea5faf163a10d78856fe9a3fb"
+        },
+        "src/kit.ts": {
+          "upstreamSha256": null,
+          "sha256": "c7b824b45a053c11bf1bdcc13d1e801ebb9bad2ab01d94131acd36e4ca39a2aa"
+        },
+        "src/shell.ts": {
+          "upstreamSha256": "3b01706893d03347a04cf12bad4c8925fdb270e98134197801ee815c7a69f43a",
+          "sha256": "f4d910d53c87b8852e0a96e94335f34e56c64b1a7288f63fab86599ef521c90e"
+        },
+        "src/skill.ts": {
+          "upstreamSha256": "2dd93a3ad4679d94ee02ec32e0c475c21212eb5ea1fee725103479dfcc06d4cd",
+          "sha256": "0410d6a481c260a8d0ae4382094795eff99e2887747399af9200ed9417f8b887"
+        },
+        "src/viz-helper.ts": {
+          "upstreamSha256": "35b4bd39dac468fc4f3b8fd73210bdc423dd652ba7a9635f740c4e18b8eab605",
+          "sha256": "19ae54285baeb06c884bf95e9027f07503d9053a82042741ba3a4272f3456e06"
+        },
+        "tests/bridge.spec.ts": {
+          "upstreamSha256": null,
+          "sha256": "a77a60e35bda75de9c0d9c54d8549dc62229b5a8b217995c3508d298d8a2a0fb"
+        },
+        "tests/data-bridge.spec.tsx": {
+          "upstreamSha256": null,
+          "sha256": "dd86f0dda7bc8a5536bf625ff8369031c463477ea4fa39b897874e23da8016b2"
+        },
+        "tests/data-feed.spec.ts": {
+          "upstreamSha256": null,
+          "sha256": "0bd7f839b79a4eac06f938a692aa739d6a89f3642fd664a2464c62a6f94bf2cb"
+        },
+        "tests/data-protocol.spec.ts": {
+          "upstreamSha256": null,
+          "sha256": "ceb73a21825ba5bd5cae7eaccaba8df3000cb89a36b528f69cd4c3d93946d2e4"
+        },
+        "tests/kit.spec.ts": {
+          "upstreamSha256": null,
+          "sha256": "32726c89ca1cfaa6aed0a68f6b0edb2ab84dd55d91d6ec06ff683fae5c9858a6"
+        },
+        "tests/live-uses.spec.ts": {
+          "upstreamSha256": null,
+          "sha256": "cf660b2cdcdab7744a8beafdb0d587ee7ec3842f32d2dbfab4552a45e415351e"
+        },
+        "tsconfig.client.json": {
+          "upstreamSha256": "78f7c9f1bf2c9ce6410d0cc7521df22fcccfa73d2abcda3398cfe4e2b77b7654",
+          "sha256": "a95fe016bc1fb316598a213a24e040bc92001ef430ea29b7857fdec1d37361d7"
+        },
+        "tsconfig.json": {
+          "upstreamSha256": "61f95fcb69091222c9d89c44cbc6b08ba823f6a53e02fb730cee5ceedb8a5017",
+          "sha256": "036c9e9f7d5a57a8dead12cf1767c9c0a40620c4e8a01f2fb6fe310408de0eab"
+        },
+        "tsdown.config.ts": {
+          "upstreamSha256": "080973eed62ca6fa1fc7a66ef02285264d5827ec4f853c5abc785cf5d8f7798a",
+          "sha256": "3b301497e40538daec0262adf80d3334fc78c2fc58b2275f0f846cf6ff5f09e0"
+        },
+        "src/client/BotCard.tsx": {
+          "upstreamSha256": null,
+          "sha256": "899204bcb39d3850bd43c9280d92a73ecf4e4dda4e5dba75643c814e21983d97"
+        },
+        "src/frame-css.ts": {
+          "upstreamSha256": "e1f679add2b0160539d941bd323c1a2eda4bdaaab352b2aec50a784d77a1cf08",
+          "sha256": "e7d42b5701973282ab014d4f91711f51ea34ebff6a97a11dad8970c9f682a61f"
+        },
+        "tests/bot-card.spec.tsx": {
+          "upstreamSha256": null,
+          "sha256": "be3e09fc48c70d0712c7dbc4e892d9d41572cb5f8c42bc4a9a6b57221d8803b9"
+        },
+        "tests/frame-helpers.spec.ts": {
+          "upstreamSha256": "aed27a3db0cbc18a4fa1a8bf1deb8e1d2b0152d7ac18ae7a77e41a6c644c0c7a",
+          "sha256": "5715ec5e9df814b07554b59d25c21fb3d17cccab1a5c8afc4e79bde20d2ba75a"
+        },
+        "lib/bridge.d.ts": {
+          "upstreamSha256": null,
+          "sha256": "851602aa5d8b75e6056a33d036279de533eec0aab13828033eb07cffea1e2d18"
+        },
+        "lib/bridge.js": {
+          "upstreamSha256": null,
+          "sha256": "6e80c2033e1c1248f2f3d6ebbc72237929d2a145edcd26ae151554e3e53cff85"
+        },
+        "lib/shared-bridge.d.ts": {
+          "upstreamSha256": null,
+          "sha256": "a9ff302658743454b8c461412a23298cb1123fd5961dda3f90935b94acacc200"
+        },
+        "lib/shared-fragment.js": {
+          "upstreamSha256": null,
+          "sha256": "cbadad2fe571b8a695d0b40b6cdd42b2857ffd18607c4fb341f2c77acb204b56"
+        },
+        "src/confine.ts": {
+          "upstreamSha256": null,
+          "sha256": "ae8b59b92d9eac2a7a29df7e2574f656ff31558ff3565fbfcfd609910c4b62f3"
+        },
+        "src/lint-gate.ts": {
+          "upstreamSha256": "b5400d78c2b2f0435ad4a61b1345a3d85f677bb40b9f13c08737908c841127cb",
+          "sha256": "720bc59117dc25786723ecb1496eee94878b344c6f50fd44522e2b7a2092df7f"
+        },
+        "src/lint.ts": {
+          "upstreamSha256": "e791cced0eb51a16e168ccedaa96d25c449af303e708acd1ecd5213d6b75f98f",
+          "sha256": "38e10dc3a1a9c6863b8dbc654e88957f2a22fdd616ea6dd7c62db34dda871c0b"
+        },
+        "tests/confine.spec.ts": {
+          "upstreamSha256": null,
+          "sha256": "91d5d36af80b767dc4d874bbe75ac90983d47a16026b2db4681777aea03b67d9"
+        },
+        "assets/references/charts.md": {
+          "upstreamSha256": "78a08d01f574596caeb2f1e84b0e376465da55f99867b33a3431fde63f52b2aa",
+          "sha256": "09def65b939d57534a1cd2d5c6e6a6e15c275b38852a0eab96a26663472f669f"
+        },
+        "src/bind.ts": {
+          "upstreamSha256": null,
+          "sha256": "ed20c975529180c8d8aa58878a344197f709b52590405ce8c1f95fff8420d923"
+        },
+        "tests/bind.spec.ts": {
+          "upstreamSha256": null,
+          "sha256": "0ea63dc24abd81a710e85573d7a2380dbbbaf0137bea348dccfb726eb7a078b4"
+        },
+        "tests/style.spec.ts": {
+          "upstreamSha256": "296aeb1cb837617cb8eda69595498dfbf902835100d3fbb9f2b8d3db072eb341",
+          "sha256": "0d29308b344180fd161f103bda335256153cf3e053b1c0bdcbb54aa48c9bcda5"
+        },
+        "tests/tool-retell.spec.ts": {
+          "upstreamSha256": null,
+          "sha256": "251677afbf71338de6f062365b685709022d0e4dc8ffb25c7ac11c928b0dc21c"
+        },
+        "tests/media.spec.ts": {
+          "upstreamSha256": null,
+          "sha256": "af4b0df5e62219aa01060fb3f52b1af49cebcbc76b49a7b8acc058f8cb2bd537"
+        },
+        "tests/actions.spec.ts": {
+          "upstreamSha256": null,
+          "sha256": "c2b58f9258eb8dbac4f2e5aa8605a481fcf789cd8f5d46ec27061f365ea6433a"
+        },
+        "README.en.md": {
+          "upstreamSha256": "8bbeab8dbfc707639d2c2e2bb88cfc92717b99dda24fa6db7ccac8fb35cc6fde",
+          "sha256": "5aa93244972bcb233e1ac121483d279289087d8632bec0c21e52b1e0871b20be"
+        },
+        "README.md": {
+          "upstreamSha256": "f8108849a46567bf7f0538c13dce68bac0262449935577d8731c796e8657686f",
+          "sha256": "f6fd7c862092c47d601f7b490ccdc761a293c250638f5303d07c2722658f3e14"
+        },
+        "src/client/link-bridge.ts": {
+          "upstreamSha256": null,
+          "sha256": "d09656533f95b60c3698f15cb89c544a4a9c61cababafb0770a3f258f734e161"
+        },
+        "tests/link-bridge.spec.tsx": {
+          "upstreamSha256": null,
+          "sha256": "c015320bc4b17192a378ce097687dee4c010e274e278aecd8c91cddc596b893d"
+        }
+      }
+    }
+  }
+}

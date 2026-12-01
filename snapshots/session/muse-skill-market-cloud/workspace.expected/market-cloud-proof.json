@@ -1,0 +1,21 @@
+{
+  "publicationId": "22222222222222222222222222222222",
+  "publisherId": "11111111111111111111111111111111",
+  "archiveSha256": "e20bca0325d4554c8d172faec26d55e5b165e347244715421cd62bce5f67fa53",
+  "presetPortrait": "storyboard-reviewer",
+  "portraitBindingPreserved": true,
+  "realGatewayAuthentication": true,
+  "privateDraftRefusedToReader": true,
+  "explicitSubmissionAndApproval": true,
+  "publishedRevision": 3,
+  "wholeArchivePreserved": true,
+  "distinctLocalAndCloudIdentities": true,
+  "localInstallDisabled": true,
+  "activationDefaultsUnchanged": true,
+  "completeResultsReachedNextModel": true,
+  "modelRequests": 6,
+  "toolCalls": 5,
+  "ptcDispatchStarts": 0,
+  "ptcDispatchSettles": 0,
+  "tenantStarts": 0
+}

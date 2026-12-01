@@ -1,0 +1,128 @@
+# 从一个 main 提交发布账号网关
+
+[English](README.md) | 中文
+
+从 Muse `main` 的单个提交 S 发布账号与模型网关（云服务器上的 `muse-minimal-accounts.service`）。新发布版用 S 中的 [`services/muse-accounts`](../../services/muse-accounts/README.zh.md) 和 `integrations/localminidrama` 替换运行中发布版的这两个目录，其余内容沿用运行中的发布版。
+
+在能通过 SSH 访问 Git 主机和服务器的任意机器上运行发布脚本。Git 命令只在 Git 主机上执行。每个脚本都接受短或完整提交 ID 作为 S，提交不是本地 `main` 或其祖先时拒绝执行；设置 `ALLOW_OFF_MAIN=1` 可以放宽该限制。
+
+| 变量 | 含义 |
+|---|---|
+| `MUSE_RELEASE_GIT_HOST` | Git 主机的 SSH 目标，例如 `user@host` |
+| `MUSE_RELEASE_GIT_REPO` | 本仓库在 Git 主机上的路径 |
+| `MUSE_RELEASE_SERVER` | 云服务器的 SSH 目标，使用 root |
+| `MUSE_GATEWAY_RELEASES` | 可选；服务器上的发布根目录，默认 `/opt/muse/platform/releases` |
+| `MUSE_GATEWAY_OPS` | 可选；服务器上的运维根目录，默认 `/opt/muse/platform/operations` |
+| `NPM_CONFIG_REGISTRY` | 可选；服务器上 `npm ci` 使用的 npm 源 |
+
+`$OPS` = `<运维根目录>/gateway-main-<S 短 ID>`（仅 root 可访问），存放服务器脚本、日志、`prepared.json`、`diff.txt`、保存的 drop-in 和 `activation.json`。
+
+## 步骤
+
+| 步骤 | 命令 | 服务 |
+|---|---|---|
+| 0 | `./prepare.sh S --check-only` | 不变（只读） |
+| 1 | `./prepare.sh S [--from=<发布名>]` | 不变 |
+| 2 | 在服务器上阅读 `$OPS/diff.txt`：只应出现 S 要改动的文件 | 不变 |
+| 3 | `./switch.sh S check` | 不变（只读） |
+| 4 | 在空闲时段、通知云端转写负责人后运行 `./switch.sh S activate` | 停止并启动一次，通常不超过 15 秒 |
+| 失败时 | `./switch.sh S rollback` | 停止并启动一次 |
+
+每次网关重启都会影响所有 Muse 用户：把改动合并到一个发布版中，只重启一次。每一轮都记录在服务器的网关变更队列（`<运维根目录>/gateway-queue.md`）中。
+
+## 各脚本的操作与影响范围
+
+- **prepare.sh** 解析 S，把 `git archive S services/muse-accounts integrations/localminidrama` 经运行脚本的机器转发到服务器，并在两端校验 sha256，然后以临时单元 `muse-gateway-prepare-<短 ID>` 运行 `server/prepare-server.sh`：
+  1. 基准为该单元正在运行的发布版（取自其 `WorkingDirectory`），或 `--from` 指定的发布版。
+  2. 用 `cp -a` 把基准复制到 `<发布根目录>/<北京时间日期>-main-<短 ID>.partial`。这样会沿用共享的 `gateway/services/node_modules`、`gateway/deployment` 和 `gateway/third_party` 链接、`studio/`、`runtime/` 以及私有的 studio 配置，这些内容目前都不由本仓库构建。
+  3. 用归档替换 `gateway/services/muse-accounts` 和 `gateway/integrations/localminidrama`，然后用 `npm ci --omit=dev --ignore-scripts` 安装网关锁定的依赖。
+  4. 对这两个目录中的每个 `.mjs`、`.js` 和 `.cjs` 文件运行 `node --check`。
+  5. `diff.txt`：按 sha256 列出相对基准变更、新增和删除的文件，不含 `node_modules`。
+  6. 去掉目录名中的 `.partial`，`SOURCE_COMMIT` 记录 S，`prepared.json` 记录新发布版、基准和线上发布版。
+  - 它从不改动服务单元、其 drop-in、`/etc` 或 `/var/lib` 下的配置，也不改动其他发布版。
+- **switch.sh** 把服务器脚本复制到 `$OPS` 并运行 `server/switch.py`；`activate` 和 `rollback` 以临时单元运行，SSH 连接中断也不会让它们只做一半。
+  - `check` 和 `activate` 要求该单元仍在运行 prepare 记录的线上发布版，否则拒绝执行。生效的 drop-in 是按文件名排序最后一个设置 `ExecStart` 的文件；它还必须设置 `WorkingDirectory`，并至少两次写出线上发布版路径。
+  - `activate` 保存该 drop-in，把其中的线上发布版路径替换为新发布版，运行 `daemon-reload` 和 `systemctl restart --no-block`，25 秒后仍未停止的旧主进程会被结束；然后最多等待 150 秒，直到新主进程从新发布版运行，并且在该单元的 `MUSE_PORT` 上以其 `MUSE_PUBLIC_ORIGIN` 的主机名请求 `GET /login` 返回 200。失败时恢复 drop-in 并重启上一发布版。完成后写入 `activation.json`。
+  - `rollback` 恢复保存的 drop-in 并重启上一发布版，健康检查相同。
+  - 模型目录（`MUSE_MODEL_CONFIG`）、环境文件和密钥不属于发布版；作为单独的步骤修改并记录。
+
+## 发布可能需要的配置
+
+网关新功能大多在配置前保持关闭，但有几项默认开启：查停用名单、供应商余额类拒绝改回 503、连接重试和地址缓存、启动时建生成库；[生产源码表](../../services/muse-accounts/README.zh.md#production-source)列出了每项设置及默认值。`activate` 之前，把该单元的环境文件与 S 中网关启动时会拒绝的设置对照：移除供应商直连后，`MUSE_DESKTOP_MODEL_TRANSPORT` 取 `relay` 以外的值，以及已退役的 `MUSE_ZHIPU_DIRECT_*` 和 `MUSE_USAGE_RATE_PER_MINUTE` 变量，都会阻止启动，`switch.py` 随后自动回滚。除非飞书登录配置把 `organizationSync` 设为 `false`，否则登录时会查询飞书部门；首次发布含此功能的版本前，确认飞书应用已开通并发布三项用户身份通讯录权限，或设为 `false`，或在单元里设 `MUSE_FEISHU_ORGANIZATION_SYNC=off`。环境文件和配置文件的修改与发布版放在同一次重启中，并记录这次修改。
+
+## 剧壳导入定时器
+
+剧壳导入（[`shell-import.mjs`](../../services/muse-accounts/README.zh.md)）用 `services/muse-accounts` 在某个 `main` 提交 C 上的单独一份运行，放在网关发布版旁边，所以换到新提交时什么都不用重启。[`shell-import/shell-import-timer.py`](shell-import/shell-import-timer.py)（root）负责准备、检查，并把它装成 `muse-shell-import.service` 和 `.timer`，每 4 小时（北京时间 02:20、06:20……）以 `muse-gateway` 身份、用主人存着的连接器 token 跑一次：
+
+1. 在有仓库的机器上：`git archive --format=tar -o muse-accounts-<C10>.tar C services/muse-accounts`，`<C10>` 是 C 的前 10 个字符，再 `shasum -a 256 muse-accounts-<C10>.tar > SHA256SUMS`。把两个文件拷进 `/opt/muse/platform/operations/shell-import/incoming/`（只有 root 能进）。
+2. `shell-import-timer.py prepare C`：核对 sha256，确认包是 C，解到 `/opt/muse/platform/releases/shell-import-<C10>`，再以 `muse-gateway` 身份加载导入任务的模块。
+3. `shell-import-timer.py trial C`：用一个没有 token 的账号跑一次，必须在调用对方之前停下。C 改了匹配或分集规则时，这第一次打开会让下一轮把每部剧重新检查一遍。
+4. `shell-import-timer.py install C`：按 C 写好两个单元并开启定时器。定时器会补跑：关着的时候错过了整点，装上时马上跑一轮；否则下一次在下一个 4 小时整点跑。`run-now` 马上跑一轮并打印数量；`status` 显示定时器、正在用的提交和最近几轮；`remove` 关掉定时器，导入文件夹留着。
+
+脚本只打印状态和数量，从不打开连接器钥匙文件、连接器数据库或环境文件。
+
+## 下次发版要带的设置
+
+[`next-release.conf`](next-release.conf) 列出下一次网关发版要写进自己 drop-in 的 `Environment=` 行。发版脚本把它们抄进新的 drop-in，发完把这个文件清回只剩 `[Service]`。
+
+## r40 发布脚本
+
+2026-11-28 的 r40 发布改动的不只是上面脚本替换的两个目录：它还新增了一个模型目录，以及一个自带公开模型设置的 drop-in。它的服务器脚本放在 [`r40-20261127/`](r40-20261127/)；提交、路径、模型 ID 和 drop-in 名称都按那次发布写死在脚本里。
+
+- `r40-build.sh` 在 r38 发布版（全是实文件）的副本上，从脚本里写定的 `main` 提交构建 `<发布根目录>/20261127-r40`；写入目标解析到新目录之外或是链接时就停止。
+- `make-models-1128.py`（root）写出模型目录 `models-1128`：在 `models-1126` 的基础上加 `deepseek-v4.1-flash-abliterated`、`kimi-k3.1-pro` 和 `kimi-k3.1-pro-highspeed`。只打印 ID、数量和摘要。
+- `r40.py`（root）有 `check`、`stage`、`stage-check`、`stage-stop`、`activate`、`after` 和 `undo` 几种模式。试跑用单独的 `muse-r40-staging.service`，监听 `127.0.0.1:19395`，有自己的测试账号和目录。没有通过的 `stage-check` 记录时 `activate` 拒绝执行；它只重启一次，健康检查失败就回到上一发布版；`undo` 删除 r40 的 drop-in 并重启一次。
+
+## r41 发布脚本
+
+2026-11-28 的 r41 发布保留 r40 的 drop-in，只在它后面加一个 drop-in：改发布版路径，并用 `LoadCredential=` 把连接器钥匙文件交给网关。它的服务器脚本放在 [`r41-20261128/`](r41-20261128/)；提交、路径和 drop-in 名称都按那次发布写死在脚本里。
+
+- `r41-build.sh` 在线上 r40 发布版的副本上，从脚本里写定的 `main` 提交构建 `<发布根目录>/20261128-r41`，写入路径检查和 r40 的构建一样。
+- `r41.py`（root）的模式和 r40 相同。`check` 和 `activate` 只用 `lstat` 看 `/etc/muse/connector.key`（root:root、0600、大小能装下 32 字节钥匙），从不打开它；不符合时 `activate` 拒绝执行。`stage` 给试跑单元一把自己的临时钥匙。`stage-check` 多查连接器状态、用假 token 测真实的 nexus 和剧壳、过期、剧本直链限制、调用记录、静态加密、删除，以及上游拒绝时带原因并写进日志。`undo` 删掉 r41 的 drop-in，回到 r40。
+
+## r41.1 和 r42 发布脚本
+
+这两版都保留之前所有的 drop-in，各自在后面加一个；服务器脚本在 [`r41.1-20261128/`](r41.1-20261128/) 和 [`r42-20261128/`](r42-20261128/)，提交、路径和 drop-in 名称都按那次发布写死在脚本里。每个 `*-build.sh` 都在线上发布版的副本上构建新发布目录，写入路径检查和 r40 的构建一样。`r411.py` 和 `r42.py`（root）的模式和 r41 相同（`check`、`stage`、`stage-check`、`stage-stop`、`activate`、`after`、`undo`）；`stage-check` 跑上一版的所有检查，再加上自己的。
+
+- r41.1：连接器地址写明，连接器的 token 只对主人点名的连接器走明文 http（`activate` 加 `--allow-plaintext=nexus,drama-shell`），对方主机能用 https 以后自动改走 https。`undo` 回到 r41。
+- r42：额度名单不再拦聊天，供应商没钱时报成暂时不可用，记下剧变的请求编号，`gpt-6.1-sol` 公开，剧壳上传接口单独限速。`undo` 回到 r41.1；在 r41.1 上，新鲜的停用名单里的账号聊天又会被拒，而管理台写的理由却说聊天照常，所以退回前先看 `check` 里的停用名单。
+
+## r43 发布脚本
+
+r43 发布保留之前所有的 drop-in，在 r42 的后面加一个：改发布版路径，把 `MUSE_STUDIO_CONFIG` 指向发布版自己的 `studio-config.json`，并取消已退役的 `MUSE_FEEDBACK_AI_CONFIG`；公开模型设置仍在 r42 的 drop-in 里。它的服务器脚本放在 [`r43-20261128/`](r43-20261128/)。`make-r43.py` 在本机用一个完整的 `main` 提交运行，通过每处都必须精确匹配的文本替换，从 r42 的脚本写出 `r43.py` 和 `r43-build.sh`；再跑一次就能把这次发布换到更新的提交。
+
+- `r43-build.sh` 在线上 r42 发布版的副本上，从那个提交构建 `<发布根目录>/20261128-r43`，写入路径检查和 r40 的构建一样，并给副本一个自己的 Studio：抄过来的 backend 和 web 文件必须和 r23 的逐个相同，backend 里指向 r5 的 `node_modules` 链接换成一个逐文件核对过的副本，`studio/` 下任何链接都不能指向发布版之外，`studio-config.json` 是 r23 的 Studio 设置只把两个根改到 r43，按 r23 的所有者和 0600 写出，并以网关账号用发布版自己的加载器读一遍。
+- `r43.py`（root）的模式和 r42 相同。`stage-check` 跑 r42 的所有检查，其中剧壳建剧接口和它的记录落在试跑连接器目录里，再加上 `studio-config`：以网关账号用发布版自己的加载器读发布版的 Studio 设置，并用两个 Node 各开一个内存数据库。健康检查通过后，`activate` 用改名把退役的意见 AI 文件移到 `/root/retired-20261128`（从不打开它）并记下这次移动；这一步失败只报告，网关留在 r43。`undo` 回到 r42、回到 r23 的 Studio 设置和那个文件原来的位置，退回前先确认 r42 自己的意见存储能打开现有记录。
+
+## r44 发布脚本
+
+r44 保留之前所有的 drop-in，在 r43 的后面加一个：改发布版路径，加 `MUSE_CONSOLE_PAGES=/console`、`MUSE_JUBIAN_SYNC=on` 和 `MUSE_JUBIAN_IMPORT_ROOT=/var/lib/muse-shell-import`；`MUSE_STUDIO_CONFIG` 仍由 r43 的 drop-in 指向 r43 的文件。服务器脚本在 [`r44-20261201/`](r44-20261201/)；提交、路径和 drop-in 名称都写死在脚本里。
+
+- `r44-build.sh`（root）把 r43 复制成 `<发布根目录>/20261201-r44`，`gateway/services/muse-accounts` 换成这个提交的文件，保留发布版自己的 `node_modules`。它核对归档的提交和成员，并要求相对 r43 的文件差异和给定的 git diff 完全一致。
+- `r44.py`（root）有 `check`、`stage`、`stage-check`、`stage-stop`、`activate`、`after`、`undo`、`nginx-check`、`nginx-apply` 和 `nginx-undo`；`local-trial` 在任意机器上跑试跑的那套检查。试跑单元是 `muse-r44-staging.service`，监听 `127.0.0.1:19396`，用自己的空状态和钥匙，不读线上环境文件。`activate` 要有通过的 `stage-check` 记录，只重启一次，健康检查失败就回到 r43；`undo` 删掉 drop-in，重启一次回到 r43。nginx 几个模式给 `/console/` 加 90 秒读超时，把 `/data/` 网页入口换成数据站的 service、Muse 客户端和 health 接口；其他 `/data/api/` 回 404，其他 `/data/` 页面跳到 `/console/data`。两个文件的 sha256 和写死的不一样就拒绝，改之前把两个文件备份到 `/root` 下，数据站的钥匙只显示成 `<hidden>`。
+
+## r45 发布脚本
+
+r45（2026-12-01）保留之前所有的 drop-in，在 r44 的后面加一个：r44 的设置，再加 `next-release.conf` 里的 `MUSE_TEXT_ONLY_MODELS=deepseek-v4.1-flash-abliterated`；nginx 不变。服务器脚本在 [`r45-20261201/`](r45-20261201/)；提交、路径和 drop-in 名称都写死在脚本里。
+
+- `r45-build.sh`（root）把 r44 复制成 `<发布根目录>/20261201-r45`，去掉 r44 的回执，`gateway/services/muse-accounts` 换成这个提交的文件，保留发布版自己的 `node_modules`。它核对归档的提交和成员，并要求相对 r44 的文件差异和给定的 git diff 完全一致。
+- `r45.py`（root）有 `check`、`stage`、`stage-check`、`stage-stop`、`activate`、`after` 和 `undo`；`local-trial` 在任意机器上跑试跑的那套检查。试跑单元是 `muse-r45-staging.service`，监听 `127.0.0.1:19397`。`activate` 要有通过的 `stage-check` 记录，只重启一次，健康检查失败就回到 r44；`undo` 删掉 drop-in，重启一次回到 r44。`after` 统计切换以后 nginx 在聊天和模型清单两个接口上的回复。
+- `kimi-off.py`（root，放在 `r45.py` 旁边，用它的函数）把 `kimi-k3.1-pro` 和 `kimi-k3.1-pro-highspeed` 从公开清单里拿掉（主人 2026-12-01 11:15），用一个十九个 z 的 drop-in 覆盖 r42 的 `MUSE_PUBLIC_MODEL_IDS` 和 `MUSE_PUBLIC_MODEL_ROLES`。试跑（`127.0.0.1:19398`）用合成的模型目录运行 r45。`stage-check` 核对成员清单是否按配置顺序列出指定的四个型号，以及 `deepseek-v4.1-flash-abliterated` 是否只收文本。任一检查失败时以非零状态退出。`activate` 要求最近一次检查全部通过且试跑已经停止。`undo` 删掉 drop-in，重启一次，两个 kimi 就回来。
+
+## r46 发布脚本
+
+r46（2026-12-01 12:23，主人 11:31 批准）关掉自助注册：把 r45 复制一份，换上这个提交的 `services/muse-accounts`，在 kimi-off 后面加一个二十个 z 的 drop-in，设 `MUSE_SELF_REGISTRATION=closed`，`/register` 回 403。飞书登录和已有账号的密码登录不变，r45 和 kimi-off 的 drop-in 照旧生效。服务器脚本在 [`r46-20261201/`](r46-20261201/)，用法和 r45 一样；试跑单元是 `muse-r46-staging.service`，监听 `127.0.0.1:19400`，拒绝注册后会核对账号列表，确认该次尝试没有创建账号。切换前必须有与构建提交一致的试跑记录，且账号列表等所有检查均通过。服务重启后核对 `/login` 返回 200、`/register` 返回 403。`r46.py undo` 删掉 drop-in，重启一次回到 r45。
+
+- `disable-two.py`（root）在 2026-12-01 12:49 按主人（12:46）的话停用了两个自助注册的账号：董佳琪（`a95fd033c16b7eb1`）和董佳棋（`d08c05d2e818f757`）。做法是停网关，以主人的账号 `ylk` 的身份用网关自己的 `store.setDisabled` 打上停用标记，对比全部 572 个账号（只有这两个变了，变的只有 `disabled` 和 `revision`），再启动网关（停了 13 秒）。停用前的账号文件留在 `/root/accounts-before-disable-20261201T124900.json`。网关停用账号不记审计日志，这一条就是记录；要恢复，用同样的办法把标记改成 `false`。 账号更新无法通过校验时，脚本会恢复原账号文件。停用校验和网关恢复均通过后才写成功记录。
+
+## r47 发布脚本
+
+r47（2026-12-01 18:30，主人 18:24 批准）按主人定的顺序公开六个模型，并把它们串成一条链：把 r46 复制一份，换上这个提交的 `services/muse-accounts`；`make-models-1201.py write` 在 `models-1128` 基础上建出 `models-1201`（给 `jubian` 线路加上 `deepseek-v4.1-flash-1017` 和 `gemini-4-argon`/`carbon`/`hydrogen`，钥匙只在进程里复制，从不打印）；在 r46 后面加一个二十一个 z 的 drop-in，写入新目录的 `EnvironmentFile`、`MUSE_PUBLIC_MODEL_IDS`、`MUSE_PUBLIC_MODEL_ROLES`、`MUSE_MODEL_FALLBACK_CHAIN` 和 `MUSE_RETIRED_MODEL_IDS`。服务器脚本在 [`r47-20261201/`](r47-20261201/)，用法和 r46 一样；试跑（`127.0.0.1:19401`）用假的模型目录，检查成员看到的清单：先是按顺序、带用途说明的六个，再是标成暂不可用的已下架模型。`after` 还按请求的模型统计实际由谁回答、跳过了哪些。`r47.py undo` 删掉 drop-in，重启一次回到 r46（旧清单和 `models-1128`）。
+
+## r48 发布脚本
+
+r48（2026-12-01 19:20，主人 19:15 批准）是 r47 只加上模型链的内存修复（后面的模型从记下的那几个字段重建请求，不再复制整个请求体）；常驻内存从 r47 上线 15 分钟时的约 3 GB 降到 r48 的约 1 GB。它的二十二个 z 的 drop-in 只把服务指向 r48；r47 的 drop-in（`models-1201`、六个模型、模型链和下架清单）照旧生效。服务器脚本在 [`r48-20261201/`](r48-20261201/)，用法和 r47 一样（试跑在 `127.0.0.1:19403`）。`r48.py undo` 回到 r47；不要退到 r47 之前，因为云上 Bot 现在用的是 `deepseek-v4.1-flash-1017`。
+
+## r49 发布脚本
+
+r49（2026-12-01 22:26，按主人 20:52 的常备批准发版）是 r48 加上额度账本：每次付费调用都按人冻结、扣费。它的二十三个 z 的 drop-in 把服务指向 r49，并设 `MUSE_CREDIT_OPENING_BEFORE`（切换那一分钟：在它之前建的账号拿一次开户额度）和 `MUSE_MONEY_TREE_FILE`；`activate` 会先建 `<账号目录>/credit/` 和它的模式文件。按主脑的要求，模式文件先设成 `record`（只记账、不拦人），等管理台能给人加钱、提醒确实能送到主人以后再改；`r49.py mode enforce` 不用重启就能切换，`r49.py mode record` 或 `off` 是最快的撤回。服务器脚本在 [`r49-20261201/`](r49-20261201/)，用法和 r48 一样（试跑在 `127.0.0.1:19405`，另外检查账本的启动日志和成员的 `/api/muse/credit/me`）；`after` 还统计账本自己的日志和 402 回复。`r49.py undo` 回到 r48；`credit/` 留着，对 r48 无害。

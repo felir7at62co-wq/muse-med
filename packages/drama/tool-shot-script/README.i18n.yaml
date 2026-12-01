@@ -1,0 +1,64 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/drama/tool-shot-script/README.md
+/:
+  en: 2bd758fbbf79d6b8
+  zh: ed538faafa5c36a1
+/deepseek-ai-dsh-tool-shot-script:
+  en: b6097b098f876aea
+  zh: b64e23903a2698f3
+/deepseek-ai-dsh-tool-shot-script/summary:
+  en: 460e32751598b59c
+  zh: 34642fb1ea38cc80
+/deepseek-ai-dsh-tool-shot-script/table-of-contents:
+  en: 76368b6b1da79c80
+  zh: c7d57a49ff713e9a
+/deepseek-ai-dsh-tool-shot-script/use-this-package:
+  en: 4a435fc96eec2cd6
+  zh: 81c3f0d623927564
+/deepseek-ai-dsh-tool-shot-script/use-this-package/muse-batch-production:
+  en: 258d699fe67d413a
+  zh: 0ebacc6bb9c0958c
+/deepseek-ai-dsh-tool-shot-script/use-this-package/review-modes:
+  en: 04144af398e2c126
+  zh: 3b92704d071ff807
+/deepseek-ai-dsh-tool-shot-script/use-this-package/session-video-settings:
+  en: 184ce8aafe58826a
+  zh: 5c24c5b8860b0f68
+/deepseek-ai-dsh-tool-shot-script/use-this-package/character-state-and-the-asset-s-own-registration:
+  en: 678bf21d0af39bdd
+  zh: e960670fa6607096
+/deepseek-ai-dsh-tool-shot-script/use-this-package/project-requirements:
+  en: 2008380c03d1f96e
+  zh: d373c5b47a56442e
+/deepseek-ai-dsh-tool-shot-script/use-this-package/script-and-timing:
+  en: d94d6450a72810c4
+  zh: 210c72983e59e06e
+/deepseek-ai-dsh-tool-shot-script/use-this-package/files:
+  en: 27203187d878eed5
+  zh: b2922e001486ce7a
+/deepseek-ai-dsh-tool-shot-script/understand-the-implementation:
+  en: 6b674fb901b9793d
+  zh: 62f59dccab309dbb
+/deepseek-ai-dsh-tool-shot-script/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-tool-shot-script/model-experience/the-drama-shot-tool:
+  en: ec78493bbab82a22
+  zh: 306010d0ea406e8f
+/deepseek-ai-dsh-tool-shot-script/model-experience/the-drama-shot-tool/what-the-model-sees:
+  en: f7e9909560c1833e
+  zh: 2ea222a9075a4875
+/deepseek-ai-dsh-tool-shot-script/model-experience/the-drama-shot-tool/token-effect:
+  en: 4364f2a29be7b2c6
+  zh: fb31b30233a41f7d
+/deepseek-ai-dsh-tool-shot-script/model-experience/the-drama-shot-tool/kv-cache-effect:
+  en: 145df6d225fcd519
+  zh: fe964ef4ca30655d
+/deepseek-ai-dsh-tool-shot-script/known-limitations-and-deferred-work:
+  en: 2febeea586657f59
+  zh: 6ed3dfa19c5663f5
+/deepseek-ai-dsh-tool-shot-script/known-limitations-and-deferred-work/dev-note:
+  en: 0a1253c6f7b5e8b9
+  zh: 9f56528562c7c914

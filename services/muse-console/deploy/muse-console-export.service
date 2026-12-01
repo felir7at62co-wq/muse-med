@@ -1,0 +1,17 @@
+[Unit]
+Description=Copy gateway request metadata and generation jobs for the Muse console
+
+[Service]
+Type=oneshot
+User=muse-gateway
+UMask=0027
+ExecStart=/opt/muse/runtime/node/bin/node /opt/muse/console/current/export.mjs --source /var/lib/muse/accounts/model-usage/requests.sqlite --target /var/lib/muse-console/export/export.sqlite --gen-source /var/lib/muse/accounts/generations/generations.sqlite --calls-source /var/lib/muse/accounts/connectors/calls.sqlite --spend-source /var/lib/muse/accounts/connectors/drama_spend.sqlite --jubian-source /var/lib/muse/accounts/connectors/jubian.sqlite
+TimeoutStartSec=15min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+# The gateway creates generations/ and connectors/ on the first start of the releases that record them; until then the exporter skips them,
+# and the leading '-' keeps systemd from refusing to start while the directory is missing.
+# The source is in WAL mode: even a read-only open updates its shared-memory file, owned by this same user.
+ReadWritePaths=/var/lib/muse-console/export /var/lib/muse/accounts/model-usage -/var/lib/muse/accounts/generations -/var/lib/muse/accounts/connectors
+ProtectHome=yes

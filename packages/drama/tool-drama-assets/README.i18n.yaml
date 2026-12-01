@@ -1,0 +1,70 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/drama/tool-drama-assets/README.md
+/:
+  en: a477935e2953dac3
+  zh: c6d2c403084fb27c
+/deepseek-ai-dsh-tool-drama-assets:
+  en: 41490b4165fb2045
+  zh: 378eb1a51a0e8229
+/deepseek-ai-dsh-tool-drama-assets/summary:
+  en: b507f920afc75629
+  zh: 4dd88bdf97cf9533
+/deepseek-ai-dsh-tool-drama-assets/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: f0f7f88fe2f53b05
+/deepseek-ai-dsh-tool-drama-assets/use-this-package:
+  en: adcb58b2d63f97a4
+  zh: bd662e5e929046f5
+/deepseek-ai-dsh-tool-drama-assets/use-this-package/methods:
+  en: bab9837837077bf6
+  zh: ce503cd81d2c8ca3
+/deepseek-ai-dsh-tool-drama-assets/use-this-package/shared-project-uses:
+  en: 70cec36402a08942
+  zh: 1121796bbbfbb11f
+/deepseek-ai-dsh-tool-drama-assets/use-this-package/audio-preparation-and-current-uses:
+  en: 15bfc40db685891d
+  zh: 5535a5df4daf18c5
+/deepseek-ai-dsh-tool-drama-assets/use-this-package/read-only-matching-preview:
+  en: 4560be3ce6c37a17
+  zh: 0d94966ded962943
+/deepseek-ai-dsh-tool-drama-assets/use-this-package/centralized-reuse-preview:
+  en: 21ea0a6c7b51f565
+  zh: 6816fe94622772d7
+/deepseek-ai-dsh-tool-drama-assets/use-this-package/what-decides-the-verdict:
+  en: bf1105ddc1b5cf5d
+  zh: 88bd827349e9502d
+/deepseek-ai-dsh-tool-drama-assets/understand-the-implementation:
+  en: 3bfdf70eb6549b75
+  zh: b31d0d1fd6e3f2fa
+/deepseek-ai-dsh-tool-drama-assets/understand-the-implementation/reconciliation-design:
+  en: 589e4a5ecb2a0883
+  zh: 9f33bc0d10e1e955
+/deepseek-ai-dsh-tool-drama-assets/understand-the-implementation/source-map:
+  en: 5ed3f453df4bff58
+  zh: d2e41a6f956f2eaa
+/deepseek-ai-dsh-tool-drama-assets/further-exploration:
+  en: 2e27b1cb8164cbef
+  zh: 7a1bb480a6910b1d
+/deepseek-ai-dsh-tool-drama-assets/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-tool-drama-assets/model-experience/the-drama-assets-tool-schema:
+  en: f5f938ec2015a1b5
+  zh: 64d479b37b72ac22
+/deepseek-ai-dsh-tool-drama-assets/model-experience/the-drama-assets-tool-schema/what-the-model-sees:
+  en: 5329425a1418282c
+  zh: f75731338b0de458
+/deepseek-ai-dsh-tool-drama-assets/model-experience/the-drama-assets-tool-schema/token-effect:
+  en: 6f2578294b0c6173
+  zh: 7c1f302af00b7a93
+/deepseek-ai-dsh-tool-drama-assets/model-experience/the-drama-assets-tool-schema/kv-cache-effect:
+  en: 064f99a9c816466f
+  zh: 9a2f6d0a791202c7
+/deepseek-ai-dsh-tool-drama-assets/known-limitations-and-deferred-work:
+  en: c0339866aa4056a5
+  zh: e44919e1e8e6d6f3
+/deepseek-ai-dsh-tool-drama-assets/known-limitations-and-deferred-work/dev-note:
+  en: 5c2f4b8121fbef0e
+  zh: 5de164f06059cf55

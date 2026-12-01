@@ -1,0 +1,322 @@
+/**
+ * Muse's two tools on the console: `muse_console_read` and `muse_console_change`.
+ *
+ * They carry no permission of their own. Every call reaches the console with this person's saved Muse sign-in as
+ * `x-muse-account-token`; the console asks the gateway who that is, applies the pages' own role rule, and this package
+ * never puts the token in a result. What this package adds is only who is asking: DS Bot tells it, for each turn, whether
+ * the message was typed by the person in this Muse, or came from this account's own Bots and schedules, or from a chat app
+ * (`museSpend.whoAsked`). A chat app's turn may read what this account may read and never changes anything. A change is
+ * the person's own typing, answered on the card. A Bot's turn and a schedule's turn are answered on that same card,
+ * except one: on the owner's account, a schedule whose record says the person made it themselves in Muse goes ahead
+ * unasked, because nobody is watching to answer. A schedule a Bot or a chat app made or changed, or one nothing recorded
+ * the maker of, asks the card, so where nobody answers nothing changes. A change the console itself lists without a card
+ * (`confirm: "none"`) goes ahead for every turn that may change at all. In this account's own Bot room (`room`: only its
+ * Bots are members, no chat app writes in, and the turn was called by lines the owner typed in Muse or by the Bots alone)
+ * a change that spends no money goes ahead under the account's role without a card, and one only the person may approve
+ * is refused with a pointer to the Bot's own chat, because a group cannot show a card (owner decision 2026-11-30).
+ * Someone else using this Muse, any other group's turn and a subagent's session change nothing and read only the
+ * selection data the editor Bots choose from (`SELECTION_READS`).
+ *
+ * A change is prepared by the console first, then confirmed on the card in the person's own chat, then performed with the
+ * token preparation returned. The card is the spending rule's card, which is asked in every permission mode and refused
+ * where nobody can answer, so a chat-app turn or a schedule cannot change anything by that route.
+ */
+import { lstat, open, realpath, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import type {} from '@deepseek-ai/dsh-working-directory'
+import { MuseConsoleError } from './console.ts'
+import type { MuseConsoleAbilities, MuseConsoleClient, MuseConsoleFailure } from './console.ts'
+
+/** Read tool name, also named to the approval service as a tool whose question is asked under every permission mode. */
+export const CONSOLE_READ_TOOL = 'muse_console_read'
+/** Change tool name, also named to the approval service as a tool whose question is asked under every permission mode. */
+export const CONSOLE_CHANGE_TOOL = 'muse_console_change'
+
+/** The largest export one save streams, so a wrong filter cannot fill the disk. */
+const RECORDS_MAX_BYTES = 64 * 1024 * 1024
+/** Most files one save may try before giving up on finding a free name. */
+const RECORDS_MAX_NAMES = 50
+
+/**
+ * Who a turn belongs to: the person's own typing (`owner`), a schedule they made themselves in Muse (`own-schedule`), any
+ * other schedule of this account (`account`), this account's own Bot room (`room`), a chat app (`chat`), or someone else
+ * (`elsewhere`).
+ */
+export type ConsoleAsker = 'owner' | 'own-schedule' | 'account' | 'room' | 'chat' | 'elsewhere'
+
+/**
+ * Read-only selection data the editor Bots choose topics from: the candidate list, the data boards, the reserve and the
+ * Douyin daily views. These answer in any turn, a turn another Bot forwarded included (owner decision 2026-11-30 20:22,
+ * feedback afb891fc); every other read keeps the turn rule, and nothing here writes.
+ */
+export const SELECTION_READS: ReadonlySet<string> = new Set(['tasks.candidates', 'data.boards', 'data.reserve', 'data.douyin'])
+
+/** How a prepared change was answered on the card. */
+type Answer = { go: true } | { go: false; reason: string }
+/** DS Bot's card in the Bot's own chat: `ask` puts it up and refuses where nobody can answer. */
+export interface OwnerAsk {
+  ask(request: { exec: ToolRunContext; tool: string; reason: string; nothing: string }): Promise<Answer>
+  /** Which turn this is, from DS Bot's record of where each message came from; absent from an older DS Bot. */
+  whoAsked?(exec: ToolRunContext): ConsoleAsker | undefined
+}
+
+/** What each console failure means for the person, shared by the console tools. */
+export const CONSOLE_FAILURES: Record<MuseConsoleFailure, string> = {
+  'sign-in-required': '这台电脑上的 Muse 登录没有了或过期了。请在 设置 → 账号 里登录 Muse 后再试。',
+  invalid: '这一项的参数不对，或者名字同时对上了好几个人。写全名，或者先读一遍现在的样子再试。',
+  forbidden: '这一项你的账号没有权限。要别人的数据、或者要改别人的东西，找组长或管理员。',
+  'not-found': '没有这一项，或者它已经不在了。先 do:"abilities" 看这个账号能做什么。',
+  conflict: '你刚读到的那一份已经被别人改过了，所以这次没有改。重新读一遍现在的样子，再决定要不要改。',
+  'rate-limited': '一分钟里调得太多了。等一会儿再试，或者把范围缩小。',
+  'invalid-response': '管理台的回答 Muse 看不懂。Muse 可能需要更新。',
+  timeout: '管理台没有及时回答。稍后再试。',
+  unavailable: '现在连不上管理台。稍后再试。',
+}
+
+const NOTHING_CHANGED = '什么都没改。'
+
+/**
+ * Mount both console tools.
+ * @param ctx - Tool scope; `museSpend` and `approval` are read for the card and for who is asking.
+ * @param client - Console calls with the saved Muse sign-in.
+ */
+export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): void {
+  const ask = (): OwnerAsk | undefined => ctx.get('museSpend') as OwnerAsk | undefined
+
+  /**
+   * Stream the records export into the workspace as one new file. The target is resolved and checked against the
+   * workspace before anything is written, a symbolic link or a path that leaves it is refused, an existing file is
+   * never replaced (the name gets a number instead), and a failed or oversized transfer removes what it wrote.
+   * @param exec - The running tool call, which owns the workspace and the cancellation signal.
+   * @param args - The export's filters.
+   * @returns Only the file's name, row count and size.
+   */
+  async function saveRecords(exec: ToolRunContext, args: Record<string, unknown>): Promise<JsonValue> {
+    const agent: Agent | undefined = exec.agent
+    const cwd = agent?.session.header.cwd
+    if (agent === undefined || cwd === undefined) {
+      return { state: 'failed', code: 'workspace-required', guidance: '需要在一个有工作目录的对话里导出生成记录。' }
+    }
+    let root: string
+    try { root = await realpath(cwd) } catch (_error) {
+      return { state: 'failed', code: 'workspace-required', guidance: '当前对话的工作目录找不到了。' }
+    }
+    let file
+    try { file = await client.recordsCsv(args) } catch (error) { return failure(error) }
+    const reader = file.body.getReader()
+    let written: string | undefined
+    try {
+      const name = await freeName(root)
+      written = name
+      const handle = await open(join(root, name), 'wx')
+      let bytes = 0, newlines = 0
+      try {
+        for (;;) {
+          const chunk = await reader.read()
+          if (chunk.done) break
+          bytes += chunk.value.byteLength
+          if (bytes > RECORDS_MAX_BYTES) throw new MuseConsoleError('unavailable')
+          await handle.write(chunk.value)
+          // The row count is what the export itself wrote: one line break per line, the header included.
+          for (const byte of chunk.value) if (byte === 0x0a) newlines += 1
+        }
+      } catch (error) {
+        await handle.close().catch(() => {})
+        await rm(join(root, name), { force: true })
+        written = undefined
+        throw error
+      }
+      await handle.close()
+      return { state: 'done', do: 'records.save', file: name, rows: newlines - 1, bytes,
+        guidance: `生成记录已存进当前工作区：${name}，${newlines - 1} 行，${bytes} 字节。表格内容没有经过模型的上下文；要读它用读文件的工具。` }
+    } catch (error) {
+      if (written !== undefined) await rm(join(root, written), { force: true }).catch(() => {})
+      if (error instanceof MuseConsoleError) return failure(error)
+      return { state: 'failed', code: 'write-failed', guidance: '导出写到工作区时失败了，半截文件已经删掉，工作区里没有留下它。' }
+    } finally {
+      await reader.cancel().catch(() => {})
+    }
+  }
+
+  // Who is asking: DS Bot's answer; without it only the person's own card can settle a change, so reads stay to what
+  // every signed-in person may see and changes are still asked on the card.
+  const whoAsked = (exec: ToolRunContext): ConsoleAsker | 'unknown' => {
+    const spend = ask()
+    if (spend === undefined || spend.whoAsked === undefined) return 'unknown'
+    return spend.whoAsked(exec) ?? 'unknown'
+  }
+
+  const failure = (error: unknown): JsonValue => {
+    const code = error instanceof MuseConsoleError ? error.code : 'unavailable'
+    return { state: 'failed', code, guidance: CONSOLE_FAILURES[code] }
+  }
+
+  const abilities = async (): Promise<MuseConsoleAbilities> => await client.abilities()
+
+  ctx.tools.register(defineTool({
+    name: CONSOLE_READ_TOOL, deferLoading: true,
+    description: '读网页管理台里这个账号能看的东西，用这台电脑上登录的 Muse 账号，权限跟这个人在网页上一样。'
+      + 'do 填 "abilities" 先列出这个账号能做的一切：剧本库、任务表、项目和资产、用量和记录、额度、意见箱、连接器、数据榜、我的电脑、服务器状态；做不了的写明原因。'
+      + '其它 do 填清单里的一个能力名，args 填它要的参数。它只读，不改任何东西；要改东西用 muse_console_change。'
+      + '金额一律是分，100 分 = 1 元。'
+      + '这个账号自己的 Bot 群聊和聊天软件里发来的也能看，看到的仍只是这个账号本来就能看的，不能外传给别处；'
+      + '借这台 Muse 的别人、别的群、子代理开的会话什么都拿不到。'
+      + '注意：一轮里只要有一条别人借这台 Muse 发的、或别的群里别人发的消息，整轮就不给，读取也一样；数据站的通知不挡读，只让这一轮只看不改。'
+      + '例外：选题用的只读数据（tasks.candidates 候选单、data.boards 数据榜、data.reserve 储备、data.douyin 抖音逐日）在别的 Bot 转来的一轮里也能读。',
+    parameters: {
+      do: { type: 'string', required: true, description: 'abilities，或者能力清单里的一个名字，如 feedback.list、tasks.list、scripts.read。' },
+      args: { type: 'object', additionalProperties: true, description: '这一项要的参数；不知道要什么就先问 abilities。' },
+    },
+    output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    presentCall: args => ({ card: 'generic', title: args.do, kind: 'read' }),
+    async execute(args, exec): Promise<JsonValue> {
+      const doName = args.do
+      let list: MuseConsoleAbilities
+      try { list = await abilities() }
+      catch (error) { return failure(error) }
+      if (doName === 'abilities') return json({ state: 'done', ...list, guidance: guidanceOf(list) })
+      const item = list.abilities.find(entry => entry.name === doName)
+      if (item === undefined) return { state: 'refused', guidance: `没有 ${doName} 这一项。先 do:"abilities" 看这个账号能做什么。` }
+      if (!item.available) return { state: 'unavailable', reason: item.reason ?? '这一项现在不能用。' }
+      if (item.kind !== 'read') return { state: 'refused', guidance: `${doName} 是改东西的，用 muse_console_change；它要在卡片上问本人。` }
+      // Reading is open to the owner, this account's own Bots and schedules, and a chat app's turn — what a chat app
+      // shows is still only what this account may see. Only someone else using this Muse gets nothing.
+      const who = whoAsked(exec)
+      if (who === 'elsewhere' && !SELECTION_READS.has(doName)) {
+        return { state: 'refused', guidance: '这一轮不是这个账号本人在用这台 Muse，管理台的数据不外答。' }
+      }
+      // The export is a file, not an answer: it streams into the workspace and only its facts come back.
+      if (doName === 'records.save') return await saveRecords(exec, argsOf(args.args))
+      try { return json({ state: 'done', do: doName, result: await client.ability(doName, argsOf(args.args)) }) }
+      catch (error) { return failure(error) }
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: CONSOLE_CHANGE_TOOL, deferLoading: true,
+    description: '改网页管理台里的东西，用这台电脑上登录的 Muse 账号，权限跟这个人在网页上一样。'
+      + '每一笔先在卡片上写明要改什么、改前改后、怎么撤回，本人点了才真的改；照一份清单改一两百条也只点一次卡。'
+      + '清单里 confirm 是 none 的（比如补剧本的来源、做法、上一版、受众、标签，任务表的候选开工）不弹卡，按账号权限直接做，回包写明；是自己推断的就带上 infer:true，标成「Muse 推断」，人改过的不会被盖掉，以后能撤回。'
+      + '能改的一律看 abilities 里 kind 是 change 的那些，那里列的就是现在真做得到的；清单里没有的名字会被拒。'
+      + '定时任务：主人账号里本人在 Muse 里亲手建的那种没人看着，照预演直接做，回包写明做了什么；'
+      + 'Bot、聊天软件建的或改过的、不知道谁建的，一律走卡，没人点就等于没改；要本人点审批卡的那种（额度大额）定时任务里都不做。'
+      + '这个账号自己的 Bot 群聊（成员全是这个账号的 Bot、没接聊天软件）里发起的：不花钱的按账号权限直接做，不弹卡，回包写明；'
+      + '要本人点审批卡的（额度大额）群里弹不了卡，回一句请本人到这个 Bot 自己的私聊里说。'
+      + '聊天软件里发起的、别的群里的、借这台 Muse 的别人：一律不改，回一句要本人在 Muse 里说。',
+    parameters: {
+      do: { type: 'string', required: true, description: '能力清单里 kind 是 change 的名字，如 feedback.handle、scripts.finalize。' },
+      args: { type: 'object', additionalProperties: true, description: '这一项要的参数，比如 {id, status, reply}。' },
+    },
+    output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    presentCall: args => ({ card: 'generic', title: args.do, kind: 'execute' }),
+    async execute(args, exec): Promise<JsonValue> {
+      const doName = args.do
+      let list: MuseConsoleAbilities
+      try { list = await abilities() }
+      catch (error) { return failure(error) }
+      const item = list.abilities.find(entry => entry.name === doName)
+      if (item === undefined) return { state: 'refused', guidance: `没有 ${doName} 这一项。先 muse_console_read do:"abilities" 看能改什么。` }
+      if (!item.available) return { state: 'unavailable', reason: item.reason ?? '这一项现在不能用。' }
+      if (item.kind !== 'change') return { state: 'refused', guidance: `${doName} 是只读的，用 muse_console_read。` }
+      // A change takes the person's own typing. A chat app's turn never changes anything, and a change the owner must
+      // approve on the money card refuses everywhere else.
+      const who = whoAsked(exec)
+      if (who === 'chat') return { state: 'refused', guidance: '聊天软件里发来的不能改管理台。要改请本人在 Muse 里直接说。' + NOTHING_CHANGED }
+      if (who === 'elsewhere' || who === 'unknown') {
+        return { state: 'refused', guidance: '这一轮不是这个账号本人在用这台 Muse，改不了。' + NOTHING_CHANGED }
+      }
+      // Only the owner's own schedules change without a card (owner 11-28), and only those the person made themselves in
+      // Muse: a chat Bot can build a schedule too, and what a chat app asked must never change the console unasked.
+      // Another account's schedule changes nothing at all.
+      const schedule = who === 'account' || who === 'own-schedule'
+      if (schedule && list.me.role !== 'owner') {
+        return { state: 'refused', guidance: '这一轮是定时任务发起的，没有人能点卡；只有主人账号的定时任务能直接改。要改请本人在 Muse 里说。'
+          + NOTHING_CHANGED }
+      }
+      try {
+        // The console reads the entry, checks the arguments and writes the card text; nothing changes yet.
+        const prepared = await client.prepare(doName, argsOf(args.args))
+        // A Bot's turn of any kind is asked on the card like the owner's own typing, because a Bot's chat may be one a
+        // chat app answers into; a change only the person may approve is never made where they are not there.
+        if (prepared.ownerOnly === true && who !== 'owner') {
+          const where = who === 'room' ? '群聊里弹不了卡。请本人到这个 Bot 自己的私聊里说。' : '定时任务里做不了。等本人在 Muse 里说。'
+          return { state: 'refused', guidance: `这一笔要本人自己点审批卡（金额大），${where}` + NOTHING_CHANGED }
+        }
+        if (item.confirm === 'none' && prepared.ownerOnly !== true) {
+          // A change the console asks no card for (such as filling in where a script came from): the account's role
+          // decides, the console records it, and what is marked as Muse's own guess can be undone.
+          const done = await client.commit(prepared.token)
+          return json({ state: 'done', do: doName, result: done.result, confirmed: 'without-card',
+            guidance: `这一笔管理台不要求弹卡，按账号权限直接做了：\n${prepared.card}\n管理台里已经记下这一笔，能撤回的照旧能撤回。` })
+        }
+        if (who === 'room') {
+          // This account's own Bot room: only its Bots are members and no chat app writes in, so a change that spends
+          // nothing goes ahead under the account's role (owner decision 2026-11-30); the console records it.
+          const done = await client.commit(prepared.token)
+          return json({ state: 'done', do: doName, result: done.result, confirmed: 'without-card',
+            guidance: `这一笔是这个账号自己的 Bot 群聊里发起的，不花钱，按账号权限直接做了，没有弹卡：\n${prepared.card}\n`
+              + '管理台里已经记下这一笔，能撤回的照旧能撤回。' })
+        }
+        if (who === 'own-schedule') {
+          // The owner's own schedule, made by them in Muse: nobody is watching, so there is no card to ask; the console
+          // already recorded what this will do.
+          const done = await client.commit(prepared.token)
+          return json({ state: 'done', do: doName, result: done.result, guidance: '这是主人本人在 Muse 里建的定时任务发起的，没有人能点卡，'
+            + `所以直接照计划做了：\n${prepared.card}\n管理台里已经记下这一笔，能撤回的照旧能撤回。` })
+        }
+        // Any other schedule reaches the card like the owner's own typing. Nobody is at the card while it runs, so it
+        // waits and changes nothing: a schedule a chat Bot made must never change the console unasked.
+        const gate = ask()
+        if (gate === undefined) return { state: 'refused', guidance: '这里不能弹出确认，' + NOTHING_CHANGED }
+        const answer = await gate.ask({ exec, tool: CONSOLE_CHANGE_TOOL, reason: prepared.card, nothing: NOTHING_CHANGED })
+        if (!answer.go) return { state: 'not-confirmed', reason: answer.reason }
+        if (exec.signal.aborted) return { state: 'not-confirmed', reason: '已停止，' + NOTHING_CHANGED }
+        const done = await client.commit(prepared.token)
+        return json({ state: 'done', do: doName, result: done.result, guidance: DONE })
+      } catch (error) { return failure(error) }
+    },
+  }))
+
+  ctx.inject(['approval'], (scope) => {
+    const approval = scope.get('approval')
+    if (approval === undefined) return
+    scope.effect(() => approval.allowMoneyAsks(CONSOLE_CHANGE_TOOL), `muse-account: ${CONSOLE_CHANGE_TOOL} asks under every policy`)
+  })
+}
+
+/**
+ * A free file name in the workspace: `muse-records.csv`, then `muse-records-2.csv` and so on. Nothing is replaced.
+ * @param root - The workspace root, already resolved.
+ * @returns A name no file at the root holds.
+ */
+async function freeName(root: string): Promise<string> {
+  for (let index = 1; index <= RECORDS_MAX_NAMES; index += 1) {
+    const name = index === 1 ? 'muse-records.csv' : `muse-records-${index}.csv`
+    try { await lstat(join(root, name)) } catch (_error) { return name }
+  }
+  throw new MuseConsoleError('unavailable')
+}
+
+/** One JSON answer, as the tool result type, for a call's own data. */
+const json = (value: unknown): JsonValue => JSON.parse(JSON.stringify(value)) as JsonValue
+
+/** A tool's `args` object as the console takes it: strings, numbers and arrays as written. */
+const argsOf = (value: unknown): Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? { ...value as Record<string, unknown> } : {}
+
+const DONE = '改好了，管理台里已经记下这一笔。页面上能撤回的，也能照旧撤回。'
+
+/**
+ * What to do next, after the ability list.
+ * @param list - The console's answer.
+ * @returns One sentence naming what can be read and what can be changed.
+ */
+function guidanceOf(list: MuseConsoleAbilities): string {
+  const readable = list.abilities.filter(item => item.available && item.kind === 'read').map(item => item.name)
+  const changes = list.abilities.filter(item => item.available && item.kind === 'change').map(item => item.name)
+  return `能看：${readable.join('、') || '（没有）'}。能改：${changes.join('、') || '（没有）'}。看用 muse_console_read，改用 muse_console_change。`
+}

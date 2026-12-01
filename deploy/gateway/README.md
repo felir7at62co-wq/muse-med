@@ -1,0 +1,128 @@
+# Account gateway release from one main commit
+
+English | [中文](README.zh.md)
+
+One release of the account and model gateway (`muse-minimal-accounts.service` on the cloud server) from one Muse `main` commit S. The release replaces two directories of the running release with S's [`services/muse-accounts`](../../services/muse-accounts/README.md) and `integrations/localminidrama`; everything else is carried from the running release.
+
+Run the drivers from any machine that reaches both the git machine and the server over SSH. Git runs only on the git machine. Every driver takes S as a short or full sha and refuses a commit that is not local `main` or an ancestor of it; set `ALLOW_OFF_MAIN=1` to override.
+
+| Variable | Meaning |
+|---|---|
+| `MUSE_RELEASE_GIT_HOST` | SSH destination of the git machine, e.g. `user@host` |
+| `MUSE_RELEASE_GIT_REPO` | Path of this repository on the git machine |
+| `MUSE_RELEASE_SERVER` | SSH destination of the cloud server, as root |
+| `MUSE_GATEWAY_RELEASES` | Optional; release root on the server, default `/opt/muse/platform/releases` |
+| `MUSE_GATEWAY_OPS` | Optional; operations root on the server, default `/opt/muse/platform/operations` |
+| `NPM_CONFIG_REGISTRY` | Optional; npm registry for `npm ci` on the server |
+
+`$OPS` = `<operations root>/gateway-main-<S short>` (root only). It holds the server scripts, logs, `prepared.json`, `diff.txt`, the saved drop-in and `activation.json`.
+
+## Steps
+
+| Step | Command | Service |
+|---|---|---|
+| 0 | `./prepare.sh S --check-only` | untouched (read-only) |
+| 1 | `./prepare.sh S [--from=<release name>]` | untouched |
+| 2 | Read `$OPS/diff.txt` on the server: only the files S should change may appear | untouched |
+| 3 | `./switch.sh S check` | untouched (read-only) |
+| 4 | `./switch.sh S activate` at a quiet time, after telling the cloud transcription owner | stopped and started once, normally under 15 s |
+| on failure | `./switch.sh S rollback` | stopped and started once |
+
+One gateway restart affects every Muse user: batch changes into one release and restart once. Log each round in the server's gateway change queue (`<operations root>/gateway-queue.md`).
+
+## What each script does and touches
+
+- **prepare.sh** resolves S, streams `git archive S services/muse-accounts integrations/localminidrama` through the driver machine and checks its sha256 on both ends, then runs `server/prepare-server.sh` as the transient unit `muse-gateway-prepare-<short>`:
+  1. The base is the release the unit runs (from its `WorkingDirectory`), or `--from`.
+  2. `cp -a` of the base to `<release root>/<CST date>-main-<short>.partial`. This carries the shared `gateway/services/node_modules`, `gateway/deployment` and `gateway/third_party` links, `studio/`, `runtime/` and the private studio configuration, none of which is built from this repository yet.
+  3. `gateway/services/muse-accounts` and `gateway/integrations/localminidrama` are replaced by the archive, then `npm ci --omit=dev --ignore-scripts` installs the gateway's locked dependencies.
+  4. `node --check` on every `.mjs`, `.js` and `.cjs` file of the two directories.
+  5. `diff.txt`: changed, added and removed files against the base, by sha256, without `node_modules`.
+  6. The directory is renamed without `.partial`, `SOURCE_COMMIT` holds S, and `prepared.json` records the release, the base and the live release.
+  - It never touches the unit, its drop-ins, configuration under `/etc` or `/var/lib`, or another release.
+- **switch.sh** copies the server scripts into `$OPS` and runs `server/switch.py`; `activate` and `rollback` run as transient units, so a dropped SSH session cannot cut them in half.
+  - `check` and `activate` refuse unless the unit still runs the live release that prepare recorded. The effective drop-in is the last one in name order that sets `ExecStart`; it must also set `WorkingDirectory` and name the live release path at least twice.
+  - `activate` saves that drop-in, replaces the live release path with the prepared one, runs `daemon-reload` and `systemctl restart --no-block`, kills a previous main process that has not stopped after 25 s, and waits up to 150 s until the new main process runs from the new release and `GET /login` returns 200 on the unit's `MUSE_PORT` with the host of its `MUSE_PUBLIC_ORIGIN`. On failure it restores the drop-in and restarts the previous release. It writes `activation.json`.
+  - `rollback` restores the saved drop-in and restarts the previous release, with the same health check.
+  - The model directory (`MUSE_MODEL_CONFIG`), environment files and keys are not part of a release; change them as separate, logged steps.
+
+## Configuration a release may need
+
+Most new gateway features stay off until configured, but some are on by default (the quota stop list check, supplier balance refusals as 503, the connection retry and address cache, and the generation database created at start); the [production source table](../../services/muse-accounts/README.md#production-source) lists every setting and its default. Before `activate`, compare the unit's environment files with the settings S's gateway refuses at startup: since supplier-direct access was removed, any `MUSE_DESKTOP_MODEL_TRANSPORT` other than `relay` and the retired `MUSE_ZHIPU_DIRECT_*` and `MUSE_USAGE_RATE_PER_MINUTE` variables stop startup, and `switch.py` then rolls back automatically. Feishu department lookup at sign-in is on unless the Feishu login configuration sets `organizationSync` to `false`; before the first release with it, confirm that the Feishu application has the three user-identity contact permissions enabled and published, or set `false`, or set `MUSE_FEISHU_ORGANIZATION_SYNC=off` in the unit. Change environment and configuration files in the same restart as the release, and log the change.
+
+## 剧壳 import timer
+
+The 剧壳 import ([`shell-import.mjs`](../../services/muse-accounts/README.md)) runs from its own copy of `services/muse-accounts` at one `main` commit C, beside the gateway releases, so moving it to a newer commit restarts nothing. [`shell-import/shell-import-timer.py`](shell-import/shell-import-timer.py) (root) prepares, checks and installs it as `muse-shell-import.service` and `.timer`, every 4 hours (Beijing time 02:20, 06:20, …) as `muse-gateway` with the owner's saved connector tokens:
+
+1. On the machine with the repository: `git archive --format=tar -o muse-accounts-<C10>.tar C services/muse-accounts`, where `<C10>` is the first 10 characters of C, and `shasum -a 256 muse-accounts-<C10>.tar > SHA256SUMS`. Copy both into `/opt/muse/platform/operations/shell-import/incoming/` (root only).
+2. `shell-import-timer.py prepare C`: checks the sha256 and that the archive is C, extracts it into `/opt/muse/platform/releases/shell-import-<C10>`, and loads the job's modules as `muse-gateway`.
+3. `shell-import-timer.py trial C`: one run for an account without tokens, which must stop before any upstream call. When C changes the job's matching or episode rules, this first open makes the next run check every drama again.
+4. `shell-import-timer.py install C`: writes both units for C and enables the timer. The timer catches up: when a slot passed while it was off, one run starts at install; otherwise the next run is the next 4-hour slot. `run-now` starts one run and prints its counts; `status` shows the timer, the commit it runs and the last runs; `remove` disables the timer and keeps the import folder.
+
+The script prints states and counts only; it never opens the connector key file, the connector databases or an env file.
+
+## Settings for the next release
+
+[`next-release.conf`](next-release.conf) lists the `Environment=` lines the next gateway release writes into its own drop-in. The release scripts copy them into the new drop-in, and the release then empties this file back to `[Service]`.
+
+## Release r40 scripts
+
+The r40 release of 2026-11-28 changed more than the two directories the drivers above replace: it also added a model directory and a drop-in of its own with the public model settings. Its server scripts are in [`r40-20261127/`](r40-20261127/); the commit, paths, model ids and drop-in name are fixed in them for that release.
+
+- `r40-build.sh` builds `<release root>/20261127-r40` from the `main` commit fixed in the script on a copy of the r38 release, whose files are real files, and stops when a write target resolves outside the new directory or is a link.
+- `make-models-1128.py` (root) writes the model directory `models-1128`: `models-1126` plus `deepseek-v4.1-flash-abliterated`, `kimi-k3.1-pro` and `kimi-k3.1-pro-highspeed`. It prints ids, counts and digests only.
+- `r40.py` (root) has the modes `check`, `stage`, `stage-check`, `stage-stop`, `activate`, `after` and `undo`. Staging runs `muse-r40-staging.service` on `127.0.0.1:19395` with its own test account and directory. `activate` refuses without a passing `stage-check` record, restarts once and returns to the previous release when the health check fails; `undo` removes the r40 drop-in and restarts once.
+
+## Release r41 scripts
+
+The r41 release of 2026-11-28 keeps r40's drop-in and adds one drop-in after it that changes the release path and hands the connector key file to the gateway through `LoadCredential=`. Its server scripts are in [`r41-20261128/`](r41-20261128/); the commit, paths and drop-in name are fixed in them for that release.
+
+- `r41-build.sh` builds `<release root>/20261128-r41` from the `main` commit fixed in the script on a copy of the live r40 release, with the same write-path guard as r40's build.
+- `r41.py` (root) has r40's modes. `check` and `activate` look at `/etc/muse/connector.key` with `lstat` only (root:root, 0600, a size that can hold a 32-byte key) and never open it; `activate` refuses until it is right. `stage` gives the staging unit its own temporary key. `stage-check` adds connector states, a fake token tested against the real nexus and 剧壳, expiry, the script-link guard, call records, sealing at rest, delete, and an upstream refusal answered with its reason and logged. `undo` removes r41's drop-in and returns to r40.
+
+## Release r41.1 and r42 scripts
+
+Both releases keep every earlier drop-in and add one after it; their server scripts are in [`r41.1-20261128/`](r41.1-20261128/) and [`r42-20261128/`](r42-20261128/), with the commit, paths and drop-in names fixed for that release. Each `*-build.sh` builds the new release directory from the live release with the write-path checks of r40's build. `r411.py` and `r42.py` (root) have the modes of r41 (`check`, `stage`, `stage-check`, `stage-stop`, `activate`, `after`, `undo`); `stage-check` runs every check of the release before it plus its own.
+
+- r41.1: connector bases are explicit, a connector token goes over plain http only for a connector the owner named (`--allow-plaintext=nexus,drama-shell` on `activate`), and a connector moves to https by itself once its host serves it. `undo` returns to r41.
+- r42: chat is never stopped by the quota list, a supplier out of credit reads as unavailable, 剧变's request id is kept, `gpt-6.1-sol` is public, and the 剧壳 upload routes have their own per-minute limit. `undo` returns to r41.1, where an account on a fresh stop list is refused chat again although the reason the console wrote says chat continues; read `check` for the stop list before undoing.
+
+## Release r43 scripts
+
+The r43 release keeps every earlier drop-in and adds one after r42's: it changes the release path, points `MUSE_STUDIO_CONFIG` at the release's own `studio-config.json`, and unsets the retired `MUSE_FEEDBACK_AI_CONFIG`; the public model settings stay in r42's drop-in. Its server scripts are in [`r43-20261128/`](r43-20261128/). `make-r43.py`, run locally with one full `main` commit, writes `r43.py` and `r43-build.sh` from the r42 scripts through text replacements that must each match exactly; running it again moves the release to a newer commit.
+
+- `r43-build.sh` builds `<release root>/20261128-r43` from that commit on a copy of the live r42 release, with the write-path checks of r40's build, and gives the copy a Studio of its own: the copied backend and web files must equal r23's, the backend's `node_modules` link into r5 becomes a copy checked file by file, no link under `studio/` may leave the release, and `studio-config.json` is r23's Studio settings with only the two roots moved into r43, written with r23's owner and 0600 and loaded as the gateway account by the release's own loader.
+- `r43.py` (root) has the modes of r42. `stage-check` runs r42's checks, with 剧壳's create route and its records kept in the staging connector folder, and adds `studio-config`, which loads the release's Studio settings through the release's own loader as the gateway account and opens a database in memory with both Node binaries. After the health check, `activate` moves the retired feedback AI file into `/root/retired-20261128` by rename, never opening it, and records the move; a failure there is reported and leaves the gateway on r43. `undo` returns to r42, to r23's Studio settings and to that file's place, after checking that r42's own feedback store opens the live records.
+
+## r44 release scripts
+
+The r44 release keeps every earlier drop-in and adds one after r43's: the release path, `MUSE_CONSOLE_PAGES=/console`, `MUSE_JUBIAN_SYNC=on` and `MUSE_JUBIAN_IMPORT_ROOT=/var/lib/muse-shell-import`; `MUSE_STUDIO_CONFIG` stays on r43's file through r43's drop-in. Its scripts live in [`r44-20261201/`](r44-20261201/); the commit, paths and drop-in name are fixed in them.
+
+- `r44-build.sh` (root) builds `<releases>/20261201-r44` as a copy of r43 whose `gateway/services/muse-accounts` holds the commit's files, keeping the release's own `node_modules`. It checks the archive's commit, its members and that the file differences against r43 equal the git diff it is given.
+- `r44.py` (root) has `check`, `stage`, `stage-check`, `stage-stop`, `activate`, `after`, `undo`, `nginx-check`, `nginx-apply` and `nginx-undo`; `local-trial` runs the staging probe on any machine. Staging is `muse-r44-staging.service` on `127.0.0.1:19396` with its own empty state and key and no live environment file. `activate` needs a passing `stage-check` record, restarts once and returns to r43 when the health check fails; `undo` removes the drop-in and restarts once onto r43. The nginx modes give `/console/` a 90-second read timeout and replace the `/data/` web entry with the data station's service, Muse client and health APIs; other `/data/api/` paths answer 404 and other `/data/` pages redirect to `/console/data`. They refuse files whose sha256 differs from the pinned ones, back both files up under `/root`, and show the data station key only as `<hidden>`.
+
+## r45 release scripts
+
+The r45 release (2026-12-01) keeps every earlier drop-in and adds one after r44's with r44's settings plus `MUSE_TEXT_ONLY_MODELS=deepseek-v4.1-flash-abliterated` from `next-release.conf`; nginx is unchanged. Its scripts live in [`r45-20261201/`](r45-20261201/); the commit, paths and drop-in name are fixed in them.
+
+- `r45-build.sh` (root) builds `<releases>/20261201-r45` as a copy of r44 without r44's receipts, whose `gateway/services/muse-accounts` holds the commit's files, keeping the release's own `node_modules`. It checks the archive's commit, its members and that the file differences against r44 equal the git diff it is given.
+- `r45.py` (root) has `check`, `stage`, `stage-check`, `stage-stop`, `activate`, `after` and `undo`; `local-trial` runs the staging probe on any machine. Staging is `muse-r45-staging.service` on `127.0.0.1:19397`. `activate` needs a passing `stage-check` record, restarts once and returns to r44 when the health check fails; `undo` removes the drop-in and restarts once onto r44. `after` counts nginx answers for the chat and model-list routes since activation.
+- `kimi-off.py` (root, next to `r45.py`, whose helpers it uses) takes `kimi-k3.1-pro` and `kimi-k3.1-pro-highspeed` out of the public list (owner, 2026-12-01 11:15) with a nineteen-z drop-in that overrides r42's `MUSE_PUBLIC_MODEL_IDS` and `MUSE_PUBLIC_MODEL_ROLES`. Its staging (`127.0.0.1:19398`) runs r45 with a synthetic model directory. `stage-check` requires the member's model list to contain exactly the four configured ids in order, with `deepseek-v4.1-flash-abliterated` as text only, and exits nonzero on failure. `activate` requires the latest checks to pass and staging to stop. `undo` removes the drop-in and restarts once, which brings both kimi models back.
+
+## r46 release scripts
+
+The r46 release (2026-12-01 12:23, owner 11:31) closes self-registration: a copy of r45 with the commit's `services/muse-accounts` and a twenty-z drop-in after kimi-off's that sets `MUSE_SELF_REGISTRATION=closed`, so `/register` answers 403. Feishu login and password login for existing accounts are unchanged; r45's and kimi-off's drop-ins stay in force. Its scripts live in [`r46-20261201/`](r46-20261201/) and work like r45's; staging is `muse-r46-staging.service` on `127.0.0.1:19400` and checks the account list after a refused registration to confirm that the attempt created no account. Activation requires a passing staging record for the exact built commit, including the account list check. After restarting the service, it verifies that `/login` returns 200 and `/register` returns 403. `r46.py undo` removes the drop-in and restarts once onto r45.
+
+- `disable-two.py` (root) disabled the two self-registered accounts 董佳琪 (`a95fd033c16b7eb1`) and 董佳棋 (`d08c05d2e818f757`) at 2026-12-01 12:49 for the owner (12:46): it stopped the gateway, set the flag through the gateway's own `store.setDisabled` acting as the owner's account `ylk`, compared all 572 account records (only those two changed, in `disabled` and `revision`), and started the gateway again (13 s). The account file from before is kept at `/root/accounts-before-disable-20261201T124900.json`. The gateway keeps no audit log for disabling, so this entry is the record; re-enabling works the same way with `false`. The script now restores the original account file when the update cannot be verified and only writes a success record after the gateway recovers.
+
+## r47 release scripts
+
+The r47 release (2026-12-01 18:30, owner 18:24) publishes the owner's six models in his order and chains them: a copy of r46 with the commit's `services/muse-accounts`, the `models-1201` directory that `make-models-1201.py write` builds from `models-1128` (adding `deepseek-v4.1-flash-1017` and `gemini-4-argon`/`carbon`/`hydrogen` to the `jubian` route, credentials copied in process and never printed), and a twenty-one-z drop-in after r46's with the directory's `EnvironmentFile`, `MUSE_PUBLIC_MODEL_IDS`, `MUSE_PUBLIC_MODEL_ROLES`, `MUSE_MODEL_FALLBACK_CHAIN` and `MUSE_RETIRED_MODEL_IDS`. Its scripts live in [`r47-20261201/`](r47-20261201/) and work like r46's; staging (`127.0.0.1:19401`) uses a synthetic model directory and checks a member's list: the six in order with their roles, then the retired models marked unavailable. `after` also counts, per requested model, which model answered and which were passed over. `r47.py undo` removes the drop-in and restarts once onto r46 (its old list and `models-1128`).
+
+## r48 release scripts
+
+The r48 release (2026-12-01 19:20, owner 19:15) is r47 plus only the model chain's memory fix (a later model starts from the request's rewritten fields instead of a copy of the whole body); resident memory went from about 3 GB fifteen minutes after r47 to about 1 GB after r48. Its twenty-two-z drop-in only points the unit at r48; r47's drop-in (`models-1201`, the six models, the chain and the retired list) stays. Its scripts live in [`r48-20261201/`](r48-20261201/) and work like r47's (staging on `127.0.0.1:19403`). `r48.py undo` returns to r47; do not go back past r47, because the cloud Bots now name `deepseek-v4.1-flash-1017`.
+
+## r49 release scripts
+
+The r49 release (2026-12-01 22:26, owner's standing approval 20:52) is r48 plus the money ledger: every paid call is held and charged per person. Its twenty-three-z drop-in points the unit at r49 and sets `MUSE_CREDIT_OPENING_BEFORE` (the activation minute: accounts created before it get the one-time opening grant) and `MUSE_MONEY_TREE_FILE`; `activate` first creates `<accounts dir>/credit/` and its mode file. The mode file started at `record` (charges, refuses nobody), as 主脑 asked, until the console's top-up page is live and reminders reach the owner; `r49.py mode enforce` switches it without a restart, and `r49.py mode record` or `off` is the quick undo. Its scripts live in [`r49-20261201/`](r49-20261201/) and work like r48's (staging on `127.0.0.1:19405` also checks the ledger's start line and a member's `/api/muse/credit/me`); `after` also counts the ledger's own journal lines and 402 answers. `r49.py undo` returns to r48; `credit/` stays and is harmless to it.

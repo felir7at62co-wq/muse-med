@@ -1,0 +1,10 @@
+[Unit]
+Description=Copy the cloud Muse's delivered scripts for the Muse console every 5 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

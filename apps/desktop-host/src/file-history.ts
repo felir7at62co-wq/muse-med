@@ -1,0 +1,341 @@
+/**
+ * Keep earlier versions of the files sessions work with, and tell a session when a file it read or
+ * wrote was rewritten by another session or program.
+ *
+ * Every file a file tool reads or writes is copied into one directory per session working directory
+ * under `root` (deduplicated, `keepVersions` per file, `maxStoreBytes` per directory and `maxTotalBytes`
+ * for all of them together), outside the
+ * workspace so listings, git and change summaries never see it, including the content just before a tool
+ * overwrites it. File-tool writes are journaled under the writing session. A change found while one
+ * or more shell or code calls (`shellTools`) are running is journaled under those sessions; any other
+ * change under no session. After each of its tool calls, a session whose earlier read or write of a
+ * file no longer matches the file gets one line per such file, unless the change came from itself,
+ * an ancestor or a descendant. Shell writes are seen only for files some file tool touched before.
+ * @module
+ */
+
+import { createHash } from 'node:crypto'
+import { basename, isAbsolute, join, relative } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import type { ContextFormed } from '@deepseek-ai/dsh-llm'
+import type { FsObservation, FsTarget } from '@deepseek-ai/dsh-fs'
+import type { Session, UserMessage } from '@deepseek-ai/dsh-session'
+import type { PostToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
+import { FileHistoryBudget, FileHistoryStore, fileSignature } from './file-history-store.ts'
+import type { FileWriter } from './file-history-store.ts'
+
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    /**
+     * A file the session read or wrote was rewritten by another session or program.
+     * @persistenceAttribution
+     */
+    'muse-file-history': { kind: 'muse-file-history' } & ContextFormed
+  }
+}
+
+export const name = 'muse-file-history'
+export const inject = ['fs', 'tools']
+
+/** Deployment choices for file history. Invalid values fail plugin load. */
+export interface Config {
+  /** Absolute directory holding one history directory per working directory. Omitted turns file history off. */
+  root?: string
+  /** Copies kept per file. */
+  keepVersions?: number
+  /** Bytes one history directory may use; the oldest copies go first. */
+  maxStoreBytes?: number
+  /** Bytes all history directories under `root` may use together; the oldest copies anywhere go first. */
+  maxTotalBytes?: number
+  /** Larger files are journaled but not copied. Must not exceed `maxStoreBytes`. */
+  maxFileBytes?: number
+  /** Tools that run commands or code able to write files without the file tools. */
+  shellTools?: string[]
+  /** Files remembered per process for change detection; the least recently touched are forgotten. */
+  maxTrackedFiles?: number
+}
+
+/** Schemastery validation for {@link Config}. */
+export const Config: z<Config> = z.object({
+  root: z.string(),
+  keepVersions: z.natural().min(1).default(20),
+  maxStoreBytes: z.natural().min(1).default(1024 * 1024 * 1024),
+  maxTotalBytes: z.natural().min(1).default(5 * 1024 * 1024 * 1024),
+  maxFileBytes: z.natural().min(1).default(16 * 1024 * 1024),
+  shellTools: z.array(z.string()).default(['bash', 'pwsh', 'run_code']),
+  maxTrackedFiles: z.natural().min(1).default(2000),
+})
+
+interface Seen {
+  /** Content this session last read or wrote. */
+  signature: string | undefined
+  /** History copy of that content, relative to the session's history directory. */
+  copy: string | undefined
+}
+
+interface SessionState {
+  readonly session: Session
+  readonly cwd: string
+  readonly store: FileHistoryStore
+  readonly seen: Map<string, Seen>
+  /** Files whose tool write by this session is between its intent and its observation. */
+  readonly writing: Set<string>
+  /** Observation work not yet finished; post-execute waits for it. */
+  readonly pending: Set<Promise<void>>
+}
+
+interface Known {
+  signature: string | undefined
+  writer: FileWriter
+  at: number
+}
+
+const SOURCE = { kind: 'muse-file-history' } as const
+
+function pad(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+/**
+ * Format a time as the Host's local `YYYY-MM-DD HH:mm:ss`.
+ * @param at - Unix epoch milliseconds.
+ * @returns the formatted time.
+ */
+export function formatTime(at: number): string {
+  const date = new Date(at)
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+/**
+ * The line a session reads when a file it worked with was rewritten.
+ * @param file - the file as the session should name it.
+ * @param writer - who rewrote it.
+ * @param at - when the rewrite was found, Unix epoch milliseconds.
+ * @param copy - where the content the session last saw is kept, if it was copied.
+ * @returns one line.
+ */
+export function noticeLine(file: string, writer: FileWriter, at: number, copy: string | undefined): string {
+  let who = '其他程序'
+  if (writer.kind === 'tool') who = `会话 ${writer.session} `
+  else if (writer.kind === 'shell') who = `会话 ${writer.sessions.join(' 或 ')}（运行命令期间）`
+  const kept = copy === undefined ? '' : `；你上次看到的版本留在 ${copy}`
+  return `${file}：该文件已被${who}于 ${formatTime(at)} 改写${kept}`
+}
+
+/**
+ * Mount file history.
+ * @param ctx - plugin context.
+ * @param config - validated configuration.
+ */
+export function apply(ctx: Context, config: Omit<Required<Config>, 'root'> & Pick<Config, 'root'>): void {
+  if (config.maxFileBytes > config.maxStoreBytes) throw new Error('muse-file-history: maxFileBytes must not exceed maxStoreBytes')
+  if (config.maxStoreBytes > config.maxTotalBytes) throw new Error('muse-file-history: maxStoreBytes must not exceed maxTotalBytes')
+  if (config.root === undefined) return
+  const historyRoot = config.root
+  if (!isAbsolute(historyRoot)) throw new Error(`muse-file-history: root must be an absolute path, got ${JSON.stringify(config.root)}`)
+  const limits = { keepVersions: config.keepVersions, maxStoreBytes: config.maxStoreBytes, maxFileBytes: config.maxFileBytes }
+  const shellTools = new Set(config.shellTools)
+  const budget = new FileHistoryBudget(historyRoot, config.maxTotalBytes)
+  const stores = new Map<string, FileHistoryStore>()
+  const sessions = new WeakMap<Session, SessionState>()
+  const parents = new Map<string, string | undefined>()
+  const known = new Map<string, Known>()
+  /** Running shell or code calls by call id, with their session ids. */
+  const shells = new Map<string, string>()
+
+  function warn(action: string, error: unknown): void {
+    ctx.logger.warn(`file history: ${action} failed: ${error instanceof Error ? error.message : String(error)}`)
+  }
+
+  function stateOf(actor: object | undefined): SessionState | undefined {
+    const session = (actor as ToolExecution | undefined)?.agent?.session
+    if (session === undefined) return undefined
+    const existing = sessions.get(session)
+    if (existing !== undefined) return existing
+    const cwd = session.header.cwd
+    if (cwd === undefined) return undefined
+    const root = join(historyRoot, `${basename(cwd) || 'root'}-${createHash('sha256').update(cwd).digest('hex').slice(0, 16)}`)
+    let store = stores.get(root)
+    if (store === undefined) {
+      store = new FileHistoryStore(root, limits, budget)
+      stores.set(root, store)
+    }
+    parents.set(session.id, session.header.parentSession)
+    const state: SessionState = { session, cwd, store, seen: new Map(), writing: new Set(), pending: new Set() }
+    sessions.set(session, state)
+    return state
+  }
+
+  function lineage(id: string): Set<string> {
+    const chain = new Set<string>()
+    let current: string | undefined = id
+    while (current !== undefined && !chain.has(current)) {
+      chain.add(current)
+      current = parents.get(current)
+    }
+    return chain
+  }
+
+  /** Whether a change by `writer` is this session's own work or its family's. */
+  function ownWork(state: SessionState, writer: FileWriter): boolean {
+    const writers = writer.kind === 'tool' ? [writer.session] : writer.kind === 'shell' ? writer.sessions : []
+    if (writers.length === 0) return false
+    const self = state.session.id
+    return writers.every(id => lineage(id).has(self) || lineage(self).has(id))
+  }
+
+  function remember(path: string, entry: Known): void {
+    known.delete(path)
+    known.set(path, entry)
+    while (known.size > config.maxTrackedFiles) known.delete(known.keys().next().value as string)
+  }
+
+  /** Attribute the file's current content if it changed since last known, journal it and copy it. */
+  async function reconcile(state: SessionState, path: string, signature: string | undefined): Promise<void> {
+    const previous = known.get(path)
+    if (previous !== undefined && previous.signature === signature) return
+    let writer: FileWriter = { kind: 'unknown' }
+    const running = [...new Set(shells.values())]
+    if (previous !== undefined && running.length > 0) writer = { kind: 'shell', sessions: running }
+    else if (signature !== undefined) writer = (await state.store.find(path, signature))?.writer ?? writer
+    const at = Date.now()
+    remember(path, { signature, writer, at })
+    // The first sighting of a file is a baseline, not a change.
+    if (previous === undefined || signature === undefined) return
+    await state.store.record({ at, path, signature, writer })
+    await state.store.capture(path, at)
+  }
+
+  function display(state: SessionState, path: string): string {
+    const inside = relative(state.cwd, path)
+    return inside.length > 0 && !inside.startsWith('..') && !isAbsolute(inside) ? inside : path
+  }
+
+  async function observe(state: SessionState, path: string, observation: FsObservation): Promise<void> {
+    const signature = observation.kind === 'present' ? await fileSignature(path) : undefined
+    const own = state.writing.delete(path)
+    if (own) {
+      const at = Date.now()
+      remember(path, { signature, writer: { kind: 'tool', session: state.session.id }, at })
+      if (signature !== undefined) await state.store.record({ at, path, signature, writer: { kind: 'tool', session: state.session.id } })
+    } else {
+      await reconcile(state, path, signature)
+    }
+    const copy = signature === undefined ? undefined : await state.store.capture(path, Date.now())
+    // A read of a rewritten file is noticed at the next post-execute against the old record.
+    const before = state.seen.get(path)
+    if (own || before === undefined) state.seen.set(path, { signature, copy })
+  }
+
+  async function settle(state: SessionState): Promise<void> {
+    while (state.pending.size > 0) await Promise.allSettled([...state.pending])
+  }
+
+  async function noticesFor(state: SessionState): Promise<UserMessage | undefined> {
+    const lines: string[] = []
+    await state.store.run(async () => {
+      for (const [path, seen] of state.seen) {
+        const signature = await fileSignature(path)
+        await reconcile(state, path, signature)
+        if (signature === seen.signature) continue
+        const current = known.get(path)
+        const copy = signature === undefined ? undefined : await state.store.capture(path, Date.now())
+        if (current !== undefined && !ownWork(state, current.writer)) {
+          const kept = seen.copy === undefined ? undefined : join(state.store.root, seen.copy)
+          lines.push(noticeLine(display(state, path), current.writer, current.at, kept))
+        }
+        state.seen.set(path, { signature, copy })
+      }
+    })
+    if (lines.length === 0) return undefined
+    return createUserMessage({
+      content: [{ type: 'text', text: lines.join('\n') }],
+      source: { ...SOURCE, form: 'notice', summary: `file history: ${lines.length} file(s) rewritten by others` },
+    })
+  }
+
+  /** Copy the content a file tool is about to replace. A failed copy never blocks the write. */
+  async function beforeToolWrite(target: FsTarget, actor: object | undefined): Promise<void> {
+    const state = stateOf(actor)
+    if (state === undefined) return
+    const path = ctx.fs.processPath(target)
+    try {
+      await state.store.run(async () => {
+        await reconcile(state, path, await fileSignature(path))
+        await state.store.capture(path, Date.now())
+      })
+    } catch (error) {
+      warn('copying a file before a tool write', error)
+    }
+    state.writing.add(path)
+  }
+
+  // Delegate first so peers still decide the write, then copy before the provider writes.
+  ctx.on('fs/write-intent', async (target, actor, next) => {
+    const intent = await next()
+    await beforeToolWrite(target, actor)
+    return intent
+  }, { prepend: true })
+  ctx.on('fs/edit-intent', async (target, actor, next) => {
+    const intent = await next()
+    await beforeToolWrite(target, actor)
+    return intent
+  }, { prepend: true })
+  ctx.on('fs/delete-intent', async (target, actor, next) => {
+    const intent = await next()
+    await beforeToolWrite(target, actor)
+    return intent
+  }, { prepend: true })
+
+  ctx.on('fs/observed', (target, observation, actor) => {
+    try {
+      const state = stateOf(actor)
+      if (state === undefined) return
+      const path = ctx.fs.processPath(target)
+      const work = state.store.run(() => observe(state, path, observation)).catch((error: unknown) => {
+        warn('recording a file', error)
+      })
+      state.pending.add(work)
+      void work.finally(() => {
+        state.pending.delete(work)
+      })
+    } catch (error) {
+      // Observation listeners must not fail the tool call that observed the file.
+      warn('recording a file', error)
+    }
+  })
+
+  /** Find every tracked file a shell or code call changed while that call still counts as running. */
+  async function afterShell(state: SessionState): Promise<void> {
+    await state.store.run(async () => {
+      for (const path of [...known.keys()]) await reconcile(state, path, await fileSignature(path))
+    })
+  }
+
+  ctx.on('tools/pre-execute', (exec, next) => {
+    if (exec.agent !== undefined && shellTools.has(exec.name)) shells.set(exec.callId, exec.agent.session.id)
+    return next()
+  })
+
+  ctx.on('tools/post-execute', async (exec, _result, next): Promise<PostToolDecision> => {
+    const state = stateOf(exec)
+    let notice: UserMessage | undefined
+    try {
+      if (state !== undefined) {
+        await settle(state)
+        if (shells.has(exec.callId)) await afterShell(state)
+        notice = await noticesFor(state)
+      }
+    } catch (error) {
+      warn('checking files for changes', error)
+    } finally {
+      // A background command keeps running; its later writes are found under no session.
+      shells.delete(exec.callId)
+    }
+    const downstream = await next()
+    if (notice === undefined) return downstream
+    return { ...downstream, additionalContexts: [notice, ...downstream.additionalContexts ?? []] }
+  })
+}

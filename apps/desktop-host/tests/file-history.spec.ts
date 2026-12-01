@@ -1,0 +1,231 @@
+/** File history copies what file tools touch and tells a session when another one rewrote its file. */
+import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { UserMessage } from '@deepseek-ai/dsh-llm'
+import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { defineContentToolFixture, executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import * as FileHistory from '../src/file-history.ts'
+import { FileHistoryBudget, FileHistoryStore } from '../src/file-history-store.ts'
+
+const cleanups: Array<() => Promise<unknown>> = []
+afterEach(async () => {
+  for (const cleanup of cleanups.reverse()) await cleanup()
+  cleanups.length = 0
+})
+
+let calls = 0
+
+async function boot(config: FileHistory.Config = {}, options: { withoutRoot?: boolean } = {}) {
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'muse-file-history-')))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'muse-file-history-root-')))
+  cleanups.push(() => rm(cwd, { recursive: true, force: true }), () => rm(root, { recursive: true, force: true }))
+  const ctx = new Context()
+  cleanups.push(() => ctx.fiber.dispose())
+  await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+  await ctx.plugin(FileHistory, options.withoutRoot === true ? config : Object.assign({ root }, config))
+  // File tools as the real ones behave: intent waterfall before a write, observation after a read or write.
+  ctx.effect(() => ctx.tools.register(defineContentToolFixture({
+    name: 'fake_write', description: 'Fixture write',
+    parameters: { path: { type: 'string' }, text: { type: 'string' } },
+    async execute(args: { path: string; text: string }, exec) {
+      const target = await ctx.fs.resolve(join(cwd, args.path))
+      const intent = await ctx.waterfall('fs/write-intent', target, exec, () => undefined)
+      const outcome = await ctx.fs.writeText(target, args.text, intent, exec.signal)
+      ctx.emit('fs/observed', target, { kind: 'present', version: outcome.version }, exec)
+      return [{ type: 'text', text: 'written' }]
+    },
+  })))
+  ctx.effect(() => ctx.tools.register(defineContentToolFixture({
+    name: 'fake_read', description: 'Fixture read',
+    parameters: { path: { type: 'string' } },
+    async execute(args: { path: string }, exec) {
+      const target = await ctx.fs.resolve(join(cwd, args.path))
+      const info = await ctx.fs.stat(target)
+      const text = await ctx.fs.readText(target)
+      ctx.emit('fs/observed', target, info === undefined ? { kind: 'absent' } : { kind: 'present', version: info.version }, exec)
+      return [{ type: 'text', text }]
+    },
+  })))
+  // A shell command writing the disk directly.
+  ctx.effect(() => ctx.tools.register(defineContentToolFixture({
+    name: 'bash', description: 'Fixture shell',
+    parameters: { path: { type: 'string' }, text: { type: 'string' } },
+    async execute(args: { path: string; text: string }) {
+      await writeFile(join(cwd, args.path), args.text)
+      return [{ type: 'text', text: 'ran' }]
+    },
+  })))
+  const session = (id: string, parent?: string) => {
+    const sessionId = SessionId(id)
+    return Session.create(sessionId, [], { id: sessionId, version: SESSION_FORMAT_VERSION, createdAt: 0, cwd, isSeeded: false,
+      ...parent === undefined ? {} : { parentSession: SessionId(parent) } })
+  }
+  const run = (owner: Session, name: string, args: Record<string, string>) => executeToolFixture(ctx, {
+    callId: ToolCallId(`file-history-${++calls}`), name, arguments: args, signal: new AbortController().signal,
+    agent: { session: owner } as never,
+  })
+  const notice = (result: { additionalContexts?: readonly UserMessage[] }) => result.additionalContexts
+    ?.filter(message => message.source.kind === 'muse-file-history')
+    .flatMap(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : []))
+    .join('\n')
+  return { ctx, cwd, root, session, run, notice }
+}
+
+describe('file history notices', () => {
+  it('tells the session whose file another session rewrote with a file tool, once', async () => {
+    const t = await boot()
+    const editor = t.session('editor'), other = t.session('other')
+    await t.run(editor, 'fake_write', { path: 'release.md', text: '挂起\n' })
+    await t.run(other, 'fake_read', { path: 'release.md' })
+    const rewrite = await t.run(other, 'fake_write', { path: 'release.md', text: '照发\n' })
+    expect(t.notice(rewrite)).toBeFalsy()
+    const next = await t.run(editor, 'fake_read', { path: 'release.md' })
+    const line = t.notice(next)!
+    expect(line).toMatch(/^release\.md：该文件已被会话 other 于 \d{4}-\d\d-\d\d \d\d:\d\d:\d\d 改写；你上次看到的版本留在 (\S+)$/u)
+    const kept = /留在 (\S+)$/u.exec(line)![1]!
+    expect(kept.startsWith(t.root)).toBe(true)
+    expect(await readFile(kept, 'utf8')).toBe('挂起\n')
+    expect(t.notice(await t.run(editor, 'fake_read', { path: 'release.md' }))).toBeFalsy()
+  })
+
+  it('names the session whose shell call rewrote the file', async () => {
+    const t = await boot()
+    const editor = t.session('editor'), shell = t.session('shell')
+    await t.run(editor, 'fake_write', { path: 'frames.md', text: 'F00001\n' })
+    expect(t.notice(await t.run(shell, 'bash', { path: 'frames.md', text: 'tNNN\n' }))).toBeFalsy()
+    const seen = await t.run(editor, 'fake_write', { path: 'other.md', text: 'x' })
+    expect(t.notice(seen)).toMatch(/frames\.md：该文件已被会话 shell（运行命令期间）于 .* 改写；你上次看到的版本留在 /u)
+  })
+
+  it('says another program when the file changed outside every call', async () => {
+    const t = await boot()
+    const editor = t.session('editor')
+    await t.run(editor, 'fake_write', { path: 'ledger.md', text: 'a\n' })
+    await writeFile(join(t.cwd, 'ledger.md'), 'b\n')
+    expect(t.notice(await t.run(editor, 'fake_write', { path: 'note.md', text: 'n' }))).toMatch(/ledger\.md：该文件已被其他程序于 /u)
+  })
+
+  it('stays quiet about its own writes and its family', async () => {
+    const t = await boot()
+    const lead = t.session('lead'), child = t.session('child', 'lead'), grandchild = t.session('grandchild', 'child')
+    await t.run(child, 'fake_read', { path: 'draft.md' }).catch(() => undefined)
+    await t.run(lead, 'fake_write', { path: 'draft.md', text: '1' })
+    await t.run(child, 'fake_write', { path: 'draft.md', text: '2' })
+    await t.run(grandchild, 'bash', { path: 'draft.md', text: '3' })
+    expect(t.notice(await t.run(lead, 'fake_write', { path: 'draft.md', text: '4' }))).toBeFalsy()
+    expect(t.notice(await t.run(child, 'fake_read', { path: 'draft.md' }))).toBeFalsy()
+  })
+
+  it('keeps a copy of the content a file tool replaces', async () => {
+    const t = await boot()
+    const editor = t.session('editor')
+    await writeFile(join(t.cwd, 'script.md'), 'original\n')
+    await t.run(editor, 'fake_write', { path: 'script.md', text: 'rewritten\n' })
+    expect((await readdir(t.cwd)).sort()).toEqual(['script.md'])
+    const [workspace] = await readdir(t.root)
+    const files = join(t.root, workspace!, 'files')
+    const [entry] = await readdir(files)
+    const copies = (await readdir(join(files, entry!))).filter(name => name.endsWith('.bak'))
+    const contents = await Promise.all(copies.map(name => readFile(join(files, entry!, name), 'utf8')))
+    expect(contents.sort()).toEqual(['original\n', 'rewritten\n'])
+    expect((await readFile(join(files, entry!, 'path'), 'utf8')).trim()).toBe(join(t.cwd, 'script.md'))
+  })
+})
+
+describe('file history configuration', () => {
+  it.each([
+    [{ root: 'relative/history' }, /root must be an absolute path/u],
+    [{ root: '/history', maxFileBytes: 10, maxStoreBytes: 5 }, /maxFileBytes must not exceed maxStoreBytes/u],
+    [{ root: '/history', maxFileBytes: 5, maxStoreBytes: 10, maxTotalBytes: 8 }, /maxStoreBytes must not exceed maxTotalBytes/u],
+  ])('rejects %j', async (config, message) => {
+    const ctx = new Context()
+    cleanups.push(() => ctx.fiber.dispose())
+    await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+    await expect(ctx.plugin(FileHistory, config)).rejects.toThrow(message)
+  })
+})
+
+describe('file history without a root', () => {
+  it('copies nothing and tells nothing', async () => {
+    const t = await boot({}, { withoutRoot: true })
+    const editor = t.session('editor'), other = t.session('other')
+    await t.run(editor, 'fake_write', { path: 'a.md', text: '1' })
+    await t.run(other, 'fake_write', { path: 'a.md', text: '2' })
+    expect(t.notice(await t.run(editor, 'fake_read', { path: 'a.md' }))).toBeFalsy()
+    expect(await readdir(t.root)).toEqual([])
+  })
+})
+
+describe('file history store', () => {
+  async function store(limits: { keepVersions: number; maxStoreBytes: number; maxFileBytes: number }) {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'muse-file-history-store-')))
+    cleanups.push(() => rm(root, { recursive: true, force: true }))
+    return { root, store: new FileHistoryStore(join(root, 'history'), limits) }
+  }
+
+  it('keeps the newest copies per file and skips unchanged content', async () => {
+    const { root, store: history } = await store({ keepVersions: 3, maxStoreBytes: 1_000_000, maxFileBytes: 1_000 })
+    const file = join(root, 'a.md')
+    const copies: string[] = []
+    for (let version = 1; version <= 5; version++) {
+      await writeFile(file, `v${version}`)
+      copies.push((await history.capture(file, version))!)
+    }
+    expect(await history.capture(file, 9)).toBe(copies.at(-1))
+    const kept = (await readdir(join(history.root, copies[0]!, '..'))).filter(name => name.endsWith('.bak'))
+    expect(await Promise.all(kept.sort().map(name => readFile(join(history.root, copies[0]!, '..', name), 'utf8')))).toEqual(['v3', 'v4', 'v5'])
+  })
+
+  it('deletes the oldest copies anywhere once the directory is over its byte ceiling, and skips oversized files', async () => {
+    const { root, store: history } = await store({ keepVersions: 10, maxStoreBytes: 25, maxFileBytes: 10 })
+    await writeFile(join(root, 'a'), '0123456789')
+    await history.capture(join(root, 'a'), 1)
+    await writeFile(join(root, 'b'), 'abcdefghij')
+    await history.capture(join(root, 'b'), 2)
+    await writeFile(join(root, 'c'), 'ABCDEFGHIJ')
+    const newest = await history.capture(join(root, 'c'), 3)
+    await writeFile(join(root, 'big'), 'x'.repeat(11))
+    expect(await history.capture(join(root, 'big'), 4)).toBeUndefined()
+    const all = (await readdir(join(history.root, 'files'), { recursive: true })).filter(name => name.endsWith('.bak'))
+    expect(all).toHaveLength(2)
+    expect(all.some(name => name.endsWith(newest!.split('/').at(-1)!))).toBe(true)
+    expect(all.some(name => name.includes('000000000000001-'))).toBe(false)
+  })
+
+  it('keeps all working directories under one root within their combined limit, oldest copies first', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'muse-file-history-budget-')))
+    cleanups.push(() => rm(root, { recursive: true, force: true }))
+    const limits = { keepVersions: 10, maxStoreBytes: 20, maxFileBytes: 10 }
+    // A copy written before this process started counts once the budget first scans the root.
+    const earlier = new FileHistoryStore(join(root, 'history', 'one'), limits)
+    await writeFile(join(root, 'a'), '0123456789')
+    await earlier.capture(join(root, 'a'), 1)
+    const budget = new FileHistoryBudget(join(root, 'history'), 25)
+    const one = new FileHistoryStore(join(root, 'history', 'one'), limits, budget)
+    const two = new FileHistoryStore(join(root, 'history', 'two'), limits, budget)
+    await writeFile(join(root, 'b'), 'abcdefghij')
+    await two.capture(join(root, 'b'), 2)
+    await writeFile(join(root, 'c'), 'ABCDEFGHIJ')
+    const newest = await one.capture(join(root, 'c'), 3)
+    const all = (await readdir(join(root, 'history'), { recursive: true })).filter(name => name.endsWith('.bak'))
+    expect(all).toHaveLength(2)
+    expect(all.some(name => name.includes('000000000000001-'))).toBe(false)
+    expect(all.some(name => name.endsWith(newest!.split('/').at(-1)!))).toBe(true)
+  })
+
+  it('finds the journaled writer of a content and trims the journal', async () => {
+    const { root, store: history } = await store({ keepVersions: 1, maxStoreBytes: 1_000, maxFileBytes: 100 })
+    const path = join(root, 'ledger.md')
+    for (let index = 0; index < 6; index++) {
+      await history.record({ at: index, path, signature: `s${index}`, writer: { kind: 'tool', session: `w${index}` } })
+    }
+    expect(await history.find(path, 's5')).toMatchObject({ writer: { kind: 'tool', session: 'w5' } })
+    expect(await history.find(path, 's0')).toBeUndefined()
+    expect(await history.find(join(root, 'never'), 's0')).toBeUndefined()
+  })
+})

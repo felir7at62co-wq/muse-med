@@ -1,0 +1,80 @@
+CLAUDE.local.md
+.env
+apps/desktop/.env.windows
+apps/desktop/.env.macos
+apps/desktop/*.p12
+node_modules/
+lib/
+!third_party/plugins/muse-fanqie-download/python/vendor/signer/lib/
+!third_party/plugins/muse-fanqie-download/python/vendor/signer/lib/*.py
+!third_party/plugins/muse-reverse-tools/resources/reverse-skill/skills/scripts/lib/
+!third_party/plugins/muse-reverse-tools/resources/reverse-skill/skills/scripts/lib/*.ps1
+*.tsbuildinfo
+pnpm-debug.log
+.pnpm-store/
+.cache/
+examples/*/*.jsonl
+.storages/
+.sessions/
+examples/*/.sessions/
+coverage/
+.coverage-times.json
+.doc-typecheck-*/
+.node-next-types-*/
+.oxlint-contract-*/
+.oxlintrc.contract-*.json
+oxlint-contract-*.ts
+.humanize/
+tmp/
+.claude/commands/
+.claude/launch.json
+.claude/settings.json
+.vscode/
+.DS_Store
+.idea
+mise.toml
+dist-exe/
+/dist/
+apps/desktop/.desktop-build/
+python/sdk-runtime/src/deepseek_harness_runtime/runtime/
+python/**/__pycache__/
+python/**/.pytest_cache/
+packages/**/__pycache__/
+# Local ASR downloads are data, never maintained skill source.
+/packages/drama/skills/skills/tweet-drama-draft-build/models/
+apps/web/dist/
+apps/cli/docs/
+.artifacts/
+# 体验测试: progress records and the spend ledger change on every test run (see 体验测试/说明.md).
+/体验测试/已测/
+/体验测试/花费.md
+.dsh-build/
+.dsh-report/
+.ui-review/
+.playwright-mcp/
+.orig
+.worktrees/
+worktrees/
+.agents/worktrees/
+.typert-*/
+native/system/test/bin/
+
+# Real secrets that live beside maintained source, never in it.
+# `.agents/secrets/pipeline.env` is the pipeline's own secret file that the
+# skill scripts and `tool-jubian` resolve by walking up from the workspace, so a
+# copy can appear in any project directory. The XHS runtime holds live browser
+# cookies and account backups. Neither is ever source.
+.agents/secrets/
+.xiaohongshu-runtime/
+.credentials.yaml
+# Machine-local scratch beside this checkout (migration ledgers, draft plans).
+/.local/
+# Generated residue: a full coverage dump, and a stray file literally named `-`.
+cov-all.txt
+/-
+# VitePress writes a timestamped copy of the site config while building.
+*.timestamp-*.mjs
+# Generated company-signed CUA release record.
+/packages/experimental/cua-macos/cua-helper.json
+# Scratch preset roots of the muse-editing-tool-catalog snapshot fixture; a replay killed before teardown leaves one behind.
+/apps/desktop-host/.snapshot-hongguo-*/

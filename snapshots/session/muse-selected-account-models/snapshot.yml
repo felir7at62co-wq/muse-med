@@ -1,0 +1,12 @@
+version: 1
+scenario: muse-selected-account-models
+profile: headless
+composition: muse-selected-account-models
+recording: authored
+header:
+  class: muse-account-cache-prefix
+  pin: true
+  promptChanges: 1
+writerOutput: true
+environment:
+  DSH_SNAPSHOT_DEEPSEEK_PROMPT_UPDATE: "true"

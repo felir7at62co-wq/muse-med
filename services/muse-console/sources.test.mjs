@@ -1,0 +1,303 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createFeedbackSource,createDataSource,createMarketSource,createMediaSource,SourceError,dataViewer} from './sources.mjs';
+import {createServer} from 'node:http';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {feedbackBody,skillsBody} from './pages/sources.mjs';
+
+const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
+function fake(handler){const calls=[];const fetch=async(url,init)=>{calls.push({url:new URL(url),init});return handler(calls.at(-1));};return {fetch,calls};}
+const ID='a'.repeat(32);
+
+test('feedback list/get forward the viewer cookie and validate arguments',async()=>{
+ const {fetch,calls}=fake(({url})=>json(url.pathname.endsWith(ID)?{id:ID}:{total:1,items:[{id:ID}]}));
+ const source=createFeedbackSource({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',fetch});
+ assert.deepEqual(await source.list('tok',{status:'new',limit:10}),{total:1,items:[{id:ID}]});
+ assert.equal(calls[0].url.pathname+calls[0].url.search,'/api/muse.feedback?offset=0&limit=10&view=active&status=new');
+ assert.equal(calls[0].init.headers.cookie,'__Host-muse=tok');
+ assert.equal(calls[0].init.redirect,'manual');
+ assert.equal((await source.get('tok',ID)).id,ID);
+ await assert.rejects(source.list('tok',{limit:101}),{code:'invalid',status:400});
+ await assert.rejects(source.get('tok','../x'),{code:'invalid'});
+ await assert.rejects(source.list('bad;cookie'),{code:'signin'});
+});
+
+test('feedback update sends PATCH body, Origin and maps refusals and faults',async()=>{
+ let answer=json({id:ID,revision:3});
+ const {fetch,calls}=fake(()=>answer);
+ const source=createFeedbackSource({origin:'http://127.0.0.1:1',cookieName:'c',fetch});
+ await source.update('tok',ID,{status:'planned',reply:'ok',revision:2},{origin:'https://m.example'});
+ assert.equal(calls[0].init.method,'PATCH');
+ assert.deepEqual(JSON.parse(calls[0].init.body),{status:'planned',reply:'ok',revision:2});
+ assert.equal(calls[0].init.headers.origin,'https://m.example');
+ assert.equal(calls[0].init.headers['content-type'],'application/json');
+ for(const [status,code] of [[409,'conflict'],[403,'forbidden'],[401,'signin'],[429,'rate_limited'],[500,'unavailable']]){
+  answer=json({error:'x'},status);
+  await assert.rejects(source.update('tok',ID,{status:'new',revision:1},{origin:'o'}),error=>error instanceof SourceError&&error.code===code&&error.upstream===status&&error.status===(code==='invalid'?400:502));
+ }
+ await assert.rejects(source.update('tok',ID,{status:'bogus',revision:1},{origin:'o'}),{code:'invalid'});
+ assert.equal(source.attachmentPath(ID,1),`/api/muse.feedback/${ID}/attachments/1`);
+});
+
+test('media links are asked for with the viewer cookie and the public Origin, and only https links are kept',async()=>{
+ const ref=n=>'go_'+'a'.repeat(24)+'_'+n;
+ const {fetch,calls}=fake(()=>json({items:[{ref:ref(0),ok:true,url:'https://tos.test/a.png?sig',kind:'image'},{ref:ref(1),ok:true,url:'http://tos.test/b.png'},{ref:ref(2),ok:false,code:'not_found'},{ref:'go_other',ok:true,url:'https://tos.test/c.png'}]}));
+ const source=createMediaSource({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',fetch});
+ const links=await source.sign('tok',[ref(0),ref(1),ref(2),ref(0),'bad'],'thumb',{origin:'https://m.example'});
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].init.method,'POST');
+ assert.equal(calls[0].url.pathname,'/api/muse/gen/media');
+ assert.equal(calls[0].init.headers.cookie,'__Host-muse=tok');
+ assert.equal(calls[0].init.headers.origin,'https://m.example','the gateway refuses a POST without its public Origin');
+ assert.deepEqual(JSON.parse(calls[0].init.body),{refs:[ref(0),ref(1),ref(2)],size:'thumb'});
+ assert.deepEqual([...links],[[ref(0),{url:'https://tos.test/a.png?sig',kind:'image'}]]);
+});
+
+test('transport failures become 502 errors without leaking text',async()=>{
+ const source=createFeedbackSource({origin:'http://x',cookieName:'c',fetch:async()=>{throw Object.assign(Error('secret tok'),{name:'TimeoutError'});}});
+ await assert.rejects(source.list('tok'),error=>error.code==='timeout'&&error.status===502&&!/tok/.test(error.message));
+ const bad=createFeedbackSource({origin:'http://x',cookieName:'c',fetch:async()=>new Response('<html>',{status:200})});
+ await assert.rejects(bad.list('tok'),{code:'bad_response'});
+});
+
+const V=session=>({session,account:'a1',name:'甲',role:'member'});
+function station(extra={}){
+ return fake(({url,init})=>{
+  if(init.headers.cookie==='c=bad')return json({error:'x'},403);
+  if(url.pathname==='/api/boards')return json({boards:['热榜'],defaultBoard:'热榜'});
+  if(url.pathname==='/api/boards/period')return extra.missing?json({error:'x'},404):json({items:[],date:'2026-11-26'});
+  return json({summary:{},items:[]});
+ });
+}
+
+test('data source caches 10 minutes only for viewers the station accepted, never refusals',async()=>{
+ let clock=0;const {fetch,calls}=station();
+ const source=createDataSource({origin:'http://s',cookieName:'c',fetch,now:()=>clock});
+ const query={platform:'hongguo',period:'week',date:'2026-11-26'};
+ const first=await source.boards(V('good'),query);
+ assert.equal(first.board,'热榜');assert.equal(calls.length,2);
+ assert.equal(calls[1].url.search,'?platform=hongguo&board=%E7%83%AD%E6%A6%9C&period=week&date=2026-11-26');
+ await source.boards(V('good'),query);assert.equal(calls.length,2);
+ await source.boards(V('other'),query);assert.equal(calls.length,3,'unknown viewer is verified by the station first, then served');
+ await source.boards(V('other'),query);assert.equal(calls.length,3);
+ clock=600_001;await source.boards(V('good'),query);assert.equal(calls.length,5,'expired');
+ await assert.rejects(source.boards(V('bad'),query),{code:'forbidden'});
+ const before=calls.length;
+ await assert.rejects(source.boards(V('bad'),query),{code:'forbidden'});
+ assert.equal(calls.length,before+1,'refusal not cached');
+ await assert.rejects(source.boards(V('good'),{platform:'nope'}),{code:'invalid'});
+});
+
+test('the data board\'s other reads and the two administrator writes ask the station the right way',async()=>{
+ const answers={'/api/boards/days':{days:[{date:'2026-11-28',observedAt:'x'},{date:'bad'}]},'/api/boards/period':{items:[]},'/api/works/hongguo%3A1':{work:{id:'hongguo:1'},observations:[]},
+  '/api/boards/themes':{themes:[],days:[]},'/api/collectors':[{platform:'hongguo'}],'/api/admin/settings':{intervalHours:6},'/api/collectors/hongguo/run':{started:true}};
+ const {fetch,calls}=fake(({url})=>{const body=answers[url.pathname];return body?json(body,url.pathname.endsWith('/run')?202:200):json({error:'x'},404);});
+ const source=createDataSource({origin:'http://s',cookieName:'c',fetch});
+ assert.deepEqual((await source.days(V('v'),{platform:'hongguo',board:'热榜'})).map(day=>day.date),['2026-11-28'],'a malformed day is dropped');
+ assert.deepEqual(await source.day(V('v'),{platform:'hongguo',board:'热榜',date:'2026-11-28'}),{items:[]});
+ assert.equal((await source.work(V('v'),{id:'hongguo:1',board:'热榜'})).work.id,'hongguo:1');
+ assert.equal(await source.work(V('v'),{id:'hongguo:2',board:'热榜'}),null,'unknown work is null');
+ assert.deepEqual(await source.themes(V('v'),{platform:'qimao',windowDays:31}),{themes:[],days:[]});
+ assert.equal(calls.at(-1).url.search,'?platform=qimao&windowDays=31');
+ await assert.rejects(source.themes(V('v'),{platform:'qimao',windowDays:91}),{code:'invalid'});
+ assert.equal((await source.collectors(V('v'))).length,1);assert.equal((await source.settings(V('v'))).intervalHours,6);
+ await source.saveSettings(V('v'),{intervalHours:2},{origin:'https://muse.test'});
+ assert.equal(calls.at(-1).init.method,'PUT');assert.equal(calls.at(-1).init.headers.origin,'https://muse.test');assert.equal(calls.at(-1).init.body,'{"intervalHours":2}');
+ assert.deepEqual(await source.collect(V('v'),'hongguo',{origin:'https://muse.test'}),{started:true},'202 is accepted');
+ for(const origin of ['',undefined]){
+  await assert.rejects(source.saveSettings(V('v'),{intervalHours:2},{origin}),{code:'invalid'},'an empty Origin is refused, as for feedback');
+  await assert.rejects(source.collect(V('v'),'hongguo',{origin}),{code:'invalid'});
+ }
+ await assert.rejects(source.saveSettings(V('v'),{intervalHours:0},{origin:'https://muse.test'}),{code:'invalid'});
+});
+
+test('the Douyin accounts and the 绿泡泡 collector are read and changed with the station\'s administrator routes',async()=>{
+ const list={identities:[{id:'dtk_1',label:'小号'},'junk',{label:'no id'}],maxIdentities:5,rotationPausedUntil:null,manageable:true,pauseMinutes:360};
+ const png=Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,7,7]);
+ let screen=png,collector=true;
+ const {fetch,calls}=fake(({url,init})=>{
+  if(url.pathname==='/api/admin/douyin-identity'&&init.method==='POST')return json({...list,added:{id:'dtk_2',expiresAt:null}},201);
+  if(url.pathname.startsWith('/api/admin/douyin-identity'))return json(init.method==='DELETE'?{...list,removed:{id:'dtk_1',dtk:'deleted'}}:list);
+  if(url.pathname==='/api/admin/lvpaopao')return collector?json({state:'ok',label:'正常'}):json({error:'x'},404);
+  if(url.pathname==='/api/admin/lvpaopao/login-screen')return screen?new Response(screen,{status:200,headers:{'content-type':'image/png'}}):json({error:'x'},404);
+  if(url.pathname==='/api/admin/lvpaopao/commands')return json({id:'c-1'},202);
+  return json({error:'x'},404);
+ });
+ const source=createDataSource({origin:'http://s',cookieName:'c',fetch}),site={origin:'https://muse.test'};
+ assert.deepEqual((await source.douyinAccounts(V('v'))).identities,[{id:'dtk_1',label:'小号'}],'rows without an id are dropped');
+ assert.equal((await source.douyinAccount(V('v'),{action:'add',cookie:'sessionid=xyz',label:'小号 2'},site)).added.id,'dtk_2');
+ assert.equal(calls.at(-1).init.body,'{"cookie":"sessionid=xyz","label":"小号 2"}','no empty user-agent is sent');assert.equal(calls.at(-1).init.headers.origin,'https://muse.test');
+ await source.douyinAccount(V('v'),{action:'check',id:'dtk_1'},site);assert.equal(calls.at(-1).url.pathname,'/api/admin/douyin-identity/check');assert.equal(calls.at(-1).init.body,'{"id":"dtk_1"}');
+ await source.douyinAccount(V('v'),{action:'resume'},site);assert.equal(calls.at(-1).init.body,'{}','no id lifts every pause');
+ assert.equal((await source.douyinAccount(V('v'),{action:'remove',id:'dtk_1'},site)).removed.dtk,'deleted');
+ assert.equal(calls.at(-1).init.method,'DELETE');assert.equal(calls.at(-1).url.pathname,'/api/admin/douyin-identity/dtk_1');
+ await source.douyinAccount(V('v'),{action:'repair'},site);assert.equal(calls.at(-1).url.pathname,'/api/admin/douyin-identity/reset');
+ const sent=calls.length;
+ for(const change of [{action:'add',cookie:''},{action:'add',cookie:'x'.repeat(16_385)},{action:'add',cookie:'a=b',label:'x'.repeat(101)},{action:'check'},{action:'remove',id:'../x'},{action:'resume',id:'a b'},{action:'drop'}])
+  await assert.rejects(source.douyinAccount(V('v'),change,site),{code:'invalid'},JSON.stringify(change).slice(0,60));
+ await assert.rejects(source.douyinAccount(V('v'),{action:'repair'},{origin:''}),{code:'invalid'});
+ assert.equal(calls.length,sent,'nothing invalid reaches the station');
+ assert.equal((await source.lvpaopao(V('v'))).state,'ok');
+ assert.deepEqual(await source.lvpaopaoScreen(V('v')),png);
+ screen=Buffer.from('<html>');assert.equal(await source.lvpaopaoScreen(V('v')),null,'only a PNG is passed on');
+ screen=null;assert.equal(await source.lvpaopaoScreen(V('v')),null);
+ collector=false;assert.equal(await source.lvpaopao(V('v')),null,'no collector on the station');
+ assert.deepEqual(await source.lvpaopaoCommand(V('v'),'start-login',site),{id:'c-1'});assert.equal(calls.at(-1).init.body,'{"action":"start-login"}');
+ await assert.rejects(source.lvpaopaoCommand(V('v'),'reboot',site),{code:'invalid'});
+});
+
+test('a drama\'s Douyin clips are read for any member; a station that does not collect them answers null',async()=>{
+ let on=true;
+ const {fetch,calls}=fake(({url})=>url.pathname==='/api/works/hongguo%3A1/douyin-clips'?(on?json({workId:'hongguo:1',collectedAt:null,nextDueAt:null,note:null,
+  clips:[{clipId:'1',title:'她撕了婚书',latest:{likes:5}},{title:'no id'},'x'],comments:[{text:'爽'},{likes:3}],audience:'bad'}):json({error:'x'},503)):json({error:'x'},404));
+ const source=createDataSource({origin:'http://s',cookieName:'c',fetch});
+ const answer=await source.douyinClips(V('v'),{id:'hongguo:1'});
+ assert.equal(calls[0].url.search,'?readings=8&comments=30');
+ assert.deepEqual([answer.clips.map(clip=>clip.clipId),answer.comments.map(comment=>comment.text),answer.audience],[['1'],['爽'],null],'malformed clips, comments and note are dropped');
+ assert.equal(await source.douyinClips(V('v'),{id:'hongguo:2'}),null,'no such work');
+ on=false;assert.equal(await createDataSource({origin:'http://s',cookieName:'c',fetch}).douyinClips(V('v'),{id:'hongguo:1'}),null,'collection is off');
+ for(const query of [{id:'a b'},{id:'x',readings:0},{id:'x',comments:201}])await assert.rejects(source.douyinClips(V('v'),query),{code:'invalid'});
+});
+
+test('a refused viewer loses cached access; missing period becomes an empty view',async()=>{
+ const flip={refuse:false};
+ const {fetch,calls}=fake(({url})=>flip.refuse?json({},401):url.pathname==='/api/boards'?json({boards:['b'],defaultBoard:'b'}):json({items:[]}));
+ const source=createDataSource({origin:'http://s',cookieName:'c',fetch,now:()=>0});
+ await source.boards(V('t'),{platform:'fanqie'});const n=calls.length;
+ flip.refuse=true;await assert.rejects(source.boards(V('t'),{platform:'qimao'}),{code:'signin'});
+ flip.refuse=false;await source.boards(V('t'),{platform:'fanqie'});assert.equal(calls.length,n+2,'access was dropped, so the cached answer needed re-verifying');
+ const missing=createDataSource({origin:'http://s',cookieName:'c',...station({missing:true})});
+ assert.equal((await missing.boards(V('t'),{platform:'qimao'})).view,null);
+ const {fetch:f2}=fake(()=>json({boards:[],defaultBoard:null}));
+ assert.deepEqual(await createDataSource({origin:'http://s',cookieName:'c',fetch:f2}).boards(V('t'),{platform:'qimao'}),{platform:'qimao',board:null,boards:[],view:null});
+});
+
+test('hits reads the reserve board with the viewer cookie',async()=>{
+ const {fetch,calls}=station();
+ const source=createDataSource({origin:'http://s',cookieName:'c',fetch,headers:{'x-key':'k'}});
+ assert.deepEqual(await source.hits(V('t'),{filter:'active'}),{summary:{},items:[]});
+ assert.equal(calls[0].url.search,'?filter=active&page=1&limit=200');
+ assert.equal(calls[0].init.headers.cookie,'c=t');assert.equal(calls[0].init.headers['x-key'],'k');
+ await assert.rejects(source.hits(V('t'),{filter:'x'}),{code:'invalid'});
+});
+
+test('on the station socket the console names the viewer and role, sends no cookie and no Origin, and a stopped station is unreachable',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ds-')),path=join(dir,'s.sock'),seen=[];
+ const server=createServer((req,res)=>{let body='';req.on('data',chunk=>{body+=chunk;});req.on('end',()=>{
+  seen.push({method:req.method,url:req.url,headers:req.headers,body});
+  const reply=(value,status=200)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(value));};
+  if(!['owner','admin'].includes(req.headers['x-muse-console-role'])&&req.url.startsWith('/api/admin'))return reply({error:'x'},403);
+  if(req.url==='/api/health')return reply({app:'muse-data-web',auth:'console'});
+  if(req.url.startsWith('/api/boards?'))return reply({boards:['热榜'],defaultBoard:null});
+  if(req.url==='/api/collectors')return reply(['x'.repeat(2000)]);
+  if(req.url==='/api/admin/lvpaopao/login-screen'){res.writeHead(200,{'content-type':'image/png'});res.end(Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0xff,0xfe,0x80]));return;}
+  reply({intervalHours:3});
+ });});
+ await new Promise(done=>server.listen(path,done));
+ try{
+  const source=createDataSource({socketPath:path,cookieName:'c'});
+  assert.equal(source.socket,true);
+  const ctx={viewer:{session:'secret-session',account:{id:'acc_1',name:'甲组成员'}},me:{id:'acc_1',name:'组长 乙'},scope:{role:'lead'}};
+  const viewer=dataViewer(ctx);
+  assert.deepEqual(viewer,{session:'secret-session',account:'acc_1',name:'组长 乙',username:'甲组成员',role:'lead'});
+  assert.deepEqual(await source.boards(viewer,{platform:'hongguo'}),{platform:'hongguo',board:null,boards:['热榜'],view:null});
+  const first=seen[0];
+  assert.equal(first.headers['x-muse-console-account'],'acc_1');assert.equal(decodeURIComponent(first.headers['x-muse-console-name']),'组长 乙');
+  assert.equal(first.headers['x-muse-console-role'],'lead');assert.equal(decodeURIComponent(first.headers['x-muse-console-username']),'甲组成员','the Muse username, so the station keeps an old list id');assert.equal(first.headers.cookie,undefined,'no cookie on the socket');
+  await source.boards(viewer,{platform:'hongguo'});assert.equal(seen.length,1,'cached for a viewer the station accepted');
+  await source.boards({...viewer,account:'acc_2'},{platform:'hongguo'});assert.equal(seen.length,2,'another account is asked for once');
+  await assert.rejects(source.settings(viewer),{code:'forbidden'});
+  const owner={...viewer,role:'owner'};
+  assert.deepEqual(await source.saveSettings(owner,{intervalHours:3},{origin:'https://muse.test'}),{intervalHours:3});
+  assert.equal(seen.at(-1).method,'PUT');assert.equal(seen.at(-1).headers.origin,undefined,'no Origin on the socket');assert.equal(seen.at(-1).body,'{"intervalHours":3}');
+  assert.equal(seen.at(-1).headers['x-muse-console-role'],'owner');
+  assert.deepEqual(await source.health(),{app:'muse-data-web',auth:'console'});
+  assert.deepEqual([...await source.lvpaopaoScreen(owner)].slice(8),[0xff,0xfe,0x80],'bytes that are not UTF-8 come through the socket unchanged');
+  for(const bad of [{...viewer,role:'staff'},{...viewer,account:'a b'},null])await assert.rejects(source.boards(bad,{platform:'qimao'}),{code:'signin'});
+  const small=createDataSource({socketPath:path,cookieName:'c',fetch:(await import('./sources.mjs')).socketFetch(path,{maxBytes:100})});
+  await assert.rejects(small.collectors(owner),{code:'bad_response'},'an answer over the limit is not read');
+ }finally{await new Promise(done=>server.close(done));}
+ try{
+  const gone=createDataSource({socketPath:path,cookieName:'c'});
+  await assert.rejects(gone.boards(dataViewer({viewer:{session:'s'},me:{id:'a',name:''},scope:{role:'member'}}),{platform:'hongguo'}),{code:'unreachable'});
+  await assert.rejects(gone.health(),{code:'unreachable'});
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('market catalog is public and cached; pending is admin-only',async()=>{
+ let clock=0,admin=true,status=200;
+ const {fetch,calls}=fake(({url})=>{
+  if(url.pathname==='/market/catalog.json')return json({schemaVersion:1,entries:[{kind:'skill',id:'muse/skills/a',slug:'a',name:'甲',category:'写作',version:'1.0'},{kind:'bot',id:'b'}]});
+  if(status!==200)return json({},status);
+  if(url.pathname==='/api/market/v1/me')return json({admin});
+  return json({items:[{id:'r1',status:'pending',publisher:'团队',manifest:{title:'乙',name:'b',version:'2',category:'图'},createdAt:'t'},{id:'r2',status:'published',manifest:{}}]});
+ });
+ const source=createMarketSource({origin:'http://g',catalogOrigin:'http://n',cookieName:'c',fetch,now:()=>clock});
+ const list=await source.catalog();
+ assert.deepEqual(list.map(item=>[item.id,item.name,item.category,item.version]),[['muse/skills/a','甲','写作','1.0']]);
+ assert.equal(calls[0].url.origin,'http://n');assert.equal(calls[0].init.headers.cookie,undefined);
+ await source.catalog();assert.equal(calls.length,1);
+ clock=600_001;await source.catalog();assert.equal(calls.length,2);
+ const pending=await source.pending('t');
+ assert.equal(pending.forbidden,false);assert.deepEqual(pending.items.map(item=>[item.id,item.name,item.publisher]),[['r1','乙','团队']]);
+ assert.match(calls.at(-1).url.search,/mine=true/);assert.equal(calls.at(-1).init.headers.cookie,'c=t');
+ admin=false;assert.deepEqual(await source.pending('t'),{items:[],forbidden:true});
+ admin=true;status=403;assert.deepEqual(await source.pending('t'),{items:[],forbidden:true});
+ status=500;await assert.rejects(source.pending('t'),{code:'unavailable',status:502});
+});
+
+const record={id:ID,title:'<b>标题</b>',body:'正文 <script>x</script>',category:'bug',status:'new',reply:'',revision:4,username:'小明',createdAt:'2026-11-20T00:00:00Z',attachments:[]};
+const feedbackArgs={base:'/console',filter:{status:'',kind:''},counts:{all:1,new:1},items:[record],selected:record,weeks:[{label:'11/17',bug:2,suggestion:1}],csrf:'tok"1',
+ logo:'/console/assets/muse-logo.png',draft:'d'.repeat(24),attachmentHref:(id,index)=>`/api/muse.feedback/${id}/attachments/${index}`};
+
+test('feedback body escapes, shows status words and gates the form',()=>{
+ const admin=feedbackBody({...feedbackArgs,canManage:true});
+ assert.ok(!admin.includes('<b>标题'));assert.ok(!admin.includes('<script>'));
+ assert.match(admin,/待看 1/);assert.match(admin,/<form method="post" action="\/console\/feedback\/update"><input type="hidden" name="csrf" value="tok&quot;1"><input type="hidden" name="id" value="a{32}">/);
+ assert.match(admin,/name="revision" value="4"/);
+ const readonly=feedbackBody({...feedbackArgs,canManage:false});
+ assert.ok(!readonly.includes('/console/feedback/update'));assert.ok(!readonly.includes('name="revision"'));
+ // Everyone has the input box, with a fresh draft id and the page script.
+ assert.match(readonly,/<form class="card cmp" method="post" action="\/console\/feedback\/new" data-composer><input type="hidden" name="csrf" value="tok&quot;1"><input type="hidden" name="rid" value="d{24}">/);
+ assert.match(readonly,/<input type="radio" name="category" id="ck-suggestion" value="suggestion" checked>/);
+ assert.match(readonly,/<script src="\/console\/assets\/feedback\.js" defer><\/script>/);
+ assert.match(feedbackBody({...feedbackArgs,selected:null,items:[],canManage:true}),/没有意见/);
+});
+
+test('skills body shows the review queue only to reviewers',()=>{
+ const args={base:'/console',catalog:[{id:'a',name:'甲<x>',category:'写作',version:'1'},{id:'b',name:'乙',category:'图',version:'2'}],pending:[{id:'r',name:'待<审>',version:'3'}],category:'写作'};
+ const reviewer=skillsBody({...args,canReview:true});
+ assert.match(reviewer,/href="\/market\/manage"/);assert.match(reviewer,/待&lt;审&gt;/);assert.match(reviewer,/甲&lt;x&gt;/);assert.ok(!reviewer.includes('>乙<'));
+ const member=skillsBody({...args,canReview:false});
+ assert.ok(!member.includes('/market/manage'));assert.ok(!member.includes('待&lt;审'));assert.match(member,/全部 2/);
+});
+
+test('the Douyin daily readers return the station\'s answers, and null where the station has none',async()=>{
+ const {fetch,calls}=fake(({url})=>{
+  if(url.pathname==='/api/douyin-topic/latest')return json({status:{read:1},items:[{workId:'w',day:'2026-11-30',viewCount:9,gain:2,rising:true}]});
+  if(url.pathname==='/api/works/w/douyin-topic/daily')return json({workId:'w',topicName:'剧',points:[{day:'2026-11-30',viewCount:9,gain:2}]});
+  if(url.pathname==='/api/works/gone/douyin-topic/daily')return json({error:'作品不存在'},404);
+  return json({error:'抖音话题每日读数尚未配置'},503);
+ });
+ const source=createDataSource({origin:'http://s',cookieName:'c',fetch});
+ assert.deepEqual((await source.douyinLatest(V('good'))).items[0],{workId:'w',day:'2026-11-30',viewCount:9,gain:2,rising:true});
+ assert.equal((await source.douyinDaily(V('good'),{id:'w',days:30})).points.length,1);
+ assert.equal(calls.at(-1).url.search,'?days=30');
+ assert.equal(await source.douyinDaily(V('good'),{id:'gone'}),null,'an unknown work');
+ assert.equal(await source.douyinDaily(V('good'),{id:'other'}),null,'a station without the daily reader');
+ await assert.rejects(source.douyinDaily(V('good'),{id:'w',days:400}),{code:'invalid'});
+});
+
+test('the opened drama on the board shows its Douyin topic day by day, a missing day as a gap',async()=>{
+ const {dataBoardBody}=await import('./pages/data.mjs');
+ const row={id:'w',rank:1,title:'剧',meta:'',metrics:[],change:null,isNew:false,ranks:[],script:null};
+ const page=douyin=>dataBoardBody({base:'/console',admin:false,platform:'hongguo',boards:['热榜'],board:'热榜',period:'day',date:'2026-11-30',older:null,newer:null,q:'',rows:[row],open:'w',
+  detail:{days:[],metrics:[],first:null,onBoard:0,best:null,topics:'',sourceUrl:null,douyin},updatedAt:null,notice:null});
+ const html=page({topic:'剧名话题',points:[{day:'2026-11-28',viewCount:1_000_000,gain:null},{day:'2026-11-29',viewCount:1_500_000,gain:500_000},{day:'2026-11-30',viewCount:2_500_000,gain:1_000_000}]});
+ assert.match(html,/<b>抖音<\/b><span class="note">#剧名话题<\/span>/);
+ assert.equal((html.match(/<rect /g)??[]).length,2,'the day without a reading draws no bar');
+ assert.match(html,/最近一天 \+100万/);
+ assert.doesNotMatch(page(null),/<b>抖音<\/b>/,'nothing without a reading');
+});

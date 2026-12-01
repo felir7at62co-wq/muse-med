@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-09-28-muse-account-kb-access.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-09-28-muse-account-kb-access.md
+/agent-note-muse-account-access-and-authorized-knowledge-base-reading:
+  en: 408ba14b8d5ea68b
+  zh: 33b750d611bba86d
+/agent-note-muse-account-access-and-authorized-knowledge-base-reading/problem:
+  en: db302b1cd0bf6064
+  zh: 79ba24548595ac18
+/agent-note-muse-account-access-and-authorized-knowledge-base-reading/decision:
+  en: cddb06f2668f55be
+  zh: 1bed4044a1ca33a0
+/agent-note-muse-account-access-and-authorized-knowledge-base-reading/alternatives-considered:
+  en: b05ac198554c767b
+  zh: 6cc6506259a4bc41
+/agent-note-muse-account-access-and-authorized-knowledge-base-reading/consequences:
+  en: 0a8e9a1881c8de34
+  zh: 95a652a0af820ef4

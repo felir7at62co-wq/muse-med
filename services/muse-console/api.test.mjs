@@ -1,0 +1,314 @@
+import test from 'node:test';
+import {releaseClaim,assignClaim,claimScript} from './scripts.mjs';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createServer} from 'node:http';
+import {DatabaseSync} from 'node:sqlite';
+import {openExport} from './export.mjs';
+import {openRecords} from './records.mjs';
+import {createPrices} from './prices.mjs';
+import {createConsole,STATE_SCHEMAS} from './server.mjs';
+import {createTask,saveTask} from './tasks.mjs';
+import {openState,formSecret} from './state.mjs';
+import {createOrganizationStore} from './org.mjs';
+import {setLeadDepartment} from './access.mjs';
+import {exportGenerations,mediaByAccount} from './generations.mjs';
+import {callsSchema} from './connectors.mjs';
+
+const prices=createPrices({version:'t1',currency:'CNY',rows:[]});
+const org={administrator:true,organization:{departments:[{id:'d1',name:'一组'}]},members:[
+ {id:'u0',name:'主人',departmentPaths:[]},{id:'u2',name:'组长',departmentPaths:[[{id:'d1',name:'一组'}]]},
+ {id:'u3',name:'丙',departmentPaths:[[{id:'d1',name:'一组'}]]},{id:'u4',name:'丁',departmentPaths:[]}]};
+const tokens={'tok-own':'u0','tok-lead':'u2','tok-c':'u3','tok-d':'u4'};
+
+function gatewayTable(path){
+ const db=new DatabaseSync(path);
+ db.exec(`CREATE TABLE generations(id TEXT PRIMARY KEY,account_id TEXT,kind TEXT,provider TEXT,model TEXT,status TEXT,project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,
+  cost_fen INTEGER,cost_state TEXT,carded INTEGER,outputs_json TEXT,error_kind TEXT,error_text TEXT,attempts_json TEXT,started_at INTEGER,finished_at INTEGER,updated_at INTEGER)`);
+ return db;
+}
+
+async function serve({scriptsDepartments=null,connectors=false}={}){
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-api-'));
+ const exportPath=join(dir,'export.sqlite'),target=openExport(exportPath),source=gatewayTable(join(dir,'gateway.sqlite'));
+ const now=Date.now(),add=source.prepare('INSERT INTO generations(id,account_id,kind,provider,model,status,project,prompt_preview,prompt_head,units_json,cost_fen,cost_state,carded,outputs_json,error_kind,error_text,started_at,finished_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+ for(let index=0;index<30;index++)add.run('g'+String(index).padStart(2,'0'),'u3',index%2?'video':'image','jubian','m',index===0?'failed':'done','proj-a','提示 '+index,'第 '+index+' 个 Prompt 关于猫',
+  JSON.stringify({images:1}),100,'estimated',null,JSON.stringify(Array.from({length:14},(_,n)=>({ref:'r'+index+'-'+n,kind:'image',key:'store/path-'+n,mime:'image/png',bytes:10}))),index===0?'upstream':null,index===0?'失败':null,now-index*60_000,now-index*60_000+5000,now-index*60_000+5000);
+ add.run('h1','u4','image','jubian','m','done',null,'丁的','丁的',null,null,null,null,'[]',null,null,now-1000,null,now-1000);
+ exportGenerations(source,target,{retentionMs:120*86_400_000,now});source.close();
+ callsSchema(target);
+ target.prepare("INSERT INTO connector_calls(id,account_id,connector,endpoint,query_json,at,result,rows,bytes,ms,cached) VALUES('k1','u3','nexus','nexus/day','{}',?,'ok',1,1,1,0),('k2','u4','nexus','nexus/day','{}',?,'ok',1,1,1,1)").run(now-2000,now-1000);
+ target.prepare("INSERT INTO meta(key,value) VALUES('calls.exported_at',?)").run(String(now));
+ target.close();
+ const records=openRecords(exportPath),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
+ const store=createOrganizationStore({path:join(dir,'org.json')});store.update(org,now);
+ setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
+ const gateway={viewer:async cookie=>{const value=cookie.split('=').slice(1).join('=');const id=tokens[value];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous'};}};
+ const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:[]},quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments};
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org:store,secret:formSecret(state),sources:connectors?{connectors:{}}:{}}));
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+server.address().port;
+ const api=(token,path,headers={})=>fetch(origin+'/console/api/'+path,{headers:{...token?{'x-muse-account-token':token}:{},...headers}});
+ return {api,origin,records,state,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
+}
+
+test('the interface needs an account token, refuses browser origins and applies the page roles',async()=>{
+ const app=await serve();
+ try{
+  assert.equal((await app.api(null,'usage')).status,401);
+  assert.equal((await app.api('tok-c','usage',{origin:'https://evil.test'})).status,403);
+  assert.equal((await app.api('nobody','usage')).status,401);
+  assert.equal((await app.api('tok-c','nope')).status,404);
+  assert.equal((await app.api('tok-c','usage')).status,403);
+  assert.equal((await app.api('tok-c','quota')).status,403);
+  // A lead reads the page's own numbers through the same interface instead of a server error.
+  const leadQuota=await app.api('tok-lead','quota');
+  assert.equal(leadQuota.status,200);
+  const leadBody=await leadQuota.json();
+  assert.equal(leadBody.view,'lead');assert.deepEqual(leadBody.notices,[]);assert.deepEqual(leadBody.history,[]);
+  assert.ok(leadBody.rows.some(row=>row.account==='u3'));
+  const own=await (await app.api('tok-c','person')).json();
+  assert.equal(own.person.id,'u3');assert.equal(own.totals.imageFen,1500);assert.equal(own.mediaConnected,true);
+  assert.equal((await app.api('tok-c','person?id=u4')).status,403);
+  assert.equal((await app.api('tok-lead','person?id=u3')).status,200);
+  const usage=await (await app.api('tok-own','usage?range=today')).json();
+  assert.deepEqual(usage.people.map(item=>item.account).sort(),['u3','u4']);
+ }finally{await app.close();}
+});
+
+test('the same question answered through the JSON twin and through Muse\'s ability gives the same numbers',async()=>{
+ const app=await serve();
+ try{
+  // One console, two doors: `/api/<name>` is what company_status has always read, and `muse/abilities/<name>` is what
+  // Muse's own read tool reads. The two must agree on every field both of them report, or a person asking the same
+  // thing through either tool is told two different stories.
+  const same=async(token,twin,ability,query='',compare)=>{
+   const viaTwin=await app.api(token,twin+query),viaAbility=await app.api(token,'muse/abilities/'+ability+query);
+   assert.equal(viaTwin.status,200,`${twin} answered ${viaTwin.status}`);
+   assert.equal(viaAbility.status,200,`${ability} answered ${viaAbility.status}`);
+   const left=await viaTwin.json(),right=(await viaAbility.json()).result;
+   const shared=compare(left,right);
+   assert.deepEqual(right[shared.key],left[shared.key],`${twin} and ${ability} disagree on ${shared.key}`);
+   return [left,right];
+  };
+  // usage: totals, per-day series, per-person rows and per-model rows.
+  for(const token of ['tok-own','tok-lead']){
+   const [left,right]=await same(token,'usage','usage.overview','?range=today',(a,b)=>({key:'totals',a,b}));
+   assert.deepEqual(right.series,left.series,'usage series');
+   assert.deepEqual(right.people,left.people,'usage people');
+   assert.deepEqual(right.models,left.models,'usage models');
+   assert.deepEqual(right.scope,left.scope,'usage scope');
+  }
+  // records: the same rows and the same next cursor.
+  {
+   const [left,right]=await same('tok-c','records','records.list','?range=30d&limit=5',()=>({key:'rows'}));
+   assert.deepEqual(right.next,left.next,'records next');
+   assert.deepEqual(right.rows.map(row=>row.id),left.rows.map(row=>row.id),'records ids');
+   assert.deepEqual(right.rows.map(row=>row.name),left.rows.map(row=>row.name),'records names');
+  }
+  // records of one kind (图片, 视频): the generation jobs, the same through both doors, paged by the same cursor, the viewer's own only.
+  {
+   const [left,right]=await same('tok-c','records','records.list','?kind=video&range=30d&limit=5',()=>({key:'rows'}));
+   assert.equal(left.kind,'video');assert.equal(left.rows.length,5);assert.ok(left.next);
+   assert.deepEqual(right.next,left.next,'job records next');
+   assert.deepEqual(right.rows.map(row=>row.id),left.rows.map(row=>row.id),'job records ids');
+   assert.ok(left.rows.every(row=>row.account==='u3'&&row.kind==='video'&&row.fen===100&&row.costState==='estimated'),'own video jobs with their price');
+   const more=await (await app.api('tok-c','records?kind=video&range=30d&limit=5&before='+left.next)).json();
+   assert.ok(more.rows.every(row=>!left.rows.some(seen=>seen.id===row.id)),'the next page repeats nothing');
+  }
+  // people and systems: administrators only, and the same answer either way.
+  {
+   const [left,right]=await same('tok-own','people','people.list','',()=>({key:'members'}));
+   assert.equal(left.organizationAt,right.organizationAt,'organization copy time');
+   const [systemLeft,systemRight]=await same('tok-own','systems','server.status','',()=>({key:'services'}));
+   assert.deepEqual(systemRight.routes,systemLeft.routes,'route health');
+  }
+ }finally{await app.close();}
+});
+
+test('generations follow the agreed contract: own by default, scope-checked who, pages with next, window clamp',async()=>{
+ const app=await serve();
+ try{
+  const first=await (await app.api('tok-c','generations?limit=10')).json();
+  assert.equal(first.items.length,10);assert.ok(first.next);
+  const row=first.items[0];
+  assert.deepEqual(Object.keys(row),['id','kind','status','who','project','purpose','episode','model','prompt_preview','startedAt','finishedAt','cost','outputs','moreOutputs','error']);
+  assert.deepEqual([row.purpose,row.episode],[null,null],'an older gateway table without the tag columns copies them as null');
+  assert.equal(row.outputs.length,12);assert.equal(row.moreOutputs,2);assert.deepEqual(row.cost,{fen:100,state:'estimated',records:1});
+  assert.equal(row.prompt_head,undefined);assert.equal(row.outputs[0].type,'image');assert.equal(row.outputs[0].key,undefined);
+  const second=await (await app.api('tok-c','generations?limit=10&cursor='+first.next)).json();
+  assert.notEqual(second.items[0].id,first.items[0].id);
+  assert.equal((await app.api('tok-c','generations?limit=10&kind=video&cursor='+first.next)).status,400);
+  assert.equal((await app.api('tok-c','generations?who=u4')).status,403);
+  assert.equal((await app.api('tok-lead','generations?who=u3&limit=1')).status,200);
+  assert.equal((await app.api('tok-own','generations?who=u4')).status,200);
+  for(const bad of ['limit=0','limit=51','state=done2','from=2026-01-01','q='+'长'.repeat(51)])assert.equal((await app.api('tok-c','generations?'+bad)).status,400,bad);
+  const found=await (await app.api('tok-c','generations?q=PROMPT%20%E5%85%B3%E4%BA%8E&kind=video')).json();
+  assert.ok(found.items.length>0&&found.items.every(item=>item.kind==='video'));
+  const wide=await (await app.api('tok-c','generations?from=2020-01-01T00:00:00Z&to=2026-12-31T00:00:00Z')).json();
+  assert.equal(Date.parse(wide.window.to)-Date.parse(wide.window.from),31*86_400_000);
+  const failed=await (await app.api('tok-c','generations?state=failed')).json();
+  assert.deepEqual(failed.items.map(item=>[item.id,item.error.kind]),[['g00','upstream']]);
+ }finally{await app.close();}
+});
+
+test('generation export re-reads two minutes and overwrites by job id',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-gen-'));
+ try{
+  const source=gatewayTable(join(dir,'g.sqlite')),target=openExport(join(dir,'e.sqlite'));
+  const add=source.prepare('INSERT INTO generations(id,account_id,kind,provider,model,status,started_at,updated_at,cost_fen) VALUES(?,?,?,?,?,?,?,?,?)');
+  add.run('a','u1','video','jubian','m','running',1000,1000,null);
+  assert.equal(exportGenerations(source,target,{retentionMs:1e12,now:2000}).copied,1);
+  source.prepare("UPDATE generations SET status='done',cost_fen=300,updated_at=1000 WHERE id='a'").run();
+  add.run('b','u1','image','jubian','m','done',1500,1000,50);
+  assert.equal(exportGenerations(source,target,{retentionMs:1e12,now:3000}).copied,2);
+  assert.equal(target.prepare("SELECT status FROM generations WHERE id='a'").get().status,'done');
+  assert.deepEqual(mediaByAccount(target,{from:0,to:5000}).get('u1'),{imageFen:50,videoFen:300,unpriced:0,images:1,videos:1,seconds:0});
+  source.close();target.close();
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('generation copy keeps the purpose and episode tags and refuses a table missing a required column',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-gen-tags-'));
+ try{
+  const source=new DatabaseSync(join(dir,'g.sqlite')),target=openExport(join(dir,'e.sqlite'));
+  source.exec('CREATE TABLE generations(id TEXT,account_id TEXT,kind TEXT,provider TEXT,model TEXT,status TEXT,project TEXT,prompt_preview TEXT,prompt_head TEXT,units_json TEXT,cost_fen INTEGER,cost_state TEXT,carded INTEGER,outputs_json TEXT,error_kind TEXT,error_text TEXT,attempts_json TEXT,purpose TEXT,episode INTEGER,started_at INTEGER,finished_at INTEGER,updated_at INTEGER)');
+  source.prepare("INSERT INTO generations(id,account_id,kind,provider,model,status,project,purpose,episode,started_at,updated_at) VALUES('a','u1','video','jubian','m','done','剧A','shot',3,1,1)").run();
+  exportGenerations(source,target,{retentionMs:1e12,now:2});
+  assert.deepEqual({...target.prepare("SELECT purpose,episode FROM generations WHERE id='a'").get()},{purpose:'shot',episode:3});
+  const broken=new DatabaseSync(join(dir,'b.sqlite'));broken.exec('CREATE TABLE generations(id TEXT,updated_at INTEGER)');
+  assert.throws(()=>exportGenerations(broken,target,{retentionMs:1e12,now:2}),/generation_columns_missing/);
+  source.close();broken.close();target.close();
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('the script library answers everyone signed in (owner 11-29)',async()=>{
+ const app=await serve();
+ try{
+  for(const token of ['tok-c','tok-d','tok-own'])assert.equal((await app.api(token,'scripts')).status,200,token);
+  assert.equal((await app.api('tok-d','script?id=1')).status,404,'past the door an unknown script is not found');
+ }finally{await app.close();}
+});
+
+test('connector calls follow the usage rule: own calls, a lead\'s members, administrators everyone\'s',async()=>{
+ const app=await serve({connectors:true});
+ try{
+  const own=await (await app.api('tok-c','connector-calls')).json();
+  assert.deepEqual(own.items.map(item=>[item.id,item.who.account,item.cached]),[['k1','u3',false]]);
+  assert.equal((await app.api('tok-c','connector-calls?who=u4')).status,403);
+  assert.deepEqual((await (await app.api('tok-lead','connector-calls')).json()).items.map(item=>item.id),['k1'],'a lead sees the members under them');
+  assert.equal((await app.api('tok-lead','connector-calls?who=u4')).status,403);
+  const all=await (await app.api('tok-own','connector-calls')).json();
+  assert.deepEqual(all.items.map(item=>item.id),['k2','k1']);
+ }finally{await app.close();}
+ const off=await serve();
+ try{assert.equal((await off.api('tok-own','connector-calls')).status,404);}finally{await off.close();}
+});
+
+test('chat is counted in tokens, never money; money and quota are paid generation only',async()=>{
+ const app=await serve();
+ try{
+  const usage=await (await app.api('tok-own','usage?range=today')).json();
+  assert.equal(usage.totals.languageFen,undefined);assert.deepEqual(Object.keys(usage.totals.tokens).sort(),['cacheRead','input','output']);
+  assert.equal(usage.totals.totalFen,usage.totals.imageFen+usage.totals.videoFen,'the money total is images and video only');
+  assert.ok(usage.models.filter(item=>item.kind==='language').every(item=>item.fen===undefined&&typeof item.tokens==='number'));
+  const byDepartment=Object.fromEntries(usage.departments.map(item=>[item.department,item]));
+  assert.equal(byDepartment['一组'].totalFen,usage.people.filter(item=>item.department==='一组').reduce((sum,item)=>sum+item.totalFen,0),'departments sum their people');
+  const person=await (await app.api('tok-c','person')).json();
+  assert.equal(person.totals.languageFen,undefined);assert.ok('tokens' in person.totals);
+  const records=await (await app.api('tok-own','records')).json();
+  assert.ok(records.rows.every(row=>row.yuan===null),'record rows carry no money');
+ }finally{await app.close();}
+});
+
+test('Muse hands in scripts with where they came from; parents are taken from the drama when the tool has none',async()=>{
+ const app=await serve({scriptsDepartments:['d1']});
+ const post=(token,body,headers={})=>fetch(app.origin+'/console/api/scripts',{method:'POST',headers:{'content-type':'application/json',...token?{'x-muse-account-token':token}:{},...headers},body:typeof body==='string'?body:JSON.stringify(body)});
+ const episodes=[{order:1,content:'第一集正文'}];
+ try{
+  assert.equal((await post(null,{})).status,401);
+  assert.equal((await post('tok-c',{},{origin:'https://evil.test'})).status,403);
+  assert.equal((await post('tok-d',{title:'丁的新剧',kind:'original',episodes})).status,201,'everyone may start a script');
+  assert.equal((await post('tok-c','not json')).status,400);
+  assert.equal((await post('tok-c',{title:'x',kind:'shell',episodes})).status,400,'剧壳导入 comes only from the import folder');
+  assert.equal((await post('tok-c',{title:'x',kind:'refine',episodes:[]})).status,400);
+  const first=await post('tok-c',{title:'盛夏芬德拉',kind:'transcribe',bot:'转写1',drama:{title:'盛夏芬德拉',workId:'hongguo:77'},episodes});
+  assert.equal(first.status,201);
+  const base=(await first.json()).script;
+  const refine=await (await post('tok-c',{title:'盛夏芬德拉 精修',kind:'refine',scope:'episodes',bot:'Muse',drama:{workId:'hongguo:77'},episodes})).json();
+  assert.deepEqual(refine.script.parent,{scriptId:base.id,version:1,inferred:true});
+  const one=await (await app.api('tok-c','script?id='+refine.script.id)).json();
+  assert.equal(one.originRecord.made_by_account,'u3');assert.equal(one.originRecord.made_by_bot,'Muse');assert.equal(one.originRecord.group_name,'一组');
+  assert.equal(one.originRecord.episodes_scope,'episodes');assert.equal(one.originRecord.state,'known');assert.equal(one.originRecord.drama_platform,'hongguo');
+  assert.deepEqual(one.lineage.map(item=>[item.id,item.version]),[[base.id,1]]);
+  const again=await post('tok-c',{scriptId:refine.script.id,title:'盛夏芬德拉 精修',kind:'refine',episodes:[{order:1,content:'改过的第一集'}]});
+  assert.equal(again.status,201);assert.equal((await again.json()).script.version,2);
+  assert.equal(base.claimed,false,'a transcription brings the drama into the library for people to choose: it holds nothing');
+  assert.equal(refine.script.claimed,true,'the 精修 made from it is someone at work: it holds the drama for its starter');
+  assert.equal((await post('tok-lead',{scriptId:refine.script.id,title:'盛夏芬德拉 精修',kind:'refine',episodes:[{order:1,content:'组长补的'}]})).status,201,'the claimant\'s lead adds versions');
+  const theirs=await post('tok-d',{scriptId:refine.script.id,title:'x',kind:'refine',episodes});
+  assert.equal(theirs.status,409);assert.equal((await theirs.json()).error,'claimed_by_other','someone else is told who holds it');
+  assert.equal((await post('tok-own',{scriptId:refine.script.id,title:'盛夏芬德拉 精修',kind:'refine',episodes:[{order:1,content:'主人改的'}]})).status,201);
+  assert.equal((await post('tok-c',{title:'x',kind:'swap',parent:{scriptId:999,version:1},episodes})).status,404);
+  const original=await (await post('tok-c',{title:'新剧',kind:'original',episodes})).json();
+  assert.equal((await (await app.api('tok-c','script?id='+original.script.id)).json()).originRecord.state,'known','an original script needs no drama');
+  assert.equal(original.script.id&&app.state.prepare('SELECT status FROM scripts WHERE id=?').get(original.script.id).status,'checking','a hand-in is a draft unless it says otherwise');
+  // A final script takes no version, and a drama someone else claimed takes nobody else's work: Muse is told who.
+  const done=await (await post('tok-c',{title:'定稿的剧',kind:'original',status:'final',episodes})).json();
+  const locked=await post('tok-c',{scriptId:done.script.id,title:'定稿的剧',kind:'original',episodes:[{order:1,content:'再改'}]});
+  assert.equal(locked.status,409);assert.deepEqual(await locked.json(),{error:'final_locked'});
+  assignClaim(app.state,{id:original.script.id,to:'u4',now:1});
+  const taken=await post('tok-c',{scriptId:original.script.id,title:'新剧',kind:'original',episodes:[{order:1,content:'我也改'}]});
+  assert.equal(taken.status,409);
+  assert.deepEqual(await taken.json(),{error:'claimed_by_other',claim:{account:'u4',at:1,name:'丁'}});
+  const listed=await (await app.api('tok-c','script?id='+original.script.id)).json();
+  assert.deepEqual(listed.script.claim,{account:'u4',at:1,name:'丁'},'a script says who is doing it');
+  // An unclaimed script is claimed first; the task table of the starter's group got a row for each drama started.
+  releaseClaim(app.state,{id:original.script.id,account:'u4',now:2});
+  const unclaimed=await post('tok-c',{scriptId:original.script.id,title:'新剧',kind:'original',episodes:[{order:1,content:'没认领就改'}]});
+  assert.equal(unclaimed.status,409);assert.deepEqual(await unclaimed.json(),{error:'claim_first'});
+  const rows=app.state.prepare('SELECT title,group_lead FROM tasks WHERE deleted_at IS NULL ORDER BY id').all().map(row=>[row.title,row.group_lead]);
+  assert.ok(rows.some(([title,group])=>title==='盛夏芬德拉 精修'&&group==='u2'),'丙\'s 精修 is a row in 组长乙\'s group: '+JSON.stringify(rows));
+  assert.ok(!rows.some(([title])=>title==='盛夏芬德拉'),'the transcription made no row: nobody took it yet');
+ }finally{await app.close();}
+});
+
+test('the fields the desktop Muse reads stay as they are (its company_status tool reads usage, people, systems and records)',async()=>{
+ const app=await serve();
+ const has=(object,keys,label)=>{for(const key of keys)assert.ok(Object.hasOwn(object,key),label+'.'+key);};
+ try{
+  const usage=await (await app.api('tok-own','usage?range=7d')).json();
+  assert.equal(usage.version,2);has(usage,['totals','series','people','models','mediaConnected','exportedAt','range'],'usage');
+  has(usage.totals,['tokens','chatCalls','imageFen','videoFen','images','videos','unpriced','totalFen'],'usage.totals');has(usage.totals.tokens,['input','output','cacheRead'],'usage.totals.tokens');
+  has(usage.series[0],['dayStart','tokens','image','video'],'usage.series');
+  for(const row of usage.people)has(row,['account','name','department','tokens','calls','split','totalFen','images','videos','unpriced'],'usage.people');
+  for(const row of usage.models)has(row,row.kind==='language'?['kind','provider','model','tokens','count','unit']:['kind','provider','model','fen','count','unit','unpriced'],'usage.models');
+  const people=await (await app.api('tok-own','people')).json();
+  assert.equal(people.version,2);has(people,['organizationAt','members'],'people');for(const row of people.members)has(row,['id','name','department','disabled','lead'],'people.members');
+  const systems=await (await app.api('tok-own','systems')).json();
+  assert.equal(systems.version,2);has(systems,['services','routes'],'systems');
+  const records=await (await app.api('tok-own','records')).json();
+  assert.equal(records.version,2);has(records,['range','rows','next','exportedAt'],'records');
+ }finally{await app.close();}
+});
+
+test('Muse reads the task table and its record under the page\'s rules',async()=>{
+ const app=await serve();
+ try{
+  const own=createTask(app.state,{actor:'u2',fields:{title:'一组的剧',group:'u2',episodes:80},now:1}).id;
+  createTask(app.state,{actor:'u0',fields:{title:'没分组的剧'},now:1});
+  saveTask(app.state,{id:own,version:1,actor:'u2',changes:{editor:'u3',due:'2026-11-28'},now:2});
+  const read=async(token,path)=>(await app.api(token,path)).json();
+  const member=await read('tok-c','tasks');
+  assert.equal(member.version,2);assert.deepEqual(member.rows.map(row=>row.title),['一组的剧'],'a member sees their group\'s rows');
+  assert.deepEqual(member.rows[0].stage,{name:'待排'});assert.equal(member.rows[0].editor,'u3');
+  assert.ok(member.groups.some(group=>group.lead==='u2'&&group.members.includes('u3')));
+  assert.equal((await read('tok-own','tasks')).rows.length,2);
+  assert.deepEqual((await read('tok-d','tasks')).rows,[],'someone on no row and in no group sees none');
+  const history=await read('tok-c',`tasks/history?task=${own}`);
+  assert.deepEqual(history.entries.map(entry=>entry.changes.map(change=>change.kind+(change.field?':'+change.field:'')).join()),['set:editor,set:due','new']);
+  assert.equal((await app.api('tok-c','tasks',{origin:'https://evil.test'})).status,403,'a web page cannot read it');
+ }finally{await app.close();}
+});

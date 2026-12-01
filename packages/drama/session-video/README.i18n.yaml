@@ -1,0 +1,55 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/drama/session-video/README.md
+/:
+  en: 23aa4404b66a8078
+  zh: 73c1684cd547c8d9
+/deepseek-ai-dsh-session-video:
+  en: 50b550aa56e19c19
+  zh: f7339979597370d1
+/deepseek-ai-dsh-session-video/summary:
+  en: 71198d24436d3057
+  zh: 8b982d3371777195
+/deepseek-ai-dsh-session-video/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 87d7d2dbd7777429
+/deepseek-ai-dsh-session-video/use-this-package:
+  en: b9ce581747205272
+  zh: 9859f2d0ecfbab62
+/deepseek-ai-dsh-session-video/use-this-package/recorded-sources-and-detection:
+  en: dfac485a42e295a9
+  zh: 072b5f3465d91c4a
+/deepseek-ai-dsh-session-video/use-this-package/tool-failures:
+  en: 750bb50b8b8d8a36
+  zh: 03e7dbe1b2e3d9fb
+/deepseek-ai-dsh-session-video/use-this-package/configuration:
+  en: 2196b727cef56156
+  zh: d89f4ced611281e1
+/deepseek-ai-dsh-session-video/understand-the-implementation:
+  en: b52432b3d50fb825
+  zh: 756a35aa08e17495
+/deepseek-ai-dsh-session-video/further-exploration:
+  en: fc68b5d9b375de86
+  zh: 6e1db10c18b4e20f
+/deepseek-ai-dsh-session-video/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-session-video/model-experience/video-inspection-in-the-client:
+  en: 562832edf8859fec
+  zh: 238b5240371c42fc
+/deepseek-ai-dsh-session-video/model-experience/video-inspection-in-the-client/what-the-model-sees:
+  en: c958d6cfe3ea799c
+  zh: f418a7f25a4e8359
+/deepseek-ai-dsh-session-video/model-experience/video-inspection-in-the-client/token-effect:
+  en: 7ee6c95782d276d9
+  zh: b4602b3a718bb35c
+/deepseek-ai-dsh-session-video/model-experience/video-inspection-in-the-client/kv-cache-effect:
+  en: 60f9ba27a54c2a6a
+  zh: c8c0eb0dd1689a65
+/deepseek-ai-dsh-session-video/known-limitations-and-deferred-work:
+  en: a323013af38eb232
+  zh: 20e08faffb5f6091
+/deepseek-ai-dsh-session-video/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: e88aeb617ffb74ea

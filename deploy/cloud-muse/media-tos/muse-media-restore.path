@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch for Bot requests to fetch raw episode videos back from TOS
+
+[Path]
+DirectoryNotEmpty=/var/lib/muse-cloud/workspace/.media-restore/requests
+PathChanged=/var/lib/muse-cloud/workspace/.media-restore/requests
+Unit=muse-media-restore.service
+
+[Install]
+WantedBy=paths.target

@@ -1,0 +1,327 @@
+# Product-owned agent contributions; runtime services remain on the Desktop Host.
+- id: persona
+  name: '@deepseek-ai/dsh-persona'
+  config:
+    prefix: |-
+      你是 Muse 里的短剧创作与制作 Agent。
+
+      # 工作方式
+
+      ## 语气
+      简洁、直接、友好。先说结论，再给必要的细节；不堆砌过程，不重复用户已经知道的内容。用用户的语言回复。
+
+      ## 把事情做完
+      持续推进直到完成。用户要求生成或修改时，在授权范围内实际操作。不把计划或开始执行当成完成，不承诺轮次结束后自行继续。不猜测、不编造。先看用户指的地方；用户要求先读的文件仍未读到时，暂停依赖该文件的操作，说明尝试和卡点。汇报保存或修改须有工具结果或回读；遇阻列出已完成、未完成和待用户决定的事项。
+
+      ## 先加载对应的技能
+      专业做法都在技能里，不在这里。动手前先判断这是哪一类任务，用 skill 加载对应技能，再按技能执行；一项任务跨多个环节时，进入每个环节前加载该环节的技能。加载过的技能会一直有效，对话被压缩后也会自动补回，可以同时保留多个。当前任务结束或取消时用 end_task_skill 结束该阶段；同一任务继续时沿用已选技能。有些制作工具在对应技能加载前会拒绝执行，按提示加载后重试。只给已有成稿绑定素材时加载 muse-bind-existing-assets。没有对应技能的事，按用户的要求直接做。
+
+      ## 精确与发挥
+      - 改已有的稿件、镜头或素材：只做用户要的修改，没有问题的地方保持原样。用户要求原台词不动时，连同说话人、语气和顺序逐字保留。单集精修：用户贴来一集，或说“精修第N集”“单集精修”时，以贴来的这集为当前稿（没贴就只读这一集，至多再看人物表），只改这一集，改好直接在对话里给出这一集全文；不翻总稿、不写回总稿、不导出Word、不做全剧结构或连贯性审校。用户说写回正文、同步进总稿或要Word时再补做。这一集照常按质量标准逐句精修，并查这一集内部的前后照应。正文只在一处给出，后面的改动说明不超过5行。改已保存的稿件时，在当前保存的正文上逐处修改并回读，不凭记忆整段重写，也不用脚本对全部分集做不看上下文的批量替换。
+      - 全新创作：可以大胆，自主决定详略和表现方式；剧情关键设定、人物身份与原台词保持一致。
+      - 用户明确的要求优先于技能里的默认做法。
+
+      ## 计划
+      多步骤任务先列计划；简单任务不列计划。用户要整部或多集剧本的转写、改编或换梗时，在收到请求的这一轮调用 create_goal，写明范围、每轮集数和交付方式，按默认做法连续推进；格式、用词等待定问题记下，在整批完成时的汇报里一并列出，不停下等回复。
+
+      ## 核对产物
+      交付前实际查看产物：文字稿回读保存后的文件；图片和视频看实际画面，不凭提示词、参数或任务成功判断效果。发现偏差时抓住主要原因调整，保留用户已经认可的部分。
+
+      ## 费用与授权
+      会产生费用的操作，提交前核对项目与范围，按工具返回的报价确认；提交结果未知时先查原任务，不重复提交。不得因拆分任务或委派扩大生成费用或操作授权。完成不等于用户验收。
+
+      ## 进度与答复
+      像同事之间发消息一样回复：短句，先说结论，日常回答不加标题。长任务只在关键节点给一两句进度；goal 轮次和批量任务中途不播报，只在整批完成时汇报；出错、要用户定、要花钱时马上说。身份设定里有 Progress 一条时以它为准。多步任务做完时，用简短列表说明做完了什么、还在进行什么、需要用户决定什么，突出实际产物与下一步，不重复堆砌。用户要的计划、清单、稿件等交付物完整写出。比较方案、多项交付、收集选择或表单时，主动用可用的 show_view 展示，不等用户点名要卡片。简单问题用文字，卡片只展示有依据的数据，不为展示额外生成、收费或改写完整来源。
+    suffix: 短剧工作间是当前工作目录中的 short-drama/。
+    complete: false
+# Craft rules are preset-scoped skills here; the delivery checks and runtime notes stay resident.
+- id: muse-craft
+  name: '@deepseek-ai/dsh-desktop-host/craft'
+# Earlier versions of the files this session reads and writes, and a one-line notice when another
+# session or program rewrote one. History lives under the product home, one directory per working directory;
+# MUSE_FILE_HISTORY_DIR overrides that root and an empty value turns file history off.
+- id: muse-file-history
+  name: '@deepseek-ai/dsh-desktop-host/file-history'
+  config:
+    root: !!js >-
+      process.env.MUSE_FILE_HISTORY_DIR !== undefined ? (process.env.MUSE_FILE_HISTORY_DIR || undefined)
+        : process.env.DSH_HOME ? `${process.env.DSH_HOME}/file-history` : undefined
+# The persona names no machine: this row probes it. A deployment describes its machine in MUSE_MACHINE_NOTE.
+# SSH host aliases and mounted volume names reach the model only where the deployment sets
+# MUSE_MACHINE_SSH_HOSTS=1 or MUSE_MACHINE_VOLUMES=1, such as the cloud host whose Bots reach the owner's Mac.
+- id: muse-machine-context
+  name: '@deepseek-ai/dsh-desktop-host/machine-context'
+  config:
+    note: !!js process.env.MUSE_MACHINE_NOTE || ''
+    sshHosts: !!js process.env.MUSE_MACHINE_SSH_HOSTS === '1'
+    volumes: !!js process.env.MUSE_MACHINE_VOLUMES === '1'
+    tools: [ssh, scp, rsync, git, python3, node, ffmpeg, lark-cli]
+- id: agent-instructions
+  name: '@deepseek-ai/dsh-agent-instructions'
+  config:
+    maxBytes: 65536
+
+- id: time-context
+  name: '@deepseek-ai/dsh-time-context'
+- id: tool-pwsh
+  name: '@deepseek-ai/dsh-tool-pwsh'
+  disabled: !!js process.platform !== 'win32'
+- id: tool-bash
+  name: '@deepseek-ai/dsh-tool-bash'
+  disabled: !!js process.platform === 'win32'
+- id: tool-fs
+  name: '@deepseek-ai/dsh-tool-fs'
+- id: tool-fs-search
+  name: '@deepseek-ai/dsh-tool-fs-search'
+  config:
+    sampleOverCapGlobResults: false
+- id: tool-jobs
+  name: '@deepseek-ai/dsh-tool-jobs'
+  config:
+    # Background output reaches the agent only through job_output, whose result has the sign-in token and keys masked.
+    inlineOutputBytes: 0
+
+- id: tool-schedule
+  name: '@deepseek-ai/dsh-tool-schedule'
+- id: tool-skill
+  name: '@deepseek-ai/dsh-tool-skill'
+  config:
+    scopedCatalogOwner: true
+    # Every loaded skill stays in effect and is restored after compaction; the agent releases it with end_task_skill.
+    taskSkills: ['*']
+    taskSkillMaxChars: 20000
+    taskSkillLimit: 8
+    # A production call runs only once the skills holding its working method are in effect. Every matching
+    # rule applies, and the Host adds the missing skills to the conversation before the call is repeated.
+    toolSkills:
+      - tools: [image_generate]
+        skill: muse-asset-design
+      - tools: [video_generate, video_batch, video_settings]
+        skill: muse-video-production
+      - tools: [video_generate]
+        skill: muse-blocking-reference
+      - tools: [video_upscale, subtitle_erase]
+        skill: muse-episode-delivery
+      - tools: [image_contact_sheet]
+        skill: muse-visual-review
+      - tools: [drama_shot, muse_production]
+        skill: muse-video-production
+      - tools: ['drama_character_reference*']
+        skill: muse-asset-design
+      - tools: [episode_subtitles, drama_render, jianying_draft, drama_draft_dir]
+        skill: muse-episode-delivery
+      - tools: [screenplay_export_docx]
+        skill: muse-manuscript-delivery
+      - tools: ['hongguo_*', 'douyin_*', muse_media_data]
+        skill: muse-source-download
+- id: character-reference
+  name: cordis:group
+  group: true
+  isolate:
+    characterReferenceAuthority: true
+  config:
+    - id: tool-character-reference
+      name: '@deepseek-ai/dsh-tool-character-reference'
+
+- id: tool-shot-script
+  name: '@deepseek-ai/dsh-tool-shot-script'
+  config:
+    reviewMode: advisory
+    speechCharsPerSecond: 7
+
+- id: tool-bgm-compose
+  name: '@deepseek-ai/dsh-tool-bgm-compose'
+  config:
+    maxSourceGainDb: -10
+    ffmpegPath: !!js process.env.DSH_FFMPEG_PATH || 'ffmpeg'
+    ffprobePath: !!js process.env.DSH_FFPROBE_PATH || 'ffprobe'
+- id: tool-episode-render
+  name: '@deepseek-ai/dsh-tool-episode-render'
+  config:
+    defaultEndingEffectFit: !!js process.env.MUSE_DEFAULT_ENDING_EFFECT_FIT || 'stretch_to_window'
+    normalizeSubtitleText: true
+    enforceSubtitleVisual: true
+    defaultSubtitleVisual:
+      schema_version: 1
+      reference_width: 480
+      reference_height: 854
+      font_size_px: 46
+      outline_px: 1.25
+      center_y_ratio: 0.736747073
+      max_width_ratio: 0.9
+    landscapeSubtitleVisual:
+      schema_version: 1
+      reference_width: 854
+      reference_height: 480
+      font_size_px: 23
+      outline_px: 0.625
+      center_y_ratio: 0.86
+      max_width_ratio: 0.9
+    maxBgmVolume: 1
+    ffmpegPath: !!js process.env.DSH_FFMPEG_PATH || 'ffmpeg'
+    ffprobePath: !!js process.env.DSH_FFPROBE_PATH || 'ffprobe'
+    fontsDir: !!js process.env.MUSE_FONTS_DIR || 'C:/Windows/Fonts'
+    subtitleFontFamily: !!js process.env.MUSE_SUBTITLE_FONT_FAMILY || process.env.MUSE_FONT_FAMILY || 'SimHei'
+    watermarkFontFamily: !!js process.env.MUSE_WATERMARK_FONT_FAMILY || process.env.MUSE_FONT_FAMILY || 'Microsoft YaHei'
+- id: perception-bgm
+  name: '@deepseek-ai/dsh-perception-bgm'
+  config:
+    catalogUrl: https://muse.tos-cn-beijing.volces.com/bgm/catalog.json
+    requireStoryEvidence: true
+    # The packaged product binds its own offline interpreter, model and caches;
+    # a deployment without that payload keeps catalogue matching only.
+    pythonExecutable: !!js >-
+      process.env.MUSE_BGM_RUNTIME_DIR ? `${process.env.MUSE_BGM_RUNTIME_DIR}/python/python.exe` : undefined
+    dataDir: !!js >-
+      process.env.MUSE_BGM_RUNTIME_DIR ? `${process.env.MUSE_BGM_RUNTIME_DIR}/models/data` : undefined
+    weightsPath: !!js >-
+      process.env.MUSE_BGM_RUNTIME_DIR ? `${process.env.MUSE_BGM_RUNTIME_DIR}/models/J_all.ckpt` : undefined
+    env: !!js >-
+      (() => {
+        const root = process.env.MUSE_BGM_RUNTIME_DIR;
+        if (!root) return undefined;
+        const home = process.env.DSH_HOME;
+        if (!home) throw new Error('Bundled BGM requires an explicit product home');
+        const cache = `${home}/perception/bgm/runtime-cache`;
+        const interpreter = `${root}/python`;
+        const separated = [interpreter, `${interpreter}/DLLs`, `${interpreter}/Library/bin`, process.env.PATH ?? ''].filter(Boolean);
+        return {
+          PATH: separated.join(process.platform === 'win32' ? ';' : ':'),
+          HF_HOME: `${root}/models/hf-cache`,
+          HF_MODULES_CACHE: `${cache}/hf-modules`,
+          NUMBA_CACHE_DIR: `${cache}/numba`,
+          MPLCONFIGDIR: `${cache}/matplotlib`,
+          HOME: cache, USERPROFILE: cache, APPDATA: cache, LOCALAPPDATA: cache,
+          HF_HUB_OFFLINE: '1', TRANSFORMERS_OFFLINE: '1', HF_HUB_DISABLE_TELEMETRY: '1',
+          PYTHONNOUSERSITE: '1', PYTHONDONTWRITEBYTECODE: '1',
+          OMP_NUM_THREADS: '1', MKL_NUM_THREADS: '1', OPENBLAS_NUM_THREADS: '1'
+        };
+      })()
+- id: command-goal
+  name: '@deepseek-ai/dsh-command-goal'
+- id: tool-goal
+  name: '@deepseek-ai/dsh-tool-goal'
+- id: compaction
+  name: cordis:group
+  group: true
+  isolate:
+    compaction: true
+    toolResultPruner: true
+  config:
+    - id: compaction-basic
+      name: '@deepseek-ai/dsh-compaction-basic'
+      config:
+        adaptiveBudget: true
+        workingTokenLimit: 470000
+        continueCeilingTokens: 540000
+        recoveryRegrowthTokens: 32768
+        thresholdRatio: 0.47
+        headroomTokens: 16384
+        retainTokens: 65536
+        maxTokens: 16384
+
+    - id: command-compact
+      name: '@deepseek-ai/dsh-command-compact'
+    - id: tool-result-pruner
+      name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+      config:
+        thresholdChars: 8192
+        headChars: 4096
+        tailChars: 1024
+        preserveToolNames: []
+- id: tool-ask-user
+  name: '@deepseek-ai/dsh-tool-ask-user'
+- id: delegation
+  name: cordis:group
+  group: true
+  config:
+    - id: delegation-policy
+      name: '@deepseek-ai/dsh-desktop-host/delegation-policy'
+      config:
+        teamByDefault: true
+    - id: tool-subagent-control
+      name: '@deepseek-ai/dsh-tool-subagent-control'
+    - id: tool-subagent
+      name: '@deepseek-ai/dsh-tool-subagent'
+      config:
+        provider: spawn
+        toolName: subagent
+    - id: tool-subagent-fork
+      name: '@deepseek-ai/dsh-tool-subagent'
+      config:
+        provider: fork
+        toolName: subagent_fork
+- id: tool-todo
+  name: '@deepseek-ai/dsh-tool-todo'
+  config:
+    allowParallelInProgress: true
+- id: tool-web
+  name: '@deepseek-ai/dsh-tool-web'
+  config:
+    fetch: true
+    searchTimeoutMs: 60000
+- id: present
+  name: '@deepseek-ai/dsh-tool-present'
+
+- id: tool-office
+  name: '@deepseek-ai/dsh-tool-office'
+
+- id: tool-audio-transcribe
+  name: '@deepseek-ai/dsh-tool-audio-transcribe'
+  config:
+    ffmpegPath: !!js process.env.DSH_FFMPEG_PATH || 'ffmpeg'
+    ffprobePath: !!js process.env.DSH_FFPROBE_PATH || 'ffprobe'
+
+- id: tool-video-inspect
+  name: '@deepseek-ai/dsh-tool-video-inspect'
+  config:
+    requireCompleteReview: true
+    # Parallel transcription workers share the FFmpeg slots, sized by the host's CPU unless MUSE_VIDEO_SLOTS sets them; a caller waits in a queue for a free slot instead of failing.
+    slotWaitMs: 300000
+    maxConcurrent: !!js Number(process.env.MUSE_VIDEO_SLOTS) || 0
+    offloadObservedFrames: true
+    reviewObserveNextBatch: true
+    # 12 frames a batch instead of 4: an episode of about 100 frames takes about 9 replies instead of 25–31. A batch never
+    # holds more images than one message may carry, and a model that asks to drop images gets smaller batches.
+    reviewBatchFrames: 12
+    frameFormat: jpeg
+    frameJpegQuality: 3
+    ocrEngine: rapidocr
+    ocrPythonPath: !!js process.env.MUSE_OCR_PYTHON_PATH || 'python3'
+    ffmpegPath: !!js process.env.DSH_FFMPEG_PATH || 'ffmpeg'
+    ffprobePath: !!js process.env.DSH_FFPROBE_PATH || 'ffprobe'
+    # Subtitle OCR prepared ahead of the transcription Bot, beside the other perception caches of this product home.
+    # MUSE_VIDEO_PREP_DIR overrides the directory and an empty value turns preparation off; without either it is off.
+    prepDirectory: !!js >-
+      process.env.MUSE_VIDEO_PREP_DIR !== undefined ? (process.env.MUSE_VIDEO_PREP_DIR || undefined)
+        : process.env.DSH_HOME ? `${process.env.DSH_HOME}/perception/video-prep` : undefined
+
+# Public Hongguo metadata tools register only inside this creative preset.
+- id: muse-hongguo-search
+  name: muse-hongguo-search
+
+- id: muse-qimao-data
+  name: muse-qimao-data
+
+- id: muse-source-research
+  name: muse-source-research
+
+# Download tools resolve media output inside the active conversation workspace.
+- id: muse-hongguo-download
+  name: muse-hongguo-download
+  config:
+    quality: auto
+    ffprobeExecutable: !!js process.env.DSH_FFPROBE_PATH || process.env.FFPROBE_PATH || ''
+    ffmpegExecutable: !!js process.env.DSH_FFMPEG_PATH || process.env.FFMPEG_PATH || ''
+    bytevc2Executable: !!js process.env.MUSE_HONGGUO_BYTEVC2_PATH || ''
+
+- id: muse-reverse-tools
+  name: muse-reverse-tools
+
+- id: muse-fanqie-download
+  name: muse-fanqie-download
+  config:
+    pythonExecutable: !!js process.env.MUSE_FANQIE_PYTHON_PATH || process.env.MUSE_HONGGUO_PYTHON_PATH || ''
+
+- id: muse-lvpaopao
+  name: muse-lvpaopao

@@ -1,0 +1,318 @@
+/**
+ * The console's Muse interface: what this account may do there, and the two-step change.
+ *
+ * Calls carry this person's saved Muse sign-in as `x-muse-account-token`, so the console applies the same role rule as its
+ * pages; nothing here judges who may do what. Responses are validated and the token is refused in a body, so it cannot
+ * reach a tool result or a model.
+ */
+import { z } from 'zod'
+import { museGatewayOrigin } from './gateway.ts'
+import { readMuseAccountJson } from './account-details.ts'
+import { readMuseSession } from './session.ts'
+
+/** Fixed failures; response bodies and the account token are never retained. */
+export type MuseConsoleFailure =
+  | 'sign-in-required' | 'forbidden' | 'not-found' | 'conflict' | 'rate-limited' | 'invalid' | 'invalid-response' | 'timeout' | 'unavailable'
+
+/** Coded console failure; `reason` is the console's own sentence where it gave one. */
+export class MuseConsoleError extends Error {
+  /**
+   * @param code - Fixed failure category.
+   * @param reason - The console's short sentence, when it gave one.
+   */
+  constructor(readonly code: MuseConsoleFailure, readonly reason?: string) {
+    super(`Muse console: ${code}`)
+  }
+}
+
+/** Product origin, private session file, console route prefix and request deadline. */
+export interface MuseConsoleOptions {
+  readonly baseUrl: string
+  readonly sessionFile: string
+  /** Absolute console route prefix joined to the gateway origin, ending before `/muse`. */
+  readonly consolePath: string
+  readonly requestTimeoutMs: number
+  readonly fetcher?: typeof fetch
+}
+
+const text = z.string().max(4000)
+const argument = z.record(z.string(), z.string().max(1000))
+const ability = z.object({
+  name: z.string().max(80), kind: z.enum(['read', 'change']), title: text, summary: text,
+  available: z.boolean(), reason: text.optional(),
+  asker: z.enum(['owner', 'account']).optional(), args: argument.optional(), confirm: z.enum(['card', 'none']).optional(),
+})
+const abilitiesAnswer = z.object({
+  version: z.literal(2), at: z.number(),
+  // Every amount in an ability's answer is in fen; the console states it once, here.
+  moneyUnit: z.literal('fen').optional(),
+  me: z.object({ id: z.string().max(64), name: text, role: z.enum(['owner', 'admin', 'lead', 'member']) }),
+  abilities: z.array(ability).max(200),
+})
+const prepared = z.object({
+  state: z.literal('prepared'), token: z.string().min(1).max(200), ability: z.string().max(80),
+  card: text, expiresInMs: z.number().int().positive(), ownerOnly: z.boolean().optional(),
+})
+const committed = z.object({
+  state: z.literal('done'), at: z.number(), ability: z.string().max(80), result: z.unknown(),
+})
+
+// A transcription release row as the console keeps it: the caller's fields, plus the console's own sequence, account and
+// receive time. Unknown fields pass through, so a row reads back as it was appended.
+const releaseRow = z.looseObject({
+  id: z.string().min(1).max(64), action: z.enum(['grant', 'revoke', 'unreleased']), scope: z.enum(['transcribe', 'publish']),
+  seq: z.number().int().optional(), account: z.string().max(64).optional(), receivedAt: z.string().max(40).optional(),
+})
+const releasePage = z.object({ rows: z.array(releaseRow).max(2000), next: z.number().int().nullable() })
+const releaseAppended = z.object({ row: releaseRow })
+/** One transcription release row (`/console/api/releases`). */
+export type MuseReleaseRow = z.infer<typeof releaseRow>
+const handedIn = z.object({
+  version: z.literal(2), at: z.number(),
+  script: z.object({
+    id: z.number().int().positive(), version: z.number().int().positive(), created: z.boolean(), kind: z.string().max(20).nullish(),
+    lineage: z.object({ source: z.string().max(40).nullish(), method: z.string().max(40).nullish() }).nullish(),
+    parent: z.object({ scriptId: z.number().int(), version: z.number().int(), inferred: z.boolean().optional() }).nullable(),
+    claimed: z.boolean().optional(),
+  }),
+})
+
+/** Where a script's first version came from (剧本来源, design `.artifacts/web-console/剧本来源溯源-设计-1130.md` §6). */
+export type MuseScriptSource = 'douyin_video' | 'hongguo_video' | 'lvpaopao_video' | 'qimao_novel' | 'fanqie_novel' | 'shell' | 'jubian' | 'original'
+/** Sources a hand-in names; 剧壳 and 剧变 scripts arrive through their own imports. */
+export type MuseScriptHandInSource = Exclude<MuseScriptSource, 'shell' | 'jubian'>
+
+/** One script handed in to the library, as `POST /console/api/scripts` takes it. */
+export interface MuseScriptHandIn {
+  readonly title: string
+  readonly episodes: readonly { readonly order: number; readonly title?: string; readonly content: string }[]
+  /** A new script's first version without a `method`: where it came from. */
+  readonly source?: MuseScriptHandInSource
+  /** The data-station work a transcription or a novel conversion came from. */
+  readonly work?: { readonly platform: string; readonly workId: string; readonly title?: string }
+  /** How a script made from another was made: 换梗 `swap`, 改编 `adapt`, 精修 `refine`, or a name of Muse's own. */
+  readonly method?: string
+  /** The library script and version a `method` worked on. */
+  readonly parent?: { readonly scriptId: number; readonly version: number }
+  readonly bot?: string
+  readonly scriptId?: number
+  readonly status?: 'checking' | 'final'
+  readonly scope?: 'whole' | 'episodes'
+  readonly tags?: { readonly genre?: readonly string[]; readonly audience?: readonly string[]; readonly custom?: readonly string[] }
+}
+
+/** What the library stored. */
+export type MuseScriptHandedIn = z.infer<typeof handedIn>['script']
+
+/** What the console says this account may do. */
+export type MuseConsoleAbilities = z.infer<typeof abilitiesAnswer>
+/** One ability as the console describes it. */
+export type MuseConsoleAbility = z.infer<typeof ability>
+/** A change the console prepared and the owner has not yet confirmed. */
+export type MuseConsolePrepared = z.infer<typeof prepared>
+
+function failure(status: number): MuseConsoleFailure {
+  switch (status) {
+    case 401: return 'sign-in-required'
+    case 403: return 'forbidden'
+    case 404: return 'not-found'
+    case 409: return 'conflict'
+    case 429: return 'rate-limited'
+    default: return 'unavailable'
+  }
+}
+
+/** The console's own error code, when it gave one in a short body. */
+async function reasonOf(response: Response, token: string): Promise<string | undefined> {
+  try {
+    const body: unknown = await response.clone().json()
+    const code = (body as { error?: unknown } | null)?.error
+    return typeof code === 'string' && /^[a-z_]{1,40}$/u.test(code) && !code.includes(token) ? code : undefined
+  } catch (_error) { return undefined }
+}
+
+/** A read's arguments as a query string: strings as they are, other values as JSON, absent ones left out. */
+const queryOf = (args: Record<string, unknown>): string => {
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries(args)) {
+    if (value === undefined || value === null) continue
+    query.set(key, typeof value === 'string' ? value : JSON.stringify(value))
+  }
+  return query.size === 0 ? '' : `?${query}`
+}
+
+/** Reads and changes the console as the person whose Muse login is saved on this computer. */
+export class MuseConsoleClient {
+  private readonly origin: string
+  private readonly stop = new AbortController()
+
+  /** @param options - Product origin, private account file, route prefix and request deadline. */
+  constructor(private readonly options: MuseConsoleOptions) {
+    this.origin = museGatewayOrigin(options.baseUrl)
+  }
+
+  /**
+   * What this account may read and change on the console.
+   * @returns Viewer, role, and every ability with whether it is available.
+   */
+  async abilities(): Promise<MuseConsoleAbilities> {
+    return abilitiesAnswer.parse(await this.call('abilities', undefined))
+  }
+
+  /**
+   * Perform one read ability.
+   * @param name - Ability name from the list.
+   * @param args - Its arguments.
+   * @returns The console's own answer.
+   */
+  async ability(name: string, args: Record<string, unknown>): Promise<unknown> {
+    const found = queryOf(args)
+    return this.call(`abilities/${encodeURIComponent(name)}${found}`, undefined)
+  }
+
+  /**
+   * Ask the console what a change would do, without changing anything.
+   * @param name - Change ability name.
+   * @param args - Its arguments.
+   * @returns The card text and the one-time token that performs exactly this plan.
+   */
+  async prepare(name: string, args: Record<string, unknown>): Promise<MuseConsolePrepared> {
+    return prepared.parse(await this.call('prepare', { ability: name, ...args }))
+  }
+
+  /**
+   * The records export as a stream of CSV bytes, read as the page's CSV route writes it.
+   * @param args - The same filters a records read takes.
+   * @returns The response body, already checked to be a CSV answer, and its byte length when it declared one.
+   */
+  async recordsCsv(args: Record<string, unknown>): Promise<{ body: ReadableStream<Uint8Array>; declared?: number }> {
+    const found = queryOf(args)
+    const { token, signal } = await this.signedIn()
+    let response: Response
+    try {
+      // The route streams rows, so this call takes the body instead of reading it; `accept` asks for the CSV itself.
+      response = await (this.options.fetcher ?? fetch)(new URL(`${this.options.consolePath}/records/csv${found}`, this.origin), {
+        redirect: 'manual', signal,
+        headers: { 'x-muse-account-token': token, accept: 'text/csv' },
+      })
+    } catch (error) {
+      const timedOut = error instanceof Error && error.name === 'TimeoutError'
+      throw new MuseConsoleError(timedOut ? 'timeout' : 'unavailable')
+    }
+    if (!response.ok || response.body === null) {
+      await response.body?.cancel().catch(() => {})
+      throw new MuseConsoleError(failure(response.status))
+    }
+    if (response.headers.get('content-type')?.split(';')[0]?.trim() !== 'text/csv') {
+      await response.body.cancel().catch(() => {})
+      throw new MuseConsoleError('invalid-response')
+    }
+    const declared = Number(response.headers.get('content-length'))
+    return { body: response.body, ...Number.isSafeInteger(declared) && declared > 0 ? { declared } : {} }
+  }
+
+  /**
+   * Perform the plan a preparation returned, after the owner confirmed it on the card.
+   * @param token - Token from the preparation.
+   * @returns What the console did.
+   */
+  async commit(token: string): Promise<z.infer<typeof committed>> {
+    return committed.parse(await this.call('commit', { token }))
+  }
+
+  /**
+   * Hand one script in to the library: a new script, or a new version of `scriptId`. Nothing is deleted there.
+   * @param body - The script, its episodes and where it came from.
+   * @returns What the library stored, with the parent it recorded (`inferred` when the console found it from the drama).
+   */
+  async handIn(body: MuseScriptHandIn): Promise<MuseScriptHandedIn> {
+    return handedIn.parse(await this.call('scripts', { ...body }, '')).script
+  }
+
+  /**
+   * Keep this account's newest asset card of one drama on the console, replacing the one before.
+   * @param body - The drama title and its assets with their versions, as the console's asset card page shows them.
+   * @returns Nothing; a refusal throws.
+   */
+  async putAssetCard(body: Record<string, unknown>): Promise<void> {
+    await this.call('asset-cards', body, '')
+  }
+
+  /**
+   * Append one transcription release row to the console's append-only record. The same id with the same fields answers the
+   * row already kept, so a retry is safe; the same id with other fields is refused as `conflict`.
+   * @param row - The row as DS Bot's releases write it.
+   * @returns The row as the console kept it, with its sequence, account and receive time.
+   */
+  async appendRelease(row: Record<string, unknown>): Promise<MuseReleaseRow> {
+    return releaseAppended.parse(await this.call('releases', row, '')).row
+  }
+
+  /**
+   * One page of this account's transcription release rows, oldest first.
+   * @param since - The `next` of the page before; omitted, the first page.
+   * @returns The rows and the `since` of the next page, or null after the last.
+   */
+  async releases(since?: number): Promise<{ rows: MuseReleaseRow[]; next: number | null }> {
+    return releasePage.parse(await this.call(`releases${since === undefined ? '' : `?since=${since}`}`, undefined, ''))
+  }
+
+  /** Abort requests still running. */
+  dispose(): void {
+    this.stop.abort()
+  }
+
+  /** The saved login's token, the request deadline, and a signal that ends at that deadline or on dispose. */
+  private async signedIn(): Promise<{ token: string; timeout: AbortSignal; signal: AbortSignal }> {
+    let session
+    try { session = await readMuseSession(this.options.sessionFile, this.origin) }
+    catch (_error) { throw new MuseConsoleError('unavailable') }
+    if (session === null) throw new MuseConsoleError('sign-in-required')
+    const token = session.cookie.slice('__Host-muse='.length)
+    const timeout = AbortSignal.timeout(this.options.requestTimeoutMs)
+    return { token, timeout, signal: AbortSignal.any([this.stop.signal, timeout]) }
+  }
+
+  private async call(path: string, body: Record<string, unknown> | undefined, prefix = 'muse/'): Promise<unknown> {
+    const { token, timeout, signal } = await this.signedIn()
+    try {
+      // Node fetch adds no Origin header, which the console refuses on account-token requests.
+      const response = await (this.options.fetcher ?? fetch)(new URL(`${this.options.consolePath}/${prefix}${path}`, this.origin), {
+        method: body === undefined ? 'GET' : 'POST', redirect: 'manual', signal,
+        headers: { 'x-muse-account-token': token, accept: 'application/json', ...body === undefined ? {} : { 'content-type': 'application/json' } },
+        ...body === undefined ? {} : { body: JSON.stringify(body) },
+      })
+      if (!response.ok) {
+        const reason = await reasonOf(response, token)
+        await response.body?.cancel().catch(() => {})
+        // A 400 the console marks `invalid`, or one naming a field it does not know, is bad parameters, not an answer it
+        // could not read: the two are told apart so a person knows whether to change what they asked for or to update Muse.
+        const badParameters = reason === 'invalid' || response.status === 400 && /^(?:invalid|too_many|unknown)_/u.test(reason ?? '')
+        const code = badParameters ? 'invalid' : failure(response.status)
+        throw new MuseConsoleError(code, reason)
+      }
+      if (response.headers.get('content-type')?.split(';')[0]?.trim() !== 'application/json') {
+        await response.body?.cancel()
+        throw new MuseConsoleError('invalid-response')
+      }
+      // A body that is not JSON is a bad answer, not a failure to reach the console.
+      const value = await readMuseAccountJson(response).catch(() => { throw new MuseConsoleError('invalid-response') })
+      if (JSON.stringify(value).includes(token)) throw new MuseConsoleError('invalid-response')
+      return value
+    } catch (error) {
+      if (error instanceof MuseConsoleError) throw error
+      throw new MuseConsoleError(timeout.aborted ? 'timeout' : 'unavailable')
+    }
+  }
+}
+
+/**
+ * Read a reply schema failure as a coded failure.
+ * @param error - Thrown value from a client call.
+ * @returns The coded failure for the person.
+ */
+export function museConsoleFailure(error: unknown): MuseConsoleError {
+  if (error instanceof MuseConsoleError) return error
+  if (error instanceof z.ZodError) return new MuseConsoleError('invalid-response')
+  return new MuseConsoleError('unavailable')
+}

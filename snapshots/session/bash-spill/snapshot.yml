@@ -1,0 +1,8 @@
+version: 1
+writerOutput: true
+scenario: bash-spill
+profile: headless
+composition: fs
+recording: authored
+header:
+  class: fs

@@ -1,0 +1,10 @@
+version: 1
+scenario: muse-shell-upload
+profile: headless
+composition: muse-shell-upload
+recording: authored
+header:
+  class: muse-shell-upload
+  pin: true
+workspace:
+  final: true

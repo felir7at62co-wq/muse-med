@@ -1,0 +1,55 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/guard/drama-gate/README.md
+/:
+  en: e05d5dc617b78bb7
+  zh: 89c32fe682d9da3f
+/deepseek-ai-dsh-guard-drama:
+  en: 965ae710676c738c
+  zh: 3fb701038227d948
+/deepseek-ai-dsh-guard-drama/summary:
+  en: 93120b949eb2688e
+  zh: c315fbade9a90567
+/deepseek-ai-dsh-guard-drama/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 09388d293f9be9cb
+/deepseek-ai-dsh-guard-drama/use-this-package:
+  en: c82575a0101bac47
+  zh: baf8df170fc6d170
+/deepseek-ai-dsh-guard-drama/use-this-package/when-to-choose-it:
+  en: c098ee65990e0a28
+  zh: 9a6fe5c6b2e013fc
+/deepseek-ai-dsh-guard-drama/use-this-package/mounting-it-in-a-preset:
+  en: 84d7e33f47c04bc3
+  zh: a9b88d632854f736
+/deepseek-ai-dsh-guard-drama/use-this-package/what-you-get:
+  en: afd0a46d2e8bb79d
+  zh: dd76fd759c6d0496
+/deepseek-ai-dsh-guard-drama/understand-the-implementation:
+  en: aaa5671b398f4ef2
+  zh: 1a9b10a8c24ae0f4
+/deepseek-ai-dsh-guard-drama/understand-the-implementation/design-philosophy:
+  en: b6ff9720a9550419
+  zh: 8af18051b2b5bb69
+/deepseek-ai-dsh-guard-drama/understand-the-implementation/the-five-rules:
+  en: 18e3a775def44c13
+  zh: 1d14e84578419b9b
+/deepseek-ai-dsh-guard-drama/understand-the-implementation/source-map:
+  en: 00d3174c9f7fd999
+  zh: 96059c80b90e7423
+/deepseek-ai-dsh-guard-drama/further-exploration:
+  en: 9b4580fa13d89f3f
+  zh: a45c8976dce56533
+/deepseek-ai-dsh-guard-drama/model-experience:
+  en: 498deed80fbe9080
+  zh: 904e4c01fcacf9ff
+/deepseek-ai-dsh-guard-drama/model-experience/kv-cache-effect:
+  en: b782784da997e707
+  zh: 688e81e5117a34e6
+/deepseek-ai-dsh-guard-drama/known-limitations-and-deferred-work:
+  en: 8b2d2a6596ddc52e
+  zh: 7d6ff01ef70e58c3
+/deepseek-ai-dsh-guard-drama/known-limitations-and-deferred-work/dev-note:
+  en: 90101a591e6e22b4
+  zh: b71644f57f7c0a6c

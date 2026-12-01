@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write services/muse-ledger/README.md
+/:
+  en: ed97bb6f9b4f83cf
+  zh: 7aa3fb2895c7b396
+/muse-ledger:
+  en: 227b89ebb425b19f
+  zh: 0c5425d785a668dc
+/muse-ledger/summary:
+  en: 6780f8bb36831a30
+  zh: 4681d207e8363fb1
+/muse-ledger/rows:
+  en: 88682b04bac3b648
+  zh: c0934e17ffbf234c
+/muse-ledger/monitor:
+  en: 4131484676207641
+  zh: ace7a110c1261be5
+/muse-ledger/tests:
+  en: 612b6241028a579c
+  zh: 84f21843967a191b

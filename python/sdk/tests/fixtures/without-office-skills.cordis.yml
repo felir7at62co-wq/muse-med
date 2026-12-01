@@ -1,0 +1,4 @@
+# The Skill-market Session cases were recorded through a composition that offered no Office Skills;
+# the sdk profile mounts them, so a replay of those cases leaves them out to send the recorded requests.
+- id: skill-office
+  disabled: true

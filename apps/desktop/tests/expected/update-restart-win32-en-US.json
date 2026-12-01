@@ -1,0 +1,7 @@
+{
+  "message": "Muse v0.1.7-alpha.2 downloaded",
+  "detail": "Muse will close and the installer will show the installation progress. Muse will reopen automatically when installation completes.\n\nPlease keep the installer open and do not launch Muse again during installation.",
+  "buttons": [
+    "Install and Restart"
+  ]
+}

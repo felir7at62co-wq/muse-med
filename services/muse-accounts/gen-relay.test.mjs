@@ -1,0 +1,459 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {realpathSync} from 'node:fs';
+import {openGenStore} from './gen-store.mjs';
+import {createGenPricing} from './gen-pricing.mjs';
+import {JubianGenError} from './jubian-gen.mjs';
+import {createGenRelay,validateGenModels,DEFAULT_GEN_MODELS,resolveGenConfig,parseGenUnavailable,applyGenUnavailable} from './gen-relay.mjs';
+
+const GPT='tier("standard", p * 5 + cr * 1.25 + img * 8 + img_cr * 2 + c * 30)';
+const PRICES={success:true,group_ratio:{default:1},data:[
+ {model_name:'gpt-image-2.5-sunburst',quota_type:0,model_ratio:37.5,completion_ratio:2,billing_expr:GPT},
+ {model_name:'gpt-image-2.6-sunburst',quota_type:0,model_ratio:37.5,completion_ratio:2},
+ {model_name:'doubao-seedance-2-0-260128',quota_type:0,billing_expr:'u("resolution") == "1080p" ? tier("1080p", u("tokens") * 51 / 1000000) : tier("480p_720p", u("tokens") * 46 / 1000000)'},
+ {model_name:'doubao-seedance-2-0-fast-260128',quota_type:0,billing_expr:'tier("480p_720p", u("tokens") * 37 / 1000000)'},
+]};
+const ALL_IDS=[...DEFAULT_GEN_MODELS.image.models,...DEFAULT_GEN_MODELS.video.models].map(m=>m.id);
+const PROMPT='一只在雨夜里奔跑的橘猫 secret-prompt-text';
+const png=(w,h)=>{const b=Buffer.alloc(40);Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]).copy(b,0);b.writeUInt32BE(13,8);b.write('IHDR',12,'latin1');b.writeUInt32BE(w,16);b.writeUInt32BE(h,20);return b;};
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function waitFor(check,ms=4000){const end=Date.now()+ms;for(;;){const value=await check();if(value)return value;if(Date.now()>end)throw Error('timed out waiting');await sleep(10);}}
+
+function fakeTos(){
+ const objects=new Map(),fetches=[],puts=[],signed=[];
+ return {objects,fetches,puts,signed,host:'muse.tos-cn-beijing.volces.com',
+  presignGet(key,{expiresSec,process}={}){signed.push({key,expiresSec,process});return `https://muse.tos-cn-beijing.volces.com/${key}?X-Tos-Signature=s${process?'&x-tos-process='+process:''}`;},
+  presignPut(key,{contentType,contentLength}){puts.push({key,contentType,contentLength});return {url:`https://muse.tos-cn-beijing.volces.com/${key}?X-Tos-Signature=p`,headers:{'content-type':contentType}};},
+  async putObject(key,bytes,{contentType}){objects.set(key,{bytes:bytes.length,contentType,data:Buffer.from(bytes)});return {etag:'e'};},
+  async fetchFromUrl(key,url,{contentType}={}){fetches.push({key,url,contentType});objects.set(key,{bytes:4321,contentType:contentType??'image/png'});return {etag:'e'};},
+  async headObject(key){const o=objects.get(key);return o?{bytes:o.bytes,contentType:o.contentType}:null;},
+  async getObjectStream(key){const o=objects.get(key);return {stream:new Blob([o.data??Buffer.alloc(o.bytes)]).stream(),bytes:o.bytes,contentType:o.contentType};},
+ };
+}
+function fakeJubian({images,submit,status,models=ALL_IDS}={}){
+ const calls=[];
+ return {calls,configured:()=>true,
+  async images(input){calls.push({op:'images',model:input.model,refs:input.refs.length,input});return images(input,calls.filter(c=>c.op==='images').length);},
+  async submitVideo(input){calls.push({op:'submit',model:input.model,input});return submit(input);},
+  async videoStatus(id){calls.push({op:'status',id});return status(id,calls.filter(c=>c.op==='status').length);},
+  async listModels(){return new Set(models);}};
+}
+const success=(extra={})=>async()=>({images:[{url:'https://cdn.jubian.example/out/1.png?token=abc'}],usage:{input:82,output:229,image:0,cached:0},...extra});
+
+async function setup(t,{jubian=fakeJubian({images:success()}),tos=fakeTos(),mediakit,stopList,viewers,models,limits={},offset={ms:0},storeFile,start=true}={}){
+ const root=await mkdtemp(join(realpathSync(tmpdir()),'muse-gen-relay-'));
+ const now=()=>Date.now()+offset.ms;
+ const store=await openGenStore(storeFile??join(root,'generations','generations.sqlite'),{now});
+ const pricing=createGenPricing({fetchImpl:async()=>new Response(JSON.stringify(PRICES),{status:200}),onWarn:()=>{}});await pricing.ready();
+ const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewers,now,...models?{models}:{},limits:{pollMs:20,pollJitterMs:1,tickMs:10,storageRetryMs:1,closeWaitMs:500,...limits}});
+ const recovered=start?relay.start():undefined;
+ const server=http.createServer((req,res)=>{void relay.handle(req,res,{path:new URL(req.url,'http://x').pathname,session:{id:req.headers['x-account'],token:'t'},currentSession:()=>({token:'t'})});});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const base=`http://127.0.0.1:${server.address().port}`;
+ const logs=[],original={error:console.error,log:console.log};console.error=(...args)=>logs.push(args.join(' '));console.log=(...args)=>logs.push(args.join(' '));
+ t.after(async()=>{console.error=original.error;console.log=original.log;server.close();await relay.close();await rm(root,{recursive:true,force:true});
+  const joined=logs.join('\n');assert.doesNotMatch(joined,/secret-prompt-text|X-Tos-Signature|cdn\.jubian|token=abc/,'logs carry no prompts or links');});
+ const call=async(method,path,{account='acct',body,raw}={})=>{
+  const response=await fetch(base+path,{method,headers:{'x-account':account,...body!==undefined||raw!==undefined?{'content-type':'application/json'}:{}},body:raw??(body===undefined?undefined:JSON.stringify(body))});
+  return {status:response.status,headers:response.headers,body:await response.json()};
+ };
+ const job=async(id,account='acct')=>(await call('GET','/api/muse/gen/jobs/'+id,{account})).body;
+ const settled=async(id,account='acct')=>waitFor(async()=>{const value=await job(id,account);return ['done','failed','uncertain','canceled'].includes(value.state)?value:undefined;});
+ return {root,store,relay,tos,jubian,mediakit,call,job,settled,logs,offset,recovered};
+}
+
+test('model table and settings validate strictly',()=>{
+ const table=validateGenModels(DEFAULT_GEN_MODELS);
+ assert.deepEqual(table.image.chain,['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2.5-flare','gpt-image-2-high','gemini-3.1-flash-image']);
+ assert.equal(table.image.cooldownMs,900000);
+ const withVideo=(unavailable)=>({...DEFAULT_GEN_MODELS,video:{models:DEFAULT_GEN_MODELS.video.models.map((m,i)=>i?m:{...m,unavailable})}});
+ assert.equal(validateGenModels(withVideo({reason:'无权限'})).video.models.get('doubao-seedance-2-0-260128').unavailable.reason,'无权限');
+ for(const bad of [{reason:''},{reason:' 无权限'},{reason:'a,b'},{reason:'a=b'},{reason:'x'.repeat(101)},{reason:'无权限',since:1},'无权限',{}])assert.throws(()=>validateGenModels(withVideo(bad)),/unavailable/,JSON.stringify(bad));
+ assert.throws(()=>validateGenModels(applyGenUnavailable(DEFAULT_GEN_MODELS,new Map(DEFAULT_GEN_MODELS.image.chain.map(id=>[id,'无权限'])))),/no available model/);
+ assert.deepEqual([...parseGenUnavailable('doubao-seedance-2-0-fast-260128=无权限,gpt-image-2-high=停用')],[['doubao-seedance-2-0-fast-260128','无权限'],['gpt-image-2-high','停用']]);
+ assert.equal(parseGenUnavailable(undefined).size,0);assert.equal(parseGenUnavailable('').size,0);
+ for(const bad of ['x','=r','a=','a=b,a=c','a=b=c','a b=c','a=b,'])assert.throws(()=>parseGenUnavailable(bad),/MUSE_GEN_UNAVAILABLE/,bad);
+ assert.throws(()=>applyGenUnavailable(DEFAULT_GEN_MODELS,new Map([['nope','无权限']])),/not in the generation model table/);
+ assert.equal(applyGenUnavailable(DEFAULT_GEN_MODELS,new Map()),DEFAULT_GEN_MODELS);
+ assert.deepEqual([...resolveGenConfig({MUSE_GEN_UNAVAILABLE:'doubao-seedance-2-0-fast-260128=无权限'},{accountFile:'/var/lib/muse/accounts/accounts.json'}).unavailable],[['doubao-seedance-2-0-fast-260128','无权限']]);
+ assert.ok(table.image.models.has('gpt-image-2.6-flare'),'gpt-image-2.6-flare is optional, outside the chain');
+ assert.deepEqual([...table.video.models.keys()],['doubao-seedance-2-0-260128','doubao-seedance-2-5-260628','doubao-seedance-2-0-fast-260128','doubao-seedance-2-5-flash-261115']);
+ assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,chain:['nope']}}),/image chain/);
+ assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,moveOn:['content_rejected']}}),/moveOn/);
+ assert.deepEqual(resolveGenConfig({},{accountFile:'/var/lib/muse/accounts/accounts.json'}),{dbFile:'/var/lib/muse/accounts/generations/generations.sqlite',jubianBaseUrl:'https://gw.jubianai.net',thumbs:true});
+ assert.throws(()=>resolveGenConfig({MUSE_GEN_THUMBS:'maybe'},{accountFile:'/a/b.json'}),/MUSE_GEN_THUMBS/);
+});
+
+test('an image submit answers 202 at once, copies the URL result into our bucket and prices the reported usage; repeats return the receipt',async t=>{
+ const s=await setup(t);
+ const body={request_id:'batch1-0',project:'剧A',purpose:'shot',episode:3,prompt:PROMPT,carded:false};
+ const first=await s.call('POST','/api/muse/gen/image',{body});
+ assert.equal(first.status,202);assert.equal(first.body.state,'queued');assert.equal(first.body.request_id,'batch1-0');assert.match(first.body.job_id,/^gj_[0-9a-f]{24}$/);
+ assert.equal(first.headers.get('cache-control'),'no-store');
+ const done=await s.settled(first.body.job_id);
+ assert.equal(done.state,'done');assert.equal(done.model,'gpt-image-2.6-sunburst');assert.equal(done.prompt,PROMPT);assert.equal(done.project,'剧A');
+ assert.equal(done.purpose,'shot');assert.equal(done.episode,3);
+ assert.deepEqual(done.outputs,[{ref:`go_${first.body.job_id.slice(3)}_0`,kind:'image'}]);
+ assert.deepEqual(done.cost,{fen:5,yuan:'0.05',state:'estimated',basis:'剧变 gpt-image-2.6-sunburst，按 token：输入 82、输出 229（按价目倍率折算）'});
+ assert.equal(done.attempts,undefined);assert.match(done.started_at,/^\d{4}-\d{2}-\d{2}T/);assert.ok(done.finished_at);
+ assert.match(s.tos.fetches[0].key,new RegExp(`^muse-gen/out/\\d{6}/${first.body.job_id}/0\\.png$`));
+ const row=s.store.get(first.body.job_id);
+ assert.equal(row.carded,0);assert.equal(row.purpose,'shot');assert.equal(row.episode,3);assert.deepEqual(JSON.parse(row.units_json),{images:1,requested_model:'muse-image',tokens_in:82,tokens_out:229});
+ assert.doesNotMatch(row.params_json,/secret-prompt-text/,'the full prompt is dropped once the job ends');
+ assert.equal(row.prompt_preview.length<=120,true);
+ const again=await s.call('POST','/api/muse/gen/image',{body});
+ assert.deepEqual(again.body,{job_id:first.body.job_id,request_id:'batch1-0',state:'done'});assert.equal(again.status,202);
+ const conflict=await s.call('POST','/api/muse/gen/image',{body:{...body,prompt:'别的'}});
+ assert.equal(conflict.status,409);assert.equal(conflict.body.code,'request_conflict');
+ // A retry that only flips the spending card or changes a label is the same job: the original receipt, never a 409.
+ for(const retry of [{...body,carded:true},{...body,project:'剧B'},{...body,purpose:'cover'},{...body,episode:4}]){
+  const same=await s.call('POST','/api/muse/gen/image',{body:retry});
+  assert.equal(same.status,202,JSON.stringify(retry));assert.deepEqual(same.body,{job_id:first.body.job_id,request_id:'batch1-0',state:'done'});
+ }
+ assert.equal(s.jubian.calls.filter(c=>c.op==='images').length,1,'never sent twice');
+ // A row stored under the earlier hash (everything but request_id, carded included) still matches a retry with carded flipped.
+ const {createHash}=await import('node:crypto');const legacyBody={...body,request_id:'legacy-1'};
+ const legacyFirst=await s.call('POST','/api/muse/gen/image',{body:legacyBody});await s.settled(legacyFirst.body.job_id);
+ const canonicalJson=value=>Array.isArray(value)?'['+value.map(canonicalJson).join(',')+']':value&&typeof value==='object'?'{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonicalJson(value[key])).join(',')+'}':JSON.stringify(value);
+ const {request_id:_omit,...withoutId}=legacyBody;const {DatabaseSync}=await import('node:sqlite');const raw=new DatabaseSync(join(s.root,'generations','generations.sqlite'));
+ try{raw.exec('PRAGMA busy_timeout=5000');raw.prepare('UPDATE generations SET params_hash=? WHERE id=?').run(createHash('sha256').update('image\n'+canonicalJson(withoutId)).digest('hex'),legacyFirst.body.job_id);}finally{raw.close();}
+ const legacyRetry=await s.call('POST','/api/muse/gen/image',{body:{...legacyBody,carded:!legacyBody.carded}});
+ assert.equal(legacyRetry.status,202);assert.equal(legacyRetry.body.job_id,legacyFirst.body.job_id);
+ assert.equal(s.jubian.calls.filter(c=>c.op==='images').length,2,'the legacy job ran once and its retry was not sent');
+ for(const bad of [{...body,request_id:'b2',extra:1},{...body,request_id:'b3',carded:'yes'},{...body,request_id:'b4',count:5},{...body,request_id:'has space'},{...body,request_id:'b5',ratio:'5:4'},{...body,request_id:'b6',refs:['gi_'+'0'.repeat(24)]},
+  {...body,request_id:'b7',purpose:'banner'},{...body,request_id:'b8',episode:0},{...body,request_id:'b9',episode:1.5},{...body,request_id:'b10',episode:'3'},{...body,request_id:'b11',episode:10001}]){
+  const answer=await s.call('POST','/api/muse/gen/image',{body:bad});assert.equal(answer.status,400,JSON.stringify(bad));assert.equal(answer.body.code,'invalid_request');assert.ok(answer.body.reason);
+ }
+ assert.equal((await s.call('POST','/api/muse/gen/image',{raw:'null'})).status,400);
+ const unlabeled=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'plain-1',prompt:PROMPT,carded:false,purpose:null}})).body.job_id);
+ assert.equal(unlabeled.project,null);assert.equal(unlabeled.purpose,null);assert.equal(unlabeled.episode,null);
+});
+
+test('muse-image walks the chain on supplier failures, sticks to the last good channel and returns to the head after the cool-down',async t=>{
+ const failing=new Set(['gpt-image-2.6-sunburst']);
+ const jubian=fakeJubian({images:async input=>{if(failing.has(input.model))throw new JubianGenError('upstream_quota',{status:403});return {images:[{b64:png(1024,1536).toString('base64')}],usage:{input:100,output:6000,image:0,cached:0}};}});
+ const s=await setup(t,{jubian});
+ const one=await s.call('POST','/api/muse/gen/image',{body:{request_id:'c1',prompt:PROMPT,ratio:'2:3',carded:true}});
+ const done=await s.settled(one.body.job_id);
+ assert.equal(done.state,'done');assert.equal(done.model,'gpt-image-2.5-sunburst');
+ assert.deepEqual(done.attempts,[{model:'gpt-image-2.6-sunburst',error_kind:'upstream_quota'}]);
+ assert.deepEqual(done.outputs,[{ref:`go_${one.body.job_id.slice(3)}_0`,kind:'image',w:1024,h:1536}]);
+ assert.deepEqual(done.cost,{fen:19,yuan:'0.19',state:'exact',basis:'剧变 gpt-image-2.5-sunburst，按 token：输入 100、输出 6000'});
+ assert.equal(s.jubian.calls[1].input.size,'1024x1536');
+ const stored=[...s.tos.objects.entries()].find(([key])=>key.includes(one.body.job_id));assert.equal(stored[1].contentType,'image/png');assert.match(stored[0],/0\.png$/);
+ const quote=await s.call('POST','/api/muse/gen/image/quote',{body:{prompt:PROMPT}});
+ assert.equal(quote.status,200);assert.equal(quote.body.model,'gpt-image-2.5-sunburst','the quote names the channel tried first');assert.equal(quote.body.fen,20);assert.equal(quote.body.yuan,'0.20');
+ const models=(await s.call('GET','/api/muse/gen/models')).body;
+ assert.equal(models.image.logical.current,'gpt-image-2.5-sunburst');
+ assert.deepEqual(models.image.models.find(m=>m.id==='gpt-image-2.6-sunburst').status,'failing');
+ const two=await s.call('POST','/api/muse/gen/image',{body:{request_id:'c2',prompt:PROMPT,carded:false}});await s.settled(two.body.job_id);
+ assert.equal(s.jubian.calls.at(-1).model,'gpt-image-2.5-sunburst');assert.equal(s.jubian.calls.length,3,'sticky channel tried first');
+ s.offset.ms+=15*60000;failing.clear();
+ const three=await s.call('POST','/api/muse/gen/image',{body:{request_id:'c3',prompt:PROMPT,carded:false}});
+ assert.equal((await s.settled(three.body.job_id)).model,'gpt-image-2.6-sunburst','after the cool-down the head is tried again');
+ const nine=await s.call('POST','/api/muse/gen/image',{body:{request_id:'c4',prompt:PROMPT,ratio:'9:16',carded:false}});
+ assert.equal((await s.settled(nine.body.job_id)).model,'gemini-3.1-flash-image','channels that cannot do the ratio are skipped');
+ assert.equal(s.jubian.calls.at(-1).input.aspect,'9:16');
+ assert.equal((await s.call('POST','/api/muse/gen/image',{body:{request_id:'c5',prompt:PROMPT,ratio:'9:16',count:2,carded:false}})).status,400);
+});
+
+test('image timeouts move on with a possible double charge; refusals, explicit models and a fully failing chain do not',async t=>{
+ let mode;
+ const jubian=fakeJubian({images:async input=>{
+  if(mode==='timeout'&&input.model==='gpt-image-2.6-sunburst')throw new JubianGenError('timeout');
+  if(mode==='content')throw new JubianGenError('content_rejected',{status:400});
+  if(mode==='down')throw new JubianGenError('rate_limited',{status:429});
+  return {images:[{url:'https://cdn.jubian.example/2.png'}]};
+ }});
+ const s=await setup(t,{jubian});
+ mode='timeout';
+ const a=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'t1',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.equal(a.state,'done');assert.equal(a.model,'gpt-image-2.5-sunburst');
+ assert.deepEqual(a.attempts,[{model:'gpt-image-2.6-sunburst',error_kind:'timeout',possible_double_charge:true}]);
+ assert.match(a.cost.basis,/另有 1 次超时的尝试可能也扣了费/);assert.equal(a.cost.state,'estimated','no usage: the quote stands');
+ mode='content';let before=s.jubian.calls.length;
+ const b=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'t2',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.equal(b.state,'failed');assert.equal(b.error.kind,'content_rejected');assert.equal(s.jubian.calls.length-before,1);
+ assert.deepEqual({fen:b.cost.fen,state:b.cost.state},{fen:0,state:'exact'});
+ mode='down';before=s.jubian.calls.length;
+ const c=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'t3',model:'gpt-image-2.5-flare',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.equal(c.state,'failed');assert.equal(s.jubian.calls.length-before,1,'a named model is never switched');
+ assert.deepEqual(c.error,{kind:'upstream_unavailable',text:'这个模型的供应商暂时不可用；用 muse-image 会自动换其他渠道',hint:'muse-image'});
+ before=s.jubian.calls.length;
+ const d=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'t4',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.equal(s.jubian.calls.length-before,5);assert.equal(d.error.text,'所有出图渠道暂时都不可用，请稍后再试');assert.equal(d.error.hint,undefined);
+ assert.equal(d.attempts.length,5);assert.deepEqual({fen:d.cost.fen,state:d.cost.state},{fen:0,state:'exact'});
+});
+
+test('the quota stop refuses submits with its reason and leaves reads alone',async t=>{
+ const reason='你本月的额度 ¥10 已用完（已用 ¥12），请找主人或管理员在管理台加额度';
+ const at=1_795_000_000_000;
+ const s=await setup(t,{stopList:{check:async id=>id==='blocked'?{reason}:id==='counted'?{reason,limitFen:1000,usedFen:1200,kind:'used_up',leadName:'王五'}:null,
+  quota:async id=>id==='counted'?{month:'2026-11',limitFen:1000,usedFen:1200,unpriced:null,blocked:true,reason,kind:'used_up',leadName:'王五',enforced:true,generatedAt:at,stale:false}:{month:'2026-11',limitFen:id==='set'?50000:null,usedFen:id==='set'?1234:null,unpriced:id==='set'?2:null,blocked:false,enforced:true,generatedAt:at,stale:false}}});
+ const refused=await s.call('POST','/api/muse/gen/image',{account:'blocked',body:{request_id:'q1',prompt:PROMPT,carded:false}});
+ assert.equal(refused.status,402);assert.deepEqual(refused.body,{code:'quota_exhausted',reason});
+ assert.equal(s.jubian.calls.length,0);
+ assert.equal((await s.call('GET','/api/muse/gen/jobs',{account:'blocked'})).status,200);
+ assert.equal((await s.call('POST','/api/muse/gen/image/quote',{account:'blocked',body:{prompt:PROMPT}})).status,200);
+ assert.equal((await s.call('POST','/api/muse/gen/image',{body:{request_id:'q1',prompt:PROMPT,carded:false}})).status,202);
+ const counted=await s.call('POST','/api/muse/gen/image',{account:'counted',body:{request_id:'q2',prompt:PROMPT,carded:false}});
+ assert.equal(counted.status,402);assert.deepEqual(counted.body,{code:'quota_exhausted',reason,limit_fen:1000,left_fen:0,quota_kind:'used_up',lead_name:'王五'});
+ const view=async account=>(await s.call('GET','/api/muse/gen/quota',{account})).body;
+ assert.deepEqual(await view('counted'),{period:'month',month:'2026-11',limit_fen:1000,used_fen:1200,left_fen:0,unpriced:null,enforced:true,blocked:true,reason,quota_kind:'used_up',lead_name:'王五',as_of:new Date(at).toISOString(),stale:false});
+ assert.deepEqual(await view('set'),{period:'month',month:'2026-11',limit_fen:50000,used_fen:1234,left_fen:48766,unpriced:2,enforced:true,blocked:false,as_of:new Date(at).toISOString(),stale:false});
+ assert.deepEqual(await view('free'),{period:'month',month:'2026-11',limit_fen:null,used_fen:null,left_fen:null,unpriced:null,enforced:true,blocked:false,as_of:new Date(at).toISOString(),stale:false});
+ assert.equal((await s.call('POST','/api/muse/gen/quota',{account:'free',body:{}})).status,405);
+ const bare=await setup(t);
+ assert.deepEqual((await bare.call('GET','/api/muse/gen/quota')).body,{period:'month',month:null,limit_fen:null,used_fen:null,left_fen:null,unpriced:null,enforced:false,blocked:false,as_of:null,stale:true});
+});
+
+test('videos must name a model, poll to the end, store the clip and price the reported tokens',async t=>{
+ const jubian=fakeJubian({images:success(),submit:async()=>({taskId:'cgt-1'}),status:async(id,n)=>n<2?{state:'running'}:{state:'succeeded',resultUrl:'https://ark.example/v.mp4?sig=1',tokens:48038}});
+ const s=await setup(t,{jubian});
+ for(const model of [undefined,'muse-video']){
+  const answer=await s.call('POST','/api/muse/gen/video',{body:{request_id:'v0',prompt:PROMPT,carded:false,...model?{model}:{}}});
+  assert.equal(answer.status,400);assert.equal(answer.body.reason,'出视频要指定一个模型');
+ }
+ const upload=await s.call('POST','/api/muse/gen/upload',{body:{kind:'image',mime:'image/png',bytes:40,sha256:'a'.repeat(64)}});
+ assert.equal(upload.status,200);s.tos.objects.set(s.tos.puts[0].key,{bytes:40,contentType:'image/png',data:png(8,8)});
+ const sent=await s.call('POST','/api/muse/gen/video',{body:{request_id:'v1',model:'doubao-seedance-2-0-260128',prompt:PROMPT,refs:[upload.body.ref],resolution:'480p',duration_sec:5,carded:true}});
+ assert.equal(sent.status,202);
+ const done=await s.settled(sent.body.job_id);
+ assert.equal(done.state,'done');assert.deepEqual(done.outputs,[{ref:`go_${sent.body.job_id.slice(3)}_0`,kind:'video',sec:5}]);
+ assert.deepEqual(done.cost,{fen:221,yuan:'2.21',state:'exact',basis:'剧变 doubao-seedance-2-0-260128，按 token：48038（480p 5 秒）'});
+ const submit=s.jubian.calls.find(c=>c.op==='submit').input;
+ assert.deepEqual({ratio:submit.ratio,durationSec:submit.durationSec,resolution:submit.resolution,audio:submit.audio},{ratio:'9:16',durationSec:5,resolution:'480p',audio:true});
+ assert.equal(submit.images[0].role,'reference_image');assert.match(submit.images[0].url,/X-Tos-Signature/);
+ assert.equal(s.tos.signed.find(item=>item.key===s.tos.puts[0].key).expiresSec,3600);
+ const fetched=s.tos.fetches.at(-1);assert.equal(fetched.contentType,'video/mp4');assert.match(fetched.key,/\/0\.mp4$/);
+ assert.equal((await s.call('POST','/api/muse/gen/video',{body:{request_id:'v2',model:'doubao-seedance-2-0-fast-260128',prompt:PROMPT,resolution:'1080p',carded:false}})).status,400);
+ assert.equal((await s.call('POST','/api/muse/gen/video',{body:{request_id:'v3',model:'doubao-seedance-2-0-260128',prompt:PROMPT,duration_sec:16,carded:false}})).status,400);
+});
+
+test('an unavailable model is listed with its reason, refused at once, priced as unavailable and never tried or offered',async t=>{
+ const models=validateGenModels(applyGenUnavailable(DEFAULT_GEN_MODELS,new Map([['doubao-seedance-2-0-fast-260128','无权限'],['gpt-image-2.6-sunburst','无权限']])));
+ const jubian=fakeJubian({images:success(),submit:async()=>{throw new JubianGenError('upstream_quota',{status:402});}});
+ const s=await setup(t,{jubian,models});
+ const list=(await s.call('GET','/api/muse/gen/models')).body;
+ const fast=list.video.models.find(m=>m.id==='doubao-seedance-2-0-fast-260128');
+ assert.deepEqual({status:fast.status,reason:fast.reason},{status:'unavailable',reason:'无权限'});
+ const head=list.image.models.find(m=>m.id==='gpt-image-2.6-sunburst');
+ assert.deepEqual({status:head.status,reason:head.reason},{status:'unavailable',reason:'无权限'});
+ assert.equal(list.image.logical.chain.includes('gpt-image-2.6-sunburst'),false);assert.equal(list.image.logical.current,'gpt-image-2.5-sunburst');
+ const video=await s.call('POST','/api/muse/gen/video',{body:{request_id:'u1',model:'doubao-seedance-2-0-fast-260128',prompt:PROMPT,carded:false}});
+ assert.equal(video.status,400);assert.deepEqual(video.body,{code:'model_unavailable',reason:'出视频模型 doubao-seedance-2-0-fast-260128 暂不可用：无权限'});
+ const named=await s.call('POST','/api/muse/gen/image',{body:{request_id:'u2',model:'gpt-image-2.6-sunburst',prompt:PROMPT,carded:false}});
+ assert.equal(named.status,400);assert.equal(named.body.code,'model_unavailable');
+ const done=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'u3',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.equal(done.state,'done');assert.equal(done.model,'gpt-image-2.5-sunburst');
+ assert.deepEqual(s.jubian.calls.filter(c=>c.op==='images').map(c=>c.model),['gpt-image-2.5-sunburst'],'the unavailable channel is never tried');
+ const estimate=(await s.call('POST','/api/muse/gen/video/estimate',{body:{items:[{model:'doubao-seedance-2-0-fast-260128',resolution:'480p',duration_sec:5,shots:2}]}})).body;
+ assert.equal(estimate.fen,null);assert.match(estimate.basis,/暂不可用：无权限/);assert.deepEqual(estimate.items[0].unavailable,{reason:'无权限'});
+ const failed=await s.settled((await s.call('POST','/api/muse/gen/video',{body:{request_id:'u4',model:'doubao-seedance-2-0-260128',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.equal(failed.error.kind,'upstream_unavailable');
+ assert.ok(failed.error.alternatives.length>=1);assert.equal(failed.error.alternatives.some(item=>item.id==='doubao-seedance-2-0-fast-260128'),false);
+ assert.equal(s.jubian.calls.filter(c=>c.op==='submit').length,1,'only the available model was submitted');
+});
+
+test('a video supplier failure offers alternatives and never resubmits; unanswered submits and lost tasks stay uncertain',async t=>{
+ let mode;
+ const jubian=fakeJubian({submit:async()=>{if(mode==='quota')throw new JubianGenError('upstream_quota',{status:402});if(mode==='timeout')throw new JubianGenError('timeout');return {taskId:'cgt-9'};},
+  status:async()=>{throw new JubianGenError('not_found',{status:404});}});
+ const s=await setup(t,{jubian});
+ mode='quota';
+ const a=await s.settled((await s.call('POST','/api/muse/gen/video',{body:{request_id:'w1',model:'doubao-seedance-2-0-260128',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.equal(a.state,'failed');assert.equal(a.error.kind,'upstream_unavailable');
+ assert.equal(a.error.text,'出视频模型 doubao-seedance-2-0-260128 暂时不可用（余额或额度不足），可以换一个模型再试');
+ assert.ok(a.error.alternatives.length>=1);assert.ok(a.error.alternatives.every(item=>item.id!=='doubao-seedance-2-0-260128'&&item.price.unit==='second'));
+ assert.deepEqual({fen:a.cost.fen,state:a.cost.state},{fen:0,state:'exact'});
+ mode='timeout';
+ const b=await s.settled((await s.call('POST','/api/muse/gen/video',{body:{request_id:'w2',model:'doubao-seedance-2-0-260128',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.equal(b.state,'uncertain');assert.equal(b.cost.state,'estimated');
+ mode='ok';
+ const c=await s.settled((await s.call('POST','/api/muse/gen/video',{body:{request_id:'w3',model:'doubao-seedance-2-0-260128',prompt:PROMPT,carded:false}})).body.job_id);
+ assert.equal(c.state,'uncertain');assert.equal(c.error.text,'供应商查不到这个任务，结果不确定');
+ assert.equal(s.jubian.calls.filter(call=>call.op==='submit').length,3);
+});
+
+test('MediaKit upscale and erase price the reported duration at Volcengine list prices, both name our signed source',async t=>{
+ const calls=[];
+ const mediakit={async submitUpscale(input){calls.push(['upscale',input]);return {taskId:'mk-1'};},async submitErase(input){calls.push(['erase',input]);return {taskId:'mk-2'};},
+  async status(kind){return {state:'succeeded',resultUrl:'https://mediakit.example/out.mp4',durationSec:kind==='upscale'?12.4:8};}};
+ const s=await setup(t,{mediakit});
+ const upload=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/mp4',bytes:5_000_000,sha256:'b'.repeat(64)}});
+ s.tos.objects.set(s.tos.puts[0].key,{bytes:5_000_000,contentType:'video/mp4'});
+ const quote=await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:upload.body.ref}});
+ assert.deepEqual(quote.body,{fen:null,yuan:null,basis:'MediaKit 画质提升，标准版每分钟 ¥0.75 × 系数 2；源视频时长未知，出片后按火山回报的时长结算',model:'mediakit-upscale'});
+ const up=await s.settled((await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'u1',source:upload.body.ref,carded:false}})).body.job_id);
+ assert.equal(up.state,'done');assert.deepEqual(up.cost,{fen:31,yuan:'0.31',state:'exact',basis:'MediaKit 画质提升标准版，按 12.4 秒、1080p'});
+ assert.equal(calls[0][1].resolution,'1080p');assert.equal(calls[0][1].clientToken,up.job_id);assert.match(calls[0][1].videoUrl,/X-Tos-Signature/);
+ const er=await s.settled((await s.call('POST','/api/muse/gen/erase',{body:{request_id:'e1',source:upload.body.ref,region:{x:0,y:0.7,w:1,h:0.2},carded:false}})).body.job_id);
+ assert.equal(er.state,'done');assert.deepEqual(er.cost,{fen:14,yuan:'0.14',state:'exact',basis:'MediaKit 字幕擦除精细化版，按 8 秒'});
+ assert.deepEqual(calls[1][1].region,{x:0,y:0.7,w:1,h:0.2});
+ assert.equal((await s.call('POST','/api/muse/gen/erase',{body:{request_id:'e2',source:upload.body.ref,region:{x:0.5,y:0,w:0.6,h:1},carded:false}})).status,400);
+ const again=await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'u2',source:up.outputs[0].ref,carded:false}});
+ assert.equal(again.status,202,'a generated clip can be upscaled');
+ assert.equal((await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:up.outputs[0].ref}})).body.fen,31,'its stored length prices the quote');
+});
+
+test('media links: owner, viewers, readiness, thumbnails and unknown refs',async t=>{
+ let release;const gate=new Promise(resolve=>{release=resolve;});
+ const jubian=fakeJubian({images:async(input,n)=>{if(n===2)await gate;return {images:[{b64:png(64,32).toString('base64')}]};}});
+ const viewers={canSee:async(viewer,owner)=>viewer==='boss'||viewer==='lead'&&owner==='acct'};
+ const s=await setup(t,{jubian,viewers});
+ const done=await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'m1',prompt:PROMPT,carded:false}})).body.job_id);
+ const pending=(await s.call('POST','/api/muse/gen/image',{body:{request_id:'m2',prompt:PROMPT,carded:false}})).body.job_id;
+ const ref=done.outputs[0].ref,waiting=`go_${pending.slice(3)}_0`;
+ const mine=await s.call('POST','/api/muse/gen/media',{body:{refs:[ref,waiting,'go_'+'0'.repeat(24)+'_0','nonsense',ref],size:'thumb'}});
+ assert.equal(mine.status,200);assert.equal(mine.body.items.length,5);
+ const [ok,notReady,missing,bad,repeat]=mine.body.items;
+ assert.equal(ok.ok,true);assert.equal(ok.kind,'image');assert.equal(ok.mime,'image/png');assert.equal(ok.width,64);assert.equal(ok.height,32);assert.equal(ok.thumb,true);
+ assert.match(ok.url,/x-tos-process=image\/resize,w_480/);assert.ok(Math.abs(ok.expires_at-(Math.floor(Date.now()/1000)+3600))<5);
+ assert.deepEqual([notReady.code,missing.code,bad.code,repeat.ok],['not_ready','not_found','not_found',true]);
+ const stranger=await s.call('POST','/api/muse/gen/media',{account:'stranger',body:{refs:[ref]}});
+ assert.deepEqual(stranger.body.items[0],{ref,ok:false,code:'forbidden',reason:'你没有权限看这条生成记录（只有本人、上级、主人和管理员能看）'});
+ assert.equal((await s.call('POST','/api/muse/gen/media',{account:'boss',body:{refs:[ref]}})).body.items[0].ok,true);
+ assert.equal((await s.call('POST','/api/muse/gen/media',{account:'lead',body:{refs:[ref]}})).body.items[0].ok,true);
+ assert.equal((await s.call('GET','/api/muse/gen/jobs/'+done.job_id,{account:'stranger'})).status,403);
+ assert.equal((await s.call('GET','/api/muse/gen/jobs/'+done.job_id,{account:'lead'})).status,200);
+ const full=await s.call('POST','/api/muse/gen/media',{body:{refs:[ref]}});assert.equal(full.body.items[0].thumb,undefined);assert.doesNotMatch(full.body.items[0].url,/x-tos-process/);
+ assert.equal((await s.call('POST','/api/muse/gen/media',{body:{refs:Array(121).fill(ref)}})).status,400);
+ assert.equal((await s.call('POST','/api/muse/gen/media',{body:{refs:[ref],size:'huge'}})).status,400);
+ const upload=await s.call('POST','/api/muse/gen/upload',{account:'stranger',body:{kind:'image',mime:'image/png',bytes:10,sha256:'c'.repeat(64)}});
+ assert.equal((await s.call('POST','/api/muse/gen/media',{body:{refs:[upload.body.ref]}})).body.items[0].code,'not_found','uploads are private to their owner');
+ assert.equal((await s.call('POST','/api/muse/gen/image',{account:'stranger',body:{request_id:'m3',prompt:PROMPT,refs:[ref],carded:false}})).status,403,'references follow the same rule');
+ release();await s.settled(pending);
+});
+
+test('uploads sign one PUT into our bucket and validate strictly',async t=>{
+ const s=await setup(t);
+ const ok=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/quicktime',bytes:1_000_000_000,sha256:'d'.repeat(64)}});
+ assert.equal(ok.status,200);assert.match(ok.body.ref,/^gi_[0-9a-f]{24}$/);assert.match(ok.body.put_url,/^https:\/\/muse\.tos-cn-beijing\.volces\.com\/muse-gen\/in\/\d{6}\/gi_[0-9a-f]{24}\.mov\?/);
+ assert.deepEqual(ok.body.headers,{'content-type':'video/quicktime'});assert.ok(ok.body.expires_at>Date.now()/1000+800);
+ assert.deepEqual(s.tos.puts[0].contentLength,1_000_000_000);
+ assert.equal(s.store.input(ok.body.ref).sha256,'d'.repeat(64));
+ for(const body of [{kind:'image',mime:'image/png',bytes:21*1024*1024,sha256:'d'.repeat(64)},{kind:'image',mime:'image/gif',bytes:10,sha256:'d'.repeat(64)},{kind:'video',mime:'video/mp4',bytes:3*1024**3,sha256:'d'.repeat(64)},
+  {kind:'image',mime:'image/png',bytes:10,sha256:'D'.repeat(64)},{kind:'image',mime:'image/png',bytes:10,sha256:'d'.repeat(64),name:'x.png'},{kind:'audio',mime:'image/png',bytes:10,sha256:'d'.repeat(64)}])
+  assert.equal((await s.call('POST','/api/muse/gen/upload',{body})).status,400,JSON.stringify(body));
+});
+
+test('the list shows one person newest first, pages with a bound cursor, filters by prompt and checks who may see',async t=>{
+ const s=await setup(t,{viewers:{canSee:async viewer=>viewer==='boss'}});
+ const base=Date.now()-3600000;
+ for(let i=0;i<5;i++)s.store.insert({id:'gj_'+String(i).padStart(24,'0'),account_id:'acct',request_id:'l'+i,params_hash:'h',kind:i===4?'video':'image',provider:'jubian',model:'m',status:'done',cost_state:'exact',cost_fen:i,
+  prompt_preview:'Prompt '+i,prompt_head:(i%2?'Red fox ':'blue whale ')+i,project:i<2?'剧A':'剧B',units_json:'{}',outputs_json:'[]',attempts_json:'[]',params_json:'{}',carded:0,created_at:base+i*1000,started_at:base+i*1000});
+ const first=await s.call('GET','/api/muse/gen/jobs?limit=2');
+ assert.equal(first.status,200);assert.deepEqual(first.body.items.map(item=>item.job_id),['gj_'+'0'.repeat(23)+'4','gj_'+'0'.repeat(23)+'3']);
+ assert.equal(first.body.items[0].prompt_preview,'Prompt 4');assert.equal(first.body.items[0].prompt,undefined);
+ assert.ok(first.body.next);assert.ok(first.body.window.from&&first.body.window.to);
+ const second=await s.call('GET','/api/muse/gen/jobs?limit=2&cursor='+first.body.next);
+ assert.deepEqual(second.body.items.map(item=>item.job_id.at(-1)),['2','1']);
+ assert.equal((await s.call('GET','/api/muse/gen/jobs?limit=2&q=fox&cursor='+first.body.next)).body.code,'cursor_mismatch');
+ assert.deepEqual((await s.call('GET','/api/muse/gen/jobs?q=RED%20FOX')).body.items.map(item=>item.job_id.at(-1)),['3','1']);
+ assert.deepEqual((await s.call('GET','/api/muse/gen/jobs?project=%E5%89%A7A&kind=image')).body.items.map(item=>item.job_id.at(-1)),['1','0']);
+ assert.equal((await s.call('GET','/api/muse/gen/jobs?who=acct',{account:'stranger'})).status,403);
+ assert.equal((await s.call('GET','/api/muse/gen/jobs?who=acct',{account:'boss'})).body.items.length,5);
+ assert.equal((await s.call('GET','/api/muse/gen/jobs',{account:'stranger'})).body.items.length,0);
+ const wide=await s.call('GET','/api/muse/gen/jobs?from=2026-01-01T00:00:00Z&to=2026-11-27T00:00:00%2B08:00');
+ assert.equal(wide.status,200);assert.equal(Date.parse(wide.body.window.to)-Date.parse(wide.body.window.from),31*86400000);
+ for(const query of ['?limit=51','?state=bogus','?who=a&who=b','?sort=x','?from=2026-01-01','?q='+'x'.repeat(51)])assert.equal((await s.call('GET','/api/muse/gen/jobs'+query)).status,400,query);
+});
+
+test('models list the logical image channel first, concrete models with price and live status, and concrete video models only',async t=>{
+ const jubian=fakeJubian({images:success(),models:ALL_IDS.filter(id=>id!=='gpt-image-2.5-flare')});
+ const s=await setup(t,{jubian,mediakit:{}});
+ await s.settled((await s.call('POST','/api/muse/gen/image',{body:{request_id:'x1',prompt:PROMPT,carded:false}})).body.job_id);
+ const {body}=await s.call('GET','/api/muse/gen/models');
+ assert.deepEqual(body.image.logical,{id:'muse-image',default:true,chain:['gpt-image-2.6-sunburst','gpt-image-2.5-sunburst','gpt-image-2-high','gemini-3.1-flash-image'],current:'gpt-image-2.6-sunburst',cooldown_min:15,ratios:['1:1','2:3','3:4','9:16','16:9','21:9'],counts:[1,2,3,4]});
+ const head=body.image.models.find(m=>m.id==='gpt-image-2.6-sunburst');
+ assert.equal(head.status,'available');assert.ok(head.last_at);assert.equal(head.price.unit,'image');assert.equal(typeof head.price.yuan_per_unit,'number');
+ assert.equal(body.image.models.some(m=>m.id==='gpt-image-2.5-flare'),false,'models 剧变 does not list are left out');
+ assert.equal(body.image.models.find(m=>m.id==='gemini-3.1-flash-image').price.yuan_per_unit,0.09);
+ assert.equal(body.video.logical,undefined);
+ const seedance=body.video.models.find(m=>m.id==='doubao-seedance-2-0-260128');
+ assert.equal(seedance.status,'unknown');assert.equal(seedance.price.unit,'second');assert.match(seedance.price.basis,/720p 每秒约/);assert.deepEqual(seedance.resolutions,['480p','720p','1080p']);
+ assert.equal(body.video.models.find(m=>m.id==='doubao-seedance-2-5-260628').price.yuan_per_unit,null);
+ assert.deepEqual(body.upscale,{resolutions:['720p','1080p','2k','4k'],price:{unit:'second',yuan_per_unit:0.0125,basis:'按源视频每秒 1.25 分'}});
+ assert.equal(body.erase.price.yuan_per_unit,null);
+});
+
+test('batch video estimates add up per item and name the item that cannot be priced, recording nothing',async t=>{
+ const s=await setup(t);
+ const ok=await s.call('POST','/api/muse/gen/video/estimate',{body:{items:[{model:'doubao-seedance-2-0-260128',resolution:'720p',duration_sec:5,shots:3},{model:'doubao-seedance-2-0-fast-260128',duration_sec:5,shots:2}]}});
+ assert.equal(ok.status,200);assert.equal(ok.body.items[0].fen,1491);assert.equal(ok.body.items[1].fen,2*Math.ceil(108000*37/1e6*100-1e-9));assert.equal(ok.body.fen,1491+ok.body.items[1].fen);
+ const missing=await s.call('POST','/api/muse/gen/video/estimate',{body:{items:[{model:'doubao-seedance-2-0-260128',duration_sec:5,shots:1},{model:'doubao-seedance-2-5-260628',duration_sec:5,shots:1}]}});
+ assert.equal(missing.body.fen,null);assert.equal(missing.body.yuan,null);assert.match(missing.body.basis,/第 2 项（doubao-seedance-2-5-260628）算不出价/);assert.equal(missing.body.items[0].fen,497);
+ assert.equal((await s.call('POST','/api/muse/gen/video/estimate',{body:{items:Array(201).fill({model:'doubao-seedance-2-0-260128',duration_sec:5,shots:1})}})).status,400);
+ assert.equal((await s.call('POST','/api/muse/gen/video/estimate',{body:{items:[{model:'muse-video',duration_sec:5,shots:1}]}})).status,400);
+ assert.equal((await s.call('GET','/api/muse/gen/jobs')).body.items.length,0);
+});
+
+test('restart: queued jobs run again, unanswered calls become uncertain, provider tasks resume polling',async t=>{
+ const root=await mkdtemp(join(realpathSync(tmpdir()),'muse-gen-restart-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const file=join(root,'g','g.sqlite'),before=await openGenStore(file),time=Date.now();
+ const row=(id,fields)=>({id:'gj_'+id.padStart(24,'0'),account_id:'acct',request_id:'r'+id,params_hash:'h',provider:'jubian',cost_state:'estimated',quote_fen:20,cost_fen:20,cost_basis:'报价',units_json:'{}',outputs_json:'[]',attempts_json:'[]',carded:0,created_at:time,started_at:time,...fields});
+ before.insert(row('1',{kind:'image',model:'gpt-image-2.6-sunburst',status:'queued',params_json:JSON.stringify({prompt:PROMPT,ratio:'1:1',count:1,refs:[],chain:['gpt-image-2.6-sunburst'],explicit:false})}));
+ before.insert(row('2',{kind:'image',model:'gpt-image-2.6-sunburst',status:'running',params_json:JSON.stringify({prompt:PROMPT})}));
+ before.insert(row('3',{kind:'video',model:'doubao-seedance-2-0-260128',status:'running',upstream_task_id:'cgt-old',params_json:JSON.stringify({prompt:PROMPT,resolution:'720p',duration_sec:5})}));
+ before.close();
+ const jubian=fakeJubian({images:success(),status:async()=>({state:'succeeded',resultUrl:'https://ark.example/v.mp4',tokens:108000})});
+ const s=await setup(t,{jubian,storeFile:file});
+ assert.deepEqual(s.recovered,{interrupted:0,uncertain:1,queued:1,polling:1});
+ assert.equal((await s.settled('gj_'+'1'.padStart(24,'0'))).state,'done');
+ const lost=await s.job('gj_'+'2'.padStart(24,'0'));assert.equal(lost.state,'uncertain');assert.match(lost.cost.basis,/^报价/);
+ const video=await s.settled('gj_'+'3'.padStart(24,'0'));assert.equal(video.state,'done');assert.equal(video.cost.fen,497);
+ assert.deepEqual(s.jubian.calls.filter(call=>call.op==='status').map(call=>call.id),['cgt-old']);
+ assert.equal(s.jubian.calls.filter(call=>call.op==='submit').length,0,'nothing is resubmitted');
+});
+
+test('closing aborts provider calls and records them as uncertain',async t=>{
+ const jubian=fakeJubian({images:input=>new Promise((resolve,reject)=>{input.signal.addEventListener('abort',()=>reject(new JubianGenError('aborted')),{once:true});})});
+ const root=await mkdtemp(join(realpathSync(tmpdir()),'muse-gen-close-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const file=join(root,'g','g.sqlite'),store=await openGenStore(file);
+ const pricing=createGenPricing({fetchImpl:async()=>new Response(JSON.stringify(PRICES)),onWarn:()=>{}});await pricing.ready();
+ const relay=createGenRelay({store,jubian,tos:fakeTos(),pricing,limits:{tickMs:10,closeWaitMs:1000}});relay.start();
+ const server=http.createServer((req,res)=>{void relay.handle(req,res,{path:new URL(req.url,'http://x').pathname,session:{id:'acct',token:'t'}});});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>server.close());
+ const errors=console.error;console.error=()=>{};t.after(()=>{console.error=errors;});
+ const answer=await fetch(`http://127.0.0.1:${server.address().port}/api/muse/gen/image`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({request_id:'z1',prompt:PROMPT,carded:false})}).then(r=>r.json());
+ await waitFor(()=>jubian.calls.length===1);
+ relay.stopAdmission();
+ const refused=await fetch(`http://127.0.0.1:${server.address().port}/api/muse/gen/image`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({request_id:'z2',prompt:PROMPT,carded:false})});
+ assert.equal(refused.status,503);assert.equal((await refused.json()).code,'gateway_restarting');
+ await relay.close();
+ const after=await openGenStore(file);t.after(()=>after.close());
+ assert.equal(after.get(answer.job_id).status,'uncertain');
+});
+
+test('routes answer 429 with Retry-After, 405, 404 and 503 when a part is missing',async t=>{
+ const s=await setup(t,{mediakit:undefined});
+ let last;for(let i=0;i<61;i++)last=await s.call('GET','/api/muse/gen/models');
+ assert.equal(last.status,429);assert.equal(last.body.code,'rate_limited');assert.ok(Number(last.headers.get('retry-after'))>=1);
+ assert.equal((await s.call('DELETE','/api/muse/gen/jobs')).status,405);
+ assert.equal((await s.call('GET','/api/muse/gen/nothing')).status,404);
+ assert.equal((await s.call('GET','/api/muse/gen/jobs/gj_'+'f'.repeat(24))).status,404);
+ const missing=await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'n1',source:'gi_'+'0'.repeat(24),carded:false}});
+ assert.equal(missing.status,503);assert.deepEqual(missing.body,{code:'gen_not_configured',reason:'生成服务还没配置好'});
+});
+
+test('a finished image job keeps 剧变 request id beside its token usage, so its real charge can be looked up later',async t=>{
+ const s=await setup(t,{jubian:fakeJubian({images:success({requestId:'202611280740386271597238268d9d6vGCWsZsS'})})});
+ const first=await s.call('POST','/api/muse/gen/image',{body:{request_id:'charge-1',prompt:PROMPT,carded:false}});
+ await s.settled(first.body.job_id);
+ const units=JSON.parse(s.store.get(first.body.job_id).units_json);
+ assert.equal(units.upstream_request_id,'202611280740386271597238268d9d6vGCWsZsS');assert.equal(units.tokens_in,82);
+});
+
+test('a refused image attempt keeps 剧变 request id in its stored attempt and out of the job view',async t=>{
+ const id='202611280740386271597238268d9d6vGCWsZsS';
+ const s=await setup(t,{jubian:fakeJubian({images:async()=>{throw new JubianGenError('content_rejected',{status:400,requestId:id});}})});
+ const first=await s.call('POST','/api/muse/gen/image',{body:{request_id:'charge-2',prompt:PROMPT,carded:false}});
+ const view=await s.settled(first.body.job_id);
+ assert.equal(view.state,'failed');assert.equal(view.error.kind,'content_rejected');
+ assert.deepEqual(JSON.parse(s.store.get(first.body.job_id).attempts_json).map(item=>item.upstream_request_id),[id]);
+ assert.doesNotMatch(JSON.stringify(view),new RegExp(id));
+});

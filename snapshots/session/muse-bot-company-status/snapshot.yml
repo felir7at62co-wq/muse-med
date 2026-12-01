@@ -1,0 +1,8 @@
+version: 1
+scenario: muse-bot-company-status
+profile: headless
+composition: muse-bot-company-status
+recording: authored
+header:
+  class: muse-bot-company-status
+  pin: true

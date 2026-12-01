@@ -1,0 +1,58 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write third_party/plugins/muse-lvpaopao/README.md
+/:
+  en: 52622479a8df9855
+  zh: 306f5ec39010fa0d
+/muse-lvpaopao:
+  en: 40345de55b0a76e7
+  zh: bcb6acd6e4119837
+/muse-lvpaopao/summary:
+  en: 68827692d00b6081
+  zh: 1282c9ce16d69e5a
+/muse-lvpaopao/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 364c80ee00a374ff
+/muse-lvpaopao/use-this-package:
+  en: 59d0951f2f12e160
+  zh: 735a54d48681b151
+/muse-lvpaopao/use-this-package/local-setup-and-explicit-connections:
+  en: 4ed9921b10199e17
+  zh: a890a03bada3255c
+/muse-lvpaopao/use-this-package/read-rankings:
+  en: 104583a977827390
+  zh: 2b93c721039acd07
+/muse-lvpaopao/use-this-package/read-interaction-counts:
+  en: f14e8a597ec70fff
+  zh: b045108508da13c8
+/muse-lvpaopao/use-this-package/download-and-resume-a-series:
+  en: 6ff76f5987f71e04
+  zh: 34782ed798943d83
+/muse-lvpaopao/understand-the-implementation:
+  en: a62b9c37ccac1ec6
+  zh: d5a391bbd5173279
+/muse-lvpaopao/further-exploration:
+  en: 2a84eb84e316db65
+  zh: e34ed57200f2d56e
+/muse-lvpaopao/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/muse-lvpaopao/model-experience/scoped-tool:
+  en: 550eded90c56917d
+  zh: c781a00fc3baeabb
+/muse-lvpaopao/model-experience/scoped-tool/what-the-model-sees:
+  en: 41dc720d7d448e8c
+  zh: 0ec70e8f80b8b577
+/muse-lvpaopao/model-experience/scoped-tool/token-effect:
+  en: d2852014f03b13ef
+  zh: 8906a2383be5006f
+/muse-lvpaopao/model-experience/scoped-tool/kv-cache-effect:
+  en: 25865d1aa7abe1e3
+  zh: ca352a53463a042a
+/muse-lvpaopao/known-limitations-and-deferred-work:
+  en: be1d3cc744fb1f78
+  zh: 1933743e9594f80a
+/muse-lvpaopao/known-limitations-and-deferred-work/dev-note:
+  en: c52c210add8b9f0f
+  zh: 87c70c5d43cedf04

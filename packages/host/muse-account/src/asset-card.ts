@@ -1,0 +1,701 @@
+/**
+ * The asset card of the chat: every image a drama needs (characters, scenes, props and posters) on one card, with each image's
+ * versions, the version in use and what each version cost.
+ *
+ * `muse_asset_card` writes the list of assets into `<project>/assets/asset-card.json` and shows the card; `muse_asset_generate`
+ * quotes, asks the owner's spending rule once and submits the images through the same gateway path as `image_generate`, then
+ * returns. The Host follows each submitted image in the background and saves it as `<project>/assets/<category>/<name>-v<n>.<ext>`
+ * when it is done, so the card fills in while the Bot does other work. The card reads the file through `/api/muse-asset/card`,
+ * shows the pictures through `/api/muse-asset/image` and records the version the person chose through `/api/muse-asset/pick`;
+ * generating sends the Bot a message, so every spend goes through a tool call of the conversation.
+ *
+ * @module
+ */
+import { createHash } from 'node:crypto'
+import { lstat, mkdir, readFile, realpath, stat } from 'node:fs/promises'
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import type { Context } from '@deepseek-ai/cordis'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type {} from '@deepseek-ai/dsh-client-connection'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-session-persistence'
+import { defineTool, ToolArgsError, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import { GENERATION_RATIOS, generationFailure, type MuseImageGeneration, type MuseImageItem } from './generation-tools.ts'
+import type { MuseGenerationJobId, MuseGenerationRatio } from './generation-types.ts'
+
+/** The tool that shows the card; its calls carry `{ kind, project }` for the chat to draw the card from. */
+export const ASSET_CARD_TOOL = 'muse_asset_card'
+/** The tool that makes the card's images. */
+export const ASSET_GENERATE_TOOL = 'muse_asset_generate'
+
+/** The kinds of asset the card groups, in the order it shows them. */
+export const ASSET_CATEGORIES = ['character', 'scene', 'prop', 'poster'] as const
+/** One kind of asset. */
+export type AssetCategory = typeof ASSET_CATEGORIES[number]
+/** Folder below `<project>/assets` the images of each kind are saved in. */
+const FOLDERS: Readonly<Record<AssetCategory, string>> = { character: '角色', scene: '场景', prop: '道具', poster: '海报' }
+const CATEGORY_WORDS: Readonly<Record<AssetCategory, string>> = { character: '角色', scene: '场景', prop: '道具', poster: '海报' }
+const IMAGE_TYPES: Readonly<Record<string, string>> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' }
+const CARD_FILE = 'asset-card.json'
+const ASSET_DIR = 'assets'
+const MAX_ITEMS = 200
+
+/** One made, making or failed image of an asset. */
+export interface AssetVersion {
+  /** Version number within the asset, from 1. */
+  readonly n: number
+  readonly state: 'making' | 'done' | 'failed'
+  /** When it was submitted, ISO 8601. */
+  readonly at: string
+  readonly request_id?: string | undefined
+  readonly job_id?: string | undefined
+  /** The quote it was submitted at, in fen; null when the gateway gave none. */
+  readonly quote_fen: number | null
+  /** What it cost, in fen, once made; null when the gateway recorded no price. */
+  readonly cost_fen?: number | null | undefined
+  /** The saved image, relative to the project. */
+  readonly file?: string | undefined
+  /** Why it was not made. */
+  readonly reason?: string | undefined
+  /** The gateway's result reference of the saved image, which the web console can show. */
+  readonly ref?: string | undefined
+  /** This version in the drama's 剧变 asset library, once it was the version in use. */
+  readonly jubian?: AssetJubian | undefined
+}
+
+/**
+ * Where a version stands in the drama's 剧变 asset library: `syncing` while it is uploaded and registered, `done` once
+ * registered (`status` is the readback, `verified` when it was read back exactly), `failed` with the reason, and
+ * `no-project` when the project names no 剧变 project.
+ */
+export interface AssetJubian {
+  readonly state: 'syncing' | 'done' | 'failed' | 'no-project'
+  /** The uploaded image, kept so a retry registers the same image under the same key. */
+  readonly url?: string | undefined
+  readonly status?: string | undefined
+  readonly script_id?: number | undefined
+  readonly asset_id?: string | null | undefined
+  readonly reason?: string | undefined
+}
+
+/** The 剧变 service of `tool-jubian` (`jubianAssetSync`), as the asset card calls it. */
+export interface AssetSyncService {
+  upload(request: AssetSyncUploadRequest): Promise<AssetSyncUploaded>
+  register(request: AssetSyncRegisterRequest): Promise<AssetSyncRegistered>
+}
+
+/** One image of the project to upload. */
+export interface AssetSyncUploadRequest {
+  readonly projectDir: string
+  readonly file: string
+  readonly signal?: AbortSignal | undefined
+}
+
+/** The uploaded URL, `no-project` when the project names no 剧变 project, or `refused` with the reason. */
+export type AssetSyncUploaded =
+  | { readonly state: 'uploaded'; readonly url: string }
+  | { readonly state: 'no-project' }
+  | { readonly state: 'refused'; readonly reason: string }
+
+/** One uploaded image to register as a character, scene or prop under a stable key. */
+export interface AssetSyncRegisterRequest {
+  readonly projectDir: string
+  readonly kind: 'character' | 'scene' | 'prop'
+  readonly name: string
+  readonly url: string
+  readonly key: string
+}
+
+/** The readback status, the project and the asset ID when one was found. */
+export interface AssetSyncRegistered {
+  readonly status: string
+  readonly scriptId: number
+  readonly assetId: string | null
+}
+
+/** One asset: what it is, the prompt it is made from and its versions. */
+export interface AssetItem {
+  readonly id: string
+  readonly category: AssetCategory
+  readonly name: string
+  readonly prompt: string
+  readonly ratio?: MuseGenerationRatio | undefined
+  /** Reference images, relative to the project. */
+  readonly files?: readonly string[] | undefined
+  /** The quote of one more version, in fen; null when the gateway gave none, absent before the first quote. */
+  readonly quote_fen?: number | null | undefined
+  /** The version in use. */
+  readonly picked?: number | undefined
+  readonly versions: readonly AssetVersion[]
+}
+
+/** The saved card of one project. */
+export interface AssetCard {
+  readonly version: 1
+  readonly title?: string | undefined
+  readonly items: readonly AssetItem[]
+}
+
+/** Where the card is in its life: what the card and the Bot see for each asset. */
+export type AssetState = 'not-made' | 'making' | 'done' | 'failed'
+
+/**
+ * The state an asset shows: making while any version is being made, done once any version is made, failed when the last try failed.
+ * @param item - The asset.
+ * @returns Its state.
+ */
+export function assetState(item: AssetItem): AssetState {
+  if (item.versions.some(version => version.state === 'making')) return 'making'
+  if (item.versions.some(version => version.state === 'done')) return 'done'
+  return item.versions.length === 0 ? 'not-made' : 'failed'
+}
+
+/** Timing of the background follow of submitted images, and where the card is shown on the web. */
+export interface AssetCardOptions {
+  /** Interval between job reads; card changes within one interval reach the web console as one post. */
+  readonly pollMs: number
+  /** Send the card's newest state to the web console; absent, the card stays on this computer. */
+  readonly publish?: ((card: Record<string, unknown>) => Promise<void>) | undefined
+  /** How long an image is followed after it was submitted before it is shown as not made. */
+  readonly followMs: number
+}
+
+const fail = (message: string): never => { throw new ToolArgsError([message]) }
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+const NO_STORE = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
+const json = (value: unknown, status = 200): Response => Response.json(value, { status, headers: NO_STORE })
+const refuse = (status: number, message: string): Response => json({ error: message }, status)
+
+/** Whether `path` is `folder` or below it. */
+function isInside(folder: string, path: string): boolean {
+  const inside = relative(folder, path)
+  return inside === '' || (inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside))
+}
+
+/**
+ * The project folder of a request: a folder inside the Session's workspace, the workspace itself when none is named.
+ * @param workspace - The Session's working folder.
+ * @param project - The folder named, relative to the workspace or absolute.
+ * @returns Its real path.
+ * @throws {ToolArgsError} When it is outside the workspace or not a folder.
+ */
+export async function assetProject(workspace: string, project: string | undefined): Promise<string> {
+  const root = await realpath(workspace)
+  const target = await realpath(resolve(workspace, project ?? '.')).catch(() => fail(`找不到项目文件夹 ${project ?? '.'}。`))
+  if (!isInside(root, target)) fail('项目文件夹必须在会话的工作区里。')
+  if (!(await stat(target)).isDirectory()) fail('项目路径不是文件夹。')
+  return target
+}
+
+/** The `assets` folder of a project, made when missing; a link that leads out of the project is refused. */
+async function assetFolder(project: string): Promise<string> {
+  const folder = join(project, ASSET_DIR)
+  await mkdir(folder).catch((error: unknown) => { if ((error as { code?: unknown }).code !== 'EEXIST') throw error })
+  const real = await realpath(folder)
+  if (!isInside(project, real) || !(await stat(real)).isDirectory()) fail('项目里的 assets 不是项目里的文件夹。')
+  return real
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+const optionalString = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined)
+const fen = (value: unknown): number | null | undefined => (value === null ? null : typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined)
+
+/**
+ * Read a saved card. The file lies in the workspace, where the Bot can change it, so each field is checked; a version or asset
+ * that cannot be read is an error naming it, never silently dropped.
+ * @param value - The parsed file.
+ * @returns The card.
+ * @throws {ToolArgsError} Naming the first field that cannot be read.
+ */
+export function assetCardFrom(value: unknown): AssetCard {
+  if (!isObject(value) || value['version'] !== 1 || !Array.isArray(value['items'])) fail(`${CARD_FILE} 不是资产卡文件（要有 version: 1 和 items）。`)
+  const card = value as Record<string, unknown>
+  const items = (card['items'] as unknown[]).map((raw, index): AssetItem => {
+    const at = `${CARD_FILE} 的第 ${index + 1} 个资产`
+    if (!isObject(raw)) return fail(`${at}不是对象。`)
+    const category = raw['category']
+    if (typeof raw['id'] !== 'string' || !ASSET_CATEGORIES.includes(category as AssetCategory) || typeof raw['name'] !== 'string'
+      || typeof raw['prompt'] !== 'string' || !Array.isArray(raw['versions'])) return fail(`${at}缺 id、category、name、prompt 或 versions。`)
+    const ratio = raw['ratio']
+    if (ratio !== undefined && !GENERATION_RATIOS.includes(ratio as MuseGenerationRatio)) fail(`${at}的 ratio 不对。`)
+    const files = raw['files']
+    if (files !== undefined && !(Array.isArray(files) && files.every(file => typeof file === 'string'))) fail(`${at}的 files 要是路径列表。`)
+    const versions = (raw['versions'] as unknown[]).map((version, place): AssetVersion => {
+      const where = `${at}的第 ${place + 1} 版`
+      if (!isObject(version) || typeof version['n'] !== 'number' || !['making', 'done', 'failed'].includes(version['state'] as string)
+        || typeof version['at'] !== 'string' || fen(version['quote_fen']) === undefined) return fail(`${where}缺 n、state、at 或 quote_fen。`)
+      const cost = version['cost_fen']
+      return { n: version['n'], state: version['state'] as AssetVersion['state'], at: version['at'], quote_fen: fen(version['quote_fen']) ?? null,
+        ...optional('request_id', optionalString(version['request_id'])), ...optional('job_id', optionalString(version['job_id'])),
+        ...(cost === undefined ? {} : { cost_fen: fen(cost) ?? null }), ...optional('file', optionalString(version['file'])),
+        ...optional('reason', optionalString(version['reason'])), ...optional('ref', optionalString(version['ref'])),
+        ...optional('jubian', jubianFrom(version['jubian'])) }
+    })
+    const picked = raw['picked']
+    return { id: raw['id'], category: category as AssetCategory, name: raw['name'], prompt: raw['prompt'],
+      ...(ratio === undefined ? {} : { ratio: ratio as MuseGenerationRatio }), ...(files === undefined ? {} : { files: files as string[] }),
+      ...(raw['quote_fen'] === undefined ? {} : { quote_fen: fen(raw['quote_fen']) ?? null }),
+      ...(typeof picked === 'number' ? { picked } : {}), versions }
+  })
+  return { version: 1, ...optional('title', optionalString(card['title'])), items }
+}
+
+const JUBIAN_STATES = ['syncing', 'done', 'failed', 'no-project'] as const
+
+/** A version's 剧变 record as the file holds it; one that cannot be read is left out, so the next pick registers again. */
+function jubianFrom(value: unknown): AssetJubian | undefined {
+  if (!isObject(value) || !JUBIAN_STATES.includes(value['state'] as AssetJubian['state'])) return undefined
+  const script = value['script_id'], asset = value['asset_id']
+  return { state: value['state'] as AssetJubian['state'], ...optional('url', optionalString(value['url'])),
+    ...optional('status', optionalString(value['status'])), ...(typeof script === 'number' ? { script_id: script } : {}),
+    ...(typeof asset === 'string' || asset === null ? { asset_id: asset } : {}), ...optional('reason', optionalString(value['reason'])) }
+}
+
+function optional<K extends string, V>(key: K, value: V | undefined): { [P in K]?: V } {
+  return (value === undefined ? {} : { [key]: value }) as { [P in K]?: V }
+}
+
+/**
+ * A file name stem for an asset name: path separators and characters Windows refuses become `_`.
+ * @param name - The asset's name.
+ * @returns At most 60 characters, never empty.
+ */
+export function assetStem(name: string): string {
+  const stem = Array.from(name.replace(/[\\/:*?"<>|\u0000-\u001f]/gu, '_').replace(/^\.+/u, '_').trim()).slice(0, 60).join('')
+  return stem === '' ? 'asset' : stem
+}
+
+/**
+ * The card as the web console keeps it: the drama title (the folder's name when the card has none), and for each asset its
+ * kind, name, aspect ratio, version in use and quote, and each version's state, cost, result reference, reason and 剧变 state. Prompts,
+ * file paths and job IDs stay on this computer.
+ * @param project - The project folder.
+ * @param card - The card.
+ * @returns The body of `POST /console/api/asset-cards`.
+ */
+export function webCardOf(project: string, card: AssetCard): Record<string, unknown> {
+  return { project: Array.from(card.title ?? basename(project)).slice(0, 100).join(''), items: card.items.map(item => ({ id: item.id, category: item.category,
+    name: Array.from(item.name).slice(0, 100).join(''), ...(item.picked === undefined ? {} : { picked: item.picked }), ...optional('ratio', item.ratio),
+    ...(item.quote_fen === undefined ? {} : { quote_fen: item.quote_fen }),
+    versions: item.versions.slice(-50).map(version => ({ n: version.n, state: version.state, at: version.at, quote_fen: version.quote_fen,
+      ...(version.cost_fen === undefined ? {} : { cost_fen: version.cost_fen }), ...optional('ref', version.ref),
+      ...(version.reason === undefined ? {} : { reason: Array.from(version.reason).slice(0, 300).join('') }),
+      ...(version.jubian === undefined ? {} : { jubian: { state: version.jubian.state,
+        ...(typeof version.jubian.asset_id === 'string' ? { asset_id: version.jubian.asset_id } : {}) } }) })) })) }
+}
+
+/** What the Bot reads back about the card: each asset's state, the image in use and what is left to make. */
+function summaryOf(project: string, card: AssetCard): object {
+  const items = card.items.map((item) => {
+    const picked = item.versions.find(version => version.n === item.picked && version.state === 'done')
+    return { id: item.id, category: item.category, name: item.name, state: assetState(item), versions: item.versions.filter(version => version.state === 'done').length,
+      ...(picked?.file === undefined ? {} : { image: picked.file }),
+      ...(typeof picked?.jubian?.asset_id === 'string' ? { jubian_asset_id: picked.jubian.asset_id } : {}),
+      ...(item.quote_fen === undefined ? {} : { quote_fen: item.quote_fen }) }
+  })
+  const open = card.items.filter(item => ['not-made', 'failed'].includes(assetState(item)))
+  const left = open.some(item => item.quote_fen == null) ? null : open.reduce((sum, item) => sum + (item.quote_fen ?? 0), 0)
+  const spent = card.items.flatMap(item => item.versions).reduce((sum, version) => sum + (version.state === 'done' ? version.cost_fen ?? version.quote_fen ?? 0 : 0), 0)
+  return { project, card_file: join(ASSET_DIR, CARD_FILE), ...optional('title', card.title), items, left_to_make: open.length,
+    left_quote_fen: left, spent_fen: spent }
+}
+
+/**
+ * Register the asset card's tools, routes and background follow.
+ * @param ctx - Scope with the tool registry, the connection and the stored Sessions.
+ * @param images - Image quoting, submission, job reads and saving, as `image_generate` does them.
+ * @param options - Timing of the background follow.
+ */
+export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, options: AssetCardOptions): void {
+  const stop = new AbortController()
+  const following = new Map<string, Promise<void>>()
+  ctx.effect(() => async () => { stop.abort(); await Promise.allSettled([...following.values()]) }, 'muse-account: stop following asset images')
+
+  /** Read live: the follow can be stopped during any await. */
+  const stopped = (): boolean => stop.signal.aborted
+  /** Work this scope waits for when it goes away: follows and 剧变 syncs. */
+  const own = (key: string, work: () => Promise<void>): void => {
+    if (following.has(key) || stopped()) return
+    const running = work().catch((error: unknown) => { ctx.logger.warn('muse-account: asset card background work failed', error) })
+      .finally(() => { following.delete(key) })
+    following.set(key, running)
+  }
+
+  const turns = new Map<string, Promise<unknown>>()
+  /** Work on one card file runs one piece after another: each reads the file, changes it and writes it. */
+  const inTurn = async <T>(project: string, work: () => Promise<T>): Promise<T> => {
+    const run = (turns.get(project) ?? Promise.resolve()).catch(() => undefined).then(work)
+    turns.set(project, run)
+    try { return await run } finally { if (turns.get(project) === run) turns.delete(project) }
+  }
+  const load = async (project: string): Promise<AssetCard | undefined> => {
+    const path = join(project, ASSET_DIR, CARD_FILE)
+    const text = await readFile(path, 'utf8').catch((error: unknown) => {
+      if ((error as { code?: unknown }).code === 'ENOENT') return undefined
+      throw error
+    })
+    if (text === undefined) return undefined
+    let parsed: unknown
+    try { parsed = JSON.parse(text) } catch (error) { return fail(`${CARD_FILE} 不是 JSON：${messageOf(error)}`) }
+    return assetCardFrom(parsed)
+  }
+  /** Change the card of a project in its turn; `change` gets the saved card (an empty one when there is none). */
+  type Changed<T> = { card: AssetCard; value: T }
+  const update = async <T>(project: string, change: (card: AssetCard) => Changed<T> | Promise<Changed<T>>): Promise<Changed<T>> => {
+    const changed = await inTurn(project, async () => {
+      const done = await change(await load(project) ?? { version: 1, items: [] })
+      await writeFileAtomic(join(await assetFolder(project), CARD_FILE), `${JSON.stringify(done.card, null, 2)}\n`, { mode: 0o644 })
+      return done
+    })
+    publishLater(project)
+    return changed
+  }
+  // Card changes reach the web console once per poll interval, the newest state each time; one post at a time per project.
+  const waiting = new Map<string, ReturnType<typeof setTimeout>>()
+  const dirty = new Set<string>()
+  ctx.effect(() => () => { for (const timer of waiting.values()) clearTimeout(timer) }, 'muse-account: stop posting asset cards')
+  const publishLater = (project: string): void => {
+    const publish = options.publish
+    if (publish === undefined || stopped() || waiting.has(project)) return
+    waiting.set(project, setTimeout(() => {
+      waiting.delete(project)
+      dirty.add(project)
+      own(`publish\0${project}`, async () => {
+        while (dirty.delete(project) && !stopped()) {
+          const card = await inTurn(project, async () => await load(project))
+          if (card === undefined) return
+          try { await publish(webCardOf(project, card)) } catch (error) {
+            ctx.logger.warn('muse-account: the asset card could not reach the web console', error)
+          }
+        }
+      })
+    }, options.pollMs))
+  }
+  type VersionPatch = (version: AssetVersion, item: AssetItem) => Partial<AssetVersion> & { picked?: number }
+  const changeVersion = async (project: string, id: string, n: number, patch: VersionPatch) => {
+    await update(project, card => ({ value: undefined, card: { ...card, items: card.items.map((item) => {
+      if (item.id !== id) return item
+      const version = item.versions.find(each => each.n === n)
+      if (version === undefined) return item
+      const { picked, ...rest } = patch(version, item)
+      return { ...item, ...(picked === undefined ? {} : { picked }),
+        versions: item.versions.map(each => (each.n === n ? { ...each, ...rest } : each)) }
+    }) } }))
+  }
+
+
+  /**
+   * Put the version in use of one asset into the drama's 剧变 asset library, when `tool-jubian` provides `jubianAssetSync` and the
+   * asset is a character, scene or prop. Upload and registration are free. The uploaded URL is kept on the version first, so a retry
+   * registers the same image under the same key. When the person picks another version meanwhile, that one follows.
+   * @param project - The project folder.
+   * @param id - The asset.
+   * @param again - Whether a version whose last try failed, or whose project named no 剧变 project, is tried again.
+   */
+  const syncPicked = (project: string, id: string, again: boolean): void => {
+    const sync = ctx.get('jubianAssetSync') as AssetSyncService | undefined
+    if (sync === undefined) return
+    own(`sync\0${project}\0${id}`, async () => {
+      let retry = again
+      for (;;) {
+        const card = await inTurn(project, async () => await load(project))
+        const item = card?.items.find(each => each.id === id)
+        const version = item?.versions.find(each => each.n === item.picked && each.state === 'done')
+        if (item === undefined || version?.file === undefined || item.category === 'poster' || stopped()) return
+        const was = version.jubian?.state
+        if (was === 'done' || was === 'syncing' || (!retry && (was === 'failed' || was === 'no-project'))) return
+        retry = false
+        await syncVersion(sync, project, item, version, version.file)
+        const after = (await inTurn(project, async () => await load(project)))?.items.find(each => each.id === id)
+        if (after?.picked === version.n) return
+      }
+    })
+  }
+  const syncVersion = async (sync: AssetSyncService, project: string, item: AssetItem, version: AssetVersion,
+    file: string): Promise<void> => {
+    const set = async (jubian: AssetJubian): Promise<void> => { await changeVersion(project, item.id, version.n, () => ({ jubian })) }
+    let url = version.jubian?.url
+    try {
+      await set({ state: 'syncing', ...optional('url', url) })
+      if (url === undefined) {
+        const uploaded = await sync.upload({ projectDir: project, file, signal: stop.signal })
+        if (uploaded.state === 'no-project') { await set({ state: 'no-project' }); return }
+        if (uploaded.state === 'refused') { await set({ state: 'failed', reason: uploaded.reason }); return }
+        url = uploaded.url
+        await set({ state: 'syncing', url })
+      }
+      const key = `muse-asset-${createHash('sha256').update(`${project}\0${item.id}\0${String(version.n)}\0${url}`).digest('hex').slice(0, 32)}`
+      const done = await sync.register({ projectDir: project, kind: item.category as 'character' | 'scene' | 'prop',
+        name: `${item.name}-v${String(version.n)}`, url, key })
+      await set({ state: 'done', url, status: done.status, script_id: done.scriptId, asset_id: done.assetId })
+    } catch (error) {
+      if (stopped()) return
+      await set({ state: 'failed', ...optional('url', url), reason: messageOf(error) })
+    }
+  }
+
+  /** Read a done image's job until it is done, then save it; a failure or a follow that runs out marks the version failed. */
+  const followOne = async (project: string, item: AssetItem, version: AssetVersion): Promise<void> => {
+    const since = Date.parse(version.at)
+    const jobId = brandString<MuseGenerationJobId>(version.job_id ?? '')
+    for (;;) {
+      if (stopped()) return
+      if (Date.now() - since > options.followMs) {
+        await changeVersion(project, item.id, version.n, () => ({ state: 'failed', reason: `过了 ${Math.round(options.followMs / 60_000)} 分钟还没出完；可以用 generation_job get 查任务 ${version.job_id ?? ''}` }))
+        return
+      }
+      let job
+      try { job = await images.job(jobId, stop.signal) } catch (_error) {
+        // A read that fails is tried again at the next interval; the gateway may be busy for a moment.
+        if (stopped()) return
+        await sleep(options.pollMs, undefined, { signal: stop.signal }).catch(() => undefined)
+        continue
+      }
+      if (job.state === 'queued' || job.state === 'running') {
+        await sleep(options.pollMs, undefined, { signal: stop.signal }).catch(() => undefined)
+        continue
+      }
+      if (job.state !== 'done') {
+        await changeVersion(project, item.id, version.n, () => ({ state: 'failed', reason: job.error?.text ?? (job.state === 'canceled' ? '任务被取消了' : '网关不确定这张图出没出') }))
+        return
+      }
+      const cost = job.cost?.fen ?? null
+      let saved: string | undefined, ref: string | undefined, code: string | undefined
+      try {
+        const files = await images.saveInto(project, [ASSET_DIR, FOLDERS[item.category]], job, `${assetStem(item.name)}-v${version.n}`, stop.signal)
+        for (const file of files) {
+          if ('path' in file) { saved ??= file.path; ref ??= file.ref } else code ??= file.code
+        }
+      } catch (error) {
+        if (stopped()) return
+        code = generationFailure(error).code
+      }
+      const outcome = { first: false }
+      await changeVersion(project, item.id, version.n, (_version, current) => {
+        if (saved === undefined) return { state: 'failed', cost_fen: cost, reason: `出好了但没存下来（${code ?? 'unavailable'}）` }
+        outcome.first = current.picked === undefined
+        return { state: 'done', cost_fen: cost, file: saved.split(sep).join('/'), ...optional('ref', ref), ...(outcome.first ? { picked: version.n } : {}) }
+      })
+      if (outcome.first) syncPicked(project, item.id, false)
+      return
+    }
+  }
+  /** Follow every version still being made that nobody follows yet, as after a restart of the Host. */
+  const followAll = (project: string, card: AssetCard): void => {
+    for (const item of card.items) {
+      for (const version of item.versions) {
+        if (version.state !== 'making' || version.job_id === undefined) continue
+        own(`${project}\0${item.id}\0${String(version.n)}`, async () => { await followOne(project, item, version) })
+      }
+      // A version in use that was never put into 剧变, as one picked before this Host could, goes now.
+      const picked = item.versions.find(version => version.n === item.picked && version.state === 'done')
+      if (picked !== undefined && picked.jubian === undefined && item.category !== 'poster') syncPicked(project, item.id, false)
+    }
+  }
+
+  const toolProject = async (exec: ToolRunContext, project: string | undefined): Promise<string> => {
+    const cwd = exec.agent?.session.header.cwd
+    if (cwd === undefined || cwd === '') fail('需要在一个有工作目录的对话里用资产卡。')
+    return await assetProject(cwd as string, project)
+  }
+  /** A reference image named by the Bot, as the card keeps it: relative to the project, inside it, an image file. */
+  const referenceOf = async (project: string, file: string): Promise<string> => {
+    const full = await realpath(resolve(project, file)).catch(() => fail(`找不到参考图 ${file}。`))
+    if (!isInside(project, full) || IMAGE_TYPES[extname(full).toLowerCase()] === undefined) fail(`参考图 ${file} 要是项目里的 png、jpg 或 webp。`)
+    return relative(project, full).split(sep).join('/')
+  }
+  const imageItem = (project: string, item: AssetItem): MuseImageItem => ({ prompt: item.prompt,
+    ...(item.ratio === undefined ? {} : { ratio: item.ratio }),
+    ...(item.files === undefined || item.files.length === 0 ? {} : { files: item.files.map(file => join(project, file)) }),
+    purpose: item.category === 'poster' ? 'poster' : 'asset' })
+  const output = {
+    schema: { type: 'object', additionalProperties: true },
+    render: (_args: unknown, result: Record<string, unknown>) => [{ type: 'text' as const, text: JSON.stringify(result) }],
+  } as const
+
+  ctx.effect(() => ctx.tools.register(defineTool({
+    name: ASSET_CARD_TOOL, deferLoading: true,
+    description: 'Show the asset card in the chat: every image asset of a drama (characters, scenes, props, posters) grouped by kind, with each asset\'s versions, the version in use, what each cost and a quote for the ones not made. The person can generate all, make another version of one, choose the version in use and quote an asset into the chat from the card. '
+      + 'Call it with the assets taken from the script; each item needs a category, a name and the prompt the image is made from. Calling again with the same name and category (or id) changes that asset and keeps its versions; new names are added; remove takes ids away. '
+      + 'The card is kept in assets/asset-card.json of the project; images are saved as assets/<kind>/<name>-v<n>.<ext>, and image in the result is the file of the version in use, to use as the reference for later shots. '
+      + 'When the project\'s project_config.json names a 剧变 project, the version in use of each character, scene and prop is also put into that project\'s 剧变 asset library (free), and jubian_asset_id in the result is its asset ID there. '
+      + 'The title also names the card in the web console, where the team sees it. Calling it changes nothing that costs money; muse_asset_generate makes the images.',
+    parameters: {
+      project: { type: 'string', description: 'Drama project folder in the workspace; the workspace when omitted.' },
+      title: { type: 'string', description: 'Drama title, written the same way every time; recorded with the images and naming the card in the web console.' },
+      items: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
+        id: { type: 'string', description: 'An id from an earlier result, to change that asset.' },
+        category: { type: 'string', required: true, enum: [...ASSET_CATEGORIES] },
+        name: { type: 'string', required: true, description: 'Short name, as the script names it.' },
+        prompt: { type: 'string', required: true, description: 'Full image prompt.' },
+        ratio: { type: 'string', enum: [...GENERATION_RATIOS], description: 'Aspect ratio; the model default when omitted.' },
+        files: { type: 'array', items: { type: 'string' }, description: 'Reference images in the project, such as a character\'s image for a poster.' },
+      } } },
+      remove: { type: 'array', items: { type: 'string' }, description: 'Ids of assets to take off the card; their saved images stay.' },
+    },
+    output: { ...output, presentationMeta: (_args, result) => ({ kind: ASSET_CARD_TOOL, project: result['project'] ?? null }) },
+    async execute(args, exec) {
+      const project = await toolProject(exec, args.project)
+      const notes: string[] = []
+      const { card } = await update(project, async (saved) => {
+        const removed = new Set(args.remove ?? [])
+        let items = saved.items.filter(item => !removed.has(item.id))
+        let next = items.reduce((most, item) => Math.max(most, Number(/^a(\d+)$/u.exec(item.id)?.[1] ?? 0)), 0)
+        const toQuote = new Set<string>()
+        for (const given of args.items ?? []) {
+          if (given.name.trim() === '' || given.prompt.trim() === '') fail('每个资产都要有名字和提示词。')
+          const files = given.files === undefined ? undefined
+            : await Promise.all(given.files.map(async file => await referenceOf(project, file)))
+          const known = given.id === undefined
+            ? items.find(item => item.category === given.category && item.name === given.name.trim())
+            : items.find(item => item.id === given.id) ?? fail(`资产卡里没有 ${given.id}。`)
+          const fields = { category: given.category, name: given.name.trim(), prompt: given.prompt,
+            ...(given.ratio === undefined ? {} : { ratio: given.ratio }), ...(files === undefined ? {} : { files }) }
+          if (known === undefined) {
+            next += 1
+            const item: AssetItem = { id: `a${next}`, ...fields, versions: [] }
+            items = [...items, item]
+            toQuote.add(item.id)
+          } else {
+            const changed = known.prompt !== fields.prompt || known.ratio !== (fields.ratio ?? known.ratio) || files !== undefined
+            items = items.map(item => (item.id === known.id ? { ...item, ...fields } : item))
+            if (changed || known.quote_fen === undefined) toQuote.add(known.id)
+          }
+        }
+        if (items.length > MAX_ITEMS) fail(`一张资产卡最多 ${MAX_ITEMS} 个资产。`)
+        const quoting = items.filter(item => toQuote.has(item.id))
+        for (let start = 0; start < quoting.length; start += images.maxItems) {
+          const part = quoting.slice(start, start + images.maxItems)
+          try {
+            const prices = await images.quote(exec, { ...optional('project', args.title ?? saved.title), items: part.map(item => imageItem(project, item)) })
+            const of = new Map(part.map((item, index) => [item.id, prices[index] ?? null]))
+            items = items.map(item => (of.has(item.id) ? { ...item, quote_fen: of.get(item.id) ?? null } : item))
+          } catch (error) {
+            exec.signal.throwIfAborted()
+            const failure = generationFailure(error)
+            notes.push(`有 ${part.length} 个资产暂时报不出价（${failure.code}${failure.reason === undefined ? '' : `：${failure.reason}`}），卡上先不显示价钱`)
+          }
+        }
+        return { value: undefined, card: { version: 1, ...optional('title', args.title ?? saved.title), items } }
+      })
+      followAll(project, card)
+      return { ...summaryOf(project, card), ...(notes.length === 0 ? {} : { notes }) }
+    },
+  })), `muse-account: ${ASSET_CARD_TOOL}`)
+
+  ctx.effect(() => ctx.tools.register(defineTool({
+    name: ASSET_GENERATE_TOOL, deferLoading: true,
+    description: 'Make images for the asset card through the company gateway, charged to the signed-in person: one new version of each asset named, or of every asset not made yet (and every one whose last try failed) when ids is omitted. '
+      + 'It quotes, asks the owner\'s spending rule once for the whole call (the money card appears only from the owner\'s limit up) and returns once the images are submitted; the card shows each image as it is done and saves it into the project, so nothing more needs calling. '
+      + 'An asset already being made is skipped. After an uncertain result, call again with the same request_id and ids to read the original receipts; never use a new request_id for the same images.',
+    parameters: {
+      project: { type: 'string', description: 'Drama project folder in the workspace; the workspace when omitted.' },
+      ids: { type: 'array', items: { type: 'string' }, description: 'Asset ids to make one more version of.' },
+      request_id: { type: 'string', required: true, description: 'Stable submission key of 1–50 letters, digits, - or _.' },
+    },
+    output,
+    async execute(args, exec) {
+      const project = await toolProject(exec, args.project)
+      if (!/^[A-Za-z0-9_-]{1,50}$/u.test(args.request_id)) fail('request_id 必须是 1–50 个字母、数字、- 或 _。')
+      const card = await load(project) ?? fail('这个项目还没有资产卡；先用 muse_asset_card 列出资产。')
+      const wanted = args.ids === undefined
+        ? card.items.filter(item => ['not-made', 'failed'].includes(assetState(item)))
+        : args.ids.map(id => card.items.find(item => item.id === id) ?? fail(`资产卡里没有 ${id}。`))
+      const making = wanted.filter(item => assetState(item) === 'making' && !item.versions.some(version => version.request_id === args.request_id || version.request_id?.startsWith(`${args.request_id}-`) === true))
+      const chosen = wanted.filter(item => !making.includes(item))
+      if (chosen.length === 0) return { state: 'nothing', ...(making.length === 0 ? {} : { skipped_making: making.map(item => item.id) }), summary: '没有要出的图。' }
+      const results: JsonValue[] = []
+      let submitted = 0, refused: string | undefined
+      for (let start = 0, part = 1; start < chosen.length; start += images.maxItems, part += 1) {
+        const chunk = chosen.slice(start, start + images.maxItems)
+        const key = chosen.length <= images.maxItems ? args.request_id : `${args.request_id}-p${part}`
+        const answer = await images.submit(exec, { label: `资产卡生图${card.title === undefined ? '' : `「${card.title}」`}`, request_id: key,
+          ...optional('project', card.title), items: chunk.map(item => imageItem(project, item)) })
+        if (answer.state === 'not-confirmed') { refused = answer.reason; break }
+        results.push(answer.result)
+        const at = new Date().toISOString()
+        const { card: written } = await update(project, saved => ({ value: undefined, card: { ...saved,
+          items: saved.items.map((item) => {
+            const place = chunk.findIndex(each => each.id === item.id)
+            const outcome = answer.items[place]
+            if (place < 0 || outcome === undefined) return item
+            // A repeat of the same request reads the original receipt: the version it made stays the one version.
+            const again = item.versions.find(version => version.request_id === outcome.request_id)
+            const n = again?.n ?? item.versions.reduce((most, version) => Math.max(most, version.n), 0) + 1
+            const version: AssetVersion = outcome.job_id === undefined
+              ? { n, state: 'failed', at, request_id: outcome.request_id, quote_fen: outcome.fen, reason: outcome.reason ?? outcome.code ?? 'unavailable' }
+              : { n, state: again?.state === 'done' ? 'done' : 'making', at: again?.at ?? at, request_id: outcome.request_id, job_id: outcome.job_id, quote_fen: outcome.fen,
+                ...(again?.state === 'done' ? { file: again.file, cost_fen: again.cost_fen } : {}) }
+            if (outcome.job_id !== undefined) submitted += 1
+            return { ...item,
+              versions: again === undefined ? [...item.versions, version] : item.versions.map(each => (each.n === n ? version : each)) }
+          }) } }))
+        followAll(project, written)
+      }
+      return { state: refused === undefined ? 'submitted' : submitted === 0 ? 'not-confirmed' : 'partial', submitted, of: chosen.length,
+        ...(refused === undefined ? {} : { reason: refused }),
+        ...(making.length === 0 ? {} : { skipped_making: making.map(item => item.id) }),
+        results, guidance: 'The card shows each image when it is done and saves it into the project; muse_asset_card reads the files back.' }
+    },
+  })), `muse-account: ${ASSET_GENERATE_TOOL}`)
+
+  // This tool spends money, so its spending is asked under every permission mode, as image_generate's is.
+  ctx.inject(['approval'], (scope) => {
+    const approval = scope.get('approval')
+    if (approval !== undefined) scope.effect(() => approval.allowMoneyAsks(ASSET_GENERATE_TOOL), `muse-account: ${ASSET_GENERATE_TOOL} asks spending under every policy`)
+  })
+
+  const requestProject = async (sessionId: unknown, project: unknown, signal: AbortSignal): Promise<string | Response> => {
+    if (typeof sessionId !== 'string' || sessionId === '' || sessionId.length > 256) return refuse(400, 'sessionId required')
+    const workspace = (await ctx.sessionPersistence.stat(SessionId(sessionId), { signal }))?.header.cwd
+    if (workspace === undefined || workspace === '') return refuse(404, 'session not found')
+    try { return await assetProject(workspace, typeof project === 'string' && project !== '' ? project : undefined) } catch (error) { return refuse(403, messageOf(error)) }
+  }
+  const route = (path: string, methods: Array<'GET' | 'POST'>, handle: (request: Request) => Promise<Response>): void => {
+    ctx.effect(() => ctx.connection.fetch.register({ path, methods, requestBody: 'buffered', fetch: async (request) => {
+      try { return await handle(request) } catch (error) { return refuse(error instanceof ToolArgsError ? 400 : 500, messageOf(error)) }
+    } }), `muse-account: ${path}`)
+  }
+
+  route('/api/muse-asset/card', ['GET'], async (request) => {
+    const url = new URL(request.url)
+    const project = await requestProject(url.searchParams.get('sessionId'), url.searchParams.get('project'), request.signal)
+    if (project instanceof Response) return project
+    const card = await inTurn(project, async () => await load(project))
+    if (card !== undefined) followAll(project, card)
+    return json({ project, card: card ?? { version: 1, items: [] } })
+  })
+
+  route('/api/muse-asset/image', ['GET'], async (request) => {
+    const url = new URL(request.url)
+    const project = await requestProject(url.searchParams.get('sessionId'), url.searchParams.get('project'), request.signal)
+    if (project instanceof Response) return project
+    const path = url.searchParams.get('path') ?? ''
+    if (path === '' || path.includes('\0')) return refuse(400, 'path required')
+    const file = await realpath(resolve(project, path)).catch(() => undefined)
+    const type = file === undefined ? undefined : IMAGE_TYPES[extname(file).toLowerCase()]
+    if (file === undefined || type === undefined) return refuse(404, 'not found')
+    const assets = await realpath(join(project, ASSET_DIR)).catch(() => undefined)
+    if (assets === undefined || !isInside(project, assets) || !isInside(assets, file)) return refuse(403, 'the image is outside the assets folder')
+    if (!(await lstat(file)).isFile()) return refuse(404, 'not found')
+    return new Response(await readFile(file), { headers: { 'content-type': type, 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff' } })
+  })
+
+  route('/api/muse-asset/pick', ['POST'], async (request) => {
+    const body: unknown = await request.json().catch(() => undefined)
+    if (!isObject(body) || typeof body['id'] !== 'string' || typeof body['n'] !== 'number') return refuse(400, 'id and n required')
+    const project = await requestProject(body['sessionId'], body['project'], request.signal)
+    if (project instanceof Response) return project
+    const id = body['id'], n = body['n']
+    const { card } = await update(project, (saved) => {
+      const item = saved.items.find(each => each.id === id) ?? fail(`资产卡里没有 ${id}。`)
+      if (!item.versions.some(version => version.n === n && version.state === 'done')) fail(`${CATEGORY_WORDS[item.category]}「${item.name}」没有做好的第 ${n} 版。`)
+      return { value: undefined, card: { ...saved, items: saved.items.map(each => (each.id === id ? { ...each, picked: n } : each)) } }
+    })
+    syncPicked(project, id, true)
+    return json({ project, card })
+  })
+}

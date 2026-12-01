@@ -1,0 +1,8 @@
+{
+  "name": "openchatcut-card",
+  "private": true,
+  "version": "0.2.8-muse.1",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "description": "The parts of OpenChatCut 0.2.8 that the Muse edit card uses (AGPL-3.0-or-later). Not a pnpm workspace member."
+}

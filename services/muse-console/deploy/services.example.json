@@ -1,0 +1,9 @@
+[
+  {"id": "gateway", "name": "账号网关", "unit": "muse-minimal-accounts.service"},
+  {"id": "data-station", "name": "数据站", "unit": "muse-data-web.service"},
+  {"id": "cloud-muse", "name": "云端 Muse", "unit": "muse-cloud.service"},
+  {"id": "transcription", "name": "转写台", "unit": "muse-transcription-desk.service"},
+  {"id": "market", "name": "技能市场", "unit": "muse-market.service"},
+  {"id": "console", "name": "管理台", "unit": "muse-console.service"},
+  {"id": "patrol", "name": "巡查窗", "unit": "muse-cloud-patrol-door.service"}
+]

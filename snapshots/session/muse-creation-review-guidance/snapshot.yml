@@ -1,0 +1,14 @@
+version: 1
+# Load current delivery review guidance alongside the recorded writing guides.
+scenario: muse-creation-review-guidance
+profile: headless
+composition: muse-creation-review-guidance
+recording: authored
+writerOutput: true
+replay:
+  override: true
+header:
+  class: muse-creation-review-guidance
+  pin: true
+workspace:
+  setup: muse-current-delivery-review

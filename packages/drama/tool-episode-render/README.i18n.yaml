@@ -1,0 +1,97 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/drama/tool-episode-render/README.md
+/:
+  en: 950ff72d7054a56b
+  zh: 6400cf4694743ed4
+/deepseek-ai-dsh-tool-episode-render:
+  en: 0a63906ce4d8bb83
+  zh: 86ede8a130dc7609
+/deepseek-ai-dsh-tool-episode-render/summary:
+  en: 80a3961d31f68168
+  zh: 80a533cd70e72da6
+/deepseek-ai-dsh-tool-episode-render/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: f0f7f88fe2f53b05
+/deepseek-ai-dsh-tool-episode-render/use-this-package:
+  en: 074ad1f94b4148e4
+  zh: 5eead256ce9e77d8
+/deepseek-ai-dsh-tool-episode-render/use-this-package/reversible-video-bans:
+  en: bb04e98a08b2006c
+  zh: 6aa143d0ccea86f8
+/deepseek-ai-dsh-tool-episode-render/use-this-package/render-and-audio-audition-methods:
+  en: 5d7a60af26ba6fb2
+  zh: 5530901497d38040
+/deepseek-ai-dsh-tool-episode-render/use-this-package/explicit-audio-profiles-and-auditions:
+  en: 9584affabc6a3bed
+  zh: 6ec78d65ba98582a
+/deepseek-ai-dsh-tool-episode-render/use-this-package/medium-and-delivery-snapshot:
+  en: f77eb898123acc96
+  zh: 80d36e9af8f910c1
+/deepseek-ai-dsh-tool-episode-render/use-this-package/project-subtitle-and-audio-settings:
+  en: f51ff7726cac7231
+  zh: e9dd5cfac73fbd19
+/deepseek-ai-dsh-tool-episode-render/use-this-package/project-draft-style:
+  en: 1c17cb84e89a453c
+  zh: ecf2cb19cc584032
+/deepseek-ai-dsh-tool-episode-render/use-this-package/shared-subtitle-visual-intent-and-real-width-previews:
+  en: 5515e20f37f12bb1
+  zh: d456a5646b0b354d
+/deepseek-ai-dsh-tool-episode-render/use-this-package/actual-words-and-final-subtitle-coverage:
+  en: 1205adea0d3628c7
+  zh: 47ef759c2a10c3e8
+/deepseek-ai-dsh-tool-episode-render/use-this-package/marked-delivery-prerequisites-the-two-ending-files:
+  en: de33577677b9ac8c
+  zh: c1b85a1a119dced6
+/deepseek-ai-dsh-tool-episode-render/use-this-package/what-subtitles-does:
+  en: d9a3d8b8bb444963
+  zh: 1cdf902c748cb17b
+/deepseek-ai-dsh-tool-episode-render/use-this-package/what-prepare-writes:
+  en: 9cb5055314921d07
+  zh: eccf676f534283ff
+/deepseek-ai-dsh-tool-episode-render/use-this-package/existing-picture-text-and-overlay-exports:
+  en: 50a74987c0d07432
+  zh: 5e088c53096fb11a
+/deepseek-ai-dsh-tool-episode-render/use-this-package/delivery-style:
+  en: fff8e8184aa8b884
+  zh: aa8efa5ea5ae812d
+/deepseek-ai-dsh-tool-episode-render/use-this-package/the-three-known-traps:
+  en: cb5bd0864c5cf480
+  zh: f694ec085f9e3faa
+/deepseek-ai-dsh-tool-episode-render/use-this-package/check-codes:
+  en: 38d40078de4aa9cb
+  zh: a718392fb107837e
+/deepseek-ai-dsh-tool-episode-render/understand-the-implementation:
+  en: d035a09534004c59
+  zh: 3a43afce99eaa2b9
+/deepseek-ai-dsh-tool-episode-render/understand-the-implementation/design-philosophy:
+  en: eba56c4904730ee1
+  zh: 644340f08ae55cda
+/deepseek-ai-dsh-tool-episode-render/understand-the-implementation/source-map:
+  en: 97fd5551ad2d0049
+  zh: 9e0c7a5ac06fc322
+/deepseek-ai-dsh-tool-episode-render/further-exploration:
+  en: 2647dcc45b64eb22
+  zh: c9b42a2dba999a25
+/deepseek-ai-dsh-tool-episode-render/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-tool-episode-render/model-experience/the-render-and-video-decision-tool-schemas:
+  en: 0e808f0da04b8954
+  zh: d107db675d1f8465
+/deepseek-ai-dsh-tool-episode-render/model-experience/the-render-and-video-decision-tool-schemas/what-the-model-sees:
+  en: 4b61240f29425c68
+  zh: 2d447e4597bd92cd
+/deepseek-ai-dsh-tool-episode-render/model-experience/the-render-and-video-decision-tool-schemas/token-effect:
+  en: e6cf32965bf98aa1
+  zh: 1a90c0af37217ba1
+/deepseek-ai-dsh-tool-episode-render/model-experience/the-render-and-video-decision-tool-schemas/kv-cache-effect:
+  en: 064f99a9c816466f
+  zh: 656fd64286b15620
+/deepseek-ai-dsh-tool-episode-render/known-limitations-and-deferred-work:
+  en: 96d771590c76fb9e
+  zh: 4345ec09587b2840
+/deepseek-ai-dsh-tool-episode-render/known-limitations-and-deferred-work/dev-note:
+  en: 7592720dbb825107
+  zh: b45c7ac69e2f8d1a

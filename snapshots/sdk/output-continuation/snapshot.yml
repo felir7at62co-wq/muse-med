@@ -1,0 +1,11 @@
+version: 1
+writerOutput: true
+scenario: output-continuation
+profile: sdk
+composition: sdk-output-continuation
+recording: authored
+header:
+  class: sdk-output-continuation
+  pin: true
+  systemPromptSource: text-turn
+  toolSchemasSource: session/text-turn

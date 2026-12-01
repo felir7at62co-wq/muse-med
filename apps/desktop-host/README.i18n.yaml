@@ -1,0 +1,49 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write apps/desktop-host/README.md
+/:
+  en: 4432549966fadce9
+  zh: 36f16eee1317c778
+/muse-desktop-host:
+  en: 8e0edce5605fe276
+  zh: 5305ac6e62960cd9
+/muse-desktop-host/ordinary-sessions-and-retained-data:
+  en: a29a9ca8b0a363bf
+  zh: 8a29bb1d9701c28d
+/muse-desktop-host/returned-manuscript-comparisons:
+  en: 2acb2a546f11462c
+  zh: ddae0d8a4d906f73
+/muse-desktop-host/user-skill-directories:
+  en: 04b276ac6f3e80a2
+  zh: 4593124d58cad3e0
+/muse-desktop-host/bundled-bridge-selection:
+  en: 883f4e03d14aa2eb
+  zh: e0f7c2a6380ce2c1
+/muse-desktop-host/session-tool-discovery:
+  en: e84946e29a1ea8f6
+  zh: b4518cd96790c923
+/muse-desktop-host/short-drama-identity:
+  en: 5647b15b2e1b7cdf
+  zh: c55ce807be1a8545
+/muse-desktop-host/unified-creative-agent:
+  en: dd9aa193e967128c
+  zh: ed9a29e178e33de7
+/muse-desktop-host/creation-mode:
+  en: 2ae327fce63d10f9
+  zh: ab714e3241f37bef
+/muse-desktop-host/compaction-defaults:
+  en: 90f1fbd492594ad3
+  zh: dfdb463cc4e49618
+/muse-desktop-host/video-screenplay-delivery:
+  en: 37773ca478ec8fd2
+  zh: c3b39bf903ac3984
+/muse-desktop-host/edit-card:
+  en: 8c7c8368ec5cd926
+  zh: 01731943014780aa
+/muse-desktop-host/episode-execution-supervision:
+  en: f856ff9a89946754
+  zh: 18520c84ef325607
+/muse-desktop-host/desktop-computer-use:
+  en: be1326a9b0877afd
+  zh: ce838cab8da03c3a

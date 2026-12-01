@@ -1,0 +1,10 @@
+version: 1
+scenario: both-mode-turn
+profile: headless
+composition: ptc-shell
+recording: live
+writerOutput: true
+header:
+  class: ptc-shell
+  pin: true
+  toolSchemasSource: ptc-turn

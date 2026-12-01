@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/drama/skills/README.md
+/:
+  en: c4c011c2c3fbdf0d
+  zh: 606fb528674300ca
+/deepseek-ai-dsh-drama-skills:
+  en: 0e4caa91b3af18f1
+  zh: 936eb905d0dc2e6e
+/deepseek-ai-dsh-drama-skills/summary:
+  en: 2a7b77264a93e9ec
+  zh: 513750618529de7b
+/deepseek-ai-dsh-drama-skills/table-of-contents:
+  en: 76368b6b1da79c80
+  zh: 8c793959d1d9dd33
+/deepseek-ai-dsh-drama-skills/use-this-package:
+  en: 9397e5ade31c484d
+  zh: 7a8fa6fd3be1e4a0
+/deepseek-ai-dsh-drama-skills/understand-the-implementation:
+  en: 7f25cf9e60bf0cfc
+  zh: 82bb800e3ec0f574
+/deepseek-ai-dsh-drama-skills/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-drama-skills/model-experience/loaded-skill-instructions:
+  en: e15795c06c868344
+  zh: b077b70fbb3e2ad5
+/deepseek-ai-dsh-drama-skills/model-experience/loaded-skill-instructions/what-the-model-sees:
+  en: 89faed0a11001572
+  zh: de8b9680c341ca87
+/deepseek-ai-dsh-drama-skills/model-experience/loaded-skill-instructions/token-effect:
+  en: 2e6b6684fbe3ffca
+  zh: 230f194513dca9dc
+/deepseek-ai-dsh-drama-skills/model-experience/loaded-skill-instructions/kv-cache-effect:
+  en: 38eb5d92227e8ee2
+  zh: 74d332bd4a7742be
+/deepseek-ai-dsh-drama-skills/known-limitations-and-deferred-work:
+  en: 328955a2ee211b5a
+  zh: feeb03b9a2d4cea3
+/deepseek-ai-dsh-drama-skills/known-limitations-and-deferred-work/dev-note:
+  en: 0a1253c6f7b5e8b9
+  zh: 9f56528562c7c914

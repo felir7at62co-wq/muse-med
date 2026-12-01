@@ -1,0 +1,89 @@
+/**
+ * Reads identity and team data from the account gateway with the viewer's own session cookie.
+ *
+ * The console holds no gateway credential: whatever it shows is what the gateway already lets this viewer see.
+ * An administrator is whoever the gateway calls one in `/api/muse/identity`.
+ */
+import {createHash} from 'node:crypto';
+
+/**
+ * Extract one cookie value from a Cookie header.
+ * @param {string|undefined} header Raw Cookie header.
+ * @param {string} name Cookie name.
+ * @returns {string|null} Cookie value, or null when absent or malformed.
+ */
+export function cookieValue(header,name){
+ if(typeof header!=='string')return null;
+ for(const part of header.split(';')){
+  const index=part.indexOf('=');
+  if(index>0&&part.slice(0,index).trim()===name){
+   const value=part.slice(index+1).trim();
+   return /^[A-Za-z0-9._~+/=-]{1,4096}$/.test(value)?value:null;
+  }
+ }
+ return null;
+}
+
+/**
+ * Create the gateway reader.
+ *
+ * Who the viewer is comes from `/api/muse/identity`, which the gateway answers from memory. The gateway's own
+ * administrator flag only decides whether the organization view can be read with this viewer's cookie; console roles
+ * come from the roles file. The organization view totals a day's usage with several scans on the gateway's only
+ * thread, so it is read at most every `organizationMs`, by one request at a time, and handed to `onOrganization`.
+ * @param {{origin:string,cookieName:string,onOrganization?:(answer:object,at:number)=>void,fetch?:typeof fetch,timeoutMs?:number,cacheMs?:number,organizationMs?:number,now?:()=>number}} options Loopback gateway origin, session cookie name, organization sink and test seams.
+ * @returns {{viewer(cookieHeader:string|undefined,options?:{fresh?:boolean}):Promise<object>}} Viewer resolver.
+ */
+export function createGatewayReader({origin,cookieName,onOrganization=()=>{},fetch:request=globalThis.fetch,timeoutMs=15_000,cacheMs=30_000,organizationMs=300_000,now=Date.now}){
+ const cache=new Map();
+ let organizationReadAt=Number.NEGATIVE_INFINITY,reading=null;
+ async function get(path,value){
+  let response;
+  try{response=await request(origin+path,{headers:{cookie:cookieName+'='+value,accept:'application/json'},signal:AbortSignal.timeout(timeoutMs),redirect:'manual'});}
+  catch(error){throw Object.assign(Error(error?.name==='TimeoutError'?'gateway_timeout':'gateway_unreachable'),{status:502});}
+  if(response.status!==200){await response.body?.cancel().catch(()=>{});return {status:response.status};}
+  return {status:200,body:await response.json()};
+ }
+ async function identify(value,{fresh=false}={}){
+  const key=createHash('sha256').update(value).digest('hex'),hit=cache.get(key);
+  if(!fresh&&hit&&hit.expires>now())return hit.result;
+  const identity=await get('/api/muse/identity',value);
+  let result;
+  if(identity.status===401||identity.status===403||identity.status===303)result={state:'anonymous'};
+  else if(identity.status!==200)throw Object.assign(Error('gateway_identity_unavailable'),{status:502});
+  else{
+   const account={id:String(identity.body?.accountId??''),name:String(identity.body?.username??'')};
+   if(!account.id)throw Object.assign(Error('gateway_identity_invalid'),{status:502});
+   result={state:'signed-in',account,gatewayAdmin:identity.body.admin===true};
+  }
+  cache.set(key,{expires:now()+cacheMs,result});
+  if(cache.size>500)for(const [entry,item] of cache)if(item.expires<=now())cache.delete(entry);
+  return result;
+ }
+ function refreshOrganization(value){
+  if(reading||now()-organizationReadAt<organizationMs)return;
+  organizationReadAt=now();
+  reading=(async()=>{
+   const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai'}).format(now());
+   const team=await get('/api/workbench?scope=organization&from='+today+'&to='+today,value);
+   if(team.status===200&&team.body?.administrator===true)onOrganization(team.body,now());
+  })().catch(error=>console.error(JSON.stringify({level:'warn',code:'organization_refresh_failed',reason:String(error?.message??'').slice(0,60)})))
+   .finally(()=>{reading=null;});
+ }
+ /**
+  * Resolve who is viewing. For a viewer the gateway calls an administrator, also refresh the organization copy in the
+  * background when it is older than `organizationMs`; the answer never waits for that refresh.
+  * @param {string|undefined} cookieHeader Raw Cookie header from the browser, or `name=token` built from an account token.
+  * @param {{fresh?:boolean}} options Bypass cached identity before writing to an external service.
+  * @returns {Promise<{state:'anonymous'}|{state:'signed-in',account:{id:string,name:string},gatewayAdmin:boolean,session:string}>} Viewer state.
+  */
+ async function viewer(cookieHeader,options){
+  const value=cookieValue(cookieHeader,cookieName);
+  if(!value)return {state:'anonymous'};
+  const found=await identify(value,options);
+  if(found.state!=='signed-in')return found;
+  if(found.gatewayAdmin)refreshOrganization(value);
+  return {...found,session:value};
+ }
+ return {viewer};
+}

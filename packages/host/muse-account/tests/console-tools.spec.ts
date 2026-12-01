@@ -1,0 +1,334 @@
+/** The console tools: who may read and change, the card before a change, and nothing changed without a yes. */
+import { Context } from '@deepseek-ai/cordis'
+import ToolRuntime from '@deepseek-ai/dsh-tools'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { afterEach, expect, it, vi } from 'vitest'
+import { mountMuseConsoleTools, type ConsoleAsker } from '../src/console-tools.ts'
+import { MuseConsoleError } from '../src/console.ts'
+import type { MuseConsoleAbility, MuseConsoleAbilities } from '../src/console.ts'
+
+const contexts: Context[] = []
+afterEach(async () => {
+  await Promise.all(contexts.splice(0).map(context => context.fiber.dispose()))
+  vi.restoreAllMocks()
+})
+
+const ability = (over: Partial<MuseConsoleAbility> & Pick<MuseConsoleAbility, 'name' | 'kind'>): MuseConsoleAbility => ({
+  title: over.name, summary: over.name, available: true, asker: 'account', ...over,
+})
+const list: MuseConsoleAbilities = {
+  version: 2, at: 1, me: { id: 'u1', name: '甲', role: 'admin' },
+  abilities: [
+    ability({ name: 'tasks.list', kind: 'read' }),
+    ability({ name: 'records.save', kind: 'read' }),
+    ability({ name: 'usage.overview', kind: 'read', asker: 'owner' }),
+    ability({ name: 'feedback.handle', kind: 'change', asker: 'owner', confirm: 'card' }),
+    ability({ name: 'feedback.submit', kind: 'read', available: false, reason: '由桌面现有的 muse_feedback_* 工具提供。' }),
+    ability({ name: 'quota.set_person', kind: 'change', asker: 'owner', confirm: 'card' }),
+  ],
+}
+
+type Role = MuseConsoleAbilities['me']['role']
+interface Setup {
+  who?: ConsoleAsker
+  role?: Role
+  answer?: { go: true } | { go: false; reason: string }
+  /** A workspace the export may write into; without one the save has no place to put a file. */
+  cwd?: string
+  /** The CSV body the export streams, already as the console writes it. */
+  csv?: string
+}
+async function setup({ who, role = 'admin', answer = { go: true }, csv = '' }: Setup = {}) {
+  const ctx = new Context()
+  contexts.push(ctx)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  const client = {
+    abilities: vi.fn(async () => ({ ...list, me: { ...list.me, role } })),
+    ability: vi.fn(async (name: string) => ({ name, rows: [] })),
+    prepare: vi.fn(async (name: string) => ({ state: 'prepared' as const, token: 'plan-1', ability: name,
+      card: '处理意见：导出太慢\n状态：new → resolved', expiresInMs: 600_000 })),
+    commit: vi.fn(async () => ({ state: 'done' as const, at: 2, ability: 'feedback.handle', result: { id: 'a'.repeat(32) } })),
+    recordsCsv: vi.fn(async () => ({
+      body: new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(new TextEncoder().encode(csv)); controller.close() },
+      }),
+    })),
+    dispose: () => {},
+  }
+  type AskRequest = { exec: unknown; tool: string; reason: string; nothing: string }
+  const ask = vi.fn<(request: AskRequest) => Promise<typeof answer>>(async () => answer)
+  const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
+    // A stand-in for DS Bot's spending service, which is where the card and the asker come from.
+    scope.provide('museSpend', { ask, ...(who === undefined ? {} : { whoAsked: () => who }) } as never)
+    mountMuseConsoleTools(scope, client as never)
+  } })
+  await fiber.await()
+  return { ctx, client, ask, fiber }
+}
+
+const run = (ctx: Context, name: string, args: Record<string, unknown>, cwd?: string) =>
+  executeToolFixture(ctx, { name, callId: ToolCallId(name), signal: new AbortController().signal, arguments: args,
+    ...cwd === undefined ? {} : { agent: { session: { header: { cwd } } } } as never })
+const text = (value: unknown) => JSON.stringify(value)
+
+it('registers both tools and removes them on unload', async () => {
+  const { ctx, fiber } = await setup()
+  expect(ctx.tools.schemas().map(tool => tool.name).sort()).toEqual(['muse_console_change', 'muse_console_read'])
+  await fiber.dispose()
+  expect(ctx.tools.schemas()).toEqual([])
+})
+
+it('lists what the account may do and says what to do next', async () => {
+  const { ctx, client } = await setup()
+  const outcome = text(await run(ctx, 'muse_console_read', { do: 'abilities' }))
+  expect(outcome).toContain('能看：tasks.list')
+  expect(outcome).toContain('tasks.list')
+  expect(outcome).toContain('feedback.handle')
+  expect(client.ability).not.toHaveBeenCalled()
+})
+
+it('reads a shared ability from a chat app turn', async () => {
+  const { ctx, client } = await setup({ who: 'chat' })
+  const outcome = text(await run(ctx, 'muse_console_read', { do: 'tasks.list', args: { view: 'table' } }))
+  expect(outcome).toContain('done')
+  expect(client.ability).toHaveBeenCalledWith('tasks.list', { view: 'table' })
+})
+
+it('lets the person, this account and a chat app read; only someone else gets nothing', async () => {
+  for (const who of ['owner', 'own-schedule', 'account', 'chat'] as const) {
+    const { ctx } = await setup({ who })
+    expect(text(await run(ctx, 'muse_console_read', { do: 'usage.overview' }))).toContain('done')
+  }
+  const other = await setup({ who: 'elsewhere' })
+  const refused = text(await run(other.ctx, 'muse_console_read', { do: 'usage.overview' }))
+  expect(refused).toContain('refused')
+  expect(other.client.ability).not.toHaveBeenCalled()
+})
+
+it('says why an ability is not offered, and refuses a read that should change things', async () => {
+  const { ctx } = await setup()
+  expect(text(await run(ctx, 'muse_console_read', { do: 'feedback.submit' }))).toContain('muse_feedback_')
+  const changing = text(await run(ctx, 'muse_console_read', { do: 'feedback.handle' }))
+  expect(changing).toContain('muse_console_change')
+  expect(text(await run(ctx, 'muse_console_read', { do: 'nope' }))).toContain('没有 nope')
+})
+
+it('prepares, asks on the card with the console\'s own words, then commits', async () => {
+  const { ctx, client, ask } = await setup({ who: 'owner' })
+  const outcome = text(await run(ctx, 'muse_console_change',
+    { do: 'feedback.handle', args: { id: 'a'.repeat(32), status: 'resolved', reply: '修好了' } }))
+  expect(outcome).toContain('done')
+  expect(ask).toHaveBeenCalledTimes(1)
+  const asked = ask.mock.calls[0]![0]
+  expect(asked.reason).toContain('导出太慢')
+  expect(asked.tool).toBe('muse_console_change')
+  expect(client.commit).toHaveBeenCalledWith('plan-1')
+})
+
+it('changes nothing when the card is declined, and commits nothing', async () => {
+  const { ctx, client } = await setup({ who: 'owner', answer: { go: false, reason: '没有得到确认，什么都没改。' } })
+  const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))
+  expect(outcome).toContain('not-confirmed')
+  expect(client.commit).not.toHaveBeenCalled()
+})
+
+it('refuses a change from a chat app turn or someone else, before preparing anything', async () => {
+  for (const who of ['chat', 'elsewhere'] as const) {
+    const { ctx, client, ask } = await setup({ who })
+    const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))
+    expect(outcome).toContain('refused')
+    expect(ask).not.toHaveBeenCalled()
+    expect(client.prepare).not.toHaveBeenCalled()
+  }
+})
+
+it('a schedule nobody recorded the person making goes to the card, never ahead of it', async () => {
+  // `account` is a schedule a Bot or a chat app made or changed, or one with no maker on record: one a chat Bot made must
+  // never change the console unasked, so it asks the card. Where nobody answers, nothing changes; where the owner
+  // answers, the change is made.
+  const asking = await setup({ who: 'account', role: 'owner' })
+  expect(text(await run(asking.ctx, 'muse_console_change', { do: 'feedback.handle' }))).toContain('done')
+  expect(asking.ask).toHaveBeenCalledTimes(1)
+  expect(asking.client.commit).toHaveBeenCalledWith('plan-1')
+  const unanswered = await setup({ who: 'account', role: 'owner', answer: { go: false, reason: '没有得到确认，没有提交。' } })
+  const outcome = text(await run(unanswered.ctx, 'muse_console_change', { do: 'feedback.handle' }))
+  expect(outcome).toContain('not-confirmed')
+  expect(unanswered.client.commit).not.toHaveBeenCalled()
+})
+
+it('a schedule the owner made themselves in Muse changes without a card, and says what it did', async () => {
+  const { ctx, client, ask } = await setup({ who: 'own-schedule', role: 'owner' })
+  const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))
+  expect(outcome).toContain('done')
+  expect(outcome).toContain('主人本人在 Muse 里建的定时任务')
+  expect(ask).not.toHaveBeenCalled()
+  expect(client.commit).toHaveBeenCalledWith('plan-1')
+})
+
+it('changes nothing when another account\'s schedule asks, and prepares nothing either', async () => {
+  for (const [role, who] of (['admin', 'lead', 'member'] as const).flatMap(role => [[role, 'account'], [role, 'own-schedule']] as const)) {
+    const { ctx, client, ask } = await setup({ who, role })
+    const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))
+    expect(outcome).toContain('refused')
+    expect(outcome).toContain('只有主人账号的定时任务')
+    expect(client.prepare).not.toHaveBeenCalled()
+    expect(client.commit).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
+  }
+})
+
+it('a Bot asking is never the owner\'s own turn: it is put on the card, however the Bot was reached', async () => {
+  // A Bot's chat may be one that a chat app answers into, so DS Bot reports its own Bot as `chat` and another Bot's as
+  // `elsewhere`; whichever it is, nothing changes without the card.
+  for (const who of ['chat', 'elsewhere'] as const) {
+    const { ctx, client, ask } = await setup({ who, role: 'owner' })
+    const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))
+    expect(outcome).toContain('refused')
+    expect(client.prepare).not.toHaveBeenCalled()
+    expect(client.commit).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
+  }
+})
+
+it('sends no change when the console refuses a stale version, and says to read it again', async () => {
+  const { ctx, client } = await setup({ who: 'owner' })
+  client.prepare.mockRejectedValueOnce(new MuseConsoleError('conflict'))
+  const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))
+  expect(outcome).toContain('failed')
+  expect(outcome).toContain('conflict')
+  expect(outcome).toContain('重新读一遍')
+  expect(client.commit).not.toHaveBeenCalled()
+})
+
+it('refuses a change only the person may approve when the owner\'s schedule asks', async () => {
+  for (const who of ['account', 'own-schedule'] as const) {
+    const { ctx, client, ask } = await setup({ who, role: 'owner' })
+    client.prepare.mockResolvedValueOnce({ state: 'prepared', token: 'plan-1', ability: 'quota.set_person',
+      card: '把额度调到 ¥2,000', expiresInMs: 600_000, ownerOnly: true } as never)
+    const outcome = text(await run(ctx, 'muse_console_change', { do: 'quota.set_person' }))
+    expect(outcome).toContain('refused')
+    expect(outcome).toContain('审批卡')
+    expect(client.commit).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
+  }
+})
+
+it('refuses a change where DS Bot cannot say who asked', async () => {
+  const { ctx, client, ask } = await setup()
+  expect(text(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))).toContain('refused')
+  expect(ask).not.toHaveBeenCalled()
+  expect(client.prepare).not.toHaveBeenCalled()
+})
+
+it('words the console\'s failures for the person and never retries', async () => {
+  const { ctx, client } = await setup({ who: 'owner' })
+  client.commit.mockRejectedValueOnce(new MuseConsoleError('conflict', 'conflict'))
+  const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle' }))
+  expect(outcome).toContain('"code":"conflict"')
+  expect(outcome).toContain('已经被别人改过')
+  expect(client.commit).toHaveBeenCalledTimes(1)
+})
+
+it('streams the records export into the workspace and answers with the file, not the table', async () => {
+  const { mkdtemp, readFile, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const cwd = await mkdtemp(join(tmpdir(), 'muse-console-export-'))
+  try {
+    const csv = '时间,人,部门\r\n2026-11-29T01:00:00.000Z,丙,一组\r\n2026-11-29T02:00:00.000Z,丁,二组\r\n'
+    const { ctx, client } = await setup({ cwd, csv })
+    const outcome = text(await run(ctx, 'muse_console_read', { do: 'records.save', args: { range: 'today' } }, cwd))
+    expect(outcome).toContain('"state":"done"')
+    expect(outcome).toContain('muse-records.csv')
+    expect(outcome).toContain('2 行')
+    expect(outcome).toContain('表格内容没有经过模型的上下文')
+    // The table itself never reaches the answer, only the file the person can open.
+    expect(outcome).not.toContain('2026-11-29T01:00')
+    expect(await readFile(join(cwd, 'muse-records.csv'), 'utf8')).toBe(csv)
+    expect(client.recordsCsv).toHaveBeenCalledWith({ range: 'today' })
+    // A second export never replaces the first: it gets a number.
+    await run(ctx, 'muse_console_read', { do: 'records.save', args: {} }, cwd)
+    expect(await readFile(join(cwd, 'muse-records-2.csv'), 'utf8')).toBe(csv)
+    expect(await readFile(join(cwd, 'muse-records.csv'), 'utf8')).toBe(csv)
+  } finally { await rm(cwd, { recursive: true, force: true }) }
+})
+
+it('refuses a save with no workspace, and leaves nothing behind when the transfer fails', async () => {
+  const { mkdtemp, readdir, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { ctx, client } = await setup()
+  const nowhere = text(await run(ctx, 'muse_console_read', { do: 'records.save', args: {} }))
+  expect(nowhere).toContain('workspace-required')
+  expect(client.recordsCsv).not.toHaveBeenCalled()
+  const cwd = await mkdtemp(join(tmpdir(), 'muse-console-export-'))
+  try {
+    // A body that breaks mid-stream: what was written is removed, so no half file looks complete.
+    const broken = await setup({ cwd })
+    broken.client.recordsCsv.mockResolvedValueOnce({
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('时间,人\n甲'))
+          controller.error(new Error('connection reset'))
+        },
+      }),
+    })
+    const outcome = text(await run(broken.ctx, 'muse_console_read', { do: 'records.save', args: {} }, cwd))
+    expect(outcome).toContain('write-failed')
+    expect(outcome).toContain('半截文件已经删掉')
+    expect(await readdir(cwd)).toEqual([])
+  } finally { await rm(cwd, { recursive: true, force: true }) }
+})
+
+it('makes a change the console lists without a card straight away for every turn that may change, and none for a chat app', async () => {
+  for (const who of ['owner', 'own-schedule'] as const) {
+    const { ctx, client, ask } = await setup({ who, role: 'owner' })
+    client.abilities.mockResolvedValueOnce({ ...list, me: { ...list.me, role: 'owner' },
+      abilities: [...list.abilities, ability({ name: 'scripts.lineage', kind: 'change', asker: 'account', confirm: 'none' })] })
+    const outcome = text(await run(ctx, 'muse_console_change', { do: 'scripts.lineage', args: { id: 42, source: 'original', infer: true } }))
+    expect(outcome, who).toContain('"confirmed":"without-card"')
+    expect(ask).not.toHaveBeenCalled()
+    expect(client.commit).toHaveBeenCalledTimes(1)
+  }
+  const chat = await setup({ who: 'chat' })
+  chat.client.abilities.mockResolvedValueOnce({ ...list,
+    abilities: [...list.abilities, ability({ name: 'scripts.lineage', kind: 'change', asker: 'account', confirm: 'none' })] })
+  expect(text(await run(chat.ctx, 'muse_console_change', { do: 'scripts.lineage', args: { id: 42 } }))).toContain('refused')
+  expect(chat.client.commit).not.toHaveBeenCalled()
+})
+
+it('reads the selection data in a turn another Bot forwarded, and nothing else there', async () => {
+  const { ctx, client } = await setup({ who: 'elsewhere' })
+  for (const name of ['tasks.candidates', 'data.boards', 'data.reserve', 'data.douyin']) {
+    client.abilities.mockResolvedValueOnce({ ...list, abilities: [...list.abilities, ability({ name, kind: 'read' })] })
+    expect(text(await run(ctx, 'muse_console_read', { do: name })), name).toContain('"state":"done"')
+  }
+  // Everything else, the account's usage and money included, keeps the turn rule.
+  expect(text(await run(ctx, 'muse_console_read', { do: 'usage.overview' }))).toContain('refused')
+  expect(text(await run(ctx, 'muse_console_read', { do: 'tasks.list' }))).toContain('refused')
+  expect(client.ability.mock.calls.map(([name]) => name)).toEqual(['tasks.candidates', 'data.boards', 'data.reserve', 'data.douyin'])
+  // And a forwarded turn still changes nothing.
+  expect(text(await run(ctx, 'muse_console_change', { do: 'feedback.handle', args: { id: 'a'.repeat(32), status: 'resolved' } }))).toContain('refused')
+  expect(client.prepare).not.toHaveBeenCalled()
+})
+
+it('changes what spends nothing without a card from the account’s own Bot room, and sends a money change to the Bot’s own chat', async () => {
+  const { ctx, client, ask } = await setup({ who: 'room' })
+  const outcome = text(await run(ctx, 'muse_console_change', { do: 'feedback.handle', args: { id: 'a'.repeat(32), status: 'resolved' } }))
+  expect(outcome).toContain('"state":"done"')
+  expect(outcome).toContain('"confirmed":"without-card"')
+  expect(outcome).toContain('自己的 Bot 群聊')
+  expect(ask).not.toHaveBeenCalled()
+  expect(client.commit).toHaveBeenCalledTimes(1)
+  client.prepare.mockResolvedValueOnce({ state: 'prepared', token: 'plan-2', ability: 'quota.set_person', card: '额度：甲 ¥3000', expiresInMs: 600_000,
+    ownerOnly: true } as never)
+  const money = text(await run(ctx, 'muse_console_change', { do: 'quota.set_person', args: { person: '甲', yuan: 3000 } }))
+  expect(money).toContain('"state":"refused"')
+  expect(money).toContain('私聊')
+  expect(ask).not.toHaveBeenCalled()
+  expect(client.commit).toHaveBeenCalledTimes(1)
+  expect(text(await run(ctx, 'muse_console_read', { do: 'usage.overview' }))).toContain('done')
+})

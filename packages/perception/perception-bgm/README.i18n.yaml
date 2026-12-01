@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/perception/perception-bgm/README.md
+/:
+  en: 3f5bf41fec183895
+  zh: d46bc99a083ef473
+/deepseek-ai-dsh-perception-bgm:
+  en: a266ff3de1daa78b
+  zh: a7253714c1b020f4
+/deepseek-ai-dsh-perception-bgm/summary:
+  en: 00117eb9c21b08d5
+  zh: 62d82468343c36fb
+/deepseek-ai-dsh-perception-bgm/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 405b30feaf48c087
+/deepseek-ai-dsh-perception-bgm/use-this-package:
+  en: 73eb8396aab5cf63
+  zh: 4b8c0407d91f00fd
+/deepseek-ai-dsh-perception-bgm/understand-the-implementation:
+  en: 18a3a9fd76314d19
+  zh: 15a5434c6b8d25a7
+/deepseek-ai-dsh-perception-bgm/further-exploration:
+  en: 9f1ef5513cde30cd
+  zh: 999d1b60d46858c8
+/deepseek-ai-dsh-perception-bgm/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-perception-bgm/model-experience/the-bgm-match-tool-schema:
+  en: be3838bf33f40933
+  zh: b9f8e0c805af8856
+/deepseek-ai-dsh-perception-bgm/model-experience/the-bgm-match-tool-schema/what-the-model-sees:
+  en: 4799f508e4834a6c
+  zh: fb302702cb3ab453
+/deepseek-ai-dsh-perception-bgm/model-experience/the-bgm-match-tool-schema/token-effect:
+  en: f0f698ee597e4ea4
+  zh: 018c15f5908427ae
+/deepseek-ai-dsh-perception-bgm/model-experience/the-bgm-match-tool-schema/kv-cache-effect:
+  en: 5b2820c6e6218bb9
+  zh: 9b7a80ea087209c7
+/deepseek-ai-dsh-perception-bgm/known-limitations-and-deferred-work:
+  en: d17be515c22f8e9b
+  zh: 4522b0bfd4551f75
+/deepseek-ai-dsh-perception-bgm/known-limitations-and-deferred-work/dev-note:
+  en: eebfdb041d785a52
+  zh: 7f3b5155f30e0435

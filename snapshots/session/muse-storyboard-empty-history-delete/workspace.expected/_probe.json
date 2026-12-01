@@ -1,0 +1,22 @@
+{
+  "realToolResults": 3,
+  "emptyTargetPreviewSaved": true,
+  "runningChildBelowSucceededParentDetected": true,
+  "runningTargetApplyRejected": true,
+  "completeProjectPagesRead": 12,
+  "completeChildPagesRead": 12,
+  "taskDetailsRead": 3,
+  "zeroByteHistoryReads": 3,
+  "stableProjectAndChildrenReread": true,
+  "readOnlyChildPostRequests": 12,
+  "remoteDeleteRequests": 0,
+  "paidRequests": 0,
+  "survivingStoryboardIds": [
+    701,
+    702
+  ],
+  "actualPreparedFiles": [
+    "047a2244805713c4dc656b6c6ea866fb5f6c8ed47c0af18302b75d86217958e4.storyboard-delete.prepared.json",
+    "fbce95d5a36637dadffa7d4e7ce3fb3350749e79e5b8d66cf975dbc94cdd4e60.storyboard-delete.prepared.json"
+  ]
+}

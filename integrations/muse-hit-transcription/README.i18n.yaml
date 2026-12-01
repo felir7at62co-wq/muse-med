@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write integrations/muse-hit-transcription/README.md
+/cloud-hit-transcription:
+  en: 8fec91ee62cd6835
+  zh: 817fdcf1c2e5d8db
+/cloud-hit-transcription/requirements:
+  en: f8d87b4754d649da
+  zh: 371b3ac8492e60c8
+/cloud-hit-transcription/start-and-inspect:
+  en: 8c6361dd4d4c1266
+  zh: 2e7dac82d77e3906
+/cloud-hit-transcription/recovery:
+  en: f26d4caccbb9362b
+  zh: 0934a74280076cd1
+/cloud-hit-transcription/agent-production:
+  en: d305370ec311e9e7
+  zh: 420e4fd054140fee
+/cloud-hit-transcription/transcription-desk-for-bots:
+  en: 83085c552e581f67
+  zh: f93f0562fd3e21c1
+/cloud-hit-transcription/retire-the-transcription-desk:
+  en: bea4b97df23e3f17
+  zh: b87cf5823b4f46be
+/cloud-hit-transcription/local-verification:
+  en: 77e5ae1b568fc0fe
+  zh: 3d37b68a9611324b

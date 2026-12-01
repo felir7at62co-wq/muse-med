@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for goal.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/subsystems/goal.md
+/same-session-goals:
+  en: 0ee34eaeb38c55a7
+  zh: f485845efec09818
+/same-session-goals/identity-and-lifecycle:
+  en: a3c874b82dbe562f
+  zh: 50d18b6a67481180
+/same-session-goals/durable-changes:
+  en: 09fff32128586e55
+  zh: 79d668c213979b0e
+/same-session-goals/requests-and-notifications:
+  en: 2148e6a388284de0
+  zh: 6293130430f483c3
+/same-session-goals/service-behavior:
+  en: cf0ca472e061e794
+  zh: aa6e9ee22a6a3ee6

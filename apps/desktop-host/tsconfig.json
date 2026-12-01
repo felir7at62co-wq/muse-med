@@ -1,0 +1,192 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../packages/session/working-directory"
+    },
+    {
+      "path": "../../packages/shell/shell"
+    },
+    {
+      "path": "../../packages/storage/storage-domain"
+    },
+    {
+      "path": "../../packages/storage/storage-json"
+    },
+    {
+      "path": "../../packages/storage/storage"
+    },
+    {
+      "path": "../../packages/api/session-controller/tsconfig.host.json"
+    },
+    {
+      "path": "../../packages/drama/drama-settings/tsconfig.host.json"
+    },
+    {
+      "path": "../../packages/drama/session-video"
+    },
+    {
+      "path": "../../packages/client/ui-session-video/tsconfig.host.json"
+    },
+    {
+      "path": "../../vendor/cordis"
+    },
+    {
+      "path": "../../packages/core/agent"
+    },
+    {
+      "path": "../../packages/team/agent-team"
+    },
+    {
+      "path": "../../packages/jobs/jobs"
+    },
+    {
+      "path": "../../packages/schedule/schedule"
+    },
+    {
+      "path": "../../packages/workspace/workspace"
+    },
+    {
+      "path": "../../packages/skill/skill-office"
+    },
+    {
+      "path": "../../packages/util/home-paths"
+    },
+    {
+      "path": "../../packages/skill/tool-workspace-dependencies"
+    },
+    {
+      "path": "../cli"
+    },
+    {
+      "path": "../../packages/boot/app-boot"
+    },
+    {
+      "path": "../../packages/client/connection/tsconfig.host.json"
+    },
+    {
+      "path": "../../packages/host/webserver"
+    },
+    {
+      "path": "../../packages/credentials/deepseek-account"
+    },
+    {
+      "path": "../../packages/boot/plugin-manager"
+    },
+    {
+      "path": "../../packages/fs/fs"
+    },
+    {
+      "path": "../../packages/core/session"
+    },
+    {
+      "path": "../../packages/session/session-persistence"
+    },
+    {
+      "path": "../../packages/sandbox/sandbox-policy"
+    },
+    {
+      "path": "../../packages/util/workspace-path"
+    },
+    {
+      "path": "../../packages/util/brand"
+    },
+    {
+      "path": "../../vendor/include"
+    },
+    {
+      "path": "../../packages/api/gateway/tsconfig.host.json"
+    },
+    {
+      "path": "../../packages/util/atomic-write"
+    },
+    {
+      "path": "../../packages/boot/cmdline"
+    },
+    {
+      "path": "../../packages/client/modules"
+    },
+    {
+      "path": "../../packages/host/feishu-settings/tsconfig.host.json"
+    },
+    {
+      "path": "../../packages/host/muse-account/tsconfig.host.json"
+    },
+    {
+      "path": "../../packages/core/tools"
+    },
+    {
+      "path": "../../packages/preset/agent-preset-registry"
+    },
+    {
+      "path": "../../packages/llm/llm"
+    },
+    {
+      "path": "../../packages/util/launch-environment"
+    },
+    {
+      "path": "../../packages/interaction/user-approval"
+    },
+    {
+      "path": "../../packages/subprocess/subprocess"
+    },
+    {
+      "path": "../../packages/client/ui-sidebar-browser/tsconfig.host.json"
+    },
+    {
+      "path": "../../packages/drama/screenplay-project"
+    },
+    {
+      "path": "../../packages/drama/tool-shot-script"
+    },
+    {
+      "path": "../../packages/drama/tool-episode-render"
+    },
+    {
+      "path": "../../packages/drama/tool-episode-subtitles"
+    },
+    {
+      "path": "../../packages/deliverables/tool-present"
+    },
+    {
+      "path": "../../packages/skill/skill"
+    },
+    {
+      "path": "../../packages/core/system-prompt"
+    },
+    {
+      "path": "../../vendor/schemastery"
+    },
+    {
+      "path": "../../packages/session-query/session-query"
+    },
+    {
+      "path": "../../packages/compaction/compaction"
+    },
+    {
+      "path": "../../packages/llm/token-meter"
+    },
+    {
+      "path": "../../packages/computer-use/computer-use"
+    },
+    {
+      "path": "../../packages/mcp/mcp-client"
+    },
+    {
+      "path": "../../packages/jubian/tool-jubian/tsconfig.host.json"
+    },
+    {
+      "path": "../../packages/jubian/jubian-api"
+    },
+    {
+      "path": "../../packages/attachment/attachment"
+    }
+  ]
+}

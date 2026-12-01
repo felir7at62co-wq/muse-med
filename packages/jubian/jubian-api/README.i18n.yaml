@@ -1,0 +1,70 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/jubian/jubian-api/README.md
+/:
+  en: 2e9028eba2a0411e
+  zh: 249e866ec3cfbefa
+/deepseek-ai-dsh-jubian-api:
+  en: facd76d005654cad
+  zh: c44532eb9573da66
+/deepseek-ai-dsh-jubian-api/summary:
+  en: 0d152d0c431c6373
+  zh: e16e46f6453294cc
+/deepseek-ai-dsh-jubian-api/table-of-contents:
+  en: 80b31a934611cb4a
+  zh: 05f3f7f9cb2fd881
+/deepseek-ai-dsh-jubian-api/use-this-package:
+  en: c2a5d989dda21f1e
+  zh: 352a70f504bc0157
+/deepseek-ai-dsh-jubian-api/use-this-package/when-to-choose-it:
+  en: 9bb866887ee34a70
+  zh: 75bd04f8951ebe97
+/deepseek-ai-dsh-jubian-api/use-this-package/smallest-working-call:
+  en: ace18f3a65e90ede
+  zh: 96a84307aa3f65c5
+/deepseek-ai-dsh-jubian-api/use-this-package/reading-a-list-of-results:
+  en: 2e0b0741273a07fa
+  zh: ee879848aeef4adc
+/deepseek-ai-dsh-jubian-api/use-this-package/building-a-request-body:
+  en: f8de13b23ee59bf6
+  zh: bff4e2601db16683
+/deepseek-ai-dsh-jubian-api/use-this-package/resolving-video-settings:
+  en: ec578f5d4a4da8a4
+  zh: bad1b4c0bd3bd04a
+/deepseek-ai-dsh-jubian-api/use-this-package/downloading-media:
+  en: b8ba551c080138e2
+  zh: 664f261c7c00110e
+/deepseek-ai-dsh-jubian-api/understand-the-implementation:
+  en: d628bf4054bd62c4
+  zh: 2acd10ac07dc19f3
+/deepseek-ai-dsh-jubian-api/understand-the-implementation/source-map:
+  en: 87bfaa507accf4f7
+  zh: e0a352ef245aa6a9
+/deepseek-ai-dsh-jubian-api/understand-the-implementation/how-validation-stays-compatible:
+  en: ac36e5fe6e78bbe9
+  zh: 7ab1f32037021487
+/deepseek-ai-dsh-jubian-api/understand-the-implementation/the-video-stage-vocabulary:
+  en: a7896c20889b5ebd
+  zh: 7fcd378258aa9f3c
+/deepseek-ai-dsh-jubian-api/understand-the-implementation/where-the-wire-shapes-come-from:
+  en: 893710b26057a2c9
+  zh: a642171295142055
+/deepseek-ai-dsh-jubian-api/understand-the-implementation/what-the-download-module-adds:
+  en: cc21f220d1aa103e
+  zh: 4e214dbb0d6e75e3
+/deepseek-ai-dsh-jubian-api/further-exploration:
+  en: 5d752e52973959e1
+  zh: 296e70829a4ecee9
+/deepseek-ai-dsh-jubian-api/model-experience:
+  en: 23a38086bfb41fc0
+  zh: b7a0be80bc02d667
+/deepseek-ai-dsh-jubian-api/model-experience/kv-cache-effect:
+  en: 282f8a6c878258b3
+  zh: 4512366f67ccba7e
+/deepseek-ai-dsh-jubian-api/known-limitations-and-deferred-work:
+  en: 37b0c7407c7fae54
+  zh: a61c5c282e156aac
+/deepseek-ai-dsh-jubian-api/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 3bb0c20c93f16f98

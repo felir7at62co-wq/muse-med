@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-09-28-character-state-gate-at-binding.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-09-28-character-state-gate-at-binding.md
+/agent-note-the-character-state-gate-at-asset-binding:
+  en: 9527dfe7e3954fc7
+  zh: 3576a53e7ef57441
+/agent-note-the-character-state-gate-at-asset-binding/problem:
+  en: 62fdc22b8661ea21
+  zh: 8f163a91ec915ac3
+/agent-note-the-character-state-gate-at-asset-binding/decision:
+  en: fb9793787e885eca
+  zh: 3eb049f156665483
+/agent-note-the-character-state-gate-at-asset-binding/alternatives-considered:
+  en: 847d00726ca3407c
+  zh: a4c38ccf982f6f99
+/agent-note-the-character-state-gate-at-asset-binding/consequences:
+  en: 15e59fd182bb5cc1
+  zh: 169fec13a279ee4b
+/agent-note-the-character-state-gate-at-asset-binding/verification:
+  en: 373799d9dd8d16bc
+  zh: d773ac9a2a8223fd

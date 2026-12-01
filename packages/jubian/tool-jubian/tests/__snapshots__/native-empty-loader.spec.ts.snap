@@ -1,0 +1,43 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`records episode-conflict on replay without another paid PUT > native episode-conflict refusal 1`] = `
+[
+  {
+    "content": [
+      {
+        "text": "Error: Jubian video task ownership could not be safely verified: VIDEO_EPISODE_CONFLICT: task_id=100000; storyboard_id=1; ownership=same_storyboard; task_episode_id=93828; task_episode_count=85; preview_episode_id=93828; preview_episode_count=76; read_only=true; reconcile task ownership before submitting; keep the original preview and key.",
+        "type": "text",
+      },
+    ],
+    "isError": true,
+  },
+]
+`;
+
+exports[`records scan-limit on replay without another paid PUT > native scan-limit refusal 1`] = `
+[
+  {
+    "content": [
+      {
+        "text": "Error: Jubian video task ownership could not be safely verified: VIDEO_TASK_SCAN_LIMIT: storyboard 1 has 101 candidate tasks after episode filtering (limit 100; episodeId=null, episodeCount=76). Reconcile task ownership or repair missing episode fields before submitting. This check is read-only; keep the original preview and key.",
+        "type": "text",
+      },
+    ],
+    "isError": true,
+  },
+]
+`;
+
+exports[`records the empty-subject diagnostic without ledger or HTTP side effects > local empty-subject refusal 1`] = `
+[
+  {
+    "content": [
+      {
+        "text": "Error: Jubian tool call is missing an argument it cannot run without: 缺少视频主体素材：主体视频模式至少需要一张已绑定的图片主体，角色图和这张镜头的场景图都可以当主体。两条做法：①用 select_assets 把本镜头的场景图绑成主体（它写 isGenerate=0，免费）；②在提示词里加上角色素材标记并绑定对应角色图。本次调用尚未进入账本，尚未发出远端付费请求。",
+        "type": "text",
+      },
+    ],
+    "isError": true,
+  },
+]
+`;

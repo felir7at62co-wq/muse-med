@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.1-alpha.1/muse-douyin-internal-browser/guide.md
+/:
+  en: 3d08a4b661a65db2
+  zh: 0ec89e1e3374e52d
+/muse-douyin-internal-browser:
+  en: 1fef61c63dd51b9d
+  zh: 699f36e3c61fca11
+/muse-douyin-internal-browser/change:
+  en: 899265e40ebbc309
+  zh: 2edfa17d02402d08
+/muse-douyin-internal-browser/migration:
+  en: 12766e962bcfee9f
+  zh: c7c5055caa0ad709

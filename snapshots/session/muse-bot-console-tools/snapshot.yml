@@ -1,0 +1,8 @@
+version: 1
+scenario: muse-bot-console-tools
+profile: headless
+composition: muse-bot-console-tools
+recording: authored
+header:
+  class: muse-bot-console-tools
+  pin: true

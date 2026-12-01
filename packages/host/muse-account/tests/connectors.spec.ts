@@ -1,0 +1,225 @@
+/** Gateway connectors: the client's requests and refusals, drama spend over a period with its cache, and the three deferred tools. */
+import { mkdtemp, readFile, readdir, realpath, rm, writeFile, mkdir } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { Context } from '@deepseek-ai/cordis'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { afterEach, expect, it, vi } from 'vitest'
+import { MuseConnectorClient, MuseConnectorError, type MuseNexusDay } from '../src/connectors.ts'
+import { MuseNexusSpend } from '../src/nexus.ts'
+import { mountMuseConnectorTools } from '../src/connector-tools.ts'
+import { writeMuseSession } from '../src/session.ts'
+
+const contexts: Context[] = []
+const dirs: string[] = []
+const closers: (() => Promise<void>)[] = []
+afterEach(async () => {
+  await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
+  await Promise.all(closers.splice(0).map(close => close()))
+  await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })))
+})
+
+const origin = 'https://muse.test'
+const NOW = Date.parse('2026-11-27T06:02:00Z') // 14:02 in Beijing
+const temp = async (name: string) => { const dir = await mkdtemp(join(tmpdir(), name)); dirs.push(dir); return dir }
+const json = (status: number, value: unknown) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } })
+const row = (drama: string, [sphd, sphmp, sphgx, adq, jl]: [number, number, number, number, number], type = '自制剧') =>
+  ({ drama, online: drama, type, total: sphd + sphmp + sphgx + adq + jl, sphd, sphmp, sphgx, adq, jl })
+const day = (date: string, rows: MuseNexusDay['rows'], patch: Partial<MuseNexusDay> = {}): MuseNexusDay =>
+  ({ date, rows, summary: { matches: true, detail_total: 0, summary_total: 0 }, fetched_at: NOW, intraday: date === '2026-11-27', cached: false, ...patch })
+
+async function client(reply: (url: URL, init?: RequestInit) => Response | Promise<Response>) {
+  const home = await temp('muse-connectors-')
+  const sessionFile = join(home, 'session.json')
+  await writeMuseSession(sessionFile, { baseUrl: origin, username: 'alice', cookie: '__Host-muse=login-token-1' })
+  const fetcher = vi.fn<typeof fetch>(async (input, init) => await reply(new URL(input instanceof Request ? input.url : input), init))
+  return { fetcher,
+    client: new MuseConnectorClient({ baseUrl: origin, sessionFile, requestTimeoutMs: 5_000, maxReplyBytes: 1_000_000, fetcher }) }
+}
+
+it('reads the gateway with the Muse login only, names the web page, and maps the gateway refusals', async () => {
+  const { client: reads, fetcher } = await client(() => json(200, { connectors: [{ id: 'nexus', state: 'ready', checked_at: NOW }] }))
+  expect(await reads.states()).toEqual([{ id: 'nexus', state: 'ready', checked_at: NOW }])
+  const [url, init] = fetcher.mock.calls[0]!
+  expect(url instanceof Request ? url.url : url?.toString()).toBe(`${origin}/api/muse/connectors`)
+  expect(init?.headers).toEqual({ cookie: '__Host-muse=login-token-1', origin, accept: 'application/json' })
+  expect(reads.pageUrl('nexus')).toBe(`${origin}/console/connectors?c=nexus`)
+  for (const [status, code, mapped] of [[409, 'connector_expired', 'expired'], [409, 'connector_not_connected', 'not-connected'], [502, 'connector_upstream_failed', 'upstream-failed'],
+    [429, 'rate_limited', 'rate-limited'], [503, 'connector_not_configured', 'not-configured'], [403, 'forbidden', 'forbidden']] as const) {
+    fetcher.mockResolvedValueOnce(json(status, { code, reason: '原因' }))
+    await expect(reads.nexusDay('2026-11-26')).rejects.toMatchObject({ code: mapped, reason: '原因' })
+  }
+  fetcher.mockResolvedValueOnce(new Response(null, { status: 303, headers: { location: '/account' } }))
+  await expect(reads.states()).rejects.toMatchObject({ code: 'sign-in-required' })
+  fetcher.mockResolvedValueOnce(json(200, { connectors: [{ id: 'nexus', state: 'ready', reason: 'login-token-1' }] }))
+  await expect(reads.states()).rejects.toMatchObject({ code: 'invalid-response' })
+  fetcher.mockResolvedValueOnce(json(200, day('2026-11-25', [])))
+  await expect(reads.nexusDay('2026-11-26')).rejects.toMatchObject({ code: 'invalid-response' })
+})
+
+it('builds a period from gateway days, keeps settled days on disk and moves a corrected copy aside', async () => {
+  const directory = await temp('muse-nexus-cache-')
+  const days: Record<string, MuseNexusDay['rows']> = {
+    '2026-11-25': [row('烟火里见真心', [100, 0, 20, 0, 0]), row('十年送粮路', [2, 0, 10, 0, 40], '外采')],
+    '2026-11-26': [row('烟火里见真心', [80, 0, 10, 0, 0]), row('十年送粮路', [1, 0, 5, 0, 30], '外采'), row('沉默的验证', [0, 0, 0, 37, 0])],
+    '2026-11-27': [row('烟火里见真心', [30, 0, 0, 0, 0])],
+  }
+  const nexusDay = vi.fn(async (date: string) => day(date, days[date] ?? []))
+  let clock = NOW
+  let who: string | null = 'alice'
+  const spend = new MuseNexusSpend({ nexusDay },
+    { directory, settledTtlMs: 86_400_000, fetchDaysPerQuery: 31, account: async () => who, now: () => clock })
+  const answer = await spend.query({ from: '2026-11-21', to: '2026-11-27', limit: 20 })
+  expect(nexusDay).toHaveBeenCalledTimes(7)
+  expect(answer.totals).toEqual({ yuan: 365, shown: 365, dramas: 3 })
+  expect(answer.groups.map(item => [item.label, item.audience, item.yuan])).toEqual([['微信系', '下沉熟龄男女', 295], ['巨量', '全年龄段', 70]])
+  expect(answer.types).toEqual([{ type: '自制剧', yuan: 277, dramas: 2 }, { type: '外采', yuan: 88, dramas: 1 }])
+  expect(answer.dramas.map(item => item.drama)).toEqual(['烟火里见真心', '十年送粮路', '沉默的验证'])
+  expect(answer.coverage.days.find(item => item.intraday)?.day).toBe('2026-11-27')
+  const juliang = await spend.query({ from: '2026-11-21', to: '2026-11-27', group: 'juliang', limit: 20, daily: '十年送粮路' })
+  expect(juliang.dramas.map(item => [item.drama, item.yuan, Object.keys(item.channels)])).toEqual([['十年送粮路', 70, ['jl']]])
+  expect(juliang.daily?.days.map(item => [item.day, item.yuan])).toEqual([['2026-11-25', 52], ['2026-11-26', 36]])
+  // Settled days older than yesterday come from disk; today and yesterday are asked again.
+  expect(nexusDay).toHaveBeenCalledTimes(9)
+  expect((await spend.query({ from: '2026-11-21', to: '2026-11-27', type: '外采', drama: '送粮', limit: 20 })).dramas.map(item => item.drama)).toEqual(['十年送粮路'])
+  // A day later the cache has expired; a corrected answer replaces it and the earlier copy is kept.
+  clock = NOW + 86_400_000 + 1
+  days['2026-11-25'] = [row('烟火里见真心', [120, 0, 20, 0, 0])]
+  await spend.query({ from: '2026-11-25', to: '2026-11-25', limit: 5 })
+  const [folder] = await readdir(directory)
+  expect(await readdir(join(directory, folder!, 'superseded'))).toEqual([`2026-11-25.${NOW}.json.gz`])
+  // Another account never reads alice's days: her folder is removed and the gateway is asked again.
+  const asked = nexusDay.mock.calls.length
+  who = 'bob'
+  await spend.query({ from: '2026-11-20', to: '2026-11-20', limit: 5 })
+  expect(nexusDay.mock.calls.length).toBe(asked + 1)
+  expect((await readdir(directory)).includes(folder!)).toBe(false)
+  who = null
+  await expect(spend.query({ from: '2026-11-20', to: '2026-11-20', limit: 5 })).rejects.toMatchObject({ code: 'sign-in-required' })
+  await spend.clear()
+  await expect(readdir(directory)).rejects.toThrow()
+})
+
+it('reads at most the configured days, and stops at an expired connection without retrying', async () => {
+  const directory = await temp('muse-nexus-stop-')
+  const nexusDay = vi.fn(async (date: string) => day(date, [row('甲', [1, 0, 0, 0, 0])]))
+  const spend = new MuseNexusSpend({ nexusDay }, { directory, settledTtlMs: 86_400_000, fetchDaysPerQuery: 3, account: async () => 'alice', now: () => NOW })
+  const capped = await spend.query({ from: '2026-11-21', to: '2026-11-27', limit: 5 })
+  expect(nexusDay).toHaveBeenCalledTimes(3)
+  expect(capped.coverage.notRead).toEqual(['2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27'])
+  expect(capped.coverage.stopped).toBeNull()
+  nexusDay.mockReset()
+  nexusDay.mockRejectedValue(new MuseConnectorError('expired'))
+  await expect(spend.query({ from: '2026-11-26', to: '2026-11-27', limit: 5 })).rejects.toMatchObject({ code: 'expired' })
+  expect(nexusDay).toHaveBeenCalledTimes(1)
+  nexusDay.mockReset()
+  nexusDay.mockResolvedValueOnce(day('2026-11-20', [row('甲', [1, 0, 0, 0, 0])])).mockRejectedValue(new MuseConnectorError('rate-limited'))
+  const partial = await spend.query({ from: '2026-11-20', to: '2026-11-20', limit: 5 })
+  expect(partial.coverage.notRead).toEqual([])
+  await expect(spend.query({ from: '2026-11-01', to: '2026-12-01', limit: 5 })).rejects.toMatchObject({ code: 'invalid-input' })
+})
+
+async function tools(options: { cwd?: string } = {}) {
+  const ctx = new Context(); contexts.push(ctx)
+  await mountAgentLoopTestDependencies(ctx)
+  const query = vi.fn<MuseNexusSpend['query']>()
+  const shellSearch = vi.fn<MuseConnectorClient['shellSearch']>()
+  const shellScripts = vi.fn<MuseConnectorClient['shellScripts']>()
+  const shellFileUrl = vi.fn<MuseConnectorClient['shellFileUrl']>()
+  const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
+    mountMuseConnectorTools(scope, { query }, { shellSearch, shellScripts, shellFileUrl },
+      { scriptDirectory: '剧本库/剧壳', maxScriptBytes: 1_000, maxScriptFiles: 3, downloadTimeoutMs: 10_000, now: () => NOW })
+  } })
+  await fiber.await()
+  const agent = options.cwd === undefined ? undefined
+    : await (await mountAgentLoopTestHarness(ctx)).create(SessionId(`connectors-${randomUUID()}`), {}, { cwd: options.cwd })
+  let next = 0
+  const call = async (name: string, args: object) => JSON.parse(JSON.stringify((await executeToolFixture(ctx, {
+    name, arguments: args, callId: ToolCallId(`c-${++next}`), signal: new AbortController().signal,
+    ...agent === undefined ? {} : { agent } })).value)) as Record<string, unknown>
+  return { ctx, fiber, query, shellSearch, shellScripts, shellFileUrl, call }
+}
+
+it('registers three deferred Chinese tools that name the audiences, and removes them on unload', async () => {
+  const f = await tools()
+  expect(f.ctx.tools.schemas().map(schema => schema.name)).toEqual(['drama_spend_query', 'drama_script_search', 'drama_script_download'])
+  expect(f.ctx.tools.schemas().every(schema => schema.deferLoading)).toBe(true)
+  const [spend] = f.ctx.tools.schemas()
+  expect(spend?.description).toContain('下沉熟龄男女')
+  expect(spend?.description).toContain('全年龄段')
+  await f.fiber.dispose()
+  expect(f.ctx.tools.schemas()).toEqual([])
+})
+
+it('answers spend with the period, freshness and next steps, and turns an expired connection into reconnect guidance', async () => {
+  const f = await tools()
+  const spend = new MuseNexusSpend({ nexusDay: async date => day(date, [row('烟火里见真心', [30, 0, 0, 0, 0.123])]) },
+    { directory: await temp('muse-nexus-tool-'), settledTtlMs: 0, fetchDaysPerQuery: 31, account: async () => 'alice', now: () => NOW })
+  f.query.mockImplementation(async query => await spend.query(query))
+  const value = await f.call('drama_spend_query', { range: '7d', drama: ' 烟火 ', limit: 5 })
+  expect(f.query).toHaveBeenLastCalledWith({ from: '2026-11-21', to: '2026-11-27', group: 'all', limit: 5, offset: 0, drama: '烟火' })
+  expect(value).toMatchObject({ state: 'ok', period: { from: '2026-11-21', to: '2026-11-27', days: 7, includesToday: true },
+    freshness: { newestFetch: '2026-11-27 14:02', todayIntraday: true } })
+  expect((value.days as Record<string, unknown>[]).at(-1)).toEqual(
+    { day: '2026-11-27', intraday: true, yuan: 30.12, dramas: 1, channels: { 视频号端: 30, 视频号付费: 0, 视频号官小: 0, 腾讯ADQ: 0, 巨量: 0.12 } })
+  const notes = (value.notes as string[]).join('\n')
+  expect(notes).toContain('盘中数')
+  expect(notes).toContain('drama_script_search')
+  f.query.mockRejectedValueOnce(new MuseConnectorError('expired'))
+  const expired = await f.call('drama_spend_query', {})
+  expect(expired).toMatchObject({ state: 'error', code: 'expired' })
+  expect(expired.guidance).toContain('重新连接')
+  for (const args of [{ from: '11-01' }, { to: '2026-11-26' }, { limit: 0 }, { limit: 51 }]) {
+    expect(await f.call('drama_spend_query', args), JSON.stringify(args)).toMatchObject({ state: 'error', code: 'invalid-input' })
+  }
+})
+
+it('searches 剧壳 and downloads a drama\'s scripts into the working folder without replacing other files', async () => {
+  const cwd = await realpath(await temp('muse-scripts-'))
+  const server = createServer((request, response) => {
+    if (request.url === '/big') { response.writeHead(200, { 'content-length': '5000' }); response.end('x'.repeat(5000)); return }
+    response.writeHead(200); response.end(`剧本 ${request.url}`)
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  closers.push(async () => { await new Promise<void>((resolve) => { server.close(() => { resolve() }) }) })
+  const files = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const f = await tools({ cwd })
+  f.shellSearch.mockResolvedValue({ items: [{ id: 2014, name: '总裁老爹的试心局', episodes: 72, group: '王龙', summary: '简介' }, { id: 2020, name: '总裁老爹的试心局 2' }], page: 1, has_more: false })
+  expect(await f.call('drama_script_search', { keyword: '总裁老爹' })).toMatchObject({ state: 'ok', dramas: [{ id: '2014', name: '总裁老爹的试心局', episodes: 72, group: '王龙' }, { id: '2020' }] })
+  f.shellScripts.mockResolvedValue({ items: [{ id: 1, name: '第1集.docx', bytes: 9, episode: 1 }, { id: 2, name: '../越界.txt', bytes: 10 }, { id: 3, name: '大.docx', bytes: 5000 }, { id: 4, name: '多余.txt' }] })
+  f.shellFileUrl.mockImplementation(async id => ({ url: `${files}/${id}`, expires_at: NOW + 600_000 }))
+  await mkdir(join(cwd, '剧本库', '剧壳', '总裁老爹的试心局'), { recursive: true })
+  await writeFile(join(cwd, '剧本库', '剧壳', '总裁老爹的试心局', '_越界.txt'), '别人的')
+  const saved = await f.call('drama_script_download', { name: '总裁老爹的试心局' })
+  expect(f.shellScripts).toHaveBeenCalledWith('2014')
+  expect(saved).toMatchObject({ state: 'ok', id: '2014', folder: join('剧本库', '剧壳', '总裁老爹的试心局'),
+    files: [{ path: join('剧本库', '剧壳', '总裁老爹的试心局', '第1集.docx'), bytes: 9, episode: 1 }] })
+  expect(await readFile(join(cwd, '剧本库', '剧壳', '总裁老爹的试心局', '第1集.docx'), 'utf8')).toBe('剧本 /1')
+  expect(await readFile(join(cwd, '剧本库', '剧壳', '总裁老爹的试心局', '_越界.txt'), 'utf8')).toBe('别人的')
+  const notes = (saved.notes as string[]).join('\n')
+  expect(notes).toContain('没有覆盖')
+  expect(notes).toContain('太大')
+  expect(notes).toContain('只下了前 3 个')
+  expect(JSON.stringify(saved)).not.toContain(files)
+  // The same file again is skipped; an ambiguous name lists the candidates instead of guessing.
+  expect((await f.call('drama_script_download', { id: '2014', name: '总裁老爹的试心局' })).files).toEqual([
+    { path: join('剧本库', '剧壳', '总裁老爹的试心局', '第1集.docx'), bytes: 9, episode: 1, skipped: true }])
+  f.shellSearch.mockResolvedValueOnce({ items: [{ id: 1, name: '同名' }, { id: 2, name: '同名' }], page: 1, has_more: false })
+  expect(await f.call('drama_script_download', { name: '同名' })).toMatchObject({ state: 'choose', dramas: [{ id: '1' }, { id: '2' }] })
+  // A download by id is named after the title search gave it; titles shared by two dramas get the id; an unknown id gets `剧壳-<id>`.
+  f.shellScripts.mockResolvedValue({ items: [{ id: 7, name: '第1集.docx', bytes: 9, episode: 1 }] })
+  expect(await f.call('drama_script_download', { id: '2014' })).toMatchObject({ folder: join('剧本库', '剧壳', '总裁老爹的试心局') })
+  expect(await f.call('drama_script_download', { id: '2' })).toMatchObject({ folder: join('剧本库', '剧壳', '同名-2') })
+  expect(await f.call('drama_script_download', { id: '9001' })).toMatchObject({ folder: join('剧本库', '剧壳', '剧壳-9001') })
+  expect(await f.call('drama_script_download', { id: '9002', name: '新剧/第二季' })).toMatchObject({ folder: join('剧本库', '剧壳', '新剧_第二季') })
+  f.shellScripts.mockRejectedValueOnce(new MuseConnectorError('not-connected'))
+  const refused = await f.call('drama_script_download', { id: '9' })
+  expect(refused).toMatchObject({ state: 'error', code: 'not-connected' })
+  expect(refused.guidance).toContain('连接器')
+})

@@ -1,0 +1,110 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm,stat,mkdir,chmod} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {realpathSync} from 'node:fs';
+import {openGenStore,codePointPrefix} from './gen-store.mjs';
+
+async function fresh(t,now){
+ const root=await mkdtemp(join(realpathSync(tmpdir()),'muse-gen-store-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const file=join(root,'generations','generations.sqlite'),store=await openGenStore(file,{now});t.after(()=>store.close());
+ return {root,file,store};
+}
+const job=(id,fields={})=>({id,account_id:'acct',request_id:'r-'+id,params_hash:'h',kind:'image',provider:'jubian',model:'m',status:'queued',cost_state:'estimated',created_at:1000,started_at:1000,
+ prompt_preview:'p',prompt_head:'prompt '+id,units_json:'{}',outputs_json:'[]',attempts_json:'[]',params_json:JSON.stringify({prompt:'secret prompt '+id}),carded:0,...fields});
+
+test('creates a private directory and file, WAL journal, schema version 2',async t=>{
+ const {root,file,store}=await fresh(t,()=>5);
+ assert.equal((await stat(join(root,'generations'))).mode&0o777,0o700);
+ assert.equal((await stat(file)).mode&0o777,0o600);
+ assert.ok(store.insert(job('gj_a')));
+ const {DatabaseSync}=await import('node:sqlite');const reader=new DatabaseSync(file,{readOnly:true});
+ try{
+  assert.equal(reader.prepare('PRAGMA journal_mode').get().journal_mode,'wal');
+  assert.equal(reader.prepare('PRAGMA user_version').get().user_version,2);
+  const columns=reader.prepare('PRAGMA table_info(generations)').all().map(row=>row.name);
+  for(const name of ['id','account_id','request_id','params_hash','kind','provider','model','status','progress','project','purpose','episode','prompt_preview','prompt_head','units_json','quote_fen','cost_fen','cost_state','carded','upstream_task_id','outputs_json','attempts_json','error_kind','error_text','created_at','started_at','finished_at','updated_at'])assert.ok(columns.includes(name),name);
+  const indexes=reader.prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='generations'").all().map(row=>row.name);
+  for(const name of ['generations_request','generations_account_time','generations_updated'])assert.ok(indexes.includes(name),name);
+  const plan=reader.prepare("EXPLAIN QUERY PLAN SELECT id FROM generations WHERE account_id=? AND created_at>=? AND created_at<=? ORDER BY created_at DESC,id DESC LIMIT 5").all('a',0,1).map(row=>row.detail).join(' ');
+  assert.match(plan,/generations_account_time/);assert.doesNotMatch(plan,/TEMP B-TREE/);
+ }finally{reader.close();}
+});
+
+test('a version 1 database gains the purpose and episode columns',async t=>{
+ const {file,store}=await fresh(t,()=>5);
+ store.insert(job('gj_old'));store.close();
+ const {DatabaseSync}=await import('node:sqlite');const writer=new DatabaseSync(file);
+ try{writer.exec('ALTER TABLE generations DROP COLUMN purpose;ALTER TABLE generations DROP COLUMN episode;PRAGMA user_version=1;');}finally{writer.close();}
+ const reopened=await openGenStore(file,{now:()=>6});t.after(()=>reopened.close());
+ assert.equal(reopened.get('gj_old').purpose,null);
+ assert.ok(reopened.insert(job('gj_new',{request_id:'r-new',purpose:'asset',episode:12})));
+ assert.equal(reopened.get('gj_new').purpose,'asset');assert.equal(reopened.get('gj_new').episode,12);
+ const reader=new DatabaseSync(file,{readOnly:true});
+ try{assert.equal(reader.prepare('PRAGMA user_version').get().user_version,2);}finally{reader.close();}
+});
+
+test('refuses a shared directory',async t=>{
+ const root=await mkdtemp(join(realpathSync(tmpdir()),'muse-gen-store-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ await mkdir(join(root,'shared'));await chmod(join(root,'shared'),0o755);
+ await assert.rejects(openGenStore(join(root,'shared','g.sqlite')),/private/);
+ await assert.rejects(openGenStore('relative.sqlite'),/absolute/);
+});
+
+test('one row per account and request id; guarded updates move updated_at',async t=>{
+ let clock=100;const {store}=await fresh(t,()=>clock);
+ assert.equal(store.insert(job('gj_1')),true);
+ assert.equal(store.insert(job('gj_2',{request_id:'r-gj_1'})),false,'same account + request id');
+ assert.equal(store.insert(job('gj_3',{account_id:'other',request_id:'r-gj_1'})),true);
+ assert.equal(store.byRequest('acct','r-gj_1').id,'gj_1');
+ clock=200;
+ assert.equal(store.update('gj_1',{status:'running'},['queued']),true);
+ assert.equal(store.update('gj_1',{status:'running'},['queued']),false,'guard holds');
+ assert.equal(store.get('gj_1').updated_at,200);
+ assert.throws(()=>store.update('gj_1',{account_id:'x'}),/Unknown generation column/);
+ assert.equal(store.getMany(['gj_1','gj_3','missing']).size,2);
+});
+
+test('listing scans the account index newest first, pages with a cursor and stops at the scan limit',async t=>{
+ const {store}=await fresh(t,()=>1);
+ for(let i=0;i<30;i++)store.insert(job('gj_'+String(i).padStart(2,'0'),{created_at:1000+i,kind:i%3===0?'video':'image'}));
+ store.insert(job('gj_x',{account_id:'other',created_at:1010}));
+ const first=store.list({accountId:'acct',from:0,to:5000,match:()=>true,limit:10});
+ assert.deepEqual(first.rows.map(row=>row.id),Array.from({length:10},(_,i)=>'gj_'+String(29-i)));
+ assert.deepEqual(first.next,{createdAt:1020,id:'gj_20'});
+ const second=store.list({accountId:'acct',from:0,to:5000,before:first.next,match:()=>true,limit:10});
+ assert.equal(second.rows[0].id,'gj_19');
+ const last=store.list({accountId:'acct',from:0,to:5000,before:{createdAt:1005,id:'gj_05'},match:()=>true,limit:10});
+ assert.equal(last.rows.length,5);assert.equal(last.next,null);
+ const videos=store.list({accountId:'acct',from:0,to:5000,match:row=>row.kind==='video',limit:50,scanLimit:7});
+ assert.deepEqual(videos.rows.map(row=>row.id),['gj_27','gj_24']);
+ assert.deepEqual(videos.next,{createdAt:1023,id:'gj_23'},'scan limit reached: resume after the last scanned row');
+ assert.equal(store.list({accountId:'acct',from:1028,to:1029,match:()=>true,limit:50}).rows.length,2);
+});
+
+test('recovery keeps the oldest queued jobs, refunds the rest, and marks unsent-or-not running jobs uncertain',async t=>{
+ let clock=10;const {store}=await fresh(t,()=>clock);
+ store.insert(job('gj_q1',{created_at:1}));store.insert(job('gj_q2',{created_at:2}));store.insert(job('gj_q3',{created_at:3}));
+ store.insert(job('gj_r1',{status:'running'}));store.insert(job('gj_r2',{status:'running',upstream_task_id:'task-1',kind:'video'}));
+ clock=50;
+ assert.deepEqual(store.recover({keepQueued:2,interrupted:'重启',uncertain:'不确定'}),{interrupted:1,uncertain:1});
+ assert.deepEqual(store.queued(10).map(row=>row.id),['gj_q1','gj_q2']);
+ const refunded=store.get('gj_q3');assert.equal(refunded.status,'failed');assert.equal(refunded.cost_fen,0);assert.equal(refunded.cost_state,'exact');
+ assert.doesNotMatch(refunded.params_json,/secret prompt/);
+ const uncertain=store.get('gj_r1');assert.equal(uncertain.status,'uncertain');assert.equal(uncertain.finished_at,50);assert.doesNotMatch(uncertain.params_json,/secret prompt/);
+ assert.deepEqual(store.runningWithTask(10).map(row=>row.id),['gj_r2']);
+});
+
+test('uploads are recorded per ref',async t=>{
+ const {store}=await fresh(t,()=>7);
+ store.addInput({ref:'gi_1',account_id:'acct',key:'muse-gen/in/202611/gi_1.png',kind:'image',mime:'image/png',bytes:10,sha256:'0'.repeat(64)});
+ assert.deepEqual({...store.input('gi_1')},{ref:'gi_1',account_id:'acct',key:'muse-gen/in/202611/gi_1.png',kind:'image',mime:'image/png',bytes:10,sha256:'0'.repeat(64),created_at:7});
+ assert.equal(store.input('gi_2'),undefined);
+ store.close();assert.throws(()=>store.get('x'),/closed/);
+});
+
+test('code point prefixes never split a surrogate pair',()=>{
+ assert.equal(codePointPrefix('ab😀cd',3),'ab😀');
+ assert.equal(codePointPrefix('短',500),'短');
+});

@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write apps/muse-download-web/README.md
+/:
+  en: 91ae58fad003765d
+  zh: b7b7105c4e01d4d5
+/muse-download-page:
+  en: a74bc992ed4032ff
+  zh: 864ff156d0ccc4b1
+/muse-download-page/summary:
+  en: 616bb11d4ff9d196
+  zh: f8237435a581e15f
+/muse-download-page/contents:
+  en: 692f0a5664e184b5
+  zh: e415a51ee07df84b
+/muse-download-page/build:
+  en: 0abd6ac06dc8180f
+  zh: 1c9736f463d96214
+/muse-download-page/data:
+  en: e1f4cb683f298ce9
+  zh: bf9027302b5c9fff
+/muse-download-page/rendering-and-fallbacks:
+  en: 1fcd75363765ec12
+  zh: fc24b4c529c99b96
+/muse-download-page/tests:
+  en: aea8c1f5c7d197e6
+  zh: a85626d31ced9a93

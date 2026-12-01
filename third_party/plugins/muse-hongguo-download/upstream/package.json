@@ -1,0 +1,8 @@
+{
+  "name": "hongguo-drama-vendor",
+  "version": "8.5.0",
+  "type": "commonjs",
+  "license": "GPL-3.0",
+  "upstream": "https://github.com/jackotom/hongguo-drama",
+  "revision": "d71d6472056969493a2aedff05d5e8662369efbe"
+}

@@ -1,0 +1,77 @@
+OpenChatCut timeline and editor core, copied for the Muse edit card
+====================================================================
+
+Upstream:  OpenChatCut, https://github.com/0xsline/OpenChatCut
+Release:   v0.2.8 (2026-08-20)
+Commit:    721dd05845c3869a2252fcc6fcc9633bd729aa23
+Licence:   AGPL-3.0-or-later, full text in LICENSE
+Copied:    2026-11-27
+
+Everything in this directory, including the files added here, is covered by AGPL-3.0-or-later.
+Upstream copyright notices stay as they are in each file. OpenChatCut is not affiliated with Muse.
+
+What was copied
+  144 files (20738 lines of TypeScript): the timeline interface (src/components/timeline), the editor
+  reducers and store (src/editor), captions, transcript types, the skin tokens, the two dictionaries (src/i18n),
+  and the shared timeline geometry (shared/). They are byte for byte as in v0.2.8, except the files named under
+  "What was changed".
+
+What was changed (2026-11-27)
+  src/index.css   the @font-face blocks were removed: the Geist and Ioskeley Mono font files are not shipped, the
+                  system fonts are used.
+  src/media/clipPreview.ts   a source the card's host can make previews for (window.museClipPreview) is fetched from the
+                  host's routes instead of /api/filmstrip and /api/waveform; isPreviewable accepts it. Nothing else changed.
+
+What was changed (2026-11-28)
+  src/components/timeline/timelineUtil.ts   HEADER_W, the width of the track-head column, is 30 instead of 212 (16 from
+                  2026-11-28 to 2026-11-30): the card shows only a lane icon there, so the clips get the room. Every position of
+                  the timeline reads this constant, so the ruler, the playhead and pointer positions stay in line.
+  stubs/          small Muse files that stand in for upstream modules the card does not use. The build
+                  (integrations/muse-cut/card/build.mjs) points these imports at them instead of the upstream files:
+  src/audio/recorder
+  src/agent/selection-refs
+  src/media/clipExport
+  src/media/upload
+  src/media/mediaProbe
+  src/media/mediaAssetRelink
+  src/library/pluginResources
+  src/gl/customTransitions
+  src/gl/fx/effects
+  src/editor/initial
+  src/audio/isolateVoice
+  src/scene-detection/SceneDetectionDialog
+  src/tracking/MotionTrackingDialog
+  src/captions/translate
+  src/multicam/sync
+  src/components/timeline/ClipContextMenu   (since 2026-11-30 a copy of the upstream menu without comments, AI multicam
+                  sync, linking and sync-locking clips, copying and pasting effects, relinking a file, exporting motion graphics
+                  and converting to video; the upstream file is still here, unchanged, and is not built into the card)
+  The stand-in for src/agent/selection-refs hands a clip picked with "add to AI chat" to the card as a window event.
+
+What was changed (2026-11-30)
+  src/components/timeline/Timeline.tsx   each track row carries data-track with its id, and the rows the card passes as
+                  museLanes are drawn under the track they name (Fragment imported for that); museTrackOverlay draws over a
+                  track's row without taking pointer events.
+  src/components/timeline/useTimelineController.ts   the height of those rows counts in tracksHeight, in trackFromClientY and
+                  in the marquee, and museRowHeight lets the card set a track's row height.
+  src/components/timeline/timelineTypes.ts   copied from upstream (it was not copied before; only its types are used), with
+                  the props museLanes and museRowHeight and the type MuseLane added.
+  src/editor/museMagnet.ts   new (2026-12-01): the magnetic main track. With museMagnet set on a timeline, its main track's clips
+                  follow one another from frame 0, linked clips on other tracks move with them, and a drag on that track shows the
+                  other clips making way.
+  src/editor/timelineTypes.ts   the optional field museMagnet on TimelineState.
+  src/editor/reducerTimeline.ts   reduce closes up the magnetic main track after every change, before the overlap guard.
+  src/components/timeline/useTimelinePointer.ts   on the magnetic main track a move is not held back by the other clips and
+                  lands where museMagnetPlan puts it,
+                  and a trimmed clip keeps its start with no limit from the clip before it; the pointer state carries that plan.
+  src/components/timeline/TrackLane.tsx   draws the main clips where that plan puts them while a drag is under way.
+  src/shortcuts/catalog.ts, keymap.ts, match.ts, shortcutScope.ts, timelineApi.ts, useShortcutDispatcher.ts,
+                  useActionBindings.ts   copied byte for byte from upstream: the card binds OpenChatCut's own shortcuts.
+
+What is not here
+  Remotion and every module that imports it (the preview player, the timeline as a Remotion video, GL transitions
+  and effects, browser export). The card has its own preview player and exports through ffmpeg. The AI model
+  packages and the speech recognition providers are not used either.
+
+Where the source is
+  This is the whole directory. The card that uses it is integrations/muse-cut/card, in the same repository.

@@ -1,0 +1,82 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/host/muse-account/README.md
+/:
+  en: 65cb1bbdd702c992
+  zh: e3a24621dbe9ca7f
+/deepseek-ai-dsh-muse-account:
+  en: db5527a4bb7a543e
+  zh: 8af3bc11b56325b5
+/deepseek-ai-dsh-muse-account/summary:
+  en: 89d51cb7116766b1
+  zh: ac6ecb9f6d023eb2
+/deepseek-ai-dsh-muse-account/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: ffab54373e9e61f0
+/deepseek-ai-dsh-muse-account/use-this-package:
+  en: 010429769a0db1b5
+  zh: 67f7061b6adb2894
+/deepseek-ai-dsh-muse-account/use-this-package/account-authorized-web-search:
+  en: 176956ec3d631560
+  zh: 98b06e33be6e5060
+/deepseek-ai-dsh-muse-account/use-this-package/company-media:
+  en: c15e45a0015348d6
+  zh: ad1b22ea68fb34bf
+/deepseek-ai-dsh-muse-account/use-this-package/paid-generation:
+  en: 0030497831a7f836
+  zh: e9649b3f3efbea57
+/deepseek-ai-dsh-muse-account/use-this-package/asset-card:
+  en: e546aa10a4d0e124
+  zh: 67c56de033d801c3
+/deepseek-ai-dsh-muse-account/use-this-package/video-batches:
+  en: 5d3707411a20f00c
+  zh: 1bb00dae54cdab45
+/deepseek-ai-dsh-muse-account/use-this-package/data-station-douyin-downloads:
+  en: feb1248daf8b5c1a
+  zh: e06f298e6806a400
+/deepseek-ai-dsh-muse-account/use-this-package/shared-voice-registration:
+  en: 89d768ad5d812024
+  zh: 84f6e12f149a4c00
+/deepseek-ai-dsh-muse-account/use-this-package/host-credential-reads:
+  en: 503046ea6d7e3d95
+  zh: ac95467cc09f5831
+/deepseek-ai-dsh-muse-account/use-this-package/cloud-transcription:
+  en: 02e153b4cef653cc
+  zh: f309921c3bc409d4
+/deepseek-ai-dsh-muse-account/use-this-package/failure-traces:
+  en: 4003e8d2d003bbd3
+  zh: 507ed0ebb38bc0b1
+/deepseek-ai-dsh-muse-account/use-this-package/minimal-configuration:
+  en: 40cd79a0c6375470
+  zh: c5488cc19858f028
+/deepseek-ai-dsh-muse-account/use-this-package/desktop-access-from-the-website:
+  en: b71274ee0cbd136b
+  zh: 4243b2771dc0b6a4
+/deepseek-ai-dsh-muse-account/understand-the-implementation:
+  en: a62c190bbe864615
+  zh: af70ad6e54cb3826
+/deepseek-ai-dsh-muse-account/further-exploration:
+  en: 8fb653062f85caec
+  zh: 26eef9f888d77a30
+/deepseek-ai-dsh-muse-account/model-experience:
+  en: 215e7ba838619b7b
+  zh: 215e7ba838619b7b
+/deepseek-ai-dsh-muse-account/model-experience/request-context-and-condition:
+  en: cd8530c72534ee6b
+  zh: cd8530c72534ee6b
+/deepseek-ai-dsh-muse-account/model-experience/request-context-and-condition/what-the-model-sees:
+  en: 61c86b976317ac0f
+  zh: beaf36c05ed35dc4
+/deepseek-ai-dsh-muse-account/model-experience/request-context-and-condition/token-effect:
+  en: ffa867c9c1a5b77c
+  zh: 311dd8be1f150c33
+/deepseek-ai-dsh-muse-account/model-experience/request-context-and-condition/kv-cache-effect:
+  en: af02d51bc55cf4af
+  zh: 619bb504dff069e6
+/deepseek-ai-dsh-muse-account/known-limitations-and-deferred-work:
+  en: e7e09fd773617250
+  zh: 3081a32ea6d3578a
+/deepseek-ai-dsh-muse-account/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 8ec3e73528ddb1a6

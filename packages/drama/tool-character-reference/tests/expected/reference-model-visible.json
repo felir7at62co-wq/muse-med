@@ -1,0 +1,25 @@
+{
+  "tool_names": [
+    "drama_character_reference_project",
+    "drama_character_references",
+    "drama_character_reference_view"
+  ],
+  "parameter_names": [
+    "character_id",
+    "role_description",
+    "role_class",
+    "supporting_use_reason",
+    "collection",
+    "required_era",
+    "gender",
+    "style_terms",
+    "trait_terms",
+    "role_terms"
+  ],
+  "result": [
+    {
+      "type": "text",
+      "text": "{\n  \"character_id\": \"heroine\",\n  \"reason\": \"Metadata-ranked candidates for visual inspection.\",\n  \"uncertainty\": [\n    \"metadata_status:pending_review\"\n  ],\n  \"read_only\": true,\n  \"can_publish\": false,\n  \"can_reuse\": false,\n  \"can_bind\": false,\n  \"apply_allowed\": false,\n  \"local_writes\": 0,\n  \"remote_writes\": 0,\n  \"paid_requests\": 0,\n  \"status\": \"candidates\",\n  \"candidates\": [\n    {\n      \"catalog_asset_id\": \"character:muse-character-reference-qa:char_3d_0003\",\n      \"original_asset_id\": \"char_3d_0003\",\n      \"image_sha256\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n      \"collection\": \"urban\",\n      \"format\": \"phase1_v2\",\n      \"metadata_status\": \"pending_review\",\n      \"category\": \"甜宠女主\",\n      \"setting\": \"modern\",\n      \"art_style\": \"stylized\",\n      \"era\": [\n        \"modern\"\n      ],\n      \"gender\": \"female\",\n      \"appearance\": [\n        \"温柔\",\n        \"少女感\"\n      ],\n      \"tags\": [\n        \"甜妹\"\n      ],\n      \"matched_evidence\": [\n        \"era\",\n        \"trait:少女感\"\n      ]\n    }\n  ]\n}"
+    }
+  ]
+}

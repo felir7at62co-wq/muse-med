@@ -1,0 +1,64 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/llm/token-meter/README.md
+/:
+  en: 6eda56ef696001df
+  zh: 13f961071e8609a7
+/deepseek-ai-dsh-token-meter:
+  en: e51cc1114d193318
+  zh: f45cbb692bc8de69
+/deepseek-ai-dsh-token-meter/summary:
+  en: 7f5142b836b0338a
+  zh: 2735005241e2aae2
+/deepseek-ai-dsh-token-meter/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 09388d293f9be9cb
+/deepseek-ai-dsh-token-meter/use-this-package:
+  en: 5907ef1472773a47
+  zh: 06f1e988290a32c6
+/deepseek-ai-dsh-token-meter/use-this-package/when-to-choose-it:
+  en: a446eba49128e721
+  zh: db4baeaf60a20981
+/deepseek-ai-dsh-token-meter/use-this-package/measuring-pressure:
+  en: 2d4ed5a935f89e59
+  zh: 4e718bb03e251c7b
+/deepseek-ai-dsh-token-meter/use-this-package/session-projections:
+  en: ef371b8ebde8d841
+  zh: 36922149c5dff431
+/deepseek-ai-dsh-token-meter/use-this-package/composition:
+  en: 1a0b7f49e01cba08
+  zh: 666213a1024767c5
+/deepseek-ai-dsh-token-meter/use-this-package/reading-the-numbers:
+  en: 4a4008481f5abf00
+  zh: a840d4d219bdf936
+/deepseek-ai-dsh-token-meter/understand-the-implementation:
+  en: 9630d7e26193a512
+  zh: 94222c2a487c4b8c
+/deepseek-ai-dsh-token-meter/understand-the-implementation/design-philosophy:
+  en: 6b046d9d3bce7483
+  zh: 5d3a62f785757842
+/deepseek-ai-dsh-token-meter/understand-the-implementation/source-map:
+  en: b0b48db532222a5e
+  zh: f3aef39ca46c0bdf
+/deepseek-ai-dsh-token-meter/understand-the-implementation/fold-flow:
+  en: c97959d84cf8a1a4
+  zh: f17570caa42a1a8e
+/deepseek-ai-dsh-token-meter/understand-the-implementation/projection-semantics:
+  en: 021ea1afcbe4c76d
+  zh: 2f9909a3ca9e9dbe
+/deepseek-ai-dsh-token-meter/further-exploration:
+  en: 537a67312d0b21b2
+  zh: 721af99892c4dd50
+/deepseek-ai-dsh-token-meter/model-experience:
+  en: 8aae37ff5ed5fc76
+  zh: 5773d20de3acfb4f
+/deepseek-ai-dsh-token-meter/model-experience/kv-cache-effect:
+  en: 40294c1c31b74824
+  zh: c2284876b56d2dbc
+/deepseek-ai-dsh-token-meter/known-limitations-and-deferred-work:
+  en: 4866aeeed470fc89
+  zh: cbbd4b641a979d4d
+/deepseek-ai-dsh-token-meter/known-limitations-and-deferred-work/dev-note:
+  en: 50b57427bfda172e
+  zh: 48d666dcc8c7290f

@@ -1,0 +1,48 @@
+{
+  "exitCode": 0,
+  "lateAbortDelivered": true,
+  "closedTurns": [
+    {
+      "turn": 1,
+      "reason": {
+        "kind": "aborted",
+        "reason": {
+          "kind": "disposed"
+        }
+      }
+    },
+    {
+      "turn": 1,
+      "reason": {
+        "kind": "aborted",
+        "reason": {
+          "kind": "disposed"
+        }
+      }
+    }
+  ],
+  "eventsBeforeClose": [
+    "permission/preset",
+    "sandbox/mode",
+    "approval/policy",
+    "agent/inbox/spliced",
+    "turn/start",
+    "agent/inbox/spliced",
+    "subagent/descriptor",
+    "sandbox/mode",
+    "approval/policy",
+    "permission/preset",
+    "agent/inbox/spliced",
+    "turn/start",
+    "agent/inbox/spliced",
+    "subagent/catalog",
+    "step/start",
+    "system/message",
+    "user/message",
+    "user/message",
+    "user/message",
+    "request/header",
+    "request/context",
+    "session/title"
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "operation": "storyboard_delete",
+  "script_id": 2708,
+  "delete_reason": "Remove the two reviewed offline cards",
+  "authorization_basis": "User authorized deletion of exactly offline cards 701 and 702",
+  "include_generated_media": false,
+  "targets": [
+    {
+      "storyboard_id": 701,
+      "snapshot_hash": "5eeef5bc69de0d1cc6b26d7108708aff627056db5f9fff5fd7e44fb123813b42",
+      "name": "Offline target 701",
+      "episode_id": 35,
+      "duration": null,
+      "prompt": null,
+      "material_count": 0,
+      "tasks": [],
+      "active_generation": false,
+      "unverified_generation": [],
+      "has_generated_media": false
+    },
+    {
+      "storyboard_id": 702,
+      "snapshot_hash": "be04a5d25d83d5f3f65d0bb1390773bdbb5ba3080aff5bfccff99efef5d6c78e",
+      "name": "Offline target 702",
+      "episode_id": 35,
+      "duration": null,
+      "prompt": null,
+      "material_count": 0,
+      "tasks": [],
+      "active_generation": false,
+      "unverified_generation": [],
+      "has_generated_media": false
+    }
+  ],
+  "fingerprint": "4ddaeac4be02c40fa13c5403fe17bf3588ad10a1429927a10dac60e2f1bbb77e"
+}

@@ -1,0 +1,52 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write deploy/gateway/README.md
+/account-gateway-release-from-one-main-commit:
+  en: 5b19d2210f6abaf4
+  zh: d4eeabb96a3ae5a1
+/account-gateway-release-from-one-main-commit/steps:
+  en: 49f8ac8a925a16d2
+  zh: f3f45a4c4f08d0ce
+/account-gateway-release-from-one-main-commit/what-each-script-does-and-touches:
+  en: 142213f0bf0c3e07
+  zh: da42b94660e61bfc
+/account-gateway-release-from-one-main-commit/configuration-a-release-may-need:
+  en: 9b249fbcb3a2c4e2
+  zh: a9204436c5e54cad
+/account-gateway-release-from-one-main-commit/import-timer:
+  en: 95c2c758b5262b68
+  zh: b625075027b577b1
+/account-gateway-release-from-one-main-commit/settings-for-the-next-release:
+  en: 54a5a9aee2ba0371
+  zh: 63e06e40af27a88f
+/account-gateway-release-from-one-main-commit/release-r40-scripts:
+  en: 50b375b062874ca2
+  zh: 35ae4a1a7804f91e
+/account-gateway-release-from-one-main-commit/release-r41-scripts:
+  en: d77360633c867b41
+  zh: 6f2266622f0299f6
+/account-gateway-release-from-one-main-commit/release-r41-1-and-r42-scripts:
+  en: 852dfc35c7b92e90
+  zh: 67f00030f08b8882
+/account-gateway-release-from-one-main-commit/release-r43-scripts:
+  en: f4d40d4c2b400d5f
+  zh: 747451414ea200f7
+/account-gateway-release-from-one-main-commit/r44-release-scripts:
+  en: 5936c2272a971217
+  zh: 1dc6cac254d51bf6
+/account-gateway-release-from-one-main-commit/r45-release-scripts:
+  en: 0da5be5398a3c54b
+  zh: 7ca3abe4f652b8bc
+/account-gateway-release-from-one-main-commit/r46-release-scripts:
+  en: bee10cbde70b8699
+  zh: b7c60696cfc555ea
+/account-gateway-release-from-one-main-commit/r47-release-scripts:
+  en: b35dd0eb66d160e0
+  zh: 06e16d5c0fa91d99
+/account-gateway-release-from-one-main-commit/r48-release-scripts:
+  en: e46743d318dca0a6
+  zh: ae704ced1a9b15e3
+/account-gateway-release-from-one-main-commit/r49-release-scripts:
+  en: 8ccd09448d2fb835
+  zh: dc0fb026c334322e

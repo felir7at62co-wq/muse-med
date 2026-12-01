@@ -1,0 +1,10 @@
+version: 1
+scenario: web-fetch
+profile: headless
+composition: web
+recording: live
+permission: workspace-write
+header:
+  class: web
+  pin: true
+writerOutput: true

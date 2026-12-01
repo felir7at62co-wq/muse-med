@@ -1,0 +1,49 @@
+# Replay optional source-project diagnostics through the product PTC composition.
+- id: llm-deepseek
+  disabled: true
+
+- insert:
+    - id: llm-replay
+      name: '@deepseek-ai/dsh-llm-replay'
+      config:
+        providers:
+          - id: deepseek-official
+            name: DeepSeek
+            models:
+              - id: deepseek-v4-flash
+                contextWindow: 1000000
+                defaultMaxTokens: 256000
+                reasoningEfforts: [off, low, high, max]
+                defaultReasoningEffort: max
+    - id: agent-preset-registry
+      name: '@deepseek-ai/dsh-agent-preset-registry'
+      config:
+        default: creation
+    - id: snapshot-creation-preset
+      name: './creation-preset-fixture.mjs'
+
+- id: tool-bash
+  disabled: true
+
+- id: tool-pwsh
+  disabled: true
+
+- id: sandbox
+  name: '@deepseek-ai/dsh-sandbox-local'
+  config:
+    runnerCommand:
+      - bash
+      - -c
+      - while [ "$1" != "--" ]; do shift; done; shift; exec "$@"
+      - passthrough-runner
+    runnerFailureSignatures:
+      - 'passthrough-runner: profile rejected'
+
+# Keep unrelated host stack locations out of this argument-diagnostic replay.
+- id: ptc-runtime
+  config:
+    launch:
+      kind: node-script
+      executable: !!js process.execPath
+      bootstrapPath: !!js >-
+        process.cwd() + '/ptc-binding-bootstrap.mjs'

@@ -1,0 +1,8 @@
+OCR source: fixture.mp4
+Text source: ocr
+Scan status: failed
+Text status: indeterminate
+Scanned interval: 00:00:00.000 - 00:00:01.000
+Language: auto
+
+No frames were extracted. Check that the source video plays in the requested range. If it plays, try a shorter range. Keep the original. Use a verified playable copy for diagnosis if the original cannot be decoded.

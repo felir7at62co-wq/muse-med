@@ -1,0 +1,85 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/drama/drama-settings/README.md
+/:
+  en: 42477ec177c5d806
+  zh: 665d2e3aaaedb210
+/deepseek-ai-dsh-drama-settings:
+  en: 00c38fd157cb173e
+  zh: bedf86b125ca1453
+/deepseek-ai-dsh-drama-settings/summary:
+  en: ad821be15b65f639
+  zh: 772c69f6f9f267a9
+/deepseek-ai-dsh-drama-settings/table-of-contents:
+  en: 3d8ec0a52fe1eec4
+  zh: 73cbf8832a281024
+/deepseek-ai-dsh-drama-settings/use-this-package:
+  en: cad14ba7e2e01ae8
+  zh: d5ea656d7c22ad77
+/deepseek-ai-dsh-drama-settings/use-this-package/the-project-bible:
+  en: 76c8ebd31f04f734
+  zh: d09411ec05b66b48
+/deepseek-ai-dsh-drama-settings/use-this-package/move-production-to-another-project:
+  en: 28cc2280c29e53a7
+  zh: 7d9f10ec97877e15
+/deepseek-ai-dsh-drama-settings/use-this-package/the-settings-page:
+  en: b3965e21d1dba907
+  zh: 807a343eda8042dd
+/deepseek-ai-dsh-drama-settings/use-this-package/the-asset-image-route:
+  en: 2771a32bca03daa9
+  zh: b580a9d8446c0669
+/deepseek-ai-dsh-drama-settings/use-this-package/the-component-list:
+  en: 9fcb515752ea6e26
+  zh: 1fe1a9ec7d845bf9
+/deepseek-ai-dsh-drama-settings/understand-the-implementation:
+  en: 3a9c1d3f3cf0bda4
+  zh: f77e2c1a547fbfac
+/deepseek-ai-dsh-drama-settings/further-exploration:
+  en: 4de152b88a1c23ba
+  zh: b81cda8fe6fd2dc1
+/deepseek-ai-dsh-drama-settings/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-drama-settings/model-experience/tool-schemas-when-settings-and-tools-are-available:
+  en: ed5491929894b8fb
+  zh: 6aed450783cef594
+/deepseek-ai-dsh-drama-settings/model-experience/tool-schemas-when-settings-and-tools-are-available/what-the-model-sees:
+  en: 31e4765fe0465bc8
+  zh: 01522a4a9006e37a
+/deepseek-ai-dsh-drama-settings/model-experience/tool-schemas-when-settings-and-tools-are-available/token-effect:
+  en: c58840693b0aab14
+  zh: 48d5900b2212df25
+/deepseek-ai-dsh-drama-settings/model-experience/tool-schemas-when-settings-and-tools-are-available/kv-cache-effect:
+  en: c6a94500ba866dd5
+  zh: 5357aea4e4c418b8
+/deepseek-ai-dsh-drama-settings/model-experience/draft-directory-tool-results:
+  en: 81746a840a2ea7a7
+  zh: 655147eed95cd209
+/deepseek-ai-dsh-drama-settings/model-experience/draft-directory-tool-results/what-the-model-sees:
+  en: 3d65ca8ba0fa4a3d
+  zh: b68773a31dae3c7a
+/deepseek-ai-dsh-drama-settings/model-experience/draft-directory-tool-results/token-effect:
+  en: 41c05b3bd1af00dd
+  zh: 467266a009098aae
+/deepseek-ai-dsh-drama-settings/model-experience/draft-directory-tool-results/kv-cache-effect:
+  en: c1854da073069f5d
+  zh: 6380299add9bbc68
+/deepseek-ai-dsh-drama-settings/model-experience/project-bible-tool-results:
+  en: 591cbe184a8532bd
+  zh: 409e84310831b71f
+/deepseek-ai-dsh-drama-settings/model-experience/project-bible-tool-results/what-the-model-sees:
+  en: d435276856cfd618
+  zh: 9414b9c77f67256c
+/deepseek-ai-dsh-drama-settings/model-experience/project-bible-tool-results/token-effect:
+  en: e2e1af5dbfa59f41
+  zh: 366ed3ecb83a4a5c
+/deepseek-ai-dsh-drama-settings/model-experience/project-bible-tool-results/kv-cache-effect:
+  en: c9877a74140a9faf
+  zh: dafaa9d8d19a6007
+/deepseek-ai-dsh-drama-settings/known-limitations-and-deferred-work:
+  en: f6a0abfd5596c45d
+  zh: 42aed28a6ba469d0
+/deepseek-ai-dsh-drama-settings/known-limitations-and-deferred-work/dev-note:
+  en: a683847a091f1c06
+  zh: 5405ea80c3c049a6

@@ -1,0 +1,13 @@
+# dsh bundle patch: inserts this plugin into a profile's layer stack.
+- insert:
+    - id: dsh-visualize
+      name: '@nagi-ovo/dsh-visualize'
+    # Services generated cards may read. A source is readable only when it is listed here
+    # and a plugin registered it.
+    - id: dsh-visualize-bridge
+      name: '@nagi-ovo/dsh-visualize/bridge'
+      config:
+        sources: [transcription_board, spending, generation_job, video_models, video_estimate, video_batch]
+        # Tools a card's form may ask for: the single-point generation tools and the video batch tools. Never one that
+        # spends company credit or one only the owner may use.
+        actions: [image_generate, video_generate, video_upscale, subtitle_erase, image_contact_sheet, video_settings, video_batch]

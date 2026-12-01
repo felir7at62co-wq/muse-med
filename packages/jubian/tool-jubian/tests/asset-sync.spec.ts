@@ -1,0 +1,88 @@
+/** The asset sync service puts one project image into the project's 剧变 asset library through the loaded plugin. */
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, it, vi } from 'vitest'
+import type { Context } from '@deepseek-ai/cordis'
+import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
+import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import Tools from '@deepseek-ai/dsh-tools'
+import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
+import { configurationFixture } from '../../../settings/settings/tests/configuration-fixture.ts'
+import { ASSET_SYNC_SERVICE, jubianAssetSync, type JubianAssetSync } from '../src/asset-sync.ts'
+import * as Jubian from '../src/index.ts'
+
+async function project(root: string, config?: object): Promise<string> {
+  const dir = join(root, 'drama')
+  await mkdir(join(dir, 'assets', '道具'), { recursive: true })
+  if (config !== undefined) await writeFile(join(dir, 'project_config.json'), JSON.stringify(config))
+  await writeFile(join(dir, 'assets', '道具', '钢夹-v1.png'), Buffer.from('png'))
+  return dir
+}
+
+it('is provided by the loaded plugin and registers a project image once under its key', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'jubian-asset-sync-'))
+  let ctx: Context | undefined
+  const rows: Record<string, unknown>[] = [], posts: Record<string, unknown>[] = []
+  const imageUrl = 'https://media.example/trap.png'
+  const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input.toString())
+    const path = url.pathname.replace('/prod-api', '')
+    if (init?.method === 'POST' && path === '/aigc/asset') {
+      if (typeof init.body !== 'string') throw new Error('Expected a JSON registration')
+      const body = JSON.parse(init.body) as Record<string, unknown>
+      posts.push(body)
+      rows.push({ id: 601, scriptId: 2708, assetType: body.assetType, assetName: body.assetName, assetUrl: body.url })
+      return Response.json({ code: 200, data: null })
+    }
+    if (path === '/aigc/asset/list') return Response.json({ code: 200, data: { total: rows.length, rows } })
+    return Response.json({ code: 200, data: rows.find(row => path === `/aigc/asset/${String(row.id)}`) ?? null })
+  })
+  try {
+    const dir = await project(root, { jubian_script_id: '2708' })
+    const configured = await configurationFixture({ hmr: false, rows: [
+      { id: 'executor', name: 'cordis:native-executor' }, { id: 'prompt', name: 'cordis:prompt' },
+      { id: 'tools', name: 'cordis:tools' }, { id: 'credentials', name: 'cordis:credentials',
+        config: { JUBIANAI_ADMIN_TOKEN: 'offline-asset-sync' } },
+      { id: 'jubian', name: 'cordis:jubian', config: { baseUrl: 'https://asset-sync.invalid/prod-api',
+        ledgerRoot: join(root, 'ledger'), workspaceSecrets: false } },
+    ], builtins: { 'native-executor': NativeToolExecutor, prompt: SystemPrompt, tools: Tools,
+      credentials: MemoryCredentials, jubian: Jubian } })
+    ctx = configured.ctx
+    const sync = ctx.get(ASSET_SYNC_SERVICE) as JubianAssetSync | undefined
+    expect(sync).toBeDefined()
+    const request = { projectDir: dir, kind: 'prop' as const, name: '钢夹-v1', url: imageUrl, key: 'muse-asset-trap-1' }
+    expect(await sync?.register(request)).toEqual({ status: 'verified', scriptId: 2708, assetId: '601' })
+    expect(await sync?.register(request)).toEqual({ status: 'verified', scriptId: 2708, assetId: '601' })
+    expect(posts).toEqual([{ scriptId: 2708, assetName: '钢夹-v1', assetType: 3, isLocal: 1, url: imageUrl }])
+    await expect(sync?.register({ ...request, url: 'https://media.example/other.png' })).rejects.toThrow()
+  } finally {
+    await ctx?.fiber.dispose()
+    transport.mockRestore()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('uploads only images inside a project that names a 剧变 project, and passes a refusal on', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'jubian-asset-upload-'))
+  try {
+    const upload = vi.fn(async () => ({ materialUrl: 'https://media.example/up.png', materialType: 'image', sortOrder: 1 }))
+    const register = vi.fn()
+    const sync = jubianAssetSync({ client: new JubianClient({ credential: async () => 'token' }), ledger: new JubianLedger({ root: join(root, 'ledger') }),
+      scan: { pageSize: 10, pageLimit: 1 }, steps: { upload, register } })
+    const bare = await project(join(root, 'bare'))
+    expect(await sync.upload({ projectDir: bare, file: 'assets/道具/钢夹-v1.png' })).toEqual({ state: 'no-project' })
+    await expect(sync.register({ projectDir: bare, kind: 'prop', name: 'x', url: 'https://media.example/up.png', key: 'k' })).rejects.toThrow(/jubian_script_id/)
+    const dir = await project(join(root, 'bound'), { jubian_script_id: 2708 })
+    expect(await sync.upload({ projectDir: dir, file: 'assets/道具/钢夹-v1.png' })).toEqual({ state: 'uploaded', url: 'https://media.example/up.png' })
+    expect(upload).toHaveBeenCalledWith(expect.anything(), Buffer.from('png'), {})
+    await writeFile(join(root, 'outside.png'), Buffer.from('png'))
+    expect(await sync.upload({ projectDir: dir, file: '../../outside.png' })).toEqual({ state: 'refused', reason: '图片不在项目文件夹里' })
+    upload.mockResolvedValueOnce({ uploaded: false, status: 'alignment_required', guidance: '两条边必须是 16 的倍数' } as never)
+    expect(await sync.upload({ projectDir: dir, file: 'assets/道具/钢夹-v1.png' })).toEqual({ state: 'refused', reason: '两条边必须是 16 的倍数' })
+    expect(register).not.toHaveBeenCalled()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

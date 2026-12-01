@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for 2026-09-24-pinned-runtime-product-migration.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/architecture/2026-09-24-pinned-runtime-product-migration.md
+/agent-note-pin-the-dsh-runtime-and-give-the-product-its-own-version:
+  en: c909546bbb893845
+  zh: e07cf8f3e335afa1
+/agent-note-pin-the-dsh-runtime-and-give-the-product-its-own-version/problem:
+  en: 3b8e459e16571118
+  zh: 239feebcdb3b2bdc
+/agent-note-pin-the-dsh-runtime-and-give-the-product-its-own-version/proposal:
+  en: c4dfa562c0bef1b6
+  zh: 3cc49b02731d3453
+/agent-note-pin-the-dsh-runtime-and-give-the-product-its-own-version/what-is-deliberately-not-yet-done:
+  en: b64d15c14cce56ad
+  zh: fcf979e884ff000d
+/agent-note-pin-the-dsh-runtime-and-give-the-product-its-own-version/alternatives-considered:
+  en: 8de856b55e91aa2b
+  zh: b2e5c53f977b918b
+/agent-note-pin-the-dsh-runtime-and-give-the-product-its-own-version/risks:
+  en: e32def5f3ee588ef
+  zh: 2a1717210a25bae2
+/agent-note-pin-the-dsh-runtime-and-give-the-product-its-own-version/acceptance-criteria:
+  en: f0cbe230c3e166ce
+  zh: 1abdfdac54407c4d

@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/client/ui-muse-data/README.md
+/:
+  en: afdc6d88bcb5a965
+  zh: c1a024a9253cbd78
+/deepseek-ai-dsh-client-ui-muse-data:
+  en: 9aa0ed4855cd4fa4
+  zh: a620824ee442db79
+/deepseek-ai-dsh-client-ui-muse-data/summary:
+  en: f878a8ac783cbe35
+  zh: 0e25557b0fe6cda8
+/deepseek-ai-dsh-client-ui-muse-data/table-of-contents:
+  en: d4e9596852e22009
+  zh: b400ee6889b06318
+/deepseek-ai-dsh-client-ui-muse-data/use-this-package:
+  en: e27b866093a2254e
+  zh: 5465c97252947627
+/deepseek-ai-dsh-client-ui-muse-data/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-client-ui-muse-data/model-experience/opening-the-tabs:
+  en: 1574e8fee0b4e6dc
+  zh: d803700cf142ead0
+/deepseek-ai-dsh-client-ui-muse-data/model-experience/opening-the-tabs/what-the-model-sees:
+  en: 1df50c41f254f456
+  zh: a3b50a694893143b
+/deepseek-ai-dsh-client-ui-muse-data/model-experience/opening-the-tabs/token-effect:
+  en: 0322725f3683b710
+  zh: 37454d8b1c59bc65
+/deepseek-ai-dsh-client-ui-muse-data/model-experience/opening-the-tabs/kv-cache-effect:
+  en: 475708423c9b0bf6
+  zh: 87df19bdff0976b3
+/deepseek-ai-dsh-client-ui-muse-data/known-limitations-and-deferred-work:
+  en: 894c262745ea901b
+  zh: eb17ed8cd0b347f4
+/deepseek-ai-dsh-client-ui-muse-data/known-limitations-and-deferred-work/dev-note:
+  en: 45ec51258109208a
+  zh: df6c6297ba72dc14
