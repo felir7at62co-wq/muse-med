@@ -64,3 +64,12 @@ test('writing the viewers file writes the money tree too, and a failed tree writ
  try{writeViewers({config:{...config,moneyTreeFile:join(dir,'missing','tree.json')},org,state,now:6});}finally{console.error=original;}
  assert.equal(logged,1);assert.equal(JSON.parse(readFileSync(config.viewersFile,'utf8')).generated_at,6);
 });
+
+test('paths that start at the Feishu root name the first-level department below it, as the gateway does',async()=>{
+ const {moneyTreeDocument}=await import('./money-tree.mjs');
+ const root=['0','企业（根部门）'];
+ const document=moneyTreeDocument({people:{groups:new Map([['u2',{head:'u2',people:new Map([['u2','组长乙'],['u3','丙']])}]])},assignments:[{lead:'u2',department:'d1'}],
+  org:{members:[{id:'u2',name:'组长乙',departmentPaths:[path(root,TOP,ONE)]},{id:'u3',name:'丙',departmentPaths:[path(root,TOP,ONE)]}]},owner:'u0',now:5});
+ assert.deepEqual(document.departments,{d0:{heads:['u2']}});
+ assert.equal(parseMoneyTree(document).heads.get('d0').has('u2'),true);
+});

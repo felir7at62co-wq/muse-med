@@ -4,7 +4,7 @@
  *
  * A department's heads are the leads of the groups that sit in it (owner 12-01: 「新来的人由他那个部门的组长加，部门没钱了才是
  * 管理员」). A group sits in the first-level department (the first entry of a department path, under the Feishu root) that holds
- * a department assigned to the group on the quota page; the group's current lead is the head, whoever it started from.
+ * a department assigned to the group on the quota page (the root `0`, when a path starts with it, is skipped); the group's current lead is the head, whoever it started from.
  */
 import {leadAssignments} from './access.mjs';
 
@@ -19,7 +19,8 @@ const name=value=>typeof value==='string'?Array.from(value.replace(/[\x00-\x1f\x
 export function moneyTreeDocument({people,assignments,org,owner,now}){
  const members=org?.members??[],byId=new Map(members.map(member=>[member.id,member]));
  const firstLevel=department=>{
-  for(const member of members)for(const path of member.departmentPaths??[])if(path.some(node=>node.id===department)&&path[0]?.id)return path[0].id;
+  // Paths start at the Feishu root (`0`) when the organization copy has it; the first level is the node below it.
+  for(const member of members)for(const path of member.departmentPaths??[]){const top=path[0]?.id==='0'?path[1]:path[0];if(top?.id&&path.some(node=>node.id===department))return top.id;}
   return null;
  };
  const assigned=new Map();
