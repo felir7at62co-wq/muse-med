@@ -1,4 +1,5 @@
 /** Configured provider captures actual owner modules, runtime files and immutable project policy. */
+import { randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,7 +11,8 @@ import { apply, Config, createConfiguredEpisodeRenderer } from '../src/approved-
 import type { ConfiguredEpisodeRenderer, EpisodeRendererLimits } from '../src/approved-episode-render.ts'
 import { inspectEpisodeFile } from '../src/episode-render-inputs.ts'
 import { episodeFactsHash } from '../src/episode-render-descriptor.ts'
-import type { EpisodeSourceAuthorityFactory, EpisodeSourceQaAuthority } from '../src/episode-source-authority-types.ts'
+import type { EpisodeSourceAuthorityFactory } from '../src/episode-source-authority-types.ts'
+import { generationSessionBindingSchema } from '@deepseek-ai/dsh-tool-jubian/generation-binding'
 import type { ApprovedEpisodeCaptureInput } from '@deepseek-ai/dsh-tool-jubian/episode-delivery'
 
 const roots: string[] = [], providers: ConfiguredEpisodeRenderer[] = []
@@ -100,9 +102,16 @@ it('requires successful native evidence verification for a background local-cut 
   const f = await fixture()
   const verify = vi.fn().mockRejectedValueOnce(new Error('repair receipt changed')).mockResolvedValue(undefined)
   const release = vi.fn()
-  const sourceAuthority = vi.fn<EpisodeSourceAuthorityFactory>(async sessionId => ({
-    sessionId, signal: f.signal, binding: {}, assertCurrent() {}, verify, release,
-  } as unknown as EpisodeSourceQaAuthority))
+  const authorityId = randomUUID(), membershipEpoch = randomUUID()
+  const sourceAuthority = vi.fn<EpisodeSourceAuthorityFactory>(async (sessionId, project, signal) => ({
+    sessionId, signal, workspaceRoot: project,
+    binding: generationSessionBindingSchema.parse({
+      version: 1, authorityId, workspaceId: 'episode-render-fixture',
+      workspaceCreatedAt: '2026-01-01T00:00:00Z', workspacePath: project, membershipEpoch,
+      sessionId, workingDirectory: project, model: { provider: 'fixture', model: 'fixture' },
+    }),
+    assertCurrent() {}, verify, release, withPublication: publish => publish(signal),
+  }))
   const original = { path: join(f.root, 'original.mp4'), sha256: 'a'.repeat(64) }
   const output = { path: join(f.root, 'local-cut.mp4'), sha256: 'b'.repeat(64) }
   const captureSource = vi.spyOn(SourceReview, 'captureEpisodeSourceReview').mockImplementation(async (project, episode, _timeline, _settings, verify) => {

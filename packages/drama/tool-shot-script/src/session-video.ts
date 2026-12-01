@@ -6,11 +6,21 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { unattendedMode, type SessionVideoSelection } from '@deepseek-ai/dsh-tool-jubian/video-session-types'
+import type { SessionVideoSelection } from '@deepseek-ai/dsh-tool-jubian/video-session-types'
 import type {} from '@deepseek-ai/dsh-tool-jubian'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { z } from 'zod'
 import type { DurationBudget, ShotIssue } from './types.ts'
+
+/**
+ * Read the optional coordinator's mode when compiling or restoring a shot plan.
+ * @param ctx - Current Host scope, including standalone installations.
+ * @returns True only when the coordinator explicitly enables unattended work.
+ */
+export function unattendedMode(ctx: Pick<Context, 'get'>): boolean {
+  const coordinator = ctx.get('sessionCoordinator') as { mode?: { unattended?: unknown } } | null | undefined
+  return coordinator?.mode?.unattended === true
+}
 
 const packageSchema = z.object({ index: z.number().int(), shots: z.array(z.number().int()), submit_seconds: z.number().positive() })
 const reviewSchema = z.object({
