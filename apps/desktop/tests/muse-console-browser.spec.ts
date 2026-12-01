@@ -130,6 +130,70 @@ it('leaves other workspaces without the login and without the origin pin', async
   await expect.poll(() => request.mock.calls).toEqual([[{ cancel: false }]])
 })
 
+async function consoleRequest(partition: string, url = origin, resourceType = 'xhr') {
+  const listener = electron.sessions.get(partition)?.beforeRequest
+  if (listener === undefined) throw new Error('missing console request listener')
+  return await new Promise<boolean>(resolve => listener({ url, resourceType }, answer => resolve(answer.cancel)))
+}
+
+it('refuses a reservation and blocks existing requests when a same-origin account switch cannot write its cookie', async () => {
+  const { browser, contents } = guests()
+  browser.setMuseConsoleSession(login)
+  const first = await browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE)
+  const operations = cookies(first.partition)
+  operations.set.mockRejectedValue(new Error('write failed'))
+  browser.setMuseConsoleSession({ origin, token: 'fixture-switched' })
+  await expect(browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE)).rejects.toThrow('console login')
+  expect(await consoleRequest(first.partition)).toBe(true)
+
+  operations.set.mockResolvedValue(undefined)
+  const next = await browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE)
+  expect(next.partition).toBe(first.partition)
+  expect(operations.set.mock.calls.at(-1)).toEqual([{ ...cookie, value: 'fixture-switched' }])
+  expect(await consoleRequest(next.partition)).toBe(false)
+})
+
+it('rejects a waiting reservation when the Host switches to another login', async () => {
+  const { browser, contents } = guests()
+  browser.setMuseConsoleSession(login)
+  const first = await browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE)
+  const started = Promise.withResolvers<undefined>()
+  const pending = Promise.withResolvers<undefined>()
+  cookies(first.partition).set.mockImplementationOnce(() => {
+    started.resolve(undefined)
+    return pending.promise
+  })
+  browser.setMuseConsoleSession({ origin, token: 'fixture-pending' })
+  const outcome = browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  await started.promise
+  browser.setMuseConsoleSession({ origin, token: 'fixture-latest' })
+  const blocked = await consoleRequest(first.partition).finally(() => pending.resolve(undefined))
+  expect(await outcome).toMatchObject({ message: expect.stringContaining('console login') })
+  expect(blocked).toBe(true)
+  const latest = await browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE)
+  expect(cookies(latest.partition).set.mock.calls.at(-1)).toEqual([{ ...cookie, value: 'fixture-latest' }])
+  expect(await consoleRequest(latest.partition)).toBe(false)
+})
+
+it('blocks console requests after sign-out even when clearing the cookie fails', async () => {
+  const { browser, contents } = guests()
+  browser.setMuseConsoleSession(login)
+  const first = await browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE)
+  cookies(first.partition).remove.mockRejectedValueOnce(new Error('remove failed'))
+  browser.setMuseConsoleSession(null)
+  await expect.poll(() => cookies(first.partition).remove.mock.calls.length).toBe(1)
+  expect(await consoleRequest(first.partition)).toBe(true)
+  await expect(browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE)).rejects.toThrow('not signed in')
+
+  browser.setMuseConsoleSession({ origin: 'https://moved.example', token: 'fixture-moved' })
+  const latest = await browser.reserve(contents as never, MUSE_CONSOLE_BROWSER_WORKSPACE, undefined, 'https://moved.example/console')
+  expect(cookies(first.partition).remove.mock.calls).toEqual([[origin, '__Host-muse'], [origin, '__Host-muse']])
+  expect(await consoleRequest(latest.partition, 'https://moved.example')).toBe(false)
+})
+
 it('keeps a console lease on the console origin and opens other http(s) links in the system browser', async () => {
   const { browser, contents } = guests()
   browser.setMuseConsoleSession(login)
