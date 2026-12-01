@@ -46,10 +46,14 @@ function compactionConfig(value: unknown): BasicCompactionConfig | undefined {
       const config = row.config as Record<string, unknown>
       if (typeof config.adaptiveBudget !== 'boolean' || typeof config.workingTokenLimit !== 'number'
         || typeof config.thresholdRatio !== 'number' || typeof config.headroomTokens !== 'number'
-        || typeof config.retainTokens !== 'number' || typeof config.maxTokens !== 'number') throw new Error('preset policy is incomplete')
+        || typeof config.retainTokens !== 'number' || typeof config.maxTokens !== 'number'
+        || typeof config.continueCeilingTokens !== 'number' || typeof config.recoveryRegrowthTokens !== 'number') {
+        throw new Error('preset policy is incomplete')
+      }
       return { adaptiveBudget: config.adaptiveBudget, workingTokenLimit: config.workingTokenLimit,
         thresholdRatio: config.thresholdRatio, headroomTokens: config.headroomTokens,
-        retainTokens: config.retainTokens, maxTokens: config.maxTokens }
+        retainTokens: config.retainTokens, maxTokens: config.maxTokens,
+        continueCeilingTokens: config.continueCeilingTokens, recoveryRegrowthTokens: config.recoveryRegrowthTokens }
     }
     return compactionConfig(row.config)
   }
@@ -248,7 +252,8 @@ describe('published Muse 200K policy through real loop and JSONL', () => {
 
   it('uses the same policy for the ordinary session, Bot and product defaults', async () => {
     expect(policy).toEqual({ adaptiveBudget: true, workingTokenLimit: 200_000,
-      thresholdRatio: 0.45, headroomTokens: 16_384, retainTokens: 65_536, maxTokens: 16_384 })
+      thresholdRatio: 0.45, headroomTokens: 16_384, retainTokens: 65_536, maxTokens: 16_384,
+      continueCeilingTokens: 240_000, recoveryRegrowthTokens: 32_768 })
     expect(await readPolicy('apps/desktop-host/presets/standard/agent.cordis.yml')).toEqual(policy)
     expect(await readPolicy('apps/desktop-host/presets/bot-coordinator/agent.cordis.yml')).toEqual(policy)
   })

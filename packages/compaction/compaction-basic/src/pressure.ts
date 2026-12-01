@@ -20,7 +20,7 @@ export interface PressureRange {
   readonly partial?: true
 }
 
-/** Optional selection rules for working-budget recovery and capped summary input. */
+/** Best-effort selection and diagnostics for working-budget recovery. */
 export interface PressureRangeOptions {
   /** Accept the largest useful range even when no range reaches the threshold. */
   readonly bestEffort?: boolean

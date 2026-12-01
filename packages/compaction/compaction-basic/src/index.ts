@@ -27,7 +27,7 @@ import {
   compactSurfaceRegion,
   selectCompactableRange,
 } from './region.ts'
-import { summarizeWithLlm } from './summarizer.ts'
+import { summarizeWithLlm, SummaryWindowError } from './summarizer.ts'
 import { pressureSelectionKey, selectPressureRange } from './pressure.ts'
 import { registerWorkingBudget } from './working-budget.ts'
 import type { SummarizationInput, SummaryResult } from './summarizer.ts'
@@ -385,14 +385,16 @@ export class BasicCompactionEngine extends CompactionEngine {
 
     let result: CompactionResult | null = null
     let attempts = 0
-    for (let attempt = 0; attempt <= spec.compactionRetries; attempt += 1) {
-      const bestEffort = recovery?.bestEffort === true
-      const range = selectPressureRange(agent.session, measurement, spec, meter, recovery?.protectedNodes, {
-        bestEffort,
+    const selectRange = (protectedNodes?: ReadonlySet<SessionSeq>) => selectPressureRange(
+      agent.session, measurement, spec, meter, protectedNodes, {
+        bestEffort: recovery?.bestEffort === true,
         onNoRange: (facts) => {
           this.ctx.logger.warn(`best-effort compaction found no summarizable range: ${JSON.stringify(facts)}`)
         },
-      })
+      },
+    )
+    for (let attempt = 0; attempt <= spec.compactionRetries; attempt += 1) {
+      const range = selectRange(recovery?.protectedNodes)
       if (range === null) {
         if (requireBelowThreshold) {
           throw new Error('no safe compaction range can reduce context below threshold '
@@ -420,8 +422,19 @@ export class BasicCompactionEngine extends CompactionEngine {
       }
       attempts += 1
       const replacementIndex = agent.session.surface.nodes.indexOf(range.start)
+      let selected = range
       try {
-        result = await this.compactRegion(range.start, range.end, agent, signal)
+        result = await this.compactRegion(range.start, range.end, agent, signal).catch((error: unknown) => {
+          if (!(error instanceof SummaryWindowError) || error.firstExcludedSeq === undefined || signal.aborted) throw error
+          const nodes = agent.session.surface.nodes
+          const cutoff = nodes.indexOf(error.firstExcludedSeq)
+          if (cutoff <= replacementIndex || cutoff > nodes.indexOf(range.end)
+            || pressureSelectionKey(agent.session, range, spec) !== key) throw error
+          const shorter = selectRange(new Set(recovery?.protectedNodes).add(error.firstExcludedSeq))
+          if (shorter === null || shorter.start !== range.start || nodes.indexOf(shorter.end) >= cutoff) throw error
+          selected = shorter
+          return this.compactRegion(shorter.start, shorter.end, agent, signal)
+        })
       } catch (error: unknown) {
         if (!signal.aborted) {
           this.pressureSuppression.set(agent.session, key)
@@ -438,7 +451,7 @@ export class BasicCompactionEngine extends CompactionEngine {
         agent.session, { start: checkpointSeq, end: checkpointSeq }, spec,
       ))
       // A best-effort recovery replaces the largest feasible range once; the caller judges the remainder.
-      if (measurement.totalTokens < spec.thresholdTokens || range.partial === true) return result
+      if (measurement.totalTokens < spec.thresholdTokens || selected.partial === true) return result
     }
 
     throw new Error(

@@ -13,6 +13,8 @@ import type {
   ContentBlock, FinishReason, GenerateOptions, Message, RequestMessage, TokenUsage, ToolSchema,
 } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { SessionSeq } from '@deepseek-ai/dsh-session'
+import type { TokenSurfaceNode } from '@deepseek-ai/dsh-token-meter'
 
 interface SummaryConfig {
   readonly adaptiveBudget: boolean
@@ -21,6 +23,26 @@ interface SummaryConfig {
   readonly summarizationProvider: string
   readonly summarizationModel: string
   readonly maxTokens: number
+}
+
+/**
+ * Local refusal before dispatch. A pressure pass can leave the first message
+ * that exceeds the summary model's window and its complete tail verbatim.
+ */
+export class SummaryWindowError extends Error {
+  constructor(message: string, readonly firstExcludedSeq: SessionSeq | undefined) {
+    super(message)
+  }
+}
+
+/** Output capacity after the replayed prefix and adaptive summary headroom. */
+function summaryOutputCapacity(config: SummaryConfig, available: number, seq?: SessionSeq): number {
+  if (available <= 0) throw new SummaryWindowError('estimated summary input exceeds the summary model context window', seq)
+  const headroom = config.headroomTokens >= available ? Math.floor(available * config.thresholdRatio) : config.headroomTokens
+  if (config.headroomTokens > 0 && headroom === 0) {
+    throw new SummaryWindowError('estimated summary input leaves no safety headroom', seq)
+  }
+  return available - headroom
 }
 
 /** Tags wrapping the structured summary inside the landed checkpoint node. */
@@ -155,14 +177,14 @@ export async function summarizeWithLlm(
     if (info.context !== undefined) {
       const meter = ctx.tokenMeter
       const current = meter.measure(agent.session)
-      const prices = new Map<Message['id'], number>()
+      const prices = new Map<Message['id'], TokenSurfaceNode>()
       for (const node of current.nodes) {
         // Existing Session history read; migration deferred.
         // oxlint-disable-next-line typescript/no-deprecated
         const event = agent.session.eventAt(node.seq)
         if (event === undefined) continue
         const message = agent.session.deriveEventMessage(event)
-        if (message !== null) prices.set(message.id, Math.max(node.tokens, node.heuristicTokens))
+        if (message !== null) prices.set(message.id, node)
       }
       const instruction = createUserMessage({
         content: [{ type: 'text', text: COMPACTION_INSTRUCTION }], source: { kind: 'user' },
@@ -170,17 +192,14 @@ export async function summarizeWithLlm(
       const tools = input.tools === undefined || input.tools.length === 0 ? 0 : meter.estimateMessage(createUserMessage({
         content: [{ type: 'text', text: JSON.stringify(input.tools) }], source: { kind: 'user' },
       }))
-      const estimatedInput = tools + meter.estimateMessage(instruction)
-        + input.messages.reduce((total, message) => total + (prices.get(message.id) ?? meter.estimateMessage(message)), 0)
-      const available = info.context.contextWindow - estimatedInput
-      if (available <= 0) throw new Error('estimated summary input exceeds the summary model context window')
-      const headroom = config.headroomTokens >= available
-        ? Math.floor(available * config.thresholdRatio)
-        : config.headroomTokens
-      if (config.headroomTokens > 0 && headroom === 0) {
-        throw new Error('estimated summary input leaves no safety headroom')
+      let available = info.context.contextWindow - tools - meter.estimateMessage(instruction)
+      let outputCapacity = summaryOutputCapacity(config, available)
+      for (const message of input.messages) {
+        const node = prices.get(message.id)
+        available -= node === undefined ? meter.estimateMessage(message) : Math.max(node.tokens, node.heuristicTokens)
+        outputCapacity = summaryOutputCapacity(config, available, node?.seq)
       }
-      maxTokens = Math.min(maxTokens, available - headroom)
+      maxTokens = Math.min(maxTokens, outputCapacity)
     }
   }
 

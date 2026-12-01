@@ -642,6 +642,26 @@ describe('final working-context admission', () => {
     })
   })
 
+  it('compacts a divisible history using the smaller configured summary model', async () => {
+    const { agent, adapter } = await harness({
+      adaptiveBudget: true, thresholdRatio: 0.8, headroomTokens: 0, retainTokens: 0,
+      workingTokenLimit: 3_100, continueCeilingTokens: 3_400, maxTokens: 64,
+      summarizationProvider: 'mock', summarizationModel: 'windowed-summary', modelPolicies: [],
+    }, { contextWindow: 10_000, seed: shapedSeed([4_000, 800, 4_000, 800, 4_000, 800, 4_000, 800]) })
+    await send(agent, 'Continue after the older history.')
+    expect(adapter.summaries).toHaveLength(1)
+    expect(adapter.summaries[0]?.model).toBe('windowed-summary')
+    expect(JSON.stringify(adapter.summaries[0]?.messages)).toContain('SHAPED_1;')
+    expect(JSON.stringify(adapter.summaries[0]?.messages)).not.toContain('SHAPED_4;')
+    expect(adapter.requests).toHaveLength(1)
+    const request = JSON.stringify(adapter.requests[0]?.messages)
+    expect(request).toContain('CHECKPOINT: KEEP_POLICY')
+    expect(request).toContain('SHAPED_4;')
+    expect(request).toContain('Continue after the older history.')
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'assistant/attempt')).toHaveLength(0)
+    expect(lastReason(agent)).toEqual({ kind: 'completed' })
+  })
+
   it('compacts a large provider-anchored history in step pressure before any working-budget attempt', async () => {
     // Cloud sessions stopped compacting when a summary-input cap blocked this step-pressure selection.
     const { ctx, agent, adapter } = await harness({ adaptiveBudget: true,
@@ -658,12 +678,14 @@ describe('final working-context admission', () => {
     expect(lastReason(agent)).toEqual({ kind: 'completed' })
   })
 
-  it('keeps a 375K session with an oldest entry above the summary cap working under a 240K ceiling', async () => {
+  it('compacts a 375K session with an older message above its 240K continuation ceiling', async () => {
     const { agent, adapter } = await harness({ adaptiveBudget: true,
       thresholdRatio: 0.45, headroomTokens: 16_384, retainTokens: 65_536, maxTokens: 16_384,
       workingTokenLimit: 200_000, continueCeilingTokens: 240_000, recoveryRegrowthTokens: 32_768, modelPolicies: [],
     }, { seed: shapedSeed([960_000, 4_000, 100_000, 100_000, 160_000, 160_000]), contextWindow: 1_000_000, maxTokens: 393_216 })
     await send(agent, '继续下一段内容。')
+    expect(adapter.summaries).toHaveLength(1)
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'compaction/summary')).toHaveLength(1)
     expect(adapter.requests).toHaveLength(1)
     expect(lastReason(agent)).toEqual({ kind: 'completed' })
   })
