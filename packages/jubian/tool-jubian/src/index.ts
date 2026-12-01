@@ -548,16 +548,21 @@ const QA_READ_METHODS = {
   jubian_video: new Set(['task', 'tasks', 'subtasks', 'sources', 'unresolved']),
 } as const
 
-function videoOperationArguments(input: MethodArgs): MethodArgs {
-  const { character_reference: reference, ...readArgs } = input
-  if (reference === undefined || input.method === 'image_generate') return input
-  if (!QA_READ_METHODS.jubian_video.has(input.method)
-    || (reference.authorization_version !== 0 && reference.authorization_version !== 1)
-    || reference.authorization_id !== '' || reference.character_id !== ''
-    || reference.catalog_asset_id !== '' || reference.image_sha256 !== '' || reference.managed_reference_id !== '') {
-    throw new Error('Managed character references are supported only by image_generate.')
+function videoOperationArguments(input: MethodArgs, isolatedReferenceQa: boolean): MethodArgs {
+  const { character_reference: reference, ...ordinary } = input
+  if (reference === undefined) return input
+  const generation = input.method === 'image_generate' || input.method === 'image_generate_batch'
+  if ((QA_READ_METHODS.jubian_video.has(input.method) || (generation && !isolatedReferenceQa))
+    && (reference.authorization_version === 0 || reference.authorization_version === 1)
+    && reference.authorization_id === '' && reference.character_id === ''
+    && reference.catalog_asset_id === '' && reference.image_sha256 === '' && reference.managed_reference_id === '') {
+    // Full templates also materialize the optional replacement ID as zero. Positive
+    // IDs still mean an explicit PUT; a managed reference never reaches this branch.
+    if (input.method === 'image_generate' && ordinary.parent_asset_id === 0) delete ordinary.parent_asset_id
+    return ordinary
   }
-  return readArgs
+  if (input.method === 'image_generate') return input
+  throw new Error('Managed character references are supported only by image_generate.')
 }
 
 function methodArgument(args: Record<string, unknown>): string | undefined {
@@ -1539,7 +1544,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         return rows === undefined ? undefined : { historical_video_sources: rows.map(row => ({ ...row })) }
       } } : VIDEO_OUTPUT,
     execute: async (args, exec) => await guarded('jubian_video', async (received) => {
-      const input = videoOperationArguments(received)
+      const input = videoOperationArguments(received, qaCharacterReferenceStore !== undefined)
       if (historicalVideoSourceVerification && input.method === 'sources') historicalVideoSources.delete(args)
       const characterReferenceGeneration = input.character_reference === undefined
         ? undefined
