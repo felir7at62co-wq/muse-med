@@ -83,7 +83,7 @@ Load the plugin alongside the skill registry; it requires `ctx.skills`.
 | `bundledSkillDir` | — | Bundled skill root scanned at rank 600 when configured |
 | `excludedBundledSkills` | `[]` | Names to skip in the bundled root. Project, custom and user roots may supply skills with the same names. |
 
-`watchStrategy` chooses how an existing root is watched: `auto` (default) uses Chokidar with polling on macOS and native events elsewhere. `chokidar` uses native events. Set `watchUsePolling` to override polling. `recursive` opts into the native recursive watcher, which can miss external edits on macOS. The remaining `watch*` fields tune that watching — polling, stability window, interval, project cap, and symlink following. The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-skill-filesystem) is the exhaustive source for every field.
+`watchStrategy` chooses how an existing root is watched: `auto` (default) opens one native recursive handle per root on macOS and Chokidar elsewhere; `chokidar` and `recursive` force one or the other. The remaining `watch*` fields tune that watching — polling, stability window, interval, project cap, and symlink following. The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-skill-filesystem) is the exhaustive source for every field.
 
 ### Change detection
 
@@ -119,7 +119,7 @@ Discovery resolves the root list for the lookup cwd, asks the watch manager to a
 
 ### Watching and invalidation
 
-Chokidar watches existing roots at depth 1. When `watchStrategy` is `recursive`, one native `fs.watch` handle watches an existing root and reports a path after it has been quiet for `watchStabilityThresholdMs`. Roots with a linked direct entry that must be followed, and roots watched with `watchUsePolling`, use Chokidar. A missing root is followed from its nearest existing ancestor one missing segment at a time using `fs.watchFile`. Relevant events — direct bundle add/remove, flat `.md` add/remove, and direct `SKILL.md` add/remove/change — coalesce into one provider invalidation per microtask batch, while resource-subtree changes are ignored. The watch manager is bounded by `watchMaxProjects`, logs and retries failed startup, and closes every handle at teardown. First-party `write`/`edit` mutations invalidate synchronously through the `fs/observed` event.
+On macOS an existing root is watched by one native recursive `fs.watch` handle, because closing a macOS handle rebuilds the process's shared FSEvents stream and one handle per skill directory made teardown take seconds; a reported path counts once it has been quiet for `watchStabilityThresholdMs`, and a root with a linked direct entry, or with `watchUsePolling`, uses Chokidar instead. Elsewhere existing roots are watched by Chokidar at depth 1; a root that does not exist is followed from its nearest existing ancestor one missing segment at a time using `fs.watchFile`. Relevant events — direct bundle add/remove, flat `.md` add/remove, and direct `SKILL.md` add/remove/change — coalesce into one provider invalidation per microtask batch, while resource-subtree changes are ignored. The watch manager is bounded by `watchMaxProjects`, logs and retries failed startup, and closes every handle at teardown. First-party `write`/`edit` mutations invalidate synchronously through the `fs/observed` event.
 
 </details>
 

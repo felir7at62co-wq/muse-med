@@ -4510,11 +4510,11 @@ export interface Config {
   customSkillDirs?: string[]
   /** Whether host-local skill roots are watched for catalog changes. */
   watch?: boolean
-  /** Use Chokidar polling. When omitted, polling is enabled for `auto` on macOS. */
+  /** Whether Chokidar uses polling instead of native filesystem events; polling always watches through Chokidar. */
   watchUsePolling?: boolean
   /**
-   * How an existing root is watched: `auto` (default) and `chokidar` use Chokidar. `recursive` requests one native
-   * recursive handle per root.
+   * How an existing root is watched: `chokidar` opens one handle per root and per direct entry, `recursive` opens one
+   * native recursive handle per root, and `auto` (default) picks `recursive` on macOS and `chokidar` elsewhere.
    */
   watchStrategy?: WatchStrategy
   /** Milliseconds a changed skill entry must remain stable before it is observed. */
