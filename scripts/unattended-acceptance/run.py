@@ -37,6 +37,7 @@ CASES = {
                  (WORKERS, "shares the original key between single and batch paid entrypoints in different processes"),
                  (DISPATCH, "reads the recorded pack of a mixed batch while unreadable pause state bars new payment"),
                  (DISPATCH, "holds only the new package when the recovered reservation consumes the budget"),
+                 (DISPATCH, "keeps a legacy send with no primary or retained reservation on read-only provider queries"),
                  *((DISPATCH, title) for title in HANDOFFS)]),
 }
 
