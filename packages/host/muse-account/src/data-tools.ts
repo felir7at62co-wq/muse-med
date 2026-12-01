@@ -1,7 +1,7 @@
 /** Data-station model tools with the signed-in Muse account: whole-collection (全收录) search, 立即转写 requeue, daily Douyin curve. */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { MuseDataError, museDataFailure, type MuseDataFailure, type MuseDataStationClient } from './data-station.ts'
+import { MuseDataError, museDataFailure, type MuseDataAudienceNote, type MuseDataFailure, type MuseDataStationClient } from './data-station.ts'
 import type { MuseDataWorks } from './types.ts'
 
 /** Validated result size of one search. */
@@ -163,6 +163,7 @@ export function mountMuseDataTools(ctx: Context, client: Pick<MuseDataStationCli
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     presentCall: args => ({ card: 'generic', title: args.id, kind: args.audience_summary === undefined ? 'read' : 'execute' }),
     async execute(args) {
+      let savedAudience: MuseDataAudienceNote | undefined
       try {
         const id = args.id.trim()
         const comments = args.comments ?? 30
@@ -170,12 +171,13 @@ export function mountMuseDataTools(ctx: Context, client: Pick<MuseDataStationCli
         if (!Number.isSafeInteger(comments) || comments < 1 || comments > MAX_CLIP_COMMENTS
           || !Number.isSafeInteger(readings) || readings < 1 || readings > MAX_CLIP_READINGS) throw new MuseDataError('invalid-input')
         const summary = args.audience_summary?.trim()
-        if (summary !== undefined && summary !== '') await client.saveAudience(id, summary)
+        if (summary !== undefined && summary !== '') savedAudience = await client.saveAudience(id, summary)
         const found = await client.douyinClips(id, readings, comments)
         const clips = found.clips.map((clip) => {
           const oldest = clip.history.at(-1)
           const latest = clip.latest
-          const gained = oldest !== undefined && oldest !== latest && latest !== null && latest.likes !== null && oldest.likes !== null
+          const gained = oldest !== undefined && latest !== null && oldest.measuredAt !== latest.measuredAt
+            && latest.likes !== null && oldest.likes !== null
             ? { likesGained: latest.likes - oldest.likes, since: oldest.measuredAt } : {}
           return { clipId: clip.clipId, url: clip.url, title: clip.title, author: clip.authorName, publishedAt: clip.publishedAt,
             matchedBy: clip.matchedBy, likes: latest?.likes ?? null, comments: latest?.comments ?? null, shares: latest?.shares ?? null,
@@ -188,6 +190,8 @@ export function mountMuseDataTools(ctx: Context, client: Pick<MuseDataStationCli
             : clips.length === 0 ? { guidance: found.note ?? '上次收集没有认出这部剧的切片。' } : {} }
       } catch (error) {
         const result = failed(error)
+        if (savedAudience !== undefined) return { ...result, saved_audience: savedAudience,
+          guidance: '「观众在说」已保存。切片回读失败，重试时只读切片。' }
         if (result.code === 'novel-not-offered') return { ...result, guidance: '数据站还没有向 Muse 开放抖音切片，要等数据站下一次发版。' }
         if (result.code === 'invalid-input') return { ...result, guidance: `id 形如 hongguo:7550544718799588376；comments 是 1 到 ${MAX_CLIP_COMMENTS}，readings 是 1 到 ${MAX_CLIP_READINGS}，audience_summary 最多 1000 字。` }
         return result
