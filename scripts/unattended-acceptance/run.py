@@ -15,6 +15,9 @@ IMAGE = "packages/jubian/tool-jubian/tests/tools.spec.ts"
 ASSETS = "packages/jubian/tool-jubian/tests/asset-reference-review.spec.ts"
 NATIVE = "packages/jubian/tool-jubian/tests/native.spec.ts"
 WORKERS = "packages/jubian/tool-jubian/tests/generation-watch-ownership-process.spec.ts"
+DISPATCH = "packages/jubian/tool-jubian/tests/generation-watch-dispatch.spec.ts"
+HANDOFFS = {f"retains the independent paid send fence after loss of the ledger during {direction} handoff": direction
+            for direction in ("parent-child", "child-parent", "child-child")}
 
 # Exact selected assertions; unavailable or skipped assertions cannot turn a case green.
 CASES = {
@@ -29,9 +32,10 @@ CASES = {
     "EP34": ("旧字幕提前，疑点误入交付会造成返工", "历史媒体和逐词回执", [(PRIVATE, "replays archived EP34 subtitle timing")]),
     "same-name": ("同名的他集素材可能被选中", "合成反例、产品选源入口",
                   [(ASSETS, "uses the selected parent for same-name scenes and only resumes the repaired card")]),
-    "workers": ("远端已接单而本地丢回包，两个 worker 恢复可能重付", "注入丢包、真实本地账本和进程",
+    "workers": ("接单丢回包或丢账本后跨会话接手可能重付", "本地独立进程、真实账本；注入丢包、账本丢失和远端暂不可见",
                 [(NATIVE, "reconciles a lost PUT response with a null episode id without sending again"),
-                 (WORKERS, "shares the original key between single and batch paid entrypoints in different processes")]),
+                 (WORKERS, "shares the original key between single and batch paid entrypoints in different processes"),
+                 *((DISPATCH, title) for title in HANDOFFS)]),
 }
 
 
@@ -100,6 +104,22 @@ def execute(suite, title, environment, temporary, output):
     return run.returncode == 0 and len(exact) == 1, f"{len(exact)} matching passed assertions; runner exited {run.returncode}"
 
 
+def handoff_counts(path, direction):
+    """Read each isolated transport's observed counts, including failed cases, without inferring missing data."""
+    try:
+        fields = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        fields = None
+    if not isinstance(fields, dict) or fields.get("direction") != direction:
+        return {"direction": direction, "verified": False}
+    result = {"direction": direction}
+    for key in ("original_puts", "new_package_puts"):
+        if type(fields.get(key)) is int and fields[key] >= 0:
+            result[key] = fields[key]
+    result["verified"] = result.get("original_puts") == 1 and result.get("new_package_puts") == 1
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inputs", type=Path, help="local JSON with 7359/6943/7315 ZIPs, 7241 project snapshot and EP34 archive")
@@ -128,7 +148,16 @@ def main():
                 elif key in {"7241", "EP34"}:
                     env["MUSE_ACCEPTANCE_INPUT"] = str(Path(config[key]).resolve(strict=True))
                 for i, (suite, title) in enumerate(tests):
-                    ok, detail = execute(suite, title, env, temporary, output / f"{key}-{i+1}.log")
+                    test_env = env.copy()
+                    direction = HANDOFFS.get(title)
+                    if direction:
+                        counters = temporary / f"handoff-{direction}.json"
+                        test_env["MUSE_ACCEPTANCE_WORKER_RESULT"] = str(counters)
+                    ok, detail = execute(suite, title, test_env, temporary, output / f"{key}-{i+1}.log")
+                    if direction:
+                        counts = handoff_counts(counters, direction)
+                        row.setdefault("observed", {}).setdefault("handoffs", []).append(counts)
+                        ok = ok and counts["verified"]
                     row["assertions"].append({"name": title, "passed": ok, "detail": detail})
                 metrics = Path(env["MUSE_ACCEPTANCE_RESULT"])
                 if key not in {"workers", "same-name"} and metrics.is_file():

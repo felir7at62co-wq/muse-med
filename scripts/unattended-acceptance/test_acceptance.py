@@ -11,6 +11,23 @@ spec.loader.exec_module(acceptance)
 
 
 class TestSessionCaseBinding(unittest.TestCase):
+    def test_handoff_requires_both_observed_counts_for_the_selected_sessions(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "counter.json"
+            direction = "parent-child"
+            self.assertFalse(acceptance.handoff_counts(path, direction)["verified"])
+            for actual_direction, original, fresh, expected in [
+                (direction, 1, 1, True), (direction, 2, 1, False), (direction, 1, 0, False),
+                (direction, True, 1, False), ("child-child", 1, 1, False),
+            ]:
+                with self.subTest(actual_direction=actual_direction, original=original, fresh=fresh):
+                    path.write_text(json.dumps({"direction": actual_direction, "original_puts": original,
+                                                "new_package_puts": fresh}), encoding="utf-8")
+                    result = acceptance.handoff_counts(path, direction)
+                    self.assertEqual(result["verified"], expected)
+                    if original == 2:
+                        self.assertEqual(result["original_puts"], 2)
+
     def test_requires_the_original_project_method_and_paired_error(self):
         def call(seq, project, key):
             return {"type": "tool/call", "seq": seq, "data": {"callId": key, "name": "jubian_storyboard",
