@@ -168,7 +168,7 @@ Host 消费者可通过 `registerContextReviewer`，将纯同步建议追加到�
 
 原生视频准备及首次提交在规范引用前比较卡片保存的图片列表，包括渠道 ID。`IMAGE_REFERENCE_CONFLICT` 指出来源不一致，不代选来源，也不发送付费请求。用已有 `select_assets` 明确选择目标正式资产，回读两份列表一致后重新准备。这是身份一致性检查，不是审美评分或新增逐集审批要求。
 
-更换已使用渠道 ID 的图片时，`select_assets` 必须在保存前核实新图的 `extAssetId` 和 `extGroupId`。如果无法取得完整的 ID 对，刷新项目库存并核实新图版本后再试。如果已尝试生成且实际使用的渠道图片未经确认，按原提交 key 对账。
+更换已使用渠道 ID 的图片时，`select_assets` 写入新图已核实的 `extAssetId` 和 `extGroupId`。实时记录没有完整 ID 对时，丢弃旧图的 ID 对并按普通图片身份保存，不再停止；只有实时记录的 ID 互相冲突时才停止选源。如果已尝试生成且实际使用的渠道图片未经确认，按原提交 key 对账。
 
 一个账户目录可能把同一个 modelId 按平台列成多行，各自单价不同；`image_generate` 不会替你挑其中一行，所以目录里有多行 `gpt-image-2` 而没有锁定行时，请求体构造阶段就会失败，并列出每个候选行的 `platformId`、`standardId`、单价与单位。
 

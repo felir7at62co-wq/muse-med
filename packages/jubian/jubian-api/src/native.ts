@@ -622,9 +622,11 @@ export function validatedVideoMaterials(storyboard: Record<string, unknown>, ass
     if (material.materialUrl !== officialUrl) invalid()
     if (Number(material.sortOrder) !== index + 1) invalid('Image material sortOrder conflicts with prompt group order')
     const savedChannel = readMaterialChannelIds(material), currentChannel = readMaterialChannelIds(asset)
-    if (savedChannel !== undefined && stableJson(savedChannel) !== stableJson(currentChannel ?? null)) {
+    if (savedChannel !== undefined && currentChannel !== undefined && stableJson(savedChannel) !== stableJson(currentChannel)) {
       invalid('Saved image channel IDs are not confirmed by the active asset. Verify the replacement, then prepare again.')
     }
+    // A saved pair the live asset no longer reports may be an older registration of the same image URL:
+    // generate with plain image identity (the 1.3.3 behavior) instead of reusing it or blocking.
     const verified: Record<string, unknown> = { ...currentChannel }
     for (const field of ['assetId', 'materialAssetId', 'assetName', 'fileName', 'materialKey',
       'materialType', 'materialUrl', 'sortOrder']) {

@@ -477,14 +477,31 @@ describe('replacement image channel identity', () => {
     { reason: 'only one field', subject: { extAssetId: newChannel.extAssetId }, parent: {} },
     { reason: 'split fields', subject: { extAssetId: newChannel.extAssetId }, parent: { extGroupId: newChannel.extGroupId } },
     { reason: 'only the parent group ID', subject: {}, parent: { extGroupId: newChannel.extGroupId } },
-    { reason: 'partial subject and complete parent', subject: { extAssetId: newChannel.extAssetId }, parent: newChannel },
+    { reason: 'only the previous image has a pair', subject: {}, parent: {} },
+  ])('replaces with plain image identity when the new pair is incomplete ($reason)', ({ subject, parent }) => {
+    const plan = buildSubjectSelection(replacement(subject, parent))
+    expect(plan.status).toBe('ready')
+    const [saved] = plan.payload.storyboardMaterialList as Record<string, unknown>[]
+    expect(saved).toMatchObject({ materialKey: 'lead', assetId: 'asset-lead', materialUrl: URL_LEAD })
+    // The previous image's pair must never be carried over to the new subject.
+    expect(saved).not.toHaveProperty('extAssetId')
+    expect(saved).not.toHaveProperty('extGroupId')
+    expect(verifySubjectSelection(plan.payload, plan.after).matches).toBe(true)
+  })
+
+  it('uses the complete parent pair when the subject supplies a matching partial pair', () => {
+    const plan = buildSubjectSelection(replacement({ extAssetId: newChannel.extAssetId }, newChannel))
+    expect(plan.payload.storyboardMaterialList).toMatchObject([newChannel])
+  })
+
+  it.each([
     { reason: 'conflicting parent group ID', subject: newChannel, parent: { extGroupId: oldChannel.extGroupId } },
     { reason: 'conflicting parent asset ID', subject: newChannel, parent: { extAssetId: oldChannel.extAssetId } },
     { reason: 'conflicting complete pairs', subject: newChannel, parent: oldChannel },
-    { reason: 'only the previous image has a pair', subject: {}, parent: {} },
-  ])('refuses replacement when the new pair is unverified ($reason)', ({ subject, parent }) => {
+    { reason: 'conflicting partial subject', subject: { extAssetId: oldChannel.extAssetId }, parent: newChannel },
+  ])('refuses replacement only when the live records conflict ($reason)', ({ subject, parent }) => {
     expect(() => buildSubjectSelection(replacement(subject, parent)))
-      .toThrow(expect.objectContaining({ code: 'CONTRACT_CHANGED' }))
+      .toThrow('Conflicting material channel IDs')
   })
 
   it('rejects a channel registration with a nontext ID', () => {
@@ -492,15 +509,19 @@ describe('replacement image channel identity', () => {
     expect(() => buildSubjectSelection(input)).toThrow('Invalid material channel ID')
   })
 
-  it('keeps an unchanged subject only when its saved sources agree without live channel information', () => {
+  it('keeps the saved pair only when its saved sources agree without live channel information', () => {
     const saved = buildSubjectSelection(replacement(newChannel)).payload
     const [row] = saved.storyboardMaterialList as Record<string, unknown>[]
     const config = JSON.parse(String(saved.modelConfig)) as Record<string, unknown>
     expect(buildSubjectSelection({ ...oneSubject(), storyboard: saved }).status).toBe('already_applied')
+    // Disagreeing saved sources cannot confirm a pair: the selection proceeds with plain image identity.
     const conflict = { ...saved, modelConfig: { ...config, materialList: [{ ...row, ...oldChannel }] } }
-    expect(() => buildSubjectSelection({ ...oneSubject(), storyboard: conflict })).toThrow('no confirmed material channel IDs')
     const differentSubject = { ...saved, modelConfig: { ...config, materialList: [{ ...row, assetId: 'old-subject' }] } }
-    expect(() => buildSubjectSelection({ ...oneSubject(), storyboard: differentSubject })).toThrow('no confirmed material channel IDs')
+    for (const storyboard of [conflict, differentSubject]) {
+      const plan = buildSubjectSelection({ ...oneSubject(), storyboard })
+      expect(plan.status).toBe('ready')
+      expect((plan.payload.storyboardMaterialList as Record<string, unknown>[])[0]).not.toHaveProperty('extAssetId')
+    }
   })
 
   it('recovers the saved pair for the same subject with a historical imageUrl field', () => {

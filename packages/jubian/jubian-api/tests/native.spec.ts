@@ -93,10 +93,20 @@ describe('video replacement channel identity', () => {
     })).toThrow()
   })
 
-  it('does not use a saved channel pair when the live asset cannot confirm it', () => {
-    expect(() => buildNativeVideoPreview({
+  it('drops a saved channel pair the live asset cannot confirm and generates with plain image identity', () => {
+    const preview = buildNativeVideoPreview({
       storyboard: storyboard(oldChannel), assets: ASSETS, models: CATALOGUE, createdAt: 'now',
-    })).toThrow('not confirmed by the active asset')
+    })
+    const saved = preview.payload.storyboardMaterialList as Record<string, unknown>[]
+    expect(saved[0]).not.toHaveProperty('extAssetId')
+    expect(saved[0]).not.toHaveProperty('extGroupId')
+    expect(validateNativeVideoPreview(preview)).toEqual(preview)
+  })
+
+  it('treats a live asset with only one channel ID like one with none', () => {
+    const preview = buildNativeVideoPreview({ storyboard: STORYBOARD, models: CATALOGUE, createdAt: 'now',
+      assets: ASSETS.map(asset => ({ ...asset, extGroupId: newChannel.extGroupId })) })
+    expect((preview.payload.storyboardMaterialList as Record<string, unknown>[])[0]).not.toHaveProperty('extAssetId')
   })
 
   it('keeps legacy generation valid when neither channel identifier is present', () => {

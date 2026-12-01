@@ -25,36 +25,34 @@ export function materialChannelValues(row: Record<string, unknown>): Partial<Mat
 
 /**
  * Read one complete channel registration.
+ * A row carrying only one ID is treated like a row with none, so an incomplete provider
+ * record degrades to plain image identity (the 1.3.3 behavior) instead of blocking production.
  * @param row - A channel-capable image material or parent asset.
- * @returns The pair of channel IDs, or undefined when both IDs are absent.
- * @throws {JubianError} When a row supplies only one ID or a nontext ID.
+ * @returns The pair of channel IDs, or undefined when the row does not supply both.
+ * @throws {JubianError} When a supplied ID is not text.
  */
 export function readMaterialChannelIds(row: Record<string, unknown>): MaterialChannelIds | undefined {
   const { extAssetId, extGroupId } = materialChannelValues(row)
-  if (extAssetId === undefined && extGroupId === undefined) return undefined
-  if (extAssetId === undefined || extGroupId === undefined) {
-    throw new JubianError('CONTRACT_CHANGED', 'Incomplete material channel IDs')
-  }
-  return { extAssetId, extGroupId }
+  return extAssetId === undefined || extGroupId === undefined ? undefined : { extAssetId, extGroupId }
 }
 
 /**
  * Read the channel registration from the validated current subject and parent asset.
- * A partial parent is accepted only when its supplied ID matches the subject's complete pair.
+ * Missing or partial IDs never block: the complete pair from the subject, else from the parent, is used,
+ * and neither yields plain image identity. Only IDs that both records supply with different values stop.
  * @param subject - The selected active subject row.
  * @param parent - The corresponding official parent asset.
  * @returns A complete pair from one source, or undefined if neither supplies one.
- * @throws {JubianError} When either record is malformed or supplied IDs conflict.
+ * @throws {JubianError} When either record is malformed or the two records supply conflicting IDs.
  */
 export function resolveMaterialChannelIds(subject: Record<string, unknown>,
   parent: Record<string, unknown>): MaterialChannelIds | undefined {
-  const subjectIds = readMaterialChannelIds(subject)
-  if (subjectIds === undefined) return readMaterialChannelIds(parent)
-
-  const parentIds = materialChannelValues(parent)
-  if ((parentIds.extAssetId !== undefined && parentIds.extAssetId !== subjectIds.extAssetId)
-    || (parentIds.extGroupId !== undefined && parentIds.extGroupId !== subjectIds.extGroupId)) {
-    throw new JubianError('CONTRACT_CHANGED', 'Conflicting material channel IDs on the selected subject and its parent')
+  const subjectValues = materialChannelValues(subject), parentValues = materialChannelValues(parent)
+  for (const field of ['extAssetId', 'extGroupId'] as const) {
+    const fromSubject = subjectValues[field], fromParent = parentValues[field]
+    if (fromSubject !== undefined && fromParent !== undefined && fromSubject !== fromParent) {
+      throw new JubianError('CONTRACT_CHANGED', 'Conflicting material channel IDs on the selected subject and its parent')
+    }
   }
-  return subjectIds
+  return readMaterialChannelIds(subject) ?? readMaterialChannelIds(parent)
 }
