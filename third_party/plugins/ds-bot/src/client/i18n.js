@@ -1603,6 +1603,8 @@ const ZH = {
   'Custom schedule': '自定义计划',
   'Next: {time}': '下次 {time}',
   'Overdue: {time}': '已逾期 {time}',
+  'Held for {duration}': '已暂缓 {duration}',
+  'Held for {duration} · {count} rounds skipped': '已暂缓 {duration} · 跳过 {count} 轮',
   Finished: '已结束',
   'Scheduled tasks · {count}': '定时任务 · {count}',
   'Show all': '显示全部',

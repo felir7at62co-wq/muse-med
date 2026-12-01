@@ -3920,6 +3920,11 @@ export interface Config {
    * zone fails the plugin at load.
    */
   localTimeZone?: string
+  /**
+   * Minutes a held recurring reminder waits before each further due round is skipped instead of kept back; omission
+   * defaults to 60. A skipped round is logged, counted on `deliveryHeld.skipped`, and reported to the hold providers.
+   */
+  heldSkipMinutes?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-schedule -->

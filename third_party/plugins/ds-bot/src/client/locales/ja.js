@@ -1487,6 +1487,8 @@ export const JA = {
   "Custom schedule": "カスタムスケジュール",
   "Next: {time}": "次回: {time}",
   "Overdue: {time}": "期限超過: {time}",
+  "Held for {duration}": "保留中 {duration}",
+  "Held for {duration} · {count} rounds skipped": "保留中 {duration} · {count} 回スキップ",
   "Finished": "完了",
   "Scheduled tasks · {count}": "定期タスク · {count}",
   "Show all": "すべて表示",

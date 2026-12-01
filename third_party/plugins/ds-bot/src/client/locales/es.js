@@ -1516,6 +1516,8 @@ export const ES = {
   'Custom schedule': 'Programación personalizada',
   'Next: {time}': 'Siguiente: {time}',
   'Overdue: {time}': 'Atrasada: {time}',
+  'Held for {duration}': 'Retenida desde hace {duration}',
+  'Held for {duration} · {count} rounds skipped': 'Retenida desde hace {duration} · {count} rondas omitidas',
   Finished: 'Finalizada',
   'Scheduled tasks · {count}': 'Tareas programadas · {count}',
   'Show all': 'Mostrar todas',

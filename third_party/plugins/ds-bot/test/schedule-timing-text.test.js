@@ -9,7 +9,7 @@ import { build } from 'esbuild'
 // sidebar tests do. timingText is a plain function of a task, so nothing is rendered.
 const PLUGIN = dirname(dirname(fileURLToPath(import.meta.url)))
 const { outputFiles } = await build({
-  stdin: { contents: "export { shortIdsOfTwins, timingText } from './src/client/schedules.js'", resolveDir: PLUGIN },
+  stdin: { contents: "export { nextScheduleText, shortIdsOfTwins, timingText } from './src/client/schedules.js'", resolveDir: PLUGIN },
   bundle: true, format: 'cjs', platform: 'browser', write: false, logLevel: 'silent',
   external: ['react', 'react-dom', '@deepseek-ai/dsh-client-ui-primitives'],
 })
@@ -26,7 +26,7 @@ runInNewContext(outputFiles[0].text, {
   document: { addEventListener() {}, removeEventListener() {}, querySelector: () => null, documentElement: { setAttribute() {}, removeAttribute() {} } },
   setTimeout: () => 0, clearTimeout() {},
 })
-const { shortIdsOfTwins, timingText } = module.exports
+const { nextScheduleText, shortIdsOfTwins, timingText } = module.exports
 
 // #1221: the time input can report seconds, the service keeps and lists HH:mm:ss.SSS (a daily
 // task made at 07:05:30 comes back as "07:05:30.000"), and the row must say when the task
@@ -73,4 +73,13 @@ test('tasks that share a title in one list each get a short id, and the others n
   // The helper runs in the bundle's own realm, so its entries are compared as JSON.
   assert.equal(JSON.stringify([...ids]), JSON.stringify([['schedule-1f2e3d4c5b6a', '4c5b6a'], ['schedule-99aa88bb77cc', 'bb77cc']]))
   assert.equal(shortIdsOfTwins([{ id: 'a', title: 'One' }]).size, 0)
+})
+
+// Feedback 2bed4a6f: a task held behind an open card read as merely active.
+test('a held task says how long it has been held and how many rounds it skipped', () => {
+  const later = new Date(Date.now() + 3_600_000).toISOString()
+  const ago = minutes => new Date(Date.now() - minutes * 60_000).toISOString()
+  assert.equal(nextScheduleText({ status: 'active', scheduledAt: later, deliveryHeld: { reason: 'r', since: ago(30) } }), 'Held for 30 min')
+  assert.equal(nextScheduleText({ status: 'active', scheduledAt: later, deliveryHeld: { reason: 'r', since: ago(125), skipped: 2 } }), 'Held for 2 h · 2 rounds skipped')
+  assert.match(nextScheduleText({ status: 'active', scheduledAt: later }), /^Next: /)
 })

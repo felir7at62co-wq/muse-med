@@ -1617,6 +1617,8 @@ var JA = {
   "Custom schedule": "カスタムスケジュール",
   "Next: {time}": "次回: {time}",
   "Overdue: {time}": "期限超過: {time}",
+  "Held for {duration}": "保留中 {duration}",
+  "Held for {duration} · {count} rounds skipped": "保留中 {duration} · {count} 回スキップ",
   "Finished": "完了",
   "Scheduled tasks · {count}": "定期タスク · {count}",
   "Show all": "すべて表示",
@@ -4590,6 +4592,8 @@ var KO = {
   "Custom schedule": "사용자 지정 일정",
   "Next: {time}": "다음: {time}",
   "Overdue: {time}": "지연됨: {time}",
+  "Held for {duration}": "{duration}째 보류됨",
+  "Held for {duration} · {count} rounds skipped": "{duration}째 보류됨 · {count}회 건너뜀",
   Finished: "완료됨",
   "Scheduled tasks · {count}": "예약 작업 · {count}",
   "Show all": "전체 보기",
@@ -7566,6 +7570,8 @@ var ES = {
   "Custom schedule": "Programación personalizada",
   "Next: {time}": "Siguiente: {time}",
   "Overdue: {time}": "Atrasada: {time}",
+  "Held for {duration}": "Retenida desde hace {duration}",
+  "Held for {duration} · {count} rounds skipped": "Retenida desde hace {duration} · {count} rondas omitidas",
   Finished: "Finalizada",
   "Scheduled tasks · {count}": "Tareas programadas · {count}",
   "Show all": "Mostrar todas",
@@ -10503,6 +10509,8 @@ var FR = {
   "Custom schedule": "Planification personnalisée",
   "Next: {time}": "Prochaine : {time}",
   "Overdue: {time}": "En retard : {time}",
+  "Held for {duration}": "Retenue depuis {duration}",
+  "Held for {duration} · {count} rounds skipped": "Retenue depuis {duration} · {count} tours sautés",
   "Finished": "Terminé",
   "Scheduled tasks · {count}": "Tâches planifiées · {count}",
   "Show all": "Tout afficher",
@@ -13476,6 +13484,8 @@ var DE = {
   "Custom schedule": "Eigener Zeitplan",
   "Next: {time}": "Nächste Ausführung: {time}",
   "Overdue: {time}": "Überfällig: {time}",
+  "Held for {duration}": "Zurückgehalten seit {duration}",
+  "Held for {duration} · {count} rounds skipped": "Zurückgehalten seit {duration} · {count} Runden übersprungen",
   Finished: "Abgeschlossen",
   "Scheduled tasks · {count}": "Geplante Aufgaben · {count}",
   "Show all": "Alle anzeigen",
@@ -16528,6 +16538,8 @@ var ZH = {
   "Custom schedule": "自定义计划",
   "Next: {time}": "下次 {time}",
   "Overdue: {time}": "已逾期 {time}",
+  "Held for {duration}": "已暂缓 {duration}",
+  "Held for {duration} · {count} rounds skipped": "已暂缓 {duration} · 跳过 {count} 轮",
   Finished: "已结束",
   "Scheduled tasks · {count}": "定时任务 · {count}",
   "Show all": "显示全部",
@@ -40911,7 +40923,15 @@ function shortIdsOfTwins(tasks) {
   for (const task of tasks) counts2.set(key(task), (counts2.get(key(task)) ?? 0) + 1);
   return new Map(tasks.filter((task) => counts2.get(key(task)) > 1).map((task) => [task.id, String(task.id).replace(/^schedule-/, "").slice(-6)]));
 }
+var heldFor = (since) => {
+  const ms = Math.max(0, Date.now() - Date.parse(since));
+  return ms < 36e5 ? t("{n} min", { n: Math.floor(ms / 6e4) }) : t("{n} h", { n: Math.floor(ms / 36e5) });
+};
 var nextScheduleText = (task) => {
+  const held = task.deliveryHeld;
+  if (task.status === "active" && held?.since) {
+    return held.skipped ? t("Held for {duration} · {count} rounds skipped", { duration: heldFor(held.since), count: held.skipped }) : t("Held for {duration}", { duration: heldFor(held.since) });
+  }
   if (task.state === "overdue" || task.state === void 0 && task.status === "active" && Date.parse(task.scheduledAt) <= Date.now()) return t("Overdue: {time}", { time: dayAndTime(Date.parse(task.scheduledAt)) });
   if (task.status === "paused") return t("Paused");
   return task.status === "active" ? t("Next: {time}", { time: dayAndTime(Date.parse(task.scheduledAt)) }) : t("Finished");
@@ -40945,7 +40965,7 @@ function TaskRow3({ task, actions, onView, showBot, roster, shortId }) {
       (0, import_react48.createElement)("span", { className: "bt-set-hint" }, [timingText(task), room2 ? t("in {name}", { name: room2.name }) : ""].filter(Boolean).join(" · ")),
       task.prompt && task.prompt !== task.title ? (0, import_react48.createElement)("span", { className: "bt-task-prompt", "data-open": expanded || void 0 }, task.prompt) : null
     ),
-    (0, import_react48.createElement)("span", { className: "bt-task-next", "data-state": task.state === "overdue" ? "overdue" : void 0 }, nextScheduleText(task)),
+    (0, import_react48.createElement)("span", { className: "bt-task-next", "data-state": task.deliveryHeld ? "held" : task.state === "overdue" ? "overdue" : void 0, title: task.deliveryHeld?.reason }, nextScheduleText(task)),
     (0, import_react48.createElement)("button", {
       type: "button",
       className: "bt-mini bt-task-remove",
@@ -41166,6 +41186,7 @@ var SCHEDULE_CSS = `
 .bt-task-copy{padding:0;border:0;background:none;font:inherit;text-align:left;cursor:pointer}
 .bt-task-next{flex:none;font-size:12px;line-height:16px;color:var(--bt-ink-3);font-variant-numeric:tabular-nums;white-space:nowrap}
 .bt-task-next[data-state=overdue]{color:var(--bt-danger)}
+.bt-task-next[data-state=held]{color:var(--bt-warn)}
 .bt-task-remove{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:26px;color:var(--bt-ink-3)}
 .bt-task-remove svg{width:14px;height:14px}
 .bt-task-remove[data-confirm]{background:color-mix(in srgb,var(--bt-danger) 10%,transparent);color:var(--bt-danger)}

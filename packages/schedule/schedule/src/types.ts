@@ -491,6 +491,32 @@ export interface ScheduleHeldDelivery {
   readonly reason: string
   /** Canonical UTC time the delivery was first held for this reason. */
   readonly since: string
+  /** Rounds of a recurring task skipped during this hold once it outlasted `heldSkipMinutes`; absent before the first. */
+  readonly skipped?: number
+}
+
+/** One round of a recurring task skipped because its delivery was held longer than `heldSkipMinutes`. */
+export interface ScheduleSkippedDelivery {
+  /** Task identity. */
+  readonly id: ScheduleId
+  /** Task title. */
+  readonly title: string
+  /** Target Session that held the delivery. */
+  readonly sessionId: SessionId
+  /** Reason the target Session gave. */
+  readonly reason: string
+  /** Canonical UTC time the hold began. */
+  readonly heldSince: string
+  /** Canonical UTC occurrence that was skipped. */
+  readonly occurrenceAt: string
+  /** Rounds skipped during this hold, this one included. */
+  readonly skipped: number
+}
+
+/** What a delivery hold provider hears besides its check. */
+export interface ScheduleHoldOptions {
+  /** Called after a held recurring round is skipped for a Session this provider's check held; failures are logged. */
+  readonly onSkipped?: (skip: ScheduleSkippedDelivery) => void
 }
 
 

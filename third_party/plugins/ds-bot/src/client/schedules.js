@@ -94,7 +94,19 @@ export function shortIdsOfTwins(tasks) {
   return new Map(tasks.filter(task => counts.get(key(task)) > 1).map(task => [task.id, String(task.id).replace(/^schedule-/, '').slice(-6)]))
 }
 
+// How long a due delivery has waited for its target (feedback 2bed4a6f: a held task read as merely active).
+const heldFor = (since) => {
+  const ms = Math.max(0, Date.now() - Date.parse(since))
+  return ms < 3_600_000 ? t('{n} min', { n: Math.floor(ms / 60_000) }) : t('{n} h', { n: Math.floor(ms / 3_600_000) })
+}
+
 export const nextScheduleText = (task) => {
+  const held = task.deliveryHeld
+  if (task.status === 'active' && held?.since) {
+    return held.skipped
+      ? t('Held for {duration} · {count} rounds skipped', { duration: heldFor(held.since), count: held.skipped })
+      : t('Held for {duration}', { duration: heldFor(held.since) })
+  }
   if (task.state === 'overdue' || (task.state === undefined && task.status === 'active' && Date.parse(task.scheduledAt) <= Date.now())) return t('Overdue: {time}', { time: dayAndTime(Date.parse(task.scheduledAt)) })
   if (task.status === 'paused') return t('Paused')
   return task.status === 'active' ? t('Next: {time}', { time: dayAndTime(Date.parse(task.scheduledAt)) }) : t('Finished')
@@ -121,7 +133,7 @@ function TaskRow({ task, actions, onView, showBot, roster, shortId }) {
       h('span', { className: 'bt-task-title' }, task.title, shortId ? h('span', { className: 'bt-task-id' }, ` #${shortId}`) : null),
       h('span', { className: 'bt-set-hint' }, [timingText(task), room ? t('in {name}', { name: room.name }) : ''].filter(Boolean).join(' · ')),
       task.prompt && task.prompt !== task.title ? h('span', { className: 'bt-task-prompt', 'data-open': expanded || undefined }, task.prompt) : null),
-    h('span', { className: 'bt-task-next', 'data-state': task.state === 'overdue' ? 'overdue' : undefined }, nextScheduleText(task)),
+    h('span', { className: 'bt-task-next', 'data-state': task.deliveryHeld ? 'held' : task.state === 'overdue' ? 'overdue' : undefined, title: task.deliveryHeld?.reason }, nextScheduleText(task)),
     h('button', {
       type: 'button', className: 'bt-mini bt-task-remove', 'data-confirm': confirming || undefined, disabled: busy,
       'aria-label': confirming ? t('Click again to delete') : t('Delete task'), title: confirming ? undefined : t('Delete task'), onClick: remove,
@@ -285,6 +297,7 @@ export const SCHEDULE_CSS = `
 .bt-task-copy{padding:0;border:0;background:none;font:inherit;text-align:left;cursor:pointer}
 .bt-task-next{flex:none;font-size:12px;line-height:16px;color:var(--bt-ink-3);font-variant-numeric:tabular-nums;white-space:nowrap}
 .bt-task-next[data-state=overdue]{color:var(--bt-danger)}
+.bt-task-next[data-state=held]{color:var(--bt-warn)}
 .bt-task-remove{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:26px;color:var(--bt-ink-3)}
 .bt-task-remove svg{width:14px;height:14px}
 .bt-task-remove[data-confirm]{background:color-mix(in srgb,var(--bt-danger) 10%,transparent);color:var(--bt-danger)}

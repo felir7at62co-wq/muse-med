@@ -1516,6 +1516,8 @@ export const DE = {
   'Custom schedule': 'Eigener Zeitplan',
   'Next: {time}': 'Nächste Ausführung: {time}',
   'Overdue: {time}': 'Überfällig: {time}',
+  'Held for {duration}': 'Zurückgehalten seit {duration}',
+  'Held for {duration} · {count} rounds skipped': 'Zurückgehalten seit {duration} · {count} Runden übersprungen',
   Finished: 'Abgeschlossen',
   'Scheduled tasks · {count}': 'Geplante Aufgaben · {count}',
   'Show all': 'Alle anzeigen',

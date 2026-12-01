@@ -99,10 +99,11 @@ const TASK_PROPERTIES = {
     deliveryHeld: {
       type: 'object',
       additionalProperties: false,
-      description: 'The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears.',
+      description: 'The due delivery waits because its target Session cannot take it now; it is delivered once the reason clears. A recurring task held too long skips its further rounds, counted in skipped.',
       properties: {
         reason: { type: 'string', required: true },
         since: { type: 'string', required: true },
+        skipped: { type: 'integer' },
       },
     },
   },

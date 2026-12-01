@@ -24,6 +24,7 @@ import { appendDelivery } from './delivery-history.ts'
 import type { ScheduleTask } from './storage.ts'
 import type {
   DeliveryRetentionBounds, ScheduleDeliveryReceipt, ScheduleHeldDelivery, ScheduleHoldCheck, ScheduleId, ScheduleSessionCreateSpec,
+  ScheduleSkippedDelivery,
 } from './types.ts'
 
 /** Largest delay Node timers represent without clamping. */
@@ -42,6 +43,8 @@ export interface ScheduleRuntimeLimits {
   readonly heldRecheckMs: number
   /** IANA zone that states the times of timing kinds without a zone of their own, as in created Session titles. */
   readonly localTimeZone: string
+  /** How long a held recurring delivery waits before each further due round is skipped instead of kept back. */
+  readonly heldSkipMs: number
 }
 
 
@@ -76,6 +79,8 @@ export class ScheduleRuntime {
   private running: Promise<void> | undefined
   private readonly executing = new Set<ScheduleId>()
   private readonly held = new Map<ScheduleId, ScheduleHeldDelivery>()
+  /** Tasks resumed since their last delivery: their next due round is delivered whatever a hold says. */
+  private readonly released = new Set<ScheduleId>()
   private stopping = false
   private requested = false
 
@@ -89,6 +94,7 @@ export class ScheduleRuntime {
    * @param resolveAgent - Host fallback after embedding activation handlers delegate.
    * @param holdOf - Reason a target Session cannot take a timed reminder now; a held reminder keeps its occurrence and
    * is delivered once the check admits it.
+   * @param skipped - Told of each recurring round skipped because its hold outlasted `heldSkipMs`.
    */
   constructor(
     private readonly ctx: Context,
@@ -99,6 +105,7 @@ export class ScheduleRuntime {
     private readonly limits: ScheduleRuntimeLimits,
     private readonly resolveAgent: (sessionId: SessionIdType) => Promise<Agent>,
     private readonly holdOf: ScheduleHoldCheck = () => undefined,
+    private readonly skipped: (skip: ScheduleSkippedDelivery) => void = () => {},
   ) {}
 
   /**
@@ -199,6 +206,16 @@ export class ScheduleRuntime {
   }
 
   /**
+   * A task was resumed: whatever held it before is cleared, and its next due round is delivered even while its
+   * target still gives a hold reason, because the person asked for it to run.
+   * @param id - Task identity.
+   */
+  release(id: ScheduleId): void {
+    this.released.add(id)
+    if (this.held.delete(id)) this.changed()
+  }
+
+  /**
    * End of this task's current minimum delivery interval.
    * @param task - Current durable task state.
    * @returns Epoch milliseconds while the interval remains in the future.
@@ -260,7 +277,7 @@ export class ScheduleRuntime {
       const candidates: ScheduleTask[] = []
       for (const member of group) {
         if (this.nextAdmissionAt(member) > Date.now() || await this.recoverOutstandingExecution(member)) continue
-        if (this.holding(member)) continue
+        if (await this.holding(member)) continue
         candidates.push(member)
       }
       // The check precedes target resolution, so a target made future by clock rollback creates no Session.
@@ -310,15 +327,17 @@ export class ScheduleRuntime {
 
   /**
    * Ask the target Session whether it takes this timed reminder now, and record the answer.
-   * A `new` target has no Session yet, so nothing holds it. A failing check admits the reminder: a hold only delays,
-   * and a provider error must not keep a reminder back for good.
+   * A `new` target has no Session yet, so nothing holds it, and a resumed task is not held. A failing check admits the
+   * reminder: a hold only delays, and a provider error must not keep a reminder back for good. A recurring task held
+   * longer than `heldSkipMs` skips each further due round: its occurrence moves on without a delivery, the skip is
+   * logged and counted on the hold, and the hold providers hear of it.
    * @param task - Due task whose delivery would go to its stored target.
-   * @returns Whether the delivery waits; its occurrence and receipt stay unchanged.
+   * @returns Whether the delivery waits; its receipt stays unchanged.
    */
-  private holding(task: ScheduleTask): boolean {
+  private async holding(task: ScheduleTask): Promise<boolean> {
     const id = task.record.id
     let reason: string | undefined
-    if (task.target.kind !== 'new') {
+    if (task.target.kind !== 'new' && !this.released.has(id)) {
       try {
         reason = this.holdOf(task.target.sessionId)
       } catch (error: unknown) {
@@ -336,6 +355,28 @@ export class ScheduleRuntime {
     if (current?.reason !== reason) {
       this.held.set(id, { reason, since: new Date(Date.now()).toISOString() })
       this.changed()
+      return true
+    }
+    const now = Date.now()
+    if (task.target.kind === 'new' || !isRecurringScheduleRecord(task.record) || now - Date.parse(current.since) < this.limits.heldSkipMs) return true
+    const occurrence = resolveRecurringOccurrence(task.record, now)
+    const scheduledAt = occurrence.nextScheduledAt ?? occurrence.occurrenceAt
+    const skipped = (current.skipped ?? 0) + 1
+    await this.commit({
+      ...task,
+      record: { ...task.record, scheduledAt },
+      status: occurrence.nextScheduledAt === undefined ? 'ended' : 'active',
+      updatedAt: new Date(Math.max(now, task.updatedAt === undefined ? now : Date.parse(task.updatedAt) + 1)).toISOString(),
+    })
+    this.held.set(id, { ...current, skipped })
+    this.ctx.logger.warn(`schedule: task "${id}" missed its round at ${occurrence.occurrenceAt}: held since ${current.since} (${reason})`)
+    try {
+      this.skipped({
+        id, title: task.record.title, sessionId: task.target.sessionId, reason, heldSince: current.since,
+        occurrenceAt: occurrence.occurrenceAt, skipped,
+      })
+    } catch (error: unknown) {
+      this.ctx.logger.warn(`schedule: a hold provider failed on the skip of task "${id}": ${String(error)}`)
     }
     return true
   }
@@ -445,6 +486,7 @@ export class ScheduleRuntime {
   /** Apply one receipt to the target, involved Sessions, and history while keeping the scheduled occurrence. */
   private delivered(task: ScheduleTask, receipt: ScheduleDeliveryReceipt): ScheduleTask {
     this.held.delete(task.record.id)
+    this.released.delete(task.record.id)
     return {
       ...task,
       target: task.target.kind === 'new_once' ? { kind: 'session', sessionId: receipt.targetSessionId } : task.target,

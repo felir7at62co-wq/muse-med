@@ -1487,6 +1487,8 @@ export const FR = {
   "Custom schedule": "Planification personnalisée",
   "Next: {time}": "Prochaine : {time}",
   "Overdue: {time}": "En retard : {time}",
+  "Held for {duration}": "Retenue depuis {duration}",
+  "Held for {duration} · {count} rounds skipped": "Retenue depuis {duration} · {count} tours sautés",
   "Finished": "Terminé",
   "Scheduled tasks · {count}": "Tâches planifiées · {count}",
   "Show all": "Tout afficher",

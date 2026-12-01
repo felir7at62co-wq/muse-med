@@ -170,6 +170,18 @@ export function install(rt) {
     return reason
   }
 
+  const tellSkipped = (skip) => {
+    if (skip.skipped !== 1) return
+    const mainBotId = rt.state?.mainBotIds?.[0]
+    const owner = ownerOf(skip.sessionId)
+    if (mainBotId === undefined || rt.botOf(mainBotId) === undefined || (owner?.botId === mainBotId && owner.roomId === undefined)) return
+    const where = owner === undefined ? `Session ${skip.sessionId}` : ownerText(owner)
+    const minutes = Math.round((Date.now() - Date.parse(skip.heldSince)) / 60_000)
+    const text = `Scheduled task "${skip.title}" (${skip.id}) in ${where} has been held for ${minutes} min (${skip.reason}), so its round at ${localTime(Date.parse(skip.occurrenceAt))} was skipped, and further rounds are skipped until that is answered. Answer or close the open card there, or ask the user to resume the task (pause, then resume), which lets its next round run anyway. Tell the user if it matters.`
+    void rt.deliver({ toId: mainBotId, role: 'notice', note: 'Scheduled task held', text })
+      .catch(error => rt.warn('ds-bot: the held-task notice did not reach the Main Bot: %s', error?.message ?? error))
+  }
+
   const attach = (sub) => {
     if (disposed) return
     const own = sub.schedule
@@ -187,7 +199,10 @@ export function install(rt) {
     // what the card asks, or run past the decision. It waits, keeps its occurrence, and goes out once the card is
     // answered, dismissed or withdrawn.
     if (typeof own.holdDelivery === 'function') {
-      sub.effect(() => own.holdDelivery(sessionId => cardWaitOf(sessionId)), 'ds-bot: schedule hold for open cards')
+      // Feedback 2bed4a6f: a stale view card held a 30-minute check for 5.6 hours unseen. Once the hold outlasts the
+      // schedule's skip wait, DSH skips each further round; the first skip of a hold reaches the Main Bot, unless the
+      // held chat is the Main Bot's own, where a notice would start the turn the card is waiting in.
+      sub.effect(() => own.holdDelivery(sessionId => cardWaitOf(sessionId), { onSkipped: skip => tellSkipped(skip) }), 'ds-bot: schedule hold for open cards')
       sub.effect(() => rt.onSaved(() => {
         const before = cardWaiting
         cardWaiting = new Set()
@@ -666,7 +681,10 @@ export function install(rt) {
         if (bot !== undefined && owner.botId !== bot.id) continue
         if (rooms.length === 1 && owner.roomId !== rooms[0].id) continue
         if (args.active !== undefined && (entry.status === 'active') !== args.active) continue
-        const state = entry.status === 'active' ? (now >= Date.parse(entry.scheduledAt) ? 'overdue' : 'scheduled') : entry.status === 'paused' ? 'paused' : 'finished'
+        const held = entry.deliveryHeld
+        const state = entry.status === 'active' && held !== undefined
+          ? `held for ${Math.round((now - Date.parse(held.since)) / 60_000)} min (${held.reason})${held.skipped ? `, ${held.skipped} round(s) skipped` : ''}`
+          : entry.status === 'active' ? (now >= Date.parse(entry.scheduledAt) ? 'overdue' : 'scheduled') : entry.status === 'paused' ? 'paused' : 'finished'
         const next = entry.status === 'active' ? when(entry.scheduledAt) : undefined
         const last = entry.lastDelivery === undefined ? 'never delivered' : `last delivered ${when(entry.lastDelivery.deliveredAt) ?? entry.lastDelivery.deliveredAt}${entry.executionActive ? ', still running there' : ''}`
         lines.push(`- ${entry.id} "${entry.title}" — ${ownerText(owner)}, session ${sessionId}; ${state}${next ? `, next ${next}` : ''}; ${last}`)

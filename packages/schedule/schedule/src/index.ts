@@ -22,7 +22,8 @@ import {
 import type {
   ScheduleCatalogEntry, ScheduleCreateRequest, ScheduleDeleteInactiveResult, ScheduleDeliveryHistoryRequest,
   ScheduleDeliveryHistoryResult, ScheduleEditRequest, ScheduleEditResult, ScheduleListRequest,
-  ScheduleHoldCheck, ScheduleListResult, SchedulePatch, ScheduleRecord, ScheduleRunRequest, ScheduleRunResult, ScheduleSessionCreateSpec,
+  ScheduleHoldCheck, ScheduleHoldOptions, ScheduleListResult, SchedulePatch, ScheduleRecord, ScheduleRunRequest, ScheduleRunResult,
+  ScheduleSessionCreateSpec,
   ScheduleTarget, ScheduleTargetRequest, ScheduleViewRequest, ScheduleViewResult,
 } from './types.ts'
 export type * from './client.ts'
@@ -105,6 +106,11 @@ export interface Config {
    * zone fails the plugin at load.
    */
   localTimeZone?: string
+  /**
+   * Minutes a held recurring reminder waits before each further due round is skipped instead of kept back; omission
+   * defaults to 60. A skipped round is logged, counted on `deliveryHeld.skipped`, and reported to the hold providers.
+   */
+  heldSkipMinutes?: number
 }
 
 /**
@@ -133,6 +139,9 @@ const DEFAULT_NEW_SESSION_INTERVAL_SECONDS = 60
 
 /** Recheck wait of a held reminder applied when the deployment states none. */
 const DEFAULT_HELD_RECHECK_SECONDS = 60
+
+/** Wait of a held recurring reminder before its further rounds are skipped, applied when the deployment states none. */
+const DEFAULT_HELD_SKIP_MINUTES = 60
 
 /** Page size of a task list request that states none. */
 export const DEFAULT_LIST_LIMIT = 100
@@ -260,6 +269,7 @@ export class ScheduleService extends TypertRemoteService {
       .default(DEFAULT_NEW_SESSION_INTERVAL_SECONDS),
     heldRecheckSeconds: z.number().step(1).min(1).max(86_400).default(DEFAULT_HELD_RECHECK_SECONDS),
     localTimeZone: z.string(),
+    heldSkipMinutes: z.number().step(1).min(1).max(10_080).default(DEFAULT_HELD_SKIP_MINUTES),
   })
 
   /** Resolved retention and admission limits shared with the runtime that appends acknowledgments. */
@@ -270,7 +280,7 @@ export class ScheduleService extends TypertRemoteService {
   private notifications: Promise<void> = Promise.resolve()
   private runtime: ScheduleRuntime | undefined
   private resolveWebAgent: ((sessionId: SessionId) => Promise<Agent>) | undefined
-  private readonly holds = new Set<ScheduleHoldCheck>()
+  private readonly holds = new Map<ScheduleHoldCheck, ScheduleHoldOptions>()
   private stopping = false
 
   /**
@@ -299,6 +309,7 @@ export class ScheduleService extends TypertRemoteService {
       newSessionIntervalMs: (config.newSessionIntervalSeconds ?? DEFAULT_NEW_SESSION_INTERVAL_SECONDS) * 1_000,
       heldRecheckMs: (config.heldRecheckSeconds ?? DEFAULT_HELD_RECHECK_SECONDS) * 1_000,
       localTimeZone: resolveLocalTimeZone(config.localTimeZone),
+      heldSkipMs: (config.heldSkipMinutes ?? DEFAULT_HELD_SKIP_MINUTES) * 60_000,
     }
     this.ready = ctx.storageDomain.open(scheduleDomain).then(async (domain) => {
       try {
@@ -349,11 +360,20 @@ export class ScheduleService extends TypertRemoteService {
           return this.resolveWebAgent(sessionId)
         },
         (sessionId) => {
-          for (const hold of this.holds) {
-            const reason = hold(sessionId)
+          for (const check of this.holds.keys()) {
+            const reason = check(sessionId)
             if (reason !== undefined) return reason
           }
           return undefined
+        },
+        (skip) => {
+          // The providers whose check holds that Session hear of the skip.
+          for (const [check, options] of this.holds) {
+            let holds = false
+            try { holds = check(skip.sessionId) !== undefined } catch { holds = false } // A failing check admits, so it holds nothing.
+            if (!holds || options.onSkipped === undefined) continue
+            try { options.onSkipped(skip) } catch (error: unknown) { ctx.logger.warn(`schedule: a hold provider failed on a skipped round: ${String(error)}`) }
+          }
         })
       this.runtime.requestDrive()
       return cleanup
@@ -394,10 +414,12 @@ export class ScheduleService extends TypertRemoteService {
    * deliveries and `new` targets are never held. The caller owns the registration through `ctx.effect()`.
    * @param check - Returns why the target Session cannot take a reminder now, or undefined when it can; it must read
    * only state the provider already holds, and a check that throws admits the reminder.
+   * @param options - `onSkipped` hears of each recurring round skipped while this check held its target longer than
+   * `heldSkipMinutes`.
    * @returns Disposer that removes the check and rechecks held reminders.
    */
-  holdDelivery(check: ScheduleHoldCheck): () => void {
-    this.holds.add(check)
+  holdDelivery(check: ScheduleHoldCheck, options: ScheduleHoldOptions = {}): () => void {
+    this.holds.set(check, options)
     return () => {
       this.holds.delete(check)
       this.recheckHeld()
@@ -657,6 +679,8 @@ export class ScheduleService extends TypertRemoteService {
       }
       const task = revisedTask(current, request.patch, target, actorSessionId, Date.now())
       await tasks.put(request.id, task)
+      // A resume is the person asking the task to run: a hold it was under no longer keeps its next round back.
+      if (request.patch.active === true) this.runtime?.release(request.id)
       this.emitChanged()
       this.runtime?.requestDrive()
       this.queueNotification(task, actorSessionId, 'updated')

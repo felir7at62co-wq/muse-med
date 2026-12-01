@@ -1516,6 +1516,8 @@ export const KO = {
   'Custom schedule': '사용자 지정 일정',
   'Next: {time}': '다음: {time}',
   'Overdue: {time}': '지연됨: {time}',
+  'Held for {duration}': '{duration}째 보류됨',
+  'Held for {duration} · {count} rounds skipped': '{duration}째 보류됨 · {count}회 건너뜀',
   Finished: '완료됨',
   'Scheduled tasks · {count}': '예약 작업 · {count}',
   'Show all': '전체 보기',
