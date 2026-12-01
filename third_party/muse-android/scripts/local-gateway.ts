@@ -61,6 +61,9 @@ const computer = http.createServer(async (request, response) => {
         value = { ...value, agents: [{ id: 'a-muse', name: 'Muse 会话', sessions: ['s-muse'] }] }
       }
       answer = { ok: true, value }
+      // Through the company gateway a sent message's echo often comes on the live feed before
+      // the send call answers; the test computer answers `send` late to show the same order.
+      if (body.endpoint === 'send') await new Promise(resolve => setTimeout(resolve, Number(process.env.MUSE_LOCAL_GATEWAY_SEND_DELAY_MS ?? 2000)))
     } catch (error) {
       answer = { ok: false, error: { code: (error as { code?: string }).code ?? 'bot/failed', message: (error as Error).message } }
     }
