@@ -2210,6 +2210,21 @@ describe('submit_video_batch', () => {
     expect(provider.calls).toEqual([])
   })
 
+  it('leaves a mixed batch with a lost primary receipt for the Host to recover from the retained reservation', async () => {
+    const { provider, items } = await batch()
+    const first = items[0]!
+    const original = await ledger.begin({ idempotencyKey: first.idempotency_key, method: 'storyboard_native_submit',
+      scriptId: 2708, requestSha256: 'original-video-intent', quotedAmount: '1.00', quoteUnit: 'CNY' })
+    const lookup = vi.spyOn(ledger, 'find').mockResolvedValueOnce({ ...original.record, retained_video_reservation: true })
+      .mockResolvedValueOnce(undefined)
+    try {
+      const { reconcileMixedVideoBatch } = await import('../src/native.ts')
+      expect(await reconcileMixedVideoBatch(clientFor(provider), ledger, items, resolveVideoBatchOptions())).toBeUndefined()
+      expect(provider.calls).toEqual([])
+      expect(await ledger.records()).toHaveLength(1)
+    } finally { lookup.mockRestore() }
+  })
+
   it('reconciles the recorded part of a batch without sending or reserving its other keys', async () => {
     const { provider, items } = await batch()
     const { bodyHash } = await import('../src/write.ts')

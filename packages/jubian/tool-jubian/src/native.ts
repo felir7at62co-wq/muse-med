@@ -1513,6 +1513,8 @@ export async function reconcileMixedVideoBatch(client: JubianClient, ledger: Jub
   if (!raw?.length || raw.length > options.maxItems) return undefined
   const recorded = await Promise.all(raw.map(item => ledger.find(requireKey(item.idempotency_key))))
   if (recorded.every(entry => entry === undefined) || recorded.every(entry => entry !== undefined)) return undefined
+  // The Host has a separate per-key recovery path when the primary payment journal has disappeared.
+  if (recorded.some(entry => entry?.retained_video_reservation)) return undefined
   return reconcileFrozenBatch(client, ledger, await frozenBatch(raw), recorded, options, signal)
 }
 

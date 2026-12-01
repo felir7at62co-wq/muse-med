@@ -43,6 +43,8 @@ export type JubianLedgerMethod =
 
 /** A durable record of one write attempt. */
 export interface JubianLedgerRecord {
+  /** Read-time provenance when the primary intent line is missing and its independent video reservation survives. */
+  retained_video_reservation?: true
   /** Monotonic per-process record identity. */
   record_id: string
   /** Set on the intent line; the settle line repeats it. */
