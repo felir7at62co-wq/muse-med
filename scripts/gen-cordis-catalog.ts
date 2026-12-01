@@ -687,6 +687,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   ScheduleDeliveryReceipt: 'schedule.md',
   ScheduleHeldDelivery: 'schedule.md',
   ScheduleHoldCheck: 'schedule.md',
+  ScheduleHoldOptions: 'schedule.md',
   ScheduleDeliveryRecord: 'schedule.md',
   ScheduleDeliveryHistoryRequest: 'schedule.md',
   ScheduleDeliveryHistoryResult: 'schedule.md',

@@ -3628,9 +3628,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Shared management service; reads and management writes never activate a Session, and only delivery creates or resumes one.\n\n`sessionPersistence` supplies header-only target validation and the `session/flush` listener that acknowledges durable inbox delivery through `ctx.sessions.flush()`.',
     methods: [
       {
-        signature: 'holdDelivery(check: ScheduleHoldCheck): () => void',
+        signature: 'holdDelivery(check: ScheduleHoldCheck, options: ScheduleHoldOptions = {}): () => void',
         description: 'Keep timed reminders back from Sessions that cannot take one now, such as a Session waiting for the user to answer a question. A held reminder keeps its occurrence, shows `deliveryHeld` in the catalog, and is delivered once every check admits its target: at the next recheck, or as soon as the provider calls recheckHeld. Run-now deliveries and `new` targets are never held. The caller owns the registration through `ctx.effect()`.',
-        parameters: [{ name: 'check', description: 'Returns why the target Session cannot take a reminder now, or undefined when it can; it must read only state the provider already holds, and a check that throws admits the reminder.' }],
+        parameters: [{ name: 'check', description: 'Returns why the target Session cannot take a reminder now, or undefined when it can; it must read only state the provider already holds, and a check that throws admits the reminder.' }, { name: 'options', description: '`onSkipped` hears of each recurring round skipped while this check held its target longer than `heldSkipMinutes`.' }],
         returns: 'Disposer that removes the check and rechecks held reminders.',
       },
       {
@@ -10648,11 +10648,15 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ScheduleHeldDelivery',
-    declaration: 'export interface ScheduleHeldDelivery {\n    readonly reason: string;\n    readonly since: string;\n}',
+    declaration: 'export interface ScheduleHeldDelivery {\n    readonly reason: string;\n    readonly since: string;\n    readonly skipped?: number;\n}',
   },
   {
     name: 'ScheduleHoldCheck',
     declaration: 'export type ScheduleHoldCheck = (sessionId: SessionId) => string | undefined;',
+  },
+  {
+    name: 'ScheduleHoldOptions',
+    declaration: 'export interface ScheduleHoldOptions {\n    readonly onSkipped?: (skip: ScheduleSkippedDelivery) => void;\n}',
   },
   {
     name: 'ScheduleId',
@@ -10689,6 +10693,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ScheduleSessionCreateSpec',
     declaration: 'export interface ScheduleSessionCreateSpec {\n    readonly cwd?: string;\n    readonly agentPreset?: string;\n}',
+  },
+  {
+    name: 'ScheduleSkippedDelivery',
+    declaration: 'export interface ScheduleSkippedDelivery {\n    readonly id: ScheduleId;\n    readonly title: string;\n    readonly sessionId: SessionId;\n    readonly reason: string;\n    readonly heldSince: string;\n    readonly occurrenceAt: string;\n    readonly skipped: number;\n}',
   },
   {
     name: 'ScheduleTarget',

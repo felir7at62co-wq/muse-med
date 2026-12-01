@@ -163,9 +163,11 @@ Shared management service; reads and management writes never activate a Session,
  * deliveries and `new` targets are never held. The caller owns the registration through `ctx.effect()`.
  * @param check - Returns why the target Session cannot take a reminder now, or undefined when it can; it must read
  * only state the provider already holds, and a check that throws admits the reminder.
+ * @param options - `onSkipped` hears of each recurring round skipped while this check held its target longer than
+ * `heldSkipMinutes`.
  * @returns Disposer that removes the check and rechecks held reminders.
  */
-holdDelivery(check: ScheduleHoldCheck): () => void
+holdDelivery(check: ScheduleHoldCheck, options: ScheduleHoldOptions = {}): () => void
 
 /** Recheck held reminders now, after a hold provider's state changed (for example the question was answered). */
 recheckHeld(): void
