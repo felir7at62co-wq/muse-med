@@ -4,6 +4,7 @@ import { copyFile, mkdtemp, readFile, readdir, rm, writeFile, cp } from 'node:fs
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { expect, it, onTestFinished } from 'vitest'
+import type { NativeVideoPreview } from '../../packages/jubian/jubian-api/src/native.ts'
 import { buildSubjectSelection, verifySubjectSelection } from '../../packages/jubian/jubian-api/src/selection.ts'
 import { reviewAssetReferences } from '../../packages/jubian/tool-jubian/src/asset-reference-review.ts'
 import { reviewSpeechCoverage, type SpeechCoverageReport } from '../../packages/drama/tool-episode-render/src/speech-coverage.ts'
@@ -59,14 +60,18 @@ privateCase('replays frozen cards for 7241', async () => {
   expect(files).toHaveLength(19)
   const rows = []
   // The fourth argument became part of the frozen-card review contract in the asset repair.
-  type Review = (root: string, text: string, episode: () => number, card: object) => ReturnType<typeof reviewAssetReferences>
+  type FrozenCard = Pick<NativeVideoPreview, 'scriptId' | 'storyboardId' | 'assetSummary'> & {
+    payload: { episodeCount: number; modelConfig: string }
+  }
+  type Review = (root: string, text: string, episode: () => number, card: FrozenCard) => ReturnType<typeof reviewAssetReferences>
   const review: Review = reviewAssetReferences
   for (const file of files) {
     const raw = await readFile(join(tasks, file))
-    const card = JSON.parse(raw.toString('utf8')) as { storyboardId: number; scriptId: number; payload: { episodeCount: number; modelConfig: string } }
+    const card = JSON.parse(raw.toString('utf8')) as FrozenCard
     const { prompt } = JSON.parse(card.payload.modelConfig) as { prompt: string }
     const episode = card.payload.episodeCount
     expect(card.scriptId).toBe(7241)
+    expect(Array.isArray(card.assetSummary.orderedAssets)).toBe(true)
     expect(episode).toBeGreaterThan(0)
     const current = await review(root, prompt, () => episode, card)
     rows.push({ id: card.storyboardId, episode, input_sha256: sha(raw),
