@@ -126,6 +126,21 @@ export function sameDrama(a, b) {
   return a.title !== '' && a.title === b.title
 }
 
+// The episode numbers a row names: ranges as kept, or the text an unreleased attempt was written with; none for `all`,
+// for an attempt whose files carried no number, or for text that does not read as episodes.
+function episodeNumbers(episodes) {
+  let ranges = episodes
+  if (typeof episodes === 'string') {
+    try { ranges = parseEpisodes(episodes) }
+    catch (_error) {
+      // Text that does not read as episodes names none; such an attempt stays owed.
+      return []
+    }
+  }
+  if (!Array.isArray(ranges)) return []
+  return ranges.flatMap(([from, to]) => Array.from({ length: to - from + 1 }, (_, index) => from + index))
+}
+
 const covers = (episodes, number) => episodes === 'all' || (number !== undefined && episodes.some(([from, to]) => number >= from && number <= to))
 const workKey = value => String(value ?? '').trim().replace(/^hongguo:/u, '')
 const beijing = ms => `${new Date(ms + 8 * 3_600_000).toISOString().slice(0, 19)}+08:00`
@@ -398,7 +413,7 @@ export function install(rt) {
   // The tool is offered only where the Host turned releases on, so a Muse that never uses them shows no new tool.
   if (mode0 !== 'off') rt.teamTools.push(defineTool({
     name: RELEASE_TOOL,
-    description: 'Transcription releases: which episodes of which drama may be transcribed (paid speech recognition through audio_transcribe start), and which dramas may be put on the shelf (drama_publish). "grant" releases episodes (scope transcribe, the default) or a whole drama for the shelf (scope publish, with work_id); "revoke" withdraws a grant by its id and stops later submissions only; "list" shows the grants in force, revocations and unreleased attempts; "settings" reads the mode and who may release, and only the person typing in Muse changes them. Only the person and the Bots on the release list may grant or revoke; the record names who did it and when.',
+    description: 'Transcription releases: which episodes of which drama may be transcribed (paid speech recognition through audio_transcribe start), and which dramas may be put on the shelf (drama_publish). "grant" releases episodes (scope transcribe, the default) or a whole drama for the shelf (scope publish, with work_id); "revoke" withdraws a grant by its id and stops later submissions only; "list" shows the grants in force, revocations, and unreleased attempts split into those still owed and those a grant in force now covers (with its id); "settings" reads the mode and who may release, and only the person typing in Muse changes them. Only the person and the Bots on the release list may grant or revoke; the record names who did it and when.',
     parameters: {
       action: { type: 'string', required: true, enum: ['grant', 'revoke', 'list', 'settings'], description: 'What to do' },
       project: { type: 'string', description: 'grant (transcribe): the drama folder, the project passed to audio_transcribe; list: narrow to one drama' },
@@ -440,9 +455,23 @@ export function install(rt) {
         const relevant = rows.filter(row => drama === undefined
           || typeof row.project === 'string' && (row.project === root || sameDrama(dramaOf(row.project), drama)))
         const { live, revoked, waiting } = standing(relevant, at)
-        return JSON.stringify({ state: 'done', mode: mode(), in_force: live.map(shown), not_yet: waiting.map(shown),
+        // An unreleased attempt is resolved once grants in force cover all of it, a later grant included; it stays in the
+        // record, marked with the grants that cover it. What no grant covers is still owed.
+        const owed = [], resolved = []
+        for (const row of relevant.filter(entry => entry.action === 'unreleased')) {
+          const grants = row.scope === 'publish'
+            ? live.filter(grant => grant.scope === 'publish' && row.workId !== undefined && workKey(grant.workId) === workKey(row.workId))
+            : live.filter(grant => grant.scope === 'transcribe' && typeof grant.project === 'string' && typeof row.project === 'string'
+              && (grant.project === row.project || sameDrama(dramaOf(grant.project), dramaOf(row.project))))
+          const numbers = episodeNumbers(row.episodes)
+          const left = row.scope === 'publish' ? (grants.length > 0 ? [] : [0]) : numbers.filter(number => !grants.some(grant => covers(grant.episodes, number)))
+          const by = grants.filter(grant => row.scope === 'publish' || numbers.some(number => covers(grant.episodes, number))).map(grant => grant.id)
+          if ((row.scope === 'publish' || numbers.length > 0) && left.length === 0) resolved.push({ ...shown(row), resolved_by: by })
+          else owed.push({ ...shown(row), ...(numbers.length > 0 && left.length < numbers.length ? { still_owed_episodes: episodeText(left), partly_resolved_by: by } : {}) })
+        }
+        return JSON.stringify({ state: 'done', mode: mode(), sampled_at: beijing(at), in_force: live.map(shown), not_yet: waiting.map(shown),
           revoked: relevant.filter(row => row.action === 'revoke').slice(-LIST_MAX).map(shown),
-          unreleased: relevant.filter(row => row.action === 'unreleased').slice(-LIST_MAX).map(shown),
+          unreleased_owed: owed.slice(-LIST_MAX), unreleased_resolved: resolved.slice(-LIST_MAX),
           revoked_grants: [...revoked.keys()] })
       }
       const actor = await actorOf(exec)
