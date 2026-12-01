@@ -23,17 +23,21 @@ declare module '@deepseek-ai/dsh-session/types' {
   }
 }
 
+const refusedFrameProjection: SessionMessageProjection<'video-review/refused-images'> = {
+  type: 'video-review/refused-images',
+  shared: true,
+  project(event, context) {
+    return imageOffloadProjection.project({ ...event, type: 'image/offload' }, context)
+  },
+}
+
 /** Install refusal replay even in profiles that do not offload images to save tokens.
  * @param ctx - Review plugin owning this message projection.
  */
 export function installRefusedFrameProjection(ctx: Context): void {
-  const projection: SessionMessageProjection<'video-review/refused-images'> = { type: 'video-review/refused-images',
-    project(event, context) {
-      return imageOffloadProjection.project({ ...event, type: 'image/offload' }, context)
-    } }
   const sessions = ctx.get('sessions')
   if (!sessions) throw Error('Video review requires sessions to retain rejected image batches')
-  sessions.registerMessageProjection(projection)
+  sessions.registerMessageProjection(refusedFrameProjection)
 }
 
 /** Not yet offloaded image occurrences keyed by `review_id/frame_id`. */

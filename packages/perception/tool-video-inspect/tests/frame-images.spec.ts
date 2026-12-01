@@ -44,6 +44,26 @@ describe('retained frame image occurrences', () => {
     expect(() => { installRefusedFrameProjection(empty) }).toThrow('Video review requires sessions')
   })
 
+  it('shares the refusal interpreter across preset fibers and releases it only with the last preset', async () => {
+    const h = await harness()
+    const preset = { inject: ['sessions'], apply: installRefusedFrameProjection }
+    const creation = await h.ctx.plugin(preset)
+    const shortDrama = await h.ctx.plugin(preset)
+    const definitions = () => h.ctx.sessions.messageProjections.filter(item => item.type === 'video-review/refused-images')
+    const [interpreter] = definitions()
+    if (!interpreter) throw Error('Missing refusal interpreter')
+    expect(definitions()).toHaveLength(1)
+    expect(() => h.ctx.sessions.registerMessageProjection({ ...interpreter })).toThrow(/already registered/)
+    await creation.dispose()
+    expect(definitions()).toEqual([interpreter])
+    const frame = h.send([label('VIDEO_FRAME review/frame evidence'), image])
+    h.session.append('video-review/refused-images', { targets: [{ seq: frame.seq, imageIndexes: [0] }], notice: 'refused' })
+    expect(h.session.deriveMessages().at(-1)?.content).toContainEqual({ ...image, offloaded: true, offloadNotice: 'refused' })
+    await shortDrama.dispose()
+    expect(definitions()).toEqual([])
+    expect(() => h.session.deriveMessages()).toThrow(/was removed or replaced/)
+  })
+
   it('records only labelled images that are not yet offloaded, counting every image position', async () => {
     const h = await harness()
     const event = h.send([image, label('VIDEO_FRAME r1/F1 evidence'), offloadedImage, image, label('plain text'), image])
