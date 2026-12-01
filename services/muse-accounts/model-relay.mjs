@@ -1,6 +1,7 @@
 import {publicModelCatalog,publicModelMetadata,neutralModelNames,PUBLIC_MODEL_IDS} from './public-model-catalog.mjs';
 import {observeModelUsageBytes} from './model-usage-stream.mjs';
 import {forwardMeteredModel} from './model-usage.mjs';
+import {forwardAlongChain,movesOn} from './model-fallback.mjs';
 // Vendor credentials stay in the gateway's private data directory, never in a tenant mount.
 import http from 'node:http';
 import https from 'node:https';
@@ -142,7 +143,7 @@ const connectRetryError=new Set(['EAI_AGAIN','EAI_FAIL','ENOTFOUND','ECONNREFUSE
  * @param {object} options Private settings, body, client response, cancellation, optional admission wait, bounded metadata and usage observers, supplier failover callbacks, and optional transport policy (the deployment policy by default).
  * @returns {Promise<void|object>} Resolves after forwarding and upstream teardown. When requested, returns a retryable refusal before writing any client response.
  */
-export async function forwardModel({config,body,res,signal,queueMs,metadata,usage,allowSupplierFailover=false,onAccepted,transport=transportPolicy}){
+export async function forwardModel({config,body,res,signal,queueMs,metadata,usage,allowSupplierFailover=false,onAccepted,transport=transportPolicy,moveOn}){
  const target=completionEndpoint(config.baseURL),serialized=JSON.stringify(body);
  metadata?.forwarded({model:body.model,bytes:Buffer.byteLength(serialized),stream:body.stream,secret:config.apiKey});
  let upstream,response,connected=false;const eof=()=>metadata?.eof();
@@ -183,6 +184,8 @@ export async function forwardModel({config,body,res,signal,queueMs,metadata,usag
    metadata?.failed('upstream_http');metadata?.client(response.statusCode>=400&&response.statusCode<500?response.statusCode:502);
    console.error('[muse-model-relay] upstream status',response.statusCode);
    const {failure,detail}=await readModelRefusal(response,{requestBytes:Buffer.byteLength(serialized)});metadata?.upstreamError(detail);
+   // The owner's model chain passes this refusal to its next model; nothing has been written to the client.
+   if(moveOn?.(failure,response.statusCode))return {movedOn:true,code:failure.error?.code,status:response.statusCode,detail};
    const retryAfter=response.headers['retry-after'];
    res.writeHead(response.statusCode>=400&&response.statusCode<500?response.statusCode:502,{'content-type':'application/json','cache-control':'no-store',...timings,
     // A 401 or 403 that names an exhausted balance is a supplier account fault, not a refused credential.
@@ -232,7 +235,7 @@ export function resolveModelReasoning(config,body){
  * @returns {http.Server} HTTP relay; closing it releases only an internally created pool.
  * @throws {Error} The public catalog policy is invalid.
  */
-export function createModelRelay({config,globalModels,flashRouting,modelCatalog='selected',publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=new Map(),secret,accounts,forward=forwardModel,keyPoolPolicy=resolveModelKeyPoolPolicy(),keyPool,metadataSink,usageLedger,modelUsage}){
+export function createModelRelay({config,globalModels,flashRouting,modelCatalog='selected',publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=new Map(),secret,accounts,forward=forwardModel,keyPoolPolicy=resolveModelKeyPoolPolicy(),keyPool,metadataSink,usageLedger,modelUsage,fallback}){
  publicModelCatalog(modelCatalog);
  const active=new Map();
  const poolKeys=()=>globalModels?.credentialPool?.('zhipu-official')??[];
@@ -250,8 +253,8 @@ export function createModelRelay({config,globalModels,flashRouting,modelCatalog=
    if(!/^[a-f0-9]{16}\.[a-f0-9]{64}$/.test(token||'')||!timingSafeEqual(Buffer.from(token),Buffer.from(accountToken(secret,id)))||!accounts.get(id)||accounts.get(id).disabled){fail(401,'工作间认证失效',{[AUTH_MARK]:AUTH_SESSION});return;}
    let current=config?.private()||{};
    if(req.url==='/v1/muse-config'&&req.method==='GET'){
-    const directory=globalModels?.metadata(),published=publicModelMetadata(directory,modelCatalog,publicModelIds,publicModelRoles);
-    const catalog=neutralModelNames(flashRouting?flashRouting.catalog(directory,published):published);
+    const directory=globalModels?.metadata(),published=publicModelMetadata(directory,modelCatalog,fallback?fallback.catalogIds(publicModelIds):publicModelIds,publicModelRoles);
+    const named=neutralModelNames(flashRouting?flashRouting.catalog(directory,published):published),catalog=fallback?fallback.annotate(named):named;
     res.setHeader('content-type','application/json');res.setHeader('cache-control','no-store');res.end(JSON.stringify({revision:current.revision,configured:!!current.apiKey,model:'muse-shared',name:current.name,contextWindow:current.contextWindow,maxTokens:current.maxTokens,...catalog}));return;
    }
    const route=req.url.match(/^\/v1\/([a-z][a-z0-9-]{0,63})\/chat\/completions$/)?.[1];
@@ -283,13 +286,36 @@ export function createModelRelay({config,globalModels,flashRouting,modelCatalog=
     current={...latest,apiKey:lease.key};
    }
    controller.signal.throwIfAborted();
-   body.model=current.model;
-   try{resolveModelReasoning(current,body);}catch(error){fail(400,error.message);return;}
-   for(const key of ['max_tokens','max_completion_tokens'])if(body[key]!==undefined)body[key]=Math.min(body[key],current.maxTokens);
-   if(body.max_tokens===undefined&&body.max_completion_tokens===undefined)body.max_tokens=current.maxTokens;
-   await forwardMeteredModel({ledger:modelUsage,accountId:id,provider:route??'muse-shared',model:current.model,entry:'legacy',
-    forward:flash?request=>flash.forward({req,accountId:id,body:request.body,res,signal:request.signal,metadata,forward:options=>forward({...options,usage:request.usage})}):forward,
-    request:{config:current,body,res,signal:controller.signal,queueMs,metadata}});
+   const requested=body.model,plan=route&&!flash?fallback?.plan(route,requested,body,{metadata:globalModels?.metadata()}):undefined;
+   const original=plan?structuredClone(body):undefined;
+   const shape=(settings,target)=>{
+    target.model=settings.model;
+    for(const key of ['max_tokens','max_completion_tokens'])if(target[key]!==undefined)target[key]=Math.min(target[key],settings.maxTokens);
+    if(target.max_tokens===undefined&&target.max_completion_tokens===undefined)target.max_tokens=settings.maxTokens;
+   };
+   if(!plan?.retired){
+    body.model=current.model;
+    try{resolveModelReasoning(current,body);}catch(error){fail(400,error.message);return;}
+    shape(current,body);
+   }
+   const send=(settings,provider,target,moveOn)=>forwardMeteredModel({ledger:modelUsage,accountId:id,provider,model:settings.model,entry:'legacy',
+    forward:flash?request=>flash.forward({req,accountId:id,body:request.body,res,signal:request.signal,metadata,forward:options=>forward({...options,usage:request.usage})}):options=>forward({...options,...moveOn?{moveOn}:{}}),
+    request:{config:settings,body:target,res,signal:controller.signal,queueMs,metadata}});
+   if(!plan)await send(current,route??'muse-shared',body);
+   else await forwardAlongChain({candidates:plan.candidates,res,signal:controller.signal,
+    onMove:(candidate,outcome)=>metadata?.modelFallback({model:candidate.id,upstreamStatus:outcome.status,code:outcome.code}),
+    attempt:async(candidate,{index,last})=>{
+     // A check that ends the request here (such as the gateway's own quota refusal) writes its answer and returns without `movedOn`;
+     // only a supplier's refusal from forwardModel moves on to the next model.
+     if(index===0&&!plan.retired)return send(current,candidate.route,body,last?undefined:movesOn);
+     const settings=candidate.route==='zhipu-official'&&poolKeys().length?undefined:globalModels?.resolve(candidate.route,candidate.id);
+     const target=structuredClone(original);target.model=settings?.model;
+     let usable=!!settings?.apiKey;
+     if(usable)try{resolveModelReasoning(settings,target);}catch{delete target.reasoning_effort;delete target.thinking;try{resolveModelReasoning(settings,target);}catch{usable=false;}}
+     if(!usable){if(last){fail(503,'模型暂时都不可用，请稍后重试');return;}return {movedOn:true,code:'not_configured',status:null};}
+     shape(settings,target);metadata?.answeredBy(candidate.id);res.setHeader('x-muse-model-answered',candidate.id);
+     return send(settings,candidate.route,target,last?undefined:movesOn);
+    }});
   }catch(error){metadata?.failed(controller?.signal.aborted&&!res.writableFinished?'cancelled':'transport',error);if(controller?.signal.aborted)fail(401,'账户失效或请求已取消');
    else if(error instanceof ModelKeyPoolError)fail(503,'模型请求正在排队，请稍后重试',{'retry-after':'1'});
    else{console.error('[muse-model-relay] 连接失败');fail(502,'模型服务连接失败，请联系管理员检查配置。');}}

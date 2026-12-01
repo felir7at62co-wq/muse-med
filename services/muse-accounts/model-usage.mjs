@@ -109,7 +109,8 @@ export async function forwardMeteredModel({ledger,accountId,provider,model,entry
  if(!ledger)return forward(request);
  const id=ledger.begin({accountId,provider,model,entry}),usage=createModelUsageObserver({stream:!!request.body.stream});
  let outcome='completed';
- try{await forward({...request,usage});if(request.res.statusCode>=400)outcome='failed';}
+ let result;
+ try{result=await forward({...request,usage});if(result?.movedOn||request.res.statusCode>=400)outcome='failed';return result;}
  catch(error){outcome=request.signal?.aborted?'interrupted':'failed';throw error;}
- finally{const report=usage.snapshot();ledger.finish(id,{outcome,sample:report.sample,complete:report.complete,httpStatus:report.status??request.res.statusCode});}
+ finally{const report=usage.snapshot();ledger.finish(id,{outcome,sample:report.sample,complete:report.complete,httpStatus:report.status??result?.status??request.res.statusCode});}
 }
