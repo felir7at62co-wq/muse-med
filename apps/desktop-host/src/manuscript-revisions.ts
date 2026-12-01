@@ -129,6 +129,10 @@ export interface Config {
   videoEpisodeMaxReportBytes: number
   /** Parent folders above a declared source-video folder whose `.muse/video-observations` reports also count. */
   videoEpisodeReportAncestors: number
+  /** Team frame records (`frames/第N集-逐帧记录.md`): largest stretch without a recorded frame at the start or between frames. */
+  videoEpisodeTeamRecordMaxGapSeconds: number
+  /** Team frame records: largest stretch after the last recorded frame before the stated end of the video. */
+  videoEpisodeTeamRecordTailSeconds: number
   /** Spoken Chinese characters per second that `episode_check` uses for each episode's dialogue time. */
   episodeSpeechCharsPerSecond: number
   /** Length of the Chinese-character runs `episode_check` compares between a candidate and its source. */
@@ -189,6 +193,8 @@ export const Config: Schema<Partial<Config>, Config> = Schema.object({
   videoEpisodeMaxReports: Schema.number().step(1).min(1).default(5000),
   videoEpisodeMaxReportBytes: Schema.number().step(1).min(1).default(16 * 1024 * 1024),
   videoEpisodeReportAncestors: Schema.number().step(1).min(0).max(8).default(3),
+  videoEpisodeTeamRecordMaxGapSeconds: Schema.number().min(0.5).max(60).default(5),
+  videoEpisodeTeamRecordTailSeconds: Schema.number().min(0).max(60).default(5),
   episodeSpeechCharsPerSecond: Schema.number().min(1).max(20).default(7),
   overlapShingleChars: Schema.number().step(1).min(2).max(32).default(8),
   overlapMinLineChars: Schema.number().step(1).min(1).default(6),

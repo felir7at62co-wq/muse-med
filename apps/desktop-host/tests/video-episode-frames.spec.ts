@@ -11,7 +11,7 @@ import { videoEpisodeFrames, videoEpisodeNumber } from '../src/video-episode-fra
 const cleanups: (() => Promise<unknown>)[] = []
 const signal = new AbortController().signal
 const limits = { videoEpisodeMaxFiles: 100, videoEpisodeMaxReports: 100, videoEpisodeMaxReportBytes: 1024 * 1024,
-  videoEpisodeReportAncestors: 3 }
+  videoEpisodeReportAncestors: 3, videoEpisodeTeamRecordMaxGapSeconds: 5, videoEpisodeTeamRecordTailSeconds: 5 }
 
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
 
@@ -109,4 +109,37 @@ it('counts a report kept beside the drama by a sub-agent working in another work
   expect(await states()).toEqual([[1, 'complete'], [2, 'complete'], [3, 'not_viewed']])
   // Without parent folders only the source folder itself and the Session workspace are read.
   expect(await states({ ...limits, videoEpisodeReportAncestors: 0 })).toEqual([[1, 'not_viewed'], [2, 'not_viewed'], [3, 'not_viewed']])
+})
+
+it('takes a team frame record beside the drama as frame evidence when its times cover the video, and says why not', async () => {
+  const f = await fixture()
+  const drama = join(f.root, '转写生产', '剧-7600000000000000002')
+  await mkdir(join(drama, '原片'), { recursive: true })
+  await mkdir(join(drama, 'frames'), { recursive: true })
+  for (const n of [1, 2, 3, 4]) await writeFile(join(drama, '原片', `000${n}.mp4`), `video ${n}`)
+  const record = (video: string, times: string[]) => [`- 来源：原片/${video}，时长 10 秒`, '', '| 时间码 | 画面 |', '|---|---|',
+    ...times.map(time => `| ${time} | 画面 |`)].join('\n')
+  await writeFile(join(drama, 'frames', '第1集-逐帧记录.md'), record('0001.mp4', ['00:00', '00:04', '00:08']))
+  await writeFile(join(drama, 'frames', '0002-逐帧记录.md'), record('0002.mp4', ['00:00', '00:02']))
+  // A record naming another video is not this episode's.
+  await writeFile(join(drama, 'frames', '第3集-逐帧记录.md'), record('0009.mp4', ['00:00', '00:04', '00:08']))
+  const result = await videoEpisodeFrames(f.ctx.fs, f.root, join(drama, '原片'), [1, 2, 3, 4], limits, signal)
+  const pick = ({ episode, state, evidence, note, frames, recorded }: typeof result.episodes[number]) =>
+    ({ episode, state, evidence, note, frames, recorded })
+  expect(result.episodes.map(pick)).toEqual([
+    { episode: 1, state: 'complete', evidence: 'team_record', note: undefined, frames: 3, recorded: 3 },
+    { episode: 2, state: 'incomplete', evidence: 'team_record', note: '团队逐帧记录最后一帧在 2 秒，片长 10 秒', frames: 2, recorded: 2 },
+    { episode: 3, state: 'not_viewed', evidence: undefined, note: undefined, frames: undefined, recorded: undefined },
+    { episode: 4, state: 'not_viewed', evidence: undefined, note: undefined, frames: undefined, recorded: undefined },
+  ])
+})
+
+it('keeps a complete video_inspect report over a team record for the same episode', async () => {
+  const f = await fixture()
+  await mkdir(join(f.root, 'frames'), { recursive: true })
+  await writeFile(join(f.root, 'frames', '第1集-逐帧记录.md'), '- 来源：剧 001.mp4，时长 3 秒\n\n| 时间 | 画面 |\n|---|---|\n| 0 | 画面 |\n| 2 | 画面 |')
+  await f.report('a.json', '剧 001.mp4')
+  const [first] = (await videoEpisodeFrames(f.ctx.fs, f.root, 'videos', [1], limits, signal)).episodes
+  expect(first).toMatchObject({ episode: 1, state: 'complete', frames: 2, recorded: 2 })
+  expect(first?.evidence).toBeUndefined()
 })

@@ -4,8 +4,9 @@
  * workspace and beside the drama (the source folder and its parent folders, where a sub-agent working in the drama
  * folder keeps them), and match a video by its resolved file and current version.
  */
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import type { FileSystem, FsTarget, FsTargetKey } from '@deepseek-ai/dsh-fs'
+import { parseTeamFrameRecord, teamRecordCoverage, teamRecordEpisode, type TeamFrameRecord } from './team-frame-records.ts'
 import { z } from 'zod'
 
 /** Deployment bounds for scanning a source folder and the workspace's observation reports. */
@@ -18,6 +19,10 @@ export interface VideoEpisodeFrameLimits {
   videoEpisodeMaxReportBytes: number
   /** Parent folders above the source folder whose `.muse/video-observations` reports are read too. */
   videoEpisodeReportAncestors: number
+  /** Team frame records: largest stretch of source time without a recorded frame, at the start or between frames. */
+  videoEpisodeTeamRecordMaxGapSeconds: number
+  /** Team frame records: largest stretch after the last recorded frame before the stated end of the video. */
+  videoEpisodeTeamRecordTailSeconds: number
 }
 
 /**
@@ -26,6 +31,8 @@ export interface VideoEpisodeFrameLimits {
  * `incomplete` — a current report lacks scan completion or a frame observation;
  * `stale` — reports exist only for another version of the video;
  * `not_viewed` — no report names the video;
+ * a team frame record (`frames/第N集-逐帧记录.md` beside the drama) naming the video makes an episode without a complete
+ * report `complete` when its times cover the stated duration, and `incomplete` otherwise;
  * `no_video` / `ambiguous_video` — the folder has zero or several videos numbered as this episode.
  */
 export type EpisodeFrameState = 'complete' | 'incomplete' | 'stale' | 'not_viewed' | 'no_video' | 'ambiguous_video'
@@ -37,6 +44,10 @@ export interface EpisodeFrameStatus {
   video?: string
   frames?: number
   recorded?: number
+  /** Set when a team frame record, not a `video_inspect` report, decided the state. */
+  evidence?: 'team_record'
+  /** Why a team frame record does not cover its video. */
+  note?: string
 }
 
 /** Folder-level result; `videos` counts the numbered source videos found. */
@@ -97,8 +108,8 @@ async function videosIn(fs: VideoEpisodeFs, root: FsTarget, limits: VideoEpisode
  * then the source folder and up to `videoEpisodeReportAncestors` folders above it.
  * @returns Each folder that owns a `.muse` directory, with its report folder.
  */
-async function reportFolders(fs: VideoEpisodeFs, cwd: string, root: FsTarget, limits: VideoEpisodeFrameLimits,
-  signal: AbortSignal): Promise<{ owner: string; folder: FsTarget }[]> {
+/** The Session workspace, then the source folder and up to `videoEpisodeReportAncestors` folders above it. */
+function evidenceOwners(cwd: string, root: FsTarget, limits: VideoEpisodeFrameLimits): string[] {
   const owners = [cwd]
   for (let at = root.displayPath, level = 0; level <= limits.videoEpisodeReportAncestors; level += 1) {
     owners.push(at)
@@ -106,9 +117,14 @@ async function reportFolders(fs: VideoEpisodeFs, cwd: string, root: FsTarget, li
     if (up === at) break
     at = up
   }
+  return owners
+}
+
+async function reportFolders(fs: VideoEpisodeFs, cwd: string, root: FsTarget, limits: VideoEpisodeFrameLimits,
+  signal: AbortSignal): Promise<{ owner: string; folder: FsTarget }[]> {
   const seen = new Set<FsTargetKey>()
   const found: { owner: string; folder: FsTarget }[] = []
-  for (const owner of owners) {
+  for (const owner of evidenceOwners(cwd, root, limits)) {
     const folder = await fs.resolve(join(owner, '.muse', 'video-observations'), { cwd, signal })
     if (seen.has(folder.targetKey)) continue
     seen.add(folder.targetKey)
@@ -147,6 +163,31 @@ async function reportsFor(fs: VideoEpisodeFs, cwd: string, root: FsTarget, wante
       try { parsed = JSON.parse(text) } catch (error) { if (error instanceof SyntaxError) continue; throw error }
       const report = reportSchema.safeParse(parsed)
       if (report.success) result.set(video, [...result.get(video) ?? [], report.data])
+    }
+  }
+  return result
+}
+
+/**
+ * Team frame records of the wanted episodes, from the `frames` folder of each evidence owner, nearest owner first.
+ * A record larger than `videoEpisodeMaxReportBytes` is skipped.
+ */
+async function teamRecordsFor(fs: VideoEpisodeFs, cwd: string, root: FsTarget, episodes: ReadonlySet<number>,
+  limits: VideoEpisodeFrameLimits, signal: AbortSignal): Promise<Map<number, (TeamFrameRecord & { path: string })[]>> {
+  const result = new Map<number, (TeamFrameRecord & { path: string })[]>()
+  const seen = new Set<FsTargetKey>()
+  for (const owner of evidenceOwners(cwd, root, limits).slice(1)) {
+    const folder = await fs.resolve(join(owner, 'frames'), { cwd, signal })
+    if (seen.has(folder.targetKey)) continue
+    seen.add(folder.targetKey)
+    if ((await fs.stat(folder, signal))?.type !== 'directory') continue
+    for (const entry of await fs.listDir(folder, signal)) {
+      const episode = entry.type === 'file' ? teamRecordEpisode(entry.name) : undefined
+      if (episode === undefined || !episodes.has(episode)) continue
+      const size = entry.size ?? (await fs.stat(entry.target, signal))?.size
+      if (size === undefined || size > limits.videoEpisodeMaxReportBytes) continue
+      const record = parseTeamFrameRecord(await fs.readText(entry.target, signal))
+      result.set(episode, [...result.get(episode) ?? [], { ...record, path: entry.target.displayPath }])
     }
   }
   return result
@@ -206,6 +247,19 @@ export async function videoEpisodeFrames(fs: VideoEpisodeFs, cwd: string, videoD
     return only?.length === 1 && only[0] !== undefined ? [only[0].targetKey] : []
   }))
   const reports = await reportsFor(fs, cwd, root, wanted, limits, signal)
+  const records = await teamRecordsFor(fs, cwd, root, new Set(episodes), limits, signal)
+  const bounds = { maxGapSeconds: limits.videoEpisodeTeamRecordMaxGapSeconds, tailSeconds: limits.videoEpisodeTeamRecordTailSeconds }
+  // A team record naming another file is not about this video; one naming no file is taken as this episode's.
+  const teamRecord = (episode: number, video: FsTarget): EpisodeFrameStatus | undefined => {
+    const name = basename(video.displayPath)
+    const own = (records.get(episode) ?? []).filter(record => record.source === undefined || basename(record.source) === name)
+    const judged = own.map(record => ({ record, coverage: teamRecordCoverage(record, bounds) }))
+    const chosen = judged.find(item => item.coverage.complete) ?? judged[0]
+    if (chosen === undefined) return undefined
+    const { record, coverage } = chosen
+    return { episode, state: coverage.complete ? 'complete' : 'incomplete', video: video.displayPath, frames: record.rows,
+      recorded: record.times.length, evidence: 'team_record', ...coverage.complete ? {} : { note: coverage.reason } }
+  }
   const statuses: EpisodeFrameStatus[] = []
   for (const episode of episodes) {
     const matches = videos.get(episode) ?? []
@@ -218,12 +272,14 @@ export async function videoEpisodeFrames(fs: VideoEpisodeFs, cwd: string, videoD
     const all = reports.get(video.targetKey) ?? []
     const current = all.filter(report => report.source_version === version)
     const best = current.toSorted((a, b) => Number(b.scan_complete) - Number(a.scan_complete) || observed(b) - observed(a))[0]
+    const team = teamRecord(episode, video)
     if (best === undefined) {
-      statuses.push({ episode, state: all.length > 0 ? 'stale' : 'not_viewed', video: video.displayPath })
+      statuses.push(team ?? { episode, state: all.length > 0 ? 'stale' : 'not_viewed', video: video.displayPath })
       continue
     }
     const recorded = observed(best)
-    statuses.push({ episode, state: best.scan_complete && recorded === best.frames.length ? 'complete' : 'incomplete',
+    const complete = best.scan_complete && recorded === best.frames.length
+    statuses.push(!complete && team?.state === 'complete' ? team : { episode, state: complete ? 'complete' : 'incomplete',
       video: video.displayPath, frames: best.frames.length, recorded })
   }
   return { video_dir: root.displayPath, videos: [...videos.values()].reduce((sum, list) => sum + list.length, 0), episodes: statuses }
