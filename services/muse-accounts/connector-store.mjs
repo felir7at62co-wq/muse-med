@@ -71,6 +71,8 @@ export async function openConnectorStore({dir,keyFile,now=Date.now}){
   states(account){return CONNECTORS.map(connector=>view(connector,row(account,connector)));},
   /** @returns {object} This connector's state for the account. */
   state(account,connector){known(connector);return view(connector,row(account,connector));},
+  /** @returns {string|null} Internal revision of the saved token, changed by save or removal and preserved by state updates. */
+  revision(account,connector){known(connector);return tokens.prepare('SELECT hex(iv) AS revision FROM connector_tokens WHERE account_id=? AND connector=?').get(account,connector)?.revision??null;},
   /** @returns {string|null} The account's plaintext token for one connector, or null when none is saved. */
   token(account,connector){
    known(connector);const item=row(account,connector);if(!item)return null;

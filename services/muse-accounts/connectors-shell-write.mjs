@@ -88,10 +88,10 @@ async function readJson(req){
 /** Answer one 剧壳 upload request when the path is one of them.
  * @param {object} context `req`, `parts` (path segments after `/api/muse/connectors`), the router's `use`, `send` and `fail`,
  *  `write` (`upstreams.shellWrite`), the `manageable` Map shared across requests, `creates` (openShellCreates; without it every
- *  upload route answers 503 `connector_not_configured`), the signed-in `account` and `now`.
+ *  upload route answers 503 `connector_not_configured`), the signed-in `account`, the saved token's `revision` and `now`.
  * @returns {Promise<boolean>} Whether this module answered.
  */
-export async function shellWriteRoute({req,parts,use,send,fail,write,manageable,creates,account,now}){
+export async function shellWriteRoute({req,parts,use,send,fail,write,manageable,creates,account,revision,now}){
  if(parts[0]!=='drama-shell')return false;
  const method=req.method;
  const answer=async(endpoint,query,read)=>{const result=await use('drama-shell',endpoint,query,read);if(result)send(200,result.value);return true;};
@@ -111,7 +111,7 @@ export async function shellWriteRoute({req,parts,use,send,fail,write,manageable,
  const body=action.body(await readJson(req));
  if(!body){fail(400,'invalid_request');return true;}
  if(!creates.createdBy(account,drama)){
-  const key=account+'|'+drama,known=manageable.get(key);
+  const key=account+'|'+revision+'|'+drama,known=manageable.get(key);
   if(!known||now()-known>=MANAGE_MS){
    const checked=await use('drama-shell','drama-shell/drama',{drama_id:drama},async token=>await write.drama(token,drama));
    if(!checked)return true;

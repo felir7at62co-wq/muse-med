@@ -28,6 +28,7 @@ async function upstream(t){
    if(auth!=='Bearer '+state.nexusToken||state.expiredDates.has(body?.dateStart))return json(200,{code:401,msg:'认证失败 private-upstream-text'});
    if(url.pathname==='/nexus/getInfo')return json(200,{code:200,user:{userName:'u'}});
    if(url.pathname==='/nexus/finder/dramaExpend/list'){
+    if(state.beforeNexusList){await state.beforeNexusList();if(auth!=='Bearer '+state.nexusToken)return json(200,{code:401});}
     const page=Number(url.searchParams.get('pageNum')),size=Number(url.searchParams.get('pageSize'));
     return json(200,{code:200,total:rows.length,rows:rows.slice((page-1)*size,page*size)});
    }
@@ -125,6 +126,34 @@ test('an upstream 401 marks the token expired, stops further calls and is record
  const right=await f.put('nexus','tok-nexus');assert.equal(right.body.state,'ready');
  assert.equal((await f.call('/api/muse/connectors/nexus/token',{method:'DELETE'})).body.state,'none');
  assert.equal((await f.call('/api/muse/connectors/nexus/day?date='+day)).body.code,'connector_not_connected');
+});
+
+test('saving a replacement Nexus credential starts a fresh day cache',async t=>{
+ const f=await gateway(t),day='/api/muse/connectors/nexus/day?date='+beijing(Date.now()-DAY_MS);
+ await f.put('nexus',f.up.state.nexusToken);
+ assert.equal((await f.call(day)).body.cached,false);
+ assert.equal((await f.call(day)).body.cached,true);
+ f.up.state.nexusToken='fixture-nexus-replacement';
+ assert.equal((await f.put('nexus',f.up.state.nexusToken)).body.state,'ready');
+ assert.equal((await f.call(day)).body.cached,false);
+ assert.equal((await f.call(day)).body.cached,true);
+});
+
+test('a late Nexus refusal leaves a saved replacement credential ready',async t=>{
+ const f=await gateway(t),day='/api/muse/connectors/nexus/day?date='+beijing(Date.now()-DAY_MS);
+ const entered=Promise.withResolvers(),resume=Promise.withResolvers();
+ t.after(()=>resume.resolve());
+ f.up.state.beforeNexusList=async()=>{entered.resolve();await resume.promise;};
+ await f.put('nexus',f.up.state.nexusToken);
+ const old=f.call(day);
+ await entered.promise;
+ try{
+  f.up.state.nexusToken='fixture-nexus-replacement';
+  assert.equal((await f.put('nexus',f.up.state.nexusToken)).body.state,'ready');
+ }finally{resume.resolve();}
+ assert.equal((await old).status,409);
+ assert.equal(f.store.state(ACCOUNT,'nexus').state,'ready');
+ assert.equal((await f.call(day)).status,200);
 });
 
 test('剧壳 search and script lists map fixed fields, and links are given only for script files the person just listed',async t=>{
