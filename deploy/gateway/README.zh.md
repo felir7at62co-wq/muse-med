@@ -108,3 +108,7 @@ r45（2026-12-01）保留之前所有的 drop-in，在 r44 的后面加一个：
 - `r45-build.sh`（root）把 r44 复制成 `<发布根目录>/20261201-r45`，去掉 r44 的回执，`gateway/services/muse-accounts` 换成这个提交的文件，保留发布版自己的 `node_modules`。它核对归档的提交和成员，并要求相对 r44 的文件差异和给定的 git diff 完全一致。
 - `r45.py`（root）有 `check`、`stage`、`stage-check`、`stage-stop`、`activate`、`after` 和 `undo`；`local-trial` 在任意机器上跑试跑的那套检查。试跑单元是 `muse-r45-staging.service`，监听 `127.0.0.1:19397`。`activate` 要有通过的 `stage-check` 记录，只重启一次，健康检查失败就回到 r44；`undo` 删掉 drop-in，重启一次回到 r44。`after` 统计切换以后 nginx 在聊天和模型清单两个接口上的回复。
 - `kimi-off.py`（root，放在 `r45.py` 旁边，用它的函数）把 `kimi-k3.1-pro` 和 `kimi-k3.1-pro-highspeed` 从公开清单里拿掉（主人 2026-12-01 11:15）：加一个十九个 z 的 drop-in，覆盖 r42 的 `MUSE_PUBLIC_MODEL_IDS` 和 `MUSE_PUBLIC_MODEL_ROLES`。它的试跑（`127.0.0.1:19398`）用 r45 加一份假的模型目录，检查成员看到的模型清单正好是剩下的四个，并且 `deepseek-v4.1-flash-abliterated` 只收文字。`undo` 删掉 drop-in 并重启一次，两个 kimi 就回来了。
+
+## r46 发布脚本
+
+r46（2026-12-01 12:23，主人 11:31 批准）关掉自助注册：把 r45 复制一份，换上这个提交的 `services/muse-accounts`，在 kimi-off 后面加一个二十个 z 的 drop-in，设 `MUSE_SELF_REGISTRATION=closed`，`/register` 回 403。飞书登录和已有账号的密码登录不变，r45 和 kimi-off 的 drop-in 照旧生效。服务器脚本在 [`r46-20261201/`](r46-20261201/)，用法和 r45 一样；试跑单元是 `muse-r46-staging.service`，监听 `127.0.0.1:19400`，另外检查 `/register` 被拒且没建出账号。`r46.py undo` 删掉 drop-in，重启一次回到 r45。
