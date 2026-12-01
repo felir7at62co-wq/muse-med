@@ -216,6 +216,8 @@ test('when the provided store cannot be reached, the call is refused and says no
   const { run, check, stop } = await start({ mode: 'enforce', store: 'service', service })
   t.after(stop)
   await assert.rejects(check('b', [2]), /读取放行记录失败：连不上管理台。这次没有提交，也没有放行/)
+  await assert.rejects(run({ action: 'grant', project: '.', episodes: '2' }, 'c'), /读取放行记录失败：连不上管理台。这次没有提交，也没有放行/)
+  service.list = async () => []
   await assert.rejects(run({ action: 'grant', project: '.', episodes: '2' }, 'c'), /写入放行记录失败：管理台没有及时回答/)
 })
 
@@ -357,4 +359,24 @@ test('a summary keeps to sixty dramas and detail comes in pages of twenty', asyn
   assert.deepEqual([second.in_force.length, second.next_page], [5, undefined])
   const all = await run({ action: 'list', detail: true }, 'b')
   assert.deepEqual([all.in_force.length, all.totals.in_force], [20, 65 * 1 + 25])
+})
+
+test('a grant that unrevoked grants already cover answers already and writes nothing, unless forced or partly new', async (t) => {
+  const { run, records, stop } = await start({ mode: 'enforce' })
+  t.after(stop)
+  const first = await run({ action: 'grant', project: '.', episodes: '1-12' }, 'c')
+  const again = await run({ action: 'grant', project: '.', episodes: '3-5,9' }, 'a', TYPED)
+  assert.equal(again.state, 'already')
+  assert.deepEqual(again.covered_by.map(row => row.id), [first.granted.id])
+  assert.match(again.reason, /force: true/)
+  assert.equal(records().length, 1)
+  assert.equal((await run({ action: 'grant', project: '.', episodes: '10-13' }, 'c')).state, 'done')
+  assert.equal((await run({ action: 'grant', project: '.', episodes: 'all' }, 'c')).state, 'done')
+  assert.equal((await run({ action: 'grant', project: '.', episodes: '1-12', force: true }, 'c')).state, 'done')
+  await run({ action: 'revoke', id: first.granted.id }, 'c')
+  assert.equal((await run({ action: 'grant', project: '.', episodes: 'all' }, 'c')).state, 'already')
+  const shelf = await run({ action: 'grant', scope: 'publish', work_id: '7653082592249400382' }, 'c')
+  assert.equal(shelf.state, 'done')
+  assert.equal((await run({ action: 'grant', scope: 'publish', work_id: 'hongguo:7653082592249400382' }, 'c')).state, 'already')
+  assert.equal(records().filter(row => row.action === 'grant').length, 5)
 })
