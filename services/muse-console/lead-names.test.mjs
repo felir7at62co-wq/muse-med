@@ -17,7 +17,7 @@ const org={members:[
 
 test('a 「姓名组」 department is led by the one member with that name, inside it or directly in its parent',()=>{
  const result=deriveNamedLeads(org);
- assert.deepEqual(result.matched.map(item=>[item.name,item.leadName,item.where]),[['曾佳好组','曾佳好','department'],['李四组','李四','parent']]);
+ assert.deepEqual(result.matched.map(item=>[item.name,item.leadName,item.where,item.by]),[['曾佳好组','曾佳好','department','name'],['李四组','李四','parent','name']]);
  assert.deepEqual(result.assignments,[{lead:'z1',department:'od-z'},{lead:'l1',department:'od-l'}]);
 });
 
@@ -31,4 +31,17 @@ test('a department assigned on the quota page is never derived',()=>{
  const result=deriveNamedLeads(org,{explicit:['od-z']});
  assert.deepEqual(result.explicit,[{department:'od-z',name:'曾佳好组'}]);
  assert.equal(result.assignments.some(item=>item.department==='od-z'),false);
+});
+
+test('a group named with a given name is led by the one member whose name ends with it, after full names',()=>{
+ const QIANG=node('od-q','文强组'),VIDEO=node('od-v','视频号组'),TWINS=node('od-t','小明组');
+ const result=deriveNamedLeads({members:[
+  {id:'q1',name:'王文强',departmentPaths:[[ROOT,SALES,QIANG]]},
+  {id:'q2',name:'李四',departmentPaths:[[ROOT,SALES,QIANG]]},
+  {id:'v1',name:'张三',departmentPaths:[[ROOT,SALES,VIDEO]]},
+  {id:'t1',name:'王小明',departmentPaths:[[ROOT,SALES,TWINS]]},{id:'t2',name:'李小明',departmentPaths:[[ROOT,SALES,TWINS]]},
+  {id:'t3',name:'小明',disabled:true,departmentPaths:[[ROOT,SALES,TWINS]]}]});
+ assert.deepEqual(result.matched.map(item=>[item.name,item.leadName,item.by]),[['文强组','王文强','given']]);
+ assert.deepEqual(result.ambiguous.map(item=>item.name),['小明组']);
+ assert.deepEqual(result.unmatched.map(item=>item.name),['视频号组']);
 });
