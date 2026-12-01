@@ -25,6 +25,7 @@ import type {} from '@deepseek-ai/dsh-working-directory'
 import { MuseConsoleError } from './console.ts'
 import type { MuseConsoleClient, MuseConsoleFailure, MuseScriptHandIn, MuseScriptHandInSource } from './console.ts'
 import type { OwnerAsk } from './console-tools.ts'
+import { describeScriptContamination, scanScriptContamination } from './script-contamination.ts'
 
 /** Tool name, also named to the approval service as a tool whose question is asked under every permission mode. */
 export const SCRIPT_HAND_IN_TOOL = 'muse_script_hand_in'
@@ -125,6 +126,8 @@ async function readEpisodes(cwd: string, episodes: readonly EpisodeArg[]): Promi
     if (bytes > HAND_IN_MAX_BYTES) throw new HandInRefusal('一次最多交 7 MB 的正文，分几次交（scope:"episodes"）。')
     const content = await readFile(full, 'utf8')
     if (content.trim() === '') throw new HandInRefusal(`第 ${episode.order} 集的 ${episode.file} 是空的。`)
+    const contamination = scanScriptContamination(content)
+    if (contamination.length > 0) throw new HandInRefusal(describeScriptContamination(episode.file, contamination))
     out.push({ order: episode.order, ...(episode.title === undefined ? {} : { title: episode.title }), content })
   }
   return out

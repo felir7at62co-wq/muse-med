@@ -5,6 +5,7 @@ import { copyFile, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
+import { describeScriptContamination, scanScriptContamination } from '@deepseek-ai/dsh-muse-account/script-contamination'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { resolvePrimaryRuntime } from '@deepseek-ai/dsh-tool-workspace-dependencies'
 import type {} from '@deepseek-ai/dsh-tool-present'
@@ -139,6 +140,12 @@ export async function exportScreenplayDocx(input: ScreenplayDocxInput, config: C
     size += stat.size
   }
   if (size > config.maxInputBytes) throw new Error('Markdown inputs exceed the export size limit')
+  const contaminated: string[] = []
+  for (const path of input.inputs) {
+    const findings = scanScriptContamination(await readFile(path, { encoding: 'utf8', ...signal === undefined ? {} : { signal } }))
+    if (findings.length > 0) contaminated.push(describeScriptContamination(path, findings))
+  }
+  if (contaminated.length > 0) throw new Error(`script_contamination: 没有导出。${contaminated.join(' ')}`)
   if (input.overwrite !== true && await destinationInfo(input.output) !== undefined) {
     throw new Error('Word output already exists; choose a new versioned path')
   }

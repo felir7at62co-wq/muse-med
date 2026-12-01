@@ -24,6 +24,24 @@ export interface CompactionPolicyConfig {
    * budget without changing model capacity.
    */
   workingTokenLimit?: number
+  /**
+   * Optional positive hard ceiling for continuing with retained context after a
+   * working-budget recovery misses `workingTokenLimit`. The continuation bound is
+   * the lower of this ceiling and the calibrated safe input budget; at or above
+   * it the request stops with a capacity error. Set it below a provider's real
+   * request rejection line when the declared context window is larger. It also
+   * caps summary input at this ceiling minus the summary output cap and tool
+   * declarations, and a recovery at or above the bound summarizes the largest
+   * feasible older range once even when that cannot reach the target.
+   */
+  continueCeilingTokens?: number
+  /**
+   * Optional non-negative token margin. After a working-budget recovery misses its
+   * target in a turn, later requests of the same turn continue without another
+   * recovery until the working context grows by this margin past that attempt.
+   * Unset repeats recovery on every request above the target.
+   */
+  recoveryRegrowthTokens?: number
   /** Additional pressure headroom beyond the routed output reservation. Non-negative integer; defaults to `65536`. */
   headroomTokens?: number
   /**
@@ -60,6 +78,8 @@ export interface BasicCompactionConfig extends CompactionPolicyConfig {
   modelPolicies?: ModelCompactPolicyConfig[]
   /** Enable automatic pressure, working-budget checks and overflow recovery. Defaults to `true`. */
   auto?: boolean
+  /** Number of largest context entries a working-budget capacity error names. Non-negative integer; defaults to `3`. */
+  capacityReportEntries?: number
 }
 
 /** Exactly one validated retention form. */
@@ -72,6 +92,8 @@ interface ResolvedPolicyFields {
   readonly adaptiveBudget: boolean
   readonly thresholdRatio: number
   readonly workingTokenLimit?: number
+  readonly continueCeilingTokens?: number
+  readonly recoveryRegrowthTokens?: number
   readonly headroomTokens: number
   readonly summarizationProvider: string
   readonly summarizationModel: string
@@ -84,6 +106,7 @@ interface ResolvedPolicyFields {
 export type ResolvedConfig = ResolvedPolicyFields & ResolvedRetention & {
   readonly modelPolicies: readonly Readonly<ModelCompactPolicyConfig>[]
   readonly auto: boolean
+  readonly capacityReportEntries: number
 }
 
 /** Fully merged policy for one routed conversation target, before capacity scaling. */

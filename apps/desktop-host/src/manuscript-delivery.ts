@@ -1,6 +1,6 @@
 /** Session-local screenplay delivery declarations, verified file versions and bounded reminders. */
 import { createHash } from 'node:crypto'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { FiberState, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-fs'
@@ -11,6 +11,7 @@ import type { ProjectionDefinition, ProjectionHandle } from '@deepseek-ai/dsh-se
 import type { PreToolDecision, ToolExecution, ToolDispatchExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import type { PresentedFile } from '@deepseek-ai/dsh-tool-present/types'
 import type {} from '@deepseek-ai/dsh-tool-present'
+import { describeScriptContamination, scanScriptContamination } from '@deepseek-ai/dsh-muse-account/script-contamination'
 import type {} from '@deepseek-ai/dsh-tool-executor-ptc/types'
 import type {} from '@deepseek-ai/dsh-tool-executor-ptc'
 import { z } from 'zod'
@@ -615,6 +616,14 @@ function videoLabel(check: VideoCheck): string {
   const gaps = [...formatGaps(check), ...frameGaps(check)]
   return gaps.length > 0 ? gaps.join('，') : `第${episodeRanges(check.episodes.map(episode => episode.episode))}集画面已逐帧记录`
 }
+/** Writing-process leftovers in a file about to be delivered, as the shared hand-in and Word-export scan finds them. */
+function contaminationProblem(path: string, current: ManuscriptDocument): Error | undefined {
+  const findings = scanScriptContamination(current.text)
+  if (findings.length === 0) return undefined
+  const word = extname(current.path).toLowerCase() === '.docx' ? 'Word 的正文来自 .md：在 .md 里删掉这些行，重新导出 Word 后再交付。' : ''
+  return failure('MANUSCRIPT_DELIVERY_CONTAMINATED', `没有登记交付。${describeScriptContamination(path, findings)}${word}`)
+}
+
 function denial(error: Error & { code?: string }): PreToolDecision {
   return { kind: 'deny', reason: error.message, info: { name: 'ManuscriptDeliveryError', code: error.code ?? 'MANUSCRIPT_DELIVERY_REVIEW_REQUIRED' } }
 }
@@ -851,10 +860,13 @@ export class ManuscriptDelivery {
    * @param sourceRequired - Video-sourced work, which adds per-episode format and frame facts.
    * @param videoDir - This drama's source-video folder, when known.
    * @returns The declared file with its exact label.
-   * @throws Error coded `MANUSCRIPT_DELIVERY_*` when reviewed is asked for and the review does not cover these bytes.
+   * @throws Error coded `MANUSCRIPT_DELIVERY_*` when the file carries writing-process leftovers, or when reviewed is asked for
+   * and the review does not cover these bytes.
    */
   private async fileDeclaration(path: string, current: ManuscriptDocument, mode: 'reviewed' | 'draft', state: DeliveryState,
     agent: Agent, checkSignal: AbortSignal, sourceRequired: boolean, videoDir?: string): Promise<DeliveryFile> {
+    const contaminated = contaminationProblem(path, current)
+    if (contaminated !== undefined) throw contaminated
     const cwd = state.cwd
     const row = state.rows.find(item => item.path === current.path)
     const review = row?.sha === current.sha256 ? row.review : null
@@ -929,6 +941,8 @@ export class ManuscriptDelivery {
         const row = state.rows.find(item => item.path === current.path)
         const hasDeclaration = declared || row?.declaration !== undefined && row.declaration !== null
         if (!hasDeclaration && (!(state.writing || state.source_required) || !hasManuscriptDeliveryStructure(current.text))) continue
+        const contaminated = contaminationProblem(file.path, current)
+        if (contaminated !== undefined) return denial(contaminated)
         const declaration = row?.declaration, bound = declaration?.files.find(item => item.path === current.path)
         const undeclared = bound === undefined || declaration === null || declaration === undefined || row === undefined
         if (undeclared || bound.file_sha256 !== current.sha256) {

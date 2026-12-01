@@ -25,17 +25,44 @@ interface WorkingRequest {
   protectedNodes: readonly SessionSeq[]
   limit?: number
   safeInputBudget?: number
+  /** Retained-context continuation bound: the safe input budget clamped by `continueCeilingTokens`. */
+  continueBudget?: number
   attempts: number
   pending: boolean
   terminal: boolean
   useExistingContext: boolean
 }
 
-/** Fixed failures distinguish capacity, summary and durability without exposing upstream details. */
-function stopped(kind: 'capacity' | 'summary' | 'persistence' | 'unavailable'): LlmError {
+/** A turn's last recovery that ended above its working target and continued with retained context. */
+interface MissedRecovery {
+  readonly limit: number
+  readonly measured: number
+}
+
+/** Size facts for a capacity stop; `largest` lists the heaviest surface entries, protected ones marked. */
+interface CapacityFacts {
+  readonly outcome: string
+  readonly measured: number
+  readonly continueBudget: number
+  readonly largest: readonly { readonly seq: number; readonly tokens: number; readonly protected: boolean }[]
+}
+
+function capacityMessage(facts: CapacityFacts): string {
+  const base = 'The request exceeds the model\'s estimated safe input budget and could not be reduced.'
+  const parts = facts.largest.map(entry => `seq ${String(entry.seq)} ~${String(entry.tokens)} tokens${entry.protected ? ' (protected)' : ''}`)
+  return `${base} Compaction ${facts.outcome}; working context is about ${String(facts.measured)} tokens; the continuation limit is ${String(facts.continueBudget)}.`
+    + (parts.length === 0 ? '' : ` Largest context entries: ${parts.join(', ')}.`)
+    + ' Existing work is retained; reduce these entries or start a new session part before continuing.'
+}
+
+/** A working-budget capacity stop that names the context's size and largest entries. */
+function capacityStop(facts: CapacityFacts): LlmError {
+  return LlmError.fromFailure({ message: capacityMessage(facts), code: WORKING_CONTEXT_LIMIT })
+}
+
+/** Fixed failures distinguish summary, durability and unknown capacity without exposing upstream details. */
+function stopped(kind: 'summary' | 'persistence' | 'unavailable'): LlmError {
   switch (kind) {
-    case 'capacity':
-      return LlmError.fromFailure({ message: 'The request exceeds the model\'s estimated safe input budget and could not be reduced. Existing work is retained; compact again or reduce attached context.', code: WORKING_CONTEXT_LIMIT })
     case 'summary':
       return LlmError.fromFailure({ message: 'Summarization is unavailable and the request exceeds the model\'s estimated safe input budget. Existing work is retained; retry when summarization is available.', code: 'COMPACTION_UNAVAILABLE' })
     case 'persistence':
@@ -52,16 +79,28 @@ function stopped(kind: 'capacity' | 'summary' | 'persistence' | 'unavailable'): 
  * already-captured conversation callbacks reject once this plugin is inactive.
  * @param ctx - compaction plugin context owning reversible listeners.
  * @param config - validated defaults and exact-target policies.
- * @param compact - pressure compaction operation with protected inputs and the effective admission limit.
+ * @param compact - pressure compaction operation with protected inputs, the effective admission limit, and whether
+ * a partial summary is accepted because the request is at or above its continuation limit.
  */
 export function registerWorkingBudget(
   ctx: Context,
   config: ResolvedConfig,
   compact: (
-    agent: Agent, signal: AbortSignal, protectedNodes: readonly SessionSeq[], effectiveLimit: number,
+    agent: Agent, signal: AbortSignal, protectedNodes: readonly SessionSeq[], effectiveLimit: number, bestEffort: boolean,
   ) => Promise<CompactionResult | null>,
 ): void {
   const requests = new WeakMap<AbortSignal, WorkingRequest>()
+  // Keyed by the turn's phase signal, so a missed recovery is forgotten when the turn ends.
+  const missedRecoveries = new WeakMap<AbortSignal, MissedRecovery>()
+  const capacityFacts = (
+    agent: Agent, request: WorkingRequest, outcome: string, measured: number, continueBudget: number,
+  ): CapacityFacts => {
+    const protectedSeqs = new Set(request.protectedNodes)
+    const largest = [...ctx.tokenMeter.measureWorkingContext(agent.session).nodes]
+      .sort((left, right) => right.tokens - left.tokens).slice(0, config.capacityReportEntries)
+      .map(node => ({ seq: node.seq, tokens: node.tokens, protected: protectedSeqs.has(node.seq) }))
+    return { outcome, measured, continueBudget, largest }
+  }
   const pending = new Map<AbortSignal, Agent>()
   let active = true
 
@@ -106,6 +145,7 @@ export function registerWorkingBudget(
         // oxlint-disable-next-line typescript/no-unnecessary-condition -- disposal can occur while model metadata resolves.
         if (!active) throw stopped('unavailable')
         delete request.safeInputBudget
+        delete request.continueBudget
         if (info.context !== undefined) {
           const window = info.context.contextWindow
           const reserved = options.maxTokens ?? info.defaultMaxTokens ?? 0
@@ -118,6 +158,7 @@ export function registerWorkingBudget(
           request.safeInputBudget = available - headroom
           if (request.safeInputBudget <= 0) throw stopped('unavailable')
           effectiveLimit = Math.min(limit, request.safeInputBudget)
+          request.continueBudget = Math.min(request.safeInputBudget, policy.continueCeilingTokens ?? request.safeInputBudget)
         }
         request.limit = effectiveLimit
         const measured = ctx.tokenMeter.measureWorkingContext(request.agent.session).totalTokens
@@ -128,14 +169,21 @@ export function registerWorkingBudget(
             workingTokenLimit: effectiveLimit, workingContextTokens: measured,
           })
         }
-        const belowSafeBudget = request.safeInputBudget !== undefined && measured < request.safeInputBudget
-        if (measured < effectiveLimit || (request.useExistingContext && belowSafeBudget)) {
+        const belowContinueBudget = request.continueBudget !== undefined && measured < request.continueBudget
+        const missed = missedRecoveries.get(signal)
+        // A recovery that already missed its target this turn is not repeated on every later step:
+        // the request continues until the context grows by recoveryRegrowthTokens past that attempt.
+        const withinMissedRecovery = missed !== undefined && policy.recoveryRegrowthTokens !== undefined
+          && missed.limit === effectiveLimit && measured < missed.measured + policy.recoveryRegrowthTokens
+        if (measured < effectiveLimit || ((request.useExistingContext || withinMissedRecovery) && belowContinueBudget)) {
           yield* next()
           return
         }
         if (request.attempts >= policy.maxOverflowRetries) {
-          if (belowSafeBudget) { yield* next(); return }
-          throw stopped(request.safeInputBudget === undefined ? 'unavailable' : 'capacity')
+          if (belowContinueBudget) { yield* next(); return }
+          if (request.continueBudget === undefined) throw stopped('unavailable')
+          throw capacityStop(capacityFacts(request.agent, request, 'was not attempted (recovery retries are used up)',
+            measured, request.continueBudget))
         }
         request.protectedNodes = request.agent.session.surface.nodes.filter(seq => !request.previousNodes.has(seq))
         request.pending = true
@@ -173,11 +221,17 @@ export function registerWorkingBudget(
       pending.set(signal, agent)
       try {
         let summaryFailed = false
-        try { await compact(agent, signal, request.protectedNodes, limit) }
-        catch (error: unknown) {
+        let outcome = 'found no history range it could summarize'
+        try {
+          // Partial summaries are spent only when retained context could not otherwise continue.
+          const bestEffort = request.continueBudget !== undefined
+            && ctx.tokenMeter.measureWorkingContext(agent.session).totalTokens >= request.continueBudget
+          if (await compact(agent, signal, request.protectedNodes, limit, bestEffort) !== null) outcome = 'summarized part of the history'
+        } catch (error: unknown) {
           signal.throwIfAborted()
           if (error instanceof CompactionCommitError) throw stopped('persistence')
           summaryFailed = true
+          outcome = `failed: ${String(error)}`
         }
         signal.throwIfAborted()
         // oxlint-disable-next-line typescript/no-unnecessary-condition -- disposal can run while compaction is awaited.
@@ -204,12 +258,19 @@ export function registerWorkingBudget(
           })
         }
         if (measured < limit) return { kind: 'retry' }
-        if (request.safeInputBudget !== undefined && measured < request.safeInputBudget) {
+        const facts = `compaction ${outcome}; ${String(measured)} estimated tokens, target ${String(limit)}`
+        if (request.continueBudget !== undefined && measured < request.continueBudget) {
           request.useExistingContext = true
-          ctx.logger.warn(`compaction recovery ${summaryFailed ? 'failed' : 'did not reach its target'}; continuing with retained context below the estimated safe request budget`)
+          missedRecoveries.set(signal, { limit, measured })
+          ctx.logger.warn(`compaction recovery ${summaryFailed ? 'failed' : 'did not reach its target'} (${facts}); `
+            + `continuing with retained context below the continuation limit ${String(request.continueBudget)}`)
           return { kind: 'retry' }
         }
-        throw stopped(request.safeInputBudget === undefined ? 'unavailable' : summaryFailed ? 'summary' : 'capacity')
+        if (request.safeInputBudget === undefined || request.continueBudget === undefined) throw stopped('unavailable')
+        // Below the model's own budget, the continuation ceiling is the binding limit even when summarization failed.
+        ctx.logger.warn(`compaction recovery stopped the turn (${facts}); continuation limit ${String(request.continueBudget)}`)
+        if (summaryFailed && measured >= request.safeInputBudget) throw stopped('summary')
+        throw capacityStop(capacityFacts(agent, request, outcome, measured, request.continueBudget))
       } catch (error: unknown) {
         request.terminal = true
         signal.throwIfAborted()

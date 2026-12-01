@@ -336,6 +336,17 @@ it('names the call that clears each declaration refusal, and present registers a
   expect(shownDescriptions(f)).toEqual(['已复核本文件全部提取正文（仅当前版本）'])
 })
 
+it('refuses to declare or present a script that carries writing-process leftovers, naming the lines', async () => {
+  const f = await runtime()
+  await writeFile(join(f.root, 'final.md'), body + '\nEOF\n```')
+  await expect(f.declare('draft', ['final.md'], '未复核')).rejects.toThrow(/MANUSCRIPT_DELIVERY_CONTAMINATED: 没有登记交付。final\.md .*共 2 行：第12–13行/u)
+  const presented = await f.present()
+  expect(presented.isError).toBe(true)
+  expect(JSON.stringify(presented.content)).toContain('第12行（heredoc 标记）「EOF」')
+  await writeFile(join(f.root, 'final.md'), body)
+  expect((await f.present()).isError).toBe(false)
+})
+
 it('requires fresh review dependencies and canonical uniqueness before declaring reviewed delivery', async () => {
   const f = await runtime()
   await expect(f.declare('reviewed')).rejects.toThrow('MANUSCRIPT_DELIVERY_REVIEW_REQUIRED')

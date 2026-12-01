@@ -591,9 +591,12 @@ if(sources.data)add({name:'data.topic',kind:'change',title:'数据榜：给储�
   return {do:'data.topic',workId,hashtagId,card:[`给 ${workId} 指定抖音话题：${hashtagId}`,'数据站马上读这个话题的播放量，选片按它算。'].join('\n')};
  },
  commit:async(ctx,plan)=>({check:await station(()=>sources.data.topic(dataViewer(ctx),{workId:plan.workId,hashtagId:plan.hashtagId},{origin:ctx.config.publicOrigin}))})});
-add({name:'tasks.candidates.start',kind:'change',title:'任务表：候选开工',asker:'owner',card:true,
+// No card (owner 2026-12-01 10:09, 「以后不弹卡」): starting costs nothing, the new row is in the task log and tasks.undo
+// takes it back, and transcription still waits for 主理人's release.
+add({name:'tasks.candidates.start',kind:'change',title:'任务表：候选开工',asker:'owner',card:false,
  summary:'把选题数据包里的一个候选开工：用它的剧名、剧本库底子和集数建一行任务，候选标成已开工，和页面上候选的「开工」一样。'
-  +'谁能建任务行谁就能开工（组长建的行在自己组）；别人已经开工的回 conflict。day 和 key 用 tasks.candidates 读到的。',
+  +'谁能建任务行谁就能开工（组长建的行在自己组）；别人已经开工的回 conflict。day 和 key 用 tasks.candidates 读到的。'
+  +'不弹卡，按账号权限直接做；新建的那行记在任务表日志里，回包的 batch 交给 tasks.undo 就能撤回这一行。开工不等于开转，转写照旧等主理人放行。',
  args:{day:'候选单是哪天的，YYYY-MM-DD',key:'候选的 key'},
  plan:async(ctx,args)=>{
   const day=typeof args.day==='string'?args.day:'',key=typeof args.key==='string'?args.key:'';

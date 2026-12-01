@@ -478,6 +478,7 @@
       "@deepseek-ai/dsh-tool-subagent-control/list-agents": ["./packages/subagent/tool-subagent-control/src/list-agents.ts"],
       "@deepseek-ai/dsh-feishu-settings/types": ["./packages/host/feishu-settings/src/types.ts"],
       "@deepseek-ai/dsh-muse-account/desktop-bridge": ["./packages/host/muse-account/src/desktop-bridge.ts"],
+      "@deepseek-ai/dsh-muse-account/script-contamination": ["./packages/host/muse-account/src/script-contamination.ts"],
       "@deepseek-ai/dsh-muse-account/types": ["./packages/host/muse-account/src/types.ts"],
       "@deepseek-ai/dsh-subagent-in-process-driver": ["./packages/subagent/subagent-in-process-driver/src"],
       "@deepseek-ai/dsh-client-ui-session-video": ["./packages/client/ui-session-video/src/index.ts"],

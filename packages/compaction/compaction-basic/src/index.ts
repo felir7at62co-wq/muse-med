@@ -143,19 +143,23 @@ export class BasicCompactionEngine extends CompactionEngine {
   private readonly pressureSuppression = new WeakMap<Session, string>()
   private readonly failedPressureSelection = new WeakMap<Session, string>()
   private readonly warnedInfeasiblePressure = new WeakMap<Session, string>()
-  private readonly workingRecoveries = new WeakMap<Agent, { protectedNodes: ReadonlySet<SessionSeq>; limit: number }>()
+  private readonly workingRecoveries = new WeakMap<Agent, {
+    protectedNodes: ReadonlySet<SessionSeq>
+    limit: number
+    bestEffort: boolean
+  }>()
 
   constructor(ctx: Context, config: BasicCompactionConfig = {}) {
     super(ctx)
     this.config = resolveConfig(config)
     if (this.config.auto) {
       this._registerAutomaticCompaction()
-      registerWorkingBudget(ctx, this.config, async (agent, signal, protectedNodes, limit) => {
+      registerWorkingBudget(ctx, this.config, async (agent, signal, protectedNodes, limit, bestEffort) => {
         const failed = this.failedPressureSelection.get(agent.session)
         if (failed !== undefined && this.pressureSuppression.get(agent.session) === failed) {
           this.pressureSuppression.delete(agent.session)
         }
-        this.workingRecoveries.set(agent, { protectedNodes: new Set(protectedNodes), limit })
+        this.workingRecoveries.set(agent, { protectedNodes: new Set(protectedNodes), limit, bestEffort })
         try {
           return await this.compactIfNeeded(agent, 'pressure', signal)
         } finally {
@@ -382,7 +386,13 @@ export class BasicCompactionEngine extends CompactionEngine {
     let result: CompactionResult | null = null
     let attempts = 0
     for (let attempt = 0; attempt <= spec.compactionRetries; attempt += 1) {
-      const range = selectPressureRange(agent.session, measurement, spec, meter, recovery?.protectedNodes)
+      const range = selectPressureRange(agent.session, measurement, spec, meter, recovery?.protectedNodes, {
+        bestEffort: recovery?.bestEffort === true,
+        // The summary request carries the selected messages, tool declarations and its own output reservation.
+        ...(spec.continueCeilingTokens === undefined ? {} : {
+          maxSelectedTokens: spec.continueCeilingTokens - spec.maxTokens - (measurement.totalTokens - measurement.surfaceTokens),
+        }),
+      })
       if (range === null) {
         if (requireBelowThreshold) {
           throw new Error('no safe compaction range can reduce context below threshold '
@@ -427,7 +437,8 @@ export class BasicCompactionEngine extends CompactionEngine {
       this.pressureSuppression.set(agent.session, pressureSelectionKey(
         agent.session, { start: checkpointSeq, end: checkpointSeq }, spec,
       ))
-      if (measurement.totalTokens < spec.thresholdTokens) return result
+      // A best-effort recovery replaces the largest feasible range once; the caller judges the remainder.
+      if (measurement.totalTokens < spec.thresholdTokens || range.partial === true) return result
     }
 
     throw new Error(

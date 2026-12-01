@@ -138,6 +138,7 @@ it('reads only files inside the working folder, and refuses what the library wou
   await writeFile(join(outside, 'secret.md'), '外面的')
   await symlink(join(outside, 'secret.md'), join(cwd, 'link.md'))
   await writeFile(join(cwd, 'empty.md'), '  \n')
+  await writeFile(join(cwd, 'leftover.md'), '第1集\n1-1 门口 日 外\n▲门开了。\nEOF\n')
   const { ctx, client, ask } = await setup()
   const cases: Record<string, unknown>[] = [
     { ...refine, episodes: [{ order: 1, file: join(outside, 'secret.md') }] },
@@ -145,6 +146,7 @@ it('reads only files inside the working folder, and refuses what the library wou
     { ...refine, episodes: [{ order: 1, file: '../x.md' }] },
     { ...refine, episodes: [{ order: 1, file: '没有.md' }] },
     { ...refine, episodes: [{ order: 1, file: 'empty.md' }] },
+    { ...refine, episodes: [{ order: 1, file: 'leftover.md' }] },
     { ...refine, episodes: [{ order: 1, file: '精修' }] },
     { ...refine, episodes: [{ order: 1, file: '精修/第1集.md' }, { order: 1, file: '精修/第2集.md' }] },
     { ...refine, episodes: [] },
@@ -156,6 +158,7 @@ it('reads only files inside the working folder, and refuses what the library wou
     { ...refine, tags: { custom: Array.from({ length: 13 }, (_, index) => `标${index}`) } },
   ]
   for (const args of cases) expect(text(await run(ctx, args, cwd)), JSON.stringify(args)).toMatch(/refused|failed|"isError":true/)
+  expect(text(await run(ctx, { ...refine, episodes: [{ order: 1, file: 'leftover.md' }] }, cwd))).toContain('第4行（heredoc 标记）「EOF」')
   expect(text(await run(ctx, refine))).toContain('workspace-required')
   expect(ask).not.toHaveBeenCalled()
   expect(client.handIn).not.toHaveBeenCalled()

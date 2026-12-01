@@ -196,7 +196,7 @@ Muse 忙碌时，Enter 和发送按钮默认插话，Cmd/Ctrl+Enter 将消息排
 
 默认写作入口不挂载受管剧本项目流程。已有项目记录保留在磁盘上，显式采用项目部署时仍可读取。
 
-分场格式包含集号、场次、人物、动作、对白、OS/VO 和闪回标记，用户指定格式优先。Word 转换使用 `office-docx` 与 `screenplay_export_docx` 处理已保存正文。各集默认连排；`episode_layout: page_per_episode` 或 Office 选项 `docxEpisodeLayout` 可让之后每集另起一页，调整排版须重新导出，不用脚本改 DOCX。明确要求同名重导时传 `overwrite: true`。工具会先核对新 Word，再留存带日期的旧件及已有验收记录，并返回备份路径和新件 SHA-256。
+分场格式包含集号、场次、人物、动作、对白、OS/VO 和闪回标记，用户指定格式优先。Word 转换使用 `office-docx` 与 `screenplay_export_docx` 处理已保存正文。各集默认连排；`episode_layout: page_per_episode` 或 Office 选项 `docxEpisodeLayout` 可让之后每集另起一页，调整排版须重新导出，不用脚本改 DOCX。明确要求同名重导时传 `overwrite: true`。工具会先核对新 Word，再留存带日期的旧件及已有验收记录，并返回备份路径和新件 SHA-256。转换前，`screenplay_export_docx` 拒绝带写稿过程残留的输入（`EOF` 这类 heredoc 标记、命令行或 `python` 行、代码块标记、程序代码、工具调用文字），并写出每个文件和行号；`delivery` 和 `present` 对带这类行的剧本文件（Markdown 或 Word）同样拒绝。规则放在 `@deepseek-ai/dsh-muse-account/script-contamination`，交剧本库也用它，所以转写和改编按同一套规则；Markdown 与 Word 的正文比对抓不到这类行，因为两份里都有。
 
 创作预设通过共用的 `muse:short-drama-production` 系统段执行短剧制作要求：每镜1–4秒、每秒8个有效字、无声反应镜更快。仅场景固定、在场人物固定、人物位置保持不变的视频包可用站位图；剧本或视频提示涉及走动、靠近、后退、换位等任何人物位置移动，或有人物进出场景、换场时，整包不用站位图。摄影机移动、切镜或因取景画外不算人物走位，也不为配图强行拆包。使用时一包一张实际看过的完整全景，展示全部在场角色、每人唯一实体、空间关系与固定环境锚点；阵容、布局和环境相同且各包均适用时才可复用。生图明确沿用项目已确认风格和既有资产，包括脸型比例、材质、服装与场景渲染，3D不能变真人摄影，真人也不能强改3D。绑定视频前必须实际看图确认画风，文字或style字段不能替代；不符时按既有付费规则修复或重生成并复审。站位图约束身份和空间；站立、蹲下、坐下、姿势、情绪与动作由每镜脚本和视频提示决定，不能照搬静态姿势或让人物提前起身，姿势或表情变化无需重做站位图。每镜出镜名单优先于全包参考图。拍摄时间只进入本地预算元数据和生成参数；提交的视频提示词不含控制分镜时长的要求，原台词中的时间信息保持不变。
 
@@ -214,7 +214,7 @@ Muse 忙碌时，Enter 和发送按钮默认插话，Cmd/Ctrl+Enter 将消息排
 
 ## 压缩默认值
 
-Host 默认值和 `standard`、`ptc`、`cordis`、`short-drama`、`main-session`、`creation`、`bot-coordinator` 预设对所有模型使用统一自适应压缩策略：200,000-token 工作预算（模型目录报出更大窗口时，剧变中转站在约 256K token 处仍会拒绝请求）、`0.45` 触发比例、16,384-token 余量与摘要上限、65,536-token 近期尾部。窗口较小时自动下调余量、准入上限、摘要输出和保留尾部，以适应模型容量。模型物理窗口、正常对话输出上限和路由保持不变；个人策略可以覆盖这些设置。`minimal` 不挂载自动压缩。
+Host 默认值和 `standard`、`ptc`、`cordis`、`short-drama`、`main-session`、`creation`、`bot-coordinator` 预设对所有模型使用统一自适应压缩策略：200,000-token 工作预算（模型目录报出更大窗口时，剧变中转站在约 256K token 处仍会拒绝请求；压缩达不到时最多带着 240,000 token 继续，同一轮里上下文再多出 32,768 token 才重新恢复）、`0.45` 触发比例、16,384-token 余量与摘要上限、65,536-token 近期尾部。窗口较小时自动下调余量、准入上限、摘要输出和保留尾部，以适应模型容量。模型物理窗口、正常对话输出上限和路由保持不变；个人策略可以覆盖这些设置。`minimal` 不挂载自动压缩。
 
 每个创作预设拥有隔离的压缩后端，因此策略同时位于各预设的 `agent.cordis.yml` 和 Host 默认覆盖文件。个人预设可按[压缩配置](../../packages/compaction/compaction-basic/README.zh.md#tuning-when-condensation-starts)设置自己的 `modelPolicies`。后端将固定请求成本计入预算，并在相关输入改变前跳过未改变的失败选区或单独检查点的重复摘要。最终工作预算恢复要求持久化 flush 成功；profile 兼容与回退参见[迁移指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-working-context-budget/guide.zh.md)。
 
