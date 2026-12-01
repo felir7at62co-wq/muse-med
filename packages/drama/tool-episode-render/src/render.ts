@@ -49,7 +49,6 @@ import {
 import { concatLineOf, firstStreamOfType, mediaFactsOf, probeMedia, runFfmpeg } from './ffmpeg.ts'
 import { episodePaths, pathExists, shotFileName } from './paths.ts'
 import { deliveryFrameCut, planDeliveryPictureClock, requirePictureFrameGrid, requireRenderedPicturePts } from './picture-clock.ts'
-import type { DeliveryFrameCut } from './picture-clock.ts'
 import { parseShotManifest, readJsonDocument, pictureClockFrames, verifyPreparedSubtitleClock } from './prepare.ts'
 import { verifySelectedSourceReviews } from './approved-sources.ts'
 import { summarizeSourceQa, type SourceQaVerifier, type SourceQaStagedAccess } from './source-qa.ts'
@@ -194,6 +193,14 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   if (captured !== undefined && clips.length !== timeline.clips.length) {
     throw new Error('drama_render render 的 resume 只支持完整单集时间线。')
   }
+  const fps = policy.delivery.fps
+  const cuts = clips.map((clip) => {
+    const cut = deliveryFrameCut(clip, fps)
+    if (cut.start_frame === cut.end_frame) {
+      throw new Error(`镜头 ${String(clip.shot)} 在 ${String(fps)} fps 的成片时间线上没有输出帧。请延长该镜头或提高成片帧率后重试。`)
+    }
+    return { clip, ...cut }
+  })
   const selectedVideos = clips.map(clip => resolve(paths.videoDir, shotFileName(clip.shot)))
   const sourceQa = !strictSources || document === undefined ? undefined : await (async () => {
     const rows = parseShotManifest(document, paths.sources)
@@ -251,7 +258,6 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
 
   const bgmPlan = await readBgmPlan(bgm === undefined ? undefined : input.bgmPlan,
     input.episode, bodyEndSeconds, bgm ?? '', input.project)
-  const fps = policy.delivery.fps
   const plannedClock = captured === undefined ? undefined : planDeliveryPictureClock(clips, fps, policy.endingSeconds)
   let sourcesSupportClock = plannedClock !== undefined
   for (const [index, clip] of clips.entries()) {
@@ -448,13 +454,10 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   const reusedShots: number[] = []
   const segments: string[] = []
   const consumedHashes: string[] = endingAssets === undefined ? [] : [await fileSha256(endingAssets.effect)]
-  // Unverified renders still cut on absolute frames, so per-shot rounding cannot move later pictures off their sound.
-  const cuts = expectedPictureClock?.clips ?? clips.map(clip => deliveryFrameCut(clip, fps))
-  for (const [index, clip] of clips.entries()) {
+  for (const { clip, start_frame, end_frame } of cuts) {
     const source = resolve(paths.videoDir, shotFileName(clip.shot))
     const target = resolve(cacheDir, shotFileName(clip.shot))
-    const cut = cuts[index] as DeliveryFrameCut
-    const frames = cut.end_frame - cut.start_frame
+    const frames = end_frame - start_frame
     const args = [
       '-y', '-v', 'error', '-i', source, '-frames:v', String(frames),
       '-vf', scaleFilter, '-an', '-r', String(policy.delivery.fps), '-c:v', choice.encoder, ...choice.args, target,

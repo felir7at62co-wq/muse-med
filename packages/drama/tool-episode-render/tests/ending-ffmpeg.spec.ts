@@ -30,7 +30,7 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(
 const testBudgetMs = parseCoverageTestTimeout(process.env[COVERAGE_TEST_TIMEOUT_ENV]) ?? 60_000
 const cleanupReserveMs = 10_000
 
-it.skipIf(!available)('publishes measured absolute cuts when three 24fps pictures with short audio tails are rendered at 60fps', async ({ task, signal }) => {
+it.skipIf(!burnsSubtitles)('publishes measured absolute cuts when three 24fps pictures with short audio tails are rendered at 60fps', async ({ task, signal }) => {
   const runner = createRunner(task.timeout - cleanupReserveMs, signal)
   const project = await mkdtemp(join(tmpdir(), 'dsh-render-picture-clock-'))
   cleanups.push(async () => { await runner.dispose(); await rm(project, { recursive: true, force: true }) })

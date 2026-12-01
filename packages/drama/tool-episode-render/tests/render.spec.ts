@@ -1154,6 +1154,16 @@ describe('renderEpisode', () => {
     expect(mux?.args.at(-1)).not.toBe(prepared.output)
   })
 
+  it('refuses a shot whose cuts land on the same delivery frame', async () => {
+    const prepared = await preparedProject()
+    await writeFile(prepared.timeline, timelineJson([{ shot: 1, startUs: 0, durationUs: 1_004_000 },
+      { shot: 2, startUs: 1_004_000, durationUs: 4_000 }], 1.008))
+    await writeFile(prepared.subtitle, srtDocument([{ start: '00:00:00,100', end: '00:00:00,500', text: '台词' }]))
+    const channel = renderChannel(prepared)
+    await expect(render(prepared, channel)).rejects.toThrow(/镜头 2 在 60 fps 的成片时间线上没有输出帧/u)
+    expect(channel.calls.some(call => call.args.includes('-frames:v'))).toBe(false)
+  })
+
   it('uses the actual silent picture count when its final burn differs by one frame', async () => {
     const prepared = await preparedProject()
     const channel = renderChannel(prepared, { pictureFrameAdjustment: -1 })
