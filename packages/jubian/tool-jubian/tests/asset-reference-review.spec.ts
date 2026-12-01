@@ -89,8 +89,8 @@ describe('assertAssetReferencesSettled', () => {
     await notes(root, { 7: { 门厅: '旧版分镜说明已核对' } })
     expect(await reviewAssetReferences(root, mention, () => 4, selected(11))).toMatchObject({ status: 'review',
       off_episode: [{ bound_asset_id: 11, candidate_asset_ids: [12, 13] }] })
-    await expect(assertAssetReferencesSettled(root, 7, mention, () => 4, selected(11)))
-      .rejects.toMatchObject({ detail: expect.stringContaining('ASSET_REFERENCE_ID_CONFLICT') })
+    const detail: unknown = expect.stringContaining('ASSET_REFERENCE_ID_CONFLICT')
+    await expect(assertAssetReferencesSettled(root, 7, mention, () => 4, selected(11))).rejects.toMatchObject({ detail })
     await expect(assertAssetReferencesSettled(root, 8, mention, () => 50, selected(13))).resolves.toBeUndefined()
     await expect(assertAssetReferencesSettled(root, 7, mention, () => 4, selected(12))).resolves.toBeUndefined()
   })

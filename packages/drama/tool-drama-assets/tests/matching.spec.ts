@@ -39,7 +39,7 @@ it('resolves the confirmed character alias across an explicit episode and costum
 })
 it('reads current-project parents for an episode range from a production asset manifest', async () => {
   const root = await project([character, scene])
-  await edit(root, 'assets_manifest.json', (doc) => { for (const row of doc.items!) row.episodes = ['1-50'] })
+  await edit(root, 'assets_manifest.json', (doc) => { for (const row of doc.items) row.episodes = ['1-50'] })
   const { result, calls } = await preview(root)
   expect(result.matches.map(row => row.selected_asset_id)).toEqual([11, 12])
   expect(calls.filter(call => /\/aigc\/asset\/(?:11|12)$/u.test(call.path))).toHaveLength(2)
