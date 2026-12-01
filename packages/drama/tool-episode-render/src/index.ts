@@ -66,7 +66,7 @@ export type { SourceQaStagedAccess } from './source-qa.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    /** Native provenance checks for repaired sources reused by the background renderer. */
+    /** Verify clip and dialogue repair receipts before the background renderer reuses a source. */
     episodeLocalSourceVerification: (session: Parameters<VideoSourceQaVerifier>[0],
       binding: SourceQaEvidenceBinding, signal: AbortSignal) => Promise<void>
   }

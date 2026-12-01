@@ -134,19 +134,11 @@ export async function createEpisodeSourceAuthorityResolver(ctx: Context): Promis
       const bindings = ctx.get('jubianGenerationSessionBindings') ?? fallbackBindings
       const owner = ctx.generationWorkspaceAuthority
       const readOnly = owner.captureReview !== undefined && owner.acquireReview !== undefined
-      let current = readOnly ? await captureGenerationBinding(ctx, agent, ownerSignal, true) : undefined
-      if (readOnly && !current && !expected) {
-        const registry = ctx.get('workspaceRegistry')
-        const root = sourceKey(agent.session.header.cwd)
-        const workspaces = registry?.list() ?? []
-        const matches = root ? workspaces.filter(item => sourceKey(item.path) === root) : []
-        const match = matches.length === 1 ? matches[0] : undefined
-        if (match && !workspaces.some(item => item.sessionIds.includes(agent.id))) {
-          await match.attachSession(agent.id)
-          current = await captureGenerationBinding(ctx, agent, ownerSignal, true)
-        }
+      const current = readOnly ? await captureGenerationBinding(ctx, agent, ownerSignal, true) : undefined
+      if (readOnly && !current) {
+        throw Error('SOURCE_QA_OWNER_UNAVAILABLE: original read-only review ownership is missing or revoked')
       }
-      if (readOnly && expected && (!current || !isDeepStrictEqual(agent.model.current(), expected.model))) {
+      if (readOnly && expected && !isDeepStrictEqual(agent.model.current(), expected.model)) {
         throw Error('SOURCE_QA_OWNER_UNAVAILABLE: current selection does not match the captured review')
       }
       const captured = !readOnly && expected === undefined

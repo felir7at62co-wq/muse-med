@@ -43,7 +43,7 @@ export type JubianLedgerMethod =
 
 /** A durable record of one write attempt. */
 export interface JubianLedgerRecord {
-  /** Read-time provenance when the primary intent line is missing and its independent video reservation survives. */
+  /** Set on read when a missing daily intent is recovered from the separate video reservation. */
   retained_video_reservation?: true
   /** Monotonic per-process record identity. */
   record_id: string
@@ -405,7 +405,7 @@ export class JubianLedger {
     const retained = dirname(file) === join(this.root, 'video-reservations')
     return (await readFile(file, 'utf8')).split('\n').filter(line => line.trim()).map((line) => {
       const row = JSON.parse(line) as Record<string, unknown>
-      // Infer provenance from the file opened here, never from a caller-supplied field.
+      // Only an intent read from the reservation file may carry this flag.
       row.retained_video_reservation = retained
       return row
     })

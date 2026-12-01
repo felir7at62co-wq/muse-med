@@ -1429,6 +1429,11 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             previewPath: resolve(item.preview_path), key: requireKey(item.idempotency_key) }))
           : [{ previewPath: await resolvePreviewPath(input), key: requireKey(input.idempotency_key) }]
         if (packs.length === 0 || packs.length > videoBatch.maxItems) return await dispatch()
+        const reservedProject = async (key: string) => {
+          const scriptId = (await ledger.find(key))?.script_id
+          if (typeof scriptId !== 'number') throw new Error(`原键 ${key} 的项目付费预留在发送前已丢失；未发送生成请求。`)
+          return scriptId
+        }
         const replayPacks = async (reason: string, fences?: ReadonlySet<string>, subset = packs): Promise<Record<string, unknown>> => {
           warnings.add(reason)
           const receipts = []
@@ -1506,8 +1511,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
                 }
                 authority.lease.assertCurrent()
                 dispatchSignal.throwIfAborted()
-                const reserved = await ledger.find(key)
-                await watchStore.fenceDelegatedSend(agent.id, pack, dispatchSignal, reserved?.script_id ?? undefined)
+                await watchStore.fenceDelegatedSend(agent.id, pack, dispatchSignal, await reservedProject(key))
                 authority.lease.assertCurrent()
                 dispatchSignal.throwIfAborted()
               })
@@ -1539,9 +1543,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         }
         try {
           captured.lease.assertCurrent()
-          const submit = (beforeSend: (key: string) => Promise<void>) => dispatch(async (key) => {
+          const submit = (beforeSend: (key: string, scriptId: number) => Promise<void>) => dispatch(async (key) => {
             captured.lease.assertCurrent()
-            await beforeSend(key)
+            await beforeSend(key, await reservedProject(key))
             captured.lease.assertCurrent()
           })
           const report = enrollment.initial ? await watch.executeDispatch(enrollment.id, submit) : await dispatch(() =>

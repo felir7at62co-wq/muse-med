@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { DomainFacility, type Domain } from '@deepseek-ai/dsh-storage-domain'
+import { workspaceDomainSpec } from '@deepseek-ai/dsh-workspace'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { saveReview } from '../../../packages/perception/tool-video-inspect/src/review-state.ts'
@@ -134,6 +136,27 @@ it('reads archived reviews while fresh paid submission still requires an active 
   expect(await h.ctx.generationWorkspaceAuthority.capture(h.agent.id, signal)).toBeUndefined()
   restored.release()
   authority.release()
+})
+
+it('does not restore a revoked review or re-enroll its paying Session through a matching directory', async () => {
+  const open = vi.spyOn(DomainFacility.prototype, 'open')
+  onTestFinished(() => { open.mockRestore() })
+  const h = await fixture(), signal = new AbortController().signal
+  const source = await h.factory(h.agent.id, h.project, signal)
+  const saved = source.binding
+  source.release()
+  const index = open.mock.calls.findIndex(([spec]) => spec.name === workspaceDomainSpec.name)
+  const result = open.mock.results[index]
+  if (result?.type !== 'return') throw Error('missing native workspace domain')
+  const domain = await result.value as Domain<typeof workspaceDomainSpec>
+  await domain.table('workspaces').update(h.workspace.id, record => ({ ...record, sessionIds: [] }))
+  await h.workspace.setTitle('Detached session')
+  expect(h.workspace.sessionIds).not.toContain(h.agent.id)
+  for (const proof of [saved, undefined]) {
+    await expect(h.factory(h.agent.id, h.project, signal, proof)).rejects.toThrow('missing or revoked')
+    expect(h.workspace.sessionIds).not.toContain(h.agent.id)
+    expect(await h.ctx.generationWorkspaceAuthority.capture(h.agent.id, signal)).toBeUndefined()
+  }
 })
 
 it('rejects a replacement Workspace at the same path instead of recapturing it', async () => {

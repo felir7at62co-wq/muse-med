@@ -133,7 +133,9 @@ export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspac
         throw new Error('workspace successor authority does not match its migration source')
       }
       validateState(state)
-      state.reviewEpochs ??= structuredClone(state.epochs)
+      // Older stores only issued epochs for active members. Do not adopt an orphaned payment epoch as review proof.
+      state.reviewEpochs ??= Object.fromEntries(Object.entries(state.workspaces).map(([key, record]) => [key,
+        Object.fromEntries(Object.entries(state.epochs[key] ?? {}).filter(([id]) => record.sessionIds.some(member => member === id)))]))
       this.state = state
       this.writeVersion = descriptor.version
       this.assertUnitInitialization()
@@ -143,8 +145,9 @@ export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspac
           this.requireTable(table)
           const record = workspaceRecord.strict().parse(value)
           const epochs = Object.fromEntries(record.sessionIds.map(id => [id, current.epochs[key]?.[id] ?? randomUUID()]))
-          const priorReview = current.reviewEpochs?.[key]
-          const reviewEpochs = Object.fromEntries(Object.entries(epochs).map(([id, epoch]) => [id, priorReview?.[id] ?? epoch]))
+          const removed = new Set<string>(current.workspaces[key]?.sessionIds.filter(id => !Object.hasOwn(epochs, id)))
+          const reviewEpochs = Object.fromEntries(Object.entries(current.reviewEpochs?.[key] ?? {}).filter(([id]) => !removed.has(id)))
+          for (const [id, epoch] of Object.entries(epochs)) reviewEpochs[id] ??= epoch
           return { ...current, workspaces: { ...current.workspaces, [key]: record }, epochs: { ...current.epochs, [key]: epochs },
             reviewEpochs: { ...current.reviewEpochs, [key]: reviewEpochs } }
         }, generation),
@@ -349,8 +352,8 @@ export class OwnedWorkspaceStorage implements StorageBackend, GenerationWorkspac
 function identityOf(state: StoredState, sessionId: SessionId, review = false): GenerationWorkspaceIdentity | undefined {
   if (state.global === null || (!review && state.global.archivedSessionIds.includes(sessionId))) return undefined
   const global = state.global
-  const owners = Object.entries(state.workspaces).filter(([id, record]) =>
-    global.workspaceIds.some(value => value === id) && record.sessionIds.includes(sessionId))
+  const owners = Object.entries(state.workspaces).filter(([id, record]) => global.workspaceIds.some(value => value === id)
+    && (record.sessionIds.includes(sessionId) || (review && state.reviewEpochs?.[id]?.[sessionId] !== undefined)))
   if (owners.length !== 1 || owners[0] === undefined) return undefined
   const [workspaceId, record] = owners[0]
   const epoch = (review ? state.reviewEpochs ?? state.epochs : state.epochs)[workspaceId]?.[sessionId]

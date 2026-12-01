@@ -49,7 +49,7 @@ it('captures only a single identified episode beneath the current project worksp
   expect(await captureWarningScope({ episode: 26 }, f.project, f.workspace)).toBeUndefined()
 })
 
-it('retains output-only provenance before packaging and discards mismatched manifests', async () => {
+it('retains output hashes before packaging and discards mismatched manifests', async () => {
   const f = await fixture()
   const output = join(f.project, 'episode.mp4')
   await writeFile(output, 'candidate')

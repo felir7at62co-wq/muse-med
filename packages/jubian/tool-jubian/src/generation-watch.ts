@@ -191,7 +191,8 @@ export class GenerationWatchRuntime {
    * @returns The native submission result.
    */
   executeDispatch(id: string,
-    operation: (beforeSend: (key: string) => Promise<void>) => Promise<Record<string, unknown>>): Promise<Record<string, unknown>> {
+    operation: (beforeSend: (key: string, scriptId?: number) => Promise<void>) => Promise<Record<string, unknown>>,
+  ): Promise<Record<string, unknown>> {
     return this.own(async () => {
       try {
         return await this.options.store.withRecoveryLease(id, this.controller.signal,
@@ -202,11 +203,10 @@ export class GenerationWatchRuntime {
             const failures: unknown[] = []
             let report: Record<string, unknown> | undefined
             try {
-              report = await operation(async (key) => {
+              report = await operation(async (key, scriptId) => {
                 if (!keys.includes(key)) throw new GenerationWatchOwnershipConflict()
                 dispatchState.fenced = true
-                const intent = await this.options.ledger.find(key)
-                await this.options.store.markDispatchStarted(id, key, intent?.script_id ?? undefined)
+                await this.options.store.markDispatchStarted(id, key, scriptId)
               })
             } catch (error) { failures.push(error) }
             try {

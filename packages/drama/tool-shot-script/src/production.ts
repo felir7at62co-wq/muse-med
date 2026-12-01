@@ -131,7 +131,7 @@ function frozenSelectors(model: ProductionPlan['model']) {
  * @param episode - Real episode number from the call.
  * @param catalogue - Reads the current account's available video specifications.
  * @param previous - Already verified preview from the exact path passed to update or apply.
- * @returns The unique live specification and its frozen provenance, or null if unavailable.
+ * @returns The matching live specification and its saved model selection, or null if unavailable.
  */
 export async function frozenStoryboardSelection(script: string, project: string | undefined, episode: number | undefined,
   catalogue: () => Promise<VideoModelOption[]>, previous?: ProductionPlan): Promise<(SessionVideoSelection & {
