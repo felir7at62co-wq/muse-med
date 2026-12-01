@@ -189,11 +189,12 @@ it.each(['foreign', 'unavailable-history'] as const)('does not retry a refused r
   const h = await fixture({ config: { reviewBatchFrames: 1 } })
   await h.run(h.call('scan'), undefined)
   const frame = h.review().frames.find(candidate => candidate.image !== undefined)
-  if (!frame?.image) throw Error('Expected extracted frame')
+  const image = frame && reviewImage(frame)
+  if (!image) throw Error('Expected extracted frame')
   if (kind === 'unavailable-history') vi.spyOn(FrameImages, 'offloadFrameImages').mockReturnValueOnce(0)
   h.adapter.plans = ['refusal', h.call('next'), undefined]
   h.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Review this source.' },
-    ...kind === 'foreign' ? [{ type: 'image' as const, attachment: frame.image }] : []] }))
+    ...kind === 'foreign' ? [{ type: 'image' as const, attachment: image }] : []] }))
   await h.agent.whenIdle()
   expect(h.results()).toHaveLength(1)
   expect(h.review().frames.filter(frame => frame.refused_request_seq !== undefined)).toHaveLength(1)
