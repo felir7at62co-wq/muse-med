@@ -12,13 +12,13 @@ import { SOURCE_KIND } from '../src/host/constants.js'
 const FAST = [0.0002, 0.0002]
 
 function host({ minutes = FAST, bots } = {}) {
-  let listener
+  const sessionListeners = []
   const delivered = []
   const effects = []
   const rt = {
     config: { autoRetryMinutes: minutes },
     ctx: {
-      on: (name, fn) => { if (name === 'session/event') listener = fn },
+      on: (name, fn) => { if (name === 'session/event') sessionListeners.push(fn) },
       effect: (fn) => { effects.push(fn()) },
     },
     state: { exchangeTurns: {}, questions: {}, mainBotIds: ['a'], bots: bots ?? { a: { id: 'a', name: 'Chief' }, b: { id: 'b', name: 'Writer' } } },
@@ -42,7 +42,10 @@ function host({ minutes = FAST, bots } = {}) {
   installTurns(rt)
   installAutoRetry(rt)
   let seq = 0
-  const emit = (id, type, data) => listener({ id }, { type, seq: ++seq, data })
+  const emit = (id, type, data) => {
+    const event = { type, seq: ++seq, data }
+    for (const listener of sessionListeners) listener({ id }, event)
+  }
   const stop = () => { for (const dispose of effects) dispose?.() }
   return { rt, emit, delivered, stop }
 }
