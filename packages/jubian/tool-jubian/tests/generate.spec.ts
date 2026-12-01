@@ -74,7 +74,7 @@ describe('generate method routing', () => {
     expect(await resolveGenerateMethod(ledger, { idempotency_key: 'original', preview_path: null })).toBe('legacy_replay')
     const result = await storyboardMethod(client, ledger, { method: 'generate', idempotency_key: 'original' },
       { assertVideoModel: modelCheck })
-    expect(result).toMatchObject({ canonical_method: 'legacy_generate_replay', replayed: true,
+    expect(result).toMatchObject({ canonical_method: 'legacy_generate_replay', replayed: true, put_sent: false,
       outcome: state === 'intent' ? 'unknown' : state, response_sha256: state === 'intent' ? null : 'sha256:response',
       data: null, budget: { status: 'not_rechecked', project_accounting: null,
         this_submission: { reservation: { status: 'unavailable' }, provider_billing: 'not_observed' } } })
