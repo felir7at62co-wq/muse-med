@@ -111,8 +111,22 @@ function QuestionView({ question, onAnswer, onDismiss, onInteract, onOwnChange, 
     foot)
 }
 
+// Scrolls the transcript to an open question card and flashes it. The chat may still be drawing
+// (just opened from the Inbox), so it looks again for a short while.
+export function jumpToQuestion(id, tries = 20) {
+  if (typeof document === 'undefined' || !id) return
+  const card = document.querySelector(`[data-conversation-scroll] [data-bt-question="${CSS.escape(id)}"]`)
+  if (!card) {
+    if (tries > 0) setTimeout(() => jumpToQuestion(id, tries - 1), 100)
+    return
+  }
+  card.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  card.setAttribute('data-bt-flash', '')
+  setTimeout(() => card.removeAttribute('data-bt-flash'), 1400)
+}
+
 // How a card closed without an answer on it reads on its badge.
-export const closedLabel = closed => t(closed === 'replied' ? 'Answered by message' : closed === 'elsewhere' ? 'Answered elsewhere or withdrawn' : 'Dismissed')
+export const closedLabel = closed => t(closed === 'replied' ? 'Answered by message' : closed === 'elsewhere' ? 'Answered elsewhere or withdrawn' : closed === 'withdrawn' ? 'Withdrawn' : 'Dismissed')
 
 // Carries the pending card's height across unmount when an inline answer lands on a
 // separate reply node, so a freshly answered card shrinks smoothly into its folded form
@@ -399,7 +413,7 @@ export function AskUserCell({ sessionId, callId, arg, argValue, roster, actions,
   useMorph(cellRef, phase)
   if (held) return h(CellEmpty)
   if (isPending) {
-    return h('div', { ref: cellRef, className: 'bt-q-inline' },
+    return h('div', { ref: cellRef, className: 'bt-q-inline', 'data-bt-question': question.id },
       h(PendingQuestion, { key: JSON.stringify([sessionId, question.id]), sessionId, question, actions, inline: true, enterToSend: sendsOnEnter(roster.prefs), bare: true }))
   }
   if (closed === undefined) return h(CellEmpty, { className: 'bt-q-gone' })

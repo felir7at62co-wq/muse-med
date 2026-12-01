@@ -1965,6 +1965,9 @@ nav:has([class*="_marks"]) button[class*="Active"]::before{background:var(--bt-i
 .bt-news-ico svg{width:16px;height:16px}
 .bt-news-x{position:absolute;right:4px;top:50%;z-index:1;transform:translateY(-50%);width:20px;height:20px;padding:0;border:0;border-radius:999px;background:transparent;color:inherit;opacity:.75;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
 .bt-news-x svg{width:12px;height:12px}
+.bt-q-strip .bt-news-jump{padding-right:12px}
+.bt-q-inline[data-bt-flash]{animation:bt-q-flash 1.4s ease-out}
+@keyframes bt-q-flash{0%,40%{box-shadow:0 0 0 2px var(--bt-accent);border-radius:12px}100%{box-shadow:0 0 0 2px transparent;border-radius:12px}}
 .bt-news-x:hover{opacity:1;background:rgba(20,20,20,.5)}
 @media (prefers-reduced-motion:reduce){.bt-news,[class*="_toBottomSlot"]>button{animation:none}}
 /* The pill over a long reply whose start has scrolled away (reading.js). */

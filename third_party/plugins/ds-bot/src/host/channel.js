@@ -5,6 +5,7 @@ import { install as installBtw } from './btw.js'
 import { installCentralMembers } from './central-members.js'
 import { install as installSide } from './side.js'
 import { handoffReply, questionReply, viewReply } from './parts.js'
+import { createClock } from './text.js'
 import { threadCurrentOfPart } from './threads.js'
 import { readWorkFile } from './work-file.js'
 import { validateViewAnswer } from 'deep-view/core'
@@ -49,6 +50,8 @@ export function install(rt) {
   installSide(rt)
   const { ctx, state } = rt
   const centralMembers = installCentralMembers(rt)
+  // When a question was asked, on the clock the time context uses (`timeZone`, else the host's).
+  const askedClock = createClock(rt.config?.timeZone)
 
   // The DSH interface language of the last browser that asked for the team.
   let uiLocale
@@ -1001,7 +1004,9 @@ export function install(rt) {
     const sessionId = ownThreadTarget(sessionRef) ?? sessionRef
     const question = rt.own(state.questions, sessionId)
     if (question === undefined || question.id !== questionId) throw Object.assign(new Error('This question is no longer open'), { code: 'bot/stale' })
-    const reply = questionReply(question, answer)
+    // The Bot carried on past the question, or other turns ran since: the answer is late.
+    const late = question.movedOn === true ? askedClock(question.askedAt) : undefined
+    const reply = questionReply(question, answer, { late })
     if (reply === undefined) throw Object.assign(new Error('Nothing to send'), { code: 'bot/invalid' })
     // Claim the question before queueing so a second answer is refused.
     delete state.questions[sessionId]

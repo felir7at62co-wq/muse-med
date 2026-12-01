@@ -127,13 +127,15 @@ function TaskRow({ task, actions, onView, showBot, roster, shortId }) {
     void actions.scheduleDelete(task.sessionId, task.id).then(onView, () => setBusy(false))
   }
   const room = task.roomId ? roster.roomsById[task.roomId] : undefined
+  // Its chat has a question the user has not answered: the run still goes in on time.
+  const waiting = task.status === 'active' && roster.questions?.[task.sessionId] !== undefined
   return h('div', { className: 'bt-set-row bt-task', 'data-done': task.status === 'active' ? undefined : '', 'data-busy': busy || undefined },
     showBot ? h(BotAvatar, { bot: roster.byId[task.botId], size: 28, badge: false, live: false }) : null,
     h('button', { type: 'button', className: 'bt-set-copy bt-task-copy', 'aria-expanded': expanded || undefined, onClick: () => setExpanded(open => !open) },
       h('span', { className: 'bt-task-title' }, task.title, shortId ? h('span', { className: 'bt-task-id' }, ` #${shortId}`) : null),
       h('span', { className: 'bt-set-hint' }, [timingText(task), room ? t('in {name}', { name: room.name }) : ''].filter(Boolean).join(' · ')),
       task.prompt && task.prompt !== task.title ? h('span', { className: 'bt-task-prompt', 'data-open': expanded || undefined }, task.prompt) : null),
-    h('span', { className: 'bt-task-next', 'data-state': task.deliveryHeld ? 'held' : task.state === 'overdue' ? 'overdue' : undefined, title: task.deliveryHeld?.reason }, nextScheduleText(task)),
+    h('span', { className: 'bt-task-next', 'data-state': task.deliveryHeld ? 'held' : task.state === 'overdue' ? 'overdue' : undefined, title: task.deliveryHeld?.reason }, waiting ? `${nextScheduleText(task)} · ${t('Waiting for an answer')}` : nextScheduleText(task)),
     h('button', {
       type: 'button', className: 'bt-mini bt-task-remove', 'data-confirm': confirming || undefined, disabled: busy,
       'aria-label': confirming ? t('Click again to delete') : t('Delete task'), title: confirming ? undefined : t('Delete task'), onClick: remove,

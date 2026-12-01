@@ -2026,6 +2026,9 @@ var JA = {
   Spending: "支出",
   "Ask me before spending more than (CNY)": "一定額を超える支出は事前に確認する（元）",
   "Answered elsewhere or withdrawn": "別の場所で回答済み、または取り下げ",
+  "Withdrawn": "取り下げ済み",
+  "Waiting for an answer": "回答待ち",
+  "1 question waiting for your answer": "1 件の質問が回答を待っています",
   "Feishu settings": "Feishu の設定",
   "No live jobs": "実行中のバックグラウンドジョブはありません",
   "Another conversation": "別の会話",
@@ -5112,6 +5115,9 @@ var KO = {
   Spending: "지출",
   "Ask me before spending more than (CNY)": "이 금액을 넘는 지출은 먼저 확인받기(위안)",
   "Answered elsewhere or withdrawn": "다른 곳에서 답변했거나 철회됨",
+  "Withdrawn": "철회됨",
+  "Waiting for an answer": "답변 대기 중",
+  "1 question waiting for your answer": "답변을 기다리는 질문 1개",
   "Feishu settings": "Feishu 설정",
   "No live jobs": "실행 중인 백그라운드 작업이 없습니다",
   "Another conversation": "다른 대화",
@@ -8198,6 +8204,9 @@ var ES = {
   Spending: "Gasto",
   "Ask me before spending more than (CNY)": "Preguntarme antes de gastar más de (CNY)",
   "Answered elsewhere or withdrawn": "Respondido en otro lugar o retirado",
+  "Withdrawn": "Retirada",
+  "Waiting for an answer": "Esperando una respuesta",
+  "1 question waiting for your answer": "1 pregunta espera tu respuesta",
   "Feishu settings": "Ajustes de Feishu",
   "No live jobs": "No hay trabajos en curso",
   "Another conversation": "Otra conversación",
@@ -11243,6 +11252,9 @@ var FR = {
   Spending: "Dépenses",
   "Ask me before spending more than (CNY)": "Me demander avant de dépenser plus de (CNY)",
   "Answered elsewhere or withdrawn": "Répondu ailleurs ou retiré",
+  "Withdrawn": "Retirée",
+  "Waiting for an answer": "En attente d’une réponse",
+  "1 question waiting for your answer": "1 question attend ta réponse",
   "Feishu settings": "Paramètres Feishu",
   "No live jobs": "Aucune tâche en cours",
   "Another conversation": "Autre conversation",
@@ -14329,6 +14341,9 @@ var DE = {
   Spending: "Ausgaben",
   "Ask me before spending more than (CNY)": "Vor Ausgaben über diesem Betrag fragen (CNY)",
   "Answered elsewhere or withdrawn": "Anderswo beantwortet oder zurückgezogen",
+  "Withdrawn": "Zurückgezogen",
+  "Waiting for an answer": "Wartet auf eine Antwort",
+  "1 question waiting for your answer": "1 Frage wartet auf deine Antwort",
   "Feishu settings": "Feishu-Einstellungen",
   "No live jobs": "Keine laufenden Jobs",
   "Another conversation": "Anderer Chat",
@@ -16626,6 +16641,9 @@ var ZH = {
   "Your sign-in expired. Sign in again.": "登录已过期，请重新登录",
   Dismissed: "已关闭",
   "Answered elsewhere or withdrawn": "已在别处答复或已撤回",
+  "Withdrawn": "已撤回",
+  "Waiting for an answer": "等用户回答",
+  "1 question waiting for your answer": "1 个问题等你回答",
   "Answered by message": "已用消息回答",
   "Your answer": "你的回答",
   // Views
@@ -23117,6 +23135,9 @@ nav:has([class*="_marks"]) button[class*="Active"]::before{background:var(--bt-i
 .bt-news-ico svg{width:16px;height:16px}
 .bt-news-x{position:absolute;right:4px;top:50%;z-index:1;transform:translateY(-50%);width:20px;height:20px;padding:0;border:0;border-radius:999px;background:transparent;color:inherit;opacity:.75;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
 .bt-news-x svg{width:12px;height:12px}
+.bt-q-strip .bt-news-jump{padding-right:12px}
+.bt-q-inline[data-bt-flash]{animation:bt-q-flash 1.4s ease-out}
+@keyframes bt-q-flash{0%,40%{box-shadow:0 0 0 2px var(--bt-accent);border-radius:12px}100%{box-shadow:0 0 0 2px transparent;border-radius:12px}}
 .bt-news-x:hover{opacity:1;background:rgba(20,20,20,.5)}
 @media (prefers-reduced-motion:reduce){.bt-news,[class*="_toBottomSlot"]>button{animation:none}}
 /* The pill over a long reply whose start has scrolled away (reading.js). */
@@ -33449,7 +33470,18 @@ function QuestionView({ question, onAnswer, onDismiss, onInteract, onOwnChange, 
     foot
   );
 }
-var closedLabel = (closed) => t(closed === "replied" ? "Answered by message" : closed === "elsewhere" ? "Answered elsewhere or withdrawn" : "Dismissed");
+function jumpToQuestion(id, tries = 20) {
+  if (typeof document === "undefined" || !id) return;
+  const card = document.querySelector(`[data-conversation-scroll] [data-bt-question="${CSS.escape(id)}"]`);
+  if (!card) {
+    if (tries > 0) setTimeout(() => jumpToQuestion(id, tries - 1), 100);
+    return;
+  }
+  card.scrollIntoView({ block: "center", behavior: "smooth" });
+  card.setAttribute("data-bt-flash", "");
+  setTimeout(() => card.removeAttribute("data-bt-flash"), 1400);
+}
+var closedLabel = (closed) => t(closed === "replied" ? "Answered by message" : closed === "elsewhere" ? "Answered elsewhere or withdrawn" : closed === "withdrawn" ? "Withdrawn" : "Dismissed");
 var JUST_ANSWERED_TTL = 2e3;
 var justAnswered = /* @__PURE__ */ new Map();
 var answerKey = (kind, id) => `${kind}:${id}`;
@@ -33739,7 +33771,7 @@ function AskUserCell({ sessionId, callId, arg, argValue, roster, actions, heldCa
   if (isPending) {
     return (0, import_react24.createElement)(
       "div",
-      { ref: cellRef, className: "bt-q-inline" },
+      { ref: cellRef, className: "bt-q-inline", "data-bt-question": question.id },
       (0, import_react24.createElement)(PendingQuestion, { key: JSON.stringify([sessionId, question.id]), sessionId, question, actions, inline: true, enterToSend: sendsOnEnter(roster.prefs), bare: true })
     );
   }
@@ -40846,6 +40878,7 @@ function openItem(item, actions) {
     actions.openSession(item.botId);
     actions.closeInbox?.();
     if (item.taskId !== void 0) actions.openTaskDeck?.(item.botId, item.taskId);
+    else if (item.kind === "question") jumpToQuestion(item.ref);
   } else {
     actions.closeInbox?.();
   }
@@ -44851,6 +44884,7 @@ function TaskRow3({ task, actions, onView, showBot, roster, shortId }) {
     void actions.scheduleDelete(task.sessionId, task.id).then(onView, () => setBusy(false));
   };
   const room2 = task.roomId ? roster.roomsById[task.roomId] : void 0;
+  const waiting = task.status === "active" && roster.questions?.[task.sessionId] !== void 0;
   return (0, import_react57.createElement)(
     "div",
     { className: "bt-set-row bt-task", "data-done": task.status === "active" ? void 0 : "", "data-busy": busy || void 0 },
@@ -44862,7 +44896,7 @@ function TaskRow3({ task, actions, onView, showBot, roster, shortId }) {
       (0, import_react57.createElement)("span", { className: "bt-set-hint" }, [timingText(task), room2 ? t("in {name}", { name: room2.name }) : ""].filter(Boolean).join(" · ")),
       task.prompt && task.prompt !== task.title ? (0, import_react57.createElement)("span", { className: "bt-task-prompt", "data-open": expanded || void 0 }, task.prompt) : null
     ),
-    (0, import_react57.createElement)("span", { className: "bt-task-next", "data-state": task.deliveryHeld ? "held" : task.state === "overdue" ? "overdue" : void 0, title: task.deliveryHeld?.reason }, nextScheduleText(task)),
+    (0, import_react57.createElement)("span", { className: "bt-task-next", "data-state": task.deliveryHeld ? "held" : task.state === "overdue" ? "overdue" : void 0, title: task.deliveryHeld?.reason }, waiting ? `${nextScheduleText(task)} · ${t("Waiting for an answer")}` : nextScheduleText(task)),
     (0, import_react57.createElement)("button", {
       type: "button",
       className: "bt-mini bt-task-remove",
@@ -58382,12 +58416,14 @@ function HeaderPill({ sessionId, useRoster, useSessions, useSessionStatus, useSe
       title: t("Search this group"),
       onClick: () => actions.openGroupSearch(room2.id)
     }, (0, import_react85.createElement)(SearchIcon)) : null,
-    (0, import_react85.createElement)(NewMessagePills, { key: sessionId, sessionId, useSessions, useUi, useTurnClock }),
+    (0, import_react85.createElement)(NewMessagePills, { key: sessionId, sessionId, useRoster, useSessions, useUi, useTurnClock }),
     (0, import_react85.createElement)(ActivityIndicator, { key: `activity:${sessionId}`, sessionId, useRoster, useSessionStatus, useSession, useLive, useWork, actions })
   );
 }
-function useTranscriptView() {
+function useTranscriptView(questionId) {
   const [view, setView] = (0, import_react85.useState)(null);
+  const questionRef = (0, import_react85.useRef)(questionId);
+  questionRef.current = questionId;
   (0, import_react85.useEffect)(() => {
     let frame2 = 0;
     let watched = null;
@@ -58413,9 +58449,16 @@ function useTranscriptView() {
         divider = at.bottom <= headerBottom ? "above" : at.top >= box.bottom ? "below" : "in-view";
       }
       const composer = parseFloat(getComputedStyle(scroller).getPropertyValue("--dsh-composer-height")) || 152;
+      const card = questionRef.current === void 0 ? null : scroller.querySelector(`[data-bt-question="${CSS.escape(questionRef.current)}"]`);
+      let question = null;
+      if (card) {
+        const at = card.getBoundingClientRect();
+        question = at.bottom <= headerBottom ? "above" : at.top >= box.bottom - composer ? "below" : "in-view";
+      }
       const next = {
         unpinned: scroller.querySelector('[class*="_toBottomSlot"]>button') !== null,
         divider,
+        question,
         center: Math.round(box.left + box.width / 2),
         top: Math.round(headerBottom + 8),
         bottom: Math.round(viewBottom() - box.bottom + composer + 8)
@@ -58438,10 +58481,11 @@ function useTranscriptView() {
       window.visualViewport?.removeEventListener("resize", schedule);
       window.visualViewport?.removeEventListener("scroll", schedule);
     };
-  }, []);
+  }, [questionId]);
   return view;
 }
-function NewMessagePills({ sessionId, useSessions, useUi, useTurnClock }) {
+function NewMessagePills({ sessionId, useRoster, useSessions, useUi, useTurnClock }) {
+  const questionId = useRoster((value) => value.questions?.[sessionId]?.id);
   const replies = useSessions((list) => {
     const outline = list.projectionsBySession?.[sessionId]?.values?.turnOutline ?? list.byId[sessionId]?.projectionValues?.turnOutline;
     return Array.isArray(outline) ? outline.reduce((count, entry) => count + (entry.response ? 1 : 0), 0) : 0;
@@ -58455,7 +58499,7 @@ function NewMessagePills({ sessionId, useSessions, useUi, useTurnClock }) {
     }
     return count;
   });
-  const view = useTranscriptView();
+  const view = useTranscriptView(questionId);
   const unpinned = view?.unpinned === true;
   const [release, setRelease] = (0, import_react85.useState)({ base: null, dismissed: false });
   const [above, setAbove] = (0, import_react85.useState)({ seen: false, dismissed: false });
@@ -58474,7 +58518,8 @@ function NewMessagePills({ sessionId, useSessions, useUi, useTurnClock }) {
     scroller.toggleAttribute("data-bt-news", showDown);
     return () => scroller.removeAttribute("data-bt-news");
   }, [showDown]);
-  if (!view || !showDown && !showUp) return null;
+  const showQuestion = questionId !== void 0 && (view?.question === "above" || view?.question === "below");
+  if (!view || !showDown && !showUp && !showQuestion) return null;
   const label = (count) => count === 1 ? t("1 new message") : count > 0 ? t("{count} new messages", { count }) : t("New messages");
   const pill = (direction, count, style, onJump, onDismiss) => (0, import_react85.createElement)(
     "div",
@@ -58502,11 +58547,23 @@ function NewMessagePills({ sessionId, useSessions, useUi, useTurnClock }) {
     else scroller?.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
   };
   const toDivider = () => document.querySelector("[data-conversation-scroll] .bt-new-sep")?.scrollIntoView({ block: "center", behavior: "smooth" });
+  const toQuestion = () => jumpToQuestion(questionId, 0);
+  const strip = showQuestion ? (0, import_react85.createElement)(
+    "div",
+    { className: "bt-news bt-q-strip", "data-direction": "up", style: { left: view.center, top: view.top } },
+    (0, import_react85.createElement)(
+      "button",
+      { type: "button", className: "bt-news-jump", onClick: toQuestion },
+      (0, import_react85.createElement)("span", { className: "bt-news-ico" }, (0, import_react85.createElement)(view.question === "above" ? ArrowUpIcon : ArrowDownIcon)),
+      t("1 question waiting for your answer")
+    )
+  ) : null;
   return (0, import_react_dom16.createPortal)(
     (0, import_react85.createElement)(
       import_react85.Fragment,
       null,
-      showUp ? pill("up", unread, { left: view.center, top: view.top }, toDivider, () => setAbove((state) => ({ ...state, dismissed: true }))) : null,
+      strip,
+      showUp ? pill("up", unread, { left: view.center, top: view.top + (strip ? 36 : 0) }, toDivider, () => setAbove((state) => ({ ...state, dismissed: true }))) : null,
       showDown ? pill("down", fresh, { left: view.center, bottom: view.bottom }, toLatest, () => setRelease((state) => ({ ...state, dismissed: true }))) : null
     ),
     document.body

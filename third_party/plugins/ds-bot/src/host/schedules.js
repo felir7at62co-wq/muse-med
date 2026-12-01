@@ -160,12 +160,12 @@ export function install(rt) {
     scheduleGraceTimer.unref?.()
   }
 
-  // The Bot chats with an unanswered ask_user or show_view card, and the reason a reminder waits there.
+  // The Bot chats with an unanswered show_view card, and the reason a reminder waits there. An open
+  // ask_user card holds nothing: the question stays open in the chat while the run goes in on time.
   // `cardWaiting` keeps the chats a reminder was held for, so the save that closes their card rechecks at once.
   let cardWaiting = new Set()
   const cardWaitOf = (sessionId) => {
-    const reason = rt.own(rt.state.questions ?? {}, sessionId) !== undefined ? 'waiting for the user to answer a question card'
-      : rt.own(rt.state.views ?? {}, sessionId) !== undefined ? 'waiting for the user to answer a view card' : undefined
+    const reason = rt.own(rt.state.views ?? {}, sessionId) !== undefined ? 'waiting for the user to answer a view card' : undefined
     if (reason !== undefined) cardWaiting.add(sessionId)
     return reason
   }
@@ -195,9 +195,9 @@ export function install(rt) {
         if (!disposed) scheduleDeadline = Date.now() + SCHEDULE_ATTACH_GRACE_MS
       }
     }, 'ds-bot: schedule service')
-    // A Bot's chat that waits for the user to answer a card takes no timed reminder: the reminder would ask again
-    // what the card asks, or run past the decision. It waits, keeps its occurrence, and goes out once the card is
-    // answered, dismissed or withdrawn.
+    // A Bot's chat that waits for the user to answer a view card takes no timed reminder: the reminder would run
+    // past the decision. It waits, keeps its occurrence, and goes out once the card is answered, dismissed or
+    // withdrawn. A question card does not hold it (feedback: a scheduled task hung on an unanswered card).
     if (typeof own.holdDelivery === 'function') {
       // Feedback 2bed4a6f: a stale view card held a 30-minute check for 5.6 hours unseen. Once the hold outlasts the
       // schedule's skip wait, DSH skips each further round; the first skip of a hold reaches the Main Bot, unless the

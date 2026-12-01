@@ -941,6 +941,11 @@ export function install(rt) {
         endCall(id, entry, event.data?.callId)
         break
       case 'turn/start':
+        // A turn after the one that asked: the Bot has moved on, so an answer to its open question is late.
+        if (state.questions != null && Object.hasOwn(state.questions, id) && state.questions[id].movedOn !== true) {
+          state.questions[id].movedOn = true
+          void rt.save().catch(() => {})
+        }
         setActivity(id, 'thinking')
         entry.turn = event.data.turn
         entry.completedAt = undefined
@@ -1145,9 +1150,11 @@ export function install(rt) {
             // New input answers instead of a scheduled try.
             rt.autoRetry?.cancel(own)
           }
-          // Any user message answers or supersedes the open question card and view card.
+          // Any user message answers or supersedes the open question card and view card, except a
+          // question the Bot asked to carry on past: that one stays open until it is answered on the
+          // card or withdrawn.
           let dropped = false
-          if (state.questions[id] !== undefined) {
+          if (state.questions[id] !== undefined && state.questions[id].then !== 'continue') {
             rt.closeCard(id, state.questions[id], 'replied')
             delete state.questions[id]
             dropped = true
