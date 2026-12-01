@@ -59,7 +59,7 @@ async function start({ config = {}, team = TEAM } = {}) {
   const questions = async () => (await snapshot()).questions
   // Loading once fills the Session-owner indexes turns.js filters events by.
   await rt.teamTools.find(d => d.name === 'list_bots').execute({}, { agent: { id: 'chief' } })
-  return { emit, ask, call, snapshot, questions, sent, home, stop: async () => { await ctx.dispose(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }) } }
+  return { rt, emit, ask, call, snapshot, questions, sent, home, stop: async () => { await ctx.dispose(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }) } }
 }
 
 const text = value => [{ type: 'text', text: value }]
@@ -164,7 +164,7 @@ test('a card asked in a hidden Bot-to-Bot turn keeps its call id, and closing it
 })
 
 test('a card asked in a visible turn stays at its call', async (t) => {
-  const { emit, ask, questions, stop } = await start()
+  const { rt, emit, ask, questions, stop } = await start()
   t.after(stop)
   emit('writer', 'turn/start', { turn: 1 })
   emit('writer', 'user/message', { content: text('Help me name a Bot'), source: { kind: 'user' } })
@@ -175,6 +175,9 @@ test('a card asked in a visible turn stays at its call', async (t) => {
   emit('writer', 'turn/end', { turn: 1, reason: { kind: 'completed' } })
   emit('writer', 'turn/start', { turn: 2 })
   emit('writer', 'user/message', { content: text('[Message from Chief · the user sees your reply here]\nIntroduce yourself'), source: { kind: 'bot', role: 'request', audience: 'user', senderSessionId: 'chief', senderName: 'Chief', exchangeId: 'x2', hop: 0 } })
+  // The first card is still open: a second waits until the Bot takes the first back.
+  assert.match(await ask('writer', 'call-3'), /still open in this chat/)
+  await rt.teamTools.find(d => d.name === 'withdraw_card').execute({ kind: 'question' }, { agent: { id: 'writer' } })
   await ask('writer', 'call-3')
   assert.equal((await questions()).writer.callId, 'call-3')
 })

@@ -1143,6 +1143,9 @@ const ZH = {
   'Your sign-in expired. Sign in again.': '登录已过期，请重新登录',
   Dismissed: '已关闭',
   'Answered elsewhere or withdrawn': '已在别处答复或已撤回',
+  'Withdrawn': '已撤回',
+  'Waiting for an answer': '等用户回答',
+  '1 question waiting for your answer': '1 个问题等你回答',
   'Answered by message': '已用消息回答',
   'Your answer': '你的回答',
 
