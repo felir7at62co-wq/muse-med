@@ -213,7 +213,7 @@ export function abilitiesFor(reach){
  add(twinRead('tasks/candidates',{name:'tasks.candidates',title:'任务表：候选',
   summary:'选题数据包：每天 08:30（北京）拼好的三条线候选单。A 线自制剧：红果爆款选片的剧，带收藏、抖音话题播放和日增、下沉分、完结没有、'
    +'是不是番茄 IP（confirmed 的去 B 线）、没过的条件、累计消耗；B 线番茄小说：书榜上的书，带字数、连载或完结、在读人数和日增；'
-   +'C 线换梗：剧本库里能当底子的正版和转写，带原剧累计消耗和热度，30 天内换过的不列。每行带剧本库有没有这部（`base`）、'
+   +'C 线换梗：剧本库里能当底子的正版和转写，带原剧累计消耗和热度，30 天内换过的不列。数据站收抖音切片后，A 线的行带 `clips`：切片条数、总赞、热评条数和「观众在说」（`audience.text`，`stale` 为真表示之后又有新评论）。每行带剧本库有没有这部（`base`）、'
    +'有没有人已经开工（`taken`）。每行还有受众：`audience_segment`（受众本身的文字，比如「熟龄女性·家庭婚姻」，或 `segments.undecided` 的「未定」；常用受众在 `segments.groups`，主力的 main 为 true）、'
    +'`audience_source`（system 系统猜的，person 人或 Muse 在剧本库里写的）、`audience_evidence`（每条 kind、value、source、observedAt）、'
    +'`form` 和 `form_note`（真人、AI 仿真人、漫剧；漫剧带「收藏虚高」）、'

@@ -126,6 +126,20 @@ test('the station\'s daily Douyin reading gives 抖音日增 and 在涨; a stati
  assert.ok(unread.gaps.includes('douyin'),'503 from the station is still a gap');
 });
 
+test('each A 线 drama carries its Douyin clip numbers and 「观众在说」 from the station; nothing while the station does not collect clips',async()=>{
+ const db=fresh(),records=()=>new DatabaseSync(':memory:'),asked=[];
+ const base={socket:true,hits:async()=>({items:[hit('w','剧'),hit('v','剧二')],total:2}),boards:async(viewer,{platform,board})=>platform==='fanqie'&&!board?{boards:[],view:null}:{view:{items:[]}}};
+ const clip=likes=>({clipId:'c'+likes,title:'t',latest:{likes}});
+ const data={...base,douyinClips:async(viewer,query)=>{asked.push([viewer.account,query.id,query.comments]);return query.id==='w'?{clips:[clip(1000),clip(250),{clipId:'x',title:'t',latest:null}],comments:[{text:'a'},{text:'b'}],audience:{text:'爽点在打脸。',stale:true}}:{clips:[],comments:[],audience:null};}};
+ await collectCandidates({state:db,records,data,now});
+ const rows=candidatesOf(db).lines.A;
+ assert.deepEqual(rows.find(row=>row.workId==='w').clips,{count:3,likes:1250,comments:2,audience:{text:'爽点在打脸。',stale:true}});
+ assert.equal(rows.find(row=>row.workId==='v').clips,undefined,'a drama without clips gets no line');
+ assert.deepEqual(asked.map(item=>item[0]),['console-candidates','console-candidates']);
+ await collectCandidates({state:db,records,data:{...base,douyinClips:async()=>null},now:now+86_400_000});
+ assert.ok(candidatesOf(db).lines.A.every(row=>row.clips===undefined));
+});
+
 test('with the station\'s 主编选题 marks A 线 goes by 剧种, each by its own score; a confirmed Fanqie IP goes last; old evaluations keep the old order',()=>{
  const hit=(id,marks,extra={})=>({work:{id:'hongguo:'+id,title:'剧'+id,tags:[]},evaluation:{qualified:true,collection:{value:1000},...marks===undefined?{}:{marks},...extra}});
  const {rows}=buildCandidates({now:Date.now(),library:[],spend:null,douyin:null,books:[],hits:[

@@ -40,6 +40,11 @@ export const DATA_CSS=`.dy{display:flex;flex-direction:column;gap:4px;margin-top
 .tp{grid-template-columns:minmax(120px,1fr) minmax(130px,.9fr) 90px 132px 76px 64px;min-width:700px;min-height:48px}
 .wl2{display:flex;flex-direction:column;gap:6px;font-size:12px;min-width:0}.wl2 span{display:flex;align-items:center;gap:8px;min-width:0}.wl2 b{font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wl2 i{font-style:normal;color:var(--ink2);font-variant-numeric:tabular-nums;min-width:22px;text-align:right}
+.clp{display:flex;flex-direction:column;gap:8px;padding:0 16px 16px}.clp .dyh{margin-top:6px}
+.cl{display:grid;grid-template-columns:minmax(180px,1fr) 120px 84px 96px 40px;gap:12px;align-items:center;font-size:12px;padding:4px 0;border-top:.5px solid var(--line)}
+.cl small.up{margin-left:6px}
+.hot{margin:0;padding:0 0 0 18px;display:flex;flex-direction:column;gap:6px;font-size:12px}.hot li{display:flex;gap:10px;justify-content:space-between}.hot li>span:first-child{min-width:0}.hot .note{white-space:nowrap}
+.aud{margin:0;font-size:13px;line-height:20px}.old{font-size:11px;padding:0 6px;border-radius:4px;background:color-mix(in srgb,var(--amber) 16%,transparent);color:var(--amber)}
 .st2{font-size:12px;color:var(--ink2);font-weight:500;margin:18px 0 6px 2px}
 .acc{grid-template-columns:16px minmax(160px,1.4fr) 150px 130px minmax(190px,auto);min-width:720px}
 .lvp{grid-template-columns:16px minmax(180px,1.6fr) 130px 130px 90px;min-width:600px}
@@ -96,6 +101,30 @@ function douyinChart({topic,points}){
  const lastGain=[...points].reverse().find(point=>Number.isFinite(point.gain));
  return `<div class="dy">${head}<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="近 ${points.length} 天抖音日增">${bars}</svg><div class="dyx"><span>${escape(points[0].day.slice(5))}</span>${lastGain?`<span class="up">最近一天 +${big(lastGain.gain)}</span>`:''}<span>${escape(points.at(-1).day.slice(5))}</span></div></div>`;
 }
+// Beijing month-day of an ISO time.
+const mmdd=iso=>{const ms=Date.parse(iso??'');return Number.isFinite(ms)?new Date(ms+8*3_600_000).toISOString().slice(5,10):'';};
+const CLIPS_SHOWN=10,COMMENTS_SHOWN=8;
+/**
+ * 抖音切片 under the drama's Douyin curve: its clips by likes (title, author, publish day, likes with what they gained since
+ * the oldest reading, comments, shares, a link out), the hottest comments (text only, nobody's name) and 「观众在说」, the
+ * note a Bot wrote, marked 已过期 when newer comments came in since.
+ * @param {{collectedAt:string|null,note:string|null,clips:object[],comments:object[],audience:object|null}} clips The station's `DramaClips`.
+ * @returns {string} HTML.
+ */
+function clipsPanel({collectedAt,note,clips,comments,audience}){
+ const likes=clip=>clip.latest?.likes??-1;
+ const sorted=[...clips].sort((a,b)=>likes(b)-likes(a));
+ const gained=clip=>{const first=clip.history?.at(-1)?.likes,last=clip.latest?.likes;return Number.isFinite(first)&&Number.isFinite(last)&&(clip.history?.length??0)>1&&last>first?`<small class="up">+${big(last-first)}</small>`:'';};
+ const count=(label,value)=>`<span class="tm">${label} ${value===null||value===undefined?'—':big(value)}</span>`;
+ const rows=sorted.slice(0,CLIPS_SHOWN).map(clip=>`<div class="cl"><span class="two"><b title="${escape(clip.title)}">${escape(clip.title||'（无标题）')}</b><span class="note">${escape(['@'+clip.authorName,mmdd(clip.publishedAt)].filter(item=>item&&item!=='@').join(' · '))}</span></span>
+<span class="tm">赞 ${clip.latest?.likes===null||clip.latest?.likes===undefined?'—':big(clip.latest.likes)}${gained(clip)}</span>${count('评',clip.latest?.comments)}${count('分享',clip.latest?.shares)}
+<span>${/^https:\/\//.test(clip.url??'')?`<a class="t" href="${escape(clip.url)}" target="_blank" rel="noopener noreferrer">打开</a>`:''}</span></div>`).join('');
+ const hot=comments.slice(0,COMMENTS_SHOWN).map(comment=>`<li><span>${escape(comment.text)}</span><span class="note">赞 ${comment.likes===null?'—':big(comment.likes)}${comment.postedAt?' · '+escape(mmdd(comment.postedAt)):''}</span></li>`).join('');
+ const said=audience?`<div class="dyh"><b>观众在说</b>${audience.stale?'<span class="old">已过期</span>':''}<span class="note">${escape(audience.writtenBy??'')}${audience.writtenAt?' · '+escape(mmdd(audience.writtenAt)):''}</span></div><p class="aud">${escape(audience.text)}</p>`:'';
+ return `<div class="clp"><div class="dyh"><b>抖音切片</b><span class="note">${number(clips.length)} 条${collectedAt?' · '+escape(time(Date.parse(collectedAt)).slice(0,11)):''}</span></div>
+${rows||`<p class="note">${escape(note??'还没有认出切片')}</p>`}${clips.length>CLIPS_SHOWN?`<p class="note">只列点赞最多的 ${CLIPS_SHOWN} 条</p>`:''}
+${hot?`<div class="dyh"><b>热评</b><span class="note">${number(comments.length)} 条</span></div><ol class="hot">${hot}</ol>`:''}${said}</div>`;
+}
 const move=row=>row.isNew?'<span class="fresh">新上榜</span>':row.change>0?`<span class="up">↑ ${number(row.change)}</span>`:row.change<0?`<span class="down">↓ ${number(-row.change)}</span>`:'<span class="note">—</span>';
 
 /**
@@ -135,7 +164,7 @@ export function dataBoardBody({base,admin,platform,boards,board,period,date,star
  const lines=shown.map(row=>{
   const opened=open===row.id,value=label=>row.metrics.find(metric=>metric.label===label)?.value;
   const cells=`<span class="num ${row.rank!==null&&row.rank<4?'rk1':'off'}">${row.rank===null?'—':number(row.rank)}</span><span class="two"><b><a class="open" href="${escape(link({open:opened?null:row.id})+'#w-'+encodeURIComponent(row.id))}" aria-expanded="${opened}">${escape(row.title)}</a></b><span>${escape(row.meta)}</span></span><span>${oursCell(row.script,{base})}</span>${daily?'':`<span class="num off">${number(row.daysOnBoard)}</span><span class="num off">${row.averageRank===null?'—':row.averageRank.toFixed(1)}</span><span class="num off">${row.bestRank===null?'—':number(row.bestRank)}</span>`}${labels.map(label=>`<span class="num">${big(value(label))}</span>`).join('')}${daily?`<span>${move(row)}</span>${spark(row.ranks)}`:''}`;
-  const facts=opened&&detail?`<div class="xpw"><div class="xp">${detail.days.length?chart(detail.days):'<p class="note">这段时间没有名次</p>'}${detail.douyin?douyinChart(detail.douyin):''}<div class="kv">${detail.metrics.slice(3).map(metric=>`<span>${escape(metric.label)}</span><span>${big(metric.value)}</span>`).join('')}<span>首次上榜</span><span>${escape(detail.first??'—')}</span><span>近 30 天上榜</span><span>${number(detail.onBoard)} 天</span><span>最高名次</span><span>${detail.best===null?'—':'#'+number(detail.best)}</span>${detail.topics?`<span>题材</span><span>${escape(detail.topics)}</span>`:''}${row.script?`<span>我们</span><span><a class="t" href="${escape(base+'/scripts/'+row.script.id)}">剧本 v${number(row.script.version)}</a></span>`:''}${detail.sourceUrl?`<span>原剧</span><span><a class="t" href="${escape(detail.sourceUrl)}" target="_blank" rel="noopener noreferrer">打开</a></span>`:''}</div></div></div>`:'';
+  const facts=opened&&detail?`<div class="xpw"><div class="xp">${detail.days.length?chart(detail.days):'<p class="note">这段时间没有名次</p>'}${detail.douyin?douyinChart(detail.douyin):''}<div class="kv">${detail.metrics.slice(3).map(metric=>`<span>${escape(metric.label)}</span><span>${big(metric.value)}</span>`).join('')}<span>首次上榜</span><span>${escape(detail.first??'—')}</span><span>近 30 天上榜</span><span>${number(detail.onBoard)} 天</span><span>最高名次</span><span>${detail.best===null?'—':'#'+number(detail.best)}</span>${detail.topics?`<span>题材</span><span>${escape(detail.topics)}</span>`:''}${row.script?`<span>我们</span><span><a class="t" href="${escape(base+'/scripts/'+row.script.id)}">剧本 v${number(row.script.version)}</a></span>`:''}${detail.sourceUrl?`<span>原剧</span><span><a class="t" href="${escape(detail.sourceUrl)}" target="_blank" rel="noopener noreferrer">打开</a></span>`:''}</div></div>${detail.clips?clipsPanel(detail.clips):''}</div>`:'';
   return `<div class="row hov" id="w-${escape(row.id)}" style="grid-template-columns:${columns};min-width:${minWidth}px">${cells}</div>${facts}`;
  }).join('');
  const dateText=daily?md(date):period==='week'?`${md(start)}–${md(end)}`:`${Number(date.slice(5,7))}月`;

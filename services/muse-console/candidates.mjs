@@ -315,6 +315,17 @@ export async function collectCandidates({state,records,data,douyin=null,now,segm
  const previous=new Map(last?state.prepare('SELECT key,data_json FROM candidates WHERE day=?').all(last).map(row=>[row.key,{data:JSON.parse(row.data_json)}]):[]);
  const built=buildCandidates({hits,books,library:libraryRows(state,{heat}),spend,douyin:curve,previous,now,segments});
  if(!station)built.gaps.unshift('station');
+ // 抖音切片 for each A 线 drama: how many clips, their likes and the hot comments kept, and 「观众在说」 when a Bot wrote one.
+ // Nothing is added while the station does not collect clips.
+ if(station?.douyinClips)await quiet('candidates_clips_failed',async()=>{
+  for(const row of built.rows){
+   if(row.line!=='A'||typeof row.data.workId!=='string')continue;
+   const answer=await station.douyinClips(viewer,{id:row.data.workId,readings:1,comments:200});
+   if(!answer?.clips.length)continue;
+   row.data.clips={count:answer.clips.length,likes:answer.clips.reduce((sum,clip)=>sum+(Number.isFinite(clip.latest?.likes)?clip.latest.likes:0),0),comments:answer.comments.length,
+    audience:answer.audience?{text:answer.audience.text.slice(0,300),stale:!!answer.audience.stale}:null};
+  }
+ });
  saveCandidates(state,{day,rows:built.rows,gaps:built.gaps,now});
  return {day,rows:built.rows.length,gaps:built.gaps};
 }

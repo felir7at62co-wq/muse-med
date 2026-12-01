@@ -340,13 +340,14 @@ test('the 候选 view lists the day\'s candidates by line; a lead starts one int
  try{
   const day=new Date(Date.now()+8*3_600_000).toISOString().slice(0,10);
   saveCandidates(app.state,{day,gaps:['douyin'],now:Date.now(),rows:[
-   {line:'A',key:'A:hongguo:1',title:'<新剧>',data:{workId:'hongguo:1',url:'https://hongguo.test/1',qualified:true,unmet:[],fanqieIp:'none',collection:123456,douyin:{state:'pass',views:61_000_000,delta:12_000_000},sink:3,spend:{fen:500_000_00,through:'2026-11-29'},base:null,episodes:80}},
+   {line:'A',key:'A:hongguo:1',title:'<新剧>',data:{workId:'hongguo:1',url:'https://hongguo.test/1',qualified:true,unmet:[],fanqieIp:'none',collection:123456,douyin:{state:'pass',views:61_000_000,delta:12_000_000},sink:3,spend:{fen:500_000_00,through:'2026-11-29'},base:null,episodes:80,clips:{count:23,likes:410_000,comments:60,audience:{text:'爽点在<打脸>。',stale:false}}}},
    {line:'B',key:'B:fq:1',title:'书一',data:{workId:'fq:1',url:'https://fanqie.test/1',category:'都市',words:30000,serial:'已完结',readers:9000,readersDelta:300,rank:2,base:null}}]});
   const page=await (await app.get('own','/console/tasks?view=candidates')).text();
   assert.match(page,/aria-current="page"[^>]*>候选<|>候选<\/a>/);
   assert.match(page,/<b>&lt;新剧&gt;<\/b>/);
   assert.match(page,/<small>抖音<\/small><b>6100万<\/b><small class="up">\+1200万<\/small>/);
   assert.match(page,/<small>累计消耗<\/small><b>¥50万<\/b>/);
+  assert.match(page,/<span class="cdx"><span>抖音切片 23 · 总赞 41万 · 热评 60<\/span><span class="cda" title="爽点在&lt;打脸&gt;。">观众在说：爽点在&lt;打脸&gt;。<\/span><\/span>/);
   assert.match(page,/抖音逐日播放还没有/);
   assert.match(page,/action="\/console\/tasks\/candidates\/build"/,'managers may rebuild');
   const member=await (await app.get('c','/console/tasks?view=candidates')).text();
@@ -907,6 +908,10 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
   settings:async()=>({intervalHours:6}),collectors:async()=>[{platform:'hongguo',state:'success',count:120,message:'',lastSuccessAt:'2026-11-28T09:00:00Z'}],
   saveSettings:async(viewer,settings,context)=>{seen.push(['save',viewer.session,viewer.role,settings.intervalHours,context.origin]);return settings;},collect:async(cookie,platform,context)=>{seen.push(['collect',platform,context.origin]);return {started:true};},
   douyinAccounts:async()=>({identities:[],maxIdentities:3,rotationPausedUntil:null,manageable:true,pauseMinutes:360}),lvpaopao:async()=>null,
+  douyinClips:async(viewer,{id})=>{seen.push(['clips',id]);return {workId:id,collectedAt:'2026-12-01T01:40:00Z',nextDueAt:null,note:null,
+   clips:[{clipId:'a',url:'https://www.douyin.com/video/1',title:'<她当场撕了婚书>',authorName:'某某短剧',publishedAt:'2026-11-28T04:00:00Z',latest:{likes:123_000,comments:3410,shares:2100},history:[{likes:123_000},{likes:100_000}]},
+    {clipId:'b',url:'javascript:alert(1)',title:'第二条',authorName:'',publishedAt:null,latest:{likes:9000,comments:null,shares:12},history:[{likes:9000}]}],
+   comments:[{clipId:'a',text:'女主这一巴掌<b>打得太爽了</b>',likes:8812,postedAt:'2026-11-29T02:00:00Z'}],audience:{text:'爽点在打脸。',writtenBy:'主编',writtenAt:'2026-11-30T02:00:00Z',stale:true}};},
  };
  const app=await serve({data});
  try{
@@ -924,7 +929,13 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
   assert.match(board,/href="\/console\/data\?platform=hongguo&amp;board=%E7%83%AD%E6%92%AD%E6%A6%9C&amp;period=day&amp;date=2026-11-27"/,'one day back');
   assert.doesNotMatch(board,/转写<\/button>|立即转写/,'no transcription button (owner 11-27)');
   const opened=await (await app.get('c','/console/data?open=hongguo%3A1')).text();
-  assert.match(opened,/aria-label="近 30 天名次"/);assert.match(opened,/最高名次<\/span><span>#1/);assert.match(opened,/href="https:\/\/example.test\/hongguo:1"/);
+  assert.match(opened,/aria-label="近 30 天名次"/);
+  assert.match(opened,/<b>抖音切片<\/b><span class="note">2 条 · 12\/01 09:40<\/span>/);
+  assert.ok(opened.indexOf('&lt;她当场撕了婚书&gt;')<opened.indexOf('第二条'),'by likes, and escaped');assert.match(opened,/@某某短剧 · 11-28/);
+  assert.match(opened,/赞 12.3万<small class="up">\+2.3万<\/small>/,'what it gained since the oldest reading');
+  assert.match(opened,/href="https:\/\/www.douyin.com\/video\/1"/);assert.doesNotMatch(opened,/javascript:/,'only an https link goes out');
+  assert.match(opened,/女主这一巴掌&lt;b&gt;打得太爽了&lt;\/b&gt;/);assert.match(opened,/<b>观众在说<\/b><span class="old">已过期<\/span>/);
+  assert.deepEqual(seen.filter(item=>item[0]==='clips'),[['clips','hongguo:1']],'only for the opened row');assert.match(opened,/最高名次<\/span><span>#1/);assert.match(opened,/href="https:\/\/example.test\/hongguo:1"/);
   const reserve=await (await app.get('c','/console/data?view=reserve')).text();
   assert.match(reserve,/储备<\/span><span class="sv big">9/);assert.match(reserve,/有剧本<\/span><span class="sv">5/);assert.match(reserve,/20\/80/);assert.match(reserve,/25万/);assert.match(reserve,/3,400万/);assert.doesNotMatch(reserve,/<button/);
   assert.match(reserve,/href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本/,'our copy, linked');
@@ -939,7 +950,7 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
   assert.equal((await app.post('own','/console/data/settings',{hours:'2'})).status,303);
   assert.equal((await app.post('own','/console/data/collect',{platform:'hongguo'})).status,303);
   assert.deepEqual(seen.filter(Array.isArray).filter(item=>item[0]==='hits'),[['hits','all',200],['hits','failed',200],['hits','all',1]]);
-  assert.deepEqual(seen.filter(Array.isArray).filter(item=>item[0]!=='hits'),[['save','own','owner',2,PUBLIC],['collect','hongguo',PUBLIC]],'writes carry the site\'s origin for the station\'s own check');
+  assert.deepEqual(seen.filter(Array.isArray).filter(item=>!['hits','clips'].includes(item[0])),[['save','own','owner',2,PUBLIC],['collect','hongguo',PUBLIC]],'writes carry the site\'s origin for the station\'s own check');
  }finally{await app.close();}
 });
 
