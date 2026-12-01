@@ -460,8 +460,8 @@ export async function verifySourceQa(input: {
   if (!object(qa) || qa.version !== 1 || !object(qa.selected)) fail('缺少当前源片的source_qa记录。先对实际源片运行video_ocr完整扫描（间隔0.5秒），再优先用video_source_review，或已启用完整模式的video_inspect执行scan→next实际查看图片→observe。按渲染工具README记录工具返回的真实路径、摘要和身份后重验。')
   if (input.verifier === undefined) fail('缺少真实OCR执行和审看记录核验，请在Muse正常drama_render入口，沿video_source_review或已启用完整模式的video_inspect补齐真实审看后重验。')
   const patch = input.localDialoguePatch
-  if (patch !== undefined && (input.staged !== undefined || input.review.subtitle_cleanup !== 'not_required'
-    || fileKey(patch.project) !== fileKey(await realpath(input.project))
+  if (patch !== undefined && (input.review.subtitle_cleanup !== 'not_required'
+    || fileKey(patch.project) !== fileKey(input.staged?.project ?? await realpath(input.project))
     || fileKey(patch.output) !== fileKey(resolve(input.project, input.videoPath))
     || fileKey(patch.output) !== fileKey(resolve(input.project, input.originalPath))
     || patch.sha256 !== input.videoSha256 || patch.sha256 !== input.originalSha256)) {

@@ -22,7 +22,7 @@ import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { join, resolve } from 'node:path'
 import type { JubianClient } from '@deepseek-ai/dsh-jubian'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
-import { MANIFEST_FILE, manifestAssetIds, readManifest } from './manifest.ts'
+import { MANIFEST_FILE, blocksAssetInventory, manifestAssetIds, readManifest } from './manifest.ts'
 import { readRemoteAssets, readRemoteMaterials } from './remote.ts'
 import type { DanglingItem, Disposition, Dispositions, Manifest, ManifestIssue, ReconcileReport, RemoteAsset,
   RemoteMaterial, UnregisteredItem } from './types.ts'
@@ -221,7 +221,7 @@ function unregisteredOf(used: Map<number, RemoteMaterial>, known: Set<number>,
  */
 function isReady(blocking: number[], ignoredWithoutNote: number[],
   issues: readonly ManifestIssue[]): boolean {
-  return blocking.length === 0 && ignoredWithoutNote.length === 0 && issues.length === 0
+  return blocking.length === 0 && ignoredWithoutNote.length === 0 && !issues.some(blocksAssetInventory)
 }
 
 /**

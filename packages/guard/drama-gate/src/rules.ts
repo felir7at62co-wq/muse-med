@@ -17,7 +17,7 @@ import { checkMatchedJsonText, checkShotScriptText } from './shot-script.ts'
 /** A gate outcome: the call proceeds, or it is refused with model-facing Chinese guidance. */
 export type GateDecision =
   | { readonly kind: 'allow' }
-  | { readonly kind: 'deny'; readonly reason: string }
+  | { readonly kind: 'deny'; readonly reason: string; readonly refreshProject?: string }
 
 /**
  * The read-only file access the rules use. Both methods are total: a missing,
@@ -55,6 +55,8 @@ export interface RuleSwitches {
 
 /** Everything one pending call needs; the evaluator performs no I/O of its own. */
 export interface GateCall {
+  /** Fresh tool-written reconciliation must identify the project, unlike legacy ready records. */
+  readonly requireReconcileIdentity?: boolean
   /** The tool name exactly as the model called it. */
   readonly toolName: string
   /** The parsed arguments the registry already materialized. */
@@ -133,14 +135,13 @@ const CN_OFFSET = '+08:00'
  * @returns `allow`, or a `deny` whose reason is the Chinese repair instruction the model reads.
  */
 export function evaluateCall(call: GateCall): GateDecision {
-  const refusals = [
-    call.switches.museToolNames ? retiredToolRefusal(call) : undefined,
-    call.switches.idempotencyKey ? idempotencyRefusal(call) : undefined,
-    call.switches.reconcileFirst ? reconcileRefusal(call) : undefined,
-    call.switches.officialAssets ? officialAssetRefusal(call) : undefined,
-    call.switches.shotScript ? shotContentRefusal(call) : undefined,
-  ]
-  const reason = refusals.find((refusal): refusal is string => refusal !== undefined)
+  const inputReason = (call.switches.museToolNames ? retiredToolRefusal(call) : undefined)
+    ?? (call.switches.idempotencyKey ? idempotencyRefusal(call) : undefined)
+  if (inputReason !== undefined) return { kind: 'deny', reason: inputReason }
+  const reconcile = call.switches.reconcileFirst ? reconcileRefusal(call) : undefined
+  if (reconcile !== undefined) return reconcile
+  const reason = (call.switches.officialAssets ? officialAssetRefusal(call) : undefined)
+    ?? (call.switches.shotScript ? shotContentRefusal(call) : undefined)
   return reason === undefined ? { kind: 'allow' } : { kind: 'deny', reason }
 }
 
@@ -234,26 +235,33 @@ function bindProjectMethod(
  * pipeline generated, not what the project has, so a model reading only the
  * manifest regenerates an asset that is already there and selected.
  */
-function reconcileRefusal(call: GateCall): string | undefined {
+function reconcileRefusal(call: GateCall): GateDecision | undefined {
   const binding = bindProjectMethod(call, ASSET_CREATIONS)
   if (binding === undefined) return undefined
-  if ('refusal' in binding) return binding.refusal
+  if ('refusal' in binding) return { kind: 'deny', reason: binding.refusal }
   const { method, project } = binding
-  const state = reconcileState(join(project, RECONCILE_PROBE_DIR, RECONCILE_FILE), call.reader)
+  const projectId = projectScriptId(join(project, PROJECT_CONFIG), call.reader)
+  const suppliedId = record(call.arguments)?.['script_id']
+  if (projectId !== undefined && suppliedId !== undefined && Number(suppliedId) !== projectId) {
+    return { kind: 'deny', reason: '请求和项目配置的剧变项目 ID 冲突，请核对当前项目后重新预览。' }
+  }
+  const state = reconcileState(join(project, RECONCILE_PROBE_DIR, RECONCILE_FILE), call.reader, projectId, call.requireReconcileIdentity)
   if (state.kind === 'ready') return undefined
-  return `${call.toolName}.${method} 会新建资产并真实计费，但先要有本项目的资产对账证据：${describeReconcile(state)}`
+  const reason = `${call.toolName}.${method} 会新建资产并真实计费，但先要有本项目的资产对账证据：${describeReconcile(state)}`
     + `（已查：${project}）。清单只记录我们生成过什么，不等于剧变项目里已经有什么；`
-    + '先在项目根跑一次对账：`python _tools/asset_reconcile.py`。'
+    + `调用 drama_assets method=reconcile，project_dir=${JSON.stringify(project)}，读取现有远端资产并写入对账证据。`
     + '对账列出的「远端已选用、清单里没有」的资产不要重新生成，登记进 assets_manifest.json 复用；'
-    + '确认不需要的写明原因：`python _tools/asset_reconcile.py --dispose <asset_id> --status ignored --note "为什么不需要"`。'
+    + '确实无需使用的资产，用 drama_assets method=dispose 传入 asset_id、status=ignored 及实际理由 note。'
     + `证据 ${RECONCILE_FRESH_HOURS} 小时内有效，ready=true 且 blocking 与 ignored_without_note 都为空才放行。`
+  return { kind: 'deny', reason, ...(projectId !== undefined && (state.kind === 'absent' || state.kind === 'stale')
+    ? { refreshProject: project } : {}) }
 }
 
 /** What one candidate project's reconcile evidence says: usable, absent, or the requirement it misses. */
 type ReconcileState =
   | { readonly kind: 'ready' }
   | { readonly kind: 'absent' }
-  | { readonly kind: 'unusable'; readonly why: string }
+  | { readonly kind: 'unusable' | 'stale'; readonly why: string }
 
 /**
  * Judge one project's reconcile evidence, mirroring the pipeline tool's own
@@ -262,17 +270,20 @@ type ReconcileState =
  * ahead, and it must report no undisposed unregistered asset, no ignored asset
  * without a note, and `ready: true`.
  */
-function reconcileState(path: string, reader: GateReader): ReconcileState {
+function reconcileState(path: string, reader: GateReader, projectId: number | undefined, requireIdentity?: boolean): ReconcileState {
   const text = reader.readText(path)
   if (text === undefined) return { kind: 'absent' }
   const report = record(parsedJson(text))
   if (report === undefined) return { kind: 'unusable', why: `${RECONCILE_LABEL} 不是可解析的对账 JSON` }
+  if (projectId !== undefined && (report['script_id'] !== undefined || requireIdentity === true) && report['script_id'] !== projectId) {
+    return { kind: 'unusable', why: '对账证据的项目 ID 与本次项目不一致' }
+  }
   const ranAt = report['ran_at']
   const instant = ranAtInstant(ranAt)
   if (instant === undefined) return { kind: 'unusable', why: '对账证据的 ran_at 缺失或不是 ISO 时间' }
   const age = Date.now() - instant
   if (age > RECONCILE_FRESH_HOURS * 60 * 60 * 1000) {
-    return { kind: 'unusable', why: `对账已过期（${String(ranAt)}，超过 ${RECONCILE_FRESH_HOURS} 小时）` }
+    return { kind: 'stale', why: `对账已过期（${String(ranAt)}，超过 ${RECONCILE_FRESH_HOURS} 小时）` }
   }
   if (age < -RECONCILE_FUTURE_MINUTES * 60 * 1000) {
     return { kind: 'unusable', why: `对账时间在未来（${String(ranAt)}）` }
@@ -305,7 +316,7 @@ function nonEmptyList(value: unknown): readonly unknown[] | undefined {
 
 /** One state's shortcoming: why its evidence is unusable, else that it is missing. */
 function describeReconcile(state: ReconcileState): string {
-  return state.kind === 'unusable' ? state.why : `没有 ${RECONCILE_LABEL}`
+  return 'why' in state ? state.why : `没有 ${RECONCILE_LABEL}`
 }
 
 /** Refuse a write/edit whose resulting text would violate the shot-script or matched-JSON contract. */
@@ -412,6 +423,16 @@ function operationProject(call: GateCall, workspaceRoot: string, workshopRoot: s
     if (matches.length === 1) return matches[0]
   }
   return undefined
+}
+
+/** Resolve the existing project and workspace of a production call that explicitly identifies its episode. */
+export function warningProject(call: GateCall): { project: string; workspace: string } | undefined {
+  const args = record(call.arguments), workspace = workspaceRoot(call)
+  if (!workspace || !args || (args.episode === undefined && args.episode_number === undefined)
+    || !/^(?:drama_|jubian_|jianying_|video_)/u.test(call.toolName)) return undefined
+  const project = typeof args.project === 'string' && args.project.trim()
+    ? resolve(workspace, args.project) : operationProject(call, workspace, resolve(workspace, call.workshopDir))
+  return project ? { project, workspace } : undefined
 }
 
 /** The project id one `project_config.json` declares, or undefined when it names none. */

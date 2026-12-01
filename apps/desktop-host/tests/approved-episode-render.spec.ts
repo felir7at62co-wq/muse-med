@@ -10,7 +10,7 @@ import { apply, Config, createConfiguredEpisodeRenderer } from '../src/approved-
 import type { ConfiguredEpisodeRenderer, EpisodeRendererLimits } from '../src/approved-episode-render.ts'
 import { inspectEpisodeFile } from '../src/episode-render-inputs.ts'
 import { episodeFactsHash } from '../src/episode-render-descriptor.ts'
-import type { EpisodeSourceAuthorityFactory } from '../src/episode-source-authority-types.ts'
+import type { EpisodeSourceAuthorityFactory, EpisodeSourceQaAuthority } from '../src/episode-source-authority-types.ts'
 import type { ApprovedEpisodeCaptureInput } from '@deepseek-ai/dsh-tool-jubian/episode-delivery'
 
 const roots: string[] = [], providers: ConfiguredEpisodeRenderer[] = []
@@ -96,9 +96,13 @@ it('captures sibling code modules, actual media and fonts while retaining deploy
   expect(capture.identity.codeSha256).toMatch(/^[a-f0-9]{64}$/u)
 })
 
-it('requires the originating ordinary Session for formal local-cut rendering', async () => {
+it('requires successful native evidence verification for a background local-cut capture', async () => {
   const f = await fixture()
-  const sourceAuthority = vi.fn<EpisodeSourceAuthorityFactory>()
+  const verify = vi.fn().mockRejectedValueOnce(new Error('repair receipt changed')).mockResolvedValue(undefined)
+  const release = vi.fn()
+  const sourceAuthority = vi.fn<EpisodeSourceAuthorityFactory>(async sessionId => ({
+    sessionId, signal: f.signal, binding: {}, assertCurrent() {}, verify, release,
+  } as unknown as EpisodeSourceQaAuthority))
   const original = { path: join(f.root, 'original.mp4'), sha256: 'a'.repeat(64) }
   const output = { path: join(f.root, 'local-cut.mp4'), sha256: 'b'.repeat(64) }
   const captureSource = vi.spyOn(SourceReview, 'captureEpisodeSourceReview').mockImplementation(async (project, episode, _timeline, _settings, verify) => {
@@ -106,12 +110,14 @@ it('requires the originating ordinary Session for formal local-cut rendering', a
       ocrPath: join(f.root, 'ocr.json'), ocrSha256: 'c'.repeat(64), inspectionPath: join(f.root, 'inspection.json'),
       inspectionSha256: 'd'.repeat(64), sessionId: 'ordinary-editing-session', reviewId: 'local-cut-review',
       localRepair: { project, episode, original, output, startMs: 1000, endMs: 3000, durationSeconds: 2 } })
-    throw new Error('Background capture accepted a local-cut review')
+    return undefined
   })
   try {
     const provider = await f.create(sourceAuthority)
-    await expect(provider.capture(f.input, f.signal)).rejects.toThrow('SOURCE_LOCAL_CLIP_BACKGROUND_UNAVAILABLE')
-    expect(sourceAuthority).not.toHaveBeenCalled()
+    await expect(provider.capture(f.input, f.signal)).rejects.toThrow('repair receipt changed')
+    await expect(provider.capture(f.input, f.signal)).resolves.toHaveProperty('identity.configurationSha256')
+    expect(verify).toHaveBeenCalledTimes(2)
+    expect(release).toHaveBeenCalledTimes(2)
   } finally {
     captureSource.mockRestore()
   }

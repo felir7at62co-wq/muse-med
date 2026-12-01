@@ -219,19 +219,20 @@ export function inventoryReads(project: ProjectFile, inventory: StoryInventory):
  */
 export function inventoryEvidence(project: ProjectFile, projectHash: string, inventory: StoryInventory, actor: ActorId,
   step: SessionSeq | undefined, receipts: readonly ProjectReadReceipt[]): NonNullable<StoryInventory['review']>['evidence'] {
-  if (actor !== inventory.author) throw Error('self_check_actor: 故事清单须由原会话分轮自检。')
-  if (step === undefined || inventory.created_step === undefined || step <= inventory.created_step) throw Error('self_check_step: 清单提交后须后续模型轮实际读回，再于下一模型轮判断。')
+  const resumed = actor !== inventory.author
+  if (step === undefined || inventory.created_step === undefined || (!resumed && step <= inventory.created_step)) throw Error('self_check_step: 清单提交后须后续模型轮实际读回，再于下一模型轮判断。')
   const createdStep = inventory.created_step
   const available = receipts.filter(receipt => receipt.actor === actor && receipt.project_id === project.id
     && receipt.project_sha256 === projectHash && receipt.revision === project.revision
-    && createdStep < receipt.step && receipt.step < step)
+    && (resumed || createdStep < receipt.step) && receipt.step < step)
   const reads = inventoryReads(project, inventory).map((read) => {
     const receipt = available.find(receipt => receipt.reads.some(value => JSON.stringify(value) === JSON.stringify(read)))
     if (receipt === undefined) throw Error(`self_check_read_required: ${read.kind} ${read.id} 须在清单提交后的模型轮实际读回。`)
     return { ...read, step: receipt.step }
   })
   return { project_id: project.id, project_revision: project.revision, context_sha256: inventory.scope_sha256,
-    subject_sha256: inventory.sha256, creation_step: inventory.created_step, review_step: step, reads }
+    subject_sha256: inventory.sha256, creation_step: inventory.created_step, review_step: step, reads,
+    ...(resumed ? { reread_by: actor } : {}) }
 }
 /**
  * Verify persisted inventory review without relying on a model's completion claim.
@@ -245,13 +246,14 @@ export function validInventoryReview(project: ProjectFile, inventory: StoryInven
   if (inventory.created_step === undefined) return false
   const createdStep = inventory.created_step
   const expected = inventoryReads(project, inventory)
-  return review?.kind === 'self-check' && review.actor === inventory.author && evidence !== undefined
+  return review?.kind === 'self-check' && evidence !== undefined && evidence.reread_by !== inventory.author
+    && review.actor === (evidence.reread_by ?? inventory.author)
     && evidence.creation_step === inventory.created_step && evidence.context_sha256 === inventory.scope_sha256
     && evidence.subject_sha256 === inventory.sha256 && evidence.reads.length === expected.length
     && expected.every((read, index) => {
       const actual = evidence.reads[index]
       return actual !== undefined && actual.kind === read.kind && actual.id === read.id && actual.sha256 === read.sha256
-        && createdStep < actual.step && actual.step < evidence.review_step
+        && (evidence.reread_by !== undefined || createdStep < actual.step) && actual.step < evidence.review_step
     })
 }
 function inventoryFor(project: ProjectFile, candidate: Candidate): StoryInventory {

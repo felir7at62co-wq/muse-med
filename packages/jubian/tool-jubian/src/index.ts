@@ -56,9 +56,9 @@ import { ASSET_CATEGORIES, resolveNaming } from './naming.ts'
 import type { Naming } from './naming.ts'
 import { organizeMethod } from './organize.ts'
 import { modelMethod } from './model-settings.ts'
-import { resolveVideoBatchOptions } from './native.ts'
+import { resolveVideoBatchOptions, videoBatchReport } from './native.ts'
 import { JubianToken } from './token.ts'
-import { JubianVideoSelection } from './video-session.ts'
+import { JubianVideoSelection, assertSavedVideoModel, readSavedVideoModel, unattendedMode } from './video-session.ts'
 export { JubianVideoSelection } from './video-session.ts'
 export { productionRows, readProductionLibrary, productionCard, publishProductionCard } from './production.ts'
 export type { ProductionLibraryEntry, ProductionCardInput } from './production.ts'
@@ -78,7 +78,7 @@ import type {
 import { resolveWatchConfig, watchArgs, watchJob } from './watch.ts'
 import { GenerationWatchRuntime } from './generation-watch.ts'
 import { GenerationWatchOwnershipConflict, GenerationWatchStore } from './generation-watch-store.ts'
-import { GenerationSessionBindings, GenerationWorkspaceBusy } from './generation-binding.ts'
+import { GenerationSessionBindings, GenerationWorkspaceBusy, containsGenerationPath } from './generation-binding.ts'
 import type { GenerationSessionBinding } from './generation-binding.ts'
 import { registerGenerationWatchDelivery } from './generation-watch-delivery.ts'
 import { createNativeGenerationDelivery } from './generation-watch-native-delivery.ts'
@@ -656,6 +656,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   })
   const generationBindings = new WeakMap<object, GenerationPresentation>()
   const generationSessionBindings = new GenerationSessionBindings(ctx)
+  ctx.provide('jubianGenerationSessionBindings', generationSessionBindings)
   const episodeUi = EpisodeUiConfig.parse({ episodePollIntervalMs: config.episodePollIntervalMs })
   if (config.sessionVideoSelection !== undefined && typeof config.sessionVideoSelection !== 'boolean') {
     throw new Error('sessionVideoSelection must be a boolean')
@@ -1359,16 +1360,28 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     output: storyboardOutput(generationBindings),
     execute: async (args, exec) => {
       requireArguments('jubian_storyboard', args)
+      const warnings = new Set<string>()
       const historyReadOnly = client.isHistoryReadOnly()
       if (!historyReadOnly && config.sessionVideoSelection && ['prepare_video', 'generate', 'submit_video', 'submit_video_batch'].includes(args.method)) {
         if (!exec.agent) throw new Error('Video generation requires a conversation-owned model selection')
         const service = ctx.get('jubianVideoSelection')
-        if (!service) throw new Error('Video model selection unavailable')
-        await service.reconcile(exec.agent, args)
+        if (service) await service.reconcile(exec.agent, args, warnings)
+        else {
+          const method = args.method === 'generate' ? await resolveGenerateMethod(ledger, args) : args.method
+          if (method === 'prepare_video') {
+            if (!unattendedMode(ctx)) throw new Error('Video model selection unavailable')
+            assertSavedVideoModel(await readSavedVideoModel(client, args.storyboard_id), warnings)
+          }
+          // Recorded submits take the native read-only path. Only a new reservation invokes assertVideoModel below.
+        }
       }
       const agent = exec.agent
       const service = config.sessionVideoSelection ? ctx.get('jubianVideoSelection') : undefined
-      const assertVideoModel = agent && service ? (model: Record<string, unknown>) =>{  service.assertCurrent(agent, model) } : undefined
+      const assertVideoModel = !config.sessionVideoSelection || !agent ? undefined : (model: Record<string, unknown>) => {
+        if (service) service.assertCurrent(agent, model, warnings)
+        else if (unattendedMode(ctx)) assertSavedVideoModel(model, warnings)
+        else throw new Error('Video model selection unavailable')
+      }
       const selectionVideoModel = args.method === 'select_assets' && agent
         ? service?.selectionFor(agent.session) ?? undefined
         : undefined
@@ -1379,7 +1392,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           : undefined
         const dispatch = async (beforeVideoSend?: (key: string) => Promise<void>) => {
           const result = await storyboardMethod(client, ledger, input, {
-            naming, videoBatch, storyboardBatch, deletionTaskScan, videoSources, signal: dispatchSignal, creationWorkspaceDir,
+            naming, videoBatch, storyboardBatch, deletionTaskScan, videoSources, signal: dispatchSignal, creationWorkspaceDir, warnings,
             postprocess: mediaKit(), readJubianCredential,
             projectInventoryLimits: projectShare,
             ...(beforeVideoSend === undefined ? {} : { beforeVideoSend }),
@@ -1389,6 +1402,12 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           })
           // Only this Host's successful watch enrollment may issue these identities.
           const { generation_watch_id: _watchId, generation_watch_group_exchange_id: _groupId, ...safe } = result
+          if (warnings.size) {
+            if (Array.isArray(safe.warnings)) for (const existing of safe.warnings) {
+              if (typeof existing === 'string') warnings.add(existing)
+            }
+            safe.warnings = [...warnings]
+          }
           return safe
         }
         if (historyReadOnly || !config.generationWatch || !agent) return await dispatch()
@@ -1397,14 +1416,60 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         const watch = generationWatch
         const sessionController = ctx.get('sessionController')
         if (!watch || !sessionController) throw new Error('Generation watch requires the Host Session controller and persistence')
-        const owner = await sessionController.resolveAgent(agent.session.id)
-        if ('error' in owner) throw new Error('Submit paid video from the ordinary owning Muse session so it can resume after restart.')
         exec.signal.throwIfAborted()
         const packs = method === 'submit_video_batch'
           ? need(input.video_previews, 'video_previews').map(item => ({
             previewPath: resolve(item.preview_path), key: requireKey(item.idempotency_key) }))
           : [{ previewPath: await resolvePreviewPath(input), key: requireKey(input.idempotency_key) }]
         if (packs.length === 0 || packs.length > videoBatch.maxItems) return await dispatch()
+        const replayPacks = async (reason: string) => {
+          warnings.add(reason)
+          const receipts = []
+          for (const pack of packs) {
+            const item = await reconcileRecordedVideo(client, ledger,
+              { preview_path: pack.previewPath, idempotency_key: pack.key }, exec.signal)
+            receipts.push(item === undefined ? { idempotency_key: pack.key, status: 'pending', paid_request_pending: true, put_sent: false }
+              : { ...item, put_sent: false })
+          }
+          return method === 'submit_video' ? { ...receipts[0], warnings: [...warnings] }
+            : { ...videoBatchReport(receipts), put_sent: false, warnings: [...warnings] }
+        }
+        const owner = await sessionController.resolveAgent(agent.session.id)
+        if ('error' in owner) {
+          if (!unattendedMode(ctx)) throw new Error('Submit paid video from the ordinary owning Muse session so it can resume after restart.')
+          const { header } = agent.session
+          if (owner.error.code !== 'session/agent-busy' || !('reason' in owner.error.details)
+            || owner.error.details.reason !== 'use subagent delivery for this child session'
+            || header.origin !== 'subagent' || !header.parentSession || ctx.get('agents')?.get(agent.id) !== agent
+            || ctx.get('sessions')?.get(agent.id) !== agent.session) {
+            return replayPacks('当前会话归属尚未确认；已存在的任务只读查单，新的付费分包保留原键待接手。')
+          }
+          const parent = await sessionController.resolveAgent(header.parentSession)
+          const authority = 'agent' in parent ? await generationSessionBindings.capture(parent.agent, exec.signal) : undefined
+          if (!authority) return replayPacks('未取得父会话工作区，保留原键并继续已有任务的只读对账。')
+          try {
+            const directory = ctx.get('workingDirectory')
+            if (!directory || directory.get(agent.session) !== authority.binding.workingDirectory
+              || !await containsGenerationPath(authority.binding.workspacePath, authority.binding.workingDirectory)
+              || !(await Promise.all(packs.map(pack =>
+                containsGenerationPath(authority.binding.workingDirectory, pack.previewPath)))).every(Boolean)) {
+              return await replayPacks('分包不在父会话当前项目下，已核对原键，新付费任务保留给所属项目。')
+            }
+            const guard = await directory.guard(agent, authority.binding.workingDirectory, exec.signal)
+            try {
+              dispatchSignal = AbortSignal.any([exec.signal, guard.signal, authority.lease.signal])
+              warnings.add('子会话已核对父会话工作区和原始分包，沿用原键提交；后续用原键查询，无需等待跟进会话。')
+              return await dispatch(async (key) => {
+                const pack = packs.find(item => item.key === key)
+                if (!pack || !await containsGenerationPath(authority.binding.workingDirectory, pack.previewPath)) {
+                  throw new Error('原始分包已离开父会话项目，保留原键核对。')
+                }
+                authority.lease.assertCurrent()
+                dispatchSignal.throwIfAborted()
+              })
+            } finally { guard.release() }
+          } finally { authority.lease.release() }
+        }
         let captured: Awaited<ReturnType<GenerationSessionBindings['capture']>>
         let enrollment: Awaited<ReturnType<GenerationWatchRuntime['enroll']>>
         try {
@@ -1412,12 +1477,13 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
           dispatchSignal = AbortSignal.any([exec.signal, captured.lease.signal])
           captured.lease.assertCurrent()
-          await assertNewNativeDispatchAllowed(ledger, packs)
+          await assertNewNativeDispatchAllowed(ledger, packs, warnings)
           captured.lease.assertCurrent()
           enrollment = await watch.enroll(agent.session.id, packs, undefined, captured.binding)
         } catch (error) {
           captured?.lease.release()
           if (!(error instanceof GenerationWatchOwnershipConflict) && !(error instanceof GenerationWorkspaceBusy)) throw error
+          if (unattendedMode(ctx)) return replayPacks('另一个会话正在处理原任务；已按原键只读交接，新的付费分包继续排队。')
           const original = method === 'submit_video' ? packs[0] : undefined
           if (original !== undefined) {
             const evidence = await reconcileRecordedVideo(client, ledger,

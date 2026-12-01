@@ -346,9 +346,11 @@ it('blocks another project in an otherwise valid inventory', async () => {
   const { result } = await preview(await project(), { assets: assets.map(row => ({ ...row, scriptId: 999 })) })
   expect(result.issues[0]?.code).toBe('PROJECT_MISMATCH')
 })
-it('does not silently treat legacy manifest spelling as a complete empty inventory', async () => {
+it('matches verified parents from a fully read legacy manifest', async () => {
   const root = await project(); await edit(root, 'assets_manifest.json', (doc) => { doc.assets = doc.items; expect(Reflect.deleteProperty(doc, 'items')).toBe(true) })
-  expect((await preview(root)).result.issues[0]?.code).toBe('MANIFEST_UNREADABLE')
+  const { result } = await preview(root)
+  expect(result.matches.map(row => row.selected_asset_id)).toEqual([11, 12, 13])
+  expect(result.warnings?.[0]).toContain('assets 键下')
 })
 it('blocks invalid and duplicated requirements before remote reads', async () => {
   const root = await project([character, character])

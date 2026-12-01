@@ -7,6 +7,8 @@ import type { SourceQaEvidenceBinding } from '@deepseek-ai/dsh-tool-episode-rend
 export interface EpisodeSourceQaAuthority {
   readonly binding: GenerationSessionBinding
   readonly sessionId: SessionId
+  /** Ordinary Session whose maintenance slot is shared by its delegated evidence producers. */
+  readonly publicationOwner?: SessionId
   readonly workspaceRoot: string
   readonly signal: AbortSignal
   assertCurrent(): void

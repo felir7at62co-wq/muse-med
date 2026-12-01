@@ -89,7 +89,110 @@ async function forwarded(test: Fixture, sessionId: SessionId) {
 }
 
 describe('unattended Main Session', () => {
-  it('re-dispatches a worker that ended without a report to a fresh worker once, then marks the task for attention', async () => {
+  it('restores a named-worker queue, runs independent work and sends the original request once when the job ends', async () => {
+    const test = await fixture({ redispatchLimit: 0 }, reporting('completed', '已处理'))
+    const worker = await test.makeAgent('busy-production-worker')
+    const held = Promise.withResolvers<JobOutcome>()
+    const job = test.ctx.jobs.start({ owner: worker.id, kind: 'bash', label: 'previous export',
+      run: () => ({ done: held.promise, cancel() { held.resolve({ status: 'killed' }) } }) })
+    const addressed = { ...request, sessionId: worker.id }
+    const queued = await test.service.dispatch(test.main, addressed)
+    expect(latest(queued)).toMatchObject({ sessionId: worker.id, queuedForWorker: true, status: 'dispatching' })
+    expect((await test.service.dispatch(test.main, addressed)).id).toBe(queued.id)
+    const cancelled = await test.service.dispatch(test.main, { ...addressed, key: 'cancelled' })
+    expect(latest(await test.service.stop(test.main.id, cancelled.id, 1)).status).toBe('stopped')
+    const other = await test.service.dispatch(test.main, { ...request, key: 'independent' })
+    await waitTask(test, task => task.id === other.id && latest(task).status === 'completed')
+    await test.fiber.dispose()
+    await test.ctx.plugin(Coordinator, { unattended: true, redispatchLimit: 0 })
+    expect(latest(await test.ctx.sessionCoordinator.dispatch(test.main, addressed)).queuedForWorker).toBe(true)
+    expect(await forwarded(test, worker.id)).toHaveLength(0)
+    held.resolve({ status: 'completed' })
+    await test.ctx.jobs.wait(job, 15000, worker.id)
+    const finished = await waitTask(test, task => task.id === queued.id && latest(task).status === 'completed')
+    expect(latest(finished).sessionId).toBe(worker.id)
+    expect(await forwarded(test, worker.id)).toHaveLength(1)
+  })
+
+  it('runs a second pending assignment after the first releases its named worker', async () => {
+    const test = await fixture({ redispatchLimit: 0 })
+    const worker = await test.makeAgent('shared-worker')
+    const holding = await test.service.dispatch(test.main, { ...request, sessionId: worker.id })
+    await waitTask(test, item => item.id === holding.id && latest(item).notifiedStatus === 'needs-report')
+    const queued = await test.service.dispatch(test.main, { ...request, sessionId: worker.id, key: 'next-episode' })
+    expect(latest(queued).queuedForWorker).toBe(true)
+    await test.service.stop(test.main.id, holding.id, 1)
+    const next = await waitTask(test, item => item.id === queued.id && latest(item).notifiedStatus === 'needs-report')
+    expect(latest(next)).toMatchObject({ sessionId: worker.id, queuedForWorker: false })
+    await test.main.whenIdle()
+  })
+
+  it('replaces an archived worker in its original project without reactivating the archived session', async () => {
+    const test = await fixture({ redispatchLimit: 0 }, reporting('completed', '已处理'))
+    const archived = await test.makeAgent('archived-worker', 'short-drama', test.root)
+    await test.ctx.workspaceRegistry.archiveSession(archived.id)
+    const task = await test.service.dispatch(test.main, { ...request, sessionId: archived.id })
+    const done = await waitTask(test, item => item.id === task.id && latest(item).status === 'completed')
+    expect(latest(done)).toMatchObject({ createSession: true, cwd: test.root })
+    expect(latest(done).sessionId).not.toBe(archived.id)
+    expect(test.ctx.workspaceRegistry.archivedSessionIds).toContain(archived.id)
+  })
+
+  it.each(['create', 'attach'] as const)('keeps a workspace %s failure in the worker brief and owner receipt, then continues free work', async (phase) => {
+    const test = await fixture({ redispatchLimit: 0 }, reporting('completed', '已完成本地核对'))
+    const original = phase === 'create' ? vi.spyOn(test.ctx.workspaceRegistry, 'create')
+      : vi.spyOn(await test.ctx.workspaceRegistry.create(test.root), 'attachSession')
+    original.mockRejectedValueOnce(new Error('registry offline'))
+    onTestFinished(() => { original.mockRestore() })
+    const job = await test.service.dispatch(test.main, { ...request, cwd: test.root })
+    const done = await waitTask(test, item => item.id === job.id && latest(item).notifiedStatus === 'completed')
+    expect(latest(done).warnings?.join(' ')).toContain('registry offline')
+    expect((await test.service.tasks(test.main)).tasks.find(item => item.id === job.id)?.warnings).toEqual(latest(done).warnings)
+    expect(await receipts(test, done.id)).toContain('registry offline')
+    const log = await test.ctx.sessionQuery.readSession(latest(done).sessionId)
+    expect(JSON.stringify(log.events.filter(event => event.type === 'user/message'))).toContain('registry offline')
+  })
+
+  it('keeps the stored video option visible when the selector is offline and does not stall a free assignment', async () => {
+    const test = await fixture({ redispatchLimit: 0 }, reporting('completed', '已核对现有文件'))
+    test.main.session.append('jubian/video-selection', { selection: { key: 'pinned-720', modelId: 'model', modelName: 'Model',
+      platformId: 'platform', standardId: 1, resolution: '720p', genTypes: [1], ratios: ['16:9'], maxDurationSeconds: null, revision: 1 } })
+    const task = await test.service.dispatch(test.main, request)
+    const done = await waitTask(test, item => item.id === task.id && latest(item).notifiedStatus === 'completed')
+    expect(latest(done).videoKey).toBe('pinned-720')
+    expect(await receipts(test, task.id)).toContain('保留原选择 pinned-720')
+  })
+
+  it('rejects a worker that actually opened another directory before delivering the verified user request', async () => {
+    const test = await fixture({ redispatchLimit: 0 })
+    const create = test.ctx.sessionController.create.bind(test.ctx.sessionController)
+    const original = vi.spyOn(test.ctx.sessionController, 'create').mockImplementation(input => create({ ...input, cwd: test.root }))
+    onTestFinished(() => { original.mockRestore() })
+    await expect(test.service.dispatch(test.main, request)).rejects.toThrow('project directory differs')
+    const task = await waitTask(test, item => latest(item).notifiedStatus === 'interrupted')
+    await test.main.whenIdle()
+    expect(await forwarded(test, latest(task).sessionId)).toHaveLength(0)
+  })
+
+  it('replaces a queued worker archived after its export completed while the coordinator was offline', async () => {
+    const test = await fixture({ redispatchLimit: 0 }, reporting('completed', '已完成'))
+    const worker = await test.makeAgent('waiting-worker')
+    const held = Promise.withResolvers<JobOutcome>()
+    const job = test.ctx.jobs.start({ owner: worker.id, kind: 'bash', label: 'prior independent job',
+      run: () => ({ done: held.promise, cancel() { held.resolve({ status: 'killed' }) } }) })
+    const task = await test.service.dispatch(test.main, { ...request, sessionId: worker.id })
+    await test.fiber.dispose()
+    held.resolve({ status: 'completed' })
+    await test.ctx.jobs.wait(job, 15000, worker.id)
+    await test.ctx.workspaceRegistry.archiveSession(worker.id)
+    await test.ctx.plugin(Coordinator, { unattended: true, redispatchLimit: 0 })
+    const done = await waitTask(test, item => item.id === task.id && latest(item).status === 'completed')
+    expect(latest(done).sessionId).not.toBe(worker.id)
+    expect(latest(done).warnings?.join(' ')).toContain('排队期间')
+    expect(await forwarded(test, latest(done).sessionId)).toHaveLength(1)
+  })
+
+  it('re-dispatches a worker that ended without a report in its available original worker once, then marks the task for attention', async () => {
     const test = await fixture()
     const task = await test.service.dispatch(test.main, request)
     const marked = await waitTask(test, item => latest(item).attention !== undefined)
@@ -101,9 +204,9 @@ describe('unattended Main Session', () => {
       ])
     const [first, retry] = marked.attempts
     if (first === undefined || retry === undefined) throw new Error('Expected two revisions')
-    expect(retry.sessionId).not.toBe(first.sessionId)
+    expect(retry.sessionId).toBe(first.sessionId)
     expect(retry.cwd).toBe(first.cwd)
-    expect(retry.createSession).toBe(true)
+    expect(retry.createSession).toBe(false)
     expect(latest(marked).attention?.reason).toMatch(/^needs-report: Worker is idle without a structured task report/u)
     const inputs = await forwarded(test, retry.sessionId)
     expect(inputs).toHaveLength(1)
@@ -134,7 +237,7 @@ describe('unattended Main Session', () => {
     const script: Script = Array.from({ length: 60 }, () => (options) => {
       const assignment = options.messages.findLast(message => message.role === 'user'
         && message.source?.kind === 'muse-coordination' && message.source.purpose === 'assignment')
-      const answered = options.messages.some(message => message.role === 'tool')
+      const answered = assignment !== undefined && options.messages.slice(options.messages.indexOf(assignment) + 1).some(message => message.role === 'tool')
       if (assignment?.source?.kind === 'muse-coordination' && !answered) {
         const outcome = failures++ === 0 ? 'failed' : 'completed'
         return toolCallResponse(`report-${failures}`, 'coordinator_report', {

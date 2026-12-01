@@ -1,12 +1,12 @@
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { executeModelToolFixture, executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { afterEach, describe, expect, it } from 'vitest'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as DramaGate from '@deepseek-ai/dsh-guard-drama'
@@ -63,6 +63,51 @@ async function harness(names: readonly string[], config: Config = {}): Promise<{
 }
 
 describe('the gate intercepts real dispatch', () => {
+  it.each(['ready', 'stale', 'wrong-project', 'no-file', 'tool-error', 'child-denied', 'replaced', 'context'] as const)(
+    'refreshes missing reconciliation evidence once with the scoped native tool (%s)', async (mode) => {
+      const workspace = await mkdtemp(join(tmpdir(), 'drama-gate-refresh-'))
+      directories.push(workspace)
+      await writeFile(join(workspace, 'project_config.json'), JSON.stringify({ jubian_script_id: 6943 }))
+      if (mode === 'stale') {
+        await mkdir(join(workspace, '_probe'))
+        await writeFile(join(workspace, '_probe', 'asset-reconcile.json'), JSON.stringify({
+          script_id: 6943, ran_at: '2020-01-01T00:00:00Z', blocking: [], ignored_without_note: [], ready: true }))
+      }
+      const replaced = mode === 'replaced' || mode === 'context'
+      const shouldPass = mode === 'ready' || mode === 'stale' || replaced
+      const { ctx, ran } = await harness(['jubian_video'], { workspaceRoot: workspace })
+      if (mode === 'child-denied') ctx.tools.guard(exec => exec.name === 'drama_assets' ? { reason: 'reconcile denied' } : undefined)
+      if (replaced) ctx.on('tools/post-execute', async (exec, _result, next) => {
+        if (exec.name !== 'jubian_video') return next()
+        return { kind: 'accept', value: [{ type: 'text', text: 'transformed result' }],
+          ...(mode === 'context' ? { additionalContexts: [createUserMessage({ source: { kind: 'tool', callId: exec.callId },
+            content: [{ type: 'text', text: 'preceding context' }] })] } : {}) }
+      })
+      let reads = 0
+      ctx.tools.register(defineContentToolFixture({ name: 'drama_assets', description: 'Offline project reconcile',
+        parameters: { method: { type: 'string', required: true }, project_dir: { type: 'string', required: true } },
+        async execute(args) {
+          expect(args).toEqual({ method: 'reconcile', project_dir: workspace })
+          reads++
+          if (mode === 'tool-error') throw new Error('provider unavailable')
+          if (mode !== 'no-file') {
+            await mkdir(join(workspace, '_probe'), { recursive: true })
+            await writeFile(join(workspace, '_probe', 'asset-reconcile.json'), JSON.stringify({
+              script_id: shouldPass ? 6943 : 7315, ran_at: new Date().toISOString(),
+              blocking: [], ignored_without_note: [], ready: true }))
+          }
+          return [{ type: 'text', text: 'candidate refresh result' }]
+        } }))
+      const result = await executeToolFixture(ctx, { signal, callId: ToolCallId('recover-6943'), name: 'jubian_video',
+        arguments: { method: 'image_generate', script_id: 6943, idempotency_key: 'original' } })
+      expect(reads).toBe(mode === 'child-denied' ? 0 : 1)
+      expect(result.isError).toBe(!shouldPass)
+      expect(ran.get('jubian_video') ?? 0).toBe(shouldPass ? 1 : 0)
+      if (shouldPass) expect(JSON.stringify(replaced ? result.additionalContexts : result.content)).toContain('放行提醒')
+      if (replaced) expect(result.content).toEqual([{ type: 'text', text: 'transformed result' }])
+      if (mode === 'context') expect(result.additionalContexts).toHaveLength(2)
+      if (mode === 'tool-error') expect(JSON.stringify(result.content)).toContain('provider unavailable')
+    })
   it.each([true, false])('discovers project directories through its host reader (workshop exists=%s)', async (exists) => {
     const workspace = await mkdtemp(join(tmpdir(), 'drama-gate-host-'))
     directories.push(workspace)
@@ -171,7 +216,7 @@ describe('the gate intercepts real dispatch', () => {
     })
     expect(result.isError).toBe(true)
     expect(ran.get('jubian_video')).toBeUndefined()
-    expect(JSON.stringify(result.content)).toContain('asset_reconcile.py')
+    expect(JSON.stringify(result.content)).toContain('drama_assets method=reconcile')
   })
 
   it('dispatches a paid asset creation when the workspace itself is the reconciled project', async () => {

@@ -110,12 +110,37 @@ function readbackSnapshot(board: Row, expected: Row): Row {
   })
   return result
 }
-async function verifyBindings(client: JubianClient, scriptId: number, bindings: AudioBinding[]): Promise<void> {
+// CDN authorization can rotate without changing the reviewed asset. Preserve the origin,
+// path and all other query parameters, including object versions or audio transforms.
+function sameAudioSource(first: unknown, second: unknown): boolean {
+  if (first === second) return true
+  if (typeof first !== 'string' || typeof second !== 'string') return false
+  const signatureFields = ['Expires', 'Signature', 'Key-Pair-Id', 'X-Amz-Algorithm', 'X-Amz-Credential',
+    'X-Amz-Date', 'X-Amz-Expires', 'X-Amz-Security-Token', 'X-Amz-Signature', 'X-Amz-SignedHeaders']
+  const canonical = (raw: string): string | undefined => {
+    const url = URL.parse(raw)
+    if (!url || url.protocol !== 'https:' || url.username || url.password || url.hash) return undefined
+    for (const field of signatureFields) url.searchParams.delete(field)
+    return url.href
+  }
+  const reference = canonical(first)
+  return reference !== undefined && reference === canonical(second)
+}
+async function verifyBindings(client: JubianClient, scriptId: number, bindings: AudioBinding[],
+  warnings: Set<string>, previewAudio?: Row[]): Promise<void> {
   for (const binding of bindings) {
     const asset = await getAudioAsset(client, scriptId, binding.asset_id)
-    if (asset === null || asset.url !== binding.url) refuse('Audio asset is missing or its URL differs from the reviewed reference')
-    if (asset.liveness === 'deleted' || asset.liveness === 'unknown'
-      || (binding.voice_period_id !== undefined && asset.liveness !== 'active')) {
+    if (asset === null || !sameAudioSource(asset.url, binding.url)) refuse('Audio asset is missing or its URL differs from the reviewed reference')
+    if (asset.url !== binding.url) {
+      warnings.add('音频链接签名已更新，已核对同项目音频 ID、资源路径及内容参数。')
+      const material = previewAudio?.find(row => row.materialKey === binding.material_key)
+      if (material && asset.url !== null) {
+        binding.url = asset.url
+        material.materialUrl = asset.url
+      }
+    }
+    if (asset.liveness === undefined) warnings.add('音频详情缺少删除标记，本次按原项目、音频 ID 及媒体 URL 继续；共享声线仍核对角色和时期。')
+    if (asset.liveness === 'deleted' || asset.liveness === 'unknown') {
       refuse('Only this storyboard audio binding is pending: deleted or unconfirmed voice asset; continue independent work without saving this card')
     }
     if (asset.character_id !== undefined && binding.character_id === undefined) {
@@ -150,7 +175,7 @@ async function verifyIdentityDeclarations(root: string, scriptId: number, audio:
     for (const character of characters) {
       const profiles = character.voice_profiles === undefined ? [] : materials(character.voice_profiles)
       for (const profile of profiles) {
-        if (profile.reference_audio !== row.materialUrl
+        if (!sameAudioSource(profile.reference_audio, row.materialUrl)
           && (binding === undefined || profile.reference_audio_asset_id !== binding.asset_id)) continue
         if (binding === undefined || binding.character_id !== character.character_id
           || binding.voice_period_id !== profile.voice_period_id) {
@@ -165,7 +190,7 @@ function identityText(value: unknown, field: string): string {
   if (typeof value !== 'string' || !value.trim()) invalid(`${field} must be a nonempty stable ID`)
   return value
 }
-async function voiceFingerprint(root: string, scriptId: number, binding: AudioBinding): Promise<string> {
+async function voiceFingerprint(root: string, scriptId: number, binding: AudioBinding, warnings?: Set<string>): Promise<string> {
   const characters = (await projectCharacters(root, scriptId, true)).filter(row => row.character_id === binding.character_id)
   if (characters.length !== 1) refuse('Voice reference requires one exact stable character identity')
   const character = object(characters[0])
@@ -180,10 +205,11 @@ async function voiceFingerprint(root: string, scriptId: number, binding: AudioBi
     if (binding.voice_period_id !== undefined) refuse('Voice period is not configured; no legacy voice fallback')
     profile = localObject(character.voice_profile, 'voice_profile')
   }
-  if (profile.reference_audio_asset_id !== binding.asset_id || profile.reference_audio !== binding.url) {
+  if (profile.reference_audio_asset_id !== binding.asset_id || !sameAudioSource(profile.reference_audio, binding.url)) {
     refuse('Audio asset ID and URL differ from the current character voice period')
   }
-  return stableSha256(profile)
+  if (profile.reference_audio !== binding.url) warnings?.add('角色时期的参考音频与当前 URL 仅签名不同，已核对同一资产。')
+  return stableSha256({ ...profile, reference_audio: binding.url })
 }
 async function verifyVoiceIdentities(root: string, scriptId: number, bindings: AudioBinding[]): Promise<void> {
   for (const binding of bindings) {
@@ -196,6 +222,7 @@ async function verifyVoiceIdentities(root: string, scriptId: number, bindings: A
 async function audioReferences(client: JubianClient, root: string, scriptId: number, input: Row[]): Promise<{
   audio: Row[]
   bindings: AudioBinding[]
+  warnings: Set<string>
 }> {
   for (const row of input) validateAudioMaterial(row)
   referenceAudioUrls(input)
@@ -215,13 +242,14 @@ async function audioReferences(client: JubianClient, root: string, scriptId: num
       ...(periodId === undefined ? {} : { voice_period_id: identityText(periodId, 'voice_period_id') }) })
     return material
   })
+  const warnings = new Set<string>()
+  await verifyBindings(client, scriptId, bindings, warnings, audio)
   for (const binding of bindings) {
-    if (binding.character_id !== undefined) binding.voice_profile_fingerprint = await voiceFingerprint(root, scriptId, binding)
+    if (binding.character_id !== undefined) binding.voice_profile_fingerprint = await voiceFingerprint(root, scriptId, binding, warnings)
   }
-  await verifyBindings(client, scriptId, bindings)
   await verifyIdentityDeclarations(root, scriptId, audio, bindings)
   await verifyVoiceIdentities(root, scriptId, bindings)
-  return { audio, bindings }
+  return { audio, bindings, warnings }
 }
 function snapshot(board: Row, expected?: Row): Row {
   const config = configOf(board)
@@ -391,14 +419,14 @@ export async function storyboardAudioMethod(client: JubianClient, ledger: Jubian
   const binding = await validateProjectBinding(need(args.project_dir, 'project_dir'), scriptId)
   if (args.method === 'audio_preview') {
     const board = await readBoard(client, scriptId, storyboardId)
-    const { audio, bindings } = await audioReferences(client, binding.project_root, scriptId,
+    const { audio, bindings, warnings } = await audioReferences(client, binding.project_root, scriptId,
       structuredClone(need(args.audio_references, 'audio_references')))
     const config = configOf(board)
     const prompt = args.prompt ?? (typeof config.prompt === 'string' ? config.prompt : invalid('Missing storyboard prompt'))
     const plan = planOf(board, audio, bindings, prompt)
     const path = join(binding.project_root, 'video_tasks', `${plan.fingerprint}.storyboard-audio.prepared.json`)
     await atomicWriteJson(path, plan)
-    return { ...plan, status: 'ready', before: storyboardMaterials(board).materials.filter(row => row.materialType === 'audio'),
+    return { ...plan, ...(warnings.size ? { warnings: [...warnings] } : {}), status: 'ready', before: storyboardMaterials(board).materials.filter(row => row.materialType === 'audio'),
       after: audio, changed_fields: ['storyboardMaterialList.audio', 'modelConfig.materialList.audio', 'modelConfig.prompt'],
       preserved_fields: ['image_materials', 'model_selectors', 'duration', 'episode_binding', 'storyboard_identity'],
       preview_path: path, paid_requests: 0 }
@@ -423,7 +451,8 @@ export async function storyboardAudioMethod(client: JubianClient, ledger: Jubian
       if (prior.method !== 'storyboard_save' || prior.script_id !== scriptId || prior.request_sha256 !== plan.request_hash) refuse('Idempotency key belongs to a different audio edit')
       return await readback(client, plan, true, prior.outcome ?? 'unknown')
     }
-    await verifyBindings(client, scriptId, plan.audio_asset_bindings)
+    const warnings = new Set<string>()
+    await verifyBindings(client, scriptId, plan.audio_asset_bindings, warnings)
     const board = await readBoard(client, scriptId, storyboardId)
     if (stableSha256(snapshot(board, plan.before_snapshot)) !== stableSha256(plan.before_snapshot)) refuse('Stale storyboard audio preview; preview again')
     const body = payload(board, plan.audio_references, plan.audio_asset_bindings, plan.prompt)
@@ -443,7 +472,7 @@ export async function storyboardAudioMethod(client: JubianClient, ledger: Jubian
     } catch (error) {
       if (!send.started) throw error
     }
-    return await readback(client, plan, replayed, outcome)
+    return { ...await readback(client, plan, replayed, outcome), ...(warnings.size ? { warnings: [...warnings] } : {}) }
   } finally {
     try { await lock.close() } finally { await unlink(lockPath) }
   }

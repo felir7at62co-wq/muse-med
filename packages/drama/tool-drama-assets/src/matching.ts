@@ -4,7 +4,7 @@ import { readFile, realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { JubianClient } from '@deepseek-ai/dsh-jubian'
 import { readAssetList, readMaterialList, trustedSubjectId } from '@deepseek-ai/dsh-jubian-api'
-import { readManifest } from './manifest.ts'
+import { blocksAssetInventory, inventoryWarnings, readManifest } from './manifest.ts'
 
 type Row = Record<string, unknown>
 type Kind = 'character' | 'scene' | 'voice'
@@ -53,6 +53,7 @@ export interface EntityMatch {
 /** A preview is scoped to this project, not a claim that the historical library is empty. */
 export interface MatchPreview {
   method: 'match_preview'
+  warnings?: string[]
   status: Status
   script_id?: number
   source_sha256?: string
@@ -434,7 +435,7 @@ export async function matchingSnapshot(client: JubianClient, projectDir: string,
     for (const req of reqs) if (lines[req.source_line - 1] !== req.source_text) block('SOURCE_MAPPING_CHANGED', 'A requirement does not quote its exact source line.')
     await files.bytes('assets_manifest.json')
     const { manifest, issues } = await readManifest(files.root)
-    if (issues.length) block('MANIFEST_UNREADABLE', 'Repair the manifest issues with the existing reconcile workflow before matching.')
+    if (issues.some(blocksAssetInventory)) block('MANIFEST_UNREADABLE', 'Repair the manifest issues with the existing reconcile workflow before matching.')
     scriptId = manifest.script_id
     const config = await files.json('project_config.json')
     if (config.jubian_script_id !== scriptId) block('PROJECT_MISMATCH', 'The manifest and project bible are not bound to the same project.')
@@ -464,7 +465,7 @@ export async function matchingSnapshot(client: JubianClient, projectDir: string,
       }
     }
     await files.unchanged()
-    return snapshot(report(matches, [], scriptId, sourceSha), entries, materials, parents)
+    return snapshot({ ...report(matches, [], scriptId, sourceSha), ...inventoryWarnings(issues) }, entries, materials, parents)
   } catch (error) {
     const issue = error instanceof MatchBlocked ? { code: error.code, message: error.message }
       : { code: 'DATA_READ_FAILED', message: 'A matching input or provider read failed; no absence or approval was established.' }

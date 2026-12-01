@@ -116,7 +116,7 @@ pagination 包含 output_offset、output_limit、next_offset 和无前缀的 64 
 | `disposition` | 每条未登记资产一个 `{status, note}`，跨次运行保留 |
 | `blocking` | 还没有 `registered` 或 `ignored` 决定的未登记资产 ID |
 | `ignored_without_note` | 判为 ignored 但 note 为空的资产 ID |
-| `ready` | `issues`、`blocking` 与 `ignored_without_note` 是否都为空 |
+| `ready` | 妨碍读全清单的问题、未处置资产、缺少说明的忽略项是否均已清除 |
 | `policy` | 钩子读到的付费策略：KU_AI 每张 0.12 元、最多 3 次、最坏 0.36 元 |
 
 两条规则闭环。某人登记进清单的资产会在下次 `reconcile` 被认出来，处置自动变成 `registered`，并保留它原来的 note。某条资产已被选用、材质仍是 `Active`，但资产行的 `delFlag` 不是 `"0"`，那它就不是资产：只有存活的行参与比对。
@@ -125,7 +125,7 @@ pagination 包含 output_offset、output_limit、next_offset 和无前缀的 64 
 
 工具结果不是证据文件。文件按流水线自己的写法——提供方没给的字段是 JSON `null`——而工具结果把同一件事写成空串或 `0`，因为工具 schema 没有可空标量。`0` 不是提供方会发出的类别号，所以 `asset_type: 0` 读作「没有类别号」。
 
-`ready` 是 `issues`、`blocking` 与 `ignored_without_note` 三者一起判：本地一侧读不全的比对，会把远端已有的资产报成未登记，而付费生成正是拿这个结论去做决定。`dispose` 沿用证据里已有的 `issues` 而不重算，所以一次处置不可能把这个结论又翻回 ready。宿主钩子还要求 `ran_at` 新鲜，而 `dispose` 不写它：一个项目如果只有一条裸 `dispose` 结果，工具会报 `ready: true`，钩子仍会以「证据不可用」拒绝它。
+判定 `ready` 时检查会妨碍读全清单的问题、`blocking` 与 `ignored_without_note`。完整读到旧版 `assets` 数组时只记提醒。本地一侧读不全的比对，会把远端已有的资产报成未登记，而付费生成正是拿这个结论去做决定。`dispose` 沿用证据里已有的 `issues` 而不重算，所以一次处置不可能把这个结论又翻回 ready。宿主钩子还要求 `ran_at` 新鲜，而 `dispose` 不写它：一个项目如果只有一条裸 `dispose` 结果，工具会报 `ready: true`，钩子仍会以「证据不可用」拒绝它。
 
 -----
 

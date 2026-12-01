@@ -624,7 +624,6 @@ it('excludes a deleted lower ID and verifies the next active candidate through i
 const failedDetails: { label: string; detail: unknown; protocol?: boolean; reason?: string }[] = [
   { label: 'missing', detail: null, reason: 'asset-missing' },
   { label: 'deleted', detail: sharedAsset(13, 'adult', { delFlag: '1' }), reason: 'asset-deleted' },
-  { label: 'absent flag', detail: sharedAsset(13, 'adult', { delFlag: undefined }), reason: 'asset-liveness-unknown' },
   { label: 'ambiguous flag', detail: sharedAsset(13, 'adult', { delFlag: 'pending' }), reason: 'asset-liveness-unknown' },
   { label: 'null deleted flag', detail: sharedAsset(13, 'adult', { deleted: null }), reason: 'asset-liveness-unknown' },
   { label: 'conflicting deleted flag', detail: sharedAsset(13, 'adult', { deleted: true }), reason: 'asset-liveness-unknown' },
@@ -648,11 +647,11 @@ it.each(failedDetails)('requires exact active detail before existing-slot reuse:
   expect(await f.ledger.records()).toEqual([])
 })
 
-it('does not turn an unknown list flag into a verified current voice without active detail evidence', async () => {
+it('recovers an exact same-project slot without a deletion flag and warns about missing evidence', async () => {
   const unknown = sharedAsset(13, 'adult', { delFlag: undefined })
   const f = await fixture({ pages: () => ({ total: 1, rows: [unknown] }) })
-  expect(await registerAudioAsset(f.client, f.ledger, sharedArgs, limits)).toMatchObject({ status: 'voice_reference_pending',
-    reason_code: 'asset-liveness-unknown', work_can_continue: true, reuse_current: false })
+  expect(await registerAudioAsset(f.client, f.ledger, sharedArgs, limits)).toMatchObject({ canonical_voice_asset_id: 13,
+    shared_slot_verified: true, warnings: [expect.any(String)] })
   expect(f.requests.filter(row => row.startsWith('POST'))).toEqual([])
 })
 
@@ -686,7 +685,7 @@ it('keeps acquisition account/network failure scoped without sending registratio
 it('retains the created receipt and original key when post-send voice liveness remains unverified', async () => {
   const f = await fixture({
     pages: read => ({ total: read === 1 ? 0 : 1, rows: read === 1 ? [] : [sharedAsset(7, 'adult', { assetName: readyAsset.name })] }),
-    getAsset: sharedAsset(7, 'adult', { assetName: readyAsset.name, delFlag: undefined }),
+    getAsset: sharedAsset(7, 'adult', { assetName: readyAsset.name, delFlag: 'ambiguous' }),
   })
   expect(await registerAudioAsset(f.client, f.ledger, sharedArgs, limits, permissiveCoordinator())).toMatchObject({
     status: 'voice_reference_pending', outcome: 'accepted', reason_code: 'asset-liveness-unknown', canonical_voice_asset_id: null,

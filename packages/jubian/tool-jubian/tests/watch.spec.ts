@@ -117,7 +117,8 @@ describe('jubian watcher', () => {
   it.each([
     ['old source task success', () => task('succeeded', 1), () => child()],
     ['missing task identity', () => ({ taskType: 20, taskStatus: 'succeeded' }), () => child()],
-    ['missing task stage', () => ({ id: 42, taskStatus: 'succeeded' }), () => child()],
+    ['malformed parent stage', () => ({ id: 42, taskType: 'invalid', taskStatus: 'succeeded' }), () => child()],
+    ['missing parent stage and wrong child stage', () => ({ id: 42, taskStatus: 'succeeded' }), () => child(51, 'succeeded', 1)],
     ['missing child ownership', () => task(), () => ({ ...child(), aigcVideoTaskId: undefined })],
     ['foreign child ownership', () => task(), () => ({ ...child(), aigcVideoTaskId: 40 })],
     ['old hd flag and URL', () => task(), () => child(51, 'succeeded', 1)],
@@ -130,6 +131,17 @@ describe('jubian watcher', () => {
     await vi.advanceTimersByTimeAsync(100)
     expect(await hook.done).toMatchObject({ status: 'failed', detail: 'timeout: operation completion unverified' })
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('uses owned, stage-proven child results and the empty final page when parent type and total are absent', async () => {
+    const { client, calls } = provider(path => path.includes('/sub/list')
+      ? { rows: path.includes('pageNum=2') ? [] : [child()] } : { id: 42, taskStatus: 'succeeded' })
+    const result = await observe(client, args, new AbortController().signal)
+    expect(result?.status).toBe('completed')
+    const data = JSON.parse(String(result?.result)) as { warnings: string[]; outputs: { subtask_id: number }[] }
+    expect(data.warnings).toHaveLength(2)
+    expect(data.outputs).toMatchObject([{ subtask_id: 51 }])
+    expect(calls).toHaveLength(3)
   })
 
   it('reads the complete paginated child list before success', async () => {

@@ -538,7 +538,7 @@ describe('a project reconcile before creating a paid asset', () => {
   })
 
   it('applies the same project reconcile rule to batch generation', () => {
-    expect(reason(generateBatch())).toContain('asset_reconcile.py')
+    expect(reason(generateBatch())).toContain('drama_assets method=reconcile')
     expect(generateBatch({ reader: withEvidence(JSON.stringify(report())) })).toEqual({ kind: 'allow' })
   })
 
@@ -546,12 +546,19 @@ describe('a project reconcile before creating a paid asset', () => {
     const text = reason(generate())
     expect(text).toContain('jubian_video.image_generate 会新建资产并真实计费')
     expect(text).toContain('没有 _probe/asset-reconcile.json')
-    expect(text).toContain('python _tools/asset_reconcile.py')
-    expect(text).toContain('--dispose <asset_id> --status ignored --note')
+    expect(text).toContain('drama_assets method=reconcile')
+    expect(text).toContain('drama_assets method=dispose')
   })
 
   it('denies evidence that is not parseable JSON', () => {
     expect(reason(generate({ reader: withEvidence('{ not json') }))).toContain('不是可解析的对账 JSON')
+  })
+
+  it('keeps mismatched request and project identities out of refresh and payment', () => {
+    const decision = generate({ projectRoot: PROJECT, arguments: {
+      method: 'image_generate', script_id: SCRIPT_ID + 1, idempotency_key: 'wrong-project' } })
+    expect(reason(decision)).toContain('项目 ID 冲突')
+    expect(decision).not.toHaveProperty('refreshProject')
   })
 
   it('denies evidence that is JSON but not a report object', () => {

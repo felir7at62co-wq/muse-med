@@ -52,6 +52,7 @@ function recoveryText(original: GenerationWatchNotice): string {
 
 /** Restores enrolled batches and resumes them without waiting for a user message. */
 export class GenerationWatchRuntime {
+  private readonly startedAt = Date.now()
   private readonly dispatching = new Map<string, readonly string[]>()
   private readonly advancing = new Set<string>()
   private readonly controller = new AbortController()
@@ -178,8 +179,8 @@ export class GenerationWatchRuntime {
     return entries.every(entry => entry?.method === 'storyboard_native_submit')
   }
 
-  private activeRuns(): Promise<GenerationWatchRun[]> {
-    return this.options.store.listActive((id, error) => { this.options.warn(`Generation watch ${id} cannot be read`, error) })
+  private activeRuns(resume?: (run: GenerationWatchRun) => boolean): Promise<GenerationWatchRun[]> {
+    return this.options.store.listActive((id, error) => { this.options.warn(`Generation watch ${id} cannot be read`, error) }, resume)
   }
 
   /**
@@ -283,7 +284,9 @@ export class GenerationWatchRuntime {
   }
 
   private async tick(): Promise<void> {
-    for (const run of await this.activeRuns()) {
+    const runs = await this.activeRuns(run => this.canResumeInterruption(run))
+    for (const run of runs) {
+      if ((run.notice?.deliveredAt !== undefined || run.reviewRequired) && !this.canResumeInterruption(run)) continue
       if (this.controller.signal.aborted) return
       const admittedAt = Date.now()
       if (this.dispatching.has(run.id) || (run.nextPollAt ?? 0) > admittedAt) continue
@@ -291,8 +294,9 @@ export class GenerationWatchRuntime {
       try {
         await this.options.store.withRecoveryLease(run.id, this.controller.signal, this.options.watchTimeoutMs, async () => {
           const current = await this.options.store.load(run.id)
-          if (current === undefined || current.notice?.deliveredAt !== undefined || current.reviewRequired === true
-            || this.dispatching.has(current.id) || (current.nextPollAt ?? 0) > admittedAt) return
+          if (current === undefined || this.dispatching.has(current.id) || (current.nextPollAt ?? 0) > admittedAt) return
+          const restarting = this.canResumeInterruption(current)
+          if (!restarting && (current.notice?.deliveredAt !== undefined || current.reviewRequired)) return
           if (current.groupOrigin !== undefined) {
             await this.options.store.put({ ...current, reviewRequired: true })
             this.options.warn(`Generation watch ${current.id} belongs to an archived group; retain it for review`, undefined)
@@ -302,17 +306,45 @@ export class GenerationWatchRuntime {
           try { await this.options.store.claimOwnership(current, this.controller.signal) }
           catch (error) {
             if (!(error instanceof GenerationWatchOwnershipConflict)) throw error
-            await this.options.store.put({ ...current, reviewRequired: true })
+            const { recoveryExhausted: _exhausted, ...conflicted } = current
+            await this.options.store.put({ ...conflicted, reviewRequired: true })
             this.options.warn(`Generation watch ${current.id} has ambiguous ownership; retain it for review`, error)
             return
           }
-          await this.advance(current)
+          if (restarting) await this.resumeInterrupted(current)
+          else await this.advance(current)
         })
       }
       catch (error) {
         const { signal } = this.controller
         if (!signal.aborted) this.options.warn(`Generation watch ${run.id} remains pending`, error)
       } finally { this.advancing.delete(run.id) }
+    }
+  }
+
+  private canResumeInterruption(run: GenerationWatchRun): boolean {
+    if (!run.recoveryExhausted || !run.reviewRequired || run.notice?.deliveredAt === undefined || run.groupOrigin) return false
+    const last = run.restartNotices?.at(-1)
+    // At most one fresh continuation per Host startup, with the same receipt reused while pending.
+    return last && last.deliveredAt === undefined ? true : (last?.deliveredAt ?? run.notice.deliveredAt) < this.startedAt
+  }
+
+  private async resumeInterrupted(run: GenerationWatchRun): Promise<void> {
+    const notices = [...run.restartNotices ?? []]
+    let notice = notices.at(-1)
+    if (!notice || notice.deliveredAt !== undefined) {
+      if (!run.notice) throw new Error('Interrupted continuation has no original notice')
+      notice = createGenerationWatchNotice(recoveryText(run.notice))
+      notices.push(notice)
+      await this.options.store.put({ ...run, restartNotices: notices })
+    }
+    const status = await this.options.deliver(run.sessionId, notice, this.controller.signal, undefined, undefined, run)
+    if (status === 'pending') return
+    notices[notices.length - 1] = { ...notice, deliveredAt: Date.now() }
+    if (status === 'interrupted') await this.options.store.put({ ...run, restartNotices: notices })
+    else {
+      const { recoveryExhausted: _exhausted, reviewRequired: _review, ...settled } = run
+      await this.options.store.put({ ...settled, restartNotices: notices, ...(status === 'settled' ? {} : { reviewRequired: true }) })
     }
   }
 

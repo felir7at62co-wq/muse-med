@@ -29,6 +29,19 @@ it('accepts a forwarded assignment followed by a reconciliation anchored to its 
   expect(issues(record(ordinary, reconciliation))).toEqual([])
 })
 
+it('binds a retained redispatch to the previous worker, directory, revision and original input', () => {
+  const previous = { ...ordinary, status: 'needs-report' }
+  const resumed = { ...previous, revision: 2, status: 'dispatching', createSession: false, messageId: 'next-brief', briefId: 'next-brief',
+    forwardedIds: [], redispatch: { after: 'needs-report' } }
+  const mismatch = 'Retained re-dispatch must continue its original worker and input'
+  expect(issues(record(previous, resumed))).toEqual([])
+  expect(issues(record(resumed))).toContain(mismatch)
+  for (const change of [{ revision: 4 }, { sessionId: 'another-worker' }, { cwd: '/other' }, { sourceSeq: 8 }, { redispatch: { after: 'stopped' } },
+    { forwardedIds: ['other'] }, { briefId: 'different' }, { briefId: previous.messageId, messageId: previous.messageId }]) {
+    expect(issues(record(previous, { ...resumed, ...change }))).toContain(mismatch)
+  }
+})
+
 it.each([
   ['without forwarded human input', { ...ordinary, forwardedIds: [] }],
   ['marked as reconciling', { ...ordinary, status: 'reconciling' }],

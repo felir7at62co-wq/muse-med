@@ -299,7 +299,7 @@ it('forwards staged local word timing to the current Session projection and reje
   const receipt = offlineWordReceipt.parse(receiptBody)
   const stage = vi.spyOn(Staging, 'stageEpisodeDelivery').mockImplementation(async (input) => {
     if (input.verifyOfflineWords === undefined) throw Error('Missing staged local word verifier')
-    input.verifyOfflineWords(receipt)
+    await input.verifyOfflineWords(receipt)
     throw Error('Staged local word proof accepted')
   })
   try {
@@ -463,7 +463,7 @@ it.each([
     const args = { method: 'stage_delivery', project: '.', episode: 2, timeline: 'timeline.json',
       subtitle_srt: 'final.srt', output: 'candidate.mp4', draft: '02_剪映草稿/draft' }
     const execution = runContext()
-    await expect(tool.execute(args, execution)).rejects.toThrow('CONTENT_REVIEW_HOST')
+    const waiting = expect(tool.execute(args, execution)).rejects.toThrow('Content review delegation completed')
     expect(verify).not.toHaveBeenCalled()
     const register = vi.fn(async () => ({ stateOf: () => ({}) }))
     const providers = await ctx.plugin({ name: 'content-review-proof-providers', apply(scope: Context) {
@@ -471,6 +471,7 @@ it.each([
       scope.provide('sandboxPolicy', {} as never)
       scope.provide('sessionProjections', { register } as never)
     } })
+    await waiting
     await vi.waitFor(() => { expect(register).toHaveBeenCalledWith(expect.objectContaining({ key: 'contentListening', stateVersion: 2 })) })
     await vi.waitFor(async () => {
       await expect(tool.execute(args, execution)).rejects.toThrow('Content review delegation completed')
@@ -479,7 +480,7 @@ it.each([
     expect(verify).toHaveBeenCalledWith(undefined, binding, expect.any(AbortSignal))
     await providers.dispose()
     await expect(tool.execute(args, execution)).rejects.toThrow('CONTENT_REVIEW_HOST')
-    expect(verify).toHaveBeenCalledTimes(1)
+    expect(verify).toHaveBeenCalledTimes(2)
   } finally {
     stage.mockRestore(); create.mockRestore(); source.mockRestore()
     await ctx.fiber.dispose()

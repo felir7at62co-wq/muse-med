@@ -27,6 +27,7 @@ import { JUBIAN_TOKEN_REF, configuredJubianClient, JubianError, type JubianClien
 import { disposeAsset, evidencePath, reconcileProject, resolveProjectDir } from './reconcile.ts'
 import type { DisposedEvidence } from './reconcile.ts'
 import { matchPreview } from './matching.ts'
+import { blocksAssetInventory, inventoryWarnings } from './manifest.ts'
 import type { MatchLimits, MatchPreview } from './matching.ts'
 import { reusePreview } from './reuse.ts'
 import { usagePreview } from './usage.ts'
@@ -161,9 +162,10 @@ interface DramaAssetsDispose {
  * @returns The Chinese reason the host gate reports for the same state.
  */
 function readyReason(report: Pick<ReconcileReport, 'blocking' | 'ignored_without_note' | 'issues'>): string {
-  const [first] = report.issues
+  const blockingIssues = report.issues.filter(blocksAssetInventory)
+  const [first] = blockingIssues
   if (first !== undefined) {
-    return `清单本身有 ${String(report.issues.length)} 处必须先修的问题：${first.message}`
+    return `清单本身有 ${String(blockingIssues.length)} 处必须先修的问题：${first.message}`
   }
   if (report.blocking.length > 0) {
     return `对账里还有 ${String(report.blocking.length)} 条未处置的未登记资产：${report.blocking.join('、')}`
@@ -182,7 +184,7 @@ function nextStep(report: Pick<ReconcileReport, 'ready' | 'blocking' | 'ignored_
       ? '证据 ready=true：可以发起付费生图。'
       : `证据 ready=true：可以发起付费生图；但清单里还有 ${String(report.dangling.length)} 条悬空记录需要修。`
   }
-  if (report.issues.length > 0) {
+  if (report.issues.some(blocksAssetInventory)) {
     return '证据 ready=false：清单读不全，上面每一条 issues 都要按 message 修好再重跑 reconcile，'
       + '这一轮列出的 unregistered / dangling 都建立在那份读不全的清单上。'
   }
@@ -251,7 +253,7 @@ function presentReconcile(report: ReconcileReport, projectDir: string): Presente
     evidence: evidencePath(projectDir), script_id: report.script_id, ran_at: report.ran_at,
     source: report.source, manifest: report.manifest, matched: report.matched,
     unregistered: report.unregistered.map(presentUnregistered), dangling: report.dangling.map(presentDangling),
-    issues: report.issues, disposition: report.disposition, blocking: report.blocking,
+    issues: report.issues, ...inventoryWarnings(report.issues), disposition: report.disposition, blocking: report.blocking,
     ignored_without_note: report.ignored_without_note, policy: report.policy,
     cross_project_note: report.cross_project_note, next: nextStep(report) }
 }
@@ -274,6 +276,7 @@ function presentDispose(projectDir: string, assetId: number, evidence: DisposedE
   return { method: 'dispose', asset_id: assetId, ready: evidence.ready,
     ready_reason: readyReason({ blocking, ignored_without_note: ignoredWithoutNote, issues }),
     evidence: evidencePath(projectDir), disposition, blocking, ignored_without_note: ignoredWithoutNote, issues,
+    ...inventoryWarnings(issues),
     next: '处置已写入证据：宿主付费钩子下次读到它就会按新的 blocking / ignored_without_note 判定；'
       + '要刷新远端比对结果与 ran_at，再跑一次 reconcile。' }
 }
@@ -450,6 +453,7 @@ const RESULT_SCHEMA = {
   properties: {
     method: { type: 'string', required: true, enum: ['reconcile', 'dispose', 'match_preview', 'reuse_preview', 'usage_preview', 'shared_usage_preview'],
       description: '产生本结果的操作；两个方法的字段不同，本 schema 只强制共有字段。' },
+    warnings: { type: 'array', items: { type: 'string' }, description: '已核实可继续的兼容性提醒，按实际使用集数记入交付报告。' },
     assets: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'Current remote parents, distinct package counts and precise identity metadata.' },
     uses: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'Remote bound package IDs and real episode identities; missing episode axes remain null.' },
     duplicate_audio_groups: { type: 'array', items: { type: 'object', additionalProperties: true }, description: 'Same-character/same-period voice candidates with usage-ranked suggestions; never deletion authorization.' },
@@ -580,8 +584,8 @@ const DESCRIPTION = '短剧流水线的付费生成前资产对账（剧变）�
   + 'dangling = 清单里有但远端没有；matched = 两端都有的数量。'
   + 'dispose=给某条 unregistered 写处置：status=registered（已登记进清单）或 ignored（确认不需要，必须带非空 note）；'
   + '只更新证据里的 disposition 并重算 blocking / ignored_without_note / ready，不重新对账、不联网。'
-  + 'ready = issues 为空且 blocking 与 ignored_without_note 都为空，宿主侧的付费前置钩子只认这一条，证据 24 小时内有效。'
-  + '清单读不全不报错、也不拒绝运行：缺 items 资产数组（或只写在 assets 键下）、缺 lead_readonly_records、'
+  + 'ready 表示完整读取清单且 blocking 与 ignored_without_note 都为空，已完整读取的旧键名只记 warnings。证据 24 小时内有效。'
+  + '清单读不全不报错、也不拒绝运行：两个兼容键都缺资产数组、缺 lead_readonly_records、'
   + '某条记录不是对象，都写进 issues 并让 ready=false，好让 agent 一次看全所有要修的地方。'
   + '为什么清单不够：清单只记录我们生成过什么，不等于剧变项目里已经有什么——'
   + '2026-09-20 就因为只看清单，给一张项目里早就存在的正式资产重新生成了两次（花掉 1.17 元）。'

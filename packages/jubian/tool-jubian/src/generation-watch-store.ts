@@ -56,6 +56,7 @@ const runSchema = z.object({
   notice: noticeSchema.optional(),
   recoveryNotice: noticeSchema.optional(),
   recoveryExhausted: z.literal(true).optional(),
+  restartNotices: z.array(noticeSchema).optional(),
   reviewRequired: z.literal(true).optional(),
 }).strict().refine(value => value.deadlineAt >= value.createdAt, 'The deadline precedes the run')
   .refine(value => value.binding === undefined || value.binding.sessionId === value.sessionId, 'Binding belongs to another Session')
@@ -65,6 +66,12 @@ const runSchema = z.object({
     'A terminal notice requires a recorded outcome for every pack')
   .refine(value => value.recoveryNotice === undefined || (value.notice !== undefined && value.recoveryNotice.id !== value.notice.id),
     'Recovery requires an original notice and a distinct message identity')
+  .refine((value) => {
+    const restarts = value.restartNotices ?? []
+    const ids = [value.notice?.id, value.recoveryNotice?.id, ...restarts.map(notice => notice.id)].filter(Boolean)
+    return new Set(ids).size === ids.length && (!restarts.length || value.recoveryNotice !== undefined)
+      && restarts.slice(0, -1).every(notice => notice.deliveredAt !== undefined)
+  }, 'Restart continuations must have distinct identities and may only follow a settled predecessor')
 
 const ownerSchema = z.object({ runId, sessionId: z.string().min(1), previewPath: z.string().refine(isAbsolute) }).strict()
 const ownershipSchema = z.object({ version: z.literal(1), keys: z.record(runId, ownerSchema) }).strict()
@@ -160,10 +167,13 @@ export class GenerationWatchStore {
   /**
    * Load runs whose terminal notice has not been durably delivered.
    * @param onUnreadable - Report one invalid run while continuing to load unrelated runs.
+   * @param resume - Optional predicate for completed checkpoints eligible for this Host startup.
    * @returns Existing active checkpoints, including pending outbox entries.
    */
-  async listActive(onUnreadable?: (id: string, error: unknown) => void): Promise<GenerationWatchRun[]> {
-    return (await this.listAll(onUnreadable)).filter(run => run.notice?.deliveredAt === undefined && run.reviewRequired !== true)
+  async listActive(onUnreadable?: (id: string, error: unknown) => void,
+    resume?: (run: GenerationWatchRun) => boolean): Promise<GenerationWatchRun[]> {
+    return (await this.listAll(onUnreadable)).filter(run =>
+      (run.notice?.deliveredAt === undefined && run.reviewRequired !== true) || resume?.(run))
   }
 
   /**
@@ -527,6 +537,13 @@ export class GenerationWatchStore {
           || candidate.notice.text !== prior.notice.text
           || (prior.notice.deliveredAt !== undefined && candidate.notice.deliveredAt !== prior.notice.deliveredAt))) {
             throw new Error('Generation watch notice identity or delivery receipt changed')
+          }
+          for (const [index, notice] of (prior.restartNotices ?? []).entries()) {
+            const next = candidate.restartNotices?.[index]
+            if (next?.id !== notice.id || next.text !== notice.text
+              || (notice.deliveredAt !== undefined && next.deliveredAt !== notice.deliveredAt)) {
+              throw new Error('Generation restart notice identity or delivery receipt changed')
+            }
           }
           if (prior.recoveryNotice !== undefined && (candidate.recoveryNotice?.id !== prior.recoveryNotice.id
           || candidate.recoveryNotice.text !== prior.recoveryNotice.text)) throw new Error('Generation recovery identity changed')

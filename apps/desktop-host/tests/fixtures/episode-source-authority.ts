@@ -69,7 +69,7 @@ export async function createEpisodeSourceAuthorityFixture(options: EpisodeSource
   await createSessionTestController(ctx, { cwd: root, defaultModelSelection: () => ({ provider: 'mock', model: 'different-default' }) })
   const agent = await ctx.agentLoop.create(SessionId('original-review-session'), selection, { cwd: root })
   const events: SessionEvent[] = []
-  ctx.on('session/event', (session, event) => { if (session === agent.session) events.push(event) })
+  ctx.on('session/event', (session, event) => { if (session === agent.session || session.header.parentSession === agent.id) events.push(event) })
   await ctx.sessions.flush(agent.session)
   const legacy = join(root, 'legacy')
   await mkdir(legacy, { recursive: true })
@@ -110,7 +110,7 @@ export async function createEpisodeSourceAuthorityFixture(options: EpisodeSource
   }
 
   let nextReview = 1
-  const recordReview = async (input: EpisodeSourceReviewInput) => {
+  const recordReview = async (input: EpisodeSourceReviewInput, producer = agent) => {
     const index = nextReview++
     const mediaPath = await realpath(input.mediaPath)
     const ocrPath = input.ocrPath ?? join(project, `ocr-${index}.json`)
@@ -136,21 +136,21 @@ export async function createEpisodeSourceAuthorityFixture(options: EpisodeSource
       frames: [{ id: 'F00001', time: duration / 2, decoded_time: duration / 2, reasons: ['fixture'], exposed: true,
         image: { attachmentId: `fixture-image-${index}`, mediaType: 'image/png', bytes: 1, width: 1, height: 1 },
         observation: { visible: '画面中的人物站在门口等待', change: '人物转头', uncertainty: '' } }] }
-    saveReview(readReviews, agent.session, review)
+    saveReview(readReviews, producer.session, review)
     await writeFile(ocrPath, JSON.stringify(ocr))
     await writeFile(inspectionPath, reviewEvidenceJson(review))
     const binding = { mediaPath, mediaSha256: digest(await readFile(mediaPath)), ocrPath,
       ocrSha256: digest(await readFile(ocrPath)), inspectionPath, inspectionSha256: digest(await readFile(inspectionPath)),
-      sessionId: agent.id, reviewId: review.id }
+      sessionId: producer.id, reviewId: review.id }
     issued.set(mediaPath, { ocr: { path: mediaPath, source_version: info.version,
       raw_json_path: ocrPath, raw_json_sha256: binding.ocrSha256 },
     inspection: { complete: true, path: mediaPath, source_version: info.version, review_id: review.id,
-      observation_session_id: agent.id, observation_report: inspectionPath, observation_report_sha256: binding.inspectionSha256 } })
+      observation_session_id: producer.id, observation_report: inspectionPath, observation_report_sha256: binding.inspectionSha256 } })
     script.push(toolCallResponse(`ocr-${index}`, 'video_ocr', { file_path: mediaPath }),
       toolCallResponse(`review-${index}`, 'video_inspect', { file_path: mediaPath }), textResponse('Evidence recorded.'))
     const before = adapter.requests.length
-    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Inspect the fixed source.' }], source: { kind: 'user' } }))
-    await agent.whenIdle()
+    producer.followup(createUserMessage({ content: [{ type: 'text', text: 'Inspect the fixed source.' }], source: { kind: 'user' } }))
+    await producer.whenIdle()
     expect(adapter.requests).toHaveLength(before + 3)
     const results = events.filter(event => event.type === 'tool/result').slice(-2)
     expect(results.map(event => event.data.message.isError)).toEqual([false, false])

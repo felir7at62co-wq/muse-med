@@ -765,6 +765,20 @@ it('passes an auxiliary model stream without a Session identity through the nati
   expect(h.calls.filter(call => call.method === 'PUT')).toEqual([])
 })
 
+it('resumes an attested original watch using the current model in the same unattended project', async () => {
+  const f = await parkedNativeDelivery()
+  f.host.provide('sessionCoordinator', { mode: { unattended: true } })
+  const adapter = new MockAdapter([textResponse('Checked the original package.')])
+  f.host.llm.registerAdapter(['mock'], adapter)
+  f.agent.model.select({ provider: 'mock', model: 'changed-after-restart' })
+  await f.deliver(f.saved.sessionId, f.notice, new AbortController().signal, undefined, undefined, f.saved)
+  await f.agent.whenIdle()
+  expect(adapter.requests).toHaveLength(1)
+  expect(f.agent.model.current()?.model).toBe('changed-after-restart')
+  expect(f.saved.binding?.model.model).not.toBe('changed-after-restart')
+  expect(f.h.calls.filter(call => call.method === 'PUT')).toEqual([])
+})
+
 it('rejects a different model while an actual native continuation holds its execution binding', async () => {
   const f = await parkedNativeDelivery()
   const adapter = new MockAdapter([textResponse('Continue using the original model.')])

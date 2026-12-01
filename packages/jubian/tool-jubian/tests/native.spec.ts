@@ -1331,6 +1331,21 @@ describe('submit_video', () => {
     expect(await ledger.records()).toEqual([])
   })
 
+  it('re-reads a transiently truncated operator state before reserving one video', async () => {
+    const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
+    const file = await prepared(provider)
+    const statePath = join(file.directory, 'pipeline_state.json')
+    await writeFile(statePath, '{')
+    const warnings = new Set<string>()
+    const pending = submitVideoMethod(clientFor(provider), ledger, { preview_path: file.previewPath,
+      idempotency_key: file.idempotencyKey }, undefined, false, undefined, undefined, warnings)
+    await vi.waitFor(() => { expect(warnings.size).toBe(1) }, { interval: 1 })
+    await writeFile(statePath, '{"episodes":{}}')
+    await pending
+    expect(putCalls(provider)).toHaveLength(1)
+    expect(await ledger.records()).toHaveLength(1)
+  })
+
   it.each([null, [], { episodes: null }, { episodes: [] }])
   ('refuses malformed persisted hold records %j before a new dispatch', async (state) => {
     const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
@@ -2049,6 +2064,18 @@ describe('submit_video', () => {
     expect(putCalls(provider)).toHaveLength(1)
     expect(provider.calls.filter(call => call.path.startsWith('/admin/aigc/video/task/sub/list'))
       .every(call => String(call.body?.aigcVideoTaskId) === '335343')).toBe(true)
+  })
+
+  it('checks the child identities of legacy tasks with malformed episode IDs instead of blocking the project', async () => {
+    const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, ...otherStoryboards(1) }
+    provider.tasks = provider.tasks.map(task => ({ ...task, episodeId: 0 }))
+    const file = await prepared(provider)
+    const warnings = new Set<string>()
+    const result = await submitVideoMethod(clientFor(provider), ledger,
+      { preview_path: file.previewPath, idempotency_key: file.idempotencyKey }, undefined, false, undefined, undefined, warnings)
+    expect(result.put_sent).toBe(true)
+    expect([...warnings]).toHaveLength(1)
+    expect(putCalls(provider)).toHaveLength(1)
   })
 
   it.each([undefined, null, '', 'unknown', false, {}, 0, -1, 1.5, '0', '9007199254740992', 46744, '46744'])

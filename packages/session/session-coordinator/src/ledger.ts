@@ -22,14 +22,16 @@ const assignment = z.object({
   messageId: z.string().transform(value => brandString<MessageId>(value)),
   briefId: z.string().transform(value => brandString<MessageId>(value)),
   forwardedIds: z.array(z.string().transform(value => brandString<MessageId>(value))),
-  sessionId: z.string().transform(SessionId), createSession: z.boolean(), cwd: z.string(), sourceCwd: z.string().nullable(),
-  videoKey: z.string().nullable(), status, report: report.nullable(), issue: z.string().nullable(),
+  sessionId: z.string().transform(SessionId), createSession: z.boolean(), queuedForWorker: z.boolean().optional(),
+  cwd: z.string(), sourceCwd: z.string().nullable(), videoKey: z.string().nullable(), status, report: report.nullable(),
+  issue: z.string().nullable(), warnings: z.array(z.string()).optional(),
   noticeId: z.string().transform(value => brandString<MessageId>(value)), notifiedStatus: status.nullable(),
   changedInputSeq: z.number().int().nonnegative().optional(), notifiedInputSeq: z.number().int().nonnegative().optional(),
   redispatch: z.object({ after: status }).optional(),
   attention: z.object({ reason: z.string().min(1), at: z.number() }).optional(),
 }).superRefine((value, refinement) => {
-  if (value.reconciliation === undefined && (value.forwardedIds.length === 0 || value.status === 'reconciling')) {
+  const resumesOriginal = value.redispatch !== undefined && !value.createSession && value.messageId === value.briefId
+  if (value.reconciliation === undefined && ((!resumesOriginal && value.forwardedIds.length === 0) || value.status === 'reconciling')) {
     refinement.addIssue({ code: 'custom', message: 'Ordinary assignments require forwarded human input' })
   }
   if (value.reconciliation !== undefined && (value.reconciliation.humanMessageId !== value.messageId
@@ -41,6 +43,16 @@ const taskSchema: z.ZodType<CoordinationTask> = z.object({
   id: z.string().transform(value => brandString<CoordinationTaskId>(value)),
   owner: z.string().transform(SessionId), title: z.string().min(1), createdAt: z.number(),
   attempts: z.array(assignment).min(1),
+}).superRefine(({ attempts }, refinement) => {
+  for (const [index, attempt] of attempts.entries()) {
+    if (!attempt.redispatch || attempt.createSession || attempt.reconciliation) continue
+    const previous = attempts[index - 1]
+    if (!previous || attempt.revision !== previous.revision + 1 || previous.sessionId !== attempt.sessionId
+      || previous.cwd !== attempt.cwd || previous.sourceSeq !== attempt.sourceSeq || previous.status !== attempt.redispatch.after
+      || attempt.forwardedIds.length !== 0 || attempt.messageId !== attempt.briefId || attempt.messageId === previous.messageId) {
+      refinement.addIssue({ code: 'custom', path: ['attempts', index], message: 'Retained re-dispatch must continue its original worker and input' })
+    }
+  }
 })
 
 /** Authoritative assignments; a failed or unknown write prevents dispatch. */
@@ -69,6 +81,7 @@ export function latest(task: CoordinationTask): Assignment {
  * @returns true until stopped or explicitly reported and settled.
  */
 export function reservesWorker(attempt: Assignment): boolean {
+  if (attempt.status === 'dispatching' && attempt.queuedForWorker) return false
   return ['dispatching', 'reconciling', 'accepted', 'running', 'finishing', 'needs-report', 'interrupted', 'stopping'].includes(attempt.status)
 }
 
@@ -91,6 +104,7 @@ export function routingTask(task: CoordinationTask): RoutingTask {
   const attempt = latest(task)
   return { id: task.id, title: task.title, revision: attempt.revision, sessionId: attempt.sessionId,
     cwd: attempt.cwd, status: attempt.status, issue: attempt.issue,
+    ...(attempt.warnings === undefined ? {} : { warnings: attempt.warnings }),
     report: attempt.report === null ? null
       : { outcome: attempt.report.outcome, summary: attempt.report.summary, fileCount: attempt.report.files.length },
     ...(attempt.attention === undefined ? {} : { attention: attempt.attention }) }
@@ -105,6 +119,7 @@ export function reportTask(task: CoordinationTask): ReportTask {
   const attempt = latest(task)
   return { id: task.id, title: task.title, revision: attempt.revision, sessionId: attempt.sessionId,
     cwd: attempt.cwd, status: attempt.status, issue: attempt.issue,
+    ...(attempt.warnings === undefined ? {} : { warnings: attempt.warnings }),
     report: attempt.report === null ? null : { ...attempt.report, files: attempt.report.files.map(file => ({
       path: file.path, ...(file.description === undefined ? {} : { description: file.description }),
     })) } }

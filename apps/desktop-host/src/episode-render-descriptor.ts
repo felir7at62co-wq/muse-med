@@ -4,7 +4,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { stableSha256 } from '@deepseek-ai/dsh-jubian-api'
-import { Config as RendererConfig, resolveSettings } from '@deepseek-ai/dsh-tool-episode-render'
+import { Config as RendererConfig, resolveSettings, type SourceQaEvidenceBinding } from '@deepseek-ai/dsh-tool-episode-render'
 import { attemptIdentitySchema, episodeHashSchema, readEpisodeBytes } from '@deepseek-ai/dsh-tool-jubian/episode-delivery'
 import type { EpisodeExecutionId, EpisodeRendererGeneration, Sha256 } from '@deepseek-ai/dsh-tool-jubian/episode-delivery'
 import { generationSessionBindingSchema } from '@deepseek-ai/dsh-tool-jubian/generation-binding'
@@ -110,7 +110,7 @@ export const episodeSourceEvidenceSchema = z.strictObject({
   directories: episodeDescriptorV2Schema.shape.sourceClaim.shape.directories,
   bindings: z.array(z.strictObject({ sessionId: z.string().min(1), reviewId: z.string().min(1),
     mediaPath: path, mediaSha256: episodeHashSchema, ocrPath: path, ocrSha256: episodeHashSchema,
-    inspectionPath: path, inspectionSha256: episodeHashSchema })).min(1).max(4096),
+    inspectionPath: path, inspectionSha256: episodeHashSchema, processingSha256: episodeHashSchema.optional() })).min(1).max(4096),
 })
 
 /** Clock and source evidence successor; the descriptor itself does not grant authority. */
@@ -148,6 +148,16 @@ export function insideEpisodeRoot(root: string, selected: string): boolean {
  * @returns The lowercase branded SHA-256.
  */
 export function episodeFactsHash(value: unknown): Sha256 { return brandString<Sha256>(stableSha256(value)) }
+
+/** Bind a processed source to its validated cut or dialogue repair while preserving earlier plain-source descriptors.
+ * @param binding - Native verification input for the selected episode package.
+ * @returns The stable facts captured in the private worker descriptor.
+ */
+export function episodeSourceBindingFacts(binding: SourceQaEvidenceBinding) {
+  const { localDialoguePatch, localRepair, ...media } = binding
+  return localDialoguePatch || localRepair
+    ? { ...media, processingSha256: episodeFactsHash([localDialoguePatch ?? null, localRepair ?? null]) } : media
+}
 
 type AnyEpisodeDescriptor = EpisodeRenderDescriptor | EpisodeRenderDescriptorV2 | EpisodeRenderDescriptorV3 | EpisodeRenderDescriptorV4
 

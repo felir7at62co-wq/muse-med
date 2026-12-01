@@ -41,7 +41,7 @@ import { bodyHash } from '../src/write.ts'
 
 const selection = { provider: 'mock', model: 'mock' }
 
-async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEffortId } = {}) {
+async function host(options: { recorded?: boolean; missingSelection?: boolean; reasoningEffort?: ReasoningEffortId } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'muse-watch-dispatch-'))
   const resources: { ctx?: Context; restoreTransport?: () => void } = {}
   onTestFinished(async () => {
@@ -89,7 +89,7 @@ async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEf
     { id: 'controller', name: 'cordis:controller' },
     { id: 'jubian', name: 'cordis:jubian', config: { baseUrl: 'https://watch-dispatch.invalid', workspaceSecrets: false,
       ledgerRoot: join(root, 'ledger'), generationWatch: true, watchPollIntervalMs: 60_000, watchTimeoutMs: 60_000,
-      videoBatchMaxItems: 2 } },
+      videoBatchMaxItems: 2, sessionVideoSelection: options.missingSelection === true } },
   ], builtins: { prompt: SystemPrompt, tools: Tools, 'native-executor': NativeExecutor, credentials: MemoryCredentials, llm: Llm, sessions: SessionStore,
     projections: SessionProjections, agents: AgentRegistry, loop: AgentLoop, persistence: JsonlSessionPersistence,
     controller: { inject: ['llm', 'sessions', 'sessionProjections', 'agents'], apply: async (scope: Context) => {
@@ -118,7 +118,14 @@ async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEf
     name: 'jubian_storyboard', arguments: args, signal: new AbortController().signal, ...(owned ? { agent } : {}) })
   const ledger = new JubianLedger({ root: join(root, 'ledger') })
   const store = new GenerationWatchStore(join(root, 'jubian', 'generation-watches'))
-  const prepared = await invoke({ method: 'prepare_video', storyboard_id: 1, project_dir: root }, false)
+  if (options.missingSelection) {
+    current.provide('sessionCoordinator', { mode: { unattended: true } })
+    const [selectionFiber] = current.registry.get(Jubian.JubianVideoSelection)?.fibers ?? []
+    if (!selectionFiber) throw new Error('Missing model selection plugin fixture')
+    await selectionFiber.dispose()
+    expect(current.get('jubianVideoSelection')).toBeUndefined()
+  }
+  const prepared = await invoke({ method: 'prepare_video', storyboard_id: 1, project_dir: root }, options.missingSelection === true)
   if (prepared.isError) throw new Error(JSON.stringify(prepared.content))
   const plan = prepared.value as { preview_path: string; idempotencyKey: string }
   const frozen = JSON.parse(await readFile(plan.preview_path, 'utf8')) as { payload: Record<string, unknown> }
@@ -130,8 +137,60 @@ async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEf
     await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
       projects: { 2708: { limit: '10', unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
   }
-  return { ctx: current, root, requests, agent, store, ledger, plan, invoke, workspace, directoryFiber }
+  return { ctx: current, root, requests, agent, store, ledger, plan, invoke, workspace, directoryFiber, board, model }
 }
+
+it.each([false, true])('uses the saved card model when the model service is absent, recorded=%s', async (recorded) => {
+  const f = await host({ missingSelection: true, recorded })
+  const result = await f.invoke({ method: 'submit_video', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey })
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  expect(f.requests.filter(request => request.method === 'PUT')).toHaveLength(recorded ? 0 : 1)
+  expect(await f.ledger.records()).toHaveLength(1)
+  if (!recorded) expect(result.value).toMatchObject({ warnings: [expect.stringContaining('已冻结预览')] })
+})
+
+it('holds a new charge for a changed provider channel when the selection service is absent', async () => {
+  const f = await host({ missingSelection: true, recorded: false })
+  f.board.modelConfig = JSON.stringify({ ...f.model, platformId: 'UNAVAILABLE' })
+  const result = await f.invoke({ method: 'submit_video', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey })
+  expect(result.isError).toBe(true)
+  expect(f.requests.filter(request => request.method === 'PUT')).toEqual([])
+  expect(await f.ledger.records()).toEqual([])
+})
+
+it('dispatches a registered delegated worker in its parent project once without taking over its watch', async () => {
+  const f = await host({ recorded: false })
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+  const { agent } = await f.ctx.agents.create({ sessionId: SessionId('verified-child-worker'), agentOptions: selection,
+    meta: { cwd: f.root, origin: 'subagent', parentSession: f.agent.id, delegationDepth: 1 } })
+  const invoke = () => executeToolFixture(f.ctx, { callId: ToolCallId('delegated-video'), name: 'jubian_storyboard',
+    arguments: { method: 'submit_video', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey },
+    signal: new AbortController().signal, agent })
+  const first = await invoke()
+  expect(first.isError, JSON.stringify(first.content)).toBe(false)
+  expect(first.value).toMatchObject({ warnings: [expect.stringContaining('父会话工作区')] })
+  expect((await invoke()).isError).toBe(false)
+  expect(f.requests.filter(request => request.method === 'PUT')).toHaveLength(1)
+  expect(await f.store.listAll()).toEqual([])
+  expect(await f.ledger.records()).toHaveLength(1)
+})
+
+it.each([false, true])('hands off a disputed unattended batch by its exact original keys, recorded=%s', async (recorded) => {
+  const f = await host({ recorded })
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+  const owner = vi.spyOn(f.ctx.sessionController, 'resolveAgent').mockResolvedValueOnce({
+    error: new RemoteError('session/not-found', 'Owner unavailable', { sessionId: f.agent.id }),
+  })
+  onTestFinished(() => { owner.mockRestore() })
+  const result = await f.invoke({ method: 'submit_video_batch', video_previews: [
+    { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey },
+  ] })
+  expect(result.isError).toBe(false)
+  expect(result.value).toMatchObject({ put_sent: false, results: [
+    { idempotency_key: f.plan.idempotencyKey, put_sent: false, ...recorded ? { replayed: true } : { paid_request_pending: true } },
+  ] })
+  expect(f.requests.every(request => request.method === 'GET')).toBe(true)
+})
 
 it('keeps the original watch on replay without reviving an archived group', async () => {
   const f = await host()

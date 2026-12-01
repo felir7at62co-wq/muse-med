@@ -65,7 +65,7 @@ interface FoundConfig {
 }
 
 /** The project config an explicit `project` names, else the nearest one at or above the script. */
-async function projectConfig(scriptPath: string, project?: string): Promise<FoundConfig | undefined> {
+export async function projectConfig(scriptPath: string, project?: string): Promise<FoundConfig | undefined> {
   if (project !== undefined) {
     const path = join(resolve(project), PROJECT_CONFIG)
     return await readConfig(path) ?? { path, document: undefined }

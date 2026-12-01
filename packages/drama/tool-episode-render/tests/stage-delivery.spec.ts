@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, realpath, rename, symlink, truncate, unlink } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, readFile, realpath, rename, symlink, truncate, unlink } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fileSha256 } from '../src/cache.ts'
@@ -8,11 +8,12 @@ import { resolveCall, resolveSettings } from '../src/index.ts'
 import { episodePaths } from '../src/paths.ts'
 import { planDeliveryPictureClock } from '../src/picture-clock.ts'
 import { buildSourceRecord, readSourceRecord, sourceRecordPathFor, writeSourceRecord, type DeliveryRenderInputs } from '../src/source-record.ts'
-import { verifySelectedSourceReviews } from '../src/approved-sources.ts'
+import { PendingEpisodeSourceReview, verifySelectedSourceReviews } from '../src/approved-sources.ts'
 import { LISTENING_PENDING } from '../src/content-review.ts'
 import { summarizeSourceQa } from '../src/source-qa.ts'
 import { reviewSpeechCoverage } from '../src/speech-coverage.ts'
 import { requirePairedPictureShot, stageEpisodeDelivery } from '../src/stage-delivery.ts'
+import { stageDeliveryForSession } from '../src/stage-candidate-review.ts'
 import { writeSubtitleClock } from '../src/subtitle-clock.ts'
 import { readTimeline } from '../src/timeline.ts'
 import { runDramaVideo } from '../src/video.ts'
@@ -781,6 +782,83 @@ describe('stageEpisodeDelivery', () => {
     expect((await stageEpisodeDelivery(f.input, f.draft)).delivery_package?.status).toBe('candidate')
   })
 
+  it('reports the missing compiled package and keeps separate unaudited audio out of the preview fallback', async () => {
+    const f = await reviewedFixture(true)
+    const packageFile = join(f.project, 'episode_packages', '26', 'package.json')
+    await changeJson(packageFile, (row) => {
+      if (!Array.isArray(row.video_tasks)) throw new Error('Fixture is missing its compiled video tasks')
+      row.video_tasks.push({ shots: [2] })
+    })
+    const rows = [{ shot: 1, package: 1, video: f.shot, audio: f.audio }]
+    const check = verifySelectedSourceReviews(f.paths, rows, true, true, verifiedSourceQaFixture)
+    await expect(check).rejects.toThrow('待核 P2')
+    await expect(check).rejects.toBeInstanceOf(PendingEpisodeSourceReview)
+    const separate = await reviewedFixture(true, true)
+    await unlink(separate.reviewPath)
+    const denied = verifySelectedSourceReviews(separate.paths, [{ shot: 1, package: 1, video: separate.shot, audio: separate.audio }],
+      true, true, verifiedSourceQaFixture)
+    await expect(denied).rejects.toThrow(/独立原声音频/u)
+    await expect(denied).rejects.not.toBeInstanceOf(PendingEpisodeSourceReview)
+    await expectNoDelivery(separate)
+  })
+
+  it('returns the working preview and scoped warnings when same-track editorial approval is missing', async () => {
+    const f = await fixture()
+    await writePlaceholder(join(f.project, 'project_config.json'), JSON.stringify({
+      script_id: 7359, project_bible: { delivery: { require_source_review: true } },
+    }))
+    await writePlaceholder(join(f.project, 'video_tasks/episode-warnings/EP26.json'), JSON.stringify({
+      script_id: 7359, episode: 26, warnings: ['本集道具待看', '本集道具待看'],
+    }))
+    const report = await stageDeliveryForSession({ ...f.input, settings: { ...f.input.settings, unattendedReview: true } }, f.draft)
+    expect(report).toMatchObject({ method: 'stage_delivery', ok: false, output: f.paths.output })
+    expect(report.warnings).toContainEqual(expect.stringContaining('缺少本集选源审核'))
+    expect(report.warnings.filter(item => item === '本集道具待看')).toHaveLength(1)
+    expect(report.delivery_package).toBeUndefined()
+    await expectNoDelivery(f)
+  })
+
+  it('carries a native production tool warning into the episode report across concurrent workers and a restart', async () => {
+    const f = await fixture()
+    const { Context } = await import('@deepseek-ai/cordis')
+    const { default: Tools, defineTool } = await import('@deepseek-ai/dsh-tools')
+    const { default: Prompts } = await import('@deepseek-ai/dsh-system-prompt')
+    const { executeToolFixture } = await import('@deepseek-ai/dsh-tool-testkit')
+    const { ToolCallId } = await import('@deepseek-ai/dsh-llm')
+    const gate = await import('../../../guard/drama-gate/src/index.ts')
+    const manifest = join(f.project, 'episode_packages', '26', 'package.json')
+    await writePlaceholder(join(f.project, 'project_config.json'), JSON.stringify({ script_id: 7359 }))
+    await writePlaceholder(manifest, JSON.stringify({ script_id: 7359, episode: '26', video_tasks: [{ shots: [1] }] }))
+    const run = async (id: string, episode: number | undefined, script: number, warning: string) => {
+      const ctx = new Context()
+      try {
+        await ctx.plugin(Prompts)
+        await ctx.plugin(Tools)
+        ctx.tools.register(defineTool({ name: 'drama_test_probe', description: 'Emit a native per-package notice.',
+          parameters: { episode: { type: 'number' }, script_id: { type: 'number' }, project: { type: 'string' } },
+          output: { schema: { type: 'object', additionalProperties: true }, render: () => [{ type: 'text', text: 'checked' }] },
+          execute: async () => ({ warnings: [warning] }) }))
+        await ctx.plugin(gate, { workspaceRoot: f.project })
+        const result = await executeToolFixture(ctx, { name: 'drama_test_probe', callId: ToolCallId(id), signal: new AbortController().signal,
+          arguments: { project: f.project, script_id: script, ...(episode === undefined ? {} : { episode }) } })
+        expect(result.isError).toBe(false)
+      } finally { await ctx.fiber.dispose() }
+    }
+    const warning = 'P1 道具待复核', other = 'P1 声线待复核'
+    await Promise.all([run('a', 26, 7359, warning), run('b', 26, 7359, other), run('c', 26, 7359, warning)])
+    await run('restarted', 26, 7359, warning)
+    await run('no-episode', undefined, 7359, '不能猜测集号')
+    await run('different-project', 26, 6943, '别的项目')
+    const read = () => stageDeliveryForSession({ ...f.input, settings: { ...f.input.settings, unattendedReview: true } }, f.draft)
+    const report = await read()
+    expect(report.warnings.filter(item => item === warning)).toEqual([warning])
+    expect(report.warnings).toContain(other)
+    expect(report.warnings).not.toContain('不能猜测集号')
+    expect(report.warnings).not.toContain('别的项目')
+    await appendFile(manifest, '\n')
+    expect((await read()).warnings).not.toContain(warning)
+  })
+
   it('refuses an unreviewed episode when the project requires source review', async () => {
     const f = await fixture()
     await writePlaceholder(join(f.project, 'project_config.json'), JSON.stringify({
@@ -1204,6 +1282,19 @@ describe('stageEpisodeDelivery', () => {
     await expect(stageEpisodeDelivery(f.input, f.draft)).rejects.toThrow('drama_render method=render、resume=true')
     expect(await readFile(f.paths.output, 'utf8')).toBe('verified render bytes')
     await expectNoDelivery(f)
+  })
+
+  it('recovers a lost sidecar only from a matching same-episode render with the current input bytes', async () => {
+    const f = await fixture(), path = sourceRecordPathFor(f.paths.output)
+    const saved = (await readSourceRecord(path))!
+    const backup = join(dirname(path), 'retained.source-record.json')
+    await writeSourceRecord(backup, { ...saved, episode: '01' })
+    await unlink(path)
+    await expect(stageEpisodeDelivery(f.input, f.draft)).rejects.toThrow('完整的单集续跑来源回执')
+    await writeSourceRecord(backup, saved)
+    const result = await stageEpisodeDelivery(f.input, f.draft)
+    expect(result.warnings).toContain('已按同集同字节成片和当前输入摘要恢复来源回执。')
+    expect(await readSourceRecord(path)).toEqual(saved)
   })
 
   it('propagates storage access errors instead of treating an unreadable source record as absent', async () => {

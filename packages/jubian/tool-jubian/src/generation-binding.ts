@@ -1,7 +1,8 @@
 /** Original native Session and workspace ownership for generation completion.
  * @module @deepseek-ai/dsh-tool-jubian/generation-binding
  */
-import { isAbsolute } from 'node:path'
+import { isAbsolute, relative, sep } from 'node:path'
+import { realpath } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -33,6 +34,17 @@ export const generationSessionBindingSchema = generationWorkspaceIdentitySchema.
   }).strict(),
 }).strict()
 
+/** Check an existing path using its physical location inside the recorded workspace.
+ * @param root - Workspace or project directory.
+ * @param child - Existing directory or preview file.
+ * @returns True for the root itself or a descendant.
+ */
+export async function containsGenerationPath(root: string, child: string): Promise<boolean> {
+  const [base, target] = await Promise.all([realpath(root), realpath(child)])
+  const path = relative(base, target)
+  return path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path)
+}
+
 /** Durable original workspace membership. */
 export type GenerationWorkspaceIdentity = z.infer<typeof generationWorkspaceIdentitySchema>
 /** Durable original native Session, workspace, directory and chat model choice. */
@@ -55,6 +67,10 @@ export interface GenerationWorkspaceLease {
 
 /** Workspace owner capability supplied only by a process with exclusive durable ownership. */
 export interface GenerationWorkspaceAuthority {
+  /** Read-only membership for rendering reviewed artifacts, including archived Sessions. */
+  captureReview?(sessionId: SessionId, signal: AbortSignal): Promise<GenerationWorkspaceIdentity | undefined>
+  /** Hold original membership for readback without consuming a paid generation lease. */
+  acquireReview?(identity: GenerationWorkspaceIdentity, signal: AbortSignal): Promise<GenerationWorkspaceLease>
   /**
    * Capture exact non-archived ownership, or return undefined for an unowned Session.
    * @param sessionId - Native Session whose owner is requested.
@@ -73,6 +89,8 @@ export interface GenerationWorkspaceAuthority {
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
+    /** Reference-counted leases for ordinary workers doing concurrent work on the same captured selection. */
+    jubianGenerationSessionBindings: GenerationSessionBindings
     generationWorkspaceAuthority: GenerationWorkspaceAuthority
   }
 }
@@ -269,7 +287,8 @@ export async function captureGenerationSessionBinding(
   return lease === undefined ? undefined : { binding, lease }
 }
 
-async function captureGenerationBinding(ctx: Context, agent: Agent, signal: AbortSignal): Promise<GenerationSessionBinding | undefined> {
+export async function captureGenerationBinding(ctx: Context, agent: Agent, signal: AbortSignal,
+  review = false): Promise<GenerationSessionBinding | undefined> {
   const authority = ctx.get('generationWorkspaceAuthority'), directory = ctx.get('workingDirectory')
   if (authority === undefined || directory === undefined || agent.model.guard === undefined) return undefined
   signal.throwIfAborted()
@@ -279,7 +298,8 @@ async function captureGenerationBinding(ctx: Context, agent: Agent, signal: Abor
     ...header.adapterDefaults?.reasoningEffort === true || header.config.reasoningEffort === undefined
       ? {} : { reasoningEffort: header.config.reasoningEffort } }
   const workingDirectory = directory.get(agent.session)
-  const identity = await authority.capture(agent.session.id, signal)
+  const identity = review && authority.captureReview
+    ? await authority.captureReview(agent.session.id, signal) : await authority.capture(agent.session.id, signal)
   if (identity === undefined) return undefined
   return generationSessionBindingSchema.parse({ ...identity, workingDirectory, model })
 }

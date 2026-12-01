@@ -84,6 +84,22 @@ it('accepts only a successful matching read and does not revive an older superse
   await expect(f.check()).rejects.toThrow('HISTORICAL_VIDEO_SOURCE_RESULT')
 })
 
+it('adopts another registered worker’s original and fresh download only within the same script, workspace and actual bytes', async () => {
+  const f = await fixture(), worker = f.ctx.sessions.create(), outside = f.ctx.sessions.create(), signal = new AbortController().signal
+  const workspace = { id: 'test-ws', path: f.input.projectDir, sessionIds: [f.session.id, worker.id] }
+  f.ctx.provide('workspaceRegistry', { list: () => [workspace], get: () => workspace } as never)
+  f.markSource()
+  f.markDownload()
+  const config = join(f.input.projectDir, 'project_config.json')
+  await files.writeFile(config, JSON.stringify({ jubian_script_id: identity.scriptId + 1 }))
+  await expect(f.verify(worker, f.input, signal)).rejects.toThrow('HISTORICAL_VIDEO_SOURCE_RESULT')
+  await files.writeFile(config, JSON.stringify({ jubian_script_id: identity.scriptId }))
+  await expect(f.verify(worker, f.input, signal)).resolves.toMatchObject({ path: f.sourcePath, receiptPath: f.receiptPath })
+  await expect(f.verify(outside, f.input, signal)).rejects.toThrow('HISTORICAL_VIDEO_SOURCE_RESULT')
+  await files.writeFile(f.sourcePath, 'changed bytes')
+  await expect(f.verify(worker, f.input, signal)).rejects.toThrow('HISTORICAL_VIDEO_SOURCE_CHANGED')
+})
+
 it.each([
   [{ ...originalFact, scriptId: identity.scriptId + 1 }],
   [{ ...originalFact, storyboardId: identity.storyboardId + 1 }],

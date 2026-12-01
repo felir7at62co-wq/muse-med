@@ -1022,7 +1022,16 @@ it.each([false, true])('refuses deleted audio on %s character-aware preview with
   expect(writes()).toEqual([])
 })
 
-it.each([undefined, 'pending', null])('requires explicit active detail on a phased voice with flag %s before preview', async (delFlag) => {
+it('warns on an absent provider flag and signed URL rotation for an exact same-project voice period', async () => {
+  await voices([phasedCharacter])
+  assets.set(77, { id: 77, scriptId: 2708, assetType: 4, assetName: '周海生声音', assetUrl: `${voice.materialUrl}?Signature=fresh` })
+  const plan = await preview([adultReference])
+  expect(plan.warnings).toHaveLength(3)
+  expect(plan.audio_references).toMatchObject([{ materialUrl: `${voice.materialUrl}?Signature=fresh` }])
+  expect(await apply(plan)).toMatchObject({ status: 'applied', warnings: [expect.any(String)] })
+})
+
+it.each(['pending', null])('requires explicit active detail on a phased voice with flag %s before preview', async (delFlag) => {
   await voices([phasedCharacter])
   assets.set(77, { id: 77, scriptId: 2708, assetType: 4, assetName: '周海生声音', assetUrl: voice.materialUrl, delFlag })
   await expect(preview([adultReference])).rejects.toThrow('continue independent work')
@@ -1033,7 +1042,7 @@ it.each(['deleted', 'unknown'] as const)('rechecks %s phased voice state before 
   await voices([phasedCharacter])
   const plan = await preview([adultReference])
   assets.set(77, { id: 77, scriptId: 2708, assetType: 4, assetName: '周海生声音', assetUrl: voice.materialUrl,
-    ...(state === 'deleted' ? { delFlag: '1' } : {}) })
+    delFlag: state === 'deleted' ? '1' : 'pending' })
   await expect(apply(plan)).rejects.toThrow('Only this storyboard audio binding is pending')
   expect(writes()).toEqual([])
 })

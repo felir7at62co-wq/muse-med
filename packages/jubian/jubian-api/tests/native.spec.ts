@@ -87,6 +87,16 @@ describe('video replacement channel identity', () => {
     })).toThrow()
   })
 
+  it('accepts missing channel metadata across saved rows after checking identity and reports the fallback', () => {
+    const preview = buildNativeVideoPreview({ storyboard: { ...storyboard(newChannel),
+      modelConfig: JSON.stringify({ ...MODEL_CONFIG, materialList: MATERIALS }) },
+    assets: assets(newChannel), models: CATALOGUE, createdAt: 'now' })
+    expect(preview.warnings).toHaveLength(1)
+    const changed = [{ ...MATERIALS[0], extAssetId: 'different-known-id' }, MATERIALS[1]]
+    expect(() => { assertImageReferenceConsistency({ ...storyboard(newChannel),
+      modelConfig: { ...MODEL_CONFIG, materialList: changed } }) }).toThrow('IMAGE_REFERENCE_CONFLICT')
+  })
+
   it('rejects a saved pair that disagrees with the live asset channel registration', () => {
     expect(() => buildNativeVideoPreview({
       storyboard: storyboard(oldChannel), assets: assets(newChannel), models: CATALOGUE, createdAt: 'now',
@@ -129,14 +139,14 @@ describe('video replacement channel identity', () => {
     })
     expect(classifyExistingNativeMatches([task(materials(newChannel))], expectation).status).toBe('matched')
     expect(classifyExistingNativeMatches([task(materials(oldChannel))], expectation).status).not.toBe('matched')
-    expect(classifyExistingNativeMatches([task(MATERIALS)], expectation).status).toBe('reconcile_conflict')
+    expect(classifyExistingNativeMatches([task(MATERIALS)], expectation)).toMatchObject({ status: 'matched', warnings: [expect.any(String)] })
     const incomplete = [{ ...MATERIALS[0], extAssetId: oldChannel.extAssetId }, MATERIALS[1]!]
     expect(classifyExistingNativeMatches([task(incomplete)], EXPECTATION).status).toBe('matched')
   })
 
   it.each([
-    { taskStatus: 'running', status: 'none' },
-    { taskStatus: 'succeeded', status: 'subject_identity_lost' },
+    { taskStatus: 'running', status: 'matched' },
+    { taskStatus: 'succeeded', status: 'matched' },
   ])('reconciles a $taskStatus submission without a confirmed child channel pair', ({ taskStatus, status }) => {
     const expectation = { ...EXPECTATION, expectedIdentity: subjectIdentitySignature(materials(newChannel)) }
     const task = { taskId: '335343', task: { id: 335343, scriptId: 2708, storyboardId: 916953 },

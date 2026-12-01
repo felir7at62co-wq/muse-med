@@ -1,5 +1,5 @@
 /** Muse-owned local packaging, candidate review and free batch publication. */
-import { readFile, realpath } from 'node:fs/promises'
+import { readFile, readdir, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -10,6 +10,8 @@ import { writeFileAtomic, withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
+import { unattendedMode, type SessionVideoSelection, type VideoModelOption } from '@deepseek-ai/dsh-tool-jubian/video-session-types'
+import { projectConfig } from './delivery.ts'
 import { buildProductionPlan, outdatedOffscreenPropPackages, productionHash, requirementKey } from './production-plan.ts'
 import { productionMetadata } from './production-metadata.ts'
 import { reviewPresentationMeta } from './session-video.ts'
@@ -115,6 +117,54 @@ async function savePlan(plan: ProductionPlan): Promise<string> {
   return path
 }
 
+const frozenModelWarning = '本会话尚无选型，已沿用本集同版脚本的冻结分镜预览，并从当前模型目录核实计费渠道、规格和时长。'
+
+function frozenSelectors(model: ProductionPlan['model']) {
+  const { maxDurationSeconds: _oldLimit, revision: _sessionRevision, ...selectors } = model
+  return selectors
+}
+
+/** Recover a model only from an intact production preview for the same project, script bytes and episode. */
+export async function frozenStoryboardSelection(script: string, project: string | undefined, episode: number | undefined,
+  catalogue: () => Promise<VideoModelOption[]>, previous?: ProductionPlan): Promise<(SessionVideoSelection & {
+    frozen: ProductionPlan['model']
+  }) | null> {
+  if (episode === undefined) return null
+  const bound = await projectConfig(script, project)
+  const pid = z.object({ jubian_script_id: z.number().int().positive() }).safeParse(bound?.document)
+  if (!bound || !pid.success) return null
+  const root = await realpath(dirname(bound.path)), source = await realpath(script)
+  const digest = productionHash(await readFile(source))
+  const dir = join(root, '.muse', 'production')
+  const plans: ProductionPlan[] = []
+  if (previous) plans.push(previous)
+  else {
+    let files: string[]
+    try { files = await readdir(dir) } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    }
+    for (const file of files.filter(name => /^[a-f0-9]{64}\.json$/u.test(name))) {
+      try { plans.push(await loadPlan(join(dir, file))) } catch {
+        // A damaged preview is not an authority for this or another episode; other independent previews remain usable.
+      }
+    }
+  }
+  const matches = plans.filter(p => p.script_id === pid.data.jubian_script_id && p.episode === episode
+    && resolve(p.project_dir) === root && resolve(p.source_path) === source && p.source_sha256 === digest)
+  const first = matches[0]
+  if (!first) return null
+  const key = (p: ProductionPlan) => stableSha256(frozenSelectors(p.model))
+  if (matches.some(plan => key(plan) !== key(first))) return null
+  const model = first.model
+  const live = (await catalogue()).filter(option => option.modelId === model.modelId && option.platformId === model.platformId
+    && option.standardId === model.standardId && option.resolution === model.resolution
+    && option.ratios.includes(model.ratio) && option.genTypes.includes(model.genType))
+  const hit = live[0]
+  if (!hit || live.length !== 1 || hit.maxDurationSeconds === null) return null
+  return { ...hit, revision: model.revision, frozen: model }
+}
+
 function view(plan: ProductionPlan, path: string, args: ProductionArgs): Record<string, JsonValue> {
   const section = args.section ?? 'matches', offset = args.offset ?? 0, limit = args.limit ?? 20
   const all = plan[section], next = offset + limit < all.length ? offset + limit : null
@@ -124,6 +174,7 @@ function view(plan: ProductionPlan, path: string, args: ProductionArgs): Record<
     script_id: plan.script_id, episode: plan.episode, source_path: plan.source_path, source_sha256: plan.source_sha256,
     model: plan.model, summary: { packages: plan.packages.length, requirements: plan.matches.length,
       warnings: plan.warnings.length, unresolved: plan.matches.filter(item => item.selection_basis === 'unresolved').length },
+    ...(plan.warnings.some(warning => warning.code === 'session_video_frozen_preview') ? { warnings: [frozenModelWarning] } : {}),
     production_review: { script: plan.source_path, packages: plan.packages.map(item => ({ index: item.index,
       shots: item.shots, submit_seconds: item.duration })), revision: plan.model.revision, available: true },
     package_index: plan.packages.slice(0, limit).map(item => ({ index: item.index, name: item.name, shots: item.shots,
@@ -169,8 +220,11 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
     if (bytes.byteLength > config.maxSourceBytes) throw new Error(`镜头脚本超过${config.maxSourceBytes}字节；按真实分集缩小范围，不截断原稿。`)
     const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
     if (parseShotScript(source, { actionShotSeconds }).shots.length > config.maxShots) throw new Error('本集完整镜头数量超过部署上限；按真实分集缩小范围，不截断。')
-    const selection = video.current(agent) ?? await video.initialize(agent)
-    if (!selection) throw new Error('当前会话没有可用视频模型；先读取或选择本会话模型。')
+    const current = video.current(agent), unattended = unattendedMode(ctx)
+    const restored = !current && unattended
+      ? await frozenStoryboardSelection(script, root, episode, () => video.catalogue(), previous) : null
+    const selection = current ?? (unattended ? restored : await video.initialize(agent))
+    if (!selection) throw new Error('当前会话没有可用视频模型；本集分包缺少可核实的同版本冻结预览，其他集与免费检查继续。')
     const ratio = args.ratio ?? previous?.model.ratio, genType = args.gen_type ?? previous?.model.genType
     if (!ratio || genType === undefined) throw new Error('preview需要本项目ratio与gen_type；沿用项目已确认画幅和生成类型。')
     const remote = readScript((await client.request({ method: 'GET', path: `/aigc/script/${project.jubian_script_id}` })).data)
@@ -181,7 +235,9 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
     const models = (await client.request({ method: 'GET', path: '/model/charge/getSelectList?taskType=1' })).data
     const model = resolveVideoModel(models, { modelId: selection.modelId, platformId: selection.platformId,
       ratio, resolution: selection.resolution, genType, duration: 4, genNum: 1 })
+    if (model.standardId !== selection.standardId) throw new Error('当前模型目录的规格已变化；暂缓本集分包。')
     const { duration: _duration, genNum: _genNum, ...selectors } = model
+    if (restored && stableSha256(selectors) !== stableSha256(frozenSelectors(restored.frozen))) throw Error('冻结预览与当前计费规格不同，暂缓此分包。')
     let assets = await readProductionLibrary(client, project.jubian_script_id, config.pageSize, config.pageLimit, signal)
     const decisions = new Map((previous?.choices ?? []).map(item => [requirementKey(item), item]))
     for (const choice of args.choices ?? []) decisions.set(requirementKey(choice), choice)
@@ -232,7 +288,8 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
     }
     if (previous && previous.source_sha256 !== plan.source_sha256) plan.warnings.push({ code: 'source_changed', shot: null,
       message: '原稿在上次预览后已修改；当前方案使用最新全文，重新核对逐镜要求，保留用户改稿。' })
-    if (video.current(agent)?.revision !== selection.revision) plan.warnings.push({ code: 'model_changed_during_preview', shot: null,
+    if (restored) plan.warnings.push({ code: 'session_video_frozen_preview', shot: null, message: frozenModelWarning })
+    if ((video.current(agent)?.revision ?? restored?.revision) !== selection.revision) plan.warnings.push({ code: 'model_changed_during_preview', shot: null,
       message: '预览期间会话模型发生切换；当前报告保留开始时的规格，update重新分包。' })
     plan = seal(plan)
     return plan
@@ -293,10 +350,19 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
       const plan = previous
       const bound = z.object({ jubian_script_id: z.number().int().positive() }).parse(JSON.parse(await readFile(join(plan.project_dir, 'project_config.json'), 'utf8')))
       if (bound.jubian_script_id !== plan.script_id) throw new Error('项目绑定已变化；重新预览当前项目，不按旧方案写入。')
-      if (video.current(exec.agent)?.revision !== plan.model.revision) return { status: 'model_selection_changed', paid_requests: 0,
-        plan_path: path, next: '当前会话模型已切换；update按最新模型自动重新分包，再审阅方案。' }
       if (productionHash(await readFile(plan.source_path)) !== plan.source_sha256) return { status: 'source_changed', paid_requests: 0,
         plan_path: path, next: '用户原稿已变化；update读取最新全文，不用旧方案覆盖用户返稿。' }
+      const restoring = unattendedMode(ctx) && !video.current(agent)
+      const restored = restoring
+        ? await frozenStoryboardSelection(plan.source_path, plan.project_dir, plan.episode, () => video.catalogue(), plan) : null
+      const modelCurrent = () => {
+        const choice = video.current(agent) ?? restored
+        const identity = (item: Pick<SessionVideoSelection, 'modelId' | 'platformId' | 'standardId' | 'resolution' | 'revision'>) =>
+          [item.modelId, item.platformId, item.standardId, item.resolution, item.revision]
+        return choice !== null && stableSha256(identity(choice)) === stableSha256(identity(plan.model))
+      }
+      if (!modelCurrent()) return { status: 'model_selection_changed', paid_requests: 0,
+        plan_path: path, next: '当前会话模型已切换；update按最新模型自动重新分包，再审阅方案。' }
       const outdatedProps = outdatedOffscreenPropPackages(plan, { actionShotSeconds, speechCharsPerSecond })
       const receiptPath = path.replace(/\.json$/u, '.receipts.json')
       const episodeLock = join(plan.project_dir, '.muse', 'production', `episode-${plan.episode}.apply`)
@@ -305,7 +371,7 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
           .parse(JSON.parse(await readFile(join(plan.project_dir, 'project_config.json'), 'utf8')))
         if (currentProject.jubian_script_id !== plan.script_id) return 'project_binding_changed'
         if (productionHash(await readFile(plan.source_path)) !== plan.source_sha256) return 'source_changed'
-        if (video.current(agent)?.revision !== plan.model.revision) return 'model_selection_changed'
+        if (!modelCurrent()) return 'model_selection_changed'
         return undefined
       }
       return await withFileLock(episodeLock, async () => {
@@ -320,6 +386,7 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
           try { receipts = receiptSchema.parse(JSON.parse(await readFile(receiptPath, 'utf8'))) }
           catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error }
           const results: Record<string, unknown>[] = []
+          const catalogue = restored ? (await client.request({ method: 'GET', path: '/model/charge/getSelectList?taskType=1' })).data : undefined
           for (const pack of plan.packages) {
             exec.signal.throwIfAborted()
             const affectedShots = outdatedProps.get(pack.index)
@@ -342,7 +409,12 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
               continue
             }
             try {
-              const { maxDurationSeconds: _maximum, revision: _revision, ...selectors } = plan.model
+              const selectors = frozenSelectors(plan.model)
+              if (restored) {
+                const expected = { ...selectors, duration: pack.duration, genNum: 1 }
+                const live = resolveVideoModel(catalogue, expected)
+                if (stableSha256(live) !== stableSha256(expected)) throw Error('冻结预览的计费规格已变化，请只复核本包。')
+              }
               const result = await publishProductionCard(client, ledger, { ...pack, project_dir: plan.project_dir,
                 script_id: plan.script_id, script_name: plan.script_name, episode: plan.episode, episode_id: plan.episode_id,
                 key: `muse-production-${plan.fingerprint}-${pack.index}`, model: { ...selectors, duration: pack.duration,
@@ -368,6 +440,7 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
             }
           }
           return { method: 'apply', mode: 'advisory', plan_path: path, paid_requests: 0, total: plan.packages.length,
+            ...(restored ? { warnings: [frozenModelWarning] } : {}),
             processed: results.length, unattempted: plan.packages.length - results.length,
             saved: results.filter(item => item.status === 'saved' || item.status === 'already_saved').length, results,
             source_manifest: manifest,

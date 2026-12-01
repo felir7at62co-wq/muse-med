@@ -104,6 +104,33 @@ class DeliveryEpisodeTests(unittest.TestCase):
         return {path.name: path.read_bytes()
                 for path in (self.project / 'delivery/00成片').iterdir()}
 
+    def test_episode_warnings_bind_project_episode_and_optional_current_master(self):
+        digest = self.review_entry(14)["sha256"]
+        self.write("project_config.json", json.dumps({"jubian_script_id": 7359}).encode())
+        item = {"script_id": "7359", "episode": "14", "output_sha256": digest, "warnings": ["确认读音", "确认读音"]}
+        receipt = "video_tasks/episode-warnings/EP14.json"
+        self.write(receipt, json.dumps(item).encode())
+        self.assertEqual(self.assemble(14)["warnings"], ["确认读音"])
+        self.assertEqual(self.assemble(1)["warnings"], [])
+        for other in ({"script_id": 6943}, {"episode": "15"}, {"output_sha256": "0"*64}, {"sha256": "bad"}):
+            self.write(receipt, json.dumps({**item, **other}).encode())
+            self.assertEqual(self.assemble(14)["warnings"], [])
+
+    def test_native_warning_records_match_the_current_script_package_and_record_bytes(self):
+        self.write("project_config.json", b'{"jubian_script_id":7359}')
+        manifest = self.write("episode_packages/14/package.json", b'{"episode":14,"script_id":7359}')
+        record = {"script_id": "7359", "episode": "14", "warnings": ["道具待看"],
+                  "package_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest()}
+        data = json.dumps(record).encode()
+        name = f"video_tasks/episode-warnings/EP14/{hashlib.sha256(data).hexdigest()}.json"
+        self.write(name, data)
+        self.assertEqual(self.assemble(14)["warnings"], ["道具待看"])
+        self.write(name, data + b" ")
+        self.assertEqual(self.assemble(14)["warnings"], [])
+        self.write(name, data)
+        manifest.write_bytes(b'{}')
+        self.assertEqual(self.assemble(14)["warnings"], [])
+
     def test_episode_140_can_be_reassembled_without_replacing_episode_14(self):
         self.assemble(14)
         self.assemble(140)

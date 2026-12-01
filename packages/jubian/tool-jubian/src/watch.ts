@@ -57,9 +57,9 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 /** Inspect result fields only after readSubtaskPage validates every child and version object. */
-function currentOutput(row: VideoSubtask, raw: Record<string, unknown>, stage: WatchArgs['stage']): boolean {
+function currentOutput(row: VideoSubtask, raw: Record<string, unknown>, stage: WatchArgs['stage'], knownParentStage: boolean): boolean {
   if (!row.video_url || (row.last_task_type !== null && row.last_stage !== stage)) return false
-  if (stage === 'generate' && row.last_task_type === null && row.video_url === row.base_video_url) return true
+  if (knownParentStage && stage === 'generate' && row.last_task_type === null && row.video_url === row.base_video_url) return true
   const results = raw.resultList
   const current = Array.isArray(results) ? results[0] as Record<string, unknown> | undefined : undefined
   if (row.last_stage === stage && current?.lastResultStatus !== undefined) {
@@ -79,7 +79,7 @@ function currentOutput(row: VideoSubtask, raw: Record<string, unknown>, stage: W
 /** A terminal observation of an exact provider task and its current outputs. */
 export type WatchObservation =
   | { status: 'failed'; detail: string }
-  | { status: 'succeeded'; outputs: (Pick<VideoSubtask, 'subtask_id' | 'first_result_id' | 'parent_result_id' | 'resolution'> & { video_url: string })[] }
+  | { status: 'succeeded'; warnings?: string[]; outputs: (Pick<VideoSubtask, 'subtask_id' | 'first_result_id' | 'parent_result_id' | 'resolution'> & { video_url: string })[] }
 
 /**
  * Read a task and its complete child list without modifying provider state.
@@ -91,26 +91,39 @@ export type WatchObservation =
 export async function observeWatchTask(client: JubianClient, args: WatchArgs, signal: AbortSignal): Promise<WatchObservation | undefined> {
   const response = await client.request({ method: 'GET', path: `/admin/aigc/video/task/${args.task_id}`, signal })
   const task = readTaskPage(response.data)
-  if (task.task_id !== args.task_id || task.task_type === null || VIDEO_TASK_TYPES[task.task_type] !== args.stage) return
+  if (task.task_id !== args.task_id || (task.task_type !== null && VIDEO_TASK_TYPES[task.task_type] !== args.stage)) return
+  const missingStage = task.task_type === null
+  if (missingStage && record(response.data)?.taskType != null) return
   const status = terminalOutcome(task.status ?? '')
-  if (status === 'failed') return { status: 'failed', detail: `provider operation ${task.status}` }
+  if (status === 'failed' && !missingStage) return { status: 'failed', detail: `provider operation ${task.status}` }
   if (status !== 'succeeded') return
   const rows: (VideoSubtask & { video_url: string })[] = []
   const seen = new Set<number>()
   let total: number | undefined
+  const warnings: string[] = []
+  if (missingStage) warnings.push('父任务缺少操作类型，已按原父任务 ID 及全部子项当前成片的操作类型复核。')
   for (let pageNum = 1; ; pageNum++) {
     signal.throwIfAborted()
     const response = await client.request({ method: 'POST',
       path: `/admin/aigc/video/task/sub/list?pageNum=${pageNum}&pageSize=1000`,
       body: { aigcVideoTaskId: args.task_id }, signal })
     const raw = record(response.data)
-    const reportedTotal = raw?.total
-    if (typeof reportedTotal !== 'number' || !Number.isSafeInteger(reportedTotal) || reportedTotal < 1) return
+    if (!Array.isArray(raw?.rows)) return
+    const reportedTotal = raw.total
+    if (reportedTotal != null && (typeof reportedTotal !== 'number' || !Number.isSafeInteger(reportedTotal) || reportedTotal < 1)) return
     const page = readSubtaskPage(response.data)
-    const listed = (raw as Record<string, unknown>).rows as Record<string, unknown>[]
-    if (total !== undefined && page.total !== total) return
-    total = page.total
-    if (!page.rows.length || rows.length + page.rows.length > total) return
+    const listed = raw.rows as Record<string, unknown>[]
+    if (reportedTotal == null) {
+      if (total !== undefined) return
+      if (!page.rows.length && rows.length > 0) {
+        warnings.push('子任务列表缺少总数，已逐页核对原任务归属与当前结果，并读到空的末页。')
+        break
+      }
+    } else {
+      if (total !== undefined && page.total !== total) return
+      total = page.total
+    }
+    if (!page.rows.length || (total !== undefined && rows.length + page.rows.length > total)) return
     for (const [index, row] of page.rows.entries()) {
       if (row.parent_task_id !== args.task_id || seen.has(row.subtask_id)) return
       seen.add(row.subtask_id)
@@ -118,12 +131,12 @@ export async function observeWatchTask(client: JubianClient, args: WatchArgs, si
         return { status: 'failed', detail: `provider child ${row.subtask_id} ${row.status}` }
       }
       if (!row.video_url || terminalOutcome(row.status ?? '') !== 'succeeded'
-        || !currentOutput(row, listed[index] as Record<string, unknown>, args.stage)) return
+        || !currentOutput(row, listed[index] as Record<string, unknown>, args.stage, !missingStage)) return
       rows.push({ ...row, video_url: row.video_url })
     }
     if (rows.length === total) break
   }
-  return { status: 'succeeded', outputs: rows.map(row => ({ subtask_id: row.subtask_id,
+  return { status: 'succeeded', ...(warnings.length ? { warnings } : {}), outputs: rows.map(row => ({ subtask_id: row.subtask_id,
     video_url: row.video_url, first_result_id: row.first_result_id, parent_result_id: row.parent_result_id,
     resolution: row.resolution })) }
 }
