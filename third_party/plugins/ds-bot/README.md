@@ -12,6 +12,8 @@ The Muse spider in Bot details and on a Main Bot's tile is drawn in parts, so it
 
 Main Bots appear at the top of the sidebar in Main Bot order. A Bot linked to an enabled Feishu connection shows the Feishu mark on its avatar, including Bots bound to a group chat or direct message.
 
+Open **Inbox** in the sidebar to review waiting items across Bots and group chats. A pending desktop app request offers **Deny**, **This time**, and **Always** in the Inbox. A computer handoff can open the Bot’s computer panel for the current request.
+
 - **Long-lived Bots**: each Bot is a dsh Session in the "DS Bot" workspace, with its own name, role, instructions and model.
 - **Working folders**: a Bot can work in a folder you choose instead of the team workspace, and a group chat can set one folder for all its members there. Pick it in the Bot's details panel or the group's settings, or ask a Bot (`update_bot`, `update_group`). After a change, the chat goes on in a fresh part that starts in the new folder. When a Bot sets a folder outside the team workspace, or adds a Bot to a group that works in one, it asks for your approval if those Bots can only write in their folder. Folders that hold dsh data (`$DSH_HOME`, the team's data) are refused. The team workspace itself moves in Settings > General > Locations; Bots and groups that work there go on in a fresh part in the new folder, and the old folder keeps its files.
 - **Permission presets**: each Bot runs with its own dsh permission preset (Read only, Workspace or Full access), set in its details panel. A group chat can run all its members with one preset there, in place of their own: turn on **Same for every member** under Permissions in the group's settings. Only you set permissions; Bots cannot change them.

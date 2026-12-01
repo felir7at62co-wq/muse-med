@@ -11,7 +11,7 @@ import { loadClientBundle, makeStatefulReact } from './stateful-react.js'
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 async function load() {
-  const code = await loadClientBundle("export { InboxPane, InboxEntry } from './src/client/inbox.js'")
+  const code = await loadClientBundle("export { InboxPane, InboxEntry } from './src/client/inbox.js'; export { Overlays } from './src/client/overlays.js'")
   const harness = makeStatefulReact()
   const mod = { exports: {} }
   new Function('module', 'exports', 'require', code)(mod, mod.exports, id => (id === 'react-dom' ? { createPortal: el => el } : harness.React))
@@ -45,6 +45,29 @@ const hasClass = (node, name) => String(node.props?.className ?? '').split(/\s+/
 const rows = tree => all(tree, node => hasClass(node, 'bt-ib-row'))
 const rowOf = (tree, id) => all(tree, node => hasClass(node, 'bt-ib-row') && node.props['data-item-id'] === id)[0]
 const button = (tree, label) => all(tree, node => node.type === 'button' && textOf(node) === label)[0]
+
+test('the shell Inbox renders the pending desktop app approval controls', async (t) => {
+  const restore = withDom()
+  const { harness, Overlays } = await load()
+  t.after(() => { try { harness.unmount() } finally { restore() } })
+  const bot = { id: 'writer', name: 'Writer' }
+  const ask = { id: 'desktop-ask', appName: 'Preview', at: 1 }
+  const roster = { bots: [bot], byId: { writer: bot }, rooms: [], roomsById: {},
+    inbox: { items: [{ id: 'computer:desktop-ask', kind: 'computer', group: 'decide', ref: ask.id, botId: bot.id, at: 1 }] } }
+  const answers = []
+  const hook = value => pick => pick(value)
+  const tree = harness.render(harness.React.createElement(Overlays, {
+    useRoster: hook(roster), useUi: hook({ inbox: true }), useSessions: hook({ byId: {} }),
+    useWork: hook({ approvals: [] }), useRegistry: hook({}), useSessionStatus: hook(new Map()),
+    useComputer: hook({ asks: { [ask.id]: ask } }), useFrame: hook({ viewport: 1100, sidebarWidth: 280 }),
+    actions: { computerAppAnswer: (id, choice) => answers.push([id, choice]) },
+  }))
+  const allowOnce = button(tree, 'This time')
+  assert.ok(allowOnce)
+  allowOnce.props.onClick()
+  await Promise.resolve()
+  assert.deepEqual(answers, [[ask.id, 'once']])
+})
 
 // The page over a real host: the roster is the host's state answer, the actions the
 // client's own, each request going to that host.
