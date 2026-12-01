@@ -77,6 +77,8 @@ export interface Config {
   reviewDiffCutRatio: number
   /** Scene cuts per minute below which a scan of at least 30 seconds reports that cut detection found few cuts. */
   reviewSparseCutsPerMinute: number
+  /** Largest source-time difference at which a rescan's frame takes over the number of an earlier frame in `frame_map`. */
+  reviewFrameMapToleranceSeconds: number
   /** Source seconds per bounded scan operation. */
   reviewChunkSeconds: number
   /** Complete-episode candidate limit; overflow fails rather than truncating. */
@@ -262,6 +264,7 @@ export const Config: Schema<Partial<Config>, Config> = Schema.object({
   reviewDiffCutThreshold: Schema.number().min(0).max(1).default(0.06),
   reviewDiffCutRatio: Schema.number().min(1).max(100).default(3),
   reviewSparseCutsPerMinute: Schema.number().min(0).max(600).default(2),
+  reviewFrameMapToleranceSeconds: Schema.number().min(0).max(5).default(0.5),
   reviewChunkSeconds: Schema.number().min(1).max(120).default(30),
   reviewMaxFrames: Schema.number().step(1).min(2).max(10_000).default(4000),
   reviewMaxScanBytes: Schema.number().step(1).min(1).max(64 * 1024 * 1024).default(4 * 1024 * 1024),

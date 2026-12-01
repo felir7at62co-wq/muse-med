@@ -6493,6 +6493,8 @@ export interface Config {
   reviewDiffCutRatio: number
   /** Scene cuts per minute below which a scan of at least 30 seconds reports that cut detection found few cuts. */
   reviewSparseCutsPerMinute: number
+  /** Largest source-time difference at which a rescan's frame takes over the number of an earlier frame in `frame_map`. */
+  reviewFrameMapToleranceSeconds: number
   /** Source seconds per bounded scan operation. */
   reviewChunkSeconds: number
   /** Complete-episode candidate limit; overflow fails rather than truncating. */

@@ -1690,7 +1690,7 @@ interface ToolArgsMap {
     reason?: string;
     /** 首次scan时标记集号；省略则使用实际视频路径。 */
     episode?: string;
-    /** 仅在scan时使用；显式新建审看并重新扫描，旧观察留在会话历史中，新帧须重新查看和记录。 */
+    /** 仅在scan时使用；显式新建审看并重新扫描，旧观察留在会话历史中，新帧须重新查看和记录。新帧重新编号，结果的frame_map按原片时间给出旧帧号→新帧号；引用帧以原片时间为准。 */
     fresh_scan?: boolean;
     /** 默认scan；next查看下一批，revisit重显已记录原图，observe逐图记录，events保存动作事件表；status读取进度，timeline并列时间线，compare对照当前稿，metadata只读元数据。close结束当前来源后续跟进，不补记图片；reopen校验来源后恢复，不重新扫描。 */
     method?: "scan" | "next" | "revisit" | "observe" | "events" | "status" | "metadata" | "timeline" | "compare" | "close" | "reopen";
