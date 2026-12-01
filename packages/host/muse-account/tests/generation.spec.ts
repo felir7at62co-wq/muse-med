@@ -1,4 +1,5 @@
 /** Generation transport: login cookie, fixed refusals, uncertain submissions, direct uploads and signed links. */
+import { createHash } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -42,6 +43,14 @@ it('submits with the login cookie, the request key and the card flag, and return
   expect(headers.get('origin')).toBe('https://muse.test')
   expect(JSON.parse(seen[0]!.init.body as string)).toEqual({ request_id: 'batch-1', prompt: '白底道具图', ratio: '3:4', carded: true })
   expect(JSON.stringify(receipt)).not.toContain('secret-session')
+  expect(headers.has('x-muse-session')).toBe(false)
+  // The money ledger's report labels ride on the same request and never replace the login.
+  await client.submit('video', key, { prompt: 'p' }, true, undefined,
+    { sessionId: 's-1', bot: { id: 'bot-1', name: '剪辑' }, batch: 'vb0123456789' })
+  const labelled = new Headers(seen[1]!.init.headers)
+  expect([labelled.get('x-muse-session'), labelled.get('x-muse-bot-id'), labelled.get('x-muse-bot-name'), labelled.get('x-muse-batch'),
+    labelled.get('cookie')]).toEqual([createHash('sha256').update('s-1').digest('hex'), 'bot-1', encodeURIComponent('剪辑'),
+    'vb0123456789', '__Host-muse=secret-session'])
 })
 
 it('maps named refusals and keeps the gateway sentence only for codes it owns', async () => {

@@ -135,6 +135,13 @@ it.each(['queue_full', 'upload_busy', 'request_rate', 'provider_rate', 'daily_qu
   await expect(setup.client.get(randomUUID())).rejects.not.toThrow('provider-secret')
 })
 
+it('names the money ledger\'s refusal and leaves another 402 a plain rejection', async () => {
+  const refused = await fixture(async () => new Response(JSON.stringify({ error: '你的额度用完了', error_code: 'quota_exhausted', left_fen: 0 }), { status: 402 }))
+  await expect(refused.client.submit(refused.file, randomUUID(), 'a'.repeat(64), 'zh', 'screenplay')).rejects.toMatchObject({ code: 'quota_exhausted' })
+  const other = await fixture(async () => new Response(JSON.stringify({ error_code: 'insufficient_quota' }), { status: 402 }))
+  await expect(other.client.submit(other.file, randomUUID(), 'a'.repeat(64), 'zh', 'screenplay')).rejects.toMatchObject({ code: 'request-rejected' })
+})
+
 it('distinguishes a purpose conflict and ignores unrecognized error data', async () => {
   const conflict = await fixture(async () => new Response(JSON.stringify({ error_code: 'idempotency_conflict' }), { status: 409 }))
   await expect(conflict.client.get(randomUUID())).rejects.toMatchObject({ code: 'idempotency_conflict' })

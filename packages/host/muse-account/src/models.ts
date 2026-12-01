@@ -24,6 +24,7 @@ import { removeModelAccessFile } from './model-access.ts'
 import { safeMuseModelStream } from './model-errors.ts'
 import type { UnknownMuseModelFailure } from './model-errors.ts'
 import { deepSeekFlashRelay, MuseModelRequestTrace } from './model-request-trace.ts'
+import { callBotOf } from './call-labels.ts'
 
 /** Public catalog metadata; any supplier address or credential field a gateway adds is discarded unread. */
 const metadata = z.object({ providers: z.array(z.object({
@@ -180,7 +181,8 @@ export class MuseModels {
   private failoverRoutes: readonly FailoverRoute[] = []
 
   constructor(private readonly ctx: Context, private readonly options: MuseModelsOptions) {
-    const trace = this.trace = new MuseModelRequestTrace(options.baseUrl, (record) => { ctx.logger.info(JSON.stringify(record)) })
+    const trace = this.trace = new MuseModelRequestTrace(options.baseUrl, (record) => { ctx.logger.info(JSON.stringify(record)) },
+      sessionId => callBotOf(ctx, sessionId))
     const adapterOptions: PiAiAdapterOptions = {
       prepareHeaders: (request, headers) => trace.headers(request,
         ctx.waterfall('llm-pi-ai/request-headers', request, headers, () => headers)),

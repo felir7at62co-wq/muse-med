@@ -147,7 +147,7 @@ it('does not retry a request after its tool ran, even when the tool fails with a
 })
 
 it.each<[string, Script[number], string]>([
-  ['a 402 quota refusal', { status: 402, body: JSON.stringify({ error: { code: 'quota_exhausted', message: 'Muse quota exhausted' } }) }, 'QUOTA'],
+  ['a 402 quota refusal', { status: 402, body: JSON.stringify({ error: { code: 'quota_exhausted', message: 'Muse quota exhausted' } }) }, 'MUSE_QUOTA_EXHAUSTED'],
   ['a provider error event', { headers: { 'content-type': 'text/event-stream' },
     body: `data: ${reasoning}\n\ndata: ${JSON.stringify({ error: { message: 'request refused' } })}\n\n` }, 'PI_AI_ERROR'],
   ['a content filter finish', { events: [JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'content_filter' }] }), '[DONE]'] }, 'CONTENT_FILTER'],

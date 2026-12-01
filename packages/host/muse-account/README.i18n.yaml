@@ -15,11 +15,11 @@
   en: d152484eb41ac6b4
   zh: ffab54373e9e61f0
 /deepseek-ai-dsh-muse-account/use-this-package:
-  en: a610eac30fb78913
-  zh: 5c8842df0e2eab94
+  en: 758168623239b5ed
+  zh: 27f61046817fc562
 /deepseek-ai-dsh-muse-account/use-this-package/account-authorized-web-search:
-  en: 176956ec3d631560
-  zh: 98b06e33be6e5060
+  en: 1a5880c9feda63ac
+  zh: 632a5f96859f8a8c
 /deepseek-ai-dsh-muse-account/use-this-package/company-media:
   en: c15e45a0015348d6
   zh: ad1b22ea68fb34bf
@@ -41,9 +41,12 @@
 /deepseek-ai-dsh-muse-account/use-this-package/host-credential-reads:
   en: 503046ea6d7e3d95
   zh: ac95467cc09f5831
+/deepseek-ai-dsh-muse-account/use-this-package/money-ledger:
+  en: aaff6ee0b663cc89
+  zh: b2e4f2b1e5836afd
 /deepseek-ai-dsh-muse-account/use-this-package/cloud-transcription:
-  en: 02e153b4cef653cc
-  zh: f309921c3bc409d4
+  en: 2567d4ad68fe8d36
+  zh: 81a2a512a2e9e44b
 /deepseek-ai-dsh-muse-account/use-this-package/failure-traces:
   en: 4003e8d2d003bbd3
   zh: 507ed0ebb38bc0b1

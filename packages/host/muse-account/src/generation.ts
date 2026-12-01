@@ -3,6 +3,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { z } from 'zod'
 import { museGatewayOrigin } from './gateway.ts'
 import { readMuseSession } from './session.ts'
+import { museCallLabelHeaders, type MuseCallLabels } from './call-labels.ts'
 import type { MuseGenerationMediaSize } from './types.ts'
 import type {
   MuseGenerationFailure, MuseGenerationJob, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery,
@@ -175,11 +176,12 @@ export class MuseGenerationClient {
     return unnamed('unavailable', retryAfter(response))
   }
 
-  /** One same-origin JSON request with the login cookie; redirects are answered, not followed. */
-  private async send(method: string, path: string, body: object | undefined, cookie: string, signal: AbortSignal): Promise<Response> {
+  /** One same-origin JSON request with the login cookie and the call's ledger label headers; redirects are answered, not followed. */
+  private async send(method: string, path: string, body: object | undefined, cookie: string, signal: AbortSignal,
+    labels: Readonly<Record<string, string>> = {}): Promise<Response> {
     return await (this.options.fetcher ?? fetch)(new URL(path, this.origin), {
       method, redirect: 'manual', signal,
-      headers: { cookie, origin: this.origin, accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      headers: { ...labels, cookie, origin: this.origin, accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
   }
@@ -190,7 +192,7 @@ export class MuseGenerationClient {
    * that cannot be read leave acceptance unknown.
    */
   private async request<T>(method: 'GET' | 'POST', path: string, body: object | undefined, schema: z.ZodType<T>,
-    signal: AbortSignal | undefined, paid = false): Promise<T> {
+    signal: AbortSignal | undefined, paid = false, labels: Readonly<Record<string, string>> = {}): Promise<T> {
     signal?.throwIfAborted()
     const session = await readMuseSession(this.options.sessionFile, this.origin)
     signal?.throwIfAborted()
@@ -200,7 +202,7 @@ export class MuseGenerationClient {
     let response: Response | undefined
     try {
       try {
-        response = await this.send(method, path, body, session.cookie, requestSignal)
+        response = await this.send(method, path, body, session.cookie, requestSignal, labels)
       } catch (_error) {
         signal?.throwIfAborted()
         throw new MuseGenerationError(paid ? 'uncertain' : 'unavailable')
@@ -293,12 +295,14 @@ export class MuseGenerationClient {
    * @param body - The submission content.
    * @param carded - The owner confirmed this spend on the money card.
    * @param signal - Caller cancellation.
+   * @param labels - The Session, Bot and batch the money ledger reports the charge under; they never change the receipt.
    * @returns The gateway receipt.
    * @throws {MuseGenerationError} `uncertain` when acceptance cannot be confirmed; resend the same key and content to read it.
    */
   async submit<K extends MuseGenerationKind>(operation: K, key: MuseGenerationRequestId, body: MuseGenerationRequests[K], carded: boolean,
-    signal?: AbortSignal): Promise<MuseGenerationReceipt> {
-    return await this.request('POST', `/api/muse/gen/${operation}`, { request_id: key, ...body, carded }, receipt, signal, true)
+    signal?: AbortSignal, labels: MuseCallLabels = {}): Promise<MuseGenerationReceipt> {
+    return await this.request('POST', `/api/muse/gen/${operation}`, { request_id: key, ...body, carded }, receipt, signal, true,
+      museCallLabelHeaders(labels))
   }
 
   /**

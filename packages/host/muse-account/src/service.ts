@@ -26,6 +26,8 @@ import type {
 } from './types.ts'
 import type { MuseAdminPeople, MuseAdminRecords, MuseAdminRecordsRequest, MuseAdminSystems, MuseAdminUsage, MuseAdminUsageRequest } from './types.ts'
 import { museAdministratorFailure, type MuseAdministratorsClient } from './administrators.ts'
+import { MuseCreditError, type MuseCreditClient, type MuseCreditTransferRequest, type MuseCreditWho } from './credit.ts'
+import type { MuseCreditMe, MuseCreditSummary, MuseCreditTransferResult, MuseCreditTransfers, MuseCreditWallets } from './types.ts'
 import type { MuseAdministratorChange, MuseAdministratorChangeRequest, MuseAdministratorConfirmRequest, MuseAdministratorConfirmation, MuseAdministrators } from './types.ts'
 import type { MuseDataBoards, MuseDataCollector, MuseDataPeriod, MuseDataPeriodRequest, MuseDataPlatform, MuseDataRush, MuseDataStock, MuseDataStockRequest, MuseDataWorkDetail, MuseDataWorks, MuseDataWorksRequest } from './types.ts'
 import type { MuseConnectorStates, MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
@@ -65,6 +67,8 @@ export interface MuseAccountServiceOptions {
   readonly administrators?: Pick<MuseAdministratorsClient, 'list' | 'prepare' | 'confirm'>
   /** The gateway's connectors (消耗, 剧壳); absent where the product does not offer them. */
   readonly connectors?: Pick<MuseConnectorClient, 'states' | 'pageUrl'>
+  /** The account gateway's money ledger as the signed-in person sees it. */
+  readonly credit?: Pick<MuseCreditClient, 'me' | 'summary' | 'wallets' | 'transfers' | 'transfer'>
 }
 
 /** Ratios a video batch takes (the gateway's list). */
@@ -94,6 +98,7 @@ export class MuseAccountService extends TypertRemoteService {
   private readonly generation: MuseAccountServiceOptions['generation']
   private readonly videoBatches: MuseAccountServiceOptions['videoBatches']
   private readonly connectors: MuseAccountServiceOptions['connectors']
+  private readonly creditClient: MuseAccountServiceOptions['credit']
 
   /**
    * @param ctx - Host context owning the service.
@@ -117,6 +122,7 @@ export class MuseAccountService extends TypertRemoteService {
     this.generation = options.generation
     this.videoBatches = options.videoBatches
     this.connectors = options.connectors
+    this.creditClient = options.credit
     ctx.on('muse-account/desktop-refused', () => { void this.confirmLoginAfterRejection() })
   }
 
@@ -465,6 +471,67 @@ export class MuseAccountService extends TypertRemoteService {
   async readLocalStatus(): Promise<MuseAccountStatus> {
     try { return await this.controller.status() }
     catch (error) { throw remoteFailure(error) }
+  }
+
+  /**
+   * The signed-in person's money from the account gateway's ledger, for the account button's usage bar.
+   * @returns Total, used and left in fen, the lead who adds money, spending by kind and the last week's pace.
+   */
+  @Remote('credit')
+  async credit(): Promise<MuseCreditMe> {
+    try { return await this.ledger().me() }
+    catch (error) {
+      const known = error instanceof MuseCreditError ? error.code : 'unavailable'
+      const code = known === 'sign-in-required' || known === 'not-configured' || known === 'rate-limited' || known === 'invalid-response'
+        ? known : 'unavailable'
+      throw new RemoteError(`muse-credit/${code}`, `Muse money ledger: ${code}`, {})
+    }
+  }
+
+  /**
+   * Spending totals within the signed-in person's reach. Host only; failures keep their `MuseCreditError` code and sentence.
+   * @param query - Grouping, whom it covers (`me`, an account, `group:<lead>`, `dept:<id>`, `all`) and an optional range in ms.
+   * @param signal - Caller cancellation.
+   * @returns One row per kind, model, Bot, day or account.
+   */
+  async creditSummary(query: { readonly by: MuseCreditSummary['by']; readonly who?: MuseCreditWho; readonly from?: number; readonly to?: number },
+    signal?: AbortSignal): Promise<MuseCreditSummary> {
+    return await this.ledger().summary(query, signal)
+  }
+
+  /**
+   * The wallets the signed-in person may move money between, with names for people. Host only.
+   * @param signal - Caller cancellation.
+   * @returns The ledger mode and the wallets.
+   */
+  async creditWallets(signal?: AbortSignal): Promise<MuseCreditWallets> {
+    return await this.ledger().wallets(signal)
+  }
+
+  /**
+   * The newest transfers into or out of one wallet the signed-in person may read. Host only.
+   * @param wallet - Wallet id; omission reads the person's own.
+   * @param signal - Caller cancellation.
+   * @returns Up to 50 transfers, newest first.
+   */
+  async creditTransfers(wallet: string | undefined, signal?: AbortSignal): Promise<MuseCreditTransfers> {
+    return await this.ledger().transfers(wallet, signal)
+  }
+
+  /**
+   * Move money within the signed-in person's reach, booked as done through Muse. Host only and never a Remote method:
+   * only Host code that has checked who asked may call it. Sent once; a lost answer is `uncertain`.
+   * @param request - Request id, wallets, whole fen and an optional reason.
+   * @param signal - Caller cancellation.
+   * @returns The legs booked and both wallets afterwards.
+   */
+  async creditTransfer(request: MuseCreditTransferRequest, signal?: AbortSignal): Promise<MuseCreditTransferResult> {
+    return await this.ledger().transfer(request, signal)
+  }
+
+  private ledger(): NonNullable<MuseAccountServiceOptions['credit']> {
+    if (!this.creditClient) throw new MuseCreditError('not-configured')
+    return this.creditClient
   }
 
   /**

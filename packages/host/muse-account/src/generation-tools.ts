@@ -13,6 +13,7 @@ import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
+import { callBotOf } from './call-labels.ts'
 import { jobNotes, modelNotes, quotaNote } from './generation-notes.ts'
 import type {
   MuseGenerationAlternative, MuseGenerationFailure, MuseGenerationJob, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery,
@@ -821,7 +822,8 @@ export function mountMuseGenerationTools(ctx: Context,
       // After a stop nothing more is sent; an item whose request was under way may have been accepted.
       if (stopped()) return { index: index + 1, request_id: key, ...generationFailure(new MuseGenerationError('unavailable', '停止后没有提交')) }
       try {
-        const receipt: MuseGenerationReceipt = await client.submit(operation, key, body, decision.carded, exec.signal)
+        const receipt: MuseGenerationReceipt = await client.submit(operation, key, body, decision.carded, exec.signal,
+          { sessionId: exec.agent?.id, bot: callBotOf(ctx, exec.agent?.id) })
         const { index: _index, ...quoted } = priced[index] ?? { index }
         return { index: index + 1, request_id: key, job_id: receipt.job_id, state: receipt.state, quoted }
       } catch (error) {
