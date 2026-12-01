@@ -307,7 +307,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
   if(kind==='upscale'){
    const resolution=body.resolution??(models.upscale.resolutions.includes('1080p')?'1080p':models.upscale.resolutions[0]);
    if(!models.upscale.resolutions.includes(resolution))throw invalid('画质提升不支持这个分辨率');
-   const price=pricing.upscale(source.sec);
+   const price=pricing.upscale(source.sec,resolution);
    return {...base,kind,provider:'mediakit',model:'mediakit-upscale',requested:'mediakit-upscale',quote:price,basis:`MediaKit 画质提升，${price.basis}`,
     units:{resolution,...source.sec?{seconds:source.sec}:{}},params:{source:{ref:source.ref,key:source.key},resolution}};
   }
@@ -317,7 +317,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
    if(!plain(r)||Object.keys(r).some(key=>!['x','y','w','h'].includes(key))||['x','y','w','h'].some(key=>typeof r[key]!=='number'||!Number.isFinite(r[key])||r[key]<0||r[key]>1)||r.w<=0||r.h<=0||r.x+r.w>1+1e-9||r.y+r.h>1+1e-9)throw invalid('region 要是 0–1 的 {x, y, w, h}，框不能超出画面');
    region={x:r.x,y:r.y,w:r.w,h:r.h};
   }
-  const price=pricing.erase();
+  const price=pricing.erase(source.sec);
   return {...base,kind,provider:'mediakit',model:'mediakit-erase',requested:'mediakit-erase',quote:price,basis:`MediaKit 字幕擦除，${price.basis}`,
    units:{...source.sec?{seconds:source.sec}:{}},params:{source:{ref:source.ref,key:source.key},...region?{region}:{}}};
  }
@@ -546,11 +546,11 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewe
    basis=Number.isSafeInteger(state.tokens)&&cost.state==='exact'?`剧变 ${row.model}，按 token：${state.tokens}（${params.resolution} ${seconds} 秒）`:`剧变 ${row.model}，供应商没回用量，按报价估算`;
    units={...units,seconds,resolution:params.resolution,...Number.isSafeInteger(state.tokens)?{tokens:state.tokens}:{}};
   }else if(row.kind==='upscale'){
-   cost=pricing.upscaleCost(state.durationSec,row.quote_fen);
-   basis=Number.isFinite(state.durationSec)?`MediaKit 画质提升，按源视频 ${Math.round(state.durationSec*10)/10} 秒 × 1.25 分`:'MediaKit 画质提升，火山没回时长，按报价估算';
+   cost=pricing.upscaleCost(state.durationSec,row.quote_fen,params.resolution,state.fps);
+   basis=Number.isFinite(state.durationSec)?`MediaKit 画质提升标准版，按 ${Math.round(state.durationSec*10)/10} 秒、${params.resolution}${Number.isFinite(state.fps)?' '+Math.round(state.fps)+'fps':''}`:'MediaKit 画质提升，火山没回时长，按报价估算';
    units={...units,...Number.isFinite(state.durationSec)?{seconds:state.durationSec}:{}};
   }else{
-   cost={fen:null,state:'unpriced'};basis='MediaKit 字幕擦除，还没有定价';
+   cost=pricing.eraseCost(state.durationSec,row.quote_fen);basis=Number.isFinite(state.durationSec)?`MediaKit 字幕擦除精细化版，按 ${Math.round(state.durationSec*10)/10} 秒`:'MediaKit 字幕擦除，火山没回时长，按报价估算';
    units={...units,...Number.isFinite(state.durationSec)?{seconds:state.durationSec}:{}};
   }
   const fields={units_json:JSON.stringify(units),cost_fen:cost.fen,cost_state:cost.fen===null?'unpriced':cost.state,cost_basis:basis};
