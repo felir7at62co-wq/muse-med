@@ -45,6 +45,9 @@ packages/**/__pycache__/
 apps/web/dist/
 apps/cli/docs/
 .artifacts/
+# 体验测试: progress records and the spend ledger change on every test run (see 体验测试/说明.md).
+/体验测试/已测/
+/体验测试/花费.md
 .dsh-build/
 .dsh-report/
 .ui-review/

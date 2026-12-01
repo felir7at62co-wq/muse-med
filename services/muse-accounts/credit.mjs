@@ -1,0 +1,319 @@
+/**
+ * Money rules on top of the ledger (credit-store.mjs): what each paid call holds and costs, when a call is refused,
+ * who may move money to whom, the one-time opening grant, and reminders.
+ *
+ * - Mode comes from a small JSON file (`{"mode":"off"|"record"|"enforce"}`), re-read at most every 30 s, so switching
+ *   needs no restart. `off` records nothing; `record` records every charge and refuses nothing; `enforce` also refuses.
+ *   A missing or unreadable file means `off`.
+ * - The payer is always the account of the session that made the call. Bot, session, batch and project travel as labels
+ *   for reports only.
+ * - Chat needs something left (overdraft is bounded by the call in flight); generation needs its whole quote left.
+ * - Money only moves down company → department → group → person, or back up as a take-back. A grant from the company
+ *   to a person or group is booked through that person's (or lead's) Feishu department, so the department's ledger shows it.
+ * - Who may move what: the owner and administrators anything; a department head (named in the console's money-tree file)
+ *   from the department's wallet to its groups and people; a group lead from the group's wallet to the group's people.
+ */
+import {readFileSync,statSync} from 'node:fs';
+import {MICROS_PER_YUAN,CreditError} from './credit-store.mjs';
+
+/** Ledger modes. */
+export const CREDIT_MODES=Object.freeze(['off','record','enforce']);
+/** The one-time opening grant per person (owner, 12-01): ¥5000. */
+export const OPENING_YUAN=5000;
+/** Prices that do not come from 剧变's list: Volcengine speech recognition per audio hour by service (volc.bigasr.auc_turbo 极速版, volc.bigasr.auc 1.0, volc.seedasr.auc 2.0; public list prices read 11-25) and web search per successful search by source (null = unpriced, recorded at 0). */
+export const DEFAULT_CREDIT_PRICES=Object.freeze({asrPerHour:{flash:4.5,'standard-v1':2.3,'standard-v2':0.8},searchPerCall:{deepseek:0.005,gpt:null,claude:null}});
+const RUNWAY_CHECK_MS=600000,STEPS=[80,95,100],OWNER_STEPS=[50,80,95,100],RUNWAY_STEP=1,RUNWAY_DAYS=3;
+const FEN=MICROS_PER_YUAN/100;
+const yuanText=micros=>'¥'+(Math.max(0,micros)/MICROS_PER_YUAN).toFixed(2);
+const ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * Re-read a JSON file when it changes, at most once per `recheckMs`; the last good value stays when a read fails.
+ * @param {string|undefined} file Absolute path, or undefined for none.
+ * @param {(value:any)=>any} parse Validates and converts the parsed JSON; throws when invalid.
+ * @param {object} [options] `{now, recheckMs}`.
+ * @returns {() => any} Current value, or undefined when there is none.
+ */
+export function watchedJson(file,parse,{now=Date.now,recheckMs=30000}={}){
+ let value,mtime=-1,checked=-Infinity;
+ return ()=>{
+  if(!file||now()-checked<recheckMs)return value;
+  checked=now();
+  try{const stat=statSync(file);if(stat.mtimeMs!==mtime){value=parse(JSON.parse(readFileSync(file,'utf8')));mtime=stat.mtimeMs;}}
+  catch(error){if(error?.code==='ENOENT'){value=undefined;mtime=-1;}else console.error('[muse-credit] '+String(file).split('/').pop()+' is unreadable; the last good copy stays');}
+  return value;
+ };
+}
+
+/** Validate the mode file. @param {any} value Parsed JSON. @returns {'off'|'record'|'enforce'} Mode. */
+export function parseMode(value){if(!CREDIT_MODES.includes(value?.mode))throw Error('invalid mode');return value.mode;}
+
+/**
+ * Validate the console's money-tree file: `{version:1, generated_at, groups:{lead:[accounts]}, departments:{id:{heads:[accounts]}}, names?:{account:name}}`.
+ * @param {any} value Parsed JSON.
+ * @returns {{generatedAt:number,groups:Map<string,Set<string>>,heads:Map<string,Set<string>>,names:Map<string,string>}} Tree.
+ */
+export function parseMoneyTree(value){
+ if(value?.version!==1||!Number.isSafeInteger(value.generated_at))throw Error('invalid money tree');
+ const list=items=>{if(!Array.isArray(items)||items.length>5000||items.some(item=>!ACCOUNT.test(item)))throw Error('invalid money tree');return new Set(items);};
+ const groups=new Map(Object.entries(value.groups??{}).map(([lead,members])=>{if(!ACCOUNT.test(lead))throw Error('invalid money tree');return [lead,list(members)];}));
+ const heads=new Map(Object.entries(value.departments??{}).map(([id,item])=>{if(!/^[A-Za-z0-9_.:-]{1,96}$/.test(id))throw Error('invalid money tree');return [id,list(item?.heads??[])];}));
+ const names=new Map(Object.entries(value.names??{}).filter(([id,name])=>ACCOUNT.test(id)&&typeof name==='string'&&name.length<=40&&!/[\x00-\x1f\x7f]/.test(name)));
+ return {generatedAt:value.generated_at,groups,heads,names};
+}
+
+/**
+ * Money rules.
+ * @param {object} options `{store, pricing, prices?, mode, tree?, organization?, accounts, notify?, link?, deptLevel?, openingBefore?, now?}`: `mode` and `tree` are
+ * getters (see `watchedJson`); `organization` has `getSnapshot()` (the gateway's Feishu sync); `accounts` has `get(id)`, `list()` and `ownerId`;
+ * `notify({accounts, text})` delivers a reminder; `link(account)` is the page a reminder points to; `openingBefore` (ms) gives an account created
+ * before it the opening grant on its first paid call if the batch (`opening`) has not reached it yet.
+ * @returns {object} Call hooks (`chatBegin`, `chatAttempt`, `chatFinish`, `genHold`, `genSettle`, `check`, `asrSettle`, `searchCharge`), reads (`me`, `canSee`, `scope`), `transfer`, `opening`, `mode`.
+ */
+export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',deptLevel=1,openingBefore=NaN,now=Date.now}){
+ const mode=()=>CREDIT_MODES.includes(modeOf())?modeOf():'off';
+ const tree=()=>{const value=treeOf();return value&&now()-value.generatedAt<=3600000?value:undefined;};
+ const account=id=>accounts.get(id);
+ const nameOf=id=>tree()?.names.get(id)??(()=>{const a=account(id);return a?[...new Set((a.feishuIdentities??[]).map(identity=>identity.name).filter(Boolean))].join(' / ')||a.username:id;})();
+ const isOwner=id=>accounts.ownerId!==undefined&&id===accounts.ownerId;
+ const isAdmin=id=>isOwner(id)||account(id)?.admin===true&&account(id)?.disabled!==true;
+
+ let runwayCheckedAt=-Infinity,orgStamp,deptByAccount=new Map(),deptNames=new Map();
+ /** The department (at `deptLevel` below the Feishu root) a person belongs to, from the gateway's organization snapshot. */
+ function deptOf(id){
+  const snapshot=organization?.getSnapshot?.();
+  if(snapshot&&snapshot.updatedAt!==orgStamp){
+   orgStamp=snapshot.updatedAt;deptByAccount=new Map();deptNames=new Map();
+   const byId=new Map((snapshot.departments??[]).map(department=>[department.id,department]));
+   const levelOf=departmentId=>{const path=[];let next=departmentId;while(next&&next!=='0'&&byId.has(next)&&path.length<64){path.unshift(next);next=byId.get(next).parentId;}return next==='0'?path[deptLevel-1]:undefined;};
+   for(const [accountId,item] of Object.entries(snapshot.accounts??{})){
+    const found=[...(item.departmentIds??[])].sort().map(levelOf).find(Boolean);
+    if(found){deptByAccount.set(accountId,found);deptNames.set(found,byId.get(found)?.name??found);}
+   }
+  }
+  return deptByAccount.get(id);
+ }
+ const groupOf=id=>{const value=tree();if(!value)return undefined;if(value.groups.has(id))return id;for(const [lead,members] of value.groups)if(members.has(id))return lead;return undefined;};
+ const placeLabels=id=>{const group=groupOf(id),dept=deptOf(id);return {...group?{group_id:'g:'+group}:{},...dept?{dept_id:'d:'+dept}:{}};};
+
+ /** The sentence a person sees when a call is refused, naming who can add money. */
+ function refusal(id,result,needMicros){
+  const lead=groupOf(id);const leadName=lead&&lead!==id?nameOf(lead):null;
+  const who=isAdmin(id)?'你是管理员，可以在管理台额度页给自己加，或者跟 Muse 说「给我加额度」':leadName?'找组长 '+leadName+' 加':'找组长或管理员加';
+  const reason=result.refusal==='unallocated'?`你还没有分到额度，先停一下；${who.replace(/加$/,'分')}`
+   :result.refusal==='not_enough'?`这一单要 ${yuanText(needMicros)}，你只剩 ${yuanText(result.available)}；${who}`
+   :`你的额度用完了，先停一下；${who}，加完就能接着用`;
+  return {status:402,code:'quota_exhausted',reason,quota_kind:result.refusal,left_fen:Math.max(0,Math.floor(result.available/FEN)),...needMicros?{need_fen:Math.ceil(needMicros/FEN)}:{},...leadName?{lead_name:leadName}:{}};
+ }
+
+ /** Queue the highest reminder step a person newly reached, and the owner's runway warning. */
+ function remind(id){
+  const wallet=store.wallet('p:'+id);if(!wallet||wallet.received===0)return;
+  const used=(wallet.spent+wallet.held)*100/wallet.received;let reached;
+  for(const step of isOwner(id)?OWNER_STEPS:STEPS)if(used>=step){const notice=store.reach({account:id,step});if(notice)reached=notice;}
+  if(isOwner(id)&&wallet.available>0&&now()-runwayCheckedAt>=RUNWAY_CHECK_MS){
+   runwayCheckedAt=now();
+   const day=ms=>new Date(ms+28800000).toISOString().slice(0,10);
+   const spent=store.spending({account:id,from:day(now()-RUNWAY_DAYS*86400000),to:day(now())}).byDay.reduce((sum,row)=>sum+row.micros,0);
+   if(spent>0&&wallet.available/(spent/RUNWAY_DAYS)<RUNWAY_DAYS){const notice=store.reach({account:id,step:RUNWAY_STEP});if(notice&&!reached)reached={...notice,runway:true};}
+  }
+  if(!reached)return;
+  const usedMicros=wallet.spent+wallet.held,left=wallet.available,name=nameOf(id);
+  const text=reached.runway?`${name}，照这三天的花法，你的额度撑不过 ${RUNWAY_DAYS} 天了（还剩 ${yuanText(left)}）。生产机器人花的也在里面，用完就会停。加额度：${link(id)}`
+   :reached.step===100?`${name} 的额度用完了（共 ${yuanText(wallet.received)}）。模型、出图、出视频、转写都先停了，加了额度就能接着用。加额度：${link(id)}`
+   :`${name} 的额度已用到 ${reached.step}%（已用 ${yuanText(usedMicros)}，共 ${yuanText(wallet.received)}，还剩 ${yuanText(left)}）。明细和加额度：${link(id)}`;
+  const lead=groupOf(id);
+  const recipients=[...new Set([id,...lead&&lead!==id&&reached.step>=80?[lead]:[]])];
+  Promise.resolve().then(()=>notify({accounts:recipients,text})).then(()=>store.noticeState(reached.id,'sent'),()=>store.noticeState(reached.id,'failed'));
+ }
+
+ /**
+  * Whether `actor` may move money from one wallet to another: administrators anything (but nothing into the company from
+  * the company); a department head from the department to its groups and people, and back; a lead from the group to its
+  * people, and back.
+  * @param {string} actor Account.
+  * @param {string} from Wallet id.
+  * @param {string} to Wallet id.
+  * @returns {boolean} Allowed.
+  */
+ function allowed(actor,from,to){
+  if(typeof from!=='string'||typeof to!=='string'||from===to)return false;
+  if(isAdmin(actor))return true;
+  const value=tree();if(!value)return false;
+  const inDept=(dept,wallet)=>wallet.startsWith('p:')?deptOf(wallet.slice(2))===dept:wallet.startsWith('g:')?deptOf(wallet.slice(2))===dept:false;
+  for(const [dept,heads] of value.heads)if(heads.has(actor)){
+   if(from==='d:'+dept&&inDept(dept,to))return true;
+   if(to==='d:'+dept&&inDept(dept,from))return true;
+  }
+  const members=value.groups.get(actor);
+  if(members){
+   const mine=wallet=>wallet.startsWith('p:')&&(members.has(wallet.slice(2))||wallet.slice(2)===actor);
+   if(from==='g:'+actor&&mine(to))return true;
+   if(to==='g:'+actor&&mine(from))return true;
+  }
+  return false;
+ }
+ /** Give one account its opening grant (booked through its department when known); false when it does not qualify or already had it. */
+ function openOne(item,before){
+  if(!item||item.disabled||!(Date.parse(item.createdAt)<before))return false;
+  const micros=OPENING_YUAN*MICROS_PER_YUAN,dept=deptOf(item.id),to='p:'+item.id;
+  const legs=dept?[{from:'company',to:'d:'+dept,micros},{from:'d:'+dept,to,micros}]:[{from:'company',to,micros}];
+  try{return !store.transfer({requestKey:'opening:'+item.id,legs,actor:'system',via:'opening',reason:'开户一次性额度'}).repeated;}
+  catch(error){if(error?.code==='request_conflict')return false;throw error;}
+ }
+ const openingChecked=new Set();
+ /** Before a refusal could be for "unallocated", make sure a qualifying account has had its opening grant. */
+ function ensureOpened(id){
+  if(!Number.isFinite(openingBefore)||openingChecked.has(id))return;
+  openingChecked.add(id);
+  if((store.wallet('p:'+id)?.received??0)===0)openOne(account(id),openingBefore);
+ }
+ function chatEstimate(model,bytes,maxTokens){
+  const input=Math.ceil(Math.max(0,bytes)/3),output=Number.isSafeInteger(maxTokens)&&maxTokens>0?maxTokens:8192;
+  const price=pricing?.tokenYuan(model,{input,cached:0,output});
+  return price&&price.yuan!==null?Math.ceil(price.yuan*MICROS_PER_YUAN):0;
+ }
+ const chatKey=id=>'chat:'+id;
+
+ return {
+  mode,deptOf,groupOf,nameOf,isAdmin,allowed,
+  /**
+   * Hold money for a chat request before it reaches a model. Null means go on.
+   * @param {object} input `{account, requestId, model, bytes, maxTokens, labels}`.
+   * @returns {object|null} Refusal (`{status, code, reason, quota_kind, left_fen, lead_name?}`) or null.
+   */
+  chatBegin({account:id,requestId,model,bytes,maxTokens,labels={}}){
+   const current=mode();if(current==='off')return null;
+   ensureOpened(id);
+   const result=store.hold({key:chatKey(requestId),account:id,kind:'chat',micros:chatEstimate(model,bytes,maxTokens),need:'positive',enforce:current==='enforce',
+    labels:{...labels,...placeLabels(id),model_requested:model}});
+   return result.ok?null:refusal(id,result);
+  },
+  /** Re-estimate the hold when another model of the chain answers. @param {object} input `{requestId, model, bytes, maxTokens}`. @returns {void} */
+  chatAttempt({requestId,model,bytes,maxTokens}){if(mode()!=='off')store.rehold(chatKey(requestId),chatEstimate(model,bytes,maxTokens),{model_answered:model});},
+  /**
+   * Settle a finished chat request from its metadata record: measured usage at the answering model's 剧变 price; no usage
+   * after the supplier answered charges the input estimate; a request no supplier answered is released.
+   * @param {object} input `{requestId, bytes, record}` (`record` from model-request-metadata `finish`).
+   * @returns {void}
+   */
+  chatFinish({requestId,bytes,record}){
+   const key=chatKey(requestId),charge=store.charge(key);if(!charge||charge.state!=='held')return;
+   const model=record?.answered_model??record?.requested_model??charge.model_requested;
+   const priceModel=record?.forwarded_model??model;
+   const usage=record?.usage??{};
+   const input=usage.prompt_tokens??usage.input_tokens,output=usage.completion_tokens??usage.output_tokens;
+   const cached=usage.prompt_cache_hit_tokens??usage.prompt_tokens_details?.cached_tokens??usage.input_tokens_details?.cached_tokens??0;
+   const labels={model_answered:model,...record?.upstream_request_id?{upstream_request_id:record.upstream_request_id}:{}};
+   if(Number.isSafeInteger(input)||Number.isSafeInteger(output)){
+    const price=pricing?.tokenYuan(priceModel,{input:input??0,cached,output:output??0});
+    const micros=price?.yuan===null||price?.yuan===undefined?0:Math.ceil(price.yuan*MICROS_PER_YUAN);
+    store.settle({key,micros,state:'estimated',units:{input:input??0,cached,output:output??0},labels:{...labels,price_version:price?.version??undefined,basis:price?.yuan===null||!price?'unpriced':price.state==='exact'?'list':'ratio'}});
+   }else if(record?.upstream_status===200||record?.client_status===200){
+    const price=pricing?.tokenYuan(priceModel,{input:Math.ceil(Math.max(0,bytes)/3),cached:0,output:0});
+    store.settle({key,micros:price?.yuan?Math.ceil(price.yuan*MICROS_PER_YUAN):0,state:'estimated',units:{},labels:{...labels,basis:'quote'}});
+   }else{store.release(key);return;}
+   remind(charge.account);
+  },
+  /**
+   * Hold a generation job's quote (all of it must be left) right before the job is created; same request, same hold.
+   * @param {object} input `{account, requestId, kind, model, quoteFen, labels}`.
+   * @returns {object|null} Refusal or null.
+   */
+  genHold({account:id,requestId,kind,model,quoteFen,labels={}}){
+   const current=mode();if(current==='off')return null;
+   ensureOpened(id);
+   const micros=Number.isSafeInteger(quoteFen)&&quoteFen>0?quoteFen*FEN:0;
+   const result=store.hold({key:'gen:'+id+':'+requestId,account:id,kind,micros,need:micros?'full':'positive',enforce:current==='enforce',labels:{...labels,...placeLabels(id),model_requested:model}});
+   return result.ok?null:refusal(id,result,micros);
+  },
+  /**
+   * Settle a generation job when it ends: its cost in fen (unpriced counts 0 with basis `unpriced`); a job with cost 0 or
+   * cancelled releases its hold; an uncertain job keeps it.
+   * @param {object} row Job row (`account_id`, `request_id`, `kind`, `model`, `units_json`).
+   * @param {object} fields Final fields (`status`, `cost_fen`, `cost_state`).
+   * @returns {void}
+   */
+  genSettle(row,fields){
+   if(fields.status==='uncertain'||fields.status==='running'||fields.status==='queued')return;
+   const key='gen:'+row.account_id+':'+row.request_id;
+   if(!store.charge(key))return;
+   if(fields.status==='canceled'||fields.cost_fen===0){store.release(key);return;}
+   let units={};try{units=JSON.parse(fields.units_json??row.units_json??'{}');}catch(error){void error;}
+   const priced=Number.isSafeInteger(fields.cost_fen);
+   store.settle({key,micros:priced?fields.cost_fen*FEN:0,state:'estimated',units,labels:{model_answered:fields.model??row.model,basis:!priced?'unpriced':fields.cost_state==='exact'?'list':'quote'}});
+   remind(row.account_id);
+  },
+  /** Refuse a new paid call (transcription, search) when nothing is left. @param {string} id Account. @returns {object|null} Refusal or null. */
+  check(id){
+   if(mode()!=='enforce')return null;
+   ensureOpened(id);
+   const wallet=store.wallet('p:'+id),result={available:wallet?.available??0,refusal:!wallet||wallet.received===0?'unallocated':wallet.available<=0?'used_up':undefined};
+   return result.refusal?refusal(id,result):null;
+  },
+  /** Charge a finished transcription by its verified audio length and service. @param {string} id Account. @param {object} job `{id, duration, serviceVersion}`. @returns {void} */
+  asrSettle(id,job){
+   if(mode()==='off'||!Number.isFinite(job?.duration))return;
+   const rate=prices.asrPerHour?.[job.serviceVersion];
+   store.settle({key:'asr:'+job.id,account:id,kind:'asr',micros:typeof rate==='number'?Math.ceil(job.duration/3600*rate*MICROS_PER_YUAN):0,state:'estimated',
+    units:{seconds:Math.round(job.duration*10)/10},labels:{...placeLabels(id),model_requested:job.serviceVersion,basis:typeof rate==='number'?'list':'unpriced'}});
+   remind(id);
+  },
+  /** Charge one successful web search by its source. @param {string} id Account. @param {object} input `{searchId, source}`. @returns {void} */
+  searchCharge(id,{searchId,source}){
+   if(mode()==='off')return;
+   const rate=prices.searchPerCall?.[source];
+   store.settle({key:'search:'+searchId,account:id,kind:'search',micros:typeof rate==='number'?Math.ceil(rate*MICROS_PER_YUAN):0,state:'estimated',units:{searches:1},
+    labels:{...placeLabels(id),model_requested:source,basis:typeof rate==='number'?'list':'unpriced'}});
+   remind(id);
+  },
+  /** A person's money and reminder line, for their own progress bar and for Muse. @param {string} id Account. @returns {object} Money in fen. */
+  me(id){
+   const wallet=store.wallet('p:'+id)??{received:0,spent:0,held:0,available:0};
+   const lead=groupOf(id);
+   return {mode:mode(),total_fen:Math.floor(wallet.received/FEN),used_fen:Math.ceil((wallet.spent+wallet.held)/FEN),left_fen:Math.floor(wallet.available/FEN),
+    spent_micros:wallet.spent,held_micros:wallet.held,received_micros:wallet.received,
+    lead_name:lead&&lead!==id?nameOf(lead):null,admin:isAdmin(id),group:lead?'g:'+lead:null,dept:deptOf(id)?'d:'+deptOf(id):null,dept_name:deptOf(id)?deptNames.get(deptOf(id))??null:null};
+  },
+  /**
+   * Which accounts a viewer may see money for: everyone (owner, administrators), the department (head), the group (lead), or only self.
+   * @param {string} viewer Account.
+   * @returns {{all:boolean,accounts:Set<string>,wallets:Set<string>}} Visible people and wallets they may give from.
+   */
+  scope(viewer){
+   if(isAdmin(viewer))return {all:true,accounts:new Set(),wallets:new Set(['company'])};
+   const value=tree(),accountsSeen=new Set([viewer]),wallets=new Set();
+   if(value){
+    for(const [dept,heads] of value.heads)if(heads.has(viewer)){wallets.add('d:'+dept);for(const item of accounts.list())if(deptOf(item.id)===dept)accountsSeen.add(item.id);}
+    const members=value.groups.get(viewer);if(members){wallets.add('g:'+viewer);for(const member of members)accountsSeen.add(member);}
+   }
+   return {all:false,accounts:accountsSeen,wallets};
+  },
+  /**
+   * Move money as `actor`. A grant from the company to a person or a group is booked through the receiver's department.
+   * @param {object} input `{actor, requestId, from, to, fen, reason?, via:'console'|'muse'}`.
+   * @returns {object} Transfer result plus `from`, `to` money after it.
+   * @throws {CreditError} `forbidden` (403), `not_enough` (409), `request_conflict` (409) or invalid input (400).
+   */
+  transfer({actor,requestId,from,to,fen,reason=null,via}){
+   if(!Number.isSafeInteger(fen)||fen<=0||fen>100_000_000)throw new CreditError('invalid_amount');
+   if(via!=='console'&&via!=='muse')throw new CreditError('invalid_via');
+   const micros=fen*FEN;
+   if(!allowed(actor,from,to))throw new CreditError('forbidden',403);
+   const receiverDept=to.startsWith('p:')?deptOf(to.slice(2)):to.startsWith('g:')?deptOf(to.slice(2)):undefined;
+   const legs=from==='company'&&receiverDept&&!to.startsWith('d:')?[{from,to:'d:'+receiverDept,micros},{from:'d:'+receiverDept,to,micros}]:[{from,to,micros}];
+   return store.transfer({requestKey:'tx:'+actor+':'+requestId,legs,actor,via,reason});
+  },
+  /**
+   * Give every account created before `before` the one-time opening grant, booked through its department. Repeating it
+   * grants nobody twice; accounts created later get nothing from it.
+   * @param {object} input `{before}` ms; accounts with `createdAt` before it qualify.
+   * @returns {{granted:number,skipped:number}} New grants and accounts already granted or not qualifying.
+   */
+  opening({before}){
+   let granted=0,skipped=0;
+   for(const item of accounts.list()){if(openOne(item,before))granted++;else skipped++;}
+   return {granted,skipped};
+  },
+ };
+}

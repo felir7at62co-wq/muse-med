@@ -92,6 +92,12 @@ describe('maintained repository reference policy', () => {
       expect(findRepositoryReferences(file, `C=${commit}`, commits)).toEqual([{ file, line: 1, kind: 'commit-hash' }])
     }
   })
+  it('retains the commits that 体验测试 requests name, and checks a file of the same name elsewhere', () => {
+    const commit = 'f'.repeat(40)
+    const commits = new Set([commit])
+    expect(findRepositoryReferences('体验测试/待测/T-20261201-01-全流程从零.md', `main ${commit}`, commits)).toEqual([])
+    expect(findRepositoryReferences('docs/体验测试/说明.md', `main ${commit}`, commits)).toEqual([{ file: 'docs/体验测试/说明.md', line: 1, kind: 'commit-hash' }])
+  })
   const numericCommit = String(6_344_383)
 
   it.each([

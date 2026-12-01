@@ -1,0 +1,159 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {createCreditStore,MICROS_PER_YUAN as Y} from './credit-store.mjs';
+import {createCredit,parseMoneyTree,parseMode} from './credit.mjs';
+
+// 1 元 per million tokens in, 4 元 out; `gem` is 100 times dearer.
+const pricing={tokenYuan:(model,{input,output})=>({yuan:(input*1+output*4)/1e6*(model==='gem'?100:1),state:model==='ratio'?'estimated':'exact',version:'v1'})};
+const people=[
+ {id:'owner',username:'owner',createdAt:'2026-11-01T00:00:00.000Z'},
+ {id:'admin',username:'admin',admin:true,createdAt:'2026-11-01T00:00:00.000Z'},
+ {id:'lead',username:'lead',feishuIdentities:[{name:'张组长'}],createdAt:'2026-11-01T00:00:00.000Z'},
+ {id:'ann',username:'ann',createdAt:'2026-11-01T00:00:00.000Z'},
+ {id:'bob',username:'bob',createdAt:'2026-11-01T00:00:00.000Z'},
+ {id:'new',username:'new',createdAt:'2026-12-02T00:00:00.000Z'},
+ {id:'gone',username:'gone',disabled:true,createdAt:'2026-11-01T00:00:00.000Z'},
+];
+const organization={getSnapshot:()=>({updatedAt:'x',departments:[{id:'od-sales',name:'销售部',parentId:'0'},{id:'od-team',name:'一组',parentId:'od-sales'},{id:'od-ops',name:'运营部',parentId:'0'}],
+ accounts:{lead:{departmentIds:['od-team']},ann:{departmentIds:['od-team']},bob:{departmentIds:['od-ops']}}})};
+const moneyTree=at=>parseMoneyTree({version:1,generated_at:at,groups:{lead:['ann']},departments:{'od-sales':{heads:['lead']}}});
+
+function setup({mode='enforce',clock={t:Date.UTC(2026,11,1,4)}}={}){
+ const store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>clock.t});
+ const sent=[];
+ const accounts={ownerId:'owner',get:id=>people.find(item=>item.id===id),list:()=>people};
+ const state={mode};
+ const credit=createCredit({store,pricing,mode:()=>state.mode,tree:()=>moneyTree(clock.t),organization,accounts,notify:message=>{sent.push(message);},link:id=>'https://x/'+id,now:()=>clock.t});
+ return {store,credit,sent,state,clock};
+}
+const give=(credit,to,yuan,id=to)=>credit.transfer({actor:'admin',requestId:'r-'+id,from:'company',to,fen:yuan*100,via:'console'});
+
+test('off records nothing, record never refuses, enforce refuses with a sentence naming the lead',()=>{
+ const {store,credit,state}=setup({mode:'off'});
+ assert.equal(credit.chatBegin({account:'ann',requestId:'1',model:'m',bytes:300,maxTokens:100}),null);
+ assert.equal(store.charge('chat:1'),null);
+ state.mode='record';
+ assert.equal(credit.chatBegin({account:'ann',requestId:'2',model:'m',bytes:300,maxTokens:100}),null);
+ assert.equal(store.charge('chat:2').state,'held');
+ state.mode='enforce';
+ const refused=credit.chatBegin({account:'bob',requestId:'3',model:'m',bytes:300,maxTokens:100});
+ assert.equal(refused.status,402);assert.equal(refused.code,'quota_exhausted');assert.equal(refused.quota_kind,'unallocated');
+ assert.equal(refused.reason,'你还没有分到额度，先停一下；找组长或管理员分');
+ give(credit,'p:ann',100);
+ store.settle({key:'chat:2',micros:200*Y});
+ const used=credit.chatBegin({account:'ann',requestId:'4',model:'m',bytes:300,maxTokens:100});
+ assert.equal(used.quota_kind,'used_up');assert.equal(used.lead_name,'张组长');
+ assert.equal(used.reason,'你的额度用完了，先停一下；找组长 张组长 加，加完就能接着用');
+ assert.equal(credit.chatBegin({account:'admin',requestId:'5',model:'m',bytes:3,maxTokens:1}).reason,'你还没有分到额度，先停一下；你是管理员，可以在管理台额度页给自己加，或者跟 Muse 说「给我加额度」');
+});
+
+test('a chat request is charged at the price of the model that answered, from measured usage',()=>{
+ const {store,credit}=setup();give(credit,'p:ann',500);
+ assert.equal(credit.chatBegin({account:'ann',requestId:'c1',model:'m',bytes:3000,maxTokens:1000,labels:{bot_name:'转写'}}),null);
+ assert.equal(store.charge('chat:c1').held,5000);
+ credit.chatAttempt({requestId:'c1',model:'gem',bytes:3000,maxTokens:1000});
+ assert.equal(store.charge('chat:c1').held,500000);
+ credit.chatFinish({requestId:'c1',bytes:3000,record:{requested_model:'m',answered_model:'gem',forwarded_model:'gem',usage:{prompt_tokens:2000,completion_tokens:500,prompt_cache_hit_tokens:1000},upstream_request_id:'abcdefgh12'}});
+ const charge=store.charge('chat:c1');
+ assert.equal(charge.micros,400000);assert.equal(charge.model_answered,'gem');assert.equal(charge.basis,'list');assert.equal(charge.bot_name,'转写');
+ assert.equal(charge.group_id,'g:lead');assert.equal(charge.dept_id,'d:od-sales');assert.equal(charge.upstream_request_id,'abcdefgh12');
+ assert.deepEqual(charge.units,{input:2000,cached:1000,output:500});
+ assert.equal(store.wallet('p:ann').held,0);
+});
+
+test('a chat request no model answered is released; an answer without usage charges the input estimate',()=>{
+ const {store,credit}=setup();give(credit,'p:ann',500);
+ credit.chatBegin({account:'ann',requestId:'r1',model:'m',bytes:3000,maxTokens:1000});
+ credit.chatFinish({requestId:'r1',bytes:3000,record:{requested_model:'m',upstream_status:503,client_status:503}});
+ assert.equal(store.charge('chat:r1').state,'released');
+ credit.chatBegin({account:'ann',requestId:'r2',model:'m',bytes:3000,maxTokens:1000});
+ credit.chatFinish({requestId:'r2',bytes:3000,record:{requested_model:'m',upstream_status:200,client_status:200}});
+ assert.equal(store.charge('chat:r2').micros,1000);assert.equal(store.charge('chat:r2').basis,'quote');
+});
+
+test('a generation job needs its whole quote, settles at its cost, and releases when it costs nothing',()=>{
+ const {store,credit}=setup();give(credit,'p:ann',10);
+ const refused=credit.genHold({account:'ann',requestId:'v1',kind:'video',model:'seedance',quoteFen:6000});
+ assert.equal(refused.quota_kind,'not_enough');assert.equal(refused.need_fen,6000);assert.equal(refused.reason,'这一单要 ¥60.00，你只剩 ¥10.00；找组长 张组长 加');
+ assert.equal(credit.genHold({account:'ann',requestId:'v2',kind:'video',model:'seedance',quoteFen:600,labels:{batch_id:'b1'}}),null);
+ credit.genSettle({account_id:'ann',request_id:'v2',model:'seedance',units_json:'{}'},{status:'uncertain'});
+ assert.equal(store.charge('gen:ann:v2').state,'held');
+ credit.genSettle({account_id:'ann',request_id:'v2',model:'seedance',units_json:'{}'},{status:'done',cost_fen:550,cost_state:'exact',units_json:'{"seconds":5}'});
+ assert.equal(store.charge('gen:ann:v2').micros,5_500_000);assert.equal(store.charge('gen:ann:v2').batch_id,'b1');
+ credit.genHold({account:'ann',requestId:'v3',kind:'image',model:'gpt-image-2',quoteFen:20});
+ credit.genSettle({account_id:'ann',request_id:'v3',model:'gpt-image-2',units_json:'{}'},{status:'failed',cost_fen:0,cost_state:'estimated'});
+ assert.equal(store.charge('gen:ann:v3').state,'released');
+ assert.equal(store.wallet('p:ann').available,10*Y-5_500_000);
+});
+
+test('transcription and search are checked before and charged after',()=>{
+ const {store,credit}=setup();
+ assert.equal(credit.check('ann').quota_kind,'unallocated');
+ give(credit,'p:ann',1);
+ assert.equal(credit.check('ann'),null);
+ credit.asrSettle('ann',{id:'4f0c',duration:1800,serviceVersion:'standard-v2'});
+ assert.equal(store.charge('asr:4f0c').micros,400000);
+ credit.searchCharge('ann',{searchId:'s1',source:'deepseek'});
+ credit.searchCharge('ann',{searchId:'s2',source:'gpt'});
+ assert.equal(store.charge('search:s1').micros,5000);assert.equal(store.charge('search:s2').basis,'unpriced');
+});
+
+test('a grant from the company is booked through the receiver\'s department; leads and heads move only their own money',()=>{
+ const {store,credit}=setup();
+ const result=give(credit,'p:ann',100);
+ assert.deepEqual(result.legs.map(leg=>[leg.from,leg.to]),[['company','d:od-sales'],['d:od-sales','p:ann']]);
+ assert.equal(store.wallet('d:od-sales').available,0);
+ assert.throws(()=>credit.transfer({actor:'lead',requestId:'x',from:'company',to:'p:ann',fen:1,via:'muse'}),{code:'forbidden'});
+ give(credit,'d:od-sales',300,'dept');
+ assert.equal(credit.transfer({actor:'lead',requestId:'y',from:'d:od-sales',to:'g:lead',fen:20000,via:'muse'}).repeated,false);
+ assert.equal(credit.transfer({actor:'lead',requestId:'z',from:'g:lead',to:'p:ann',fen:5000,via:'console'}).repeated,false);
+ assert.throws(()=>credit.transfer({actor:'lead',requestId:'w',from:'g:lead',to:'p:bob',fen:1,via:'console'}),{code:'forbidden'});
+ assert.throws(()=>credit.transfer({actor:'ann',requestId:'v',from:'p:ann',to:'p:bob',fen:1,via:'muse'}),{code:'forbidden'});
+ assert.equal(credit.transfer({actor:'lead',requestId:'back',from:'p:ann',to:'g:lead',fen:2000,via:'muse'}).repeated,false);
+ assert.equal(store.wallet('p:ann').available,130*Y);
+ assert.equal(credit.transfer({actor:'admin',requestId:'self',from:'company',to:'p:admin',fen:500000,via:'console'}).repeated,false,'an administrator may give to themself, and it is recorded');
+ assert.equal(store.transfers({wallet:'p:admin'})[0].actor,'admin');
+});
+
+test('the opening grant reaches existing enabled accounts once, through their department, and not newcomers',()=>{
+ const {store,credit}=setup();
+ assert.deepEqual(credit.opening({before:Date.UTC(2026,11,1)}),{granted:5,skipped:2});
+ assert.deepEqual(credit.opening({before:Date.UTC(2026,11,1)}),{granted:0,skipped:7});
+ assert.equal(store.wallet('p:ann').received,5000*Y);assert.equal(store.wallet('d:od-sales').received,10000*Y);
+ assert.equal(store.wallet('p:new'),null);assert.equal(store.wallet('p:owner').received,5000*Y);
+});
+
+test('reminders go to the person and their lead at the highest step reached; the owner hears at 50%',async()=>{
+ const {credit,sent}=setup();give(credit,'p:ann',10);give(credit,'p:owner',10);
+ credit.asrSettle('ann',{id:'a1',duration:3600*10,serviceVersion:'flash'});
+ credit.asrSettle('owner',{id:'a2',duration:3600*1.2,serviceVersion:'flash'});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(sent.map(item=>item.accounts),[['ann','lead'],['owner']]);
+ assert.match(sent[0].text,/^ann 的额度用完了（共 ¥10.00）/);
+ assert.match(sent[1].text,/^owner 的额度已用到 50%（已用 ¥5.40，共 ¥10.00，还剩 ¥4.60）/);
+});
+
+test('me shows total, used and left for the progress bar',()=>{
+ const {credit}=setup();give(credit,'p:ann',100);
+ credit.genHold({account:'ann',requestId:'q',kind:'image',model:'x',quoteFen:20});
+ const me=credit.me('ann');
+ assert.equal(me.total_fen,10000);assert.equal(me.used_fen,20);assert.equal(me.left_fen,9980);assert.equal(me.lead_name,'张组长');assert.equal(me.dept_name,'销售部');
+});
+
+test('mode and money-tree files are validated',()=>{
+ assert.equal(parseMode({mode:'record'}),'record');
+ assert.throws(()=>parseMode({mode:'on'}));
+ assert.throws(()=>parseMoneyTree({version:1,generated_at:1,groups:{'bad id':[]}}));
+});
+
+test('an account created before the opening cutoff gets its grant on its first paid call, a newcomer does not',()=>{
+ const clock={t:Date.UTC(2026,11,1,4)},store=createCreditStore(new DatabaseSync(':memory:'),{now:()=>clock.t});
+ const accounts={ownerId:'owner',get:id=>people.find(item=>item.id===id),list:()=>people};
+ const credit=createCredit({store,pricing,mode:()=>'enforce',organization,accounts,openingBefore:Date.UTC(2026,11,1),now:()=>clock.t});
+ assert.equal(credit.chatBegin({account:'ann',requestId:'o1',model:'m',bytes:30,maxTokens:10}),null);
+ assert.equal(store.wallet('p:ann').received,5000*Y);
+ assert.deepEqual(store.transfers({wallet:'p:ann'}).map(item=>[item.from,item.to,item.via]),[['d:od-sales','p:ann','opening']]);
+ assert.equal(credit.chatBegin({account:'new',requestId:'o2',model:'m',bytes:30,maxTokens:10}).quota_kind,'unallocated');
+ assert.deepEqual(credit.opening({before:Date.UTC(2026,11,1)}),{granted:4,skipped:3});
+});

@@ -2,8 +2,20 @@
 
 const TOKEN_VARIABLES=new Set(['p','c','cr','cc','cc1h','img','img_cr','img_c','audio','audio_c']);
 const MAX_EXPRESSION=4000,MAX_DEPTH=64;
-/** MediaKit upscale price per source second, in fen (Jingliu `mediakit_upscale_cost`, rounded up per job). */
+/** MediaKit standard upscale at 720P and ≤30 fps, per output second, in fen (0.75 元/分钟, Volcengine's list price the owner gave on 12-01). */
 export const MEDIAKIT_UPSCALE_FEN_PER_SECOND=1.25;
+/** Volcengine AI MediaKit list prices (owner, 12-01): standard upscale 元/分钟 before the resolution × fps coefficient, and the pro subtitle-erase tool (精细化版) 元/分钟 of erased length. */
+export const MEDIAKIT_PRICES=Object.freeze({upscaleStandardPerMinute:0.75,erasePerMinute:1});
+const UPSCALE_ROWS={'240p':1,'360p':1,'480p':1,'540p':1,'720p':1,'1080p':2,'2k':4,'4k':8,'6k':16,'8k':32};
+/** MediaKit upscale coefficient: output resolution row (by short edge) times the frame-rate column (≤30, ≤60, ≤120 fps).
+ * @param {string} resolution Output resolution such as `1080p`.
+ * @param {number|null} [fps] Output frame rate; unknown counts as ≤30.
+ * @returns {number|null} Coefficient, or null for an unknown resolution.
+ */
+export function mediakitUpscaleCoefficient(resolution,fps=null){
+ const row=UPSCALE_ROWS[String(resolution).toLowerCase()];if(!row)return null;
+ return row*(Number.isFinite(fps)&&fps>60?4:Number.isFinite(fps)&&fps>30?2:1);
+}
 // Seedance billing tokens = seconds × width × height × 24 fps / 1024 (Volcengine formula; 剧变's own examples match it).
 const VIDEO_PIXELS={'480p':854*480,'720p':1280*720,'1080p':1920*1080,'2k':2560*1440,'4k':3840*2160};
 const fenOf=yuan=>Number.isFinite(yuan)&&yuan>=0?Math.ceil(yuan*100-1e-9):null;
@@ -159,19 +171,24 @@ export function createGenPricing({url='https://gw.jubianai.net/api/pricing',fetc
   return list;
  }
  const row=model=>current()?.rows.get(model);
- /** Price token usage for one model row in fen. */
- function tokenPrice(model,{input=0,output=0,image=0,cached=0}){
+ /** Price token usage for one model row in 元, not rounded (chat calls cost fractions of a fen). */
+ function tokenYuan(model,{input=0,output=0,image=0,cached=0}){
   const entry=row(model);
-  if(!list)return {fen:null,state:'unpriced',why:'剧变价目表暂时取不到'};
-  if(!entry||entry.badExpr)return {fen:null,state:'unpriced',why:'剧变价目表里没有这个模型的价格'};
+  if(!list)return {yuan:null,state:'unpriced',why:'剧变价目表暂时取不到'};
+  if(!entry||entry.badExpr)return {yuan:null,state:'unpriced',why:'剧变价目表里没有这个模型的价格'};
   if(entry.expr){
    const text=Math.max(0,input-image-cached);
-   try{return {fen:fenOf(evaluateBillingExpr(entry.expr,{tokens:{p:text,cr:cached,img:image,c:output,len:input},at:now()})*list.group),state:'exact'};}
-   catch(error){void error;return {fen:null,state:'unpriced',why:'剧变价目表里这个模型的价格算不出来'};}
+   try{return {yuan:evaluateBillingExpr(entry.expr,{tokens:{p:text,cr:cached,img:image,c:output,len:input},at:now()})*list.group,state:'exact'};}
+   catch(error){void error;return {yuan:null,state:'unpriced',why:'剧变价目表里这个模型的价格算不出来'};}
   }
   if(entry.quotaType===0&&entry.modelRatio>0&&Number.isFinite(entry.completionRatio)&&entry.completionRatio>=0)
-   return {fen:fenOf((input+output*entry.completionRatio)*entry.modelRatio*list.group/quotaPerYuan),state:'estimated'};
-  return {fen:null,state:'unpriced',why:'剧变价目表里没有这个模型的价格'};
+   return {yuan:(input+output*entry.completionRatio)*entry.modelRatio*list.group/quotaPerYuan,state:'estimated'};
+  return {yuan:null,state:'unpriced',why:'剧变价目表里没有这个模型的价格'};
+ }
+ /** Price token usage for one model row in fen. */
+ function tokenPrice(model,usage){
+  const price=tokenYuan(model,usage);
+  return price.yuan===null?{fen:null,state:price.state,why:price.why}:{fen:fenOf(price.yuan),state:price.state};
  }
  function factsPrice(model,facts){
   const entry=row(model);
@@ -222,26 +239,52 @@ export function createGenPricing({url='https://gw.jubianai.net/api/pricing',fetc
    if(Number.isSafeInteger(tokens)&&tokens>=0){const price=factsPrice(model,{tokens,resolution:String(resolution).toLowerCase(),video_input:'none'});if(price.fen!==null)return price;}
    return quoteFen===null||quoteFen===undefined?{fen:null,state:'unpriced'}:{fen:quoteFen,state:'estimated'};
   },
-  /** Quote a MediaKit upscale; the source length may be unknown before MediaKit reports it.
-   * @param {number|null} seconds Source length.
+  /** Price chat token usage in 元 without rounding, for the money ledger.
+   * @param {string} model 剧变 model id.
+   * @param {object} usage `{input, cached, output}` token counts.
+   * @returns {{yuan:number|null, state:string, why?:string, version:string|null}} Price; `exact` from a price expression, `estimated` from a ratio only.
+   */
+  tokenYuan(model,usage){return {...tokenYuan(model,usage),version:list?.version??null};},
+  /** Quote a MediaKit standard upscale by output length, resolution and frame rate; the length may be unknown before MediaKit reports it.
+   * @param {number|null} seconds Source (= output) length.
+   * @param {string} [resolution] Output resolution (default 720p).
    * @returns {{fen:number|null, basis:string, state:string}} Quote in fen.
    */
-  upscale(seconds){
-   if(!Number.isFinite(seconds)||seconds<=0)return {fen:null,state:'unpriced',basis:'按源视频每秒 1.25 分计；源视频时长未知，出片后按火山回报的时长结算'};
-   const fen=Math.ceil(seconds*MEDIAKIT_UPSCALE_FEN_PER_SECOND-1e-9);
-   return {fen,state:'estimated',basis:`按源视频 ${Math.round(seconds*10)/10} 秒 × 1.25 分/秒`};
+  upscale(seconds,resolution='720p'){
+   const coefficient=mediakitUpscaleCoefficient(resolution);
+   if(coefficient===null)return {fen:null,state:'unpriced',basis:'这个分辨率没有画质提升的价'};
+   if(!Number.isFinite(seconds)||seconds<=0)return {fen:null,state:'unpriced',basis:`标准版每分钟 ¥${MEDIAKIT_PRICES.upscaleStandardPerMinute} × 系数 ${coefficient}；源视频时长未知，出片后按火山回报的时长结算`};
+   return {fen:fenOf(seconds/60*coefficient*MEDIAKIT_PRICES.upscaleStandardPerMinute),state:'estimated',basis:`标准版 ${Math.round(seconds*10)/10} 秒 × 每分钟 ¥${MEDIAKIT_PRICES.upscaleStandardPerMinute} × 系数 ${coefficient}（${resolution}）`};
   },
-  /** Settle an upscale from MediaKit's reported duration.
-   * @param {number|undefined} seconds Reported duration.
+  /** Settle an upscale from MediaKit's reported output length and frame rate.
+   * @param {number|undefined} seconds Reported length.
+   * @param {number|null} quoteFen Reserved quote.
+   * @param {string} [resolution] Output resolution (default 720p).
+   * @param {number|null} [fps] Reported frame rate.
+   * @returns {{fen:number|null, state:string}} Cost in fen.
+   */
+  upscaleCost(seconds,quoteFen,resolution='720p',fps=null){
+   const coefficient=mediakitUpscaleCoefficient(resolution,fps);
+   if(coefficient!==null&&Number.isFinite(seconds)&&seconds>=0)return {fen:fenOf(seconds/60*coefficient*MEDIAKIT_PRICES.upscaleStandardPerMinute),state:'exact'};
+   return quoteFen===null||quoteFen===undefined?{fen:null,state:'unpriced'}:{fen:quoteFen,state:'estimated'};
+  },
+  /** Quote a subtitle erase (pro tool, 精细化版) by the video length, since our calls give no time ranges.
+   * @param {number|null} [seconds] Source length.
+   * @returns {{fen:number|null, basis:string, state:string}} Quote in fen.
+   */
+  erase(seconds=null){
+   if(!Number.isFinite(seconds)||seconds<=0)return {fen:null,state:'unpriced',basis:`精细化版每分钟 ¥${MEDIAKIT_PRICES.erasePerMinute}；源视频时长未知，出片后按火山回报的时长结算`};
+   return {fen:fenOf(seconds/60*MEDIAKIT_PRICES.erasePerMinute),state:'estimated',basis:`精细化版 ${Math.round(seconds*10)/10} 秒 × 每分钟 ¥${MEDIAKIT_PRICES.erasePerMinute}`};
+  },
+  /** Settle an erase from MediaKit's reported length.
+   * @param {number|undefined} seconds Reported length.
    * @param {number|null} quoteFen Reserved quote.
    * @returns {{fen:number|null, state:string}} Cost in fen.
    */
-  upscaleCost(seconds,quoteFen){
-   if(Number.isFinite(seconds)&&seconds>=0)return {fen:Math.ceil(seconds*MEDIAKIT_UPSCALE_FEN_PER_SECOND-1e-9),state:'exact'};
+  eraseCost(seconds,quoteFen){
+   if(Number.isFinite(seconds)&&seconds>=0)return {fen:fenOf(seconds/60*MEDIAKIT_PRICES.erasePerMinute),state:'exact'};
    return quoteFen===null||quoteFen===undefined?{fen:null,state:'unpriced'}:{fen:quoteFen,state:'estimated'};
   },
-  /** Subtitle erase has no confirmed Volcengine price yet. @returns {{fen:null, basis:string, state:string}} Unpriced quote. */
-  erase(){return {fen:null,state:'unpriced',basis:'字幕擦除还没有定价（火山价格未核对）'};},
   /** Health view without prices. @returns {object} Load state. */
   status(){return {loaded:!!list,loadedAt:Number.isFinite(loadedAt)?loadedAt:null,version:list?.version??null,models:list?.rows.size??0};},
  };

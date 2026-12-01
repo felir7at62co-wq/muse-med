@@ -279,7 +279,7 @@ test('a video supplier failure offers alternatives and never resubmits; unanswer
  assert.equal(s.jubian.calls.filter(call=>call.op==='submit').length,3);
 });
 
-test('MediaKit upscale prices the reported duration, erase stays unpriced, both name our signed source',async t=>{
+test('MediaKit upscale and erase price the reported duration at Volcengine list prices, both name our signed source',async t=>{
  const calls=[];
  const mediakit={async submitUpscale(input){calls.push(['upscale',input]);return {taskId:'mk-1'};},async submitErase(input){calls.push(['erase',input]);return {taskId:'mk-2'};},
   async status(kind){return {state:'succeeded',resultUrl:'https://mediakit.example/out.mp4',durationSec:kind==='upscale'?12.4:8};}};
@@ -287,17 +287,17 @@ test('MediaKit upscale prices the reported duration, erase stays unpriced, both 
  const upload=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/mp4',bytes:5_000_000,sha256:'b'.repeat(64)}});
  s.tos.objects.set(s.tos.puts[0].key,{bytes:5_000_000,contentType:'video/mp4'});
  const quote=await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:upload.body.ref}});
- assert.deepEqual(quote.body,{fen:null,yuan:null,basis:'MediaKit 画质提升，按源视频每秒 1.25 分计；源视频时长未知，出片后按火山回报的时长结算',model:'mediakit-upscale'});
+ assert.deepEqual(quote.body,{fen:null,yuan:null,basis:'MediaKit 画质提升，标准版每分钟 ¥0.75 × 系数 2；源视频时长未知，出片后按火山回报的时长结算',model:'mediakit-upscale'});
  const up=await s.settled((await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'u1',source:upload.body.ref,carded:false}})).body.job_id);
- assert.equal(up.state,'done');assert.deepEqual(up.cost,{fen:16,yuan:'0.16',state:'exact',basis:'MediaKit 画质提升，按源视频 12.4 秒 × 1.25 分'});
+ assert.equal(up.state,'done');assert.deepEqual(up.cost,{fen:31,yuan:'0.31',state:'exact',basis:'MediaKit 画质提升标准版，按 12.4 秒、1080p'});
  assert.equal(calls[0][1].resolution,'1080p');assert.equal(calls[0][1].clientToken,up.job_id);assert.match(calls[0][1].videoUrl,/X-Tos-Signature/);
  const er=await s.settled((await s.call('POST','/api/muse/gen/erase',{body:{request_id:'e1',source:upload.body.ref,region:{x:0,y:0.7,w:1,h:0.2},carded:false}})).body.job_id);
- assert.equal(er.state,'done');assert.deepEqual(er.cost,{fen:null,yuan:null,state:'unpriced',basis:'MediaKit 字幕擦除，还没有定价'});
+ assert.equal(er.state,'done');assert.deepEqual(er.cost,{fen:14,yuan:'0.14',state:'exact',basis:'MediaKit 字幕擦除精细化版，按 8 秒'});
  assert.deepEqual(calls[1][1].region,{x:0,y:0.7,w:1,h:0.2});
  assert.equal((await s.call('POST','/api/muse/gen/erase',{body:{request_id:'e2',source:upload.body.ref,region:{x:0.5,y:0,w:0.6,h:1},carded:false}})).status,400);
  const again=await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'u2',source:up.outputs[0].ref,carded:false}});
  assert.equal(again.status,202,'a generated clip can be upscaled');
- assert.equal((await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:up.outputs[0].ref}})).body.fen,16,'its stored length prices the quote');
+ assert.equal((await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:up.outputs[0].ref}})).body.fen,31,'its stored length prices the quote');
 });
 
 test('media links: owner, viewers, readiness, thumbnails and unknown refs',async t=>{

@@ -2,6 +2,7 @@ import {publicModelCatalog,publicModelMetadata,neutralModelNames,PUBLIC_MODEL_ID
 import {observeModelUsageBytes} from './model-usage-stream.mjs';
 import {forwardMeteredModel} from './model-usage.mjs';
 import {forwardAlongChain,movesOn,requestSnapshot} from './model-fallback.mjs';
+import {creditLabels,quotaErrorBody} from './credit-labels.mjs';
 // Vendor credentials stay in the gateway's private data directory, never in a tenant mount.
 import http from 'node:http';
 import https from 'node:https';
@@ -235,7 +236,7 @@ export function resolveModelReasoning(config,body){
  * @returns {http.Server} HTTP relay; closing it releases only an internally created pool.
  * @throws {Error} The public catalog policy is invalid.
  */
-export function createModelRelay({config,globalModels,flashRouting,modelCatalog='selected',publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=new Map(),secret,accounts,forward=forwardModel,keyPoolPolicy=resolveModelKeyPoolPolicy(),keyPool,metadataSink,usageLedger,modelUsage,fallback}){
+export function createModelRelay({config,globalModels,flashRouting,modelCatalog='selected',publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=new Map(),secret,accounts,forward=forwardModel,keyPoolPolicy=resolveModelKeyPoolPolicy(),keyPool,metadataSink,usageLedger,modelUsage,fallback,credit}){
  publicModelCatalog(modelCatalog);
  const active=new Map();
  const poolKeys=()=>globalModels?.credentialPool?.('zhipu-official')??[];
@@ -247,7 +248,7 @@ export function createModelRelay({config,globalModels,flashRouting,modelCatalog=
    sensitiveTokens:[typeof req.headers.authorization==='string'?req.headers.authorization.replace(/^Bearer /,''):undefined]}):undefined;
   if(metadata)res.setHeader('x-muse-server-request-id',metadata.serverRequestId);
   const fail=(status,message,headers={},error)=>{metadata?.client(status);metadata?.failed('request_rejected');if(res.headersSent){res.destroy();return;}res.writeHead(status,{'content-type':'application/json','cache-control':'no-store',...headers});res.end(JSON.stringify({error:error??{message}}));};
-  let controllers,controller,abort,id,lease,queueMs,usageTicket;
+  let controllers,controller,abort,id,lease,queueMs,usageTicket,bodyBytes=0,charged=false;
   try{
    const token=req.headers.authorization?.replace(/^Bearer /,'');id=token?.split('.')[0];
    if(!/^[a-f0-9]{16}\.[a-f0-9]{64}$/.test(token||'')||!timingSafeEqual(Buffer.from(token),Buffer.from(accountToken(secret,id)))||!accounts.get(id)||accounts.get(id).disabled){fail(401,'工作间认证失效',{[AUTH_MARK]:AUTH_SESSION});return;}
@@ -264,7 +265,7 @@ export function createModelRelay({config,globalModels,flashRouting,modelCatalog=
    controllers=active.get(id)||new Set();active.set(id,controllers);
    controller=new AbortController();controllers.add(controller);abort=()=>controller.abort();req.on('aborted',abort);res.on('close',abort);
    let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;metadata?.ingress(size);if(size>REQUEST_LIMIT_BYTES){fail(413,'',{},payloadTooLarge({limitBytes:REQUEST_LIMIT_BYTES}));return;}chunks.push(chunk);}
-   metadata?.ingress(size,true);
+   metadata?.ingress(size,true);bodyBytes=size;
    let body;try{body=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{fail(400,'请求格式错误');return;}
    if(!body||typeof body.model!=='string'||!Array.isArray(body.messages)){fail(400,'请选择管理员配置的统一模型');return;}
    const isFlash=flashRouting?.matches(route,body.model);
@@ -298,6 +299,10 @@ export function createModelRelay({config,globalModels,flashRouting,modelCatalog=
     try{resolveModelReasoning(current,body);}catch(error){fail(400,error.message);return;}
     shape(current,body);
    }
+   // The money ledger holds this request's upper cost before any model sees it; a refusal is final (no model of the chain is tried).
+   const refused=metadata&&credit?.chatBegin({account:id,requestId:metadata.serverRequestId,model:requested,bytes:size,maxTokens:body.max_tokens??body.max_completion_tokens,labels:creditLabels(req.headers)});
+   if(refused){fail(402,refused.reason,{},quotaErrorBody(refused));return;}
+   charged=!!(metadata&&credit);
    const send=(settings,provider,target,moveOn)=>forwardMeteredModel({ledger:modelUsage,accountId:id,provider,model:settings.model,entry:'legacy',
     forward:flash?request=>flash.forward({req,accountId:id,body:request.body,res,signal:request.signal,metadata,forward:options=>forward({...options,usage:request.usage})}):options=>forward({...options,...moveOn?{moveOn}:{}}),
     request:{config:settings,body:target,res,signal:controller.signal,queueMs,metadata}});
@@ -314,6 +319,7 @@ export function createModelRelay({config,globalModels,flashRouting,modelCatalog=
      if(usable)try{resolveModelReasoning(settings,target);}catch{delete target.reasoning_effort;delete target.thinking;try{resolveModelReasoning(settings,target);}catch{usable=false;}}
      if(!usable){if(last){fail(503,'模型暂时都不可用，请稍后重试');return;}return {movedOn:true,code:'not_configured',status:null};}
      shape(settings,target);metadata?.answeredBy(candidate.id);res.setHeader('x-muse-model-answered',candidate.id);
+     if(charged)credit.chatAttempt({requestId:metadata.serverRequestId,model:candidate.id,bytes:size,maxTokens:target.max_tokens??target.max_completion_tokens});
      return send(settings,candidate.route,target,last?undefined:movesOn);
     }});
   }catch(error){metadata?.failed(controller?.signal.aborted&&!res.writableFinished?'cancelled':'transport',error);if(controller?.signal.aborted)fail(401,'账户失效或请求已取消');
@@ -321,6 +327,7 @@ export function createModelRelay({config,globalModels,flashRouting,modelCatalog=
    else{console.error('[muse-model-relay] 连接失败');fail(502,'模型服务连接失败，请联系管理员检查配置。');}}
   finally{
    const record=metadata?.finish(res.statusCode);lease?.release();if(abort){req.off('aborted',abort);res.off('close',abort);}if(controller)controllers?.delete(controller);if(controllers?.size===0)active.delete(id);
+   if(charged)try{credit.chatFinish({requestId:metadata.serverRequestId,bytes:bodyBytes,record});}catch(error){console.error('[muse-credit] Cloud charge was not settled: '+String(error?.code??error?.message??'error').slice(0,80));}
    if(usageTicket)try{await usageLedger.finish(usageTicket,record);}catch(error){console.error('[muse-usage] Cloud result remains unconfirmed; inspect the usage ledger.');}
   }
  });server.on('close',()=>{accounts.off('change',changed);for(const controllers of active.values())for(const controller of controllers)controller.abort();if(!keyPool)pool.close();});return server;

@@ -3,6 +3,7 @@
  * gateway's original official DeepSeek credential, then the Jubian gateway's OpenAI Responses and Claude Messages search with
  * the Jubian credential. A source without its credential is skipped. Credentials remain server-owned.
  */
+import {randomUUID} from 'node:crypto';
 import {scheduleSessionExpiry} from './session-expiry.mjs';
 
 const DEEPSEEK_ENDPOINT='https://api.deepseek.com/v1/tools/search';
@@ -189,7 +190,7 @@ const attempts={
  * @param {object} options Private model directory, validated policy, transport and session verifier.
  * @returns {object} Authenticated route handler plus token revocation and awaited shutdown.
  */
-export function createWebSearch({globalModels,policy=resolveWebSearchPolicy(),fetcher=fetch,now=Date.now,validSession=()=>true}={}){
+export function createWebSearch({globalModels,policy=resolveWebSearchPolicy(),fetcher=fetch,now=Date.now,validSession=()=>true,credit}={}){
  const expected=resolveWebSearchPolicy({
   MUSE_WEB_SEARCH_ENABLED:String(policy.enabled),MUSE_WEB_SEARCH_TIMEOUT_MS:policy.timeoutMs,
   MUSE_WEB_SEARCH_REQUESTS_PER_MINUTE:policy.requestRatePerMinute,MUSE_WEB_SEARCH_MAX_CONCURRENT_PER_USER:policy.maxConcurrentPerUser,
@@ -242,10 +243,13 @@ export function createWebSearch({globalModels,policy=resolveWebSearchPolicy(),fe
    const sources=expected.order.map(kind=>({kind,key:attempts[kind].credential(globalModels,expected)})).filter(source=>source.key);
    if(!sources.length)throw failure(503,'web_search_unavailable');
    if(!validSession(session))throw failure(401,'account_session_expired');
-   let result,last;
+   // The money ledger refuses a search when nothing is left, before any source is asked.
+   const refused=credit?.check(session.id);
+   if(refused){answer(res,402,{error:refused.reason,error_code:'quota_exhausted',quota_kind:refused.quota_kind,left_fen:refused.left_fen,...refused.lead_name?{lead_name:refused.lead_name}:{}});return;}
+   let result,last,source;
    for(const {kind,key} of sources){
     controller.signal.throwIfAborted();
-    try{const found=await attempt(kind,input.query,count,key,controller.signal);last=undefined;if(found.results.length){result=found;break;}result??=found;}
+    try{const found=await attempt(kind,input.query,count,key,controller.signal);last=undefined;if(found.results.length){result=found;source=kind;break;}if(!result){result=found;source=kind;}}
     catch(error){if(controller.signal.aborted)throw error;last=error;}
    }
    // A route that answered without citations, even only once, makes the outcome an empty valid result; only all-error attempts fail.
@@ -254,6 +258,7 @@ export function createWebSearch({globalModels,policy=resolveWebSearchPolicy(),fe
    if(Buffer.byteLength(JSON.stringify(result))>CLIENT_RESPONSE_BYTES)throw failure(502,'web_search_invalid_response');
    controller.signal.throwIfAborted();if(!validSession(session))throw failure(401,'account_session_expired');
    answer(res,200,result);
+   if(source)try{credit?.searchCharge(session.id,{searchId:randomUUID(),source});}catch(error){console.error('[muse-credit] Search charge was not recorded: '+String(error?.code??error?.message??'error').slice(0,80));}
   }catch(error){
    if(entry.revoked||!validSession(session))deny(res,401,'account_session_expired');
    else if(closed)deny(res,503,'web_search_unavailable');
