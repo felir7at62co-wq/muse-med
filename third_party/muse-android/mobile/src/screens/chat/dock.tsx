@@ -13,7 +13,8 @@ import type { Bot } from '../../connection.ts'
 import type { LearningProposal } from './learning.ts'
 import { initialShimmerOpacity, startShimmerLoop } from './shimmer.ts'
 import { agentEditRows, lineDiff } from '../../../../ds-bot/src/client/learning-card-model.js'
-import { MONEY_CARD_TITLE, MoneyCard } from '../../muse/MoneyCard.tsx'
+import { MoneyCard } from '../../muse/MoneyCard.tsx'
+import { MONEY_CARD_TITLE } from '../../muse/money.ts'
 
 type Call = (endpoint: string, payload?: unknown) => Promise<unknown>
 

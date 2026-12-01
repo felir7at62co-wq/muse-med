@@ -7,11 +7,9 @@ import { Pressable, StyleSheet, Text, View } from 'react-native'
 import type { Approval } from '../connection.ts'
 import { t } from '../ui/i18n.ts'
 import { radius, type as typeScale, type Palette } from '../ui/tokens.ts'
+import { MONEY_CARD_TITLE } from './money.ts'
 
 type Call = (endpoint: string, payload?: unknown) => Promise<unknown>
-
-/** The dock card's title for a money card. */
-export const MONEY_CARD_TITLE = '确认花钱'
 
 export function MoneyCard({ approval, call, p }: { approval: Approval; call: Call; p: Palette }) {
   const [busy, setBusy] = useState(false)
