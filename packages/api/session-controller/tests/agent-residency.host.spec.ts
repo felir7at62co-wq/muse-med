@@ -180,6 +180,40 @@ describe('idle Agent eviction', () => {
     expect(reresolved).toEqual({ agent: running })
   })
 
+  it('keeps the Agent resident until queued model and image admission operations finish', async () => {
+    const { ctx, agents, create } = await harness(FAST)
+    const agent = title(await create('admitting'))
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const work = agents.serializeImageAdmission(agent, async () => {
+      entered.resolve(undefined)
+      await release.promise
+    })
+    await entered.promise
+    const selected = { provider: 'mock', model: 'alternate' }
+    const selection = agents.serializeImageAdmission(agent, () => {
+      agent.model.select(selected)
+      return Promise.resolve()
+    })
+    void selection.catch(() => undefined)
+    const gone = disposalOf(ctx, agent.id)
+    const sweep = disposalOf(ctx, 'sweep-marker')
+    title(await create('sweep-marker'))
+    try {
+      await sweep
+      expect(ctx.agents.get(agent.id)).toBe(agent)
+    } finally {
+      release.resolve(undefined)
+      await work
+      await selection
+    }
+
+    await gone
+    const resolved = await agents.resolveAgent(agent.id)
+    if ('error' in resolved) throw resolved.error
+    expect(resolved.agent.model.current()).toMatchObject(selected)
+  })
+
   it('evicts the least recently used idle Agent above the resident cap without an idle lifetime', async () => {
     const { ctx, create } = await harness({ idleTtlMs: 0, sweepIntervalMs: 5, maxResident: 1 })
     const older = title(await create('older'))
