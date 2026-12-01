@@ -119,7 +119,7 @@ describe('assOutline', () => {
 describe('deliveryScaleFilter', () => {
   it('fills the delivery frame and fixes the pixel format', () => {
     expect(deliveryScaleFilter()).toBe('scale=1440:2560:force_original_aspect_ratio=increase,crop=1440:2560,'
-      + 'tpad=stop_mode=clone:stop_duration=0.016666667,fps=60,format=yuv420p')
+      + 'fps=60,tpad=stop_mode=clone:stop=1,format=yuv420p')
   })
 
   it('uses the requested format when the frame is blended instead of encoded', () => {

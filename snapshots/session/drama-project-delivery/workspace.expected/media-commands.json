@@ -53,7 +53,7 @@
       "-t",
       "5.000000",
       "-vf",
-      "scale=480:854:force_original_aspect_ratio=increase,crop=480:854,tpad=stop_mode=clone:stop_duration=0.041666667,fps=24,format=yuv420p",
+      "scale=480:854:force_original_aspect_ratio=increase,crop=480:854,fps=24,tpad=stop_mode=clone:stop=1,format=yuv420p",
       "-an",
       "-r",
       "24",
