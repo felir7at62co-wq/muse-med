@@ -2336,6 +2336,15 @@ export const FR = {
   'No model': "Aucun modèle",
   Proposal: "Proposition",
   Alert: "Alerte",
+  'Reviewing this action…': "Examen de cette action…",
+  Inbox: "Boîte de réception",
+  'Inbox, {count} waiting for you': "Boîte de réception, {count} en attente de vous",
+  'Open in chat': "Voir dans la discussion",
+  Handled: "Traité",
+  'Nothing waits for you': "Rien ne vous attend",
+  'No new replies': "Aucune nouvelle réponse",
+  'New replies': "Nouvelles réponses",
+  'Filter by Bot or group chat': "Filtrer par Bot ou discussion de groupe",
 }
 
 export const HOST_ERRORS_FR = [

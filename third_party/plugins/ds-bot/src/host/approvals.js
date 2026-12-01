@@ -23,9 +23,39 @@ export function install(rt) {
     }
   }
 
+  // Muse: a request that spends money stays on DSH's own card in the Bot's chat (approval.requestMoney). While it
+  // waits the Inbox lists it too (inbox.js), pointing to that chat, where the card is answered.
+  const moneyWaits = new Map()
+  const waitForMoney = async (request, next) => {
+    const sessionId = request.agent?.session?.id ?? request.agent?.id
+    const owner = sessionId === undefined ? undefined : rt.groupOwners.get(sessionId)
+    const botId = owner?.botId ?? (sessionId === undefined ? undefined : rt.chatOwners.get(sessionId))
+    if (botId === undefined) return next()
+    const key = typeof request.callId === 'string' && request.callId !== '' ? request.callId : randomUUID()
+    moneyWaits.set(key, { botId, sessionId, ...(owner?.roomId ? { roomId: owner.roomId } : {}), reason: String(request.reason ?? request.toolName ?? '').slice(0, 300), at: Date.now() })
+    rt.inboxChanged?.()
+    try { return await next() } finally {
+      moneyWaits.delete(key)
+      rt.inboxChanged?.()
+    }
+  }
+  ctx.effect(() => {
+    let off
+    // The Inbox installs after this module; its source list is ready once every module has.
+    const start = setTimeout(() => {
+      off = rt.addInboxSource?.(() => [...moneyWaits].map(([key, wait]) => ({
+        kind: 'approval', group: 'decide', ref: `money:${key}`, at: wait.at, botId: wait.botId, sessionId: wait.sessionId,
+        ...(wait.roomId ? { roomId: wait.roomId } : {}), text: wait.reason,
+      })))
+    }, 0)
+    start.unref?.()
+    return () => { clearTimeout(start); off?.() }
+  }, 'ds-bot: money cards in the inbox')
+
   // Ahead of DSH's own answerer, which would hold a hidden Session's request unseen.
   ctx.on('approval/request', (request, next) => {
-    if (OWNER_ONLY_TOOLS.has(request.toolName) || request.money === true) return next()
+    if (request.money === true) return waitForMoney(request, next)
+    if (OWNER_ONLY_TOOLS.has(request.toolName)) return next()
     const sessionId = request.agent?.session?.id ?? request.agent?.id
     const owner = sessionId === undefined ? undefined : rt.groupOwners.get(sessionId)
     const botId = owner?.botId ?? (sessionId === undefined ? undefined : rt.chatOwners.get(sessionId))
@@ -44,7 +74,8 @@ export function install(rt) {
     pending.set(id, entry)
     rt.noteApproval?.(sessionId, { tool: entry.tool, reason: entry.reason.slice(0, 200) })
     rt.approvalWaiting?.(entry)
-    emit('open', { ...entry, answerable: true })
+    // Announced once it can be answered, so the Inbox lists it as it is told.
+    const announce = () => emit('open', { ...entry, answerable: true })
     const settle = (outcome) => {
       if (!pending.has(id)) return false
       pending.delete(id)
@@ -68,6 +99,7 @@ export function install(rt) {
           if (request.signal === linked.signal) request.signal = original
         }
         entry.answer = complete
+        announce()
         if (original?.aborted) entry.answer('cancelled')
         else original?.addEventListener('abort', () => entry.answer('cancelled'), { once: true })
         Promise.resolve(next()).then(
@@ -92,6 +124,7 @@ export function install(rt) {
         if (!settle(outcome)) return
         resolve(outcome)
       }
+      announce()
       if (request.signal?.aborted) entry.answer('cancelled')
       request.signal?.addEventListener('abort', () => entry.answer('cancelled'), { once: true })
     })

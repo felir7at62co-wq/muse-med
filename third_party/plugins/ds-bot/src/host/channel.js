@@ -173,6 +173,8 @@ export function install(rt) {
     learningSettled: rt.learningSettledView(),
     connectors: rt.connectorsView(),
     capabilityStatuses: rt.capabilityStatusesView(),
+    // Everything across the team that waits on the user (inbox.js): the sidebar's Inbox and its page.
+    inbox: rt.inboxView?.() ?? null,
     phone: rt.phoneView(),
     imStatus: rt.imStatusView?.() ?? {},
     // dsh-im accounts no connection takes yet, for Settings → IM.

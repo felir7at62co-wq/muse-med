@@ -2272,6 +2272,16 @@ const ZH = {
   Proposal: "提议",
   Alert: "提醒",
   'Toggle browser': '打开/关闭浏览器',
+  // DS Bot 0.4.2 strings the Muse client shows that the earlier merge left untranslated.
+  'Reviewing this action…': '正在审核此操作…',
+  Inbox: "收件箱",
+  'Inbox, {count} waiting for you': "收件箱，{count} 件等你处理",
+  'Open in chat': "在聊天中查看",
+  Handled: "已处理",
+  'Nothing waits for you': "没有等你处理的事",
+  'No new replies': "没有新回复",
+  'New replies': "新回复",
+  'Filter by Bot or group chat': "按 Bot 或群聊筛选",
 }
 
 // Host errors stay English, since Bots read them too; they are translated where the

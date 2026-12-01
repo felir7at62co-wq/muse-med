@@ -2367,6 +2367,15 @@ export const KO = {
   'No model': "모델 없음",
   Proposal: "제안",
   Alert: "알림",
+  'Reviewing this action…': "이 작업을 검토 중…",
+  Inbox: "받은편지함",
+  'Inbox, {count} waiting for you': "받은편지함, 확인 대기 {count}건",
+  'Open in chat': "채팅에서 보기",
+  Handled: "처리됨",
+  'Nothing waits for you': "확인할 항목이 없습니다",
+  'No new replies': "새 답장이 없습니다",
+  'New replies': "새 답장",
+  'Filter by Bot or group chat': "Bot 또는 그룹 채팅으로 필터",
 }
 
 export const HOST_ERRORS_KO = [

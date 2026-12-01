@@ -3,6 +3,7 @@ import { NotificationWatcher } from './notifications.js'
 import { createPortal } from 'react-dom'
 import { CommandPalette } from './palette.js'
 import { GroupSearch } from './group-search.js'
+import { InboxPane } from './inbox.js'
 import { NewChat } from './new-chat.js'
 import { ExchangeDialog } from './exchange.js'
 import { VoiceMode } from './voice.js'
@@ -78,6 +79,8 @@ export function Overlays({ useRoster, useUi, useSessions, useSessionStatus, useA
     ui.groupSearch && roster.roomsById[ui.groupSearch.roomId]
       ? createPortal(h(GroupSearch, { key: ui.groupSearch.token, room: roster.roomsById[ui.groupSearch.roomId], roster, token: ui.groupSearch.token, actions }), document.body)
       : null,
+    // The Inbox (inbox.js): a full page over the conversation, beside the left column.
+    ui.inbox === true && !ui.newChat ? createPortal(h(InboxPane, { paneLeft: layout.column, roster, actions, useSessions, useWork, useSessionStatus, useBrowserHolds, useBrowserTabs, useBrowserPages }), document.body) : null,
     ui.exchange ? createPortal(h(ExchangeDialog, { pair: ui.exchange, paneLeft: layout.column, roster, actions }), document.body) : null,
     ui.voice ? createPortal(h(VoiceMode, { key: ui.voice, sessionId: ui.voice, paneLeft: layout.column, roster, actions, useSessions, useSessionStatus }), document.body) : null,
     menu ? createPortal(h(ContextMenu, { key: `${menu.kind ?? ''}:${menu.id}:${menu.x}:${menu.y}`, menu, roster, actions, useWork, leaving: menuLeaving }), document.body) : null,

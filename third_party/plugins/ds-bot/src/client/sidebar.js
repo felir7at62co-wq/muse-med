@@ -16,6 +16,7 @@ import { clientErrors, keptStartReport, keepStartReport, startFailureReport, sta
 import { showsDshRow } from './dsh-offer.js'
 import { quietly } from './diagnostics.js'
 import { frameLayout, dragColumn, RAIL_MIN_WINDOW, RAIL_WIDTH, FALLBACK_SIDEBAR_WIDTH, userSidebarToggle } from './frame-layout.js'
+import { InboxEntry } from './inbox.js'
 import { chatRoom, dshCollapsed } from './frame-watch.js'
 import { CentralMembers } from './central-members.js'
 import { botWaitPreview, botWaitRows } from './wait-status.js'
@@ -456,6 +457,7 @@ export function TeamSidebar(props) {
   const panelYield = useUi(value => value.panelYield === true)
   const bootFailed = useUi(value => value.bootFailed === true)
   const renameSection = useUi(value => value.renameSection)
+  const inboxOpen = useUi(value => value.inbox === true)
   props.useRegistry(value => value)
   const frameSnap = props.useFrame ? props.useFrame(value => value) : { viewport: typeof window === 'undefined' ? 0 : window.innerWidth, sidebarWidth: FALLBACK_SIDEBAR_WIDTH, collapsedWidth: 0 }
   const pref = props.useSidebarPref ? props.useSidebarPref(value => value) : 'open'
@@ -713,6 +715,11 @@ export function TeamSidebar(props) {
   }
   const rowActions = {
     ...actions,
+    openInbox: () => {
+      const result = actions.openInbox?.()
+      if (leftDrawer) actions.setLeftDrawer?.(false)
+      return result
+    },
     openSession: id => navigate(actions.openSession, id),
   }
   const rowProps = { roster, links, actions: rowActions, useSessions, useUi, useSessionStatus: props.useSessionStatus, useSessionRetainInfo: props.useSessionRetainInfo, useActivity: props.useActivity, useWork: props.useWork, wide: wideContent }
@@ -766,6 +773,8 @@ export function TeamSidebar(props) {
         h(UpdateButton, { useUpdate: props.useUpdate, actions }),
         h('button', { type: 'button', className: 'bt-round', 'aria-label': t('New section'), title: t('New section'), onClick: createNewSection }, h(FolderIcon)),
         h('button', { type: 'button', className: 'bt-round', 'aria-label': t('Search'), title: t('Search'), onClick: () => actions.openPalette() }, h(SearchIcon)),
+        // Owner 12-01 「补回来，入口放侧栏顶部」: DS Bot's Inbox, with its count.
+        h(InboxEntry, { roster, open: inboxOpen, actions: rowActions }),
         h('button', { type: 'button', className: 'bt-round', 'aria-label': t('New…'), title: t('New…'), onClick: () => actions.openNewChat('new') }, h(PlusIcon)))
     : h('div', { className: 'bt-rail-top' },
         h(UpdateButton, { useUpdate: props.useUpdate, actions }),
@@ -781,6 +790,7 @@ export function TeamSidebar(props) {
   const foot = wideContent
     ? h('div', { className: 'bt-leftcol-foot' }, h(UserCapsule, { ...me, wide: true }))
     : h('div', { className: 'bt-leftcol-foot bt-leftcol-foot-rail' },
+        h(InboxEntry, { roster, open: inboxOpen, rail: true, actions: rowActions }),
         h('button', { type: 'button', className: 'bt-round', 'aria-label': t('New…'), title: t('New…'), onClick: () => actions.openNewChat('new') }, h(PlusIcon)),
         h(UserCapsule, me))
   const content = h('div', { className: wideContent ? 'bt-side' : 'bt-side bt-rail', onKeyDown: typeToSearch },

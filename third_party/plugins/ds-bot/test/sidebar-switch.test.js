@@ -494,7 +494,7 @@ test('the column has no switch, its edge is a drag grip, and a hidden column kee
 
 // Muse: the asset library and the company page (管理) live in the web console; the column's
 // foot keeps the user's capsule.
-test('the column\'s foot holds the user\'s capsule alone: no asset library, no company page', () => {
+test('the column\'s foot holds the user\'s capsule, and the inbox entry when narrowed: no asset library, no company page', () => {
   viewport.innerWidth = 1280
   const roster = { bots: [], rooms: [], agents: [], byId: {}, ready: true }
   const find = (node, match) => {
@@ -502,7 +502,7 @@ test('the column\'s foot holds the user\'s capsule alone: no asset library, no c
     if (!node || typeof node !== 'object') return undefined
     return match(node) ? node : find(node.props?.children, match)
   }
-  for (const [pref, names] of [['open', ['UserCapsule']], ['rail', ['button', 'UserCapsule']]]) {
+  for (const [pref, names] of [['open', ['UserCapsule']], ['rail', ['InboxEntry', 'button', 'UserCapsule']]]) {
     const tree = TeamSidebar({
       wide: false,
       useRoster: pick => pick(roster), useUi: pick => pick({ unread: {} }), useRegistry: pick => pick({}),

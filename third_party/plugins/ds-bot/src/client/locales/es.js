@@ -2367,6 +2367,15 @@ export const ES = {
   'No model': "Sin modelo",
   Proposal: "Propuesta",
   Alert: "Aviso",
+  'Reviewing this action…': "Revisando esta acción…",
+  Inbox: "Bandeja de entrada",
+  'Inbox, {count} waiting for you': "Bandeja de entrada, {count} esperándote",
+  'Open in chat': "Ver en el chat",
+  Handled: "Resuelto",
+  'Nothing waits for you': "No hay nada pendiente",
+  'No new replies': "No hay respuestas nuevas",
+  'New replies': "Respuestas nuevas",
+  'Filter by Bot or group chat': "Filtrar por Bot o chat de grupo",
 }
 
 export const HOST_ERRORS_ES = [

@@ -2336,6 +2336,15 @@ export const JA = {
   'No model': "モデル未選択",
   Proposal: "提案",
   Alert: "通知",
+  'Reviewing this action…': "この操作を審査中…",
+  Inbox: "受信トレイ",
+  'Inbox, {count} waiting for you': "受信トレイ、対応待ち {count} 件",
+  'Open in chat': "チャットで表示",
+  Handled: "対応済み",
+  'Nothing waits for you': "対応待ちはありません",
+  'No new replies': "新しい返信はありません",
+  'New replies': "新しい返信",
+  'Filter by Bot or group chat': "Bot またはグループチャットで絞り込む",
 }
 
 export const HOST_ERRORS_JA = [

@@ -1,5 +1,8 @@
 import { createElement as h, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { BotMark, toolState } from './mark.js'
+import { colorOf } from './characters.js'
+import { inkText } from './inks.js'
+import { alwaysAllowScopeLabel, cleanApprovalReason } from './approval-helpers.js'
 import { Elapsed, Shimmer, workPhrase } from './cells.js'
 import { ChevronUpIcon } from './icons.js'
 import { SPRING_SHAPE, SPRING_TAP, reducedEffects, spring, useLinger } from './motion.js'
@@ -356,6 +359,67 @@ function ApprovalCard({ approval, bot, actions, inline = false }) {
 }
 
 // A member's second line in the group's details: what it is doing here, or its role.
+// The Inbox's approval cards, from DS Bot 0.4.2 (inbox.js): a Bot's approval request, and a Bot asking to use a
+// desktop app.
+const cardHead = (bot, at, label) => h('div', { className: 'bt-mw-head' },
+  h(BotMark, { bot, size: 18, state: 'alert' }),
+  h('span', { className: 'bt-mw-who', style: { color: inkText(colorOf(bot)) } }, bot.name),
+  label ? h('span', { className: 'bt-mw-tool' }, label) : null,
+  typeof at === 'number' ? h(Elapsed, { at, className: 'bt-mw-time' }) : null)
+
+export function InboxApprovalCard({ approval, bot, actions, showBot = false, readOnly = false }) {
+  const [busy, setBusy] = useState(false)
+  const canAlways = Boolean(approval.alwaysAllow) && !readOnly
+  const answer = (choice) => {
+    if (busy || readOnly) return
+    if (choice === 'always' && !canAlways) return
+    setBusy(true)
+    void Promise.resolve(actions.answerApproval(approval.id, choice))
+      .catch(error => actions.reportError(error, 'approval'))
+      .finally(() => setBusy(false))
+  }
+  const label = approval.taskTitle ? `${approval.taskTitle} · ${approval.tool}` : approval.tool
+  const detailText = typeof approval.detail?.text === 'string' && approval.detail.text.trim() !== '' ? approval.detail.text : ''
+  const reason = cleanApprovalReason(approval, detailText)
+  const scopeText = canAlways ? alwaysAllowScopeLabel(approval.alwaysAllow) : ''
+  return h('div', { className: 'bt-mw-card', role: 'group', 'aria-label': t('{name} is waiting for your approval', { name: bot.name }) },
+    showBot ? cardHead(bot, approval.at, label) : h('div', { className: 'bt-mw-tool' }, label),
+    detailText ? h('div', { className: 'bt-mw-text' }, detailText) : null,
+    reason ? h('div', { className: 'bt-mw-reason' }, reason) : null,
+    approval.review ? h('div', { className: 'bt-mw-reason', role: 'status' }, approval.review.status === 'reviewing' ? t('Reviewing this action…') : approval.review.reason) : null,
+    approval.detail?.code ? h('code', { className: 'bt-mw-code', title: approval.detail.code }, approval.detail.code) : null,
+    scopeText ? h('div', { className: 'bt-mw-scope' }, scopeText) : null,
+    // Answering here resolves the request and withdraws the Bot's own DSH card,
+    // so group, task and own-chat approvals all get buttons.
+    approval.answerable
+      ? h('div', { className: 'bt-mw-actions' },
+        h('button', { type: 'button', className: 'bt-q-btn', disabled: busy || readOnly, onClick: () => answer('reject') }, t('Reject')),
+        h('button', { type: 'button', className: 'bt-q-submit', disabled: busy || readOnly, onClick: () => answer('allow') }, t('Allow once')),
+        canAlways
+          ? h('button', { type: 'button', className: 'bt-q-btn', disabled: busy || readOnly, onClick: () => answer('always') }, t('Always allow'))
+          : null)
+      : h('div', { className: 'bt-mw-actions' },
+        h('button', { type: 'button', className: 'bt-q-btn', onClick: () => actions.openSession(bot.id) }, t("Open {name}'s chat", { name: bot.name }))))
+}
+
+export function ComputerAppApprovalCard({ ask, bot, actions, showBot = false }) {
+  const [busy, setBusy] = useState(false)
+  const answer = (choice) => {
+    setBusy(true)
+    void Promise.resolve(actions.computerAppAnswer(ask.id, choice))
+      .catch(error => actions.reportError?.(error, 'computer'))
+      .finally(() => setBusy(false))
+  }
+  const title = t('Allow {name} to use {app}?', { name: bot.name, app: ask.appName })
+  return h('div', { className: 'bt-mw-card', role: 'group', 'aria-label': title },
+    showBot ? cardHead(bot, ask.at) : null,
+    h('div', { className: 'bt-mw-text' }, title),
+    h('div', { className: 'bt-mw-actions' },
+      h('button', { type: 'button', className: 'bt-q-btn', disabled: busy, onClick: () => answer('deny') }, t('Deny')),
+      h('button', { type: 'button', className: 'bt-q-btn', disabled: busy, onClick: () => answer('once') }, t('This time')),
+      h('button', { type: 'button', className: 'bt-q-submit', disabled: busy, onClick: () => answer('always') }, t('Always'))))
+}
+
 export function MemberState({ entry, bot }) {
   if (entry?.state === 'ask') return stateLine('bt-member-state bt-mw-ask', entry.approvals[0].at, t('Waiting for your approval'))
   if (entry?.state !== 'work') return bot.role ? stateLine('bt-member-state', undefined, bot.role) : null

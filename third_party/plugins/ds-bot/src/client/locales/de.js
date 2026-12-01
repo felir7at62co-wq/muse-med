@@ -2367,6 +2367,15 @@ export const DE = {
   'No model': "Kein Modell",
   Proposal: "Vorschlag",
   Alert: "Hinweis",
+  'Reviewing this action…': "Diese Aktion wird geprüft…",
+  Inbox: "Posteingang",
+  'Inbox, {count} waiting for you': "Posteingang, {count} warten auf dich",
+  'Open in chat': "Im Chat ansehen",
+  Handled: "Erledigt",
+  'Nothing waits for you': "Nichts wartet auf dich",
+  'No new replies': "Keine neuen Antworten",
+  'New replies': "Neue Antworten",
+  'Filter by Bot or group chat': "Nach Bot oder Gruppenchat filtern",
 }
 
 export const HOST_ERRORS_DE = [

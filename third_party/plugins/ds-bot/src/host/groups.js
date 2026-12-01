@@ -994,7 +994,7 @@ export function install(rt) {
   // group hears about the pause once.
   function holdIdleCalls(room, round, member, callees, { named = [], all = false } = {}) {
     if (room.idlePaused === undefined && (room.idleRelays ?? 0) < ROOM_IDLE_RELAY_LIMIT) return false
-    if (room.idlePaused === undefined) room.idlePaused = { from: member.id, count: room.idleRelays ?? ROOM_IDLE_RELAY_LIMIT, noticed: false }
+    if (room.idlePaused === undefined) room.idlePaused = { from: member.id, count: room.idleRelays ?? ROOM_IDLE_RELAY_LIMIT, limit: ROOM_IDLE_RELAY_LIMIT, noticed: false, at: Date.now() }
     if (callees.length > 0) {
       const parked = room.paused ?? []
       for (const peer of callees) {
