@@ -1305,7 +1305,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         ...(last_shot === undefined ? {} : { lastShot: last_shot }),
         ...(ending_audio === undefined ? {} : { endingAudio: ending_audio }),
         ...(ending_effect === undefined ? {} : { endingEffect: ending_effect }),
-      }, unattendedReviewMode(ctx) ? { ...settings, unattendedReview: true } : settings, async (binding) => {
+      }, unattendedReviewMode(ctx) ? { ...settings, unattendedReview: true } : settings, async (binding, projectRoot) => {
         const scope = sourceQaScope
         if (scope === undefined) throw Error('SOURCE_QA_HOST_UNAVAILABLE: 当前会话缺少源片复验服务，请恢复文件、沙箱策略和会话审看服务后重试。')
         const signal = AbortSignal.any([exec.signal, scope.signal])
@@ -1317,7 +1317,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           if (scope.verifyLocalClip === undefined) throw Error('SOURCE_LOCAL_CLIP: 当前 Muse 未启用局部裁切的源片复验。')
           scope.verifyLocalClip(session, binding.localRepair, signal)
         }
-        await scope.verify(session, binding, signal)
+        await scope.verify(session, { ...binding, ...projectRoot === undefined ? {} : { project: projectRoot } }, signal)
         signal.throwIfAborted()
       }, undefined, undefined, undefined, async (binding) => {
         const scope = sourceQaScope
