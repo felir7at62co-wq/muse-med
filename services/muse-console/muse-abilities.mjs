@@ -26,7 +26,7 @@ import * as taskActions from './actions.mjs';
 import {getScript,getEpisodes,scriptStats} from './scripts.mjs';
 import {getTask,FIELDS,TAG_SETS,TAG_COLORS} from './tasks.mjs';
 import {transaction,recordChange} from './state.mjs';
-import {takeCandidate} from './candidates.mjs';
+import {candidateForStart,takeCandidate} from './candidates.mjs';
 import {tagLog,checkTags,valueLabel,TAG_KIND_LABELS,LINEAGE_LABELS} from './script-origins.mjs';
 
 /**
@@ -606,10 +606,7 @@ add({name:'tasks.candidates.start',kind:'change',title:'任务表：候选开工
   const day=typeof args.day==='string'?args.day:'',key=typeof args.key==='string'?args.key:'';
   if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!key||key.length>200)throw fail('invalid');
   if(!ctx.rights?.create&&!(manages(ctx.scope)||ctx.leads.has(ctx.me.id)))throw fail('forbidden');
-  const found=ctx.state.prepare('SELECT line,title,data_json,taken_at FROM candidates WHERE day=? AND key=?').get(day,key);
-  if(!found)throw fail('not_found');
-  if(found.taken_at)throw fail('conflict');
-  const data=JSON.parse(found.data_json);
+  const found=candidateForStart(ctx.state,{day,key}),data=found.data;
   const fields={title:found.title,...data.scriptId?{script:String(data.scriptId)}:data.base?.id?{script:String(data.base.id)}:{},...data.episodes?{episodes:String(data.episodes)}:{}};
   const shown=Object.entries(fields).map(([field,value])=>`${fieldName(field)}：${value}`);
   return {do:'tasks.candidates.start',day,key,fields,card:[`候选开工：${found.title}（${found.line} 线，${day} 的候选）`,...shown,'建一行任务，候选标成已开工。'].join('\n')};

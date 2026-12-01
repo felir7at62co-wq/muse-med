@@ -20,6 +20,7 @@ import {exportGenerations} from './generations.mjs';
 import {handIn,lineageReader} from './scripts.mjs';
 import {systemGuess,tagsOf,tagLog} from './script-origins.mjs';
 import {answers} from './answers.mjs';
+import {candidatesOf,saveCandidates} from './candidates.mjs';
 import {createConsole,STATE_SCHEMAS,contextOf} from './server.mjs';
 import {openState,formSecret} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
@@ -736,6 +737,31 @@ test('a candidate is started into a task row once, by whoever may add rows, and 
   await assert.rejects(()=>abilitiesFor({manage:true,readsScripts:true,role:'owner',sources:{}}).get('tasks.candidates.build').plan(owner,{}),
    error=>error.code==='unavailable');
  } finally{fixture.close();}
+});
+
+test('a candidate can be started again after its task is undone',async()=>{
+ const fixture=await readFixture();
+ try{
+  const db=fixture.state(),lead=fixture.contextOfViewer('u2'),day='2026-11-30',key='A:42';
+  saveCandidates(db,{day,now:lead.now,gaps:[],rows:[{line:'A',key,title:'新剧',data:{episodes:80}}]});
+  const list=abilitiesFor({manage:false,readsScripts:true,role:'lead',sources:{}});
+  const start=list.get('tasks.candidates.start'),undo=list.get('tasks.undo');
+  const args={day,key},candidate=()=>candidatesOf(db,{day}).lines.A[0];
+  const first=await start.commit(lead,await start.plan(lead,args));
+  assert.equal(candidate().taken?.task,first.id);
+
+  const reversed=await undo.commit(lead,await undo.plan(lead,{batches:[first.batch]}));
+  assert.equal(candidate().taken,null);
+  await undo.commit(lead,await undo.plan(lead,{batches:[reversed.batch]}));
+  assert.equal(candidate().taken?.task,first.id);
+
+  await undo.commit(lead,await undo.plan(lead,{batches:[first.batch]}));
+  const second=await start.commit(lead,await start.plan(lead,args));
+  assert.notEqual(second.id,first.id);
+  assert.equal(candidate().taken?.task,second.id);
+  const live=db.prepare('SELECT id FROM tasks WHERE title=? AND deleted_at IS NULL').all('新剧');
+  assert.deepEqual(live.map(row=>row.id),[second.id]);
+ }finally{fixture.close();}
 });
 
 test('the table answers through the console context, not through a second permission rule',async()=>{

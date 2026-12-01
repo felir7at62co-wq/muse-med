@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {scriptsSchema,handIn,setOrigin} from './scripts.mjs';
 import {originsSchema,setTags} from './script-origins.mjs';
+import {createTask,tasksSchema} from './tasks.mjs';
 import {candidatesSchema,buildCandidates,saveCandidates,candidatesOf,takeCandidate,libraryRows,spendMap,candidatesDue,collectCandidates,dayOf,KEEP_DAYS} from './candidates.mjs';
 
 const ep=[{order:1,title:'第1集',content:'正文'}];
 const now=Date.UTC(2026,10,30,1,0);
-function fresh(){const db=new DatabaseSync(':memory:');scriptsSchema(db);originsSchema(db);candidatesSchema(db);return db;}
+function fresh(){const db=new DatabaseSync(':memory:');scriptsSchema(db);originsSchema(db);tasksSchema(db);candidatesSchema(db);return db;}
 const hit=(id,title,over={})=>({work:{id,sourceId:id,title,sourceUrl:'https://hongguo.test/'+id,tags:['都市'],episodeCount:80,board:'热播榜',observedAt:'2026-11-30T00:00:00Z'},
  evaluation:{qualified:false,unmet:['收藏不够'],collection:{value:100000},completion:'completed',sink:{score:3,directions:['熟龄']},ip:{level:'none'},
   douyin:{state:'pass',topicName:title,viewCount:60_000_000,checkedAt:'2026-11-30T00:00:00Z'},...over},job:null,script:null});
@@ -63,14 +64,15 @@ test('a day is stored once, keeps who started what, and old days go',()=>{
  const db=fresh();
  const rows=[{line:'A',key:'A:1',title:'一',data:{workId:'1'}},{line:'A',key:'A:2',title:'二',data:{workId:'2'}},{line:'C',key:'C:5',title:'五',data:{scriptId:5}}];
  saveCandidates(db,{day:'2026-11-30',rows,gaps:['spend'],now});
- assert.deepEqual(takeCandidate(db,{day:'2026-11-30',key:'A:2',actor:'u2',task:7,now}),{title:'二',line:'A',data:{workId:'2'}});
+ const {id:task}=createTask(db,{actor:'u2',fields:{title:'二'},now});
+ assert.deepEqual(takeCandidate(db,{day:'2026-11-30',key:'A:2',actor:'u2',task,now}),{title:'二',line:'A',data:{workId:'2'}});
  assert.throws(()=>takeCandidate(db,{day:'2026-11-30',key:'A:2',actor:'u3',task:8,now}),/taken/);
  assert.throws(()=>takeCandidate(db,{day:'2026-11-30',key:'A:9',actor:'u3',task:8,now}),/not_found/);
  saveCandidates(db,{day:'2026-11-30',rows:[rows[1],rows[0]],gaps:[],now:now+1});
  const list=candidatesOf(db);
  assert.equal(list.day,'2026-11-30');
  assert.deepEqual(list.gaps,[]);
- assert.deepEqual(list.lines.A.map(row=>[row.position,row.title,row.taken?.task??null]),[[1,'二',7],[2,'一',null]],'a rebuild keeps the start');
+ assert.deepEqual(list.lines.A.map(row=>[row.position,row.title,row.taken?.task??null]),[[1,'二',task],[2,'一',null]],'a rebuild keeps the start');
  assert.deepEqual(list.lines.C,[]);
  assert.deepEqual(Object.keys(candidatesOf(db,{line:'A'}).lines),['A']);
  saveCandidates(db,{day:dayOf(now+(KEEP_DAYS+1)*86_400_000),rows:[],gaps:[],now:now+(KEEP_DAYS+1)*86_400_000});

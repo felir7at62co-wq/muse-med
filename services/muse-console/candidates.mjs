@@ -199,6 +199,11 @@ export function saveCandidates(db,{day,rows,gaps,now}){
  });
 }
 
+// Keep the last task link so undoing a deletion restores the mark while that task is still the linked one.
+const candidatesWithTask=`SELECT candidates.*,tasks.id AS active_task FROM candidates
+ LEFT JOIN tasks ON tasks.id=candidates.task_id AND tasks.deleted_at IS NULL`;
+const takenOf=row=>row.active_task===null||row.taken_at===null?null:{by:row.taken_by,at:row.taken_at,task:row.active_task};
+
 /**
  * The newest list on or before a day.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
@@ -210,25 +215,37 @@ export function candidatesOf(db,{day,line}={}){
  const chosen=day?db.prepare('SELECT day,built_at,gaps_json FROM candidate_days WHERE day<=? ORDER BY day DESC LIMIT 1').get(day):db.prepare('SELECT day,built_at,gaps_json FROM candidate_days ORDER BY day DESC LIMIT 1').get();
  const lines=Object.fromEntries(Object.keys(LINES).filter(id=>!line||id===line).map(id=>[id,[]]));
  if(!chosen)return {day:null,builtAt:null,gaps:[],days,lines};
- for(const row of db.prepare('SELECT * FROM candidates WHERE day=? ORDER BY line,position').all(chosen.day)){
+ for(const row of db.prepare(candidatesWithTask+' WHERE day=? ORDER BY line,position').all(chosen.day)){
   if(!lines[row.line])continue;
-  lines[row.line].push({position:row.position,key:row.key,title:row.title,...JSON.parse(row.data_json),taken:row.taken_at?{by:row.taken_by,at:row.taken_at,task:row.task_id}:null});
+  lines[row.line].push({position:row.position,key:row.key,title:row.title,...JSON.parse(row.data_json),taken:takenOf(row)});
  }
  return {day:chosen.day,builtAt:chosen.built_at,gaps:JSON.parse(chosen.gaps_json),days,lines};
 }
 
 /**
- * Mark a candidate started: the task row made from it.
+ * Read a candidate that has no active task. Recheck when recording the start.
+ * @param {import('node:sqlite').DatabaseSync} db Console state database.
+ * @param {{day:string,key:string}} input The list's day and the candidate.
+ * @returns {{title:string,line:string,data:object}} The candidate. Throws 404 if missing or 409 if it already has a live task.
+ */
+export function candidateForStart(db,{day,key}){
+ const row=db.prepare(candidatesWithTask+' WHERE day=? AND key=?').get(day,key);
+ if(!row)throw Object.assign(Error('not_found'),{code:'not_found',status:404});
+ const taken=takenOf(row);
+ if(taken)throw Object.assign(Error('taken'),{code:'conflict',status:409,taken:{by:taken.by,task:taken.task}});
+ return {title:row.title,line:row.line,data:JSON.parse(row.data_json)};
+}
+
+/**
+ * Link a candidate to its newly created task, inside the transaction that creates the task.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
  * @param {{day:string,key:string,actor:string,task:number,now:number}} input The list's day, the candidate, who, the new task row.
- * @returns {{title:string,line:string,data:object}} The candidate; throws 404 `not_found`, 409 `taken` when someone started it already.
+ * @returns {{title:string,line:string,data:object}} The candidate. Throws as in candidateForStart.
  */
 export function takeCandidate(db,{day,key,actor,task,now}){
- const row=db.prepare('SELECT * FROM candidates WHERE day=? AND key=?').get(day,key);
- if(!row)throw Object.assign(Error('not_found'),{status:404});
- if(row.taken_at)throw Object.assign(Error('taken'),{status:409,taken:{by:row.taken_by,task:row.task_id}});
+ const candidate=candidateForStart(db,{day,key});
  db.prepare('UPDATE candidates SET taken_by=?,taken_at=?,task_id=? WHERE day=? AND key=?').run(actor,now,task,day,key);
- return {title:row.title,line:row.line,data:JSON.parse(row.data_json)};
+ return candidate;
 }
 
 /**
