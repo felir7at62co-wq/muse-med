@@ -26,16 +26,17 @@ const post = (id: string, title: string, likes: number, raw: Record<string, unkn
 
 describe('Douyin clips and hot comments', () => {
   let database: PGlite, clock: number, reads: { path: string; query: Record<string, string> }[], refuse: DouyinSearchError | null;
+  let refuseAt: string | null, commentId: string;
   let latest: DouyinTopicLatest[], archived: { key: string; body: string }[];
   const topics = new Map<string, DouyinTopicCheck>();
   const results = new Map<string, unknown[]>();
   const reader = { read: async (path: string, query: Record<string, string>) => {
     reads.push({ path, query });
-    if (refuse) throw refuse;
+    if (refuse && (refuseAt === null || refuseAt === path)) throw refuse;
     if (path === 'search/posts') return { items: results.get(query.keyword!) ?? [] };
     return { items: [
-      { comment_id: '9001', text: `@某某 女主这一巴掌太爽了 ${query.aweme_id}`, digg_count: 80, reply_count: 3, created_at: '2026-11-29T01:00:00Z', author: { nickname: '评论人' } },
-      { comment_id: '9002', parent_id: '9001', text: '回复不收', digg_count: 1 },
+      { comment_id: commentId, text: `@某某 女主这一巴掌太爽了 ${query.aweme_id}`, digg_count: 80, reply_count: 3, created_at: '2026-11-29T01:00:00Z', author: { nickname: '评论人' } },
+      { comment_id: '9002', parent_id: commentId, text: '回复不收', digg_count: 1 },
     ] };
   } };
   const archive: ClipArchive = { put: async (key, body) => { archived.push({ key, body }); } };
@@ -59,7 +60,7 @@ describe('Douyin clips and hot comments', () => {
       post('14', '完全无关的视频', 5000),
     ]);
     results.set('千金谋', [post('21', '千金谋 精彩片段', 100), post('22', '千金谋', 50, { mix_info: { mix_id: '66', mix_name: '千金谋' } })]);
-    clock = start; reads = []; refuse = null; latest = []; archived = [];
+    clock = start; reads = []; refuse = null; refuseAt = null; commentId = '9001'; latest = []; archived = [];
   });
   afterEach(async () => { await database.close(); });
 
@@ -130,6 +131,46 @@ describe('Douyin clips and hot comments', () => {
     expect(await job.status()).toMatchObject({ collected: 3, stoppedBecause: null });
   });
 
+  it('starts only one round when two checks are due together', async () => {
+    const job = collector();
+    await job.initialize();
+    const results = await Promise.all([job.due(), job.due()]);
+    expect(results).toEqual([true, false]);
+    expect(reads.filter(read => read.path === 'search/posts')).toHaveLength(3);
+  });
+
+  it('keeps the last complete observations when the next comments request is refused', async () => {
+    const job = collector();
+    await job.initialize();
+    await job.due();
+    const query = { readings: 2, comments: 20 };
+    const previous = await job.clips('hongguo:1', query);
+    clock = start + 7 * DAY;
+    results.set('豪门千金归来记', [post('11', '她当场撕了婚书', 1800, { text_extra: [{ hashtag_id: '701' }] })]);
+    refuse = new DouyinSearchError('搜索已暂停', 503, 'SEARCH_PAUSED');
+    refuseAt = 'video/comments';
+    await job.due();
+    expect(await job.clips('hongguo:1', query)).toEqual(previous);
+    expect(archived).toHaveLength(1);
+  });
+
+  it('defers the next drama when the spacing wait crosses the end of the collection window', async () => {
+    clock = Date.parse('2026-12-01T13:59:50.000Z');
+    const job = collector({ intervalMs: 20_000, commentClips: 0, sleep: async (ms) => { clock += ms; } });
+    await job.initialize();
+    await job.due();
+    expect(reads.filter(read => read.path === 'search/posts')).toHaveLength(1);
+  });
+
+  it('leaves the current drama due when the window closes before its comments read', async () => {
+    clock = Date.parse('2026-12-01T13:59:50.000Z');
+    const job = collector({ intervalMs: 20_000, sleep: async (ms) => { clock += ms; } });
+    await job.initialize();
+    await job.due();
+    expect(reads.map(read => read.path)).toEqual(['search/posts']);
+    expect(await job.clips('hongguo:1', { readings: 1, comments: 1 })).toMatchObject({ collectedAt: null, clips: [] });
+  });
+
   it('answers the clips and keeps audience notes over the routes, and marks a note older than the comments', async () => {
     const job = collector(); await job.initialize();
     vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -150,6 +191,10 @@ describe('Douyin clips and hot comments', () => {
     const { app: off } = createApp({ repository, identity: async () => member });
     expect((await off.request(url('/api/works/hongguo:1/douyin-clips'))).status).toBe(503);
     clock = start + 7 * DAY;
+    await job.due();
+    expect((await job.clips('hongguo:1', { readings: 1, comments: 1 })).audience).toMatchObject({ stale: false });
+    commentId = '9003';
+    clock += 7 * DAY;
     await job.due();
     expect((await job.clips('hongguo:1', { readings: 1, comments: 1 })).audience).toMatchObject({ stale: true });
   });

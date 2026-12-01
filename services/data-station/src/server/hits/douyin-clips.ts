@@ -173,7 +173,7 @@ export class DouyinClipCollector {
   readonly #now: () => number;
   readonly #sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   #timer: ReturnType<typeof setInterval> | null = null;
-  #running: Promise<void> | null = null;
+  #running: Promise<boolean> | null = null;
   readonly #stop = new AbortController();
 
   /**
@@ -184,7 +184,7 @@ export class DouyinClipCollector {
    * @param options - Hours, spacing, counts, cadence and test clocks.
    * @param archive - Where readings are archived; absent keeps them in the database only.
    */
-  constructor(readonly database: Pick<PGlite, 'query' | 'exec'>, readonly topics: () => Promise<Map<string, DouyinTopicCheck>>,
+  constructor(readonly database: Pick<PGlite, 'query' | 'exec' | 'transaction'>, readonly topics: () => Promise<Map<string, DouyinTopicCheck>>,
     readonly latest: () => Promise<DouyinTopicLatest[]>, readonly reader: Pick<DtkReader, 'read'>, readonly options: DouyinClipOptions,
     readonly archive?: ClipArchive) {
     z.object({ startHour: z.number().int().min(0).max(23), endHour: z.number().int().min(1).max(24), intervalMs: z.number().int().min(0).max(600_000),
@@ -228,6 +228,7 @@ export class DouyinClipCollector {
 
   /** Checks every minute whether a round is due, inside the collection hours. */
   start(): void {
+    if (this.#timer || this.#stop.signal.aborted) return;
     const check = () => { void this.due().catch((error: unknown) => {
       console.error('[muse-data-web] douyin clips round failed:', error instanceof Error ? error.message : 'Error');
     }); };
@@ -249,15 +250,24 @@ export class DouyinClipCollector {
    * @returns Whether a round started.
    */
   async due(): Promise<boolean> {
-    if (this.#running || this.#stop.signal.aborted) return false;
+    if (this.#running || this.#stop.signal.aborted || !this.#withinHours()) return false;
+    this.#running = this.#runDue();
+    try { return await this.#running; }
+    finally { this.#running = null; }
+  }
+
+  #withinHours(): boolean {
+    const hour = new Date(this.#now() + BEIJING_MS).getUTCHours();
+    return hour >= this.options.startHour && hour < this.options.endHour;
+  }
+
+  async #runDue(): Promise<boolean> {
     const now = this.#now();
-    const hour = new Date(now + BEIJING_MS).getUTCHours();
-    if (hour < this.options.startHour || hour >= this.options.endHour) return false;
     const last = await this.status();
     if (last.stoppedBecause !== null && now - Date.parse(last.finishedAt ?? '') < (this.options.retryMs ?? 30 * 60_000)) return false;
-    if ((await this.dueWorks()).length === 0) return false;
-    this.#running = this.round().finally(() => { this.#running = null; });
-    await this.#running;
+    const works = await this.dueWorks();
+    if (works.length === 0 || this.#stop.signal.aborted || !this.#withinHours()) return false;
+    await this.#round(works);
     return true;
   }
 
@@ -281,17 +291,16 @@ export class DouyinClipCollector {
     return new Set((await this.latest()).filter(item => item.rising || (item.gain ?? -1) >= this.options.gainLine).map(item => item.workId));
   }
 
-  /** Collects every drama due now, until the hours end or a refusal stops the round, then archives the new readings. */
-  async round(): Promise<void> {
+  async #round(works: readonly [string, DouyinTopicCheck][]): Promise<void> {
     const status: ClipRoundStatus = { startedAt: new Date(this.#now()).toISOString(), finishedAt: null, collected: 0, failed: 0, stoppedBecause: null };
     await this.#setting(ROUND_KEY, status);
     const hot = await this.#hot();
-    for (const [index, [workId, check]] of (await this.dueWorks()).entries()) {
-      const hour = new Date(this.#now() + BEIJING_MS).getUTCHours();
-      if (hour >= this.options.endHour) break;
+    for (const [index, [workId, check]] of works.entries()) {
+      if (!this.#withinHours()) break;
       if (index) await this.#sleep(this.options.intervalMs, this.#stop.signal);
+      if (!this.#withinHours()) break;
       try {
-        await this.collect(workId, check, hot.has(workId));
+        if (!await this.#collect(workId, check, hot.has(workId))) break;
         status.collected++;
       } catch (error) {
         if (this.#stop.signal.aborted) throw error;
@@ -313,49 +322,65 @@ export class DouyinClipCollector {
 
   /**
    * Collects one drama: one search page, the clips it matches with their numbers, and hot comments under the most-liked
-   * clips. A refusal that stops the round is thrown before anything of this drama is written.
+   * clips. Commits the new readings, comments and collection time together after the reads succeed.
    * @param workId - The drama.
    * @param check - Its topic check, holding the search words and the topic id.
    * @param hot - Whether the drama is hot, which sets when it is due next.
+   * @returns Whether the drama was collected. An ended collection window leaves it due.
    */
-  async collect(workId: string, check: DouyinTopicCheck, hot: boolean): Promise<void> {
+  async #collect(workId: string, check: DouyinTopicCheck, hot: boolean): Promise<boolean> {
+    const signal = this.#stop.signal;
+    signal.throwIfAborted();
     const page = record(await this.reader.read('search/posts', { keyword: check.keyword, count: String(this.options.searchCount), include_raw: 'true' }));
     const items = Array.isArray(page.items) ? page.items : [];
     const at = new Date(this.#now()).toISOString();
-    const matched: { id: string; likes: number | null }[] = [];
+    const matched: { post: NonNullable<ReturnType<typeof douyinPost>>; how: ClipMatch }[] = [];
     for (const item of items) {
       const how = matchClip(item, check.keyword, check.hashtagId);
       const post = how ? douyinPost(item) : null;
       if (!how || !post) continue;
-      await this.database.query(`INSERT INTO clip_posts(platform,work_id,clip_id,url,title,author_name,published_at,duration_ms,cover_url,matched_by,first_seen_at,last_seen_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11) ON CONFLICT(platform,work_id,clip_id) DO UPDATE SET url=EXCLUDED.url,title=EXCLUDED.title,
-        author_name=EXCLUDED.author_name,published_at=COALESCE(EXCLUDED.published_at,clip_posts.published_at),duration_ms=COALESCE(EXCLUDED.duration_ms,clip_posts.duration_ms),
-        cover_url=EXCLUDED.cover_url,last_seen_at=EXCLUDED.last_seen_at`,
-      [PLATFORM, workId, post.id, post.url, post.title || post.description.slice(0, 200), post.author.name, post.createdAt, post.durationMs, post.coverUrl, how, at]);
-      await this.database.query(`INSERT INTO clip_readings(platform,work_id,clip_id,measured_at,likes,comments,shares,saves) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
-        ON CONFLICT DO NOTHING`, [PLATFORM, workId, post.id, at, post.stats.likes, post.stats.comments, post.stats.shares, post.stats.saves]);
-      matched.push({ id: post.id, likes: post.stats.likes });
+      matched.push({ post, how });
     }
-    const top = matched.sort((a, b) => (b.likes ?? -1) - (a.likes ?? -1)).slice(0, this.options.commentClips);
-    for (const clip of top) {
-      await this.#sleep(this.options.intervalMs, this.#stop.signal);
-      const comments = record(await this.reader.read('video/comments', { aweme_id: clip.id, count: String(this.options.commentCount) }));
+    const commentsToSave: (ClipComment & { commentId: string })[] = [];
+    const top = matched.toSorted((a, b) => (b.post.stats.likes ?? -1) - (a.post.stats.likes ?? -1)).slice(0, this.options.commentClips);
+    for (const { post } of top) {
+      await this.#sleep(this.options.intervalMs, signal);
+      if (!this.#withinHours()) return false;
+      const comments = record(await this.reader.read('video/comments', { aweme_id: post.id, count: String(this.options.commentCount) }));
       for (const comment of Array.isArray(comments.items) ? comments.items : []) {
         const item = record(comment);
         const text = typeof item.text === 'string' ? cleanComment(item.text) : '';
         if (text === '' || item.parent_id) continue;
         // Douyin's comment id identifies the comment, not its writer; it is kept only to follow one comment's likes.
-        const id = typeof item.comment_id === 'string' && /^\d{1,32}$/.test(item.comment_id) ? item.comment_id
-          : createHash('sha256').update(`${clip.id}\n${text}`).digest('hex').slice(0, 32);
-        await this.database.query(`INSERT INTO clip_comments(platform,work_id,clip_id,comment_id,text,likes,replies,posted_at,measured_at)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`,
-        [PLATFORM, workId, clip.id, id, text, count(item.digg_count), count(item.reply_count), typeof item.created_at === 'string' ? item.created_at : null, at]);
+        const commentId = typeof item.comment_id === 'string' && /^\d{1,32}$/.test(item.comment_id) ? item.comment_id
+          : createHash('sha256').update(`${post.id}\n${text}`).digest('hex').slice(0, 32);
+        commentsToSave.push({ clipId: post.id, commentId, text, likes: count(item.digg_count), replies: count(item.reply_count),
+          postedAt: typeof item.created_at === 'string' ? item.created_at : null, measuredAt: at });
       }
     }
     const next = new Date(this.#now() + (hot ? this.options.hotEveryDays : this.options.otherEveryDays) * DAY_MS).toISOString();
-    await this.database.query(`INSERT INTO clip_work_state(work_id,collected_at,next_due_at,note) VALUES($1,$2,$3,$4)
-      ON CONFLICT(work_id) DO UPDATE SET collected_at=EXCLUDED.collected_at,next_due_at=EXCLUDED.next_due_at,note=EXCLUDED.note`,
-    [workId, at, next, matched.length === 0 ? '搜索结果里没有认得出的切片' : null]);
+    await this.database.transaction(async tx => {
+      signal.throwIfAborted();
+      for (const { post, how } of matched) {
+        await tx.query(`INSERT INTO clip_posts(platform,work_id,clip_id,url,title,author_name,published_at,duration_ms,cover_url,matched_by,first_seen_at,last_seen_at)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11) ON CONFLICT(platform,work_id,clip_id) DO UPDATE SET url=EXCLUDED.url,title=EXCLUDED.title,
+          author_name=EXCLUDED.author_name,published_at=COALESCE(EXCLUDED.published_at,clip_posts.published_at),duration_ms=COALESCE(EXCLUDED.duration_ms,clip_posts.duration_ms),
+          cover_url=EXCLUDED.cover_url,last_seen_at=EXCLUDED.last_seen_at`,
+        [PLATFORM, workId, post.id, post.url, post.title || post.description.slice(0, 200), post.author.name, post.createdAt, post.durationMs, post.coverUrl, how, at]);
+        await tx.query(`INSERT INTO clip_readings(platform,work_id,clip_id,measured_at,likes,comments,shares,saves) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+          ON CONFLICT DO NOTHING`, [PLATFORM, workId, post.id, at, post.stats.likes, post.stats.comments, post.stats.shares, post.stats.saves]);
+      }
+      for (const comment of commentsToSave) {
+        await tx.query(`INSERT INTO clip_comments(platform,work_id,clip_id,comment_id,text,likes,replies,posted_at,measured_at)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`,
+        [PLATFORM, workId, comment.clipId, comment.commentId, comment.text, comment.likes, comment.replies, comment.postedAt, comment.measuredAt]);
+      }
+      await tx.query(`INSERT INTO clip_work_state(work_id,collected_at,next_due_at,note) VALUES($1,$2,$3,$4)
+        ON CONFLICT(work_id) DO UPDATE SET collected_at=EXCLUDED.collected_at,next_due_at=EXCLUDED.next_due_at,note=EXCLUDED.note`,
+      [workId, at, next, matched.length === 0 ? '搜索结果里没有认得出的切片' : null]);
+      signal.throwIfAborted();
+    });
+    return true;
   }
 
   /**
@@ -423,10 +448,12 @@ export class DouyinClipCollector {
         postedAt: row.posted_at, measuredAt: iso(row.measured_at)! }));
     const note = (await this.database.query<{ text: string; written_by: string; written_at: Date | string }>(
       'SELECT text,written_by,written_at FROM clip_audience_notes WHERE work_id=$1 ORDER BY written_at DESC LIMIT 1', [workId])).rows[0];
-    const newest = (await this.database.query<{ at: Date | string | null }>('SELECT max(measured_at) AS at FROM clip_comments WHERE work_id=$1', [workId])).rows[0]?.at;
+    const hasNewComment = note !== undefined && (await this.database.query<{ found: boolean }>(`SELECT EXISTS (
+      SELECT 1 FROM clip_comments WHERE work_id=$1 GROUP BY platform,clip_id,comment_id HAVING min(measured_at) > $2
+    ) AS found`, [workId, note.written_at])).rows[0]?.found === true;
     return { workId, collectedAt: iso(state?.collected_at), nextDueAt: iso(state?.next_due_at), note: state?.note ?? null, clips, comments,
       audience: note ? { text: note.text, writtenBy: note.written_by, writtenAt: iso(note.written_at)!,
-        stale: newest !== null && newest !== undefined && Date.parse(iso(newest)!) > Date.parse(iso(note.written_at)!) } : null };
+        stale: hasNewComment } : null };
   }
 
   /**
