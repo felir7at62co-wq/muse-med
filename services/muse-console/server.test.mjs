@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {createServer} from 'node:http';
 import {openExport,rebuildDaily,COLUMNS} from './export.mjs';
 import {jubianSchema} from './jubian.mjs';
+import {putAssetCard} from './asset-cards.mjs';
 import {generationsSchema} from './generations.mjs';
 import {openRecords} from './records.mjs';
 import {createPrices} from './prices.mjs';
@@ -1611,7 +1612,7 @@ test('the sidebar has three blocks, the work, people and money, and settings, an
   const html=await (await app.get('own','/console/usage')).text();
   const nav=/<div class="nav">([^]*?)<\/div>/.exec(html)[1];
   const blocks=nav.split('<hr>').map(block=>[...block.matchAll(/<svg[^>]*>([^]*?)<\/svg>([^<]+)</g)].map(match=>match[2]));
-  assert.deepEqual(blocks,[['公司图','剧本库','我的剧本','任务表','项目','资产库','意见箱','放行记录'],['额度','账号','用量','生成记录'],['连接器','我的电脑','服务器状态','下载 Muse']]);
+  assert.deepEqual(blocks,[['公司图','知识库','剧本库','我的剧本','任务表','项目','资产库','意见箱','放行记录'],['额度','账号','用量','生成记录'],['连接器','我的电脑','服务器状态','下载 Muse']]);
   const icons=[...nav.matchAll(/<svg[^>]*>([^]*?)<\/svg>/g)].map(match=>match[1]);
   assert.equal(new Set(icons).size,icons.length,'every item has its own icon');
   const member=await (await app.get('c','/console/usage/person')).text();
@@ -1731,5 +1732,87 @@ test('the old transfer form retains pool operations and recovery while personal 
   assert.equal((await app.post('own',path,{...give,request_id:'t'.repeat(16),op:'take',yuan:'5'})).status,303);
   assert.equal(app.ledger.requests.size,2);
   assert.deepEqual([...app.ledger.requests.values()].map(item=>[item.from,item.to,item.fen]),[['company','g:u2',1234],['p:u3','d:d0',500]]);
+ }finally{await app.close();}
+});
+
+test('knowledge links a drama from the company graph to its rules, script and scoped character sources',async()=>{
+ const title='雨夜来信',app=await serve({jobs:[{id:'knowledge-job',account:'u3',project:title,purpose:'asset',ago:3500}]});
+ try{
+  const script=handIn(app.state,{body:{title,kind:'adapt',status:'checking',episodes:[{order:1,content:'雨停以后她拆开了信。'}]},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:Date.now()});
+  putAssetCard(app.state,{account:'u3',body:{project:title,items:[{id:'character-lin',category:'character',name:'林秋',versions:[]}]},now:Date.now()});
+  const get=async(who,path)=>{const response=await app.get(who,path);assert.equal(response.status,200);return response.text();};
+  assert.equal((await app.get(null,'/console/knowledge')).status,401);
+  assert.match(await get('d','/console/knowledge?q=雨夜'),/雨夜来信/);
+  const graph=await get('d','/console/graph'),data=JSON.parse(/<script type="application\/json" id="graph-data">([^]*?)<\/script>/.exec(graph)[1]);
+  const drama=data.nodes.find(row=>row.kind==='drama'&&row.label===title);
+  assert.equal(drama.knowledgeHref,'/console/knowledge/drama-'+script.id);
+  assert.ok(data.nodes.every(row=>row.fen===undefined));
+  const overview=await get('d',drama.knowledgeHref);
+  assert.match(overview,/雨夜来信/);assert.match(overview,/第 1 版，共 1 集/);assert.match(overview,/平台规则/);
+  const versionLink='/console/scripts/'+script.id+'?version=1';
+  assert.match(overview,new RegExp(versionLink.replace('?','\\?')));
+  assert.match(await get('d',versionLink),/雨停以后她拆开了信/);
+  assert.doesNotMatch(overview,/\?edit=1/);
+  const role=data.nodes.find(row=>row.kind==='role'&&row.label==='林秋');
+  assert.ok(overview.includes(role.knowledgeHref));
+  assert.doesNotMatch(await get('d',role.knowledgeHref),/资产卡原资料/);
+  assert.match(await get('c',role.knowledgeHref),/资产卡原资料/);
+  assert.match(await get('d','/console/knowledge/rule-platform?source=1'),/不少于 45 秒、600–800 字/);
+  assert.equal((await app.post('own',role.knowledgeHref,{action:'save',expected:1,body:'林秋是这一剧的角色。'})).status,303);
+  app.state.prepare('DELETE FROM asset_cards WHERE project=?').run(title);
+  const retained=await get('d',role.knowledgeHref);
+  assert.match(retained,/原资料已移除/);assert.match(retained,/林秋是这一剧的角色/);
+  assert.doesNotMatch(retained,/资产卡原资料/);
+ }finally{await app.close();}
+});
+
+test('knowledge revisions and pending Muse suggestions are separate, with current-version checks and human adoption',async()=>{
+ const app=await serve();
+ const path='/console/knowledge/rule-quality';
+ const draft={action:'save',expected:1,body:'新的正文 <脚本>',reference:'rule-platform'};
+ const muse=(who,path,fields,origin)=>app.get(null,'/console/api/muse/'+path,{
+  ...(fields?{method:'POST',body:JSON.stringify(fields)}:{}),
+  headers:{'x-muse-account-token':who,...fields?{'content-type':'application/json'}:{},...origin?{origin}:{}}
+ });
+ const read=async()=>await (await muse('c','abilities/knowledge.read?page=rule-quality')).json();
+ const propose=async(body,revision)=>{
+  const response=await muse('c','prepare',{ability:'knowledge.suggest',page:'rule-quality',revision,body});
+  assert.equal(response.status,200);const {token,card}=await response.json();
+  assert.match(card,/提交知识页建议/);
+  assert.equal((await muse('own','commit',{token})).status,403);
+  const committed=await muse('c','commit',{token});assert.equal(committed.status,200);
+  return (await committed.json()).result;
+ };
+ try{
+  assert.equal((await app.get('c',path+'?edit=1')).status,403);
+  assert.equal((await app.post('c',path,draft)).status,403);
+  assert.equal((await app.post('lead',path,draft)).status,403);
+  assert.equal((await app.post('adm',path,draft,{token:null})).status,403);
+  assert.equal((await muse('own','prepare',{ability:'knowledge.save',page:'rule-quality'})).status,404);
+  assert.equal((await muse('c','prepare',{ability:'knowledge.suggest'},PUBLIC)).status,403);
+  const stale=await propose('已经过期的建议',1);
+  assert.equal((await read()).result.revision,1);
+  assert.equal((await app.post('adm',path,draft)).status,303);
+  const conflict=await app.post('own',path,{...draft,body:'另一份草稿'});
+  assert.equal(conflict.status,409);assert.match(await conflict.text(),/另一份草稿/);
+  assert.equal((await app.post('own',path,{action:'adopt',expected:2,suggestion:stale.id})).status,409);
+  assert.equal((await read()).result.body,'新的正文 <脚本>');
+  const pending=await propose('经人工采纳的正文',2);
+  assert.equal(pending.state,'pending');
+  assert.deepEqual((await propose('经人工采纳的正文',2)),pending);
+  const readOnly=await (await app.get('c',path)).text();
+  assert.doesNotMatch(readOnly,/经人工采纳的正文|Muse 建议/);
+  assert.match(readOnly,/新的正文 &lt;脚本&gt;/);
+  const admin=await (await app.get('adm',path)).text();
+  assert.match(admin,/已过期/);assert.match(admin,/当前正文/);assert.match(admin,/建议正文/);
+  assert.equal((await app.post('lead',path,{action:'adopt',expected:2,suggestion:pending.id})).status,403);
+  assert.equal((await app.post('own',path,{action:'adopt',expected:2,suggestion:pending.id})).status,303);
+  assert.equal((await read()).result.body,'经人工采纳的正文');
+  assert.equal((await read()).result.revision,3);
+  assert.deepEqual((await read()).result.references,['rule-platform']);
+  assert.equal((await app.post('own',path,{action:'restore',expected:3})).status,400);
+  assert.equal((await app.post('own',path,{action:'restore',expected:3,revision:2})).status,303);
+  assert.equal((await read()).result.revision,4);
+  assert.equal((await read()).result.body,'新的正文 <脚本>');
  }finally{await app.close();}
 });

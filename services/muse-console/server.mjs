@@ -43,6 +43,8 @@ import {createAlerts,alertBanner,ALERT_CSS} from './alerts.mjs';
 import {placementOf,tree,ROLE_ORDER} from './placement.mjs';
 import {feedbackPeople,withPeople} from './feedback-people.mjs';
 import {buildGraph} from './graph.mjs';
+import {knowledgeSchema} from './knowledge.mjs';
+import {createKnowledgeRoutes} from './knowledge-routes.mjs';
 import {graphInput} from './graph-data.mjs';
 import {graphBody} from './pages/graph.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
@@ -124,7 +126,7 @@ function allowSameOriginFrame(res){
  res.writeHead=(code,...rest)=>typeof rest[0]==='string'?writeHead(code,rest[0],allow(rest[1])):writeHead(code,allow(rest[0]));
 }
 /** Schemas of the state database. */
-export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema,assetCardsSchema];
+export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema,assetCardsSchema,knowledgeSchema];
 
 /**
  * Who is asking and what they may see.
@@ -169,7 +171,7 @@ function navOf(ctx){
  const base=ctx.config.basePath,admin=manages(ctx.scope),member=ctx.scope.role==='member',item=(id,path,label)=>({id,href:base+path,label});
  return [
   // 公司图 first, and the page the console opens on (owner 12-02).
-  [item('graph','/graph','公司图'),...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库'),item('mine','/scripts?claimed=me','我的剧本')]:[],item('tasks',admin&&ctx.feishuSchedule?FEISHU_TASK_PATH:'/tasks','任务表'),item('projects','/projects','项目'),item('assets','/assets','资产库'),
+  [item('graph','/graph','公司图'),item('knowledge','/knowledge','知识库'),...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库'),item('mine','/scripts?claimed=me','我的剧本')]:[],item('tasks',admin&&ctx.feishuSchedule?FEISHU_TASK_PATH:'/tasks','任务表'),item('projects','/projects','项目'),item('assets','/assets','资产库'),
    ...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],item('releases','/releases','放行记录'),...ctx.sources.market?[item('skills','/skills','技能市场')]:[]],
   // 额度 directly above 账号 (owner 12-01).
   [...member?[]:[item('quota','/quota','额度')],...admin?[item('accounts','/admin','账号')]:[],item('usage',member?'/usage/person':'/usage',member?'我的用量':'用量'),item('records','/records','生成记录')],
@@ -195,6 +197,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const send=(res,code,body,type='text/html; charset=utf-8',extra={})=>{res.writeHead(code,{...HEADERS,'content-type':type,...extra});res.end(body);};
  const redirect=(res,location)=>{res.writeHead(303,{...HEADERS,location});res.end();};
  const page=(res,ctx,{active,title,body,code=200})=>send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION}));
+
+ const knowledge=createKnowledgeRoutes({base,secret,page,redirect});
 
  async function freshFeishuManager(req,ctx){
   const viewer=await gateway.viewer(req.headers.cookie,{fresh:true});
@@ -1083,6 +1087,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(!framed&&(embedAsked==='card'||embedAsked==='off'))res.setHeader('set-cookie',`${EMBED_COOKIE}=${embedAsked==='card'?'card':''}; Path=${base}; SameSite=Lax; HttpOnly${config.publicOrigin.startsWith('https:')?'; Secure':''}${embedAsked==='off'?'; Max-Age=0':''}`);
    if(feishuSchedule&&path===FEISHU_TASK_PATH){await feishuTasks(req,res,ctx,params);return;}
    if(feishuSchedule&&path===FEISHU_TASK_PATH+'/delivery'&&req.method==='POST'){await feishuDelivery(req,res,ctx);return;}
+   if(path==='/knowledge'||path.startsWith('/knowledge/')){
+    if(!await knowledge(req,res,ctx,path,params))throw status('not_found',404);
+    return;
+   }
    if(req.method==='POST'){await handlePost(req,res,ctx,path);return;}
    // The push stream (an EventSource asks for text/event-stream) or, for a page that cannot hold one, what changed since `since`.
    if(path==='/live'){

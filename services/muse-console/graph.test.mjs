@@ -58,3 +58,15 @@ test('spend is on a node only when the caller passed it, and on a group only whe
  assert.equal(find(partial,'group:lead:u1').fen,undefined,'a group sum would reveal the member it leaves out');
  assert.ok(buildGraph({base:'/console',people}).nodes.every(node=>!('fen' in node)));
 });
+
+test('dramas sharing a name keep distinct source IDs and knowledge links',()=>{
+ const graph=buildGraph({base:'/console',dramas:[
+  {id:1,identity:'work:hongguo:a',title:'同名剧'},
+  {id:2,identity:'work:hongguo:b',title:'同名剧'},
+  {id:3,identity:'work:hongguo:a',title:'同名剧'},
+ ],projects:[{name:'同名剧',members:[],script:{id:1}}]});
+ assert.deepEqual(graph.nodes.filter(row=>row.kind==='drama').map(row=>row.knowledgeHref),[
+  '/console/knowledge/drama-1','/console/knowledge/drama-2',
+ ]);
+ assert.ok(graph.nodes.some(row=>row.kind==='project'));
+});

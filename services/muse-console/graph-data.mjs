@@ -39,7 +39,7 @@ export async function graphInput(ctx,{state,records,sources,gateway,scriptOf}){
  const dramas=[];
  for(let cursor,page=0;page<40;page++){
   const listing=listScripts(state,{cursor,limit:50});
-  dramas.push(...listing.rows.map(row=>({id:row.id,title:row.title,kind:row.kind,status:row.status,episodes:row.episodes_total??row.episodes,claim:row.claim,workId:row.work_id,platform:row.platform})));
+  dramas.push(...listing.rows.map(row=>({id:row.id,title:row.title,identity:row.work_id?'work:'+row.platform+':'+row.work_id:'script:'+row.id,kind:row.kind,status:row.status,episodes:row.episodes_total??row.episodes,claim:row.claim,workId:row.work_id,platform:row.platform})));
   if(!listing.next)break;cursor=listing.next;
  }
  const tasks=allTasks(state).map(task=>({id:task.id,title:task.title,script:task.script,editor:task.editor,group:task.group,due:task.due,delivered:task.delivered}));
@@ -48,7 +48,7 @@ export async function graphInput(ctx,{state,records,sources,gateway,scriptOf}){
  const projects=(listed?.projects??[]).map(project=>({name:project.name,members:(project.members??[]).map(member=>member.account??member).filter(id=>typeof id==='string'),script:project.script?{id:project.script.id}:null}));
  const roles=[];
  for(const project of projects)for(const card of assetCardsOf(state,{project:project.name,scope:EVERYONE}))
-  for(const item of card.items??[])if(item?.category==='character'&&typeof item.name==='string'&&!roles.some(role=>role.project===project.name&&role.name===item.name))roles.push({project:project.name,name:item.name});
+  for(const item of card.items??[])if(item?.category==='character'&&typeof item.name==='string'&&!roles.some(role=>role.project===project.name&&role.assetId===item.id))roles.push({project:project.name,name:item.name,assetId:item.id});
  const works=[];
  if(sources.data)for(const platform of BOARD_PLATFORMS){
   const answer=await quiet('board:'+platform,()=>sources.data.boards(dataViewer(ctx),{platform}));

@@ -17,7 +17,7 @@
   project:css('--link'),role:css('--k-language'),work:css('--amber'),skill:css('--green'),late:css('--danger'),dim:css('--line2'),label:css('--ink'),edge:css('--line2')});
  let colors=palette();
  const graph=new kit.Graph({multi:true});
- for(const node of data.nodes)graph.addNode(node.id,{x:node.x,y:node.y,size:node.size,label:node.label,kind:node.kind,late:!!node.late,fen:node.fen,facts:node.facts,href:node.href,base:node.size});
+ for(const node of data.nodes)graph.addNode(node.id,{x:node.x,y:node.y,size:node.size,label:node.label,kind:node.kind,late:!!node.late,fen:node.fen,facts:node.facts,href:node.href,knowledgeHref:node.knowledgeHref,base:node.size});
  for(const edge of data.edges)if(graph.hasNode(edge.source)&&graph.hasNode(edge.target))graph.addEdge(edge.source,edge.target,{label:edge.label,size:0.6});
  const hidden=new Set(),state={selected:null,neighbours:new Set(),bySpend:false,query:''};
  const colorOf=attrs=>attrs.late?colors.late:colors[attrs.kind]??colors.person;
@@ -70,6 +70,7 @@
    block.append(chips);return block;
   });
   const actions=el('div',undefined,'chips');
+  if(attrs.knowledgeHref){const read=el('a','打开知识页','btn sm');read.href=attrs.knowledgeHref;actions.append(read);}
   if(attrs.href){const open=el('a','打开','btn ghost sm');open.href=attrs.href;actions.append(open);}
   const clear=el('button','收起','btn ghost sm');clear.type='button';clear.addEventListener('click',()=>select(null));actions.append(clear);
   panel.replaceChildren(title,facts,...blocks,actions);

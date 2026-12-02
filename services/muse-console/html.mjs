@@ -175,6 +175,7 @@ export const ICONS={
  services:'<rect x="2" y="2.5" width="12" height="4.5" rx="1.3"></rect><rect x="2" y="9" width="12" height="4.5" rx="1.3"></rect><path d="M4.6 4.75h.01M4.6 11.25h.01"></path>',
  accounts:'<circle cx="6.2" cy="5.6" r="2.3"></circle><path d="M2 13.2c.5-2.3 2.1-3.6 4.2-3.6s3.7 1.3 4.2 3.6"></path><circle cx="11.4" cy="6.2" r="1.8"></circle><path d="M11.3 9.8c1.6.1 2.6 1.2 3 3"></path>',
  usage:'<path d="M2 13.5h12M4 13.5V9M8 13.5V3.5M12 13.5V6.5"></path>',
+ knowledge:'<path d="M8 4.5c-1.4-1.1-3.2-1.6-5.6-1.3v8.3c2.5-.2 4.4.3 5.6 1.5 1.2-1.2 3.1-1.7 5.6-1.5V3.2c-2.4-.3-4.2.2-5.6 1.3Zm0 0V13"></path>',
  graph:'<circle cx="8" cy="8" r="1.8"></circle><circle cx="3.5" cy="3.5" r="1.3"></circle><circle cx="12.5" cy="4" r="1.3"></circle><circle cx="4" cy="12.5" r="1.3"></circle><circle cx="12.5" cy="12" r="1.3"></circle><path d="M6.6 6.7 4.5 4.5M9.5 7 11.5 5M6.7 9.4 5 11.4M9.4 9.3l2.1 1.9"></path>',
  feedback:'<path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z"></path>',
  download:'<path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"></path>',

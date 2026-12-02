@@ -27,6 +27,7 @@ import {getScript,getEpisodes,scriptStats} from './scripts.mjs';
 import {getTask,FIELDS,TAG_SETS,TAG_COLORS} from './tasks.mjs';
 import {transaction,recordChange} from './state.mjs';
 import {candidateForStart,takeCandidate} from './candidates.mjs';
+import {listKnowledge,readKnowledge,planKnowledgeSuggestion,submitKnowledgeSuggestion} from './knowledge.mjs';
 import {tagLog,checkTags,valueLabel,TAG_KIND_LABELS,LINEAGE_LABELS} from './script-origins.mjs';
 
 /**
@@ -41,6 +42,7 @@ export const ROUTES={
  '/services':{never:'只是跳到服务器状态的老地址。'},
  '/spend':{never:'剧目消耗已经改成连接器，这一页不做了。'},
  '/graph':{never:'公司图是给人看的整张图；Muse 读图是第三步（知识库之后），到时候再接能力。'},
+ '/knowledge':{ability:'knowledge.list'},
  '/usage':{ability:'usage.overview'},
  '/usage/person':{ability:'usage.person'},
  '/records':{ability:'records.list'},
@@ -181,6 +183,18 @@ export function abilitiesFor(reach){
  const list=new Map(),add=item=>list.set(item.name,item);
  const admin=reach.manage===true,role=reach.role??(admin?'admin':'member'),sources=reach.sources??{};
  const member=role==='member';
+ add({name:'knowledge.list',kind:'read',title:'知识库：查找',summary:'查找公司规矩和剧的知识页，返回可读 ID。用 knowledge.read 查正文、角色和原资料。',
+  args:{q:'规矩或剧名',cursor:'上一次的 next'},run:(ctx,args)=>listKnowledge(ctx,{q:typeof args.q==='string'?args.q.slice(0,100):'',cursor:args.cursor})});
+ add({name:'knowledge.read',kind:'read',title:'知识库：阅读',summary:'读正式正文、当前版本和可见原资料。发建议用返回的当前版本号。',
+  args:{page:'知识页 ID，如 rule-platform 或列表返回的剧或角色 ID'},run:(ctx,args)=>{
+   const page=typeof args.page==='string'?readKnowledge(ctx,args.page):null;
+   if(!page)throw fail('not_found');
+   const {id,title,body,revision,href,links,related,ruleLinks,references,sourceHref}=page;
+   return {id,title,body,revision,href,references,related,links:[...links,...sourceHref?[{title:'原资料摘录',href:sourceHref}]:[]],rules:ruleLinks};
+  }});
+ add({name:'knowledge.suggest',kind:'change',title:'知识库：提建议',asker:'account',summary:'把建议正文交给管理员核对采用。采用后才生成正式版本。',
+  args:{page:'知识页 ID',revision:'knowledge.read 返回的当前版本号',body:'建议的完整正文，最多 4000 字',references:'规矩页 ID 列表；省略则保留当前引用'},
+  plan:planKnowledgeSuggestion,commit:submitKnowledgeSuggestion});
 
  if(!member)add(twinRead('usage',{name:'usage.overview',title:'用量：总览',
   summary:'今天、7 天、本月或上月的用量：聊天按字计、不算钱，出图和出片按分计；分部门、分人、分模型排行。'

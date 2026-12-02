@@ -11,6 +11,8 @@
  */
 
 /** Node kinds in drawing order, with the label the page shows for each. */
+import {roleKnowledgeId} from './knowledge.mjs';
+
 export const GRAPH_KINDS=Object.freeze([['company','公司'],['dept','部门'],['group','组'],['person','人'],['bot','Bot'],['drama','剧'],
  ['project','项目'],['role','角色'],['work','榜单作品'],['skill','技能']]);
 /** Edge names. */
@@ -59,15 +61,17 @@ export function buildGraph({base,people=[],dramas=[],tasks=[],today='',projects=
  const leadGroup=new Map([...nodes.values()].filter(item=>item.kind==='group'&&item.lead).map(item=>[item.lead,item.id]));
 
  // Dramas: the script library, one node per drama, with who claimed it; the task table adds who is on it and when it is due.
- const dramaByKey=new Map(),dramaById=new Map();
+ const dramaByKey=new Map(),dramaById=new Map(),dramaBySource=new Map();
  // Versions and adaptations of one title are one drama: the first script of a title names it, the rest point to it.
  const dramaNode=drama=>{
-  const id='drama:'+drama.id,known=nodes.get(id)??nodes.get(dramaByKey.get(keyOf(drama.title)));
+  const id='drama:'+drama.id,titleKey=keyOf(drama.title);
+  const known=nodes.get(id)??nodes.get(drama.identity?dramaBySource.get(drama.identity):dramaByKey.get(titleKey));
   if(known){dramaById.set(String(drama.id),known.id);return known;}
-  const item=node(id,'drama',drama.title,{href:base+'/scripts/'+drama.id});
+  const item=node(id,'drama',drama.title,{href:base+'/scripts/'+drama.id,knowledgeHref:base+'/knowledge/drama-'+drama.id});
   item.facts.push(['状态',drama.status==='final'?'定稿':drama.status==='archived'?'归档':'在改'],...drama.episodes?[['集数',String(drama.episodes)]]:[]);
   if(drama.platform)item.facts.push(['平台',PLATFORM_NAMES[drama.platform]??drama.platform]);
-  dramaByKey.set(keyOf(drama.title),item.id);dramaById.set(String(drama.id),item.id);
+  if(drama.identity)dramaBySource.set(drama.identity,item.id);
+  dramaByKey.set(titleKey,dramaByKey.has(titleKey)?null:item.id);dramaById.set(String(drama.id),item.id);
   return item;
  };
  for(const drama of dramas){
@@ -87,7 +91,8 @@ export function buildGraph({base,people=[],dramas=[],tasks=[],today='',projects=
  // Projects: the one named like a drama is that drama; the others stand on their own. Characters hang off either.
  const projectNode=new Map();
  for(const project of projects){
-  const drama=project.script&&dramaById.get(String(project.script.id))||dramaByKey.get(keyOf(project.name));
+  const titleKey=keyOf(project.name);
+  const drama=dramaByKey.get(titleKey)===null?null:project.script&&dramaById.get(String(project.script.id))||dramaByKey.get(titleKey);
   const item=drama?nodes.get(drama):node('project:'+keyOf(project.name),'project',project.name,{href:base+'/project?p='+encodeURIComponent(project.name)});
   if(drama)item.facts.push(['项目','有']);
   projectNode.set(keyOf(project.name),item.id);
@@ -96,7 +101,9 @@ export function buildGraph({base,people=[],dramas=[],tasks=[],today='',projects=
  for(const role of roles){
   const owner=projectNode.get(keyOf(role.project))??dramaByKey.get(keyOf(role.project));
   if(!owner)continue;
-  const item=node('role:'+keyOf(role.project)+':'+keyOf(role.name),'role',role.name,{href:base+'/asset-card?p='+encodeURIComponent(role.project)});
+  const knowledgeId=role.assetId?roleKnowledgeId(role.project,role.assetId):null;
+  const item=node(knowledgeId??'role:'+keyOf(role.project)+':'+keyOf(role.name),'role',role.name,{href:base+'/asset-card?p='+encodeURIComponent(role.project),
+   ...knowledgeId?{knowledgeHref:base+'/knowledge/'+knowledgeId}:{}});
   edge(owner,item.id,'有');
  }
 
