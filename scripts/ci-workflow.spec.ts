@@ -76,10 +76,11 @@ describe('CI workflow', () => {
         description: 'Official free Fanqie book ID for installed download acceptance', type: 'string', default: '7654065336026663998',
       },
     } },
-    pull_request: { types: ['opened', 'synchronize', 'reopened', 'ready_for_review'] } })
+    pull_request: { types: ['opened', 'synchronize', 'reopened', 'ready_for_review'] },
+    push: { branches: ['main'], paths: ['.github/workflows/muse-desktop.yml', 'apps/desktop/scripts/bytevc2-runtime.lock.json'] } })
     expect(workflow.permissions).toEqual({ contents: 'read' })
     const job = workflowJob(workflow, 'build')
-    expect(job.if).toBe("github.repository == 'felir7at62co-wq/muse-med' && (github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft)")
+    expect(job.if).toBe("github.repository == 'felir7at62co-wq/muse-med' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)")
     if (!isRecord(job.strategy) || !isRecord(job.strategy.matrix)) throw new TypeError('Installer matrix is required')
     expect(job.strategy['fail-fast']).toBe(false)
     const platforms = [
@@ -95,6 +96,15 @@ describe('CI workflow', () => {
     expect(steps).toContainEqual(expect.objectContaining({
       run: 'pnpm --dir apps/desktop run package -- ${{ matrix.target }} --unsigned',
     }))
+    const bytevc2Cache = steps.findIndex(step => step.name === 'Cache locked ByteVC2 inputs')
+    expect(bytevc2Cache).toBeGreaterThan(-1)
+    expect(bytevc2Cache).toBeLessThan(steps.findIndex(step => step.name === 'Build and verify the assembled application'))
+    expect(steps[bytevc2Cache]).toMatchObject({ uses: 'actions/cache@v6.1.0', with: {
+      key: "muse-bytevc2-v1-${{ matrix.target }}-${{ hashFiles('apps/desktop/scripts/bytevc2-runtime.lock.json') }}",
+      path: ['hongguo-downloader-*-win-x64-setup.exe', 'hongguo-downloader-*-mac-arm64.zip', 'librempeg-*-corresponding-source.tar.gz']
+        .map(name => `apps/desktop/.desktop-build/downloads/bytevc2/v*/${name}\n`).join(''),
+    } })
+    expect(steps[bytevc2Cache]?.with).not.toHaveProperty('restore-keys')
     const modelCheck = steps.find(step => step.name === 'Check model relay behavior')
     const voiceCheck = steps.find(step => step.name === 'Check shared voice reservation and replacement')
     const packagingCheck = steps.find(step => step.name === 'Check packaging behavior')

@@ -28,7 +28,8 @@ import {
   validateImageRequestInput, responseRecords, wireText,
   withGenerationDisabled,
 } from '@deepseek-ai/dsh-jubian-api'
-import { AUTOMATIC_ERASE_MODEL, MEDIAKIT_UPSCALE_MODEL, resolvePostProcessModel, SUBTITLE_ERASE_MODELS } from '@deepseek-ai/dsh-jubian-api'
+import { AUTOMATIC_ERASE_MODEL, defaultSubtitleBox, MEDIAKIT_UPSCALE_MODEL, resolvePostProcessModel,
+  SUBTITLE_ERASE_MODELS } from '@deepseek-ai/dsh-jubian-api'
 import type { ImageAspectRatio, ImageModelSelection, ImageModelSelectors, ImageStyle, MediaKind,
   SubjectSelectionRequest } from '@deepseek-ai/dsh-jubian-api'
 import { positiveInteger, prepareVideoMethod, recoverVideoSubmission, resolveGenerateMethod, selectAssetsMethod, submitVideoBatchMethod, submitVideoMethod, validateProjectBinding } from './native.ts'
@@ -62,7 +63,7 @@ import type { HistoricalVideoSourceEvidence, VideoSourceOptions } from './video-
 import { createImageReferenceResolver, resolveImageReferenceScanOptions, unknownIdentityReference } from './image-continuity.ts'
 import type { ImageReferenceResolution, ImageReferenceScanOptions } from './image-continuity.ts'
 import type { CharacterReferenceQaGenerationPreparation } from './character-reference-qa-bridge.ts'
-import { routeMediaPostprocess, withMediaPostprocessLock, type MediaPostprocessClient } from './mediakit.ts'
+import { mediaPostprocessLedgerKey, routeMediaPostprocess, withMediaPostprocessLock, type MediaPostprocessClient } from './mediakit.ts'
 import { withEraseAttempt, type RememberEraseAttempt } from './erase-attempt.ts'
 import { allowedImageCatalogue, isFixedImagePriceUnit, type ImageRouteIdentity } from './image.ts'
 
@@ -143,6 +144,7 @@ export interface MethodArgs {
   platform_id?: string
   resolution?: string
   erase_mode?: 'automatic' | 'region'
+  erase_provider?: 'muse_gateway'
   /** `erase_subtitle`: require the exact live zero-price route before submission. */
   only_if_verified_free?: boolean
   task_name?: string
@@ -358,6 +360,8 @@ export interface MethodDeps {
   voiceCoordinator?: VoiceCoordinator
   /** Private account gateway for video post-processing. */
   postprocess?: MediaPostprocessClient | undefined
+  /** Enable desktop erasure routing even when the account gateway is offline. */
+  defaultErasureRouting?: boolean
   /** Private Jubian credential resolver for the official post-processing account gateway. */
   readJubianCredential?: (() => Promise<string | undefined>) | undefined
   /** Resolved complete-reference inspection limits before deleting audio assets. */
@@ -1780,26 +1784,79 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       if (onlyIfVerifiedFree && hasCallerEstimate) {
         throw new JubianError('INVALID_ARGUMENT', 'only_if_verified_free requires omitting estimated_cost_cny and estimate_basis')
       }
-      const gateway = !onlyIfVerifiedFree && !hasCallerEstimate
-        && (args.model_id === undefined || args.model_id === AUTOMATIC_ERASE_MODEL)
-        && (args.platform_id === undefined || args.platform_id === 'AI_MEDIA_KIT')
-        && args.erase_mode !== 'region' && args.subtitle_box === undefined
-        ? deps.postprocess : undefined
+      const ordinary = !onlyIfVerifiedFree && !hasCallerEstimate && args.model_id === undefined
+        && args.platform_id === undefined && args.erase_mode === undefined && args.subtitle_box === undefined
+      const explicitGateway = args.erase_provider === 'muse_gateway'
+      if (explicitGateway && !ordinary) {
+        throw new JubianError('INVALID_ARGUMENT', '网关去字幕不能同时指定剧变模型、区域、估价或仅免费。')
+      }
+      const automatic = ordinary && !explicitGateway && (deps.defaultErasureRouting === true || deps.postprocess !== undefined)
+      let catalogueRows: unknown
+      const readCatalogue = async () => catalogueRows ??= (await client.request({ method: 'GET',
+        path: '/model/charge/getSelectList?taskType=10' })).data
+      let source: ReturnType<typeof taskMediaRequest> | undefined
+      const readSource = () => source ??= taskMediaRequest(client, taskId, args.script_id, 'original')
+      const chooseRoute = async (tried: ReadonlySet<string>) => {
+        if (await ledger.find(key)) return 'recorded-jubian'
+        if (await ledger.find(mediaPostprocessLedgerKey(key))) return 'volcengine-mediakit'
+        const { media } = await readSource()
+        let rows: unknown
+        try { rows = await readCatalogue() } catch (error) {
+          deps.signal?.throwIfAborted()
+          if (!(error instanceof JubianError) || deps.postprocess === undefined || tried.has('volcengine-mediakit')) throw error
+        }
+        for (const [model, platform] of [['quzimuToB', 'YU_DIAN'], [AUTOMATIC_ERASE_MODEL, 'AI_MEDIA_KIT']] as const) {
+          if (tried.has(model)) continue
+          try {
+            const selected = resolvePostProcessModel(rows, { modelId: model, platformId: platform })
+            readSubtitleEraseQuote(rows, selected, media.duration)
+            return model
+          } catch (_invalidSelectionOrPrice) {
+            // These two local parsers only accept an unambiguous, priced catalogue row.
+          }
+        }
+        if (!tried.has('volcengine-mediakit') && deps.postprocess !== undefined) return 'volcengine-mediakit'
+        throw new JubianError('CONTRACT_CHANGED', '常规渠道已用尽或不可用。可尝试独立且已核价的免费渠道，最后检查局部擦除。')
+      }
       const box = args.subtitle_box
-      const jubianRoute = (model: string) => args.erase_mode === 'region' || box !== undefined
-        ? model + '/' + bodyHash({ region: box === undefined ? null : [box.zimuLeft, box.zimuTop, box.zimuWidth, box.zimuHeight],
-          platform: args.platform_id ?? null }) : model
-      const firstModel = gateway === undefined ? jubianRoute(args.model_id ?? AUTOMATIC_ERASE_MODEL) : 'volcengine-mediakit'
-      const run = async (remember: RememberEraseAttempt, acceptedJob: number | undefined) => {
-        let source: ReturnType<typeof taskMediaRequest> | undefined
-        const readSource = () => source ??= taskMediaRequest(client, taskId, args.script_id, 'original')
+      const jubianRoute = (model: string) => {
+        if (model === 'quzimuToB') {
+          if (box === undefined) return model
+          const region = defaultSubtitleBox(need(args.video_width), need(args.video_height))
+          if (box.zimuLeft === region.zimuLeft && box.zimuTop === region.zimuTop
+            && box.zimuWidth === region.zimuWidth && box.zimuHeight === region.zimuHeight) return model
+        }
+        return args.erase_mode === 'region' || box !== undefined
+          ? model + '/' + bodyHash({ region: box === undefined ? null : [box.zimuLeft, box.zimuTop, box.zimuWidth, box.zimuHeight],
+            platform: args.platform_id ?? (model === 'quzimuToB' ? 'YU_DIAN' : null) }) : model
+      }
+      const jubianModel = args.model_id ?? (!onlyIfVerifiedFree && !hasCallerEstimate && args.subtitle_box === undefined
+        && args.erase_mode !== 'region' && (args.platform_id === 'AI_MEDIA_KIT' || args.erase_mode === 'automatic')
+        ? AUTOMATIC_ERASE_MODEL : undefined)
+      const firstModel = automatic ? chooseRoute : explicitGateway ? 'volcengine-mediakit'
+        : jubianRoute(need(jubianModel, 'jubian_storyboard erase_subtitle requires model_id'))
+      const run = async (remember: RememberEraseAttempt, acceptedJob: number | undefined,
+        selectedRoute: string, tried: ReadonlySet<string>) => {
+        const useGateway = selectedRoute === 'volcengine-mediakit'
+        const gateway = useGateway ? deps.postprocess : undefined
         const route = await routeMediaPostprocess(client, ledger, key, 'erase_subtitle', taskId, gateway, async () => {
           const { media } = await readSource()
           return { operation: 'erase_subtitle', scriptId: media.scriptId, taskId, videoUrl: media.videoUrl }
         }, deps.signal, deps.readJubianCredential, gatewayJob => remember({ model: 'volcengine-mediakit', gatewayJob }), deps.postprocess)
         if (route.route === 'mediakit') return route.result
-        const modelId = need(args.model_id ?? (gateway !== undefined || route.route === 'backup' ? AUTOMATIC_ERASE_MODEL : undefined),
-          'jubian_storyboard erase_subtitle requires model_id')
+        if (useGateway && route.route === 'jubian' && !await ledger.find(key)) {
+          return { provider: 'volcengine-mediakit', status: 'unavailable',
+            next: '网关预检不可用或此镜头不适用。常规渠道都不可用时，核查独立免费渠道，最后尝试局部擦除。' }
+        }
+        if (useGateway && route.route === 'backup' && !await ledger.find(route.ledgerKey)) {
+          return { provider: 'volcengine-mediakit', status: 'rejected', processing_job_key: route.jobKey, reason: route.reason,
+            next: '网关已确认拒收。核实独立备用渠道后用原 idempotency_key 和明确模型申请；不要重复已用渠道。' }
+        }
+        const modelId = jubianModel ?? selectedRoute
+        if (route.route === 'backup' && tried.has(jubianRoute(modelId)) && !await ledger.find(route.ledgerKey)) {
+          throw new JubianError('CONTRACT_CHANGED', '源片已尝试该去字幕渠道，请核查现有任务。')
+        }
+        const platformId = args.platform_id ?? (automatic ? modelId === 'quzimuToB' ? 'YU_DIAN' : 'AI_MEDIA_KIT' : undefined)
         const ledgerKey = route.route === 'backup' ? route.ledgerKey : key
         const freePriceRequired = 'only_if_verified_free requires a unique live 0.00 CNY erasure quote on the verified route; no erasure was submitted'
         // Read from the task row by the body below; the quote thunk passes it to the
@@ -1821,8 +1878,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
             try {
               let catalogue: unknown
               if (needsCatalogue) {
-                try { catalogue = (await client.request({ method: 'GET',
-                  path: '/model/charge/getSelectList?taskType=10' })).data }
+                try { catalogue = await readCatalogue() }
                 catch (error) {
                 // A known route can retain its older operator-approved estimate when
                 // catalogue access is denied. Unknown routes still need live selectors.
@@ -1832,7 +1888,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
               }
               if (catalogue !== undefined) {
                 selected = resolvePostProcessModel(catalogue, { modelId,
-                  ...(args.platform_id === undefined ? {} : { platformId: args.platform_id }),
+                  ...(platformId === undefined ? {} : { platformId }),
                 })
                 if (!hasCallerEstimate && knownModel) catalogueQuote = readSubtitleEraseQuote(catalogue, selected, media.duration)
               }
@@ -1882,6 +1938,8 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         const acceptedTaskId = result.replayed && acceptedJob !== undefined
           ? String(acceptedJob) : readSubtitleTaskId({ code: 200, data: result.data })
         return { ...result, accepted_task_id: acceptedTaskId,
+          ...(automatic && selectedRoute !== 'recorded-jubian' && !useGateway
+            ? { provider: 'jubian', erase_model_id: modelId } : {}),
           ...(route.route === 'backup' ? { fallback_from: 'volcengine-mediakit', provider: 'jubian',
             ...(route.reason === undefined ? {} : { fallback_reason: route.reason }) } : {}),
           ...(onlyIfVerifiedFree ? { verified_free: true } : {}),

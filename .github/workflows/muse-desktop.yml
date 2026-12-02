@@ -35,6 +35,12 @@ on:
         default: '7654065336026663998'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # Successful builds on the default branch populate the cache that subsequent PRs can restore.
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/muse-desktop.yml
+      - apps/desktop/scripts/bytevc2-runtime.lock.json
 
 permissions:
   contents: read
@@ -45,7 +51,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.repository == 'felir7at62co-wq/muse-med' && (github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft)
+    if: github.repository == 'felir7at62co-wq/muse-med' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     name: ${{ matrix.target }} unsigned installer
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
@@ -164,6 +170,15 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/muse-candidate-update-native"
           pnpm exec vitest run --config vitest.e2e.config.ts apps/desktop/tests/macos-update-package.e2e.ts --retry 0 --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/muse-candidate-update-native/result.json"
+      # S10 rechecks the size and SHA-256 of both inputs, then verifies the decoder, source and original notices.
+      - name: Cache locked ByteVC2 inputs
+        uses: actions/cache@v6.1.0
+        with:
+          key: muse-bytevc2-v1-${{ matrix.target }}-${{ hashFiles('apps/desktop/scripts/bytevc2-runtime.lock.json') }}
+          path: |
+            apps/desktop/.desktop-build/downloads/bytevc2/v*/hongguo-downloader-*-win-x64-setup.exe
+            apps/desktop/.desktop-build/downloads/bytevc2/v*/hongguo-downloader-*-mac-arm64.zip
+            apps/desktop/.desktop-build/downloads/bytevc2/v*/librempeg-*-corresponding-source.tar.gz
       - name: Build and verify the assembled application
         run: pnpm --dir apps/desktop run package -- ${{ matrix.target }} --unsigned
       - name: Verify isolated Windows upgrade safety

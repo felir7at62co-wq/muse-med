@@ -7,6 +7,7 @@ import { JubianError, type JubianClient, type JubianLedger } from '@deepseek-ai/
 import type { MuseMediaPostprocessJobKey } from '@deepseek-ai/dsh-muse-account'
 import { z } from 'zod'
 import type { MediaPostprocessClient } from './mediakit.ts'
+import { checkLegacyGatewayErasure } from './legacy-erase-binding.ts'
 import { observeWatchTask } from './watch.ts'
 
 const attemptSchema = z.object({ key: z.string().min(1), model: z.string().min(1),
@@ -30,8 +31,10 @@ export type RememberEraseAttempt = (origin: Omit<Attempt, 'key' | 'tried'>) => P
  * @returns The original tool result.
  */
 export async function withEraseAttempt<T>(ledger: JubianLedger, client: JubianClient,
-  gateway: MediaPostprocessClient | undefined, taskId: number, key: string, model: string,
-  run: (remember: RememberEraseAttempt, acceptedJob: number | undefined) => Promise<T>, signal?: AbortSignal): Promise<T> {
+  gateway: MediaPostprocessClient | undefined, taskId: number, key: string,
+  model: string | ((tried: ReadonlySet<string>) => Promise<string>),
+  run: (remember: RememberEraseAttempt, acceptedJob: number | undefined, selected: string, tried: ReadonlySet<string>) => Promise<T>,
+  signal?: AbortSignal): Promise<T> {
   if (!Number.isSafeInteger(taskId) || taskId < 1) throw new JubianError('INVALID_ARGUMENT', 'task_id')
   const directory = join(ledger.root, 'subtitle-erasure')
   await mkdir(directory, { recursive: true, mode: 0o700 })
@@ -41,25 +44,30 @@ export async function withEraseAttempt<T>(ledger: JubianLedger, client: JubianCl
     try { prior = attemptSchema.parse(JSON.parse(await readFile(path, 'utf8'))) }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
     const tried = new Set(prior?.tried)
+    if (prior === undefined && await checkLegacyGatewayErasure(ledger, gateway, taskId, key,
+      typeof model === 'string' ? model : undefined, signal)) tried.add('volcengine-mediakit')
     if (prior !== undefined) tried.add(prior.model)
     if (prior !== undefined && prior.key !== key) {
-      let terminal = false
+      let terminal = false, succeeded = false
       if (prior.gatewayJob !== undefined && gateway !== undefined) {
         const status = await gateway.statusMediaPostprocess(brandString<MuseMediaPostprocessJobKey>(prior.gatewayJob), signal)
-        terminal = status.state === 'completed' || status.state === 'failed'
+        succeeded = status.state === 'completed'
+        terminal = succeeded || status.state === 'failed'
       } else if (prior.jubianJob !== undefined) {
         const outcome = await observeWatchTask(client, { stage: 'erase_subtitle', task_id: prior.jubianJob },
           signal ?? new AbortController().signal)
+        succeeded = outcome?.status === 'succeeded'
         terminal = outcome !== undefined
       }
-      if (!terminal || tried.has(model)) {
+      if (!terminal || (typeof model === 'string' ? tried.has(model) : succeeded)) {
         throw new JubianError('CONTRACT_CHANGED', '该源片已有去字幕操作，请沿用原 key 核对原任务。新 key 不能重复受理或回到已用渠道。')
       }
     }
+    const selected = typeof model === 'string' ? model : prior?.key === key ? prior.model : await model(tried)
     return await run(async (origin) => {
       tried.add(origin.model)
       if (origin.fallback === true) tried.add('volcengine-mediakit')
       await writeFileAtomic(path, JSON.stringify({ ...origin, key, tried: [...tried] }) + '\n', { mode: 0o600 })
-    }, prior?.key === key ? prior.jubianJob : undefined)
+    }, prior?.key === key ? prior.jubianJob : undefined, selected, tried)
   }, signal === undefined ? undefined : { signal })
 }

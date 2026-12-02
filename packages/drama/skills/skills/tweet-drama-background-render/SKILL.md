@@ -38,15 +38,15 @@ description: Use when 剧变生成视频需要转高清（默认 MediaKit），�
 
 对本集选源清单的实际 `video` 路径运行 OCR 和审看。若已 `prepare`，使用 `clips[].source`，每包都在同一个路径完成检查。渲染生成的 `video/NN/shot_NNN.mp4` 供编码使用，即使字节相同也有独立的文件身份。启用 `require_source_review` 时，先用 `video_ocr` 按 0.5 秒间隔读取全源。查看原始文字行和时段，再把待核时段的时间或实际处理前后区间一次传给完整审看的 `scan.timestamps_seconds`，按 `next` 和 `observe` 实看记录。疑似对白烧字须对照同源 SRT。招牌、物件文字与合规水印需要据图判定。OCR 失败、漏扫和噪声都不足以决定清理，禁止因此购买去字或重生成。
 
-确认源分包有应去除的烧录对白时，先按原任务复用已复验的干净输出。普通任务用 `jubian_storyboard method=erase_subtitle`，传原 `task_id`、实际 `video_width/video_height` 和本包固定的 `idempotency_key`，自动模型可指定 `ark-erase-video-subtitle-pro`。省略 `only_if_verified_free`、人工估价和区域参数，使已配置的 Muse 账号网关优先调用火山。只有用户明确只用免费通道时，首单才传 `only_if_verified_free=true`。区域模型需要位置时，按实时接口要求从源帧取得坐标。
+确认源分包有应去除的烧录对白时，先复用同一原片已复验的干净输出。新镜头用 `jubian_storyboard method=erase_subtitle`，传原 `task_id`、实际 `video_width/video_height` 和固定的 `idempotency_key`。默认省略模型、渠道和人工估价，按剧变羽点、剧变火山、Muse 网关火山的顺序选路。只允许免费处理时，按下文免费路线指定实时模型与平台并传 `only_if_verified_free=true`。此顺序仅用于擦除字幕；转高清沿用上文的模型与报价规则。
 
-网关返回 `processing_job_key` 后保存，通过 `jubian_media status` 查询原任务，完成后用 `jubian_media download_processed`。账号预检判定不适用，或明确未受理且授权备用时，工具使用剧变目录和本项目预算。网关明确拒收后改选剧变备用时，沿用原网关 key 领取一次备用许可。剧变备用已登记后，用原 key 恢复该笔任务。剧变返回 `accepted_task_id` 时保存，用 `jubian_watch stage=erase_subtitle` 和 `job_output` 读取该操作的成功子结果，再用 `jubian_media download resume=true` 下载。已受理、在途、状态未知或缺回执时只对账，保留原 key 和任务 ID，继续独立分包。
+换路前先查原单。剧变返回 `accepted_task_id` 后保存，用 `jubian_watch stage=erase_subtitle` 和 `job_output` 读取原操作的成功子结果，再用 `jubian_media download resume=true` 下载。网关返回 `processing_job_key` 后保存，用 `jubian_media status` 后台查原任务，完成后用 `download_processed`。已受理、排队、超时、状态未知或缺回执时，保留原 key 与任务编号并继续其他镜头，避免为同一镜头重复下单。
 
-优先用正式路线。在系统许可和预算内可用剧变火山或羽点；羽点用 `model_id=quzimuToB`、`platform_id=YU_DIAN` 与本包固定羽点 key。正式路线确认不可用、终态失败或经实看质量不合格并允许换路后，再试经实时目录核价的免费火山（自动模型，`platform_id=AI_MEDIA_KIT`，`only_if_verified_free=true`）。剧变备用若已为同一原片尝试同一免费规格，复用旧任务的终态和结果。
+仅在前一渠道确认不可用、明确失败或实看有残字、画面损伤时，才在原预算内尝试下一渠道。需要指明路线时，剧变羽点用 `model_id=quzimuToB`、`platform_id=YU_DIAN`，剧变火山用 `model_id=ark-erase-video-subtitle-pro`、`platform_id=AI_MEDIA_KIT`，Muse 网关火山用 `erase_provider=muse_gateway`。三路都无合格结果时，再查独立免费路线。当前工具只认可实时目录中的 `ark-erase-video-subtitle-pro / AI_MEDIA_KIT / 67` 精确匹配零元；显式传该模型和平台并设 `only_if_verified_free=true`。若该原片已试过同一渠道和规格，就复用原结果；没有独立可用的免费路线时记录原因，进入局部处理。区域模型需要位置时，从源帧取得坐标。
 
 输出与原片分别留下载回执。复看原问题区间的残字、人物、纹理、动作与音画；通过后用处理片作画面，保留原分包独立原声。剧变清理结果记 `subtitle_cleanup=clean` 和 `subtitle_erasure: {stage:"erase_subtitle",source_task_id,operation_task_id,result_id,output_url_sha256,download_receipt_path}`。网关结果记录 `provider:"volcengine-mediakit"` 和真实 `processing_job_key` 替代剧变两个结果编号，原任务身份取自下载回执。两类结果均以返回的 `source_sha256` 填输出地址摘要，原片回执填 `original_download_receipt_path`。无须去字的干净原片记 `not_required`。
 
-正式与免费路线都有明确终态后才考虑局部处理。保留原片、原声和处理前后独立抽帧，复看整段字幕区和人物。通过时记 `subtitle_erasure: {stage:"local_erase",gateway:{status,reason},free:{status,reason},yudian:{status,reason},intervals:[{start_seconds,end_seconds}],original_review_frame}`，各通道 status 取 `unavailable`、`failed` 或 `rejected_quality`，处理后抽帧写在 `review_frames`。仍有残字、画面损伤或证据不足时，记录本集待修包与秒点，暂停该集叠加新字和交付，继续独立分包。
+正式与免费路线都有明确终态后才考虑局部处理。保留原片、原声和处理前后独立抽帧，复看整段字幕区和人物。通过时记 `subtitle_erasure: {stage:"local_erase",route_version:2,yudian:{status,reason},jubian_volcengine:{status,reason},gateway:{status,reason},free:{status,reason},intervals:[{start_seconds,end_seconds}],original_review_frame}`，各通道 status 取 `unavailable`、`failed` 或 `rejected_quality`，处理后抽帧写在 `review_frames`。仍有残字、画面损伤或证据不足时，记录本集待修包与秒点，暂停该集叠加新字和交付，继续独立分包。
 
 明确保留已有对白字时，写项目内 `subtitle_plan`：`schema_version: 1`，`decisions` 每项包含 `shot`、当前源文件 `source_sha256`、镜头内 `start_seconds/end_seconds`、实际画面 `text`、`action: "retain_embedded"`、`reason`，可选 `evidence_paths` 指向真实 OCR 或抽帧文件。区间是镜头内时间，不是整集时间；只有整条 cue 被已确认的同文区间覆盖才跳过后加字幕，局部重叠与文字不符保留提醒，不猜词级切点。计划是调用方决定，不是 OCR 检查或人工验收凭证。
 

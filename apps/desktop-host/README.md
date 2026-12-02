@@ -13,6 +13,8 @@ The Host supplies file URLs for its packaged plugin overrides so the Loader can 
 
 ## Ordinary Sessions and retained data
 
+For a `muse_notify` notice in a standalone Feishu group, quote the original notice and mention the bot to send a text reply to its originating production Session. Muse checks the accepted message ID, account, group, current workspace and existing chat ownership. Opening another Session requires the sender’s native Session-selection permission. Unquoted messages keep the group’s usual Session. Direct and external-consumer targets retain one-way notices.
+
 Desktop opens ordinary Sessions and leaves archived Bot state unchanged. The built-in Bot interface, long-term memory service and phone-control entry are inactive; retained files do not automatically become Session memory. Recovery and profile backups are documented in the [upgrade guide](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.md).
 
 Workspace storage retains an exclusive kernel owner and a separate successor directory. Migrating existing legacy bytes requires other Desktop Hosts to exit before source capture and publication. A fresh profile with no source document can initialize while an independent Host runs; the actual JSON backend must confirm the same source path is still absent immediately before publication. An appearing source, changed path or failed read rejects initialization. Sharing one home across independent instances remains unsupported.
@@ -45,7 +47,7 @@ The Desktop account composition also excludes Yunying's exact `claude-opus-5-5`,
 
 The Desktop account composition sets `requestTimeoutMs` to 60,000 milliseconds for account-gateway requests. Personal overlays can change this validated account setting; the underlying plugin's default remains 15,000 milliseconds. A timeout still reports an unavailable service and does not establish whether a remote write completed.
 
-Desktop enables [MediaKit post-processing](../../packages/jubian/tool-jubian/README.md) for eligible Jubian video upscaling and subtitle erasure. The signed-in Desktop uses the Muse account gateway for the primary quote and submission. The gateway holds the Volcengine credentials centrally. A Desktop on an older gateway or without a local Muse sign-in can still use the existing Jubian path for new work.
+Desktop enables [MediaKit post-processing](../../packages/jubian/tool-jubian/README.md). New subtitle erasure starts with Jubian Yudian. Eligible upscaling starts with the Muse account gateway, which holds the Volcengine credentials. An older gateway or a missing Muse sign-in still allows new work on Jubian.
 
 Short-drama delivery follows the explicit project medium and prepared canvas; see the [project bible](../../packages/drama/drama-settings/README.md) for selection and legacy behavior.
 
