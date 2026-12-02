@@ -34,7 +34,7 @@ it('saves the user-entered project amount in the actual paid-call authorization 
     await waitFor(async () => { expect(await readProjectBudget(ledger, 2708)).toMatchObject({ limit_cents: 500000, source: 'project' }) })
     expect(await checkBudget({ ledger, method: 'image_generate', scriptId: 2708,
       quote: { amount: '4500.00', unit: 'CNY' } })).toMatchObject({ status: 'authorized', limitCents: 500000 })
-    expect(screen.getByText(en.projectBudgetTotals.replace('{limit}', '5000.00').replace('{spent}', '0.00').replace('{reserved}', '0.00'))).toBeDefined()
+    expect(await screen.findByText(en.projectBudgetTotals.replace('{limit}', '5000.00').replace('{spent}', '0.00').replace('{reserved}', '0.00'))).toBeDefined()
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 

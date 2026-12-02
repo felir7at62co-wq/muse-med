@@ -305,12 +305,27 @@ def prepare(project, request_path, timeout=120):
                         raise ValueError("Source, identity or request changed during extraction")
                     ledger["samples"].append(sample)
                     save(manifest_path, ledger)
-                results.append({"character_id": row["character_id"], **period_fields, "status": sample["status"], "sample_id": sample_id, "path": sample["path"], "speaker_verified": False})
+                result = {"character_id": row["character_id"], **period_fields, "status": sample["status"],
+                          "sample_id": sample_id, "path": sample["path"], "speaker_verified": False}
+                if sample["status"] in ("candidate", "approved"):
+                    if sample.get("asset_id"):
+                        result["resume_at"] = "audio_get"
+                        result["asset_id"] = sample["asset_id"]
+                    elif sample.get("url"):
+                        result["resume_at"] = "reconcile_registration"
+                        result["url"] = sample["url"]
+                    else:
+                        result["resume_at"] = "verify_speaker_and_check_inventory"
+                        result["upload_if_missing"] = {"method": "upload_audio", "audio_path": str(inside(root, sample["path"]))}
+                results.append(result)
         if digest(source) != source_hash or digest(inside(root, "project_config.json")) != config_hash or request_file.read_bytes() != request_bytes:
             raise ValueError("Source, identity or request changed during extraction")
     return {"script_id": script_id, "track": track, "characters": results, "manifest": str(manifest_path),
             "paid_requests": 0, "remote_writes": 0,
-            "next": "Inspect candidate speech and speaker before upload/register; mixed_track is never a voice reference"}
+            "next": "For each active sample, verify the actual speaker and check the project's approved voice first. "
+                    "If absent, upload the short sample, register the character/period and read back the remote asset with audio_get. "
+                    "Reconcile an existing upload or registration before retrying. Bind the approved voice on later speaking cards "
+                    "with audio_preview and audio_apply and verify its readback. Never upload the full mixed_track."}
 
 
 def main():
