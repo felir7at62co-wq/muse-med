@@ -46,7 +46,7 @@ it('reports dropped, invented, reordered, split, merged and partly written text 
     asr_uncovered: 3, asr_in_action_lines: 1, asr_partly_missing: 1, lines_without_source: 1, lines_on_screen_text_only: 0,
     lines_with_added_text: 1, voice_groups: 1, asr_voice_labelled: 13, speaker_voice_conflicts: 0, on_screen_text_differs: 0,
     on_screen_text_not_in_dialogue: 0,
-    ending_lines_after_source: 2 })
+    ending_lines_after_source: 2, speaker_lines_not_in_scene_cast: 0 })
   expect(episode.asr_uncovered).toEqual([{ segment_id: 'S00002', start_seconds: 1.5, end_seconds: 2, text: '嗯。' },
     { segment_id: 'S00010', start_seconds: 13.5, end_seconds: 15, text: '把门关好', action_line: 14 },
     { segment_id: 'S00013', start_seconds: 19.5, end_seconds: 21, text: '我们走着瞧' }])
@@ -57,7 +57,7 @@ it('reports dropped, invented, reordered, split, merged and partly written text 
   expect(episode.ending_after_source).toEqual([{ line: 17, kind: 'hook', quote: '【下集钩子】' },
     { line: 18, kind: 'action', quote: '▲甲回头，看见门外站着一个人。' }])
   expect(episode.summary).toBe('第1集：台词11行；ASR 13段，按序9、错序1、未写入3（入▲行1）、部分缺失1；已对上台词只涉及1个音色组，未比对说话人；'
-    + '无来源台词1、仅画面文字0、新增措辞1；画面文字未提供；最后有来源台词后2行')
+    + '无来源台词1、仅画面文字0、新增措辞1；画面文字未提供；最后有来源台词后2行；说话人不在本场人物行0行')
   expect(episode.speaker_voice_conflicts).toEqual([])
   expect(episode).not.toHaveProperty('speakers_outside_table')
   expect(result).toMatchObject({ state: 'transcript_coverage', advisory: true, semantic_assessment: 'not_performed', names: null,
@@ -146,7 +146,7 @@ it('reports every line as without source when no transcript was supplied', async
   const result = await measureTranscriptCoverage(parse([{ path: 'ep3.md' }]), undefined, root, limits, signal)
   expect(result.episodes[0]).toMatchObject({ asr: null, ocr: null, last_supported_line: null, last_asr_segment_covered: null,
     counts: { dialogue_lines: 2, lines_without_source: 2, asr_segments: 0 }, ending_after_source: [] })
-  expect(result.episodes[0]?.summary).toBe('第3集：台词2行；ASR未提供；无来源台词2、仅画面文字0、新增措辞0；画面文字未提供；没有有来源的台词')
+  expect(result.episodes[0]?.summary).toBe('第3集：台词2行；ASR未提供；无来源台词2、仅画面文字0、新增措辞0；画面文字未提供；没有有来源的台词；说话人不在本场人物行0行')
   expect(result.totals).toMatchObject({ without_asr: 1, lines_without_source: 2 })
 })
 
@@ -246,4 +246,24 @@ it('observes cancellation and returns byte-identical results for the same input'
   await expect(measureTranscriptCoverage(sources, undefined, root, limits, controller.signal)).rejects.toThrow(reason)
   expect(JSON.stringify(await measureTranscriptCoverage(sources, undefined, root, limits, signal)))
     .toBe(JSON.stringify(await measureTranscriptCoverage(sources, undefined, root, limits, signal)))
+})
+
+it('lists speakers missing from their scene cast, and repeats and one-person cast swaps where an episode hands over', async () => {
+  const merged = ['第179集', '179-2 录影棚 夜 内', '人物：叶寻知、林冉冉', '林冉冉：（咳了两声）我没事。', '叶寻知：准备好了吗？',
+    '叶寻知 OS（很轻）：时间差不多了。', '白昭：该开始行动了。',
+    '第180集', '180-1 录影棚 夜 内', '人物：林冉冉、白昭', '白昭：该开始行动了。', '林冉冉：知道了。',
+    '第181集', '181-1 叶家客厅 日 内', '人物：叶枭（OS）、叶澜', '叶枭 OS：又来了。', '叶澜：别闹。'].join('\n')
+  const root = await workspace({ 'all.md': merged })
+  const result = await measureTranscriptCoverage(parse([{ path: 'all.md', episode: 179 }, { path: 'all.md', episode: 180 },
+    { path: 'all.md', episode: 181 }]), undefined, root, limits, signal)
+  const [first, second, third] = result.episodes
+  expect(first?.speakers_not_in_scene_cast).toEqual([{ line: 7, quote: '白昭：该开始行动了。', speaker: '白昭', cast_line: 3, cast: ['叶寻知', '林冉冉'] }])
+  expect(first?.counts?.speaker_lines_not_in_scene_cast).toBe(1)
+  expect(second?.speakers_not_in_scene_cast).toEqual([])
+  // 叶枭 OS against a cast line written 叶枭（OS） is the same person.
+  expect(third?.speakers_not_in_scene_cast).toEqual([])
+  expect(result.episode_boundaries).toEqual([{ from: '第179集', to: '第180集', repeated_lines: [{ line: 11, quote: '白昭：该开始行动了。', earlier_line: 7 }],
+    cast_change: { before: ['叶寻知', '林冉冉'], after: ['林冉冉', '白昭'] } }])
+  const single = await measureTranscriptCoverage(parse([{ path: 'all.md', episode: 180 }]), undefined, root, limits, signal)
+  expect(single).not.toHaveProperty('episode_boundaries')
 })

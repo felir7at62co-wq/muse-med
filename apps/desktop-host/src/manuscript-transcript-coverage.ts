@@ -113,6 +113,8 @@ export interface TranscriptCoverageFindings {
   /** Present only with a character table. */
   listed_variants?: { name: string; variant: string; lines: number[] }[]
   on_screen_text_not_in_dialogue: { start_seconds: number; text: string }[]
+  /** Dialogue whose speaker is not on the cast line (人物：) of its scene; scenes without a cast line are not checked. */
+  speakers_not_in_scene_cast: { line: number; quote: string; speaker: string; cast_line: number; cast: string[] }[]
 }
 
 type Category = keyof TranscriptCoverageFindings
@@ -133,14 +135,15 @@ function withFindings(episode: TranscriptCoverageEpisode, select: Select): Trans
     lines_with_added_text: select(episode.lines_with_added_text, 'lines_with_added_text'),
     ...speakers === undefined ? {} : { speakers_outside_table: select(speakers, 'speakers_outside_table') },
     ...variants === undefined ? {} : { listed_variants: select(variants, 'listed_variants') },
-    on_screen_text_not_in_dialogue: select(episode.on_screen_text_not_in_dialogue, 'on_screen_text_not_in_dialogue') }
+    on_screen_text_not_in_dialogue: select(episode.on_screen_text_not_in_dialogue, 'on_screen_text_not_in_dialogue'),
+    speakers_not_in_scene_cast: select(episode.speakers_not_in_scene_cast, 'speakers_not_in_scene_cast') }
 }
 
 function zeroCounts(): Record<Category, number> {
   return { asr_uncovered: 0, lines_without_source: 0, speaker_voice_conflicts: 0, asr_out_of_order: 0, on_screen_text_differs: 0,
     ending_after_source: 0,
     lines_on_screen_text_only: 0, asr_partly_missing: 0, lines_with_added_text: 0, speakers_outside_table: 0, listed_variants: 0,
-    on_screen_text_not_in_dialogue: 0 }
+    on_screen_text_not_in_dialogue: 0, speakers_not_in_scene_cast: 0 }
 }
 
 /** Complete per-episode counts; the two table counts are present only with a character table. */
@@ -163,6 +166,8 @@ export type TranscriptCoverageCounts = {
   on_screen_text_differs: number
   on_screen_text_not_in_dialogue: number
   ending_lines_after_source: number
+  /** Dialogue lines whose speaker is missing from their scene's cast line. */
+  speaker_lines_not_in_scene_cast: number
   speaker_lines_outside_table?: number
   listed_variant_lines?: number
 }
@@ -211,11 +216,26 @@ export interface TranscriptCoverageResult {
     listed_variants: { name: string; variant: string; episodes: string[]; line_count: number }[]
   } | null
   episodes: TranscriptCoverageEpisode[]
+  /** With two or more consecutive episodes: places where one episode hands over to the next. */
+  episode_boundaries?: EpisodeBoundary[]
   output: { complete: boolean; omitted: Record<Category, number>; limit_reasons: 'output_chars_limit'[] }
   notice: string
 }
 
+/** Where one episode hands over to the next: dialogue repeated across the cut, or one person of the cast swapped for another. */
+export interface EpisodeBoundary {
+  from: string
+  to: string
+  /** Opening dialogue of `to` that repeats closing dialogue of `from`. */
+  repeated_lines: { line: number; quote: string; earlier_line: number }[]
+  /** The last scene of `from` and the first scene of `to` share people but one name is replaced by another. */
+  cast_change?: { before: string[]; after: string[] }
+}
+
 interface DraftLine { number: number; text: string; line: ScreenplayLine }
+/** Opening and closing dialogue and the first and last scene casts of one episode, for the boundary check. */
+interface EpisodeEdges { head: Dialogue[]; tail: Dialogue[]; firstCast?: string[]; lastCast?: string[] }
+interface SceneCast { line: number; cast: string[] }
 interface Dialogue { number: number; quote: string; speaker: string; norm: TranscriptText }
 interface Unit { start: number; end: number; text: string; norm: TranscriptText }
 interface Segment extends Unit { id: string; voice?: string }
@@ -224,6 +244,7 @@ interface Measured {
   findings: TranscriptCoverageFindings
   last_supported_line: number | null
   last_asr_segment_covered: boolean | null
+  edges: EpisodeEdges
 }
 
 async function readSourceJson(path: string, cwd: string, maxFileBytes: number,
@@ -330,6 +351,69 @@ function voiceConflicts(dialogue: readonly Dialogue[], asr: readonly Segment[], 
   return groups.size
 }
 
+const CAST_LINE = /^(?:出场)?人物\s*[:：]\s*(.*)$/u
+/** How many opening and closing dialogue lines the boundary check compares. */
+const BOUNDARY_LINES = 3
+
+/**
+ * A speaker as written on a cast line: performance marks dropped, so 叶寻知 OS（很轻） and 叶寻知（OS） are 叶寻知.
+ * @param label - A dialogue speaker label or one cast-line entry.
+ * @returns The bare name.
+ */
+export function castName(label: string): string {
+  return label.normalize('NFKC').replace(/[（(][^（）()]*[）)]/gu, '')
+    .replace(/\s*(?:OS|VO)\s*$/iu, '').trim()
+}
+
+/** Each scene's cast in draft order, and the dialogue lines that fall under a cast line. */
+function sceneCasts(lines: readonly DraftLine[]): { casts: SceneCast[]; castOf: Map<number, SceneCast> } {
+  const casts: SceneCast[] = [], castOf = new Map<number, SceneCast>()
+  let current: SceneCast | undefined
+  for (const line of lines) {
+    if (line.line.kind === 'scene_heading' || line.line.kind === 'episode_heading') current = undefined
+    const match = CAST_LINE.exec(line.text.trim().replace(/^(?:#{1,6}\s+|[-*+]\s+)/u, '').normalize('NFKC'))
+    if (match !== null) {
+      current = { line: line.number, cast: (match[1] ?? '').split(/[、，,；;\s]+/u).map(castName).filter(name => name.length > 0) }
+      casts.push(current)
+    }
+    if (line.line.kind === 'dialogue' && current !== undefined) castOf.set(line.number, current)
+  }
+  return { casts, castOf }
+}
+
+function sameLine(left: TranscriptText, right: TranscriptText): boolean {
+  const a = left.chars.join(''), b = right.chars.join('')
+  return a.length >= 4 && a === b || Math.min(a.length, b.length) >= 6 && (a.includes(b) || b.includes(a))
+}
+
+/**
+ * Compare consecutive episodes where one hands over to the next.
+ * @param episodes - Measured episodes with their edges, in source order; only consecutive episode numbers are compared.
+ * @returns The boundaries with a repeated line or a swapped cast member.
+ */
+function episodeBoundaries(episodes: readonly { episode: TranscriptCoverageEpisode; edges?: EpisodeEdges }[]): EpisodeBoundary[] {
+  const number = (label: string) => Number(/^第(\d+)集$/u.exec(label)?.[1] ?? Number.NaN)
+  const found: EpisodeBoundary[] = []
+  for (const [index, next] of episodes.entries()) {
+    const previous = episodes[index - 1]
+    if (previous?.edges === undefined || next.edges === undefined) continue
+    if (number(next.episode.label) !== number(previous.episode.label) + 1) continue
+    const repeated = next.edges.head.flatMap((line) => {
+      const earlier = previous.edges?.tail.find(other => sameLine(other.norm, line.norm))
+      return earlier === undefined ? [] : [{ line: line.number, quote: line.quote, earlier_line: earlier.number }]
+    })
+    const before = previous.edges.lastCast, after = next.edges.firstCast
+    const gone = before?.filter(name => !after?.includes(name)) ?? [], came = after?.filter(name => !before?.includes(name)) ?? []
+    const shared = before?.filter(name => after?.includes(name)) ?? []
+    const swapped = before !== undefined && after !== undefined && shared.length > 0 && gone.length === 1 && came.length === 1
+    if (repeated.length > 0 || swapped) {
+      found.push({ from: previous.episode.label, to: next.episode.label, repeated_lines: repeated,
+        ...swapped ? { cast_change: { before, after } } : {} })
+    }
+  }
+  return found
+}
+
 function measureEpisode(lines: readonly DraftLine[], asr: readonly Segment[] | undefined, ocr: readonly Unit[] | undefined,
   characters: TranscriptCharacters | undefined, limits: TranscriptCoverageLimits, signal: AbortSignal): Measured | 'edit_limit' {
   const t = limits.transcriptMinSimilarity, gap = limits.transcriptMinGapChars, edits = limits.transcriptMaxEditLength
@@ -342,7 +426,15 @@ function measureEpisode(lines: readonly DraftLine[], asr: readonly Segment[] | u
   const findings: TranscriptCoverageFindings = { asr_uncovered: [], lines_without_source: [], speaker_voice_conflicts: [],
     asr_out_of_order: [],
     on_screen_text_differs: [], ending_after_source: [], lines_on_screen_text_only: [], asr_partly_missing: [],
-    lines_with_added_text: [], on_screen_text_not_in_dialogue: [] }
+    lines_with_added_text: [], on_screen_text_not_in_dialogue: [], speakers_not_in_scene_cast: [] }
+  const { casts, castOf } = sceneCasts(lines)
+  for (const line of dialogue) {
+    const scene = castOf.get(line.number), speaker = castName(line.speaker)
+    if (scene !== undefined && speaker.length > 0 && !scene.cast.includes(speaker)) {
+      findings.speakers_not_in_scene_cast.push({ line: line.number, quote: line.quote, speaker: line.speaker,
+        cast_line: scene.line, cast: scene.cast })
+    }
+  }
   let inOrder = 0, inAction = 0
   if (asr !== undefined && asrAlignment !== undefined) {
     const order = orderMatchedUnits(asrAlignment)
@@ -422,7 +514,8 @@ function measureEpisode(lines: readonly DraftLine[], asr: readonly Segment[] | u
     asr_voice_labelled: asr?.filter(segment => segment.voice !== undefined).length ?? 0,
     speaker_voice_conflicts: findings.speaker_voice_conflicts.length, on_screen_text_differs: findings.on_screen_text_differs.length,
     on_screen_text_not_in_dialogue: findings.on_screen_text_not_in_dialogue.length,
-    ending_lines_after_source: findings.ending_after_source.length }
+    ending_lines_after_source: findings.ending_after_source.length,
+    speaker_lines_not_in_scene_cast: findings.speakers_not_in_scene_cast.length }
   if (characters !== undefined) {
     const names = nameFindings(lines, dialogue, characters)
     findings.speakers_outside_table = names.outside
@@ -431,8 +524,11 @@ function measureEpisode(lines: readonly DraftLine[], asr: readonly Segment[] | u
     counts.listed_variant_lines = names.listed.reduce((sum, entry) => sum + entry.lines.length, 0)
   }
   const lastAsr = asr?.length ? asr.length - 1 : undefined
+  const firstCast = casts[0], lastCast = casts.at(-1)
   return { counts, findings, last_supported_line: lastSupported,
-    last_asr_segment_covered: lastAsr === undefined ? null : asrAlignment?.unitMatched[lastAsr] === true }
+    last_asr_segment_covered: lastAsr === undefined ? null : asrAlignment?.unitMatched[lastAsr] === true,
+    edges: { head: dialogue.slice(0, BOUNDARY_LINES), tail: dialogue.slice(-BOUNDARY_LINES),
+      ...firstCast === undefined ? {} : { firstCast: firstCast.cast }, ...lastCast === undefined ? {} : { lastCast: lastCast.cast } } }
 }
 
 function summary(label: string, measured: Measured | undefined, hasAsr: boolean, hasOcr: boolean): string {
@@ -447,12 +543,14 @@ function summary(label: string, measured: Measured | undefined, hasAsr: boolean,
     `无来源台词${c.lines_without_source}、仅画面文字${c.lines_on_screen_text_only}、新增措辞${c.lines_with_added_text}`,
     hasOcr ? `画面文字不同${c.on_screen_text_differs}、未入台词${c.on_screen_text_not_in_dialogue}` : '画面文字未提供',
     measured.last_supported_line === null ? '没有有来源的台词' : `最后有来源台词后${c.ending_lines_after_source}行`,
+    `说话人不在本场人物行${c.speaker_lines_not_in_scene_cast}行`,
     ...c.speaker_lines_outside_table === undefined ? [] : [`表外说话人${c.speaker_lines_outside_table}行、已知错写${c.listed_variant_lines ?? 0}处`],
   ].join('；')
 }
 
 async function measureSource(source: TranscriptSources[number], index: number, characters: TranscriptCharacters | undefined,
-  cwd: string, limits: TranscriptCoverageLimits, signal: AbortSignal): Promise<TranscriptCoverageEpisode> {
+  cwd: string, limits: TranscriptCoverageLimits, signal: AbortSignal,
+): Promise<{ episode: TranscriptCoverageEpisode; edges?: EpisodeEdges }> {
   const selector = source.episode !== undefined ? { episodes: [source.episode] } : source.lines !== undefined ? { lines: source.lines } : {}
   const materials = await readManuscriptMaterials([{ role: 'current', path: source.path, ...selector }], cwd, limits, signal)
   const document = materials.documents[0]
@@ -521,12 +619,15 @@ async function measureSource(source: TranscriptSources[number], index: number, c
     asr_out_of_order: [],
     on_screen_text_differs: [],
     ending_after_source: [], lines_on_screen_text_only: [], asr_partly_missing: [], lines_with_added_text: [],
-    ...characters === undefined ? {} : { speakers_outside_table: [], listed_variants: [] }, on_screen_text_not_in_dialogue: [] }
-  return { label, draft: { path: document.path, file_sha256: document.file_sha256, lines: range }, asr, ocr,
+    ...characters === undefined ? {} : { speakers_outside_table: [], listed_variants: [] }, on_screen_text_not_in_dialogue: [],
+    speakers_not_in_scene_cast: [] }
+  const episode: TranscriptCoverageEpisode = { label,
+    draft: { path: document.path, file_sha256: document.file_sha256, lines: range }, asr, ocr,
     status: measured === undefined ? 'not_measured' : 'measured', reason: measured === undefined ? 'edit_limit' : null,
     counts: measured?.counts ?? null, last_supported_line: measured?.last_supported_line ?? null,
     last_asr_segment_covered: measured?.last_asr_segment_covered ?? null, last_asr_end_seconds: lastAsrEnd,
     summary: summary(label, measured, asr !== null, ocr !== null), ...measured?.findings ?? empty }
+  return { episode, ...measured === undefined ? {} : { edges: measured.edges } }
 }
 
 function characters(value: unknown): number {
@@ -554,6 +655,7 @@ const NOTICE = '逐集字面计量：台词去掉标点空白、统一数字写�
   + 'speaker_voice_conflicts按ASR音色分组列出说话人与同组多数不一致的台词；分组常把相近音色并成一组，只是回原片看帧确认说话人的位置。'
   + 'on_screen_text_differs同列稿件、画面文字和ASR原文：同音不同字多为照抄ASR，应按清楚字幕改；繁简或形近字多为OCR误读。'
   + '不识别同音字和改写，不核对动作、原音或文件同源；与ASR一致不等于台词正确，画面文字含招牌、手机屏幕和识别错误。'
+  + 'speakers_not_in_scene_cast列出说话人不在本场「人物：」行的台词；多集一起核对时episode_boundaries列出相邻集首尾重复的台词和同场人物被换掉一人的接缝。'
   + '列出的是回原片核对的位置，不是结论；交付说明照录各集summary，本结果不拦截交付。'
 
 /**
@@ -598,11 +700,13 @@ export async function measureTranscriptCoverage(sources: TranscriptSources, tabl
   if (sources.length > limits.maxDocuments || sources.some(source => (source.ocr_paths?.length ?? 0) > limits.maxDocuments)) {
     throw Error('MANUSCRIPT_DOCUMENT_LIMIT: 本次集数过多，请分批。')
   }
-  const all: TranscriptCoverageEpisode[] = []
+  const measuredSources: { episode: TranscriptCoverageEpisode; edges?: EpisodeEdges }[] = []
   for (const [index, source] of sources.entries()) {
     signal.throwIfAborted()
-    all.push(await measureSource(source, index, table, cwd, limits, signal))
+    measuredSources.push(await measureSource(source, index, table, cwd, limits, signal))
   }
+  const all = measuredSources.map(item => item.episode)
+  const boundaries = all.length > 1 ? episodeBoundaries(measuredSources) : undefined
   const totals: Record<string, number> = { episodes: all.length, measured: all.filter(episode => episode.counts !== null).length,
     not_measured: all.filter(episode => episode.counts === null).length, without_asr: all.filter(episode => episode.asr === null).length,
     with_ocr: all.filter(episode => episode.ocr !== null).length }
@@ -615,6 +719,7 @@ export async function measureTranscriptCoverage(sources: TranscriptSources, tabl
       min_gap_chars: limits.transcriptMinGapChars, homophones: 'not_detected', same_source: 'not_verified' },
     totals, ...charactersFile === undefined ? {} : { characters_file: charactersFile },
     names: table === undefined ? null : aggregateNames(all), episodes: all,
+    ...boundaries === undefined ? {} : { episode_boundaries: boundaries },
     output: { complete: true, omitted: zeroCounts(), limit_reasons: [] }, notice: NOTICE }
   const budget = limits.transcriptMaxOutputChars
   if (characters(result) <= budget) return result

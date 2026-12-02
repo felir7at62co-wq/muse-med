@@ -55,15 +55,21 @@ export const ENV_OVERRIDES = {
 } as const
 
 /**
- * UTF-8 output pinning prepended to every command. The subprocess collector
- * decodes output bytes as UTF-8, but Windows PowerShell 5.1 (the last-resort
- * executable fallback) writes the console/OEM code page by default, which
- * garbles non-ASCII output; pwsh 7 defaults to UTF-8 and is unaffected. The
- * statements ride on line 1 after `; ` separators so PowerShell error line
- * numbers stay accurate.
+ * UTF-8 pinning prepended to every command. The subprocess collector decodes
+ * output bytes as UTF-8, but Windows PowerShell 5.1 (the last-resort executable
+ * fallback) writes the console/OEM code page by default, which garbles
+ * non-ASCII output; pwsh 7 defaults to UTF-8 and is unaffected. 5.1 also reads
+ * BOM-less files in the ANSI code page, so `Get-Content` of a UTF-8 JSON or
+ * Markdown file returned mojibake names (a CP936 host read 叶寻知 as 鍙跺鐭);
+ * under 5.1 only, `Get-Content`, `Select-String` and `Import-Csv` default to
+ * UTF-8. Writers keep their defaults, because 5.1's UTF8 encoding adds a BOM.
+ * An explicit `-Encoding` still wins. The statements ride on line 1 after `; `
+ * separators so PowerShell error line numbers stay accurate.
  */
 export const ENCODING_PREAMBLE =
   '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); '
+  + "if ($PSVersionTable.PSVersion.Major -lt 6) { foreach ($c in 'Get-Content', 'Select-String', 'Import-Csv') "
+  + "{ $PSDefaultParameterValues[\"$($c):Encoding\"] = 'UTF8' } }; "
 
 /** Default SIGTERM→SIGKILL grace period (the `graceMs` config). */
 const DEFAULT_GRACE_MS = 3_000
