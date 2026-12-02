@@ -1045,8 +1045,11 @@ describe('web e2e: shipped right Sidebar', () => {
       await proseChip(page).click()
       await expect.poll(async () => await tabTitles(first)).toEqual(['Files', SAMPLE_NAME])
       const order = await tabTitles(first)
+      const lastTab = first.locator('[data-dockkit-tab]').last()
+      // The strip can already list both titles while its docked host is still sliding.
+      await lastTab.hover({ trial: true, position: { x: 6, y: 12 } })
       // The insertion index is measured against chip midpoints, not strip width.
-      await dragTo(page, first.locator('[data-dockkit-tab]').last(),
+      await dragTo(page, lastTab,
         await pointIn(first.locator('[data-dockkit-tab]').first(), 0.25, 0.5),
         strip.locator('[data-dockkit-caret="0"]'))
       await expect.poll(async () => await tabTitles(first)).toEqual([...order].reverse())
@@ -1283,6 +1286,11 @@ describe('web e2e: shipped right Sidebar', () => {
       await proseChip(page).click()
       await expect.poll(() => tabTitles(column)).toEqual(['Files', SAMPLE_NAME])
       const sample = column.getByRole('tab').filter({ hasText: SAMPLE_NAME })
+      // Reopen the existing tabs so the gesture also covers an entering strip.
+      await column.locator('[data-sidebar-right-toggle]').click()
+      await expect.poll(() => width(column)).toBe(0)
+      await expandOf(page).click()
+      await sample.hover({ trial: true, position: { x: 6, y: 12 } })
       const from = await pointIn(sample, 0.25, 0.5)
       const to = await pointIn(column.getByRole('tab').filter({ hasText: 'Files' }), 0.25, 0.5)
       await page.mouse.move(from.x, from.y)
