@@ -7,6 +7,12 @@ import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { downloadMedia, type MediaKind } from '@deepseek-ai/dsh-jubian-api'
 import { z } from 'zod'
 
+/** Original source identity recorded before an account gateway erasure is dispatched. */
+export const erasureOriginSchema = z.object({
+  provider: z.literal('volcengine-mediakit'), stage: z.literal('erase_subtitle'),
+  processing_job_key: z.hash('sha256'), script_id: z.number().int().positive(),
+  source_task_id: z.number().int().positive(), source_url_sha256: z.hash('sha256'),
+})
 const receiptSchema = z.object({
   version: z.literal(1),
   source_sha256: z.hash('sha256'),
@@ -15,6 +21,7 @@ const receiptSchema = z.object({
   media_type: z.enum(['image/jpeg', 'image/png', 'image/webp', 'video/mp4']),
   bytes: z.number().int().positive(),
   sha256: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
+  subtitle_erasure: erasureOriginSchema.optional(),
 }).refine(receipt => (receipt.kind === 'video') === (receipt.media_type === 'video/mp4'),
   'Downloaded media kind must match the decoded type')
 type DownloadReceipt = z.infer<typeof receiptSchema>
@@ -69,7 +76,8 @@ async function validSavedMedia(receipt: DownloadReceipt, signal?: AbortSignal): 
 function result(receipt: DownloadReceipt, receiptPath: string, reused: boolean): Record<string, unknown> {
   return { path: receipt.path, kind: receipt.kind, media_type: receipt.media_type,
     bytes: receipt.bytes, sha256: receipt.sha256, reused, download_receipt_path: receiptPath,
-    source_sha256: receipt.source_sha256 }
+    source_sha256: receipt.source_sha256,
+    ...(receipt.subtitle_erasure === undefined ? {} : { subtitle_erasure: receipt.subtitle_erasure }) }
 }
 
 /**
@@ -79,10 +87,12 @@ function result(receipt: DownloadReceipt, receiptPath: string, reused: boolean):
  * @param requested - Absolute target path of the original request.
  * @param signal - Caller cancellation.
  * @param allowedOrigins - Explicit account gateway output origins for a MediaKit result.
+ * @param erasureOrigin - Private original-source binding for a completed gateway erasure.
  * @returns Verified local media receipt and whether a previous file was reused.
  */
 export async function resumeMediaDownload(source: string, kind: MediaKind, requested: string,
-  signal?: AbortSignal, allowedOrigins?: readonly string[]): Promise<Record<string, unknown>> {
+  signal?: AbortSignal, allowedOrigins?: readonly string[],
+  erasureOrigin?: z.infer<typeof erasureOriginSchema>): Promise<Record<string, unknown>> {
   signal?.throwIfAborted()
   const sourceDigest = createHash('sha256').update(source).digest('hex')
   const receiptPath = `${requested}.jubian-${kind}-${sourceDigest.slice(0, 16)}.json`
@@ -94,7 +104,21 @@ export async function resumeMediaDownload(source: string, kind: MediaKind, reque
       const target = downloadedMediaPath(requested, prior.media_type)
       for (let attempt = 0; attempt < candidateLimit; attempt++) {
         if (prior.path !== candidatePath(target, sourceDigest, attempt)) continue
-        if (await validSavedMedia(prior, signal)) return result(prior, receiptPath, true)
+        if (await validSavedMedia(prior, signal)) {
+          if (erasureOrigin === undefined) return result(prior, receiptPath, true)
+          if (prior.subtitle_erasure !== undefined) {
+            const existing = prior.subtitle_erasure
+            if (existing.processing_job_key !== erasureOrigin.processing_job_key || existing.script_id !== erasureOrigin.script_id
+              || existing.source_task_id !== erasureOrigin.source_task_id
+              || existing.source_url_sha256 !== erasureOrigin.source_url_sha256) {
+              throw new Error('下载位置已绑定另一笔去字幕任务，请选择本任务独立的路径。')
+            }
+            return result(prior, receiptPath, true)
+          }
+          const bound = { ...prior, subtitle_erasure: erasureOrigin }
+          await writeFileAtomic(receiptPath, `${JSON.stringify(bound)}\n`, { mode: 0o600 })
+          return result(bound, receiptPath, true)
+        }
         break
       }
     }
@@ -110,7 +134,8 @@ export async function resumeMediaDownload(source: string, kind: MediaKind, reque
         throw error
       }
       const receipt = receiptSchema.parse({ version: 1, source_sha256: sourceDigest, kind, path,
-        media_type: downloaded.media_type, bytes: downloaded.bytes.byteLength, sha256: downloaded.sha256 })
+        media_type: downloaded.media_type, bytes: downloaded.bytes.byteLength, sha256: downloaded.sha256,
+        ...(erasureOrigin === undefined ? {} : { subtitle_erasure: erasureOrigin }) })
       await writeFileAtomic(receiptPath, `${JSON.stringify(receipt)}\n`, { mode: 0o600 })
       return result(receipt, receiptPath, false)
     }

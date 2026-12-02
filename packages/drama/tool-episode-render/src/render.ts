@@ -37,7 +37,7 @@ import {
   subtitleBurnFilter,
   TARGET_BITRATE,
 } from './delivery.ts'
-import { assertBodyOnlyAnimation, resolveDeliveryPolicy } from './delivery-policy.ts'
+import { assertBodyOnlyAnimation, findShortDramaProject, resolveDeliveryPolicy } from './delivery-policy.ts'
 import { chooseEncoder } from './encoder.ts'
 import {
   buildEndingClip,
@@ -51,7 +51,7 @@ import { episodePaths, pathExists, shotFileName } from './paths.ts'
 import { deliveryFrameCut, planDeliveryPictureClock, requirePictureFrameGrid, requireRenderedPicturePts } from './picture-clock.ts'
 import type { DeliveryFrameCut } from './picture-clock.ts'
 import { parseShotManifest, readJsonDocument, pictureClockFrames, verifyPreparedSubtitleClock } from './prepare.ts'
-import { verifySelectedSourceReviews } from './approved-sources.ts'
+import { assertNoKnownBurnedDialogue, verifySelectedSourceReviews } from './approved-sources.ts'
 import { isLocalDialoguePatchOutput, summarizeSourceQa, type SourceQaVerifier, type SourceQaStagedAccess } from './source-qa.ts'
 import { buildRenderPreview, renderPreviewWarnings } from './preview.ts'
 import { buildReport, NO_MEDIA, NO_TAIL_FRAME, type ReportInput } from './report.ts'
@@ -190,6 +190,8 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   const effectiveSettings = deliveryRenderSettings(settings, policy.delivery)
   const strictSpeech = policy.delivery.subtitle?.require_speech_coverage === true
   const strictSources = policy.delivery.require_source_review === true
+    || (input.sourceQaStage !== undefined && input.sourceQaExpectedSha !== undefined)
+    || (settings.unattendedReview === true && await findShortDramaProject(input.project) !== undefined)
   const document = strictSources || await pathExists(paths.sources) ? await readJsonDocument(paths.sources, '已准备选源') : undefined
   const selections: readonly unknown[] = document !== null && typeof document === 'object' && 'shots' in document
     && Array.isArray(document.shots) ? document.shots : []
@@ -346,6 +348,12 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     throw new Error('严格统一字幕交付要求清理源片对白字，不能沿用retain_embedded对白。请按实际原片完成去字幕和源复验后重跑。')
   }
   const originalCues = overlay?.cues ?? await readSubtitleCues(input.subtitleSrt)
+  if (!strictSources && document !== undefined && originalCues.length > 0) {
+    const receiving = new Set(clips.filter(clip => originalCues.some(cue =>
+      cue.startSeconds * MICROSECONDS_PER_SECOND < clip.startUs + clip.durationUs
+      && cue.endSeconds * MICROSECONDS_PER_SECOND > clip.startUs)).map(clip => clip.shot))
+    await assertNoKnownBurnedDialogue(paths, () => parseShotManifest(document, paths.sources).filter(row => receiving.has(row.shot)))
+  }
   if (settings.normalizeSubtitleText && overlay === undefined) subtitleWarnings.push(...subtitleDisplayWarnings(originalCues))
   const cues = settings.normalizeSubtitleText ? normalizeSubtitleDisplay(originalCues) : originalCues
   let displaySubtitle = overlay?.report.resolved_srt ?? input.subtitleSrt

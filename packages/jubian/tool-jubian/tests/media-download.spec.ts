@@ -38,7 +38,19 @@ const digest = createHash('sha256').update(source).digest('hex')
 const receipt = () => join(root, `clip.mp4.jubian-video-${digest.slice(0, 16)}.json`)
 const target = () => join(root, 'clip.mp4')
 const download = (signal?: AbortSignal) => resumeMediaDownload(source, 'video', target(), signal)
+const erasure = { provider: 'volcengine-mediakit', stage: 'erase_subtitle', script_id: 7241,
+  source_task_id: 1078535, processing_job_key: 'c'.repeat(64), source_url_sha256: 'a'.repeat(64) } as const
 const response = vi.fn(() => Promise.resolve(new Response(bytes)))
+it('binds a verified older download on resume, and preserves it when the source or job changes', async () => {
+  await download()
+  const saved = await resumeMediaDownload(source, 'video', target(), undefined, undefined, erasure)
+  expect(saved).toMatchObject({ reused: true, subtitle_erasure: erasure })
+  for (const fields of [{ script_id: 1 }, { source_task_id: 1 }, { processing_job_key: digest }, { source_url_sha256: digest }]) {
+    await expect(resumeMediaDownload(source, 'video', target(), undefined, undefined, { ...erasure, ...fields }))
+      .rejects.toThrow('绑定另一笔去字幕任务')
+  }
+  expect(response).toHaveBeenCalledTimes(1)
+})
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'muse-media-download-'))
   faults.read = ''; faults.stat = ''; faults.write = ''; faults.cancelOnDirectory = undefined
