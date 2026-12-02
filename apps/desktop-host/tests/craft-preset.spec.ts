@@ -265,7 +265,12 @@ it('lets any user ask for a topic and get candidates they can check', () => {
   expect(skill?.description).toMatch(/用户让你从最近火的剧或小说里挑一个来做新短剧/u)
   expect(skill?.content).toMatch(/哪个平台、哪个榜单第几名.*以及是哪天的数。投放消耗是花了多少钱，不是有多少人看/su)
   expect(skill?.content).toMatch(/剧名、平台和数据站编号/u)
-  expect(skill?.content).toMatch(/番茄小说 IP 改编只上红果，每集至少 45 秒、600–800 字；其他平台每集 1 分钟以上/u)
+  // 2026-12-02 rounds 3–14: only a 番茄 IP gets 45 seconds; a 七猫 adaptation for 红果 was wrongly given it.
+  expect(skill?.content).toMatch(/每集至少 45 秒只给番茄小说的 IP 改编，它只上红果，每集 600–800 字；七猫、起点等其他小说的改编，以及所有不是番茄 IP 的剧，不管上哪个平台、包括红果，每集都是 1 分钟以上/u)
+  expect(skill?.content).toMatch(/不在榜上的就直说，例如「无榜位，只有 11\/26 公开页读数」/u)
+  expect(skill?.content).toMatch(/给链接就给到这部剧或这本书自己的页面.*不拿平台首页充数/u)
+  expect(skill?.content).toMatch(/百分比和比值自己算一遍再写.*总集数要等于各段集数之和.*推荐的那个就是后面让用户选的卡片里默认选中的那个/u)
+  expect(skill?.content).toMatch(/一次搜索没搜到，写「没查到」，不写「没有」；点击、留存、分享这类没有数据的判断，写明是推测/u)
   expect(skill?.content).toMatch(/查不到就写「版权未知」/u)
 })
 
