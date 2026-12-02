@@ -166,6 +166,12 @@ POST /api/jubian/voice-slots 的状态保存在 MUSE_VOICE_SLOTS_DIR，路径必
 
 钱只能经 `POST /api/muse/credit/transfer` `{request_id, from, to, fen, reason?, via}` 移动（每分钟 60 次；同一个 `request_id` 只给一次）：主人和管理员能动任何钱，包括给自己；管理台钱款名单文件 `MUSE_MONEY_TREE_FILE`（`{version:1, generated_at, groups:{组长:[账号]}, departments:{编号:{heads:[账号]}}, names?}`，超过一小时不用）里的部门负责人，能把部门的钱分给本部门的组和人，也能收回；组长能把组里的钱分给组员，也能收回。从公司给某人或某组的钱，记账时经过收钱一方所在的飞书部门（根以下第 `MUSE_CREDIT_DEPT_LEVEL` 级，默认 1）。在 `MUSE_CREDIT_OPENING_BEFORE`（ISO 时间）之前建的账号，一次性开户 5000 元：在第一次花钱的调用时，或在启动后 2 分钟和 10 分钟的批量里；之后新建的账号不会自动拿到。`GET /api/muse/credit/{me,summary,charges,wallets,transfers,notices}` 按看的人能看到的范围读钱（单位分）：主人和管理员看全部，部门负责人看本部门，组长看本组，其他人只看自己。用到 80%、95% 和 100% 时（主人另外在 50% 和「照最近三天的花法三天内会用完」时）发提醒，用登录用的飞书应用私信本人，80% 起也发给他的组长；发送失败记日志，提醒留在账本里。
 
+## 视频项目
+
+`/api/muse/video-projects/*` 存视频工作台的文字记录（主人 12-01）：项目、集、按顺序的镜头，以及片子。一条片子是盖住一个或几个相邻镜头的一段生成视频，带着它的溯源：入口（`ours` 或 `jubian`）、谁让出的、怎么出的、发出去的提示词和它的 SHA-256、模型和参数、用到的资产版本和对应的剧变资产编号、报价、花费、任务号，以及当时在剪辑卡里引用的那段和写的意见。视频留在 TOS（`muse-gen/out/…`）或剧变项目里，记录只存存储位置和剧变任务号。`MUSE_VIDEO_PROJECTS_DB`（默认在账号文件旁边的 `video-projects/video-projects.sqlite`，目录 0700、文件 0600、WAL；设成空就关掉）存这些记录；库打不开时，这些地址回 503 `video_projects_not_configured`。看一个项目要是它的主人、成员，或者查看名单允许；改要是主人或成员；删只能主人。写请求要公开 Origin，每个账号每分钟最多 600 次，要带上读到的 `rev`（过时的回 409 `stale`，附上现在的样子），不认识的字段一律拒绝。
+
+地址：`GET|POST projects`、`GET|PATCH|DELETE projects/{id}`、`POST episodes`、`GET|PATCH|DELETE episodes/{id}`（回这一集按顺序的镜头，每个带它选中的片子和最新的片子）、`POST shots`（`after` 决定插在哪）、`PATCH|DELETE shots/{id}`、`POST shots/{id}/choose {clip_id}`、`GET clips?shot=|episode=|project=`、`GET clips/{id}`，`POST clips` 和 `PATCH clips/{id}` 只给剧变入口的片子用，以及 `GET clips/{id}/media`（我们的片子给一小时有效的签名链接，剧变的片子给任务号，由调用方去剧变要新地址）。发到 `/api/muse/gen/video` 的出视频请求可以带 `clip: {project_id, episode_id, shot_ids, replaces?, ask?, assets?}`：占钱之前先查位置（同一集里相邻的镜头，而且调用方能改这个项目），片子记录和任务在同一步写下，跟着任务变成 `running`，最后是 `done`（带花费和存储位置）、`failed`（带原因）或 `uncertain`。变成 `done` 的片子会成为它盖住的每个镜头选中的片子；片子从不删除，重新生成的那条记着它 `replaces` 了哪一条。带不带 `clip` 不让一次重发变成另一个请求。
+
 ## 连接器
 
 `/api/muse/connectors*` 为已登录账号（Bearer 会话或 Cookie；写操作需要公开 Origin）保存本人的消耗（`nexus`，短剧投放消耗）和剧壳（`drama-shell`，剧壳剧本库）token，并用它做一组固定的读取。回复里不会有 token 或对方的原文；错误是 `{code, reason}`，`reason` 是中文：409 `connector_not_connected` 或 `connector_expired`，502 `connector_upstream_failed`，429 `rate_limited`，503 `connector_not_configured`，400 `invalid_request`，403 `forbidden`，404 `not_found`。

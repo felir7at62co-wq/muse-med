@@ -9,6 +9,8 @@ import {openGenStore} from './gen-store.mjs';
 import {createGenPricing} from './gen-pricing.mjs';
 import {JubianGenError} from './jubian-gen.mjs';
 import {createGenRelay,validateGenModels,DEFAULT_GEN_MODELS,resolveGenConfig,parseGenUnavailable,applyGenUnavailable} from './gen-relay.mjs';
+import {DatabaseSync} from 'node:sqlite';
+import {createVideoProjectStore} from './video-projects-store.mjs';
 
 const GPT='tier("standard", p * 5 + cr * 1.25 + img * 8 + img_cr * 2 + c * 30)';
 const PRICES={success:true,group_ratio:{default:1},data:[
@@ -44,12 +46,12 @@ function fakeJubian({images,submit,status,models=ALL_IDS}={}){
 }
 const success=(extra={})=>async()=>({images:[{url:'https://cdn.jubian.example/out/1.png?token=abc'}],usage:{input:82,output:229,image:0,cached:0},...extra});
 
-async function setup(t,{jubian=fakeJubian({images:success()}),tos=fakeTos(),mediakit,stopList,viewers,models,limits={},offset={ms:0},storeFile,start=true}={}){
+async function setup(t,{jubian=fakeJubian({images:success()}),tos=fakeTos(),mediakit,stopList,viewers,videoProjects,models,limits={},offset={ms:0},storeFile,start=true}={}){
  const root=await mkdtemp(join(realpathSync(tmpdir()),'muse-gen-relay-'));
  const now=()=>Date.now()+offset.ms;
  const store=await openGenStore(storeFile??join(root,'generations','generations.sqlite'),{now});
  const pricing=createGenPricing({fetchImpl:async()=>new Response(JSON.stringify(PRICES),{status:200}),onWarn:()=>{}});await pricing.ready();
- const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewers,now,...models?{models}:{},limits:{pollMs:20,pollJitterMs:1,tickMs:10,storageRetryMs:1,closeWaitMs:500,...limits}});
+ const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewers,videoProjects,now,...models?{models}:{},limits:{pollMs:20,pollJitterMs:1,tickMs:10,storageRetryMs:1,closeWaitMs:500,...limits}});
  const recovered=start?relay.start():undefined;
  const server=http.createServer((req,res)=>{void relay.handle(req,res,{path:new URL(req.url,'http://x').pathname,session:{id:req.headers['x-account'],token:'t'},currentSession:()=>({token:'t'})});});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -456,4 +458,48 @@ test('a refused image attempt keeps 剧变 request id in its stored attempt and 
  assert.equal(view.state,'failed');assert.equal(view.error.kind,'content_rejected');
  assert.deepEqual(JSON.parse(s.store.get(first.body.job_id).attempts_json).map(item=>item.upstream_request_id),[id]);
  assert.doesNotMatch(JSON.stringify(view),new RegExp(id));
+});
+
+test('a video job that names shots records its clip before it runs and lands it in place when done',async t=>{
+ let finish=false;
+ const jubian=fakeJubian({images:success(),submit:async input=>({taskId:input.prompt.includes('拒绝')?'cgt-no':'cgt-ok'}),
+  status:async id=>id==='cgt-no'?{state:'failed',errorCode:'content risk'}:finish?{state:'succeeded',resultUrl:'https://ark.example/v.mp4?sig=1',tokens:48038,durationSec:5.04}:{state:'running',progress:0.4}});
+ const projects=createVideoProjectStore(new DatabaseSync(':memory:'));
+ const project=projects.createProject({owner:'acct',name:'新婚夜替嫁'}),episode=projects.createEpisode({project_id:project.id,number:3});
+ const shots=[1,2,3].map(n=>projects.createShot({episode_id:episode.id,seconds:2,prompt:'镜头 '+n}));
+ const s=await setup(t,{jubian,videoProjects:projects});
+ const body={model:'doubao-seedance-2-0-260128',prompt:PROMPT,resolution:'480p',duration_sec:5,carded:true};
+ const apart=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'c0',clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shots[0].id,shots[2].id]}}});
+ assert.equal(apart.status,400);assert.equal(apart.body.reason,'一条片子只能对上相邻的镜头');
+ const stranger=await s.call('POST','/api/muse/gen/video',{account:'other',body:{...body,request_id:'c0',clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shots[0].id]}}});
+ assert.equal(stranger.status,403);
+ assert.equal(s.jubian.calls.filter(c=>c.op==='submit').length,0,'nothing is sent before the place is checked');
+ const sent=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'c1',clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shots[1].id,shots[0].id],ask:'第 3 集 · 镜头 1–2 · 推近慢一点'}}});
+ assert.equal(sent.status,202);
+ const clip=projects.clipByJob(sent.body.job_id);
+ assert.deepEqual(clip.shots,[shots[0].id,shots[1].id]);assert.equal(clip.entrance,'ours');assert.equal(clip.prompt,PROMPT);
+ assert.deepEqual(clip.model,{model:'doubao-seedance-2-0-260128',resolution:'480p',ratio:'9:16',seconds:5,audio:true});
+ await waitFor(()=>projects.clipByJob(sent.body.job_id).state==='running');
+ const again=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'c1',clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shots[0].id,shots[1].id]}}});
+ assert.equal(again.body.job_id,sent.body.job_id,'a resend returns the receipt and records no second clip');
+ assert.equal(projects.listClips({episode_id:episode.id}).length,1);
+ finish=true;
+ assert.equal((await s.settled(sent.body.job_id)).state,'done');
+ const landed=projects.clipByJob(sent.body.job_id);
+ assert.equal(landed.state,'done');assert.equal(landed.cost_fen,221);assert.equal(landed.cost_state,'exact');assert.match(landed.media.tos_key,/^muse-gen\/out\/.+\/0\.mp4$/);
+ assert.equal(projects.getEpisode(episode.id).shots[0].chosen.id,landed.id);
+ assert.match(s.relay.presignOutput(landed.media.tos_key).url,/X-Tos-Signature/);
+ assert.equal(s.relay.presignOutput('muse-gen/in/x.png'),undefined);
+ const rejected=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'c2',prompt:'会被拒绝的提示词',clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shots[2].id],replaces:landed.id}}});
+ assert.equal((await s.settled(rejected.body.job_id)).state,'failed');
+ const failed=projects.clipByJob(rejected.body.job_id);
+ assert.equal(failed.state,'failed');assert.ok(failed.reason);assert.equal(failed.replaces,landed.id);
+ assert.equal(projects.getEpisode(episode.id).shots[2].chosen,null);
+});
+
+test('a clip named while video projects are off is refused before anything is charged',async t=>{
+ const s=await setup(t,{jubian:fakeJubian({images:success(),submit:async()=>({taskId:'x'}),status:async()=>({state:'running'})})});
+ const answer=await s.call('POST','/api/muse/gen/video',{body:{request_id:'d1',model:'doubao-seedance-2-0-260128',prompt:PROMPT,carded:true,clip:{project_id:'pj_0000000000000000',episode_id:'ep_0000000000000000',shot_ids:['sh_0000000000000000']}}});
+ assert.equal(answer.status,400);assert.match(answer.body.reason,/视频项目还没开/);
+ assert.equal(s.jubian.calls.length,0);
 });

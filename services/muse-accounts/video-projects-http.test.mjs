@@ -1,0 +1,83 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import {DatabaseSync} from 'node:sqlite';
+import {createVideoProjectStore} from './video-projects-store.mjs';
+import {createVideoProjectsHttp} from './video-projects-http.mjs';
+
+/** A server whose caller is named by the `x-test-account` header; `sees` lists viewer→owner pairs the viewer list allows. */
+async function start(t,{sees=[]}={}){
+ const store=createVideoProjectStore(new DatabaseSync(':memory:'));
+ const signed=[];
+ const routes=createVideoProjectsHttp({store,viewers:{async canSee(viewer,owner){return viewer===owner||sees.some(([a,b])=>a===viewer&&b===owner);}},
+  presign:key=>{signed.push(key);return {url:'https://tos.test/'+key+'?sig=1',expires_at:99};}});
+ const server=http.createServer(async(req,res)=>{
+  const path=new URL(req.url,'http://x').pathname;
+  if(!await routes.handle(req,res,{path,session:{id:req.headers['x-test-account']}})){res.writeHead(418);res.end();}
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const base=`http://127.0.0.1:${server.address().port}/api/muse/video-projects/`;
+ const call=async(account,method,path,body)=>{
+  const res=await fetch(base+path,{method,headers:{'x-test-account':account,...body===undefined?{}:{'content-type':'application/json'}},body:body===undefined?undefined:JSON.stringify(body)});
+  return {status:res.status,body:await res.json()};
+ };
+ return {store,call,signed,port:server.address().port};
+}
+
+test('owners build a project; others read only what the viewer list allows and change nothing',async t=>{
+ const {call}=await start(t,{sees:[['lead','amy']]});
+ const project=(await call('amy','POST','projects',{name:'新婚夜替嫁',ratio:'9:16'})).body;
+ const episode=(await call('amy','POST','episodes',{project_id:project.id,number:3})).body;
+ const shot=(await call('amy','POST','shots',{episode_id:episode.id,seconds:5.2,prompt:'新婚夜，喜烛摇晃。',line:'沈知意：你掀错人了。'})).body;
+ assert.equal(shot.rev,1);
+ assert.equal((await call('cat','GET','projects/'+project.id)).status,404);
+ assert.deepEqual((await call('cat','GET','projects')).body.projects,[]);
+ const seen=await call('lead','GET','episodes/'+episode.id);
+ assert.equal(seen.status,200);assert.equal(seen.body.shots[0].prompt,'新婚夜，喜烛摇晃。');
+ assert.equal((await call('lead','GET','projects')).body.projects.length,1);
+ const denied=await call('lead','PATCH','shots/'+shot.id,{rev:1,prompt:'改一下'});
+ assert.equal(denied.status,403);assert.equal(denied.body.code,'forbidden');
+ const added=await call('amy','PATCH','projects/'+project.id,{rev:1,members:['lead']});
+ assert.equal(added.status,200);
+ const edited=await call('lead','PATCH','shots/'+shot.id,{rev:1,prompt:'她抬眼，眼里没有慌。'});
+ assert.equal(edited.status,200);assert.equal(edited.body.rev,2);
+ const stale=await call('amy','PATCH','shots/'+shot.id,{rev:1,prompt:'旧的'});
+ assert.equal(stale.status,409);assert.equal(stale.body.code,'stale');assert.equal(stale.body.current.prompt,'她抬眼，眼里没有慌。');
+ assert.equal((await call('lead','DELETE','projects/'+project.id+'?rev=2')).status,403);
+});
+
+test('misspelt fields and unknown paths are refused with a reason',async t=>{
+ const {call}=await start(t);
+ const typo=await call('amy','POST','projects',{name:'剧',ratoi:'9:16'});
+ assert.equal(typo.status,400);assert.match(typo.body.reason,/ratoi/);
+ const lost=await call('amy','GET','nothing/here');
+ assert.equal(lost.status,404);assert.equal(lost.body.code,'not_found');
+ const bad=await fetch(`http://127.0.0.1:${(await start(t)).port}/api/muse/video-projects/projects`,{method:'POST',headers:{'x-test-account':'amy'},body:'{not json'});
+ assert.equal(bad.status,400);
+});
+
+test('剧变 clips are written here; our clips only by the relay; media links follow the entrance',async t=>{
+ const {call,store,signed}=await start(t);
+ const project=(await call('amy','POST','projects',{name:'剧'})).body;
+ const episode=(await call('amy','POST','episodes',{project_id:project.id,number:1})).body;
+ const a=(await call('amy','POST','shots',{episode_id:episode.id,seconds:3,prompt:'一'})).body;
+ const b=(await call('amy','POST','shots',{episode_id:episode.id,seconds:3,prompt:'二'})).body;
+ const ours=await call('amy','POST','clips',{entrance:'ours',project_id:project.id,episode_id:episode.id,shot_ids:[a.id]});
+ assert.equal(ours.status,400);
+ const jubian=await call('amy','POST','clips',{entrance:'jubian',jubian:{task_id:1053310,storyboard_id:12},project_id:project.id,episode_id:episode.id,shot_ids:[a.id,b.id],state:'running',prompt:'分镜卡 12 的提示词'});
+ assert.equal(jubian.status,201);assert.equal(jubian.body.account,'amy');
+ assert.equal((await call('amy','GET','clips/'+jubian.body.id+'/media')).body.jubian.task_id,'1053310');
+ const done=await call('amy','PATCH','clips/'+jubian.body.id,{state:'done',cost_fen:1434,cost_state:'exact'});
+ assert.equal(done.status,200);
+ assert.equal((await call('amy','GET','episodes/'+episode.id)).body.shots[1].chosen.id,jubian.body.id);
+ const job=store.insertClip({entrance:'ours',job_id:'gj_00112233445566778899',account:'amy',project_id:project.id,episode_id:episode.id,shot_ids:[b.id]});
+ assert.equal((await call('amy','GET','clips/'+job.id+'/media')).status,409);
+ assert.equal((await call('amy','PATCH','clips/'+job.id,{state:'running'})).status,403);
+ store.updateClip(job.id,{state:'done',media:{tos_key:'muse-gen/out/2026-12/gj_00112233445566778899/0.mp4'}});
+ const link=await call('amy','GET','clips/'+job.id+'/media');
+ assert.equal(link.status,200);assert.match(link.body.url,/^https:\/\/tos\.test\/muse-gen\/out\//);
+ assert.deepEqual(signed,['muse-gen/out/2026-12/gj_00112233445566778899/0.mp4']);
+ const listed=await call('amy','GET','clips?shot='+b.id);
+ assert.deepEqual(listed.body.clips.map(clip=>clip.id),[job.id,jubian.body.id]);
+});
