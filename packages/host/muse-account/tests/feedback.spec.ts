@@ -513,3 +513,20 @@ it('keeps a saved receipt uncertain when local session storage becomes unreadabl
   } })
   await expect(client.submit(request)).rejects.toMatchObject({ code: 'unconfirmed' })
 })
+
+it('still masks the session cookie, known secrets and opaque tokens now that every submission carries version and system', async () => {
+  vi.stubEnv('DSH_CLIENT_PRODUCT_VERSION', '1.3.7'); vi.stubEnv('DSH_CLIENT_VERSION', '0.9.1')
+  const { options, seen } = await fixture()
+  const client = new MuseFeedbackClient({ ...options, system: 'darwin 25.1.0 (arm64)' })
+  const opaque = 'Zq7'.repeat(14)
+  await client.submit({
+    ...request,
+    title: 'Saw private-api-value in the title',
+    text: `cookie __Host-muse=private-cookie-value and private-api-value and token ${opaque} leaked`,
+    includeDiagnostics: true,
+  })
+  const sent = bodyOf(seen[0])
+  for (const leak of ['private-cookie-value', 'private-api-value', opaque]) expect(sent).not.toContain(leak)
+  expect(sent).toContain('[redacted]')
+  expect(sent).toContain('Product version: 1.3.7'); expect(sent).toContain('Build version: 0.9.1'); expect(sent).toContain('System: darwin 25.1.0 (arm64)')
+})
