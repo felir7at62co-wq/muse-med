@@ -269,6 +269,121 @@ describe('selection-only save', () => {
   })
 })
 
+describe('Huan Chang reference video mode', () => {
+  const selectors = { modelId: 'doubao-seedance-2.5', platformId: 'FZ_HUAN_CHANG', standardId: 93,
+    videoStandardId: 437, ratio: '9:16', resolution: '480p', duration: 8, genNum: 1 }
+  const savedPromptMode = { ...selectors, genType: 4, modelGenerationTypeId: 113 }
+  const liveReferenceMode = { ...selectors, genType: 3, modelGenerationTypeId: 8114 }
+  const catalogue = [{ id: 93, modelId: selectors.modelId, platformId: selectors.platformId,
+    genTypes: [{ id: 113, type: 4 }, { id: 8114, type: 3 }],
+    videoStandards: [{ id: 437, ratio: selectors.ratio, resolution: selectors.resolution, genNum: 1 }] }]
+  const selections = [{ material_key: 'lead', asset_id: 81285 }, { material_key: 'guest', asset_id: 83670 }]
+
+  function providerFor(mode = savedPromptMode, bound = true): FakeProvider {
+    const materials = bound ? MATERIALS : []
+    return { calls: [], tasks: [], subtasks: {}, rawCatalogue: { code: 200, data: catalogue },
+      storyboard: { ...STORYBOARD, storyboardMaterialList: materials,
+        modelConfig: JSON.stringify({ ...MODEL_CONFIG, ...mode, materialList: materials }) } }
+  }
+
+  it.each([false, true])('saves selected images and the live reference selector for existing binding=%s without generating', async (bound) => {
+    const provider = providerFor(savedPromptMode, bound)
+    const client = clientFor(provider)
+    const args = { storyboard_id: 916953, selections, idempotency_key: 'select-reference-mode' }
+    expect(await selectAssetsMethod(client, ledger, args)).toMatchObject({
+      status: 'applied', paid_requests: 0, verification: { matches: true },
+      verified_readback: [{ materialKey: 'lead', materialAssetId: '81285' }, { materialKey: 'guest', materialAssetId: '83670' }],
+    })
+    expect(await selectAssetsMethod(client, ledger, args)).toMatchObject({ status: 'already_applied', applied: false })
+    const prepared = await prepareVideoMethod(client, ledger, { storyboard_id: 916953, project_dir: await project() })
+    const preview = JSON.parse(await readFile(String(prepared.preview_path), 'utf8')) as NativeVideoPreview
+    expect(JSON.parse(String(preview.payload.modelConfig))).toMatchObject({ ...liveReferenceMode, prompt: PROMPT })
+    expect(preview.assetSummary.orderedAssets.map(asset => asset.materialKey)).toEqual(['lead', 'guest'])
+    const [saved] = putCalls(provider)
+    expect(putCalls(provider)).toHaveLength(1)
+    expect(saved?.body).toMatchObject({ isGenerate: 0 })
+    expect(JSON.parse(String(saved?.body?.modelConfig))).toMatchObject({ ...liveReferenceMode, prompt: PROMPT })
+    expect(provider.tasks).toEqual([])
+    expect(await ledger.records()).toMatchObject([{ method: 'storyboard_select_assets', quoted_amount: null }])
+  })
+
+  it('leaves the mode unchanged when the card already has a provider task', async () => {
+    const provider = providerFor()
+    provider.tasks = [{ id: 335343, scriptId: 2708, storyboardId: 916953, taskType: 1, taskStatus: 'succeeded' }]
+    const result = await selectAssetsMethod(clientFor(provider), ledger, {
+      storyboard_id: 916953, selections, idempotency_key: 'select-reference-mode-existing-task',
+    })
+    expect(result).toMatchObject({ status: 'already_applied', applied: false })
+    expect(result.next).toContain('先核对已有任务和原键')
+    expect(putCalls(provider)).toEqual([])
+    expect(await ledger.records()).toEqual([])
+  })
+
+  it('preserves the object wire format while correcting an inline prompt-mode card', async () => {
+    const provider = providerFor(savedPromptMode, false)
+    provider.storyboard.modelConfig = { ...MODEL_CONFIG, ...savedPromptMode, materialList: [] }
+    const result = await selectAssetsMethod(clientFor(provider), ledger, {
+      storyboard_id: 916953, selections, idempotency_key: 'select-reference-inline',
+    })
+    expect(result).toMatchObject({ status: 'applied', paid_requests: 0 })
+    expect(putCalls(provider)).toHaveLength(1)
+    expect(putCalls(provider)[0]?.body?.modelConfig).toMatchObject(liveReferenceMode)
+  })
+
+  it('saves missing bindings on a card with a prior task and directs the user to reconcile it', async () => {
+    const provider = providerFor(savedPromptMode, false)
+    provider.tasks = [{ id: 335343, scriptId: 2708, storyboardId: 916953, taskType: 1, taskStatus: 'succeeded' }]
+    const result = await selectAssetsMethod(clientFor(provider), ledger, {
+      storyboard_id: 916953, selections, idempotency_key: 'bind-with-existing-task',
+    })
+    expect(result).toMatchObject({ status: 'applied', paid_requests: 0 })
+    expect(result.next).toContain('先核对已有任务和原键')
+    expect(putCalls(provider)).toHaveLength(1)
+    expect(JSON.parse(String(putCalls(provider)[0]?.body?.modelConfig))).toMatchObject(savedPromptMode)
+    expect(provider.tasks).toHaveLength(1)
+  })
+
+  it.each(['genType', 'modelGenerationTypeId'] as const)('stops when the provider does not save %s', async (field) => {
+    const provider = providerFor()
+    provider.onPut = (payload) => {
+      const config = JSON.parse(String(payload.modelConfig)) as Record<string, unknown>
+      provider.storyboard.modelConfig = JSON.stringify({ ...config, [field]: savedPromptMode[field] })
+    }
+    await expect(selectAssetsMethod(clientFor(provider), ledger, { storyboard_id: 916953,
+      selections, idempotency_key: 'select-mode-readback-mismatch' })).rejects.toThrow('POST_PUT_REFERENCE_MODE_MISMATCH')
+    expect(putCalls(provider)).toHaveLength(1)
+    expect(putCalls(provider)[0]?.body).toMatchObject({ isGenerate: 0 })
+    expect(provider.tasks).toEqual([])
+  })
+
+  it('stops fresh preparation and both submit paths for an old prompt-mode preview without reserving spend', async () => {
+    const provider = providerFor(liveReferenceMode)
+    const directory = await project()
+    const client = clientFor(provider)
+    const args = { storyboard_id: 916953, project_dir: directory }
+    const prepared = await prepareVideoMethod(client, ledger, args)
+    const previewPath = String(prepared.preview_path)
+    const preparedPreview = JSON.parse(await readFile(previewPath, 'utf8')) as NativeVideoPreview
+    const config = JSON.parse(String(preparedPreview.payload.modelConfig)) as Record<string, unknown>
+    const payload = { ...preparedPreview.payload, modelConfig: JSON.stringify({ ...config, ...savedPromptMode }) }
+    const key = stableSha256(submissionSemantics(payload))
+    await writeFile(previewPath, JSON.stringify({ ...preparedPreview, idempotencyKey: key, payload }))
+    provider.storyboard = providerFor().storyboard
+    const item = { preview_path: previewPath, idempotency_key: key }
+    await expect(prepareVideoMethod(client, ledger, args)).rejects.toThrow('VIDEO_REFERENCE_MODE_REQUIRED')
+    await expect(submitVideoMethod(client, ledger, item)).rejects.toThrow('VIDEO_REFERENCE_MODE_REQUIRED')
+    await expect(submitVideoBatchMethod(client, ledger, { items: [item] })).rejects.toThrow('VIDEO_REFERENCE_MODE_REQUIRED')
+    expect(putCalls(provider)).toEqual([])
+    expect(await ledger.records()).toEqual([])
+
+    await ledger.begin({ idempotencyKey: key, method: 'storyboard_native_submit', scriptId: 2708,
+      requestSha256: bodyHash(payload), beforeTaskIds: [], videoPreviewPath: previewPath })
+    expect(await submitVideoMethod(client, ledger, item))
+      .toMatchObject({ status: 'reconcile_required', replayed: true })
+    expect(putCalls(provider)).toEqual([])
+  })
+})
+
 it.each([0, -1, 1.5, NaN, Infinity, '', 'x', null, false, {}, [], '9007199254740992'])
 ('refuses an invalid serialized project or storyboard identity %j', (value) => {
   expect(() => positiveInteger(value)).toThrow(expect.objectContaining({ code: 'CONTRACT_CHANGED' }))

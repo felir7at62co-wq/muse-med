@@ -76,6 +76,15 @@ it('accepts a numeric creation ID and refuses mismatched project or prompt readb
   expect(commands.run).toHaveBeenCalledTimes(1)
 })
 
+it('returns the update instruction before publishing images with a frozen prompt-only model', async () => {
+  const f = await fixture()
+  Object.assign(f.input.model, { modelId: 'doubao-seedance-2.5', platformId: 'FZ_HUAN_CHANG', genType: 4 })
+  f.input.images = [{ asset_id: 81285, material_key: 'lead' }]
+  expect(await f.publish()).toMatchObject({ status: 'reference_video_mode_needs_update', paid_requests: 0 })
+  expect(commands.run).not.toHaveBeenCalled()
+  expect(await f.ledger.records()).toEqual([])
+})
+
 it('retains the current card on stale expected snapshots', async () => {
   const f = await fixture(); f.state.card.storyboardName = '用户编辑'
   expect(await f.publish()).toMatchObject({ status: 'current_card_changed' })
