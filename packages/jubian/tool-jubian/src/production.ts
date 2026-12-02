@@ -1,7 +1,7 @@
 /** Free production-plan publication through the existing storyboard write ledger. */
 import type { JubianClient } from '@deepseek-ai/dsh-jubian'
 import { JubianLedger } from '@deepseek-ai/dsh-jubian'
-import { readStoryboard, readVoiceSlot,
+import { readStoryboard, readVoiceSlot, referenceVideoModeCorrection,
   stableSha256, storyboardMaterials, trustedSubjectId } from '@deepseek-ai/dsh-jubian-api'
 import { storyboardMethod } from './methods.ts'
 import { corroborateAudioMetadata } from './audio-readback.ts'
@@ -119,6 +119,10 @@ function matchesAudioReferences(expected: Row[], materials: Row[]): boolean {
  */
 export async function publishProductionCard(client: JubianClient, ledger: JubianLedger, input: ProductionCardInput,
   signal: AbortSignal): Promise<Row> {
+  if (input.images.length > 0 && referenceVideoModeCorrection(input.model) !== undefined) {
+    return { status: 'reference_video_mode_needs_update', paid_requests: 0,
+      next: '旧方案包含图片，但冻结的是欢畅 Seedance 2.5 提示词模式。用 muse_production update 刷新方案并核对参考图模式，再发布。' }
+  }
   let id = input.storyboard_id
   let prompt = input.prompt
   let oldAudio: Row[] = []

@@ -731,6 +731,22 @@ describe('preview construction and validation', () => {
       idempotencyKey: stableSha256(submissionSemantics(payload)) })).toThrow()
   })
 
+  it.each(['FZ_HUAN_CHANG', undefined])('blocks fresh Huanchang prompt-only previews on platform %s and preserves records', (platformId) => {
+    const settings = { ...MODEL_CONFIG, platformId, modelId: 'doubao-seedance-2.5',
+      standardId: 93, genType: 4, modelGenerationTypeId: 113, videoStandardId: 435, resolution: '480p' }
+    const input = { storyboard: { ...STORYBOARD, modelConfig: JSON.stringify(settings) },
+      assets: ASSETS, models: HUAN_CHANG_CATALOGUE, createdAt: 'now' }
+    expect(() => buildNativeVideoPreview(input)).toThrow('VIDEO_REFERENCE_MODE_REQUIRED')
+    const preview = buildNativeVideoPreview({ ...input, storyboard: { ...input.storyboard,
+      modelConfig: JSON.stringify({ ...settings, genType: 3 }) } })
+    const model = JSON.parse(String(preview.payload.modelConfig)) as Record<string, unknown>
+    expect(model).toMatchObject({ genType: 3, modelGenerationTypeId: 114, videoStandardId: 435 })
+    const payload = { ...preview.payload,
+      modelConfig: JSON.stringify({ ...model, genType: 4, modelGenerationTypeId: 113 }) }
+    const recorded = { ...preview, payload, idempotencyKey: stableSha256(submissionSemantics(payload)) }
+    expect(validateNativeVideoPreview(recorded)).toEqual(recorded)
+  })
+
   it.each([{ label: 'empty', materials: [] }, { label: 'audio-only', materials: [
     { materialType: 'audio', materialUrl: 'https://example.test/voice.wav',
       materialKey: 'voice', fileName: 'voice', sortOrder: 1 },
