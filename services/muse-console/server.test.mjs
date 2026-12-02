@@ -1599,13 +1599,14 @@ test('账号 uses the shared 部门 → 组 → 人 filter, so one person can be
 });
 
 test('额度 searches authorized names and usernames, distinguishes same names and shows unallocated accounts',async()=>{
- const people=CREDIT_PEOPLE.map(row=>row.id==='u3'||row.id==='u4'?{...row,name:'李然'}:{...row});
+ const people=CREDIT_PEOPLE.map(row=>row.id==='u3'||row.id==='u4'?{...row,name:'李然',dept_name:'制作部（国内）'}:{...row});
  const app=await serve({ledger:createFakeLedger({people})});
  try{
   const root='/console/quota';
   const matching=await (await app.get('own',root+'?q='+encodeURIComponent('李然'))).text();
   assert.match(matching,/data-account="u3"[^]*?李然[^]*?<span>c<\/span>/);
   assert.match(matching,/data-account="u4"[^]*?李然[^]*?<span>d<\/span>/);
+  assert.match(matching,/制作部（国内）/);
   assert.match(matching,/可用余额/);assert.match(matching,/冻结中/);assert.match(matching,/只记账/);
   assert.ok(app.ledger.calls.every(call=>call.session==='own'));
   const selected=await (await app.get('own',root+'?q=c&dept=d0&group=u2')).text();

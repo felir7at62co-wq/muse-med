@@ -52,7 +52,7 @@ test('off records nothing, record never refuses, enforce refuses with a sentence
 
 test('quota recipients include only covered enabled accounts even before they have received money',async t=>{
  const {store,credit,accounts}=setup();
- const http=createCreditHttp({credit,store,accounts});
+ const http=createCreditHttp({credit:{...credit,deptName:id=>id==='od-sales'?'销售部（国内）':null},store,accounts});
  const server=createServer((req,res)=>http.handle(req,res,{path:new URL(req.url,'http://loopback').pathname,session:{id:req.headers['x-fixture-actor']}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});
@@ -62,7 +62,7 @@ test('quota recipients include only covered enabled accounts even before they ha
  };
  const all=await wallets('admin');
  assert.deepEqual(all.people.map(row=>row.id),['owner','admin','lead','ann','bob','new']);
- assert.deepEqual(all.people.find(row=>row.id==='ann'),{id:'ann',username:'ann',name:'ann',group:'lead',dept:'od-sales'});
+ assert.deepEqual(all.people.find(row=>row.id==='ann'),{id:'ann',username:'ann',name:'ann',group:'lead',dept:'od-sales',dept_name:'销售部（国内）'});
  assert.deepEqual(all.sources,['company']);
  assert.deepEqual(all.items,[]);
  const lead=await wallets('lead');

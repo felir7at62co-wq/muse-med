@@ -83,7 +83,10 @@ export function createCreditHttp({credit,store,accounts,now=Date.now}){
   if(path==='/api/muse/credit/recipients'&&req.method==='GET'){
    const scope=credit.scope(viewer),sources=[...scope.wallets];
    const people=accounts.list().filter(item=>!item.disabled&&(scope.all||scope.accounts.has(item.id)))
-    .map(({id,username})=>({id,username,name:credit.nameOf(id),group:credit.groupOf(id)??null,dept:credit.deptOf(id)??null}));
+    .map(({id,username})=>{
+     const dept=credit.deptOf(id)??null;
+     return {id,username,name:credit.nameOf(id),group:credit.groupOf(id)??null,dept,dept_name:dept?credit.deptName?.(dept)??null:null};
+    });
    const items=[...sources,...people.map(({id})=>'p:'+id)].map(id=>walletView(store.wallet(id))).filter(Boolean);
    reply(res,200,{mode:credit.mode(),people,sources,items});return;
   }

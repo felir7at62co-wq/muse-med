@@ -41,11 +41,12 @@ export async function quotaPeople({read,names}){
  const directory=new Map((names.members??[]).map(person=>[person.id,person]));
  const deptNames=new Map((names.members??[]).flatMap(person=>(person.departmentPaths??[]).flat().map(node=>[node.id,node.name])));
  for(const [id,label] of names.departmentOptions??[])deptNames.set(id,String(label).split(' / ').at(-1));
+ const people=catalog?result.body.people:items.filter(item=>item.id.startsWith('p:')).map(item=>({id:item.id.slice(2),name:item.name,group:legacyId('g',item.group),dept:legacyId('d',item.dept)}));
+ for(const {dept,dept_name} of people)if(dept&&dept_name)deptNames.set(dept,dept_name);
  const deptName=id=>deptNames.get(id)??id;
  const groupName=id=>`${names.nameOf(id)} 组`;
  const labelFor=id=>id==='company'?'公司资金池':id.startsWith('d:')?deptName(id.slice(2)):groupName(id.slice(2));
  const funds=id=>({id,label:labelFor(id),left:id==='company'?null:wallets.get(id)?.left_fen??0});
- const people=catalog?result.body.people:items.filter(item=>item.id.startsWith('p:')).map(item=>({id:item.id.slice(2),name:item.name,group:legacyId('g',item.group),dept:legacyId('d',item.dept)}));
  const rows=people.map(({id:account,name,username,dept,group})=>{
   const id='p:'+account,member=directory.get(account),wallet=wallets.get(id);
   const row={id,kind:'person',account,dept:poolId('d',dept),group:poolId('g',group),deptId:dept??null,groupId:group??null,
