@@ -110,6 +110,10 @@ Muse 管理台是单独部署的网页服务，挂在 Muse 主站的 `/console` 
 
 `deploy/console.example.env` 列出所有变量。必填：端口、网关地址（本机明文 HTTP）、主站公开地址、复印库、状态库、组织副本文件、价格表、服务清单和角色文件（`deploy/roles.example.json`）。可选，各自打开一页或一项后台工作：停用名单、谁能看名单、巡查窗 socket、剧本库目录、下载页目录（这一版里构建好的 `apps/muse-download-web`）、数据站 socket（`MUSE_CONSOLE_DATA_SOCKET`，数据站「只给管理台」模式的 Unix socket：管理台把认出来的账号、名字和角色带过去，不带 Cookie；有它就不用下面的地址）、数据站地址（填主站公开地址，由 nginx 加数据站的钥匙；回退时用）、市场目录地址，以及网关开始按停用名单拦截后设 `MUSE_CONSOLE_QUOTA_ENFORCED=true`。配置不对，进程启动时就停下。
 
+## Android download
+
+公开下载页的「手机版」提供安卓 APK。管理台从公开发布桶的 `releases/feeds/android/download.json` 读取清单。安卓清单可用前，页面显示「安卓版还没有发布」。
+
 ## Deployment
 
 1. 建 `/var/lib/muse-console/state`（0700，`muse-console`），以及 `/var/lib/muse-console/quota`、`/var/lib/muse-console/access`（2750，`muse-console:muse-gateway`，setgid 让新文件保持网关的组）。原来的复印目录不动。

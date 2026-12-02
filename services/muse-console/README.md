@@ -114,6 +114,10 @@ Server status reads the read-only patrol door's socket: the overview when the pa
 
 `deploy/console.example.env` lists every variable. Required: port, gateway origin (plain loopback HTTP), public site origin, export database, state database, organization file, price table, services file and roles file (`deploy/roles.example.json`). Optional, each turning its page or job on: stop list, viewers file, patrol socket, scripts root, download page root (the built `apps/muse-download-web` inside the release), data station socket (`MUSE_CONSOLE_DATA_SOCKET`, the station's console-mode Unix socket: the console sends the account, name and role it resolved and no cookie; preferred over the origin), data station origin (the public site origin, so nginx adds the station's key; the fallback for rollback), market catalog origin, and `MUSE_CONSOLE_QUOTA_ENFORCED=true` once the gateway enforces the stop list. Invalid configuration stops the process at startup.
 
+## Android download
+
+The public download page also offers the Android APK under 手机版. The console reads its manifest from `releases/feeds/android/download.json` in the public release bucket. The page shows 「安卓版还没有发布」 until a manifest is available.
+
 ## Deployment
 
 1. Create `/var/lib/muse-console/state` (0700, `muse-console`), `/var/lib/muse-console/quota` and `/var/lib/muse-console/access` (2750, `muse-console:muse-gateway`, setgid so new files keep the gateway's group). Keep the existing export directory.
