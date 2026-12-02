@@ -261,6 +261,8 @@ it('rejects an unrelated independent audio file when the selected picture was no
     .rejects.toThrow('独立原声音轨缺少可验证的原片复验')
 })
 
+const routeFailed = { status: 'failed', reason: '未能完成处理' }
+const fallbackV2 = { route_version: 2, jubian_volcengine: routeFailed, gateway: routeFailed }
 it.each([
   { kind: 'original without burned text' },
   { kind: 'verified erase with original sound' },
@@ -274,6 +276,14 @@ it.each([
   { kind: 'local fallback while gateway is pending', error: /明确终态/u },
   { kind: 'manual erase', error: /正式去字幕结果/u },
   { kind: 'local fallback after both routes finished' },
+  { kind: 'local fallback v2 complete', routes: fallbackV2 },
+  { kind: 'local fallback v2 Jubian Volcengine pending', routes: {
+    ...fallbackV2, jubian_volcengine: { status: 'processing', reason: '排队中' },
+  }, error: /明确终态/u },
+  { kind: 'local fallback v2 gateway missing', routes: { ...fallbackV2, gateway: undefined }, error: /明确终态/u },
+  { kind: 'local fallback v2 Jubian Volcengine missing', routes: { ...fallbackV2, jubian_volcengine: undefined }, error: /明确终态/u },
+  { kind: 'local fallback v2 version missing', routes: { ...fallbackV2, route_version: undefined }, error: /明确终态/u },
+  { kind: 'local fallback unknown version', routes: { ...fallbackV2, route_version: 99 }, error: /明确终态/u },
   { kind: 'local fallback from captured copies' },
   { kind: 'local fallback while paid route is unknown', error: /明确终态/u },
   { kind: 'local fallback with reused comparison frame', error: /独立的处理前后抽帧/u },
@@ -282,7 +292,7 @@ it.each([
   { kind: 'wrong origin for separate sound', error: /下载回执与本次选片/u },
   { kind: 'unverified sensitive content', error: /内容复核不完整/u },
   { kind: 'no frames', error: /缺少审核抽帧/u },
-])('requires current package evidence in strict mode: $kind', async ({ kind, error }) => {
+])('requires current package evidence in strict mode: $kind', async ({ kind, error, routes }) => {
   const project = await realpath(await tempProject())
   projects.push(project)
   const paths = episodePaths(project, '24')
@@ -335,8 +345,9 @@ it.each([
     ...(kind.startsWith('local fallback') ? { subtitle_erasure: {
       stage: 'local_erase',
       ...(kind.endsWith('gateway is pending') ? { gateway: { status: 'unknown', reason: '网关尚未确认' } } : {}),
+      ...routes,
       free: { status: 'unavailable', reason: '免费目录没有可用路线' },
-      yudian: { status: kind.includes('unknown') ? 'unknown' : 'failed', reason: '测试供应商任务状态' },
+      yudian: { status: kind.endsWith('paid route is unknown') ? 'unknown' : 'failed', reason: '测试供应商任务状态' },
       intervals: [{ start_seconds: 2, end_seconds: 3 }],
       original_review_frame: kind.includes('reused') ? frame : originalFrame,
     } } : gateway ? { subtitle_erasure: { provider: 'volcengine-mediakit', stage: 'erase_subtitle',

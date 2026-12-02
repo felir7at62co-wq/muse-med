@@ -79,7 +79,7 @@ it.each([
   { state: 'rejected', code: 'MEDIAKIT_RATE_LIMITED' },
   { state: 'rejected', code: undefined },
   { state: 'ineligible', code: undefined },
-] as const)('routes automatic erasure when MediaKit reports $state with code $code', async ({ state, code }) => {
+] as const)('recovers explicit gateway erasure when MediaKit reports $state with code $code', async ({ state, code }) => {
   const root = await mkdtemp(join(tmpdir(), 'jubian-erase-pilot-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const ledger = new JubianLedger({ root, defaultLimitCents: () => 500 })
@@ -125,10 +125,15 @@ it.each([
     statusMediaPostprocess: async () => state === 'rejected' ? rejection : { state: 'pending' },
     claimMediaPostprocessFallback: async (key) => { expect(key).toBe(jobKey); return ++claims === 1 },
   }
-  const args = { method: 'erase_subtitle', task_id: 42,
-    video_width: 480, video_height: 854, idempotency_key: 'pilot-erase',
-    ...(state === 'accepted' ? { platform_id: 'AI_MEDIA_KIT' } : {}) }
-  const result = await storyboardMethod(client, ledger, args, { postprocess })
+  const args = { method: 'erase_subtitle', task_id: 42, video_width: 480, video_height: 854, idempotency_key: 'pilot-erase' }
+  const gateway = storyboardMethod(client, ledger, { ...args, erase_provider: 'muse_gateway' }, { postprocess })
+  if (usesJubian) {
+    await expect(gateway).resolves.toMatchObject(state === 'ineligible' ? { status: 'unavailable' }
+      : { status: 'rejected', processing_job_key: jobKey })
+    expect(paths.some(path => path.endsWith('/subtitleEraser'))).toBe(false)
+  }
+  const result = usesJubian ? await storyboardMethod(client, ledger,
+    { ...args, model_id: 'ark-erase-video-subtitle-pro' }, { postprocess }) : await gateway
   if (state === 'rejected') {
     expect(result).toMatchObject({ provider: 'jubian', fallback_from: 'volcengine-mediakit', accepted_task_id: '429001' })
     if (code === undefined) expect(result).not.toHaveProperty('fallback_reason')
@@ -140,7 +145,7 @@ it.each([
   } else {
     expect(result).toMatchObject({ provider: 'volcengine-mediakit', processing_job_key: jobKey, status: 'accepted' })
   }
-  expect(paths).toHaveLength(usesJubian ? 4 : 2)
+  expect(paths).toHaveLength(usesJubian ? 6 : 2)
   expect(submissions).toBe(state === 'ineligible' ? 0 : 1)
   expect(claims).toBe(state === 'rejected' ? 1 : 0)
 })

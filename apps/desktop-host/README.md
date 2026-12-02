@@ -47,7 +47,7 @@ The Desktop account composition also excludes Yunying's exact `claude-opus-5-5`,
 
 The Desktop account composition sets `requestTimeoutMs` to 60,000 milliseconds for account-gateway requests. Personal overlays can change this validated account setting; the underlying plugin's default remains 15,000 milliseconds. A timeout still reports an unavailable service and does not establish whether a remote write completed.
 
-Desktop enables [MediaKit post-processing](../../packages/jubian/tool-jubian/README.md) for eligible Jubian video upscaling and subtitle erasure. The signed-in Desktop uses the Muse account gateway for the primary quote and submission. The gateway holds the Volcengine credentials centrally. A Desktop on an older gateway or without a local Muse sign-in can still use the existing Jubian path for new work.
+Desktop enables [MediaKit post-processing](../../packages/jubian/tool-jubian/README.md). New subtitle erasure starts with Jubian Yudian. Eligible upscaling starts with the Muse account gateway, which holds the Volcengine credentials. An older gateway or a missing Muse sign-in still allows new work on Jubian.
 
 Short-drama delivery follows the explicit project medium and prepared canvas; see the [project bible](../../packages/drama/drama-settings/README.md) for selection and legacy behavior.
 

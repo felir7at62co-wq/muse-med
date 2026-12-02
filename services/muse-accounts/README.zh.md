@@ -135,7 +135,7 @@ node services/muse-accounts/deployment/profile-overlay.mjs preflight --candidate
 
 在账号网关服务中设置 `MUSE_MEDIAKIT_CONFIG`，指向发布目录外的私有 JSON 文件。Linux 上使用权限为 0600 的普通文件。不设置该变量时，网关接口关闭。[Muse 桌面 Host 配置](../../apps/desktop-host/config/desktop.cordis.patch.yml)已启用 MediaKit。用户登录 Muse 后沿用已有剧变连接，只有服务端需要配置火山密钥。隔离验收使用 `MUSE_BASE_URL` 和独立配置，见[桌面开发说明](../../apps/desktop/README.zh.md#develop)。
 
-JSON 包含 `apiKey`、私有回执目录绝对路径 `receiptDirectory`、`timeoutMs`、精确的 HTTPS 产物来源 `resultOrigins` 和 `approvals`（无逐片授权时填 `[]`）。可选 `queueId` 选择 MediaKit 队列。要默认优先使用火山，添加 `defaultRouting`，包含精确的 HTTPS 源视频来源 `sourceOrigins`、部署共享的 `maxDailyJobs`（按 UTC 日计算，1–10000）、`maxSourceSeconds`（1–86400）和 `centsPerMinute`。在 `centsPerMinute` 下分别为 `upscale720p`、`upscale1080p` 和 `eraseSubtitle` 填写每分钟的正整数分价。根据实际费率、输出帧率和擦除模式设置。网关将已核实的源片时长向上取整到秒，估算金额向上取整到分。火山按实际输出和擦除时长计费。多实例共用同一私有回执目录和日额度。
+JSON 包含 `apiKey`、私有回执目录绝对路径 `receiptDirectory`、`timeoutMs`、精确的 HTTPS 产物来源 `resultOrigins` 和 `approvals`（无逐片授权时填 `[]`）。可选 `queueId` 选择 MediaKit 队列。要让符合条件的片段无需逐片授权即可获取报价，添加 `defaultRouting`，包含精确的 HTTPS 源视频来源 `sourceOrigins`、部署共享的 `maxDailyJobs`（按 UTC 日计算，1–10000）、`maxSourceSeconds`（1–86400）和 `centsPerMinute`。在 `centsPerMinute` 下分别为 `upscale720p`、`upscale1080p` 和 `eraseSubtitle` 填写每分钟的正整数分价。根据实际费率、输出帧率和擦除模式设置。网关将已核实的源片时长向上取整到秒，估算金额向上取整到分。火山按实际输出和擦除时长计费。多实例共用同一私有回执目录和日额度。
 
 网关在报价和提交前向剧变官方 API 核验用户的项目访问权限、任务、片段地址和时长。反向代理应保留 `X-Jubian-Token` 请求头，并从日志中排除该请求头及请求正文。每个账号、任务和操作共用一个持久提交身份。预检时无可用火山路由或日额度已耗尽，新任务可走剧变。报价后若火山明确拒绝受理，或日额度被并发提交用完，最多发放一次剧变备用提交许可。项目预算保留火山原预留，且须覆盖备用报价。许可跨重启保留，响应丢失时仍视为已领取。火山已受理或提交状态不明确时，凭处理编号查询原任务。
 

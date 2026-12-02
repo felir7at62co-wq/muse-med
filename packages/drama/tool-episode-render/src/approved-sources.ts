@@ -60,6 +60,15 @@ function unavailableErasure(value: unknown): boolean {
     || value.status === 'rejected_quality') && typeof value.reason === 'string' && value.reason.trim() !== ''
 }
 
+function localErasureRoutesFinished(erasure: Record<string, unknown>): boolean {
+  if (erasure.route_version === undefined && erasure.jubian_volcengine === undefined) {
+    return [erasure.yudian, erasure.free].every(unavailableErasure)
+      && (erasure.gateway === undefined || unavailableErasure(erasure.gateway))
+  }
+  return erasure.route_version === 2
+    && [erasure.yudian, erasure.jubian_volcengine, erasure.gateway, erasure.free].every(unavailableErasure)
+}
+
 function validErasureInterval(value: unknown): boolean {
   return record(value) && typeof value.start_seconds === 'number' && typeof value.end_seconds === 'number'
     && Number.isFinite(value.start_seconds) && Number.isFinite(value.end_seconds)
@@ -180,12 +189,11 @@ async function verifyContentEvidence(project: string, review: Record<string, unk
 
   const erasure = review.subtitle_erasure
   if (record(erasure) && erasure.stage === 'local_erase') {
-    if (!unavailableErasure(erasure.free) || !unavailableErasure(erasure.yudian)
-      || (erasure.gateway !== undefined && !unavailableErasure(erasure.gateway))
+    if (!localErasureRoutesFinished(erasure)
       || !Array.isArray(erasure.intervals) || erasure.intervals.length === 0
       || !erasure.intervals.every(validErasureInterval)
       || !hasSeparateAudio(project, row) || audioSha256 === undefined || audioSha256 === videoSha256) {
-      throw new Error(`${label} 本地去字幕需要两条正式路线的明确终态、处理区间和原片独立音轨。`)
+      throw new Error(`${label} 本地去字幕需要各路线的明确终态、处理区间和原片独立音轨。`)
     }
     const originalFrame = await evidenceFile(project, erasure.original_review_frame, label, staged)
     if (reviewedFrames.includes(originalFrame)) throw new Error(`${label} 本地去字幕需要独立的处理前后抽帧。`)
