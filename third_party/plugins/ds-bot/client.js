@@ -2027,6 +2027,7 @@ var JA = {
   "Ask me before spending more than (CNY)": "一定額を超える支出は事前に確認する（元）",
   "Answered elsewhere or withdrawn": "別の場所で回答済み、または取り下げ",
   "Withdrawn": "取り下げ済み",
+  "Paused after {n} rounds with no output": "{n} 回続けて成果がなかったため一時停止",
   "Waiting for an answer": "回答待ち",
   "1 question waiting for your answer": "1 件の質問が回答を待っています",
   "Feishu settings": "Feishu の設定",
@@ -5116,6 +5117,7 @@ var KO = {
   "Ask me before spending more than (CNY)": "이 금액을 넘는 지출은 먼저 확인받기(위안)",
   "Answered elsewhere or withdrawn": "다른 곳에서 답변했거나 철회됨",
   "Withdrawn": "철회됨",
+  "Paused after {n} rounds with no output": "{n}회 연속 결과가 없어 일시 중지됨",
   "Waiting for an answer": "답변 대기 중",
   "1 question waiting for your answer": "답변을 기다리는 질문 1개",
   "Feishu settings": "Feishu 설정",
@@ -7794,6 +7796,7 @@ var ES = {
   "Next: {time}": "Siguiente: {time}",
   "Overdue: {time}": "Atrasada: {time}",
   "Held for {duration}": "Retenida desde hace {duration}",
+  "Paused after {n} rounds with no output": "En pausa tras {n} rondas sin resultado",
   "Held for {duration} · {count} rounds skipped": "Retenida desde hace {duration} · {count} rondas omitidas",
   Finished: "Finalizada",
   "Scheduled tasks · {count}": "Tareas programadas · {count}",
@@ -11253,6 +11256,7 @@ var FR = {
   "Ask me before spending more than (CNY)": "Me demander avant de dépenser plus de (CNY)",
   "Answered elsewhere or withdrawn": "Répondu ailleurs ou retiré",
   "Withdrawn": "Retirée",
+  "Paused after {n} rounds with no output": "En pause après {n} tours sans résultat",
   "Waiting for an answer": "En attente d’une réponse",
   "1 question waiting for your answer": "1 question attend ta réponse",
   "Feishu settings": "Paramètres Feishu",
@@ -13931,6 +13935,7 @@ var DE = {
   "Next: {time}": "Nächste Ausführung: {time}",
   "Overdue: {time}": "Überfällig: {time}",
   "Held for {duration}": "Zurückgehalten seit {duration}",
+  "Paused after {n} rounds with no output": "Nach {n} Runden ohne Ergebnis pausiert",
   "Held for {duration} · {count} rounds skipped": "Zurückgehalten seit {duration} · {count} Runden übersprungen",
   Finished: "Abgeschlossen",
   "Scheduled tasks · {count}": "Geplante Aufgaben · {count}",
@@ -17099,6 +17104,7 @@ var ZH = {
   "Next: {time}": "下次 {time}",
   "Overdue: {time}": "已逾期 {time}",
   "Held for {duration}": "已暂缓 {duration}",
+  "Paused after {n} rounds with no output": "连续 {n} 轮无产出，已自动暂停",
   "Held for {duration} · {count} rounds skipped": "已暂缓 {duration} · 跳过 {count} 轮",
   Finished: "已结束",
   "Scheduled tasks · {count}": "定时任务 · {count}",
@@ -44863,7 +44869,7 @@ var nextScheduleText = (task) => {
     return held.skipped ? t("Held for {duration} · {count} rounds skipped", { duration: heldFor(held.since), count: held.skipped }) : t("Held for {duration}", { duration: heldFor(held.since) });
   }
   if (task.state === "overdue" || task.state === void 0 && task.status === "active" && Date.parse(task.scheduledAt) <= Date.now()) return t("Overdue: {time}", { time: dayAndTime(Date.parse(task.scheduledAt)) });
-  if (task.status === "paused") return t("Paused");
+  if (task.status === "paused") return task.autoPaused ? t("Paused after {n} rounds with no output", { n: task.autoPaused.rounds }) : t("Paused");
   return task.status === "active" ? t("Next: {time}", { time: dayAndTime(Date.parse(task.scheduledAt)) }) : t("Finished");
 };
 function TaskRow3({ task, actions, onView, showBot, roster, shortId }) {

@@ -1929,6 +1929,7 @@ export const KO = {
   'Ask me before spending more than (CNY)': '이 금액을 넘는 지출은 먼저 확인받기(위안)',
   'Answered elsewhere or withdrawn': '다른 곳에서 답변했거나 철회됨',
   'Withdrawn': '철회됨',
+  'Paused after {n} rounds with no output': '{n}회 연속 결과가 없어 일시 중지됨',
   'Waiting for an answer': '답변 대기 중',
   '1 question waiting for your answer': '답변을 기다리는 질문 1개',
   'Feishu settings': 'Feishu 설정',

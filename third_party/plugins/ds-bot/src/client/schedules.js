@@ -108,7 +108,7 @@ export const nextScheduleText = (task) => {
       : t('Held for {duration}', { duration: heldFor(held.since) })
   }
   if (task.state === 'overdue' || (task.state === undefined && task.status === 'active' && Date.parse(task.scheduledAt) <= Date.now())) return t('Overdue: {time}', { time: dayAndTime(Date.parse(task.scheduledAt)) })
-  if (task.status === 'paused') return t('Paused')
+  if (task.status === 'paused') return task.autoPaused ? t('Paused after {n} rounds with no output', { n: task.autoPaused.rounds }) : t('Paused')
   return task.status === 'active' ? t('Next: {time}', { time: dayAndTime(Date.parse(task.scheduledAt)) }) : t('Finished')
 }
 

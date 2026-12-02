@@ -182,6 +182,68 @@ export function install(rt) {
       .catch(error => rt.warn('ds-bot: the held-task notice did not reach the Main Bot: %s', error?.message ?? error))
   }
 
+  // Feedback 30ff5f5c: a patrol task ran dozens of empty rounds, a dozen of them at night. A round of a scheduled
+  // task whose turn only read (tools named read…, list…, search…, view… and the like) and answered in a line is idle.
+  // After `scheduleIdlePauseRounds` idle rounds in a row (default 3; 0 turns this off) the task is paused, the Main
+  // Bot hears of it, and the lists say why. Resuming stays with the user.
+  const idleLimit = Number.isInteger(rt.config?.scheduleIdlePauseRounds) && rt.config.scheduleIdlePauseRounds >= 0 ? rt.config.scheduleIdlePauseRounds : 3
+  const IDLE_TEXT = 200
+  const READ_ONLY = /^(read|list|get|search|view|glob|grep|ls|find|web_|skill|schedule_list|schedule_view|company_status|drama_progress)/
+  const pendingRounds = new Map()
+  ctx.on('session/event', (session, event) => {
+    if (idleLimit === 0) return
+    const id = session?.id
+    if (event.type === 'user/message') {
+      const kind = event.data?.source?.kind
+      if (kind === 'schedule' && known(ownerOf(id))) pendingRounds.set(id, { messageId: event.data.id, idle: true, text: 0 })
+      // Anyone else writing into the round makes it a conversation, not an empty patrol.
+      else if (pendingRounds.has(id)) pendingRounds.get(id).idle = false
+      return
+    }
+    const round = pendingRounds.get(id)
+    if (round === undefined) return
+    if (event.type === 'assistant/message') {
+      for (const block of event.data?.message?.content ?? []) {
+        if (block?.type === 'tool-call' && !READ_ONLY.test(String(block.name ?? ''))) round.idle = false
+        if (block?.type === 'text') round.text += String(block.text ?? '').trim().length
+      }
+      return
+    }
+    if (event.type === 'turn/end') {
+      pendingRounds.delete(id)
+      void settleRound(id, round.messageId, round.idle && round.text <= IDLE_TEXT)
+        .catch(error => rt.warn('ds-bot: an idle scheduled round was not counted: %s', error?.message ?? error))
+    }
+  })
+  async function settleRound(sessionId, messageId, idle) {
+    if (service === null || !hostWide(service)) return
+    const tasks = (await service.catalog()).filter(task => task.status === 'active' && task.lastDelivery?.messageId === messageId)
+    if (tasks.length === 0) return
+    const counts = rt.state.scheduleIdle ??= {}
+    for (const task of tasks) {
+      if (!idle) { delete counts[task.id]; continue }
+      counts[task.id] = (counts[task.id] ?? 0) + 1
+      if (counts[task.id] < idleLimit) continue
+      const result = await service.edit({ id: task.id, action: 'update', patch: { active: false } })
+      if (result?.code === 'schedule_conflict' || result?.code === 'schedule_not_found') continue
+      ;(rt.state.scheduleAutoPaused ??= {})[task.id] = { at: Date.now(), rounds: counts[task.id] }
+      delete counts[task.id]
+      tellIdlePaused(task, sessionId, idleLimit)
+    }
+    await rt.save()
+  }
+  const tellIdlePaused = (task, sessionId, rounds) => {
+    const mainBotId = rt.state?.mainBotIds?.[0]
+    if (mainBotId === undefined || rt.botOf(mainBotId) === undefined) return
+    const owner = ownerOf(sessionId)
+    const where = owner === undefined ? `Session ${sessionId}` : ownerText(owner)
+    const text = `Scheduled task "${task.title}" (${task.id}) in ${where} did nothing in its last ${rounds} rounds (it only read and answered in a line), so it is paused. Tell the user; they can resume it. If it should run only while there is work, ask its Bot to change the prompt, or its times: an rrule like FREQ=DAILY;BYHOUR=9,10,11,12,13,14,15,16,17,18,19,20,21,22;BYMINUTE=0,30 keeps it to 09:00–23:00.`
+    void rt.deliver({ toId: mainBotId, role: 'notice', note: 'Scheduled task paused', text })
+      .catch(error => rt.warn('ds-bot: the paused-task notice did not reach the Main Bot: %s', error?.message ?? error))
+  }
+  // Why a paused task was paused, while it stays paused.
+  const autoPausedOf = entry => (entry.status === 'paused' ? rt.state.scheduleAutoPaused?.[entry.id] : undefined)
+
   const attach = (sub) => {
     if (disposed) return
     const own = sub.schedule
@@ -359,7 +421,8 @@ export function install(rt) {
       // the status but not this state, so it is derived the same way here.
       const state = entry.status === 'active' ? (now >= Date.parse(entry.scheduledAt) ? 'overdue' : 'scheduled')
         : entry.status === 'paused' ? 'paused' : 'finished'
-      tasks.push({ ...entry, sessionId, ...owner, state })
+      const autoPaused = autoPausedOf(entry)
+      tasks.push({ ...entry, sessionId, ...owner, state, ...(autoPaused ? { autoPaused } : {}) })
     }
     return { available: true, canSetActive: hostWide(service), tasks }
   }
@@ -469,6 +532,12 @@ export function install(rt) {
       const result = await service.edit({ id: entry.id, action: 'update', patch: { active: body.active }, expectedUpdatedAt: body.updatedAt })
       if (result.code === 'schedule_conflict') throw invalid('This task changed. Refresh and try again')
       if (result.code === 'schedule_not_found') throw invalid('No such task')
+      // The user's own resume clears why it was paused and starts the idle count over.
+      if (body.active && (rt.state.scheduleAutoPaused?.[entry.id] !== undefined || rt.state.scheduleIdle?.[entry.id] !== undefined)) {
+        delete rt.state.scheduleAutoPaused?.[entry.id]
+        delete rt.state.scheduleIdle?.[entry.id]
+        await rt.save()
+      }
       return schedulesView()
     },
   }
@@ -684,7 +753,8 @@ export function install(rt) {
         const held = entry.deliveryHeld
         const state = entry.status === 'active' && held !== undefined
           ? `held for ${Math.round((now - Date.parse(held.since)) / 60_000)} min (${held.reason})${held.skipped ? `, ${held.skipped} round(s) skipped` : ''}`
-          : entry.status === 'active' ? (now >= Date.parse(entry.scheduledAt) ? 'overdue' : 'scheduled') : entry.status === 'paused' ? 'paused' : 'finished'
+          : entry.status === 'active' ? (now >= Date.parse(entry.scheduledAt) ? 'overdue' : 'scheduled')
+            : entry.status === 'paused' ? (autoPausedOf(entry) ? `paused automatically after ${autoPausedOf(entry).rounds} rounds that did nothing` : 'paused') : 'finished'
         const next = entry.status === 'active' ? when(entry.scheduledAt) : undefined
         const last = entry.lastDelivery === undefined ? 'never delivered' : `last delivered ${when(entry.lastDelivery.deliveredAt) ?? entry.lastDelivery.deliveredAt}${entry.executionActive ? ', still running there' : ''}`
         lines.push(`- ${entry.id} "${entry.title}" — ${ownerText(owner)}, session ${sessionId}; ${state}${next ? `, next ${next}` : ''}; ${last}`)

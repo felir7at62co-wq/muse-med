@@ -1897,6 +1897,7 @@ export const FR = {
   'Ask me before spending more than (CNY)': 'Me demander avant de dépenser plus de (CNY)',
   'Answered elsewhere or withdrawn': 'Répondu ailleurs ou retiré',
   'Withdrawn': 'Retirée',
+  'Paused after {n} rounds with no output': 'En pause après {n} tours sans résultat',
   'Waiting for an answer': 'En attente d’une réponse',
   '1 question waiting for your answer': '1 question attend ta réponse',
   'Feishu settings': 'Paramètres Feishu',

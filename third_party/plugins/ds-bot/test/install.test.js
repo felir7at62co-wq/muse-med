@@ -116,6 +116,7 @@ test('apply registers listeners and effects in a fixed order', (t) => {
     'on agent/status',
     'effect ds-bot: learning',
     'on agent/disposed',
+    'on session/event',
     'on tools/execute',
     'on tools/post-execute',
     'on tools/pre-execute',

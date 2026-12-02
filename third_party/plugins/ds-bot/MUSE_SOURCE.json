@@ -79,6 +79,7 @@
     "test/drama-twins.test.js",
     "test/feedback-09e7b1c2.test.js",
     "test/feedback-2bed4a6f.test.js",
+    "test/feedback-30ff5f5c.test.js",
     "test/feedback-c1267d1c.test.js",
     "test/feedback-f002.test.js",
     "test/feedback-f7065daf.test.js",
@@ -540,7 +541,8 @@
     "Task model cards follow the six models offered since 12-01: the routine card is `muse-cloud-jubian/deepseek-v4.1-flash-1017` (the default general model) and the advanced card `muse-cloud-jubian/gemini-4-argon` (writing and editing). `task-model-evidence.json` keeps the 1017 measurements taken on the earlier Flash routes, says that argon is not measured, and drops the retired Flash relay, Pro and tested Claude routes.",
     "`config.checkTokens` in Muse's `bot` row is 470000: every Bot Session's steward check line is Muse's one compaction line for every model (owner, 12-01), not DS Bot's 380000 default; `test/muse-check-line.test.js` checks a turn's end on Muse's 1M-window route",
     "The Create Bot form scrolls inside its pane (ux-test 12-01: at 1280×820 its Back and Create buttons sat half below the window, so a click hit the window edge): `.bt-create` and its body take `min-height:0`, and the buttons stay pinned at the bottom of the form (`position:sticky`). The other flex scroll bodies (`.bt-dialog-log`, `.bt-drawer-body`, `.bt-mem-body`) take `min-height:0` as well. `test/browser/create-form-layout.test.js` checks the buttons at 1280×820, 1100×700 and 900×520.",
-    "Unanswered questions (owner, 12-01): `ask_user` takes `then` (`wait`, the default, ends the turn as before; `continue` keeps it going), one question card can be open per chat, and a `continue` question stays open through the user's other messages. `withdraw_card` closes a card as `withdrawn` (「已撤回」). An answer given after the Bot moved on (a `continue` question, or any later turn) carries a `note` saying when it was asked, on the `timeZone` clock. An open question no longer holds a scheduled delivery; the schedule list shows 「等用户回答」 for its chat instead, and view cards still hold. A strip at the top of the chat jumps to an open question drawn off screen, and an Inbox question opens its chat at the card."
+    "Unanswered questions (owner, 12-01): `ask_user` takes `then` (`wait`, the default, ends the turn as before; `continue` keeps it going), one question card can be open per chat, and a `continue` question stays open through the user's other messages. `withdraw_card` closes a card as `withdrawn` (「已撤回」). An answer given after the Bot moved on (a `continue` question, or any later turn) carries a `note` saying when it was asked, on the `timeZone` clock. An open question no longer holds a scheduled delivery; the schedule list shows 「等用户回答」 for its chat instead, and view cards still hold. A strip at the top of the chat jumps to an open question drawn off screen, and an Inbox question opens its chat at the card.",
+    "Idle scheduled tasks pause (feedback 30ff5f5c): a scheduled round whose turn only read (tools named read…, list…, search…, view… and the like) and answered in 200 characters or less is idle; after `scheduleIdlePauseRounds` idle rounds in a row (default 3, 0 turns it off) `schedules.js` pauses the task, records why in `state.scheduleAutoPaused`, and tells the Main Bot, with how to keep it to working hours (an rrule with BYHOUR/BYMINUTE). Settings and `list_team_schedules` show the reason while it stays paused; the user's resume clears it."
   ],
   "removedUpstreamFiles": [
     "src/client/agent-new.js",
