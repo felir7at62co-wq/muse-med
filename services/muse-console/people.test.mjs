@@ -365,3 +365,27 @@ test('a feedback entry names its writer and each step of its handling by the acc
   assert.equal(withPeople(people,null),null);
  }finally{await app.close();}
 });
+
+test('a department named after its lead makes that person its 组长; quota-page assignments and 账号 overrides still win',async()=>{
+ const {deriveNamedLeads}=await import('./lead-names.mjs');
+ const {moneyTreeDocument,assignmentsOf}=await import('./money-tree.mjs');
+ const team={id:'dz',name:'张三组'};
+ const org={members:[
+  {id:'z1',name:'张三',username:'z1',departmentPaths:path(team)},
+  {id:'z2',name:'李甲',username:'z2',departmentPaths:path(team)},
+  {id:'z3',name:'王乙',username:'z3',departmentPaths:path(team)}]};
+ const dir=mkdtempSync(join(tmpdir(),'muse-named-leads-'));
+ const state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
+ try{
+  assert.deepEqual(deriveNamedLeads(org).assignments,[{lead:'z1',department:'dz'}]);
+  const people=effectivePeople(org,state);
+  assert.deepEqual([...people.leads.get('z1').keys()].sort(),['z2','z3'],'the 组长 sees the department\'s people');
+  // The money tree makes the derived 组长 a group lead, never a department head.
+  const tree=moneyTreeDocument({people,assignments:assignmentsOf(state),org,owner:'u0',now:1});
+  assert.deepEqual(tree.groups,{z1:['z2','z3']});assert.deepEqual(tree.departments,{});
+  // An explicit assignment of the same department to someone else wins.
+  setLeadDepartment(state,{lead:'z2',department:'dz',assign:true,actor:'u0',now:1});
+  const explicit=effectivePeople(org,state);
+  assert.equal(explicit.leads.has('z1'),false);assert.deepEqual([...explicit.leads.get('z2').keys()].sort(),['z1','z3']);
+ }finally{state.close();rmSync(dir,{recursive:true,force:true});}
+});
