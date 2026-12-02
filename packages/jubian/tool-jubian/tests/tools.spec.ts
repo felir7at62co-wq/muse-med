@@ -170,6 +170,8 @@ it('rejects managed references on a different method and absent authority before
   const video = registered.find(tool => tool.name === 'jubian_video')!
   await expect(video.execute({ ...managedInput, method: 'task', task_id: 1 }, {}))
     .rejects.toThrow('supported only by image_generate')
+  await expect(video.execute({ ...managedInput, method: 'image_generate_batch', items: [] }, {}))
+    .rejects.toThrow('supported only by image_generate')
   await expect(video.execute(managedInput, { agent: { ctx: {}, session: { id: 'missing-authority' } } }))
     .rejects.toThrow('not configured in this Host')
   expect(videoMethod).not.toHaveBeenCalled()
@@ -186,7 +188,11 @@ it.each([
   { method: 'subtasks', task_id: 2 },
   { method: 'sources', script_id: 1, storyboard_id: 3 },
   { method: 'unresolved', script_id: 1 },
-])('discards fully blank image-reference fields on the read-only $method method', async (args) => {
+  { method: 'image_generate', script_id: 7315, asset_category: '场景', asset_type: 2, asset_name: '宴会厅', prompt: '空置的宴会厅', idempotency_key: 'scene' },
+  { method: 'image_generate', script_id: 7315, asset_category: '道具', asset_type: 3, asset_name: '餐盘', prompt: '餐盘', idempotency_key: 'prop' },
+  { method: 'image_generate', script_id: 7315, asset_name: '现有道具', asset_type: 3, prompt: '替换', parent_asset_id: 17, idempotency_key: 'replace' },
+  { method: 'image_generate_batch', script_id: 7315, items: [{ asset_name: '宴会厅', asset_type: 2, prompt: '空厅', idempotency_key: 'hall' }] },
+])('discards fully blank image-reference fields on the ordinary $method route', async (args) => {
   const videoMethod = vi.spyOn(Methods, 'videoMethod').mockResolvedValue({ task: null })
   const bridge = vi.spyOn(ReferenceBridge, 'createCharacterReferenceQaBridge')
   onTestFinished(() => { videoMethod.mockRestore(); bridge.mockRestore() })
@@ -200,6 +206,43 @@ it.each([
   expect(videoMethod.mock.calls.map(call => call[2])).toStrictEqual([args, args])
   expect(videoMethod.mock.calls.every(call => call[3]?.characterReferenceGeneration === undefined)).toBe(true)
   expect(bridge).not.toHaveBeenCalled()
+})
+
+it('replays the fully populated 7315 no-reference create request through transport and the ledger', async () => {
+  const modelId = 'doubao-seedream-5-5-261028'
+  const platformId = 'FANG_ZHOU'
+  const writes: Record<string, unknown>[] = []
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = input instanceof Request ? input.url : input.toString()
+    let data: unknown
+    if (url.includes('getSelectList')) data = [{ id: 66, modelId, platformId, unitPrice: 1, unit: '张',
+      genTypes: [{ id: 97, type: 3 }],
+      videoStandards: [{ id: 473, ratio: '16:9', resolution: '2K', width: 2560, height: 1440, genNum: 1 }] }]
+    else if (url.endsWith('/aigc/asset') && init?.method === 'POST' && typeof init.body === 'string') {
+      writes.push(JSON.parse(init.body) as Record<string, unknown>)
+      data = 7001
+    } else if (url.endsWith('/aigc/asset/7001')) data = { id: 7001, assetType: 1, hsAssetStatus: 'Active' }
+    else if (url.endsWith('getGeneratedImageByAssetId?assetId=7001')) data = [{
+      assetId: 7001, id: 7002, assetUrl: 'https://example.test/candidate.png', hsAssetStatus: 'Active', isUsed: 0 }]
+    else throw new Error('Unexpected provider route in ordinary image replay')
+    return Response.json({ code: 200, data })
+  })
+  onTestFinished(() => { fetch.mockRestore() })
+  const { registered, root } = await mount()
+  await writeFile(join(root, 'authorization.json'), JSON.stringify({ version: 1, projects: { '7315': { limit: '1', unit: 'CNY' } } }))
+  const video = registered.find(tool => tool.name === 'jubian_video')!
+  const args = { method: 'image_generate', script_id: 7315, asset_category: '角色', asset_type: 1, asset_name: '测试角色',
+    prompt: '单人写实设定图', episode: '全剧', idempotency_key: '7315-original-key',
+    character_reference: { ...blankReference, authorization_version: 0 }, image_aspect_ratio: '16:9',
+    image_model_id: modelId, image_platform_id: platformId, image_resolution: '2K', image_spec_id: 473,
+    image_style: 'live_action', items: [], model_id: '', package_number: '', page_num: 1, page_size: 100,
+    parent_asset_id: 0, parent_result_id: 0, platform_id: '', references: [], resolution: '',
+    storyboard_id: 0, task_id: 0, task_name: '', task_type: 2, delivery_resolution: '' }
+  expect(await video.execute(args, {})).toMatchObject({ parent_asset_id: 7001, material_id: 7002 })
+  expect(await video.execute(args, {})).toMatchObject({ replayed: true })
+  expect(writes).toHaveLength(1)
+  expect(writes[0]).toMatchObject({ scriptId: 7315, assetType: 1 })
+  expect(writes[0]).not.toHaveProperty('id')
 })
 
 it.each([null, {}, { ...blankReference, unexpected: '' }])
