@@ -9,6 +9,9 @@
   ],
   "references": [
     {
+      "path": "../../packages/session/session-coordinator"
+    },
+    {
       "path": "../../packages/session/working-directory"
     },
     {
