@@ -88,7 +88,7 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
    {at:new Date(now).toISOString(),by:'管理员',status:'planned',reply:'',action:'archive'}]};
  const created=[];
  const feedback={list:async()=>({total:1+created.length,items:[...created.map(entry=>entry.item),feedbackItem]}),get:async()=>null,update:async()=>({ok:true,ownerId:'u3'}),
-  create:async(cookie,entry,context)=>{if(entry.requestId==='console-'+'9'.repeat(24))throw new SourceError('rate_limited',429);const item={id:String(created.length+1).padStart(32,'e'),ownerId:accounts[cookie],username:cookie,status:'new',revision:1,createdAt:new Date(now).toISOString(),attachments:[],history:[],...entry};created.push({cookie,entry,context,item});return item;},
+  create:async(cookie,entry,context)=>{if(entry.requestId==='console-'+'9'.repeat(24))throw new SourceError('rate_limited',429);if(entry.requestId==='console-'+'8'.repeat(24))throw Object.assign(new SourceError('rate_limited',429),{reason:'今天已提交 20 条意见，请明天再试'});const item={id:String(created.length+1).padStart(32,'e'),ownerId:accounts[cookie],username:cookie,status:'new',revision:1,createdAt:new Date(now).toISOString(),attachments:[],history:[],...entry};created.push({cookie,entry,context,item});return item;},
   attachmentPath:(id,index)=>`/api/muse.feedback/${id}/attachments/${index}`};
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,...download?{download}:{},sources:{feedback,...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -408,7 +408,12 @@ test('anyone signed in writes an entry from the input box; secrets are masked be
   const busy=await app.post('c','/console/feedback/new',{rid:'9'.repeat(24),category:'other',text:'再来一条'});
   assert.equal(busy.status,303);
   assert.equal(busy.headers.get('location'),'/console/feedback?e=feedback_busy');
-  assert.match(await (await app.get('c','/console/feedback?e=feedback_busy')).text(),/<span class="cmpn" role="status">没有发出去：发得太频繁，或这个账号今天已发满 20 条（每天早上 8 点重新计数）/);
+  assert.match(await (await app.get('c','/console/feedback?e=feedback_busy')).text(),/<span class="cmpn" role="status">没有发出去：发得太频繁，稍后再发。内容还在。/);
+  // The gateway's own words, when it gave them, are what the box shows.
+  const limited=await app.get('c','/console/feedback/new',{method:'POST',headers:{...json,origin:PUBLIC,'content-type':'application/x-www-form-urlencoded'},
+   body:new URLSearchParams({csrf:formToken(app.secret,'c'),rid:'8'.repeat(24),category:'bug',text:'第二十一条'}).toString()});
+  assert.equal(limited.status,429);
+  assert.deepEqual(await limited.json(),{error:'feedback_busy',message:'没有发出去：今天已提交 20 条意见，请明天再试。内容还在。'});
   const plain=await app.post('d','/console/feedback/new',{rid:'b'.repeat(24),category:'suggestion',text:'没有脚本也能发'});
   assert.equal(plain.status,303);
   assert.match(plain.headers.get('location'),/^\/console\/feedback\?id=e+2$/);
