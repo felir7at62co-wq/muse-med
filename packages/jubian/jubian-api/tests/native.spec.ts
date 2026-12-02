@@ -1194,3 +1194,15 @@ it('refuses two image keys sharing one parent and a non-text material key', () =
   expect(() => validatedVideoMaterials({ ...STORYBOARD,
     storyboardMaterialList: [{ ...MATERIALS[0]!, materialKey: 1 }, MATERIALS[1]!] }, ASSETS)).toThrow('materialKey')
 })
+
+describe('http image addresses', () => {
+  it('names the material whose in-use image address is http instead of reporting a changed response', () => {
+    const httpLead = [{ ...ASSETS[0], assetUrl: 'http://jubian-aigc.tos-cn-beijing.volces.com/prod/lead.jpg' }, ASSETS[1]]
+    expect(() => buildNativeVideoPreview({ storyboard: STORYBOARD, assets: httpLead, models: CATALOGUE, createdAt: 'now' }))
+      .toThrow('素材「陆沉舟｜西装」在用的图片地址是 http，剧变出视频只接受 https')
+    const unnamed = { ...STORYBOARD, storyboardMaterialList: [{ ...MATERIALS[0], fileName: undefined }, MATERIALS[1]] }
+    const urlOnly = [{ ...ASSETS[0], assetUrl: undefined, url: 'http://jubian-aigc.tos-cn-beijing.volces.com/prod/lead.jpg' }, ASSETS[1]]
+    expect(() => buildNativeVideoPreview({ storyboard: unnamed, assets: urlOnly, models: CATALOGUE, createdAt: 'now' }))
+      .toThrow('素材「lead」在用的图片地址是 http')
+  })
+})

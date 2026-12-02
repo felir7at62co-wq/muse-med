@@ -673,6 +673,11 @@ export function validatedVideoMaterials(storyboard: Record<string, unknown>, ass
     if (asset.official === false) invalid()
     if (asset.isUsed !== undefined && asset.isUsed !== null && Number(asset.isUsed) !== 1) invalid()
     const officialUrl = httpUrl(asset.assetUrl ?? asset.url)
+    const address = wireText(asset.assetUrl ?? asset.url)
+    if (officialUrl === null && address !== null && /^http:\/\//iu.test(address.trim())) {
+      throw new JubianError('INVALID_ARGUMENT', `素材「${wireText(material.fileName ?? material.materialName) ?? String(material.materialKey)}」`
+        + '在用的图片地址是 http，剧变出视频只接受 https；先用 jubian_storyboard select_assets 换成同名、地址是 https 的资产')
+    }
     if (officialUrl === null) invalid()
     if (material.materialUrl !== officialUrl) invalid()
     if (Number(material.sortOrder) !== index + 1) invalid('Image material sortOrder conflicts with prompt group order')

@@ -95,6 +95,56 @@ function strictlyUsed(value: unknown): boolean {
     || (typeof value === 'string' && value.trim() === '1')
 }
 
+/** One selection moved from an asset whose image address is http to the one usable same-name asset with an https address. */
+export interface HttpSubstitution {
+  material_key: string
+  from_asset_id: number
+  to_asset_id: number
+  name: string
+  reason: 'http_address'
+}
+
+/**
+ * Move each selection whose in-use image address is http to the single other asset of the same name and type whose in-use
+ * version is cast, `Active`, hosted and on https. 剧变 only accepts https image addresses for video, and a same-name https
+ * asset is what a person would choose by hand.
+ * @param selections - The requested prompt keys and asset IDs.
+ * @param subjectRows - The project's subject rows.
+ * @returns The selections to bind and each move made.
+ * @throws {JubianError} `INVALID_ARGUMENT` naming the asset when its address is http and no single usable https asset of
+ *   the same name and type exists; nothing has been written.
+ */
+export function substituteHttpSubjects(selections: readonly SubjectSelectionRequest[], subjectRows: readonly Record<string, unknown>[]):
+{ selections: SubjectSelectionRequest[]; substituted: HttpSubstitution[] } {
+  const substituted: HttpSubstitution[] = []
+  const typeOf = (row: Record<string, unknown>): string | null => wireText(row.assetType ?? row.materialType)
+  const chosen = selections.map((selection) => {
+    const rows = subjectRows.filter(row => wireText(row.assetId) === String(selection.asset_id) && !isExplicitUnusedSubject(row.isUsed))
+    const [row] = rows
+    const address = row === undefined ? null : wireText(row.assetUrl)
+    if (row === undefined || rows.length !== 1 || address === null || !/^http:\/\//iu.test(address.trim())) return selection
+    const name = (wireText(row.assetName) ?? '').trim(), type = typeOf(row)
+    const usable = new Map<string, number>()
+    for (const other of subjectRows) {
+      const id = Number(wireText(other.assetId))
+      if (!Number.isSafeInteger(id) || id <= 0 || id === selection.asset_id || (wireText(other.assetName) ?? '').trim() !== name || type === null || typeOf(other) !== type) continue
+      if (!strictlyUsed(other.isUsed) || (wireText(other.hsAssetStatus) ?? '').trim().toLowerCase() !== 'active'
+        || trustedSubjectId(other.hsAssetId) === null || httpUrl(other.assetUrl) === null) continue
+      usable.set(String(id), id)
+    }
+    const [only, ...more] = [...usable.values()]
+    if (only === undefined || more.length > 0) {
+      const options = [...usable.values()]
+      throw new JubianError('INVALID_ARGUMENT', `素材「${name}」（资产 ${String(selection.asset_id)}）在用的图片地址是 http，剧变出视频只接受 https；`
+        + (options.length > 1 ? `同名同类别、地址是 https 的资产有 ${options.join('、')}，请在 selections 里指定其中一个；`
+          : '没有同名同类别、地址是 https 的可用资产，先用 jubian_asset publish 给它发布一张 https 的图；') + '没有发送 PUT')
+    }
+    substituted.push({ material_key: selection.material_key, from_asset_id: selection.asset_id, to_asset_id: only, name, reason: 'http_address' })
+    return { ...selection, asset_id: only }
+  })
+  return { selections: chosen, substituted }
+}
+
 /**
  * Canonicalize a trusted subject identity for duplicate detection.
  * @param value - A picker row's `hsAssetId`, as a string or a number.

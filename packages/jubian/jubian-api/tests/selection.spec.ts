@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildSubjectSelection, selectionState, trustedSubjectId, trustedSubjectKey,
+import { buildSubjectSelection, selectionState, substituteHttpSubjects, trustedSubjectId, trustedSubjectKey,
   verifySubjectSelection } from '../src/selection.ts'
 
 const PROMPT = '雨夜街头 @[陆沉舟](lead) 与 @[苏晚](guest)'
@@ -620,5 +620,30 @@ describe('replacement image channel identity', () => {
     expect(saved).not.toHaveProperty('extGroupId')
     expect(verifySubjectSelection(plan.payload, plan.after).matches).toBe(true)
     expect(buildSubjectSelection({ ...input, storyboard: plan.payload }).status).toBe('already_applied')
+  })
+})
+
+describe('substituteHttpSubjects', () => {
+  const row = (assetId: number, extra: Record<string, unknown> = {}) => ({ assetId, assetName: '陈山', assetType: 1, isUsed: 1,
+    hsAssetStatus: 'Active', hsAssetId: `hs-${assetId}`, assetUrl: `https://cdn.example/${assetId}.png`, ...extra })
+  const http = row(41, { assetUrl: 'http://cdn.example/41.png' })
+
+  it('leaves https selections alone and moves an http one to the single usable same-name asset', () => {
+    expect(substituteHttpSubjects([{ material_key: 'lead', asset_id: 42 }], [row(42)])).toEqual({
+      selections: [{ material_key: 'lead', asset_id: 42 }], substituted: [] })
+    expect(substituteHttpSubjects([{ material_key: 'lead', asset_id: 41 }, { material_key: 'gone', asset_id: 99 }], [http, row(42),
+      row(43, { assetName: '别人' }), row(44, { assetType: 2 }), row(45, { isUsed: 0 }), row(46, { hsAssetStatus: 'Processing' }),
+      row(47, { hsAssetId: null }), row(48, { assetUrl: 'http://cdn.example/48.png' }), row(41, { isUsed: 0 }), { assetId: 'x', assetName: '陈山' }]))
+      .toEqual({ selections: [{ material_key: 'lead', asset_id: 42 }, { material_key: 'gone', asset_id: 99 }],
+        substituted: [{ material_key: 'lead', from_asset_id: 41, to_asset_id: 42, name: '陈山', reason: 'http_address' }] })
+  })
+
+  it('refuses an http selection with none or several usable same-name assets, naming the asset', () => {
+    expect(() => substituteHttpSubjects([{ material_key: 'lead', asset_id: 41 }], [http]))
+      .toThrow('素材「陈山」（资产 41）在用的图片地址是 http，剧变出视频只接受 https；没有同名同类别')
+    expect(() => substituteHttpSubjects([{ material_key: 'lead', asset_id: 41 }], [http, row(42), row(43)]))
+      .toThrow('同名同类别、地址是 https 的资产有 42、43')
+    expect(() => substituteHttpSubjects([{ material_key: 'lead', asset_id: 41 }], [{ ...http, assetType: undefined, assetName: undefined }, row(42)]))
+      .toThrow('没有同名同类别')
   })
 })

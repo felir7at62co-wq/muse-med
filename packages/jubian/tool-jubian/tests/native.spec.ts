@@ -269,6 +269,22 @@ describe('selection-only save', () => {
   })
 })
 
+it('binds the single same-name https asset in place of an http one and says so', async () => {
+  const rows = [{ ...SUBJECT_ROWS[0], assetType: 1 }, { ...SUBJECT_ROWS[1], assetType: 1 },
+    { ...SUBJECT_ROWS[0], id: 9, assetId: 70001, assetType: 1, hsAssetId: 'asset-old-lead', assetUrl: 'http://example.test/lead.jpg' }]
+  const provider: FakeProvider = { calls: [], tasks: [], subtasks: {}, subjectPage: () => ({ total: rows.length, rows }),
+    storyboard: { ...STORYBOARD, storyboardMaterialList: [MATERIALS[1]!, { ...MATERIALS[0]!, assetId: 'stale-lead' }] } }
+  const selections = [{ material_key: 'lead', asset_id: 70001 }, { material_key: 'guest', asset_id: 83670 }]
+  const moved = [{ material_key: 'lead', from_asset_id: 70001, to_asset_id: 81285, name: '陆沉舟｜西装', reason: 'http_address' }]
+  const applied = await selectAssetsMethod(clientFor(provider), ledger, { storyboard_id: 916953, idempotency_key: 'http-lead', selections })
+  expect(applied).toMatchObject({ status: 'applied', substituted: moved })
+  expect(String(applied.next)).toContain('已把 http 地址的素材换成同名的 https 资产：「陆沉舟｜西装」70001→81285')
+  expect(await selectAssetsMethod(clientFor(provider), ledger, { storyboard_id: 916953, idempotency_key: 'http-lead-again', selections }))
+    .toMatchObject({ status: 'already_applied', substituted: moved })
+  await expect(selectAssetsMethod(clientFor({ ...provider, subjectPage: () => ({ total: 2, rows: [rows[1], rows[2]] }) }), ledger,
+    { storyboard_id: 916953, idempotency_key: 'http-lead-alone', selections })).rejects.toThrow('在用的图片地址是 http')
+})
+
 it.each([0, -1, 1.5, NaN, Infinity, '', 'x', null, false, {}, [], '9007199254740992'])
 ('refuses an invalid serialized project or storyboard identity %j', (value) => {
   expect(() => positiveInteger(value)).toThrow(expect.objectContaining({ code: 'CONTRACT_CHANGED' }))

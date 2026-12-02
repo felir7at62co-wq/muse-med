@@ -34,7 +34,7 @@ import {
   classifyNewNativeCandidates, isExplicitUnusedSubject, isRelatedTaskCandidate, matchesNativeEpisode, nativeEpisodeScope, nativeResultUrls,
   responseRecords, stableJson, stableSha256, submissionSemantics, storyboardMaterials, taskIdOf, taskSemanticFields, taskStatusOf,
   validateNativeVideoPreview, verifySubjectSelection, wireText,
-  referenceAudioUrls, normalizedPrompt, resolveMaterialChannelIds, subjectIdentitySignature,
+  referenceAudioUrls, normalizedPrompt, resolveMaterialChannelIds, subjectIdentitySignature, substituteHttpSubjects,
 } from '@deepseek-ai/dsh-jubian-api'
 import type { HydratedTask, NativeClaim, NativeClaimExpectation, NativeEpisodeScope, NativeVideoPreview,
   PendingAudioMarker, SubjectIdentityItem, SubjectSelectionRequest } from '@deepseek-ai/dsh-jubian-api'
@@ -920,9 +920,13 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
   const storyboardId = positiveInteger(need(args.storyboard_id))
   const storyboard = await storyboardSnapshot(client, storyboardId)
   const scriptId = positiveInteger(storyboard.scriptId)
-  const selections = need(args.selections)
-  if (!Array.isArray(selections)) throw new JubianError('CONTRACT_CHANGED')
+  const requested = need(args.selections)
+  if (!Array.isArray(requested)) throw new JubianError('CONTRACT_CHANGED')
   const subjectRows = await listAllSubjectMaterials(client, scriptId)
+  const { selections, substituted } = substituteHttpSubjects(requested, subjectRows)
+  const moved = substituted.length === 0 ? {} : { substituted }
+  const movedNote = substituted.length === 0 ? ''
+    : `已把 http 地址的素材换成同名的 https 资产：${substituted.map(item => `「${item.name}」${String(item.from_asset_id)}→${String(item.to_asset_id)}`).join('、')}。`
   const parents: Record<string, unknown>[] = []
   for (const assetId of [...new Set(selections.map(selection => String(selection.asset_id)))]) {
     parents.push(await parentAsset(client, assetId))
@@ -933,12 +937,12 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
     await clearReselection(ledger, scriptId, storyboardId, (typeof storyboard.modelConfig === 'string'
       ? JSON.parse(storyboard.modelConfig) as Record<string, unknown> : object(storyboard.modelConfig)).prompt)
     const modelReadback = selectedModelReadback(storyboard, expectedModel)
-    return { operation: plan.operation, status: 'already_applied', applied: false,
+    return { operation: plan.operation, status: 'already_applied', applied: false, ...moved,
       scriptId: plan.scriptId, storyboardId: plan.storyboardId, before: plan.before, after: plan.after,
       verified_readback: verifySubjectSelection(storyboard, plan.after).verified_readback,
       ...(modelReadback === undefined ? {} : { video_model_readback: modelReadback }),
       ...(plan.pendingAudioMarkers.length === 0 ? {} : { pending_audio_markers: plan.pendingAudioMarkers }),
-      next: '分镜已经保存的就是这个选择：没有发送 PUT，也没有收费。'
+      next: movedNote + '分镜已经保存的就是这个选择：没有发送 PUT，也没有收费。'
         + (modelReadback?.status === 'differs_from_session' ? modelMismatch : '')
         + pendingAudioGuidance(plan.pendingAudioMarkers) }
   }
@@ -973,13 +977,13 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
   if (newRelated.length === 0) await clearReselection(ledger, scriptId, storyboardId, (typeof verified.modelConfig === 'string'
     ? JSON.parse(verified.modelConfig) as Record<string, unknown> : object(verified.modelConfig)).prompt)
   const modelReadback = selectedModelReadback(verified, expectedModel)
-  return { ...result, operation: plan.operation, scriptId, storyboardId,
+  return { ...result, operation: plan.operation, scriptId, storyboardId, ...moved,
     before: plan.before, after: plan.after, verification, verified_readback: verification.verified_readback,
     ...(modelReadback === undefined ? {} : { video_model_readback: modelReadback }),
     ...(plan.pendingAudioMarkers.length === 0 ? {} : { pending_audio_markers: plan.pendingAudioMarkers }),
     status: newRelated.length > 0 ? 'billing_safety_violation' : 'applied',
     applied: true, paid_requests: 0,
-    next: newRelated.length > 0
+    next: movedNote + (newRelated.length > 0
       ? `选择保存（isGenerate=0）不应创建任务，但出现了新任务 ${newRelated.join(', ')}：立即停机人工核对，`
         + '不要再调用 prepare_video/submit_video。'
       : modelReadback?.status === 'differs_from_session'
@@ -987,7 +991,7 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
           + pendingAudioGuidance(plan.pendingAudioMarkers)
         : plan.pendingAudioMarkers.length > 0
           ? '选择已保存并回读一致（isGenerate=0，未收费）。' + pendingAudioGuidance(plan.pendingAudioMarkers)
-          : '选择已保存并回读一致（isGenerate=0，未收费）。下一步是 prepare_video。' }
+          : '选择已保存并回读一致（isGenerate=0，未收费）。下一步是 prepare_video。') }
 }
 
 /**
