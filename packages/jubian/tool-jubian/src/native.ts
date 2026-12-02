@@ -859,7 +859,7 @@ signal?: AbortSignal): Promise<Record<string, unknown>> {
         message: '本卡有音频参考，仍须逐角色核对实际说话人、引用身份及生成后的听感；存在参考不保证同音色。' }
     : { status: 'no_dialogue_detected', message: '未从本卡提示词识别到明确对白；如实际有对白，请人工核对。' }
   const assetReferenceReview = await reviewAssetReferences(binding.project_root, String(modelConfig.prompt),
-    () => nativeEpisodeScope(preview.payload).episodeCount)
+    () => nativeEpisodeScope(preview.payload).episodeCount, preview)
   return { ...preview, preview_path: destination, content_duration_ms: contentDurationMs,
     existing_video_sources: existingVideoSources,
     storyboard_duration_seconds: duration,
@@ -874,7 +874,8 @@ signal?: AbortSignal): Promise<Record<string, unknown>> {
         ? 'unavailable' : 'saved_metadata', duration_verified: false })),
     next: (voiceContinuityReview.status === 'dialogue_without_voice_reference'
       ? '本卡有对白但没有声线参考；跨包角色请先核对首包声音并绑定后续包。' : '')
-      + (assetReferenceReview.status === 'review' ? '提交前先处理 asset_reference_review 列出的漏 @ 或非本集场景。' : '')
+      + (assetReferenceReview.status === 'review' || assetReferenceReview.status === 'project_mismatch'
+        ? `asset_reference_review：${assetReferenceReview.message}` : '')
       + 'existing_video_sources 保留原卡历史成片；提取或复用时先采用已核实来源，查询未完成不等于没有成片。'
       + 'prepare 只写 preview：不 PUT、不创建任务、不收费。用户最新请求若为只预览或先看，到此展示结果，'
       + '不沿用此前制作授权进入付费提交，也不因缺素材额外生图。'
@@ -1172,7 +1173,7 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
   await assertSelectionReady(ledger, live.scriptId, live.storyboardId, object(JSON.parse(String(live.payload.modelConfig))).prompt)
   if (live.idempotencyKey !== preview.idempotencyKey) throw new JubianError('CONTRACT_CHANGED')
   await assertAssetReferencesSettled(projectRootOfPreview(previewPath), live.storyboardId,
-    String(object(JSON.parse(String(live.payload.modelConfig))).prompt), () => nativeEpisodeScope(live.payload).episodeCount)
+    String(object(JSON.parse(String(live.payload.modelConfig))).prompt), () => nativeEpisodeScope(live.payload).episodeCount, live)
 
   const preflightRecords = await listAllVideoTasks(client, preview.scriptId, { signal })
   const preflight = await hydrateRelated(client, preflightRecords, preview.scriptId,
@@ -1518,7 +1519,7 @@ Promise<VideoBatchReport> {
       throw new JubianError('CONTRACT_CHANGED', 'A video preview is stale')
     }
     await assertAssetReferencesSettled(projectRootOfPreview(item.preview_path), live.storyboardId,
-      String(object(JSON.parse(String(live.payload.modelConfig))).prompt), () => nativeEpisodeScope(live.payload).episodeCount)
+      String(object(JSON.parse(String(live.payload.modelConfig))).prompt), () => nativeEpisodeScope(live.payload).episodeCount, live)
   })))
   const firstRecords = await listAllVideoTasks(client, first.preview.scriptId)
   await Promise.all(items.map(item => limitedRead(async () => {

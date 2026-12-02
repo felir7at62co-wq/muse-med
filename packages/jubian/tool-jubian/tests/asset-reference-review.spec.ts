@@ -75,6 +75,40 @@ describe('assertAssetReferencesSettled', () => {
     await writeFile(join(root, ASSET_REFERENCE_NOTES), raw ?? `\uFEFF${JSON.stringify(value)}`)
   }
 
+  const selected = (id: number, scriptId = 7241) => ({ scriptId,
+    assetSummary: { orderedAssets: [{ materialKey: 'hall', materialAssetId: id }] } })
+  const scene = (id: number, episodes: string[], extra: Record<string, unknown> = {}) => ({
+    type: 'scene', name: '门厅', official: true, asset_confirmation: 'verified', review: 'approved',
+    jubian_asset_id: id, episodes, ...extra,
+  })
+  const mention = '@[门厅](hall)'
+
+  it('uses the selected parent for same-name scenes and only resumes the repaired card', async () => {
+    const root = await project({ script_id: 7241, jubian_script_id: 7241, items: [
+      scene(11, ['1-3']), scene(12, ['4-50']), scene(13, ['4-50']), scene(14, ['4-50'], { official: false })] })
+    await notes(root, { 7: { 门厅: '旧版分镜说明已核对' } })
+    expect(await reviewAssetReferences(root, mention, () => 4, selected(11))).toMatchObject({ status: 'review',
+      off_episode: [{ bound_asset_id: 11, candidate_asset_ids: [12, 13] }] })
+    const detail: unknown = expect.stringContaining('ASSET_REFERENCE_ID_CONFLICT')
+    await expect(assertAssetReferencesSettled(root, 7, mention, () => 4, selected(11))).rejects.toMatchObject({ detail })
+    await expect(assertAssetReferencesSettled(root, 8, mention, () => 50, selected(13))).resolves.toBeUndefined()
+    await expect(assertAssetReferencesSettled(root, 7, mention, () => 4, selected(12))).resolves.toBeUndefined()
+  })
+
+  it('reconciles conflicting project identities before accepting IDs and preserves legacy name reminders', async () => {
+    const rows = [scene(11, ['1-3']), scene(12, ['4-50'])]
+    const other = await project({ script_id: 7241, jubian_script_id: 7315, items: rows })
+    expect(await reviewAssetReferences(other, mention, () => 4, selected(11))).toMatchObject({ status: 'project_mismatch' })
+    await expect(assertAssetReferencesSettled(other, 7, mention, () => 4, selected(11))).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+    const legacy = await project({ items: rows })
+    expect(await reviewAssetReferences(legacy, mention, () => 4, selected(11))).toMatchObject({ status: 'ok' })
+    const root = await project({ script_id: 7241, items: [scene(11, ['1-3']), scene(11, ['4-50']),
+      scene(12, ['4-50'], { review: 'pending' }), scene(13, ['4-50'], { asset_confirmation: 'pending' }),
+      scene(0, ['4-50']), scene(14, ['4-50'], { jubian_asset_id: '14' }), scene(0.5, ['4-50'])] })
+    expect(await reviewAssetReferences(root, mention, () => 4, selected(11))).toMatchObject({ status: 'ok' })
+    expect(await reviewAssetReferences(root, '@[门厅](different-key)', () => 4, selected(11))).toMatchObject({ status: 'ok' })
+  })
+
   it('passes a card without findings', async () => {
     const root = await project(manifest)
     await expect(assertAssetReferencesSettled(root, 7, '@[大厅](hall) 空镜。', () => 1)).resolves.toBeUndefined()

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFile, realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { JubianClient } from '@deepseek-ai/dsh-jubian'
-import { readAssetList, readMaterialList, trustedSubjectId } from '@deepseek-ai/dsh-jubian-api'
+import { assetCoversEpisode, readAssetList, readMaterialList, trustedSubjectId } from '@deepseek-ai/dsh-jubian-api'
 import { readManifest } from './manifest.ts'
 
 type Row = Record<string, unknown>
@@ -246,7 +246,7 @@ function base(requirement: MatchRequirement, status: Status, rows: Row[], code: 
 }
 function names(row: Row): string[] { return [text(row.name ?? row.assetName), ...strings(row.aliases)] }
 function covers(row: Row, episode: number | undefined): boolean {
-  return episode !== undefined && Array.isArray(row.episodes) && (row.episodes.includes('all') || row.episodes.includes(episode))
+  return episode !== undefined && Array.isArray(row.episodes) && assetCoversEpisode(row.episodes, episode)
 }
 function kindOf(row: Row): number {
   const type = text(row.type).toLowerCase()
