@@ -87,6 +87,28 @@ it('rejects a missing source Session before using any report', async () => {
     .rejects.toThrow('SOURCE_QA_SESSION')
 })
 
+it('rechecks issued OCR and review files in another worker, retaining project and issuer boundaries', async () => {
+  const f = await fixture(), signal = new AbortController().signal
+  const worker = f.ctx.sessions.create(SessionId('replacement-worker'))
+  const binding = { ...f.binding, project: f.root }
+  await expect(f.verifySourceQa(worker, binding, signal)).resolves.toBeUndefined()
+  await expect(f.verifySourceQa(worker, { ...binding, project: join(f.root, 'other-project') }, signal)).rejects.toThrow('SOURCE_QA_SESSION')
+  const child = f.ctx.sessions.create(undefined, { meta: { origin: 'subagent', parentSession: worker.id } })
+  await expect(f.verifySourceQa(child, binding, signal)).rejects.toThrow('SOURCE_QA_SESSION')
+  const other = f.ctx.sessions.create(SessionId('no-issuance'))
+  await expect(f.verifySourceQa(worker, { ...binding, sessionId: other.id }, signal)).rejects.toThrow('SOURCE_QA_REVIEW')
+  await expect(f.verifySourceQa(worker, { ...binding, sessionId: child.id }, signal)).rejects.toThrow('SOURCE_QA_SESSION')
+  const get = f.ctx.sessions.get.bind(f.ctx.sessions)
+  vi.spyOn(f.ctx.sessions, 'get').mockImplementation(id => id === f.session.id ? undefined : get(id))
+  await expect(f.verifySourceQa(worker, binding, signal)).rejects.toThrow('SOURCE_QA_SESSION')
+  const inspect = vi.fn(async <T>(_id: string, read: (session: Session) => T) => read(f.session))
+  f.ctx.provide('sessionQuery', { inspectSession: inspect } as never)
+  await expect(f.verifySourceQa(worker, binding, signal)).resolves.toBeUndefined()
+  expect(inspect).toHaveBeenCalled()
+  await appendFile(binding.inspectionPath, 'changed')
+  await expect(f.verifySourceQa(worker, binding, signal)).rejects.toThrow('SOURCE_QA_ARTIFACT')
+})
+
 it.each([
   { status: 'mismatch', reference_asset_id: '42', reason: '近景的下颌及眼距与正式参考不同', message: '与正式角色参考不一致', decodedTime: 1.2 },
   { status: 'needs_review', reason: '正脸始终被遮挡', message: '需要补看角色证据', decodedTime: undefined },

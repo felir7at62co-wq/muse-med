@@ -98,7 +98,7 @@ const PEER_REQUIRED_HOST_EXPORTS = {
     'buildManuscriptStartProduceRequest', 'buildManuscriptTagOptionsRequest', 'buildManuscriptUploadRequest', 'buildNativeVideoPreview',
     'buildProjectCreateRequest', 'buildProjectShareBatchRequest', 'buildProjectShareDepartmentsRequest', 'buildProjectSharePageRequest',
     'buildProjectShareUsersRequest', 'buildReferenceObjectKey',
-    'buildSubjectSelection', 'buildSubtitleEraseRequest', 'buildVideoUpscaleRequest', 'childrenOf',
+    'assetCoversEpisode', 'buildSubjectSelection', 'buildSubtitleEraseRequest', 'buildVideoUpscaleRequest', 'childrenOf',
     'classifyExistingNativeMatches', 'classifyNewNativeCandidates', 'downloadMedia', 'encodeVoiceSlot', 'extractAppScriptUrl',
     'extractTosUploadConfig', 'findFolder', 'findFolderById', 'imageCandidates', 'isExplicitUnusedSubject', 'isRelatedTaskCandidate',
     'matchesNativeEpisode', 'nativeEpisodeScope', 'nativeResultUrls', 'needsUpscale', 'normalizedPrompt', 'readAssetList', 'readAssetPage',

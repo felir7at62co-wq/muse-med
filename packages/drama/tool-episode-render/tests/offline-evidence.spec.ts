@@ -45,7 +45,8 @@ function useAlternatePathRules<T>(action: () => T): T {
 
 it('only accepts the binding actually issued by offline transcription in this session', async () => {
   const ctx = await evidenceContext()
-  const read = await installOfflineWordEvidence(ctx)
+  const ledger = { record: vi.fn(), read: () => undefined }
+  const read = await installOfflineWordEvidence(ctx, ledger)
   const session = ctx.sessions.create(SessionId('offline-word-session'))
   const receipt = offlineWordReceipt.parse({
     kind: 'muse_offline_word_timing', version: 1, project, source, pcm, listening_verified: false,
@@ -64,6 +65,7 @@ it('only accepts the binding actually issued by offline transcription in this se
   expect(() => { verify(receipt) }).toThrow('缺少此声音')
 
   issue(session, 'committed', offline, body)
+  expect(ledger.record).toHaveBeenCalledWith(session, 'episodeOfflineWordEvidence', expect.any(String), receipt)
   expect(() => { verify(receipt) }).not.toThrow()
   expect(() => { verify({ ...receipt, source: { ...source, sha256: 'd'.repeat(64) } }) }).toThrow('缺少此声音')
   expect(() => {
@@ -92,7 +94,8 @@ const pronunciation: OfflinePronunciationEvidence = {
 
 it('recovers actual pronunciation with the committed phrase and excludes inherited or mismatched results', async () => {
   const ctx = await evidenceContext()
-  const verify = await createOfflinePronunciationVerifier(ctx)
+  const ledger = { record: vi.fn(), read: () => undefined }
+  const verify = await createOfflinePronunciationVerifier(ctx, ledger)
   const session = ctx.sessions.create(SessionId('offline-pronunciation-session'))
   const { tokens, ...result } = pronunciation
   const request = { method: 'pronunciation', project, input: source.path,
@@ -109,6 +112,10 @@ it('recovers actual pronunciation with the committed phrase and excludes inherit
   expect(() => verify(session, result.evidence_id, signal)).toThrow('OFFLINE_PRONUNCIATION_SESSION')
 
   issue(session, 'actual', args, { offline_pronunciation: result })
+  expect(ledger.record).toHaveBeenCalledWith(session, 'episodeOfflinePronunciation', result.evidence_id, pronunciation)
+  const subagent = ctx.sessions.create(SessionId('temporary-pronunciation-worker'), { meta: { origin: 'subagent' } })
+  issue(subagent, 'child', args, { offline_pronunciation: result })
+  expect(ledger.record.mock.calls.some(([issuer]) => issuer === subagent)).toBe(false)
   const measured = verify(session, result.evidence_id, signal)
   expect(measured).toEqual(pronunciation)
   issue(session, 'repeated-evidence-id', args, { offline_pronunciation: { ...result, note: 'later output' } })
@@ -152,7 +159,8 @@ it('adopts only the exact local repair and its two independently verified origin
   const after = { ...pronunciation, evidence_id: recheckEvidenceId, source: { path: output, sha256: digest } }
   const read = vi.fn<OfflinePronunciationVerifier>().mockImplementation((_session, id) =>
     id === recheckEvidenceId ? after : pronunciation)
-  const verify = await createLocalDialogueSourceVerifier(ctx, read)
+  const ledger = { record: vi.fn(), read: () => undefined }
+  const verify = await createLocalDialogueSourceVerifier(ctx, read, ledger)
   const proof = { version: 1, project, episode: '21',
     target: { ...source, startMs: 200 }, donor: { path: donor.path, sha256: donor.sha256, startMs: 400 },
     output: { path: output, sha256: digest }, durationMs: 200, fadeMs: 8,
@@ -184,6 +192,10 @@ it('adopts only the exact local repair and its two independently verified origin
   const relativeArgs = JSON.stringify({ project: '.', episode: 21, target_evidence_id: proof.pronunciation_evidence.target,
     donor_evidence_id: proof.pronunciation_evidence.donor, target_start_ms: 200, donor_start_ms: 400, duration_ms: 200 })
   issue(session, 'actual', relativeArgs, proof, false, nativeTool)
+  expect(ledger.record).toHaveBeenCalledWith(session, 'episodeLocalDialoguePatch', expect.any(String), expect.objectContaining({ project }))
+  const subagent = ctx.sessions.create(SessionId('temporary-dialogue-worker'), { meta: { origin: 'subagent' } })
+  issue(subagent, 'child', relativeArgs, proof, false, nativeTool)
+  expect(ledger.record.mock.calls.some(([issuer]) => issuer === subagent)).toBe(false)
   await expect(verify(session, { ...binding, sha256: '9'.repeat(64) }, signal)).rejects.toThrow('修音回执不符')
   await expect(useAlternatePathRules(() => verify(session, { ...binding, sha256: '9'.repeat(64) }, signal)))
     .rejects.toThrow('修音回执不符')
@@ -212,4 +224,12 @@ it('adopts only the exact local repair and its two independently verified origin
   })
   await expect(verify(session, binding, signal)).rejects.toThrow('核验期间修音回执变化')
   await expect(verify(session, binding, signal)).rejects.toThrow('修音回执不符')
+  const replacementSha = '8'.repeat(64)
+  issue(session, 'repaired-again', args, { ...proof, output: { ...proof.output, sha256: replacementSha } }, false, nativeTool)
+  await expect(verify(session, binding, signal)).rejects.toThrow('修音回执不符')
+  const revised = { ...binding, sha256: replacementSha }
+  await expect(verify(session, revised, signal)).rejects.toThrow('复测读音')
+  read.mockImplementation((_session, id) => id === recheckEvidenceId
+    ? { ...after, source: { path: output, sha256: replacementSha } } : pronunciation)
+  await expect(verify(session, revised, signal)).resolves.toBeUndefined()
 })

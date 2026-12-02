@@ -4,7 +4,7 @@ import * as ImageOffload from '@deepseek-ai/dsh-compaction-image-offload'
 import { LlmAdapter, ToolCallId, createToolResultMessage, createUserMessage, type ContentBlock, type ImageBlock, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { installFrameImageState, offloadFrameImages } from '../src/frame-images.ts'
+import { installFrameImageState, installRefusedFrameProjection, offloadFrameImages } from '../src/frame-images.ts'
 
 class IdleModel extends LlmAdapter {
   override async resolveModel(provider: string, id: string) { return { provider, id, name: id, inputModalities: ['text', 'image'] as const } }
@@ -41,6 +41,27 @@ describe('retained frame image occurrences', () => {
     const empty = new Context()
     contexts.push(empty)
     await expect(installFrameImageState(empty)).rejects.toThrow('requires sessionProjections')
+    expect(() => { installRefusedFrameProjection(empty) }).toThrow('Video review requires sessions')
+  })
+
+  it('shares the refusal interpreter across preset fibers and releases it only with the last preset', async () => {
+    const h = await harness()
+    const preset = { inject: ['sessions'], apply: installRefusedFrameProjection }
+    const creation = await h.ctx.plugin(preset)
+    const shortDrama = await h.ctx.plugin(preset)
+    const definitions = () => h.ctx.sessions.messageProjections.filter(item => item.type === 'video-review/refused-images')
+    const [interpreter] = definitions()
+    if (!interpreter) throw Error('Missing refusal interpreter')
+    expect(definitions()).toHaveLength(1)
+    expect(() => h.ctx.sessions.registerMessageProjection({ ...interpreter })).toThrow(/already registered/)
+    await creation.dispose()
+    expect(definitions()).toEqual([interpreter])
+    const frame = h.send([label('VIDEO_FRAME review/frame evidence'), image])
+    h.session.append('video-review/refused-images', { targets: [{ seq: frame.seq, imageIndexes: [0] }], notice: 'refused' })
+    expect(h.session.deriveMessages().at(-1)?.content).toContainEqual({ ...image, offloaded: true, offloadNotice: 'refused' })
+    await shortDrama.dispose()
+    expect(definitions()).toEqual([])
+    expect(() => h.session.deriveMessages()).toThrow(/was removed or replaced/)
   })
 
   it('records only labelled images that are not yet offloaded, counting every image position', async () => {

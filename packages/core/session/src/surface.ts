@@ -35,6 +35,8 @@ export interface SessionMessageProjectionContext {
 export interface SessionMessageProjection<T extends SessionEventType = SessionEventType> {
   /** Event interpreted by this definition; declare it with `@messageProjection` in SessionEventMap. */
   type: T
+  /** Allow multiple preset fibers to retain this exact definition in the same Session store. */
+  readonly shared?: true
   /**
    * Validate the complete durable decision before returning any updates. Preserve
    * message identities and publish immutable copies without mutating the input.

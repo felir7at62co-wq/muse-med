@@ -11,6 +11,7 @@ export { contentListeningQuestion, verifyContentListeningAnswer } from './conten
 
 /** A current video observation issued by the Host, rather than a model-written pass flag. */
 export interface ContentVideoBinding {
+  readonly project?: string
   readonly kind: 'video'
   readonly mediaPath: string
   readonly mediaSha256: string
@@ -195,7 +196,7 @@ export async function verifyEpisodeContentReview(input: {
     const duration = report.value.duration
     if (!number(duration) || duration <= 0 || (final && Math.abs(duration - input.duration) > 0.05)
       || (!final && duration < (source?.duration ?? Infinity) - 0.05)) fail('内容观察没有覆盖当前媒体时长。')
-    await input.verifier({ kind: 'video', mediaPath: media, mediaSha256: expected,
+    await input.verifier({ kind: 'video', project: input.project, mediaPath: media, mediaSha256: expected,
       inspectionPath: report.path, inspectionSha256: report.sha256, sessionId: observation.session_id, reviewId: observation.review_id })
     const frames = rows(report.value.frames, '实际观察帧'), checks = rows(target.checks, '内容判断')
     const frameIds = new Set<string>()

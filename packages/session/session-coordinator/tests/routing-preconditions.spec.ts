@@ -1,5 +1,5 @@
 /** Main identity, routing authority, read views, dispatch preconditions and fresh-worker delivery failures. */
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -257,6 +257,41 @@ describe('fresh worker delivery', () => {
     if (initial === undefined) throw new Error('Fixture default Workspace missing')
     const task = await test.service.dispatch(test.main, { ...request, cwd: initial.workspace.path })
     expect(test.ctx.workspaceRegistry.get(initial.workspace.workspaceId)?.sessionIds).toContain(latest(task).sessionId)
+  })
+
+  it('registers the folder of a worker created outside every Workspace so it can submit paid generation', async () => {
+    const test = await fixture()
+    const folder = join(test.root, 'project', 'episode-folder')
+    await mkdir(folder, { recursive: true })
+    // Paid generation captures only Workspace members, and a member's cwd must equal its Workspace path.
+    const task = await test.service.dispatch(test.main, { ...request, cwd: folder })
+    const worker = latest(task).sessionId
+    const owner = test.ctx.workspaceRegistry.list().find(item => item.sessionIds.includes(worker))
+    expect(owner?.path).toBe(await realpath(folder))
+    // A second worker in the same folder reuses that Workspace instead of registering another.
+    const count = test.ctx.workspaceRegistry.list().length
+    const second = await test.service.dispatch(test.main, { ...request, key: 'goal-2', title: '同目录另一项', cwd: folder })
+    expect(test.ctx.workspaceRegistry.list()).toHaveLength(count)
+    expect(owner?.sessionIds).toContain(latest(second).sessionId)
+  })
+
+  it('registers the folder of an existing worker that no Workspace owns when it is assigned again', async () => {
+    const test = await fixture()
+    const folder = join(test.root, 'orphan-project')
+    await mkdir(folder, { recursive: true })
+    const orphan = await bareAgent(test, 'orphan-worker', { agentPreset: 'short-drama', cwd: folder })
+    expect(test.ctx.workspaceRegistry.list().some(item => item.sessionIds.includes(orphan.id))).toBe(false)
+    await test.service.dispatch(test.main, { ...request, sessionId: orphan.id })
+    expect(test.ctx.workspaceRegistry.list().find(item => item.sessionIds.includes(orphan.id))?.path).toBe(await realpath(folder))
+  })
+
+  it('keeps the previous cwd-only worker when its folder cannot be registered', async () => {
+    const test = await fixture()
+    const task = await test.service.dispatch(test.main, { ...request, cwd: '/missing/project' })
+    expect(test.ctx.workspaceRegistry.list().some(item => item.sessionIds.includes(latest(task).sessionId))).toBe(false)
+    const orphan = await bareAgent(test, 'no-folder', { agentPreset: 'short-drama' })
+    await test.service.dispatch(test.main, { ...request, key: 'goal-3', sessionId: orphan.id })
+    expect(test.ctx.workspaceRegistry.list().some(item => item.sessionIds.includes(orphan.id))).toBe(false)
   })
 
   it('keeps the worker model when Main has no selected model', async () => {

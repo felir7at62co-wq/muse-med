@@ -1087,7 +1087,9 @@ describe('submit_video', () => {
     const args = { preview_path: previewPath, idempotency_key: idempotencyKey }
     if (mode === 'single') await expect(submitVideoMethod(clientFor(provider), ledger, args, undefined, false, undefined, beforeSend))
       .rejects.toThrow('WATCH_FENCE_UNAVAILABLE')
-    else await submitVideoBatchMethod(clientFor(provider), ledger, { items: [args] }, resolveVideoBatchOptions(), undefined, beforeSend)
+    else await expect(submitVideoBatchMethod(clientFor(provider), ledger, { items: [args] },
+      resolveVideoBatchOptions(), undefined, beforeSend))
+      .resolves.toMatchObject({ results: [{ put_sent: false, put_ambiguous: false, outcome: 'unknown' }] })
     expect(beforeSend).toHaveBeenCalledOnce()
     expect(putCalls(provider)).toHaveLength(0)
     expect((await ledger.find(idempotencyKey))?.outcome).toBe('unknown')
@@ -1223,15 +1225,27 @@ describe('submit_video', () => {
     const provider: FakeProvider = { calls: [], storyboard: { ...STORYBOARD, episodeId: null, episodeCount: 76 },
       tasks: [], subtasks: {} }
     const { previewPath, idempotencyKey } = await prepared(provider)
-    provider.onPut = (payload) => {
+    const accepted = Promise.withResolvers<undefined>()
+    const loseReply = Promise.withResolvers<undefined>()
+    provider.onPut = async (payload) => {
       provider.tasks.push({ id: 335343, scriptId: 2708, taskType: 1, episode_id: 93828, episode_count: 76 })
       provider.subtasks['335343'] = [childOf(payload)]
+      accepted.resolve(undefined)
+      await loseReply.promise
       throw new Error('Lost response after accepted write')
     }
     const args = { preview_path: previewPath, idempotency_key: idempotencyKey }
-    expect(await submitVideoMethod(clientFor(provider), ledger, args)).toMatchObject({
+    const first = submitVideoMethod(clientFor(provider), ledger, args)
+    await accepted.promise
+    try {
+      const follower = new JubianLedger({ root: ledger.root })
+      expect(await submitVideoMethod(clientFor(provider), follower, args)).toMatchObject({
+        status: 'submitted', replayed: true, put_sent: false, task_id: '335343' })
+    } finally { loseReply.resolve(undefined) }
+    expect(await first).toMatchObject({
       status: 'reconcile_required', put_ambiguous: true, outcome: 'unknown' })
-    expect(await submitVideoMethod(clientFor(provider), ledger, args)).toMatchObject({
+    const restarted = new JubianLedger({ root: ledger.root })
+    expect(await submitVideoMethod(clientFor(provider), restarted, args)).toMatchObject({
       status: 'submitted', replayed: true, task_id: '335343', outcome: 'unknown' })
     expect(putCalls(provider)).toHaveLength(1)
     expect(await ledger.records()).toHaveLength(1)
@@ -1731,7 +1745,7 @@ describe('submit_video', () => {
     }
     expect(await submitVideoMethod(clientFor(provider), ledger,
       { preview_path: previewPath, idempotency_key: idempotencyKey }))
-      .toMatchObject({ replayed: true, outcome: 'unknown', status: 'reconcile_required', put_sent: true })
+      .toMatchObject({ replayed: true, outcome: 'unknown', status: 'reconcile_required', put_sent: false })
     expect(putCalls(provider)).toEqual([])
     expect(await ledger.records()).toHaveLength(1)
   })
@@ -2196,19 +2210,58 @@ describe('submit_video_batch', () => {
     expect(provider.calls).toEqual([])
   })
 
-  it('refuses a partly recorded batch and reconciles all recorded intents without new PUTs', async () => {
+  it('leaves a mixed batch with a lost primary receipt for the Host to recover from the retained reservation', async () => {
+    const { provider, items } = await batch()
+    const first = items[0]!
+    const original = await ledger.begin({ idempotencyKey: first.idempotency_key, method: 'storyboard_native_submit',
+      scriptId: 2708, requestSha256: 'original-video-intent', quotedAmount: '1.00', quoteUnit: 'CNY' })
+    const lookup = vi.spyOn(ledger, 'find').mockResolvedValueOnce({ ...original.record, retained_video_reservation: true })
+      .mockResolvedValueOnce(undefined)
+    try {
+      const { reconcileMixedVideoBatch } = await import('../src/native.ts')
+      expect(await reconcileMixedVideoBatch(clientFor(provider), ledger, items, resolveVideoBatchOptions())).toBeUndefined()
+      expect(provider.calls).toEqual([])
+      expect(await ledger.records()).toHaveLength(1)
+    } finally { lookup.mockRestore() }
+  })
+
+  it('reconciles the recorded part of a batch without sending or reserving its other keys', async () => {
     const { provider, items } = await batch()
     const { bodyHash } = await import('../src/write.ts')
     for (const [index, item] of items.entries()) {
       const preview = JSON.parse(await readFile(item.preview_path, 'utf8')) as { payload: Record<string, unknown> }
       await ledger.begin({ idempotencyKey: item.idempotency_key, method: 'storyboard_native_submit',
         scriptId: 2708, requestSha256: bodyHash(preview.payload), quotedAmount: '1.00', quoteUnit: 'CNY' })
-      if (index === 0) await expect(submitVideoBatchMethod(clientFor(provider), ledger, { items })).rejects.toThrow('partially recorded')
+      if (index === 0) {
+        const mixed = await submitVideoBatchMethod(clientFor(provider), ledger, { items })
+        expect(mixed.results).toMatchObject([
+          { replayed: true, idempotency_key: item.idempotency_key, put_sent: false },
+          { status: 'reconcile_required', idempotency_key: items[1]?.idempotency_key, recorded: false, put_sent: false },
+        ])
+        expect(await ledger.records()).toHaveLength(1)
+      }
     }
     const result = await submitVideoBatchMethod(clientFor(provider), ledger, { items })
     expect(result).toMatchObject({ submitted: 0, reconcile_required: 2 })
     expect(result.results.map(row => row.outcome)).toEqual(['unknown', 'unknown'])
     expect(putCalls(provider)).toEqual([])
+  })
+
+  it('reconciles a concurrent reservation made after the batch preflight began', async () => {
+    const { provider, items } = await batch()
+    const [first] = items
+    if (!first) throw new Error('Missing first test pack')
+    const preview = JSON.parse(await readFile(first.preview_path, 'utf8')) as NativeVideoPreview
+    const otherWorker = new JubianLedger({ root: ledger.root })
+    let reads = 0
+    provider.onTaskList = async () => {
+      if (++reads === 2) await otherWorker.begin({ idempotencyKey: first.idempotency_key, scriptId: 2708,
+        method: 'storyboard_native_submit', requestSha256: bodyHash(preview.payload) })
+    }
+    const result = await submitVideoBatchMethod(clientFor(provider), ledger, { items })
+    expect(result.results).toMatchObject([{ replayed: true, put_sent: false }, { recorded: false, put_sent: false }])
+    expect(await ledger.records()).toHaveLength(1)
+    expect(putCalls(provider)).toHaveLength(0)
   })
 
   it('refuses a prior remote task and a missing per-item price without reserving', async () => {

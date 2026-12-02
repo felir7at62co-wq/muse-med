@@ -73,7 +73,7 @@ export interface SourceQaEvidenceBinding {
 export type SourceProcessingEvidence = Pick<SourceQaEvidenceBinding, 'localDialoguePatch' | 'localRepair'>
 
 /** Host-owned access to actual OCR execution and durable video observation records. */
-export type SourceQaVerifier = (binding: SourceQaEvidenceBinding) => Promise<void>
+export type SourceQaVerifier = (binding: SourceQaEvidenceBinding, project?: string) => Promise<void>
 
 /** Current inspected artifacts and the decision summary consumed by a formal render. */
 export interface SourceQaVerification {
@@ -400,7 +400,7 @@ async function evidence(project: string, value: unknown, expectedMedia: string, 
     sessionId: text(value.inspection.session_id, '审看会话'), reviewId: text(value.inspection.review_id, '审看ID'),
     ...(localDialoguePatch === undefined ? {} : { localDialoguePatch }), ...(localRepair === undefined ? {} : { localRepair }) }
   if (inspection.value.id !== binding.reviewId) fail('审看ID与实际报告不符。')
-  await verifier(binding)
+  await verifier(binding, project)
   const files = [{ path: media, sha256: expectedSha256 }, { path: ocr.path, sha256: ocr.sha256 },
     { path: inspection.path, sha256: inspection.sha256 }]
   for (const file of files) if (await (staged === undefined ? fileSha256(file.path) : staged.hash(file.path)) !== file.sha256) fail('核实执行记录期间源片或复验文件已变化。')
