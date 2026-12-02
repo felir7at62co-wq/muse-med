@@ -474,10 +474,12 @@ test('a video job that names shots records its clip before it runs and lands it 
  const stranger=await s.call('POST','/api/muse/gen/video',{account:'other',body:{...body,request_id:'c0',clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shots[0].id]}}});
  assert.equal(stranger.status,403);
  assert.equal(s.jubian.calls.filter(c=>c.op==='submit').length,0,'nothing is sent before the place is checked');
- const sent=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'c1',clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shots[1].id,shots[0].id],ask:'第 3 集 · 镜头 1–2 · 推近慢一点'}}});
+ const sent=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'c1',clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shots[1].id,shots[0].id],ask:'第 3 集 · 镜头 1–2 · 推近慢一点',via:'console'}}});
  assert.equal(sent.status,202);
  const clip=projects.clipByJob(sent.body.job_id);
- assert.deepEqual(clip.shots,[shots[0].id,shots[1].id]);assert.equal(clip.entrance,'ours');assert.equal(clip.prompt,PROMPT);
+ assert.deepEqual(clip.shots,[shots[0].id,shots[1].id]);assert.equal(clip.entrance,'ours');assert.equal(clip.prompt,PROMPT);assert.equal(clip.via,'console');
+ const bogus=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'c9',clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shots[0].id],via:'jubian_web'}}});
+ assert.equal(bogus.status,400);assert.equal(bogus.body.reason,'clip.via 要是 muse 或 console');
  assert.deepEqual(clip.model,{model:'doubao-seedance-2-0-260128',resolution:'480p',ratio:'9:16',seconds:5,audio:true});
  await waitFor(()=>projects.clipByJob(sent.body.job_id).state==='running');
  const again=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'c1',clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shots[0].id,shots[1].id]}}});

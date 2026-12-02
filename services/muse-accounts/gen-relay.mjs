@@ -272,10 +272,11 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  function clipTarget(value,session){
   if(!videoProjects)throw invalid('视频项目还没开，不能把片子记到镜头上');
   if(!plain(value))throw invalid('clip 要是对象');
-  for(const key of Object.keys(value))if(!['project_id','episode_id','shot_ids','replaces','ask','assets'].includes(key))throw invalid(`clip 里没有 ${key}`);
+  for(const key of Object.keys(value))if(!['project_id','episode_id','shot_ids','replaces','ask','assets','via'].includes(key))throw invalid(`clip 里没有 ${key}`);
+  if(value.via!==undefined&&!['muse','console'].includes(value.via))throw invalid('clip.via 要是 muse 或 console');
   try{
    const {shots}=videoProjects.checkTarget({account:session.id,project_id:value.project_id,episode_id:value.episode_id,shot_ids:value.shot_ids,replaces:value.replaces});
-   return {project_id:value.project_id,episode_id:value.episode_id,shot_ids:shots,...value.replaces?{replaces:value.replaces}:{},
+   return {project_id:value.project_id,episode_id:value.episode_id,shot_ids:shots,via:value.via??'muse',...value.replaces?{replaces:value.replaces}:{},
     ...typeof value.ask==='string'?{ask:value.ask}:{},...Array.isArray(value.assets)?{assets:value.assets}:{}};
   }catch(error){if(error instanceof VideoProjectError)throw new HttpError(error.status,error.code,error.reason);throw error;}
  }
@@ -664,7 +665,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   if(!inserted){const existing=store.byRequest(session.id,job.requestId);if(existing&&same(existing)){answer(202,{job_id:existing.id,request_id:job.requestId,state:existing.status});return;}throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');}
   // The clip record is written in the same synchronous step as the job, so a job that names a place always has its trace.
   if(job.clip)try{
-   videoProjects.insertClip({entrance:'ours',job_id:id,account:session.id,via:'muse',...job.clip,prompt:job.prompt,quote_fen:job.quote.fen,
+   videoProjects.insertClip({entrance:'ours',job_id:id,account:session.id,...job.clip,prompt:job.prompt,quote_fen:job.quote.fen,
     model:{model:job.model,resolution:job.params.resolution,ratio:job.params.ratio,seconds:job.params.duration_sec,audio:job.params.audio}});
   }catch(error){console.error(`[muse-video-projects] clip of job ${id} was not recorded: ${String(error?.code??error?.message??'error').slice(0,80)}`);}
   enqueue({id,kind,account_id:session.id});pump();
