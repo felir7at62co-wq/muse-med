@@ -247,6 +247,11 @@ def episode_review(project: Path, episode: int, digest: str) -> dict | None:
     return data
 
 
+def receipt_pending(receipt: dict) -> list:
+    """Keep both picture-review and speech-review findings from a staging receipt."""
+    return [*receipt.get("content_review", {}).get("pending", []), *receipt.get("speech_pending", [])]
+
+
 def candidate_from_receipt(project: Path, episode: int, path: Path) -> dict:
     """Return a staged preview only, without creating formal delivery files or choosing a master."""
     if re.fullmatch(r"[0-9a-f]{64}\.json", path.name):
@@ -275,11 +280,39 @@ def candidate_from_receipt(project: Path, episode: int, path: Path) -> dict:
         if digest != receipt["sha256"]:
             die("待审片已变化，请重新复验。")
         review = episode_review(project, episode, digest)
-        pending = [*receipt.get("content_review", {}).get("pending", []), *receipt.get("speech_pending", [])]
         return {"episode": episode, "status": "candidate", "video": str(video.resolve()),
-                "pending": review["pending"] if review else pending, "next": "继续下一集制作"}
+                "pending": review["pending"] if review else receipt_pending(receipt), "next": "继续下一集制作"}
     except (KeyError, ValueError, TypeError, AttributeError, OSError) as error:
         die(f"待审片回执不可读：{error}")
+
+
+def pending_for_staged_master(project: Path, episode: int, master: Path, digest: str, review: dict | None) -> list:
+    """Bind a staging receipt to the selected output; a legacy pending verdict follows identical bytes."""
+    selected = master.resolve()
+    directory = master.parent if master.parent.name == "01_可交付视频" else selected.parent
+    if directory.name != "01_可交付视频":
+        return []
+    canonical = directory / f"第{episode:02d}集.mp4"
+    path = directory.parent / "成片与草稿回执.json"
+    if selected == canonical.resolve():
+        return candidate_from_receipt(project, episode, path)["pending"]
+    if review is not None or not path.resolve().is_relative_to(project):
+        return []
+    # Earlier versions could write pending items only to the staging receipt. A renamed copy
+    # keeps those items, even if the original file has moved. Another edit has its own review.
+    try:
+        receipt = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return []
+    if (not isinstance(receipt, dict) or receipt.get("sha256") != digest
+            or receipt.get("episode") != f"{episode:02d}" or receipt.get("status") != "candidate"):
+        return []
+    try:
+        if Path(receipt["video"]).resolve() != canonical.resolve():
+            return []
+        return receipt_pending(receipt)
+    except (KeyError, ValueError, TypeError, AttributeError, OSError) as error:
+        die(f"第 {episode} 集同版候选回执不可读，请重新复验：{error}")
 
 
 def pick_master(project: Path, episode: int) -> tuple[Path, dict]:
@@ -320,11 +353,9 @@ def pick_master(project: Path, episode: int) -> tuple[Path, dict]:
     staged = episode_review(project, episode, digest)
     if staged is not None and (staged["status"] != "verified" or staged["pending"]):
         die(f"第 {episode} 集保留候选，正式交付前请完成本版复核：" + "；".join(map(str, staged["pending"])))
-    if master.parent.name == "01_可交付视频":
-        receipt_path = master.parent.parent / "成片与草稿回执.json"
-        candidate = candidate_from_receipt(project, episode, receipt_path)
-        if candidate["pending"]:
-            die(f"第 {episode} 集候选仍待人工复核：" + "；".join(map(str, candidate["pending"])))
+    pending = pending_for_staged_master(project, episode, master, digest, staged)
+    if pending:
+        die(f"第 {episode} 集候选仍待人工复核：" + "；".join(map(str, pending)))
     review = film_review_notice(project, episode, master, digest)
     if review.get("registered"):
         row = review["entry"]
