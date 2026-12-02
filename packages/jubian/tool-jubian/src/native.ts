@@ -1492,7 +1492,8 @@ export function videoBatchReport(claims: Record<string, unknown>[]): VideoBatchR
 }
 
 async function reconcileFrozenBatch(client: JubianClient, ledger: JubianLedger, items: FrozenBatchItem[],
-  recorded: (JubianLedgerRecord | undefined)[], options: VideoBatchOptions, signal?: AbortSignal, warnings?: Set<string>): Promise<VideoBatchReport> {
+  recorded: (JubianLedgerRecord | undefined)[], options: VideoBatchOptions, signal?: AbortSignal,
+  warnings?: Set<string>): Promise<VideoBatchReport> {
   const limitedRead = readLimiter(options.concurrency)
   recorded.forEach((entry, index) => {
     if (entry === undefined) return
@@ -1532,7 +1533,8 @@ async function reconcileFrozenBatch(client: JubianClient, ledger: JubianLedger, 
  * @returns Per-pack readbacks for a mixed batch, otherwise ordinary dispatch continues.
  */
 export async function reconcileMixedVideoBatch(client: JubianClient, ledger: JubianLedger,
-  raw: VideoBatchItem[] | undefined, options: VideoBatchOptions, signal?: AbortSignal, warnings?: Set<string>): Promise<VideoBatchReport | undefined> {
+  raw: VideoBatchItem[] | undefined, options: VideoBatchOptions, signal?: AbortSignal,
+  warnings?: Set<string>): Promise<VideoBatchReport | undefined> {
   if (!raw?.length || raw.length > options.maxItems) return undefined
   const recorded = await Promise.all(raw.map(item => ledger.find(requireKey(item.idempotency_key))))
   if (recorded.every(entry => entry === undefined) || recorded.every(entry => entry !== undefined)) return undefined
@@ -1587,7 +1589,9 @@ Promise<VideoBatchReport> {
   const keys = items.map(item => item.idempotency_key)
   const first = items[0] as FrozenBatchItem
   const recorded = await Promise.all(keys.map(key => ledger.find(key)))
-  if (recorded.some(entry => entry !== undefined)) return reconcileFrozenBatch(client, ledger, items, recorded, options, undefined, warnings)
+  if (recorded.some(entry => entry !== undefined)) {
+    return reconcileFrozenBatch(client, ledger, items, recorded, options, undefined, warnings)
+  }
 
   const limitedRead = readLimiter(options.concurrency)
   await Promise.all(items.map(item => assertNoEpisodePaidHold(item.preview_path, item.preview, warnings)))
