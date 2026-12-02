@@ -318,7 +318,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   /**
    * Apply correction runs once each (owner 12-02 11:26: refunds as append-only corrections with a reason). A run names its
    * rule; `dryRun` only reports the amounts. `chat-zero-output` refunds the remaining amount of estimated chat charges
-   * without output tokens before `before` (ISO time). Later runs count prior refunds against each charge.
+   * without output tokens before `before` (ISO time). Each write checks the remaining amount inside its transaction.
    * @param {Array<{id:string,rule:string,before?:string,reason:string,dryRun?:boolean}>} runs Correction runs.
    * @returns {Array<{id:string,applied:boolean,dryRun:boolean,charges:number,micros:number,people:Array<{account:string,charges:number,micros:number}>}>} What each run did or would do (skipped runs are left out).
    */
@@ -334,7 +334,7 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
      const targets=store.zeroOutputChats({before,after});
      if(!targets.length)break;
      for(const charge of targets){
-      const moved=run.dryRun?-charge.micros:store.correct({correctionId:run.id,chargeKey:charge.key,micros:-charge.micros,reason:run.reason});
+      const moved=run.dryRun?-charge.micros:store.refundZeroOutput({correctionId:run.id,chargeKey:charge.key,before,reason:run.reason});
       if(!moved)continue;
       const person=people.get(charge.account)??{account:charge.account,charges:0,micros:0};
       person.charges++;person.micros+=moved;people.set(charge.account,person);

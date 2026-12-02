@@ -96,6 +96,20 @@ export function createCreditStore(db,{now=Date.now}={}){
  const cleanLabels=labels=>Object.fromEntries(LABELS.map(name=>[name,label(labels?.[name])]));
  const checkKey=key=>{if(typeof key!=='string'||!KEY.test(key))throw new CreditError('invalid_key');return key;};
  const checkAccount=account=>{if(typeof account!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(account))throw new CreditError('invalid_account');return account;};
+ const zeroOutputBefore="kind='chat' AND state='estimated' AND micros>0 AND COALESCE(json_extract(units_json,'$.output'),0)=0 AND created_at<?";
+ const refundRemaining=`micros+COALESCE((SELECT sum(refund.micros) FROM corrections refund
+  WHERE refund.charge_key=charges.key AND refund.micros<0),0)`;
+ const refundableCharge=db.prepare(`SELECT key,account,kind,created_at,${refundRemaining} AS remaining
+  FROM charges WHERE key=? AND ${zeroOutputBefore}`);
+ const insertCorrection=db.prepare('INSERT OR IGNORE INTO corrections(correction_id,charge_key,account,micros,reason,created_at) VALUES(?,?,?,?,?,?)');
+ const checkCorrection=(id,reason)=>{
+  if(typeof id!=='string'||!/^[A-Za-z0-9_.:-]{1,80}$/.test(id)||!label(reason))throw new CreditError('invalid_correction');
+ };
+ function writeCorrection(row,correctionId,amount,reason){
+  if(!insertCorrection.run(correctionId,row.key,row.account,amount,reason,now()).changes)return 0;
+  move('p:'+row.account,'spent',amount);tally(row.account,row.created_at,row.kind,amount,0);
+  return amount;
+ }
 
  return {
   /** One wallet with its available money (`null` for the company), or null when it never held money.
@@ -327,13 +341,23 @@ export function createCreditStore(db,{now=Date.now}={}){
    */
   correct({correctionId,chargeKey,micros:amount,reason}){
    checkKey(chargeKey);if(!Number.isSafeInteger(amount)||Math.abs(amount)>MAX_MICROS)throw new CreditError('invalid_amount');
-   if(typeof correctionId!=='string'||!/^[A-Za-z0-9_.:-]{1,80}$/.test(correctionId)||!label(reason))throw new CreditError('invalid_correction');
+   checkCorrection(correctionId,reason);
    return atomic(()=>{
     const row=getCharge.get(chargeKey);if(!row)throw new CreditError('unknown_charge',404);
-    const result=db.prepare('INSERT OR IGNORE INTO corrections(correction_id,charge_key,account,micros,reason,created_at) VALUES(?,?,?,?,?,?)').run(correctionId,chargeKey,row.account,amount,reason,now());
-    if(!result.changes)return 0;
-    move('p:'+row.account,'spent',amount);tally(row.account,row.created_at,row.kind,amount,0);
-    return amount;
+    return writeCorrection(row,correctionId,amount,reason);
+   });
+  },
+  /**
+   * Refund an eligible chat charge up to its remaining amount. The write transaction checks eligibility and prior refunds
+   * again so overlapping batches cannot refund the same amount.
+   * @param {{correctionId:string,chargeKey:string,before:number,reason:string}} input Batch id, charge, exclusive cutoff in ms and reason.
+   * @returns {number} Signed money moved, or 0 when no refund was written.
+   */
+  refundZeroOutput({correctionId,chargeKey,before,reason}){
+   checkKey(chargeKey);checkCorrection(correctionId,reason);
+   return atomic(()=>{
+    const row=refundableCharge.get(chargeKey,before);
+    return row?.remaining>0?writeCorrection(row,correctionId,-row.remaining,reason):0;
    });
   },
   /** A person's corrections, newest first. @param {{account:string,limit?:number}} input Account and page size. @returns {object[]} `{seq, correctionId, chargeKey, micros, reason, at}`. */
@@ -349,10 +373,8 @@ export function createCreditStore(db,{now=Date.now}={}){
    */
   zeroOutputChats({before,after=''}){
    return db.prepare(`SELECT * FROM (
-     SELECT key,account,micros+COALESCE((SELECT sum(refund.micros) FROM corrections refund
-       WHERE refund.charge_key=charges.key AND refund.micros<0),0) AS remaining
-     FROM charges WHERE kind='chat' AND state='estimated' AND micros>0
-       AND COALESCE(json_extract(units_json,'$.output'),0)=0 AND created_at<? AND key>?
+     SELECT key,account,${refundRemaining} AS remaining
+     FROM charges WHERE ${zeroOutputBefore} AND key>?
     ) WHERE remaining>0 ORDER BY key LIMIT 1000`).all(before,after)
     .map(row=>({key:row.key,account:row.account,micros:Number(row.remaining)}));
   },
