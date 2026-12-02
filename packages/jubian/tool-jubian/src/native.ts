@@ -1100,7 +1100,7 @@ async function reconcileNativePreview(client: JubianClient, recorded: JubianLedg
   const claim = recorded.before_task_ids === undefined
     ? classifyExistingNativeMatches(hydrated, expectationOf(preview, []))
     : classifyNewNativeCandidates(hydrated, expectationOf(preview, recorded.before_task_ids))
-  return { replayed: true, outcome: recorded.outcome ?? 'unknown', response_sha256: recorded.response_sha256,
+  return { replayed: true, put_sent: false, outcome: recorded.outcome ?? 'unknown', response_sha256: recorded.response_sha256,
     budget: recordedWriteBudget(recorded),
     preview_path: previewPath, idempotency_key: preview.idempotencyKey, ...claimReport(claim),
     next: `同一个 idempotency_key 已有一条记录（outcome=${recorded.outcome ?? 'unknown'}），`
@@ -1262,7 +1262,10 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
         await assertNoEpisodePaidHold(previewPath, preview)
         assertModel?.(object(JSON.parse(String(preview.payload.modelConfig))))
       } })
-  const putSent = state.sent || result.replayed
+  if (result.replayed) {
+    const original = need(await ledger.find(key), 'original video submission record')
+    return reconcileNativePreview(client, original, preview, previewPath, signal)
+  }
   const putOutcome = result.outcome
   // An accepted PUT whose task no candidate could claim is not "nothing happened": the
   // task exists and may already be billed. That case gets the verdict which states the PUT
@@ -1276,7 +1279,7 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
   return { ...result, preview_path: previewPath, idempotency_key: key,
     ...report,
     status: state.putFailed || acceptedUnclaimed ? 'reconcile_required' : report.status,
-    put_sent: putSent,
+    put_sent: state.sent,
     put_outcome: putOutcome,
     ...(acceptedUnclaimed ? { claim_status: 'reconcile_conflict' } : {}),
     ...(state.appearedIds.length > 0 ? { new_task_ids: state.appearedIds } : {}),
@@ -1401,13 +1404,16 @@ function readLimiter(concurrency: number): <T>(operation: () => Promise<T>) => P
 async function submitReservedVideo(client: JubianClient, ledger: JubianLedger, item: FrozenBatchItem,
   beforeSend?: (key: string) => Promise<void>):
 Promise<{ response_sha256: string | null
+  put_sent: boolean
   outcome: 'accepted' | 'unknown'
   put_ambiguous: boolean
   put_error: { code: string; message: string } | null }> {
   let response: JubianResponse | undefined
   let errorDetail: { code: string; message: string } | null = null
+  let putSent = false
   try {
     await beforeSend?.(item.idempotency_key)
+    putSent = true
     response = await client.request({ method: 'PUT', path: '/aigc/storyboard', body: item.preview.payload })
   }
   catch (error) { errorDetail = submissionFailure(error) }
@@ -1420,8 +1426,8 @@ Promise<{ response_sha256: string | null
     // The persisted intent is enough to prohibit another send; report the failed settlement.
     void error
   }
-  return { response_sha256: response?.response_sha256 ?? null, outcome,
-    put_ambiguous: outcome === 'unknown', put_error: errorDetail }
+  return { response_sha256: response?.response_sha256 ?? null, outcome, put_sent: putSent,
+    put_ambiguous: putSent && outcome === 'unknown', put_error: errorDetail }
 }
 
 interface VideoBatchReport {
@@ -1449,6 +1455,70 @@ function videoBatchReport(claims: Record<string, unknown>[]): VideoBatchReport {
   return { total: results.length, submitted, reconcile_required: results.length - submitted, results }
 }
 
+async function frozenBatch(raw: VideoBatchItem[]): Promise<FrozenBatchItem[]> {
+  const items = await Promise.all(raw.map(batchPreview))
+  const keys = items.map(item => item.idempotency_key)
+  const boards = items.map(item => item.preview.storyboardId)
+  const first = items[0] as FrozenBatchItem
+  const root = projectRootOfPreview(first.preview_path)
+  if (new Set(keys).size !== items.length || new Set(boards).size !== items.length
+    || items.some(item => item.preview.scriptId !== first.preview.scriptId
+      || projectRootOfPreview(item.preview_path) !== root)) {
+    throw new JubianError('INVALID_ARGUMENT', 'video batch needs distinct keys and storyboards in one project')
+  }
+  return items
+}
+
+async function reconcileFrozenBatch(client: JubianClient, ledger: JubianLedger, items: FrozenBatchItem[],
+  recorded: (JubianLedgerRecord | undefined)[], options: VideoBatchOptions, signal?: AbortSignal): Promise<VideoBatchReport> {
+  const limitedRead = readLimiter(options.concurrency)
+  recorded.forEach((entry, index) => {
+    if (entry === undefined) return
+    const item = items[index] as FrozenBatchItem
+    assertRecordedVideo(entry, item.preview)
+  })
+  const confirmed = await Promise.all(items.map(async (item, index) => {
+    const original = recorded[index]
+    if (original === undefined) return undefined
+    const entry = await ledger.find(item.idempotency_key)
+    if (entry === undefined) throw new JubianError('CONTRACT_CHANGED', 'No recorded video submission for this key')
+    if (entry.record_id !== original.record_id) throw new JubianError('CONTRACT_CHANGED', 'Recorded video submission identity changed')
+    assertRecordedVideo(entry, item.preview)
+    return entry
+  }))
+  const results = await Promise.all(confirmed.map((entry, index) => limitedRead(async () => {
+    const item = items[index] as FrozenBatchItem
+    const identity = { storyboard_id: item.preview.storyboardId }
+    if (entry === undefined) return { ...identity, idempotency_key: item.idempotency_key,
+      status: 'reconcile_required', task_id: null, put_sent: false, recorded: false,
+      next: '本批次只做对账，此包尚未读到原 key 的预约。本次未发送 PUT，继续免费工作；确需生成时按原预览和原 key 单独提交。' }
+    const result = await reconcileNativePreview(client, entry, item.preview, item.preview_path, signal)
+    return result.status === 'submitted' ? { ...result, ...identity } : { ...result, ...identity,
+      status: 'reconcile_required', next: '批量提交已有原 key 记录，但当前回读不能完整确认归属；只读核对，不要重发 PUT。' }
+  })))
+  return videoBatchReport(results)
+}
+
+/**
+ * Recover a mixed batch before model selection or watch enrollment. Recorded packs retain their
+ * original identity and unrecorded packs cannot reserve or dispatch.
+ * @param client - Provider used to reconcile original tasks.
+ * @param ledger - Host's durable write ledger.
+ * @param raw - Requested preview and key pairs.
+ * @param options - Deployment limits shared with the paid submission path.
+ * @param signal - Cancellation of the caller's provider reads.
+ * @returns Per-pack readbacks for a mixed batch, otherwise ordinary dispatch continues.
+ */
+export async function reconcileMixedVideoBatch(client: JubianClient, ledger: JubianLedger,
+  raw: VideoBatchItem[] | undefined, options: VideoBatchOptions, signal?: AbortSignal): Promise<VideoBatchReport | undefined> {
+  if (!raw?.length || raw.length > options.maxItems) return undefined
+  const recorded = await Promise.all(raw.map(item => ledger.find(requireKey(item.idempotency_key))))
+  if (recorded.every(entry => entry === undefined) || recorded.every(entry => entry !== undefined)) return undefined
+  // The Host has a separate per-key recovery path when the primary payment journal has disappeared.
+  if (recorded.some(entry => entry?.retained_video_reservation)) return undefined
+  return reconcileFrozenBatch(client, ledger, await frozenBatch(raw), recorded, options, signal)
+}
+
 /**
  * Preflight every approved preview and the aggregate project budget, then submit distinct storyboards concurrently.
  * Any failed preflight or budget check sends zero PUTs. Every accepted item keeps its own original key;
@@ -1471,45 +1541,13 @@ Promise<VideoBatchReport> {
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > options.maxItems) {
     throw new JubianError('INVALID_ARGUMENT', 'video batch items must fit the configured item limit')
   }
-  const items = await Promise.all(raw.map(batchPreview))
+  const items = await frozenBatch(raw)
   const keys = items.map(item => item.idempotency_key)
-  const boards = items.map(item => item.preview.storyboardId)
   const first = items[0] as FrozenBatchItem
-  const root = projectRootOfPreview(first.preview_path)
-  if (new Set(keys).size !== items.length || new Set(boards).size !== items.length
-    || items.some(item => item.preview.scriptId !== first.preview.scriptId
-      || projectRootOfPreview(item.preview_path) !== root)) {
-    throw new JubianError('INVALID_ARGUMENT', 'video batch needs distinct keys and storyboards in one project')
-  }
-  const limitedRead = readLimiter(options.concurrency)
   const recorded = await Promise.all(keys.map(key => ledger.find(key)))
-  recorded.forEach((entry, index) => {
-    if (entry === undefined) return
-    const item = items[index] as FrozenBatchItem
-    assertRecordedVideo(entry, item.preview)
-  })
-  const existing = recorded.filter(entry => entry !== undefined)
-  if (existing.length > 0) {
-    if (existing.length !== items.length) {
-      throw new JubianError('CONTRACT_CHANGED', 'A partially recorded batch needs read-only per-key reconciliation')
-    }
-    const confirmed = await Promise.all(items.map(async (item, index) => {
-      const entry = await ledger.find(item.idempotency_key)
-      if (entry === undefined) throw new JubianError('CONTRACT_CHANGED', 'No recorded video submission for this key')
-      if (entry.record_id !== existing[index]?.record_id) throw new JubianError('CONTRACT_CHANGED', 'Recorded video submission identity changed')
-      assertRecordedVideo(entry, item.preview)
-      return entry
-    }))
-    const results = await Promise.all(confirmed.map((entry, index) => limitedRead(async () => {
-      const item = items[index] as FrozenBatchItem
-      const result = await reconcileNativePreview(client, entry, item.preview, item.preview_path)
-      const identity = { storyboard_id: item.preview.storyboardId }
-      return result.status === 'submitted' ? { ...result, ...identity } : { ...result, ...identity,
-        status: 'reconcile_required', next: '批量提交已有原 key 记录，但当前回读不能完整确认归属；只读核对，不要重发 PUT。' }
-    })))
-    return videoBatchReport(results)
-  }
+  if (recorded.some(entry => entry !== undefined)) return reconcileFrozenBatch(client, ledger, items, recorded, options)
 
+  const limitedRead = readLimiter(options.concurrency)
   await Promise.all(items.map(item => assertNoEpisodePaidHold(item.preview_path, item.preview)))
 
   await Promise.all(items.map(item => limitedRead(async () => {
@@ -1545,7 +1583,7 @@ Promise<VideoBatchReport> {
       item.preview.storyboardId)).map(taskIdOf).filter((id): id is string => id !== null)
   }
   const budgetReceipts: WriteBudgetReceipt[] = []
-  await ledger.beginManyChecked(keys, async () => {
+  const reservation = await ledger.beginManyChecked(keys, async () => {
     const decisions = await Promise.all(items.map(item => checkBudget({ ledger,
       method: 'storyboard_native_submit', scriptId: item.preview.scriptId, quote: estimatedCostReservation(item) })))
     const budgets = decisions.map((budget) => {
@@ -1570,7 +1608,14 @@ Promise<VideoBatchReport> {
         requestSha256: bodyHash(item.preview.payload), beforeTaskIds: item.beforeTaskIds,
         videoPreviewPath: item.preview_path, quotedAmount: budget.amount, quoteUnit: budget.unit }
     })
+  }).catch(async (error: unknown) => {
+    // A competing worker, or a lost response from the ledger append, can leave original intents.
+    // Check their identity before allowing this caller to send any PUT.
+    const originals = await Promise.all(keys.map(key => ledger.find(key)))
+    if (originals.every(entry => entry === undefined)) throw error
+    return reconcileFrozenBatch(client, ledger, items, originals, options)
   })
+  if (!Array.isArray(reservation)) return reservation
   let nextIndex = 0
   const sent: Awaited<ReturnType<typeof submitReservedVideo>>[] = []
   const earlyReads: Promise<NativeClaim | null>[] = []
@@ -1603,7 +1648,7 @@ Promise<VideoBatchReport> {
       ? claimReport(claim) : null
     const submitted = report?.status === 'submitted'
     return { preview_path: item.preview_path, idempotency_key: item.idempotency_key,
-      storyboard_id: item.preview.storyboardId, replayed: false, put_sent: true,
+      storyboard_id: item.preview.storyboardId, replayed: false, put_sent: write.put_sent,
       budget: budgetReceipts[index] as WriteBudgetReceipt,
       outcome: write.outcome, response_sha256: write.response_sha256,
       status: submitted ? 'submitted' : 'reconcile_required',
