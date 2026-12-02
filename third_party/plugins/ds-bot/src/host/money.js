@@ -292,7 +292,13 @@ export function install(rt) {
     const reason = typeof args.reason === 'string' && args.reason.trim() !== '' ? args.reason.trim().slice(0, 200) : undefined
     // One request id per call: the same call sent again gives the money once; another call is another transfer.
     const requestId = `mq-${createHash('sha256').update(`${exec.agent?.id ?? ''}\n${exec.callId ?? ''}`).digest('hex').slice(0, 40)}`
-    if (args.ask_owner === true) {
+    let expectedLogin
+    try { expectedLogin = await service.loginIdentity() }
+    catch (error) {
+      if (signIn.aborted) return json(changedAccount)
+      return failure({ code: error?.code === 'invalid-credentials' ? 'sign-in-required' : 'unavailable' })
+    }
+    if (args.ask_owner === true && !signal.aborted) {
       const card = [`把 ${yuanOf(fen)} 从 ${from} 转到 ${to}`, reason ? `原因：${reason}` : undefined].filter(Boolean).join('\n')
       const answer = await rt.spend?.ask?.({ exec, tool: QUOTA_TOOL, reason: card, nothing: '没有转钱' })
       if (answer?.go !== true) return json({ state: answer?.state ?? 'refused', reason: answer?.reason ?? '这里不能弹出确认，没有转钱。' })
@@ -302,13 +308,13 @@ export function install(rt) {
     const details = { request_id: requestId, yuan: fen / 100, from, to }
     let receipt
     try {
-      const done = await service.creditTransfer({ requestId, from, to, fen, ...(reason === undefined ? {} : { reason }) }, signal)
+      const done = await service.creditTransfer({ requestId, expectedLogin, from, to, fen, ...(reason === undefined ? {} : { reason }) }, signal)
       receipt = { state: 'done', ...details, repeated: done.repeated,
         ...(done.from ? { from_left_yuan: done.from.left_fen === null ? null : done.from.left_fen / 100 } : {}),
         ...(done.to ? { to_left_yuan: done.to.left_fen === null ? null : done.to.left_fen / 100 } : {}) }
     } catch (error) {
-      if (error?.code !== 'uncertain') return signIn.aborted ? json(changedAccount) : failure(error)
-      receipt = await recoverTransfer(service, signal, details)
+      if (error?.code !== 'uncertain') return signIn.aborted || error?.code === 'login-changed' ? json(changedAccount) : failure(error)
+      receipt = await recoverTransfer(service, signal, details, expectedLogin)
     }
     // A normal return would become a bare ABORTED result and hide the receipt.
     if (exec.signal?.aborted) {
@@ -319,11 +325,11 @@ export function install(rt) {
     return json(receipt)
   }
 
-  async function recoverTransfer(service, signal, details) {
+  async function recoverTransfer(service, signal, details, expectedLogin) {
     const { from, request_id: requestId } = details
     let answer
     if (!signal.aborted) {
-      try { answer = await service.creditTransfers(from, signal) }
+      try { answer = await service.creditTransfers(from, signal, expectedLogin) }
       catch (_error) { /* A failed receipt read leaves booking unknown. */ }
     }
     if (!signal.aborted && answer?.items.some(item => item.request_key.endsWith(`:${requestId}`))) {

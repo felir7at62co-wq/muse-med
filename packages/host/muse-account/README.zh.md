@@ -168,7 +168,7 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 
 ### 额度账本
 
-账号服务用已保存的登录读取账号网关的额度账本（`/api/muse/credit/*`）。Remote 方法 `credit` 返回已登录者的总额、已用（含运行中调用占着的钱）和剩余（单位：分）、账本模式、负责加钱的组长、按调用类别的花费、最近 7 天花费，以及按这个速度剩余还能用几天；DS Bot 用它画账号用量条。只在 Host 内可用的 `creditSummary`、`creditWallets`、`creditTransfers` 和 `creditTransfer` 读取此人权限范围内的汇总、钱包和转账，并以「经 Muse 办理」（`via: "muse"`）记账转钱；它们不是 Remote 方法，所以只有核对过是谁要求的 Host 代码才能转钱。网关把每次读取和转账限制在此人的权限范围内。转账按调用方的请求编号只发送一次。请求发出后，取消、连接中断、无法确认的服务器失败或回执无法读取，均把入账状态记为 `uncertain`。网关明确拒绝时，客户端保留其中文 `reason`。
+账号服务用已保存的登录读取账号网关的额度账本（`/api/muse/credit/*`）。Remote 方法 `credit` 返回已登录者的总额、已用（含运行中调用占着的钱）和剩余（单位：分）、账本模式、负责加钱的组长、按调用类别的花费、最近 7 天花费，以及按这个速度剩余还能用几天；DS Bot 用它画账号用量条。只在 Host 内可用的 `creditSummary`、`creditWallets`、`creditTransfers` 和 `creditTransfer` 读取此人权限范围内的汇总、钱包和转账，并以「经 Muse 办理」（`via: "muse"`）记账转钱；它们不是 Remote 方法，所以只有核对过是谁要求的 Host 代码才能转钱。网关把每次读取和转账限制在此人的权限范围内。Host 在确认前读取 `loginIdentity()`，发起转账及查询回执时都用这个标识核对已保存的登录。如果登录已变更，请求在发出前即被拒绝。转账按调用方的请求编号只发送一次。请求发出后，取消、连接中断、无法确认的服务器失败或回执无法读取，均把入账状态记为 `uncertain`。网关明确拒绝时，客户端保留其中文 `reason`。
 
 ### 云转写
 

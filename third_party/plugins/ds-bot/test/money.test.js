@@ -18,10 +18,11 @@ function fakeLedger({ me = ME, transfer, booked = [] } = {}) {
   const calls = []
   return {
     calls,
+    async loginIdentity() { return 'original-test-login' },
     async credit() { calls.push(['credit']); return typeof me === 'function' ? me() : me },
     async creditSummary(query) { calls.push(['summary', query]); return { by: query.by, from: query.from, to: query.to, rows: [{ key: 'chat', calls: 3, fen: 1200, held_fen: 0, estimated: 0 }] } },
     async creditWallets() { calls.push(['wallets']); return { mode: 'enforce', items: [{ id: 'g:wang', received_fen: 1000, given_fen: 0, spent_fen: 0, held_fen: 0, left_fen: 1000 }, { id: 'p:li', name: '李四', received_fen: 0, given_fen: 0, spent_fen: 0, held_fen: 0, left_fen: 0 }] } },
-    async creditTransfers(wallet) { calls.push(['transfers', wallet]); return { wallet, items: booked.map(id => ({ request_key: `tx:wang:${id}`, from: 'g:wang', to: 'p:li', fen: 500, actor: '王五', via: 'muse', reason: null, at: 1 })) } },
+    async creditTransfers(wallet, _signal, expectedLogin) { calls.push(['transfers', wallet, expectedLogin]); return { wallet, items: booked.map(id => ({ request_key: `tx:wang:${id}`, from: 'g:wang', to: 'p:li', fen: 500, actor: '王五', via: 'muse', reason: null, at: 1 })) } },
     async creditTransfer(request) {
       calls.push(['transfer', request])
       if (transfer) return await transfer(request)
@@ -102,7 +103,7 @@ test('money moves once, as Muse, only for a message the owner typed in a Main Bo
   const done = await call(args)
   assert.equal(done.state, 'done')
   const sent = ledger.calls.filter(([name]) => name === 'transfer').map(([, request]) => request)
-  assert.deepEqual(sent[0], { requestId: done.request_id, from: 'g:wang', to: 'p:li', fen: 500, reason: '剧本组' })
+  assert.deepEqual(sent[0], { requestId: done.request_id, expectedLogin: 'original-test-login', from: 'g:wang', to: 'p:li', fen: 500, reason: '剧本组' })
   assert.match(done.request_id, /^mq-[0-9a-f]{40}$/u)
   // The same call gives the same request id; another call another one.
   assert.equal((await call(args)).request_id, done.request_id)
@@ -120,6 +121,7 @@ test('a lost answer is read back once and never sent again', async (t) => {
   assert.equal(unknown.state, 'unknown')
   assert.match(unknown.guidance, /Do not send it again/)
   assert.deepEqual(lost.ledger.calls.map(([name]) => name), ['transfer', 'transfers'])
+  assert.deepEqual(lost.ledger.calls[1], ['transfers', 'g:wang', 'original-test-login'])
   let requestId
   const ledger = fakeLedger({ transfer: async (request) => { requestId = request.requestId; ledger.booked = [request.requestId]; throw Object.assign(new Error('lost'), { code: 'uncertain' }) } })
   ledger.creditTransfers = async wallet => ({ wallet, items: [{ request_key: `tx:wang:${requestId}`, from: 'g:wang', to: 'p:li', fen: 500, actor: '王五', via: 'muse', reason: null, at: 1 }] })
