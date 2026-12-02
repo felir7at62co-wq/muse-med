@@ -82,7 +82,9 @@ test('feedback request IDs deduplicate concurrent retries and survive restart an
  for(const changes of [{body:'另一个问题'},{title:'另一个标题'},{category:'suggestion'},{attachments:[{name:'另一张截图.png',data:png}]},{attachments:[{name:'截图.png',data:changedImage.toString('base64')}]}])await assert.rejects(reopened.create(alice,{...draft,...changes}),error=>error.status===409);
  assert.equal((await reopened.list(alice)).total,1);assert.equal((await reopened.attachment(alice,first.id,0)).name,'截图.png');
  await Promise.all(Array.from({length:19},()=>reopened.create(alice,{title:'独立意见',category:'other',body:'另一条意见'})));
- assert.deepEqual(await reopened.create(alice,draft),updated);await assert.rejects(reopened.create(alice,{title:'新意见',category:'other',body:'超过每日限额'}),error=>error.status===429);
+ assert.deepEqual(await reopened.create(alice,draft),updated);
+ // No daily cap (owner 2026-12-02): the 21st entry of the day is saved like any other.
+ const twentyFirst=await reopened.create(alice,{title:'新意见',category:'other',body:'第二十一条'});assert.equal(twentyFirst.status,'new');assert.equal((await reopened.list(alice)).total,21);
 });
 test('feedback without request IDs retains independent submissions and rejects malformed IDs',async t=>{
  const {openFeedback}=await import('./feedback.mjs');const root=await mkdtemp(join(tmpdir(),'muse-feedback-request-validation-'));t.after(()=>rm(root,{recursive:true,force:true}));const store=await openFeedback(root);const draft={title:'建议',category:'suggestion',body:'说明'};
