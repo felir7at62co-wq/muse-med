@@ -89,7 +89,7 @@ describe('download page', () => {
     stubFetch(async () => new Response(JSON.stringify(withAndroid), { status: 200 }))
     render(<App />)
     expect(await screen.findByText('0.2.0 · 最新')).toBeTruthy()
-    expect(screen.getAllByRole('link', { name: /下载安卓版/u })[0].getAttribute('href')).toBe(android.url)
+    expect(screen.getAllByRole('link', { name: /下载安卓版/u }).at(0)?.getAttribute('href')).toBe(android.url)
     expect(screen.queryByRole('img', { name: '用手机扫码下载' })).toBeNull()
   })
 
