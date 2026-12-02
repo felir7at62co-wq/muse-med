@@ -118,7 +118,7 @@ When `tool-jubian` provides `jubianAssetSync` and the project's `project_config.
 <a id="video-batches"></a>
 ### Video batches
 
-The video tools register only with `videoGeneration: true`, which Muse Desktop leaves off: video is made through the 剧变 connector (`tool-jubian`) with the person's own 剧变 account, and `image_generate` and `generation_job` models say so and leave the gateway's video models out. The rest of this section applies when it is on.
+The video tools register only with `videoGeneration: true`, which Muse Desktop turns on: video is then made through the gateway, charged to the signed-in person, beside the 剧变 connector (`tool-jubian`) and its own 剧变 account. The gateway's model list says which video models are open; a closed one is listed with its reason and refused before any charge. With the setting off, `image_generate` and `generation_job` models say that the 剧变 connector makes video and leave the gateway's video models out. The rest of this section applies when it is on.
 
 Video parameters start empty for each Bot. `video_settings` get returns the Bot's saved settings, or null, with the gateway's video models and each model's price, status, resolutions, ratios, lengths and sound. set saves a model, which is required, with `resolution`, `ratio`, `seconds` and `audio`; `seconds` is `script` (each shot's length from its shot script, the default) or a fixed number. Fields left out keep their saved value, and the result is checked against the chosen model's lists. Settings live on the Bot record through DS Bot's `museBotSettings` service. A conversation no Bot speaks in, or a Host without DS Bot, is refused with `not-a-bot`; parameters can still be passed on each call.
 
@@ -214,7 +214,7 @@ The Desktop Host mounts this row from [`desktop.cordis.patch.yml`](../../../apps
 | `modelRetryPolicy` | Adapter default (normal, 5 retries, 0.5–10 s) | Optional provider `retryPolicy` for every account model route, validated at load. `dsh-llm-retry` applies it to failed steps and `compaction-basic` to summary requests. |
 | `feedbackTools` | `false` | Register feedback submission, owner-scoped receipt queries and attachment downloads. Muse Desktop enables these tools. |
 | `generationTools` | `false` | Register the deferred tools `image_generate`, `video_upscale`, `subtitle_erase` and `generation_job`; requires `subprocess` and `sandboxPolicy`. Desktop enables them. |
-| `videoGeneration` | `false` | With `generationTools`, also register `video_settings`, `video_generate` and `video_batch` and run video batches; Desktop leaves it off, so video goes through the 剧变 connector. |
+| `videoGeneration` | `false` | With `generationTools`, also register `video_settings`, `video_generate` and `video_batch` and run video batches; Desktop turns it on. |
 | `generationRequestTimeoutMs` | 60,000 | Quote, submission, query and signing deadline, 1,000–300,000 ms. |
 | `generationUploadTimeoutMs` | 1,800,000 | Direct storage upload deadline, 10,000–3,600,000 ms. |
 | `generationMaxReplyBytes` | 1,048,576 | Largest generation JSON reply accepted, 1,024–16,777,216 bytes. |

@@ -261,6 +261,8 @@
         connectors: true
         # Paid image, video, upscale and subtitle-erase generation through the account gateway, charged per person.
         generationTools: true
+        # Our own video through the gateway beside the 剧变 connector; the gateway's model list says which video models are open.
+        videoGeneration: true
         # The 剧变 token the connector stores as a named reference is masked in tool results like the sign-in token.
         maskCredentialRefs: [JUBIANAI_ADMIN_TOKEN, JUBIANAI_TOKEN]
         mediaNodePath: !!js process.execPath
