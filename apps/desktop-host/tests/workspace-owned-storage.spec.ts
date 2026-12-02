@@ -159,6 +159,35 @@ describe('Desktop workspace successor ownership', () => {
     await expect(third.kv.open(descriptor)).resolves.toBeDefined()
   })
 
+  it.each([true, false])('recovers only the retained read-only authority after an incomplete member index (proof %s)', async (retained) => {
+    const h = await harness(), signal = new AbortController().signal
+    const unit = await h.backend.kv.open(descriptor)
+    await unit.putRecord('workspaces', 'ws-original', { ...record, title: 'review saved' })
+    const saved = await h.backend.captureReview(ID, signal)
+    if (!saved) throw Error('missing original review identity')
+    await unit.close()
+    const file = join(h.root, 'state.json')
+    const state = JSON.parse(await readFile(file, 'utf8')) as {
+      workspaces: { 'ws-original': typeof record }
+      reviewEpochs?: unknown
+    }
+    state.workspaces['ws-original'].sessionIds = []
+    if (!retained) delete state.reviewEpochs
+    await writeFile(file, JSON.stringify(state))
+    const revived = await h.backend.kv.open(descriptor)
+    expect(await h.backend.capture(ID, signal)).toBeUndefined()
+    await expect(h.backend.acquire(saved, signal)).rejects.toThrow('membership changed')
+    expect(await h.backend.captureReview(ID, signal)).toEqual(retained ? saved : undefined)
+    if (retained) {
+      const read = await h.backend.acquireReview(saved, signal)
+      await revived.putRecord('workspaces', 'ws-original', { ...record, title: 'renamed', sessionIds: [] })
+      read.assertCurrent()
+      await expect(h.backend.acquireReview({ ...saved, workspaceCreatedAt: 'another' }, signal)).rejects.toThrow('membership changed')
+      read.release()
+    } else await expect(h.backend.acquireReview(saved, signal)).rejects.toThrow('membership changed')
+    expect(await h.backend.capture(ID, signal)).toBeUndefined()
+  })
+
   it('retains membership through title changes and distinguishes detach and reattach', async () => {
     const h = await harness()
     const unit = await h.backend.kv.open(descriptor)

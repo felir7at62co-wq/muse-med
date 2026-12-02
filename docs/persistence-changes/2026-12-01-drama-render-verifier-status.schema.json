@@ -1,0 +1,19 @@
+{
+  "formatVersion": 2,
+  "roots": [
+    {"key":"event:drama-render/verification-state","kind":"event","event":"drama-render/verification-state","surface":false,"digest":"b6d92dc483547af4b1eba01df575863366f91acb24252bcfacfcb6697646198a"}
+  ],
+  "types": [],
+  "nodes": {
+    "0657d3ca5ac4e7bf": {"kind":"primitive","type":"number"},
+    "1e3d141746339153": {"kind":"object","properties":[{"name":"callId","type":"4cd48f3e5108bd6e","optional":false},{"name":"detail","type":"4cd48f3e5108bd6e","optional":false},{"name":"episode","type":"4cd48f3e5108bd6e","optional":false},{"name":"project","type":"4cd48f3e5108bd6e","optional":false},{"name":"status","type":"c1c64a070b2ce0d0","optional":false}],"indices":[]},
+    "2142e391b9ccb60d": {"kind":"literal","value":"cancelled"},
+    "4cd48f3e5108bd6e": {"kind":"primitive","type":"string"},
+    "b23e6c0fb10b6368": {"kind":"literal","value":"waiting"},
+    "b6d92dc483547af4": {"kind":"object","properties":[{"name":"data","type":"1e3d141746339153","optional":false},{"name":"ignorable","type":"dacf3d5f3e4ff619","optional":true},{"name":"seq","type":"0657d3ca5ac4e7bf","optional":false},{"name":"time","type":"0657d3ca5ac4e7bf","optional":false},{"name":"type","type":"f1ca07c16dc81c3e","optional":false}],"indices":[]},
+    "c17cd55b9b454b28": {"kind":"literal","value":"resumed"},
+    "c1c64a070b2ce0d0": {"kind":"union","types":["2142e391b9ccb60d","b23e6c0fb10b6368","c17cd55b9b454b28"]},
+    "dacf3d5f3e4ff619": {"kind":"literal","value":true},
+    "f1ca07c16dc81c3e": {"kind":"literal","value":"drama-render/verification-state"}
+  }
+}

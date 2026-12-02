@@ -722,7 +722,7 @@ export class ProjectCommands {
         fact.withdrawal = { actor: exec.actor, time: new Date().toISOString(), reason: request.reason,
           ...(project.review_policy === 'advisory' ? { kind: 'advisory' as const }
             : selfCheck ? { kind: 'self-check' as const, evidence: selfCheckEvidence(project, loaded.sha256, fact, 'fact', exec.actor,
-              exec.step, exec.receipts ?? [], fact.review?.evidence?.review_step) } : {}) }
+              exec.step, exec.receipts ?? [], fact.review?.evidence?.review_step, fact.review?.actor) } : {}) }
         for (const inventory of project.story_inventories ?? []) {
           const units = new Set(inventoryReads(project, inventory).filter(read => read.kind === 'source').map(read => read.id))
           if (fact.origin === 'source' && fact.anchors.some(anchor => units.has(anchor.unit_id))) {

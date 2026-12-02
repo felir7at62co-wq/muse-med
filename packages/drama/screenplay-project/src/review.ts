@@ -132,7 +132,7 @@ export function validReview(project: ProjectFile, subject: Fact | Candidate, kin
   if (review.kind === 'advisory') return project.review_policy === 'advisory' && review.evidence === undefined
   const author = kind === 'fact' ? (subject as Fact).proposer : (subject as Candidate).author
   if (review.kind !== 'self-check') return review.actor !== author && review.evidence === undefined
-  return project.review_mode === 'self-check' && review.actor === author
+  return project.review_mode === 'self-check' && review.evidence?.reread_by !== author && review.actor === (review.evidence?.reread_by ?? author)
     && (kind === 'fact' || (subject as Candidate).sha256 === candidateDigest(subject as Candidate))
     && validSelfCheck(project, subject, kind, review.evidence, subject.created_step)
 }
@@ -146,7 +146,7 @@ function validSelfCheck(project: ProjectFile, subject: Fact | Candidate, kind: '
   return expected.length === evidence.reads.length && expected.every((read, index) => {
     const actual = evidence.reads[index]
     return actual !== undefined && actual.kind === read.kind && actual.id === read.id && actual.sha256 === read.sha256
-      && evidence.creation_step < actual.step && actual.step < evidence.review_step
+      && (evidence.reread_by !== undefined || evidence.creation_step < actual.step) && actual.step < evidence.review_step
   })
 }
 
@@ -161,7 +161,8 @@ export function validWithdrawal(project: ProjectFile, fact: Fact): boolean {
   if (withdrawal?.kind === 'advisory') return project.review_policy === 'advisory' && withdrawal.evidence === undefined
   if (withdrawal === undefined || fact.review?.decision !== 'approve' || !validReview(project, fact, 'fact')) return false
   if (withdrawal.kind !== 'self-check') return withdrawal.actor !== fact.proposer && withdrawal.evidence === undefined
-  return project.review_mode === 'self-check' && fact.review.kind === 'self-check' && withdrawal.actor === fact.proposer
+  return project.review_mode === 'self-check' && fact.review.kind === 'self-check'
+    && withdrawal.evidence?.reread_by !== fact.review.actor && withdrawal.actor === (withdrawal.evidence?.reread_by ?? fact.review.actor)
     && validSelfCheck(project, fact, 'fact', withdrawal.evidence, fact.review.evidence?.review_step)
 }
 
@@ -175,18 +176,20 @@ export function validWithdrawal(project: ProjectFile, fact: Fact): boolean {
  * @param step - Live host model-step sequence.
  * @param receipts - Successful exact-content reads present in model history; previously observed images may be offloaded.
  * @param afterStep - Original approval step when withdrawing an already approved fact.
+ * @param afterActor - Session whose clock supplied that approval step.
  * @returns Durable exact-content and sequential-step evidence.
  */
 export function selfCheckEvidence(project: ProjectFile, projectHash: string, subject: Fact | Candidate, kind: 'fact' | 'candidate',
-  actor: Fact['proposer'], step: SessionSeq | undefined, receipts: readonly ProjectReadReceipt[], afterStep?: SessionSeq): NonNullable<NonNullable<Fact['review']>['evidence']> {
-  const author = kind === 'fact' ? (subject as Fact).proposer : (subject as Candidate).author
-  if (author !== actor) throw Error('self_check_actor: 自检须由原编写会话分轮完成，不能冒充独立审校。')
+  actor: Fact['proposer'], step: SessionSeq | undefined, receipts: readonly ProjectReadReceipt[], afterStep?: SessionSeq,
+  afterActor?: Fact['proposer']): NonNullable<NonNullable<Fact['review']>['evidence']> {
+  const author = afterActor ?? (kind === 'fact' ? (subject as Fact).proposer : (subject as Candidate).author)
+  const resumed = author !== actor
   const creationStep = afterStep ?? subject.created_step
-  if (step === undefined || creationStep === undefined || step <= creationStep) {
+  if (step === undefined || creationStep === undefined || (!resumed && step <= creationStep)) {
     throw Error('self_check_step: 先结束编写轮，在后续模型轮重新读取来源和版本，再由下一模型轮自检。')
   }
   const available = receipts.filter(receipt => receipt.project_id === project.id && receipt.project_sha256 === projectHash
-    && receipt.revision === project.revision && receipt.actor === actor && creationStep < receipt.step && receipt.step < step)
+    && receipt.revision === project.revision && receipt.actor === actor && (resumed || creationStep < receipt.step) && receipt.step < step)
   const reads = requiredReads(project, subject, kind).map((read) => {
     const receipt = available.find(receipt => receipt.reads.some(value => value.kind === read.kind
       && value.id === read.id && value.sha256 === read.sha256))
@@ -195,5 +198,5 @@ export function selfCheckEvidence(project: ProjectFile, projectHash: string, sub
   })
   return { project_id: project.id, project_revision: project.revision, context_sha256: contextDigest(project, subject),
     subject_sha256: kind === 'fact' ? factDigest(subject as Fact) : (subject as Candidate).sha256,
-    creation_step: creationStep, review_step: step, reads }
+    creation_step: creationStep, review_step: step, reads, ...(resumed ? { reread_by: actor } : {}) }
 }

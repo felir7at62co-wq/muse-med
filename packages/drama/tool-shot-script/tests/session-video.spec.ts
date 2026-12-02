@@ -9,10 +9,23 @@ import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type {} from '../src/session-video.ts'
 import { z } from 'zod'
 import { afterEach, expect, it, vi } from 'vitest'
-import { installSessionReview, reviewPresentationMeta, sessionDurationBudget } from '../src/session-video.ts'
+import { installSessionReview, reviewPresentationMeta, sessionDurationBudget, unattendedMode } from '../src/session-video.ts'
 import type { ShotIssue } from '../src/types.ts'
 import { assetRow, cleanup, manifestDocument, speakingShot, tempDir } from './harness.ts'
 import { sessionVideoShot } from './fixtures/session-video.ts'
+
+it('uses unattended mode only for an explicit coordinator flag', () => {
+  const ctx = new Context()
+  expect(unattendedMode(ctx)).toBe(false)
+  for (const [mode, expected] of [
+    [undefined, false], [null, false], ['unattended', false], [{ unattended: 'true' }, false],
+    [{ unattended: false }, false], [{ unattended: true }, true],
+  ] as const) {
+    const scope = new Context()
+    scope.provide('sessionCoordinator', { mode } as never)
+    expect(unattendedMode(scope)).toBe(expected)
+  }
+})
 
 const projectedReview = z.object({ pending: z.array(z.object({ call_id: z.string(), packaging: z.boolean() })),
   latest: z.object({ script: z.string(), packages: z.array(z.object({ submit_seconds: z.number() })),

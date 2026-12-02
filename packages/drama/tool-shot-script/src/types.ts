@@ -123,6 +123,7 @@ export type IssueCode =
   | 'session_video_budget_ignored'
   | 'session_video_unavailable'
   | 'session_video_duration_unknown'
+  | 'session_video_frozen_preview'
   | 'session_video_selection_changed'
 
 /** One decidable problem found in a shot script or its asset binding. */

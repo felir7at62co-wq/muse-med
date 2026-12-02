@@ -32,6 +32,25 @@ const ASSET_ARRAY_KEYS = ['items', 'assets'] as const
 /** The key a manifest's lead-character records are read under. */
 const LEAD_ARRAY_KEY = 'lead_readonly_records'
 
+/**
+ * A fully read legacy array is advisory; missing or unreadable rows still block reuse.
+ * @param issue - A finding emitted by the manifest reader.
+ * @returns Whether the local inventory is incomplete.
+ */
+export function blocksAssetInventory(issue: ManifestIssue): boolean {
+  return issue.code !== 'manifest_items_spelling'
+}
+
+/**
+ * Surface advisory inventory findings on tools that can proceed with verified identities.
+ * @param issues - All findings produced by the manifest reader.
+ * @returns Messages for the episode's review report, when the reader had to use a fallback.
+ */
+export function inventoryWarnings(issues: readonly ManifestIssue[]): { warnings?: string[] } {
+  const warnings = issues.filter(issue => !blocksAssetInventory(issue)).map(issue => issue.message)
+  return warnings.length ? { warnings } : {}
+}
+
 /** Read one JSON object, or throw with the path that failed. */
 function objectAt(value: unknown, detail: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -96,7 +115,7 @@ function assetRows(record: Record<string, unknown>, path: string,
     issues.push({ code: 'manifest_items_spelling',
       message: `${path} 的资产数组写在 ${key} 键下：本次已按该键读入 ${String(rows.length)} 条记录继续对账，`
         + `但这份清单的规范键名是 ${ASSET_ARRAY_KEYS[0]}（${ASSET_ARRAY_KEYS.join(' / ')} 都读得到）。`
-        + `把该数组改名为 ${ASSET_ARRAY_KEYS[0]} 后重跑，证据才会 ready。` })
+        + '本次保留键名提醒；资产已完整读入，继续按实际比对结果处理。' })
   }
   return rows
 }

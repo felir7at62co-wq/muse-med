@@ -62,22 +62,19 @@ it('only accepts the binding actually issued by offline transcription in this se
   issue(session, 'malformed', '{', body)
   issue(session, 'unavailable', offline, body, true)
   issue(session, 'missing-body', offline, {})
-  expect(() => { verify(receipt) }).toThrow('缺少此声音')
+  await expect(async () => verify(receipt)).rejects.toThrow('缺少此声音')
 
   issue(session, 'committed', offline, body)
   expect(ledger.record).toHaveBeenCalledWith(session, 'episodeOfflineWordEvidence', expect.any(String), receipt)
-  expect(() => { verify(receipt) }).not.toThrow()
-  expect(() => { verify({ ...receipt, source: { ...source, sha256: 'd'.repeat(64) } }) }).toThrow('缺少此声音')
-  expect(() => {
-    useAlternatePathRules(() => {
-      verify({ ...receipt, receipt: resolve(project, 'unissued.json') })
-    })
-  }).toThrow('缺少此声音')
-  expect(() => { read(undefined, signal)(receipt) }).toThrow('缺少此声音')
+  await verify(receipt)
+  await expect(async () => verify({ ...receipt, source: { ...source, sha256: 'd'.repeat(64) } })).rejects.toThrow('缺少此声音')
+  await expect(async () => useAlternatePathRules(() => verify({ ...receipt, receipt: resolve(project, 'unissued.json') })))
+    .rejects.toThrow('缺少此声音')
+  await expect(async () => read(undefined, signal)(receipt)).rejects.toThrow('缺少此声音')
   const child = ctx.sessions.fork(session, undefined, SessionId('offline-word-child'))
-  expect(() => { read(child, signal)(receipt) }).toThrow('缺少此声音')
+  await expect(async () => read(child, signal)(receipt)).rejects.toThrow('缺少此声音')
   const restored = Session.create(session.id, session.snapshotEvents(), session.header)
-  expect(() => { read(restored, signal)(receipt) }).not.toThrow()
+  await read(restored, signal)(receipt)
 })
 
 const pronunciation: OfflinePronunciationEvidence = {

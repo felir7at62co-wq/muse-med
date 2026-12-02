@@ -22,11 +22,14 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import z from '@deepseek-ai/schemastery'
 // Type-only: resolves the `tools` service and the `tools/pre-execute` waterfall.
 import type {} from '@deepseek-ai/dsh-tools'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
-import { evaluateCall } from './rules.ts'
+import { evaluateCall, warningProject } from './rules.ts'
+import { captureWarningScope, recordEpisodeWarnings } from './episode-warnings.ts'
 import type { GateReader, RuleSwitches } from './rules.ts'
 
 export { evaluateCall } from './rules.ts'
@@ -156,8 +159,11 @@ export function apply(ctx: Context, config: Config): void {
     museToolNames: config.museToolNames as boolean,
   }
 
+  const pipeline = new ToolExecutionPipeline(ctx)
+  const refreshed = new WeakSet<ToolExecution>()
+  const notices = new WeakMap<ToolExecution, NonNullable<Awaited<ReturnType<typeof captureWarningScope>>>>()
   ctx.on('tools/pre-execute', async (exec: ToolExecution, next): Promise<PreToolDecision> => {
-    const decision = evaluateCall({
+    const call = {
       toolName: exec.name,
       arguments: exec.arguments,
       reader: HOST_READER,
@@ -167,10 +173,50 @@ export function apply(ctx: Context, config: Config): void {
       workshopDir,
       projectRoot,
       registered: ctx.tools.get(exec.name, exec.agent) !== undefined,
-    })
+    }
+    let decision = evaluateCall(call)
+    if (decision.kind === 'deny' && decision.refreshProject !== undefined
+      && ctx.tools.executable('drama_assets', exec.agent, exec.toolSet) !== undefined) {
+      // Keep the dispatcher's scoped tool set and cancellation. The paid tool's
+      // frozen schema does not describe the read-only child operation.
+      const { schema: _paidSchema, ...parentContext } = exec
+      const prepared = await pipeline.prepare({
+        ...parentContext,
+        name: 'drama_assets', callId: ToolCallId(`${exec.callId}/asset-reconcile`), parent: exec.token,
+        arguments: { method: 'reconcile', project_dir: decision.refreshProject },
+      })
+      const outcome = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared
+      const readback = await pipeline.complete(prepared.exec, outcome)
+      if (readback.isError) return { kind: 'deny', reason: `${decision.reason} 本次自动对账失败：${readback.error.message}` }
+      decision = evaluateCall({ ...call, requireReconcileIdentity: true })
+      if (decision.kind === 'allow') refreshed.add(exec)
+    }
     // A refusal never delegates: `next()` would let a later listener allow a call
     // this gate already proved wrong.
     if (decision.kind === 'deny') return { kind: 'deny', reason: decision.reason }
+    const target = warningProject(call)
+    if (target) {
+      try {
+        const scope = await captureWarningScope(exec.arguments, target.project, target.workspace)
+        if (scope) notices.set(exec, scope)
+      } catch (error) { ctx.logger.warn('未能读取本集提醒归属：%s', error) }
+    }
     return await next()
+  })
+  ctx.on('tools/post-execute', async (exec, result, next) => {
+    const response = await next()
+    const refreshedHere = refreshed.delete(exec)
+    if (response.kind !== 'accept') return response
+    const note = { type: 'text' as const,
+      text: '放行提醒：本次付费操作前已调用 drama_assets method=reconcile 刷新同项目对账，并从文件复核通过。' }
+    const scope = notices.get(exec)
+    if (scope && !result.isError) {
+      try { await recordEpisodeWarnings(scope, response.value ?? result.value, refreshedHere ? note.text : undefined) }
+      catch (error) { ctx.logger.warn('逐集提醒写入失败：%s', error) }
+    }
+    if (!refreshedHere) return response
+    if (response.value === undefined) return { ...response, content: [...response.content ?? result.content, note] }
+    return { ...response, additionalContexts: [...response.additionalContexts ?? [],
+      createUserMessage({ source: { kind: 'tool', callId: exec.callId }, content: [note] })] }
   })
 }

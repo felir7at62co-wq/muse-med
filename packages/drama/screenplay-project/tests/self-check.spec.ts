@@ -135,12 +135,24 @@ it('rejects same-step proposal/read/approval and a later decision without curren
   expect(review.evidence!.reads.every(read => read.step === 20)).toBe(true)
 })
 
-it('fails closed without live host step and rejects a different-session self-check actor', async () => {
+it('requires live model steps and a replacement reviewer’s own exact-version reads', async () => {
   await propose(); step = 20; await rereadFact(); step = 30
   await expect(commands.execute({ method: 'review_fact', project, expected_revision: (await current()).revision,
     fact_id: (await current()).facts[0]!.id, decision: 'approve', reason: '无真实轮。' }, { actor, signal: new AbortController().signal, receipts })).rejects.toThrow('self_check_step')
-  await expect(run({ method: 'review_fact', project, expected_revision: (await current()).revision,
-    fact_id: (await current()).facts[0]!.id, decision: 'approve', reason: '另一会话。' }, brandString<ActorId>('other'))).rejects.toThrow('self_check_actor')
+  const file = await current(), replacement = brandString<ActorId>('other')
+  const fact = file.facts[0]!, source = file.sources[0]!
+  const request = { method: 'review_fact', project, expected_revision: file.revision,
+    fact_id: fact.id, decision: 'approve', reason: '重新读取事实与原文后核对。' } as const
+  await expect(run(request, replacement, 3)).rejects.toThrow('self_check_read_required')
+  await run({ method: 'read_fact', project, fact_id: fact.id }, replacement, 1)
+  await run({ method: 'read_source', project, source_id: source.id, start: 1, count: 1 }, replacement, 2)
+  await expect(run(request, replacement, 2)).rejects.toThrow('self_check_read_required')
+  await run(request, replacement, 3)
+  const updated = await current(), reviewed = updated.facts[0]!
+  expect(reviewed.review).toMatchObject({ actor: replacement, evidence: { reread_by: replacement, creation_step: 10, review_step: 3 } })
+  expect(validReview(updated, reviewed, 'fact')).toBe(true)
+  reviewed.review!.actor = actor
+  expect(validReview(updated, reviewed, 'fact')).toBe(false)
 })
 
 it('requires exact current file bytes and revision after an intervening mutation or edited fact', async () => {
@@ -266,6 +278,20 @@ it('withdraws its own self-check approval only after a new reread and later mode
   await run({ method: 'review_fact', project, expected_revision: corrected.revision, fact_id: corrected.facts[1]!.id,
     decision: 'approve', reason: '读回原文后重新自检更正归属与语义。' })
   expect((await current()).facts).toHaveLength(2)
+})
+
+it('records a replacement worker’s withdrawal only after reading the approved version in its own session', async () => {
+  await reviewedFact()
+  const file = await current(), fact = file.facts[0]!, replacement = brandString<ActorId>('replacement-reviewer')
+  const withdraw = { method: 'withdraw_fact', project, expected_revision: file.revision, fact_id: fact.id, reason: '原批准后的事实需要撤销。' } as const
+  await expect(run(withdraw, replacement, 1)).rejects.toThrow('self_check_read_required')
+  await run({ method: 'read_fact', project, fact_id: fact.id }, replacement, 1)
+  await run({ method: 'read_source', project, source_id: file.sources[0]!.id, start: 1, count: 1 }, replacement, 2)
+  await run(withdraw, replacement, 3)
+  const resolved = (await current()).facts[0]!
+  expect(resolved.review).toEqual(fact.review)
+  expect(resolved.withdrawal).toMatchObject({ actor: replacement, evidence: { reread_by: replacement, creation_step: 30, review_step: 3 } })
+  await run({ method: 'status', project })
 })
 
 it('forks before a referenced erroneous fact and withdraws without changing the original accepted history', async () => {

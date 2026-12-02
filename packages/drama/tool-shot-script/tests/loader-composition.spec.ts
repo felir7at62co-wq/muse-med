@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
@@ -15,6 +15,10 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import * as ShotCompiler from '../src/index.ts'
 import type { DramaShotReport, MatchedPayload } from '../src/types.ts'
 import { actionShot, assetRow, manifestDocument, speakingShot } from './harness.ts'
+
+// This composition installs the standalone shot compiler, without the optional video plugin.
+vi.mock('@deepseek-ai/dsh-tool-jubian/video-session-types', () => { throw new Error('Video plugin is not installed') })
+vi.mock('@deepseek-ai/dsh-tool-jubian', () => { throw new Error('Video plugin is not installed') })
 
 it('loads a warning-producing compiler with explicit board budgets and disposes it', async () => {
   const root = await mkdtemp(join(tmpdir(), 'shot-loader-'))

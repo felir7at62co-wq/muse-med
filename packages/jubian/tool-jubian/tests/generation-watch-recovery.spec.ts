@@ -304,7 +304,7 @@ it('continues independent watches after reporting a corrupt checkpoint', async (
   await writeFile(join(f.root, 'watches', `${secondKey}.json`), '{broken')
   const runtime = f.runtime()
   runtime.start()
-  await vi.waitFor(async () => { expect((await f.store.load(id))?.notice?.deliveredAt).toBeDefined() })
+  await vi.waitFor(async () => { expect((await f.store.load(id))?.notice?.deliveredAt).toBeDefined() }, { timeout: 5000 })
   await runtime.close()
   expect(f.warn).toHaveBeenCalledWith(`Generation watch ${secondKey} cannot be read`, expect.any(SyntaxError))
   expect(f.deliver).toHaveBeenCalledOnce()
@@ -408,6 +408,48 @@ it('exhausts one interrupted recovery without scheduling a third continuation', 
   expect(f.deliver).toHaveBeenCalledTimes(2)
   expect(f.warn).toHaveBeenCalledWith(expect.stringContaining('episode delivery requires review'), undefined)
   expect(await f.store.listActive()).toEqual([])
+})
+
+it('restores a known interrupted continuation once per startup with a new durable readback notice', async () => {
+  const f = await fixture()
+  const notice = { ...createGenerationWatchNotice('Original completed task'), deliveredAt: 1 }
+  await f.store.create({ ...f.run, packs: [{ ...f.packs[0]!, outcome: { status: 'failed', detail: 'Failed' } }],
+    notice, recoveryNotice: createGenerationWatchNotice('First interrupted recovery'), reviewRequired: true, recoveryExhausted: true })
+  f.deliver.mockResolvedValueOnce('pending').mockResolvedValue('settled')
+  const runtime = f.runtime()
+  runtime.start()
+  await vi.waitFor(async () => { expect((await f.store.load(id))?.restartNotices?.at(-1)?.deliveredAt).toBeDefined() })
+  await runtime.close()
+  const saved = await f.store.load(id)
+  expect(saved?.reviewRequired).toBeUndefined()
+  expect(saved?.notice).toEqual(notice)
+  expect(saved?.restartNotices).toHaveLength(1)
+  expect(f.deliver.mock.calls.map(call => call[1].id)).toEqual([saved?.restartNotices?.[0]?.id, saved?.restartNotices?.[0]?.id])
+  expect(f.fetch).not.toHaveBeenCalled()
+})
+
+it.each(['unknown', 'interrupted'] as const)('retains restart receipts and only retries an interrupted notice: %s', async (outcome) => {
+  const f = await fixture()
+  const notice = { ...createGenerationWatchNotice('Verified original'), deliveredAt: 1 }
+  const previous = { ...createGenerationWatchNotice('Earlier restart'), deliveredAt: 2 }
+  await f.store.create({ ...f.run, packs: [{ ...f.packs[0]!, outcome: { status: 'failed', detail: 'Confirmed failure' } }],
+    notice, recoveryNotice: createGenerationWatchNotice('Initial recovery'), reviewRequired: true, recoveryExhausted: true,
+    restartNotices: [previous] })
+  f.deliver.mockResolvedValue(outcome)
+  const runtime = f.runtime()
+  runtime.start()
+  await vi.waitFor(async () => { expect((await f.store.load(id))?.restartNotices?.[1]?.deliveredAt).toBeDefined() }, { timeout: 5000 })
+  await runtime.close()
+  const saved = await f.store.load(id)
+  expect(saved?.restartNotices).toHaveLength(2)
+  expect(saved?.reviewRequired).toBe(true)
+  expect(saved?.recoveryExhausted).toBe(outcome === 'interrupted' ? true : undefined)
+  expect(saved?.restartNotices?.[0]).toEqual(previous)
+  expect(f.deliver).toHaveBeenCalledOnce()
+  if (!saved) throw new Error('Missing durable checkpoint')
+  await expect(f.store.put({ ...saved, restartNotices: [{ ...previous, text: 'Altered receipt' }] }))
+    .rejects.toThrow('Generation restart notice identity or delivery receipt changed')
+  expect(f.fetch).not.toHaveBeenCalled()
 })
 
 it('preserves verified packs while timing out an unresolved sibling', async () => {

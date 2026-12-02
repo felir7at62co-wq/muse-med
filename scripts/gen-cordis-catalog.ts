@@ -100,6 +100,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   credentials: 'credentials.md',
   credentialsController: 'credentials.md',
   jubianToken: 'credentials.md',
+  jubianGenerationSessionBindings: 'settings.md',
   jubianVideoSelection: 'settings.md',
   jubianVideoRecovery: 'settings.md',
   approvedEpisodeRenderer: 'settings.md',
@@ -204,6 +205,7 @@ export const SERVICE_PAGE: Record<string, string> = {
  * to a model as `cordis_runtime_inspect what:"client"`).
  */
 export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
+  episodeLocalSourceVerification: 'function-valued repaired-source proof consumer; packages/drama/tool-episode-render/README.md and apps/desktop-host/README.md own its Host contract',
   contextMenus: 'client-side interface-typed menu registry — packages/client/ui-context-menu/README.md owns the API',
   fileActions: 'client-side interface-typed file actions — packages/client/ui-file-actions/README.md owns the API',
   invocation: 'not a service: per-call accessor (RemoteInvocation | undefined) the Gateway derives for each Remote call — packages/api/gateway/README.md owns the contract',
@@ -1060,11 +1062,14 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
   'IncomingMessage',
   'ServerResponse',
   'ReturnType',
+  'Set',
   'Uint8Array',
 ])
 
 /** Project types deliberately documented outside the subsystems catalog. */
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
+  GenerationExecutionLease: 'revocable execution leases for the original video task are owned by packages/jubian/tool-jubian/README.md and src/generation-binding.ts',
+  GenerationSessionBinding: 'saved Session, directory, workspace and model evidence are owned by packages/jubian/tool-jubian/README.md and src/generation-binding.ts',
   GenerationWorkspaceIdentity: 'original generation membership fields are owned by packages/jubian/tool-jubian/README.md and src/generation-binding.ts',
   GenerationWorkspaceLease: 'generation owner lease lifetimes are owned by packages/jubian/tool-jubian/README.md and src/generation-binding.ts',
   MuseMarketDefaults: 'Skill publication defaults are owned by packages/host/muse-market/README.md and src/types.ts',

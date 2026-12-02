@@ -35,7 +35,7 @@ it('combines editing delivery guidance with the short-drama production tools', (
   }
   for (const preset of ['short-drama', 'creation']) {
     const local = rows(preset).find(row => row.id === 'local-episode-tools')
-    expect(local).toMatchObject({ group: true, isolate: { shotScriptVoice: true } })
+    expect(local).toMatchObject({ group: true, isolate: { shotScriptVoice: true, episodeLocalSourceVerification: true } })
     const tools = local?.config as readonly PresetRow[]
     expect(tools.map(row => row.id)).toEqual(['tool-shot-script', 'tool-bgm-compose', 'tool-episode-render'])
     expect(tools[2]?.config).not.toHaveProperty('enableContentListeningReview')

@@ -1,4 +1,5 @@
 /** Private Host records for observing a submitted batch across process restarts. */
+import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -49,6 +50,7 @@ const runSchema = z.object({
   id: runId,
   sessionId: z.string().min(1).transform(SessionId),
   groupOrigin: generationWatchGroupOrigin.optional(),
+  dispatchOnly: z.literal(true).optional(),
   binding: generationSessionBindingSchema.optional(),
   createdAt: instant,
   deadlineAt: instant,
@@ -57,6 +59,7 @@ const runSchema = z.object({
   notice: noticeSchema.optional(),
   recoveryNotice: noticeSchema.optional(),
   recoveryExhausted: z.literal(true).optional(),
+  restartNotices: z.array(noticeSchema).optional(),
   reviewRequired: z.literal(true).optional(),
 }).strict().refine(value => value.deadlineAt >= value.createdAt, 'The deadline precedes the run')
   .refine(value => value.binding === undefined || value.binding.sessionId === value.sessionId, 'Binding belongs to another Session')
@@ -66,6 +69,12 @@ const runSchema = z.object({
     'A terminal notice requires a recorded outcome for every pack')
   .refine(value => value.recoveryNotice === undefined || (value.notice !== undefined && value.recoveryNotice.id !== value.notice.id),
     'Recovery requires an original notice and a distinct message identity')
+  .refine((value) => {
+    const restarts = value.restartNotices ?? []
+    const ids = [value.notice?.id, value.recoveryNotice?.id, ...restarts.map(notice => notice.id)].filter(Boolean)
+    return new Set(ids).size === ids.length && (!restarts.length || value.recoveryNotice !== undefined)
+      && restarts.slice(0, -1).every(notice => notice.deliveredAt !== undefined)
+  }, 'Restart continuations must have distinct identities and may only follow a settled predecessor')
 
 const ownerSchema = z.object({ runId, sessionId: z.string().min(1), previewPath: z.string().refine(isAbsolute) }).strict()
 const ownershipSchema = z.object({ version: z.literal(1), keys: z.record(runId, ownerSchema) }).strict()
@@ -74,6 +83,8 @@ const indexedRunSchema = z.object({
   packs: z.array(z.object({ key: runId, previewPath: z.string().refine(isAbsolute) }).strict()).min(1),
   binding: generationSessionBindingSchema.optional(),
   startedKeys: z.array(runId),
+  paidProjects: z.record(runId, positiveId).optional(),
+  dispatchOnly: z.literal(true).optional(),
   noSend: z.boolean(),
   dispatchFinished: z.boolean(),
   successor: runId.optional(),
@@ -84,12 +95,13 @@ type OwnershipIndex = z.infer<typeof ownershipV2Schema>
 
 function indexedRun(run: GenerationWatchRun, dispatchFinished = false): z.infer<typeof indexedRunSchema> {
   return { sessionId: run.sessionId, packs: run.packs.map(({ key, previewPath }) => ({ key, previewPath })),
+    ...(run.dispatchOnly ? { dispatchOnly: true } : {}),
     ...(run.binding === undefined ? {} : { binding: run.binding }),
     startedKeys: [], noSend: false, dispatchFinished }
 }
 
 function sameIndexedInputs(indexed: z.infer<typeof indexedRunSchema>, run: GenerationWatchRun): boolean {
-  return indexed.sessionId === run.sessionId && indexed.packs.length === run.packs.length
+  return indexed.sessionId === run.sessionId && indexed.dispatchOnly === run.dispatchOnly && indexed.packs.length === run.packs.length
     && JSON.stringify(indexed.binding) === JSON.stringify(run.binding)
     && indexed.packs.every(pack => run.packs.some(item => item.key === pack.key && item.previewPath === pack.previewPath))
 }
@@ -113,7 +125,7 @@ export type GenerationWatchGroupOrigin = z.infer<typeof generationWatchGroupOrig
 export type GenerationWatchRun = z.infer<typeof runSchema>
 
 function sameInputs(previous: GenerationWatchRun, next: GenerationWatchRun): boolean {
-  return previous.sessionId === next.sessionId && previous.packs.length === next.packs.length
+  return previous.sessionId === next.sessionId && previous.dispatchOnly === next.dispatchOnly && previous.packs.length === next.packs.length
     && JSON.stringify(previous.binding) === JSON.stringify(next.binding)
     && previous.packs.every(pack => next.packs.some(candidate => candidate.key === pack.key
       && candidate.previewPath === pack.previewPath))
@@ -161,10 +173,13 @@ export class GenerationWatchStore {
   /**
    * Load runs whose terminal notice has not been durably delivered.
    * @param onUnreadable - Report one invalid run while continuing to load unrelated runs.
+   * @param resume - Optional predicate for completed checkpoints eligible for this Host startup.
    * @returns Existing active checkpoints, including pending outbox entries.
    */
-  async listActive(onUnreadable?: (id: string, error: unknown) => void): Promise<GenerationWatchRun[]> {
-    return (await this.listAll(onUnreadable)).filter(run => run.notice?.deliveredAt === undefined && run.reviewRequired !== true)
+  async listActive(onUnreadable?: (id: string, error: unknown) => void,
+    resume?: (run: GenerationWatchRun) => boolean): Promise<GenerationWatchRun[]> {
+    return (await this.listAll(onUnreadable)).filter(run =>
+      !run.dispatchOnly && ((run.notice?.deliveredAt === undefined && run.reviewRequired !== true) || resume?.(run)))
   }
 
   /**
@@ -218,6 +233,71 @@ export class GenerationWatchStore {
    */
   async claimAndCreate(run: GenerationWatchRun, signal?: AbortSignal): Promise<boolean> {
     return await this.assignOwnership(run, true, signal)
+  }
+
+  /**
+   * Claim a delegated key before transport without enrolling a child for automatic notices.
+   * @param sessionId - Registered worker submitting in its verified parent workspace.
+   * @param pack - Frozen preview and original idempotency key.
+   * @param signal - Submission lifetime.
+   * @param scriptId - Billing project from the reserved native intent.
+   */
+  async fenceDelegatedSend(sessionId: SessionId, pack: Pick<GenerationWatchPack, 'key' | 'previewPath'>,
+    signal: AbortSignal, scriptId?: number): Promise<void> {
+    const id = createHash('sha256').update(JSON.stringify(['delegated', sessionId, pack.key])).digest('hex')
+    const now = Date.now()
+    const claimed = await this.claimAndCreate({ id, sessionId, createdAt: now, deadlineAt: now, packs: [pack],
+      dispatchOnly: true }, signal)
+    if (!claimed) throw new GenerationWatchOwnershipConflict()
+    await this.markDispatchStarted(id, pack.key, scriptId)
+  }
+
+  /**
+   * Identify original keys with an independent Host checkpoint and no proof of an unsent request.
+   * @param keys - Keys missing from the paid ledger.
+   * @param signal - Readback lifetime.
+   * @returns Only the affected keys. A known preflight failure permits its corrected normal dispatch.
+   */
+  async fencedKeys(keys: readonly string[], signal: AbortSignal): Promise<Set<string>> {
+    if (!keys.length) return new Set()
+    await mkdir(this.root, { recursive: true, mode: 0o700 })
+    return withFileLock(join(this.root, 'ownership.v1.json'), async () => {
+      const index = await this.readIndex()
+      return new Set(keys.filter((key) => {
+        const owner = index.keys[key]
+        return owner !== undefined && !(index.runs[owner.runId] as OwnershipIndex['runs'][string]).noSend
+      }))
+    }, { signal })
+  }
+
+  /**
+   * Find sends charged to this project that have lost both their primary and retained reservation.
+   * @param scriptId - Exact provider project whose budget a fresh operation would consume.
+   * @param records - Current budget ledger, including its retained video reservations.
+   * @param legacyProject - Verify the frozen preview when an older checkpoint omitted its billing project.
+   * @returns Original unpriced keys. Independent billing projects keep their own availability.
+   */
+  async unpricedVideoKeys(scriptId: number, records: readonly { idempotency_key: string }[],
+    legacyProject: (key: string, previewPath: string) => Promise<number | undefined>): Promise<string[]> {
+    // The atomic index, not each per-run checkpoint, owns startedKeys. A budget check
+    // reads one snapshot; it need not reopen every past episode's files on every charge.
+    let index: OwnershipIndex
+    try { index = ownershipV2Schema.parse(JSON.parse(await readFile(join(this.root, 'ownership.v2.json'), 'utf8'))) }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    }
+    this.validateIndex(index)
+    const known = new Set(records.map(record => record.idempotency_key))
+    const keys: string[] = []
+    for (const [key, owner] of Object.entries(index.keys)) {
+      const entry = index.runs[owner.runId] as OwnershipIndex['runs'][string]
+      if (known.has(key) || !entry.startedKeys.includes(key)) continue
+      const saved = entry.paidProjects?.[key], project = saved ?? await legacyProject(key, owner.previewPath)
+      if (saved === undefined && project !== undefined) await this.markDispatchStarted(owner.runId, key, project)
+      if (project === scriptId) keys.push(key)
+    }
+    return keys
   }
 
   private async readIndex(): Promise<OwnershipIndex> {
@@ -353,13 +433,19 @@ export class GenerationWatchStore {
    * Record a transport fence before one enrolled key can issue its paid request.
    * @param id - Active run whose normal submission owns the key.
    * @param key - Exact enrolled key about to be sent.
+   * @param scriptId - Billing project captured from the reservation before transport.
    */
-  async markDispatchStarted(id: string, key: string): Promise<void> {
+  async markDispatchStarted(id: string, key: string, scriptId?: number): Promise<void> {
     await this.updateDispatch(id, (entry) => {
       if (entry.noSend || entry.successor !== undefined || !entry.packs.some(pack => pack.key === key)) {
         throw new GenerationWatchOwnershipConflict()
       }
       if (!entry.startedKeys.includes(key)) entry.startedKeys.push(key)
+      if (scriptId !== undefined) {
+        const projects = entry.paidProjects ??= {}
+        if (projects[key] !== undefined && projects[key] !== scriptId) throw new GenerationWatchOwnershipConflict()
+        projects[key] = scriptId
+      }
     })
   }
 
@@ -462,7 +548,8 @@ export class GenerationWatchStore {
         const owner = index.keys[key]
         if (owner === undefined || owner.previewPath !== previewPath) return undefined
         const run = await this.load(owner.runId)
-        if (run === undefined || run.sessionId !== owner.sessionId || run.groupOrigin !== undefined || run.reviewRequired === true
+        if (run === undefined || run.sessionId !== owner.sessionId || run.dispatchOnly
+          || run.groupOrigin !== undefined || run.reviewRequired === true
           || !run.packs.some(pack => pack.key === key && pack.previewPath === previewPath)) return undefined
         return { runId: run.id, sessionId: run.sessionId, key, previewPath }
       })
@@ -533,6 +620,13 @@ export class GenerationWatchStore {
           || candidate.notice.text !== prior.notice.text
           || (prior.notice.deliveredAt !== undefined && candidate.notice.deliveredAt !== prior.notice.deliveredAt))) {
             throw new Error('Generation watch notice identity or delivery receipt changed')
+          }
+          for (const [index, notice] of (prior.restartNotices ?? []).entries()) {
+            const next = candidate.restartNotices?.[index]
+            if (next?.id !== notice.id || next.text !== notice.text
+              || (notice.deliveredAt !== undefined && next.deliveredAt !== notice.deliveredAt)) {
+              throw new Error('Generation restart notice identity or delivery receipt changed')
+            }
           }
           if (prior.recoveryNotice !== undefined && (candidate.recoveryNotice?.id !== prior.recoveryNotice.id
           || candidate.recoveryNotice.text !== prior.recoveryNotice.text)) throw new Error('Generation recovery identity changed')

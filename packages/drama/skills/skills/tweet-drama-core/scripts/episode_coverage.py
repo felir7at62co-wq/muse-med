@@ -923,8 +923,22 @@ def audit_project(project: Path | str) -> dict[str, Any]:
     return output
 
 
+def prior_warnings(audit: dict[str, Any], requested: list[str]) -> dict[str, list[str]]:
+    """Only valid, explicitly requested episodes receive warnings about unsigned out-of-request predecessors."""
+    requested_set = set(requested)
+    rows = {}
+    for ep in requested:
+        if ep not in audit["expected_episodes"]:
+            continue
+        prior = [other for other in audit["expected_episodes"] if int(other) < int(ep)
+                 and other not in requested_set and not audit["episodes"][other]["accepted"]]
+        if prior:
+            rows[ep] = [f"EP{ep} 待人工复核：本次请求范围外前序集尚未签发覆盖验收（{', '.join(prior)}），本集按自己的证据继续。"]
+    return rows
+
+
 def write_pass_records(project: Path | str, episodes: list[str] | tuple[str, ...] | None = None,
-                       *, episode_only: bool = False) -> dict[str, Any]:
+                       *, episode_only: bool = False, unattended: bool = False) -> dict[str, Any]:
     """Sign verified coverage; episode-only mode requires one explicit in-scope ID."""
     project = Path(project).resolve()
     audit = audit_project(project)
@@ -937,13 +951,15 @@ def write_pass_records(project: Path | str, episodes: list[str] | tuple[str, ...
     selected = ([str(ep).zfill(2) for ep in episodes] if episodes is not None else
                 [ep for ep, row in audit["episodes"].items() if row["status"] == "passed"])
     reasons: list[str] = []
+    if unattended and not episodes:
+        reasons.append("无人值守签发必须显式给出请求集号")
     if episode_only and (episodes is None or len(selected) != 1):
         reasons.append("仅本集模式必须显式指定一个集号")
     if not selected:
         reasons.append("没有可签发的逐集覆盖验收")
     if any(not is_episode_id(ep) for ep in selected):
         reasons.append("签发集号无效")
-    elif selected != sorted(set(selected), key=int) or (not audit["explicit_work_scope"] and any(
+    elif selected != sorted(set(selected), key=int) or (not unattended and not audit["explicit_work_scope"] and any(
         int(right) != int(left) + 1 for left, right in zip(selected, selected[1:])
     )):
         reasons.append("签发集号必须无重复、按升序；整剧模式还须连续")
@@ -953,7 +969,7 @@ def write_pass_records(project: Path | str, episodes: list[str] | tuple[str, ...
             reasons.append(f"EP{ep}: 不在声明工作范围内")
         elif row["status"] != "passed":
             reasons.extend(row["reasons"] or [f"EP{ep}: 覆盖审计未通过"])
-    if not episode_only and not audit["explicit_work_scope"] and selected and selected[0].isdecimal() and selected[-1] in audit["expected_episodes"]:
+    if not unattended and not episode_only and not audit["explicit_work_scope"] and selected and selected[0].isdecimal() and selected[-1] in audit["expected_episodes"]:
         for ep in audit["expected_episodes"]:
             if int(ep) >= int(selected[0]):
                 break
@@ -982,10 +998,15 @@ def write_pass_records(project: Path | str, episodes: list[str] | tuple[str, ...
     result = audit_project(project)
     result["accept_status"] = "passed" if all(result["episodes"][ep]["accepted"] for ep in selected) else "blocked"
     result["accepted_episodes"] = selected
+    if unattended:
+        warnings = prior_warnings(audit, selected)
+        result["warnings"] = [warning for row in warnings.values() for warning in row]
+        for ep in selected:
+            result["episodes"][ep]["warnings"] = warnings.get(ep, [])
     return result
 
 
-def paid_ready(project: Path | str, episodes: list[str] | tuple[str, ...], *, episode_only: bool = False) -> dict[str, Any]:
+def paid_ready(project: Path | str, episodes: list[str] | tuple[str, ...], *, episode_only: bool = False, unattended: bool = False) -> dict[str, Any]:
     """Local orchestration gate; callers must invoke this before paid work.
 
     This does not replace the Jubian executor's budget/idempotency protection.
@@ -1002,7 +1023,7 @@ def paid_ready(project: Path | str, episodes: list[str] | tuple[str, ...], *, ep
     if any(not is_episode_id(ep) for ep in requested):
         reasons.append("请求集号无效")
     if all(is_episode_id(ep) for ep in requested) and (requested != sorted(set(requested), key=int) or (
-        not audit["explicit_work_scope"] and any(
+        not unattended and not audit["explicit_work_scope"] and any(
             int(right) != int(left) + 1 for left, right in zip(requested, requested[1:])
         )
     )):
@@ -1011,13 +1032,17 @@ def paid_ready(project: Path | str, episodes: list[str] | tuple[str, ...], *, ep
     if any(ep not in expected for ep in requested):
         reasons.append("请求包含声明工作范围外的集号")
     if requested and all(ep in expected for ep in requested):
-        required = requested if audit["explicit_work_scope"] or episode_only else [ep for ep in expected if int(ep) <= int(requested[-1])]
+        required = requested if audit["explicit_work_scope"] or episode_only or unattended else [ep for ep in expected if int(ep) <= int(requested[-1])]
         for ep in required:
             if not audit["episodes"][ep]["accepted"]:
                 reasons.append(f"EP{ep}: 缺少当前有效的覆盖验收通过记录")
                 reasons.extend(audit["episodes"][ep]["reasons"])
-    return {"status": "passed" if not reasons else "blocked", "requested_episodes": requested,
-            "reasons": reasons}
+    result = {"status": "passed" if not reasons else "blocked", "requested_episodes": requested, "reasons": reasons}
+    if unattended:
+        warnings = prior_warnings(audit, requested)
+        result["warnings"] = [warning for row in warnings.values() for warning in row]
+        result["episode_warnings"] = warnings
+    return result
 
 
 def _preflight_shots(text: str, characters: set[str]) -> list[tuple[str, str | None, str, str] | None]:
@@ -1107,7 +1132,10 @@ def main() -> int:
     parser.add_argument("--script", type=Path, help="preflight比较的完整单集镜头脚本")
     parser.add_argument("--source", type=Path, help="preflight使用的单集原文；省略时读取项目episodes目录")
     parser.add_argument("--episode-only", action="store_true", help="accept/gate仅核对显式指定的一集，不要求前序覆盖凭证；保留原文完整性检查")
+    parser.add_argument("--unattended", action="store_true", help="accept/gate按显式请求集核对，其他集缺签发记入逐集提醒")
     args = parser.parse_args()
+    if args.unattended and (args.command not in {"accept", "gate"} or not args.episodes):
+        parser.error("--unattended仅用于显式指定集号的accept/gate")
     if args.episode_only and (args.command not in {"accept", "gate"} or len(args.episodes) != 1):
         parser.error("--episode-only仅用于显式指定一个集号的accept/gate")
     if args.command != "preflight" and (args.script is not None or args.source is not None):
@@ -1133,12 +1161,12 @@ def main() -> int:
             result = {"status": "failed", "check": "ordered_speech_only", "coverage_acceptance": False,
                       "reasons": [str(error)]}
     elif args.command == "gate":
-        result = paid_ready(args.project, args.episodes, episode_only=args.episode_only)
+        result = paid_ready(args.project, args.episodes, episode_only=args.episode_only, unattended=args.unattended)
     else:
         if args.command == "audit" and args.episodes:
             parser.error("audit 不接受集号参数")
         result = audit_project(args.project) if args.command == "audit" else write_pass_records(
-            args.project, args.episodes or None, episode_only=args.episode_only)
+            args.project, args.episodes or None, episode_only=args.episode_only, unattended=args.unattended)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     if args.command == "accept":
         return 0 if result.get("accept_status") == "passed" else 1

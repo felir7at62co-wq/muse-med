@@ -183,6 +183,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Holds exclusive durable Workspace membership for the original native Session through submission, automatic continuation or strict source-QA publication; missing or changed ownership refuses admission.',
   },
   {
+    key: 'jubianGenerationSessionBindings',
+    pkg: 'tool-jubian',
+    title: 'Session ownership for video submissions and source review',
+    mode: 'core',
+    consumers: ['tool-jubian', 'desktop-host'],
+    note: 'Retains the original Session, model and workspace during generation and gives the desktop renderer a read-only lease for review.',
+  },
+  {
     key: 'jubianVideoSelection',
     pkg: 'tool-jubian',
     title: 'Conversation video generation settings',

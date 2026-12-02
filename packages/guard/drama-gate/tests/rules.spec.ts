@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { join } from 'node:path'
 import { evaluateCall } from '@deepseek-ai/dsh-guard-drama'
 import type { GateCall, GateDecision, GateReader } from '@deepseek-ai/dsh-guard-drama'
+import { warningProject } from '../src/rules.ts'
 import {
   ALL_ON, MATCHED, PROJECT, PROJECT_CONFIG, PROJECT_CONFIG_TEXT, PROMPTS, RECONCILE, SCRIPT_ID, WORKSHOP, WORKSPACE,
   block, call, fakeReader, han, matchedJson, projectReader,
@@ -18,6 +19,11 @@ function reason(decision: GateDecision): string {
   expect(decision.kind).toBe('deny')
   return decision.kind === 'deny' ? decision.reason : ''
 }
+
+it('leaves episode warnings unassigned when no project in the workspace matches the call', () => {
+  expect(warningProject(call({ toolName: 'drama_render', arguments: { episode: 26, script_id: 999 }, reader: fakeReader() })))
+    .toBeUndefined()
+})
 
 /** One `jubian_*` write method plus the argument object that omits its key. */
 const WRITES: [string, string, Record<string, unknown>][] = [
@@ -538,7 +544,7 @@ describe('a project reconcile before creating a paid asset', () => {
   })
 
   it('applies the same project reconcile rule to batch generation', () => {
-    expect(reason(generateBatch())).toContain('asset_reconcile.py')
+    expect(reason(generateBatch())).toContain('drama_assets method=reconcile')
     expect(generateBatch({ reader: withEvidence(JSON.stringify(report())) })).toEqual({ kind: 'allow' })
   })
 
@@ -546,12 +552,19 @@ describe('a project reconcile before creating a paid asset', () => {
     const text = reason(generate())
     expect(text).toContain('jubian_video.image_generate 会新建资产并真实计费')
     expect(text).toContain('没有 _probe/asset-reconcile.json')
-    expect(text).toContain('python _tools/asset_reconcile.py')
-    expect(text).toContain('--dispose <asset_id> --status ignored --note')
+    expect(text).toContain('drama_assets method=reconcile')
+    expect(text).toContain('drama_assets method=dispose')
   })
 
   it('denies evidence that is not parseable JSON', () => {
     expect(reason(generate({ reader: withEvidence('{ not json') }))).toContain('不是可解析的对账 JSON')
+  })
+
+  it('keeps mismatched request and project identities out of refresh and payment', () => {
+    const decision = generate({ projectRoot: PROJECT, arguments: {
+      method: 'image_generate', script_id: SCRIPT_ID + 1, idempotency_key: 'wrong-project' } })
+    expect(reason(decision)).toContain('项目 ID 冲突')
+    expect(decision).not.toHaveProperty('refreshProject')
   })
 
   it('denies evidence that is JSON but not a report object', () => {

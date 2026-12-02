@@ -201,8 +201,8 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
       return typeof path === 'string' && isLocalDialoguePatchOutput(originalProject, path)
     })
   })
-  if (localDialoguePatch && (!strictSources || !strictSpeech || input.sourceQaStage !== undefined)) {
-    throw new HarnessError('局部修音须在原制作会话完成严格源片复验和完整声文检查。', 'SOURCE_DIALOGUE_PATCH_PENDING')
+  if (localDialoguePatch && (!strictSources || !strictSpeech || input.sourceQaVerifier === undefined)) {
+    throw new HarnessError('局部修音须完成严格源片复验和完整声文检查。', 'SOURCE_DIALOGUE_PATCH_PENDING')
   }
   await verifyPreparedSubtitleClock(input.subtitleSrt, paths, timeline, input.stagedSubtitleAudio,
     undefined, document, localDialoguePatch)

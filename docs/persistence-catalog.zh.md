@@ -42,6 +42,7 @@
 | `event:compaction/summary` | event | `0bd56991b62580a91af94d54033eae4603346c41fd70bcb69949d1821489ae81` | [`{ type: "compaction/summary" }`](#persistence-type-sha256-0bd56991b62580a91af94d54033eae4603346c41fd70bcb69949d1821489ae81) |
 | `event:deliverables/presented` | event | `13d3d180f977bf78081d487ffa0ecb75857349bcab29a5a3fb48189fca2a6176` | [`{ type: "deliverables/presented" }`](#persistence-type-sha256-13d3d180f977bf78081d487ffa0ecb75857349bcab29a5a3fb48189fca2a6176) |
 | `event:developer/message` | event | `aed6186313bf84b9451753c1f642f4d2911c4137f7941b7494b905e18e4ad6e5` | [`{ type: "developer/message" }`](#persistence-type-sha256-aed6186313bf84b9451753c1f642f4d2911c4137f7941b7494b905e18e4ad6e5) |
+| `event:drama-render/verification-state` | event | `b6d92dc483547af4b1eba01df575863366f91acb24252bcfacfcb6697646198a` | [`{ type: "drama-render/verification-state" }`](#persistence-type-sha256-b6d92dc483547af4b1eba01df575863366f91acb24252bcfacfcb6697646198a) |
 | `event:feedback/message-delete` | event | `3ee93b06f3a125850337602bcdf155d2538c43a5c944ec55b1b3c365152d6796` | [`{ type: "feedback/message-delete" }`](#persistence-type-sha256-3ee93b06f3a125850337602bcdf155d2538c43a5c944ec55b1b3c365152d6796) |
 | `event:feedback/message-put` | event | `b5086d249e8502e9ead1d39156bb8d559bde7951cac0f14ce150345b4e42a2bf` | [`{ type: "feedback/message-put" }`](#persistence-type-sha256-b5086d249e8502e9ead1d39156bb8d559bde7951cac0f14ce150345b4e42a2bf) |
 | `event:feedback/record` | event | `b54940ff095c17e874c5be03815f4c2145a256cf3a1d34dae4ab2f7769dfffe8` | [`{ type: "feedback/record" }`](#persistence-type-sha256-b54940ff095c17e874c5be03815f4c2145a256cf3a1d34dae4ab2f7769dfffe8) |
@@ -557,6 +558,25 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 
 来源：[`packages/core/session/src/types.ts:321`](../packages/core/session/src/types.ts)
 
+### `drama-render/*`
+
+<a id="drama-renderverification-state--log-only"></a>
+
+#### `drama-render/verification-state` — log-only
+
+```ts persistence-catalog
+/** A pending episode verification can resume at the original registered render operation. */
+'drama-render/verification-state': {
+  project: string
+  episode: string
+  callId: string
+  status: 'waiting' | 'resumed' | 'cancelled'
+  detail: string
+}
+```
+
+来源：[`packages/drama/tool-episode-render/src/index.ts:84`](../packages/drama/tool-episode-render/src/index.ts)
+
 ### `feedback/*`
 
 <a id="feedbackmessage-delete--log-only"></a>
@@ -749,7 +769,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 'jubian/video-selection': { selection: SessionVideoSelection }
 ```
 
-来源：[`packages/jubian/tool-jubian/src/video-session-types.ts:47`](../packages/jubian/tool-jubian/src/video-session-types.ts)
+来源：[`packages/jubian/tool-jubian/src/video-session-types.ts:58`](../packages/jubian/tool-jubian/src/video-session-types.ts)
 
 ### `llm/*`
 
@@ -1987,6 +2007,14 @@ SHA-256: `b38f206d59bad891fa58c89f97a0036987b3defe7685acbd318fa55eb85f9751`
 
 `"disposed"`
 
+<a id="persistence-type-sha256-f1ca07c16dc81c3e466b0621f007d99f1984245b4b0a9031cea298e3f2caad2d"></a>
+
+### `"drama-render/verification-state"`
+
+SHA-256: `f1ca07c16dc81c3e466b0621f007d99f1984245b4b0a9031cea298e3f2caad2d`
+
+`"drama-render/verification-state"`
+
 <a id="persistence-type-sha256-23af3759678a30de1d11d946772da8c051c63caa67997c5da05d30d7a9fe8a97"></a>
 
 ### `"dsh-session-title-llm"`
@@ -2809,6 +2837,14 @@ SHA-256: `34d1ab5c5df378186d6054b1a1beea9a41e41965d6f336f0bc0025c441a82e66`
 
 `"resume"`
 
+<a id="persistence-type-sha256-c17cd55b9b454b28adad3f20cbc5d6026473cffa5619a430fd607a0e2518ef04"></a>
+
+### `"resumed"`
+
+SHA-256: `c17cd55b9b454b28adad3f20cbc5d6026473cffa5619a430fd607a0e2518ef04`
+
+`"resumed"`
+
 <a id="persistence-type-sha256-63ba8895cc09e4693cf0819fdcd18c084bef195febda5b6a23af279b3852be36"></a>
 
 ### `"retry"`
@@ -3457,6 +3493,14 @@ SHA-256: `1d77201e9587ac01c08665e7378e5a6a762bd9194b8f8d2c10e0ef7d669a3c6c`
 
 `"video/review"`
 
+<a id="persistence-type-sha256-b23e6c0fb10b6368e00566884fe8547fccc8e74fd826be1da3e9706b448c28a1"></a>
+
+### `"waiting"`
+
+SHA-256: `b23e6c0fb10b6368e00566884fe8547fccc8e74fd826be1da3e9706b448c28a1`
+
+`"waiting"`
+
 <a id="persistence-type-sha256-6f611bed14b2106542480c4a230b4a83baf76dc0d8ac0cd13319a7cb8dae7675"></a>
 
 ### `"web/deepseek-search-llm-request"`
@@ -4004,7 +4048,7 @@ SHA-256: `5808e36c95355f0e745201b5db1b6bcec4ebf5adb75d3e82d7d59cc89635ab80`
 
 SHA-256: `f0522fbc3e22c8bb7618a3c930142bf619c35c6503842363bc208d336be962ac`
 
-来源：[`packages/jubian/tool-jubian/src/generation-watch-store.ts:111`](../packages/jubian/tool-jubian/src/generation-watch-store.ts)
+来源：[`packages/jubian/tool-jubian/src/generation-watch-store.ts:123`](../packages/jubian/tool-jubian/src/generation-watch-store.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -5524,7 +5568,7 @@ SHA-256: `30d5a537b296685770b1241c4b4bbde19d5a31ff81aa23df73fab5e90b8fc65f`
 
 SHA-256: `34ffea2b49d0fb384aefb364d8d0e9e6121a1ae40dccacb77c61bb1bb08df8a0`
 
-来源：[`packages/jubian/tool-jubian/src/video-session-types.ts:25`](../packages/jubian/tool-jubian/src/video-session-types.ts)
+来源：[`packages/jubian/tool-jubian/src/video-session-types.ts:36`](../packages/jubian/tool-jubian/src/video-session-types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -6592,6 +6636,18 @@ SHA-256: `904bf499d98be4a3a5f836fcac533b6c4899569b018071e6604e1d32657d00fd`
 - `"replace"`
 - `"set"`
 
+<a id="persistence-type-sha256-c1c64a070b2ce0d0ba7bfe1c5e02fbf8cb0a3691373cf4ff98ab1fc3de29c27a"></a>
+
+### `union (3 variants)`
+
+SHA-256: `c1c64a070b2ce0d0ba7bfe1c5e02fbf8cb0a3691373cf4ff98ab1fc3de29c27a`
+
+以下类型之一：
+
+- `"cancelled"`
+- `"resumed"`
+- `"waiting"`
+
 <a id="persistence-type-sha256-c2f49004d9ae38a964e80850c87bc6849d6a872091a1d43e99eedf00c641e2a3"></a>
 
 ### `union (3 variants)`
@@ -6798,6 +6854,22 @@ SHA-256: `b14ed9d0940f30765ddd59b7fd792c0c60ac0297d7c67318ad7bead8013e047c`
 | `mediaType` | 必需 | [`ImageMediaType`](#persistence-type-sha256-2f1e6a7ebace43d727ae138ddcd352eb3813960009e5805b8c5ac84300c97716) |
 | `name` | 可选 | `string` |
 | `width` | 必需 | `number` |
+
+<a id="persistence-type-sha256-1e3d141746339153114cfc167c4150e6e53fba6247636164943874cce571005e"></a>
+
+### `{ callId, detail, episode, project, … }`
+
+SHA-256: `1e3d141746339153114cfc167c4150e6e53fba6247636164943874cce571005e`
+
+来源：[`packages/drama/tool-episode-render/src/index.ts:84`](../packages/drama/tool-episode-render/src/index.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `callId` | 必需 | `string` |
+| `detail` | 必需 | `string` |
+| `episode` | 必需 | `string` |
+| `project` | 必需 | `string` |
+| `status` | 必需 | [`union (3 variants)`](#persistence-type-sha256-c1c64a070b2ce0d0ba7bfe1c5e02fbf8cb0a3691373cf4ff98ab1fc3de29c27a) |
 
 <a id="persistence-type-sha256-1528539c63db8b23506f0209a99ce77d8ad138adfbfcee3d4769b7382d93756c"></a>
 
@@ -8197,7 +8269,7 @@ SHA-256: `3194254408aef09a9b01fab22f1e22f471120c65b432770992a2f445f74cb9fe`
 
 SHA-256: `5c1fd4488e18d2a6cd8737d89021084c190456659371ce4e909b8f9fc741d1d9`
 
-来源：[`packages/jubian/tool-jubian/src/video-session-types.ts:68`](../packages/jubian/tool-jubian/src/video-session-types.ts)
+来源：[`packages/jubian/tool-jubian/src/video-session-types.ts:79`](../packages/jubian/tool-jubian/src/video-session-types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -9637,7 +9709,7 @@ SHA-256: `9a2a9029f8d7ede05336980d8342737557f487b913bfd28853d0ab5214600ab5`
 
 SHA-256: `be95d182aef39a3613e14a7fe8e5bcb9c87ea67fe74883764a6754e63772629e`
 
-来源：[`packages/jubian/tool-jubian/src/video-session-types.ts:47`](../packages/jubian/tool-jubian/src/video-session-types.ts)
+来源：[`packages/jubian/tool-jubian/src/video-session-types.ts:58`](../packages/jubian/tool-jubian/src/video-session-types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -10080,6 +10152,22 @@ SHA-256: `37ff65426bcf130f045d3a59ef2a4648eb170cd30280cbd024108a2e9b4401d1`
 | 属性 | 存在性 | 类型 |
 |---|---|---|
 | `type` | 必需 | `"disabled"` |
+
+<a id="persistence-type-sha256-b6d92dc483547af4b1eba01df575863366f91acb24252bcfacfcb6697646198a"></a>
+
+<a id="persistence-type-eventdrama-renderverification-state"></a>
+
+### `{ type: "drama-render/verification-state" }`
+
+SHA-256: `b6d92dc483547af4b1eba01df575863366f91acb24252bcfacfcb6697646198a`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `data` | 必需 | [`{ callId, detail, episode, project, … }`](#persistence-type-sha256-1e3d141746339153114cfc167c4150e6e53fba6247636164943874cce571005e) |
+| `ignorable` | 可选 | `true` |
+| `seq` | 必需 | `number` |
+| `time` | 必需 | `number` |
+| `type` | 必需 | `"drama-render/verification-state"` |
 
 <a id="persistence-type-sha256-3ee93b06f3a125850337602bcdf155d2538c43a5c944ec55b1b3c365152d6796"></a>
 

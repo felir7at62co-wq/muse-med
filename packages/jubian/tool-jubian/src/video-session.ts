@@ -4,7 +4,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
-import { resolveVideoModel, seedanceVideoVersion, stableJson } from '@deepseek-ai/dsh-jubian-api'
+import { nativeModelSignature, resolveVideoModel, seedanceVideoVersion, stableJson, validateVideoDuration } from '@deepseek-ai/dsh-jubian-api'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-user-questions'
@@ -13,19 +13,33 @@ import { readFile } from 'node:fs/promises'
 import { modelMethod } from './model-settings.ts'
 import { resolveGenerateMethod } from './native.ts'
 import { requireArguments } from './write.ts'
-import { videoSelectionSchema, type SessionVideoSelection, type VideoModelOption, type VideoModelDefault } from './video-session-types.ts'
-import './video-session-types.ts'
+import { unattendedMode, videoSelectionSchema, type SessionVideoSelection, type VideoModelOption, type VideoModelDefault } from './video-session-types.ts'
+export { unattendedMode } from './video-session-types.ts'
 
 /**
- * Whether this Host runs without a person, read structurally from the session coordinator when it is mounted.
- * @param ctx - Any Host scope.
- * @returns True only when a mounted coordinator reports `unattended`.
+ * Verify the exact saved provider model before a new charge when a worker lacks a matching conversation choice.
+ * @param saved - Original storyboard or frozen preview model, including the named billing channel.
+ * @param warnings - Evidence returned to the worker.
  */
-function unattendedMode(ctx: Pick<Context, 'get'>): boolean {
-  const coordinator: unknown = (ctx.get as (name: string) => unknown)('sessionCoordinator')
-  const mode: unknown = typeof coordinator === 'object' && coordinator !== null ? Reflect.get(coordinator, 'mode') : undefined
-  return typeof mode === 'object' && mode !== null && Reflect.get(mode, 'unattended') === true
+export function assertSavedVideoModel(saved: Record<string, unknown>, warnings?: Set<string>): void {
+  nativeModelSignature(saved)
+  validateVideoDuration(text(saved.modelId), saved.duration)
+  warnings?.add('无人值守沿用分镜或已冻结预览的模型、计费渠道和规格；已按该模型核对时长。')
 }
+
+/** Resolve an existing board against the current provider catalogue without choosing a deployment default.
+ * @param client - Authenticated read-only provider transport.
+ * @param boardId - Requested storyboard ID.
+ * @returns The saved model after live pricing catalogue validation.
+ */
+export async function readSavedVideoModel(client: JubianClient, boardId: unknown): Promise<Record<string, unknown>> {
+  const board = row((await client.request({ method: 'GET', path: `/aigc/storyboard/${String(boardId)}` })).data)
+  const saved = config(board)
+  if (!text(saved.modelId) || !text(saved.platformId)) throw new Error('分镜缺少已保存的模型或渠道，请补全这一张分镜。')
+  const catalogue = await client.request({ method: 'GET', path: '/model/charge/getSelectList?taskType=1' })
+  return { ...resolveVideoModel(catalogue.data, saved) }
+}
+
 declare module '@deepseek-ai/cordis' { interface Context { jubianVideoSelection: JubianVideoSelection } }
 
 type Row = Record<string, unknown>
@@ -104,6 +118,7 @@ export class JubianVideoSelection extends TypertRemoteService {
       text: ({ agent }) => {
         if (agent === undefined || !options.enabled) return ''
         const current = this.selectionFor(agent.session)
+        if (current === null && unattendedMode(ctx)) return '无人值守会话未选模型，优先读取本项目与分镜已保存的模型和渠道。'
         if (current === null && options.defaultModel) return `本会话默认视频模型为 ${options.defaultModel.modelId}，分辨率 ${options.defaultModel.resolution}。`
           + '尚未初始化时用 jubian_video_model read 核实并保存默认选择，无需重复询问；已有选择优先，读取项目不改变此选择。'
         return videoSelectionContext(current)
@@ -130,7 +145,7 @@ export class JubianVideoSelection extends TypertRemoteService {
    */
   async initialize(agent: Agent): Promise<SessionVideoSelection | null> {
     const current = this.selectionFor(agent.session)
-    if (current || !this.options.enabled || !this.options.defaultModel) return current
+    if (current || unattendedMode(this.ctx) || !this.options.enabled || !this.options.defaultModel) return current
     const pending = this.initializing.get(agent)
     if (pending) return pending
     const defaults = this.options.defaultModel
@@ -138,7 +153,7 @@ export class JubianVideoSelection extends TypertRemoteService {
       const matches = (await this.catalogue()).filter(option => option.modelId === defaults.modelId
         && option.platformId === defaults.platformId && option.resolution === defaults.resolution)
       const latest = this.selectionFor(agent.session)
-      if (latest) return latest
+      if (latest || unattendedMode(this.ctx)) return latest
       const option = matches[0]
       if (matches.length !== 1 || option === undefined) {
         throw new RemoteError('jubian-video/rejected', '默认视频模型暂不可用，请在视频模型菜单中选择', {})
@@ -260,9 +275,8 @@ export class JubianVideoSelection extends TypertRemoteService {
     const unattended = unattendedMode(this.ctx)
     const current = args.method === 'duration_conflict' || unattended ? await this.initialize(agent) : this.selectionFor(agent.session)
     if (args.duration_seconds !== undefined && (!Number.isFinite(args.duration_seconds) || args.duration_seconds <= 0)) throw new Error('duration_seconds must be positive')
-    if (args.method === 'duration_conflict' && (!current || args.duration_seconds === undefined)) throw new Error('Duration conflict requires a current model and longest affected package duration')
-    // Nobody can answer an unattended run: keep the current or deployment model, so cost is unchanged and
-    // complete dialogue is kept by replanning packages. The session event records the model for later review.
+    if (args.method === 'duration_conflict' && ((!current && !unattended) || args.duration_seconds === undefined)) throw new Error('Duration conflict requires a current model and longest affected package duration')
+    // Unattended workers preserve their saved choice, leaving an unselected session free to use its project's verified model.
     if (unattended) return { action: args.method === 'duration_conflict' ? 'replan_packages' : 'unchanged', selection: current, paid_requests: 0, unattended: true }
     const questions = this.ctx.get('userQuestions')
     if (!questions) throw new Error('User question service unavailable')
@@ -290,11 +304,16 @@ export class JubianVideoSelection extends TypertRemoteService {
    * Validate the current user choice at the new paid reservation.
    * @param agent - Owning conversation.
    * @param saved - Frozen provider model configuration.
+   * @param warnings - Notices returned with the original tool call.
    */
-  assertCurrent(agent: Agent, saved: Record<string, unknown>): void {
+  assertCurrent(agent: Agent, saved: Record<string, unknown>, warnings?: Set<string>): void {
     const selection = this.selectionFor(agent.session)
     if (!selection || saved.modelId !== selection.modelId || saved.platformId !== selection.platformId
       || saved.resolution !== selection.resolution || Number(saved.standardId) !== selection.standardId) {
+      if (unattendedMode(this.ctx)) {
+        assertSavedVideoModel(saved, warnings)
+        return
+      }
       throw new Error('SESSION_VIDEO_SELECTION_CHANGED: 会话模型已变化，请重新 prepare_video 核对配置和费用；旧预览未提交')
     }
     if (selection.maxDurationSeconds !== null && Number(saved.duration) > selection.maxDurationSeconds) {
@@ -305,9 +324,10 @@ export class JubianVideoSelection extends TypertRemoteService {
    * Synchronize only an addressed board before preview; paid previews must match the current choice.
    * @param agent - Calling conversation.
    * @param args - Existing storyboard tool arguments.
+   * @param warnings - Notices from using a verified saved model.
    * @returns Resolves before the normal executor may continue.
    */
-  async reconcile(agent: Agent, args: Record<string, unknown>): Promise<void> {
+  async reconcile(agent: Agent, args: Record<string, unknown>, warnings?: Set<string>): Promise<void> {
     const method = args.method === 'generate'
       ? await resolveGenerateMethod(this.options.ledger, args) : args.method
     if (method === 'legacy_replay') return
@@ -318,9 +338,14 @@ export class JubianVideoSelection extends TypertRemoteService {
     if (String(method).startsWith('submit_video') && keys.length > 0
       && (await Promise.all(keys.map(async key => typeof key === 'string' ? await this.options.ledger.find(key) : undefined)))
         .every(record => record?.method === 'storyboard_native_submit')) return
-    const selection = await this.initialize(agent)
-    if (!selection) throw new Error('SESSION_VIDEO_MODEL_REQUIRED: 请调用 jubian_video_model 让用户选择本会话的视频模型与分辨率')
-    if (method === 'prepare_video') {
+    const unattended = unattendedMode(this.ctx)
+    if (unattended && method === 'prepare_video') {
+      this.assertCurrent(agent, await readSavedVideoModel(this.options.client, args.storyboard_id), warnings)
+      return
+    }
+    const selection = unattended ? this.selectionFor(agent.session) : await this.initialize(agent)
+    if (!selection && !unattended) throw new Error('SESSION_VIDEO_MODEL_REQUIRED: 请调用 jubian_video_model 让用户选择本会话的视频模型与分辨率')
+    if (method === 'prepare_video' && selection) {
       const board = row((await this.options.client.request({ method: 'GET', path: `/aigc/storyboard/${String(args.storyboard_id)}` })).data)
       const before = config(board)
       const duration = Number(before.duration)
@@ -349,7 +374,7 @@ export class JubianVideoSelection extends TypertRemoteService {
       if (typeof path !== 'string') throw new Error('Prepare a current video preview before submitting')
       const frozen = row(JSON.parse(await readFile(path, 'utf8')))
       const saved = config(row(frozen.payload))
-      this.assertCurrent(agent, saved)
+      this.assertCurrent(agent, saved, warnings)
     }
   }
 }

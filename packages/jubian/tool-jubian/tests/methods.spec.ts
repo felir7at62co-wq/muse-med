@@ -3048,17 +3048,18 @@ it.each([
 it('dispatches original-key recovery with its signal and retains unknown when ownership is absent', async () => {
   const { client, calls } = stubClient(() => { throw new Error('No provider request is allowed') })
   const signal = new AbortController().signal
+  const warnings = new Set<string>()
   const args = { method: 'reconcile_video', project_dir: root, idempotency_key: 'original-key' }
   const reconcile = vi.spyOn(Native, 'recoverVideoSubmission')
     .mockResolvedValueOnce({ status: 'submitted', task_id: '42', replayed: true })
     .mockResolvedValueOnce(undefined)
   try {
-    expect(await storyboardMethod(client, ledger, args, { signal }))
+    expect(await storyboardMethod(client, ledger, args, { signal, warnings }))
       .toEqual({ status: 'submitted', task_id: '42', replayed: true })
     expect(await storyboardMethod(client, ledger, args, { signal }))
       .toEqual({ status: 'reconcile_required', task_id: null })
-    expect(reconcile).toHaveBeenNthCalledWith(1, client, ledger, root, 'original-key', signal)
-    expect(reconcile).toHaveBeenNthCalledWith(2, client, ledger, root, 'original-key', signal)
+    expect(reconcile).toHaveBeenNthCalledWith(1, client, ledger, root, 'original-key', signal, warnings)
+    expect(reconcile).toHaveBeenNthCalledWith(2, client, ledger, root, 'original-key', signal, undefined)
     expect(calls).toEqual([])
     expect(await ledger.records()).toEqual([])
   } finally { reconcile.mockRestore() }

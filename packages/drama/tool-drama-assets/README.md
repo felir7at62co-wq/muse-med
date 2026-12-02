@@ -116,7 +116,7 @@ The workflow is matching preview → reuse recommendations → user confirmation
 | `disposition` | One `{status, note}` per unregistered asset, carried across runs |
 | `blocking` | Unregistered asset ids with no `registered` or `ignored` decision |
 | `ignored_without_note` | Ignored asset ids whose note is empty |
-| `ready` | Whether `issues`, `blocking` and `ignored_without_note` are all empty |
+| `ready` | Whether blocking manifest issues, unresolved decisions and missing disposition notes are all clear |
 | `policy` | The paid-generation policy the gate reads: KU_AI at 0.12 CNY per image, at most 3 attempts, 0.36 CNY worst case |
 
 Two rules close the loop. An asset a person registers in the manifest is recognized on the next `reconcile` and its disposition becomes `registered` automatically, keeping whatever note it had. An asset that was used and whose material is still `Active` but whose asset row carries a `delFlag` other than `"0"` is not an asset: only alive rows are compared.
@@ -125,7 +125,7 @@ A manifest this comparison cannot read is reported, not refused. `jubian_organiz
 
 The tool result is not the evidence file. The file follows the pipeline's own spelling — an absent provider field is JSON `null` — while the tool result spells the same fact as an empty string or `0`, because the tool schema has no nullable scalar. `0` is never a category the provider issues, so `asset_type: 0` reads as "no category number".
 
-`ready` is `issues`, `blocking` and `ignored_without_note` together: a comparison whose local side could not be read reports an asset the remote already holds as unregistered, and that verdict is what a paid creation would act on. `dispose` carries the `issues` the evidence already holds rather than recomputing them, so a disposition cannot turn that verdict back into a ready one. The host gate additionally requires a fresh `ran_at`, which `dispose` does not write: a project whose only evidence is a bare `dispose` result is reported `ready: true` and is still refused by the gate as unusable.
+`ready` considers blocking manifest issues, `blocking` and `ignored_without_note`. A fully readable legacy `assets` array adds an advisory to the result. Incomplete rows still block readiness: a comparison whose local side could not be read reports an asset the remote already holds as unregistered, and that verdict is what a paid creation would act on. `dispose` carries the `issues` the evidence already holds rather than recomputing them, so a disposition cannot turn that verdict back into a ready one. The host gate additionally requires a fresh `ran_at`, which `dispose` does not write: a project whose only evidence is a bare `dispose` result is reported `ready: true` and is still refused by the gate as unusable.
 
 -----
 

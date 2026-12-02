@@ -429,6 +429,21 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(paid_ready(self.root, ["01"])["status"], "passed")
         self.assertEqual(paid_ready(self.root, ["02"])["status"], "blocked")
 
+    def test_unattended_range_excludes_unsigned_predecessor_and_reports_it_only_for_requested_episode(self):
+        self.manifest({"01": self.episode("01"), "02": self.episode("02")})
+        accepted = write_pass_records(self.root, ["02"], unattended=True)
+        self.assertEqual(accepted["accept_status"], "passed")
+        result = paid_ready(self.root, ["02"], unattended=True)
+        self.assertEqual(result["status"], "passed")
+        self.assertIn("01", result["warnings"][0])
+        self.assertEqual(set(result["episode_warnings"]), {"02"})
+        self.assertEqual(result["warnings"], accepted["episodes"]["02"]["warnings"])
+        self.assertFalse(audit_project(self.root)["episodes"]["01"]["accepted"])
+        self.assertEqual(paid_ready(self.root, ["01", "02"], unattended=True)["status"], "blocked")
+        self.assertEqual(paid_ready(self.root, ["03"], unattended=True)["status"], "blocked")
+        put(self.root / "shots/第02集镜头脚本.md", SHOT_02.replace("第二集。", "改写了。"))
+        self.assertEqual(paid_ready(self.root, ["02"], unattended=True)["status"], "blocked")
+
     def test_episode_only_acceptance_keeps_legacy_scope_and_real_content_checks(self):
         self.manifest({"01": self.episode("01"), "02": self.episode("02")})
         manifest_path = self.root / "episodes/manifest.json"

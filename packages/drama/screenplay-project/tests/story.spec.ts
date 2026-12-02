@@ -912,8 +912,16 @@ it('accepts an explicit nonapplicable dimension and refuses inventories bound to
   item.scope_sha256 = storyScopeDigest(file, item); item.sha256 = inventoryDigest(item)
   expect(() => { validateInventory(file, item) }).not.toThrow()
   expect(() => inventoryEvidence(file, '0'.repeat(64), item, brandString<ActorId>('other'), SessionSeq(90), []))
-    .toThrow('self_check_actor')
+    .toThrow('self_check_read_required')
   expect(() => inventoryEvidence(file, '0'.repeat(64), item, actor, undefined, [])).toThrow('self_check_step')
+  const replacement = brandString<ActorId>('replacement'), hash = '0'.repeat(64)
+  const read = { actor: replacement, project_id: file.id, project_sha256: hash, revision: file.revision,
+    step: SessionSeq(1), reads: inventoryReads(file, item) }
+  await reviewedInventory(); const review = (await current()).story_inventories!.at(-1)!.review!
+  const evidence = inventoryEvidence(file, hash, item, replacement, SessionSeq(2), [read])
+  item.review = { ...review, actor: replacement, evidence }
+  expect(validInventoryReview(file, item)).toBe(true)
+  expect(() => inventoryEvidence(file, '1'.repeat(64), item, replacement, SessionSeq(2), [read])).toThrow('self_check_read_required')
 })
 
 it.each(['missing', 'actor', 'creation', 'context', 'subject', 'length', 'read_kind', 'read_id', 'read_digest',

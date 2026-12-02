@@ -173,6 +173,23 @@ describe('stored ordinary assignments', () => {
 })
 
 describe('stored dispatch intents', () => {
+  it('preserves new direct instructions received before a queued redispatch resumes after restart', async () => {
+    const test = await fixture()
+    const { task, worker } = await settledAssignment(test)
+    const previous = latest(task), nextBrief = fresh()
+    const queued = { ...task, attempts: [...task.attempts, { ...previous, revision: 2, messageId: nextBrief,
+      briefId: nextBrief, noticeId: fresh(), forwardedIds: [], status: 'dispatching' as const, notifiedStatus: null,
+      createSession: false, queuedForWorker: true, redispatch: { after: previous.status } }] }
+    worker.session.append('user/message', humanInput('先暂停第二集，等我确认新剧本。'), { surfaceOp: 'append' })
+    await test.ctx.sessions.flush(worker.session)
+    await restart(test, [queued], { unattended: true, redispatchLimit: 3 })
+    const result = await waitTask(test, item => latest(item).notifiedStatus === 'interrupted')
+    await drained(test)
+    expect(latest(result).attention?.reason).toContain('new human input')
+    expect(current(test, task.id).attempts).toHaveLength(2)
+    expect((await workerEvents(test, worker.id)).some(event => event.type === 'user/message' && event.data.id === nextBrief)).toBe(false)
+  })
+
   it('keeps a recovered dispatch accepted while its spliced input is still pending, without resending it', async () => {
     const test = await fixture()
     const { task, worker } = await settledAssignment(test)

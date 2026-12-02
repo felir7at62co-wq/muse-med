@@ -12,6 +12,16 @@ import type {} from '@deepseek-ai/dsh-session-projection'
 import { z } from 'zod'
 import type { DurationBudget, ShotIssue } from './types.ts'
 
+/**
+ * Read the optional coordinator's mode when compiling or restoring a shot plan.
+ * @param ctx - Current Host scope, including standalone installations.
+ * @returns True only when the coordinator explicitly enables unattended work.
+ */
+export function unattendedMode(ctx: Pick<Context, 'get'>): boolean {
+  const coordinator = ctx.get('sessionCoordinator') as { mode?: { unattended?: unknown } } | null | undefined
+  return coordinator?.mode?.unattended === true
+}
+
 const packageSchema = z.object({ index: z.number().int(), shots: z.array(z.number().int()), submit_seconds: z.number().positive() })
 const reviewSchema = z.object({
   review_mode: z.literal('advisory'), method: z.enum(['preview', 'compile']), script: z.string(),
@@ -115,10 +125,12 @@ function recheckText(review: SavedReview, selection: SessionVideoSelection): str
  * @param agent - Calling conversation, absent for direct non-agent calls.
  * @param provided - Old optional tool argument, used only to explain ignored values.
  * @param issues - Call-owned advisory findings.
+ * @param recover - Read-only lookup of an episode-bound, verified frozen preview.
  * @returns Actual session model and capability, with null for unavailable or unknown limits.
  */
 export async function sessionDurationBudget(
   ctx: Context, agent: Agent | undefined, provided: number | undefined, issues: ShotIssue[],
+  recover?: () => Promise<SessionVideoSelection | null>,
 ): Promise<DurationBudget> {
   const service = ctx.get('jubianVideoSelection')
   if (service === undefined) throw new Error('drama_shot sessionVideoSelection 需要会话视频模型服务。')
@@ -126,7 +138,13 @@ export async function sessionDurationBudget(
   if (agent !== undefined) {
     selection = service.current(agent)
     if (selection === null) {
-      try { selection = await service.initialize(agent) } catch (error) {
+      try {
+        if (unattendedMode(ctx)) {
+          if (recover) selection = await recover()
+          if (selection) issues.push({ severity: 'warning', shot: 0, line: 0, code: 'session_video_frozen_preview',
+            message: '已从本项目本集同版脚本的冻结预览恢复选型，并按当前模型目录核实时长。' })
+        } else selection = await service.initialize(agent)
+      } catch (error) {
         issues.push({ severity: 'warning', code: 'session_video_unavailable', shot: 0, line: 0,
           message: `暂时无法核实会话视频模型：${error instanceof Error ? error.message : String(error)}。本次保留原镜头，不采用传入的旧时长上限，请核对选择后重新预览。` })
       }

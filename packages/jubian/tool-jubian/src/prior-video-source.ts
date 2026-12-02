@@ -1,8 +1,9 @@
-/** Verify an original provider generation against a fresh native download in the same ordinary Session. */
+/** Verify an original provider generation against a fresh native download from its project. */
 import { createHash } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
 import { lstat, open, realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { MEDIA_LIMITS } from '@deepseek-ai/dsh-jubian-api'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
@@ -19,6 +20,8 @@ declare module '@deepseek-ai/cordis' {
 }
 
 const id = z.number().int().positive()
+const projectId = z.union([id, z.string().regex(/^[1-9]\d*$/u).transform(Number).pipe(id)])
+const projectConfig = z.object({ script_id: projectId.optional(), jubian_script_id: projectId.optional() })
 const digest = z.hash('sha256')
 const path = z.string().min(1).max(32767).refine(isAbsolute)
 const identity = z.object({ scriptId: id, episodeId: id, storyboardId: id, taskId: id, subtaskId: id, firstResultId: id })
@@ -40,7 +43,7 @@ const historyBody = z.object({ [TOOL_BODY_META_KEY]: z.object({ historical_video
 const downloadBody = z.object({ [TOOL_BODY_META_KEY]: download.extend({ reused: z.literal(false) }) })
 const stateSchema = z.object({
   inheritedEventCount: z.number().int().nonnegative(), pending: z.record(z.string(), pending),
-  originals: z.record(z.string(), original), downloads: z.record(z.string(), download),
+  originals: z.record(z.string(), original), downloads: z.record(z.string(), download), queried: z.record(z.string(), z.literal(true)),
 })
 type State = z.infer<typeof stateSchema>
 type Pending = z.infer<typeof pending>
@@ -83,7 +86,8 @@ function start(state: State, key: string, name: string, args: unknown): State {
   const { script_id: scriptId, storyboard_id: storyboardId } = parsed.data
   // A renewed read of this card invalidates any older observation, even if the read is incomplete.
   const otherCard = (fact: { scriptId: number; storyboardId: number }) => fact.scriptId !== scriptId || fact.storyboardId !== storyboardId
-  return { ...state, originals: Object.fromEntries(Object.entries(state.originals).filter(([, fact]) => otherCard(fact))),
+  return { ...state, queried: newest(state.queried, JSON.stringify([scriptId, storyboardId]), true as const),
+    originals: Object.fromEntries(Object.entries(state.originals).filter(([, fact]) => otherCard(fact))),
     pending: newest<Pending>(Object.fromEntries(Object.entries(state.pending)
       .filter(([, call]) => call.kind === 'download' || otherCard(call))), key, { kind: 'sources', scriptId, storyboardId }) }
 }
@@ -181,12 +185,12 @@ export interface HistoricalVideoSourceVerifier {
 /**
  * Install original generation evidence read by the local repair and source approval flows.
  * @param ctx - Scope owning the Session projection registry.
- * @returns The same-Session source verifier.
+ * @returns A verifier for the native source history and its current on-disk bytes.
  */
 export async function createHistoricalVideoSourceVerifier(ctx: Context): Promise<HistoricalVideoSourceVerifier> {
   const projection = await ctx.sessionProjections.register({
-    key: 'jubianHistoricalOriginalSource', stateVersion: 1, stateSchema,
-    init: (_header, inheritedEventCount) => ({ inheritedEventCount, pending: {}, originals: {}, downloads: {} }),
+    key: 'jubianHistoricalOriginalSource', stateVersion: 2, stateSchema,
+    init: (_header, inheritedEventCount) => ({ inheritedEventCount, pending: {}, originals: {}, downloads: {}, queried: {} }),
     apply: capture,
   })
   return async (session, input, signal) => {
@@ -196,7 +200,62 @@ export async function createHistoricalVideoSourceVerifier(ctx: Context): Promise
       throw new Error('HISTORICAL_VIDEO_SOURCE_SESSION: 请在当前普通 Muse 会话核验本项目的原片。')
     }
     const key = sourceKey(input)
-    const state = projection.stateOf(session)
+    const local = projection.stateOf(session)
+    let state = local
+    let reload: () => State | Promise<State> = () => projection.stateOf(session)
+    const card = JSON.stringify([input.scriptId, input.storyboardId])
+    if (!local.queried[card]) {
+      const registry = ctx.get('workspaceRegistry')
+      const memberships = registry?.list().filter(item => item.sessionIds.includes(session.id))
+      const workspace = memberships?.length === 1 ? memberships[0] : undefined
+      const projectRoot = workspace && await realpath(input.projectDir)
+      const workspaceRoot = workspace && await realpath(workspace.path)
+      if (workspace && workspaceRoot && projectRoot && (samePath(workspaceRoot, projectRoot) || contained(workspaceRoot, projectRoot))) {
+        const config = await readEpisodeBytes(resolve(input.projectDir, 'project_config.json'), 1024 * 1024, signal)
+        let ownerId: number | undefined
+        if (config) {
+          try {
+            const parsed = projectConfig.safeParse(JSON.parse(config.toString('utf8').replace(/^\uFEFF/u, '')))
+            if (parsed.success) {
+              const ids = new Set([parsed.data.script_id, parsed.data.jubian_script_id].filter(value => value !== undefined))
+              if (ids.size === 1) ownerId = ids.values().next().value
+            }
+          } catch { /* Invalid project identity cannot transfer an original. */ }
+        }
+        if (ownerId === input.scriptId) for (const worker of workspace.sessionIds) {
+          if (worker === session.id) continue
+          const read = async () => {
+            const members = registry?.get(workspace.id)?.sessionIds
+            if (!members?.includes(session.id) || !members.includes(worker)) return undefined
+            const inspect = (saved: Session) => saved.header.origin === 'subagent' ? undefined : projection.stateOf(saved)
+            const live = ctx.get('sessions')?.get(worker)
+            if (live !== undefined) return inspect(live)
+            try { return await ctx.get('sessionQuery')?.inspectSession(worker, inspect, signal) }
+            catch (error) {
+              if (error instanceof Error && 'code' in error && error.code === 'SESSION_QUERY_SESSION_NOT_FOUND') return undefined
+              throw error
+            }
+          }
+          const candidate = await read()
+          const source = candidate?.originals[key]
+          if (!source) continue
+          const keyForDownload = downloadKey(input.sourcePath, source.originalUrlSha256)
+          const download = candidate.downloads[keyForDownload]
+          if (!download) continue
+          const prior = state.downloads[keyForDownload]
+          if (state !== local && (state.originals[key]?.originalUrlSha256 !== source.originalUrlSha256
+            || prior?.sha256 !== download.sha256 || prior.bytes !== download.bytes)) {
+            throw Error('HISTORICAL_VIDEO_SOURCE_CHANGED: 原片来源在不同工作会话中冲突，请重查本集同卡。')
+          }
+          state = candidate
+          reload = async () => {
+            const saved = await read()
+            if (!saved || projection.stateOf(session).queried[card]) throw Error('HISTORICAL_VIDEO_SOURCE_CHANGED: 归属或原片历史已更新。')
+            return saved
+          }
+        }
+      }
+    }
     const original = state.originals[key]
     if (original === undefined) {
       throw new Error('HISTORICAL_VIDEO_SOURCE_RESULT: 当前会话缺少本集同卡原始生成的核验，请先用 jubian_video sources 查询。')
@@ -219,9 +278,10 @@ export async function createHistoricalVideoSourceVerifier(ctx: Context): Promise
       if (!saved.success || !samePath(saved.data.path, mediaPath) || saved.data.sha256 !== observed.sha256
         || saved.data.bytes !== observed.bytes || saved.data.source_sha256 !== observed.source_sha256) throw changed()
       const sha256 = await currentDigest(mediaPath, observed.bytes, signal)
-      const current = projection.stateOf(session)
-      if (sha256 === undefined || `sha256:${sha256}` !== observed.sha256 || current.originals[key] !== original
-        || current.downloads[sourceKeyForDownload] !== observed) throw changed()
+      const current = await reload()
+      const sameReceipt = state === local ? Object.is : isDeepStrictEqual
+      if (sha256 === undefined || `sha256:${sha256}` !== observed.sha256 || !sameReceipt(current.originals[key], original)
+        || !sameReceipt(current.downloads[sourceKeyForDownload], observed)) throw changed()
       signal.throwIfAborted()
       return { path: mediaPath, sha256, receiptPath, urlSha256: observed.source_sha256 }
     } catch {
