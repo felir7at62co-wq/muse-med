@@ -13,8 +13,8 @@
  */
 export const PAGE_BASE: string = import.meta.env.BASE_URL
 
-/** Platforms Muse publishes an installer for. */
-export type Target = 'mac-arm64' | 'win-x64'
+/** Platforms Muse publishes an installer for: the desktop app on Mac and Windows, and the Android app. */
+export type Target = 'mac-arm64' | 'win-x64' | 'android'
 
 /** One platform's installer, exactly as the publish step wrote it. */
 export interface Release {
@@ -35,9 +35,16 @@ export interface Feed {
 }
 
 /** How the page treats the visitor's machine. */
-export type Visitor = 'mac-arm64' | 'win-x64' | 'mac-intel' | 'other'
+export type Visitor = 'mac-arm64' | 'win-x64' | 'mac-intel' | 'android' | 'other'
 
-const TARGETS: readonly Target[] = ['mac-arm64', 'win-x64']
+const TARGETS: readonly Target[] = ['mac-arm64', 'win-x64', 'android']
+
+/**
+ * Whether a target is the desktop app (the page's 电脑版 block) rather than the phone app (手机版).
+ * @param target Installer target.
+ * @returns True for Mac and Windows.
+ */
+export const isDesktop = (target: Target): boolean => target !== 'android'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -109,12 +116,13 @@ export async function architectureOf(agent: UserAgentHints | undefined): Promise
  * @param userAgent `navigator.userAgent`.
  * @param platform `navigator.platform` (the deprecated property Safari still answers).
  * @param architecture `navigator.userAgentData?.architecture`, when the browser offers it.
- * @returns The matching target, an Intel Mac, or `other` when the page cannot tell.
+ * @returns The matching target, an Intel Mac, an Android phone, or `other` when the page cannot tell (an iPhone among them).
  */
 export function visitorOf(userAgent: string, platform: string, architecture?: string): Visitor {
   const agent = userAgent.toLowerCase()
   if (/windows|win32|win64/u.test(agent) || /^win/u.test(platform)) return 'win-x64'
-  if (/android|iphone|ipad|ipod/u.test(agent)) return 'other'
+  if (/android/u.test(agent)) return 'android'
+  if (/iphone|ipad|ipod/u.test(agent)) return 'other'
   const mac = /macintosh|mac os x/u.test(agent) || /^mac/u.test(platform)
   if (!mac) return 'other'
   return architecture === 'x86' ? 'mac-intel' : 'mac-arm64'
@@ -127,6 +135,7 @@ export function visitorOf(userAgent: string, platform: string, architecture?: st
  */
 export function featuredTarget(visitor: Visitor): Target | null {
   if (visitor === 'win-x64') return 'win-x64'
+  if (visitor === 'android') return 'android'
   if (visitor === 'mac-arm64' || visitor === 'mac-intel') return 'mac-arm64'
   return null
 }
@@ -136,7 +145,7 @@ export function featuredTarget(visitor: Visitor): Target | null {
  * @param target Installer target.
  * @returns Chinese name used in buttons and card titles.
  */
-export const targetName = (target: Target): string => (target === 'win-x64' ? 'Windows' : 'Mac')
+export const targetName = (target: Target): string => (target === 'win-x64' ? 'Windows' : target === 'android' ? '安卓' : 'Mac')
 
 /**
  * Format a byte count for the card.
