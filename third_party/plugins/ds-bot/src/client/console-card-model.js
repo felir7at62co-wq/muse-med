@@ -37,6 +37,17 @@ export function embeddedUrl(url) {
 }
 
 /**
+ * Whether a page can open in a frame of the chat itself: the web client served from the console's own origin (the gateway's
+ * relay), where the browser already holds the person's console sign-in.
+ * @param {string} url - The page as the tool named it.
+ * @param {string} here - The chat page's own origin.
+ * @returns {boolean} True when both share one origin.
+ */
+export function framesHere(url, here) {
+  try { return new URL(url).origin === here } catch { return false }
+}
+
+/**
  * Seats for live console pages: at most `max` cards hold one; a card that takes a seat when all are held sends the one held
  * longest back to its folded state, and when a seat is left the card folded last opens again.
  * @param {number} [max] - Seats.

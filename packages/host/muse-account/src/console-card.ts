@@ -1,7 +1,8 @@
 /**
  * Console pages as cards in the chat. `muse_console_card` names a page of the team's web console (tasks, candidates, the script
- * library, a script to read, the feedback inbox); the chat draws it as a card that holds the live page, signed in as the person,
- * so they read and act on it with the console's own rules. The tool reads and changes nothing itself.
+ * library, a script to read, the feedback inbox, projects and one project's tabs, the 剧变 projects); the chat draws it as a card
+ * that holds the live page, signed in as the person, so they read and act on it with the console's own rules. The tool reads and
+ * changes nothing itself.
  *
  * The desktop shows the page in its own browser partition with the person's saved Muse login. `museConsoleSession` gives that
  * login to the Host's desktop glue, which hands it to the desktop's main process; it never reaches a tool result, the
@@ -22,11 +23,16 @@ const fieldsOf = (value: unknown): Record<string, unknown> => (typeof value === 
 export const CONSOLE_CARD_TOOL = 'muse_console_card'
 
 /** The console pages a card can show. */
-export const CONSOLE_BOARDS = ['tasks', 'candidates', 'scripts', 'my_scripts', 'script', 'feedback', 'usage', 'quota', 'records'] as const
+export const CONSOLE_BOARDS = ['tasks', 'candidates', 'scripts', 'my_scripts', 'script', 'feedback', 'usage', 'quota', 'records', 'projects', 'project',
+  'jubian_projects', 'jubian_project'] as const
 /** The boards a card draws from the console's figures, opening the full page in full screen. */
 export const FIGURE_BOARDS: ReadonlySet<ConsoleBoard> = new Set(['usage', 'quota', 'records'])
 /** One console page a card can show. */
 export type ConsoleBoard = typeof CONSOLE_BOARDS[number]
+/** The tabs of one project's page: 总览, 工作台 (the video workbench), 资产 and 资产卡. */
+export const PROJECT_TABS = ['overview', 'workbench', 'assets', 'asset_card'] as const
+/** One tab of a project's page. */
+export type ProjectTab = typeof PROJECT_TABS[number]
 
 /** What a card shows: the page and the part of it the person should see first. */
 export interface ConsoleCardRequest {
@@ -42,6 +48,12 @@ export interface ConsoleCardRequest {
   readonly range?: string | undefined
   /** records: image or video. */
   readonly kind?: string | undefined
+  /** project: the drama, by its name in the console. */
+  readonly project?: string | undefined
+  /** project: the tab to open; overview when omitted. */
+  readonly tab?: ProjectTab | undefined
+  /** jubian_project: the 剧变 project id. */
+  readonly jubian_id?: number | undefined
 }
 
 /** The person's saved login for the console's pages, for the desktop's own browser partition. */
@@ -87,14 +99,39 @@ export function consolePagePath(request: ConsoleCardRequest): string {
       if (!/^[0-9a-f]{32}$/u.test(request.feedback_id)) fail('feedback_id 是 32 位小写十六进制编号。')
       return `/feedback?id=${request.feedback_id}`
     }
+    case 'projects': return '/projects'
+    case 'project': return projectPath(request)
+    case 'jubian_projects': return '/projects?src=jubian'
+    case 'jubian_project': return `/jubian/project?id=${String(positive(request.jubian_id, 'jubian_id') ?? fail('board=jubian_project 要给 jubian_id。'))}`
+  }
+}
+
+/** The page of one tab of a project; the console names projects by their drama name. */
+function projectPath(request: ConsoleCardRequest): string {
+  const name = request.project?.trim() ?? ''
+  if (name === '') fail('board=project 要给 project（项目名）。')
+  if (Array.from(name).length > 100) fail('project 最长 100 个字。')
+  const query = new URLSearchParams({ p: name })
+  switch (request.tab ?? 'overview') {
+    case 'overview': return `/project?${query}`
+    case 'assets': return `/assets?${query}`
+    case 'asset_card': return `/asset-card?${query}`
+    case 'workbench': {
+      const episode = positive(request.episode, 'episode')
+      if (episode !== undefined) query.set('ep', String(episode))
+      return `/workbench?${query}`
+    }
   }
 }
 
 /** The card's heading when the call names none. */
 const HEADINGS: Readonly<Record<ConsoleBoard, string>> = {
   tasks: '任务表', candidates: '候选单', scripts: '剧本库', my_scripts: '我的剧本', script: '剧本', feedback: '意见箱',
-  usage: '用量', quota: '额度', records: '生成记录',
+  usage: '用量', quota: '额度', records: '生成记录', projects: '项目', project: '项目', jubian_projects: '剧变项目', jubian_project: '剧变项目',
 }
+
+/** A project card's heading after the drama's name. */
+const TAB_WORDS: Readonly<Record<ProjectTab, string>> = { overview: '总览', workbench: '工作台', assets: '资产', asset_card: '资产卡' }
 
 /** Where the console's pages are and where the saved login lies. */
 export interface ConsoleCardOptions {
@@ -125,24 +162,30 @@ export function mountMuseConsoleCard(ctx: Context, options: ConsoleCardOptions):
   ctx.effect(() => ctx.tools.register(defineTool({
     name: CONSOLE_CARD_TOOL, deferLoading: true,
     description: 'Show the person a page of the team\'s web console (管理台) as a card in the chat. The card holds the live page signed in as the person, '
-      + 'so they read it and act on it themselves under the console\'s own rules: tasks (任务表, optionally scrolled to task_row), candidates (候选单: '
-      + 'dramas ready to start), scripts (剧本库), my_scripts (the scripts this person claimed), script (one script to read, optionally at an episode or '
-      + 'a version), feedback (意见箱, optionally one item by feedback_id), and three that the card draws as figures with the full page in full screen: '
-      + 'usage (用量: spend, chat words and generations over a range, for the person or, for a lead or administrator without person, everyone they see), '
-      + 'quota (额度: this month\'s quota, for leads and administrators) and records (生成记录: the newest image or video jobs). Show one when the person wants to see, check or work on one of these, or when '
-      + 'seeing the page helps them decide; one card per page is enough. The card is for the person: to read the data yourself use muse_console_read, '
-      + 'and to change something on their behalf use muse_console_change, which asks them where the console requires it. On the desktop the card holds '
-      + 'the page itself; elsewhere it offers a link that opens it.',
+      + 'so they read it and work in it themselves under the console\'s own rules, including anything that costs money, which the page confirms with its own quote. '
+      + 'When the person asks about or wants to work on tasks, candidates, scripts, projects, 剧变 projects, usage, quota or generation records, answer with the card '
+      + 'and at most a sentence; do not retell the page in text. Boards: tasks (任务表, optionally scrolled to task_row), candidates (候选单: dramas ready to start), '
+      + 'scripts (剧本库), my_scripts (the scripts this person claimed), script (one script to read, optionally at an episode or a version), feedback (意见箱, '
+      + 'optionally one item by feedback_id), projects (项目: every drama with its stage and spend), project (one drama by its project name, at tab overview '
+      + '(总览), workbench (工作台: its shots, where the person switches versions, edits prompts and makes a shot, optionally at an episode), assets (资产) or '
+      + 'asset_card (资产卡)), jubian_projects (剧变项目: the 剧变 projects and each person\'s 剧变 balance), jubian_project (one 剧变 project by jubian_id), '
+      + 'and three that the card draws as figures with the full page in full screen: usage (用量: spend, chat words and generations over a range, for the person '
+      + 'or, for a lead or administrator without person, everyone they see), quota (额度: this month\'s quota, for leads and administrators) and records '
+      + '(生成记录: the newest image or video jobs). One card per page is enough. To read the data yourself use muse_console_read, and to change something on the '
+      + 'person\'s behalf use muse_console_change, which asks them where the console requires it.',
     parameters: {
       board: { type: 'string', required: true, enum: [...CONSOLE_BOARDS] },
       script_id: { type: 'integer', description: 'board=script: the script.' },
-      episode: { type: 'integer', description: 'board=script: the episode to open at.' },
+      episode: { type: 'integer', description: 'board=script or board=project at tab workbench: the episode to open at.' },
       version: { type: 'integer', description: 'board=script: an earlier version to read.' },
       feedback_id: { type: 'string', description: 'board=feedback: one item, its 32-character id.' },
       task_row: { type: 'integer', description: 'board=tasks: the row to scroll to.' },
       person: { type: 'string', description: 'board=usage or records: the person, by full name; yourself when omitted (usage without person shows a lead or administrator everyone they see).' },
       range: { type: 'string', description: 'board=usage: today, 7d, month (default) or last; board=records: today (default), 7d or 30d.' },
       kind: { type: 'string', enum: ['image', 'video'], description: 'board=records: image (default) or video jobs.' },
+      project: { type: 'string', description: 'board=project: the drama, by its project name in the console.' },
+      tab: { type: 'string', enum: [...PROJECT_TABS], description: 'board=project: overview (default), workbench, assets or asset_card.' },
+      jubian_id: { type: 'integer', description: 'board=jubian_project: the 剧变 project id.' },
       title: { type: 'string', description: 'Card heading; the page\'s own name when omitted.' },
     },
     output: {
@@ -154,7 +197,8 @@ export function mountMuseConsoleCard(ctx: Context, options: ConsoleCardOptions):
     execute: async (args) => {
       const board = args.board
       let path = consolePagePath({ ...args, board })
-      const title = Array.from(args.title?.trim() || HEADINGS[board]).slice(0, 60).join('')
+      const heading = board === 'project' ? `${args.project?.trim() ?? ''} · ${TAB_WORDS[args.tab ?? 'overview']}` : HEADINGS[board]
+      const title = Array.from(args.title?.trim() || heading).slice(0, 60).join('')
       if (!FIGURE_BOARDS.has(board)) {
         return { board, title, url: `${options.origin}${options.pagesPath}${path}`, shown: 'The card is in the chat; the person works in it directly.' }
       }

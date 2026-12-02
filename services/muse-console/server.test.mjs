@@ -331,6 +331,23 @@ test('嵌入版: ?embed=card drops the sidebar and keeps doing so through a sess
  }finally{await app.close();}
 });
 
+test('嵌入版 in a frame of the same origin: embedded without a cookie, and only a frame may be framed by the same origin',async()=>{
+ const app=await serve();
+ try{
+  const frame={headers:{cookie:'__Host-muse=own','sec-fetch-dest':'iframe'}};
+  const framed=await app.get(null,'/console/projects?embed=card',frame);
+  assert.equal(framed.headers.get('set-cookie'),null,'a frame sets no embed cookie, so the person\'s own console tabs stay whole');
+  assert.match(framed.headers.get('content-security-policy'),/frame-ancestors 'self'/);
+  assert.doesNotMatch(framed.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+  assert.match(await framed.text(),/<body class="embed">/);
+  const next=await app.get(null,'/console/tasks',frame);
+  assert.match(await next.text(),/<body class="embed">/,'later pages of the frame stay embedded without the parameter');
+  const tab=await app.get('own','/console/projects');
+  assert.match(tab.headers.get('content-security-policy'),/frame-ancestors 'none'/,'a page opened as a page still refuses every frame');
+  assert.match(await tab.text(),/<nav class="side"/);
+ }finally{await app.close();}
+});
+
 test('the 候选 view shows A 线 by 剧种 with the station\'s marks when it has them',async()=>{
  const app=await serve();
  try{

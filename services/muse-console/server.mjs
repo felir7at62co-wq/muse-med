@@ -105,6 +105,17 @@ const downloadFile=(root,requested)=>{
 const status=(code,http)=>Object.assign(Error(code),{status:http});
 /** Session cookie that keeps a webview on the embedded pages (嵌入版). */
 const EMBED_COOKIE='muse_console_embed';
+// Every response of a framed request answers `frame-ancestors 'self'` in place of `'none'`, whatever headers its branch writes.
+function allowSameOriginFrame(res){
+ const writeHead=res.writeHead.bind(res);
+ const allow=headers=>{
+  if(!headers||typeof headers!=='object')return headers;
+  const out={...headers};
+  for(const key of Object.keys(out))if(key.toLowerCase()==='content-security-policy'&&typeof out[key]==='string')out[key]=out[key].replace("frame-ancestors 'none'","frame-ancestors 'self'");
+  return out;
+ };
+ res.writeHead=(code,...rest)=>typeof rest[0]==='string'?writeHead(code,rest[0],allow(rest[1])):writeHead(code,allow(rest[0]));
+}
 /** Schemas of the state database. */
 export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema,assetCardsSchema];
 
@@ -1050,6 +1061,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const handle=async function handle(req,res){
   try{
    const url=new URL(req.url??'/','http://console.invalid');
+   // A frame of this origin (Muse's web client, served through the gateway's relay, holds console pages in its chat cards):
+   // its pages may be framed by the same origin, and nothing else may frame any page.
+   const framed=req.headers['sec-fetch-dest']==='iframe';
+   if(framed)allowSameOriginFrame(res);
    if(url.pathname===base+'/healthz'){send(res,200,'ok','text/plain; charset=utf-8');return;}
    // The formal Muse spider, a byte copy of apps/web/public/muse-med-logo.png; public, so the sign-in page can show it too.
    if(url.pathname===base+'/assets/muse-logo.png'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'image/png','cache-control':'public, max-age=86400'});res.end(LOGO);return;}
@@ -1070,10 +1085,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    const ctx=contextOf(viewer,deps),params=url.searchParams;
    // 嵌入版 (Muse's page cards open console pages in a webview): `?embed=card` drops the sidebar and keeps doing so for
    // every later page of that browser session through a session cookie on the console's path, so links, forms and the
-   // redirects after a post stay embedded without carrying the parameter; `?embed=off` ends it.
+   // redirects after a post stay embedded without carrying the parameter; `?embed=off` ends it. A frame is embedded by
+   // itself and sets no cookie, which would also embed the person's own console tabs in that browser.
    const embedAsked=params.get('embed');
-   ctx.embed=embedAsked==='card'||embedAsked!=='off'&&cookieValue(req.headers.cookie,EMBED_COOKIE)==='card';
-   if(embedAsked==='card'||embedAsked==='off')res.setHeader('set-cookie',`${EMBED_COOKIE}=${embedAsked==='card'?'card':''}; Path=${base}; SameSite=Lax; HttpOnly${config.publicOrigin.startsWith('https:')?'; Secure':''}${embedAsked==='off'?'; Max-Age=0':''}`);
+   ctx.embed=framed||embedAsked==='card'||embedAsked!=='off'&&cookieValue(req.headers.cookie,EMBED_COOKIE)==='card';
+   if(!framed&&(embedAsked==='card'||embedAsked==='off'))res.setHeader('set-cookie',`${EMBED_COOKIE}=${embedAsked==='card'?'card':''}; Path=${base}; SameSite=Lax; HttpOnly${config.publicOrigin.startsWith('https:')?'; Secure':''}${embedAsked==='off'?'; Max-Age=0':''}`);
    if(feishuSchedule&&path===FEISHU_TASK_PATH){await feishuTasks(req,res,ctx,params);return;}
    if(feishuSchedule&&path===FEISHU_TASK_PATH+'/delivery'&&req.method==='POST'){await feishuDelivery(req,res,ctx);return;}
    if(req.method==='POST'){await handlePost(req,res,ctx,path);return;}
