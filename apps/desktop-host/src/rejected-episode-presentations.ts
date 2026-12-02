@@ -8,6 +8,13 @@ const presentation = z.object({ files: z.array(z.object({ path: z.string() })) }
 const videos = new Set(['.mp4', '.mov', '.mkv', '.webm', '.m4v'])
 const acceptedDirs = new Set(['01_可交付视频', '00-交付上传'])
 
+/** Platform-native identity used for episode files in both registration and report reconciliation.
+ * @param file - File or project path.
+ */
+export function pathKey(file: string): string {
+  const absolute = resolve(file)
+  return process.platform === 'win32' ? absolute.toLowerCase() : absolute
+}
 function attemptPaths(raw: string): string[] {
   try { return presentation.parse(JSON.parse(raw)).files.map(file => file.path) }
   catch { return [] }
@@ -32,7 +39,6 @@ export async function missingEpisodeDeliveries(events: readonly SessionEvent[], 
   let directory = cwd
   const calls = new Map<string, { raw: string; directory: string }>()
   const missing = new Map<string, { project: string; episode: string | undefined }>()
-  const key = (file: string) => process.platform === 'win32' ? file.toLowerCase() : file
   for (const event of events) {
     if (event.type === 'working-directory/change') directory = event.data.cwd
     if (event.seq <= briefSeq) continue
@@ -44,18 +50,18 @@ export async function missingEpisodeDeliveries(events: readonly SessionEvent[], 
       for (const path of attemptPaths(call.raw)) {
         if (!videos.has(extname(path).toLowerCase())) continue
         const file = resolve(call.directory, path), project = await projectOf(file)
-        if (project !== undefined) missing.set(key(file), { project: key(project), episode: episodeKey(file) })
+        if (project !== undefined) missing.set(pathKey(file), { project: pathKey(project), episode: episodeKey(file) })
       }
     }
     if (missing.size === 0 || event.type !== 'deliverables/presented') continue
     for (const { path } of event.data.files) {
       const file = resolve(directory, path)
-      missing.delete(key(file))
+      missing.delete(pathKey(file))
       if (!videos.has(extname(file).toLowerCase()) || !acceptedDirs.has(basename(dirname(file)))) continue
       const episode = episodeKey(file), project = await projectOf(file)
       if (episode === undefined || project === undefined) continue
       for (const [original, prior] of missing) {
-        if (prior.episode === episode && prior.project === key(project)) missing.delete(original)
+        if (prior.episode === episode && prior.project === pathKey(project)) missing.delete(original)
       }
     }
   }

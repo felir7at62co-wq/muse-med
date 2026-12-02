@@ -212,7 +212,7 @@ Validate a completed worker report against the durable evidence for its current 
  * @mode serial
  * @param events - Worker history already verified by the coordinator.
  * @param briefSeq - Sequence of the current assignment brief.
- * @param cwd - Initial working directory of the worker.
+ * @param cwd - Directory of the current assignment.
  */
 'deliverables/validate-completion'(events: readonly SessionEvent[], briefSeq: number, cwd: string): Promise<void>
 ```

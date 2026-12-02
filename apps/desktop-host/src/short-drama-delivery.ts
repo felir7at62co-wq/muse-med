@@ -13,7 +13,7 @@ import { createContentReviewVerifier, findShortDramaProject, parseSrtDocument,
   type ContentReviewVerifier } from '@deepseek-ai/dsh-tool-episode-render/delivery'
 import type {} from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
-import { missingEpisodeDeliveries } from './rejected-episode-presentations.ts'
+import { missingEpisodeDeliveries, pathKey } from './rejected-episode-presentations.ts'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/u)
@@ -69,11 +69,6 @@ class ShortDramaUploadError extends HarnessError {
 function inside(root: string, file: string): boolean {
   const part = relative(root, file)
   return part !== '..' && !part.startsWith(`..${sep}`) && !isAbsolute(part)
-}
-
-function pathKey(path: string): string {
-  const absolute = resolve(path)
-  return process.platform === 'win32' ? absolute.toLowerCase() : absolute
 }
 
 const samePath = (left: string, right: string) => pathKey(left) === pathKey(right)

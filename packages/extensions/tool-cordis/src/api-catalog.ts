@@ -6230,7 +6230,7 @@ export const EVENT_API: readonly EventApiEntry[] = [
     signature: '\'deliverables/validate-completion\'(events: readonly SessionEvent[], briefSeq: number, cwd: string): Promise<void>',
     summary: 'Validate a completed worker report against the durable evidence for its current assignment.',
     description: 'Validate a completed worker report against the durable evidence for its current assignment.',
-    parameters: [{ name: 'events', description: 'Worker history already verified by the coordinator.' }, { name: 'briefSeq', description: 'Sequence of the current assignment brief.' }, { name: 'cwd', description: 'Initial working directory of the worker.' }],
+    parameters: [{ name: 'events', description: 'Worker history already verified by the coordinator.' }, { name: 'briefSeq', description: 'Sequence of the current assignment brief.' }, { name: 'cwd', description: 'Directory of the current assignment.' }],
   },
   {
     name: 'domain/changed',

@@ -947,3 +947,24 @@ it('keeps a production assignment open after a rejected video even if its report
   expect(presented.isError, JSON.stringify(presented.error)).toBe(false)
   await expect(report()).resolves.toBeUndefined()
 })
+
+it('recovers the relative path at call time and ignores unrelated or malformed failed presentations', async () => {
+  const f = await fixture(), h = await formalHost(f)
+  const session = h.owner.session, since = session.seq - 1
+  session.append('working-directory/change', { cwd: f.project })
+  const recordError = (name: string, args: string) => {
+    const callId = ToolCallId('negative-' + String(++serial))
+    session.append('tool/call', { turn: 1, step: 1, name, callId, arguments: args })
+    session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({
+      callId, content: [{ type: 'text', text: 'Error: short_drama_delivery_unstaged: episode not staged' }], isError: true,
+    }) }, { surfaceOp: 'append' })
+  }
+  recordError('read', '{}')
+  recordError('present', '{not valid json')
+  recordError('present', JSON.stringify({ files: [{ path: 'report.md' }, { path: join(f.root, 'unrelated.mp4') }] }))
+  const verify = () => h.ctx.serial('deliverables/validate-completion', session.snapshotEvents(), since, f.root)
+  await expect(verify()).resolves.toBeUndefined()
+  recordError('present', JSON.stringify({ files: [{ path: 'exports/41.mp4' }] }))
+  session.append('working-directory/change', { cwd: f.root })
+  await expect(verify()).rejects.toThrow('41.mp4')
+})
