@@ -922,8 +922,12 @@ it('keeps a production assignment open after a rejected video even if its report
   const report = (since: number = brief.seq) => h.ctx.serial('deliverables/validate-completion', session.snapshotEvents(), since, f.root)
   await expect(report()).resolves.toBeUndefined()
   const callId = ToolCallId('real-video-attempt')
-  session.append('tool/call', { turn: 1, step: 1, name: 'present', callId, arguments: JSON.stringify({ files: [{ path: f.working }] }) })
-  const rejection = await h.execute('present', f.working)
+  // Raw tool arguments may use a different spelling of the project than the native presentation.
+  const projectAlias = join(f.root, 'project-alias')
+  await symlink(f.project, projectAlias, process.platform === 'win32' ? 'junction' : 'dir')
+  const attempted = join(projectAlias, 'exports', '41.mp4')
+  session.append('tool/call', { turn: 1, step: 1, name: 'present', callId, arguments: JSON.stringify({ files: [{ path: attempted }] }) })
+  const rejection = await h.execute('present', attempted)
   expect(JSON.stringify(rejection.content)).toContain('short_drama_delivery_unstaged')
   session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({
     callId, content: rejection.content, isError: true,
@@ -932,7 +936,9 @@ it('keeps a production assignment open after a rejected video even if its report
   await writeFile(note, 'Processing report')
   expect((await h.execute('present', note)).isError).toBe(false)
   await expect(report()).rejects.toThrow('41.mp4')
-  for (const unrelated of [f.video.replace('第41集.mp4', '第42集.mp4'), join(f.root, 'other', '01_可交付视频', '第41集.mp4')]) {
+  const otherProject = await fixture()
+  for (const unrelated of [f.video.replace('第41集.mp4', '第42集.mp4'), join(f.root, 'other', '01_可交付视频', '第41集.mp4'),
+    join(f.root, '41.mp4'), otherProject.video]) {
     session.append('deliverables/presented', { turn: 1, callId: ToolCallId('other-' + String(++serial)), files: [{ path: unrelated }] })
   }
   await expect(report()).rejects.toThrow('41.mp4')
@@ -967,4 +973,9 @@ it('recovers the relative path at call time and ignores unrelated or malformed f
   recordError('present', JSON.stringify({ files: [{ path: 'exports/41.mp4' }] }))
   session.append('working-directory/change', { cwd: f.root })
   await expect(verify()).rejects.toThrow('41.mp4')
+  const exportsAlias = join(f.root, 'export-alias')
+  await symlink(dirname(f.working), exportsAlias, process.platform === 'win32' ? 'junction' : 'dir')
+  session.append('deliverables/presented', { turn: 1, callId: ToolCallId('same-file'),
+    files: [{ path: join(exportsAlias, '41.mp4') }] })
+  await expect(verify()).resolves.toBeUndefined()
 })
