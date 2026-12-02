@@ -252,10 +252,10 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    // A supplier that answered with an error charges nothing here, even when it reported the input it read.
    const status=record?.upstream_status??record?.client_status;
    if(Number.isInteger(status)&&(status<200||status>=300)){store.release(key);return;}
-   // No output from a call that failed or never finished is not charged either (an empty answer that finished normally is).
-   const failed=!!record?.upstream_error||!!record?.error_kind||!(record?.raw_finish_reasons?.length>0);
+   // A supplier that reported an error and produced no output charges nothing either. No output without a normal finish
+   // is still charged until 剧变's own per-call charge says otherwise.
    const produced=usage.completion_tokens??usage.output_tokens;
-   if(produced===0&&failed){store.release(key);return;}
+   if(record?.upstream_error&&!(produced>0)){store.release(key);return;}
    if(Number.isSafeInteger(input)||Number.isSafeInteger(output)){
     const price=chatYuan(priceModel,{input:input??0,cached,output:output??0});
     const micros=price?.yuan===null||price?.yuan===undefined?0:Math.ceil(price.yuan*MICROS_PER_YUAN);

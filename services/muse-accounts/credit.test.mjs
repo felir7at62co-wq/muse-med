@@ -210,15 +210,15 @@ test('a configured per-model price replaces the list; a provisional one is recor
  assert.equal(store.charge('chat:ls').basis,'ratio','an empty answer that finished normally is charged');
 });
 
-test('no output from a call that failed or never finished is released, and every charge carries a basis',()=>{
+test('a supplier error with no output is released; no output without a normal finish is still charged; every charge carries a basis',()=>{
  const {store,credit}=setup();give(credit,'p:ann',100);
  credit.chatBegin({account:'ann',requestId:'e1',model:'m',bytes:3000,maxTokens:100});
  assert.equal(store.charge('chat:e1').basis,'hold');
  credit.chatFinish({requestId:'e1',bytes:3000,record:{requested_model:'m',client_status:200,usage:{prompt_tokens:90000,completion_tokens:0}}});
- assert.equal(store.charge('chat:e1').state,'released');assert.equal(store.charge('chat:e1').basis,'released');
+ assert.equal(store.charge('chat:e1').state,'estimated');assert.equal(store.charge('chat:e1').micros,90000);assert.equal(store.charge('chat:e1').basis,'list');
  credit.chatBegin({account:'ann',requestId:'e2',model:'m',bytes:3000,maxTokens:100});
- credit.chatFinish({requestId:'e2',bytes:3000,record:{requested_model:'m',client_status:200,upstream_error:{code:'x'},raw_finish_reasons:[{index:0,value:'stop'}],usage:{prompt_tokens:900,completion_tokens:0}}});
- assert.equal(store.charge('chat:e2').state,'released');
+ credit.chatFinish({requestId:'e2',bytes:3000,record:{requested_model:'m',client_status:200,upstream_error:{code:'x'},usage:{prompt_tokens:900,completion_tokens:0}}});
+ assert.equal(store.charge('chat:e2').state,'released');assert.equal(store.charge('chat:e2').basis,'released');
 });
 
 test('a correction run refunds charges for calls that returned nothing as append-only entries, once; a dry run changes nothing',()=>{
