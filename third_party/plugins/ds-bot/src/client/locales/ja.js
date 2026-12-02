@@ -1898,6 +1898,7 @@ export const JA = {
   'Answered elsewhere or withdrawn': '別の場所で回答済み、または取り下げ',
   'Withdrawn': '取り下げ済み',
   'Paused after {n} rounds with no output': '{n} 回続けて成果がなかったため一時停止',
+  'Monitoring task': '監視タスク',
   'Waiting for an answer': '回答待ち',
   '1 question waiting for your answer': '1 件の質問が回答を待っています',
   'Feishu settings': 'Feishu の設定',

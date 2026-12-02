@@ -1518,6 +1518,7 @@ export const ES = {
   'Overdue: {time}': 'Atrasada: {time}',
   'Held for {duration}': 'Retenida desde hace {duration}',
   'Paused after {n} rounds with no output': 'En pausa tras {n} rondas sin resultado',
+  'Monitoring task': 'Tarea de vigilancia',
   'Held for {duration} · {count} rounds skipped': 'Retenida desde hace {duration} · {count} rondas omitidas',
   Finished: 'Finalizada',
   'Scheduled tasks · {count}': 'Tareas programadas · {count}',

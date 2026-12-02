@@ -1898,6 +1898,7 @@ export const FR = {
   'Answered elsewhere or withdrawn': 'Répondu ailleurs ou retiré',
   'Withdrawn': 'Retirée',
   'Paused after {n} rounds with no output': 'En pause après {n} tours sans résultat',
+  'Monitoring task': 'Tâche de surveillance',
   'Waiting for an answer': 'En attente d’une réponse',
   '1 question waiting for your answer': '1 question attend ta réponse',
   'Feishu settings': 'Paramètres Feishu',

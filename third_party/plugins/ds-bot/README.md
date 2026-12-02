@@ -97,7 +97,8 @@ Options go in the profile's `cordis.patch.yml`, under the `bot` entry. All of th
     diagnosticsFile: false          # keep the error log in memory only; default <home>/logs/diagnostics.jsonl
     userReplyReminderMs: 1800000    # time before an unanswered question or view card gets one reminder
     autoRetryMinutes: [2, 5, 10, 15]  # delays before a Bot's own-chat turn that a 502/503/504, timeout or dropped connection stopped is tried again; [] turns it off
-    scheduleIdlePauseRounds: 3      # a scheduled task pauses after this many rounds in a row that only read and answered in a line; 0 turns it off
+    scheduleQuietRemindRounds: 3    # quiet scheduled rounds in a row (only reading, a line of reply) before the task's Bot is told and decides; 0 turns it off
+    scheduleQuietPauseRounds: 24    # quiet rounds in a row before a task not marked as monitoring is paused; 0 turns it off
     updateCheck: true               # look for a newer DS Bot and a verified DSH when a window opens; default off
     updateRegistry: https://registry.example/   # ask only this npm registry for updates
     github: false                   # hide the GitHub connector; default shown in Connectors

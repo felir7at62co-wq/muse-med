@@ -1518,6 +1518,7 @@ export const DE = {
   'Overdue: {time}': 'Überfällig: {time}',
   'Held for {duration}': 'Zurückgehalten seit {duration}',
   'Paused after {n} rounds with no output': 'Nach {n} Runden ohne Ergebnis pausiert',
+  'Monitoring task': 'Überwachungsaufgabe',
   'Held for {duration} · {count} rounds skipped': 'Zurückgehalten seit {duration} · {count} Runden übersprungen',
   Finished: 'Abgeschlossen',
   'Scheduled tasks · {count}': 'Geplante Aufgaben · {count}',

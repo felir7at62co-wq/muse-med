@@ -133,7 +133,7 @@ function TaskRow({ task, actions, onView, showBot, roster, shortId }) {
     showBot ? h(BotAvatar, { bot: roster.byId[task.botId], size: 28, badge: false, live: false }) : null,
     h('button', { type: 'button', className: 'bt-set-copy bt-task-copy', 'aria-expanded': expanded || undefined, onClick: () => setExpanded(open => !open) },
       h('span', { className: 'bt-task-title' }, task.title, shortId ? h('span', { className: 'bt-task-id' }, ` #${shortId}`) : null),
-      h('span', { className: 'bt-set-hint' }, [timingText(task), room ? t('in {name}', { name: room.name }) : ''].filter(Boolean).join(' · ')),
+      h('span', { className: 'bt-set-hint' }, [timingText(task), room ? t('in {name}', { name: room.name }) : '', task.monitor ? t('Monitoring task') : ''].filter(Boolean).join(' · ')),
       task.prompt && task.prompt !== task.title ? h('span', { className: 'bt-task-prompt', 'data-open': expanded || undefined }, task.prompt) : null),
     h('span', { className: 'bt-task-next', 'data-state': task.deliveryHeld ? 'held' : task.state === 'overdue' ? 'overdue' : undefined, title: task.deliveryHeld?.reason }, waiting ? `${nextScheduleText(task)} · ${t('Waiting for an answer')}` : nextScheduleText(task)),
     h('button', {

@@ -1608,6 +1608,7 @@ const ZH = {
   'Overdue: {time}': '已逾期 {time}',
   'Held for {duration}': '已暂缓 {duration}',
   'Paused after {n} rounds with no output': '连续 {n} 轮无产出，已自动暂停',
+  'Monitoring task': '监控任务',
   'Held for {duration} · {count} rounds skipped': '已暂缓 {duration} · 跳过 {count} 轮',
   Finished: '已结束',
   'Scheduled tasks · {count}': '定时任务 · {count}',
