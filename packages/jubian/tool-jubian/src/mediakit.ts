@@ -74,12 +74,15 @@ function mediaKitResult(jobKey: MuseMediaPostprocessJobKey,
  * @param readInput - Read the exact Jubian media used by the corresponding legacy operation.
  * @param signal - Cancellation of foreground work.
  * @param readJubianCredential - Host-only credential resolver for official provider requests.
+ * @param beforeErasure - Bind a fresh gateway job to the original source before transport.
+ * @param recoveryGateway - Read the original primary and obtain its fallback grant for an explicitly selected backup.
  * @returns The persisted primary result, or permission to enter the existing separately budgeted backup.
  */
 export async function routeMediaPostprocess(client: Pick<JubianClient, 'assertHistoryWritable'>, ledger: JubianLedger,
   key: string, stage: PostprocessStage, taskId: number,
   gateway: MediaPostprocessClient | undefined, readInput: () => Promise<MuseMediaPostprocessInput>,
-  signal?: AbortSignal, readJubianCredential?: () => Promise<string | undefined>): Promise<Decision> {
+  signal?: AbortSignal, readJubianCredential?: () => Promise<string | undefined>,
+  beforeErasure?: (job: MuseMediaPostprocessJobKey) => Promise<void>, recoveryGateway?: MediaPostprocessClient): Promise<Decision> {
   const primaryKey = 'muse-mediakit-' + createHash('sha256').update(key).digest('hex')
   if (await ledger.find(key)) return { route: 'jubian' }
   const prior = await ledger.find(primaryKey)
@@ -95,10 +98,11 @@ export async function routeMediaPostprocess(client: Pick<JubianClient, 'assertHi
       route: 'backup', ledgerKey, reason: undefined,
       beforeReserve: () => Promise.reject(new JubianError('CONTRACT_CHANGED', '已登记的剧变备用任务缺失，请用原 key 对账。')),
     }
-    if (gateway === undefined) throw new JubianError('CONTRACT_CHANGED',
+    const account = gateway ?? recoveryGateway
+    if (account === undefined) throw new JubianError('CONTRACT_CHANGED',
       '火山原提交尚未核对，请查询原处理任务。换渠道或换 key 可能重复扣费。')
-    const decision = mediaKitResult(binding.jobKey, await gateway.statusMediaPostprocess(binding.jobKey, signal),
-      recordedWriteBudget(prior), true, gateway, signal)
+    const decision = mediaKitResult(binding.jobKey, await account.statusMediaPostprocess(binding.jobKey, signal),
+      recordedWriteBudget(prior), true, account, signal)
     if (decision.route === 'backup' && await ledger.find(decision.ledgerKey) === undefined
       && bodyHash({ ...await readInput() }) !== binding.requestDigest) {
       throw new JubianError('CONTRACT_CHANGED', '原视频地址或规格已变化，不能用此前的火山拒收记录发起剧变处理。')
@@ -138,6 +142,7 @@ export async function routeMediaPostprocess(client: Pick<JubianClient, 'assertHi
           source_task_id: taskId, script_id: input.scriptId, source_url_sha256: createHash('sha256').update(input.videoUrl).digest('hex') }
         await writeFileAtomic(join(ledger.root, 'media-postprocess', `erasure-${preview.jobKey}.json`),
           JSON.stringify(origin) + '\n', { mode: 0o600 })
+        await beforeErasure?.(preview.jobKey)
       }
       submitted = await gateway.submitMediaPostprocess(preview.defaultRouting === true
         ? { ...request, quoteAmount: preview.amount } : request, signal, jubianToken)

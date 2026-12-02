@@ -63,6 +63,7 @@ import { createImageReferenceResolver, resolveImageReferenceScanOptions, unknown
 import type { ImageReferenceResolution, ImageReferenceScanOptions } from './image-continuity.ts'
 import type { CharacterReferenceQaGenerationPreparation } from './character-reference-qa-bridge.ts'
 import { routeMediaPostprocess, withMediaPostprocessLock, type MediaPostprocessClient } from './mediakit.ts'
+import { withEraseAttempt, type RememberEraseAttempt } from './erase-attempt.ts'
 import { allowedImageCatalogue, isFixedImagePriceUnit, type ImageRouteIdentity } from './image.ts'
 
 export { bodyHash, writeUnderLedger } from './write.ts'
@@ -1781,13 +1782,14 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         && (args.platform_id === undefined || args.platform_id === 'AI_MEDIA_KIT')
         && args.erase_mode !== 'region' && args.subtitle_box === undefined
         ? deps.postprocess : undefined
-      return await withMediaPostprocessLock(ledger, key, async () => {
+      const firstModel = gateway === undefined ? args.model_id ?? AUTOMATIC_ERASE_MODEL : 'volcengine-mediakit'
+      const run = async (remember: RememberEraseAttempt, acceptedJob: number | undefined) => {
         let source: ReturnType<typeof taskMediaRequest> | undefined
         const readSource = () => source ??= taskMediaRequest(client, taskId, args.script_id, 'original')
         const route = await routeMediaPostprocess(client, ledger, key, 'erase_subtitle', taskId, gateway, async () => {
           const { media } = await readSource()
           return { operation: 'erase_subtitle', scriptId: media.scriptId, taskId, videoUrl: media.videoUrl }
-        }, deps.signal, deps.readJubianCredential)
+        }, deps.signal, deps.readJubianCredential, gatewayJob => remember({ model: 'volcengine-mediakit', gatewayJob }), deps.postprocess)
         if (route.route === 'mediakit') return route.result
         const modelId = need(args.model_id ?? (gateway !== undefined || route.route === 'backup' ? AUTOMATIC_ERASE_MODEL : undefined),
           'jubian_storyboard erase_subtitle requires model_id')
@@ -1846,7 +1848,14 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
               ...(args.subtitle_box === undefined ? {} : { subtitleBox: args.subtitle_box }),
             }, selected, args.erase_mode)
           },
-          sent => client.request({ method: 'POST', path: '/aigc/storyboard/subtitleEraser', body: need(sent) }),
+          async (sent) => {
+            const origin = { model: modelId, fallback: route.route === 'backup' }
+            await remember(origin)
+            const response = await client.request({ method: 'POST', path: '/aigc/storyboard/subtitleEraser', body: need(sent) })
+            const job = readSubtitleTaskId({ code: response.transport.application_code, data: response.data })
+            if (job !== null) await remember({ ...origin, jubianJob: Number(job) })
+            return response
+          },
           () => {
             estimate = estimatedCostReservation(args)
             return { ...(catalogueQuote ?? estimate), scriptId: projectId as number,
@@ -1863,7 +1872,9 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
             throw new JubianError('CONTRACT_CHANGED', 'The recorded erasure key has no matching verified free quote; reconcile the original attempt')
           }
         }
-        return { ...result, accepted_task_id: readSubtitleTaskId({ code: 200, data: result.data }),
+        const acceptedTaskId = result.replayed && acceptedJob !== undefined
+          ? String(acceptedJob) : readSubtitleTaskId({ code: 200, data: result.data })
+        return { ...result, accepted_task_id: acceptedTaskId,
           ...(route.route === 'backup' ? { fallback_from: 'volcengine-mediakit', provider: 'jubian',
             ...(route.reason === undefined ? {} : { fallback_reason: route.reason }) } : {}),
           ...(onlyIfVerifiedFree ? { verified_free: true } : {}),
@@ -1872,7 +1883,9 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
             ? ` 本次按调用方声明的估算 ${estimate.amount} CNY 预留，不是供应商报价或实际结算金额；依据为本次 estimate_basis，实际费用仍待供应商结算。` : '')
           + (!result.replayed && catalogueQuote !== undefined
             ? ` 本次按 ${catalogueQuote.basis} 预留 ${catalogueQuote.amount} CNY。` : '') }
-      }, deps.signal)
+      }
+      return await withMediaPostprocessLock(ledger, key,
+        () => withEraseAttempt(ledger, client, deps.postprocess, taskId, key, firstModel, run, deps.signal), deps.signal)
     }
     default:
       throw new JubianError('CONTRACT_CHANGED')

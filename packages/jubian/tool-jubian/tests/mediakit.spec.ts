@@ -178,6 +178,20 @@ it('requires a current gateway and valid key to query or download, and projects 
     processing_job_key: jobKey, status: 'unknown', reason: 'query_unconfirmed' })
 })
 
+it('uses the original account grant when resuming an explicit Jubian erasure route', async () => {
+  const ledger = await ledgerFixture(), gateway = gatewayFixture()
+  const source = { operation: 'erase_subtitle', scriptId: 7241, taskId: 1078565, videoUrl: input.videoUrl } as const
+  await route(ledger, gateway, source)
+  gateway.statusMediaPostprocess.mockResolvedValueOnce({ state: 'rejected' })
+  gateway.claimMediaPostprocessFallback.mockResolvedValueOnce(true)
+  const decision = await routeMediaPostprocess(fixtureHistoryClient(), ledger, key, source.operation, source.taskId,
+    undefined, async () => source, undefined, undefined, undefined, gateway)
+  if (decision.route !== 'backup') throw Error('Original account grant is missing')
+  await decision.beforeReserve()
+  expect(gateway.claimMediaPostprocessFallback).toHaveBeenCalledExactlyOnceWith(jobKey, undefined)
+  expect(gateway.submitMediaPostprocess).toHaveBeenCalledTimes(1)
+})
+
 it('downloads an erasure with its exact original source through the verified gateway, including on resume', async () => {
   const ledger = await ledgerFixture(), gateway = gatewayFixture()
   const source = { operation: 'erase_subtitle', scriptId: 7241, taskId: 1078605, videoUrl: input.videoUrl } as const

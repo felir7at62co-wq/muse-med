@@ -40,7 +40,7 @@ description: Use when 剧变生成视频需要转高清（默认 MediaKit），�
 
 确认源分包有应去除的烧录对白时，先按原任务复用已复验的干净输出。普通任务用 `jubian_storyboard method=erase_subtitle`，传原 `task_id`、实际 `video_width/video_height` 和本包固定的 `idempotency_key`，自动模型可指定 `ark-erase-video-subtitle-pro`。省略 `only_if_verified_free`、人工估价和区域参数，使已配置的 Muse 账号网关优先调用火山。只有用户明确只用免费通道时，首单才传 `only_if_verified_free=true`。区域模型需要位置时，按实时接口要求从源帧取得坐标。
 
-网关返回 `processing_job_key` 后保存，通过 `jubian_media status` 查询原任务，完成后用 `jubian_media download_processed`。账号预检判定不适用，或明确未受理且授权备用时，工具使用剧变目录和本项目预算。剧变备用已登记后，用原 key 恢复该笔任务。剧变返回 `accepted_task_id` 时保存，用 `jubian_watch stage=erase_subtitle` 和 `job_output` 读取该操作的成功子结果，再用 `jubian_media download resume=true` 下载。已受理、在途、状态未知或缺回执时只对账，保留原 key 和任务 ID，继续独立分包。
+网关返回 `processing_job_key` 后保存，通过 `jubian_media status` 查询原任务，完成后用 `jubian_media download_processed`。账号预检判定不适用，或明确未受理且授权备用时，工具使用剧变目录和本项目预算。网关明确拒收后改选剧变备用时，沿用原网关 key 领取一次备用许可。剧变备用已登记后，用原 key 恢复该笔任务。剧变返回 `accepted_task_id` 时保存，用 `jubian_watch stage=erase_subtitle` 和 `job_output` 读取该操作的成功子结果，再用 `jubian_media download resume=true` 下载。已受理、在途、状态未知或缺回执时只对账，保留原 key 和任务 ID，继续独立分包。
 
 优先用正式路线。在系统许可和预算内可用剧变火山或羽点；羽点用 `model_id=quzimuToB`、`platform_id=YU_DIAN` 与本包固定羽点 key。正式路线确认不可用、终态失败或经实看质量不合格并允许换路后，再试经实时目录核价的免费火山（自动模型，`platform_id=AI_MEDIA_KIT`，`only_if_verified_free=true`）。剧变备用若已为同一原片尝试同一免费规格，复用旧任务的终态和结果。
 
