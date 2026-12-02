@@ -82,6 +82,24 @@ it.each(['mac-arm64', 'mac-x64', 'win-x64'] as const)('prepares only the %s help
   await expect(prepareBytevc2Runtime(options)).resolves.toBe(options.output)
 })
 
+it.each(['win-x64', 'mac-arm64'] as const)('prepares a fresh %s output from restored locked inputs while upstream is offline', async (target) => {
+  const original = await fixture(target)
+  const cache = join(original.cache, 'fresh-runner')
+  const restored = join(cache, `v${original.lock.release}`)
+  const output = original.output + '-restored'
+  await mkdir(restored, { recursive: true })
+  const { archive, source } = original.lock.targets[target]
+  for (const { filename } of [archive, source]) {
+    await copyFile(join(original.releaseCache, filename), join(restored, filename))
+  }
+  const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('upstream unavailable'))
+  try {
+    await prepareBytevc2Runtime({ target, cache, output, lock: original.lock })
+    await verifyPreparedBytevc2Runtime(output, target, original.lock)
+    expect(fetch).not.toHaveBeenCalled()
+  } finally { fetch.mockRestore() }
+})
+
 it('retains changed installations for inspection instead of silently replacing their helper', async () => {
   const options = await fixture()
   await prepareBytevc2Runtime(options)
