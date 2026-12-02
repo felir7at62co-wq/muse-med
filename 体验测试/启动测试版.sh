@@ -33,12 +33,12 @@ current=$(head -n 1 "$out/测试版.txt" 2>/dev/null)
 printf '%s\n下一版构建中：main %s，%s 开始\n' "$current" "$sha" "$(when)" > "$out/测试版.txt"
 echo "$(when) 构建：main $sha，记录在 $log"
 
-build_cmd="cd ${(q)repo} && pnpm install --frozen-lockfile && pnpm run build:artifacts && pnpm --dir apps/desktop run build && node third_party/plugins/build.mjs --out ${(q)dev}/community-plugins && node third_party/plugins/build-downloads.mjs --out ${(q)dev}/community-plugins"
+build_cmd="cd ${(q)repo} && pnpm install --frozen-lockfile && pnpm run build:artifacts && pnpm --dir apps/desktop run build && pnpm --dir third_party/plugins/toolchain run build --out ${(q)dev}/community-plugins && pnpm --dir third_party/plugins/toolchain exec node ../build-downloads.mjs --out ${(q)dev}/community-plugins"
 build() {
   echo "===== $(when) main $sha 构建"
   if [[ -x "$heavy" ]]; then "$heavy" ux-test-build zsh -lc "$build_cmd"; else zsh -lc "$build_cmd"; fi
 }
-# 插件测试里有按机器速度算的性能项，负载高时偶尔超线，所以失败了再试一次。
+# 插件要经 pnpm 打包（build.mjs 认 npm_execpath）。插件测试里有按机器速度算的性能项，负载高时偶尔超线，所以失败了再试一次（只在这里重试，合并检查里不重试）。
 if ! { build || build; } >> "$log" 2>&1; then
   printf '%s\n构建失败：main %s，%s；看 %s\n' "$current" "$sha" "$(when)" "$log" > "$out/测试版.txt"
   echo "$(when) 构建失败，旧的测试版没动。看 $log"
