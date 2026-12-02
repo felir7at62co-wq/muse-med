@@ -384,6 +384,44 @@ async audioStatus(id: string, signal?: AbortSignal): Promise<MuseAsrJob>
 async readLocalStatus(): Promise<MuseAccountStatus>
 
 /**
+ * The signed-in person's money from the account gateway's ledger, for the account button's usage bar.
+ * @returns Total, used and left in fen, the lead who adds money, spending by kind and the last week's pace.
+ */
+@Remote('credit') async credit(): Promise<MuseCreditMe>
+
+/**
+ * Spending totals within the signed-in person's reach. Host only; failures keep their `MuseCreditError` code and sentence.
+ * @param query - Grouping, whom it covers (`me`, an account, `group:<lead>`, `dept:<id>`, `all`) and an optional range in ms.
+ * @param signal - Caller cancellation.
+ * @returns One row per kind, model, Bot, day or account.
+ */
+async creditSummary(query: { readonly by: MuseCreditSummary['by']; readonly who?: MuseCreditWho; readonly from?: number; readonly to?: number }, signal?: AbortSignal): Promise<MuseCreditSummary>
+
+/**
+ * The wallets the signed-in person may move money between, with names for people. Host only.
+ * @param signal - Caller cancellation.
+ * @returns The ledger mode and the wallets.
+ */
+async creditWallets(signal?: AbortSignal): Promise<MuseCreditWallets>
+
+/**
+ * The newest transfers into or out of one wallet the signed-in person may read. Host only.
+ * @param wallet - Wallet id; omission reads the person's own.
+ * @param signal - Caller cancellation.
+ * @returns Up to 50 transfers, newest first.
+ */
+async creditTransfers(wallet: string | undefined, signal?: AbortSignal): Promise<MuseCreditTransfers>
+
+/**
+ * Move money within the signed-in person's reach, booked as done through Muse. Host only and never a Remote method:
+ * only Host code that has checked who asked may call it. Sent once; a lost answer is `uncertain`.
+ * @param request - Request id, wallets, whole fen and an optional reason.
+ * @param signal - Caller cancellation.
+ * @returns The legs booked and both wallets afterwards.
+ */
+async creditTransfer(request: MuseCreditTransferRequest, signal?: AbortSignal): Promise<MuseCreditTransferResult>
+
+/**
  * Read the stored identity or confirm it with the gateway.
  * @param request - Whether to verify the cookie online.
  * @returns A browser-safe status without a cookie.

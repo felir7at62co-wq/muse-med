@@ -50,6 +50,29 @@ const profileSchema = schema.pick({ account: true, groups: true }).extend({
 })
 
 /**
+ * Send one JSON request to the account gateway with the saved login and the gateway's own origin; redirects are not followed.
+ * @param fetcher - Fetch implementation.
+ * @param url - Gateway URL.
+ * @param request - Method, abort signal, the saved login cookie, the gateway origin, an optional JSON body and extra headers.
+ * @returns The gateway's response.
+ */
+export function sendMuseAccountJson(fetcher: typeof fetch, url: URL, request: {
+  method: string
+  signal: AbortSignal
+  cookie: string
+  origin: string
+  body?: unknown
+  headers?: Readonly<Record<string, string>>
+}): Promise<Response> {
+  const { method, signal, cookie, origin, body, headers = {} } = request
+  return fetcher(url, {
+    method, redirect: 'manual', signal,
+    headers: { ...headers, cookie, origin, accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+}
+
+/**
  * Read a bounded strict UTF-8 JSON response without retaining raw gateway diagnostics.
  * @param response - Successful content-free account gateway response.
  * @returns Untrusted JSON for the owning protocol validator.

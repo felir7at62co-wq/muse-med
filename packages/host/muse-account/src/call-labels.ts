@@ -77,7 +77,7 @@ export function museCallLabelHeaders(labels: MuseCallLabels): Record<string, str
 export function callBotOf(ctx: Pick<Context, 'get'>, sessionId: string | null | undefined): MuseCallBot | undefined {
   if (sessionId === null || sessionId === undefined) return undefined
   const service: unknown = ctx.get('museCallLabels')
-  const bot = typeof service === 'object' && service !== null ? Reflect.get(service, 'bot') : undefined
+  const bot: unknown = typeof service === 'object' && service !== null ? Reflect.get(service, 'bot') : undefined
   if (typeof bot !== 'function') return undefined
   let found: unknown
   // A failing service leaves the call unlabelled; labels never stop a call.

@@ -1,4 +1,5 @@
 /** Current-login transport for paid generation relayed by the Muse gateway; no supplier or storage credential reaches the Host. */
+import { sendMuseAccountJson } from './account-details.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { z } from 'zod'
 import { museGatewayOrigin } from './gateway.ts'
@@ -179,12 +180,10 @@ export class MuseGenerationClient {
   /** One same-origin JSON request with the login cookie and the call's ledger label headers; redirects are answered, not followed. */
   private async send(method: string, path: string, body: object | undefined, cookie: string, signal: AbortSignal,
     labels: Readonly<Record<string, string>> = {}): Promise<Response> {
-    return await (this.options.fetcher ?? fetch)(new URL(path, this.origin), {
-      method, redirect: 'manual', signal,
-      headers: { ...labels, cookie, origin: this.origin, accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    })
+    return await sendMuseAccountJson(this.options.fetcher ?? fetch, new URL(path, this.origin),
+      { method, signal, cookie, origin: this.origin, body, headers: labels })
   }
+
 
   /**
    * Send one authenticated JSON request.

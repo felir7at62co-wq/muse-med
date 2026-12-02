@@ -29,7 +29,7 @@ it('reads the person\'s money with the saved login and keeps only the answer fie
   const { spent_micros: _micros, ...shown } = me
   expect(answer).toEqual(shown)
   const [url, init] = fetcher.mock.calls[0] ?? []
-  expect(String(url)).toBe(`${origin}/api/muse/credit/me`)
+  expect(url instanceof URL ? url.href : url).toBe(`${origin}/api/muse/credit/me`)
   expect(new Headers(init?.headers).get('cookie')).toBe(cookie)
   expect(JSON.stringify(answer)).not.toContain('credit-session-private')
 })
@@ -37,7 +37,8 @@ it('reads the person\'s money with the saved login and keeps only the answer fie
 it('asks for a summary with its grouping, whom it covers and its range', async () => {
   const { client, fetcher } = await fixture(() => Response.json({ by: 'bot', from: 1, to: 2, rows: [{ key: 'b1', calls: 2, fen: 30, held_fen: 0, estimated: 0 }] }))
   expect((await client.summary({ by: 'bot', who: 'group:wang', from: 1, to: 2 })).rows).toEqual([{ key: 'b1', calls: 2, fen: 30, held_fen: 0, estimated: 0 }])
-  expect(String(fetcher.mock.calls[0]?.[0])).toBe(`${origin}/api/muse/credit/summary?by=bot&who=group%3Awang&from=1&to=2`)
+  const summaryUrl = fetcher.mock.calls[0]?.[0]
+  expect(summaryUrl instanceof URL ? summaryUrl.href : summaryUrl).toBe(`${origin}/api/muse/credit/summary?by=bot&who=group%3Awang&from=1&to=2`)
 })
 
 it('sends one transfer as Muse and reports what it booked', async () => {
@@ -48,7 +49,7 @@ it('sends one transfer as Muse and reports what it booked', async () => {
     .toMatchObject({ repeated: false, legs: [{ fen: 5000 }], from: { left_fen: 1000 } })
   const init = fetcher.mock.calls[0]?.[1]
   expect(init?.method).toBe('POST')
-  expect(JSON.parse(String(init?.body))).toEqual({ request_id: 'mt-0123456789', from: 'g:wang', to: 'p:li', fen: 5000, via: 'muse', reason: '剧本组加额度' })
+  expect(JSON.parse(typeof init?.body === 'string' ? init.body : '')).toEqual({ request_id: 'mt-0123456789', from: 'g:wang', to: 'p:li', fen: 5000, via: 'muse', reason: '剧本组加额度' })
 })
 
 it.each([

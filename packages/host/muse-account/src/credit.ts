@@ -9,7 +9,7 @@
  */
 import { z } from 'zod'
 import { museGatewayOrigin } from './gateway.ts'
-import { readMuseAccountJson } from './account-details.ts'
+import { readMuseAccountJson, sendMuseAccountJson } from './account-details.ts'
 import { readMuseSession } from './session.ts'
 import type { MuseCreditMe, MuseCreditSummary, MuseCreditTransferResult, MuseCreditTransfers, MuseCreditWallets } from './types.ts'
 
@@ -43,7 +43,7 @@ const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/u
 const REASON_MAX_CHARS = 160
 const QUOTA_SENTENCE_MAX_CHARS = 200
 
-const amount = z.number().finite()
+const amount = z.number()
 const label = z.string().max(200)
 const meAnswer = z.object({
   mode: z.enum(['off', 'record', 'enforce']), total_fen: amount, used_fen: amount, left_fen: amount,
@@ -75,8 +75,8 @@ const transfersAnswer = z.object({
     via: label, reason: z.string().max(400).nullish(), at: z.number().int() })).max(200),
 })
 
-/** Who a summary covers: oneself, one account, a lead's group, a department, or everyone the viewer may see. */
-export type MuseCreditWho = 'me' | 'all' | `group:${string}` | `dept:${string}` | string
+/** Who a summary covers: `me`, one account id, `group:<lead>`, `dept:<department>`, or `all` the viewer may see. */
+export type MuseCreditWho = string
 
 /** One transfer as Muse asks for it; `requestId` gives the money once however often it is sent. */
 export interface MuseCreditTransferRequest {
@@ -212,12 +212,8 @@ export class MuseCreditClient {
     const requestSignal = AbortSignal.any([ceiling, this.stop.signal, ...(signal === undefined ? [] : [signal])])
     let response: Response
     try {
-      response = await (this.options.fetcher ?? fetch)(new URL(path, this.origin), {
-        method, redirect: 'manual', signal: requestSignal,
-        headers: { cookie: session.cookie, origin: this.origin, accept: 'application/json',
-          ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      })
+      response = await sendMuseAccountJson(this.options.fetcher ?? fetch, new URL(path, this.origin),
+        { method, signal: requestSignal, cookie: session.cookie, origin: this.origin, body })
     } catch (_error) {
       signal?.throwIfAborted()
       throw new MuseCreditError(moves ? 'uncertain' : 'unavailable')
