@@ -18,7 +18,7 @@ import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools, { defineTool } from '@deepseek-ai/dsh-tools'
 import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
-import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
@@ -912,4 +912,38 @@ it('reproduces direct export bypass without the policy and removes its listeners
   expect((await h.execute('present', f.working)).isError).toBe(false)
   expect((await h.execute('dsh_im_return_file', f.working)).isError).toBe(false)
   expect(h.sent).toEqual([f.working])
+})
+
+it('keeps a production assignment open after a rejected video even if its report was presented', async () => {
+  const f = await fixture(), h = await formalHost(f, true, { unattended: true })
+  const session = h.owner.session
+  const brief = session.append('user/message', createUserMessage({ source: { kind: 'user' },
+    content: [{ type: 'text', text: 'Deliver episode 41' }] }), { surfaceOp: 'append' })
+  const report = (since: number = brief.seq) => h.ctx.serial('deliverables/validate-completion', session.snapshotEvents(), since, f.root)
+  await expect(report()).resolves.toBeUndefined()
+  const callId = ToolCallId('real-video-attempt')
+  session.append('tool/call', { turn: 1, step: 1, name: 'present', callId, arguments: JSON.stringify({ files: [{ path: f.working }] }) })
+  const rejection = await h.execute('present', f.working)
+  expect(JSON.stringify(rejection.content)).toContain('short_drama_delivery_unstaged')
+  session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({
+    callId, content: rejection.content, isError: true,
+  }) }, { surfaceOp: 'append' })
+  const note = join(f.root, 'report.md')
+  await writeFile(note, 'Processing report')
+  expect((await h.execute('present', note)).isError).toBe(false)
+  await expect(report()).rejects.toThrow('41.mp4')
+  for (const unrelated of [f.video.replace('第41集.mp4', '第42集.mp4'), join(f.root, 'other', '01_可交付视频', '第41集.mp4')]) {
+    session.append('deliverables/presented', { turn: 1, callId: ToolCallId('other-' + String(++serial)), files: [{ path: unrelated }] })
+  }
+  await expect(report()).rejects.toThrow('41.mp4')
+  await expect(report(session.seq)).resolves.toBeUndefined()
+  f.review.entry.content_review.audio.status = 'unverified'
+  await recordContentObservations(f, h)
+  const contentReview = await verifyEpisodeContentReview({ project: f.project, episode: '41', output: f.working,
+    outputSha256: sha('candidate-video'), duration: 2, sources: [{ shot: 1, sha256: sha('current-source'), duration: 2 }],
+    cuts: [], verifier: verifiedContent, unattended: true })
+  await f.json(f.receipt, { ...await readFixture<Record<string, unknown>>(f.receipt), content_review: contentReview })
+  const presented = await h.execute('present', f.video)
+  expect(presented.isError, JSON.stringify(presented.error)).toBe(false)
+  await expect(report()).resolves.toBeUndefined()
 })
