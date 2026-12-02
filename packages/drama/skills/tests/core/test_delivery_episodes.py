@@ -104,6 +104,43 @@ class DeliveryEpisodeTests(unittest.TestCase):
         return {path.name: path.read_bytes()
                 for path in (self.project / 'delivery/00成片').iterdir()}
 
+    def test_confirmed_mapping_does_not_promote_a_version_with_pending_review(self):
+        digest = self.review_entry(14)["sha256"]
+        path = f"_probe/delivery-config/episode-reviews/14/{digest}.json"
+        state = {"version": 1, "episode": "14", "sha256": digest, "status": "needs_review", "pending": ["00:01 做饭了／啦"]}
+        self.write(path, json.dumps(state).encode())
+        self.assertIn("做饭了／啦", self.assemble_failure(14))
+        self.assemble(1)
+        self.assertEqual(set(self.films()), {"01.mp4"})
+        self.write(path, json.dumps({**state, "status": "verified", "pending": []}).encode())
+        self.assemble(14)
+        self.assertEqual(set(self.films()), {"01.mp4", "14.mp4"})
+
+    def test_confirmed_wrong_episode_and_double_subtitle_require_local_revalidation(self):
+        for defect in ("double_subtitle", "wrong_episode"):
+            row = self.review_entry(14, issues=[{"item": defect, "status": "confirmed", "time": "00:02"}])
+            self.rewrite_reviews({"14": row})
+            self.assertIn(defect, self.assemble_failure(14))
+            self.assertFalse((self.project / "delivery/00成片/14.mp4").exists())
+        self.rewrite_reviews({"14": self.review_entry(14)})
+        self.assemble(14)
+        self.assertIn("14.mp4", self.films())
+
+    def test_candidate_needs_only_current_receipt_and_never_publishes(self):
+        (self.config / "confirmed-films.json").unlink()
+        (self.config / "_confirmed_episodes.json").unlink()
+        video = self.write("视频/第14集/01_可交付视频/第14集.mp4", b"candidate")
+        receipt = self.write("视频/第14集/成片与草稿回执.json", json.dumps({
+            "status": "candidate", "episode": "14", "video": str(video),
+            "sha256": hashlib.sha256(video.read_bytes()).hexdigest(), "speech_pending": ["00:02 待听校"],
+        }).encode())
+        output = io.StringIO()
+        with patch.object(sys, "argv", ["assemble_delivery.py", "--project", str(self.project),
+                         "--episode", "14", "--candidate-receipt", str(receipt)]), contextlib.redirect_stdout(output):
+            self.assertEqual(self.delivery.main(), 0)
+        self.assertEqual(json.loads(output.getvalue())["pending"], ["00:02 待听校"])
+        self.assertFalse((self.project / "delivery").exists())
+
     def test_episode_warnings_bind_project_episode_and_optional_current_master(self):
         digest = self.review_entry(14)["sha256"]
         self.write("project_config.json", json.dumps({"jubian_script_id": 7359}).encode())
@@ -130,6 +167,79 @@ class DeliveryEpisodeTests(unittest.TestCase):
         self.write(name, data)
         manifest.write_bytes(b'{}')
         self.assertEqual(self.assemble(14)["warnings"], [])
+
+    def confirm_staged_master(self, video):
+        source = video.relative_to(self.project).as_posix()
+        self.masters[14] = video
+        (self.config / 'confirmed-films.json').write_text(json.dumps({'films': {'14': source}}), encoding='utf-8')
+        self.rewrite_reviews({'14': self.review_entry(14, source=source)})
+
+    def stage_receipt(self, video, pending=()):
+        receipt = {'status': 'candidate', 'episode': '14', 'video': str(video),
+                   'sha256': hashlib.sha256(video.read_bytes()).hexdigest(), 'speech_pending': list(pending)}
+        path = video.parent.parent / '成片与草稿回执.json'
+        path.write_text(json.dumps(receipt), encoding='utf-8')
+        return path
+
+    def test_confirmed_manual_master_needs_no_unrelated_staging_receipt(self):
+        manual = self.write('视频/第14集/01_可交付视频/人工精修.mp4', b'approved manual master')
+        self.confirm_staged_master(manual)
+        self.assertTrue(self.assemble(14)['review']['registered'])
+        self.assertEqual(self.films(), {'14.mp4': manual.read_bytes()})
+
+    def test_older_pending_candidate_does_not_hold_another_approved_master(self):
+        candidate = self.write('视频/第14集/01_可交付视频/第14集.mp4', b'older pending candidate')
+        manual = self.write('视频/第14集/01_可交付视频/人工精修.mp4', b'distinct approved edit')
+        self.stage_receipt(candidate, ['另一版待听校'])
+        self.confirm_staged_master(manual)
+        self.assertTrue(self.assemble(14)['review']['registered'])
+        self.assertEqual(self.films(), {'14.mp4': manual.read_bytes()})
+        self.confirm_staged_master(candidate)
+        self.assertIn('另一版待听校', self.assemble_failure(14))
+        self.assertEqual(self.films(), {'14.mp4': manual.read_bytes()})
+
+    def test_changed_canonical_bytes_cannot_use_another_versions_pass(self):
+        candidate = self.write('视频/第14集/01_可交付视频/第14集.mp4', b'previously checked')
+        self.stage_receipt(candidate)
+        candidate.write_bytes(b'new version at the old path')
+        self.confirm_staged_master(candidate)
+        self.assertIn('重新复验', self.assemble_failure(14))
+        self.assertFalse((self.project / 'delivery').exists())
+
+    def test_canonical_candidate_linking_outside_project_keeps_staging_checks(self):
+        with tempfile.TemporaryDirectory() as other:
+            external = Path(other) / 'external.mp4'
+            external.write_bytes(b'other project')
+            candidate = self.project / '视频/第14集/01_可交付视频/第14集.mp4'
+            candidate.parent.mkdir(parents=True)
+            try:
+                candidate.symlink_to(external)
+            except OSError as error:
+                self.skipTest(f'file symlink unavailable: {error}')
+            self.stage_receipt(candidate)
+            self.confirm_staged_master(candidate)
+            self.assertIn('路径或状态不符', self.assemble_failure(14))
+            self.assertFalse((self.project / 'delivery').exists())
+
+    def test_renaming_pending_bytes_cannot_clear_their_legacy_speech_review(self):
+        candidate = self.write('视频/第14集/01_可交付视频/第14集.mp4', b'unresolved speech')
+        self.stage_receipt(candidate, ['此版仍需听校'])
+        renamed = candidate.rename(candidate.with_name('人工精修.mp4'))
+        self.confirm_staged_master(renamed)
+        self.assertIn('此版仍需听校', self.assemble_failure(14))
+        self.assertFalse((self.project / 'delivery').exists())
+
+    def test_passed_receipt_for_another_edit_cannot_clear_selected_masters_review(self):
+        candidate = self.write('视频/第14集/01_可交付视频/第14集.mp4', b'verified first version')
+        manual = self.write('视频/第14集/01_可交付视频/人工精修.mp4', b'later edit with timing issue')
+        self.stage_receipt(candidate)
+        self.confirm_staged_master(manual)
+        digest = hashlib.sha256(manual.read_bytes()).hexdigest()
+        row = {'version': 1, 'episode': '14', 'sha256': digest,
+               'status': 'repair_required', 'pending': ['精修版字幕提前']}
+        self.write(f'_probe/delivery-config/episode-reviews/14/{digest}.json', json.dumps(row).encode())
+        self.assertIn('精修版字幕提前', self.assemble_failure(14))
+        self.assertFalse((self.project / 'delivery').exists())
 
     def test_episode_140_can_be_reassembled_without_replacing_episode_14(self):
         self.assemble(14)
