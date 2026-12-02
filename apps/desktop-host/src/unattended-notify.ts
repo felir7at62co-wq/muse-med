@@ -36,6 +36,8 @@ export const Config: z<Config> = z.object({
 interface DshImDelivery {
   send(botId: string, targetId: string, text: string,
     options?: { signal?: AbortSignal; format?: 'plain' | 'markdown' }): Promise<{ sent?: unknown }>
+  sendSessionNotice?(botId: string, targetId: string, text: string,
+    options: { sessionId: string; signal?: AbortSignal; format: 'markdown' }): Promise<{ sent?: unknown; replyRouting?: string }>
 }
 
 /** The few coordinator task fields the fallback reads, kept structural to avoid a project reference. */
@@ -133,13 +135,26 @@ export function apply(ctx: Context, config: Config = {}): void {
   /** Last notice time per originating Session, so the fallback does not repeat what the agent already said. */
   const notified = new Map<string, number>()
 
-  const deliver = async (text: string, signal?: AbortSignal): Promise<void> => {
+  const deliver = async (text: string, sessionId?: string, signal?: AbortSignal): Promise<string | undefined> => {
     const service = (ctx.get as (name: string) => unknown)('dshIm') as DshImDelivery | undefined
     if (service === undefined || typeof service.send !== 'function') {
       throw new Error('MUSE_NOTIFY_UNAVAILABLE: 当前 Muse 未加载 IM 机器人，或机器人未在线。请在设置 → IM 机器人中确认后重试。')
     }
-    const result = await service.send(botId, targetId, text, { format: 'markdown', ...(signal === undefined ? {} : { signal }) })
+    const options = { format: 'markdown' as const, ...(signal === undefined ? {} : { signal }) }
+    let result: { sent?: unknown; replyRouting?: string }
+    try {
+      result = sessionId !== undefined && service.sendSessionNotice
+        ? await service.sendSessionNotice(botId, targetId, text, { ...options, sessionId })
+        : await service.send(botId, targetId, text, options)
+    } catch (error) {
+      if (sessionId !== undefined && error instanceof Error && 'code' in error && error.code === 'send-result-unknown') {
+        notified.set(sessionId, Date.now())
+        throw new Error('MUSE_NOTIFY_UNKNOWN: 飞书可能已收到通知，暂勿重发。请在原会话核实。', { cause: error })
+      }
+      throw error
+    }
     if (result.sent !== true) throw new Error('MUSE_NOTIFY_FAILED: IM 机器人没有返回发送成功。')
+    return result.replyRouting
   }
 
   ctx.tools.register(defineTool({
@@ -153,8 +168,11 @@ export function apply(ctx: Context, config: Config = {}): void {
     output: { schema: { type: 'string' }, render: (_args, text) => [{ type: 'text', text }] },
     async execute(args, exec) {
       const session = exec.agent?.session.id
-      await deliver(formatNotice(args.title, args.message, session), exec.signal)
+      const routing = await deliver(formatNotice(args.title, args.message, session), session, exec.signal)
       if (session !== undefined) notified.set(session, Date.now())
+      if (routing === 'quoted') return '已通知负责人。对方可以在飞书群引用此通知并 @ 机器人，将文字回复送回当前制作会话。'
+      if (routing === 'unavailable') return '飞书已接收通知，但原会话关联未保存。请在 Muse 原会话中回复，勿重复发送通知。'
+      if (routing === 'one-way') return '已发送通知。请在 Muse 原会话中回复。'
       return '已通知负责人。继续推进不受影响的工作；对方处理后会在会话或 IM 中回复。'
     },
   }))
@@ -186,7 +204,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           await deliver(formatNotice(`任务疑似卡住：${task.title}`,
             `执行会话已 ${minutes} 分钟没有任何新动作，协调器不会自动处理这种情况。\n\n`
             + (status === undefined ? '' : `当前状态：${status}\n\n`)
-            + '请打开 Muse 查看该会话：若在等待长时间任务可不处理；若确实卡住，停止该任务后重新派发。', task.sessionId), owner.signal)
+            + '请打开 Muse 查看该会话：若在等待长时间任务可不处理；若确实卡住，停止该任务后重新派发。', task.sessionId), task.sessionId, owner.signal)
             .catch((error: unknown) => { ctx.logger('muse-unattended-notify').warn('Stall notice failed', error) })
         }
       }
@@ -206,7 +224,7 @@ export function apply(ctx: Context, config: Config = {}): void {
             const minutes = Math.round(fallbackMs / 60_000)
             void deliver(formatNotice(`任务需要人处理：${current.title}`,
               `无人值守协调器已停止自动重派这项任务，${minutes} 分钟内执行会话没有发出通知。\n\n原因：${current.reason}\n\n`
-              + '请打开 Muse 查看该会话，处理后在会话中回复，或重新派发。', current.sessionId), owner.signal)
+              + '请打开 Muse 查看该会话，处理后在会话中回复，或重新派发。', current.sessionId), current.sessionId, owner.signal)
               .then(() => { notified.set(current.sessionId, Date.now()) })
               .catch((error: unknown) => { ctx.logger('muse-unattended-notify').warn('Fallback notice failed', error) })
           }, Math.max(0, task.at + fallbackMs - Date.now()))

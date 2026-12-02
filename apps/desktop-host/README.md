@@ -13,6 +13,8 @@ The Host supplies file URLs for its packaged plugin overrides so the Loader can 
 
 ## Ordinary Sessions and retained data
 
+For a `muse_notify` notice in a standalone Feishu group, quote the original notice and mention the bot to send a text reply to its originating production Session. Muse checks the accepted message ID, account, group, current workspace and existing chat ownership. Opening another Session requires the sender’s native Session-selection permission. Unquoted messages keep the group’s usual Session. Direct and external-consumer targets retain one-way notices.
+
 Desktop opens ordinary Sessions and leaves archived Bot state unchanged. The built-in Bot interface, long-term memory service and phone-control entry are inactive; retained files do not automatically become Session memory. Recovery and profile backups are documented in the [upgrade guide](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.md).
 
 Workspace storage retains an exclusive kernel owner and a separate successor directory. Migrating existing legacy bytes requires other Desktop Hosts to exit before source capture and publication. A fresh profile with no source document can initialize while an independent Host runs; the actual JSON backend must confirm the same source path is still absent immediately before publication. An appearing source, changed path or failed read rejects initialization. Sharing one home across independent instances remains unsupported.
