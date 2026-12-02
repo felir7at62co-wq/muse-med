@@ -30,6 +30,9 @@ describe('Muse Android publish', () => {
     expect(certificateDigests(`Signer #1 certificate DN: CN=Muse\nSigner #1 certificate SHA-256 digest: ${digest}\nSigner #1 certificate SHA-1 digest: 00\n`))
       .toEqual(['ab'.repeat(32)])
     expect(certificateDigests(`Signer #1 certificate SHA-256 digest: ${'f'.repeat(64)}\nSigner #2 certificate SHA-256 digest: ${'e'.repeat(64)}\n`)).toHaveLength(2)
+    // apksigner 37 prints one line per scheme; the same key named twice is still one signer.
+    const v3 = `V3.0 Signer: certificate SHA-256 digest: ${'fa'.repeat(32)}\nV3.0 Signer: certificate SHA-1 digest: 5e8f\n`
+    expect(certificateDigests(v3 + v3.replace('V3.0', 'V2'))).toEqual(['fa'.repeat(32)])
     expect(versionNameOf("package: name='cn.aigcpipeline.muse' versionCode='200099' versionName='0.2.0' platformBuildVersionName='16'")).toBe('0.2.0')
     expect(versionNameOf('nothing')).toBeNull()
   })

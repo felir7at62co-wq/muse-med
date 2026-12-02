@@ -14,7 +14,7 @@
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createReadStream, readdirSync, statSync } from 'node:fs'
+import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { finished } from 'node:stream/promises'
@@ -49,10 +49,10 @@ export function androidPublishPlan({ version, releasedAt, size, sha256 }) {
 /**
  * The signing certificate digests `apksigner verify --print-certs` reports.
  * @param {string} output The tool's standard output.
- * @returns {string[]} Lowercase hex SHA-256 digests, one per signer.
+ * @returns {string[]} The distinct lowercase hex SHA-256 digests: one per signing certificate, however many signature schemes name it.
  */
 export function certificateDigests(output) {
-  return [...output.matchAll(/certificate SHA-256 digest:\s*([0-9a-fA-F:]{64,95})/gu)].map(match => match[1].replaceAll(':', '').toLowerCase())
+  return [...new Set([...output.matchAll(/certificate SHA-256 digest:\s*([0-9a-fA-F:]{64,95})/gu)].map(match => match[1].replaceAll(':', '').toLowerCase()))]
 }
 
 /**
@@ -62,6 +62,15 @@ export function certificateDigests(output) {
  */
 export function versionNameOf(output) {
   return /versionName='([^']+)'/u.exec(output)?.[1] ?? null
+}
+
+// The Android build tools run on Java; outside a shell that set JAVA_HOME they use the JDK the APK build uses.
+function toolEnvironment() {
+  if (process.env.JAVA_HOME) return process.env
+  const root = join(homedir(), '.muse-android', 'jdk')
+  const jdk = readdirSync(root).map(entry => join(root, entry, 'Contents', 'Home')).find(home => existsSync(join(home, 'bin', 'java')))
+  if (!jdk) throw new Error('Muse Android: no Java found to run the Android build tools')
+  return { ...process.env, JAVA_HOME: jdk, PATH: `${join(jdk, 'bin')}:${process.env.PATH ?? ''}` }
 }
 
 function buildTool(name) {
@@ -95,9 +104,10 @@ async function main() {
   if (!/^[0-9a-f]{64}$/u.test(expectedCert)) throw new Error('Muse Android: --cert-sha256 must be the release certificate\'s SHA-256')
   const size = statSync(values.apk).size
   const sha256 = await digestOf(values.apk)
-  const certs = certificateDigests(execFileSync(buildTool('apksigner'), ['verify', '--print-certs', values.apk], { encoding: 'utf8' }))
+  const env = toolEnvironment()
+  const certs = certificateDigests(execFileSync(buildTool('apksigner'), ['verify', '--print-certs', values.apk], { encoding: 'utf8', env }))
   if (certs.length !== 1 || certs[0] !== expectedCert) throw new Error('Muse Android: the APK is not signed with the release key')
-  const versionName = versionNameOf(execFileSync(buildTool('aapt2'), ['dump', 'badging', values.apk], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }))
+  const versionName = versionNameOf(execFileSync(buildTool('aapt2'), ['dump', 'badging', values.apk], { encoding: 'utf8', env, maxBuffer: 64 * 1024 * 1024 }))
   if (versionName !== values.version) throw new Error('Muse Android: the APK\'s version differs from --version')
   const plan = androidPublishPlan({ version: values.version, releasedAt: values['released-at'] ?? new Date().toISOString(), size, sha256 })
   if (values['dry-run']) {

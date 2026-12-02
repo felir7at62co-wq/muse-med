@@ -20,7 +20,7 @@ export declare function androidPublishPlan(facts: { version: string; releasedAt:
 /**
  * The signing certificate digests `apksigner verify --print-certs` reports.
  * @param output The tool's standard output.
- * @returns Lowercase hex SHA-256 digests, one per signer.
+ * @returns The distinct lowercase hex SHA-256 digests: one per signing certificate, however many signature schemes name it.
  */
 export declare function certificateDigests(output: string): string[]
 
