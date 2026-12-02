@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -768,3 +768,44 @@ it('dispatches model reads and explicit questions and hands the frozen paid mode
   await expect(registered.find(tool => tool.name === 'jubian_video')!.execute({ method: 'image_generate',
     script_id: 1, asset_name: 'lead', prompt: 'portrait' }, {})).rejects.toThrow('idempotency_key')
 })
+it.runIf(Boolean(process.env.MUSE_ACCEPTANCE_INPUT && process.env.MUSE_ACCEPTANCE_RESULT))(
+  'replays ordinary image requests from the supplied archive', async () => {
+    const calls = JSON.parse(await readFile(String(process.env.MUSE_ACCEPTANCE_INPUT), 'utf8')) as {
+      seq: number
+      args: Record<string, unknown>
+    }[]
+    expect(calls.length).toBeGreaterThan(0)
+    const writes: Record<string, unknown>[] = []
+    const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      let data: unknown
+      if (url.includes('getSelectList')) data = [{ id: 66, modelId: 'doubao-seedream-5-5-261028', platformId: 'FANG_ZHOU',
+        unitPrice: 1, unit: '张', genTypes: [{ id: 97, type: 3 }],
+        videoStandards: [{ id: 473, ratio: '16:9', resolution: '2K', width: 2560, height: 1440, genNum: 1 }] }]
+      else if (url.endsWith('/aigc/asset') && init?.method === 'POST' && typeof init.body === 'string') {
+        writes.push(JSON.parse(init.body) as Record<string, unknown>)
+        data = 7001
+      } else if (url.endsWith('/aigc/asset/7001')) data = { id: 7001, assetType: 1, hsAssetStatus: 'Active' }
+      else if (url.endsWith('getGeneratedImageByAssetId?assetId=7001')) {
+        data = [{ assetId: 7001, id: 7002, assetUrl: 'https://example.invalid/candidate.png', hsAssetStatus: 'Active', isUsed: 0 }]
+      } else throw Error('Offline replay rejected an unknown provider route')
+      return Response.json({ code: 200, data })
+    })
+    onTestFinished(() => { transport.mockRestore() })
+    for (const { args } of calls) {
+      expect(args.script_id).toBe(7315)
+      // Isolate each historical attempt from the others; replay its exact key against the same local ledger twice.
+      const instance = await mount()
+      await writeFile(join(instance.root, 'authorization.json'), JSON.stringify({ version: 1, projects: { '7315': { limit: '1', unit: 'CNY' } } }))
+      const tool = instance.registered.find(item => item.name === 'jubian_video')
+      if (tool === undefined) throw Error('registered jubian_video missing')
+      const before = writes.length
+      expect(await tool.execute(args, {})).toMatchObject({ parent_asset_id: 7001, material_id: 7002 })
+      expect(await tool.execute(args, {})).toMatchObject({ replayed: true })
+      expect(writes.length - before).toBe(1)
+      expect(writes.at(-1)).toMatchObject({ scriptId: 7315 })
+    }
+    await writeFile(String(process.env.MUSE_ACCEPTANCE_RESULT), JSON.stringify({ archived_requests: calls.length,
+      registered_tool_executions: calls.length * 2, simulated_posts: writes.length, real_provider_calls: 0 }))
+  },
+)
