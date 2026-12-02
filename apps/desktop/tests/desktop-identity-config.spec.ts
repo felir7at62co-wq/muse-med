@@ -14,6 +14,16 @@ it('keeps the harness identity line out of every product agent prompt', () => {
   expect(patch?.config).toHaveProperty('personaPrefix')
 })
 
+it('enables video generation and includes its tools in Desktop discovery', () => {
+  const entries = loadOverlayPatches('muse-med', patchPath).flatMap(patch => patch.insert ?? [])
+  expect(entries.find(row => row.id === 'muse-account')?.config).toMatchObject({ generationTools: true, videoGeneration: true })
+  const discovery = entries.find(row => row.id === 'tool-discovery')?.config
+  expect(discovery).toMatchObject({ capabilities: expect.arrayContaining([
+    expect.objectContaining({ id: 'generation', tools: expect.arrayContaining(['video_project', 'video_settings', 'video_generate', 'video_batch']) }),
+  ]) })
+  expect(discovery).toHaveProperty('keywords.video_generate', expect.arrayContaining(['Muse 出片']))
+})
+
 it('ships discoverable computer controls only on the qualified Windows target', () => {
   const patches = loadOverlayPatches('muse-med', patchPath)
   const entries = patches.flatMap(patch => patch.insert ?? [])

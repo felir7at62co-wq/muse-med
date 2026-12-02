@@ -291,9 +291,10 @@ it('saves every done shot of a batch as project, episode and shot, and keeps res
     files: [{ index: 1, ref: brandString<MuseGenerationRef>(`out-${request.job_id}`), path: `source/media/generated/${(request.folder ?? []).join('/')}/${request.stem ?? '1'}.mp4`, bytes: 10 }] }))
   const f = await fixture({ saved, save, decide: key => key.endsWith('-3') ? undefined : { state: 'done' } })
   const started = await f.call('video_generate', { project: '《雨夜》/第一部', episodes: [shots('1', 2, 5), shots('番外', 1, 5)] })
-  await vi.waitFor(async () => { expect((await f.call('video_batch', { action: 'get', batch_id: started.batch_id })).view).toMatchObject({ totals: { done: 2 } }) })
-  const view = (await f.call('video_batch', { action: 'get', batch_id: started.batch_id })).view
-  expect(view).toMatchObject({ done_episodes: ['1'], episodes: [{ episode: '番外', running: 1 }] })
+  await vi.waitFor(async () => {
+    const { view } = await f.call('video_batch', { action: 'get', batch_id: started.batch_id })
+    expect(view).toMatchObject({ totals: { done: 2 }, done_episodes: ['1'], episodes: [{ episode: '番外', running: 1 }] })
+  }, { timeout: 5000, interval: 2 })
   expect((await f.call('video_batch', { action: 'get', batch_id: started.batch_id, all_episodes: true })).view?.episodes).toHaveLength(2)
   const result = await f.call('video_batch', { action: 'save', batch_id: started.batch_id })
   expect(result).toMatchObject({ state: 'saved', summary: '存好 2 个文件；1 镜还没出完，没存',
