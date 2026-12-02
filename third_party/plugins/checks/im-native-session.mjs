@@ -169,6 +169,7 @@ test('checked group notices route authorized quoted text to the originating nati
   const service = createDeliveryService()
   const outgoing = []
   let missingReceipt = false
+  let lostResponse = false
   const fingerprint = createHash('sha256').update(JSON.stringify({ provider: 'feishu', domain: f.botConfig.domain,
     appId: f.botConfig.appId, botOpenId: f.botConfig.botOpenId })).digest('hex')
   service.registerAdapter(createDeliveryAdapter({ channel: 'feishu',
@@ -179,6 +180,7 @@ test('checked group notices route authorized quoted text to the originating nati
     }, async sendProactiveText(id, target, text, options) {
       options.beforeSend?.()
       outgoing.push(text)
+      if (lostResponse) throw new Error('Connection lost after the receiver accepted the send')
       if (missingReceipt) return { sent: true }
       return { sent: true, receipt: { version: 1, messageId: 'om_notice_' + outgoing.length, conversationId: target.route.chatId } }
     } },
@@ -229,6 +231,9 @@ test('checked group notices route authorized quoted text to the originating nati
   missingReceipt = true
   await assert.rejects(send('production'), { code: 'send-result-unknown' })
   assert.equal(outgoing.length, 5, 'a missing checked receipt cannot trigger a second send')
+  lostResponse = true
+  await assert.rejects(send('production'), { code: 'send-result-unknown' })
+  assert.equal(outgoing.length, 6, 'an ambiguous SDK failure cannot become a second send')
 })
 
 test('ordinary Feishu composition continues exact native chat Sessions, including thread replies, without a Muse Bot service', async t => {

@@ -51,8 +51,18 @@ export function createMuseNoticeReplies(config) {
       if (standaloneAccounts.get(bot) !== fingerprint) throw new Error('Feishu account changed before notice delivery')
       const route = Object.fromEntries(Object.keys(target.route).sort().map(key => [key, target.route[key]]))
       const notice = text + '\n\n回复此制作会话时，请引用本条通知并 @ 机器人。也可在 Muse 原会话中回复。'
-      const result = await service.sendChecked(bot, targetId, notice, { ...options, receipt: true,
-        expectedFingerprint: fingerprint, expectedTargetDigest: hash({ kind: target.kind, route }) })
+      options.signal?.throwIfAborted()
+      let result
+      try {
+        result = await service.sendChecked(bot, targetId, notice, { ...options, receipt: true,
+          expectedFingerprint: fingerprint, expectedTargetDigest: hash({ kind: target.kind, route }) })
+      } catch (error) {
+        // The public IM service can also return these codes after an SDK request has reached Feishu.
+        if (['delivery-failed', 'cancelled'].includes(error.code)) {
+          throw Object.assign(new Error('Feishu notice acceptance is unknown', { cause: error }), { code: 'send-result-unknown' })
+        }
+        throw error
+      }
       // A confirmed external send must never be repeated if the local receipt cannot be saved.
       try {
         const { messageId, conversationId: chatId } = result.receipt
