@@ -103,8 +103,11 @@ test('a 剧变 clip is recorded with its task ids and is never charged here',()=
  const store=fresh();
  const {project,episode,shots}=episodeWithShots(store,2);
  refused(()=>store.insertClip({entrance:'jubian',account:'amy',project_id:project.id,episode_id:episode.id,shot_ids:[shots[0].id]}),'invalid');
+ store.updateShot(shots[0].id,shots[0].rev,{assets:[{asset:'沈知意',version:3},{asset:'婚房',version:1}]});
+ store.updateShot(shots[1].id,shots[1].rev,{assets:[{asset:'沈知意',version:3}]});
  const clip=store.insertClip({entrance:'jubian',jubian:{task_id:1053310,storyboard_id:12,script_id:6570},account:'amy',project_id:project.id,episode_id:episode.id,shot_ids:[shots[0].id,shots[1].id],state:'running'});
  assert.deepEqual(clip.jubian,{task_id:'1053310',sub_task_id:null,storyboard_id:'12',script_id:'6570'});
+ assert.deepEqual(clip.assets,[{asset:'沈知意',version:3},{asset:'婚房',version:1}],'without assets the clip names what its shots use');
  const done=store.updateClip(clip.id,{state:'done',sub_task_id:88001,cost_fen:1434,cost_state:'exact',media:{jubian:{task_id:1053310,sub_task_id:88001}}});
  assert.equal(done.jubian.sub_task_id,'88001');assert.deepEqual(done.media,{jubian:{task_id:'1053310',sub_task_id:'88001'}});
  assert.equal(done.job_id,null);

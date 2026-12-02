@@ -185,6 +185,8 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
    return {...shot,chosen:chosen&&clipSummary(chosen),latest:touching[0]?clipSummary(touching[0]):null,clips:touching.length};
   });
  }
+ /** The asset versions the covered shots name, once each, for a clip whose caller gave none. */
+ const shotAssets=ids=>{const seen=new Map();for(const id of ids)for(const item of parse(one('SELECT assets_json FROM shots WHERE id=?',id)?.assets_json??'[]',[]))seen.set(item.asset+'#'+(item.version??''),item);return [...seen.values()].slice(0,LIMITS.assets);};
  const clipSummary=clip=>({id:clip.id,shots:clip.shots,entrance:clip.entrance,state:clip.state,reason:clip.reason,seconds:clip.seconds,cost_fen:clip.cost_fen,
   quote_fen:clip.quote_fen,cost_state:clip.cost_state,media:clip.media,created_at:clip.created_at,finished_at:clip.finished_at});
 
@@ -354,7 +356,7 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
      id,input.project_id,input.episode_id,JSON.stringify(shots),input.replaces??null,input.entrance,input.account,['muse','console','jubian_web'].includes(input.via)?input.via:'muse',
      input.entrance==='ours'?input.job_id:null,jubian&&JSON.stringify(jubian),JSON.stringify(model),prompt,prompt===null?null:createHash('sha256').update(prompt).digest('hex'),
-     JSON.stringify(assetsOf(input.assets)),text(input.ask,'引用和意见',LIMITS.ask),fenOf(input.quote_fen,'报价'),fenOf(input.cost_fen,'花费'),
+     JSON.stringify(input.assets===undefined||input.assets===null?shotAssets(shots):assetsOf(input.assets)),text(input.ask,'引用和意见',LIMITS.ask),fenOf(input.quote_fen,'报价'),fenOf(input.cost_fen,'花费'),
      input.cost_state&&COST_STATES.includes(input.cost_state)?input.cost_state:null,state,text(input.reason,'原因',LIMITS.reason),null,secondsOf(input.seconds,false),time,time,null);
    }catch(error){if(/UNIQUE/.test(String(error?.message)))throw refuse('clip_exists','这个任务已经有片子记录了',409);throw error;}
    touchProject(input.project_id,time);

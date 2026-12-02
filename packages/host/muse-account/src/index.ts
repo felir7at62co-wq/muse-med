@@ -25,6 +25,7 @@ import { MuseGenerationClient } from './generation.ts'
 import { mountMuseGenerationTools, MuseGenerationUploads } from './generation-tools.ts'
 import { mountMuseAssetCard } from './asset-card.ts'
 import { MuseVideoBatches } from './video-batch.ts'
+import { mountMuseVideoProjectTools } from './video-project-tools.ts'
 import { mountMuseVideoTools, tellInterruptedVideoBatches, videoBatchNotifier } from './video-tools.ts'
 import { MuseDouyinStationClient } from './douyin-station.ts'
 import { MuseDataStationClient } from './data-station.ts'
@@ -535,6 +536,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           mountMuseVideoTools(scope, batches, { maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots },
             generated.save)
         }
+        // Video projects shared with the console workbench and the cut card; reading and recording 剧变 clips cost nothing.
+        mountMuseVideoProjectTools(scope, client)
         // The asset card serves its pictures and the person's choice of version through routes of the connection.
         if (config.assetCard) {
           scope.inject(['connection', 'sessionPersistence'], (cards) => {

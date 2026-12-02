@@ -134,6 +134,19 @@ it('asks once on the money card for every batch, a free one included, and never 
   expect(f.gateway.client.submit.mock.calls.every(call => call[3])).toBe(true)
 })
 
+it('sends a shot\'s video project place with its job and keeps it in the batch record', async () => {
+  const f = await fixture({ saved, decide: () => ({ state: 'done', cost: { fen: 500, state: 'exact' } }) })
+  const clip = { project_id: 'pj_0123456789abcdef', episode_id: 'ep_0123456789abcdef',
+    shot_ids: ['sh_0123456789abcdea', 'sh_0123456789abcdeb'], replaces: 'cl_0123456789abcdef', ask: '第 3 集 · 镜头 5–6 · 慢一点' }
+  const result = await f.call('video_generate', { project: '新婚夜替嫁', episodes: [{ episode: '3', shots: [{ shot: '5–6', prompt: '她侧身躲开', duration_sec: 7, clip }] }] })
+  expect(result.state).toBe('started')
+  expect((await done(f, result.batch_id))?.state).toBe('done')
+  expect(f.gateway.client.submit.mock.calls[0]![2]).toMatchObject({ prompt: '她侧身躲开', duration_sec: 7, episode: 3, clip })
+  const bad = await f.call('video_generate', { episodes: [{ episode: '3', shots: [{ shot: '7', prompt: '酒杯落地', duration_sec: 5, clip: { ...clip, shot_ids: ['7'] } }] }] })
+  expect(bad).toMatchObject({ state: 'failed', code: 'invalid-input' })
+  expect(String(bad.reason)).toContain('clip')
+})
+
 it('submits nothing and keeps no batch when the person does not confirm, and falls back to ordinary approval without DS Bot', async () => {
   const f = await fixture({ saved })
   f.spend.ask.mockResolvedValueOnce({ go: false, state: 'not-confirmed', reason: '没有得到确认，没有提交。' })
