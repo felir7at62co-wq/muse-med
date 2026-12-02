@@ -258,9 +258,9 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
    * @returns {object[]} Projects.
    */
   listProjects({viewer,owners=[],limit=500}){
-   const who=[viewer,...owners.filter(owner=>owner!==viewer)];
-   return all(`SELECT * FROM projects WHERE deleted_at IS NULL AND (owner IN (${who.map(()=>'?').join(',')}) OR EXISTS (SELECT 1 FROM json_each(projects.members_json) WHERE value=?))
-     ORDER BY updated_at DESC,id DESC LIMIT ?`,...who,viewer,Math.min(Math.max(1,limit|0),2000)).map(projectView);
+   return all(`SELECT * FROM projects WHERE deleted_at IS NULL AND (owner=? OR owner IN (SELECT value FROM json_each(?))
+     OR EXISTS (SELECT 1 FROM json_each(projects.members_json) WHERE value=?))
+     ORDER BY updated_at DESC,id DESC LIMIT ?`,viewer,JSON.stringify(owners),viewer,Math.min(Math.max(1,limit|0),2000)).map(projectView);
   },
   /** @returns {string[]} The owners of live projects, each once. */
   projectOwners(){return all('SELECT DISTINCT owner FROM projects WHERE deleted_at IS NULL ORDER BY owner').map(row=>row.owner);},
@@ -417,11 +417,21 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
    const {values,jubian}=clipRow(input);
    const id=newId('cl'),time=now();
    try{
-    run(`INSERT INTO clips(id,project_id,episode_id,shots_json,replaces,entrance,account,via,job_id,jubian_task_id,jubian_json,model_json,prompt,prompt_sha256,assets_json,ask,quote_fen,cost_fen,cost_state,state,reason,media_json,seconds,created_at,updated_at,finished_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,id,...values,time,time,null);
+    return tx(()=>{
+     run(`INSERT INTO clips(id,project_id,episode_id,shots_json,replaces,entrance,account,via,job_id,jubian_task_id,jubian_json,model_json,prompt,prompt_sha256,assets_json,ask,quote_fen,cost_fen,cost_state,state,reason,media_json,seconds,created_at,updated_at,finished_at)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,id,...values,time,time,null);
+     touchProject(input.project_id,time);
+     return clipView(one('SELECT * FROM clips WHERE id=?',id));
+    });
    }catch(error){if(/UNIQUE/.test(String(error?.message)))throw refuse('clip_exists','这个任务已经有片子记录了',409,{id:(input.entrance==='ours'?api.clipByJob(input.job_id):api.clipByJubianTask(jubian?.task_id))?.id});throw error;}
-   touchProject(input.project_id,time);
-   return clipView(one('SELECT * FROM clips WHERE id=?',id));
+  },
+  /**
+   * Discard an unsubmitted clip after the ledger refuses its hold.
+   * @param {string} jobId Generation job of the provisional clip.
+   * @returns {boolean} Whether the clip was removed.
+   */
+  discardProvisionalOurClip(jobId){
+   return run("DELETE FROM clips WHERE job_id=? AND entrance='ours' AND state='queued'",jobId).changes===1;
   },
   getClip(id){return clipView(anyClip(id));},
   clipByJob(jobId){return clipView(one('SELECT * FROM clips WHERE job_id=?',jobId));},
@@ -457,7 +467,7 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
    if('media' in fields){
     const media=fields.media;
     // Our clips play a stored output of their own job, written by the relay; a 剧变 clip names 剧变 task ids only.
-    if(media!==null&&row.entrance==='ours'&&!(plain(media)&&typeof media.tos_key==='string'&&/^[\w./-]{1,300}$/.test(media.tos_key)&&!media.tos_key.includes('..')&&media.tos_key.split('/').includes(row.job_id)))throw refuse('invalid','我们的片子只记它自己任务的存储位置');
+    if(media!==null&&row.entrance==='ours'&&!(plain(media)&&typeof media.tos_key==='string'&&/^muse-gen\/out\/[\w-]+\/gj_[0-9a-f]{8,64}\/[\w-]+\.[\w-]+$/.test(media.tos_key)&&media.tos_key.split('/')[3]===row.job_id))throw refuse('invalid','我们的片子只记它自己任务的存储位置');
     if(media!==null&&row.entrance==='jubian'&&!(plain(media)&&plain(media.jubian)&&media.tos_key===undefined))throw refuse('invalid','剧变的片子只记剧变任务号');
     next.media_json=media===null?null:JSON.stringify(media.tos_key?{tos_key:media.tos_key}:{jubian:{task_id:String(media.jubian.task_id??''),sub_task_id:media.jubian.sub_task_id==null?null:String(media.jubian.sub_task_id)}});
    }

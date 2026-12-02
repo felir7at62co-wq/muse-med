@@ -27,9 +27,9 @@ const revOf=(body,params)=>{const rev=body.rev??(params.has('rev')?Number(params
 
 /**
  * Video project routes.
- * @param {{store:object, viewers?:{canSee(viewer:string, owner:string):Promise<boolean>}, presign?:(key:string, jobId:string)=>{url:string,expires_at:number}|undefined,
+ * @param {{store:object, viewers?:{canSee(viewer:string, owner:string):Promise<boolean>}, presign?:(clip:{key:string, jobId:string, account:string})=>{url:string,expires_at:number}|undefined,
  *  jubianLink?:(clip:object)=>{url:string,expires_at:number}|undefined}} options The store from video-projects-store.mjs, the viewer list, a TOS link
- *  signer for our clips (given the key and the clip's job; it signs only an output that job recorded), and a reader of a 剧变 clip's current video link (from the gateway's 剧变 copy) that answers undefined when it has none.
+ *  signer for our clips (given the key, job and account), and a reader of a 剧变 clip's current video link (from the gateway's 剧变 copy) that answers undefined when it has none.
  * @returns {{handle(req:object,res:object,context:{path:string,session:{id:string}}):Promise<boolean>}} Handler; false for paths it does not own.
  */
 export function createVideoProjectsHttp({store,viewers,presign,jubianLink}){
@@ -108,8 +108,8 @@ export function createVideoProjectsHttp({store,viewers,presign,jubianLink}){
    const clip=store.getClip(id);await readable(clip.project_id,viewer);
    // Only our clip's own job output is signed; the relay signs a key only when that job recorded it as an output.
    if(clip.entrance==='ours'&&clip.media?.tos_key){
-    if(!clip.job_id||!clip.media.tos_key.split('/').includes(clip.job_id))throw refuse('not_ready','这条片子还没有视频',409);
-    const link=presign?.(clip.media.tos_key,clip.job_id);
+    if(clip.state!=='done'||!clip.job_id||clip.media.tos_key.split('/')[3]!==clip.job_id)throw refuse('not_ready','这条片子还没有视频',409);
+    const link=presign?.({key:clip.media.tos_key,jobId:clip.job_id,account:clip.account});
     if(!link)throw refuse('storage_unavailable','存储暂时签不出链接，请稍后再试',503);
     return reply(res,200,{url:link.url,expires_at:link.expires_at});
    }
