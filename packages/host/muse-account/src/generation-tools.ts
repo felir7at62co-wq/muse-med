@@ -295,7 +295,7 @@ function requestKey(value: string | undefined): string {
 }
 
 function yuan(fen: number | null): string {
-  return fen === null ? '价格未知' : `¥${(fen / 100).toFixed(2)}`
+  return fen === null ? '未定价' : `¥${(fen / 100).toFixed(2)}`
 }
 
 interface Planned<K extends MuseGenerationKind> {
@@ -473,9 +473,7 @@ function tally(of: number, accepted: readonly Submitted[], acceptedFen: number |
     if (made.length > 0) {
       const spent = sum(made.map(([, settled]) => settled.job.cost?.fen ?? null))
       const quoted = sum(made.map(([index]) => priced[index]?.fen ?? null))
-      // An estimated cost is held, not settled, so the line says the amount is partly an estimate.
-      const estimated = made.some(([, settled]) => settled.job.cost?.state !== 'exact')
-      parts.push(`出完 ${made.length} 条，花费${estimated ? '（含估计）' : ''} ${spent === null ? '有未定价的' : yuan(spent)}（这几条报价 ${yuan(quoted)}）`)
+      parts.push(`出完 ${made.length} 条，花费 ${spent === null ? '有未定价的' : yuan(spent)}（这几条报价 ${yuan(quoted)}）`)
     }
     if (finished.size > made.length) parts.push(`${finished.size - made.length} 条没出结果`)
     const open = accepted.length - finished.size

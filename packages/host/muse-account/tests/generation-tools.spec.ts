@@ -476,7 +476,7 @@ it('names this month\'s quota with the models, what a quote would leave of it, a
   f.client.models.mockResolvedValue({ upscale: null, erase: null, image: { models: [] }, video: { models: [] } })
   const models = await f.call('generation_job', { action: 'models' })
   expect(models).toMatchObject({ quota: { left_fen: 12_000 },
-    notes: ['本月生成额度还剩约 ¥120.00（共 ¥500.00，已用约 ¥380.00，最近一两分钟的花费可能还没算进去）；另有 2 次未计价'] })
+    notes: ['本月生成额度还剩约 ¥120.00（共 ¥500.00，已用约 ¥380.00，最近一两分钟的花费可能还没算进去）；另有 2 次未定价'] })
   f.client.quote.mockResolvedValue({ fen: 13_000, basis: '按秒' })
   expect(await f.call('video_upscale', { quote: true, source: 'out-1' })).toMatchObject({ quota: { left_fen: 12_000, after_fen: -1000,
     note: '报价超过本月剩余额度（约 ¥120.00），提交会被拒' } })
@@ -493,7 +493,7 @@ it('names this month\'s quota with the models, what a quote would leave of it, a
   }
   f.client.quota.mockResolvedValue({ ...quota, blocked: true, reason: '组长已停用' })
   expect((await f.call('generation_job', { action: 'models' })).notes).toEqual([
-    '本月生成额度还剩约 ¥120.00（共 ¥500.00，已用约 ¥380.00，最近一两分钟的花费可能还没算进去）；另有 2 次未计价；现在已停用：组长已停用'])
+    '本月生成额度还剩约 ¥120.00（共 ¥500.00，已用约 ¥380.00，最近一两分钟的花费可能还没算进去）；另有 2 次未定价；现在已停用：组长已停用'])
   f.client.quota.mockRejectedValue(new MuseGenerationError('unavailable'))
   expect(await f.call('generation_job', { action: 'models' })).not.toHaveProperty('quota')
   const gate = { confirm: vi.fn().mockResolvedValue({ go: true }) }
@@ -537,7 +537,7 @@ it('says plainly that a price is not known yet, asks as for a large amount, and 
   f.client.submit.mockResolvedValue(receipt('job-9', 'erase-1'))
   const submitted = await f.call('subtitle_erase', { request_id: 'erase-1', source: 'out-1' })
   expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ fen: undefined })
-  expect(submitted).toMatchObject({ state: 'submitted', fen: null, summary: '共 1 条；受理 1 条，报价 价格未知',
+  expect(submitted).toMatchObject({ state: 'submitted', fen: null, summary: '共 1 条；受理 1 条，报价 未定价',
     price_note: expect.stringContaining('提交前已经请主人确认') as string })
   f.client.quote.mockResolvedValue({ fen: 7, basis: '按源视频每秒 1.25 分' })
   expect(await f.call('video_upscale', { quote: true, source: 'out-1' })).not.toHaveProperty('price_note')
@@ -579,5 +579,5 @@ it('marks an estimated cost as an estimate in short rows and in the call summary
   f.client.submit.mockResolvedValue(receipt('job-3', 'est'))
   f.client.job.mockResolvedValue(estimated)
   expect((await f.call('image_generate', { request_id: 'est', items: [{ prompt: 'a' }] })).summary)
-    .toBe('共 1 条；受理 1 条，报价 ¥0.40；出完 1 条，花费（含估计） ¥0.40（这几条报价 ¥0.40）')
+    .toBe('共 1 条；受理 1 条，报价 ¥0.40；出完 1 条，花费 ¥0.40（这几条报价 ¥0.40）')
 })

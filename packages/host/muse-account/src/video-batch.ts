@@ -423,7 +423,7 @@ function failureText(error: unknown): string {
 
 /** Why a batch stopped, in the words of the notice the confirming conversation receives. */
 const STOP_WORDS: Readonly<Record<NonNullable<MuseVideoBatchRecord['stop']>['reason'], string>> = {
-  failed: '有镜头失败', uncertain: '有镜头结果不确定', 'over-estimate': '花费超过了预计的保护线', 'stopped-by-person': '被叫停',
+  failed: '有镜头失败', uncertain: '有镜头结果不确定', 'over-estimate': '花费超过了报价的保护线', 'stopped-by-person': '被叫停',
   interrupted: '本机 Muse 重启时这一批还在出',
 }
 
@@ -449,7 +449,7 @@ function noticeOf(record: MuseVideoBatchRecord, overrun: number): { text: string
   const head = record.state === 'done' ? `${name}出完了：${all.length} 镜全部完成。`
     : `${name}${record.state === 'interrupted' ? '中断了' : '停了'}：出完 ${totals.done}/${all.length} 镜。${why}`
   const priced = spent.state === 'partly-unpriced' ? '，有镜头未定价，没算进去' : ''
-  const money = `已花 ¥${spent.yuan}${priced}（预计 ${estimate.yuan === null ? '价格未知' : `¥${estimate.yuan}`}）。`
+  const money = `已花 ¥${spent.yuan}${priced}（报价 ${estimate.yuan === null ? '未定价' : `¥${estimate.yuan}`}）。`
   const flying = record.state === 'interrupted' && totals.running > 0
     ? `中断时有 ${totals.running} 镜已提交、还没拿到结果，没人在跟；video_batch resume 或 stop 都会接着跟到底，stop 不再提交新的镜头。` : ''
   const unsure = totals.possibly_charged === 0 ? ''
@@ -1054,7 +1054,7 @@ export class MuseVideoBatches {
     const projected = planned === 0 ? '' : `按已出镜头的实际价推算，整批约 ¥${yuan(Math.round(estimate * actual / planned))}。`
     const left = all.filter(shot => shot.state === 'queued').length
     this.halt(record, { reason: 'over-estimate',
-      text: `已花 ¥${yuan(spent)}，加上在出的镜头预计 ¥${yuan(flying)}，超过了保护线 ¥${yuan(line)}（预计 ¥${yuan(estimate)} 多 `
+      text: `已花 ¥${yuan(spent)}，加上在出镜头冻结中的 ¥${yuan(flying)}，超过了保护线 ¥${yuan(line)}（报价 ¥${yuan(estimate)} 多 `
         + `${Math.round(this.options.overrun * 100)}%）。${projected}还有 ${left} 镜没提交。` })
   }
 
