@@ -444,7 +444,8 @@ Promise<{ storyboard: Record<string, unknown>; assets: Record<string, unknown>[]
     asset.hsAssetStatus = row.hsAssetStatus
     asset.isUsed = row.isUsed
     asset.assetUrl = rowUrl
-    Object.assign(asset, resolveMaterialChannelIds(row, asset))
+    Object.assign(asset, resolveMaterialChannelIds(row, asset,
+      `资产 ${parentId}「${wireText(row.assetName) ?? ''}」`))
   }
   return { storyboard: resolved ? { ...storyboard, storyboardMaterialList: orderedMaterials } : storyboard,
     assets: [...byId.values()] }
@@ -467,7 +468,7 @@ Promise<NativeVideoPreview> {
     if (!(error instanceof JubianError) || error.detail?.includes('stage=')
       || error.detail?.startsWith('IMAGE_REFERENCE_CONFLICT:')) throw error
     throw new JubianError(error.code, 'prepare_video stage=subject_validation; paid_request_sent=false; '
-      + 'check subject identity, project, active status and official image URL')
+      + (error.detail === undefined ? 'check subject identity, project, active status and official image URL' : error.detail))
   }
   const { storyboard, assets } = inputs
   const models = await preflightRead('model_catalogue_read', () => videoCatalogue(client))
