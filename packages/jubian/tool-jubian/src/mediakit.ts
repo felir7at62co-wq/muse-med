@@ -184,5 +184,8 @@ export async function readMediaPostprocess(gateway: MediaPostprocessClient | und
     }
   }
   const saved = await resumeMediaDownload(status.videoUrl, 'video', resolve(outputPath), signal, [status.downloadOrigin], erasureOrigin)
+  if (saved.subtitle_erasure !== undefined && erasureOriginSchema.parse(saved.subtitle_erasure).processing_job_key !== jobKey) {
+    throw new JubianError('CONTRACT_CHANGED', '下载路径已经绑定其他去字幕任务。请使用当前任务自己的输出路径。')
+  }
   return { ...result, ...saved }
 }

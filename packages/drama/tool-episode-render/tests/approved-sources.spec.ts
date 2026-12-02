@@ -269,6 +269,8 @@ it.each([
   { kind: 'gateway erase other project', error: /火山去字幕回执/u },
   { kind: 'gateway erase without native origin', error: /火山去字幕回执/u },
   { kind: 'gateway erase wrong job', error: /火山去字幕回执/u },
+  { kind: 'gateway erase wrong plan', error: /火山去字幕回执/u },
+  { kind: 'Jubian erase with original as operation', error: /正式去字幕结果/u },
   { kind: 'local fallback while gateway is pending', error: /明确终态/u },
   { kind: 'manual erase', error: /正式去字幕结果/u },
   { kind: 'local fallback after both routes finished' },
@@ -298,7 +300,8 @@ it.each([
     ...(clean ? [writePlaceholder(audio, 'current original sound')] : []),
     writePlaceholder(frame, 'review evidence'),
     writePlaceholder(originalFrame, 'original frame evidence'),
-    writePlaceholder(packagePath, JSON.stringify({ episode: '24', video_tasks: [{ shots: [1] }] })),
+    writePlaceholder(packagePath, JSON.stringify({ episode: '24', video_tasks: [{ shots: [1] }],
+      ...(kind === 'gateway erase wrong plan' ? { script_id: 7242 } : {}) })),
   ])
   const videoSha256 = await fileSha256(video)
   const selectedQa = await sourceQaFixture(project, video)
@@ -339,7 +342,8 @@ it.each([
     } } : gateway ? { subtitle_erasure: { provider: 'volcengine-mediakit', stage: 'erase_subtitle',
       source_task_id: 1078605, processing_job_key: kind.endsWith('wrong job') ? 'd'.repeat(64) : jobKey,
       output_url_sha256: urlDigest, download_receipt_path: download } } : clean && kind !== 'manual erase' ? { subtitle_erasure: {
-      stage: 'erase_subtitle', source_task_id: 629024, operation_task_id: 700001, result_id: 700002,
+      stage: 'erase_subtitle', source_task_id: 629024,
+      operation_task_id: kind === 'Jubian erase with original as operation' ? 629024 : 700001, result_id: 700002,
       output_url_sha256: urlDigest, download_receipt_path: download,
     } } : {}),
   }))
@@ -355,7 +359,7 @@ it.each([
     for (const path of consumed) {
       expect(checked[0]?.sourceQa?.files).toContainEqual({ path: await realpath(path), sha256: await fileSha256(path) })
     }
-    if (kind === 'local fallback from captured copies') {
+    if (kind === 'local fallback from captured copies' || kind === 'gateway erase') {
       const stage = join(project, 'private-stage')
       await mkdir(stage)
       const originals = [...new Set([video, audio, packagePath, reviewPath,

@@ -211,6 +211,8 @@ it('downloads an erasure with its exact original source through the verified gat
     expect(JSON.parse(text)).toMatchObject({ subtitle_erasure: binding })
     expect(text).not.toContain('signature')
   }
+  await expect(readMediaPostprocess(gateway, jobKey, output)).resolves.toMatchObject({ reused: true, subtitle_erasure: binding })
+  await expect(readMediaPostprocess(gateway, 'e'.repeat(64), output)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
   const index = join(ledger.root, 'media-postprocess', `erasure-${jobKey}.json`)
   await writeFile(index, JSON.stringify({ ...binding, processing_job_key: 'c'.repeat(64) }))
   await expect(readMediaPostprocess(gateway, jobKey, output, undefined, ledger)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
