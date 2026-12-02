@@ -74,8 +74,22 @@ it('holds an already successful source until a different explicit route is reque
   await f.run('original')
   f.remote.job = 'succeeded'
   await expect(f.run('another')).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  const sameRegion = { model_id: yudian.modelId, platform_id: yudian.platformId, erase_mode: 'region' as const }
+  for (const subtitle_box of [undefined, { zimuLeft: 0, zimuTop: 570, zimuWidth: 719, zimuHeight: 720 }]) {
+    await expect(f.run('same-region', { ...sameRegion, ...(subtitle_box ? { subtitle_box } : {}) }))
+      .rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  }
   await f.run('after-inspection', { model_id: volc.modelId, platform_id: volc.platformId })
   expect(f.writes.map(write => write.modelId)).toEqual([yudian.modelId, volc.modelId])
+})
+
+it('treats an explicitly selected provider and its default as the same custom Yudian region', async () => {
+  const f = await fixture()
+  const alternate = { model_id: yudian.modelId, subtitle_box: { zimuLeft: 2, zimuTop: 600, zimuWidth: 658, zimuHeight: 500 } }
+  await f.run('clip-region', alternate)
+  f.remote.job = 'failed'
+  await expect(f.run('duplicate-region', { ...alternate, platform_id: yudian.platformId })).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  expect(f.writes).toHaveLength(1)
 })
 
 it('uses the next verified quote when Yudian lacks a unique price; never overrides a caller-selected model', async () => {

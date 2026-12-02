@@ -28,7 +28,8 @@ import {
   validateImageRequestInput, responseRecords, wireText,
   withGenerationDisabled,
 } from '@deepseek-ai/dsh-jubian-api'
-import { AUTOMATIC_ERASE_MODEL, MEDIAKIT_UPSCALE_MODEL, resolvePostProcessModel, SUBTITLE_ERASE_MODELS } from '@deepseek-ai/dsh-jubian-api'
+import { AUTOMATIC_ERASE_MODEL, defaultSubtitleBox, MEDIAKIT_UPSCALE_MODEL, resolvePostProcessModel,
+  SUBTITLE_ERASE_MODELS } from '@deepseek-ai/dsh-jubian-api'
 import type { ImageAspectRatio, ImageModelSelection, ImageModelSelectors, ImageStyle, MediaKind,
   SubjectSelectionRequest } from '@deepseek-ai/dsh-jubian-api'
 import { positiveInteger, prepareVideoMethod, recoverVideoSubmission, resolveGenerateMethod, selectAssetsMethod, submitVideoBatchMethod, submitVideoMethod, validateProjectBinding } from './native.ts'
@@ -1815,9 +1816,17 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         throw new JubianError('CONTRACT_CHANGED', '常规渠道已用尽或不可用。可尝试独立且已核价的免费渠道，最后检查局部擦除。')
       }
       const box = args.subtitle_box
-      const jubianRoute = (model: string) => args.erase_mode === 'region' || box !== undefined
-        ? model + '/' + bodyHash({ region: box === undefined ? null : [box.zimuLeft, box.zimuTop, box.zimuWidth, box.zimuHeight],
-          platform: args.platform_id ?? null }) : model
+      const jubianRoute = (model: string) => {
+        if (model === 'quzimuToB') {
+          if (box === undefined) return model
+          const region = defaultSubtitleBox(need(args.video_width), need(args.video_height))
+          if (box.zimuLeft === region.zimuLeft && box.zimuTop === region.zimuTop
+            && box.zimuWidth === region.zimuWidth && box.zimuHeight === region.zimuHeight) return model
+        }
+        return args.erase_mode === 'region' || box !== undefined
+          ? model + '/' + bodyHash({ region: box === undefined ? null : [box.zimuLeft, box.zimuTop, box.zimuWidth, box.zimuHeight],
+            platform: args.platform_id ?? (model === 'quzimuToB' ? 'YU_DIAN' : null) }) : model
+      }
       const jubianModel = args.model_id ?? (!onlyIfVerifiedFree && !hasCallerEstimate && args.subtitle_box === undefined
         && args.erase_mode !== 'region' && (args.platform_id === 'AI_MEDIA_KIT' || args.erase_mode === 'automatic')
         ? AUTOMATIC_ERASE_MODEL : undefined)
