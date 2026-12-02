@@ -1530,6 +1530,7 @@ async function reconcileFrozenBatch(client: JubianClient, ledger: JubianLedger, 
  * @param raw - Requested preview and key pairs.
  * @param options - Deployment limits shared with the paid submission path.
  * @param signal - Cancellation of the caller's provider reads.
+ * @param warnings - Non-blocking observations to include in the original task's readback.
  * @returns Per-pack readbacks for a mixed batch, otherwise ordinary dispatch continues.
  */
 export async function reconcileMixedVideoBatch(client: JubianClient, ledger: JubianLedger,
