@@ -34,11 +34,12 @@ export async function apply(ctx) {
       const path = url.pathname.replace('/prod-api', ''), method = String(init?.method)
       calls.push({ method, path })
       let data
-      if (method === 'GET' && path === '/admin/aigc/video/task/42') {
-        data = { id: 42, scriptId: 2708, episodeId: 46744, episodeCount: 1 }
+      if (method === 'GET' && ['/admin/aigc/video/task/42', '/admin/aigc/video/task/43'].includes(path)) {
+        data = { id: Number(path.split('/').at(-1)), scriptId: 2708, episodeId: 46744, episodeCount: 1 }
       } else if (method === 'POST' && path === '/admin/aigc/video/task/sub/list') {
-        assert.deepEqual(JSON.parse(init.body), { aigcVideoTaskId: 42 })
-        data = { total: 1, rows: [{ id: 990, aigcVideoTaskId: 42, taskStatus: 'succeeded',
+        const { aigcVideoTaskId } = JSON.parse(init.body)
+        assert.ok([42, 43].includes(aigcVideoTaskId))
+        data = { total: 1, rows: [{ id: 990, aigcVideoTaskId, taskStatus: 'succeeded',
           duration: 13.5, firstResultId: 123, parentResultId: 456,
           resultList: [{ taskType: 1, tosVideoUrl: 'https://media.example.test/source.mp4' }] }] }
       } else if (method === 'GET' && path === '/model/charge/getSelectList') {
@@ -113,7 +114,7 @@ export async function apply(ctx) {
     assert.equal(submitted.accepted_task_id, '429001'); assert.equal(submitted.budget.status, 'authorized')
     assert.match(submitted.next, /0 元\/条/)
     assert.equal(replayed.replayed, true); assert.equal(replayed.outcome, 'accepted')
-    assert.equal(replayed.accepted_task_id, null)
+    assert.equal(replayed.accepted_task_id, submitted.accepted_task_id)
     assert.match(refused, /Jubian spend is not covered by the authorization/)
     assert.match(refused, /授权上限 0\.00 CNY/)
     assert.equal(budget.source, 'default'); assert.equal(budget.limit_cents, 0)

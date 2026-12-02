@@ -34,11 +34,12 @@ export async function apply(ctx) {
       const path = url.pathname.replace('/prod-api', ''), method = String(init?.method)
       calls.push({ method, path })
       let data
-      if (method === 'GET' && path === '/admin/aigc/video/task/42') {
-        data = { id: 42, scriptId: 2708, episodeId: 46744, episodeCount: 1 }
+      if (method === 'GET' && ['/admin/aigc/video/task/42', '/admin/aigc/video/task/43'].includes(path)) {
+        data = { id: Number(path.split('/').at(-1)), scriptId: 2708, episodeId: 46744, episodeCount: 1 }
       } else if (method === 'POST' && path === '/admin/aigc/video/task/sub/list') {
-        assert.deepEqual(JSON.parse(init.body), { aigcVideoTaskId: 42 })
-        data = { total: 1, rows: [{ id: 990, aigcVideoTaskId: 42, taskStatus: 'succeeded',
+        const { aigcVideoTaskId } = JSON.parse(init.body)
+        assert.ok([42, 43].includes(aigcVideoTaskId))
+        data = { total: 1, rows: [{ id: 990, aigcVideoTaskId, taskStatus: 'succeeded',
           duration: 13.5, firstResultId: 123, parentResultId: 456,
           resultList: [{ taskType: 1, tosVideoUrl: 'https://media.example.test/source.mp4' }] }] }
       } else if (method === 'GET' && path === '/model/charge/getSelectList') {
@@ -105,6 +106,7 @@ export async function apply(ctx) {
     assert.match(submitted.next, /估算 1\.00 CNY/)
     assert.match(submitted.next, /不是供应商报价或实际结算金额/)
     assert.equal(replayed.replayed, true); assert.equal(replayed.outcome, 'accepted')
+    assert.equal(replayed.accepted_task_id, submitted.accepted_task_id)
     assert.doesNotMatch(replayed.next, /本次按调用方声明/)
     assert.match(refused, /没有报价/)
     assert.equal(budget.source, 'default'); assert.equal(budget.limit_cents, 400000)
