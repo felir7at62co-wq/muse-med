@@ -319,6 +319,30 @@ describe('Huan Chang reference video mode', () => {
     expect(await ledger.records()).toEqual([])
   })
 
+  it('preserves the object wire format while correcting an inline prompt-mode card', async () => {
+    const provider = providerFor(savedPromptMode, false)
+    provider.storyboard.modelConfig = { ...MODEL_CONFIG, ...savedPromptMode, materialList: [] }
+    const result = await selectAssetsMethod(clientFor(provider), ledger, {
+      storyboard_id: 916953, selections, idempotency_key: 'select-reference-inline',
+    })
+    expect(result).toMatchObject({ status: 'applied', paid_requests: 0 })
+    expect(putCalls(provider)).toHaveLength(1)
+    expect(putCalls(provider)[0]?.body?.modelConfig).toMatchObject(liveReferenceMode)
+  })
+
+  it('saves missing bindings on a card with a prior task and directs the user to reconcile it', async () => {
+    const provider = providerFor(savedPromptMode, false)
+    provider.tasks = [{ id: 335343, scriptId: 2708, storyboardId: 916953, taskType: 1, taskStatus: 'succeeded' }]
+    const result = await selectAssetsMethod(clientFor(provider), ledger, {
+      storyboard_id: 916953, selections, idempotency_key: 'bind-with-existing-task',
+    })
+    expect(result).toMatchObject({ status: 'applied', paid_requests: 0 })
+    expect(result.next).toContain('先核对已有任务和原键')
+    expect(putCalls(provider)).toHaveLength(1)
+    expect(JSON.parse(String(putCalls(provider)[0]?.body?.modelConfig))).toMatchObject(savedPromptMode)
+    expect(provider.tasks).toHaveLength(1)
+  })
+
   it.each(['genType', 'modelGenerationTypeId'] as const)('stops when the provider does not save %s', async (field) => {
     const provider = providerFor()
     provider.onPut = (payload) => {
