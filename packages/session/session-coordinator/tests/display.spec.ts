@@ -206,3 +206,19 @@ it('counts presented files in routing rows and omits only a row that exceeds the
   const row = list.tasks.find(task => task.id === storyboard.id)
   expect(row?.report).toEqual({ outcome: 'completed', summary: 'Storyboard shots presented', fileCount: 150 })
 })
+
+it('validates a completed report against its current assignment while allowing a pending report', async () => {
+  const test = await fixture()
+  const task = await test.service.dispatch(test.main, request)
+  const attempt = latest(task), worker = test.ctx.agents.get(attempt.sessionId)!
+  await worker.whenIdle()
+  test.ctx.on('deliverables/validate-completion', async (events, briefSeq, cwd) => {
+    const brief = events.find(event => event.seq === briefSeq)
+    expect(brief?.type === 'user/message' && brief.data.id).toBe(attempt.briefId)
+    expect(cwd).toBe(attempt.cwd)
+    throw Error('EP02 delivery still pending')
+  })
+  await expect(test.service.report(worker, task.id, 1, 'completed', 'Only a report was presented')).rejects.toThrow('EP02')
+  const pending = await test.service.report(worker, task.id, 1, 'blocked', 'Episode two requires staging')
+  expect(latest(pending).report?.outcome).toBe('blocked')
+})
