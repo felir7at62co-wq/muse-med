@@ -59782,7 +59782,9 @@ function episodeOf(episode, url, busy = /* @__PURE__ */ new Set(), epoch = 0) {
     versions,
     busy: [...busy].filter((id) => versions[id] === void 0),
     epoch,
-    ...ready && (episode.stale?.length ?? 0) > 0 ? { stale: true } : {}
+    ...ready && (episode.stale?.length ?? 0) > 0 ? { stale: true } : {},
+    ...episode.byShot === true ? { byShot: true } : {},
+    ...episode.place !== void 0 ? { place: episode.place } : {}
   };
 }
 function wireCut(cut) {
@@ -59810,11 +59812,16 @@ function packagesOf(shots, ids) {
 }
 function regenerateText(request, packages = []) {
   const seconds = (request.ms / 1e3).toFixed(1);
+  if (request.place !== void 0) {
+    const { project_id: projectId, episode_id: episodeId, shot_ids: shotIds } = request.place;
+    return `重新生成第 ${request.episode} 集的镜头 ${shotIds.join("、")}（视频项目 ${projectId}，分集 ${episodeId}，共 ${seconds} 秒），合成一条视频重做。`;
+  }
   const where = packages.length === 0 ? "" : `（它们在视频包 ${packages.map((number) => `EP${String(request.episode).padStart(2, "0")}-P${number}`).join("、")} 里）`;
   return `重新生成第 ${request.episode} 集的片段 ${request.segment}（镜头 ${request.shots.join("、")}，约 ${seconds} 秒${where}），这几个镜头合成一条视频重做。先用剧变报价，等我在确认卡里点头再提交；做好下载到项目里后，调用 muse_cut_version 登记（episode=${request.episode}，segment=${request.segment}），卡片会把这一段换成新版本。`;
 }
 function regenerationQuote(project, request, packages = []) {
   const episode = `第 ${request.episode} 集`;
+  if (request.place !== void 0) return shotsQuote(project, request, episode);
   const part = request.index === void 0 ? `片段 ${request.segment}` : `第 ${request.index} 段`;
   const range = request.atMs === void 0 || request.toMs === void 0 ? `约 ${secondsText(request.ms)} 秒` : `${secondsText(request.atMs)}–${secondsText(request.toMs)} 秒`;
   const lines = request.lines ?? [];
@@ -59826,6 +59833,21 @@ function regenerationQuote(project, request, packages = []) {
     regenerateText(request, packages)
   ];
   return { label: `${episode} · ${part} · 重新生成`, title: `${episode} · ${part} · 重新生成`, detail: range, body: "", text: text.join("\n") };
+}
+function shotsQuote(project, request, episode) {
+  const { project_id: projectId, episode_id: episodeId, shot_ids: shotIds } = request.place;
+  const count = shotIds.length;
+  const part = request.index === void 0 ? `${count} 个镜头` : count > 1 ? `第 ${request.index}–${request.index + count - 1} 段` : `第 ${request.index} 段`;
+  const range = request.atMs === void 0 || request.toMs === void 0 ? "" : `剪辑后的 ${secondsText(request.atMs)}–${secondsText(request.toMs)} 秒，`;
+  const lines = request.lines ?? [];
+  const text = [
+    `【剪辑卡·引用】${episode} · ${part}，${range}共 ${secondsText(request.ms)} 秒`,
+    `项目：${project}`,
+    `视频项目 ${projectId} · 分集 ${episodeId} · 镜头 ${shotIds.join("、")}`,
+    ...lines.length === 0 ? ["这段没有字幕"] : [`这段字幕：${lines.join(" / ")}`]
+  ];
+  const title = `${episode} · ${part} · 引用`;
+  return { label: title, title, detail: `${secondsText(request.ms)} 秒`, body: "", text: text.join("\n") };
 }
 function exportFailure(kind, error, failed = (message) => message) {
   return { status: "failed", kind, message: failed(error instanceof Error ? error.message : String(error)) };

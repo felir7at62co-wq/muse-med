@@ -132,7 +132,7 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 
 每个批次以原子写入保存为 `<accountHome>/generation/batches/<batch_id>.json`：每次提交前后立即写入，任务进度等其他变化在一秒内写入。Host 启动时发现仍在运行的批次，或插件卸载时仍在运行的批次，都标为 `interrupted`，可以接着出。它的确认对话会收到一条同样的通知，写明中断时在出的镜头：对话下次打开时送达，已经打开的对话立即送达。
 
-`video_project` 读写网页管理台工作台和剪辑卡共用的项目、集、按顺序的镜头和片子：get、list、create、update、delete、choose（让一条出好的片子成为某个镜头用的那一条）和 media（我们的片子给签名链接，剧变的片子给任务号）。每次调用对应网关的一条路由，网关怎么回就原样交回，拒绝也一样，带着 `reason`；`rev` 过时时带着 `current`。我们自己出的片子由 `video_generate` 记下；在剧变出的片子用 create kind clip 带上任务号记下。
+`video_project` 读写网页管理台工作台和剪辑卡共用的项目、集、按顺序的镜头和片子：get、list、create、update、delete、choose（让一条出好的片子成为某个镜头用的那一条）和 media（我们的片子给签名链接，剧变的片子给任务号）。每次调用对应网关的一条路由，网关怎么回就原样交回，拒绝也一样，带着 `reason`；`rev` 过时时带着 `current`。我们自己出的片子由 `video_generate` 记下；在剧变出的片子用 create kind clip 带上任务号记下。 同一个登录还提供 `museVideoProjects` 服务（读项目、分集和片子链接），剪辑卡给连到视频项目的项目文件夹用它。
 
 <a id="data-station-douyin-downloads"></a>
 ### 数据站抖音下载

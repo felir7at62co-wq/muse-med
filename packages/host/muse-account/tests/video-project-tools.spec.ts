@@ -5,7 +5,7 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseGenerationError, type MuseGenerationClient } from '../src/generation.ts'
-import { mountMuseVideoProjectTools, videoProjectRoute, type VideoProjectArgs } from '../src/video-project-tools.ts'
+import { mountMuseVideoProjectTools, videoProjectReader, videoProjectRoute, type VideoProjectArgs } from '../src/video-project-tools.ts'
 
 const P = 'pj_0123456789abcdef', E = 'ep_0123456789abcdef', S = 'sh_0123456789abcdef', C = 'cl_0123456789abcdef'
 const contexts: Context[] = []
@@ -65,4 +65,15 @@ it('passes answers on, keeps a refusal with its reason and current object, and r
   const wrong = await f.call({ action: 'delete', kind: 'clip', id: C })
   expect(wrong).toMatchObject({ state: 'failed', code: 'invalid-input', reason: '片子不能删；重新生成的会记着它替换了哪一条。' })
   expect(f.videoProject).toHaveBeenCalledTimes(3)
+})
+
+it('reads projects, episodes and clip links for the cut card, and turns a refusal into a coded error with the gateway reason', async () => {
+  const videoProject = vi.fn(async (_method: string, path: string) => path.startsWith('episodes/')
+    ? { status: 200, body: { id: E, shots: [] } }
+    : { status: 403, body: { code: 'forbidden', reason: '你不能改这个项目' } })
+  const reader = videoProjectReader({ videoProject })
+  expect(await reader.episode(E)).toEqual({ id: E, shots: [] })
+  await expect(reader.project(P)).rejects.toMatchObject({ code: 'forbidden', reason: '你不能改这个项目' })
+  await expect(reader.media('../x')).rejects.toMatchObject({ code: 'invalid-input' })
+  expect(videoProject.mock.calls.map(call => call[1])).toEqual([`episodes/${E}`, `projects/${P}`])
 })

@@ -80,6 +80,37 @@ export function videoProjectRoute(args: VideoProjectArgs): Route {
   }
 }
 
+/** The reads the desktop cut card makes of video projects through the current login; provided as `museVideoProjects`. */
+export interface MuseVideoProjectReader {
+  /** One project with its episodes summarised. */
+  project(id: string, signal?: AbortSignal): Promise<unknown>
+  /** One episode with its shots in order, each with its chosen and newest clip. */
+  episode(id: string, signal?: AbortSignal): Promise<unknown>
+  /** A signed link to our clip, or a 剧变 clip's task ids. */
+  media(clipId: string, signal?: AbortSignal): Promise<unknown>
+}
+
+/**
+ * The cut card's reads over the gateway client.
+ * @param client - The gateway client of the current login.
+ * @returns The reader; a refusal throws `MuseGenerationError` with the gateway's reason.
+ */
+export function videoProjectReader(client: Pick<MuseGenerationClient, 'videoProject'>): MuseVideoProjectReader {
+  const read = async (path: string, signal: AbortSignal | undefined): Promise<unknown> => {
+    const answer = await client.videoProject('GET', path, undefined, signal)
+    if (answer.status === 200) return answer.body
+    const reason = typeof answer.body === 'object' && answer.body !== null && 'reason' in answer.body && typeof answer.body.reason === 'string'
+      ? answer.body.reason.slice(0, 160) : undefined
+    throw new MuseGenerationError(answer.status === 403 ? 'forbidden' : answer.status === 503 ? 'server-not-configured' : answer.status === 404 ? 'invalid-input' : 'unavailable', reason)
+  }
+  const id = (value: string, pattern: RegExp): string => { if (!pattern.test(value)) throw new MuseGenerationError('invalid-input'); return value }
+  return {
+    project: async (projectId, signal) => await read(`projects/${id(projectId, /^pj_[0-9a-f]{16}$/u)}`, signal),
+    episode: async (episodeId, signal) => await read(`episodes/${id(episodeId, /^ep_[0-9a-f]{16}$/u)}`, signal),
+    media: async (clipId, signal) => await read(`clips/${id(clipId, /^cl_[0-9a-f]{16}$/u)}/media`, signal),
+  }
+}
+
 /**
  * Register `video_project` on the current scope.
  * @param ctx - Tool scope.

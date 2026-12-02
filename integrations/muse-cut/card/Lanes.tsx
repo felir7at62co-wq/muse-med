@@ -8,7 +8,7 @@
  */
 import React from 'react'
 import type { MuseLane } from '../../../third_party/openchatcut-card/src/components/timeline/timelineTypes'
-import type { OnScreenText, PlacedCue, StateLike } from './cut.ts'
+import type { ItemLike, OnScreenText, PlacedCue, StateLike } from './cut.ts'
 import { SOUND_TRACKS, gapsOf, pictureItems, rateOf, timelineMsOf, waitingPackage } from './cut.ts'
 import { EFFECTS, effectsOf } from './effects.ts'
 import { FPS } from './episode.ts'
@@ -176,8 +176,9 @@ export function gapOverlay(state: StateLike, label: string): (trackId: string, p
  */
 export function waitingOverlay(
   state: StateLike, label: (pkg: number) => { readonly name: string; readonly status: string; readonly state: string; readonly reason?: string },
+  packageOf: (item: ItemLike) => number | undefined = waitingPackage,
 ): (trackId: string, px: number) => React.ReactNode {
-  const waiting = pictureItems(state).flatMap((item) => { const pkg = waitingPackage(item); return pkg === undefined ? [] : [{ item, pkg }] })
+  const waiting = pictureItems(state).flatMap((item) => { const pkg = packageOf(item); return pkg === undefined ? [] : [{ item, pkg }] })
   return (trackId, px) => (trackId !== 'V1' ? null : <>{waiting.map(({ item, pkg }) => {
     const { name, status, state: where, reason } = label(pkg)
     return <span key={item.id} className="ec-wait-blk" data-state={where} title={[name, status, reason].filter(Boolean).join(' · ')}

@@ -56,6 +56,11 @@ export interface EpisodePackage {
   readonly video?: string
   /** Length of the video when it could be measured. */
   readonly ms?: number
+  /**
+   * The stretch of the video it plays, when the video also covers shots outside it (a video project's clip of which some shots were
+   * made again); the whole video when absent.
+   */
+  readonly part?: { readonly fromMs: number; readonly ms: number }
 }
 
 /** Measures the length of a video in milliseconds; `undefined` when it cannot. */
@@ -85,6 +90,10 @@ export interface EpisodeView {
   readonly problem?: string
   /** The videos the saved cut reads that are not as they were when it was saved: the cut may point at other content now. */
   readonly stale?: readonly string[]
+  /** Each shot is its own segment: the episode comes from a gateway video project, where people regenerate a run of adjacent shots. */
+  readonly byShot?: true
+  /** The gateway video project and episode the shots belong to, for a quote that asks to regenerate some of them. */
+  readonly place?: { readonly project_id: string; readonly episode_id: string }
 }
 
 interface Clip {
