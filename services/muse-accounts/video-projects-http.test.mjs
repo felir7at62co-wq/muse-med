@@ -6,11 +6,11 @@ import {createVideoProjectStore} from './video-projects-store.mjs';
 import {createVideoProjectsHttp} from './video-projects-http.mjs';
 
 /** A server whose caller is named by the `x-test-account` header; `sees` lists viewer→owner pairs the viewer list allows. */
-async function start(t,{sees=[]}={}){
+async function start(t,{sees=[],jubianLink}={}){
  const store=createVideoProjectStore(new DatabaseSync(':memory:'));
  const signed=[];
  const routes=createVideoProjectsHttp({store,viewers:{async canSee(viewer,owner){return viewer===owner||sees.some(([a,b])=>a===viewer&&b===owner);}},
-  presign:key=>{signed.push(key);return {url:'https://tos.test/'+key+'?sig=1',expires_at:99};}});
+  presign:key=>{signed.push(key);return {url:'https://tos.test/'+key+'?sig=1',expires_at:99};},jubianLink});
  const server=http.createServer(async(req,res)=>{
   const path=new URL(req.url,'http://x').pathname;
   if(!await routes.handle(req,res,{path,session:{id:req.headers['x-test-account']}})){res.writeHead(418);res.end();}
@@ -80,4 +80,16 @@ test('剧变 clips are written here; our clips only by the relay; media links fo
  assert.deepEqual(signed,['muse-gen/out/2026-12/gj_00112233445566778899/0.mp4']);
  const listed=await call('amy','GET','clips?shot='+b.id);
  assert.deepEqual(listed.body.clips.map(clip=>clip.id),[job.id,jubian.body.id]);
+});
+
+test('a 剧变 clip answers the current link from the 剧变 copy while it has one, and its ids always',async t=>{
+ let live=true;
+ const {call}=await start(t,{jubianLink:clip=>live&&clip.jubian.task_id==='9001'?{url:'https://jubian-aigc.tos-cn-beijing.volces.com/v.mp4',expires_at:123}:undefined});
+ const project=(await call('amy','POST','projects',{name:'剧'})).body;
+ const episode=(await call('amy','POST','episodes',{project_id:project.id,number:1})).body;
+ const shot=(await call('amy','POST','shots',{episode_id:episode.id,seconds:3,prompt:'一'})).body;
+ const clip=(await call('amy','POST','clips',{entrance:'jubian',jubian:{task_id:9001},project_id:project.id,episode_id:episode.id,shot_ids:[shot.id]})).body;
+ assert.deepEqual((await call('amy','GET','clips/'+clip.id+'/media')).body,{url:'https://jubian-aigc.tos-cn-beijing.volces.com/v.mp4',expires_at:123,jubian:{task_id:'9001',sub_task_id:null}});
+ live=false;
+ assert.deepEqual((await call('amy','GET','clips/'+clip.id+'/media')).body,{jubian:{task_id:'9001',sub_task_id:null}});
 });

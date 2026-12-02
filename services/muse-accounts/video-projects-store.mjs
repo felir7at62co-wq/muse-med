@@ -6,13 +6,15 @@
  * A clip is one generated video covering one or more adjacent shots of an episode, with its trace: who asked, through which
  * entrance, the prompt as sent, the model and parameters, the asset versions used, the quote and the cost. Clips are never
  * deleted; a regeneration is a new clip that names the one it `replaces`. A clip that finishes `done` becomes the chosen clip
- * of every shot it covers, so a new take lands in place; people can choose an older one again.
+ * of every shot it covers, so a new take lands in place; people can choose an older one again. A 剧变 task someone started on
+ * the 剧变 website is recorded by the gateway's 剧变 copy as an unmatched clip (`via: jubian_web`) with no shots and, when the
+ * episode is unknown, no episode.
  */
 import {mkdir,lstat,open} from 'node:fs/promises';
 import {dirname,isAbsolute} from 'node:path';
 import {createHash,randomBytes} from 'node:crypto';
 
-const SCHEMA_VERSION=1;
+const SCHEMA_VERSION=2;
 /** Clip states. `uncertain` means a paid request may have reached the provider without a definite answer. */
 export const CLIP_STATES=Object.freeze(['queued','running','done','failed','uncertain']);
 /** Clip entrances: our gateway relay or the 剧变 platform. */
@@ -63,8 +65,10 @@ function assetsOf(value){
   if(!plain(item))throw refuse('invalid','资产要写成 {asset, version}');
   const asset=text(item.asset,'资产名',LIMITS.name,true),version=item.version===undefined||item.version===null?null:item.version;
   if(version!==null&&(!Number.isSafeInteger(version)||version<1))throw refuse('invalid','资产版本要是正整数');
-  const kind=text(item.kind,'资产类别',20),jubian=text(item.jubian_asset_id,'剧变资产编号',64);
-  return {asset,version,...kind?{kind}:{},...jubian?{jubian_asset_id:jubian}:{}};
+  const kind=text(item.kind,'资产类别',20),jubian=text(item.jubian_asset_id,'剧变资产编号',64),hosting=text(item.hs_asset_id,'剧变素材库编号',64);
+  const material=item.material_id===undefined||item.material_id===null?null:item.material_id;
+  if(material!==null&&(!Number.isSafeInteger(material)||material<1))throw refuse('invalid','剧变素材版本编号要是正整数');
+  return {asset,version,...kind?{kind}:{},...jubian?{jubian_asset_id:jubian}:{},...hosting?{hs_asset_id:hosting}:{},...material===null?{}:{material_id:material}};
  });
 }
 /** Generation parameters a shot asks for; unknown keys are refused so typos are visible. */
@@ -122,6 +126,8 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
   db.exec('PRAGMA busy_timeout=2000;PRAGMA foreign_keys=ON;');
   const version=db.prepare('PRAGMA user_version').get().user_version;
   if(version>SCHEMA_VERSION)throw Error('Video project database schema is newer than this gateway');
+  // Version 1 is the schema first released (r51): clips always had an episode and no 剧变 task column. A new file is made at
+  // version 1 and then moved forward like an old one, so every file goes through the same steps.
   if(version===0){
    db.exec(`BEGIN IMMEDIATE;
     CREATE TABLE projects(id TEXT PRIMARY KEY,owner TEXT NOT NULL,name TEXT NOT NULL,ratio TEXT,style TEXT,defaults_json TEXT NOT NULL DEFAULT '{}',
@@ -142,7 +148,32 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
     CREATE UNIQUE INDEX clips_job ON clips(job_id) WHERE job_id IS NOT NULL;
     CREATE INDEX clips_episode ON clips(episode_id,created_at);
     CREATE INDEX clips_project ON clips(project_id,created_at);`);
-   try{db.exec(`PRAGMA user_version=${SCHEMA_VERSION};COMMIT;`);}catch(error){db.exec('ROLLBACK');throw error;}
+   try{db.exec('PRAGMA user_version=1;COMMIT;');}catch(error){db.exec('ROLLBACK');throw error;}
+  }
+  // Version 2: a clip may have no episode (a 剧变 task started on the 剧变 website), and one 剧变 task has at most one clip. SQLite
+  // cannot drop NOT NULL in place, so the clips table is copied into a new one; a 剧变 task recorded twice keeps its first clip's id.
+  if(version<=1){
+   db.exec('BEGIN IMMEDIATE;');
+   try{
+    db.exec(`CREATE TABLE clips_v2(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),episode_id TEXT REFERENCES episodes(id),shots_json TEXT NOT NULL,
+      replaces TEXT,entrance TEXT NOT NULL,account TEXT NOT NULL,via TEXT NOT NULL,job_id TEXT,jubian_task_id TEXT,jubian_json TEXT,model_json TEXT NOT NULL DEFAULT '{}',
+      prompt TEXT,prompt_sha256 TEXT,assets_json TEXT NOT NULL DEFAULT '[]',ask TEXT,quote_fen INTEGER,cost_fen INTEGER,cost_state TEXT,state TEXT NOT NULL,
+      reason TEXT,media_json TEXT,seconds REAL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,finished_at INTEGER);
+     INSERT INTO clips_v2(id,project_id,episode_id,shots_json,replaces,entrance,account,via,job_id,jubian_task_id,jubian_json,model_json,prompt,prompt_sha256,assets_json,ask,
+      quote_fen,cost_fen,cost_state,state,reason,media_json,seconds,created_at,updated_at,finished_at)
+      SELECT id,project_id,episode_id,shots_json,replaces,entrance,account,via,job_id,NULL,jubian_json,model_json,prompt,prompt_sha256,assets_json,ask,
+      quote_fen,cost_fen,cost_state,state,reason,media_json,seconds,created_at,updated_at,finished_at FROM clips;
+     UPDATE clips_v2 SET jubian_task_id=CAST(json_extract(jubian_json,'$.task_id') AS TEXT)
+      WHERE rowid IN (SELECT MIN(rowid) FROM clips_v2 WHERE jubian_json IS NOT NULL AND json_extract(jubian_json,'$.task_id') IS NOT NULL GROUP BY json_extract(jubian_json,'$.task_id'));
+     DROP TABLE clips;
+     ALTER TABLE clips_v2 RENAME TO clips;
+     CREATE UNIQUE INDEX clips_job ON clips(job_id) WHERE job_id IS NOT NULL;
+     CREATE UNIQUE INDEX clips_jubian_task ON clips(jubian_task_id) WHERE jubian_task_id IS NOT NULL;
+     CREATE INDEX clips_episode ON clips(episode_id,created_at);
+     CREATE INDEX clips_project ON clips(project_id,created_at);
+     CREATE INDEX projects_jubian ON projects(jubian_script_id) WHERE deleted_at IS NULL;
+     PRAGMA user_version=2;COMMIT;`);
+   }catch(error){db.exec('ROLLBACK');throw error;}
   }
   db.exec('PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;');
  }catch(error){db.close();throw error;}
@@ -199,7 +230,7 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
    const row=liveProject(id);
    const episodes=all('SELECT * FROM episodes WHERE project_id=? AND deleted_at IS NULL ORDER BY number',id).map(episode=>{
     const shots=shotsOf(episode);
-    return {id:episode.id,number:episode.number,title:episode.title,rev:episode.rev,shots:shots.length,
+    return {id:episode.id,number:episode.number,title:episode.title,rev:episode.rev,updated_at:episode.updated_at,shots:shots.length,
      done:shots.filter(shot=>shot.chosen?.state==='done').length,making:shots.filter(shot=>['queued','running','uncertain'].includes(shot.latest?.state)).length,
      failed:shots.filter(shot=>shot.latest?.state==='failed'&&shot.chosen?.state!=='done').length,seconds:Math.round(shots.reduce((sum,shot)=>sum+shot.seconds,0)*10)/10};
    });
@@ -338,7 +369,14 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
    * @returns {object} The stored clip.
    */
   insertClip(input){
-   const {shots}=api.checkTarget({account:input.account,project_id:input.project_id,episode_id:input.episode_id,shot_ids:input.shot_ids,replaces:input.replaces});
+   const unmatched=input.entrance==='jubian'&&input.via==='jubian_web';
+   let shots=[];
+   if(unmatched){
+    if(Array.isArray(input.shot_ids)&&input.shot_ids.length)throw refuse('invalid','剧变网页上出的片子不对镜头；对上镜头的由 Muse 提交时记下');
+    if(typeof input.account!=='string'||!ACCOUNT.test(input.account))throw refuse('invalid','账号不对');
+    liveProject(input.project_id);
+    if(input.episode_id!==undefined&&input.episode_id!==null&&liveEpisode(input.episode_id).project_id!==input.project_id)throw refuse('invalid','这一集不在这个项目里');
+   }else({shots}=api.checkTarget({account:input.account,project_id:input.project_id,episode_id:input.episode_id,shot_ids:input.shot_ids,replaces:input.replaces}));
    if(!CLIP_ENTRANCES.includes(input.entrance))throw refuse('invalid','入口要是 ours 或 jubian');
    const state=input.state??'queued';if(!CLIP_STATES.includes(state))throw refuse('invalid','状态不对');
    let jubian=null;
@@ -352,18 +390,22 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
    const prompt=text(input.prompt,'提示词',LIMITS.prompt),model=plain(input.model)?paramsOf(Object.fromEntries(Object.entries(input.model).filter(([key])=>['model','resolution','ratio','seconds','audio'].includes(key)))):{};
    const id=newId('cl'),time=now();
    try{
-    run(`INSERT INTO clips(id,project_id,episode_id,shots_json,replaces,entrance,account,via,job_id,jubian_json,model_json,prompt,prompt_sha256,assets_json,ask,quote_fen,cost_fen,cost_state,state,reason,media_json,seconds,created_at,updated_at,finished_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-     id,input.project_id,input.episode_id,JSON.stringify(shots),input.replaces??null,input.entrance,input.account,['muse','console','jubian_web'].includes(input.via)?input.via:'muse',
-     input.entrance==='ours'?input.job_id:null,jubian&&JSON.stringify(jubian),JSON.stringify(model),prompt,prompt===null?null:createHash('sha256').update(prompt).digest('hex'),
+    run(`INSERT INTO clips(id,project_id,episode_id,shots_json,replaces,entrance,account,via,job_id,jubian_task_id,jubian_json,model_json,prompt,prompt_sha256,assets_json,ask,quote_fen,cost_fen,cost_state,state,reason,media_json,seconds,created_at,updated_at,finished_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+     id,input.project_id,input.episode_id??null,JSON.stringify(shots),unmatched?null:input.replaces??null,input.entrance,input.account,['muse','console','jubian_web'].includes(input.via)?input.via:'muse',
+     input.entrance==='ours'?input.job_id:null,jubian?.task_id??null,jubian&&JSON.stringify(jubian),JSON.stringify(model),prompt,prompt===null?null:createHash('sha256').update(prompt).digest('hex'),
      JSON.stringify(input.assets===undefined||input.assets===null?shotAssets(shots):assetsOf(input.assets)),text(input.ask,'引用和意见',LIMITS.ask),fenOf(input.quote_fen,'报价'),fenOf(input.cost_fen,'花费'),
      input.cost_state&&COST_STATES.includes(input.cost_state)?input.cost_state:null,state,text(input.reason,'原因',LIMITS.reason),null,secondsOf(input.seconds,false),time,time,null);
-   }catch(error){if(/UNIQUE/.test(String(error?.message)))throw refuse('clip_exists','这个任务已经有片子记录了',409);throw error;}
+   }catch(error){if(/UNIQUE/.test(String(error?.message)))throw refuse('clip_exists','这个任务已经有片子记录了',409,{id:(input.entrance==='ours'?api.clipByJob(input.job_id):api.clipByJubianTask(jubian?.task_id))?.id});throw error;}
    touchProject(input.project_id,time);
    return clipView(one('SELECT * FROM clips WHERE id=?',id));
   },
   getClip(id){return clipView(anyClip(id));},
   clipByJob(jobId){return clipView(one('SELECT * FROM clips WHERE job_id=?',jobId));},
+  /** @returns {object|undefined} The clip recorded for a 剧变 video task. */
+  clipByJubianTask(taskId){return taskId===undefined||taskId===null?undefined:clipView(one('SELECT * FROM clips WHERE jubian_task_id=?',String(taskId)));},
+  /** @returns {object[]} Live projects linked to a 剧变 project. */
+  projectsByJubianScript(scriptId){return Number.isSafeInteger(scriptId)?all('SELECT * FROM projects WHERE jubian_script_id=? AND deleted_at IS NULL ORDER BY updated_at DESC',scriptId).map(projectView):[];},
   /** @returns {object[]} Clips newest first for one shot, episode or project. */
   listClips({project_id,episode_id,shot_id,limit=200}){
    const cap=Math.min(Math.max(1,limit|0),500);
