@@ -127,6 +127,16 @@ function laterHumanInput(attempt: Assignment, events: readonly SessionEvent[]): 
 export type * from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Validate a completed worker report against the durable evidence for its current assignment.
+     * @mode serial
+     * @param events - Worker history already verified by the coordinator.
+     * @param briefSeq - Sequence of the current assignment brief.
+     * @param cwd - Directory of the current assignment.
+     */
+    'deliverables/validate-completion'(events: readonly SessionEvent[], briefSeq: number, cwd: string): Promise<void>
+  }
   interface Context {
     /** Profile-owner task router; workers remain ordinary Sessions. */
     sessionCoordinator: SessionCoordinator
@@ -969,6 +979,7 @@ export class SessionCoordinator extends TypertRemoteService {
       if (laterHumanInput(latest(task), events) !== undefined) {
         throw new ToolArgsError(['Worker input changed; inspect and reconcile this task from Main before reporting it'])
       }
+      if (outcome === 'completed') await this.ctx.serial('deliverables/validate-completion', events, brief.seq, latest(task).cwd)
       const files = events.flatMap(event => event.seq > input.seq && event.type === 'deliverables/presented' ? event.data.files : [])
       await this.ctx.sessions.flush(worker.session)
       return this.save(revise(task, { status: 'finishing', issue: null, report: {
