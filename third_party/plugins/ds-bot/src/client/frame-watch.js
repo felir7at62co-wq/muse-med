@@ -2,21 +2,19 @@
 // sidebar track, and the one CSS rule that writes the conversation column's
 // margins (our own column on the left, the Bot panel on the right).
 import { installStyles } from './styles.js'
+import { nextCollapsedWidth, trackRoom } from './frame-layout.js'
 
-export const sidebarTrackWidth = () =>
-  typeof document === 'undefined' ? null : document.querySelector('[class*="_sidebarCol"]')?.getBoundingClientRect().width ?? null
+export const sidebarTrackWidth = () => {
+  const box = typeof document === 'undefined' ? undefined : document.querySelector('[class*="_sidebarCol"]')?.getBoundingClientRect()
+  return box === undefined ? null : trackRoom(box)
+}
 
 // The shell frame marks itself [data-sidebar-collapsed]; null when no frame is found.
 export const dshCollapsed = () => {
   if (typeof document === 'undefined') return null
   const column = document.querySelector('[class*="_sidebarCol"]')
-  return column ? (column.parentElement?.hasAttribute('data-sidebar-collapsed') ?? false) : null
+  return column ? column.closest('[data-sidebar-collapsed]') !== null : null
 }
-
-// The track the collapsed shell sidebar keeps: nothing under a frameless window
-// (Windows title bar, macOS desktop), its icon rail elsewhere.
-export const collapsedTrackWidth = () =>
-  document.documentElement.hasAttribute('data-windows-titlebar') || document.documentElement.dataset.platform === 'darwin' ? 0 : 56
 
 // The conversation column's margins live in one rule of our own, matched on the
 // column's exact class. A custom property on <body> would restyle the whole page,
@@ -66,7 +64,9 @@ export const chatRoom = {
 // sidebar slide does not always come with a window event, so the track width
 // comes off a ResizeObserver and the flag off a MutationObserver.
 export function installFrameWatch(frame) {
-  let collapsedWidth = collapsedTrackWidth()
+  // The Bot view hides the shell's collapsed rail on every platform (index.js), so
+  // until the collapsed sidebar is measured its track counts as empty.
+  let collapsedWidth = 0
   let raf = 0
   const watched = new Set()
   const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => schedule()) : null
@@ -79,7 +79,7 @@ export function installFrameWatch(frame) {
     const animating = column?.closest('[data-animating]') != null
     const width = animating ? null : sidebarTrackWidth()
     const collapsed = dshCollapsed()
-    if (width !== null && collapsed === true) collapsedWidth = width
+    collapsedWidth = nextCollapsedWidth({ measured: width, collapsed, animating, last: collapsedWidth })
     frame.set((state) => {
       const next = { ...state, viewport: window.innerWidth, collapsedWidth, collapsed: collapsed === true }
       return state.viewport === next.viewport && state.collapsedWidth === next.collapsedWidth && state.collapsed === next.collapsed ? state : next

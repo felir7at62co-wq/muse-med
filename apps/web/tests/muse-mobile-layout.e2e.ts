@@ -1,4 +1,4 @@
-/** Phone navigation and confirmation cards in the shared Muse Bot interface. */
+/** Phone confirmation cards, installed shortcuts, and the remote desktop banner. */
 import { mkdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
@@ -19,14 +19,9 @@ for (const engine of engines) {
       const bundled = await build({
         stdin: {
           contents: `import { SHELL_CSS, CONVERSATION_CSS } from './third_party/plugins/ds-bot/src/client/styles.js';
-import { closePhoneSidebar } from './third_party/plugins/ds-bot/src/client/phone-navigation.js';
 const style = document.createElement('style');
 style.textContent = SHELL_CSS + CONVERSATION_CSS;
-document.head.append(style);
-document.getElementById('open-chat')?.addEventListener('click', () => closePhoneSidebar({ toggleSidebar() {
-  document.getElementById('frame').setAttribute('data-sidebar-collapsed', '');
-  document.getElementById('frame').dataset.toggles = String(Number(document.getElementById('frame').dataset.toggles || 0) + 1);
-} }));`,
+document.head.append(style);`,
           resolveDir: root,
           sourcefile: 'mobile-layout-fixture.js',
         },
@@ -44,26 +39,10 @@ document.getElementById('open-chat')?.addEventListener('click', () => closePhone
 
     afterAll(async () => { await browser?.close() })
 
-    it('collapses the expanded sidebar on a phone after opening a conversation', async () => {
-      await page.setContent('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><div id="frame"><div class="fixture_sidebarCol"><button id="open-chat">Open conversation</button></div></div>')
-      await page.addScriptTag({ content: script })
-      await page.getByRole('button', { name: 'Open conversation' }).tap()
-      expect(await page.locator('#frame').getAttribute('data-sidebar-collapsed')).toBe('')
-      expect(await page.locator('#frame').getAttribute('data-toggles')).toBe('1')
-      await page.getByRole('button', { name: 'Open conversation' }).tap()
-      expect(await page.locator('#frame').getAttribute('data-toggles')).toBe('1')
-
-      await page.setViewportSize({ width: 1280, height: 850 })
-      await page.locator('#frame').evaluate((node) =>{  node.removeAttribute('data-sidebar-collapsed') })
-      await page.getByRole('button', { name: 'Open conversation' }).click()
-      expect(await page.locator('#frame').getAttribute('data-sidebar-collapsed')).toBeNull()
-      expect(await page.locator('#frame').getAttribute('data-toggles')).toBe('1')
-    })
-
     it('keeps a long confirmation scrollable with reachable touch controls in both themes', async () => {
       await page.setViewportSize({ width: 390, height: 844 })
       const options = Array.from({ length: 18 }, (_, index) => `<button type="button" class="bt-q-opt"><span class="bt-q-body"><span class="bt-q-label">Candidate ${index + 1}: review this source before continuing</span></span></button>`).join('')
-      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;background:var(--bt-main);color:var(--bt-ink);font-family:system-ui}#conversation{width:calc(100vw - 56px);margin-left:56px;padding:16px;box-sizing:border-box}.bt-q{box-sizing:border-box}</style>
+      await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;background:var(--bt-main);color:var(--bt-ink);font-family:system-ui}#conversation{width:calc(100vw - 88px);margin-left:88px;padding:16px;box-sizing:border-box}.bt-q{box-sizing:border-box}</style>
 <main id="conversation"><div class="bt-q-dock"><form class="bt-q bt-q-raised"><div class="bt-q-head"><div class="bt-q-text"><p class="bt-q-title">Confirm the selected candidates</p></div><button type="button" class="bt-q-x" aria-label="Dismiss">×</button></div><div class="bt-q-list">${options}</div><textarea class="bt-q-input" aria-label="Your answer"></textarea><div class="bt-q-foot"><button class="bt-q-submit" type="button">Confirm</button></div></form></div></main>`)
       await page.addScriptTag({ content: script })
       await page.getByRole('button', { name: 'Confirm', exact: true }).evaluate((button) =>{  button.addEventListener('click', () =>{  button.setAttribute('data-confirmed', 'true') }) })
@@ -111,8 +90,16 @@ document.getElementById('open-chat')?.addEventListener('click', () => closePhone
     })
 
     it('reserves the desktop banner and safe area only on remote pages', async () => {
-      await page.setContent('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}</style><main>Conversation</main>')
+      await page.setContent([
+        '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">',
+        '<style>body{margin:0}</style><main>Conversation</main>',
+        '<aside class="bt-leftcol"></aside><aside class="bt-panel"></aside><div class="bt-pane"></div>',
+        '<button class="bt-title-toggle">Open sidebar</button>',
+      ].join(''))
       await page.addScriptTag({ content: script })
+      const offsets = () => page.locator('.bt-leftcol,.bt-panel,.bt-pane,.bt-title-toggle')
+        .evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top))
+      expect(await offsets()).toEqual([0, 0, 0, 6])
       expect(await page.locator('body').evaluate(body => getComputedStyle(body).paddingTop)).toBe('0px')
       await page.addStyleTag({ content: 'body{padding-top:36px!important;box-sizing:border-box}#muse-desktop-context{position:fixed;top:0;height:36px}' })
       await page.locator('body').evaluate((body) => {
@@ -125,6 +112,7 @@ document.getElementById('open-chat')?.addEventListener('click', () => closePhone
       expect(rules).toContainEqual({ selector: 'body > #muse-desktop-context', top: 'env(safe-area-inset-top,0px)', paddingTop: '', priority: '' })
       expect(await page.locator('body').evaluate(body => getComputedStyle(body).paddingTop)).toBe('36px')
       expect(await page.locator('#muse-desktop-context').evaluate(banner => getComputedStyle(banner).top)).toBe('0px')
+      expect(await offsets()).toEqual([36, 36, 36, 42])
     })
   })
 }

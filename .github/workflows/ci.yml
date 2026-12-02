@@ -529,6 +529,10 @@ jobs:
           }
           NODE
 
+      # The Web fixtures bundle Bot sources from the independently locked plugin.
+      - name: Install locked Bot test dependencies
+        run: npm ci --prefix third_party/plugins/ds-bot --ignore-scripts --legacy-peer-deps --no-audit --no-fund
+
       - name: Run compatibility, snapshot, and artifact gates
         run: pnpm run check:ci:consumers
 

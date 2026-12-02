@@ -51,7 +51,7 @@ async function probe(ctx, expectedActiveTasks) {
     ctx, state: { bots: {}, rooms: {}, prefs: {} }, pastOwners: new Map(),
     browserChannel: channel, browserOpen: value => value,
     refresh: async () => {}, load: async () => {}, readOnly: () => undefined,
-    warn() {}, noteFailure(failure) { errors.push(failure) },
+    phoneServe() {}, warn() {}, noteFailure(failure) { errors.push(failure) },
   }
   installChannel(rt)
   const handler = connection.createSharedFetchHandler('/api')

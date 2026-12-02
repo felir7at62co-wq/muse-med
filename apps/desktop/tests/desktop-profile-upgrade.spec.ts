@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { DESKTOP_PROFILE_BUNDLES, migrateDesktopProductProfile } from '../src/desktop-profile-upgrade.ts'
 import { apply as rejectArchivedBot } from '../../desktop-host/src/retired-bot.ts'
-import { DESKTOP_CODEX_PACKAGE } from '../src/core-package-set.ts'
+import { DESKTOP_CODEX_PACKAGE, DESKTOP_MUSE_BOT_PACKAGE } from '../src/core-package-set.ts'
 import { loadOptionalPatches } from '@deepseek-ai/dsh-app-boot'
 import { applyEntryPatches } from '@deepseek-ai/cordis-plugin-include'
 
@@ -64,7 +64,8 @@ it.each(['missing', 'installed', 'reversed'] as const)('mounts card bundles once
   expect(readdirSync(root).filter(file => file.endsWith('.bak'))).toEqual(backups)
 })
 
-it.each(['ds-bot', 'muse-bot'])('retires %s while retaining full state, source package specs, unrelated plugins and exact private backups', (bot) => {
+it('retires the old Muse Bot alias while retaining state, source package specs and private backups', () => {
+  const bot = 'muse-bot'
   const root = mkdtempSync(join(tmpdir(), 'muse-profile-upgrade-')); roots.push(root)
   const manifest = { name: '@deepseek-ai/dsh-desktop-runtime', private: true, version: '0.0.0', dependencies: { [bot]: '0.2.4', custom: 'file:../custom' },
     dsh: { profile: { bundles: [...DESKTOP_PROFILE_BUNDLES, bot, 'custom'] } } }
@@ -88,8 +89,43 @@ it.each(['ds-bot', 'muse-bot'])('retires %s while retaining full state, source p
   expect(readdirSync(root).filter(file => file.endsWith('.bak'))).toEqual(backups)
 })
 
-it('rejects reactivation through the new shared Host manager without importing archived code', () => {
-  expect(() => rejectArchivedBot()).toThrow('archived Bot packages cannot be activated')
+it.each(['missing', 'before-host', 'after-custom'] as const)('activates the built-in Bot bundle from a %s profile', (position) => {
+  const root = mkdtempSync(join(tmpdir(), 'muse-bot-profile-upgrade-')); roots.push(root)
+  const bundles = [...DESKTOP_PROFILE_BUNDLES.filter(bundle => bundle !== DESKTOP_MUSE_BOT_PACKAGE), 'custom']
+  if (position === 'before-host') bundles.unshift(DESKTOP_MUSE_BOT_PACKAGE)
+  if (position === 'after-custom') bundles.push(DESKTOP_MUSE_BOT_PACKAGE)
+  const manifest = { name: '@deepseek-ai/dsh-desktop-runtime', private: true, version: '0.0.0',
+    dependencies: { 'ds-bot': 'file:../reviewed-bot.tgz', custom: 'file:../custom' }, dsh: { profile: { bundles } } }
+  const original = JSON.stringify(manifest)
+  const patch = '- id: bot\n  config:\n    updateCheck: false\n'
+  writeFileSync(join(root, 'package.json'), original)
+  writeFileSync(join(root, 'cordis.patch.yml'), patch)
+  migrateDesktopProductProfile(root)
+  const updated = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as typeof manifest
+  expect(updated.dsh.profile.bundles).toEqual([...DESKTOP_PROFILE_BUNDLES, 'custom'])
+  expect(updated.dependencies).toEqual(manifest.dependencies)
+  expect(readFileSync(join(root, 'cordis.patch.yml'), 'utf8')).toBe(patch)
+  const backups = readdirSync(root).filter(file => file.endsWith('.bak'))
+  expect(backups).toHaveLength(1)
+  expect(readFileSync(join(root, backups[0]!), 'utf8')).toBe(original)
+  migrateDesktopProductProfile(root)
+  expect(readdirSync(root).filter(file => file.endsWith('.bak'))).toEqual(backups)
+})
+
+it('rejects duplicate Bot bundle entries before profile normalization', () => {
+  const root = mkdtempSync(join(tmpdir(), 'muse-duplicate-bot-profile-')); roots.push(root)
+  const path = join(root, 'package.json')
+  const bundles = [DESKTOP_MUSE_BOT_PACKAGE, ...DESKTOP_PROFILE_BUNDLES]
+  const original = JSON.stringify({ name: '@deepseek-ai/dsh-desktop-runtime', private: true, version: '0.0.0',
+    dsh: { profile: { bundles } } })
+  writeFileSync(path, original)
+  expect(() => { migrateDesktopProductProfile(root) }).toThrow('profile bundle list contains a duplicate package')
+  expect(readFileSync(path, 'utf8')).toBe(original)
+  expect(readdirSync(root)).toEqual(['package.json'])
+})
+
+it('rejects reactivation of the old alias without importing archived code', () => {
+  expect(() => rejectArchivedBot()).toThrow('the legacy muse-bot alias cannot be activated')
 })
 
 it.each(['legacy-bundle', 'legacy-before-host', 'dependency-only', 'both-bundles'] as const)(

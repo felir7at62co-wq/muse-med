@@ -587,7 +587,7 @@ it('opens, pages, navigates and streams into a 240-turn browser history', async 
             count = await page.locator(TAIL).count()
           }
           const trajectory = await measure(page, async () => {
-            await page.getByRole('tab', { name: 'Trajectory', exact: true }).click()
+            await page.locator('[data-conversation-tabs]').getByRole('tab', { name: 'Trajectory', exact: true }).click()
             await waitForTrajectory(page)
           })
           await page.getByRole('tab', { name: 'Chat', exact: true }).click()

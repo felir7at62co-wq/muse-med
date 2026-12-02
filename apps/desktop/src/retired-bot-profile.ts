@@ -4,10 +4,10 @@ import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readFileSync, re
 import { join } from 'node:path'
 import { isAlias, isMap, isSeq, parseDocument, type YAMLSeq } from 'yaml'
 
-const BOT_NAMES = ['ds-bot', 'muse-bot'] as const
+const LEGACY_BOT_ROWS = ['ds-bot', 'muse-bot'] as const
 
 /** @param name Stored package/bundle name. @returns Whether it is a retired built-in Bot bundle. */
-export function isRetiredBotBundle(name: string): boolean { return BOT_NAMES.some(bot => name === bot) }
+export function isRetiredBotBundle(name: string): boolean { return name === 'muse-bot' }
 
 /**
  * Preserve all row configuration while forcing retired Bot rows inactive, including inserted rows.
@@ -17,7 +17,7 @@ export function isRetiredBotBundle(name: string): boolean { return BOT_NAMES.som
  * @returns Rewritten text only when a Bot row needs disabling or a missing tombstone is required.
  */
 export function retiredBotProfilePatch(text: string): string | undefined {
-  return retiredPluginProfilePatch(text, BOT_NAMES, BOT_NAMES, 'Bot')
+  return retiredPluginProfilePatch(text, LEGACY_BOT_ROWS, LEGACY_BOT_ROWS, 'Bot', { id: 'bot', name: 'ds-bot' })
 }
 
 function retiredPluginProfilePatch(
@@ -25,6 +25,7 @@ function retiredPluginProfilePatch(
   names: readonly [string, ...string[]],
   knownIds: readonly string[],
   subject: string,
+  active?: { readonly id: string; readonly name: string },
 ): string | undefined {
   const moduleName = (value: unknown): value is string => typeof value === 'string'
     && names.some(name => value === name || value.startsWith(`${name}/`))
@@ -43,7 +44,7 @@ function retiredPluginProfilePatch(
       const row = isAlias(value) ? value.resolve(document) : value
       if (!isMap(row)) continue
       const id = row.get('id'), name = row.get('name')
-      if (typeof id === 'string' && moduleName(name)) retiredIds.add(id)
+      if (typeof id === 'string' && moduleName(name) && (active === undefined || id !== active.id || name !== active.name)) retiredIds.add(id)
       const inserted = row.get('insert', true), children = row.get('config', true)
       if (isSeq(inserted)) collect(inserted)
       if (row.get('group') === true && isSeq(children)) collect(children)
@@ -60,7 +61,8 @@ function retiredPluginProfilePatch(
       if (isSeq(inserted)) visit(inserted, false)
       const id = row.get('id'), name = row.get('name')
       if (!patches && typeof id === 'string') insertedIds.add(id)
-      if (!row.has('insert') && (moduleName(name) || typeof id === 'string' && retiredIds.has(id) && name === undefined)) {
+      const activeOverride = patches && active !== undefined && id === active.id && (name === undefined || name === active.name)
+      if (!activeOverride && !row.has('insert') && (moduleName(name) || typeof id === 'string' && retiredIds.has(id) && name === undefined)) {
         if (row.get('disabled') !== true) { row.set('disabled', document.createNode(true)); changed = true }
         if (patches && typeof id === 'string') overrides.set(id, moduleName(name) ? name : names[0])
       }

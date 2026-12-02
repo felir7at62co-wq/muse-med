@@ -1176,11 +1176,11 @@ it.each(['read', 'tool_search', 'tool_context'])
 })
 
 it.each(['list_bots', 'message_bot', 'create_bot', 'update_bot', 'stop_bot', 'start_task', 'ask_user'])
-('rejects archived Bot tool %s leaking into a registered composition', async (name) => {
+('rejects Bot tool %s from an ordinary preset', async (name) => {
   const f = fixture()
   const schemas = f.ctx.tools.schemas.getMockImplementation()!
   f.ctx.tools.schemas.mockImplementation(key => [...schemas(key), { name }])
-  await expect(f.apply(f.ctx)).rejects.toThrow('archived Bot tool remains active: ' + name)
+  await expect(f.apply(f.ctx)).rejects.toThrow('Bot tool exposed in ordinary preset: ' + name)
   expect(existsSync(join(f.home, '.desktop-product-smoke-complete'))).toBe(false)
 })
 

@@ -92,8 +92,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Install model gateway dependencies
         run: npm ci --prefix services/muse-accounts --ignore-scripts
-      - name: Install locked Bot runtime dependencies
-        run: npm ci --prefix third_party/plugins/ds-bot --omit=dev --ignore-scripts --legacy-peer-deps --no-audit --no-fund
+      - name: Install locked Bot test dependencies
+        run: npm ci --prefix third_party/plugins/ds-bot --ignore-scripts --legacy-peer-deps --no-audit --no-fund
       - name: Cache the locked private Hongguo source resource
         env:
           GH_TOKEN: ${{ github.token }}
@@ -116,7 +116,41 @@ jobs:
       - name: Check built-in Bot memory, shutdown and packaging policy
         env:
           DSH_HARNESS: ${{ github.workspace }}
-        run: node --import ./third_party/plugins/ds-bot/test/harness-resolve.mjs --test third_party/plugins/ds-bot/test/memory.test.js third_party/plugins/ds-bot/test/memory-pending.test.js third_party/plugins/ds-bot/test/muse-host.test.js third_party/plugins/ds-bot/test/store.test.js third_party/plugins/ds-bot/test/muse-host-adoption.test.js third_party/plugins/ds-bot/test/side.test.js third_party/plugins/ds-bot/test/work-dir.test.js third_party/plugins/compatibility/muse-bot-desktop.test.mjs
+        run: >-
+          node --import ./third_party/plugins/ds-bot/test/harness-resolve.mjs --test
+          third_party/plugins/ds-bot/test/memory.test.js
+          third_party/plugins/ds-bot/test/memory-pending.test.js
+          third_party/plugins/ds-bot/test/agent-preset.test.js
+          third_party/plugins/ds-bot/test/browser-handoff.test.js
+          third_party/plugins/ds-bot/test/agents.test.js
+          third_party/plugins/ds-bot/test/scoped-tools-creation.test.js
+          third_party/plugins/ds-bot/test/update-check-default.test.js
+          third_party/plugins/ds-bot/test/store.test.js
+          third_party/plugins/ds-bot/test/side.test.js
+          third_party/plugins/ds-bot/test/work-dir.test.js
+          third_party/plugins/compatibility/muse-bot-desktop.test.mjs
+      - name: Build the settings client for Bot slot parity
+        run: >-
+          pnpm exec tsc -b packages/client/ui-settings-general/tsconfig.json &&
+          pnpm --filter @deepseek-ai/dsh-client-ui-settings-general run bundle --config-loader native --env.DSH_BUILD_FACE client
+      - name: Check Bot conversation and sidebar behavior
+        env:
+          DSH_HARNESS: ${{ github.workspace }}
+        run: >-
+          node --import ./third_party/plugins/ds-bot/test/harness-resolve.mjs --test
+          third_party/plugins/ds-bot/test/animated-avatar.test.js
+          third_party/plugins/ds-bot/test/at-menu.test.js
+          third_party/plugins/ds-bot/test/client-bundle.test.js
+          third_party/plugins/ds-bot/test/create-bot-form.test.js
+          third_party/plugins/ds-bot/test/muse-spider.test.js
+          third_party/plugins/ds-bot/test/new-chat.test.js
+          third_party/plugins/ds-bot/test/palette-history.test.js
+          third_party/plugins/ds-bot/test/right-panel.test.js
+          third_party/plugins/ds-bot/test/settings-shell.test.js
+          third_party/plugins/ds-bot/test/sidebar-agent-rail.test.js
+          third_party/plugins/ds-bot/test/sidebar-mains.test.js
+          third_party/plugins/ds-bot/test/sidebar-switch.test.js
+          third_party/plugins/ds-bot/test/surface.test.js
       - name: Check download bundle packaging
         run: node --test third_party/plugins/download-pack.test.mjs third_party/plugins/muse-fanqie-download/tests/client.test.js apps/desktop/tests/hongguo-live-smoke.test.mjs apps/desktop/tests/fanqie-live-smoke.test.mjs
       - name: Check bundled 3D anime skill preflight

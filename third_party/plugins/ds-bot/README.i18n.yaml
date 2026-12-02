@@ -3,23 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write third_party/plugins/ds-bot/README.md
 /muse-bot:
-  en: f9eb74f0e5b657ac
-  zh: 745355e39822c5a3
+  en: fa88ff74c26e60f3
+  zh: 95179c7e87d2f879
 /muse-bot/desktop-use:
-  en: e5e75925c3679ec2
-  zh: 6b2dce63174f1826
-/muse-bot/phone-browser-access:
-  en: 4a56ee984715750b
-  zh: eb75810fb302b54e
-/muse-bot/browser-message-receipts:
-  en: 0c00a643c153b775
-  zh: 0ae9c512378e4482
-/muse-bot/native-configuration:
-  en: 6291751015220ddb
-  zh: 2194465ccbf5bea2
-/muse-bot/source-packaging-and-checks:
-  en: 913b2a58155b1e35
-  zh: 21bf2dca31dd113e
-/muse-bot/license-and-attribution:
-  en: c96e15896ea84a61
-  zh: 2e99a2576dc8b686
+  en: fc3eb6d02f6c1b65
+  zh: 886c8e88c2818e95
+/muse-bot/jubian-production:
+  en: 07ff0e43f5b70585
+  zh: 6f7a9491a2311c2c
+/muse-bot/use-dsh-im-for-im:
+  en: e3e78e6b88a2b79d
+  zh: f69f2ebc4fce98c8
+/muse-bot/data-and-backups:
+  en: f2e66207d86d9125
+  zh: 904026e6861f8dcb
+/muse-bot/source-and-packaging:
+  en: cdd0e03fc5d36599
+  zh: 3ba94e08dd6a7d5c
+/muse-bot/license:
+  en: 4fae0b1835ebb715
+  zh: 976ae97c6a51ad36

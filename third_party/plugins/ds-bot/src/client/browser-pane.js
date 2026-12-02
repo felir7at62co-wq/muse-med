@@ -10,11 +10,14 @@ import { BotMark } from './mark.js'
 import { STORAGE } from './storage.js'
 import { MIN_CHAT } from './frame-layout.js'
 import { chatRoom } from './frame-watch.js'
-import { SPRING_SHAPE, springEasing } from './motion.js'
+import { SPRING_LEAD, SPRING_SHAPE, SPRING_TRAIL, reducedMotion, stepMenuFocus, useLinger } from './motion.js'
+import { FLIGHT_ENDS, INTENT_MS, copyOf, createFlight, flightEnd, flightStart, planFlight } from './mark-flight.js'
 import { DetailsDrawer } from './details-drawer.js'
 import { SideChatView } from './side-chat.js'
-import { panelHasStrip, sideChatsOf, stripMenuKeys } from './side-model.js'
-import { DotsIcon, FolderIcon, SideIcon, TerminalIcon } from './icons.js'
+import { drawerTabOf, listTabOf, panelHasStrip, platformOfTab, scriptOfTab, sideChatsOf, stripMenuKeys, terminalOfTab } from './side-model.js'
+import { useTerminals } from './terminal-cards.js'
+import { currentPart } from './text.js'
+import { ChatsIcon, DotsIcon, FolderIcon, SideIcon, TerminalIcon } from './icons.js'
 import { t } from './i18n.js'
 import { rectsOverlap } from './browser-overlap.js'
 
@@ -26,15 +29,14 @@ const WIDTH_KEY = STORAGE.browserWidth
 const DEFAULT_WIDTH = 520
 const DETAILS_WIDTH = 320
 const DETAILS_MAX = 520
+// Open scripts and data platforms use this drawer width when the window allows.
+const WORKBENCH_WIDTH = 900
 const MIN_WIDTH = 360
 // How long the Bot's mark shows that it read the page.
 const READ_FLASH_MS = 2400
 const EMPTY_PAGE = { url: '', title: '', favicon: null, loading: false, canGoBack: false, canGoForward: false, error: null, excerpt: '' }
 const EMPTY_TABS = { ids: [], active: null }
-// The indicator's leading edge runs the fast spring, the trailing one the slow
-// spring — the capsule stretches into the move, then settles.
-const SPRING_LEAD = springEasing(576, 39.4)
-const SPRING_TRAIL = springEasing(144, 19.7)
+const EMPTY_SUBJECT_TABS = []
 
 const icon = paths => function BrowserIcon() {
   return h('svg', { width: 16, height: 16, viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
@@ -70,13 +72,12 @@ const savedWidth = () => {
 // `room` is what the panel and the conversation share: the viewport minus the
 // left column's footprint (frame-layout.js). The panel never takes the last
 // MIN_CHAT px of it; below that it covers the conversation instead.
-const widthRange = (view, room) => (view === 'browser'
+const widthRange = (view, room, workbench = false) => (view === 'browser' || workbench
   ? [MIN_WIDTH, room - MIN_CHAT]
   : [DETAILS_WIDTH, Math.min(DETAILS_MAX, room - MIN_CHAT)])
 const fitWidth = (width, [low, high]) => Math.round(Math.max(low, Math.min(width, high)))
 // The address as the bar shows it while not editing: no scheme, no trailing slash.
 const shortAddress = url => String(url ?? '').replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/\/$/, '')
-const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
 const tabLabel = page => page.title || shortAddress(page.url) || t('New tab')
 
@@ -85,11 +86,14 @@ const tabLabel = page => page.title || shortAddress(page.url) || t('New tab')
 // callers hide the button when the list is empty.
 export function PanelMenu({ items, className, 'aria-label': label }) {
   const [open, setOpen] = useState(false)
+  const [shown, leaving] = useLinger(open, 120)
   const wrap = useRef(null)
+  const button = useRef(null)
   useEffect(() => {
     if (!open) return undefined
     const onDown = (event) => { if (wrap.current && !wrap.current.contains(event.target)) setOpen(false) }
     const onKey = (event) => {
+      if (stepMenuFocus(wrap.current, event, button.current)) return
       if (event.key !== 'Escape') return
       event.stopPropagation()
       setOpen(false)
@@ -101,10 +105,10 @@ export function PanelMenu({ items, className, 'aria-label': label }) {
   if (items.length === 0) return null
   return h('span', { className: 'bt-pmenu', ref: wrap },
     h('button', {
-      type: 'button', className, 'aria-label': label, title: label,
+      ref: button, type: 'button', className, 'aria-label': label, title: label,
       'aria-haspopup': 'menu', 'aria-expanded': open, onClick: () => setOpen(value => !value),
     }, h(DotsIcon)),
-    open ? h('div', { className: 'bt-pmenu-pop', role: 'menu' },
+    shown ? h('div', { className: 'bt-pmenu-pop', role: 'menu', 'data-leaving': leaving || undefined },
       items.map((item, index) => (item.sep
         ? h('span', { key: `sep-${index}`, className: 'bt-pmenu-sep', role: 'separator' })
         : h('button', {
@@ -121,7 +125,7 @@ export function menuItemFor(key, actions, subject) {
     case 'browser': return { key, icon: GlobeIcon, label: t('Browser'), onPick: report(() => actions.openBrowser(subject)) }
     case 'new-tab': return { key, icon: PlusTabIcon, label: t('New browser tab'), onPick: report(() => actions.browserNewTab(subject)) }
     case 'side': return { key, icon: SideIcon, label: t('Side chat'), onPick: report(() => actions.newSideChat(subject)) }
-    case 'terminal': return { key, icon: TerminalIcon, label: t('Terminal'), onPick: report(() => actions.newTerminal()) }
+    case 'terminal': return { key, icon: TerminalIcon, label: t('Terminal'), onPick: report(() => actions.newTerminal(subject)) }
     case 'files': return { key, icon: FolderIcon, label: t('Files'), onPick: report(() => actions.openFiles()) }
     default: return { sep: true }
   }
@@ -133,8 +137,15 @@ const sideTitle = chat => chat?.entries?.[0]?.question?.trim() || t('Side chat')
 // The strip across the panel's top: the Bot's own tab first (the details view,
 // collapsed), then one tab per browser page, one per side chat, then `···` and
 // close.
-function PanelStrip({ bot, subject, view, ids, active, sides, side, canBrowse, reading, onView, actions, useBrowserPages }) {
+// Muse: the strip also holds one tab per open terminal, finalized script and
+// data platform, beside the pages and the side chats; `tab` is the drawer tab shown while the
+// view is the Bot's own.
+// Muse: a group's panel has the strip too once a script or data platform is open in it;
+// `group` is that group and stands where the Bot's own tab does.
+function PanelStrip({ bot, group, subject, view, tab, scripts, platforms, terminals, onTab, ids, active, sides, side, canBrowse, reading, onView, actions, useBrowserPages }) {
   const pages = useBrowserPages(map => map)
+  // A terminal tab is named as the Host names its terminal.
+  const listed = useTerminals(bot && terminals.length > 0 ? currentPart(bot) : null, actions)
   const wrap = useRef(null)
   const ind = useRef(null)
   const spot = useRef(null)
@@ -145,8 +156,11 @@ function PanelStrip({ bot, subject, view, ids, active, sides, side, canBrowse, r
     const box = wrap.current
     const capsule = ind.current
     if (!box || !capsule) return undefined
+    const listed = scriptOfTab(tab) !== null || platformOfTab(tab) !== null
     const node = view === 'details'
-      ? box.querySelector('.bt-ptab-bot')
+      ? (listed ? box.querySelector(`[data-list-tab="${CSS.escape(tab)}"]`)
+        : terminalOfTab(tab) !== null ? box.querySelector(`[data-terminal="${CSS.escape(terminalOfTab(tab))}"]`)
+          : box.querySelector('.bt-ptab-bot'))
       : view === 'side'
         ? box.querySelector(`[data-side="${side}"]`)
         : box.querySelector(`[data-tab="${active}"]`)
@@ -158,7 +172,7 @@ function PanelStrip({ bot, subject, view, ids, active, sides, side, canBrowse, r
     if (!node) { capsule.style.opacity = '0'; spot.current = null; return undefined }
     // The Bot tab is pinned at the strip's start; showing it scrolls the pages back
     // so the capsule and the pinned tab line up.
-    if (view === 'details') box.scrollLeft = 0
+    if (view === 'details' && !listed && terminalOfTab(tab) === null) box.scrollLeft = 0
     else node.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
     const to = { left: node.offsetLeft, right: box.offsetWidth - node.offsetLeft - node.offsetWidth }
     const from = spot.current
@@ -191,19 +205,56 @@ function PanelStrip({ bot, subject, view, ids, active, sides, side, canBrowse, r
     if (under.current) observer.observe(under.current)
     return () => { watcher.current = null; observer.disconnect() }
   }, [])
-  const items = stripMenuKeys({
+  // The `···` menu starts a Bot's own things (a page, a side chat, a terminal); a group has none.
+  const items = bot === undefined ? [] : stripMenuKeys({
     canBrowse,
     canTerminal: actions.canOpenTerminal?.() === true,
-    canFiles: actions.canOpenFiles?.() === true,
+    canFiles: false,
   }).map(key => menuItemFor(key, actions, subject))
+  const shownScript = view === 'details' ? scriptOfTab(tab) : null
+  const shownPlatform = view === 'details' ? platformOfTab(tab) : null
+  const shownTerminal = view === 'details' ? terminalOfTab(tab) : null
+  const onBot = view === 'details' && shownScript === null && shownPlatform === null && shownTerminal === null
+  const terminalTab = (entry) => {
+    const title = listed.find(info => info.id === actions.terminalOf(entry))?.title || t('Terminal')
+    const end = () => actions.endTerminal(subject, entry.session, { tab: entry.key })
+    return h('button', {
+      key: entry.key, type: 'button', role: 'tab', 'aria-selected': shownTerminal === entry.key, 'data-terminal': entry.key, className: 'bt-ptab', title,
+      onClick: () => onTab(`terminal:${entry.key}`),
+      onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); end() } },
+    },
+      h('span', { className: 'bt-ptab-globe', 'aria-hidden': true }, h(TerminalIcon)),
+      h('span', { className: 'bt-ptab-title' }, title),
+      h('span', {
+        className: 'bt-ptab-x', role: 'button', 'aria-label': t('Close terminal'), title: t('Close terminal'),
+        onClick: (event) => { event.stopPropagation(); end() },
+      }, '×'))
+  }
+  // Muse: an open script or data platform has a tab lettered and named
+  // by its title, closed with × or a middle click.
+  const listTab = (prefix, entry, shown, close) => {
+    const key = `${prefix}:${entry.id}`
+    return h('button', {
+      key, type: 'button', role: 'tab', 'aria-selected': shown === entry.id, 'data-list-tab': key, className: 'bt-ptab', title: entry.title,
+      onClick: () => onTab(key),
+      onAuxClick: (event) => { if (event.button === 1) { event.preventDefault(); close(subject, entry.id) } },
+    },
+      h('span', { className: 'bt-ptab-letter', 'aria-hidden': true }, Array.from(String(entry.title).trim())[0] ?? '·'),
+      h('span', { className: 'bt-ptab-title' }, entry.title),
+      h('span', {
+        className: 'bt-ptab-x', role: 'button', 'aria-label': t('Close tab'), title: t('Close tab'),
+        onClick: (event) => { event.stopPropagation(); close(subject, entry.id) },
+      }, '×'))
+  }
   return h('div', { className: 'bt-ptabs', role: 'tablist', 'aria-label': t('Panel tabs') },
     h('div', { className: 'bt-ptabs-in', ref: wrap },
       h('button', {
-        type: 'button', role: 'tab', 'aria-selected': view === 'details', className: 'bt-ptab bt-ptab-bot',
-        title: bot.name, onClick: () => onView('details'),
+        type: 'button', role: 'tab', 'aria-selected': onBot, className: 'bt-ptab bt-ptab-bot',
+        // From a script or terminal tab the Bot's own tab goes back to the list it was opened from.
+        title: (bot ?? group).name, onClick: () => onTab(listTabOf(tab)),
       },
-        h(BotMark, { bot, size: 20, state: reading ? 'searching' : 'idle' }),
-        view === 'details' ? h('span', { className: 'bt-ptab-name' }, bot.name) : null),
+        bot ? h(BotMark, { bot, size: 20, state: reading ? 'searching' : 'idle' }) : h('span', { className: 'bt-ptab-globe', 'aria-hidden': true }, h(ChatsIcon)),
+        onBot ? h('span', { className: 'bt-ptab-name' }, (bot ?? group).name) : null),
       ids.map((tabId) => {
         const page = pages[tabId] ?? EMPTY_PAGE
         const on = view === 'browser' && tabId === active
@@ -235,6 +286,9 @@ function PanelStrip({ bot, subject, view, ids, active, sides, side, canBrowse, r
             onClick: (event) => { event.stopPropagation(); void actions.closeSideChat(chat.id) },
           }, '×'))
       }),
+      terminals.map(terminalTab),
+      scripts.map(script => listTab('script', script, shownScript, actions.closeScript)),
+      platforms.map(platform => listTab('data', platform, shownPlatform, actions.closeDataPlatform)),
       h('span', { ref: ind, className: 'bt-ptab-ind', 'aria-hidden': true })),
     // The `···` and Close stay outside the scrolling tabs, so a narrow panel keeps both.
     h(PanelMenu, { items, className: 'bt-ptab-new', 'aria-label': t('More') }),
@@ -521,7 +575,7 @@ function ImportCard({ flow, page, busy, onApply, onCancel, onCloseAndImport, onD
  * Session id the panel follows and `side` the open chat's id. Without the
  * Desktop bridge the browser view never shows; side chats need no bridge.
  */
-export function BotPanel({ pane, leaving, room, overlay, roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, useVideoUi }) {
+export function BotPanel({ pane, workbench = false, roomy = false, scripts = EMPTY_SUBJECT_TABS, platforms = EMPTY_SUBJECT_TABS, terminals = EMPTY_SUBJECT_TABS, leaving, room, overlay, roster, actions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useBrowserHolds, useComputer, renderSlot }) {
   const bot = roster.byId[pane.id]
   const canBrowse = Boolean(bot && roster.browser === true && actions.browserShow)
   const sideChats = bot ? sideChatsOf(roster, bot.id) : []
@@ -532,7 +586,10 @@ export function BotPanel({ pane, leaving, room, overlay, roster, actions, useSes
   const page = useBrowserPages(pages => (active ? pages[active] : null) ?? EMPTY_PAGE)
   const hold = useBrowserHolds?.(map => bot ? map[bot.id] ?? null : null) ?? null
   const root = useRef(null)
-  const fly = useRef(null)
+  // The Bot's mark flying between the drawer and the strip, and the note a switch leaves
+  // for the commit that follows it (what to fly, from where).
+  const [flight] = useState(() => createFlight({ shape: SPRING_SHAPE }))
+  const intent = useRef(null)
   const [landed, setLanded] = useState(false)
   const [settling, setSettling] = useState(false)
   const [width, setWidth] = useState(savedWidth)
@@ -542,7 +599,10 @@ export function BotPanel({ pane, leaving, room, overlay, roster, actions, useSes
   const instant = dragging || resizing
   const [reading, setReading] = useState(false)
 
-  const panelWidth = fitWidth(width ?? (view === 'browser' ? DEFAULT_WIDTH : DETAILS_WIDTH), widthRange(view, room))
+  const wide = view === 'details' && workbench
+  // Muse: an open terminal takes the browser's widths: any width the window allows, DEFAULT_WIDTH to begin with.
+  const free = wide || (view === 'details' && roomy)
+  const panelWidth = fitWidth(wide ? Math.max(width ?? 0, WORKBENCH_WIDTH) : width ?? (view === 'browser' || free ? DEFAULT_WIDTH : DETAILS_WIDTH), widthRange(view, room, free))
   // Once the browser has shown, the Bot page keeps its width (up to DETAILS_MAX).
   useLayoutEffect(() => { if (view === 'browser' && width === null) setWidth(DEFAULT_WIDTH) }, [view, width])
   useLayoutEffect(() => { chatRoom.hold(instant) }, [instant])
@@ -553,7 +613,8 @@ export function BotPanel({ pane, leaving, room, overlay, roster, actions, useSes
   const [last, setLast] = useState({ view, width: panelWidth })
   if (last.view !== view || last.width !== panelWidth) {
     setLast({ view, width: panelWidth })
-    if (last.view !== view) setSettling(last.width !== panelWidth && !instant)
+    // An overlay panel covers the window whatever its width variable says: nothing settles.
+    if (last.view !== view) setSettling(last.width !== panelWidth && !instant && !overlay)
   }
   // Such a switch gives the conversation its new width at once, so it reflows once
   // instead of every frame of the glide. Opening and closing glide it with the panel.
@@ -607,27 +668,41 @@ export function BotPanel({ pane, leaving, room, overlay, roster, actions, useSes
     return () => clearTimeout(timer)
   }, [page.readAt])
 
-  // A view switch flies the Bot's mark between the drawer avatar and the strip,
-  // and the outgoing view fades out over the incoming one at its own width.
+  // A view switch flies the Bot's mark between the drawer avatar and the strip, and the
+  // outgoing view fades out over the incoming one at its own width. This runs before the
+  // view changes and leaves a note; the layout effect below takes it up once the new
+  // view stands, because only then is there a target to fly to.
   const beginSwitch = (next) => {
-    if (reducedMotion()) return
     const panel = root.current
-    const outgoing = panel?.querySelector('.bt-panel-view')
+    intent.current = null
+    if (reducedMotion()) { flight.finish(); return }
+    if (!panel) return
+    // The mark flies between the drawer avatar (details view) and the strip's Bot tab:
+    // up into the tab when the details view is left, back down when it returns. A switch
+    // between the browser and a side chat has no drawer avatar and nothing to fly.
+    const plan = planFlight(flight.active(), next)
+    const source = plan === 'start' ? panel.querySelector(FLIGHT_ENDS[flightStart(next)]) : null
+    const flies = plan !== 'keep' && (plan === 'reverse' || source !== null)
+    const outgoing = panel.querySelector(':scope > .bt-panel-view')
     if (outgoing) {
       const ghostEl = document.createElement('div')
       ghostEl.className = 'bt-panel-ghost'
-      ghostEl.style.width = `${outgoing.offsetWidth}px`
-      ghostEl.append(outgoing.cloneNode(true))
-      outgoing.parentElement.append(ghostEl)
+      // The fading copy stays exactly where the view stood, whatever the panel grows around it.
+      Object.assign(ghostEl.style, { top: `${outgoing.offsetTop}px`, width: `${outgoing.offsetWidth}px`, height: `${outgoing.offsetHeight}px` })
+      ghostEl.append(copyOf(outgoing))
+      // The flying mark stands in for the drawer's; the fading copy must not show it a second time.
+      if (flies && next !== 'details') for (const mark of ghostEl.querySelectorAll('.bt-drawer-id .bt-mark')) mark.style.visibility = 'hidden'
+      panel.append(ghostEl)
       void ghostEl.animate([
         { opacity: 1, transform: 'scale(1)' },
         { opacity: 0, transform: 'scale(0.985)' },
       ], { duration: 160, easing: 'ease-out', fill: 'forwards' }).finished.catch(() => {}).finally(() => ghostEl.remove())
     }
-    const source = next === 'browser'
-      ? panel?.querySelector('.bt-drawer-id .bt-mark')
-      : panel?.querySelector('.bt-ptab-bot .bt-mark')
-    if (source) fly.current = { node: source.cloneNode(true), from: source.getBoundingClientRect() }
+    if (plan === 'start' && source === null) return
+    intent.current = {
+      plan, next, id: pane.id, at: performance.now(), end: flightEnd(next),
+      node: source ? copyOf(source) : null, from: source ? source.getBoundingClientRect() : null,
+    }
   }
   const switchView = (next) => {
     if (next === view || leaving) return
@@ -642,36 +717,22 @@ export function BotPanel({ pane, leaving, room, overlay, roster, actions, useSes
   for (const name of ['openSideChat', 'newSideChat']) {
     if (actions[name]) panelActions[name] = (...args) => { if (view !== 'side') beginSwitch('side'); return actions[name](...args) }
   }
+  // The note is good for the one switch it was made for. A view change without a note
+  // (a closed tab folding the panel back, say) or after the note went stale ends the flight:
+  // its target is no longer what it flew for.
   useLayoutEffect(() => {
-    const move = fly.current
-    if (!move) return
-    fly.current = null
-    const target = view === 'browser'
-      ? root.current?.querySelector('.bt-ptab-bot .bt-mark')
-      : root.current?.querySelector('.bt-drawer-id .bt-mark')
-    if (!target || move.from.width === 0) return
-    // A strip that has just appeared still grows from zero height; the target is
-    // measured where it stands once the strip is full height.
-    const growing = root.current.getAnimations({ subtree: true }).filter(animation => animation.animationName === 'bt-strip-in')
-    const at = growing.map(animation => animation.currentTime)
-    for (const animation of growing) animation.currentTime = animation.effect.getComputedTiming().endTime
-    const to = target.getBoundingClientRect()
-    growing.forEach((animation, index) => { animation.currentTime = at[index] })
-    const clone = move.node
-    Object.assign(clone.style, {
-      position: 'fixed', left: `${move.from.left}px`, top: `${move.from.top}px`,
-      width: `${move.from.width}px`, height: `${move.from.height}px`, margin: '0',
-      transformOrigin: '0 0', zIndex: '80', pointerEvents: 'none', visibility: '',
-    })
-    document.body.append(clone)
-    target.style.visibility = 'hidden'
-    const scale = to.width / move.from.width
-    const anim = clone.animate([
-      { transform: 'translate(0px, 0px) scale(1)' },
-      { transform: `translate(${to.left - move.from.left}px, ${to.top - move.from.top}px) scale(${scale})` },
-    ], { duration: SPRING_SHAPE.duration, easing: SPRING_SHAPE.easing, fill: 'forwards' })
-    void anim.finished.catch(() => {}).finally(() => { clone.remove(); target.style.visibility = '' })
+    const note = intent.current
+    intent.current = null
+    const current = note !== null && note.next === view && note.id === pane.id && performance.now() - note.at < INTENT_MS && !instant && !leaving && !reducedMotion()
+    if (!current) { flight.finish(); return }
+    if (note.plan === 'keep') return
+    if (note.plan === 'reverse') { if (!flight.retarget(note.end)) flight.finish(); return }
+    flight.begin({ panel: root.current, end: note.end, node: note.node, from: note.from })
   }, [view, pane.id])
+  // A drag, a window resize, the panel leaving or going away end the flight on the spot:
+  // the mark is back where it belongs and nothing of the copy stays.
+  useLayoutEffect(() => { if (instant || leaving) flight.finish() }, [instant, leaving])
+  useEffect(() => flight.finish, [])
 
   // A drag writes the width into the panel's and the column's own inline styles each
   // frame (each restyles one element) and renders once, on release.
@@ -681,7 +742,7 @@ export function BotPanel({ pane, leaving, room, overlay, roster, actions, useSes
     const panel = root.current
     const grip = event.currentTarget
     grip.setPointerCapture?.(event.pointerId)
-    const range = widthRange(view, room)
+    const range = widthRange(view, room, free)
     const from = { x: event.clientX, width: panelWidth }
     let next = panelWidth
     setDragging(true)
@@ -714,7 +775,17 @@ export function BotPanel({ pane, leaving, room, overlay, roster, actions, useSes
     for (const name of ends) grip.addEventListener(name, onEnd)
   }
 
-  const hasStrip = panelHasStrip(canBrowse, tabState.ids.length, sideChats.length)
+  // Muse: an open script, data platform or terminal has a strip tab too, so the strip shows for it as well.
+  const group = bot === undefined ? roster.roomsById[pane.id] : undefined
+  const showBrowserTabs = !actions.museDesktop || view === 'browser'
+  const browserIds = showBrowserTabs ? tabState.ids : []
+  const canBrowseFromStrip = showBrowserTabs && canBrowse
+  const hasStrip = panelHasStrip(canBrowseFromStrip, browserIds.length, sideChats.length) || ((bot !== undefined || group !== undefined) && scripts.length + platforms.length + terminals.length > 0)
+  const drawerTab = drawerTabOf(pane.tab)
+  const openTab = (key) => {
+    if (view !== 'details') beginSwitch('details')
+    actions.showDetails(pane.id, key)
+  }
   return h('aside', {
     ref: root, className: 'bt-panel', 'data-view': view,
     'aria-label': view === 'browser' && bot ? t("{name}'s browser", { name: bot.name }) : view === 'side' ? t('Side chat') : t('Conversation details'),
@@ -726,15 +797,15 @@ export function BotPanel({ pane, leaving, room, overlay, roster, actions, useSes
     // Over the whole window while dragging: the cursor stays a resize cursor and the
     // pages underneath (the chat, the guest) see no pointer.
     dragging ? createPortal(h('div', { className: 'bt-drag-shield', 'aria-hidden': true }), document.body) : null,
-    hasStrip ? h(PanelStrip, { bot, subject: pane.id, view, ids: tabState.ids, active, sides: sideChats, side: pane.side, canBrowse, reading, onView: switchView, actions: panelActions, useBrowserPages }) : null,
+    hasStrip ? h(PanelStrip, { bot, group, subject: pane.id, view, tab: drawerTab, scripts, platforms, terminals, onTab: openTab, ids: browserIds, active, sides: sideChats, side: pane.side, canBrowse: canBrowseFromStrip, reading, onView: switchView, actions: panelActions, useBrowserPages }) : null,
     view === 'browser' && bot
       ? h(BrowserView, { key: `browser:${active}`, bot, tabId: active, leaving, landed: landed && !settling, actions, useBrowserPages, hold })
       : view === 'side' && sideChat
-        ? h('div', { key: `side:${sideChat.id}`, className: 'bt-panel-view' }, h(SideChatView, { subject: pane.id, chat: sideChat, actions: panelActions }))
+        ? h('div', { key: `side:${sideChat.id}`, className: 'bt-panel-view' }, h(SideChatView, { subject: pane.id, chat: sideChat, roster, actions: panelActions }))
         : h('div', { key: `details:${pane.id}:${pane.renaming ? 'rename' : ''}:${pane.tab ?? ''}`, className: 'bt-panel-view' },
             h(DetailsDrawer, {
-              sessionId: pane.id, startRenaming: pane.renaming, startTab: pane.tab, hasStrip,
-              roster, actions: panelActions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useVideoUi,
+              sessionId: pane.id, startRenaming: pane.renaming, startTab: pane.tab, hasStrip, scripts, terminals,
+              roster, actions: panelActions, useSessions, useSessionStatus, useActivity, useWork, useBrowserTabs, useBrowserPages, useComputer, renderSlot,
             })))
 }
 
@@ -746,33 +817,37 @@ export const BROWSER_CSS = `
 .bt-ptabs-in>.bt-ptab-bot{position:sticky;left:0;z-index:2;background:var(--bt-main)}
 .bt-ptabs-in>.bt-ptab-bot[aria-selected=true]{background:transparent}
 .bt-ptabs-in::-webkit-scrollbar{display:none}
-.bt-ptab{position:relative;z-index:1;display:inline-flex;align-items:center;gap:6px;height:32px;max-width:180px;padding:0 8px;flex:none;border:0;border-radius:9px;background:none;color:var(--bt-ink-2);font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap;transition:color .12s ease}
+.bt-ptab{position:relative;z-index:1;display:inline-flex;align-items:center;gap:6px;height:32px;max-width:180px;padding:0 8px;flex:none;border:0;border-radius:8px;background:none;color:var(--bt-ink-2);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;transition:color .12s ease}
 .bt-ptab:hover{color:var(--bt-ink)}
 .bt-ptab[aria-selected=true]{color:var(--bt-ink)}
 .bt-ptab-bot{padding:0 7px}
 .bt-ptab-bot .bt-mark{flex:none}
 .bt-ptab-name{max-width:96px;overflow:hidden;text-overflow:ellipsis;font-weight:500;animation:bt-ptab-label .18s ease}
-@keyframes bt-ptab-label{from{opacity:0;filter:blur(4px)}}
+@keyframes bt-ptab-label{from{opacity:0;filter:var(--bt-fx-blur-4,blur(4px))}}
 .bt-ptab-fav{width:14px;height:14px;flex:none;border-radius:3px;object-fit:cover;color:var(--bt-ink-3)}
 .bt-ptab-globe{display:inline-flex}
 .bt-ptab-globe svg{width:14px;height:14px}
 .bt-ptab-title{max-width:140px;overflow:hidden;text-overflow:ellipsis}
+/* A script or data tab carries the first letter of its title. */
+.bt-ptab-letter{flex:none;display:inline-grid;place-items:center;width:16px;height:16px;border-radius:4px;background:var(--bt-active);color:var(--bt-ink);font-size:10px;font-weight:600;line-height:1}
 .bt-ptab-x{flex:none;width:16px;height:16px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-size:13px;line-height:1;color:var(--bt-ink-3);opacity:0;pointer-events:none;transition:opacity .12s ease,background-color .12s ease}
 .bt-ptab:hover .bt-ptab-x,.bt-ptab[aria-selected=true] .bt-ptab-x{opacity:1;pointer-events:auto}
 .bt-ptab-x:hover{background:var(--bt-active);color:var(--bt-ink)}
-.bt-ptab-new{position:relative;z-index:1;flex:none;width:28px;height:32px;border:0;border-radius:9px;background:none;color:var(--bt-ink-3);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.bt-ptab-new{position:relative;z-index:1;flex:none;width:28px;height:32px;border:0;border-radius:8px;background:none;color:var(--bt-ink-3);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
 .bt-ptab-new:hover{color:var(--bt-ink)}
 .bt-ptab-new svg{width:15px;height:15px}
-.bt-ptab-ind{position:absolute;top:4px;bottom:4px;border-radius:9px;background:var(--bt-hover);opacity:0;pointer-events:none;z-index:0;transition:opacity .15s ease}
+.bt-ptab-ind{position:absolute;top:4px;bottom:4px;border-radius:8px;background:var(--bt-hover);opacity:0;pointer-events:none;z-index:0;transition:opacity .15s ease}
 .bt-ptab-close{flex:none;margin-left:2px}
-.bt-panel-ghost{position:absolute;top:calc(44px + var(--bt-caption-band,0px));right:0;bottom:0;overflow:hidden;pointer-events:none;z-index:2}
+.bt-panel-ghost{position:absolute;right:0;overflow:hidden;pointer-events:none;z-index:2}
 .bt-panel-ghost>.bt-panel-view{position:absolute;inset:0}
 .bt-panel-view{flex:1;min-height:0;display:flex;flex-direction:column;animation:bt-panel-view-in .22s cubic-bezier(.16,1,.3,1)}
 @keyframes bt-panel-view-in{from{opacity:0}}
 /* While the panel changes width its views keep their final width on the right edge, so
    only the panel edge moves and nothing inside reflows frame by frame. */
 .bt-panel[data-settling]{overflow:hidden}
-.bt-panel[data-settling]>.bt-ptabs,.bt-panel[data-settling]>.bt-panel-view{flex-shrink:0;align-self:flex-end;box-sizing:border-box;width:calc(var(--bt-panel-w,320px) - .5px)}
+.bt-panel[data-settling]:not([data-overlay])>.bt-ptabs,.bt-panel[data-settling]:not([data-overlay])>.bt-panel-view{flex-shrink:0;align-self:flex-end;box-sizing:border-box;width:calc(var(--bt-panel-w,320px) - .5px)}
+.bt-panel[data-flying=tab] .bt-ptab-bot .bt-mark,.bt-panel[data-flying=drawer] .bt-drawer-id .bt-mark{visibility:hidden}
+.bt-mark-fly{position:absolute;left:0;top:0;margin:0;transform-origin:0 0;z-index:5;pointer-events:none;will-change:transform}
 .bt-panel-browser{position:relative}
 .bt-browser-bar{position:relative;display:flex;align-items:center;gap:2px;height:52px;padding:0 10px 0 12px;flex:none;border-bottom:.5px solid var(--bt-line)}
 .bt-browser-takeover{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;background:var(--bt-hover);border-bottom:.5px solid var(--bt-line);font-size:12px;color:var(--bt-ink-2)}
@@ -799,9 +874,10 @@ export const BROWSER_CSS = `
 .bt-browser-retry:hover{background:var(--bt-hover)}
 .bt-bcards{display:flex;flex-direction:column;gap:12px}
 .bt-bcard{position:relative;border:.5px solid var(--bt-line-2);border-radius:12px;overflow:hidden;background:var(--bt-main);animation:bt-bcard-in .24s cubic-bezier(.16,1,.3,1) both;transition:border-color .12s ease,box-shadow .12s ease}
-@keyframes bt-bcard-in{from{opacity:0;filter:blur(4px);transform:translateY(4px)}}
+@keyframes bt-bcard-in{from{opacity:0;filter:var(--bt-fx-blur-4,blur(4px));transform:translateY(4px)}}
 .bt-bcard[data-active]{border-color:var(--bt-accent,#4D6BFE);box-shadow:0 0 0 1px var(--bt-accent,#4D6BFE)}
-.bt-bcard-shot{position:relative;display:block;width:100%;aspect-ratio:16/10;border:0;background:var(--bt-hover);padding:0;cursor:pointer}
+.bt-bcard-shot{position:relative;display:block;width:100%;aspect-ratio:16/10;border:0;border-radius:12px 12px 0 0;background:var(--bt-hover);padding:0;cursor:pointer}
+.bt-bcard-shot:focus-visible{outline:2px solid var(--bt-accent);outline-offset:-2px}
 .bt-bcard-blank{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--bt-ink-3);font-size:12px}
 .bt-bcard-blank svg{width:20px;height:20px}
 .bt-bcard-preview{position:absolute;inset:0;display:flex;flex-direction:column;gap:6px;padding:14px 16px;text-align:left;background:linear-gradient(to bottom,var(--bt-main),var(--bt-hover));overflow:hidden}
@@ -810,18 +886,18 @@ export const BROWSER_CSS = `
 .bt-bcard-row{display:flex;align-items:center;gap:7px;padding:8px 10px;min-width:0}
 .bt-bcard-fav{width:14px;height:14px;flex:none;border-radius:3px;color:var(--bt-ink-3)}
 .bt-bcard-row svg.bt-bcard-fav{width:14px;height:14px}
-.bt-bcard-title{flex:1;min-width:0;font-size:12.5px;line-height:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--bt-ink)}
+.bt-bcard-title{flex:1;min-width:0;font-size:12px;line-height:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--bt-ink)}
 .bt-bcard-host{flex:none;font-size:11px;line-height:15px;color:var(--bt-ink-3);max-width:38%;overflow:hidden;text-overflow:ellipsis}
-.bt-bcard-x{position:absolute;top:6px;right:6px;width:22px;height:22px;border:0;border-radius:7px;background:color-mix(in srgb,var(--bt-main) 88%,transparent);color:var(--bt-ink-2);display:flex;align-items:center;justify-content:center;font-size:14px;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .12s ease;backdrop-filter:blur(4px)}
+.bt-bcard-x{position:absolute;top:6px;right:6px;width:22px;height:22px;border:0;border-radius:6px;background:color-mix(in srgb,var(--bt-main) 88%,transparent);color:var(--bt-ink-2);display:flex;align-items:center;justify-content:center;font-size:14px;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .12s ease;backdrop-filter:blur(4px)}
 .bt-bcard:hover .bt-bcard-x{opacity:1;pointer-events:auto}
-.bt-bcard-new{display:flex;align-items:center;justify-content:center;gap:6px;height:40px;border:.5px dashed var(--bt-line-2);border-radius:12px;background:none;color:var(--bt-ink-3);font:inherit;font-size:12.5px;cursor:pointer}
+.bt-bcard-new{display:flex;align-items:center;justify-content:center;gap:6px;height:40px;border:.5px dashed var(--bt-line-2);border-radius:12px;background:none;color:var(--bt-ink-3);font:inherit;font-size:12px;cursor:pointer}
 .bt-bcard-new:hover{color:var(--bt-ink);border-color:var(--bt-ink-3)}
 .bt-bcard-new svg{width:14px;height:14px}
 .bt-browser-empty-mark{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}
 /* Cookie imports */
-.bt-import-menu{position:absolute;top:6px;right:6px;z-index:6;width:236px;padding:6px;border-radius:16px;background:var(--bt-main);border:.5px solid var(--bt-line-2);box-shadow:0 10px 32px -8px rgba(0,0,0,.14),0 2px 8px rgba(0,0,0,.06);animation:bt-bcard-in .18s cubic-bezier(.16,1,.3,1) both}
+.bt-import-menu{position:absolute;top:6px;right:6px;z-index:6;width:236px;padding:6px;border-radius:16px;background:var(--bt-glass-bg);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);border:.5px solid var(--bt-glass-rim);box-shadow:var(--bt-glass-shadow);transform-origin:top right;animation:bt-pop-drop .18s cubic-bezier(.16,1,.3,1),bt-fade .14s ease-out}
 .bt-import-menu-title{padding:6px 10px 8px;font-size:11px;font-weight:500;letter-spacing:.02em;color:var(--bt-ink-3)}
-.bt-import-item{display:flex;align-items:center;gap:9px;width:100%;min-width:0;padding:8px 10px;border:0;border-radius:8px;background:none;color:var(--bt-ink);font:inherit;font-size:12.5px;text-align:left;cursor:pointer}
+.bt-import-item{display:flex;align-items:center;gap:9px;width:100%;min-width:0;padding:8px 10px;border:0;border-radius:8px;background:none;color:var(--bt-ink);font:inherit;font-size:12px;text-align:left;cursor:pointer}
 .bt-import-item:hover{background:var(--bt-hover)}
 .bt-import-item:disabled{opacity:.5;cursor:default}
 .bt-import-item-icon{flex:none;color:var(--bt-ink-3)}
@@ -837,8 +913,8 @@ export const BROWSER_CSS = `
 .bt-import-list{max-height:180px;overflow:auto;border:.5px solid var(--bt-line);border-radius:10px;padding:4px 10px}
 .bt-import-line{display:flex;align-items:baseline;gap:8px;padding:4px 0;min-width:0}
 .bt-import-line-name{flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--bt-ink)}
-.bt-import-line-count{flex:1;min-width:0;text-align:right;font-size:11.5px;color:var(--bt-ink-3);white-space:nowrap}
-.bt-import-line-reason{flex:1;min-width:0;font-size:11.5px;line-height:16px;color:var(--bt-ink-3);overflow-wrap:anywhere}
+.bt-import-line-count{flex:1;min-width:0;text-align:right;font-size:11px;color:var(--bt-ink-3);white-space:nowrap}
+.bt-import-line-reason{flex:1;min-width:0;font-size:11px;line-height:16px;color:var(--bt-ink-3);overflow-wrap:anywhere}
 .bt-import-note{font-size:12px;line-height:17px;color:var(--bt-ink-3)}
 .bt-import-warns{font-size:12px;color:var(--bt-ink-3)}
 .bt-import-warns summary{cursor:pointer;padding:2px 0}

@@ -6,7 +6,7 @@
 
 [owned-downloads.json](owned-downloads.json) 单独固定 Muse 红果和抖音下载 bundle 的版本。清单还包含本地[逆向工具](muse-reverse-tools/README.zh.md)和独立[番茄下载器](muse-fanqie-download/README.zh.md)及[绿泡泡下载器](muse-lvpaopao/README.zh.md)。各包 README 说明配置与验证限制；它们不改变保留的上游清单。
 
-源码清单中 `desktop: false` 的条目和已归档的 `ds-bot` 源码均不参与默认构建。`dsh-plugin-subscriptions` 提供当前订阅 bundle；旧 Codex 固定版本与源码保留，供显式恢复构建使用。桌面打包独立选择包闭包，不会复制所有可用 tarball。`--only dsh-plugin-subscriptions` 选择当前订阅产物；`--only dsh-codex-subscription` 选择归档兼容路径。
+源码清单中 `desktop: false` 的条目不参与默认构建。`dsh-plugin-subscriptions` 提供当前订阅 bundle；旧 Codex 固定版本与源码保留，供显式恢复构建使用。桌面打包独立选择包闭包，不会复制所有可用 tarball。`--only dsh-plugin-subscriptions` 选择当前订阅产物；`--only dsh-codex-subscription` 选择归档兼容路径。
 
 unknown 断言门禁通过[文件来源锁](../../scripts/retained-plugin-origins.json)核验已审阅的上游文件，不采用目录豁免。未修改的文件必须匹配固定内容哈希。维护过的文件还须匹配已登记哈希与精确原文；只有断言操作符和类型能通过未改行一对一映回原文时，才保留上游归属。新增或改动的断言行、未登记文件和自有适配器仍接受检查。五份原文样本保留固定 Visualize 源码的 [BSD-3-Clause 许可证](dsh-visualize/LICENSE)；更新 pin 时须一并审阅源哈希与原文。源文件、pin、锁、原文及许可证路径逐组件校验；即使内容哈希相同，祖先符号链接或 junction、非普通文件及超出 canonical 仓库的路径仍会被拒绝。
 
@@ -77,7 +77,7 @@ Market 的 HTTP 界面不适用于无端口的桌面传输。归档的 Codex 构
 
 `@xmanrui/dsh-im` 提供原生 IM机器人设置、飞书实时过程卡和通道管理。[sources.json](sources.json) 固定其 MIT 源码。[IM 适配层](compatibility/im-desktop.mjs) 在私有暂存区构建上游 Host 和 Client，并在根入口放置 Muse 导入器。空 bundle patch 避免建立第二个 Host 连接。旧 PGZXB 源码以 `desktop: false` 保留，不再激活。账号远程访问继续使用桥接包独立的 `./remote` 提供方。
 
-导入器通过 Host 凭据服务迁移已启用的旧凭证；只有真实已授权消息证明旧聊天对应的发送者后才导入私聊绑定。原文件和完整旧消息认领记录保留。只有原生 `dsh-im` 接收飞书消息和卡片回调，旧数据迁移不参与这些事件的授权。消息和卡片操作使用原生 IM 设置中保存的访问策略，不再叠加旧群名单或私聊名单限制。群消息仍须精确 @ 当前机器人，已登记的主人保留原生特权访问。已有原生 IM 机器人不会被覆盖。没有旧凭证时仍可使用原生 IM 设置。飞书消息由普通 Muse Session 处理，无需已归档的 Muse Bot 服务。现有聊天键、Session ID、模型选择、工作区绑定，以及持久化的消息认领和话题回复记录继续使用。详见[迁移指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-im-channel/guide.zh.md)。
+导入器通过 Host 凭据服务迁移已启用的旧凭证；只有真实已授权消息证明旧聊天对应的发送者后才导入私聊绑定。原文件和完整旧消息认领记录保留。只有原生 `dsh-im` 接收飞书消息和卡片回调，旧数据迁移不参与这些事件的授权。消息和卡片操作使用原生 IM 设置中保存的访问策略，不再叠加旧群名单或私聊名单限制。群消息仍须精确 @ 当前机器人，已登记的主人保留原生特权访问。已有原生 IM 机器人不会被覆盖。没有旧凭证时仍可使用原生 IM 设置。普通 Muse Session 可通过原生 IM 处理飞书消息。现有聊天键、Session ID、模型选择、工作区绑定，以及持久化的消息认领和话题回复记录继续使用。详见[迁移指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-im-channel/guide.zh.md)。
 
 获准发送消息的成员无需命令权限，即可回答自己发起任务的提问，包括自定义答案。其他用户会收到明确提示，不能代答该问题。管理按钮仍要求命令权限。群访问策略设为开放只允许消息接入，不改变 Agent 的工具权限或沙箱设置。
 
@@ -87,7 +87,7 @@ Muse 包装层和原生飞书插件显式声明 `sessions`、`sessionPersistence
 
 ### 普通会话卡片
 
-保留的 [Deep View](deep-view/README.md) 插件为普通 Muse 会话提供 `show_view`，支持表格、图表、选择和表单等结构化视图。交互回答通过所属 Session 返回；简单问题仍可使用原生 `ask_user_question`。源码固定记录公开 fork 与上游修订，构建器使用当前运行时验证其 Host 和浏览器入口。Bot 团队保持归档。
+保留的 [Deep View](deep-view/README.md) 插件为普通 Muse 会话提供 `show_view`，支持表格、图表、选择和表单等结构化视图。交互回答通过所属 Session 返回；简单问题仍可使用原生 `ask_user_question`。源码固定记录公开 fork 与上游修订，构建器使用当前运行时验证其 Host 和浏览器入口。
 
 [私有 Host 覆盖](compatibility/deep-view-host.mjs)将 Deep View 适配到已审阅 Host 的 Agent Registry API。只有 Registry 中确切的活跃根 Agent 可以创建交互卡片；回答投递前还会确认解析出的 Agent 对应请求中的 Session。暂存清单保留原有 DSH engine 范围，并显式接受已审阅的 Host 版本；原生兼容检查无需豁免。覆盖层已审阅的输入摘要必须与维护中的源码清单一致。构建使用真实 Agent Registry 和 AgentLoop、隔离数据且不请求外部模型来验证这些检查；保留的上游文件及源码哈希保持不变。
 
@@ -95,11 +95,11 @@ Muse 包装层和原生飞书插件显式声明 `sessions`、`sessionPersistence
 
 保留的 [Visualize](dsh-visualize/README.md) 插件展示交互式 HTML 卡片及独立页面。桌面外壳拒绝 Blob 弹窗，因此页面视图在对话内展开；Web 可另开标签页。`visualize`、`show_view` 和原生 `ask_user_question` 保持常驻，并从 Tool Search 中排除。内置编写技能在 Muse 创作目录中可用。卡片按钮可以填入所属会话的输入框，由用户发送草稿；已有草稿和附件会保留。卡片更新限制在所属 Session 内。操作系统主目录下的存储路径使用可跨平台解析的 `~/` 别名。Windows 原子保存仅对 `EPERM` 或 `EBUSY` 重命名错误重试，最多尝试五次，耗尽次数后保留原始错误。若文件提交后保存中断，错误回执分别说明片段和图片清单的状态；再次修改前应读取回执路径，不盲目重复旧替换。
 
-### 已归档的 Muse Bot
+### Muse Bot
 
-[DS Bot 源码](ds-bot/README.zh.md)、固定版本的许可证及兼容覆盖均保留，用于恢复归档。即使上游固定版本仍在清单中，默认构建也会跳过；只有显式 `--only ds-bot` 选择才进入旧构建路径。恢复产物应使用独立输出目录；默认构建不会删除输出目录内已有的旧归档。
+[DS Bot 0.3.8](ds-bot/README.zh.md) 提供 Bot 工作区，以及用于 Bot 会话和群聊的侧栏。桌面兼容层打包经过评审的 Host、重新构建的浏览器和 Office 入口，以及上游提交的 `link.js`。产品配置使用 Muse 的 `short-drama` 预设，并复用剧变原生连接和会话级视频模型设置。
 
-归档路径保留浏览器与 Office 构建和 `test:bot` 检查；这些检查不会在普通会话产品中启用 Bot 功能。已有私有 Bot 状态和 Session 文件保持不变。[普通会话升级指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.zh.md)说明保留 profile 的备份和归档应用恢复。
+运行 `pnpm --dir third_party/plugins/toolchain run test:bot` 可检查配置组合和包内容。[Muse Bot 使用说明](ds-bot/README.zh.md#desktop-use)介绍如何打开制作会话和历史会话。新 Bot 使用 Harness 主目录下的 `bot` 数据目录。旧 `muse-bot` 数据继续供恢复归档使用。
 
 ### 红果公开数据
 

@@ -292,7 +292,7 @@ function bench(options: BenchOptions = {}) {
   if (options.conversation !== false) ctx.provide('conversation', { input: { requestDraftInitialization, for: () => ({ state: inputState }) } })
   const layout = new LayoutController({
     selectPanel: vi.fn(), retainMainPanels: vi.fn(),
-    setSidebar: vi.fn(), toggleSidebar: vi.fn(), setSidebarRailRetained: vi.fn(), setViewportWidth: vi.fn(),
+    setSidebar: vi.fn(), toggleSidebar: vi.fn(), setSidebarRailRetained: vi.fn(), setSidebarRailHidden: vi.fn(), setViewportWidth: vi.fn(),
     setRightbar: vi.fn(), openRightbar: vi.fn(), closeRightbar: vi.fn(),
   }, () => true, createSnapshotStore({ activePanelId: null }))
   const selectPanel = vi.spyOn(layout, 'selectPanel')
@@ -916,6 +916,22 @@ describe('UiWorkspaceService', () => {
     await expect(Promise.all([first, second])).resolves.toEqual([sid('new'), sid('new')])
     await expect(b.uiWorkspace.connectWorkspace(wid('missing'))).rejects.toThrow('unknown workspace')
     expect(b.sessions.retain).not.toHaveBeenCalled()
+  })
+
+  it('restores the default conversation shortcuts when their alternate owner leaves', () => {
+    const b = bench()
+    const first = { create: vi.fn(), search: vi.fn() }
+    const second = { create: vi.fn(), search: vi.fn() }
+    const release = b.uiWorkspace.registerSessionShortcutActions(first)
+    expect(b.uiWorkspace.sessionShortcutActions).toEqual(first)
+    expect(() => b.uiWorkspace.registerSessionShortcutActions(second)).toThrow('Session shortcut actions already registered')
+    release()
+    expect(b.uiWorkspace.sessionShortcutActions).toBeUndefined()
+    const releaseSecond = b.uiWorkspace.registerSessionShortcutActions(second)
+    release()
+    expect(b.uiWorkspace.sessionShortcutActions).toEqual(second)
+    releaseSecond()
+    expect(b.uiWorkspace.sessionShortcutActions).toBeUndefined()
   })
 
   it.each([

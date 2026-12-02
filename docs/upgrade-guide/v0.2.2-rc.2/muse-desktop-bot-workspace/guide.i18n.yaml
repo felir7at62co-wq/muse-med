@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/muse-desktop-bot-workspace/guide.md
+/:
+  en: d66f02c00a1fa62e
+  zh: 7b24d2b68ea8d3bf
+/muse-desktop-bot-workspace:
+  en: 83a47df97ada02c3
+  zh: 5a2b5281692ba80f
+/muse-desktop-bot-workspace/change:
+  en: 9efbece87e5f3a28
+  zh: 9a784214ca2129f2
+/muse-desktop-bot-workspace/migration:
+  en: 5ff3fe01b0c7270f
+  zh: 789fed4a9f994587

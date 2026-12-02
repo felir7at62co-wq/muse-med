@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DESKTOP_CODEX_PACKAGE, DESKTOP_CODEX_RUNTIME_FILES, DESKTOP_FEISHU_PACKAGE, DESKTOP_FEISHU_RUNTIME_FILES, DESKTOP_DRAMA_SKILLS_PACKAGE, DESKTOP_DRAMA_SKILL_RUNTIME_FILES, DESKTOP_SOURCE_PLUGINS, DESKTOP_HOST_RUNTIME_FILES, DESKTOP_PACKAGES_DIR } from '../src/core-package-set.ts'
+import { DESKTOP_CODEX_PACKAGE, DESKTOP_CODEX_RUNTIME_FILES, DESKTOP_FEISHU_PACKAGE, DESKTOP_FEISHU_RUNTIME_FILES, DESKTOP_DRAMA_SKILLS_PACKAGE, DESKTOP_DRAMA_SKILL_RUNTIME_FILES, DESKTOP_SOURCE_PLUGINS, DESKTOP_HOST_RUNTIME_FILES, DESKTOP_MUSE_BOT_RUNTIME_FILES, DESKTOP_MUSE_BOT_PACKAGE, DESKTOP_PACKAGES_DIR } from '../src/core-package-set.ts'
 import { fileURLToPath } from 'node:url'
 import { create as createTar } from 'tar'
 import {
@@ -10,6 +10,7 @@ import {
   assertDesktopCodexPackageFiles,
   assertDesktopFeishuPackageFiles,
   assertDesktopHostPackageFiles,
+  assertDesktopBotPackageFiles,
   prepareDesktopPackageSet,
   selectDesktopPackageClosure,
   type PackedDesktopPackage,
@@ -139,15 +140,23 @@ describe('desktop package-set selection', () => {
     }
   })
 
-  it('leaves archived Bot tarballs outside the default product package closure', () => {
-    const names = ['@deepseek-ai/dsh', '@deepseek-ai/dsh-desktop-host', ...DESKTOP_SOURCE_PLUGINS, 'ds-bot', 'muse-bot']
+  it('requires the source-built Bot but leaves the retired alias out of the product package closure', () => {
+    const names = ['@deepseek-ai/dsh', '@deepseek-ai/dsh-desktop-host', ...DESKTOP_SOURCE_PLUGINS, 'muse-bot']
     const available = new Map(names.map(name => [name, packed(name)]))
-    const selected = selectDesktopPackageClosure(available, { platform: 'darwin', arch: 'arm64' }, DESKTOP_SOURCE_PLUGINS).map(entry => entry.manifest.name)
-    expect(selected).toContain('dsh-plugin-subscriptions')
-    expect(selected).not.toContain('ds-bot')
+    const target = { platform: 'darwin', arch: 'arm64' } as const
+    const selected = selectDesktopPackageClosure(available, target, DESKTOP_SOURCE_PLUGINS).map(entry => entry.manifest.name)
+    expect(selected).toContain(DESKTOP_MUSE_BOT_PACKAGE)
     expect(selected).not.toContain('muse-bot')
-    for (const name of ['ds-bot', 'muse-bot']) available.delete(name)
-    expect(selectDesktopPackageClosure(available, { platform: 'darwin', arch: 'arm64' }, DESKTOP_SOURCE_PLUGINS).map(entry => entry.manifest.name)).toEqual(selected)
+    available.delete(DESKTOP_MUSE_BOT_PACKAGE)
+    expect(() => selectDesktopPackageClosure(available, target, DESKTOP_SOURCE_PLUGINS)).toThrow('packed inputs omit ds-bot')
+  })
+
+  it('requires the Bot runtime files and attribution in the packed artifact', () => {
+    const files = DESKTOP_MUSE_BOT_RUNTIME_FILES.map(file => 'package/' + file)
+    expect(() => { assertDesktopBotPackageFiles(files) }).not.toThrow()
+    for (const file of files) {
+      expect(() => { assertDesktopBotPackageFiles(files.filter(candidate => candidate !== file)) }).toThrow(file)
+    }
   })
 
   it.each([null, [], { '@deepseek-ai/dsh-subagent-codex': 'optional' }])('rejects malformed optional-peer metadata: %j', (metadata) => {
@@ -314,7 +323,8 @@ it('copies no macOS tarball into the Windows package set', () => {
     writeFileSync(join(folder, 'package.json'), JSON.stringify(entry.manifest))
     const required = name === '@deepseek-ai/dsh-desktop-host' ? DESKTOP_HOST_RUNTIME_FILES
       : name === DESKTOP_DRAMA_SKILLS_PACKAGE ? DESKTOP_DRAMA_SKILL_RUNTIME_FILES
-        : name === DESKTOP_CODEX_PACKAGE ? DESKTOP_CODEX_RUNTIME_FILES : name === DESKTOP_FEISHU_PACKAGE ? DESKTOP_FEISHU_RUNTIME_FILES : []
+        : name === DESKTOP_CODEX_PACKAGE ? DESKTOP_CODEX_RUNTIME_FILES : name === DESKTOP_FEISHU_PACKAGE ? DESKTOP_FEISHU_RUNTIME_FILES
+          : name === DESKTOP_MUSE_BOT_PACKAGE ? DESKTOP_MUSE_BOT_RUNTIME_FILES : []
     {
       for (const file of required) {
         mkdirSync(join(folder, file, '..'), { recursive: true })

@@ -24,6 +24,8 @@ import {
   DESKTOP_FEISHU_RUNTIME_FILES,
   DESKTOP_HOST_PACKAGE,
   DESKTOP_HOST_RUNTIME_FILES,
+  DESKTOP_MUSE_BOT_PACKAGE,
+  DESKTOP_MUSE_BOT_RUNTIME_FILES,
   DESKTOP_PACKAGES_DIR,
   DESKTOP_PACKAGE_SET_FILE,
   DESKTOP_SOURCE_PLUGINS,
@@ -178,6 +180,15 @@ export function assertDesktopFeishuPackageFiles(files: readonly string[]): void 
   assertPackageFiles(DESKTOP_FEISHU_PACKAGE, DESKTOP_FEISHU_RUNTIME_FILES, files)
 }
 
+/**
+ * Require the source-built Bot runtime and retained attribution.
+ * @param files Tarball paths rooted at `package/`.
+ * @returns Nothing.
+ */
+export function assertDesktopBotPackageFiles(files: readonly string[]): void {
+  assertPackageFiles(DESKTOP_MUSE_BOT_PACKAGE, DESKTOP_MUSE_BOT_RUNTIME_FILES, files)
+}
+
 function assertPackageFiles(name: string, required: readonly string[], files: readonly string[]): void {
   const available = new Set(files)
   const missing = required
@@ -210,6 +221,9 @@ export function prepareDesktopPackageSet(
   const codex = selected.find(packed => packed.manifest.name === DESKTOP_CODEX_PACKAGE)
   if (codex === undefined) throw new Error(`desktop package set: selected closure omits ${DESKTOP_CODEX_PACKAGE}`)
   assertDesktopCodexPackageFiles(tarballFiles(codex.tarball))
+  const bot = selected.find(packed => packed.manifest.name === DESKTOP_MUSE_BOT_PACKAGE)
+  if (bot === undefined) throw new Error(`desktop package set: selected closure omits ${DESKTOP_MUSE_BOT_PACKAGE}`)
+  assertDesktopBotPackageFiles(tarballFiles(bot.tarball))
   rmSync(output, { recursive: true, force: true })
   const packageDir = join(output, DESKTOP_PACKAGES_DIR)
   mkdirSync(packageDir, { recursive: true })

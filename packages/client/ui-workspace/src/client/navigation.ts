@@ -37,6 +37,12 @@ export interface StartSessionOptions extends DraftInitializationOptions {
   readonly agentPreset?: string
 }
 
+/** Window-local handlers for the shared new and search conversation commands. */
+export interface SessionShortcutActions {
+  readonly create: () => void
+  readonly search: () => void
+}
+
 /** Workspace archive and directory operations consumed by Client UI domains. */
 export interface UiWorkspace {
   /** Session identities hidden from the Workspace browser by feature contributions. */
@@ -105,6 +111,13 @@ export interface UiWorkspace {
    * @returns an idempotent disposer for this registration, independent of identical callbacks.
    */
   registerBlankSessionFilter(filter: (sessionId: SessionId) => boolean): () => void
+  /**
+   * Route the new and search conversation commands to the UI that owns them in this window.
+   * @param actions - handlers for new conversation and search.
+   * @returns disposer restoring the default Workspace commands.
+   * @throws if another UI already owns these commands in the window.
+   */
+  registerSessionShortcutActions(actions: SessionShortcutActions): () => void
   /**
    * Open the Workspace blank `connectWorkspace` resolves, so New Session returns to that blank's
    * unsent draft. A creation the Host refuses is shown through the Workspace notice and leaves the
@@ -197,6 +210,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     readonly attempt: Promise<SessionId>
   }>()
   private readonly blankSessionFilters = new Set<{ readonly accepts: (sessionId: SessionId) => boolean }>()
+  private shortcutActions: SessionShortcutActions | undefined
   private readonly lifetime = new AbortController()
   private readonly selection = createSnapshotStore<MainSelection>(
     {}, { persist: { name: 'dsh.sessions.current' } },
@@ -267,6 +281,16 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     const entry = { accepts: filter }
     this.blankSessionFilters.add(entry)
     return () => { this.blankSessionFilters.delete(entry) }
+  }
+
+  /** Current owner of the new and search conversation commands, when registered. */
+  get sessionShortcutActions(): SessionShortcutActions | undefined { return this.shortcutActions }
+
+  registerSessionShortcutActions(actions: SessionShortcutActions): () => void {
+    if (this.shortcutActions !== undefined) throw new Error('ui-workspace: Session shortcut actions already registered')
+    const registered = { ...actions }
+    this.shortcutActions = registered
+    return () => { if (this.shortcutActions === registered) this.shortcutActions = undefined }
   }
 
   hideSession(sessionId: SessionId): () => void {

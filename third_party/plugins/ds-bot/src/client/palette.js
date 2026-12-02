@@ -1,22 +1,23 @@
-// Modified for Muse Bot; upstream DS Bot 0.2.2 is retained under Apache-2.0.
-import { createElement as h, Fragment, useEffect, useState } from 'react'
-import { MAIN_LOOK } from './characters.js'
+import { createElement as h, Fragment, useEffect, useRef, useState } from 'react'
 import { isMainOf } from './sources.js'
 import { currentPart, stripHeader } from './text.js'
-import { PlusIcon, SearchIcon, PeopleIcon, CloseIcon, GearIcon } from './icons.js'
-import { BotAvatar, BotMark, RoomAvatar } from './mark.js'
+import { ChatsIcon, PlusIcon, SearchIcon, PeopleIcon, CloseIcon, GearIcon } from './icons.js'
+import { BotAvatar, RoomAvatar } from './mark.js'
 import { useEscape } from './overlay-hooks.js'
 import { QUICK_EDGES, useFlip, useGlide } from './motion.js'
 import { t } from './i18n.js'
+import { standaloneSessions } from './at-menu.js'
 
 // Search is a command palette: a 560px dialog, a search header, and 49px
 // rows (24px avatar, title, subtitle). Bots and groups match on name and role; past
 // messages match on their text.
 const PALETTE_EXIT_MS = 160
-export function CommandPalette({ start, token, roster, actions, useSessions }) {
+export function CommandPalette({ start, token, roster, actions, useSessions, useWorkspaces, useHiddenSessionIds }) {
   const [query, setQuery] = useState(start ?? '')
+  const [historyOnly, setHistoryOnly] = useState(false)
   const [cursor, setCursor] = useState(0)
   const [leaving, setLeaving] = useState(false)
+  const inputRef = useRef(null)
   const wanted = query.trim().toLowerCase()
   const close = () => {
     if (leaving) return
@@ -24,9 +25,22 @@ export function CommandPalette({ start, token, roster, actions, useSessions }) {
     setTimeout(() => actions.closePalette(token), PALETTE_EXIT_MS)
   }
   useEscape(close)
+  const archived = useWorkspaces?.(state => state.phase === 'pending' ? null : state.archivedSessionIds)
+  const hiddenSessions = useHiddenSessionIds?.(ids => ids)
+  const historyReady = roster.ready && archived !== null
+  const searchHistory = actions.museDesktop && historyReady && (historyOnly || wanted !== '')
+  const history = useSessions(list => {
+    if (!searchHistory) return '[]'
+    const omitted = new Set([...(archived ?? []), ...(hiddenSessions ?? [])])
+    return JSON.stringify(standaloneSessions(roster, list)
+      .filter(row => !omitted.has(row.id) && (row.displayTitle || row.title || '').toLowerCase().includes(wanted))
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+      .slice(0, 30)
+      .map(row => [row.id, row.displayTitle || row.title || t('Untitled conversation')]))
+  })
   const ids = [...roster.bots.map(currentPart), ...roster.rooms.map(item => item.id)]
   const found = useSessions((list) => {
-    if (wanted.length < 2) return '[]'
+    if (historyOnly || wanted.length < 2) return '[]'
     const hits = []
     for (const id of ids) {
       const outline = list.projectionsBySession?.[id]?.values?.turnOutline ?? list.byId[id]?.projectionValues?.turnOutline
@@ -61,13 +75,21 @@ export function CommandPalette({ start, token, roster, actions, useSessions }) {
       run: async () => { if (room.hidden) await actions.setFlags(room.id, { hidden: false }); actions.openSession(room.id) },
     })),
   ]
-  if (people.length) sections.push([t('Bots'), people])
-  const agents = (roster.agents ?? []).filter(() => matchesName(t('Muse Agent'))).map(agent => ({
-    key: agent.id, avatar: h('span', { className: 'bt-palette-agent' }, h(BotMark, { look: MAIN_LOOK, size: 18 })), title: t('Muse Agent'),
-    subtitle: t('Plain dsh session'),
-    run: () => actions.openAgent(agent.id),
-  }))
-  if (agents.length) sections.push([t('Muse Agent'), agents])
+  if (!historyOnly && people.length) sections.push([t('Bots'), people])
+  if (actions.museDesktop) {
+    const previous = JSON.parse(history).map(([id, title]) => ({
+      key: id, icon: h(ChatsIcon), title,
+      run: () => actions.openAgentSession(id),
+    }))
+    if (previous.length) sections.push([historyOnly ? null : t('Conversation history'), previous])
+  } else if (matchesName(t('Muse sessions'))) {
+    const agents = (roster.agents ?? []).map(agent => ({
+      key: agent.id, avatar: h('span', { className: 'bt-palette-agent' }, h(ChatsIcon)), title: t('Muse sessions'),
+      subtitle: t('Plain dsh session'),
+      run: () => actions.openAgent(agent.id),
+    }))
+    if (agents.length) sections.push([t('Muse sessions'), agents])
+  }
   const messages = JSON.parse(found).map(([id, turn, snippet]) => {
     const bot = roster.byId[id]
     const room = roster.roomsById[id]
@@ -79,12 +101,13 @@ export function CommandPalette({ start, token, roster, actions, useSessions }) {
   })
   if (messages.length) sections.push([t('Messages'), messages])
   const commands = [
-    { key: 'cmd:new', icon: h(PlusIcon), title: t('New chat'), run: () => actions.openNewChat('new') },
+    { key: 'cmd:new', icon: h(PlusIcon), title: t(actions.museDesktop ? 'New production conversation' : 'New chat'),
+      run: () => actions.openNewChat(actions.museDesktop ? 'production' : 'new') },
     { key: 'cmd:bot', icon: h(PlusIcon), title: t('Create Bot'), run: () => actions.openNewChat('create') },
     { key: 'cmd:group', icon: h(PeopleIcon), title: t('Create group chat'), run: () => actions.openNewChat('group') },
-    { key: 'cmd:settings', icon: h(GearIcon), title: t('Bot settings'), run: () => actions.openSettings('general') },
+    { key: 'cmd:settings', icon: h(GearIcon), title: t('Settings'), run: () => actions.openSettings('general') },
   ].filter(command => matchesName(command.title))
-  if (commands.length) sections.push([t('Commands'), commands])
+  if (!historyOnly && commands.length) sections.push([t('Commands'), commands])
   const rows = sections.flatMap(([, items]) => items)
   const active = Math.min(cursor, Math.max(rows.length - 1, 0))
   const shown = rows.map(row => row.key).join('\n')
@@ -93,12 +116,22 @@ export function CommandPalette({ start, token, roster, actions, useSessions }) {
   useFlip(listRef, shown, '[data-flip]')
   useEffect(() => {
     listRef.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' })
-  }, [active, query])
+  }, [active, shown])
+  const selectScope = (onlyHistory) => {
+    setHistoryOnly(onlyHistory)
+    setCursor(0)
+    inputRef.current?.focus()
+  }
   const choose = (row) => {
     if (!row || leaving) return
     void Promise.resolve(row.run()).catch(error => actions.reportError(error, 'menu'))
     close()
   }
+  const emptyLabel = historyOnly && !historyReady ? 'Loading…'
+    : historyOnly && wanted === '' ? 'No conversation history' : 'No results'
+  const emptyHint = historyOnly
+    ? (historyReady && wanted !== '' ? 'Try a different word' : null)
+    : 'Try a Bot name or words from a message'
   let index = -1
   return h('div', { className: 'bt-palette-layer', 'data-leaving': leaving || undefined },
     h('div', { className: 'bt-backdrop', onMouseDown: close }),
@@ -106,31 +139,37 @@ export function CommandPalette({ start, token, roster, actions, useSessions }) {
       h('div', { className: 'bt-palette-head' },
         h('span', { className: 'bt-palette-glyph', 'aria-hidden': true }, h(SearchIcon)),
         h('input', {
-          autoFocus: true, value: query, placeholder: t('Search Bots, chats and messages'), 'aria-label': t('Search'),
+          ref: inputRef, autoFocus: true, value: query,
+          placeholder: t(historyOnly ? 'Search conversation titles' : 'Search Bots, chats and messages'), 'aria-label': t('Search'),
           role: 'combobox', 'aria-expanded': true, 'aria-controls': 'bt-palette-list',
+          'aria-activedescendant': rows.length > 0 ? `bt-palette-option-${active}` : undefined,
           onChange: (event) => { setQuery(event.target.value); setCursor(0) },
           onKeyDown: (event) => {
-            if (event.nativeEvent.isComposing) return
+            if (event.nativeEvent.isComposing || rows.length === 0) return
             if (event.key === 'ArrowDown') { event.preventDefault(); setCursor(Math.min(active + 1, rows.length - 1)) }
             else if (event.key === 'ArrowUp') { event.preventDefault(); setCursor(Math.max(active - 1, 0)) }
             else if (event.key === 'Enter') { event.preventDefault(); choose(rows[active]) }
           },
         }),
         query ? h('button', { type: 'button', className: 'bt-palette-clear', 'aria-label': t('Clear search'), onClick: () => { setQuery(''); setCursor(0) } }, h(CloseIcon)) : null),
+      actions.museDesktop ? h('div', { className: 'bt-palette-scopes bt-seg', role: 'group', 'aria-label': t('Search scope') },
+        h('button', { type: 'button', 'aria-pressed': !historyOnly, onClick: () => selectScope(false) }, t('All')),
+        h('button', { type: 'button', 'aria-pressed': historyOnly, onClick: () => selectScope(true) }, t('Conversation history'))) : null,
       h('div', { ref: listRef, id: 'bt-palette-list', className: 'bt-palette-list', role: 'listbox', 'aria-label': t('Results') },
         h('span', { ref: glide.thumb, className: 'bt-thumb', 'aria-hidden': true }),
         rows.length === 0
           ? h('div', { className: 'bt-palette-empty' },
               h('span', { className: 'bt-palette-empty-icon', 'aria-hidden': true }, h(SearchIcon)),
-              h('span', { className: 'bt-palette-empty-label' }, t('No results')),
-              h('span', { className: 'bt-palette-empty-hint' }, t('Try a Bot name or words from a message')))
-          : sections.map(([title, items]) => h(Fragment, { key: title },
-              h('div', { className: 'bt-palette-section', role: 'presentation', 'data-flip': `section:${title}` }, title),
+              h('span', { className: 'bt-palette-empty-label', role: 'status' }, t(emptyLabel)),
+              emptyHint === null ? null : h('span', { className: 'bt-palette-empty-hint' }, t(emptyHint)))
+          : sections.map(([title, items]) => h(Fragment, { key: title ?? 'history' },
+              title === null ? null : h('div', { className: 'bt-palette-section', role: 'presentation', 'data-flip': `section:${title}` }, title),
               items.map((row) => {
                 index += 1
                 const at = index
                 return h('button', {
-                  key: row.key, type: 'button', role: 'option', className: 'bt-palette-row', 'aria-selected': at === active, 'data-flip': row.key,
+                  key: row.key, id: `bt-palette-option-${at}`, type: 'button', role: 'option', className: 'bt-palette-row',
+                  'aria-selected': at === active, 'data-flip': row.key,
                   onMouseMove: () => { if (cursor !== at) setCursor(at) }, onClick: () => choose(row),
                 },
                 h('span', { className: 'bt-palette-lead' }, row.avatar ?? h('span', { className: 'bt-palette-cmd' }, row.icon)),

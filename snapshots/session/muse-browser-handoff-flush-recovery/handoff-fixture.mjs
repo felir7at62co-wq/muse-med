@@ -53,6 +53,7 @@ export function apply(ctx) {
     load: async () => state,
     refresh: async () => {},
     readOnly: () => undefined,
+    phoneServe: () => {},
     botOf: id => state.bots[id],
     chatOf: id => state.bots[id]?.sessionId,
     async ensureCapabilities(sessionId) {
@@ -169,4 +170,5 @@ export function apply(ctx) {
     assert.equal(durable.filter(event => event.type === 'user/message' && isReply(event.data)).length, 1)
     assert.equal(agent.inbox.nextTurn.filter(isReply).length, 0)
   })
+  ctx.effect(() => ctx.provide('snapshotBrowserHandoffReady', true))
 }

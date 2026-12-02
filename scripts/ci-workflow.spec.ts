@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
@@ -16,6 +16,20 @@ const runnerPrivatePnpmDestination = /^\$\{\{ runner\.temp \}\}\/setup-pnpm-\$\{
 const nativeWindowsPnpmDestination = '${{ runner.temp }}/setup-pnpm-js-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}'
 
 describe('CI workflow', () => {
+  it('installs the locked Bot dependencies before bundling Web fixtures', () => {
+    const job = workflowJob(loadWorkflow('.github/workflows/ci.yml'), 'node-24-consumers')
+    if (!Array.isArray(job.steps)) throw new TypeError('The snapshot job must define steps')
+    const steps = job.steps.filter(isRecord)
+    const install = steps.findIndex(step => step.name === 'Install locked Bot test dependencies')
+    const consumers = steps.findIndex(step => step.run === 'pnpm run check:ci:consumers')
+    expect(install).toBeGreaterThanOrEqual(0)
+    expect(consumers).toBeGreaterThan(install)
+    expect(steps[install]?.run).toBe('npm ci --prefix third_party/plugins/ds-bot --ignore-scripts --legacy-peer-deps --no-audit --no-fund')
+    expect(steps[install]).not.toHaveProperty('if')
+    expect(steps[install]).not.toHaveProperty('continue-on-error')
+    expect(existsSync(join(root, 'third_party/plugins/ds-bot/package-lock.json'))).toBe(true)
+  })
+
   it.each([['ci.yml', 'node-24-consumers', 'pnpm run check:ci:consumers'],
     ['ci-windows.yml', 'windows-build', 'pnpm run check:ci:windows-blocking']])(
     'checks browser poll cancellation after the Host build in %s', (file, jobName, command) => {
@@ -28,6 +42,8 @@ describe('CI workflow', () => {
       expect(check).toBeGreaterThan(build)
       expect(steps[check]).not.toHaveProperty('continue-on-error')
       expect(steps[check]?.run).toBe('node --import tsx/esm --import ./third_party/plugins/ds-bot/test/harness-resolve.mjs --test third_party/plugins/ds-bot/test/browser-channel.test.js third_party/plugins/ds-bot/test/update-drain.test.js')
+      expect(existsSync(join(root, 'third_party/plugins/ds-bot/test/browser-channel.test.js'))).toBe(true)
+      expect(existsSync(join(root, 'third_party/plugins/ds-bot/test/update-drain.test.js'))).toBe(true)
     })
 
   it.each([
@@ -98,6 +114,22 @@ describe('CI workflow', () => {
     const modelCheck = steps.find(step => step.name === 'Check model relay behavior')
     const voiceCheck = steps.find(step => step.name === 'Check shared voice reservation and replacement')
     const packagingCheck = steps.find(step => step.name === 'Check packaging behavior')
+    const botCheck = steps.find(step => step.name === 'Check built-in Bot memory, shutdown and packaging policy')
+    if (typeof botCheck?.run !== 'string') throw new TypeError('Muse packaging requires Bot source checks')
+    expect(botCheck).not.toHaveProperty('continue-on-error')
+    const botTests = botCheck.run.match(/third_party\/plugins\/\S+\.test\.(?:mjs|js)/gu) ?? []
+    expect(botTests).toEqual(
+      expect.arrayContaining([
+        'third_party/plugins/ds-bot/test/agent-preset.test.js',
+        'third_party/plugins/ds-bot/test/browser-handoff.test.js',
+        'third_party/plugins/ds-bot/test/agents.test.js',
+        'third_party/plugins/ds-bot/test/scoped-tools-creation.test.js',
+        'third_party/plugins/ds-bot/test/update-check-default.test.js',
+      ]),
+    )
+    for (const path of botTests) {
+      expect(existsSync(join(root, path)), path).toBe(true)
+    }
     const macPrewarm = steps.find(step => step.name === 'Prewarm locked Mac media sources')
     expect(modelCheck?.run).toBe('node --test services/muse-accounts/desktop-models.test.mjs services/muse-accounts/model-relay.test.mjs services/muse-accounts/global-models.test.mjs services/muse-accounts/selected-models.test.mjs services/muse-accounts/prepare-selected-models.test.mjs')
     expect(packagingCheck?.run).toMatch(/^pnpm exec vitest run /)
@@ -119,6 +151,37 @@ describe('CI workflow', () => {
     expect(gatewayInstall).toBeGreaterThanOrEqual(0)
     expect(steps.indexOf(modelCheck ?? {})).toBeGreaterThan(gatewayInstall)
     expect(steps.indexOf(voiceCheck ?? {})).toBeGreaterThan(gatewayInstall)
+  })
+
+  it('checks Bot workspace UI on both Muse installer targets', () => {
+    const job = workflowJob(loadWorkflow('.github/workflows/muse-desktop.yml'), 'build')
+    if (!Array.isArray(job.steps)) throw new TypeError('Muse packaging must define steps')
+    const steps = job.steps.filter(isRecord)
+    const botUi = steps.find(step => step.name === 'Check Bot conversation and sidebar behavior')
+    if (typeof botUi?.run !== 'string') throw new TypeError('Muse packaging requires Bot UI checks')
+    const hostBuild = steps.findIndex(step => step.run === 'pnpm run build:lib:host')
+    const settingsBuild = steps.findIndex(step => step.name === 'Build the settings client for Bot slot parity')
+    expect(hostBuild).toBeGreaterThanOrEqual(0)
+    expect(settingsBuild).toBeGreaterThan(hostBuild)
+    expect(steps.indexOf(botUi)).toBeGreaterThan(settingsBuild)
+    expect(steps[settingsBuild]?.run).toBe([
+      'pnpm exec tsc -b packages/client/ui-settings-general/tsconfig.json',
+      'pnpm --filter @deepseek-ai/dsh-client-ui-settings-general run bundle --config-loader native --env.DSH_BUILD_FACE client',
+    ].join(' && '))
+    expect(steps[settingsBuild]).not.toHaveProperty('if')
+    expect(steps[settingsBuild]).not.toHaveProperty('continue-on-error')
+    expect(botUi).not.toHaveProperty('continue-on-error')
+    expect(botUi).not.toHaveProperty('if')
+    expect(botUi.env).toEqual({ DSH_HARNESS: '${{ github.workspace }}' })
+    const tests = botUi.run.match(/third_party\/plugins\/ds-bot\/test\/\S+\.test\.js/gu) ?? []
+    expect(tests).toEqual(expect.arrayContaining([
+      'third_party/plugins/ds-bot/test/client-bundle.test.js',
+      'third_party/plugins/ds-bot/test/create-bot-form.test.js',
+      'third_party/plugins/ds-bot/test/palette-history.test.js',
+      'third_party/plugins/ds-bot/test/settings-shell.test.js',
+      'third_party/plugins/ds-bot/test/sidebar-mains.test.js',
+    ]))
+    for (const path of tests) expect(existsSync(join(root, path)), path).toBe(true)
   })
 
   it('expires Muse installer artifacts after their only reader, keeping dispatched candidates for a week', () => {

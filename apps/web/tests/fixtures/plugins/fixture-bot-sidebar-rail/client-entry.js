@@ -1,9 +1,11 @@
-/** Real Bot sidebar and CSS, with only its roster and row operations replaced by local data. */
-import { createElement as h, useState } from 'react'
+/** Real Bot sidebar and CSS with local roster and row operations. */
+import { createElement as h, useState, useSyncExternalStore } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { TeamSidebar, SIDEBAR_CSS } from '../../../../../../third_party/plugins/ds-bot/src/client/sidebar.js'
 import { SHELL_CSS } from '../../../../../../third_party/plugins/ds-bot/src/client/styles.js'
-import { listedOpener } from '../../../../../../third_party/plugins/ds-bot/src/client/open-listed.js'
+import { FALLBACK_SIDEBAR_WIDTH, toggledPref } from '../../../../../../third_party/plugins/ds-bot/src/client/frame-layout.js'
+import { installFrameWatch } from '../../../../../../third_party/plugins/ds-bot/src/client/frame-watch.js'
+import { snapshotStore } from '../../../../../../third_party/plugins/ds-bot/src/client/settings-shell.js'
 
 export const inject = ['slots', 'layout', 'locale']
 
@@ -17,16 +19,33 @@ export function apply(ctx) {
     roomsById: {}, agentOf: {}, mainBotId: 'chief', mainBotIds: ['chief'], ready: true, exchangeTurns: {} }
   const sessions = { ids: [], byId: {} }
   const noStatus = new Map()
+  const frame = snapshotStore({ viewport: innerWidth, sidebarWidth: FALLBACK_SIDEBAR_WIDTH, collapsedWidth: 0 })
+  const ui = snapshotStore({ unread: {}, leftDrawer: false })
+  const pref = snapshotStore('open')
+  let shown = 'open'
   const note = (id) => { document.documentElement.dataset.fixtureBotSelected = id }
-  const landing = listedOpener({ list: { getSnapshot: () => sessions, subscribe: () => () => {} }, open: note })
-  const actions = { toggleSidebar: () => ctx.layout.toggleSidebar(), openSession: (id) => { landing.cancel(); note(id) },
-    prepareLanding: () => landing.guard(),
-    openPalette: () => note('search'), openSettings: () => note('settings'), openNewChat: () => note('new'),
-    prepareLanding: () => () => true, clearUnread() {}, landOn() {}, openMenu() {} }
+  const setSidebarPref = (value) => {
+    if (value !== 'hidden') shown = value
+    pref.set(value)
+  }
+  const setLeftDrawer = (leftDrawer) => ui.set(state => ({ ...state, leftDrawer }))
+  const actions = {
+    toggleSidebar: () => ctx.layout.toggleSidebar(),
+    toggleLeftHidden: () => { setLeftDrawer(false); setSidebarPref(toggledPref(pref.getSnapshot(), shown)) },
+    setSidebarPref,
+    setSidebarWidth: (sidebarWidth) => frame.set(state => ({ ...state, sidebarWidth })),
+    setLeftDrawer,
+    openSession: note,
+    openPalette: () => note('search'), openSettings: () => note('settings'), openNewChat: note,
+    clearUnread() {}, landOn() {}, openMenu() {},
+  }
+  const hook = store => selector => selector(useSyncExternalStore(store.subscribe, store.getSnapshot))
+  const useFrame = hook(frame)
+  const useUi = hook(ui)
+  const useSidebarPref = hook(pref)
   function Sidebar(props) {
-    return h(TeamSidebar, { ...props, actions,
-      useRoster: select => select(roster), useUi: select => select({ unread: {} }),
-      useRegistry: select => select({}), useSessions: select => select(sessions),
+    return h(TeamSidebar, { ...props, actions, useFrame, useUi, useSidebarPref,
+      useRoster: select => select(roster), useRegistry: select => select({}), useSessions: select => select(sessions),
       useSessionStatus: select => select(noStatus), useSessionRetainInfo: (_id, select) => select(undefined),
       useActivity: select => select({}), useWork: select => select({ approvals: [], rooms: {}, waiting: {} }),
       useUpdate: select => select({}),
@@ -34,22 +53,17 @@ export function apply(ctx) {
   }
   let releaseShell
   const activate = () => {
-    const releaseRail = ctx.layout.retainSidebarRail()
     const style = document.createElement('style')
     style.dataset.plugin = '@fixture/bot-sidebar-rail'
-    // The current workspace seat is a max-content grid row; its occupant owns
-    // the bounded viewport used for scrolling its rows.
-    style.textContent = SHELL_CSS + SIDEBAR_CSS + '.bt-side:not(.bt-rail){height:100cqh;flex:none;box-sizing:border-box}'
+    style.textContent = SHELL_CSS + SIDEBAR_CSS
     document.head.append(style)
+    const releaseRail = ctx.layout.hideSidebarRail()
+    const releaseFrame = installFrameWatch(frame)
     const releaseSlot = ctx.slots.inject('sidebar.workspaces', () => ctx.slots.register({
       name: 'sidebar.workspaces', priority: -100,
     }, Sidebar))
     releaseShell = () => {
-      const prior = landing.guard()
-      document.documentElement.dataset.fixtureLandingBeforeRelease = String(prior())
-      landing.cancel()
-      document.documentElement.dataset.fixtureLandingAfterRelease = String(prior())
-      releaseSlot(); style.remove(); releaseRail()
+      releaseSlot(); releaseFrame(); releaseRail(); style.remove()
     }
   }
   function Controls({ t }) {
