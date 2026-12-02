@@ -184,7 +184,6 @@ export class MuseGenerationClient {
       { method, signal, cookie, origin: this.origin, body, headers: labels })
   }
 
-
   /**
    * Send one authenticated JSON request.
    * @param paid - A paid submission: every transport or server failure after sending, a conflict over its key, and a reply
