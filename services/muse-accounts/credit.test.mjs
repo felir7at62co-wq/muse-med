@@ -186,6 +186,24 @@ test('charges written under an older department rule are re-stamped once; transf
  assert.equal(store.transfers({wallet:'p:ann'}).length,1);
 });
 
+test('an attempt the chain moved past after an empty answer is its own charge, also when the request failed',()=>{
+ const {store,credit}=setup();give(credit,'p:ann',500);
+ credit.chatBegin({account:'ann',requestId:'e1',model:'gem',bytes:3000,maxTokens:1000,labels:{bot_name:'转写'}});
+ const empty={model:'gem',upstream_status:200,code:'empty_answer',upstream_request_id:'skip000001',usage:{prompt_tokens:1_000_000,completion_tokens:0,total_tokens:1_000_000}};
+ const filtered={model:'m2',upstream_status:400,code:'content_filter'};
+ credit.chatFinish({requestId:'e1',bytes:3000,record:{requested_model:'gem',answered_model:'m',usage:{prompt_tokens:1_000_000,completion_tokens:0},model_fallbacks:[empty,filtered]}});
+ const skipped=store.charge('chat:e1:f0');
+ assert.equal(skipped.micros,100*Y);assert.equal(skipped.model_answered,'gem');assert.equal(skipped.upstream_request_id,'skip000001');
+ assert.equal(skipped.bot_name,'转写');assert.equal(skipped.group_id,'g:lead');assert.equal(skipped.state,'estimated');
+ assert.equal(store.charge('chat:e1:f1'),null,'a refused attempt reported no usage and costs nothing');
+ assert.equal(store.charge('chat:e1').micros,Y);assert.equal(store.wallet('p:ann').spent,101*Y);
+ credit.chatBegin({account:'ann',requestId:'e2',model:'gem',bytes:3000,maxTokens:1000});
+ credit.chatFinish({requestId:'e2',bytes:3000,record:{requested_model:'gem',upstream_status:503,client_status:503,model_fallbacks:[empty]}});
+ assert.equal(store.charge('chat:e2').state,'released');assert.equal(store.charge('chat:e2:f0').micros,100*Y);
+ credit.chatFinish({requestId:'e2',bytes:3000,record:{requested_model:'gem',model_fallbacks:[empty]}});
+ assert.equal(store.wallet('p:ann').spent,201*Y,'a finished request is not charged twice');
+});
+
 test('a supplier error charges nothing even when it reported the input it read',()=>{
  const {store,credit}=setup();give(credit,'p:ann',100);
  credit.chatBegin({account:'ann',requestId:'err1',model:'m',bytes:3000,maxTokens:100});

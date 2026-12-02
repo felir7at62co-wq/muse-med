@@ -198,6 +198,27 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   return pricing?.tokenYuan(model,{input,cached,output});
  }
  const basisOf=price=>!price||price.yuan===null||price.yuan===undefined?'unpriced':price.state==='exact'?'list':price.state==='configured'||price.state==='estimate'?price.state:'ratio';
+ // Input, output and cache-hit tokens as the supplier reported them (OpenAI or Responses field names).
+ const tokensOf=(usage={})=>({input:usage?.prompt_tokens??usage?.input_tokens,output:usage?.completion_tokens??usage?.output_tokens,
+  cached:usage?.prompt_cache_hit_tokens??usage?.prompt_tokens_details?.cached_tokens??usage?.input_tokens_details?.cached_tokens??0});
+ const CARRIED=['provider','bot_id','bot_name','session_key','batch_id','project','group_id','dept_id'];
+ // An attempt the model chain moved past after its supplier reported usage (an empty answer) was charged by the supplier: it is
+ // its own charge `<chat key>:f<n>` at that attempt's model price, whatever the request's own answer did.
+ function chargeSkipped(key,charge,attempts){
+  if(!Array.isArray(attempts))return;
+  const carried=Object.fromEntries(CARRIED.filter(name=>charge[name]!==null&&charge[name]!==undefined).map(name=>[name,charge[name]]));
+  attempts.forEach((attempt,index)=>{
+   const status=attempt?.upstream_status;
+   if(!attempt?.usage||typeof attempt.usage!=='object'||Number.isInteger(status)&&(status<200||status>=300))return;
+   const {input,output,cached}=tokensOf(attempt.usage);
+   if(!Number.isSafeInteger(input)&&!Number.isSafeInteger(output))return;
+   const model=typeof attempt.model==='string'&&attempt.model?attempt.model:charge.model_requested;
+   const price=chatYuan(attempt.forwarded_model??model,{input:input??0,cached,output:output??0});
+   store.settle({key:key+':f'+index,account:charge.account,kind:'chat',micros:price?.yuan===null||price?.yuan===undefined?0:Math.ceil(price.yuan*MICROS_PER_YUAN),
+    state:'estimated',units:{input:input??0,cached,output:output??0},labels:{...carried,model_requested:model,model_answered:model,
+     price_version:price?.version??undefined,basis:basisOf(price),...typeof attempt.upstream_request_id==='string'?{upstream_request_id:attempt.upstream_request_id}:{}}});
+  });
+ }
  function chatEstimate(model,bytes,maxTokens){
   const input=Math.ceil(Math.max(0,bytes)/3),output=Number.isSafeInteger(maxTokens)&&maxTokens>0?maxTokens:8192;
   const price=chatYuan(model,{input,cached:0,output});
@@ -243,19 +264,17 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    */
   chatFinish({requestId,bytes,record}){
    const key=chatKey(requestId),charge=store.charge(key);if(!charge||charge.state!=='held')return;
+   chargeSkipped(key,charge,record?.model_fallbacks);
    const model=record?.answered_model??record?.requested_model??charge.model_requested;
    const priceModel=record?.forwarded_model??model;
-   const usage=record?.usage??{};
-   const input=usage.prompt_tokens??usage.input_tokens,output=usage.completion_tokens??usage.output_tokens;
-   const cached=usage.prompt_cache_hit_tokens??usage.prompt_tokens_details?.cached_tokens??usage.input_tokens_details?.cached_tokens??0;
+   const {input,output,cached}=tokensOf(record?.usage);
    const labels={model_answered:model,...record?.upstream_request_id?{upstream_request_id:record.upstream_request_id}:{}};
    // A supplier that answered with an error charges nothing here, even when it reported the input it read.
    const status=record?.upstream_status??record?.client_status;
    if(Number.isInteger(status)&&(status<200||status>=300)){store.release(key);return;}
    // A supplier that reported an error and produced no output charges nothing either. No output without a normal finish
    // is still charged until 剧变's own per-call charge says otherwise.
-   const produced=usage.completion_tokens??usage.output_tokens;
-   if(record?.upstream_error&&!(produced>0)){store.release(key);return;}
+   if(record?.upstream_error&&!(output>0)){store.release(key);return;}
    if(Number.isSafeInteger(input)||Number.isSafeInteger(output)){
     const price=chatYuan(priceModel,{input:input??0,cached,output:output??0});
     const micros=price?.yuan===null||price?.yuan===undefined?0:Math.ceil(price.yuan*MICROS_PER_YUAN);
