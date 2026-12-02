@@ -2,7 +2,7 @@
 import { realpath } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileSha256 } from './cache.ts'
-import { resolveDeliveryPolicy } from './delivery-policy.ts'
+import { findShortDramaProject, resolveDeliveryPolicy } from './delivery-policy.ts'
 import { episodePaths, shotFileName } from './paths.ts'
 import { parseShotManifest, readJsonDocument } from './prepare.ts'
 import { verifySelectedSourceReviews } from './approved-sources.ts'
@@ -30,7 +30,8 @@ export async function captureEpisodeSourceReview(project: string, episode: strin
   settings: RenderSettings, verify: SourceQaVerifier): Promise<EpisodeSourceCapture | undefined> {
   const timeline = await readTimeline(timelinePath, settings.enforceSubtitleVisual)
   const policy = await resolveDeliveryPolicy(project, timeline.delivery, settings.defaultSubtitleVisual, settings.enforceSubtitleVisual)
-  if (policy.delivery.require_source_review !== true) return undefined
+  if (policy.delivery.require_source_review !== true
+    && (settings.unattendedReview !== true || await findShortDramaProject(project) === undefined)) return undefined
   const paths = episodePaths(project, episode), document = await readJsonDocument(paths.sources, '已准备选源')
   const rows = parseShotManifest(document, paths.sources), bindings: SourceQaEvidenceBinding[] = []
   const reviews = await verifySelectedSourceReviews(paths, rows, true, true, async (binding) => {

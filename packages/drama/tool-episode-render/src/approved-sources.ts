@@ -79,7 +79,7 @@ async function verifyDownload(project: string, receiptPath: unknown, media: stri
     throw new Error(`${label} 正式下载回执与本次选片或原声的字节、结果来源不符。`)
   }
   capture(file, digest(bytes))
-  return { receiptPath: file, urlSha256: download.source_sha256 }
+  return { receiptPath: file, urlSha256: download.source_sha256, erasureOrigin: download.subtitle_erasure }
 }
 
 const positiveId = (id: unknown): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0
@@ -155,7 +155,7 @@ async function verifyLocalClipFiles(paths: EpisodePaths, review: Record<string, 
 }
 
 async function verifyContentEvidence(project: string, review: Record<string, unknown>, row: ShotSource,
-  videoSha256: string, audioSha256: string | undefined, label: string, capture: (path: string, sha256: string) => void,
+  videoSha256: string, audioSha256: string | undefined, label: string, scriptId: unknown, capture: (path: string, sha256: string) => void,
   staged: SourceQaStagedAccess | undefined, verifyDialoguePatch?: () => Promise<LocalDialoguePatchSourceBinding>,
   verifyLocalClip?: () => Promise<LocalClipRepairBinding>,
 ): Promise<SourceProcessingEvidence | undefined> {
@@ -181,6 +181,7 @@ async function verifyContentEvidence(project: string, review: Record<string, unk
   const erasure = review.subtitle_erasure
   if (record(erasure) && erasure.stage === 'local_erase') {
     if (!unavailableErasure(erasure.free) || !unavailableErasure(erasure.yudian)
+      || (erasure.gateway !== undefined && !unavailableErasure(erasure.gateway))
       || !Array.isArray(erasure.intervals) || erasure.intervals.length === 0
       || !erasure.intervals.every(validErasureInterval)
       || !hasSeparateAudio(project, row) || audioSha256 === undefined || audioSha256 === videoSha256) {
@@ -192,17 +193,33 @@ async function verifyContentEvidence(project: string, review: Record<string, unk
     await verifyDownload(project, review.original_download_receipt_path, row.audio, audioSha256, label, capture, undefined, staged)
     return
   }
-  if (!record(erasure) || erasure.stage !== 'erase_subtitle'
-    || ![erasure.source_task_id, erasure.operation_task_id, erasure.result_id].every(
-      id => typeof id === 'number' && Number.isSafeInteger(id) && id > 0)
-    || erasure.source_task_id === erasure.operation_task_id
+  if (!record(erasure) || erasure.stage !== 'erase_subtitle' || !positiveId(erasure.source_task_id)
     || typeof erasure.output_url_sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(erasure.output_url_sha256)
-    || !hasSeparateAudio(project, row)) {
+    || !hasSeparateAudio(project, row) || videoSha256 === audioSha256) {
     throw new Error(`${label} 去字幕选片需要正式去字幕结果、原片独立音轨及下载回执。`)
   }
-  await verifyDownload(project, erasure.download_receipt_path, row.video, videoSha256, label, capture, erasure.output_url_sha256, staged)
-  await verifyDownload(project, review.original_download_receipt_path, row.audio, audioSha256, label, capture, undefined, staged)
-  return undefined
+  const picture = await verifyDownload(project, erasure.download_receipt_path, row.video, videoSha256,
+    label, capture, erasure.output_url_sha256, staged)
+  const original = await verifyDownload(project, review.original_download_receipt_path, row.audio, audioSha256,
+    label, capture, undefined, staged)
+  if (erasure.provider === 'volcengine-mediakit' || picture.erasureOrigin !== undefined) {
+    const origin = picture.erasureOrigin
+    const config = await evidenceFile(project, 'project_config.json', label, staged)
+    const configBytes = await (staged === undefined ? readFile(config) : staged.read(config))
+    const boundProject = document(configBytes, config).jubian_script_id
+    if (!record(origin) || origin.provider !== 'volcengine-mediakit' || erasure.provider !== origin.provider
+      || origin.stage !== erasure.stage || origin.source_task_id !== erasure.source_task_id
+      || !positiveId(boundProject) || origin.script_id !== boundProject || (scriptId !== undefined && scriptId !== boundProject)
+      || origin.source_url_sha256 !== original.urlSha256
+      || typeof origin.processing_job_key !== 'string' || !/^[a-f0-9]{64}$/u.test(origin.processing_job_key)
+      || origin.processing_job_key !== erasure.processing_job_key) {
+      throw new Error(`${label} 火山去字幕回执与本项目、原片或处理任务不符。`)
+    }
+    capture(config, digest(configBytes))
+  } else if (!positiveId(erasure.operation_task_id) || !positiveId(erasure.result_id)
+    || erasure.source_task_id === erasure.operation_task_id) {
+    throw new Error(`${label} 去字幕选片需要正式去字幕结果、原片独立音轨及下载回执。`)
+  }
 }
 
 /** Compare normalized selected paths, including the manifest's default embedded audio.
@@ -238,6 +255,25 @@ async function episodeReviews(paths: EpisodePaths,
     reviews.set(pack, { row, sha256: digest(bytes) })
   }
   return reviews
+}
+
+/** Check known burned dialogue before overlaying new text in a working preview.
+ * @param paths - Episode whose stored package reviews apply.
+ * @param selected - Read selected sources whose frames will receive new cues when a relevant review exists.
+ */
+export async function assertNoKnownBurnedDialogue(paths: EpisodePaths, selected: () => readonly ShotSource[]): Promise<void> {
+  const reviews = await episodeReviews(paths)
+  if (reviews.size === 0) return
+  for (const row of selected()) {
+    const review = row.package === undefined ? undefined : reviews.get(row.package)?.row
+    if (review === undefined || (review.subtitle_cleanup !== 'failed'
+      && !(record(review.content_review) && review.content_review.embedded_subtitles === 'present'))) continue
+    const path = resolve(paths.project, row.video)
+    if (typeof review.video_path === 'string' && resolve(paths.project, review.video_path) === path
+      && review.video_sha256 === await fileSha256(path)) {
+      throw new Error(`EP${paths.episode} 镜头 ${row.shot} 选片已确认仍有烧录字幕。先核对该包清理结果，再叠加新字。`)
+    }
+  }
 }
 
 /**
@@ -346,8 +382,8 @@ export async function verifySelectedSourceReviews(paths: EpisodePaths, rows: rea
         : undefined
       const verifyClip = review.local_clip_repair !== undefined
         ? () => verifyLocalClipFiles(paths, review, row, videoSha256, audioSha256, label, capture, staged) : undefined
-      const processing = await verifyContentEvidence(paths.project, review, row, videoSha256, audioSha256, label, capture, staged,
-        verifyPatch, verifyClip)
+      const processing = await verifyContentEvidence(paths.project, review, row, videoSha256, audioSha256, label,
+        plan?.script_id, capture, staged, verifyPatch, verifyClip)
       sourceQa = await verifySourceQa({ project: paths.project, review, videoPath: row.video, videoSha256,
         originalPath: row.audio, originalSha256: audioSha256 ?? videoSha256,
         ...(sourceQaVerifier === undefined ? {} : { verifier: sourceQaVerifier }), ...(staged === undefined ? {} : { staged }),

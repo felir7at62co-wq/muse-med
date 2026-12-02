@@ -1781,8 +1781,6 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         && (args.platform_id === undefined || args.platform_id === 'AI_MEDIA_KIT')
         && args.erase_mode !== 'region' && args.subtitle_box === undefined
         ? deps.postprocess : undefined
-      const modelId = need(args.model_id ?? (gateway === undefined ? undefined : AUTOMATIC_ERASE_MODEL),
-        'jubian_storyboard erase_subtitle requires model_id')
       return await withMediaPostprocessLock(ledger, key, async () => {
         let source: ReturnType<typeof taskMediaRequest> | undefined
         const readSource = () => source ??= taskMediaRequest(client, taskId, args.script_id, 'original')
@@ -1791,13 +1789,16 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
           return { operation: 'erase_subtitle', scriptId: media.scriptId, taskId, videoUrl: media.videoUrl }
         }, deps.signal, deps.readJubianCredential)
         if (route.route === 'mediakit') return route.result
+        const modelId = need(args.model_id ?? (gateway !== undefined || route.route === 'backup' ? AUTOMATIC_ERASE_MODEL : undefined),
+          'jubian_storyboard erase_subtitle requires model_id')
+        const ledgerKey = route.route === 'backup' ? route.ledgerKey : key
         const freePriceRequired = 'only_if_verified_free requires a unique live 0.00 CNY erasure quote on the verified route; no erasure was submitted'
         // Read from the task row by the body below; the quote thunk passes it to the
         // budget gate, which cannot ask for a project the caller never states.
         let projectId: number | undefined
         let estimate: ReturnType<typeof estimatedCostReservation>
         let catalogueQuote: ReturnType<typeof readSubtitleEraseQuote> | undefined
-        const result = await writeUnderLedger(client, ledger, route.route === 'backup' ? route.ledgerKey : key, 'erase_subtitle',
+        const result = await writeUnderLedger(client, ledger, ledgerKey, 'erase_subtitle',
           async () => {
           // Identities come from the provider, split across two reads. The
           // rectangle is derived from the source frame rather than drawn by the
@@ -1853,7 +1854,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
                 ? { standardId: 67, observedAt: new Date().toISOString() } : {} }
           }, route.route === 'backup' ? { beforeReserve: route.beforeReserve } : undefined)
         if (onlyIfVerifiedFree && result.replayed) {
-          const prior = await ledger.find(key)
+          const prior = await ledger.find(ledgerKey)
           if (prior?.quoted_amount !== '0.00' || prior.quote_unit !== 'CNY'
           || prior.quote_standard_id !== 67 || !prior.quote_observed_at
           || args.model_id !== AUTOMATIC_ERASE_MODEL

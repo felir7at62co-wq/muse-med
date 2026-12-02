@@ -264,6 +264,12 @@ it('rejects an unrelated independent audio file when the selected picture was no
 it.each([
   { kind: 'original without burned text' },
   { kind: 'verified erase with original sound' },
+  { kind: 'gateway erase' },
+  { kind: 'gateway erase wrong original', error: /火山去字幕回执/u },
+  { kind: 'gateway erase other project', error: /火山去字幕回执/u },
+  { kind: 'gateway erase without native origin', error: /火山去字幕回执/u },
+  { kind: 'gateway erase wrong job', error: /火山去字幕回执/u },
+  { kind: 'local fallback while gateway is pending', error: /明确终态/u },
   { kind: 'manual erase', error: /正式去字幕结果/u },
   { kind: 'local fallback after both routes finished' },
   { kind: 'local fallback from captured copies' },
@@ -298,8 +304,15 @@ it.each([
   const selectedQa = await sourceQaFixture(project, video)
   const originalQa = clean ? await sourceQaFixture(project, audio, 'original') : undefined
   const urlDigest = 'a'.repeat(64)
+  const gateway = kind.startsWith('gateway erase'), jobKey = 'c'.repeat(64)
+  if (gateway) await writePlaceholder(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: 7241 }))
   await writePlaceholder(download, JSON.stringify({ version: 1, kind: 'video', media_type: 'video/mp4', path: video,
-    sha256: `sha256:${kind === 'wrong download bytes' ? '0'.repeat(64) : videoSha256}`, source_sha256: urlDigest }))
+    sha256: `sha256:${kind === 'wrong download bytes' ? '0'.repeat(64) : videoSha256}`, source_sha256: urlDigest,
+    ...(gateway && !kind.endsWith('without native origin') ? { subtitle_erasure: {
+      provider: 'volcengine-mediakit', stage: 'erase_subtitle', processing_job_key: jobKey,
+      script_id: kind.endsWith('other project') ? 7242 : 7241, source_task_id: 1078605,
+      source_url_sha256: kind.endsWith('wrong original') ? urlDigest : 'b'.repeat(64),
+    } } : {}) }))
   await writePlaceholder(originalDownload, JSON.stringify({ version: 1, kind: 'video', media_type: 'video/mp4', path: audio,
     sha256: `sha256:${['edited picture falsely marked unneeded', 'wrong origin for separate sound'].includes(kind)
       ? '0'.repeat(64) : await fileSha256(audio)}`, source_sha256: 'b'.repeat(64) }))
@@ -318,11 +331,14 @@ it.each([
       sensitive_content: kind === 'unverified sensitive content' ? 'pending' : 'pass' },
     ...(kind.startsWith('local fallback') ? { subtitle_erasure: {
       stage: 'local_erase',
+      ...(kind.endsWith('gateway is pending') ? { gateway: { status: 'unknown', reason: '网关尚未确认' } } : {}),
       free: { status: 'unavailable', reason: '免费目录没有可用路线' },
       yudian: { status: kind.includes('unknown') ? 'unknown' : 'failed', reason: '测试供应商任务状态' },
       intervals: [{ start_seconds: 2, end_seconds: 3 }],
       original_review_frame: kind.includes('reused') ? frame : originalFrame,
-    } } : clean && kind !== 'manual erase' ? { subtitle_erasure: {
+    } } : gateway ? { subtitle_erasure: { provider: 'volcengine-mediakit', stage: 'erase_subtitle',
+      source_task_id: 1078605, processing_job_key: kind.endsWith('wrong job') ? 'd'.repeat(64) : jobKey,
+      output_url_sha256: urlDigest, download_receipt_path: download } } : clean && kind !== 'manual erase' ? { subtitle_erasure: {
       stage: 'erase_subtitle', source_task_id: 629024, operation_task_id: 700001, result_id: 700002,
       output_url_sha256: urlDigest, download_receipt_path: download,
     } } : {}),

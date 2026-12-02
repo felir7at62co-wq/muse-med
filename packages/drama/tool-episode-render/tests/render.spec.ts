@@ -373,6 +373,36 @@ describe('endingTailSource', () => {
 })
 
 describe('renderEpisode', () => {
+  it('renders reviewed clean short-drama packages when an old project omitted the strict switch', async () => {
+    const prepared = await reviewedProject()
+    await writePlaceholder(join(prepared.project, 'project_config.json'), JSON.stringify({ jubian_script_id: 7241,
+      project_bible: { visual_medium: 'photorealistic' } }))
+    const unattended = { ...settings, unattendedReview: true }
+    const captured = await captureEpisodeSourceReview(prepared.project, '02', prepared.timeline, unattended, prepared.verifier)
+    expect(captured?.selectedPaths).toHaveLength(2)
+    const result = await render(prepared, renderChannel(prepared), false, undefined,
+      { sourceQaVerifier: prepared.verifier, settings: unattended })
+    expect(result.output).toBe(prepared.output)
+    await expect(readFile(prepared.output)).resolves.toBeDefined()
+  })
+
+  it('stops a bound short drama with unreviewed source footage before any overlay or media command', async () => {
+    const prepared = await preparedProject(), channel = renderChannel(prepared)
+    await writeFile(join(prepared.project, 'project_config.json'), JSON.stringify({ jubian_script_id: 7241 }))
+    await writePlaceholder(prepared.paths.sources, JSON.stringify({ shots: [
+      { shot: 1, package: 4, video: 'video_hd/EP02-P4.mp4' },
+      { shot: 2, package: 6, video: 'video_hd/EP02-P6.mp4' },
+    ] }))
+    const unattended = { ...settings, unattendedReview: true }
+    await expect(render(prepared, channel, false, undefined, { settings: unattended })).rejects.toThrow(/EP02 镜头 1 P4 缺少本集选源审核/u)
+    await expect(captureEpisodeSourceReview(prepared.project, '02', prepared.timeline, unattended, async () => {
+      throw Error('Unexpected complete evidence for an unreviewed episode')
+    }))
+      .rejects.toThrow(/EP02 镜头 1 P4 缺少本集选源审核/u)
+    expect(channel.calls).toEqual([])
+    await expect(readFile(prepared.output)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('refuses a Host source-review digest when the delivery never requested strict source QA', async () => {
     const prepared = await preparedProject(), channel = renderChannel(prepared)
     await expect(render(prepared, channel, false, undefined, { sourceQaExpectedSha: 'a'.repeat(64) }))

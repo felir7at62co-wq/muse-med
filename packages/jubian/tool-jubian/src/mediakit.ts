@@ -10,7 +10,7 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { MuseAccountService, MuseMediaPostprocessInput, MuseMediaPostprocessJobKey,
   MuseMediaPostprocessSubmission, MuseMediaPostprocessStatus } from '@deepseek-ai/dsh-muse-account'
 import { z } from 'zod'
-import { resumeMediaDownload } from './media-download.ts'
+import { erasureOriginSchema, resumeMediaDownload } from './media-download.ts'
 import { bodyHash, recordedWriteBudget, writeUnderLedger } from './write.ts'
 
 /** Host-only MediaKit access. */
@@ -84,14 +84,19 @@ export async function routeMediaPostprocess(client: Pick<JubianClient, 'assertHi
   if (await ledger.find(key)) return { route: 'jubian' }
   const prior = await ledger.find(primaryKey)
   if (prior !== undefined) {
-    if (gateway === undefined) throw new JubianError('CONTRACT_CHANGED',
-      '火山原提交尚未核对，请查询原处理任务。换渠道或换 key 可能重复扣费。')
     const binding = await readFile(bindingPath(ledger, key), 'utf8')
       .then(text => bindingSchema.parse(JSON.parse(text)))
       .catch((_error: unknown) => undefined)
     if (binding === undefined || binding.stage !== stage || binding.taskId !== taskId) {
       throw new JubianError('CONTRACT_CHANGED', '无法核对该 key 的原火山任务。请保留原 key 与任务编号。')
     }
+    const ledgerKey = 'muse-mediakit-backup-' + binding.jobKey
+    if (stage === 'erase_subtitle' && await ledger.find(ledgerKey) !== undefined) return {
+      route: 'backup', ledgerKey, reason: undefined,
+      beforeReserve: () => Promise.reject(new JubianError('CONTRACT_CHANGED', '已登记的剧变备用任务缺失，请用原 key 对账。')),
+    }
+    if (gateway === undefined) throw new JubianError('CONTRACT_CHANGED',
+      '火山原提交尚未核对，请查询原处理任务。换渠道或换 key 可能重复扣费。')
     const decision = mediaKitResult(binding.jobKey, await gateway.statusMediaPostprocess(binding.jobKey, signal),
       recordedWriteBudget(prior), true, gateway, signal)
     if (decision.route === 'backup' && await ledger.find(decision.ledgerKey) === undefined
@@ -128,6 +133,12 @@ export async function routeMediaPostprocess(client: Pick<JubianClient, 'assertHi
     () => request, async () => {
       await writeFileAtomic(bindingPath(ledger, key),
         JSON.stringify({ stage, taskId, jobKey: preview.jobKey, requestDigest: bodyHash({ ...input }) }) + '\n', { mode: 0o600 })
+      if (stage === 'erase_subtitle') {
+        const origin = { provider: 'volcengine-mediakit', stage, processing_job_key: preview.jobKey,
+          source_task_id: taskId, script_id: input.scriptId, source_url_sha256: createHash('sha256').update(input.videoUrl).digest('hex') }
+        await writeFileAtomic(join(ledger.root, 'media-postprocess', `erasure-${preview.jobKey}.json`),
+          JSON.stringify(origin) + '\n', { mode: 0o600 })
+      }
       submitted = await gateway.submitMediaPostprocess(preview.defaultRouting === true
         ? { ...request, quoteAmount: preview.amount } : request, signal, jubianToken)
       return {
@@ -146,16 +157,27 @@ export async function routeMediaPostprocess(client: Pick<JubianClient, 'assertHi
  * @param jobKey - Key returned by the original processing call.
  * @param outputPath - Requested local output for a finished job.
  * @param signal - Cancellation of query or download.
+ * @param ledger - Desktop ledger for the exact original erasure intent, when available.
  * @returns Status and verified local file metadata. Signed provider URLs stay private to the Host.
  */
 export async function readMediaPostprocess(gateway: MediaPostprocessClient | undefined, jobKey: string,
-  outputPath?: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  outputPath?: string, signal?: AbortSignal, ledger?: JubianLedger): Promise<Record<string, unknown>> {
   if (gateway === undefined) throw new JubianError('CONTRACT_CHANGED', '火山任务查询需要 Muse 账号网关。')
   if (!/^[a-f0-9]{64}$/u.test(jobKey)) throw new JubianError('INVALID_ARGUMENT', 'processing_job_key')
   const status = await gateway.statusMediaPostprocess(brandString<MuseMediaPostprocessJobKey>(jobKey), signal)
   const result = { provider: 'volcengine-mediakit', processing_job_key: jobKey, status: status.state,
     ...('code' in status && status.code !== undefined ? { reason: status.code } : {}) }
   if (status.state !== 'completed' || outputPath === undefined) return result
-  const saved = await resumeMediaDownload(status.videoUrl, 'video', resolve(outputPath), signal, [status.downloadOrigin])
+  let erasureOrigin: z.infer<typeof erasureOriginSchema> | undefined
+  if (ledger !== undefined) {
+    try {
+      const bytes = await readFile(join(ledger.root, 'media-postprocess', `erasure-${jobKey}.json`), 'utf8')
+      erasureOrigin = erasureOriginSchema.parse(JSON.parse(bytes))
+      if (erasureOrigin.processing_job_key !== jobKey) throw new JubianError('CONTRACT_CHANGED', '火山去字幕来源记录与当前任务不符。')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+  }
+  const saved = await resumeMediaDownload(status.videoUrl, 'video', resolve(outputPath), signal, [status.downloadOrigin], erasureOrigin)
   return { ...result, ...saved }
 }
