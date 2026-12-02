@@ -107,6 +107,10 @@ OLD=$(r oldDropin)
 mv "$OLD" "$OPS/backup/dropin/$(basename "$OLD")"
 install -m 644 "$OPS/release.conf" "$DROPIN_DIR/$NEW_DROPIN_NAME"
 PHASE=installed
+# Node's diagnostic reports (fatal error, or SIGUSR2 from the minute check) go here, readable by the service user only.
+REPORTS=/var/log/muse-cloud/node-reports
+svc_user=$(systemctl show $UNIT -p User --value); svc_user=${svc_user:-root}
+install -d -m 0700 "$REPORTS"; chown "$svc_user:$(id -gn "$svc_user")" "$REPORTS"; chmod 0700 "$REPORTS"
 cp -p "$CONFIG" "$OPS/backup/cloud.patch.yml.before"
 if [ "$(sha "$CONFIG")" != "$(sha "$OPS/cloud.patch.yml.next")" ]; then
   cp "$OPS/cloud.patch.yml.next" "$CONFIG.release-tmp"; chmod 644 "$CONFIG.release-tmp"; mv "$CONFIG.release-tmp" "$CONFIG"; echo "cloud.patch.yml replaced"
