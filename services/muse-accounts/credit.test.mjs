@@ -190,12 +190,14 @@ test('an attempt the chain moved past after an empty answer is its own charge, a
  const {store,credit}=setup();give(credit,'p:ann',500);
  credit.chatBegin({account:'ann',requestId:'e1',model:'gem',bytes:3000,maxTokens:1000,labels:{bot_name:'转写'}});
  const empty={model:'gem',upstream_status:200,code:'empty_answer',upstream_request_id:'skip000001',usage:{prompt_tokens:1_000_000,completion_tokens:0,total_tokens:1_000_000}};
- const filtered={model:'m2',upstream_status:400,code:'content_filter'};
- credit.chatFinish({requestId:'e1',bytes:3000,record:{requested_model:'gem',answered_model:'m',usage:{prompt_tokens:1_000_000,completion_tokens:0},model_fallbacks:[empty,filtered]}});
+ const filtered={model:'m2',upstream_status:400,code:'content_filter',usage:empty.usage};
+ const disconnected={...empty,upstream_status:null,code:'transport'};
+ credit.chatFinish({requestId:'e1',bytes:3000,record:{requested_model:'gem',answered_model:'m',usage:{prompt_tokens:1_000_000,completion_tokens:0},model_fallbacks:[empty,filtered,disconnected]}});
  const skipped=store.charge('chat:e1:f0');
  assert.equal(skipped.micros,100*Y);assert.equal(skipped.model_answered,'gem');assert.equal(skipped.upstream_request_id,'skip000001');
  assert.equal(skipped.bot_name,'转写');assert.equal(skipped.group_id,'g:lead');assert.equal(skipped.state,'estimated');
- assert.equal(store.charge('chat:e1:f1'),null,'a refused attempt reported no usage and costs nothing');
+ assert.equal(store.charge('chat:e1:f1'),null,'a refused attempt costs nothing even if it reports usage');
+ assert.equal(store.charge('chat:e1:f2'),null,'an interrupted attempt does not qualify as a completed empty answer');
  assert.equal(store.charge('chat:e1').micros,Y);assert.equal(store.wallet('p:ann').spent,101*Y);
  credit.chatBegin({account:'ann',requestId:'e2',model:'gem',bytes:3000,maxTokens:1000});
  credit.chatFinish({requestId:'e2',bytes:3000,record:{requested_model:'gem',upstream_status:503,client_status:503,model_fallbacks:[empty]}});
@@ -251,4 +253,9 @@ test('a correction run refunds charges for calls that returned nothing as append
  assert.equal(store.wallet('p:ann').spent,Y);assert.equal(store.charge('chat:z1').micros,2*Y,'the charge row stays as written');
  assert.deepEqual(store.corrections({account:'ann'}).map(item=>[item.chargeKey,item.micros,item.reason]),[['chat:z1',-2*Y,'没有产出的调用退回']]);
  assert.deepEqual(credit.applyCorrections([run]),[],'a run applies once');
+ const next={...run,id:'later-cutoff',before:'2031-01-01T00:00:00Z'};
+ assert.deepEqual(credit.applyCorrections([{...next,dryRun:true}]).map(item=>[item.charges,item.micros]),[[0,0]]);
+ assert.deepEqual(credit.applyCorrections([next]).map(item=>[item.charges,item.micros]),[[0,0]]);
+ assert.equal(store.wallet('p:ann').spent,Y);
+ assert.equal(store.corrections({account:'ann'}).length,1);
 });

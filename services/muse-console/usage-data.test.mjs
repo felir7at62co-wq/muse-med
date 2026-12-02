@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {createCreditStore} from '../muse-accounts/credit-store.mjs';
+import {createCredit} from '../muse-accounts/credit.mjs';
+import {createCreditHttp} from '../muse-accounts/credit-http.mjs';
 import {createFakeLedger} from './test/credit-fake.mjs';
 import {usageLedger,daySeries} from './usage-data.mjs';
 import {usageBody,personBody} from './pages/usage.mjs';
@@ -39,4 +43,62 @@ test('days of a range are filled in, Beijing dates',()=>{
  const to=Date.parse('2026-12-03T10:00:00+08:00'),from=Date.parse('2026-12-01T00:00:00+08:00');
  const out=daySeries({from,to},[{key:'2026-12-02',fen:5}]);
  assert.deepEqual(out.map(item=>item.fen),[0,5,0]);
+});
+
+function realLedger(t){
+ const time=Date.parse('2026-12-02T10:00:00+08:00');let at=time;
+ const now=()=>at,store=createCreditStore(new DatabaseSync(':memory:'),{now});
+ t.after(()=>store.close());
+ const people=[{id:'owner'},{id:'lead'},{id:'member'},{id:'other'}];
+ const accounts={ownerId:'owner',get:id=>people.find(person=>person.id===id),list:()=>people};
+ const tree=()=>({generatedAt:time,groups:new Map([['lead',new Set(['member'])]]),heads:new Map(),names:new Map()});
+ const organization={getSnapshot:()=>({updatedAt:'stamp',departments:[{id:'city',name:'杭州',parentId:'0'},{id:'design',name:'设计部',parentId:'city'}],
+  accounts:{lead:{departmentIds:['design']},member:{departmentIds:['design']}}})};
+ const credit=createCredit({store,now,accounts,mode:()=>'record',tree,organization});
+ credit.transfer({actor:'owner',from:'company',to:'g:lead',fen:1000,via:'console',requestId:'open-group'});
+ credit.transfer({actor:'owner',from:'g:lead',to:'p:member',fen:500,via:'console',requestId:'fund-member'});
+ credit.transfer({actor:'owner',from:'company',to:'p:lead',fen:500,via:'console',requestId:'fund-lead'});
+ const route=createCreditHttp({credit,store,now,accounts}),calls=[];
+ const read=async(path,viewer='owner')=>{
+  calls.push(path);
+  let status,body;
+  await route.handle({method:'GET',url:path},{writeHead(value){status=value;},end(value){body=JSON.parse(value);}},
+   {path:new URL(path,'http://fixture').pathname,session:{id:viewer}});
+  return {status,body};
+ };
+ const span={from:time-100,to:time+10};
+ return {read,store,calls,span,advance(){at++;}};
+}
+
+test('group and department usage use the real gateway IDs, refund-adjusted spend and service units',async t=>{
+ const {read,store,span}=realLedger(t);
+ store.settle({key:'asr:work',micros:550_000,kind:'asr',account:'member',units:{seconds:120},labels:{basis:'list'}});
+ store.correct({correctionId:'part',chargeKey:'asr:work',micros:-300_000,reason:'supplier correction'});
+ store.settle({key:'search:unpriced',micros:0,kind:'search',account:'member',units:{searches:1},labels:{basis:'unpriced'}});
+ store.hold({key:'chat:pending',micros:20_000,kind:'chat',account:'lead'});
+ for(const wallet of ['g:lead','d:design','company']){
+  const data=await usageLedger({read,params:new URLSearchParams({wallet}),names,span,
+   chatTokens:accounts=>{if(wallet!=='company')assert.deepEqual(new Set(accounts),new Set(['lead','member']));return {total:20,models:new Map()};}});
+  const {focus,services}=data;
+  assert.equal(focus.wallet.spent,25);assert.equal(focus.wallet.held,2);
+  assert.equal(data.rows.find(row=>row.account==='member').dept,'d:design');
+  assert.deepEqual(services.find(row=>row.key==='asr').units,[{kind:'asr',value:120,partial:false}]);
+  assert.equal(services.find(row=>row.key==='search').unpriced,true);
+  const html=usageBody({base:'/console',range:'month',ranges,span,data});
+  assert.match(html,/2 分钟/);
+  assert.match(html,/未定价/);
+ }
+});
+
+test('personal usage keeps charges tied at the page boundary and kind filtering sees older rows',async t=>{
+ const {read,store,span,calls,advance}=realLedger(t);
+ store.settle({key:'search:older',micros:5000,kind:'search',account:'member',units:{searches:1}});
+ advance();
+ store.settle({key:'asr:boundary',micros:10000,kind:'asr',account:'member',units:{seconds:123},labels:{model_answered:'tie-model'}});
+ for(let i=0;i<200;i++)store.settle({key:'gen:tie-'+i,kind:'image',account:'member',micros:1});
+ const data=await usageLedger({read,params:new URLSearchParams(),names,span,chatTokens,focusAccount:'member'});
+ assert.deepEqual(data.models.find(row=>row.key==='tie-model').units,[{kind:'asr',value:123,partial:false}]);
+ assert.ok(calls.some(path=>path.includes('before_key=gen%3Atie-')));
+ const searches=await read('/api/muse/credit/charges?who=member&kind=search');
+ assert.deepEqual(searches.body.items.map(item=>item.key),['search:older']);
 });

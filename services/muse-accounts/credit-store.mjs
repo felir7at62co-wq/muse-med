@@ -78,7 +78,7 @@ export function createCreditStore(db,{now=Date.now}={}){
  }else if(version===1){
   db.exec(`BEGIN IMMEDIATE;CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);CREATE TABLE corrections(seq INTEGER PRIMARY KEY AUTOINCREMENT,correction_id TEXT NOT NULL,charge_key TEXT NOT NULL,account TEXT NOT NULL,micros INTEGER NOT NULL,reason TEXT NOT NULL,created_at INTEGER NOT NULL,UNIQUE(correction_id,charge_key));CREATE INDEX corrections_account ON corrections(account,seq);PRAGMA user_version=${SCHEMA_VERSION};COMMIT;`);
  }
- db.exec('PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;');
+ db.exec('PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;CREATE INDEX IF NOT EXISTS corrections_charge ON corrections(charge_key);');
  // Charges written before every charge carried a basis: a hold says `hold`, a release `released`, anything else `unrecorded`.
  db.exec("UPDATE charges SET basis=CASE state WHEN 'held' THEN 'hold' WHEN 'released' THEN 'released' ELSE 'unrecorded' END WHERE basis IS NULL");
  const getWallet=db.prepare('SELECT * FROM wallets WHERE id=?');
@@ -190,27 +190,43 @@ export function createCreditStore(db,{now=Date.now}={}){
   charge(key){return chargeView(getCharge.get(key));},
   /**
    * Charges of one person, newest first.
-   * @param {object} input `{account, from, to, limit?, before?}` (ms range; `before` is the `createdAt` cursor).
+   * @param {object} input `{account, kind?, from, to, limit?, before?, beforeKey?}`. A key breaks ties at the cursor timestamp.
    * @returns {object[]} Charges.
    */
-  charges({account,from=0,to=Number.MAX_SAFE_INTEGER,limit=50,before=Number.MAX_SAFE_INTEGER}){
+  charges({account,kind,from=0,to=Number.MAX_SAFE_INTEGER,limit=50,before=Number.MAX_SAFE_INTEGER,beforeKey}){
    checkAccount(account);
-   return db.prepare('SELECT * FROM charges WHERE account=? AND created_at>=? AND created_at<? AND created_at<? ORDER BY created_at DESC,key DESC LIMIT ?')
-    .all(account,from,to,before,Math.min(Math.max(limit,1),200)).map(chargeView);
+   if(kind!==undefined&&!CHARGE_KINDS.includes(kind))throw new CreditError('invalid_kind');
+   if(beforeKey!==undefined)checkKey(beforeKey);
+   const cursor=beforeKey===undefined?'created_at<?':'(created_at,key)<(?,?)';
+   return db.prepare(`SELECT * FROM charges WHERE account=? AND created_at>=? AND created_at<?
+     AND ${cursor}${kind===undefined?'':' AND kind=?'} ORDER BY created_at DESC,key DESC LIMIT ?`)
+    .all(account,from,to,before,...beforeKey===undefined?[]:[beforeKey],...kind===undefined?[]:[kind],Math.min(Math.max(limit,1),200)).map(chargeView);
   },
   /**
-   * Totals of settled and held money in a range, grouped by one column.
+   * Totals of settled and held money in a range. Corrections follow the original charge's date and grouping.
    * @param {object} input `{accounts?:string[], by:'account'|'kind'|'model'|'bot'|'day'|'group_id'|'dept_id', from, to}` (accounts null for everyone).
-   * @returns {Array<{key:string|null,calls:number,micros:number,held:number,estimated:number}>} Rows, largest first.
+   * @returns {Array<{key:string|null,calls:number,micros:number,held:number,estimated:number,priced:number,unpriced:number,units?:number}>} Rows, largest first. Units are summed when grouped by kind.
    */
   totals({accounts=null,by,from=0,to=Number.MAX_SAFE_INTEGER}){
    const column={account:'account',kind:'kind',model:'COALESCE(model_answered,model_requested)',bot:'COALESCE(bot_name,bot_id)',day:"strftime('%Y-%m-%d',(created_at+28800000)/1000,'unixepoch')",group_id:'group_id',dept_id:'dept_id'}[by];
    if(!column)throw new CreditError('invalid_group_by');
    if(accounts&&(!Array.isArray(accounts)||accounts.length>5000))throw new CreditError('invalid_accounts');
    const one=accounts?.length===1,filter=one?' AND account=?':accounts?` AND account IN (SELECT value FROM json_each(?))`:'';
-   return db.prepare(`SELECT ${column} AS key,count(*) calls,COALESCE(sum(micros),0) micros,sum(held) held,sum(CASE WHEN state='estimated' THEN 1 ELSE 0 END) estimated
-     FROM charges WHERE created_at>=? AND created_at<?${filter} GROUP BY 1 ORDER BY micros+held DESC LIMIT 500`).all(from,to,...one?[accounts[0]]:accounts?[JSON.stringify(accounts)]:[])
-    .map(row=>({key:row.key??null,calls:Number(row.calls),micros:Number(row.micros),held:Number(row.held),estimated:Number(row.estimated)}));
+   const units=by==='kind'?`,sum(CASE kind
+     WHEN 'chat' THEN COALESCE(json_extract(units_json,'$.input'),0)+COALESCE(json_extract(units_json,'$.output'),0)
+     WHEN 'image' THEN json_extract(units_json,'$.images')
+     WHEN 'search' THEN json_extract(units_json,'$.searches')
+     ELSE json_extract(units_json,'$.seconds') END) units`:'';
+   return db.prepare(`SELECT * FROM (
+     SELECT ${column} AS key,count(*) calls,
+      sum(COALESCE(micros,0)+COALESCE((SELECT sum(delta.micros) FROM corrections delta WHERE delta.charge_key=charges.key),0)) micros,
+      sum(held) held,count(*) FILTER(WHERE state='estimated') estimated,
+      count(*) FILTER(WHERE basis='unpriced' AND state IN ('estimated','exact')) unpriced,
+      count(*) FILTER(WHERE basis IS NOT 'unpriced' AND state IN ('estimated','exact')) priced${units}
+     FROM charges WHERE created_at>=? AND created_at<?${filter} GROUP BY 1
+    ) ORDER BY micros+held DESC,key DESC LIMIT 500`).all(from,to,...one?[accounts[0]]:accounts?[JSON.stringify(accounts)]:[])
+    .map(row=>({key:row.key??null,calls:Number(row.calls),micros:Number(row.micros),held:Number(row.held),estimated:Number(row.estimated),
+     priced:Number(row.priced),unpriced:Number(row.unpriced),...row.units==null?{}:{units:Number(row.units)}}));
   },
   /**
    * Move money down (or back up) the tree in one or more legs written together. The same `requestKey` again with the
@@ -326,9 +342,19 @@ export function createCreditStore(db,{now=Date.now}={}){
    return db.prepare('SELECT * FROM corrections WHERE account=? ORDER BY seq DESC LIMIT ?').all(account,Math.min(Math.max(limit,1),200))
     .map(row=>({seq:Number(row.seq),correctionId:row.correction_id,chargeKey:row.charge_key,micros:Number(row.micros),reason:row.reason,at:Number(row.created_at)}));
   },
-  /** Estimated chat charges with money and no output tokens written before a time (calls that returned nothing). @param {{before:number}} input Cut-off in ms. @returns {object[]} Charges. */
-  zeroOutputChats({before}){
-   return db.prepare("SELECT * FROM charges WHERE kind='chat' AND state='estimated' AND micros>0 AND COALESCE(json_extract(units_json,'$.output'),0)=0 AND created_at<? LIMIT 100000").all(before).map(chargeView);
+  /**
+   * Outstanding refunds on estimated chat charges with no recorded output tokens, in charge key order.
+   * @param {{before:number,after?:string}} input Exclusive cutoff in ms and previous page's last key.
+   * @returns {Array<{key:string,account:string,micros:number}>} Up to 1,000 charges with their unpaid refund amounts.
+   */
+  zeroOutputChats({before,after=''}){
+   return db.prepare(`SELECT * FROM (
+     SELECT key,account,micros+COALESCE((SELECT sum(refund.micros) FROM corrections refund
+       WHERE refund.charge_key=charges.key AND refund.micros<0),0) AS remaining
+     FROM charges WHERE kind='chat' AND state='estimated' AND micros>0
+       AND COALESCE(json_extract(units_json,'$.output'),0)=0 AND created_at<? AND key>?
+    ) WHERE remaining>0 ORDER BY key LIMIT 1000`).all(before,after)
+    .map(row=>({key:row.key,account:row.account,micros:Number(row.remaining)}));
   },
   /** Read or set one meta value. @param {string} key Key. @param {string} [value] New value. @returns {string|null} Current value. */
   meta(key,value){
