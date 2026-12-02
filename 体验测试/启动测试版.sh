@@ -35,10 +35,6 @@ if ! at_revision; then
   echo "工作树需要在 main，且已跟踪文件与提交一致，才能构建测试版。"
   exit 1
 fi
-if [[ ! -x "$heavy" ]]; then
-  echo "缺少重任务队列 $heavy，无法开始构建。"
-  exit 1
-fi
 
 # macOS ps 在 C locale 下会转义中文路径。定时任务也必须能按完整路径认出进程。
 is_test_app() {
@@ -82,13 +78,18 @@ echo "$(when) 构建：main $sha，记录在 $log"
 
 build() {
   echo "===== $(when) main $sha 构建"
-  MUSE_HEAVY_SLOTS=2 "$heavy" ux-test-build zsh -c '
+  local -a build_command=(zsh -c '
     pnpm install --frozen-lockfile &&
     pnpm run build:artifacts &&
     pnpm --dir apps/desktop run build &&
     pnpm --dir third_party/plugins/toolchain run build --out "$1" &&
     pnpm --dir third_party/plugins/toolchain exec node ../build-downloads.mjs --out "$1"
-  ' ux-test-build "$dev/community-plugins"
+  ' ux-test-build "$dev/community-plugins")
+  if [[ -x "$heavy" ]]; then
+    MUSE_HEAVY_SLOTS=2 "$heavy" ux-test-build "${build_command[@]}"
+  else
+    "${build_command[@]}"
+  fi
 }
 # 插件测试含受机器负载影响的性能项，失败后在同一提交上再试一次。
 if ! { build || { at_revision && build; }; } >> "$log" 2>&1; then

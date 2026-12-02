@@ -215,14 +215,28 @@ cat "$FIXTURE/targets"
         self.assertEqual(old.poll(), -signal.SIGKILL)
         self.assertIsNone(foreign.poll())
 
-    def test_missing_heavy_queue_keeps_old_app_and_receipt(self):
+    def test_missing_heavy_queue_builds_desktop_and_plugins_before_switch(self):
         old = self.running_old()
-        previous = self.receipt.read_text()
         (self.bin / "muse-heavy").unlink()
-        self.finish(self.launch(), False)
-        self.assertIsNone(old.poll())
-        self.assertEqual(self.receipt.read_text(), previous)
-        self.assertFalse((self.root / "calls").exists())
+        self.finish(self.launch(), True)
+        output = self.app.parents[3] / "community-plugins"
+        calls = (self.root / "calls").read_text().splitlines()
+        self.assertEqual(calls[:6], [
+            "install --frozen-lockfile",
+            "run build:artifacts",
+            "--dir apps/desktop run build",
+            f"--dir third_party/plugins/toolchain run build --out {output}",
+            f"--dir third_party/plugins/toolchain exec node ../build-downloads.mjs --out {output}",
+            "muse:desktop:start",
+        ])
+        self.assertIsNotNone(old.poll())
+        self.assertEqual(self.receipt.read_text().splitlines()[0], f"main {self.sha}")
+
+    def test_failed_direct_build_keeps_old_app(self):
+        (self.bin / "muse-heavy").unlink()
+        self.assert_old_kept("fail")
+        calls = (self.root / "calls").read_text().splitlines()
+        self.assertEqual(calls.count("install --frozen-lockfile"), 2)
 
     def test_tracked_edit_during_build_keeps_old_app(self):
         self.assert_old_kept("drift")
