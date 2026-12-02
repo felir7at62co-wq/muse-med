@@ -4,7 +4,8 @@
  * for the company, a department, a group or a person. The wallet figures (收到, 已花, 占着, 剩) come from `/wallets` as
  * the 额度 page reads them (credit-data.mjs). Amounts are fen; `held` is money kept back for calls still running.
  *
- * An amount is an estimate (估) when its charge's basis is `ratio`, `estimate` or `quote` (the other bases are `hold`, `list`,
+ * An amount is an estimate (估) while its charge is in state `estimated` (not yet checked against the supplier's bill, which
+ * every charge is until reconciliation) or its basis is `ratio`, `estimate` or `quote` (the other bases are `hold`, `list`,
  * `configured`, `unpriced`, `released`, `unrecorded`). `/summary` does not carry the basis, so a person's rows are read from their charges (the newest `CHARGE_CAP`
  * in the range) and a group's, department's or company's rows are marked when any of their charges is in state
  * `estimated`. A charge whose basis is `unpriced` is 未定价, never ¥0.
@@ -15,7 +16,7 @@ const DAY=86_400_000,PAGE=200,CHARGE_CAP=1000;
 const q=encodeURIComponent;
 /** The ledger's `who` for a tree row: `all`, `dept:<id>`, `group:<lead>` or the account. @param {object} row Tree row. @returns {string} `who`. */
 export const whoOf=row=>row.kind==='company'?'all':row.kind==='dept'?'dept:'+row.id.slice(2):row.kind==='group'?'group:'+row.lead:row.account;
-const isEstimate=charge=>['ratio','estimate','quote'].includes(charge.basis);
+const isEstimate=charge=>charge.state==='estimated'||['ratio','estimate','quote'].includes(charge.basis);
 
 /**
  * Charges of one account inside a range, newest first, up to `CHARGE_CAP`.

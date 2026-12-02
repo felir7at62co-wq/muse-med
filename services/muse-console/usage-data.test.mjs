@@ -10,11 +10,11 @@ const chatTokens=()=>({total:5000,models:new Map([['deepseek-v4',5000]])});
 const run=(session,params='',focusAccount=null)=>{const now=Date.now(),span={from:now-30*86_400_000,to:now+1},ledger=createFakeLedger();
  return usageLedger({read:path=>ledger.credit(session,path),params:new URLSearchParams(params),names,span,chatTokens,focusAccount}).then(data=>({data,span}));};
 
-test('a person sees money by service from the ledger: units next to ¥, 估 only on quotes, 未定价 for unpriced, and no quota words',async()=>{
+test('a person sees money by service from the ledger: units next to ¥, 估 on charges not yet checked against the bill, 未定价 for unpriced, and no quota words',async()=>{
  const {data,span}=await run('c','','u3');
  const html=personBody({base:'/console',person:{id:'u3',name:'丙'},range:'month',ranges,span,data,recordsHref:'/r',backHref:null});
  assert.match(html,/收到<\/span><span class="sv">¥1,500.00/);assert.match(html,/剩<\/span><span class="sv big">¥100.00/);
- assert.match(html,/语言模型[^]*?5,000 tokens/);assert.match(html,/生图[^]*?2 张[^]*?¥0.8000(?! <small)/);
+ assert.match(html,/语言模型[^]*?5,000 tokens/);assert.match(html,/生图[^]*?2 张[^]*?¥0.8000 <small class="est">估<\/small>/,'a list price not yet checked against the bill is 估');
  assert.match(html,/视频[^]*?15 秒[^]*?¥3.00 <small class="est">估<\/small>/,'a quote is marked 估');
  assert.match(html,/搜索[^]*?未定价/);assert.doesNotMatch(html,/没分|未分配|本月生成额度/);
 });
