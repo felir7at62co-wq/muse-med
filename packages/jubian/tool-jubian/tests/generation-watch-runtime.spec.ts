@@ -142,6 +142,8 @@ it.each([false, true])('restores a partially verified batch without another PUT 
     }, { timeout: 2000, interval: 10 })
     const after = await restoredStore.load(id)
     expect(after?.deadlineAt).toBe(before?.deadlineAt)
+    expect(after?.notice?.text.includes('upload_audio、register 和 audio_get')).toBe(!duplicate)
+    expect(after?.notice?.text.includes('audio_preview、audio_apply')).toBe(!duplicate)
     expect(after?.packs.map(pack => [pack.taskId, pack.outcome?.status, pack.outcome?.outputs?.[0]?.subtask_id])).toEqual(duplicate
       ? [[42, 'unverified', undefined], [42, 'unverified', undefined]]
       : [[42, 'succeeded', 142], [43, 'succeeded', 143]])
