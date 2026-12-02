@@ -790,6 +790,14 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   // Charges written under an older 部门 rule get today's department label once the organization snapshot is in.
   const restamp=()=>{try{const changed=credit.restampDepartments();if(changed!==null)console.log('[muse-credit] department labels re-stamped: '+changed);}catch(error){console.error('[muse-credit] department re-stamp failed: '+String(error?.code??error?.message??'error').slice(0,80));}};
   setTimeout(restamp,120000).unref();setTimeout(restamp,600000).unref();
+  // Correction runs (refunds as append-only entries) from MUSE_CREDIT_CORRECTIONS_FILE, each applied once; a dry run only logs.
+  if(process.env.MUSE_CREDIT_CORRECTIONS_FILE){
+   try{
+    const runs=JSON.parse(await readFile(process.env.MUSE_CREDIT_CORRECTIONS_FILE,'utf8'));
+    for(const result of credit.applyCorrections(Array.isArray(runs)?runs:[]))
+     console.log('[muse-credit] correction '+result.id+(result.dryRun?' (dry run)':' applied')+': '+result.charges+' charges, '+(result.micros/1e6).toFixed(2)+' yuan; per person '+JSON.stringify(result.people.map(item=>[item.account,item.charges,(item.micros/1e6).toFixed(2)])));
+   }catch(error){console.error('[muse-credit] corrections failed: '+String(error?.code??error?.message??'error').slice(0,80));}
+  }
   // A chat hold whose request never finished (the process stopped mid-answer) is released after 30 minutes.
   const sweepHolds=()=>{try{let released=0;for(const charge of creditStore.staleHolds(Date.now()-1800000))if(charge.kind==='chat'&&creditStore.release(charge.key))released++;if(released)console.error('[muse-credit] released '+released+' unfinished chat holds');}catch(error){void error;console.error('[muse-credit] hold sweep failed');}};
   setInterval(sweepHolds,600000).unref();

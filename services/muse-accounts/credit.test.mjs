@@ -185,3 +185,52 @@ test('charges written under an older department rule are re-stamped once; transf
  assert.equal(credit.restampDepartments(),null,'the same rule is applied once');
  assert.equal(store.transfers({wallet:'p:ann'}).length,1);
 });
+
+test('a supplier error charges nothing even when it reported the input it read',()=>{
+ const {store,credit}=setup();give(credit,'p:ann',100);
+ credit.chatBegin({account:'ann',requestId:'err1',model:'m',bytes:3000,maxTokens:100});
+ credit.chatFinish({requestId:'err1',bytes:3000,record:{requested_model:'m',answered_model:'gem',upstream_status:400,client_status:400,usage:{prompt_tokens:90000,completion_tokens:0}}});
+ assert.equal(store.charge('chat:err1').state,'released');assert.equal(store.wallet('p:ann').spent,0);
+});
+
+test('a configured per-model price replaces the list; a provisional one is recorded as an estimate',()=>{
+ const store=createCreditStore(new DatabaseSync(':memory:'));
+ const accounts={ownerId:'owner',get:id=>people.find(item=>item.id===id),list:()=>people};
+ const ratio={tokenYuan:(model,{input,output})=>({yuan:(input+output*4)*75/1e6,state:'estimated',version:'v1'})};
+ const prices={chatPerMillion:{'gemini-4-argon':{input:15,cached:1.5,output:60,estimate:true},'kept':{input:1,cached:0.1,output:2}}};
+ const credit=createCredit({store,pricing:ratio,prices,mode:()=>'enforce',organization,accounts});
+ credit.transfer({actor:'admin',requestId:'g1',from:'company',to:'p:ann',fen:100000,via:'console'});
+ const finish=(id,model,usage)=>{credit.chatBegin({account:'ann',requestId:id,model,bytes:300,maxTokens:10});
+  credit.chatFinish({requestId:id,bytes:300,record:{requested_model:model,client_status:200,raw_finish_reasons:[{index:0,value:'stop'}],usage}});};
+ finish('gm','gemini-4-argon',{prompt_tokens:100000,completion_tokens:1000,prompt_tokens_details:{cached_tokens:60000}});
+ assert.equal(store.charge('chat:gm').micros,750_000);assert.equal(store.charge('chat:gm').basis,'estimate');
+ finish('kp','kept',{prompt_tokens:1000,completion_tokens:1000});
+ assert.equal(store.charge('chat:kp').basis,'configured');assert.equal(store.charge('chat:kp').micros,3000);
+ finish('ls','other',{prompt_tokens:1000,completion_tokens:0});
+ assert.equal(store.charge('chat:ls').basis,'ratio','an empty answer that finished normally is charged');
+});
+
+test('no output from a call that failed or never finished is released, and every charge carries a basis',()=>{
+ const {store,credit}=setup();give(credit,'p:ann',100);
+ credit.chatBegin({account:'ann',requestId:'e1',model:'m',bytes:3000,maxTokens:100});
+ assert.equal(store.charge('chat:e1').basis,'hold');
+ credit.chatFinish({requestId:'e1',bytes:3000,record:{requested_model:'m',client_status:200,usage:{prompt_tokens:90000,completion_tokens:0}}});
+ assert.equal(store.charge('chat:e1').state,'released');assert.equal(store.charge('chat:e1').basis,'released');
+ credit.chatBegin({account:'ann',requestId:'e2',model:'m',bytes:3000,maxTokens:100});
+ credit.chatFinish({requestId:'e2',bytes:3000,record:{requested_model:'m',client_status:200,upstream_error:{code:'x'},raw_finish_reasons:[{index:0,value:'stop'}],usage:{prompt_tokens:900,completion_tokens:0}}});
+ assert.equal(store.charge('chat:e2').state,'released');
+});
+
+test('a correction run refunds charges for calls that returned nothing as append-only entries, once; a dry run changes nothing',()=>{
+ const {store,credit}=setup();give(credit,'p:ann',100);
+ store.settle({key:'chat:z1',micros:2*Y,account:'ann',kind:'chat',units:{input:9000,cached:0,output:0}});
+ store.settle({key:'chat:z2',micros:Y,account:'ann',kind:'chat',units:{input:10,cached:0,output:5}});
+ const run={id:'2026-12-02-empty',rule:'chat-zero-output',before:'2030-01-01T00:00:00Z',reason:'没有产出的调用退回'};
+ const dry=credit.applyCorrections([{...run,dryRun:true}]);
+ assert.deepEqual(dry.map(item=>[item.charges,item.micros,item.applied]),[[1,-2*Y,false]]);assert.equal(store.wallet('p:ann').spent,3*Y);
+ const real=credit.applyCorrections([run]);
+ assert.deepEqual(real[0].people,[{account:'ann',charges:1,micros:-2*Y}]);
+ assert.equal(store.wallet('p:ann').spent,Y);assert.equal(store.charge('chat:z1').micros,2*Y,'the charge row stays as written');
+ assert.deepEqual(store.corrections({account:'ann'}).map(item=>[item.chargeKey,item.micros,item.reason]),[['chat:z1',-2*Y,'没有产出的调用退回']]);
+ assert.deepEqual(credit.applyCorrections([run]),[],'a run applies once');
+});

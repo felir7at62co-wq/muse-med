@@ -20,8 +20,8 @@ import {MICROS_PER_YUAN,CreditError} from './credit-store.mjs';
 export const CREDIT_MODES=Object.freeze(['off','record','enforce']);
 /** The one-time opening grant per person (owner, 12-01): ¥5000. */
 export const OPENING_YUAN=5000;
-/** Prices that do not come from 剧变's list: Volcengine speech recognition per audio hour by service (volc.bigasr.auc_turbo 极速版, volc.bigasr.auc 1.0, volc.seedasr.auc 2.0; public list prices read 11-25) and web search per successful search by source (null = unpriced, recorded at 0). */
-export const DEFAULT_CREDIT_PRICES=Object.freeze({asrPerHour:{flash:4.5,'standard-v1':2.3,'standard-v2':0.8},searchPerCall:{deepseek:0.005,gpt:null,claude:null}});
+/** Prices that do not come from 剧变's list: Volcengine speech recognition per audio hour by service (volc.bigasr.auc_turbo 极速版, volc.bigasr.auc 1.0, volc.seedasr.auc 2.0; public list prices read 11-25), web search per successful search by source (null = unpriced, recorded at 0), and `chatPerMillion`: per-model chat prices in 元 per million tokens `{input, cached, output, estimate?}` that replace 剧变's list for that model (for a model the list prices only with a placeholder ratio); `estimate: true` marks a provisional price, recorded with basis `estimate` (shown 「估」). */
+export const DEFAULT_CREDIT_PRICES=Object.freeze({asrPerHour:{flash:4.5,'standard-v1':2.3,'standard-v2':0.8},searchPerCall:{deepseek:0.005,gpt:null,claude:null},chatPerMillion:{}});
 const RUNWAY_CHECK_MS=600000,STEPS=[80,95,100],OWNER_STEPS=[50,80,95,100],RUNWAY_STEP=1,RUNWAY_DAYS=3;
 const FEN=MICROS_PER_YUAN/100;
 const yuanText=micros=>'¥'+(Math.max(0,micros)/MICROS_PER_YUAN).toFixed(2);
@@ -188,10 +188,20 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   openingChecked.add(id);
   if((store.wallet('p:'+id)?.received??0)===0)openOne(account(id),openingBefore);
  }
+ /** Chat price of one call: the configured per-model price when there is one, else 剧变's list. */
+ function chatYuan(model,{input,cached,output}){
+  const own=prices.chatPerMillion?.[model];
+  if(own&&[own.input,own.cached,own.output].every(value=>typeof value==='number'&&value>=0)){
+   const hit=Math.min(cached,input);
+   return {yuan:((input-hit)*own.input+hit*own.cached+output*own.output)/1e6,state:own.estimate===true?'estimate':'configured',version:null};
+  }
+  return pricing?.tokenYuan(model,{input,cached,output});
+ }
+ const basisOf=price=>!price||price.yuan===null||price.yuan===undefined?'unpriced':price.state==='exact'?'list':price.state==='configured'||price.state==='estimate'?price.state:'ratio';
  function chatEstimate(model,bytes,maxTokens){
   const input=Math.ceil(Math.max(0,bytes)/3),output=Number.isSafeInteger(maxTokens)&&maxTokens>0?maxTokens:8192;
-  const price=pricing?.tokenYuan(model,{input,cached:0,output});
-  return price&&price.yuan!==null?Math.ceil(price.yuan*MICROS_PER_YUAN):0;
+  const price=chatYuan(model,{input,cached:0,output});
+  return price&&price.yuan!==null&&price.yuan!==undefined?Math.ceil(price.yuan*MICROS_PER_YUAN):0;
  }
  const chatKey=id=>'chat:'+id;
 
@@ -239,12 +249,19 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    const input=usage.prompt_tokens??usage.input_tokens,output=usage.completion_tokens??usage.output_tokens;
    const cached=usage.prompt_cache_hit_tokens??usage.prompt_tokens_details?.cached_tokens??usage.input_tokens_details?.cached_tokens??0;
    const labels={model_answered:model,...record?.upstream_request_id?{upstream_request_id:record.upstream_request_id}:{}};
+   // A supplier that answered with an error charges nothing here, even when it reported the input it read.
+   const status=record?.upstream_status??record?.client_status;
+   if(Number.isInteger(status)&&(status<200||status>=300)){store.release(key);return;}
+   // No output from a call that failed or never finished is not charged either (an empty answer that finished normally is).
+   const failed=!!record?.upstream_error||!!record?.error_kind||!(record?.raw_finish_reasons?.length>0);
+   const produced=usage.completion_tokens??usage.output_tokens;
+   if(produced===0&&failed){store.release(key);return;}
    if(Number.isSafeInteger(input)||Number.isSafeInteger(output)){
-    const price=pricing?.tokenYuan(priceModel,{input:input??0,cached,output:output??0});
+    const price=chatYuan(priceModel,{input:input??0,cached,output:output??0});
     const micros=price?.yuan===null||price?.yuan===undefined?0:Math.ceil(price.yuan*MICROS_PER_YUAN);
-    store.settle({key,micros,state:'estimated',units:{input:input??0,cached,output:output??0},labels:{...labels,price_version:price?.version??undefined,basis:price?.yuan===null||!price?'unpriced':price.state==='exact'?'list':'ratio'}});
+    store.settle({key,micros,state:'estimated',units:{input:input??0,cached,output:output??0},labels:{...labels,price_version:price?.version??undefined,basis:basisOf(price)}});
    }else if(record?.upstream_status===200||record?.client_status===200){
-    const price=pricing?.tokenYuan(priceModel,{input:Math.ceil(Math.max(0,bytes)/3),cached:0,output:0});
+    const price=chatYuan(priceModel,{input:Math.ceil(Math.max(0,bytes)/3),cached:0,output:0});
     store.settle({key,micros:price?.yuan?Math.ceil(price.yuan*MICROS_PER_YUAN):0,state:'estimated',units:{},labels:{...labels,basis:'quote'}});
    }else{store.release(key);return;}
    remind(charge.account);
@@ -277,6 +294,30 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
    const priced=Number.isSafeInteger(fields.cost_fen);
    store.settle({key,micros:priced?fields.cost_fen*FEN:0,state:'estimated',units,labels:{model_answered:fields.model??row.model,basis:!priced?'unpriced':fields.cost_state==='exact'?'list':'quote'}});
    remind(row.account_id);
+  },
+  /**
+   * Apply correction runs once each (owner 12-02 11:26: refunds as append-only corrections with a reason). A run names its
+   * rule; `dryRun` only reports what it would do. Rules: `chat-zero-output` refunds in full every estimated chat charge
+   * with no output tokens written before `before` (ISO time).
+   * @param {Array<{id:string,rule:string,before?:string,reason:string,dryRun?:boolean}>} runs Correction runs.
+   * @returns {Array<{id:string,applied:boolean,dryRun:boolean,charges:number,micros:number,people:Array<{account:string,charges:number,micros:number}>}>} What each run did or would do (skipped runs are left out).
+   */
+  applyCorrections(runs){
+   const out=[];
+   for(const run of runs??[]){
+    if(!run||typeof run.id!=='string'||store.meta('correction:'+run.id)!==null)continue;
+    if(run.rule!=='chat-zero-output')throw new CreditError('unknown_correction_rule');
+    const before=Date.parse(run.before??'');if(!Number.isFinite(before))throw new CreditError('invalid_correction_before');
+    const targets=store.zeroOutputChats({before}),people=new Map();
+    let micros=0;
+    for(const charge of targets){
+     if(!run.dryRun)store.correct({correctionId:run.id,chargeKey:charge.key,micros:-charge.micros,reason:run.reason});
+     micros-=charge.micros;const person=people.get(charge.account)??{account:charge.account,charges:0,micros:0};person.charges++;person.micros-=charge.micros;people.set(charge.account,person);
+    }
+    if(!run.dryRun)store.meta('correction:'+run.id,new Date(now()).toISOString());
+    out.push({id:run.id,applied:!run.dryRun,dryRun:!!run.dryRun,charges:targets.length,micros,people:[...people.values()].sort((a,b)=>a.micros-b.micros)});
+   }
+   return out;
   },
   /** Refuse a new paid call (transcription, search) when nothing is left. @param {string} id Account. @returns {object|null} Refusal or null. */
   check(id){

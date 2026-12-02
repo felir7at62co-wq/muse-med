@@ -111,7 +111,7 @@ test('running daily totals follow charges, corrections and releases without scan
 test('a version 1 ledger gains the meta table when opened and keeps its rows',()=>{
  const db=new DatabaseSync(':memory:');
  const first=createCreditStore(db);grant(first,'ann',5);
- db.exec('DROP TABLE meta;PRAGMA user_version=1;');
+ db.exec('DROP TABLE meta;DROP TABLE corrections;PRAGMA user_version=1;');
  const again=createCreditStore(db);
  assert.equal(db.prepare('PRAGMA user_version').get().user_version,2);
  assert.equal(again.wallet('p:ann').received,5*Y);

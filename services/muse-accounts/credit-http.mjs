@@ -82,6 +82,10 @@ export function createCreditHttp({credit,store,accounts,now=Date.now}){
    const wallet=params.get('wallet')??'p:'+viewer;if(!mayReadWallet(viewer,wallet))throw fail('forbidden',403);
    reply(res,200,{wallet,items:store.transfers({wallet,limit:Number(params.get('limit')??50)||50}).map(item=>({...item,fen:item.micros/FEN,micros:undefined,actor_name:item.actor==='system'?'系统':credit.nameOf(item.actor)}))});return;
   }
+  if(path==='/api/muse/credit/corrections'&&req.method==='GET'){
+   const [account]=people(viewer,params.get('who')??'me')??[viewer];
+   reply(res,200,{account,items:store.corrections({account,limit:Number(params.get('limit')??50)||50}).map(item=>({...item,fen:item.micros/FEN,micros:undefined}))});return;
+  }
   if(path==='/api/muse/credit/notices'&&req.method==='GET'){
    const scope=credit.scope(viewer);
    reply(res,200,{items:store.notices({account:scope.all?null:viewer,limit:50})});return;
