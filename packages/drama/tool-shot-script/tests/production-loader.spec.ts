@@ -260,6 +260,48 @@ it('surfaces unreadable preview storage and rechecks the live specification befo
   expect(f.cards.size).toBe(0)
 })
 
+it('freezes the live reference mode for Huan Chang production with images and requires a refresh for old plans', async () => {
+  const f = await fixture()
+  const selection = (await f.service.initialize(f.agent))!
+  const catalogue: unknown = JSON.parse(await readFile(new URL(
+    '../../../jubian/jubian-api/tests/fixtures/catalogue-huanchang-20261114.json', import.meta.url), 'utf8'))
+  vi.spyOn(f.service, 'current').mockReturnValue({ ...selection, key: '93:480p', modelId: 'doubao-seedance-2.5',
+    platformId: 'FZ_HUAN_CHANG', standardId: 93, resolution: '480p', genTypes: [3, 4] })
+  f.respond((path, data) => path === '/model/charge/getSelectList' ? catalogue : data)
+
+  const report = await f.preview({ gen_type: 4 })
+  const referenceMode = { genType: 3, modelGenerationTypeId: 114 }
+  const promptMode = { genType: 4, modelGenerationTypeId: 113 }
+  expect(report.model).toMatchObject(referenceMode)
+  const plan = JSON.parse(await readFile(String(report.plan_path), 'utf8')) as ProductionPlan
+  expect(plan.packages.some(pack => pack.images.length > 0)).toBe(true)
+
+  const { fingerprint: _fingerprint, ...body } = plan
+  const oldBody = { ...body, model: { ...body.model, ...promptMode } }
+  const oldFingerprint = stableSha256(oldBody)
+  const oldPlanPath = join(f.root, '.muse', 'production', `${oldFingerprint}.json`)
+  const oldBytes = JSON.stringify({ ...oldBody, fingerprint: oldFingerprint })
+  await writeFile(oldPlanPath, oldBytes)
+  expect(await f.call({ method: 'apply', plan_path: oldPlanPath })).toMatchObject({
+    status: 'reference_video_mode_needs_update', paid_requests: 0,
+  })
+  expect(f.calls.every(call => call.method === 'GET')).toBe(true)
+  const updated = await f.call({ method: 'update', plan_path: oldPlanPath })
+  expect(updated.model).toMatchObject(referenceMode)
+  expect(await readFile(oldPlanPath, 'utf8')).toBe(oldBytes)
+  expect(await f.call({ method: 'apply', plan_path: updated.plan_path })).toMatchObject({ saved: 1, paid_requests: 0 })
+  const writes = f.calls.filter(call => ['POST', 'PUT'].includes(call.method) && call.path === '/aigc/storyboard')
+  expect(writes.length).toBeGreaterThan(0)
+  for (const { body: saved } of writes) {
+    expect(saved?.isGenerate).toBe(0)
+    expect(JSON.parse(String(saved?.modelConfig))).toMatchObject(referenceMode)
+  }
+
+  f.assets.length = 0
+  f.materials.length = 0
+  expect((await f.preview({ gen_type: 4 })).model).toMatchObject(promptMode)
+})
+
 it('keeps the previous manifest when one package has an uncertain free-write outcome', async () => {
   const f = await fixture(), report = await f.preview()
   const path = join(f.root, 'episode_packages', '01', 'package.json')

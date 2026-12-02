@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { JUBIAN_TOKEN_REF, JubianLedger, configuredJubianClient } from '@deepseek-ai/dsh-jubian'
-import { readScript, resolveVideoModel, stableSha256, storyboardMaterials } from '@deepseek-ai/dsh-jubian-api'
+import { readScript, referenceVideoModeCorrection, resolveVideoModel, stableSha256, storyboardMaterials } from '@deepseek-ai/dsh-jubian-api'
 import { writeFileAtomic, withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -278,6 +278,12 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
       config.candidateLimit, actionShotSeconds, speechCharsPerSecond)
     plan.requirements = [...requirements.values()]
     if (plan.packages.length > config.maxPackages) throw new Error('制作范围超过部署的视频包上限；按分集缩小本次范围。')
+    const referenceType = referenceVideoModeCorrection(plan.model)
+    if (referenceType !== undefined && plan.packages.some(pack => pack.images.length > 0)) {
+      const { duration: _referenceDuration, genNum: _referenceGenNum, ...referenceSelectors } =
+        resolveVideoModel(models, { ...model, genType: referenceType })
+      plan.model = { ...plan.model, ...referenceSelectors }
+    }
     const boards = await productionRows(client, plan.script_id, 'storyboard', config.pageSize, config.pageLimit, signal)
     const usedTargets = new Set<number>()
     for (const pack of plan.packages) {
@@ -366,6 +372,10 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
         return view(plan, await savePlan(plan), request)
       }
       const plan = previous
+      if (referenceVideoModeCorrection(plan.model) !== undefined && plan.packages.some(pack => pack.images.length > 0)) {
+        return { status: 'reference_video_mode_needs_update', paid_requests: 0, plan_path: path,
+          next: '旧方案包含图片，但冻结的是欢畅 Seedance 2.5 提示词模式。用 muse_production update 刷新方案并核对参考图模式，再发布。' }
+      }
       const bound = z.object({ jubian_script_id: z.number().int().positive() }).parse(JSON.parse(await readFile(join(plan.project_dir, 'project_config.json'), 'utf8')))
       if (bound.jubian_script_id !== plan.script_id) throw new Error('项目绑定已变化；重新预览当前项目，不按旧方案写入。')
       if (productionHash(await readFile(plan.source_path)) !== plan.source_sha256) return { status: 'source_changed', paid_requests: 0,
