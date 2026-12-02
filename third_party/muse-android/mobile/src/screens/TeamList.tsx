@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Pressable, StyleSheet, Text, View, SectionList, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
-import type { Bot, Room } from '../connection.ts'
+import type { Bot, Room, TeamState } from '../connection.ts'
 import { useTeam } from '../team/context.tsx'
 import { roomHasPending } from '../nav/pending.ts'
 import { botMarkState, botPreviewKind, hasUnreadBotReply } from '../team/mark-state.ts'
@@ -49,7 +49,6 @@ export function TeamList({ onOpen, query = '', current }: { onOpen: (target: Cha
   const lang = getLang()
   const mainList = bots.filter(bot => mains.has(bot.id) && bot.hidden !== true && (needle === '' || (bot.name ?? '').toLowerCase().includes(needle)))
   const workRooms = team?.work?.rooms ?? {}
-  const approvals = (Array.isArray(team?.work?.approvals) ? team.work.approvals : []).filter(a => a?.answerable !== false)
 
   const entries = useMemo(() => {
     const rooms = Array.isArray(team?.rooms) ? team.rooms : []
@@ -65,27 +64,8 @@ export function TeamList({ onOpen, query = '', current }: { onOpen: (target: Cha
 
   const emptyMessage = teamListEmptyMessage(team !== null, needle, mainList.length + entries.length)
 
-  const preview = (bot: Bot): string | undefined => {
-    const line = botPreviewKind(team, bot)
-    if (line.kind === 'answer') return t('Waiting for your answer')
-    if (line.kind === 'approval') return t('Waiting for your approval')
-    if (line.kind === 'doing') return `${workPhrase(line.doing as WorkDetail | string | undefined)}…`
-    if (line.kind === 'group' && line.groupEntry !== undefined) {
-      const room = team?.rooms?.find(r => r.id === line.roomId)
-      return `${room !== undefined ? roomTitle(room) : t('a group chat')} · ${workPhrase(line.groupEntry)}…`
-    }
-    if (line.kind === 'waiting') return t('Waiting for your answer')
-    return cleanPreview(bot.preview) ?? bot.role
-  }
-  const roomPreview = (room: Room): string | undefined => {
-    if (approvals.some(a => a?.roomId === room.id)) return t('Waiting for your approval')
-    const members = Array.isArray(workRooms[room.id]) ? workRooms[room.id] : []
-    if (members.length > 0) {
-      const name = bots.find(b => b.id === members[0]?.botId)?.name ?? ''
-      return `${name} · ${workPhrase(members[0])}…${members.length > 1 ? ` +${members.length - 1}` : ''}`
-    }
-    return room.preview
-  }
+  const preview = (bot: Bot): string | undefined => botPreviewLine(team, bot)
+  const roomPreview = (room: Room): string | undefined => roomPreviewLine(team, room)
 
   return (
     <View style={styles.root}>
@@ -129,6 +109,34 @@ export function TeamList({ onOpen, query = '', current }: { onOpen: (target: Cha
       />
     </View>
   )
+}
+
+// The one line under a Bot's name: what it waits on or is doing, else its latest message. The
+// home page (muse/Home.tsx) shows the same lines.
+export function botPreviewLine(team: TeamState | null, bot: Bot): string | undefined {
+  const line = botPreviewKind(team, bot)
+  if (line.kind === 'answer') return t('Waiting for your answer')
+  if (line.kind === 'approval') return t('Waiting for your approval')
+  if (line.kind === 'doing') return `${workPhrase(line.doing as WorkDetail | string | undefined)}…`
+  if (line.kind === 'group' && line.groupEntry !== undefined) {
+    const room = team?.rooms?.find(r => r.id === line.roomId)
+    return `${room !== undefined ? roomTitle(room) : t('a group chat')} · ${workPhrase(line.groupEntry)}…`
+  }
+  if (line.kind === 'waiting') return t('Waiting for your answer')
+  return cleanPreview(bot.preview) ?? bot.role
+}
+
+// The one line under a group's name: an approval it waits on, who in it is working, else its latest message.
+export function roomPreviewLine(team: TeamState | null, room: Room): string | undefined {
+  const approvals = (Array.isArray(team?.work?.approvals) ? team.work.approvals : []).filter(a => a?.answerable !== false)
+  if (approvals.some(a => a?.roomId === room.id)) return t('Waiting for your approval')
+  const workRooms = team?.work?.rooms ?? {}
+  const members = Array.isArray(workRooms[room.id]) ? workRooms[room.id] : []
+  if (members.length > 0) {
+    const name = (team?.bots ?? []).find(b => b.id === members[0]?.botId)?.name ?? ''
+    return `${name} · ${workPhrase(members[0])}…${members.length > 1 ? ` +${members.length - 1}` : ''}`
+  }
+  return room.preview
 }
 
 function BotRow({ bot, p, dark, mains, state, shown, preview, unread, selected, onPress }: {

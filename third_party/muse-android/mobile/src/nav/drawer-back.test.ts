@@ -170,12 +170,10 @@ test('canBackOpenDrawer returns false before navigator state exists and for moda
   assert.equal(canBackOpenDrawer({ routes: [{ key: 'c', name: 'Chat' }, { key: 'n', name: 'Needs' }], index: 1 }), false)
 })
 
-test('Drawer.tsx and ShellB.tsx wire Android hardwareBackPress through handleDrawerBack and canBackOpenDrawer', () => {
+// Muse: the home page (muse/Home.tsx) replaces the drawer, so ShellB no longer mounts it; the drawer keeps its back handling.
+test('Drawer.tsx wires Android hardwareBackPress through handleDrawerBack', () => {
   const drawerSource = readFileSync(new URL('./Drawer.tsx', import.meta.url), 'utf8')
-  const shellSource = readFileSync(new URL('./ShellB.tsx', import.meta.url), 'utf8')
 
   assert.doesNotMatch(drawerSource, /if\s*\(x\.value\s*>\s*-width\)\s*\{\s*close\(\)/)
   assert.match(drawerSource, /handleDrawerBack\(/)
-  assert.match(shellSource, /canBackOpenDrawer\(/)
-  assert.match(shellSource, /backOpens=/)
 })
