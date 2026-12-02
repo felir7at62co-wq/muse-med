@@ -181,6 +181,20 @@ it('reports a stalled Git version check as unavailable before initializing a clo
   expect(readdirSync(join(root, 'cache'))).toEqual([])
 })
 
+it.each([
+  ['SSL certificate problem: unable to get local issuer certificate', 'network'],
+  ['gnutls_handshake() failed: The TLS connection was non-properly terminated.', 'network'],
+  ['git@tls-assets.example: Permission denied (publickey).', 'denied'],
+])('classifies the transport diagnostic %s as %s', async (diagnostic, reason) => {
+  // Git launches this local transport, allowing the same diagnostic to be exercised on each platform without a remote.
+  const script = join(root, 'transport.cjs')
+  writeFileSync(script, `console.error(${JSON.stringify(diagnostic)}); process.exit(1)\n`)
+  vi.stubEnv('PLUGIN_MARKET_TEST_NODE', process.execPath)
+  vi.stubEnv('PLUGIN_MARKET_TEST_TRANSPORT', script)
+  vi.stubEnv('GIT_SSH_COMMAND', '"$PLUGIN_MARKET_TEST_NODE" "$PLUGIN_MARKET_TEST_TRANSPORT"')
+  await expectRejection(cache().read('ssh://git@tls-assets.example/team/plugins.git', undefined, 'README.md', 100, signal), { reason }, diagnostic)
+})
+
 it('reports a repository Git cannot fetch as denied', async () => {
   const repositories = cache()
   const missing = pathToFileURL(join(root, 'missing')).href
@@ -342,7 +356,7 @@ it('stops Git when the caller cancels or the service is disposed', async () => {
 
 it('reports file contents Git can no longer fetch and deletes the clone, ignoring an inherited GIT_DIR', async () => {
   vi.stubEnv('GIT_DIR', join(root, 'elsewhere'))
-  const source = repository('j', { 'README.md': 'x', 'b.png': 'b' })
+  const source = repository('plugins-tls-SSL', { 'README.md': 'x', 'b.png': 'b' })
   const repositories = cache()
   await repositories.read(source.url, source.commit, 'README.md', 100, signal)
   rmSync(source.dir, { recursive: true, force: true })
