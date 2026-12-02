@@ -20,7 +20,7 @@ export interface Config {
   targetId?: string
   /** Minutes after an attention mark before the Host sends its own notice when the agent sent none. */
   fallbackMinutes?: number
-  /** Minutes a running task's execution Session may show no activity before one stall notice; 0 disables. */
+  /** Optional progress alert after this many quiet minutes. Defaults to 0 so automatic recovery can proceed quietly. */
   stallMinutes?: number
 }
 
@@ -29,7 +29,7 @@ export const Config: z<Config> = z.object({
   botId: z.string(),
   targetId: z.string(),
   fallbackMinutes: z.natural().min(1).default(15),
-  stallMinutes: z.natural().default(20),
+  stallMinutes: z.natural().default(0),
 })
 
 /** Same-Host DSH-IM delivery service, read structurally so Muse keeps no build dependency on the IM package. */
@@ -171,7 +171,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       // A Session's last recorded event, or the moment it was first seen running; one notice per quiet period.
       const lastActivity = new Map<string, number>()
       const stallNotified = new Map<string, number>()
-      const stallMs = (config.stallMinutes ?? 20) * 60_000
+      const stallMs = (config.stallMinutes ?? 0) * 60_000
       const stopEvents = scope.on('session/event', (session) => { lastActivity.set(session.id, Date.now()) }, { global: true })
       const checkStalls = async (): Promise<void> => {
         const now = Date.now()
@@ -184,9 +184,9 @@ export function apply(ctx: Context, config: Config = {}): void {
           const status = await activity?.describe?.(task.sessionId).catch(() => undefined)
           const minutes = Math.floor((now - since) / 60_000)
           await deliver(formatNotice(`任务疑似卡住：${task.title}`,
-            `执行会话已 ${minutes} 分钟没有任何新动作，协调器不会自动处理这种情况。\n\n`
+            `按已配置的进度提醒，执行会话已 ${minutes} 分钟没有新动作。\n\n`
             + (status === undefined ? '' : `当前状态：${status}\n\n`)
-            + '请打开 Muse 查看该会话：若在等待长时间任务可不处理；若确实卡住，停止该任务后重新派发。', task.sessionId), owner.signal)
+            + '正在等待的任务可继续运行。协调器如需人工处理，会另行通知。', task.sessionId), owner.signal)
             .catch((error: unknown) => { ctx.logger('muse-unattended-notify').warn('Stall notice failed', error) })
         }
       }

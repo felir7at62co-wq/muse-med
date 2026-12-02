@@ -169,12 +169,15 @@ it('reads running Sessions only from the latest revision', () => {
     { id: 'empty', title: 'x', attempts: [] }])).toEqual([{ title: '裴总第3集', sessionId: 'worker-7' }])
 })
 
-it('waits the default twenty minutes before a stall notice', async () => {
+it('leaves silent running work to automatic recovery and escalates only a later attention mark by default', async () => {
   vi.useFakeTimers()
   onTestFinished(() => { vi.useRealTimers() })
-  const { sent } = await host({ botId: 'bot_1', targetId: 'alerts' }, coordinatorWith(true, [running]))
-  await vi.advanceTimersByTimeAsync(19 * 60_000)
+  const coordinator = coordinatorWith(true, [running])
+  const { sent } = await host({ botId: 'bot_1', targetId: 'alerts' }, coordinator)
+  await vi.advanceTimersByTimeAsync(90 * 60_000)
   expect(sent).toEqual([])
-  await vi.advanceTimersByTimeAsync(3 * 60_000)
+  coordinator.update([marked(Date.now())])
+  await vi.advanceTimersByTimeAsync(15 * 60_000)
   expect(sent).toHaveLength(1)
+  expect(sent[0]!.text).toContain('剧变登录失效')
 })
