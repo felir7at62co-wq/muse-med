@@ -1,6 +1,7 @@
 /** Reconcile rejected episode presentations with later native deliveries in the same assignment. */
 import { basename, dirname, extname, resolve } from 'node:path'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-working-directory'
+import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 import { z } from 'zod'
 
 const presentation = z.object({ files: z.array(z.object({ path: z.string() })) })
