@@ -45,9 +45,9 @@ Host 同时挂载 [`dsh-session-activity`](../session-activity/README.zh.md) 时
 
 `coordinator_reconcile` 请求核对空闲原执行会话中的工作，主会话无需先读取其历史。它检查预期任务修订，记录执行会话当前日志位置；可选的 `expected_worker_seq` 与该位置不同时拒绝。它保存新修订，仅发送协调上下文，不重放用户业务命令，也不改变执行会话的模型或目录。当本轮任务说明与用户输入仍是当前输入时，执行守卫只允许 `read`、`read_image`、`glob`、`grep`、`present` 和 `coordinator_report`，拒绝 shell、下载、生成、写入、委派和工具传输。新的直接用户输入一经消费即恢复普通能力。执行会话核对既有工作并按新修订汇报；后续协调业务执行需要另外派发已授权任务。有待处理输入、活跃后代或作业、`expected_worker_seq` 不符、所有者不符或请求 key 冲突时拒绝操作；因忙碌被拒时，错误提示主会话等待下一条回执，不要重新派发。相同请求重试复用已有意图与回执。
 
-<a id="understand-the-implementation"></a>
 执行会话上报完成时，协调器通过 `deliverables/validate-completion` 传递已核对的工作会话记录和当前任务起点。桌面交付策略核对被退回的视频是否已在同项目、同一集重新呈现。执行会话仍可提交说明并上报阻塞。
 
+<a id="understand-the-implementation"></a>
 ## 实现说明
 
 经校验的 `muse_coordination` 存储域在创建会话或发送消息前持久化任务意图。同一主会话内请求 key 唯一；完全相同的重试返回已有任务，冲突复用会被拒绝。每轮保留固定执行会话和消息标识、原始事件位置及此前回执。当前存储域写入版本 2，同时兼容读取版本 1；打开既有配置或回滚前，遵循[升级指南](../../../docs/upgrade-guide/v0.2.2-rc.2/muse-coordination-reconciliation/guide.zh.md)。
