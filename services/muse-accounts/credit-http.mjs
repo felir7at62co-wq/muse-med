@@ -10,7 +10,7 @@ import {CreditError,CHARGE_KINDS} from './credit-store.mjs';
 const MAX_BODY=8192,DAY=86400000,FEN=10_000;
 const reply=(res,status,value)=>{res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});res.end(JSON.stringify(value));};
 const fail=(code,status=400,reason)=>Object.assign(new CreditError(code,status),reason?{reason}:{});
-const REASONS={forbidden:'你不能动这笔钱（只能分你管得着的额度）',not_enough:'这个池子里剩的钱不够',request_conflict:'这个 request_id 已经用过，内容不一样',invalid_amount:'金额要是正整数（分）'};
+const REASONS={forbidden:'你不能动这笔钱（只能分你管得着的额度）',not_enough:'这个池子里剩的钱不够',request_conflict:'这个 request_id 已经用过，内容不一样',invalid_amount:'金额要是正整数（分）',placement_changed:'收款人已换部门，请重新核对',recipient_unavailable:'收款账号已停用或不存在，请重新选人'};
 
 async function readJson(req){
  let size=0;const chunks=[];
@@ -80,6 +80,13 @@ export function createCreditHttp({credit,store,accounts,now=Date.now}){
    const rows=store.charges({account,limit:kind?200:limit,...Number.isSafeInteger(before)?{before}:{}}).filter(row=>!kind||row.kind===kind).slice(0,limit);
    reply(res,200,{account,items:rows.map(chargeView),next:rows.length===limit?rows.at(-1).createdAt:null});return;
   }
+  if(path==='/api/muse/credit/recipients'&&req.method==='GET'){
+   const scope=credit.scope(viewer),sources=[...scope.wallets];
+   const people=accounts.list().filter(item=>!item.disabled&&(scope.all||scope.accounts.has(item.id)))
+    .map(({id,username})=>({id,username,name:credit.nameOf(id),group:credit.groupOf(id)??null,dept:credit.deptOf(id)??null}));
+   const items=[...sources,...people.map(({id})=>'p:'+id)].map(id=>walletView(store.wallet(id))).filter(Boolean);
+   reply(res,200,{mode:credit.mode(),people,sources,items});return;
+  }
   if(path==='/api/muse/credit/wallets'&&req.method==='GET'){
    const scope=credit.scope(viewer);
    const list=scope.all?['company',...store.wallets('d:'),...store.wallets('g:'),...store.wallets('p:')].map(item=>typeof item==='string'?store.wallet(item):item).filter(Boolean)
@@ -100,9 +107,12 @@ export function createCreditHttp({credit,store,accounts,now=Date.now}){
   }
   if(path==='/api/muse/credit/transfer'&&req.method==='POST'){
    const body=await readJson(req);
-   if(!body||typeof body!=='object'||Object.keys(body).some(key=>!['request_id','from','to','fen','reason','via'].includes(key)))throw fail('invalid_request');
+   if(!body||typeof body!=='object'||Object.keys(body).some(key=>!['request_id','from','to','fen','reason','via','expected_dept'].includes(key)))throw fail('invalid_request');
    if(typeof body.request_id!=='string'||!/^[A-Za-z0-9_-]{8,64}$/.test(body.request_id))throw fail('invalid_request_id');
-   const result=credit.transfer({actor:viewer,requestId:body.request_id,from:body.from,to:body.to,fen:body.fen,reason:typeof body.reason==='string'?body.reason:null,via:body.via??'console'});
+   const expectedDept=body.expected_dept;
+   if(expectedDept!==undefined&&(typeof body.to!=='string'||!body.to.startsWith('p:')||expectedDept!==null&&
+     (typeof expectedDept!=='string'||!/^[A-Za-z0-9_.:-]{1,96}$/.test(expectedDept))))throw fail('invalid_request');
+   const result=credit.transfer({actor:viewer,requestId:body.request_id,from:body.from,to:body.to,fen:body.fen,reason:typeof body.reason==='string'?body.reason:null,via:body.via??'console',expectedDept});
    reply(res,result.repeated?200:201,{repeated:result.repeated,legs:result.legs.map(leg=>({from:leg.from,to:leg.to,fen:leg.micros/FEN})),from:walletView(store.wallet(body.from)),to:walletView(store.wallet(body.to))});return;
   }
   throw fail('not_found',404);

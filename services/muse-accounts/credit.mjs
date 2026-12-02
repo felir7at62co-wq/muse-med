@@ -405,16 +405,21 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   },
   /**
    * Move money as `actor`. A grant from the company to a person or a group is booked through the receiver's department.
-   * @param {object} input `{actor, requestId, from, to, fen, reason?, via:'console'|'muse'}`.
+   * @param {object} input `{actor, requestId, from, to, fen, reason?, via:'console'|'muse', expectedDept?}`. A confirmed personal grant carries the expected department id, or null for an unassigned recipient.
    * @returns {object} Transfer result plus `from`, `to` money after it.
    * @throws {CreditError} `forbidden` (403), `not_enough` (409), `request_conflict` (409) or invalid input (400).
    */
-  transfer({actor,requestId,from,to,fen,reason=null,via}){
+  transfer({actor,requestId,from,to,fen,reason=null,via,expectedDept}){
    if(!Number.isSafeInteger(fen)||fen<=0||fen>100_000_000)throw new CreditError('invalid_amount');
    if(via!=='console'&&via!=='muse')throw new CreditError('invalid_via');
    const micros=fen*FEN;
    if(!allowed(actor,from,to))throw new CreditError('forbidden',403);
    const receiverDept=to.startsWith('p:')?deptOf(to.slice(2)):to.startsWith('g:')?deptOf(to.slice(2)):undefined;
+   if(expectedDept!==undefined){
+    const recipient=to.startsWith('p:')?account(to.slice(2)):null;
+    if(!recipient||recipient.disabled)throw new CreditError('recipient_unavailable',409);
+    if((receiverDept??null)!==expectedDept)throw new CreditError('placement_changed',409);
+   }
    const legs=from==='company'&&receiverDept&&!to.startsWith('d:')?[{from,to:'d:'+receiverDept,micros},{from:'d:'+receiverDept,to,micros}]:[{from,to,micros}];
    return store.transfer({requestKey:'tx:'+actor+':'+requestId,legs,actor,via,reason});
   },
