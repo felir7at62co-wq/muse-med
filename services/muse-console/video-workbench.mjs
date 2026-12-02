@@ -20,7 +20,7 @@ export const MAKING=Object.freeze(['queued','running','uncertain']);
 /**
  * Video project reader and writer over the gateway.
  * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number}} options Loopback gateway origin, cookie name and test seams.
- * @returns {{projects:Function,project:Function,episode:Function,clips:Function,media:Function,updateShot:Function,choose:Function,quote:Function,submit:Function,me:Function,job:Function}}
+ * @returns {{projects:Function,project:Function,episode:Function,clips:Function,clip:Function,media:Function,updateShot:Function,choose:Function,quote:Function,submit:Function,me:Function,job:Function}}
  *  Calls taking the viewer's bare cookie value; refusals throw `SourceError` whose `reason` is the gateway's own Chinese sentence when it gave one.
  */
 export function createVideoProjectsSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=10_000}){
@@ -62,7 +62,14 @@ export function createVideoProjectsSource({origin,cookieName,fetch:request=globa
    return body.clips.filter(plain);
   },
   /**
-   * Where a clip's video is: a signed one-hour https link for ours, the 剧变 task ids for theirs.
+   * One clip with its trace.
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {string} id Clip id.
+   * @returns {Promise<object>} Clip.
+   */
+  async clip(cookie,id){return object(await get(cookie,'clips/'+need(id,'clip')));},
+  /**
+   * Where a clip's video is: a signed one-hour https link (ours, or a 剧变 clip while 剧变 gives one), else the 剧变 task ids.
    * @param {string} cookie Viewer's session cookie value.
    * @param {string} id Clip id.
    * @returns {Promise<{url:string}|{jubian:object}>} Link or ids.
@@ -184,7 +191,8 @@ export function assetVersion(item,version){
 }
 
 /**
- * Fields of the video job that (re)makes one shot, from its prompt, the asset pictures it names, and its parameters over the project's defaults.
+ * Fields of the video job that (re)makes one shot, from its prompt, the asset pictures it names, and its parameters over the project's
+ * defaults; its clip is recorded as asked for in the console.
  * @param {{project:object,episode:object,shot:object,refs:string[],replaces?:string|null}} input Project, episode, shot, the gateway result references of its asset pictures, and the clip it replaces.
  * @returns {object} Body for the quote and submit calls, without `request_id`.
  */
@@ -193,7 +201,7 @@ export function videoJob({project,episode,shot,refs,replaces=null}){
  const seconds=Math.min(15,Math.max(4,Math.ceil(params.seconds??shot.seconds??4)));
  return {model:params.model,prompt:shot.prompt,duration_sec:seconds,...params.resolution?{resolution:params.resolution}:{},ratio:params.ratio??project.ratio??'9:16',
   audio:params.audio??true,...refs.length?{refs:refs.slice(0,9)}:{},project:project.name.slice(0,40),episode:episode.number,carded:true,
-  clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shot.id],...replaces?{replaces}:{}}};
+  clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shot.id],...replaces?{replaces}:{},via:'console'}};
 }
 
 const quiet=async promise=>{try{return await promise;}catch(error){if(error?.name!=='SourceError')throw error;return undefined;}};

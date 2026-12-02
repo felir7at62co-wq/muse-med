@@ -581,14 +581,20 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:name+' · 工作台',body:body(),css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION}),
    undefined,{'content-security-policy':MEDIA_CSP});
  }
- // A clip's video: a fresh signed link for this viewer, so the page's address for it stays the same between renderings.
+ // A clip's video: a fresh signed link for this viewer, so the page's address for it stays the same between renderings. A 剧变
+ // clip plays from the link 剧变 gives this viewer now; without one it opens the console's page of its 剧变 project.
  async function clipMedia(res,ctx,params){
   const id=params.get('id')??'';
   if(!/^cl_[0-9a-f]{16}$/.test(id)||!sources.videoProjects)throw status('not_found',404);
   let media;
   try{media=await sources.videoProjects.media(ctx.viewer.session,id);}
   catch(error){if(error?.name!=='SourceError')throw error;send(res,error.upstream===404||error.upstream===409?404:502,'','text/plain; charset=utf-8');return;}
-  if(!media.url){send(res,404,'','text/plain; charset=utf-8');return;}
+  if(!media.url){
+   const clip=await sources.videoProjects.clip(ctx.viewer.session,id).catch(error=>{if(error?.name!=='SourceError')throw error;return null;});
+   const script=/^\d{1,18}$/.test(String(clip?.jubian?.script_id??''))?String(clip.jubian.script_id):null;
+   if(!script){send(res,404,'','text/plain; charset=utf-8');return;}
+   redirect(res,base+'/jubian/project?id='+script);return;
+  }
   res.writeHead(302,{...HEADERS,location:media.url,'referrer-policy':'no-referrer'});res.end();
  }
  // 换版本, 改提示词 and 出视频: the gateway checks who may change the project; its Chinese refusal is shown as written.
