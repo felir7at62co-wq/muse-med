@@ -19,7 +19,7 @@ const { outputFiles } = await build({
   stdin: {
     contents: [
       "export { SHELL_CSS } from './src/client/styles.js'",
-      "export { SIDEBAR_CSS, TeamSidebar, PluginsButton } from './src/client/sidebar.js'",
+      "export { SIDEBAR_CSS, TeamSidebar, PluginsButton, QuotaBar } from './src/client/sidebar.js'",
       "export { dshCollapsed, installFrameWatch } from './src/client/frame-watch.js'",
       "export { noteClientError, startFailures } from './src/client/diagnostics.js'",
       "export { installLocale } from './src/client/i18n.js'",
@@ -73,7 +73,7 @@ const sandbox = {
   window: viewport,
 }
 runInNewContext(outputFiles[0].text, sandbox)
-const { SHELL_CSS, SIDEBAR_CSS, TeamSidebar, PluginsButton, dshCollapsed, installFrameWatch, noteClientError, startFailures, installLocale } = module.exports
+const { SHELL_CSS, SIDEBAR_CSS, TeamSidebar, PluginsButton, QuotaBar, dshCollapsed, installFrameWatch, noteClientError, startFailures, installLocale } = module.exports
 
 function navigationSidebar(wide, { leftDrawer = false } = {}) {
   const calls = []
@@ -1142,4 +1142,26 @@ test('TeamSidebar leaves an already-collapsed DSH Desktop sidebar alone', async 
       document.documentElement.removeAttribute('data-bt-collapsing')
     }
   })
+})
+
+test('the account usage bar shows what is left of the person\'s money, red with the lead\'s name once it is used up', () => {
+  const textOf = node => (node === null || node === undefined || typeof node === 'boolean' ? ''
+    : typeof node === 'string' || typeof node === 'number' ? String(node)
+      : Array.isArray(node) ? node.map(textOf).join('') : textOf(node.props?.children))
+  const me = { mode: 'enforce', total_fen: 500_000, used_fen: 400_000, left_fen: 100_000, lead_name: '王五' }
+  const bar = QuotaBar({ credit: me })
+  assert.equal(bar.props.role, 'meter')
+  assert.equal(bar.props['aria-valuenow'], 80)
+  assert.equal(bar.props['data-out'], undefined)
+  assert.equal(textOf(bar), '¥1,000.00 left of ¥5,000.00')
+  assert.equal(bar.props.title, 'Used ¥4,000.00 · left ¥1,000.00 · total ¥5,000.00')
+  const out = QuotaBar({ credit: { ...me, used_fen: 500_000, left_fen: 0 } })
+  assert.equal(out.props['data-out'], '')
+  assert.equal(textOf(out), 'Quota used up · ask 王五')
+  assert.equal(textOf(QuotaBar({ credit: { ...me, total_fen: 0, used_fen: 0, left_fen: 0, lead_name: null } })), 'No quota yet')
+  const rail = QuotaBar({ credit: me, rail: true })
+  assert.equal(rail.props['data-rail'], '')
+  assert.equal(textOf(rail), '')
+  assert.match(rail.props.title, /¥1,000.00 left of ¥5,000.00/)
+  for (const hidden of [null, undefined, { ...me, mode: 'off' }]) assert.equal(QuotaBar({ credit: hidden }), null)
 })

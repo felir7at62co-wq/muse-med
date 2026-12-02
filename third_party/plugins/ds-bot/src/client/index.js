@@ -45,6 +45,8 @@ import { CONSOLE_FIGURES_CSS } from './console-figures.js'
 
 // Cards drawn as their own block across the conversation, with a full-screen button, instead of inside a bubble.
 const BLOCK_CARD_TOOLS = new Set([CUT_TOOL, ASSET_TOOL, CONSOLE_TOOL])
+// Muse: how often the account usage bar reads the person's money again.
+const CREDIT_READ_MS = 60_000
 import { SaveFileAction } from './file-save.js'
 import { fileMentionSource } from './mention-source.js'
 import { FailureCell, TURN_ERROR_CSS } from './turn-error.js'
@@ -789,6 +791,25 @@ export function apply(ctx) {
     read()
     const off = scope.remote.$on('muse-account/session-changed', read)
     scope.effect(() => () => { live = false; museAccount = null; off() }, 'ds-bot: muse account name')
+    // Muse: the person's money for the usage bar beside the account capsule, read every minute, on an account change
+    // and after a turn the money ledger refused. A failed read (signed out, no ledger) hides the bar.
+    const readCredit = () => {
+      if (typeof scope.remote.museAccount.credit !== 'function') return
+      void scope.remote.museAccount.credit().then(
+        (result) => { if (live) ui.set(state => ({ ...state, museCredit: result.ok ? result.value : null })) },
+        quietly('muse money'),
+      )
+    }
+    readCredit()
+    const creditTimer = setInterval(readCredit, CREDIT_READ_MS)
+    const offCredit = scope.remote.$on('muse-account/session-changed', readCredit)
+    actions.refreshCredit = readCredit
+    scope.effect(() => () => {
+      clearInterval(creditTimer)
+      offCredit()
+      if (actions.refreshCredit === readCredit) actions.refreshCredit = undefined
+      ui.set(state => ({ ...state, museCredit: null }))
+    }, 'ds-bot: muse money')
   })
   // Muse: the approval a Session waits for, and how it ended in this window.
   actions.notePendingApproval = (pending) => {

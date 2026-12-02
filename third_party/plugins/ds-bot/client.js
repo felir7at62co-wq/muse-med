@@ -2479,7 +2479,13 @@ var JA = {
   "Nothing waits for you": "対応待ちはありません",
   "No new replies": "新しい返信はありません",
   "New replies": "新しい返信",
-  "Filter by Bot or group chat": "Bot またはグループチャットで絞り込む"
+  "Filter by Bot or group chat": "Bot またはグループチャットで絞り込む",
+  "{left} left of {total}": "残り {left} / 合計 {total}",
+  "Quota used up": "クォータを使い切りました",
+  "Quota used up · ask {lead}": "クォータを使い切りました · {lead} に追加を依頼",
+  "No quota yet": "まだクォータがありません",
+  "No quota yet · ask {lead}": "まだクォータがありません · {lead} に依頼",
+  "Used {used} · left {left} · total {total}": "使用 {used} · 残り {left} · 合計 {total}"
 };
 var HOST_ERRORS_JA = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "メールサーバー $1 に接続できませんでした。サーバーアドレスを確認してください。"],
@@ -5569,7 +5575,13 @@ var KO = {
   "Nothing waits for you": "확인할 항목이 없습니다",
   "No new replies": "새 답장이 없습니다",
   "New replies": "새 답장",
-  "Filter by Bot or group chat": "Bot 또는 그룹 채팅으로 필터"
+  "Filter by Bot or group chat": "Bot 또는 그룹 채팅으로 필터",
+  "{left} left of {total}": "남은 {left} / 총 {total}",
+  "Quota used up": "할당량을 모두 썼습니다",
+  "Quota used up · ask {lead}": "할당량을 모두 썼습니다 · {lead}에게 요청",
+  "No quota yet": "아직 할당량이 없습니다",
+  "No quota yet · ask {lead}": "아직 할당량이 없습니다 · {lead}에게 요청",
+  "Used {used} · left {left} · total {total}": "사용 {used} · 남은 {left} · 총 {total}"
 };
 var HOST_ERRORS_KO = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "메일 서버 $1에 연결할 수 없습니다. 서버 주소를 확인하세요."],
@@ -8660,7 +8672,13 @@ var ES = {
   "Nothing waits for you": "No hay nada pendiente",
   "No new replies": "No hay respuestas nuevas",
   "New replies": "Respuestas nuevas",
-  "Filter by Bot or group chat": "Filtrar por Bot o chat de grupo"
+  "Filter by Bot or group chat": "Filtrar por Bot o chat de grupo",
+  "{left} left of {total}": "Quedan {left} de {total}",
+  "Quota used up": "Cuota agotada",
+  "Quota used up · ask {lead}": "Cuota agotada · pídesela a {lead}",
+  "No quota yet": "Aún sin cuota",
+  "No quota yet · ask {lead}": "Aún sin cuota · pídesela a {lead}",
+  "Used {used} · left {left} · total {total}": "Usado {used} · quedan {left} · total {total}"
 };
 var HOST_ERRORS_ES = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "No se pudo conectar con el servidor de correo en $1. Comprueba la dirección del servidor."],
@@ -11711,7 +11729,13 @@ var FR = {
   "Nothing waits for you": "Rien ne vous attend",
   "No new replies": "Aucune nouvelle réponse",
   "New replies": "Nouvelles réponses",
-  "Filter by Bot or group chat": "Filtrer par Bot ou discussion de groupe"
+  "Filter by Bot or group chat": "Filtrer par Bot ou discussion de groupe",
+  "{left} left of {total}": "Reste {left} sur {total}",
+  "Quota used up": "Quota épuisé",
+  "Quota used up · ask {lead}": "Quota épuisé · demandez à {lead}",
+  "No quota yet": "Pas encore de quota",
+  "No quota yet · ask {lead}": "Pas encore de quota · demandez à {lead}",
+  "Used {used} · left {left} · total {total}": "Utilisé {used} · reste {left} · total {total}"
 };
 var HOST_ERRORS_FR = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "Impossible de joindre le serveur de messagerie à l’adresse $1. Vérifiez l’adresse du serveur."],
@@ -14801,7 +14825,13 @@ var DE = {
   "Nothing waits for you": "Nichts wartet auf dich",
   "No new replies": "Keine neuen Antworten",
   "New replies": "Neue Antworten",
-  "Filter by Bot or group chat": "Nach Bot oder Gruppenchat filtern"
+  "Filter by Bot or group chat": "Nach Bot oder Gruppenchat filtern",
+  "{left} left of {total}": "{left} von {total} übrig",
+  "Quota used up": "Kontingent aufgebraucht",
+  "Quota used up · ask {lead}": "Kontingent aufgebraucht · {lead} fragen",
+  "No quota yet": "Noch kein Kontingent",
+  "No quota yet · ask {lead}": "Noch kein Kontingent · {lead} fragen",
+  "Used {used} · left {left} · total {total}": "Verbraucht {used} · übrig {left} · gesamt {total}"
 };
 var HOST_ERRORS_DE = [
   [/^Could not reach the mail server at (.+)\. Check the server address\.$/, "Mailserver unter $1 nicht erreichbar. Bitte prüfe die Serveradresse."],
@@ -17956,7 +17986,13 @@ var HOST_ZH = {
   "You control the computer": "你在操控电脑",
   "Stop {name}": "停止 {name}",
   "{name} · foreground": "{name} · 前台",
-  "{name} waits for the computer": "{name} 等你停手"
+  "{name} waits for the computer": "{name} 等你停手",
+  "{left} left of {total}": "剩 {left} / 共 {total}",
+  "Quota used up": "额度用完了",
+  "Quota used up · ask {lead}": "额度用完了 · 找 {lead} 加",
+  "No quota yet": "还没有分到额度",
+  "No quota yet · ask {lead}": "还没有分到额度 · 找 {lead} 要",
+  "Used {used} · left {left} · total {total}": "已用 {used} · 剩 {left} · 共 {total}"
 };
 Object.assign(ZH, HOST_ZH);
 var ZH_TW = convertDict(ZH);
@@ -47333,6 +47369,19 @@ function CentralMembers({ useUi, actions }) {
   );
 }
 
+// src/shared/spend-limit.js
+var SPEND_DEFAULTS = Object.freeze({ limitYuan: 1e3, windowMinutes: 0 });
+var SPEND_LIMIT_MAX_YUAN = 1e7;
+var SPEND_WINDOW_MAX_MINUTES = 1440;
+var inRange2 = (value, max) => Number.isFinite(value) && value >= 0 && value <= max;
+function spendLimits(prefs) {
+  const raw = prefs?.spend ?? {};
+  const limitYuan = inRange2(raw.limitYuan, SPEND_LIMIT_MAX_YUAN) ? raw.limitYuan : SPEND_DEFAULTS.limitYuan;
+  const windowMinutes = inRange2(raw.windowMinutes, SPEND_WINDOW_MAX_MINUTES) ? raw.windowMinutes : SPEND_DEFAULTS.windowMinutes;
+  return { limitYuan, windowMinutes };
+}
+var yuanText = (yuan2) => `¥${yuan2.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 // src/client/sidebar.js
 var import_react65 = require("react");
 var import_react_dom12 = require("react-dom");
@@ -48137,11 +48186,13 @@ function TeamSidebar(props) {
   );
   const user = useUi((value) => value.museUser ?? "");
   const me = { actions, user, look: youLook(roster.prefs, user) };
-  const foot = wideContent ? (0, import_react65.createElement)("div", { className: "bt-leftcol-foot" }, (0, import_react65.createElement)(UserCapsule, { ...me, wide: true })) : (0, import_react65.createElement)(
+  const credit = useUi((value) => value.museCredit ?? null);
+  const foot = wideContent ? (0, import_react65.createElement)(import_react65.Fragment, null, credit === null ? null : (0, import_react65.createElement)(QuotaBar, { credit }), (0, import_react65.createElement)("div", { className: "bt-leftcol-foot" }, (0, import_react65.createElement)(UserCapsule, { ...me, wide: true }))) : (0, import_react65.createElement)(
     "div",
     { className: "bt-leftcol-foot bt-leftcol-foot-rail" },
     (0, import_react65.createElement)(InboxEntry, { roster, open: inboxOpen, rail: true, actions: rowActions }),
     (0, import_react65.createElement)("button", { type: "button", className: "bt-round", "aria-label": t("New…"), title: t("New…"), onClick: () => actions.openNewChat("new") }, (0, import_react65.createElement)(PlusIcon)),
+    credit === null ? null : (0, import_react65.createElement)(QuotaBar, { credit, rail: true }),
     (0, import_react65.createElement)(UserCapsule, me)
   );
   const content = (0, import_react65.createElement)(
@@ -48622,7 +48673,46 @@ function UserCapsule({ actions, user, look, wide = false }) {
     wide ? (0, import_react65.createElement)("span", { className: "bt-me-name" }, label) : null
   );
 }
+function QuotaBar({ credit, rail = false }) {
+  if (credit === null || credit === void 0 || credit.mode === "off" || !Number.isFinite(credit.total_fen)) return null;
+  const total = Math.max(0, credit.total_fen);
+  const used = Math.max(0, credit.used_fen);
+  const left = Math.max(0, credit.left_fen);
+  const out = total <= 0 || left <= 0;
+  const share = total > 0 ? Math.min(1, used / total) : 1;
+  const money2 = (fen) => yuanText(fen / 100);
+  const lead = typeof credit.lead_name === "string" && credit.lead_name !== "" ? credit.lead_name : void 0;
+  const text = total <= 0 ? lead ? t("No quota yet · ask {lead}", { lead }) : t("No quota yet") : left <= 0 ? lead ? t("Quota used up · ask {lead}", { lead }) : t("Quota used up") : t("{left} left of {total}", { left: money2(left), total: money2(total) });
+  const amounts = t("Used {used} · left {left} · total {total}", { used: money2(used), left: money2(left), total: money2(total) });
+  const percent3 = Math.round(share * 100);
+  return (0, import_react65.createElement)(
+    "div",
+    {
+      className: "bt-quota",
+      "data-out": out ? "" : void 0,
+      "data-rail": rail ? "" : void 0,
+      role: "meter",
+      "aria-label": t("Quota"),
+      "aria-valuemin": 0,
+      "aria-valuemax": 100,
+      "aria-valuenow": percent3,
+      "aria-valuetext": rail ? `${text} · ${amounts}` : amounts,
+      title: rail ? `${text}
+${amounts}` : amounts
+    },
+    (0, import_react65.createElement)("span", { className: "bt-quota-track", "aria-hidden": true }, (0, import_react65.createElement)("span", { className: "bt-quota-fill", style: { width: `${percent3}%` } })),
+    rail ? null : (0, import_react65.createElement)("span", { className: "bt-quota-text" }, text)
+  );
+}
 var SIDEBAR_CSS = `
+.bt-quota{display:flex;flex-direction:column;gap:6px;flex:none;min-width:0;padding:8px 8px 0;cursor:default}
+.bt-quota-track{position:relative;display:block;height:4px;border-radius:999px;background:var(--bt-line-2);overflow:hidden}
+.bt-quota-fill{position:absolute;inset:0 auto 0 0;border-radius:inherit;background:var(--bt-accent);transition:width .3s ease}
+.bt-quota[data-out] .bt-quota-fill{background:var(--bt-danger)}
+.bt-quota-text{font-size:12px;line-height:16px;color:var(--bt-ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.bt-quota[data-out] .bt-quota-text{color:var(--bt-danger)}
+.bt-quota[data-rail]{width:28px;padding:0;align-self:center}
+@media (prefers-reduced-motion:reduce){.bt-quota-fill{transition:none}}
 .bt-central { display:flex; flex-direction:column; gap:4px; padding:8px 0; }
 .bt-central-plain { font:inherit; font-size:12px; color:var(--bt-ink-2); background:transparent; border:0; cursor:pointer; border-radius:6px; padding:6px; }
 .bt-central-plain:hover { background:var(--bt-hover); color:var(--bt-ink); }
@@ -49389,19 +49479,6 @@ function percent2(part, whole2) {
   const value = part / whole2 * 100;
   return value < 1 ? "<1" : String(Math.round(value));
 }
-
-// src/shared/spend-limit.js
-var SPEND_DEFAULTS = Object.freeze({ limitYuan: 1e3, windowMinutes: 0 });
-var SPEND_LIMIT_MAX_YUAN = 1e7;
-var SPEND_WINDOW_MAX_MINUTES = 1440;
-var inRange2 = (value, max) => Number.isFinite(value) && value >= 0 && value <= max;
-function spendLimits(prefs) {
-  const raw = prefs?.spend ?? {};
-  const limitYuan = inRange2(raw.limitYuan, SPEND_LIMIT_MAX_YUAN) ? raw.limitYuan : SPEND_DEFAULTS.limitYuan;
-  const windowMinutes = inRange2(raw.windowMinutes, SPEND_WINDOW_MAX_MINUTES) ? raw.windowMinutes : SPEND_DEFAULTS.windowMinutes;
-  return { limitYuan, windowMinutes };
-}
-var yuanText = (yuan2) => `¥${yuan2.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 // src/client/usage-page.js
 var import_react69 = require("react");
@@ -60947,6 +61024,10 @@ function FailureCell({ node, sessionId, useRoster, useTurnClock, actions }) {
   const muse = isManagedRoute(provider);
   const text = failureText2(data.code, { name: bot?.name ?? t("This Bot"), provider: providerName(roster, provider, bot?.model ?? bot?.appliedModel), status: data.status ?? blocked?.status, muse, message: data.message });
   const facts = failureFacts(data, blocked);
+  const refused = data.code === "MUSE_QUOTA_EXHAUSTED";
+  (0, import_react92.useEffect)(() => {
+    if (refused) actions.refreshCredit?.();
+  }, [refused]);
   const current2 = bot !== void 0 && currentPart(bot) === sessionId && !later;
   const moveToAccount = () => {
     const model = accountModel(roster);
@@ -65244,6 +65325,7 @@ var ANNOTATION_CSS = `
 
 // src/client/index.js
 var BLOCK_CARD_TOOLS = /* @__PURE__ */ new Set([CUT_TOOL, ASSET_TOOL, CONSOLE_TOOL]);
+var CREDIT_READ_MS = 6e4;
 var inject = ["sessions", "uiWorkspace", "uiConversation", "slots", "theme", "layout"];
 function apply(ctx) {
   ctx.effect(() => installLocale(ctx.get("locale")), "ds-bot: interface copy");
@@ -65932,6 +66014,25 @@ function apply(ctx) {
       museAccount = null;
       off();
     }, "ds-bot: muse account name");
+    const readCredit = () => {
+      if (typeof scope.remote.museAccount.credit !== "function") return;
+      void scope.remote.museAccount.credit().then(
+        (result) => {
+          if (live2) ui.set((state) => ({ ...state, museCredit: result.ok ? result.value : null }));
+        },
+        quietly("muse money")
+      );
+    };
+    readCredit();
+    const creditTimer = setInterval(readCredit, CREDIT_READ_MS);
+    const offCredit = scope.remote.$on("muse-account/session-changed", readCredit);
+    actions.refreshCredit = readCredit;
+    scope.effect(() => () => {
+      clearInterval(creditTimer);
+      offCredit();
+      if (actions.refreshCredit === readCredit) actions.refreshCredit = void 0;
+      ui.set((state) => ({ ...state, museCredit: null }));
+    }, "ds-bot: muse money");
   });
   actions.notePendingApproval = (pending) => {
     approvalCards.set((state) => withPending(state, pending));

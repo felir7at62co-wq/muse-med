@@ -2350,6 +2350,12 @@ export const JA = {
   'No new replies': "新しい返信はありません",
   'New replies': "新しい返信",
   'Filter by Bot or group chat': "Bot またはグループチャットで絞り込む",
+  '{left} left of {total}': '残り {left} / 合計 {total}',
+  'Quota used up': 'クォータを使い切りました',
+  'Quota used up · ask {lead}': 'クォータを使い切りました · {lead} に追加を依頼',
+  'No quota yet': 'まだクォータがありません',
+  'No quota yet · ask {lead}': 'まだクォータがありません · {lead} に依頼',
+  'Used {used} · left {left} · total {total}': '使用 {used} · 残り {left} · 合計 {total}',
 }
 
 export const HOST_ERRORS_JA = [
