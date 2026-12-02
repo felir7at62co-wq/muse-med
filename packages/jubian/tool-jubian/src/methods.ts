@@ -1727,7 +1727,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       if (method === 'legacy_replay') {
         const record = await ledger.find(requireKey(args.idempotency_key))
         if (record?.method !== 'storyboard_generate') throw new JubianError('CONTRACT_CHANGED')
-        return { canonical_method: 'legacy_generate_replay', replayed: true,
+        return { canonical_method: 'legacy_generate_replay', replayed: true, put_sent: false,
           outcome: record.outcome ?? 'unknown', response_sha256: record.response_sha256, data: null,
           budget: recordedWriteBudget(record),
           next: '这是原 storyboard_generate 操作的账本回放，未查询或修改当前分镜，未发起生成。'

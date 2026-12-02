@@ -1145,6 +1145,7 @@ export class SessionStore extends Service {
   private store = new Map<SessionId, SessionEntry>()
   private counter = 0
   private readonly projections: SessionMessageProjection[] = []
+  private readonly projectionOwners = new Map<SessionEventType, { definition: SessionMessageProjection; count: number }>()
 
   /** Borrowed definitions for detached replay; contributions live until their registering fibers unload. */
   get messageProjections(): readonly SessionMessageProjection[] {
@@ -1159,12 +1160,23 @@ export class SessionStore extends Service {
    * @throws when another definition already owns this event type.
    */
   registerMessageProjection(projection: SessionMessageProjection): () => Promise<void> {
-    if (this.projections.some(item => item.type === projection.type)) {
+    const existing = this.projectionOwners.get(projection.type)
+    if (existing && (!projection.shared || existing.definition !== projection)) {
       throw new Error(`session message projection "${projection.type}" is already registered`)
     }
+    const owners = existing ?? { definition: projection, count: 0 }
     return this.ctx.effect(() => {
-      this.projections.push(projection)
-      return () => { this.projections.splice(this.projections.indexOf(projection), 1) }
+      if (owners.count === 0) {
+        this.projections.push(projection)
+        this.projectionOwners.set(projection.type, owners)
+      }
+      owners.count += 1
+      return () => {
+        owners.count -= 1
+        if (owners.count !== 0) return
+        this.projectionOwners.delete(projection.type)
+        this.projections.splice(this.projections.indexOf(projection), 1)
+      }
     }, 'sessions.registerMessageProjection()')
   }
 

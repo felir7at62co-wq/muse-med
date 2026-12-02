@@ -10,6 +10,12 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
+import { assetCoversEpisode, type NativeOrderedAsset } from '@deepseek-ai/dsh-jubian-api'
+
+interface CardEvidence {
+  readonly scriptId: number
+  readonly assetSummary: { orderedAssets: readonly Pick<NativeOrderedAsset, 'materialKey' | 'materialAssetId'>[] }
+}
 
 /** One manifest entry named in the prompt but not mentioned. */
 export interface UnmentionedAsset {
@@ -29,12 +35,16 @@ export interface OffEpisodeAsset {
   readonly type: string
   /** Episodes the manifest registers it for. */
   readonly episodes: readonly (number | string)[]
+  /** Confirmed wrong parent on the live card when another confirmed parent matches this episode. */
+  readonly bound_asset_id?: number
+  /** Verified parents to inspect with the project's selection preview before rebinding. */
+  readonly candidate_asset_ids?: readonly number[]
 }
 
 /** Result attached to `prepare_video`. */
 export interface AssetReferenceReview {
   /** `review` when something should be checked, `ok` otherwise, `manifest_unavailable` without a readable manifest. */
-  readonly status: 'ok' | 'review' | 'manifest_unavailable'
+  readonly status: 'ok' | 'review' | 'manifest_unavailable' | 'project_mismatch'
   /** Registered assets named in the prompt text but not mentioned. */
   readonly unmentioned: readonly UnmentionedAsset[]
   /** Mentioned scenes registered only for other episodes. */
@@ -44,6 +54,7 @@ export interface AssetReferenceReview {
 }
 
 interface Entry {
+  readonly confirmedParent?: number
   readonly group: string
   readonly name: string
   readonly type: string
@@ -60,8 +71,13 @@ function baseName(name: string): string {
   return name.replace(/\s*[（(][^（）()]*[）)]\s*$/u, '').trim()
 }
 
-function entries(document: unknown): Entry[] | undefined {
+function entries(document: unknown, evidence?: CardEvidence): Entry[] | 'project_mismatch' | undefined {
   if (document === null || typeof document !== 'object' || !Array.isArray((document as { items?: unknown }).items)) return undefined
+  const identity = document as Record<string, unknown>
+  const projects = [identity.script_id, identity.jubian_script_id].filter(id => id !== undefined)
+  // Never use another project's manifest for asset decisions. Older manifests without
+  // a project identity still supply name reminders, but cannot establish parent IDs.
+  if (evidence && projects.some(id => id !== evidence.scriptId)) return 'project_mismatch'
   return ((document as { items: unknown[] }).items).flatMap((item): Entry[] => {
     if (item === null || typeof item !== 'object') return []
     const row = item as Record<string, unknown>
@@ -73,13 +89,17 @@ function entries(document: unknown): Entry[] | undefined {
       ? row.episodes.filter((episode): episode is number | string => typeof episode === 'number' || typeof episode === 'string')
       : []
     const group = typeof row.character_id === 'string' && row.character_id !== '' ? `character:${row.character_id}` : `${row.type}:${baseName(row.name)}`
-    return names.length === 0 ? [] : [{ group, name: row.name, type: row.type, names, episodes }]
+    const confirmed = evidence && projects.length > 0 && row.official === true && row.asset_confirmation === 'verified'
+      && row.review === 'approved' && typeof row.jubian_asset_id === 'number' && Number.isSafeInteger(row.jubian_asset_id)
+      && row.jubian_asset_id > 0 ? row.jubian_asset_id : undefined
+    return names.length === 0 ? [] : [{ group, name: row.name, type: row.type, names, episodes,
+      ...(confirmed === undefined ? {} : { confirmedParent: confirmed }) }]
   })
 }
 
 function appliesTo(entry: Entry, episode: number | null | undefined): boolean {
   return episode === null || episode === undefined || entry.episodes.length === 0
-    || entry.episodes.includes('all') || entry.episodes.includes(episode)
+    || assetCoversEpisode(entry.episodes, episode)
 }
 
 /**
@@ -87,21 +107,27 @@ function appliesTo(entry: Entry, episode: number | null | undefined): boolean {
  * @param projectRoot - Validated project root.
  * @param prompt - Saved card prompt.
  * @param readEpisode - Reads the card episode number; null, absent or a malformed episode disables the episode check.
+ * @param evidence - Current project's live card and its selected parent IDs.
  * @returns Advisory findings; never throws for a missing or malformed manifest or episode.
  */
 export async function reviewAssetReferences(projectRoot: string, prompt: string,
-  readEpisode: () => number | null | undefined): Promise<AssetReferenceReview> {
+  readEpisode: () => number | null | undefined, evidence?: CardEvidence): Promise<AssetReferenceReview> {
   let episode: number | null | undefined
   try { episode = readEpisode() }
   catch { episode = null }
-  let rows: Entry[] | undefined
-  try { rows = entries(JSON.parse((await readFile(join(projectRoot, 'assets_manifest.json'), 'utf8')).replace(/^﻿/u, ''))) }
+  let rows: ReturnType<typeof entries>
+  try { rows = entries(JSON.parse((await readFile(join(projectRoot, 'assets_manifest.json'), 'utf8')).replace(/^﻿/u, '')), evidence) }
   catch { rows = undefined }
+  if (rows === 'project_mismatch') {
+    return { status: 'project_mismatch', unmentioned: [], off_episode: [],
+      message: '项目清单声明的剧变项目 ID 与当前卡不一致。用 drama_assets method=reconcile 核对项目目录和清单，再重新预览本卡。' }
+  }
   if (rows === undefined) {
     return { status: 'manifest_unavailable', unmentioned: [], off_episode: [],
       message: '未读到项目 assets_manifest.json，无法提醒漏 @ 或错 @ 的资产；请按自检清单人工核对。' }
   }
-  const mentioned = [...prompt.matchAll(MENTION)].map(match => String(match[1]).trim())
+  const mentions = [...prompt.matchAll(MENTION)]
+  const mentioned = mentions.map(match => String(match[1]).trim())
   const text = prompt.replace(MENTION, ' ')
   const mentionedGroups = new Set(rows.filter(row => row.names.some(name => mentioned.includes(name))).map(row => row.group))
   const unmentioned: UnmentionedAsset[] = []
@@ -119,6 +145,17 @@ export async function reviewAssetReferences(projectRoot: string, prompt: string,
     if (matches.length > 0 && !matches.some(row => appliesTo(row, episode))) {
       const [first] = matches as [Entry]
       offEpisode.push({ name, type: first.type, episodes: first.episodes })
+      continue
+    }
+    const candidates = matches.flatMap(row => row.confirmedParent !== undefined && appliesTo(row, episode) ? [row.confirmedParent] : [])
+    if (!evidence || !candidates.length) continue
+    const keys = new Set(mentions.filter(match => String(match[1]).trim() === name).map(match => match[2]))
+    for (const selected of evidence.assetSummary.orderedAssets.filter(asset => keys.has(asset.materialKey))) {
+      const bound = matches.filter(row => row.confirmedParent === selected.materialAssetId)
+      if (bound.length && !bound.some(row => appliesTo(row, episode))) {
+        offEpisode.push({ name, type: 'scene', episodes: bound.flatMap(row => row.episodes),
+          bound_asset_id: selected.materialAssetId, candidate_asset_ids: [...new Set(candidates)] })
+      }
     }
   }
   if (unmentioned.length === 0 && offEpisode.length === 0) {
@@ -126,7 +163,8 @@ export async function reviewAssetReferences(projectRoot: string, prompt: string,
   }
   return { status: 'review', unmentioned, off_episode: offEpisode,
     message: '提醒（不拦截）：unmentioned 是正文提到但没有 @ 的已登记资产，生成时会缺参考图；off_episode 是 @ 了但只登记在其他集的场景。'
-      + '提交前逐项核对：确需参考图就补 @ 并 select_assets 回读，场景用错就换成本集场景；确认无误的记入本集待核说明。' }
+      + '看到 bound_asset_id 时按当前项目回读 candidate_asset_ids，并用 select_assets 纠正后重新预览。'
+      + '其余项由 Agent 按分镜核查，补 @ 或记下本镜无需参考的依据。有歧义只暂挂该卡，继续已核实的独立镜头。' }
 }
 
 /** Project-relative file where unattended or attended runs explain each reminder they keep. */
@@ -149,12 +187,20 @@ async function readNotes(projectRoot: string): Promise<Record<string, unknown>> 
  * @param storyboardId - Card being submitted.
  * @param prompt - Live saved prompt.
  * @param readEpisode - Reads the card episode number.
+ * @param evidence - Current project's live card and its selected parent IDs.
  * @throws {JubianError} `INVALID_ARGUMENT` before any paid request when a finding lacks a reason.
  */
 export async function assertAssetReferencesSettled(projectRoot: string, storyboardId: number, prompt: string,
-  readEpisode: () => number | null | undefined): Promise<void> {
-  const review = await reviewAssetReferences(projectRoot, prompt, readEpisode)
+  readEpisode: () => number | null | undefined, evidence?: CardEvidence): Promise<void> {
+  const review = await reviewAssetReferences(projectRoot, prompt, readEpisode, evidence)
+  if (review.status === 'project_mismatch') throw new JubianError('CONTRACT_CHANGED', review.message)
   if (review.status !== 'review') return
+  const conflicts = review.off_episode.filter(item => item.bound_asset_id !== undefined)
+  if (conflicts.length) {
+    throw new JubianError('INVALID_ARGUMENT', `ASSET_REFERENCE_ID_CONFLICT: 分镜 ${storyboardId} 已绑定同名他集场景。`
+      + `当前父资产与本集候选：${JSON.stringify(conflicts)}。按项目和 ID 回读，核实后 select_assets 并重新 prepare_video。`
+      + '有多个候选时仅暂挂本卡，继续其他独立镜头。没有发送 PUT 或收费。')
+  }
   const card = (await readNotes(projectRoot))[String(storyboardId)]
   const reasons = typeof card === 'object' && card !== null ? card as Record<string, unknown> : {}
   const missing = [...review.unmentioned, ...review.off_episode].map(item => item.name).filter((name) => {

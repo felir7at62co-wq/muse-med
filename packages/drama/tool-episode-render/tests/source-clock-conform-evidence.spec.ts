@@ -31,7 +31,8 @@ it('authenticates the exact native and nested completion in the initiating ordin
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx)
   try {
-    const verify = await createSourceClockConformVerifier(ctx)
+    const ledger = { record: vi.fn(), read: () => undefined }
+    const verify = await createSourceClockConformVerifier(ctx, ledger)
     const session = ctx.sessions.create(SessionId('conform-native'))
     const nestedSession = ctx.sessions.create(SessionId('conform-nested'))
     const subagent = ctx.sessions.create(SessionId('conform-subagent'), { meta: { origin: 'subagent' } })
@@ -50,6 +51,7 @@ it('authenticates the exact native and nested completion in the initiating ordin
     native(session, 'drama_conform_clip', true, true)
     expect(() => { check(session) }).toThrow('SOURCE_CLOCK_SESSION')
     native(session, 'drama_conform_clip')
+    expect(ledger.record).toHaveBeenCalledWith(session, 'episodeSourceClockConform', expect.any(String), binding)
     expect(() => { check(session) }).not.toThrow()
     expect(() => { check(session, { ...binding, clock: { ...binding.clock, originalFrames: 95 } }) }).toThrow('SOURCE_CLOCK_SESSION')
     expect(() => { check(session, { ...binding, audio: { ...binding.audio, packetsSha256: '1'.repeat(64) } }) }).toThrow('SOURCE_CLOCK_SESSION')
@@ -57,6 +59,7 @@ it('authenticates the exact native and nested completion in the initiating ordin
     const fork = ctx.sessions.fork(session, undefined, SessionId('conform-fork'))
     expect(() => { check(fork) }).toThrow('SOURCE_CLOCK_SESSION')
     native(subagent, 'drama_conform_clip')
+    expect(ledger.record.mock.calls.some(([issuer]) => issuer === subagent)).toBe(false)
     expect(() => { check(subagent) }).toThrow('SOURCE_CLOCK_SESSION')
 
     const rootCallId = ToolCallId('conform-program')

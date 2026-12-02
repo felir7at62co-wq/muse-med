@@ -37,7 +37,7 @@ import { JUBIAN_TOKEN_REF, configuredJubianClient, JubianLedger,
   readProjectBudget, updateProjectBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 import { museVoiceCoordinator } from './voice-coordination.ts'
 import { budgetApproval, budgetCents, JubianBudgets } from './budget.ts'
-import { assertNewNativeDispatchAllowed, reconcileFencedVideo, reconcileRecordedVideo, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
+import { assertNewNativeDispatchAllowed, reconcileFencedVideo, reconcileMixedVideoBatch, reconcileRecordedVideo, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
 import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, storyboardMethod, videoMethod } from './methods.ts'
 import type { ImageMethodOptions, MethodArgs } from './methods.ts'
 import { manuscriptMethod, type ManuscriptArgs } from './manuscript.ts'
@@ -548,16 +548,21 @@ const QA_READ_METHODS = {
   jubian_video: new Set(['task', 'tasks', 'subtasks', 'sources', 'unresolved']),
 } as const
 
-function videoOperationArguments(input: MethodArgs): MethodArgs {
-  const { character_reference: reference, ...readArgs } = input
-  if (reference === undefined || input.method === 'image_generate') return input
-  if (!QA_READ_METHODS.jubian_video.has(input.method)
-    || (reference.authorization_version !== 0 && reference.authorization_version !== 1)
-    || reference.authorization_id !== '' || reference.character_id !== ''
-    || reference.catalog_asset_id !== '' || reference.image_sha256 !== '' || reference.managed_reference_id !== '') {
-    throw new Error('Managed character references are supported only by image_generate.')
+function videoOperationArguments(input: MethodArgs, isolatedReferenceQa: boolean): MethodArgs {
+  const { character_reference: reference, ...ordinary } = input
+  if (reference === undefined) return input
+  const generation = input.method === 'image_generate' || input.method === 'image_generate_batch'
+  if ((QA_READ_METHODS.jubian_video.has(input.method) || (generation && !isolatedReferenceQa))
+    && (reference.authorization_version === 0 || reference.authorization_version === 1)
+    && reference.authorization_id === '' && reference.character_id === ''
+    && reference.catalog_asset_id === '' && reference.image_sha256 === '' && reference.managed_reference_id === '') {
+    // Full templates also materialize the optional replacement ID as zero. Positive
+    // IDs still mean an explicit PUT; a managed reference never reaches this branch.
+    if (input.method === 'image_generate' && ordinary.parent_asset_id === 0) delete ordinary.parent_asset_id
+    return ordinary
   }
-  return readArgs
+  if (input.method === 'image_generate') return input
+  throw new Error('Managed character references are supported only by image_generate.')
 }
 
 function methodArgument(args: Record<string, unknown>): string | undefined {
@@ -1366,33 +1371,36 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     },
     output: storyboardOutput(generationBindings),
     execute: async (args, exec) => {
-      requireArguments('jubian_storyboard', args)
-      const warnings = new Set<string>()
-      const historyReadOnly = client.isHistoryReadOnly()
-      if (!historyReadOnly && config.sessionVideoSelection && ['prepare_video', 'generate', 'submit_video', 'submit_video_batch'].includes(args.method)) {
-        if (!exec.agent) throw new Error('Video generation requires a conversation-owned model selection')
-        const service = ctx.get('jubianVideoSelection')
-        if (service) await service.reconcile(exec.agent, args, warnings)
-        else {
-          const method = args.method === 'generate' ? await resolveGenerateMethod(ledger, args) : args.method
-          if (method === 'prepare_video') {
-            if (!unattendedMode(ctx)) throw new Error('Video model selection unavailable')
-            assertSavedVideoModel(await readSavedVideoModel(client, args.storyboard_id), warnings)
-          }
-          // Recorded submits take the native read-only path. Only a new reservation invokes assertVideoModel below.
-        }
-      }
-      const agent = exec.agent
-      const service = config.sessionVideoSelection ? ctx.get('jubianVideoSelection') : undefined
-      const assertVideoModel = !config.sessionVideoSelection || !agent ? undefined : (model: Record<string, unknown>) => {
-        if (service) service.assertCurrent(agent, model, warnings)
-        else if (unattendedMode(ctx)) assertSavedVideoModel(model, warnings)
-        else throw new Error('Video model selection unavailable')
-      }
-      const selectionVideoModel = args.method === 'select_assets' && agent
-        ? service?.selectionFor(agent.session) ?? undefined
-        : undefined
       const dispatchInput = async (input: MethodArgs): Promise<Record<string, unknown>> => {
+        const warnings = new Set<string>()
+        const historyReadOnly = client.isHistoryReadOnly()
+        if (!historyReadOnly && (config.generationWatch || config.sessionVideoSelection) && args.method === 'submit_video_batch') {
+          const recovered = await reconcileMixedVideoBatch(client, ledger, args.video_previews, videoBatch, exec.signal, warnings)
+          if (recovered) return { ...recovered, ...warnings.size ? { warnings: [...warnings] } : {} }
+        }
+        if (!historyReadOnly && config.sessionVideoSelection && ['prepare_video', 'generate', 'submit_video', 'submit_video_batch'].includes(args.method)) {
+          if (!exec.agent) throw new Error('Video generation requires a conversation-owned model selection')
+          const service = ctx.get('jubianVideoSelection')
+          if (service) await service.reconcile(exec.agent, args, warnings)
+          else {
+            const method = args.method === 'generate' ? await resolveGenerateMethod(ledger, args) : args.method
+            if (method === 'prepare_video') {
+              if (!unattendedMode(ctx)) throw new Error('Video model selection unavailable')
+              assertSavedVideoModel(await readSavedVideoModel(client, args.storyboard_id), warnings)
+            }
+            // Recorded submits take the native read-only path. Only a new reservation invokes assertVideoModel below.
+          }
+        }
+        const agent = exec.agent
+        const service = config.sessionVideoSelection ? ctx.get('jubianVideoSelection') : undefined
+        const assertVideoModel = !config.sessionVideoSelection || !agent ? undefined : (model: Record<string, unknown>) => {
+          if (service) service.assertCurrent(agent, model, warnings)
+          else if (unattendedMode(ctx)) assertSavedVideoModel(model, warnings)
+          else throw new Error('Video model selection unavailable')
+        }
+        const selectionVideoModel = args.method === 'select_assets' && agent
+          ? service?.selectionFor(agent.session) ?? undefined
+          : undefined
         let dispatchSignal = exec.signal
         const creationWorkspaceDir = input.method === 'create' || input.method === 'create_batch'
           ? agent && ctx.get('workingDirectory')?.get(agent.session)
@@ -1654,7 +1662,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         return rows === undefined ? undefined : { historical_video_sources: rows.map(row => ({ ...row })) }
       } } : VIDEO_OUTPUT,
     execute: async (args, exec) => await guarded('jubian_video', async (received) => {
-      const input = videoOperationArguments(received)
+      const input = videoOperationArguments(received, qaCharacterReferenceStore !== undefined)
       if (historicalVideoSourceVerification && input.method === 'sources') historicalVideoSources.delete(args)
       const characterReferenceGeneration = input.character_reference === undefined
         ? undefined

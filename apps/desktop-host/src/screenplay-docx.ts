@@ -11,6 +11,7 @@ import type {} from '@deepseek-ai/dsh-tool-present'
 import { sha256, validateAcceptedStoryEvidence, validateStoryApprovalLog } from '@deepseek-ai/dsh-screenplay-project'
 import { resolveTrustedVideoEvidence } from '@deepseek-ai/dsh-tool-video-inspect'
 import { approveVideoMarkdown, validateVideoDelivery, verifyWordBody, type StoryEvidenceVerifier } from './video-delivery.ts'
+import { assertScreenplayBody } from './screenplay-body.ts'
 
 /** Word layout of episode headings: `continuous` runs episodes on, `page_per_episode` starts each episode after the first on a new page. */
 export type EpisodeLayout = 'continuous' | 'page_per_episode'
@@ -185,18 +186,19 @@ async function exportLocked(input: ScreenplayDocxInput, config: Config, episodeL
 async function convertWord(input: ScreenplayDocxInput, output: string, config: Config, episodeLayout: EpisodeLayout,
   signal: AbortSignal, approved: Awaited<ReturnType<typeof approveVideoMarkdown>>,
   verifyStoryEvidence?: StoryEvidenceVerifier): Promise<void> {
-  const pinned: { contents: string[]; hashes: string[] } | undefined = config.reviewMode === 'advisory'
-    ? { contents: [], hashes: [] } : undefined
-  if (pinned !== undefined) {
+  const contents = approved?.contents ?? []
+  const advisoryHashes: string[] = []
+  if (approved === undefined) {
     let bytes = 0
     for (const path of input.inputs) {
       const body = await readFile(path, { signal })
       bytes += body.length
       if (bytes > config.maxInputBytes) throw Error('Markdown inputs exceed the export size limit')
-      pinned.contents.push(new TextDecoder('utf-8', { fatal: true }).decode(body))
-      pinned.hashes.push(sha256(body))
+      contents.push(new TextDecoder('utf-8', { fatal: true }).decode(body))
+      if (config.reviewMode === 'advisory') advisoryHashes.push(sha256(body))
     }
   }
+  for (const [index, text] of contents.entries()) assertScreenplayBody(text, input.inputs[index] ?? `源稿 ${index + 1}`)
   const runtime = await resolvePrimaryRuntime(config.source)
   const script = await readFile(new URL('../skills/office-support/export_docx.py', import.meta.url), 'utf8')
   await new Promise<void>((resolveRun, reject) => {
@@ -211,14 +213,14 @@ async function convertWord(input: ScreenplayDocxInput, output: string, config: C
     })
     child.stdin?.on('error', () => { /* execFile reports process failure through its callback. */ })
     child.stdin?.end(JSON.stringify({ inputs: input.inputs, output, episode_layout: episodeLayout, max_input_bytes: config.maxInputBytes,
-      ...(pinned !== undefined ? { contents: pinned.contents } : approved === undefined ? {} : { contents: approved.contents }) }))
+      contents }))
   })
-  if (pinned !== undefined) {
+  if (config.reviewMode === 'advisory') {
     const outputHash = sha256(await readFile(output, { signal }))
-    await verifyWordBody(output, pinned.contents, config, signal)
+    await verifyWordBody(output, contents, config, signal)
     if (sha256(await readFile(output, { signal })) !== outputHash) throw Error('video_delivery_changed: Word 文件在核对期间变更。')
     for (const [index, path] of input.inputs.entries()) {
-      if (sha256(await readFile(path, { signal })) !== pinned.hashes[index]) throw Error('source_changed: Markdown 文件在转换期间变更。')
+      if (sha256(await readFile(path, { signal })) !== advisoryHashes[index]) throw Error('source_changed: Markdown 文件在转换期间变更。')
     }
   }
   if (approved !== undefined) {

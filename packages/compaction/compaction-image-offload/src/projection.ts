@@ -1,6 +1,7 @@
 /** Browser-safe durable image selection declaration and pure replay definition. */
 
 import type { Message } from '@deepseek-ai/dsh-llm'
+import type { SessionEventMap as RecordedEvents } from '@deepseek-ai/dsh-session'
 import type { SessionSeq } from '@deepseek-ai/dsh-session/types'
 import type { SessionMessageProjection } from '@deepseek-ai/dsh-session/surface'
 import { offloadMessageImages } from './project-message.ts'
@@ -30,6 +31,11 @@ declare module '@deepseek-ai/dsh-session/types' {
        */
       notice?: string
     }
+    /**
+     * Withhold a reviewed source's refused image occurrences from later requests.
+     * @messageProjection
+     */
+    'video-review/refused-images': RecordedEvents['image/offload']
   }
 }
 
@@ -90,5 +96,14 @@ export const imageOffloadProjection: SessionMessageProjection<'image/offload'> =
       messages.set(seq, offloadMessageImages(message, target['imageIndexes'] as number[], notice))
     }
     return messages
+  },
+}
+
+/** The same occurrence and source validation for refused review images in both live and detached sessions. */
+export const refusedFrameProjection: SessionMessageProjection<'video-review/refused-images'> = {
+  type: 'video-review/refused-images',
+  shared: true,
+  project(event, context) {
+    return imageOffloadProjection.project({ ...event, type: 'image/offload' }, context)
   },
 }

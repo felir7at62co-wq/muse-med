@@ -23,6 +23,23 @@ import { materialChannelValues, readMaterialChannelIds, resolveMaterialChannelId
 
 function invalid(): never { throw new JubianError('CONTRACT_CHANGED') }
 
+/**
+ * Check the production asset manifest's episode numbers and inclusive ranges.
+ * @param entries - Declared scope such as [1, "3-8"] or ["all"].
+ * @param episode - Episode on the saved card.
+ * @returns Whether at least one valid entry includes this episode.
+ */
+export function assetCoversEpisode(entries: readonly unknown[], episode: number): boolean {
+  return entries.some((entry) => {
+    if (entry === 'all' || entry === episode) return true
+    if (typeof entry !== 'string') return false
+    const range = /^(\d+)(?:\s*[-–至]\s*(\d+))?$/u.exec(entry.trim())
+    if (!range) return false
+    const start = Number(range[1]), end = Number(range[2] ?? range[1])
+    return start > 0 && Number.isSafeInteger(end) && start <= episode && episode <= end
+  })
+}
+
 /** One ordered selection: the prompt's material key and the numeric parent asset it names. */
 export interface SubjectSelectionRequest {
   /** The prompt placeholder key, e.g. `lead` for `@[陆沉舟](lead)`. */

@@ -7,6 +7,7 @@ import { acceptedScripts, PROJECT_FILE, sha256, validateAcceptedStoryEvidence } 
 import { resolvePrimaryRuntime } from '@deepseek-ai/dsh-tool-workspace-dependencies'
 import type { Config } from './screenplay-docx.ts'
 import { isManuscript, readManuscript } from './manuscript-document.ts'
+import { assertScreenplayBody } from './screenplay-body.ts'
 
 const receipt = z.strictObject({
   version: z.literal(1), output_sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -111,6 +112,7 @@ export async function approveVideoMarkdown(inputs: readonly string[], output: st
  * @param signal - Initiating operation cancellation.
  */
 export async function verifyWordBody(file: string, contents: string[], config: Config, signal: AbortSignal): Promise<void> {
+  for (const [index, text] of contents.entries()) assertScreenplayBody(text, `${file}（源稿 ${index + 1}）`)
   const info = await lstat(file)
   if (!info.isFile() || info.size > config.maxProjectBytes) throw Error('video_delivery_body_changed: Word 文件超出核对预算。')
   const runtime = await resolvePrimaryRuntime(config.source)
@@ -142,10 +144,11 @@ export async function validateVideoDelivery(files: readonly string[], config: Co
     for (const file of files) {
       signal.throwIfAborted()
       if (!isManuscript(file)) continue
-      await readManuscript(file, dirname(resolve(file)), {
+      const document = await readManuscript(file, dirname(resolve(file)), {
         maxFileBytes: extname(file).toLowerCase() === '.docx' ? config.maxProjectBytes : config.maxInputBytes,
         maxTextChars: config.maxInputBytes,
       }, signal)
+      if (extname(file).toLowerCase() === '.docx') assertScreenplayBody(document.text, file)
     }
     return
   }

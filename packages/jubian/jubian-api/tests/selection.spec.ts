@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { buildSubjectSelection, selectionState, trustedSubjectId, trustedSubjectKey,
+import { assetCoversEpisode, buildSubjectSelection, selectionState, trustedSubjectId, trustedSubjectKey,
   verifySubjectSelection } from '../src/selection.ts'
+
+it('matches only declared episode numbers and inclusive positive ranges', () => {
+  for (const episode of [1, 23, 50]) expect(assetCoversEpisode(['1-50'], episode)).toBe(true)
+  expect(assetCoversEpisode([false, 1, '3 至 5', '7'], 7)).toBe(true)
+  expect(assetCoversEpisode(['all'], 6)).toBe(true)
+  expect(assetCoversEpisode([6], 6)).toBe(true)
+  for (const invalid of [false, 'draft 1-50', '3-1', '0-7', '1-9007199254740999', '23-50']) {
+    expect(assetCoversEpisode([invalid], 2)).toBe(false)
+  }
+  expect(assetCoversEpisode(['1–2'], 3)).toBe(false)
+})
 
 const PROMPT = '雨夜街头 @[陆沉舟](lead) 与 @[苏晚](guest)'
 const URL_LEAD = 'https://jubian-aigc.tos-cn-beijing.volces.com/prod/lead.jpg'

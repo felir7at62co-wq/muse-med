@@ -27,6 +27,8 @@ kind: "package-reference"
 
 把插件作为短剧预设的一行挂载；基本方法需要工具注册表，以及 `PATH` 上的 `ffmpeg` 与 `ffprobe`。严格源片复验还需要当前 Host 的文件系统、沙箱策略和 Session 投影。复验服务缺失时，严格渲染报 `SOURCE_QA_HOST_UNAVAILABLE` 并停止，基本方法仍可使用。
 
+接手的 worker 可复用同项目的原生离线词时码、读音和局部剪辑回执。正式选源时会回读原审片会话，核对当前源片、报告和 OCR。更换音轨后须重验受影响分包及其合成的成片。
+
 ```yaml
 - id: tool-episode-render
   name: '@deepseek-ai/dsh-tool-episode-render'
@@ -192,7 +194,7 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 
 调用 `speech_coverage`，提供 `shots`、`timeline`、最终完整显示的 `subtitle_srt` 与 `speech_transcripts`，比对每个已有同源词时码，包括一两个字及剧本外额外发声。只读报告区分识别有字而字幕缺失、字幕无对应识别及时间不匹配。整条字幕与完整识别词匹配时，首尾各允许一帧交付时长和 SRT 毫秒取整误差。源字节、转写收据及原始结果必须匹配。操作使用已有 ASR 证据，全程离线。
 
-映射可引用本会话的 `audio_transcribe offline` 收据。`align_subtitles.py --speech-transcripts` 使用收据绑定的实际逐词文件生成字幕候选。严格声文检查另核验本次工具记录、当前源文件和逐词文件摘要。即使剧本没有台词，本地未识别到可靠字词也只保留待核。
+映射可引用本 Host 为本项目签发的 `audio_transcribe offline` 收据。`align_subtitles.py --speech-transcripts` 使用收据绑定的实际逐词文件生成字幕候选。严格声文检查另核验本次工具记录、当前源文件和逐词文件摘要。即使剧本没有台词，本地未识别到可靠字词也只保留待核。
 
 同一片段里，字幕与完整同文短句部分重叠，且相邻首词或尾词落在字幕窗口外时，可用实测词的 ID 归为一条时序疑点。实际重叠匹配保持原样。词已匹配其他字幕、归属有歧义，或漏掉的词与相邻词间隔超过 300 毫秒时，仍分别报告。
 

@@ -153,6 +153,25 @@ async function host(options: {
   return { ctx: current, root, requests, agent, store, ledger, plan, invoke, workspace, directoryFiber, board, model, coordinator }
 }
 
+it('reads the recorded pack of a mixed batch while unreadable pause state bars new payment', async () => {
+  const f = await host()
+  const second = await f.invoke({ method: 'prepare_video', storyboard_id: 2, project_dir: f.root }, false)
+  expect(second.isError).toBe(false)
+  const secondPlan = second.value as typeof f.plan
+  await writeFile(join(f.root, 'pipeline_state.json'), '{')
+  const before = await f.ledger.records()
+  const result = await f.invoke({ method: 'submit_video_batch', video_previews: [f.plan, secondPlan].map(plan =>
+    ({ preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey })) })
+  expect(result.isError).toBe(false)
+  expect(result.value).toMatchObject({ total: 2, results: [
+    { idempotency_key: f.plan.idempotencyKey, replayed: true, put_sent: false },
+    { idempotency_key: secondPlan.idempotencyKey, recorded: false, put_sent: false },
+  ] })
+  expect(await f.ledger.records()).toEqual(before)
+  expect(await f.store.listActive()).toEqual([])
+  expect(f.requests.filter(request => request.method === 'PUT')).toEqual([])
+})
+
 it.each([false, true])('uses the saved card model when the model service is absent, recorded=%s', async (recorded) => {
   const f = await host({ missingSelection: true, recorded })
   const result = await f.invoke({ method: 'submit_video', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey })
