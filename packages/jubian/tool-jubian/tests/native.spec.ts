@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { storyboardEditMethod } from '../src/storyboard-edit.ts'
+import { CardReads } from '../src/card-reads.ts'
+import { storyboardMethod } from '../src/methods.ts'
 import { JubianClient, JubianError, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { stableSha256, submissionSemantics } from '@deepseek-ai/dsh-jubian-api'
 import type { NativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
@@ -2793,12 +2795,22 @@ describe('keyed binding executor regressions', () => {
     const provider: FakeProvider = { calls: [], tasks: [], subtasks: {},
       storyboard: { ...STORYBOARD, storyboardMaterialList: [] } }
     provider.onPut = () => { provider.storyboard.modelConfig = JSON.stringify(MODEL_CONFIG) }
-    await expect(selectAssetsMethod(clientFor(provider), ledger,
-      { storyboard_id: 916953, idempotency_key: 'partial-reference-save', selections }))
+    const client = clientFor(provider)
+    const deps = { cardReads: { store: new CardReads(10), reader: 'session-a' } }
+    await storyboardMethod(client, ledger, { method: 'get', storyboard_id: 916953 }, deps)
+    provider.calls.length = 0
+    await expect(storyboardMethod(client, ledger,
+      { method: 'select_assets', storyboard_id: 916953, idempotency_key: 'partial-reference-save', selections }, deps))
       .rejects.toThrow(/POST_PUT_VERIFY_MISMATCH.*modelConfig\.materialList.*false/)
     expect(putCalls(provider)).toHaveLength(1)
     expect(putCalls(provider)[0]!.body!.isGenerate).toBe(0)
+    expect(provider.calls.filter(call => call.method === 'GET' && call.path === '/aigc/storyboard/916953')).toHaveLength(2)
     expect((await ledger.find('partial-reference-save'))?.outcome).toBe('accepted')
+    await expect(storyboardMethod(client, ledger,
+      { method: 'save', storyboard_id: 916953, idempotency_key: 'save-unverified-selection' }, deps))
+      .resolves.toMatchObject({ status: 'card_changed', applied: false, changed_fields: ['storyboardMaterialList'] })
+    expect(putCalls(provider)).toHaveLength(1)
+    expect(await ledger.find('save-unverified-selection')).toBeUndefined()
   })
 
   it.each([

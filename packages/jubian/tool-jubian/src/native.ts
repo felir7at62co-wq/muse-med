@@ -25,6 +25,7 @@ import { promptRiskReview } from './prompt-risk.ts'
 import type { PromptRiskReviewOptions } from './prompt-risk.ts'
 import { readVideoSources, resolveVideoSourceOptions } from './video-sources.ts'
 import type { VideoSourceOptions } from './video-sources.ts'
+import type { CardCheck } from './card-reads.ts'
 import { join, resolve, sep } from 'node:path'
 import type { JubianClient, JubianLedger, JubianLedgerRecord, JubianResponse } from '@deepseek-ai/dsh-jubian'
 import { centsOf, checkBudget, JubianError } from '@deepseek-ai/dsh-jubian'
@@ -908,7 +909,8 @@ function pendingAudioGuidance(markers: PendingAudioMarker[]): string {
  * @param ledger - Write-path ledger.
  * @param args - `storyboard_id`, ordered `selections` and the caller's `idempotency_key`.
  * @param expectedModel - The invoking conversation's selected video model, if present.
- * @returns The before/after state, the read-back verification and the task audit.
+ * @param cardCheck - When supplied, compare against the conversation's last read and remember successfully verified selections.
+ * @returns The before/after state, the read-back verification and the task audit, or a `card_changed` refusal.
  * @throws {JubianError} `CONTRACT_CHANGED` when an identity, order or readback rule fails. Diagnostics
  * distinguish a task audit before any save from an unverified save response or a failed audit after the write.
  */
@@ -916,10 +918,12 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
   storyboard_id?: number | undefined
   selections?: SubjectSelectionRequest[] | undefined
   idempotency_key?: string | undefined
-}, expectedModel?: SelectedVideoOption): Promise<Record<string, unknown>> {
+}, expectedModel?: SelectedVideoOption, cardCheck?: CardCheck): Promise<Record<string, unknown>> {
   const key = requireKey(args.idempotency_key)
   const storyboardId = positiveInteger(need(args.storyboard_id))
   const storyboard = await storyboardSnapshot(client, storyboardId)
+  const refusal = cardCheck?.refusal(storyboardId, storyboard)
+  if (refusal !== undefined) return refusal
   const scriptId = positiveInteger(storyboard.scriptId)
   const requested = need(args.selections)
   if (!Array.isArray(requested)) throw new JubianError('CONTRACT_CHANGED')
@@ -938,9 +942,11 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
     await clearReselection(ledger, scriptId, storyboardId, (typeof storyboard.modelConfig === 'string'
       ? JSON.parse(storyboard.modelConfig) as Record<string, unknown> : object(storyboard.modelConfig)).prompt)
     const modelReadback = selectedModelReadback(storyboard, expectedModel)
+    const verification = verifySubjectSelection(storyboard, plan.after)
+    cardCheck?.remember(storyboardId, storyboard)
     return { operation: plan.operation, status: 'already_applied', applied: false, ...moved,
       scriptId: plan.scriptId, storyboardId: plan.storyboardId, before: plan.before, after: plan.after,
-      verified_readback: verifySubjectSelection(storyboard, plan.after).verified_readback,
+      verified_readback: verification.verified_readback,
       ...(modelReadback === undefined ? {} : { video_model_readback: modelReadback }),
       ...(plan.pendingAudioMarkers.length === 0 ? {} : { pending_audio_markers: plan.pendingAudioMarkers }),
       next: movedNote + '分镜已经保存的就是这个选择：没有发送 PUT，也没有收费。'
@@ -978,6 +984,7 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
   if (newRelated.length === 0) await clearReselection(ledger, scriptId, storyboardId, (typeof verified.modelConfig === 'string'
     ? JSON.parse(verified.modelConfig) as Record<string, unknown> : object(verified.modelConfig)).prompt)
   const modelReadback = selectedModelReadback(verified, expectedModel)
+  cardCheck?.remember(storyboardId, verified)
   return { ...result, operation: plan.operation, scriptId, storyboardId, ...moved,
     before: plan.before, after: plan.after, verification, verified_readback: verification.verified_readback,
     ...(modelReadback === undefined ? {} : { video_model_readback: modelReadback }),

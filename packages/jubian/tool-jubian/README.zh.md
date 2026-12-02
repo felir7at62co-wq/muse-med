@@ -181,7 +181,7 @@ Host 消费者可通过 `registerContextReviewer`，将纯同步建议追加到�
 
 剧变出视频只接受 https 图片地址。选中的资产在用的图片地址是 http 时，`select_assets` 改绑同名同类别、在用版本已确认出演、`Active`、有托管编号且地址是 https 的唯一另一个资产，并在 `substituted` 里列出这次替换；没有或有多个这样的资产时，在发送 PUT 之前拒绝，说明是哪个资产、什么原因。`prepare_video` 遇到图片地址是 http 的素材，也同样指名说明。
 
-`select_assets` 和 `save` 写卡之前会再读一次这张卡，把能编辑的内容（名字、集、顺序、模型设置、绑定的素材）和这个对话上次经 `get` 读到的、或自己上次写下的比较。中间有人改过这张卡，就不写入：回答 `status: card_changed`，带 `changed_by`、`changed_at`（按剧变的记录）和 `changed_fields`（模型设置按 `modelConfig.<字段>` 一项项列出），让对话重新读卡再决定。生成进度和审计字段不算改动。这些读取记录放在本机 Host 的内存里，所有对话合计最多 `cardReadLimit`（默认 2000）张卡，所以重启后一个对话的第一次写入不做比较；`edit_apply` 等别的写卡操作，可能让同一对话下一次 `select_assets` 再要求读一次 `get`。
+`select_assets` 和 `save` 写卡之前，拿这次写入本来就要读的那份卡（不多发剧变请求），把能编辑的内容（名字、集、顺序、模型设置、绑定的素材）和这个对话上次经 `get` 读到的、或自己上次写下的比较。中间有人改过这张卡，就不写入：回答 `status: card_changed`，带 `changed_by`、`changed_at`（按剧变的记录）和 `changed_fields`（模型设置按 `modelConfig.<字段>` 一项项列出），让对话重新读卡再决定。生成进度和审计字段不算改动。这些读取记录放在本机 Host 的内存里，所有对话合计最多 `cardReadLimit`（默认 2000）张卡，所以重启后一个对话的第一次写入不做比较；`edit_apply` 等别的写卡操作，可能让同一对话下一次 `select_assets` 再要求读一次 `get`。这项检查比较的是写入前读回的卡。读卡之后、剧变收到写入之前发生的改动仍可能被覆盖。
 
 一个账户目录可能把同一个 modelId 按平台列成多行，各自单价不同；`image_generate` 不会替你挑其中一行，所以目录里有多行 `gpt-image-2` 而没有锁定行时，请求体构造阶段就会失败，并列出每个候选行的 `platformId`、`standardId`、单价与单位。
 

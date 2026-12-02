@@ -25,6 +25,21 @@ export interface CardConflict {
   readonly changed_fields: readonly string[]
 }
 
+/** The card check one write applies to the cards it reads anyway: before writing, and after. */
+export interface CardCheck {
+  /**
+   * @param storyboardId - The card about to be written.
+   * @param board - The card as read just before the write.
+   * @returns A refusal naming who changed the card, when and which fields, or nothing when the write may go ahead.
+   */
+  refusal(storyboardId: number, board: Row): Record<string, unknown> | undefined
+  /**
+   * @param storyboardId - The card just written.
+   * @param board - The card as it stands after the write.
+   */
+  remember(storyboardId: number, board: Row): void
+}
+
 function parsed(value: unknown): unknown {
   if (typeof value !== 'string') return value
   try { return JSON.parse(value) } catch (error) {
