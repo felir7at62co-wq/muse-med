@@ -269,6 +269,18 @@ it('lets any user ask for a topic and get candidates they can check', () => {
   expect(skill?.content).toMatch(/查不到就写「版权未知」/u)
 })
 
+// 2026-12-02 owner: 「选题如果用户要求完全让他自己决定还会跳出来问」. A user who hands the choice over gets a sourced pick and
+// the work carries on; the 换梗 plan card is skipped the same way.
+it('picks the topic itself and carries on when the user hands the choice over', () => {
+  const skills = Craft.readCraftSkills()
+  const topic = skills.find(entry => entry.name === 'muse-topic-picking')
+  expect(topic?.content).toMatch(/「你来定」「完全交给你」「你决定就行」这类话，题材就由你定：自己挑最合适的一个/u)
+  expect(topic?.content).toMatch(/上线平台和这个平台每集最短时长，然后接着往下做，不弹卡问/u)
+  expect(topic?.content).toMatch(/只有用户没交给你、又确有几个都合适的候选时，才列出来让用户挑/u)
+  const retrope = skills.find(entry => entry.name === 'muse-retrope')
+  expect(retrope?.content).toMatch(/「直接写」「按现有数据换」「你来定」「完全交给你」这类话，就不问：把受众卡和方案摘要写进回复，接着写/u)
+})
+
 // Owner decision 2026-11-28 (「听得懂但不自己用」): a user's 「洗稿」 still selects 换梗, but Muse's own words are 换梗, 二创 or 改编.
 it('names 洗稿 only as the user word that selects the 换梗 skill', async () => {
   const skills = Craft.readCraftSkills()
