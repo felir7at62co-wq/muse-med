@@ -3,6 +3,7 @@ import { createBotWorkspaceScope } from '../src/channels/shared/bot-workspace-st
 import { sameWorkspacePath } from '../src/channels/shared/default-workspace.mjs'
 import { WORKSPACE_SESSION_STALE } from '../src/channels/shared/workspace-session.mjs'
 import { getImHostLanguage } from '../src/channels/shared/i18n.mjs'
+import { noticeGroup, noticeSession } from './muse-im-notifications.mjs'
 
 const messages = {
   zh: {
@@ -51,14 +52,22 @@ export async function createMuseImWorkspaceScope(harness, options) {
     return sameWorkspacePath(cwd, workspaces.workspaceFor(botId))
   }
   const assertUnique = (key, sessionId) => {
-    if (Object.entries(state.snapshot().sessions).some(([other, id]) => other !== key && id === sessionId)) {
+    const chat = noticeGroup(key) ?? key
+    if (Object.entries(state.snapshot().sessions).some(([other, id]) => other !== chat && id === sessionId)) {
       throw failure('muse-workspace-session-in-use', 'This Session is already bound to another Feishu chat')
     }
   }
   const guardedState = new Proxy(state, {
     get(target, property) {
+      if (property === 'sessionFor') return key => noticeSession(key) ?? target.sessionFor(key)
       if (property === 'setSession') return (key, sessionId) => {
         assertUnique(key, sessionId)
+        const origin = noticeSession(key)
+        if (origin !== undefined) {
+          if (origin !== sessionId) throw failure('muse-workspace-session-unavailable')
+          // Only the checked receipt persists. Ordinary chats retain exclusive ownership of their saved bindings.
+          return true
+        }
         return target.setSession(key, sessionId)
       }
       const value = Reflect.get(target, property, target)
@@ -76,6 +85,7 @@ export async function createMuseImWorkspaceScope(harness, options) {
   const guardedHarness = new Proxy(harness, {
     get(target, property) {
       if (property === 'createSession') return async settings => {
+        if (noticeGroup(settings?.conversationKey)) throw failure('muse-workspace-session-unavailable')
         const before = generation()
         const sessionId = await target.createSession(settings)
         if (generation() !== before || !await matches(sessionId) || generation() !== before) throw stale()
@@ -117,6 +127,15 @@ export async function createMuseImWorkspaceScope(harness, options) {
       if (property === 'sharedWorkspaceMessage') return (kind, workspace) => workspaceMessages[getImHostLanguage()][kind].replace('{workspace}', () => workspace)
       if (property === 'switchConversationWorkspace') return (_key, workspace) => target.switchWorkspace(workspace)
       if (property === 'clearConversationWorkspace') return async () => target.currentWorkspace()
+      if (property === 'workspaceSession') return (id, key) => {
+        const session = target.workspaceSession(id, key)
+        if (!noticeGroup(key) || !session) return session
+        return Object.freeze({ ...session, ask: (...args) => {
+          if (noticeSession(key) !== id) throw failure('muse-workspace-session-unavailable')
+          assertUnique(key, id)
+          return session.ask(...args)
+        } })
+      }
       if (property === 'bindWorkspaceSession') return (key, sessionId) => {
         assertUnique(key, sessionId)
         return target.bindWorkspaceSession(key, sessionId)

@@ -20,7 +20,8 @@ async function serial(path, operation) {
   finally { if (transactions.get(path) === running) transactions.delete(path) }
 }
 
-function privateJson(path, value) {
+/** Atomically publish private Muse IM state before allowing its dependent operation. */
+export function writePrivateImJson(path, value) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   const temporary = `${path}.${randomUUID()}.tmp`
   let descriptor
@@ -73,14 +74,14 @@ function bindingStore(path, identity, limits) {
   }
   return {
     read,
-    save: value => privateJson(path, value),
+    save: value => writePrivateImJson(path, value),
     rememberReply(id, thread) {
       const value = read()
       const now = Date.now()
       value.replies = Object.fromEntries(Object.entries(value.replies).filter(([, row]) => now - row.at < limits.retentionMs))
       if (!Object.hasOwn(value.replies, id) && Object.keys(value.replies).length >= limits.maxEntries) throw new Error('Muse IM reply route capacity reached')
       value.replies[id] = { thread: thread === true, at: now }
-      privateJson(path, value)
+      writePrivateImJson(path, value)
     },
   }
 }
@@ -92,7 +93,7 @@ function bindingStore(path, identity, limits) {
  * @returns {object} Unchanged native Harness and state with post-authorization admission callbacks.
  */
 export function createMuseImSessionScope(scope, options) {
-  const { imBotId, appId, dshHome, legacyAdmission, retentionMs, maxEntries } = options
+  const { imBotId, appId, dshHome, legacyAdmission, retentionMs, maxEntries, findNotice } = options
   if (!identifier(imBotId) || !identifier(appId)
     || !Number.isSafeInteger(retentionMs) || retentionMs <= 0 || !Number.isSafeInteger(maxEntries) || maxEntries <= 0) {
     throw new TypeError('Muse IM Session routing requires the registered app identity and positive claim limits')
@@ -103,6 +104,14 @@ export function createMuseImSessionScope(scope, options) {
   const store = bindingStore(join(directory, 'bindings.json'), identity, { retentionMs, maxEntries })
   const claims = createInboundClaims(join(directory, 'requests.json'), { retentionMs, maxEntries })
   const admission = {
+    findNotice,
+    async bindNotice({ key, sessionId }) {
+      await scope.harness.bindWorkspaceSession(key, sessionId)
+      if (scope.state.sessionFor(key) !== sessionId || !await scope.harness.sessionExists(sessionId)) {
+        throw new Error('无法核实通知原会话或当前工作区，请在 Muse 打开原会话处理。')
+      }
+      return key
+    },
     conversationKey(event) {
       if (!chatIdentifier(event?.message?.chat_id)) return undefined
       if (event.message.chat_type === 'group') return `group:${event.message.chat_id}`

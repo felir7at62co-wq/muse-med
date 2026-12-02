@@ -17,6 +17,9 @@ const { StateStore } = await native('src/channels/feishu/state-store.mjs')
 const { BotWorkspaceStore } = await native('src/channels/shared/bot-workspace-store.mjs')
 const { FeishuHarnessBridge } = await native('src/channels/feishu/bridge.mjs')
 const { VerifiedFeishuChannel } = await native('src/channels/feishu/feishu-channel.mjs')
+const { createImHostPlugin } = await native('plugin-src/host/index.mjs')
+const { createDeliveryService } = await native('plugin-src/host/delivery-service.mjs')
+const { createDeliveryAdapter } = await native('plugin-src/host/delivery-adapter.mjs')
 const { promptContentForMessage } = await native('src/channels/shared/image-prompt.mjs')
 const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
 
@@ -149,11 +152,84 @@ async function fixture(t) {
       channel: new VerifiedFeishuChannel({ client: wire, initialText: 'Native composition test' }), signal: lifetime.signal,
       status: { messagesReceived: 0, messagesReplied: 0, messagesRejected: 0 } })
     bridges.push({ bridge, lifetime })
-    return { bridge, options, stop: async () => { lifetime.abort(); await bridge.waitForIdle() } }
+    return { bridge, options, feishu, stop: async () => { lifetime.abort(); await bridge.waitForIdle() } }
   }
   const accept = async (connected, event) => { await connected.bridge.accept(event); await connected.bridge.waitForIdle() }
-  return { root, workspace, sessions, initialSessions, statePath, teamRoot, oldBindings, asked, created, sent, errors, downloads, connect, accept }
+  return { root, workspace, sessions, initialSessions, statePath, teamRoot, oldBindings, asked, created, sent, errors, downloads, connect, accept, workspaces, botConfig }
 }
+
+test('checked group notices route authorized quoted text to the originating native Session without replacing group or private history', async t => {
+  const f = await fixture(t)
+  const bot = f.botConfig.id
+  const group = 'oc_group'
+  const config = { mode: 'allowlist', open: { defaultCanExecuteCommands: false, commandPermissionOverrides: [] },
+    allowlist: { users: [{ id: 'ou_owner', canExecuteCommands: true }, { id: 'ou_reader', canExecuteCommands: false }] } }
+  await f.workspaces.setAccessPolicy(bot, { direct: config, group: config })
+  let connected = await f.connect()
+  const service = createDeliveryService()
+  const outgoing = []
+  let missingReceipt = false
+  const fingerprint = createHash('sha256').update(JSON.stringify({ provider: 'feishu', domain: f.botConfig.domain,
+    appId: f.botConfig.appId, botOpenId: f.botConfig.botOpenId })).digest('hex')
+  service.registerAdapter(createDeliveryAdapter({ channel: 'feishu',
+    workspaces: { has: id => id === bot, listDeliveryTargets: () => [{ targetId: 'alerts', kind: 'group', route: { chatId: group } }] },
+    stateFor: async () => connected.options.state,
+    coreController: { async describeDeliveryAccount() {
+      return { version: 1, account: { fingerprint }, capabilities: ['proactive-text-checked', 'proactive-receipt-checked'] }
+    }, async sendProactiveText(id, target, text, options) {
+      options.beforeSend?.()
+      outgoing.push(text)
+      if (missingReceipt) return { sent: true }
+      return { sent: true, receipt: { version: 1, messageId: 'om_notice_' + outgoing.length, conversationId: target.route.chatId } }
+    } },
+  }))
+  let im
+  await createImHostPlugin({ createDeliveryService: () => service }).apply({ provide: (_name, value) => { im = value }, inject() {} }, { feishu: connected.feishu })
+  const reply = (id, parent, more = {}) => {
+    const event = message(id, more)
+    event.message.parent_id = parent
+    return event
+  }
+  const send = sessionId => im.sendSessionNotice(bot, 'alerts', 'Production needs input', { sessionId, format: 'markdown' })
+  f.sessions.set('production', { header: { id: 'production', cwd: f.workspace } })
+  const foreign = join(f.root, 'other-project')
+  await mkdir(foreign)
+  f.sessions.set('foreign', { header: { id: 'foreign', cwd: foreign } })
+  // Reproduce the old one-way send: text with a Session ID cannot claim the originating Session.
+  await im.send(bot, 'alerts', 'Production needs input; session: production')
+  await f.accept(connected, reply('om_legacy_reply', 'om_notice_1'))
+  assert.deepEqual(f.asked.map(item => item.id), ['original-group-session'])
+  assert.equal((await send('production')).replyRouting, 'quoted')
+  assert.match(outgoing[1], /引用本条通知并 @ 机器人/u)
+  await f.accept(connected, reply('om_wrong_actor', 'om_notice_2', { sender: 'ou_reader' }))
+  await f.accept(connected, reply('om_no_mention', 'om_notice_2', { mentions: [] }))
+  assert.equal(f.asked.length, 1, JSON.stringify(f.errors))
+  await connected.stop()
+  connected = await f.connect()
+  const quoted = reply('om_accepted_reply', 'om_notice_2')
+  await Promise.all([f.accept(connected, quoted), f.accept(connected, structuredClone(quoted))])
+  assert.deepEqual(f.asked.map(item => item.id), ['original-group-session', 'production'], JSON.stringify(f.errors))
+  await f.accept(connected, message('om_unquoted_after'))
+  await f.accept(connected, message('om_private_after', { privateChat: true, chat: 'oc_private' }))
+  assert.deepEqual(f.asked.slice(-2).map(item => item.id), ['original-group-session', 'original-private-session'])
+  await send('foreign')
+  await f.accept(connected, reply('om_foreign', 'om_notice_3'))
+  await send('original-private-session')
+  await f.accept(connected, reply('om_bound_elsewhere', 'om_notice_4'))
+  assert.equal(f.asked.length, 4)
+  assert.deepEqual(f.created, [])
+  const after = (await new StateStore(f.statePath).load()).snapshot()
+  assert.deepEqual(after.sessions, { 'group:oc_group': 'original-group-session', 'p2p:ou_owner': 'original-private-session' })
+  // A notification never claims the desktop Session as a permanent group history.
+  await connected.options.harness.bindWorkspaceSession('group:oc_second', 'production')
+  await f.accept(connected, reply('om_other_chat_now_owns', 'om_notice_2'))
+  assert.equal(f.asked.length, 4)
+  await f.accept(connected, reply('om_forwarded', 'om_notice_2', { chat: 'oc_unrelated' }))
+  assert.equal(f.asked.at(-1).id, 'new-native-1', 'a copied message ID cannot grant access across groups')
+  missingReceipt = true
+  await assert.rejects(send('production'), { code: 'send-result-unknown' })
+  assert.equal(outgoing.length, 5, 'a missing checked receipt cannot trigger a second send')
+})
 
 test('ordinary Feishu composition continues exact native chat Sessions, including thread replies, without a Muse Bot service', async t => {
   const f = await fixture(t)
