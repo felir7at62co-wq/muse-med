@@ -263,7 +263,7 @@ it('gives a lead a topic-picking skill driven by free capacity and the station m
 it('lets any user ask for a topic and get candidates they can check', () => {
   const skill = Craft.readCraftSkills().find(entry => entry.name === 'muse-topic-picking')
   expect(skill?.description).toMatch(/用户让你从最近火的剧或小说里挑一个来做新短剧/u)
-  expect(skill?.content).toMatch(/哪个平台、哪个榜单第几名.*以及是哪天的数。投放消耗是花了多少钱，不是有多少人看/su)
+  expect(skill?.content).toMatch(/哪个平台、哪个榜单第几名.*以及是哪天的数。.*投放消耗是花了多少钱，不是有多少人看/su)
   expect(skill?.content).toMatch(/剧名、平台和数据站编号/u)
   // 2026-12-02 rounds 3–14: only a 番茄 IP gets 45 seconds; a 七猫 adaptation for 红果 was wrongly given it.
   expect(skill?.content).toMatch(/每集至少 45 秒只给番茄小说的 IP 改编，它只上红果，每集 600–800 字；七猫、起点等其他小说的改编，以及所有不是番茄 IP 的剧，不管上哪个平台、包括红果，每集都是 1 分钟以上/u)
