@@ -55,6 +55,7 @@ import {createFeishuNotifier} from './credit-notify.mjs';
 import {createGenPricing} from './gen-pricing.mjs';
 import {openGenRelay} from './gen-relay.mjs';
 import {openVideoProjectStore} from './video-projects-store.mjs';
+import {createJubianClipSync} from './video-projects-jubian.mjs';
 import {createVideoProjectsHttp} from './video-projects-http.mjs';
 import {createStopList,createViewers,resolveGenAccessOptions} from './gen-access.mjs';
 import {createTosClient,loadTosConfig} from './tos-client.mjs';
@@ -716,6 +717,9 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   bases:connectorBases,plaintextAllowed:connectorOptions.plaintextAllowed,creates:shellCreates,jubian,readsPerMinute:connectorOptions.readsPerMinute,writesPerMinute:connectorOptions.writesPerMinute,todayCacheMs:connectorOptions.todayCacheMs,pastCacheMs:connectorOptions.pastCacheMs});
  // A host that gains a valid certificate is used over https from the next start; the probe carries no token.
  if(jubianSync){jubianSync.start();console.error('[jubian-sync] on'+(connectorOptions.jubianImportRoot?'; manuscripts to '+connectorOptions.jubianImportRoot:'; manuscripts not imported'));}
+ // 剧变 clips of the video projects follow the 剧变 copy (state, charge, clips started on the 剧变 website); no 剧变 call of their own.
+ const jubianClips=videoProjects&&jubianDb?createJubianClipSync({videoProjects,db:jubianDb}):null;
+ jubianClips?.start();
  if(connectorStore.configured)void upgradeConnectorBases({bases:connectorBases}).catch(error=>console.error('[muse-connectors] https check failed: '+String(error?.message??error).slice(0,120)));
  const modelKeyPoolPolicy=resolveModelKeyPoolPolicy(process.env);
  const modelKeyPool=createModelKeyPool({keys:()=>globalModels?.credentialPool?.('zhipu-official')??[],...modelKeyPoolPolicy});
@@ -771,7 +775,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   const synchronize=()=>void board.sync().catch(()=>console.error('MUSE production source synchronization failed'));
   synchronize();productionTimer=setInterval(synchronize,config.intervalMs);productionTimer.unref();
  }
- installGatewayShutdown({creditStore,accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,stopSweep:()=>{clearInterval(sweepInterval);clearInterval(orgTimer);clearInterval(productionTimer);jubianSync?.stop();}});
+ installGatewayShutdown({creditStore,accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,stopSweep:()=>{clearInterval(sweepInterval);clearInterval(orgTimer);clearInterval(productionTimer);jubianSync?.stop();jubianClips?.stop();}});
  accountServer.listen(Number(process.env.MUSE_PORT||19388),'127.0.0.1',()=>{
   console.log('MUSE accounts gateway listening on loopback:'+accountServer.address().port);
   if(asr)void asr.start().catch(()=>console.error('MUSE ASR startup failed'));
