@@ -158,7 +158,8 @@ it.each(['win32', 'linux'])('keeps canonical file identities when applying the %
   try {
     const result = await verifySourceQa({ ...f.input, verifier })
     expect(result.files[0]!.path).toBe(await realpath(f.input.videoPath))
-    expect(verifier).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mediaPath: await realpath(f.input.videoPath) }))
+    const mediaPath = await realpath(f.input.videoPath)
+    expect(verifier).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mediaPath }), f.input.project)
   } finally { vi.unstubAllGlobals() }
 })
 

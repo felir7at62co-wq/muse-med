@@ -1,0 +1,122 @@
+import { mkdtemp, mkdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import Storage from '@deepseek-ai/dsh-storage'
+import * as Domain from '@deepseek-ai/dsh-storage-domain'
+import * as Json from '@deepseek-ai/dsh-storage-json'
+import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
+import { it, expect, onTestFinished, vi } from 'vitest'
+import { z } from 'zod'
+import { ISSUED_RECEIPT_LIMIT, mirrorIssuedReceipts, openIssuedReceiptLedger } from '../src/issued-receipts.ts'
+import { createLocalClipRepairVerifier } from '../src/local-clip-evidence.ts'
+
+it('reopens host-issued clip evidence on disk for another worker and rejects a changed clip, episode or project', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'muse-issued-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const project = join(root, 'project'), other = join(root, 'other')
+  await Promise.all([mkdir(project), mkdir(other)])
+  const media = { project, episode: '34', original: { path: join(project, 'p1.mp4'), sha256: 'a'.repeat(64) },
+    output: { path: join(project, 'trim.mp4'), sha256: 'b'.repeat(64) }, startMs: 400, endMs: 1400, durationSeconds: 1 }
+  const signal = new AbortController().signal
+  const start = async () => {
+    const ctx = new Context()
+    await mountAgentLoopTestDependencies(ctx)
+    await ctx.plugin(SandboxPolicy, { mode: 'workspace-write', workspaceRoot: project })
+    expect(await openIssuedReceiptLedger(ctx)).toBeUndefined()
+    await ctx.plugin(Storage)
+    await ctx.plugin(Json, { root: join(root, 'host') })
+    await ctx.plugin(Domain, { backend: 'json', routes: {} })
+    const ledger = (await openIssuedReceiptLedger(ctx))!
+    return { ctx, ledger, verify: await createLocalClipRepairVerifier(ctx, ledger) }
+  }
+  const first = await start()
+  try {
+    const author = first.ctx.sessions.create(SessionId('producer'), { meta: { cwd: project } })
+    const callId = ToolCallId('trim-p1')
+    author.append('tool/call', { turn: 1, step: 1, callId, name: 'drama_repair_clip', arguments: '{}' })
+    author.append('tool/result', { turn: 1, step: 1,
+      message: createToolResultMessage({ callId, isError: false, content: [] }),
+      meta: { [TOOL_BODY_META_KEY]: media } }, { surfaceOp: 'append' })
+    const handoff = first.ctx.sessions.create(SessionId('handoff'), { meta: { cwd: project } })
+    expect(() => { first.verify(handoff, media, signal) }).not.toThrow()
+  } finally { await first.ctx.fiber.dispose() }
+  const second = await start()
+  try {
+    const worker = second.ctx.sessions.create(SessionId('new-worker'), { meta: { cwd: project } })
+    const outsider = second.ctx.sessions.create(SessionId('other-project'), { meta: { cwd: other } })
+    const child = second.ctx.sessions.create(SessionId('subagent'), { meta: { cwd: project, origin: 'subagent' } })
+    expect(() => { second.verify(worker, media, signal) }).not.toThrow()
+    for (const scope of [outsider, child, undefined]) expect(() => { second.verify(scope, media, signal) }).toThrow('SOURCE_LOCAL_CLIP')
+    for (const changed of [{ ...media, episode: '35' }, { ...media, output: { ...media.output, sha256: 'd'.repeat(64) } }]) {
+      expect(() => { second.verify(worker, changed, signal) }).toThrow('SOURCE_LOCAL_CLIP')
+    }
+    const key = process.platform === 'win32' ? media.output.path.toLowerCase() : media.output.path
+    expect(second.ledger.read(worker, 'episodeLocalClipRepair', key, z.string())).toBeUndefined()
+    second.ledger.record(outsider, 'episodeLocalClipRepair', key, false)
+    expect(() => { second.verify(worker, media, signal) }).not.toThrow()
+    second.ledger.record(worker, 'episodeLocalClipRepair', key, false)
+    expect(() => { second.verify(worker, media, signal) }).toThrow('SOURCE_LOCAL_CLIP')
+  } finally { await second.ctx.fiber.dispose() }
+})
+
+it('serializes replacement and revocation, evicts oldest first and contains storage or projection failures', async () => {
+  const project = await mkdtemp(join(tmpdir(), 'muse-ledger-'))
+  onTestFinished(() => rm(project, { recursive: true, force: true }))
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin(SandboxPolicy, { mode: 'workspace-write', workspaceRoot: project })
+  const session = ctx.sessions.create(SessionId('ledger-worker'), { meta: { cwd: project } })
+  const rows = new Map<string, { recordedAt: number; project: string; value: unknown }>()
+  let overflow = false
+  const table = {
+    get size() { return overflow ? ISSUED_RECEIPT_LIMIT + 1 : rows.size },
+    entries: () => rows.entries(), get: (key: string) => rows.get(key),
+    put: vi.fn(async (key: string, row: { recordedAt: number; project: string; value: unknown }) => { rows.set(key, row) }),
+    delete: vi.fn(async (key: string) => { rows.delete(key) }),
+    deleteMany: vi.fn(async (keys: string[]) => { for (const key of keys) rows.delete(key) }),
+  }
+  ctx.provide('storageDomain', { open: async () => ({ table: () => table, close: async () => {} }) } as never)
+  const ledger = (await openIssuedReceiptLedger(ctx))!
+  const row = { project, generation: 1 }, updated = { project, generation: 2 }, schema = z.object({ generation: z.number() })
+  const read = (key: string) => ledger.read(session, 'receipt', key, schema)
+  const record = (key: string, value: unknown) => { ledger.record(session, 'receipt', key, value) }
+  record('missing', false)
+  for (const value of ['text', { project: 'relative' }, { project: join(project, 'missing') }]) record('invalid', value)
+  expect(read('invalid')).toBeUndefined()
+  record('one', row)
+  record('one', false)
+  record('one', updated)
+  await vi.waitFor(() => { expect(rows.size).toBe(1) })
+  expect(read('one')).toEqual({ generation: 2 })
+  rows.set('old', { ...row, recordedAt: 0, value: row })
+  overflow = true
+  record('two', row)
+  await vi.waitFor(() => { expect(table.deleteMany).toHaveBeenCalledWith(['old']) })
+  overflow = false
+  table.put.mockRejectedValueOnce(new Error('storage offline'))
+  record('failed', row)
+  await vi.waitFor(() => { expect(read('failed')).toBeUndefined() })
+  table.put.mockRejectedValueOnce(new Error('first write failed'))
+  record('replaced', row)
+  record('replaced', updated)
+  await vi.waitFor(() => { expect(rows.size).toBe(3) })
+  table.delete.mockRejectedValueOnce(new Error('storage offline'))
+  record('two', false)
+  record('two', false)
+  expect(read('two')).toBeUndefined()
+  const snapshot = { one: updated }
+  const mirror = vi.fn().mockImplementationOnce(() => { throw Error('projection unavailable') })
+    .mockReturnValueOnce(snapshot).mockReturnValueOnce(snapshot).mockReturnValue({ ...snapshot })
+  mirrorIssuedReceipts(ctx, undefined, 'unused', mirror)
+  mirrorIssuedReceipts(ctx, ledger, 'receipt', mirror)
+  for (const call of ['a', 'b', 'c', 'd']) session.append('tool/call', {
+    callId: ToolCallId(call), turn: 2, step: 1, name: 'probe', arguments: '{}',
+  })
+  expect(mirror).toHaveBeenCalledTimes(4)
+})

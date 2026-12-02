@@ -12,6 +12,9 @@
       "path": "../../session/session-projection"
     },
     {
+      "path": "../../storage/storage-domain"
+    },
+    {
       "path": "../../perception/tool-video-inspect"
     },
     {

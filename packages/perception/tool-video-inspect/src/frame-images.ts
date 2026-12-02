@@ -1,6 +1,6 @@
 /** Retained frame-image occurrences in input messages, and planned omission of frame images the model has already seen. */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-compaction-image-offload/projection'
+import { refusedFrameProjection } from '@deepseek-ai/dsh-compaction-image-offload/projection'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { SessionSeq, type Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection'
@@ -11,6 +11,15 @@ const occurrenceSchema = z.object({ seq: z.number().int().nonnegative(), index: 
   /** Present when the image came in a Host-injected user message rather than a tool result. */
   host: z.literal(true).optional() })
 const stateSchema = z.record(z.string(), z.array(occurrenceSchema))
+
+/** Install refusal replay even in profiles that do not offload images to save tokens.
+ * @param ctx - Review plugin owning this message projection.
+ */
+export function installRefusedFrameProjection(ctx: Context): void {
+  const sessions = ctx.get('sessions')
+  if (!sessions) throw Error('Video review requires sessions to retain rejected image batches')
+  sessions.registerMessageProjection(refusedFrameProjection)
+}
 
 /** Not yet offloaded image occurrences keyed by `review_id/frame_id`. */
 export type FrameImageOccurrences = z.infer<typeof stateSchema>
@@ -43,7 +52,7 @@ export async function installFrameImageState(ctx: Context): Promise<FrameImageRe
   const projections = ctx.get('sessionProjections')
   if (projections === undefined) throw Error('Video frame image offload requires sessionProjections')
   const projection = await projections.register<'videoFrameImages', FrameImageOccurrences>({ key: 'videoFrameImages',
-    stateSchema, init: () => ({}), stateVersion: 3,
+    stateSchema, init: () => ({}), stateVersion: 4,
     apply: (state, event) => {
       if (event.type === 'tool/result' || event.type === 'user/message') {
         const images = labelledImages(event.type === 'tool/result' ? event.data.message.content : event.data.content)
@@ -53,7 +62,7 @@ export async function installFrameImageState(ctx: Context): Promise<FrameImageRe
         for (const image of images) next[image.label] = [...next[image.label] ?? [], { seq: event.seq, index: image.index, ...host }]
         return next
       }
-      if (event.type !== 'image/offload') return state
+      if (event.type !== 'image/offload' && event.type !== 'video-review/refused-images') return state
       const selected = new Set(event.data.targets.flatMap(target => target.imageIndexes.map(index => `${target.seq}:${index}`)))
       let changed = false
       const next: FrameImageOccurrences = {}
@@ -86,11 +95,12 @@ export async function installFrameImageState(ctx: Context): Promise<FrameImageRe
  * @param select - Whether one retained occurrence of a `review_id/frame_id` label, among all retained occurrences of that
  *   label in log order, is omitted.
  * @param notice - Model-visible reason logged with the decision.
+ * @param event - Surface projection that owns this removal.
  * @returns Number of selected image occurrences; zero appends nothing.
  */
 export function offloadFrameImages(session: Session, read: FrameImageReader,
   select: (label: string, occurrence: FrameImageOccurrence, occurrences: readonly FrameImageOccurrence[]) => boolean,
-  notice: string): number {
+  notice: string, event: 'image/offload' | 'video-review/refused-images' = 'image/offload'): number {
   const bySeq = new Map<number, number[]>()
   for (const [label, occurrences] of Object.entries(read(session))) {
     for (const occurrence of occurrences) {
@@ -99,6 +109,6 @@ export function offloadFrameImages(session: Session, read: FrameImageReader,
   }
   if (bySeq.size === 0) return 0
   const targets = [...bySeq].map(([seq, indexes]) => ({ seq: SessionSeq(seq), imageIndexes: indexes.toSorted((a, b) => a - b) }))
-  session.append('image/offload', { targets, notice })
+  session.append(event, { targets, notice })
   return targets.reduce((sum, target) => sum + target.imageIndexes.length, 0)
 }

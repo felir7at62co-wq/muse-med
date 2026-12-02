@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
-import { basename, join, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
@@ -26,6 +26,7 @@ import { LlmError, IMAGE_OFFLOAD_REQUIRED_CODE, projectOffloadedImages } from '@
 import * as Present from '@deepseek-ai/dsh-tool-present'
 import { runMedia } from '../src/media.ts'
 import * as Media from '../src/media.ts'
+import * as FrameImages from '../src/frame-images.ts'
 import sharp from 'sharp'
 import { FsVersion } from '@deepseek-ai/dsh-fs'
 import { scanReviewFrames, appearanceCandidates } from '../src/review-scan.ts'
@@ -34,7 +35,7 @@ import { applyCompleteReview } from '../src/review.ts'
 import { compareReviewDraft } from '../src/review-compare.ts'
 import { z } from 'zod'
 
-type Plan = { name: string; args: object } | (() => { name: string; args: object }) | 'fail' | 'offload' | 'offload-throw' | undefined
+type Plan = { name: string; args: object } | (() => { name: string; args: object }) | 'fail' | 'refusal' | 'refusal-throw' | 'offload' | 'offload-throw' | undefined
 class Model extends LlmAdapter {
   plans: Plan[] = []
   requests: GenerateOptions[] = []
@@ -44,6 +45,8 @@ class Model extends LlmAdapter {
     const next = this.plans.shift(), plan = typeof next === 'function' ? next() : next
     if (plan === 'offload-throw') throw new LlmError('Synthetic image budget', IMAGE_OFFLOAD_REQUIRED_CODE, { offloadImages: 1 })
     if (plan === 'offload') { yield { type: 'finish', reason: { kind: 'error', failure: { code: IMAGE_OFFLOAD_REQUIRED_CODE, message: 'Synthetic image budget', offloadImages: 1 } } }; return }
+    if (plan === 'refusal') { yield { type: 'finish', reason: { kind: 'error', failure: { code: 'CONTENT_FILTER', message: 'Request refused' } } }; return }
+    if (plan === 'refusal-throw') throw new LlmError('Request refused', 'CONTENT_FILTER')
     if (plan === 'fail') { yield { type: 'finish', reason: { kind: 'error', failure: { code: 'FIXTURE', message: 'Synthetic failure' } } }; return }
     if (plan === undefined) { yield { type: 'finish', reason: { kind: 'stop' } }; return }
     yield { type: 'block-start', index: 0, blockType: 'tool-call' }
@@ -140,6 +143,63 @@ async function fixture(options: {
   return { ctx, readReviews, verifySourceQa, root, config, manuscript, handle, input, plugin, agent, adapter,
     run, call, review, record, results, reviewTool }
 }
+
+it.each([['refusal', true], ['refusal-throw', false]] as const)('continues independent frames in the same turn after %s (compaction %s)', async (failure, offload) => {
+  const h = await fixture({ offload, config: { reviewBatchFrames: 1, offloadObservedFrames: offload } })
+  await h.run(h.call('scan'), h.record, h.call('next'), failure, h.call('next'), undefined)
+  const first = h.review().frames.find(frame => frame.observation !== undefined)!
+  const refused = h.review().frames.filter(frame => frame.refused_request_seq !== undefined)
+  expect(refused).toHaveLength(1)
+  expect(refused[0]!.observation).toBeUndefined()
+  expect(h.review().frames.find(frame => frame.id === first.id)?.observation).toEqual(first.observation)
+  const afterRefusal = h.results().at(-1)!.content.filter(block => block.type === 'text' && block.text.startsWith('VIDEO_FRAME '))
+  expect(afterRefusal.length).toBeGreaterThan(0)
+  expect(afterRefusal.every(block => block.type === 'text' && !block.text.includes('/' + refused[0]!.id + ' '))).toBe(true)
+  expect(h.agent.session.snapshotEvents().filter(event => event.type === 'video-review/refused-images')).toHaveLength(1)
+  const retryImages = h.adapter.requests.at(-2)!.messages.flatMap(message => message.content)
+    .filter(block => block.type === 'image' && block.offloaded !== true)
+  expect(retryImages).toEqual([])
+  await h.run(h.call('status', { review_id: h.review().id }), undefined)
+  const result = h.results().at(-1)!.content[0]
+  if (result?.type !== 'text') throw Error('Missing saved progress')
+  expect(JSON.parse(result.text)).toMatchObject({ complete: false, refused_sample_count: 1,
+    refused_interval_count: 1, refused_intervals: [{ request_seq: refused[0]!.refused_request_seq,
+      first_sample_seconds: refused[0]!.time, last_sample_seconds: refused[0]!.time, samples: 1 }],
+    refused_samples: [{ frame_id: refused[0]!.id, time_seconds: refused[0]!.time }] })
+}, 60_000)
+
+it('keeps an entire refused batch outstanding and propagates unrelated refusals', async () => {
+  const h = await fixture({ config: { reviewBatchFrames: 8 } })
+  await h.run('refusal', h.call('scan'), undefined)
+  expect(h.results()).toHaveLength(0)
+  await h.run(h.call('scan'), 'refusal', h.call('status'), undefined)
+  const last = h.results().at(-1)?.content[0]
+  if (last?.type !== 'text') throw Error('Missing refused review status')
+  const frames = h.review().frames
+  expect(frames.length).toBeGreaterThan(1)
+  expect(JSON.parse(last.text)).toMatchObject({ complete: false, next: 'human_review', refused_sample_count: frames.length,
+    refused_intervals: [{ first_sample_seconds: Math.min(...frames.map(f => f.time)),
+      last_sample_seconds: Math.max(...frames.map(f => f.time)), samples: frames.length }] })
+  expect(frames.every(frame => frame.observation === undefined)).toBe(true)
+  await h.run(h.call('status'), 'refusal', undefined)
+  expect(h.review().frames).toEqual(frames)
+}, 60_000)
+
+it.each(['foreign', 'unavailable-history'] as const)('does not retry a refused request without a complete image handoff (%s)', async (kind) => {
+  const h = await fixture({ config: { reviewBatchFrames: 1 } })
+  await h.run(h.call('scan'), undefined)
+  const frame = h.review().frames.find(candidate => candidate.image !== undefined)
+  const image = frame && reviewImage(frame)
+  if (!image) throw Error('Expected extracted frame')
+  if (kind === 'unavailable-history') vi.spyOn(FrameImages, 'offloadFrameImages').mockReturnValueOnce(0)
+  h.adapter.plans = ['refusal', h.call('next'), undefined]
+  h.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Review this source.' },
+    ...kind === 'foreign' ? [{ type: 'image' as const, attachment: image }] : []] }))
+  await h.agent.whenIdle()
+  expect(h.results()).toHaveLength(1)
+  expect(h.review().frames.filter(frame => frame.refused_request_seq !== undefined)).toHaveLength(1)
+  expect(h.adapter.plans[0]).toEqual(h.call('next'))
+}, 60_000)
 
 function reportPath(h: Awaited<ReturnType<typeof fixture>>): string {
   const block = h.results().at(-1)!.content.find(block => block.type === 'text')!
@@ -272,6 +332,11 @@ it.each([{ ptc: false, companion: false }, { ptc: true, companion: false }, { pt
       sessionId: observed.observation_session_id, reviewId: h.review().id }
     const verify = (value = binding) => h.verifySourceQa(h.agent.session, value, new AbortController().signal)
     await expect(verify()).resolves.toBeUndefined()
+    const nextWorker = h.ctx.sessions.create(SessionId('review-handoff'), { meta: { cwd: h.root } })
+    const transfer = { ...binding, project: h.root }
+    await expect(h.verifySourceQa(nextWorker, transfer, new AbortController().signal)).resolves.toBeUndefined()
+    await expect(h.verifySourceQa(nextWorker, { ...transfer, mediaPath: copy }, new AbortController().signal)).rejects.toThrow('SOURCE_QA_REVIEW')
+    await expect(h.verifySourceQa(nextWorker, { ...transfer, project: dirname(h.root) }, new AbortController().signal)).rejects.toThrow('SOURCE_QA_SESSION')
     if (process.platform === 'win32') {
       await expect(verify({ ...binding, mediaPath: binding.mediaPath.toUpperCase(), ocrPath: binding.ocrPath.toUpperCase(),
         inspectionPath: binding.inspectionPath.toUpperCase() })).resolves.toBeUndefined()
@@ -2430,12 +2495,14 @@ it('does not attribute unrelated image requests or their budget failures to an e
   const { sessionId: _session, ...request } = h.adapter.requests[0]!
   const image = reviewImage(h.review().frames[0]!)
   if (image === undefined) throw Error('Expected extracted image')
-  h.adapter.plans = ['offload']
   const messages = [createUserMessage({ source: { kind: 'user' }, content: [
     { type: 'text', text: 'Unrelated image request.' }, { type: 'image', attachment: image },
   ] }), createAssistantMessage({ source: { provider: 'synthetic', model: 'vision' },
     content: [{ type: 'image', attachment: image }] })]
-  for await (const chunk of h.ctx.llm.stream({ ...request, messages })) { void chunk }
+  for (const failure of ['offload', 'refusal'] as const) {
+    h.adapter.plans = [failure]
+    for await (const chunk of h.ctx.llm.stream({ ...request, messages })) { void chunk }
+  }
   await h.run(h.call('next'), undefined)
   expect(h.results().at(-1)!.content.filter(block => block.type === 'image')).toHaveLength(2)
 })
