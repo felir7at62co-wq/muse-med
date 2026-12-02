@@ -42,6 +42,9 @@ import {peopleSchema,overridesOf,withManagers,peopleLog} from './people.mjs';
 import {createAlerts,alertBanner,ALERT_CSS} from './alerts.mjs';
 import {placementOf,tree,ROLE_ORDER} from './placement.mjs';
 import {feedbackPeople,withPeople} from './feedback-people.mjs';
+import {buildGraph} from './graph.mjs';
+import {graphInput} from './graph-data.mjs';
+import {graphBody} from './pages/graph.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
  createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptKinds,undoScriptTag,mayRegroup,regroupPeople,undoPeopleChange} from './actions.mjs';
 import {loadSegments} from './segments.mjs';
@@ -80,7 +83,9 @@ const CSS=USAGE_CSS+CREDIT_CSS+QUOTA_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALER
 const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
 // The script page's reader: the episode list follows the text (no other page needs a script).
 const READER_EPISODES=400,READER_CHARS=3_000_000;
-const READER=readFileSync(new URL('./assets/reader.js',import.meta.url)),COMPOSER=readFileSync(new URL('./assets/feedback.js',import.meta.url)),LVPAOPAO=readFileSync(new URL('./assets/lvpaopao.js',import.meta.url)),FOLDS=readFileSync(new URL('./assets/accounts.js',import.meta.url));
+// What 公司图 says it could not read this time.
+const GRAPH_SOURCES={projects:'项目',board:'榜单',skills:'技能目录',ledger:'账本'};
+const READER=readFileSync(new URL('./assets/reader.js',import.meta.url)),COMPOSER=readFileSync(new URL('./assets/feedback.js',import.meta.url)),LVPAOPAO=readFileSync(new URL('./assets/lvpaopao.js',import.meta.url)),GRAPH_JS=readFileSync(new URL('./assets/graph.js',import.meta.url)),GRAPH_KIT=readFileSync(new URL('./assets/vendor/graph-kit.js',import.meta.url)),FOLDS=readFileSync(new URL('./assets/accounts.js',import.meta.url));
 // Live updates (live.mjs): the page script, addressed by its content hash so a release never runs an old copy.
 const LIVE=readFileSync(new URL('./assets/live.js',import.meta.url)),LIVE_VERSION=createHash('sha256').update(LIVE).digest('hex').slice(0,10);
 const QUOTA_SCRIPT=readFileSync(new URL('./assets/quota.js',import.meta.url));
@@ -163,7 +168,8 @@ function navOf(ctx){
  // Three blocks (owner 11-29): the work, people and money, and settings.
  const base=ctx.config.basePath,admin=manages(ctx.scope),member=ctx.scope.role==='member',item=(id,path,label)=>({id,href:base+path,label});
  return [
-  [...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库'),item('mine','/scripts?claimed=me','我的剧本')]:[],item('tasks',admin&&ctx.feishuSchedule?FEISHU_TASK_PATH:'/tasks','任务表'),item('projects','/projects','项目'),item('assets','/assets','资产库'),
+  // 公司图 first, and the page the console opens on (owner 12-02).
+  [item('graph','/graph','公司图'),...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库'),item('mine','/scripts?claimed=me','我的剧本')]:[],item('tasks',admin&&ctx.feishuSchedule?FEISHU_TASK_PATH:'/tasks','任务表'),item('projects','/projects','项目'),item('assets','/assets','资产库'),
    ...ctx.sources.data?[item('data','/data','数据榜')]:[],...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],item('releases','/releases','放行记录'),...ctx.sources.market?[item('skills','/skills','技能市场')]:[]],
   // 额度 directly above 账号 (owner 12-01).
   [...member?[]:[item('quota','/quota','额度')],...admin?[item('accounts','/admin','账号')]:[],item('usage',member?'/usage/person':'/usage',member?'我的用量':'用量'),item('records','/records','生成记录')],
@@ -339,6 +345,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
 
  // One feedback list per viewer for 30 seconds: the gateway answers what that viewer may see, so copies are never shared.
  const feedbackLists=new Map();
+ // 公司图 per viewer (key: account and role), rebuilt after five minutes.
+ const graphs=new Map();
  const viewerKey=session=>createHash('sha256').update(session).digest('hex');
  async function feedbackItems(ctx){
   const key=viewerKey(ctx.viewer.session),hit=feedbackLists.get(key);
@@ -1050,6 +1058,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/assets/muse-logo.png'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'image/png','cache-control':'public, max-age=86400'});res.end(LOGO);return;}
    if(url.pathname===base+'/assets/reader.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(READER);return;}
    if(url.pathname===base+'/assets/feedback.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(COMPOSER);return;}
+   if(url.pathname===base+'/assets/graph.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(GRAPH_JS);return;}
+   if(url.pathname===base+'/assets/vendor/graph-kit.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=86400'});res.end(GRAPH_KIT);return;}
    if(url.pathname===base+'/assets/lvpaopao.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(LVPAOPAO);return;}
    if(url.pathname===base+'/assets/quota.js'&&req.method==='GET'){send(res,200,QUOTA_SCRIPT,'text/javascript; charset=utf-8');return;}
    if(url.pathname===base+'/assets/accounts.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(FOLDS);return;}
@@ -1089,7 +1099,19 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    }
    const csrf=formToken(secret,viewer.session);
    await alerts.warm(viewer);
-   if(path==='/'||path==='/spend'){res.writeHead(302,{...HEADERS,location:base+(ctx.scope.role==='member'?'/usage/person':'/usage')});res.end();return;}
+   if(path==='/'){res.writeHead(302,{...HEADERS,location:base+'/graph'});res.end();return;}
+   if(path==='/spend'){res.writeHead(302,{...HEADERS,location:base+(ctx.scope.role==='member'?'/usage/person':'/usage')});res.end();return;}
+   if(path==='/graph'){
+    // One graph per viewer for five minutes: it reads the board lists and, for those who may, the ledger.
+    const key=ctx.me.id+'\n'+ctx.scope.role,hit=graphs.get(key);
+    let built=hit&&ctx.now-hit.at<300_000?hit:null;
+    if(!built){
+     const input=await graphInput(ctx,{state,records,sources,gateway,scriptOf:scriptsForData()});
+     built={at:ctx.now,graph:buildGraph(input),missing:[...new Set(input.missing)]};
+     graphs.set(key,built);if(graphs.size>300)for(const [entry,item] of graphs)if(ctx.now-item.at>=300_000)graphs.delete(entry);
+    }
+    page(res,ctx,{active:'graph',title:'公司图',body:graphBody({base,graph:built.graph,spend:built.graph.nodes.some(node=>node.fen!==undefined),missing:built.missing.map(name=>GRAPH_SOURCES[name.split(':')[0]]??name)})});return;
+   }
    if(path==='/services'){res.writeHead(302,{...HEADERS,location:base+'/server'});res.end();return;}
    if(path==='/usage'){
     if(ctx.scope.role==='member'){res.writeHead(302,{...HEADERS,location:base+'/usage/person'});res.end();return;}

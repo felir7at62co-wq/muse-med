@@ -97,6 +97,34 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
  return {dir,config,state,org,records,get,post,created,secret,ledger,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
 
+test('公司图 opens first for everyone, draws the company, and shows money only to those who may see it',async()=>{
+ const app=await serve();
+ try{
+  const root=await app.get('c','/console');assert.equal(root.status,302);assert.equal(root.headers.get('location'),'/console/graph');
+  const graphOf=async who=>{const page=await (await app.get(who,'/console/graph')).text();return {page,data:JSON.parse(/<script type="application\/json" id="graph-data">([^]*?)<\/script>/.exec(page)[1])};};
+  const owner=await graphOf('own');
+  assert.match(owner.page,/<nav[^]*?<a href="\/console\/graph" aria-current="page">[^]*?公司图<\/a>/,'the first item, and current');
+  assert.match(owner.page,/src="\/console\/assets\/vendor\/graph-kit\.js" defer/);
+  const node=(data,id)=>data.nodes.find(item=>item.id===id);
+  assert.ok(node(owner.data,'company'));assert.ok(node(owner.data,'person:u3'));
+  assert.equal(node(owner.data,'person:u3').fen,70000,'administrators see everyone\'s month');
+  assert.ok(owner.data.nodes.every(item=>item.kind!=='bot'&&item.kind!=='skill'),'no Bots or skills unless MUSE_CONSOLE_GRAPH_EXTRA names them (owner 12-02)');
+  const lead=await graphOf('lead');
+  assert.equal(node(lead.data,'person:u3').fen,70000,'a lead sees their own group');
+  assert.equal(node(lead.data,'person:u4').fen,undefined,'and nobody else');
+  const before=app.ledger.calls.length;
+  const member=await graphOf('c');
+  assert.ok(member.data.nodes.every(item=>item.fen===undefined),'a member gets no amount at all');
+  assert.doesNotMatch(member.page,/按花费/);
+  const asked=app.ledger.calls.slice(before).filter(call=>call.session==='c');
+  assert.deepEqual(asked,[],'nor is the ledger asked anything for a member');
+  assert.equal(member.data.nodes.length,owner.data.nodes.length,'the rest of the graph is the same for everyone');
+  assert.doesNotMatch(member.page,/<script type="application\/json" id="graph-data">[^]*?<\/script[^>]*>[^]*<script type="application\/json"/,'one data block');
+  const script=await app.get('c','/console/assets/graph.js');assert.equal(script.status,200);
+  const kit=await app.get('c','/console/assets/vendor/graph-kit.js');assert.equal(kit.status,200);assert.match(await kit.text(),/MuseGraphKit/);
+ }finally{await app.close();}
+});
+
 test('生成记录 switches between 语言, 图片 and 视频, each seeing the same people as the language list',async()=>{
  const jobs=[{id:'i1',account:'u3',project:'<图>',episode:3,purpose:'shot',prompt:'<script>x</script> 近景',fen:40,ago:3000},
   {id:'i2',account:'u4',project:'丁的剧',prompt:'丁的图',fen:50,ago:2500},
@@ -183,7 +211,7 @@ test('members see only their own usage and records, and none of the management p
  const app=await serve();
  try{
   assert.equal((await app.get(null,'/console/usage')).status,401);
-  const root=await app.get('c','/console');assert.equal(root.status,302);assert.equal(root.headers.get('location'),'/console/usage/person');
+  const root=await app.get('c','/console');assert.equal(root.status,302);assert.equal(root.headers.get('location'),'/console/graph','everyone opens on 公司图');
   const own=await (await app.get('c','/console/usage/person')).text();
   assert.match(own,/&lt;丙&gt;/);assert.doesNotMatch(own,/>额度</);assert.match(own,/我的用量/);
   assert.match(own,/<a href="\/computers">[^]*?我的电脑<\/a>/,'without the console page, 我的电脑 is the gateway\'s list');
@@ -627,6 +655,9 @@ test('the data station is only read through the site itself or loopback, since r
    MUSE_CONSOLE_ORGANIZATION_FILE:'/x/o',MUSE_CONSOLE_PRICES_FILE:'/x/p',MUSE_CONSOLE_SERVICES_FILE:join(dir,'services.json'),MUSE_CONSOLE_ROLES_FILE:join(dir,'roles.json')};
   assert.equal(loadConfig(env).dataOrigin,null);
   assert.equal(loadConfig(env).downloadRoot,null,'no download page unless a release carries one');
+  assert.deepEqual(loadConfig(env).graphExtras,[],'公司图 draws no Bots or skills unless asked');
+  assert.deepEqual(loadConfig({...env,MUSE_CONSOLE_GRAPH_EXTRA:' bots, skills,bots '}).graphExtras,['bots','skills']);
+  assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_GRAPH_EXTRA:'memories'}),/MUSE_CONSOLE_GRAPH_EXTRA/);
   assert.equal(loadConfig({...env,MUSE_CONSOLE_DOWNLOAD_ROOT:'/opt/muse/console/current/download-web'}).downloadRoot,'/opt/muse/console/current/download-web');
   assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_DOWNLOAD_ROOT:'download-web'}),/MUSE_CONSOLE_DOWNLOAD_ROOT must be an absolute path/);
   assert.equal(loadConfig({...env,MUSE_CONSOLE_DATA_ORIGIN:'https://muse.test'}).dataOrigin,'https://muse.test');
@@ -1580,7 +1611,7 @@ test('the sidebar has three blocks, the work, people and money, and settings, an
   const html=await (await app.get('own','/console/usage')).text();
   const nav=/<div class="nav">([^]*?)<\/div>/.exec(html)[1];
   const blocks=nav.split('<hr>').map(block=>[...block.matchAll(/<svg[^>]*>([^]*?)<\/svg>([^<]+)</g)].map(match=>match[2]));
-  assert.deepEqual(blocks,[['剧本库','我的剧本','任务表','项目','资产库','意见箱','放行记录'],['额度','账号','用量','生成记录'],['连接器','我的电脑','服务器状态','下载 Muse']]);
+  assert.deepEqual(blocks,[['公司图','剧本库','我的剧本','任务表','项目','资产库','意见箱','放行记录'],['额度','账号','用量','生成记录'],['连接器','我的电脑','服务器状态','下载 Muse']]);
   const icons=[...nav.matchAll(/<svg[^>]*>([^]*?)<\/svg>/g)].map(match=>match[1]);
   assert.equal(new Set(icons).size,icons.length,'every item has its own icon');
   const member=await (await app.get('c','/console/usage/person')).text();

@@ -77,6 +77,18 @@ function dataSocket(env){
  return value;
 }
 
+/**
+ * 公司图's extra kinds named in MUSE_CONSOLE_GRAPH_EXTRA (comma-separated `bots`, `skills`); none by default (owner 12-02:
+ * 「bot,技能可以先不搞」).
+ * @param {Record<string,string|undefined>} env Process environment.
+ * @returns {string[]} The extra kinds.
+ */
+function graphExtras(env){
+ const named=String(env.MUSE_CONSOLE_GRAPH_EXTRA??'').split(',').map(item=>item.trim()).filter(Boolean);
+ for(const item of named)if(!['bots','skills'].includes(item))fail('MUSE_CONSOLE_GRAPH_EXTRA takes bots and skills');
+ return [...new Set(named)];
+}
+
 function flag(env,name){
  const value=(env[name]??'false').trim();
  if(value!=='true'&&value!=='false')fail(name+' must be true or false');
@@ -146,6 +158,7 @@ export function loadConfig(env=process.env){
   stopListFile:optionalPath(env,'MUSE_CONSOLE_STOP_LIST_FILE'),
   viewersFile:optionalPath(env,'MUSE_CONSOLE_VIEWERS_FILE'),
   moneyTreeFile:optionalPath(env,'MUSE_CONSOLE_MONEY_TREE_FILE'),
+  graphExtras:graphExtras(env),
   patrolSocket:optionalPath(env,'MUSE_CONSOLE_PATROL_SOCKET'),
   scriptsRoot:optionalPath(env,'MUSE_CONSOLE_SCRIPTS_ROOT'),
   shellImportRoot:optionalPath(env,'MUSE_CONSOLE_SHELL_IMPORT_ROOT'),

@@ -24,6 +24,7 @@
     "packages/typert/generator/tests/fixtures/type-model/**", // tsgolint rejects this fixture's preserved project shapes before rules run.
     "website/.generated/**",
     "vendor/**", // Vendored source keeps upstream style and idioms.
+    "services/muse-console/assets/vendor/**", // The console's bundled sigma.js and graphology (MIT), served as one minified file.
     "third_party/openchatcut-card/**", // The OpenChatCut files of the edit card keep their upstream source.
     "third_party/muse-android/**", // The Android app keeps the upstream DS Bot phone app's source and its own npm build.
     "apps/desktop-host/muse-cut-card/**", // The built edit card (generated from integrations/muse-cut/card).

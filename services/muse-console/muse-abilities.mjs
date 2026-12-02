@@ -40,6 +40,7 @@ export const ROUTES={
  '/':{never:'只是个跳转：员工去我的用量，其余去用量。'},
  '/services':{never:'只是跳到服务器状态的老地址。'},
  '/spend':{never:'剧目消耗已经改成连接器，这一页不做了。'},
+ '/graph':{never:'公司图是给人看的整张图；Muse 读图是第三步（知识库之后），到时候再接能力。'},
  '/usage':{ability:'usage.overview'},
  '/usage/person':{ability:'usage.person'},
  '/records':{ability:'records.list'},
