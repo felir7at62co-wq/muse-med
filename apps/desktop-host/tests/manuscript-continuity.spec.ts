@@ -160,7 +160,14 @@ it.each(['quote', 'line', 'file_sha256', 'text_sha256', 'role'] as const)('rejec
   else if (key === 'role') evidence.role = 'candidate'
   else if (key === 'quote') evidence.quote = '没有出现在原稿的描述。'
   else evidence[key] = '0'.repeat(64)
-  expect(validateContinuityAssessment(report, materials, target, 8)).toMatchObject({ status: 'unknown', reason: 'invalid_evidence', findings: [] })
+  const rejected = validateContinuityAssessment(report, materials, target, 8)
+  expect(rejected).toMatchObject({ status: 'unknown', reason: 'invalid_evidence', findings: [] })
+  // 2026-12-01 adaptation team: a rejection that repeated the reviewer's quotation looked like manuscript text. It names the
+  // location and what the file says there instead.
+  expect(rejected.unknowns[0]).toContain('the reviewer\'s quotation is not repeated here')
+  expect(rejected.unknowns[0]).not.toContain('没有出现在原稿的描述')
+  if (key === 'quote') expect(rejected.unknowns[0]).toMatch(/line \d+, which actually reads "/u)
+  if (key === 'line') expect(rejected.unknowns[0]).toContain('line 99, which is not among the supplied lines')
 })
 
 it('rejects duplicate anchors, missing target evidence, excess findings and inconsistent status', async () => {
@@ -493,6 +500,8 @@ it('times out a pending child request and waits until the child is released', as
   await vi.advanceTimersByTimeAsync(20)
   const result = await reviewing
   expect(result).toMatchObject({ status: 'unknown', reason: 'timeout', reviewer: { requests: 1 } })
+  // A started reviewer that runs out of time is told apart from waiting for a free reviewer.
+  expect(result.unknowns[0]).toMatch(/^Timed out: the reviewer ran for the 1-second limit .*not waiting for a slot/u)
   expect(fixture.ctx.agents.list().map(agent => agent.id)).toEqual([fixture.parent.id])
 })
 
@@ -745,7 +754,7 @@ it('reports capacity instead of a setup failure when no window of the call can r
   const result = await fixture.service.reviewCrossEpisode([{ role: 'current', path: 'current.md' }], '核对整剧集间承接', fixture.parent, signal)
   expect(result).toMatchObject({ status: 'unknown', reason: 'capacity',
     windows: [{ reason: 'capacity' }, { reason: 'capacity' }, { reason: 'capacity' }] })
-  expect(result.unknowns[0]).toContain('No subagent slot was free')
+  expect(result.unknowns[0]).toContain('Waiting for a reviewer: every subagent slot was busy, so this review did not start (not a timeout)')
 })
 
 it('keeps a window that cannot reread a shortened manuscript unknown instead of failing the whole call', async () => {

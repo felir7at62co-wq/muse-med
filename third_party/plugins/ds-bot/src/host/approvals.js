@@ -3,6 +3,10 @@
 // the group chat. A Bot's own chat keeps DSH's card, but DS Bot can answer those too
 // (IM chats, the phone app): the request is raced — whichever side answers first wins,
 // and the other card withdraws.
+// Muse: a request that spends money (approval.requestMoney, `money: true`) is asked only in a Bot's own chat
+// (spend.js). It is raced the same way, but only the owner's own Muse answers it: DSH's card, or the api/bot route
+// that serves the owner's Muse page and the Muse app through the gateway (`answerApproval(…, { owner: true })`).
+// Chat apps and paired devices never get it.
 import { randomUUID } from 'node:crypto'
 import { OWNER_ONLY_TOOLS } from './constants.js'
 
@@ -10,7 +14,7 @@ const OUTCOMES = { allow: 'allowed-once', reject: 'rejected' }
 
 export function install(rt) {
   const { ctx } = rt
-  /** @type {Map<string, {id:string, sessionId:string, botId:string, roomId?:string, tool:string, reason:string, detail:{text?:string, code?:string}, at:number, answer?:(outcome:string)=>void}>} */
+  /** @type {Map<string, {id:string, sessionId:string, botId:string, roomId?:string, tool:string, reason:string, detail:{text?:string, code?:string}, money?:true, at:number, answer?:(outcome:string)=>void}>} */
   const pending = new Map()
   const approvalListeners = new Set()
   const onApproval = (listener) => {
@@ -23,43 +27,16 @@ export function install(rt) {
     }
   }
 
-  // Muse: a request that spends money stays on DSH's own card in the Bot's chat (approval.requestMoney). While it
-  // waits the Inbox lists it too (inbox.js), pointing to that chat, where the card is answered.
-  const moneyWaits = new Map()
-  const waitForMoney = async (request, next) => {
-    const sessionId = request.agent?.session?.id ?? request.agent?.id
-    const owner = sessionId === undefined ? undefined : rt.groupOwners.get(sessionId)
-    const botId = owner?.botId ?? (sessionId === undefined ? undefined : rt.chatOwners.get(sessionId))
-    if (botId === undefined) return next()
-    const key = typeof request.callId === 'string' && request.callId !== '' ? request.callId : randomUUID()
-    moneyWaits.set(key, { botId, sessionId, ...(owner?.roomId ? { roomId: owner.roomId } : {}), reason: String(request.reason ?? request.toolName ?? '').slice(0, 300), at: Date.now() })
-    rt.inboxChanged?.()
-    try { return await next() } finally {
-      moneyWaits.delete(key)
-      rt.inboxChanged?.()
-    }
-  }
-  ctx.effect(() => {
-    let off
-    // The Inbox installs after this module; its source list is ready once every module has.
-    const start = setTimeout(() => {
-      off = rt.addInboxSource?.(() => [...moneyWaits].map(([key, wait]) => ({
-        kind: 'approval', group: 'decide', ref: `money:${key}`, at: wait.at, botId: wait.botId, sessionId: wait.sessionId,
-        ...(wait.roomId ? { roomId: wait.roomId } : {}), text: wait.reason,
-      })))
-    }, 0)
-    start.unref?.()
-    return () => { clearTimeout(start); off?.() }
-  }, 'ds-bot: money cards in the inbox')
-
   // Ahead of DSH's own answerer, which would hold a hidden Session's request unseen.
   ctx.on('approval/request', (request, next) => {
-    if (request.money === true) return waitForMoney(request, next)
     if (OWNER_ONLY_TOOLS.has(request.toolName)) return next()
     const sessionId = request.agent?.session?.id ?? request.agent?.id
     const owner = sessionId === undefined ? undefined : rt.groupOwners.get(sessionId)
     const botId = owner?.botId ?? (sessionId === undefined ? undefined : rt.chatOwners.get(sessionId))
     if (botId === undefined) return next()
+    const money = request.money === true
+    // A group's money card would be answered from the group chat, where others are; it stays on DSH's card.
+    if (money && owner !== undefined) return next()
     const id = randomUUID()
     const entry = {
       id,
@@ -69,11 +46,13 @@ export function install(rt) {
       tool: String(request.toolName ?? ''),
       reason: String(request.reason ?? '').slice(0, 500),
       detail: rt.callDetail?.(sessionId, request.callId, request.toolName) ?? {},
+      ...(money ? { money: true } : {}),
       at: Date.now(),
     }
     pending.set(id, entry)
     rt.noteApproval?.(sessionId, { tool: entry.tool, reason: entry.reason.slice(0, 200) })
-    rt.approvalWaiting?.(entry)
+    // Paired devices are notified of what they can answer, which a money card is not.
+    if (!money) rt.approvalWaiting?.(entry)
     // Announced once it can be answered, so the Inbox lists it as it is told.
     const announce = () => emit('open', { ...entry, answerable: true })
     const settle = (outcome) => {
@@ -133,9 +112,17 @@ export function install(rt) {
   const approvalsView = () => [...pending.values()].map(({ answer, ...entry }) => ({ ...entry, answerable: answer !== undefined }))
   const waitsForApproval = sessionId => [...pending.values()].some(entry => entry.sessionId === sessionId)
 
-  function answerApproval(id, choice) {
+  /**
+   * Answer one open approval.
+   * @param options.owner the answer comes from the owner's own Muse (the api/bot route), not a chat app or a paired
+   *   device; only such an answer settles a money card.
+   */
+  function answerApproval(id, choice, { owner = false } = {}) {
     const entry = pending.get(String(id ?? ''))
     if (entry?.answer === undefined) throw Object.assign(new Error('This approval is no longer open'), { code: 'bot/stale' })
+    if (entry.money === true && owner !== true) {
+      throw Object.assign(new Error('This approval spends money: answer it in Muse on the computer or in the Muse app'), { code: 'bot/refused' })
+    }
     const outcome = OUTCOMES[choice]
     if (outcome === undefined) throw Object.assign(new Error('Choose allow or reject'), { code: 'bot/invalid' })
     entry.answer(outcome)

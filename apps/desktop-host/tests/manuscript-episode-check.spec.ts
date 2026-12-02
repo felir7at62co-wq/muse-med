@@ -30,12 +30,19 @@ it('measures every episode of a merged file in Chinese characters only, with dia
   expect(first?.dialogue_seconds).toBe(Math.round(18 / 7 * 10) / 10)
   // The total counts every Chinese character, as the quality standard's count does: heading, names and notes included.
   expect(first).toMatchObject({ han_chars: 54, label_chars: '沈曼妮笑沈玉兰'.length })
-  expect((first?.dialogue_chars ?? 0) + (first?.action_chars ?? 0) + (first?.label_chars ?? 0) + (first?.other_chars ?? 0))
-    .toBe(first?.han_chars)
+  // 2026-12-01 adaptation team: every part of the count is listed, so a total that surprises can be traced.
+  expect(first).toMatchObject({ heading_chars: '第集'.length, scene_chars: '宴会厅夜内'.length, cast_chars: '人物沈玉兰沈曼妮'.length,
+    marker_chars: 0, other_chars: 0 })
+  const parts = (episode: typeof first) => (episode?.dialogue_chars ?? 0) + (episode?.action_chars ?? 0) + (episode?.label_chars ?? 0)
+    + (episode?.heading_chars ?? 0) + (episode?.scene_chars ?? 0) + (episode?.cast_chars ?? 0) + (episode?.marker_chars ?? 0)
+    + (episode?.other_chars ?? 0)
+  expect(parts(first)).toBe(first?.han_chars)
+  expect(parts(second)).toBe(second?.han_chars)
   expect(first?.overlap).toBeUndefined()
   expect(second).toMatchObject({ episode: 2, han_chars: 24, dialogue_chars: 0, length: 'below', seconds: 'needs_action_time' })
   expect(result.totals).toMatchObject({ episodes: 2, within: 1, below: 1, above: 0, needs_action_time: 2 })
   expect(result.basis).toContain('只计量，不改稿、不拦交付')
+  expect(result.basis).toContain('heading_chars（「第N集」标题）、scene_chars（场次行）')
 })
 
 it('measures a file without episode headings as one unit and marks no target when none is given', () => {

@@ -1226,7 +1226,7 @@ export function install(rt) {
 
   rt.teamTools.push(defineTool({
     name: 'ask_user',
-    description: 'Show the user a short multiple-choice question card in the chat (the user can also type their own answer). Calling it ends your turn; the chosen answer arrives later as the user\'s next message.',
+    description: 'Show the user a short multiple-choice question card in the chat (the user can also type their own answer). With then "wait" (the default) calling it ends your turn, and the answer arrives as the user\'s next message. With then "continue" your turn goes on, the card stays open until the user answers it or you take it back with withdraw_card, and the answer arrives as a new message whenever the user gives it. One question card can be open in a chat at a time.',
     parameters: {
       question: { type: 'string', required: true, description: 'One short question' },
       options: {
@@ -1250,12 +1250,15 @@ export function install(rt) {
       detail: { type: 'string', description: 'Optional one-line context shown under the question' },
       multiSelect: { type: 'boolean', description: 'Allow choosing several options' },
       allowCustom: { type: 'boolean', description: 'Also offer a field for an answer in the user\'s own words' },
+      then: { type: 'string', enum: ['wait', 'continue'], description: '"wait" (the default) ends your turn here; "continue" keeps your turn going while the card stays open' },
     },
     output,
     async execute(args, exec) {
       await rt.load()
       const id = exec.agent?.id
       if (rt.groupOwners.has(id)) return 'Question cards only work in your own chat. In a group, ask in your message instead.'
+      const open = rt.own(state.questions, id)
+      if (open !== undefined) return `A question card is still open in this chat: "${open.question}". Take it back with withdraw_card before asking another, or wait for its answer.`
       if (!rt.chatOwners.has(id)) return `Only Bots on the team can use ask_user. Use ${BLOCKING_QUESTION_TOOL} if it is available in this session, or ask the user in your reply.`
       const options = (Array.isArray(args.options) ? args.options : [])
         .map(option => (typeof option === 'string' ? { label: option } : option ?? {}))
@@ -1274,10 +1277,13 @@ export function install(rt) {
         options,
         multiSelect: args.multiSelect === true,
         ...(args.allowCustom === true ? { allowCustom: true } : {}),
+        // A question the Bot carries on past stays open through the user's other messages; its answer is late.
+        ...(args.then === 'continue' ? { then: 'continue', movedOn: true } : {}),
         askedAt: Date.now(),
       }
       await rt.save()
       rt.cardShown?.(id, 'question', state.questions[id].question)
+      if (args.then === 'continue') return 'The card is on screen and stays open while you go on; the user\'s answer arrives as a new message when they give it.'
       exec.concludeTurn?.()
       return 'The card is on screen; the user\'s answer arrives as their next message.'
     },
@@ -1303,7 +1309,7 @@ export function install(rt) {
           const table = kind === 'question' ? state.questions : state.views
           const card = rt.own(table ?? {}, sessionId)
           if (card === undefined) continue
-          rt.closeCard(sessionId, card, 'dismissed')
+          rt.closeCard(sessionId, card, 'withdrawn')
           delete table[sessionId]
           closed += 1
         }

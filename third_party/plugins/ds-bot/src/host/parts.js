@@ -55,8 +55,10 @@ export { viewCardText, viewReply }
 // chat, group turns from before group Sessions existed show no text, and drop the
 // answers to them.
 // The user's answer to an ask_user card. The message carries the question with the
-// answer, so the answer still makes sense after a checkpoint drops the card.
-export function questionReply(question, answer) {
+// answer, so the answer still makes sense after a checkpoint drops the card. An answer
+// that comes after the Bot moved on (`late`, the time it asked as the user's clock shows
+// it) also says when it was asked, so the Bot can tell how old the question is.
+export function questionReply(question, answer, { late } = {}) {
   const labels = new Set((question?.options ?? []).map(option => option.label))
   const picked = (Array.isArray(answer?.selected) ? answer.selected : []).filter(label => typeof label === 'string' && labels.has(label))
   const selected = question?.multiSelect === true ? [...new Set(picked)] : picked.slice(0, 1)
@@ -71,8 +73,9 @@ export function questionReply(question, answer) {
     multiSelect: question.multiSelect === true,
   }
   const given = { id: question.id, selected, ...(custom !== '' ? { custom } : {}) }
+  const note = late === undefined ? undefined : `你 ${late} 问的「${question.question}」，用户回答了：${[...selected, ...(custom !== '' ? [custom] : [])].join('；')}`
   return {
-    text: JSON.stringify({ kind: 'answer_to_pending_question', tool: 'ask_user', callId, questions: [asked], answers: [given] }),
+    text: JSON.stringify({ kind: 'answer_to_pending_question', tool: 'ask_user', callId, ...(note === undefined ? {} : { note }), questions: [asked], answers: [given] }),
     source: { kind: REPLY_KIND, callId, outcome: 'answered' },
   }
 }

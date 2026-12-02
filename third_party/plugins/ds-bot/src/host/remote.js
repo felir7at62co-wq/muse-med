@@ -150,12 +150,13 @@ function stripRemoteLive(value) {
     delete phone.pairing
     next = { ...next, phone }
   }
-  if (Array.isArray(next.work?.approvals) && next.work.approvals.some(entry => entry && Object.hasOwn(entry, 'alwaysAllow'))) {
+  // Muse: a money card is answered only in the owner's own Muse (approvals.js), never through Remote methods.
+  if (Array.isArray(next.work?.approvals) && next.work.approvals.some(entry => entry && (Object.hasOwn(entry, 'alwaysAllow') || entry.money === true))) {
     next = {
       ...next,
       work: {
         ...next.work,
-        approvals: next.work.approvals.map(entry => (entry && Object.hasOwn(entry, 'alwaysAllow')
+        approvals: next.work.approvals.filter(entry => entry?.money !== true).map(entry => (entry && Object.hasOwn(entry, 'alwaysAllow')
           ? (({ alwaysAllow: _, ...rest }) => rest)(entry)
           : entry)),
       },

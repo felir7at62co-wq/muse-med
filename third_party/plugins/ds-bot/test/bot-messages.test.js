@@ -515,10 +515,10 @@ test('stop_bot belongs to a Main Bot', async (t) => {
 })
 
 function turnsHost() {
-  let listener
+  const sessionListeners = []
   const delivered = []
   const rt = {
-    ctx: { on: (name, fn) => { if (name === 'session/event') listener = fn } },
+    ctx: { on: (name, fn) => { if (name === 'session/event') sessionListeners.push(fn) } },
     state: { exchangeTurns: {}, questions: {} },
     bots: { a: { id: 'a', name: 'Chief' }, b: { id: 'b', name: 'Writer' } },
     isBotSession: () => true,
@@ -536,7 +536,11 @@ function turnsHost() {
   }
   installTurns(rt)
   let seq = 0
-  const emit = (id, type, data) => listener({ id }, { type, seq: ++seq, data })
+  // turns.js has more than one session/event listener; each hears every event, as in the host.
+  const emit = (id, type, data) => {
+    const event = { type, seq: ++seq, data }
+    for (const listener of sessionListeners) listener({ id }, event)
+  }
   return { rt, emit, delivered }
 }
 

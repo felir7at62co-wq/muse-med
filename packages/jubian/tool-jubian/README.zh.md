@@ -248,6 +248,7 @@ inherited process environment (read-only, highest)
 | `jubian_claim` | `inspect`、`claim` | inspect 只读；claim 需要用户明确授权、`canClaim=1` 与幂等键 |
 | `jubian_snatch` | `ids`、`new_claimable` | 在明确授权的 UTC 时间窗口内后台有限认领 |
 | `jubian_asset` | `get`、`list`、`materials`、`generated_image` | 只读，不产生费用；`list` 每行带 `preview_url`、`status`、`failed` 与 `is_local`，`same_name` 按 ID 从大到小列出本页重名的版本 |
+| | `publish`、`publish_batch` | 免费写入；把上传的图片变成能用的资产版本（新建资产，或作为 `parent_asset_id` 的新版本），等剧变审核后确认出演 |
 | | `confirm_casting` | 用 `GET` 改变远端状态；需要 `idempotency_key` |
 | | `remove` | 不可恢复地删除已检查的图片父资产；音频必须使用专门的删除方法 |
 | | `upload_reference` | 免费且不创建任务；向提供方对象存储写入一个对象 |
@@ -414,6 +415,8 @@ GET /aigc/assetFolder/tree?assetScopeType=2&rootCategoryType=1|2|3
 
 图片 `register`（`asset_type=1|2|3`）将发送前的完整库存与原请求哈希保存到 `<ledgerRoot>/asset-registration-receipts/` 下的私有版本化回执。只有唯一新增资产的项目、类别、名称及上传 URL 全部匹配才确认；父记录缺少字段时，须由对应项目库存或材料记录补足证据。`created_asset_id` 在同 key 恢复时保留，重放的 `new_asset_ids` 为空。`verified_readback` 只核验登记，不代表已采用为制作参考图。歧义、缺失或身份变化保持未确认，不能据此再发 POST。回执目录须与账本一起保留；没有回执的旧 key 返回 `receipt_missing`。`assetRegistrationPageSize`（默认 1000，范围 1–1000）与 `assetRegistrationPageLimit`（默认 100，范围 1–100）限制完整扫描；扫描不完整时不认领资产身份。
 
+图片 `publish` 与 `publish_batch` 把上传好的图片（`upload_reference` 返回的地址）变成分镜卡和出视频能直接用的版本，和剧变自己生成的图一样可用：绑图和提交视频都要求资产在用的版本带 `isUsed=1`、`Active` 的托管状态和托管编号，并且图片地址与资产一致。不给 `parent_asset_id` 时按 `register` 的方式新建资产；给了就把这张图加为同项目同类别那个资产的新版本（`POST /aigc/material`，带该资产的托管组），重做人物脸参考图就是这样回到原角色下。之后读取该资产的版本列表，直到剧变素材库审核把这一版标为 `Active` 或 `Failed`，再确认出演，并回读项目的版本列表和资产。每张图回答 `matchable`、`hosting`（审核或在用标记还没到；原样再发一次会接着查，不会重复写入）或带本包所写原因的 `refused`，并带上资产 ID、这一版的素材编号和托管编号。`publish_batch` 一次最多 `assetPublishBatchMaxItems`（默认 20）张，每张各自一个 key，同时处理 `assetPublishBatchConcurrency`（默认 3）张；每张一次最多等 `assetPublishWaitMs`（默认 120000）毫秒，每 `assetPublishPollMs`（默认 3000）毫秒读一次。不生成内容、不收费。
+
 `jubian_asset register asset_type=4` 登记已上传声线。`audio_list`、`audio_get` 读取真实项目音频身份与 URL，不猜时长。登记通过完整列表对照项目、名称、URL；结果不唯一时不猜 ID。同 key 对账不再次登记。`jubian_storyboard audio_preview` 接受原卡 ID、项目绑定、完整提示词与最终有序 `audio_references`；`[]` 移除全部音频。可选 `audio_asset_id` 核对项目、类别与 URL，不编造提供方材质 ID。`audio_apply` 要求同一原卡 ID、已检查指纹与 key；发送一次 `isGenerate=0` PUT，保留图片、模型、时长、集数，再核对真实回读。分镜音频行缺失 `materialName` 或 `audioDuration` 时，仅当 `modelConfig.materialList` 中同 key、同 URL 的唯一音频行保留完全一致的请求值才接受；有值但矛盾、两处都缺少证据以及图片变化仍判不一致。制作方案发布的最终音频回读也遵循同一规则。未知写入只沿用原 key 对账。改动后重新 `prepare_video`。
 
 新音频引用必须提供非空 `fileName` 或 `materialName`。预览保留明确提供的非空 `fileName`，否则在冻结请求前把 `materialName` 复制为 `fileName`。音频关系表保存 `fileName`，模型配置同时保留提供的 `materialName`。相同显示名不会合并不同 key、URL 或组内位置；音频标签不能为空，同一 key 重复出现时标签须一致。只有 `status=applied` 且 `verified_readback=true` 才能报告绑定完成；`readback_mismatch` 或 `unknown` 必须按原 key 对账，不再发 PUT。已认领旧预览按原快照核对，不补缺失名称、不换 key；不兼容的未认领旧预览需要新的已审预览，原预览文件保持不变。绑定核验不能证明生成角色的实际声音效果。
@@ -519,7 +522,7 @@ pin the gpt-image-2 row (short-drama settings page, else imagePlatformId / image
 
 ### 资产卡的素材同步服务
 
-插件加载后，Host 服务 `jubianAssetSync`（`src/asset-sync.ts`）让别的 Host 插件把本地短剧项目里的一张图片放进这部剧的剧变素材库；`@deepseek-ai/dsh-muse-account` 里 Muse 的资产卡用它存用户选定的版本。`upload` 从项目的 `project_config.json` 读 `jubian_script_id`，没有时回答 `no-project`，拒绝项目外的文件，并按 `jubian_asset` `upload_reference` 完全相同的方式把图片作为参考图上传（免费；尺寸对齐被拒时以 `refused` 带回提示）。`register` 把上传地址按资产类型 1（角色）、2（场景）或 3（道具）登记，走与 `jubian_asset` `register` 相同的账本、幂等 key、回执和回读，并执行 `assetNameMaxChars`。两步都不生成内容、不花钱，所以都不询问；剧变没有海报类型，海报不提供。
+插件加载后，Host 服务 `jubianAssetSync`（`src/asset-sync.ts`）让别的 Host 插件把本地短剧项目里的一张图片放进这部剧的剧变素材库；`@deepseek-ai/dsh-muse-account` 里 Muse 的资产卡用它存用户选定的版本。`upload` 从项目的 `project_config.json` 读 `jubian_script_id`，没有时回答 `no-project`，拒绝项目外的文件，并按 `jubian_asset` `upload_reference` 完全相同的方式把图片作为参考图上传（免费；尺寸对齐被拒时以 `refused` 带回提示）。`register` 把上传地址按资产类型 1（角色）、2（场景）或 3（道具）登记，走与 `jubian_asset` `register` 相同的账本、幂等 key、回执和回读，并执行 `assetNameMaxChars`。`publish` 对一张上传的图片做 `jubian_asset` `publish` 所做的事（见下），可选 `parentAssetId`。各步都不生成内容、不花钱，所以都不询问；剧变没有海报类型，海报不提供。
 
 ### 剪辑卡的生成状态服务
 
@@ -676,7 +679,8 @@ Host 对 `dsh-tools`、`dsh-credentials`、`dsh-jubian` 和 `dsh-jubian-api` 的
 | [`src/native.ts`](src/native.ts) | 分镜原生流程：分页双快照、唯一一次 `PUT`、任务认领，以及 preview 的原子写入 |
 | [`src/storyboard-edit.ts`](src/storyboard-edit.ts) | 已有卡片的冻结编辑、选材诊断与免费保存回读核验 |
 | [`src/reference.ts`](src/reference.ts) | 本地参考图上传：读文件、可选的 `ffmpeg` 重编码、读取前端 bundle，以及带签名的对象 `PUT` |
-| [`src/asset-sync.ts`](src/asset-sync.ts) | Host 服务 `jubianAssetSync`：把项目里的一张图片作为参考图上传，并登记为 `project_config.json` 所写项目的角色、场景或道具 |
+| [`src/asset-sync.ts`](src/asset-sync.ts) | Host 服务 `jubianAssetSync`：把项目里的一张图片作为参考图上传，并登记或发布为 `project_config.json` 所写项目的角色、场景或道具 |
+| [`src/asset-publish.ts`](src/asset-publish.ts) | 把上传的图片发布成可用的资产版本：`jubian_asset` `publish`/`publish_batch` 与 `jubianAssetSync.publish` |
 | [`src/generation-status.ts`](src/generation-status.ts) | Host 服务 `jubianGenerationStatus`：按项目、分镜卡或 key，从生成观察记录读出每个已提交视频包的状态 |
 | [`src/token.ts`](src/token.ts) | `jubianToken` Remote 命名空间：只围绕那一个凭据引用，由 `apply` 与工具一起挂载 |
 | [`src/image.ts`](src/image.ts) | 计费生图通道的锁定——`drama` 设置段压过本行 config，逐次调用解析——以及只读的 `jubianImage` Remote 命名空间，用来列出人可以锁定的那些行 |

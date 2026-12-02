@@ -70,7 +70,11 @@
 
 ## 发布之间保持服务在线
 
-以 root 运行一次 [`health/install.sh`](health/install.sh)，`muse-cloud.service` 就会开机自启，并装上一个每分钟一次的定时器去跑 [`health/health.py`](health/health.py)。检查探测 tailnet 地址上的网页入口：任何 HTTP 状态都算有应答，重定向不会被跟随，Muse 忙着做 Bot 的事不算卡死。卡死指单元是 `active` 却连续五次没有应答，或单元是 `failed`。单元是 `inactive` 时不动它，因为有人停了它（发布在停与启之间，或运维手动停），正在启动或停止的单元则等待。这台机器没有探测地址时（例如 tailnet 断了）什么都不计数。单元卡死时，检查不等待地取部署锁，所以不会抢在发布前面，并且每小时最多重启一次；连续两次重启都没用之后只记录。重启先写进状态再执行，所以卡住的重启不会下一分钟重复。重启前，以 Muse 用户身份读到的在途会话编号进入记录。检查不读任何密钥，也不对外发送：`/var/log/muse-cloud-health/` 里的 `alerts.jsonl` 每行一个 JSON，事件有 `probe-failing`、`stuck`、`restarted`、`restart-failed`、`restart-skipped`、`recovered`、`gave-up`、`deploy-running`、`unit-inactive` 和 `address-missing`，由巡查读取并上报。`install.sh --remove` 移除定时器。
+以 root 运行一次 [`health/install.sh`](health/install.sh)，`muse-cloud.service` 就会开机自启，并装上一个每分钟一次的定时器去跑 [`health/health.py`](health/health.py)。检查探测 tailnet 地址上的网页入口：任何 HTTP 状态都算有应答，重定向不会被跟随，Muse 忙着做 Bot 的事不算卡死。卡死指单元是 `active` 却连续五次没有应答，或单元是 `failed`。单元是 `inactive` 时不动它，因为有人停了它（发布在停与启之间，或运维手动停），正在启动或停止的单元则等待。这台机器没有探测地址时（例如 tailnet 断了）什么都不计数。单元卡死时，检查不等待地取部署锁，所以不会抢在发布前面，并且每小时最多重启一次；连续两次重启都没用之后只记录。重启先写进状态再执行，所以卡住的重启不会下一分钟重复。重启前，以 Muse 用户身份读到的在途会话编号进入记录。检查不读任何密钥，也不对外发送：`/var/log/muse-cloud-health/` 里的 `alerts.jsonl` 每行一个 JSON，事件有 `probe-failing`、`stuck`、`restarted`、`restart-failed`、`restart-skipped`、`recovered`、`gave-up`、`deploy-running`、`unit-inactive`、`address-missing` 和 `diagnostic-report`，由巡查读取并上报。`install.sh --remove` 移除定时器。
+
+连续第二次没有应答时（每次卡住只做一次），检查用 `kill -USR2` 向卡住的 Muse 要一份 Node 诊断报告，事后能读出卡在哪；重启仍要等到第五次。报告里有 JavaScript 和原生调用栈、libuv 句柄（带地址的套接字、被监视的路径：监听口还在不在）、堆和 CPU 用量、已加载的库、资源上限和命令行。只有 `/proc/<pid>/cmdline` 里同时有 `--report-on-signal` 和 `--report-exclude-env` 才发信号：缺前者，SIGUSR2 会直接结束 Node；缺后者，报告会把所有环境变量（包括密钥）写到盘上。[`server/dropin.py`](server/dropin.py) 把这些参数写进每次发布的 drop-in，连同 `--report-signal=SIGUSR2`、`--report-exclude-network` 和 `--report-directory=/var/log/muse-cloud/node-reports`，现有 drop-in 里已有的参数保留不重复；命令行里如果带着像密钥的参数，发布就停下，因为报告会记下命令行。切换时把这个目录设为服务用户所有、权限 0700，检查只保留其中最新的五份 `report.*.json`（包括崩溃报告）。`diagnostic-report` 记录写明 pid、信号有没有发出、没发的原因。
+
+插件日志（`ctx.logger`）也进 journal：`dropin.py` 在每次发布的 drop-in 里设 `MUSE_JOURNAL_LOG=info`（已经设了级别就保留），由此挂上 [`apps/desktop-host/src/journal-log.ts`](../../apps/desktop-host/src/journal-log.ts) 里的 journal 输出。每条消息在 stdout 上写一行，带 journald 能读的 syslog 优先级，所以 `journalctl -u muse-cloud -p warning` 只看警告和错误。写出前先遮掉像密钥的内容（服务商 key、Bearer 令牌、JWT、私钥、`key=`/`token=`/`password=` 的值、URL 里的账号密码），换行压成一行，每行最多 4000 个字符。想少一些，在 drop-in 里把 `MUSE_JOURNAL_LOG` 设成 `warn` 或 `error`。
 
 ## TOS 里的原片
 

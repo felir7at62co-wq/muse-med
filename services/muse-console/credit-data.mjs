@@ -1,0 +1,150 @@
+/**
+ * Data of the 额度 page: the gateway's money ledger (`/api/muse/credit/*`) read with the viewer's own session, arranged as
+ * 公司 → 部门 → 组 → 人. The gateway already limits every answer to the viewer's reach, so the tree holds only what they
+ * may see; this file adds names, the per-service split, the days a person's money lasts and which moves the viewer may make.
+ * Amounts are fen.
+ */
+const DAY=86_400_000;
+/** Paid services in the ledger, in the order the page lists them. */
+export const SERVICES=Object.freeze([['chat','语言模型'],['image','生图'],['video','视频'],['upscale','转高清'],['erase','去字幕'],['asr','转写'],['search','搜索']]);
+/** @param {string} kind Ledger charge kind. @returns {string} Its name on the page. */
+export const serviceName=kind=>SERVICES.find(([id])=>id===kind)?.[1]??kind;
+
+const ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/,WALLET=/^(company|[dgp]:[A-Za-z0-9_.:-]{1,96})$/;
+/** Whether `text` is a wallet id the gateway knows the shape of. @param {unknown} text Candidate. @returns {boolean} Whether it is. */
+export const walletId=text=>typeof text==='string'&&WALLET.test(text);
+
+/**
+ * An amount typed in 元 as fen.
+ * @param {unknown} text Text such as `1000` or `12.5` (at most two decimals, at most nine digits before them).
+ * @returns {number|null} Positive whole fen, or null.
+ */
+export function fenOfYuan(text){
+ const value=String(text??'').trim();
+ if(!/^\d{1,9}(\.\d{1,2})?$/.test(value))return null;
+ const fen=Math.round(Number(value)*100);
+ return fen>0&&fen<=100_000_000?fen:null;
+}
+
+const failure=result=>{throw Object.assign(Error(result.body?.reason??'额度服务没有回答，请稍后再试'),{status:result.status,reason:true});};
+const taken=async(read,path)=>{const result=await read(path);if(result.status!==200)failure(result);return result.body;};
+
+/**
+ * The tree of the wallets the viewer may see. A parent the viewer cannot see is left out and its children move up.
+ * @param {Array<object>} items Answer of `/wallets`: `{id, kind, received_fen, given_fen, spent_fen, held_fen, left_fen, name?, group?, dept?}`.
+ * @param {{deptName:(id:string)=>string,nameOf:(account:string)=>string}} names Department and person names.
+ * @returns {Array<object>} Rows in display order: `{id, kind, label, account?, depth, wallet, group?, dept?}`.
+ */
+export function buildTree(items,{deptName,nameOf}){
+ const byId=new Map(items.map(item=>[item.id,item]));
+ const people=items.filter(item=>item.id.startsWith('p:'));
+ const person=id=>byId.get('p:'+id);
+ const label=item=>{
+  if(item.id==='company')return '公司';
+  if(item.id.startsWith('d:'))return deptName(item.id.slice(2));
+  if(item.id.startsWith('g:'))return (person(item.id.slice(2))?.name||nameOf(item.id.slice(2)))+' 组';
+  return item.name||nameOf(item.id.slice(2));
+ };
+ const row=(item,depth,extra={})=>({id:item.id,kind:item.id==='company'?'company':item.id[0]==='d'?'dept':item.id[0]==='g'?'group':'person',label:label(item),depth,
+  wallet:{given:item.given_fen,spent:item.spent_fen,held:item.held_fen,left:item.left_fen,received:item.received_fen},...extra});
+ const byLabel=(a,b)=>a.label.localeCompare(b.label,'zh-CN');
+ const out=[];
+ const company=byId.get('company');
+ const base=company?1:0;
+ if(company)out.push(row(company,0));
+ const groupsOf=dept=>items.filter(item=>item.id.startsWith('g:')&&(person(item.id.slice(2))?.dept??null)===dept);
+ const peopleOf=(group,dept)=>people.filter(item=>(item.group??null)===group&&(group!==null||(item.dept??null)===dept));
+ const addGroup=(item,depth,dept)=>{
+  const lead=item.id.slice(2);
+  out.push(row(item,depth,{lead,dept}));
+  for(const member of peopleOf(item.id,dept).sort((a,b)=>(b.id==='p:'+lead)-(a.id==='p:'+lead)||label(a).localeCompare(label(b),'zh-CN')))
+   out.push(row(member,depth+1,{account:member.id.slice(2),group:item.id,dept}));
+ };
+ const depts=new Set([...items.filter(item=>item.id.startsWith('d:')).map(item=>item.id),...items.filter(item=>item.dept).map(item=>item.dept)]);
+ const known=[...depts].map(id=>byId.get(id)??{id,placeholder:true}).sort(byLabelOf(label));
+ for(const dept of known){
+  const visible=!dept.placeholder;
+  if(visible)out.push(row(dept,base,{dept:dept.id}));
+  const depth=base+(visible?1:0);
+  for(const group of groupsOf(dept.id).sort(byLabelOf(label)))addGroup(group,depth,dept.id);
+  for(const member of peopleOf(null,dept.id).sort(byLabelOf(label)))out.push(row(member,depth,{account:member.id.slice(2),group:null,dept:dept.id}));
+ }
+ // Groups and people with no department known.
+ for(const group of groupsOf(null).sort(byLabelOf(label)))addGroup(group,base,null);
+ for(const member of peopleOf(null,null).sort(byLabelOf(label)))out.push(row(member,base,{account:member.id.slice(2),group:null,dept:null}));
+ return out;
+}
+const byLabelOf=label=>(a,b)=>label(a).localeCompare(label(b),'zh-CN');
+
+/**
+ * The moves the viewer may make on a row. The gateway decides in the end; this only decides which buttons to offer.
+ * 加额度 comes from the company for the owner and administrators (the gateway books it through the receiver's department)
+ * and from the viewer's own department or group wallet otherwise; 收回 goes back to the pool above.
+ * @param {object} row Tree row.
+ * @param {{admin:boolean,wallets:Set<string>}} viewer Whether the viewer is the owner or an administrator, and the department and group wallets they head.
+ * @returns {{give:{from:string,to:string},take:{from:string,to:string}}|null} The two moves, or null when the viewer has none here.
+ */
+export function movesFor(row,{admin,wallets}){
+ if(row.kind==='company')return null;
+ const up=row.kind==='dept'?'company':row.dept?row.dept:'company';
+ if(admin)return {give:{from:'company',to:row.id},take:{from:row.id,to:up}};
+ let source=null;
+ if(row.kind==='person')source=row.group&&wallets.has(row.group)?row.group:row.dept&&wallets.has(row.dept)?row.dept:null;
+ else if(row.kind==='group')source=row.dept&&wallets.has(row.dept)?row.dept:null;
+ return source?{give:{from:source,to:row.id},take:{from:row.id,to:source}}:null;
+}
+
+/**
+ * Everything the 额度 page shows.
+ * @param {{read:(path:string)=>Promise<{status:number,body:any}>,params:URLSearchParams,names:{nameOf:(id:string)=>string,departmentOptions:Array<[string,string]>,members?:object[]},viewer:{id:string,admin:boolean},now:number}} input Gateway read as the viewer, the query (`who` an account, `wallet` a department or group wallet), names, the viewer and the time.
+ * @returns {Promise<object>} `{mode, rows, splits, focus, quick, error?}`; `error` is a Chinese sentence when the ledger could not be read.
+ */
+export async function creditData({read,params,names,viewer,now}){
+ // Names of departments come from the organization's list and from the paths of its members (a first-level department may be only in the paths).
+ const deptNames=new Map((names.members??[]).flatMap(member=>(member.departmentPaths??[]).flat().map(node=>[node.id,node.name])));
+ for(const [id,name] of names.departmentOptions)deptNames.set(id,name);
+ const deptName=id=>String(deptNames.get(id)??id).split(' / ').at(-1);
+ let wallets;
+ try{wallets=await taken(read,'/api/muse/credit/wallets');}
+ catch(error){if(error.reason||error.status===502)return {mode:null,rows:[],splits:new Map(),focus:null,error:error.reason?error.message:'额度服务连不上，请稍后再试'};throw error;}
+ const items=wallets.items??[],rows=buildTree(items,{deptName,nameOf:names.nameOf});
+ const owned=new Set(items.filter(item=>/^[dg]:/.test(item.id)).map(item=>item.id));
+ const since=now-399*DAY,to=now+1;
+ const quiet=async path=>{try{return await taken(read,path);}catch{return null;}};
+ // Spend by service for each pool, and the last seven days for everyone (how long the money lasts).
+ const pools=rows.filter(item=>item.kind!=='person').slice(0,60);
+ const whoOf=item=>item.kind==='company'?'all':item.kind==='dept'?'dept:'+item.id.slice(2):'group:'+item.lead;
+ const [week,...pooled]=await Promise.all([
+  quiet('/api/muse/credit/summary?by=account&who=all&from='+(now-7*DAY)+'&to='+to),
+  ...pools.map(item=>quiet('/api/muse/credit/summary?by=kind&who='+encodeURIComponent(whoOf(item))+'&from='+since+'&to='+to)),
+ ]);
+ const splits=new Map(pools.map((item,at)=>[item.id,(pooled[at]?.rows??[]).filter(entry=>entry.fen>0).map(entry=>({kind:entry.key,fen:entry.fen}))]));
+ const weekly=new Map((week?.rows??[]).map(entry=>[entry.key,entry.fen]));
+ for(const item of rows)if(item.kind==='person'){
+  const fen=weekly.get(item.account)??0;
+  item.daysLeft=fen>0&&item.wallet.left!==null?Math.floor(item.wallet.left/(fen/7)):null;
+  item.weekFen=fen;
+  item.moves=movesFor(item,{admin:viewer.admin,wallets:owned});
+ }else item.moves=movesFor(item,{admin:viewer.admin,wallets:owned});
+ const who=ACCOUNT.test(params.get('who')??'')?params.get('who'):null,wallet=walletId(params.get('wallet'))&&params.get('wallet')!=='company'?params.get('wallet'):null;
+ const focusId=who?'p:'+who:wallet;
+ const row=rows.find(item=>item.id===focusId)??null;
+ let focus=null;
+ if(who||wallet)focus=await focusData({read,who,wallet,row,deptName,now,since,to,names,viewer});
+ return {mode:wallets.mode??null,rows,splits,focus,quick:who&&row?.moves?.give?[1000,5000]:[],hasCompany:items.some(item=>item.id==='company')};
+}
+
+async function focusData({read,who,wallet,row,deptName,now,since,to,names}){
+ const id=who?'p:'+who:wallet;
+ const detail={id,who,wallet,row,label:row?.label??(who?names.nameOf(who):id.startsWith('d:')?deptName(id.slice(2)):names.nameOf(id.slice(2))+' 组'),error:null};
+ const quiet=async path=>{try{return await taken(read,path);}catch(error){detail.error??=error.reason?error.message:'额度服务连不上，请稍后再试';return null;}};
+ const q=encodeURIComponent;
+ const summary=by=>quiet('/api/muse/credit/summary?by='+by+'&who='+q(who)+'&from='+since+'&to='+to);
+ const [transfers,kinds,models,bots,days,charges]=await Promise.all([
+  quiet('/api/muse/credit/transfers?wallet='+q(id)+'&limit=30'),
+  who?summary('kind'):null,who?summary('model'):null,who?summary('bot'):null,
+  who?quiet('/api/muse/credit/summary?by=day&who='+q(who)+'&from='+(now-14*DAY)+'&to='+to):null,
+  who?quiet('/api/muse/credit/charges?who='+q(who)+'&limit=30'):null,
+ ]);
+ return {...detail,transfers:transfers?.items??[],kinds:kinds?.rows??[],models:models?.rows??[],bots:bots?.rows??[],days:days?.rows??[],charges:charges?.items??[]};
+}

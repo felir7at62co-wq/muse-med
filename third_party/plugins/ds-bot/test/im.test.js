@@ -1155,6 +1155,15 @@ test('reply origin: cards and approvals leave only on the connection whose chat 
   await s.flush()
   assert.equal(telegram.sent.filter(entry => entry.buttons?.[0]?.data.startsWith('a:')).length, 1, 'the asking chat got the approval card')
   assert.equal(dingtalk.sent.filter(entry => entry.buttons?.[0]?.data.startsWith('a:')).length, 0, 'the other connection got no approval card')
+
+  // Muse: a money card is answered only in the owner's own Muse, so no chat gets one, not even on a resend pass.
+  telegram.sent.length = 0
+  void s.fireApprovals({ agent: { id: 'a' }, toolName: 'image_generate', reason: 'Spends ¥2,400', money: true, signal: new AbortController().signal }, () => new Promise(() => {}))
+  await s.flush()
+  assert.equal(s.rt.approvalsView().filter(entry => entry.money === true).length, 1, 'the money card is open')
+  await s.rt.save()
+  await s.flush()
+  assert.equal(telegram.sent.some(entry => entry.text.includes('2,400')), false, 'no chat got the money card')
 })
 
 test('reply origin: an answer from IM keeps its chat for the turn the answer continues', async (t) => {

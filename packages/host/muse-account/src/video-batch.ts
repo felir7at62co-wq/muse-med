@@ -40,17 +40,23 @@ const stop = z.object({
   alternatives: z.array(z.object({ id: z.string(), price: price.optional(), status: z.enum(['available', 'failing', 'unknown']).optional() }))
     .optional(),
 })
+/** Where a generated video lands in a video project: adjacent shots of one episode, checked by the gateway before any charge. */
+const clipPlace = z.object({
+  project_id: z.string().regex(/^pj_[0-9a-f]{16}$/u), episode_id: z.string().regex(/^ep_[0-9a-f]{16}$/u),
+  shot_ids: z.array(z.string().regex(/^sh_[0-9a-f]{16}$/u)).min(1).max(30).readonly(),
+  replaces: z.string().regex(/^cl_[0-9a-f]{16}$/u).exactOptional(), ask: z.string().max(4000).exactOptional(),
+})
 /** One video request as it was sent; its fields keep the order they were sent in. */
 const sentBody = z.object({
   prompt: z.string().min(1), refs: z.array(ref).readonly().exactOptional(), first_frame: ref.exactOptional(),
   duration_sec: z.number().positive(), model: z.string().min(1), resolution: z.string().exactOptional(), ratio: ratio.exactOptional(),
   audio: z.boolean().exactOptional(), project: z.string().exactOptional(), purpose: z.literal('shot').exactOptional(),
-  episode: z.number().int().min(1).max(10_000).exactOptional(),
+  episode: z.number().int().min(1).max(10_000).exactOptional(), clip: clipPlace.exactOptional(),
 })
 const shotRecord = z.object({
   shot: z.string().min(1).max(40), seq: z.number().int().positive(), prompt: z.string().min(1),
   refs: z.array(ref), files: z.array(z.string()), first_frame: ref.optional(), first_frame_file: z.string().optional(),
-  duration_sec: z.number().positive(), estimate_fen: fen.nullable(),
+  duration_sec: z.number().positive(), estimate_fen: fen.nullable(), clip: clipPlace.exactOptional(),
   state: z.enum(['queued', 'running', 'done', 'failed', 'uncertain']),
   /** Earlier failed attempts; the request key carries `-r<retries>` from the first retry on. */
   retries: z.number().int().nonnegative(),
@@ -84,6 +90,13 @@ const batchRecord = z.object({
   notified: z.boolean(),
 })
 
+/** Check a planned clip place; the gateway checks that the shots exist, are adjacent and may be changed. */
+function placeOf(where: string, place: MuseVideoClipPlace): z.output<typeof clipPlace> {
+  const parsed = clipPlace.safeParse(place)
+  if (!parsed.success) throw new MuseGenerationError('invalid-input', `${where}的 clip 要写成 {project_id, episode_id, shot_ids, replaces?, ask?}，编号来自 video_project。`)
+  return parsed.data
+}
+
 /** Durable record of one batch, kept as `<batch_id>.json`; Host-internal. */
 export type MuseVideoBatchRecord = z.infer<typeof batchRecord>
 type ShotRecord = MuseVideoBatchRecord['episodes'][number]['shots'][number]
@@ -99,7 +112,12 @@ export interface MuseVideoShotPlan {
   readonly first_frame?: string | undefined
   readonly first_frame_file?: string | undefined
   readonly duration_sec?: number | undefined
+  /** Video project shots this video lands on; the gateway records the clip with the job. */
+  readonly clip?: MuseVideoClipPlace | undefined
 }
+
+/** Where one video lands in a video project. */
+export type MuseVideoClipPlace = z.input<typeof clipPlace>
 
 /** One episode as the agent planned it. */
 export interface MuseVideoEpisodePlan {
@@ -776,7 +794,8 @@ export class MuseVideoBatches {
     return { shot: plan.shot, seq, prompt: plan.prompt, refs: (plan.refs ?? []).map(reference), files: [...(plan.files ?? [])],
       ...(plan.first_frame === undefined ? {} : { first_frame: reference(plan.first_frame) }),
       ...(plan.first_frame_file === undefined ? {} : { first_frame_file: plan.first_frame_file }),
-      duration_sec: duration, estimate_fen: null, state: 'queued', retries: 0, earlier_fen: 0 }
+      duration_sec: duration, estimate_fen: null, ...(plan.clip === undefined ? {} : { clip: placeOf(where, plan.clip) }),
+      state: 'queued', retries: 0, earlier_fen: 0 }
   }
 
   private edited(params: MuseVideoBatchParams, edits: MuseVideoBatchEdits): MuseVideoBatchParams {
@@ -947,7 +966,7 @@ export class MuseVideoBatches {
       ...(first === undefined ? {} : { first_frame: first }), duration_sec: shot.duration_sec, model: params.model,
       ...(params.resolution === null ? {} : { resolution: params.resolution }), ...(params.ratio === null ? {} : { ratio: params.ratio }),
       ...(params.audio === null ? {} : { audio: params.audio }), ...(record.project === null ? {} : { project: record.project }),
-      purpose: 'shot', ...episodeNumber(episode.episode) }
+      purpose: 'shot', ...episodeNumber(episode.episode), ...(shot.clip === undefined ? {} : { clip: shot.clip }) }
     const key = brandString<MuseGenerationRequestId>(`${record.batch_id}-${shot.seq}${shot.retries === 0 ? '' : `-r${shot.retries}`}`)
     signal.throwIfAborted()
     shot.sent = { key, body, carded: true }

@@ -725,11 +725,12 @@ test('dsBot Remote RPC refuses Always allow and subagent parent image reads, str
   const called = []
   const feedListeners = new Set()
   const approval = { id: 'ap-1', botId: 'b1', sessionId: 'b1', tool: 'write', answerable: true, alwaysAllow: { kind: 'extra-dir', dirs: ['/tmp/ext'], scope: 'bot' } }
+  const money = { id: 'ap-2', botId: 'b1', sessionId: 'b1', tool: 'image_generate', answerable: true, money: true }
   const rt = {
     async channelCall(endpoint, payload) {
       called.push({ endpoint, payload })
       if (endpoint === 'state') {
-        return { ok: true, value: { revision: 1, phone: { pairing: 'secret' }, work: { approvals: [approval] } } }
+        return { ok: true, value: { revision: 1, phone: { pairing: 'secret' }, work: { approvals: [approval, money] } } }
       }
       return { ok: true, value: true }
     },
@@ -795,6 +796,8 @@ test('dsBot Remote RPC refuses Always allow and subagent parent image reads, str
   assert.equal(stateReply.ok, true)
   assert.equal(stateReply.value.value.phone.pairing, undefined)
   assert.equal(stateReply.value.value.work.approvals[0].alwaysAllow, undefined)
+  // Muse: a money card is answered only in the owner's own Muse, so a Remote client never gets it.
+  assert.deepEqual(stateReply.value.value.work.approvals.map(entry => entry.id), ['ap-1'])
 
   // 4. `dsBot/feed` strips `alwaysAllow` on `live` events and drops `jobs` events.
   const ctrl = new AbortController()

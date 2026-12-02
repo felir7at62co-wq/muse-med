@@ -366,6 +366,12 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
             first_frame: { type: 'string', description: 'Result ref of the first frame.' },
             first_frame_file: { type: 'string', description: 'Image file in the working folder used as the first frame.' },
             duration_sec: { type: 'number', description: 'Shot length in seconds from the shot script.' },
+            clip: { type: 'object', additionalProperties: false, description: 'Video project shots this video lands on (ids from video_project); the gateway records the clip and its trace with the job.', properties: {
+              project_id: { type: 'string', required: true }, episode_id: { type: 'string', required: true },
+              shot_ids: { type: 'array', required: true, items: { type: 'string' }, description: 'Adjacent shots of the episode.' },
+              replaces: { type: 'string', description: 'The clip this video regenerates.' },
+              ask: { type: 'string', description: 'The cut-card quote and comment that asked for it.' },
+            } },
           } } },
         } } },
       model, resolution, ratio, audio,

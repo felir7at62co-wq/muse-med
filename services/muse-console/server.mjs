@@ -26,8 +26,10 @@ import {scopeOf,manages,canSee,setLeadDepartment,sharesDepartment} from './acces
 import {formToken,readForm,MAX_FORM_BYTES,MAX_EDIT_FORM_BYTES,MAX_FEEDBACK_FORM_BYTES} from './forms.mjs';
 import {quotaSchema,setQuota,setDepartmentQuota,setGroupQuota,groupQuotas,quotasOf} from './quota.mjs';
 import {currentPeople,writeViewers,quotaTick,fileAge,syncFolders,monthQuotas} from './cycle.mjs';
-import {usageData,personData,recordsData,quotaData,callsData,routeHealth,quotaStatus} from './pagedata.mjs';
-import {usageBody,personBody,adminQuotaBody,leadQuotaBody,USAGE_CSS} from './pages/usage.mjs';
+import {usageData,personData,recordsData,callsData,routeHealth,quotaStatus} from './pagedata.mjs';
+import {usageBody,personBody,USAGE_CSS} from './pages/usage.mjs';
+import {creditBody,CREDIT_CSS} from './pages/credit.mjs';
+import {creditData,fenOfYuan,walletId} from './credit-data.mjs';
 import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,readCounts,readBreakdowns,readRestarts} from './patrol.mjs';
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
 import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource,dataViewer} from './sources.mjs';
@@ -61,7 +63,9 @@ import {createDownloadSource} from './download.mjs';
 import {createLiveBus,createWatcher,openStream,regionsOf,createFragmentCache,TOPICS} from './live.mjs';
 import {releasesSchema} from './releases.mjs';
 import {releasesBody,RELEASES_CSS} from './pages/releases.mjs';
-import {assetCardsSchema,assetCardsOf} from './asset-cards.mjs';
+import {assetCardsSchema,assetCardsOf,ASSET_KINDS} from './asset-cards.mjs';
+import {createVideoProjectsSource,workbenchData,pickProject,videoJob,shotRefs,assetsByName} from './video-workbench.mjs';
+import {workbenchBody,workbenchHref,WORKBENCH_TABS} from './pages/video-workbench.mjs';
 import {assetCardsBody} from './pages/asset-cards.mjs';
 import {loadFeishuSchedule,createFeishuSchedule,openFeishuScheduleJournal} from './feishu-schedule.mjs';
 import {renderFeishuTaskPage,saveFeishuTask} from './feishu-task-page.mjs';
@@ -70,7 +74,7 @@ import {feishuScheduleHrefForScript,readFeishuScriptDraft} from './feishu-v2-scr
 
 const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
-const CSS=USAGE_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS+FILTER_CSS+RELEASES_CSS;
+const CSS=USAGE_CSS+CREDIT_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS+FILTER_CSS+RELEASES_CSS;
 // Read once at load: the formal Muse spider, used as it is (never redrawn or recoloured).
 const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
 // The script page's reader: the episode list follows the text (no other page needs a script).
@@ -372,7 +376,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   catch(error){
    if(error?.name!=='SourceError')throw error;
    const code={409:'feedback_taken',413:'feedback_file_size',429:'feedback_busy',507:'feedback_full'}[error.upstream]??(error.code==='signin'?'feedback_signin':'feedback_failed');
-   answer(error.upstream===429?429:error.upstream===409?409:502,{error:code,message:FEEDBACK_REFUSALS[code]});return;
+   // The gateway's own words when it gave them, the console's otherwise; the page keeps the text either way.
+   answer(error.upstream===429?429:error.upstream===409?409:502,{error:code,message:error.reason?`没有发出去：${error.reason}。内容还在。`.replace(/。。/g,'。'):FEEDBACK_REFUSALS[code]});return;
   }
   recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'feedback-new',subject:item.id,after:{category:composed.request.category,attachments:composed.request.attachments.length,masked:composed.masked}});
   feedbackChanged(item.ownerId??ctx.me.id);
@@ -539,15 +544,112 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const picturePage=(res,ctx,{active,title,body,live=false})=>send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',...live?{script:base+'/assets/live.js?v='+LIVE_VERSION}:{}}),undefined,
   {'content-security-policy':HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:")});
 
+ // ---- 工作台 ----
+ // The gateway's video projects of one drama, read and changed with the viewer's own sign-in (video-workbench.mjs). Videos
+ // play from the gateway's signed links, so this page also allows https media. A refusal after a form is kept here for ten
+ // minutes for the account that met it and shown once by its key, so no text travels in the address.
+ const workbenchNotes=new Map();
+ function keepNote(ctx,text){
+  for(const [key,note] of workbenchNotes)if(ctx.now-note.at>600_000)workbenchNotes.delete(key);
+  if(workbenchNotes.size>2000)workbenchNotes.delete(workbenchNotes.keys().next().value);
+  const key=randomBytes(8).toString('hex');workbenchNotes.set(key,{account:ctx.me.id,text:String(text).slice(0,300),at:ctx.now});return key;
+ }
+ const noteOf=(ctx,key)=>{const note=typeof key==='string'?workbenchNotes.get(key):undefined;return note&&note.account===ctx.me.id&&ctx.now-note.at<=600_000?note.text:null;};
+ const MEDIA_CSP=HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:; media-src 'self' https:");
+ // The workbench re-reads its region every few seconds; a picture keeps the link signed for that viewer for 45 minutes (links
+ // last an hour), so a re-read leaves its address alone and the browser does not load it again.
+ const workbenchLinks=new Map();
+ async function workbenchSign(ctx,refs,size){
+  const key=ref=>ctx.me.id+'\n'+size+'\n'+ref,out=new Map(),missing=[];
+  for(const ref of new Set(refs)){const hit=workbenchLinks.get(key(ref));if(hit&&ctx.now-hit.at<2_700_000)out.set(ref,hit.link);else missing.push(ref);}
+  if(missing.length){
+   for(const [ref,link] of await signed(ctx,missing,size)){out.set(ref,link);workbenchLinks.set(key(ref),{link,at:ctx.now});}
+   if(workbenchLinks.size>20_000)for(const [entry,hit] of workbenchLinks)if(ctx.now-hit.at>=2_700_000||workbenchLinks.size>10_000)workbenchLinks.delete(entry);
+  }
+  return out;
+ }
+ async function workbenchPage(res,ctx,url){
+  const params=url.searchParams,name=(params.get('p')??'').trim().slice(0,100);
+  if(!name)throw status('not_found',404);
+  const tab=WORKBENCH_TABS.includes(params.get('w'))?params.get('w'):'video',kind=ASSET_KINDS.includes(params.get('kind'))?params.get('kind'):'';
+  const episode=/^\d{1,4}$/.test(params.get('ep')??'')?Number(params.get('ep')):null,confirm=/^sh_[0-9a-f]{16}$/.test(params.get('confirm')??'')?params.get('confirm'):null;
+  const data=await workbenchData({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,name,tab,episode,confirm,cards:assetCardsOf(state,{project:name,scope:ctx.scope}),
+   sign:(refs,size)=>workbenchSign(ctx,refs,size),origin:config.publicOrigin,newRequestId:()=>'wb-'+randomBytes(12).toString('hex'),money:!params.has('part')});
+  const body=()=>workbenchBody({...data,base,kind,csrf:formToken(secret,ctx.viewer.session),why:noteOf(ctx,params.get('note')),nameOf:ctx.names.nameOf,now:ctx.now});
+  // The live region alone: rendered for this viewer only, since its forms carry the viewer's own form token.
+  if(params.has('part')){const names=[...new Set((params.get('part')??'').split(','))].filter(item=>/^[a-z]{1,20}$/.test(item)).slice(0,6);send(res,200,regionsOf(body(),names),'text/html; charset=utf-8',{'content-security-policy':MEDIA_CSP});return;}
+  send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:name+' · 工作台',body:body(),css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION}),
+   undefined,{'content-security-policy':MEDIA_CSP});
+ }
+ // A clip's video: a fresh signed link for this viewer, so the page's address for it stays the same between renderings.
+ async function clipMedia(res,ctx,params){
+  const id=params.get('id')??'';
+  if(!/^cl_[0-9a-f]{16}$/.test(id)||!sources.videoProjects)throw status('not_found',404);
+  let media;
+  try{media=await sources.videoProjects.media(ctx.viewer.session,id);}
+  catch(error){if(error?.name!=='SourceError')throw error;send(res,error.upstream===404||error.upstream===409?404:502,'','text/plain; charset=utf-8');return;}
+  if(!media.url){send(res,404,'','text/plain; charset=utf-8');return;}
+  res.writeHead(302,{...HEADERS,location:media.url,'referrer-policy':'no-referrer'});res.end();
+ }
+ // 换版本, 改提示词 and 出视频: the gateway checks who may change the project; its Chinese refusal is shown as written.
+ async function workbenchPost(req,res,ctx){
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+  const source=sources.videoProjects,op=form.get('op'),name=(form.get('p')??'').trim().slice(0,100),ep=/^\d{1,4}$/.test(form.get('ep')??'')?Number(form.get('ep')):undefined,shot=form.get('shot')??'';
+  if(!source||!name||!/^sh_[0-9a-f]{16}$/.test(shot)||!['choose','edit','generate'].includes(op))throw status('invalid_workbench',400);
+  const back=(view={})=>workbenchHref(base,name,{ep,...view});
+  const cookie=ctx.viewer.session,origin={origin:config.publicOrigin};
+  const refused=(error,fallback)=>{if(error?.name!=='SourceError')throw error;return error.reason??(error.code==='conflict'?'别人刚改过，这是现在的样子':fallback);};
+  try{
+   if(op==='choose')await source.choose(cookie,shot,form.get('clip')??'',origin);
+   else if(op==='edit'){
+    const seconds=Number(form.get('seconds')),line=(form.get('line')??'').trim();
+    if(!Number.isFinite(seconds)||seconds<=0||seconds>600)throw status('invalid_seconds',400);
+    await source.updateShot(cookie,shot,Number(form.get('rev')),{prompt:form.get('prompt')??'',line:line||null,seconds},origin);
+   }else{
+    // The job is built again from the records as they are now; the request id from the confirmation makes a second click the same job.
+    const requestId=form.get('request_id')??'';
+    if(!/^wb-[0-9a-f]{24}$/.test(requestId))throw status('invalid_request',400);
+    const project=pickProject(await source.projects(cookie),{name,viewer:ctx.me.id});
+    if(!project)throw status('not_found',404);
+    const full=await source.project(cookie,project.id),summary=(full.episodes??[]).find(item=>item.number===ep);
+    if(!summary)throw status('not_found',404);
+    const episode=await source.episode(cookie,summary.id),target=episode.shots.find(item=>item.id===shot);
+    if(!target)throw status('not_found',404);
+    if(String(target.rev)!==form.get('rev')){redirect(res,back({confirm:shot,note:keepNote(ctx,'这个镜头刚改过，请看一眼再确认')})+'#'+shot);return;}
+    const assets=assetsByName(assetCardsOf(state,{project:name,scope:ctx.scope}),full.owner);
+    await source.submit(cookie,{...videoJob({project:full,episode,shot:target,refs:shotRefs(target,assets),replaces:target.chosen_clip??target.latest?.id??null}),request_id:requestId},origin);
+   }
+  }catch(error){
+   const text=refused(error,op==='generate'?'没能提交，请稍后再试':'没能改，请稍后再试');
+   redirect(res,back(op==='generate'?{confirm:shot,note:keepNote(ctx,text)}:{note:keepNote(ctx,text)})+'#'+shot);return;
+  }
+  redirect(res,back()+'#'+shot);
+ }
+
  // ---- 额度 ----
- function quotaPage(res,ctx,{params=new URLSearchParams(),notice=null,values=null,code=200}={}){
-  const filter=filterOf(ctx,params),data=quotaData(ctx,params,{filter}),csrf=formToken(secret,ctx.viewer.session);
-  const open=params.get('open'),href=changes=>base+'/quota?'+new URLSearchParams({...filter.query(changes),...Object.hasOwn(changes,'open')?(changes.open?{open:changes.open}:{}):open?{open}:{}});
-  const bar=filterBar(filter,{action:base+'/quota',href,keep:[['open',open]]});
-  const body=data.view==='lead'?leadQuotaBody({base,csrf,...data,personHref,notice,values,bar})
-   :adminQuotaBody({base,csrf,...data,open,href,bar,stopListAgeMs:fileAge(config.stopListFile,ctx.now)?.ageMs??null,nameOf:ctx.names.nameOf,personHref,notice})
-    +(data.ownGroup?leadQuotaBody({base,csrf,...data.ownGroup,personHref,notice:null,values,section:true}):'');
+ // The money ledger as the viewer sees it (credit-data.mjs): the gateway answers only what their role reaches, with their own session.
+ async function quotaPage(res,ctx,{params=new URLSearchParams(),notice=null,done=null,values=null,code=200}={}){
+  if(ctx.scope.role==='member')throw status('administrator_required',403);
+  const data=await creditData({read:path=>gateway.credit(ctx.viewer.session,path),params,names:ctx.names,viewer:{id:ctx.me.id,admin:manages(ctx.scope)},now:ctx.now});
+  const body=creditBody({base,csrf:formToken(secret,ctx.viewer.session),data,notice,done,values,newId:()=>randomBytes(16).toString('hex')});
   send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'quota',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'额度',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
+ }
+ // 加额度 and 收回: the gateway decides who may move which money, so the form only carries the wallets and the amount; its Chinese refusal is shown as written.
+ async function transferPost(req,res,ctx){
+  if(ctx.scope.role==='member')throw status('administrator_required',403);
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+  const op=form.get('op')==='take'?'take':'give',quick=form.get('quick');
+  const at=/^(who|wallet)=[A-Za-z0-9_.:-]{1,96}$/.test(form.get('at')??'')?form.get('at'):'';
+  const from=form.get(op+'_from'),to=form.get(op+'_to'),requestId=form.get('request_id')??'';
+  const fen=fenOfYuan(quick??form.get('yuan'));
+  const params=new URLSearchParams(at);
+  const values={yuan:(form.get('yuan')??'').slice(0,20),reason:(form.get('reason')??'').slice(0,100)};
+  if(!walletId(from)||!walletId(to)||from===to||!/^[A-Za-z0-9_-]{8,64}$/.test(requestId))throw status('invalid_transfer',400);
+  if(fen===null){await quotaPage(res,ctx,{params,notice:'金额要写成数字，最多两位小数。',values,code:400});return;}
+  const reason=(form.get('reason')??'').trim().slice(0,100);
+  const result=await gateway.credit(ctx.viewer.session,'/api/muse/credit/transfer',{method:'POST',body:{request_id:requestId,from,to,fen,...reason?{reason}:{},via:'console'}});
+  if(result.status===200||result.status===201){redirect(res,base+'/quota?'+new URLSearchParams({...Object.fromEntries(params),done:op,yuan:(fen/100).toFixed(2)}));return;}
+  await quotaPage(res,ctx,{params,notice:result.body?.reason??'额度服务没有回答，请稍后再试',values,code:result.status>=400&&result.status<600?result.status:502});
  }
  // A lead shares out their group's amount: every changed share is saved, or none when they pass the group's amount.
  async function membersPost(req,res,ctx){
@@ -586,7 +688,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(state.isTransaction)state.exec('ROLLBACK');
    if(error?.status!==400)throw error;
    const yuanText=fen=>'¥'+(fen/100).toLocaleString('en-US',{maximumFractionDigits:2});
-   quotaPage(res,ctx,{notice:error.message==='over_pool'?`分出去的比本组额度多了 ${yuanText(error.over)}，没有保存。`:'金额要写成数字，最多两位小数，没有保存。',values,code:400});return;
+   await quotaPage(res,ctx,{notice:error.message==='over_pool'?`分出去的比本组额度多了 ${yuanText(error.over)}，没有保存。`:'金额要写成数字，最多两位小数，没有保存。',values,code:400});return;
   }
   quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});
   redirect(res,base+'/quota');
@@ -836,6 +938,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
 
  async function handlePost(req,res,ctx,path){
   if(path.startsWith('/tasks/')){await tasksPost(req,res,ctx,path);return;}
+  if(path==='/workbench'){await workbenchPost(req,res,ctx);return;}
   const claimPath=/^\/scripts\/(\d{1,9})\/(claim|release|assign|archive|restore)$/.exec(path);
   if(claimPath){
    const id=Number(claimPath[1]),form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
@@ -882,6 +985,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const script=/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/.exec(path);
   if(script){await scriptPost(req,res,ctx,script);return;}
   if(path==='/quota/members'){await membersPost(req,res,ctx);return;}
+  if(path==='/quota/transfer'){await transferPost(req,res,ctx);return;}
   if(path==='/feedback/new'&&sources.feedback){await feedbackNew(req,res,ctx);return;}
   if(path==='/admin/people'||path==='/admin/people/undo'){await accountsPost(req,res,ctx,path);return;}
   if((path==='/data/douyin'||path==='/data/lvpaopao/login')&&sources.data){await stationAdminPost(req,res,ctx,path);return;}
@@ -916,7 +1020,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      const added=form.get('add');if(added&&members.has(added)&&yuanOf(form.get('add_yuan'))!==null)setQuota(state,{account:added,fen:yuanOf(form.get('add_yuan')),actor:ctx.me.id,now:ctx.now});
     }
     state.exec('COMMIT');
-   }catch(error){if(state.isTransaction)state.exec('ROLLBACK');if(error?.status!==400)throw error;quotaPage(res,ctx,{notice:'金额要写成数字，最多两位小数，没有保存。',code:400});return;}
+   }catch(error){if(state.isTransaction)state.exec('ROLLBACK');if(error?.status!==400)throw error;await quotaPage(res,ctx,{notice:'金额要写成数字，最多两位小数，没有保存。',code:400});return;}
    tick();redirect(res,base+'/quota');return;
   }
   if(path==='/quota/person'){setQuota(state,{account:form.get('account')??'',fen:amount(),actor:ctx.me.id,now:ctx.now});quotaTick({config,org,state,records:records(),prices,enforced:config.quotaEnforced,now:ctx.now});redirect(res,base+'/quota');return;}
@@ -1016,7 +1120,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(params.has('part')){answerParts(res,ctx,url,body);return;}
     page(res,ctx,{active:'records',title:'生成记录',body:body(null)});return;
    }
-   if(path==='/quota'){quotaPage(res,ctx,{params});return;}
+   if(path==='/quota'){
+    const done=['give','take'].includes(params.get('done'))&&/^\d{1,9}(\.\d{1,2})?$/.test(params.get('yuan')??'')?{op:params.get('done'),yuan:params.get('yuan')}:null;
+    await quotaPage(res,ctx,{params,done});return;
+   }
    if(path==='/server'){page(res,ctx,{active:'server',title:'服务器状态',body:serverBody(await serverPage(ctx))});return;}
    if(path==='/connectors'&&sources.connectors){
     const focus=CONNECTORS.some(item=>item.id===params.get('c'))?params.get('c'):null,code=params.get('e');
@@ -1048,6 +1155,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     askJubian(ctx,id);
     page(res,ctx,{active:'projects',title:'剧变项目',body:html+await feishuProjectPanel(ctx,'jubian:'+id,csrf)});return;
    }
+   if(path==='/workbench/clip'){await clipMedia(res,ctx,params);return;}
+   if(path==='/workbench'){await workbenchPage(res,ctx,url);return;}
    if(path==='/project'||path==='/assets'&&params.has('p')){
     const found=projectDetail(ctx.records(),(params.get('p')??'').slice(0,100),{scope:ctx.scope,state,opens:projectOpener(ctx)});
     const project=found;
@@ -1204,7 +1313,7 @@ async function main(){
  const state=openState(config.stateDb,{schemas:STATE_SCHEMAS});
  const org=createOrganizationStore({path:config.organizationFile});
  const viewers=()=>{try{writeViewers({config,org,state,now:Date.now()});}catch(error){console.error(JSON.stringify({level:'error',code:'viewers_write_failed',reason:String(error?.message??'').slice(0,60)}));}};
- const gateway=createGatewayReader({origin:config.gatewayOrigin,cookieName:config.cookieName,onOrganization:(answer,at)=>{org.update(answer,at);viewers();}});
+ const gateway=createGatewayReader({origin:config.gatewayOrigin,cookieName:config.cookieName,publicOrigin:config.publicOrigin,onOrganization:(answer,at)=>{org.update(answer,at);viewers();}});
  let db=null;
  const records=()=>db??=openRecords(config.exportDb);
  const sources={
@@ -1215,6 +1324,7 @@ async function main(){
   market:createMarketSource({origin:config.gatewayOrigin,catalogOrigin:config.marketOrigin??config.publicOrigin,cookieName:config.cookieName}),
   computers:createComputersSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   media:createMediaSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
+  videoProjects:createVideoProjectsSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   characters:createCharacterSource(),
   ...config.connectors?{connectors:createConnectorSource({origin:config.gatewayOrigin,cookieName:config.cookieName})}:{},
  };
@@ -1249,7 +1359,7 @@ async function main(){
   // Spend of each script's original drama, from the copy of the gateway's per-drama table.
   try{refreshDramaSpend(state,records(),Date.now());}catch(error){console.error(JSON.stringify({level:'error',code:'spend_refresh_failed',reason:String(error?.message??'').slice(0,60)}));}
  };
- const timers=[setInterval(tick,60_000),setInterval(viewers,600_000),setInterval(sync,600_000),setInterval(watcher.check,5_000),setInterval(candidates,600_000)];
+ const timers=[setInterval(tick,60_000),setInterval(viewers,600_000),setInterval(sync,600_000),setInterval(watcher.check,5_000),setInterval(candidates,600_000),setInterval(()=>live.publish('video'),4_000)];
  viewers();tick();sync();watcher.check();collector?.start();candidates();
  server.listen(config.port,'127.0.0.1',()=>console.log(JSON.stringify({level:'info',listening:config.port,base:config.basePath,prices:prices.version,exportedAt:db?exportedAt(db):null})));
  const stop=()=>{for(const timer of timers)clearInterval(timer);live.close();collector?.stop();server.close();server.closeAllConnections();feishuJournal?.close();db?.close();state.close();setTimeout(()=>process.exit(0),2000).unref();};

@@ -96,6 +96,11 @@ const RETRYABLE_WINDOW_REASONS: ReadonlySet<ContinuityReason> = new Set(['review
 /** What the writer can do after a review that ended without a result. */
 const UNFINISHED_NEXT = ' Run this review again, or review fewer episodes at once; if it still does not finish, tell the user the read-through check was not done.'
 
+/** A review deadline in words: whole minutes, or seconds below a minute. */
+function limitText(milliseconds: number): string {
+  return milliseconds >= 60_000 ? `${Math.round(milliseconds / 60_000)}-minute` : `${Math.ceil(milliseconds / 1000)}-second`
+}
+
 /** Per-request output cap for one reviewer and the selected model's own cap when its catalog gives one. */
 interface ReviewOutputLimit { limit: number; model: number | undefined }
 
@@ -296,7 +301,7 @@ export function validateContinuityAssessment(raw: unknown, materials: Manuscript
         && item.file_sha256 === evidence.file_sha256 && item.text_sha256 === evidence.text_sha256)
       const line = document?.lines.find(item => item.number === evidence.line)
       if (line === undefined || !manuscriptQuotationMatches(line.text, evidence)) {
-        return unknown('invalid_evidence', `A quotation does not match a supplied material line: ${describeReviewEvidence(evidence)}.`)
+        return unknown('invalid_evidence', `A quotation does not match a supplied material line: ${describeReviewEvidence(evidence, line?.text)}.`)
       }
       const anchor = JSON.stringify([evidence.role, evidence.path, evidence.line, evidence.column ?? null])
       anchors.add(anchor)
@@ -898,11 +903,14 @@ export class ManuscriptContinuity {
       }
       const explanations: Partial<Record<ContinuityReason, string>> = {
         setup_failed: 'Reviewer setup failed; application logs identify this child session and preset module.',
-        capacity: 'No subagent slot was free for the reviewer; review again after other child agents finish.',
+        capacity: 'Waiting for a reviewer: every subagent slot was busy, so this review did not start (not a timeout); '
+          + 'review again after other child agents finish.',
+        timeout: `Timed out: the reviewer ran for the ${limitText(this.config.continuityTimeoutMs)} limit without `
+          + 'submitting a result (it had started; this is not waiting for a slot). Review fewer episode pairs at once, or again later.',
         source_images_missing: 'Required original cached images are absent or offloaded in the selected model request; preserve all mapped images and review again.',
       }
-      Object.assign(result, unknown(controller.signal.aborted ? 'timeout' : failure.reason,
-        explanations[failure.reason] ?? 'No verified semantic judgment is available.'))
+      const reason = controller.signal.aborted ? 'timeout' : failure.reason
+      Object.assign(result, unknown(reason, explanations[reason] ?? 'No verified semantic judgment is available.'))
     } finally {
       stopped = true
       clearTimeout(timer)

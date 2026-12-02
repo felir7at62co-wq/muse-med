@@ -11,18 +11,22 @@ export const manuscriptReviewEvidenceSchema = z.strictObject({
 /** A quoted original location, not a model paraphrase or an automatically inferred event. */
 export type ManuscriptReviewEvidence = z.infer<typeof manuscriptReviewEvidenceSchema>
 
-/** Longest quotation prefix, in code points, that a rejection message repeats. */
-const DESCRIBED_QUOTE_CHARS = 40
+/** Longest prefix, in code points, of the actual line that a rejection message repeats. */
+const DESCRIBED_LINE_CHARS = 60
 
 /**
- * Name one rejected quotation so the writer can find it without rereading every supplied file.
+ * Name one rejected quotation by where it points and what the file says there. The reviewer's quotation itself is not
+ * repeated: it may be text the reviewer produced, and a writer reading it would take it for the manuscript.
  * @param evidence - The reviewer's parsed quotation.
- * @returns The file path, one-based line and the start of the quotation.
+ * @param actual - The supplied line's actual text, or undefined when that line was not among the supplied lines.
+ * @returns The file path, one-based line and that line's actual text.
  */
-export function describeReviewEvidence(evidence: ManuscriptReviewEvidence): string {
-  const quote = Array.from(evidence.quote)
-  const shown = quote.length > DESCRIBED_QUOTE_CHARS ? `${quote.slice(0, DESCRIBED_QUOTE_CHARS).join('')}…` : evidence.quote
-  return `${evidence.path} line ${evidence.line}: "${shown}"`
+export function describeReviewEvidence(evidence: ManuscriptReviewEvidence, actual: string | undefined): string {
+  const note = '(the reviewer\'s quotation is not repeated here)'
+  if (actual === undefined) return `${evidence.path} line ${evidence.line}, which is not among the supplied lines ${note}`
+  const characters = Array.from(actual.trim())
+  const shown = characters.length > DESCRIBED_LINE_CHARS ? `${characters.slice(0, DESCRIBED_LINE_CHARS).join('')}…` : actual.trim()
+  return `${evidence.path} line ${evidence.line}, which actually reads "${shown}" ${note}`
 }
 
 /** Match a literal quotation, checking its exact starting column when supplied.

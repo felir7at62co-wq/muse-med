@@ -109,6 +109,8 @@ it('rejects two citations from only one side or a citation from a third episode'
     .toContain('each episode')
   expect(validateEpisodeChecks([{ ...values[0], evidence: [cite(doc, 5), cite(doc, 12)] }, values[1]], plan, doc, consistent))
     .toContain('not from the assessed boundary')
+  expect(validateEpisodeChecks([{ ...values[0], evidence: [cite(doc, 5), cite(doc, 12)] }, values[1]], plan, doc, consistent))
+    .toMatch(/(which actually reads "|which is not among the supplied lines).*quotation is not repeated here/u)
 })
 
 it('keeps an uncertain boundary unknown without inventing evidence or discarding root uncertainty', () => {

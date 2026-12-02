@@ -3046,7 +3046,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:78`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:79`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3740,7 +3740,7 @@ export type LaunchConfig = {
 
 - `inject`: `subprocess`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/shell/pwsh-local/src/index.ts:75`](../packages/shell/pwsh-local/src/index.ts)
+- `source`: [`packages/shell/pwsh-local/src/index.ts:81`](../packages/shell/pwsh-local/src/index.ts)
 
 ```ts config-catalog
 /** Validated plugin configuration with live command budgets. */
@@ -5771,7 +5771,7 @@ export type CompletionDelivery = 'quiet' | 'wakeup'
 ## `@deepseek-ai/dsh-tool-jubian`
 
 - `inject`: `tools` · `credentials`
-- `source`: [`packages/jubian/tool-jubian/src/index.ts:110`](../packages/jubian/tool-jubian/src/index.ts)
+- `source`: [`packages/jubian/tool-jubian/src/index.ts:111`](../packages/jubian/tool-jubian/src/index.ts)
 
 ```ts config-catalog
 /** Where the tool row keeps its ledger and which origin it calls. */
@@ -5885,6 +5885,14 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   assetRegistrationPageSize?: number
   /** Maximum pages per complete image-registration inventory; integer 1..100, default 100. */
   assetRegistrationPageLimit?: number
+  /** How long one publication of an uploaded image waits for 剧变's hosting review, in milliseconds; integer 0..600000, default 120000. */
+  assetPublishWaitMs?: number
+  /** Interval between reads of an asset's version list while a publication waits, in milliseconds; integer 500..60000, default 3000. */
+  assetPublishPollMs?: number
+  /** Most images one `jubian_asset publish_batch` takes; integer 1..100, default 20. */
+  assetPublishBatchMaxItems?: number
+  /** Images one `publish_batch` publishes at the same time; integer 1..8, default 3. */
+  assetPublishBatchConcurrency?: number
   /** Maximum concurrent storyboard PUTs after a whole-batch preflight; integer 1..8, default 3. */
   videoBatchConcurrency?: number
   /** Maximum distinct storyboard previews in one paid batch; integer 1..100, default 100. */

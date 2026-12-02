@@ -1,3 +1,4 @@
+import {createFakeLedger} from './test/credit-fake.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
@@ -41,7 +42,7 @@ async function serve(){
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
  const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},quotaEnforced:false,scriptsDepartments:null,
   stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse'};
- const gateway={viewer:async cookie=>{const id=WHO[/__Host-muse=([a-z]+)/.exec(cookie??'')?.[1]];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:'s-'+id}:{state:'anonymous'};}};
+ const gateway={credit:createFakeLedger().credit,viewer:async cookie=>{const id=WHO[/__Host-muse=([a-z]+)/.exec(cookie??'')?.[1]];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:'s-'+id}:{state:'anonymous'};}};
  const secret=formSecret(state),prices=createPrices({version:'t',currency:'CNY',rows:[]});
  const deps={config,prices,gateway,records:()=>records,state,org,secret,sources:{},now:()=>now};
  const server=createServer(createConsole(deps));
@@ -259,7 +260,6 @@ test('undoing a group move gives the old lead\'s share back out of the group\'s 
   const page=await (await app.get('own',undone.headers.get('location'))).text();
   assert.match(page,/class="notice dn"[^]*?&lt;丙&gt; 额度只恢复了 ¥7，差 ¥3/,'the page says what is missing');
   assert.match(page,/id="log"[^]*?<span class="qn miss">&lt;丙&gt; 额度只恢复了 ¥7，差 ¥3<\/span>/,'and so does 记录');
-  assert.match(await (await app.get('own','/console/quota')).text(),/&lt;丙&gt; 回到原组，额度只恢复了 ¥7，差 ¥3/,'and the quota record');
   // With room in the amount, the whole share comes back, in the undo's own transaction.
   const again=regroupPeople(app.ctxOf('own'),{accounts:['u4'],field:'group',value:''});
   assert.deepEqual(undoPeopleChange(app.ctxOf('own'),{batch:again.batch}).restored,[{account:'u4',group:'u2',fen:800,missing:0}]);
@@ -290,7 +290,6 @@ test('a lead set to 组员 leaves the group 缺组长 with its people and shares
   assert.equal((await app.get('adm','/console/usage/person?id=u4')).status,200);
   // 缺组长 wherever the group's name shows.
   assert.match(await (await app.get('own','/console/admin')).text(),/<summary class="gh"><i class="car" aria-hidden="true"><\/i>(?:<input[^>]*>)?<b>组长乙组（缺组长）<\/b>/);
-  assert.match(await (await app.get('own','/console/quota')).text(),/组长乙组（缺组长）/);
   createTask(app.state,{actor:'u0',fields:{title:'一部剧',group:'u2'},now,checks:{isPerson:()=>true,isLead:()=>true}});
   assert.match(await (await app.get('own','/console/tasks?view=table')).text(),/组长乙组（缺组长）/);
   // Two people of one group cannot both take it over.
@@ -308,8 +307,7 @@ test('a lead set to 组员 leaves the group 缺组长 with its people and shares
   assert.match(page,/组长乙组的组长改成「&lt;丙&gt;」/);assert.match(page,/<b>组长乙组<\/b> 组长 缺组长<i class="ar2" aria-hidden="true">→<\/i><em>&lt;丙&gt;<\/em>/);
   assert.match(page,/<summary class="gh"><i class="car" aria-hidden="true"><\/i>(?:<input[^>]*>)?<b>&lt;丙&gt;组<\/b>/,'named after its lead again');
   // The new lead shares the group's amount out as its lead: the shares go to the group of record.
-  const lead=await (await app.get('c','/console/quota')).text();
-  assert.match(lead,/name="q_u4"/);
+  assert.equal((await app.get('c','/console/quota')).status,200,'the new lead has the ledger page');
   assert.equal((await app.post('c','/console/quota/members',{q_u4:'20'})).status,303);
   assert.deepEqual({...app.state.prepare('SELECT monthly_fen,group_lead,set_by FROM quotas WHERE account=?').get('u4')},{monthly_fen:2000,group_lead:'u2',set_by:'u3'});
   // The task table: the new lead assigns the group's rows.
@@ -366,4 +364,28 @@ test('a feedback entry names its writer and each step of its handling by the acc
    assert.equal(maskUsername(given),shown,String(given));
   assert.equal(withPeople(people,null),null);
  }finally{await app.close();}
+});
+
+test('a department named after its lead makes that person its 组长; quota-page assignments and 账号 overrides still win',async()=>{
+ const {deriveNamedLeads}=await import('./lead-names.mjs');
+ const {moneyTreeDocument,assignmentsOf}=await import('./money-tree.mjs');
+ const team={id:'dz',name:'张三组'};
+ const org={members:[
+  {id:'z1',name:'张三',username:'z1',departmentPaths:path(team)},
+  {id:'z2',name:'李甲',username:'z2',departmentPaths:path(team)},
+  {id:'z3',name:'王乙',username:'z3',departmentPaths:path(team)}]};
+ const dir=mkdtempSync(join(tmpdir(),'muse-named-leads-'));
+ const state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
+ try{
+  assert.deepEqual(deriveNamedLeads(org).assignments,[{lead:'z1',department:'dz'}]);
+  const people=effectivePeople(org,state);
+  assert.deepEqual([...people.leads.get('z1').keys()].sort(),['z2','z3'],'the 组长 sees the department\'s people');
+  // The money tree makes the derived 组长 a group lead, never a department head.
+  const tree=moneyTreeDocument({people,assignments:assignmentsOf(state),org,owner:'u0',now:1});
+  assert.deepEqual(tree.groups,{z1:['z2','z3']});assert.deepEqual(tree.departments,{});
+  // An explicit assignment of the same department to someone else wins.
+  setLeadDepartment(state,{lead:'z2',department:'dz',assign:true,actor:'u0',now:1});
+  const explicit=effectivePeople(org,state);
+  assert.equal(explicit.leads.has('z1'),false);assert.deepEqual([...explicit.leads.get('z2').keys()].sort(),['z1','z3']);
+ }finally{state.close();rmSync(dir,{recursive:true,force:true});}
 });

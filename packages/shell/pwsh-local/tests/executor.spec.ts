@@ -248,6 +248,10 @@ describe('spawn construction (pure, every platform)', () => {
     expect(argv[5]).toBe(`${ENCODING_PREAMBLE}Write-Output 你好`)
     expect(ENCODING_PREAMBLE).toContain('[Console]::OutputEncoding')
     expect(ENCODING_PREAMBLE).toContain('$OutputEncoding')
+    // Windows PowerShell 5.1 reads BOM-less files in the ANSI code page; its readers default to UTF-8, its writers do not change.
+    expect(ENCODING_PREAMBLE).toContain("if ($PSVersionTable.PSVersion.Major -lt 6) { foreach ($c in 'Get-Content', 'Select-String', 'Import-Csv')")
+    expect(ENCODING_PREAMBLE).not.toMatch(/Set-Content|Out-File/u)
+    expect(ENCODING_PREAMBLE).not.toContain('\n')
   })
 
   it('pins the child interpreter text streams to UTF-8, letting callers override', async () => {

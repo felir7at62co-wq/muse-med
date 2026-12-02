@@ -72,8 +72,9 @@ export const AGENT_SESSION_TITLE_MAX = 80
 // each Bot session's own scope. `read_browser` only exists in the Desktop
 // profile, so the list served to one session can be shorter.
 // Muse: tools only the owner may confirm, on DSH's own card in the Bot's chat in Muse. Approvals of these
-// never reach the team's own answers, which chat apps and the phone use (approvals.js). A request that
-// spends money carries `money: true` (`approval.requestMoney`) and is kept from them the same way.
+// never reach the team's own answers, which chat apps and paired devices use (approvals.js). A request that
+// spends money carries `money: true` (`approval.requestMoney`) and reaches only the owner's own Muse: DSH's
+// card, or the api/bot route that serves the owner's Muse page and the Muse app.
 export const OWNER_ONLY_TOOLS = new Set(['spend_limit'])
 export const TEAM_TOOLS = [
   'list_bots', 'message_bot', 'stop_bot', 'im_send', 'im_history', 'im_idle_bots', 'create_bot', 'update_bot', 'list_bot_models',
@@ -82,7 +83,7 @@ export const TEAM_TOOLS = [
   'read_group_chat', 'remember', 'forget', 'recall', 'read_browser',
   'list_capabilities', 'save_capability', 'delete_capability',
   'attach_capability', 'detach_capability', 'group_goal', 'group_task', 'list_connectors', 'request_connector', 'list_team_schedules',
-  'drama_progress', 'read_subagent_results',
+  'drama_progress', 'read_subagent_results', 'schedule_monitor',
 ]
 // Team-meta, memory, and status-inspection tools do not count as external work progress
 // when checking Bot-to-Bot or group ping-pong loops.

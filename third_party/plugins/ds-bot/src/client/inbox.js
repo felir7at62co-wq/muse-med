@@ -12,7 +12,7 @@ import { CheckIcon, ChevronRightIcon, CloseIcon } from './icons.js'
 import { Elapsed } from './cells.js'
 // Muse: member-status.js keeps its own inline ApprovalCard for the team dock; the Inbox's is DS Bot's.
 import { InboxApprovalCard as ApprovalCard, ComputerAppApprovalCard } from './member-status.js'
-import { PendingQuestion } from './questions.js'
+import { PendingQuestion, jumpToQuestion } from './questions.js'
 import { PendingView } from './widget-cell.js'
 import { SecretCard } from './secret-card.js'
 import { ConnectorCard, MailSendCard } from './connectors.js'
@@ -121,6 +121,7 @@ function openItem(item, actions) {
     actions.openSession(item.botId)
     actions.closeInbox?.()
     if (item.taskId !== undefined) actions.openTaskDeck?.(item.botId, item.taskId)
+    else if (item.kind === 'question') jumpToQuestion(item.ref)
   } else {
     actions.closeInbox?.()
   }

@@ -107,7 +107,8 @@ class CrossEpisodeAdapter extends LlmAdapter {
 }
 
 export async function apply(ctx) {
-  await ctx.plugin(revisions)
+  // The scripted reviewer answers both adjacent pairs in one result, so this fixture keeps two pairs per reviewer.
+  await ctx.plugin(revisions, { continuityMaxEpisodeChecks: 2 })
   const state = { parent: undefined, children: new Map(), results: [], parentRequests: 0 }
   ctx.effect(() => {
     const prior = globalThis.fetch

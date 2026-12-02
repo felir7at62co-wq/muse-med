@@ -125,23 +125,27 @@ test('withdraw_card closes the Bot\'s own unanswered card, which then no longer 
   assert.equal(rt.userWaitsOf('writer').length, 1)
   assert.equal(await run('withdraw_card', {}, 'writer'), 'The card is closed.')
   assert.equal(rt.state.questions.writer, undefined)
-  assert.equal(rt.state.closedCards.writer[callId], 'dismissed')
+  assert.equal(rt.state.closedCards.writer[callId], 'withdrawn')
   assert.deepEqual(rt.userWaitsOf('writer'), [])
   assert.equal(await run('withdraw_card', {}, 'writer'), 'You have no unanswered card to take back.')
 })
 
-// Feedback 92baeb01: a timed reminder waits while the Bot's chat waits for the user to answer a card.
-test('a chat with an unanswered card holds its timed reminders, and closing the card rechecks them', async (t) => {
-  const { run, stop, holds, rechecks } = await start()
+// Feedback 92baeb01: a timed reminder waits while the Bot's chat waits for the user to answer a view card.
+// A question card holds nothing (the owner, 12-01: a scheduled task never hangs on an unanswered question).
+test('a chat with an unanswered view card holds its timed reminders, a question card does not, and closing the view rechecks them', async (t) => {
+  const { rt, run, stop, holds, rechecks } = await start()
   t.after(stop)
   assert.equal(holds.length, 1)
   const held = sessionId => holds[0](sessionId)
   assert.equal(held('writer'), undefined)
   await run('ask_user', { question: 'Next?', options: ['Write', 'Revise'] }, 'writer')
-  assert.equal(held('writer'), 'waiting for the user to answer a question card')
+  assert.equal(held('writer'), undefined)
+  rt.state.views.writer = { id: 'v1', callId: 'call-view', title: 'Pick', askedAt: Date.now() }
+  await rt.save()
+  assert.equal(held('writer'), 'waiting for the user to answer a view card')
   assert.equal(held('chief'), undefined)
   const before = rechecks.length
-  await run('withdraw_card', {}, 'writer')
+  await run('withdraw_card', { kind: 'view' }, 'writer')
   assert.equal(held('writer'), undefined)
   assert.equal(rechecks.length, before + 1)
 })

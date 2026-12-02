@@ -307,6 +307,12 @@ test('Muse reads the task table and its record under the page\'s rules',async()=
   assert.ok(member.groups.some(group=>group.lead==='u2'&&group.members.includes('u3')));
   assert.equal((await read('tok-own','tasks')).rows.length,2);
   assert.deepEqual((await read('tok-d','tasks')).rows,[],'someone on no row and in no group sees none');
+  // Names of the people this account may already see, and no one else's (the Muse app's 组里 page groups by them).
+  assert.deepEqual(Object.keys(member.names),['u3'],'a member is named only themself, not their lead');
+  assert.deepEqual(Object.keys((await read('tok-lead','tasks')).names),['u2','u3'],'a lead names their group');
+  const owner=await read('tok-own','tasks');
+  assert.ok(['u2','u3'].every(id=>typeof owner.names[id]==='string'&&owner.names[id]!==''),'an administrator names everyone on the rows: '+JSON.stringify(owner.names));
+  assert.deepEqual((await read('tok-d','tasks')).names,{},'someone who sees no row and no group is named nothing');
   const history=await read('tok-c',`tasks/history?task=${own}`);
   assert.deepEqual(history.entries.map(entry=>entry.changes.map(change=>change.kind+(change.field?':'+change.field:'')).join()),['set:editor,set:due','new']);
   assert.equal((await app.api('tok-c','tasks',{origin:'https://evil.test'})).status,403,'a web page cannot read it');

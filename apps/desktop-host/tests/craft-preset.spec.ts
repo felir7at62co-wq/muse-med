@@ -257,6 +257,35 @@ it('gives a lead a topic-picking skill driven by free capacity and the station m
   expect(skill?.content).not.toMatch(/100 万|3000 万|14 天/u)
 })
 
+// 2026-12-02 experience test of stage 1: a user's free-form topic request came back with ad spend as heat and no
+// episode length. Every candidate now names where its heat comes from, where to watch the original, the platform and
+// per-episode time, and the rights.
+it('lets any user ask for a topic and get candidates they can check', () => {
+  const skill = Craft.readCraftSkills().find(entry => entry.name === 'muse-topic-picking')
+  expect(skill?.description).toMatch(/用户让你从最近火的剧或小说里挑一个来做新短剧/u)
+  expect(skill?.content).toMatch(/哪个平台、哪个榜单第几名.*以及是哪天的数。.*投放消耗是花了多少钱，不是有多少人看/su)
+  expect(skill?.content).toMatch(/剧名、平台和数据站编号/u)
+  // 2026-12-02 rounds 3–14: only a 番茄 IP gets 45 seconds; a 七猫 adaptation for 红果 was wrongly given it.
+  expect(skill?.content).toMatch(/每集至少 45 秒只给番茄小说的 IP 改编，它只上红果，每集 600–800 字；七猫、起点等其他小说的改编，以及所有不是番茄 IP 的剧，不管上哪个平台、包括红果，每集都是 1 分钟以上/u)
+  expect(skill?.content).toMatch(/不在榜上的就直说，例如「无榜位，只有 11\/26 公开页读数」/u)
+  expect(skill?.content).toMatch(/给链接就给到这部剧或这本书自己的页面.*不拿平台首页充数/u)
+  expect(skill?.content).toMatch(/百分比和比值自己算一遍再写.*总集数要等于各段集数之和.*推荐的那个就是后面让用户选的卡片里默认选中的那个/u)
+  expect(skill?.content).toMatch(/一次搜索没搜到，写「没查到」，不写「没有」；点击、留存、分享这类没有数据的判断，写明是推测/u)
+  expect(skill?.content).toMatch(/查不到就写「版权未知」/u)
+})
+
+// 2026-12-02 owner: 「选题如果用户要求完全让他自己决定还会跳出来问」. A user who hands the choice over gets a sourced pick and
+// the work carries on; the 换梗 plan card is skipped the same way.
+it('picks the topic itself and carries on when the user hands the choice over', () => {
+  const skills = Craft.readCraftSkills()
+  const topic = skills.find(entry => entry.name === 'muse-topic-picking')
+  expect(topic?.content).toMatch(/「你来定」「完全交给你」「你决定就行」这类话，题材就由你定：自己挑最合适的一个/u)
+  expect(topic?.content).toMatch(/上线平台和这个平台每集最短时长，然后接着往下做，不弹卡问/u)
+  expect(topic?.content).toMatch(/只有用户没交给你、又确有几个都合适的候选时，才列出来让用户挑/u)
+  const retrope = skills.find(entry => entry.name === 'muse-retrope')
+  expect(retrope?.content).toMatch(/「直接写」「按现有数据换」「你来定」「完全交给你」这类话，就不问：把受众卡和方案摘要写进回复，接着写/u)
+})
+
 // Owner decision 2026-11-28 (「听得懂但不自己用」): a user's 「洗稿」 still selects 换梗, but Muse's own words are 换梗, 二创 or 改编.
 it('names 洗稿 only as the user word that selects the 换梗 skill', async () => {
   const skills = Craft.readCraftSkills()

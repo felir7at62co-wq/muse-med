@@ -160,12 +160,12 @@ export function install(rt) {
     scheduleGraceTimer.unref?.()
   }
 
-  // The Bot chats with an unanswered ask_user or show_view card, and the reason a reminder waits there.
+  // The Bot chats with an unanswered show_view card, and the reason a reminder waits there. An open
+  // ask_user card holds nothing: the question stays open in the chat while the run goes in on time.
   // `cardWaiting` keeps the chats a reminder was held for, so the save that closes their card rechecks at once.
   let cardWaiting = new Set()
   const cardWaitOf = (sessionId) => {
-    const reason = rt.own(rt.state.questions ?? {}, sessionId) !== undefined ? 'waiting for the user to answer a question card'
-      : rt.own(rt.state.views ?? {}, sessionId) !== undefined ? 'waiting for the user to answer a view card' : undefined
+    const reason = rt.own(rt.state.views ?? {}, sessionId) !== undefined ? 'waiting for the user to answer a view card' : undefined
     if (reason !== undefined) cardWaiting.add(sessionId)
     return reason
   }
@@ -182,6 +182,84 @@ export function install(rt) {
       .catch(error => rt.warn('ds-bot: the held-task notice did not reach the Main Bot: %s', error?.message ?? error))
   }
 
+  // Feedback 30ff5f5c: a patrol task ran dozens of empty rounds, a dozen of them at night. A round of a scheduled
+  // task whose turn only read (tools named read…, list…, search…, view… and the like) and answered in a line is quiet.
+  // After `scheduleQuietRemindRounds` quiet rounds in a row (default 3) the Bot the task belongs to hears of it and
+  // decides: keep it, keep it to working hours, mark it a monitoring task, or pause it. After
+  // `scheduleQuietPauseRounds` (default 24) a task not marked as monitoring is paused, the Main Bot hears of it, and
+  // the lists say why; resuming stays with the user. 0 turns either step off.
+  const roundsOf = (key, fallback) => (Number.isInteger(rt.config?.[key]) && rt.config[key] >= 0 ? rt.config[key] : fallback)
+  const remindAt = roundsOf('scheduleQuietRemindRounds', 3)
+  const pauseAt = roundsOf('scheduleQuietPauseRounds', 24)
+  const QUIET_TEXT = 200
+  const READ_ONLY = /^(read|list|get|search|view|glob|grep|ls|find|web_|skill|schedule_list|schedule_view|company_status|drama_progress)/
+  const pendingRounds = new Map()
+  ctx.on('session/event', (session, event) => {
+    if (remindAt === 0 && pauseAt === 0) return
+    const id = session?.id
+    if (event.type === 'user/message') {
+      const kind = event.data?.source?.kind
+      if (kind === 'schedule' && known(ownerOf(id))) pendingRounds.set(id, { messageId: event.data.id, quiet: true, text: 0 })
+      // Anyone else writing into the round makes it a conversation, not an empty round.
+      else if (pendingRounds.has(id)) pendingRounds.get(id).quiet = false
+      return
+    }
+    const round = pendingRounds.get(id)
+    if (round === undefined) return
+    if (event.type === 'assistant/message') {
+      for (const block of event.data?.message?.content ?? []) {
+        if (block?.type === 'tool-call' && !READ_ONLY.test(String(block.name ?? ''))) round.quiet = false
+        if (block?.type === 'text') round.text += String(block.text ?? '').trim().length
+      }
+      return
+    }
+    if (event.type === 'turn/end') {
+      pendingRounds.delete(id)
+      void settleRound(id, round.messageId, round.quiet && round.text <= QUIET_TEXT)
+        .catch(error => rt.warn('ds-bot: a quiet scheduled round was not counted: %s', error?.message ?? error))
+    }
+  })
+  async function settleRound(sessionId, messageId, quiet) {
+    if (service === null || !hostWide(service)) return
+    const tasks = (await service.catalog()).filter(task => task.status === 'active' && task.lastDelivery?.messageId === messageId)
+    if (tasks.length === 0) return
+    const counts = rt.state.scheduleQuiet ??= {}
+    for (const task of tasks) {
+      if (!quiet) { delete counts[task.id]; continue }
+      const rounds = (counts[task.id] ?? 0) + 1
+      counts[task.id] = rounds
+      if (rounds === remindAt) tellQuiet(task, sessionId, rounds)
+      if (pauseAt === 0 || rounds < pauseAt || rt.state.scheduleMonitor?.[task.id] === true) continue
+      const result = await service.edit({ id: task.id, action: 'update', patch: { active: false } })
+      if (result?.code === 'schedule_conflict' || result?.code === 'schedule_not_found') continue
+      ;(rt.state.scheduleAutoPaused ??= {})[task.id] = { at: Date.now(), rounds }
+      delete counts[task.id]
+      tellQuietPaused(task, sessionId, rounds)
+    }
+    await rt.save()
+  }
+  const keepToHours = 'an rrule like FREQ=DAILY;BYHOUR=9,10,11,12,13,14,15,16,17,18,19,20,21,22;BYMINUTE=0,30 keeps it to 09:00–23:00'
+  const notify = (toId, note, text) => void rt.deliver({ toId, role: 'notice', note, text })
+    .catch(error => rt.warn('ds-bot: a scheduled-task notice did not reach %s: %s', toId, error?.message ?? error))
+  // The Bot the task belongs to decides; a group's task goes to the Main Bot.
+  const tellQuiet = (task, sessionId, rounds) => {
+    const owner = ownerOf(sessionId)
+    const toId = owner?.botId ?? rt.state?.mainBotIds?.[0]
+    if (toId === undefined || rt.botOf(toId) === undefined) return
+    const where = owner === undefined ? `Session ${sessionId}` : ownerText(owner)
+    const backstop = pauseAt > 0 ? ` After ${pauseAt} such rounds in a row it is paused for you, unless it is marked as a monitoring task.` : ''
+    notify(toId, 'Scheduled task doing nothing', `Your scheduled task "${task.title}" (${task.id}) in ${where} did nothing in its last ${rounds} rounds (it only read and answered in a line). Decide what it should be: keep it as it is; keep it to working hours with schedule_edit (${keepToHours}); call schedule_monitor with monitor: true if it is a watch that is meant to be quiet; or pause it with schedule_edit.${backstop}`)
+  }
+  const tellQuietPaused = (task, sessionId, rounds) => {
+    const mainBotId = rt.state?.mainBotIds?.[0]
+    if (mainBotId === undefined || rt.botOf(mainBotId) === undefined) return
+    const owner = ownerOf(sessionId)
+    const where = owner === undefined ? `Session ${sessionId}` : ownerText(owner)
+    notify(mainBotId, 'Scheduled task paused', `Scheduled task "${task.title}" (${task.id}) in ${where} did nothing in its last ${rounds} rounds, so it is paused. Tell the user; they can resume it. If it should run only while there is work, ask its Bot to change the prompt or its times (${keepToHours}).`)
+  }
+  // Why a paused task was paused, while it stays paused.
+  const autoPausedOf = entry => (entry.status === 'paused' ? rt.state.scheduleAutoPaused?.[entry.id] : undefined)
+
   const attach = (sub) => {
     if (disposed) return
     const own = sub.schedule
@@ -195,9 +273,9 @@ export function install(rt) {
         if (!disposed) scheduleDeadline = Date.now() + SCHEDULE_ATTACH_GRACE_MS
       }
     }, 'ds-bot: schedule service')
-    // A Bot's chat that waits for the user to answer a card takes no timed reminder: the reminder would ask again
-    // what the card asks, or run past the decision. It waits, keeps its occurrence, and goes out once the card is
-    // answered, dismissed or withdrawn.
+    // A Bot's chat that waits for the user to answer a view card takes no timed reminder: the reminder would run
+    // past the decision. It waits, keeps its occurrence, and goes out once the card is answered, dismissed or
+    // withdrawn. A question card does not hold it (feedback: a scheduled task hung on an unanswered card).
     if (typeof own.holdDelivery === 'function') {
       // Feedback 2bed4a6f: a stale view card held a 30-minute check for 5.6 hours unseen. Once the hold outlasts the
       // schedule's skip wait, DSH skips each further round; the first skip of a hold reaches the Main Bot, unless the
@@ -359,7 +437,8 @@ export function install(rt) {
       // the status but not this state, so it is derived the same way here.
       const state = entry.status === 'active' ? (now >= Date.parse(entry.scheduledAt) ? 'overdue' : 'scheduled')
         : entry.status === 'paused' ? 'paused' : 'finished'
-      tasks.push({ ...entry, sessionId, ...owner, state })
+      const autoPaused = autoPausedOf(entry)
+      tasks.push({ ...entry, sessionId, ...owner, state, ...(autoPaused ? { autoPaused } : {}), ...(rt.state.scheduleMonitor?.[entry.id] === true ? { monitor: true } : {}) })
     }
     return { available: true, canSetActive: hostWide(service), tasks }
   }
@@ -469,6 +548,12 @@ export function install(rt) {
       const result = await service.edit({ id: entry.id, action: 'update', patch: { active: body.active }, expectedUpdatedAt: body.updatedAt })
       if (result.code === 'schedule_conflict') throw invalid('This task changed. Refresh and try again')
       if (result.code === 'schedule_not_found') throw invalid('No such task')
+      // The user's own resume clears why it was paused and starts the idle count over.
+      if (body.active && (rt.state.scheduleAutoPaused?.[entry.id] !== undefined || rt.state.scheduleQuiet?.[entry.id] !== undefined)) {
+        delete rt.state.scheduleAutoPaused?.[entry.id]
+        delete rt.state.scheduleQuiet?.[entry.id]
+        await rt.save()
+      }
       return schedulesView()
     },
   }
@@ -684,12 +769,40 @@ export function install(rt) {
         const held = entry.deliveryHeld
         const state = entry.status === 'active' && held !== undefined
           ? `held for ${Math.round((now - Date.parse(held.since)) / 60_000)} min (${held.reason})${held.skipped ? `, ${held.skipped} round(s) skipped` : ''}`
-          : entry.status === 'active' ? (now >= Date.parse(entry.scheduledAt) ? 'overdue' : 'scheduled') : entry.status === 'paused' ? 'paused' : 'finished'
+          : entry.status === 'active' ? (now >= Date.parse(entry.scheduledAt) ? 'overdue' : 'scheduled')
+            : entry.status === 'paused' ? (autoPausedOf(entry) ? `paused automatically after ${autoPausedOf(entry).rounds} rounds that did nothing` : 'paused') : 'finished'
         const next = entry.status === 'active' ? when(entry.scheduledAt) : undefined
         const last = entry.lastDelivery === undefined ? 'never delivered' : `last delivered ${when(entry.lastDelivery.deliveredAt) ?? entry.lastDelivery.deliveredAt}${entry.executionActive ? ', still running there' : ''}`
-        lines.push(`- ${entry.id} "${entry.title}" — ${ownerText(owner)}, session ${sessionId}; ${state}${next ? `, next ${next}` : ''}; ${last}`)
+        const monitor = rt.state.scheduleMonitor?.[entry.id] === true ? ' [monitoring]' : ''
+        lines.push(`- ${entry.id} "${entry.title}"${monitor} — ${ownerText(owner)}, session ${sessionId}; ${state}${next ? `, next ${next}` : ''}; ${last}`)
       }
       return lines.length === 0 ? 'No scheduled tasks match.' : [`Scheduled tasks (${lines.length}):`, ...lines].join('\n')
+    },
+  }))
+
+  // A monitoring task is a watch that is meant to be quiet: quiet rounds still remind its Bot, but never pause it.
+  rt.teamTools.push(defineTool({
+    name: 'schedule_monitor',
+    description: 'Mark one of your scheduled tasks as a monitoring task (monitor: true), a watch whose rounds are meant to be quiet, or clear the mark (monitor: false). A monitoring task is never paused for doing nothing; other tasks are paused after many quiet rounds in a row. A Main Bot can mark any team task.',
+    parameters: {
+      id: { type: 'string', required: true, description: 'Scheduled task id, from schedule_list or list_team_schedules' },
+      monitor: { type: 'boolean', required: true, description: 'true marks it a monitoring task; false clears the mark' },
+    },
+    output,
+    async execute(args, exec) {
+      await rt.load()
+      if (service === null) return 'Scheduled tasks are not available here.'
+      const self = rt.selfOf(exec.agent?.id)
+      const entry = (await service.catalog()).find(task => task.id === String(args.id ?? ''))
+      const sessionId = entry === undefined ? undefined : sessionOf(entry)
+      const owner = sessionId === undefined ? undefined : ownerOf(sessionId)
+      if (entry === undefined || !known(owner)) return `No scheduled task ${args.id} on the team.`
+      if (owner.botId !== self && !rt.isMain(self)) return 'That task belongs to another Bot or group; ask its Bot or the Main Bot.'
+      const marks = rt.state.scheduleMonitor ??= {}
+      if (args.monitor === true) marks[entry.id] = true
+      else delete marks[entry.id]
+      await rt.save()
+      return args.monitor === true ? `"${entry.title}" is a monitoring task: quiet rounds will not pause it.` : `"${entry.title}" is no longer marked as monitoring.`
     },
   }))
 

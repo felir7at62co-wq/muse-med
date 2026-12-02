@@ -153,9 +153,11 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
   }
   return false;
  }
- /** Give one account its opening grant (booked through its department when known); false when it does not qualify or already had it. */
+ /** Give one account its opening grant (booked through its department when known); false when it does not qualify or already had it.
+  * An account without a readable `createdAt` predates the field, so it counts as existing before the cutoff. */
  function openOne(item,before){
-  if(!item||item.disabled||!(Date.parse(item.createdAt)<before))return false;
+  const created=Date.parse(item?.createdAt);
+  if(!item||item.disabled||Number.isFinite(created)&&!(created<before))return false;
   const micros=OPENING_YUAN*MICROS_PER_YUAN,dept=deptOf(item.id),to='p:'+item.id;
   const legs=dept?[{from:'company',to:'d:'+dept,micros},{from:'d:'+dept,to,micros}]:[{from:'company',to,micros}];
   try{return !store.transfer({requestKey:'opening:'+item.id,legs,actor:'system',via:'opening',reason:'开户一次性额度'}).repeated;}

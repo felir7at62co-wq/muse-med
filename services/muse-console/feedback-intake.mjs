@@ -17,7 +17,7 @@ export const MAX_TEXT=7600;
 export const FEEDBACK_REFUSALS=Object.freeze({
  feedback_text:`写一段话再发，最多 ${MAX_TEXT} 字。`,feedback_category:'选一个类型再发。',feedback_id:'页面过期了，刷新后再发。',
  feedback_files:`最多 ${MAX_FILES} 个附件。`,feedback_file_size:'每个附件最多 2 MB。',feedback_file_type:'附件只收图片、视频和文本日志。',
- feedback_taken:'这一条刚才已经发过了。',feedback_busy:'发得太频繁，或今天已发满 20 条，稍后再试。',feedback_full:'意见箱存储满了，请告诉管理员。',
+ feedback_taken:'这一条刚才已经发过了。',feedback_busy:'没有发出去：发得太频繁，稍后再发。内容还在。',feedback_full:'意见箱存储满了，请告诉管理员。',
  feedback_signin:'登录过期了，重新登录后再发。',feedback_failed:'没有发出去，稍后再试。',
 });
 const CATEGORIES=['bug','suggestion','other'];

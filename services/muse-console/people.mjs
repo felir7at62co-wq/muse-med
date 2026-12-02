@@ -2,7 +2,7 @@
  * Who is in which group, who leads one and who reports to whom, as set on the 账号 page (owner 11-29: 「账号管理还可以就是
  * 调整用户的分组啊，归类啊」). A group is named by the account it started from (its key in `task_groups`, task rows,
  * `group_quotas` and `quotas.group_lead`); who leads it can change. Four overrides lie over what the console derives from
- * Feishu and the quota page:
+ * Feishu (manager links, and departments named 「<姓名>组」 led by that person, lead-names.mjs) and the quota page:
  *
  * - `person_groups`: a person's group. They leave every group the console derived for them, the one they started included,
  *   and, unless `lead` is '' (不在任何组), join that group with the source 'console'.
@@ -20,6 +20,7 @@
  * undo is itself a batch. The quota shares a batch cleared are kept in `people_quota`, so its undo gives them back.
  */
 import {leadMembers,leadAssignments} from './access.mjs';
+import {deriveNamedLeads} from './lead-names.mjs';
 import {transaction,recordChange} from './state.mjs';
 
 /** Fields the 账号 page changes. 部门 is not one of them. */
@@ -112,7 +113,9 @@ export function applyOverrides(derived,overrides){
  * @returns {ReturnType<typeof applyOverrides>} Groups and lead links.
  */
 export function effectivePeople(org,db){
- const overrides=overridesOf(db),assignments=leadAssignments(db);
+ const overrides=overridesOf(db),explicit=leadAssignments(db);
+ // Departments named 「<姓名>组」 lead themselves (lead-names.mjs); a department the quota page assigned is never derived.
+ const assignments=[...explicit,...deriveNamedLeads(org,{explicit:explicit.map(item=>item.department)}).assignments];
  return applyOverrides(leadMembers(withManagers(org??{members:[]},overrides.managers),assignments),{...overrides,assigned:new Set(assignments.map(item=>item.lead))});
 }
 

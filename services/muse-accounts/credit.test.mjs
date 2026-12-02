@@ -157,3 +157,11 @@ test('an account created before the opening cutoff gets its grant on its first p
  assert.equal(credit.chatBegin({account:'new',requestId:'o2',model:'m',bytes:30,maxTokens:10}).quota_kind,'unallocated');
  assert.deepEqual(credit.opening({before:Date.UTC(2026,11,1)}),{granted:4,skipped:3});
 });
+
+test('an account without a readable creation time predates the field and gets the opening grant',()=>{
+ const store=createCreditStore(new DatabaseSync(':memory:'));
+ const old=[{id:'old',username:'old'},{id:'odd',username:'odd',createdAt:'yesterday'},{id:'late',username:'late',createdAt:'2026-12-03T00:00:00.000Z'}];
+ const credit=createCredit({store,pricing,mode:()=>'enforce',accounts:{get:id=>old.find(item=>item.id===id),list:()=>old}});
+ assert.deepEqual(credit.opening({before:Date.UTC(2026,11,2)}),{granted:2,skipped:1});
+ assert.equal(store.wallet('p:late'),null);
+});

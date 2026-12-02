@@ -230,15 +230,8 @@ if ! done_stage config; then
   old=$(exec_dropin); old_release=$(sed -n 's/^Environment=MUSE_CLOUD_RELEASE=//p' "$old")
   [ -d "$old_release" ] || die "cannot read the live release from $old"
   echo "$old" > "$OPS/old-dropin.path"; sha "$old" > "$OPS/old-dropin.sha"
-  python3 - "$old" "$old_release" "$RELEASE" > "$OPS/$NEW_DROPIN_NAME" <<'PY'
-import sys
-text, old, new = open(sys.argv[1]).read(), sys.argv[2], sys.argv[3]
-assert text.count(old) == 3, f'expected 3 mentions of the live release, found {text.count(old)}'
-out = text.replace(old, new)
-assert out.count('ExecStart=') == 2 and out.count('Environment=MUSE_CLOUD_RELEASE=' + new) == 1
-print('# Cloud Muse release ' + new.rsplit('/', 1)[1] + ' (installed by release-main scripts; replaces ' + sys.argv[1].rsplit('/', 1)[1] + ').')
-print(out.rstrip('\n'))
-PY
+  DROPIN_PY="$OPS/server/dropin.py"; [ -f "$DROPIN_PY" ] || DROPIN_PY="$(dirname "$0")/dropin.py"
+  python3 "$DROPIN_PY" "$old" "$old_release" "$RELEASE" > "$OPS/$NEW_DROPIN_NAME" || die "cannot write the next drop-in"
   chmod 644 "$OPS/$NEW_DROPIN_NAME"
   cat "$OPS/$NEW_DROPIN_NAME"
   mark config

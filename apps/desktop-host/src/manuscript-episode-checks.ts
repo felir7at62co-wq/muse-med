@@ -108,7 +108,7 @@ export function validateEpisodeChecks(checks: unknown, plan: EpisodePlan, docume
       const left = belongs(evidence, document, check.from_episode), right = belongs(evidence, document, check.to_episode)
       if (!left && !right) {
         return `An episode quotation is not from the assessed boundary ${check.from_episode}→${check.to_episode} and supplied file version: `
-          + `${describeReviewEvidence(evidence)}.`
+          + `${describeReviewEvidence(evidence, document.lines.find(line => line.number === evidence.line)?.text)}.`
       }
       from ||= left; to ||= right
     }

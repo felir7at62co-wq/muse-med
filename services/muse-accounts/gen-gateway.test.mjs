@@ -104,3 +104,23 @@ test('a chat request over the relay\'s size limit is refused with payload_too_la
  assert.deepEqual(await response.json(),{error:{code:'payload_too_large',limit_bytes:25165824,
   message:'Payload too large. 请求超过 24 MB 上限；原样重发不会过：去掉或压缩会话里的图片、精简上下文，或重开会话后重试。'}});
 });
+
+test('/api/muse/video-projects/* sits behind the session gate and answers 503 when the store is off',async t=>{
+ const {DatabaseSync}=await import('node:sqlite');
+ const {createVideoProjectStore}=await import('./video-projects-store.mjs');
+ const {createVideoProjectsHttp}=await import('./video-projects-http.mjs');
+ const videoProjectsHttp=createVideoProjectsHttp({store:createVideoProjectStore(new DatabaseSync(':memory:'))});
+ const on=await start(t,{videoProjectsHttp});
+ const unauthenticated=await fetch(on.base+'/api/muse/video-projects/projects');
+ assert.equal(unauthenticated.status,401);assert.deepEqual(await unauthenticated.json(),{code:'account_session_expired',reason:'登录已失效，请重新登录'});
+ const token=await on.login('editor');
+ const made=await fetch(on.base+'/api/muse/video-projects/projects',{method:'POST',headers:{authorization:'Bearer '+token,origin,'content-type':'application/json'},body:JSON.stringify({name:'新婚夜替嫁'})});
+ assert.equal(made.status,201);
+ assert.equal((await fetch(on.base+'/api/muse/video-projects/projects',{method:'POST',headers:{authorization:'Bearer '+token,origin:'https://evil.test','content-type':'application/json'},body:'{"name":"x"}'})).status,403,'cross-origin writes stop at the gateway');
+ const listed=await (await fetch(on.base+'/api/muse/video-projects/projects',{headers:{authorization:'Bearer '+token}})).json();
+ assert.deepEqual(listed.projects.map(project=>project.name),['新婚夜替嫁']);
+ const off=await start(t,{});
+ const other=await off.login('editor');
+ const missing=await fetch(off.base+'/api/muse/video-projects/projects',{headers:{authorization:'Bearer '+other}});
+ assert.equal(missing.status,503);assert.equal((await missing.json()).code,'video_projects_not_configured');
+});

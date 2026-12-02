@@ -430,7 +430,7 @@ it('measures transcript coverage through the registered tool without creating a 
   expect(result.isError).toBe(false)
   expect(z.object({ episodes: z.array(z.object({ summary: z.string() })) }).parse(JSON.parse(text(result))).episodes[0]?.summary)
     .toBe('第1集：台词3行；ASR 2段，按序2、错序0、未写入0（入▲行0）、部分缺失0；ASR无音色分组；无来源台词1、仅画面文字0、新增措辞0；'
-      + '画面文字未提供；最后有来源台词后1行；表外说话人0行、已知错写0处')
+      + '画面文字未提供；最后有来源台词后1行；说话人不在本场人物行0行；表外说话人0行、已知错写0处')
   await writeFile(join(f.root, 'roster.json'), JSON.stringify({ characters: [{ name: '甲', appearance: '灰外套' }, { name: '乙', variants: ['已'] }] }))
   const shared = await call({ action: 'transcript_coverage', transcript_sources: [{ path: 'ep1.md', asr_path: 'ep1.json' }],
     characters_path: 'roster.json' })

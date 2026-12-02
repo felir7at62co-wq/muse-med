@@ -5,6 +5,7 @@ import fcntl
 import http.server
 import importlib.util
 import json
+import os
 import pathlib
 import subprocess
 import threading
@@ -12,6 +13,8 @@ import threading
 import pytest
 
 SOURCE = pathlib.Path(__file__).resolve().parents[1] / 'health' / 'health.py'
+SAFE_CMDLINE = ['/opt/muse/cloud/runtime/node/bin/node', '--report-on-signal', '--report-signal=SIGUSR2', '--report-exclude-env',
+                '--report-exclude-network', '--report-directory=/var/log/muse-cloud/node-reports', '/opt/r/apps/cli/lib/bin.js', 'web']
 
 
 def load_module():
@@ -34,6 +37,18 @@ def health(tmp_path, monkeypatch):
     monkeypatch.setattr(module, 'unit_pid', lambda: world['pid'])
     monkeypatch.setattr(module, 'now', lambda: world['clock'])
     monkeypatch.setattr(module, 'read_inflight', lambda: {'turns': {'count': 2, 'ids': ['a', 'b']}, 'queued': {'count': 0, 'ids': []}})
+    monkeypatch.setattr(module, 'REPORT_DIR', str(tmp_path / 'reports'))
+    world['cmdline'] = SAFE_CMDLINE
+    world['signalled'] = []
+    world['kill_raises'] = None
+    monkeypatch.setattr(module, 'process_args', lambda pid: world['cmdline'])
+
+    def signal_process(pid: int) -> None:
+        if world['kill_raises'] is not None:
+            raise world['kill_raises']
+        world['signalled'].append(pid)
+
+    monkeypatch.setattr(module, 'signal_process', signal_process)
 
     def restart():
         world['restarts'] += 1
@@ -70,10 +85,10 @@ def test_five_minutes_of_silence_restart_it_once_and_record_the_sessions_in_flig
     assert health.world['restarts'] == 0
     health.minutes(1)
     assert health.world['restarts'] == 1
-    assert health.events() == ['probe-failing', 'stuck', 'restarted']
-    stuck = health.lines()[1]
+    assert health.events() == ['probe-failing', 'diagnostic-report', 'stuck', 'restarted']
+    stuck = health.lines()[2]
     assert stuck['inflight']['turns'] == {'count': 2, 'ids': ['a', 'b']}
-    assert stuck['oldPid'] == 100 and health.lines()[2]['newPid'] == 101
+    assert stuck['oldPid'] == 100 and health.lines()[3]['newPid'] == 101
 
 
 def test_an_answer_in_between_resets_the_count(health):
@@ -84,7 +99,8 @@ def test_an_answer_in_between_resets_the_count(health):
     health.world['answers'] = False
     health.minutes(4)
     assert health.world['restarts'] == 0
-    assert health.events() == ['probe-failing', 'recovered', 'probe-failing']
+    # Each incident asks for its own report once, on its second silent minute.
+    assert health.events() == ['probe-failing', 'diagnostic-report', 'recovered', 'probe-failing', 'diagnostic-report']
 
 
 def test_a_failed_unit_is_pulled_up_but_an_inactive_one_is_left_alone(health):
@@ -118,7 +134,7 @@ def test_the_restart_is_recorded_before_it_is_made_so_a_hang_is_not_repeated(hea
     health.world['answers'] = False
     health.world['restart_raises'] = subprocess.TimeoutExpired('systemctl', 240)
     health.minutes(5)
-    assert health.events() == ['probe-failing', 'stuck', 'restart-failed']
+    assert health.events() == ['probe-failing', 'diagnostic-report', 'stuck', 'restart-failed']
     assert health.lines()[-1]['reason'] == 'TimeoutExpired'
     health.minutes(30)
     assert health.world['restarts'] == 1, 'one hung restart is not followed by one every minute'
@@ -269,3 +285,78 @@ def test_nothing_listening_is_no_answer_and_a_missing_address_is_noticed(monkeyp
     assert answered is False and reason
     monkeypatch.setattr(module, 'URL', 'http://192.0.2.77:19490/')
     assert module.address_present() is False
+
+
+def test_the_second_silent_minute_asks_the_muse_for_a_report_once_and_the_restart_still_waits_for_five(health):
+    health.world['answers'] = False
+    health.minutes(5)
+    assert health.world['signalled'] == [100]
+    assert health.events() == ['probe-failing', 'diagnostic-report', 'stuck', 'restarted']
+    report = health.lines()[1]
+    assert report['sent'] is True and report['reason'] == 'sent' and report['pid'] == 100
+
+
+def test_one_silent_minute_asks_for_nothing(health):
+    health.world['answers'] = False
+    health.minutes(1)
+    health.world['answers'] = True
+    health.minutes(1)
+    assert health.world['signalled'] == []
+    assert 'diagnostic-report' not in health.events()
+
+
+@pytest.mark.parametrize('missing', ['--report-on-signal', '--report-exclude-env'])
+def test_no_signal_unless_the_command_line_makes_it_safe(health, missing):
+    health.world['cmdline'] = [arg for arg in SAFE_CMDLINE if arg.split('=', 1)[0] != missing]
+    health.world['answers'] = False
+    health.minutes(5)
+    assert health.world['signalled'] == []
+    assert health.lines()[1]['sent'] is False and health.lines()[1]['reason'] == 'signal-reports-off'
+    assert health.world['restarts'] == 1
+
+
+def test_another_report_signal_or_a_gone_process_is_recorded_not_signalled(health):
+    health.world['cmdline'] = [arg if not arg.startswith('--report-signal=') else '--report-signal=SIGUSR1' for arg in SAFE_CMDLINE]
+    health.world['answers'] = False
+    health.minutes(2)
+    assert health.lines()[1]['reason'] == 'other-report-signal'
+    health.world['answers'] = True
+    health.minutes(1)
+    health.world['cmdline'] = None
+    health.world['answers'] = False
+    health.minutes(2)
+    assert [line['reason'] for line in health.lines() if line['event'] == 'diagnostic-report'] == ['other-report-signal', 'no-process']
+    assert health.world['signalled'] == []
+
+
+def test_a_failed_signal_is_recorded(health):
+    health.world['kill_raises'] = ProcessLookupError()
+    health.world['answers'] = False
+    health.minutes(2)
+    assert health.lines()[1]['sent'] is False and health.lines()[1]['reason'] == 'ProcessLookupError'
+
+
+def test_the_report_directory_stays_private_and_keeps_the_newest_five(health):
+    reports = pathlib.Path(health.REPORT_DIR)
+    reports.mkdir(mode=0o755)
+    reports.chmod(0o755)
+    for index in range(8):
+        path = reports / f'report.2026120{index}.1.json'
+        path.write_text('{}')
+        os.utime(path, (1000 + index, 1000 + index))
+    (reports / 'notes.txt').write_text('kept')
+    health.minutes(1)
+    kept = sorted(path.name for path in reports.iterdir())
+    assert kept == ['notes.txt'] + [f'report.2026120{index}.1.json' for index in range(3, 8)]
+    assert reports.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.skipif(not pathlib.Path('/proc/self/cmdline').exists(), reason='the server reads /proc; this machine has none')
+def test_the_real_report_check_reads_the_command_line(tmp_path):
+    module = load_module()
+    assert module.request_report(0) == (False, 'no-process')
+    me = os.getpid()
+    args = module.process_args(me)
+    assert args is not None and len(args) >= 1
+    # The test runner is not started with --report-on-signal, so it is never signalled.
+    assert module.request_report(me) == (False, 'signal-reports-off')

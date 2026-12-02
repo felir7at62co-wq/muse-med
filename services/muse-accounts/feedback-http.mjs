@@ -46,7 +46,8 @@ export async function feedbackRoute({req,res,path,actor,environment,feedback,rat
   const archive=match?.[2]==='archive'&&req.method==='POST';
   if(!create&&!update&&!archive){send(405,{error:'操作不支持'});return true;}
   if(!create)requireAdmin();
-  if(!rate(req,'feedback:'+actor.id,12)){send(429,{error:'提交过于频繁，请稍后重试'});return true;}
+  // A burst guard only (owner 2026-12-02: no daily cap): 30 writes per account and address per minute.
+  if(!rate(req,'feedback:'+actor.id,30)){send(429,{error:'提交过于频繁，请稍后重试'});return true;}
   const limit=create?9*1024*1024:16384;if(Number(req.headers['content-length'])>limit){send(413,{error:'提交内容过大'});req.resume();return true;}
   let bytes=0;const chunks=[];for await(const chunk of req){bytes+=chunk.length;if(bytes>limit){send(413,{error:'提交内容过大'});return true;}chunks.push(chunk);}
   let input;try{input=JSON.parse(Buffer.concat(chunks).toString('utf8')||'{}');}catch(error){reject('提交格式不正确');}

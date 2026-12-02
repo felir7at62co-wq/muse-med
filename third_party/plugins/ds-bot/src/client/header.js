@@ -9,6 +9,7 @@ import { clockLabel, openingTurn, unseenSince } from './cells.js'
 import { GoalIsland, goalView } from './goal.js'
 import { viewBottom } from './motion.js'
 import { t } from './i18n.js'
+import { jumpToQuestion } from './questions.js'
 
 // -------------------------------------------------------------------------
 // Conversation header
@@ -143,7 +144,7 @@ export function HeaderPill({ sessionId, useRoster, useSessions, useSessionStatus
         onClick: () => actions.openGroupSearch(room.id),
       }, h(SearchIcon))
       : null,
-    h(NewMessagePills, { key: sessionId, sessionId, useSessions, useUi, useTurnClock }),
+    h(NewMessagePills, { key: sessionId, sessionId, useRoster, useSessions, useUi, useTurnClock }),
     h(ActivityIndicator, { key: `activity:${sessionId}`, sessionId, useRoster, useSessionStatus, useSession, useLive, useWork, actions }))
 }
 
@@ -151,8 +152,10 @@ export function HeaderPill({ sessionId, useRoster, useSessions, useSessionStatus
 // replies land while the user is scrolled up; "N new messages ↑" points at an unread
 // divider above the viewport until it has been seen. The shell shows Back to bottom
 // only while unpinned, so its presence is the pinned signal.
-function useTranscriptView() {
+function useTranscriptView(questionId) {
   const [view, setView] = useState(null)
+  const questionRef = useRef(questionId)
+  questionRef.current = questionId
   useEffect(() => {
     let frame = 0
     let watched = null
@@ -175,9 +178,17 @@ function useTranscriptView() {
         divider = at.bottom <= headerBottom ? 'above' : at.top >= box.bottom ? 'below' : 'in-view'
       }
       const composer = parseFloat(getComputedStyle(scroller).getPropertyValue('--dsh-composer-height')) || 152
+      // Where the open question card drawn in the transcript is: off screen, the strip points at it.
+      const card = questionRef.current === undefined ? null : scroller.querySelector(`[data-bt-question="${CSS.escape(questionRef.current)}"]`)
+      let question = null
+      if (card) {
+        const at = card.getBoundingClientRect()
+        question = at.bottom <= headerBottom ? 'above' : at.top >= box.bottom - composer ? 'below' : 'in-view'
+      }
       const next = {
         unpinned: scroller.querySelector('[class*="_toBottomSlot"]>button') !== null,
         divider,
+        question,
         center: Math.round(box.left + box.width / 2),
         top: Math.round(headerBottom + 8),
         bottom: Math.round(viewBottom() - box.bottom + composer + 8),
@@ -198,11 +209,12 @@ function useTranscriptView() {
       window.visualViewport?.removeEventListener('resize', schedule)
       window.visualViewport?.removeEventListener('scroll', schedule)
     }
-  }, [])
+  }, [questionId])
   return view
 }
 
-function NewMessagePills({ sessionId, useSessions, useUi, useTurnClock }) {
+function NewMessagePills({ sessionId, useRoster, useSessions, useUi, useTurnClock }) {
+  const questionId = useRoster(value => value.questions?.[sessionId]?.id)
   const replies = useSessions((list) => {
     const outline = list.projectionsBySession?.[sessionId]?.values?.turnOutline ?? list.byId[sessionId]?.projectionValues?.turnOutline
     return Array.isArray(outline) ? outline.reduce((count, entry) => count + (entry.response ? 1 : 0), 0) : 0
@@ -216,7 +228,7 @@ function NewMessagePills({ sessionId, useSessions, useUi, useTurnClock }) {
     }
     return count
   })
-  const view = useTranscriptView()
+  const view = useTranscriptView(questionId)
   const unpinned = view?.unpinned === true
   const [release, setRelease] = useState({ base: null, dismissed: false })
   const [above, setAbove] = useState({ seen: false, dismissed: false })
@@ -231,7 +243,9 @@ function NewMessagePills({ sessionId, useSessions, useUi, useTurnClock }) {
     scroller.toggleAttribute('data-bt-news', showDown)
     return () => scroller.removeAttribute('data-bt-news')
   }, [showDown])
-  if (!view || (!showDown && !showUp)) return null
+  // An unanswered question card off screen: a strip at the top jumps to it.
+  const showQuestion = questionId !== undefined && (view?.question === 'above' || view?.question === 'below')
+  if (!view || (!showDown && !showUp && !showQuestion)) return null
   const label = count => (count === 1 ? t('1 new message') : count > 0 ? t('{count} new messages', { count }) : t('New messages'))
   const pill = (direction, count, style, onJump, onDismiss) => h('div', { className: 'bt-news', 'data-direction': direction, style },
     h('button', { type: 'button', className: 'bt-news-jump', onClick: onJump },
@@ -247,8 +261,15 @@ function NewMessagePills({ sessionId, useSessions, useUi, useTurnClock }) {
     else scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' })
   }
   const toDivider = () => document.querySelector('[data-conversation-scroll] .bt-new-sep')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  const toQuestion = () => jumpToQuestion(questionId, 0)
+  const strip = showQuestion
+    ? h('div', { className: 'bt-news bt-q-strip', 'data-direction': 'up', style: { left: view.center, top: view.top } },
+      h('button', { type: 'button', className: 'bt-news-jump', onClick: toQuestion },
+        h('span', { className: 'bt-news-ico' }, h(view.question === 'above' ? ArrowUpIcon : ArrowDownIcon)), t('1 question waiting for your answer')))
+    : null
   return createPortal(h(Fragment, null,
-    showUp ? pill('up', unread, { left: view.center, top: view.top }, toDivider, () => setAbove(state => ({ ...state, dismissed: true }))) : null,
+    strip,
+    showUp ? pill('up', unread, { left: view.center, top: view.top + (strip ? 36 : 0) }, toDivider, () => setAbove(state => ({ ...state, dismissed: true }))) : null,
     showDown ? pill('down', fresh, { left: view.center, bottom: view.bottom }, toLatest, () => setRelease(state => ({ ...state, dismissed: true }))) : null),
   document.body)
 }

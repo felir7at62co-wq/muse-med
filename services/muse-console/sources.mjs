@@ -33,18 +33,24 @@ const sha=value=>createHash('sha256').update(String(value)).digest('hex');
  * @returns {(method:string,path:string,init?:{cookie?:string,body?:object,headers?:Record<string,string>,accept?:number[]})=>Promise<unknown>} Resolves the parsed body of a 200 answer (or of a status in `accept`), otherwise throws `SourceError`.
  */
 export function jsonCaller({origin,fetch:request,timeoutMs,headers:fixed={}}){
- // `wait` overrides the timeout for one slow call; `bytes` returns the answer's bytes instead of parsing JSON.
- return async(method,path,{cookie,body,headers={},accept=[200],wait=timeoutMs,bytes=false}={})=>{
+ // `wait` overrides the timeout for one slow call; `bytes` returns the answer's bytes instead of parsing JSON; `reason`
+ // keeps the service's own refusal text (`error`, or `reason` for the gateway's `{code, reason}` answers) as `SourceError.reason`, for a service whose wording people should read.
+ return async(method,path,{cookie,body,headers={},accept=[200],wait=timeoutMs,bytes=false,reason=false}={})=>{
   const init={method,headers:{accept:bytes?'*/*':'application/json',...fixed,...headers,...cookie?{cookie}:{}},signal:AbortSignal.timeout(wait),redirect:'manual'};
   if(body!==undefined){init.body=JSON.stringify(body);init.headers['content-type']='application/json';}
   let response;
   try{response=await request(origin+path,init);}
   catch(error){throw new SourceError(error?.name==='TimeoutError'||error?.name==='AbortError'?'timeout':'unreachable');}
   if(!accept.includes(response.status)){
-   // Keep only the service's own error code; its text is never passed on.
-   let detail=null;
-   try{const text=await response.text();const code=text.length<=2048?JSON.parse(text)?.code:null;detail=typeof code==='string'&&/^[a-z_]{1,40}$/.test(code)?code:null;}catch{/* not a JSON error answer: the status says enough */}
-   throw new SourceError(reasonOf(response.status),response.status,detail);
+   // Keep the service's own error code; its text only when the caller asked for it, cleaned and short.
+   let detail=null,said=null;
+   try{
+    const text=await response.text(),answer=text.length<=4096?JSON.parse(text):null,code=answer?.code;
+    detail=typeof code==='string'&&/^[a-z_]{1,40}$/.test(code)?code:null;
+    const words=reason?[answer?.error,answer?.reason].find(item=>typeof item==='string'):undefined;
+    if(words!==undefined)said=words.replace(/[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,200)||null;
+   }catch{/* not a JSON error answer: the status says enough */}
+   throw Object.assign(new SourceError(reasonOf(response.status),response.status,detail),said?{reason:said}:{});
   }
   try{return bytes?Buffer.from(await response.arrayBuffer()):await response.json();}
   catch{throw new SourceError('bad_response',200);}
@@ -115,7 +121,8 @@ export function createFeedbackSource({origin,cookieName,fetch:request=globalThis
    */
   async create(cookie,entry,{origin:publicOrigin}){
    if(!record(entry)||typeof publicOrigin!=='string'||!publicOrigin)throw new SourceError('invalid');
-   const body=await call('POST','/api/muse.feedback',{cookie:cookieHeader(cookieName,cookie),body:entry,headers:{origin:publicOrigin},accept:[200,201]});
+   // The gateway's own refusal (a daily limit, a file it will not take, …) is what the writer should read.
+   const body=await call('POST','/api/muse.feedback',{cookie:cookieHeader(cookieName,cookie),body:entry,headers:{origin:publicOrigin},accept:[200,201],reason:true});
    if(!record(body)||!idOK(body.id))throw new SourceError('bad_response',201);
    return body;
   },

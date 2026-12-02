@@ -146,6 +146,7 @@ if (result.timedOut) console.log('timed out after', result.timeoutMs)
 - **后台提供方失败提示就是整条 stderr 流**——`SubprocessHandle.done` 可能在目标命令开始执行前或后被拒绝，而 subprocess 服务不会为从未上报结果的目标命令 缓冲任何输出，因此执行器把不声明失败阶段的 `subprocess failed before reporting an outcome: …` 作为观测到的 stderr 流提供（偏移读取方按各自偏移重读），并只折入恰好一个 `readOutput()` 增量；丢弃了该增量的消耗式读取方只能经 `observed.stderr` 恢复它。
 - **Windows 终止不报告信号**——被强制终止的进程以退出码 1、`signal: null` 结算，因此基于信号的状态分类在 Windows 上不适用；`kill()` 发起的停止仍会直接标记为 `killed`。
 - **编码 preamble 位于命令之前**——PowerShell 要求 `param(...)`、`#requires` 与 `using` 语句位于脚本最顶部，因此以其中一种开头的命令无法在 UTF-8 输出 preamble 下运行；`param(...)` 脚本请包进 `& { … }`，`using`/`#requires` 脚本请改从文件运行。
+- **Windows PowerShell 5.1 默认按 UTF-8 读文件**——5.1 按 ANSI 代码页读没有 BOM 的文件，在中文 Windows 上会把 UTF-8 的 JSON、Markdown 读成乱码，因此 preamble 在 5.1 下把 `Get-Content`、`Select-String`、`Import-Csv` 的默认 `-Encoding` 设为 UTF-8。真用 ANSI 代码页存的文件需加 `-Encoding Default`。写文件的命令保持 5.1 的默认值，因为它的 UTF8 编码会加 BOM；pwsh 7 不受影响。
 - **Windows PowerShell 5.1 下的非 ASCII stdin 可能被错误解码**——preamble 只固定输出编码；`[Console]::InputEncoding` 保持主机默认，因为在重定向 stdin 下设置它会抛出异常；pwsh 7 默认 UTF-8，不受影响。
 - **原生子进程运行时保留自己的输出编码**——一次读取会被解码成单一文本，因此按主机代码页写入的子进程会把与 PowerShell 自身 UTF-8 输出不同的字节放进同一次读取。执行器固定 CPython（`PYTHONIOENCODING=utf-8`）；其他同类运行时的子进程需要各自的固定方式，调用方可通过 `env` 或命令内部提供。
 - **PowerShell 自身的解析错误文本绕过 preamble**——PowerShell 会先解析整段 `-Command` 文本再执行其中第一条语句，因此解析失败的命令在该固定生效之前就被写出，用的是主机编码而不是被固定的编码；本执行器不覆盖这段文本。运行时错误能覆盖，因为产生它的语句已经执行过。

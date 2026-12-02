@@ -1,0 +1,409 @@
+/**
+ * Video project records (owner 12-01, video workbench): projects, episodes, shots and clips that the console workbench and
+ * Muse's cut card read and write. One private SQLite file holds text only; generated video stays in TOS (our entrance) or
+ * in the 剧变 project (剧变 entrance, ids only).
+ *
+ * A clip is one generated video covering one or more adjacent shots of an episode, with its trace: who asked, through which
+ * entrance, the prompt as sent, the model and parameters, the asset versions used, the quote and the cost. Clips are never
+ * deleted; a regeneration is a new clip that names the one it `replaces`. A clip that finishes `done` becomes the chosen clip
+ * of every shot it covers, so a new take lands in place; people can choose an older one again.
+ */
+import {mkdir,lstat,open} from 'node:fs/promises';
+import {dirname,isAbsolute} from 'node:path';
+import {createHash,randomBytes} from 'node:crypto';
+
+const SCHEMA_VERSION=1;
+/** Clip states. `uncertain` means a paid request may have reached the provider without a definite answer. */
+export const CLIP_STATES=Object.freeze(['queued','running','done','failed','uncertain']);
+/** Clip entrances: our gateway relay or the 剧变 platform. */
+export const CLIP_ENTRANCES=Object.freeze(['ours','jubian']);
+/** Cost states, as in the generation records. */
+export const COST_STATES=Object.freeze(['estimated','exact','unpriced','refunded']);
+const NEXT={queued:['running','done','failed','uncertain'],running:['done','failed','uncertain'],uncertain:['done','failed'],done:[],failed:[]};
+const LIMITS=Object.freeze({name:80,style:40,title:80,script:200000,prompt:8000,line:2000,ask:4000,reason:400,members:50,assets:20,shots:500,episodes:2000,clipShots:30});
+
+/** A refusal with a stable code, an HTTP status and a Chinese reason. */
+export class VideoProjectError extends Error{
+ /**
+  * @param {string} code Stable code.
+  * @param {number} status HTTP status.
+  * @param {string} reason Chinese text shown as is.
+  * @param {object} [extra] Fields added to the answer, such as `current` on a stale write.
+  */
+ constructor(code,status,reason,extra={}){super(code);this.code=code;this.status=status;this.reason=reason;this.extra=extra;}
+}
+const refuse=(code,reason,status=400,extra)=>new VideoProjectError(code,status,reason,extra);
+const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+const parse=(text,fallback)=>{try{return JSON.parse(text);}catch{return fallback;}};
+const ACCOUNT=/^[A-Za-z0-9_.:@-]{1,128}$/;
+const ID={project:/^pj_[0-9a-f]{16}$/,episode:/^ep_[0-9a-f]{16}$/,shot:/^sh_[0-9a-f]{16}$/,clip:/^cl_[0-9a-f]{16}$/};
+const newId=prefix=>prefix+'_'+randomBytes(8).toString('hex');
+
+/**
+ * Check a text field.
+ * @param {unknown} value Input.
+ * @param {string} name Field name for the reason.
+ * @param {number} max Maximum length in code units.
+ * @param {boolean} [required] Whether an empty value is refused.
+ * @returns {string|null} Trimmed text, or null when optional and absent.
+ */
+function text(value,name,max,required=false){
+ if(value===undefined||value===null||value===''){if(required)throw refuse('invalid',`${name} 不能空`);return null;}
+ if(typeof value!=='string')throw refuse('invalid',`${name} 要是文字`);
+ const out=value.trim();
+ if(required&&!out)throw refuse('invalid',`${name} 不能空`);
+ if(out.length>max)throw refuse('invalid',`${name} 太长（最多 ${max} 字）`);
+ return out;
+}
+/** Asset references `[{asset, version}]` a shot or clip uses. */
+function assetsOf(value){
+ if(value===undefined||value===null)return [];
+ if(!Array.isArray(value)||value.length>LIMITS.assets)throw refuse('invalid',`资产最多 ${LIMITS.assets} 个`);
+ return value.map(item=>{
+  if(!plain(item))throw refuse('invalid','资产要写成 {asset, version}');
+  const asset=text(item.asset,'资产名',LIMITS.name,true),version=item.version===undefined||item.version===null?null:item.version;
+  if(version!==null&&(!Number.isSafeInteger(version)||version<1))throw refuse('invalid','资产版本要是正整数');
+  const kind=text(item.kind,'资产类别',20),jubian=text(item.jubian_asset_id,'剧变资产编号',64);
+  return {asset,version,...kind?{kind}:{},...jubian?{jubian_asset_id:jubian}:{}};
+ });
+}
+/** Generation parameters a shot asks for; unknown keys are refused so typos are visible. */
+function paramsOf(value){
+ if(value===undefined||value===null)return {};
+ if(!plain(value))throw refuse('invalid','参数要是对象');
+ const out={};
+ for(const [key,item] of Object.entries(value)){
+  if(['model','resolution','ratio'].includes(key)){out[key]=text(item,key,80,true);continue;}
+  if(key==='seconds'){if(typeof item!=='number'||!Number.isFinite(item)||item<1||item>60)throw refuse('invalid','时长要在 1–60 秒');out.seconds=item;continue;}
+  if(key==='audio'){if(typeof item!=='boolean')throw refuse('invalid','audio 要是 true 或 false');out.audio=item;continue;}
+  throw refuse('invalid',`参数里没有 ${key}`);
+ }
+ return out;
+}
+function secondsOf(value,required){
+ if(value===undefined||value===null){if(required)throw refuse('invalid','时长不能空');return null;}
+ if(typeof value!=='number'||!Number.isFinite(value)||value<=0||value>600)throw refuse('invalid','时长要在 0–600 秒');
+ return Math.round(value*1000)/1000;
+}
+function membersOf(value,owner){
+ if(value===undefined||value===null)return [];
+ if(!Array.isArray(value)||value.length>LIMITS.members)throw refuse('invalid',`成员最多 ${LIMITS.members} 个`);
+ const out=[];for(const id of value){if(typeof id!=='string'||!ACCOUNT.test(id))throw refuse('invalid','成员账号不对');if(id!==owner&&!out.includes(id))out.push(id);}
+ return out;
+}
+const fenOf=(value,name)=>{if(value===undefined||value===null)return null;if(!Number.isSafeInteger(value)||value<0)throw refuse('invalid',`${name} 要是非负整数（分）`);return value;};
+
+/**
+ * Open the video project database, creating its private directory (0700) and file (0600) when missing.
+ * @param {string} file Absolute database path, for example `<accounts dir>/video-projects/video-projects.sqlite`.
+ * @param {object} [options] `{now}` clock in ms.
+ * @returns {Promise<ReturnType<typeof createVideoProjectStore>>} Record operations and `close`.
+ * @throws {Error} A relative path, a shared or linked directory or file, or a schema newer than this gateway.
+ */
+export async function openVideoProjectStore(file,{now=Date.now}={}){
+ if(!isAbsolute(file))throw Error('Video project database path must be absolute');
+ const parent=dirname(file);await mkdir(parent,{recursive:true,mode:0o700});
+ const directory=await lstat(parent);if(!directory.isDirectory()||directory.isSymbolicLink()||process.platform!=='win32'&&(directory.mode&0o077)!==0)throw Error('Video project database directory must be private');
+ try{const handle=await open(file,'wx',0o600);await handle.close();}catch(error){if(error.code!=='EEXIST')throw error;}
+ const metadata=await lstat(file);if(!metadata.isFile()||metadata.isSymbolicLink()||process.platform!=='win32'&&(metadata.mode&0o077)!==0)throw Error('Video project database file must be private');
+ const {DatabaseSync}=await import('node:sqlite');
+ return createVideoProjectStore(new DatabaseSync(file),{now});
+}
+
+/**
+ * Video project operations over an open database. All writes are synchronous, so the generation relay can insert a clip in the
+ * same step as its job row.
+ * @param {object} db `node:sqlite` DatabaseSync.
+ * @param {object} [options] `{now}` clock in ms.
+ * @returns {object} Operations; every refusal is a {@link VideoProjectError}.
+ */
+export function createVideoProjectStore(db,{now=Date.now}={}){
+ try{
+  db.exec('PRAGMA busy_timeout=2000;PRAGMA foreign_keys=ON;');
+  const version=db.prepare('PRAGMA user_version').get().user_version;
+  if(version>SCHEMA_VERSION)throw Error('Video project database schema is newer than this gateway');
+  if(version===0){
+   db.exec(`BEGIN IMMEDIATE;
+    CREATE TABLE projects(id TEXT PRIMARY KEY,owner TEXT NOT NULL,name TEXT NOT NULL,ratio TEXT,style TEXT,defaults_json TEXT NOT NULL DEFAULT '{}',
+     jubian_script_id INTEGER,members_json TEXT NOT NULL DEFAULT '[]',rev INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,deleted_at INTEGER);
+    CREATE UNIQUE INDEX projects_owner_name ON projects(owner,name) WHERE deleted_at IS NULL;
+    CREATE INDEX projects_updated ON projects(updated_at);
+    CREATE TABLE episodes(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),number INTEGER NOT NULL,title TEXT,script TEXT,
+     shot_order_json TEXT NOT NULL DEFAULT '[]',rev INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,deleted_at INTEGER);
+    CREATE UNIQUE INDEX episodes_number ON episodes(project_id,number) WHERE deleted_at IS NULL;
+    CREATE TABLE shots(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),episode_id TEXT NOT NULL REFERENCES episodes(id),seconds REAL NOT NULL,
+     prompt TEXT NOT NULL,line TEXT,assets_json TEXT NOT NULL DEFAULT '[]',params_json TEXT NOT NULL DEFAULT '{}',chosen_clip TEXT,rev INTEGER NOT NULL,
+     created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,deleted_at INTEGER);
+    CREATE INDEX shots_episode ON shots(episode_id);
+    CREATE TABLE clips(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),episode_id TEXT NOT NULL REFERENCES episodes(id),shots_json TEXT NOT NULL,
+     replaces TEXT,entrance TEXT NOT NULL,account TEXT NOT NULL,via TEXT NOT NULL,job_id TEXT,jubian_json TEXT,model_json TEXT NOT NULL DEFAULT '{}',
+     prompt TEXT,prompt_sha256 TEXT,assets_json TEXT NOT NULL DEFAULT '[]',ask TEXT,quote_fen INTEGER,cost_fen INTEGER,cost_state TEXT,state TEXT NOT NULL,
+     reason TEXT,media_json TEXT,seconds REAL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,finished_at INTEGER);
+    CREATE UNIQUE INDEX clips_job ON clips(job_id) WHERE job_id IS NOT NULL;
+    CREATE INDEX clips_episode ON clips(episode_id,created_at);
+    CREATE INDEX clips_project ON clips(project_id,created_at);`);
+   try{db.exec(`PRAGMA user_version=${SCHEMA_VERSION};COMMIT;`);}catch(error){db.exec('ROLLBACK');throw error;}
+  }
+  db.exec('PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;');
+ }catch(error){db.close();throw error;}
+
+ const one=(sql,...args)=>db.prepare(sql).get(...args);
+ const all=(sql,...args)=>db.prepare(sql).all(...args);
+ const run=(sql,...args)=>db.prepare(sql).run(...args);
+ function tx(work){db.exec('BEGIN IMMEDIATE');try{const out=work();db.exec('COMMIT');return out;}catch(error){db.exec('ROLLBACK');throw error;}}
+
+ const projectView=row=>row&&{id:row.id,owner:row.owner,name:row.name,ratio:row.ratio,style:row.style,defaults:parse(row.defaults_json,{}),jubian_script_id:row.jubian_script_id,
+  members:parse(row.members_json,[]),rev:row.rev,created_at:row.created_at,updated_at:row.updated_at};
+ const episodeView=row=>row&&{id:row.id,project_id:row.project_id,number:row.number,title:row.title,script:row.script,shot_order:parse(row.shot_order_json,[]),rev:row.rev,
+  created_at:row.created_at,updated_at:row.updated_at};
+ const shotView=row=>row&&{id:row.id,project_id:row.project_id,episode_id:row.episode_id,seconds:row.seconds,prompt:row.prompt,line:row.line,assets:parse(row.assets_json,[]),
+  params:parse(row.params_json,{}),chosen_clip:row.chosen_clip,rev:row.rev,created_at:row.created_at,updated_at:row.updated_at};
+ const clipView=row=>row&&{id:row.id,project_id:row.project_id,episode_id:row.episode_id,shots:parse(row.shots_json,[]),replaces:row.replaces,entrance:row.entrance,
+  account:row.account,via:row.via,job_id:row.job_id,jubian:parse(row.jubian_json,null),model:parse(row.model_json,{}),prompt:row.prompt,prompt_sha256:row.prompt_sha256,
+  assets:parse(row.assets_json,[]),ask:row.ask,quote_fen:row.quote_fen,cost_fen:row.cost_fen,cost_state:row.cost_state,state:row.state,reason:row.reason,
+  media:parse(row.media_json,null),seconds:row.seconds,created_at:row.created_at,updated_at:row.updated_at,finished_at:row.finished_at};
+
+ const liveProject=id=>{if(typeof id!=='string'||!ID.project.test(id))throw refuse('not_found','没有这个项目',404);const row=one('SELECT * FROM projects WHERE id=? AND deleted_at IS NULL',id);if(!row)throw refuse('not_found','没有这个项目',404);return row;};
+ const liveEpisode=id=>{if(typeof id!=='string'||!ID.episode.test(id))throw refuse('not_found','没有这一集',404);const row=one('SELECT * FROM episodes WHERE id=? AND deleted_at IS NULL',id);if(!row)throw refuse('not_found','没有这一集',404);return row;};
+ const liveShot=id=>{if(typeof id!=='string'||!ID.shot.test(id))throw refuse('not_found','没有这个镜头',404);const row=one('SELECT * FROM shots WHERE id=? AND deleted_at IS NULL',id);if(!row)throw refuse('not_found','没有这个镜头',404);return row;};
+ const anyClip=id=>{if(typeof id!=='string'||!ID.clip.test(id))throw refuse('not_found','没有这条片子',404);const row=one('SELECT * FROM clips WHERE id=?',id);if(!row)throw refuse('not_found','没有这条片子',404);return row;};
+ const checkRev=(row,rev,view)=>{if(rev!==row.rev)throw refuse('stale','别人刚改过，这是现在的样子',409,{current:view(row)});};
+ const touchProject=(id,time)=>run('UPDATE projects SET updated_at=? WHERE id=?',time,id);
+
+ /** Whether an account may change a project: its owner or a member. */
+ const mayWrite=(project,account)=>project.owner===account||parse(project.members_json,[]).includes(account);
+
+ /** Shots of an episode in order, each with its chosen clip and the newest clip touching it. */
+ function shotsOf(episode){
+  const rows=all('SELECT * FROM shots WHERE episode_id=? AND deleted_at IS NULL',episode.id),byId=new Map(rows.map(row=>[row.id,row]));
+  const order=parse(episode.shot_order_json,[]).filter(id=>byId.has(id));
+  const clips=all('SELECT * FROM clips WHERE episode_id=? ORDER BY created_at DESC,id DESC',episode.id).map(clipView);
+  return order.map(id=>{
+   const shot=shotView(byId.get(id));
+   const touching=clips.filter(clip=>clip.shots.includes(id));
+   const chosen=shot.chosen_clip?touching.find(clip=>clip.id===shot.chosen_clip)??null:null;
+   return {...shot,chosen:chosen&&clipSummary(chosen),latest:touching[0]?clipSummary(touching[0]):null,clips:touching.length};
+  });
+ }
+ /** The asset versions the covered shots name, once each, for a clip whose caller gave none. */
+ const shotAssets=ids=>{const seen=new Map();for(const id of ids)for(const item of parse(one('SELECT assets_json FROM shots WHERE id=?',id)?.assets_json??'[]',[]))seen.set(item.asset+'#'+(item.version??''),item);return [...seen.values()].slice(0,LIMITS.assets);};
+ const clipSummary=clip=>({id:clip.id,shots:clip.shots,entrance:clip.entrance,state:clip.state,reason:clip.reason,seconds:clip.seconds,cost_fen:clip.cost_fen,
+  quote_fen:clip.quote_fen,cost_state:clip.cost_state,media:clip.media,created_at:clip.created_at,finished_at:clip.finished_at});
+
+ const api={
+  mayWrite,
+  /** @returns {object[]} Live projects, newest change first, at most `limit`. */
+  listProjects({limit=500}={}){return all('SELECT * FROM projects WHERE deleted_at IS NULL ORDER BY updated_at DESC,id DESC LIMIT ?',Math.min(Math.max(1,limit|0),2000)).map(projectView);},
+  /** @returns {object} One live project with its episodes summarised. */
+  getProject(id){
+   const row=liveProject(id);
+   const episodes=all('SELECT * FROM episodes WHERE project_id=? AND deleted_at IS NULL ORDER BY number',id).map(episode=>{
+    const shots=shotsOf(episode);
+    return {id:episode.id,number:episode.number,title:episode.title,rev:episode.rev,shots:shots.length,
+     done:shots.filter(shot=>shot.chosen?.state==='done').length,making:shots.filter(shot=>['queued','running','uncertain'].includes(shot.latest?.state)).length,
+     failed:shots.filter(shot=>shot.latest?.state==='failed'&&shot.chosen?.state!=='done').length,seconds:Math.round(shots.reduce((sum,shot)=>sum+shot.seconds,0)*10)/10};
+   });
+   return {...projectView(row),episodes};
+  },
+  /** Raw project row for access checks. */
+  projectRow:liveProject,
+  createProject({owner,name,ratio,style,defaults,jubian_script_id,members}){
+   if(typeof owner!=='string'||!ACCOUNT.test(owner))throw refuse('invalid','账号不对');
+   const clean=text(name,'项目名',LIMITS.name,true),time=now();
+   const taken=one('SELECT id FROM projects WHERE owner=? AND name=? AND deleted_at IS NULL',owner,clean);
+   if(taken)throw refuse('name_taken','你已经有一个同名项目',409,{id:taken.id});
+   if(jubian_script_id!==undefined&&jubian_script_id!==null&&(!Number.isSafeInteger(jubian_script_id)||jubian_script_id<1))throw refuse('invalid','剧变项目编号不对');
+   const id=newId('pj');
+   run('INSERT INTO projects(id,owner,name,ratio,style,defaults_json,jubian_script_id,members_json,rev,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,1,?,?)',
+    id,owner,clean,text(ratio,'比例',10),text(style,'风格',LIMITS.style),JSON.stringify(paramsOf(defaults)),jubian_script_id??null,JSON.stringify(membersOf(members,owner)),time,time);
+   return projectView(one('SELECT * FROM projects WHERE id=?',id));
+  },
+  updateProject(id,rev,fields){
+   const row=liveProject(id);checkRev(row,rev,projectView);
+   const next={name:row.name,ratio:row.ratio,style:row.style,defaults_json:row.defaults_json,jubian_script_id:row.jubian_script_id,members_json:row.members_json};
+   if('name' in fields){next.name=text(fields.name,'项目名',LIMITS.name,true);const taken=one('SELECT id FROM projects WHERE owner=? AND name=? AND deleted_at IS NULL AND id<>?',row.owner,next.name,id);if(taken)throw refuse('name_taken','你已经有一个同名项目',409,{id:taken.id});}
+   if('ratio' in fields)next.ratio=text(fields.ratio,'比例',10);
+   if('style' in fields)next.style=text(fields.style,'风格',LIMITS.style);
+   if('defaults' in fields)next.defaults_json=JSON.stringify(paramsOf(fields.defaults));
+   if('jubian_script_id' in fields){const value=fields.jubian_script_id;if(value!==null&&(!Number.isSafeInteger(value)||value<1))throw refuse('invalid','剧变项目编号不对');next.jubian_script_id=value;}
+   if('members' in fields)next.members_json=JSON.stringify(membersOf(fields.members,row.owner));
+   run('UPDATE projects SET name=?,ratio=?,style=?,defaults_json=?,jubian_script_id=?,members_json=?,rev=rev+1,updated_at=? WHERE id=?',
+    next.name,next.ratio,next.style,next.defaults_json,next.jubian_script_id,next.members_json,now(),id);
+   return projectView(one('SELECT * FROM projects WHERE id=?',id));
+  },
+  deleteProject(id,rev){
+   const row=liveProject(id);checkRev(row,rev,projectView);const time=now();
+   tx(()=>{run('UPDATE projects SET deleted_at=?,updated_at=? WHERE id=?',time,time,id);run('UPDATE episodes SET deleted_at=? WHERE project_id=? AND deleted_at IS NULL',time,id);run('UPDATE shots SET deleted_at=? WHERE project_id=? AND deleted_at IS NULL',time,id);});
+   return {id,deleted:true};
+  },
+
+  createEpisode({project_id,number,title,script}){
+   const project=liveProject(project_id);
+   if(!Number.isSafeInteger(number)||number<1||number>9999)throw refuse('invalid','集数要是 1–9999 的整数');
+   if(one('SELECT id FROM episodes WHERE project_id=? AND number=? AND deleted_at IS NULL',project.id,number))throw refuse('episode_taken',`第 ${number} 集已经有了`,409);
+   if(one('SELECT COUNT(*) n FROM episodes WHERE project_id=? AND deleted_at IS NULL',project.id).n>=LIMITS.episodes)throw refuse('too_many',`一个项目最多 ${LIMITS.episodes} 集`);
+   const id=newId('ep'),time=now();
+   tx(()=>{run('INSERT INTO episodes(id,project_id,number,title,script,shot_order_json,rev,created_at,updated_at) VALUES(?,?,?,?,?,\'[]\',1,?,?)',id,project.id,number,text(title,'标题',LIMITS.title),text(script,'剧本',LIMITS.script),time,time);touchProject(project.id,time);});
+   return api.getEpisode(id);
+  },
+  /** @returns {object} One episode with its shots in order, each with chosen and newest clip. */
+  getEpisode(id){const row=liveEpisode(id);return {...episodeView(row),shots:shotsOf(row)};},
+  episodeRow:liveEpisode,
+  updateEpisode(id,rev,fields){
+   const row=liveEpisode(id);checkRev(row,rev,episodeView);
+   let title=row.title,script=row.script,order=row.shot_order_json,number=row.number;
+   if('title' in fields)title=text(fields.title,'标题',LIMITS.title);
+   if('script' in fields)script=text(fields.script,'剧本',LIMITS.script);
+   if('number' in fields){number=fields.number;if(!Number.isSafeInteger(number)||number<1||number>9999)throw refuse('invalid','集数要是 1–9999 的整数');if(one('SELECT id FROM episodes WHERE project_id=? AND number=? AND deleted_at IS NULL AND id<>?',row.project_id,number,id))throw refuse('episode_taken',`第 ${number} 集已经有了`,409);}
+   if('shot_order' in fields){
+    const want=fields.shot_order,live=all('SELECT id FROM shots WHERE episode_id=? AND deleted_at IS NULL',id).map(shot=>shot.id);
+    if(!Array.isArray(want)||want.length!==live.length||new Set(want).size!==want.length||!want.every(item=>live.includes(item)))throw refuse('invalid','镜头顺序要列出这一集现有的每个镜头，各一次');
+    order=JSON.stringify(want);
+   }
+   const time=now();
+   tx(()=>{run('UPDATE episodes SET number=?,title=?,script=?,shot_order_json=?,rev=rev+1,updated_at=? WHERE id=?',number,title,script,order,time,id);touchProject(row.project_id,time);});
+   return api.getEpisode(id);
+  },
+  deleteEpisode(id,rev){
+   const row=liveEpisode(id);checkRev(row,rev,episodeView);const time=now();
+   tx(()=>{run('UPDATE episodes SET deleted_at=?,updated_at=? WHERE id=?',time,time,id);run('UPDATE shots SET deleted_at=? WHERE episode_id=? AND deleted_at IS NULL',time,id);touchProject(row.project_id,time);});
+   return {id,deleted:true};
+  },
+
+  createShot({episode_id,after,seconds,prompt,line,assets,params}){
+   const episode=liveEpisode(episode_id),order=parse(episode.shot_order_json,[]);
+   if(order.length>=LIMITS.shots)throw refuse('too_many',`一集最多 ${LIMITS.shots} 个镜头`);
+   let at=order.length;
+   if(after!==undefined){if(after===null)at=0;else{const index=order.indexOf(after);if(index<0)throw refuse('invalid','after 要是这一集里的镜头');at=index+1;}}
+   const id=newId('sh'),time=now();
+   const row={seconds:secondsOf(seconds,true),prompt:text(prompt,'提示词',LIMITS.prompt,true),line:text(line,'台词',LIMITS.line),assets:assetsOf(assets),params:paramsOf(params)};
+   order.splice(at,0,id);
+   tx(()=>{
+    run('INSERT INTO shots(id,project_id,episode_id,seconds,prompt,line,assets_json,params_json,rev,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,1,?,?)',
+     id,episode.project_id,episode.id,row.seconds,row.prompt,row.line,JSON.stringify(row.assets),JSON.stringify(row.params),time,time);
+    run('UPDATE episodes SET shot_order_json=?,rev=rev+1,updated_at=? WHERE id=?',JSON.stringify(order),time,episode.id);touchProject(episode.project_id,time);
+   });
+   return shotView(one('SELECT * FROM shots WHERE id=?',id));
+  },
+  shotRow:liveShot,
+  updateShot(id,rev,fields){
+   const row=liveShot(id);checkRev(row,rev,shotView);
+   const next={seconds:row.seconds,prompt:row.prompt,line:row.line,assets_json:row.assets_json,params_json:row.params_json};
+   if('seconds' in fields)next.seconds=secondsOf(fields.seconds,true);
+   if('prompt' in fields)next.prompt=text(fields.prompt,'提示词',LIMITS.prompt,true);
+   if('line' in fields)next.line=text(fields.line,'台词',LIMITS.line);
+   if('assets' in fields)next.assets_json=JSON.stringify(assetsOf(fields.assets));
+   if('params' in fields)next.params_json=JSON.stringify(paramsOf(fields.params));
+   const time=now();
+   tx(()=>{run('UPDATE shots SET seconds=?,prompt=?,line=?,assets_json=?,params_json=?,rev=rev+1,updated_at=? WHERE id=?',next.seconds,next.prompt,next.line,next.assets_json,next.params_json,time,id);touchProject(row.project_id,time);});
+   return shotView(one('SELECT * FROM shots WHERE id=?',id));
+  },
+  deleteShot(id,rev){
+   const row=liveShot(id);checkRev(row,rev,shotView);const episode=liveEpisode(row.episode_id),time=now();
+   const order=parse(episode.shot_order_json,[]).filter(item=>item!==id);
+   tx(()=>{run('UPDATE shots SET deleted_at=?,updated_at=? WHERE id=?',time,time,id);run('UPDATE episodes SET shot_order_json=?,rev=rev+1,updated_at=? WHERE id=?',JSON.stringify(order),time,episode.id);touchProject(row.project_id,time);});
+   return {id,deleted:true};
+  },
+  /** Make a finished clip the one a shot uses. */
+  chooseClip(shotId,clipId){
+   const shot=liveShot(shotId),clip=anyClip(clipId);
+   if(!parse(clip.shots_json,[]).includes(shot.id))throw refuse('invalid','这条片子不是这个镜头的');
+   if(clip.state!=='done')throw refuse('not_done','这条片子还没出好');
+   const time=now();
+   tx(()=>{run('UPDATE shots SET chosen_clip=?,rev=rev+1,updated_at=? WHERE id=?',clip.id,time,shot.id);touchProject(shot.project_id,time);});
+   return shotView(one('SELECT * FROM shots WHERE id=?',shot.id));
+  },
+
+  /**
+   * Check where a clip will go before anything is charged: the shots exist, belong to the episode, are adjacent in its order,
+   * and the account may write the project.
+   * @param {{account:string, project_id:string, episode_id:string, shot_ids:string[], replaces?:string|null}} target Where.
+   * @returns {{project:object, episode:object, shots:string[]}} The checked target.
+   */
+  checkTarget({account,project_id,episode_id,shot_ids,replaces}){
+   const project=liveProject(project_id),episode=liveEpisode(episode_id);
+   if(episode.project_id!==project.id)throw refuse('invalid','这一集不在这个项目里');
+   if(!mayWrite(project,account))throw refuse('forbidden','你不能改这个项目',403);
+   if(!Array.isArray(shot_ids)||!shot_ids.length||shot_ids.length>LIMITS.clipShots||new Set(shot_ids).size!==shot_ids.length)throw refuse('invalid',`一条片子要对上 1–${LIMITS.clipShots} 个镜头`);
+   const order=parse(episode.shot_order_json,[]),indexes=shot_ids.map(id=>order.indexOf(id));
+   if(indexes.some(index=>index<0))throw refuse('invalid','有的镜头不在这一集里');
+   const sorted=[...indexes].sort((a,b)=>a-b);
+   if(sorted.some((index,i)=>i&&index!==sorted[i-1]+1))throw refuse('invalid','一条片子只能对上相邻的镜头');
+   if(replaces!==undefined&&replaces!==null){const old=anyClip(replaces);if(old.episode_id!==episode.id)throw refuse('invalid','replaces 要是这一集的片子');}
+   return {project:projectView(project),episode:episodeView(episode),shots:sorted.map(index=>order[index])};
+  },
+  /**
+   * Record a clip. Our entrance needs the generation `job_id`; the 剧变 entrance needs `jubian.task_id`.
+   * @param {object} input Clip fields (see the module comment).
+   * @returns {object} The stored clip.
+   */
+  insertClip(input){
+   const {shots}=api.checkTarget({account:input.account,project_id:input.project_id,episode_id:input.episode_id,shot_ids:input.shot_ids,replaces:input.replaces});
+   if(!CLIP_ENTRANCES.includes(input.entrance))throw refuse('invalid','入口要是 ours 或 jubian');
+   const state=input.state??'queued';if(!CLIP_STATES.includes(state))throw refuse('invalid','状态不对');
+   let jubian=null;
+   if(input.entrance==='ours'){if(typeof input.job_id!=='string'||!/^gj_[0-9a-f]{8,64}$/.test(input.job_id))throw refuse('invalid','我们的片子要有任务号');}
+   else{
+    if(!plain(input.jubian))throw refuse('invalid','剧变的片子要有剧变任务号');
+    const id=value=>value===undefined||value===null?null:String(value);
+    const task=id(input.jubian.task_id);if(!task||!/^[0-9A-Za-z_-]{1,40}$/.test(task))throw refuse('invalid','剧变任务号不对');
+    jubian={task_id:task,sub_task_id:id(input.jubian.sub_task_id),storyboard_id:id(input.jubian.storyboard_id),script_id:id(input.jubian.script_id)};
+   }
+   const prompt=text(input.prompt,'提示词',LIMITS.prompt),model=plain(input.model)?paramsOf(Object.fromEntries(Object.entries(input.model).filter(([key])=>['model','resolution','ratio','seconds','audio'].includes(key)))):{};
+   const id=newId('cl'),time=now();
+   try{
+    run(`INSERT INTO clips(id,project_id,episode_id,shots_json,replaces,entrance,account,via,job_id,jubian_json,model_json,prompt,prompt_sha256,assets_json,ask,quote_fen,cost_fen,cost_state,state,reason,media_json,seconds,created_at,updated_at,finished_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+     id,input.project_id,input.episode_id,JSON.stringify(shots),input.replaces??null,input.entrance,input.account,['muse','console','jubian_web'].includes(input.via)?input.via:'muse',
+     input.entrance==='ours'?input.job_id:null,jubian&&JSON.stringify(jubian),JSON.stringify(model),prompt,prompt===null?null:createHash('sha256').update(prompt).digest('hex'),
+     JSON.stringify(input.assets===undefined||input.assets===null?shotAssets(shots):assetsOf(input.assets)),text(input.ask,'引用和意见',LIMITS.ask),fenOf(input.quote_fen,'报价'),fenOf(input.cost_fen,'花费'),
+     input.cost_state&&COST_STATES.includes(input.cost_state)?input.cost_state:null,state,text(input.reason,'原因',LIMITS.reason),null,secondsOf(input.seconds,false),time,time,null);
+   }catch(error){if(/UNIQUE/.test(String(error?.message)))throw refuse('clip_exists','这个任务已经有片子记录了',409);throw error;}
+   touchProject(input.project_id,time);
+   return clipView(one('SELECT * FROM clips WHERE id=?',id));
+  },
+  getClip(id){return clipView(anyClip(id));},
+  clipByJob(jobId){return clipView(one('SELECT * FROM clips WHERE job_id=?',jobId));},
+  /** @returns {object[]} Clips newest first for one shot, episode or project. */
+  listClips({project_id,episode_id,shot_id,limit=200}){
+   const cap=Math.min(Math.max(1,limit|0),500);
+   if(shot_id){const shot=liveShot(shot_id);return all('SELECT * FROM clips WHERE episode_id=? ORDER BY created_at DESC,id DESC',shot.episode_id).map(clipView).filter(clip=>clip.shots.includes(shot.id)).slice(0,cap);}
+   if(episode_id){liveEpisode(episode_id);return all('SELECT * FROM clips WHERE episode_id=? ORDER BY created_at DESC,id DESC LIMIT ?',episode_id,cap).map(clipView);}
+   liveProject(project_id);return all('SELECT * FROM clips WHERE project_id=? ORDER BY created_at DESC,id DESC LIMIT ?',project_id,cap).map(clipView);
+  },
+  /**
+   * Move a clip forward: state, reason, cost, media and length. Identity fields never change; states only move forward.
+   * A clip that becomes `done` is chosen for every live shot it covers.
+   * @param {string} id Clip id.
+   * @param {object} fields `{state?, reason?, cost_fen?, cost_state?, media?, seconds?, sub_task_id?}`.
+   * @returns {object} The updated clip.
+   */
+  updateClip(id,fields){
+   const row=anyClip(id),time=now();
+   const next={state:row.state,reason:row.reason,cost_fen:row.cost_fen,cost_state:row.cost_state,media_json:row.media_json,seconds:row.seconds,jubian_json:row.jubian_json,finished_at:row.finished_at};
+   if(fields.state!==undefined&&fields.state!==row.state){
+    if(!CLIP_STATES.includes(fields.state)||!NEXT[row.state].includes(fields.state))throw refuse('invalid_state',`片子不能从 ${row.state} 变成 ${fields.state}`,409);
+    next.state=fields.state;if(['done','failed'].includes(fields.state))next.finished_at=time;
+   }
+   if('reason' in fields)next.reason=text(fields.reason,'原因',LIMITS.reason);
+   if('cost_fen' in fields)next.cost_fen=fenOf(fields.cost_fen,'花费');
+   if('cost_state' in fields){if(fields.cost_state!==null&&!COST_STATES.includes(fields.cost_state))throw refuse('invalid','花费状态不对');next.cost_state=fields.cost_state;}
+   if('seconds' in fields)next.seconds=secondsOf(fields.seconds,false);
+   if('media' in fields){
+    const media=fields.media;
+    if(media!==null&&!(plain(media)&&(typeof media.tos_key==='string'&&/^[\w./-]{1,300}$/.test(media.tos_key)&&!media.tos_key.includes('..')||plain(media.jubian))))throw refuse('invalid','片子地址要是我们的存储位置或剧变任务');
+    next.media_json=media===null?null:JSON.stringify(media.tos_key?{tos_key:media.tos_key}:{jubian:{task_id:String(media.jubian.task_id??''),sub_task_id:media.jubian.sub_task_id==null?null:String(media.jubian.sub_task_id)}});
+   }
+   if('sub_task_id' in fields&&row.jubian_json){const jubian=parse(row.jubian_json,{});jubian.sub_task_id=fields.sub_task_id==null?null:String(fields.sub_task_id).slice(0,40);next.jubian_json=JSON.stringify(jubian);}
+   tx(()=>{
+    run('UPDATE clips SET state=?,reason=?,cost_fen=?,cost_state=?,media_json=?,seconds=?,jubian_json=?,finished_at=?,updated_at=? WHERE id=?',
+     next.state,next.reason,next.cost_fen,next.cost_state,next.media_json,next.seconds,next.jubian_json,next.finished_at,time,id);
+    if(next.state==='done'&&row.state!=='done')for(const shot of parse(row.shots_json,[]))run('UPDATE shots SET chosen_clip=?,rev=rev+1,updated_at=? WHERE id=? AND deleted_at IS NULL',id,time,shot);
+    touchProject(row.project_id,time);
+   });
+   return clipView(one('SELECT * FROM clips WHERE id=?',id));
+  },
+  close(){db.close();},
+ };
+ return api;
+}

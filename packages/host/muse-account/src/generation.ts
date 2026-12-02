@@ -172,6 +172,15 @@ export class MuseGenerationClient {
     return unnamed('unavailable', retryAfter(response))
   }
 
+  /** One same-origin JSON request with the login cookie; redirects are answered, not followed. */
+  private async send(method: string, path: string, body: object | undefined, cookie: string, signal: AbortSignal): Promise<Response> {
+    return await (this.options.fetcher ?? fetch)(new URL(path, this.origin), {
+      method, redirect: 'manual', signal,
+      headers: { cookie, origin: this.origin, accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+  }
+
   /**
    * Send one authenticated JSON request.
    * @param paid - A paid submission: every transport or server failure after sending, a conflict over its key, and a reply
@@ -188,12 +197,7 @@ export class MuseGenerationClient {
     let response: Response | undefined
     try {
       try {
-        response = await (this.options.fetcher ?? fetch)(new URL(path, this.origin), {
-          method, redirect: 'manual', signal: requestSignal,
-          headers: { cookie: session.cookie, origin: this.origin, accept: 'application/json',
-            ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        })
+        response = await this.send(method, path, body, session.cookie, requestSignal)
       } catch (_error) {
         signal?.throwIfAborted()
         throw new MuseGenerationError(paid ? 'uncertain' : 'unavailable')
@@ -222,6 +226,46 @@ export class MuseGenerationClient {
       signal?.throwIfAborted()
       if (ceiling.aborted) throw new MuseGenerationError(paid ? 'uncertain' : 'unavailable')
       throw error
+    } finally {
+      await cancelBody(response)
+    }
+  }
+
+  /**
+   * Call one video project route (`/api/muse/video-projects/<path>`) with the current login. Answers that are JSON come back
+   * with their status, refusals included, so a caller keeps the gateway's `reason` and, on a stale write, the `current` object.
+   * @param method - HTTP method.
+   * @param path - Route below `/api/muse/video-projects/`, with any query string.
+   * @param body - JSON body for writes.
+   * @param signal - Caller cancellation.
+   * @returns Status and parsed JSON body.
+   * @throws {MuseGenerationError} `sign-in-required` without a login, `unavailable` when the gateway cannot be reached or answers
+   *   without JSON, `invalid-response` for a reply over the byte limit.
+   */
+  async videoProject(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body: object | undefined,
+    signal?: AbortSignal): Promise<{ readonly status: number; readonly body: unknown }> {
+    if (!/^[a-z]+(?:\/[A-Za-z0-9_]+){0,2}(?:\?[A-Za-z0-9_=&%.-]*)?$/u.test(path)) throw new MuseGenerationError('invalid-input')
+    signal?.throwIfAborted()
+    const session = await readMuseSession(this.options.sessionFile, this.origin)
+    signal?.throwIfAborted()
+    if (session === null) throw new MuseGenerationError('sign-in-required')
+    const requestSignal = AbortSignal.any([AbortSignal.timeout(this.options.requestTimeoutMs), ...(signal === undefined ? [] : [signal])])
+    let response: Response | undefined
+    try {
+      try {
+        response = await this.send(method, '/api/muse/video-projects/' + path, body, session.cookie, requestSignal)
+      } catch (_error) {
+        signal?.throwIfAborted()
+        throw new MuseGenerationError('unavailable')
+      }
+      if (response.status === 303 || response.status === 401) throw new MuseGenerationError('sign-in-required')
+      let reply: unknown
+      try { reply = await bounded(response, this.options.maxReplyBytes) }
+      catch (error) {
+        if (response.ok) throw error
+        throw new MuseGenerationError('unavailable')
+      }
+      return { status: response.status, body: reply }
     } finally {
       await cancelBody(response)
     }

@@ -43,7 +43,7 @@ const av=(id,name)=>`<span class="av" style="background:${tint(id)}" aria-hidden
  * @returns {string} Body HTML.
  */
 export function assetCardsBody({base,project,cards,thumbs,fulls,nameOf,projectHref}){
- const tabs=seg([{label:'总览',on:false,href:projectHref(project)},{label:'资产',on:false,href:projectHref(project,'assets')},{label:'资产卡',on:true,href:assetCardHref(base,project)}],'项目');
+ const tabs=seg([{label:'总览',on:false,href:projectHref(project)},{label:'工作台',on:false,href:projectHref(project,'workbench')},{label:'资产',on:false,href:projectHref(project,'assets')},{label:'资产卡',on:true,href:assetCardHref(base,project)}],'项目');
  const body=cards.length?cards.map(card=>cardHtml(card,{thumbs,fulls,nameOf})).join(''):'<div class="card ac"><p class="note">还没有资产卡：在 Muse 里让它列出这部剧的资产，卡片会出现在这里。</p></div>';
  return `<style>${ASSET_CARDS_CSS}</style><div class="head"><h1>${escape(project)}</h1>${tabs}</div>
 <div data-live-part="cards" data-live="assets" data-live-every="10">${body}</div>`;

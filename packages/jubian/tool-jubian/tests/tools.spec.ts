@@ -459,12 +459,13 @@ describe('tool-jubian registration', () => {
 
     const asset = byName.get('jubian_asset')!
     expect((asset.properties as Record<string, { enum?: string[] }>).method!.enum)
-      .toEqual(['get', 'list', 'materials', 'generated_image', 'confirm_casting', 'register', 'remove', 'upload_reference', 'upload_character_reference', 'upload_audio',
+      .toEqual(['get', 'list', 'materials', 'generated_image', 'confirm_casting', 'register', 'publish', 'publish_batch', 'remove', 'upload_reference', 'upload_character_reference', 'upload_audio',
         'create_folder', 'move', 'rename', 'audio_list', 'audio_get', 'audio_delete_preview', 'audio_delete_apply'])
     const assetKeys = Object.keys(asset.properties as Record<string, unknown>).sort()
     expect(assetKeys).toContain('image_path')
     expect(assetKeys).toContain('character_reference')
     expect(assetKeys).toContain('audio_path')
+    expect(assetKeys).toEqual(expect.arrayContaining(['parent_asset_id', 'publications']))
     // The three organization writes need their own arguments in the same schema.
     for (const key of ['folder_name', 'parent_id', 'asset_scope_type', 'root_category_type', 'material_ids',
       'target_folder_id']) {

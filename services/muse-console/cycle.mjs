@@ -1,11 +1,12 @@
 /**
  * Background work of the console process:
  * - every minute, this month's quota states, the stop list the gateway reads and the reminder queue;
- * - at least every 10 minutes and after every role or organization change, the viewers file the gateway reads.
- * Both files are written atomically. A failure is logged and retried on the next tick; it never stops the pages.
+ * - at least every 10 minutes and after every role or organization change, the viewers file and the money-tree file the gateway reads.
+ * All files are written atomically. A failure is logged and retried on the next tick; it never stops the pages.
  */
 import {statSync} from 'node:fs';
 import {viewersDocument,writeAtomic} from './access.mjs';
+import {moneyTreeDocument,assignmentsOf} from './money-tree.mjs';
 import {effectivePeople,overridesOf,withManagers} from './people.mjs';
 import {clearMovedQuotas,quotasOf,spendOf,quotaStates,stopListDocument,queueQuotaNotices,queueNoCardNotices,monthStart,listedAccount} from './quota.mjs';
 import {mediaByAccount,mediaWithoutCard} from './generations.mjs';
@@ -36,13 +37,27 @@ export const currentLeads=deps=>currentPeople(deps).leads;
 export const groupPeople=({org,state,owner})=>new Map([...currentPeople({org,state}).groups].filter(([id])=>id!==owner).map(([id,group])=>[id,new Set(group.people.keys())]));
 
 /**
- * Write the viewers file now.
+ * Write the viewers file now, and the money-tree file after it; a failed money-tree write is logged and does not undo the viewers file.
  * @param {{config:object,org:object,state:import('node:sqlite').DatabaseSync,now:number}} deps Configuration, stores and time.
  * @returns {boolean} False when no viewers file is configured.
  */
 export function writeViewers({config,org,state,now}){
+ try{writeMoneyTree({config,org,state,now});}catch(error){console.error(JSON.stringify({level:'error',code:'money_tree_write_failed',reason:String(error?.message??'').slice(0,60)}));}
  if(!config.viewersFile)return false;
  writeAtomic(config.viewersFile,JSON.stringify(viewersDocument({roles:config.roles,leads:currentLeads({org,state}),now,org:org.current()})));
+ return true;
+}
+
+/**
+ * Write the money-tree file now: groups by lead, first-level departments with their heads (money-tree.mjs) and display names.
+ * Written on the viewers file's schedule (`writeViewers` calls it).
+ * @param {{config:object,org:object,state:import('node:sqlite').DatabaseSync,now:number}} deps Configuration, stores and time.
+ * @returns {boolean} False when no money-tree file is configured.
+ */
+export function writeMoneyTree({config,org,state,now}){
+ if(!config.moneyTreeFile)return false;
+ const document=moneyTreeDocument({people:currentPeople({org,state}),assignments:assignmentsOf(state),org:org.current(),owner:config.roles.owner,now});
+ writeAtomic(config.moneyTreeFile,JSON.stringify(document));
  return true;
 }
 
@@ -83,7 +98,7 @@ export function quotaTick({config,org,state,records,enforced,now}){
  let document,queued=0;
  try{
   document=stopListDocument(state,{states,unallocated,now,enforced,leadNameOf:account=>{const lead=leadOf(account);return lead?names.nameOf(lead):null;}});
-  queued+=queueQuotaNotices(state,{states,nameOf:names.nameOf,leadsOf,owner:config.roles.owner,linkOf:account=>config.publicOrigin+config.basePath+'/usage/person?id='+encodeURIComponent(account),enforced,now});
+  queued+=queueQuotaNotices(state,{states,nameOf:names.nameOf,leadsOf,owner:config.roles.owner,linkOf:account=>config.publicOrigin+config.basePath+'/quota?who='+encodeURIComponent(account),enforced,now});
   const today={from:dayStart(now),to:now+1},daily=new Map();
   for(const [account,fen] of mediaWithoutCard(records,today))daily.set(account,(daily.get(account)??0)+fen);
   queued+=queueNoCardNotices(state,{daily,nameOf:names.nameOf,owner:config.roles.owner,link:config.publicOrigin+config.basePath+'/usage',now});

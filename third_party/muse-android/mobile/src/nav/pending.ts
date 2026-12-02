@@ -1,5 +1,6 @@
 import type { Bot, InboxItem, Question, Room, ShownView, TeamState } from '../connection.ts'
 import { inboxSummary } from '../../../ds-bot/src/client/inbox-text.js'
+import { moneySummary } from '../muse/money.ts'
 import { t } from '../ui/i18n.ts'
 
 export type PendingGroup = 'decide' | 'fix' | 'suggest'
@@ -40,7 +41,8 @@ function fromInbox(team: TeamState, items: InboxItem[]): PendingItem[] {
       ...(item.botId !== undefined ? { botId: item.botId } : {}),
       ...(item.roomId !== undefined ? { roomId: item.roomId } : {}),
       ...(item.sessionId !== undefined ? { sessionId: item.sessionId } : {}),
-      summary: inboxSummary(item, t, (id: string) => names.get(id)),
+      // Muse: a card that spends money reads as one, not by the asking tool's name.
+      summary: item.money === true ? moneySummary(item.text, item.taskTitle) : inboxSummary(item, t, (id: string) => names.get(id)),
     }))
 }
 
@@ -68,7 +70,7 @@ function fromTeam(team: TeamState): PendingItem[] {
       botId: approval.botId,
       sessionId: approval.sessionId,
       ...(approval.roomId !== undefined ? { roomId: approval.roomId } : {}),
-      summary: [approval.taskTitle, approval.tool, approval.reason].filter(Boolean).join(' · '),
+      summary: approval.money === true ? moneySummary(approval.reason, approval.taskTitle) : [approval.taskTitle, approval.tool, approval.reason].filter(Boolean).join(' · '),
     })
   }
   for (const [botId, list] of Object.entries(team.secretRequests ?? {})) {

@@ -113,6 +113,18 @@ test('the data board\'s other reads and the two administrator writes ask the sta
  await assert.rejects(source.saveSettings(V('v'),{intervalHours:0},{origin:'https://muse.test'}),{code:'invalid'});
 });
 
+test('a feedback refusal keeps the gateway\'s own words, cleaned and short; other calls keep only the code',async()=>{
+ const said='今天已提交 20 条意见，\u202e请明天再试\n'+'长'.repeat(300);
+ const {fetch}=fake(()=>json({error:said,code:'daily_limit'},429));
+ const source=createFeedbackSource({origin:'http://g',cookieName:'c',fetch});
+ const refused=await source.create('tok',{title:'t',body:'b',category:'bug',attachments:[]},{origin:'https://muse.test'}).catch(error=>error);
+ assert.equal(refused.code,'rate_limited');assert.equal(refused.upstream,429);assert.equal(refused.detail,'daily_limit');
+ assert.ok(refused.reason.startsWith('今天已提交 20 条意见，请明天再试'),'control and direction characters are taken out');
+ assert.equal(refused.reason.length,200);
+ const listed=await source.list('tok').catch(error=>error);
+ assert.equal(listed.reason,undefined,'a read does not pass the text on');
+});
+
 test('the Douyin accounts and the 绿泡泡 collector are read and changed with the station\'s administrator routes',async()=>{
  const list={identities:[{id:'dtk_1',label:'小号'},'junk',{label:'no id'}],maxIdentities:5,rotationPausedUntil:null,manageable:true,pauseMinutes:360};
  const png=Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,7,7]);

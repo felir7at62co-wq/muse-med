@@ -616,6 +616,17 @@ test('an answered handoff keeps its title and how it ended, and nothing to press
   assert.doesNotMatch(returned.props.children[0].props.className, /bt-q-dismissed/)
 })
 
+// The owner, 12-01: a question the Bot takes back reads as withdrawn, greyed like a dismissed one, with nothing to press.
+test('a withdrawn question card says it was withdrawn and offers nothing to answer', () => {
+  const instance = mount(SettledQuestion, { question: { question: '要配乐吗？', options: [{ label: '要' }, { label: '不要' }] }, closed: 'withdrawn' })
+  const card = instance.render()
+  assert.equal(byClass(card, 'bt-q-badge').props.children[0], 'Withdrawn')
+  assert.match(card.props.className, /bt-q-dismissed/)
+  assert.equal(find(card, node => node.props?.className?.includes?.('bt-q-submit')), undefined)
+  const dismissed = mount(SettledQuestion, { question: { question: '要配乐吗？', options: [{ label: '要' }] }, closed: 'dismissed' }).render()
+  assert.equal(byClass(dismissed, 'bt-q-badge').props.children[0], 'Dismissed')
+})
+
 // The reply node as DSH 0.2.2-rc.1 builds it from a recorded ask_user answer: its
 // question pairs carry no options, the text still holds ds-bot's payload.
 test('an answered question card reads its options from the reply text when DSH drops them', () => {

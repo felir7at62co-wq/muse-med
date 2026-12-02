@@ -23,6 +23,7 @@ import { resolvePromptRiskReview } from './prompt-risk.ts'
 import type { PromptRiskReviewConfig } from './prompt-risk.ts'
 import { audioDeletionInspectionReason, resolveAudioReferenceScanOptions } from './audio-asset-delete.ts'
 import { resolveAssetRegistrationScanOptions } from './asset-register.ts'
+import { resolveAssetPublishSettings } from './asset-publish.ts'
 import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { CharacterReferenceAuthority } from '@deepseek-ai/dsh-tool-character-reference'
@@ -217,6 +218,14 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   assetRegistrationPageSize?: number
   /** Maximum pages per complete image-registration inventory; integer 1..100, default 100. */
   assetRegistrationPageLimit?: number
+  /** How long one publication of an uploaded image waits for 剧变's hosting review, in milliseconds; integer 0..600000, default 120000. */
+  assetPublishWaitMs?: number
+  /** Interval between reads of an asset's version list while a publication waits, in milliseconds; integer 500..60000, default 3000. */
+  assetPublishPollMs?: number
+  /** Most images one `jubian_asset publish_batch` takes; integer 1..100, default 20. */
+  assetPublishBatchMaxItems?: number
+  /** Images one `publish_batch` publishes at the same time; integer 1..8, default 3. */
+  assetPublishBatchConcurrency?: number
   /** Maximum concurrent storyboard PUTs after a whole-batch preflight; integer 1..8, default 3. */
   videoBatchConcurrency?: number
   /** Maximum distinct storyboard previews in one paid batch; integer 1..100, default 100. */
@@ -772,6 +781,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const promptRiskReview = resolvePromptRiskReview(config.promptRiskReview)
   const audioReferenceScan = resolveAudioReferenceScanOptions(config)
   const assetRegistrationScan = resolveAssetRegistrationScanOptions(config)
+  const assetPublish = { ...resolveAssetPublishSettings(config), inventory: defaultProjectInventoryLimits }
   const assetNameLimit = resolveAssetNameLimit(config)
   const videoSources = resolveVideoSourceOptions(config)
   const episodeDownloads = resolveEpisodeDownloadOptions(config)
@@ -873,7 +883,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const storedCredential = async () => (await ctx.credentials.resolve(credentialRef(JUBIAN_TOKEN_REF)))?.value ?? ''
   const client = configuredJubianClient(storedCredential, config, process.cwd())
   // Muse's asset card puts the image a person chose into the drama's 剧变 asset library through this service; free, no card.
-  ctx.effect(() => ctx.provide(ASSET_SYNC_SERVICE, jubianAssetSync({ client, ledger, scan: assetRegistrationScan,
+  ctx.effect(() => ctx.provide(ASSET_SYNC_SERVICE, jubianAssetSync({ client, ledger, scan: assetRegistrationScan, publish: assetPublish,
     ...(assetNameLimit === undefined ? {} : { nameLimit: assetNameLimit }) })), 'tool-jubian: asset sync for the asset card')
   await mountVideoRecovery(ctx, recovery, { ledger,
     settingsPath: join(home, 'jubian', 'video-recovery.json'),
@@ -1202,11 +1212,12 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '删除音频不可恢复，不取消生成任务或退费。加载 tweet-drama-voice-continuity 技能制作和复用声线样本。' + WRITE_NOTE,
     parameters: {
       method: { type: 'string', required: true,
-        enum: ['get', 'list', 'materials', 'generated_image', 'confirm_casting', 'register', 'remove', 'upload_reference', 'upload_character_reference', 'upload_audio',
+        enum: ['get', 'list', 'materials', 'generated_image', 'confirm_casting', 'register', 'publish', 'publish_batch', 'remove', 'upload_reference', 'upload_character_reference', 'upload_audio',
           'create_folder', 'move', 'rename', 'audio_list', 'audio_get', 'audio_delete_preview', 'audio_delete_apply'],
         description: 'get=单个资产（含 is_local/status）；list=项目资产分页；materials=主体设定材质；'
           + 'generated_image=该资产的生成图 URL；confirm_casting=确认出演（有副作用）；'
           + 'register=按指定类别登记已有图片或音频（有副作用、不生成）；'
+          + 'publish/publish_batch=把 upload_reference 传好的图片发布成分镜卡和出视频能直接用的资产版本：新建资产，或给 parent_asset_id 加一个版本，等剧变素材库审核通过后确认出演（有副作用、不生成、免费）；'
           + 'remove=删除已检查的图片父资产，拒绝音频（不可恢复）；upload_reference=上传本地参考图并取回 material_url（免费）；'
           + 'upload_character_reference=按 Host 授权上传精确人物库原图，不回传 URL；upload_audio=上传短 PCM WAV 声音参考（免费）；'
           + 'create_folder=在某个类别库里建文件夹；move=把资产移动进文件夹；rename=给资产改名；'
@@ -1222,7 +1233,13 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       material_ids: ARGS.material_ids, target_folder_id: ARGS.target_folder_id,
       asset_name: ARGS.asset_name, episode: ARGS.episode, asset_category: ARGS.asset_category,
       asset_type: { type: 'number', enum: [1, 2, 3, 4], description: 'register 必填：1=角色，2=场景，3=道具，4=音频；音频使用 upload_audio 返回的地址。' },
-      asset_url: { type: 'string', description: 'register 必填：已有图片或音频 HTTPS 地址；只登记，不生成新媒体。' },
+      asset_url: { type: 'string', description: 'register、publish 必填：已有图片或音频 HTTPS 地址；只登记，不生成新媒体。' },
+      parent_asset_id: { type: 'integer', description: 'publish 可选：同项目同类别的已有图片资产；给了就把这张图加为它的新版本（如重做人物脸），不给就新建资产。' },
+      publications: { type: 'array', description: 'publish_batch 必填：最多 20 张已上传的图片，各自一个 idempotency_key。', items: {
+        type: 'object', additionalProperties: false, properties: {
+          asset_type: { type: 'integer', required: true, enum: [1, 2, 3] }, asset_name: { type: 'string', required: true },
+          asset_url: { type: 'string', required: true }, parent_asset_id: { type: 'integer' },
+          idempotency_key: { type: 'string', required: true } } } },
       character_id: { type: 'string', description: 'register 新分期角色音频必须提供稳定角色 ID，并同时提供 voice_period_id；仅未分期旧音频可省略两者。完整音频库已有同角色/时期条目时复用，不重复登记。' },
       voice_period_id: { type: 'string', description: 'register 新分期角色音频必须提供明确人生时期 ID，如 child/adult；与 character_id 组成共享声线位置。仅未分期旧音频可省略两者，自动登记标签不能手写进 asset_name。' },
       project_dir: ARGS.project_dir, preview_path: ARGS.preview_path,
@@ -1238,6 +1255,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         return await bridge.upload(exec.agent.session, characterReferenceUploadRequest(input), exec.signal)
       }
       return await assetMethod(client, ledger, input, { naming, audioReferenceScan, assetRegistrationScan, voiceCoordinator,
+        publish: { ...assetPublish, signal: exec.signal },
         ...(assetNameLimit === undefined ? {} : { assetNameLimit }) })
     })(args),
   }))

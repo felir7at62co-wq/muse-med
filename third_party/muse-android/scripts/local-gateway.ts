@@ -10,7 +10,7 @@
 // password `test-password` (local only). The test computer, 「测试电脑」, is connected through the
 // same tunnel Muse on a computer uses; it answers DS Bot's calls with the phone app's own demo
 // team (mobile/src/team/demo.ts), so the app's screens fill without a model or a real team, and
-// it streams a live feed the way DS Bot does. It stays up for MUSE_LOCAL_GATEWAY_MINUTES
+// it streams a live feed the way DS Bot does. MUSE_LOCAL_GATEWAY_MONEY=1 adds a money card. It stays up for MUSE_LOCAL_GATEWAY_MINUTES
 // (default 120) or until the file third_party/muse-android/.local-gateway-stop appears.
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
@@ -40,8 +40,16 @@ registerHooks({
   },
 })
 const { demoLink } = await import(pathToFileURL(join(repository, 'third_party/muse-android/mobile/src/team/demo.ts')).href)
-const demo = demoLink() as { team: { revision?: number }; call: (endpoint: string, payload: unknown) => Promise<unknown> }
+const demo = demoLink() as { team: { revision?: number; work?: { approvals?: Record<string, unknown>[] } }; call: (endpoint: string, payload: unknown) => Promise<unknown> }
 const revisionOf = async () => Number(((await demo.call('state', {})) as { revision?: number }).revision ?? 0)
+// MUSE_LOCAL_GATEWAY_MONEY=1: the demo team also holds a card that spends money in a Bot's own chat, as a Muse
+// computer lists one (`money: true`), so the app's money card can be tried. The demo answers it like any approval.
+if (process.env.MUSE_LOCAL_GATEWAY_MONEY === '1') {
+  demo.team.work?.approvals?.push({
+    id: 'a-money', sessionId: 's-coder', botId: 'b-coder', tool: 'video_generate', answerable: true, money: true, at: Date.now(),
+    reason: '生成《误入婚房》第 1–20 集：312 个镜头，约 30 分钟，真人竖屏 720p。预计 ¥1,240，达到了确认门槛 ¥1,000。',
+  })
+}
 
 // The test computer: POST api/bot answers as DS Bot does ({ ok, value } or { ok: false, error }),
 // GET api/bot/feed streams `hello`, then `revision` whenever the demo team changes, and ends after

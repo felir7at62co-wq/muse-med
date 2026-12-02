@@ -21,8 +21,8 @@
   en: 4fc31ac021ed50ba
   zh: ef67b5f8879fb459
 /muse-accounts-gateway/feedback-inbox:
-  en: b09966e81923d8f3
-  zh: 5a8efd376ab08edb
+  en: 388c4e2c6a2fd7bb
+  zh: d0585ff0111ca88a
 /muse-accounts-gateway/skill-market-proxy:
   en: b9c44393cd65dd04
   zh: daec6a3596b731b3
@@ -41,6 +41,9 @@
 /muse-accounts-gateway/money-ledger:
   en: f60f66c5f95d4613
   zh: 7e0df432c02338a2
+/muse-accounts-gateway/video-projects:
+  en: 626e49493b86485a
+  zh: 2689bbdfb68a1ad1
 /muse-accounts-gateway/connectors:
   en: 77dbc161315b7fd1
   zh: 59d5823de279262d

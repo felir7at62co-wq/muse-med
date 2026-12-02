@@ -5,6 +5,7 @@ import { install as installBtw } from './btw.js'
 import { installCentralMembers } from './central-members.js'
 import { install as installSide } from './side.js'
 import { handoffReply, questionReply, viewReply } from './parts.js'
+import { createClock } from './text.js'
 import { threadCurrentOfPart } from './threads.js'
 import { readWorkFile } from './work-file.js'
 import { validateViewAnswer } from 'deep-view/core'
@@ -49,6 +50,8 @@ export function install(rt) {
   installSide(rt)
   const { ctx, state } = rt
   const centralMembers = installCentralMembers(rt)
+  // When a question was asked, on the clock the time context uses (`timeZone`, else the host's).
+  const askedClock = createClock(rt.config?.timeZone)
 
   // The DSH interface language of the last browser that asked for the team.
   let uiLocale
@@ -304,7 +307,10 @@ export function install(rt) {
     return rt.save()
   }
 
-  const handle = async (endpoint, payload, signal) => {
+  // Muse: `remote` is false only for the api/bot Fetch route below, which serves the owner's own Muse page and, through
+  // the Muse gateway's 「我的电脑」, the owner's Muse app. Paired devices (phone.js) and Remote methods (remote.js) keep
+  // the default, so what only the owner may answer (a money card, approvals.js) stays refused to them.
+  const handle = async (endpoint, payload, signal, remote = true) => {
     try {
       const body = payload ?? {}
       await rt.refresh()
@@ -579,7 +585,7 @@ export function install(rt) {
           await rt.deleteRoom(body.id)
           return ok(view())
         case 'approval-answer':
-          rt.answerApproval(body.id, body.choice)
+          rt.answerApproval(body.id, body.choice, { owner: !remote })
           return ok(true)
         // A stop that fails partway still parks the goal, or it wakes the admin again.
         case 'stop-member-work':
@@ -1001,7 +1007,9 @@ export function install(rt) {
     const sessionId = ownThreadTarget(sessionRef) ?? sessionRef
     const question = rt.own(state.questions, sessionId)
     if (question === undefined || question.id !== questionId) throw Object.assign(new Error('This question is no longer open'), { code: 'bot/stale' })
-    const reply = questionReply(question, answer)
+    // The Bot carried on past the question, or other turns ran since: the answer is late.
+    const late = question.movedOn === true ? askedClock(question.askedAt) : undefined
+    const reply = questionReply(question, answer, { late })
     if (reply === undefined) throw Object.assign(new Error('Nothing to send'), { code: 'bot/invalid' })
     // Claim the question before queueing so a second answer is refused.
     delete state.questions[sessionId]
@@ -1028,7 +1036,7 @@ export function install(rt) {
     fetch: async (request) => {
       let body
       try { body = await request.json() } catch { body = {} }
-      const result = await handle(String(body?.endpoint ?? ''), body?.payload, request.signal)
+      const result = await handle(String(body?.endpoint ?? ''), body?.payload, request.signal, false)
       return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } })
     },
   }), 'ds-bot: api route')
