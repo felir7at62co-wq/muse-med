@@ -50,8 +50,8 @@ function runMediaCommand(source,handler){
  assert.ok(declaration,'The visible menu must resolve to a real command handler');
  const selected=[],characters={value:false},noop=()=>{};
  const action=compileFunction('return '+declaration,['router','showCharLibrary','showSceneLibrary','showPropLibrary',
-  'triggerImport','museLibTvVisible','showAiConfigDialog','toggleTheme'])
-  ({push:path=>selected.push(path)},characters,{value:false},{value:false},noop,{value:false},{value:false},noop);
+  'triggerImport','showAiConfigDialog','toggleTheme'])
+  ({push:path=>selected.push(path)},characters,{value:false},{value:false},noop,{value:false},noop);
  action('media');
  assert.deepEqual(selected,['/media-library']);
  action('characters');action('unsupported-command');
@@ -90,8 +90,10 @@ test('the project More menu and editor media button open the audio-capable libra
    snapshot.push({page:name,entry:'button',label:button[2].trim(),destination:selected[0]});
   }
   const visible=visibleTemplate(source);
-  assert.doesNotMatch(visible,/\/free-create/);
+  assert.doesNotMatch(visible,/\/free-create|LibTV/);
  }
+ const workbench=readFileSync(new URL('../extensions/muse-studio-workbench.vue',import.meta.url),'utf8');
+ assert.doesNotMatch(workbench,/MuseLibTvPanel|command="libtv"/);
  assert.deepEqual(snapshot,JSON.parse(readFileSync(new URL('./expected/muse-libtv-audio-navigation.json',import.meta.url),'utf8')));
 });
 

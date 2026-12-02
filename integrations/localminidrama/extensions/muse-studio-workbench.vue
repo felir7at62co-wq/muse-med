@@ -18,7 +18,6 @@
             <el-dropdown-item command="revisions">编辑记录与恢复</el-dropdown-item>
             <el-dropdown-item command="admission">生成提交记录</el-dropdown-item>
             <el-dropdown-item command="postproduction">视频后期处理</el-dropdown-item>
-            <el-dropdown-item command="libtv">LibTV API</el-dropdown-item>
             <el-dropdown-item command="migration">导入剧变迁移包</el-dropdown-item>
             <el-dropdown-item command="media" divided>媒体素材库</el-dropdown-item>
             <el-dropdown-item command="canvas">画布模式</el-dropdown-item>
@@ -204,7 +203,6 @@
       <MuseRevisionsPanel v-else-if="dialog === 'revisions'" :project-id="state.projectId" @restored="refreshProject" />
       <MuseAdmissionPanel v-else-if="dialog === 'admission'" />
       <MusePostproductionPanel v-else-if="dialog === 'postproduction'" :drama-id="state.projectId" @adopted="refreshProject" />
-      <MuseLibTvPanel v-else-if="dialog === 'libtv'" />
       <MuseJubianImportPanel v-else-if="dialog === 'migration'" @imported="refreshProject" />
     </el-dialog>
   </div>
@@ -226,7 +224,6 @@ import MuseAudioPanel from '@/components/MuseAudioPanel.vue'
 import MuseRevisionsPanel from '@/components/MuseRevisionsPanel.vue'
 import MuseAdmissionPanel from '@/components/MuseAdmissionPanel.vue'
 import MusePostproductionPanel from '@/components/MusePostproductionPanel.vue'
-import MuseLibTvPanel from '@/components/MuseLibTvPanel.vue'
 import MuseJubianImportPanel from '@/components/MuseJubianImportPanel.vue'
 import '@/styles/museStudioWorkbench.css'
 
@@ -239,7 +236,7 @@ const bridgeState = reactive({ available: false, pending: false, outcome: null }
 const bridge = createMuseStudioBridge({ onState: value => Object.assign(bridgeState, value) })
 const tabs = [{ id: 'script', label: '剧本', icon: Document }, { id: 'assets', label: '主体设定', icon: User },
   { id: 'packages', label: '分镜制作', icon: Film }, { id: 'output', label: '成片', icon: VideoPlay }]
-const dialogTitles = { budget: '项目预算与账目', audio: '声音与配音', revisions: '编辑记录与恢复', admission: '生成提交记录', postproduction: '视频后期处理', libtv: 'LibTV API', migration: '导入剧变迁移包' }
+const dialogTitles = { budget: '项目预算与账目', audio: '声音与配音', revisions: '编辑记录与恢复', admission: '生成提交记录', postproduction: '视频后期处理', migration: '导入剧变迁移包' }
 const dialogTitle = computed(() => dialogTitles[dialog.value] || '')
 const episode = computed(() => state.project?.episodes.find(item => item.id === state.episodeId))
 const selectedPackage = computed(() => state.packages.find(item => item.id === state.packageId))

@@ -11,6 +11,9 @@ English | [中文](README.zh.md)
 
 The separately deployed Muse account gateway lets users sign in with Feishu, view their groups and token usage, and use account-scoped speech transcription, administrator-granted reference reading, and private script storage. Desktop and workspace packages do not launch it or store its Volcengine or TOS credentials.
 
+
+Studio no longer accepts LibTV API, CLI or subtitle submissions. Historical usage and imported media remain readable through Studio.
+
 ## Administrator account overview
 
 An account with `admin: true` can open `/account` → account management, or `/admin`, to see account state, linked Feishu names and organization identifiers, recent login and explicit task activity, and connected Desktop counts. Online accounts are deduplicated across computers; connections do not establish human interaction. Registered accounts include legacy and test accounts. Linked-user counts include accounts with a verified Feishu binding. Today and seven-day activity use the latest explicit task event in the Asia/Shanghai calendar and omit disabled accounts; historical activity before reporting was enabled is unavailable. Ordinary accounts cannot open the page. Viewing this metadata does not expose private conversations or manuscripts. When `MUSE_CONSOLE_PAGES` is set to the console's path on this site, such as `/console`, `GET /admin` and an administrator's `GET /feedback` answer 302 to `<path>/admin` and `<path>/feedback`; other `/admin/…` pages, every POST and API, and the `/feedback` submission page for other accounts stay unchanged. A value that is not such a path stops the gateway at start.

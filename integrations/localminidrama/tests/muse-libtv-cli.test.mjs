@@ -269,6 +269,17 @@ test('schema versions and configured media quotas reject explicitly without chan
  const f=await fixture(t,{config:{max_results:1}});f.service.reserve(f.db,f.cfg,f.input);f.upload(f.photo,{resultId:'one'});assert.throws(()=>f.upload(f.photo,{resultId:'two'}),{code:'libtv_cli_operation_media_quota'});assert.equal(f.service.get(f.db,f.cfg,f.input.operation_id).budget.reserved_minor,40);f.db.prepare('UPDATE muse_libtv_cli_schema SET version=4').run();assert.throws(()=>f.service.schema(f.db,f.cfg),{code:'libtv_cli_unsupported_schema'});
 });
 
-test('the CLI planner registers only owned routes and keeps both native lineage wrappers explicit',async t=>{
- const root=await mkdtemp(join(tmpdir(),'muse-cli-plan-'));t.after(async()=>{assert.equal(dirname(resolve(root)),resolve(tmpdir()));await rm(root,{recursive:true,force:true});});const read=path=>path.replaceAll('\\','/').endsWith('routes/index.js')?'function setup(){\n  return r;\n}':'module.exports={getById(){return null}};';const result=planMuseLibTvCli(root,read);assert.equal(result.length,7);for(const[file,source]of result)if(file.endsWith('.js'))assert.doesNotThrow(()=>new Function(source));assert.match(result.find(([file])=>file.endsWith('imageService.js'))[1],/generationOrigin\(db,'image',id\)/);assert.throws(()=>planMuseLibTvCli(root,path=>path.replaceAll('\\','/').endsWith('routes/index.js')?'return router;':read(path)),/does not match/);const mapped=new Map(result);assert.throws(()=>planMuseLibTvCli(root,path=>mapped.get(path)??read(path)),/already installed/);
+test('the retired CLI planner keeps historical media lineage without installing routes',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'muse-cli-plan-'));
+ t.after(async()=>{assert.equal(dirname(resolve(root)),resolve(tmpdir()));await rm(root,{recursive:true,force:true});});
+ const read=()=>'module.exports={getById(){return null}};';
+ const result=planMuseLibTvCli(root,read);
+ assert.equal(result.length,5);
+ for(const [file,source] of result){
+  assert.doesNotMatch(file,/Routes|routes/);
+  if(file.endsWith('.js'))assert.doesNotThrow(()=>new Function(source));
+ }
+ assert.match(result.find(([file])=>file.endsWith('imageService.js'))[1],/generationOrigin\(db,'image',id\)/);
+ const mapped=new Map(result);
+ assert.throws(()=>planMuseLibTvCli(root,path=>mapped.get(path)??read(path)),/already installed/);
 });
