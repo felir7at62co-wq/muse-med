@@ -19,11 +19,20 @@ export type MediaPostprocessClient = Pick<MuseAccountService,
 
 type PostprocessStage = MuseMediaPostprocessInput['operation']
 type Decision = { route: 'jubian' }
-  | { route: 'backup'; ledgerKey: string; reason: string | undefined; beforeReserve: () => Promise<void> }
+  | { route: 'backup'; jobKey: MuseMediaPostprocessJobKey; ledgerKey: string; reason: string | undefined; beforeReserve: () => Promise<void> }
   | { route: 'mediakit'; result: Record<string, unknown> }
 const bindingSchema = z.object({ stage: z.enum(['upscale', 'erase_subtitle']), taskId: z.number().int().positive(),
   requestDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
   jobKey: z.string().regex(/^[a-f0-9]{64}$/u).transform(value => brandString<MuseMediaPostprocessJobKey>(value)) })
+
+/**
+ * Locate a gateway reservation, including those created before per-source erasure receipts.
+ * @param key - Caller idempotency key.
+ * @returns The gateway's private ledger key.
+ */
+export function mediaPostprocessLedgerKey(key: string): string {
+  return 'muse-mediakit-' + createHash('sha256').update(key).digest('hex')
+}
 
 function bindingPath(ledger: JubianLedger, key: string) {
   return join(ledger.root, 'media-postprocess', createHash('sha256').update(key).digest('hex') + '.json')
@@ -48,7 +57,7 @@ function mediaKitResult(jobKey: MuseMediaPostprocessJobKey,
   budget: ReturnType<typeof recordedWriteBudget>, replayed: boolean, gateway: MediaPostprocessClient,
   signal?: AbortSignal): Decision {
   if (reported.state === 'rejected') return {
-    route: 'backup', ledgerKey: 'muse-mediakit-backup-' + jobKey, reason: reported.code,
+    route: 'backup', jobKey, ledgerKey: 'muse-mediakit-backup-' + jobKey, reason: reported.code,
     beforeReserve: async () => {
       const claimed = await gateway.claimMediaPostprocessFallback(jobKey, signal)
       if (!claimed) throw new JubianError('CONTRACT_CHANGED',
@@ -83,7 +92,7 @@ export async function routeMediaPostprocess(client: Pick<JubianClient, 'assertHi
   gateway: MediaPostprocessClient | undefined, readInput: () => Promise<MuseMediaPostprocessInput>,
   signal?: AbortSignal, readJubianCredential?: () => Promise<string | undefined>,
   beforeErasure?: (job: MuseMediaPostprocessJobKey) => Promise<void>, recoveryGateway?: MediaPostprocessClient): Promise<Decision> {
-  const primaryKey = 'muse-mediakit-' + createHash('sha256').update(key).digest('hex')
+  const primaryKey = mediaPostprocessLedgerKey(key)
   if (await ledger.find(key)) return { route: 'jubian' }
   const prior = await ledger.find(primaryKey)
   if (prior !== undefined) {
@@ -95,7 +104,7 @@ export async function routeMediaPostprocess(client: Pick<JubianClient, 'assertHi
     }
     const ledgerKey = 'muse-mediakit-backup-' + binding.jobKey
     if (stage === 'erase_subtitle' && await ledger.find(ledgerKey) !== undefined) return {
-      route: 'backup', ledgerKey, reason: undefined,
+      route: 'backup', jobKey: binding.jobKey, ledgerKey, reason: undefined,
       beforeReserve: () => Promise.reject(new JubianError('CONTRACT_CHANGED', '已登记的剧变备用任务缺失，请用原 key 对账。')),
     }
     const account = gateway ?? recoveryGateway

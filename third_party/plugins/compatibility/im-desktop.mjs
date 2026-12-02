@@ -44,7 +44,7 @@ export function applyImDesktopCompatibility(directory) {
         readSessionWorkspace: async sessionId => ctx.sessions.get(sessionId)?.header.cwd
           ?? (await ctx.sessionPersistence.stat(sessionId))?.header.cwd,
       });
-      const sessionScope = config.museSession?.forBot(id, botConfig.appId, workspaceScope, workspaces) ?? workspaceScope;`],
+      const sessionScope = config.museSession?.forBot(id, botConfig, workspaceScope, workspaces) ?? workspaceScope;`],
     ['        harness: workspaceScope.harness,\n        state: workspaceScope.state,', '        harness: sessionScope.harness,\n        state: sessionScope.state,'],
     ['        accessPolicy: accessPolicyProvider(workspaces, id, {', '        museAdmission: sessionScope.admission ?? config.museAdmission?.forBot(id, workspaces),\n        accessPolicy: accessPolicyProvider(workspaces, id, {'],
   ])
@@ -117,11 +117,22 @@ export function applyImDesktopCompatibility(directory) {
   async #acceptWithHistory(event) {`],
     ['  #accept(event) {', '  async #accept(event) {'],
     ['    // Register a managed-topic root only after access is allowed, so a', `    try {
+      const notice = !isBotSender(event) && event.message.message_type === 'text'
+        && commandText && !commandText.startsWith('/') ? this.#museAdmission?.findNotice?.(event) : undefined;
+      // Opening a different Session requires the same permission as choosing it in the IM menu.
+      if (notice && this.#state.sessionFor(key) !== notice.sessionId) {
+        const bindingAccess = evaluateInboundAccess(this.#accessPolicy, { conversationType, senderIds: senderOpenId(event), isCommand: true });
+        if (!this.#accessPolicy || !bindingAccess.allowed) {
+          this.#acceptedMessageIds.set(messageId, null);
+          return this.#finishAccessDecision(event, messageId, { allowed: false, reason: 'command-not-allowed' });
+        }
+      }
       if (this.#museAdmission && !await this.#museAdmission.message(event, this.#state, {
         replyInThread: this.#anchorTopicReply.get(messageId) === true,
         client: this.#client, signal: this.#signal,
       })) return;
       if (this.#signal?.aborted) return;
+      if (notice) key = await this.#museAdmission.bindNotice(notice);
     } catch (error) {
       await this.#sendFailure(event.message.chat_id, error, { logLabel: 'Muse Bot routing', replyTo: messageId });
       return;
@@ -140,11 +151,15 @@ export function applyImDesktopCompatibility(directory) {
     ["  if (key === 'feishu' || key === 'qq') {", "  if (key === 'feishu') return initialAccessPolicyFor(channel, config);\n  if (key === 'qq') {"],
   ])
   edit(directory, 'plugin-src/host/index.mjs', 'd0ae0ef86e4db327391f057226178564338ef2f7e2c20f0ddd687a399ad86170', [
+    ['          receiptVersion: 1,', `          receiptVersion: 1,
+          ...(config.feishu?.museSession?.sendNotice ? {
+            sendSessionNotice: (...args) => config.feishu.museSession.sendNotice(deliveryService, ...args),
+          } : {}),`],
     ["import { installOutboundArtifactTool } from '../../src/channels/shared/semantic/artifact.mjs';", "import { createOutboundArtifactTool, outboundArtifactRegistry } from '../../src/channels/shared/semantic/artifact.mjs';\nimport { installMuseImFiles } from '../../lib/muse-im-files.mjs';"],
     ['        installOutboundArtifactTool(artifactCtx);', '        installMuseImFiles(artifactCtx, { registry: outboundArtifactRegistry, createTool: createOutboundArtifactTool, maxFileBytes: config.feishu.maxFileBytes });'],
     ['      installOutboundArtifactTool(ctx);', '      installMuseImFiles(ctx, { registry: outboundArtifactRegistry, createTool: createOutboundArtifactTool, maxFileBytes: config.feishu.maxFileBytes });'],
   ])
-  for (const file of ['muse-im-channel.mjs', 'muse-im-admission.mjs', 'muse-im-migration.mjs', 'muse-feishu-reliability.mjs', 'muse-im-socket.mjs', 'muse-im-files.mjs', 'muse-im-workspace.mjs', 'muse-im-team.mjs']) {
+  for (const file of ['muse-im-channel.mjs', 'muse-im-admission.mjs', 'muse-im-migration.mjs', 'muse-feishu-reliability.mjs', 'muse-im-socket.mjs', 'muse-im-files.mjs', 'muse-im-workspace.mjs', 'muse-im-team.mjs', 'muse-im-notifications.mjs']) {
     cpSync(join(import.meta.dirname, file), join(directory, 'lib', file === 'muse-im-channel.mjs' ? 'index.js' : file))
   }
   const manifestPath = join(directory, 'package.json')

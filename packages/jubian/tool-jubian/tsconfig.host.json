@@ -57,6 +57,7 @@
     "src/types.ts",
     "src/write.ts",
     "src/erase-attempt.ts",
+    "src/legacy-erase-binding.ts",
     "src/watch.ts",
     "src/generation-watch.ts",
     "src/generation-binding.ts",
