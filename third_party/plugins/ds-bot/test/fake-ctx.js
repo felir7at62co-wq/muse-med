@@ -50,11 +50,13 @@ export function fakeContext({ services = {} } = {}) {
   const disposers = []
   const registeredTools = new Map()
   const guards = []
-  // Listeners by event name, in registration order.
+  // Listeners by event name, in registration order; `prepended` keeps the ones registered with `prepend` apart.
   const listeners = new Map()
+  const prepended = new Map()
   const sections = new Map()
   const ctx = {
     calls,
+    prepended,
     registeredTools,
     guards,
     listeners,
@@ -68,6 +70,7 @@ export function fakeContext({ services = {} } = {}) {
     on(name, listener, options) {
       calls.push(`on ${name}${options?.prepend ? ' (prepend)' : ''}`)
       listeners.set(name, [...(listeners.get(name) ?? []), listener])
+      if (options?.prepend) prepended.set(name, [...(prepended.get(name) ?? []), listener])
       return () => {}
     },
     // Calls the plain listeners of an event; middleware (with `next`) is not run.
