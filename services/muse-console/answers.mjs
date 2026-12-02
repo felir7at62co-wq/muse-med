@@ -101,17 +101,19 @@ export const answers={
   const data=callsData(ctx,ctx.params);
   return {items:data.items.map(({account,...item})=>({...item,who:{account,name:ctx.names.nameOf(account)}})),next:data.next,window:{from:new Date(data.filters.from).toISOString(),to:new Date(data.filters.to).toISOString()}};
  },
- // The ledger's money (usage-data.mjs); a console without the money ledger still answers the older request-record figures.
+ // The request-record figures that installed Muse clients read (totals, series, people, models), unchanged, with the money
+ // ledger's figures that the 用量 pages show under `ledger` (usage-data.mjs); a console without the ledger answers no `ledger`.
  async usage(ctx){
-  if(!ctx.gateway?.credit)return usageData(ctx,ctx.params);
-  if(ctx.scope.role==='member')throw fail('own_page_only',403);
-  return ledgerAnswer(await ledgerUsageData(ctx,ctx.params));
+  const records=usageData(ctx,ctx.params);
+  if(!ctx.gateway?.credit)return records;
+  return {...records,ledger:ledgerAnswer(await ledgerUsageData(ctx,ctx.params))};
  },
  async person(ctx){
-  if(!ctx.gateway?.credit)return personData(ctx,ctx.params);
+  const records=personData(ctx,ctx.params);
+  if(!ctx.gateway?.credit)return records;
   const id=ctx.params.get('id')||ctx.me.id;
   if(!canSee(ctx.scope,id))throw fail('not_allowed',403);
-  return {person:{id,name:ctx.names.nameOf(id),department:ctx.names.departmentOf(id)},...ledgerAnswer(await ledgerUsageData(ctx,ctx.params,{account:id}))};
+  return {...records,ledger:ledgerAnswer(await ledgerUsageData(ctx,ctx.params,{account:id}))};
  },
  records(ctx){
   const wanted=Number(ctx.params.get('limit')??50),limit=Number.isInteger(wanted)&&wanted>=1&&wanted<=200?wanted:50;

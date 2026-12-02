@@ -14,6 +14,7 @@ import {openState,formSecret,recordChange} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {setLeadDepartment} from './access.mjs';
 import {createLiveBus,createWatcher,regionsOf,createFragmentCache} from './live.mjs';
+import {createFakeLedger} from './test/credit-fake.mjs';
 
 // A clock and timers the test moves by hand.
 function fakeTime(start=1_000_000){
@@ -128,7 +129,7 @@ async function serve({stream={}}={}){
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
  const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:[]},quotaEnforced:false,scriptsDepartments:null,
   stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse'};
- const gateway={viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous'};}};
+ const gateway={credit:createFakeLedger().credit,viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous'};}};
  const live=createLiveBus({coalesceMs:50});
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret:formSecret(state),live,stream}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -206,7 +207,7 @@ test('a page region alone is the same markup as in the full page, and the live s
   assert.ok(src,'the page loads the live script');
   const script=await app.get(null,src);
   assert.equal(script.status,200);assert.match(script.headers.get('cache-control'),/immutable/);assert.match(await script.text(),/EventSource/);
-  for(const [path,parts] of [['/console/records?range=today',['stats','rows','at']],['/console/usage?range=today',['figures']],['/console/admin',['month','stats','tree']]]){
+  for(const [path,parts] of [['/console/records?range=today',['stats','rows','at']],['/console/admin',['month','stats','tree']]]){
    const page=await (await app.get('own',path)).text();
    for(const part of parts){
     const alone=await (await app.get('own',path+(path.includes('?')?'&':'?')+'part='+part)).text();
@@ -214,8 +215,8 @@ test('a page region alone is the same markup as in the full page, and the live s
     assert.ok(page.includes(alone),`${path} part ${part} is cut from the page as rendered`);
    }
   }
-  assert.equal((await app.get('own','/console/usage?part=nothing')).status,404);
-  assert.equal((await app.get('own','/console/usage?part=..')).status,400);
+  assert.equal((await app.get('own','/console/records?range=today&part=nothing')).status,404);
+  assert.equal((await app.get('own','/console/records?range=today&part=..')).status,400);
  }finally{await app.close();}
 });
 

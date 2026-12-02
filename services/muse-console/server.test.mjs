@@ -242,6 +242,20 @@ test('a lead sees the members of assigned departments; administrators see everyo
  }finally{await app.close();}
 });
 
+test('the usage answers keep the record figures installed Muse clients read, and carry the ledger figures of the 用量 pages',async()=>{
+ const app=await serve();
+ try{
+  const read=async(who,path)=>{const response=await app.get(null,'/console/api/'+path,{headers:{'x-muse-account-token':who}});assert.equal(response.status,200,path);return response.json();};
+  const usage=await read('own','usage?range=today');
+  for(const key of ['totals','series','people','models','mediaConnected','range'])assert.ok(Object.hasOwn(usage,key),'usage.'+key);
+  assert.ok(Array.isArray(usage.ledger.rows)&&usage.ledger.rows.length>0,'the ledger tree rides along');
+  assert.ok(Array.isArray(usage.ledger.services));
+  const person=await read('c','person');
+  assert.equal(person.person.id,'u3');assert.ok(Object.hasOwn(person,'totals'));
+  assert.ok(Array.isArray(person.ledger.services));
+ }finally{await app.close();}
+});
+
 test('quota forms need the site origin and the session token; a used-up quota lands on the stop list',async()=>{
  const app=await serve();
  try{

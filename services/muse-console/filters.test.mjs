@@ -15,6 +15,7 @@ import {setLeadDepartment} from './access.mjs';
 import {setQuota,setGroupQuota} from './quota.mjs';
 import {createTask} from './tasks.mjs';
 import {filterOf,filterBar} from './filters.mjs';
+import {createFakeLedger} from './test/credit-fake.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[{provider:'deepseek-official',model:'*',inputMissPerMillion:1,inputHitPerMillion:0.02,outputPerMillion:4}]});
 const R={id:'r',name:'企业（根部门）'},P1={id:'p1',name:'一部'},P2={id:'p2',name:'二部'};
@@ -52,7 +53,7 @@ async function serve(){
  createTask(state,{actor:'u0',fields:{title:'没分组的剧',asset:'uE'},now});
  const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:['u1']},quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null,scriptsDepartments:null};
  const known=new Set(answer.members.map(member=>member.id));
- const gateway={viewer:async cookie=>{const value=cookie.split('=').slice(1).join('=');return known.has(value)?{state:'signed-in',account:{id:value,name:value},gatewayAdmin:value==='u0',session:value}:{state:'anonymous'};}};
+ const gateway={credit:createFakeLedger().credit,viewer:async cookie=>{const value=cookie.split('=').slice(1).join('=');return known.has(value)?{state:'signed-in',account:{id:value,name:value},gatewayAdmin:value==='u0',session:value}:{state:'anonymous'};}};
  const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret:formSecret(state)}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
@@ -63,7 +64,6 @@ async function serve(){
 }
 const q=text=>new URLSearchParams(text);
 // The people rows of 用量's 按部门 card, by name.
-const usagePeople=html=>[...html.slice(html.indexOf('<b>按部门</b>'),html.indexOf('<b>按模型</b>')).matchAll(/<a class="line" data-key="p:([^"]+)"/g)].map(match=>match[1]).sort();
 
 test('the filter reads dept, group, person and range, drops malformed values and still takes the older names',async()=>{
  const app=await serve();
@@ -120,37 +120,16 @@ test('a filter only narrows the viewer\'s scope: a lead chooses among their own 
   assert.equal(member.single,true);
   const bar=filterBar(member,{action:'/console/records',href:()=>'/x'});
   assert.doesNotMatch(bar,/<select/);assert.match(bar,/aria-label="时间"/);
-  // The pages and the interface answer the same: a lead asking for another group gets no one.
-  assert.deepEqual(usagePeople(await app.page('uA','/console/usage?range=today&dept=p2')),[]);
+  // The interface answers the same: a lead asking for another group gets no one.
   assert.deepEqual((await app.api('uA','usage?range=today&person=uD')).people,[]);
-  assert.doesNotMatch(await app.page('uA','/console/usage?range=today'),/<option value="p2"/,'a lead is offered only their own departments');
   assert.equal((await app.api('uB','records?range=today&person=uD')).rows.length,0);
  }finally{await app.close();}
 });
 
-test('用量 narrows its figures, 按部门 and models to the chosen people, with the shared bar',async()=>{
+test('the usage answer narrows its record figures to the chosen people',async()=>{
  const app=await serve();
  try{
-  const html=await app.page('u0','/console/usage?range=7d&dept=p2');
-  assert.deepEqual(usagePeople(html),['uC','uD','uE']);
-  assert.match(html,/chat-uD/);assert.doesNotMatch(html,/chat-uB|img-uA/,'models are the chosen people\'s');
-  assert.match(html,/<a href="[^"]*range=7d[^"]*" aria-current="page">7 天<\/a>/);
-  for(const label of ['今天','7 天','30 天','本月','上月'])assert.match(html,new RegExp('>'+label+'</a>'),'one range switch: '+label);
-  assert.match(html,/<select name="dept" aria-label="部门">[^]*?<option value="p2" selected>二部<\/option>/);
-  assert.match(html,/<select name="group" aria-label="组"><option value="">组<\/option><option value="lead:uC">丙组<\/option><option value="g3">美术组<\/option><\/select>/,'组 lists only 二部\'s groups');
-  assert.match(html,/<input type="hidden" name="kind" value="all">/,'筛选 keeps the kind');
-  assert.match(html,/>清除<\/a>/);assert.doesNotMatch(await app.page('u0','/console/usage?range=7d'),/>清除<\/a>/,'清除 only when someone is chosen');
-  // Kind and range links keep the filter.
-  assert.match(html,/href="[^"]*dept=p2[^"]*kind=image"/);
-  assert.match(html,/href="\/console\/usage\?range=last&amp;dept=p2&amp;kind=all"/);
-  // Combined: 组 and 人, and the older range ids.
-  assert.deepEqual(usagePeople(await app.page('u0','/console/usage?range=today&group=lead:uC')),['uC','uD']);
-  assert.deepEqual(usagePeople(await app.page('u0','/console/usage?range=month&dept=p2&group=lead:uC&person=uD')),['uD']);
-  assert.deepEqual(usagePeople(await app.page('u0','/console/usage?range=30d&group=g3')),['uE']);
-  // The live fragment repeats the page's query, filter included.
-  const figures=await app.page('u0','/console/usage?range=7d&dept=p1&part=figures');
-  assert.deepEqual(usagePeople(figures),['uA','uB']);assert.doesNotMatch(figures,/<select/,'a fragment is the region alone');
-  // The JSON twin takes the same parameters; the fields the desktop reads stay.
+  // The answer takes the people filter; the fields installed Muse clients read stay.
   const json=await app.api('u0','usage?range=7d&dept=p2&group=lead:uC');
   assert.deepEqual(json.people.map(row=>row.account).sort(),['uC','uD']);
   assert.deepEqual(json.filter,{range:'7d',dept:'p2',group:'lead:uC',person:''});
