@@ -466,6 +466,18 @@ export function resolveVideoModel(catalogue: unknown, intent: unknown): Seedance
 }
 
 /**
+ * The required image-reference type when a known route was saved with prompt-only generation.
+ * Only this model and channel have been verified. The generation ID comes from the live catalogue.
+ * @param config - Saved storyboard model settings.
+ * @returns The reference type for a conflicting configuration, or undefined.
+ */
+export function referenceVideoModeCorrection(config: Record<string, unknown>): number | undefined {
+  if (config.modelId === 'doubao-seedance-2.5' && config.platformId === 'FZ_HUAN_CHANG'
+    && wireText(config.genType)?.trim() === '4') return 3
+  return undefined
+}
+
+/**
  * Read the ordered storyboard materials, whatever form the provider used.
  * @param storyboard - A raw storyboard snapshot.
  * @returns The material list and whether the provider had serialized it as JSON.
@@ -687,6 +699,11 @@ export function buildNativeVideoPreview(input: NativePreviewInput): NativeVideoP
   }
   const { materials, prompt, config } = validatedVideoMaterials(input.storyboard, input.assets)
   const model = resolveVideoModel(input.models, config)
+  const referenceType = referenceVideoModeCorrection({ ...model })
+  if (referenceType !== undefined) throw new JubianError('INVALID_ARGUMENT',
+    'VIDEO_REFERENCE_MODE_REQUIRED: 这张卡已绑定图片，但欢畅 Seedance 2.5 保存的是提示词模式。'
+    + `请通过 jubian_storyboard edit_preview → edit_apply 将 changes.genType 改为 ${referenceType}，`
+    + '重新预览并核对素材后再提交。本次没有发送付费请求。')
   const payload: Record<string, unknown> = { ...input.storyboard }
   payload.storyboardMaterialList = materials.map(material => ({ ...material }))
   payload.isGenerate = 1

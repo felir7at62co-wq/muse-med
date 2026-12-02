@@ -47,7 +47,7 @@ export type { SelectionState, SubjectSelectionInput, SubjectSelectionPlan,
 export { FAILED_STATUSES, NATIVE_MODEL_FIELDS, SUCCESS_STATUSES, assertImageReferenceConsistency, buildNativeVideoPreview,
   childrenOf, classifyExistingNativeMatches, classifyNewNativeCandidates, isRelatedTaskCandidate,
   matchesNativeEpisode, nativeEpisodeScope, nativeModelSignature, nativeObservablePrompt, nativeResultUrls,
-  normalizedPrompt, readBackIdentity,
+  normalizedPrompt, readBackIdentity, referenceVideoModeCorrection,
   responseRecords, resolveVideoModel, seedanceVideoVersion, validateVideoDuration, stableJson, stableSha256, storyboardMaterials,
   subjectIdentitySignature, submissionSemantics, taskIdOf, taskSemanticFields, taskStatusOf,
   terminalOutcome, validateNativeVideoPreview, validatedVideoMaterials, wireText } from './native.ts'

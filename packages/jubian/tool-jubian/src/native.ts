@@ -34,7 +34,8 @@ import {
   classifyNewNativeCandidates, isExplicitUnusedSubject, isRelatedTaskCandidate, matchesNativeEpisode, nativeEpisodeScope, nativeResultUrls,
   responseRecords, stableJson, stableSha256, submissionSemantics, storyboardMaterials, taskIdOf, taskSemanticFields, taskStatusOf,
   validateNativeVideoPreview, verifySubjectSelection, wireText,
-  referenceAudioUrls, normalizedPrompt, resolveMaterialChannelIds, subjectIdentitySignature,
+  referenceAudioUrls, normalizedPrompt, referenceVideoModeCorrection, resolveMaterialChannelIds, resolveVideoModel,
+  subjectIdentitySignature,
 } from '@deepseek-ai/dsh-jubian-api'
 import type { HydratedTask, NativeClaim, NativeClaimExpectation, NativeEpisodeScope, NativeVideoPreview,
   SubjectIdentityItem, SubjectSelectionRequest } from '@deepseek-ai/dsh-jubian-api'
@@ -921,8 +922,28 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
     parents.push(await parentAsset(client, assetId))
   }
   const plan = buildSubjectSelection({ storyboard, selections, subjectRows, parentAssets: parents })
+  const rawConfig = plan.payload.modelConfig
+  const config = object(typeof rawConfig === 'string' ? JSON.parse(rawConfig) : rawConfig)
+  const referenceType = selections.length === 0 ? undefined : referenceVideoModeCorrection(config)
+  const auditBeforeSave = () => selectionStage('before_save_task_audit', 'No selection PUT was sent by this call.',
+    () => listAllVideoTasks(client, scriptId, { selectionAudit: true }))
+  // A mode change makes a new generation fingerprint. Keep cards with earlier tasks
+  // on their original mode until the user explicitly reviews the existing results.
+  const correctionAudit = referenceType !== undefined && await ledger.find(key) === undefined
+    ? await auditBeforeSave() : undefined
+  let referenceMode: { genType: number; modelGenerationTypeId: number } | undefined
+  if (referenceType !== undefined
+    && correctionAudit?.every(record => !isRelatedTaskCandidate(record, scriptId, storyboardId)) === true) {
+    const { genType, modelGenerationTypeId } = await selectionStage('reference_mode_catalogue',
+      'No selection PUT was sent. Read the current catalogue and use a supported reference type.',
+      async () => resolveVideoModel(await videoCatalogue(client), { ...config, genType: referenceType }))
+    referenceMode = { genType, modelGenerationTypeId }
+    const corrected = { ...config, ...referenceMode }
+    plan.payload.modelConfig = typeof rawConfig === 'string' ? JSON.stringify(corrected) : corrected
+  }
   const modelMismatch = '卡片回读的模型设置与本次会话选择不一致。查看 video_model_readback，先准备并核对模型设置，再决定是否生成。'
-  if (plan.status === 'already_applied') {
+  const referenceReview = '这张卡仍是提示词模式。先核对已有任务和原键；如需重新生成，先预览并保存参考图模式，再重新预览视频。'
+  if (plan.status === 'already_applied' && referenceMode === undefined) {
     await clearReselection(ledger, scriptId, storyboardId, (typeof storyboard.modelConfig === 'string'
       ? JSON.parse(storyboard.modelConfig) as Record<string, unknown> : object(storyboard.modelConfig)).prompt)
     const modelReadback = selectedModelReadback(storyboard, expectedModel)
@@ -931,10 +952,10 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
       verified_readback: verifySubjectSelection(storyboard, plan.after).verified_readback,
       ...(modelReadback === undefined ? {} : { video_model_readback: modelReadback }),
       next: '分镜已经保存的就是这个选择：没有发送 PUT，也没有收费。'
+        + (referenceType === undefined ? '' : referenceReview)
         + (modelReadback?.status === 'differs_from_session' ? modelMismatch : '') }
   }
-  const beforeRecords = await selectionStage('before_save_task_audit', 'No selection PUT was sent by this call.',
-    () => listAllVideoTasks(client, scriptId, { selectionAudit: true }))
+  const beforeRecords = correctionAudit ?? await auditBeforeSave()
   const beforeIds = new Set<string>()
   for (const record of beforeRecords) {
     if (!isRelatedTaskCandidate(record, scriptId, storyboardId)) continue
@@ -961,9 +982,18 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
   const verification = verifySubjectSelection(verified, plan.after)
   if (!verification.matches) throw new JubianError('CONTRACT_CHANGED',
     `POST_PUT_VERIFY_MISMATCH: selection PUT accepted; expected=${JSON.stringify(plan.after.orderedMaterials)}, actual=${JSON.stringify(verification.verified_readback)}; referenceSources=${JSON.stringify(verification.source_matches)}; materialHashChanged=${plan.after.orderedMaterialsSha256 !== verification.state.orderedMaterialsSha256}; promptChanged=${plan.after.promptSha256 !== verification.state.promptSha256}. Read the storyboard to reconcile; do not submit video or assume the write failed.`)
-  if (newRelated.length === 0) await clearReselection(ledger, scriptId, storyboardId, (typeof verified.modelConfig === 'string'
-    ? JSON.parse(verified.modelConfig) as Record<string, unknown> : object(verified.modelConfig)).prompt)
+  const savedConfig = object(typeof verified.modelConfig === 'string' ? JSON.parse(verified.modelConfig) : verified.modelConfig)
+  if (newRelated.length === 0 && referenceMode !== undefined
+    && (wireText(savedConfig.genType)?.trim() !== String(referenceMode.genType)
+      || wireText(savedConfig.modelGenerationTypeId)?.trim() !== String(referenceMode.modelGenerationTypeId))) {
+    throw new JubianError('CONTRACT_CHANGED',
+      'POST_PUT_REFERENCE_MODE_MISMATCH: 剧变回读的参考图模式与提交值不一致。保留原键对账，暂停生成。')
+  }
+  if (newRelated.length === 0) await clearReselection(ledger, scriptId, storyboardId, savedConfig.prompt)
   const modelReadback = selectedModelReadback(verified, expectedModel)
+  const nextForVerifiedSelection = referenceType !== undefined && referenceVideoModeCorrection(savedConfig) !== undefined
+    ? '选择已保存并回读一致（isGenerate=0，未收费）。' + referenceReview
+    : '选择已保存并回读一致（isGenerate=0，未收费）。下一步是 prepare_video。'
   return { ...result, operation: plan.operation, scriptId, storyboardId,
     before: plan.before, after: plan.after, verification, verified_readback: verification.verified_readback,
     ...(modelReadback === undefined ? {} : { video_model_readback: modelReadback }),
@@ -974,7 +1004,7 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
         + '不要再调用 prepare_video/submit_video。'
       : modelReadback?.status === 'differs_from_session'
         ? '素材已保存并回读一致（isGenerate=0，未收费）。' + modelMismatch
-        : '选择已保存并回读一致（isGenerate=0，未收费）。下一步是 prepare_video。' }
+        : nextForVerifiedSelection }
 }
 
 /**
