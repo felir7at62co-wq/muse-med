@@ -59,6 +59,9 @@ class GeneratedVoiceAssets(unittest.TestCase):
             self.assertEqual(source.read_bytes(), before)
             self.assertEqual(first["track"]["duration_seconds"], 5)
             self.assertFalse(first["track"]["usable_as_voice_reference"])
+            candidate = next(item for item in first["characters"] if item["status"] == "candidate")
+            self.assertEqual(candidate["resume_at"], "verify_speaker_and_check_inventory")
+            self.assertEqual(candidate["upload_if_missing"], {"method": "upload_audio", "audio_path": str(root / candidate["path"])})
             saved = self.ledger(root)
             self.assertEqual(len(saved["samples"]), 1)
             self.assertEqual(saved["samples"][0]["duration_seconds"], 2)
@@ -110,6 +113,24 @@ class GeneratedVoiceAssets(unittest.TestCase):
             result = module.prepare(root, "request.json")
             self.assertEqual(result["characters"], [{"character_id": "lu", "status": "needs_interval"}])
             self.assertEqual(self.ledger(root)["samples"], [])
+
+    def test_resumes_remote_voice_evidence_without_uploading_the_sample_again(self):
+        module = self.load()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.project(root)
+            prepared = module.prepare(root, "request.json")
+            saved = self.ledger(root)
+            sample = saved["samples"][0]
+            for fields, expected in [({"url": "https://cdn.example.test/voice.wav"}, "reconcile_registration"),
+                                     ({"asset_id": 2718}, "audio_get"), ({"status": "archived"}, None)]:
+                sample.update(fields)
+                Path(prepared["manifest"]).write_text(json.dumps(saved), encoding="utf-8")
+                result = module.prepare(root, "request.json")
+                speaker = next(item for item in result["characters"] if item.get("sample_id") == sample["id"])
+                self.assertEqual(speaker.get("resume_at"), expected)
+                self.assertNotIn("upload_if_missing", speaker)
+                self.assertEqual(result["remote_writes"], 0)
 
     def test_changed_candidate_or_source_is_not_silently_replaced(self):
         module = self.load()

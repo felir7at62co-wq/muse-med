@@ -1,4 +1,5 @@
 /** Reconcile rejected episode presentations with later native deliveries in the same assignment. */
+import { realpath } from 'node:fs/promises'
 import { basename, dirname, extname, resolve } from 'node:path'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
@@ -15,6 +16,16 @@ export function pathKey(file: string): string {
   const absolute = resolve(file)
   return process.platform === 'win32' ? absolute.toLowerCase() : absolute
 }
+
+async function directoryKey(directory: string): Promise<string> {
+  // The native presentation records physical paths. Historical tool arguments can use a junction or 8.3 name.
+  try { return pathKey(await realpath(directory)) } catch { return pathKey(directory) }
+}
+
+async function presentedFileKey(file: string): Promise<string> {
+  return pathKey(resolve(await directoryKey(dirname(file)), basename(file)))
+}
+
 function attemptPaths(raw: string): string[] {
   try { return presentation.parse(JSON.parse(raw)).files.map(file => file.path) }
   catch { return [] }
@@ -50,18 +61,22 @@ export async function missingEpisodeDeliveries(events: readonly SessionEvent[], 
       for (const path of attemptPaths(call.raw)) {
         if (!videos.has(extname(path).toLowerCase())) continue
         const file = resolve(call.directory, path), project = await projectOf(file)
-        if (project !== undefined) missing.set(pathKey(file), { project: pathKey(project), episode: episodeKey(file) })
+        if (project !== undefined) {
+          missing.set(await presentedFileKey(file), { project: await directoryKey(project), episode: episodeKey(file) })
+        }
       }
     }
     if (missing.size === 0 || event.type !== 'deliverables/presented') continue
     for (const { path } of event.data.files) {
       const file = resolve(directory, path)
-      missing.delete(pathKey(file))
-      if (!videos.has(extname(file).toLowerCase()) || !acceptedDirs.has(basename(dirname(file)))) continue
+      if (!videos.has(extname(file).toLowerCase())) continue
+      missing.delete(await presentedFileKey(file))
+      if (!acceptedDirs.has(basename(dirname(file)))) continue
       const episode = episodeKey(file), project = await projectOf(file)
       if (episode === undefined || project === undefined) continue
+      const key = await directoryKey(project)
       for (const [original, prior] of missing) {
-        if (prior.episode === episode && prior.project === pathKey(project)) missing.delete(original)
+        if (prior.episode === episode && prior.project === key) missing.delete(original)
       }
     }
   }

@@ -38,8 +38,15 @@ function noticeText(run: GenerationWatchRun): string {
   const packs = run.packs.map(pack => ({ idempotency_key: pack.key, task_id: pack.taskId,
     status: pack.outcome?.status, detail: pack.outcome?.detail,
     subtask_ids: pack.outcome?.outputs?.map(output => output.subtask_id) }))
+  const voiceFollowup = packs.some(pack => pack.status === 'succeeded')
+    ? ' 下载审片时，若这是角色首次清晰对白，立即执行 tweet-drama-voice-continuity：按角色和时期查本项目已认可音频。'
+      + ' 缺声线时核听并截取实际说话的短样本，完成 upload_audio、register 和 audio_get 回读；已有认可声线直接复用。'
+      + ' 在下一个有该角色对白的原卡 audio_preview、audio_apply 并回读，再 prepare_video 核对引用。'
+      + ' 保存可复核的远端资产 ID 和卡片回执；本地 WAV 不等于已上传。没有清晰对白则继续其他工作。'
+    : ''
   return '剧变分包后台查询已结束。请沿本集已有制作范围继续处理，无需等待用户再发继续。'
     + ' succeeded 仅证明远端任务及子结果已核实。用 jubian_video subtasks 核对，再用 jubian_media download resume=true 下载实际产物并审片。'
+    + voiceFollowup
     + ' failed/unverified 只做原 key 对账，不重提付费。仅在本集所有应有分包核实后才进入整集合成。'
     + `\n${JSON.stringify(packs)}`
 }
