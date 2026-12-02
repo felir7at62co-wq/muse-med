@@ -1782,7 +1782,11 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         && (args.platform_id === undefined || args.platform_id === 'AI_MEDIA_KIT')
         && args.erase_mode !== 'region' && args.subtitle_box === undefined
         ? deps.postprocess : undefined
-      const firstModel = gateway === undefined ? args.model_id ?? AUTOMATIC_ERASE_MODEL : 'volcengine-mediakit'
+      const box = args.subtitle_box
+      const jubianRoute = (model: string) => args.erase_mode === 'region' || box !== undefined
+        ? model + '/' + bodyHash({ region: box === undefined ? null : [box.zimuLeft, box.zimuTop, box.zimuWidth, box.zimuHeight],
+          platform: args.platform_id ?? null }) : model
+      const firstModel = gateway === undefined ? jubianRoute(args.model_id ?? AUTOMATIC_ERASE_MODEL) : 'volcengine-mediakit'
       const run = async (remember: RememberEraseAttempt, acceptedJob: number | undefined) => {
         let source: ReturnType<typeof taskMediaRequest> | undefined
         const readSource = () => source ??= taskMediaRequest(client, taskId, args.script_id, 'original')
@@ -1849,7 +1853,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
             }, selected, args.erase_mode)
           },
           async (sent) => {
-            const origin = { model: modelId, fallback: route.route === 'backup' }
+            const origin = { model: jubianRoute(modelId), fallback: route.route === 'backup' }
             await remember(origin)
             const response = await client.request({ method: 'POST', path: '/aigc/storyboard/subtitleEraser', body: need(sent) })
             const job = readSubtitleTaskId({ code: response.transport.application_code, data: response.data })

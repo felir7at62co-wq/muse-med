@@ -10,11 +10,12 @@ import type { MediaPostprocessClient } from './mediakit.ts'
 import { observeWatchTask } from './watch.ts'
 
 const attemptSchema = z.object({ key: z.string().min(1), model: z.string().min(1),
-  gatewayJob: z.hash('sha256').optional(), jubianJob: z.number().int().positive().optional(), fallback: z.boolean().optional() })
+  gatewayJob: z.hash('sha256').optional(), jubianJob: z.number().int().positive().optional(),
+  fallback: z.boolean().optional(), tried: z.array(z.string().min(1)).optional() })
 type Attempt = z.infer<typeof attemptSchema>
 
 /** Save an original-source attempt before transport, and its operation ID when the provider returns one. */
-export type RememberEraseAttempt = (origin: Omit<Attempt, 'key'>) => Promise<void>
+export type RememberEraseAttempt = (origin: Omit<Attempt, 'key' | 'tried'>) => Promise<void>
 
 /**
  * Serialize alternate requests for the same original clip. An intent without a provider ID remains unresolved.
@@ -39,6 +40,8 @@ export async function withEraseAttempt<T>(ledger: JubianLedger, client: JubianCl
     let prior: Attempt | undefined
     try { prior = attemptSchema.parse(JSON.parse(await readFile(path, 'utf8'))) }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+    const tried = new Set(prior?.tried)
+    if (prior !== undefined) tried.add(prior.model)
     if (prior !== undefined && prior.key !== key) {
       let terminal = false
       if (prior.gatewayJob !== undefined && gateway !== undefined) {
@@ -49,12 +52,14 @@ export async function withEraseAttempt<T>(ledger: JubianLedger, client: JubianCl
           signal ?? new AbortController().signal)
         terminal = outcome !== undefined
       }
-      if (!terminal || model === prior.model || (prior.fallback === true && model === 'volcengine-mediakit')) {
+      if (!terminal || tried.has(model)) {
         throw new JubianError('CONTRACT_CHANGED', '该源片已有去字幕操作，请沿用原 key 核对原任务。新 key 不能重复受理或回到已用渠道。')
       }
     }
     return await run(async (origin) => {
-      await writeFileAtomic(path, JSON.stringify({ ...origin, key }) + '\n', { mode: 0o600 })
+      tried.add(origin.model)
+      if (origin.fallback === true) tried.add('volcengine-mediakit')
+      await writeFileAtomic(path, JSON.stringify({ ...origin, key, tried: [...tried] }) + '\n', { mode: 0o600 })
     }, prior?.key === key ? prior.jubianJob : undefined)
   }, signal === undefined ? undefined : { signal })
 }

@@ -13,7 +13,7 @@ async function fixture() {
   let jobStatus = 'running'
   const client = new JubianClient({ baseUrl: 'https://replay.invalid', credential: async () => 'offline',
     fetch: async (input) => {
-      expect(new URL(String(input)).pathname).toBe('/admin/aigc/video/task/1079327')
+      expect(new URL(input instanceof Request ? input.url : input.toString()).pathname).toBe('/admin/aigc/video/task/1079327')
       return new Response(JSON.stringify({ code: 200, data: { id: 1079327, taskType: 10, taskStatus: jobStatus } }))
     } })
   const gateway = { previewMediaPostprocess: vi.fn(), submitMediaPostprocess: vi.fn(), claimMediaPostprocessFallback: vi.fn(),
@@ -51,6 +51,9 @@ it('checks the actual secondary operation and allows a distinct route after term
     await expect(f.run('other', model, next, 1078535, signal)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
   }
   await expect(f.run('other', 'yudian', next, 1078535, signal)).resolves.toBe('sent')
+  await f.run('other', 'yudian', async (save) => { await save({ model: 'yudian', jubianJob: 1079327 }) })
+  await expect(f.run('third', 'volcengine-mediakit', next)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  await expect(f.run('third', 'ark', next)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
   expect(next).toHaveBeenCalledTimes(1)
 })
 
