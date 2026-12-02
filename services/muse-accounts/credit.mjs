@@ -64,13 +64,13 @@ export function parseMoneyTree(value){
 
 /**
  * Money rules.
- * @param {object} options `{store, pricing, prices?, mode, tree?, organization?, accounts, notify?, link?, deptLevel?, openingBefore?, now?}`: `mode` and `tree` are
+ * @param {object} options `{store, pricing, prices?, mode, tree?, organization?, accounts, notify?, link?, openingBefore?, now?}`: `mode` and `tree` are
  * getters (see `watchedJson`); `organization` has `getSnapshot()` (the gateway's Feishu sync); `accounts` has `get(id)`, `list()` and `ownerId`;
  * `notify({accounts, text})` delivers a reminder; `link(account)` is the page a reminder points to; `openingBefore` (ms) gives an account created
  * before it the opening grant on its first paid call if the batch (`opening`) has not reached it yet.
  * @returns {object} Call hooks (`chatBegin`, `chatAttempt`, `chatFinish`, `genHold`, `genSettle`, `check`, `asrSettle`, `searchCharge`), reads (`me`, `canSee`, `scope`), `transfer`, `opening`, `mode`.
  */
-export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',deptLevel=1,openingBefore=NaN,now=Date.now}){
+export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:modeOf=()=>'off',tree:treeOf=()=>undefined,organization,accounts,notify=()=>{},link=()=>'',openingBefore=NaN,now=Date.now}){
  const mode=()=>CREDIT_MODES.includes(modeOf())?modeOf():'off';
  const tree=()=>{const value=treeOf();return value&&now()-value.generatedAt<=3600000?value:undefined;};
  const account=id=>accounts.get(id);
@@ -79,16 +79,34 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
  const isAdmin=id=>isOwner(id)||account(id)?.admin===true&&account(id)?.disabled!==true;
 
  let runwayCheckedAt=-Infinity,orgStamp,deptByAccount=new Map(),deptNames=new Map();
- /** The department (at `deptLevel` below the Feishu root) a person belongs to, from the gateway's organization snapshot. */
+ /**
+  * A person's 部门 (owner 12-02 10:37: 「按照aigc制作部 作为部门吧；我看飞书的那个层级里都是有标什么什么部的」): the nearest
+  * Feishu department at or above their own whose name ends in 「部」, below the city (the first level under the root);
+  * without one, the first level below the city. Departments with the same name are told apart by their parent's last
+  * 「-」 part (「AIGC制作部（国内）」). Read from the gateway's organization snapshot.
+  */
  function deptOf(id){
   const snapshot=organization?.getSnapshot?.();
   if(snapshot&&snapshot.updatedAt!==orgStamp){
    orgStamp=snapshot.updatedAt;deptByAccount=new Map();deptNames=new Map();
    const byId=new Map((snapshot.departments??[]).map(department=>[department.id,department]));
-   const levelOf=departmentId=>{const path=[];let next=departmentId;while(next&&next!=='0'&&byId.has(next)&&path.length<64){path.unshift(next);next=byId.get(next).parentId;}return next==='0'?path[deptLevel-1]:undefined;};
+   const nameOf=departmentId=>String(byId.get(departmentId)?.name??'');
+   const chosen=departmentId=>{
+    const path=[];let next=departmentId;
+    while(next&&next!=='0'&&byId.has(next)&&path.length<64){path.unshift(next);next=byId.get(next).parentId;}
+    if(next!=='0'||!path.length)return undefined;
+    for(let at=path.length-1;at>=1;at--)if(nameOf(path[at]).endsWith('部'))return path[at];
+    return path[1]??path[0];
+   };
    for(const [accountId,item] of Object.entries(snapshot.accounts??{})){
-    const found=[...(item.departmentIds??[])].sort().map(levelOf).find(Boolean);
-    if(found){deptByAccount.set(accountId,found);deptNames.set(found,byId.get(found)?.name??found);}
+    const found=[...(item.departmentIds??[])].sort().map(chosen).find(Boolean);
+    if(found)deptByAccount.set(accountId,found);
+   }
+   const used=[...new Set(deptByAccount.values())],count=new Map();
+   for(const department of used)count.set(nameOf(department),(count.get(nameOf(department))??0)+1);
+   for(const department of used){
+    const name=nameOf(department)||department,parent=nameOf(byId.get(department)?.parentId);
+    deptNames.set(department,count.get(name)>1&&parent?`${name}（${parent.split('-').at(-1)}）`:name);
    }
   }
   return deptByAccount.get(id);
@@ -177,8 +195,22 @@ export function createCredit({store,pricing,prices=DEFAULT_CREDIT_PRICES,mode:mo
  }
  const chatKey=id=>'chat:'+id;
 
+ /** The rule every charge's department label follows; `restampDepartments` brings older charges in line once. */
+ const DEPT_RULE='bu-suffix-1';
  return {
   mode,deptOf,groupOf,nameOf,isAdmin,allowed,
+  /** A department's display name. @param {string} id Department id. @returns {string|null} Name, or null when unknown. */
+  deptName(id){deptOf('');return deptNames.get(id)??null;},
+  /**
+   * Re-stamp every charge's department label with today's rule, once per rule and only after the organization snapshot
+   * has loaded. Transfers are left as they were written.
+   * @returns {number|null} Charges changed, or null when the snapshot is not ready or the rule was applied before.
+   */
+  restampDepartments(){
+   if(!organization?.getSnapshot?.()?.updatedAt)return null;deptOf('');
+   if(!deptByAccount.size)return null;
+   return store.restamp({rule:DEPT_RULE,departments:new Map(accounts.list().map(item=>[item.id,deptOf(item.id)?'d:'+deptOf(item.id):null]))});
+  },
   /**
    * Hold money for a chat request before it reaches a model. Null means go on.
    * @param {object} input `{account, requestId, model, bytes, maxTokens, labels}`.

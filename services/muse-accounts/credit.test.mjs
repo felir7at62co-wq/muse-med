@@ -15,7 +15,7 @@ const people=[
  {id:'new',username:'new',createdAt:'2026-12-02T00:00:00.000Z'},
  {id:'gone',username:'gone',disabled:true,createdAt:'2026-11-01T00:00:00.000Z'},
 ];
-const organization={getSnapshot:()=>({updatedAt:'x',departments:[{id:'od-sales',name:'销售部',parentId:'0'},{id:'od-team',name:'一组',parentId:'od-sales'},{id:'od-ops',name:'运营部',parentId:'0'}],
+const organization={getSnapshot:()=>({updatedAt:'x',departments:[{id:'od-city',name:'杭州',parentId:'0'},{id:'od-sales',name:'销售部',parentId:'od-city'},{id:'od-team',name:'一组',parentId:'od-sales'},{id:'od-ops',name:'运营部',parentId:'od-city'}],
  accounts:{lead:{departmentIds:['od-team']},ann:{departmentIds:['od-team']},bob:{departmentIds:['od-ops']}}})};
 const moneyTree=at=>parseMoneyTree({version:1,generated_at:at,groups:{lead:['ann']},departments:{'od-sales':{heads:['lead']}}});
 
@@ -164,4 +164,24 @@ test('an account without a readable creation time predates the field and gets th
  const credit=createCredit({store,pricing,mode:()=>'enforce',accounts:{get:id=>old.find(item=>item.id===id),list:()=>old}});
  assert.deepEqual(credit.opening({before:Date.UTC(2026,11,2)}),{granted:2,skipped:1});
  assert.equal(store.wallet('p:late'),null);
+});
+
+test('a person\'s 部门 is the nearest department ending in 「部」 below the city, else the first level below it; same names are told apart',()=>{
+ const departments=[{id:'hz',name:'杭州',parentId:'0'},{id:'cn',name:'AIGC部-国内',parentId:'hz'},{id:'mk-cn',name:'AIGC制作部',parentId:'cn'},{id:'zeng',name:'曾佳好组',parentId:'mk-cn'},
+  {id:'os',name:'AIGC部-海外',parentId:'hz'},{id:'mk-os',name:'AIGC制作部',parentId:'os'},{id:'liu',name:'刘锦誉组',parentId:'mk-os'},
+  {id:'ad',name:'投放部',parentId:'cn'},{id:'xm',name:'厦门',parentId:'0'},{id:'app',name:'快应用',parentId:'xm'},{id:'ai',name:'AIGC',parentId:'app'},{id:'make',name:'制作组',parentId:'ai'}];
+ const snapshot={updatedAt:'y',departments,accounts:{a:{departmentIds:['zeng']},b:{departmentIds:['liu']},c:{departmentIds:['ad']},d:{departmentIds:['make']},e:{departmentIds:['hz']}}};
+ const store=createCreditStore(new DatabaseSync(':memory:'));
+ const credit=createCredit({store,pricing,mode:()=>'record',organization:{getSnapshot:()=>snapshot},accounts:{get:()=>undefined,list:()=>[]}});
+ assert.deepEqual(['a','b','c','d','e'].map(id=>credit.deptOf(id)),['mk-cn','mk-os','ad','app','hz']);
+ assert.deepEqual(['mk-cn','mk-os','ad','app'].map(id=>credit.deptName(id)),['AIGC制作部（国内）','AIGC制作部（海外）','投放部','快应用']);
+});
+
+test('charges written under an older department rule are re-stamped once; transfers stay as written',()=>{
+ const {store,credit}=setup();give(credit,'p:ann',100);
+ store.settle({key:'chat:old',micros:10,account:'ann',kind:'chat',labels:{dept_id:'d:od-city'}});
+ assert.equal(credit.restampDepartments(),1);
+ assert.equal(store.charge('chat:old').dept_id,'d:od-sales');
+ assert.equal(credit.restampDepartments(),null,'the same rule is applied once');
+ assert.equal(store.transfers({wallet:'p:ann'}).length,1);
 });

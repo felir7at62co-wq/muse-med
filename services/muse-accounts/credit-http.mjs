@@ -76,7 +76,7 @@ export function createCreditHttp({credit,store,accounts,now=Date.now}){
    const scope=credit.scope(viewer);
    const list=scope.all?['company',...store.wallets('d:'),...store.wallets('g:'),...store.wallets('p:')].map(item=>typeof item==='string'?store.wallet(item):item).filter(Boolean)
     :[...scope.wallets,...[...scope.accounts].map(id=>'p:'+id)].map(id=>store.wallet(id)).filter(Boolean);
-   reply(res,200,{mode:credit.mode(),items:list.map(wallet=>({...walletView(wallet),...wallet.id.startsWith('p:')?{name:credit.nameOf(wallet.id.slice(2)),group:credit.groupOf(wallet.id.slice(2))??null,dept:credit.deptOf(wallet.id.slice(2))??null}:{}}))});return;
+   reply(res,200,{mode:credit.mode(),items:list.map(wallet=>({...walletView(wallet),...wallet.id.startsWith('p:')?{name:credit.nameOf(wallet.id.slice(2)),group:credit.groupOf(wallet.id.slice(2))??null,dept:credit.deptOf(wallet.id.slice(2))??null}:wallet.id.startsWith('d:')?{name:credit.deptName(wallet.id.slice(2))}:{}}))});return;
   }
   if(path==='/api/muse/credit/transfers'&&req.method==='GET'){
    const wallet=params.get('wallet')??'p:'+viewer;if(!mayReadWallet(viewer,wallet))throw fail('forbidden',403);

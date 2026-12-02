@@ -82,3 +82,10 @@ test('the body shows each row\'s money, says nobody is stopped in record mode, e
  const refused=creditBody({base:'/console',csrf:'t',data,notice:'这个池子里剩的钱不够',newId});
  assert.match(refused,/role="alert">这个池子里剩的钱不够</);
 });
+
+test('a department wallet that only passed money through is hidden, and departments carry the gateway\'s name',()=>{
+ const w=(id,extra={})=>({id,received_fen:0,given_fen:0,spent_fen:0,held_fen:0,left_fen:0,...extra});
+ const rows=buildTree([w('company',{left_fen:null}),w('d:hz',{received_fen:1000000,given_fen:1000000,name:'杭州'}),w('d:mk',{name:'AIGC制作部（国内）'}),
+  w('p:x',{name:'甲',dept:'d:mk',received_fen:500000,left_fen:500000})],{deptName:id=>id,nameOf:id=>id});
+ assert.deepEqual(rows.map(row=>row.label),['公司','AIGC制作部（国内）','甲']);
+});

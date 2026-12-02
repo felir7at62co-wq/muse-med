@@ -13,7 +13,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {mkdir,lstat,open} from 'node:fs/promises';
 import {dirname,isAbsolute} from 'node:path';
 
-const SCHEMA_VERSION=1;
+const SCHEMA_VERSION=2;
 /** Micro-yuan in one 元. */
 export const MICROS_PER_YUAN=1_000_000;
 /** Charge kinds. */
@@ -72,7 +72,10 @@ export function createCreditStore(db,{now=Date.now}={}){
    CREATE INDEX charges_account_time ON charges(account,created_at);CREATE INDEX charges_updated ON charges(updated_at);CREATE INDEX charges_state ON charges(state);
    CREATE TABLE notices(id INTEGER PRIMARY KEY,account TEXT NOT NULL,step INTEGER NOT NULL,received INTEGER NOT NULL,at INTEGER NOT NULL,state TEXT NOT NULL,UNIQUE(account,step,received));
    CREATE TABLE daily(account TEXT NOT NULL,day TEXT NOT NULL,kind TEXT NOT NULL,micros INTEGER NOT NULL DEFAULT 0,calls INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(account,day,kind));
+   CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
    PRAGMA user_version=${SCHEMA_VERSION};COMMIT;`);
+ }else if(version===1){
+  db.exec(`BEGIN IMMEDIATE;CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);PRAGMA user_version=${SCHEMA_VERSION};COMMIT;`);
  }
  db.exec('PRAGMA journal_mode=WAL;PRAGMA synchronous=NORMAL;');
  const getWallet=db.prepare('SELECT * FROM wallets WHERE id=?');
@@ -282,6 +285,20 @@ export function createCreditStore(db,{now=Date.now}={}){
    const byKind=db.prepare('SELECT kind,sum(calls) calls,sum(micros) micros FROM daily WHERE account=? AND day>=? AND day<=? GROUP BY kind ORDER BY micros DESC').all(account,from,to).map(row=>({kind:row.kind,calls:Number(row.calls),micros:Number(row.micros)}));
    const byDay=db.prepare('SELECT day,sum(micros) micros FROM daily WHERE account=? AND day>=? AND day<=? GROUP BY day ORDER BY day').all(account,from,to).map(row=>({day:row.day,micros:Number(row.micros)}));
    return {byKind,byDay};
+  },
+  /**
+   * Set each listed person's charges to their department under `rule`, once per rule (kept in `meta`).
+   * @param {{rule:string,departments:Map<string,string|null>}} input Rule name and each account's department wallet id (or null).
+   * @returns {number|null} Charges changed, or null when this rule was applied before.
+   */
+  restamp({rule,departments}){
+   return atomic(()=>{
+    if(db.prepare("SELECT value FROM meta WHERE key='dept_rule'").get()?.value===rule)return null;
+    const update=db.prepare('UPDATE charges SET dept_id=? WHERE account=? AND dept_id IS NOT ?');let changed=0;
+    for(const [account,dept] of departments)changed+=Number(update.run(dept,account,dept).changes);
+    db.prepare("INSERT INTO meta(key,value) VALUES('dept_rule',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(rule);
+    return changed;
+   });
   },
   /** Close the database. @returns {void} */
   close(){db.close();},

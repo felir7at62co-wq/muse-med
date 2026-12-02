@@ -4,7 +4,8 @@
  *
  * A department's heads are the leads of the groups that sit in it (owner 12-01: 「新来的人由他那个部门的组长加，部门没钱了才是
  * 管理员」). A group sits in the first-level department (the first entry of a department path, under the Feishu root) that holds
- * a department assigned to the group on the quota page (the root `0`, when a path starts with it, is skipped); the group's current lead is the head, whoever it started from.
+ * a department assigned to the group on the quota page; its 部门 follows the gateway's rule (nearest 「…部」 below the city, else
+ * the first level below the city); the group's current lead is the head, whoever it started from.
  */
 import {leadAssignments} from './access.mjs';
 
@@ -18,9 +19,15 @@ const name=value=>typeof value==='string'?Array.from(value.replace(/[\x00-\x1f\x
  */
 export function moneyTreeDocument({people,assignments,org,owner,now}){
  const members=org?.members??[],byId=new Map(members.map(member=>[member.id,member]));
- const firstLevel=department=>{
-  // Paths start at the Feishu root (`0`) when the organization copy has it; the first level is the node below it.
-  for(const member of members)for(const path of member.departmentPaths??[]){const top=path[0]?.id==='0'?path[1]:path[0];if(top?.id&&path.some(node=>node.id===department))return top.id;}
+ // The 部门 a department sits in (owner 12-02 10:37): the nearest department at or above it whose name ends in 「部」, below
+ // the city (the first level under the Feishu root); else the first level below the city. Same rule as the gateway ledger.
+ const departmentOf=department=>{
+  for(const member of members)for(const full of member.departmentPaths??[]){
+   const path=full[0]?.id==='0'?full.slice(1):full,at=path.findIndex(node=>node.id===department);
+   if(at<0)continue;
+   for(let step=at;step>=1;step--)if(String(path[step]?.name??'').endsWith('部'))return path[step].id;
+   return (path[1]??path[0])?.id??null;
+  }
   return null;
  };
  const assigned=new Map();
@@ -33,7 +40,7 @@ export function moneyTreeDocument({people,assignments,org,owner,now}){
   groups[head]=[...new Set([...groups[head]??[],...list])].sort();
   seen.add(head);for(const id of list)seen.add(id);
   for(const department of assigned.get(founder)??[]){
-   const top=firstLevel(department);
+   const top=departmentOf(department);
    if(top&&DEPARTMENT.test(top))heads.set(top,new Set([...heads.get(top)??[],head]));
   }
  }

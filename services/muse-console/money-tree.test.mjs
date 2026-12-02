@@ -11,15 +11,15 @@ import {writeViewers,writeMoneyTree} from './cycle.mjs';
 import {parseMoneyTree} from '../muse-accounts/credit.mjs';
 
 const path=(...nodes)=>nodes.map(([id,name])=>({id,name}));
-const TOP=['d0','制作部'],ONE=['d1','一组'],TWO=['d2','二组'],OTHER=['e0','投放部'],OTHER_SUB=['e1','投放一组'];
+const CITY=['c0','杭州'],TOP=['d0','制作部'],ONE=['d1','一组'],TWO=['d2','二组'],OTHER=['e0','投放部'],OTHER_SUB=['e1','投放一组'];
 const answer={administrator:true,organization:{status:'ready',departments:[]},members:[
  {id:'u0',name:'主人',username:'o',departmentPaths:[]},
- {id:'u2',name:'组长乙',username:'b',departmentPaths:[path(TOP,ONE)]},
- {id:'u3',name:'丙'.repeat(50),username:'c',departmentPaths:[path(TOP,ONE)]},
- {id:'u4',name:'丁',username:'d',departmentPaths:[path(TOP,TWO)]},
- {id:'u5',name:'组长戊',username:'e',departmentPaths:[path(OTHER,OTHER_SUB)]},
- {id:'u6',name:'己',username:'f',departmentPaths:[path(OTHER,OTHER_SUB)]},
- {id:'bad id!',name:'坏',username:'x',departmentPaths:[path(OTHER,OTHER_SUB)]}]};
+ {id:'u2',name:'组长乙',username:'b',departmentPaths:[path(CITY,TOP,ONE)]},
+ {id:'u3',name:'丙'.repeat(50),username:'c',departmentPaths:[path(CITY,TOP,ONE)]},
+ {id:'u4',name:'丁',username:'d',departmentPaths:[path(CITY,TOP,TWO)]},
+ {id:'u5',name:'组长戊',username:'e',departmentPaths:[path(CITY,OTHER,OTHER_SUB)]},
+ {id:'u6',name:'己',username:'f',departmentPaths:[path(CITY,OTHER,OTHER_SUB)]},
+ {id:'bad id!',name:'坏',username:'x',departmentPaths:[path(CITY,OTHER,OTHER_SUB)]}]};
 
 function setup(){
  const dir=mkdtempSync(join(tmpdir(),'muse-money-tree-'));
@@ -29,7 +29,7 @@ function setup(){
  return {dir,state,org,config};
 }
 
-test('a department\'s heads are the leads of the groups sitting in its first-level department, and the file passes the gateway\'s parser',()=>{
+test('a department\'s heads are the leads of the groups sitting in its 部门 (nearest 「…部」 below the city), and the file passes the gateway\'s parser',()=>{
  const {state,org,config}=setup();
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now:1});
  setLeadDepartment(state,{lead:'u2',department:'d2',assign:true,actor:'u0',now:1});
@@ -65,11 +65,19 @@ test('writing the viewers file writes the money tree too, and a failed tree writ
  assert.equal(logged,1);assert.equal(JSON.parse(readFileSync(config.viewersFile,'utf8')).generated_at,6);
 });
 
-test('paths that start at the Feishu root name the first-level department below it, as the gateway does',async()=>{
+test('paths that start at the Feishu root name the 部门 below the city, as the gateway does',async()=>{
  const {moneyTreeDocument}=await import('./money-tree.mjs');
  const root=['0','企业（根部门）'];
  const document=moneyTreeDocument({people:{groups:new Map([['u2',{head:'u2',people:new Map([['u2','组长乙'],['u3','丙']])}]])},assignments:[{lead:'u2',department:'d1'}],
-  org:{members:[{id:'u2',name:'组长乙',departmentPaths:[path(root,TOP,ONE)]},{id:'u3',name:'丙',departmentPaths:[path(root,TOP,ONE)]}]},owner:'u0',now:5});
+  org:{members:[{id:'u2',name:'组长乙',departmentPaths:[path(root,CITY,TOP,ONE)]},{id:'u3',name:'丙',departmentPaths:[path(root,CITY,TOP,ONE)]}]},owner:'u0',now:5});
  assert.deepEqual(document.departments,{d0:{heads:['u2']}});
  assert.equal(parseMoneyTree(document).heads.get('d0').has('u2'),true);
+});
+
+test('without a 「…部」 above it, a group\'s 部门 is the first level below the city',async()=>{
+ const {moneyTreeDocument}=await import('./money-tree.mjs');
+ const APP=['a0','快应用'],AI=['a1','AIGC'],MAKE=['a2','制作组'];
+ const document=moneyTreeDocument({people:{groups:new Map([['u5',{head:'u5',people:new Map([['u5','x'],['u6','y']])}]])},assignments:[{lead:'u5',department:'a2'}],
+  org:{members:[{id:'u5',name:'甲',departmentPaths:[path(CITY,APP,AI,MAKE)]}]},owner:'u0',now:1});
+ assert.deepEqual(document.departments,{a0:{heads:['u5']}});
 });

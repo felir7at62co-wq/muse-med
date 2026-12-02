@@ -666,7 +666,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   const creditPrices=process.env.MUSE_CREDIT_PRICES_FILE?{...DEFAULT_CREDIT_PRICES,...JSON.parse(await readFile(process.env.MUSE_CREDIT_PRICES_FILE,'utf8'))}:DEFAULT_CREDIT_PRICES;
   const consoleOrigin=(process.env.MUSE_PUBLIC_ORIGIN||'https://muse.aigc-pipeline.cn')+(process.env.MUSE_CONSOLE_PAGES||'/console');
   credit=createCredit({store:creditStore,pricing:creditPricing,prices:creditPrices,mode:watchedJson(process.env.MUSE_CREDIT_MODE_FILE||join(creditDir,'mode.json'),parseMode),
-   tree:watchedJson(process.env.MUSE_MONEY_TREE_FILE,parseMoneyTree),organization:feishuOrgSync,accounts:store,deptLevel:Number(process.env.MUSE_CREDIT_DEPT_LEVEL??1)||1,
+   tree:watchedJson(process.env.MUSE_MONEY_TREE_FILE,parseMoneyTree),organization:feishuOrgSync,accounts:store,
    notify:feishuConfig?.appType==='custom'?createFeishuNotifier({config:feishuConfig,accounts:store}):async()=>{throw Error('no Feishu app');},
    link:id=>consoleOrigin+'/quota?who='+encodeURIComponent(id),openingBefore:Date.parse(process.env.MUSE_CREDIT_OPENING_BEFORE??'')});
   creditHttp=createCreditHttp({credit,store:creditStore,accounts:store});
@@ -787,6 +787,9 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   const openingBefore=Date.parse(process.env.MUSE_CREDIT_OPENING_BEFORE??'');
   const open=()=>{try{const result=credit.opening({before:openingBefore});if(result.granted)console.log('[muse-credit] opening grants: '+result.granted);}catch(error){console.error('[muse-credit] opening grants failed: '+String(error?.code??error?.message??'error').slice(0,80));}};
   if(Number.isFinite(openingBefore)){setTimeout(open,120000).unref();setTimeout(open,600000).unref();}
+  // Charges written under an older 部门 rule get today's department label once the organization snapshot is in.
+  const restamp=()=>{try{const changed=credit.restampDepartments();if(changed!==null)console.log('[muse-credit] department labels re-stamped: '+changed);}catch(error){console.error('[muse-credit] department re-stamp failed: '+String(error?.code??error?.message??'error').slice(0,80));}};
+  setTimeout(restamp,120000).unref();setTimeout(restamp,600000).unref();
   // A chat hold whose request never finished (the process stopped mid-answer) is released after 30 minutes.
   const sweepHolds=()=>{try{let released=0;for(const charge of creditStore.staleHolds(Date.now()-1800000))if(charge.kind==='chat'&&creditStore.release(charge.key))released++;if(released)console.error('[muse-credit] released '+released+' unfinished chat holds');}catch(error){void error;console.error('[muse-credit] hold sweep failed');}};
   setInterval(sweepHolds,600000).unref();

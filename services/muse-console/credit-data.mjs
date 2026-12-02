@@ -41,7 +41,7 @@ export function buildTree(items,{deptName,nameOf}){
  const person=id=>byId.get('p:'+id);
  const label=item=>{
   if(item.id==='company')return '公司';
-  if(item.id.startsWith('d:'))return deptName(item.id.slice(2));
+  if(item.id.startsWith('d:'))return item.name||deptName(item.id.slice(2));
   if(item.id.startsWith('g:'))return (person(item.id.slice(2))?.name||nameOf(item.id.slice(2)))+' 组';
   return item.name||nameOf(item.id.slice(2));
  };
@@ -64,6 +64,9 @@ export function buildTree(items,{deptName,nameOf}){
  const known=[...depts].map(id=>byId.get(id)??{id,placeholder:true}).sort(byLabelOf(label));
  for(const dept of known){
   const visible=!dept.placeholder;
+  // A department wallet nobody belongs to any more and with nothing left only recorded money passing through (the opening
+  // grants of 12-01 went through the city before the 部门 rule): it stays in the ledger and out of the tree.
+  if(visible&&!dept.left_fen&&!groupsOf(dept.id).length&&!peopleOf(null,dept.id).length)continue;
   if(visible)out.push(row(dept,base,{dept:dept.id}));
   const depth=base+(visible?1:0);
   for(const group of groupsOf(dept.id).sort(byLabelOf(label)))addGroup(group,depth,dept.id);
