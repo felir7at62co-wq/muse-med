@@ -28,8 +28,9 @@ import {quotaSchema,setQuota,setDepartmentQuota,setGroupQuota,groupQuotas,quotas
 import {currentPeople,writeViewers,quotaTick,fileAge,syncFolders,monthQuotas} from './cycle.mjs';
 import {recordsData,callsData,routeHealth,quotaStatus,ledgerUsageData,personProjects} from './pagedata.mjs';
 import {usageBody,personBody,USAGE_CSS} from './pages/usage.mjs';
-import {creditBody,CREDIT_CSS} from './pages/credit.mjs';
-import {creditData,fenOfYuan,walletId} from './credit-data.mjs';
+import {CREDIT_CSS} from './pages/credit.mjs';
+import {QUOTA_CSS} from './pages/quota.mjs';
+import {createQuotaRoutes} from './quota-routes.mjs';
 import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,readCounts,readBreakdowns,readRestarts} from './patrol.mjs';
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
 import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createMediaSource,dataViewer} from './sources.mjs';
@@ -74,7 +75,7 @@ import {feishuScheduleHrefForScript,readFeishuScriptDraft} from './feishu-v2-scr
 
 const HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
  'x-content-type-options':'nosniff','referrer-policy':'same-origin','cache-control':'no-store'};
-const CSS=USAGE_CSS+CREDIT_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS+FILTER_CSS+RELEASES_CSS;
+const CSS=USAGE_CSS+CREDIT_CSS+QUOTA_CSS+SERVER_CSS+SOURCES_CSS+SCRIPTS_CSS+ALERT_CSS+FILTER_CSS+RELEASES_CSS;
 // Read once at load: the formal Muse spider, used as it is (never redrawn or recoloured).
 const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
 // The script page's reader: the episode list follows the text (no other page needs a script).
@@ -82,6 +83,7 @@ const READER_EPISODES=400,READER_CHARS=3_000_000;
 const READER=readFileSync(new URL('./assets/reader.js',import.meta.url)),COMPOSER=readFileSync(new URL('./assets/feedback.js',import.meta.url)),LVPAOPAO=readFileSync(new URL('./assets/lvpaopao.js',import.meta.url)),FOLDS=readFileSync(new URL('./assets/accounts.js',import.meta.url));
 // Live updates (live.mjs): the page script, addressed by its content hash so a release never runs an old copy.
 const LIVE=readFileSync(new URL('./assets/live.js',import.meta.url)),LIVE_VERSION=createHash('sha256').update(LIVE).digest('hex').slice(0,10);
+const QUOTA_SCRIPT=readFileSync(new URL('./assets/quota.js',import.meta.url));
 const FEISHU_REFRESH=readFileSync(new URL('./feishu-task-refresh.mjs',import.meta.url));
 const FEISHU_TASK_PATH='/tasks/feishu';
 // The download page is its own document: it runs the page's scripts, still from this site only, and stays out of search.
@@ -643,31 +645,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   redirect(res,back()+'#'+shot);
  }
 
- // ---- 额度 ----
- // The money ledger as the viewer sees it (credit-data.mjs): the gateway answers only what their role reaches, with their own session.
- async function quotaPage(res,ctx,{params=new URLSearchParams(),notice=null,done=null,values=null,code=200}={}){
-  if(ctx.scope.role==='member')throw status('administrator_required',403);
-  const data=await creditData({read:path=>gateway.credit(ctx.viewer.session,path),params,names:ctx.names,viewer:{id:ctx.me.id,admin:manages(ctx.scope)},now:ctx.now});
-  const body=creditBody({base,csrf:formToken(secret,ctx.viewer.session),data,notice,done,values,newId:()=>randomBytes(16).toString('hex')});
-  send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'quota',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'额度',body,css:CSS,logo:base+'/assets/muse-logo.png'}));
- }
- // 加额度 and 收回: the gateway decides who may move which money, so the form only carries the wallets and the amount; its Chinese refusal is shown as written.
- async function transferPost(req,res,ctx){
-  if(ctx.scope.role==='member')throw status('administrator_required',403);
-  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
-  const op=form.get('op')==='take'?'take':'give',quick=form.get('quick');
-  const at=/^(who|wallet)=[A-Za-z0-9_.:-]{1,96}$/.test(form.get('at')??'')?form.get('at'):'';
-  const from=form.get(op+'_from'),to=form.get(op+'_to'),requestId=form.get('request_id')??'';
-  const fen=fenOfYuan(quick??form.get('yuan'));
-  const params=new URLSearchParams(at);
-  const values={yuan:(form.get('yuan')??'').slice(0,20),reason:(form.get('reason')??'').slice(0,100)};
-  if(!walletId(from)||!walletId(to)||from===to||!/^[A-Za-z0-9_-]{8,64}$/.test(requestId))throw status('invalid_transfer',400);
-  if(fen===null){await quotaPage(res,ctx,{params,notice:'金额要写成数字，最多两位小数。',values,code:400});return;}
-  const reason=(form.get('reason')??'').trim().slice(0,100);
-  const result=await gateway.credit(ctx.viewer.session,'/api/muse/credit/transfer',{method:'POST',body:{request_id:requestId,from,to,fen,...reason?{reason}:{},via:'console'}});
-  if(result.status===200||result.status===201){redirect(res,base+'/quota?'+new URLSearchParams({...Object.fromEntries(params),done:op,yuan:(fen/100).toFixed(2)}));return;}
-  await quotaPage(res,ctx,{params,notice:result.body?.reason??'额度服务没有回答，请稍后再试',values,code:result.status>=400&&result.status<600?result.status:502});
- }
+ const {page:quotaPage,grantPost,transferPost}=createQuotaRoutes({base,gateway,secret,redirect,
+  render:(res,ctx,body,code)=>page(res,ctx,{active:'quota',title:'额度',body,code})});
  // A lead shares out their group's amount: every changed share is saved, or none when they pass the group's amount.
  async function membersPost(req,res,ctx){
   // Any group's lead, an administrator who leads one included; the owner leads no group. `lead` is the group the viewer
@@ -1003,6 +982,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(script){await scriptPost(req,res,ctx,script);return;}
   if(path==='/quota/members'){await membersPost(req,res,ctx);return;}
   if(path==='/quota/transfer'){await transferPost(req,res,ctx);return;}
+  if(path==='/quota/grant'){await grantPost(req,res,ctx);return;}
   if(path==='/feedback/new'&&sources.feedback){await feedbackNew(req,res,ctx);return;}
   if(path==='/admin/people'||path==='/admin/people/undo'){await accountsPost(req,res,ctx,path);return;}
   if((path==='/data/douyin'||path==='/data/lvpaopao/login')&&sources.data){await stationAdminPost(req,res,ctx,path);return;}
@@ -1071,6 +1051,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/assets/reader.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(READER);return;}
    if(url.pathname===base+'/assets/feedback.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(COMPOSER);return;}
    if(url.pathname===base+'/assets/lvpaopao.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(LVPAOPAO);return;}
+   if(url.pathname===base+'/assets/quota.js'&&req.method==='GET'){send(res,200,QUOTA_SCRIPT,'text/javascript; charset=utf-8');return;}
    if(url.pathname===base+'/assets/accounts.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(FOLDS);return;}
    if(url.pathname===base+'/assets/live.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===LIVE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(LIVE);return;}
    if(feishuSchedule&&url.pathname===base+'/assets/feishu-task-refresh.mjs'&&req.method==='GET'){send(res,200,FEISHU_REFRESH,'text/javascript; charset=utf-8');return;}
@@ -1139,10 +1120,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(params.has('part')){answerParts(res,ctx,url,body);return;}
     page(res,ctx,{active:'records',title:'生成记录',body:body(null)});return;
    }
-   if(path==='/quota'){
-    const done=['give','take'].includes(params.get('done'))&&/^\d{1,9}(\.\d{1,2})?$/.test(params.get('yuan')??'')?{op:params.get('done'),yuan:params.get('yuan')}:null;
-    await quotaPage(res,ctx,{params,done});return;
-   }
+   if(path==='/quota'){await quotaPage(res,ctx,{params});return;}
    if(path==='/server'){page(res,ctx,{active:'server',title:'服务器状态',body:serverBody(await serverPage(ctx))});return;}
    if(path==='/connectors'&&sources.connectors){
     const focus=CONNECTORS.some(item=>item.id===params.get('c'))?params.get('c'):null,code=params.get('e');

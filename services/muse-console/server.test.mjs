@@ -26,7 +26,7 @@ import {backfillOrigins,guessAll} from './script-origins.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
 import {createTask,saveTask,getTask} from './tasks.mjs';
 import {saveCandidates} from './candidates.mjs';
-import {createFakeLedger} from './test/credit-fake.mjs';
+import {createFakeLedger,CREDIT_PEOPLE} from './test/credit-fake.mjs';
 
 const prices=createPrices({version:'t1',currency:'CNY',rows:[{provider:'deepseek-official',model:'*',inputMissPerMillion:1,inputHitPerMillion:0.02,outputPerMillion:4}]});
 const PUBLIC='https://muse.test';
@@ -38,7 +38,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,jobs=[],downloadRoot=null,download=null,jubian=false}={}){
+async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger()}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -78,7 +78,6 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
  const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},quotaEnforced:false,scriptsDepartments,
   stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse',...(downloadRoot?{downloadRoot}:{})};
- const ledger=createFakeLedger();
  const gateway={credit:ledger.credit,viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous'};}};
  const secret=formSecret(state);
  const feedbackItem={id:'f'.repeat(32),status:'new',category:'bug',title:'<坏了>',body:'x',createdAt:new Date(now).toISOString(),revision:1,username:'c',
@@ -238,7 +237,7 @@ test('a lead sees the members of assigned departments; administrators see everyo
   const admin=await (await app.get('adm','/console/usage?range=today')).text();
   assert.match(admin,/&lt;丙&gt;/);assert.match(admin,/丁/);assert.match(admin,/>额度</);assert.match(admin,/服务器状态/);
   const quota=await (await app.get('own','/console/quota')).text();
-  assert.match(quota,/class="pill p-off"><i aria-hidden="true"><\/i>只记账</);assert.match(quota,/花超了也没有人被拦住/);assert.doesNotMatch(quota,/本月额度|按月/);
+  assert.match(quota,/class="pill p-off"><i aria-hidden="true"><\/i>只记账</);assert.match(quota,/额度用完也不会拦截/);assert.doesNotMatch(quota,/本月额度|按月/);
  }finally{await app.close();}
 });
 
@@ -1599,43 +1598,106 @@ test('账号 uses the shared 部门 → 组 → 人 filter, so one person can be
  }finally{await app.close();}
 });
 
-test('the 额度 page is the money ledger as the viewer sees it, with the viewer\'s own session sent to the gateway',async()=>{
- const app=await serve();
+test('额度 searches authorized names and usernames, distinguishes same names and shows unallocated accounts',async()=>{
+ const people=CREDIT_PEOPLE.map(row=>row.id==='u3'||row.id==='u4'?{...row,name:'李然'}:{...row});
+ const app=await serve({ledger:createFakeLedger({people})});
  try{
-  const owner=await (await app.get('own','/console/quota')).text();
-  assert.match(owner,/公司 · 部门 · 组 · 人/);assert.match(owner,/制作部/);assert.match(owner,/组长乙 组/);assert.match(owner,/只记账/);
-  assert.ok(app.ledger.calls.length>0&&app.ledger.calls.every(call=>call.session==='own'),'the gateway is called with the viewer\'s own session');
-  const lead=await (await app.get('lead','/console/quota')).text();
-  assert.match(lead,/组长乙 组/);assert.doesNotMatch(lead,/>丁</);assert.doesNotMatch(lead,/公司 ·/,'a lead sees only their group');
-  assert.equal((await app.get('c','/console/quota')).status,403);
-  assert.match((await (await app.get('own','/console/quota?who=u3&done=give&yuan=1000.00')).text()),/已加额度 ¥1,000\.00/);
-  const raise=await (await app.get('own','/console/quota?who=u3')).text();
-  assert.match(raise,/aria-current="true"/);assert.match(raise,/name="quick" value="1000"/);assert.match(raise,/name="quick" value="5000"/);
-  assert.match(await (await app.get('own','/console/quota?wallet=g%3Au2')).text(),/谁给的/);
+  const root='/console/quota';
+  const matching=await (await app.get('own',root+'?q='+encodeURIComponent('李然'))).text();
+  assert.match(matching,/data-account="u3"[^]*?李然[^]*?<span>c<\/span>/);
+  assert.match(matching,/data-account="u4"[^]*?李然[^]*?<span>d<\/span>/);
+  assert.match(matching,/可用余额/);assert.match(matching,/冻结中/);assert.match(matching,/只记账/);
+  assert.ok(app.ledger.calls.every(call=>call.session==='own'));
+  const selected=await (await app.get('own',root+'?q=c&dept=d0&group=u2')).text();
+  assert.match(selected,/data-account="u3"/);assert.doesNotMatch(selected,/data-account="u4"/);
+  const fresh=await (await app.get('lead',root+'?status=unallocated')).text();
+  assert.match(fresh,/data-account="new"/);assert.match(fresh,/new-account/);assert.match(fresh,/未分配/);
+  const other=await (await app.get('lead',root+'?q=d')).text();
+  assert.doesNotMatch(other,/data-account="u4"/);
+  const denied=await app.get('lead',root+'?who=u4');
+  assert.equal(denied.status,403);assert.doesNotMatch(await denied.text(),/data-account="u4"/);
+  assert.equal((await app.get('c',root)).status,403);
+  const detail=await (await app.get('own',root+'?who=u3')).text();
+  assert.match(detail,/人员详情/);assert.match(detail,/谁给的/);assert.match(detail,/name="op" value="take"/);
+  assert.doesNotMatch(detail,/name="give_from"/);
+  assert.match(await (await app.get('own',root+'?wallet=g%3Au2')).text(),/谁给的/);
  }finally{await app.close();}
 });
 
-test('加额度 and 收回 post to the gateway as the viewer with via console and whole fen; its refusal is shown as written',async()=>{
+const grantTicket=html=>html.match(/name="ticket" value="([^"]+)"/)?.[1];
+
+test('personal grant locks the person, amount and source before writing and preserves filters and balances',async()=>{
  const app=await serve();
  try{
-  const give={request_id:'r'.repeat(16),give_from:'company',give_to:'p:u3',take_from:'p:u3',take_to:'d:d0',at:'who=u3',yuan:'12.34',reason:'补一点',op:'give'};
-  assert.equal((await app.post('own','/console/quota/transfer',give,{token:null})).status,403);
-  assert.equal((await app.post('own','/console/quota/transfer',give,{from:'https://evil.test'})).status,403);
-  assert.equal((await app.post('c','/console/quota/transfer',give)).status,403,'a member has no page to post from');
-  const done=await app.post('own','/console/quota/transfer',give);
-  assert.equal(done.status,303);assert.equal(done.headers.get('location'),'/console/quota?who=u3&done=give&yuan=12.34');
-  const sent=app.ledger.calls.filter(call=>call.method==='POST');
-  assert.deepEqual(sent.map(call=>[call.session,call.path,call.body]),[['own','/api/muse/credit/transfer',{request_id:'r'.repeat(16),from:'company',to:'p:u3',fen:1234,reason:'补一点',via:'console'}]]);
-  const quick=await app.post('own','/console/quota/transfer',{...give,request_id:'q'.repeat(16),yuan:'',quick:'5000',reason:''});
-  assert.equal(quick.status,303);assert.equal(app.ledger.calls.at(-1).body.fen,500_000);assert.equal(app.ledger.calls.at(-1).body.reason,undefined);
-  await app.post('own','/console/quota/transfer',{...give,request_id:'t'.repeat(16),op:'take',yuan:'5'});
-  assert.deepEqual([app.ledger.calls.at(-1).body.from,app.ledger.calls.at(-1).body.to,app.ledger.calls.at(-1).body.fen],['p:u3','d:d0',500]);
-  const refused=await app.post('own','/console/quota/transfer',{...give,request_id:'x'.repeat(16),yuan:'99999'});
-  assert.equal(refused.status,409);const page=await refused.text();
-  assert.match(page,/role="alert">这个池子里剩的钱不够</);assert.match(page,/name="yuan"[^>]*value="99999"/,'what was typed comes back');
-  assert.equal((await app.post('own','/console/quota/transfer',{...give,request_id:'y'.repeat(16),yuan:'1.234'})).status,400);
-  assert.equal((await app.post('own','/console/quota/transfer',{...give,request_id:'bad id',yuan:'1'})).status,400);
-  assert.equal((await app.post('own','/console/quota/transfer',{...give,give_from:'p:u3',request_id:'z'.repeat(16)})).status,400,'a move to the same wallet');
-  assert.equal(app.ledger.calls.filter(call=>call.method==='POST').length,4);
+  const path='/console/quota/grant',draft={stage:'review',account:'u3',at:'dept=d0&group=u2&q=c',yuan:'12.34',reason:'补一点'};
+  assert.equal((await app.post('own',path,draft,{token:null})).status,403);
+  assert.equal((await app.post('own',path,draft,{from:'https://evil.test'})).status,403);
+  assert.equal((await app.post('c',path,draft)).status,403);
+  assert.equal((await app.post('lead',path,{...draft,account:'u4'})).status,403);
+  app.ledger.wallets.delete('company');
+  app.ledger.wallets.delete('g:u2');
+  const emptyPool=await app.post('lead',path,draft);
+  assert.equal(emptyPool.status,409);assert.match(await emptyPool.text(),/这个池子里剩的钱不够/);
+  const review=await app.post('own',path,draft);
+  assert.equal(review.status,200);
+  const html=await review.text(),ticket=grantTicket(html);
+  assert.ok(ticket);assert.match(html,/确认发放/);assert.match(html,/&lt;丙&gt;/);assert.match(html,/公司资金池/);assert.match(html,/¥12\.34/);
+  assert.equal(app.ledger.requests.size,0,'opening a confirmation never transfers money');
+  assert.equal((await app.post('adm',path,{stage:'confirm',ticket})).status,400,'the ticket belongs to the login');
+  const bad=(ticket[0]==='a'?'b':'a')+ticket.slice(1);
+  assert.equal((await app.post('own',path,{stage:'confirm',ticket:bad})).status,400);
+  const recipient=app.ledger.people.find(row=>row.id==='u3');
+  recipient.group=null;
+  assert.equal((await app.post('own',path,{stage:'confirm',ticket})).status,409);
+  assert.equal(app.ledger.requests.size,0);
+  recipient.group='u2';
+  const confirmed=await app.post('own',path,{stage:'confirm',ticket,account:'u4',yuan:'999',at:draft.at});
+  assert.equal(confirmed.status,303);
+  const target=confirmed.headers.get('location');
+  assert.match(target,/q=c/);assert.match(target,/dept=d0/);assert.match(target,/group=u2/);
+  const [sent]=app.ledger.requests.values();
+  assert.deepEqual([sent.from,sent.to,sent.fen,sent.expected_dept,sent.reason,sent.via],['company','p:u3',1234,'d0','补一点','console']);
+  assert.equal(app.ledger.wallets.get('p:u3').left_fen,11234);
+  assert.equal((await app.post('own',path,{stage:'confirm',ticket})).status,303);
+  assert.equal(app.ledger.wallets.get('p:u3').left_fen,11234);
+  assert.match(await (await app.get('own',target)).text(),/已加额度 ¥12\.34 · &lt;丙&gt;/);
+  assert.doesNotMatch(await (await app.get('own','/console/quota?done=give&yuan=999')).text(),/已加额度 ¥999/);
+ }finally{await app.close();}
+});
+
+test('quota refusal keeps the input, and an unknown outcome retries under the same request id',async()=>{
+ const app=await serve({ledger:createFakeLedger({loseFirstGrant:true})});
+ try{
+  const path='/console/quota/grant',draft={stage:'review',account:'new',yuan:'12.34',reason:'本周制作'};
+  const bad=await app.post('lead',path,{...draft,yuan:'1.234'});
+  assert.equal(bad.status,400);assert.match(await bad.text(),/name="yuan"[^>]*value="1\.234"/);
+  const over=await app.post('lead',path,{...draft,yuan:'10000'});
+  assert.equal(over.status,409);assert.match(await over.text(),/这个池子里剩的钱不够/);
+  const review=await (await app.post('lead',path,draft)).text();
+  assert.match(review,/new-account/);assert.match(review,/组长乙 组/);
+  const ticket=grantTicket(review);
+  const unknown=await app.post('lead',path,{stage:'confirm',ticket});
+  assert.equal(unknown.status,503);
+  const saved=await unknown.text();
+  assert.match(saved,/发放结果待核对/);assert.match(saved,/查看该人员流水/);assert.equal(grantTicket(saved),ticket);
+  assert.equal(app.ledger.wallets.get('p:new').left_fen,1234);
+  assert.equal((await app.post('lead',path,{stage:'confirm',ticket})).status,303);
+  assert.equal(app.ledger.requests.size,1);assert.equal(app.ledger.wallets.get('p:new').left_fen,1234);
+  assert.equal(app.ledger.wallets.get('g:u2').left_fen,48766);
+ }finally{await app.close();}
+});
+
+test('the old transfer form retains pool operations and recovery while personal grants go to review',async()=>{
+ const app=await serve();
+ try{
+  const path='/console/quota/transfer';
+  const give={request_id:'r'.repeat(16),give_from:'company',give_to:'p:u3',take_from:'p:u3',take_to:'d:d0',yuan:'12.34',reason:'补一点',op:'give'};
+  const old=await app.post('own',path,give);
+  assert.equal(old.status,409);assert.match(await old.text(),/核对金额/);assert.equal(app.ledger.requests.size,0);
+  assert.equal((await app.post('own',path,{...give,op:'take',take_from:'company',take_to:'p:u3'})).status,400);
+  assert.equal((await app.post('own',path,{...give,give_to:'g:u2'})).status,303);
+  assert.equal((await app.post('own',path,{...give,request_id:'t'.repeat(16),op:'take',yuan:'5'})).status,303);
+  assert.equal(app.ledger.requests.size,2);
+  assert.deepEqual([...app.ledger.requests.values()].map(item=>[item.from,item.to,item.fen]),[['company','g:u2',1234],['p:u3','d:d0',500]]);
  }finally{await app.close();}
 });
