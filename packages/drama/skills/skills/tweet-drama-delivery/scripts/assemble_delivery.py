@@ -230,6 +230,91 @@ def film_review_notice(project: Path, episode: int, master: Path, digest: str) -
     return notice
 
 
+def episode_review(project: Path, episode: int, digest: str) -> dict | None:
+    """Read the staged verdict for these exact bytes, independently of their filename."""
+    path = config_dir(project) / "episode-reviews" / f"{episode:02d}" / f"{digest}.json"
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, OSError) as error:
+        die(f"第 {episode} 集逐集复核报告不可读：{error}")
+    if (not isinstance(data, dict) or data.get("episode") != f"{episode:02d}"
+            or data.get("sha256") != digest or data.get("version") != 1
+            or not isinstance(data.get("pending"), list)
+            or data.get("status") not in {"verified", "needs_review", "repair_required"}):
+        die(f"第 {episode} 集逐集复核报告无效：{path}")
+    return data
+
+
+def receipt_pending(receipt: dict) -> list:
+    """Keep both picture-review and speech-review findings from a staging receipt."""
+    return [*receipt.get("content_review", {}).get("pending", []), *receipt.get("speech_pending", [])]
+
+
+def candidate_from_receipt(project: Path, episode: int, path: Path) -> dict:
+    """Return a staged preview only, without creating formal delivery files or choosing a master."""
+    if re.fullmatch(r"[0-9a-f]{64}\.json", path.name):
+        digest = path.stem
+        expected = config_dir(project) / "episode-reviews" / f"{episode:02d}" / path.name
+        if path.resolve() != expected.resolve():
+            die("逐集报告与当前项目和集号不符。")
+        state = episode_review(project, episode, digest)
+        if not state or not isinstance(state.get("working_output"), str):
+            die("缺少本次工作候选的逐集报告。")
+        source = Path(state["working_output"]).resolve()
+        if not source.is_relative_to(project) or not source.is_file() or check_videos(project, [source])[str(source)] != digest:
+            die("工作候选已移动或改变，请重新复验。")
+        return {"episode": episode, "status": state["status"], "video": str(source), "pending": state["pending"],
+                "next": "保留本集报告，继续可独立制作的集"}
+    if path.name != "成片与草稿回执.json" or not path.resolve().is_relative_to(project):
+        die("待审片需要当前项目 stage_delivery 返回的回执。")
+    try:
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+        video = path.parent / "01_可交付视频" / f"第{episode:02d}集.mp4"
+        if (receipt["status"] != "candidate" or receipt["episode"] != f"{episode:02d}"
+                or Path(receipt["video"]).resolve() != video.resolve()
+                or not video.resolve().is_relative_to(project) or not video.is_file()):
+            die("待审片的集号、路径或状态不符。")
+        digest = check_videos(project, [video])[str(video.resolve())]
+        if digest != receipt["sha256"]:
+            die("待审片已变化，请重新复验。")
+        review = episode_review(project, episode, digest)
+        return {"episode": episode, "status": "candidate", "video": str(video.resolve()),
+                "pending": review["pending"] if review else receipt_pending(receipt), "next": "继续下一集制作"}
+    except (KeyError, ValueError, TypeError, AttributeError, OSError) as error:
+        die(f"待审片回执不可读：{error}")
+
+
+def pending_for_staged_master(project: Path, episode: int, master: Path, digest: str, review: dict | None) -> list:
+    """Bind a staging receipt to the selected output; a legacy pending verdict follows identical bytes."""
+    selected = master.resolve()
+    directory = master.parent if master.parent.name == "01_可交付视频" else selected.parent
+    if directory.name != "01_可交付视频":
+        return []
+    canonical = directory / f"第{episode:02d}集.mp4"
+    path = directory.parent / "成片与草稿回执.json"
+    if selected == canonical.resolve():
+        return candidate_from_receipt(project, episode, path)["pending"]
+    if review is not None or not path.resolve().is_relative_to(project):
+        return []
+    # Earlier versions could write pending items only to the staging receipt. A renamed copy
+    # keeps those items, even if the original file has moved. Another edit has its own review.
+    try:
+        receipt = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return []
+    if (not isinstance(receipt, dict) or receipt.get("sha256") != digest
+            or receipt.get("episode") != f"{episode:02d}" or receipt.get("status") != "candidate"):
+        return []
+    try:
+        if Path(receipt["video"]).resolve() != canonical.resolve():
+            return []
+        return receipt_pending(receipt)
+    except (KeyError, ValueError, TypeError, AttributeError, OSError) as error:
+        die(f"第 {episode} 集同版候选回执不可读，请重新复验：{error}")
+
+
 def pick_master(project: Path, episode: int) -> tuple[Path, dict]:
     """成片只认 confirmed-films.json 里显式写出的那一份母版。
 
@@ -264,7 +349,22 @@ def pick_master(project: Path, episode: int) -> tuple[Path, dict]:
             f'      films["{episode:02d}"] = {source!r}' + film_candidates(project, episode)
         )
     hashes = check_videos(project, [master])
-    review = film_review_notice(project, episode, master, hashes[str(master.resolve())])
+    digest = hashes[str(master.resolve())]
+    staged = episode_review(project, episode, digest)
+    if staged is not None and (staged["status"] != "verified" or staged["pending"]):
+        die(f"第 {episode} 集保留候选，正式交付前请完成本版复核：" + "；".join(map(str, staged["pending"])))
+    pending = pending_for_staged_master(project, episode, master, digest, staged)
+    if pending:
+        die(f"第 {episode} 集候选仍待人工复核：" + "；".join(map(str, pending)))
+    review = film_review_notice(project, episode, master, digest)
+    if review.get("registered"):
+        row = review["entry"]
+        technical = {"subtitle_timing", "double_subtitle", "embedded_subtitles", "wrong_episode", "cross_episode"}
+        issues = row.get("issues")
+        defects = [issue for issue in (issues if isinstance(issues, list) else []) if isinstance(issue, dict)
+                   and issue.get("item") in technical and issue.get("status") == "confirmed"]
+        if defects or row.get("subtitle") == "issues":
+            die(f"第 {episode} 集母版记录了明确缺陷，请局部修复并复验：" + json.dumps(defects, ensure_ascii=False))
     return master, review
 
 
@@ -349,6 +449,7 @@ def main() -> int:
     ap.add_argument("--project", required=True, help="项目目录")
     ap.add_argument("--episode", required=True, help="要追加/更新的集号，范围 1–9999，1 与 01 都行")
     ap.add_argument("--out", default=None, help="交付目录，默认 <项目>\\delivery")
+    ap.add_argument("--candidate-receipt", type=Path, help="仅回读本集真实候选与待复核项，保留其他集制作")
     args = ap.parse_args()
 
     project = Path(args.project).expanduser().resolve()
@@ -360,6 +461,11 @@ def main() -> int:
         die(f"--episode 要是集号：{args.episode!r}")
     if not 1 <= episode <= 9999:
         die(f"--episode 要在 1–9999 之间：{episode}")
+
+    if args.candidate_receipt is not None:
+        candidate = candidate_from_receipt(project, episode, (project / args.candidate_receipt).resolve())
+        print(json.dumps(candidate, ensure_ascii=False, indent=2))
+        return 0
 
     override = os.environ.get("TWEET_DRAMA_TEMPLATE")
     if override is not None and (not override.strip() or not Path(override).expanduser().is_dir()):
