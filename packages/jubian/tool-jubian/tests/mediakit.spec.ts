@@ -1,7 +1,7 @@
 /** Original-key recovery and fail-closed reads for the MediaKit pilot. */
 import { createHash } from 'node:crypto'
 import { fixtureHistoryClient } from './fixtures/history-write-client.ts'
-import { mkdtemp, readFile, rm, unlink } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -149,6 +149,26 @@ it('reconciles a later rejection through its persisted job key, preserving the o
   expect(gateway.claimMediaPostprocessFallback).toHaveBeenCalledExactlyOnceWith(jobKey, signal)
 })
 
+it('resumes the existing Jubian erasure after a gateway fallback, even if the gateway is offline', async () => {
+  const ledger = await ledgerFixture(), gateway = gatewayFixture()
+  const source = { operation: 'erase_subtitle', scriptId: 7241, taskId: 1078535, videoUrl: input.videoUrl } as const
+  gateway.submitMediaPostprocess.mockResolvedValueOnce({ state: 'rejected', code: 'MEDIAKIT_RATE_LIMITED' })
+  const original = await route(ledger, gateway, source)
+  if (original.route !== 'backup') throw Error('Expected the first confirmed rejection to offer fallback')
+  await ledger.begin({ idempotencyKey: original.ledgerKey, method: 'erase_subtitle', scriptId: source.scriptId,
+    requestSha256: bodyHash({ source: source.taskId }), quotedAmount: '1.00', quoteUnit: 'CNY' })
+  for (const service of [gateway, undefined]) {
+    const replay = await routeMediaPostprocess(fixtureHistoryClient(), ledger, key, source.operation, source.taskId,
+      service, () => { throw Error('Query the existing secondary, not the original source') })
+    if (replay.route !== 'backup') throw Error('Lost the existing secondary operation')
+    expect(replay.ledgerKey).toBe(original.ledgerKey)
+    await expect(replay.beforeReserve()).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  }
+  expect(gateway.statusMediaPostprocess).not.toHaveBeenCalled()
+  expect(gateway.claimMediaPostprocessFallback).not.toHaveBeenCalled()
+  expect(gateway.submitMediaPostprocess).toHaveBeenCalledTimes(1)
+})
+
 it('requires a current gateway and valid key to query or download, and projects only safe status fields', async () => {
   const gateway = gatewayFixture()
   await expect(readMediaPostprocess(undefined, jobKey)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
@@ -156,4 +176,45 @@ it('requires a current gateway and valid key to query or download, and projects 
   expect(gateway.statusMediaPostprocess).not.toHaveBeenCalled()
   await expect(readMediaPostprocess(gateway, jobKey)).resolves.toEqual({ provider: 'volcengine-mediakit',
     processing_job_key: jobKey, status: 'unknown', reason: 'query_unconfirmed' })
+})
+
+it('uses the original account grant when resuming an explicit Jubian erasure route', async () => {
+  const ledger = await ledgerFixture(), gateway = gatewayFixture()
+  const source = { operation: 'erase_subtitle', scriptId: 7241, taskId: 1078565, videoUrl: input.videoUrl } as const
+  await route(ledger, gateway, source)
+  gateway.statusMediaPostprocess.mockResolvedValueOnce({ state: 'rejected' })
+  gateway.claimMediaPostprocessFallback.mockResolvedValueOnce(true)
+  const decision = await routeMediaPostprocess(fixtureHistoryClient(), ledger, key, source.operation, source.taskId,
+    undefined, async () => source, undefined, undefined, undefined, gateway)
+  if (decision.route !== 'backup') throw Error('Original account grant is missing')
+  await decision.beforeReserve()
+  expect(gateway.claimMediaPostprocessFallback).toHaveBeenCalledExactlyOnceWith(jobKey, undefined)
+  expect(gateway.submitMediaPostprocess).toHaveBeenCalledTimes(1)
+})
+
+it('downloads an erasure with its exact original source through the verified gateway, including on resume', async () => {
+  const ledger = await ledgerFixture(), gateway = gatewayFixture()
+  const source = { operation: 'erase_subtitle', scriptId: 7241, taskId: 1078605, videoUrl: input.videoUrl } as const
+  const output = join(ledger.root, 'EP03-P4.mp4'), origin = 'https://completed.example'
+  await route(ledger, gateway, source)
+  gateway.statusMediaPostprocess.mockResolvedValue({ state: 'completed', downloadOrigin: origin,
+    videoUrl: origin + '/converted.mp4?signature=private' })
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(Buffer.from('000000106674797069736f6d00000000', 'hex')))
+  onTestFinished(() => { fetch.mockRestore() })
+  const binding = { provider: 'volcengine-mediakit', stage: source.operation, script_id: source.scriptId,
+    source_task_id: source.taskId, processing_job_key: jobKey,
+    source_url_sha256: createHash('sha256').update(source.videoUrl).digest('hex') }
+  for (const reused of [false, true]) {
+    const saved = await readMediaPostprocess(gateway, jobKey, output, undefined, ledger)
+    expect(saved).toMatchObject({ status: 'completed', reused, subtitle_erasure: binding })
+    const text = await readFile(String(saved.download_receipt_path), 'utf8')
+    expect(JSON.parse(text)).toMatchObject({ subtitle_erasure: binding })
+    expect(text).not.toContain('signature')
+  }
+  await expect(readMediaPostprocess(gateway, jobKey, output)).resolves.toMatchObject({ reused: true, subtitle_erasure: binding })
+  await expect(readMediaPostprocess(gateway, 'e'.repeat(64), output)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  const index = join(ledger.root, 'media-postprocess', `erasure-${jobKey}.json`)
+  await writeFile(index, JSON.stringify({ ...binding, processing_job_key: 'c'.repeat(64) }))
+  await expect(readMediaPostprocess(gateway, jobKey, output, undefined, ledger)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  expect(fetch).toHaveBeenCalledTimes(1)
 })

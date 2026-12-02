@@ -23,10 +23,14 @@ it('records a verified free erasure without an allowance, replays its key, and r
       const path = url.pathname.replace('/prod-api', '')
       calls.push(`${init?.method} ${path}`)
       let data: unknown
-      if (path === '/admin/aigc/video/task/42') {
-        data = { id: 42, scriptId: 2708, episodeId: 46744, episodeCount: 1 }
+      if (path === '/admin/aigc/video/task/42' || path === '/admin/aigc/video/task/43') {
+        data = { id: Number(path.split('/').at(-1)), scriptId: 2708, episodeId: 46744, episodeCount: 1 }
+      } else if (path === '/admin/aigc/video/task/429001') {
+        data = { id: 429001, taskType: 10, taskStatus: 'running' }
       } else if (path === '/admin/aigc/video/task/sub/list') {
-        data = { total: 1, rows: [{ id: 990, aigcVideoTaskId: 42, taskStatus: 'succeeded',
+        if (typeof init?.body !== 'string') throw Error('Missing subtask request body')
+        const body = JSON.parse(init.body) as { aigcVideoTaskId: number }
+        data = { total: 1, rows: [{ id: 990, aigcVideoTaskId: body.aigcVideoTaskId, taskStatus: 'succeeded',
           duration: 13.5, firstResultId: 123, parentResultId: 456,
           resultList: [{ taskType: 1, tosVideoUrl: 'https://media.example.test/source.mp4' }] }] }
       } else if (path === '/model/charge/getSelectList') {
@@ -59,10 +63,12 @@ it('records a verified free erasure without an allowance, replays its key, and r
   expect(await storyboardMethod(client, ledger, args)).toMatchObject({ replayed: true, outcome: 'accepted' })
   expect(calls).toHaveLength(4)
   price = 0.5
-  await expect(storyboardMethod(client, ledger, { ...args, idempotency_key: 'positive-price' }))
+  await expect(storyboardMethod(client, ledger, { ...args, idempotency_key: 'same-source-new-key' }))
+    .rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  await expect(storyboardMethod(client, ledger, { ...args, task_id: 43, idempotency_key: 'positive-price' }))
     .rejects.toMatchObject({ code: 'BUDGET_EXCEEDED' })
   expect(posts).toBe(1)
-  expect(calls).toHaveLength(7)
+  expect(calls).toHaveLength(8)
   expect(await ledger.records()).toHaveLength(1)
   expect(await ledger.find('positive-price')).toBeUndefined()
   await expect(access(join(root, 'authorization.json'))).rejects.toMatchObject({ code: 'ENOENT' })

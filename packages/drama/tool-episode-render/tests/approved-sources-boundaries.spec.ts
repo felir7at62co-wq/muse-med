@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { rename } from 'node:fs/promises'
 import { afterEach, expect, it } from 'vitest'
-import { verifySelectedSourceReviews } from '../src/approved-sources.ts'
+import { assertNoKnownBurnedDialogue, verifySelectedSourceReviews } from '../src/approved-sources.ts'
 import { fileSha256 } from '../src/cache.ts'
 import { episodePaths } from '../src/paths.ts'
 import { cleanup, tempProject, writePlaceholder } from './harness.ts'
@@ -47,6 +47,19 @@ it.each(['non-object record', 'wrong episode', 'wrong package', 'old package dig
   if (kind === 'non-object record') await writePlaceholder(f.reviewPath, '[]')
   await expect(verifySelectedSourceReviews(f.paths, [f.row], true)).rejects.toThrow(kind === 'non-object record'
     ? /不是 JSON 对象/u : kind === 'changed video' ? /所选画面字节/u : /审核集号、包号、分包版本/u)
+})
+
+it('stops overlays on a known failed source and leaves other paths and replacement bytes available', async () => {
+  const f = await fixture()
+  await expect(assertNoKnownBurnedDialogue(f.paths, () => [f.row, { shot: 2, video: f.video, audio: f.video }])).resolves.toBeUndefined()
+  for (const review of [{ subtitle_cleanup: 'failed' }, { subtitle_cleanup: 'pending', content_review: { embedded_subtitles: 'present' } }]) {
+    Object.assign(f.review, review)
+    await f.save()
+    await expect(assertNoKnownBurnedDialogue(f.paths, () => [f.row])).rejects.toThrow('已确认仍有烧录字幕')
+  }
+  await expect(assertNoKnownBurnedDialogue(f.paths, () => [{ ...f.row, video: 'other.mp4' }])).resolves.toBeUndefined()
+  await writePlaceholder(f.video, 'new media at the previous path')
+  await expect(assertNoKnownBurnedDialogue(f.paths, () => [f.row])).resolves.toBeUndefined()
 })
 
 it('accepts a numeric episode identity and ignores non-review files without losing a valid package', async () => {

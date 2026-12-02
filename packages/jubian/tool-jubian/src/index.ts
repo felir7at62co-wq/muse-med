@@ -1745,7 +1745,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     execute: (args, exec) => guarded('jubian_media', (input) => {
       if (config.mediaKitPostprocess === true && (input.method === 'status' || input.method === 'download_processed')) {
         return readMediaPostprocess(mediaKit(), need(input.processing_job_key, 'processing_job_key'),
-          input.method === 'download_processed' ? need(input.output_path, 'output_path') : undefined, exec.signal)
+          input.method === 'download_processed' ? need(input.output_path, 'output_path') : undefined, exec.signal, ledger)
       }
       return mediaMethod(input, exec.signal)
     })(args),
