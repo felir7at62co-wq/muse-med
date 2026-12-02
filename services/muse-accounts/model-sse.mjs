@@ -125,3 +125,64 @@ export async function* toolCallFinishBytes(source){
  }
  if(held.length)yield Buffer.concat(held);
 }
+
+const ANSWER_TEXT=['content','reasoning_content','reasoning','refusal'];
+// Whether a parsed Chat Completions body or stream chunk starts an answer: an error, a finish reason, or any answer text,
+// reasoning or tool call. Only clear emptiness (role-only deltas, usage-only chunks, empty choices) is held back.
+function startsAnswer(value){
+ if(!object(value)||value.error!==undefined&&value.error!==null)return true;
+ if(!Array.isArray(value.choices))return false;
+ return value.choices.some(choice=>{
+  if(!object(choice)||choice.finish_reason!==null&&choice.finish_reason!==undefined)return true;
+  const part=object(choice.delta)?choice.delta:object(choice.message)?choice.message:null;
+  return part!==null&&(ANSWER_TEXT.some(key=>typeof part[key]==='string'&&part[key].length>0)||Array.isArray(part.tool_calls)&&part.tool_calls.length>0
+   ||object(part.function_call)||Array.isArray(part.reasoning_details)&&part.reasoning_details.length>0);
+ });
+}
+
+/** Hold a model answer's bytes until the answer starts, so a model of the owner's chain that answers HTTP 200 with nothing
+ * (no text, reasoning, tool call, finish reason or error, as gemini-4-carbon did on very large prompts) can still be passed
+ * over before the client sees a byte. Unparseable lines, a non-SSE `data` field and more than `maxHeldBytes` held count as
+ * an answer, so only clear emptiness is ever held back.
+ * @param {AsyncIterable<Buffer>} source Answer bytes (SSE when `stream`, else one JSON body); it is read to its end when empty.
+ * @param {{stream:boolean,maxHeldBytes?:number}} options Whether the answer is SSE, and the most bytes to hold.
+ * @returns {Promise<AsyncGenerator<Buffer>|null>} The same bytes in order (held ones first), or null when the source ended
+ * without starting an answer; null and a thrown error both leave the source closed.
+ */
+export async function heldUntilAnswer(source,{stream,maxHeldBytes=1024*1024}){
+ const iterator=source[Symbol.asyncIterator]();
+ const held=[];let heldBytes=0,line=Buffer.alloc(0),answered=false,ended=false;
+ const check=raw=>{
+  let text=raw.toString('utf8');
+  if(stream){
+   text=text.replace(/\r$/,'');
+   if(text!=='data'&&!text.startsWith('data:'))return false;
+   text=text.slice(5).trim();if(!text||text==='[DONE]')return false;
+  }
+  try{return startsAnswer(JSON.parse(text));}
+  catch(error){if(!(error instanceof SyntaxError))throw error;return true;}
+ };
+ try{
+  while(!answered){
+   const next=await iterator.next();
+   if(next.done){ended=true;break;}
+   const chunk=next.value;held.push(chunk);heldBytes+=chunk.length;
+   if(heldBytes>maxHeldBytes){answered=true;break;}
+   if(!stream)continue;
+   let from=0;
+   for(let index=chunk.indexOf(10);index>=0&&!answered;index=chunk.indexOf(10,from)){
+    const piece=chunk.subarray(from,index);from=index+1;
+    answered=check(line.length?Buffer.concat([line,piece]):piece);line=Buffer.alloc(0);
+   }
+   if(!answered)line=Buffer.concat([line,chunk.subarray(from)]);
+  }
+  if(ended&&!answered)answered=stream?line.length>0&&check(line):check(Buffer.concat(held));
+ }catch(error){await iterator.return?.();throw error;}
+ if(!answered){await iterator.return?.();return null;}
+ return (async function*(){
+  try{
+   for(const chunk of held.splice(0))yield chunk;
+   if(!ended)for(;;){const next=await iterator.next();if(next.done)return;yield next.value;}
+  }finally{if(!ended)await iterator.return?.();}
+ })();
+}

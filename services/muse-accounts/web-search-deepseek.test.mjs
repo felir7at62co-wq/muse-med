@@ -25,7 +25,7 @@ test('DeepSeek\'s own Search API is the default source, with its key, and keeps 
  const res=await call(service,{query:'hello',maxResults:5});await service.close();
  assert.equal(res.statusCode,200);
  assert.deepEqual(res.body,{results:[{url:'https://a.example/x',title:'A',snippet:'a snippet',summary:'a summary',date:'2026-11-20'},{url:'https://c.example/z',snippet:'c snippet'}]});
- assert.deepEqual(resolveWebSearchPolicy({}).order,['deepseek','gpt','claude']);
+ assert.deepEqual(resolveWebSearchPolicy({}).order,['deepseek','gpt']);
  assert.deepEqual(seen.map(item=>item.url),[D]);assert.deepEqual(seen[0].body,{query:'hello',count:5,need_content:false});
  assert.equal(seen[0].options.headers.authorization,'Bearer '+KEY);assert.equal(seen[0].options.redirect,'error');
  assert.ok(!res.raw.includes(KEY));
@@ -81,4 +81,13 @@ test('a DeepSeek failure keeps its error code when DeepSeek is the only source, 
  service=createWebSearch({policy:resolveWebSearchPolicy({MUSE_WEB_SEARCH_ORDER:'deepseek,gpt'}),globalModels:{jubianSearchCredential:jubian},fetcher:route({[R]:()=>json(gptReply)},skipped)});
  res=await call(service);await service.close();
  assert.equal(res.statusCode,200);assert.deepEqual(skipped.map(item=>item.url),[R]);
+});
+
+test('when every source fails, DeepSeek\'s own failure is reported, not the fallback\'s, and the log names each source\'s code',async t=>{
+ const logged=t.mock.method(console,'error',()=>{});
+ const service=createWebSearch({globalModels:{searchCredential:official,jubianSearchCredential:jubian},
+  fetcher:route({[D]:()=>json({},429),[R]:()=>json({error:{code:'model_not_found',message:'No available channel for model gpt-5-mini'}},503)})});
+ const res=await call(service);await service.close();
+ assert.equal(res.statusCode,429);assert.equal(res.body.error_code,'web_search_rate_limited');
+ assert.deepEqual(logged.mock.calls.map(call=>call.arguments[0]),['[muse-web-search] every source failed: deepseek web_search_rate_limited, gpt web_search_upstream_failed']);
 });

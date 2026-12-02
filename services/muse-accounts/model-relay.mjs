@@ -16,7 +16,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {Readable} from 'node:stream';
 import {readModelRefusal,modelFailure,payloadTooLarge} from './model-errors.mjs';
 import {createModelKeyPool,resolveModelKeyPoolPolicy,ModelKeyPoolError} from './model-key-pool.mjs';
-import {closeModelUpstream,modelSseBytes,toolCallFinishBytes} from './model-sse.mjs';
+import {closeModelUpstream,heldUntilAnswer,modelSseBytes,toolCallFinishBytes} from './model-sse.mjs';
 import {createModelRequestMetadata,observeModelResponseBytes,validatedModelClientId} from './model-request-metadata.mjs';
 
 export function publicIPv4(address){
@@ -198,14 +198,20 @@ export async function forwardModel({config,body,res,signal,queueMs,metadata,usag
    metadata?.failed('invalid_content_type');metadata?.client(502);
    res.writeHead(502,{'content-type':'application/json','cache-control':'no-store',...timings});res.end(JSON.stringify(modelFailure(502,'')));return;
   }
-  onAccepted?.();
-  metadata?.client(200);
-  res.writeHead(200,{'content-type':body.stream?'text/event-stream; charset=utf-8':'application/json','cache-control':'no-store','x-accel-buffering':'no',...timings});
   const source=body.stream?modelSseBytes(response):response;
   const observed=metadata?observeModelResponseBytes(source,metadata):source;
   const metered=usage?observeModelUsageBytes(observed,usage):observed;
   // Metadata and usage observe upstream bytes; only the client copy is corrected.
-  await pipeline(body.stream?toolCallFinishBytes(metered):metered,res);
+  const client=body.stream?toolCallFinishBytes(metered):metered;
+  // A chain model that is not the last one must start its answer before anything is written: an HTTP 200 that ends empty
+  // (no text, reasoning, tool call, finish reason or error) moves on like a refusal. Its bytes were observed to the end,
+  // so its usage stays recorded (the owner: what 剧变 charged is charged).
+  const answer=moveOn?await heldUntilAnswer(client,{stream:Boolean(body.stream)}):client;
+  if(!answer)return {movedOn:true,code:'empty_answer',status:response.statusCode};
+  onAccepted?.();
+  metadata?.client(200);
+  res.writeHead(200,{'content-type':body.stream?'text/event-stream; charset=utf-8':'application/json','cache-control':'no-store','x-accel-buffering':'no',...timings});
+  await pipeline(answer,res);
  }catch(error){
   if(allowSupplierFailover&&!signal?.aborted&&!connected&&!response&&failoverConnectError.has(error?.code))return {retryable:'connect'};
   metadata?.failed(signal?.aborted&&!res.writableFinished?'cancelled':'transport',error);throw error;

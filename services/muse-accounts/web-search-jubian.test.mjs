@@ -45,11 +45,11 @@ test('GPT failures fall back to Claude: non-2xx, invalid body, no citations and 
  }
 });
 
-test('both routes failing keep the existing error codes',async()=>{
+test('both routes failing report the first route\'s error code',async()=>{
  const run=async(gpt,claude)=>{const service=createWebSearch({policy:jubian(),globalModels:credential(),fetcher:route({[R]:gpt,[M]:claude})});const res=await call(service);await service.close();return res;};
  let res=await run(()=>json({},500),()=>json({},502));assert.equal(res.statusCode,502);assert.equal(res.body.error_code,'web_search_upstream_failed');
- res=await run(()=>json({},500),()=>json({},429));assert.equal(res.statusCode,429);assert.equal(res.body.error_code,'web_search_rate_limited');
- res=await run(()=>json({},500),()=>new Response('x',{status:200,headers:{'content-type':'text/html'}}));assert.equal(res.statusCode,502);assert.equal(res.body.error_code,'web_search_invalid_response');
+ res=await run(()=>json({},429),()=>json({},500));assert.equal(res.statusCode,429);assert.equal(res.body.error_code,'web_search_rate_limited');
+ res=await run(()=>new Response('x',{status:200,headers:{'content-type':'text/html'}}),()=>json({},500));assert.equal(res.statusCode,502);assert.equal(res.body.error_code,'web_search_invalid_response');
  res=await run(()=>{throw Error('network '+KEY);},()=>{throw Error('network');});assert.equal(res.statusCode,502);assert.ok(!res.raw.includes(KEY));
  res=await run(()=>json(gptReply([])),()=>json({content:[]}));assert.equal(res.statusCode,200);assert.deepEqual(res.body,{results:[]});
  res=await run(()=>json(gptReply([])),()=>json({},502));assert.equal(res.statusCode,200);assert.deepEqual(res.body,{results:[]});
@@ -71,7 +71,7 @@ test('order and models are configurable and validated; request validation is unc
  const service=createWebSearch({policy,globalModels:credential(),fetcher:route({[M]:()=>json(claudeReply())},seen)});
  const res=await call(service);assert.equal(res.statusCode,200);assert.deepEqual(seen.map(item=>item.url),[M]);assert.equal(seen[0].body.model,'claude-sonnet-5-5');
  for(const env of [{MUSE_WEB_SEARCH_ORDER:'gemini'},{MUSE_WEB_SEARCH_ORDER:'gpt,gpt'},{MUSE_WEB_SEARCH_ORDER:'deepseek,gpt,claude,gpt'},{MUSE_WEB_SEARCH_ORDER:''},{MUSE_WEB_SEARCH_GPT_MODEL:'bad model'},{MUSE_WEB_SEARCH_ATTEMPT_TIMEOUT_MS:'0'}])assert.throws(()=>resolveWebSearchPolicy(env),/Invalid Muse web search policy/);
- assert.deepEqual(resolveWebSearchPolicy({}).order,['deepseek','gpt','claude']);
+ assert.deepEqual(resolveWebSearchPolicy({}).order,['deepseek','gpt']);
  for(const body of [{query:''},{query:'x',extra:1},{query:'x',maxResults:0},{query:'x',maxResults:51}]){const bad=await call(service,body);assert.equal(bad.statusCode,400);assert.equal(bad.body.error_code,'web_search_invalid_request');}
  await service.close();
 });

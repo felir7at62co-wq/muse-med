@@ -5,7 +5,7 @@ import http from 'node:http';
 import https from 'node:https';
 import {Readable,Writable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
-import {modelSseBytes} from './model-sse.mjs';
+import {heldUntilAnswer,modelSseBytes} from './model-sse.mjs';
 import {createModelRelay,accountToken} from './model-relay.mjs';
 import {createDesktopModels} from './desktop-models.mjs';
 import {createModelKeyPool} from './model-key-pool.mjs';
@@ -197,4 +197,30 @@ test('a supplier quota refusal leaves as upstream_unavailable with the long retr
  const body=await response.text();assert.equal(JSON.parse(body).error.code,'upstream_unavailable');
  assert.doesNotMatch(body+logs.join('\n'),/synthetic-key|private payload/);
  const free=await fixture.pool.acquire();free.release();assert.deepEqual(fixture.releases,[true]);
+});
+
+test('an answer split across chunks is found and replayed byte for byte; a held-back empty answer yields null and closes its source',async()=>{
+ const role=event({choices:[{index:0,delta:{role:'assistant'},finish_reason:null}]});
+ const bytes=Buffer.from(role+text+finish+usage+done);
+ for(const cut of [1,7,role.length-1,role.length,role.length+9,bytes.length-3]){
+  const replay=await heldUntilAnswer(Readable.from([bytes.subarray(0,cut),bytes.subarray(cut)]),{stream:true}),out=[];
+  assert.notEqual(replay,null);for await(const chunk of replay)out.push(chunk);
+  assert.deepEqual(Buffer.concat(out),bytes);
+ }
+ const empty=Readable.from([Buffer.from(role+usage+done)]);
+ assert.equal(await heldUntilAnswer(empty,{stream:true}),null);assert.equal(empty.destroyed,true);
+ assert.equal(await heldUntilAnswer(Readable.from([]),{stream:true}),null);
+});
+
+test('a finish reason, an error, a tool call, reasoning, an unparseable line or too many held bytes count as an answer',async()=>{
+ const role=event({choices:[{index:0,delta:{role:'assistant'},finish_reason:null}]});
+ for(const start of [event({choices:[{index:0,delta:{},finish_reason:'stop'}]}),event({error:{code:'upstream_error'}}),
+  event({choices:[{index:0,delta:{tool_calls:[{index:0,id:'call',function:{name:'f',arguments:''}}]}}]}),
+  event({choices:[{index:0,delta:{reasoning_content:'想'}}]}),'data: {not json\n\n']){
+  assert.notEqual(await heldUntilAnswer(Readable.from([Buffer.from(role+start)]),{stream:true}),null);
+ }
+ assert.notEqual(await heldUntilAnswer(Readable.from([Buffer.from(role),Buffer.from(role)]),{stream:true,maxHeldBytes:role.length}),null);
+ const body=value=>Readable.from([Buffer.from(JSON.stringify(value))]);
+ assert.equal(await heldUntilAnswer(body({choices:[{index:0,message:{role:'assistant',content:''},finish_reason:null}],usage:{prompt_tokens:9}}),{stream:false}),null);
+ assert.notEqual(await heldUntilAnswer(body({choices:[{index:0,message:{role:'assistant',content:'好'},finish_reason:null}]}),{stream:false}),null);
 });

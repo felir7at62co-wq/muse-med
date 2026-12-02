@@ -154,12 +154,14 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
    if(attempt)attempt.upstream_status=record.upstream_status;
   },
   client(code){record.client_status=status(code);},
-  /** Record a model of the owner's chain that was passed over, and clear its refusal so the next model reports its own. */
+  /** Record a model of the owner's chain that was passed over, with its usage when it answered empty, and clear its refusal and
+   * usage so the next model reports its own. */
   modelFallback({model,upstreamStatus,code}){
    record.model_fallbacks??=[];
    if(record.model_fallbacks.length<16)record.model_fallbacks.push({model:safe(model,MODEL),upstream_status:status(upstreamStatus),code:typeof code==='string'&&/^[a-z_]{1,40}$/.test(code)?code:null,
-    ...record.upstream_request_id?{upstream_request_id:record.upstream_request_id}:{}});
+    ...record.upstream_request_id?{upstream_request_id:record.upstream_request_id}:{},...record.usage?{usage:record.usage}:{}});
    record.upstream_status=null;delete record.upstream_request_id;delete record.upstream_error;record.error_kind=null;record.error_code=null;record.client_status=null;
+   record.usage=null;
   },
   /** The public model that answers instead of the requested one (a later chain model, or the chain's head for a retired model). */
   answeredBy(model){record.answered_model=safe(model,MODEL);},
