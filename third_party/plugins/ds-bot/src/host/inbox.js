@@ -80,7 +80,7 @@ export function install(rt) {
       const note = money ? '' : clip(approval.detail?.text)
       add('approval', approval.id, approval.at, approval, {
         tool: String(approval.tool ?? ''),
-        ...(money ? { money: true } : {}),
+        ...(money ? { money: true, ...(approval.amount ? { amount: approval.amount } : {}) } : {}),
         ...(code ? { text: code } : {}),
         ...(note ? { note } : {}),
         ...(approval.taskId !== undefined ? { taskId: approval.taskId } : {}),

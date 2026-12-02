@@ -19,7 +19,7 @@ import { ChevronLeftIcon, ChevronRightIcon } from '../ui/icons.tsx'
 import { type as typeScale, useTheme, type Palette } from '../ui/tokens.ts'
 import { elapsedText } from './home.ts'
 import { latestReplyOf, replyCandidates, type ReplyCandidate, type ReplyPreview } from './inbox-replies.ts'
-import { MONEY_CARD_TITLE } from './money.ts'
+import { MONEY_CARD_TITLE, moneyAmountText } from './money.ts'
 
 type Tab = 'wait' | 'replies'
 type Reply = ReplyCandidate & ReplyPreview
@@ -111,6 +111,8 @@ export function Inbox({ navigation }: any) {
     const name = [bot?.name, room ? roomTitle(room) : undefined].filter(Boolean).join(' · ')
     const target = chatTargetOf(item)
     const body = item.money === true ? item.text ?? item.summary : item.summary
+    // A money item's sum stands on its own line; without one, its cost line is shown whole.
+    const amountText = item.money === true ? moneyAmountText(item.amount) : null
     return (
       <Pressable key={item.key} accessibilityRole="button" disabled={target === null} onPress={() => open(target)}
         style={({ pressed }) => [styles.card, { backgroundColor: p.card, borderColor: pressed ? p.line2 : p.line }]}>
@@ -131,7 +133,8 @@ export function Inbox({ navigation }: any) {
             </View>
           ) : null}
         </View>
-        {body ? <Text style={[styles.detail, { color: p.ink }]} numberOfLines={6}>{body}</Text> : null}
+        {amountText !== null ? <Text style={[styles.amount, { color: p.ink }]}>{amountText}</Text> : null}
+        {body ? <Text style={[styles.detail, amountText !== null && styles.detailAfterAmount, { color: amountText !== null ? p.ink2 : p.ink }]} numberOfLines={item.money === true && amountText === null ? undefined : 6}>{body}</Text> : null}
       </Pressable>
     )
   }
@@ -257,6 +260,8 @@ const styles = StyleSheet.create({
   link: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   linkText: { fontSize: 12.5 },
   detail: { fontSize: 15, lineHeight: 22, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 12 },
+  detailAfterAmount: { paddingTop: 2 },
+  amount: { fontSize: 22, lineHeight: 28, fontWeight: '700', fontVariant: ['tabular-nums'], paddingHorizontal: 14, paddingTop: 10 },
   replyRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12 },
   replyHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   unread: { width: 8, height: 8, borderRadius: 4 },

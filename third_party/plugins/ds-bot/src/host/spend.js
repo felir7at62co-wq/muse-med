@@ -32,16 +32,21 @@ export function install(rt) {
    * Put a question to the owner on the money card.
    * @returns `{ go: true }` for a yes, else `{ go: false, state, reason }` naming why nothing was done.
    */
-  async function ask({ exec, tool, reason, nothing, why = '' }) {
+  async function ask({ exec, tool, reason, nothing, why = '', fen }) {
     const away = ownerChatRefusal(rt, exec)
     if (away !== undefined) return { go: false, state: 'refused', reason: `${why}需要你本人确认，但${away}，没有人能确认，${nothing}。请在 Muse 里直接对这个 Bot 说。` }
     const approval = approvalOf()
     if (typeof approval?.requestMoney !== 'function') return { go: false, state: 'refused', reason: `这里不能弹出确认，${nothing}。` }
     let outcome
+    // The card's sum, for the phone to show on its own line (approvals.js `amount`): fen, or null for an unpriced cost.
+    const call = typeof exec.callId === 'string' && exec.callId !== '' && fen !== undefined ? exec.callId : undefined
+    if (call !== undefined) rt.moneyCosts?.set(call, fen)
     try {
       outcome = await approval.requestMoney({ agent: exec.agent, callId: exec.callId, toolName: tool, reason, signal: exec.signal })
     } catch {
       return { go: false, state: 'refused', reason: `确认窗口暂时不可用，${nothing}。` }
+    } finally {
+      if (call !== undefined) rt.moneyCosts?.delete(call)
     }
     if (outcome === 'allowed-once') return { go: true }
     return { go: false, state: 'not-confirmed', reason: outcome === 'unavailable' ? `没有能确认的窗口，${nothing}。` : `没有得到确认，${nothing}。` }
@@ -64,7 +69,7 @@ export function install(rt) {
       return { go: true, asked: false }
     }
     const why = fen === undefined ? '这一笔的价格没有算出来，按大额处理，' : fen >= limit ? `这一笔 ${yuanText(fen / 100)} 达到了确认门槛 ${yuanText(limit / 100)}，` : `${current.windowMinutes} 分钟内已经不问就花了的钱加上这一笔，达到了确认门槛 ${yuanText(limit / 100)}，`
-    const answer = await ask({ exec, tool, reason, nothing, why })
+    const answer = await ask({ exec, tool, reason, nothing, why, fen: fen ?? null })
     return answer.go ? { go: true, asked: true } : answer
   }
 
