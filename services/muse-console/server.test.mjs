@@ -408,7 +408,7 @@ test('anyone signed in writes an entry from the input box; secrets are masked be
   const busy=await app.post('c','/console/feedback/new',{rid:'9'.repeat(24),category:'other',text:'再来一条'});
   assert.equal(busy.status,303);
   assert.equal(busy.headers.get('location'),'/console/feedback?e=feedback_busy');
-  assert.match(await (await app.get('c','/console/feedback?e=feedback_busy')).text(),/<span class="cmpn" role="status">发得太频繁/);
+  assert.match(await (await app.get('c','/console/feedback?e=feedback_busy')).text(),/<span class="cmpn" role="status">没有发出去：发得太频繁，或这个账号今天已发满 20 条（每天早上 8 点重新计数）/);
   const plain=await app.post('d','/console/feedback/new',{rid:'b'.repeat(24),category:'suggestion',text:'没有脚本也能发'});
   assert.equal(plain.status,303);
   assert.match(plain.headers.get('location'),/^\/console\/feedback\?id=e+2$/);

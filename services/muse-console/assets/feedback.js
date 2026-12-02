@@ -1,7 +1,9 @@
 // The input box at the bottom of the console's feedback page (pages/sources.mjs, feedback-intake.mjs). Enter sends and
 // Shift+Enter starts a new line; files come from the clip button, a paste or a drop, at most three of 2 MB each. The form
 // is sent as the same URL-encoded post the page makes without this script, with each file in base64, and the console
-// masks secrets before the entry reaches the gateway. A sent entry clears the box and the list is read again at once.
+// masks secrets before the entry reaches the gateway. A sent entry clears the box, says so, and the list is read again
+// at once. Until it is sent, the text and its type are kept for this tab: opening an entry, saving a status or reloading
+// the page brings them back (files cannot be kept and are picked again).
 // The list and the detail scroll on their own (pages/sources.mjs); opening an entry leaves the list where it was.
 (()=>{
  'use strict';
@@ -36,6 +38,10 @@
  const size=bytes=>bytes>=1048576?(bytes/1048576).toFixed(1)+' MB':Math.max(1,Math.round(bytes/1024))+' KB';
  const fresh=()=>{const bytes=crypto.getRandomValues(new Uint8Array(12));return Array.from(bytes,byte=>byte.toString(16).padStart(2,'0')).join('');};
  const ready=()=>{button.disabled=sending||!text.value.trim();};
+ // The unsent text and type for this tab (owner's lost entries, 12-02: an entry opened while typing reloaded the page).
+ const DRAFT='muse-feedback-draft',kind=()=>form.querySelector('input[name=category]:checked')?.value??'';
+ const keepDraft=()=>{try{if(text.value.trim())sessionStorage.setItem(DRAFT,JSON.stringify({text:text.value,category:kind()}));else sessionStorage.removeItem(DRAFT);}catch{/* no storage: a reload loses the text, as before */}};
+ const dropDraft=()=>{try{sessionStorage.removeItem(DRAFT);}catch{/* no storage: nothing was kept */}};
  function grow(){text.style.height='auto';text.style.height=Math.min(text.scrollHeight,180)+'px';}
  function show(){
   chips.replaceChildren(...files.map((file,index)=>{
@@ -67,14 +73,24 @@
    const response=await fetch(form.action,{method:'POST',credentials:'same-origin',headers:{accept:'application/json'},body});
    const answer=await response.json().catch(()=>({}));
    if(!response.ok){say(answer.message||'没有发出去，稍后再试。');return;}
-   text.value='';files=[];show();grow();draft.value=fresh();
+   text.value='';files=[];show();grow();draft.value=fresh();dropDraft();say('已发出。');
    document.dispatchEvent(new CustomEvent('muse:changed',{detail:'feedback'}));
   }catch{say('没有发出去，稍后再试。');}
   finally{sending=false;ready();}
  }
  form.addEventListener('submit',event=>{event.preventDefault();void send();});
  text.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&event.keyCode!==229){event.preventDefault();void send();}});
- text.addEventListener('input',()=>{grow();ready();});
+ text.addEventListener('input',()=>{grow();ready();keepDraft();});
+ form.addEventListener('change',event=>{if(event.target.name==='category')keepDraft();});
+ // A kept draft comes back into an empty box, with its type.
+ try{
+  const kept=JSON.parse(sessionStorage.getItem(DRAFT)??'null');
+  if(kept&&typeof kept.text==='string'&&kept.text.trim()&&!text.value){
+   text.value=kept.text;
+   const choice=form.querySelector(`input[name=category][value="${CSS.escape(String(kept.category))}"]`);if(choice)choice.checked=true;
+   grow();ready();say('上次没发出去的内容还在，确认后再发。');
+  }
+ }catch{/* no storage or a damaged draft: the box starts empty */}
  picker.addEventListener('change',()=>{add([...picker.files]);picker.value='';});
  text.addEventListener('paste',event=>{const pasted=[...(event.clipboardData?.files??[])];if(pasted.length){event.preventDefault();add(pasted);}});
  form.addEventListener('dragover',event=>{if([...(event.dataTransfer?.types??[])].includes('Files')){event.preventDefault();form.classList.add('drag');}});
