@@ -42,7 +42,7 @@ test('the page data: rows with money, the split by service, days left from the l
  assert.deepEqual(u3.wallet,{given:0,spent:140_000,held:0,left:10_000,received:150_000});
  assert.equal(u3.daysLeft,1,'¥100 left at ¥100 a day over the last seven days');
  assert.equal(data.rows.find(row=>row.id==='p:u4').daysLeft,Math.floor(498_800/(700/7)));
- assert.deepEqual(data.splits.get('company').map(item=>item.kind),['chat','image','search']);
+ assert.deepEqual(data.splits.get('company').map(item=>item.kind),['chat','image','video','search']);
  assert.ok(ledger.calls.some(call=>call.path.includes('by=kind&who=group%3Au2')));
  assert.ok(ledger.calls.some(call=>call.path.includes('by=account&who=all')));
  assert.equal(data.focus,null);

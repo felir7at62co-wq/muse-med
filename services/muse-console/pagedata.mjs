@@ -17,6 +17,7 @@ import {changes} from './state.mjs';
 import {callQuery,listCalls,callsConnected} from './connectors.mjs';
 import {leadAssignments} from './access.mjs';
 import {dayStart} from './export.mjs';
+import {usageLedger} from './usage-data.mjs';
 
 /** Ranges of the usage pages: the console's one range switch. */
 export const USAGE_RANGES=RANGES;
@@ -45,6 +46,39 @@ function chatPeople(db,prices,range,accountIds){
  for(const [account,item] of byAccount(db,prices,{...range,accountIds}))result.set(account,{tokens:item.tokens,calls:item.requests});
  return result;
 }
+
+/**
+ * Chat tokens from the console's own request records, for the 用量 pages that take their money from the ledger.
+ * @param {object} ctx Request context (`records`, `prices`).
+ * @param {{from:number,to:number}} span Range.
+ * @returns {(accounts:string[]|null)=>{total:number,models:Map<string,number>}} Reader for the given accounts (null: everyone).
+ */
+export function chatTokensOf(ctx,span){
+ return accountIds=>{
+  const db=ctx.records(),sum=summary(db,ctx.prices,{...span,accountIds});
+  return {total:totalTokens(sum.tokens),models:new Map(byModel(db,ctx.prices,{...span,accountIds}).map(item=>[item.model,totalTokens(item.tokens)]))};
+ };
+}
+
+/**
+ * The ledger figures behind the 用量 pages and their JSON twins: one range, the viewer's own gateway session.
+ * @param {object} ctx Request context (`gateway`, `viewer`, `names`, `now`, records).
+ * @param {URLSearchParams} params `range`, and `who` or `wallet` for the row to open.
+ * @param {{account?:string}} [options] `account` to open one person (the person page).
+ * @returns {Promise<{range:string,ranges:object[],span:{from:number,to:number},data:object}>} Range and ledger figures.
+ */
+export async function ledgerUsageData(ctx,params,{account=null}={}){
+ const range=chosen(params.get('range'),USAGE_RANGES,'month'),span=spanOf(range,ctx.now);
+ const data=await usageLedger({read:path=>ctx.gateway.credit(ctx.viewer.session,path),params,names:ctx.names,span,chatTokens:chatTokensOf(ctx,span),focusAccount:account});
+ return {range,ranges:USAGE_RANGES,span,data};
+}
+
+/**
+ * The dramas a person's generation money went to in a range (the console's generation copy).
+ * @param {object} ctx Request context. @param {string} id Account. @param {{from:number,to:number}} span Range.
+ * @returns {object[]} Rows of `mediaByProject`.
+ */
+export const personProjects=(ctx,id,span)=>mediaByProject(ctx.records(),{...span,accountIds:[id]});
 
 /**
  * The usage overview for owners, administrators and leads (a lead sees their members only).

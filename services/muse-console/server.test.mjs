@@ -618,8 +618,7 @@ test('the sidebar stays in the window with the person at its foot, and people sh
   assert.match(html,/\.nav\{[^}]*overflow-y:auto/,'only the menu scrolls when the window is short');
   assert.doesNotMatch(html,/\.nav\{[^}]*overscroll-behavior:contain/,'a menu that fits does not hold the page\'s scrolling');
   assert.match(html,/<div class="nav">[^]*?<\/div>\s*<div class="foot">/,'the person sits under the menu, outside the part that scrolls');
-  // 用量 lists people under their 部门 and 组 (owner 11-29), so the department line under each name is on 生成记录.
-  assert.match(html,/<b>按部门<\/b>[^]*?<details class="pl"[^>]*><summary class="line">[^]*?<b>制作部<\/b>[^]*?<b>组长乙组<\/b>[^]*?<b>&lt;丙&gt;<\/b>/,'丙 sits under 制作部, in 组长乙\'s group');
+  // 用量 lists the ledger's 部门 → 组 → 人 (owner 11-29), so the department line under each name is on 生成记录.
   const records=await (await app.get('own','/console/records?range=today')).text();
   assert.match(records,/<span class="two"><b class="nm">&lt;丙&gt;<\/b><span title="企业（根部门） \/ 制作部 \/ 一组">制作部 · 组长乙组<\/span><\/span>/,'the full name on its own line, the short 部门 · 组 under it, the whole path on hover');
  }finally{await app.close();}
@@ -863,12 +862,10 @@ test('two levels: administrators give a group its amount, the lead shares it out
   assert.equal(app.state.prepare("SELECT monthly_fen FROM quotas WHERE account='u3'").get().monthly_fen,5000,'nothing of a refused save is kept');
   assert.equal((await app.post('lead','/console/quota/members',{q_u4:'10'})).status,403,'only the group\'s people');
   assert.equal((await app.post('c','/console/quota/members',{q_u3:'10'})).status,403);
-  // 我的用量: who gave the quota, used and left; nobody gave u4 one; the owner has no limit.
+  // 我的用量 reads the ledger: what the person received, spent, has held and has left; no quota words.
   const mine=await (await app.get('c','/console/usage/person')).text();
-  assert.match(mine,/本月生成额度 · 组长乙<\/span><span class="sv big">¥50.00/);assert.match(mine,/剩余<\/span><span class="sv">¥30.00/);
-  const none=await (await app.get('d','/console/usage/person')).text();
-  assert.match(none,/<span class="sv big bad">没分<\/span>/);assert.match(none,/主人或管理员还没给你分生成额度/);
-  assert.match(await (await app.get('own','/console/usage/person')).text(),/不设上限/);
+  assert.match(mine,/收到<\/span><span class="sv">¥1,500.00/);assert.match(mine,/剩<\/span><span class="sv big">¥100.00/);assert.doesNotMatch(mine,/没分|本月生成额度|不设上限/);
+  assert.doesNotMatch(await (await app.get('d','/console/usage/person')).text(),/没分/);
   // People outside groups get their quota on the same page.
   assert.equal((await app.post('own','/console/quota/people',{add:'u4',add_yuan:'20'})).status,303);
   assert.equal(app.state.prepare("SELECT monthly_fen FROM quotas WHERE account='u4'").get().monthly_fen,2000);
