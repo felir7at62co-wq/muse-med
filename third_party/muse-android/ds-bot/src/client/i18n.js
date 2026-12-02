@@ -1143,6 +1143,9 @@ const ZH = {
   'Your sign-in expired. Sign in again.': '登录已过期，请重新登录',
   Dismissed: '已关闭',
   'Answered elsewhere or withdrawn': '已在别处答复或已撤回',
+  'Withdrawn': '已撤回',
+  'Waiting for an answer': '等用户回答',
+  '1 question waiting for your answer': '1 个问题等你回答',
   'Answered by message': '已用消息回答',
   'Your answer': '你的回答',
 
@@ -1604,6 +1607,8 @@ const ZH = {
   'Next: {time}': '下次 {time}',
   'Overdue: {time}': '已逾期 {time}',
   'Held for {duration}': '已暂缓 {duration}',
+  'Paused after {n} rounds with no output': '连续 {n} 轮无产出，已自动暂停',
+  'Monitoring task': '监控任务',
   'Held for {duration} · {count} rounds skipped': '已暂缓 {duration} · 跳过 {count} 轮',
   Finished: '已结束',
   'Scheduled tasks · {count}': '定时任务 · {count}',
