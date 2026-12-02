@@ -6256,6 +6256,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'files', description: 'Absolute final file paths after filesystem validation.' }, { name: 'signal', description: 'Initiating delivery cancellation.' }],
   },
   {
+    name: 'deliverables/validate-completion',
+    mode: 'serial',
+    signature: '\'deliverables/validate-completion\'(events: readonly SessionEvent[], briefSeq: number, cwd: string): Promise<void>',
+    summary: 'Validate a completed worker report against the durable evidence for its current assignment.',
+    description: 'Validate a completed worker report against the durable evidence for its current assignment.',
+    parameters: [{ name: 'events', description: 'Worker history already verified by the coordinator.' }, { name: 'briefSeq', description: 'Sequence of the current assignment brief.' }, { name: 'cwd', description: 'Directory of the current assignment.' }],
+  },
+  {
     name: 'domain/changed',
     mode: 'emit',
     signature: '\'domain/changed\'(change: DomainChanged): void',

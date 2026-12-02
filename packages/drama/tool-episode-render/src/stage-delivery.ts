@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { copyFile, link, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, format, isAbsolute, parse, relative, resolve, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
+import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { hasSeparateAudio, verifySelectedSourceReviews } from './approved-sources.ts'
 import { checkMusicDecision } from './bgm.ts'
 import { fileSha256 } from './cache.ts'
@@ -15,6 +15,7 @@ import { deliveryFrameTimeUs, deliveryPictureClockSchema, planDeliveryPictureClo
 import type { OfflineWordReceiptVerifier } from './offline-word-evidence.ts'
 import { parseShotManifest, verifyPreparedSubtitleClock } from './prepare.ts'
 import { readSourceRecord, sourceRecordPathFor, writeSourceRecord, type DeliveryRenderInputs, type DeliverySourceRecord } from './source-record.ts'
+import { episodeReviewDirectory, localTimingCorrection, recordEpisodeReview } from './episode-review-status.ts'
 import { reviewSpeechCoverage } from './speech-coverage.ts'
 import { subtitleClockPath } from './subtitle-clock.ts'
 import { activeSubtitleVisual } from './subtitle-visual.ts'
@@ -521,8 +522,12 @@ async function recoverSourceRecord(input: VerifyInput): Promise<boolean> {
 
 /** Compare against current source-bound word evidence before publishing a strict candidate. */
 async function checkBoundSpeechCoverage(input: StageDeliveryInput, render: DeliveryRenderInputs,
-  timeline: ReturnType<typeof parseTimelineDocument>, prepared: Awaited<ReturnType<typeof checkPreparedSources>>): Promise<string> {
+  timeline: ReturnType<typeof parseTimelineDocument>, prepared: Awaited<ReturnType<typeof checkPreparedSources>>, outputSha: string) {
   if (render.subtitle_display !== 'external') {
+    if (input.settings.unattendedReview === true) {
+      await recordEpisodeReview(input.project, { episode: input.episode, sha256: outputSha, working_output: input.output, status: 'repair_required',
+        pending: ['本版保留原片字幕或字幕来源不明。复核本集原分包，清除已确认的旧字后重建同版成片和草稿。'] })
+    }
     throw new Error('严格声文检查需要完整的外加显示 SRT。带保留原片字幕的叠加渲染或未记录字幕来源的成片不能归档。')
   }
   const transcriptsPath = input.transcriptsPath
@@ -540,22 +545,59 @@ async function checkBoundSpeechCoverage(input: StageDeliveryInput, render: Deliv
   const pictureHashes = new Map(render.videos.map(video => [video.shot, video.sha256]))
   const audioHashes = new Map(prepared.rows.map(row => [row.shot, hasSeparateAudio(input.project, row)
     ? prepared.approved.get(row.shot)?.audioSha256 : pictureHashes.get(row.shot)]))
-  const coverage = await reviewSpeechCoverage({ project: input.project, timeline, sources,
+  const comparison = { project: input.project, timeline, sources,
     subtitleSrt: input.subtitleSrt, transcriptsPath,
     ...(input.verifyOfflineWords === undefined ? {} : { verifyOfflineWords: input.verifyOfflineWords }),
-    ...(input.decisionsPath === undefined ? {} : { decisionsPath: input.decisionsPath }) })
+    ...(input.decisionsPath === undefined ? {} : { decisionsPath: input.decisionsPath }) }
+  const coverage = await reviewSpeechCoverage(comparison)
   if (transcriptMapSha !== await localDigest(transcriptsPath) || coverage.subtitle_sha256 !== render.subtitle_sha256
     || !coverage.evidence_complete || coverage.sources.some(source => source.sha256 !== audioHashes.get(source.shot))) {
     throw new Error('严格声文检查缺少与当前音轨和烧录字幕一致的完整词级证据。'
       + (coverage.warnings.length ? ` ${coverage.warnings.join('；')}` : ''))
   }
   const pending = coverage.findings.filter(finding => finding.review?.decision !== 'keep' && finding.review?.decision !== 'asr_error')
-  if (pending.length > 0) {
-    const detail = pending.slice(0, 5).map(finding => `${finding.start_seconds.toFixed(3)}–${finding.end_seconds.toFixed(3)} 秒「${finding.text}」`).join('；')
-    throw new Error(`严格声文检查还有 ${String(pending.length)} 项字幕或发声待核：${detail}。`
+  const describe = (finding: typeof pending[number]) =>
+    `${finding.start_seconds.toFixed(3)}–${finding.end_seconds.toFixed(3)} 秒「${finding.text}」(${finding.kind})`
+  const hard = pending.filter(finding => finding.kind === 'timing_mismatch' || finding.review?.decision === 'adjust_subtitle')
+  if (input.settings.unattendedReview === true && hard.length > 0) {
+    const directory = await episodeReviewDirectory(input.project, input.episode)
+    const text = await readBoundText(input.subtitleSrt, render.subtitle_sha256)
+    const corrected = localTimingCorrection(parseSrtDocument(text, input.subtitleSrt), coverage, hard)
+    let repairSubtitle: string | undefined
+    if (corrected !== undefined) {
+      const scratch = await mkdtemp(resolve(directory, '.timing-'))
+      try {
+        const candidate = resolve(scratch, 'candidate.srt')
+        await writeFile(candidate, corrected, { flag: 'wx' })
+        const { decisionsPath: _decisions, ...sourcesOnly } = comparison
+        const after = await reviewSpeechCoverage({ ...sourcesOnly, subtitleSrt: candidate })
+        // Accept an edit only if the same words/sources were compared and the remaining differences form a strict subset.
+        const key = (item: typeof pending[number]) => JSON.stringify([
+          item.kind, item.text, item.start_seconds, item.end_seconds, item.cue_indexes, item.word_ids,
+        ])
+        const before = new Set(coverage.findings.map(key))
+        if (after.evidence_complete && isDeepStrictEqual(after.sources, coverage.sources) && isDeepStrictEqual(after.words, coverage.words)
+          && after.findings.length < coverage.findings.length && after.findings.every(item => before.has(key(item)))) {
+          repairSubtitle = resolve(directory, `${outputSha}-${coverage.evidence_sha256}.srt`)
+          await writeFileAtomic(repairSubtitle, corrected, { mode: 0o600 })
+        }
+      } finally {
+        await rm(resolve(scratch, 'candidate.srt'), { force: true })
+        await rmdir(scratch)
+      }
+    }
+    await recordEpisodeReview(input.project, { episode: input.episode, sha256: outputSha,
+      status: 'repair_required', pending: hard.map(describe), working_output: input.output,
+      ...(repairSubtitle === undefined ? {} : { repair_subtitle: repairSubtitle }) })
+    throw Error(`EP${input.episode} 严格声文检查还有 ${hard.map(describe).join('；')}。`
+      + (repairSubtitle === undefined ? '请核对并局修上述时段字幕。' : `已自动局修并复验字幕候选 ${repairSubtitle}。`)
+      + '使用修订字幕重新生成同集草稿、渲染和 stage_delivery 复验，其他集继续制作。')
+  }
+  if (pending.length > 0 && input.settings.unattendedReview !== true) {
+    throw new Error(`严格声文检查还有 ${String(pending.length)} 项字幕或发声待核：${pending.slice(0, 5).map(describe).join('；')}。`
       + '请用 speech_coverage 定位，修正并重做同集成片与草稿，或提供与本次证据匹配的逐项核听声明。')
   }
-  return coverage.evidence_sha256
+  return { sha256: coverage.evidence_sha256, pending: pending.map(describe) }
 }
 
 /**
@@ -606,7 +648,13 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
     if (!(await localEntry(path))?.isFile()) throw new Error(`归档需要可读取的工作文件：${path}`)
   }
   const verified = { ...await verifyEpisode(input), method: 'stage_delivery' as const }
-  if (!verified.ok) return verified
+  if (!verified.ok) {
+    if (input.settings.unattendedReview === true && await fileSha256(output) === record.output.sha256) {
+      await recordEpisodeReview(project, { episode, sha256: record.output.sha256, working_output: output, status: 'repair_required',
+        pending: verified.checks.filter(check => !check.ok && check.severity === 'failure').map(check => check.detail + ' ' + check.fix) })
+    }
+    return verified
+  }
   if (!verified.checks.some(check => check.id === 'output_source_record' && check.ok)) {
     throw new Error('成片复验无法证明当前文件与本集来源回执一致。')
   }
@@ -649,7 +697,16 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
     await checkBoundSubtitleRules(input, render, activeSubtitleVisual(policy.delivery) !== undefined,
       policy.delivery.subtitle?.require_no_punctuation === true, requireSpeech ? timeline.clips : undefined)
     const prepared = await checkPreparedSources(project, episode, render, verified.clips,
-      requireSpeech, requireSourceReview, input.sourceQaVerifier)
+      requireSpeech, requireSourceReview, input.sourceQaVerifier).catch(async (error: unknown) => {
+      if (input.settings.unattendedReview !== true || !(error instanceof Error)) throw error
+      const message = error.message
+      if (!/选源|审核集号|所选画面|去字幕|SOURCE_QA_|独立原声/u.test(message)) throw error
+      const next = '核对所列镜头的当前集号、包号、任务和审核摘要，替换本包串集素材或清理旧字幕，再执行 prepare、render resume=true、生成同版草稿并复验。'
+      await recordEpisodeReview(project, { episode, sha256: record.output.sha256,
+        working_output: output, status: message.includes('选源没有覆盖') || message.includes('缺少本集选源审核') ? 'needs_review' : 'repair_required',
+        pending: [message, next] })
+      throw new Error(message + ' ' + next + ' 其他集继续制作。', { cause: error })
+    })
     const recheckPatchClock = async () => {
       if (!prepared.requiresLocalDialoguePatch) return undefined
       const clock = subtitleClockPath(subtitleSrt)
@@ -666,8 +723,8 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
     if (requireSpeech && checked.get(paths.sources) !== prepared.sourceSha) {
       throw new Error('严格声文检查需要工作成片绑定已准备的音画来源。请重新 prepare 并以 resume=true 渲染。')
     }
-    const speechEvidence = requireSpeech ? await checkBoundSpeechCoverage(input, render, timeline, prepared) : undefined
     const sha256 = record.output.sha256
+    const speechEvidence = requireSpeech ? await checkBoundSpeechCoverage(input, render, timeline, prepared, sha256) : undefined
     const draftProof = await checkDraft(input, draft, render, sha256, prepared.separateAudio, requireSpeech,
       { timeline, fps: policy.delivery.fps, endingSeconds: policy.endingSeconds },
       requireSourceReview ? episodeDir : undefined,
@@ -682,8 +739,13 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
       sources: render.videos.map(row => ({ ...row, duration: Number(clipDurations.get(row.shot)) / 1_000_000 })),
       cuts: timeline.clips.map(clip => clip.startUs / 1_000_000).slice(1),
       ...(input.settings.unattendedReview === true ? { unattended: true } : {}),
-      ...(input.contentReviewVerifier === undefined ? {} : { verifier: input.contentReviewVerifier }) }) : undefined
+      ...(input.contentReviewVerifier === undefined ? {} : { verifier: input.contentReviewVerifier }) }).catch(async (error: unknown) => {
+      if (input.settings.unattendedReview !== true || !(error instanceof Error) || !error.message.includes('成片字幕或规格审查未通过')) throw error
+      await recordEpisodeReview(project, { episode, sha256, working_output: output, status: 'repair_required', pending: [error.message] })
+      throw error
+    }) : undefined
     const draftFont = draftProof.fontFiles.length === 0 ? undefined : await retainNativeFontSnapshot(draft, draftProof.nativeSha)
+    const pending = [...contentReview?.pending ?? [], ...speechEvidence?.pending ?? []]
     const body = `${JSON.stringify({ version: 1, status: 'candidate', episode, video, draft, sha256,
       working_output: output, render_source_sha256: sourceSha, draft_source_sha256: draftSha,
       ...(prepared.sourceQa === undefined ? {} : { source_qa_sha256: prepared.sourceQa.sha256 }),
@@ -695,9 +757,26 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
       ...(draftProof.pictureClock === undefined ? {} : {
         picture_clock: { ...draftProof.pictureClock, native_sha256: draftProof.nativeSha },
       }),
-      ...(speechEvidence === undefined ? {} : { speech_evidence_sha256: speechEvidence }) }, null, 2)}\n`
+      ...(speechEvidence === undefined ? {} : { speech_evidence_sha256: speechEvidence.sha256,
+        ...(speechEvidence.pending.length === 0 ? {} : { speech_pending: speechEvidence.pending }) }) }, null, 2)}\n`
     const present = await localEntry(receipt)
-    if (present !== undefined && (!present.isFile() || await readFile(receipt, 'utf8') !== body)) {
+    let refresh = false
+    if (present?.isFile()) {
+      const previousText = await readFile(receipt, 'utf8')
+      if (previousText !== body) {
+        // Only reissue a pending review for the same immutable candidate, output, source and draft.
+        const identity = (value: Record<string, unknown>) => {
+          const { content_review: _review, speech_evidence_sha256: _words, speech_pending: _pending, ...rest } = value
+          return rest
+        }
+        let previous: unknown
+        try { previous = JSON.parse(previousText) } catch { /* An invalid receipt is never replaced. */ }
+        refresh = object(previous) && (list(previous.speech_pending) && previous.speech_pending.length > 0
+          || object(previous.content_review) && list(previous.content_review.pending) && previous.content_review.pending.length > 0)
+          && isDeepStrictEqual(identity(previous), identity(JSON.parse(body) as Record<string, unknown>))
+        if (!refresh) throw new Error(`交付回执已存在并与本次候选不符：${receipt}`)
+      }
+    } else if (present !== undefined) {
       throw new Error(`交付回执已存在并与本次候选不符：${receipt}`)
     }
     const directory = await localEntry(upload)
@@ -708,6 +787,8 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
     if (!reused && entries.length > 0) throw new Error(`交付文件夹已有其他文件或冲突的成片：${upload}`)
     if (await localDigest(sourcePath) !== sourceSha) throw new Error('归档期间成片来源回执已变化。')
 
+    if (pending.length) await recordEpisodeReview(project, { episode, sha256, working_output: output,
+      candidate_receipt: receipt, status: 'needs_review', pending })
     const written: string[] = []
     await withFileLock(resolve(project, 'video-bans.json'), async () => {
       await assertVideoHashesAllowed(project, [sha256, ...record.inputs, ...render.videos.map(item => item.sha256),
@@ -736,6 +817,7 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
       if (reused) {
         if (await localDigest(output) !== sha256) throw new Error('归档期间工作成片已变化。')
         await recheckSelection()
+        if (refresh) await writeFileAtomic(receipt, body, { mode: 0o600 })
         return
       }
       const staging = await mkdtemp(resolve(episodeDir, '.delivery-stage-'))
@@ -753,7 +835,7 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
           await writeFile(stagedReceipt, body, { flag: 'wx', mode: 0o600 })
           await link(stagedReceipt, receipt)
           written.push(receipt)
-        }
+        } else if (refresh) await writeFileAtomic(receipt, body, { mode: 0o600 })
         // The receipt goes first. A matching receipt and empty upload folder can resume after interruption.
         await link(stagedVideo, video)
         written.push(video)
@@ -764,7 +846,10 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
         await rmdir(staging)
       }
     })
-    const pending = contentReview?.pending ?? []
+    if ((requireSpeech || requireSourceReview) && pending.length === 0) {
+      await recordEpisodeReview(project, { episode, sha256, status: 'verified',
+        working_output: output, candidate_receipt: receipt, pending })
+    }
     const pendingWarnings = [...(recovered ? ['已按同集同字节成片和当前输入摘要恢复来源回执。'] : []),
       ...pending.map(item => `待人工复核：${item}`)]
     return { ...verified, output: video, written,

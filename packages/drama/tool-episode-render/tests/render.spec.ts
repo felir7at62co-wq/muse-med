@@ -373,6 +373,48 @@ describe('endingTailSource', () => {
 })
 
 describe('renderEpisode', () => {
+  it('renders reviewed clean short-drama packages when an old project omitted the strict switch', async () => {
+    const prepared = await reviewedProject()
+    await writePlaceholder(join(prepared.project, 'project_config.json'), JSON.stringify({ jubian_script_id: 7241,
+      project_bible: { visual_medium: 'photorealistic' } }))
+    const unattended = { ...settings, unattendedReview: true }
+    const captured = await captureEpisodeSourceReview(prepared.project, '02', prepared.timeline, unattended, prepared.verifier)
+    expect(captured?.selectedPaths).toHaveLength(2)
+    const result = await render(prepared, renderChannel(prepared), false, undefined,
+      { sourceQaVerifier: prepared.verifier, settings: unattended })
+    expect(result.output).toBe(prepared.output)
+    await expect(readFile(prepared.output)).resolves.toBeDefined()
+  })
+
+  it('refuses to burn subtitles over a working picture whose own review confirmed existing dialogue', async () => {
+    const prepared = await reviewedProject(), channel = renderChannel(prepared, { resume: true })
+    await writePlaceholder(join(prepared.project, 'project_config.json'), JSON.stringify({ project_bible: { visual_medium: 'photorealistic' } }))
+    const path = join(prepared.project, 'reviews', 'ep02-p01.json')
+    const review = JSON.parse(await readFile(path, 'utf8')) as { content_review: { embedded_subtitles: string } }
+    review.content_review.embedded_subtitles = 'present'
+    await writePlaceholder(path, JSON.stringify(review))
+    await expect(render(prepared, channel, false, undefined, { resume: true })).rejects.toThrow('已确认仍有烧录字幕')
+    expect(channel.calls.some(call => call.args.includes('-c:v'))).toBe(false)
+    await expect(readFile(prepared.output)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('stops a bound short drama with unreviewed source footage before any overlay or media command', async () => {
+    const prepared = await preparedProject(), channel = renderChannel(prepared)
+    await writeFile(join(prepared.project, 'project_config.json'), JSON.stringify({ jubian_script_id: 7241 }))
+    await writePlaceholder(prepared.paths.sources, JSON.stringify({ shots: [
+      { shot: 1, package: 4, video: 'video_hd/EP02-P4.mp4' },
+      { shot: 2, package: 6, video: 'video_hd/EP02-P6.mp4' },
+    ] }))
+    const unattended = { ...settings, unattendedReview: true }
+    await expect(render(prepared, channel, false, undefined, { settings: unattended })).rejects.toThrow(/EP02 镜头 1 P4 缺少本集选源审核/u)
+    await expect(captureEpisodeSourceReview(prepared.project, '02', prepared.timeline, unattended, async () => {
+      throw Error('Unexpected complete evidence for an unreviewed episode')
+    }))
+      .rejects.toThrow(/EP02 镜头 1 P4 缺少本集选源审核/u)
+    expect(channel.calls).toEqual([])
+    await expect(readFile(prepared.output)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('refuses a Host source-review digest when the delivery never requested strict source QA', async () => {
     const prepared = await preparedProject(), channel = renderChannel(prepared)
     await expect(render(prepared, channel, false, undefined, { sourceQaExpectedSha: 'a'.repeat(64) }))
@@ -501,9 +543,11 @@ describe('renderEpisode', () => {
     await expect(readFile(prepared.output)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
-  it('renders strict reviewed sources from private copies after originals are unavailable', async () => {
+  it.each([false, true])('renders reviewed private sources with the original unavailable (implicit review %s)', async (implicit) => {
     const original = await reviewedProject(), stageRoot = await tempProject()
     temporary.push(stageRoot)
+    if (implicit) await writePlaceholder(join(original.project, 'project_config.json'), JSON.stringify({ jubian_script_id: 7241,
+      project_bible: { visual_medium: 'photorealistic' } }))
     const stage = await realpath(stageRoot)
     const originalRoot = await realpath(original.project)
     await cp(original.project, stage, { recursive: true })
@@ -523,7 +567,8 @@ describe('renderEpisode', () => {
     const reviews = join(originalRoot, 'reviews')
     const access = createSourceQaStagedAccess(originalRoot, stage, files, new AbortController().signal,
       [{ originalPath: reviews, entries: await readdir(reviews) }])
-    const captured = await captureEpisodeSourceReview(original.project, '02', original.timeline, settings, original.verifier)
+    const captured = await captureEpisodeSourceReview(original.project, '02', original.timeline,
+      { ...settings, unattendedReview: implicit }, original.verifier)
     if (captured === undefined) throw Error('Strict source review was not captured')
     const replace = (file: string): string => join(stage, relative(original.project, file))
     const staged = { ...original, project: stage, paths: episodePaths(stage, '02'), timeline: replace(original.timeline),

@@ -199,4 +199,25 @@ Apply mounted workflow checks before a final file declaration succeeds.
 ```
 
 Source: [`packages/deliverables/tool-present/src/index.ts`](../../packages/deliverables/tool-present/src/index.ts)
+
+<a id="deliverablesvalidate-completion--serial"></a>
+
+#### `deliverables/validate-completion` — serial
+
+Validate a completed worker report against the durable evidence for its current assignment.
+
+```ts cordis-catalog
+/**
+ * Validate a completed worker report against the durable evidence for its current assignment.
+ * @mode serial
+ * @param events - Worker history already verified by the coordinator.
+ * @param briefSeq - Sequence of the current assignment brief.
+ * @param cwd - Directory of the current assignment.
+ */
+'deliverables/validate-completion'(events: readonly SessionEvent[], briefSeq: number, cwd: string): Promise<void>
+```
+
+Types: [SessionEvent](session.zh.md)
+
+Source: [`packages/session/session-coordinator/src/index.ts`](../../packages/session/session-coordinator/src/index.ts)
 <!-- END GENERATED cordis-surface -->

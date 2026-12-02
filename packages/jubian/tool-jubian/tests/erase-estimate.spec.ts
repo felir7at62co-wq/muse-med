@@ -91,6 +91,15 @@ describe('caller-declared erasure reservations', () => {
     expect(await ledger.records()).toEqual([])
   })
 
+  it('blocks another provider and key for one source when the original erasure has an unknown outcome', async () => {
+    const { client, ledger, root, paidCalls } = await fixture({ interrupted: true })
+    await expect(storyboardMethod(client, ledger, { ...ARGS, model_id: MODELS[1], ...ESTIMATE }))
+      .rejects.toMatchObject({ code: 'NETWORK_ERROR' })
+    await expect(storyboardMethod(client, new JubianLedger({ root, defaultLimitCents: () => 400_000 }), { ...ARGS,
+      idempotency_key: 'new-yudian-key', model_id: MODELS[0], ...ESTIMATE })).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+    expect(paidCalls()).toHaveLength(1)
+  })
+
   it.each([
     { model_id: MODELS[0], cataloguePrice: 0.505, unit: '元/分钟', expectedQuote: '0.51' },
     { model_id: MODELS[1], cataloguePrice: 0, unit: '元/条', expectedQuote: '0.00' },
@@ -109,7 +118,7 @@ describe('caller-declared erasure reservations', () => {
     expect(await ledger.find(ARGS.idempotency_key)).toMatchObject({ quoted_amount: expectedQuote,
       quote_unit: 'CNY', outcome: 'accepted' })
     const count = calls.length
-    expect(await storyboardMethod(client, new JubianLedger({ root }), args)).toMatchObject({ replayed: true })
+    expect(await storyboardMethod(client, new JubianLedger({ root }), args)).toMatchObject({ replayed: true, accepted_task_id: '429001' })
     expect(calls).toHaveLength(count)
   })
 
