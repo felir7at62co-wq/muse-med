@@ -34,7 +34,7 @@ const sha=value=>createHash('sha256').update(String(value)).digest('hex');
  */
 export function jsonCaller({origin,fetch:request,timeoutMs,headers:fixed={}}){
  // `wait` overrides the timeout for one slow call; `bytes` returns the answer's bytes instead of parsing JSON; `reason`
- // keeps the service's own refusal text (`error`) as `SourceError.reason`, for a service whose wording people should read.
+ // keeps the service's own refusal text (`error`, or `reason` for the gateway's `{code, reason}` answers) as `SourceError.reason`, for a service whose wording people should read.
  return async(method,path,{cookie,body,headers={},accept=[200],wait=timeoutMs,bytes=false,reason=false}={})=>{
   const init={method,headers:{accept:bytes?'*/*':'application/json',...fixed,...headers,...cookie?{cookie}:{}},signal:AbortSignal.timeout(wait),redirect:'manual'};
   if(body!==undefined){init.body=JSON.stringify(body);init.headers['content-type']='application/json';}
@@ -47,7 +47,8 @@ export function jsonCaller({origin,fetch:request,timeoutMs,headers:fixed={}}){
    try{
     const text=await response.text(),answer=text.length<=4096?JSON.parse(text):null,code=answer?.code;
     detail=typeof code==='string'&&/^[a-z_]{1,40}$/.test(code)?code:null;
-    if(reason&&typeof answer?.error==='string')said=answer.error.replace(/[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,200)||null;
+    const words=reason?[answer?.error,answer?.reason].find(item=>typeof item==='string'):undefined;
+    if(words!==undefined)said=words.replace(/[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,200)||null;
    }catch{/* not a JSON error answer: the status says enough */}
    throw Object.assign(new SourceError(reasonOf(response.status),response.status,detail),said?{reason:said}:{});
   }

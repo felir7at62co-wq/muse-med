@@ -10,7 +10,9 @@
  if(!self||!nodes.length||!window.fetch||!window.EventSource)return;
  const base=new URL(self.src,location.href).pathname.replace(/\/assets\/live\.js$/,'');
  const still=()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches||document.hidden;
- const regions=nodes.map(el=>({el,name:el.dataset.livePart,topics:new Set(el.dataset.live.split(',')),every:1000*Math.max(1,Number(el.dataset.liveEvery)||2),last:0,dirty:false}));
+ const regions=nodes.map(el=>({el,name:el.dataset.livePart,topics:new Set(el.dataset.live.split(',')),last:0,dirty:false}));
+ // A region may change its own pace with what it shows (the 工作台 asks every 4 seconds while a video is being made).
+ const every=region=>1000*Math.max(1,Number(region.el.dataset.liveEvery)||2);
  const topics=[...new Set(regions.flatMap(region=>[...region.topics]))].sort().join(',');
  let since=null,timer=null,busy=false,stopped=false,stream=null,polling=null,polls=0,hiddenAt=null;
 
@@ -147,14 +149,14 @@
  function schedule(){
   if(stopped)return;
   clearTimeout(timer);timer=null;
-  const due=regions.filter(region=>region.dirty).map(region=>region.last+region.every);
+  const due=regions.filter(region=>region.dirty).map(region=>region.last+every(region));
   if(!due.length)return;
   timer=setTimeout(refresh,Math.max(0,Math.min(...due)-Date.now()));
  }
  async function refresh(){
   // A page out of sight reads nothing; what it missed is read when it is looked at again.
   if(busy||stopped||document.hidden)return;
-  const now=Date.now(),due=regions.filter(region=>region.dirty&&region.last+region.every<=now+500);
+  const now=Date.now(),due=regions.filter(region=>region.dirty&&region.last+every(region)<=now+500);
   if(!due.length){schedule();return;}
   busy=true;
   const url=new URL(location.href);url.hash='';

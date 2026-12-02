@@ -1,0 +1,361 @@
+/**
+ * The project 工作台 (video workbench, mockup `.artifacts/video-workbench/管理台工作台.html`): three tabs 资产 · 视频 · 生成任务.
+ * 视频 lists one episode's shots as video cards of one fixed height, each in three fixed parts: the prompt with its assets
+ * and line (left), the video with its versions (middle; every state, a failure's reason included, shows inside the video
+ * box) and the parameters, asset previews and actions (right). 溯源 and the prompt editor open over the page, so nothing
+ * above or below moves. 生成任务 lists every clip of the project, ours and 剧变's; 资产 shows the drama's asset card items.
+ *
+ * Without a script the page works as rendered: tabs, episodes and actions are links and forms, and overlays open by their
+ * address fragment (`:target`). `assets/live.js` re-reads the region while the page is open.
+ */
+import {escape,seg,number} from '../html.mjs';
+import {projectHref} from './projects.mjs';
+import {assetCardHref} from './asset-cards.mjs';
+import {MAKING,versionsByShot,assetVersion} from '../video-workbench.mjs';
+
+/** Display names of the video models; an id not listed shows as it is. */
+const MODEL_NAMES=Object.freeze({'doubao-seedance-2-0-260128':'豆包视频 2.0','doubao-seedance-2-5-260628':'豆包视频 2.5','doubao-seedance-2-0-fast-260128':'2.0 快速版','doubao-seedance-2-5-flash-261115':'2.5 闪电版'});
+const KINDS=Object.freeze({character:'角色',scene:'场景',prop:'道具',poster:'海报'});
+const STATE_WORDS=Object.freeze({queued:'排队',running:'生成中',uncertain:'结果不明',done:'出了',failed:'没出来'});
+const STATE_CLASS=Object.freeze({queued:'s-run',running:'s-run',uncertain:'s-warn',done:'s-ok',failed:'s-bad'});
+/** Workbench tabs, in order. */
+export const WORKBENCH_TABS=Object.freeze(['assets','video','jobs']);
+
+const modelName=id=>MODEL_NAMES[id]??(typeof id==='string'&&id?id:'—');
+const fen=value=>Number.isFinite(value)?'¥'+(value/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
+const sec=value=>Number.isFinite(value)?(Math.round(value*10)/10)+' 秒':'—';
+const hm=ms=>new Date(ms).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hour12:false});
+const when=(ms,now)=>!ms?'—':new Date(ms+28800000).toISOString().slice(0,10)===new Date(now+28800000).toISOString().slice(0,10)?hm(ms):new Date(ms).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric'})+' '+hm(ms);
+const waited=ms=>{const s=Math.max(0,Math.floor(ms/1000));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
+const upper=value=>typeof value==='string'?value.toUpperCase():'—';
+
+/**
+ * Address of a workbench view.
+ * @param {string} base Console path prefix.
+ * @param {string} name Drama title.
+ * @param {{w?:string,ep?:number,kind?:string,confirm?:string,note?:string}} [view] Tab, episode number, asset kind, shot to confirm and the key of a refusal to show once.
+ * @returns {string} Page address.
+ */
+export function workbenchHref(base,name,view={}){
+ const params=new URLSearchParams({p:name});
+ if(view.w&&view.w!=='video')params.set('w',view.w);
+ if(Number.isSafeInteger(view.ep))params.set('ep',String(view.ep));
+ for(const key of ['kind','confirm','note'])if(view[key])params.set(key,view[key]);
+ return base+'/workbench?'+params;
+}
+
+/**
+ * The project tabs with 工作台 on.
+ * @param {string} base Console path prefix.
+ * @param {string} name Drama title.
+ * @returns {string} Tab bar HTML.
+ */
+const projectTabs=(base,name)=>seg([{label:'总览',on:false,href:projectHref(base,name)},{label:'工作台',on:true,href:workbenchHref(base,name)},
+ {label:'资产',on:false,href:projectHref(base,name,'assets')},{label:'资产卡',on:false,href:assetCardHref(base,name)}],'项目');
+
+/**
+ * The workbench page body.
+ * @param {object} data `{base, name, tab, csrf, viewer, project, episode, clips, assets, thumbs, me, confirm, why, kind, cards, jobs, error, nameOf, now}`:
+ *  console path prefix, drama title, tab (`assets|video|jobs`), the viewer's form token and account, the video project
+ *  (null when the drama has none), the shown episode with its shots, its clips with their trace, card items by asset name,
+ *  signed picture links by result reference, the viewer's own money (`{left_fen,total_fen}` or null), the confirmation of
+ *  one shot (`{shot, quote?, why?, requestId}` or null), a refusal to show, the asset kind filter, asset card items for the
+ *  资产 tab, the 生成任务 rows (`{clips, places}`), a sentence when the gateway could not be read, names and the clock.
+ * @returns {string} Body HTML.
+ */
+export function workbenchBody(data){
+ const {base,name,tab,me}=data;
+ const meter=me&&Number.isFinite(me.left_fen)&&Number.isFinite(me.total_fen)?`<span class="wmeter">额度剩 <b>${fen(me.left_fen)}</b> / ${fen(me.total_fen)}<span class="wtrack"><i style="width:${me.total_fen>0?Math.max(0,Math.min(100,Math.round(100*me.left_fen/me.total_fen))):0}%"></i></span></span>`:'';
+ const tabs=seg([{label:'资产',on:tab==='assets',href:workbenchHref(base,name,{w:'assets'})},{label:'视频',on:tab==='video',href:workbenchHref(base,name,{ep:data.episode?.number})},
+  {label:'生成任务',on:tab==='jobs',href:workbenchHref(base,name,{w:'jobs'})}],'工作台');
+ const main=tab==='assets'?assetsTab(data):data.error?`<p class="wnote" role="alert">${escape(data.error)}</p>`:!data.project?'<p class="wnote">还没有视频项目</p>':tab==='jobs'?jobsTab(data):videoTab(data);
+ return `<style>${WORKBENCH_CSS}</style><div class="wb"><div class="head"><a class="wcrumb" href="${escape(base)}/projects">项目 /</a><h1>${escape(name)}</h1>${projectTabs(base,name)}<span class="sp"></span>${meter}</div>
+${tab==='video'&&data.project&&!data.error?main.replace('<!--tabs-->',()=>tabs):`<div class="wbar">${tabs}</div>${main}`}</div>`;
+}
+
+// ---- 视频 ----
+
+function videoTab(data){
+ const {base,name,project,episode,clips,now}=data;
+ const episodes=project.episodes??[];
+ if(!episodes.length)return `<div class="wbar"><!--tabs--></div><p class="wnote">还没有分集</p>`;
+ const summary=episodes.find(item=>item.id===episode?.id);
+ const spent=clips.filter(clip=>clip.entrance==='ours').reduce((sum,clip)=>sum+(Number.isFinite(clip.cost_fen)?clip.cost_fen:0),0);
+ const making=(episode?.shots??[]).some(shot=>MAKING.includes(shot.latest?.state));
+ const sum=summary?`<span class="wsum"><span>第 <b>${summary.number}</b> 集</span><span><b>${number(summary.shots)}</b> 镜 · <b>${summary.seconds}</b> 秒</span><span><i class="wdot ok"></i>已出 <b>${summary.done}</b></span><span><i class="wdot run"></i>在出 <b>${summary.making}</b></span><span><i class="wdot bad"></i>没出来 <b>${summary.failed}</b></span><span>本集 <b>${fen(spent)}</b></span></span>`:'';
+ const eps=episodes.map(item=>{
+  const dot=item.making>0?'run':item.failed>0?'bad':item.shots>0&&item.done===item.shots?'ok':'';
+  return `<a class="wep" href="${escape(workbenchHref(base,name,{ep:item.number}))}"${item.id===episode?.id?' aria-current="page"':''}>${item.number}${dot?`<i class="wdot ${dot}"></i>`:''}</a>`;
+ }).join('');
+ const versions=versionsByShot(clips),may=mayWrite(project,data.viewer),numbered=new Map();
+ for(const list of versions.values())for(const clip of list)if(!numbered.has(clip.id))numbered.set(clip.id,clip);
+ const cards=(episode?.shots??[]).map((shot,index)=>videoCard(data,{shot,index,versions:versions.get(shot.id)??[],may})).join('')||'<p class="wnote">这一集还没有镜头</p>';
+ const traces=clips.map(clip=>traceDrawer({...data,clipsById:numbered},numbered.get(clip.id)??clip)).join('');
+ return `<div data-live-part="wb" data-live="video" data-live-every="${making?4:30}"><div class="wbar"><!--tabs--><span class="sp"></span>${sum}</div>
+<div class="wbody"><nav class="weps" aria-label="分集">${eps}</nav><div class="wpane">${data.why&&!data.confirm?`<p class="wnote bad" role="alert">${escape(data.why)}</p>`:''}${cards}</div></div>${traces}</div>${confirmVeil(data)}`;
+}
+
+const mayWrite=(project,viewer)=>project.owner===viewer||(project.members??[]).includes(viewer);
+
+function promptHtml(text,assets,{items,thumbs}){
+ const names=[...new Set(assets.map(item=>item.asset))].filter(Boolean).sort((a,b)=>b.length-a.length);
+ if(!names.length)return escape(text);
+ const pattern=new RegExp('@('+names.map(item=>item.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|')+')','g');
+ let out='',at=0;
+ for(const match of String(text).matchAll(pattern)){
+  out+=escape(text.slice(at,match.index));
+  const shot=assets.find(item=>item.asset===match[1]),version=assetVersion(items.get(match[1]),shot?.version),link=version?.ref?thumbs.get(version.ref):null;
+  out+=`<span class="wref">${link?`<img src="${escape(link.url)}" alt="" referrerpolicy="no-referrer">`:'<i></i>'}@${escape(match[1])}</span>`;
+  at=match.index+match[0].length;
+ }
+ return out+escape(text.slice(at));
+}
+
+function videoCard(data,{shot,index,versions,may}){
+ const {base,project,assets:items,thumbs,now}=data;
+ const chosen=versions.find(clip=>clip.id===shot.chosen_clip&&clip.state==='done')??null,latest=versions.at(-1)??null;
+ // The box shows the clip being made, or the latest failure, over the chosen one; otherwise the chosen one.
+ const shown=latest&&(MAKING.includes(latest.state)||latest.state==='failed'&&!chosen)?latest:chosen??latest;
+ const params={...project.defaults??{},...shot.params??{}};
+ const left=`<div class="vm vl"${may?` style="anchor-name:--vl${index}"`:''}><div class="vh"><h2>${index+1}</h2><span>${sec(shot.seconds)}</span></div>
+${may?`<button type="button" class="vp" popovertarget="ed-${shot.id}">${promptHtml(shot.prompt??'',shot.assets??[],{items,thumbs})}</button>`:`<div class="vp">${promptHtml(shot.prompt??'',shot.assets??[],{items,thumbs})}</div>`}
+<div class="vline${shot.line?'':' none'}">${shot.line?escape(shot.line):'无台词'}</div>${may?editor(data,shot,index):''}</div>`;
+ const vers=versions.length>1||versions.length===1&&versions[0].state==='done'?`<div class="vtakes">${[...versions].reverse().map(clip=>versionTile(data,shot,clip,{chosen,may})).join('')}</div>`:'';
+ const middle=`<div class="vm vv">${videoBox(base,shown,now)}${vers}</div>`;
+ const grid=[['模型',modelName(params.model)],['清晰度',upper(params.resolution)],['比例',params.ratio??project.ratio??'9:16'],['时长',sec(params.seconds??shot.seconds)],
+  ['声音',params.audio===false?'无声':'带原声'],['参考',(shot.assets??[]).length?'资产图':'无']].map(([label,value])=>`<div class="par"><span>${label}</span><b>${escape(value)}</b></div>`).join('');
+ const mats=(shot.assets??[]).map(item=>{
+  const card=items.get(item.asset),version=assetVersion(card,item.version),link=version?.ref?thumbs.get(version.ref):null;
+  return `<div class="mat"><i>${link?`<img src="${escape(link.url)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}${version?.jubian?'<em>剧变</em>':''}</i><b>${escape(item.asset)}</b>${version?`第 ${version.n} 版`:'没在资产卡'}</div>`;
+ }).join('');
+ const right=`<div class="vm vr"><div class="pg">${grid}</div><div class="mats">${mats}</div><div class="acts">${actions(data,{shot,shown,chosen,versions,may})}</div></div>`;
+ return `<article class="vc${shown?.state==='failed'&&!chosen?' bad':''}" id="${shot.id}" data-key="${shot.id}">${left}${middle}${right}</article>`;
+}
+
+/** The console address that answers a clip's video with a fresh signed link, the same on every rendering. */
+const mediaHref=(base,clip)=>base+'/workbench/clip?id='+clip.id;
+
+function videoBox(base,clip,now){
+ if(!clip)return '<div class="vbox"><div class="vst"><b>还没出</b></div></div>';
+ const length=Number.isFinite(clip.seconds)?`<span class="vlen">${Math.round(clip.seconds*10)/10}″</span>`:'';
+ if(clip.state==='done'&&clip.entrance==='ours')return `<div class="vbox"><video src="${escape(mediaHref(base,clip))}" preload="metadata" controls playsinline></video>${length}</div>`;
+ if(clip.state==='done')return `<div class="vbox"><div class="vst"><b>在剧变</b><small>点开时去剧变取，我们不留副本</small></div>${length}</div>`;
+ if(clip.state==='failed')return `<div class="vbox"><div class="vst"><b class="bad">没出来</b><small class="bad">${escape(clip.reason??'没有说原因')}</small></div></div>`;
+ if(clip.state==='uncertain')return `<div class="vbox"><div class="vst"><b>结果不明</b><small>${escape(clip.reason??'在查，占住的额度先不动')}</small></div></div>`;
+ const progress=Number.isFinite(clip.progress)?`<span class="vring" style="--p:${Math.round(clip.progress)}" data-p="${Math.round(clip.progress)}%"></span>`:'';
+ return `<div class="vbox"><i class="vshimmer"></i><div class="vst">${progress}<b>${STATE_WORDS[clip.state]}</b><small>已等 ${waited(now-clip.created_at)}</small></div></div>`;
+}
+
+function versionTile(data,shot,clip,{chosen,may}){
+ const on=clip.id===chosen?.id,label=`第 ${clip.n} 版`;
+ const face=clip.state==='done'&&clip.entrance==='ours'?`<video src="${escape(mediaHref(data.base,clip))}#t=0.1" preload="metadata" muted playsinline tabindex="-1" aria-hidden="true"></video>`:'';
+ const mark=clip.state==='done'?'':`<i class="vmark ${STATE_CLASS[clip.state]}"></i>`;
+ if(!may||clip.state!=='done'||on)return `<span class="vtake" role="img" aria-label="${label}${on?'，在用':''}"${on?' aria-current="true"':''}>${face}${mark}<span>${clip.n}</span></span>`;
+ return `<form method="post" action="${escape(data.base)}/workbench"><input type="hidden" name="csrf" value="${escape(data.csrf)}"><input type="hidden" name="op" value="choose"><input type="hidden" name="p" value="${escape(data.name)}"><input type="hidden" name="ep" value="${data.episode.number}"><input type="hidden" name="shot" value="${shot.id}"><input type="hidden" name="clip" value="${clip.id}"><button class="vtake" aria-label="用${label}">${face}${mark}<span>${clip.n}</span></button></form>`;
+}
+
+function actions(data,{shot,shown,chosen,versions,may}){
+ let cost='',go='';
+ const confirm=label=>may?`<a class="btn sm go" href="${escape(workbenchHref(data.base,data.name,{ep:data.episode.number,confirm:shot.id}))}#${shot.id}">${label}</a>`:'';
+ if(!shown)go=confirm('出这一镜');
+ else if(MAKING.includes(shown.state))cost=Number.isFinite(shown.quote_fen)?`报价 ${fen(shown.quote_fen)} · 已占住额度`:'';
+ else if(shown.state==='failed'){cost=Number.isFinite(shown.quote_fen)?`报价 ${fen(shown.quote_fen)} · ${shown.cost_fen?'按实际扣':'已退回'}`:'';go=confirm('再试');}
+ else{
+  const n=(versions.find(clip=>clip.id===shown.id)??shown).n;
+  cost=shown.entrance==='jubian'?`第 ${n} 版 · ${Number.isFinite(shown.cost_fen)?'剧变扣 '+fen(shown.cost_fen):'剧变扣费等同步'}`:`第 ${n} 版 · ${shown.cost_state==='estimated'?'约':'实付'} ${fen(shown.cost_fen)}`;
+  go=confirm('再出一版');
+ }
+ const trace=shown?`<a class="btn sm" href="#tr-${shown.id}">溯源</a>`:'';
+ return `<span class="wcost">${escape(cost)}</span>${trace}${go}`;
+}
+
+// The editor opens in the top layer, over the card's prompt part where the browser can anchor it, else in the middle of the window.
+function editor(data,shot,index){
+ return `<form class="ved" id="ed-${shot.id}" popover style="position-anchor:--vl${index}" method="post" action="${escape(data.base)}/workbench"><input type="hidden" name="csrf" value="${escape(data.csrf)}"><input type="hidden" name="op" value="edit"><input type="hidden" name="p" value="${escape(data.name)}"><input type="hidden" name="ep" value="${data.episode.number}"><input type="hidden" name="shot" value="${shot.id}"><input type="hidden" name="rev" value="${shot.rev}">
+<textarea name="prompt" maxlength="8000" required aria-label="提示词">${escape(shot.prompt??'')}</textarea><div class="vedrow"><input name="line" maxlength="2000" value="${escape(shot.line??'')}" placeholder="台词" aria-label="台词"><input name="seconds" type="number" min="0.1" max="600" step="0.1" value="${escape(String(shot.seconds??''))}" aria-label="时长（秒）"><button type="button" class="btn sm" popovertarget="ed-${shot.id}" popovertargetaction="hide">取消</button><button class="btn sm go">保存</button></div></form>`;
+}
+
+function confirmVeil(data){
+ const {confirm,base,name,episode,me}=data;
+ if(!confirm)return '';
+ const shot=episode?.shots.find(item=>item.id===confirm.shot);
+ if(!shot)return '';
+ const index=episode.shots.indexOf(shot),params={...data.project.defaults??{},...shot.params??{}};
+ const back=workbenchHref(base,name,{ep:episode.number})+'#'+shot.id;
+ const why=confirm.why??data.why;
+ const quote=confirm.quote;
+ const rows=`<dt>镜头</dt><dd>第 ${episode.number} 集 · 镜头 ${index+1}</dd><dt>模型</dt><dd>${escape(modelName(params.model))} · ${escape(upper(params.resolution))} · ${escape(params.ratio??data.project.ratio??'9:16')}</dd>
+<dt>时长</dt><dd>${escape(sec(confirm.seconds))} · ${params.audio===false?'无声':'带原声'}</dd>${quote?`<dt>约</dt><dd class="amt">${fen(quote.fen)}</dd><dt>扣</dt><dd>你的额度${me&&Number.isFinite(me.left_fen)?`，还剩 ${fen(me.left_fen)}`:''}</dd>`:''}`;
+ const form=quote&&!why?`<form method="post" action="${escape(base)}/workbench"><input type="hidden" name="csrf" value="${escape(data.csrf)}"><input type="hidden" name="op" value="generate"><input type="hidden" name="p" value="${escape(name)}"><input type="hidden" name="ep" value="${episode.number}"><input type="hidden" name="shot" value="${shot.id}"><input type="hidden" name="rev" value="${shot.rev}"><input type="hidden" name="request_id" value="${escape(confirm.requestId)}"><button class="btn go">确认</button></form>`:'';
+ return `<div class="wveil" role="dialog" aria-modal="true" aria-labelledby="wconfirm"><div class="wconfirm"><h3 id="wconfirm">出视频</h3><dl>${rows}</dl>${why?`<p class="wwhy" role="alert">${escape(why)}</p>`:''}<div class="acts"><a class="btn" href="${escape(back)}">${form?'取消':'关闭'}</a>${form}</div></div></div>`;
+}
+
+// ---- 溯源 ----
+
+// A clip started on the 剧变 website is kept under the project owner; who on 剧变 started it is not known here.
+function who(clip,nameOf){
+ const person=nameOf(clip.account);
+ return clip.via==='console'?`${person} 在管理台出的`:clip.via==='jubian_web'?'有人在剧变网页上出的':clip.entrance==='jubian'?`Muse 替${person}在剧变提交的`:`Muse 替${person}出的`;
+}
+
+function traceDrawer(data,clip,place){
+ const {nameOf,now,assets:items,thumbs,clipsById}=data;
+ const jb=clip.entrance==='jubian',m=clip.model??{};
+ const board=clip.jubian?.storyboard_id?`剧变分镜卡 ${clip.jubian.storyboard_id}`:'';
+ const where=!clip.shots?.length?board:place??(data.episode?`第 ${data.episode.number} 集 · 镜头 ${shotSpan(clip.shots,data.episode.shots)}`:'');
+ const task=jb?`剧变任务 <span class="mono">${escape(clip.jubian?.task_id??'—')}</span>${clip.jubian?.storyboard_id?` · 分镜卡 <span class="mono">${escape(clip.jubian.storyboard_id)}</span>`:''}`:`<span class="mono">${escape(clip.job_id??'—')}</span>`;
+ const model=[jb?'剧变':'',modelName(m.model),m.resolution?upper(m.resolution):'',m.ratio??'',Number.isFinite(m.seconds??clip.seconds)?sec(m.seconds??clip.seconds):'',m.audio===false?'无声':m.audio===true?'带原声':''].filter(Boolean).join(' · ');
+ const cost=jb?(Number.isFinite(clip.cost_fen)?`剧变扣 ${fen(clip.cost_fen)} · 不占我们的额度`:'还在出，剧变扣多少等同步'):
+  [Number.isFinite(clip.quote_fen)?`报价 ${fen(clip.quote_fen)}`:'',clip.state==='done'&&Number.isFinite(clip.cost_fen)?`${clip.cost_state==='estimated'?'约':'实付'} ${fen(clip.cost_fen)}`:clip.state==='failed'?(clip.cost_fen?`扣 ${fen(clip.cost_fen)}`:'已退回'):'',`扣${nameOf(clip.account)}的额度`].filter(Boolean).join(' · ');
+ const old=clip.replaces?clipsById?.get(clip.replaces):null;
+ const rows=[['入口',jb?'<span class="wtag jb">剧变</span>':'<span class="wtag us">我们</span>'],['任务号',task],['镜头',!clip.shots?.length?`<span class="wmiss">没对上：${escape(who(clip,nameOf))}</span>`:''],['模型',escape(model||'—')],['花费',escape(cost)],
+  ['谁',escape(who(clip,nameOf)+' · '+when(clip.created_at,now))],['状态',`<span class="${STATE_CLASS[clip.state]??''}">${STATE_WORDS[clip.state]??escape(clip.state)}</span>${clip.reason?' · '+escape(clip.reason):''}`],
+  ['替换了',old?`第 ${old.n??'?'} 版（${escape(when(old.created_at,now))}，留着能换回）`:clip.replaces?`<span class="mono">${escape(clip.replaces)}</span>`:''],['片子',jb?'在剧变项目里，点开时去剧变取':'']]
+  .filter(([,value])=>value).map(([label,value])=>`<dt>${label}</dt><dd>${value}</dd>`).join('');
+ const ask=clip.ask?`<div class="wask">${escape(clip.ask)}</div>`:'';
+ const prompt=clip.prompt?`<h4>提示词</h4><div class="wptxt">${escape(clip.prompt)}</div>`:'';
+ const used=(clip.assets??[]).map(item=>{
+  const card=items.get(item.asset),version=item.unmatched?null:assetVersion(card,item.version),link=version?.ref?thumbs.get(version.ref):null;
+  const kind=KINDS[item.kind??card?.category]??'';
+  return `<div class="wam"><i>${link?`<img src="${escape(link.url)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}</i><span class="two"><b>${escape(item.unmatched?'剧变资产':item.asset)}</b><span>${item.unmatched?'没对上我们的资产':[kind,item.version?`第 ${item.version} 版`:''].filter(Boolean).join(' · ')}</span></span><span class="sp"></span>${item.jubian_asset_id?`<span class="wid">剧变资产 ${escape(item.jubian_asset_id)}</span>`:''}</div>`;
+ }).join('');
+ return `<aside class="wdr" id="tr-${clip.id}" aria-label="溯源"><div class="wdh"><h3>溯源</h3><span>${escape(where)}${clip.n?` · 第 ${clip.n} 版`:''}</span><span class="sp"></span><a class="wx" href="#-" aria-label="关上">×</a></div>
+<div class="wdb"><dl class="wtr">${rows}</dl>${ask}${prompt}${used?`<h4>用到的资产</h4>${used}`:''}</div></aside>`;
+}
+
+/** Shot numbers a clip covers in an episode's order, such as `2` or `2–7`. */
+function shotSpan(ids,shots){
+ const places=(ids??[]).map(id=>shots.findIndex(shot=>shot.id===id)+1).filter(n=>n>0).sort((a,b)=>a-b);
+ if(!places.length)return '—';
+ return places.length===1?String(places[0]):places[0]+'–'+places.at(-1);
+}
+
+// ---- 生成任务 ----
+
+function jobsTab(data){
+ const {jobs,nameOf,now,base,name}=data;
+ if(!jobs.clips.length)return '<p class="wnote">还没有生成任务</p>';
+ const rows=jobs.clips.map(clip=>{
+  const place=jobs.places.get(clip.id)??{},jb=clip.entrance==='jubian',m=clip.model??{};
+  const person=clip.via==='muse'?`Muse（${nameOf(clip.account)}）`:clip.via==='jubian_web'?'剧变网页':nameOf(clip.account);
+  const at=!clip.shots?.length?`<span class="wmiss">没对上镜头</span>${clip.jubian?.storyboard_id?` · 分镜卡 ${escape(clip.jubian.storyboard_id)}`:''}`:`${place.episode??'—'} · ${escape(place.span??'—')}`;
+  const state=`<span class="${STATE_CLASS[clip.state]??''}">${STATE_WORDS[clip.state]??escape(clip.state)}</span>${clip.state==='done'&&place.n?` · 第 ${place.n} 版`:''}`;
+  const cost=jb?(Number.isFinite(clip.cost_fen)?'剧变扣 '+fen(clip.cost_fen):'—'):clip.state==='done'||clip.state==='failed'?fen(clip.cost_fen??0):Number.isFinite(clip.quote_fen)?'报价 '+fen(clip.quote_fen):'—';
+  const link=jb&&jobs.jubianProject?` · <a class="wjb" href="${escape(base)}/jubian/project?id=${encodeURIComponent(jobs.jubianProject)}">剧变项目</a>`:'';
+  return `<tr data-key="${clip.id}"><td>${escape(when(clip.created_at,now))}</td><td>${escape(person)}</td><td>${jb?'<span class="wtag jb">剧变</span>':'<span class="wtag us">我们</span>'}</td><td>${at}</td><td>${escape([jb?'剧变':'',modelName(m.model),m.resolution?upper(m.resolution):''].filter(Boolean).join(' · '))}</td><td class="num">${Number.isFinite(clip.seconds??m.seconds)?Math.round((clip.seconds??m.seconds)*10)/10:'—'}</td><td>${state}</td><td class="num">${escape(cost)}</td><td><a href="#tr-${clip.id}">溯源</a>${link}</td></tr>`;
+ }).join('');
+ const making=jobs.clips.some(clip=>MAKING.includes(clip.state));
+ const traces=jobs.clips.map(clip=>{const place=jobs.places.get(clip.id)??{};return traceDrawer({...data,clipsById:jobs.byId},{...clip,n:place.n},place.episode&&place.span?`第 ${place.episode} 集 · 镜头 ${place.span}`:undefined);}).join('');
+ return `<div data-live-part="wb" data-live="video" data-live-every="${making?4:30}"><div class="wscroll"><table class="wtable"><thead><tr><th>时间</th><th>人</th><th>入口</th><th>集 · 镜</th><th>模型</th><th class="num">秒</th><th>状态</th><th class="num">花费</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>${traces}</div>`;
+}
+
+// ---- 资产 ----
+
+function assetsTab({base,name,cards,thumbs,fulls,kind}){
+ const items=cards;
+ if(!items.length)return '<p class="wnote">还没有资产卡</p>';
+ const counts=new Map();for(const item of items)counts.set(item.category,(counts.get(item.category)??0)+1);
+ const shown=kind?items.filter(item=>item.category===kind):items;
+ const kinds=seg([{label:`全部 ${items.length}`,on:!kind,href:workbenchHref(base,name,{w:'assets'})},...Object.entries(KINDS).filter(([key])=>counts.has(key)).map(([key,label])=>({label:`${label} ${counts.get(key)}`,on:kind===key,href:workbenchHref(base,name,{w:'assets',kind:key})}))],'资产类别');
+ const tiles=shown.map(item=>{
+  const version=assetVersion(item,null),made=(item.versions??[]).filter(entry=>entry.state==='done').length;
+  const thumb=version?.ref?thumbs.get(version.ref):null,full=version?.ref?fulls.get(version.ref):null;
+  const face=thumb?`<img src="${escape(thumb.url)}" alt="${escape(item.name)}" loading="lazy" referrerpolicy="no-referrer">`:'<span class="wempty"></span>';
+  return `<div class="was">${full?`<a href="${escape(full.url)}" target="_blank" rel="noopener noreferrer">${face}</a>`:face}<div><b>${escape(item.name)}</b>${version?.jubian?'<span class="wtag jb">剧变</span>':''}<span>${made} 版</span></div></div>`;
+ }).join('');
+ return `<div class="wkinds">${kinds}</div><div class="wgrid" data-live-part="wb" data-live="assets" data-live-every="10">${tiles}</div>`;
+}
+
+/** Styles of the workbench page, inlined after the console's shared styles. */
+export const WORKBENCH_CSS=`.wb{--ink3:rgba(20,20,20,.42);--jb:#7a4dd8;--jbsoft:rgba(122,77,216,.12);--veil:rgba(20,20,20,.28);--warn:#b46d00}
+@media (prefers-color-scheme:dark){.wb{--ink3:rgba(242,242,242,.4);--jb:#b598ff;--jbsoft:rgba(181,152,255,.16);--veil:rgba(0,0,0,.55);--warn:#f0b84a}}
+.wb .head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.wb .sp{flex:1}
+.wcrumb{color:var(--ink2);text-decoration:none}
+.wmeter{display:flex;align-items:center;gap:8px;color:var(--ink2);font-size:12px;font-variant-numeric:tabular-nums}.wmeter b{color:var(--ink);font-weight:600}
+.wtrack{width:90px;height:4px;border-radius:999px;background:var(--hover);overflow:hidden}.wtrack i{display:block;height:100%;background:var(--accent);border-radius:999px}
+.wbar{display:flex;align-items:center;gap:12px;margin:12px 0;min-height:36px;flex-wrap:wrap}
+.wsum{display:flex;gap:6px 14px;align-items:center;color:var(--ink2);font-size:12px;white-space:nowrap;flex-wrap:wrap}.wsum b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums;margin:0 2px}
+.wdot{display:inline-block;width:7px;height:7px;border-radius:50%;vertical-align:1px;margin-right:5px}.wdot.ok{background:var(--green)}.wdot.run{background:var(--accent)}.wdot.bad{background:var(--danger)}
+.wbody{display:flex;gap:16px;align-items:flex-start}
+.weps{position:sticky;top:12px;flex:none;width:48px;display:flex;flex-direction:column;gap:4px;max-height:calc(100vh - 24px);overflow:auto}
+.wep{position:relative;display:flex;align-items:center;justify-content:center;height:34px;flex:none;border-radius:10px;color:var(--ink2);text-decoration:none;font-variant-numeric:tabular-nums;font-weight:500}
+.wep:hover{background:var(--hover)}.wep[aria-current]{background:var(--soft);color:var(--accent);font-weight:650}
+.wep .wdot{position:absolute;right:4px;top:6px;width:5px;height:5px;margin:0}
+.wpane{flex:1;min-width:0}
+.wnote{color:var(--ink2);margin:24px 0}.wnote.bad{color:var(--danger);margin:0 0 12px}
+.vc{display:grid;grid-template-columns:minmax(0,1fr) 220px 360px;height:322px;margin-bottom:12px;border:.5px solid var(--rim);border-radius:14px;background:var(--card);box-shadow:var(--shadow);overflow:hidden}
+.vc.bad{border-color:color-mix(in srgb,var(--danger) 45%,transparent)}
+.vm{position:relative;min-width:0;min-height:0;padding:14px 16px;display:flex;flex-direction:column}.vm+.vm{border-left:.5px solid var(--line)}
+.vh{display:flex;align-items:baseline;gap:10px;height:26px;flex:none}.vh h2{margin:0;font-size:20px;line-height:24px;font-weight:650;font-variant-numeric:tabular-nums}.vh span{color:var(--ink2);font-size:12px}
+.vp{display:block;flex:1;min-height:0;overflow:auto;margin:8px -8px 0;padding:4px 8px;border:0;border-radius:9px;background:none;font:inherit;font-size:13px;line-height:24px;color:inherit;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere}
+button.vp{cursor:text}button.vp:hover{background:var(--hover)}
+.wref{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px 0 2px;margin:0 2px;border-radius:6px;background:var(--soft);color:var(--accent);font-weight:550;vertical-align:1px;line-height:22px;white-space:nowrap}
+.wref img,.wref i{width:18px;height:18px;border-radius:4px;display:block;object-fit:cover;background:var(--hover)}
+.vline{flex:none;height:36px;margin-top:8px;padding:0 0 0 10px;border-left:2px solid var(--line2);color:var(--ink2);font-size:12px;line-height:18px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.vline.none{color:var(--ink3)}
+.ved{margin:auto;width:min(620px,calc(100vw - 32px));height:320px;display:none;flex-direction:column;gap:8px;padding:14px 16px;border:.5px solid var(--rim);border-radius:14px;background:var(--card);color:var(--ink);box-shadow:0 20px 60px -10px rgba(0,0,0,.35)}
+.ved:popover-open{display:flex}.ved::backdrop{background:rgba(20,20,20,.12)}
+@supports (anchor-name:--a){.ved{margin:0;inset:auto;top:anchor(top);left:anchor(left);width:anchor-size(width);height:anchor-size(height);border-radius:14px 0 0 14px}}
+.ved textarea{flex:1;min-height:0;resize:none;border:.5px solid var(--line2);border-radius:9px;padding:8px;font:inherit;line-height:22px;background:var(--main);color:var(--ink)}
+.vedrow{display:flex;gap:8px;align-items:center}.vedrow input{height:30px;border:.5px solid var(--line2);border-radius:8px;padding:0 8px;font:inherit;background:var(--main);color:var(--ink);min-width:0}
+.vedrow input[name=line]{flex:1}.vedrow input[name=seconds]{width:72px}
+.vv{flex-direction:row;align-items:center;justify-content:center;gap:6px;padding:14px 10px}
+.vbox{position:relative;width:146px;height:260px;border-radius:12px;overflow:hidden;background:#0d0d0f;flex:none}
+.vbox video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#0d0d0f}
+.vlen{position:absolute;right:6px;bottom:6px;padding:0 5px;border-radius:5px;background:rgba(0,0,0,.5);color:#fff;font-size:11px;line-height:16px;pointer-events:none}
+.vbox video+.vlen{bottom:40px}
+.vst{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:rgba(255,255,255,.88);font-size:12px;text-align:center;padding:12px}
+.vst b{font-weight:600;font-size:13px}.vst b.bad{color:#ff8a95}
+.vst small{color:rgba(255,255,255,.65);font-size:11px;line-height:16px;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}.vst small.bad{color:#ffb3ba}
+.vshimmer{position:absolute;inset:0;background:linear-gradient(110deg,rgba(255,255,255,0) 30%,rgba(255,255,255,.08) 50%,rgba(255,255,255,0) 70%);background-size:250% 100%;animation:vsh 1.8s linear infinite}
+@keyframes vsh{from{background-position:120% 0}to{background-position:-120% 0}}
+.vring{width:44px;height:44px;border-radius:50%;background:conic-gradient(#7d97ff calc(var(--p)*1%),rgba(255,255,255,.14) 0);display:flex;align-items:center;justify-content:center}
+.vring::after{content:attr(data-p);width:36px;height:36px;border-radius:50%;background:#16171b;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#fff}
+.vtakes{display:flex;flex-direction:column;gap:6px;width:40px;height:260px;padding:3px;overflow:auto;flex:none;scrollbar-width:none}.vtakes form{margin:0;display:contents}
+.vtake{position:relative;display:block;width:34px;height:52px;flex:none;border-radius:7px;border:0;padding:0;overflow:hidden;background:#222;opacity:.6;outline:1.5px solid transparent;outline-offset:1px;cursor:default}
+button.vtake{cursor:pointer}button.vtake:hover{opacity:.9}.vtake[aria-current]{opacity:1;outline-color:var(--accent)}
+.vtake video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
+.vtake span{position:absolute;left:3px;bottom:2px;color:#fff;font-size:10px;font-weight:600;text-shadow:0 1px 2px rgba(0,0,0,.8)}
+.vmark{position:absolute;right:3px;top:3px;width:6px;height:6px;border-radius:50%}.vmark.s-run{background:var(--accent)}.vmark.s-bad{background:var(--danger)}.vmark.s-warn{background:var(--warn)}
+.vr{gap:12px}
+.pg{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;flex:none}
+.par{display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:6px 10px;border-radius:9px;background:var(--hover);min-width:0}
+.par span{font-size:11px;line-height:14px;color:var(--ink2)}.par b{font-weight:550;font-size:12px;line-height:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.mats{flex:1;min-height:0;display:flex;gap:10px;overflow-x:auto;overflow-y:hidden;align-items:flex-start}
+.mat{display:flex;flex-direction:column;gap:3px;width:62px;flex:none;font-size:11px;line-height:14px;color:var(--ink2)}
+.mat i{position:relative;display:block;width:62px;height:82px;border-radius:9px;overflow:hidden;background:var(--hover)}.mat i img{width:100%;height:100%;object-fit:cover;display:block}
+.mat i em{position:absolute;right:4px;top:4px;padding:0 4px;border-radius:4px;background:rgba(122,77,216,.88);color:#fff;font-size:9px;line-height:14px;font-style:normal}
+.mat b{color:var(--ink);font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vr .acts{flex:none;display:flex;gap:8px;align-items:center;height:30px}
+.wb .btn.sm{height:28px;padding:0 11px;font-size:12px;text-decoration:none}.wb .btn.go{background:var(--accent);color:#fff}.wb .btn.go:hover{filter:brightness(1.06)}
+.wcost{color:var(--ink2);font-size:12px;margin-right:auto;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.wtag{font-size:11px;line-height:16px;padding:0 6px;border-radius:4px;background:var(--tag);color:var(--ink2);white-space:nowrap;font-weight:500}.wtag.jb{background:var(--jbsoft);color:var(--jb)}.wtag.us{background:var(--soft);color:var(--accent)}
+.s-ok{color:var(--green)}.s-run{color:var(--accent)}.s-bad{color:var(--danger)}.s-warn{color:var(--warn)}.wmiss{color:var(--warn)}
+.wscroll{overflow-x:auto}
+.wtable{width:100%;border-collapse:separate;border-spacing:0;border:.5px solid var(--rim);border-radius:12px;overflow:hidden;background:var(--card)}
+.wtable th,.wtable td{text-align:left;padding:9px 12px;border-bottom:.5px solid var(--line);white-space:nowrap}
+.wtable th{font-weight:500;color:var(--ink2);font-size:12px;background:var(--hover)}.wtable tr:last-child td{border-bottom:0}
+.wtable .num{text-align:right;font-variant-numeric:tabular-nums}.wtable a{color:var(--accent);text-decoration:none}.wtable a.wjb{color:var(--jb)}
+.wkinds{margin:0 0 14px}
+.wgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
+.was{border:.5px solid var(--rim);border-radius:12px;background:var(--card);box-shadow:var(--shadow);overflow:hidden}
+.was img,.was .wempty{display:block;width:100%;aspect-ratio:3/4;object-fit:cover;background:var(--hover)}
+.was div{display:flex;align-items:center;gap:6px;padding:8px 10px}.was b{font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.was div>span:last-child{color:var(--ink2);font-size:12px;margin-left:auto;white-space:nowrap}
+.wdr{position:fixed;top:0;right:0;bottom:0;width:400px;max-width:100vw;background:var(--card);border-left:.5px solid var(--rim);z-index:6;display:flex;flex-direction:column;transform:translateX(102%);visibility:hidden;transition:transform .28s cubic-bezier(.3,1.1,.5,1),visibility 0s .28s}
+.wdr:target{transform:none;visibility:visible;box-shadow:-20px 0 60px -20px rgba(0,0,0,.3);transition:transform .28s cubic-bezier(.3,1.1,.5,1)}
+.wdh{display:flex;align-items:center;gap:10px;padding:16px 18px 12px;border-bottom:.5px solid var(--line)}.wdh h3{margin:0;font-size:15px}.wdh span{color:var(--ink2);font-size:12px}
+.wx{width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;border-radius:8px;color:var(--ink2);text-decoration:none;font-size:18px}.wx:hover{background:var(--hover)}
+.wdb{flex:1;overflow:auto;padding:14px 18px 24px}.wdb h4{margin:18px 0 8px;font-size:12px;color:var(--ink2);font-weight:550}
+.wtr{display:grid;grid-template-columns:56px minmax(0,1fr);gap:8px 12px;margin:0}.wtr dt{color:var(--ink2)}.wtr dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
+.wask{margin-top:10px;padding:8px 10px;border-radius:9px;background:var(--hover);font-size:12px;line-height:18px;white-space:pre-wrap}
+.wptxt{font-size:12px;line-height:20px;padding:8px 10px;border-radius:9px;background:var(--hover);white-space:pre-wrap;overflow-wrap:anywhere}
+.wam{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:.5px solid var(--line)}.wam i{width:32px;height:32px;border-radius:7px;flex:none;overflow:hidden;background:var(--hover)}.wam i img{width:100%;height:100%;object-fit:cover;display:block}
+.wam .two{display:flex;flex-direction:column}.wam b{font-weight:550}.wam span span,.wam .wid{color:var(--ink2);font-size:12px}
+.wveil{position:fixed;inset:0;background:var(--veil);display:flex;align-items:center;justify-content:center;z-index:7}
+.wconfirm{width:360px;max-width:calc(100vw - 32px);border-radius:16px;background:var(--card);border:.5px solid var(--rim);box-shadow:0 20px 60px -10px rgba(0,0,0,.35);padding:18px}
+.wconfirm h3{margin:0 0 12px;font-size:15px}.wconfirm dl{display:grid;grid-template-columns:56px 1fr;gap:8px 12px;margin:0 0 14px}.wconfirm dt{color:var(--ink2)}.wconfirm dd{margin:0}
+.wconfirm .amt{font-size:22px;line-height:28px;font-weight:650;font-variant-numeric:tabular-nums}
+.wconfirm .acts{display:flex;gap:8px;justify-content:flex-end}.wconfirm form{margin:0}
+.wwhy{margin:0 0 14px;padding:8px 10px;border-radius:9px;background:color-mix(in srgb,var(--danger) 9%,transparent);color:var(--danger);font-size:12px;line-height:18px}
+@media (prefers-reduced-motion:reduce){.vshimmer{animation:none}.wdr,.wdr:target{transition:none}}
+@media (max-width:1100px){.vc{grid-template-columns:minmax(0,1fr) 200px;height:auto}.vr{grid-column:1/-1;border-left:0;border-top:.5px solid var(--line)}.vm+.vm.vr{border-left:0}}`;

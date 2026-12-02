@@ -1,0 +1,241 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createServer} from 'node:http';
+import {openExport} from './export.mjs';
+import {openRecords} from './records.mjs';
+import {createPrices} from './prices.mjs';
+import {createConsole,STATE_SCHEMAS} from './server.mjs';
+import {openState,formSecret} from './state.mjs';
+import {createOrganizationStore} from './org.mjs';
+import {formToken} from './forms.mjs';
+import {putAssetCard} from './asset-cards.mjs';
+import {SourceError} from './sources.mjs';
+import {createVideoProjectsSource,pickProject,versionsByShot,assetVersion,videoJob,assetsByName} from './video-workbench.mjs';
+
+const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
+function fake(handler){const calls=[];const fetch=async(url,init)=>{calls.push({url:new URL(url),init});return handler(calls.at(-1));};return {fetch,calls};}
+const hex=n=>String(n).padStart(16,'0');
+const PJ='pj_'+hex(1),EP='ep_'+hex(1),EP2='ep_'+hex(2),S=n=>'sh_'+hex(n),C=n=>'cl_'+hex(n);
+
+test('reads and writes carry the viewer cookie, writes the public origin, and refusals keep the gateway sentence',async()=>{
+ const {fetch,calls}=fake(({url,init})=>{
+  if(url.pathname.endsWith('/projects'))return json({projects:[{id:PJ,name:'剧'},'x']});
+  if(url.pathname.endsWith('/choose'))return json({code:'not_done',reason:'这条片子还没出好'},400);
+  if(url.pathname==='/api/muse/gen/video')return json({code:'quota_exhausted',reason:'这一单要 ¥60.00，你只剩 ¥10.00',quota_kind:'not_enough',left_fen:1000,need_fen:6000},402);
+  if(url.pathname.endsWith('/media'))return json({url:'http://tos.test/a.mp4'});
+  if(init.method==='PATCH')return json({id:S(1),rev:3});
+  return json({});
+ });
+ const source=createVideoProjectsSource({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',fetch});
+ assert.deepEqual(await source.projects('tok'),[{id:PJ,name:'剧'}]);
+ assert.equal(calls[0].init.headers.cookie,'__Host-muse=tok');
+ assert.equal(calls[0].init.redirect,'manual');
+ assert.equal((await source.updateShot('tok',S(1),2,{prompt:'新'},{origin:'https://m.test'})).rev,3);
+ assert.equal(calls[1].url.pathname,'/api/muse/video-projects/shots/'+S(1));
+ assert.equal(calls[1].init.headers.origin,'https://m.test','the gateway refuses a write without its public Origin');
+ assert.deepEqual(JSON.parse(calls[1].init.body),{rev:2,prompt:'新'});
+ await assert.rejects(source.choose('tok',S(1),C(1),{origin:'https://m.test'}),{code:'rejected',detail:'not_done',reason:'这条片子还没出好'});
+ await assert.rejects(source.submit('tok',{request_id:'wb-'+'a'.repeat(24),model:'m'},{origin:'https://m.test'}),{upstream:402,detail:'quota_exhausted',reason:'这一单要 ¥60.00，你只剩 ¥10.00'});
+ await assert.rejects(source.media('tok',C(1)),{code:'bad_response'},'only https links are passed on');
+ await assert.rejects(source.episode('tok','../x'),{code:'invalid'});
+ await assert.rejects(source.updateShot('tok',S(1),0,{},{origin:'x'}),{code:'invalid'});
+ await assert.rejects(source.submit('tok',{request_id:'bad id'},{origin:'x'}),{code:'invalid'});
+ const before=calls.length;await assert.rejects(source.projects('bad;cookie'),{code:'signin'});assert.equal(calls.length,before);
+});
+
+test('a drama shows the viewer own project of its name first, then the newest one the viewer reads',()=>{
+ const list=[{id:'a',name:'剧',owner:'u4'},{id:'b',name:'剧',owner:'u3'},{id:'c',name:'别的',owner:'u3',jubian_script_id:7}];
+ assert.equal(pickProject(list,{name:'剧',viewer:'u3'}).id,'b');
+ assert.equal(pickProject(list,{name:'剧',viewer:'u0'}).id,'a');
+ assert.equal(pickProject(list,{name:'无',viewer:'u3',jubianScriptId:7}).id,'c');
+ assert.equal(pickProject(list,{name:'无',viewer:'u3'}),null);
+});
+
+test('versions count per shot from the oldest clip, and a span clip is a version of each shot it covers',()=>{
+ const clips=[{id:C(3),shots:[S(1),S(2)],created_at:3},{id:C(1),shots:[S(1)],created_at:1},{id:C(2),shots:[S(2)],created_at:2}];
+ const versions=versionsByShot(clips);
+ assert.deepEqual(versions.get(S(1)).map(clip=>[clip.id,clip.n]),[[C(1),1],[C(3),2]]);
+ assert.deepEqual(versions.get(S(2)).map(clip=>[clip.id,clip.n]),[[C(2),1],[C(3),2]]);
+});
+
+test('an asset version comes from the card: the one the shot names when made, else the one in use',()=>{
+ const item={name:'沈知意',picked:2,versions:[{n:1,state:'done',ref:'go_a'},{n:2,state:'done',ref:'go_b',jubian:{state:'done'}},{n:3,state:'failed'}]};
+ assert.deepEqual(assetVersion(item,1),{n:1,ref:'go_a',jubian:false});
+ assert.deepEqual(assetVersion(item,3),{n:2,ref:'go_b',jubian:true});
+ assert.equal(assetVersion(undefined,1),null);
+ const cards=[{account:'u4',items:[{name:'沈知意',from:'u4'}]},{account:'u3',items:[{name:'沈知意',from:'u3'},{name:'婚房',from:'u3'}]}];
+ assert.deepEqual([...assetsByName(cards,'u3')].map(([key,value])=>[key,value.from]),[['沈知意','u3'],['婚房','u3']],'the project owner card comes first');
+});
+
+test('the job for a shot takes its parameters over the project defaults and names its place',()=>{
+ const job=videoJob({project:{id:PJ,name:'新婚夜替嫁',ratio:'9:16',defaults:{model:'doubao-seedance-2-0-260128',resolution:'720p',audio:true}},episode:{id:EP,number:3},
+  shot:{id:S(1),prompt:'新婚夜',seconds:5.2,params:{resolution:'480p'}},refs:['go_a'],replaces:C(1)});
+ assert.deepEqual(job,{model:'doubao-seedance-2-0-260128',prompt:'新婚夜',duration_sec:6,resolution:'480p',ratio:'9:16',audio:true,refs:['go_a'],project:'新婚夜替嫁',episode:3,carded:true,
+  clip:{project_id:PJ,episode_id:EP,shot_ids:[S(1)],replaces:C(1)}});
+ assert.equal(videoJob({project:{id:PJ,name:'x',defaults:{}},episode:{id:EP,number:1},shot:{id:S(1),prompt:'p',seconds:2},refs:[]}).duration_sec,4,'the models make at least 4 seconds');
+});
+
+// ---- The page ----
+
+const prices=createPrices({version:'t1',currency:'CNY',rows:[]});
+const org={administrator:true,organization:{departments:[]},members:[{id:'u0',name:'主人',departmentPaths:[]},{id:'u3',name:'林晓',departmentPaths:[]},{id:'u4',name:'周宁',departmentPaths:[]}]};
+const tokens={own:'u0',c:'u3',d:'u4'};
+const NAME='新婚夜替嫁',MODEL='doubao-seedance-2-0-260128';
+const shot=(n,extra)=>({id:S(n),project_id:PJ,episode_id:EP,seconds:5,prompt:'第'+n+'镜，@沈知意 走进来',line:n===1?'沈知意：你掀错人了。':null,assets:[{asset:'沈知意',version:2}],params:{},chosen_clip:null,rev:4,...extra});
+const clip=(n,extra)=>({id:C(n),project_id:PJ,episode_id:EP,shots:[S(1)],replaces:null,entrance:'ours',account:'u3',via:'muse',job_id:'gj_'+hex(n),jubian:null,model:{model:MODEL,resolution:'720p',ratio:'9:16',seconds:5,audio:true},
+ prompt:'新婚夜',assets:[{asset:'沈知意',version:2}],ask:null,quote_fen:497,cost_fen:497,cost_state:'exact',state:'done',reason:null,media:{tos_key:'muse-gen/out/x.mp4'},seconds:5.2,created_at:Date.now()-60_000*(10-n),...extra});
+
+function gatewayFake(){
+ const calls=[];
+ const clips=[clip(1),clip(2,{replaces:C(1),ask:'当时引用：第 1 集 · 镜头 1\n冷一点'}),clip(3,{shots:[S(2)],state:'running',cost_fen:null,cost_state:'estimated',media:null,seconds:null}),
+  clip(4,{shots:[S(3)],state:'failed',reason:'审核没过：参考图人脸太像真人。没扣钱，占住的已退回',cost_fen:0,media:null}),
+  clip(5,{shots:[],entrance:'jubian',via:'jubian_web',account:'u4',job_id:null,jubian:{task_id:'1052131',storyboard_id:'13'},assets:[{asset:'材料',unmatched:true,jubian_asset_id:'90233'}],state:'running',cost_fen:null,media:null})];
+ const episode={id:EP,project_id:PJ,number:1,title:null,rev:9,shots:[shot(1,{chosen_clip:C(2)}),shot(2),shot(3),shot(4,{assets:[]})].map(item=>({...item,latest:null}))};
+ episode.shots[1].latest={id:C(3),state:'running'};
+ const source={
+  calls,
+  async me(){return {total_fen:500000,left_fen:458800};},
+  async projects(cookie){calls.push(['projects',cookie]);return [{id:PJ,owner:'u3',name:NAME,members:[]}];},
+  async project(){return {id:PJ,owner:'u3',name:NAME,ratio:'9:16',members:[],defaults:{model:MODEL,resolution:'720p',audio:true},jubian_script_id:42,
+   episodes:[{id:EP,number:1,shots:4,done:1,making:1,failed:1,seconds:20},{id:EP2,number:2,shots:0,done:0,making:0,failed:0,seconds:0}]};},
+  async episode(cookie,id){calls.push(['episode',id]);return episode;},
+  async clips(cookie,where){calls.push(['clips',where]);return clips;},
+  async job(){return {state:'running',progress:64};},
+  async media(cookie,id){calls.push(['media',id]);if(id===C(2))return {url:'https://tos.test/c2.mp4?sig'};if(id===C(5))return {jubian:{task_id:'1052131'}};throw new SourceError('not_found',404,'not_found');},
+  async choose(cookie,shotId,clipId,context){calls.push(['choose',shotId,clipId,context.origin]);return {};},
+  async updateShot(cookie,id,rev,fields){calls.push(['edit',id,rev,fields]);if(rev!==4)throw Object.assign(new SourceError('conflict',409,'stale'),{reason:'别人刚改过，这是现在的样子'});return {};},
+  async quote(cookie,job){calls.push(['quote',job]);return {fen:596,basis:'估算',model:MODEL};},
+  async submit(cookie,job){calls.push(['submit',job]);throw Object.assign(new SourceError('rejected',402,'quota_exhausted'),{reason:'这一单要 ¥5.96，你只剩 ¥1.00'});},
+ };
+ return source;
+}
+
+async function serve(){
+ const dir=mkdtempSync(join(tmpdir(),'muse-console-workbench-'));
+ openExport(join(dir,'export.sqlite')).close();
+ const records=openRecords(join(dir,'export.sqlite')),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
+ const store=createOrganizationStore({path:join(dir,'org.json')});store.update(org,Date.now());
+ const gateway={viewer:async cookie=>{const value=String(cookie??'').split('=').slice(1).join('=');const id=tokens[value];return id?{state:'signed-in',account:{id,name:id},gatewayAdmin:false,session:value}:{state:'anonymous'};}};
+ const config={basePath:'/console',loginPath:'/account',services:[],publicOrigin:'https://muse.test',roles:{owner:'u0',admins:[]},quotaEnforced:false,cookieName:'__Host-muse',stopListFile:null,viewersFile:null};
+ const videoProjects=gatewayFake();
+ let signs=0;
+ const media={async sign(cookie,refs){signs++;return new Map(refs.map(ref=>[ref,{url:'https://tos.test/'+ref+'.png?n='+signs,kind:'image'}]));}};
+ putAssetCard(state,{account:'u3',now:1,body:{project:NAME,items:[{id:'a1',category:'character',name:'沈知意',picked:2,versions:[{n:1,state:'done',quote_fen:60,ref:'go_one'},{n:2,state:'done',quote_fen:60,ref:'go_two',jubian:{state:'done',asset_id:'88412'}}]},
+  {id:'a2',category:'scene',name:'婚房',versions:[{n:1,state:'done',quote_fen:60,ref:'go_room'}]}]}});
+ const secret=formSecret(state);
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org:store,secret,sources:{videoProjects,media}}));
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+server.address().port;
+ const page=(who,path)=>fetch(origin+path,{headers:{cookie:'__Host-muse='+who},redirect:'manual'});
+ const post=(who,fields)=>fetch(origin+'/console/workbench',{method:'POST',redirect:'manual',headers:{cookie:'__Host-muse='+who,origin:'https://muse.test','content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({csrf:formToken(secret,who),...fields}).toString()});
+ return {videoProjects,page,post,signs:()=>signs,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
+}
+const HREF='/console/workbench?p='+encodeURIComponent(NAME);
+
+test('视频 shows each shot as one card: prompt, video with versions and every state in the box, parameters and assets',async()=>{
+ const app=await serve();
+ try{
+  const response=await app.page('c',HREF);
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('content-security-policy'),/media-src 'self' https:/);
+  const html=await response.text();
+  assert.match(html,/aria-label="项目"><a href="\/console\/project\?p=[^"]+">总览<\/a><a href="\/console\/workbench\?p=[^"]+" aria-current="page">工作台<\/a>/);
+  assert.match(html,/aria-label="工作台"><a [^>]+>资产<\/a><a [^>]+aria-current="page">视频<\/a><a [^>]+>生成任务<\/a>/);
+  assert.match(html,/额度剩 <b>¥4,588.00<\/b> \/ ¥5,000.00/);
+  assert.equal((html.match(/<article class="vc/g)??[]).length,4,'one card per shot');
+  assert.match(html,/<span class="wref"><img src="https:\/\/tos.test\/go_two.png\?n=1"[^>]*>@沈知意<\/span>/,'assets in the prompt show their picture');
+  assert.match(html,/<video src="\/console\/workbench\/clip\?id=cl_0000000000000002" preload="metadata" controls/,'the chosen version plays through the console');
+  assert.match(html,/<span class="vtake" role="img" aria-label="第 2 版，在用" aria-current="true">/);
+  assert.match(html,/<button class="vtake" aria-label="用第 1 版">/);
+  assert.match(html,/data-p="64%"[\s\S]*?<b>生成中<\/b><small>已等 /,'a running clip shows its progress inside the box');
+  assert.match(html,/<b class="bad">没出来<\/b><small class="bad">审核没过：参考图人脸太像真人。没扣钱，占住的已退回<\/small>/,'a failure shows its reason inside the box');
+  assert.match(html,/<b>还没出<\/b>/);
+  assert.match(html,/<em>剧变<\/em><\/i><b>沈知意<\/b>第 2 版/);
+  assert.match(html,/第 2 版 · 实付 ¥4.97/);
+  assert.match(html,/报价 ¥4.97 · 已占住额度/);
+  assert.match(html,/<aside class="wdr" id="tr-cl_0000000000000002"[\s\S]*?第 1 集 · 镜头 1 · 第 2 版[\s\S]*?替换了<\/dt><dd>第 1 版/,'溯源 says which version it replaced');
+  assert.match(html,/<div class="wask">当时引用：第 1 集 · 镜头 1\n冷一点<\/div>/);
+  assert.match(html,/data-live-part="wb" data-live="video" data-live-every="4"/,'a page with a clip being made re-reads every 4 seconds');
+  assert.match(html,/<form class="ved" id="ed-sh_0000000000000001" popover/,'the owner can edit the prompt in place');
+  const part=await (await app.page('c',HREF+'&part=wb')).text();
+  assert.match(part,/^<div data-live-part="wb"/);
+  assert.match(part,/go_two.png\?n=1"/,'a re-read keeps the picture addresses, so the browser does not load them again');
+  assert.equal(app.signs(),1);
+  const other=await (await app.page('d',HREF)).text();
+  assert.doesNotMatch(other,/class="ved"|op" value="choose"|class="btn sm go"/,'someone who only reads gets no forms');
+ }finally{await app.close();}
+});
+
+test('生成任务 lists every clip with its place, and a 剧变 clip that matched no shot says so',async()=>{
+ const app=await serve();
+ try{
+  const html=await (await app.page('c',HREF+'&w=jobs')).text();
+  assert.equal((html.match(/<tr data-key=/g)??[]).length,5);
+  assert.match(html,/<td>Muse（林晓）<\/td><td><span class="wtag us">我们<\/span><\/td><td>1 · 1<\/td>/);
+  assert.match(html,/<span class="wmiss">没对上镜头<\/span> · 分镜卡 13/);
+  assert.match(html,/href="\/console\/jubian\/project\?id=42">剧变项目<\/a>/);
+  assert.match(html,/id="tr-cl_0000000000000005"[\s\S]*?<span>剧变分镜卡 13<\/span>[\s\S]*?没对上：有人在剧变网页上出的[\s\S]*?剧变资产<\/b><span>没对上我们的资产<\/span>/);
+  const assets=await (await app.page('c',HREF+'&w=assets')).text();
+  assert.match(assets,/全部 2[\s\S]*角色 1[\s\S]*场景 1/);
+  assert.match(assets,/<b>沈知意<\/b><span class="wtag jb">剧变<\/span><span>2 版<\/span>/);
+ }finally{await app.close();}
+});
+
+test('a clip plays from a fresh signed link; a 剧变 clip and a missing one have no link here',async()=>{
+ const app=await serve();
+ try{
+  const ours=await app.page('c','/console/workbench/clip?id='+C(2));
+  assert.equal(ours.status,302);
+  assert.equal(ours.headers.get('location'),'https://tos.test/c2.mp4?sig');
+  assert.equal((await app.page('c','/console/workbench/clip?id='+C(5))).status,404);
+  assert.equal((await app.page('c','/console/workbench/clip?id='+C(9))).status,404);
+  assert.equal((await app.page('c','/console/workbench/clip?id=../x')).status,404);
+ }finally{await app.close();}
+});
+
+test('choosing a version and editing a prompt go to the gateway as the viewer; a stale edit says why',async()=>{
+ const app=await serve();
+ try{
+  const chose=await app.post('c',{op:'choose',p:NAME,ep:'1',shot:S(1),clip:C(1)});
+  assert.equal(chose.status,303);
+  assert.equal(chose.headers.get('location'),HREF+'&ep=1#'+S(1));
+  assert.deepEqual(app.videoProjects.calls.find(call=>call[0]==='choose'),['choose',S(1),C(1),'https://muse.test']);
+  const edited=await app.post('c',{op:'edit',p:NAME,ep:'1',shot:S(1),rev:'4',prompt:'新的提示词',line:'',seconds:'5.5'});
+  assert.equal(edited.status,303);
+  assert.deepEqual(app.videoProjects.calls.find(call=>call[0]==='edit'),['edit',S(1),4,{prompt:'新的提示词',line:null,seconds:5.5}]);
+  const stale=await app.post('c',{op:'edit',p:NAME,ep:'1',shot:S(1),rev:'3',prompt:'x',line:'',seconds:'5'});
+  const back=stale.headers.get('location');
+  assert.match(back,/&note=[0-9a-f]{16}#sh_/);
+  assert.match(await (await app.page('c',back.replace(/#.*/,''))).text(),/<p class="wnote bad" role="alert">别人刚改过，这是现在的样子<\/p>/);
+  assert.doesNotMatch(await (await app.page('d',back.replace(/#.*/,''))).text(),/别人刚改过/,'a note is shown only to the account that met it');
+  assert.equal((await app.post('c',{op:'drop',p:NAME,shot:S(1)})).status,400);
+ }finally{await app.close();}
+});
+
+test('出视频 shows the fixed confirmation with the quote, and a refusal from the ledger is shown in it as written',async()=>{
+ const app=await serve();
+ try{
+  const html=await (await app.page('c',HREF+'&ep=1&confirm='+S(4))).text();
+  assert.match(html,/<h3 id="wconfirm">出视频<\/h3>[\s\S]*第 1 集 · 镜头 4[\s\S]*豆包视频 2.0 · 720P · 9:16[\s\S]*<dd class="amt">¥5.96<\/dd>[\s\S]*你的额度，还剩 ¥4,588.00/);
+  const quote=app.videoProjects.calls.find(call=>call[0]==='quote')[1];
+  assert.deepEqual(quote.clip,{project_id:PJ,episode_id:EP,shot_ids:[S(4)]});
+  const requestId=/name="request_id" value="(wb-[0-9a-f]{24})"/.exec(html)[1];
+  const sent=await app.post('c',{op:'generate',p:NAME,ep:'1',shot:S(4),rev:'4',request_id:requestId});
+  assert.equal(sent.status,303);
+  const submitted=app.videoProjects.calls.find(call=>call[0]==='submit')[1];
+  assert.equal(submitted.request_id,requestId,'the request id from the confirmation makes a second click the same job');
+  assert.equal(submitted.carded,true);
+  const back=sent.headers.get('location');
+  assert.match(back,/&confirm=sh_0000000000000004&note=/);
+  const refused=await (await app.page('c',back.replace(/#.*/,''))).text();
+  assert.match(refused,/<p class="wwhy" role="alert">这一单要 ¥5.96，你只剩 ¥1.00<\/p>/);
+  assert.doesNotMatch(refused,/name="op" value="generate"/,'a refused confirmation offers no 确认');
+  const moved=await app.post('c',{op:'generate',p:NAME,ep:'1',shot:S(4),rev:'3',request_id:requestId});
+  assert.match(moved.headers.get('location'),/&confirm=sh_0000000000000004&note=/,'a shot changed since the confirmation is not submitted');
+  assert.equal(app.videoProjects.calls.filter(call=>call[0]==='submit').length,1);
+  assert.equal((await app.post('c',{op:'generate',p:NAME,ep:'1',shot:S(4),rev:'4',request_id:'x'})).status,400);
+ }finally{await app.close();}
+});

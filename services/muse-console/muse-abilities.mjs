@@ -68,6 +68,8 @@ export const ROUTES={
  '/jubian/project':{never:'剧变项目页是给人看的；Muse 读剧变走它自己的剧变工具，不经过管理台。'},
  '/assets':{abilities:['assets.list','assets.project','assets.characters']},
  '/asset-card':{never:'资产卡页是给人看的；Muse 自己的资产卡在本机项目里，用 muse_asset_card 读，选版本和出图也在聊天的卡里。'},
+ '/workbench':{never:'工作台是给人看的；Muse 用 video_project 读写同一份视频项目（镜头、片子、溯源），出视频用 video_generate，确认卡在聊天里。'},
+ '/workbench/clip':{never:'这是工作台播放片子的地址；Muse 用 video_project 拿片子。'},
  '/computers':{ability:'computers.list'},
  '/live':{never:'这是网页实时更新的推送通道，只说哪类数据变了；Muse 要数据就直接读对应的能力。'},
  '/download':{never:'下载页是给人点的网页：安装包本来就公开，Muse 要指路时直接给网址。'},
