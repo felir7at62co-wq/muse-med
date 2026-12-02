@@ -260,6 +260,7 @@ it('keeps the uploaded image after a failed publication and publishes it again u
   const failed = (await f.card()).items[0]?.versions[0]?.jubian
   expect(failed).toMatchObject({ state: 'failed', reason: '剧变暂时连不上' })
   expect(failed?.url).toMatch(/^https:\/\//)
+  expect(failed).toMatchObject({ publish_key: sync.publish.mock.calls[0]?.[0].key, parent_asset_id: null })
   // Reading the card does not retry a failure; picking the version does.
   await f.card()
   expect(sync.publish).toHaveBeenCalledTimes(1)
@@ -267,6 +268,29 @@ it('keeps the uploaded image after a failed publication and publishes it again u
   await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.state === 'done')
   expect(sync.upload).toHaveBeenCalledTimes(1)
   expect(sync.publish.mock.calls[1]?.[0].key).toEqual(sync.publish.mock.calls[0]?.[0].key)
+})
+
+it('retries a publication under its first parent and key even when another version reached 剧变 meanwhile', async () => {
+  const sync = fakeSync()
+  const f = await fixture('yes', sync)
+  await f.call('muse_asset_card', { ...LIST, items: [LIST.items[0]] })
+  const path = join(f.project, 'assets', 'asset-card.json')
+  const saved = JSON.parse(await readFile(path, 'utf8')) as { items: Array<Record<string, unknown>> }
+  const key = `muse-asset-publish-${'a'.repeat(32)}`
+  const at = new Date().toISOString()
+  saved.items[0] = { ...saved.items[0], picked: 2, versions: [
+    { n: 1, state: 'done', at, quote_fen: 60, file: 'assets/角色/陈山-v1.png',
+      jubian: { state: 'failed', url: 'https://media.example/first.png', publish_key: key, parent_asset_id: null, reason: '剧变暂时连不上' } },
+    { n: 2, state: 'done', at, quote_fen: 60, file: 'assets/角色/陈山-v2.png',
+      jubian: { state: 'done', status: 'matchable', url: 'https://media.example/second.png', asset_id: '77', material_id: 5 } }] }
+  await writeFile(path, JSON.stringify(saved))
+  expect((await f.fetchRoute('/api/muse-asset/pick', { body: { id: 'a1', n: 1 } })).status).toBe(200)
+  await f.until(async () => (await f.card()).items[0]?.versions[0]?.jubian?.state === 'done')
+  expect(sync.upload).not.toHaveBeenCalled()
+  expect(sync.publish).toHaveBeenCalledTimes(1)
+  expect(sync.publish.mock.calls[0]?.[0]).toMatchObject({ url: 'https://media.example/first.png', key })
+  expect(sync.publish.mock.calls[0]?.[0].parentAssetId).toBeUndefined()
+  expect((await f.card()).items[0]?.versions[0]?.jubian).toMatchObject({ publish_key: key, parent_asset_id: null })
 })
 
 it('stays syncing while 剧变 reviews the image, and records a refusal or a review that takes too long as failed', async () => {
