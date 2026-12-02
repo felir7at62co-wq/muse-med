@@ -10,7 +10,7 @@
  * permission. Answers carry metadata, names and figures; never conversation content, keys or tokens.
  */
 import {usageData,personData,recordsData,quotaData,generationsData,callsData,routeHealth} from './pagedata.mjs';
-import {manages} from './access.mjs';
+import {canSee,manages} from './access.mjs';
 import {listScripts,scriptStats,getScript,getEpisodes,libraryFilters,lineageReader} from './scripts.mjs';
 import {tagsOf as scriptTagsOf,choicesOf,tagLog,audienceName} from './script-origins.mjs';
 import {candidatesOf,LINES} from './candidates.mjs';
@@ -131,7 +131,12 @@ export const answers={
   const filter=filterOf(ctx,ctx.params);
   const rows=visibleRows(ctx,{rights,facts:factsReader(ctx)}).filter(row=>filter.coversTask(row.task));
   // A member gets their own group; the whole company's groups and rosters are the administrators' list.
-  return {filter:filter.state,groups:[...place.groups].filter(([lead])=>manages(ctx.scope)||place.mine.has(lead)).map(([lead,name])=>({lead,name,members:[...place.members.get(lead)??[]]})),tags:Object.fromEntries(Object.entries(tags.sets).map(([set,list])=>[set,list.map(({id,name,color})=>({id,name,color}))])),
+  const groups=[...place.groups].filter(([lead])=>manages(ctx.scope)||place.mine.has(lead)).map(([lead,name])=>({lead,name,members:[...place.members.get(lead)??[]]}));
+  // The names of the people on these rows and groups whom this account may already see (access.mjs `canSee`): an
+  // administrator everyone, a lead their group, a member themself. The Muse app groups its 组里 page by them.
+  const people=new Set([...rows.flatMap(({task})=>[task.editor,...(task.gens??[]),task.asset,task.group]),...groups.flatMap(group=>[group.lead,...group.members])]);
+  const names=Object.fromEntries([...people].filter(id=>typeof id==='string'&&id!==''&&canSee(ctx.scope,id)).sort().map(id=>[id,ctx.names.nameOf(id)]));
+  return {filter:filter.state,groups,names,tags:Object.fromEntries(Object.entries(tags.sets).map(([set,list])=>[set,list.map(({id,name,color})=>({id,name,color}))])),
    rows:rows.map(({task,stage,facts})=>({id:task.id,title:task.title,rename:task.rename,note:task.note,novel:task.novel,episodes:task.episodes,editor:task.editor,gens:task.gens,asset:task.asset,group:task.group,week:task.week,start:task.start,due:task.due,
     style:tagName(task.style),rights:tagName(task.rights),sheet:tagName(task.sheet),script:task.script,project:facts.projectName,delivered:task.delivered,stage:{name:STAGES[stage.i],...stage.total?{done:stage.done??0,total:stage.total}:{}},version:task.version}))};
  },
