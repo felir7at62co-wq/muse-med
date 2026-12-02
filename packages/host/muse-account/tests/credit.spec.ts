@@ -55,12 +55,48 @@ it('sends one transfer as Muse and reports what it booked', async () => {
 it.each([
   ['a lost connection', () => { throw new TypeError('socket closed') }],
   ['an unnamed server failure', () => new Response('proxy', { status: 502 })],
+  ['a gateway failure after booking', () => Response.json({ code: 'credit_failed' }, { status: 500 })],
+  ['an unrecognized gateway failure', () => Response.json({ code: 'unavailable' }, { status: 503 })],
   ['an unreadable answer', () => new Response('{', { status: 201 })],
   ['an answer without its fields', () => Response.json({ booked: true }, { status: 201 })],
 ])('leaves a transfer uncertain after %s and sends it only once', async (_name, answer) => {
   const { client, fetcher } = await fixture(answer)
   await expect(client.transfer({ requestId: 'mt-0123456789', from: 'g:wang', to: 'p:li', fen: 1 })).rejects.toMatchObject({ code: 'uncertain' })
   expect(fetcher).toHaveBeenCalledOnce()
+})
+
+it.each(['request', 'response'] as const)('keeps a dispatched transfer uncertain when the caller cancels during the %s', async (phase) => {
+  const started = Promise.withResolvers<undefined>()
+  const aborter = new AbortController()
+  const { client, fetcher } = await fixture((_url, init) => {
+    const signal = init?.signal
+    if (phase === 'request') {
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+        started.resolve(undefined)
+      })
+    }
+    const body = new ReadableStream({
+      pull: () => started.resolve(undefined),
+      start(controller) {
+        signal?.addEventListener('abort', () => controller.error(signal.reason), { once: true })
+      },
+    })
+    return new Response(body, { status: 201 })
+  })
+  const request = { requestId: 'mt-0123456789', from: 'g:wang', to: 'p:li', fen: 1 }
+  const outcome = expect(client.transfer(request, aborter.signal)).rejects.toMatchObject({ code: 'uncertain' })
+  await started.promise
+  aborter.abort()
+  await outcome
+  expect(fetcher).toHaveBeenCalledOnce()
+})
+
+it('cancels a transfer before sending when the caller has already stopped', async () => {
+  const { client, fetcher } = await fixture(() => Response.json(me))
+  const request = { requestId: 'mt-0123456789', from: 'g:wang', to: 'p:li', fen: 1 }
+  await expect(client.transfer(request, AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' })
+  expect(fetcher).not.toHaveBeenCalled()
 })
 
 it('names a refusal the gateway gave with its own sentence', async () => {

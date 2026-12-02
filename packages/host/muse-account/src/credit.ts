@@ -199,8 +199,8 @@ export class MuseCreditClient {
   }
 
   /**
-   * @param moves - A transfer: a transport failure after sending, an unnamed server failure and an answer that cannot be
-   *   read leave it unknown.
+   * @param moves - A transfer. After dispatch, cancellation, an unclassified server failure or an unreadable success
+   *   leaves booking unknown.
    */
   private async request<T>(method: 'GET' | 'POST', path: string, body: object | undefined, schema: z.ZodType<T>,
     signal: AbortSignal | undefined, moves = false): Promise<T> {
@@ -210,28 +210,32 @@ export class MuseCreditClient {
     if (session === null) throw new MuseCreditError('sign-in-required')
     const ceiling = AbortSignal.timeout(this.options.requestTimeoutMs)
     const requestSignal = AbortSignal.any([ceiling, this.stop.signal, ...(signal === undefined ? [] : [signal])])
+    requestSignal.throwIfAborted()
     let response: Response
     try {
       response = await sendMuseAccountJson(this.options.fetcher ?? fetch, new URL(path, this.origin),
         { method, signal: requestSignal, cookie: session.cookie, origin: this.origin, body })
     } catch (_error) {
+      if (moves) throw new MuseCreditError('uncertain')
       signal?.throwIfAborted()
-      throw new MuseCreditError(moves ? 'uncertain' : 'unavailable')
+      throw new MuseCreditError('unavailable')
     }
     let value: unknown
     try { value = await readMuseAccountJson(response) }
     catch (_error) {
-      signal?.throwIfAborted()
       // A transfer the gateway answered without a readable body may have been booked.
       if (moves && (response.ok || response.status >= 500)) throw new MuseCreditError('uncertain')
+      signal?.throwIfAborted()
       throw new MuseCreditError(response.ok ? 'invalid-response' : failureOf(response.status, undefined))
     }
     if (!response.ok) {
       const code: unknown = typeof value === 'object' && value !== null ? Reflect.get(value, 'code') : undefined
       const reason: unknown = typeof value === 'object' && value !== null ? Reflect.get(value, 'reason') : undefined
       const failure = failureOf(response.status, typeof code === 'string' ? code : undefined)
-      // Only a refusal the gateway named proves a transfer was not booked.
-      if (moves && response.status >= 500 && typeof code !== 'string') throw new MuseCreditError('uncertain')
+      // The gateway can fail while preparing the receipt after it has already booked a transfer.
+      if (moves && response.status >= 500 && !(response.status === 503 && code === 'credit_not_configured')) {
+        throw new MuseCreditError('uncertain')
+      }
       throw new MuseCreditError(failure, typeof reason === 'string' && reason.length > 0 ? reason.slice(0, REASON_MAX_CHARS) : undefined)
     }
     const parsed = schema.safeParse(value)

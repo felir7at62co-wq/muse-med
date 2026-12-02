@@ -54,7 +54,7 @@ async function start({ ledger = fakeLedger(), answer = async () => 'allowed-once
   const call = async (args, ...rest) => JSON.parse(await tool.execute(args, exec(...rest)))
   const preStep = ctx.listeners.get('agent/pre-step').find(listener => String(listener).includes('quotaLevel'))
   const step = async (id = 'a') => (await preStep({ agent: { id }, signal: AbortSignal.timeout(60_000) }, async () => ({ kind: 'enter', messages: [] }))).messages
-  return { rt, ctx, provided, ledger, cards, tool, call, step, stop: async () => { await ctx.dispose(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }) } }
+  return { rt, ctx, provided, ledger, cards, tool, exec, call, step, stop: async () => { await ctx.dispose(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }) } }
 }
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0))
@@ -171,4 +171,64 @@ test('a Bot\'s own chat hears its money when the used share passes another step,
   assert.equal((await step('b'))[0].content[0].text, '额度：已用 100%，剩 ¥0.00（共 ¥5,000.00）；组长 王五')
   rt.groupOwners.set('room-a', { botId: 'a', roomId: 'r1' })
   assert.deepEqual(await step('room-a'), [])
+})
+
+test('changing the account clears the quota and ignores an earlier read that ends later', async (t) => {
+  let me = () => ME
+  const { ctx, call, rt, stop } = await start({ ledger: fakeLedger({ me: () => me() }) })
+  t.after(stop)
+  await call({ action: 'me' })
+  assert.equal(rt.quota.current().lead_name, ME.lead_name)
+
+  const began = Promise.withResolvers()
+  const previous = Promise.withResolvers()
+  me = () => { began.resolve(); return previous.promise }
+  rt.quota.refresh()
+  await began.promise
+  const current = { ...ME, lead_name: '李四' }
+  me = () => current
+  await ctx.emit('muse-account/session-changed')
+  const beforeRead = rt.quota.current()
+  await settle()
+  previous.resolve(ME)
+  await settle()
+  assert.equal(beforeRead, undefined)
+  assert.deepEqual(rt.quota.current(), current)
+})
+
+test('a pending money confirmation cannot authorize a transfer for a different sign-in', async (t) => {
+  const waiting = Promise.withResolvers()
+  const answer = Promise.withResolvers()
+  const { ctx, call, ledger, stop } = await start({ answer: () => { waiting.resolve(); return answer.promise } })
+  t.after(stop)
+  const move = call({ action: 'transfer', from: 'g:wang', to: 'p:li', yuan: 5, ask_owner: true })
+  await waiting.promise
+  await ctx.emit('muse-account/session-changed')
+  answer.resolve('allowed-once')
+  assert.equal((await move).state, 'refused')
+  assert.equal(ledger.calls.some(([name]) => name === 'transfer'), false)
+})
+
+test('stopping after a transfer was sent keeps its uncertain receipt as a coded tool failure', async (t) => {
+  const started = Promise.withResolvers()
+  const cancelled = Promise.withResolvers()
+  const aborter = new AbortController()
+  const ledger = fakeLedger({ transfer: async (request) => {
+    started.resolve(request)
+    await cancelled.promise
+    throw Object.assign(new Error('receipt interrupted'), { code: 'uncertain' })
+  } })
+  const { tool, exec, stop } = await start({ ledger })
+  t.after(stop)
+  const response = tool.execute({ action: 'transfer', from: 'g:wang', to: 'p:li', yuan: 5 }, { ...exec(), signal: aborter.signal })
+  const sent = await started.promise
+  aborter.abort()
+  cancelled.resolve()
+  await assert.rejects(response, (error) => {
+    assert.equal(error.code, 'MUSE_CREDIT_TRANSFER_STOPPED')
+    assert.ok(error.message.includes(`"request_id":"${sent.requestId}"`))
+    assert.match(error.message, /outcome is still unknown/)
+    return true
+  })
+  assert.deepEqual(ledger.calls.map(([name]) => name), ['transfer'])
 })
