@@ -54,6 +54,8 @@ import {createCreditHttp} from './credit-http.mjs';
 import {createFeishuNotifier} from './credit-notify.mjs';
 import {createGenPricing} from './gen-pricing.mjs';
 import {openGenRelay} from './gen-relay.mjs';
+import {openVideoProjectStore} from './video-projects-store.mjs';
+import {createVideoProjectsHttp} from './video-projects-http.mjs';
 import {createStopList,createViewers,resolveGenAccessOptions} from './gen-access.mjs';
 import {createTosClient,loadTosConfig} from './tos-client.mjs';
 import {createMediaKit,loadMediaKitConfig} from './volc-mediakit.mjs';
@@ -131,7 +133,7 @@ export function resolveConsolePages(value){
  * @param {import('node:http').Server} [options.httpServer] Unhandled carrier, optionally already listening; the factory installs gateway handlers and owns their close cleanup.
  * @returns {import('node:http').Server} The supplied carrier or a new HTTP server.
  */
-export function createAccountServer({store,connectors,runtime={},workspaceMode='cloud',desktopRelayOptions={},workbenchOptions={},botTeamOptions,botCoordination:providedBotCoordination,productionBoard:providedProductionBoard,desktopLoginOptions={},feishuLoginOptions={},workbenchClients,feishuOnlyLogin=false,selfRegistration=true,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog='selected',modelForward,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,studioUsage,productionFees,productionFeeReadRatePerMinute=120,nativeJubianAdmission,nativeJubianApprovals,nativeJubianMaxRequestBytes=262144,nativeJubianRequestRatePerMinute=120,archiveAdmissionOptions={},httpServer,modelKeyPoolPolicy=resolveModelKeyPoolPolicy(),modelKeyPool,feedback,adminAccess,adminHosts={},publicOrigin='https://muse.aigc-pipeline.cn',consolePages,modelAvailability,modelFallback,logoPath,kb,asr,asrStorage,asrRequestRatePerMinute=60,activityRequestRatePerMinute=120,desktopRefusedRatePerMinute=120,publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=new Map(),voiceSlots,market,webSearchOptions={},genRelay,credit,creditHttp,now=Date.now,sessionTtlMs=DEFAULT_SESSION_TTL_MS,sessionStore=createMemorySessionStore({now}),devOnlyAdmin=process.env.MUSE_DEV_ONLY_ADMIN==='true',environment=process.env.MUSE_ENVIRONMENT||(devOnlyAdmin?'development':'production'),maintenanceFile=process.env.MUSE_MAINTENANCE_FILE,cookieName=process.env.MUSE_COOKIE_NAME||'__Host-muse'}){
+export function createAccountServer({store,connectors,runtime={},workspaceMode='cloud',desktopRelayOptions={},workbenchOptions={},botTeamOptions,botCoordination:providedBotCoordination,productionBoard:providedProductionBoard,desktopLoginOptions={},feishuLoginOptions={},workbenchClients,feishuOnlyLogin=false,selfRegistration=true,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog='selected',modelForward,modelUsage,usageLedger,sessionArchives,studioRuntime,companyCli,studioUsage,productionFees,productionFeeReadRatePerMinute=120,nativeJubianAdmission,nativeJubianApprovals,nativeJubianMaxRequestBytes=262144,nativeJubianRequestRatePerMinute=120,archiveAdmissionOptions={},httpServer,modelKeyPoolPolicy=resolveModelKeyPoolPolicy(),modelKeyPool,feedback,adminAccess,adminHosts={},publicOrigin='https://muse.aigc-pipeline.cn',consolePages,modelAvailability,modelFallback,logoPath,kb,asr,asrStorage,asrRequestRatePerMinute=60,activityRequestRatePerMinute=120,desktopRefusedRatePerMinute=120,publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=new Map(),voiceSlots,market,webSearchOptions={},genRelay,credit,creditHttp,videoProjectsHttp,now=Date.now,sessionTtlMs=DEFAULT_SESSION_TTL_MS,sessionStore=createMemorySessionStore({now}),devOnlyAdmin=process.env.MUSE_DEV_ONLY_ADMIN==='true',environment=process.env.MUSE_ENVIRONMENT||(devOnlyAdmin?'development':'production'),maintenanceFile=process.env.MUSE_MAINTENANCE_FILE,cookieName=process.env.MUSE_COOKIE_NAME||'__Host-muse'}){
  if(httpServer&&(httpServer.listenerCount('request')!==0||httpServer.listenerCount('upgrade')!==0))throw Error('Account HTTP carrier must have no request or upgrade handlers');
  if(!Number.isSafeInteger(nativeJubianRequestRatePerMinute)||nativeJubianRequestRatePerMinute<1||nativeJubianRequestRatePerMinute>10000)throw Error('Invalid native Jubian metadata rate');
  if(!Number.isSafeInteger(productionFeeReadRatePerMinute)||productionFeeReadRatePerMinute<1||productionFeeReadRatePerMinute>10000)throw Error('Invalid production fee metadata rate');
@@ -238,11 +240,16 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
    reply(res,result.status,result.body??'',result.headers);
    return;
   }
-  const s=session(req);if(!s){if(path.startsWith('/api/muse/gen/')){reply(res,401,JSON.stringify({code:'account_session_expired',reason:'登录已失效，请重新登录'}),{'content-type':'application/json; charset=utf-8'});return;}if(path==='/studio'||path.startsWith('/studio/')||path.startsWith('/api/muse/')||path==='/api/admin/usage'||path==='/api/admin/accounts'||path==='/api/admin/studio-usage'){reply(res,401,JSON.stringify({error:{code:'account_session_expired'}}),{'content-type':'application/json','cache-control':'no-store'});return;}if(path==='/api/web/search'||path==='/api/muse.activity'||path==='/api/workbench'||path.startsWith('/api/bot-team/')||path==='/api/production'||path.startsWith('/api/production/')||path==='/api/admin/model-usage'||path.startsWith('/api/jubian/voice-slots'))reply(res,401,JSON.stringify({error:'Please sign in to Muse',error_code:'account_session_expired'}),{'content-type':'application/json'});else if(path.startsWith('/api/desktop-models/'))reply(res,401,JSON.stringify({error:{message:'请先登录 Muse'}}),{'content-type':'application/json',[AUTH_MARK]:AUTH_SESSION});else reply(res,303,'',{location:'/login'});return;}if(!originOK(req,!['GET','HEAD','OPTIONS'].includes(req.method))){reply(res,403);return;}if(workspaceMode==='cloud')touchAccount(s.id);
+  const s=session(req);if(!s){if(path.startsWith('/api/muse/gen/')||path.startsWith('/api/muse/video-projects/')){reply(res,401,JSON.stringify({code:'account_session_expired',reason:'登录已失效，请重新登录'}),{'content-type':'application/json; charset=utf-8'});return;}if(path==='/studio'||path.startsWith('/studio/')||path.startsWith('/api/muse/')||path==='/api/admin/usage'||path==='/api/admin/accounts'||path==='/api/admin/studio-usage'){reply(res,401,JSON.stringify({error:{code:'account_session_expired'}}),{'content-type':'application/json','cache-control':'no-store'});return;}if(path==='/api/web/search'||path==='/api/muse.activity'||path==='/api/workbench'||path.startsWith('/api/bot-team/')||path==='/api/production'||path.startsWith('/api/production/')||path==='/api/admin/model-usage'||path.startsWith('/api/jubian/voice-slots'))reply(res,401,JSON.stringify({error:'Please sign in to Muse',error_code:'account_session_expired'}),{'content-type':'application/json'});else if(path.startsWith('/api/desktop-models/'))reply(res,401,JSON.stringify({error:{message:'请先登录 Muse'}}),{'content-type':'application/json',[AUTH_MARK]:AUTH_SESSION});else reply(res,303,'',{location:'/login'});return;}if(!originOK(req,!['GET','HEAD','OPTIONS'].includes(req.method))){reply(res,403);return;}if(workspaceMode==='cloud')touchAccount(s.id);
   if(!mount&&(path==='/api/muse/credit'||path.startsWith('/api/muse/credit/'))){
    if(!creditHttp){reply(res,503,JSON.stringify({code:'credit_not_configured',reason:'额度服务还没配置好'}),{'content-type':'application/json; charset=utf-8'});return;}
    if(req.method==='POST'&&!rate(req,'credit-transfer:'+s.id,60)){reply(res,429,JSON.stringify({code:'rate_limited',reason:'请稍后再试'}),{'content-type':'application/json; charset=utf-8','retry-after':'60'});return;}
    await creditHttp.handle(req,res,{path,session:s});return;
+  }
+  if(!mount&&path.startsWith('/api/muse/video-projects/')){
+   if(!videoProjectsHttp){reply(res,503,JSON.stringify({code:'video_projects_not_configured',reason:'视频项目服务还没配置好'}),{'content-type':'application/json; charset=utf-8'});return;}
+   if(req.method!=='GET'&&!rate(req,'video-projects:'+s.id,600)){reply(res,429,JSON.stringify({code:'rate_limited',reason:'请稍后再试'}),{'content-type':'application/json; charset=utf-8','retry-after':'60'});return;}
+   await videoProjectsHttp.handle(req,res,{path,session:s});return;
   }
   if(!mount&&path.startsWith('/api/muse/gen/')){
    if(!genRelay){reply(res,503,JSON.stringify({code:'gen_not_configured',reason:'生成服务还没配置好'}),{'content-type':'application/json; charset=utf-8'});return;}
@@ -680,9 +687,17 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  // Generation relay and quota stop: the stop list guards generation submits only (chat never checks it); any generation failure at startup leaves the gateway running with `/api/muse/gen/*` answering 503.
  const genAccess=resolveGenAccessOptions(process.env);
  const quotaStop=createStopList({file:genAccess.blockedFile,staleOpen:genAccess.staleOpen}),genViewers=createViewers({file:genAccess.viewersFile});
+ // Video projects (owner 12-01, video workbench): projects, episodes, shots and clips for the console workbench and the cut card.
+ // An empty MUSE_VIDEO_PROJECTS_DB turns them off; a store that does not open leaves the gateway running with the routes answering 503.
+ let videoProjects,videoProjectsHttp;
+ if(process.env.MUSE_VIDEO_PROJECTS_DB!==''){
+  try{videoProjects=await openVideoProjectStore(process.env.MUSE_VIDEO_PROJECTS_DB||join(dirname(accountFile),'video-projects','video-projects.sqlite'));}
+  catch(error){console.error('[muse-video-projects] store is unavailable ('+String(error?.message??'error').slice(0,200)+')');}
+ }
  let genRelay;
- try{genRelay=await openGenRelay({env:process.env,accountFile,globalModels,stopList:quotaStop,credit,viewers:genViewers,tosModule:{createTosClient,loadTosConfig},mediaKitModule:{createMediaKit,loadMediaKitConfig}});}
+ try{genRelay=await openGenRelay({env:process.env,accountFile,globalModels,stopList:quotaStop,credit,viewers:genViewers,videoProjects,tosModule:{createTosClient,loadTosConfig},mediaKitModule:{createMediaKit,loadMediaKitConfig}});}
  catch(error){console.error('[muse-gen] Generation relay is unavailable ('+String(error?.message??'error').slice(0,200)+'); check MUSE_GEN_DB and MUSE_GEN_MODELS_FILE');}
+ if(videoProjects)videoProjectsHttp=createVideoProjectsHttp({store:videoProjects,viewers:genViewers,presign:key=>genRelay?.presignOutput(key)});
  // Connector tokens need MUSE_CONNECTOR_KEY_FILE; without a usable key `/api/muse/connectors*` answers 503 connector_not_configured.
  const connectorOptions=resolveConnectorOptions(process.env,dirname(accountFile));
  const connectorStore=await openConnectorStore({dir:connectorOptions.dir,keyFile:connectorOptions.keyFile});

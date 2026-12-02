@@ -13,6 +13,12 @@ unit that is starting or stopping is waited for. A restart takes the deploy lock
 holds it is never overtaken; it happens at most once an hour, and after two restarts that did not help in a row the
 check only records. The restart is written to the state before it is made, so a restart that hangs is not made again
 next minute. Sessions in flight are copied into the alert as ids only, read as the Muse user.
+
+On the REPORT_AT-th failed run in a row (2 by default, once per incident) the check asks the stuck Muse for Node's
+diagnostic report (`kill -USR2`): its JavaScript stack, libuv handles (is the listener still there?), heap and CPU.
+It sends the signal only when the process was started with both `--report-on-signal` and `--report-exclude-env`:
+without the first, SIGUSR2 would end the process; without the second, the report would copy the environment, keys
+included, to disk. The report directory is kept at mode 0700 and to the newest REPORT_KEEP reports.
 """
 from __future__ import annotations
 
@@ -20,6 +26,7 @@ import fcntl
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -40,6 +47,12 @@ PROBE_TIMEOUT_S = float(os.environ.get('MUSE_HEALTH_TIMEOUT', '5'))
 MIN_RESTART_GAP_S = int(os.environ.get('MUSE_HEALTH_GAP', '3600'))
 RESTART_TIMEOUT_S = int(os.environ.get('MUSE_HEALTH_RESTART_TIMEOUT', '240'))
 FAILED_RESTARTS_BEFORE_GIVING_UP = 2
+REPORT_AT = int(os.environ.get('MUSE_HEALTH_REPORT_AT', '2'))
+REPORT_DIR = os.environ.get('MUSE_HEALTH_REPORT_DIR', '/var/log/muse-cloud/node-reports')
+REPORT_KEEP = int(os.environ.get('MUSE_HEALTH_REPORT_KEEP', '5'))
+REPORT_FILE = re.compile(r'^report\..+\.json$')
+# Both must be on the command line before a SIGUSR2 is sent; see the module note.
+REPORT_FLAGS = ('--report-on-signal', '--report-exclude-env')
 # A restart that is followed by another stuck verdict within this time did not help.
 HELP_WINDOW_S = 1800
 INFLIGHT_READ = 200_000
@@ -100,6 +113,59 @@ def unit_pid() -> int:
 
 def restart_unit() -> bool:
     return subprocess.run(['systemctl', 'restart', UNIT], check=False, timeout=RESTART_TIMEOUT_S).returncode == 0
+
+
+def process_args(pid: int) -> list[str] | None:
+    """The command line of a process, or None when it is gone or unreadable."""
+    try:
+        with open(f'/proc/{pid}/cmdline', 'rb') as file:
+            raw = file.read()
+    except OSError:
+        return None
+    return [arg.decode('utf-8', 'replace') for arg in raw.split(b'\0') if arg]
+
+
+def signal_process(pid: int) -> None:
+    os.kill(pid, signal.SIGUSR2)
+
+
+def request_report(pid: int) -> tuple[bool, str]:
+    """Ask the process for a diagnostic report when its command line makes that safe; whether it was asked, and why."""
+    if pid <= 1:
+        return False, 'no-process'
+    args = process_args(pid)
+    if args is None:
+        return False, 'no-process'
+    names = {arg.split('=', 1)[0] for arg in args}
+    if not all(flag in names for flag in REPORT_FLAGS):
+        return False, 'signal-reports-off'
+    signals = [arg.split('=', 1)[1] for arg in args if arg.startswith('--report-signal=')]
+    if signals and signals[-1] != 'SIGUSR2':
+        return False, 'other-report-signal'
+    try:
+        signal_process(pid)
+    except OSError as error:
+        return False, type(error).__name__
+    return True, 'sent'
+
+
+def prune_reports() -> int:
+    """Keep the report directory private and to the newest REPORT_KEEP reports; how many were removed."""
+    try:
+        entries = [entry for entry in os.scandir(REPORT_DIR) if entry.is_file() and REPORT_FILE.match(entry.name)]
+        if os.stat(REPORT_DIR).st_mode & 0o077:
+            os.chmod(REPORT_DIR, 0o700)
+    except OSError:
+        return 0
+    entries.sort(key=lambda entry: entry.stat().st_mtime, reverse=True)
+    removed = 0
+    for entry in entries[REPORT_KEEP:]:
+        try:
+            os.unlink(entry.path)
+            removed += 1
+        except OSError:
+            pass
+    return removed
 
 
 def summarize_inflight(text: str) -> dict:
@@ -166,6 +232,7 @@ def take_deploy_lock():
 
 
 def run() -> int:
+    prune_reports()
     state = load()
     state.setdefault('fails', 0)
     state.setdefault('restarts', [])
@@ -212,6 +279,10 @@ def run() -> int:
     state['fails'] += 1
     if state['fails'] == 1:
         alert('probe-failing', reason=reason, unitState=status)
+    if state['fails'] == REPORT_AT and REPORT_AT < FAILS_TO_RESTART and status == 'active':
+        pid = unit_pid()
+        sent, why = request_report(pid)
+        alert('diagnostic-report', pid=pid, sent=sent, reason=why, directory=REPORT_DIR)
     if state['fails'] < FAILS_TO_RESTART:
         save(state)
         return 0

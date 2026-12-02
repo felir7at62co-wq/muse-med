@@ -5074,7 +5074,7 @@ web_search 和 web_fetch 将提供方选择置于 ctx.web 之后，使模型可�
   "properties": {
     "method": {
       "type": "string",
-      "description": "get=单个资产（含 is_local/status）；list=项目资产分页；materials=主体设定材质；generated_image=该资产的生成图 URL；confirm_casting=确认出演（有副作用）；register=按指定类别登记已有图片或音频（有副作用、不生成）；remove=删除已检查的图片父资产，拒绝音频（不可恢复）；upload_reference=上传本地参考图并取回 material_url（免费）；upload_character_reference=按 Host 授权上传精确人物库原图，不回传 URL；upload_audio=上传短 PCM WAV 声音参考（免费）；create_folder=在某个类别库里建文件夹；move=把资产移动进文件夹；rename=给资产改名；audio_list/audio_get=只读当前剧本音频资产；audio_delete_preview=检查音频删除目标与引用；audio_delete_apply=删除已检查且无当前引用的音频资产（不可恢复）。",
+      "description": "get=单个资产（含 is_local/status）；list=项目资产分页；materials=主体设定材质；generated_image=该资产的生成图 URL；confirm_casting=确认出演（有副作用）；register=按指定类别登记已有图片或音频（有副作用、不生成）；publish/publish_batch=把 upload_reference 传好的图片发布成分镜卡和出视频能直接用的资产版本：新建资产，或给 parent_asset_id 加一个版本，等剧变素材库审核通过后确认出演（有副作用、不生成、免费）；remove=删除已检查的图片父资产，拒绝音频（不可恢复）；upload_reference=上传本地参考图并取回 material_url（免费）；upload_character_reference=按 Host 授权上传精确人物库原图，不回传 URL；upload_audio=上传短 PCM WAV 声音参考（免费）；create_folder=在某个类别库里建文件夹；move=把资产移动进文件夹；rename=给资产改名；audio_list/audio_get=只读当前剧本音频资产；audio_delete_preview=检查音频删除目标与引用；audio_delete_apply=删除已检查且无当前引用的音频资产（不可恢复）。",
       "enum": [
         "get",
         "list",
@@ -5082,6 +5082,8 @@ web_search 和 web_fetch 将提供方选择置于 ctx.web 之后，使模型可�
         "generated_image",
         "confirm_casting",
         "register",
+        "publish",
+        "publish_batch",
         "remove",
         "upload_reference",
         "upload_character_reference",
@@ -5229,7 +5231,47 @@ web_search 和 web_fetch 将提供方选择置于 ctx.web 之后，使模型可�
     },
     "asset_url": {
       "type": "string",
-      "description": "register 必填：已有图片或音频 HTTPS 地址；只登记，不生成新媒体。"
+      "description": "register、publish 必填：已有图片或音频 HTTPS 地址；只登记，不生成新媒体。"
+    },
+    "parent_asset_id": {
+      "type": "integer",
+      "description": "publish 可选：同项目同类别的已有图片资产；给了就把这张图加为它的新版本（如重做人物脸），不给就新建资产。"
+    },
+    "publications": {
+      "type": "array",
+      "description": "publish_batch 必填：最多 20 张已上传的图片，各自一个 idempotency_key。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "asset_type": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              3
+            ]
+          },
+          "asset_name": {
+            "type": "string"
+          },
+          "asset_url": {
+            "type": "string"
+          },
+          "parent_asset_id": {
+            "type": "integer"
+          },
+          "idempotency_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "asset_type",
+          "asset_name",
+          "asset_url",
+          "idempotency_key"
+        ]
+      }
     },
     "character_id": {
       "type": "string",

@@ -70,7 +70,8 @@ it('uploads only images inside a project that names a 剧变 project, and passes
     const upload = vi.fn(async () => ({ materialUrl: 'https://media.example/up.png', materialType: 'image', sortOrder: 1 }))
     const register = vi.fn()
     const sync = jubianAssetSync({ client: new JubianClient({ credential: async () => 'token' }), ledger: new JubianLedger({ root: join(root, 'ledger') }),
-      scan: { pageSize: 10, pageLimit: 1 }, steps: { upload, register } })
+      scan: { pageSize: 10, pageLimit: 1 }, publish: { inventory: { pageSize: 10, pageLimit: 1 }, waitMs: 0, pollMs: 500 },
+      steps: { upload, register, publish: vi.fn() } })
     const bare = await project(join(root, 'bare'))
     expect(await sync.upload({ projectDir: bare, file: 'assets/道具/钢夹-v1.png' })).toEqual({ state: 'no-project' })
     await expect(sync.register({ projectDir: bare, kind: 'prop', name: 'x', url: 'https://media.example/up.png', key: 'k' })).rejects.toThrow(/jubian_script_id/)
@@ -82,6 +83,34 @@ it('uploads only images inside a project that names a 剧变 project, and passes
     upload.mockResolvedValueOnce({ uploaded: false, status: 'alignment_required', guidance: '两条边必须是 16 的倍数' } as never)
     expect(await sync.upload({ projectDir: dir, file: 'assets/道具/钢夹-v1.png' })).toEqual({ state: 'refused', reason: '两条边必须是 16 的倍数' })
     expect(register).not.toHaveBeenCalled()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('publishes an uploaded image of a bound project, as a new asset or as a version of an existing one', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'jubian-asset-publish-sync-'))
+  try {
+    const publication = { state: 'matchable' as const, scriptId: 2708, assetId: 41, materialId: 900, hsAssetId: 'hs-900' }
+    const publish = vi.fn(async () => publication), register = vi.fn()
+    const ledger = new JubianLedger({ root: join(root, 'ledger') }), client = new JubianClient({ credential: async () => 'token' })
+    const timing = { inventory: { pageSize: 10, pageLimit: 1 }, waitMs: 0, pollMs: 500 }
+    const sync = jubianAssetSync({ client, ledger, scan: { pageSize: 10, pageLimit: 1 }, publish: timing, nameLimit: { maxChars: 12 },
+      steps: { upload: vi.fn(), register, publish } })
+    const dir = await project(join(root, 'bound'), { jubian_script_id: 2708 })
+    const request = { projectDir: dir, kind: 'character' as const, name: '全剧｜角色｜陈山', url: 'https://media.example/up.png', key: 'k' }
+    expect(await sync.publish({ ...request, parentAssetId: 41 })).toBe(publication)
+    expect(publish).toHaveBeenLastCalledWith(client, ledger, { scriptId: 2708, assetType: 1, name: '全剧｜角色｜陈山',
+      url: 'https://media.example/up.png', key: 'k', parentAssetId: 41 }, { ...timing, scan: { pageSize: 10, pageLimit: 1 }, register })
+    const controller = new AbortController()
+    await sync.publish({ ...request, signal: controller.signal })
+    expect(publish).toHaveBeenLastCalledWith(client, ledger, { scriptId: 2708, assetType: 1, name: '全剧｜角色｜陈山',
+      url: 'https://media.example/up.png', key: 'k' }, { ...timing, scan: { pageSize: 10, pageLimit: 1 }, signal: controller.signal, register })
+    await expect(sync.publish({ ...request, name: '全剧｜角色｜一个非常非常长的名字' })).rejects.toThrow()
+    const bare = await project(join(root, 'bare'))
+    await expect(sync.publish({ ...request, projectDir: bare })).rejects.toThrow(/jubian_script_id/)
+    const plain = jubianAssetSync({ client, ledger, scan: { pageSize: 10, pageLimit: 1 }, publish: { ...timing, waitMs: 0 } })
+    await expect(plain.publish({ ...request, projectDir: bare })).rejects.toThrow(/jubian_script_id/)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

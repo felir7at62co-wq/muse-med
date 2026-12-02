@@ -126,3 +126,7 @@ The r48 release (2026-12-01 19:20, owner 19:15) is r47 plus only the model chain
 ## r49 release scripts
 
 The r49 release (2026-12-01 22:26, owner's standing approval 20:52) is r48 plus the money ledger: every paid call is held and charged per person. Its twenty-three-z drop-in points the unit at r49 and sets `MUSE_CREDIT_OPENING_BEFORE` (the activation minute: accounts created before it get the one-time opening grant) and `MUSE_MONEY_TREE_FILE`; `activate` first creates `<accounts dir>/credit/` and its mode file. The mode file started at `record` (charges, refuses nobody), as 主脑 asked, until the console's top-up page is live and reminders reach the owner; `r49.py mode enforce` switches it without a restart, and `r49.py mode record` or `off` is the quick undo. Its scripts live in [`r49-20261201/`](r49-20261201/) and work like r48's (staging on `127.0.0.1:19405` also checks the ledger's start line and a member's `/api/muse/credit/me`); `after` also counts the ledger's own journal lines and 402 answers. `r49.py undo` returns to r48; `credit/` stays and is harmless to it.
+
+## Owner wallet check
+
+[`wallet-check/`](wallet-check/) holds the read-only check installed at `/opt/muse/platform/wallet-check/` on 2026-12-02 for the hourly look at the owner's ledger wallet (主脑 asks for a word below ¥2000 and below ¥1000). `owner-wallet.sh` runs `owner-wallet.mjs` as the gateway user; it opens `credit/credit.sqlite` read-only and prints only spent, held and left in yuan. It reads no key and changes nothing.

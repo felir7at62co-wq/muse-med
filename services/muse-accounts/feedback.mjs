@@ -99,7 +99,7 @@ export async function openFeedback(root){
    if(requestId!==undefined){const previous=records.get(requests.get(requestKey(actor.id,requestId)));if(previous){if(previous.requestFingerprint!==requestFingerprint)fail('提交编号已用于另一条意见',409);return structuredClone(previous);}}
    const now=new Date().toISOString(),all=[...records.values()];
    if(all.filter(item=>!item.archivedAt).length>=5000||all.reduce((n,r)=>n+r.attachments.reduce((s,a)=>s+a.size,0),0)+files.reduce((n,file)=>n+file.data.length,0)>256*1024*1024)fail('意见箱存储已满，请联系管理员',507);
-   if(all.filter(x=>x.ownerId===actor.id&&x.createdAt.slice(0,10)===now.slice(0,10)).length>=20)fail('今天已提交 20 条意见，请明天再试',429);
+   // Owner 2026-12-02 09:26 「不限制意见提交数量」: no daily cap; feedback-http.mjs keeps a per-minute burst guard.
    const id=randomBytes(16).toString('hex'),staging=join(root,'.pending-'+id),target=join(root,id);
    const item={id,ownerId:actor.id,username:actor.username,title,body,category,status:'new',reply:'',revision:1,createdAt:now,updatedAt:now,attachments:files.map(file=>file.meta),history:[{at:now,by:actor.username,status:'new',reply:''}],...(requestId===undefined?{}:{requestId,requestFingerprint})};
    await mkdir(staging,{mode:0o700});try{for(const file of files)await writeFile(join(staging,file.meta.file),file.data,{flag:'wx',mode:0o600});await writeFile(join(staging,'record.json'),JSON.stringify(item),{flag:'wx',mode:0o600});await rename(staging,target);}catch(error){await rm(staging,{recursive:true,force:true});throw error;}

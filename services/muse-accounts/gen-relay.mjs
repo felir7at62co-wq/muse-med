@@ -6,6 +6,7 @@ import {openGenStore,codePointPrefix,GEN_STATES,GEN_KINDS} from './gen-store.mjs
 import {createGenPricing} from './gen-pricing.mjs';
 import {creditLabels} from './credit-labels.mjs';
 import {createJubianGen,JubianGenError,outcomeUnknown} from './jubian-gen.mjs';
+import {VideoProjectError} from './video-projects-store.mjs';
 
 /** Logical image model: requests without a model walk the configured channel chain. */
 export const IMAGE_LOGICAL='muse-image';
@@ -147,7 +148,7 @@ const delay=(ms,signal)=>new Promise(resolve=>{const timer=setTimeout(resolve,ms
 const REF=/^(?:gi_[0-9a-f]{24}|go_[0-9a-f]{24}_[0-9]{1,2})$/;
 const REQUEST_ID=/^[A-Za-z0-9_-]{1,64}$/,ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/;
 // Submit fields that do not change what is generated or charged; they stay out of the duplicate-request hash.
-const NON_IDENTITY=new Set(['request_id','carded','project','purpose','episode']);
+const NON_IDENTITY=new Set(['request_id','carded','project','purpose','episode','clip']);
 
 function text(value,{max,required,name}){
  if(value===undefined||value===null||value===''){if(required)throw invalid(`缺少 ${name}`);return undefined;}
@@ -180,10 +181,11 @@ function sniffImage(bytes){
 }
 
 /** Create the relay over opened parts. Parts that are missing turn their routes into 503 `gen_not_configured`.
- * @param {object} options `{store, jubian?, tos?, mediakit?, pricing, stopList?, credit?, viewers?, models?, thumbs?, now?, random?, limits?}`; `credit` (credit.mjs) holds each job's quote before the job exists and settles it when the job ends.
+ * @param {object} options `{store, jubian?, tos?, mediakit?, pricing, stopList?, credit?, viewers?, videoProjects?, models?, thumbs?, now?, random?, limits?}`; `videoProjects`
+ *  (video-projects-store.mjs) records the clip of a video job that names one; `credit` (credit.mjs) holds each job's quote before the job exists and settles it when the job ends.
  * @returns {object} `handle(req, res, {path, session, currentSession})`, `start()`, `stopAdmission()`, `close()`, `status()`.
  */
-export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={}}){
+export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={}}){
  const limits={imageTotal:8,imagePerAccount:3,submitTotal:8,submitPerAccount:3,pollsInFlight:20,pollMs:10000,pollJitterMs:2000,queueTotal:400,queuePerAccount:40,pollTracked:5000,
   rateEntries:20000,scanLimit:2000,storageAttempts:3,storageRetryMs:2000,tickMs:1000,videoDeadlineMs:3*3600000,mediakitDeadlineMs:8*3600000,closeWaitMs:5000,catalogTtlMs:3600000,...overrides};
  const imageQueue=[],submitQueue=[],activeImage=new Map(),activeSubmit=new Map(),pending=new Map(),polls=new Map(),inflight=new Set(),rates=new Map(),health=new Map();
@@ -261,6 +263,28 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   if(body.episode!==undefined&&body.episode!==null&&(!Number.isSafeInteger(body.episode)||body.episode<1||body.episode>10000))throw invalid('episode 要是 1–10000 的整数');
   return {requestId,project:text(body.project,{max:100,name:'project'}),purpose:body.purpose??null,episode:body.episode??null,carded:body.carded===true};
  }
+ /**
+  * Check the video project place a video job names, before anything is charged.
+  * @param {unknown} value `{project_id, episode_id, shot_ids, replaces?, ask?, assets?}` from the request.
+  * @param {{id:string}} session Caller.
+  * @returns {object} The checked place, with shot ids in episode order.
+  */
+ function clipTarget(value,session){
+  if(!videoProjects)throw invalid('视频项目还没开，不能把片子记到镜头上');
+  if(!plain(value))throw invalid('clip 要是对象');
+  for(const key of Object.keys(value))if(!['project_id','episode_id','shot_ids','replaces','ask','assets'].includes(key))throw invalid(`clip 里没有 ${key}`);
+  try{
+   const {shots}=videoProjects.checkTarget({account:session.id,project_id:value.project_id,episode_id:value.episode_id,shot_ids:value.shot_ids,replaces:value.replaces});
+   return {project_id:value.project_id,episode_id:value.episode_id,shot_ids:shots,...value.replaces?{replaces:value.replaces}:{},
+    ...typeof value.ask==='string'?{ask:value.ask}:{},...Array.isArray(value.assets)?{assets:value.assets}:{}};
+  }catch(error){if(error instanceof VideoProjectError)throw new HttpError(error.status,error.code,error.reason);throw error;}
+ }
+ /** Move the clip of a video job forward; a failure here never fails the job. */
+ function clipUpdate(jobId,fields){
+  if(!videoProjects)return;
+  try{const clip=videoProjects.clipByJob(jobId);if(clip)videoProjects.updateClip(clip.id,fields);}
+  catch(error){console.error(`[muse-video-projects] clip of job ${jobId} was not updated: ${String(error?.code??error?.message??'error').slice(0,80)}`);}
+ }
  async function prepare(kind,body,session,{quote}){
   if(!plain(body))throw invalid('请求体要是 JSON 对象');
   const base=common(body,{quote});
@@ -284,7 +308,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
     units:{images:count,requested_model:requested},params:{prompt,ratio,count,refs:refs.map(({ref,key,mime,bytes})=>({ref,key,mime,bytes})),chain,explicit:requested!==IMAGE_LOGICAL,...body.based_on?{based_on:body.based_on}:{}}};
   }
   if(kind==='video'){
-   only(body,['request_id','project','purpose','episode','model','prompt','refs','first_frame','ratio','duration_sec','resolution','audio','based_on','carded']);
+   only(body,['request_id','project','purpose','episode','model','prompt','refs','first_frame','ratio','duration_sec','resolution','audio','based_on','carded','clip']);
    if(body.model===undefined||body.model===VIDEO_LOGICAL)throw invalid('出视频要指定一个模型');
    const entry=typeof body.model==='string'?models.video.models.get(body.model):undefined;if(!entry)throw invalid('没有这个出视频模型');
    if(entry.unavailable)throw notAvailable('出视频',entry);
@@ -299,7 +323,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(first&&refs.length)throw invalid('首帧和参考图不能一起用');
    if(body.based_on!==undefined)await resolveRef(body.based_on,session);
    const price=pricing.video({model:entry.id,seconds:duration,resolution});
-   return {...base,kind,provider:'jubian',model:entry.id,requested:entry.id,prompt,quote:price,basis:`剧变 ${entry.id}，${price.basis}`,
+   const clip=body.clip===undefined?undefined:clipTarget(body.clip,session);
+   return {...base,kind,provider:'jubian',model:entry.id,requested:entry.id,prompt,quote:price,basis:`剧变 ${entry.id}，${price.basis}`,...clip?{clip}:{},
     units:{seconds:duration,resolution,requested_model:entry.id},params:{prompt,ratio,duration_sec:duration,resolution,audio,refs:refs.map(({ref,key,mime,bytes})=>({ref,key,mime,bytes})),
      ...first?{first_frame:{ref:first.ref,key:first.key,mime:first.mime,bytes:first.bytes}}:{},...body.based_on?{based_on:body.based_on}:{}}};
   }
@@ -375,6 +400,13 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  function finish(row,params,fields){
   const ok=store.update(row.id,{...fields,params_json:scrub(params),finished_at:now()},['running','queued']);
   if(ok&&credit)try{credit.genSettle(row,fields);}catch(error){console.error(`[muse-credit] job ${row.id} charge was not settled: ${String(error?.code??error?.message??'error').slice(0,80)}`);}
+  if(ok&&row.kind==='video'){
+   const output=parse(fields.outputs_json??'[]',[])[0];
+   const state=fields.status==='done'?'done':fields.status==='uncertain'?'uncertain':'failed';
+   clipUpdate(row.id,{state,...state==='done'?{}:{reason:fields.error_text??'没有出结果'},...Number.isSafeInteger(fields.cost_fen)?{cost_fen:fields.cost_fen}:{},
+    ...fields.cost_state&&['estimated','exact','unpriced'].includes(fields.cost_state)?{cost_state:fields.cost_state}:{},
+    ...output?.key?{media:{tos_key:output.key},...Number.isFinite(output.sec)?{seconds:output.sec}:{}}:{}});
+  }
   if(ok&&fields.status!=='done')console.error(`[muse-gen] job ${row.id} ${row.kind} ${fields.status} ${fields.error_kind??''}`.trim());
   return ok;
  }
@@ -490,6 +522,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const row=store.get(id);if(!row||row.status!=='queued')return;
   const params=parse(row.params_json,{});
   if(!store.update(id,{status:'running'},['queued']))return;
+  if(row.kind==='video')clipUpdate(id,{state:'running'});
   let taskId;
   try{
    if(row.kind==='video'){
@@ -629,6 +662,11 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    quote_fen:job.quote.fen,cost_fen:job.quote.fen,cost_state:job.quote.fen===null?'unpriced':'estimated',cost_basis:job.basis,carded:job.carded?1:0,outputs_json:'[]',attempts_json:'[]',
    params_json:JSON.stringify(job.params),created_at:time,started_at:time});
   if(!inserted){const existing=store.byRequest(session.id,job.requestId);if(existing&&same(existing)){answer(202,{job_id:existing.id,request_id:job.requestId,state:existing.status});return;}throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');}
+  // The clip record is written in the same synchronous step as the job, so a job that names a place always has its trace.
+  if(job.clip)try{
+   videoProjects.insertClip({entrance:'ours',job_id:id,account:session.id,via:'muse',...job.clip,prompt:job.prompt,quote_fen:job.quote.fen,
+    model:{model:job.model,resolution:job.params.resolution,ratio:job.params.ratio,seconds:job.params.duration_sec,audio:job.params.audio}});
+  }catch(error){console.error(`[muse-video-projects] clip of job ${id} was not recorded: ${String(error?.code??error?.message??'error').slice(0,80)}`);}
   enqueue({id,kind,account_id:session.id});pump();
   answer(202,{job_id:id,request_id:job.requestId,state:'queued'});
  }
@@ -789,6 +827,12 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
     console.error('[muse-gen] request failed: '+String(error?.code??error?.name??'error').replace(/[^A-Za-z0-9_.-]/g,'').slice(0,40));answer(500,{code:'gen_failed',reason:'生成服务出错了，请稍后再试'});
    }
   },
+  /**
+   * A viewer's link to one of our generated outputs, for the video project routes.
+   * @param {string} key Storage key of a generation output.
+   * @returns {{url:string, expires_at:number}|undefined} Link valid for one hour, or undefined without storage.
+   */
+  presignOutput(key){if(!tos||typeof key!=='string'||!key.startsWith('muse-gen/out/'))return undefined;return {url:tos.presignGet(key,{expiresSec:3600}),expires_at:now()+3600000};},
   /** Recover the previous process's jobs and start the poll timer. @returns {{interrupted:number, uncertain:number, queued:number, polling:number}} Recovery counts. */
   start(){
    const recovered=store.recover({keepQueued:limits.queueTotal,interrupted:TEXT.interrupted,uncertain:TEXT.uncertain});
@@ -817,7 +861,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  * @returns {Promise<object>} Started relay.
  * @throws {Error} Invalid settings, model table or database.
  */
-export async function openGenRelay({env=process.env,accountFile,globalModels,stopList,credit,viewers,tosModule,mediaKitModule,now=Date.now}){
+export async function openGenRelay({env=process.env,accountFile,globalModels,stopList,credit,viewers,videoProjects,tosModule,mediaKitModule,now=Date.now}){
  const config=resolveGenConfig(env,{accountFile});
  const models=validateGenModels(applyGenUnavailable(config.modelsFile?JSON.parse(await readFile(config.modelsFile,'utf8')):DEFAULT_GEN_MODELS,config.unavailable??new Map()));
  // Storage and MediaKit are optional parts: bad or missing settings turn their routes off instead of stopping the gateway.
@@ -830,7 +874,7 @@ export async function openGenRelay({env=process.env,accountFile,globalModels,sto
  try{
   // The keyless price list is fetched only when 剧变 is configured; startup waits at most 3 s for it.
   if(jubian.configured())await Promise.race([pricing.ready(),delay(3000)]);
-  const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,models,thumbs:config.thumbs,now});
+  const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,models,thumbs:config.thumbs,now});
   const recovered=relay.start();
   console.log(`[muse-gen] ready: storage ${tos?'on':'off'}, MediaKit ${mediakit?'on':'off'}, 剧变 ${jubian.configured()?'on':'off'}; recovered ${recovered.queued} queued, ${recovered.polling} polling, ${recovered.uncertain} uncertain`);
   return relay;

@@ -374,7 +374,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   catch(error){
    if(error?.name!=='SourceError')throw error;
    const code={409:'feedback_taken',413:'feedback_file_size',429:'feedback_busy',507:'feedback_full'}[error.upstream]??(error.code==='signin'?'feedback_signin':'feedback_failed');
-   answer(error.upstream===429?429:error.upstream===409?409:502,{error:code,message:FEEDBACK_REFUSALS[code]});return;
+   // The gateway's own words when it gave them, the console's otherwise; the page keeps the text either way.
+   answer(error.upstream===429?429:error.upstream===409?409:502,{error:code,message:error.reason?`没有发出去：${error.reason}。内容还在。`.replace(/。。/g,'。'):FEEDBACK_REFUSALS[code]});return;
   }
   recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'feedback-new',subject:item.id,after:{category:composed.request.category,attachments:composed.request.attachments.length,masked:composed.masked}});
   feedbackChanged(item.ownerId??ctx.me.id);
