@@ -5,6 +5,7 @@ import { createImHostPlugin } from './upstream.js'
 import { migrateMuseIm, reconcileMuseImWorkspaces } from './muse-im-migration.mjs'
 import { createMuseImAdmission } from './muse-im-admission.mjs'
 import { createMuseImSessionScope } from './muse-im-team.mjs'
+import { createMuseNoticeReplies } from './muse-im-notifications.mjs'
 import { createUpdateService } from '../plugin-src/host/update-service.mjs'
 import { installUpdateRpc } from '../plugin-src/host/update-rpc.mjs'
 
@@ -46,8 +47,9 @@ export async function apply(ctx, supplied) {
   const migration = await migrateMuseIm(ctx, config)
   await reconcileMuseImWorkspaces(ctx, config)
   const museAdmission = createMuseImAdmission(config, migration)
-  const museSession = { forBot: (imBotId, appId, scope, workspaces) => createMuseImSessionScope(scope, {
-    imBotId, appId, dshHome: config.dshHome,
+  const notices = createMuseNoticeReplies(config)
+  const museSession = { sendNotice: notices.send, forBot: (imBotId, account, scope, workspaces) => createMuseImSessionScope(scope, {
+    imBotId, appId: account.appId, dshHome: config.dshHome, findNotice: notices.forBot(imBotId, account),
     retentionMs: config.inboundClaimRetentionMs, maxEntries: config.inboundClaimMaxEntries,
     legacyAdmission: museAdmission.forBot(imBotId, workspaces),
   }) }

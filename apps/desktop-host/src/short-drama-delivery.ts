@@ -5,12 +5,15 @@ import { lstat, readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-tool-present'
+import type {} from '@deepseek-ai/dsh-session-coordinator'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
 import { createContentReviewVerifier, findShortDramaProject, parseSrtDocument,
   unattendedReviewMode, verifyDraftSubtitleFont, verifyEpisodeContentReview,
   type ContentReviewVerifier } from '@deepseek-ai/dsh-tool-episode-render/delivery'
 import type {} from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
+import { missingEpisodeDeliveries, pathKey } from './rejected-episode-presentations.ts'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/u)
@@ -66,11 +69,6 @@ class ShortDramaUploadError extends HarnessError {
 function inside(root: string, file: string): boolean {
   const part = relative(root, file)
   return part !== '..' && !part.startsWith(`..${sep}`) && !isAbsolute(part)
-}
-
-function pathKey(path: string): string {
-  const absolute = resolve(path)
-  return process.platform === 'win32' ? absolute.toLowerCase() : absolute
 }
 
 const samePath = (left: string, right: string) => pathKey(left) === pathKey(right)
@@ -364,6 +362,12 @@ export function installShortDramaDelivery(ctx: Context): void {
   ctx.effect(() => () => { registered.clear() })
   ctx.on('deliverables/validate', async (files, signal) => {
     await validateShortDramaDelivery(files, signal, registered, verifier(signal), undefined, unattendedReviewMode(ctx))
+  })
+  ctx.on('deliverables/validate-completion', async (events: readonly SessionEvent[], briefSeq: number, cwd: string) => {
+    const missing = await missingEpisodeDeliveries(events, briefSeq, cwd,
+      async file => registered.get(pathKey(file)) ?? await formalProject(file))
+    if (missing.length > 0) throw Error('本轮仍有成片被退回，报告已可单独提交。请归档并再次呈现以下集的成片，'
+      + '或用 blocked 上报待处理项：' + missing.join('、'))
   })
   ctx.on('tools/execute', async (exec, next) => {
     if (['dsh_im_return_file', 'send_file'].includes(exec.name)) {
