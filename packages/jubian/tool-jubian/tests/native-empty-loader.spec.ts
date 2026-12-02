@@ -128,7 +128,8 @@ it('reports cross-page task duplication before a selection PUT through the Loade
     expect(adapter.requests[1]?.messages.filter(message => message.role === 'tool').map(message => message.content))
       .toEqual([result?.message.content])
     expect(pages).toEqual(['1', '2'])
-    expect(transport.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'GET', 'GET', 'GET', 'GET'])
+    // One more free GET: the card is read before any write to check nobody changed it since this conversation read it.
+    expect(transport.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'GET', 'GET', 'GET', 'GET', 'GET'])
     expect(await new JubianLedger({ root: ledgerRoot }).records()).toEqual([])
   } finally {
     await ctx.fiber.dispose()

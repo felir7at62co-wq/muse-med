@@ -24,6 +24,7 @@ import type { PromptRiskReviewConfig } from './prompt-risk.ts'
 import { audioDeletionInspectionReason, resolveAudioReferenceScanOptions } from './audio-asset-delete.ts'
 import { resolveAssetRegistrationScanOptions } from './asset-register.ts'
 import { resolveAssetPublishSettings } from './asset-publish.ts'
+import { CardReads } from './card-reads.ts'
 import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { CharacterReferenceAuthority } from '@deepseek-ai/dsh-tool-character-reference'
@@ -230,6 +231,8 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   videoBatchConcurrency?: number
   /** Maximum distinct storyboard previews in one paid batch; integer 1..100, default 100. */
   videoBatchMaxItems?: number
+  /** Cards whose last read by each conversation is remembered for the change check before card writes; integer 1..100000, default 2000. */
+  cardReadLimit?: number
   /** Maximum concurrent free storyboard POSTs; integer 1..8, default 4. */
   storyboardBatchConcurrency?: number
   /** Maximum prepared storyboard bodies per call; integer 1..1000, default 1000. */
@@ -781,6 +784,11 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const promptRiskReview = resolvePromptRiskReview(config.promptRiskReview)
   const audioReferenceScan = resolveAudioReferenceScanOptions(config)
   const assetRegistrationScan = resolveAssetRegistrationScanOptions(config)
+  const cardReadLimit = config.cardReadLimit ?? 2000
+  if (!Number.isSafeInteger(cardReadLimit) || cardReadLimit < 1 || cardReadLimit > 100_000) {
+    throw new JubianError('INVALID_ARGUMENT', 'cardReadLimit must be an integer 1..100000')
+  }
+  const cardReads = new CardReads(cardReadLimit)
   const assetPublish = { ...resolveAssetPublishSettings(config), inventory: defaultProjectInventoryLimits }
   const assetNameLimit = resolveAssetNameLimit(config)
   const videoSources = resolveVideoSourceOptions(config)
@@ -1460,6 +1468,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             ...(promptRiskReview ? { promptRiskReview } : {}),
             ...(assertVideoModel ? { assertVideoModel } : {}),
             ...(selectionVideoModel ? { selectionVideoModel } : {}),
+            ...(agent ? { cardReads: { store: cardReads, reader: agent.session.id } } : {}),
           })
           // Only this Host's successful watch enrollment may issue these identities.
           const { generation_watch_id: _watchId, generation_watch_group_exchange_id: _groupId, ...safe } = result

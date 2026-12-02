@@ -8,6 +8,7 @@
   "files": [
     "src/asset-sync.ts",
     "src/asset-publish.ts",
+    "src/card-reads.ts",
     "src/episode-downloads.ts",
     "src/index.ts",
     "src/auth.ts",

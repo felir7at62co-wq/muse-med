@@ -657,7 +657,7 @@ it('keeps reads and preparation outside paid-watch enrollment and refuses submis
   onTestFinished(() => { executor.mockRestore() })
   const { registered } = await mount({ config: { generationWatch: true } })
   const board = registered.find(tool => tool.name === 'jubian_storyboard')!
-  const signal = new AbortController().signal, agent = {}
+  const signal = new AbortController().signal, agent = { session: { id: 'board-session' } }
   await expect(board.execute({ method: 'get', storyboard_id: 1 }, { agent, signal })).resolves.toMatchObject({ status: 'prepared' })
   await expect(board.execute({ method: 'generate', storyboard_id: 1 }, { agent, signal })).resolves.toMatchObject({ status: 'prepared' })
   expect(executor).toHaveBeenCalledTimes(2)
@@ -703,7 +703,7 @@ it('dispatches model reads and explicit questions and hands the frozen paid mode
     reconcile: vi.fn(async () => {}), assertCurrent: vi.fn() }
   const { registered } = await mount({ config: { sessionVideoSelection: true, imageAllowedStandardIds: [66] }, videoSelection })
   const model = registered.find(tool => tool.name === 'jubian_video_model')!
-  const agent = {}, signal = new AbortController().signal
+  const agent = { session: { id: 'board-session' } }, signal = new AbortController().signal
   expect(await model.execute({ method: 'read' }, { agent, signal })).toEqual({ selection: null, models: [] })
   await expect(model.execute({ method: 'choose' }, { agent, signal })).rejects.toThrow('Explain the model choice')
   await model.execute({ method: 'choose', reason: 'choose model', duration_seconds: 9 }, { agent, signal })

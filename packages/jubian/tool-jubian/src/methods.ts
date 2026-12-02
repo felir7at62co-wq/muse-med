@@ -65,6 +65,7 @@ import type { HistoricalVideoSourceEvidence, VideoSourceOptions } from './video-
 import { createImageReferenceResolver, resolveImageReferenceScanOptions, unknownIdentityReference } from './image-continuity.ts'
 import type { ImageReferenceResolution, ImageReferenceScanOptions } from './image-continuity.ts'
 import type { CharacterReferenceQaGenerationPreparation } from './character-reference-qa-bridge.ts'
+import type { CardReads } from './card-reads.ts'
 import { publishAssetMethod, type AssetPublishItem, type AssetPublishMethodOptions } from './asset-publish.ts'
 import { IMAGE_POLICY_RESTART_NOTE, allowedImageCatalogue, filterImageCatalogue, isFixedImagePriceUnit,
   type ImageCatalogueFilter, type ImageRouteIdentity } from './image.ts'
@@ -417,6 +418,8 @@ export interface MethodDeps {
   audioReferenceScan?: AudioReferenceScanOptions
   /** Resolved complete inventory limits for uploaded image registration. */
   assetRegistrationScan?: AssetRegistrationScanOptions
+  /** The calling conversation's card reads; card writes are refused when the card changed since this conversation read it. */
+  cardReads?: { store: CardReads; reader: string }
   /** Publication of uploaded images: review timing, inventory bounds and batch limits; names use the asset-name ceiling. */
   publish?: Omit<AssetPublishMethodOptions, 'checkName' | 'scan'>
   /** Local reference upload: transport, re-encode, clock and `ffmpeg` path. */
@@ -976,6 +979,38 @@ export async function catalogMethod(client: JubianClient, args: MethodArgs,
     default:
       throw new JubianError('CONTRACT_CHANGED')
   }
+}
+
+async function cardOf(client: JubianClient, storyboardId: number): Promise<Record<string, unknown>> {
+  const data: unknown = (await client.request({ method: 'GET', path: `/aigc/storyboard/${storyboardId}` })).data
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new JubianError('CONTRACT_CHANGED', `剧变没有读回分镜卡 ${storyboardId}`)
+  return data as Record<string, unknown>
+}
+
+/**
+ * Read a card before a write and refuse when its content changed since the calling conversation last read it.
+ * @param client - Authenticated transport.
+ * @param deps - Method dependencies; without `cardReads` nothing is checked.
+ * @param storyboardId - The card about to be written.
+ * @returns A refusal naming who changed the card, when and which fields, or nothing when the write may go ahead.
+ */
+async function cardConflict(client: JubianClient, deps: MethodDeps, storyboardId: number): Promise<Record<string, unknown> | undefined> {
+  if (deps.cardReads === undefined) return undefined
+  const conflict = deps.cardReads.store.changed(deps.cardReads.reader, storyboardId, await cardOf(client, storyboardId))
+  if (conflict === undefined) return undefined
+  return { status: 'card_changed', applied: false, paid_requests: 0, storyboard_id: storyboardId, ...conflict,
+    next: `这张分镜卡在你上次读取之后被${conflict.changed_by ?? '别人'}${conflict.changed_at === null ? '' : `于 ${conflict.changed_at} `}改过`
+      + `（${conflict.changed_fields.join('、')}），这次没有写入。先用 get 重新读取，确认要保留哪些改动，再决定是否重新绑定或保存。` }
+}
+
+/**
+ * Remember the card as it stands after this conversation wrote it, so its own write is not taken for someone else's.
+ * @param client - Authenticated transport.
+ * @param deps - Method dependencies; without `cardReads` nothing is kept.
+ * @param storyboardId - The card just written.
+ */
+async function rememberCard(client: JubianClient, deps: MethodDeps, storyboardId: number): Promise<void> {
+  if (deps.cardReads !== undefined) deps.cardReads.store.remember(deps.cardReads.reader, storyboardId, await cardOf(client, storyboardId))
 }
 
 /**
@@ -1925,6 +1960,8 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
           script_id: expectedScript, actual_script_id: storyboard.script_id,
           next: `该分镜卡属于剧变项目 ${storyboard.script_id}，不是请求的 ${expectedScript}；不要用另一项目的卡修改、删除或准备生成。` }
       }
+      // `readStoryboard` accepted the answer, so it is the card's object.
+      deps.cardReads?.store.remember(deps.cardReads.reader, requestedId, result.data as Record<string, unknown>)
       return { storyboard }
     }
     case 'create': {
@@ -1954,6 +1991,8 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
     }
     case 'save': {
       requireKey(args.idempotency_key)
+      const conflict = await cardConflict(client, deps, storyboardId())
+      if (conflict !== undefined) return conflict
       const result = await writeUnderLedger(client, ledger, args.idempotency_key, 'storyboard_save',
         () => undefined,
         async () => {
@@ -1961,6 +2000,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
           return client.request({ method: 'PUT', path: '/aigc/storyboard',
             body: withGenerationDisabled(current.data) })
         })
+      await rememberCard(client, deps, storyboardId())
       return { ...result }
     }
     case 'generate': {
@@ -1990,8 +2030,12 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
     }
     case 'select_assets': {
       requireKey(args.idempotency_key)
-      return await selectAssetsMethod(client, ledger, { storyboard_id: args.storyboard_id,
+      const conflict = await cardConflict(client, deps, storyboardId())
+      if (conflict !== undefined) return conflict
+      const selected = await selectAssetsMethod(client, ledger, { storyboard_id: args.storyboard_id,
         selections: args.selections, idempotency_key: args.idempotency_key }, deps.selectionVideoModel)
+      await rememberCard(client, deps, storyboardId())
+      return selected
     }
     case 'prepare_video':
       // Free and read-only on the provider: the only write is the local preview.

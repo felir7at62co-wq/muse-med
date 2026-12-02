@@ -72,7 +72,9 @@ async function expectSelectionRefusal({
     expect(adapter.requests).toHaveLength(2)
     expect(adapter.requests[1]!.messages.filter(message => message.role === 'tool')
       .map(message => message.content)).toEqual(results.map(result => result.content))
+    // The card is read once to check nobody changed it since this conversation read it, then again by the selection.
     expect(requests).toEqual([
+      { path: '/prod-api/aigc/storyboard/1878843', method: 'GET' },
       { path: '/prod-api/aigc/storyboard/1878843', method: 'GET' },
       { path: '/prod-api/aigc/material/list', method: 'GET' },
       ...selections.map(item => ({ path: `/prod-api/aigc/asset/${item.asset_id}`, method: 'GET' })),
