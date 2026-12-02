@@ -1257,6 +1257,13 @@ export class SessionCoordinator extends TypertRemoteService {
     try { return await this.ctx.workspaceRegistry.create(cwd) } catch { return undefined }
   }
 
+  private async attachWorkerWorkspace(worker: Agent, cwd: string): Promise<void> {
+    const registry = this.ctx.workspaceRegistry
+    const workspace = registry.list().find(candidate => candidate.path === cwd) ?? await registry.create(cwd)
+    if (workspace.sessionIds.includes(worker.id)) return
+    await workspace.attachSession(worker.id)
+  }
+
   /**
    * Register the folder of an existing worker that no Workspace owns, so it can submit paid generation.
    * @param worker - The live worker Agent.
@@ -1265,7 +1272,7 @@ export class SessionCoordinator extends TypertRemoteService {
     if (this.ctx.workspaceRegistry.list().some(candidate => candidate.sessionIds.includes(worker.id))) return
     const cwd = worker.session.header.cwd
     if (cwd === undefined) return
-    try { await (await this.workerWorkspace(cwd))?.attachSession(worker.id) } catch { /* keep the cwd-only worker */ }
+    try { await this.attachWorkerWorkspace(worker, cwd) } catch { /* keep the cwd-only worker */ }
   }
 
   private async deliver(task: CoordinationTask): Promise<CoordinationTask> {
@@ -1311,9 +1318,7 @@ export class SessionCoordinator extends TypertRemoteService {
       const cwd = worker.session.header.cwd
       if (cwd !== attempt.cwd) throw new Error('Worker project directory differs from the stored assignment')
       try {
-        const registry = this.ctx.workspaceRegistry
-        const workspace = registry.list().find(candidate => candidate.path === cwd) ?? await registry.create(cwd)
-        if (!workspace.sessionIds.includes(worker.id)) await workspace.attachSession(worker.id)
+        await this.attachWorkerWorkspace(worker, cwd)
       } catch (error) {
         warnings.add(`工作区登记或加入失败（${String(error)}）。继续本目录的免费工作；需工作区凭据的操作等待重新登记。`)
       }

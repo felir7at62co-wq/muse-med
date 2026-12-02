@@ -72,6 +72,7 @@ async function host(options: {
     modelConfig: JSON.stringify(model), storyboardMaterialList: [{ assetId: 'asset-lead', materialAssetId: 81285,
       fileName: 'Lead', materialKey: 'lead', materialType: 'image', materialUrl: imageUrl, sortOrder: 1 }] }
   const requests: { method: string; path: string }[] = []
+  const historicalTasks: Record<string, unknown>[] = []
   const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input.toString())
     const method = String(init?.method), path = url.pathname
@@ -88,7 +89,7 @@ async function host(options: {
     else if (path === '/aigc/asset/81285') data = { id: 81285, scriptId, assetUrl: imageUrl, name: 'Lead' }
     else if (path === '/aigc/material/list') data = { total: 1, rows: [{ id: 1, scriptId,
       assetId: 81285, hsAssetId: 'asset-lead', assetUrl: imageUrl, assetName: 'Lead', hsAssetStatus: 'Active', isUsed: 1 }] }
-    else if (path === '/admin/aigc/video/task/list') data = { total: 0, rows: [] }
+    else if (path === '/admin/aigc/video/task/list') data = { total: historicalTasks.length, rows: historicalTasks }
     else throw new Error(`Unexpected offline route: ${method} ${path}`)
     return Response.json({ code: 200, data })
   })
@@ -157,7 +158,7 @@ async function host(options: {
     await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
       projects: { [scriptId]: { limit: '10', unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
   }
-  return { ctx: current, root, requests, agent, store, ledger, plan, invoke, workspace,
+  return { ctx: current, root, requests, historicalTasks, agent, store, ledger, plan, invoke, workspace,
     directoryFiber, ownedFiber, board, model, coordinator }
 }
 
@@ -168,17 +169,25 @@ it('reads the recorded pack of a mixed batch while unreadable pause state bars n
   const secondPlan = second.value as typeof f.plan
   await writeFile(join(f.root, 'pipeline_state.json'), '{')
   const before = await f.ledger.records()
+  const readback = { total: 2, results: [
+    { idempotency_key: f.plan.idempotencyKey, replayed: true, put_sent: false },
+    { idempotency_key: secondPlan.idempotencyKey, recorded: false, put_sent: false },
+  ] }
   for (const projectRelative of [false, true]) {
     const videoPreviews = [f.plan, secondPlan].map(plan => ({
       preview_path: projectRelative ? relative(f.root, plan.preview_path) : plan.preview_path,
       idempotency_key: plan.idempotencyKey,
     }))
-    const result = await f.invoke({ method: 'submit_video_batch', video_previews: videoPreviews })
+    const batch = { method: 'submit_video_batch', video_previews: videoPreviews }
+    const result = await f.invoke(batch)
     expect(result.isError).toBe(false)
-    expect(result.value).toMatchObject({ total: 2, results: [
-      { idempotency_key: f.plan.idempotencyKey, replayed: true, put_sent: false },
-      { idempotency_key: secondPlan.idempotencyKey, recorded: false, put_sent: false },
-    ] })
+    expect(result.value).toMatchObject(readback)
+    expect(result.value).not.toHaveProperty('warnings')
+    f.historicalTasks.push({ id: 81, scriptId: f.board.scriptId, episodeId: 10, episodeCount: 'legacy' })
+    const replay = await f.invoke(batch)
+    expect(replay.isError).toBe(false)
+    expect(replay.value).toMatchObject({ ...readback, warnings: [expect.stringContaining('episodeCount')] })
+    f.historicalTasks.pop()
   }
   expect(await f.ledger.records()).toEqual(before)
   expect(await f.store.listActive()).toEqual([])
