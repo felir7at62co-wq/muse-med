@@ -1,7 +1,6 @@
 // Muse: a card that spends money (the computer's approval.requestMoney). The phone answers it through the gateway's
 // 「我的电脑」, which only the computer's own account reaches; the computer refuses it from chat apps and paired
-// devices. The sum stands on its own line when the computer names it; the reason (the asking tool's own text: what it
-// will do and what it costs) folds then, and is shown whole otherwise, so 确认 is never pressed with the sum out of sight.
+// devices. The amount stands on its own line and is repeated inside the confirmation button.
 import { useState } from 'react'
 import * as Haptics from 'expo-haptics'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
@@ -24,7 +23,7 @@ export function MoneyCard({ approval, call, p }: { approval: Approval; call: Cal
       void Haptics.notificationAsync(choice === 'allow' ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning)
     } catch { setFailed(true) } finally { setBusy(false) }
   }
-  const confirmable = !busy && layout.canConfirm
+  const confirmable = !busy && layout.confirmAmountText !== null
   return (
     <View accessibilityLabel={MONEY_CARD_TITLE}>
       {approval.taskTitle ? <Text style={[typeScale.caption, { color: p.ink2, marginBottom: 2 }]} numberOfLines={1}>{approval.taskTitle}</Text> : null}
@@ -49,10 +48,15 @@ export function MoneyCard({ approval, call, p }: { approval: Approval; call: Cal
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityState={{ disabled: !confirmable }} disabled={!confirmable} onPress={() => void answer('allow')}
               style={[styles.choice, styles.go, { backgroundColor: p.accent, opacity: confirmable ? 1 : 0.35 }]}>
-              <Text style={[styles.label, { color: p.accentInk }]}>确认</Text>
+              <Text style={[styles.label, { color: p.accentInk }]}>
+                {layout.confirmAmountText === null ? t('Confirm') : t('Confirm {amount}', { amount: layout.confirmAmountText })}
+              </Text>
             </Pressable>
           </View>
         : <Text style={[typeScale.small, { color: p.ink2, marginTop: 8 }]}>{t('Answer on the computer.')}</Text>}
+      {approval.answerable === true && layout.confirmAmountText === null
+        ? <Text style={[typeScale.small, { color: p.ink2, marginTop: 8 }]}>{t('Check the price on your computer.')}</Text>
+        : null}
       {failed ? <Text style={[typeScale.small, { color: p.danger, marginTop: 8 }]}>{t('This approval is no longer open.')}</Text> : null}
     </View>
   )
@@ -66,5 +70,5 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14 },
   choice: { flex: 1, minHeight: 48, borderRadius: radius.pill, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center' },
   go: { flex: 1.4 },
-  label: { fontSize: 15, fontWeight: '600' },
+  label: { fontSize: 15, fontWeight: '600', textAlign: 'center' },
 })

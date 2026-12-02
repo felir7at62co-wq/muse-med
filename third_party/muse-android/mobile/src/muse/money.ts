@@ -1,12 +1,11 @@
 // Muse: a card that spends money (the computer's approval.requestMoney, `money: true`) reads the same in the chat and
 // in Needs you: its title, then the asking tool's own line saying what it will do and what it costs. When the computer
-// names the sum (`amount`, from spend.js) the card shows it on its own line and may fold the reason; without it the reason
-// is where the sum is written, so it is never cut and 确认 waits until it is all on screen.
+// sends an amount, the card shows it on its own line and may fold the reason. Only a numeric amount enables confirmation.
 
 /** The title of a card that spends money. */
 export const MONEY_CARD_TITLE = '确认花钱'
 
-/** What a card shows in place of a sum the studio did not price (spend.js asks for those as for big ones). */
+/** What a card shows when the host did not supply a usable price. */
 export const MONEY_UNPRICED = '价格没算出来'
 
 /** How many lines of the reason a card shows folded, when its sum has a line of its own. */
@@ -29,8 +28,10 @@ export function moneySummary(reason: string | undefined, taskTitle?: string): st
  */
 export function moneyAmountText(amount: { fen: number | null } | undefined): string | null {
   if (amount === undefined) return null
-  if (amount.fen === null || !Number.isFinite(amount.fen)) return MONEY_UNPRICED
-  const [whole, cents] = (Math.abs(amount.fen) / 100).toFixed(2).split('.')
+  if (amount.fen === null || !Number.isSafeInteger(amount.fen)) return MONEY_UNPRICED
+  const absoluteFen = Math.abs(amount.fen)
+  const whole = String(Math.floor(absoluteFen / 100))
+  const cents = String(absoluteFen % 100).padStart(2, '0')
   return `${amount.fen < 0 ? '-' : ''}¥${whole.replace(/\B(?=(\d{3})+(?!\d))/gu, ',')}.${cents}`
 }
 
@@ -42,21 +43,21 @@ export interface MoneyCardLayout {
   readonly reasonLines: number | undefined
   /** Whether the reason offers 展开 / 收起. */
   readonly foldable: boolean
-  /** Whether 确认 may be pressed: the sum is on screen, on its own line or in the whole reason. */
-  readonly canConfirm: boolean
+  /** The numeric amount shown on the confirmation button, or null when confirmation is disabled. */
+  readonly confirmAmountText: string | null
 }
 
 /**
  * Lay out one money card.
  * @param approval - the card's `amount` and `reason`.
  * @param expanded - whether the person opened the folded reason.
- * @returns the sum line, the reason's line limit, whether it folds and whether 确认 is enabled.
+ * @returns the sum line, the reason's line limit, whether it folds and the amount available to confirm.
  */
 export function moneyCardLayout(approval: { amount?: { fen: number | null }; reason: string }, expanded: boolean): MoneyCardLayout {
   const amountText = moneyAmountText(approval.amount)
-  // Without a sum of its own the reason carries the sum, so it is shown whole.
   const long = approval.reason.split('\n').length > MONEY_REASON_LINES || approval.reason.length > MONEY_REASON_LINES * 18
   const foldable = amountText !== null && long
   const reasonLines = foldable && !expanded ? MONEY_REASON_LINES : undefined
-  return { amountText, reasonLines, foldable, canConfirm: amountText !== null || reasonLines === undefined }
+  const confirmAmountText = amountText === MONEY_UNPRICED ? null : amountText
+  return { amountText, reasonLines, foldable, confirmAmountText }
 }
