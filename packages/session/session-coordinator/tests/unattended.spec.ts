@@ -1,5 +1,5 @@
 /** Unattended routing through the native loop: automatic re-dispatch, attention marks, schedule input and task folders. */
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { mkdtemp, realpath, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -414,15 +414,17 @@ describe('task folders', () => {
     expect(latest(a).cwd).toBe(join(taskRoot, a.id))
     expect(latest(b).cwd).toBe(join(taskRoot, b.id))
     expect((await stat(latest(a).cwd)).isDirectory()).toBe(true)
-    expect(test.ctx.agents.get(latest(a).sessionId)?.session.header.cwd).toBe(latest(a).cwd)
+    // The worker joins the Workspace registered for its folder, which stores the canonical spelling.
+    const workerFolder = await realpath(latest(a).cwd)
+    expect(test.ctx.agents.get(latest(a).sessionId)?.session.header.cwd).toBe(workerFolder)
     await expect(test.service.dispatch(test.main, { ...request, key: 'drama-3', cwd: taskRoot })).rejects.toThrow('own folder; omit cwd')
     await waitTask(test, item => item.id === a.id && latest(item).status === 'needs-report')
     await expect(test.service.dispatch(test.main, { ...request, key: 'drama-4', sessionId: latest(a).sessionId }))
       .rejects.toThrow('reuse only a worker of this task')
     await test.service.stop(test.main.id, a.id, 1)
     const revised = await test.service.dispatch(test.main, { ...request, key: 'drama-1-again', taskId: a.id, expectedRevision: 1,
-      sessionId: latest(a).sessionId })
-    expect(latest(revised).cwd).toBe(latest(a).cwd)
+      sessionId: latest(a).sessionId, cwd: latest(a).cwd })
+    expect(latest(revised).cwd).toBe(workerFolder)
     await waitTask(test, item => item.id === b.id && latest(item).status === 'needs-report')
     await test.service.stop(test.main.id, b.id, 1)
     const fresh = await test.service.dispatch(test.main, { ...request, key: 'drama-2-again', taskId: b.id, expectedRevision: 1 })

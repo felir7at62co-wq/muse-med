@@ -1,7 +1,7 @@
 /** Durable ordinary-Session routing, receipts, cancellation, and recovery. */
 import { randomUUID, createHash } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
+import { mkdir, realpath } from 'node:fs/promises'
+import { isAbsolute, join, resolve } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
@@ -33,6 +33,22 @@ import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { Assignment, AssignmentStatus, CoordinationTask, CoordinationTaskId, CoordinationReport, DispatchRequest, ReconcileRequest, RoutingMode, RoutingTaskList, WorkerReport } from './types.ts'
 import { ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import type { ToolExecution, ToolGuardDenial } from '@deepseek-ai/dsh-tools'
+
+/**
+ * Compare two directories by identity rather than spelling. A worker created in a registered Workspace
+ * stores the canonical path, which on Windows can differ from the requested one (8.3 short names, case).
+ * @param left - One directory.
+ * @param right - The other directory.
+ * @returns Whether both name the same directory.
+ */
+async function sameDirectory(left: string, right: string): Promise<boolean> {
+  if (left === right) return true
+  // realpath returns the on-disk spelling (long names, actual case); a missing folder compares as resolved.
+  const canonical = async (path: string): Promise<string> => {
+    try { return await realpath(path) } catch { return resolve(path) }
+  }
+  return await canonical(left) === await canonical(right)
+}
 
 const reconciliationInputSchema = zod.object({
   humanId: zod.string().nullable(),
@@ -621,17 +637,21 @@ export class SessionCoordinator extends TypertRemoteService {
       if (previous !== undefined && reservesWorker(latest(previous))) throw new Error('Stop or settle the current assignment before revising it')
       const id = previous?.id ?? brandString<CoordinationTaskId>(`task-${randomUUID()}`)
       const folder = this.taskFolder(id)
-      if (folder !== undefined && request.cwd !== undefined && request.cwd !== folder) {
+      if (folder !== undefined && request.cwd !== undefined && !await sameDirectory(request.cwd, folder)) {
         throw new ToolArgsError(['Each task works in its own folder; omit cwd'])
       }
       const target = request.sessionId ?? SessionId(`session-${randomUUID()}`)
       const createSession = request.sessionId === undefined
       const targetHeader = createSession ? undefined : await this.requireReusable(target, main.id, 'Target is busy; create a fresh Session instead')
-      if (folder !== undefined && targetHeader !== undefined && targetHeader.cwd !== folder) {
+      if (folder !== undefined && targetHeader !== undefined
+        && (targetHeader.cwd === undefined || !await sameDirectory(targetHeader.cwd, folder))) {
         throw new ToolArgsError(['Each task works in its own folder; reuse only a worker of this task, or omit session_id'])
       }
       const cwd = targetHeader?.cwd ?? folder ?? request.cwd ?? main.session.header.cwd
-      if (targetHeader !== undefined && request.cwd !== undefined && request.cwd !== targetHeader.cwd) throw new Error('Existing worker directory cannot be changed by dispatch')
+      if (targetHeader !== undefined && request.cwd !== undefined
+        && (targetHeader.cwd === undefined || !await sameDirectory(request.cwd, targetHeader.cwd))) {
+        throw new Error('Existing worker directory cannot be changed by dispatch')
+      }
       if (cwd === undefined) throw new Error('A worker requires an explicit working directory')
       if ([...this.table.entries()].some(([, task]) => latest(task).sessionId === target && reservesWorker(latest(task)))) {
         throw new Error('Worker already has an unsettled task; create a fresh Session')
@@ -1158,12 +1178,37 @@ export class SessionCoordinator extends TypertRemoteService {
     return this.save(revise(task, { status: 'accepted', issue: null }))
   }
 
+  /**
+   * Find or register the Workspace that owns a worker directory.
+   * Paid generation and restart recovery accept only Workspace members, and a member's cwd must equal its
+   * Workspace path, so a worker in a task or project folder needs that folder registered. Registration is
+   * idempotent per canonical path; a folder that cannot be registered keeps the previous cwd-only creation.
+   * @param cwd - The worker directory.
+   * @returns The owning Workspace, or undefined when the folder cannot be registered.
+   */
+  private async workerWorkspace(cwd: string) {
+    const existing = this.ctx.workspaceRegistry.list().find(candidate => candidate.path === cwd)
+    if (existing !== undefined) return existing
+    try { return await this.ctx.workspaceRegistry.create(cwd) } catch { return undefined }
+  }
+
+  /**
+   * Register the folder of an existing worker that no Workspace owns, so it can submit paid generation.
+   * @param worker - The live worker Agent.
+   */
+  private async ensureWorkerWorkspace(worker: Agent): Promise<void> {
+    if (this.ctx.workspaceRegistry.list().some(candidate => candidate.sessionIds.includes(worker.id))) return
+    const cwd = worker.session.header.cwd
+    if (cwd === undefined) return
+    try { await (await this.workerWorkspace(cwd))?.attachSession(worker.id) } catch { /* keep the cwd-only worker */ }
+  }
+
   private async deliver(task: CoordinationTask): Promise<CoordinationTask> {
     const attempt = latest(task)
     let worker = this.ctx.agents.get(attempt.sessionId)
     if (worker === undefined && attempt.createSession) {
       if (attempt.cwd === this.taskFolder(task.id)) await mkdir(attempt.cwd, { recursive: true })
-      const workspace = this.ctx.workspaceRegistry.list().find(candidate => candidate.path === attempt.cwd)
+      const workspace = await this.workerWorkspace(attempt.cwd)
       const created = await this.ctx.sessionController.create({ sessionId: attempt.sessionId,
         ...(workspace === undefined ? { cwd: attempt.cwd } : { workspaceId: workspace.id }), agentPreset: this.config.workerPreset })
       if (created.sessionId !== attempt.sessionId) throw new Error('Worker creation returned another Session')
@@ -1171,6 +1216,7 @@ export class SessionCoordinator extends TypertRemoteService {
     const resolved = await this.ctx.sessionController.resolveAgent(attempt.sessionId)
     if ('error' in resolved) throw resolved.error
     worker = resolved.agent
+    await this.ensureWorkerWorkspace(worker)
     const events = (await this.ctx.sessionQuery.readSession(worker.id)).events
     const pending = [...worker.inbox.nextTurn, ...worker.inbox.nextStep].some(message => message.id === attempt.messageId)
     const ids = new Set([attempt.briefId, ...attempt.forwardedIds])
