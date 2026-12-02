@@ -92,3 +92,16 @@ def test_the_command_line_writes_the_drop_in_or_stops(tmp_path):
     path.write_text(live('--token=zqtokenzq'))
     bad = subprocess.run([sys.executable, str(SOURCE), str(path), OLD, NEW], capture_output=True, text=True, check=False)
     assert bad.returncode == 1 and bad.stdout == '' and 'STOP:' in bad.stderr and 'zqtokenzq' not in bad.stderr
+
+
+def test_the_journal_exporter_is_switched_on_once_and_a_set_level_is_kept():
+    module = load()
+    out = module.next_dropin(live(), OLD, NEW, 'release.conf')
+    assert out.count('Environment=MUSE_JOURNAL_LOG=info') == 1
+    lines = out.splitlines()
+    assert lines.index('Environment=MUSE_JOURNAL_LOG=info') == lines.index(f'Environment=MUSE_CLOUD_RELEASE={NEW}') + 1
+    body = '\n'.join(lines[1:]) + '\n'
+    again = module.next_dropin(body, NEW, '/opt/muse/cloud/releases/20261203-main-after', 'release.conf')
+    assert again.count('MUSE_JOURNAL_LOG') == 1
+    kept = live().replace(f'Environment=MUSE_CLOUD_RELEASE={OLD}', f'Environment=MUSE_CLOUD_RELEASE={OLD}\nEnvironment=MUSE_JOURNAL_LOG=warn')
+    assert 'MUSE_JOURNAL_LOG=info' not in module.next_dropin(kept, OLD, NEW, 'release.conf')

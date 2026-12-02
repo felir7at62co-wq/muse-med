@@ -218,6 +218,14 @@
       disabled: !!js process.platform !== 'win32' || process.arch !== 'x64'
       name: '@deepseek-ai/dsh-computer-use'
 
+    # Cloud only: plugin logs as one masked line each on stdout, for the journal. The cloud
+    # release drop-in sets MUSE_JOURNAL_LOG to the lowest level written (error, warn, info, debug).
+    - id: muse-journal-log
+      disabled: !!js "!process.env.MUSE_JOURNAL_LOG"
+      name: '@deepseek-ai/dsh-desktop-host/journal-log'
+      config:
+        level: !!js "['error', 'warn', 'info', 'debug'].includes(process.env.MUSE_JOURNAL_LOG) ? process.env.MUSE_JOURNAL_LOG : 'info'"
+
     - id: muse-computer-use
       disabled: !!js process.platform !== 'win32' || process.arch !== 'x64'
       name: '@deepseek-ai/dsh-desktop-host/computer-use'

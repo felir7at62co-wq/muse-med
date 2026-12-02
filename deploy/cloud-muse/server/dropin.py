@@ -9,6 +9,9 @@ it: `--report-on-signal --report-signal=SIGUSR2`, always together with `--report
 otherwise copy every environment variable, keys included, to disk), `--report-exclude-network` and
 `--report-directory`. Flags the live line already has are kept, never repeated. A report also records the command
 line, so a command line that carries anything shaped like a key, token, secret or password stops the release.
+
+It also sets `MUSE_JOURNAL_LOG=info` when the live drop-in names no MUSE_JOURNAL_LOG, which mounts the masked journal
+exporter (`@deepseek-ai/dsh-desktop-host/journal-log`) so plugin logs reach the journal; a level already set is kept.
 """
 from __future__ import annotations
 
@@ -24,6 +27,7 @@ REPORT_FLAGS = (
     '--report-exclude-network',
     f'--report-directory={REPORT_DIRECTORY}',
 )
+JOURNAL_LOG = 'Environment=MUSE_JOURNAL_LOG=info'
 SECRET_ARGUMENT = re.compile(r'(?i)(key|token|secret|passw(or)?d)[^=\s]*=\S{6,}')
 
 
@@ -65,6 +69,10 @@ def next_dropin(text: str, live_release: str, new_release: str, live_name: str) 
     if len(targets) != 1:
         raise DropinError('expected exactly one node ExecStart for the new release')
     lines[targets[0]] = with_report_flags(lines[targets[0]], script)
+    if not any(line.startswith('Environment=MUSE_JOURNAL_LOG=') for line in lines):
+        release_line = next(i for i, line in enumerate(lines) if line.startswith('Environment=MUSE_CLOUD_RELEASE='))
+        lines.insert(release_line + 1, JOURNAL_LOG)
+        targets = [targets[0] + 1] if targets[0] > release_line else targets
     if SECRET_ARGUMENT.search(lines[targets[0]]):
         raise DropinError('the node ExecStart carries a key-shaped argument, which a report would record; move it to an environment file')
     header = f'# Cloud Muse release {new_release.rsplit("/", 1)[1]} (installed by release-main scripts; replaces {live_name}).'

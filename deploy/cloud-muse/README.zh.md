@@ -74,6 +74,8 @@
 
 连续第二次没有应答时（每次卡住只做一次），检查用 `kill -USR2` 向卡住的 Muse 要一份 Node 诊断报告，事后能读出卡在哪；重启仍要等到第五次。报告里有 JavaScript 和原生调用栈、libuv 句柄（带地址的套接字、被监视的路径：监听口还在不在）、堆和 CPU 用量、已加载的库、资源上限和命令行。只有 `/proc/<pid>/cmdline` 里同时有 `--report-on-signal` 和 `--report-exclude-env` 才发信号：缺前者，SIGUSR2 会直接结束 Node；缺后者，报告会把所有环境变量（包括密钥）写到盘上。[`server/dropin.py`](server/dropin.py) 把这些参数写进每次发布的 drop-in，连同 `--report-signal=SIGUSR2`、`--report-exclude-network` 和 `--report-directory=/var/log/muse-cloud/node-reports`，现有 drop-in 里已有的参数保留不重复；命令行里如果带着像密钥的参数，发布就停下，因为报告会记下命令行。切换时把这个目录设为服务用户所有、权限 0700，检查只保留其中最新的五份 `report.*.json`（包括崩溃报告）。`diagnostic-report` 记录写明 pid、信号有没有发出、没发的原因。
 
+插件日志（`ctx.logger`）也进 journal：`dropin.py` 在每次发布的 drop-in 里设 `MUSE_JOURNAL_LOG=info`（已经设了级别就保留），由此挂上 [`apps/desktop-host/src/journal-log.ts`](../../apps/desktop-host/src/journal-log.ts) 里的 journal 输出。每条消息在 stdout 上写一行，带 journald 能读的 syslog 优先级，所以 `journalctl -u muse-cloud -p warning` 只看警告和错误。写出前先遮掉像密钥的内容（服务商 key、Bearer 令牌、JWT、私钥、`key=`/`token=`/`password=` 的值、URL 里的账号密码），换行压成一行，每行最多 4000 个字符。想少一些，在 drop-in 里把 `MUSE_JOURNAL_LOG` 设成 `warn` 或 `error`。
+
 ## TOS 里的原片
 
 [`media-tos/raw_to_tos.py`](media-tos/raw_to_tos.py) 把已交付转写剧的媒体文件挪进 TOS 存储桶 `muse`，存进去的对象与本地文件大小和 MD5（ETag）一致后，删掉服务器上那份。它以 root 身份在 Jingliu 的运行环境和服务环境变量下运行，用 Jingliu 的 `app.storage.presign` 签名，从不读取或打印任何凭据或签名网址。每小时一次的 `muse-raw-to-tos.timer`（每小时第 17 分）运行 `auto`：先 `move`，再 `media`，最后 `index`。`转写生产/<剧名>-<work_id>/原片/` 里的原片在以下条件都满足时挪走：`剧本库/<剧名>` 里的 `第N集.md` 不少于 `原片/` 里的 `.mp4`，剧名不在 `转写监督/SKIP_SERIES-排除剧.md` 里，且最近两小时这部剧没有会话写入、也没有取回过任何一集。原片已挪走的剧，其余图片、音频和视频（包括它在 `补片` 和 `剧源备料` 下的副本）由 `media` 跟着挪。TOS 里已有同名对象但内容不同时，这部剧停下，什么都不删。
