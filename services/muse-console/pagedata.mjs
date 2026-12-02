@@ -3,6 +3,7 @@
  * so a person's agent sees exactly what that person sees in the browser. Every function applies the viewer's scope
  * itself; callers never pass wider account lists. Amounts are fen.
  */
+import {pageAt} from './html.mjs';
 import {placementOf,tree} from './placement.mjs';
 import {summary,byAccount,byModel,dailySeries,byProvider,list,choices,exportedAt} from './records.mjs';
 import {DAY,RANGES,spanOf,filtersOf} from './views.mjs';
@@ -155,12 +156,12 @@ export function personData(ctx,params){
  * @param {object} ctx Request context.
  * @param {URLSearchParams} params Kind (language, image, video), provider, model, status and cursor, and the shared filter
  *  (filters.mjs: `range`, today by default, `dept`, `group`, `person`; older `department` and `account` too).
- * @param {{limit:number,parts?:string[]|null}} options Page size, and the live regions asked for (`stats`, `rows`, `at`) when only those are rendered:
+ * @param {{limit:number,parts?:string[]|null,page?:number|null}} options Page size, a numbered page (from 1; null pages by `before`), and the live regions asked for (`stats`, `rows`, `at`) when only those are rendered:
  *  `rows` then reads the rows newer than `after` (`<startedAt>.<id>`) and those named in `ids` (up to 50, comma-separated), and
  *  the totals and filter choices are read only for `stats`.
- * @returns {object} Filters (the page's own plus `range`), the shared `filter`, totals, rows, choices and the next cursor.
+ * @returns {object} Filters (the page's own plus `range`), the shared `filter`, totals, rows, choices, the next cursor and, for a numbered page, `paging`.
  */
-export function recordsData(ctx,params,{limit,parts=null}){
+export function recordsData(ctx,params,{limit,parts=null,page=null}){
  const filter=filterOf(ctx,params,{range:'today'}),filters={...filtersOf(params),range:filter.range},range=spanOf(filter.range,ctx.now),db=ctx.records();
  const accountIds=filter.accounts;
  const people={filter,exportedAt:exportedAt(db),priceVersion:ctx.prices.version};
@@ -171,16 +172,22 @@ export function recordsData(ctx,params,{limit,parts=null}){
    const rows=wants(parts,'rows')?liveRows(params,query=>listJobs(db,{...jobScope,...query}).rows):[];
    return {filters,range,totals:wants(parts,'stats')?jobTotals(db,jobScope):{jobs:0,people:0,failed:0,active:0,fen:0,unpriced:0,estimated:0},rows,next:null,seen:{providers:[],models:[]},connected:generationsConnected(db),...people};
   }
-  const page=listJobs(db,{...jobScope,before:filters.before,limit});
-  return {filters,range,totals:jobTotals(db,jobScope),rows:page.rows,next:page.next,seen:jobChoices(db,jobScope),connected:generationsConnected(db),...people};
+  const found=numbered(page,limit,at=>listJobs(db,{...jobScope,...at}))??listJobs(db,{...jobScope,before:filters.before,limit});
+  return {filters,range,totals:jobTotals(db,jobScope),rows:found.rows,next:found.next,paging:found.paging??null,seen:jobChoices(db,jobScope),connected:generationsConnected(db),...people};
  }
  const scope={...range,accountIds,provider:filters.provider,model:filters.model,status:filters.status};
  if(parts){
   const rows=wants(parts,'rows')?liveRows(params,query=>list(db,ctx.prices,{...scope,...query}).rows):[];
   return {filters,range,totals:wants(parts,'stats')?summary(db,ctx.prices,{...range,accountIds}):{requests:0,people:0,failed:0,active:0,tokens:{input:0,output:0,cacheRead:0}},rows,next:null,seen:{providers:[],models:[]},...people};
  }
- const page=list(db,ctx.prices,{...scope,before:filters.before,limit});
- return {filters,range,totals:summary(db,ctx.prices,{...range,accountIds}),rows:page.rows,next:page.next,seen:choices(db,{...range,accountIds}),...people};
+ const found=numbered(page,limit,at=>list(db,ctx.prices,{...scope,...at}))??list(db,ctx.prices,{...scope,before:filters.before,limit});
+ return {filters,range,totals:summary(db,ctx.prices,{...range,accountIds}),rows:found.rows,next:found.next,paging:found.paging??null,seen:choices(db,{...range,accountIds}),...people};
+}
+// A numbered page (from 1) of a listing that can skip and count; null when the caller pages by cursor.
+function numbered(page,limit,read){
+ if(page===null)return null;
+ const paging=pageAt(page,read({limit:1,count:true}).total??0,limit);
+ return {...read({limit,offset:paging.offset}),paging};
 }
 const wants=(parts,name)=>parts.includes(name);
 // The rows a live page asks for: newer than its newest row (at most 100), then the shown rows it names that may still change.
@@ -289,14 +296,20 @@ function changeText(item,names,departmentName){
  * everyone's calls, a lead also sees the members under them, everyone else only their own.
  * @param {object} ctx Request context.
  * @param {URLSearchParams} params Query, see `callQuery`.
- * @returns {{items:object[],next:string|null,filters:object,connected:boolean,people:Array<[string,string]>|null}} One page, filters, whether calls were copied yet, and who the viewer may pick.
+ * @param {{page?:number|null}} [options] A numbered page for the console page (null: by `cursor`).
+ * @returns {{items:object[],next:string|null,paging?:{number:number,pages:number,offset:number},filters:object,connected:boolean,people:Array<[string,string]>|null}} One page, where it sits among the pages when numbered, filters, whether calls were copied yet, and who the viewer may pick.
  */
-export function callsData(ctx,params){
+export function callsData(ctx,params,{page=null}={}){
  const filters=callQuery(params,ctx.now);
  if(filters.who&&!canSee(ctx.scope,filters.who))throw fail('forbidden',403);
  const db=ctx.records(),accounts=accountFilter(ctx.scope,filters.who);
  // A person who sees only themself gets no picker.
  const people=ctx.scope.role==='member'?null:ctx.names.members.filter(member=>!member.disabled&&canSee(ctx.scope,member.id)).map(member=>[member.id,member.name||member.username]).sort((a,b)=>a[1].localeCompare(b[1],'zh-CN'));
+ // The console page asks for a numbered page (`page`, from 1); Muse and the API keep the cursor.
+ if(page!==null){
+  const {total}=listCalls(db,{...filters,accounts,cursor:null,limit:1,count:true}),paging=pageAt(page,total,filters.limit);
+  return {...listCalls(db,{...filters,accounts,cursor:null,offset:paging.offset}),paging,filters,connected:callsConnected(db),people};
+ }
  return {...listCalls(db,{...filters,accounts}),filters,connected:callsConnected(db),people};
 }
 

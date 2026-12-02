@@ -15,7 +15,8 @@ import {loadConfig} from './config.mjs';
 import {createGatewayReader,cookieValue} from './gateway.mjs';
 import {loadPrices} from './prices.mjs';
 import {openRecords,exportedAt} from './records.mjs';
-import {layout,messagePage,recordsBody,escape} from './html.mjs';
+import {layout,messagePage,recordsBody,escape,pageOf,pageAt} from './html.mjs';
+import {whoFor} from './who.mjs';
 import {directory} from './views.mjs';
 import {filterOf,filterBar,FILTER_CSS} from './filters.mjs';
 import {answerApi} from './api.mjs';
@@ -93,6 +94,7 @@ const LIVE=readFileSync(new URL('./assets/live.js',import.meta.url)),LIVE_VERSIO
 const QUOTA_SCRIPT=readFileSync(new URL('./assets/quota.js',import.meta.url));
 const FEISHU_REFRESH=readFileSync(new URL('./feishu-task-refresh.mjs',import.meta.url));
 const FEISHU_TASK_PATH='/tasks/feishu';
+const SCRIPT_PAGE=50,FEEDBACK_PAGE=60;
 // The download page is its own document: it runs the page's scripts, still from this site only, and stays out of search.
 // The page's promotional videos play from the public object store, the one origin it may load media from.
 const DOWNLOAD_HEADERS={'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src https://muse.tos-cn-beijing.volces.com; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
@@ -368,7 +370,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const filter={status:['new','planned','resolved'].includes(params.get('status'))?params.get('status'):'',kind:['bug','suggestion'].includes(params.get('kind'))?params.get('kind'):''};
   const group={new:['new','reviewing'],planned:['planned'],resolved:['resolved','closed']};
   const shown=items.filter(item=>(!filter.status||group[filter.status].includes(item.status))&&(!filter.kind||item.category===filter.kind));
-  const id=params.get('id'),selected=id?await sources.feedback.get(cookie,id).catch(()=>null):shown[0]??null;
+  const paging=pageAt(pageOf(params),shown.length,FEEDBACK_PAGE),onPage=shown.slice(paging.offset,paging.offset+FEEDBACK_PAGE);
+  const id=params.get('id'),selected=id?await sources.feedback.get(cookie,id).catch(()=>null):onPage[0]??null;
   const weekStart=ms=>{const day=new Date(ms+8*3_600_000);const back=(day.getUTCDay()+6)%7;return Date.UTC(day.getUTCFullYear(),day.getUTCMonth(),day.getUTCDate()-back)-8*3_600_000;};
   const weeks=[];for(let index=5;index>=0;index--){const start=weekStart(ctx.now)-index*7*86_400_000;weeks.push({start,label:new Date(start+8*3_600_000).toISOString().slice(5,10).replace('-','/'),bug:0,suggestion:0});}
   for(const item of items){const at=Date.parse(item.createdAt),week=weeks.find(entry=>at>=entry.start&&at<entry.start+7*86_400_000);if(week&&(item.category==='bug'||item.category==='suggestion'))week[item.category]++;}
@@ -378,10 +381,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(!item)return item;
    const reflection=teamReflection(item),selfCheck=museSelfCheck(item),muse=reflection||selfCheck||fromMuse(item);
    const named=withPeople(people,item);
-   const name=reflection?'改编主编 自省':selfCheck?'Muse 自查':muse?`Muse（代${named.who.name}）`:named.who.name;
+   // 「人名 · Bot名」 (who.mjs): what Muse wrote names the account it runs under, then Muse or 改编主编.
+   const name=named.who.label;
    return {...named,muse,masked:maskedNote(item)!==null,who:{...named.who,name}};
   };
-  return {filter,counts,items:shown.slice(0,60).map(mark),selected:mark(selected),weeks,logo:base+'/assets/muse-logo.png',draft:randomBytes(12).toString('hex'),
+  return {filter,counts,items:onPage.map(mark),paging,selected:mark(selected),weeks,logo:base+'/assets/muse-logo.png',draft:randomBytes(12).toString('hex'),
    attachmentHref:sources.feedback.attachmentPath,notice:FEEDBACK_REFUSALS[params.get('e')]??null};
  }
  // A change to the feedback box made through the console: every viewer's copy is read again and open pages hear of it.
@@ -867,7 +871,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     claim:claimShown(ctx,claim),mayClaim:!claim&&!archived,archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
     mayWithdraw:found.script.status==='final'&&mayWithdrawFinal(ctx),confirm,
     feishuScheduleHref:feishuSchedule&&manages(ctx.scope)&&part.episodes.length&&(version===null||version===part.version)?feishuScheduleHrefForScript(base,found.script,part.version):null,
-    origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),...lineageFacts(found.script.id),tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf})}));
+    origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),...lineageFacts(found.script.id),tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf,who:whoFor(ctx)})}));
  }
 
  // 来源 · 做法 of a script and a reader for its relatives, the 做法 names in use and the common 受众, for the script page.
@@ -1139,11 +1143,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      send(res,200,'﻿'+csv.lines.join('\n'),'text/csv; charset=utf-8',{'content-disposition':`attachment; filename="muse-records${jobs?'-'+data.filters.kind:''}.csv"`});return;
     }
     const body=parts=>{
-     const data=recordsData(ctx,params,{limit:100,parts}),filters=data.filters,filter=data.filter;
+     const data=recordsData(ctx,params,{limit:100,parts,page:parts||params.get('before')?null:pageOf(params)}),filters=data.filters,filter=data.filter;
      const query=changes=>{const out=new URLSearchParams();const merged={...filters,...filter.query(),before:filters.before?filters.before.startedAt+'.'+filters.before.id:null,...changes};
-      for(const key of ['kind','range','dept','group','person','department','provider','model','status','before'])if(merged[key])out.set(key,merged[key]);return out.toString();};
+      for(const key of ['kind','range','dept','group','person','department','provider','model','status','before','page'])if(merged[key])out.set(key,merged[key]);return out.toString();};
      return recordsBody({base,totals:data.totals,filters,filter,
-      options:{providers:data.seen.providers,models:data.seen.models},rows:data.rows,next:data.next,nameOf:ctx.names.nameOf,placeOf:filter.placeOf,
+      options:{providers:data.seen.providers,models:data.seen.models},rows:data.rows,next:data.next,paging:data.paging,nameOf:ctx.names.nameOf,placeOf:filter.placeOf,
       bar:({before,extras})=>filterBar(filter,{action:base+'/records',href:changes=>base+'/records?'+query({before:null,...changes}),keep:[['kind',filters.kind],['status',filters.status]],before,extras}),
       exportedAt:data.exportedAt,priceVersion:data.priceVersion,query});
     };
@@ -1230,7 +1234,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    }
    if(path==='/computers'&&sources.computers){page(res,ctx,{active:'computers',title:'我的电脑',body:computersBody({computers:await sources.computers.list(viewer.session)})});return;}
    if(path==='/connectors/calls'&&sources.connectors){
-    const data=callsData(ctx,params);
+    const data=callsData(ctx,params,{page:pageOf(params)});
     page(res,ctx,{active:'connectors',title:'连接器记录',body:callsBody({base,...data,nameOf:ctx.names.nameOf})});return;
    }
    if(path==='/feedback'&&sources.feedback){
@@ -1287,8 +1291,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const filter={mine:'mine',final:'final',transcribing:'transcribing',adapting:'adapting',checking:'checking',review:'checking',archived:'archived'}[params.get('status')]??'';
     const sort=['heat','finished','chars'].includes(params.get('sort'))?params.get('sort'):'finished',q=(params.get('q')??'').slice(0,100);
     const claimed=params.get('claimed')==='me',filters=libraryFilters(params,segments);
-    const listing=listScripts(state,{status:filter&&!['mine','archived'].includes(filter)?filter:undefined,mine:filter==='mine'?ctx.me.id:undefined,archived:filter==='archived'?'only':undefined,claimed:claimed?ctx.me.id:undefined,q:q||undefined,sort,cursor:params.get('cursor')??undefined,...filters});
-    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,next:listing.next,claimed,nameOf:ctx.names.nameOf,claimOf:claim=>claimShown(ctx,claim),title:claimed?'我的剧本':'剧本库',filters,options:libraryOptions(state,{audiences:segments.segments.map(item=>item.name)})})});return;
+    const query={status:filter&&!['mine','archived'].includes(filter)?filter:undefined,mine:filter==='mine'?ctx.me.id:undefined,archived:filter==='archived'?'only':undefined,claimed:claimed?ctx.me.id:undefined,q:q||undefined,sort,...filters};
+    const cursor=params.get('cursor')??'';
+    const asked=!params.has('page')&&/^\d{1,9}$/.test(cursor)?Math.floor(Number(cursor)/SCRIPT_PAGE)+1:pageOf(params);
+    const first=listScripts(state,{...query,limit:SCRIPT_PAGE,cursor:String((asked-1)*SCRIPT_PAGE)});
+    const shown=pageAt(asked,first.total,SCRIPT_PAGE);
+    const listing=shown.offset===first.offset?first:listScripts(state,{...query,limit:SCRIPT_PAGE,cursor:String(shown.offset)});
+    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,page:shown,claimed,nameOf:ctx.names.nameOf,who:whoFor(ctx),claimOf:claim=>claimShown(ctx,claim),title:claimed?'我的剧本':'剧本库',filters,options:libraryOptions(state,{audiences:segments.segments.map(item=>item.name)})})});return;
    }
    // 溯源: the whole family of a script as a graph.
    const familyPath=/^\/scripts\/(\d{1,9})\/lineage$/.exec(path);
@@ -1296,7 +1305,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const id=Number(familyPath[1]),family=familyOf(state,id);
     if(!family)throw status('not_found',404);
     const shown=family.nodes.find(node=>node.id===id)??{id,title:getScript(state,id)?.script.title??''};
-    page(res,ctx,{active:'scripts',title:'溯源 · '+family.nodes[0].title,body:lineageBody({base,script:shown,family,lineageOf:lineageReader(state)})});return;
+    page(res,ctx,{active:'scripts',title:'溯源 · '+family.nodes[0].title,body:lineageBody({base,script:shown,family,lineageOf:lineageReader(state),who:whoFor(ctx)})});return;
    }
    const scriptPath=/^\/scripts\/(\d{1,9})(?:\/(download|\d{1,4}))?$/.exec(path);
    if(scriptPath){

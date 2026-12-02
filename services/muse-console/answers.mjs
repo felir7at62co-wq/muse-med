@@ -20,6 +20,7 @@ import {STAGES} from './tasks.mjs';
 import {filterOf} from './filters.mjs';
 import {listReleases,apiFilter} from './releases.mjs';
 import {assetCardsOf} from './asset-cards.mjs';
+import {whoFor,releaseWho} from './who.mjs';
 
 const fail=(code,status)=>Object.assign(Error(code),{status});
 
@@ -141,7 +142,9 @@ export const answers={
   if(!ctx.readsScripts)throw fail('forbidden',403);
   const status=['final','transcribing','adapting','checking','missing'].includes(ctx.params.get('status'))?ctx.params.get('status'):undefined;
   const listing=listScripts(ctx.state,{status,mine:ctx.params.get('mine')==='1'?ctx.me.id:undefined,claimed:ctx.params.get('claimed')==='me'?ctx.me.id:undefined,q:ctx.params.get('q')?.slice(0,100)||undefined,sort:ctx.params.get('sort')??'finished',cursor:ctx.params.get('cursor')??undefined,...libraryFilters(ctx.params,ctx.segments??null)});
-  return {stats:scriptStats(ctx.state),rows:listing.rows.map(({script_key,source_ref,origin_json,...row})=>({...row,claim:named(ctx,row.claim)})),next:listing.next};
+  // `who` is who saved the current version, 「人名 · Bot名」 as the pages show it (who.mjs).
+  const who=whoFor(ctx);
+  return {stats:scriptStats(ctx.state),rows:listing.rows.map(({script_key,source_ref,origin_json,submitted_account,submitted_bot,...row})=>({...row,who:who.version({...row,account:submitted_account,bot:submitted_bot}),claim:named(ctx,row.claim)})),next:listing.next};
  },
  tasks(ctx){
   const place=groupsOf(ctx),rights=rightsOf(ctx,place),tags=tagsOf(ctx.state),tagName=id=>id?tags.byId.get(id)?.name??null:null;
@@ -176,7 +179,11 @@ export const answers={
  },
  // The account's own release rows (all accounts' with `all=1`, for the owner and full administrators), oldest first;
  // `next` is the `since` of the following page. `POST` of the same route appends (api.mjs).
- releases:ctx=>listReleases(ctx.state,apiFilter(ctx.params,{account:ctx.me.id,manager:manages(ctx.scope)})),
+ releases(ctx){
+  const found=listReleases(ctx.state,apiFilter(ctx.params,{account:ctx.me.id,manager:manages(ctx.scope)}));
+  // `who` names the sender as the page does: 「人名 · Bot名」 for a Bot (who.mjs).
+  return {...found,rows:found.rows.map(row=>({...row,who:releaseWho(ctx.names.nameOf,row)}))};
+ },
  // One drama's asset cards the account may see (`p` is the drama title), as the Host last sent them; `POST` keeps one (api.mjs).
  'asset-cards':ctx=>({cards:assetCardsOf(ctx.state,{project:String(ctx.params.get('p')??'').trim().slice(0,100),scope:ctx.scope})}),
  'records/csv'(ctx){
@@ -198,7 +205,7 @@ export const answers={
   const episodes=part&&{...part,episodes:part.episodes.map(episode=>({...episode,han:(String(episode.content).match(/\p{Script=Han}/gu)??[]).length}))};
   const {script_key,source_ref,final_by,...script}=found.script;
   const {origin_json,...shown}=script;
-  return {script:{...shown,claim:named(ctx,shown.claim)},versions:found.versions.map(({account,...version})=>version),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes,
+  return {script:{...shown,claim:named(ctx,shown.claim)},versions:found.versions.map(({account,...version})=>({...version,who:whoFor(ctx).version({...version,account})})),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes,
    // 来源, 做法 and 上一版 (scripts.mjs `lineageReader`); 上线平台 and 授权 (`choices`) are archived on the pages and still read here.
    madeFrom:lineageReader(ctx.state)(found.script.id),tags:scriptTagsOf(ctx.state,found.script.id),choices:choicesOf(ctx.state,found.script.id),tagLog:tagLog(ctx.state,found.script.id,{limit:20})};
  },

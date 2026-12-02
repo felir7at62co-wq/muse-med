@@ -102,21 +102,22 @@ export function callsConnected(db){
 /**
  * Calls newest first.
  * @param {import('node:sqlite').DatabaseSync} db Export database.
- * @param {ReturnType<typeof callQuery>&{accounts:string[]|null}} query Checked filters and the accounts the viewer may see (null: everyone).
- * @returns {{items:object[],next:string|null}} One page and the cursor of the next.
+ * @param {ReturnType<typeof callQuery>&{accounts:string[]|null,offset?:number,count?:boolean}} query Checked filters, the accounts the viewer may see (null: everyone), rows to skip (a numbered page) and whether to count every matching call.
+ * @returns {{items:object[],next:string|null,total?:number}} One page, the cursor of the next and, with `count`, how many calls match.
  */
-export function listCalls(db,{accounts,connector,result,from,to,cursor,limit}){
- if(!callsConnected(db)||(accounts&&!accounts.length))return {items:[],next:null};
+export function listCalls(db,{accounts,connector,result,from,to,cursor,limit,offset=0,count=false}){
+ if(!callsConnected(db)||(accounts&&!accounts.length))return {items:[],next:null,...count?{total:0}:{}};
  const clauses=['at>=?','at<=?'],params=[from,to];
  if(accounts){clauses.push(`account_id IN (${accounts.map(()=>'?').join(',')})`);params.push(...accounts);}
  if(connector){clauses.push('connector=?');params.push(connector);}
  if(result){clauses.push('result=?');params.push(result);}
  if(cursor){clauses.push('(at<? OR (at=? AND id<?))');params.push(cursor.at,cursor.at,cursor.id);}
- const rows=db.prepare(`SELECT ${CALL_COLUMNS.join(',')} FROM connector_calls WHERE ${clauses.join(' AND ')} ORDER BY at DESC,id DESC LIMIT ?`).all(...params,limit+1);
+ const rows=db.prepare(`SELECT ${CALL_COLUMNS.join(',')} FROM connector_calls WHERE ${clauses.join(' AND ')} ORDER BY at DESC,id DESC LIMIT ? OFFSET ?`).all(...params,limit+1,Math.max(0,Math.floor(offset)||0));
+ const total=count?Number(db.prepare(`SELECT count(*) n FROM connector_calls WHERE ${clauses.join(' AND ')}`).get(...params).n):undefined;
  const page=rows.slice(0,limit),last=page.at(-1);
  return {items:page.map(row=>({id:row.id,at:Number(row.at),account:row.account_id,connector:row.connector,endpoint:row.endpoint,query:queryOf(row.query_json),result:row.result,
   rows:row.rows===null?null:Number(row.rows),bytes:row.bytes===null?null:Number(row.bytes),ms:row.ms===null?null:Number(row.ms),cached:row.cached===1})),
-  next:rows.length>limit&&last?last.at+'.'+last.id:null};
+  next:rows.length>limit&&last?last.at+'.'+last.id:null,...count?{total}:{}};
 }
 
 // What was asked, as short text pairs; anything that is not a plain value is left out.

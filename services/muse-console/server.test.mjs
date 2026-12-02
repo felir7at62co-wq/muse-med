@@ -491,13 +491,13 @@ test('entries Muse wrote itself carry its spider in the list',async()=>{
   const page=await (await app.get('c','/console/feedback?part=list')).text();
   assert.match(page,/<img class="av mu" src="\/console\/assets\/muse-logo\.png" alt="Muse"><span class="two"><b>Muse 报的<\/b>/);
   assert.equal(page.match(/class="av mu"/g).length,1);
-  assert.match(page,/Muse（代&lt;丙&gt;）/,'Muse wrote it for the account it runs under');
+  assert.match(page,/&lt;丙&gt; · Muse/,'Muse wrote it for the account it runs under: 人名 · Bot名');
   app.created.push({item:{id:'a'.repeat(32),status:'new',category:'other',title:'改编团队自省 · 11-30',body:'今天的自省',requestId:'r-3',createdAt:new Date().toISOString(),revision:1,username:'c',attachments:[],history:[]}});
   app.created.push({item:{id:'b'.repeat(32),status:'new',category:'other',title:'转写队列卡了',body:'Source: Muse Desktop\nOrigin: Muse automatic idle review\nTarget: session\n\nCategory: other\nFeedback:\nx',requestId:'r-2',
    createdAt:new Date().toISOString(),revision:1,username:'nobody-known',attachments:[],history:[]}});
   const later=await (await app.get('own','/console/feedback?part=list')).text();
-  assert.match(later,/Muse 自查/);
-  assert.match(later,/改编主编 自省/);
+  assert.match(later,/转写队列卡了[^]*?nobody-known · Muse/,'idle review keeps the gateway username when the name is unknown');
+  assert.match(later,/改编团队自省 · 11-30[^]*?&lt;丙&gt; · 改编主编/,'a team reflection names the account and Bot');
   assert.equal(later.match(/class="av mu"/g).length,3,'all three carry the spider');
  }finally{await app.close();}
 });
@@ -683,6 +683,42 @@ test('the sidebar stays in the window with the person at its foot, and people sh
   // 用量 lists the ledger's 部门 → 组 → 人 (owner 11-29), so the department line under each name is on 生成记录.
   const records=await (await app.get('own','/console/records?range=today')).text();
   assert.match(records,/<span class="two"><b class="nm">&lt;丙&gt;<\/b><span title="企业（根部门） \/ 制作部 \/ 一组">制作部 · 组长乙组<\/span><\/span>/,'the full name on its own line, the short 部门 · 组 under it, the whole path on hover');
+ }finally{await app.close();}
+});
+
+test('script library pages preserve search, open older cursor links and keep the episode reader More link',async()=>{
+ const app=await serve();
+ try{
+  const episodes=Array.from({length:401},(_,index)=>({order:index+1,title:'',content:`内容 ${index+1}`}));
+  for(let index=1;index<=51;index++)addVersion(app.state,{scriptKey:`page:${index}`,meta:{title:`分页样例 ${index}`,kind:'transcribe'},episodes:index===1?episodes:episodes.slice(0,1),submittedBy:'剧壳导入',submittedAt:index,source:'shell'});
+  const one=async path=>(await app.get('c',path)).text();
+  const query='/console/scripts?q='+encodeURIComponent('分页样例');
+  const first=await one(query);
+  assert.match(first,/第 1 \/ 2 页/);
+  assert.match(first,/page=2#list[^>]*>下一页/);
+  assert.doesNotMatch(first,/>分页样例 1<\/a>/);
+  for(const paging of ['&page=2','&cursor=50','&page=999']){
+   const last=await one(query+paging);
+   assert.match(last,/第 2 \/ 2 页/);
+   assert.match(last,/>分页样例 1<\/a>/);
+   assert.match(last,/>上一页<\/a>/);
+   assert.match(last,/<span class="btn" aria-disabled="true">下一页<\/span>/);
+   assert.match(last,/剧壳导入/);
+  }
+  assert.match(await one('/console/scripts/1'),/from=401[^>]*>更多/);
+  assert.match(await one('/console/scripts/1?version=1&from=401'),/id="e401"/);
+ }finally{await app.close();}
+});
+
+test('the current version keeps the Bot from before the library stored Bots per version',async()=>{
+ const app=await serve();
+ try{
+  const old=addVersion(app.state,{scriptKey:'legacy:bot',meta:{title:'旧版剧本'},episodes:[{order:1,title:'',content:'第一集'}],submittedBy:'丙',account:'u3',submittedAt:Date.now(),source:'muse',sourceRef:'改编助手'});
+  for(const path of ['/console/scripts','/console/scripts/'+old.id,'/console/scripts/'+old.id+'/lineage']){
+   const res=await app.get('c',path);
+   assert.equal(res.status,200);
+   assert.match(await res.text(),/&lt;丙&gt; · 改编助手/);
+  }
  }finally{await app.close();}
 });
 

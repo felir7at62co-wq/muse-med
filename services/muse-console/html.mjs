@@ -123,6 +123,7 @@ select{height:34px;padding:0 10px;border-radius:10px;border:.5px solid var(--lin
 .dot.ok{background:var(--green)}.dot.bad{background:var(--danger)}.dot.warn{background:var(--amber)}.dot.off{background:var(--line2)}
 .dot.run{background:var(--accent);box-shadow:0 0 0 4px var(--soft)}
 .more{display:flex;justify-content:center;padding:10px;border-top:.5px solid var(--line)}
+.pager{display:flex;justify-content:center;align-items:center;gap:12px;padding:10px;border-top:.5px solid var(--line)}.pager .pn{font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}.pager .btn[aria-disabled=true]{opacity:.4;pointer-events:none}
 .note{font-size:12px;color:var(--ink2);margin:0}
 .st{font-size:12px;color:var(--ink2);margin:0 0 6px 2px}
 .chart{padding:16px 18px 12px;display:flex;flex-direction:column;gap:8px}
@@ -218,6 +219,42 @@ export function messagePage({title,text,href,label}){
 <body><div class="card msg"><h1>${escape(title)}</h1>${text?`<p class="note" style="font-size:13px">${escape(text)}</p>`:''}${href?`<p style="margin:0"><a class="btn" href="${escape(href)}">${escape(label)}</a></p>`:''}</div></body></html>`;
 }
 
+/**
+ * Page switcher under a list (owner 12-02: 下一页 instead of 更多): 上一页, 「第 n / N 页」 and 下一页. Each link opens the
+ * list at its top (`#list`, the id of the list's card), and the page number rides in the address so a reload or the back
+ * button comes back to the same page. Nothing is drawn when everything fits on one page.
+ * @param {{page:number,pages:number|null,href:(page:number)=>string,more?:boolean,anchor?:string}} input This page (from
+ * 1), how many pages there are (null when the count is not known: then 下一页 shows while `more` is true), the address of
+ * a page, whether more rows follow and the id of the element to open at.
+ * @returns {string} The switcher, or '' for a single page.
+ */
+export function pager({page,pages,href,more=false,anchor='list'}){
+ const last=pages??(more?page+1:page);
+ if(last<=1&&page<=1)return '';
+ const link=(to,text,on)=>on?`<a class="btn" href="${escape(href(to)+(anchor?'#'+anchor:''))}">${text}</a>`:`<span class="btn" aria-disabled="true">${text}</span>`;
+ const where=pages?`第 ${number(page)} / ${number(pages)} 页`:`第 ${number(page)} 页`;
+ return `<nav class="pager" aria-label="翻页">${link(page-1,'上一页',page>1)}<span class="pn">${where}</span>${link(page+1,'下一页',pages?page<pages:more)}</nav>`;
+}
+
+/**
+ * The page number a list was asked for: `page` in the address, from 1; anything else is page 1.
+ * @param {URLSearchParams} params The query.
+ * @returns {number} Page number.
+ */
+export const pageOf=params=>{const text=params.get('page')??'';return /^[1-9]\d{0,5}$/.test(text)?Number(text):1;};
+
+/**
+ * Where a page of `size` rows starts and how many pages `total` rows make; a page past the end shows the last one.
+ * @param {number} asked The page asked for.
+ * @param {number} total How many rows there are.
+ * @param {number} size Rows per page.
+ * @returns {{number:number,pages:number,offset:number}} The page shown, the page count (at least 1) and its first row.
+ */
+export function pageAt(asked,total,size){
+ const pages=Math.max(1,Math.ceil(total/size)),shown=Math.min(Math.max(1,asked),pages);
+ return {number:shown,pages,offset:(shown-1)*size};
+}
+
 export const seg=(items,label)=>`<div class="seg" role="group" aria-label="${label}">${items.map(item=>`<a href="${escape(item.href)}"${item.on?' aria-current="page"':''}>${item.label}</a>`).join('')}</div>`;
 const outcome=row=>row.failed?['bad','失败'+(row.http_status?' '+row.http_status:'')]:row.outcome==='active'?['run','进行中']:row.outcome==='interrupted'?['off','中断']:['ok','成功'];
 
@@ -231,10 +268,11 @@ const yuanOf=fen=>'¥'+(fen/100).toLocaleString('en-US',{minimumFractionDigits:2
  * The generation-record page: a 语言 · 图片 · 视频 switch, totals for the chosen range, filters and one row per model
  * request (语言) or per image or video generation job (图片, 视频; 视频 also holds upscale and subtitle-erase jobs).
  * @param {object} data Prepared query results, the page's own filters, link builders, `placeOf` (a person's short
- *  部门 · 组 and full path) and `bar` (the shared filter bar given the page's status switch and route and model selects).
+ *  部门 · 组 and full path), `bar` (the shared filter bar given the page's status switch and route and model selects) and
+ *  `paging` (the numbered page shown, or null for an older page opened by `before`).
  * @returns {string} Page body.
  */
-export function recordsBody({base,totals,filters,options,rows,next,nameOf,placeOf,bar,exportedAt,priceVersion,query}){
+export function recordsBody({base,totals,filters,options,rows,next,paging=null,nameOf,placeOf,bar,exportedAt,priceVersion,query}){
  // Live regions: the totals, the rows (new ones come in on top, the shown rows still running are re-read) and the copy time.
  // An older page (`before`) keeps its rows as they are.
  const topic=(filters.kind??'language')==='language'?'requests':'generations';
@@ -286,8 +324,8 @@ ${pill(state,label)}</div>`;
 <div class="stats" data-live-part="stats" data-live="${topic}" data-live-every="10">${head}</div>
 <div class="bar">${bar({before:seg([['','全部'],['failed','失败'],['active','进行中']].map(([id,label])=>({label,on:filters.status===id,href:link({status:id})})),'状态'),
  extras:select('provider','线路',options.providers.map(value=>[value,value]),filters.provider)+select('model','模型',options.models.map(value=>[value,value]),filters.model)})}</div>
-<div class="card"><div class="tw">${columns}
-<div class="lvc" data-live-part="rows"${filters.before?'':` data-live="${topic}" data-live-mode="merge" data-live-max="300"`}>${lines.length?lines.join(''):'<div class="row" style="grid-template-columns:1fr" data-live-empty><span class="note">没有记录</span></div>'}</div></div>
-${next?`<div class="more"><a class="btn" href="${escape(base+'/records?'+query({before:next.startedAt+'.'+next.id}))}">更早</a></div>`:''}</div>
+<div class="card" id="list"><div class="tw">${columns}
+<div class="lvc" data-live-part="rows"${filters.before||paging&&paging.number>1?'':` data-live="${topic}" data-live-mode="merge" data-live-max="300"`}>${lines.length?lines.join(''):'<div class="row" style="grid-template-columns:1fr" data-live-empty><span class="note">没有记录</span></div>'}</div></div>
+${paging?pager({page:paging.number,pages:paging.pages,href:number=>base+'/records?'+query({before:null,page:number>1?String(number):null})}):next?`<div class="more"><a class="btn" href="${escape(base+'/records?'+query({before:next.startedAt+'.'+next.id}))}">更早</a></div>`:''}</div>
 <p class="note" data-live-part="at" data-live="${topic}" data-live-every="10">${escape(time(exportedAt))}</p>`;
 }

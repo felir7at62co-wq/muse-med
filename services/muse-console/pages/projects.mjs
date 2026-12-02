@@ -3,7 +3,7 @@
  * library's 各剧 and one project's assets (资产). Pictures are signed links the gateway gave for this viewer; an output
  * the viewer may not open shows as an empty frame. No script: tabs are links and details open in place.
  */
-import {escape,number,time,day,tint,initial,seg,icon} from '../html.mjs';
+import {escape,number,time,day,tint,initial,seg,icon,pager} from '../html.mjs';
 import {PROJECT_STAGES} from '../projects.mjs';
 import {characterImageUrl,CHARACTER_LABELS} from '../characters.mjs';
 import {assetCardHref} from './asset-cards.mjs';
@@ -34,7 +34,6 @@ details.ad[open]{grid-column:1 / -1;display:flex;flex-direction:column;gap:10px}
 .kv3{display:grid;grid-template-columns:auto 1fr;gap:7px 16px;align-items:center;align-content:start}.kv3>span:nth-child(odd){font-size:12px;color:var(--ink2)}.kv3>span:nth-child(even){font-variant-numeric:tabular-nums;min-width:0;overflow-wrap:anywhere}
 .pr2{font-size:12px;line-height:18px;color:var(--ink2);overflow-wrap:anywhere}
 .refs{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}.refs .pic{aspect-ratio:3/4;object-fit:contain}.refs .sub{font-size:11px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pager{display:flex;gap:8px;padding:0 16px 16px}
 @media (max-width:900px){.top{grid-template-columns:1fr}}
 @media (max-width:760px){.thumbs{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:10px 12px 14px}.thumbs.tall{grid-template-columns:repeat(3,minmax(0,1fr))}.strip{padding-left:16px}.adet{grid-template-columns:1fr;padding:12px}}`;
 
@@ -139,8 +138,9 @@ export function charactersBody({base,collection,page,size}){
   return `<details class="ad"><summary class="tile"><img class="pic" src="${escape(url)}" alt="${escape(item.id)}" loading="lazy" referrerpolicy="no-referrer"><b>${escape(item.id)}</b><span class="sub">${escape(line)}</span></summary>
 <div class="adet"><a href="${escape(url)}" target="_blank" rel="noopener noreferrer"><img class="pic" src="${escape(url)}" alt="${escape(item.id)}" loading="lazy" referrerpolicy="no-referrer"></a>
 <div class="kv3"><span>编号</span><span class="mono" style="color:var(--ink)">${escape(item.id)}</span>${row('分类',CHARACTER_LABELS[item.collection])}${row('类别',item.category)}${row('画风',item.style)}${row('年代',item.era.join('、'))}${row('性别',item.gender)}${row('外貌',item.appearance.join('、'))}${row('标签',item.tags.join('、'))}</div></div></details>`;}).join('');
- const pager=page&&(page.from>0||page.next!==null)?`<div class="pager">${page.from>0?`<a class="btn" href="${escape(link(collection,Math.max(0,page.from-size)))}">上一页</a>`:''}${page.next!==null?`<a class="btn" href="${escape(link(collection,page.next))}">下一页</a>`:''}</div>`:'';
- const body=page===null?'<p class="note" style="padding:12px 16px">人物库暂时读不到</p>':cards?`<div class="thumbs refs">${cards}</div>${pager}`:'<p class="note" style="padding:12px 16px">没有人物参考</p>';
+ // 上一页 · 第 n / N 页 · 下一页, the same switcher as every list (html.mjs `pager`); the address keeps `from`.
+ const switcher=page?pager({page:Math.floor(page.from/size)+1,pages:page.truncated?null:Math.max(1,Math.ceil(page.total/size)),more:page.next!==null,href:number=>link(collection,(number-1)*size),anchor:''}):'';
+ const body=page===null?'<p class="note" style="padding:12px 16px">人物库暂时读不到</p>':cards?`<div class="thumbs refs">${cards}</div>${switcher}`:'<p class="note" style="padding:12px 16px">没有人物参考</p>';
  return `<style>${PROJECTS_CSS}</style><div class="head"><h1>资产库</h1>${assetTabs(base,'refs',true)}</div>
 <div class="bar">${seg(Object.entries(CHARACTER_LABELS).map(([id,label])=>({label,on:id===collection,href:link(id)})),'分类')}</div>
 <div class="card">${body}</div>`;

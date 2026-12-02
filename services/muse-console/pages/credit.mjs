@@ -4,6 +4,7 @@
  * from `layout` in html.mjs. Amounts are fen, typed in 元.
  */
 import {escape,yuan,time,pill,seg} from '../html.mjs';
+import {whoText} from '../who.mjs';
 import {SERVICES,serviceName} from '../credit-data.mjs';
 
 /** Classes this body adds to the console stylesheet. */
@@ -56,12 +57,12 @@ export function creditPanel({base,csrf,focus,row,newId,values,at}){
   const by=(title,list,name=key=>escape(key??'—'))=>table(title,['','n'],list.slice(0,12).map(item=>[name(item.key),(item.estimated?'约 ':'')+fen(item.fen)]));
   parts.push(`<div class="cgrid">${[
    by('服务',[...focus.kinds].sort((a,b)=>b.fen-a.fen),key=>escape(serviceName(key))),
-   by('模型',focus.models),by('机器人',focus.bots),by('每天',focus.days),
+   by('模型',focus.models),by('机器人',focus.bots,key=>escape(whoText(focus.label,key))),by('每天',focus.days),
   ].join('')}</div>`);
  }
  parts.push(`<div class="cgrid">${[
   table('谁给的',['','n','t'],focus.transfers.map(item=>[escape(item.actor_name??item.actor)+(item.reason?` · ${escape(item.reason)}`:''),(item.to===focus.id?'+':'−')+fen(item.fen),escape(time(item.at))])),
-  focus.who?table('最近花的',['','n','t'],focus.charges.map(item=>[escape(serviceName(item.kind))+(item.model?` · ${escape(item.model)}`:'')+(item.bot?` · ${escape(item.bot)}`:''),item.fen===null?`占 ${fen(item.held_fen)}`:fen(item.fen),escape(time(item.created_at))])):'',
+  focus.who?table('最近花的',['','n','t'],focus.charges.map(item=>[escape(serviceName(item.kind))+(item.model?` · ${escape(item.model)}`:'')+(item.bot?` · ${escape(whoText(focus.label,item.bot))}`:''),item.fen===null?`占 ${fen(item.held_fen)}`:fen(item.fen),escape(time(item.created_at))])):'',
  ].join('')}</div>`);
  return `<div class="cpanel">${parts.join('')}</div>`;
 }

@@ -6,7 +6,8 @@
  * another shows its 做法 and 上一版, and the 来源 of its first version. 受众 and 标签 are one block with 受众 first.
  * 上线平台 and 授权 are archived: kept and still read by the JSON answers, not shown.
  */
-import {escape,number,time,day,seg,icon,ICONS,pill,chip} from '../html.mjs';
+import {escape,number,time,day,seg,icon,ICONS,pill,chip,pager} from '../html.mjs';
+import {whoReader} from '../who.mjs';
 import {LOW_DENSITY,KIND_LABELS,WEB_EPISODE_MAX,OFFICIAL_KINDS,SOURCES,METHOD_CODES} from '../scripts.mjs';
 import {TAG_KIND_LABELS,SYSTEM,CHOICE_LABELS,valueLabel,SEGMENT_KIND,SEGMENT_LABEL,LINEAGE_LABELS} from '../script-origins.mjs';
 
@@ -184,7 +185,12 @@ function lineageCard({base,here,script,lineage,children,facts,lineageOf}){
 // 来源 · 做法: a first version's 来源 and work, or a made script's 做法, 上一版 and the 来源 it comes from; then the drama's
 // video, spend and heat, who made it and in which group. People who may change the script correct 来源, 原剧, 做法 and
 // 上一版 here; each change is logged and can be taken back.
-function originCard({base,here,origin,facts,canEdit,csrf,nameOf,methods=[]}){
+// Who saved a list row's or a family node's current version.
+const rowWho=(who,row)=>who.version({source:row.source,submitted_by:row.submitted_by,account:row.submitted_account,bot:row.submitted_bot});
+// 剧壳导入 and 剧变 are where an import came from, not a Bot.
+const IMPORTS=new Set(['剧壳导入','剧变']);
+
+function originCard({base,here,origin,facts,canEdit,csrf,nameOf,who=whoReader({nameOf}),methods=[],kind=null}){
  const rows=[];
  const add=(label,html)=>{if(html)rows.push(`<span>${label}</span><span>${html}</span>`);};
  const by=mark=>mark?` <span class="sys">${escape(byText(mark,nameOf))}</span>`:'';
@@ -202,7 +208,8 @@ function originCard({base,here,origin,facts,canEdit,csrf,nameOf,methods=[]}){
  add('原剧视频',origin?.video_url?`<a href="${escape(origin.video_url)}" target="_blank" rel="noopener noreferrer">平台页面</a>`:'');
  add('原剧消耗',typeof origin?.spend_fen==='number'?escape(yuanText(origin.spend_fen/100))+(origin.spend_through?` <span class="note">截至 ${escape(origin.spend_through)}</span>`:''):'');
  add('热度',origin?.heat_rank||typeof origin?.heat_value==='number'?[origin.heat_rank?'#'+number(origin.heat_rank):'',typeof origin.heat_value==='number'?number(origin.heat_value):'',origin.heat_fetched_at?`<span class="note">${escape(day(origin.heat_fetched_at))}</span>`:''].filter(Boolean).join(' · '):'');
- add('谁做的',[origin?.made_by_account?escape(nameOf(origin.made_by_account)):'',origin?.made_by_bot?escape(origin.made_by_bot):''].filter(Boolean).join(' · '));
+ const bot=origin?.made_by_bot??null;
+ add('谁做的',IMPORTS.has(bot)?escape(bot):origin?.made_by_account||bot?escape(who.of({account:origin?.made_by_account??null,bot,cloud:!origin?.made_by_account&&kind==='transcribe'})):'');
  add('组',origin?.group_name?escape(origin.group_name):'');
  const own=facts?.source?.value??'';
  const edit=canEdit?`<details><summary class="btn ghost sm">改来源 · 做法</summary><form class="te" method="post" action="${escape(here+'/tags')}">${csrf}
@@ -235,17 +242,17 @@ const claimChip=claim=>!claim?'':claim.mine?chip('green','我在做'):claim.ours
 
 /**
  * The script library list.
- * @param {{base:string,rows:object[],stats:{final:number,episodes:number,chars:number,medianCpm:number|null,lowDensity:number},status?:string,sort?:string,q?:string,next?:string|null,heat?:Map<string,number>}} data Rows from `listScripts`, figures from `scriptStats`, current filter (`''`, `mine`, `final`, `transcribing`, `adapting`, `checking`), sort and search, next cursor, and heat ranks by work id or title.
+ * @param {{base:string,rows:object[],stats:{final:number,episodes:number,chars:number,medianCpm:number|null,lowDensity:number},status?:string,sort?:string,q?:string,next?:string|null,page?:{number:number,pages:number}|null,who?:ReturnType<typeof whoReader>,heat?:Map<string,number>}} data Rows from `listScripts`, figures from `scriptStats`, current filter (`''`, `mine`, `final`, `transcribing`, `adapting`, `checking`), sort and search, next cursor, and heat ranks by work id or title.
  * @returns {string} Page body.
  */
-export function scriptsBody({base,rows,stats,status='',sort='heat',q='',next=null,heat=new Map(),claimed=false,nameOf=id=>id,claimOf=claim=>claim&&{...claim,name:nameOf(claim.account)},title='剧本库',filters={},options={groups:[],tags:[],methods:[],audiences:[]}}){
+export function scriptsBody({base,rows,stats,status='',sort='heat',q='',next=null,page=null,heat=new Map(),claimed=false,nameOf=id=>id,who=whoReader({nameOf}),claimOf=claim=>claim&&{...claim,name:nameOf(claim.account)},title='剧本库',filters={},options={groups:[],tags:[],methods:[],audiences:[]}}){
  const link=changes=>base+'/scripts'+query({status,sort,q,claimed:claimed?'me':null,...filters,...changes});
  const lines=rows.map(row=>{
   const [state,label]=STATUS[row.state??row.status]??['off',row.status];
   const total=row.episodes_total||row.episodes,share=total?Math.min(100,100*row.episodes/total):0;
   const low=row.cpm!==null&&row.cpm<LOW_DENSITY;
   const rank=heat.get(row.work_id)??heat.get(row.title)??row.heat??null;
-  return `<div class="row scr hov"><span class="two"><b><a href="${escape(base+'/scripts/'+row.id)}">${escape(row.title)}</a></b><span class="l1">${officialChip(row.kind)}${row.archived?chip('gray','已归档'):''}${claimChip(claimOf(row.claim))}${escape([row.submitted_by,day(row.updated_at)].filter(Boolean).join(' · '))}</span></span>
+  return `<div class="row scr hov"><span class="two"><b><a href="${escape(base+'/scripts/'+row.id)}">${escape(row.title)}</a></b><span class="l1">${officialChip(row.kind)}${row.archived?chip('gray','已归档'):''}${claimChip(claimOf(row.claim))}${escape([rowWho(who,row),day(row.updated_at)].filter(Boolean).join(' · '))}</span></span>
 ${originCell(base,row.lineage)}${audienceChips(row.tags??{genre:[],audience:[],custom:[]})}
 <span class="rbody"><span class="track"><i style="width:${share.toFixed(1)}%"></i></span><span class="note">${number(row.episodes)}/${total?number(total):'—'}</span></span>
 <span class="num">${number(row.chars)}</span>
@@ -261,9 +268,9 @@ ${pill(state,label)}
 ${seg([['all','全部剧本'],['mine','我认领的']].map(([id,text])=>({label:text,on:id==='mine'?claimed:!claimed,href:id==='mine'?base+'/scripts?claimed=me':base+'/scripts'})),'谁在做')}
 <form class="sf" method="get" action="${escape(base+'/scripts')}"><input type="hidden" name="status" value="${escape(status)}"><input type="hidden" name="sort" value="${escape(sort)}"><input type="search" name="q" value="${escape(q)}" aria-label="搜索" placeholder="搜索"></form></div>
 ${filterForm({base,status,sort,q,claimed,filters,options})}
-<div class="card"><div class="tw"><div class="row scr th"><span>剧名</span><span>来源 · 做法</span><span>受众与标签</span><span>集数</span><span style="text-align:right">字数</span><span style="text-align:right">字/分钟</span><span>状态</span><span>热度</span><span></span></div>
+<div class="card" id="list"><div class="tw"><div class="row scr th"><span>剧名</span><span>来源 · 做法</span><span>受众与标签</span><span>集数</span><span style="text-align:right">字数</span><span style="text-align:right">字/分钟</span><span>状态</span><span>热度</span><span></span></div>
 ${lines.length?lines.join(''):'<div class="row" style="grid-template-columns:1fr"><span class="note">没有剧本</span></div>'}</div>
-${next?`<div class="more"><a class="btn" href="${escape(link({cursor:next}))}">更多</a></div>`:''}</div>`;
+${page?pager({page:page.number,pages:page.pages,href:number=>link({page:number>1?String(number):null})}):next?`<div class="more"><a class="btn" href="${escape(link({cursor:next}))}">更多</a></div>`:''}</div>`;
 }
 
 /**
@@ -273,12 +280,12 @@ ${next?`<div class="more"><a class="btn" href="${escape(link({cursor:next}))}">�
  * @param {{base:string,script:object,versions:{number:number,chars:number,submitted_by:string|null,changed:number[]|null,submitted_at:number,source:string|null,episodes:number}[],version:number,episodes:{order:number,title:string,content:string}[],next?:number|null,related?:object[],children?:{id:number,title:string,kind:string|null}[],lineage?:{id:number,title:string,version:number|null}[],canEdit?:boolean,csrf?:string,from?:number,edit?:number|null,draft?:string|null,notice?:string|null,feishuScheduleHref?:string|null}} data `script` and `versions` from `getScript`, the shown version's page from `getEpisodes`, the `order` to continue from (or null), the scripts of the same drama, the scripts made from this one, the scripts it was made from, whether the viewer may change it, the form token, the first episode shown, the episode being edited with the text to show in it, a line saying why it was not saved, and a draft link for authorized managers when enabled.
  * @returns {string} Page body.
  */
-export function scriptBody({base,script,versions,version,episodes,next=null,related=[],children=[],lineage=[],canEdit=false,csrf='',from=0,edit=null,draft=null,notice=null,claim=null,mayClaim=false,mayRelease=false,mayAssign=false,assignees=[],mayWithdraw=false,confirm=null,origin=null,tags=null,facts=null,lineageOf=()=>null,methods=[],audiences=[],tagLog=[],nameOf=id=>id,archived=null,mayArchive=false,mayRestore=false,feishuScheduleHref=null}){
+export function scriptBody({base,script,versions,version,episodes,next=null,related=[],children=[],lineage=[],canEdit=false,csrf='',from=0,edit=null,draft=null,notice=null,claim=null,mayClaim=false,mayRelease=false,mayAssign=false,assignees=[],mayWithdraw=false,confirm=null,origin=null,tags=null,facts=null,lineageOf=()=>null,methods=[],audiences=[],tagLog=[],nameOf=id=>id,who=whoReader({nameOf}),archived=null,mayArchive=false,mayRestore=false,feishuScheduleHref=null}){
  const [state,label]=STATUS[script.state??script.status]??['off',script.status];
  const here=`${base}/scripts/${script.id}`,current=version===script.current_version,locked=script.status==='final',editable=canEdit&&current&&!locked;
  const low=script.cpm!==null&&script.cpm!==undefined&&script.cpm<LOW_DENSITY;
  const back=order=>here+query({from:from||''})+'#e'+order;
- const versionRows=versions.map(item=>`<div class="row ver"><span class="num"><a href="${escape(here+'?version='+item.number)}"${item.number===version?' aria-current="page"':''}>v${number(item.number)}</a></span><span class="num">${number(item.chars)}</span><span class="note">${escape([item.submitted_by??'—',VERSION_SOURCES[item.source],changedText(item.changed)].filter(Boolean).join(' · '))}</span><span class="tm">${escape(time(item.submitted_at))}</span></div>`);
+ const versionRows=versions.map(item=>`<div class="row ver"><span class="num"><a href="${escape(here+'?version='+item.number)}"${item.number===version?' aria-current="page"':''}>v${number(item.number)}</a></span><span class="num">${number(item.chars)}</span><span class="note">${escape([who.version(item),VERSION_SOURCES[item.source],changedText(item.changed)].filter(Boolean).join(' · '))}</span><span class="tm">${escape(time(item.submitted_at))}</span></div>`);
  // The text reads straight down, one section per episode; the list beside it links to each one. Editing needs no script.
  const plainTitle=(n,title)=>!title||title===`第${n}集`;
  // 每集字数 counts Chinese characters only, as the production standards do (换梗方案: 800–1000, B 线 600–800 per episode);
@@ -318,7 +325,7 @@ ${withdraw}${finalForm}${feishuScheduleHref?`<a class="btn dark" href="${escape(
 ${confirmBox}
 ${notice&&edit===null?`<p class="notice" role="alert">${escape(notice)}</p>`:''}${kept}
 <div class="reader"><details class="fold rinfo" open><summary class="btn ghost sm">剧本信息</summary><div class="rcol">${factLine}
-${claimCard}${lineageCard({base,here,script,lineage,children,facts,lineageOf})}${originCard({base,here,origin,facts,canEdit,csrf:hidden,nameOf,methods})}${tagsCard({here,tags,tagLog,canEdit,csrf:hidden,nameOf,audiences})}${transcriptions}${versionCard}</div></details>
+${claimCard}${lineageCard({base,here,script,lineage,children,facts,lineageOf})}${originCard({base,here,origin,facts,canEdit,csrf:hidden,nameOf,who,methods,kind:script.kind})}${tagsCard({here,tags,tagLog,canEdit,csrf:hidden,nameOf,audiences})}${transcriptions}${versionCard}</div></details>
 <details class="fold rnav" open><summary class="btn ghost sm">集数</summary><nav class="rlist" aria-label="集数"><span class="ind" hidden></span>${listItems.join('')}</nav></details>
 <div class="rtext">${lines.length?lines.join(''):'<p class="note">没有分集</p>'}
 ${next?`<div class="more"><a class="btn" href="${escape(here+'?version='+version+'&from='+next)}">更多</a></div>`:''}</div></div>
@@ -332,7 +339,7 @@ ${next?`<div class="more"><a class="btn" href="${escape(here+'?version='+version
  * @param {{base:string,script:{id:number,title:string},family:{root:number,nodes:{id:number,title:string,parent:number|null,depth:number,inferred:boolean,current_version:number,updated_at:number,submitted_by:string|null}[]},lineageOf:(id:number)=>object|null}} data The script, `familyOf` and a `lineageReader`.
  * @returns {string} Page body.
  */
-export function lineageBody({base,script,family,lineageOf}){
+export function lineageBody({base,script,family,lineageOf,who=whoReader({nameOf:id=>id})}){
  const nodes=family.nodes,kids=new Map();
  for(const node of nodes)if(node.parent!==null)kids.set(node.parent,[...kids.get(node.parent)??[],node]);
  // Leaves take one row each in order; a script sits midway between its first and last child.
@@ -350,7 +357,7 @@ export function lineageBody({base,script,family,lineageOf}){
  const heads=[...drama?['原剧 / 原著']:[],'第一版（来源）',...Array.from({length:depth},(_,index)=>`再做 ${number(index+1)} 轮`)]
   .map((text,index)=>`<span class="colh" style="left:${LEFT+index*CX+4}px;top:10px">${escape(text)}</span>`).join('');
  const chipOf=id=>{const found=lineageOf(id);return found?.method?methodChip(found.method.value):sourceChip(found?.source?.value);};
- const box=(node)=>{const {x,y}=at(node);return `<a class="gn${node.id===script.id?' here':''}" href="${escape(scriptHref(base,node.id))}" style="left:${x}px;top:${y}px;height:${H}px"><b>${escape(node.title)} v${number(node.current_version)}</b><span>${chipOf(node.id)}${node.inferred?guessed:''}${escape([node.submitted_by,day(node.updated_at)].filter(Boolean).join(' · '))}</span></a>`;};
+ const box=(node)=>{const {x,y}=at(node);return `<a class="gn${node.id===script.id?' here':''}" href="${escape(scriptHref(base,node.id))}" style="left:${x}px;top:${y}px;height:${H}px"><b>${escape(node.title)} v${number(node.current_version)}</b><span>${chipOf(node.id)}${node.inferred?guessed:''}${escape([rowWho(who,node),day(node.updated_at)].filter(Boolean).join(' · '))}</span></a>`;};
  const href=drama?workHref(base,drama):null;
  const dramaBox=drama?`<${href?'a':'div'} class="gn ext"${href?` href="${escape(href)}"`:''} style="left:${dramaAt.x}px;top:${dramaAt.y}px;height:${H}px"><b>${escape(workText(drama))} 原剧</b><span>${drama.platform?platformChip(drama.platform):''}${escape(drama.workId??'')}</span></${href?'a':'div'}>`:'';
  return `<style>${SCRIPTS_CSS}</style><div class="head"><h1>溯源 · ${escape(nodes[0].title)}</h1><span class="sp"></span><a class="btn sm" href="${escape(scriptHref(base,script.id))}">← 回到${escape(script.title)}</a></div>
