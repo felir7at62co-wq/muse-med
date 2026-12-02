@@ -20,6 +20,7 @@ const MIME_EXT={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','video/
 const UPLOAD_MIMES={image:['image/png','image/jpeg','image/webp'],video:['video/mp4','video/quicktime']};
 const FORBIDDEN='你没有权限看这条生成记录（只有本人、上级、主人和管理员能看）';
 const TEXT={
+ clipNotRecorded:'片子记录没写上，这次没有出片，也没有扣钱',
  notConfigured:'生成服务还没配置好',upstream:'供应商暂时不可用，请稍后再试',allImage:'所有出图渠道暂时都不可用，请稍后再试',
  explicitImage:`这个模型的供应商暂时不可用；用 ${IMAGE_LOGICAL} 会自动换其他渠道`,
  uncertain:'没有收到供应商的明确回答，结果不确定；不会自动重交，以免重复扣费',interrupted:'网关重启，任务还没发给供应商，请重新提交',
@@ -654,20 +655,26 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   const stop=await stopList?.check(session.id);if(stop)throw new HttpError(402,'quota_exhausted',stop.reason,{...Number.isSafeInteger(stop.limitFen)?{limit_fen:stop.limitFen,left_fen:Math.max(0,stop.limitFen-stop.usedFen)}:{},...quotaLabels(stop)});
   admit(kind,session.id);
   if(currentSession&&currentSession()?.token!==session.token)throw new HttpError(401,'account_session_expired','登录已失效，请重新登录');
+  const id='gj_'+hex(),time=now();
+  // The whole clip record is checked before any money is held, so a refused record costs nothing.
+  const clip=job.clip?{entrance:'ours',job_id:id,account:session.id,...job.clip,prompt:job.prompt,quote_fen:job.quote.fen,
+   model:{model:job.model,resolution:job.params.resolution,ratio:job.params.ratio,seconds:job.params.duration_sec,audio:job.params.audio}}:undefined;
+  if(clip)try{videoProjects.checkClip(clip);}catch(error){if(error instanceof VideoProjectError)throw new HttpError(error.status,error.code,error.reason);throw error;}
   // The quote is held in the money ledger with no await before the job row exists; the same request_id holds once.
   const refused=credit?.genHold({account:session.id,requestId:job.requestId,kind,model:job.model,quoteFen:job.quote.fen,labels:{...creditLabels(req.headers),...job.project?{project:String(job.project).slice(0,40)}:{}}});
   if(refused)throw new HttpError(402,'quota_exhausted',refused.reason,{left_fen:refused.left_fen,quota_kind:refused.quota_kind,...refused.need_fen===undefined?{}:{need_fen:refused.need_fen},...refused.lead_name?{lead_name:refused.lead_name}:{}});
-  const id='gj_'+hex(),time=now();
   const inserted=store.insert({id,account_id:session.id,request_id:job.requestId,params_hash:hash,kind,provider:job.provider,model:job.model,status:'queued',project:job.project??null,purpose:job.purpose,episode:job.episode,
    prompt_preview:job.prompt===undefined?null:codePointPrefix(job.prompt,120),prompt_head:job.prompt===undefined?null:codePointPrefix(job.prompt,500),units_json:JSON.stringify(job.units),
    quote_fen:job.quote.fen,cost_fen:job.quote.fen,cost_state:job.quote.fen===null?'unpriced':'estimated',cost_basis:job.basis,carded:job.carded?1:0,outputs_json:'[]',attempts_json:'[]',
    params_json:JSON.stringify(job.params),created_at:time,started_at:time});
   if(!inserted){const existing=store.byRequest(session.id,job.requestId);if(existing&&same(existing)){answer(202,{job_id:existing.id,request_id:job.requestId,state:existing.status});return;}throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');}
-  // The clip record is written in the same synchronous step as the job, so a job that names a place always has its trace.
-  if(job.clip)try{
-   videoProjects.insertClip({entrance:'ours',job_id:id,account:session.id,...job.clip,prompt:job.prompt,quote_fen:job.quote.fen,
-    model:{model:job.model,resolution:job.params.resolution,ratio:job.params.ratio,seconds:job.params.duration_sec,audio:job.params.audio}});
-  }catch(error){console.error(`[muse-video-projects] clip of job ${id} was not recorded: ${String(error?.code??error?.message??'error').slice(0,80)}`);}
+  // The clip record is written in the same synchronous step as the job, so a job that names a place always has its trace; a job
+  // whose record cannot be written is never sent and its hold is released.
+  if(clip)try{videoProjects.insertClip(clip);}catch(error){
+   console.error(`[muse-video-projects] clip of job ${id} was not recorded; the job is not sent: ${String(error?.code??error?.message??'error').slice(0,80)}`);
+   finish(store.get(id),job.params,{status:'failed',error_kind:'interrupted',error_text:TEXT.clipNotRecorded,cost_fen:0,cost_state:'exact',cost_basis:'没有出结果，没有扣费'});
+   throw new HttpError(500,'clip_not_recorded',TEXT.clipNotRecorded);
+  }
   enqueue({id,kind,account_id:session.id});pump();
   answer(202,{job_id:id,request_id:job.requestId,state:'queued'});
  }
@@ -833,7 +840,20 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    * @param {string} key Storage key of a generation output.
    * @returns {{url:string, expires_at:number}|undefined} Link valid for one hour, or undefined without storage.
    */
-  presignOutput(key){if(!tos||typeof key!=='string'||!key.startsWith('muse-gen/out/'))return undefined;return {url:tos.presignGet(key,{expiresSec:3600}),expires_at:now()+3600000};},
+  /**
+   * Sign a stored output for an hour, only when the job its key names recorded that key as one of its outputs.
+   * @param {string} key Storage key `muse-gen/out/<month>/<job id>/<n>.<ext>`.
+   * @param {string} [jobId] The job the caller expects the key to belong to.
+   * @returns {{url:string, expires_at:number}|undefined} The link, or undefined for any other key or without storage.
+   */
+  presignOutput(key,jobId){
+   if(!tos||typeof key!=='string'||!key.startsWith('muse-gen/out/'))return undefined;
+   const owner=key.split('/')[3];
+   if(typeof owner!=='string'||!/^gj_[0-9a-f]{8,64}$/.test(owner)||jobId!==undefined&&jobId!==owner)return undefined;
+   const row=store.get(owner);
+   if(!row||!parse(row.outputs_json??'[]',[]).some(output=>output?.key===key))return undefined;
+   return {url:tos.presignGet(key,{expiresSec:3600}),expires_at:now()+3600000};
+  },
   /** Recover the previous process's jobs and start the poll timer. @returns {{interrupted:number, uncertain:number, queued:number, polling:number}} Recovery counts. */
   start(){
    const recovered=store.recover({keepQueued:limits.queueTotal,interrupted:TEXT.interrupted,uncertain:TEXT.uncertain});

@@ -46,12 +46,12 @@ function fakeJubian({images,submit,status,models=ALL_IDS}={}){
 }
 const success=(extra={})=>async()=>({images:[{url:'https://cdn.jubian.example/out/1.png?token=abc'}],usage:{input:82,output:229,image:0,cached:0},...extra});
 
-async function setup(t,{jubian=fakeJubian({images:success()}),tos=fakeTos(),mediakit,stopList,viewers,videoProjects,models,limits={},offset={ms:0},storeFile,start=true}={}){
+async function setup(t,{jubian=fakeJubian({images:success()}),tos=fakeTos(),mediakit,stopList,credit,viewers,videoProjects,models,limits={},offset={ms:0},storeFile,start=true}={}){
  const root=await mkdtemp(join(realpathSync(tmpdir()),'muse-gen-relay-'));
  const now=()=>Date.now()+offset.ms;
  const store=await openGenStore(storeFile??join(root,'generations','generations.sqlite'),{now});
  const pricing=createGenPricing({fetchImpl:async()=>new Response(JSON.stringify(PRICES),{status:200}),onWarn:()=>{}});await pricing.ready();
- const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,viewers,videoProjects,now,...models?{models}:{},limits:{pollMs:20,pollJitterMs:1,tickMs:10,storageRetryMs:1,closeWaitMs:500,...limits}});
+ const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,now,...models?{models}:{},limits:{pollMs:20,pollJitterMs:1,tickMs:10,storageRetryMs:1,closeWaitMs:500,...limits}});
  const recovered=start?relay.start():undefined;
  const server=http.createServer((req,res)=>{void relay.handle(req,res,{path:new URL(req.url,'http://x').pathname,session:{id:req.headers['x-account'],token:'t'},currentSession:()=>({token:'t'})});});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -492,6 +492,10 @@ test('a video job that names shots records its clip before it runs and lands it 
  assert.equal(projects.getEpisode(episode.id).shots[0].chosen.id,landed.id);
  assert.match(s.relay.presignOutput(landed.media.tos_key).url,/X-Tos-Signature/);
  assert.equal(s.relay.presignOutput('muse-gen/in/x.png'),undefined);
+ assert.equal(s.relay.presignOutput(landed.media.tos_key,'gj_0000000000000000'),undefined,'a key of another job is not signed');
+ assert.equal(s.relay.presignOutput(landed.media.tos_key.replace(/0\.mp4$/,'1.mp4')),undefined,'a key the job never wrote is not signed');
+ assert.equal(s.relay.presignOutput('muse-gen/out/2026-12/gj_0123456789abcdef/0.mp4'),undefined,'a key naming no job is not signed');
+ assert.match(s.relay.presignOutput(landed.media.tos_key,sent.body.job_id).url,/X-Tos-Signature/);
  const rejected=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'c2',prompt:'会被拒绝的提示词',clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shots[2].id],replaces:landed.id}}});
  assert.equal((await s.settled(rejected.body.job_id)).state,'failed');
  const failed=projects.clipByJob(rejected.body.job_id);
@@ -504,4 +508,37 @@ test('a clip named while video projects are off is refused before anything is ch
  const answer=await s.call('POST','/api/muse/gen/video',{body:{request_id:'d1',model:'doubao-seedance-2-0-260128',prompt:PROMPT,carded:true,clip:{project_id:'pj_0000000000000000',episode_id:'ep_0000000000000000',shot_ids:['sh_0000000000000000']}}});
  assert.equal(answer.status,400);assert.match(answer.body.reason,/视频项目还没开/);
  assert.equal(s.jubian.calls.length,0);
+});
+
+test('a refused hold answers 402 before any job, a clip record is checked before money is held, and a job whose record cannot be written is never sent',async t=>{
+ const jubian=fakeJubian({images:success(),submit:async()=>({taskId:'cgt-x'}),status:async()=>({state:'running'})});
+ const projects=createVideoProjectStore(new DatabaseSync(':memory:'));
+ const project=projects.createProject({owner:'acct',name:'雨夜'}),episode=projects.createEpisode({project_id:project.id,number:1});
+ const shot=projects.createShot({episode_id:episode.id,seconds:5,prompt:'一'});
+ const holds=[],settles=[];
+ const credit={genHold(input){holds.push(input.requestId);return input.requestId==='k0'?{reason:'额度用完了',left_fen:0,quota_kind:'used_up'}:null;},
+  genSettle(row,fields){settles.push([row.request_id,fields.status,fields.cost_fen]);}};
+ let breakInsert=false;
+ const videoProjects={...projects,insertClip(input){if(breakInsert)throw Error('disk full');return projects.insertClip(input);}};
+ const s=await setup(t,{jubian,credit,videoProjects});
+ const body={model:'doubao-seedance-2-0-260128',prompt:PROMPT,resolution:'480p',duration_sec:5,carded:true};
+ const place={project_id:project.id,episode_id:episode.id,shot_ids:[shot.id]};
+ const broke=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'k0',clip:place}});
+ assert.equal(broke.status,402);assert.deepEqual(broke.body,{code:'quota_exhausted',reason:'额度用完了',left_fen:0,quota_kind:'used_up'});
+ assert.equal(s.store.byRequest('acct','k0'),undefined,'a refused hold writes no job');assert.equal(projects.listClips({episode_id:episode.id}).length,0);
+ holds.length=0;
+ const long=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'k1',clip:{...place,ask:'长'.repeat(4001)}}});
+ assert.equal(long.status,400);assert.match(long.body.reason,/引用和意见/);
+ const assets=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'k2',clip:{...place,assets:[{version:2}]}}});
+ assert.equal(assets.status,400);assert.match(assets.body.reason,/资产名/);
+ assert.deepEqual(holds,[],'a refused record holds no money');
+ breakInsert=true;
+ const broken=await s.call('POST','/api/muse/gen/video',{body:{...body,request_id:'k3',clip:place}});
+ assert.equal(broken.status,500);assert.deepEqual(broken.body,{code:'clip_not_recorded',reason:'片子记录没写上，这次没有出片，也没有扣钱'});
+ assert.deepEqual(holds,['k3']);assert.deepEqual(settles,[['k3','failed',0]],'the hold is settled at 0, which releases it');
+ const row=s.store.byRequest('acct','k3');assert.equal(row.status,'failed');assert.equal(row.error_kind,'interrupted');
+ await sleep(60);
+ assert.equal(s.jubian.calls.filter(c=>c.op==='submit').length,0,'the job is never sent');
+ assert.equal(projects.listClips({episode_id:episode.id}).length,0);
+ assert.ok(s.logs.some(line=>line.includes('was not recorded; the job is not sent')));
 });

@@ -92,6 +92,11 @@ test('our clip moves forward, lands in place when done, and keeps its trace',()=
  assert.equal(store.getProject(project.id).episodes[0].done,2);
  refused(()=>store.updateClip(clip.id,{state:'running'}),'invalid_state');
  refused(()=>store.updateClip(clip.id,{media:{tos_key:'../etc/passwd'}}),'invalid');
+ refused(()=>store.updateClip(clip.id,{media:{tos_key:'muse-gen/out/2026-12/gj_fedcba9876543210/0.mp4'}}),'invalid');
+ refused(()=>store.updateClip(clip.id,{media:{jubian:{task_id:'1'}}}),'invalid');
+ store.checkClip({entrance:'ours',job_id:'gj_00000000aaaaaaaa',account:'amy',project_id:project.id,episode_id:episode.id,shot_ids:[shots[2].id]});
+ refused(()=>store.checkClip({entrance:'ours',job_id:'gj_00000000aaaaaaaa',account:'amy',project_id:project.id,episode_id:episode.id,shot_ids:[shots[2].id],ask:'长'.repeat(4001)}),'invalid');
+ assert.equal(store.clipByJob('gj_00000000aaaaaaaa'),undefined,'a check writes nothing');
  const again=store.insertClip({entrance:'ours',job_id:'gj_fedcba9876543210',account:'amy',project_id:project.id,episode_id:episode.id,shot_ids:[shots[0].id,shots[1].id],replaces:clip.id});
  store.updateClip(again.id,{state:'failed',reason:'审核没过'});
  view=store.getEpisode(episode.id);
@@ -110,6 +115,7 @@ test('a 剧变 clip is recorded with its task ids and is never charged here',()=
  assert.deepEqual(clip.assets,[{asset:'沈知意',version:3},{asset:'婚房',version:1}],'without assets the clip names what its shots use');
  const done=store.updateClip(clip.id,{state:'done',sub_task_id:88001,cost_fen:1434,cost_state:'exact',media:{jubian:{task_id:1053310,sub_task_id:88001}}});
  assert.equal(done.jubian.sub_task_id,'88001');assert.deepEqual(done.media,{jubian:{task_id:'1053310',sub_task_id:'88001'}});
+ refused(()=>store.updateClip(clip.id,{media:{tos_key:'muse-gen/out/2026-12/gj_0123456789abcdef/0.mp4'}}),'invalid');
  assert.equal(done.job_id,null);
 });
 

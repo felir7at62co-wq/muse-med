@@ -221,10 +221,49 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
  const clipSummary=clip=>({id:clip.id,shots:clip.shots,entrance:clip.entrance,state:clip.state,reason:clip.reason,seconds:clip.seconds,cost_fen:clip.cost_fen,
   quote_fen:clip.quote_fen,cost_state:clip.cost_state,media:clip.media,created_at:clip.created_at,finished_at:clip.finished_at});
 
+ /** Validate a clip record and build its column values after `id`, up to `seconds`; nothing is written. */
+ function clipRow(input){
+   const unmatched=input.entrance==='jubian'&&input.via==='jubian_web';
+   let shots=[];
+   if(unmatched){
+    if(Array.isArray(input.shot_ids)&&input.shot_ids.length)throw refuse('invalid','剧变网页上出的片子不对镜头；对上镜头的由 Muse 提交时记下');
+    if(typeof input.account!=='string'||!ACCOUNT.test(input.account))throw refuse('invalid','账号不对');
+    liveProject(input.project_id);
+    if(input.episode_id!==undefined&&input.episode_id!==null&&liveEpisode(input.episode_id).project_id!==input.project_id)throw refuse('invalid','这一集不在这个项目里');
+   }else({shots}=api.checkTarget({account:input.account,project_id:input.project_id,episode_id:input.episode_id,shot_ids:input.shot_ids,replaces:input.replaces}));
+   if(!CLIP_ENTRANCES.includes(input.entrance))throw refuse('invalid','入口要是 ours 或 jubian');
+   const state=input.state??'queued';if(!CLIP_STATES.includes(state))throw refuse('invalid','状态不对');
+   let jubian=null;
+   if(input.entrance==='ours'){if(typeof input.job_id!=='string'||!/^gj_[0-9a-f]{8,64}$/.test(input.job_id))throw refuse('invalid','我们的片子要有任务号');}
+   else{
+    if(!plain(input.jubian))throw refuse('invalid','剧变的片子要有剧变任务号');
+    const id=value=>value===undefined||value===null?null:String(value);
+    const task=id(input.jubian.task_id);if(!task||!/^[0-9A-Za-z_-]{1,40}$/.test(task))throw refuse('invalid','剧变任务号不对');
+    jubian={task_id:task,sub_task_id:id(input.jubian.sub_task_id),storyboard_id:id(input.jubian.storyboard_id),script_id:id(input.jubian.script_id)};
+   }
+   const prompt=text(input.prompt,'提示词',LIMITS.prompt),model=plain(input.model)?paramsOf(Object.fromEntries(Object.entries(input.model).filter(([key])=>['model','resolution','ratio','seconds','audio'].includes(key)))):{};
+   return {jubian,values:[input.project_id,input.episode_id??null,JSON.stringify(shots),unmatched?null:input.replaces??null,input.entrance,input.account,
+    ['muse','console','jubian_web'].includes(input.via)?input.via:'muse',input.entrance==='ours'?input.job_id:null,jubian?.task_id??null,jubian&&JSON.stringify(jubian),JSON.stringify(model),
+    prompt,prompt===null?null:createHash('sha256').update(prompt).digest('hex'),JSON.stringify(input.assets===undefined||input.assets===null?shotAssets(shots):assetsOf(input.assets)),
+    text(input.ask,'引用和意见',LIMITS.ask),fenOf(input.quote_fen,'报价'),fenOf(input.cost_fen,'花费'),input.cost_state&&COST_STATES.includes(input.cost_state)?input.cost_state:null,state,
+    text(input.reason,'原因',LIMITS.reason),null,secondsOf(input.seconds,false)]};
+ }
+
  const api={
   mayWrite,
-  /** @returns {object[]} Live projects, newest change first, at most `limit`. */
-  listProjects({limit=500}={}){return all('SELECT * FROM projects WHERE deleted_at IS NULL ORDER BY updated_at DESC,id DESC LIMIT ?',Math.min(Math.max(1,limit|0),2000)).map(projectView);},
+  /**
+   * Live projects a viewer may read, newest change first, at most `limit`: the viewer's own, those listing the viewer as a member,
+   * and those of `owners` (the owners whose work the viewer list lets the viewer see). The filter applies before the limit.
+   * @param {{viewer:string, owners?:string[], limit?:number}} options Viewer, visible owners and page size.
+   * @returns {object[]} Projects.
+   */
+  listProjects({viewer,owners=[],limit=500}){
+   const who=[viewer,...owners.filter(owner=>owner!==viewer)];
+   return all(`SELECT * FROM projects WHERE deleted_at IS NULL AND (owner IN (${who.map(()=>'?').join(',')}) OR EXISTS (SELECT 1 FROM json_each(projects.members_json) WHERE value=?))
+     ORDER BY updated_at DESC,id DESC LIMIT ?`,...who,viewer,Math.min(Math.max(1,limit|0),2000)).map(projectView);
+  },
+  /** @returns {string[]} The owners of live projects, each once. */
+  projectOwners(){return all('SELECT DISTINCT owner FROM projects WHERE deleted_at IS NULL ORDER BY owner').map(row=>row.owner);},
   /** @returns {object} One live project with its episodes summarised. */
   getProject(id){
    const row=liveProject(id);
@@ -364,38 +403,22 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
    return {project:projectView(project),episode:episodeView(episode),shots:sorted.map(index=>order[index])};
   },
   /**
+   * Check a clip record exactly as {@link insertClip} would, without writing it, so a caller can refuse before spending.
+   * @param {object} input Clip fields.
+   * @returns {void}
+   */
+  checkClip(input){clipRow(input);},
+  /**
    * Record a clip. Our entrance needs the generation `job_id`; the 剧变 entrance needs `jubian.task_id`.
    * @param {object} input Clip fields (see the module comment).
    * @returns {object} The stored clip.
    */
   insertClip(input){
-   const unmatched=input.entrance==='jubian'&&input.via==='jubian_web';
-   let shots=[];
-   if(unmatched){
-    if(Array.isArray(input.shot_ids)&&input.shot_ids.length)throw refuse('invalid','剧变网页上出的片子不对镜头；对上镜头的由 Muse 提交时记下');
-    if(typeof input.account!=='string'||!ACCOUNT.test(input.account))throw refuse('invalid','账号不对');
-    liveProject(input.project_id);
-    if(input.episode_id!==undefined&&input.episode_id!==null&&liveEpisode(input.episode_id).project_id!==input.project_id)throw refuse('invalid','这一集不在这个项目里');
-   }else({shots}=api.checkTarget({account:input.account,project_id:input.project_id,episode_id:input.episode_id,shot_ids:input.shot_ids,replaces:input.replaces}));
-   if(!CLIP_ENTRANCES.includes(input.entrance))throw refuse('invalid','入口要是 ours 或 jubian');
-   const state=input.state??'queued';if(!CLIP_STATES.includes(state))throw refuse('invalid','状态不对');
-   let jubian=null;
-   if(input.entrance==='ours'){if(typeof input.job_id!=='string'||!/^gj_[0-9a-f]{8,64}$/.test(input.job_id))throw refuse('invalid','我们的片子要有任务号');}
-   else{
-    if(!plain(input.jubian))throw refuse('invalid','剧变的片子要有剧变任务号');
-    const id=value=>value===undefined||value===null?null:String(value);
-    const task=id(input.jubian.task_id);if(!task||!/^[0-9A-Za-z_-]{1,40}$/.test(task))throw refuse('invalid','剧变任务号不对');
-    jubian={task_id:task,sub_task_id:id(input.jubian.sub_task_id),storyboard_id:id(input.jubian.storyboard_id),script_id:id(input.jubian.script_id)};
-   }
-   const prompt=text(input.prompt,'提示词',LIMITS.prompt),model=plain(input.model)?paramsOf(Object.fromEntries(Object.entries(input.model).filter(([key])=>['model','resolution','ratio','seconds','audio'].includes(key)))):{};
+   const {values,jubian}=clipRow(input);
    const id=newId('cl'),time=now();
    try{
     run(`INSERT INTO clips(id,project_id,episode_id,shots_json,replaces,entrance,account,via,job_id,jubian_task_id,jubian_json,model_json,prompt,prompt_sha256,assets_json,ask,quote_fen,cost_fen,cost_state,state,reason,media_json,seconds,created_at,updated_at,finished_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-     id,input.project_id,input.episode_id??null,JSON.stringify(shots),unmatched?null:input.replaces??null,input.entrance,input.account,['muse','console','jubian_web'].includes(input.via)?input.via:'muse',
-     input.entrance==='ours'?input.job_id:null,jubian?.task_id??null,jubian&&JSON.stringify(jubian),JSON.stringify(model),prompt,prompt===null?null:createHash('sha256').update(prompt).digest('hex'),
-     JSON.stringify(input.assets===undefined||input.assets===null?shotAssets(shots):assetsOf(input.assets)),text(input.ask,'引用和意见',LIMITS.ask),fenOf(input.quote_fen,'报价'),fenOf(input.cost_fen,'花费'),
-     input.cost_state&&COST_STATES.includes(input.cost_state)?input.cost_state:null,state,text(input.reason,'原因',LIMITS.reason),null,secondsOf(input.seconds,false),time,time,null);
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,id,...values,time,time,null);
    }catch(error){if(/UNIQUE/.test(String(error?.message)))throw refuse('clip_exists','这个任务已经有片子记录了',409,{id:(input.entrance==='ours'?api.clipByJob(input.job_id):api.clipByJubianTask(jubian?.task_id))?.id});throw error;}
    touchProject(input.project_id,time);
    return clipView(one('SELECT * FROM clips WHERE id=?',id));
@@ -433,7 +456,9 @@ export function createVideoProjectStore(db,{now=Date.now}={}){
    if('seconds' in fields)next.seconds=secondsOf(fields.seconds,false);
    if('media' in fields){
     const media=fields.media;
-    if(media!==null&&!(plain(media)&&(typeof media.tos_key==='string'&&/^[\w./-]{1,300}$/.test(media.tos_key)&&!media.tos_key.includes('..')||plain(media.jubian))))throw refuse('invalid','片子地址要是我们的存储位置或剧变任务');
+    // Our clips play a stored output of their own job, written by the relay; a 剧变 clip names 剧变 task ids only.
+    if(media!==null&&row.entrance==='ours'&&!(plain(media)&&typeof media.tos_key==='string'&&/^[\w./-]{1,300}$/.test(media.tos_key)&&!media.tos_key.includes('..')&&media.tos_key.split('/').includes(row.job_id)))throw refuse('invalid','我们的片子只记它自己任务的存储位置');
+    if(media!==null&&row.entrance==='jubian'&&!(plain(media)&&plain(media.jubian)&&media.tos_key===undefined))throw refuse('invalid','剧变的片子只记剧变任务号');
     next.media_json=media===null?null:JSON.stringify(media.tos_key?{tos_key:media.tos_key}:{jubian:{task_id:String(media.jubian.task_id??''),sub_task_id:media.jubian.sub_task_id==null?null:String(media.jubian.sub_task_id)}});
    }
    if('sub_task_id' in fields&&row.jubian_json){const jubian=parse(row.jubian_json,{});jubian.sub_task_id=fields.sub_task_id==null?null:String(fields.sub_task_id).slice(0,40);next.jubian_json=JSON.stringify(jubian);}

@@ -8,9 +8,9 @@ import {createVideoProjectsHttp} from './video-projects-http.mjs';
 /** A server whose caller is named by the `x-test-account` header; `sees` lists viewer→owner pairs the viewer list allows. */
 async function start(t,{sees=[],jubianLink}={}){
  const store=createVideoProjectStore(new DatabaseSync(':memory:'));
- const signed=[];
+ const signed=[],jobs=[];
  const routes=createVideoProjectsHttp({store,viewers:{async canSee(viewer,owner){return viewer===owner||sees.some(([a,b])=>a===viewer&&b===owner);}},
-  presign:key=>{signed.push(key);return {url:'https://tos.test/'+key+'?sig=1',expires_at:99};},jubianLink});
+  presign:(key,job)=>{signed.push(key);jobs.push(job);return {url:'https://tos.test/'+key+'?sig=1',expires_at:99};},jubianLink});
  const server=http.createServer(async(req,res)=>{
   const path=new URL(req.url,'http://x').pathname;
   if(!await routes.handle(req,res,{path,session:{id:req.headers['x-test-account']}})){res.writeHead(418);res.end();}
@@ -22,7 +22,7 @@ async function start(t,{sees=[],jubianLink}={}){
   const res=await fetch(base+path,{method,headers:{'x-test-account':account,...body===undefined?{}:{'content-type':'application/json'}},body:body===undefined?undefined:JSON.stringify(body)});
   return {status:res.status,body:await res.json()};
  };
- return {store,call,signed,port:server.address().port};
+ return {store,call,signed,jobs,port:server.address().port};
 }
 
 test('owners build a project; others read only what the viewer list allows and change nothing',async t=>{
@@ -58,7 +58,7 @@ test('misspelt fields and unknown paths are refused with a reason',async t=>{
 });
 
 test('剧变 clips are written here; our clips only by the relay; media links follow the entrance',async t=>{
- const {call,store,signed}=await start(t);
+ const {call,store,signed,jobs}=await start(t);
  const project=(await call('amy','POST','projects',{name:'剧'})).body;
  const episode=(await call('amy','POST','episodes',{project_id:project.id,number:1})).body;
  const a=(await call('amy','POST','shots',{episode_id:episode.id,seconds:3,prompt:'一'})).body;
@@ -77,7 +77,11 @@ test('剧变 clips are written here; our clips only by the relay; media links fo
  store.updateClip(job.id,{state:'done',media:{tos_key:'muse-gen/out/2026-12/gj_00112233445566778899/0.mp4'}});
  const link=await call('amy','GET','clips/'+job.id+'/media');
  assert.equal(link.status,200);assert.match(link.body.url,/^https:\/\/tos\.test\/muse-gen\/out\//);
- assert.deepEqual(signed,['muse-gen/out/2026-12/gj_00112233445566778899/0.mp4']);
+ assert.deepEqual(signed,['muse-gen/out/2026-12/gj_00112233445566778899/0.mp4']);assert.deepEqual(jobs,['gj_00112233445566778899']);
+ const stolen=await call('amy','PATCH','clips/'+jubian.body.id,{media:{tos_key:'muse-gen/out/2026-12/gj_00112233445566778899/0.mp4'}});
+ assert.equal(stolen.status,400,'a 剧变 clip cannot point at a stored output');
+ assert.deepEqual((await call('amy','GET','clips/'+jubian.body.id+'/media')).body,{jubian:{task_id:'1053310',sub_task_id:null}});
+ assert.equal(signed.length,1,'nothing else was signed');
  const listed=await call('amy','GET','clips?shot='+b.id);
  assert.deepEqual(listed.body.clips.map(clip=>clip.id),[job.id,jubian.body.id]);
 });
@@ -92,4 +96,16 @@ test('a 剧变 clip answers the current link from the 剧变 copy while it has o
  assert.deepEqual((await call('amy','GET','clips/'+clip.id+'/media')).body,{url:'https://jubian-aigc.tos-cn-beijing.volces.com/v.mp4',expires_at:123,jubian:{task_id:'9001',sub_task_id:null}});
  live=false;
  assert.deepEqual((await call('amy','GET','clips/'+clip.id+'/media')).body,{jubian:{task_id:'9001',sub_task_id:null}});
+});
+
+test('the project list is filtered before it is cut, so an old project the viewer may read is still listed',async t=>{
+ const {call}=await start(t,{sees:[['bob','amy']]});
+ const old=(await call('amy','POST','projects',{name:'旧剧'})).body;
+ const shared=(await call('cat','POST','projects',{name:'合作剧'})).body;
+ await call('cat','PATCH','projects/'+shared.id,{rev:1,members:['bob']});
+ for(let n=0;n<6;n++)await call('zed','POST','projects',{name:'别人的剧 '+n});
+ const listed=(await call('bob','GET','projects?limit=3')).body.projects.map(project=>project.id).toSorted();
+ assert.deepEqual(listed,[old.id,shared.id].toSorted());
+ assert.equal((await call('bob','GET','projects?limit=1')).body.projects.length,1);
+ assert.equal((await call('zed','GET','projects?limit=3')).body.projects.length,3);
 });
