@@ -74,9 +74,8 @@ describe('unattended content review', () => {
       event_groups: [{ uncertainty: '分包里的茶杯仍看不清' }] })
     await f.report({ ...observed, event_groups: [{ uncertainty: '无' }, { uncertainty: '陆知宁是否戴手套看不清' }] })
     await expect(verifyEpisodeContentReview(f.input)).rejects.toThrow('CONTENT_REVIEW_PENDING')
-    // Six distinct picture findings exceed the unattended limit; the refusal lists them for repair.
-    const refused = await verifyEpisodeContentReview({ ...f.input, unattended: true })
-      .then(() => '', (error: unknown) => String(error))
+    // Both sound and picture uncertainties survive in the candidate report.
+    const refused = (await verifyEpisodeContentReview({ ...f.input, unattended: true })).pending?.join('\n') ?? ''
     expect(refused).toContain('超过上限')
     expect(refused).toContain('白手套消失')
     expect(refused).toContain('陆知宁是否戴手套看不清')
@@ -84,10 +83,10 @@ describe('unattended content review', () => {
     expect(refused).toContain('成片审查问题：{"note":"声画同步待复核"}')
     expect(refused).toContain('第1镜分包已观察动作事件仍有未决疑点：分包里的茶杯仍看不清')
     expect(refused).not.toContain('成片已观察动作事件仍有未决疑点：无')
-    expect(refused).not.toContain('声音审查为unverified')
+    expect(refused).toContain('声音审查为unverified')
   })
 
-  it('refuses to defer more picture findings than the episode limit', async () => {
+  it('flags a long picture review list and still stages the candidate', async () => {
     const f = await fixture()
     unlistened(f)
     const issues = f.saved.entry.issues as unknown[]
@@ -97,7 +96,7 @@ describe('unattended content review', () => {
     expect(receipt.pending).toHaveLength(UNATTENDED_PICTURE_PENDING_LIMIT + 1)
     issues.push({ item: 'prop_continuity', detail: '第9镜手套消失' })
     await f.save()
-    await expect(verifyEpisodeContentReview({ ...f.input, unattended: true })).rejects.toThrow('超过上限')
+    expect((await verifyEpisodeContentReview({ ...f.input, unattended: true })).pending).toContainEqual(expect.stringContaining('超过上限'))
   })
 
   it('keeps sound issues pending without counting them toward the picture limit', async () => {
