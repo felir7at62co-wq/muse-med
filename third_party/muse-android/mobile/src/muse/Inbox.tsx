@@ -128,7 +128,7 @@ export function Inbox({ navigation }: any) {
         {segment('replies', t('New replies'), replies.length)}
       </View>
       {tab === 'wait' && sources.length > 1 ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={styles.pills}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.pillRow} contentContainerStyle={styles.pills}>
           {['all', ...sources].map(id => {
             const on = who === id
             const bot = bots.find(b => b.id === id)
@@ -177,7 +177,9 @@ const styles = StyleSheet.create({
   seg: { flexDirection: 'row', alignSelf: 'flex-start', gap: 2, padding: 3, marginHorizontal: 16, marginTop: 6, borderRadius: 11 },
   segButton: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 32, paddingHorizontal: 14, borderRadius: 8 },
   segText: { fontSize: 14 },
-  pills: { flexDirection: 'row', gap: 6, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 2 },
+  // The chip row keeps its height: a ScrollView shrinks by default and the list would draw over it.
+  pillRow: { flexGrow: 0, flexShrink: 0 },
+  pills: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 },
   pill: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 30, paddingHorizontal: 11, borderRadius: 15, borderWidth: StyleSheet.hairlineWidth },
   list: { paddingHorizontal: 16, paddingTop: 8, gap: 20 },
   empty: { textAlign: 'center', marginTop: 60 },

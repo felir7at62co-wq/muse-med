@@ -139,7 +139,7 @@ const consoleAnswers: Record<string, unknown> = {
       { id: 1, title: '误入婚房', editor: 'tester', gens: ['lin'], due: day(3), stage: { name: '出片', done: 5, total: 20 } },
       { id: 2, title: '闪婚老公是大佬', editor: 'tester', due: day(7), stage: { name: '剧本', done: 12, total: 60 } },
       { id: 3, title: '重生之我在豪门当保姆', asset: 'lin', due: day(5), stage: { name: '资产', done: 3, total: 8 } },
-      { id: 4, title: '离婚后她惊艳全城', editor: 'jie', due: day(-1), stage: { name: '出片', done: 48, total: 60 } },
+      { id: 4, title: '离婚后她惊艳全城', editor: 'jie', due: day(-2), stage: { name: '出片', done: 48, total: 60 } },
     ],
   },
 }
