@@ -8,7 +8,11 @@
 # Needs JDK 17 (JAVA_HOME, default ~/.muse-android/jdk/*) and the Android SDK (ANDROID_HOME,
 # default ~/Library/Android/sdk), and `npm ci` in link/ and mobile/. The release keystore is
 # named by DSBOT_ANDROID_KEYSTORE and its password variables (plugins/android-release-signing.js);
-# whoever holds the key sets them, the script never reads them. Gradle runs with two workers
+# whoever holds the key sets them. MUSE_RELEASE_SIGNING=1 sets them from the owner's release key
+# on this Mac (.artifacts/mobile-app/正式签名-给主人的步骤.md): the keystore at
+# $MUSE_RELEASE_KEYSTORE (default ~/.muse-android/release/muse-release.jks, alias muse) and its
+# password from the login keychain item muse-android-release, handed to Gradle in the environment
+# only, never printed or written to a file. Gradle runs with two workers
 # and no daemon so a busy Mac stays usable. The APK is copied to $MUSE_APK_OUT
 # (default: .artifacts/mobile-app/apk in the repository).
 set -eu
@@ -27,6 +31,22 @@ if [ -n "$gateway_origin" ]; then
   export EXPO_PUBLIC_MUSE_ORIGIN="$gateway_origin"
 else
   unset EXPO_PUBLIC_MUSE_ORIGIN
+fi
+if [ "${MUSE_RELEASE_SIGNING:-}" = 1 ]; then
+  keystore=${MUSE_RELEASE_KEYSTORE:-$HOME/.muse-android/release/muse-release.jks}
+  if [ ! -f "$keystore" ]; then
+    echo "build-apk: no release keystore at $keystore" >&2
+    exit 1
+  fi
+  if ! password=$(security find-generic-password -a muse -s muse-android-release -w 2>/dev/null) || [ -z "$password" ]; then
+    echo "build-apk: the keychain gave no password for muse-android-release (locked, or not stored yet)" >&2
+    exit 1
+  fi
+  DSBOT_ANDROID_KEYSTORE=$keystore
+  DSBOT_ANDROID_KEY_ALIAS=muse
+  DSBOT_ANDROID_KEYSTORE_PASSWORD=$password
+  export DSBOT_ANDROID_KEYSTORE DSBOT_ANDROID_KEY_ALIAS DSBOT_ANDROID_KEYSTORE_PASSWORD
+  unset password
 fi
 [ -x "$JAVA_HOME/bin/java" ] || { echo "build-apk: no JDK 17 at JAVA_HOME" >&2; exit 1; }
 [ -d "$ANDROID_HOME/platforms" ] || { echo "build-apk: no Android SDK at ANDROID_HOME" >&2; exit 1; }
