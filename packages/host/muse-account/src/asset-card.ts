@@ -302,8 +302,12 @@ function jubianHistoryFrom(value: unknown): AssetVersion['jubian_history'] {
 
 /** Keep previous receipts without presenting them as publications of the new category. */
 function reclassifyVersion(version: AssetVersion, previous: AssetCategory, category: AssetCategory): AssetVersion {
-  const receipts: Partial<Record<AssetCategory, AssetJubian>> = version.jubian_history ?? {}
-  const { [category]: current, ...history } = receipts
+  const current = version.jubian_history?.[category]
+  const history: Partial<Record<AssetCategory, AssetJubian>> = {}
+  for (const kind of ASSET_CATEGORIES) {
+    const receipt = version.jubian_history?.[kind]
+    if (kind !== category && receipt !== undefined) history[kind] = receipt
+  }
   if (version.jubian !== undefined) history[previous] = version.jubian
   return { ...version, jubian: current, jubian_history: Object.keys(history).length === 0 ? undefined : history }
 }
