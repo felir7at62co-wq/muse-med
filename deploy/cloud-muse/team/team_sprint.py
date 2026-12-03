@@ -9,9 +9,12 @@ is exchanged for the session cookie, and neither is printed. No restart is neede
   team_sprint.py apply   <payload.json>            save what it replaces, then change it
   team_sprint.py restore <before-*.json> [--apply] put back what an apply replaced; new Bots are deleted
 
-A payload names Bots and schedules by their current name or title. Every text edit is an exact replacement whose old
-text must occur once in the live text; otherwise the run stops before anything changes. `apply` holds the cloud deploy
-lock so it never runs during a release switch, and refuses while a switched release still waits for its check.
+A payload names Bots and schedules by their current name or title. Every text edit (Bot instructions, skill text,
+schedule prompt) is an exact replacement whose old text must occur once in the live text; otherwise the run stops before
+anything changes. A payload may also write files under the cloud workspace for muse-cloud and make a folder there a
+local git repository with a pre-commit check. A payload with a `draft` field is planned but never applied. `apply`
+holds the cloud deploy lock so it never runs during a release switch, and refuses while a switched release still waits
+for its check. A recreated schedule keeps its group chat; an rrule timing becomes `every` and loses its clock phase.
 """
 import datetime
 import fcntl
@@ -27,6 +30,7 @@ import time
 
 HOST, PORT = "100.123.97.104", 19490
 LOCK = "/run/lock/muse-cloud-deploy.lock"
+WORKSPACE = "/var/lib/muse-cloud/workspace"
 OPS = "/opt/muse/cloud/operations"
 TZ = datetime.timezone(datetime.timedelta(hours=8))
 JAR = None
@@ -93,7 +97,7 @@ def build(payload, st, sch, bots):
         b = bots.get(e["bot"]) or sys.exit(f"STOP: no Bot named {e['bot']}")
         new = replace_once(b.get("instructions") or "", e.get("replace", []), e["bot"])
         if e.get("append"):
-            new = new.rstrip() + "\n\n" + e["append"].strip()
+            new = (new.rstrip() + "\n\n" + e["append"].strip()).strip()
         edited[e["bot"]] = new
         steps.append({"op": "update-bot", "bot": e["bot"], "id": b["id"], "old": b.get("instructions") or "", "new": new})
     for nb in payload.get("new_bots", []):
@@ -118,6 +122,13 @@ def build(payload, st, sch, bots):
     for s in payload.get("skills", []):
         steps.append({"op": "capability-save", "name": s["name"], "exists": s["name"] in have,
                       "body": {"name": s["name"], "kind": "skill", "description": s["description"], "content": s["content"]}})
+    caps = {c.get("name"): c for c in _caps(st)}
+    for e in payload.get("skill_edits", []):
+        c = caps.get(e["name"]) or sys.exit(f"STOP: no skill named {e['name']}")
+        old = c.get("content") or ""
+        steps.append({"op": "capability-save", "name": e["name"], "exists": True, "old": old,
+                      "body": {"name": e["name"], "kind": "skill", "description": c.get("description") or "",
+                               "content": replace_once(old, e["replace"], e["name"])}})
     for a in payload.get("attach", []):
         b = bots.get(a["bot"])
         if b is None and a["bot"] not in [nb["name"] for nb in payload.get("new_bots", [])]:
@@ -125,6 +136,20 @@ def build(payload, st, sch, bots):
         if b is not None and a["capability"] in (b.get("capabilities") or []):
             continue
         steps.append({"op": "bot-capability", "bot": a["bot"], "name": a["capability"]})
+    for f in payload.get("files", []):
+        path = f["path"]
+        if not path.startswith(WORKSPACE + "/") or ".." in path.split("/"):
+            raise SystemExit(f"STOP: {path} is not under {WORKSPACE}")
+        old = open(path, encoding="utf-8").read() if os.path.exists(path) else None
+        if old is not None and old != f["content"] and not f.get("replace"):
+            raise SystemExit(f"STOP: {path} exists with other content")
+        if old != f["content"]:
+            steps.append({"op": "write-file", "path": path, "content": f["content"], "mode": f.get("mode", "0644"),
+                          "owner": f.get("owner", "muse-cloud"), "old": old})
+    for g in payload.get("git_init", []):
+        if os.path.exists(os.path.join(g["path"], ".git")):
+            raise SystemExit(f"STOP: {g['path']} is already a git repository")
+        steps.append({"op": "git-init", **g})
     for s in payload.get("schedules", []):
         target = s.get("target_bot")
         if s["op"] in ("recreate", "delete", "resume", "pause"):
@@ -137,12 +162,15 @@ def build(payload, st, sch, bots):
                 prompt = s.get("prompt") or replace_once(old["prompt"], s.get("replace", []), s["title"])
                 step["new"] = {"title": s.get("new_title", old["title"]), "prompt": prompt, "when": s["when"],
                                "target_bot": target or _owner(bots, old)}
+                if not target and old.get("roomId"):
+                    step["new"]["target_room"] = old["roomId"]
                 step["resume_old_after"] = False
             steps.append(step)
         elif s["op"] == "create":
             if any(t["title"] == s["title"] and t["status"] == "active" for t in sch["tasks"]):
                 raise SystemExit(f"STOP: an active schedule titled {s['title']} already exists")
-            steps.append({"op": "schedule-create", "new": {"title": s["title"], "prompt": s["prompt"], "when": s["when"], "target_bot": target}})
+            steps.append({"op": "schedule-create", "new": {"title": s["title"], "prompt": s["prompt"], "when": s["when"], "target_bot": target,
+                                                           **({"target_room": s["target_room"]} if s.get("target_room") else {})}})
     return steps
 
 
@@ -173,10 +201,15 @@ def describe(steps, out):
             lines.append(f"{'改' if s['exists'] else '加'}技能  {s['name']}（{len(s['body']['content'])} 字）")
         elif op == "bot-capability":
             lines.append(f"挂技能  {s['bot']} <- {s['name']}")
+        elif op == "write-file":
+            lines.append(f"{'改' if s['old'] is not None else '写'}文件  {s['path']}（{len(s['content'])} 字，{s['owner']} {s['mode']}）")
+        elif op == "git-init":
+            lines.append(f"建 git  {s['path']}（提交署名 {s['name']}，提交前检查拦 {s['hook_pattern']}）")
         elif op.startswith("schedule-"):
             old, new = s.get("old"), s.get("new")
             if op == "schedule-recreate":
-                lines.append(f"换定时  {old['title']}（{old['status']}）-> {new['title']} {json.dumps(new['when'], ensure_ascii=False)}，给 {new['target_bot']}，提示 {len(old['prompt'])} -> {len(new['prompt'])} 字")
+                room = "（发在原来的群里）" if new.get("target_room") else ""
+                lines.append(f"换定时  {old['title']}（{old['status']}，{old.get('rrule', '').split('RRULE:')[-1] or old.get('kind')}）-> {new['title']} {json.dumps(new['when'], ensure_ascii=False)}，给 {new['target_bot']}{room}，提示 {len(old['prompt'])} -> {len(new['prompt'])} 字")
             elif op == "schedule-create":
                 lines.append(f"建定时  {new['title']} {json.dumps(new['when'], ensure_ascii=False)}，给 {new['target_bot']}，提示 {len(new['prompt'])} 字")
             else:
@@ -235,6 +268,10 @@ def apply(steps, payload_path):
         elif op == "bot-capability":
             st, sch, bots = live()
             call("bot-capability", {"botId": bots[s["bot"]]["id"], "name": s["name"], "attached": True})
+        elif op == "write-file":
+            write_file(s, u)
+        elif op == "git-init":
+            git_init(s)
         elif op == "schedule-recreate":
             _create_schedule(s["new"])
             call("schedule-delete", {"sessionId": s["old"]["sessionId"], "id": s["old"]["id"]})
@@ -251,10 +288,66 @@ def apply(steps, payload_path):
     readback(steps)
 
 
+def write_file(s, u):
+    """Writes atomically; parent folders are made for muse-cloud."""
+    path = s["path"]
+    parent = os.path.dirname(path)
+    missing = []
+    while not os.path.isdir(parent):
+        missing.append(parent)
+        parent = os.path.dirname(parent)
+    for d in reversed(missing):
+        os.mkdir(d, 0o750)
+        os.chown(d, u.pw_uid, u.pw_gid)
+    tmp = path + ".team-sprint-tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(s["content"])
+    os.chmod(tmp, int(s["mode"], 8))
+    if s["owner"] == "muse-cloud":
+        os.chown(tmp, u.pw_uid, u.pw_gid)
+    os.replace(tmp, path)
+
+
+def git_init(s):
+    """Makes the folder a git repository owned by muse-cloud, with a pre-commit check and a first commit."""
+    def git(*args):
+        home = pwd.getpwnam("muse-cloud").pw_dir
+        subprocess.run(["runuser", "-u", "muse-cloud", "--", "env", f"HOME={home}", "git", "-C", s["path"], *args],
+                       check=True, capture_output=True, text=True)
+    git("init", "-q")
+    git("config", "user.name", s["name"])
+    git("config", "user.email", s["email"])
+    git("config", "core.quotepath", "off")
+    hook = os.path.join(s["path"], ".git", "hooks", "pre-commit")
+    with open(hook, "w") as f:
+        f.write("#!/bin/sh\n# Refuses staged paths that look like exam material; see the folder README.\n"
+                f"if git -c core.quotepath=off diff --cached --name-only | grep -E '{s['hook_pattern']}'; then\n"
+                "  echo 'refused: exam originals and their diffs never go into the knowledge base' >&2\n  exit 1\nfi\n")
+    u = pwd.getpwnam("muse-cloud")
+    os.chmod(hook, 0o755)
+    os.chown(hook, u.pw_uid, u.pw_gid)
+    git("add", "-A")
+    git("commit", "-q", "-m", s["message"])
+
+
 def _create_schedule(new):
     st, sch, bots = live()
-    target = bots[new["target_bot"]]["id"]
+    target = new.get("target_room") or bots[new["target_bot"]]["id"]
     call("schedule-create", {"target": target, "title": new["title"], "prompt": new["prompt"], "when": new["when"]})
+
+
+def when_of(task):
+    """The settings-form timing that runs a stored task again; an rrule becomes `every` and loses its clock phase."""
+    if task.get("kind") == "every":
+        return {"kind": "every", "minutes": int(task["everySeconds"] // 60)}
+    if task.get("kind") in ("daily", "weekly"):
+        when = {"kind": task["kind"], "time": task["time"][:5], "timeZone": task.get("timeZone") or "Asia/Shanghai"}
+        return {**when, "weekdays": task["weekdays"]} if task["kind"] == "weekly" else when
+    m = re.search(r"FREQ=(HOURLY|MINUTELY)(?:;INTERVAL=(\d+))?", task.get("rrule") or "")
+    if m:
+        n = int(m.group(2) or 1)
+        return {"kind": "every", "minutes": n * 60 if m.group(1) == "HOURLY" else n}
+    return None
 
 
 def readback(steps):
@@ -302,18 +395,37 @@ def restore(path, really):
                 old = s["old"]
                 print(("recreate" if really else "would recreate"), "schedule", old["title"], "as", old["status"])
                 if really:
-                    when = {"kind": "every", "minutes": int(old["everySeconds"] // 60)} if old.get("everySeconds") else None
+                    when = when_of(old)
                     if when is None:
-                        raise SystemExit(f"recreate {old['title']} by hand from {path}: its timing is {old.get('rrule') or old.get('time')}")
-                    call("schedule-create", {"target": bots[_owner(bots, old)]["id"], "title": old["title"], "prompt": old["prompt"], "when": when})
+                        print(f"  recreate {old['title']} by hand from {path}: its timing is {old.get('rrule') or old.get('kind')}")
+                        continue
+                    target = old.get("roomId") or bots[_owner(bots, old)]["id"]
+                    call("schedule-create", {"target": target, "title": old["title"], "prompt": old["prompt"], "when": when})
                     if old["status"] == "paused":
                         _, sch2, _ = live()
                         made = [t for t in sch2["tasks"] if t["title"] == old["title"] and t["status"] == "active"][-1]
                         call("schedule-set-active", {"sessionId": made["sessionId"], "id": made["id"], "active": False, "updatedAt": made.get("updatedAt")})
         elif op in ("schedule-resume", "schedule-pause"):
             print(("set back" if really else "would set back"), s["old"]["title"], "to", s["old"]["status"])
+        elif op == "write-file":
+            aside = os.path.join(os.path.dirname(os.path.abspath(path)), "restored-" + s["path"].replace("/", "_"))
+            print(("move aside" if really else "would move aside"), s["path"], "->", aside, "and", "put back the old text" if s["old"] is not None else "leave nothing")
+            if really and os.path.exists(s["path"]):
+                os.replace(s["path"], aside)
+                if s["old"] is not None:
+                    write_file({**s, "content": s["old"]}, pwd.getpwnam("muse-cloud"))
+        elif op == "git-init":
+            aside = os.path.join(os.path.dirname(os.path.abspath(path)), "restored-git-" + s["path"].replace("/", "_"))
+            print(("move aside" if really else "would move aside"), os.path.join(s["path"], ".git"), "->", aside)
+            if really and os.path.exists(os.path.join(s["path"], ".git")):
+                os.replace(os.path.join(s["path"], ".git"), aside)
         elif op == "capability-save":
-            print("skill", s["name"], "stays; detach it from the Bots that use it, or delete it in Settings → Skills")
+            if s.get("old") is not None:
+                print(("put back" if really else "would put back"), "the text of skill", s["name"])
+                if really:
+                    call("capability-save", {**s["body"], "content": s["old"]})
+            else:
+                print("skill", s["name"], "stays; detach it from the Bots that use it, or delete it in Settings → Skills")
         elif op == "bot-capability":
             b = bots.get(s["bot"])
             print(("detach" if really else "would detach"), s["name"], "from", s["bot"])
@@ -337,6 +449,8 @@ def main():
     steps = build(payload, st, sch, bots)
     describe(steps, os.path.join(os.path.dirname(os.path.abspath(args[1])), f"plan-{os.path.basename(args[1])}"))
     if args[0] == "apply":
+        if payload.get("draft"):
+            raise SystemExit(f"STOP: {args[1]} is a draft: {payload['draft']}")
         apply(steps, args[1])
 
 
