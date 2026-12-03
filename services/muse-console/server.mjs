@@ -533,7 +533,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   ]);
   const people=new Map((wallets?.items??[]).filter(item=>item.id.startsWith('p:')).map(item=>{
    const money=spent?.get(item.id.slice(2));
-   return [item.id.slice(2),{left:item.left_fen??null,held:item.held_fen??0,spent:money?.actual??null}];
+   return [item.id.slice(2),{left:item.left_fen??null,held:item.held_fen??0,spent:typeof money==='number'?money:null}];
   }));
   return {people,spent:total?.actual??null,unpriced:total?total.byKind.reduce((sum,kind)=>sum+(kind.unpriced?kind.calls:0),0):null};
  }

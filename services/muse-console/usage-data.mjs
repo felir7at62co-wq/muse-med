@@ -94,10 +94,13 @@ export async function usageLedger({read,params,names,span,chatTokens,focusAccoun
  const items=wallets.items??[];
  // A 停用 account stays out of the tree until the 已停用 filter asks for it, as on 额度 and 账号.
  const retired=new Set((names.members??[]).filter(member=>member.disabled).map(member=>member.id));
- const rows=usageRows(items,buildTree(items,{deptName,nameOf:names.nameOf,retired,showRetired:params.get('state')==='disabled'}));
+ const showRetired=params.get('state')==='disabled';
+ const rows=usageRows(items,buildTree(items,{deptName,nameOf:names.nameOf,retired,showRetired}));
+ // A link straight to one person still opens even when the list hides 停用 accounts; the tree keeps hiding them.
+ const allRows=showRetired?rows:usageRows(items,buildTree(items,{deptName,nameOf:names.nameOf,retired,showRetired:true}));
  const asked=focusAccount&&ACCOUNT.test(focusAccount)?focusAccount:ACCOUNT.test(params.get('who')??'')?params.get('who'):null;
  const wallet=walletId(params.get('wallet'))?params.get('wallet'):null;
- const focus=(asked?rows.find(row=>row.id==='p:'+asked):wallet?rows.find(row=>row.id===wallet):null)??(asked||wallet?null:rows[0]??null);
+ const focus=(asked?allRows.find(row=>row.id==='p:'+asked):wallet?allRows.find(row=>row.id===wallet):null)??(asked||wallet?null:rows[0]??null);
  if(!focus)return {error:asked||wallet?'这里没有你能看的':null,rows,focus:null,services:[],models:[],bots:[],days:[],tokens:null,hasCompany:items.some(item=>item.id==='company')};
  const who=whoFor(focus),{from,to}=span;
  let failure=null;

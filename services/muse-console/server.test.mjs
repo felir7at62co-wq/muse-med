@@ -1364,6 +1364,7 @@ test('账号 arranges everyone 部门 → 组 → 人 with role, 职位 and 上�
   assert.match(page,/<script src="\/console\/assets\/accounts\.js" defer><\/script>/);
   // Under a name: the short 部门 · 组, the sign-in name only on hover.
   assert.match(page,/<span class="two" title="c"><a class="nl" href="\/console\/quota\?who=u3"><b class="nm">&lt;丙&gt;<\/b><\/a><span>一组 · [^<]+<\/span><\/span>/);
+ assert.match(page,/data-key="p:u3"[^]*?¥700</,'the row prints the wallet\'s 本月已花');
   const admin=await app.get('adm','/console/admin');assert.equal(admin.status,200,'an administrator sees it too');
   assert.equal((await app.get('lead','/console/admin')).status,403);
   assert.equal((await app.get('c','/console/admin')).status,403);
@@ -1390,6 +1391,9 @@ test('a 停用 account stays out of 账号, 额度 and 用量 until the 停用 f
   assert.doesNotMatch(await (await app.get('own','/console/usage')).text(),/id=u4/,'用量 leaves it out');
   assert.match(await (await app.get('own','/console/usage?state=disabled')).text(),/id=u4/,'and can show it');
   assert.equal((await app.get('own','/console/quota?who=u4')).status,200,'a link to the person still opens their ledger row');
+  const ownUsage=await app.get('own','/console/usage/person?id=u4');
+  assert.equal(ownUsage.status,200,'and their own usage page opens too');
+  assert.match(await ownUsage.text(),/丁/);
   assert.doesNotMatch(await (await app.get('own','/console/tasks?new=1')).text(),/value="u4"/,'the task table does not offer it as a person');
  }finally{await app.close();}
 });
