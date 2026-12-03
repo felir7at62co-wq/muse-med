@@ -22,6 +22,7 @@ export interface UpscaleBatch {
   authorization_history?: (BudgetApproval & { limit_cny: string; at: string })[]
 }
 
+/** Saved upscale batches keyed first by decimal project ID and then by batch ID. */
 export type UpscaleBatches = Record<string, Record<string, UpscaleBatch>>
 
 const scale = 1_000_000n

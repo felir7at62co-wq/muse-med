@@ -1,11 +1,20 @@
 /** Reconcile the project's cloud conversion orders with the exact source result before paying. */
 import { JubianError, type JubianClient, type UpscaleCharge } from '@deepseek-ai/dsh-jubian'
 import { FAILED_STATUSES, readSubtaskPage, readTaskList, readTaskPage, responseRecords, SUCCESS_STATUSES,
-  type VideoTask } from '@deepseek-ai/dsh-jubian-api'
+  type VideoSubtask, type VideoTask } from '@deepseek-ai/dsh-jubian-api'
 import { z } from 'zod'
 
 const totalSchema = z.object({ total: z.number().int().nonnegative() })
 type ResultIdentity = { firstResultId: number; parentResultId: number }
+type UpscaleReuse = 'needs_verification' | 'terminal_failed' | 'spec_mismatch' | 'reusable' | 'pending'
+type ExistingUpscaleOrder = UpscaleCharge & {
+  provider_status: VideoTask['status']
+  reuse_state: UpscaleReuse
+  outputs: (Pick<VideoSubtask, 'subtask_id' | 'status' | 'model_id' | 'resolution'> & {
+    platform_id: string | null
+    has_video: boolean
+  })[]
+}
 
 function incomplete(): never {
   throw new JubianError('CONTRACT_CHANGED', '无法完整核对剧变高清原单、来源或收费归属。请按原任务继续查询，本次未发出高清申请。')
@@ -89,7 +98,7 @@ async function readConversionOrders(client: JubianClient, scriptId: number, sour
  * @returns One verified observation per provider charge.
  */
 export async function readUpscaleCharges(client: JubianClient, scriptId: number, sourceTaskIds: readonly number[], signal?: AbortSignal,
-  selected?: ResultIdentity) {
+  selected?: ResultIdentity): Promise<UpscaleCharge[]> {
   return (await readConversionOrders(client, scriptId, sourceTaskIds, signal, selected)).map(row => row.charge)
 }
 
@@ -103,7 +112,8 @@ export async function readUpscaleCharges(client: JubianClient, scriptId: number,
  * @returns Original order IDs, individual result specifications and reuse status. No submission.
  */
 export async function existingUpscaleOrders(client: JubianClient, scriptId: number, taskId: number,
-  selected: ResultIdentity, target: { modelId: string; platformId: string | undefined; resolution: string }, signal?: AbortSignal) {
+  selected: ResultIdentity, target: { modelId: string; platformId: string | undefined; resolution: string }, signal?: AbortSignal):
+Promise<ExistingUpscaleOrder[]> {
   const orders = await readConversionOrders(client, scriptId, [taskId], signal, selected)
   return await Promise.all(orders.map(async ({ detail, charge }) => {
     const raw = (await client.request({ method: 'POST', path: '/admin/aigc/video/task/sub/list?orderByColumn=createTime&orderBy=desc',
@@ -119,7 +129,7 @@ export async function existingUpscaleOrders(client: JubianClient, scriptId: numb
     const [result] = outputs
     const failed = (status: string | null) => FAILED_STATUSES.some(value => value === status)
     const succeeded = (status: string | null) => SUCCESS_STATUSES.some(value => value === status)
-    let reuse = 'needs_verification'
+    let reuse: UpscaleReuse = 'needs_verification'
     if (failed(detail.status) || outputs.some(row => failed(row.status))) reuse = 'terminal_failed'
     else if (result && outputs.length === 1) {
       const mismatch = (expected: string | undefined, actual: string | null) => Boolean(expected && actual && expected !== actual)

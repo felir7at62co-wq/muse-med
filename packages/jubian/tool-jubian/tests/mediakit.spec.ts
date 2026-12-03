@@ -18,7 +18,7 @@ const input = { operation: 'upscale', scriptId: 7, taskId: 14, videoUrl: 'https:
 const ready = { state: 'ready', jobKey, amount: '1.00', unit: 'CNY' } as const
 const digest = createHash('sha256').update(key).digest('hex')
 
-it('only blocks a different key on its original HD gateway source and leaves missing or inconsistent provenance for review', async () => {
+it('only blocks a different key on its original HD gateway source and holds requests when the original order binding is missing or conflicting', async () => {
   const ledger = await ledgerFixture()
   await route(ledger, gatewayFixture(), input)
   expect(await priorUpscaleGateway(ledger, key, 7, 14)).toBeUndefined()

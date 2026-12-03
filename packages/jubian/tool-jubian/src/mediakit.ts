@@ -64,7 +64,8 @@ export async function withMediaPostprocessLock<T>(ledger: JubianLedger, key: str
  * @param taskId - Original generation task.
  * @returns The original gateway job to query, when one exists.
  */
-export async function priorUpscaleGateway(ledger: JubianLedger, key: string, scriptId: number, taskId: number) {
+export async function priorUpscaleGateway(ledger: JubianLedger, key: string, scriptId: number, taskId: number):
+Promise<MuseMediaPostprocessJobKey | undefined> {
   const current = mediaPostprocessLedgerKey(key)
   for (const row of await ledger.records()) {
     if (row.method === 'video_upscale' && row.script_id === scriptId && row.upscale_source_task_id === taskId
