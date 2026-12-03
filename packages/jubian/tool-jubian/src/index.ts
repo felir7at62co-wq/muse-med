@@ -1475,7 +1475,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             ...(beforeVideoSend === undefined ? {} : { beforeVideoSend }),
             ...(promptRiskReview ? { promptRiskReview } : {}),
             ...(assertVideoModel ? { assertVideoModel } : {}),
-            ...(agent ? { assertGeneration: (episode: number | null) => assertGeneration(agent, episode) } : {}),
+            ...(agent ? { assertGeneration: (episode: number | null) => { assertGeneration(agent, episode) } } : {}),
             ...(selectionVideoModel ? { selectionVideoModel } : {}),
             ...(agent ? { cardReads: { store: cardReads, reader: agent.session.id } } : {}),
           })
@@ -1689,7 +1689,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       using release = releaseOnUserMessage(ctx, exec.agent)
       return await videoMethod(client, ledger, input, { image: image(), imageBatch, imageReferenceScan, videoSources, episodeDownloads,
         signal: exec.signal, release: release.signal, naming,
-        ...(agent ? { assertGeneration: (episode: number | null) => assertGeneration(agent, episode) } : {}),
+        ...(agent ? { assertGeneration: (episode: number | null) => { assertGeneration(agent, episode) } } : {}),
         ...(historicalVideoSourceVerification && input.method === 'sources'
           ? { recordHistoricalVideoSources: (rows) => { historicalVideoSources.set(args, rows) } } : {}),
         ...(characterReferenceGeneration === undefined ? {} : { characterReferenceGeneration }) })

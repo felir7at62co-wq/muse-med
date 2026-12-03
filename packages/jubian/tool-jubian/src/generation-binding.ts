@@ -43,9 +43,8 @@ export type GenerationSessionBinding = z.infer<typeof generationSessionBindingSc
  * @param binding - Recorded submission or source-review evidence.
  * @returns A detached identity with the model evidence omitted.
  */
-export function generationExecutionIdentity(
-  { model: _model, ...identity }: GenerationSessionBinding,
-): Omit<GenerationSessionBinding, 'model'> {
+export function generationExecutionIdentity(binding: GenerationSessionBinding): Omit<GenerationSessionBinding, 'model'> {
+  const { model: _model, ...identity } = binding
   return identity
 }
 

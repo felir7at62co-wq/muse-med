@@ -1322,7 +1322,7 @@ it('records the original native submission without a projected preview path when
   expect(h.calls.filter(call => call.method === 'PUT')).toEqual([{ method: 'PUT', path: '/aigc/storyboard' }])
 })
 
-it('stays pending when the held binding names a different submission of the same Session', async () => {
+it('reuses the held continuation for another submission of the same Session whose model differs', async () => {
   const h = await originalVideoFixture([], undefined, false, 'submit_video', false, true)
   const second = h.secondRun
   if (second?.binding === undefined) throw new Error('Expected the second recorded submission')
@@ -1344,9 +1344,8 @@ it('stays pending when the held binding names a different submission of the same
     const conflicting = createGenerationWatchNotice('Continue the first pack.')
     expect(await deliver(h.run.sessionId, conflicting, new AbortController().signal, undefined, undefined, h.run))
       .toBe('pending')
-    expect(resolved.agent.inbox.nextTurn.map(message => message.id)).toContain(held.id)
-    expect(resolved.agent.inbox.nextTurn.map(message => message.id)).not.toContain(conflicting.id)
-    expect(projection.stateOf(resolved.agent.session).notices[conflicting.id]).toBeUndefined()
+    expect(resolved.agent.inbox.nextTurn.map(message => message.id)).toEqual([held.id, conflicting.id])
+    expect(projection.stateOf(resolved.agent.session).notices[conflicting.id]).toBe('queued')
     expect(h.calls.filter(call => call.method === 'PUT')).toEqual([])
   } finally {
     release.resolve(undefined)
@@ -1695,9 +1694,10 @@ it('reuses a held continuation for another notice and preserves an explicitly se
   expect(h.agent.inbox.remove(MessageId(notice.id))).toBe(true)
   h.agent.inbox.append('next-step', queued)
   expect(await h.send(notice)).toBe('pending')
-  const changed = async () => { for await (const chunk of h.host.llm.stream({ ...selection, messages: [],
-    sessionId: h.agent.id, reasoningEffort: ReasoningEffortId('low') })) void chunk }
-  await expect(changed()).rejects.toThrow('original model request changed')
+  const changed = { ...selection, reasoningEffort: ReasoningEffortId('low') }
+  for await (const chunk of h.host.llm.stream({ ...changed, messages: [], sessionId: h.agent.id })) void chunk
+  // The held continuation keeps the selection captured at submission; a later selection request is not refused.
+  expect(h.adapter.requests.at(-1)).toMatchObject({ ...selection, sessionId: h.agent.id })
   for await (const chunk of h.host.llm.stream({ ...selection, messages: [] })) void chunk
   leave.resolve(undefined)
   await maintenance; await h.agent.whenIdle()
