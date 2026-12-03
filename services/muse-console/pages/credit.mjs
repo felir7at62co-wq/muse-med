@@ -50,7 +50,7 @@ ${row.kind==='person'?'':'<button class="btn dark" type="submit" name="op" value
  * @param {object} options Base path, form token, detail, wallet row, request id and return filters.
  * @returns {string} Detail region.
  */
-export function creditPanel({base,csrf,focus,row,newId,values,at}){
+export function creditPanel({base,csrf,focus,row,newId,values,at,isDisabled=()=>false}){
  const parts=[];
  if(row?.moves&&row.wallet)parts.push(moveForm({base,csrf,row,newId,values,at}));
  if(focus.error)parts.push(`<p class="note" role="alert">${escape(focus.error)}</p>`);
@@ -62,7 +62,7 @@ export function creditPanel({base,csrf,focus,row,newId,values,at}){
   ].join('')}</div>`);
  }
  parts.push(`<div class="cgrid">${[
-  table('谁给的',['','n','t'],focus.transfers.map(item=>[escape(item.actor_name??item.actor)+(item.reason?` · ${escape(item.reason)}`:''),(item.to===focus.id?'+':'−')+fen(item.fen),escape(time(item.at))])),
+  table('谁给的',['','n','t'],focus.transfers.map(item=>[escape(item.actor_name??item.actor)+(isDisabled(item.actor)?' <span class="tag">已停用</span>':'')+(item.reason?` · ${escape(item.reason)}`:''),(item.to===focus.id?'+':'−')+fen(item.fen),escape(time(item.at))])),
   focus.who?table('最近花的',['','n','t'],focus.charges.map(item=>[escape(serviceName(item.kind))+(item.model?` · ${escape(item.model)}`:'')+(item.bot?` · ${escape(whoText(focus.label,item.bot))}`:''),item.fen===null?`占 ${fen(item.held_fen)}`:fen(item.fen),escape(time(item.created_at))])):'',
  ].join('')}</div>`);
  return `<div class="cpanel">${parts.join('')}</div>`;
@@ -73,7 +73,7 @@ export function creditPanel({base,csrf,focus,row,newId,values,at}){
  * @param {{base:string,csrf:string,data:Awaited<ReturnType<import('../credit-data.mjs').creditData>>,notice?:string|null,done?:{op:string,yuan:string}|null,newId:()=>string,values?:{yuan?:string,reason?:string}|null}} input Console base path, form token, page data, a refusal text or the move just made, a request id maker (one per form) and the typed values to show again.
  * @returns {string} Page body.
  */
-export function creditBody({base,csrf,data,notice=null,done=null,newId,values=null,query=new URLSearchParams()}){
+export function creditBody({base,csrf,data,notice=null,done=null,newId,values=null,query=new URLSearchParams(),isDisabled=()=>false}){
  const [state,label]=MODE[data.mode]??['off','—'];
  const href=row=>base+'/quota?'+new URLSearchParams({...Object.fromEntries(query),view:'pools',...row.kind==='company'?{}:row.account?{who:row.account}:{wallet:row.id}});
  const peopleHref=base+'/quota'+(query.size?'?'+query:'');
@@ -88,12 +88,12 @@ export function creditBody({base,csrf,data,notice=null,done=null,newId,values=nu
   const sub=row.kind==='person'?'':splitText(data.splits.get(row.id)??[]);
   const days=row.kind==='person'?(row.daysLeft===null?'—':row.daysLeft>=365?'一年以上':row.daysLeft+' 天'):'';
   const spent=spentOf(row);
-  const line=`<div class="row crow ${row.kind}${focused?' on':''}"><a class="cn" style="padding-left:${row.depth*18}px" href="${escape(row.kind==='company'?link({}):href(row))}"${focused?' aria-current="true"':''}><b>${escape(row.label)}</b>${sub?`<span>${escape(sub)}</span>`:''}</a>
+  const line=`<div class="row crow ${row.kind}${focused?' on':''}"><a class="cn" style="padding-left:${row.depth*18}px" href="${escape(row.kind==='company'?link({}):href(row))}"${focused?' aria-current="true"':''}><b>${escape(row.label)}</b>${row.kind==='person'&&isDisabled(row.account)?' <span class="tag">已停用</span>':''}${sub?`<span>${escape(sub)}</span>`:''}</a>
 <span class="num${row.wallet.left!==null&&row.wallet.left<=0?' bad':''}">${fen(row.wallet.left)}</span><span class="num${spent?'':' off'}">${fen(spent)}${spent?`<small class="est">${SPEND_LINES.made} ${fen(row.splitFen.made)}<br>${SPEND_LINES.chat} ${fen(row.splitFen.chat)}</small>`:''}</span><span class="num${row.wallet.held?'':' off'}">${fen(row.wallet.held)}</span>
 <span class="num${row.wallet.received?'':' off'}">${fen(row.kind==='company'?null:row.wallet.received)}</span><span class="num${row.wallet.given?'':' off'}">${fen(row.wallet.given)}</span><span class="num off" title="照最近 7 天的花法还能撑几天">${escape(days)}</span></div>`;
-  return line+(focused?creditPanel({base,csrf,focus:data.focus,row,newId:newId(),values,at:href(row).split('?')[1]}):'');
+  return line+(focused?creditPanel({base,csrf,focus:data.focus,row,newId:newId(),values,at:href(row).split('?')[1],isDisabled}):'');
  });
- const orphan=data.focus&&!data.rows.some(row=>row.id===data.focus.id)?`<div class="card">${creditPanel({base,csrf,focus:data.focus,row:null,newId:newId(),values})}</div>`:'';
+ const orphan=data.focus&&!data.rows.some(row=>row.id===data.focus.id)?`<div class="card">${creditPanel({base,csrf,focus:data.focus,row:null,newId:newId(),values,isDisabled})}</div>`:'';
  const message=notice?`<p class="notice" role="alert">${escape(notice)}</p>`:done?`<p class="notice" role="status">${escape(DONE[done.op]??'已办')}${done.yuan?' '+escape(yuan(Number(done.yuan))):''}</p>`:'';
  // The same range switch the 用量 page offers: both pages' 已花 / 合计 cover the window it names.
  const rangeSeg=data.span?seg(data.ranges.map(item=>({label:item.label,on:item.id===data.range,href:link({range:item.id})})),'时间'):'';

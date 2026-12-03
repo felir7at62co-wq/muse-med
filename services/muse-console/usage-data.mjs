@@ -11,7 +11,7 @@
  * `estimated`. A charge whose basis is `unpriced` is 未定价, never ¥0.
  */
 import {serviceName,SERVICES,UNITS,buildTree,deptNameOf,taken,ACCOUNT,walletId} from './credit-data.mjs';
-import {spentQuery,whoFor} from './spent.mjs';
+import {spentQuery,spentByAccount,whoFor} from './spent.mjs';
 
 const DAY=86_400_000,PAGE=200,CHARGE_CAP=1000;
 const q=encodeURIComponent;
@@ -87,6 +87,12 @@ export async function usageLedger({read,params,names,span,chatTokens,focusAccoun
  const quiet=async path=>{try{return await taken(read,path);}catch(error){failure??=error.reason?error.message:'额度服务连不上，请稍后再试';return null;}};
  // The settled money of this window through the same query the 额度 page uses, so the two pages print one figure.
  const spent=await spentQuery(read,{who,from,to}).catch(error=>{failure??=error.reason?error.message:'额度服务连不上，请稍后再试';return null;});
+ // Every tree row's 已花 is the same window's settled money the 额度 page prints, not the wallet's lifetime spent.
+ const pools=rows.filter(item=>item.kind!=='person');
+ const [byAccount,...pooled]=await Promise.all([spentByAccount(read,span).catch(()=>null),
+  ...pools.map(item=>spentQuery(read,{who:whoFor(item),from,to}).catch(()=>null))]);
+ const poolSpent=new Map(pools.map((item,at)=>[item.id,pooled[at]?.actual??null]));
+ for(const item of rows)item.spentFen=item.kind==='person'?byAccount?.get(item.account)?.actual??null:poolSpent.get(item.id)??null;
  const summary=by=>quiet('/api/muse/credit/summary?by='+by+'&who='+q(who)+'&from='+from+'&to='+to);
  const person=focus.kind==='person';
  const [models,bots,days,charged]=await Promise.all([summary('model'),summary('bot'),summary('day'),

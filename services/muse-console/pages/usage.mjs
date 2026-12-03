@@ -110,7 +110,7 @@ function dayChart(series){
 const ledgerStats=(wallet,spent,company=false,ranges=null,range=null)=>{
  const cells=[['剩',wallet.left,' big'],['已花',spent?.actual??0,''],['占着',wallet.held,''],['收到',company?null:wallet.received,'']].filter(([,value])=>value!==null&&value!==undefined);
  const lines=spent?`<span class="sub">${SPEND_LINES.made} ${ledgerFen(spent.made)} · ${SPEND_LINES.chat} ${ledgerFen(spent.chat)}（${escape(ROUNDING)}）</span>`:'';
- const windowName=range&&ranges?`本${ranges.find(item=>item.id===range)?.label??''}`:'';
+ const windowName=range&&ranges?ranges.find(item=>item.id===range)?.label??'':'';
  return `<div class="stats">${cells.map(([label,value,size])=>`<div class="stat"><span class="sl">${label}${label==='已花'&&windowName?` · ${escape(windowName)}`:''}</span><span class="sv${size}${label==='剩'&&value<=0?' bad':''}">${ledgerFen(value)}</span>${label==='已花'?lines:''}</div>`).join('')}</div>`;
 };
 const serviceTable=data=>ledgerTable('服务',data.services,{label:item=>`<span class="leg"><span class="sw" style="background:${KIND_COLOR[item.key]??'var(--ink2)'}"></span>${escape(item.label)}</span>`,tokens:data.tokens});
@@ -131,7 +131,7 @@ export function usageBody({base,range,ranges,span,data}){
  const lines=data.rows.map(row=>{
   const on=data.focus?.id===row.id;
   return `<div class="row urow ${row.kind}${on?' on':''}"><a class="cn" style="padding-left:${row.depth*18}px" href="${escape(href(row))}"${on?' aria-current="true"':''}><b>${escape(row.label)}</b></a>
-<span class="num${row.wallet.left!==null&&row.wallet.left<=0?' bad':''}">${ledgerFen(row.wallet.left)}</span>${fenCell(row.wallet.spent)}${fenCell(row.wallet.held)}${fenCell(row.wallet.received,row.kind==='company')}</div>`;
+<span class="num${row.wallet.left!==null&&row.wallet.left<=0?' bad':''}">${ledgerFen(row.wallet.left)}</span>${fenCell(row.spentFen)}${fenCell(row.wallet.held)}${fenCell(row.wallet.received,row.kind==='company')}</div>`;
  });
  const focus=data.focus;
  // A 停用 account stays out of the tree until this asks for it, as on 额度 and 账号.

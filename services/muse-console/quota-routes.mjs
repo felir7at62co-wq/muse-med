@@ -56,7 +56,7 @@ export function createQuotaRoutes({base,gateway,secret,render,redirect}){
    for(const key of ['wallet','state','q','range'])if(params.has(key))poolParams.set(key,params.get(key));
    const pooled=await creditData({...inputs(ctx),params:poolParams});
    const done=completed?{op:completed.op,yuan:amountText(completed.fen)}:null;
-   const body=creditBody({base,csrf:csrf(ctx),data:{...pooled,rows:pooled.rows.filter(row=>row.kind!=='person')},notice,values,done,newId,query});
+   const body=creditBody({base,csrf:csrf(ctx),data:{...pooled,rows:pooled.rows.filter(row=>row.kind!=='person')},notice,values,done,newId,query,isDisabled:id=>ctx.names.isDisabled?.(id)===true});
    render(res,ctx,body,pooled.error&&code===200?502:code);return;
   }
   data??=await quotaPeople(inputs(ctx));
@@ -64,9 +64,9 @@ export function createQuotaRoutes({base,gateway,secret,render,redirect}){
   if(!data.error&&!showRetired)data={...data,rows:everyone.filter(row=>!retired.has(row.account))};
   // 已花 on every person row is the same window figure 额度, 用量 and 账号 print, not the wallet's lifetime spent.
   const spent=await spentByAccount(reader(ctx),spanOf('month',ctx.now)).catch(()=>null);
-  if(!data.error&&spent)data={...data,rows:data.rows.map(row=>{
-   const money=spent.get(row.account);
-   return {...row,spentFen:money?.actual??0,splitFen:money?{made:money.made,chat:money.chat}:null};
+  if(!data.error)data={...data,rows:data.rows.map(row=>{
+   const money=spent?.get(row.account);
+   return {...row,disabled:retired.has(row.account),spentFen:money?.actual??0,splitFen:money?{made:money.made,chat:money.chat}:null};
   })};
   if(!data.error)data={...data,retired:showRetired,retiredCount:retired.size};
   let detail=null;
