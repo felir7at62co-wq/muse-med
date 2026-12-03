@@ -83,6 +83,7 @@ const indexedRunSchema = z.object({
   binding: generationSessionBindingSchema.optional(),
   startedKeys: z.array(runId),
   paidProjects: z.record(runId, positiveId).optional(),
+  recovered: z.literal(true).optional(),
   dispatchOnly: z.literal(true).optional(),
   noSend: z.boolean(),
   dispatchFinished: z.boolean(),
@@ -274,17 +275,16 @@ export class GenerationWatchStore {
    * @param scriptId - Exact provider project whose budget a fresh operation would consume.
    * @param records - Current budget ledger, including its retained video reservations.
    * @param legacyProject - Verify the frozen preview when an older checkpoint omitted its billing project.
-   * @returns Original unpriced keys. Independent billing projects keep their own availability.
+   * @returns Original unpriced keys billed to the project, including recovered keys with unknown attribution.
    */
   async unpricedVideoKeys(scriptId: number, records: readonly { idempotency_key: string }[],
     legacyProject: (key: string, previewPath: string) => Promise<number | undefined>): Promise<string[]> {
     // The atomic index, not each per-run checkpoint, owns startedKeys. A budget check
     // reads one snapshot; it need not reopen every past episode's files on every charge.
-    let index: OwnershipIndex
-    try { index = ownershipV2Schema.parse(JSON.parse(await readFile(join(this.root, 'ownership.v2.json'), 'utf8'))) }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
-      throw error
+    let index = await this.readIndexFile('ownership.v2.json', ownershipV2Schema)
+    if (index === undefined && await this.readIndexFile('ownership.v1.json', ownershipSchema) !== 'zero-filled') return []
+    if (index === undefined || index === 'zero-filled') {
+      index = await withFileLock(join(this.root, 'ownership.v1.json'), async () => this.readIndex())
     }
     this.validateIndex(index)
     const known = new Set(records.map(record => record.idempotency_key))
@@ -294,26 +294,37 @@ export class GenerationWatchStore {
       if (known.has(key) || !entry.startedKeys.includes(key)) continue
       const saved = entry.paidProjects?.[key], project = saved ?? await legacyProject(key, owner.previewPath)
       if (saved === undefined && project !== undefined) await this.markDispatchStarted(owner.runId, key, project)
-      if (project === scriptId) keys.push(key)
+      if (project === scriptId || (project === undefined && entry.recovered === true)) keys.push(key)
     }
     return keys
   }
 
-  private async readIndex(): Promise<OwnershipIndex> {
-    let index: OwnershipIndex
-    try { index = ownershipV2Schema.parse(JSON.parse(await readFile(join(this.root, 'ownership.v2.json'), 'utf8'))) }
+  private async readIndexFile<T>(name: string, schema: z.ZodType<T>): Promise<T | 'zero-filled' | undefined> {
+    let text: string
+    try { text = await readFile(join(this.root, name), 'utf8') }
     catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      let legacy: z.infer<typeof ownershipSchema>
-      try { legacy = ownershipSchema.parse(JSON.parse(await readFile(join(this.root, 'ownership.v1.json'), 'utf8'))) }
-      catch (legacyError) {
-        if ((legacyError as NodeJS.ErrnoException).code !== 'ENOENT') throw legacyError
-        legacy = { version: 1, keys: {} }
-      }
-      index = { version: 2, keys: legacy.keys, runs: {} }
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+      throw error
     }
+    if (text.length > 0 && !/[^\x00]/u.test(text)) return 'zero-filled'
+    let parsed: unknown
+    try { parsed = JSON.parse(text) }
+    catch { throw new SyntaxError(`Generation watch index ${name} is not valid JSON; retain it for review`) }
+    return schema.parse(parsed)
+  }
+
+  private async readIndex(): Promise<OwnershipIndex> {
+    const current = await this.readIndexFile('ownership.v2.json', ownershipV2Schema)
+    const legacy = current === undefined || current === 'zero-filled'
+      ? await this.readIndexFile('ownership.v1.json', ownershipSchema) : undefined
+    const recover = current === 'zero-filled' || legacy === 'zero-filled'
+    const index: OwnershipIndex = current === undefined || current === 'zero-filled'
+      ? { version: 2, keys: legacy === 'zero-filled' ? {} : legacy?.keys ?? {}, runs: {} } : current
     const unreadable: string[] = []
     const history = await this.listAll((id) => { unreadable.push(id) })
+    if (recover && history.length === 0) {
+      throw new Error('The generation watch ownership index is zero-filled and has no recoverable checkpoints')
+    }
     for (const id of unreadable) {
       if (index.runs[id] === undefined) throw new GenerationWatchOwnershipConflict()
     }
@@ -329,7 +340,14 @@ export class GenerationWatchStore {
           || owner.previewPath !== pack.previewPath)) throw new GenerationWatchOwnershipConflict()
         index.keys[pack.key] = { runId: run.id, sessionId: run.sessionId, previewPath: pack.previewPath }
       }
-      index.runs[run.id] = indexedRun(run, true)
+      const checkpoint = indexedRun(run, true)
+      // The lost index contained the original send markers. Every recoverable key remains
+      // fenced and may require billing reconciliation until its reservation is found.
+      if (recover) {
+        checkpoint.recovered = true
+        checkpoint.startedKeys = run.packs.map(pack => pack.key)
+      }
+      index.runs[run.id] = checkpoint
     }
     // A v1 key without its readable original record cannot be migrated by inference.
     for (const owner of Object.values(index.keys)) {

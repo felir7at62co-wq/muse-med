@@ -27,6 +27,13 @@ it.each(['v2', 'v1'] as const)('refuses unreadable %s ownership evidence', async
   await expect(f.store.claimOwnership(f.run)).rejects.toBeInstanceOf(SyntaxError)
 })
 
+it('propagates an ownership index read failure before claiming a run', async () => {
+  const f = await fixture()
+  await mkdir(join(f.root, 'ownership.v2.json'))
+  await expect(f.store.claimAndCreate(f.run)).rejects.toMatchObject({ code: 'EISDIR' })
+  expect(await f.store.load(f.run.id)).toBeUndefined()
+})
+
 it('reports a checkpoint removed after directory enumeration and rejects a directory checkpoint', async () => {
   const f = await fixture()
   await f.store.create(f.run)

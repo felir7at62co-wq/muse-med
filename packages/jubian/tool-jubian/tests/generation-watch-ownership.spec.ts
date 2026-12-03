@@ -46,6 +46,47 @@ it('refuses ambiguous historical or unreadable checkpoints rather than selecting
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
+it('retains recovered owners and keeps a missing reservation on hold after rebuilding', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'muse-watch-zeroed-'))
+  try {
+    const original = run(root, 'a', 'original-session', ['b'])
+    await new GenerationWatchStore(root).claimAndCreate(original)
+    for (const name of ['ownership.v1.json', 'ownership.v2.json']) await writeFile(join(root, name), Buffer.alloc(32))
+    const store = new GenerationWatchStore(root)
+    const signal = new AbortController().signal, key = original.packs[0]!.key
+    const unattributed = async () => undefined
+    expect(await store.fencedKeys([key, 'c'.repeat(64)], signal)).toEqual(new Set([key]))
+    expect(await store.unpricedVideoKeys(2, [], unattributed)).toEqual([key])
+    await expect(store.claimAndCreate(run(root, 'd', 'different-session', ['b']))).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+    expect(await store.claimAndCreate(run(root, 'e', 'original-session', ['f']))).toBe(true)
+    const restarted = new GenerationWatchStore(root)
+    expect(await restarted.unpricedVideoKeys(2, [], unattributed)).toEqual([key])
+    expect(await restarted.unpricedVideoKeys(2, [], async () => 1)).toEqual([])
+    expect(await restarted.unpricedVideoKeys(1, [], unattributed)).toEqual([key])
+    expect(await restarted.unpricedVideoKeys(1, [{ idempotency_key: key }], unattributed)).toEqual([])
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it('keeps invalid or ambiguous ownership histories closed after detecting a zero-filled index', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'muse-watch-zeroed-'))
+  try {
+    const store = new GenerationWatchStore(root)
+    const original = run(root, 'a', 'original-session', ['b'])
+    const fresh = run(root, 'c', 'next-session', ['d'])
+    const path = join(root, 'ownership.v2.json')
+    await writeFile(path, Buffer.alloc(32))
+    await expect(store.claimAndCreate(fresh)).rejects.toThrow('no recoverable checkpoints')
+    await writeFile(join(root, `${original.id}.json`), JSON.stringify(original))
+    const conflicting = run(root, 'e', 'different-session', ['b'])
+    await writeFile(join(root, `${conflicting.id}.json`), JSON.stringify(conflicting))
+    await expect(store.claimAndCreate(fresh)).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+    expect(await readFile(path)).toEqual(Buffer.alloc(32))
+    await writeFile(path, Buffer.from([0, 10]))
+    await expect(store.claimAndCreate(fresh)).rejects.toThrow('ownership.v2.json is not valid JSON')
+    expect(await store.load(fresh.id)).toBeUndefined()
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
 it('serializes competing owners and leaves the losing batch without partial claims', async () => {
   const root = await mkdtemp(join(tmpdir(), 'muse-watch-claims-'))
   try {
