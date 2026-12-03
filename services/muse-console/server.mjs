@@ -1200,7 +1200,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const kind=['asset','shot','poster'].includes(params.get('kind'))?params.get('kind'):'asset',showAll=params.get('all')==='1';
     const group=project.images[kind].length?kind:['asset','shot','poster'].find(key=>project.images[key].length);
     const pictures=group?project.images[group].map(item=>item.ref):[],strips=(showAll?project.episodes:project.episodes.slice(0,12)).flatMap(entry=>entry.refs);
-    const [thumbs,fulls]=await Promise.all([signed(ctx,[...pictures,...strips],'thumb'),signed(ctx,pictures,'full')]);
+    const recordRefs=project.records.flatMap(row=>row.refs??[]);
+    const [thumbs,fulls]=await Promise.all([signed(ctx,[...pictures,...strips],'thumb'),signed(ctx,[...pictures,...strips,...recordRefs],'full')]);
     picturePage(res,ctx,{active:'projects',title:project.name,body:projectBody({base,project,kind,thumbs,fulls,costWord:costWord(ctx),nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,showAll})+
      await feishuProjectPanel(ctx,'muse:'+project.name,csrf)});return;
    }

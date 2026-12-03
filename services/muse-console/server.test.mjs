@@ -39,7 +39,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger()}={}){
+async function serve({scriptsDepartments=null,connectors=null,computers=null,media=null,data=null,characters=null,videoProjects=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger()}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -90,7 +90,7 @@ async function serve({scriptsDepartments=null,connectors=null,computers=null,med
  const feedback={list:async()=>({total:1+created.length,items:[...created.map(entry=>entry.item),feedbackItem]}),get:async()=>null,update:async()=>({ok:true,ownerId:'u3'}),
   create:async(cookie,entry,context)=>{if(entry.requestId==='console-'+'9'.repeat(24))throw new SourceError('rate_limited',429);if(entry.requestId==='console-'+'8'.repeat(24))throw Object.assign(new SourceError('rate_limited',429),{reason:'今天已提交 20 条意见，请明天再试'});const item={id:String(created.length+1).padStart(32,'e'),ownerId:accounts[cookie],username:cookie,status:'new',revision:1,createdAt:new Date(now).toISOString(),attachments:[],history:[],...entry};created.push({cookie,entry,context,item});return item;},
   attachmentPath:(id,index)=>`/api/muse.feedback/${id}/attachments/${index}`};
- const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,...download?{download}:{},sources:{feedback,...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{}}}));
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,...download?{download}:{},sources:{feedback,...connectors?{connectors}:{},...computers?{computers}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{},...videoProjects?{videoProjects}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
  const get=(who,path,init={})=>fetch(origin+path,{...init,redirect:'manual',headers:{...init.headers,...who?{cookie:'__Host-muse='+who}:{}}});
@@ -857,6 +857,8 @@ test('projects come from the recorded project of each generation; a project belo
   assert.ok(mine.includes('https://tos.test/'+ref(1)+'?full'),'a picture opens the file itself');
   assert.match(mine,/<span class="pic" role="img" aria-label="小厨房 夜">/,'an output the gateway does not sign shows as an empty frame');
   assert.match(mine,/第1集/);assert.match(mine,/12 秒/);
+  assert.match(mine,new RegExp(`<a class="film" href="https://tos\\.test/${ref(3)}\\?full"[^>]*aria-label="播放第1集成片"`),'a made clip opens the film itself from the episode it belongs to');
+  assert.match(mine,/class="act"><a class="btn" href="https:\/\/tos\.test\/[^"]+\?full"[^>]*>播放<\/a>/,'a done video in 生成记录 plays its own clip');
   assert.match(mine,/<span class="num mask">—<\/span>/,'丁\'s money is hidden from 丙');
   assert.ok(!mine.includes('¥0.80'),'丁\'s ¥0.80 is not shown to 丙');
   const all=await (await app.get('own',page)).text();

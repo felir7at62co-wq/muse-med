@@ -140,6 +140,7 @@ export function projectDetail(db,name,{scope,state=null,opens=null}){
  return {name,script,stage:stageOf({videos,assets},script),members:[...members].sort((a,b)=>b[1]-a[1]).map(([id])=>id),images,
   episodes:[...episodes.values()].sort((a,b)=>a.episode-b.episode).map(entry=>({...entry,by:[...entry.by].sort((a,b)=>b[1]-a[1])[0]?.[0]??null,refs:entry.refs.slice(0,14)})),
   records:rows.slice(0,RECORD_PAGE).map(row=>({id:row.id,account:row.account_id,kind:row.kind,purpose:purposeOf(row),status:row.status,model:row.model,prompt:row.prompt_preview??'',episode:Number.isInteger(row.episode)?row.episode:null,at:row.started_at,error:row.error_kind??null,
+   refs:row.status==='done'?outputsOf(row).map(item=>item.ref):[],
    fen:seesAccount(scope,row.account_id)&&row.cost_fen!==null&&row.cost_state!=='unpriced'?Number(row.cost_fen):null,priceVisible:seesAccount(scope,row.account_id)})),
   spend:[...spend.values()].map(entry=>({...entry,total:entry.image+entry.video})).sort((a,b)=>b.total-a.total),
   jobs:rows.length};
