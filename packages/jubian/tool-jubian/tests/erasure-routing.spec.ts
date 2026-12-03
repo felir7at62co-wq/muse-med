@@ -127,6 +127,22 @@ it('resumes legacy gateway and native reservations without querying a new catalo
   expect(f.gateway.submitMediaPostprocess).toHaveBeenCalledTimes(1)
 })
 
+it('remembers a failed pre-upgrade gateway job when retrying the source on Jubian', async () => {
+  const f = await fixture()
+  await f.run('old-gateway', { erase_provider: 'muse_gateway' })
+  // The old release persisted the gateway binding without a source-scoped attempt or migration index.
+  await rm(join(f.root, 'subtitle-erasure'), { recursive: true })
+  vi.mocked(f.gateway.statusMediaPostprocess).mockResolvedValue({ state: 'failed' })
+
+  await expect(f.run('after-upgrade')).resolves.toMatchObject({ erase_model_id: yudian.modelId, accepted_task_id: '601' })
+  expect(f.gateway.statusMediaPostprocess).toHaveBeenCalledWith(jobKey, undefined)
+  f.remote.job = 'failed'
+  await expect(f.run('next-route')).resolves.toMatchObject({ erase_model_id: volc.modelId, accepted_task_id: '602' })
+  await expect(f.run('exhausted')).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  expect(f.writes.map(write => write.modelId)).toEqual([yudian.modelId, volc.modelId])
+  expect(f.gateway.submitMediaPostprocess).toHaveBeenCalledTimes(1)
+})
+
 it('reports exhausted routes and rejects conflicting explicit gateway constraints without submitting', async () => {
   const f = await fixture()
   f.remote.rows = []
