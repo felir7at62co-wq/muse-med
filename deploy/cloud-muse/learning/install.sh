@@ -1,0 +1,44 @@
+#!/bin/bash
+# Install the transcription scorer on the cloud server, as root. Run it again to update the script.
+#   install.sh           copy transcript_score.py, create .learning-score/ and the root state folder, install and enable the path unit
+#   install.sh --remove  stop and remove the path unit, its service and the scripts (results, the log and the daily counts stay)
+# It scores nothing itself.
+set -euo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DEST=/opt/muse/learning-score
+W=/var/lib/muse-cloud/workspace
+TOOLS=$W/tools
+Q=$W/.learning-score
+STATE=/var/lib/muse-learning-score
+ORIGINALS=/var/lib/muse-shell-import
+PY=/usr/bin/python3
+UNITS=/etc/systemd/system
+U="muse-learning-score.service muse-learning-score.path"
+[ "$(id -u)" = 0 ] || { echo "STOP: run as root" >&2; exit 1; }
+if [ "${1:-}" = --remove ]; then
+  systemctl disable --now muse-learning-score.path 2>/dev/null || true
+  for u in $U; do rm -f "$UNITS/$u"; done
+  rm -f "$DEST/transcript_score.py" "$TOOLS/transcript_score.py"
+  systemctl daemon-reload
+  echo "removed; $Q, $STATE and the log are left as they are"
+  exit 0
+fi
+id muse-cloud >/dev/null || { echo "STOP: no user muse-cloud" >&2; exit 1; }
+[ -x "$PY" ] || { echo "STOP: $PY missing" >&2; exit 1; }
+[ -d "$ORIGINALS" ] || { echo "STOP: no originals at $ORIGINALS" >&2; exit 1; }
+"$PY" -I -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$HERE/transcript_score.py"
+# The workspace belongs to muse-cloud; refuse to chown or chmod through a symlink planted there.
+for d in "$TOOLS" "$Q" "$Q/requests" "$Q/done"; do [ ! -L "$d" ] || { echo "STOP: $d is a symlink" >&2; exit 1; }; done
+install -d -m 0755 "$DEST"
+install -m 0755 "$HERE/transcript_score.py" "$DEST/transcript_score.py"
+[ -d "$TOOLS" ] || install -d -o muse-cloud -g muse-cloud -m 0755 "$TOOLS"
+install -o root -g root -m 0755 "$HERE/transcript_score.py" "$TOOLS/transcript_score.py"
+install -d -o root -g root -m 0755 "$Q"
+install -d -o muse-cloud -g muse-cloud -m 0770 "$Q/requests"
+install -d -o root -g root -m 0755 "$Q/done"
+install -d -o root -g root -m 0700 "$STATE"
+for u in $U; do install -m 0644 "$HERE/$u" "$UNITS/$u"; done
+systemctl daemon-reload
+systemctl enable --now muse-learning-score.path
+echo "path: $(systemctl is-enabled muse-learning-score.path), $(systemctl is-active muse-learning-score.path)"
+echo "tools/MANIFEST.md line: $TOOLS/transcript_score.py $(stat -c %s "$TOOLS/transcript_score.py") bytes sha256 $(sha256sum "$TOOLS/transcript_score.py" | cut -d' ' -f1)"

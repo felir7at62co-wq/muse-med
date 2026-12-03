@@ -98,6 +98,23 @@ python3 media_restore.py status <id>
 
 日志在 `/var/log/muse-raw-to-tos.log` 和 `/var/log/muse-media-restore.log`。以 root 运行 [`media-tos/install.sh`](media-tos/install.sh) 会安装两个脚本、请求文件夹和各个单元，并启用定时器和路径单元。`systemctl disable --now muse-media-restore.path` 停止处理请求，`systemctl disable --now muse-raw-to-tos.timer` 停止每小时的挪动。`install.sh --remove` 移除两组单元和两个脚本，保留清单、索引和日志。`requests/` 里若留有非空目录，路径单元会一直被触发，直到触发次数上限把它停掉；删掉该目录后重启 `muse-media-restore.path`。
 
+## 学习循环的转写打分
+
+[`learning/transcript_score.py`](learning/transcript_score.py) 不调用模型，逐句比较转写和原稿。它从两边读出台词行（`说话人（括注）：台词`）；原稿的分集可能和成片不同，所以把整部剧当一条序列对齐，再切回转写的分集。一对可以是一句对一句，也可以是一句对另一边相邻的两句。原稿每句的结果是对上、有出入、缺或多；转写覆盖范围之前或之后的原稿台词不计入，除非用 `--full` 说明转写是整部。每集和合计给出台词对上率（对上的原稿台词字数占比）、说话人正确率（对上的句子里说话人名字相同的比例）和认人正确率（按全剧最常见的名字对应换算后相同的比例）。平均每集不到三句台词的原稿当作小说体，拒绝比较。
+
+```sh
+python3 transcript_score.py score <original> <transcription> [--episodes 1-20] [--full] [--aliases 人物表.json] [--json]
+python3 transcript_score.py diff <original> <transcription> [--asr 转写生产/<drama>/transcript/raw] [--out file.md]
+python3 transcript_score.py request <folder> --shell <id> [--production] [--episodes 1-20] [--full] [--by "<Bot name>"] [--wait 120]
+python3 transcript_score.py status <id>
+```
+
+`score` 只打印数字，从不输出任何一边的句子、名字或词语。`diff` 把两边文字并排列出，用于原稿已经解禁的学习剧；给了 ASR 分段时，它为每句没对上的台词加上成片时间和一个猜测（转写漏写、成片删了、拍摄时加的），由审阅者回片核对。两个命令都接受一个 `第N集.md` 文件夹，或一个带 `第N集` 标题的文件。
+
+Bot 读不到 `/var/lib/muse-shell-import` 里藏着的原稿。Bot 用 `/var/lib/muse-cloud/workspace/tools/transcript_score.py` 的 `request` 为 `剧本库/<folder>` 排队，加 `--production` 时为 `转写生产/<folder>/episodes`；它往 `.learning-score/requests/` 写一个请求文件并打印编号，加 `--wait` 时打印分数。`muse-learning-score.path` 触发 `muse-learning-score.service`，后者以 root 身份、不联网运行 `serve`，并把每个请求都当作不可信输入：请求必须是不超过 16 KB 的普通文件，编号与文件名一致，剧壳编号是数字，文件夹名不含 `/` 也不以点开头，每个目录都从根逐级打开、不跟随符号链接。每部原稿每个 UTC 日最多打四次分，够考试日两个技能版本各跑两次，这样谁都没法照着考题分数反复改转写。结果只有数字和原因、不含文字，写到 `.learning-score/done/<id>.json`；请求日志和当日计数放在只有 root 能读的 `/var/lib/muse-learning-score`。
+
+日志在 `/var/log/muse-learning-score.log`。以 root 运行 [`learning/install.sh`](learning/install.sh) 会把脚本装到 `/opt/muse/learning-score` 和工作区 tools，建好文件夹，启用路径单元，并打印要写进 `tools/MANIFEST.md` 的一行。`install.sh --remove` 移除单元和脚本，保留结果、日志和计数。
+
 ## 回滚与清理
 
 运行 [`./rollback.sh S --check-only`](rollback.sh) 查看回滚计划。切换后的检查失败时运行 `./rollback.sh S`。该命令恢复先前的配置目录、服务 drop-in 和云端配置，带回当前用户设置，并确认正在提供先前版本的客户端。它只解除本次发布设置的转写暂停。仅在状态受损时使用 `--restore-state`，恢复备份会覆盖切换后新增的 Bot 和会话变更。

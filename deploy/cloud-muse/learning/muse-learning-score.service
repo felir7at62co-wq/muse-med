@@ -1,0 +1,16 @@
+[Unit]
+Description=Score requested transcriptions against the held original scripts and write numbers only
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 -I /opt/muse/learning-score/transcript_score.py serve
+Nice=10
+TimeoutStartSec=30min
+PrivateNetwork=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/muse-cloud/workspace/.learning-score /var/lib/muse-learning-score
+StandardOutput=append:/var/log/muse-learning-score.log
+StandardError=append:/var/log/muse-learning-score.log

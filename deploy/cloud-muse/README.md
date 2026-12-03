@@ -98,6 +98,23 @@ Restored copies are temporary. Two hours after the last session write and the la
 
 The logs are `/var/log/muse-raw-to-tos.log` and `/var/log/muse-media-restore.log`. [`media-tos/install.sh`](media-tos/install.sh), run as root, installs both scripts, the request folders and the units, and enables the timer and the path unit. `systemctl disable --now muse-media-restore.path` stops serving requests, and `systemctl disable --now muse-raw-to-tos.timer` stops the hourly move. `install.sh --remove` removes both units and both scripts and keeps the manifests, the index and the logs. A non-empty directory inside `requests/` keeps triggering the path unit until its trigger limit stops it; remove that directory and restart `muse-media-restore.path`.
 
+## Transcription scoring for the learning loop
+
+[`learning/transcript_score.py`](learning/transcript_score.py) compares a transcription with the original script line by line without calling a model. It reads dialogue lines (`speaker (note): line`) from both sides, aligns the whole drama as one sequence because the original may split episodes differently from the finished video, and cuts the result back into the transcription's episodes. A pair may be one line against one, or one line against two consecutive lines on the other side. Each original line ends as matched, differing, missing or extra; original lines before or after the transcription's range are not counted unless `--full` says the transcription covers the whole drama. Per episode and in total it reports the dialogue match rate (the share of the original's dialogue characters that match), the speaker rate (matched lines with the same speaker name) and the person rate (the same after the drama-wide most frequent name mapping). An original with fewer than three dialogue lines per episode is refused as prose.
+
+```sh
+python3 transcript_score.py score <original> <transcription> [--episodes 1-20] [--full] [--aliases 人物表.json] [--json]
+python3 transcript_score.py diff <original> <transcription> [--asr 转写生产/<drama>/transcript/raw] [--out file.md]
+python3 transcript_score.py request <folder> --shell <id> [--production] [--episodes 1-20] [--full] [--by "<Bot name>"] [--wait 120]
+python3 transcript_score.py status <id>
+```
+
+`score` prints numbers only and never a line, name or phrase of either side. `diff` prints both texts side by side for a learning drama whose original has been released; given the ASR segments, it adds the video time of each unmatched line and a guess for the reviewer to check against the video (missed by the transcription, cut from the video, added in the shoot). Both take a folder of `第N集.md` files or one file with `第N集` headings.
+
+Bots cannot read the held originals in `/var/lib/muse-shell-import`. A Bot runs `request` from `/var/lib/muse-cloud/workspace/tools/transcript_score.py` for `剧本库/<folder>`, or for `转写生产/<folder>/episodes` with `--production`; it writes one request file into `.learning-score/requests/` and prints the id, and with `--wait` the numbers. `muse-learning-score.path` starts `muse-learning-score.service`, which runs `serve` as root without network access and treats each request as untrusted: a regular file of at most 16 KB whose id matches its file name, a numeric original id, a folder name without `/` or a leading dot, and every directory opened from its root without following symlinks. Each original is scored at most four times per UTC day, enough for two skill versions twice each on an exam day, so nobody can tune a transcription against the exam's numbers. The result, numbers and a reason but no text, goes to `.learning-score/done/<id>.json`; the request log and the daily counts stay in the root-only `/var/lib/muse-learning-score`.
+
+The log is `/var/log/muse-learning-score.log`. [`learning/install.sh`](learning/install.sh), run as root, installs the script into `/opt/muse/learning-score` and the workspace tools, creates the folders, enables the path unit, and prints the line for `tools/MANIFEST.md`. `install.sh --remove` removes the units and the scripts and keeps the results, the log and the counts.
+
 ## Roll back and clean up
 
 Run [`./rollback.sh S --check-only`](rollback.sh) to review the rollback plan. Run `./rollback.sh S` after a failed post-switch check. It restores the previous profile, release drop-ins and cloud config, carries back current owner settings, and confirms that the previous client is served. It lifts only the transcription pause set by this release. Use `--restore-state` only to recover from state damage. Restoring the backup replaces Bot and session changes made since the switch.

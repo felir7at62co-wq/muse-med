@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch for Bot requests to score a transcription against its held original script
+
+[Path]
+DirectoryNotEmpty=/var/lib/muse-cloud/workspace/.learning-score/requests
+PathChanged=/var/lib/muse-cloud/workspace/.learning-score/requests
+Unit=muse-learning-score.service
+
+[Install]
+WantedBy=paths.target
