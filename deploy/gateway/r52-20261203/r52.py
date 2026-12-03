@@ -16,6 +16,8 @@ Root, on the server, except `local-trial`. Modes:
   stage-check    probe staging: r51's checks, the member's video project list, a company grant to the member that the ledger's own
                  answers report alike, and the console: its health, which pages answer whom, and where the member's grant shows
   stage-stop     stop both staging units and delete their folders
+  console-refresh <commit> <tar>   replace the staging console's app with git archive of <commit>, keeping its state, and restart it
+  reset-probe <admin|member>       give one staging probe account a fresh password kept in staging-passwords.json and restart
   activate       install the r52 drop-in, restart once and check GET /login 200 and GET /register 403; on failure remove it and return to r51
   after          read-only: same process, restarts, journal errors, nginx counts, model outcomes and ledger lines since activation
   undo [--dry-run]  remove the r52 drop-in and restart once onto r51 (same ledger and settings). The ledger's quick undo needs no
@@ -346,6 +348,11 @@ def stage():
         sys.exit('staging did not answer GET /login within 60 s; see journalctl -u ' + SUNIT)
     print('staging gateway started on 127.0.0.1:%d (model relay %d)' % (SPORT, MPORT), flush=True)
     print('export: exit %d %s' % export_once(), flush=True)
+    start_console()
+
+
+def start_console():
+    """Run the staging console from CS/app on CPORT, reaching only the staging gateway."""
     cprops = ['User=muse-console', 'Group=muse-console', f'WorkingDirectory={CS}/app', 'ProtectSystem=strict',
               f'ReadWritePaths={CS}/state {CS}/access {CS}/quota', 'ProtectHome=yes', 'PrivateTmp=yes', 'NoNewPrivileges=yes', 'MemoryMax=1G', 'UMask=0027']
     cenv = {'MUSE_CONSOLE_PORT': str(CPORT), 'MUSE_CONSOLE_GATEWAY_ORIGIN': f'http://127.0.0.1:{SPORT}', 'MUSE_CONSOLE_PUBLIC_ORIGIN': f'http://127.0.0.1:{CPORT}',
@@ -360,6 +367,36 @@ def stage():
     if not console_up():
         sys.exit('the staging console did not answer GET /console/healthz within 60 s; see journalctl -u ' + CUNIT)
     print('staging console started on 127.0.0.1:%d, reaching only the staging gateway' % CPORT)
+
+
+def console_refresh():
+    """Replace the staging console's app with git archive of <commit>, keeping its state, and restart it on CPORT.
+    usage: r52.py console-refresh <commit> <tar>"""
+    import re, tarfile
+    if len(sys.argv) < 4: sys.exit('usage: r52.py console-refresh <commit> <tar>')
+    commit, archive = sys.argv[2], Path(sys.argv[3])
+    if not re.fullmatch('[0-9a-f]{40}', commit): sys.exit('STOP: the commit must be 40 lowercase hex characters')
+    if not active(CUNIT) or not CS.exists(): sys.exit('STOP: the staging console is not running; run stage first')
+    if not archive.is_file(): sys.exit(f'STOP: {archive} is missing')
+    subprocess.run(['systemctl', 'stop', CUNIT], check=True)
+    app = CS / 'app'
+    shutil.rmtree(app)
+    app.mkdir(mode=0o755)
+    prefix = 'services/muse-console/'
+    with tarfile.open(archive) as t:
+        if t.pax_headers.get('comment') != commit: sys.exit('STOP: the console archive is not git archive of ' + commit[:10])
+        for m in t.getmembers():
+            parts = m.name.split('/')
+            if m.isdir() and (m.name + '/').startswith(('services/', prefix)): continue
+            if m.name.startswith('/') or '..' in parts or not m.isfile() or not m.name.startswith(prefix):
+                sys.exit('STOP: unexpected console archive member ' + m.name[:120])
+            target = app / m.name[len(prefix):]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(t.extractfile(m).read()); target.chmod(0o644)
+    for folder, _, _ in os.walk(app): os.chmod(folder, 0o755)
+    print('export: exit %d %s' % export_once(), flush=True)
+    start_console()
+    print('staging console refreshed from ' + commit[:10])
 
 
 def failed_stage_checks(steps):
@@ -435,7 +472,8 @@ def stage_check():
     row = next((w for w in items or [] if isinstance(w, dict) and w.get('id') == 'p:' + ids['member']), None)
     left_me = me.get('left_fen') if isinstance(me, dict) else None
     notes['oneNumber'] = {'me': left_me, 'walletsRow': row.get('left_fen') if isinstance(row, dict) else None}
-    steps['one-number'] = left_me == GRANT_FEN and isinstance(row, dict) and row.get('left_fen') == GRANT_FEN
+    # Both reads must report the same money, which includes this transfer; repeated stage-checks add another grant each run.
+    steps['one-number'] = isinstance(left_me, (int, float)) and isinstance(row, dict) and row.get('left_fen') == left_me and left_me >= GRANT_FEN
     # The console: up, and which pages answer whom; where the member's ¥100.00 shows is recorded, not required.
     steps['console-up'] = active(CUNIT) and request(CPORT, 'GET', CONSOLE + '/healthz', timeout=5)[0] == 200
     notes['export'] = export_once()
@@ -650,10 +688,35 @@ def set_password():
     print('staging gateway restarted; sign in at /login with the new password')
 
 
+def reset_probe():
+    """Give one staging probe account a fresh password kept only in staging-passwords.json, then restart the staging gateway
+    so it reloads the account file. Prints statuses, never the password. usage: r52.py reset-probe <admin|member>"""
+    if len(sys.argv) < 3 or sys.argv[2] not in ('admin', 'member'): sys.exit('usage: r52.py reset-probe <admin|member>')
+    if not active(SUNIT): sys.exit('STOP: staging is not running; run stage first')
+    who = sys.argv[2]
+    secret_file = OPS / 'staging-passwords.json'
+    saved = json.loads(secret_file.read_text())
+    secret = secrets.token_hex(16)
+    script = ("const {openStore}=await import(process.argv[1]);const s=await openStore(process.argv[2]);"
+              "const a=s.list().find(x=>x.id===process.argv[3]);if(!a)throw Error('no such account');"
+              "await s.resetPassword(a.id,process.env.P_NEW);console.log('password updated for '+a.username);")
+    subprocess.run(['setpriv', '--reuid=muse-gateway', '--regid=muse-gateway', '--init-groups', NODE, '--input-type=module', '-e', script,
+                    f'{NEW_SUB}/store.mjs', f'{S}/accounts.json', saved['ids'][who]],
+                   check=True, env={'PATH': '/usr/bin:/bin', 'P_NEW': secret}, cwd=f'{NEW_SUB}')
+    saved[who] = secret
+    secret_file.write_text(json.dumps(saved)); secret_file.chmod(0o600)
+    subprocess.run(['systemctl', 'restart', SUNIT], check=True)
+    if not wait_up(SPORT): sys.exit('STOP: the staging gateway did not come back; see journalctl -u ' + SUNIT)
+    st, _, _ = request(SPORT, 'POST', '/login', form={'username': 'probe' + who, 'password': saved[who]})
+    if st != 303: sys.exit('STOP: the reset probe could not sign in (status %s)' % st)
+    print('probe ' + who + ' password reset and signed in; staging gateway restarted')
+
+
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else ''
     if mode == 'local-trial': return local_trial()
     modes = {'check': check, 'mode': set_mode, 'stage': stage, 'stage-check': stage_check, 'stage-stop': stage_stop, 'set-password': set_password,
+             'console-refresh': console_refresh, 'reset-probe': reset_probe,
              'activate': activate, 'after': after, 'undo': undo}
     if mode not in modes: sys.exit(__doc__)
     if os.geteuid() != 0: sys.exit('STOP: run as root')
