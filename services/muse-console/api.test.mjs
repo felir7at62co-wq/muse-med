@@ -262,9 +262,14 @@ test('Muse hands in scripts with where they came from; parents are taken from th
   assignClaim(app.state,{id:original.script.id,to:'u4',now:1});
   const taken=await post('tok-c',{scriptId:original.script.id,title:'新剧',kind:'original',episodes:[{order:1,content:'我也改'}]});
   assert.equal(taken.status,409);
-  assert.deepEqual(await taken.json(),{error:'claimed_by_other',claim:{account:'u4',at:1,name:'丁'}});
+  assert.deepEqual(await taken.json(),{error:'claimed_by_other',claim:{account:'u4',at:1,group:null,name:'丁'}});
   const listed=await (await app.api('tok-c','script?id='+original.script.id)).json();
-  assert.deepEqual(listed.script.claim,{account:'u4',at:1,name:'丁'},'a script says who is doing it');
+  // Owner 12-03: `hold` says the group a drama is held for (null for a claim not read into one), who and when, and its task rows.
+  const {tasks,...hold}=listed.script.hold;
+  assert.deepEqual(hold,{group:null,groupName:null,account:'u4',name:'丁',at:1,started:false},'a script says who is doing it');
+  assert.equal(tasks.length,1,'and the row its starter\'s group got');assert.equal(listed.script.claim,undefined,'`claim` became `hold`');
+  const rowsListed=(await (await app.api('tok-c','scripts')).json()).rows;
+  assert.ok(rowsListed.every(row=>!('claim' in row)&&'hold' in row),'every listed row says `hold`');
   // An unclaimed script is claimed first; the task table of the starter's group got a row for each drama started.
   releaseClaim(app.state,{id:original.script.id,account:'u4',now:2});
   const unclaimed=await post('tok-c',{scriptId:original.script.id,title:'新剧',kind:'original',episodes:[{order:1,content:'没认领就改'}]});

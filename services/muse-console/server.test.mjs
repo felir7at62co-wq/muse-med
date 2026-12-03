@@ -23,7 +23,7 @@ import {setQuota,setDepartmentQuota,setGroupQuota} from './quota.mjs';
 import {loadConfig} from './config.mjs';
 import {callsSchema} from './connectors.mjs';
 import {SourceError} from './sources.mjs';
-import {handIn,addVersion,claimOfScript,getScript} from './scripts.mjs';
+import {handIn,addVersion,claimOfScript,getScript,getEpisodes} from './scripts.mjs';
 import {backfillOrigins,guessAll} from './script-origins.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
 import {createTask,saveTask,getTask,deleteTask} from './tasks.mjs';
@@ -818,7 +818,7 @@ test('the current version keeps the Bot from before the library stored Bots per 
 test('whoever made a script, their lead and administrators edit an episode on the web and mark it final; others only read',async()=>{
  const app=await serve();
  try{
-  const mine=handIn(app.state,{body:{title:'人间烟火小厨娘',kind:'adapt',status:'checking',episodes:[{order:1,content:'第一集原文'},{order:2,content:'第二集原文'}]},account:'u3',accountName:'<丙>',group:'一组',canEditAny:false,now:Date.now()});
+  const mine=handIn(app.state,{body:{title:'人间烟火小厨娘',kind:'adapt',status:'checking',episodes:[{order:1,content:'第一集原文'},{order:2,content:'第二集原文'}]},account:'u3',accountName:'<丙>',group:'一组',holdGroup:'u2',canEditAny:false,now:Date.now()});
   const bots=addVersion(app.state,{scriptKey:'folder:灶上有名',meta:{title:'灶上有名',status:'transcribing',kind:'transcribe'},episodes:[{order:1,title:'第1集',content:'转写'}],submittedBy:'转写1',submittedAt:Date.now(),source:'folder'});
   const page=async(who,path)=>(await app.get(who,path)).text();
   const here='/console/scripts/'+mine.id;
@@ -1442,45 +1442,94 @@ test('a 停用 account stays out of 账号, 额度 and 用量 until the 停用 f
  }finally{await app.close();}
 });
 
-test('我认领的: one person claims a script, the library says who is doing it, and the claim can be handed on',async()=>{
+test('剧本库: a member selects a script for their group, the library says which group holds it, and it can be handed on',async()=>{
  const app=await serve();
+ // A page script's request: the same form, asking for JSON.
+ const json=(who,path,fields)=>app.get(who,path,{method:'POST',headers:{origin:PUBLIC,'content-type':'application/x-www-form-urlencoded',accept:'application/json'},body:new URLSearchParams({...fields,csrf:formToken(app.secret,who)}).toString()});
+ const live=()=>app.state.prepare('SELECT id,title,group_lead,script_id FROM tasks WHERE deleted_at IS NULL ORDER BY id').all().map(row=>[row.title,row.group_lead,row.script_id]);
  try{
   addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'<盛夏芬德拉>',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
   const list=await (await app.get('c','/console/scripts')).text();
-  assert.match(list,/href="\/console\/scripts\?claimed=me"[^>]*>[^]*?我的剧本<\/a>/,'the sidebar has 我的剧本, its own address unchanged');
-  const mine=await (await app.get('c','/console/scripts?claimed=me')).text();
-  assert.match(mine,/<h1>我的剧本<\/h1>/);assert.match(mine,/没有剧本/);
+  assert.match(list,/href="\/console\/scripts\?claimed=me"[^>]*>[^]*?我的剧本<\/a>/,'the sidebar entry stays until the console UX line removes it');
+  // 我的剧本 is gone (owner 12-03): its old address opens 我们组的 in the shared library.
+  const moved=await app.get('c','/console/scripts?claimed=me&sort=chars');
+  assert.equal(moved.status,303);assert.equal(moved.headers.get('location'),'/console/scripts?sort=chars&who=ours');
+  const ours=await (await app.get('c','/console/scripts?who=ours')).text();
+  assert.match(ours,/<h1>剧本库<\/h1>/);assert.match(ours,/aria-current="page">我们组的<\/a>/);assert.match(ours,/没有剧本/);
+  // The row offers 选中 to anyone in a group, in place; someone in no group sees none.
+  assert.match(list,/<div class="row scr hov" id="s1" data-key="s1">[^]*?<form method="post" action="\/console\/scripts\/1\/claim" data-act="select">[^]*?name="return" value="\/console\/scripts">[^]*?>选中<\/button>/);
+  assert.doesNotMatch(await (await app.get('d','/console/scripts')).text(),/data-act="select"/,'丁 is in no group');
+  // The page script by its version, so a new build is never read from a stale cache.
+  const src=/<script src="(\/console\/assets\/library\.js\?v=[0-9a-f]{10})" defer><\/script>/.exec(list)?.[1];
+  assert.ok(src);
+  const asset=await app.get('c',src);
+  assert.equal(asset.status,200);assert.match(asset.headers.get('cache-control'),/immutable/);
   const page=await (await app.get('c','/console/scripts/1')).text();
-  assert.match(page,/data-claim="none"/);assert.doesNotMatch(page,/还没人认领/);assert.match(page,/action="\/console\/scripts\/1\/claim"[^]*?我来做/);
-  const claimed=await app.post('c','/console/scripts/1/claim',{});
-  assert.equal(claimed.status,303);
-  assert.match(await (await app.get('c','/console/scripts/1')).text(),/做这份：<\/b>.*?&lt;丙&gt;（你）/);
-  assert.match(await (await app.get('c','/console/scripts?claimed=me')).text(),/<a href="\/console\/scripts\/1">/,'it is in 我认领的');
-  const other=await app.post('d','/console/scripts/1/claim',{});
-  assert.equal(other.status,409,'someone else cannot take it');
-  assert.match(await (await app.get('d','/console/scripts/1')).text(),/做这份：<\/b>.*?&lt;丙&gt;/);
-  assert.equal((await app.post('d','/console/scripts/1/release',{})).status,403,'and cannot release it');
-  assert.equal((await app.post('c','/console/scripts/1/release',{})).status,303,'its claimant can');
+  assert.match(page,/data-claim="none"/);assert.match(page,/action="\/console\/scripts\/1\/claim" data-act="select">[^]*?>选中<\/button>/);
+  // 选中 from the list comes back to the list with the row lit (`did`), and the group holds it with a task row.
+  const claimed=await app.post('c','/console/scripts/1/claim',{return:'/console/scripts?sort=chars'});
+  assert.equal(claimed.status,303);assert.equal(claimed.headers.get('location'),'/console/scripts?sort=chars&did=select.1#s1');
+  assert.deepEqual(live(),[['<盛夏芬德拉>','u2',1]]);
+  const lit=await (await app.get('c','/console/scripts?sort=chars&did=select.1')).text();
+  assert.match(lit,/<div class="row scr hov held" id="s1" data-key="s1" data-did="select">[^]*?<span class="hb"><span class="av mini"[^>]*>&lt;<\/span>组长乙组已选<\/span><span>&lt;丙&gt;（你） · [^<]+<\/span>[^]*?<a class="tk" href="\/console\/tasks\?view=table#t1">任务 #1<\/a>[^]*?<span class="okchip">/,'held: the group, who and when, its task row, and the confirmation');
+  assert.match(await (await app.get('c','/console/scripts/1')).text(),/做这份：<\/b><span class="hb">.*?组长乙组已选<\/span><span>&lt;丙&gt;（你） · /);
+  const listOf=async who=>(await app.get(who,'/console/scripts?who=ours')).text();
+  assert.match(await listOf('c'),/<a href="\/console\/scripts\/1">/,'it is in 我们组的');
+  assert.match(await listOf('lead'),/<a href="\/console\/scripts\/1">/,'for the whole group');
+  assert.doesNotMatch(await listOf('d'),/<a href="\/console\/scripts\/1">/,'and not for another group');
+  const seen=await (await app.get('d','/console/scripts')).text();
+  assert.match(seen,/组长乙组已选[^]*?<span class="tk"><span class="tg c-blue">已进任务<\/span><\/span>/,'someone who does not see the row reads 已进任务 without its number');
+  assert.doesNotMatch(seen,/id="rel-1"/,'and gets no 放回');
+  // The same through a page script: JSON with the row as the list renders it.
+  const again=await json('d','/console/scripts/1/claim',{return:'/console/scripts'});
+  assert.equal(again.status,409);
+  const refused=await again.json();
+  assert.equal(refused.code,'no_group');assert.match(refused.message,/不在任何组/);assert.match(refused.row,/^<div class="row scr hov held" id="s1"[^]*?<span class="rowerr" role="alert">/);
+  assert.equal((await app.post('d','/console/scripts/1/release',{})).status,403,'and cannot put it back');
+  // 放回 says which rows it withdraws, with their people and days, before it does.
+  const row=app.state.prepare('SELECT id,version FROM tasks WHERE deleted_at IS NULL').get();
+  saveTask(app.state,{id:row.id,version:row.version,actor:'u2',changes:{editor:'u3',start:'2099-01-05',due:'2099-01-12'},now:Date.now()});
+  const asked=await (await app.get('c','/console/scripts')).text();
+  assert.match(asked,/<a class="btn ghost sm scr-act" href="#rel-1" data-open="rel-1">放回<\/a>/);
+  assert.match(asked,/<div class="relbox" id="rel-1">[^]*?会撤掉：[^]*?<li>任务 #1 &lt;盛夏芬德拉&gt; · 组长乙组 · 编辑 &lt;丙&gt; · 01-05 → 01-12<\/li>[^]*?data-act="release"[^]*?确认放回/);
+  // A row that has started keeps the drama: no 放回, and a forced one is refused with the row named.
+  saveTask(app.state,{id:row.id,version:row.version+1,actor:'u2',changes:{start:'2020-01-05'},now:Date.now()});
+  assert.match(await (await app.get('c','/console/scripts')).text(),/title="先在任务表撤掉开工的那一行才能放回"><span class="tg c-orange">已开工/);
+  const blocked=await app.post('c','/console/scripts/1/release',{return:'/console/scripts'});
+  assert.equal(blocked.headers.get('location'),'/console/scripts?e=task_started.1#s1');
+  assert.match(await (await app.get('c','/console/scripts?e=task_started.1')).text(),/<span class="rowerr" role="alert"><a href="\/console\/tasks\?view=table#t1">任务 #1<\/a> 已开工，先在任务表撤掉再放回。<\/span>/);
+  assert.equal((await (await json('c','/console/scripts/1/release',{return:'/console/scripts'})).json()).code,'task_started');
+  saveTask(app.state,{id:row.id,version:row.version+2,actor:'u2',changes:{start:'2099-01-05'},now:Date.now()});
+  const put=await json('c','/console/scripts/1/release',{return:'/console/scripts'});
+  assert.equal(put.status,200);
+  const back=await put.json();
+  assert.equal(back.ok,true);assert.match(back.row,/^<div class="row scr hov" id="s1" data-key="s1" data-did="release">[^]*?data-act="select"[^]*?<span class="okchip"><span class="tg c-green">已放回<\/span>/,'the row comes back free, offering 选中 again, and says 已放回');
+  assert.deepEqual(live(),[],'its row is withdrawn');
   assert.match(await (await app.get('c','/console/scripts/1')).text(),/data-claim="none"/);
+  // 改给: a lead within the group; clearing it puts it back the same way.
   assert.equal((await app.post('lead','/console/scripts/1/assign',{to:'u4'})).status,403,'a lead cannot hand it outside their group');
   assert.equal((await app.post('lead','/console/scripts/1/assign',{to:'u3'})).status,303,'a lead gives it to a member');
   assert.match(await (await app.get('c','/console/scripts/1')).text(),/做这份：<\/b>.*?&lt;丙&gt;（你）/);
   assert.equal((await app.post('c','/console/scripts/1/assign',{to:'u3'})).status,403,'only a lead or administrator hands it on');
   assert.equal((await app.post('own','/console/scripts/1/assign',{to:''})).status,303,'the owner clears it');
-  assert.match(await (await app.get('c','/console/scripts/1')).text(),/data-claim="none"/);
+  assert.match(await (await app.get('c','/console/scripts/1')).text(),/data-claim="none"/);assert.deepEqual(live(),[]);
   // A web edit by someone other than the claimant is refused; the claimant edits.
   assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,303);
   assert.equal((await app.post('d','/console/scripts/1/episodes/1',{version:'1',content:'别人改的'})).status,403,'someone without edit rights is still refused');
   assert.equal((await app.post('own','/console/scripts/1/episodes/1',{version:'1',content:'主人补的一集'})).status,303,'the owner writes over a claim');
   assert.equal((await app.post('lead','/console/scripts/1/episodes/1',{version:'2',content:'组长补的一集'})).status,303,'the claimant\'s lead writes');
-  assert.match(await (await app.get('lead','/console/scripts/1')).text(),/做这份：<\/b>.*?&lt;丙&gt; <span class="note">一组<\/span>/,'the claim names the claimant\'s department');
-  // The claimant's group got a task row for the drama; claiming again adds none.
-  const rows=app.state.prepare('SELECT title,group_lead,script_id FROM tasks WHERE deleted_at IS NULL').all().map(row=>[row.title,row.group_lead,row.script_id]);
-  assert.deepEqual(rows,[['<盛夏芬德拉>','u2',1]]);
-  // Without a claim, only administrators and the owner change it; the rest claim first.
+  assert.deepEqual(live(),[['<盛夏芬德拉>','u2',1]],'one row for the drama');
+  // 进任务: a drama its group holds without a row (an earlier claim read into the group) gets one from the row.
+  app.state.prepare('UPDATE tasks SET deleted_at=1 WHERE deleted_at IS NULL').run();
+  const empty=await (await app.get('c','/console/scripts')).text();
+  assert.match(empty,/data-act="hold-task">[^]*?>进任务<\/button>/);
+  assert.equal((await app.post('d','/console/scripts/1/hold-task',{})).status,403);
+  assert.equal((await app.post('c','/console/scripts/1/hold-task',{return:'/console/scripts'})).headers.get('location'),'/console/scripts?did=hold-task.1#s1');
+  assert.equal(live().length,1);
+  // Without a hold, only administrators and the owner change it; the rest select first.
   assert.equal((await app.post('c','/console/scripts/1/release',{})).status,303);
   const free=await (await app.get('c','/console/scripts/1')).text();
-  assert.doesNotMatch(free,/改这一集/);assert.match(free,/title="认领以后就能改">我来做/);
+  assert.doesNotMatch(free,/改这一集/);assert.match(free,/title="选中就进本组任务表">选中/);
   assert.equal((await app.post('c','/console/scripts/1/episodes/1',{version:'3',content:'没认领就改'})).status,403);
   // A lead archives a free drama; it leaves the list but a search finds it, and a lead restores it.
   assert.equal((await app.post('c','/console/scripts/1/archive',{})).status,403,'a member does not archive');
@@ -1491,6 +1540,67 @@ test('我认领的: one person claims a script, the library says who is doing it
   assert.equal((await app.post('c','/console/scripts/1/claim',{})).status,409,'restored before anyone takes it');
   assert.equal((await app.post('lead','/console/scripts/1/restore',{})).status,303);
   assert.match(await (await app.get('c','/console/scripts')).text(),/盛夏芬德拉/);
+  // Live updates read the rows alone.
+  const part=await (await app.get('d','/console/scripts?part=rows')).text();
+  assert.match(part,/^<div class="lvc" data-live-part="rows"[^]*?id="s1"/);assert.doesNotMatch(part,/<h1>/);
+ }finally{await app.close();}
+});
+
+test('上传剧本: from 剧本库 a script enters the library unselected and lit; from 任务表 it is held with its row; refusals keep the text',async()=>{
+ const app=await serve();
+ const json=(who,fields)=>app.get(who,'/console/scripts/upload',{method:'POST',headers:{origin:PUBLIC,'content-type':'application/x-www-form-urlencoded',accept:'application/json'},body:new URLSearchParams({...fields,csrf:formToken(app.secret,who)}).toString()});
+ const text='买来的剧\n简介\n第1集 开端\n他回来了。\n第二集\n她走了。';
+ const live=()=>app.state.prepare('SELECT title,group_lead,via FROM tasks WHERE deleted_at IS NULL ORDER BY id').all().map(row=>[row.title,row.group_lead,row.via]);
+ try{
+  const list=await (await app.get('c','/console/scripts')).text();
+  assert.match(list,/<a class="btn sm dark" href="#upload" data-open="upload">上传剧本<\/a>/);
+  assert.match(list,/<section class="card upl" id="upload" aria-label="上传剧本"><form method="post" action="\/console\/scripts\/upload" data-act="upload">[^]*?name="rid" value="[0-9a-f]{24}"[^]*?name="entry" value="library"[^]*?value="purchase" checked>商务购本[^]*?入库后直接选中/);
+  assert.doesNotMatch(await (await app.get('d','/console/scripts')).text(),/id="upload"/,'someone in no group uploads nothing');
+  // From 剧本库: into the library, nobody holds it, no row; the list shows it first and lit.
+  const rid='a'.repeat(24);
+  const sent=await app.post('c','/console/scripts/upload',{entry:'library',title:'买来的剧',text,source:'purchase',rid});
+  assert.equal(sent.status,303);
+  const id=Number(/did=upload\.(\d+)/.exec(sent.headers.get('location'))[1]);
+  assert.equal(sent.headers.get('location'),`/console/scripts?did=upload.${id}#s${id}`);
+  const stored=getScript(app.state,id);
+  assert.deepEqual([stored.script.title,stored.script.episodes,stored.script.claim,stored.versions[0].source],['买来的剧',2,null,'web']);
+  assert.deepEqual(getEpisodes(app.state,id,null,0,20).episodes.map(episode=>[episode.order,episode.title,episode.content]),[[1,'第1集 开端','他回来了。'],[2,'第二集','她走了。']],'cut at 「第N集」, text before the first left out');
+  assert.deepEqual(live(),[]);
+  addVersion(app.state,{scriptKey:'folder:新的',meta:{title:'更新的剧'},episodes:[{order:1,title:'',content:'x'}],submittedAt:Date.now()+1000,source:'folder'});
+  const lit=await (await app.get('c',`/console/scripts?did=upload.${id}`)).text();
+  assert.match(lit,new RegExp(`<div class="lvc"[^>]*><div class="row scr hov" id="s${id}" data-key="s${id}" data-did="upload">`),'first on the page, whatever the sort');
+  assert.match(lit,/<span class="tg c-rose">商务购本<\/span>/,'its 来源大类');
+  // The same draft again is the same script.
+  assert.equal((await app.post('c','/console/scripts/upload',{entry:'library',title:'买来的剧',text,source:'purchase',rid})).headers.get('location'),`/console/scripts?did=upload.${id}#s${id}`);
+  assert.equal(app.state.prepare("SELECT count(*) n FROM scripts WHERE script_key LIKE 'web:%'").get().n,1);
+  // 商务购本 lists the scripts bought in.
+  const bought=await (await app.get('c','/console/scripts?who=purchase')).text();
+  assert.match(bought,/aria-current="page">商务购本<\/a>/);assert.match(bought,/买来的剧/);assert.doesNotMatch(bought,/更新的剧/);
+  // A refused upload keeps what was typed: the page with the panel open, or JSON for the page script.
+  const none=await app.post('c','/console/scripts/upload',{entry:'library',title:'没分集的剧',text:'只有一段话',source:'original',rid:'b'.repeat(24)});
+  assert.equal(none.status,400);
+  const again=await none.text();
+  assert.match(again,/<section class="card upl open" id="upload"[^]*?value="没分集的剧"[^]*?>只有一段话<\/textarea>[^]*?value="original" checked>自写[^]*?<p class="err" role="alert" tabindex="-1">没认出分集：每集要以「第1集」这样的一行开头。<\/p>/);
+  assert.match(again,new RegExp(`name="rid" value="${'b'.repeat(24)}"`),'the same draft id, so 重试 is the same upload');
+  const dup=await json('c',{entry:'library',title:'《买来的剧》',text,source:'purchase',rid:'c'.repeat(24)});
+  assert.equal(dup.status,409);
+  assert.deepEqual(await dup.json(),{ok:false,code:'drama_exists',message:'库里已经有这部剧了。',into:{id,title:'买来的剧'}});
+  // 给这部剧加一份稿: a second script of the same drama, not a second drama; selecting it straight away holds it for the group.
+  const added=await json('c',{entry:'library',title:'《买来的剧》',text,source:'other',rid:'c'.repeat(24),into:String(id),select:'1'});
+  assert.equal(added.status,200);
+  const second=await added.json();
+  assert.equal(second.ok,true);assert.match(second.row,/组长乙组已选/);assert.equal(typeof second.task,'number');
+  assert.equal(getScript(app.state,second.id).script.claim.group,'u2');assert.equal(getScript(app.state,id).script.claim.group,'u2','one drama, one hold');
+  assert.deepEqual(live(),[['《买来的剧》','u2','library']]);
+  // From 任务表: a member may not; a lead adds it held for their group with its row.
+  assert.match(await (await app.get('lead','/console/scripts?upload=tasks')).text(),/name="entry" value="tasks">[^]*?<h2>上传剧本并建任务/);
+  assert.match(await (await app.get('lead','/console/tasks')).text(),/<a class="btn" href="\/console\/scripts\?upload=tasks#upload">上传剧本并建任务<\/a>/);
+  assert.equal((await app.post('c','/console/scripts/upload',{entry:'tasks',title:'排期的剧',text,source:'purchase',rid:'d'.repeat(24)})).status,403);
+  const planned=await json('lead',{entry:'tasks',title:'排期的剧',text,source:'shell',rid:'e'.repeat(24)});
+  assert.equal(planned.status,200);
+  const row=await planned.json();
+  assert.match(row.row,/组长乙组已选[^]*?任务 #/);assert.equal(getScript(app.state,row.id).script.claim.account,'u2');
+  assert.deepEqual(live().at(-1),['排期的剧','u2','upload']);
  }finally{await app.close();}
 });
 
@@ -1868,7 +1978,7 @@ test('the sidebar folds into 干活, 找人找钱 and 管理, folds what a role 
  }finally{await app.close();}
 });
 
-test('a group with nothing to show draws no title, and the sidebar keeps 我的剧本 beside the library\'s 我认领的',async()=>{
+test('a group with nothing to show draws no title, and the sidebar keeps 我的剧本 while the library says 我们组的',async()=>{
  const html=layout({active:'scripts',viewer:{id:'u3',name:'丙',role:'member'},title:'我的剧本',body:'',nav:{groups:[
   {id:'work',title:'干活',items:[{id:'mine',href:'/console/scripts?claimed=me',label:'我的剧本'}],collapsed:false},
   {id:'spare',title:'空组',items:[],collapsed:false}],pinned:[]}});
@@ -1878,9 +1988,10 @@ test('a group with nothing to show draws no title, and the sidebar keeps 我的�
  try{
   const library=await (await app.get('c','/console/scripts')).text();
   assert.match(library,/<a href="\/console\/scripts\?claimed=me"[^>]*><svg[^]*?<\/svg>我的剧本<\/a>/,'the sidebar keeps its own word until the shared-library model lands');
-  assert.match(library,/<a href="\/console\/scripts\?claimed=me"[^>]*>我认领的<\/a>/,'the library keeps the same link and address under 我认领的');
-  const mine=await (await app.get('c','/console/scripts?claimed=me')).text();
-  assert.match(mine,/<h1>我的剧本<\/h1>/);
+  // The shared-library model landed (owner 12-03): the library's own tab is 我们组的, and the old address leads there.
+  assert.match(library,/<a href="\/console\/scripts\?[^"]*who=ours"[^>]*>我们组的<\/a>/,'the library says 我们组的');
+  const mine=await app.get('c','/console/scripts?claimed=me');
+  assert.equal(mine.status,303);assert.equal(mine.headers.get('location'),'/console/scripts?who=ours');
  }finally{await app.close();}
 });
 
@@ -2199,8 +2310,9 @@ test('a stopped assignment target is refused for a web dispatch and a previously
   assert.deepEqual(changes(app.state,{kinds:['script']}),before);
   assert.equal(app.state.prepare('SELECT count(*) n FROM tasks WHERE script_id=?').get(id).n,0);
 
-  assert.equal((await app.post('own',path+'/assign',{to:'u4'})).status,303);
-  assert.equal(claimOfScript(app.state,id)?.account,'u4');
+  // Someone working and in a group still takes it (丁 is in no group, so the drama would have no group to be held for).
+  assert.equal((await app.post('own',path+'/assign',{to:'u2'})).status,303);
+  assert.equal(claimOfScript(app.state,id)?.account,'u2');
  }finally{await app.close();}
 });
 
@@ -2305,21 +2417,21 @@ test('a disabled account keeps its name on old work, marked 已停用 in the scr
   const stopped=addVersion(app.state,{scriptKey:'stopped:one',meta:{title:'停用者的剧',status:'checking',kind:'adapt'},episodes:[{order:1,title:'',content:'第一集'}],submittedBy:'丙',account:'u3',submittedAt:at,source:'muse'});
   const live=addVersion(app.state,{scriptKey:'live:one',meta:{title:'正常人的剧',status:'checking',kind:'adapt'},episodes:[{order:1,title:'',content:'第一集'}],submittedBy:'丁',account:'u4',submittedAt:at,source:'muse'});
   assert.equal((await app.post('c','/console/scripts/'+stopped.id+'/claim',{})).status,303);
-  assert.equal((await app.post('d','/console/scripts/'+live.id+'/claim',{})).status,303);
+  assert.equal((await app.post('lead','/console/scripts/'+live.id+'/claim',{})).status,303);
   // The organization copy switches u3 off; its name, work and amounts stay.
   app.org.update({...answer,members:answer.members.map(member=>member.id==='u3'?{...member,disabled:true}:member)},at);
   const tag='<span class="tag">已停用</span>';
 
   // 剧本库: the claimant's and the signature's names carry the mark; a live account's row does not.
   const list=await (await app.get('own','/console/scripts')).text();
-  const scriptRows=list.split('<div class="row scr hov">').slice(1);
+  const scriptRows=list.split(/<div class="row scr hov[^"]*" id="s\d+"/).slice(1);
   const scriptRow=title=>scriptRows.find(row=>row.includes(title));
   assert.match(scriptRow('停用者的剧'),/已停用/,'the claimant and the signature are marked');
   assert.match(scriptRow('停用者的剧'),/&lt;丙&gt;/,'and the name still shows');
   assert.doesNotMatch(scriptRow('正常人的剧'),/已停用/);
   // The detail marks the claim and the version the disabled account saved, and keeps the name.
   const detail=await (await app.get('own','/console/scripts/'+stopped.id)).text();
-  assert.match(detail,/做这份：<\/b>&lt;丙&gt; <span class="tag">已停用<\/span>/,'the claim');
+  assert.match(detail,/做这份：<\/b><span class="hb">[^]*?已选<\/span><span>&lt;丙&gt; <span class="tag">已停用<\/span>/,'the claim');
   assert.match(detail,/&lt;丙&gt; · Muse <span class="tag">已停用<\/span>/,'the version');
   assert.ok(detail.split(tag).length-1>=2,'both the claim and the version are marked');
   assert.doesNotMatch(await (await app.get('own','/console/scripts/'+live.id)).text(),/已停用/);

@@ -15,7 +15,7 @@ import {listScripts,scriptStats,getScript,getEpisodes,libraryFilters,lineageRead
 import {tagsOf as scriptTagsOf,choicesOf,tagLog,audienceName} from './script-origins.mjs';
 import {candidatesOf,LINES} from './candidates.mjs';
 import {serviceStates} from './status.mjs';
-import {groupsOf,rightsOf,factsReader,visibleRows,visibleLog,tagsOf} from './taskdata.mjs';
+import {groupsOf,groupOfReader,rightsOf,factsReader,visibleRows,visibleLog,tagsOf,dramaTasksReader,startedReader} from './taskdata.mjs';
 import {STAGES} from './tasks.mjs';
 import {filterOf} from './filters.mjs';
 import {listReleases,apiFilter} from './releases.mjs';
@@ -77,6 +77,24 @@ export const jobsCsv=(ctx,rows)=>({lines:[JOBS_CSV_HEADER].concat(rows.map(row=>
 export const recordsCsv=(ctx,rows)=>({lines:[RECORDS_CSV_HEADER].concat(rows.map(row=>recordsCsvLine(ctx,row))),count:rows.length});
 // A drama's claim with its claimant's name, so Muse can say who is doing it.
 export const named=(ctx,claim)=>claim?{...claim,name:ctx.names.nameOf(claim.account)}:null;
+
+/**
+ * Who holds each drama, as the JSON answers say it (owner 12-03): the group it is held for and its name, who selected it
+ * and when, the drama's live task rows (null for a row the viewer does not see) and whether one has started. The readers
+ * are made once per answer; whether rows started is read only when a held drama asks.
+ * @param {object} ctx Request context.
+ * @returns {(id:number,claim:{account:string,at:number,group:string|null}|null)=>{group:string|null,groupName:string|null,account:string,name:string,at:number,tasks:Array<number|null>,started:boolean}|null} Hold by script.
+ */
+export function holdReader(ctx){
+ const place=groupsOf(ctx),rights=rightsOf(ctx,place),tasksOf=dramaTasksReader(ctx),groupOf=groupOfReader(place);
+ let started=null;
+ return (id,claim)=>{
+  if(!claim)return null;
+  const live=tasksOf(id),group=claim.group??groupOf(claim.account);
+  return {group:claim.group,groupName:group?place.groups.get(group)??null:null,account:claim.account,name:ctx.names.nameOf(claim.account),at:claim.at,
+   tasks:live.map(task=>rights.sees(task)?task.id:null),started:live.some(task=>(started??=startedReader(ctx))(task))};
+ };
+}
 
 function job(row,names){
  const priced=row.cost_fen!==null&&row.cost_fen!==undefined&&row.cost_state!=='unpriced';
@@ -141,10 +159,12 @@ export const answers={
  scripts(ctx){
   if(!ctx.readsScripts)throw fail('forbidden',403);
   const status=['final','transcribing','adapting','checking','missing'].includes(ctx.params.get('status'))?ctx.params.get('status'):undefined;
-  const listing=listScripts(ctx.state,{status,mine:ctx.params.get('mine')==='1'?ctx.me.id:undefined,claimed:ctx.params.get('claimed')==='me'?ctx.me.id:undefined,q:ctx.params.get('q')?.slice(0,100)||undefined,sort:ctx.params.get('sort')??'finished',cursor:ctx.params.get('cursor')??undefined,...libraryFilters(ctx.params,ctx.segments??null)});
+  // 我们组的 and 商务购本, as the library's tabs (owner 12-03).
+  const tab=ctx.params.get('who'),holdOf=holdReader(ctx);
+  const listing=listScripts(ctx.state,{status,mine:ctx.params.get('mine')==='1'?ctx.me.id:undefined,groups:tab==='ours'?groupsOf(ctx).mine:undefined,sourceClass:tab==='purchase'?'purchase':undefined,q:ctx.params.get('q')?.slice(0,100)||undefined,sort:ctx.params.get('sort')??'finished',cursor:ctx.params.get('cursor')??undefined,...libraryFilters(ctx.params,ctx.segments??null)});
   // `who` is who saved the current version, 「人名 · Bot名」 as the pages show it (who.mjs).
   const who=whoFor(ctx);
-  return {stats:scriptStats(ctx.state),rows:listing.rows.map(({script_key,source_ref,origin_json,submitted_account,submitted_bot,...row})=>({...row,who:who.version({...row,account:submitted_account,bot:submitted_bot}),claim:named(ctx,row.claim)})),next:listing.next};
+  return {stats:scriptStats(ctx.state),rows:listing.rows.map(({script_key,source_ref,origin_json,submitted_account,submitted_bot,claim,...row})=>({...row,who:who.version({...row,account:submitted_account,bot:submitted_bot}),hold:holdOf(row.id,claim)})),next:listing.next};
  },
  tasks(ctx){
   const place=groupsOf(ctx),rights=rightsOf(ctx,place),tags=tagsOf(ctx.state),tagName=id=>id?tags.byId.get(id)?.name??null:null;
@@ -215,8 +235,8 @@ export const answers={
   // Each episode's Chinese characters (`han`), the count the production standards use, beside its whole length.
   const episodes=part&&{...part,episodes:part.episodes.map(episode=>({...episode,han:(String(episode.content).match(/\p{Script=Han}/gu)??[]).length}))};
   const {script_key,source_ref,final_by,...script}=found.script;
-  const {origin_json,...shown}=script;
-  return {script:{...shown,claim:named(ctx,shown.claim)},versions:found.versions.map(({account,...version})=>({...version,who:whoFor(ctx).version({...version,account})})),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes,
+  const {origin_json,claim,...shown}=script;
+  return {script:{...shown,hold:holdReader(ctx)(found.script.id,claim)},versions:found.versions.map(({account,...version})=>({...version,who:whoFor(ctx).version({...version,account})})),related:found.related,children:found.children,originRecord:found.originRecord,lineage:found.lineage,episodes,
    // 来源, 做法 and 上一版 (scripts.mjs `lineageReader`); 上线平台 and 授权 (`choices`) are archived on the pages and still read here.
    madeFrom:lineageReader(ctx.state)(found.script.id),tags:scriptTagsOf(ctx.state,found.script.id),choices:choicesOf(ctx.state,found.script.id),tagLog:tagLog(ctx.state,found.script.id,{limit:20})};
  },

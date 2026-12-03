@@ -18,8 +18,9 @@ function seed(db){
  const episodes=[{order:1,title:'一',content:'甲'}];
  const summer=addVersion(db,{scriptKey:'k1',meta:{title:'盛夏'},episodes,submittedAt:1}).id;
  const winter=addVersion(db,{scriptKey:'k2',meta:{title:'寒冬'},episodes,submittedAt:1}).id;
- claimScript(db,{id:summer,account:'u1',now:5});
- claimScript(db,{id:winter,account:'u2',now:6});
+ // Owner 12-03: a drama is held for a group; both are held for u2's group.
+ claimScript(db,{id:summer,account:'u1',group:'u2',now:5});
+ claimScript(db,{id:winter,account:'u2',group:'u2',now:6});
  const task=createTask(db,{actor:'u2',fields:{title:'人间烟火',group:'u2',editor:'u1',gens:['u1','u3'],asset:'u1'},now:10}).id;
  db.prepare('UPDATE tasks SET stage=2 WHERE id=?').run(task);
  const other=createTask(db,{actor:'u2',fields:{title:'另一部',group:'u2',editor:'u2'},now:11}).id;
@@ -119,4 +120,17 @@ test('a stopped group lead keeps its rows and is reported once as needing a new 
  const again=reconcileDisabledMembers({state:db,org,now:NOW+1});
  assert.deepEqual(again.leads,[{account:'u2',tasks:[ids.task,ids.other]}],'the situation is still reported');
  assert.equal(changes(db,{kinds:['account-disabled-lead'],limit:200}).length,1,'but the notice is written once');
+});
+
+test('a stopped account\'s drama with a live task row stays held for its group; one without a row is released',()=>{
+ const db=fresh(),ids=seed(db);
+ // The group is working on 盛夏: the task table is the queue, so the hold stays and pages mark the selector 已停用.
+ const working=createTask(db,{actor:'u2',fields:{title:'盛夏',group:'u2',script:ids.summer},now:12}).id;
+ const result=reconcileDisabledMembers({state:db,org:orgOf([member('u1',true)]),now:NOW});
+ assert.deepEqual(result.claims,[]);
+ assert.deepEqual(claimOfScript(db,ids.summer),{account:'u1',at:5,group:'u2'});
+ // Once the row is withdrawn, the next run releases it.
+ db.prepare('UPDATE tasks SET deleted_at=? WHERE id=?').run(NOW,working);
+ assert.deepEqual(reconcileDisabledMembers({state:db,org:orgOf([member('u1',true)]),now:NOW+1}).claims.map(item=>item.scriptId),[ids.summer]);
+ assert.equal(claimOfScript(db,ids.summer),null);
 });

@@ -27,7 +27,7 @@ const keyOf=title=>String(title??'').replace(/[《》<>\s·・:：,，。!！?�
  * Build the graph.
  * @param {object} input What the server gathered for one viewer:
  *   `base` (console path), `people` [{id,name,department:{id,name}|null,group:{id,name,lead}|null,jobTitle}],
- *   `dramas` [{id,title,kind,status,episodes,claim:{account}|null,workId,platform}] (script library, one per drama),
+ *   `dramas` [{id,title,kind,status,episodes,hold:{account,group}|null,workId,platform}] (script library, one per drama),
  *   `tasks` [{id,title,script,editor,group,due,delivered}] (`group` is the lead's account), `today` (Beijing YYYY-MM-DD),
  *   `projects` [{name,members:string[],script:{id}|null}], `roles` [{project,name}], `works` [{platform,board,position,id,title,script:{id}|null}],
  *   `skills` [{id,name,category}], `bots` [{account,name,projects:string[]}], `fen` Map(account → fen) of what the viewer may see.
@@ -76,7 +76,7 @@ export function buildGraph({base,people=[],dramas=[],tasks=[],today='',projects=
  };
  for(const drama of dramas){
   const item=dramaNode(drama);
-  if(drama.claim?.account&&nodes.has('person:'+drama.claim.account))edge('person:'+drama.claim.account,item.id,'在做');
+  if(drama.hold?.account&&nodes.has('person:'+drama.hold.account))edge('person:'+drama.hold.account,item.id,'在做');
  }
  for(const task of tasks){
   const target=task.script&&dramaById.get(String(task.script))||dramaByKey.get(keyOf(task.title));
