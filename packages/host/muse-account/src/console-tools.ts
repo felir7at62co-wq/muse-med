@@ -266,9 +266,7 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       // may change nothing gets one answer whatever name it tries, and learns nothing about this account from it.
       const who = whoAsked(exec)
       if (who === 'chat') return { state: 'refused', guidance: '聊天软件里发来的不能改管理台。要改请本人在 Muse 里直接说。' + NOTHING_CHANGED }
-      if (who === 'elsewhere' || who === 'unknown') {
-        return { state: 'refused', guidance: '这一轮不是这个账号本人在用这台 Muse，改不了。' + NOTHING_CHANGED }
-      }
+      if (who === 'elsewhere' || who === 'unknown') return notThePersonsTurn('改管理台', NOTHING_CHANGED)
       let list: MuseConsoleAbilities
       try { list = await abilities() }
       catch (error) { return failure(error) }
@@ -276,7 +274,6 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       if (item === undefined) return { state: 'refused', guidance: `没有 ${doName} 这一项。先 muse_console_read do:"abilities" 看能改什么。` }
       if (!item.available) return { state: 'unavailable', reason: item.reason ?? '这一项现在不能用。' }
       if (item.kind !== 'change') return { state: 'refused', guidance: `${doName} 是只读的，用 muse_console_read。` }
-      if (who === 'elsewhere' || who === 'unknown') return notThePersonsTurn('改管理台', NOTHING_CHANGED)
       // Only the owner's own schedules change without a card (owner 11-28), and only those the person made themselves in
       // Muse: a chat Bot can build a schedule too, and what a chat app asked must never change the console unasked.
       // Another account's schedule changes nothing at all.
