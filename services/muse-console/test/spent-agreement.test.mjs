@@ -108,6 +108,15 @@ test('settled money is the window\'s charges plus its refunds, never the running
  // Someone with no charge in this window has no row, which reads as 0 on the page.
 });
 
+test('a 停用收回 is a transfer, so it never counts as 已花',async()=>{
+ const store=shelf();
+ store.transfer({requestKey:'cleanup:ben',legs:[{from:'p:ben',to:'company',micros:fen(300)}],actor:'system',via:'system',reason:'停用收回'});
+ const {read}=gateway(store);
+ const spent=await spentQuery(read,{who:'all',...spanOf('month',NOW)});
+ assert.equal(spent.actual,2_900,'the reclaim moved money back without spending any');
+ assert.equal((await spentQuery(read,{who:'ben',...spanOf('month',NOW)})).actual,300,"ben's own 已花 is unchanged");
+});
+
 test('both rendered pages print the same settled money, so breaking either body turns this red',async()=>{
  const store=shelf();
  const {page,usage,span}=await runBoth(store,'month');
