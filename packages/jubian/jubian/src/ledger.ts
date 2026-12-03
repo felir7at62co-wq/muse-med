@@ -57,6 +57,9 @@ export interface JubianLedgerRecord {
   at: string
   /** Canonical hash of the request body. */
   request_sha256: string
+  /** Original video identity and independent HD funding scope when reserved. */
+  upscale_source_task_id?: number
+  upscale_batch_id?: string
   /** Related native video task IDs observed before dispatch; absent on older intents. */
   before_task_ids?: string[]
   /** Absolute frozen preview retained for original-key recovery; absent on older intents. */
@@ -86,6 +89,9 @@ export interface JubianLedgerBegin {
   idempotencyKey: string
   method: JubianLedgerMethod
   requestSha256: string
+  /** Original video identity and independent HD funding scope when reserved. */
+  upscaleSourceTaskId?: number
+  upscaleBatchId?: string
   /** Related native video task IDs observed before dispatch. */
   beforeTaskIds?: string[]
   /** Absolute frozen preview retained for original-key recovery. */
@@ -211,6 +217,8 @@ function foldState(lines: Record<string, unknown>[]): FoldedLedgerRecord {
         method: line.method as JubianLedgerMethod,
         script_id: typeof line.script_id === 'number' ? line.script_id : null,
         at: String(line.at), request_sha256: String(line.request_sha256),
+        ...(typeof line.upscale_source_task_id === 'number' ? { upscale_source_task_id: line.upscale_source_task_id } : {}),
+        ...(typeof line.upscale_batch_id === 'string' ? { upscale_batch_id: line.upscale_batch_id } : {}),
         ...(beforeTaskIds === undefined ? {} : { before_task_ids: beforeTaskIds }),
         ...(previewPath === undefined ? {} : { video_preview_path: previewPath }),
         ...(voiceSlots === undefined ? {} : { voice_sample_slots: voiceSlots }),
@@ -379,6 +387,8 @@ export class JubianLedger {
     const record_id = `jub_${now.getTime().toString(36)}_${recordCounter.toString(36)}`
     return { record_id, idempotency_key: input.idempotencyKey, method: input.method,
       script_id: input.scriptId ?? null, at: now.toISOString(), request_sha256: input.requestSha256,
+      ...(input.upscaleSourceTaskId === undefined ? {} : { upscale_source_task_id: input.upscaleSourceTaskId }),
+      ...(input.upscaleBatchId === undefined ? {} : { upscale_batch_id: input.upscaleBatchId }),
       ...(input.beforeTaskIds === undefined ? {} : { before_task_ids: input.beforeTaskIds }),
       ...(input.videoPreviewPath === undefined ? {} : { video_preview_path: input.videoPreviewPath }),
       ...(input.voiceSampleSlots === undefined ? {} : { voice_sample_slots: input.voiceSampleSlots }),

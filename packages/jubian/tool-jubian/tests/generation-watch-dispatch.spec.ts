@@ -399,6 +399,18 @@ it.each(['parent-child', 'child-child', 'child-parent'] as const)(
       new_package_puts: independentPuts }))
   })
 
+it('opens the mounted ledger before a dispatch with an unreadable ownership index and no recoverable checkpoint', async () => {
+  const f = await host({ recorded: false })
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+  const watch = join(f.root, 'jubian', 'generation-watches')
+  await mkdir(watch, { recursive: true })
+  await writeFile(join(watch, 'ownership.v2.json'), Buffer.alloc(100))
+  const result = await f.invoke({ method: 'submit_video', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey })
+  expect(result.isError).toBe(true)
+  expect(JSON.stringify(result.content)).toContain('缺少原提交检查点或付费流水')
+  expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(0)
+})
+
 it('keeps a legacy send with no primary or retained reservation on read-only provider queries', async () => {
   const f = await host({ recorded: false })
   f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })

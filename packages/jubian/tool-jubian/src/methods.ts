@@ -17,7 +17,7 @@ import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { downloadedMediaPath, resumeMediaDownload } from './media-download.ts'
 import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
-import { JubianError } from '@deepseek-ai/dsh-jubian'
+import { JubianError, reconcileUpscaleBatchCharges } from '@deepseek-ai/dsh-jubian'
 import { authenticationMethod } from './auth.ts'
 import {
   MODEL_TASK_TYPES as TASKS, FAILED_STATUSES, SUCCESS_STATUSES, buildImageRequest, buildSubtitleEraseRequest,
@@ -55,6 +55,7 @@ import type { AudioReferenceScanOptions } from './audio-asset-delete.ts'
 import { registerAudioAsset } from './audio-asset-register.ts'
 import { registerImageAsset, resolveAssetRegistrationScanOptions, type AssetRegistrationScanOptions } from './asset-register.ts'
 import { readUpscaleQuote } from './upscale-price.ts'
+import { existingUpscaleOrders } from './upscale-orders.ts'
 import { readSubtitleEraseQuote } from './subtitle-price.ts'
 import type { VoiceCoordinator } from './voice-coordination.ts'
 import type { SelectedVideoOption } from './native.ts'
@@ -63,7 +64,7 @@ import type { HistoricalVideoSourceEvidence, VideoSourceOptions } from './video-
 import { createImageReferenceResolver, resolveImageReferenceScanOptions, unknownIdentityReference } from './image-continuity.ts'
 import type { ImageReferenceResolution, ImageReferenceScanOptions } from './image-continuity.ts'
 import type { CharacterReferenceQaGenerationPreparation } from './character-reference-qa-bridge.ts'
-import { mediaPostprocessLedgerKey, routeMediaPostprocess, withMediaPostprocessLock, type MediaPostprocessClient } from './mediakit.ts'
+import { mediaPostprocessLedgerKey, priorUpscaleGateway, routeMediaPostprocess, withMediaPostprocessLock, type MediaPostprocessClient } from './mediakit.ts'
 import { withEraseAttempt, type RememberEraseAttempt } from './erase-attempt.ts'
 import { allowedImageCatalogue, isFixedImagePriceUnit, type ImageRouteIdentity } from './image.ts'
 
@@ -100,6 +101,7 @@ export interface MethodArgs {
   idempotency_key?: string
   /** Required catalogue category for models; optional positive task-type filter for tasks. */
   task_type?: number
+  upscale_provider?: 'jubian'
   standard_id?: number
   script_id?: number
   page_num?: number
@@ -1438,12 +1440,39 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
     }
     case 'upscale': {
       const key = requireKey(args.idempotency_key)
+      const taskId = positiveInteger(args.task_id)
       return await withMediaPostprocessLock(ledger, key, async () => {
-        const taskId = need(args.task_id)
         let source: ReturnType<typeof taskMediaRequest> | undefined
         const readSource = () => source ??= taskMediaRequest(client, taskId, args.script_id, 'current')
         const resolution = args.resolution ?? '1080p'
-        const gateway = (resolution === '720p' || resolution === '1080p')
+        const direct = args.upscale_provider === 'jubian'
+        const modelId = args.model_id ?? MEDIAKIT_UPSCALE_MODEL.modelId
+        const platformId = args.platform_id ?? (args.model_id === undefined || (direct && modelId === MEDIAKIT_UPSCALE_MODEL.modelId)
+          ? MEDIAKIT_UPSCALE_MODEL.platformId : undefined)
+        if (direct) {
+          const { media } = await readSource()
+          if (args.script_id !== undefined && args.script_id !== media.scriptId) {
+            throw new JubianError('CONTRACT_CHANGED', '原视频任务的项目与本次指定项目不一致，本次未发出高清申请。')
+          }
+          const prior = await ledger.find(key)
+          if (prior?.upscale_source_task_id !== undefined
+            && (prior.upscale_source_task_id !== taskId || prior.script_id !== media.scriptId)) {
+            throw new JubianError('CONTRACT_CHANGED', '该提交键已经绑定其他高清来源，请核对原任务。')
+          }
+          const orders = await existingUpscaleOrders(client, media.scriptId, taskId, media,
+            { modelId, platformId, resolution }, deps.signal)
+          const [first, ...others] = orders
+          if (first) {
+            const single = !others.length
+            return { provider: 'jubian', status: 'existing_order', reuse_state: single ? first.reuse_state : 'review_multiple_orders',
+              accepted_task_id: single && ['pending', 'reusable'].includes(first.reuse_state) ? first.order_id : null,
+              replayed: true, submitted: false, orders, next: 'reusable 可取回并验片；pending 查询原单。失败、规格不符、多单或证据缺失时核对原单，不自动重新付费。' }
+          }
+          const previousJob = await priorUpscaleGateway(ledger, key, media.scriptId, taskId)
+          if (previousJob) return { provider: 'volcengine-mediakit', status: 'reconciliation_required', processing_job_key: previousJob,
+            replayed: true, submitted: false, next: '此原片另有火山请求。使用 jubian_media status 核对原任务；如确认拒收，沿原提交键恢复。' }
+        }
+        const gateway = !direct && (resolution === '720p' || resolution === '1080p')
           && (args.model_id === undefined || args.model_id === MEDIAKIT_UPSCALE_MODEL.modelId)
           && (args.platform_id === undefined || args.platform_id === MEDIAKIT_UPSCALE_MODEL.platformId)
           ? deps.postprocess : undefined
@@ -1451,11 +1480,12 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
           const { media } = await readSource()
           return { operation: 'upscale', scriptId: media.scriptId, taskId, videoUrl: media.videoUrl,
             resolution: resolution === '720p' ? '720p' : '1080p' }
-        }, deps.signal, deps.readJubianCredential)
+        }, deps.signal, deps.readJubianCredential, undefined, direct ? deps.postprocess : undefined)
         if (route.route === 'mediakit') return route.result
         let projectId: number | undefined
         let quote: ReturnType<typeof readUpscaleQuote> & { standardId: number; observedAt: string } | undefined
-        const result = await writeUnderLedger(client, ledger, route.route === 'backup' ? route.ledgerKey : key, 'video_upscale',
+        const writeKey = route.route === 'backup' ? route.ledgerKey : key
+        const result = await writeUnderLedger(client, ledger, writeKey, 'video_upscale',
           async () => {
           // The upscale body needs identities the provider splits across two
           // reads: the parent task carries the episode, the child result carries
@@ -1464,9 +1494,8 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
             projectId = media.scriptId
             const catalogue = (await client.request({ method: 'GET',
               path: '/model/charge/getSelectList?taskType=20' })).data
-            const platformId = args.platform_id ?? (args.model_id === undefined ? MEDIAKIT_UPSCALE_MODEL.platformId : undefined)
             const selected = resolvePostProcessModel(catalogue, {
-              modelId: args.model_id ?? MEDIAKIT_UPSCALE_MODEL.modelId,
+              modelId,
               ...(platformId === undefined ? {} : { platformId }),
               resolution: args.resolution ?? '1080p',
             })
@@ -1480,16 +1509,28 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
           },
           sent => client.request({ method: 'POST', path: '/aigc/storyboard/hdConversion', body: need(sent) }),
           () => ({ ...quote, scriptId: projectId as number }),
-          route.route === 'backup' ? { beforeReserve: route.beforeReserve } : undefined)
+          { ...(route.route === 'backup' ? { beforeReserve: route.beforeReserve } : {}),
+            ...(resolution === '1080p' && modelId === MEDIAKIT_UPSCALE_MODEL.modelId
+              && platformId === MEDIAKIT_UPSCALE_MODEL.platformId ? { upscaleSourceTaskId: taskId } : {}) })
         // Upscaling is asynchronous and was measured taking minutes, so this
         // returns the submission rather than waiting for the result.
-        return { ...result, accepted_task_id: readUpscaleTaskId({ data: result.data }),
+        const acceptedId = readUpscaleTaskId({ data: result.data })
+        let accounting: string | undefined
+        if (result.outcome === 'accepted' && acceptedId && projectId !== undefined && result.budget.upscale_accounting) {
+          try {
+            await reconcileUpscaleBatchCharges(ledger, { script_id: projectId, batch_id: result.budget.upscale_accounting.batch_id,
+              charges: [{ source_task_id: taskId, order_id: acceptedId, actual_cny: null, ledger_key: writeKey }] })
+          } catch {
+            accounting = '高清已受理。保存订单费用关联时失败，保留原订单编号和提交键，查询原单后核对预算。'
+          }
+        }
+        return { ...result, accepted_task_id: acceptedId, ...(accounting ? { accounting_warning: accounting } : {}),
           ...(route.route === 'backup' ? { fallback_from: 'volcengine-mediakit', provider: 'jubian',
             ...(route.reason === undefined ? {} : { fallback_reason: route.reason }) } : {}),
           next: '转高清是异步任务，会持续数分钟到十几分钟。不要在这里等待——先做别的，'
           + '之后再用 subtasks 回读该任务的 hd_count / last_task_type / resolution 判断是否转好。'
           + '目标档位不承诺精确像素；交付报告区分目标与文件实际宽高，不因尺寸非精确 1080×1920 就将成功任务记为失败。' }
-      }, deps.signal)
+      }, deps.signal, taskId)
     }
     case 'retry': {
       requireKey(args.idempotency_key)

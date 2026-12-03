@@ -1,6 +1,6 @@
 /** Private Host records for observing a submitted batch across process restarts. */
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, readdir } from 'node:fs/promises'
+import { mkdir, open, readFile, readdir } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -91,6 +91,29 @@ const indexedRunSchema = z.object({
 const ownershipV2Schema = z.object({ version: z.literal(2), keys: z.record(runId, ownerSchema),
   runs: z.record(runId, indexedRunSchema) }).strict()
 type OwnershipIndex = z.infer<typeof ownershipV2Schema>
+interface PaidEvidence {
+  idempotency_key: string
+  method?: string
+  script_id?: number | null
+  video_preview_path?: string
+  outcome?: string | null
+}
+
+class ZeroIndex extends Error {}
+
+async function primaryIndex(root: string): Promise<OwnershipIndex> {
+  const bytes = await readFile(join(root, 'ownership.v2.json'))
+  if (bytes.every(byte => byte === 0)) throw new ZeroIndex('归属索引内容为空，需核对原提交记录。')
+  return ownershipV2Schema.parse(JSON.parse(bytes.toString('utf8')))
+}
+
+async function durableWrite(path: string, content: string | Uint8Array): Promise<void> {
+  await writeFileAtomic(path, content, { mode: 0o600, dirMode: 0o700 })
+  const file = await open(path, 'r+')
+  try { await file.sync() } finally { await file.close() }
+}
+
+function encoded(value: unknown): string { return JSON.stringify(value) + '\n' }
 
 function indexedRun(run: GenerationWatchRun, dispatchFinished = false): z.infer<typeof indexedRunSchema> {
   return { sessionId: run.sessionId, packs: run.packs.map(({ key, previewPath }) => ({ key, previewPath })),
@@ -107,7 +130,8 @@ function sameIndexedInputs(indexed: z.infer<typeof indexedRunSchema>, run: Gener
 
 /** Conflicting historical identities cannot be assigned to an automatic continuation. */
 export class GenerationWatchOwnershipConflict extends Error {
-  constructor() { super('Generation watch ownership is ambiguous; retain the original records for review') }
+  constructor(detail?: string) { super('Generation watch ownership is ambiguous; retain the original records for review'
+    + (detail === undefined ? '' : ': ' + detail)) }
 }
 
 /** Media evidence returned by the verified provider operation. */
@@ -149,8 +173,11 @@ export type GenerationWatchOwnerAttestor = (owner: Readonly<GenerationWatchVerif
 /** Atomic local checkpoints. The owning Host serializes worker updates for each run. */
 export class GenerationWatchStore {
   private readonly reservedHere = new Set<string>()
-  /** @param root - Host-private directory for generation watch records. */
-  constructor(private readonly root: string) {}
+  /**
+   * @param root - Host-private directory for generation watch records.
+   * @param readPaid - Independent payment evidence for restoring a zero-filled index.
+   */
+  constructor(private readonly root: string, private readonly readPaid?: () => Promise<readonly PaidEvidence[]>) {}
 
   /**
    * Load a checkpoint without changing its state.
@@ -276,15 +303,16 @@ export class GenerationWatchStore {
    * @param legacyProject - Verify the frozen preview when an older checkpoint omitted its billing project.
    * @returns Original unpriced keys. Independent billing projects keep their own availability.
    */
-  async unpricedVideoKeys(scriptId: number, records: readonly { idempotency_key: string }[],
+  async unpricedVideoKeys(scriptId: number, records: readonly PaidEvidence[],
     legacyProject: (key: string, previewPath: string) => Promise<number | undefined>): Promise<string[]> {
     // The atomic index, not each per-run checkpoint, owns startedKeys. A budget check
     // reads one snapshot; it need not reopen every past episode's files on every charge.
     let index: OwnershipIndex
-    try { index = ownershipV2Schema.parse(JSON.parse(await readFile(join(this.root, 'ownership.v2.json'), 'utf8'))) }
+    try { index = await primaryIndex(this.root) }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
-      throw error
+      if (!(error instanceof ZeroIndex)) throw error
+      index = await withFileLock(join(this.root, 'ownership.v1.json'), () => this.readIndex(records))
     }
     this.validateIndex(index)
     const known = new Set(records.map(record => record.idempotency_key))
@@ -299,10 +327,11 @@ export class GenerationWatchStore {
     return keys
   }
 
-  private async readIndex(): Promise<OwnershipIndex> {
+  private async readIndex(paid?: readonly PaidEvidence[]): Promise<OwnershipIndex> {
     let index: OwnershipIndex
-    try { index = ownershipV2Schema.parse(JSON.parse(await readFile(join(this.root, 'ownership.v2.json'), 'utf8'))) }
+    try { index = await primaryIndex(this.root) }
     catch (error) {
+      if (error instanceof ZeroIndex) return this.restoreZeroIndex(paid)
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       let legacy: z.infer<typeof ownershipSchema>
       try { legacy = ownershipSchema.parse(JSON.parse(await readFile(join(this.root, 'ownership.v1.json'), 'utf8'))) }
@@ -336,6 +365,59 @@ export class GenerationWatchStore {
       if (index.runs[owner.runId] === undefined) throw new GenerationWatchOwnershipConflict()
     }
     this.validateIndex(index)
+    return index
+  }
+
+  // Called under the ownership lock. A receipt alone never grants a new dispatch.
+  private async restoreZeroIndex(supplied?: readonly PaidEvidence[]): Promise<OwnershipIndex> {
+    const records = supplied ?? await this.readPaid?.()
+    const history = await this.listAll()
+    if (!records || !history.length) throw new GenerationWatchOwnershipConflict('缺少原提交检查点或付费流水')
+    const paid = new Map(records.map(row => [row.idempotency_key, row]))
+    const index: OwnershipIndex = { version: 2, keys: {}, runs: {} }
+    for (const run of history) {
+      const entry = indexedRun(run, true)
+      index.runs[run.id] = entry
+      const successor = createHash('sha256').update(run.id + ':unsent-successor').digest('hex')
+      if (history.some(candidate => candidate.id === successor && sameInputs(run, candidate))
+        && run.packs.every(pack => pack.taskId === undefined && pack.outcome?.status === 'unverified'
+          && pack.outcome.detail === 'Preflight finished before any paid video request was sent')) {
+        entry.noSend = true
+        entry.successor = successor
+        continue
+      }
+      for (const pack of run.packs) {
+        const row = paid.get(pack.key)
+        const project = positiveId.safeParse(row?.script_id)
+        if (!pack.taskId || pack.outcome?.status !== 'succeeded' || row?.method !== 'storyboard_native_submit'
+          || row.outcome !== 'accepted' || !project.success || row.video_preview_path !== pack.previewPath
+          || index.keys[pack.key]) {
+          throw new GenerationWatchOwnershipConflict(`原提交 ${pack.key}（${run.id}）缺少唯一可核对的原单和付费记录`)
+        }
+        entry.startedKeys.push(pack.key)
+        const projects = entry.paidProjects ??= {}
+        projects[pack.key] = project.data
+        index.keys[pack.key] = { runId: run.id, sessionId: run.sessionId, previewPath: pack.previewPath }
+      }
+    }
+    this.validateIndex(index)
+    const legacy = { version: 1, keys: index.keys }
+    for (const [name, expected] of [['ownership.v1.json', encoded(legacy)], ['ownership.v2.json', encoded(index)]] as const) {
+      const bytes = await readFile(join(this.root, name))
+      if (!bytes.every(byte => byte === 0)) {
+        const prior = ownershipSchema.parse(JSON.parse(bytes.toString('utf8')))
+        if (Object.keys(prior.keys).length !== Object.keys(index.keys).length || Object.entries(prior.keys).some(([key, owner]) => {
+          const restored = index.keys[key]
+          return restored?.runId !== owner.runId || restored.sessionId !== owner.sessionId || restored.previewPath !== owner.previewPath
+        })) throw new GenerationWatchOwnershipConflict(name)
+        continue
+      }
+      // A missing checkpoint (even an earlier attempt at the same keys) can otherwise be hidden.
+      if (bytes.length !== Buffer.byteLength(expected)) throw new GenerationWatchOwnershipConflict(name)
+      const digest = createHash('sha256').update(bytes).digest('hex')
+      await durableWrite(join(this.root, name + '.damaged-' + digest), bytes)
+    }
+    await this.saveIndex(index)
     return index
   }
 
@@ -378,9 +460,8 @@ export class GenerationWatchStore {
 
   private async saveIndex(index: OwnershipIndex): Promise<void> {
     this.validateIndex(index)
-    await writeFileAtomic(join(this.root, 'ownership.v2.json'), `${JSON.stringify(index)}\n`, { mode: 0o600, dirMode: 0o700 })
-    await writeFileAtomic(join(this.root, 'ownership.v1.json'), `${JSON.stringify({ version: 1, keys: index.keys })}\n`,
-      { mode: 0o600, dirMode: 0o700 })
+    await durableWrite(join(this.root, 'ownership.v2.json'), encoded(index))
+    await durableWrite(join(this.root, 'ownership.v1.json'), encoded({ version: 1, keys: index.keys }))
   }
 
   private async assignOwnership(run: GenerationWatchRun, create: boolean, signal?: AbortSignal,
@@ -633,6 +714,6 @@ export class GenerationWatchStore {
   private path(id: string): string { return join(this.root, `${runId.parse(id)}.json`) }
 
   private async write(path: string, run: GenerationWatchRun): Promise<void> {
-    await writeFileAtomic(path, `${JSON.stringify(run)}\n`, { mode: 0o600, dirMode: 0o700 })
+    await durableWrite(path, encoded(run))
   }
 }

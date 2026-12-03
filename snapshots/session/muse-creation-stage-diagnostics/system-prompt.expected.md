@@ -492,9 +492,9 @@ interface ToolArgsMap {
     /** audio_delete_preview 必填：用户对该音频删除范围的授权。 */
     authorization_basis?: string;
   } & Record<string, JsonValue>;
-  /** Read a project total budget, spent/reserved amounts and exact revision; save a new total only after explicit user amount authorization. When insufficient ask_user_question with id jubian-budget-<script_id>, then reuse that answer. Writes and Settings share the actual authorization, effective immediately. No provider requests or charges. */
+  /** Read the production ceiling, separately authorized upscale batches, spend, reservations and revision. An update requires explicit user authorization for that exact ceiling and scope. refresh_upscale_batch reads provider orders for an existing batch without changing its allowance. No paid submissions. */
   jubian_budget: {
-    action: "read" | "update";
+    action: "read" | "update" | "update_upscale_batch" | "refresh_upscale_batch";
     /** Exact Jubian project ID. */
     script_id: number;
     /** Update requires the existing absolute project directory bound to this script_id. */
@@ -503,6 +503,10 @@ interface ToolArgsMap {
     limit_cny?: string;
     /** Update only: exact revision returned by read. Stale writes do not change the authorization. */
     expected_revision?: string;
+    /** Stable project-local identifier for update_upscale_batch. */
+    batch_id?: string;
+    /** Original video task IDs covered by the separate upscale allowance. Show the operator the scope as 来源任务 [id1,id2] and the total CNY ceiling. */
+    source_task_ids?: number[];
   } & Record<string, JsonValue>;
   /** 剧变（Jubian）目录与项目只读查询：当前登录连通性、账户视频/生图/去字幕/转高清模型目录与报价、剧本、分集。全部只读，不产生费用。登录后先用 auth 验证 Muse 实际使用的凭据；网页登录不自动更新 Muse 中保存的 Token。401 表示认证被拒，403 仅说明无权访问，网络或响应格式错误均不证明登录过期；不要反复要求重登或自动重试生成。 */
   jubian_catalog: {
@@ -961,6 +965,8 @@ interface ToolArgsMap {
     model_id?: string;
     /** upscale 可选：task_type=20 实时目录中的精确 platformId。 */
     platform_id?: string;
+    /** 明确选用剧变普通云高清时传 jubian。先查原结果关联的高清单，已受理的继续取回；省略时沿用现有渠道设置。 */
+    upscale_provider?: "jubian";
     /** upscale 可选：所选高清模型目录中的输出分辨率，默认1080p。 */
     resolution?: string;
     /** 写方法必填；读方法忽略。写方法必须提供 idempotency_key（批量方法在每个项目里提供）：同一请求的同一个 key 不会重复发送，重复调用会返回既有记录（replayed=true）；不同请求不能复用 key。超时或结果未知时不要换 key 重试——先用同一个 key 再调一次。 */

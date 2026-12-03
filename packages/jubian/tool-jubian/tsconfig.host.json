@@ -26,6 +26,7 @@
     "src/media-download.ts",
     "src/mediakit.ts",
     "src/upscale-price.ts",
+    "src/upscale-orders.ts",
     "src/subtitle-price.ts",
     "src/model-settings.ts",
     "src/storyboard-edit.ts",

@@ -32,6 +32,7 @@ import { configurationFixture } from '../../../settings/settings/tests/configura
 import { seriesBudgetLimit } from '../src/budget-settings.ts'
 import { pinnedImageSelection } from '../src/image.ts'
 import * as Jubian from '../src/index.ts'
+import * as UpscaleOrders from '../src/upscale-orders.ts'
 
 it('mounts the drama default and enforces its current limit in the real tool composition', async () => {
   const root = await mkdtemp(join(tmpdir(), 'jubian-budget-loader-'))
@@ -99,11 +100,7 @@ it('mounts the drama default and enforces its current limit in the real tool com
   }
 })
 
-it.each(['current', 'windows', 'posix'])('logs the approved project budget update with %s project path comparison', async (platform) => {
-  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!
-  if (platform === 'windows') Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
-  if (platform === 'posix') Object.defineProperty(process, 'platform', { ...descriptor, value: 'linux' })
-  onTestFinished(() => { Object.defineProperty(process, 'platform', descriptor) })
+async function budgetProjectFixture() {
   const { ctx, home } = await configurationFixture({ hmr: false, rows: [
     { id: 'tool-executor-native', name: 'cordis:native-executor' },
     { id: 'config-editor', name: 'cordis:editor' }, { id: 'settings', name: 'cordis:settings' },
@@ -117,6 +114,15 @@ it.each(['current', 'windows', 'posix'])('logs the approved project budget updat
   await fiber
   await ctx.plugin(Llm); await ctx.plugin(SessionStore); await ctx.plugin(SessionProjections)
   await ctx.plugin(AgentRegistry); await ctx.plugin(AgentLoop, { agents: [] })
+  return { ctx, home, ledgerRoot, fiber }
+}
+
+it.each(['current', 'windows', 'posix'])('logs the approved project budget update with %s project path comparison', async (platform) => {
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!
+  if (platform === 'windows') Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+  if (platform === 'posix') Object.defineProperty(process, 'platform', { ...descriptor, value: 'linux' })
+  onTestFinished(() => { Object.defineProperty(process, 'platform', descriptor) })
+  const { ctx, home, ledgerRoot, fiber } = await budgetProjectFixture()
   const noNetwork = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('No provider requests in budget control'))
   try {
     const adapter = new MockAdapter([
@@ -159,6 +165,44 @@ it.each(['current', 'windows', 'posix'])('logs the approved project budget updat
     expect(ctx.tools.get('jubian_budget')).toBeUndefined()
     expect(ctx.get('jubianBudget')).toBeUndefined()
   } finally { noNetwork.mockRestore() }
+})
+
+it('registers only the authorized original sources and reconciles a manual cloud charge without changing production spend', async () => {
+  const { ctx, home } = await budgetProjectFixture()
+  const provider = vi.spyOn(UpscaleOrders, 'readUpscaleCharges')
+    .mockResolvedValueOnce([{ source_task_id: 101, order_id: '7001', actual_cny: null, reserved_cny: '1.5' }])
+    .mockResolvedValueOnce([{ source_task_id: 101, order_id: '7001', actual_cny: '0.225' }])
+  onTestFinished(() => { provider.mockRestore() })
+  const before = await ctx.jubianBudget.read(2708)
+  const base = { script_id: 2708, project_dir: home, expected_revision: before.revision, limit_cny: '9' }
+  const update = { action: 'update_upscale_batch', ...base, batch_id: 'episode-hd', source_task_ids: [101, 102] }
+  const refresh = { action: 'refresh_upscale_batch', script_id: 2708, batch_id: 'episode-hd' }
+  const adapter = new MockAdapter([
+    toolCallResponse('no-batch', 'jubian_budget', refresh),
+    toolCallResponse('no-sources', 'jubian_budget', { ...update, source_task_ids: [] }),
+    toolCallResponse('changed-scope', 'jubian_budget', { ...update, source_task_ids: [101, 103] }),
+    toolCallResponse('save', 'jubian_budget', update),
+    toolCallResponse('other-batch', 'jubian_budget', { ...refresh, batch_id: 'another' }),
+    toolCallResponse('refresh', 'jubian_budget', refresh),
+    textResponse('已核对本批高清的云单。'),
+  ])
+  ctx.llm.registerAdapter(['mock'], adapter)
+  const agent = await ctx.agentLoop.create(SessionId('upscale-owner'), { provider: 'mock', model: 'mock' }, { cwd: home })
+  agent.followup(createUserMessage({ source: { kind: 'user' },
+    content: [{ type: 'text', text: '项目2708 高清专项预算上限9元，来源任务 [102,101]' }] }))
+  await agent.whenIdle()
+  const outputs = agent.session.snapshotEvents().filter(e => e.type === 'tool/result').map(e => e.data.message)
+  expect(outputs.map(m => [m.toolCallId, m.isError])).toEqual([
+    ['no-batch', true], ['no-sources', true], ['changed-scope', true],
+    ['save', false], ['other-batch', true], ['refresh', false],
+  ])
+  expect(provider.mock.calls.map(call => [call[1], call[2]])).toEqual([[2708, [101, 102]], [2708, [101, 102]]])
+  const budget = await ctx.jubianBudget.read(2708)
+  expect(budget).toMatchObject({ limit_cents: before.limit_cents, settled_cents: 0, reserved_cents: 0 })
+  const batch = budget.upscale_batches?.[0]
+  expect(batch).toMatchObject({ source_task_ids: [101, 102], accounting_complete: true })
+  expect(Number(batch?.actual_cny)).toBe(0.225)
+  expect(Number(batch?.remaining_cny)).toBe(8.775)
 })
 
 it.each(['mixed-currency', 'missing-currency'])

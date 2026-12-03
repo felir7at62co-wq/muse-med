@@ -4781,7 +4781,7 @@ Source: [`packages/jubian/tool-jubian/src/index.ts`](../packages/jubian/tool-jub
 
 ### `jubian_budget`
 
-Read a project total budget, spent/reserved amounts and exact revision; save a new total only after explicit user amount authorization. When insufficient ask_user_question with id jubian-budget-<script_id>, then reuse that answer. Writes and Settings share the actual authorization, effective immediately. No provider requests or charges.
+Read the production ceiling, separately authorized upscale batches, spend, reservations and revision. An update requires explicit user authorization for that exact ceiling and scope. refresh_upscale_batch reads provider orders for an existing batch without changing its allowance. No paid submissions.
 
 ```json
 {
@@ -4791,7 +4791,9 @@ Read a project total budget, spent/reserved amounts and exact revision; save a n
       "type": "string",
       "enum": [
         "read",
-        "update"
+        "update",
+        "update_upscale_batch",
+        "refresh_upscale_batch"
       ]
     },
     "script_id": {
@@ -4809,6 +4811,17 @@ Read a project total budget, spent/reserved amounts and exact revision; save a n
     "expected_revision": {
       "type": "string",
       "description": "Update only: exact revision returned by read. Stale writes do not change the authorization."
+    },
+    "batch_id": {
+      "type": "string",
+      "description": "Stable project-local identifier for update_upscale_batch."
+    },
+    "source_task_ids": {
+      "type": "array",
+      "description": "Original video task IDs covered by the separate upscale allowance. Show the operator the scope as 来源任务 [id1,id2] and the total CNY ceiling.",
+      "items": {
+        "type": "integer"
+      }
     }
   },
   "required": [
@@ -6222,6 +6235,13 @@ Source: [`packages/jubian/tool-jubian/src/index.ts`](../packages/jubian/tool-jub
     "platform_id": {
       "type": "string",
       "description": "upscale 可选：task_type=20 实时目录中的精确 platformId。"
+    },
+    "upscale_provider": {
+      "type": "string",
+      "description": "明确选用剧变普通云高清时传 jubian。先查原结果关联的高清单，已受理的继续取回；省略时沿用现有渠道设置。",
+      "enum": [
+        "jubian"
+      ]
     },
     "resolution": {
       "type": "string",

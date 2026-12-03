@@ -34,9 +34,10 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { JUBIAN_TOKEN_REF, configuredJubianClient, JubianLedger,
-  readProjectBudget, updateProjectBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
+  readProjectBudget, reconcileUpscaleBatchCharges, updateProjectBudget, updateUpscaleBatchBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 import { museVoiceCoordinator } from './voice-coordination.ts'
 import { budgetApproval, budgetCents, JubianBudgets } from './budget.ts'
+import { readUpscaleCharges } from './upscale-orders.ts'
 import { assertNewNativeDispatchAllowed, reconcileFencedVideo, reconcileMixedVideoBatch, reconcileRecordedVideo, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
 import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, storyboardMethod, videoMethod } from './methods.ts'
 import type { ImageMethodOptions, MethodArgs } from './methods.ts'
@@ -734,8 +735,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   ctx.on('webserver/index-inject', (table) => {
     table.push({ kind: 'global', name: EPISODE_UI_CONFIG_GLOBAL, value: episodeUi })
   })
-  const watchStore = new GenerationWatchStore(config.generationWatchRoot ?? join(home, 'jubian', 'generation-watches'))
-  const ledger = new JubianLedger({ root: config.ledgerRoot ?? join(home, 'jubian', 'ledger'),
+  const watchStore = new GenerationWatchStore(config.generationWatchRoot ?? join(home, 'jubian', 'generation-watches'),
+    () => ledger.records())
+  const ledger: JubianLedger = new JubianLedger({ root: config.ledgerRoot ?? join(home, 'jubian', 'ledger'),
     defaultLimitCents: () => seriesBudgetLimit(ctx),
     unpricedVideoKeys: (scriptId, records) => watchStore.unpricedVideoKeys(scriptId, records, async (key, previewPath) => {
       try {
@@ -799,18 +801,27 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   ctx.plugin(JubianBudgets, { ledger })
   ctx.effect(() => registerJubianTool(defineTool({
     name: 'jubian_budget',
-    description: 'Read a project total budget, spent/reserved amounts and exact revision; save a new total only after explicit user amount authorization. When insufficient ask_user_question with id jubian-budget-<script_id>, then reuse that answer. Writes and Settings share the actual authorization, effective immediately. No provider requests or charges.',
+    description: 'Read the production ceiling, separately authorized upscale batches, spend, reservations and revision. An update requires explicit user authorization for that exact ceiling and scope. refresh_upscale_batch reads provider orders for an existing batch without changing its allowance. No paid submissions.',
     parameters: {
-      action: { type: 'string', required: true, enum: ['read', 'update'] },
+      action: { type: 'string', required: true, enum: ['read', 'update', 'update_upscale_batch', 'refresh_upscale_batch'] },
       script_id: { type: 'integer', required: true, description: 'Exact Jubian project ID.' },
       project_dir: { type: 'string', description: 'Update requires the existing absolute project directory bound to this script_id.' },
       limit_cny: { type: 'string', description: 'Update only: user-approved total budget in yuan, at most two decimal places; this is not an increment.' },
       expected_revision: { type: 'string', description: 'Update only: exact revision returned by read. Stale writes do not change the authorization.' },
+      batch_id: { type: 'string', description: 'Stable project-local identifier for update_upscale_batch.' },
+      source_task_ids: { type: 'array', items: { type: 'integer' }, description: 'Original video task IDs covered by the separate upscale allowance. Show the operator the scope as 来源任务 [id1,id2] and the total CNY ceiling.' },
     },
     output: { schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute: async (args, exec) => {
       if (args.action === 'read') return { ...await readProjectBudget(ledger, args.script_id) }
+      if (args.action === 'refresh_upscale_batch') {
+        const budget = await readProjectBudget(ledger, args.script_id)
+        const batch = budget.upscale_batches?.find(row => row.batch_id === args.batch_id)
+        if (!batch) throw new Error('Select an existing project upscale batch to refresh.')
+        const charges = await readUpscaleCharges(client, args.script_id, batch.source_task_ids, exec.signal)
+        return { ...await reconcileUpscaleBatchCharges(ledger, { script_id: args.script_id, batch_id: batch.batch_id, charges }) }
+      }
       if (!exec.agent || !args.project_dir || !args.limit_cny || !args.expected_revision) {
         throw new Error('Budget update requires a live agent, project_dir, approved limit_cny and expected_revision.')
       }
@@ -819,8 +830,17 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       const cwd = exec.agent.session.header.cwd
       const sessionProject = cwd !== undefined && (process.platform === 'win32'
         ? resolve(cwd).toLowerCase() === binding.project_root.toLowerCase() : resolve(cwd) === binding.project_root)
-      const authorization = budgetApproval(exec.agent.session.deriveMessages(), exec.agent.session.id,
-        args.script_id, cents, sessionProject)
+      const messages = exec.agent.session.deriveMessages()
+      if (args.action === 'update_upscale_batch') {
+        if (!args.batch_id || !args.source_task_ids?.length) throw new Error('An upscale allowance requires a batch_id and original source_task_ids.')
+        const authorization = budgetApproval(messages, exec.agent.session.id, args.script_id, cents, sessionProject, args.source_task_ids)
+        exec.signal.throwIfAborted()
+        const charges = await readUpscaleCharges(client, args.script_id, args.source_task_ids, exec.signal)
+        return { ...await updateUpscaleBatchBudget(ledger, { script_id: args.script_id, batch_id: args.batch_id,
+          source_task_ids: args.source_task_ids, limit_cny: args.limit_cny, charges,
+          expected_revision: args.expected_revision, authorization }) }
+      }
+      const authorization = budgetApproval(messages, exec.agent.session.id, args.script_id, cents, sessionProject)
       exec.signal.throwIfAborted()
       return { ...await updateProjectBudget(ledger, { script_id: args.script_id, limit_cents: cents,
         expected_revision: args.expected_revision, authorization }) }
@@ -1676,6 +1696,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       model_id: config.mediaKitPostprocess === true ? { ...ARGS.model_id,
         description: '转高清可选：任务类型实时目录的精确 modelId。省略时使用 MediaKit，SeedVR2 等其他模型须显式指定。' } : ARGS.model_id,
       platform_id: { type: 'string', description: 'upscale 可选：task_type=20 实时目录中的精确 platformId。' },
+      upscale_provider: { type: 'string', enum: ['jubian'], description: '明确选用剧变普通云高清时传 jubian。先查原结果关联的高清单，已受理的继续取回；省略时沿用现有渠道设置。' },
       resolution: { type: 'string', description: 'upscale 可选：所选高清模型目录中的输出分辨率，默认1080p。' },
       idempotency_key: ARGS.idempotency_key,
     },

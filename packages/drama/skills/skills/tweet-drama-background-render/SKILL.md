@@ -11,6 +11,8 @@ description: Use when 剧变生成视频需要转高清（默认 MediaKit），�
 
 使用现有 `jubian_video method=upscale`，先用 `jubian_catalog method=models, task_type=20` 读取实时高清目录；未另选时默认 MediaKit，SeedVR2 等其他模型须显式指定，模型、通道、分辨率和计价行仍须来自本次真实目录，不抄历史选择器或固定单价。按项目已有选择和明确授权选用 `model_id`、`platform_id`、`resolution`，必要时用目录模型计价行的 `standard_id` 查询 `rate`。工具按当前目录报价预留预算；目录或报价不可用时报告真实缺项，不猜价格，也不改用新建分镜生成或本地放大冒充高清。默认 1080p 是目标规格／上限，不保证精确 1080×1920；保留提供方报告的实际输出尺寸，不能把目标名称当成实测尺寸。
 
+用户指定剧变普通高清时，在原生工具传入 `upscale_provider="jubian"`。有单独批准的高清额度时，用 `jubian_budget update_upscale_batch` 登记本批原任务和总额，用 `refresh_upscale_batch` 对账。手工转过的镜头也按原结果查单，核实后复用。原单在途时继续查原单，来源或费用待确认时先处理其他镜头。
+
 1. 先按 [已有视频清点与补下载](../tweet-drama-project-inspect/SKILL.md#已有视频清点与补下载)核对真实分集和原卡，用 `jubian_video method=sources` 找到本卡已有来源，不只按 `EPxx-Pn` 父任务名筛选。默认从归属本卡、已成功且有输出 URL 的候选中选择最新来源；优先按提供方生成时间倒序，缺少时间时用任务 ID 倒序。不能把别的分集或卡当作“最新”来源；查询不完整时保留已核实来源和缺口。已有当前来源的成功高清结果直接复用；有未结束高清任务则继续查询，不重投。
 2. `upscale` 输入是源任务 `task_id`，由工具回读来源身份。工具按提供方创建时间倒序读取子结果，选首个带视频 URL 且未标为未完成或失败的结果，使用它的当前 `video_url`，包括最新去字幕后的版本；不再优先退回 `base_video_url`。保留源任务、子结果和 URL 记录，无需因多个候选结果再向用户询问。聚合父任务含其他卡的结果时，须能精确定位本次选定子结果；无法定位则报告，不冒用同父任务的其他卡。用户明确指定旧版本时遵从指定；工具不能精确定位该版本则报告，不冒用默认来源。
 3. 对已核对来源调用 `jubian_video({method:"upscale",task_id:<源任务ID>,task_name:"EP01-P1-HD",idempotency_key:<本来源固定键>})`，遵守既有项目预算、审批与账本规则。保存 `outcome`、原 key 和 `accepted_task_id`；`accepted` 只表示受理。结果未知时保留原 key，对账或查询，不能换 key 再买一次；不以 `retry` 自动重投付费处理。
