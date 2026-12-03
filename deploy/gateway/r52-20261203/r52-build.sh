@@ -1,5 +1,5 @@
 #!/bin/bash
-# r52: build /opt/muse/platform/releases/20261203-r52 as a copy of the live r51 release in which gateway/services/muse-accounts
+# r52: build /opt/muse/platform/releases/20261204-r52 as a copy of the live r51 release in which gateway/services/muse-accounts
 # holds main commit COMMIT's services/muse-accounts, and gateway/integrations/localminidrama/cloud holds COMMIT's proxy.mjs,
 # security.mjs and tenant-worker.mjs (ba3c1a1a91: the Studio proxy refuses LibTV API, CLI and subtitle submissions and its
 # tenant worker stops loading them). The release's own muse-accounts/node_modules is kept (package.json and its lock file are
@@ -9,12 +9,13 @@
 # studio-cloud-<C10>.tar (git archive COMMIT of the three cloud files), SHA256SUMS of both, and expected-diff.txt (git diff
 # --name-status a7e7e660b5 COMMIT -- services/muse-accounts plus the three cloud files, as changed/added/removed lines relative to
 # gateway/). Writes only $NEW (through $NEW.partial) and files under $OPS; never touches the unit, its drop-ins, /etc, /var/lib or
-# another release.
+# another release. The first r52 build (20261203-r52, 2c03633dfb, operations folder gateway-r52-20261203) stays on the server
+# unused: main's console sends expected_quote_fen with a video submit, which that gateway refuses.
 set -euo pipefail
-COMMIT=2c03633dfb97f0ce1b8c42e53598cdbcf58ca895; C10=${COMMIT:0:10}
-R=/opt/muse/platform/releases; LIVE=$R/20261202-r51; NEW=$R/20261203-r52; PARTIAL=$NEW.partial
+COMMIT=249f54a61cf41be5e60b9e6bae06fbe67ab75665; C10=${COMMIT:0:10}
+R=/opt/muse/platform/releases; LIVE=$R/20261202-r51; NEW=$R/20261204-r52; PARTIAL=$NEW.partial
 SUB=gateway/services/muse-accounts; CLOUD=gateway/integrations/localminidrama/cloud
-OPS=/opt/muse/platform/operations/gateway-r52-20261203; IN=$OPS/incoming
+OPS=/opt/muse/platform/operations/gateway-r52-20261204; IN=$OPS/incoming
 TAR=$IN/muse-accounts-$C10.tar; TAR_CLOUD=$IN/studio-cloud-$C10.tar
 NODE=/opt/muse/runtime/node-v22.22.0-linux-x64/bin/node
 say() { printf '== %s %s\n' "$(TZ=Asia/Shanghai date +%H:%M:%S)" "$*"; }

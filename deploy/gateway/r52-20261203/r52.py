@@ -3,8 +3,11 @@ live r51 release (r52-build.sh). Since r51's a7e7e660b5: the ledger charges noth
 charge a basis, books refunds as corrections and charges each model the chain moved past on its own; a person's 部门 is the nearest
 Feishu department ending in 「部」; video clips are signed and held per job and generation holds are reconciled on restart; the video
 project routes reach the account server; the company CLI route is gone; and COMMIT's Studio cloud files refuse LibTV API, CLI and
-subtitle submissions at the Studio proxy. The drop-in only points the unit at r52; every earlier drop-in stays; the ledger's mode
-file is not touched. No nginx change.
+subtitle submissions at the Studio proxy. COMMIT is main 249f54a61c, so r52 also carries the reviewed fixes merged after the first
+r52 build (2c03633dfb): a video submit accepts the console's expected_quote_fen and answers 409 quote_changed when the price moved,
+generation admission is recorded before the hold, zero-output refunds are capped inside the write, summaries carry micro-yuan and
+priced/unpriced counts, charge pages carry a tie-break key, a person's transfers can be read by request_id, and episode shots page.
+The drop-in only points the unit at r52; every earlier drop-in stays; the ledger's mode file is not touched. No nginx change.
 
 Root, on the server, except `local-trial`. Modes:
   check          read-only: live unit, r52 release, models-1201, the ledger mode file, drop-ins
@@ -28,17 +31,17 @@ Environment."""
 import http.client, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
-COMMIT = '2c03633dfb97f0ce1b8c42e53598cdbcf58ca895'
+COMMIT = '249f54a61cf41be5e60b9e6bae06fbe67ab75665'
 UNIT = 'muse-minimal-accounts.service'
 R = '/opt/muse/platform/releases'; SUB = 'gateway/services/muse-accounts'
-LIVE = f'{R}/20261202-r51'; NEW = f'{R}/20261203-r52'
+LIVE = f'{R}/20261202-r51'; NEW = f'{R}/20261204-r52'
 LIVE_SUB, NEW_SUB = f'{LIVE}/{SUB}', f'{NEW}/{SUB}'
 NODE = '/opt/muse/runtime/node-v22.22.0-linux-x64/bin/node'
 CONSOLE_NODE = '/opt/muse/runtime/node/bin/node'                   # the node the live console runs on
-OPS = Path('/opt/muse/platform/operations/gateway-r52-20261203')
+OPS = Path('/opt/muse/platform/operations/gateway-r52-20261204')
 D = Path('/etc/systemd/system/muse-minimal-accounts.service.d')
 PREV_DROPIN = 'zzzzzzzzzzzzzzzzzzzzzzzzz-r51-20261202.conf'         # twenty-five z
-OURS = D / 'zzzzzzzzzzzzzzzzzzzzzzzzzz-r52-20261203.conf'         # twenty-six z: sorts after r51's
+OURS = D / 'zzzzzzzzzzzzzzzzzzzzzzzzzz-r52-20261204.conf'         # twenty-six z: sorts after r51's
 CREDIT = Path('/var/lib/muse/accounts/credit')                     # the gateway's default ledger folder (<accounts dir>/credit)
 START_MODE = 'enforce'                                             # staging's own ledger only (enforce, so a video submit without credit answers 402); live keeps its mode file
 MODELS = Path('/var/lib/muse/accounts/jubian-switch-20261120/models-1201')   # make-models-1201.py write
