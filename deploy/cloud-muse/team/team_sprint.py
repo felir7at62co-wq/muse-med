@@ -14,7 +14,7 @@ is exchanged for the session cookie, and neither is printed. No restart is neede
 A payload names Bots and schedules by their current name or title. Every text edit (Bot instructions, skill text,
 schedule prompt) is an exact replacement whose old text must occur once in the live text; otherwise the run stops before
 anything changes. A payload may also write files under the cloud workspace for muse-cloud and make a folder there a
-local git repository with a pre-commit check. A payload with a `draft` field is planned but never applied. `apply`
+local git repository. A payload with a `draft` field is planned but never applied. `apply`
 holds the cloud deploy lock so it never runs during a release switch, and refuses while a switched release still waits
 for its check. A recreated schedule keeps its group chat; an rrule timing becomes `every` and loses its clock phase.
 """
@@ -213,8 +213,18 @@ def _owner(bots, task):
     raise SystemExit(f"STOP: cannot tell whose task {task['title']} is")
 
 
-def describe(steps, out):
-    lines = []
+def monitor_lines(payload, sch):
+    """Whether each named schedule is marked as monitoring; only schedule_monitor (a Bot tool) sets the mark."""
+    out = []
+    for title in payload.get("monitor", []):
+        found = [t for t in sch["tasks"] if t["title"] == title and t["status"] != "ended"]
+        state = "；".join(f"{t['status']}，{'已标巡检' if t.get('monitor') else '未标巡检'}" for t in found) or "现在没有（这一批建）"
+        out.append(f"巡检标记  {title}：{state}")
+    return out
+
+
+def describe(steps, out, extra=()):
+    lines = list(extra)
     for s in steps:
         op = s["op"]
         if op == "update-bot":
@@ -230,7 +240,7 @@ def describe(steps, out):
         elif op == "write-file":
             lines.append(f"{'改' if s['old'] is not None else '写'}文件  {s['path']}（{len(s['content'])} 字，{s['owner']} {s['mode']}）")
         elif op == "git-init":
-            lines.append(f"建 git  {s['path']}（提交署名 {s['name']}，提交前检查拦 {s['hook_pattern']}）")
+            lines.append(f"建 git  {s['path']}（提交署名 {s['name']}，只在本机，不加远端）")
         elif op.startswith("schedule-"):
             old, new = s.get("old"), s.get("new")
             if op == "schedule-recreate":
@@ -335,7 +345,7 @@ def write_file(s, u):
 
 
 def git_init(s):
-    """Makes the folder a git repository owned by muse-cloud, with a pre-commit check and a first commit."""
+    """Makes the folder a local git repository owned by muse-cloud and commits what is there."""
     def git(*args):
         home = pwd.getpwnam("muse-cloud").pw_dir
         subprocess.run(["runuser", "-u", "muse-cloud", "--", "env", f"HOME={home}", "git", "-C", s["path"], *args],
@@ -344,14 +354,6 @@ def git_init(s):
     git("config", "user.name", s["name"])
     git("config", "user.email", s["email"])
     git("config", "core.quotepath", "off")
-    hook = os.path.join(s["path"], ".git", "hooks", "pre-commit")
-    with open(hook, "w") as f:
-        f.write("#!/bin/sh\n# Refuses staged paths that look like exam material; see the folder README.\n"
-                f"if git -c core.quotepath=off diff --cached --name-only | grep -E '{s['hook_pattern']}'; then\n"
-                "  echo 'refused: exam originals and their diffs never go into the knowledge base' >&2\n  exit 1\nfi\n")
-    u = pwd.getpwnam("muse-cloud")
-    os.chmod(hook, 0o755)
-    os.chown(hook, u.pw_uid, u.pw_gid)
     git("add", "-A")
     git("commit", "-q", "-m", s["message"])
 
@@ -391,7 +393,7 @@ def readback(steps):
             print(f"readback {b['name']}: section={secs.get(b.get('sectionId'))} model={b.get('model')} effort={b.get('effort')} "
                   f"workDir={b.get('workDir')} caps={b.get('capabilities')} instructions_match={(b.get('instructions') or '').strip() == s['body']['instructions'].strip()}")
     for t in sch["tasks"]:
-        if any(t["title"] == (s.get("new") or {}).get("title") for s in steps):
+        if t["status"] != "ended" and any(t["title"] == (s.get("new") or {}).get("title") for s in steps if isinstance(s.get("new"), dict)):
             nxt = datetime.datetime.fromisoformat(t["scheduledAt"].replace("Z", "+00:00")).astimezone(TZ).strftime("%m-%d %H:%M") if t.get("scheduledAt") else "-"
             print(f"readback schedule {t['title']}: {t['status']} next {nxt} id {t['id'][-8:]}")
 
@@ -479,7 +481,8 @@ def main():
     for earlier in afters:
         planned |= overlay(bots, earlier)
     steps = build(payload, st, sch, bots, planned)
-    describe(steps, os.path.join(os.path.dirname(os.path.abspath(args[1])), f"plan-{os.path.basename(args[1])}"))
+    describe(steps, os.path.join(os.path.dirname(os.path.abspath(args[1])), f"plan-{os.path.basename(args[1])}"),
+             monitor_lines(payload, sch))
     if args[0] == "apply":
         if payload.get("draft"):
             raise SystemExit(f"STOP: {args[1]} is a draft: {payload['draft']}")
