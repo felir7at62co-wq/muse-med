@@ -205,7 +205,8 @@ export function createCreditStore(db,{now=Date.now}={}){
     .all(account,from,to,before,Math.min(Math.max(limit,1),200)).map(chargeView);
   },
   /**
-   * Totals of settled and held money in a range, grouped by one column.
+   * Totals of settled and held money in a range, grouped by one column. Every row is the whole group: no caller silently
+   * loses people to a cap (the 用量 and 额度 pages both read these and must agree).
    * @param {object} input `{accounts?:string[], by:'account'|'kind'|'model'|'bot'|'day'|'group_id'|'dept_id', from, to}` (accounts null for everyone).
    * @returns {Array<{key:string|null,calls:number,micros:number,held:number,estimated:number}>} Rows, largest first.
    */
@@ -215,8 +216,23 @@ export function createCreditStore(db,{now=Date.now}={}){
    if(accounts&&(!Array.isArray(accounts)||accounts.length>5000))throw new CreditError('invalid_accounts');
    const one=accounts?.length===1,filter=one?' AND account=?':accounts?` AND account IN (SELECT value FROM json_each(?))`:'';
    return db.prepare(`SELECT ${column} AS key,count(*) calls,COALESCE(sum(micros),0) micros,sum(held) held,sum(CASE WHEN state='estimated' THEN 1 ELSE 0 END) estimated
-     FROM charges WHERE created_at>=? AND created_at<?${filter} GROUP BY 1 ORDER BY micros+held DESC LIMIT 500`).all(from,to,...one?[accounts[0]]:accounts?[JSON.stringify(accounts)]:[])
+     FROM charges WHERE created_at>=? AND created_at<?${filter} GROUP BY 1 ORDER BY micros+held DESC`).all(from,to,...one?[accounts[0]]:accounts?[JSON.stringify(accounts)]:[])
     .map(row=>({key:row.key??null,calls:Number(row.calls),micros:Number(row.micros),held:Number(row.held),estimated:Number(row.estimated)}));
+  },
+  /**
+   * Correction money in a range, grouped by one column. A correction moves a wallet's `spent` without touching its
+   * charge row, so every spent figure that is not read from the wallet itself has to add this or it understates.
+   * @param {object} input `{accounts?:string[], by:'account'|'kind', from, to}`; the correction inherits its charge's kind.
+   * @returns {Array<{key:string|null,micros:number}>} Correction micro-yuan per key, positive or negative.
+   */
+  correctionsTotal({accounts=null,by='account',from=0,to=Number.MAX_SAFE_INTEGER}){
+   if(by!=='account'&&by!=='kind')throw new CreditError('invalid_group_by');
+   if(accounts&&(!Array.isArray(accounts)||accounts.length>5000))throw new CreditError('invalid_accounts');
+   const column=by==='kind'?'k.kind':'k.account',one=accounts?.length===1;
+   const filter=one?' AND k.account=?':accounts?` AND k.account IN (SELECT value FROM json_each(?))`:'';
+   return db.prepare(`SELECT ${column} AS key,COALESCE(sum(c.micros),0) micros FROM corrections c JOIN charges k ON k.key=c.charge_key
+     WHERE c.created_at>=? AND c.created_at<?${filter} GROUP BY 1`).all(from,to,...one?[accounts[0]]:accounts?[JSON.stringify(accounts)]:[])
+    .map(row=>({key:row.key??null,micros:Number(row.micros)}));
   },
   /**
    * Move money down (or back up) the tree in one or more legs written together. The same `requestKey` again with the

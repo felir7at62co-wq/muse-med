@@ -11,11 +11,10 @@
  * `estimated`. A charge whose basis is `unpriced` is 未定价, never ¥0.
  */
 import {serviceName,SERVICES,UNITS,buildTree,deptNameOf,taken,ACCOUNT,walletId} from './credit-data.mjs';
+import {spentQuery,whoFor} from './spent.mjs';
 
 const DAY=86_400_000,PAGE=200,CHARGE_CAP=1000;
 const q=encodeURIComponent;
-/** The ledger's `who` for a tree row: `all`, `dept:<id>`, `group:<lead>` or the account. @param {object} row Tree row. @returns {string} `who`. */
-export const whoOf=row=>row.kind==='company'?'all':row.kind==='dept'?'dept:'+row.id.slice(2):row.kind==='group'?'group:'+row.lead:row.account;
 const isEstimate=charge=>charge.state==='estimated'||['ratio','estimate','quote'].includes(charge.basis);
 
 /**
@@ -67,7 +66,7 @@ const byKindOrder=(a,b)=>{const at=kind=>{const i=SERVICES.findIndex(([id])=>id=
  * Everything one 用量 page shows.
  * @param {{read:(path:string)=>Promise<{status:number,body:any}>,params:URLSearchParams,names:{nameOf:(id:string)=>string,departmentOptions:Array<[string,string]>,members?:object[]},span:{from:number,to:number},
  *  chatTokens:(accounts:string[]|null)=>{total:number,models:Map<string,number>},focusAccount?:string|null}} input Gateway read, the query (`who` an account or `wallet` a department or group wallet id), the range and the chat token reader (the console's own request records).
- * @returns {Promise<object>} `{error, rows, focus, services, models, bots, days, tokens, partial, hasCompany}`; `error` is a Chinese sentence when the ledger could not be read.
+ * @returns {Promise<object>} `{error, rows, focus, services, spent, models, bots, days, tokens, partial, hasCompany}`; `error` is a Chinese sentence when the ledger could not be read and `spent` is the window's settled money from `spent.mjs`.
  */
 export async function usageLedger({read,params,names,span,chatTokens,focusAccount=null}){
  const deptName=deptNameOf(names);
@@ -79,12 +78,14 @@ export async function usageLedger({read,params,names,span,chatTokens,focusAccoun
  const wallet=walletId(params.get('wallet'))?params.get('wallet'):null;
  const focus=(asked?rows.find(row=>row.id==='p:'+asked):wallet?rows.find(row=>row.id===wallet):null)??(asked||wallet?null:rows[0]??null);
  if(!focus)return {error:asked||wallet?'这里没有你能看的':null,rows,focus:null,services:[],models:[],bots:[],days:[],tokens:null,hasCompany:items.some(item=>item.id==='company')};
- const who=whoOf(focus),{from,to}=span;
+ const who=whoFor(focus),{from,to}=span;
  let failure=null;
  const quiet=async path=>{try{return await taken(read,path);}catch(error){failure??=error.reason?error.message:'额度服务连不上，请稍后再试';return null;}};
+ // The settled money of this window through the same query the 额度 page uses, so the two pages print one figure.
+ const spent=await spentQuery(read,{who,from,to}).catch(error=>{failure??=error.reason?error.message:'额度服务连不上，请稍后再试';return null;});
  const summary=by=>quiet('/api/muse/credit/summary?by='+by+'&who='+q(who)+'&from='+from+'&to='+to);
  const person=focus.kind==='person';
- const [kinds,models,bots,days,charged]=await Promise.all([summary('kind'),summary('model'),summary('bot'),summary('day'),
+ const [models,bots,days,charged]=await Promise.all([summary('model'),summary('bot'),summary('day'),
   person?chargesIn(read,focus.account,from,to).catch(error=>{failure??=error.reason?error.message:'额度服务连不上，请稍后再试';return null;}):null]);
  const maps={kind:new Map(),model:new Map(),bot:new Map(),day:new Map()};
  for(const charge of charged?.items??[]){
@@ -94,8 +95,8 @@ export async function usageLedger({read,params,names,span,chatTokens,focusAccoun
  const use=person&&charged;
  const accounts=focus.kind==='company'?null:person?[focus.account]:rows.filter(row=>row.kind==='person'&&(focus.kind==='dept'?row.dept===focus.id:row.group===focus.id)).map(row=>row.account);
  const tokens=chatTokens(accounts);
- return {error:failure,mode:wallets.mode??null,rows,focus:{...focus,who},hasCompany:items.some(item=>item.id==='company'),partial:!!charged?.partial,
-  services:figures(kinds?.rows,use?maps.kind:null,{partial:charged?.partial}).sort(byKindOrder).map(item=>({...item,label:serviceName(item.key)})),
+ return {error:failure,mode:wallets.mode??null,rows,focus:{...focus,who},hasCompany:items.some(item=>item.id==='company'),partial:!!charged?.partial,spent,
+  services:figures(spent?.byKind,use?maps.kind:null,{partial:charged?.partial}).sort(byKindOrder).map(item=>({...item,label:serviceName(item.key)})),
   models:figures(models?.rows,use?maps.model:null,{partial:charged?.partial}),bots:figures(bots?.rows,use?maps.bot:null,{partial:charged?.partial}),
   days:(days?.rows??[]).map(row=>({key:row.key,fen:row.fen,calls:row.calls})),tokens};
 }

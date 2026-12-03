@@ -61,7 +61,15 @@ export function createCreditHttp({credit,store,accounts,now=Date.now}){
   }
   if(path==='/api/muse/credit/summary'&&req.method==='GET'){
    const by=params.get('by')??'kind',who=people(viewer,params.get('who')),{from,to}=range(params);
+   // A correction moves the wallet's spent money without changing its charge row, so a summary that adds only charges
+   // understates anyone refunded or re-priced. Corrections group by account, so they fold in for `account` and `kind`,
+   // the two groupings a spent total is read by; the other groupings add nothing.
    const rows=store.totals({accounts:who,by,from,to});
+   if(by==='account'||by==='kind'){
+    const corrections=new Map(store.correctionsTotal({accounts:who,by,from,to}).map(row=>[row.key,row.micros]));
+    for(const row of rows)row.micros+=corrections.get(row.key)??0;
+    for(const [key,micros] of corrections)if(!rows.some(row=>row.key===key))rows.push({key,calls:0,micros,held:0,estimated:0});
+   }
    const names=by==='account'?Object.fromEntries(rows.map(row=>[row.key,credit.nameOf(row.key)])):undefined;
    reply(res,200,{by,from,to,rows:rows.map(row=>({key:row.key,...names?{name:names[row.key]}:{},calls:row.calls,fen:row.micros/FEN,held_fen:row.held/FEN,estimated:row.estimated}))});return;
   }

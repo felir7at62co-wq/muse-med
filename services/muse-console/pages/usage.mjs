@@ -104,8 +104,10 @@ function dayChart(series){
  if(!series.some(item=>item.fen>0))return '';
  return `<div class="card chart"><div class="bh" style="padding:0 0 4px"><b>每天</b></div>${stackedChart(series,{kinds:[{id:'fen',label:'花费',color:'var(--k-language)'}],format:ledgerFen})}</div>`;
 }
-const ledgerStats=(wallet,company=false)=>{
- const cells=[['剩',wallet.left,' big'],['已花',wallet.spent,''],['占着',wallet.held,''],['收到',company?null:wallet.received,'']].filter(([,value])=>value!==null&&value!==undefined);
+// 已花 is the chosen window's settled money (`spent.mjs`), the same figure the 额度 page prints for the same row and
+// range; 剩, 占着 and 收到 are wallet balances and no range moves them.
+const ledgerStats=(wallet,spent,company=false)=>{
+ const cells=[['剩',wallet.left,' big'],['已花',spent,''],['占着',wallet.held,''],['收到',company?null:wallet.received,'']].filter(([,value])=>value!==null&&value!==undefined);
  return `<div class="stats">${cells.map(([name,value,big])=>`<div class="stat"><span class="sl">${name}</span><span class="sv${big}${name==='剩'&&value<=0?' bad':''}">${ledgerFen(value)}</span></div>`).join('')}</div>`;
 };
 const serviceTable=data=>ledgerTable('服务',data.services,{label:item=>`<span class="leg"><span class="sw" style="background:${KIND_COLOR[item.key]??'var(--ink2)'}"></span>${escape(item.label)}</span>`,tokens:data.tokens});
@@ -131,7 +133,7 @@ export function usageBody({base,range,ranges,span,data}){
  const focus=data.focus;
  return `<div class="head"><h1>用量</h1><span class="sp"></span>${rangeSeg(ranges,range,link)}</div>
 ${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:''}
-${focus?`<div class="head" style="margin-top:4px"><h2 class="st" style="margin:0">${escape(focus.label)}</h2><span class="sp"></span></div>${ledgerStats(focus.wallet,focus.kind==='company')}
+${focus?`<div class="head" style="margin-top:4px"><h2 class="st" style="margin:0">${escape(focus.label)}</h2><span class="sp"></span></div>${ledgerStats(focus.wallet,data.spent?.actual??focus.wallet.spent,focus.kind==='company')}
 <div class="card cpanel">${data.services.length||data.models.length?breakdowns(data,span):noData}</div>`:''}
 ${lines.length?`<div class="card"><div class="tw"><div class="row urow th"><span>${data.hasCompany?'公司 · 部门 · 组 · 人':'组 · 人'}</span><span class="num">剩</span><span class="num">已花</span><span class="num">占着</span><span class="num">收到</span></div>${lines.join('')}</div></div>`:data.error?'':`<p class="note">没有可看的</p>`}`;
 }
@@ -149,7 +151,7 @@ export function personBody({base,person,range,ranges,span,data,projects=[],recor
  return `${backHref?`<a class="note" href="${escape(backHref)}">← 用量</a>`:''}
 <div class="head"><span class="av" style="background:${tint(person.id)};width:36px;height:36px" aria-hidden="true">${escape(initial(person.name))}</span><h1>${escape(person.name)}</h1>${person.department?`<span class="tag" title="${escape(person.department)}">${escape(departmentText(person.department))}</span>`:''}<span class="sp"></span>${rangeSeg(ranges,range,link)}</div>
 ${data.error?`<p class="notice" role="alert">${escape(data.error)}</p>`:''}
-${focus?ledgerStats(focus.wallet):''}
+${focus?ledgerStats(focus.wallet,data.spent?.actual??focus.wallet.spent):''}
 ${focus?`<div class="card cpanel">${data.services.length||data.models.length?breakdowns(data,span):noData}<div><a class="btn" href="${escape(recordsHref)}">生成记录</a></div></div>`:''}
 ${projectLines.length?`<div class="card"><div class="bh"><b>花在哪些剧上</b><span class="sp"></span>${legend(['image','video'])}</div><div class="rows">${projectLines.join('')}</div></div>`:''}`;
 }

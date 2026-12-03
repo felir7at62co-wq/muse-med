@@ -4,6 +4,9 @@
  * may see; this file adds names, the per-service split, the days a person's money lasts and which moves the viewer may make.
  * Amounts are fen.
  */
+import {spentQuery,spentByAccount,whoFor} from './spent.mjs';
+import {SPEND_RANGES,spanOf} from './views.mjs';
+
 const DAY=86_400_000;
 /** Paid services in the ledger, in the order the page lists them. */
 export const SERVICES=Object.freeze([['chat','语言模型'],['image','生图'],['video','视频'],['upscale','转高清'],['erase','去字幕'],['asr','转写'],['search','搜索']]);
@@ -130,16 +133,27 @@ export async function creditData({read,params,names,viewer,now}){
  catch(error){if(error.reason||error.status===502)return {mode:null,rows:[],splits:new Map(),focus:null,error:error.reason?error.message:'额度服务连不上，请稍后再试'};throw error;}
  const items=wallets.items??[],rows=buildTree(items,{deptName,nameOf:names.nameOf});
  const owned=new Set(items.filter(item=>/^[dg]:/.test(item.id)).map(item=>item.id));
- const since=now-399*DAY,to=now+1;
+ const to=now+1;
  const quiet=async path=>{try{return await taken(read,path);}catch{return null;}};
- // Spend by service for each pool, and the last seven days for everyone (how long the money lasts).
+ // The range the 已花 columns and their service split cover: the same switch the 用量 page offers, this month by
+ // default. `剩` stays the wallet's whole balance, because it is a balance and not a window's total.
+ const range=SPEND_RANGES.some(item=>item.id===params.get('range'))?params.get('range'):'month',span=spanOf(range,now);
  const pools=rows.filter(item=>item.kind!=='person').slice(0,60);
- const whoOf=item=>item.kind==='company'?'all':item.kind==='dept'?'dept:'+item.id.slice(2):'group:'+item.lead;
  const [week,...pooled]=await Promise.all([
   quiet('/api/muse/credit/summary?by=account&who=all&from='+(now-7*DAY)+'&to='+to),
-  ...pools.map(item=>quiet('/api/muse/credit/summary?by=kind&who='+encodeURIComponent(whoOf(item))+'&from='+since+'&to='+to)),
+  ...pools.map(item=>quiet('/api/muse/credit/summary?by=kind&who='+encodeURIComponent(whoFor(item))+'&from='+span.from+'&to='+span.to)),
  ]);
  const splits=new Map(pools.map((item,at)=>[item.id,(pooled[at]?.rows??[]).filter(entry=>entry.fen>0).map(entry=>({kind:entry.key,fen:entry.fen}))]));
+ // Every row's 已花 is this window's settled money from the one query the 用量 page's 合计 uses: same window, same
+ // identity range, same rounding. A person's comes from the account map (which also carries corrections); a pool's
+ // from `spentQuery`, because a pool wallet records no spent of its own and reading it would print ¥0 for the company
+ // while its members spent money.
+ const byAccount=await spentByAccount(read,span).catch(()=>null);
+ const spendOfRow=new Map();
+ await Promise.all(rows.filter(item=>item.kind!=='person').map(async item=>{
+  const spent=await spentQuery(read,{who:whoFor(item),from:span.from,to:span.to}).catch(()=>null);
+  if(spent)spendOfRow.set(item.id,spent);
+ }));
  const weekly=new Map((week?.rows??[]).map(entry=>[entry.key,entry.fen]));
  for(const item of rows)if(item.kind==='person'){
   const fen=weekly.get(item.account)??0;
@@ -151,16 +165,18 @@ export async function creditData({read,params,names,viewer,now}){
  const focusId=who?'p:'+who:wallet;
  const row=rows.find(item=>item.id===focusId)??null;
  let focus=null;
- if(who||wallet)focus=await focusData({read,who,wallet,row,deptName,now,since,to,names,viewer});
- return {mode:wallets.mode??null,rows,splits,focus,quick:who&&row?.moves?.give?[1000,5000]:[],hasCompany:items.some(item=>item.id==='company')};
+ if(who||wallet)focus=await focusData({read,who,wallet,row,deptName,now,span,to,names,viewer});
+ for(const item of rows)item.spentFen=item.kind==='person'?(byAccount?.get(item.account)??0):spendOfRow.get(item.id)?.actual??0;
+ const total=rows.find(item=>item.id==='company')?.spentFen??rows.reduce((sum,item)=>sum+item.spentFen,0);
+ return {mode:wallets.mode??null,rows,splits,focus,quick:who&&row?.moves?.give?[1000,5000]:[],hasCompany:items.some(item=>item.id==='company'),range,ranges:SPEND_RANGES,span,total};
 }
 
-async function focusData({read,who,wallet,row,deptName,now,since,to,names}){
+async function focusData({read,who,wallet,row,deptName,now,span,to,names}){
  const id=who?'p:'+who:wallet;
  const detail={id,who,wallet,row,label:row?.label??(who?names.nameOf(who):id.startsWith('d:')?deptName(id.slice(2)):names.nameOf(id.slice(2))+' 组'),error:null};
  const quiet=async path=>{try{return await taken(read,path);}catch(error){detail.error??=error.reason?error.message:'额度服务连不上，请稍后再试';return null;}};
  const q=encodeURIComponent;
- const summary=by=>quiet('/api/muse/credit/summary?by='+by+'&who='+q(who)+'&from='+since+'&to='+to);
+ const summary=by=>quiet('/api/muse/credit/summary?by='+by+'&who='+q(who)+'&from='+span.from+'&to='+span.to);
  const [transfers,kinds,models,bots,days,charges]=await Promise.all([
   quiet('/api/muse/credit/transfers?wallet='+q(id)+'&limit=30'),
   who?summary('kind'):null,who?summary('model'):null,who?summary('bot'):null,
