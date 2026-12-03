@@ -396,8 +396,8 @@ test('a script change is planned from the drama and performed through the action
   // Nobody holds it: claiming is what the card offers, and the rule allows the person in front of it.
   const script=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}});
   const plan=await script.get('scripts.claim').plan(claimer,{id});
-  assert.match(plan.card,/认领剧本：导出太慢/);
-  assert.match(plan.card,/没人认领/);
+  assert.match(plan.card,/选中剧本：导出太慢/);
+  assert.match(plan.card,/现在没人选。选中以后归.+组，任务表多一行/);
   const claimed=await script.get('scripts.claim').commit(claimer,plan);
   assert.equal(claimed.claim.account,'u3');
   // A second claim is refused as a plan, before anything is written.

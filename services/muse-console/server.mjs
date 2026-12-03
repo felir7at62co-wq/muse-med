@@ -24,8 +24,9 @@ import {recordsCsv,jobsCsv} from './answers.mjs';
 import {openState,formSecret,recordChange,transaction} from './state.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {reconcileDisabledMembers} from './deactivate.mjs';
-import {scopeOf,manages,canSee,setLeadDepartment,sharesDepartment} from './access.mjs';
-import {formToken,readForm,MAX_FORM_BYTES,MAX_EDIT_FORM_BYTES,MAX_FEEDBACK_FORM_BYTES} from './forms.mjs';
+import {migrateHolds,holdPeople} from './migrate-holds.mjs';
+import {scopeOf,manages,canSee,setLeadDepartment} from './access.mjs';
+import {formToken,readForm,MAX_FORM_BYTES,MAX_EDIT_FORM_BYTES,MAX_FEEDBACK_FORM_BYTES,MAX_UPLOAD_FORM_BYTES} from './forms.mjs';
 import {quotaSchema,setQuota,setDepartmentQuota,setGroupQuota,groupQuotas,quotasOf} from './quota.mjs';
 import {currentPeople,writeViewers,quotaTick,fileAge,syncFolders,monthQuotas} from './cycle.mjs';
 import {recordsData,callsData,routeHealth,quotaStatus,ledgerUsageData,personProjects} from './pagedata.mjs';
@@ -49,7 +50,7 @@ import {knowledgeSchema} from './knowledge.mjs';
 import {createKnowledgeRoutes} from './knowledge-routes.mjs';
 import {graphInput} from './graph-data.mjs';
 import {graphBody} from './pages/graph.mjs';
-import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
+import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,holdTaskDrama,mayReleaseHold,uploadScriptFor,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
  createTaskRow,undoTaskEntries,restoreTaskEntry,changeTag,deleteTaskRow,againTaskRow,saveTaskRow,setScriptKinds,undoScriptTag,mayRegroup,regroupPeople,undoPeopleChange} from './actions.mjs';
 import {loadSegments} from './segments.mjs';
 import {candidatesSchema,candidatesOf,takeCandidate,collectCandidates,candidatesDue} from './candidates.mjs';
@@ -62,10 +63,10 @@ import {projectsBody,projectBody,assetsBody,projectAssetsBody,charactersBody,pro
 import {jubianConnected,jubianCopiedAt,jubianPeople,jubianProjects,jubianProject} from './jubian.mjs';
 import {jubianProjectsBody,jubianProjectBody,projectTabs} from './pages/jubian.mjs';
 import {createCharacterSource,CHARACTER_PREFIXES} from './characters.mjs';
-import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey,libraryFilters,lineageReader,familyOf} from './scripts.mjs';
-import {scriptsBody,scriptBody,lineageBody,SCRIPTS_CSS} from './pages/scripts.mjs';
-import {tasksSchema,TAG_SETS,saveTask,getTask,logEntries,todayOf,refreshStages} from './tasks.mjs';
-import {projectOpener,groupsOf,rightsOf,factsReader,visibleRows,visibleLog,quotasForPeople,tagsOf} from './taskdata.mjs';
+import {scriptsSchema,createFolderLibrary,listScripts,scriptStats,getScript,getEpisodes,addVersion,refreshDramaSpend,archiveStale,dramaKey,libraryFilters,lineageReader,familyOf,UPLOAD_TEXT_MAX} from './scripts.mjs';
+import {scriptsBody,scriptBody,lineageBody,scriptRow,rowError,SCRIPTS_CSS} from './pages/scripts.mjs';
+import {tasksSchema,TAG_SETS,saveTask,getTask,logEntries,todayOf,refreshStages,weekName} from './tasks.mjs';
+import {projectOpener,groupsOf,groupOfReader,rightsOf,factsReader,visibleRows,visibleLog,quotasForPeople,tagsOf,dramaTasksReader,startedReader} from './taskdata.mjs';
 import {tasksBody} from './pages/tasks.mjs';
 import {createDownloadSource} from './download.mjs';
 import {createLiveBus,createWatcher,openStream,regionsOf,createFragmentCache,TOPICS} from './live.mjs';
@@ -89,7 +90,7 @@ const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
 const READER_EPISODES=400,READER_CHARS=3_000_000;
 // What 公司图 says it could not read this time.
 const GRAPH_SOURCES={projects:'项目',board:'榜单',skills:'技能目录',ledger:'账本'};
-const READER=readFileSync(new URL('./assets/reader.js',import.meta.url)),COMPOSER=readFileSync(new URL('./assets/feedback.js',import.meta.url)),LVPAOPAO=readFileSync(new URL('./assets/lvpaopao.js',import.meta.url)),GRAPH_JS=readFileSync(new URL('./assets/graph.js',import.meta.url)),GRAPH_KIT=readFileSync(new URL('./assets/vendor/graph-kit.js',import.meta.url)),FOLDS=readFileSync(new URL('./assets/accounts.js',import.meta.url));
+const LIBRARY=readFileSync(new URL('./assets/library.js',import.meta.url)),LIBRARY_VERSION=createHash('sha256').update(LIBRARY).digest('hex').slice(0,10),READER=readFileSync(new URL('./assets/reader.js',import.meta.url)),COMPOSER=readFileSync(new URL('./assets/feedback.js',import.meta.url)),LVPAOPAO=readFileSync(new URL('./assets/lvpaopao.js',import.meta.url)),GRAPH_JS=readFileSync(new URL('./assets/graph.js',import.meta.url)),GRAPH_KIT=readFileSync(new URL('./assets/vendor/graph-kit.js',import.meta.url)),FOLDS=readFileSync(new URL('./assets/accounts.js',import.meta.url));
 // Live updates (live.mjs): the page script, addressed by its content hash so a release never runs an old copy.
 const LIVE=readFileSync(new URL('./assets/live.js',import.meta.url)),LIVE_VERSION=createHash('sha256').update(LIVE).digest('hex').slice(0,10);
 // The shell's phone menu and the task table's timeline, addressed by content for the same reason.
@@ -168,12 +169,49 @@ export function contextOf(viewer,deps){
 // Whether the viewer may write to a script another account claimed: the owner, an administrator, the claimant's own
  // lead and the script's maker always may; everyone else is told who is doing it.
 
- // The claim as the page shows it: who, their department, and whether it is the viewer's own department's work.
+ // The holder as pages show it (owner 12-03, 组级): who selected it, the task-table group they hold it for, and whether
+ // that is one of the viewer's groups. The groups are read once per request.
+ const placeOf=new WeakMap();
  function claimShown(ctx,claim){
   if(!claim)return null;
-  const members=ctx.org.current()?.members??[],holder=members.find(member=>member.id===claim.account),me=members.find(member=>member.id===ctx.me.id);
-  const path=(holder?.departmentPaths??[]).find(item=>item.length>1);
-  return {...claim,name:ctx.names.nameOf(claim.account),mine:claim.account===ctx.me.id,group:path?.at(-1)?.name??null,ours:claim.account!==ctx.me.id&&sharesDepartment(me,holder)};
+  let seen=placeOf.get(ctx);
+  if(!seen){const place=groupsOf(ctx);seen={place,groupOf:groupOfReader(place)};placeOf.set(ctx,seen);}
+  const group=claim.group??seen.groupOf(claim.account);
+  return {...claim,name:ctx.names.nameOf(claim.account),mine:claim.account===ctx.me.id,group,groupName:group?seen.place.groups.get(group)??null:null,ours:!!group&&seen.place.mine.has(group)};
+ }
+
+ // 剧本库 rows (owner 12-03): each row's hold as shown, its task rows (numbered for those who see them), what the viewer
+ // may do there, and what a 放回 would withdraw. The readers are made once per request; whether rows started is read
+ // only when a held row asks.
+ function libraryFacts(ctx){
+  const place=groupsOf(ctx),groupOf=groupOfReader(place),rights=rightsOf(ctx,place),tasksOf=dramaTasksReader(ctx);
+  let started=null;
+  const startedOf=task=>(started??=startedReader(ctx))(task);
+  const stopped=new Set((ctx.org.current()?.members??[]).filter(member=>member.disabled===true).map(member=>member.id));
+  const mine=groupOf(ctx.me.id),select=!!mine&&place.groups.has(mine)&&!ctx.names.isDisabled(ctx.me.id);
+  return row=>{
+   if(!row.claim)return {claim:null,hold:null,may:{select,release:false,holdTask:false},release:[]};
+   const claim={...claimShown(ctx,row.claim),disabled:stopped.has(row.claim.account)};
+   const live=tasksOf(row.id).map(task=>({task,started:startedOf(task)}));
+   const hold={tasks:live.map(item=>({id:rights.sees(item.task)?item.task.id:null,started:item.started})),started:live.some(item=>item.started)};
+   const may={select:false,release:mayReleaseHold(ctx,row.claim),holdTask:!!row.claim.group&&(manages(ctx.scope)||!!place.members.get(row.claim.group)?.has(ctx.me.id))};
+   const release=may.release?live.map(({task})=>({id:task.id,title:task.title,groupName:task.group?place.groups.get(task.group)??null:null,editor:task.editor,gens:task.gens,asset:task.asset,start:task.start,due:task.due,weekName:task.week?weekName(task.week):null})):[];
+   return {claim,hold,may,release};
+  };
+ }
+ // A library address a form comes back to: the list or a script page of this console, nothing else.
+ const LIBRARY_BACK=/^\/scripts(?:\/\d{1,9})?(?:\?[\w%=&.-]{0,600})?$/;
+ const withParam=(address,name,value)=>{const at=address.indexOf('?'),search=new URLSearchParams(at<0?'':address.slice(at+1));search.delete('did');search.delete('e');search.set(name,value);return (at<0?address:address.slice(0,at))+'?'+search;};
+ const ACTED=/^(select|release|upload|hold-task)\.(\d{1,9})$/,FAILED=/^([a-z_]{1,40})\.(\d{1,9})$/;
+ const UPLOAD_REFUSALS={invalid_title:'剧名要写，最多 200 字。',invalid_source:'选一个来源。',invalid_rid:'这张表单过期了，刷新页面再传。',text_too_long:'正文太长了，最多 100 万字。',
+  no_episodes:'没认出分集：每集要以「第1集」这样的一行开头。',drama_exists:'库里已经有这部剧了。',archived:'这部剧已经归档，先请组长、管理员或主人恢复。',group_required:'选一个组。',
+  no_group:'你不在任何组里，不能直接选中。',script_not_found:'要加稿的那部剧找不到了。',claim_row_not_moved:'任务表这一行刚被别人改过，这次没有传成。请再点一次。'};
+ function uploadRefusal(ctx,error,entry){
+  if(error.message==='duplicate_episode')return `第 ${error.order} 集出现了两次。`;
+  if(error.message==='empty_episode')return `第 ${error.order} 集只有标题，没有正文。`;
+  if(error.message==='forbidden')return entry==='tasks'?'只有组长和管理员能上传并建任务。':'你不在任何组里，不能上传。';
+  if(error.message==='held_by_other_group'){const shown=claimShown(ctx,error.claim);return `这部剧${shown?.groupName??shown?.name??'别的组'}在做，不能往里加稿。`;}
+  return UPLOAD_REFUSALS[error.message]??'没有传成，再试一次。';
  }
 
 /**
@@ -347,6 +385,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // A page's live regions alone (`part=a,b`), cut from the body its own renderer makes, so page and fragment never differ.
  // Viewers of one scope asking the same address within a few seconds share one rendering.
  const fragments=createFragmentCache({now});
+ // The library's page script, by its content's version so a new build is never read from a stale cache.
+ const libraryScript=base+'/assets/library.js?v='+LIBRARY_VERSION;
  const PART=/^[a-z]{1,20}$/;
  function answerParts(res,ctx,url,render){
   const names=[...new Set((url.searchParams.get('part')??'').split(','))].filter(name=>PART.test(name)).slice(0,6);
@@ -355,6 +395,41 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const html=fragments.get(key,()=>regionsOf(render(names),names));
   if(!html){send(res,404,'','text/html; charset=utf-8');return;}
   send(res,200,html);
+ }
+ const libraryBackOf=(value,id)=>typeof value==='string'&&value.startsWith(base)&&LIBRARY_BACK.test(value.slice(base.length))?value:base+'/scripts/'+id;
+ // One row of the list as the viewer sees it now, for a page script swapping it in place.
+ function libraryRowOf(ctx,id,{back,did=null,error=null}){
+  const row=listScripts(state,{only:id}).rows[0];
+  if(!row)return null;
+  return scriptRow(row,{base,who:whoFor(ctx),nameOf:ctx.names.nameOf,disabledOf:ctx.names.isDisabled,csrf:formToken(secret,ctx.viewer.session),back,...libraryFacts(ctx)(row),did,error});
+ }
+ // The library list, with what an action on one row just did or why it did not (`did`, `e`), and the upload panel.
+ function libraryPage(res,ctx,params,{upload=null,code=200}={}){
+  // 「我的」 is what the viewer made or saved a version of; 待查 was once written `review`.
+  const filter={mine:'mine',final:'final',transcribing:'transcribing',adapting:'adapting',checking:'checking',review:'checking',archived:'archived'}[params.get('status')]??'';
+  const sort=['heat','finished','chars'].includes(params.get('sort'))?params.get('sort'):'finished',q=(params.get('q')??'').slice(0,100);
+  // 我们组的 and 商务购本 (owner 12-03): the dramas held for one of the viewer's groups, and the scripts bought in.
+  const tab=['ours','purchase'].includes(params.get('who'))?params.get('who'):'all',filters=libraryFilters(params,segments),place=groupsOf(ctx);
+  const acted=ACTED.exec(params.get('did')??''),failed=FAILED.exec(params.get('e')??'');
+  const did=acted?{kind:acted[1],id:Number(acted[2])}:null,error=failed?{code:failed[1],id:Number(failed[2])}:null;
+  const query={status:filter&&!['mine','archived'].includes(filter)?filter:undefined,mine:filter==='mine'?ctx.me.id:undefined,archived:filter==='archived'?'only':undefined,
+   groups:tab==='ours'?place.mine:undefined,sourceClass:tab==='purchase'?'purchase':undefined,q:q||undefined,sort,...filters};
+  const cursor=params.get('cursor')??'';
+  const asked=!params.has('page')&&/^\d{1,9}$/.test(cursor)?Math.floor(Number(cursor)/SCRIPT_PAGE)+1:pageOf(params);
+  // The script just uploaded comes first on the first page, whatever the sort, so the person sees it arrive.
+  const pin=did?.kind==='upload'&&asked===1?did.id:undefined;
+  const first=listScripts(state,{...query,pin,limit:SCRIPT_PAGE,cursor:String((asked-1)*SCRIPT_PAGE)});
+  const shown=pageAt(asked,first.total,SCRIPT_PAGE);
+  const listing=shown.offset===first.offset?first:listScripts(state,{...query,pin,limit:SCRIPT_PAGE,cursor:String(shown.offset)});
+  const kept=new URLSearchParams(params);for(const name of ['did','e','part','upload'])kept.delete(name);
+  const back=base+'/scripts'+(String(kept)?'?'+kept:'');
+  const admin=manages(ctx.scope),mine=groupOfReader(place)(ctx.me.id),entry=params.get('upload')==='tasks'&&rightsOf(ctx,place).create?'tasks':'library';
+  const mayUpload=entry==='tasks'||admin||!!mine;
+  const panel=mayUpload?{entry,rid:randomBytes(12).toString('hex'),groups:entry==='tasks'&&admin?[...place.groups]:[],...upload??{}}:null;
+  const body=()=>scriptsBody({base,scriptSrc:libraryScript,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,page:shown,tab,nameOf:ctx.names.nameOf,disabledOf:ctx.names.isDisabled,who:whoFor(ctx),facts:libraryFacts(ctx),
+   csrf:formToken(secret,ctx.viewer.session),back,did,error,upload:panel,title:'剧本库',filters,options:libraryOptions(state,{audiences:segments.segments.map(item=>item.name)})});
+  if(params.has('part')){answerParts(res,ctx,new URL(base+'/scripts?'+params,'http://console.invalid'),body);return;}
+  page(res,ctx,{active:'scripts',title:'剧本库',body:body(),code});
  }
  // Opening a 剧变 page asks the gateway to read the viewer's own 剧变 data again (with a project the viewer sees, that project in
  // full); the gateway reads with the viewer's own token and allows one ask per two minutes, and the page updates on the next copy.
@@ -962,15 +1037,15 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
 
  // One script page; `edit` opens that episode of the current version as a form showing `draft` and `notice`.
- function scriptPage(res,ctx,found,{version=null,from=0,edit=null,draft=null,notice=null,code=200,confirm=null}={}){
+ function scriptPage(res,ctx,found,{version=null,from=0,edit=null,draft=null,notice=null,code=200,confirm=null,did=null,error=null}={}){
   const part=readerPart(found.script.id,version,from)??{version:found.script.current_version,total:0,episodes:[],next:null};
   const more=part.next;
   const canEdit=canEditScript(ctx,found),claim=found.script.claim,mine=claim?.account===ctx.me.id,archived=found.script.archived;
-  const mayRelease=!!claim&&(mine||manages(ctx.scope)||claim.account&&!!ctx.leads.get(ctx.me.id)?.has(claim.account));
+  const facts=libraryFacts(ctx)({id:found.script.id,claim}),mayRelease=facts.may.release;
   send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'scripts',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:found.script.title,css:CSS,logo:base+'/assets/muse-logo.png',navScript,
    body:scriptBody({base,script:found.script,versions:found.versions,related:found.related,children:found.children,lineage:found.lineage,version:part.version,episodes:part.episodes,from,next:more,
-    canEdit,csrf:formToken(secret,ctx.viewer.session),edit:canEdit&&part.version===found.script.current_version?edit:null,draft,notice,
-    claim:claimShown(ctx,claim),mayClaim:!claim&&!archived&&!ctx.names.isDisabled(ctx.me.id),archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
+    canEdit,scriptSrc:libraryScript,csrf:formToken(secret,ctx.viewer.session),edit:canEdit&&part.version===found.script.current_version?edit:null,draft,notice,
+    claim:facts.claim,hold:facts.hold,release:facts.release,mayHoldTask:facts.may.holdTask,did,error,mayClaim:!claim&&!archived&&facts.may.select&&!ctx.names.isDisabled(ctx.me.id),archived,mayArchive:!claim&&!archived&&mayShelve(ctx),mayRestore:!!archived&&mayShelve(ctx),mayRelease,mayAssign:mayAssignClaims(ctx),assignees:claimAssignees(ctx),
     mayWithdraw:found.script.status==='final'&&mayWithdrawFinal(ctx),confirm,
     feishuScheduleHref:feishuSchedule&&manages(ctx.scope)&&part.episodes.length&&(version===null||version===part.version)?feishuScheduleHrefForScript(base,found.script,part.version):null,
     origin:found.originRecord,tags:scriptTagsOf(state,found.script.id),...lineageFacts(found.script.id),tagLog:tagLog(state,found.script.id,{limit:30}),nameOf:ctx.names.nameOf,who:whoFor(ctx),disabledOf:ctx.names.isDisabled})}));
@@ -1053,19 +1128,49 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  async function handlePost(req,res,ctx,path){
   if(path.startsWith('/tasks/')){await tasksPost(req,res,ctx,path);return;}
   if(path==='/workbench'){await workbenchPost(req,res,ctx);return;}
-  const claimPath=/^\/scripts\/(\d{1,9})\/(claim|release|assign|archive|restore)$/.exec(path);
+  // 选中, 放回, 进任务 and the rest of a drama's hold (owner 12-03). A plain form comes back to the page it was sent from
+  // with what happened (`did`, or `e` with why not) and the row's anchor; a page script asking for JSON gets the same
+  // answer with the row as it is now, rendered as the list renders it, to swap in place.
+  const claimPath=/^\/scripts\/(\d{1,9})\/(claim|release|assign|hold-task|archive|restore)$/.exec(path);
   if(claimPath){
-   const id=Number(claimPath[1]),form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+   const id=Number(claimPath[1]),act=claimPath[2],form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin});
+   const wantsJson=String(req.headers.accept??'').includes('application/json'),back=libraryBackOf(form.get('return'),id),toList=!/\/scripts\/\d/.test(back.slice(base.length));
+   let failed=null;
    try{
-    ({claim:()=>claimDrama(ctx,{id}),release:()=>releaseDrama(ctx,{id}),assign:()=>assignDrama(ctx,{id,to:form.get('to')||null}),
-     archive:()=>shelveDrama(ctx,{id,archive:true}),restore:()=>shelveDrama(ctx,{id,archive:false})})[claimPath[2]]();
-   }catch(error){
-    const notice={claimed_by_other:`这份剧本 ${ctx.names.nameOf(error?.claim?.account)} 在做，没有改。要换人，让组长或管理员改。`,archived:'这部剧已经归档。要做，先请组长、管理员或主人恢复。',claimed:'这部剧有人在做，不能归档。',
-     claim_row_not_moved:'任务表这一行刚被别人改过，没能跟着换到新组，这次也没有改。请再试一次。',assignee_disabled:'账号已停用，不能接手这份剧本。'}[error?.message];
-    if(error?.status!==409||!notice)throw error;
-    scriptPage(res,ctx,getScript(state,id),{notice,code:409});return;
+    ({claim:()=>claimDrama(ctx,{id}),release:()=>releaseDrama(ctx,{id}),'hold-task':()=>holdTaskDrama(ctx,{id}),assign:()=>assignDrama(ctx,{id,to:form.get('to')||null}),
+     archive:()=>shelveDrama(ctx,{id,archive:true}),restore:()=>shelveDrama(ctx,{id,archive:false})})[act]();
+   }catch(error){if(![403,404,409].includes(error?.status))throw error;failed=error;}
+   const kind={claim:'select',release:'release','hold-task':'hold-task'}[act]??null;
+   const location=withParam(back,failed?'e':'did',failed?failed.message+'.'+id:kind?kind+'.'+id:'')+'#s'+id;
+   if(wantsJson){
+    const found=getScript(state,id),said=failed&&found?rowError(failed.message,{claim:claimShown(ctx,found.script.claim),hold:libraryFacts(ctx)({id,claim:found.script.claim}).hold,base}):null;
+    send(res,failed?failed.status:200,JSON.stringify({ok:!failed,code:failed?.message??null,message:typeof said==='string'?said:said?.html.replace(/<[^>]+>/g,'')??null,
+     row:toList&&found?libraryRowOf(ctx,id,{back,did:failed?null:kind,error:failed?.message??null}):null,location}),'application/json; charset=utf-8',{'cache-control':'no-store'});return;
    }
-   redirect(res,base+'/scripts/'+id);return;
+   if(!failed){redirect(res,kind?location:base+'/scripts/'+id);return;}
+   if(toList){redirect(res,location);return;}
+   const notice={claimed_by_other:`这份剧本 ${ctx.names.nameOf(failed.claim?.account)} 在做，没有改。要换人，让组长或管理员改。`,claimed:'这部剧有人在做，不能归档。'}[failed.message];
+   scriptPage(res,ctx,getScript(state,id),notice?{notice,code:failed.status}:{error:failed.message,code:failed.status});return;
+  }
+  // 上传剧本 (owner 12-03), from 剧本库 or from 任务表 (上传剧本并建任务): the new script appears first in the list, lit; a
+  // refused upload shows the panel again with everything typed.
+  if(path==='/scripts/upload'){
+   const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin,max:MAX_UPLOAD_FORM_BYTES});
+   const wantsJson=String(req.headers.accept??'').includes('application/json'),entry=form.get('entry')==='tasks'?'tasks':'library';
+   const values={title:form.get('title')??'',text:(form.get('text')??'').slice(0,UPLOAD_TEXT_MAX+1),source:form.get('source')??'',select:form.get('select')==='1',group:form.get('group')||null};
+   const rid=form.get('rid')??'',into=/^\d{1,9}$/.test(form.get('into')??'')?Number(form.get('into')):null;
+   let made;
+   try{made=uploadScriptFor(ctx,{entry,title:values.title,text:values.text,source:values.source,rid,into,select:values.select,group:values.group});}
+   catch(error){
+    if(![400,403,404,409].includes(error?.status))throw error;
+    const text=uploadRefusal(ctx,error,entry),same=error.message==='drama_exists'?getScript(state,error.script):null;
+    const refusal={text,into:same?{id:same.script.id,title:same.script.title}:null};
+    if(wantsJson){send(res,error.status,JSON.stringify({ok:false,code:error.message,message:text,into:refusal.into}),'application/json; charset=utf-8',{'cache-control':'no-store'});return;}
+    libraryPage(res,ctx,new URLSearchParams(entry==='tasks'?{upload:'tasks'}:{}),{upload:{values,rid:/^[0-9a-f]{24}$/.test(rid)?rid:randomBytes(12).toString('hex'),error:refusal,open:true},code:error.status});return;
+   }
+   const location=base+'/scripts?did=upload.'+made.id+'#s'+made.id;
+   if(wantsJson){send(res,200,JSON.stringify({ok:true,id:made.id,task:made.task,episodes:made.episodes,before:made.before,row:libraryRowOf(ctx,made.id,{back:base+'/scripts',did:'upload'}),location}),'application/json; charset=utf-8',{'cache-control':'no-store'});return;}
+   redirect(res,location);return;
   }
   const tagPath=/^\/scripts\/(\d{1,9})\/tags(?:\/(undo|restore))?$/.exec(path);
   if(tagPath){
@@ -1166,6 +1271,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/healthz'){send(res,200,'ok','text/plain; charset=utf-8');return;}
    // The formal Muse spider, a byte copy of apps/web/public/muse-med-logo.png; public, so the sign-in page can show it too.
    if(url.pathname===base+'/assets/muse-logo.png'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'image/png','cache-control':'public, max-age=86400'});res.end(LOGO);return;}
+   if(url.pathname===base+'/assets/library.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===LIBRARY_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(LIBRARY);return;}
    if(url.pathname===base+'/assets/reader.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(READER);return;}
    if(url.pathname===base+'/assets/feedback.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(COMPOSER);return;}
    if(url.pathname===base+'/assets/graph.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(GRAPH_JS);return;}
@@ -1393,17 +1499,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     page(res,ctx,{active:'skills',title:'技能市场',body:skillsBody({base,catalog:await sources.market.catalog(),pending:pending.items??[],category,canReview:admin&&!pending.forbidden})});return;
    }
    if(path==='/scripts'){
-    // 「我的」 is what the viewer made or saved a version of; 待查 was once written `review`.
-    const filter={mine:'mine',final:'final',transcribing:'transcribing',adapting:'adapting',checking:'checking',review:'checking',archived:'archived'}[params.get('status')]??'';
-    const sort=['heat','finished','chars'].includes(params.get('sort'))?params.get('sort'):'finished',q=(params.get('q')??'').slice(0,100);
-    const claimed=params.get('claimed')==='me',filters=libraryFilters(params,segments);
-    const query={status:filter&&!['mine','archived'].includes(filter)?filter:undefined,mine:filter==='mine'?ctx.me.id:undefined,archived:filter==='archived'?'only':undefined,claimed:claimed?ctx.me.id:undefined,q:q||undefined,sort,...filters};
-    const cursor=params.get('cursor')??'';
-    const asked=!params.has('page')&&/^\d{1,9}$/.test(cursor)?Math.floor(Number(cursor)/SCRIPT_PAGE)+1:pageOf(params);
-    const first=listScripts(state,{...query,limit:SCRIPT_PAGE,cursor:String((asked-1)*SCRIPT_PAGE)});
-    const shown=pageAt(asked,first.total,SCRIPT_PAGE);
-    const listing=shown.offset===first.offset?first:listScripts(state,{...query,limit:SCRIPT_PAGE,cursor:String(shown.offset)});
-    page(res,ctx,{active:claimed?'mine':'scripts',title:claimed?'我的剧本':'剧本库',body:scriptsBody({base,rows:listing.rows,stats:scriptStats(state),status:filter,sort,q,page:shown,claimed,title:claimed?'我的剧本':'剧本库',nameOf:ctx.names.nameOf,who:whoFor(ctx),claimOf:claim=>claimShown(ctx,claim),disabledOf:ctx.names.isDisabled,filters,options:libraryOptions(state,{audiences:segments.segments.map(item=>item.name)})})});return;
+    // 「我的剧本」 is gone (owner 12-03): its address opens 我们组的 until its sidebar entry goes.
+    if(params.get('claimed')==='me'){const next=new URLSearchParams(params);next.delete('claimed');next.set('who','ours');redirect(res,base+'/scripts?'+next);return;}
+    libraryPage(res,ctx,params);return;
    }
    // 溯源: the whole family of a script as a graph.
    const familyPath=/^\/scripts\/(\d{1,9})\/lineage$/.exec(path);
@@ -1425,7 +1523,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     }
     const from=scriptPath[2]?Number(scriptPath[2]):Number(params.get('from')??0)||0;
     if(await stationRefresh(ctx,found.script.id))found=getScript(state,found.script.id);
-    scriptPage(res,ctx,found,{version,from,edit:/^\d{1,5}$/.test(params.get('edit')??'')?Number(params.get('edit')):null});return;
+    // What an action on this page just did, or why it did not, when a page script came back here (`did`, `e`).
+    const acted=ACTED.exec(params.get('did')??''),failed=FAILED.exec(params.get('e')??''),mineOnly=match=>match&&Number(match[2])===found.script.id?match[1]:null;
+    scriptPage(res,ctx,found,{version,from,edit:/^\d{1,5}$/.test(params.get('edit')??'')?Number(params.get('edit')):null,did:mineOnly(acted),error:mineOnly(failed)});return;
    }
    send(res,404,messagePage({title:'找不到页面',text:'',back:backOf(req)}));
   }catch(error){
@@ -1458,6 +1558,11 @@ async function main(){
  // A stopped account's claims and task rows go back to the pool. Every snapshot is checked (the first one a deployment
  // sees may already carry hundreds of stopped accounts), and a timer repeats it so the work does not wait for an
  // administrator to open 账号: the organization copy on disk is enough. Failures never stop the refresh or the timer.
+ // Claims an earlier build kept for one person become group holds once the groups are known (migrate-holds.mjs); a
+ // failure leaves the database as it was, is logged, and the next organization snapshot tries again. It runs before
+ // the stopped-account release, so a stopped claimant's drama with a live row keeps its group.
+ const holds=()=>{try{const {place,disabled}=holdPeople({state,org,roles:config.roles});const done=migrateHolds(state,{place,disabled,now:Date.now()});if(done.grouped||done.released)console.log(JSON.stringify({level:'info',code:'holds_migrated',grouped:done.grouped,released:done.released,pending:done.pending}));}
+  catch(error){console.error(JSON.stringify({level:'error',code:'holds_migration_failed',reason:String(error?.message??'').slice(0,60)}));}};
  const reconcile=()=>{
   try{
    const {claims,tasks,leads}=reconcileDisabledMembers({state,org,now:Date.now()});
@@ -1466,6 +1571,7 @@ async function main(){
  };
  const gateway=createGatewayReader({origin:config.gatewayOrigin,cookieName:config.cookieName,publicOrigin:config.publicOrigin,onOrganization:(answer,at)=>{
   org.update(answer,at);
+  holds();
   reconcile();
   viewers();
  }});
@@ -1515,7 +1621,7 @@ async function main(){
   try{refreshDramaSpend(state,records(),Date.now());}catch(error){console.error(JSON.stringify({level:'error',code:'spend_refresh_failed',reason:String(error?.message??'').slice(0,60)}));}
  };
  const timers=[setInterval(tick,60_000),setInterval(viewers,600_000),setInterval(sync,600_000),setInterval(watcher.check,5_000),setInterval(candidates,600_000),setInterval(reconcile,600_000),setInterval(()=>live.publish('video'),4_000)];
- viewers();tick();sync();watcher.check();collector?.start();candidates();reconcile();
+ viewers();holds();tick();sync();watcher.check();collector?.start();candidates();reconcile();
  server.listen(config.port,'127.0.0.1',()=>console.log(JSON.stringify({level:'info',listening:config.port,base:config.basePath,prices:prices.version,exportedAt:db?exportedAt(db):null})));
  const stop=()=>{for(const timer of timers)clearInterval(timer);live.close();collector?.stop();server.close();server.closeAllConnections();feishuJournal?.close();db?.close();state.close();setTimeout(()=>process.exit(0),2000).unref();};
  process.once('SIGTERM',stop);process.once('SIGINT',stop);

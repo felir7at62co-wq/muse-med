@@ -20,7 +20,7 @@ import {SourceError,dataViewer} from './sources.mjs';
 import {characterImageUrl} from './characters.mjs';
 import {answers} from './answers.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
-import {projectOpener} from './taskdata.mjs';
+import {projectOpener,groupsOf,groupOfPerson} from './taskdata.mjs';
 import * as scriptActions from './actions.mjs';
 import * as taskActions from './actions.mjs';
 import {getScript,getEpisodes,scriptStats} from './scripts.mjs';
@@ -91,6 +91,7 @@ export const ROUTES={
  '/admin/people/undo':{ability:'people.undo'},
  '/skills':{never:'技能市场主人说先不做。'},
  '/scripts':{ability:'scripts.list'},
+ '/scripts/upload':{never:'上传剧本是人在网页上贴正文或选文件；Muse 交稿走 POST /console/api/scripts（Host 的交稿工具），进的是同一个剧本库。'},
  '/releases':{never:'放行记录是给人查的台账；Muse 读自己的放行用 Host 的 transcribe_release（list），那里已经是同一份记录。'},
  '/api/connector-calls':{ability:'connectors.calls'},
  '/api/generations':{ability:'generations.list'},
@@ -121,7 +122,7 @@ export const ROUTES={
 export const ROUTE_PATTERNS=Object.freeze([
  {pattern:/^\/tasks\/tags\/(?:(new)|(\d{1,9})\/(rename|color|move|drop))$/,ability:'tasks.tags'},
  {pattern:/^\/tasks\/(\d{1,9})(?:\/(delete|again))?$/,abilities:['tasks.edit','tasks.delete','tasks.again']},
- {pattern:/^\/scripts\/(\d{1,9})\/(claim|release|assign|archive|restore)$/,abilities:['scripts.claim','scripts.release','scripts.assign','scripts.shelve']},
+ {pattern:/^\/scripts\/(\d{1,9})\/(claim|release|assign|hold-task|archive|restore)$/,abilities:['scripts.claim','scripts.release','scripts.assign','scripts.task','scripts.shelve']},
  {pattern:/^\/scripts\/(\d{1,9})\/tags(?:\/(undo|restore))?$/,ability:'scripts.lineage'},
  {pattern:/^\/scripts\/(\d{1,9})\/unfinal$/,ability:'scripts.unfinal'},
  {pattern:/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/,abilities:['scripts.save','scripts.finalize']},
@@ -249,20 +250,20 @@ export function abilitiesFor(reach){
  if(reach.readsScripts===true){
   add({name:'scripts.list',kind:'read',title:'剧本库',asker:'account',
   summary:'剧本库的清单：书名、作者、集数、字数、状态（待转写、转写中、改编中、待查、已定稿、缺文件）、'
-   +'谁认领的（`claim`）、热度、最后改动、受众和标签（`tags`：audience 受众、genre 题材、custom 标签）、'
+   +'哪个组选了（`hold`：`group` 组、`groupName` 组名、`account` 谁选的、`name`、`at` 什么时候、`tasks` 任务行号（看不到的行是 null）、`started` 有没有开工；没人选是 null；`group` 是 null 的是还没归组的旧认领）、热度、最后改动、受众和标签（`tags`：audience 受众、genre 题材、custom 标签）、'
    +'来源和做法（`lineage`：第一版的 `source` 来源、再做的版本的 `method` 做法和 `parent` 上一版、`origin` 是第一版的来源和原剧、'
    +'`pending` 是缺什么：source 来源待补、method 做法待补、parent 上一版待补）；带整体统计。'
    +'上线平台（`release`）和授权（`license`）已归档，照旧带着，页面上不显示。',
   args:{status:'final、transcribing、adapting、checking、missing',mine:'true 只看我交过版本的',
-   claimed:'true 只看我认领的',q:'书名或作者里的字',sort:'finished、heat、chars',cursor:'上一页的 next',
+   who:'ours 只看我们组选的剧；purchase 只看商务购本',q:'书名或作者里的字',sort:'finished、heat、chars',cursor:'上一页的 next',
    release:'hongguo、all，或 unset 只看没填的',license:'none、pending、granted，或 unset 只看没填的',
    genre:'题材标签的一个值，比如 都市',audience:'受众的文字，比如 熟龄女性·家庭婚姻；unset 只看没写受众的',base:'true 只看能当底子的（剧壳、剧变正版和转写）',
    kind:'旧的做法字段：shell、jubian、transcribe、swap 等',tag:'任一类标签的一个值',platform:'平台，比如 hongguo',
-   source:'来源：douyin_video、hongguo_video、lvpaopao_video、qimao_novel、fanqie_novel、shell、jubian、original（再做的版本按它第一版的来源算）',
+   source:'来源：douyin_video、hongguo_video、lvpaopao_video、qimao_novel、fanqie_novel、shell、jubian、original、purchase（商务购本）、other（再做的版本按它第一版的来源算）',
    method:'做法的名字，比如 换梗、改编、精修',pending:'true 只看来源、做法或上一版待补的'},
-  run:async(ctx,args)=>await answers.scripts({...ctx,params:paramsOf({...args,claimed:args.claimed===true?'me':args.claimed})})});
+  run:async(ctx,args)=>await answers.scripts({...ctx,params:paramsOf(args)})});
   add(twinRead('script',{name:'scripts.read',title:'剧本：一本',
-  summary:'一本剧本的详情：作者、集数、状态、谁认领、谁定稿、各版本、上下集和来源、上线平台和授权（`choices`），以及某一版的正文。'
+  summary:'一本剧本的详情：作者、集数、状态、哪个组选了（`hold`，同 scripts.list）、谁定稿、各版本、上下集和来源、上线平台和授权（`choices`），以及某一版的正文。'
    +'正文一次最多 20 集，`from` 往后翻；每集带汉字数 `han`（不算标点，生产标准按它算）。`madeFrom` 是来源、做法和上一版（和 scripts.list 的 `lineage` 一样，'
    +'`source`、`method` 带 `by` 谁写的和 `inferred` 是不是 Muse 推断的），`tags` 是受众、题材和标签，`tagLog` 是这些的改动记录。',
   args:{id:'剧本编号，整数',version:'第几版；不填是当前版本',from:'从第几集开始，默认 0',count:'几集，最多 20'}}));
@@ -391,31 +392,55 @@ const dramaOf=(ctx,id)=>{
  return found;
 };
 
-add({name:'scripts.claim',kind:'change',title:'剧本：认领',asker:'owner',card:true,
- summary:'认领一部剧：从这一版起，这部的正版、转写、换梗、改编、精修都归认领人，风格由认领人定，'
-  +'其他人（包括原来的作者）都不能再改；认领人所在的组，任务表自动多一行。',
+// The task-table group a person selects for, and its name: the group they lead, else the first listing them.
+const groupNameOf=(ctx,group)=>group?groupsOf(ctx).groups.get(group)??null:null;
+const taskLine=(ctx,task)=>{
+ const people=[task.editor?'编辑 '+ctx.names.nameOf(task.editor):null,task.gens.length?'生成 '+task.gens.map(ctx.names.nameOf).join('、'):null,task.asset?'资产师 '+ctx.names.nameOf(task.asset):null].filter(Boolean);
+ const days=task.start||task.due?`${task.start??'？'} → ${task.due??'？'}`:null;
+ return `任务 #${task.id} ${task.title} · ${[...people,days].filter(Boolean).join(' · ')||'还没排人和日子'}`;
+};
+
+add({name:'scripts.claim',kind:'change',title:'剧本：选中',asker:'owner',card:true,
+ summary:'给你所在的组选中一部剧（选中即进任务）：这部的正版、转写、换梗、改编、精修都由这个组做，任务表自动给这个组加一行，'
+  +'剧本不复制，任务只引用它。别的组已经选了就不行；你不在任何组也不行。',
  args:{id:'剧集里任意一份剧本的编号'},
  plan:async(ctx,args)=>{
-  const found=dramaOf(ctx,args.id),claim=found.script.claim;
+  const found=dramaOf(ctx,args.id),claim=found.script.claim,group=groupOfPerson(ctx,ctx.me.id);
   if(claim)throw fail('conflict');
-  return {do:'scripts.claim',id:found.script.id,card:[`认领剧本：${found.script.title}`,
-   `现在没人认领，认领以后归你，风格也由你定。第 ${found.script.current_version} 版，${found.script.episodes} 集。`,
-   '要换人，只有组长或管理员能改。'].join('\n')};
+  if(!group)throw fail('forbidden');
+  return {do:'scripts.claim',id:found.script.id,card:[`选中剧本：${found.script.title}`,
+   `现在没人选。选中以后归${groupNameOf(ctx,group)}，任务表多一行。第 ${found.script.current_version} 版，${found.script.episodes} 集。`,
+   '放回由选的人、这个组的组长或管理员来做。'].join('\n')};
  },
  commit:async(ctx,plan)=>({...scriptActions.claimDrama(ctx,{id:plan.id})})});
 
-add({name:'scripts.release',kind:'change',title:'剧本：放弃认领',asker:'owner',card:true,
- summary:'放弃自己认领的剧；别人的只能由组长、管理员或主人收回。放弃以后 30 天没人认领会归档。',
+add({name:'scripts.release',kind:'change',title:'剧本：放回',asker:'owner',card:true,
+ summary:'把一部剧放回剧本库：撤掉它还没开工的任务行（上面排的人和日子一起撤掉），剧回到未选，30 天没人选会归档。'
+  +'选的人、这个组的组长、管理员和主人能放回；有任务已开工（建了项目、开始日到了或标了交付）的，要先在任务表撤掉那一行。',
  args:{id:'剧集里任意一份剧本的编号'},
  plan:async(ctx,args)=>{
   const found=dramaOf(ctx,args.id),claim=found.script.claim;
   if(!claim)throw fail('not_found');
-  const own=claim.account===ctx.me.id;
-  if(!own&&!(manages(ctx.scope)||ctx.leads.get(ctx.me.id)?.has(claim.account)))throw fail('forbidden');
-  return {do:'scripts.release',id:found.script.id,card:[`${own?'放弃认领':'收回' }剧本：${found.script.title}`,
-   `现在是 ${ctx.names.nameOf(claim.account)} 在做。放弃以后没人认领，30 天后归档。`].join('\n')};
+  if(!scriptActions.mayReleaseHold(ctx,claim))throw fail('forbidden');
+  const rows=scriptActions.releasePlan(ctx,{id:found.script.id});
+  if(rows.blocked)throw fail('conflict');
+  return {do:'scripts.release',id:found.script.id,card:[`放回剧本：${found.script.title}`,
+   `现在是${groupNameOf(ctx,claim.group)??ctx.names.nameOf(claim.account)}选的（${ctx.names.nameOf(claim.account)}）。放回以后没人选，30 天后归档。`,
+   ...rows.tasks.length?['会撤掉：',...rows.tasks.map(item=>taskLine(ctx,item.task))]:['没有任务行要撤。']].join('\n')};
  },
  commit:async(ctx,plan)=>({...scriptActions.releaseDrama(ctx,{id:plan.id})})});
+
+add({name:'scripts.task',kind:'change',title:'剧本：进任务',asker:'owner',card:true,
+ summary:'本组已选、但任务表里还没有它的一行的剧（比如从前认领下来的），给它在本组任务表建一行。这个组的人和管理员能做。',
+ args:{id:'剧集里任意一份剧本的编号'},
+ plan:async(ctx,args)=>{
+  const found=dramaOf(ctx,args.id),claim=found.script.claim;
+  if(!claim?.group)throw fail('not_found');
+  if(!manages(ctx.scope)&&!groupsOf(ctx).members.get(claim.group)?.has(ctx.me.id))throw fail('forbidden');
+  if(scriptActions.releasePlan(ctx,{id:found.script.id}).tasks.length)throw fail('conflict');
+  return {do:'scripts.task',id:found.script.id,card:[`进任务：${found.script.title}`,`给${groupNameOf(ctx,claim.group)}的任务表加一行。`].join('\n')};
+ },
+ commit:async(ctx,plan)=>({...scriptActions.holdTaskDrama(ctx,{id:plan.id})})});
 
 add({name:'scripts.assign',kind:'change',title:'剧本：改派给谁',asker:'owner',card:true,
  summary:'把一部剧改派给别人，或者收回成没人认领。组长只能在自己的组员里改派；管理员和主人可以给任何人。',
