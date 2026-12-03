@@ -54,6 +54,8 @@ test('only the original submitted lease can reconcile a legacy upload to its exa
   const f = await fixture(t, {verifyAsset: async () => row});
   const lease = await claimed(f); await f.request('start', lease);
   const proof = 'sha256:' + createHash('sha256').update(JSON.stringify({name: row.assetName, url: row.assetUrl})).digest('hex');
+  const restored = await f.request('acquire', {registration_sha256: proof});
+  assert.equal(restored.state, 'submitted'); assert.equal(restored.lease_id, lease.lease_id);
   await assert.rejects(f.request('complete', {...lease,asset_id:51}), {code:'asset_unverified'});
   await assert.rejects(f.request('complete', {...lease,asset_id:51,registration_sha256:proof}, 'bob'), {code:'lease_conflict'});
   await assert.rejects(f.request('read', {registration_sha256:proof}), {code:'invalid_request'});

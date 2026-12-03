@@ -238,7 +238,7 @@ export function createVoiceSlots({root, verifyProject, verifyAsset, now = Date.n
               await history.archive(current); authorize(); replaces = current.asset_id; replacesIdentity = current.registration_sha256; current = undefined;
             } else return view(current, {asset: readAsset(value, request, current.asset_id, 'active', current.registration_sha256)});
           }
-          if (current && owner && current.registration_sha256 !== request.registration_sha256) fail(409, 'asset_conflict', 'Original registration identity changed');
+          if (current && owner && current.registration_sha256 !== undefined && current.registration_sha256 !== request.registration_sha256) fail(409, 'asset_conflict', 'Original registration identity changed');
           if (current) return owner ? view(current) : {...base, state: 'busy', blocking_state: current.state};
           if (replaces === undefined && expired && stored.replaces_asset_id !== undefined) {
             replacesIdentity = stored.replaces_registration_sha256; await deleted(stored.replaces_asset_id, replacesIdentity); replaces = stored.replaces_asset_id;
