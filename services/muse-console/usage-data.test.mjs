@@ -39,6 +39,17 @@ test('the overview lists the ledger tree with its figures and opens a department
  assert.match(html,/<b>&lt;丙&gt;<\/b>/);assert.match(html,/usage\/person\?[^"]*id=u3/);assert.doesNotMatch(html,/没分|未分配/);
 });
 
+test('the 已停用 list links keep the filter into the person page',async()=>{
+ const now=Date.now(),span={from:now-30*86_400_000,to:now+1},ledger=createFakeLedger();
+ const disabledNames={...names,members:[{id:'u4',name:'丁',disabled:true}]};
+ const data=await usageLedger({read:path=>ledger.credit('own',path),params:new URLSearchParams('state=disabled'),names:disabledNames,span,chatTokens});
+ assert.equal(data.retired,true);
+ assert.ok(data.rows.some(row=>row.kind==='person'&&row.account==='u4'),'the disabled person is listed under the filter');
+ const html=usageBody({base:'/console',range:'month',ranges,span,data});
+ assert.match(html,/usage\/person\?[^"]*id=u4[^"]*state=disabled|usage\/person\?[^"]*state=disabled[^"]*id=u4/,'an entry keeps state=disabled');
+});
+
+
 test('days of a range are filled in, Beijing dates',()=>{
  const to=Date.parse('2026-12-03T10:00:00+08:00'),from=Date.parse('2026-12-01T00:00:00+08:00');
  const out=daySeries({from,to},[{key:'2026-12-02',fen:5}]);
