@@ -762,7 +762,7 @@ test('the sidebar stays in the window with the person at its foot, and people sh
   assert.match(html,/\.side\{[^}]*position:sticky;top:0;[^}]*height:100vh/,'the sidebar stays in the window while the page scrolls');
   assert.match(html,/\.nav\{[^}]*overflow-y:auto/,'only the menu scrolls when the window is short');
   assert.doesNotMatch(html,/\.nav\{[^}]*overscroll-behavior:contain/,'a menu that fits does not hold the page\'s scrolling');
-  assert.match(html,/<div class="nav">[^]*?<\/div>\s*<div class="foot">/,'the person sits under the menu, outside the part that scrolls');
+  assert.match(html,/<div class="nav" id="console-nav">[^]*?<\/div>\s*<div class="foot">/,'the person sits under the menu, outside the part that scrolls');
   // 用量 lists the ledger's 部门 → 组 → 人 (owner 11-29), so the department line under each name is on 生成记录.
   const records=await (await app.get('own','/console/records?range=today')).text();
   assert.match(records,/<span class="two"><b class="nm">&lt;丙&gt;<\/b><span title="企业（根部门） \/ 制作部 \/ 一组">制作部 · 组长乙组<\/span><\/span>/,'the full name on its own line, the short 部门 · 组 under it, the whole path on hover');
@@ -869,13 +869,43 @@ test('every sidebar link stays in the console, 账号 included, so no tab asks f
  try{
   for(const who of ['c','lead','own']){
    const html=await (await app.get(who,'/console/usage/person')).text();
-   const nav=html.slice(html.indexOf('<div class="nav">'),html.indexOf('<div class="foot">'));
+   const nav=html.slice(html.indexOf('<div class="nav" id="console-nav">'),html.indexOf('<div class="foot">'));
    const links=[...nav.matchAll(/<a href="([^"]+)"/g)].map(match=>match[1]);
    assert.ok(links.length>=4,who);
    assert.deepEqual(links.filter(href=>!href.startsWith('/console/')),[],who+': '+links.join(' '));
    assert.ok(links.includes('/console/computers'),'我的电脑 is a console page');
    if(who==='own')assert.ok(links.includes('/console/admin'),'账号 is a console page');
   }
+ }finally{await app.close();}
+});
+
+test('a phone opens every entry from one 菜单 button, names the current page in the bar, and keeps the desktop sidebar',async()=>{
+ const app=await serve({connectors:{list:async()=>[],calls:async()=>({rows:[]})},computers:{list:async()=>[]}});
+ try{
+  const pages={c:'/console/usage/person',lead:'/console/usage',own:'/console/usage'};
+  for(const [who,path] of Object.entries(pages)){
+   const html=await (await app.get(who,path)).text();
+   const panel=/<div class="nav" id="console-nav">([^]*?)<\/div>\s*<div class="foot">/.exec(html)?.[1]??'';
+   const labels=[...panel.matchAll(/<\/svg>([^<]+)</g)].map(match=>match[1]);
+   assert.ok(labels.length>=14,who+': '+labels.join(' '));
+   assert.equal(new Set(labels).size,labels.length,who+': one entry per label');
+   for(const wanted of ['公司图','任务表','意见箱','我的电脑'])assert.ok(labels.includes(wanted),who+' reaches '+wanted);
+   assert.match(html,/<button class="navbtn" type="button" aria-label="打开导航菜单" aria-expanded="false" aria-controls="console-nav">/,'one button opens the menu and names what it opens');
+   assert.match(html,/<span class="here" aria-hidden="true">(我的用量|用量)<\/span>/,'the bar keeps the current page in view');
+   assert.match(panel,/aria-current="page"/,'the panel marks the current page');
+   assert.match(html,/<script src="\/console\/assets\/nav\.js\?v=[0-9a-f]+" defer><\/script>/,'the menu script is the console\'s own');
+   assert.match(html,/<noscript><style>@media \(max-width:760px\)\{\.navbtn\{display:none\}\.nav\{display:grid/,'without the script the panel is a plain list');
+   assert.match(html,/\.nav a\{display:flex;align-items:center;gap:10px;min-height:40px/,'desktop rows stay 40px');
+   assert.match(html,/\}\.nav a\{min-height:44px\}/,'phone rows reach 44px');
+   assert.match(html,/\.navbtn\{display:inline-flex;align-items:center;gap:6px;height:44px/,'the phone button is a 44px target');
+  }
+  const embedded=await (await app.get('c','/console/usage/person?embed=card')).text();
+  assert.doesNotMatch(embedded,/class="navbtn"/,'no menu without a sidebar');
+  assert.doesNotMatch(embedded,/<div class="nav" id="console-nav">/);
+  assert.doesNotMatch(embedded,/assets\/nav\.js/,'and no menu script');
+  const asset=await app.get('c','/console/assets/nav.js');
+  assert.equal(asset.status,200);assert.match(asset.headers.get('content-type'),/text\/javascript/);
+  assert.match(await asset.text(),/aria-expanded/,'the script drives the button state');
  }finally{await app.close();}
 });
 
@@ -1028,6 +1058,25 @@ test('the task table: a lead adds and assigns rows of their group, members see t
  }finally{await app.close();}
 });
 
+test('the phone timeline scrolls in its own region, starting at this week, and only the timeline loads the script',async()=>{
+ const app=await serve();
+ try{
+  createTask(app.state,{actor:'u2',fields:{title:'时间线测试',group:'u2'},now:1});
+  const page=await (await app.get('lead','/console/tasks')).text();
+  const region=/<div class="tw tlsw" data-timeline-scroll="(\d+)" role="region" aria-label="时间线" tabindex="0">/.exec(page);
+  assert.ok(region,'the timeline is a named, focusable scroll region');
+  assert.ok(Number(region[1])>0,'it starts past the first week');
+  assert.match(page,/<p class="tlhint" aria-hidden="true">[^]*?左右滑动看四周排期<\/p>/,'the phone says how to see the rest');
+  assert.match(page,/\.tlsw\{[^}]*overflow-x:auto[^}]*overscroll-behavior-x:contain/);
+  assert.match(page,/\.tlsw\{[^}]*mask-image:linear-gradient\(to right,#000 0,#000 calc\(100% - 26px\),transparent\)/,'the right edge fades while more days follow');
+  assert.match(page,/<script src="\/console\/assets\/timeline\.js\?v=[0-9a-f]+" defer><\/script>/,'the timeline script is the console\'s own');
+  const script=await app.get('lead','/console/assets/timeline.js');
+  assert.equal(script.status,200);assert.match(await script.text(),/data-at-end/);
+  assert.doesNotMatch(await (await app.get('lead','/console/tasks?view=table')).text(),/data-timeline-scroll/,'no timeline, no region');
+  assert.doesNotMatch(await (await app.get('lead','/console/tasks?view=table')).text(),/assets\/timeline\.js/,'and no timeline script');
+ }finally{await app.close();}
+});
+
 test('two levels: administrators give a group its amount, the lead shares it out within it, and everyone sees who gave theirs',async()=>{
  const app=await serve();
  try{
@@ -1125,7 +1174,7 @@ test('the data board reads the station with the viewer\'s sign-in: trend, our sc
   assert.match(opened,/女主这一巴掌&lt;b&gt;打得太爽了&lt;\/b&gt;/);assert.match(opened,/<b>观众在说<\/b><span class="old">已过期<\/span>/);
   assert.deepEqual(seen.filter(item=>item[0]==='clips'),[['clips','hongguo:1']],'only for the opened row');assert.match(opened,/最高名次<\/span><span>#1/);assert.match(opened,/href="https:\/\/example.test\/hongguo:1"/);
   const reserve=await (await app.get('c','/console/data?view=reserve')).text();
-  assert.match(reserve,/储备<\/span><span class="sv big">9/);assert.match(reserve,/有剧本<\/span><span class="sv">5/);assert.match(reserve,/20\/80/);assert.match(reserve,/25万/);assert.match(reserve,/3,400万/);assert.doesNotMatch(reserve,/<button/);
+  assert.match(reserve,/储备<\/span><span class="sv big">9/);assert.match(reserve,/有剧本<\/span><span class="sv">5/);assert.match(reserve,/20\/80/);assert.match(reserve,/25万/);assert.match(reserve,/3,400万/);assert.doesNotMatch(reserve.slice(reserve.indexOf('<main class="main">')),/<button/,'the reserve itself has no button; the phone menu button is page chrome');
   assert.match(reserve,/href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本/,'our copy, linked');
   const failed=await (await app.get('c','/console/data?view=reserve&filter=failed')).text();
   assert.match(failed,/储备<\/span><span class="sv big">9/,'the reserve\'s size does not shrink with the filter');
@@ -1731,7 +1780,7 @@ test('the sidebar has three blocks, the work, people and money, and settings, an
  const app=await serve({connectors,computers:{list:async()=>[]}});
  try{
   const html=await (await app.get('own','/console/usage')).text();
-  const nav=/<div class="nav">([^]*?)<\/div>/.exec(html)[1];
+  const nav=/<div class="nav" id="console-nav">([^]*?)<\/div>/.exec(html)[1];
   const blocks=nav.split('<hr>').map(block=>[...block.matchAll(/<svg[^>]*>([^]*?)<\/svg>([^<]+)</g)].map(match=>match[2]));
   assert.deepEqual(blocks,[['公司图','知识库','剧本库','我的剧本','任务表','项目','资产库','意见箱','放行记录'],['额度','账号','用量','生成记录'],['连接器','我的电脑','服务器状态','下载 Muse']]);
   const icons=[...nav.matchAll(/<svg[^>]*>([^]*?)<\/svg>/g)].map(match=>match[1]);

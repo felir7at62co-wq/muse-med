@@ -1,8 +1,8 @@
 /**
  * Server-rendered console pages in the console design's look (left navigation, cards, rows).
- * Every dynamic value passes through `escape`; dark mode follows the system setting. The one script a page loads is the
- * console's own `assets/live.js` (live.mjs), which updates the regions marked `data-live-part` in place and animates what
- * changed; the page works the same without it.
+ * Every dynamic value passes through `escape`; dark mode follows the system setting. Pages load only the console's own
+ * scripts: `assets/live.js` (live.mjs) updates the regions marked `data-live-part` in place, `assets/nav.js` opens the
+ * phone menu, and a page with its own script adds it here. The page works the same without them.
  */
 
 /** Escape text for HTML element content and quoted attribute values. */
@@ -71,6 +71,7 @@ a{color:inherit}:focus-visible{outline:2px solid var(--accent);outline-offset:-2
 .nav a[aria-current=page]{background:var(--thumb);box-shadow:var(--thumb-shadow);color:var(--ink);font-weight:500}
 .nav a[aria-current=page] svg{color:var(--accent)}
 .nav hr{width:100%;border:0;border-top:.5px solid var(--line);margin:6px 0}
+.navbtn,.here{display:none}
 .cnt{margin-left:auto;font-size:11px;line-height:16px;padding:0 6px;border-radius:999px;background:var(--accent);color:#fff;font-weight:600}
 .foot{margin-top:auto;display:flex;align-items:center;gap:6px}
 .cap{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 12px 0 4px;border-radius:999px;background:var(--hover);font-weight:500;min-width:0;max-width:100%}
@@ -166,7 +167,8 @@ a.t,.two b a,.l1 a{color:var(--link);text-decoration:none}a.t:hover,.two b a:hov
 .pill,.pill i,.sv,.num,.dot{transition:background-color .25s ease,color .25s ease}
 .stk{transition:height .3s ease}.stk i{transition:flex-grow .3s ease}.kbar i,.track i,.sb i,.meter i{transition:width .3s ease,background-color .25s ease}
 @media (prefers-reduced-motion:reduce){.lv-in,.lv-chg{animation:none}.pill,.pill i,.sv,.num,.dot,.stk,.stk i,.kbar i,.track i,.sb i,.meter i{transition:none}}
-@media (max-width:760px){.app{align-content:flex-start}.side{position:static;height:auto;min-width:0;max-width:none;flex-basis:100%;border-right:0;border-bottom:.5px solid var(--line);flex-direction:row;align-items:center;gap:8px;padding:10px 12px}.brand span:last-child{display:none}.nav{flex:1;min-width:0;flex-direction:row;overflow-x:auto;scrollbar-width:none;margin:0;padding:0}.nav hr{display:none}.foot{display:none}.main{padding:16px}.stats{grid-template-columns:1fr 1fr}.stat:first-child:nth-last-child(2n+1){grid-column:1 / -1}}`;
+@media (max-width:760px){.app{align-content:flex-start}.side{position:static;height:auto;min-width:0;max-width:none;flex-basis:100%;border-right:0;border-bottom:.5px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px}.brand{flex:1 1 auto;min-width:0;height:44px;padding:0;gap:8px}.brand .word{display:none}.brand .here{display:block;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink2);font-weight:500}.navbtn{display:inline-flex;align-items:center;gap:6px;height:44px;padding:0 14px;border-radius:999px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit;font-weight:500;cursor:pointer}.navbtn[aria-expanded=true]{background:var(--thumb);box-shadow:var(--thumb-shadow)}.nav{display:none;flex-basis:100%;min-width:0;flex-direction:column;gap:2px;max-height:calc(100dvh - 60px);overflow-y:auto;scrollbar-width:thin;margin:0;padding:2px 0 6px}.nav[data-open]{display:grid;grid-template-columns:1fr 1fr;gap:2px 6px;padding:4px 0 8px}.nav a{min-height:44px}.nav hr{grid-column:1 / -1;margin:6px 0}.foot{display:none}.main{padding:16px}.stats{grid-template-columns:1fr 1fr}.stat:first-child:nth-last-child(2n+1){grid-column:1 / -1}}
+@media (max-width:760px) and (hover:hover){.navbtn:hover{background:var(--hover)}}`;
 
 export const icon=path=>`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
 export const ICONS={
@@ -191,20 +193,24 @@ export const ICONS={
  computers:'<rect x="2" y="2.5" width="12" height="8.5" rx="1.3"></rect><path d="M5.5 13.5h5M8 11v2.5"></path>',
  releases:'<path d="M8 2.2 13 4.1v3.7c0 2.9-2.1 4.9-5 6-2.9-1.1-5-3.1-5-6V4.1z"></path><path d="M5.7 8.1 7.3 9.7 10.4 6.5"></path>',
  assets:'<rect x="2.5" y="3" width="11" height="10" rx="1.5"></rect><circle cx="6" cy="6.6" r="1.3"></circle><path d="M3 12l3.4-3.2 2.4 2 2-1.6 2.7 2.3"></path>',
+ menu:'<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"></path>',
+ right:'<path d="M3 8h9.5M9.5 4.5 13 8l-3.5 3.5"></path>',
 };
 
 /**
  * Wrap a page body in the console shell: role-dependent navigation, the viewer and the page.
- * @param {{active:string,viewer:{id?:string,name:string,role:string},nav:Array<Array<{id:string,href:string,label:string,count?:number,newTab?:boolean}>>,title:string,body:string,css?:string,logo?:string,banner?:string,script?:string|null,embed?:boolean}} page Page parts; `nav` is a list of groups separated by rules, and an item with `newTab` opens in a new tab; `logo` is the address of the Muse spider image, `script` the address of the live-update script, if any; `embed` drops the sidebar for a page shown inside a Muse card (嵌入版).
+ * @param {{active:string,viewer:{id?:string,name:string,role:string},nav:Array<Array<{id:string,href:string,label:string,count?:number,newTab?:boolean}>>,title:string,body:string,css?:string,logo?:string,banner?:string,script?:string|string[]|null,navScript?:string|null,embed?:boolean}} page Page parts; `nav` is a list of groups separated by rules, and an item with `newTab` opens in a new tab; `logo` is the address of the Muse spider image; `script` is a page script address or several; `navScript` is the phone-menu script, left out when `embed` drops the sidebar; `embed` shows a page inside a Muse card (嵌入版).
  * @returns {string} Complete HTML document.
  */
-export function layout({active,viewer,nav,title,body,css='',logo='/console/assets/muse-logo.png',banner='',script=null,embed=false}){
+export function layout({active,viewer,nav,title,body,css='',logo='/console/assets/muse-logo.png',banner='',script=null,navScript=null,embed=false}){
  const link=item=>`<a href="${escape(item.href)}"${item.newTab?' target="_blank" rel="noopener"':''}${active===item.id?' aria-current="page"':''}>${icon(ICONS[item.id]??ICONS.records)}${escape(item.label)}${item.count?`<span class="cnt">${number(item.count)}</span>`:''}</a>`;
  const groups=nav.filter(group=>group.length).map(group=>group.map(link).join('')).join('<hr>');
+ const activeLabel=nav.flat().find(item=>item.id===active)?.label??'';
+ const scripts=[...new Set([...(Array.isArray(script)?script:script?[script]:[]),...(embed||!navScript?[]:[navScript])])];
  const roleLabel={owner:'主人',admin:'管理员',lead:'组长',member:''}[viewer.role]??'';
- return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(title)} · Muse 管理台</title><style>${STYLE}${css}</style>${script?`<script src="${escape(script)}" defer></script>`:''}</head>
-<body${embed?' class="embed"':''}><div class="app">${embed?'':`<nav class="side" aria-label="管理台"><div class="brand"><img class="logo" src="${escape(logo)}" alt="" width="22" height="22"><span>Muse 管理台</span></div>
-<div class="nav">${groups}</div>
+ return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(title)} · Muse 管理台</title><style>${STYLE}${css}</style>${embed?'':`<noscript><style>@media (max-width:760px){.navbtn{display:none}.nav{display:grid;grid-template-columns:1fr 1fr;gap:2px 6px}}</style></noscript>`}${scripts.map(src=>`<script src="${escape(src)}" defer></script>`).join('')}</head>
+<body${embed?' class="embed"':''}><div class="app">${embed?'':`<nav class="side" aria-label="管理台"><div class="brand"><img class="logo" src="${escape(logo)}" alt="" width="22" height="22"><span class="word">Muse 管理台</span><span class="here" aria-hidden="true">${escape(activeLabel)}</span><button class="navbtn" type="button" aria-label="打开导航菜单" aria-expanded="false" aria-controls="console-nav">${icon(ICONS.menu)}<span>菜单</span></button></div>
+<div class="nav" id="console-nav">${groups}</div>
 <div class="foot"><span class="cap"><span class="av" style="background:${tint(viewer.id??viewer.name)}" aria-hidden="true">${escape(initial(viewer.name))}</span><b>${escape(viewer.name)}</b>${roleLabel?`<span class="tag">${roleLabel}</span>`:''}</span></div></nav>`}
 <main class="main">${banner}${body}</main></div></body></html>`;
 }
