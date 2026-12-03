@@ -1945,13 +1945,19 @@ test('403 and 404 keep a way back: 回公司图, 上一页, and for 403 who to a
   assert.equal(forbidden.status,403);
   const html=await forbidden.text();
   assert.match(html,/href="\/console\/graph"[^>]*>回公司图<\/a>/);
-  assert.match(html,/history\.back\(\)/);assert.match(html,/>上一页<\/a>/);
+  assert.doesNotMatch(html,/history\.back|onclick=/,'the page policy carries script-src self, so no inline script');
+  assert.doesNotMatch(html,/>上一页<\/a>/,'without a referer there is nothing to go back to');
   assert.match(html,/找管理员开通/);
+  const back=await app.get('c','/console/quota',{headers:{referer:PUBLIC+'/console/projects?stage=1'}});
+  const backHtml=await back.text();
+  assert.match(backHtml,/href="\/console\/projects\?stage=1">上一页<\/a>/,'a same-origin page it came from is offered back');
+  const elsewhere=await app.get('c','/console/quota',{headers:{referer:'https://example.test/console/projects'}});
+  assert.doesNotMatch(await elsewhere.text(),/>上一页<\/a>/,'another site is not echoed back');
   const missing=await app.get('c','/console/scripts/99999');
   assert.equal(missing.status,404);
   const body=await missing.text();
   assert.match(body,/href="\/console\/graph"[^>]*>回公司图<\/a>/);
-  assert.match(body,/history\.back\(\)/);assert.match(body,/>上一页<\/a>/);
+  assert.doesNotMatch(body,/history\.back|onclick=/);
   assert.doesNotMatch(body,/找管理员开通/);
  }finally{await app.close();}
 });

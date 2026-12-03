@@ -211,13 +211,14 @@ export function layout({active,viewer,nav,title,body,css='',logo='/console/asset
 
 /**
  * A full-page message such as sign-in required or forbidden.
- * @param {{title:string,text:string,href?:string,label?:string}} message Message parts.
+ * @param {{title:string,text:string,href?:string,label?:string,back?:string|null}} message Message parts; `back` is a
+ *  same-origin console address to return to, drawn as 上一页 only when the page knows one.
  * @returns {string} Complete HTML document.
  */
-export function messagePage({title,text,href,label}){
+export function messagePage({title,text,href,label,back=null}){
  const lost=title==='没有权限'||title==='找不到页面';
  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(title)}</title><style>${STYLE}</style></head>
-<body><div class="card msg"><h1>${escape(title)}</h1>${text?`<p class="note" style="font-size:13px">${escape(text)}</p>`:''}${title==='没有权限'?`<p class="note" style="font-size:13px">找管理员开通：把这一页的地址发给管理员，请对方调整你的账号权限</p>`:''}${href?`<p style="margin:0"><a class="btn" href="${escape(href)}">${escape(label)}</a></p>`:''}${lost?`<div style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn" href="/console/graph" onclick="history.back();return false">上一页</a><a class="btn" href="/console/graph">回公司图</a></div>`:''}</div></body></html>`;
+<body><div class="card msg"><h1>${escape(title)}</h1>${text?`<p class="note" style="font-size:13px">${escape(text)}</p>`:''}${title==='没有权限'?`<p class="note" style="font-size:13px">找管理员开通：把这一页的地址发给管理员，请对方调整你的账号权限</p>`:''}${href?`<p style="margin:0"><a class="btn" href="${escape(href)}">${escape(label)}</a></p>`:''}${lost?`<div style="display:flex;gap:8px;flex-wrap:wrap">${back?`<a class="btn" href="${escape(back)}">上一页</a>`:''}<a class="btn" href="/console/graph">回公司图</a></div>`:''}</div></body></html>`;
 }
 
 /**

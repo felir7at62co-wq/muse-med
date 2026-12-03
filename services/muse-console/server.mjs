@@ -202,6 +202,17 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  let overview={at:0,value:null},station={at:0,value:null};
  const send=(res,code,body,type='text/html; charset=utf-8',extra={})=>{res.writeHead(code,{...HEADERS,'content-type':type,...extra});res.end(body);};
  const redirect=(res,location)=>{res.writeHead(303,{...HEADERS,location});res.end();};
+ // The same-origin console address the browser came from, so an error page can offer a working 上一页 without inline script
+ // (the response policy carries `script-src 'self'`). Anything else leaves the page with 回公司图 alone.
+ const backOf=req=>{
+  const ref=req.headers.referer;
+  if(!ref)return null;
+  try{
+   const url=new URL(ref);
+   if(url.origin!==config.publicOrigin||!url.pathname.startsWith(base+'/'))return null;
+   return url.pathname+url.search;
+  }catch{return null;}
+ };
  const page=(res,ctx,{active,title,body,code=200})=>send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body,css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION}));
 
  const knowledge=createKnowledgeRoutes({base,secret,page,redirect});
@@ -333,10 +344,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   }
   if(!config.downloadRoot){send(res,503,messagePage({title:'下载页还没装到这个版本里',text:'管理台这一版没有带上构建好的下载页。'}),'text/html; charset=utf-8',{'x-robots-tag':'noindex, nofollow'});return;}
   const file=downloadFile(config.downloadRoot,requested.slice('/download'.length));
-  if(!file){send(res,404,messagePage({title:'找不到页面',text:''}));return;}
+  if(!file){send(res,404,messagePage({title:'找不到页面',text:'',back:backOf(req)}));return;}
   let body;
   try{body=readFileSync(config.downloadRoot+'/'+file.name);}
-  catch{send(res,404,messagePage({title:'找不到页面',text:''}));return;}
+  catch{send(res,404,messagePage({title:'找不到页面',text:'',back:backOf(req)}));return;}
   // Hashed build assets never change; the page itself and the unhashed images are revalidated.
   const cache=file.page?'no-store':file.name.startsWith('assets/')?'public, max-age=31536000, immutable':'public, max-age=3600';
   res.writeHead(200,{...DOWNLOAD_HEADERS,'content-type':file.type,'cache-control':cache});
@@ -1090,7 +1101,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname===base+'/assets/accounts.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':'public, max-age=3600'});res.end(FOLDS);return;}
    if(url.pathname===base+'/assets/live.js'&&req.method==='GET'){res.writeHead(200,{...HEADERS,'content-type':'text/javascript; charset=utf-8','cache-control':url.searchParams.get('v')===LIVE_VERSION?'public, max-age=31536000, immutable':'public, max-age=300'});res.end(LIVE);return;}
    if(feishuSchedule&&url.pathname===base+'/assets/feishu-task-refresh.mjs'&&req.method==='GET'){send(res,200,FEISHU_REFRESH,'text/javascript; charset=utf-8');return;}
-   if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:''}));return;}
+   if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:'',back:backOf(req)}));return;}
    if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,deps,headers:HEADERS});return;}
    const path=url.pathname.slice(base.length)||'/';
    // The installer download page is public: the installers themselves are public, and links travel through Feishu.
@@ -1339,11 +1350,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(await stationRefresh(ctx,found.script.id))found=getScript(state,found.script.id);
     scriptPage(res,ctx,found,{version,from,edit:/^\d{1,5}$/.test(params.get('edit')??'')?Number(params.get('edit')):null});return;
    }
-   send(res,404,messagePage({title:'找不到页面',text:''}));
+   send(res,404,messagePage({title:'找不到页面',text:'',back:backOf(req)}));
   }catch(error){
    const code=error?.name==='SourceError'&&(error.code==='forbidden'||error.code==='signin')?403:error?.status??500;
    const text=code===403?'这一页只对管理员或相关的人开放。':code===502?'后面的服务暂时没有响应，请稍后刷新。':code===400||code===413||code===415?'提交的内容不对，请返回重试。':code===409?'页面上的内容已经变了，请返回刷新再试。':code===404?'':'请稍后刷新；问题持续请联系管理员。';
-   send(res,[400,403,404,409,413,415,502].includes(code)?code:500,messagePage({title:code===403?'没有权限':code===404?'找不到页面':code===502?'暂时读不到':code===409?'没有改成':'出错了',text}));
+   send(res,[400,403,404,409,413,415,502].includes(code)?code:500,messagePage({title:code===403?'没有权限':code===404?'找不到页面':code===502?'暂时读不到':code===409?'没有改成':'出错了',text,back:backOf(req)}));
    if(code>=500)console.error(JSON.stringify({level:'error',code:String(error?.message??'unknown').slice(0,80)}));
   }
  };
