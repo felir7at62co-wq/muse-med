@@ -199,3 +199,14 @@ test('the usage table shows the chosen window rather than lifetime spending',asy
  assert.equal(amounts[1],'¥0.00','this month has no settled calls');
  assert.equal(store.wallet('p:ann').spent,fen(60),'the lifetime wallet is retained');
 });
+
+
+test('pool navigation opens people with the same explicit range',async()=>{
+ const {page}=await runBoth(shelf(),'last');
+ const body=creditBody({base:'/console',csrf:'t',data:page,newId:()=> 'navigation-fixture',query:new URLSearchParams('view=pools&range=last')});
+ const link=[...body.matchAll(/<a[^>]+href="([^"]+)"[^>]*>人员额度<\/a>/g)][0]?.[1];
+ assert.ok(link,'people navigation is available from pools');
+ const url=new URL(link.replaceAll('&amp;','&'),'http://console.test');
+ assert.equal(url.searchParams.get('view'),'people');
+ assert.equal(url.searchParams.get('range'),'last');
+});

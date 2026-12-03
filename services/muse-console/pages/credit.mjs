@@ -75,7 +75,7 @@ export function creditPanel({base,csrf,focus,row,newId,values,at}){
 export function creditBody({base,csrf,data,notice=null,done=null,newId,values=null,query=new URLSearchParams()}){
  const [state,label]=MODE[data.mode]??['off','—'];
  const href=row=>{const at=new URLSearchParams(query);at.delete('who');at.delete('wallet');at.set('range',data.range??'month');at.set('view','pools');if(row.account)at.set('who',row.account);else if(row.kind!=='company')at.set('wallet',row.id);return base+'/quota?'+at;};
- const people=new URLSearchParams(query);people.delete('view');
+ const people=new URLSearchParams(query);people.set('view','people');
  const peopleHref=base+'/quota'+(people.size?'?'+people:'');
  // 已花 is the window's settled money from `spent.mjs`, the same figure the 用量 page prints as 合计 for the same row
  // and range. `剩` and `收到` stay wallet balances, which no range changes.
