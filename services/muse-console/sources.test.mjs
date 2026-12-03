@@ -267,7 +267,8 @@ const feedbackArgs={base:'/console',filter:{status:'',kind:''},counts:{all:1,new
 test('feedback body escapes, shows status words and gates the form',()=>{
  const admin=feedbackBody({...feedbackArgs,canManage:true});
  assert.ok(!admin.includes('<b>标题'));assert.ok(!admin.includes('<script>'));
- assert.match(admin,/待看 1/);assert.match(admin,/<form method="post" action="\/console\/feedback\/update"><input type="hidden" name="csrf" value="tok&quot;1"><input type="hidden" name="id" value="a{32}">/);
+ assert.match(admin,/待看 1/);assert.match(admin,/<form method="post" action="\/console\/feedback\/update" data-feedback-change><input type="hidden" name="csrf" value="tok&quot;1"><input type="hidden" name="id" value="a{32}">/);
+ assert.match(admin,/<button class="btn" type="submit" data-feedback-save disabled>保存<\/button><span class="note" data-feedback-unchanged>/,'an untouched form cannot be saved');
  assert.match(admin,/name="revision" value="4"/);
  const readonly=feedbackBody({...feedbackArgs,canManage:false});
  assert.ok(!readonly.includes('/console/feedback/update'));assert.ok(!readonly.includes('name="revision"'));
