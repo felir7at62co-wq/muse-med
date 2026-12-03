@@ -14,8 +14,10 @@
  * Bots are members, no chat app writes in, and the turn was called by lines the owner typed in Muse or by the Bots alone)
  * a change that spends no money goes ahead under the account's role without a card, and one only the person may approve
  * is refused with a pointer to the Bot's own chat, because a group cannot show a card (owner decision 2026-11-30).
- * Someone else using this Muse, any other group's turn and a subagent's session change nothing and read only the
- * selection data the editor Bots choose from (`SELECTION_READS`).
+ * Someone else using this Muse, any other group's turn, a subagent's session and a turn DS Bot cannot place change
+ * nothing and read only the selection data the editor Bots choose from (`SELECTION_READS`), without the people in it.
+ * Who asked is decided before the ability list is read, so such a turn never sees the list, the signed-in person's name
+ * or role, or which abilities this account holds from which names it is refused.
  *
  * A change is prepared by the console first, then confirmed on the card in the person's own chat, then performed with the
  * token preparation returned. The card is the spending rule's card, which is asked in every permission mode and refused
@@ -48,12 +50,28 @@ const RECORDS_MAX_NAMES = 50
  */
 export type ConsoleAsker = 'owner' | 'own-schedule' | 'account' | 'room' | 'chat' | 'elsewhere'
 
+/** A JSON object as the console sent it. */
+type JsonRecord = Record<string, unknown>
+
+/** A selection read's result as a turn this account did not ask sees it, or undefined when it is not in a form the view knows. */
+type OutsideView = (result: JsonRecord) => JsonRecord | undefined
+
 /**
- * Read-only selection data the editor Bots choose topics from: the candidate list, the data boards, the reserve and the
- * Douyin daily views. These answer in any turn, a turn another Bot forwarded included (owner decision 2026-11-30 20:22,
- * feedback afb891fc); every other read keeps the turn rule, and nothing here writes.
+ * Read-only selection data the editor Bots choose topics from — the candidate list, the data boards, the reserve and the
+ * Douyin daily views — each with what a turn this account did not ask may see of it. These answer in any turn, a turn
+ * another Bot forwarded included (owner decision 2026-11-30 20:22, feedback afb891fc); every other read keeps the turn
+ * rule, and nothing here writes. A read is a selection read only through its entry here, so none reaches such a turn
+ * before someone has decided what of it that turn may see.
  */
-export const SELECTION_READS: ReadonlySet<string> = new Set(['tasks.candidates', 'data.boards', 'data.reserve', 'data.douyin'])
+const OUTSIDE_VIEWS: ReadonlyMap<string, OutsideView> = new Map<string, OutsideView>([
+  ['tasks.candidates', candidatesOutside],
+  ['data.boards', unchanged],
+  ['data.reserve', reserveOutside],
+  ['data.douyin', unchanged],
+])
+
+/** The selection reads by name; what an outside turn sees of each is in `OUTSIDE_VIEWS`. */
+export const SELECTION_READS: ReadonlySet<string> = new Set(OUTSIDE_VIEWS.keys())
 
 /** How a prepared change was answered on the card. */
 type Answer = { go: true } | { go: false; reason: string }
@@ -142,8 +160,8 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
     }
   }
 
-  // Who is asking: DS Bot's answer; without it only the person's own card can settle a change, so reads stay to what
-  // every signed-in person may see and changes are still asked on the card.
+  // Who is asking: DS Bot's answer. Without it nothing says the person asked, so the turn is treated as someone else's:
+  // it reads only the selection data, without the people in it, and changes nothing.
   const whoAsked = (exec: ToolRunContext): ConsoleAsker | 'unknown' => {
     const spend = ask()
     if (spend === undefined || spend.whoAsked === undefined) return 'unknown'
@@ -175,6 +193,12 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
     presentCall: args => ({ card: 'generic', title: args.do, kind: 'read' }),
     async execute(args, exec): Promise<JsonValue> {
       const doName = args.do
+      // Who asked is decided before anything about this account is read. A turn this account did not ask learns
+      // neither the list nor the signed-in person's name and role, nor which abilities this account holds from which
+      // names it is refused: every name outside the selection reads gets the same answer, and the list is not fetched.
+      const who = whoAsked(exec)
+      const outside = who === 'elsewhere' || who === 'unknown'
+      if (outside && !SELECTION_READS.has(doName)) return { state: 'refused', guidance: OUTSIDE_READ }
       let list: MuseConsoleAbilities
       try { list = await abilities() }
       catch (error) { return failure(error) }
@@ -183,16 +207,16 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       if (item === undefined) return { state: 'refused', guidance: `没有 ${doName} 这一项。先 do:"abilities" 看这个账号能做什么。` }
       if (!item.available) return { state: 'unavailable', reason: item.reason ?? '这一项现在不能用。' }
       if (item.kind !== 'read') return { state: 'refused', guidance: `${doName} 是改东西的，用 muse_console_change；它要在卡片上问本人。` }
-      // Reading is open to the owner, this account's own Bots and schedules, and a chat app's turn — what a chat app
-      // shows is still only what this account may see. Only someone else using this Muse gets nothing.
-      const who = whoAsked(exec)
-      if (who === 'elsewhere' && !SELECTION_READS.has(doName)) {
-        return { state: 'refused', guidance: '这一轮不是这个账号本人在用这台 Muse，管理台的数据不外答。' }
-      }
       // The export is a file, not an answer: it streams into the workspace and only its facts come back.
       if (doName === 'records.save') return await saveRecords(exec, argsOf(args.args))
-      try { return json({ state: 'done', do: doName, result: await client.ability(doName, argsOf(args.args)) }) }
-      catch (error) { return failure(error) }
+      try {
+        const answer = await client.ability(doName, argsOf(args.args))
+        if (!outside) return json({ state: 'done', do: doName, result: answer })
+        // A selection read in a turn this account did not ask: the rows without who took, asked for or worked on them.
+        const shown = outsideAnswer(doName, answer)
+        if (shown === undefined) return { state: 'refused', guidance: OUTSIDE_UNREADABLE }
+        return json({ state: 'done', do: doName, result: shown })
+      } catch (error) { return failure(error) }
     },
   }))
 
@@ -215,6 +239,14 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
     presentCall: args => ({ card: 'generic', title: args.do, kind: 'execute' }),
     async execute(args, exec): Promise<JsonValue> {
       const doName = args.do
+      // A change takes the person's own typing. A chat app's turn never changes anything, and a change the owner must
+      // approve on the money card refuses everywhere else. Who asked is decided before the list is read, so a turn that
+      // may change nothing gets one answer whatever name it tries, and learns nothing about this account from it.
+      const who = whoAsked(exec)
+      if (who === 'chat') return { state: 'refused', guidance: '聊天软件里发来的不能改管理台。要改请本人在 Muse 里直接说。' + NOTHING_CHANGED }
+      if (who === 'elsewhere' || who === 'unknown') {
+        return { state: 'refused', guidance: '这一轮不是这个账号本人在用这台 Muse，改不了。' + NOTHING_CHANGED }
+      }
       let list: MuseConsoleAbilities
       try { list = await abilities() }
       catch (error) { return failure(error) }
@@ -222,13 +254,6 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       if (item === undefined) return { state: 'refused', guidance: `没有 ${doName} 这一项。先 muse_console_read do:"abilities" 看能改什么。` }
       if (!item.available) return { state: 'unavailable', reason: item.reason ?? '这一项现在不能用。' }
       if (item.kind !== 'change') return { state: 'refused', guidance: `${doName} 是只读的，用 muse_console_read。` }
-      // A change takes the person's own typing. A chat app's turn never changes anything, and a change the owner must
-      // approve on the money card refuses everywhere else.
-      const who = whoAsked(exec)
-      if (who === 'chat') return { state: 'refused', guidance: '聊天软件里发来的不能改管理台。要改请本人在 Muse 里直接说。' + NOTHING_CHANGED }
-      if (who === 'elsewhere' || who === 'unknown') {
-        return { state: 'refused', guidance: '这一轮不是这个账号本人在用这台 Muse，改不了。' + NOTHING_CHANGED }
-      }
       // Only the owner's own schedules change without a card (owner 11-28), and only those the person made themselves in
       // Muse: a chat Bot can build a schedule too, and what a chat app asked must never change the console unasked.
       // Another account's schedule changes nothing at all.
@@ -309,6 +334,101 @@ const argsOf = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? { ...value as Record<string, unknown> } : {}
 
 const DONE = '改好了，管理台里已经记下这一笔。页面上能撤回的，也能照旧撤回。'
+
+/** The one answer a turn this account did not ask gets for every read outside the selection data, the list included. */
+const OUTSIDE_READ = '这一轮不能确定是这个账号本人在 Muse 里要的（别人借这台 Muse、别的群、子代理开的会话，或者说不清是谁），'
+  + `管理台的数据和这个账号能做什么都不外答。选题用的只读数据照样能读：${[...SELECTION_READS].join('、')}。`
+
+/** A selection read whose answer is not in a form its outside view knows, in a turn this account did not ask. */
+const OUTSIDE_UNREADABLE = '这一项的回答认不出来，这一轮又不能确定是本人要的，所以不给。请本人在 Muse 里直接看。'
+
+/** The object a JSON value holds, or undefined for anything else. */
+const recordOf = (value: unknown): JsonRecord | undefined =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? value as JsonRecord : undefined
+
+/** The array a JSON value holds, or undefined for anything else. */
+const arrayOf = (value: unknown): readonly unknown[] | undefined => Array.isArray(value) ? value : undefined
+
+/**
+ * A selection read's answer as a turn this account did not ask sees it.
+ * @param name - The selection read.
+ * @param answer - The console's answer, its envelope included.
+ * @returns The answer with its result reduced by the read's outside view, or undefined when the read has none or its
+ *   result is not in a form the view knows.
+ */
+function outsideAnswer(name: string, answer: unknown): JsonRecord | undefined {
+  const view = OUTSIDE_VIEWS.get(name)
+  const envelope = recordOf(answer)
+  const result = recordOf(envelope?.result)
+  if (view === undefined || envelope === undefined || result === undefined) return undefined
+  const shown = view(result)
+  return shown === undefined ? undefined : { ...envelope, result: shown }
+}
+
+/**
+ * Public rankings and daily view counts name no person: they pass as they are.
+ * @param result - The read's result.
+ * @returns The same result.
+ */
+function unchanged(result: JsonRecord): JsonRecord {
+  return result
+}
+
+/**
+ * The candidate list without who started each drama: `taken` keeps only when it was started, not the account that
+ * started it, that person's name, or the task-table row it became.
+ * @param result - The candidate list.
+ * @returns The list with each `taken` reduced, or undefined when a line or a row is not an object list.
+ */
+function candidatesOutside(result: JsonRecord): JsonRecord | undefined {
+  const lines = recordOf(result.lines)
+  if (lines === undefined) return undefined
+  const kept: JsonRecord = {}
+  for (const [line, value] of Object.entries(lines)) {
+    const rows = arrayOf(value)
+    if (rows === undefined) return undefined
+    const shown: JsonRecord[] = []
+    for (const row of rows) {
+      const fields = recordOf(row)
+      if (fields === undefined) return undefined
+      if (fields.taken === null || fields.taken === undefined) { shown.push({ ...fields, taken: null }); continue }
+      const taken = recordOf(fields.taken)
+      if (taken === undefined) return undefined
+      shown.push({ ...fields, taken: { at: taken.at ?? null } })
+    }
+    kept[line] = shown
+  }
+  return { ...result, lines: kept }
+}
+
+/**
+ * The reserve without who is behind each transcription: a job keeps where it stands, how many episodes it got through,
+ * its script and why a review turned the drama down, and loses the member who asked for it, the worker holding or
+ * reviewing it, and every text the worker reported.
+ * @param result - One page of the reserve.
+ * @returns The page with each job reduced, or undefined when the items are not an object list.
+ */
+function reserveOutside(result: JsonRecord): JsonRecord | undefined {
+  const items = arrayOf(result.items)
+  if (items === undefined) return undefined
+  const shown: JsonRecord[] = []
+  for (const entry of items) {
+    const item = recordOf(entry)
+    if (item === undefined) return undefined
+    if (item.job === null || item.job === undefined) { shown.push({ ...item, job: null }); continue }
+    const job = recordOf(item.job)
+    if (job === undefined) return undefined
+    const progress = recordOf(job.progress)
+    const review = recordOf(job.review)
+    shown.push({ ...item, job: {
+      state: job.state ?? null, lane: job.lane ?? null, priority: job.priority ?? null, qualifiedAt: job.qualifiedAt ?? null,
+      queuedAt: job.queuedAt ?? null, publishedAt: job.publishedAt ?? null, scriptId: job.scriptId ?? null,
+      progress: progress === undefined ? null : { episode: progress.episode ?? null, totalEpisodes: progress.totalEpisodes ?? null },
+      review: review === undefined ? null : { rejectedAt: review.rejectedAt ?? null, reason: review.reason ?? null },
+    } })
+  }
+  return { ...result, items: shown }
+}
 
 /**
  * What to do next, after the ability list.
