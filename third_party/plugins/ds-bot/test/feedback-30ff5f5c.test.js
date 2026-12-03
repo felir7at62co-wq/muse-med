@@ -52,20 +52,31 @@ async function start(config = {}) {
   }
   let n = 0
   // One scheduled round: the delivery, the Bot's tool calls and text, the end of the turn.
-  const round = async ({ tools = ['read'], text = '没有在产工作区，跳过。' } = {}) => {
+  const round = async ({ tools = ['read'], text = '没有在产工作区，跳过。', reason = { kind: 'completed' } } = {}) => {
     n += 1
     const messageId = `m-${n}`
     task.lastDelivery = { messageId, deliveredAt: new Date().toISOString(), scheduledAt: new Date().toISOString(), targetSessionId: 'patrol' }
     emit('turn/start', { turn: n })
     emit('user/message', { id: messageId, content: [{ type: 'text', text: 'reminder_prompt_json: "巡检"' }], source: { kind: 'schedule' } })
     emit('assistant/message', { message: { content: [...tools.map((name, i) => ({ type: 'tool-call', id: `c${n}-${i}`, name, arguments: '{}' })), { type: 'text', text }] } })
-    emit('turn/end', { turn: n, reason: { kind: 'completed' } })
+    emit('turn/end', { turn: n, reason })
     for (let tries = 0; tries < 20; tries += 1) await new Promise(resolve => setTimeout(resolve, 5))
   }
   const rounds = async (count, options) => { for (let i = 0; i < count; i += 1) await round(options) }
   const stop = async () => { await ctx.dispose(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }) }
   return { rt, task, edits, delivered, round, rounds, tool, stop }
 }
+
+test('failed and cancelled scheduled turns neither count as quiet nor pause a task', async (t) => {
+  const { rt, task, edits, round, stop } = await start({ scheduleQuietRemindRounds: 0, scheduleQuietPauseRounds: 2 })
+  t.after(stop)
+  await round()
+  await round({ reason: { kind: 'error', error: { code: 'UNKNOWN', message: 'fixture turn failed' } } })
+  await round({ reason: { kind: 'aborted', reason: { kind: 'user' } } })
+  assert.equal(task.status, 'active')
+  assert.deepEqual(edits, [])
+  assert.deepEqual(rt.state.scheduleQuiet, {})
+})
 
 test('three quiet rounds tell the task\'s own Bot once, and it decides; the task keeps running', async (t) => {
   const { rt, task, delivered, rounds, stop } = await start()

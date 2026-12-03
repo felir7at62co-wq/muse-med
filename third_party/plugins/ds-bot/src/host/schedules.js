@@ -215,7 +215,7 @@ export function install(rt) {
     }
     if (event.type === 'turn/end') {
       pendingRounds.delete(id)
-      void settleRound(id, round.messageId, round.quiet && round.text <= QUIET_TEXT)
+      void settleRound(id, round.messageId, event.data?.reason?.kind === 'completed' && round.quiet && round.text <= QUIET_TEXT)
         .catch(error => rt.warn('ds-bot: a quiet scheduled round was not counted: %s', error?.message ?? error))
     }
   })

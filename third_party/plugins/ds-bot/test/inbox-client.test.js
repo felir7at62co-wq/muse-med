@@ -148,6 +148,26 @@ test('the page shows the host\'s list in its three groups, directly actionable w
   assert.deepEqual(all(tree, node => hasClass(node, 'bt-ib-pill')).map(textOf), ['All', 'Chief', 'Writer', 'Desk', 'Coder'])
 })
 
+test('opens the live Session that owns a question even when the Bot has a different foreground chat', async (t) => {
+  const { rt, actions, draw, refresh } = await openPage(t)
+  rt.state.bots.writer.openParts = [{ sessionId: 'writer', segments: [] }]
+  rt.state.bots.writer.sessionId = 'writer-current'
+  await rt.save()
+  await refresh()
+  const opened = []
+  actions.openSession = (...args) => opened.push(args)
+  const oldCss = Object.getOwnPropertyDescriptor(globalThis, 'CSS')
+  Object.defineProperty(globalThis, 'CSS', { configurable: true, value: { escape: value => value } })
+  t.after(() => { if (oldCss === undefined) delete globalThis.CSS; else Object.defineProperty(globalThis, 'CSS', oldCss) })
+  const scrolled = []
+  t.mock.method(document, 'querySelector', selector => selector.includes('[data-bt-question="q-own"]')
+    ? { scrollIntoView: options => scrolled.push(options), setAttribute() {}, removeAttribute() {} } : null)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  button(rowOf(draw(), 'question:q-own'), 'Open in chat').props.onClick()
+  assert.deepEqual(opened, [['writer', { exact: true }]])
+  assert.equal(scrolled.length, 1)
+})
+
 test('answering an item directly in the list settles it in the host and leaves after the grace period', async (t) => {
   const { draw, rt, roster, refresh } = await openPage(t)
   let tree = draw()

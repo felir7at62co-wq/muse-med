@@ -3,7 +3,7 @@
 // devices. The reason is the asking tool's own text: what it will do and what it costs.
 import { useState } from 'react'
 import * as Haptics from 'expo-haptics'
-import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import type { Approval } from '../connection.ts'
 import { t } from '../ui/i18n.ts'
 import { radius, type as typeScale, type Palette } from '../ui/tokens.ts'
@@ -24,7 +24,11 @@ export function MoneyCard({ approval, call, p }: { approval: Approval; call: Cal
   return (
     <View accessibilityLabel={MONEY_CARD_TITLE}>
       {approval.taskTitle ? <Text style={[typeScale.caption, { color: p.ink2, marginBottom: 2 }]} numberOfLines={1}>{approval.taskTitle}</Text> : null}
-      {approval.reason !== '' ? <Text selectable style={[typeScale.settingsRow, { color: p.ink }]} numberOfLines={10}>{approval.reason}</Text> : null}
+      {approval.reason !== '' ? (
+        <ScrollView nestedScrollEnabled style={styles.reason}>
+          <Text selectable style={[typeScale.settingsRow, { color: p.ink }]}>{approval.reason}</Text>
+        </ScrollView>
+      ) : null}
       {approval.answerable === true
         ? <View style={styles.row}>
             <Pressable accessibilityRole="button" disabled={busy} onPress={() => void answer('reject')}
@@ -43,6 +47,7 @@ export function MoneyCard({ approval, call, p }: { approval: Approval; call: Cal
 }
 
 const styles = StyleSheet.create({
+  reason: { maxHeight: 220, flexGrow: 0 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14 },
   choice: { flex: 1, minHeight: 48, borderRadius: radius.pill, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center' },
   go: { flex: 1.4 },

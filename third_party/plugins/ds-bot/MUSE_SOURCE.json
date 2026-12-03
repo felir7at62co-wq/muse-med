@@ -63,6 +63,7 @@
     "src/host/user-waits.js",
     "src/shared/approval-detail.js",
     "src/shared/changes-patch.js",
+    "src/shared/console-page.js",
     "src/shared/spend-limit.js",
     "src/shared/usage-time.js",
     "test/account-credit.test.js",

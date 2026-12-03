@@ -19,6 +19,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { openTurnAt } from './btw.js'
 import { HANDOFF_ACK, HISTORY_TIMEOUT_MS, REPLY_KIND, SOURCE_KIND } from './constants.js'
 import { assembleLlmStream } from './models.js'
+import { consolePageOf } from '../shared/console-page.js'
 import { parseReplies, relayRange, stackReplies } from '../shared/group-replies.js'
 import { CHECKPOINT_PROMPT, STEWARD_SYSTEM, checkpointCount, checkpointTail, checkpointTailNote, checkpointText, linesFor, parseDecision, stewardRequest } from './steward.js'
 import { RESUME_DELAY_MS } from './resume.js'
@@ -1790,10 +1791,19 @@ export function install(rt) {
         continue
       }
       if (event.type === 'tool/result') {
+        const message = event.data?.message
+        const page = consolePageOf(event.data?.meta)
+        if (page !== undefined) {
+          if (!message?.isError && !hidden.has(event.data?.turn ?? turn)) {
+            const title = page.title.replace(/[\r\n]+/g, ' ').replace(/[\\[\]]/g, '\\$&').trim()
+            const text = title === '' ? `<${page.url}>` : `[${title}](<${page.url}>)`
+            stamp(event, { kind: 'bot', text, time: event.time })
+          }
+          continue
+        }
         // A group's own Session runs no model; its turns are synthesized group_relay
         // calls whose results hold the round's replies — the group's conversation,
         // read the way the live chat reads a settled call (shared/group-replies.js).
-        const message = event.data?.message
         if (!relayCalls.has(message?.toolCallId)) continue
         const text = textOf(message?.content)
         const range = relayRange(text)

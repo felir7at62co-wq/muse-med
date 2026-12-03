@@ -40923,7 +40923,9 @@ function openItem(item, actions) {
     else if (item.kind === "approval" || item.kind === "computer") actions.openApproval?.(item.roomId);
     else if (item.kind === "goal") actions.openGoal?.(item.roomId);
   } else if (item.botId !== void 0) {
-    actions.openSession(item.botId);
+    const questionSession = item.kind === "question" && item.taskId === void 0 ? item.sessionId : void 0;
+    if (questionSession === void 0) actions.openSession(item.botId);
+    else actions.openSession(questionSession, { exact: true });
     actions.closeInbox?.();
     if (item.taskId !== void 0) actions.openTaskDeck?.(item.botId, item.taskId);
     else if (item.kind === "question") jumpToQuestion(item.ref);
@@ -60519,10 +60521,8 @@ var ASSET_CARD_CSS = `
 }
 `;
 
-// src/client/console-card-model.js
+// src/shared/console-page.js
 var CONSOLE_TOOL = "muse_console_card";
-var CONSOLE_WORKSPACE = "muse-console";
-var CONSOLE_LIVE_MAX = 3;
 function consolePageOf(meta) {
   if (meta?.kind !== CONSOLE_TOOL || typeof meta.url !== "string") return void 0;
   let url;
@@ -60542,6 +60542,10 @@ function consolePageOf(meta) {
     ...figures === void 0 ? {} : { figures }
   };
 }
+
+// src/client/console-card-model.js
+var CONSOLE_WORKSPACE = "muse-console";
+var CONSOLE_LIVE_MAX = 3;
 function embeddedUrl(url) {
   const next = new URL(url);
   next.searchParams.set("embed", "card");
@@ -65921,10 +65925,10 @@ function apply(ctx) {
     learningAnswer: (id, approve) => after(call("learning-answer", { id, approve })),
     // The full-pane overlays sit above the conversation, so opening one must dismiss them
     // or the click appears to do nothing.
-    openSession: (id) => {
+    openSession: (id, { exact = false } = {}) => {
       const fromInbox = ui.getSnapshot().inbox === true;
       ui.set((state) => state.newChat || state.exchange || state.menu || state.palette || state.groupSearch || state.inbox || state.inboxTarget ? { ...state, newChat: null, exchange: null, menu: null, palette: null, groupSearch: null, inbox: false, inboxTarget: fromInbox ? id : null } : state);
-      const target = partFor(id);
+      const target = exact ? id : partFor(id);
       show2(target);
     },
     // `last` is the Bot conversation the view held before it cleared: when that part
