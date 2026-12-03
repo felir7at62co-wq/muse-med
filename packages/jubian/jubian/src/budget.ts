@@ -25,7 +25,9 @@ import { createHash, randomBytes } from 'node:crypto'
 import { lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { JubianLedger, JubianLedgerMethod, JubianLedgerRecord } from './ledger.ts'
-import type { ProjectBudget } from './types.ts'
+import type { ProjectBudget, UpscaleBatchBudget } from './types.ts'
+import { parseUpscaleBatches, mergeCharges, upscaleBalance, checkUpscale, upscaleReceiptLinks } from './upscale-budget.ts'
+import type { UpscaleBatches, UpscaleBatch, UpscaleCharge } from './upscale-budget.ts'
 import { withLedgerQueue } from './claim-queue.ts'
 
 /** Methods that spend money when they succeed. */
@@ -65,6 +67,7 @@ export interface BudgetAuthorization {
   /** Format version; only 1 is read. */
   readonly version: number
   /** One entry per project id, keyed as a decimal string. */
+  readonly upscale_batches?: UpscaleBatches
   readonly projects: Record<string, ProjectAuthorization>
 }
 
@@ -74,6 +77,9 @@ export interface BudgetDecision {
   readonly status: 'authorized' | 'refused'
   /** Model-facing explanation, empty when the call is authorized. */
   readonly reason: string
+  /** Optional independent ordinary-HD budget, resolved using the exact original source identity. */
+  readonly upscaleBatchId?: string
+  readonly upscaleBalance?: UpscaleBatchBudget
   /** Limit as recorded, in hundredths; absent while no authorization exists. */
   readonly limitCents?: number | undefined
   /** Accepted spend, in hundredths. */
@@ -135,7 +141,7 @@ function parseAuthorization(text: string, path: string): BudgetAuthorization {
     throw new Error(`${path} 不是合法 JSON：预算文件写坏了不能当成没有上限。`, { cause: error })
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(`${path} must contain a JSON authorization object.`)
-  const document = parsed as { version?: unknown; projects?: unknown }
+  const document = parsed as { version?: unknown; projects?: unknown; upscale_batches?: unknown }
   if (document.version !== 1 || typeof document.projects !== 'object' || document.projects === null || Array.isArray(document.projects)) {
     throw new Error(`${path} 必须是 {"version":1,"projects":{"<项目ID>":{"limit":"200","unit":"CNY"}}}。`)
   }
@@ -162,11 +168,13 @@ function parseAuthorization(text: string, path: string): BudgetAuthorization {
       ...(typeof entry.note === 'string' ? { note: entry.note } : {}),
       ...(Object.keys(estimates).length === 0 ? {} : { estimates }) }
   }
-  return { version: 1, projects }
+  return { version: 1, projects,
+    ...(document.upscale_batches === undefined ? {} : { upscale_batches: parseUpscaleBatches(document.upscale_batches) }) }
 }
 
 /** Sum one project's settled spend and in-flight reservations. */
-async function summarise(ledger: JubianLedger, records: readonly JubianLedgerRecord[], scriptId: number): Promise<{
+async function summarise(ledger: JubianLedger, records: readonly JubianLedgerRecord[], scriptId: number,
+  batches?: Record<string, UpscaleBatch>): Promise<{
   settled: number
   reserved: number
   unquoted: string[]
@@ -175,6 +183,7 @@ async function summarise(ledger: JubianLedger, records: readonly JubianLedgerRec
 }> {
   const summary = { settled: 0, reserved: 0, unquoted: [] as string[], unattributed: [] as string[],
     units: new Set<string>() }
+  const matched = new Set(upscaleReceiptLinks(scriptId, batches ?? {}, records).values())
   for (const record of records) {
     if (!SPENDING_METHODS.has(record.method)) continue
     // Trusted pre-dispatch evidence makes this record a zero-cost historical intent.
@@ -186,6 +195,9 @@ async function summarise(ledger: JubianLedger, records: readonly JubianLedgerRec
       continue
     }
     if (record.script_id !== scriptId) continue
+    if (matched.has(record)) continue
+    if (record.method === 'video_upscale' && record.upscale_batch_id && record.upscale_source_task_id
+      && batches?.[record.upscale_batch_id]?.source_task_ids.includes(record.upscale_source_task_id)) continue
     const cents = centsOf(record.quoted_amount)
     if (cents === null || record.quote_unit === null) {
       summary.unquoted.push(record.record_id)
@@ -212,6 +224,8 @@ export async function checkBudget(input: {
   readonly quote?: { amount?: string | undefined; unit?: string | undefined } | undefined
   /** Tool-owned evidence from one exact live zero-priced Fire subtitle-erasure catalogue row. */
   readonly verifiedFreeSubtitleErase?: boolean | undefined
+  /** Source identity resolved by the ordinary cloud-HD paid adapter. */
+  readonly upscaleSourceTaskId?: number | undefined
   /** Identically priced requests reserved together before any is sent. */
   readonly count?: number | undefined
   readonly authorizationPath?: string | undefined
@@ -245,7 +259,15 @@ export async function checkBudget(input: {
     return { status: 'refused', ...empty,
       reason: '这次计费调用没有带项目 ID，或项目 ID 无效，无法对上整部剧的授权额度。请先确认剧变 script_id。' }
   }
+  const batches = authorization?.upscale_batches?.[String(scriptId)]
   const savedEntry = authorization?.projects[String(scriptId)]
+  if (input.method === 'video_upscale' && batches && Object.keys(batches).length) {
+    const history = await summarise(input.ledger, records, scriptId, batches)
+    if ((savedEntry && savedEntry.unit !== 'CNY') || history.unattributed.length || history.unquoted.length || [...history.units].some(unit => unit !== 'CNY')) {
+      return { status: 'refused', ...empty, reason: '历史收费归属、单位或预留仍未核清，保留高清原任务待对账。' }
+    }
+    return checkUpscale(batches, scriptId, input.upscaleSourceTaskId, records, input.quote, count)
+  }
   if (authorization !== undefined && savedEntry === undefined && autoLimitCents === undefined) {
     return { status: 'refused', ...empty,
       reason: `项目 ${String(scriptId)} 没有授权记录（${path} 里没有这一项）。`
@@ -261,7 +283,7 @@ export async function checkBudget(input: {
       reason: `本次计费报价单位 ${input.quote.unit} 与项目授权单位 ${entry.unit} 不一致。` }
   }
   const limitCents = centsOf(entry.limit) as number
-  const summary = await summarise(input.ledger, records, scriptId)
+  const summary = await summarise(input.ledger, records, scriptId, batches)
   const base = { limitCents, settledCents: summary.settled, reservedCents: summary.reserved }
   if (summary.unattributed.length > 0) {
     return { status: 'refused', ...base,
@@ -358,11 +380,14 @@ export async function readProjectBudget(ledger: JubianLedger, scriptId: number):
   const fallback = ledger.defaultLimitCents?.()
   if (fallback !== undefined && (!Number.isSafeInteger(fallback) || fallback < 0)) throw new Error('Invalid default project budget')
   const limit = entry === undefined ? fallback ?? null : centsOf(entry.limit)
-  const summary = await summarise(ledger, await ledger.records(), scriptId)
+  const records = await ledger.records()
+  const batches = authorization?.upscale_batches?.[String(scriptId)]
+  const summary = await summarise(ledger, records, scriptId, batches)
   const unit = entry?.unit ?? 'CNY'
   const complete = summary.unquoted.length === 0 && summary.unattributed.length === 0
     && [...summary.units].every(currency => currency === unit)
   return { script_id: scriptId, limit_cents: limit, unit,
+    ...(batches ? { upscale_batches: Object.entries(batches).map(([id, batch]) => upscaleBalance(scriptId, id, batch, records)) } : {}),
     source: entry === undefined ? fallback === undefined ? 'unconfigured' : 'default' : 'project',
     settled_cents: summary.settled, reserved_cents: summary.reserved,
     remaining_cents: limit === null || !complete ? null : Math.max(0, limit - summary.settled - summary.reserved),
@@ -389,8 +414,85 @@ async function regularFile(path: string): Promise<void> {
 export async function updateProjectBudget(ledger: JubianLedger, input: ProjectBudgetUpdate): Promise<ProjectBudget> {
   projectId(input.script_id)
   if (!Number.isSafeInteger(input.limit_cents) || input.limit_cents < 0) throw new Error('Budget must be nonnegative safe integer CNY cents')
-  if (!['user-message', 'user-answer', 'settings'].includes(input.authorization.kind)
-    || !input.authorization.reference.trim() || !input.authorization.text.trim()) throw new Error('Verified user authorization is required')
+  verifyApproval(input.authorization)
+  const result = await editBudget(ledger, input.script_id, input.expected_revision, (document, before) => {
+    if (before.unit !== 'CNY' || !before.accounting_complete) throw new Error('Budget accounting or currency is unresolved; reconcile before changing the ceiling')
+    if (input.limit_cents < before.settled_cents + before.reserved_cents) throw new Error('Budget cannot be lower than settled and reserved spend')
+    const projects = document.projects as Record<string, Record<string, unknown>>
+    const previous = projects[String(input.script_id)] ?? {}
+    if (previous.authorization_history !== undefined && !Array.isArray(previous.authorization_history)) {
+      throw new Error('Budget authorization_history must be an array')
+    }
+    const history: unknown[] = previous.authorization_history ?? []
+    const limit = (input.limit_cents / 100).toFixed(2)
+    projects[String(input.script_id)] = { ...previous, limit, unit: 'CNY', note: input.authorization.text,
+      authorization_history: [...history, { limit, ...input.authorization, at: new Date().toISOString() }] }
+  })
+  if (result.limit_cents !== input.limit_cents || result.source !== 'project') throw new Error('Budget readback did not match the approved ceiling')
+  return result
+}
+
+/** Explicit approval for a fixed group of ordinary cloud 1080p source tasks. */
+export interface UpscaleBudgetUpdate {
+  script_id: number
+  batch_id: string
+  limit_cny: string
+  source_task_ids: number[]
+  charges?: UpscaleCharge[]
+  expected_revision: string
+  authorization: BudgetApproval
+}
+
+/** Register an explicitly approved HD budget while retaining the normal production ceiling.
+ * @param ledger - Existing account ledger.
+ * @param input - Verified operator scope, amounts and provider order observations.
+ * @returns The complete readback after the atomic update.
+ */
+export async function updateUpscaleBatchBudget(ledger: JubianLedger, input: UpscaleBudgetUpdate): Promise<ProjectBudget> {
+  projectId(input.script_id)
+  verifyApproval(input.authorization)
+  return editBudget(ledger, input.script_id, input.expected_revision, (document) => {
+    const all = parseUpscaleBatches(document.upscale_batches ?? {})
+    const scope = all[String(input.script_id)] ?? {}
+    if (!input.batch_id || Object.hasOwn(Object.prototype, input.batch_id)) throw new Error('Invalid HD batch ID')
+    const prior = scope[input.batch_id]
+    if (prior && (prior.source_task_ids.length !== input.source_task_ids.length
+      || !prior.source_task_ids.every(source => input.source_task_ids.includes(source)))) {
+      throw new Error('Existing HD budget belongs to different source tasks')
+    }
+    const approval = { ...input.authorization, limit_cny: input.limit_cny, at: new Date().toISOString() }
+    const batch = { limit_cny: input.limit_cny, source_task_ids: input.source_task_ids,
+      note: input.authorization.text, charges: mergeCharges(prior?.charges ?? [], input.charges ?? []),
+      authorization_history: [...prior?.authorization_history ?? [], approval] }
+    document.upscale_batches = parseUpscaleBatches({ ...all, [input.script_id]: { ...scope, [input.batch_id]: batch } })
+  })
+}
+
+/** Append verified remote receipts to an existing budget. This cannot change its scope or limit.
+ * @param ledger - Account ledger whose original orders are being reconciled.
+ * @param input - Observed original order identities and provider costs.
+ * @returns Updated balances.
+ */
+export async function reconcileUpscaleBatchCharges(ledger: JubianLedger,
+  input: { script_id: number; batch_id: string; charges: UpscaleCharge[] }): Promise<ProjectBudget> {
+  projectId(input.script_id)
+  return editBudget(ledger, input.script_id, undefined, (document) => {
+    const all = parseUpscaleBatches(document.upscale_batches ?? {})
+    const scope = all[String(input.script_id)]
+    if (!scope || !Object.hasOwn(scope, input.batch_id)) throw new Error('Original HD budget is missing')
+    const batch = scope[input.batch_id] as UpscaleBatch
+    batch.charges = mergeCharges(batch.charges ?? [], input.charges)
+    document.upscale_batches = parseUpscaleBatches(all)
+  })
+}
+
+function verifyApproval(approval: BudgetApproval): void {
+  if (!['user-message', 'user-answer', 'settings'].includes(approval.kind)
+    || !approval.reference.trim() || !approval.text.trim()) throw new Error('Verified user authorization is required')
+}
+
+async function editBudget(ledger: JubianLedger, scriptId: number, expectedRevision: string | undefined,
+  modify: (document: Record<string, unknown>, before: ProjectBudget) => void): Promise<ProjectBudget> {
   return await withLedgerQueue(ledger.root, async () => {
     await mkdir(ledger.root, { recursive: true })
     const path = authorizationPathFor(ledger.root), lockPath = join(ledger.root, '.authorization.lock')
@@ -399,28 +501,16 @@ export async function updateProjectBudget(ledger: JubianLedger, input: ProjectBu
     const lock = await open(lockPath, 'wx', 0o600)
     const temporary = `${path}.${randomBytes(12).toString('hex')}.tmp`
     try {
-      const before = await readProjectBudget(ledger, input.script_id)
-      if (before.revision !== input.expected_revision) throw new Error('Budget revision changed; read the current budget and retry the same approved amount')
-      if (before.unit !== 'CNY' || !before.accounting_complete) throw new Error('Budget accounting or currency is unresolved; reconcile before changing the ceiling')
-      if (input.limit_cents < before.settled_cents + before.reserved_cents) throw new Error('Budget cannot be lower than settled and reserved spend')
+      const before = await readProjectBudget(ledger, scriptId)
+      if (expectedRevision !== undefined && before.revision !== expectedRevision) throw new Error('Budget revision changed; read the current budget and retry the same approved amount')
       const contents = await contentsOf(path)
       const document = contents === undefined ? { version: 1, projects: {} } : JSON.parse(contents) as Record<string, unknown>
-      const projects = document.projects as Record<string, Record<string, unknown>>
-      const previous = projects[String(input.script_id)] ?? {}
-      if (previous.authorization_history !== undefined && !Array.isArray(previous.authorization_history)) {
-        throw new Error('Budget authorization_history must be an array')
-      }
-      const history: unknown[] = previous.authorization_history ?? []
-      const limit = (input.limit_cents / 100).toFixed(2)
-      projects[String(input.script_id)] = { ...previous, limit, unit: 'CNY', note: input.authorization.text,
-        authorization_history: [...history, { limit, ...input.authorization, at: new Date().toISOString() }] }
+      modify(document, before)
       const handle = await open(temporary, 'wx', 0o600)
       try { await handle.writeFile(`${JSON.stringify(document, null, 2)}\n`, 'utf8') } finally { await handle.close() }
       await regularFile(path)
       await rename(temporary, path)
-      const after = await readProjectBudget(ledger, input.script_id)
-      if (after.limit_cents !== input.limit_cents || after.source !== 'project') throw new Error('Budget readback did not match the approved ceiling')
-      return after
+      return await readProjectBudget(ledger, scriptId)
     } finally {
       try {
         try { await unlink(temporary) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }

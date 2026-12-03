@@ -26,6 +26,24 @@ it('accepts the real explicit user amount and rejects model text, questions, den
   expect(() => budgetApproval([assistant], 'session-1', 2708, 500000)).toThrow('ask_user_question')
 })
 
+it('keeps an explicit upscale allowance bound to its source jobs and separate from the production ceiling', () => {
+  const explicit = user('项目7241 高清专项预算上限9元，原任务 [102,101]')
+  expect(budgetApproval([explicit], 'session', 7241, 900, false, [101, 102]).kind).toBe('user-message')
+  expect(() => budgetApproval([explicit], 'session', 7241, 900)).toThrow()
+  for (const ids of [[], [101], [101, 101], [101, 103]]) {
+    expect(() => budgetApproval([explicit], 'session', 7241, 900, false, ids)).toThrow()
+  }
+  for (const text of ['项目7241 总预算上限9元', '项目7241 高清预算9元，来源任务 [101,101]',
+    '项目7241 高清预算9元，来源任务 [101,102]，另一个来源任务 [103]', '项目7241 高清预算9元']) {
+    expect(() => budgetApproval([user(text)], 'session', 7241, 900, false, [101, 102])).toThrow()
+  }
+  const id = 'jubian-upscale-budget-7241'
+  const pair = questionAnswer({ questions: [{ id, question: '项目7241 高清预算上限，来源任务 [101,102]，总额是多少？' }] },
+    { answers: [{ id, selected: [], custom: '9元' }] })
+  expect(budgetApproval(pair, 'session', 7241, 900, false, [102, 101]).kind).toBe('user-answer')
+  expect(() => budgetApproval(pair, 'session', 7241, 900, false, [103])).toThrow()
+})
+
 it('refuses a later revocation without an amount and reuses an explicit matching project only', () => {
   const previous = user('项目2708总预算调整为5000元')
   expect(budgetApproval([previous], 'session-1', 2708, 500000)).toMatchObject({ kind: 'user-message' })

@@ -44,12 +44,46 @@ function bindingPath(ledger: JubianLedger, key: string) {
  * @param key - Original caller idempotency key.
  * @param run - One complete processing submission or replay.
  * @param signal - Foreground cancellation.
+ * @param upscaleSource - Also serialize new and legacy HD selectors for this original task across caller keys.
  * @returns The processing result.
  */
 export async function withMediaPostprocessLock<T>(ledger: JubianLedger, key: string, run: () => Promise<T>,
-  signal?: AbortSignal): Promise<T> {
-  await mkdir(join(ledger.root, 'media-postprocess'), { recursive: true, mode: 0o700 })
-  return await withFileLock(bindingPath(ledger, key), run, signal === undefined ? undefined : { signal })
+  signal?: AbortSignal, upscaleSource?: number): Promise<T> {
+  const dir = join(ledger.root, 'media-postprocess')
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  const options = signal === undefined ? undefined : { signal }
+  const runKey = () => withFileLock(bindingPath(ledger, key), run, options)
+  return upscaleSource === undefined ? await runKey() : await withFileLock(join(dir, `upscale-source-${upscaleSource}`), runKey, options)
+}
+
+/**
+ * Recover a previous HD gateway intent when a different key selects ordinary Jubian HD.
+ * @param ledger - Persistent account ledger.
+ * @param key - Current caller key; same-key recovery is handled by the gateway router.
+ * @param scriptId - Identity read from the source task.
+ * @param taskId - Original generation task.
+ * @returns The original gateway job to query, when one exists.
+ */
+export async function priorUpscaleGateway(ledger: JubianLedger, key: string, scriptId: number, taskId: number) {
+  const current = mediaPostprocessLedgerKey(key)
+  for (const row of await ledger.records()) {
+    if (row.method === 'video_upscale' && row.script_id === scriptId && row.upscale_source_task_id === taskId
+      && row.idempotency_key !== key && row.outcome !== 'not_sent') {
+      throw new JubianError('CONTRACT_CHANGED', `原片已有本地高清预留，尚未核实对应云单。请用原提交键 ${row.idempotency_key} 核对；本次未发出新的申请。`)
+    }
+    const hash = /^muse-mediakit-([a-f0-9]{64})$/u.exec(row.idempotency_key)?.[1]
+    if (!hash || row.idempotency_key === current || row.method !== 'video_upscale' || row.script_id !== scriptId
+      || row.outcome === 'not_sent') continue
+    let binding: z.infer<typeof bindingSchema>
+    try {
+      binding = bindingSchema.parse(JSON.parse(await readFile(join(ledger.root, 'media-postprocess', hash + '.json'), 'utf8')))
+      if (binding.stage !== 'upscale') throw new Error('Unrelated gateway binding')
+    } catch {
+      throw new JubianError('CONTRACT_CHANGED', '本地账本有未核对来源的火山高清单，请查原处理记录。本次未发出新的高清申请。')
+    }
+    if (binding.taskId === taskId) return binding.jobKey
+  }
+  return undefined
 }
 
 function mediaKitResult(jobKey: MuseMediaPostprocessJobKey,
@@ -136,7 +170,7 @@ export async function routeMediaPostprocess(client: Pick<JubianClient, 'assertHi
         throw new HarnessError('此源视频已有一笔火山处理，请使用原任务编号查询。', error.code)
       }
     }
-    throw new JubianError('NETWORK_ERROR', '火山接入预检不可用，继续前请确认原处理状态。')
+    throw new JubianError('NETWORK_ERROR', '火山接入预检不可用，本次仅预检，未向火山提交付费请求。此前的处理单请按原编号查询。')
   }
   if (preview.state !== 'ready') return { route: 'jubian' }
 

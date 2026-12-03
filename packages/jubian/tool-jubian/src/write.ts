@@ -48,6 +48,8 @@ export interface WriteBudgetReceipt {
       | { status: 'not_required' | 'unavailable' }
     provider_billing: 'not_observed'
   }
+  /** Exact available funds before reserving the ordinary cloud-HD order. */
+  upscale_accounting?: BudgetDecision['upscaleBalance']
   /** Original pre-submission totals, absent on replay or when no project cap was checked. */
   project_accounting: {
     scope: 'project_before_submission'
@@ -80,6 +82,7 @@ function budgetReceipt(method: JubianLedgerMethod, amount: string | null, unit: 
     : amount === null || unit === null ? { status: 'unavailable' }
       : { status: 'recorded', amount, unit, basis: 'quote_or_estimate' }
   return { status: approved?.status ?? 'not_rechecked', reason: approved?.reason ?? '',
+    ...(approved?.upscaleBalance ? { upscale_accounting: approved.upscaleBalance } : {}),
     this_submission: { reservation, provider_billing: 'not_observed' },
     project_accounting: approved?.limitCents === undefined || approved.chargedUnit === undefined ? null : {
       scope: 'project_before_submission', basis: 'local_reservations', unit: approved.chargedUnit,
@@ -131,6 +134,8 @@ export interface WriteOptions {
   readonly scriptId?: number | undefined
   /** Frozen preview and pre-dispatch task IDs attached only to a new native intent. */
   readonly videoRecovery?: Pick<JubianLedgerBegin, 'beforeTaskIds' | 'videoPreviewPath'>
+  /** Verified original video task for an ordinary cloud-HD order. */
+  readonly upscaleSourceTaskId?: number | undefined
   /** Authorization file to read instead of the ledger's own; tests set this. */
   readonly authorizationPath?: string | undefined
   /** Rebuild a recorded request and refuse replay when its body or project differs. */
@@ -357,7 +362,7 @@ export async function writeUnderLedger(
   const scriptId = quoted?.scriptId ?? options?.scriptId
   let budget: Awaited<ReturnType<typeof checkBudget>> | undefined
   const prepare = async (): Promise<JubianLedgerBegin> => {
-    budget = await checkBudget({ ledger, method,
+    budget = await checkBudget({ ledger, method, upscaleSourceTaskId: options?.upscaleSourceTaskId,
       ...(scriptId === undefined ? {} : { scriptId }),
       ...(quoted === undefined ? {} : { quote: quoted }),
       ...(quoted?.verifiedFreeSubtitleErase === true ? { verifiedFreeSubtitleErase: true } : {}),
@@ -365,6 +370,8 @@ export async function writeUnderLedger(
     if (budget.status === 'refused') throw new JubianError('BUDGET_EXCEEDED', budget.reason)
     const intent: JubianLedgerBegin = { idempotencyKey: key, method, requestSha256: bodyHash(payload),
       ...options?.videoRecovery,
+      ...(method === 'video_upscale' && options?.upscaleSourceTaskId !== undefined ? { upscaleSourceTaskId: options.upscaleSourceTaskId } : {}),
+      ...(budget.upscaleBatchId === undefined ? {} : { upscaleBatchId: budget.upscaleBatchId }),
       ...(scriptId === undefined ? {} : { scriptId }),
       ...(budget.chargedAmount === undefined ? {} : { quotedAmount: budget.chargedAmount }),
       ...(budget.chargedUnit === undefined ? {} : { quoteUnit: budget.chargedUnit }),
