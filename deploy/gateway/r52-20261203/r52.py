@@ -630,10 +630,31 @@ def undo():
     except Exception as e: sys.exit(f'STOP: undo restarted but health did not recover ({e}): THE GATEWAY MAY BE DOWN, needs a person now')
 
 
+def set_password():
+    """Reset a staging account's password from the terminal (input is not echoed and never printed) and restart the staging
+    gateway so it reloads the account file. usage: r52.py set-password <username>"""
+    if len(sys.argv) < 3: sys.exit('usage: r52.py set-password <username>')
+    if not active(SUNIT): sys.exit('STOP: staging is not running; run stage first')
+    import getpass
+    secret = getpass.getpass('新密码（不回显）: ')
+    if getpass.getpass('再输一次: ') != secret: sys.exit('STOP: the two entries differ')
+    if not secret: sys.exit('STOP: empty password')
+    script = ("const {openStore}=await import(process.argv[1]);const s=await openStore(process.argv[2]);"
+              "const a=s.list().find(x=>x.username===process.argv[3]);if(!a)throw Error('no such account');"
+              "await s.resetPassword(a.id,process.env.P_NEW);console.log('password updated for '+a.username);")
+    subprocess.run(['setpriv', '--reuid=muse-gateway', '--regid=muse-gateway', '--init-groups', NODE, '--input-type=module', '-e', script,
+                    f'{NEW_SUB}/store.mjs', f'{S}/accounts.json', sys.argv[2]],
+                   check=True, env={'PATH': '/usr/bin:/bin', 'P_NEW': secret}, cwd=f'{NEW_SUB}')
+    subprocess.run(['systemctl', 'restart', SUNIT], check=True)
+    if not wait_up(SPORT): sys.exit('STOP: the staging gateway did not come back; see journalctl -u ' + SUNIT)
+    print('staging gateway restarted; sign in at /login with the new password')
+
+
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else ''
     if mode == 'local-trial': return local_trial()
-    modes = {'check': check, 'mode': set_mode, 'stage': stage, 'stage-check': stage_check, 'stage-stop': stage_stop, 'activate': activate, 'after': after, 'undo': undo}
+    modes = {'check': check, 'mode': set_mode, 'stage': stage, 'stage-check': stage_check, 'stage-stop': stage_stop, 'set-password': set_password,
+             'activate': activate, 'after': after, 'undo': undo}
     if mode not in modes: sys.exit(__doc__)
     if os.geteuid() != 0: sys.exit('STOP: run as root')
     modes[mode]()
