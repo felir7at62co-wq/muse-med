@@ -232,7 +232,7 @@ function navOf(ctx){
   // 公司图 first, and the page the console opens on (owner 12-02).
   item('graph','/graph','公司图'),
   item('tasks',admin&&ctx.feishuSchedule?FEISHU_TASK_PATH:'/tasks','任务表'),
-  ...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库'),item('mine','/scripts?claimed=me','我的剧本')]:[],
+  ...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库')]:[],
   ...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],
   item('projects','/projects','项目'),
   item('assets','/assets','资产库'),
@@ -1457,7 +1457,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     page(res,ctx,{active:'skills',title:'技能市场',body:skillsBody({base,catalog:await sources.market.catalog(),pending:pending.items??[],category,canReview:admin&&!pending.forbidden})});return;
    }
    if(path==='/scripts'){
-    // 「我的剧本」 is gone (owner 12-03): its address opens 我们组的 until its sidebar entry goes.
+    // 「我的剧本」 is gone (owner 12-03; the shared library is the only inventory): its old address opens 我们组的.
     if(params.get('claimed')==='me'){const next=new URLSearchParams(params);next.delete('claimed');next.set('who','ours');redirect(res,base+'/scripts?'+next);return;}
     libraryPage(res,ctx,params);return;
    }

@@ -192,7 +192,6 @@ export const ICONS={
  feedback:'<path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z"></path>',
  download:'<path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"></path>',
  quota:'<circle cx="8" cy="8" r="5.5"></circle><path d="M8 2.5V8h5.5"></path>',
- mine:'<path d="M4.5 2.5h7v11L8 11l-3.5 2.5z"></path>',
  connectors:'<path d="M6.5 9.5l3-3"></path><path d="M7 4.6l1.2-1.2a2.5 2.5 0 0 1 3.5 3.5L10.5 8.1"></path><path d="M9 11.4l-1.2 1.2a2.5 2.5 0 0 1-3.5-3.5L5.5 7.9"></path>',
  projects:'<path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"></path>',
  scripts:'<path d="M4 2.5h6l2.5 2.5v8.5H4z"></path><path d="M6 7.5h4.5M6 10h4.5"></path>',

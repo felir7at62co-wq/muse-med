@@ -1450,7 +1450,7 @@ test('剧本库: a member selects a script for their group, the library says whi
  try{
   addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'<盛夏芬德拉>',status:'checking',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
   const list=await (await app.get('c','/console/scripts')).text();
-  assert.match(list,/href="\/console\/scripts\?claimed=me"[^>]*>[^]*?我的剧本<\/a>/,'the sidebar entry stays until the console UX line removes it');
+  assert.doesNotMatch(list,/我的剧本|claimed=me/,'the sidebar has no 我的剧本: the shared library is the only inventory');
   // 我的剧本 is gone (owner 12-03): its old address opens 我们组的 in the shared library.
   const moved=await app.get('c','/console/scripts?claimed=me&sort=chars');
   assert.equal(moved.status,303);assert.equal(moved.headers.get('location'),'/console/scripts?sort=chars&who=ours');
@@ -1962,43 +1962,43 @@ test('the sidebar folds into 干活, 找人找钱 and 管理, folds what a role 
   const own=sidebarGroups(html);
   assert.deepEqual(own.map(group=>group.title),['干活','找人找钱','管理']);
   assert.deepEqual(own.map(group=>group.items.map(item=>item[0])),[
-   ['公司图','任务表','剧本库','我的剧本','意见箱','项目','资产库','生成记录'],
+   ['公司图','任务表','剧本库','意见箱','项目','资产库','生成记录'],
    ['用户管理','额度管理','用量监控','数据榜'],
    ['知识库','技能市场','连接器','放行记录','服务器状态','我的电脑','下载 Muse']]);
   assert.deepEqual(own.map(group=>group.collapsed),[false,false,true],'a manager uses 找人找钱; 管理 starts folded for every role so the open set fits one screen');
   const desktop=html.slice(html.indexOf('<div class="nav" id="console-nav">'),html.indexOf('<div class="nav navd" id="console-drawer">'));
   const links=[...desktop.matchAll(/<a href="([^"]+)"/g)].map(match=>match[1]);
-  assert.equal(links.length,19,'every entry stays');
-  assert.equal(new Set(links).size,19,'and only once');
+  assert.equal(links.length,18,'every entry stays');
+  assert.equal(new Set(links).size,18,'and only once');
   const icons=[...desktop.matchAll(/<svg[^>]*>([^]*?)<\/svg>/g)].map(match=>match[1]);
   assert.equal(new Set(icons).size,icons.length,'every item has its own icon');
   const member=await (await app.get('c','/console/usage/person')).text();
   const asMember=sidebarGroups(member);
   assert.deepEqual(asMember.map(group=>group.items.map(item=>item[0])),[
-   ['公司图','任务表','剧本库','我的剧本','意见箱','项目','资产库','生成记录'],
+   ['公司图','任务表','剧本库','意见箱','项目','资产库','生成记录'],
    ['我的用量','数据榜'],
    ['知识库','技能市场','连接器','放行记录','我的电脑','下载 Muse']]);
   assert.deepEqual(asMember.map(group=>group.collapsed),[false,true,true],'a member folds the groups that only managers fill');  assert.doesNotMatch(member,/>额度管理</,'a member has no quota page');
   const lead=sidebarGroups(await (await app.get('lead','/console/usage')).text());
   assert.deepEqual(lead.map(group=>group.items.map(item=>item[0])),[
-   ['公司图','任务表','剧本库','我的剧本','意见箱','项目','资产库','生成记录'],
+   ['公司图','任务表','剧本库','意见箱','项目','资产库','生成记录'],
    ['额度管理','用量监控','数据榜'],
    ['知识库','技能市场','连接器','放行记录','我的电脑','下载 Muse']]);
   assert.deepEqual(lead.map(group=>group.collapsed),[false,true,true],'a lead lacks 用户管理 and 服务器状态, so both groups start folded');
  }finally{await app.close();}
 });
 
-test('a group with nothing to show draws no title, and the sidebar keeps 我的剧本 while the library says 我们组的',async()=>{
- const html=layout({active:'scripts',viewer:{id:'u3',name:'丙',role:'member'},title:'我的剧本',body:'',nav:{groups:[
-  {id:'work',title:'干活',items:[{id:'mine',href:'/console/scripts?claimed=me',label:'我的剧本'}],collapsed:false},
+test('a group with nothing to show draws no title, and 我的剧本 is gone from the sidebar while its old address opens 我们组的',async()=>{
+ const html=layout({active:'scripts',viewer:{id:'u3',name:'丙',role:'member'},title:'剧本库',body:'',nav:{groups:[
+  {id:'work',title:'干活',items:[{id:'scripts',href:'/console/scripts',label:'剧本库'}],collapsed:false},
   {id:'spare',title:'空组',items:[],collapsed:false}],pinned:[]}});
  assert.match(html,/data-group="work"/);
  assert.doesNotMatch(html,/空组/,'an empty group has no title to click');
  const app=await serve();
  try{
   const library=await (await app.get('c','/console/scripts')).text();
-  assert.match(library,/<a href="\/console\/scripts\?claimed=me"[^>]*><svg[^]*?<\/svg>我的剧本<\/a>/,'the sidebar keeps its own word until the shared-library model lands');
-  // The shared-library model landed (owner 12-03): the library's own tab is 我们组的, and the old address leads there.
+  assert.doesNotMatch(library,/我的剧本/,'the sidebar has no 我的剧本 (owner 12-03)');
+  // The shared library is the only inventory (owner 12-03): its own tab is 我们组的, and the old address leads there, query kept.
   assert.match(library,/<a href="\/console\/scripts\?[^"]*who=ours"[^>]*>我们组的<\/a>/,'the library says 我们组的');
   const mine=await app.get('c','/console/scripts?claimed=me');
   assert.equal(mine.status,303);assert.equal(mine.headers.get('location'),'/console/scripts?who=ours');
