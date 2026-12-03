@@ -198,9 +198,9 @@ function spendNames(records){
  * Every entry with its family as the library stands now.
  * @param {import('node:sqlite').DatabaseSync} db Console state database.
  * @param {{records?:import('node:sqlite').DatabaseSync|null}} [sources] The export database, for the spend table's 剧目 and 上线剧名.
- * @returns {Array<{entry:ReturnType<typeof listExams>[number],note:string,scripts:Set<number>,shells:Set<string>,names:Set<string>,
+ * @returns {Array<{entry:ReturnType<typeof listExams>[number],note:string,scripts:Set<number>,shells:Set<string>,names:Set<string>,works:Set<string>,
  *  open:null|{by:string,at:number}|{by:'hand-in',script:number,version:number}}>} Per entry: the scripts it holds, the 剧壳 ids and
- *  drama keys the gateway holds for it, and why a 学习 entry is open: the administrator who marked it, or the final script that
+ *  drama keys the gateway holds for it, the data station work ids it reaches, and why a 学习 entry is open: the administrator who marked it, or the final script that
  *  opened it and its version, the one to grade (a final script takes no more versions until a person withdraws its 定稿).
  */
 export function examFamilies(db,{records=null}={}){
@@ -220,7 +220,7 @@ export function examFamilies(db,{records=null}={}){
  const handedIn=new Map(db.prepare("SELECT script_id id,max(submitted_at) at FROM script_versions WHERE source='muse' GROUP BY script_id").all().map(row=>[row.id,row.at]));
  return entries.map(entry=>{
   const given=new Set(rows.filter(row=>entry.give.scripts.includes(row.id)||(row.marks.shell!==null&&entry.give.shells.includes(row.marks.shell))).map(row=>row.id));
-  const scripts=new Set(),shells=new Set(),names=new Set(),queue=[];
+  const scripts=new Set(),shells=new Set(),names=new Set(),works=new Set(),queue=[];
   const hold=id=>{
    if(scripts.has(id)||given.has(id))return;
    scripts.add(id);
@@ -242,6 +242,7 @@ export function examFamilies(db,{records=null}={}){
    if(seen.has(kind+'\n'+value))continue;
    seen.add(kind+'\n'+value);
    if(kind==='shell')shells.add(value);
+   if(kind==='work')works.add(value);
    if(kind==='name'){names.add(value);for(const name of other.get(value)??[])queue.push(['name',name]);}
    for(const id of index[kind].get(value)??[])hold(id);
   }
@@ -254,7 +255,7 @@ export function examFamilies(db,{records=null}={}){
    const done=[...scripts,...madeFromGiven].find(id=>byId.get(id).status==='final'&&(handedIn.get(id)??-Infinity)>entry.addedAt);
    if(done!==undefined)open={by:'hand-in',script:done,version:byId.get(done).current_version};
   }
-  return {entry,note:examNote(entry.category,entry.hide),scripts,shells,names,open};
+  return {entry,note:examNote(entry.category,entry.hide),scripts,shells,names,works,open};
  });
 }
 

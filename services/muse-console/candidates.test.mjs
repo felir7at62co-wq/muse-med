@@ -4,6 +4,8 @@ import {DatabaseSync} from 'node:sqlite';
 import {scriptsSchema,handIn,setOrigin} from './scripts.mjs';
 import {originsSchema,setTags} from './script-origins.mjs';
 import {createTask,deleteTask,tasksSchema} from './tasks.mjs';
+import {examsSchema,addExam,openExam} from './exams.mjs';
+import {openState} from './state.mjs';
 import {candidatesSchema,buildCandidates,saveCandidates,candidatesOf,takeCandidate,libraryRows,spendMap,candidatesDue,collectCandidates,dayOf,KEEP_DAYS,PER_LINE} from './candidates.mjs';
 
 const ep=[{order:1,title:'第1集',content:'正文'}];
@@ -214,4 +216,48 @@ test('a drama started on one day\'s list goes after the fresh ones on the next, 
  deleteTask(db,{id:task,actor:'u2',now:next});
  await collectCandidates({state:db,records,data,now:next+86_400_000});
  assert.deepEqual(candidatesOf(db).lines.A.map(row=>[row.title,row.started]),[['剧',null],['剧二',null]]);
+});
+
+test('a row the exam check names leaves its line before the line is cut, and the list says nothing about it',()=>{
+ const db=fresh();
+ const base=handIn(db,{body:{title:'考题底子',kind:'transcribe',drama:{title:'考题底子'},episodes:ep},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:1});
+ setOrigin(db,base.id,{spend_fen:100},1);
+ const marked=(id,score)=>({work:{id:'hongguo:'+id,title:'剧'+id,tags:[]},evaluation:{qualified:true,collection:{value:1000},marks:{line:'A',genre:'真人',score}}});
+ const skip=({data})=>data.workId==='hongguo:1'||data.workId==='fq:1'||data.scriptId===base.id;
+ const {rows,gaps}=buildCandidates({now,library:libraryRows(db),spend:null,douyin:null,skip,books:[book('fq:1','书一',900),book('fq:2','书二',500)],
+  hits:[marked(1,99),...Array.from({length:PER_LINE},(_,i)=>marked(100+i,10))]});
+ assert.equal(rows.filter(row=>row.line==='A').length,PER_LINE,'the place goes to the next drama');
+ assert.ok(!rows.some(row=>['A:hongguo:1','B:fq:1','C:'+base.id].includes(row.key)));
+ assert.deepEqual(rows.filter(row=>row.line==='B').map(row=>row.title),['书二']);
+ assert.deepEqual(rows.filter(row=>row.line==='C'),[]);
+ assert.deepEqual(gaps,['spend','douyin']);
+});
+
+test('with the exam file set, a held family leaves every line and the kept lists; an open 学习 entry and an unset file change nothing',async()=>{
+ const db=openState(':memory:',{schemas:[scriptsSchema,originsSchema,tasksSchema,candidatesSchema,examsSchema]});
+ const records=()=>new DatabaseSync(':memory:'),owner={state:db,scope:{role:'owner'},me:{id:'u0'},now:1};
+ const person={account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:1};
+ const held=handIn(db,{body:{title:'考题剧',kind:'transcribe',drama:{title:'考题剧',platform:'hongguo',workId:'hongguo:9'},episodes:ep},...person});
+ const free=handIn(db,{body:{title:'普通剧',kind:'transcribe',drama:{title:'普通剧'},episodes:ep},...person});
+ setOrigin(db,held.id,{spend_fen:500},1);
+ setOrigin(db,free.id,{spend_fen:100},1);
+ const data={socket:true,hits:async()=>({items:[hit('hongguo:9','考题剧改名',{qualified:true}),hit('hongguo:5','考题剧'),hit('w','别的剧')],total:3}),
+  boards:async(_viewer,{platform,board})=>platform==='fanqie'&&!board?{boards:['都市新书榜'],view:null}:platform==='fanqie'?{view:{items:[book('fq:1','考题剧',9),book('fq:2','书',5)]}}:{view:{items:[]}}};
+ saveCandidates(db,{day:'2026-11-29',now:now-86_400_000,gaps:[],rows:[{line:'A',key:'A:hongguo:9',title:'考题剧',data:{workId:'hongguo:9'}},
+  {line:'A',key:'A:w',title:'别的剧',data:{workId:'w'}},{line:'C',key:'C:'+held.id,title:'考题剧',data:{scriptId:held.id}}]});
+ addExam(owner,{category:'exam',hide:'script',works:'hongguo:9'});
+ const keys=()=>Object.fromEntries(Object.entries(candidatesOf(db).lines).map(([line,rows])=>[line,rows.map(row=>[row.position,row.key])]));
+ await collectCandidates({state:db,records,data,now});
+ assert.ok(keys().C.some(([,key])=>key==='C:'+held.id),'without the exam file the list is as before');
+ await collectCandidates({state:db,records,data,now,exams:true});
+ assert.deepEqual(keys(),{A:[[1,'A:w']],B:[[1,'B:fq:2']],C:[[1,'C:'+free.id]]},'by work id, by the held script, and by name');
+ const old=candidatesOf(db,{day:'2026-11-29'});
+ assert.deepEqual(old.lines.A.map(row=>[row.position,row.key]),[[1,'A:w']],'a kept list loses the row and is numbered again');
+ assert.deepEqual(old.lines.C,[]);
+ const {entry:learn}=addExam(owner,{category:'learn',hide:'script',names:'别的剧'});
+ await collectCandidates({state:db,records,data,now:now+1,exams:true});
+ assert.deepEqual(keys().A,[]);
+ openExam(owner,{id:learn.id});
+ await collectCandidates({state:db,records,data,now:now+2,exams:true});
+ assert.deepEqual(keys().A,[[1,'A:w']],'an open 学习 entry holds nothing');
 });
