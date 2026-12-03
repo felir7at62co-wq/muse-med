@@ -21,13 +21,17 @@ Root, on the server, except `local-trial`. Modes:
   stage-stop     stop both staging units and delete their folders
   console-refresh <commit> <tar>   replace the staging console's app with git archive of <commit>, keeping its state, and restart it
   reset-probe <admin|member>       give one staging probe account a fresh password kept in staging-passwords.json and restart
-  activate       install the r52 drop-in, restart once and check GET /login 200 and GET /register 403; on failure remove it and return to r51
+  activate       install the r52 drop-in, restart once and check GET /login 200 and GET /register 403; on failure remove it, label the
+                 ledger 1 again and return to r51
   after          read-only: same process, restarts, journal errors, nginx counts, model outcomes and ledger lines since activation
-  undo [--dry-run]  remove the r52 drop-in and restart once onto r51 (same ledger and settings). The ledger's quick undo needs no
-                 restart: `mode record` or `mode off`; the gateway rereads the mode file within 30 s.
+  undo [--dry-run]  label the ledger 1 again, remove the r52 drop-in and restart once onto r51 (same ledger rows and settings). The
+                 ledger's quick undo needs no restart: `mode record` or `mode off`; the gateway rereads the mode file within 30 s.
   local-trial <muse-accounts dir> <node>   any machine: run that gateway on a free port in a temporary folder and probe it
-Prints states and counts only. It never opens an environment file, a key, a token or a live database, and never reads the unit's
-Environment."""
+r52 opens the ledger at user_version 1 and moves it to 2, which only adds the meta and corrections tables; r51 refuses to start on a
+ledger above 1, and r52 refuses a ledger labelled 1 that already has those tables. So every way back to r51 sets user_version=1
+first, and activate sets it to 2 again when an earlier undo left it labelled 1.
+Prints states and counts only. It never opens an environment file, a key, a token or a live database other than the ledger's
+user_version header, and never reads the unit's Environment."""
 import http.client, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
@@ -43,6 +47,7 @@ D = Path('/etc/systemd/system/muse-minimal-accounts.service.d')
 PREV_DROPIN = 'zzzzzzzzzzzzzzzzzzzzzzzzz-r51-20261202.conf'         # twenty-five z
 OURS = D / 'zzzzzzzzzzzzzzzzzzzzzzzzzz-r52-20261204.conf'         # twenty-six z: sorts after r51's
 CREDIT = Path('/var/lib/muse/accounts/credit')                     # the gateway's default ledger folder (<accounts dir>/credit)
+LEDGER = CREDIT / 'credit.sqlite'
 START_MODE = 'enforce'                                             # staging's own ledger only (enforce, so a video submit without credit answers 402); live keeps its mode file
 MODELS = Path('/var/lib/muse/accounts/jubian-switch-20261120/models-1201')   # make-models-1201.py write
 JUBIAN = ['deepseek-v4.1-flash-1017', 'deepseek-v4.1-flash', 'deepseek-v4-flash', 'gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen']
@@ -95,6 +100,30 @@ def exec_argv():
     return m.group(1).split() if m else []
 def journal(unit, since):
     return subprocess.run(['journalctl', '-u', unit, '--since', since, '-o', 'cat', '--no-pager'], capture_output=True, text=True).stdout
+
+
+def ledger_sql(sql, readonly=True):
+    """One statement on the live ledger as the gateway user (so its WAL files keep their owner). Returns stdout, or None on failure."""
+    r = subprocess.run(['setpriv', '--reuid=muse-gateway', '--regid=muse-gateway', '--init-groups', 'sqlite3', *(['-readonly'] if readonly else []),
+                        '-cmd', '.timeout 5000', str(LEDGER), sql], capture_output=True, text=True, timeout=60)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def ledger_state():
+    """(user_version, whether r52's meta and corrections tables exist), or (None, None) when the ledger does not read."""
+    v = ledger_sql('PRAGMA user_version;')
+    t = ledger_sql("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('meta','corrections');")
+    return (int(v), t == '2') if v and v.isdigit() and t in ('0', '2') else (None, None)
+
+
+def ledger_label(want):
+    """Set the ledger's user_version to `want` (1 for r51, 2 for r52) when r52's tables exist; a ledger r52 never opened stays 1.
+    Returns the version now, or None when it does not read."""
+    v, tables = ledger_state()
+    if v is not None and tables and v != want:
+        if ledger_sql(f'PRAGMA user_version={want};', readonly=False) is None: return None
+        v, _ = ledger_state()
+    return v
 
 
 def request(port, method, path, *, cookie=None, form=None, timeout=10):
@@ -269,7 +298,8 @@ def check():
     P = problems_live()
     pid = show('MainPID')
     print(json.dumps({'unit': show('ActiveState'), 'pid': pid, 'cwd': cwd(pid), 'NRestarts': show('NRestarts'), 'since': show('ActiveEnterTimestamp'),
-                      'lastDropin': (dropins() or [None])[-1], 'ledgerMode': (CREDIT / 'mode.json').read_text().strip() if (CREDIT / 'mode.json').exists() else None, 'r52': NEW, 'r52Built': Path(NEW, 'SOURCE_COMMIT').is_file(),
+                      'lastDropin': (dropins() or [None])[-1], 'ledgerMode': (CREDIT / 'mode.json').read_text().strip() if (CREDIT / 'mode.json').exists() else None,
+                      'ledgerVersion': ledger_state()[0], 'r52': NEW, 'r52Built': Path(NEW, 'SOURCE_COMMIT').is_file(),
                       'staging': show('ActiveState', SUNIT), 'consoleStaging': show('ActiveState', CUNIT),
                       'stageRecord': json.loads(STAGE_RECORD.read_text()).get('steps') if STAGE_RECORD.exists() else None, 'problems': P}, ensure_ascii=False))
 
@@ -544,7 +574,8 @@ def dropin():
     return '\n'.join([f'# r52 (commit {COMMIT[:10]}, 主脑 2026-12-03, switched on the owner\'s own words): r51 plus the ledger fixes since a7e7e660b5,',
                       '# per-job video clip holds, the video project routes on the account server, no company CLI route, and LibTV submissions',
                       "# refused at the Studio proxy. Written by r52.py activate. Every earlier drop-in stays (r49's ledger settings, r47's models",
-                      "# and chain). Removing this file returns to r51; the ledger's quick undo is r52.py mode record|off (no restart).",
+                      "# and chain). Return to r51 with r52.py undo, which labels the ledger user_version 1 first: removing only this file leaves",
+                      "# r51 unable to open the ledger r52 moved to 2. The ledger's quick undo is r52.py mode record|off (no restart).",
                       '[Service]', f'WorkingDirectory={NEW_SUB}', 'ExecStart=', f'ExecStart={NODE} {NEW_SUB}/gateway.mjs']) + '\n'
 
 
@@ -567,6 +598,8 @@ def activate():
         steps = rec.get('steps') if isinstance(rec, dict) and rec.get('commit') == COMMIT else None
         if not isinstance(steps, dict) or failed_stage_checks(steps):
             P.append('the stage-check record is for another commit or does not confirm every check passed')
+    version, tables = ledger_state()
+    if version not in (1, 2) or (version == 2 and not tables): P.append(f'{LEDGER} does not read as user_version 1 or 2 (version {version})')
     if P: sys.exit('STOP: ' + '; '.join(P))
     t, epoch = time.strftime('%Y-%m-%d %H:%M:%S'), int(time.time())
     print('ledger mode (unchanged): ' + (CREDIT / 'mode.json').read_text().strip(), flush=True)
@@ -574,10 +607,13 @@ def activate():
     files = re.findall(r'/[^ ;]+', show('EnvironmentFiles'))
     if show('WorkingDirectory') != NEW_SUB or exec_argv()[-1:] != [f'{NEW_SUB}/gateway.mjs'] or dropins()[-1] != OURS.name or not files or files[-1] != f'{MODELS}/release.env':
         OURS.unlink(); reload(); sys.exit('STOP: after daemon-reload the unit does not point at r52 with models-1201 last; drop-in removed, nothing restarted')
-    print(f'drop-in {OURS.name} written; restarting onto r52 (one restart)', flush=True)
+    if ledger_label(2) not in (1, 2) or (tables and ledger_state()[0] != 2):
+        OURS.unlink(); reload(); ledger_label(1); sys.exit('STOP: the ledger an earlier undo labelled 1 could not be labelled 2 again; drop-in removed, nothing restarted')
+    print(f'drop-in {OURS.name} written; ledger user_version {ledger_state()[0]}; restarting onto r52 (one restart)', flush=True)
     try: res = health(NEW_SUB)
     except Exception as e:
         OURS.unlink(missing_ok=True); reload()
+        if ledger_label(1) != 1: sys.exit(f'STOP: r52 did not come up ({e}) and the ledger could not be labelled 1 for r51; drop-in removed, nothing restarted: THE GATEWAY MAY BE DOWN, needs a person now')
         try: back = health(LIVE_SUB)
         except Exception as e2: sys.exit(f'STOP: r52 did not come up ({e}) AND the way back to r51 failed ({e2}): THE GATEWAY MAY BE DOWN, needs a person now')
         sys.exit(f'STOP: r52 did not come up ({e}); drop-in removed, back on r51: {json.dumps(back)}')
@@ -658,11 +694,17 @@ def undo():
     if not Path(LIVE_SUB, 'gateway.mjs').is_file(): P.append('the r51 release is missing')
     later = [p.name for p in D.glob('*.conf') if p.name > OURS.name]
     if later: P.append('drop-ins sort after ours: ' + ', '.join(later))
-    print(f'{UNIT}: {show("ActiveState")}, pid {show("MainPID")}, runs {show("WorkingDirectory")}')
-    print(f'plan: move {OURS.name} to {OPS}/; daemon-reload; check the unit points at r51; restart once; health GET /login 200. '
-          'r51 has the same ledger and settings; it charges a call that returned nothing, keeps the company CLI route, and its Studio proxy still accepts LibTV submissions.')
+    version, tables = ledger_state()
+    if version not in (1, 2): P.append(f'{LEDGER} does not read (user_version {version})')
+    print(f'{UNIT}: {show("ActiveState")}, pid {show("MainPID")}, runs {show("WorkingDirectory")}; ledger user_version {version}, r52 tables {tables}')
+    print(f'plan: label the ledger user_version 1 (r51 refuses 2; its rows stay); move {OURS.name} to {OPS}/; daemon-reload; check the unit points at r51; '
+          'restart once; health GET /login 200. r51 keeps the same ledger rows and settings; it ignores corrections in its summaries, charges a call that '
+          'returned nothing, keeps the company CLI route, its Studio proxy still accepts LibTV submissions, and its video project routes answer 503 '
+          '(it refuses r52\'s version-3 video project file). Activating r52 again labels the ledger 2 first.')
     if P: sys.exit('STOP: ' + '; '.join(P))
     if dry: print('dry run: preconditions hold; nothing changed'); return
+    if ledger_label(1) != 1: sys.exit('STOP: the ledger could not be labelled user_version 1; nothing else changed, r52 still runs')
+    print('ledger labelled user_version 1', flush=True)
     OPS.mkdir(mode=0o700, exist_ok=True)
     os.replace(OURS, OPS / f'undone-{time.strftime("%Y%m%dT%H%M%S")}-{OURS.name}')
     reload()
