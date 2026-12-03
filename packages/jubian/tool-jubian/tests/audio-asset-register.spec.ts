@@ -20,6 +20,7 @@ async function fixture(options: {
   pages?: (read: number, page: number) => unknown
   beforeRead?: (ledger: JubianLedger) => Promise<void>
   sendFailure?: boolean
+  businessCode?: number
   getAsset?: unknown
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'jubian-audio-register-'))
@@ -33,7 +34,7 @@ async function fixture(options: {
     if (init?.method === 'POST') {
       sent = true
       if (options.sendFailure) throw new Error('response disconnected')
-      return new Response(JSON.stringify({ code: 200, data: 7 }))
+      return new Response(JSON.stringify({ code: options.businessCode ?? 200, data: 7 }))
     }
     if (!url.pathname.endsWith('/list')) return Response.json({ code: 200,
       data: Object.hasOwn(options, 'getAsset') ? options.getAsset : listedAssets.get(Number(url.pathname.split('/').at(-1))) ?? asset })
@@ -365,6 +366,16 @@ function permissiveCoordinator(): VoiceCoordinator {
       lease_id: 'a'.repeat(43), owner_operation: true, ...(request.action === 'start' ? { started_now: true } : {}) }, request)
   } }
 }
+
+it('retains the actual provider rejection and reconciles the original request without another registration', async () => {
+  const f = await fixture({ businessCode: 500, pages: () => ({ total: 0, rows: [] }) })
+  for (const replayed of [false, true]) {
+    const outcome = await registerAudioAsset(f.client, f.ledger, sharedArgs, limits, permissiveCoordinator())
+    expect(outcome).toMatchObject({ replayed, outcome: 'unknown', verified_readback: false, created_asset_id: null,
+      provider_http_status: 200, provider_business_code: 500, original_idempotency_key: args.idempotency_key })
+  }
+  expect(f.requests.filter(line => line.startsWith('POST'))).toEqual(['POST /prod-api/aigc/asset/batchAdd'])
+})
 
 it('does not silently register a phased voice when no coordinator is installed', async () => {
   const f = await fixture()
