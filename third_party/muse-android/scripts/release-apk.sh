@@ -1,0 +1,100 @@
+#!/bin/sh
+# Releases one Muse Android version from this Mac (README.md「出一个新版本」).
+#
+#   sh third_party/muse-android/scripts/release-apk.sh 0.2.2            build, sign and check; uploads nothing
+#   sh third_party/muse-android/scripts/release-apk.sh 0.2.2 --publish  the same, then publish and read the download back
+#
+# It refuses a changed working tree and a version that is not newer than the live download feed. It sets
+# mobile/package.json and package-lock.json to the version and commits that change, typechecks and tests the
+# app, builds with the owner's release key (MUSE_RELEASE_SIGNING=1, build-apk.sh) for the company gateway, and
+# checks the APK against the release certificate in $MUSE_RELEASE_CERT (default
+# ~/.muse-android/release/muse-release.sha256) with publish-muse-android.mjs --dry-run. With --publish it runs
+# publish-muse-android.mjs for real: it first saves the live feed beside the APK (download-before-<version>.json,
+# what --restore-feed puts back), then the APK goes to TOS and to the gateway's download folder, the feed advances,
+# and both are read back. --publish needs the TOS variables publish-muse-android.mjs names in the environment
+# and the server connection it describes (MUSE_RELEASE_MASTER, default ~/.ssh/muse-server-control).
+set -eu
+here=$(cd "$(dirname "$0")/.." && pwd)
+repo=$(cd "$here/../.." && pwd)
+version=${1:-}
+publish=0
+case "${2:-}" in
+  '') ;;
+  --publish) publish=1 ;;
+  *) echo "release-apk: unknown option ${2}" >&2; exit 2 ;;
+esac
+if ! printf '%s\n' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+  echo "release-apk: give a plain release version such as 0.2.2" >&2
+  exit 2
+fi
+if [ -n "$(git -C "$repo" status --porcelain)" ]; then
+  echo "release-apk: the working tree has changes; commit or set them aside first" >&2
+  exit 1
+fi
+
+feed=$(node -p 'require(process.argv[1]).androidUpdateFeed' "$here/mobile/muse-gateway.json")
+live=$(curl -fsS --max-time 30 "$feed" | node -e '
+  let text = ""
+  process.stdin.on("data", chunk => { text += chunk }).on("end", () => process.stdout.write(String(JSON.parse(text).version)))')
+newer=$(node -e '
+  const [a, b] = process.argv.slice(1).map(v => v.split(".").map(Number))
+  const order = a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
+  process.stdout.write(order > 0 ? "yes" : "no")' "$version" "$live")
+if [ "$newer" != yes ]; then
+  echo "release-apk: the download feed already has $live; give a newer version than that" >&2
+  exit 1
+fi
+
+current=$(node -p 'require(process.argv[1]).version' "$here/mobile/package.json")
+if [ "$current" != "$version" ]; then
+  node - "$here/mobile" "$version" <<'BUMP'
+const { readFileSync, writeFileSync } = require('node:fs')
+const [directory, version] = process.argv.slice(2)
+const write = (name, change) => {
+  const path = `${directory}/${name}`
+  const value = JSON.parse(readFileSync(path, 'utf8'))
+  change(value)
+  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`)
+}
+write('package.json', value => { value.version = version })
+write('package-lock.json', value => { value.version = version; value.packages[''].version = version })
+BUMP
+  git -C "$repo" commit --quiet -m "chore(muse-android): Muse Android $version" -- \
+    third_party/muse-android/mobile/package.json third_party/muse-android/mobile/package-lock.json
+  echo "release-apk: committed Muse Android $version ($(git -C "$repo" rev-parse --short HEAD))"
+fi
+
+[ -d "$here/link/node_modules" ] || npm --prefix "$here/link" ci
+[ -d "$here/mobile/node_modules" ] || npm --prefix "$here/mobile" ci
+npm --prefix "$here/mobile" run typecheck
+npm --prefix "$here/mobile" test
+
+out=${MUSE_APK_OUT:-$repo/.artifacts/mobile-app/apk}
+env -u MUSE_ORIGIN -u EXPO_PUBLIC_MUSE_ORIGIN -u EXPO_PUBLIC_MUSE_UPDATE_FEED \
+  MUSE_RELEASE_SIGNING=1 MUSE_APK_OUT="$out" sh "$here/scripts/build-apk.sh"
+apk="$out/Muse-$version-release-company.apk"
+[ -f "$apk" ] || { echo "release-apk: the build left no $apk" >&2; exit 1; }
+
+cert_file=${MUSE_RELEASE_CERT:-$HOME/.muse-android/release/muse-release.sha256}
+cert=$(sed -n 's/^SHA256:[[:space:]]*//p' "$cert_file" | head -n 1)
+[ -n "$cert" ] || { echo "release-apk: no SHA256 line in $cert_file" >&2; exit 1; }
+publisher="$repo/apps/desktop/scripts/publish-muse-android.mjs"
+node "$publisher" --apk "$apk" --version "$version" --cert-sha256 "$cert" --dry-run
+if [ "$publish" != 1 ]; then
+  echo "release-apk: $apk is built and checked; nothing was uploaded. Publish it with: sh third_party/muse-android/scripts/release-apk.sh $version --publish"
+  exit 0
+fi
+
+saved="$out/download-before-$version.json"
+curl -fsS --max-time 30 -o "$saved" "$feed"
+echo "release-apk: saved the live feed ($live) to $saved; to take $version back: node apps/desktop/scripts/publish-muse-android.mjs --restore-feed $saved"
+node "$publisher" --apk "$apk" --version "$version" --cert-sha256 "$cert"
+url=$(curl -fsS --max-time 30 "$feed" | node -e '
+  let text = ""
+  process.stdin.on("data", chunk => { text += chunk }).on("end", () => {
+    const entry = JSON.parse(text)
+    if (entry.version !== process.argv[1]) { console.error(`release-apk: the feed says ${entry.version}`); process.exit(1) }
+    process.stdout.write(entry.url)
+  })' "$version")
+curl -fsS --max-time 60 -o /dev/null -r 0-0 "$url"
+echo "release-apk: Muse Android $version is published and $url downloads it; installed apps that check for updates see it within 4 hours"

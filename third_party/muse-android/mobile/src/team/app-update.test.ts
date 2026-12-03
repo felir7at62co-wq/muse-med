@@ -1,19 +1,38 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import {
-  androidApkName,
   checkAndroidUpdate,
   formatMegabytes,
   isNewerVersion,
-  normalizeMirrorBase,
-  parseGitHubDigest,
-  parseReleaseMirrorUrl,
-  parseSha256Sums,
-  stripDownloadTable,
+  readAndroidFeed,
 } from './app-update.ts'
 
-const VALID_SHA = '3d419ff385a0d95e5a78fd211b98e39f529f80eacf96c75ea26edbc0c8fb077e'
-const OTHER_SHA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+const VALID_SHA = '8c2231bf4618c90af54dd3e3c91791c9868016321c2b8f5615d4f5e472725ff3'
+const FEED_URL = 'https://muse.tos-cn-beijing.volces.com/releases/feeds/android/download.json'
+const gateway = JSON.parse(readFileSync(new URL('../../muse-gateway.json', import.meta.url), 'utf8')) as { androidUpdateFeed: string }
+
+// The feed exactly as publish-muse-android.mjs writes it.
+function feed(version: string, overrides: Record<string, unknown> = {}) {
+  return {
+    schemaVersion: 1,
+    target: 'android',
+    version,
+    releasedAt: '2026-12-03T14:23:57.504Z',
+    name: `Muse-${version}.apk`,
+    size: 87_653_565,
+    sha256: VALID_SHA,
+    url: `https://muse.aigc-pipeline.cn/downloads/android/${version}/Muse-${version}.apk`,
+    ...overrides,
+  }
+}
+
+function answering(body: unknown, init: ResponseInit = {}, seen: { url?: string; headers?: Record<string, string> }[] = []): typeof globalThis.fetch {
+  return async (input, request) => {
+    seen.push({ url: String(input), headers: request?.headers as Record<string, string> })
+    return new Response(body === null ? null : typeof body === 'string' ? body : JSON.stringify(body), { status: 200, ...init })
+  }
+}
 
 test('isNewerVersion respects semver ordering and prerelease channels', () => {
   assert.equal(isNewerVersion('0.3.11', '0.3.10'), true)
@@ -27,187 +46,77 @@ test('isNewerVersion respects semver ordering and prerelease channels', () => {
   assert.equal(isNewerVersion('not-a-version', '0.3.10'), false)
 })
 
-test('parseSha256Sums strictly matches exact APK filename and rejects conflicting duplicates', () => {
-  const sums = [
-    `${OTHER_SHA}  DS-Bot-0.3.11-win-x64.exe`,
-    `${VALID_SHA}  DS-Bot-0.3.11-android.apk`,
-    `${VALID_SHA}  DS-Bot-android.apk`,
-  ].join('\n')
-  assert.equal(parseSha256Sums(sums, 'DS-Bot-0.3.11-android.apk'), VALID_SHA)
-  assert.equal(parseSha256Sums(sums, 'DS-Bot-0.3.12-android.apk'), null)
-
-  const conflicted = [
-    `${VALID_SHA}  DS-Bot-0.3.11-android.apk`,
-    `${OTHER_SHA}  DS-Bot-0.3.11-android.apk`,
-  ].join('\n')
-  assert.equal(parseSha256Sums(conflicted, 'DS-Bot-0.3.11-android.apk'), null)
-  assert.equal(parseGitHubDigest(`sha256:${VALID_SHA.toUpperCase()}`), VALID_SHA)
-  assert.equal(parseGitHubDigest('md5:1234'), null)
+test('the app reads the Muse feed the publish script writes, not DS Bot releases', () => {
+  assert.equal(gateway.androidUpdateFeed, FEED_URL)
 })
 
-test('parseReleaseMirrorUrl and stripDownloadTable match release-notes.mjs format', () => {
-  const body = [
-    '<!-- downloads -->',
-    '## Download / 下载',
-    '',
-    '| System / 系统 | Download / 下载 | Size / 大小 |',
-    '|---|---|---|',
-    '| Android (phone app / 手机 App) | DS-Bot-0.3.11-android.apk: [Mirror / 国内镜像](https://dl.dsbot.app/DS-Bot-0.3.11-android.apk) · [GitHub](https://github.com/Fei-Craft/DS-Bot/releases/download/v0.3.11/DS-Bot-0.3.11-android.apk) | 61 MB |',
-    '<!-- /downloads -->',
-    '',
-    '### Added',
-    '- Android auto-update',
-  ].join('\n')
-
-  assert.equal(parseReleaseMirrorUrl(body, 'DS-Bot-0.3.11-android.apk'), 'https://dl.dsbot.app/DS-Bot-0.3.11-android.apk')
-  assert.equal(parseReleaseMirrorUrl(body, 'DS-Bot-0.3.12-android.apk'), null)
-  assert.equal(stripDownloadTable(body), '### Added\n- Android auto-update')
-  assert.equal(normalizeMirrorBase('https://dl.dsbot.app///'), 'https://dl.dsbot.app')
-  assert.equal(normalizeMirrorBase('http://insecure.example.com'), null)
-  assert.equal(normalizeMirrorBase(''), '')
-  assert.equal(formatMegabytes(61 * 1024 * 1024), '61 MB')
-})
-
-test('checkAndroidUpdate verifies SHA256SUMS, prefers mirror URLs, ignores prereleases for stable installs', async () => {
-  const apkName = androidApkName('0.3.11')
-  const releases = [
-    {
-      tag_name: 'v0.4.0-rc.1',
-      draft: false,
-      prerelease: true,
-      assets: [{ name: androidApkName('0.4.0-rc.1'), browser_download_url: 'https://github.com/Fei-Craft/DS-Bot/releases/download/v0.4.0-rc.1/DS-Bot-0.4.0-rc.1-android.apk', digest: `sha256:${OTHER_SHA}` }],
+test('a newer Muse release is offered with its gateway download address and SHA-256', async () => {
+  const seen: { url?: string; headers?: Record<string, string> }[] = []
+  const result = await checkAndroidUpdate({ currentVersion: '0.2.1', feedUrl: FEED_URL, fetch: answering(feed('0.2.2'), { headers: { etag: '"f2"' } }, seen) })
+  assert.deepEqual(result, {
+    status: 'available',
+    etag: '"f2"',
+    release: {
+      version: '0.2.2',
+      apkName: 'Muse-0.2.2.apk',
+      sha256: VALID_SHA,
+      size: 87_653_565,
+      downloadUrls: ['https://muse.aigc-pipeline.cn/downloads/android/0.2.2/Muse-0.2.2.apk'],
     },
-    {
-      tag_name: 'v0.3.11',
-      draft: false,
-      prerelease: false,
-      html_url: 'https://github.com/Fei-Craft/DS-Bot/releases/tag/v0.3.11',
-      body: `<!-- downloads -->\n| Android | ${apkName}: [Mirror / 国内镜像](https://mirror.test/${apkName}) · [GitHub](https://github.com/x) | 61 MB |\n<!-- /downloads -->\n\n### Fixed\n- Faster sync`,
-      assets: [
-        { name: apkName, browser_download_url: `https://github.com/Fei-Craft/DS-Bot/releases/download/v0.3.11/${apkName}`, size: 62_000_000, digest: `sha256:${VALID_SHA}` },
-        { name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/Fei-Craft/DS-Bot/releases/download/v0.3.11/SHA256SUMS.txt' },
-      ],
-    },
-  ]
-
-  const fetchMock: typeof globalThis.fetch = async (url) => {
-    const target = String(url)
-    if (target.includes('api.github.com')) {
-      return new Response(JSON.stringify(releases), { status: 200, headers: { etag: '"etag-1"' } })
-    }
-    if (target.endsWith('SHA256SUMS.txt')) {
-      return new Response(`${VALID_SHA}  ${apkName}\n`, { status: 200 })
-    }
-    return new Response('', { status: 404 })
-  }
-
-  const res = await checkAndroidUpdate({ currentVersion: '0.3.10', fetch: fetchMock })
-  assert.equal(res.status, 'available')
-  assert.equal(res.etag, '"etag-1"')
-  assert.equal(res.release.version, '0.3.11')
-  assert.equal(res.release.sha256, VALID_SHA)
-  assert.deepEqual(res.release.downloadUrls, [
-    `https://mirror.test/${apkName}`,
-    `https://github.com/Fei-Craft/DS-Bot/releases/download/v0.3.11/${apkName}`,
-  ])
-  assert.equal(res.release.notes, '### Fixed\n- Faster sync')
-
-  // Current version already up to date ignores prereleases.
-  const current = await checkAndroidUpdate({ currentVersion: '0.3.11', fetch: fetchMock })
-  assert.equal(current.status, 'up-to-date')
-
-  // Prerelease install DOES see newer prerelease.
-  const pre = await checkAndroidUpdate({ currentVersion: '0.4.0-rc.0', fetch: fetchMock })
-  assert.equal(pre.status, 'available')
-  assert.equal(pre.release.version, '0.4.0-rc.1')
-})
-
-test('checkAndroidUpdate refuses updates with missing or conflicting SHA-256', async () => {
-  const apkName = androidApkName('0.3.11')
-  const mismatchedFetch: typeof globalThis.fetch = async (url) => {
-    if (String(url).includes('api.github.com')) {
-      return new Response(JSON.stringify([{
-        tag_name: 'v0.3.11',
-        draft: false,
-        prerelease: false,
-        assets: [
-          { name: apkName, browser_download_url: `https://github.com/x/${apkName}`, digest: `sha256:${VALID_SHA}` },
-          { name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/x/SHA256SUMS.txt' },
-        ],
-      }]), { status: 200 })
-    }
-    return new Response(`${OTHER_SHA}  ${apkName}\n`, { status: 200 })
-  }
-  await assert.rejects(checkAndroidUpdate({ currentVersion: '0.3.10', fetch: mismatchedFetch }), /checksum mismatch/i)
-
-  const noShaFetch: typeof globalThis.fetch = async () => new Response(JSON.stringify([{
-    tag_name: 'v0.3.11',
-    draft: false,
-    prerelease: false,
-    assets: [{ name: apkName, browser_download_url: `https://github.com/x/${apkName}` }],
-  }]), { status: 200 })
-  await assert.rejects(checkAndroidUpdate({ currentVersion: '0.3.10', fetch: noShaFetch }), /SHA-256/)
-})
-
-test('checkAndroidUpdate falls back to releases/latest on API rate limit and supports custom mirror manifest', async () => {
-  const apkName = androidApkName('0.3.12')
-  const requests: string[] = []
-  const rateLimitedFetch: typeof globalThis.fetch = async (url) => {
-    const target = String(url)
-    requests.push(target)
-    if (target.includes('api.github.com')) return new Response('rate limit', { status: 403 })
-    if (target.endsWith('/releases/latest')) {
-      const resp = new Response('', { status: 200 })
-      Object.defineProperty(resp, 'url', { value: 'https://github.com/Fei-Craft/DS-Bot/releases/tag/v0.3.12' })
-      return resp
-    }
-    if (target.endsWith('SHA256SUMS.txt')) return new Response(`${VALID_SHA}  ${apkName}\n`, { status: 200 })
-    return new Response('', { status: 404 })
-  }
-  const fallback = await checkAndroidUpdate({ currentVersion: '0.3.10', fetch: rateLimitedFetch })
-  assert.equal(fallback.status, 'available')
-  assert.equal(fallback.release.version, '0.3.12')
-  assert.equal(fallback.release.sha256, VALID_SHA)
-  assert.deepEqual(requests, [
-    'https://api.github.com/repos/Fei-Craft/DS-Bot/releases?per_page=20',
-    'https://github.com/Fei-Craft/DS-Bot/releases/latest',
-    'https://github.com/Fei-Craft/DS-Bot/releases/download/v0.3.12/SHA256SUMS.txt',
-  ])
-  assert.deepEqual(fallback.release.downloadUrls, [
-    `https://github.com/Fei-Craft/DS-Bot/releases/download/v0.3.12/${apkName}`,
-  ])
-
-  // Custom mirror manifest works even when GitHub is completely unreachable.
-  const mirrorOnlyFetch: typeof globalThis.fetch = async (url) => {
-    const target = String(url)
-    if (target === 'https://cn.mirror.test/ds-bot/latest-android.json') {
-      return new Response(JSON.stringify({
-        version: '0.3.15',
-        sha256: VALID_SHA,
-        size: 60_000_000,
-        notes: 'Mirror release',
-      }), { status: 200 })
-    }
-    throw new Error('GitHub unreachable')
-  }
-  const fromMirror = await checkAndroidUpdate({
-    currentVersion: '0.3.10',
-    customMirror: 'https://cn.mirror.test/ds-bot',
-    fetch: mirrorOnlyFetch,
   })
-  assert.equal(fromMirror.status, 'available')
-  assert.equal(fromMirror.release.version, '0.3.15')
-  assert.equal(fromMirror.release.downloadUrls[0], 'https://cn.mirror.test/ds-bot/DS-Bot-0.3.15-android.apk')
+  assert.equal(seen[0].url, FEED_URL)
+  assert.equal(seen[0].headers?.['user-agent'], 'Muse-Android/0.2.1')
+  assert.equal(seen[0].headers?.['if-none-match'], undefined)
 })
 
-test('checkAndroidUpdate rejects insecure HTTP redirects during metadata fetch', async () => {
-  const downgradeFetch: typeof globalThis.fetch = async () => {
-    const resp = new Response('[]', { status: 200 })
-    Object.defineProperty(resp, 'url', { value: 'http://downgrade.example/releases' })
-    return resp
+test('the same or an older Muse release is up to date, and a 304 is unchanged', async () => {
+  assert.deepEqual(await checkAndroidUpdate({ currentVersion: '0.2.1', feedUrl: FEED_URL, fetch: answering(feed('0.2.1')) }), { status: 'up-to-date', currentVersion: '0.2.1' })
+  assert.equal((await checkAndroidUpdate({ currentVersion: '0.3.0', feedUrl: FEED_URL, fetch: answering(feed('0.2.2')) })).status, 'up-to-date')
+  const seen: { url?: string; headers?: Record<string, string> }[] = []
+  const unchanged = await checkAndroidUpdate({ currentVersion: '0.2.1', feedUrl: FEED_URL, etag: '"f1"', fetch: answering(null, { status: 304 }, seen) })
+  assert.deepEqual(unchanged, { status: 'unchanged' })
+  assert.equal(seen[0].headers?.['if-none-match'], '"f1"')
+})
+
+test('a release without a valid SHA-256 or HTTPS download address is never offered', () => {
+  assert.throws(() => readAndroidFeed(feed('0.2.2', { sha256: undefined })), /SHA-256/u)
+  assert.throws(() => readAndroidFeed(feed('0.2.2', { sha256: 'A'.repeat(64) })), /SHA-256/u)
+  assert.throws(() => readAndroidFeed(feed('0.2.2', { sha256: 'a'.repeat(63) })), /SHA-256/u)
+  assert.throws(() => readAndroidFeed(feed('0.2.2', { url: 'http://muse.aigc-pipeline.cn/downloads/android/0.2.2/Muse-0.2.2.apk' })), /HTTPS/u)
+  assert.throws(() => readAndroidFeed(feed('0.2.2', { url: 'https://user:pass@muse.aigc-pipeline.cn/x.apk' })), /HTTPS/u)
+  assert.throws(() => readAndroidFeed(feed('0.2.2', { url: 'http://localhost:19611/x.apk' })), /HTTPS/u)
+  assert.equal(readAndroidFeed(feed('0.2.2', { url: 'http://localhost:19611/x.apk' }), { allowLoopbackHttp: true }).downloadUrls[0], 'http://localhost:19611/x.apk')
+})
+
+test('a malformed feed is refused before any download', async () => {
+  for (const bad of [
+    null, [], 'text', feed('0.2.2', { schemaVersion: 2 }), feed('0.2.2', { target: 'mac-arm64' }), feed('v0.2.2'), feed('later'),
+    feed('0.2.2', { name: '../Muse.apk' }), feed('0.2.2', { name: 'Muse.exe' }), feed('0.2.2', { size: 0 }), feed('0.2.2', { size: 1.5 }),
+  ]) {
+    assert.throws(() => readAndroidFeed(bad), /invalid/u, JSON.stringify(bad))
   }
-  await assert.rejects(
-    checkAndroidUpdate({ currentVersion: '0.3.10', fetch: downgradeFetch }),
-    /insecure address/i,
-  )
+  await assert.rejects(checkAndroidUpdate({ currentVersion: '0.2.1', feedUrl: FEED_URL, fetch: answering('{not json') }), /invalid/u)
+  await assert.rejects(checkAndroidUpdate({ currentVersion: '0.2.1', feedUrl: FEED_URL, fetch: answering('x'.repeat(20_000)) }), /invalid/u)
+})
+
+test('an unreachable feed or an error answer asks the person to try later', async () => {
+  const offline: typeof globalThis.fetch = async () => { throw new TypeError('Network request failed') }
+  await assert.rejects(checkAndroidUpdate({ currentVersion: '0.2.1', feedUrl: FEED_URL, fetch: offline }), /Try again later/u)
+  await assert.rejects(checkAndroidUpdate({ currentVersion: '0.2.1', feedUrl: FEED_URL, fetch: answering('denied', { status: 403 }) }), /Try again later/u)
+})
+
+test('the feed must be HTTPS and must not redirect to plain HTTP', async () => {
+  await assert.rejects(checkAndroidUpdate({ currentVersion: '0.2.1', feedUrl: 'http://muse.tos-cn-beijing.volces.com/x.json', fetch: answering(feed('0.2.2')) }), /HTTPS/u)
+  const downgrade: typeof globalThis.fetch = async () => {
+    const response = new Response(JSON.stringify(feed('0.2.2')), { status: 200 })
+    Object.defineProperty(response, 'url', { value: 'http://downgrade.example/download.json' })
+    return response
+  }
+  await assert.rejects(checkAndroidUpdate({ currentVersion: '0.2.1', feedUrl: FEED_URL, fetch: downgrade }), /insecure address/u)
+})
+
+test('formatMegabytes rounds large sizes and keeps one decimal for small ones', () => {
+  assert.equal(formatMegabytes(87_653_565), '84 MB')
+  assert.equal(formatMegabytes(5 * 1024 * 1024), '5.0 MB')
+  assert.equal(formatMegabytes(0), '')
 })

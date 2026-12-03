@@ -1,0 +1,111 @@
+/** Exercise the one-command Android release with local stand-ins for the build, the publisher, npm and curl. */
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const source = dirname(fileURLToPath(import.meta.url))
+const feedUrl = JSON.parse(readFileSync(join(source, '..', 'mobile', 'muse-gateway.json'), 'utf8')).androidUpdateFeed
+
+function fixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'muse-release-apk-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const app = join(root, 'third_party', 'muse-android')
+  const mobile = join(app, 'mobile')
+  const bin = join(root, 'bin')
+  const state = join(root, 'state')
+  for (const directory of [join(mobile, 'node_modules'), join(app, 'link', 'node_modules'), join(app, 'scripts'), join(root, 'apps', 'desktop', 'scripts'), bin, state]) {
+    mkdirSync(directory, { recursive: true })
+  }
+  for (const file of ['muse-gateway.json', 'package.json', 'package-lock.json']) copyFileSync(join(source, '..', 'mobile', file), join(mobile, file))
+  copyFileSync(join(source, 'release-apk.sh'), join(app, 'scripts', 'release-apk.sh'))
+  writeFileSync(join(root, '.gitignore'), 'node_modules\nstate\nbin\nout\n')
+  writeFileSync(join(app, 'scripts', 'build-apk.sh'), `set -eu
+version=$(node -p 'require("${mobile}/package.json").version')
+printf '%s|%s|%s\\n' "\${MUSE_RELEASE_SIGNING:-}" "\${MUSE_ORIGIN:-}\${EXPO_PUBLIC_MUSE_ORIGIN:-}" "\${EXPO_PUBLIC_MUSE_UPDATE_FEED:-}" >> "${state}/builds"
+mkdir -p "$MUSE_APK_OUT"
+printf apk > "$MUSE_APK_OUT/Muse-$version-release-company.apk"
+`)
+  writeFileSync(join(root, 'apps', 'desktop', 'scripts', 'publish-muse-android.mjs'), `
+import { appendFileSync, writeFileSync } from 'node:fs'
+const args = process.argv.slice(2)
+appendFileSync(${JSON.stringify(join(state, 'publishes'))}, args.join(' ') + '\\n')
+if (!args.includes('--dry-run')) {
+  const version = args[args.indexOf('--version') + 1]
+  writeFileSync(${JSON.stringify(join(state, 'feed.json'))}, JSON.stringify({ version, url: 'https://muse.aigc-pipeline.cn/downloads/android/' + version + '/Muse-' + version + '.apk' }))
+}
+`)
+  writeFileSync(join(bin, 'curl'), `#!/bin/sh
+out=-
+while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done
+printf '%s\\n' "$1" >> "${state}/curls"
+if [ "$1" = "${feedUrl}" ]; then if [ "$out" = - ]; then cat "${state}/feed.json"; else cp "${state}/feed.json" "$out"; fi; fi
+`, { mode: 0o755 })
+  writeFileSync(join(bin, 'npm'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${state}/npm"\n`, { mode: 0o755 })
+  writeFileSync(join(state, 'feed.json'), JSON.stringify({ version: '0.2.1' }))
+  writeFileSync(join(state, 'cert'), `SHA256: ${'AB:'.repeat(31)}AB\n`)
+  const git = (...args) => spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' })
+  assert.equal(git('init', '--quiet').status, 0)
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'add', '.')
+  assert.equal(git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '--quiet', '-m', 'start').status, 0)
+  return {
+    root, mobile, state, git,
+    read: name => existsSync(join(state, name)) ? readFileSync(join(state, name), 'utf8') : '',
+    run(...args) {
+      return spawnSync('sh', [join(app, 'scripts', 'release-apk.sh'), ...args], {
+        encoding: 'utf8',
+        env: { PATH: `${bin}:${process.env.PATH}`, HOME: root, MUSE_APK_OUT: join(root, 'out'), MUSE_RELEASE_CERT: join(state, 'cert'),
+          MUSE_ORIGIN: 'http://127.0.0.1:19611', EXPO_PUBLIC_MUSE_UPDATE_FEED: 'https://example.test/feed.json',
+          GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' },
+      })
+    },
+  }
+}
+
+test('a malformed version, a changed tree or a version the feed already has stops before anything is built', t => {
+  const f = fixture(t)
+  for (const bad of [[], ['0.2'], ['0.2.2-rc.1'], ['0.2.2', '--force']]) assert.equal(f.run(...bad).status, 2, bad.join(' '))
+  writeFileSync(join(f.mobile, 'App.tsx'), 'changed')
+  const dirty = f.run('0.2.2')
+  assert.equal(dirty.status, 1)
+  assert.match(dirty.stderr, /working tree has changes/u)
+  rmSync(join(f.mobile, 'App.tsx'))
+  const stale = f.run('0.2.1')
+  assert.equal(stale.status, 1)
+  assert.match(stale.stderr, /already has 0\.2\.1/u)
+  assert.equal(f.read('builds'), '')
+  assert.equal(f.git('log', '--oneline').stdout.trim().split('\n').length, 1)
+})
+
+test('without --publish it commits the version, tests, builds for the company gateway with the release key and only checks', t => {
+  const f = fixture(t)
+  const result = f.run('0.2.2')
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(JSON.parse(readFileSync(join(f.mobile, 'package.json'), 'utf8')).version, '0.2.2')
+  const lock = JSON.parse(readFileSync(join(f.mobile, 'package-lock.json'), 'utf8'))
+  assert.deepEqual([lock.version, lock.packages[''].version], ['0.2.2', '0.2.2'])
+  assert.equal(f.git('log', '-1', '--format=%s').stdout.trim(), 'chore(muse-android): Muse Android 0.2.2')
+  assert.equal(f.git('status', '--porcelain').stdout, '')
+  assert.match(f.read('npm'), /run typecheck\n.*test\n$/su)
+  assert.equal(f.read('builds'), '1||\n')
+  const apk = join(f.root, 'out', 'Muse-0.2.2-release-company.apk')
+  assert.equal(f.read('publishes'), `--apk ${apk} --version 0.2.2 --cert-sha256 ${'AB:'.repeat(31)}AB --dry-run\n`)
+  assert.match(result.stdout, /nothing was uploaded/u)
+})
+
+test('with --publish it publishes after the check and reads the feed and the download back', t => {
+  const f = fixture(t)
+  const result = f.run('0.2.2', '--publish')
+  assert.equal(result.status, 0, result.stderr)
+  const publishes = f.read('publishes').trim().split('\n')
+  assert.equal(publishes.length, 2)
+  assert.match(publishes[0], /--dry-run$/u)
+  assert.doesNotMatch(publishes[1], /--dry-run/u)
+  assert.deepEqual(f.read('curls').trim().split('\n'), [feedUrl, feedUrl, feedUrl, 'https://muse.aigc-pipeline.cn/downloads/android/0.2.2/Muse-0.2.2.apk'])
+  assert.deepEqual(JSON.parse(readFileSync(join(f.root, 'out', 'download-before-0.2.2.json'), 'utf8')), { version: '0.2.1' })
+  assert.match(result.stdout, /--restore-feed .*download-before-0\.2\.2\.json/u)
+  assert.match(result.stdout, /Muse Android 0\.2\.2 is published/u)
+})

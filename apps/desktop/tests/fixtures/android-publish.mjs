@@ -1,15 +1,19 @@
-/** Offline Android SDK and object store for the publisher process regression. */
+/** Offline Android SDK, object store and gateway server for the publisher process regression. */
 import assert from 'node:assert/strict'
+import { spawn as spawnProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { statSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { registerHooks } from 'node:module'
+import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
 const { ANDROID_FIXTURE } = process.env
-const { objects, apk, packageName, version, code, gateway, cert, replacement, advancedFeed } = JSON.parse(ANDROID_FIXTURE)
+const { objects, server, apk, packageName, version, code, gateway, cert, replacement, advancedFeed, masterDown } = JSON.parse(ANDROID_FIXTURE)
 const feedKey = 'releases/feeds/android/download.json'
-const etag = bytes => `"${createHash('sha256').update(bytes).digest('hex')}"`
+const downloadRoot = '/srv/muse-downloads/android'
+// TOS gives a single-request upload its MD5 as ETag.
+const etag = bytes => `"${createHash('md5').update(bytes).digest('hex')}"`
 const missingIsNull = error => {
   if (error.code === 'ENOENT') return null
   throw error
@@ -24,15 +28,39 @@ registerHooks({
   },
 })
 
-globalThis.fetch = async input => {
+globalThis.fetch = async (input, init = {}) => {
   const url = new URL(input)
+  if (url.origin === 'https://muse.aigc-pipeline.cn') {
+    assert.ok(url.pathname.startsWith('/downloads/android/'))
+    const bytes = await readFile(join(server, url.pathname.slice('/downloads/android/'.length))).catch(missingIsNull)
+    return bytes ? new Response(bytes) : new Response('missing', { status: 404 })
+  }
   assert.equal(url.origin, 'https://muse.tos-cn-beijing.volces.com')
   const bytes = await readFile(join(objects, url.pathname.slice(1))).catch(missingIsNull)
-  return bytes ? new Response(bytes, { headers: { etag: etag(bytes) } }) : new Response('missing', { status: 404 })
+  if (!bytes) return new Response(init.method === 'HEAD' ? null : 'missing', { status: 404 })
+  if (init.method === 'HEAD') return new Response(null, { headers: { etag: etag(bytes), 'content-length': String(bytes.length) } })
+  // TOS refuses to serve an APK on its own domain.
+  if (url.pathname.endsWith('.apk')) return new Response('ApkDownloadForbidden', { status: 400 })
+  return new Response(bytes, { headers: { etag: etag(bytes) } })
+}
+
+/** Run the publisher's remote command locally, with the server's download folder moved into the fixture. */
+export function spawn(command, args, options) {
+  assert.equal(command, 'ssh')
+  assert.deepEqual(args.slice(0, -1), ['-S', join(homedir(), '.ssh', 'muse-server-control'), '-o', 'ControlMaster=no', '-o', 'BatchMode=yes',
+    '-o', 'ProxyCommand=/usr/bin/false', 'root@118.196.56.250'])
+  const remote = args.at(-1)
+  assert.ok(remote.includes(` ${downloadRoot} `))
+  return spawnProcess('/bin/bash', ['-c', remote.replace(` ${downloadRoot} `, ` '${server}' `)], { ...options, env: { PATH: '/usr/bin:/bin' } })
 }
 
 /** Run the simulated APK inspection commands, optionally replacing the operator's original path mid-inspection. */
 export function execFileSync(tool, args) {
+  if (tool === 'ssh') {
+    assert.deepEqual(args.slice(2), ['-O', 'check', 'root@118.196.56.250'])
+    if (masterDown) throw Object.assign(new Error('Control socket connect: No such file or directory'), { status: 255 })
+    return ''
+  }
   assert.ok(statSync(args.at(-1)).isFile())
   if (basename(tool) === 'apksigner') {
     assert.deepEqual(args.slice(0, -1), ['verify', '--print-certs'])
@@ -70,7 +98,7 @@ export class S3Client {
       throw Object.assign(Error('Fixture precondition failed'), { $metadata: { httpStatusCode: 412 } })
     }
     const chunks = []
-    if (typeof Body === 'string') chunks.push(Buffer.from(Body))
+    if (typeof Body === 'string' || Buffer.isBuffer(Body)) chunks.push(Buffer.from(Body))
     else for await (const chunk of Body) chunks.push(chunk)
     await writeFile(path, Buffer.concat(chunks))
   }

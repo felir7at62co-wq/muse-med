@@ -9,6 +9,7 @@ import { setLang } from './src/ui/i18n.ts'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { listComputers, loadComputer, loadIdentityWithMeta, onPrefsChange, readPrefs, rememberComputer, setActiveComputer, type PhoneIdentity, type SavedComputer } from './src/store.ts'
 import { ComputersCtx, type ComputerActions } from './src/nav/computers.ts'
+import { startAppUpdateMonitor } from './src/team/app-update-store.ts'
 import { currentAppVersion } from './src/team/app-version.ts'
 import { seedFreshInstallReleaseNotes } from './src/team/release-notes.ts'
 import { stopHeadlessKeepalive } from './src/team/background-task.ts'
@@ -127,7 +128,8 @@ function Boot({ lang }: { lang?: string }) {
       uiReadyRef.current = syncUiState(AppState.currentState)
       appSub = AppState.addEventListener('change', next => { void syncUiState(next) })
     }
-    // Muse: the first version checks for updates from Muse's download page later (stage 4), not DS Bot's releases.
+    // Muse: the update check reads Muse's download feed (src/muse/release.ts), not DS Bot's releases.
+    const stopUpdater = startAppUpdateMonitor()
     const applyDeepLink = async (url?: string | null) => {
       if (!url) return false
       if (url.startsWith('dsbot://pair')) {
@@ -194,6 +196,7 @@ function Boot({ lang }: { lang?: string }) {
 
     return () => {
       active = false
+      stopUpdater()
       appSub?.remove()
       urlSub?.remove()
       if (Platform.OS === 'android') void setNativeUiState(false, false)

@@ -1,20 +1,33 @@
 /**
- * Publish one Muse Android APK to TOS for the download page's 手机版 block: the APK under
- * `releases/android/<version>/` and its manifest at `releases/feeds/android/download.json`, which the console reads
- * beside the desktop ones (services/muse-console/download.mjs).
+ * Publish one Muse Android APK: the download page's 手机版 block and the app's own update check read its manifest at
+ * `releases/feeds/android/download.json` (services/muse-console/download.mjs, third_party/muse-android/mobile/src/muse/release.ts).
+ *
+ * TOS refuses to serve APK files on its default domain (400 ApkDownloadForbidden), so the gateway serves them: nginx maps
+ * `<gateway>/downloads/` to `/srv/muse-downloads/` on the server (/etc/nginx/muse-downloads.locations.conf). One release
+ * writes the APK to TOS as the archived copy under `releases/android/<version>/`, copies it over ssh to
+ * `/srv/muse-downloads/android/<version>/`, and then advances the manifest, whose `url` is the gateway address.
  *
  * It verifies a private copy of the APK before uploading that copy. The build's signed manifest supplies the gateway,
- * package and version. The APK is written once, the download feed advances conditionally, and public read-back verifies
- * both objects. Credentials come from the environment, as for the desktop publish (publish-muse-tos.mjs), and
- * are never printed.
+ * package and version. Every file is written once and never replaced; the manifest advances conditionally. Read-back
+ * verifies the archived APK (size and MD5 ETag), the gateway download (SHA-256 of the bytes) and the manifest. TOS
+ * credentials come from the environment, as for the desktop publish (publish-muse-tos.mjs), and are never printed.
+ * The server is reached the way deploy/console/release.sh reaches it:
+ *   MUSE_RELEASE_SERVER   ssh destination of the server, as root (default root@118.196.56.250)
+ *   MUSE_RELEASE_MASTER   control socket of a running master connection (default ~/.ssh/muse-server-control)
+ *   MUSE_RELEASE_DIRECT=1 log in with your own ssh key when no master connection runs
  *
  *   node apps/desktop/scripts/publish-muse-android.mjs --apk <file> --version 0.2.0 --cert-sha256 <hex> [--released-at <iso>] [--dry-run]
+ *   node apps/desktop/scripts/publish-muse-android.mjs --restore-feed <saved download.json>
+ *
+ * --restore-feed puts back a manifest saved before a release (third_party/muse-android/scripts/release-apk.sh keeps one):
+ * the download page and apps that have not updated yet see that version again. It first checks that the manifest's
+ * address still downloads its APK, and replaces only the manifest it read. Installed newer apps stay as they are.
  */
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { constants, createReadStream, existsSync, readdirSync } from 'node:fs'
-import { chmod, copyFile, mkdtemp, rm, stat } from 'node:fs/promises'
+import { chmod, copyFile, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -25,18 +38,21 @@ import { downloadManifestFromBytes } from './muse-download-manifest.mjs'
 const require = createRequire(import.meta.url)
 const { versionCode } = require('../../../third_party/muse-android/mobile/app.config.js')
 const { expo: { android: { package: androidPackage } } } = require('../../../third_party/muse-android/mobile/app.json')
-const { productionOrigin, androidManifestKey } = require('../../../third_party/muse-android/mobile/muse-gateway.json')
+const { productionOrigin, androidManifestKey, androidUpdateFeed } = require('../../../third_party/muse-android/mobile/muse-gateway.json')
 const RELEASE_VERSION = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u
 
 /** Public object store root, the same one the desktop installers are served from. */
 const PUBLIC = 'https://muse.tos-cn-beijing.volces.com'
 /** Where the download page reads the Android manifest. */
 export const ANDROID_FEED_KEY = 'releases/feeds/android/download.json'
+/** The folder nginx serves as `<gateway>/downloads/android/` (/etc/nginx/muse-downloads.locations.conf). */
+export const ANDROID_DOWNLOAD_ROOT = '/srv/muse-downloads/android'
+if (`${PUBLIC}/${ANDROID_FEED_KEY}` !== androidUpdateFeed) throw new Error("Muse Android: the app's update feed differs from the published manifest")
 
 /**
- * The two objects one Android release writes.
+ * The three files one Android release writes.
  * @param {{version: string, releasedAt: string, size: number, sha256: string}} facts The APK's verified version, release time, size and digest.
- * @returns {{apk: {key: string, size: number, sha256: string, contentType: string}, feed: {key: string, contents: string, sha256: string, contentType: string}, manifest: object}} The APK object, the manifest object and the manifest itself.
+ * @returns {{apk: {key: string, size: number, sha256: string, contentType: string}, download: {path: string, url: string}, feed: {key: string, contents: string, sha256: string, contentType: string}, manifest: object}} The archived APK object, the APK's place on the gateway server and its public address, the manifest object and the manifest itself.
  * @throws {Error} When the version is not a plain release version or a fact is malformed.
  */
 export function androidPublishPlan({ version, releasedAt, size, sha256 }) {
@@ -44,13 +60,47 @@ export function androidPublishPlan({ version, releasedAt, size, sha256 }) {
   if (typeof releasedAt !== 'string' || Number.isNaN(Date.parse(releasedAt))) throw new Error('Muse Android: invalid release time')
   const name = `Muse-${version}.apk`
   const key = `releases/android/${version}/${name}`
-  const manifest = downloadManifestFromBytes('android', { version, releasedAt: new Date(releasedAt).toISOString(), name, size, sha256, url: `${PUBLIC}/${key}` })
+  const url = `${productionOrigin}/downloads/android/${version}/${name}`
+  const manifest = downloadManifestFromBytes('android', { version, releasedAt: new Date(releasedAt).toISOString(), name, size, sha256, url })
   const contents = `${JSON.stringify(manifest, null, 2)}\n`
   return {
     apk: { key, size, sha256, contentType: 'application/vnd.android.package-archive' },
+    download: { path: `${ANDROID_DOWNLOAD_ROOT}/${version}/${name}`, url },
     feed: { key: ANDROID_FEED_KEY, contents, sha256: createHash('sha256').update(contents).digest('hex'), contentType: 'application/json' },
     manifest,
   }
+}
+
+// Runs on the server under bash with the APK on standard input: $1 the download root, $2 the version, $3 the file name,
+// $4 the size. An existing file is kept as it is (the public read-back then decides whether it is this APK); a new one
+// appears only complete, through a hard link that cannot replace a file another writer put there first.
+const INSTALL_SCRIPT = [
+  'set -eu',
+  'umask 022',
+  'dir=$1/$2',
+  'file=$dir/$3',
+  'if [ -e "$file" ]; then cat >/dev/null; echo exists; exit 0; fi',
+  'mkdir -p "$dir"',
+  'part=$(mktemp "$dir/.$3.XXXXXX")',
+  'trap "rm -f $part" EXIT',
+  'cat >"$part"',
+  'bytes=$(wc -c <"$part")',
+  'if [ $((bytes)) -ne "$4" ]; then echo "received $((bytes)) bytes, expected $4" >&2; exit 5; fi',
+  'chmod 0644 "$part"',
+  'ln "$part" "$file"',
+  'echo installed',
+].join('\n')
+
+/**
+ * The command the server's login shell runs to receive one APK into the gateway's download folder.
+ * @param {{version: string, name: string, size: number}} apk The verified version, file name and size.
+ * @returns {string} One shell command line: `bash -c` with the install script in single quotes and plain-word arguments.
+ */
+export function gatewayInstallCommand({ version, name, size }) {
+  if (!RELEASE_VERSION.test(version) || name !== `Muse-${version}.apk` || !Number.isSafeInteger(size) || size <= 0) {
+    throw new Error('Muse Android: invalid APK facts for the gateway copy')
+  }
+  return `bash -c '${INSTALL_SCRIPT}' muse-android-download ${ANDROID_DOWNLOAD_ROOT} ${version} ${name} ${size}`
 }
 
 /**
@@ -114,10 +164,13 @@ function buildTool(name) {
   return join(sdk, 'build-tools', latest, name)
 }
 
-async function digestOf(path) {
-  const hash = createHash('sha256')
-  for await (const chunk of createReadStream(path)) hash.update(chunk)
-  return hash.digest('hex')
+async function digestsOf(path) {
+  const sha256 = createHash('sha256'), md5 = createHash('md5')
+  for await (const chunk of createReadStream(path)) {
+    sha256.update(chunk)
+    md5.update(chunk)
+  }
+  return { sha256: sha256.digest('hex'), md5: md5.digest('hex') }
 }
 
 function required(name) {
@@ -135,12 +188,75 @@ function compareVersions(left, right) {
   return 0
 }
 
-function publicObject(key, timeout = 1_800_000) {
-  return fetch(PUBLIC + '/' + key, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(timeout) })
+function publicObject(key, timeout = 1_800_000, method = 'GET') {
+  return fetch(PUBLIC + '/' + key, { method, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(timeout) })
 }
 
-async function currentFeed(plan) {
-  const response = await publicObject(plan.feed.key, 30_000)
+/** The ssh arguments that reach the server, as deploy/console/release.sh chooses them.
+ * @returns {string[]} Options and destination for `ssh`, before the remote command.
+ * @throws {Error} When no master connection runs and MUSE_RELEASE_DIRECT is not 1.
+ */
+function serverConnection() {
+  const host = process.env.MUSE_RELEASE_SERVER?.trim() || 'root@118.196.56.250'
+  const master = process.env.MUSE_RELEASE_MASTER?.trim() || join(homedir(), '.ssh', 'muse-server-control')
+  try {
+    execFileSync('ssh', ['-S', master, '-O', 'check', host], { stdio: 'ignore', timeout: 30_000 })
+    return ['-S', master, '-o', 'ControlMaster=no', '-o', 'BatchMode=yes', '-o', 'ProxyCommand=/usr/bin/false', host]
+  } catch (error) {
+    if (process.env.MUSE_RELEASE_DIRECT === '1') return ['-o', 'BatchMode=yes', host]
+    throw new Error(`Muse Android: no ssh master connection at ${master}; start one, or set MUSE_RELEASE_DIRECT=1 to log in with your own key`, { cause: error })
+  }
+}
+
+/** Copy the verified APK into the gateway's download folder on the server.
+ * @param {string[]} connection ssh options and destination.
+ * @param {string} path The verified private copy.
+ * @param {{version: string, name: string, size: number}} apk The verified version, file name and size.
+ * @returns {Promise<'installed'|'exists'>} Whether this run wrote the file or found one already there.
+ */
+async function copyToGateway(connection, path, apk) {
+  const child = spawn('ssh', [...connection, gatewayInstallCommand(apk)], { stdio: ['pipe', 'pipe', 'pipe'], timeout: 1_800_000 })
+  const output = [], errors = []
+  child.stdout.on('data', chunk => output.push(chunk))
+  child.stderr.on('data', chunk => errors.push(chunk))
+  const exited = new Promise((resolve, reject) => {
+    child.on('error', reject)
+    child.on('close', (code, signal) => resolve({ code, signal }))
+  })
+  const input = createReadStream(path)
+  input.pipe(child.stdin)
+  child.stdin.on('error', () => {}) // The server may stop reading early (exists); the exit status says how it ended.
+  const { code, signal } = await exited
+  input.destroy()
+  const answer = Buffer.concat(output).toString('utf8').trim()
+  if (code !== 0 || (answer !== 'installed' && answer !== 'exists')) {
+    const detail = Buffer.concat(errors).toString('utf8').trim().split('\n').at(-1)?.slice(0, 200) ?? ''
+    throw new Error(`Muse Android: copying the APK to the gateway failed (${signal ?? `exit ${code}`})${detail ? `: ${detail}` : ''}`)
+  }
+  return answer
+}
+
+/** Parse one Android manifest, as the download page and the app require it.
+ * @param {Buffer} bytes The manifest file.
+ * @param {string} what Which manifest, for the error.
+ * @returns {{schemaVersion: 1, target: 'android', version: string, name: string, size: number, sha256: string, url: string}} The manifest.
+ */
+function androidManifestOf(bytes, what) {
+  if (bytes.length > 16_384) throw new Error(`Muse Android: ${what} is too large`)
+  let value
+  try { value = JSON.parse(bytes.toString('utf8')) }
+  catch (error) { throw new Error(`Muse Android: ${what} is invalid`, { cause: error }) }
+  if (value?.schemaVersion !== 1 || value.target !== 'android' || typeof value.version !== 'string' || !RELEASE_VERSION.test(value.version)) {
+    throw new Error(`Muse Android: ${what} is invalid`)
+  }
+  try { downloadManifestFromBytes('android', value) }
+  catch (error) { throw new Error(`Muse Android: ${what} is invalid`, { cause: error }) }
+  return value
+}
+
+/** Read the live manifest with its ETag, or null when none was published. */
+async function readFeed() {
+  const response = await publicObject(ANDROID_FEED_KEY, 30_000)
   if (response.status === 404) {
     await response.body?.cancel()
     return null
@@ -154,14 +270,14 @@ async function currentFeed(plan) {
     chunks.push(chunk)
   }
   const bytes = Buffer.concat(chunks)
-  let value
-  try { value = JSON.parse(bytes.toString('utf8')) }
-  catch (error) { throw new Error('Muse Android: the current download feed is invalid', { cause: error }) }
-  if (value?.schemaVersion !== 1 || value.target !== 'android' || typeof value.version !== 'string' || !RELEASE_VERSION.test(value.version)) {
-    throw new Error('Muse Android: the current download feed is invalid')
-  }
-  try { downloadManifestFromBytes('android', value) }
-  catch (error) { throw new Error('Muse Android: the current download feed is invalid', { cause: error }) }
+  const etag = response.headers.get('etag')
+  return { value: androidManifestOf(bytes, 'the current download feed'), bytes, etag, size, sha256: createHash('sha256').update(bytes).digest('hex') }
+}
+
+async function currentFeed(plan) {
+  const live = await readFeed()
+  if (live === null) return null
+  const { value, etag, size, sha256 } = live
   const order = compareVersions(value.version, plan.manifest.version)
   if (order > 0) throw new Error('Muse Android: a newer version is already on the download page')
   const same = order === 0
@@ -169,13 +285,25 @@ async function currentFeed(plan) {
     || value.name !== plan.manifest.name || value.url !== plan.manifest.url)) {
     throw new Error('Muse Android: the download feed already names a different APK for this version')
   }
-  const etag = response.headers.get('etag')
   if (!same && (etag === null || !/^"[^"]+"$/u.test(etag))) throw new Error('Muse Android: the download feed has no strong ETag')
-  return { same, etag, size, sha256: createHash('sha256').update(bytes).digest('hex') }
+  return { same, etag, size, sha256 }
+}
+
+/** TOS answers HEAD for an APK on its default domain, with the object's MD5 as ETag for a single-request upload. */
+async function verifyArchived(key, md5, expectedSize) {
+  const response = await publicObject(key, 30_000, 'HEAD')
+  await response.body?.cancel()
+  if (!response.ok || response.headers.get('content-length') !== String(expectedSize) || response.headers.get('etag') !== `"${md5}"`) {
+    throw new Error('Muse Android: the archived APK differs from the verified APK')
+  }
 }
 
 async function verifyPublic(key, expected, expectedSize) {
-  const response = await publicObject(key)
+  await verifyBytes(publicObject(key), expected, expectedSize)
+}
+
+async function verifyBytes(request, expected, expectedSize) {
+  const response = await request
   if (!response.ok || !response.body) throw new Error('Muse Android: the public object is unavailable')
   const hash = createHash('sha256')
   let bytes = 0
@@ -187,16 +315,53 @@ async function verifyPublic(key, expected, expectedSize) {
   if (hash.digest('hex') !== expected || bytes !== expectedSize) throw new Error('Muse Android: the public object differs from the verified APK or manifest')
 }
 
-async function publishApk(path, plan) {
+function storeClient() {
   if (required('MUSE_TOS_BUCKET') !== 'muse' || required('MUSE_TOS_REGION') !== 'cn-beijing'
     || required('MUSE_TOS_S3_ENDPOINT') !== 'https://tos-s3-cn-beijing.volces.com'
     || required('MUSE_TOS_PUBLIC_BASE_URL') !== PUBLIC
     || required('MUSE_TOS_PREFIX') !== 'releases') throw new Error('Muse Android: upload destination differs from the sealed application feeds')
   const credentials = { accessKeyId: required('VOLCENGINE_ACCESS_KEY_ID'), secretAccessKey: required('VOLCENGINE_SECRET_ACCESS_KEY') }
-  const current = await currentFeed(plan)
-  const client = new S3Client({ region: 'cn-beijing', endpoint: 'https://tos-s3-cn-beijing.volces.com', credentials,
+  return new S3Client({ region: 'cn-beijing', endpoint: 'https://tos-s3-cn-beijing.volces.com', credentials,
     requestChecksumCalculation: 'WHEN_REQUIRED', responseChecksumValidation: 'WHEN_REQUIRED', maxAttempts: 1 })
+}
+
+async function putFeed(client, contents, current) {
+  const condition = current === null ? { IfNoneMatch: '*' } : { IfMatch: current.etag }
   try {
+    await client.send(new PutObjectCommand({ Bucket: 'muse', Key: ANDROID_FEED_KEY, Body: contents, ...condition,
+      ContentType: 'application/json', CacheControl: 'no-cache, max-age=0, must-revalidate' }), { abortSignal: AbortSignal.timeout(30_000) })
+  } catch (error) {
+    if (![409, 412].includes(error.$metadata?.httpStatusCode)) throw error
+    throw new Error('Muse Android: the download feed changed. Check the current version before retrying.', { cause: error })
+  }
+}
+
+/** Put back a saved manifest whose APK the gateway still serves.
+ * @param {string} file The saved download.json.
+ */
+async function restoreFeed(file) {
+  const bytes = await readFile(file)
+  const saved = androidManifestOf(bytes, 'the saved download feed')
+  const client = storeClient()
+  try {
+    await verifyBytes(fetch(saved.url, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(1_800_000) }), saved.sha256, saved.size)
+    const current = await readFeed()
+    if (current !== null && current.bytes.equals(bytes)) {
+      console.log(JSON.stringify({ stage: 'restored', version: saved.version, changed: false }))
+      return
+    }
+    if (current !== null && (current.etag === null || !/^"[^"]+"$/u.test(current.etag))) throw new Error('Muse Android: the download feed has no strong ETag')
+    await putFeed(client, bytes, current)
+    await verifyPublic(ANDROID_FEED_KEY, createHash('sha256').update(bytes).digest('hex'), bytes.length)
+    console.log(JSON.stringify({ stage: 'restored', version: saved.version, changed: true, replaced: current?.value.version ?? null }))
+  } finally { client.destroy() }
+}
+
+async function publishApk(path, plan, md5) {
+  const client = storeClient()
+  try {
+    const connection = serverConnection()
+    const current = await currentFeed(plan)
     if (!current?.same) {
       const stream = createReadStream(path)
       try {
@@ -213,19 +378,13 @@ async function publishApk(path, plan) {
         })
       }
     }
-    await verifyPublic(plan.apk.key, plan.apk.sha256, plan.apk.size)
+    await verifyArchived(plan.apk.key, md5, plan.apk.size)
     console.log(JSON.stringify({ stage: 'apk-verified', key: plan.apk.key, sha256: plan.apk.sha256, size: plan.apk.size }))
+    const copied = await copyToGateway(connection, path, { version: plan.manifest.version, name: plan.manifest.name, size: plan.apk.size })
+    await verifyBytes(fetch(plan.download.url, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(1_800_000) }), plan.apk.sha256, plan.apk.size)
+    console.log(JSON.stringify({ stage: 'download-verified', copied, url: plan.download.url }))
     const receipt = current?.same ? current : { sha256: plan.feed.sha256, size: Buffer.byteLength(plan.feed.contents) }
-    if (!current?.same) {
-      const condition = current === null ? { IfNoneMatch: '*' } : { IfMatch: current.etag }
-      try {
-        await client.send(new PutObjectCommand({ Bucket: 'muse', Key: plan.feed.key, Body: plan.feed.contents, ...condition,
-          ContentType: plan.feed.contentType, CacheControl: 'no-cache, max-age=0, must-revalidate' }), { abortSignal: AbortSignal.timeout(30_000) })
-      } catch (error) {
-        if (![409, 412].includes(error.$metadata?.httpStatusCode)) throw error
-        throw new Error('Muse Android: the download feed changed. Check the current version before retrying.', { cause: error })
-      }
-    }
+    if (!current?.same) await putFeed(client, plan.feed.contents, current)
     await verifyPublic(plan.feed.key, receipt.sha256, receipt.size)
     console.log(JSON.stringify({ stage: 'feed-verified', key: plan.feed.key, sha256: receipt.sha256 }))
     console.log(JSON.stringify({ stage: 'published', version: plan.manifest.version, url: plan.manifest.url }))
@@ -235,8 +394,13 @@ async function publishApk(path, plan) {
 async function main() {
   const { values } = parseArgs({ options: {
     apk: { type: 'string' }, version: { type: 'string' }, 'cert-sha256': { type: 'string' },
-    'released-at': { type: 'string' }, 'dry-run': { type: 'boolean', default: false },
+    'released-at': { type: 'string' }, 'dry-run': { type: 'boolean', default: false }, 'restore-feed': { type: 'string' },
   } })
+  if (values['restore-feed'] !== undefined) {
+    if (values.apk || values.version || values['dry-run']) throw new Error('Muse Android: --restore-feed takes no other option')
+    await restoreFeed(values['restore-feed'])
+    return
+  }
   if (!values.apk || !values.version || !values['cert-sha256']) throw new Error('Muse Android: --apk, --version and --cert-sha256 are required')
   if (!RELEASE_VERSION.test(values.version)) throw new Error('Muse Android: the version must be a plain release version such as 0.2.0')
   const expectedCert = values['cert-sha256'].replaceAll(':', '').toLowerCase()
@@ -248,7 +412,7 @@ async function main() {
   try {
     await copyFile(values.apk, apk, constants.COPYFILE_EXCL)
     await chmod(apk, 0o400)
-    const size = (await stat(apk)).size, sha256 = await digestOf(apk)
+    const size = (await stat(apk)).size, { sha256, md5 } = await digestsOf(apk)
     const env = toolEnvironment()
     const certs = certificateDigests(execFileSync(buildTool('apksigner'), ['verify', '--print-certs', apk], { encoding: 'utf8', env }))
     if (certs.length !== 1 || certs[0] !== expectedCert) throw new Error('Muse Android: the APK is not signed with the release key')
@@ -263,10 +427,10 @@ async function main() {
     const plan = androidPublishPlan({ version: values.version, releasedAt: values['released-at'] ?? new Date().toISOString(), size, sha256 })
     if (values['dry-run']) {
       console.log(JSON.stringify({ stage: 'validated', version: values.version, certificate: 'release', apk: plan.apk,
-        feed: { key: plan.feed.key, sha256: plan.feed.sha256 }, manifest: plan.manifest }))
+        download: plan.download, feed: { key: plan.feed.key, sha256: plan.feed.sha256 }, manifest: plan.manifest }))
       return
     }
-    await publishApk(apk, plan)
+    await publishApk(apk, plan, md5)
   } finally { await rm(directory, { recursive: true, force: true }) }
 }
 

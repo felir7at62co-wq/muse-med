@@ -10,6 +10,72 @@
 
 钱卡会单独显示报价。「确认」按钮也带同一个金额，说明展开后滚到按钮仍能看见报价。旧电脑未传报价或本次未定价时，手机只接受「不做了」，也可回电脑核对。
 
+## 应用内更新
+
+App 打开时检查有没有新版本，之后每 4 小时最多查一次（设置 →「应用更新」可以关掉自动检查）。它读 Muse 的版本信息 `https://muse.tos-cn-beijing.volces.com/releases/feeds/android/download.json`，地址写在 [mobile/muse-gateway.json](mobile/muse-gateway.json) 的 `androidUpdateFeed`。有新版本时，「应用更新」一行显示「有新版本」，点进去下载。App 从版本信息里的地址下载 APK，算出 SHA-256，和版本信息里写的一致才让安装；地址必须是 https。「打开下载页」打开网关上的 `/console/download#mobile`。
+
+版本信息读 TOS 上的这一份，是因为发版脚本只写这一个文件，写之前核对旧内容，写完再读回来核对；下载页读的也是它；它不依赖网关或管理台跑的是哪个版本。网关的 `/downloads/` 给所有文件设了一年的缓存，只适合放不再改的 APK，不适合放会变的版本信息。
+
+APK 从网关下载，地址是 `https://muse.aigc-pipeline.cn/downloads/android/<版本>/Muse-<版本>.apk`。TOS 自己的域名不让下载 APK（回答 400 `ApkDownloadForbidden`）。网关的 nginx 把 `/downloads/` 指到服务器上的 `/srv/muse-downloads/`（配置在 `/etc/nginx/muse-downloads.locations.conf`），发版脚本把 APK 拷到那里，所以每发一版都能直接下载。TOS 上 `releases/android/<版本>/` 另存一份，作为备份。
+
+0.2.1 里没有打开更新检查。装着 0.2.1 的手机，要从下载页手动装一次新版，之后才能在 App 里更新。
+
+## 出一个新版本
+
+在 Mac 上、仓库根目录，一条命令走完：
+
+```sh
+sh third_party/muse-android/scripts/release-apk.sh 0.2.2
+sh third_party/muse-android/scripts/release-apk.sh 0.2.2 --publish
+```
+
+第一条只构建和检查，什么都不上传；没问题再跑第二条，它会重做检查，然后发布。[scripts/release-apk.sh](scripts/release-apk.sh) 依次做这些事：
+
+1. 检查工作区没有未提交的改动，并且版本号比线上版本信息里的高。
+2. 把 `mobile/package.json` 和 `package-lock.json` 改成这个版本，并提交。安卓按版本号算 versionCode，版本越高数字越大。
+3. 跑 App 的类型检查和测试。
+4. 用正式签名钥匙构建连公司网关的 APK（[scripts/build-apk.sh](scripts/build-apk.sh)，`MUSE_RELEASE_SIGNING=1`），放在 `.artifacts/mobile-app/apk/Muse-<版本>-release-company.apk`。
+5. 用 [publish-muse-android.mjs](../../apps/desktop/scripts/publish-muse-android.mjs) `--dry-run` 核对：签名证书和 `~/.muse-android/release/muse-release.sha256` 一致，包名、版本号、网关标记都对。
+6. 加 `--publish` 时：先把线上的版本信息存到 `.artifacts/mobile-app/apk/download-before-<版本>.json`；APK 传到 TOS 备份，读回大小和 MD5 核对；APK 通过 ssh 拷到服务器的 `/srv/muse-downloads/android/<版本>/`，再从网关地址下载一遍核对 SHA-256；最后改版本信息并读回核对。
+7. 从网关地址再下载一次，确认用户能下到。
+
+发布要准备三样东西：钥匙串里的正式签名密码（`muse-android-release`，见 [scripts/build-apk.sh](scripts/build-apk.sh)）；终端里的 TOS 环境变量 `MUSE_TOS_BUCKET`、`MUSE_TOS_REGION`、`MUSE_TOS_S3_ENDPOINT`、`MUSE_TOS_PUBLIC_BASE_URL`、`MUSE_TOS_PREFIX`、`VOLCENGINE_ACCESS_KEY_ID`、`VOLCENGINE_SECRET_ACCESS_KEY`；到服务器的 ssh 主连接 `~/.ssh/muse-server-control`（和 [deploy/console/release.sh](../../deploy/console/release.sh) 用同一条，`MUSE_RELEASE_MASTER`、`MUSE_RELEASE_SERVER`、`MUSE_RELEASE_DIRECT` 的含义也一样）。脚本不打印密码和密钥。
+
+从 main 出包。以前从别的分支发过的版本，它的修复要先合进 main，否则新版会把那些修复丢掉。已经发出去的文件不会被覆盖：同一个版本号只能对应一个 APK。
+
+## 出了问题怎么撤回
+
+安卓不允许装回更低的版本。已经装上新版的手机，只能靠再发一个更高的版本来修好。
+
+要马上停止推送有问题的版本，把发布前存下的版本信息放回去：
+
+```sh
+node apps/desktop/scripts/publish-muse-android.mjs --restore-feed .artifacts/mobile-app/apk/download-before-0.2.2.json
+```
+
+它先确认那个旧版本的 APK 还能从网关下载，再把版本信息换回去。之后下载页给的是旧版本，还没更新的手机也不会再提示更新；已经装上新版的手机不受影响。APK 文件都保留，不删除。
+
+## 跟上游 DS Bot 同步
+
+[MUSE_SOURCE.json](MUSE_SOURCE.json) 记着导入的上游版本（`version`、`revision`）和把上游文件原样放进仓库的那次提交（`stagedCommit`）。`git diff <stagedCommit> -- third_party/muse-android/mobile` 列出 Muse 改过的全部地方，代码里 Muse 改的地方用 `Muse:` 注释标出。`ds-bot/` 下的文件不要手改，它们由 [scripts/sync-ds-bot.mjs](scripts/sync-ds-bot.mjs) 从 `third_party/plugins/ds-bot` 复制。
+
+同步一个新的上游版本：
+
+1. 新开一个分支，把 Muse 的改动存成补丁：`git diff <旧 stagedCommit> HEAD -- third_party/muse-android/mobile third_party/muse-android/link > muse-android.patch`。
+2. 用上游新版本的 `mobile/`、`link/src`、`ds-bot/src/client/avatar` 原样替换仓库里的这几处，单独提交一次。这次提交就是新的 `stagedCommit`。
+3. `git apply -3 muse-android.patch` 把 Muse 的改动放回去，逐个解决冲突。
+4. 运行 `node third_party/muse-android/scripts/sync-ds-bot.mjs`，更新 `MUSE_SOURCE.json` 的 `version`、`revision`、`stagedCommit`。
+5. 跑类型检查、测试，构建一个测试包在手机上试过，再按上面的步骤发版。
+
+同步时要保留这些 Muse 自己的改动：
+
+- 应用本身：包名 `cn.aigcpipeline.muse`、名字、图标和启动页（`app.json`、`assets/muse/`、`plugins/muse-splash.js`），Muse 自己的版本号和 versionCode 规则（`package.json`、`app.config.js`），正式签名（`plugins/android-release-signing.js`、`scripts/build-apk.sh`）。
+- 网关登录和「我的电脑」：`src/muse/` 里的登录、网关连接和电脑列表，`src/connection.ts`，`App.tsx` 里的登录页，`muse-gateway.json`，以及 `plugins/android-native.js` 写进 APK 的网关标记和包名替换。
+- 应用内更新：`src/team/app-update.ts`、`src/team/app-update-store.ts`、`src/muse/release.ts`、`src/screens/AppUpdate.tsx`、`Settings.tsx` 里的「应用更新」入口、原生下载器的 `Muse-Android` 标识。不要恢复上游查 GitHub 的更新检查。
+- 解锁：`src/team/gated.ts`、`src/team/gate.ts`。
+- Muse 的首页、收件箱、钱卡和进度页（`src/muse/`、`src/nav/`），只保留手机自己设置项的设置页（`src/screens/Settings.tsx`）。
+- 发版：`scripts/release-apk.sh` 和 [publish-muse-android.mjs](../../apps/desktop/scripts/publish-muse-android.mjs)。
+
 ## 在 Mac 上构建
 
 准备 Node 24、JDK 17 和安卓 SDK 36。可以通过 `JAVA_HOME` 和 `ANDROID_HOME` 指定本机安装目录。以下命令在仓库根目录安装依赖并构建 APK。

@@ -6,12 +6,14 @@ import {
   RELEASE_NOTES,
   selectReleaseNotes,
 } from '../../../ds-bot/src/shared/release-notes.js'
+import { DOWNLOAD_PAGE_URL } from '../muse/release.ts'
 import { currentAppVersion } from '../team/app-version.ts'
 import { closeMobileReleaseNotes, useMobileReleaseNotes, type MobileReleaseNotesEntry } from '../team/release-notes.ts'
 import { getLang, t } from './i18n.ts'
 import { radius, shadow, type, useTheme } from './tokens.ts'
 
-const RELEASES_URL = 'https://github.com/Fei-Craft/DS-Bot/releases'
+// Muse: the download page, not DS Bot's GitHub releases.
+const RELEASES_URL = DOWNLOAD_PAGE_URL
 
 function activeLocale(): string {
   const pref = getLang()

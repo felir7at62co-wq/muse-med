@@ -70,8 +70,8 @@ export function Settings({ navigation }: { navigation?: any }) {
           options={[{ id: 'system', label: t('System') }, { id: 'light', label: t('Light') }, { id: 'dark', label: t('Dark') }]} />
         <Choice label={t('Language')} value={lang as 'system' | 'zh' | 'en'} onPick={next => { set('lang', next); setLang(next); bump(v => v + 1) }}
           options={[{ id: 'system', label: t('Follow system') }, { id: 'zh', label: '简体中文' }, { id: 'en', label: 'English' }]} />
-        {/* Muse: notifications come with the second version and updates with stage 4 (owner 11-30); the version is shown meanwhile. */}
-        <Row label={t('App update')} value={`v${appUpdate.currentVersion}`} />
+        {/* Muse: notifications come with the second version (owner 11-30). The Android app updates itself from Muse's download feed. */}
+        <Row label={t('App update')} value={updateSummary} onPress={appUpdate.supported ? () => navigation?.navigate('AppUpdate') : undefined} />
         <Choice label={t('Enter sends message')} value={enterMode(prefs, Platform.OS)} onPick={next => set('enterToSend', next)}
           options={[{ id: 'follow', label: t('Follow computer') }, { id: 'send', label: t('Always send') }, { id: 'newline', label: t('Always newline') }]} />
       </Section>

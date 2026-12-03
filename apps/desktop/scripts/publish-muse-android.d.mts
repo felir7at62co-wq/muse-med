@@ -3,19 +3,30 @@ import type { MuseDownloadManifest } from './muse-download-manifest.mjs'
 /** Where the download page reads the Android manifest. */
 export declare const ANDROID_FEED_KEY: string
 
-/** The two objects one Android release writes. */
+/** The folder nginx serves as `<gateway>/downloads/android/`. */
+export declare const ANDROID_DOWNLOAD_ROOT: string
+
+/** The three files one Android release writes. */
 export interface MuseAndroidPublishPlan {
   readonly apk: { readonly key: string; readonly size: number; readonly sha256: string; readonly contentType: string }
+  readonly download: { readonly path: string; readonly url: string }
   readonly feed: { readonly key: string; readonly contents: string; readonly sha256: string; readonly contentType: string }
   readonly manifest: MuseDownloadManifest
 }
 
 /**
- * The two objects one Android release writes.
+ * The three files one Android release writes.
  * @param facts The APK's verified version, release time, size and digest.
- * @returns The APK object, the manifest object and the manifest itself.
+ * @returns The archived APK object, the APK's place on the gateway server and its public address, the manifest object and the manifest itself.
  */
 export declare function androidPublishPlan(facts: { version: string; releasedAt: string; size: number; sha256: string }): MuseAndroidPublishPlan
+
+/**
+ * The command the server's login shell runs to receive one APK into the gateway's download folder.
+ * @param apk The verified version, file name and size.
+ * @returns One shell command line: `bash -c` with the install script in single quotes and plain-word arguments.
+ */
+export declare function gatewayInstallCommand(apk: { version: string; name: string; size: number }): string
 
 /**
  * The signing certificate digests `apksigner verify --print-certs` reports.

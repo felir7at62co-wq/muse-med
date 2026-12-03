@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native'
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native'
 import { readPrefs, writePrefs } from '../store.ts'
-import { formatMegabytes, LATEST_RELEASE_URL } from '../team/app-update.ts'
-import { saveUpdateMirror, useAppUpdate } from '../team/app-update-store.ts'
+import { DOWNLOAD_PAGE_URL } from '../muse/release.ts'
+import { formatMegabytes } from '../team/app-update.ts'
+import { useAppUpdate } from '../team/app-update-store.ts'
 import { t } from '../ui/i18n.ts'
 import { radius, type as typeScale, useTheme } from '../ui/tokens.ts'
 import {
@@ -16,45 +17,14 @@ export function AppUpdate({ navigation }: any) {
   const { p } = useTheme()
   const update = useAppUpdate()
   const [autoCheck, setAutoCheck] = useState(true)
-  const [mirror, setMirror] = useState('')
-  const [editingMirror, setEditingMirror] = useState(false)
-  const [mirrorDraft, setMirrorDraft] = useState('')
-  const [mirrorError, setMirrorError] = useState<string | null>(null)
 
   useEffect(() => {
-    void readPrefs().then(prefs => {
-      setAutoCheck(prefs.autoUpdate !== 'off')
-      const saved = prefs.updateMirror ?? ''
-      setMirror(saved)
-      setMirrorDraft(saved)
-    })
+    void readPrefs().then(prefs => setAutoCheck(prefs.autoUpdate !== 'off'))
   }, [])
 
   const toggleAutoCheck = (on: boolean) => {
     setAutoCheck(on)
     void writePrefs({ autoUpdate: on ? 'on' : 'off' })
-  }
-
-  const commitMirror = async () => {
-    setMirrorError(null)
-    const res = await saveUpdateMirror(mirrorDraft)
-    if (!res.ok) {
-      setMirrorError(t('Mirror address must start with https://'))
-      return
-    }
-    setMirror(res.value ?? '')
-    setMirrorDraft(res.value ?? '')
-    setEditingMirror(false)
-    void update.check()
-  }
-
-  const clearMirror = async () => {
-    setMirrorError(null)
-    await saveUpdateMirror('')
-    setMirror('')
-    setMirrorDraft('')
-    setEditingMirror(false)
-    void update.check()
   }
 
   const pct = update.progress >= 0 ? Math.round(update.progress * 100) : null
@@ -110,8 +80,9 @@ export function AppUpdate({ navigation }: any) {
     return { label: t('Check for updates'), disabled: false, onPress: () => void update.check() }
   })()
 
-  const openReleasePage = () => {
-    void Linking.openURL(update.release?.releasePageUrl ?? LATEST_RELEASE_URL)
+  // Muse: the download page, not DS Bot's GitHub releases.
+  const openDownloadPage = () => {
+    void Linking.openURL(DOWNLOAD_PAGE_URL)
   }
 
   return (
@@ -175,55 +146,15 @@ export function AppUpdate({ navigation }: any) {
           </Pressable>
         </View>
 
-        {update.hasUpdate && update.release?.notes ? (
-          <Section label={t('What is new')}>
-            <View style={styles.notesWrap}>
-              <Text style={[typeScale.small, { color: p.ink2, lineHeight: 20 }]}>
-                {update.release.notes.replace(/^#{1,6}\s+/gm, '')}
-              </Text>
-            </View>
-          </Section>
-        ) : null}
-
         <Section label={t('Preferences')}>
           <Row
             label={t('Auto-check for updates')}
             end={<Switch value={autoCheck} onValueChange={toggleAutoCheck} trackColor={{ false: p.line2, true: p.accent }} thumbColor={p.knob} />}
           />
-          <Row
-            label={t('Download mirror')}
-            value={mirror || t('Default')}
-            onPress={() => { setEditingMirror(open => !open); setMirrorError(null) }}
-          />
-          {editingMirror ? (
-            <View style={styles.mirrorBox}>
-              <TextInput
-                value={mirrorDraft}
-                onChangeText={setMirrorDraft}
-                placeholder="https://mirror.example.com/ds-bot"
-                placeholderTextColor={p.ink3}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="url"
-                style={[styles.field, typeScale.settingsRow, { color: p.ink, borderColor: p.line, backgroundColor: p.main }]}
-              />
-              {mirrorError !== null ? <Text style={[typeScale.small, { color: p.danger, marginTop: 6 }]}>{mirrorError}</Text> : null}
-              <View style={styles.mirrorActions}>
-                {mirror !== '' ? (
-                  <Pressable accessibilityRole="button" onPress={() => void clearMirror()} style={[styles.smallBtn, { backgroundColor: p.hover }]}>
-                    <Text style={[typeScale.small, { color: p.ink }]}>{t('Reset')}</Text>
-                  </Pressable>
-                ) : null}
-                <Pressable accessibilityRole="button" onPress={() => void commitMirror()} style={[styles.smallBtn, { backgroundColor: p.accent }]}>
-                  <Text style={[typeScale.small, { color: p.accentInk, fontWeight: '600' }]}>{t('Save')}</Text>
-                </Pressable>
-              </View>
-            </View>
-          ) : null}
           {update.phase !== 'checking' && update.hasUpdate ? (
             <Row label={t('Check again')} onPress={() => void update.check()} />
           ) : null}
-          <Row label={t('Open release page')} onPress={openReleasePage} />
+          <Row label={t('Open download page')} onPress={openDownloadPage} />
         </Section>
       </ScrollView>
     </Screen>
@@ -238,9 +169,4 @@ const styles = StyleSheet.create({
   errorBox: { paddingHorizontal: 16, paddingVertical: 10 },
   ctaWrap: { marginHorizontal: 14, marginTop: 16 },
   cta: { minHeight: 48, borderRadius: radius.pill, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
-  notesWrap: { paddingHorizontal: 16, paddingVertical: 12 },
-  mirrorBox: { paddingHorizontal: 16, paddingVertical: 12 },
-  field: { borderWidth: 1, borderRadius: radius.input, paddingHorizontal: 12, minHeight: 42, paddingVertical: 6 },
-  mirrorActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 10 },
-  smallBtn: { borderRadius: radius.input, paddingHorizontal: 14, minHeight: 36, alignItems: 'center', justifyContent: 'center' },
 })
