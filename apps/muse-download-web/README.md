@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-One screen about the Muse installers: what Muse is, which installer fits the visitor's machine (the 桌面端 block for Mac and Windows, each with its own version, file name, size and SHA-256, and the 手机端 block for the Android app with a code a computer visitor scans), and how to open an unsigned build on macOS and Windows or install the APK on Android. When the release feed has no Android entry the phone block says the app has not been released instead of showing an empty card or a dead link. The page carries no version, size or digest of its own; it reads what the release publish step wrote beside each update feed, so a new release changes the page without a new build.
+One screen about the Muse installers: what Muse is, which installer fits the visitor's machine (the 桌面端 block for Mac and Windows, each with its own version, file name, size and SHA-256, and the 手机端 block for the Android app with a code a computer visitor scans), and how to open an unsigned build on macOS and Windows or install the APK on Android. When the release feed has no Android entry the phone block says the app has not been released instead of showing an empty card or a dead link. Under the main download button for the visitor's machine, the first screen offers the 桌面端 and 手机端 blocks side by side as links to each block; on a phone, both the links and the download section put the phone block first. When Mac or Windows has no entry, its card stays and says it has not been released or cannot be read, without a download button. The page carries no version, size or digest of its own; it reads what the release publish step wrote beside each update feed, so a new release changes the page without a new build.
 
 The console serves the built files at `/console/download` and answers `/console/download/data.json` from the public object store. Nothing here is installed or run by Muse.
 
@@ -46,7 +46,7 @@ A release entry also names `name`, `size`, `sha256` and an https `url`. The cons
 ## Rendering and fallbacks
 
 - The hero's animation uses `shaders` (MIT), which needs WebGPU. A still gradient sits under it, and machines without WebGPU, with `prefers-reduced-motion: reduce`, or with a failed chunk load keep that gradient. Telemetry is disabled.
-- Platform detection reads `navigator.userAgent`, `navigator.platform` and `navigator.userAgentData.architecture`. An Intel Mac is told that only the Apple-silicon installer exists; a phone or unknown system sees a copy-the-link button and both blocks.
+- Platform detection reads `navigator.userAgent`, `navigator.platform` and `navigator.userAgentData.architecture`. An Intel Mac is told that only the Apple-silicon installer exists; an Android phone's main button downloads the Android app; an iPhone or unknown system sees a copy-the-link button, an iPhone sees a "no iPhone app yet" badge, and the phone block lists the iPhone card first, which says there is no app and offers no download.
 - `src/locales.ts` owns every string in Chinese and English. The page renders English when `document.documentElement.lang` starts with `en` or the address asks `?lang=en`, and Chinese otherwise.
 - Each download card shows the version, file name, size and SHA-256; the checksum folds open and carries a copy button.
 - The page is public: the console answers it without signing in and marks it `noindex`. Installer and promotional video addresses point at the public object store; everything else is served from the console's own origin.

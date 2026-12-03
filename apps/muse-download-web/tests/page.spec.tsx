@@ -42,9 +42,9 @@ describe('download page', () => {
     stubFetch(async () => new Response(JSON.stringify(feed), { status: 200 }))
     render(<App />)
     expect(await screen.findByText('1.3.3 · 最新')).toBeTruthy()
-    expect(screen.getByText('桌面端')).toBeTruthy()
-    expect(screen.getByText('手机端（安卓）')).toBeTruthy()
     const desktop = screen.getByTestId('desktop-downloads')
+    expect(within(desktop).getByText('桌面端')).toBeTruthy()
+    expect(within(screen.getByTestId('android-downloads')).getByText('手机端（安卓）')).toBeTruthy()
     const cards = (await screen.findAllByRole('heading', { level: 3 })).slice(0, 2)
     expect(cards.map(card => card.textContent)).toEqual(['Windows', 'Mac'])
     expect(within(desktop).getByText(win.name)).toBeTruthy()
@@ -174,14 +174,87 @@ describe('download page', () => {
     expect(screen.queryByText(/· 最新/u)).toBeNull()
   })
 
+  it('offers the desktop and the phone block from the first screen, desktop first on a computer', async () => {
+    appearAs('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'MacIntel')
+    stubFetch(async () => Response.json(withAndroid))
+    render(<App />)
+    expect((await screen.findAllByRole('link', { name: /下载 Mac 版/u }))[0]?.getAttribute('href')).toBe(mac.url)
+    const choices = within(screen.getByTestId('platform-choice')).getAllByRole('link')
+    expect(choices.map(choice => [choice.textContent, choice.getAttribute('href')])).toEqual([
+      ['桌面端（Mac / Windows）桌面端（Mac / Windows）', '#desktop'],
+      ['手机端（安卓）手机端（安卓）', '#mobile'],
+    ])
+    expect(choices.every(choice => choice.getAttribute('download') === null)).toBe(true)
+    expect(screen.getByTestId('desktop-downloads').id).toBe('desktop')
+    expect(screen.getByTestId('android-downloads').id).toBe('mobile')
+    const order = screen.getByTestId('desktop-downloads').compareDocumentPosition(screen.getByTestId('android-downloads'))
+    expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('leads with the phone block on an Android phone, in the choice and in the downloads section', async () => {
+    appearAs('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Mobile Safari/537.36', 'Linux armv81')
+    stubFetch(async () => Response.json(withAndroid))
+    render(<App />)
+    expect(await screen.findByText('0.2.0 · 最新')).toBeTruthy()
+    const choices = within(screen.getByTestId('platform-choice')).getAllByRole('link')
+    expect(choices.map(choice => choice.getAttribute('href'))).toEqual(['#mobile', '#desktop'])
+    const order = screen.getByTestId('android-downloads').compareDocumentPosition(screen.getByTestId('desktop-downloads'))
+    expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('tells an iPhone visitor there is no iPhone app, first in the phone block, without offering a download for it', async () => {
+    appearAs('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', 'iPhone')
+    stubFetch(async () => Response.json(withAndroid))
+    render(<App />)
+    expect(await screen.findByText('还没有 iPhone 版')).toBeTruthy()
+    const mobile = screen.getByTestId('android-downloads')
+    const order = mobile.compareDocumentPosition(screen.getByTestId('desktop-downloads'))
+    expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const cards = within(mobile).getAllByRole('heading', { level: 3 })
+    expect(cards.map(card => card.textContent)).toEqual(['iPhone', '安卓'])
+    const iphone = cardOf('iPhone')
+    expect(within(iphone).getByText('你的系统')).toBeTruthy()
+    expect(within(iphone).queryByRole('link')).toBeNull()
+    expect(screen.queryByRole('link', { name: /iPhone|iOS/u })).toBeNull()
+  })
+
+  it('keeps a card for a desktop platform with no release, says it is not out, and offers no dead download for it', async () => {
+    appearAs('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Win32')
+    stubFetch(async () => Response.json({ ...feed, releases: { 'mac-arm64': mac } }))
+    render(<App />)
+    const windows = await waitFor(() => cardOf('Windows'))
+    expect(within(windows).getByText('Windows 版还没有发布')).toBeTruthy()
+    expect(within(windows).queryByRole('link')).toBeNull()
+    expect(within(windows).queryByRole('button', { name: '重试' })).toBeNull()
+    expect(within(cardOf('Mac')).getByRole('link', { name: /下载 Mac 版/u }).getAttribute('href')).toBe(mac.url)
+    const hero = screen.getAllByRole('link', { name: /Windows 版还没有发布/u })[0]!
+    expect(hero.getAttribute('aria-disabled')).toBe('true')
+    expect(hero.getAttribute('href')).toBeNull()
+  })
+
+  it('retries a desktop platform whose manifest could not be read from its own card', async () => {
+    appearAs('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Win32')
+    let desktopRequests = 0
+    stubFetch(async (url) => {
+      if (url.endsWith('?target=android')) return Response.json(withAndroid)
+      return Response.json(++desktopRequests === 1 ? { ...feed, releases: { 'mac-arm64': mac }, unavailable: ['win-x64'] } : feed)
+    })
+    render(<App />)
+    const windows = await waitFor(() => cardOf('Windows'))
+    expect(within(windows).getByText('数据暂时读不到')).toBeTruthy()
+    fireEvent.click(within(windows).getByRole('button', { name: '重试' }))
+    expect((await screen.findAllByRole('link', { name: /下载 Windows 版/u }))[0]?.getAttribute('href')).toBe(win.url)
+    expect(desktopRequests).toBe(2)
+  })
+
   it('renders both blocks in English with sentence-case copy when the document declares English', async () => {
     document.documentElement.lang = 'en'
     appearAs('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Win32')
     stubFetch(async () => new Response(JSON.stringify(feed), { status: 200 }))
     render(<App />)
     expect(await screen.findByText('1.3.3 · Latest')).toBeTruthy()
-    expect(screen.getByText('Desktop')).toBeTruthy()
-    expect(screen.getByText('Mobile (Android)')).toBeTruthy()
+    expect(within(screen.getByTestId('desktop-downloads')).getByText('Desktop')).toBeTruthy()
+    expect(within(screen.getByTestId('android-downloads')).getByText('Mobile (Android)')).toBeTruthy()
     expect(screen.getByText(en.desktopBody)).toBeTruthy()
     expect(screen.getByText(en.androidEmpty)).toBeTruthy()
     expect(screen.getAllByText('File name').length).toBe(2)

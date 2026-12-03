@@ -35,10 +35,20 @@ export interface Feed {
   readonly unavailable?: readonly Target[]
 }
 
-/** How the page treats the visitor's machine. */
-export type Visitor = 'mac-arm64' | 'win-x64' | 'mac-intel' | 'android' | 'other'
+/** How the page treats the visitor's machine; `ios` is an iPhone, iPad or iPod, for which Muse has no app. */
+export type Visitor = 'mac-arm64' | 'win-x64' | 'mac-intel' | 'android' | 'ios' | 'other'
 
 const TARGETS: readonly Target[] = ['mac-arm64', 'win-x64', 'android']
+
+/** The desktop targets, in the order the page lists them when the visitor's own system does not come first. */
+export const DESKTOP_TARGETS: readonly Target[] = ['mac-arm64', 'win-x64']
+
+/**
+ * Whether the visitor is on a phone, so the page leads with its 手机端 block.
+ * @param visitor Result of {@link visitorOf}.
+ * @returns True for Android and iOS devices.
+ */
+export const isPhone = (visitor: Visitor): boolean => visitor === 'android' || visitor === 'ios'
 
 /**
  * Whether a target is the desktop app (the page's 电脑版 block) rather than the phone app (手机版).
@@ -119,13 +129,13 @@ export async function architectureOf(agent: UserAgentHints | undefined): Promise
  * @param userAgent `navigator.userAgent`.
  * @param platform `navigator.platform` (the deprecated property Safari still answers).
  * @param architecture `navigator.userAgentData?.architecture`, when the browser offers it.
- * @returns The matching target, an Intel Mac, an Android phone, or `other` when the page cannot tell (an iPhone among them).
+ * @returns The matching target, an Intel Mac, an Android phone, an iOS device, or `other` when the page cannot tell.
  */
 export function visitorOf(userAgent: string, platform: string, architecture?: string): Visitor {
   const agent = userAgent.toLowerCase()
   if (/windows|win32|win64/u.test(agent) || /^win/u.test(platform)) return 'win-x64'
   if (/android/u.test(agent)) return 'android'
-  if (/iphone|ipad|ipod/u.test(agent)) return 'other'
+  if (/iphone|ipad|ipod/u.test(agent)) return 'ios'
   const mac = /macintosh|mac os x/u.test(agent) || /^mac/u.test(platform)
   if (!mac) return 'other'
   return architecture === 'x86' ? 'mac-intel' : 'mac-arm64'

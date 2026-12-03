@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { ArrowRight, Check, Clock, Copy as CopyIcon, Menu, Play, X } from 'lucide-react'
 import { ShaderBackdrop } from './background'
 import { copyFor, localeOf } from './locales'
-import { PAGE_BASE, architectureOf, featuredTarget, fetchFeed, formatBytes, formatDay, isDesktop, targetName, visitorOf } from './manifest'
+import { DESKTOP_TARGETS, PAGE_BASE, architectureOf, featuredTarget, fetchFeed, formatBytes, formatDay, isDesktop, isPhone, targetName, visitorOf } from './manifest'
 import { qrDataUrl } from './qr'
 import type { Feed, Release, Target, TargetLanguage, UserAgentHints, Visitor } from './manifest'
 import type { Copy, Locale } from './locales'
@@ -23,7 +23,7 @@ function RollButton({ href, children, tone }: { href?: string; children: string;
     ? 'bg-[#F26522] text-white hover:bg-[#e05a1a]'
     : tone === 'ink'
       ? 'bg-gray-900 text-white hover:bg-black'
-      : 'bg-white text-gray-900 hover:bg-gray-50'
+      : 'bg-white text-gray-900 shadow-[0_2px_8px_rgba(0,0,0,0.08)] hover:bg-gray-50'
   const circle = tone === 'ink' ? 'bg-white text-gray-900' : 'bg-white text-[#F26522]'
   const label = (
     <>
@@ -77,7 +77,6 @@ function CopyButton({ value, label, copied }: { value: string; label: string; co
   )
 }
 
-/** One platform's card: name, version, file name, size, digest and the download button. */
 /** Props of one platform's download card. */
 interface DownloadCardProps {
   readonly target: Target
@@ -87,14 +86,19 @@ interface DownloadCardProps {
   readonly language: TargetLanguage
   /** Show a code a phone scans to download, for the phone app's card seen on a computer. */
   readonly qr?: boolean
+  /** What the card says when the platform has no release: not published yet, or its manifest could not be read. */
+  readonly note?: string
+  /** Shown as a retry button beside the note when the platform's manifest could not be read. */
+  readonly onRetry?: () => void
 }
 
-function DownloadCard({ target, release, featured, copy, language, qr = false }: DownloadCardProps): React.JSX.Element {
+/** One platform's card: name, version, file name, size, digest and the download button, or why there is none. */
+function DownloadCard({ target, release, featured, copy, language, qr = false, note, onRetry }: DownloadCardProps): React.JSX.Element {
   const day = formatDay(release?.releasedAt ?? null)
   const code = useMemo(() => (qr && release ? qrDataUrl(release.url) : null), [qr, release])
   const name = targetName(target, language)
   return (
-    <article className={`flex flex-col gap-4 rounded-2xl border p-6 transition-shadow sm:p-7 ${featured ? 'border-gray-900 shadow-[0_10px_40px_rgba(0,0,0,0.08)]' : 'border-gray-200'} bg-white`}>
+    <article className={`flex flex-col gap-4 rounded-2xl border p-6 transition-shadow sm:p-7 ${featured ? 'border-gray-900 shadow-[0_10px_40px_rgba(0,0,0,0.08)]' : release || onRetry ? 'border-gray-200' : 'border-dashed border-gray-300'} bg-white`}>
       <div className="flex items-baseline justify-between gap-4">
         <h3 className="text-[17px] font-semibold text-gray-900">{name}</h3>
         {featured && <span className="rounded-full bg-gray-900 px-2 py-0.5 text-[10px] font-medium text-white">{copy.yourSystem}</span>}
@@ -131,7 +135,10 @@ function DownloadCard({ target, release, featured, copy, language, qr = false }:
           </div>
         </>
       ) : (
-        <p className="text-[13px] text-gray-500">{copy.noRelease}</p>
+        <div>
+          <p className="text-[13.5px] leading-relaxed text-gray-600" role="status">{note ?? copy.noRelease}</p>
+          {onRetry && <button type="button" onClick={onRetry} className="mt-3 rounded-full bg-gray-900 px-4 py-1.5 text-[13px] font-medium text-white">{copy.retry}</button>}
+        </div>
       )}
     </article>
   )
@@ -259,25 +266,27 @@ export default function App(): React.JSX.Element {
     return () => { live = false }
   }, [])
   const visitor: Visitor = useMemo(() => visitorOf(navigator.userAgent, navigator.platform, architecture), [architecture])
-  const desktopReleases = useMemo(() => {
-    const releases = desktopFeed?.releases.filter(release => isDesktop(release.target)) ?? []
-    const featured = featuredTarget(visitor)
-    const rank = (target: Target): number => (target === featured ? 0 : target === 'mac-arm64' ? 1 : target === 'win-x64' ? 2 : 3)
-    return releases.sort((left, right) => rank(left.target) - rank(right.target) || left.target.localeCompare(right.target))
-  }, [desktopFeed, visitor])
+  const featured = featuredTarget(visitor)
+  const desktopReleases = desktopFeed?.releases.filter(release => isDesktop(release.target)) ?? []
+  // The visitor's own desktop system first; every desktop target keeps a card, released or not.
+  const desktopOrder = DESKTOP_TARGETS.filter(target => target === featured).concat(DESKTOP_TARGETS.filter(target => target !== featured))
   const androidRelease = androidFeed?.releases.find(release => release.target === 'android')
   const androidVisitor = visitor === 'android'
-  const featuredRelease = androidVisitor ? androidRelease : desktopReleases.find(release => release.target === featuredTarget(visitor))
+  const iosVisitor = visitor === 'ios'
+  const mobileFirst = isPhone(visitor)
+  const featuredFeed = androidVisitor ? androidFeed : desktopFeed
+  const featuredRelease = androidVisitor ? androidRelease : desktopReleases.find(release => release.target === featured)
   const mainTarget = featuredRelease?.target
   const desktopLoading = desktopFeed === undefined
   const androidLoading = androidFeed === undefined
   const androidUnavailable = androidFeed === null || androidFeed?.unavailable?.includes('android') === true
-  const desktopMissing = !desktopLoading && desktopReleases.length === 0
-  const heroLoading = androidVisitor ? androidLoading : desktopLoading
-  const heroUnavailable = androidVisitor ? androidUnavailable && !androidRelease : desktopMissing
-  const heroStale = androidVisitor ? androidFeed?.stale : desktopFeed?.stale
-  const heroLabel = heroUnavailable ? (androidVisitor ? copy.androidUnavailable : copy.noRelease)
-    : copy.download
+  const heroLoading = featuredFeed === undefined
+  const featuredUnreadable = featuredFeed === null || (featured !== null && featuredFeed?.unavailable?.includes(featured) === true)
+  const heroUnavailable = featured !== null && !featuredRelease && featuredUnreadable
+  const heroStale = featuredFeed?.stale
+  const heroLabel = heroLoading || featured === null ? copy.download
+    : heroUnavailable ? (androidVisitor ? copy.androidUnavailable : copy.noRelease)
+      : copy.notReleased(targetName(featured, locale))
   // The newest release across platforms; the platforms are released on their own days.
   const latestRelease = [...desktopReleases.map(release => release.releasedAt), androidRelease?.releasedAt ?? null]
     .filter((day): day is string => day !== null).sort().at(-1) ?? null
@@ -346,7 +355,7 @@ export default function App(): React.JSX.Element {
                 ? <RollButton tone="orange">{copy.intelMacButton}</RollButton>
                 : featuredRelease
                   ? <RollButton href={featuredRelease.url} tone="orange">{copy.downloadFor(targetName(featuredRelease.target, locale))}</RollButton>
-                  : visitor === 'other'
+                  : featured === null
                     ? <button type="button" onClick={() => { void shareLink() }} className="group inline-flex items-center rounded-full bg-[#F26522] py-2 pl-5 pr-2 text-[13px] font-medium text-white transition-colors duration-300 hover:bg-[#e05a1a] sm:pl-6">
                       <span className="mr-2">{linkCopied ? copy.copied : copy.copyLink}</span>
                       <span className="grid h-7 w-7 place-items-center rounded-full bg-white text-[#F26522]"><ArrowRight size={14} className={`transition-transform duration-500 ${EASE} group-hover:-rotate-45`} /></span>
@@ -354,10 +363,15 @@ export default function App(): React.JSX.Element {
                     : <RollButton tone="orange">{heroLabel}</RollButton>}
               <span className="inline-flex w-fit items-center gap-2 rounded-[4px] bg-white px-3 py-2 text-[13px] font-medium shadow-[0_2px_8px_rgba(0,0,0,0.08)] sm:px-3.5">
                 <span className={`h-2 w-2 rounded-full ${featuredRelease && !heroStale ? 'bg-[#F26522]' : 'bg-gray-300'}`} aria-hidden="true" />
-                {featuredRelease && visitor !== 'mac-intel' ? `${featuredRelease.version}${heroStale ? '' : ` · ${copy.latest}`}` : copy.heroBadge}
+                {featuredRelease && visitor !== 'mac-intel' ? `${featuredRelease.version}${heroStale ? '' : ` · ${copy.latest}`}` : iosVisitor ? copy.iphoneBadge : copy.heroBadge}
                 {heroUnavailable && <button type="button" onClick={androidVisitor ? retryAndroid : retryDesktop} className="ml-1 text-[12px] text-gray-500 underline underline-offset-2">{copy.retry}</button>}
               </span>
             </div>
+            <nav className="mt-4 flex flex-wrap gap-3 sm:mt-5" aria-label={copy.sectionTwo.label} data-testid="platform-choice">
+              {(mobileFirst ? ['mobile', 'desktop'] as const : ['desktop', 'mobile'] as const).map(group => (
+                <RollButton key={group} href={`#${group}`} tone="white">{copy.choice[group]}</RollButton>
+              ))}
+            </nav>
             {visitor === 'mac-intel' && <p className="mt-4 max-w-[560px] text-[13px] leading-relaxed text-gray-600">{copy.intelMac}</p>}
             {heroLoading && <p className="mt-4 text-[13px] text-gray-500">{copy.loading}</p>}
           </div>
@@ -403,50 +417,74 @@ export default function App(): React.JSX.Element {
         </div>
       </section>
 
-      <section className="bg-[#F5F5F5] pt-16 pb-16 sm:pt-20 sm:pb-20 lg:pt-28 lg:pb-28">
+      <section className="bg-[#F5F5F5] pt-16 pb-16 sm:pt-20 sm:pb-20 lg:pt-28 lg:pb-28" id="downloads">
         <div className="mx-auto w-full max-w-[1440px] px-5 sm:px-8 lg:px-12">
           <SectionMark number={copy.sectionTwo.number} label={copy.sectionTwo.label} dark />
           <h2 className="mb-6 max-w-[900px] text-[clamp(1.75rem,7vw,4.2rem)] font-medium leading-[1.08] tracking-[-0.03em] text-gray-900 sm:text-[clamp(2.5rem,5vw,4.2rem)]">{copy.sectionTwoHeading}</h2>
           <p className="mb-10 max-w-[620px] text-[14px] leading-relaxed text-gray-600 sm:mb-14">{copy.sectionTwoBody}</p>
-          <div data-testid="desktop-downloads">
-            <p className="mb-2 text-[15px] font-medium text-gray-900 sm:text-[17px]" id="downloads">{copy.desktopHeading}</p>
-            <p className="mb-5 max-w-[560px] text-[13px] leading-relaxed text-gray-600 sm:mb-7">{copy.desktopBody}</p>
-            <div className="grid grid-cols-1 gap-5 md:grid-cols-2 sm:gap-6 lg:gap-7">
-              {desktopLoading && [0, 1].map(index => (
-                <div key={index} className="h-[280px] animate-pulse rounded-2xl border border-gray-200 bg-white" aria-hidden="true" />
-              ))}
-              {desktopReleases.map(release => (
-                <DownloadCard key={release.target} target={release.target} release={release} copy={copy} language={locale} featured={release.target === mainTarget && visitor !== 'mac-intel'} />
-              ))}
-              {desktopMissing && (
-                <div className="rounded-2xl border border-gray-200 bg-white p-6 md:col-span-2 sm:p-7">
-                  <p className="text-[14px] text-gray-700">{copy.noRelease}</p>
-                  <button type="button" onClick={retryDesktop} className="mt-3 rounded-full bg-gray-900 px-4 py-1.5 text-[13px] font-medium text-white">{copy.retry}</button>
+          {(mobileFirst ? ['mobile', 'desktop'] as const : ['desktop', 'mobile'] as const).map((group, index) => {
+            // The second block sits under a rule; a phone visitor sees the 手机端 block first.
+            const placement = index === 0 ? '' : 'mt-12 border-t border-gray-200 pt-10 sm:mt-16 sm:pt-14'
+            if (group === 'desktop') {
+              return (
+                <div key={group} data-testid="desktop-downloads" id="desktop" className={placement}>
+                  <p className="mb-2 text-[15px] font-medium text-gray-900 sm:text-[17px]">{copy.desktopHeading}</p>
+                  <p className="mb-5 max-w-[560px] text-[13px] leading-relaxed text-gray-600 sm:mb-7">{copy.desktopBody}</p>
+                  <div className="grid grid-cols-1 gap-5 md:grid-cols-2 sm:gap-6 lg:gap-7">
+                    {desktopLoading && [0, 1].map(slot => (
+                      <div key={slot} className="h-[280px] animate-pulse rounded-2xl border border-gray-200 bg-white" aria-hidden="true" />
+                    ))}
+                    {desktopFeed === null && (
+                      <div className="rounded-2xl border border-gray-200 bg-white p-6 md:col-span-2 sm:p-7">
+                        <p className="text-[14px] text-gray-700">{copy.noRelease}</p>
+                        <button type="button" onClick={retryDesktop} className="mt-3 rounded-full bg-gray-900 px-4 py-1.5 text-[13px] font-medium text-white">{copy.retry}</button>
+                      </div>
+                    )}
+                    {desktopFeed && desktopOrder.map((target) => {
+                      const release = desktopReleases.find(entry => entry.target === target)
+                      const unreadable = desktopFeed.unavailable?.includes(target) === true
+                      return (
+                        <DownloadCard key={target} target={target} release={release} copy={copy} language={locale}
+                          featured={release !== undefined && target === mainTarget && visitor !== 'mac-intel'}
+                          note={unreadable ? copy.noRelease : copy.notReleased(targetName(target, locale))}
+                          {...unreadable ? { onRetry: retryDesktop } : {}} />
+                      )
+                    })}
+                  </div>
                 </div>
-              )}
-            </div>
-          </div>
-          <div data-testid="android-downloads" className="mt-12 border-t border-gray-200 pt-10 sm:mt-16 sm:pt-14">
-            <p className="mb-2 text-[15px] font-medium text-gray-900 sm:text-[17px]" id="mobile">{copy.androidHeading}</p>
-            <p className="mb-5 max-w-[560px] text-[13px] leading-relaxed text-gray-600 sm:mb-7">{copy.androidBody}</p>
-            <div className="grid grid-cols-1 gap-5 md:grid-cols-2 sm:gap-6 lg:gap-7">
-              {androidLoading
-                ? <div className="h-[280px] animate-pulse rounded-2xl border border-gray-200 bg-white" aria-hidden="true" />
-                : androidRelease
-                  ? <DownloadCard target="android" release={androidRelease} copy={copy} language={locale} featured={androidVisitor} qr={!androidVisitor} />
-                  : (
-                    <article className={`rounded-2xl border bg-white p-6 sm:p-7 ${androidUnavailable ? 'border-gray-200' : 'border-dashed border-gray-300'}`}>
-                      <h3 className="mb-3 text-[17px] font-semibold text-gray-900">{targetName('android', locale)}</h3>
-                      <p className="text-[13.5px] leading-relaxed text-gray-600" role="status">{androidUnavailable ? copy.androidUnavailable : copy.androidEmpty}</p>
-                      {androidUnavailable && <button type="button" onClick={retryAndroid} className="mt-3 rounded-full bg-gray-900 px-4 py-1.5 text-[13px] font-medium text-white">{copy.retry}</button>}
-                    </article>
-                  )}
-              <article className="rounded-2xl border border-gray-200 bg-white p-6 sm:p-7">
-                <h3 className="mb-3 text-[17px] font-semibold text-gray-900">{copy.iphoneTitle}</h3>
+              )
+            }
+            const androidCard = androidLoading
+              ? <div key="android" className="h-[280px] animate-pulse rounded-2xl border border-gray-200 bg-white" aria-hidden="true" />
+              : androidRelease
+                ? <DownloadCard key="android" target="android" release={androidRelease} copy={copy} language={locale} featured={androidVisitor} qr={!androidVisitor} />
+                : (
+                  <article key="android" className={`rounded-2xl border bg-white p-6 sm:p-7 ${androidUnavailable ? 'border-gray-200' : 'border-dashed border-gray-300'}`}>
+                    <h3 className="mb-3 text-[17px] font-semibold text-gray-900">{targetName('android', locale)}</h3>
+                    <p className="text-[13.5px] leading-relaxed text-gray-600" role="status">{androidUnavailable ? copy.androidUnavailable : copy.androidEmpty}</p>
+                    {androidUnavailable && <button type="button" onClick={retryAndroid} className="mt-3 rounded-full bg-gray-900 px-4 py-1.5 text-[13px] font-medium text-white">{copy.retry}</button>}
+                  </article>
+                )
+            // There is no iPhone app: the card says so and offers nothing to download, and an iPhone visitor sees it first.
+            const iphoneCard = (
+              <article key="iphone" className={`rounded-2xl border bg-white p-6 sm:p-7 ${iosVisitor ? 'border-gray-900 shadow-[0_10px_40px_rgba(0,0,0,0.08)]' : 'border-gray-200'}`}>
+                <div className="mb-3 flex items-baseline justify-between gap-4">
+                  <h3 className="text-[17px] font-semibold text-gray-900">{copy.iphoneTitle}</h3>
+                  {iosVisitor && <span className="rounded-full bg-gray-900 px-2 py-0.5 text-[10px] font-medium text-white">{copy.yourSystem}</span>}
+                </div>
                 <p className="text-[13.5px] leading-relaxed text-gray-600">{copy.iphoneBody}</p>
               </article>
-            </div>
-          </div>
+            )
+            return (
+              <div key={group} data-testid="android-downloads" id="mobile" className={placement}>
+                <p className="mb-2 text-[15px] font-medium text-gray-900 sm:text-[17px]">{copy.androidHeading}</p>
+                <p className="mb-5 max-w-[560px] text-[13px] leading-relaxed text-gray-600 sm:mb-7">{copy.androidBody}</p>
+                <div className="grid grid-cols-1 gap-5 md:grid-cols-2 sm:gap-6 lg:gap-7">
+                  {iosVisitor ? [iphoneCard, androidCard] : [androidCard, iphoneCard]}
+                </div>
+              </div>
+            )
+          })}
           {(desktopFeed?.stale || androidFeed?.stale) && <p className="mt-4 text-[12px] text-gray-500">{copy.staleNote}</p>}
         </div>
       </section>
