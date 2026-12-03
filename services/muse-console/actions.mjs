@@ -3,8 +3,8 @@
  * what is written once.
  *
  * Each action takes the request context (server.mjs `contextOf`) and a plain input: it checks the viewer's rights, makes
- * and records the change, and returns what the store returned. It throws an error whose `status` says why: 403 when the
- * viewer may not, 404 when the subject does not exist, 400 for a bad input, 409 when the subject's state refuses it
+ * and records the change, and returns what the store returned. Errors created here carry a stable `code` and an HTTP
+ * `status`: 403 when the viewer may not, 404 when the subject does not exist, 400 for a bad input, 409 when the subject's state refuses it
  * (`message` is the store's code, for example `claimed_by_other` with the `claim`, `final_locked`, `version_changed`).
  * Callers turn those into pages or answers; nothing here renders or reads a request.
  */
@@ -18,7 +18,7 @@ import {currentPeople,groupPeople,writeViewers,quotaTick} from './cycle.mjs';
 import {clearMovedQuotas,restoreShare} from './quota.mjs';
 import {TAG_SETS,TAG_COLORS,createTask,saveTask,deleteTask,getTask,addTag,renameTag,colorTag,moveTag,dropTag,undoBatches,restoreTask,restoreSet} from './tasks.mjs';
 
-const refuse=(code,status)=>Object.assign(Error(code),{status});
+const refuse=(code,status)=>Object.assign(Error(code),{code,status});
 const stoppedNow=(ctx,id)=>ctx.org.current()?.members.some(member=>member.id===id&&member.disabled===true)===true;
 
 // ---- 剧本库 ----

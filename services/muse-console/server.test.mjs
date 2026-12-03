@@ -2182,7 +2182,7 @@ test('a stopped assignment target is refused for a web dispatch and a previously
   assert.equal(confirmed.status,409);
   assert.equal((await confirmed.json()).error,'assignee_disabled');
   assert.equal((await app.post('c',path+'/claim',{})).status,409,'a cached viewer cannot claim work for a stopped account');
-  assert.throws(()=>assignDrama(openedBeforeStop,{id,to:'u3'}),{status:409,message:'assignee_disabled'});
+  assert.throws(()=>assignDrama(openedBeforeStop,{id,to:'u3'}),{code:'assignee_disabled',status:409,message:'assignee_disabled'});
   assert.equal(claimOfScript(app.state,id),null);
   assert.deepEqual(changes(app.state,{kinds:['script']}),before);
   assert.equal(app.state.prepare('SELECT count(*) n FROM tasks WHERE script_id=?').get(id).n,0);
