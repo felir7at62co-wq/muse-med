@@ -534,6 +534,8 @@ interface ToolArgsMap {
       /** 主体设定行的父资产 ID（materials 返回的 asset_id）。 */
       asset_id: number;
     }[];
+    /** select_assets 可选。剧本明确延续同一场或同一通话时，传同项目已核造型的前卡 ID（可跨集），沿用该角色原选资产。独立场景按本镜要求选；明确换装时在素材标记写完整造型名。 */
+    continuity_storyboard_id?: number;
     /** audio_preview / audio_apply 必填；prepare_video / generate 准备阶段必填、submit_video 可选：项目目录须含 project_config.json，且 jubian_script_id 必须等于实时 scriptId。 */
     project_dir?: string;
     /** audio_apply 必填：audio_preview 返回的 preview_path；submit_video / generate 提交阶段使用 prepare_video 返回的路径。原样传入，不猜测或手写文件名；新 generate 不带此项时仅准备预览。 */

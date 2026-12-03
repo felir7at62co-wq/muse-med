@@ -95,6 +95,8 @@ If a package exceeds a known model limit, the model uses `jubian_video_model dur
 
 `imageAllowedStandardIds` admits exact live image catalogue row IDs. `imageAllowedRoutes` additionally admits exact model and platform pairs with a live per-image price and a supported 16:9 or 9:16 specification. Both apply to the image catalogue, Settings, and single and batch image submission. Muse adds Sunburst and Midjourney v8.2 on `DUO_YUAN_TAN_SUO`, Seedream 5.5 on `FANG_ZHOU`, and Qwen Image 3.0 and 3.0 Pro on `HH`. Select a new row under **Settings → 短剧 → 资产图生成通道**, or specify both `image_model_id` and `image_platform_id`. Existing requests keep their channel unless the caller or saved settings selects another. Excluded rows or unavailable aspect ratios fail preflight before a paid request, and recorded keys remain reconcilable. With both options omitted, tools retain the full catalogue.
 
+When a character has multiple registered looks, a generic marker on a new card returns `costume_review_required` before saving. The result lists the candidate parent IDs. For the same ongoing scene, read the confirmed card and pass its `continuity_storyboard_id` with the matching parent IDs. A previously saved look on the current card is reused. Use the exact registered look in a marker for a scripted costume change. Independent packages continue while one shot awaits evidence.
+
 ### Minimal configuration
 
 ```yaml

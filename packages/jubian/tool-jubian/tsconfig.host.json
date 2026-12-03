@@ -17,6 +17,7 @@
     "src/budget-settings.ts",
     "src/budget.ts",
     "src/claim.ts",
+    "src/costume-selection.ts",
     "src/folders.ts",
     "src/find.ts",
     "src/image.ts",

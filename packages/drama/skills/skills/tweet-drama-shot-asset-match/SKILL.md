@@ -48,6 +48,8 @@ matched JSON 只能记录主体设定当前版本；分镜中的 `materialAssetI
 
 ## 绑定前集中核对
 
+同一场戏或同一通电话跨包、跨集时，先读上一张已核准卡，按同一角色的父资产 ID 延续造型。调用 `select_assets` 时传那张卡的 `continuity_storyboard_id`。独立场景按本镜原文和已确认的造型设定选材；明确换装时把具体造型写入原有角色标记，并保留原句。批量脚本也逐镜执行此规则，不按角色通名、文件排序或第一个前缀命中分配造型。已绑定的卡先回读并保留人工选择。`costume_review.status=needs_review` 表示本镜尚未绑定素材。直接用 list/get 回读同段已核卡或项目已确认的造型设定，补上依据后仅重试本镜，再准备付费；其他镜头继续。
+
 优先通过 `drama_assets match_preview` 汇总本集人物与场景复用建议，输入与状态见 [匹配预览字段](../tweet-drama-core/references/match-preview.md)。同名、缺少既有角色身份关系、服装/身体状态冲突或场景条件不足不得当作匹配成功；`blocked` 暂停受影响项，`needs_review` 集中提交人工确认。当前项目的 `missing` 不等于历史库无素材。`reuse_ready` 不批准正式采用，也不写分镜；人工确认后仍按原文与实际资产核对和 `select_assets` 实时身份/顺序回读绑定，不跳过既有门禁。
 
 ### 集中复用计划

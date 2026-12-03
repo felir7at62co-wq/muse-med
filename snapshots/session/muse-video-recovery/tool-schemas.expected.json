@@ -315,6 +315,10 @@
               ]
             }
           },
+          "continuity_storyboard_id": {
+            "type": "number",
+            "description": "select_assets 可选。剧本明确延续同一场或同一通话时，传同项目已核造型的前卡 ID（可跨集），沿用该角色原选资产。独立场景按本镜要求选；明确换装时在素材标记写完整造型名。"
+          },
           "project_dir": {
             "type": "string",
             "description": "audio_preview / audio_apply 必填；prepare_video / generate 准备阶段必填、submit_video 可选：项目目录须含 project_config.json，且 jubian_script_id 必须等于实时 scriptId。"

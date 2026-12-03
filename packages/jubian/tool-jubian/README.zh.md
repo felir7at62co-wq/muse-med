@@ -95,6 +95,8 @@ Host 消费者可通过 `registerContextReviewer`，将纯同步建议追加到�
 
 `imageAllowedStandardIds` 放行指定的实时生图目录行 ID。`imageAllowedRoutes` 额外放行按张或按条报价且至少有一种可用 16:9 或 9:16 规格的指定模型和渠道组合。两项配置共同约束生图目录、设置页、单张和批量生图提交。Muse 加入多元探索的 Sunburst 和 Midjourney v8.2、火山方舟的 Seedream 5.5，以及阿里云的 Qwen Image 3.0 和 3.0 Pro。可在**设置 → 短剧 → 资产图生成通道**选择新增通道，或在调用时同时指定 `image_model_id` 和 `image_platform_id`。原请求继续使用原渠道，除非调用时或保存的设置中选择了其他渠道。被排除的通道或不支持的画幅会在付费请求前校验失败，已记录的 key 仍可对账。两项均未配置时，工具保留完整目录。
 
+同一角色登记了多套造型时，新卡仅按通名选材会在写入前返回 `costume_review_required` 和候选父资产 ID。剧情延续时，回读同场已核卡，传入该卡的 `continuity_storyboard_id` 和一致的父资产 ID；当前卡已有同角色造型时可以沿用。剧本明确换装时，在标记中写出登记的造型全名。该镜待核期间，其他独立视频包继续。
+
 ### 最小配置
 
 ```yaml

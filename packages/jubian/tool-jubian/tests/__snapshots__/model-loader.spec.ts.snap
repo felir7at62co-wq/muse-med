@@ -272,6 +272,10 @@ exports[`loads model preview/apply, renders free outcomes, and disposes registra
       "description": "prepare_video / generate 准备阶段可选：内容时长交叉校验，等于已保存卡时长减 1 秒后的毫秒数；不用于修改时长。",
       "type": "number",
     },
+    "continuity_storyboard_id": {
+      "description": "select_assets 可选。剧本明确延续同一场或同一通话时，传同项目已核造型的前卡 ID（可跨集），沿用该角色原选资产。独立场景按本镜要求选；明确换装时在素材标记写完整造型名。",
+      "type": "number",
+    },
     "delete_reason": {
       "description": "delete_preview 必填：具体删除原因，如这些 ID 是已被正式包替代的测试卡。",
       "type": "string",

@@ -25,6 +25,7 @@ import { promptRiskReview } from './prompt-risk.ts'
 import type { PromptRiskReviewOptions } from './prompt-risk.ts'
 import { readVideoSources, resolveVideoSourceOptions } from './video-sources.ts'
 import type { VideoSourceOptions } from './video-sources.ts'
+import { reviewCostumeSelection } from './costume-selection.ts'
 import { join, resolve, sep } from 'node:path'
 import type { JubianClient, JubianLedger, JubianLedgerRecord, JubianResponse } from '@deepseek-ai/dsh-jubian'
 import { centsOf, checkBudget, JubianError } from '@deepseek-ai/dsh-jubian'
@@ -918,6 +919,7 @@ async function selectionStage<T>(stage: string, recovery: string, run: () => Pro
  */
 export async function selectAssetsMethod(client: JubianClient, ledger: JubianLedger, args: {
   storyboard_id?: number | undefined
+  continuity_storyboard_id?: number | undefined
   selections?: SubjectSelectionRequest[] | undefined
   idempotency_key?: string | undefined
 }, expectedModel?: SelectedVideoOption): Promise<Record<string, unknown>> {
@@ -935,6 +937,12 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
   const plan = buildSubjectSelection({ storyboard, selections, subjectRows, parentAssets: parents })
   const rawConfig = plan.payload.modelConfig
   const config = object(typeof rawConfig === 'string' ? JSON.parse(rawConfig) : rawConfig)
+  const continuity = args.continuity_storyboard_id === undefined ? undefined
+    : await storyboardSnapshot(client, positiveInteger(args.continuity_storyboard_id))
+  const review = reviewCostumeSelection(storyboard, selections, subjectRows, String(config.prompt), continuity)
+  if (review.costume_review) return { ...review, operation: plan.operation, status: 'costume_review_required',
+    applied: false, paid_requests: 0, scriptId, storyboardId,
+    next: '本卡通名对应多套造型，尚未写入。请用 list/get 免费回读同段剧情已核卡，传 continuity_storyboard_id 并沿用父资产 ID；独立新场可依剧本或已确认的造型设定写全素材标记后重试。其他镜头继续。' }
   const referenceType = selections.length === 0 ? undefined : referenceVideoModeCorrection(config)
   const auditBeforeSave = () => selectionStage('before_save_task_audit', 'No selection PUT was sent by this call.',
     () => listAllVideoTasks(client, scriptId, { selectionAudit: true }))

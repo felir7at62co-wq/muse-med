@@ -177,6 +177,8 @@ export interface MethodArgs {
   preview_path?: string
   /** `select_assets`: the ordered `material_key`/parent `asset_id` pairs to save. */
   selections?: SubjectSelectionRequest[]
+  /** An already checked card in the same narrative scene, including across episode boundaries. */
+  continuity_storyboard_id?: number
   /**
    * Episode an asset name or a task name is prefixed with: a number (`5` or `05`) or the
    * configured series label. Omitting it leaves every name exactly as the caller wrote it.
@@ -1756,7 +1758,8 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
     case 'select_assets': {
       requireKey(args.idempotency_key)
       return await selectAssetsMethod(client, ledger, { storyboard_id: args.storyboard_id,
-        selections: args.selections, idempotency_key: args.idempotency_key }, deps.selectionVideoModel)
+        selections: args.selections, idempotency_key: args.idempotency_key,
+        continuity_storyboard_id: args.continuity_storyboard_id }, deps.selectionVideoModel)
     }
     case 'prepare_video':
       // Free and read-only on the provider: the only write is the local preview.
