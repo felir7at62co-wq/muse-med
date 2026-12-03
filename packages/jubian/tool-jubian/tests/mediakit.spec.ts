@@ -9,7 +9,7 @@ import { JubianError, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { MuseMediaPostprocessInput, MuseMediaPostprocessJobKey } from '@deepseek-ai/dsh-muse-account'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { readMediaPostprocess, routeMediaPostprocess, withMediaPostprocessLock, type MediaPostprocessClient } from '../src/mediakit.ts'
+import { priorUpscaleGateway, readMediaPostprocess, routeMediaPostprocess, withMediaPostprocessLock, type MediaPostprocessClient } from '../src/mediakit.ts'
 import { bodyHash } from '../src/write.ts'
 
 const key = 'reviewed-media-key'
@@ -17,6 +17,20 @@ const jobKey = brandString<MuseMediaPostprocessJobKey>('b'.repeat(64))
 const input = { operation: 'upscale', scriptId: 7, taskId: 14, videoUrl: 'https://source.example/episode.mp4', resolution: '1080p' } as const
 const ready = { state: 'ready', jobKey, amount: '1.00', unit: 'CNY' } as const
 const digest = createHash('sha256').update(key).digest('hex')
+
+it('only blocks a different key on its original HD gateway source and holds requests when the original order binding is missing or conflicting', async () => {
+  const ledger = await ledgerFixture()
+  await route(ledger, gatewayFixture(), input)
+  expect(await priorUpscaleGateway(ledger, key, 7, 14)).toBeUndefined()
+  expect(await priorUpscaleGateway(ledger, 'other', 8, 14)).toBeUndefined()
+  expect(await priorUpscaleGateway(ledger, 'other', 7, 19)).toBeUndefined()
+  const path = join(ledger.root, 'media-postprocess', digest + '.json')
+  const binding = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>
+  await writeFile(path, JSON.stringify({ ...binding, stage: 'erase_subtitle' }))
+  await expect(priorUpscaleGateway(ledger, 'other', 7, 14)).rejects.toThrow('未核对来源')
+  await unlink(path)
+  await expect(priorUpscaleGateway(ledger, 'other', 7, 14)).rejects.toThrow('未核对来源')
+})
 
 async function ledgerFixture() {
   const root = await mkdtemp(join(tmpdir(), 'jubian-mediakit-'))
@@ -80,7 +94,7 @@ it('preserves a lost Jubian credential before sending the preview', async () => 
 it.each([
   ['MEDIAKIT_SOURCE_UNVERIFIED', '火山预检未能验证剧变源视频，请核对当前账号及原任务。'],
   ['MEDIAKIT_EXISTING_PROCESSING', '此源视频已有一笔火山处理，请使用原任务编号查询。'],
-  ['MEDIAKIT_UNAVAILABLE', '火山接入预检不可用，继续前请确认原处理状态。'],
+  ['MEDIAKIT_UNAVAILABLE', '火山接入预检不可用，本次仅预检，未向火山提交付费请求。此前的处理单请按原编号查询。'],
 ])('reports preview failure %s without submitting or reserving', async (code, message) => {
   const ledger = await ledgerFixture(), gateway = gatewayFixture()
   gateway.previewMediaPostprocess.mockRejectedValueOnce(new HarnessError('synthetic detail', code))

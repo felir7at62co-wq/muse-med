@@ -367,7 +367,7 @@ it.each(['parent-child', 'child-child', 'child-parent'] as const)(
       new_package_puts: independentPuts }))
   })
 
-it('recovers zero-filled ownership indices and sends a fresh storyboard only once', async () => {
+it('holds a new paid storyboard when zeroed index sizes cannot be accounted for by the original checkpoint', async () => {
   const f = await host({ recorded: false })
   f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
   const original = { method: 'submit_video', idempotency_key: f.plan.idempotencyKey, preview_path: f.plan.preview_path }
@@ -375,18 +375,28 @@ it('recovers zero-filled ownership indices and sends a fresh storyboard only onc
   const watchRoot = join(f.root, 'jubian', 'generation-watches')
   await writeFile(join(watchRoot, 'ownership.v1.json'), Buffer.alloc(202580))
   await writeFile(join(watchRoot, 'ownership.v2.json'), Buffer.alloc(505048))
-
   const prepared = await f.invoke({ method: 'prepare_video', project_dir: f.root, storyboard_id: 2 })
   expect(prepared.isError, JSON.stringify(prepared.content)).toBe(false)
   const next = prepared.value as { preview_path: string; idempotencyKey: string }
   const fresh = { method: 'submit_video', idempotency_key: next.idempotencyKey, preview_path: next.preview_path }
-  const submitted = await f.invoke(fresh)
-  expect(submitted.isError, JSON.stringify(submitted.content)).toBe(false)
-  expect(submitted.value).toMatchObject({ put_sent: true, task_id: null, status: 'reconcile_required' })
+  expect((await f.invoke(fresh)).isError).toBe(true)
   expect((await f.invoke(original)).value).toMatchObject({ put_sent: false })
-  expect((await f.invoke(fresh)).value).toMatchObject({ put_sent: false })
-  expect(f.requests.filter(request => request.method === 'PUT')).toHaveLength(2)
-  expect(await f.ledger.records()).toHaveLength(2)
+  expect((await f.invoke(fresh)).isError).toBe(true)
+  expect(f.requests.filter(request => request.method === 'PUT')).toHaveLength(1)
+  expect(await f.ledger.records()).toHaveLength(1)
+  expect(await readFile(join(watchRoot, 'ownership.v2.json'))).toEqual(Buffer.alloc(505048))
+})
+
+it('opens the mounted ledger before a dispatch with an unreadable ownership index and no recoverable checkpoint', async () => {
+  const f = await host({ recorded: false })
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+  const watch = join(f.root, 'jubian', 'generation-watches')
+  await mkdir(watch, { recursive: true })
+  await writeFile(join(watch, 'ownership.v2.json'), Buffer.alloc(100))
+  const result = await f.invoke({ method: 'submit_video', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey })
+  expect(result.isError).toBe(true)
+  expect(JSON.stringify(result.content)).toContain('缺少原提交检查点或付费流水')
+  expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(0)
 })
 
 it('keeps a legacy send with no primary or retained reservation on read-only provider queries', async () => {
@@ -710,7 +720,7 @@ it('keeps the repeated-dispatch fence when its paid ledger disappears after enro
     expect(replay.isError).toBe(true)
     const [content] = replay.content
     expect(content?.type).toBe('text')
-    if (content?.type === 'text') expect(content.text).toContain('original video dispatch is already owned')
+    if (content?.type === 'text') expect(content.text).toContain(f.plan.idempotencyKey)
   } finally { decorated.mockRestore() }
   expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(1)
 })

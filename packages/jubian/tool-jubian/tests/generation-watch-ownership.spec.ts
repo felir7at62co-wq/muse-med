@@ -46,12 +46,12 @@ it('refuses ambiguous historical or unreadable checkpoints rather than selecting
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
-it('retains recovered owners and keeps a missing reservation on hold after rebuilding', async () => {
+it('keeps migrated v1 keys fenced across restart until their billing project is known', async () => {
   const root = await mkdtemp(join(tmpdir(), 'muse-watch-zeroed-'))
   try {
     const original = run(root, 'a', 'original-session', ['b'])
     await new GenerationWatchStore(root).claimAndCreate(original)
-    for (const name of ['ownership.v1.json', 'ownership.v2.json']) await writeFile(join(root, name), Buffer.alloc(32))
+    await rm(join(root, 'ownership.v2.json'))
     const store = new GenerationWatchStore(root)
     const signal = new AbortController().signal, key = original.packs[0]!.key
     const unattributed = async () => undefined
@@ -75,7 +75,7 @@ it('keeps invalid or ambiguous ownership histories closed after detecting a zero
     const fresh = run(root, 'c', 'next-session', ['d'])
     const path = join(root, 'ownership.v2.json')
     await writeFile(path, Buffer.alloc(32))
-    await expect(store.claimAndCreate(fresh)).rejects.toThrow('no recoverable checkpoints')
+    await expect(store.claimAndCreate(fresh)).rejects.toThrow('缺少原提交检查点或付费流水')
     await writeFile(join(root, `${original.id}.json`), JSON.stringify(original))
     const conflicting = run(root, 'e', 'different-session', ['b'])
     await writeFile(join(root, `${conflicting.id}.json`), JSON.stringify(conflicting))

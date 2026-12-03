@@ -57,6 +57,18 @@ function approvedAmounts(text: string): number[] {
   return [...text.matchAll(pattern)].map(match => budgetCents(match.slice(1).join('')))
 }
 
+// Tie a separate allowance to the source jobs shown to the operator. An HD-only
+// approval must never change the production ceiling, even for the same amount.
+function matchesBudgetScope(text: string, sourceIds?: readonly number[]): boolean {
+  if (!/(?:高清|upscal(?:e|ing)|\bHD\b)/iu.test(text)) return sourceIds === undefined
+  if (!sourceIds?.length) return false
+  const [scope, duplicate] = text.matchAll(/(?:来源任务|原任务|source[_ ](?:task[_ ]?)?ids?)\s*[:：=]?\s*\[([\d,，、\s]+)\]/giu)
+  if (!scope || duplicate) return false
+  const ids = String(scope[1]).trim().split(/[\s,，、]+/u).map(Number)
+  return ids.length === sourceIds.length && new Set(sourceIds).size === sourceIds.length
+    && new Set(ids).size === ids.length && sourceIds.every(id => ids.includes(id))
+}
+
 /**
  * Find exact user budget approval in the current maintained conversation messages.
  * Assistant prose and self-reported authorization never count; a later budget answer supersedes earlier amounts.
@@ -65,12 +77,14 @@ function approvedAmounts(text: string): number[] {
  * @param scriptId - Exact project whose total ceiling changes.
  * @param cents - Amount to match against actual human text or a matching budget-question answer.
  * @param sessionProject - True only when the real Session cwd is exactly this bound project root.
+ * @param sourceIds - Exact source jobs for a separately approved upscale allowance.
  * @returns Recorded user evidence; absence requires a human question before the write.
  */
 export function budgetApproval(messages: readonly Message[], sessionId: string, scriptId: number, cents: number,
-  sessionProject = false): BudgetApproval {
+  sessionProject = false, sourceIds?: readonly number[]): BudgetApproval {
+  const questionId = sourceIds ? `jubian-upscale-budget-${scriptId}` : `jubian-budget-${scriptId}`
   const refuse = (): never => { throw new JubianError('INVALID_ARGUMENT',
-    `No explicit user authorization for project ${scriptId} total budget ${(cents / 100).toFixed(2)} CNY. Use ask_user_question with id jubian-budget-${scriptId}; reuse an existing explicit answer without asking again.`) }
+    `No explicit user authorization for project ${scriptId} ${sourceIds ? 'upscale' : 'total'} budget ${(cents / 100).toFixed(2)} CNY. Use ask_user_question with id ${questionId}; reuse an existing explicit answer without asking again.`) }
   let currentProject: number | undefined = sessionProject ? scriptId : undefined
   const scopes = messages.map((message) => {
     if (message.role === 'user' && message.source.kind === 'user') {
@@ -89,7 +103,7 @@ export function budgetApproval(messages: readonly Message[], sessionId: string, 
       if (projects.length && !projects.includes(scriptId)) continue
       if (projects.length > 1) return refuse()
       if (scopes[index] !== scriptId) continue
-      if (ambiguousBudget(text)) return refuse()
+      if (ambiguousBudget(text) || !matchesBudgetScope(text, sourceIds)) return refuse()
       const amounts = approvedAmounts(text)
       if (/[?？]|是否|能否|可以吗/i.test(text)
         || amounts.length !== 1 || amounts[0] !== cents) return refuse()
@@ -104,7 +118,6 @@ export function budgetApproval(messages: readonly Message[], sessionId: string, 
     try { request = record(JSON.parse(call.arguments)); response = record(JSON.parse(content(message))) }
     catch (_error) { continue }
     if (!Array.isArray(request?.questions) || !Array.isArray(response?.answers)) continue
-    const questionId = `jubian-budget-${scriptId}`
     const question = request.questions.map(record).find(item => item?.id === questionId)
     const answer = response.answers.map(record).find(item => item?.id === questionId)
     if (!question || !answer || !Array.isArray(answer.selected)) continue
@@ -113,7 +126,7 @@ export function budgetApproval(messages: readonly Message[], sessionId: string, 
       .map(match => Number(match[1])))]
     if (questionProjects.length !== 1 || questionProjects[0] !== scriptId
       || !/(总预算|总额度|预算上限|total\s+(?:budget|ceiling)|project\s+budget)/i.test(questionText)
-      || ambiguousBudget(questionText)) return refuse()
+      || ambiguousBudget(questionText) || !matchesBudgetScope(questionText, sourceIds)) return refuse()
     const labels = Array.isArray(question.options) ? question.options.map(record).map(option => option?.label) : []
     if (answer.selected.some(selected => typeof selected !== 'string' || !labels.includes(selected))) return refuse()
     const selected: unknown[] = answer.selected

@@ -9,6 +9,8 @@ kind: "package-bundle"
 
 模型目录支持 task_type 1（视频）、2（生图）、10（去字幕）和20（转高清）。单张及批量生图可用目录中的 `image_model_id`、`image_platform_id`、`image_resolution` 与可选的精确规格 `image_spec_id`，显式模型选择不继承其他模型的部署固定行。转高清接受 model_id、platform_id 与 resolution；省略模型时以 1080p 使用 MediaKit，SeedVR2 或其他实时模型须显式指定。新增去字幕模型接受实时 model_id 及显式 erase_mode（automatic 或 region）。这些选择保留预算、身份与幂等检查；目录可用及请求准备成功不代表实际付费生成成功。
 
+用户指定剧变普通云高清时，传入 `upscale_provider: "jubian"`。独立批准的高清专项使用 `jubian_budget update_upscale_batch` 登记原视频任务与本批总额，再用 `refresh_upscale_batch` 核对手动和自动提交的云单。制作预算单独核算。
+
 每次新转高清都读取 task_type 20 实时目录，请求与预算预留绑定同一模型、平台和计价行。单位为 `元/条` 的正数 `unitPrice` 生成向上取整到分的人民币预留。MediaKit 所列的 `元/分钟(1系数)` 以价格乘以所选规格的系数，再乘以源片开始计费的每一分钟。`AI_MEDIA_KIT / enhance-video-generative` 的 720p 或 1080p 子规格可直接提供 30 fps 每分钟单价。Muse 根据实时基准价和[官方分辨率系数](https://docs.volcengine.com/docs/intelligent-processing/video-tool-billing?lang=zh)核对此价格。由于提交请求未指定输出帧率，预算按最高支持帧率档预留。缺少价格、单位不受支持或系数无法读取时，仍须有既有的操作者批准估算。无效价格或无法读取目录时停止提交。已有记录的键不会重复读取目录或发送付费请求。
 
 Muse 自有批量制作通过导出的 `productionRows`、`readProductionLibrary`、`productionCard` 和 `publishProductionCard` 复用原生免费写入；模型入口由[镜头脚本工具](../../drama/tool-shot-script/README.zh.md#muse-batch-production)负责。可读的旧卡片可以缺少集号或排序元数据，版本摘要保留其未设置状态，不修改原卡。仅当提示词已无图片标记时，图片选择才可显式为空；这只清除卡片引用，保留音频，不删除父资产。
@@ -233,7 +235,7 @@ inherited process environment (read-only, highest)
 
 | 工具 | 方法 | 计费与副作用 |
 |---|---|---|
-| `jubian_budget` | `read`、`update` | 免费；读取真实账务，或核实用户授权后保存项目总额度 |
+| `jubian_budget` | `read`、`update`、`update_upscale_batch`、`refresh_upscale_batch` | 读取制作和高清专项账务，保存用户批准的额度，或免费回读已有云单 |
 | `jubian_catalog` | `auth`、`models`、`rate`、`script`、`episodes` | 只读，不产生费用 |
 | `jubian_find` | `scope`（`mine`、`pool`）、`mine` 的 `production_type`／`share_target_type` 过滤 | 只读，不产生费用 |
 | `jubian_claim` | `inspect`、`claim` | inspect 只读；claim 需要用户明确授权、`canClaim=1` 与幂等键 |
@@ -579,7 +581,7 @@ submit -> receive the accepted task id -> do other work -> re-read subtasks
 
 `jubian_storyboard(method="reconcile_video", project_dir, idempotency_key)` 只读取原始已记录提交。它核对项目、冻结预览与请求指纹，并排除提交前已经存在的任务。旧记录缺少恢复元数据时保持未知；恢复不会发明 key、发送生成 PUT 或新增预算预留。
 
-归属索引全部为零字节时，Muse 在本地写锁下从现有有效检查点重建归属。恢复出的每个原键均按可能已发送保留防重限制。新增付费工作可能占用同一项目预算时，须先核对原预留或费用归属。没有可用的检查点、检查点不可读或归属冲突时，暂停恢复并保留现有记录。 重建后的索引需由支持此恢复功能的 Muse 版本读取。
+v2 归属索引全零时，Muse 在写锁内核对原任务成功回执、已受理的付费记录和归属，并对照索引完整长度或仍可读的 v1 键清单。核对通过后先备份损坏字节，再恢复索引。v2 缺失且 v1 全零、JSON 损坏或历史不全时，暂停新付费提交并保留记录供核对。两份索引都丢失但仍有检查点时，原任务可继续只读回查，待核清归属后再恢复新付款。迁移旧检查点时，可能已发送但缺少预留记录的键会暂停所属项目的新付款。项目仍未知时，暂停各项目的新付款，直到核清归属。
 
 两种后台入口默认关闭且互斥。`videoRecoverySettings: true` 提供经过认证的 `jubianVideoRecovery` 方法 `status`、`configure`、`review`、`adopt` 和 `deliverApprovedMp4`。`videoRecovery` 则固定绝对 `projectDir`、绝对 `ffmpegPath` 及可选原始 `keys`；它需要 subprocess 与 working-directory 服务，并增加 `jubian_video_review`。固定入口的复核写入要求当前有效工作目录属于配置项目，且用户最新真实消息完整等于 `approve <key> <digest>` 或 `reject <key> <digest>`。同时配置两种入口会在加载时失败。
 

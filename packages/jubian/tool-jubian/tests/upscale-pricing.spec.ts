@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
+import { JubianClient, JubianLedger, readProjectBudget, updateUpscaleBatchBudget } from '@deepseek-ai/dsh-jubian'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { MuseMediaPostprocessJobKey, MuseMediaPostprocessStatus, MuseMediaPostprocessSubmission } from '@deepseek-ai/dsh-muse-account'
 import { describe, expect, it, onTestFinished } from 'vitest'
@@ -52,6 +52,10 @@ async function fixture(options: {
   approvedEstimate?: string
   duration?: number
   sourceUrl?: () => string
+  existingOrder?: boolean
+  orderStatus?: string
+  secondOrder?: boolean
+  failAccounting?: boolean
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'jubian-upscale-price-'))
   onTestFinished(async () => { await rm(root, { recursive: true, force: true }) })
@@ -74,13 +78,20 @@ async function fixture(options: {
           .replace('"unitPrice":1', '"unitPrice":1e400'), { status: 200 })
         data = options.catalogue ?? [MEDIAKIT_ROW, SEED_ROW]
       } else if (call.method === 'GET' && call.path === '/admin/aigc/video/task/42') {
-        data = { id: 42, scriptId: 2708, episodeId: 46744, episodeCount: 1 }
+        data = { id: 42, taskType: 1, scriptId: 2708, episodeId: 46744, episodeCount: 1 }
+      } else if (url.pathname === '/admin/aigc/video/task/list' || url.pathname.startsWith('/admin/aigc/video/task/42900')) {
+        const order = { id: 429001, taskType: 20, scriptId: 2708, episodeId: 46744, parentResultId: 123,
+          taskStatus: options.orderStatus ?? 'running', estimatedCost: '1.6' }
+        const rows = options.existingOrder ? [order] : []
+        if (options.secondOrder) rows.push({ ...order, id: 429002 })
+        data = url.pathname.endsWith('/list') ? { rows, total: rows.length } : { ...order, id: Number(url.pathname.split('/').at(-1)) }
       } else if (call.method === 'POST' && url.pathname === '/admin/aigc/video/task/sub/list') {
-        data = { total: 1, rows: [{ id: 990, aigcVideoTaskId: 42, taskStatus: 'succeeded',
+        data = call.body?.aigcVideoTaskId !== 42 ? { rows: [], total: 0 } : { total: 1, rows: [{ id: 990, aigcVideoTaskId: 42, taskStatus: 'succeeded',
           duration: options.duration ?? 13.5, firstResultId: 123, parentResultId: 456,
           resultList: [{ tosVideoUrl: options.sourceUrl?.() ?? 'https://media.example.test/source.mp4' }] }] }
       } else if (call.method === 'POST' && call.path === '/aigc/storyboard/hdConversion') {
         if (options.submitInterrupted) throw new Error('Simulated provider interruption')
+        if (options.failAccounting) await writeFile(join(root, '.authorization.lock'), 'concurrent accounting writer')
         data = 429001
       } else throw new Error(`Unexpected fixture request: ${call.method} ${call.path}`)
       return new Response(JSON.stringify({ code: 200, data }), { status: 200 })
@@ -115,6 +126,66 @@ function mediaKit(accepted: MuseMediaPostprocessSubmission, queried: MuseMediaPo
 }
 
 describe('approved MediaKit upscale pilot', () => {
+  it('finds the existing manual conversion or a differently keyed pending gateway job before buying a backup', async () => {
+    const args = { ...ARGS, upscale_provider: 'jubian' as const }
+    const gateway = mediaKit({ state: 'accepted' }, { state: 'pending' })
+    const deps = { postprocess: gateway.client }
+    const native = await fixture({ existingOrder: true })
+    expect(await videoMethod(native.client, native.ledger, args, deps)).toMatchObject({ replayed: true, submitted: false,
+      accepted_task_id: '429001', orders: [{ source_task_id: 42, reserved_cny: '1.6' }] })
+    expect(gateway.attempts().submissions).toBe(0)
+    const several = await fixture({ existingOrder: true, secondOrder: true })
+    expect(await videoMethod(several.client, several.ledger, args, deps)).toMatchObject({ accepted_task_id: null, submitted: false })
+    const failed = await fixture({ existingOrder: true, orderStatus: 'failed' })
+    expect(await videoMethod(failed.client, failed.ledger, args, deps)).toMatchObject({ accepted_task_id: null, reuse_state: 'terminal_failed',
+      submitted: false, orders: [{ order_id: '429001', provider_status: 'failed' }] })
+    expect(failed.paidCalls()).toEqual([])
+    const prior = await fixture()
+    await videoMethod(prior.client, prior.ledger, ARGS, deps)
+    expect(await videoMethod(prior.client, prior.ledger, { ...args, idempotency_key: 'new-key' }, deps)).toMatchObject({
+      status: 'reconciliation_required', processing_job_key: pilotJobKey, submitted: false })
+    expect(gateway.attempts().submissions).toBe(1)
+    expect(native.paidCalls()).toEqual([])
+    expect(prior.paidCalls()).toEqual([])
+  })
+
+  it('explicitly submits ordinary HD under its original source and binds the returned order to the scoped reservation', async () => {
+    const { client, ledger, paidCalls } = await fixture({ limitCents: 0 })
+    const before = await readProjectBudget(ledger, 2708)
+    await updateUpscaleBatchBudget(ledger, { script_id: 2708, batch_id: 'P2-P7', source_task_ids: [42], limit_cny: '9',
+      expected_revision: before.revision, authorization: { kind: 'user-answer', reference: 'input/1', text: '项目2708高清预算9元，来源任务[42]' } })
+    const gateway = mediaKit({ state: 'accepted' }, { state: 'pending' })
+    const args = { ...ARGS, upscale_provider: 'jubian' as const }
+    await expect(videoMethod(client, ledger, { ...args, script_id: 2709 })).rejects.toThrow('项目')
+    expect(await videoMethod(client, ledger, args, { postprocess: gateway.client })).toMatchObject({ outcome: 'accepted', accepted_task_id: '429001' })
+    expect(await videoMethod(client, ledger, args)).toMatchObject({ replayed: true, outcome: 'accepted' })
+    expect(await readProjectBudget(ledger, 2708)).toMatchObject({ limit_cents: 0, upscale_batches: [{ reserved_cny: '1.50', remaining_cny: '7.50' }] })
+    expect(await ledger.find(ARGS.idempotency_key)).toMatchObject({ upscale_source_task_id: 42, upscale_batch_id: 'P2-P7' })
+    await expect(videoMethod(client, ledger, { ...args, idempotency_key: 'second-key' })).rejects.toThrow('原片已有本地高清预留')
+    expect(paidCalls()).toHaveLength(1)
+    expect(gateway.attempts().submissions).toBe(0)
+  })
+
+  it('retains the returned cloud task during a post-acceptance budget refresh failure', async () => {
+    const { client, ledger, paidCalls } = await fixture({ failAccounting: true })
+    const before = await readProjectBudget(ledger, 2708)
+    await updateUpscaleBatchBudget(ledger, { script_id: 2708, batch_id: 'limited', source_task_ids: [42], limit_cny: '9',
+      expected_revision: before.revision, authorization: { kind: 'user-answer', reference: 'input', text: '高清专项9元' } })
+    const args = { ...ARGS, upscale_provider: 'jubian' as const, model_id: 'AI MediaKit' }
+    const result = await videoMethod(client, ledger, args)
+    expect(result).toMatchObject({ accepted_task_id: '429001' })
+    expect(result.accounting_warning).toBeTypeOf('string')
+    expect(paidCalls()).toHaveLength(1)
+  })
+
+  it.each([{ sourceId: 99, project: 2708 }, { sourceId: 42, project: 2 }])('rejects a reused payment key for another source or project', async (old) => {
+    const { client, ledger, paidCalls } = await fixture()
+    await ledger.begin({ idempotencyKey: ARGS.idempotency_key, method: 'video_upscale', requestSha256: 'original',
+      scriptId: old.project, upscaleSourceTaskId: old.sourceId })
+    await expect(videoMethod(client, ledger, { ...ARGS, upscale_provider: 'jubian' })).rejects.toThrow('该提交键已经绑定其他高清来源')
+    expect(paidCalls()).toEqual([])
+  })
+
   it.each(['720p', '1080p'] as const)('reserves project spending for MediaKit %s and queries its original job on replay', async (resolution) => {
     const { client, ledger, calls, paidCalls } = await fixture()
     const gateway = mediaKit({ state: 'accepted' }, { state: 'pending' }, resolution)
