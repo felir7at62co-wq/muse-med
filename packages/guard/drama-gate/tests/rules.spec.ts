@@ -400,6 +400,19 @@ describe('official assets before a paid submission', () => {
     expect(submit({}, { [MANIFEST]: manifest(true) })).toEqual({ kind: 'allow' })
   })
 
+  it.each(['', '\uFEFF'])('allows the canonical items manifest with prefix %j', (prefix) => {
+    const canonical = JSON.stringify({ items: [{ official: true }] })
+    expect(submit({}, { [MANIFEST]: prefix + canonical })).toEqual({ kind: 'allow' })
+  })
+
+  it.each([
+    { items: [{ official: 'true' }] },
+    { items: { fang: { official: true } } },
+    { items: [], assets: [{ official: true }] },
+  ])('requires a boolean official flag in the canonical items array (%j)', (document) => {
+    expect(submit({}, { [MANIFEST]: JSON.stringify(document) }).kind).toBe('deny')
+  })
+
   it('binds a call that names the project by project_dir instead of script_id', () => {
     const decision = evaluateCall(call({
       toolName: 'jubian_storyboard',
